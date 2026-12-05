@@ -193,7 +193,6 @@ class ToolsAgainstRealServer(unittest.IsolatedAsyncioTestCase):
             await self.say(camille, general, "!regles Sam")
             triggered = await self.bot_post(camille, lambda message: str(message.get("channel_id")) == general and "Bienvenue Sam !" in str(message.get("content", "")))
             self.assertEqual(str(triggered.get("author_id")), str(app["bot_id"]))
-            await self.say(camille, general, "%regles")
             perso = await self.slash(sam, general, known["perso"], [{"name": "nom", "value": "regles"}, {"name": "arguments", "value": "tout le monde"}])
             self.assertIn("Bienvenue tout le monde !", text_of(perso))
             self.assertFalse(section(perso, "app").get("ephemeral"))

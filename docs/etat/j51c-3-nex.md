@@ -16,7 +16,7 @@
 | Utilitaires | `cogs/utility.py` | `/ping`, `/profil [membre]` (niveau et économie seulement si actifs, anniversaire, rien pour un robot), `/info bot`, `serveur`, `membre`, `avatar`, `banniere` (absence signalée clairement, aucun fichier). |
 | Propriétaire | `cogs/owner.py`, `cogs/__init__.py`, `core/ownership.py`, `core/host.py` | `/owner sync`, `reload module`, `backup`, `botstats`, réservés à `NEX_OWNER_IDS` (vide : refus pour tous), éphémères, masqués aux non-administrateurs. Rechargement à chaud par propriétaire d’enregistrement : commandes, routes, menus, chaîne de messages, tâches, rubriques et fermetures du module retirées puis réinscrites dans l’ordre, état précédent restauré en cas d’échec. |
 | Sonde | `core/health.py`, `core/config.py`, `app.py` | `GET /health` sur `HEALTHCHECK_HOST` (`127.0.0.1` par défaut) et `HEALTHCHECK_PORT` (vide : désactivée) : `200` `{status, latency_ms, guilds, version}` ou `503` ; arrêt avec Nex. |
-| Démarrage | `run-nex.ps1`, `.env.example`, `README.md` | Lanceur Windows PowerShell 5.1 et PowerShell 7 (UTF-8 avec BOM) : Python 3.11+ vérifié, `.venv` créé, SDK installé, jeton lu dans `RCORD_BOT_TOKEN`, `NEX_TOKEN` ou `.env`, adresse `http://127.0.0.1:8080` par défaut, `-Url`, `-Reinstall`, `-Help`. README complet en français : modules, permissions, toutes les variables, ffmpeg, Pillow, tzdata, limites systemd avec ffmpeg, sonde. |
+| Démarrage | `run-nex.ps1`, `.env.example`, `README.md` | Lanceur Windows PowerShell 5.1 et PowerShell 7 (UTF-8 avec BOM) : Python 3.11+ vérifié, `.venv` créé, SDK installé, jeton lu dans `RCORD_BOT_TOKEN`, `NEX_TOKEN` ou `.env`, adresse `http://127.0.0.1:8080` par défaut, `-Url`, `-Check` (tout préparer et vérifier sans lancer Nex), `-Reinstall`, `-Help`. README complet en français : modules, permissions, toutes les variables, ffmpeg, Pillow, tzdata, limites systemd avec ffmpeg, sonde. |
 | SDK | `sdk/python/examples/community_bot.py`, `sdk/python/README.md` | L’exemple annonce au démarrage qu’il reste léger et renvoie vers `bots/nex-rcord/` ; le README du SDK aussi. |
 
 Commandes : six racines nouvelles (`fun`, `perso`, `ping`, `profil`, `info`, `owner`) ; Nex synchronise 21 commandes slash racines et 6 menus contextuels (plafond de 50), `/config` a 17 options de premier niveau (plafond de 25). 420 clés FR et EN ajoutées, une modifiée.
@@ -36,6 +36,7 @@ Commandes : six racines nouvelles (`fun`, `perso`, `ping`, `profil`, `info`, `ow
 | Le diagnostic tronquait son champ « Permissions » à 1 024 caractères et cachait les nouveaux modules. | `line_fields` répartit les lignes sur plusieurs champs « (suite) ». |
 | La recherche `bj` de `/help` renvoyait plusieurs résultats au lieu de la fiche du blackjack. | Un alias ou un nom exact ne garde que les résultats exacts. |
 | Sans base IANA (Python Windows sans `tzdata`), l’assistant proposait `Europe/Paris`, aussitôt refusé. Trouvé par la passe Python 3.11. | Le menu ne propose alors que des décalages fixes et le dit (`setup.zone_fixed_only`) ; test `test_without_the_iana_database_the_wizard_offers_fixed_offsets`. |
+| Sous Windows PowerShell 5.1, la vérification du SDK de `run-nex.ps1` (`import rcord_bot` avec erreur redirigée, sous `$ErrorActionPreference = "Stop"`) arrêtait le premier lancement d’un clone neuf. Trouvé par la relecture. | Préférence `Continue`, `-ErrorAction Stop` sur les seules commandes PowerShell, vérification par `importlib.util.find_spec` qui n’écrit rien sur la sortie d’erreur ; option `-Check` pour essayer tout le chemin sans lancer Nex. |
 | Deux littéraux de `core/health.py` et `core/fun_store.py` contenaient de vrais retours chariot après une écriture. | Constante `CRLF` et remplacement explicite ; Pyright et `ast` relancés. |
 
 ## Choix à valider
@@ -48,7 +49,7 @@ Commandes : six racines nouvelles (`fun`, `perso`, `ping`, `profil`, `info`, `ow
 6. Thèmes : trois thèmes, ajout seul, rôles sans permission, aucune surcharge de salon.
 7. `/owner` masqué aux non-administrateurs et refusé hors de `NEX_OWNER_IDS`.
 8. Sonde `GET /health` désactivée par défaut, sur `127.0.0.1`.
-9. Le diagnostic ne vérifie pas `MUTE_MEMBERS` : aucun module ne s’en sert (Mute All retire `SPEAK` au salon).
+9. Mute All des vocaux temporaires retire `SPEAK` au salon (imposé aux présents par le SFU) plutôt que de rendre muets les membres (`server_mute`, enregistré sur le membre à l’échelle du serveur).
 10. Rappels d’événement : 8 MP au plus par passage de 15 s.
 
 ## Limites connues
@@ -57,14 +58,15 @@ Commandes : six racines nouvelles (`fun`, `perso`, `ping`, `profil`, `info`, `ow
 - Le test du lanceur dans `tests/test_runtime.py` appelle PowerShell s’il est installé (`pwsh` sur les machines Linux de GitHub, `powershell` sous Windows) ; ailleurs, il se saute après les contrôles du fichier.
 - Le compteur « En ligne » n’existe pas : rcord ne transmet pas les présences aux robots.
 - Les limites systemd avec ffmpeg sont documentées mais **jamais mesurées sur un Pi**.
-- Non fait (repris en section 11) : choix multiple des sondages, surcharges de salon copiées par les thèmes.
+- Non fait (repris en section 11) : choix multiple des sondages, surcharges de salon copiées par les thèmes, contrôle de `MUTE_MEMBERS` dans `/config diagnostic` (demandé par la consigne ; aucun module de Nex ne s’en sert, une ligne afficherait une fausse alerte).
 
 ## Tests
 
 - Nex : 580 tests (523 avant), dont `tests/test_fun.py` 12, `tests/test_custom.py` 9, `tests/test_server_tools.py` 13, `tests/test_owner.py` 8, `tests/test_utility.py` 4, `tests/test_live_tools.py` 1, `tests/test_storage.py` 20, `tests/test_panels.py` 29, `tests/test_events.py` 13, `tests/test_runtime.py` 16.
-- Test réel `tests/test_live_tools.py` : sonde `200` puis fermée à l’arrêt, sondage publié et voté avec compteur relu, commande personnalisée créée dans `/config voir` puis lancée par déclencheur et par `/perso` (`%regles` ignoré), recherche `bj` de `/help`, `/ping`, `/profil`, `/owner botstats` (schéma v8), salon de statistiques créé, thème Études et dev déployé, assistant de démarrage.
+- Test réel `tests/test_live_tools.py` : sonde `200` puis fermée à l’arrêt, sondage publié et voté avec compteur relu, commande personnalisée créée dans `/config voir` puis lancée par déclencheur et par `/perso`, recherche `bj` de `/help`, `/ping`, `/profil`, `/owner botstats` (schéma v8), salon de statistiques créé, thème Études et dev déployé, assistant de démarrage.
 - Python 3.13 avec les tests réels : 580 sur 580, 1 sauté (le vrai signal). Python 3.11 sans `tzdata`, tests réels sautés comme en CI : 580, 12 sautés. Pyright strict : 0 erreur dans `bots/nex-rcord` et `sdk/python`, sous Windows et en `--pythonplatform Linux`.
-- `run-nex.ps1` : `-Help` et le refus d’une adresse `ftp://` sous Windows PowerShell 5.1 et PowerShell 7 ; un lancement réel sous PowerShell 7 a créé `.venv` (Python 3.13.3), installé le SDK et démarré Nex contre `http://127.0.0.1:8080` (aucune instance ne tournait : Nex réessayait la connexion, comme prévu).
+- `run-nex.ps1` : `-Help` et le refus d’une adresse `ftp://` sous Windows PowerShell 5.1 et PowerShell 7 (aussi dans `tests/test_runtime.py`, sur chaque PowerShell installé) ; `-Check` depuis un `.venv` supprimé sous 5.1 (création, installation du SDK), puis relancé sous 5.1 et 7, et `-Reinstall -Check` sous 5.1 ; un lancement réel sous PowerShell 7 a démarré Nex contre `http://127.0.0.1:8080` (aucune instance ne tournait : Nex réessayait la connexion, comme prévu).
+- SDK : `python -B -m unittest discover -s tests` 41 sur 41 ; parcours réel « Python community bot » de `sdk/ts/tests/live.test.ts` (`RCORD_LIVE_ONLY`) passé avec la nouvelle ligne de `community_bot.py`.
 - Rust, interface, protocole : non touchés, aucun contrôle lancé.
 
 ## Non essayé en conditions réelles

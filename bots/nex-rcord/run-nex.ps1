@@ -1,10 +1,11 @@
 ﻿param(
   [string]$Url = "",
+  [switch]$Check,
   [switch]$Reinstall,
   [switch]$Help
 )
 
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
 Set-StrictMode -Version 3.0
 
 $nexRoot = $PSScriptRoot
@@ -22,11 +23,13 @@ function Show-Usage {
 run-nex.ps1 : lance Nex, le robot communautaire de rcord, depuis ce dépôt.
 
 Utilisation :
-  ./run-nex.ps1 [-Url <adresse>] [-Reinstall] [-Help]
+  ./run-nex.ps1 [-Url <adresse>] [-Check] [-Reinstall] [-Help]
 
 Options :
   -Url        Adresse de l’instance rcord, sans /api. Par défaut : NEX_INSTANCE_URL ou RCORD_URL,
               puis le fichier .env de ce dossier, puis $defaultUrl.
+  -Check      Vérifie Python, prépare .venv et le SDK, contrôle le jeton et l’adresse,
+              puis s’arrête sans lancer Nex.
   -Reinstall  Recrée l’environnement .venv et réinstalle le SDK du dépôt (sdk/python).
   -Help       Affiche cette aide.
 
@@ -50,7 +53,7 @@ function Stop-WithMessage([string]$Message, [int]$Code = 2) {
 function Read-DotEnv {
   $values = @{}
   if (Test-Path -LiteralPath $envFile) {
-    foreach ($line in Get-Content -LiteralPath $envFile -Encoding UTF8) {
+    foreach ($line in Get-Content -LiteralPath $envFile -Encoding UTF8 -ErrorAction Stop) {
       if ($line -match '^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$') {
         $value = $Matches[2]
         if ($value.Length -ge 2 -and (($value.StartsWith('"') -and $value.EndsWith('"')) -or ($value.StartsWith("'") -and $value.EndsWith("'")))) {
@@ -130,7 +133,7 @@ $python = Find-Python
 $venvPython = Get-VenvPython
 if ($Reinstall -and (Test-Path -LiteralPath $venvDir)) {
   Write-Host "Suppression de l’ancien environnement $venvDir…"
-  Remove-Item -LiteralPath $venvDir -Recurse -Force
+  Remove-Item -LiteralPath $venvDir -Recurse -Force -ErrorAction Stop
 }
 if (-not (Test-Path -LiteralPath $venvPython)) {
   Write-Host "Création de l’environnement Python $($python.Version) dans $venvDir…"
@@ -141,11 +144,16 @@ $venvVersion = Get-PythonVersion $venvPython @()
 if ($null -eq $venvVersion -or $venvVersion -lt $minimum) {
   Stop-WithMessage "L’environnement $venvDir utilise Python $venvVersion, trop ancien. Relancez avec -Reinstall."
 }
-& $venvPython -c "import rcord_bot" 2>$null
+& $venvPython -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('rcord_bot') else 1)"
 if ($Reinstall -or $LASTEXITCODE -ne 0) {
   Write-Host "Installation du SDK rcord_bot depuis $sdkDir…"
   & $venvPython -m pip install --disable-pip-version-check --quiet --upgrade $sdkDir
   if ($LASTEXITCODE -ne 0) { Stop-WithMessage "L’installation du SDK a échoué (code $LASTEXITCODE). Vérifiez votre connexion, puis relancez avec -Reinstall." 1 }
+}
+
+if ($Check) {
+  Write-Host "Prêt : Python $venvVersion dans $venvDir, SDK installé, jeton trouvé. Nex se lancerait contre $instance."
+  exit 0
 }
 
 $names = @("NEX_TOKEN", "NEX_INSTANCE_URL", "PYTHONIOENCODING")
@@ -155,7 +163,7 @@ foreach ($name in $names) { $saved[$name] = [System.Environment]::GetEnvironment
 [System.Environment]::SetEnvironmentVariable("NEX_INSTANCE_URL", $instance, "Process")
 [System.Environment]::SetEnvironmentVariable("PYTHONIOENCODING", "utf-8", "Process")
 Write-Host "Lancement de Nex contre $instance (Ctrl+C pour l’arrêter)…"
-Push-Location -LiteralPath $nexRoot
+Push-Location -LiteralPath $nexRoot -ErrorAction Stop
 try {
   & $venvPython -m nex_rcord
   $code = $LASTEXITCODE

@@ -125,17 +125,20 @@ class ShippedFiles(unittest.TestCase):
             self.assertIn(needle, text)
         self.assertNotIn("<#", text)
         self.assertEqual([line for line in text.splitlines() if line.strip().startswith("#")], [])
-        shell = shutil.which("pwsh") or shutil.which("powershell")
-        if shell is None:
+        shells = [found for found in (shutil.which("pwsh"), shutil.which("powershell")) if found is not None]
+        if not shells:
             self.skipTest("PowerShell is not installed")
-        base = [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)]
         env = {**os.environ, "RCORD_BOT_TOKEN": "jeton-de-test"}
-        shown = subprocess.run([*base, "-Help"], capture_output=True, timeout=60, env=env)
-        self.assertEqual(shown.returncode, 0, shown.stderr)
-        self.assertIn(b"-Reinstall", shown.stdout)
-        refused = subprocess.run([*base, "-Url", "ftp://exemple"], capture_output=True, timeout=60, env=env)
-        self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
-        self.assertIn(b"ftp://exemple", refused.stdout)
+        for shell in shells:
+            with self.subTest(shell=shell):
+                base = [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)]
+                shown = subprocess.run([*base, "-Help"], capture_output=True, timeout=60, env=env)
+                self.assertEqual(shown.returncode, 0, shown.stderr)
+                self.assertIn(b"-Reinstall", shown.stdout)
+                self.assertIn(b"-Check", shown.stdout)
+                refused = subprocess.run([*base, "-Url", "ftp://exemple"], capture_output=True, timeout=60, env=env)
+                self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+                self.assertIn(b"ftp://exemple", refused.stdout)
 
 class Logging(unittest.TestCase):
     def test_rotating_file_hides_secrets(self) -> None:

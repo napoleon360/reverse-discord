@@ -85,7 +85,7 @@ $env:RCORD_BOT_TOKEN = "le jeton du robot"
 ./run-nex.ps1
 ```
 
-Il marche avec Windows PowerShell 5.1 comme avec PowerShell 7. Il vérifie que Python 3.11 ou plus récent est installé, crée `.venv` au premier lancement, y installe le SDK du dépôt, puis lance Nex. Le jeton vient de `RCORD_BOT_TOKEN` (ou `NEX_TOKEN`), sinon du fichier `.env` du dossier. `-Url` vise une autre instance, `-Reinstall` réinstalle le SDK et `-Help` décrit chaque option. Si PowerShell refuse les scripts, lancez `powershell -ExecutionPolicy Bypass -File run-nex.ps1`.
+Il marche avec Windows PowerShell 5.1 comme avec PowerShell 7. Il vérifie que Python 3.11 ou plus récent est installé, crée `.venv` au premier lancement, y installe le SDK du dépôt, puis lance Nex. Le jeton vient de `RCORD_BOT_TOKEN` (ou `NEX_TOKEN`), sinon du fichier `.env` du dossier. `-Url` vise une autre instance, `-Check` prépare tout et vérifie le jeton et l’adresse sans lancer Nex, `-Reinstall` recrée `.venv` et réinstalle le SDK, et `-Help` décrit chaque option. Si PowerShell refuse les scripts, lancez `powershell -ExecutionPolicy Bypass -File run-nex.ps1`.
 
 ### Variables d’environnement
 
