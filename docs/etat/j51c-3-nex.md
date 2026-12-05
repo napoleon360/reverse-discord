@@ -67,7 +67,8 @@ Commandes : six racines nouvelles (`fun`, `perso`, `ping`, `profil`, `info`, `ow
 - Python 3.13 avec les tests réels : 580 sur 580, 1 sauté (le vrai signal). Python 3.11 sans `tzdata`, tests réels sautés comme en CI : 580, 12 sautés. Pyright strict : 0 erreur dans `bots/nex-rcord` et `sdk/python`, sous Windows et en `--pythonplatform Linux`.
 - `run-nex.ps1` : `-Help` et le refus d’une adresse `ftp://` sous Windows PowerShell 5.1 et PowerShell 7 (aussi dans `tests/test_runtime.py`, sur chaque PowerShell installé) ; `-Check` depuis un `.venv` supprimé sous 5.1 (création, installation du SDK), puis relancé sous 5.1 et 7, et `-Reinstall -Check` sous 5.1 ; un lancement réel sous PowerShell 7 a démarré Nex contre `http://127.0.0.1:8080` (aucune instance ne tournait : Nex réessayait la connexion, comme prévu).
 - SDK : `python -B -m unittest discover -s tests` 41 sur 41 ; parcours réel « Python community bot » de `sdk/ts/tests/live.test.ts` (`RCORD_LIVE_ONLY`) passé avec la nouvelle ligne de `community_bot.py`.
-- Rust, interface, protocole : non touchés, aucun contrôle lancé.
+- Rust, interface, protocole : non touchés, aucun contrôle lancé localement.
+- CI run `47477315563` **verte** sur `6901546` : `rust` 1 166 tests passés, 1 ignoré, 36G libres en fin de job ; `sdk` : SDK Python 41 (7 sautés), Nex 580 tests sous Linux (12 sautés, dont les tests réels, sans binaire en CI ; le test du lanceur passé sous `pwsh`), `test_png` 14 avec Pillow, Pyright 0 erreur ; `deny` ×2.
 
 ## Non essayé en conditions réelles
 
