@@ -18,15 +18,17 @@
   import { codeFailure } from "../../lib/store";
   import { PERMISSION_FLAGS, SEND_MESSAGES, VIEW_CHANNEL } from "../../lib/permissions";
   import RcordSwitch from "../RcordSwitch.svelte";
+  import AppActivitySettings from "./AppActivitySettings.svelte";
   import AppDiscoverySettings from "./AppDiscoverySettings.svelte";
 
-  type Tab = "general" | "bot" | "install" | "discovery" | "commands";
+  type Tab = "general" | "bot" | "install" | "discovery" | "activity" | "commands";
 
   const TABS: ReadonlyArray<{ id: Tab; label: string }> = [
     { id: "general", label: "Informations générales" },
     { id: "bot", label: "Robot" },
     { id: "install", label: "Installation" },
     { id: "discovery", label: "Découverte" },
+    { id: "activity", label: "Activité" },
     { id: "commands", label: "Commandes" },
   ];
   const APPLICATIONS_MAX = 10;
@@ -482,6 +484,10 @@
         {:else if tab === "discovery"}
           {#key selected.id}
             <AppDiscoverySettings applicationId={selected.id} />
+          {/key}
+        {:else if tab === "activity"}
+          {#key selected.id}
+            <AppActivitySettings application={selected} onsaved={replace} />
           {/key}
         {:else}
           <div class="pane">

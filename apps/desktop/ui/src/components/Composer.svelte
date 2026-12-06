@@ -29,6 +29,7 @@
     canAttach?: boolean;
     onsend: (content: string, attachmentIds: Id[], options?: SendOptions) => Promise<boolean | string>;
     onpoll?: (draft: PollDraft) => Promise<boolean>;
+    onactivity?: () => void;
     ontyping?: () => void;
     onedit?: () => boolean;
     draftKey?: string;
@@ -90,6 +91,7 @@
     canAttach = false,
     onsend,
     onpoll,
+    onactivity,
     ontyping,
     onedit,
     draftKey,
@@ -1099,7 +1101,7 @@
       class:active={moreOpen}
       bind:this={moreToggle}
       title="Plus d'actions"
-      aria-label="Plus d'actions : emoji, GIF, message vocal, dessin, sondage, silencieux, éphémère"
+      aria-label="Plus d'actions : emoji, GIF, message vocal, dessin, activité, sondage, silencieux, éphémère"
       aria-haspopup="true"
       aria-expanded={moreOpen}
       aria-controls={extrasId}
@@ -1178,6 +1180,23 @@
     >
       <Icon name="pencil" size={20} />
     </button>
+    {#if onactivity}
+      <button
+        type="button"
+        class="icon-button attach"
+        title="Activités"
+        aria-label="Lancer une activité"
+        aria-haspopup="dialog"
+        disabled={disabled}
+        data-testid="activity-button"
+        onclick={() => {
+          moreOpen = false;
+          onactivity();
+        }}
+      >
+        <Icon name="gamepad" size={20} />
+      </button>
+    {/if}
     {#if onpoll}
       <button
         type="button"

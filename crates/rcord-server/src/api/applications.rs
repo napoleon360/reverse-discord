@@ -106,6 +106,7 @@ async fn bot_user(state: &AppState, record: &ApplicationRecord) -> AppResult<Use
 async fn present(state: &AppState, record: &ApplicationRecord) -> AppResult<Application> {
     let pool = &state.db.pool;
     let bot = bot_user(state, record).await?;
+    let activity = super::activity_apps::view_of(state, record.id).await?;
     Ok(Application {
         id: record.id,
         owner_id: record.owner_id,
@@ -119,7 +120,18 @@ async fn present(state: &AppState, record: &ApplicationRecord) -> AppResult<Appl
             .unwrap_or(u32::MAX),
         guild_count: u32::try_from(applications::guild_count(pool, record.bot_user_id).await?)
             .unwrap_or(u32::MAX),
+        activity,
     })
+}
+
+pub(super) async fn shown(
+    state: &AppState,
+    application_id: ApplicationId,
+) -> AppResult<Application> {
+    let record = applications::get(&state.db.pool, application_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    present(state, &record).await
 }
 
 async fn owned(
@@ -284,6 +296,7 @@ async fn retire(state: &AppState, record: &ApplicationRecord) -> AppResult<()> {
     }
     state.bots.forget(record.id);
     state.interactions.forget_application(record.id);
+    super::activity_apps::retire(state, record.id).await;
     crate::gateway::voice_state::leave(state, removal.bot_user_id);
     announce_revocation(state, removal.bot_user_id);
     Ok(())

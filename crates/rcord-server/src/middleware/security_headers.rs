@@ -9,6 +9,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use rcord_proto::activity::ACTIVITY_FRAME_ORIGINS_MAX;
 use rcord_proto::transport::CLEAR_TEXT_HOSTS;
 use rcord_proto::ProtoError;
 use std::net::SocketAddr;
@@ -37,6 +38,51 @@ const DESKTOP_ORIGINS: [&str; 3] = [
     "http://tauri.localhost",
     "https://tauri.localhost",
 ];
+
+const FRAME_DIRECTIVE: &str = "frame-src ";
+const FRAME_HOST_MAX_CHARS: usize = 253;
+
+pub fn frame_origin(origin: &str) -> bool {
+    origin.strip_prefix("https://").is_some_and(|host| {
+        host.len() <= FRAME_HOST_MAX_CHARS
+            && host.contains('.')
+            && host
+                .rsplit('.')
+                .next()
+                .is_some_and(|top| top.chars().any(|c| c.is_ascii_lowercase()))
+            && host.split('.').all(|label| {
+                !label.is_empty()
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            })
+    })
+}
+
+pub fn ui_content_policy(base: &str, approved: &[String]) -> String {
+    let mut origins: Vec<&str> = Vec::new();
+    for origin in approved {
+        let known = origins.contains(&origin.as_str()) || base.contains(origin.as_str());
+        if origins.len() < ACTIVITY_FRAME_ORIGINS_MAX && frame_origin(origin) && !known {
+            origins.push(origin);
+        }
+    }
+    if origins.is_empty() {
+        return base.to_string();
+    }
+    base.split("; ")
+        .map(|directive| {
+            if directive.starts_with(FRAME_DIRECTIVE) {
+                format!("{directive} {}", origins.join(" "))
+            } else {
+                directive.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum AllowedOrigins {
@@ -483,5 +529,62 @@ mod tests {
             &default,
             &headers_of(&[("origin", "https://evil.example")])
         ));
+    }
+
+    #[test]
+    fn approved_activity_origins_extend_frame_src_and_nothing_else() {
+        let base = crate::app::UI_CONTENT_POLICY;
+        assert_eq!(ui_content_policy(base, &[]), base);
+        let approved = vec![
+            "https://games.example.org".to_string(),
+            "https://quiz.example.net".to_string(),
+            "https://games.example.org".to_string(),
+        ];
+        let policy = ui_content_policy(base, &approved);
+        assert_eq!(
+            policy,
+            base.replace(
+                "frame-src https://www.youtube-nocookie.com;",
+                "frame-src https://www.youtube-nocookie.com https://games.example.org https://quiz.example.net;"
+            )
+        );
+        assert_eq!(policy.matches("frame-src").count(), 1);
+        assert_eq!(policy.split("; ").count(), base.split("; ").count());
+        let hostile: Vec<String> = [
+            "https:",
+            "https://*",
+            "https://*.example.org",
+            "http://games.example.org",
+            "https://games.example.org:8443",
+            "https://games.example.org/play",
+            "https://games.example.org; script-src *",
+            "https://games.example.org 'unsafe-inline'",
+            "https://Games.example.org",
+            "https://127.0.0.1",
+            "https://localhost",
+            "https://user@games.example.org",
+            "data:",
+            "*",
+            "",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+        assert_eq!(ui_content_policy(base, &hostile), base);
+        for origin in &hostile {
+            assert!(!frame_origin(origin), "{origin}");
+        }
+        let crowd: Vec<String> = (0..ACTIVITY_FRAME_ORIGINS_MAX + 8)
+            .map(|index| format!("https://app{index}.example.org"))
+            .collect();
+        let crowded = ui_content_policy(base, &crowd);
+        assert_eq!(
+            crowded.matches(".example.org").count(),
+            ACTIVITY_FRAME_ORIGINS_MAX
+        );
+        assert_eq!(
+            ui_content_policy(base, &["https://www.youtube-nocookie.com".to_string()]),
+            base
+        );
     }
 }

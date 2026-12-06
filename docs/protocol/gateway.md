@@ -17,6 +17,8 @@ URL : `GET /gateway` (WSS derrière Caddy).
 | 12 | Voice Signal | C → S (`user_id`, `kind`, puis `sdp` ou `candidate`) |
 | 13 | Voice Speaking | C → S (`speaking`) |
 | 14 | Whiteboard Op (J30) | C → S (`channel_id`, `op`, `seq` facultatif) : opération de tableau blanc, voir « Tableau blanc » |
+| 15 | Activity Action (J52) | C → S (`session_id`, `payload`) : action d’un joueur relayée aux participants de la session, voir « Activités » |
+| 16 | Activity State Patch (J52) | C → S (`session_id`, `set`, `unset`) : état partagé publié par l’hôte de la session |
 
 Trame JSON : `{ "op", "d", "s", "t" }`. `s` est le numéro de séquence de la session : chaque `Dispatch` envoyé au client porte le suivant, à partir de 1 pour `READY`.
 
@@ -117,6 +119,17 @@ L’opcode 14 porte `{ "channel_id", "op", "seq"? }` ; `op` est un objet à `kin
 
 Le serveur valide chaque opération, l’applique au tableau en mémoire et la relaie en `WHITEBOARD_OP` aux autres participants. Débit par utilisateur : 240 opérations de dessin par 10 secondes et 120 curseurs par 10 secondes ; un curseur de trop est perdu sans réponse, une opération de dessin de trop est refusée par `WHITEBOARD_REJECTED` (`rate_limited`). L’interface groupe les points d’un trait toutes les 50 ms et n’envoie qu’un curseur par 100 ms.
 
+
+## Activités (J52)
+
+Référence complète : `activities.md`. Une session d’activité (`ActivitySession` : `session_id`, `activity_id` en `rcord:*` ou `app:<application_id>`, `channel_id`, `guild_id` facultatif, `host_id`, `state` en `lobby`, `playing` ou `finished`, `participants` avec rôle `player` ou `spectator`, `max_players`, `settings`, `shared_state`, `seq` monotone) vit en mémoire et se pilote par REST ; le gateway porte le temps réel.
+
+- Opcode 15 `{ "session_id", "payload" }` : réservé aux joueurs, relayé tel quel en `ACTIVITY_ACTION` à tous les participants, émetteur compris. Opcode 16 `{ "session_id", "set", "unset" }` : réservé à l’hôte, appliqué à `shared_state` (256 clés, 64 Kio) puis relayé en `ACTIVITY_STATE_PATCH`.
+- Seau par participant, commun aux deux opcodes : 20 messages par seconde, 16 Kio par message. Un refus ne ferme pas la connexion : l’émetteur reçoit `ACTIVITY_REJECTED` (`invalid`, `unknown_session`, `not_participant`, `spectator`, `not_host`, `rate_limited`, `payload_too_large`, `state_full`).
+- `ACTIVITY_SESSION_CREATE`, `ACTIVITY_SESSION_UPDATE`, `ACTIVITY_SESSION_DELETE`, `ACTIVITY_STATE_PATCH` et `ACTIVITY_ACTION` ne vont qu’aux participants de la session. `ACTIVITY_CHANNEL_UPDATE` (`channel_id`, `guild_id`, `sessions` : résumés avec compteurs) va à ceux qui voient le salon, pour le badge « Activité en cours ».
+- Après un `RESUME` réussi, le serveur renvoie un `ACTIVITY_SESSION_UPDATE` par session dont la personne est encore membre : c’est le snapshot courant. Après un `IDENTIFY`, le client relit `GET /api/v1/activities/active`.
+- Une connexion perdue passe le participant à `connected: false` pendant 30 s ; l’hôte absent est remplacé aussitôt par le plus ancien joueur connecté.
+- Aucun de ces événements n’est envoyé aux robots.
 
 ## Robots et intents (J31)
 

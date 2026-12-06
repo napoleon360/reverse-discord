@@ -749,6 +749,9 @@ pub async fn add_recipient(
         SeatOutcome::Added => {
             let updated = announce_group(&state, channel.id).await?;
             calls::resync(&state, updated.id, &recipient_ids(&updated), None);
+            state
+                .activities
+                .reseat(updated.id, &recipient_ids(&updated));
             Ok(Json(updated))
         }
         SeatOutcome::AlreadyPresent => Ok(Json(channel)),
@@ -779,6 +782,8 @@ pub async fn remove_recipient(
         .collect();
     calls::resync(&state, channel.id, &remaining, Some(target_id));
     crate::gateway::whiteboard::evict(&state, channel.id, target_id);
+    state.activities.reseat(channel.id, &remaining);
+    crate::gateway::activities::evict(&state, channel.id, target_id);
     announce(
         &state,
         &[target_id],

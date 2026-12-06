@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { channelActivities } from "../lib/activityState";
   import type { Channel, ChannelKind, Id } from "../lib/api";
   import { formatElapsed, occupancyStart } from "../lib/audioPrefs";
   import { channelFull, occupancyLabel } from "../lib/channelAccess";
@@ -576,6 +577,7 @@
             {@const unread = channelUnread($app, channel.id)}
             {@const mentions = channelMentions($app, channel.id)}
             {@const muted = scopeMuted($app, "channel", channel.id)}
+            {@const activity = $channelActivities[channel.id]?.[0] ?? null}
             {@const joining = voice && $voiceJoining === channel.id}
             {@const parentId = section.category?.id ?? null}
             {@const locked = $app.lockedChannels.includes(channel.id)}
@@ -622,8 +624,8 @@
                   aria-current={!voice && isActive(channel) ? "page" : undefined}
                   aria-pressed={voice ? isActive(channel) : undefined}
                   aria-label={voice
-                    ? `${channel.stage ? "Conférence" : generator ? "Rejoindre pour créer" : "Salon vocal"} ${locked ? "privé " : ""}${channel.name}${timer === null ? "" : ", occupé"}${occupancy === null ? "" : `, ${occupancy} places${full ? ", complet" : ""}`}${mentions > 0 ? `, ${mentions} mention${mentions > 1 ? "s" : ""}` : ""}${unread ? ", messages non lus" : ""}`
-                    : `${channel.is_announcement ? "Salon d'annonces" : "Salon"} ${locked ? "privé " : ""}${channel.name}${mentions > 0 ? `, ${mentions} mention${mentions > 1 ? "s" : ""}` : ""}${unread ? ", messages non lus" : ""}${muted ? ", en sourdine" : ""}`}
+                    ? `${channel.stage ? "Conférence" : generator ? "Rejoindre pour créer" : "Salon vocal"} ${locked ? "privé " : ""}${channel.name}${timer === null ? "" : ", occupé"}${occupancy === null ? "" : `, ${occupancy} places${full ? ", complet" : ""}`}${activity === null ? "" : ", activité en cours"}${mentions > 0 ? `, ${mentions} mention${mentions > 1 ? "s" : ""}` : ""}${unread ? ", messages non lus" : ""}`
+                    : `${channel.is_announcement ? "Salon d'annonces" : "Salon"} ${locked ? "privé " : ""}${channel.name}${mentions > 0 ? `, ${mentions} mention${mentions > 1 ? "s" : ""}` : ""}${activity === null ? "" : ", activité en cours"}${unread ? ", messages non lus" : ""}${muted ? ", en sourdine" : ""}`}
                   onclick={() => void open(channel)}
                 >
                   <span class="glyph" aria-hidden="true">
@@ -641,6 +643,11 @@
                   <span class="channel-name">{channel.name}</span>
                   {#if joining}
                     <span class="joining-hint" aria-hidden="true">Connexion…</span>
+                  {/if}
+                  {#if activity !== null}
+                    <span class="activity-badge" aria-hidden="true" title={`Activité en cours : ${activity.name}`} data-testid="channel-activity">
+                      <Icon name="gamepad" size={13} />
+                    </span>
                   {/if}
                   {#if timer !== null}
                     <span class="timer" aria-hidden="true" data-testid="voice-timer">{timer}</span>
@@ -1047,6 +1054,17 @@
     display: flex;
     flex: none;
     color: var(--text-faint);
+  }
+  .activity-badge {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: var(--radius-pill);
+    background-color: var(--rcord-bg-success-tint);
+    color: var(--rcord-text-success);
   }
   .mention-badge {
     flex: none;

@@ -185,6 +185,13 @@ pub fn event_gate(event: &str) -> EventGate {
         | "USER_KEYBINDS_UPDATE"
         | "VOICE_INVITE_CREATE"
         | "VOICE_STREAM_REQUEST"
+        | crate::activity::ACTIVITY_SESSION_CREATE
+        | crate::activity::ACTIVITY_SESSION_UPDATE
+        | crate::activity::ACTIVITY_SESSION_DELETE
+        | crate::activity::ACTIVITY_STATE_PATCH
+        | crate::activity::ACTIVITY_ACTION
+        | crate::activity::ACTIVITY_REJECTED
+        | crate::activity::ACTIVITY_CHANNEL_UPDATE
         | crate::interaction::INTERACTION_MODAL_CREATE
         | crate::interaction::INTERACTION_DEFERRED
         | crate::full_profile::FRIEND_NICKNAME_UPDATE
@@ -254,6 +261,8 @@ pub struct Application {
     pub command_count: u32,
     #[serde(default)]
     pub guild_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<crate::activity::ApplicationActivity>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1010,6 +1019,13 @@ mod tests {
         "WHITEBOARD_OP",
         "WHITEBOARD_PRESENCE",
         "WHITEBOARD_REJECTED",
+        crate::activity::ACTIVITY_SESSION_CREATE,
+        crate::activity::ACTIVITY_SESSION_UPDATE,
+        crate::activity::ACTIVITY_SESSION_DELETE,
+        crate::activity::ACTIVITY_STATE_PATCH,
+        crate::activity::ACTIVITY_ACTION,
+        crate::activity::ACTIVITY_REJECTED,
+        crate::activity::ACTIVITY_CHANNEL_UPDATE,
         "E2EE_KEY_UPDATE",
         "APPLICATION_COMMANDS_UPDATE",
         "GUILD_AUTOMATIONS_UPDATE",

@@ -45,7 +45,22 @@ https://{$RCORD_DOMAIN:localhost} {
 		header ?Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.youtube-nocookie.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 		@invite path /invite/*
 		rewrite @invite /index.html
-		try_files {path} /index.html
-		file_server
+		@asset {
+			file {path}
+			not path / /index.html
+		}
+		handle @asset {
+			file_server
+		}
+		handle {
+			reverse_proxy 127.0.0.1:8080 {
+				header_up x-rcord-proxy-secret {$RCORD_PROXY_SECRET}
+				@unserved status 404
+				handle_response @unserved {
+					rewrite * /index.html
+					file_server
+				}
+			}
+		}
 	}
 }

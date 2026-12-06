@@ -231,6 +231,7 @@ pub async fn block(
     }
     let blocking = friends::block(&state.db.pool, user.id, target.id).await?;
     calls::sever(&state, user.id, target.id);
+    crate::gateway::activities::sever(&state, user.id, target.id);
     for direct in rcord_db::repos::dms::list_for_user(&state.db.pool, user.id).await? {
         let shared = !direct.is_group
             && direct
@@ -240,6 +241,8 @@ pub async fn block(
         if shared {
             crate::gateway::whiteboard::evict(&state, direct.id, user.id);
             crate::gateway::whiteboard::evict(&state, direct.id, target.id);
+            crate::gateway::activities::evict(&state, direct.id, user.id);
+            crate::gateway::activities::evict(&state, direct.id, target.id);
         }
     }
     notify(&state, user.id, &target, Some(RelationshipKind::Blocked));

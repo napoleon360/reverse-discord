@@ -562,6 +562,7 @@ pub(super) async fn apply_timeout(
     if until.is_some() {
         voice_state::leave_guild_member(state, guild_id, target);
         crate::gateway::whiteboard::evict_guild_member(state, guild_id, target);
+        crate::gateway::activities::evict_guild_member(state, guild_id, target);
     }
     let current = announce_member_state(state, guild_id, target).await?;
     let audit = match actor {

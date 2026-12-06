@@ -383,9 +383,12 @@ async fn cut_off(state: &AppState, user_id: UserId) -> AppResult<u64> {
     let revoked = sessions::revoke_all(&state.db.pool, user_id).await?;
     state.access.revoke_all();
     voice_state::leave(state, user_id);
+    crate::gateway::activities::forget(state, user_id);
+    state.activity_apps.forget_user(user_id);
     announce_revocation(state, user_id);
     for owned in rcord_db::repos::applications::list_for_owner(&state.db.pool, user_id).await? {
         state.interactions.forget_application(owned.id);
+        super::activity_apps::retire(state, owned.id).await;
         state.bot_voice.revoke(owned.bot_user_id);
         voice_state::leave(state, owned.bot_user_id);
         announce_revocation(state, owned.bot_user_id);

@@ -156,6 +156,8 @@ pub async fn delete_account(
     voice_state::leave(&state, user.id);
     state.interactions.forget_user(user.id);
     activity_log::forget_user(user.id);
+    crate::gateway::activities::forget(&state, user.id);
+    state.activity_apps.forget_user(user.id);
     announce_revocation(&state, user.id);
     super::applications::remove_owned(&state, user.id).await;
     if let Some(anonymous) = users::find_by_id(&state.db.pool, user.id).await? {

@@ -90,6 +90,13 @@ class ErrorCodes:
     OVERWRITE_NOT_HELD = 40112
     OVERWRITE_MANAGE_ROLES = 40113
     OVERWRITE_ROLE_ABOVE = 40114
+    ACTIVITY_CHANNEL_BUSY = 40115
+    ACTIVITY_FULL = 40116
+    ACTIVITY_NOT_IN_VOICE = 40117
+    ACTIVITY_UNAVAILABLE = 40118
+    ACTIVITY_ENTRY_URL_REFUSED = 40119
+    ACTIVITY_LIMIT = 40120
+    ACTIVITY_CODE_REFUSED = 40121
     INTERNAL = 50000
     UNAVAILABLE = 50003
     HASHING_BUSY = 50004
@@ -184,6 +191,13 @@ ERROR_EXPLANATIONS: dict[int, str] = {
     40112: "the bot can only grant or deny permissions it holds in this channel, its category or the server",
     40113: "only an administrator can grant or deny Manage Permissions in an overwrite",
     40114: "the role is placed above the highest role of the bot",
+    40115: "an activity already runs in this voice channel: only its host or a moderator replaces it",
+    40116: "every player seat of this activity is taken",
+    40117: "join the voice channel before launching or joining its activity",
+    40118: "this activity is unknown, disabled or not approved on this instance",
+    40119: "the entry url must be https on a public host name, with no port, credentials or fragment",
+    40120: "too many open activities: close one first",
+    40121: "the activity code is unknown, expired, already used or issued for another application",
     50000: "the server failed: see its logs",
     50003: "the service is unavailable: retry later",
     50004: "authentication is busy: retry in a few seconds",

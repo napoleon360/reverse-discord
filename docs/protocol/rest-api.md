@@ -1666,3 +1666,20 @@ Les fonctions d’absence, de statistiques, de résumé et d’IA passent à Nex
 - `GET /users/@me/export` : la section `echo` disparaît ; le reste de l’export est inchangé.
 - Le nom `echo` n’est plus réservé (`40056`).
 - Migration `0050` : un compte encore en absence retrouve sa présence d’avant, les tables `user_afk_mentions`, `user_afk` et `user_voice_stats` sont supprimées, les clés `companion_ai_*` de `instance_settings` deviennent `instance_ai_*` ; la description de l’application de Nex perd le mot « compagnon » (« aide, absences, minuteurs, modération et outils du serveur »). `rcord-server` copie la base dans `backups/pre-migration-0049-to-0050-<horodatage>.db` avant de l’appliquer ; `python -m nex_rcord migrate-echo --source <copie>` lit cette copie.
+
+## Activités et applications embarquées (J52)
+
+Référence complète, avec les corps, les limites et le pont `postMessage` : `activities.md`.
+
+- `GET /activities/catalog` → `{ activities: [ActivityCatalogEntry] }` : activités natives (`rcord:whiteboard`, `rcord:watch`) puis applications approuvées (`app:<application_id>`, avec `entry_url` et `origin`).
+- `GET /activities/active` → `{ sessions, channels }` : les sessions de l’appelant et les résumés des salons qu’il voit.
+- `POST /channels/{id}/activities` et `POST /dms/{id}/activities` `{ activity_id, settings?, max_players?, replace? }` → `{ session, message_id }` : crée la session, l’appelant en devient l’hôte, et poste la carte d’invitation (message ordinaire de contenu `rcord://activity/<session_id>`). Droits : `VIEW_CHANNEL` et `SEND_MESSAGES` (texte) ou `CONNECT` et présence dans le salon (vocal), `require_participation`. Refus : `40115` salon vocal déjà occupé (`replace: true` pour l’hôte en place ou un modérateur `MANAGE_CHANNELS`), `40117` hors du salon vocal, `40118` activité indisponible, `40120` trop de sessions, 400 dans une conversation secrète.
+- `GET /activities/{session_id}` → `{ session, joined }` : état d’une carte (`session: null` si close ou invisible).
+- `POST /activities/{session_id}/join` `{ role, ready? }` → `ActivitySession` (`40116` complet) ; `POST …/leave` → 204.
+- `PATCH /activities/{session_id}/settings` (hôte) `{ settings?, max_players?, state?, host_id? }` → `ActivitySession`.
+- `POST /activities/{session_id}/invite` (participant) → `{ session, message_id }`.
+- `DELETE /activities/{session_id}` (hôte ou modérateur `MANAGE_CHANNELS`) → 204.
+- `POST /activities/{session_id}/authorize` (participant d’une session `app:*`) → `{ code, expires_in }` : code de 60 s à usage unique.
+- `POST /activities/codes/exchange` (jeton de robot de l’application) `{ code }` → `ActivityIdentity` ; `40121` sinon.
+- `PATCH /applications/{id}/activity` (propriétaire) `{ entry_url?, description?, max_players?, enabled? }` → `Application` (champ `activity` : `entry_url`, `origin`, `description`, `max_players`, `enabled`, `approval`, `reviewed_at`). Adresse refusée `40119` : pas `https://`, identifiants, fragment, port, adresse IP, nom privé ou résolution non publique.
+- `GET /admin/activity-apps` → `{ applications, frame_origins }` ; `PUT /admin/activity-apps/{id}` `{ approved }` (fenêtre sudo) → la même liste à jour. Une révocation ferme les sessions de l’application et retire son origine de `frame-src`.

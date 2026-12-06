@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { activityLauncher, channelActivities } from "../lib/activityState";
   import type { Id } from "../lib/api";
   import { onDispatch, whiteboardPanel } from "../lib/panels";
   import { MANAGE_CHANNELS, MUTE_MEMBERS, grantsAny } from "../lib/permissions";
@@ -43,6 +44,7 @@
     }
     return stage.listeners.includes(self) ? "listener" : null;
   });
+  const running = $derived($channelActivities[channelId] ?? []);
   const raised = $derived(stage !== null && self !== null && stage.requests.some((entry) => entry.user_id === self));
 
   onMount(() => {
@@ -99,6 +101,11 @@
     onlaunch();
   }
 
+  function openLauncher(): void {
+    activityLauncher.set({ channelId, guildId, title: boardTitle, voice: true });
+    onlaunch();
+  }
+
   function toggleScene(): void {
     openStage();
     onlaunch();
@@ -114,6 +121,20 @@
   {/await}
 {:else}
   <ul class="items" aria-label="Activités du salon">
+    <li>
+      <button type="button" class="item" class:on={running.length > 0} aria-haspopup="dialog" data-testid="activity-launcher-open" onclick={openLauncher}>
+        <span class="glyph"><Icon name="gamepad" size={18} /></span>
+        <span class="text">
+          <strong>Lancer une activité</strong>
+          {#if running.length > 0}
+            <span class="status live" data-testid="activity-running-badge">Activité en cours : {running[0]?.name}</span>
+          {:else}
+            <span class="status">Jeux, outils collaboratifs et applications</span>
+          {/if}
+        </span>
+        <span class="chevron" aria-hidden="true"><Icon name="chevron-right" size={16} /></span>
+      </button>
+    </li>
     <li>
       <button
         type="button"

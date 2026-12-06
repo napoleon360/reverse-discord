@@ -3,6 +3,7 @@ use crate::api::interactions::InteractionHub;
 use crate::auth::vault::TotpVault;
 use crate::config::{Config, HttpPolicy};
 use crate::error::{AppError, AppResult};
+use crate::gateway::activities::ActivityHub;
 use crate::gateway::bots::BotRegistry;
 use crate::gateway::dispatcher::{self, GatewayEvent, Scope};
 use crate::gateway::relay::RelayHub;
@@ -94,6 +95,8 @@ pub struct AppState {
     pub gifs: Arc<crate::gifs::GifProvider>,
     pub push: Arc<crate::push::PushService>,
     pub whiteboards: Arc<WhiteboardHub>,
+    pub activities: Arc<ActivityHub>,
+    pub activity_apps: Arc<crate::api::activity_apps::ActivityApps>,
     pub bots: Arc<BotRegistry>,
     pub interactions: Arc<InteractionHub>,
     pub bot_voice: Arc<crate::gateway::bot_voice::BotVoiceHub>,
@@ -152,6 +155,8 @@ impl AppState {
             gifs: Arc::new(crate::gifs::GifProvider::disabled()),
             push: Arc::new(crate::push::PushService::default()),
             whiteboards: Arc::new(WhiteboardHub::default()),
+            activities: Arc::new(ActivityHub::default()),
+            activity_apps: Arc::new(crate::api::activity_apps::ActivityApps::default()),
             bots: Arc::new(BotRegistry::default()),
             interactions: Arc::new(InteractionHub::default()),
             bot_voice: Arc::new(crate::gateway::bot_voice::BotVoiceHub::default()),

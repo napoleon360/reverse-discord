@@ -32,6 +32,7 @@ mod e2e_j50_bot_api_v3;
 mod e2e_j51a_ui_components;
 mod e2e_j51d_official_bot;
 mod e2e_j51e;
+mod e2e_j52_activities_sdk;
 mod e2e_messaging;
 mod e2e_moderation_admin;
 mod e2e_moderation_forums_voice_admin;

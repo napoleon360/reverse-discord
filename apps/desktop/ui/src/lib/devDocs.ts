@@ -733,6 +733,8 @@ export const REST_ROUTES: readonly DocRoute[] = [
   { method: "POST", path: "/interactions/{id}/{token}/callback", who: "Aucune", summary: "Réponse à une interaction dans les 5 secondes (3 pour un menu contextuel), une seule fois ; multipart/form-data (payload_json, files[n]) pour joindre des fichiers, jamais à une réponse éphémère (40111)." },
   { method: "PATCH · DELETE", path: "/interactions/{id}/{token}/messages/@original", who: "Aucune", summary: "Compléter ou supprimer la réponse (« réfléchit… » compris), pendant 15 minutes." },
   { method: "POST", path: "/interactions/{id}/{token}/followups", who: "Aucune", summary: "Messages de suivi publics ou éphémères, 10 au plus." },
+  { method: "PATCH", path: "/applications/{id}/activity", who: "Personne", summary: "Déclarer l'activité embarquée de l'application { entry_url, description, max_players, enabled } : HTTPS strict sur un nom public, sans port, identifiants ni fragment (40119) ; l'administrateur de l'instance approuve l'adresse exacte." },
+  { method: "POST", path: "/activities/codes/exchange", who: "Robot", summary: "Échanger le code remis par authorize() du SDK rcord-embedded-app { code } contre l'identité vérifiée du participant (60 secondes, usage unique, lié à l'application ; 40121 sinon)." },
   { method: "POST", path: "/webhooks/{id}/{token}", who: "Aucune", summary: "Webhook entrant : 5 envois par 5 secondes." },
   { method: "GET · POST", path: "/guilds/{id}/automations", who: "Personne", summary: "Automatisations sans code (« Gérer le serveur »)." },
 ];

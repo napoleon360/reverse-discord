@@ -22,6 +22,7 @@
     whiteboardPanel,
     voiceTools,
   } from "./lib/panels";
+  import { activityLauncher, activityStage } from "./lib/activityState";
   import { readMemberListHidden, storeMemberListHidden } from "./lib/layoutPrefs";
   import {
     app,
@@ -296,6 +297,15 @@
     }
     if (gatewayOnline) {
       followOfficialBot(userId);
+    }
+  });
+
+  $effect(() => {
+    if (signedInId === null) {
+      activityStage.set(null);
+      activityLauncher.set(null);
+    } else {
+      void import("./lib/activities").then((kit) => kit.followActivities()).catch(() => undefined);
     }
   });
 
@@ -1054,6 +1064,28 @@
     {/if}
   {:catch}
     {@render loadFailure(() => whiteboardPanel.set(null))}
+  {/await}
+{/if}
+
+{#if $activityStage !== null && !signedOut}
+  {#await import("./components/ActivityStageShell.svelte") then loaded}
+    {#if $activityStage !== null}
+      {#key $activityStage}
+        <loaded.default sessionId={$activityStage} />
+      {/key}
+    {/if}
+  {:catch}
+    {@render loadFailure(() => activityStage.set(null))}
+  {/await}
+{/if}
+
+{#if $activityLauncher !== null && !signedOut}
+  {#await import("./components/ActivityLauncherModal.svelte") then loaded}
+    {#if $activityLauncher !== null}
+      <loaded.default place={$activityLauncher} onclose={() => activityLauncher.set(null)} />
+    {/if}
+  {:catch}
+    {@render loadFailure(() => activityLauncher.set(null))}
   {/await}
 {/if}
 

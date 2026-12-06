@@ -5,6 +5,7 @@ use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
+use rcord_proto::activity::WHITEBOARD_ACTIVITY;
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::rest::ChannelType;
 use rcord_proto::whiteboard::WhiteboardSnapshot;
@@ -49,11 +50,14 @@ async fn channel_place(state: &AppState, channel_id: u64, user_id: UserId) -> Ap
         super::moderation::require_participation(state, access.channel.guild_id, user_id)
             .await
             .is_err();
+    let watching = state
+        .activities
+        .spectating(WHITEBOARD_ACTIVITY, access.channel.id, user_id);
     Ok(Place {
         channel_id: access.channel.id,
         guild_id: Some(access.channel.guild_id),
         seat: Seat {
-            can_draw: access.granted.contains(drawing) && !timed_out,
+            can_draw: access.granted.contains(drawing) && !timed_out && !watching,
             can_moderate: access.granted.contains(Permissions::MANAGE_MESSAGES),
         },
     })
@@ -65,11 +69,14 @@ async fn dm_place(state: &AppState, dm_id: u64, user_id: UserId) -> AppResult<Pl
         return Err(AppError::BadRequest(SECRET_HAS_NO_BOARD.into()));
     }
     super::dms::refuse_blocked(state, &channel, user_id).await?;
+    let watching = state
+        .activities
+        .spectating(WHITEBOARD_ACTIVITY, channel.id, user_id);
     Ok(Place {
         channel_id: channel.id,
         guild_id: None,
         seat: Seat {
-            can_draw: true,
+            can_draw: !watching,
             can_moderate: false,
         },
     })
@@ -92,6 +99,29 @@ fn join(state: &AppState, place: Place, user_id: UserId) -> AppResult<Json<White
         })?;
     whiteboard::announce_presence(state, place.channel_id, &others);
     Ok(Json(snapshot))
+}
+
+pub(super) async fn reseat(
+    state: &AppState,
+    channel_id: ChannelId,
+    guild_id: Option<GuildId>,
+    user_id: UserId,
+) {
+    if state.whiteboards.snapshot(channel_id, user_id).is_none() {
+        return;
+    }
+    let place = match guild_id {
+        Some(_) => channel_place(state, channel_id.as_u64(), user_id).await,
+        None => dm_place(state, channel_id.as_u64(), user_id).await,
+    };
+    match place {
+        Ok(place) => {
+            let _ = state
+                .whiteboards
+                .join(place.channel_id, place.guild_id, user_id, place.seat);
+        }
+        Err(_) => whiteboard::evict(state, channel_id, user_id),
+    }
 }
 
 fn show(state: &AppState, place: &Place, user_id: UserId) -> AppResult<Json<WhiteboardSnapshot>> {

@@ -517,6 +517,7 @@ pub async fn remove(
         .await?
         .ok_or(AppError::NotFound)?;
     voice_state::close_channel(&state, channel.id);
+    crate::gateway::activities::close_channel(&state, channel.id);
     let _ = state.events.send(GatewayEvent::guild(
         channel.guild_id,
         CHANNEL_DELETE,

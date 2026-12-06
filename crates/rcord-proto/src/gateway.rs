@@ -61,6 +61,8 @@ impl Opcode {
     pub const VOICE_SIGNAL: Self = Self(12);
     pub const VOICE_SPEAKING: Self = Self(13);
     pub const WHITEBOARD_OP: Self = Self(14);
+    pub const ACTIVITY_ACTION: Self = Self(15);
+    pub const ACTIVITY_STATE_PATCH: Self = Self(16);
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

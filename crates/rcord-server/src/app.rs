@@ -98,6 +98,8 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     tokio::spawn(gateway::voice_state::sweep_orphans(state.clone()));
     tokio::spawn(maintenance::run_periodic(state.clone()));
     tokio::spawn(crate::timers::run(state.clone()));
+    tokio::spawn(gateway::activities::run(state.clone()));
+    api::activity_apps::refresh_quietly(&state).await;
     tokio::spawn(crate::feeds::run(state.clone()));
     tokio::spawn(crate::connections::activity::run(state.clone()));
     let kept = state.clone();
@@ -303,6 +305,8 @@ fn api_routes() -> Router<AppState> {
         .merge(api::feeds::routes())
         .merge(api::push::routes())
         .merge(api::whiteboard::routes())
+        .merge(api::activities::routes())
+        .merge(api::activity_apps::routes())
         .merge(api::app_media::routes())
         .merge(api::applications::routes())
         .merge(crate::official_bot::routes())
@@ -433,12 +437,20 @@ async fn ui_static_file(file: &Path, content_type: &'static str, cache: &'static
     }
 }
 
-async fn ui_headers(request: Request, next: Next) -> Response {
+pub fn ui_policy(state: &AppState) -> HeaderValue {
+    let approved = state.activity_apps.origins();
+    if approved.is_empty() {
+        return HeaderValue::from_static(UI_CONTENT_POLICY);
+    }
+    let policy = middleware::security_headers::ui_content_policy(UI_CONTENT_POLICY, &approved);
+    HeaderValue::from_str(&policy).unwrap_or(HeaderValue::from_static(UI_CONTENT_POLICY))
+}
+
+async fn ui_headers(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
-    response.headers_mut().insert(
-        CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(UI_CONTENT_POLICY),
-    );
+    response
+        .headers_mut()
+        .insert(CONTENT_SECURITY_POLICY, ui_policy(&state));
     response
 }
 
@@ -464,7 +476,7 @@ async fn invite_page(
     ui_index(&index, &invite_meta(preview.as_ref())).await
 }
 
-fn ui_routes(directory: PathBuf) -> Router {
+fn ui_routes(directory: PathBuf, state: AppState) -> Router {
     let index = directory.join(UI_INDEX_FILE);
     let page = move |uri: Uri| {
         let index = index.clone();
@@ -493,7 +505,7 @@ fn ui_routes(directory: PathBuf) -> Router {
         .fallback(get(page));
     router
         .fallback_service(files)
-        .layer(axum::middleware::from_fn(ui_headers))
+        .layer(axum::middleware::from_fn_with_state(state, ui_headers))
 }
 
 pub fn router(state: AppState) -> Router {
@@ -534,12 +546,15 @@ pub fn router(state: AppState) -> Router {
     if http.ui_dir.is_some() {
         routes = routes.route(
             INVITE_PAGE_ROUTE,
-            get(invite_page).layer(axum::middleware::from_fn(ui_headers)),
+            get(invite_page).layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                ui_headers,
+            )),
         );
     }
-    let served = routes.with_state(state);
+    let served = routes.with_state(state.clone());
     let served = match http.ui_dir.clone() {
-        Some(directory) => served.fallback_service(ui_routes(directory)),
+        Some(directory) => served.fallback_service(ui_routes(directory, state)),
         None => served,
     };
     served
@@ -654,6 +669,12 @@ mod tests {
         assert!(caddyfile.contains("redir https://{host}{uri} 308"));
         assert!(caddyfile.contains("@invite path /invite/*"));
         assert!(caddyfile.contains("rewrite @invite /index.html"));
+        assert!(caddyfile.contains("header ?Content-Security-Policy"));
+        assert!(caddyfile.contains("not path / /index.html"));
+        assert!(caddyfile.contains("handle_response @unserved"));
+        assert!(!caddyfile.contains("try_files"));
+        let unit = include_str!("../../../deploy/systemd/rcord-server.service");
+        assert!(unit.contains("Environment=RCORD_UI_DIR=/opt/rcord/ui"));
         assert!(caddyfile.contains(&format!(
             "header_up {} {{$RCORD_PROXY_SECRET}}",
             crate::middleware::client_ip::PROXY_SECRET_HEADER

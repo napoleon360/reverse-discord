@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { get } from "svelte/store";
   import * as api from "../lib/api";
   import type { Id } from "../lib/api";
@@ -20,7 +20,7 @@
   import Icon from "./Icon.svelte";
   import WhiteboardStage from "./WhiteboardStage.svelte";
 
-  type Props = { target: BoardTarget };
+  type Props = { target: BoardTarget; embedded?: boolean; compact?: boolean; seat?: string | null };
 
   type Snapshot = {
     channel_id: Id;
@@ -41,7 +41,7 @@
     not_joined: "Connexion au tableau perdue : nouvelle jonction.",
   };
 
-  let { target }: Props = $props();
+  let { target, embedded = false, compact = false, seat = null }: Props = $props();
 
   const board = new BoardModel();
   let version = $state(0);
@@ -300,6 +300,17 @@
     }
   }
 
+  let seated = untrack(() => seat);
+
+  $effect(() => {
+    if (seat !== seated) {
+      seated = seat;
+      if (joined) {
+        void resync();
+      }
+    }
+  });
+
   onMount(() => {
     stopListening = onDispatch(onEvent);
     void join();
@@ -325,8 +336,8 @@
   });
 </script>
 
-<div class="backdrop" role="presentation">
-  <section class="room ui-glass" aria-label={`Tableau blanc : ${target.title}`} data-testid="whiteboard-room" data-items={version >= 0 ? board.items.length : 0} data-viewers={viewers.length}>
+{#snippet room()}
+  <section class="room" class:ui-glass={!embedded} class:embedded class:compact aria-label={`Tableau blanc : ${target.title}`} data-testid="whiteboard-room" data-items={version >= 0 ? board.items.length : 0} data-viewers={viewers.length}>
     <header>
       <Icon name="pencil" size={18} />
       <h2>Tableau blanc · {target.title}</h2>
@@ -347,9 +358,11 @@
         <Icon name="image" size={14} />
         <span>{exporting ? "Export…" : "Exporter en PNG dans le salon"}</span>
       </button>
-      <button type="button" class="icon-button" title="Fermer" aria-label="Fermer le tableau blanc" data-testid="whiteboard-close" onclick={close}>
-        <Icon name="close" size={16} />
-      </button>
+      {#if !embedded}
+        <button type="button" class="icon-button" title="Fermer" aria-label="Fermer le tableau blanc" data-testid="whiteboard-close" onclick={close}>
+          <Icon name="close" size={16} />
+        </button>
+      {/if}
     </header>
     {#if !canDraw && joined}
       <p class="muted">Lecture seule : vous ne pouvez pas dessiner dans ce salon.</p>
@@ -359,7 +372,15 @@
       <p class="notice" role="status" data-testid="whiteboard-notice">{notice}</p>
     {/if}
   </section>
-</div>
+{/snippet}
+
+{#if embedded}
+  {@render room()}
+{:else}
+  <div class="backdrop" role="presentation">
+    {@render room()}
+  </div>
+{/if}
 
 <style>
   .backdrop {
@@ -379,6 +400,21 @@
     overflow: auto;
     padding: 14px;
     border-radius: var(--radius-lg, 14px);
+  }
+  .room.embedded {
+    flex: 1;
+    width: auto;
+    max-height: none;
+    border-radius: 0;
+  }
+  .room.compact {
+    padding: 6px;
+    overflow: hidden;
+  }
+  .room.compact > header,
+  .room.compact > .muted,
+  .room.compact :global(.toolbar) {
+    display: none;
   }
   header {
     display: flex;

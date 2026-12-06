@@ -2,6 +2,7 @@
   import { onMount, untrack } from "svelte";
   import type { Id } from "../lib/api";
   import { onDispatch, screenPicker } from "../lib/panels";
+  import { activityLauncher, channelActivities } from "../lib/activityState";
   import { openWatch, watchEvent, watchPanelOpen } from "../lib/watchTogether";
   import { DESKTOP } from "../lib/platform";
   import {
@@ -120,7 +121,8 @@
   const audioAlert = $derived(
     $app.voice.serverMuted || $app.voice.serverDeafened || (connected && !$app.voice.microphone),
   );
-  const activitiesLit = $derived(watching || replayHolders > 0 || $watchPanelOpen);
+  const activityRunning = $derived(voiceChannelId !== null && ($channelActivities[voiceChannelId]?.length ?? 0) > 0);
+  const activitiesLit = $derived(watching || replayHolders > 0 || $watchPanelOpen || activityRunning);
   const rosterId = $derived(roster && connected ? voiceChannelId : null);
   const shown = $derived<OpenPopover | null>(
     active === "none" || (active !== "connection" && !connected) ? null : active,
@@ -207,6 +209,17 @@
       stageOpen.set(true);
     } else {
       openStage();
+    }
+  }
+
+  function openActivities(): void {
+    if (voiceChannelId !== null) {
+      activityLauncher.set({
+        channelId: voiceChannelId,
+        guildId: call === null ? $app.voice.guildId : null,
+        title: place.channel ?? "Salon vocal",
+        voice: true,
+      });
     }
   }
 
@@ -411,6 +424,19 @@
       >
         <Icon name="play" size={18} />
         <span class="sr-only">Watch Together</span>
+      </button>
+      <button
+        type="button"
+        class="icon-button tonal"
+        class:priority={activityRunning}
+        title={activityRunning ? "Activité en cours dans ce salon" : "Lancer une activité"}
+        aria-haspopup="dialog"
+        data-testid="activity-launcher-compact"
+        disabled={!connected}
+        onclick={openActivities}
+      >
+        <Icon name="gamepad" size={18} />
+        <span class="sr-only">Activités</span>
       </button>
       <button
         type="button"

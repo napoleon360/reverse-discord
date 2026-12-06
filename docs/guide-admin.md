@@ -621,3 +621,35 @@ NEX_AI_EXTERNAL_KEY=<clé>
 - **Ce que voient les membres** : chaque réponse dit « Réponse d’une IA externe (hôte), choisie par l’administrateur : votre question a quitté l’instance. » Seule la question part (1 000 caractères au plus), sans pseudo ni identifiant. `/recap ia` reste local : les messages d’un salon ne sont jamais envoyés à un fournisseur. Prévenez vos membres et vérifiez les conditions du fournisseur avant d’activer l’option.
 - **Revenir en arrière** : retirez les trois variables et redémarrez Nex.
 - Jamais essayée contre un vrai fournisseur : les tests passent par un faux serveur local (refus de TLS non vérifié, en-tête, 401, 403, 429, délai, taille).
+
+## 20. Activités et applications embarquées (J52)
+
+Les activités natives (tableau blanc, Watch Together, puis les mini-jeux) ne demandent aucun réglage : elles se lancent depuis la barre vocale, le « + » du compositeur ou le panneau Activités. Les sessions vivent en mémoire : un redémarrage de `rcord-server` les ferme.
+
+### Approuver une application tierce
+
+Un développeur déclare son application dans Paramètres → Développeur → son application → onglet « Activité » (adresse d’entrée en `https://`, description, nombre de joueurs). Elle reste invisible tant que vous ne l’avez pas approuvée.
+
+1. Panneau Admin → « Applications embarquées (activités) » : la liste montre le nom, le propriétaire, l’adresse exacte et l’état (en attente, approuvée, refusée).
+2. Ouvrez l’adresse dans un onglet à part et vérifiez à qui elle appartient : une application approuvée s’affiche chez vos membres, voit le pseudo et l’avatar des participants de ses sessions et leur adresse IP, comme tout site visité.
+3. « Approuver » demande votre confirmation sudo. L’origine `https://` exacte rejoint alors la directive `frame-src` de la CSP ; la liste « Origines autorisées » en bas du panneau montre ce qui est servi.
+4. « Refuser » écarte une demande en attente ; « Révoquer » retire l’origine d’une application approuvée et ferme aussitôt ses sessions. Si le développeur change l’adresse, l’application repasse en attente.
+
+Les membres dont rcord était déjà ouvert au moment de l’approbation voient « Rechargez rcord pour ouvrir cette application » : la page garde la politique reçue à son chargement.
+
+Les applications embarquées s’ouvrent dans le client web seulement. `rcord.exe` garde une CSP figée et affiche « Disponible dans le client web » ; les activités natives y marchent.
+
+### Derrière Caddy
+
+La CSP dynamique est posée par `rcord-server`. Deux réglages vont ensemble depuis J52 :
+
+- `RCORD_UI_DIR=/opt/rcord/ui` dans l’environnement de `rcord-server` (déjà dans `deploy/systemd/rcord-server.service`) : le serveur sert `index.html` avec la politique à jour ;
+- le `Caddyfile` fourni sert lui-même les fichiers statiques (`/assets/…`) et transmet les documents de l’interface à `rcord-server` ; si celui-ci répond 404 (pas de `RCORD_UI_DIR`), Caddy sert `index.html` avec sa politique statique, sans application tierce.
+
+Après une mise à jour depuis une version antérieure : copiez le nouveau `Caddyfile`, rechargez Caddy (`sudo systemctl reload caddy`), redémarrez `rcord-server`, puis vérifiez :
+
+```sh
+curl -sI https://votre-instance.example/ | grep -i content-security-policy
+```
+
+La ligne doit lister `frame-src https://www.youtube-nocookie.com` suivi des origines approuvées.

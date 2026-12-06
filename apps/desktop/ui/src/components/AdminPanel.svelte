@@ -1014,6 +1014,15 @@
         {/await}
       </section>
 
+      <section aria-labelledby="admin-activity-title">
+        <h3 id="admin-activity-title">Applications embarquées (activités)</h3>
+        {#await import("./admin/ActivityAppsReview.svelte") then loaded}
+          <loaded.default />
+        {:catch}
+          <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Applications embarquées indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+        {/await}
+      </section>
+
       <section aria-labelledby="admin-health-title">
         <h3 id="admin-health-title">Rapport de santé hebdomadaire</h3>
         {#await import("./admin/HealthReportSettings.svelte") then loaded}

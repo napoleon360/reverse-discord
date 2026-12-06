@@ -1,7 +1,7 @@
 use crate::gateway::admission::{self, AccountTicket, FrameBucket, LobbyTicket};
 use crate::gateway::bots::{self, Admission, SessionSlot};
 use crate::gateway::dispatcher::{Audience, GatewayEvent};
-use crate::gateway::{activity_log, presence, resume, voice_state, whiteboard};
+use crate::gateway::{activities, activity_log, presence, resume, voice_state, whiteboard};
 use crate::state::AppState;
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use futures_util::stream::SplitSink;
@@ -777,6 +777,8 @@ async fn on_frame(
         Opcode::VOICE_SIGNAL,
         Opcode::VOICE_SPEAKING,
         Opcode::WHITEBOARD_OP,
+        Opcode::ACTIVITY_ACTION,
+        Opcode::ACTIVITY_STATE_PATCH,
     ];
     if bot && frame.op == Opcode::VOICE_STATE_UPDATE {
         if let Some(user_id) = authenticated {
@@ -800,6 +802,9 @@ async fn on_frame(
                 if announced.is_some() {
                     presence::broadcast_arrival(state, identified.user_id).await;
                 }
+                if identified.bot.is_none() {
+                    activities::reconnected(state, identified.user_id);
+                }
                 *session = Some(identified);
                 Flow::Authenticated
             }
@@ -808,6 +813,8 @@ async fn on_frame(
         (Opcode::RESUME, None) => match resume_session(state, frame.d).await {
             Ok((resumed, missed, fresh)) => {
                 let session_id = resumed.id.clone();
+                let user_id = resumed.user_id;
+                let bot_session = resumed.bot.is_some();
                 announce(state, resumed.user_id, resumed.seat).await;
                 if fresh {
                     let Some(ready) = fresh_ready(state, &resumed).await else {
@@ -832,6 +839,10 @@ async fn on_frame(
                     &session_id,
                     GatewayFrame::dispatch(0, "RESUMED", serde_json::json!({})),
                 );
+                if !bot_session {
+                    activities::reconnected(state, user_id);
+                    activities::resync(state, user_id);
+                }
                 Flow::Authenticated
             }
             Err(ResumeError::Expired) => {
@@ -868,6 +879,14 @@ async fn on_frame(
         }
         (Opcode::WHITEBOARD_OP, Some(user_id)) => {
             whiteboard::relay(state, user_id, frame.d);
+            Flow::Continue
+        }
+        (Opcode::ACTIVITY_ACTION, Some(user_id)) => {
+            activities::relay_action(state, user_id, frame.d);
+            Flow::Continue
+        }
+        (Opcode::ACTIVITY_STATE_PATCH, Some(user_id)) => {
+            activities::relay_patch(state, user_id, frame.d);
             Flow::Continue
         }
         _ => Flow::Continue,
@@ -1002,6 +1021,7 @@ pub async fn handle(socket: WebSocket, state: AppState, ticket: LobbyTicket) {
             activity_log::persist(&state, active.user_id, ended).await;
         }
         if !presence::is_connected(active.user_id) {
+            activities::disconnected(&state, active.user_id);
             voice_state::leave(&state, active.user_id);
             whiteboard::forget(&state, active.user_id);
         }

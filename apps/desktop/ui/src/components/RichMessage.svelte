@@ -11,6 +11,7 @@
   import type { GuildEmojis } from "../lib/emoji";
   import { minuteClock } from "../lib/clock";
   import { OFFICIAL_AVATAR, avatarSource, formatTime, initials, localeTag } from "../lib/format";
+  import { activityIdsIn, activityLinkOnly } from "../lib/activityState";
   import { inviteCodeOf, inviteCodesIn } from "../lib/invites";
   import { messageLinkTarget } from "../lib/messageLinks";
   import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../lib/markdown";
@@ -266,6 +267,7 @@
     });
   }
   const inviteCodes = $derived(inviteCodesIn(content, getBaseUrl()));
+  const activityIds = $derived(activityIdsIn(content));
   const previewLinks = $derived(
     inviteCodes.length === 0
       ? parsed.links
@@ -682,7 +684,7 @@
             {/if}
           </div>
         {/if}
-        {#if parsed.blocks.length > 0}
+        {#if parsed.blocks.length > 0 && !(activityIds.length > 0 && activityLinkOnly(content))}
           <div class="content" class:jumbo={parsed.emojiOnly}>{@render blockList(parsed.blocks)}</div>
         {/if}
         {#if stickers.length > 0}
@@ -724,6 +726,17 @@
             {/each}
           {:catch}
             <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Carte d'invitation indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+          {/await}
+        {/if}
+
+        {#if activityIds.length > 0}
+          {#await import("./ActivityInviteCard.svelte") then loaded}
+            {@const ActivityInviteCard = loaded.default}
+            {#each activityIds as sessionId (sessionId)}
+              <ActivityInviteCard {sessionId} />
+            {/each}
+          {:catch}
+            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Invitation à une activité indisponible hors ligne : reconnectez-vous puis réessayez.</p>
           {/await}
         {/if}
 

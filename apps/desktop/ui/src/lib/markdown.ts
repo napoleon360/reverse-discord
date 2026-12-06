@@ -603,7 +603,12 @@ export function stripMarkdown(text: string): string {
 
 export function plainExcerpt(content: string, limit = 120, labels: TokenLabels = NO_LABELS): string {
   const flattened = readableSegment(
-    stripMarkdown(content.replace(/```[\s\S]*?```/g, " [code] ").replace(/\|\|[\s\S]*?\|\|/g, " [spoiler] ")),
+    stripMarkdown(
+      content
+        .replace(/```[\s\S]*?```/g, " [code] ")
+        .replace(/\|\|[\s\S]*?\|\|/g, " [spoiler] ")
+        .replace(/rcord:\/\/activity\/\d{1,20}/g, "Invitation à une activité"),
+    ),
     labels,
   )
     .replace(/\s+/g, " ")

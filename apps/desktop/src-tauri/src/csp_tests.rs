@@ -60,3 +60,19 @@ fn the_window_frames_the_privacy_enhanced_video_player_only() {
     assert_eq!(directive(&policy, "default-src"), ["'self'"]);
     assert_eq!(policy.matches("youtube").count(), 1);
 }
+
+#[test]
+fn third_party_activities_stay_on_the_web_client_because_the_window_policy_is_frozen() {
+    let policy = window_policy();
+    let frames = directive(&policy, "frame-src");
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    for wide in ["https:", "http:", "*", "data:", "blob:"] {
+        assert!(!frames.iter().any(|source| source == wide), "{wide}");
+    }
+    assert!(frames
+        .iter()
+        .all(|source| source.starts_with("https://") && !source.contains('*')));
+    assert!(directive(&policy, "child-src").is_empty());
+    assert!(!policy.contains("frame-src https: "));
+    assert!(!policy.contains("frame-src https:;"));
+}

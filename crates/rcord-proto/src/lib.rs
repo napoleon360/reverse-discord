@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod admin;
 pub mod application;
 pub mod automation;

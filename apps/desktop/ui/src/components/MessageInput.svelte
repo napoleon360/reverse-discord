@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { activityLauncher } from "../lib/activityState";
   import type { PollDraft, SendOptions, UploadTarget } from "../lib/api";
   import { ATTACH_FILES, SEND_MESSAGES, grants } from "../lib/permissions";
   import { slowmodeHeld, slowmodeLeft } from "../lib/slowmode";
@@ -69,6 +70,9 @@
     }}
     onpoll={(draft: PollDraft) =>
       channel === null ? Promise.resolve(false) : postPoll({ kind: "channel", channelId: channel.id }, draft)}
+    onactivity={channel === null
+      ? undefined
+      : () => activityLauncher.set({ channelId: channel.id, guildId: channel.guild_id, title: `#${channel.name}`, voice: false })}
     ontyping={notifyTyping}
     onedit={() => editLastMessage("channel")}
     dropTarget

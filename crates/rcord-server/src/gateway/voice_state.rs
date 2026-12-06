@@ -1474,6 +1474,7 @@ fn settle_vacated(state: &AppState) {
 pub fn announce_state(state: &AppState, user_id: UserId, current: &VoiceState) {
     settle_whispers(state);
     watch::settle(state);
+    crate::gateway::activities::settle_voice(state);
     settle_vacated(state);
     publish(
         state,
@@ -1493,6 +1494,7 @@ pub fn announce(state: &AppState, user_id: UserId, current: &VoiceState) {
 pub fn announce_departure(state: &AppState, user_id: UserId, previous: &VoiceState) {
     settle_whispers(state);
     watch::settle(state);
+    crate::gateway::activities::settle_voice(state);
     settle_vacated(state);
     publish(
         state,
@@ -1638,6 +1640,7 @@ fn depart(state: &AppState, user_id: UserId, previous: &VoiceState, announce: bo
     } else {
         settle_whispers(state);
         watch::settle(state);
+        crate::gateway::activities::settle_voice(state);
         settle_vacated(state);
     }
     if announce && previous.on_stage() {
@@ -1760,6 +1763,7 @@ pub async fn reconcile(state: &AppState, guild_id: GuildId) -> usize {
         }
     }
     crate::gateway::whiteboard::reconcile(state, guild_id).await;
+    crate::gateway::activities::reconcile(state, guild_id).await;
     evicted
 }
 

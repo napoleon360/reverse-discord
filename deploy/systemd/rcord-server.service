@@ -9,6 +9,7 @@ User=rcord
 Group=rcord
 WorkingDirectory=/opt/rcord
 Environment=RCORD_OFFICIAL_BOT_AUTOSTART=0
+Environment=RCORD_UI_DIR=/opt/rcord/ui
 EnvironmentFile=/etc/rcord/rcord.env
 ExecStart=/opt/rcord/rcord-server
 Restart=always

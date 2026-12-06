@@ -10,6 +10,7 @@ use p256::{PublicKey, SecretKey};
 use rand::RngCore;
 use rcord_db::repos::push::{self as push_repo, StoredSubscription, VapidKeys};
 use rcord_db::repos::{close_friends, friends, preferences, roles, users};
+use rcord_proto::activity::ACTIVITY_LINK_PREFIX;
 use rcord_proto::e2ee::{decode_base64url, encode_base64url};
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, RoleId, UserId};
 use rcord_proto::push::{
@@ -24,6 +25,7 @@ use tokio::sync::{OnceCell, Semaphore};
 pub const RECORD_SIZE: u32 = 4096;
 pub const VAPID_LIFETIME_SECS: u64 = 12 * 3_600;
 const PUBLIC_KEY_BYTES: u8 = 65;
+const ACTIVITY_INVITATION: &str = "Invitation à une activité";
 const DELIVERY_LANES: usize = 4;
 const DROP_AFTER_FAILURES: u32 = 5;
 const KEY_INFO: &[u8] = b"WebPush: info\0";
@@ -233,6 +235,14 @@ fn link_of(delivery: &Delivery) -> String {
     }
 }
 
+fn shown(content: &str) -> String {
+    if content.trim_start().starts_with(ACTIVITY_LINK_PREFIX) {
+        ACTIVITY_INVITATION.to_string()
+    } else {
+        content.to_string()
+    }
+}
+
 fn payload_of(delivery: &Delivery, author: &str, decision: NotifyDecision) -> PushPayload {
     let (title, tag, body) = match &delivery.origin {
         Origin::Channel {
@@ -242,7 +252,7 @@ fn payload_of(delivery: &Delivery, author: &str, decision: NotifyDecision) -> Pu
         } => (
             format!("{author} · #{channel_name}"),
             format!("channel-{channel_id}"),
-            delivery.content.clone(),
+            shown(&delivery.content),
         ),
         Origin::Dm {
             dm_id,
@@ -259,7 +269,7 @@ fn payload_of(delivery: &Delivery, author: &str, decision: NotifyDecision) -> Pu
             if *encrypted {
                 "Message chiffré de bout en bout".to_string()
             } else {
-                delivery.content.clone()
+                shown(&delivery.content)
             },
         ),
     };
@@ -588,5 +598,17 @@ mod tests {
         assert!(!payload.body.contains("secret"));
         assert_eq!(payload.url, "/channels/@me/4/9");
         assert!(payload.vip);
+        let invitation = Delivery {
+            content: format!("{ACTIVITY_LINK_PREFIX}123071902611673088"),
+            origin: Origin::Dm {
+                dm_id: ChannelId::from_u64(4),
+                recipients: vec![],
+                group: false,
+                encrypted: false,
+            },
+            ..sealed
+        };
+        let payload = payload_of(&invitation, "Alice", NotifyDecision::Normal);
+        assert_eq!(payload.body, ACTIVITY_INVITATION);
     }
 }

@@ -346,6 +346,7 @@ pub(super) async fn dissolve(state: &AppState, guild_id: GuildId) -> AppResult<(
         super::profile_media::discard_all(state, &paths).await;
     }
     voice_state::close_guild(state, guild_id);
+    crate::gateway::activities::close_guild(state, guild_id);
     let _ = state.events.send(GatewayEvent::closed(
         guild_id,
         GUILD_DELETE,
@@ -375,6 +376,7 @@ pub(super) fn announce_departure(state: &AppState, guild_id: GuildId, user_id: U
     ));
     voice_state::leave_guild_member(state, guild_id, user_id);
     crate::gateway::whiteboard::evict_guild_member(state, guild_id, user_id);
+    crate::gateway::activities::evict_guild_member(state, guild_id, user_id);
     let _ = state.events.send(GatewayEvent::guild(
         guild_id,
         GUILD_MEMBER_REMOVE,

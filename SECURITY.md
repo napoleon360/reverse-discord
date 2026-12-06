@@ -92,6 +92,19 @@ L’audit offensif de J47a (`docs/audit-securite.md`) a été corrigé pour tous
 - Noms d’utilisateur : unicité après NFKC et repli de casse (`Kevin` et le même nom écrit avec le signe kelvin U+212A ne font qu’un) ; les homographes d’écritures différentes (cyrillique) ne sont pas couverts.
 - SDK : le jeton d’un robot ne part qu’en `https://`, `wss://` ou vers la boucle locale, sans suivre de redirection.
 
+## Applications embarquées (J52)
+
+Une application tierce s’affiche dans une iframe du client web ; elle est traitée comme du code hostile. Référence : `docs/protocol/activities.md`.
+
+- Approbation préalable : une application est désactivée par défaut. Son adresse d’entrée doit être en `https://`, sur un nom public, sans port, sans identifiants `user:pass@` et sans fragment ; le nom est résolu et refusé s’il mène à une adresse privée, de boucle locale, de lien local ou de métadonnées. L’administrateur de l’instance approuve l’adresse exacte (fenêtre sudo) ; la changer renvoie l’application en attente, la révoquer ferme ses sessions.
+- CSP du client web : `frame-src` garde `https://www.youtube-nocookie.com` et ne reçoit que l’origine `https://` exacte de chaque application approuvée (32 au plus). Une origine non approuvée ou révoquée est bloquée par le navigateur ; un test e2e et le scénario Chrome le vérifient. C’est `rcord-server` qui pose cette politique : derrière Caddy, les documents de l’interface doivent passer par lui (`deploy/caddy/Caddyfile`, `RCORD_UI_DIR`), sinon la politique statique de Caddy s’applique et aucune application tierce ne se charge.
+- Client de bureau : la CSP de `rcord.exe` est figée à la compilation et n’admet aucune origine tierce. Choix retenu : les applications embarquées sont réservées au client web, `rcord.exe` affiche un message qui y renvoie, les activités natives marchent partout. `frame-src https:` aurait ouvert le bureau à tout site ; il n’a pas été retenu.
+- Isolation : `sandbox="allow-scripts allow-forms allow-pointer-lock"`, jamais `allow-same-origin`, `allow-top-navigation` ni `allow-popups-to-escape-sandbox` ; `referrerpolicy="no-referrer"` ; `allow="autoplay"` seulement. L’application a l’origine opaque `"null"` : ni cookie, ni stockage, ni accès au DOM ou aux requêtes de rcord.
+- Pont : l’origine étant opaque, l’hôte ne la vérifie pas. Il exige sur chaque message `event.source === iframe.contentWindow` et un jeton de 256 bits tiré par `crypto.getRandomValues` à chaque montage, transmis dans le fragment `#` de l’adresse (jamais dans la query ni un en-tête) et comparé à temps constant. Tout autre message est ignoré sans réponse ; 60 messages par seconde et 32 Kio par message au plus.
+- Données exposées : le contexte est une liste blanche (session, salon courant, participants avec pseudo, avatar et rôle, langue, thème). Jamais le jeton rcord, les cookies, les autres serveurs ou MP, l’adresse électronique ni une clé E2EE. Pas d’activité dans une conversation secrète.
+- Identité côté serveur de l’application : code de 256 bits, 60 s, usage unique, émis après accord explicite de la personne et échangé par le jeton de robot de l’application contre une assertion d’identité. Aucun jeton d’accès n’est remis à l’application.
+- Limite assumée : une application approuvée voit le pseudo et l’avatar des participants de sa session et peut charger ses propres ressources depuis son origine (l’adresse IP des participants lui est donc visible, comme pour tout site visité). L’approbation vaut confiance pour cela ; elle se retire à tout moment.
+
 ## Limites connues
 
 - Si la réponse d’un rafraîchissement se perd (coupure réseau au mauvais moment), le client présente de nouveau l’ancien jeton : le serveur y voit un vol, ferme la session et envoie une alerte. L’utilisateur se reconnecte ; c’est le prix d’une détection sans délai de grâce.

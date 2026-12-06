@@ -163,6 +163,19 @@ export type Application = {
   created_at: number;
   command_count?: number;
   guild_count?: number;
+  activity?: ApplicationActivity | null;
+};
+
+export type ActivityApproval = "none" | "pending" | "approved" | "rejected";
+
+export type ApplicationActivity = {
+  entry_url?: string | null;
+  origin?: string | null;
+  description?: string;
+  max_players: number;
+  enabled?: boolean;
+  approval?: ActivityApproval;
+  reviewed_at?: number | null;
 };
 
 export type CreatedApplication = { application: Application; token: string };

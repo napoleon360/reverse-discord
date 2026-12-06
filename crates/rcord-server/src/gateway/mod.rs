@@ -1,3 +1,4 @@
+pub mod activities;
 pub mod activity_log;
 pub mod admission;
 pub mod bot_voice;

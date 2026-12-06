@@ -48,6 +48,13 @@ jobs:
           npm run check
           npx tsc -p tsconfig.build.json --noEmit
           npm test
+      - name: Embedded App SDK (strict types, build, unit tests)
+        working-directory: sdk/embedded-app
+        run: |
+          npm ci
+          npm run check
+          npx tsc -p tsconfig.build.json --noEmit
+          npm test
       - name: Python SDK (unit tests, pyright strict in both pinned versions)
         working-directory: sdk/python
         env:
