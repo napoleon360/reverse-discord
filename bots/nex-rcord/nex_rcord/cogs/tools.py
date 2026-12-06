@@ -1,17 +1,17 @@
 from __future__ import annotations
 
 import datetime as dt
-import zoneinfo
 from typing import Final
 
 from rcord_bot import Permissions, RcordApiError
 from rcord_bot.builders import ActionRowBuilder, EmbedBuilder
+from rcord_bot.models import CommandChoice
 
 from ..core.calc import evaluate, format_number
 from ..core.commands import Args, Command, Context, Param
 from ..core.community import DEFAULT_ZONE, ZoneBook, fixed_offset
 from ..core.community_store import CommunityStore
-from ..core.companion import REMINDER_TEXT_MAX, TIMER_LABEL_MAX, TIMERS_MAX, find_zone, parse_clock, parse_timer, parse_when, preferred_zone, reminder_due
+from ..core.companion import REMINDER_TEXT_MAX, TIMER_LABEL_MAX, TIMERS_MAX, available_zones, find_zone, parse_clock, parse_timer, parse_when, preferred_zone, reminder_due, zone_choices
 from ..core.companion_store import CompanionStore, Reminder, Timer
 from ..core.convert import RATE_MAX, UNITS, MoneyConversion, convert_money, convert_units, currency_code, is_currency, read_amount, unit_key
 from ..core.errors import InvalidArgument, MissingPermissions
@@ -72,11 +72,11 @@ class ToolsCog:
 
     def zone_names(self) -> frozenset[str]:
         if self._names is None:
-            try:
-                self._names = frozenset(zoneinfo.available_timezones())
-            except (OSError, ValueError):
-                self._names = frozenset()
+            self._names = available_zones()
         return self._names
+
+    async def complete_zone(self, ctx: Context, option: str, typed: str) -> list[CommandChoice]:
+        return [{"name": label[:100], "value": value} for label, value in zone_choices(self.zones, self.zone_names(), typed, self.clock())]
 
     def user_t(self, guild_id: str | None, user_id: str, key: str, **values: object) -> str:
         return self.catalog.text(self.services.locale_for(guild_id or "", user_id), key, **values)
@@ -447,7 +447,7 @@ def setup(host: Host) -> None:
     registry.add(Command(("remind", "supprimer"), cog.slash_remind_delete, (Param("numero", "integer", required=True, min_value=1),), cooldown=3.0, dm=True))
     registry.add(Command(("time", "horloge"), cog.slash_time_clock, (Param("lieux", "text", max_length=PLACES_TEXT_MAX),), cooldown=3.0, dm=True))
     registry.add(Command(("time", "horodatage"), cog.slash_time_stamp, (Param("quand", "text", required=True, max_length=40),), cooldown=3.0, dm=True))
-    registry.add(Command(("time", "fuseau"), cog.slash_time_zone, (Param("zone", "text", max_length=64),), cooldown=3.0, dm=True))
+    registry.add(Command(("time", "fuseau"), cog.slash_time_zone, (Param("zone", "text", autocomplete=True, max_length=64),), cooldown=3.0, dm=True, completer=cog.complete_zone))
     registry.add(Command(("calc",), cog.slash_calc, (Param("expression", "text", required=True, max_length=200),), cooldown=3.0, dm=True))
     registry.add(Command(("convert",), cog.slash_convert, (Param("valeur", "text", required=True, max_length=30), Param("de", "text", required=True, max_length=64), Param("vers", "text", required=True, max_length=64)), cooldown=3.0, dm=True))
     registry.add(Command(("rate", "definir"), cog.slash_rate_set, (Param("de", "word", required=True, max_length=3), Param("vers", "word", required=True, max_length=3), Param("taux", "text", required=True, max_length=30)), cooldown=3.0, dm=True))

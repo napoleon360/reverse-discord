@@ -5,6 +5,7 @@
   import { escapeLayer } from "../lib/escapeStack";
   import { placeMenu, placeSubmenu, stepIndex } from "../lib/menuLayout";
   import type { Placement } from "../lib/menuLayout";
+  import { holds } from "../lib/portal";
   import { app } from "../lib/store";
   import Icon from "./Icon.svelte";
 
@@ -209,7 +210,7 @@
 
   function onPointer(event: PointerEvent): void {
     const target = event.target;
-    if (layer !== null && target instanceof Node && !layer.contains(target)) {
+    if (layer !== null && target instanceof Node && !holds(layer, target)) {
       closeContextMenu();
     }
   }

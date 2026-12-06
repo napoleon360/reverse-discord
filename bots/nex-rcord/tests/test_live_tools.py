@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import random
+import re
 import signal
 import tempfile
 import unittest
@@ -184,6 +185,24 @@ class ToolsAgainstRealServer(unittest.IsolatedAsyncioTestCase):
 
             await until("poll counters", counted, 30.0)
 
+            await self.slash(sam, general, known["fun"], [{"name": "sondage", "options": [{"name": "question", "value": "Quels soirs ?"}, {"name": "reponses", "value": "Lundi;Mardi;Jeudi"}, {"name": "multiple", "value": True}]}])
+            several = await self.bot_post(camille, lambda message: str(message.get("id")) != str(poll["id"]) and any(":poll:vote:" in entry for entry in custom_ids(message)))
+            self.assertIn(t("fun.poll_footer_multiple"), text_of(several))
+            held = several
+            for index in (0, 2):
+                await asyncio.sleep(3.2)
+                held = await self.reply(camille, general, several, next(entry for entry in custom_ids(several) if ":poll:vote:" in entry and entry.endswith(f":{index}")))
+                self.assertTrue(section(held, "app").get("ephemeral"))
+            self.assertIn(t("fun.vote_multiple_text", answers="**Lundi**, **Jeudi**"), text_of(held))
+
+            async def tallied() -> Json | None:
+                for message in reversed(camille.watcher.matching("MESSAGE_UPDATE", lambda data: str(data.get("id")) == str(several["id"]))):
+                    if t("fun.poll_meta_multiple", author=f"<@{sam.id}>", voters=1, total=2) in text_of(message):
+                        return message
+                return None
+
+            await until("multiple choice counters", tallied, 30.0)
+
             home = await self.slash(owner, general, known["config"], [{"name": "voir", "options": cast("list[Json]", [])}])
             page = await self.click(owner, general, home, control(home, "cfg:config"), ["perso"])
             self.assertIn(t("custom.intent_on"), text_of(page))
@@ -207,15 +226,18 @@ class ToolsAgainstRealServer(unittest.IsolatedAsyncioTestCase):
             stats = await self.slash(owner, general, known["owner"], [{"name": "botstats", "options": cast("list[Json]", [])}])
             self.assertTrue(section(stats, "app").get("ephemeral"))
             self.assertIn(t("owner.stats_title"), text_of(stats))
-            self.assertIn("schéma v9", text_of(stats))
+            self.assertIn("schéma v10", text_of(stats))
 
             home = await self.slash(owner, general, known["config"], [{"name": "voir", "options": cast("list[Json]", [])}])
             page = await self.click(owner, general, home, control(home, "cfg:config"), ["stats"])
-            self.assertIn(t("stats.online_unavailable"), text_of(page))
+            self.assertIn(t("stats.online_note"), text_of(page))
             page = await self.click(owner, general, home, control(page, "stats:add"), ["members"])
+            self.assertIn(t("stats.created", channel="")[:10], text_of(page))
+            page = await self.click(owner, general, home, control(page, "stats:add"), ["online"])
             self.assertIn(t("stats.created", channel="")[:10], text_of(page))
             names = [str(channel["name"]) for channel in await self.channels(owner, gid)]
             self.assertIn("👥 • Membres : 4", names)
+            self.assertTrue(any(re.fullmatch(r"🟢 • En ligne : [0-4]", name) for name in names), names)
             self.assertIn(t("stats.category"), names)
 
             page = await self.click(owner, general, home, control(page, "cfg:home"))
@@ -230,6 +252,17 @@ class ToolsAgainstRealServer(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(t(f"themes.channels.{key}"), names)
             roles = [str(entry["name"]) for entry in cast("list[Json]", await server.ok("GET", f"/guilds/{gid}/roles", owner.auth))]
             self.assertIn(t("themes.roles.mentor"), roles)
+            listed = cast("list[Json]", await server.ok("GET", f"/guilds/{gid}/roles", owner.auth))
+            mentor = next(entry for entry in listed if str(entry["name"]) == t("themes.roles.mentor"))
+            self.assertEqual(int(mentor["permissions"]), 0)
+            rooms = {str(channel["name"]): str(channel["id"]) for channel in await self.channels(owner, gid)}
+            rules = cast("list[Json]", await server.ok("GET", f"/channels/{rooms[t('themes.channels.reglement')]}/overwrites", owner.auth))
+            held = {str(entry["target_id"]): entry for entry in rules}
+            self.assertTrue(int(held[gid]["deny"]) & Permissions.SEND_MESSAGES)
+            self.assertTrue(int(held[str(mentor["id"])]["allow"]) & Permissions.SEND_MESSAGES)
+            self.assertTrue(int(held[str(app["bot_id"])]["allow"]) & Permissions.SEND_MESSAGES)
+            writable = cast("list[Json]", await server.ok("GET", f"/channels/{rooms[t('themes.channels.questions')]}/overwrites", owner.auth))
+            self.assertFalse([entry for entry in writable if int(entry["deny"]) & Permissions.SEND_MESSAGES])
 
             wizard = await self.slash(owner, general, known["config"], [{"name": "demarrage", "options": cast("list[Json]", [])}])
             self.assertTrue(section(wizard, "app").get("ephemeral"))

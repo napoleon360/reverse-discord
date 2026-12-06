@@ -16,6 +16,7 @@ import type {
   EditMessage,
   Guild,
   GuildBan,
+  GuildCounts,
   GuildMemberDetail,
   GuildMemberProfile,
   HistoryQuery,
@@ -81,6 +82,7 @@ export const BOT_ROUTES: readonly RouteDescription[] = [
   { method: "GET", path: "/guilds/{id}", helper: "guild" },
   { method: "DELETE", path: "/guilds/{id}/members/me", helper: "leaveGuild" },
   { method: "GET", path: "/guilds/{id}/members", helper: "members" },
+  { method: "GET", path: "/guilds/{id}/counts", helper: "guildCounts" },
   { method: "GET", path: "/guilds/{id}/members/{user_id}", helper: "member" },
   { method: "GET", path: "/guilds/{id}/member-roles", helper: "memberRoles" },
   { method: "GET", path: "/guilds/{id}/channels", helper: "channels" },
@@ -198,6 +200,10 @@ export class RcordApi {
 
   members(guildId: Snowflake): Promise<User[]> {
     return this.rest.get<User[]>(`/guilds/${snowflake(guildId)}/members`);
+  }
+
+  guildCounts(guildId: Snowflake): Promise<GuildCounts> {
+    return this.rest.get<GuildCounts>(`/guilds/${snowflake(guildId)}/counts`);
   }
 
   member(guildId: Snowflake, userId: Snowflake): Promise<GuildMemberDetail> {

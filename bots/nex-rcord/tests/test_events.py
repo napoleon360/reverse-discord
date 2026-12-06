@@ -196,6 +196,9 @@ class EventJourney(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(post.channel_id, GENERAL)
         event = self.events.upcoming(GUILD, 0, 1)[0]
         self.assertEqual((event.starts_at, event.message_id), (START, post.message_id))
+        self.assertIn(f"<t:{START}:F>", rendered(post))
+        self.assertIn(f"<t:{START}:R>", rendered(post))
+        self.assertNotIn("(Europe/Paris)", rendered(post))
         for choice in ("going", "maybe", "declined"):
             self.assertIn(f"nexp:ev:rsvp:{event.event_id}:{choice}", custom_ids(post))
         return event.event_id, post

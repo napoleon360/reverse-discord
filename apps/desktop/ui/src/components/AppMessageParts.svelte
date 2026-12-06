@@ -59,7 +59,10 @@
   }
 
   function entityOf(component: AppComponent): EntitySelectComponent | null {
-    return component.type === "user_select" || component.type === "role_select" || component.type === "channel_select"
+    return component.type === "user_select" ||
+      component.type === "role_select" ||
+      component.type === "mentionable_select" ||
+      component.type === "channel_select"
       ? component
       : null;
   }
@@ -105,6 +108,18 @@
         .filter((role) => role.id !== $app.activeGuildId)
         .map((role) => ({ value: role.id, label: role.name }));
     }
+    if (select.type === "mentionable_select") {
+      return [
+        ...$app.roles
+          .filter((role) => role.id !== $app.activeGuildId)
+          .map((role) => ({ value: role.id, label: `@${role.name}`, hint: "Rôle" })),
+        ...$app.members.map((member) => ({
+          value: member.id,
+          label: displayName(member, member.id),
+          hint: member.bot === true ? "Robot" : "Membre",
+        })),
+      ];
+    }
     return channelChoices($app.channels, select).map((channel) => ({
       value: channel.id,
       label: channel.kind === "category" ? channel.name : `#${channel.name}`,
@@ -118,6 +133,9 @@
     }
     if (select.type === "user_select") {
       return "Choisir un membre…";
+    }
+    if (select.type === "mentionable_select") {
+      return "Choisir un membre ou un rôle…";
     }
     return select.type === "role_select" ? "Choisir un rôle…" : "Choisir un salon…";
   }
@@ -190,7 +208,6 @@
   {@const thumbnail = localMedia(embed.thumbnail?.url)}
   <article
     class="embed"
-    class:with-thumbnail={thumbnail !== null}
     style:border-left-color={color ?? undefined}
     data-testid="rich-embed"
     aria-label={embedText(embed)}
@@ -449,17 +466,13 @@
     overflow-wrap: anywhere;
   }
   .fields {
+    --field-gap: 12px;
+    --field-min: 6.5rem;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px 12px;
-  }
-  .with-thumbnail .fields {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(max(var(--field-min), calc((100% - 2 * var(--field-gap)) / 3)), 1fr));
+    gap: 8px var(--field-gap);
   }
   @container (max-width: 340px) {
-    .fields {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
     .thumbnail {
       width: 56px;
       height: 56px;
@@ -639,7 +652,10 @@
     font-size: 0.75rem;
   }
   .select {
-    min-width: 220px;
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: 25rem;
+    min-width: 0;
   }
   .multi {
     display: flex;

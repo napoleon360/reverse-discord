@@ -86,6 +86,7 @@ DANGEROUS = (
 )
 CAPTCHA_CHANNEL_BITS = VIEW | Permissions.SEND_MESSAGES | Permissions.ATTACH_FILES | Permissions.MANAGE_MESSAGES
 NOTICE_SECONDS = 10.0
+LIST_FORM_MAX = 4000
 SEEN_MAX = 5_000
 RAID_CHECK_EVERY = 5.0
 CAPTCHA_CHECK_EVERY = 5.0
@@ -1140,18 +1141,31 @@ class SecurityCog:
         if rule not in LISTED_RULES:
             raise InvalidArgument("errors.stale_button")
         config = self.security.rule(ctx.guild_id, rule)
-        field = text_field("liste", ctx.t(f"automod.list_labels.{rule}"), placeholder=ctx.t(f"automod.list_placeholders.{rule}"), max_length=4000, paragraph=True, required=False, value="\n".join(config.entries))
-        await ctx.modal(modal(ctx.pid("am", "listsave", rule), ctx.t("automod.list_title"), field))
+        whole = "\n".join(config.entries)
+        placeholder = ctx.t(f"automod.list_placeholders.{rule}")
+        if len(whole) <= LIST_FORM_MAX:
+            field = text_field("liste", ctx.t(f"automod.list_labels.{rule}"), placeholder=placeholder, max_length=LIST_FORM_MAX, paragraph=True, required=False, value=whole)
+            await ctx.modal(modal(ctx.pid("am", "listsave", rule), ctx.t("automod.list_title"), field))
+            return
+        added = text_field("ajouter", ctx.t("automod.list_add", count=len(config.entries)), placeholder=placeholder, max_length=LIST_FORM_MAX, paragraph=True, required=False)
+        removed = text_field("retirer", ctx.t("automod.list_remove"), placeholder=placeholder, max_length=LIST_FORM_MAX, paragraph=True, required=False)
+        await ctx.modal(modal(ctx.pid("am", "listsave", rule, "delta"), ctx.t("automod.list_title"), added, removed))
+
+    async def entries_of(self, ctx: Context, rule: str, raw: str) -> list[str]:
+        return [await self.clean_entry(ctx, rule, part) for part in raw.replace(",", "\n").split("\n") if part.strip()]
 
     async def route_list_save(self, ctx: Context, parts: list[str]) -> None:
         await self._require(ctx)
         rule = self._rule(parts)
-        raw = self._field(ctx, "liste")
-        values = [await self.clean_entry(ctx, rule, part) for part in raw.replace(",", "\n").split("\n") if part.strip()]
+        config = self.security.rule(ctx.guild_id, rule)
+        if parts[1:2] == ["delta"]:
+            dropped = set(await self.entries_of(ctx, rule, self._field(ctx, "retirer")))
+            values = [entry for entry in config.entries if entry not in dropped] + await self.entries_of(ctx, rule, self._field(ctx, "ajouter"))
+        else:
+            values = await self.entries_of(ctx, rule, self._field(ctx, "liste"))
         unique = tuple(dict.fromkeys(values))
         if len(unique) > LIST_MAX:
             raise InvalidArgument("automod.list_full", maximum=LIST_MAX)
-        config = self.security.rule(ctx.guild_id, rule)
         self.save(ctx, replace(config, entries=unique))
         await ctx.replace(await self.rule_panel(ctx, rule, ctx.t("automod.list_saved", count=len(unique))))
 

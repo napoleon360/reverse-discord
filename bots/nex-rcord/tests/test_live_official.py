@@ -3,9 +3,12 @@ from __future__ import annotations
 import asyncio
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import cast
+
+from rcord_bot import Permissions
 
 from nex_rcord.core.i18n import Catalog
 from nex_rcord.migrate_echo import ECHO_REMOVED_AT, SourceError, migrate
@@ -13,6 +16,17 @@ from nex_rcord.migrate_echo import ECHO_REMOVED_AT, SourceError, migrate
 from .live_support import LIVE, REASON, Account, Json, NexProcess, Server, custom_ids, embeds_of, process_alive, section, until
 
 CATALOG = Catalog.load()
+TEMP_VOICE_RIGHTS = (
+    Permissions.VIEW_CHANNEL
+    | Permissions.SEND_MESSAGES
+    | Permissions.ATTACH_FILES
+    | Permissions.ADD_REACTIONS
+    | Permissions.MANAGE_CHANNELS
+    | Permissions.MANAGE_ROLES
+    | Permissions.MOVE_MEMBERS
+    | Permissions.CONNECT
+    | Permissions.SPEAK
+)
 
 
 def t(key: str, **values: object) -> str:
@@ -70,6 +84,19 @@ class OfficialNexAgainstRealServer(unittest.IsolatedAsyncioTestCase):
     async def guild_slash(self, server: Server, account: Account, channel: str, command_id: str, options: list[Json]) -> Json:
         accepted = await server.interact(account, {"type": "command", "channel_id": channel, "command_id": command_id, "options": options})
         return await account.watcher.answer(str(accepted["id"]), 45.0)
+
+    async def panel_update(self, server: Server, account: Account, message: Json, body: Json) -> Json:
+        def same(data: Json) -> bool:
+            return str(data.get("id")) == str(message["id"])
+
+        before = len(account.watcher.matching("MESSAGE_UPDATE", same))
+        await server.interact(account, body)
+
+        async def newer() -> Json | None:
+            found = account.watcher.matching("MESSAGE_UPDATE", same)
+            return found[-1] if len(found) > before else None
+
+        return cast("Json", await until("panel update", newer, 45.0))
 
     async def official_commands(self, server: Server, owner: Account, guild_id: str, names: set[str]) -> dict[str, str] | None:
         listed = cast("list[Json]", await server.ok("GET", f"/guilds/{guild_id}/commands", owner.auth))
@@ -147,6 +174,36 @@ class OfficialNexAgainstRealServer(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(section(listed, "app").get("ephemeral"))
             self.assertIn(f"<@{bob.id}>", text_of(listed))
             self.assertNotIn(token, nex.text)
+
+            hub = str((await server.ok("POST", f"/guilds/{gid}/channels", alice.auth, {"name": "Créer un salon", "kind": "voice"}))["id"])
+            seats = cast("list[Json]", await server.ok("GET", f"/guilds/{gid}/member-roles", alice.auth))
+            seat = next(str(role) for entry in seats if str(entry["user_id"]) == str(bot["id"]) for role in cast("list[object]", entry["role_ids"]))
+            await server.ok("PATCH", f"/guilds/{gid}/roles/{seat}", alice.auth, {"permissions": int(TEMP_VOICE_RIGHTS), "position": 10})
+            tuned = cast("dict[str, str]", await until("config command", lambda: self.official_commands(server, alice, gid, {"config"}), 60.0))
+            home = await self.guild_slash(server, alice, general, tuned["config"], [{"name": "voir", "options": cast("list[Json]", [])}])
+            pressed: Json = {"type": "component", "channel_id": general, "message_id": home["id"]}
+            page = await self.panel_update(server, alice, home, {**pressed, "custom_id": control(home, "cfg:community"), "values": ["vocaux"]})
+            page = await self.panel_update(server, alice, home, {**pressed, "custom_id": control(page, "tvc:hubs"), "values": [hub]})
+            self.assertIn(t("tempvoice.hubs_set", count=1), text_of(page))
+            asked = await server.interact(alice, {**pressed, "custom_id": control(page, "tvc:template")})
+            form = await alice.watcher.seek("INTERACTION_MODAL_CREATE", lambda data: data.get("interaction_id") == asked["id"])
+            page = await self.panel_update(server, alice, home, {"type": "modal_submit", "modal_id": form["id"], "values": [{"custom_id": "modele", "value": "{game} · {user}"}]})
+            self.assertIn("{game} devient le jeu que le membre partage sur les serveurs", text_of(page))
+            playing = {"kind": "playing", "name": "Hades", "started_at": int(time.time() * 1000) - 60_000}
+            await bob.watcher.socket.send_text(json.dumps({"op": 3, "d": {"activities": [playing], "activities_in_guilds": True}}))
+
+            async def shared() -> bool | None:
+                seen = cast("Json", await server.ok("GET", f"/guilds/{gid}/members/{bob.id}/activities", alice.auth))
+                return True if [str(entry["name"]) for entry in cast("list[Json]", seen["activities"])] == ["Hades"] else None
+
+            await until("an activity shared with servers", shared, 30.0)
+            await server.ok("POST", "/voice/join", bob.auth, {"guild_id": gid, "channel_id": hub})
+
+            async def named() -> str | None:
+                rooms = cast("list[Json]", await server.ok("GET", f"/guilds/{gid}/channels", alice.auth))
+                return next((str(entry["name"]) for entry in rooms if str(entry["name"]).startswith("Hades · ")), None)
+
+            await until("a temporary channel named after the shared game", named, 45.0)
 
             status, _ = await asyncio.to_thread(server.call, "PUT", "/users/@me/afk", bob.auth, {"reason": "Absent", "duration_secs": 3600})
             self.assertEqual(status, 404)

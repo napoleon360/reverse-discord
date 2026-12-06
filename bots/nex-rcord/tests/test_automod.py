@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import unittest
-from typing import cast
+from typing import Any, cast
 
 from rcord_bot.models import Message
 
@@ -20,7 +20,7 @@ from nex_rcord.core.events import edit_event
 from nex_rcord.core.guilds import StoredMessage
 from nex_rcord.core.security_store import SecurityStore
 
-from .slash import Panels
+from .slash import Panels, Reply
 from .support import CATEGORY, CHIEF, GENERAL, GUILD, LOGS, MEMBER, MODERATOR, NESTED, OWNER, PRIVATE, THREAD_PARENT, VERIFY
 
 
@@ -242,6 +242,48 @@ class Preview(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.world.guilds.deleted, [])
         again = await self.panels.click(OWNER, reply.control("am:test")["custom_id"])
         self.assertEqual(again.kind, "modal")
+
+    async def open_list(self) -> Reply:
+        home = await self.panels.slash(OWNER, "config automod voir")
+        panel = await self.panels.click(OWNER, home.control("am:rule")["custom_id"], ["words"])
+        form = await self.panels.click(OWNER, panel.control("am:list")["custom_id"])
+        self.assertEqual(form.kind, "modal")
+        return form
+
+    def inputs(self, form: Reply) -> dict[str, dict[str, Any]]:
+        return {str(entry["custom_id"]): entry for entry in form.body["components"]}
+
+    async def test_a_short_list_is_edited_whole(self) -> None:
+        store = SecurityStore(self.world.store)
+        store.save_rule(GUILD, rule("words", entries=("zut", "flute")))
+        form = await self.open_list()
+        inputs = self.inputs(form)
+        self.assertEqual(list(inputs), ["liste"])
+        self.assertEqual(inputs["liste"]["value"], "zut" + chr(10) + "flute")
+        saved = await self.panels.submit(OWNER, str(form.body["custom_id"]), {"liste": "zut, crotte" + chr(10) + "zut"})
+        self.assertIn(self.world.catalog.text("fr", "automod.list_saved", count=2), saved.text)
+        self.assertEqual(store.rule(GUILD, "words").entries, ("zut", "crotte"))
+
+    async def test_a_list_too_long_for_the_form_is_edited_by_additions_and_removals_without_loss(self) -> None:
+        store = SecurityStore(self.world.store)
+        entries = tuple(f"mot{index:02d}" + "x" * 80 for index in range(90))
+        store.save_rule(GUILD, rule("words", entries=entries))
+        self.assertGreater(len(chr(10).join(entries)), 4000)
+        form = await self.open_list()
+        inputs = self.inputs(form)
+        self.assertEqual(list(inputs), ["ajouter", "retirer"])
+        self.assertEqual([entry.get("value") for entry in inputs.values()], [None, None])
+        saved = await self.panels.submit(OWNER, str(form.body["custom_id"]), {"ajouter": "nouveau, " + entries[3], "retirer": entries[0] + chr(10) + entries[89]})
+        self.assertIn(self.world.catalog.text("fr", "automod.list_saved", count=89), saved.text)
+        kept = store.rule(GUILD, "words").entries
+        self.assertEqual(kept, (*entries[1:89], "nouveau"))
+        form = await self.open_list()
+        full = await self.panels.submit(OWNER, str(form.body["custom_id"]), {"ajouter": chr(10).join(f"plus{index}" for index in range(12)), "retirer": ""})
+        self.assertIn("100", full.text)
+        self.assertEqual(store.rule(GUILD, "words").entries, kept)
+        untouched = await self.panels.submit(OWNER, str(form.body["custom_id"]), {"ajouter": "", "retirer": ""})
+        self.assertIn(self.world.catalog.text("fr", "automod.list_saved", count=89), untouched.text)
+        self.assertEqual(store.rule(GUILD, "words").entries, kept)
 
     async def test_the_preview_is_refused_to_a_member(self) -> None:
         reply = await self.panels.slash(MEMBER, "config automod tester", texte="bonjour")

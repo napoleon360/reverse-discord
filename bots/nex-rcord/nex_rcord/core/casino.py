@@ -10,6 +10,7 @@ RANKS: Final = ("A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"
 SUITS: Final = ("♠", "♥", "♦", "♣")
 DECKS: Final = 2
 DEALER_STAND: Final = 17
+HANDS_MAX: Final = 2
 RED_NUMBERS: Final = frozenset({1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36})
 ROULETTE_BETS: Final[dict[str, int]] = {"rouge": 2, "noir": 2, "pair": 2, "impair": 2, "manque": 2, "passe": 2}
 NUMBER_PAYOUT: Final = 36
@@ -63,19 +64,28 @@ def new_deck(rng: random.Random) -> list[str]:
 @dataclass
 class Blackjack:
     deck: list[str]
-    player: list[str] = field(default_factory=lambda: [])
+    hands: list[list[str]] = field(default_factory=lambda: [[]])
     dealer: list[str] = field(default_factory=lambda: [])
-    doubled: bool = False
+    doubled: list[bool] = field(default_factory=lambda: [False])
+    active: int = 0
     done: bool = False
 
     @classmethod
     def deal(cls, rng: random.Random) -> Blackjack:
         game = cls(new_deck(rng))
-        game.player = [game.draw(), game.draw()]
+        game.hands = [[game.draw(), game.draw()]]
         game.dealer = [game.draw(), game.draw()]
         if is_blackjack(game.player) or is_blackjack(game.dealer):
             game.done = True
         return game
+
+    @property
+    def player(self) -> list[str]:
+        return self.hands[self.active]
+
+    @property
+    def is_split(self) -> bool:
+        return len(self.hands) > 1
 
     def draw(self) -> str:
         return self.deck.pop()
@@ -88,28 +98,59 @@ class Blackjack:
             self.stand()
 
     def can_double(self) -> bool:
-        return not self.done and len(self.player) == 2 and not self.doubled
+        return not self.done and len(self.player) == 2 and not self.doubled[self.active]
 
     def double(self) -> None:
         if not self.can_double():
             raise InvalidArgument("casino.double_refused")
-        self.doubled = True
+        self.doubled[self.active] = True
         self.player.append(self.draw())
         self.stand()
 
+    def can_split(self) -> bool:
+        return not self.done and not self.is_split and len(self.player) == 2 and card_value(self.player[0]) == card_value(self.player[1])
+
+    def split(self) -> None:
+        if not self.can_split():
+            raise InvalidArgument("casino.split_refused")
+        first, second = self.player
+        self.hands = [[first, self.draw()], [second, self.draw()]]
+        self.doubled = [False, False]
+        self.active = 0
+        if first.startswith("A"):
+            self.finish()
+        elif hand_value(self.player) >= 21:
+            self.stand()
+
     def stand(self) -> None:
-        if hand_value(self.player) <= 21:
+        while self.active < len(self.hands) - 1:
+            self.active += 1
+            if hand_value(self.player) < 21:
+                return
+        self.finish()
+
+    def finish(self) -> None:
+        if any(hand_value(hand) <= 21 for hand in self.hands):
             while hand_value(self.dealer) < DEALER_STAND:
                 self.dealer.append(self.draw())
         self.done = True
 
-    def outcome(self) -> str:
-        player, dealer = hand_value(self.player), hand_value(self.dealer)
-        if is_blackjack(self.player) and not is_blackjack(self.dealer):
+    def abandon(self) -> None:
+        if not self.done:
+            self.finish()
+
+    def stakes(self, stake: int) -> list[int]:
+        return [stake * 2 if doubled else stake for doubled in self.doubled]
+
+    def outcome_of(self, index: int) -> str:
+        hand = self.hands[index]
+        player, dealer = hand_value(hand), hand_value(self.dealer)
+        natural = not self.is_split and is_blackjack(hand)
+        if natural and not is_blackjack(self.dealer):
             return "blackjack"
         if player > 21:
             return "bust"
-        if is_blackjack(self.dealer) and not is_blackjack(self.player):
+        if is_blackjack(self.dealer) and not natural:
             return "lose"
         if dealer > 21 or player > dealer:
             return "win"
@@ -117,22 +158,40 @@ class Blackjack:
             return "push"
         return "lose"
 
-    def payout(self, stake: int) -> int:
-        result = self.outcome()
+    def outcome(self) -> str:
+        return self.outcome_of(0)
+
+    def payout_of(self, index: int, stake: int) -> int:
+        result = self.outcome_of(index)
+        wagered = self.stakes(stake)[index]
         if result == "blackjack":
-            return stake * 5 // 2
+            return wagered * 5 // 2
         if result == "win":
-            return stake * 2
+            return wagered * 2
         if result == "push":
-            return stake
+            return wagered
         return 0
 
+    def payout(self, stake: int) -> int:
+        return sum(self.payout_of(index, stake) for index in range(len(self.hands)))
+
     def to_state(self) -> dict[str, object]:
-        return {"deck": self.deck, "player": self.player, "dealer": self.dealer, "doubled": self.doubled, "done": self.done}
+        return {"deck": self.deck, "hands": self.hands, "dealer": self.dealer, "doubled": self.doubled, "active": self.active, "done": self.done}
 
     @classmethod
     def from_state(cls, state: dict[str, object]) -> Blackjack:
-        return cls(_cards(state.get("deck")), _cards(state.get("player")), _cards(state.get("dealer")), bool(state.get("doubled")), bool(state.get("done")))
+        raw_hands = state.get("hands")
+        if isinstance(raw_hands, list) and raw_hands:
+            hands = [_cards(entry) for entry in cast("list[object]", raw_hands)][:HANDS_MAX]
+            raw_doubled = state.get("doubled")
+            flags = [bool(entry) for entry in cast("list[object]", raw_doubled)] if isinstance(raw_doubled, list) else []
+            doubled = [index < len(flags) and flags[index] for index in range(len(hands))]
+        else:
+            hands = [_cards(state.get("player"))]
+            doubled = [state.get("doubled") is True]
+        raw_active = state.get("active")
+        active = raw_active if isinstance(raw_active, int) and not isinstance(raw_active, bool) and 0 <= raw_active < len(hands) else 0
+        return cls(_cards(state.get("deck")), hands, _cards(state.get("dealer")), doubled, active, bool(state.get("done")))
 
 
 def _cards(value: object) -> list[str]:

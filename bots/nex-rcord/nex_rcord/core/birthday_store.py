@@ -6,7 +6,9 @@ from typing import Final, cast
 from .community import Birthday
 from .store import Store
 
-SETTINGS_COLUMNS: Final = frozenset({"channel_id", "hour", "role_id"})
+SETTINGS_COLUMNS: Final = frozenset({"channel_id", "hour", "role_id", "message"})
+MESSAGE_MAX: Final = 500
+MESSAGE_VARIABLES: Final[tuple[str, ...]] = ("user", "age")
 ROLE_ATTEMPTS_MAX: Final = 5
 ROLE_RETRY: Final = 900
 
@@ -17,6 +19,7 @@ class BirthdaySettings:
     channel_id: str | None = None
     hour: int = 9
     role_id: str | None = None
+    message: str | None = None
 
     @property
     def active(self) -> bool:
@@ -41,7 +44,7 @@ class BirthdayStore:
         row = self.db.one("SELECT * FROM birthday_settings WHERE guild_id = ?", (guild_id,))
         if row is None:
             return BirthdaySettings(guild_id)
-        return BirthdaySettings(guild_id, cast("str | None", row["channel_id"]), int(row["hour"]), cast("str | None", row["role_id"]))
+        return BirthdaySettings(guild_id, cast("str | None", row["channel_id"]), int(row["hour"]), cast("str | None", row["role_id"]), cast("str | None", row["message"]))
 
     def update(self, guild_id: str, **values: object) -> BirthdaySettings:
         unknown = set(values) - SETTINGS_COLUMNS
@@ -59,7 +62,7 @@ class BirthdayStore:
         rows = self.db.all(
             "SELECT b.* FROM birthday_settings b JOIN guild_settings g ON g.guild_id = b.guild_id WHERE g.left_at IS NULL AND (b.channel_id IS NOT NULL OR b.role_id IS NOT NULL) ORDER BY b.guild_id"
         )
-        return [BirthdaySettings(str(row["guild_id"]), cast("str | None", row["channel_id"]), int(row["hour"]), cast("str | None", row["role_id"])) for row in rows]
+        return [BirthdaySettings(str(row["guild_id"]), cast("str | None", row["channel_id"]), int(row["hour"]), cast("str | None", row["role_id"]), cast("str | None", row["message"])) for row in rows]
 
     def save(self, guild_id: str, user_id: str, birthday: Birthday) -> None:
         with self.db.transaction():

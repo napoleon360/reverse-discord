@@ -255,6 +255,8 @@ async function sweep(harness: Harness, cast: Cast): Promise<void> {
     assert.ok((await api.guilds()).some((entry) => entry.id === guild.id));
     assert.equal((await api.guild(guild.id)).owner_id, owner.id);
     assert.ok((await api.members(guild.id)).some((member) => member.id === alice.id));
+    const counts = await api.guildCounts(guild.id);
+    assert.ok(counts.member_count >= 2 && counts.online_count <= counts.member_count, JSON.stringify(counts));
     assert.deepEqual((await api.member(guild.id, alice.id)).role_ids, []);
     assert.ok((await api.memberRoles(guild.id)).some((entry) => entry.user_id === app.botId && entry.role_ids.includes(app.roleId)));
     assert.ok((await api.channels(guild.id)).length >= 2);

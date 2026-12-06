@@ -152,7 +152,7 @@ class MusicAgainstRealServer(unittest.IsolatedAsyncioTestCase):
 
             started = await self.command(alpha, t1, known1, "music", "radio", station="lofi")
             self.assertTrue(section(started, "app").get("ephemeral"))
-            self.assertIn(t("music.player_posted"), text_of(started))
+            self.assertIn(t("music.stations.lofi"), text_of(started))
             panel1 = await self.controller(alpha, t1)
             self.assertIn(t("music.stations.lofi"), text_of(panel1))
             await self.command(beta, t2, known2, "music", "radio", station="pluie")
@@ -176,8 +176,8 @@ class MusicAgainstRealServer(unittest.IsolatedAsyncioTestCase):
             await alpha.watcher.seek("MESSAGE_UPDATE", edited, 20.0)
             self.assertGreater((await self.pace(bot_id, v1))[v1], 40.0)
 
-            volume = await self.command(alpha, t1, known1, "music", "volume", valeur=100)
-            self.assertIn("100 %", text_of(volume))
+            volume = await self.command(alpha, t1, known1, "music", "volume", valeur=150)
+            self.assertIn("150 %", text_of(volume))
             if ffmpeg == "aucun":
                 self.assertIn(t("music.volume_needs_ffmpeg"), text_of(volume))
             else:

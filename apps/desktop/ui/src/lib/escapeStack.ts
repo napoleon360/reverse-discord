@@ -1,4 +1,5 @@
 import type { ActionReturn } from "svelte/action";
+import { holds } from "./portal";
 
 type Layer = { node: HTMLElement; close: () => void };
 
@@ -6,7 +7,7 @@ const layers: Layer[] = [];
 
 function holdsFocus(layer: Layer): boolean {
   const focused = document.activeElement;
-  return focused === null || focused === document.body || layer.node.contains(focused);
+  return focused === null || focused === document.body || holds(layer.node, focused);
 }
 
 function onKeydown(event: KeyboardEvent): void {

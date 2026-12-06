@@ -61,7 +61,7 @@ class MusicCommands(unittest.IsolatedAsyncioTestCase):
         posted = self.panels.world.sender.posts[-1]
         self.assertEqual(posted.channel_id, CHANNEL)
         ids = str([cast("Any", row).to_dict() for row in posted.components])
-        for action in ("mu:station", "mu:pause", "mu:skip", "mu:stop", "mu:like", "mu:queue", "mu:back", "mu:fwd", "mu:voldown", "mu:volup", "mu:leave", "mu:filter"):
+        for action in ("mu:station", "mu:pause", "mu:skip", "mu:stop", "mu:loop", "mu:shuffle", "mu:like", "mu:add", "mu:queue", "mu:back", "mu:fwd", "mu:voldown", "mu:volup", "mu:leave", "mu:filter"):
             self.assertIn(f"nexp:{action}", ids, action)
         player = self.player()
         current = player.current
@@ -70,7 +70,11 @@ class MusicCommands(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((player.text_channel_id, player.controller_id), (CHANNEL, posted.message_id))
         await until(lambda: player.position_ms > 0, 50_000)
         self.assertIn("Lofi calme", reply.text)
-        again = await self.slash(OTHER, "music radio")
+        listed = await self.slash(OTHER, "music radio")
+        self.assertTrue(listed.ephemeral)
+        self.assertIs(self.panels.world.sender.posts[-1], posted)
+        self.assertEqual(len(listed.option_values("mu:radiopick")), 4)
+        again = await self.slash(OTHER, "music nowplaying")
         self.assertTrue(again.ephemeral)
         replaced = self.panels.world.sender.posts[-1]
         self.assertNotEqual(replaced.message_id, posted.message_id)

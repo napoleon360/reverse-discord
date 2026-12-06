@@ -626,6 +626,17 @@ pub struct InviteInfo {
     pub created_at: i64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildCounts {
+    pub member_count: i64,
+    pub online_count: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberActivities {
+    pub activities: Vec<crate::presence::UserActivity>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InvitePreview {
     pub code: String,

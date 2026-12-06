@@ -29,7 +29,7 @@ from ..core.casino import (
 )
 from ..core.casino_store import CasinoStore, Game, Result, Stale, Stats
 from ..core.commands import Args, Command, Context, Param
-from ..core.economy import AMOUNT_MAX, money
+from ..core.economy import AMOUNT_MAX, money, parse_amount
 from ..core.economy_store import EcoSettings
 from ..core.errors import InvalidArgument, NotFound
 from ..core.host import Host
@@ -79,11 +79,14 @@ def cards_text(cards: list[str]) -> str:
     return " ".join(f"`{card}`" for card in cards)
 
 
-def parse_stake(raw: str) -> int:
-    text = raw.strip().replace(" ", "").replace(chr(0x202F), "")
-    if not text.isdigit() or not 1 <= int(text) <= AMOUNT_MAX:
+def parse_stake(raw: str, wallet: int, highest: int) -> int:
+    try:
+        stake = parse_amount(raw, min(max(0, wallet), highest))
+    except InvalidArgument as error:
+        raise InvalidArgument("casino.stake_invalid") from error
+    if stake < 1:
         raise InvalidArgument("casino.stake_invalid")
-    return int(text)
+    return stake
 
 
 class CasinoCog:
@@ -187,8 +190,9 @@ class CasinoCog:
         return "" if ctx.interaction is None else (ctx.interaction.field(name) or "")
 
     async def route_menu_play(self, ctx: Context, parts: list[str]) -> None:
+        settings = self.require(ctx)
         game = parts[0] if parts and parts[0] in GAMES else "blackjack"
-        stake = parse_stake(self.field(ctx, "mise"))
+        stake = parse_stake(self.field(ctx, "mise"), self.bank.economy.account(ctx.guild_id, ctx.author_id).wallet, settings.bet_max)
         if game == "blackjack":
             await self.start_blackjack(ctx, stake)
         elif game == "roulette":
@@ -205,13 +209,22 @@ class CasinoCog:
 
     def blackjack_embed(self, voice: Voice, settings: EcoSettings, user_id: str, bj: Blackjack, stake: int, payout: int | None, note: str | None = None) -> EmbedBuilder:
         dealer = cards_text(bj.dealer) + f" ({hand_value(bj.dealer)})" if bj.done else f"`{bj.dealer[0]}` `{HIDDEN}`"
-        fields = [
-            Field(voice.t("casino.your_hand"), f"{cards_text(bj.player)} ({hand_value(bj.player)})", True),
-            Field(voice.t("casino.dealer_hand"), dealer, True),
-            Field(voice.t("casino.stake"), self.coins(voice, stake, settings), True),
-        ]
-        if payout is None:
+        fields: list[Field] = []
+        if bj.is_split:
+            for index, hand in enumerate(bj.hands):
+                key = "casino.bj_hand_active" if payout is None and index == bj.active else "casino.bj_hand"
+                fields.append(Field(voice.t(key, number=index + 1), f"{cards_text(hand)} ({hand_value(hand)})", True))
+        else:
+            fields.append(Field(voice.t("casino.your_hand"), f"{cards_text(bj.player)} ({hand_value(bj.player)})", True))
+        fields.append(Field(voice.t("casino.dealer_hand"), dealer, True))
+        fields.append(Field(voice.t("casino.stake"), self.coins(voice, stake, settings), True))
+        if payout is None and bj.is_split:
+            description = voice.t("casino.bj_turn_hand", player=f"<@{user_id}>", number=bj.active + 1, count=len(bj.hands))
+        elif payout is None:
             description = voice.t("casino.bj_turn", player=f"<@{user_id}>")
+        elif bj.is_split:
+            verdicts = [voice.t("casino.bj_hand_outcome", number=index + 1, outcome=voice.t(f"casino.bj_outcomes.{bj.outcome_of(index)}")) for index in range(len(bj.hands))]
+            description = lines(note, *verdicts, self.result_line(voice, payout, stake, settings))
         else:
             description = lines(note, voice.t(f"casino.bj_outcomes.{bj.outcome()}"), self.result_line(voice, payout, stake, settings))
         return self.casino_card(voice, f"{GAME_EMOJIS['blackjack']} {voice.t('casino.games.blackjack')}", description, fields)
@@ -222,6 +235,7 @@ class CasinoCog:
             button("primary", ctx.pid("bj", "hit", game.game_id, game.version), ctx.t("casino.hit")),
             button("secondary", ctx.pid("bj", "stand", game.game_id, game.version), ctx.t("casino.stand")),
             button("success", ctx.pid("bj", "double", game.game_id, game.version), ctx.t("casino.double"), disabled=not bj.can_double() or wallet < game.stake),
+            button("success", ctx.pid("bj", "split", game.game_id, game.version), ctx.t("casino.split"), disabled=not bj.can_split() or wallet < game.stake),
         )
         return [] if row is None else [row]
 
@@ -263,12 +277,15 @@ class CasinoCog:
             elif action == "double":
                 bj.double()
                 current = self.casino.advance(game, bj.to_state(), now, now + BLACKJACK_SECONDS, extra=game.stake)
+            elif action == "split":
+                bj.split()
+                current = self.casino.advance(game, bj.to_state(), now, now + BLACKJACK_SECONDS, extra=game.stake)
             else:
                 bj.stand()
                 current = self.casino.advance(game, bj.to_state(), now, now + BLACKJACK_SECONDS)
             payout = None
             if bj.done:
-                payout = bj.payout(current.pot)
+                payout = bj.payout(current.stake)
                 self.casino.settle(current, [Result(current.user_id, current.pot, payout)], now)
         embed = self.blackjack_embed(self.voice(ctx), settings, game.user_id, bj, current.pot, payout)
         rows = [] if bj.done else self.blackjack_rows(ctx, current, bj, settings)
@@ -282,6 +299,9 @@ class CasinoCog:
 
     async def route_double(self, ctx: Context, parts: list[str]) -> None:
         await self.route_blackjack(ctx, parts, "double")
+
+    async def route_split(self, ctx: Context, parts: list[str]) -> None:
+        await self.route_blackjack(ctx, parts, "split")
 
     async def slash_blackjack(self, ctx: Context, args: Args) -> None:
         await self.start_blackjack(ctx, args.integer("mise") or 0)
@@ -564,9 +584,8 @@ class CasinoCog:
         voice = self.guild_voice(game.guild_id)
         if game.kind == "blackjack":
             bj = Blackjack.from_state(game.state)
-            if not bj.done:
-                bj.stand()
-            payout = bj.payout(game.pot)
+            bj.abandon()
+            payout = bj.payout(game.stake)
             self.casino.settle(game, [Result(game.user_id, game.pot, payout)], now)
             return self.blackjack_embed(voice, settings, game.user_id, bj, game.pot, payout, voice.t("casino.bj_expired"))
         if game.kind == "race":
@@ -602,6 +621,7 @@ def setup(host: Host) -> None:
     registry.route("bj:hit", cog.route_hit)
     registry.route("bj:stand", cog.route_stand)
     registry.route("bj:double", cog.route_double)
+    registry.route("bj:split", cog.route_split)
     registry.route("rl:bet", cog.route_roulette_bet)
     registry.route("rl:numform", cog.route_roulette_form, answer="modal")
     registry.route("rl:num", cog.route_roulette_number)

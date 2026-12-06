@@ -99,7 +99,7 @@ class OwnerCog:
         members = 0
         for guild_id in present[:COUNTED_GUILDS]:
             try:
-                members += (await count_members(self.guilds, guild_id)).members
+                members += (await count_members(self.guilds, guild_id, online=False)).members
             except RcordApiError as error:
                 self.log.info("members of %s not counted: %s", guild_id, error)
         counted = ctx.t("owner.members_partial", members=members, guilds=COUNTED_GUILDS) if len(present) > COUNTED_GUILDS else str(members)

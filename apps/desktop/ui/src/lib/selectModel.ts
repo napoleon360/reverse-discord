@@ -122,22 +122,46 @@ export function selectAction(event: SelectKey, open: boolean): SelectAction | nu
   }
 }
 
-export type SelectPlacement = { top: number; left: number; width: number; maxHeight: number; above: boolean };
+export const SELECT_GAP = 4;
+export const SELECT_MARGIN = 8;
+export const SELECT_WIDTH_MIN = 160;
+export const SELECT_HEIGHT_MIN = 96;
+
+export type SelectPlacement = {
+  top: number | null;
+  bottom: number | null;
+  left: number;
+  width: number;
+  maxHeight: number;
+  above: boolean;
+};
 
 export function placeList(
   anchor: { top: number; bottom: number; left: number; width: number },
   viewport: { width: number; height: number },
   wanted: number,
-  gap = 4,
-  margin = 8,
+  content: number = wanted,
 ): SelectPlacement {
-  const below = viewport.height - anchor.bottom - gap - margin;
-  const over = anchor.top - gap - margin;
-  const above = below < Math.min(wanted, 160) && over > below;
-  const room = Math.max(above ? over : below, 96);
-  const maxHeight = Math.min(wanted, room);
-  const width = Math.min(Math.max(anchor.width, 160), viewport.width - margin * 2);
-  const left = Math.min(Math.max(anchor.left, margin), Math.max(viewport.width - width - margin, margin));
-  const top = above ? Math.max(anchor.top - gap - maxHeight, margin) : anchor.bottom + gap;
-  return { top, left, width, maxHeight, above };
+  const needed = Math.min(wanted, content > 0 ? content : wanted);
+  const below = viewport.height - anchor.bottom - SELECT_GAP - SELECT_MARGIN;
+  const over = anchor.top - SELECT_GAP - SELECT_MARGIN;
+  const above = below < needed && over > below;
+  const maxHeight = Math.min(wanted, Math.max(above ? over : below, SELECT_HEIGHT_MIN));
+  const width = Math.min(Math.max(anchor.width, SELECT_WIDTH_MIN), Math.max(viewport.width - SELECT_MARGIN * 2, 0));
+  const left = Math.min(Math.max(anchor.left, SELECT_MARGIN), Math.max(viewport.width - width - SELECT_MARGIN, SELECT_MARGIN));
+  return {
+    top: above ? null : anchor.bottom + SELECT_GAP,
+    bottom: above ? viewport.height - anchor.top + SELECT_GAP : null,
+    left,
+    width,
+    maxHeight,
+    above,
+  };
+}
+
+export function clippedBy(
+  anchor: { top: number; bottom: number; left: number; right: number },
+  frame: { top: number; bottom: number; left: number; right: number },
+): boolean {
+  return anchor.bottom <= frame.top || anchor.top >= frame.bottom || anchor.right <= frame.left || anchor.left >= frame.right;
 }

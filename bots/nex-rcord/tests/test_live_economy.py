@@ -6,8 +6,9 @@ import random
 import signal
 import tempfile
 import unittest
+from collections.abc import MutableSequence
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from rcord_bot import Intents, Permissions
 
@@ -22,6 +23,23 @@ SEED = 2053
 BOT_PERMISSIONS = Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES | Permissions.ATTACH_FILES | Permissions.MANAGE_ROLES | Permissions.MANAGE_GUILD
 INTENTS = Intents.GUILDS | Intents.GUILD_MEMBERS | Intents.GUILD_MESSAGES
 COOLDOWN = 3.2
+PAIR_DEAL = ("8♠", "8♥", "10♦", "7♣", "K♠", "K♥")
+
+
+class StackedDeck(random.Random):
+    def __init__(self, seed: int) -> None:
+        super().__init__(seed)
+        self.top: tuple[str, ...] = ()
+
+    def shuffle(self, x: MutableSequence[Any]) -> None:
+        super().shuffle(x)
+        wanted = self.top
+        if not wanted or any(card not in x for card in wanted):
+            return
+        self.top = ()
+        for card in wanted:
+            x.remove(card)
+        x.extend(reversed(wanted))
 
 
 def text_of(message: Json) -> str:
@@ -129,7 +147,8 @@ class EconomyAgainstRealServer(unittest.IsolatedAsyncioTestCase):
 
             root = Path(folder.name) / "nex"
             settings = Settings.from_env({"NEX_TOKEN": str(app["token"]), "NEX_INSTANCE_URL": server.base, "NEX_ALLOW_INSECURE": "1", "NEX_DATA_DIR": str(root / "data"), "NEX_LOG_DIR": str(root / "logs"), "NEX_LOG_LEVEL": "INFO"}, root)
-            nex = Nex(settings, console_logs=False, randomness=random.Random(SEED))
+            deck = StackedDeck(SEED)
+            nex = Nex(settings, console_logs=False, randomness=deck)
             task = asyncio.get_running_loop().create_task(nex.run())
             self.known = cast("dict[str, str]", await until("Nex commands", lambda: self.known_commands(owner, gid, str(app["id"])), 60.0))
 
@@ -195,6 +214,24 @@ class EconomyAgainstRealServer(unittest.IsolatedAsyncioTestCase):
                 stood = await self.press_in_place(camille, general, hand, control(hand, "bj:stand"))
                 self.assertEqual(custom_ids(stood), [])
                 self.assertEqual(footer_of(stood), footer)
+            await asyncio.sleep(COOLDOWN)
+            deck.top = PAIR_DEAL
+            pair = await self.command(camille, general, "casino", "blackjack", mise=20)
+            self.assertIn("`8♠` `8♥` (16)", text_of(pair))
+            halves = await self.press_in_place(camille, general, pair, control(pair, "bj:split"))
+            self.assertIn(t("casino.bj_hand_active", number=1), text_of(halves))
+            self.assertIn(t("casino.bj_hand", number=2), text_of(halves))
+            self.assertIn("`8♠` `K♠` (18)", text_of(halves))
+            self.assertIn("`8♥` `K♥` (18)", text_of(halves))
+            self.assertIn(t("casino.bj_turn_hand", player=f"<@{camille.id}>", number=1, count=2), text_of(halves))
+            second = await self.press_in_place(camille, general, pair, control(halves, "bj:stand"))
+            self.assertIn(t("casino.bj_hand_active", number=2), text_of(second))
+            settled = await self.press_in_place(camille, general, pair, control(second, "bj:stand"))
+            self.assertEqual(custom_ids(settled), [])
+            for number in (1, 2):
+                self.assertIn(t("casino.bj_hand_outcome", number=number, outcome=t("casino.bj_outcomes.win")), text_of(settled))
+            self.assertIn(t("casino.won", amount="40 \U0001FA99"), text_of(settled))
+            self.assertEqual(footer_of(settled), footer)
             invite = await self.command(camille, general, "casino", "pile-ou-face", mise=50, adversaire=dominique.id)
             self.assertFalse(section(invite, "app").get("ephemeral"))
             self.assertEqual(str(invite.get("content", "")), f"<@{dominique.id}>")

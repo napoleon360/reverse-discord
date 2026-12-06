@@ -73,6 +73,7 @@ AUTOROLE_EMOJI = "\U0001F3F7️"
 RULES_EMOJI = "\U0001F4DC"
 PANEL_EMOJI = "\U0001F39B️"
 AVATAR_SIZE = 172
+CARD_LINE_MAX = 240
 KindRoute = Callable[[Context, list[str], str], Awaitable[None]]
 
 
@@ -161,7 +162,7 @@ class WelcomeCog:
         data = CardData(
             title=self.catalog.text(locale, f"welcome.card_{kind}_title"),
             subtitle=sample.name,
-            lines=(truncate(line, 120), self.catalog.text(locale, f"welcome.card_{kind}_count", server=server, number=ordinal(count, locale), count=count)),
+            lines=(truncate(line, CARD_LINE_MAX), self.catalog.text(locale, f"welcome.card_{kind}_count", server=server, number=ordinal(count, locale), count=count)),
             initials=initials_of(sample.name),
             avatar=avatar,
             accent=(92, 148, 13),

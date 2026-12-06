@@ -1,4 +1,5 @@
 import type { ActionReturn } from "svelte/action";
+import { holds } from "./portal";
 
 export type FocusTrapOptions = {
   active?: boolean;
@@ -58,7 +59,7 @@ function focusableIn(containers: HTMLElement[]): HTMLElement[] {
 }
 
 function inside(containers: HTMLElement[], target: Element | null): boolean {
-  return target !== null && containers.some((container) => container.contains(target));
+  return target !== null && containers.some((container) => holds(container, target));
 }
 
 export function focusTrap(node: HTMLElement, initialOptions: FocusTrapOptions = {}): ActionReturn<FocusTrapOptions> {

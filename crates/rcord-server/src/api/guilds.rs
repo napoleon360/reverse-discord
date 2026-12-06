@@ -3,12 +3,13 @@ use super::users::removal_only;
 use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::presence::Viewer;
 use crate::gateway::{presence, voice_state};
 use crate::state::AppState;
 use crate::storage::local_fs;
 use axum::extract::{Path, State};
 use axum::Json;
-use rcord_db::repos::{emojis, guilds, instance, users};
+use rcord_db::repos::{emojis, guilds, instance, official_bot, users};
 use rcord_proto::discovery::{GuildTemplate, TemplateChannel};
 use rcord_proto::gateway::{
     GuildCreateEvent, GuildDeleteEvent, GuildMemberAddEvent, GuildMemberRemoveEvent, GUILD_DELETE,
@@ -17,8 +18,8 @@ use rcord_proto::gateway::{
 use rcord_proto::ids::{GuildId, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{
-    Channel, ChannelType, CreateGuildRequest, Guild, TransferOwnershipRequest, UpdateGuildRequest,
-    User,
+    Channel, ChannelType, CreateGuildRequest, Guild, GuildCounts, MemberActivities,
+    TransferOwnershipRequest, UpdateGuildRequest, User,
 };
 use rcord_proto::Permissions;
 use std::time::Duration;
@@ -440,6 +441,38 @@ pub async fn members(
     let guild_id = GuildId::from_u64(guild_id);
     require_member(&state, guild_id, user.id).await?;
     Ok(Json(guilds::list_members(&state.db.pool, guild_id).await?))
+}
+
+pub async fn counts(
+    State(state): State<AppState>,
+    user: Caller,
+    Path(guild_id): Path<u64>,
+) -> AppResult<Json<GuildCounts>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_member(&state, guild_id, user.id).await?;
+    let members = guilds::member_ids(&state.db.pool, guild_id).await?;
+    Ok(Json(GuildCounts {
+        member_count: i64::try_from(members.len()).unwrap_or(i64::MAX),
+        online_count: i64::try_from(presence::online_count(&members)).unwrap_or(i64::MAX),
+    }))
+}
+
+pub async fn member_activities(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((guild_id, user_id)): Path<(u64, u64)>,
+) -> AppResult<Json<MemberActivities>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    let target = UserId::from_u64(user_id);
+    require_member(&state, guild_id, caller.id).await?;
+    if caller.is_bot() && !official_bot::is_official(&state.db.pool, caller.id).await? {
+        return Err(AppError::Forbidden);
+    }
+    require_member(&state, guild_id, target).await?;
+    let shown = presence::view(target, Viewer::Member, presence::now_secs());
+    Ok(Json(MemberActivities {
+        activities: shown.activities,
+    }))
 }
 
 pub(super) async fn known_user(state: &AppState, user_id: UserId) -> AppResult<User> {

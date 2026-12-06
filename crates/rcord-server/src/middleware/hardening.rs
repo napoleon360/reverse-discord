@@ -54,7 +54,13 @@ pub async fn refuse_privileged_fields(req: Request, next: Next) -> Response {
     let (parts, body) = req.into_parts();
     let bytes = match to_bytes(body, JSON_INSPECTION_LIMIT).await {
         Ok(bytes) => bytes,
-        Err(_) => return refusal(StatusCode::PAYLOAD_TOO_LARGE, 40013, "payload too large"),
+        Err(_) => {
+            return refusal(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                rcord_proto::error::PAYLOAD_TOO_LARGE_CODE,
+                "payload too large",
+            )
+        }
     };
     if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
         if let Some(field) = privileged_field(&value) {

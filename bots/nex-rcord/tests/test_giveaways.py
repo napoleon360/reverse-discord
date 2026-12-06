@@ -156,6 +156,11 @@ class GiveawayJourney(unittest.IsolatedAsyncioTestCase):
         gid = self.store.listing(GUILD, 0, 1)[0].giveaway_id
         self.assertIn(f"nexp:gw:join:{gid}", custom_ids(post))
         self.assertIn(f"nexp:gw:leave:{gid}", custom_ids(post))
+        stored = self.store.giveaway(gid)
+        assert stored is not None
+        ends_at = stored.ends_at
+        shown = str([cast("Any", embed).to_dict() for embed in post.embeds])
+        self.assertIn(f"Fin : <t:{ends_at}:F> (<t:{ends_at}:R>)", shown)
         return gid, post
 
     async def test_a_member_must_meet_every_condition_and_a_bonus_role_weighs_more(self) -> None:

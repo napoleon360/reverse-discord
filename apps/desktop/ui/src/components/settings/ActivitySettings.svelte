@@ -119,7 +119,7 @@
       />
       <RcordSwitch
         label="Partager l'activité sur les serveurs"
-        hint="Sinon, seuls vos amis la verront."
+        hint="Les membres de vos serveurs et le bot officiel de l'instance la verront. Sinon, seuls vos amis la verront."
         checked={prefs.shareInGuilds}
         disabled={!prefs.shareActivity}
         testid="activity-share-guilds"

@@ -7,15 +7,17 @@ from rcord_bot import NotFoundError, Permissions, RcordApiError
 from rcord_bot.builders import EmbedBuilder
 
 from ..core.assign import assignable_role
-from ..core.birthday_store import BirthdaySettings, BirthdayStore
+from ..core.birthday_store import MESSAGE_MAX, MESSAGE_VARIABLES, BirthdaySettings, BirthdayStore
 from ..core.commands import Args, Command, Context, Param
 from ..core.community import Birthday, ZoneBook, local_now, next_midnight, parse_birthday
 from ..core.community_store import CommunityStore
 from ..core.errors import InvalidArgument, NexError
 from ..core.host import Host
+from ..core.i18n import fill
 from ..core.mentions import AllowedMentions
 from ..core.permissions import GRANT_ROLES
 from ..core.sections import ConfigSection
+from ..core.welcome import unknown_variables
 from ..ui import Field, Panel, button, buttons, card, category_color, channel_menu, close_button, modal, notice, paginate, pager, role_menu, text_field
 
 NAME = "birthdays"
@@ -23,6 +25,7 @@ EMOJI: Final = "🎂"
 ANNOUNCE_BITS: Final = Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES
 SWEEP_EVERY: Final = 60.0
 LIST_PAGE: Final = 10
+PERSONAL_WISHES_MAX: Final = 5
 
 
 class BirthdaysCog:
@@ -167,13 +170,29 @@ class BirthdaysCog:
         channel_id = settings.channel_id
         if channel_id is None:
             return
-        names: list[str] = []
+        template = settings.message
+        grouped: list[tuple[str, Birthday]] = []
+        personal = 0
         for user_id, birthday in celebrated:
+            age = birthday.age_on(today)
+            if template is None or personal >= PERSONAL_WISHES_MAX or (age is None and "{age}" in template):
+                grouped.append((user_id, birthday))
+                continue
+            personal += 1
+            text = fill(template, {"user": f"<@{user_id}>", "age": "" if age is None else age})
+            try:
+                await self.outbox.send(channel_id, text, allowed=AllowedMentions.only_users(user_id))
+            except RcordApiError as error:
+                self.log.warning("birthday wish of %s not posted: %s", settings.guild_id, error)
+        if not grouped:
+            return
+        names: list[str] = []
+        for user_id, birthday in grouped:
             age = birthday.age_on(today)
             names.append(self.guild_t(settings.guild_id, "birthdays.wish_age", user=f"<@{user_id}>", age=age) if age is not None else f"<@{user_id}>")
         text = self.guild_t(settings.guild_id, "birthdays.wish", names=", ".join(names))
         try:
-            await self.outbox.send(channel_id, text, allowed=AllowedMentions.only_users(*(user_id for user_id, _ in celebrated)))
+            await self.outbox.send(channel_id, text, allowed=AllowedMentions.only_users(*(user_id for user_id, _ in grouped)))
         except RcordApiError as error:
             self.log.warning("birthday wishes of %s not posted: %s", settings.guild_id, error)
 
@@ -205,6 +224,7 @@ class BirthdaysCog:
             Field(ctx.t("birthdays.field_role"), f"<@&{settings.role_id}>" if settings.role_id else ctx.t("birthdays.role_none"), True),
             Field(ctx.t("birthdays.field_zone"), zone_name if known else ctx.t("birthdays.zone_fallback", zone=zone_name), True),
             Field(ctx.t("birthdays.field_registered"), str(len(self.birthdays.all_of(ctx.guild_id))), True),
+            Field(ctx.t("birthdays.field_message"), settings.message or ctx.t("birthdays.message_default", wish=ctx.t("birthdays.wish", names="@membre"))),
         ]
         embeds: list[EmbedBuilder] = []
         if note:
@@ -219,6 +239,7 @@ class BirthdaysCog:
         ).with_rows(
             buttons(
                 button("primary", ctx.pid("bdc", "hour"), ctx.t("birthdays.edit_hour"), emoji="🕘"),
+                button("primary", ctx.pid("bdc", "message"), ctx.t("birthdays.edit_message"), emoji="✏️"),
                 button("primary", ctx.pid("evc", "tz", "anniversaires"), ctx.t("events.edit_zone"), emoji="🌍"),
                 button("secondary", ctx.pid("cfg", "home"), ctx.t("kit.back")),
             )
@@ -259,6 +280,31 @@ class BirthdaysCog:
         self.birthdays.update(ctx.guild_id, hour=int(raw))
         await ctx.replace(await self.section_panel(ctx, ctx.t("birthdays.hour_set", hour=f"{int(raw):02d}")))
 
+    async def route_message(self, ctx: Context, parts: list[str]) -> None:
+        await ctx.require(Permissions.MANAGE_GUILD)
+        current = self.birthdays.settings(ctx.guild_id).message
+        field = text_field("message", ctx.t("birthdays.form_message"), max_length=MESSAGE_MAX, paragraph=True, required=False, value=current, placeholder=ctx.t("birthdays.message_hint"))
+        await ctx.modal(modal(ctx.pid("bdc", "messagesave"), ctx.t("birthdays.edit_message"), field))
+
+    async def route_message_save(self, ctx: Context, parts: list[str]) -> None:
+        await ctx.require(Permissions.MANAGE_GUILD)
+        raw = ("" if ctx.interaction is None else (ctx.interaction.field("message") or "")).strip()
+        if not raw:
+            self.birthdays.update(ctx.guild_id, message=None)
+            await ctx.replace(await self.section_panel(ctx, ctx.t("birthdays.message_cleared")))
+            return
+        if len(raw) > MESSAGE_MAX:
+            raise InvalidArgument("errors.too_long", name=ctx.t("birthdays.field_message"), maximum=MESSAGE_MAX)
+        unknown = unknown_variables(raw, MESSAGE_VARIABLES)
+        if unknown:
+            raise InvalidArgument("birthdays.message_unknown", names=", ".join(f"{{{name}}}" for name in unknown))
+        if "{user}" not in raw:
+            raise InvalidArgument("birthdays.message_needs_user")
+        await self.host.screen_text(ctx.guild_id, ctx.author_id, ctx.channel_id, raw)
+        self.birthdays.update(ctx.guild_id, message=raw)
+        preview = self.outbox.clean(fill(raw, {"user": f"<@{ctx.author_id}>", "age": 30}), AllowedMentions.only_users(ctx.author_id))
+        await ctx.replace(await self.section_panel(ctx, ctx.t("birthdays.message_set", preview=preview)))
+
     def summary(self, ctx: Context) -> str:
         settings = self.birthdays.settings(ctx.guild_id)
         if not settings.active:
@@ -279,5 +325,7 @@ def setup(host: Host) -> None:
     registry.route("bdc:role", cog.route_role)
     registry.route("bdc:hour", cog.route_hour, answer="modal")
     registry.route("bdc:hoursave", cog.route_hour_save)
+    registry.route("bdc:message", cog.route_message, answer="modal")
+    registry.route("bdc:messagesave", cog.route_message_save)
     host.events.every("birthday sweep", SWEEP_EVERY, cog.sweep)
     host.sections.add(ConfigSection("anniversaires", EMOJI, "community", cog.section_panel, cog.summary))

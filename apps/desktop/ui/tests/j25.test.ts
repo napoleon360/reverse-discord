@@ -330,11 +330,13 @@ test("the rcord select moves over disabled options, types ahead and maps the key
   assert.equal(selectAction({ key: "é" }, false), "type");
   assert.equal(selectAction({ key: "k", ctrlKey: true }, true), null);
   const below = placeList({ top: 100, bottom: 136, left: 20, width: 200 }, { width: 1280, height: 800 }, 320);
-  assert.deepEqual(below, { top: 140, left: 20, width: 200, maxHeight: 320, above: false });
+  assert.deepEqual(below, { top: 140, bottom: null, left: 20, width: 200, maxHeight: 320, above: false });
   const above = placeList({ top: 700, bottom: 736, left: 1200, width: 120 }, { width: 1280, height: 800 }, 320);
   assert.equal(above.above, true);
   assert.equal(above.left, 1280 - 160 - 8);
-  assert.ok(above.top + above.maxHeight <= 696);
+  assert.equal(above.top, null);
+  assert.equal(above.bottom, 800 - 700 + 4);
+  assert.ok(above.maxHeight <= 700 - 4 - 8);
 });
 
 test("streamer mode turns on manually, while sharing the screen or when OBS runs", () => {

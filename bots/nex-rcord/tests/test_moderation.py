@@ -3,13 +3,15 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from typing import cast
 
 from rcord_bot import Permissions, RcordApiError
+from rcord_bot.models import Message
 
 from nex_rcord.core.errors import HierarchyError, InvalidArgument, NotFound
 from nex_rcord.core.guilds import MemberInfo
 from nex_rcord.core.parsers import parse_thresholds
-from nex_rcord.cogs.moderation import BULK_MAX, CLEAR_MAX, deletion_batches
+from nex_rcord.cogs.moderation import BULK_MAX, CLEAR_MAX, CLEAR_PAGE, CLEAR_SCANNED_MAX, clear_matches, collect_for_clear, deletion_batches
 from nex_rcord.core.backup import list_backups
 from nex_rcord.core.sanctions import SOFTBAN_DEFAULT_PURGE, validate_template
 from nex_rcord.core.scheduler import Scheduler
@@ -40,6 +42,16 @@ class Warnings(ModerationCase):
         self.assertTrue(outcome.case.active)
         self.assertEqual(outcome.warns, 1)
         self.assertEqual(self.world.sender.sent, [(LOGS, "", 1)])
+        self.assertEqual(self.world.sender.dms, [(MEMBER, "Sanction sur Café des modos : Avertissement\nRaison : spam   répété")])
+        self.assertEqual((outcome.dm, outcome.case.dm_status), ("sent", "sent"))
+
+    async def test_a_warned_member_with_closed_dms_is_still_warned(self) -> None:
+        self.world.sender.closed_dms.add(MEMBER)
+        outcome = await self.world.sanctions.warn(GUILD, MODERATOR, MEMBER, None)
+        self.assertEqual((outcome.dm, outcome.warns, outcome.case.dm_status), ("failed", 1, "failed"))
+        self.world.store.update_settings(GUILD, sanction_dm=0)
+        silent = await self.world.sanctions.warn(GUILD, MODERATOR, MEMBER, None)
+        self.assertEqual((silent.dm, silent.warns), ("disabled", 2))
         self.assertEqual(self.world.sender.dms, [])
 
     async def test_thresholds_escalate_with_the_bot_as_author(self) -> None:
@@ -312,6 +324,23 @@ class Bans(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.world.guilds.calls[0], ("ban", MEMBER, "spam", str(SOFTBAN_DEFAULT_PURGE)))
         self.assertEqual(self.world.guilds.calls[1][0], "unban")
 
+    async def test_a_softban_whose_unban_fails_is_recorded_as_the_ban_it_left(self) -> None:
+        self.world.guilds.failing.add("unban")
+        with self.assertRaises(InvalidArgument) as caught:
+            await self.world.sanctions.softban(GUILD, OWNER, MEMBER, "spam")
+        self.assertEqual(caught.exception.key, "softban.unban_failed")
+        self.assertEqual([call[0] for call in self.world.guilds.calls][:1], ["ban"])
+        case = self.world.store.case(GUILD, 1)
+        assert case is not None
+        self.assertEqual((case.kind, case.target_id, case.reason), ("ban", MEMBER, "spam"))
+
+    async def test_a_refused_timeout_sends_no_misleading_dm(self) -> None:
+        self.world.guilds.failing.add("timeout")
+        with self.assertRaises(RcordApiError):
+            await self.world.sanctions.timeout(GUILD, MODERATOR, MEMBER, 600, None)
+        self.assertEqual(self.world.sender.dms, [])
+        self.assertEqual(self.world.store.last_case_number(GUILD), 0)
+
     async def test_ban_bounds(self) -> None:
         for seconds in (30, 400 * DAY):
             with self.assertRaises(InvalidArgument):
@@ -376,7 +405,65 @@ class ClearBatches(unittest.TestCase):
         self.assertEqual([entry for batch in batches for entry in batch], ids)
         self.assertEqual(deletion_batches(["1", "2", "1"]), [["1", "2"]])
         self.assertEqual(deletion_batches([]), [])
-        self.assertEqual(BULK_MAX, CLEAR_MAX)
+        self.assertEqual((BULK_MAX, CLEAR_PAGE, CLEAR_MAX), (100, 100, 500))
+
+
+def message(number: int, author: str = MEMBER, content: str = "bonjour", **extra: object) -> Message:
+    return cast(Message, {"id": str(number), "channel_id": "9", "author_id": author, "content": content, **extra})
+
+
+class History:
+    def __init__(self, entries: list[Message]) -> None:
+        self.entries = sorted(entries, key=lambda entry: -int(entry["id"]))
+        self.asked: list[str | None] = []
+
+    async def page(self, before: str | None) -> list[Message]:
+        self.asked.append(before)
+        older = [entry for entry in self.entries if before is None or int(entry["id"]) < int(before)]
+        return older[:CLEAR_PAGE]
+
+
+class ClearSweeps(unittest.IsolatedAsyncioTestCase):
+    async def test_the_sweep_pages_backwards_until_it_has_the_requested_count(self) -> None:
+        history = History([message(number) for number in range(1, 351)])
+        sweep = await collect_for_clear(history.page, 250, None, None, "")
+        self.assertEqual(sweep.ids, [str(number) for number in range(350, 100, -1)])
+        self.assertEqual(history.asked, [None, "251", "151"])
+        self.assertEqual((sweep.pinned, sweep.exhausted), (0, False))
+        short = await collect_for_clear(History([message(1), message(2)]).page, 50, None, None, "")
+        self.assertEqual((short.ids, short.scanned, short.exhausted), (["2", "1"], 2, True))
+        empty = await collect_for_clear(History([]).page, 5, None, None, "")
+        self.assertEqual((empty.ids, empty.exhausted), ([], True))
+
+    async def test_pinned_messages_are_kept_and_counted(self) -> None:
+        history = History([message(1), message(2, pinned=True), message(3), message(4, OTHER, pinned=True)])
+        sweep = await collect_for_clear(history.page, 10, None, None, "")
+        self.assertEqual((sweep.ids, sweep.pinned), (["3", "1"], 2))
+        mine = await collect_for_clear(history.page, 10, MEMBER, None, "")
+        self.assertEqual((mine.ids, mine.pinned), (["3", "1"], 1))
+
+    async def test_filters_pick_bots_humans_links_files_and_text(self) -> None:
+        entries = [
+            message(1, content="voir https://exemple.test/page"),
+            message(2, author_bot=True, content="Bip"),
+            message(3, attachments=[{"id": "1", "filename": "a.png"}], content=""),
+            message(4, OTHER, "PROMO gratuite www.spam.test"),
+            message(5, content="rien"),
+        ]
+        expected: dict[str | None, list[str]] = {"robots": ["2"], "humains": ["5", "4", "3", "1"], "liens": ["4", "1"], "fichiers": ["3"], None: ["5", "4", "3", "2", "1"]}
+        for kind, ids in expected.items():
+            sweep = await collect_for_clear(History(entries).page, 10, None, kind, "")
+            self.assertEqual(sweep.ids, ids, kind)
+        self.assertEqual((await collect_for_clear(History(entries).page, 10, None, None, "promo")).ids, ["4"])
+        self.assertEqual((await collect_for_clear(History(entries).page, 10, OTHER, "liens", "")).ids, ["4"])
+        self.assertTrue(clear_matches(entries[0], MEMBER, "liens", "EXEMPLE"))
+        self.assertFalse(clear_matches(entries[0], OTHER, None, ""))
+
+    async def test_a_rare_match_stops_after_the_scan_budget(self) -> None:
+        history = History([message(number, content="x") for number in range(1, CLEAR_SCANNED_MAX + 501)])
+        sweep = await collect_for_clear(history.page, 5, None, None, "introuvable")
+        self.assertEqual((sweep.ids, sweep.scanned, sweep.exhausted), ([], CLEAR_SCANNED_MAX, False))
+        self.assertEqual(len(history.asked), CLEAR_SCANNED_MAX // CLEAR_PAGE)
 
 
 if __name__ == "__main__":

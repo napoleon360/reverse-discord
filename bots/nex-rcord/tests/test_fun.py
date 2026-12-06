@@ -110,7 +110,7 @@ class FunCommands(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_poll_is_a_channel_message_with_one_changeable_vote_per_member(self) -> None:
         poll_id, post = await self.publish()
-        self.assertEqual(component_ids(post), [f"nexp:poll:vote:{poll_id}:0", f"nexp:poll:vote:{poll_id}:1", f"nexp:poll:vote:{poll_id}:2", f"nexp:poll:close:{poll_id}"])
+        self.assertEqual(component_ids(post), [f"nexp:poll:vote:{poll_id}:0", f"nexp:poll:vote:{poll_id}:1", f"nexp:poll:vote:{poll_id}:2", f"nexp:poll:voters:{poll_id}", f"nexp:poll:close:{poll_id}"])
         added = await self.click(MEMBER, f"nexp:poll:vote:{poll_id}:0")
         self.assertTrue(added.ephemeral)
         self.assertIn(self.t("fun.vote_added"), added.text)
@@ -131,6 +131,42 @@ class FunCommands(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(live.message_id, post.message_id)
         self.assertIn(self.t("fun.poll_share", percent=100, count=1), rendered(live))
 
+    async def test_a_multiple_choice_poll_keeps_every_answer_of_a_member(self) -> None:
+        question = "Quels soirs êtes-vous libres pour la soirée jeux de société du mois prochain ? " * 3
+        reply = await self.slash(CHIEF, "fun sondage", question=question, reponses="Lundi;Mardi;Jeudi", duree="2h", multiple=True)
+        self.assertIn(self.t("fun.poll_published_title"), reply.text)
+        post = self.world.sender.posts[-1]
+        poll = self.polls.due(int(self.world.clock()) + 10 * 86_400, 10)[-1]
+        self.assertTrue(poll.multiple)
+        self.assertIn(" ".join(question.split()), rendered(post))
+        self.assertIn(self.t("fun.poll_footer_multiple"), rendered(post))
+        poll_id = poll.poll_id
+        first = await self.click(MEMBER, f"nexp:poll:vote:{poll_id}:0")
+        self.assertIn(self.t("fun.vote_added"), first.text)
+        second = await self.click(MEMBER, f"nexp:poll:vote:{poll_id}:2")
+        self.assertIn(self.t("fun.vote_added"), second.text)
+        self.assertIn("**Lundi**, **Jeudi**", second.text)
+        await self.click(OTHER, f"nexp:poll:vote:{poll_id}:2")
+        self.assertEqual(self.polls.counts(poll), [1, 0, 2])
+        self.assertEqual(self.polls.voters(poll_id), 2)
+        self.assertEqual(self.polls.choices_of(poll_id, MEMBER), [0, 2])
+        removed = await self.click(MEMBER, f"nexp:poll:vote:{poll_id}:0")
+        self.assertIn(self.t("fun.vote_removed"), removed.text)
+        self.assertIn("**Jeudi**", removed.text)
+        self.assertEqual(self.polls.counts(poll), [0, 0, 2])
+        self.world.clock.advance(POLL_GAP)
+        await self.panels.events.tick()
+        live = rendered(self.world.sender.edits[-1])
+        self.assertIn(self.t("fun.poll_meta_multiple", author=f"<@{CHIEF}>", voters=2, total=2), live)
+        self.assertIn(self.t("fun.poll_share", percent=100, count=2), live)
+        voters = await self.click(OTHER, f"nexp:poll:voters:{poll_id}")
+        self.assertTrue(voters.ephemeral)
+        self.assertIn(f"<@{MEMBER}>, <@{OTHER}>", voters.text)
+        self.assertIn(self.t("fun.poll_voters_none"), voters.text)
+        last = await self.click(MEMBER, f"nexp:poll:vote:{poll_id}:2")
+        self.assertIn(self.t("fun.vote_removed_text"), last.text)
+        self.assertEqual(self.polls.voters(poll_id), 1)
+
     async def test_only_the_author_or_the_staff_close_a_poll_and_votes_stop(self) -> None:
         poll_id, _ = await self.publish()
         refused = await self.click(MEMBER, f"nexp:poll:close:{poll_id}")
@@ -138,7 +174,7 @@ class FunCommands(unittest.IsolatedAsyncioTestCase):
         closed = await self.click(CHIEF, f"nexp:poll:close:{poll_id}")
         self.assertEqual(closed.kind, "update_message")
         self.assertIn(self.t("fun.poll_ended"), closed.text)
-        self.assertEqual(closed.custom_ids, [])
+        self.assertEqual(closed.custom_ids, [f"nexp:poll:voters:{poll_id}"])
         late = await self.click(MEMBER, f"nexp:poll:vote:{poll_id}:1")
         self.assertIn(self.t("fun.poll_closed"), late.text)
 
@@ -149,7 +185,7 @@ class FunCommands(unittest.IsolatedAsyncioTestCase):
         final = self.world.sender.edits[-1]
         self.assertEqual(final.message_id, post.message_id)
         self.assertIn(self.t("fun.poll_ended"), rendered(final))
-        self.assertEqual(final.components, [])
+        self.assertEqual(component_ids(final), [f"nexp:poll:voters:{poll_id}"])
         poll = self.polls.poll(poll_id)
         assert poll is not None
         self.assertFalse(poll.open)

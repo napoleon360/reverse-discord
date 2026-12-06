@@ -55,16 +55,18 @@ jobs:
         run: |
           python -B -m unittest discover -s tests -v
           npx --yes pyright@1.1.408
-      - name: Nex bot (unit tests with and without Pillow, pyright strict)
+      - name: Nex bot (dependencies of pyproject.toml, unit tests, pyright strict for Linux and Windows)
         working-directory: bots/nex-rcord
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           PYTHONPATH: ../../sdk/python
         run: |
+          python -c "import tomllib; print(*tomllib.load(open('pyproject.toml', 'rb'))['project']['dependencies'], sep=chr(10))" > "$RUNNER_TEMP/nex-requirements.txt"
+          python -m pip install --disable-pip-version-check -r "$RUNNER_TEMP/nex-requirements.txt"
+          python -I -m yt_dlp --version
           python -B -m unittest discover -s tests -t . -v
-          python -m pip install --disable-pip-version-check pillow==12.0.0
-          python -B -m unittest tests.test_png -v
           npx --yes pyright@1.1.408
+          npx --yes pyright@1.1.408 --pythonplatform Windows
       - name: Developer docs snippets
         working-directory: apps/desktop/ui
         run: node --test tests/j32.test.ts tests/j46.test.ts tests/j50b.test.ts

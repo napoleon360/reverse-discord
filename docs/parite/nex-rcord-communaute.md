@@ -39,7 +39,7 @@ Chaque ligne est marquée :
 2. **Panneaux d’administration scellés** (auteur, 15 min), comme le reste de Nex.
 3. **Un fuseau horaire par serveur**, partagé par les événements et les anniversaires (`Europe/Paris` par défaut), réglé dans `/config voir`. Sans base IANA (`tzdata` absent sous Windows), seuls `UTC` et les décalages fixes `UTC+HH:MM` sont acceptés, et la rubrique le dit.
 4. **Ancienneté sur le serveur** lue par `GET /guilds/{id}/members/{user_id}/joined`, ouverte aux robots par ce jalon (la route n’acceptait qu’une session de personne).
-5. **`{game}`** : rcord ne transmet aucune présence aux robots ; le nom prend toujours le repli « Discussion ».
+5. **`{game}`** : jusqu’à J51d-2, rcord ne transmettait aucune présence aux robots et le nom prenait toujours le repli « Discussion ». Depuis J51e, le bot officiel lit le jeu qu’un membre partage sur les serveurs (`GET /guilds/{id}/members/{user_id}/activities`) ; un Nex installé comme application ordinaire garde le repli.
 6. **Verrouiller et Masquer** accordent d’abord `CONNECT` (et `VIEW_CHANNEL` pour Masquer) aux membres déjà présents : rcord retire du vocal un membre qui perd ces droits, Discord non.
 7. **Tout MP de Nex reste en texte seul** (promotion de liste d’attente, rappels, statut de suggestion).
 
@@ -118,7 +118,7 @@ Chaque ligne est marquée :
 - [x] `/birthday menu` : sa date (`JJ/MM` ou `JJ/MM/AAAA`), la retirer. — **identique**
 - [x] `/birthday liste` : 10 par page, prochains anniversaires d’abord. — **identique**
 - [x] Rubrique « Anniversaires » de `/config voir` : salon, heure et rôle. — **identique**
-- [ ] Message d’annonce réglable dans la rubrique. — **non fait** : le message d’annonce n’est pas réglable : texte fixe traduit (FR/EN) ; le jalon ne le demande pas (repris en section 11)
+- [x] Message d’annonce réglable dans la rubrique. — **identique** depuis J51e : modèle avec `{user}` et `{age}`, mentions neutralisées, filtre AutoMod (`docs/parite/j51e-mise-a-niveau-nex.md`, C1)
 
 ## 11. Anniversaires : comportement
 
@@ -137,7 +137,7 @@ Chaque ligne est marquée :
 
 ## 13. Vocaux temporaires : comportement
 
-- [x] Modèle de nom `{user}` et `{game}`, `{game}` hors Spotify et activités qui ne sont pas des jeux, repli « Discussion ». — **adapté à rcord** : rcord ne transmet aucune présence aux robots (`event_gate`) et `GET /users/{id}` leur est fermé : `{game}` vaut toujours « Discussion », ce que le formulaire du modèle dit à l’enregistrement
+- [x] Modèle de nom `{user}` et `{game}`, `{game}` hors Spotify et activités qui ne sont pas des jeux, repli « Discussion ». — **adapté à rcord** (J51e) : aucun robot ne reçoit `PRESENCE_UPDATE` ; le bot officiel lit, à la création du salon, le jeu que le membre partage sur les serveurs (rien pour une personne invisible ou qui ne partage pas) ; un Nex non officiel garde « Discussion », et le formulaire du modèle le dit à l’enregistrement
 - [x] Troncature propre du nom. — **adapté à rcord** : nom tronqué à 64 caractères, la borne des noms de salon de rcord
 - [x] Salon texte privé facultatif, visible des seuls membres présents, supprimé avec le vocal. — **identique**
 - [x] Contrôles réservés au propriétaire (et au staff), sans écraser les autres surcharges. — **adapté à rcord** : propriétaire et « Gérer les salons » ; Verrouiller et Masquer accordent d’abord `CONNECT` et `VIEW_CHANNEL` aux présents, car rcord retire du vocal un membre qui les perd
@@ -166,4 +166,4 @@ Chaque ligne est marquée :
 
 ## Bilan
 
-71 lignes : 46 identiques, 22 adaptées à rcord, 3 non faites (menu de message « Reroll Giveaway », message d’annonce des anniversaires, lecture à 390 px non vérifiée), reprises en section 11 d’`ETAT_PROJET.md`. Les deux changements serveur sont notés à part.
+71 lignes : 47 identiques, 22 adaptées à rcord, 2 non faites (menu de message « Reroll Giveaway », lecture à 390 px non vérifiée), reprises en section 11 d’`ETAT_PROJET.md` ; depuis J51e, le message d’annonce des anniversaires est réglable et les dates des panneaux sont des horodatages rendus dans le fuseau du lecteur. Les deux changements serveur sont notés à part.

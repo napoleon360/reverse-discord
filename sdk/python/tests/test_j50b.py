@@ -211,6 +211,9 @@ class ErrorsTest(unittest.TestCase):
         self.assertGreater(len(codes), 80)
         for name, value in codes.items():
             self.assertEqual(getattr(ErrorCodes, name, None), value, f"{name} = {value}")
+        published = {name: value for name, value in vars(ErrorCodes).items() if name.isupper()}
+        self.assertEqual(published, codes)
+        self.assertEqual(len(set(codes.values())), len(codes))
 
 
 class PermissionsTest(unittest.TestCase):

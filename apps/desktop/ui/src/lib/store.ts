@@ -4915,10 +4915,12 @@ function applyMessageUpdate(payload: Record<string, unknown>): void {
   const roles = Array.isArray(payload.mention_roles)
     ? payload.mention_roles.filter(api.isId)
     : null;
+  const files = Array.isArray(payload.attachments) ? readAttachments(payload.attachments) : null;
   app.update((state) =>
     patchMessage(state, messageId, (message) => ({
       ...message,
       content,
+      attachments: files ?? message.attachments,
       edited: payload.edited !== false,
       mentions: mentions ?? message.mentions,
       mention_roles: roles ?? message.mention_roles,

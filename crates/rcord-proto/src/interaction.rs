@@ -296,6 +296,7 @@ pub enum Component {
     Select(SelectMenu),
     UserSelect(EntitySelect),
     RoleSelect(EntitySelect),
+    MentionableSelect(EntitySelect),
     ChannelSelect(EntitySelect),
 }
 
@@ -304,9 +305,10 @@ impl Component {
         match self {
             Self::Button(button) => button.custom_id.as_deref(),
             Self::Select(select) => Some(select.custom_id.as_str()),
-            Self::UserSelect(select) | Self::RoleSelect(select) | Self::ChannelSelect(select) => {
-                Some(select.custom_id.as_str())
-            }
+            Self::UserSelect(select)
+            | Self::RoleSelect(select)
+            | Self::MentionableSelect(select)
+            | Self::ChannelSelect(select) => Some(select.custom_id.as_str()),
         }
     }
 
@@ -316,6 +318,7 @@ impl Component {
             Self::Select(_) => ComponentKind::Select,
             Self::UserSelect(_) => ComponentKind::UserSelect,
             Self::RoleSelect(_) => ComponentKind::RoleSelect,
+            Self::MentionableSelect(_) => ComponentKind::MentionableSelect,
             Self::ChannelSelect(_) => ComponentKind::ChannelSelect,
         }
     }
@@ -332,6 +335,7 @@ pub enum ComponentKind {
     Select,
     UserSelect,
     RoleSelect,
+    MentionableSelect,
     ChannelSelect,
 }
 
@@ -884,9 +888,9 @@ pub fn components_problem(rows: &[ActionRow]) -> Option<String> {
             let problem = match component {
                 Component::Button(button) => button_problem(button),
                 Component::Select(select) => select_problem(select),
-                Component::UserSelect(select) | Component::RoleSelect(select) => {
-                    entity_select_problem(select, false)
-                }
+                Component::UserSelect(select)
+                | Component::RoleSelect(select)
+                | Component::MentionableSelect(select) => entity_select_problem(select, false),
                 Component::ChannelSelect(select) => entity_select_problem(select, true),
             };
             if let Some(problem) = problem {

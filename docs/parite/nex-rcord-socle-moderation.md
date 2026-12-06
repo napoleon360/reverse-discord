@@ -62,7 +62,7 @@ Chaque ligne est marquée :
 - [x] Exclusion temporaire de 10 s à 28 jours, 1 h par défaut ; levée. — **identique** : 28 jours est le plafond de l’API, le client Discord propose jusqu’à 1 semaine.
 - [x] Expulsion. — **identique**.
 - [x] Bannissement définitif ou temporaire (`/mod ban membre:@x duree:7d`) ; levée automatique qui survit au redémarrage et ouvre un cas `unban`. — **identique** aux robots (Discord n’a pas de bannissement temporaire natif).
-- [ ] Choix de la purge des messages au bannissement (`delete_message_seconds`, de 0 à 7 jours). — **non fait** : hors du prompt J51a-1. Le `softban` purge les messages récents ; le bannissement ne supprime rien.
+- [x] Choix de la purge des messages au bannissement (`delete_message_seconds`, de 0 à 7 jours). — **identique** : option `supprimer_messages` de `/mod ban`, livrée en J51a-2 (ligne corrigée en J51e, qui ajoute le MP à l’avertissement, les filtres de `/mod clear` jusqu’à 500 messages et la protection des messages épinglés, `docs/parite/j51e-mise-a-niveau-nex.md`, S1 à S3).
 - [x] Softban (bannir puis débannir pour purger les messages récents). — **identique** (Dyno, Carl-bot).
 - [x] Débannissement avec autocomplétion des bannis. — **identique**.
 - [x] Note de modération, jamais envoyée au membre. — **identique** (Carl-bot `note`).

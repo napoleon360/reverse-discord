@@ -19,6 +19,7 @@ from . import __version__
 from .cogs import load_cogs
 from .core.access import Access
 from .core.audio_sources import AudioConfig
+from .core.ytdlp import WebMusic
 from .core.commands import CommandRegistry, Services
 from .core.config import Settings, configure_logging
 from .core.db import Database
@@ -187,7 +188,8 @@ class Nex:
         self.registry = registry
         pipeline = MessagePipeline(log.getChild("pipeline"))
         events = EventHub(services.clock, log.getChild("events"))
-        audio = AudioConfig(self.settings.ffmpeg, self.settings.music_dir)
+        web = WebMusic(enabled=self.settings.web_music, js_runtime=self.settings.js_runtime, max_seconds=self.settings.music_max_seconds)
+        audio = AudioConfig(self.settings.ffmpeg, self.settings.music_dir, web=web)
         host = Host(services, registry, pipeline, bot, lambda: bot.intents, events=events, randomness=self._randomness, image_hosts=self.settings.image_hosts, audio=audio)
         load_cogs(host)
         scheduler = Scheduler(store, sanctions, self.settings.database, self.settings.backups, backup_hours=self.settings.backup_hours, logger=log.getChild("scheduler"))

@@ -42,6 +42,7 @@ CUSTOM_KINDS: tuple[str, ...] = ("text", "embed")
 THEME_KEYS: tuple[str, ...] = ("communaute", "gaming", "etudes")
 DEPLOYMENT_STATUSES: tuple[str, ...] = ("running", "done", "failed", "interrupted")
 STAT_KINDS: tuple[str, ...] = ("members", "humans", "bots", "voice", "goal")
+STAT_KINDS_V10: tuple[str, ...] = ("members", "humans", "online", "bots", "voice", "goal")
 TIMER_KINDS: tuple[str, ...] = ("timer", "pomodoro")
 POMODORO_PHASES: tuple[str, ...] = ("work", "rest")
 
@@ -64,7 +65,8 @@ _TRANSACTIONS = _listed(TRANSACTION_KINDS)
 _SHOP = _listed(SHOP_KINDS)
 _SYMBOLS = _listed(MARKET_SYMBOLS)
 _GAMES = _listed(CASINO_GAMES)
-_TRACKS = _listed(TRACK_KINDS)
+_TRACKS_V6 = _listed(("station", "file", "url"))
+_TRACKS_V10 = _listed(("station", "file", "url", "web"))
 _TICKETS = _listed(TICKET_STATUSES)
 _GIVEAWAYS = _listed(GIVEAWAY_STATUSES)
 _EVENTS = _listed(EVENT_STATUSES)
@@ -76,6 +78,7 @@ _CUSTOM = _listed(CUSTOM_KINDS)
 _THEMES = _listed(THEME_KEYS)
 _DEPLOYMENTS = _listed(DEPLOYMENT_STATUSES)
 _STATS = _listed(STAT_KINDS)
+_STATS_V10 = _listed(STAT_KINDS_V10)
 _TIMERS = _listed(TIMER_KINDS)
 _PHASES = _listed(POMODORO_PHASES)
 _OPTIONAL_GUILD = "guild_id TEXT REFERENCES guild_settings (guild_id) ON DELETE CASCADE"
@@ -687,7 +690,7 @@ MIGRATIONS: tuple[Migration, ...] = (
                 guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
                 playlist_id INTEGER NOT NULL REFERENCES music_playlists (playlist_id) ON DELETE CASCADE,
                 position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 99),
-                kind TEXT NOT NULL CHECK (kind IN ({_TRACKS})),
+                kind TEXT NOT NULL CHECK (kind IN ({_TRACKS_V6})),
                 ref TEXT NOT NULL CHECK (length(ref) BETWEEN 1 AND 512),
                 title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 100),
                 added_at INTEGER NOT NULL,
@@ -698,7 +701,7 @@ MIGRATIONS: tuple[Migration, ...] = (
             CREATE TABLE music_likes (
                 guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
                 user_id TEXT NOT NULL,
-                kind TEXT NOT NULL CHECK (kind IN ({_TRACKS})),
+                kind TEXT NOT NULL CHECK (kind IN ({_TRACKS_V6})),
                 ref TEXT NOT NULL CHECK (length(ref) BETWEEN 1 AND 512),
                 title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 100),
                 liked_at INTEGER NOT NULL,
@@ -1257,6 +1260,86 @@ MIGRATIONS: tuple[Migration, ...] = (
                 PRIMARY KEY (source, item)
             ) WITHOUT ROWID
             """,
+        ),
+    ),
+    Migration(
+        10,
+        "web music, volume where 100 is the original level",
+        (
+            """
+            CREATE TABLE music_settings_v10 (
+                guild_id TEXT PRIMARY KEY REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                volume INTEGER NOT NULL DEFAULT 100 CHECK (volume BETWEEN 0 AND 200),
+                dj_role_id TEXT,
+                idle_secs INTEGER NOT NULL DEFAULT 180 CHECK (idle_secs BETWEEN 30 AND 3600),
+                updated_at INTEGER NOT NULL
+            )
+            """,
+            "INSERT INTO music_settings_v10 (guild_id, volume, dj_role_id, idle_secs, updated_at) SELECT guild_id, MIN(200, volume * 2), dj_role_id, idle_secs, updated_at FROM music_settings",
+            "DROP TABLE music_settings",
+            "ALTER TABLE music_settings_v10 RENAME TO music_settings",
+            f"""
+            CREATE TABLE music_tracks_v10 (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                playlist_id INTEGER NOT NULL REFERENCES music_playlists (playlist_id) ON DELETE CASCADE,
+                position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 99),
+                kind TEXT NOT NULL CHECK (kind IN ({_TRACKS_V10})),
+                ref TEXT NOT NULL CHECK (length(ref) BETWEEN 1 AND 512),
+                title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 100),
+                added_at INTEGER NOT NULL,
+                PRIMARY KEY (playlist_id, position)
+            )
+            """,
+            "INSERT INTO music_tracks_v10 (guild_id, playlist_id, position, kind, ref, title, added_at) SELECT guild_id, playlist_id, position, kind, ref, title, added_at FROM music_tracks",
+            "DROP TABLE music_tracks",
+            "ALTER TABLE music_tracks_v10 RENAME TO music_tracks",
+            f"""
+            CREATE TABLE music_likes_v10 (
+                guild_id TEXT NOT NULL REFERENCES guild_settings (guild_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ({_TRACKS_V10})),
+                ref TEXT NOT NULL CHECK (length(ref) BETWEEN 1 AND 512),
+                title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 100),
+                liked_at INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, user_id, kind, ref)
+            )
+            """,
+            "INSERT INTO music_likes_v10 (guild_id, user_id, kind, ref, title, liked_at) SELECT guild_id, user_id, kind, ref, title, liked_at FROM music_likes",
+            "DROP TABLE music_likes",
+            "ALTER TABLE music_likes_v10 RENAME TO music_likes",
+            "ALTER TABLE fun_polls ADD COLUMN multiple INTEGER NOT NULL DEFAULT 0 CHECK (multiple IN (0, 1))",
+            f"""
+            CREATE TABLE fun_poll_votes_v10 (
+                {_GUILD},
+                poll_id INTEGER NOT NULL REFERENCES fun_polls (poll_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL,
+                choice INTEGER NOT NULL CHECK (choice BETWEEN 0 AND 9),
+                voted_at INTEGER NOT NULL,
+                PRIMARY KEY (poll_id, user_id, choice)
+            )
+            """,
+            "INSERT INTO fun_poll_votes_v10 (guild_id, poll_id, user_id, choice, voted_at) SELECT guild_id, poll_id, user_id, choice, voted_at FROM fun_poll_votes",
+            "DROP TABLE fun_poll_votes",
+            "ALTER TABLE fun_poll_votes_v10 RENAME TO fun_poll_votes",
+            "ALTER TABLE birthday_settings ADD COLUMN message TEXT CHECK (message IS NULL OR length(message) BETWEEN 1 AND 500)",
+            f"""
+            CREATE TABLE stats_channels_v10 (
+                channel_id TEXT PRIMARY KEY,
+                {_GUILD},
+                kind TEXT NOT NULL CHECK (kind IN ({_STATS_V10})),
+                goal INTEGER CHECK (goal IS NULL OR goal BETWEEN 1 AND 10000000),
+                last_value INTEGER,
+                last_name TEXT,
+                renamed_at INTEGER,
+                created_at INTEGER NOT NULL,
+                CHECK (kind = 'goal' OR goal IS NULL),
+                CHECK (kind <> 'goal' OR goal IS NOT NULL)
+            )
+            """,
+            "INSERT INTO stats_channels_v10 (channel_id, guild_id, kind, goal, last_value, last_name, renamed_at, created_at) SELECT channel_id, guild_id, kind, goal, last_value, last_name, renamed_at, created_at FROM stats_channels",
+            "DROP TABLE stats_channels",
+            "ALTER TABLE stats_channels_v10 RENAME TO stats_channels",
+            "CREATE UNIQUE INDEX stats_one_per_kind ON stats_channels (guild_id, kind)",
         ),
     ),
 )

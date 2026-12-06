@@ -8,6 +8,7 @@ import random
 import socket
 import threading
 import unittest
+import zoneinfo
 from typing import Any, ClassVar, cast
 
 from rcord_bot import Permissions
@@ -17,7 +18,7 @@ from nex_rcord.cogs.help import ALIASES
 from nex_rcord.core.ai import RESPONSE_MAX_BYTES, AiUnavailable, Engine, consult, engine_from, post_pinned
 from nex_rcord.core.calc import evaluate, format_number
 from nex_rcord.core.community import ZoneBook
-from nex_rcord.core.companion import busiest_hour, find_zone, parse_timer, parse_when, per_day, reminder_due, roll_formula, slot_of, summarize
+from nex_rcord.core.companion import ZONE_FAVOURITES, available_zones, busiest_hour, find_zone, parse_timer, parse_when, per_day, reminder_due, roll_formula, slot_of, summarize, zone_choices
 from nex_rcord.core.companion_store import CompanionStore
 from nex_rcord.core.errors import InvalidArgument
 from nex_rcord.core.events import VoiceChange
@@ -30,6 +31,10 @@ PARIS_WINTER = dt.timezone(dt.timedelta(hours=1))
 KOLKATA = dt.timezone(dt.timedelta(hours=5, minutes=30))
 NOON_UTC = 1_800_000_000 - 1_800_000_000 % 86_400 + 12 * 3_600
 ZONE_NAMES = frozenset({"Asia/Kolkata", "America/New_York", "Europe/Paris"})
+
+
+def missing_loader(name: str) -> dt.tzinfo:
+    raise zoneinfo.ZoneInfoNotFoundError(name)
 
 
 def fake_loader(name: str) -> dt.tzinfo:
@@ -108,6 +113,37 @@ class Moments(unittest.TestCase):
         self.assertEqual(find_zone(book, ZONE_NAMES, "new york")[0], "America/New_York")
         self.assertEqual(find_zone(book, ZONE_NAMES, "Asia/Kolkata")[0], "Asia/Kolkata")
         self.assertEqual(failure_key(lambda: find_zone(book, ZONE_NAMES, "Atlantide")), "community.zone_unknown")
+
+    def test_j51e_zone_names_are_read_whatever_their_case_spacing_or_accents(self) -> None:
+        book = ZoneBook(fake_loader)
+        for raw in ("america/new_york", "America / New York", "AMERICA/NEW YORK", "  new_york ", "New-York"):
+            self.assertEqual(find_zone(book, ZONE_NAMES, raw)[0], "America/New_York", raw)
+        self.assertEqual(find_zone(book, ZONE_NAMES, "asia/kolkata")[0], "Asia/Kolkata")
+        for raw in ("Mars/Olympus", "../etc/passwd", "/etc/localtime", "europe/../paris", "x" * 65, ""):
+            self.assertEqual(failure_key(lambda: find_zone(book, ZONE_NAMES, raw)), "community.zone_unknown", raw)
+        self.assertEqual(failure_key(lambda: find_zone(ZoneBook(missing_loader), frozenset(), "Paris")), "community.zone_no_database")
+
+    def test_j51e_zone_suggestions_rank_exact_cities_first_and_show_the_local_time(self) -> None:
+        book = ZoneBook(fake_loader)
+        choices = zone_choices(book, ZONE_NAMES, "kol", 0.0)
+        self.assertEqual([value for _, value in choices], ["Asia/Kolkata"])
+        self.assertRegex(choices[0][0], r"^Asia/Kolkata · \d\d:\d\d$")
+        self.assertEqual(zone_choices(book, ZONE_NAMES, "new york", 0.0)[0][1], "America/New_York")
+        self.assertEqual(zone_choices(book, ZONE_NAMES, "zzz", 0.0), [])
+        self.assertLessEqual(len(zone_choices(book, ZONE_NAMES, "a", 0.0, 2)), 2)
+        self.assertTrue(all(value in ZONE_NAMES for _, value in zone_choices(book, ZONE_NAMES, "", 0.0)))
+
+    def test_j51e_the_bundled_database_knows_every_suggested_zone(self) -> None:
+        names = available_zones()
+        self.assertGreater(len(names), 300)
+        self.assertEqual([zone for zone in ZONE_FAVOURITES if zone not in names], [])
+        self.assertFalse(any(name.startswith(("Etc/", "posix/", "right/")) for name in names))
+        real = ZoneBook()
+        self.assertTrue(real.database)
+        self.assertEqual(find_zone(real, names, "tokyo")[0], "Asia/Tokyo")
+        self.assertEqual(find_zone(real, names, "europe/paris")[0], "Europe/Paris")
+        self.assertEqual(len(zone_choices(real, names, "", 0.0)), len(ZONE_FAVOURITES))
+        self.assertEqual(zone_choices(real, names, "", 0.0)[0][1], "Europe/Paris")
 
     def test_e20_fixed_offsets_are_accepted(self) -> None:
         book = ZoneBook(fake_loader)
@@ -199,6 +235,10 @@ class Dice(unittest.TestCase):
         kept = roll_formula("2d20kh1+3", rng)
         self.assertEqual(kept.spec, "2d20kh1+3")
         self.assertEqual(kept.total, max(kept.terms[0].rolls) + 3)
+        for spaced, canonical in (("4d6 kh3", "4d6kh3"), ("2d20 kh 1 + 5", "2d20kh1+5"), ("2 d 20", "2d20"), ("d %", "1d100")):
+            self.assertEqual(roll_formula(spaced, rng).spec, canonical)
+        with self.assertRaises(InvalidArgument):
+            roll_formula("2d20 5", rng)
         best = roll_formula("4d6kh3", rng)
         self.assertEqual(sum(best.terms[0].kept), 3)
         self.assertEqual(best.total, sum(sorted(best.terms[0].rolls)[1:]))
@@ -477,6 +517,24 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         stranger = await self.panels.click(CHIEF, button)
         self.assertIn("Aucune mention", stranger.text)
 
+    async def test_j51e_a_reason_written_in_dm_is_screened_again_where_it_is_shown(self) -> None:
+        await self.panels.dm_slash(MEMBER, "afk activer", raison="Visitez https://arnaque.test maintenant")
+        seen: list[tuple[str, str, str, str]] = []
+
+        async def guard(guild_id: str, author_id: str, channel_id: str, text: str) -> str | None:
+            seen.append((guild_id, author_id, channel_id, text))
+            return "links" if "arnaque" in text else None
+
+        self.panels.host.text_guard = guard
+        await self.panels.pipeline.process(self.message(OTHER, f"<@{MEMBER}> tu viens ?", mentions=[{"id": MEMBER, "username": "camille"}]))
+        shown = json.dumps(cast("Any", self.world.sender.posts[-1].embeds[0]).to_dict(), ensure_ascii=False)
+        self.assertNotIn("arnaque", shown)
+        self.assertIn(self.world.catalog.text("fr", "companion.reason_hidden"), shown)
+        self.assertEqual(seen, [(GUILD, MEMBER, CHANNEL, "Visitez https://arnaque.test maintenant")])
+        await self.panels.dm_slash(CHIEF, "afk activer", raison="Au cinéma")
+        await self.panels.pipeline.process(self.message(OTHER, f"<@{CHIEF}> et toi ?", mentions=[{"id": CHIEF, "username": "chef"}]))
+        self.assertIn("Au cinéma", json.dumps(cast("Any", self.world.sender.posts[-1].embeds[0]).to_dict(), ensure_ascii=False))
+
     async def test_an_absence_without_mentions_never_lists_an_older_one(self) -> None:
         await self.panels.slash(MEMBER, "afk activer", raison="Premier départ")
         self.world.clock.advance(30)
@@ -582,6 +640,26 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.world.clock.advance(5)
         alone = await self.panels.dm_slash(MEMBER, "fun equipes")
         self.assertIn("virgules", alone.text)
+        self.world.clock.advance(5)
+        sized = await self.panels.dm_slash(MEMBER, "team", taille=2, noms="Ana, Bo, Cy, Di, Eli")
+        self.assertIn("Équipe 3", sized.text)
+        self.assertNotIn("Équipe 4", sized.text)
+        self.world.clock.advance(5)
+        both = await self.panels.dm_slash(MEMBER, "team", taille=2, nombre=2, noms="Ana, Bo, Cy, Di")
+        self.assertIn(self.world.catalog.text("fr", "fun.teams_size_or_count"), both.text)
+        self.assertNotIn("Équipe 1", both.text)
+        self.world.clock.advance(5)
+        crowd = ", ".join(f"J{index}" for index in range(23))
+        tiny = await self.panels.dm_slash(MEMBER, "team", taille=1, noms=crowd)
+        self.assertIn(self.world.catalog.text("fr", "fun.teams_size_small", players=23, maximum=10, minimum=3), tiny.text)
+        self.world.clock.advance(5)
+        fair = await self.panels.dm_slash(MEMBER, "team", taille=3, noms=crowd)
+        self.assertIn("Équipe 8", fair.text)
+        self.assertNotIn("Équipe 9", fair.text)
+        self.world.clock.advance(5)
+        rooted = await self.panels.slash(MEMBER, "team")
+        for member in (MEMBER, OTHER, CHIEF):
+            self.assertIn(f"<@{member}>", rooted.text)
 
     async def test_ask_without_engine_explains(self) -> None:
         async def disabled() -> dict[str, object]:

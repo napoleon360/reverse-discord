@@ -142,6 +142,25 @@ class CustomJourney(unittest.IsolatedAsyncioTestCase):
         self.assertIn("perso", home.option_values("cfg:config"))
         return await self.click(CHIEF, home.control("cfg:config")["custom_id"], ["perso"])
 
+    async def test_every_command_up_to_the_limit_is_reachable_from_the_panel(self) -> None:
+        names = [f"cmd{index:02d}" for index in range(CUSTOM_MAX)]
+        for name in names:
+            self.store.save(GUILD, CHIEF, name, None, f"Réponse {name}", None)
+        first = await self.open_section()
+        self.assertEqual(first.option_values("ccmd:pick"), names[:25])
+        self.assertEqual(first.control("ccmd:at")["label"], "Page 1 sur 2")
+        self.assertTrue(first.control("ccmd:new")["disabled"])
+        following = [custom_id for custom_id in first.custom_ids if ":ccmd:page:" in custom_id][-1]
+        self.assertTrue(following.endswith(":2"))
+        second = await self.click(CHIEF, following)
+        self.assertEqual(second.option_values("ccmd:pick"), names[25:])
+        self.assertIn("cmd49", second.text)
+        self.assertNotIn("cmd00", second.text)
+        detail = await self.click(CHIEF, second.control("ccmd:pick")["custom_id"], ["cmd49"])
+        self.assertIn("Réponse cmd49", detail.text)
+        beyond = await self.click(CHIEF, following.rsplit(":", 1)[0] + ":9")
+        self.assertEqual(beyond.option_values("ccmd:pick"), names[25:])
+
     async def create(self, fields: dict[str, str]) -> Reply:
         section = await self.open_section()
         form = await self.click(CHIEF, section.control("ccmd:new")["custom_id"])

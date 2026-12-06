@@ -18,14 +18,16 @@ Environment=NEX_DATA_DIR=/var/lib/nex-rcord
 Environment=NEX_LOG_DIR=/var/log/nex-rcord
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=NEX_YTDLP_JS=aucun
 ExecStart=/opt/nex-rcord/venv/bin/python -m nex_rcord
 Restart=on-failure
 RestartSec=30
 RestartPreventExitStatus=2
 KillSignal=SIGTERM
 TimeoutStopSec=30
-MemoryMax=256M
-TasksMax=64
+MemoryHigh=384M
+MemoryMax=512M
+TasksMax=128
 StateDirectory=nex-rcord
 StateDirectoryMode=0700
 LogsDirectory=nex-rcord

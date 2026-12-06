@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from .audio_sources import find_ffmpeg
 from .safe_fetch import DEFAULT_IMAGE_HOSTS
+from .ytdlp import DISABLED_WORDS, DURATION_MAX_SECONDS, find_js_runtime, module_available
 
 LOG_BYTES = 5 * 1024 * 1024
 LOG_BACKUPS = 5
@@ -154,6 +155,9 @@ class Settings:
     image_hosts: tuple[str, ...] = DEFAULT_IMAGE_HOSTS
     ffmpeg: str | None = None
     music_dir: Path | None = None
+    web_music: bool = False
+    js_runtime: str | None = None
+    music_max_seconds: int = DURATION_MAX_SECONDS
     owner_ids: frozenset[str] = frozenset()
     health_host: str = HEALTH_HOST
     health_port: int | None = None
@@ -208,6 +212,17 @@ class Settings:
         ffmpeg = find_ffmpeg(ffmpeg_text)
         if ffmpeg_text is not None and ffmpeg is None and ffmpeg_text.lower() not in ("aucun", "none", "off", "0", "non", "no"):
             raise SettingsError("NEX_FFMPEG must name the ffmpeg program, its full path, or aucun to disable it")
+        web_text = _value(environ, "NEX_YTDLP")
+        web_music = module_available() if web_text is None else web_text.lower() not in DISABLED_WORDS
+        if web_music and not module_available():
+            raise SettingsError("NEX_YTDLP asks for web music but the yt-dlp module is not installed in this Python: run run-nex.ps1 or pip install yt-dlp")
+        js_text = _value(environ, "NEX_YTDLP_JS")
+        js_runtime = find_js_runtime(js_text) if web_music else None
+        if web_music and js_text is not None and js_runtime is None and js_text.lower() not in DISABLED_WORDS:
+            raise SettingsError("NEX_YTDLP_JS must name deno, node, bun or quickjs (or its full path), or aucun to disable it")
+        minutes_text = _value(environ, "NEX_MUSIC_MAX_MINUTES") or str(DURATION_MAX_SECONDS // 60)
+        if not minutes_text.isdigit() or not 1 <= int(minutes_text) <= 720:
+            raise SettingsError("NEX_MUSIC_MAX_MINUTES must be a whole number of minutes from 1 to 720")
         hours_text = _value(environ, "NEX_BACKUP_HOURS") or "24"
         if not hours_text.isdigit() or not 1 <= int(hours_text) <= 168:
             raise SettingsError("NEX_BACKUP_HOURS must be a whole number of hours from 1 to 168")
@@ -226,6 +241,9 @@ class Settings:
             image_hosts=image_hosts,
             ffmpeg=ffmpeg,
             music_dir=music_dir,
+            web_music=web_music,
+            js_runtime=js_runtime,
+            music_max_seconds=int(minutes_text) * 60,
             owner_ids=_owner_ids(_value(environ, "NEX_OWNER_IDS")),
             health_host=_health_host(_value(environ, "HEALTHCHECK_HOST")),
             health_port=_health_port(_value(environ, "HEALTHCHECK_PORT")),

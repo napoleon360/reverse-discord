@@ -127,10 +127,10 @@ class GiveawaysCog:
             winners = self.giveaways.winners(giveaway.giveaway_id)
             listed = " ".join(f"<@{user_id}>" for user_id in winners[:WINNERS_SHOWN]) or t("giveaways.no_winner")
             fields.insert(0, Field(t("giveaways.field_won_by"), listed))
-            description = t("giveaways.panel_ended", date=self.when(guild_id, giveaway.ended_at or self.now()))
+            description = t("giveaways.panel_ended", date=f"<t:{giveaway.ended_at or self.now()}:F>")
             embed = card(f"{EMOJI} {giveaway.prize}", color=category_color("community"), description=description, fields=fields, footer=footer)
             return Panel([embed])
-        description = lines(t("giveaways.panel_intro"), t("giveaways.panel_ends", date=self.when(guild_id, giveaway.ends_at), delay=fmt_dur(max(60, giveaway.ends_at - self.now()), locale)))
+        description = lines(t("giveaways.panel_intro"), t("giveaways.panel_ends", date=f"<t:{giveaway.ends_at}:F>", delay=f"<t:{giveaway.ends_at}:R>"))
         embed = card(f"{EMOJI} {giveaway.prize}", color=category_color("community"), description=description, fields=fields, footer=footer)
         row = buttons(
             button("success", public_id("gw", "join", giveaway.giveaway_id), t("giveaways.join"), emoji=EMOJI),

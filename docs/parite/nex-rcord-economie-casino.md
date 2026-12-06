@@ -115,7 +115,7 @@ Chaque ligne est marquée :
 - [x] Mises minimale et maximale réglables par serveur. — **identique** (`set-bet-limit`), de 10 à 100 000 par défaut au lieu de 100 sans maximum.
 - [x] Mise débitée avant la partie, gains et statistiques crédités atomiquement, double clic sans effet. — **identique** ; séquestre en base, partie réclamée par numéro de version.
 - [x] `/casino menu` : hub des jeux. — **adapté à rcord** : propre à Nex (consigne), avec règles et table des gains.
-- [ ] Séparer une paire au blackjack — **non fait** : hors consigne ; repris en section 11 d’`ETAT_PROJET.md`.
+- [x] Séparer une paire au blackjack — **identique** depuis J51e : une séparation par partie sur deux cartes de même valeur, mise doublée dans la transaction du changement d’état, as séparés servis d’une carte, 21 après séparation payé 1 pour 1 (`docs/parite/j51e-mise-a-niveau-nex.md`, E1 et E2).
 - [x] `/casino blackjack` : tirer, rester, doubler (débit vérifié du supplément). — **identique** (croupier à 17, ×2, blackjack ×2,5, égalité rendue) ; partie abandonnée conclue par Nex (choix 3).
 - [x] `/casino roulette` : couleur, parité ou numéro. — **identique** (un zéro, ×2, ×36), avec aussi manque et passe.
 - [x] `/casino machine` : rouleaux et table des gains. — **identique** ; table toujours affichée au lieu d’un bouton « Payouts ».

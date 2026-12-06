@@ -16,6 +16,7 @@ DURATION_MIN: Final = 3_600
 DURATION_MAX: Final = 7 * 86_400
 DURATION_DEFAULT: Final = 86_400
 OPEN_PER_GUILD: Final = 25
+VOTERS_SHOWN: Final = 30
 
 VoteOutcome = Literal["added", "changed", "removed"]
 
@@ -33,6 +34,7 @@ class Poll:
     created_at: int
     ends_at: int
     closed_at: int | None
+    multiple: bool = False
 
     @property
     def open(self) -> bool:
@@ -53,6 +55,7 @@ def _poll(row: sqlite3.Row) -> Poll:
         int(row["created_at"]),
         int(row["ends_at"]),
         cast("int | None", row["closed_at"]),
+        bool(row["multiple"]),
     )
 
 
@@ -74,7 +77,7 @@ class PollStore:
         self.store = store
         self.db = store.db
 
-    def create(self, guild_id: str, channel_id: str, author_id: str, question: str, answers: list[str], duration: int) -> Poll:
+    def create(self, guild_id: str, channel_id: str, author_id: str, question: str, answers: list[str], duration: int, multiple: bool = False) -> Poll:
         cleaned = " ".join(question.split())
         if not cleaned or len(cleaned) > QUESTION_MAX:
             raise InvalidArgument("fun.poll_question_long", limit=QUESTION_MAX)
@@ -87,8 +90,8 @@ class PollStore:
             if row is not None and int(row["total"]) >= OPEN_PER_GUILD:
                 raise InvalidArgument("fun.poll_too_many", limit=OPEN_PER_GUILD)
             cursor = self.db.execute(
-                "INSERT INTO fun_polls (guild_id, channel_id, author_id, question, answers, answer_count, status, created_at, ends_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?)",
-                (guild_id, channel_id, author_id, cleaned, json.dumps(answers, ensure_ascii=False), len(answers), now, now + duration),
+                "INSERT INTO fun_polls (guild_id, channel_id, author_id, question, answers, answer_count, status, created_at, ends_at, multiple) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)",
+                (guild_id, channel_id, author_id, cleaned, json.dumps(answers, ensure_ascii=False), len(answers), now, now + duration, int(multiple)),
             )
         created = self.poll(int(cursor.lastrowid or 0))
         assert created is not None
@@ -111,15 +114,17 @@ class PollStore:
                 raise InvalidArgument("fun.poll_closed")
             if not 0 <= choice < len(poll.answers):
                 raise InvalidArgument("fun.poll_closed")
-            current = self.db.one("SELECT choice FROM fun_poll_votes WHERE poll_id = ? AND user_id = ?", (poll_id, user_id))
-            if current is not None and int(current["choice"]) == choice:
-                self.db.execute("DELETE FROM fun_poll_votes WHERE poll_id = ? AND user_id = ?", (poll_id, user_id))
+            held = {int(row["choice"]) for row in self.db.all("SELECT choice FROM fun_poll_votes WHERE poll_id = ? AND user_id = ?", (poll_id, user_id))}
+            if choice in held:
+                self.db.execute("DELETE FROM fun_poll_votes WHERE poll_id = ? AND user_id = ? AND choice = ?", (poll_id, user_id, choice))
                 return "removed"
+            if held and not poll.multiple:
+                self.db.execute("DELETE FROM fun_poll_votes WHERE poll_id = ? AND user_id = ?", (poll_id, user_id))
             self.db.execute(
-                "INSERT INTO fun_poll_votes (guild_id, poll_id, user_id, choice, voted_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (poll_id, user_id) DO UPDATE SET choice = excluded.choice, voted_at = excluded.voted_at",
+                "INSERT INTO fun_poll_votes (guild_id, poll_id, user_id, choice, voted_at) VALUES (?, ?, ?, ?, ?)",
                 (poll.guild_id, poll_id, user_id, choice, self.store.now()),
             )
-            return "added" if current is None else "changed"
+            return "changed" if held and not poll.multiple else "added"
 
     def counts(self, poll: Poll) -> list[int]:
         totals = [0] * len(poll.answers)
@@ -129,9 +134,21 @@ class PollStore:
                 totals[index] = int(row["total"])
         return totals
 
-    def choice_of(self, poll_id: int, user_id: str) -> int | None:
-        row = self.db.one("SELECT choice FROM fun_poll_votes WHERE poll_id = ? AND user_id = ?", (poll_id, user_id))
-        return None if row is None else int(row["choice"])
+    def voters(self, poll_id: int) -> int:
+        row = self.db.one("SELECT COUNT(DISTINCT user_id) AS total FROM fun_poll_votes WHERE poll_id = ?", (poll_id,))
+        return 0 if row is None else int(row["total"])
+
+    def choices_of(self, poll_id: int, user_id: str) -> list[int]:
+        rows = self.db.all("SELECT choice FROM fun_poll_votes WHERE poll_id = ? AND user_id = ? ORDER BY choice", (poll_id, user_id))
+        return [int(row["choice"]) for row in rows]
+
+    def voters_of(self, poll: Poll, limit: int = VOTERS_SHOWN) -> list[list[str]]:
+        found: list[list[str]] = [[] for _ in poll.answers]
+        for row in self.db.all("SELECT choice, user_id FROM fun_poll_votes WHERE poll_id = ? ORDER BY voted_at, user_id", (poll.poll_id,)):
+            index = int(row["choice"])
+            if 0 <= index < len(found) and len(found[index]) < limit:
+                found[index].append(str(row["user_id"]))
+        return found
 
     def close(self, poll_id: int) -> Poll | None:
         cursor = self.db.execute("UPDATE fun_polls SET status = 'closed', closed_at = ? WHERE poll_id = ? AND status = 'open'", (self.store.now(), poll_id))

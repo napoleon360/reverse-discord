@@ -33,6 +33,8 @@ POLL_GAP: Final = 3.0
 POLL_EDITS: Final = 5
 POLL_SWEEP: Final = 5.0
 POLL_CLOSE_BATCH: Final = 10
+POLL_TITLE_MAX: Final = 240
+TEAM_SIZE_MAX: Final = 50
 BAR_WIDTH: Final = 10
 DUEL_SECONDS: Final = 120.0
 DUELS_MAX: Final = 200
@@ -154,7 +156,15 @@ class FunCog:
         names = split_choices(raw) if raw else await self.voice_names(ctx)
         if raw:
             await self.host.screen_text(ctx.guild_id, ctx.author_id, ctx.channel_id, raw)
-        teams = split_teams(names, args.integer("nombre") or TEAMS_MIN, self.rng)
+        size = args.integer("taille")
+        count = args.integer("nombre")
+        if size is not None and count is not None:
+            raise InvalidArgument("fun.teams_size_or_count")
+        if size is not None:
+            count = max(TEAMS_MIN, -(-len(names) // size))
+            if count > TEAMS_MAX:
+                raise InvalidArgument("fun.teams_size_small", players=len(names), maximum=TEAMS_MAX, minimum=-(-len(names) // TEAMS_MAX))
+        teams = split_teams(names, count or TEAMS_MIN, self.rng)
         body = "\n".join(f"**{ctx.t('fun.team_label', number=index)}** · {', '.join(team)}" for index, team in enumerate(teams, start=1))
         source = ctx.t("fun.teams_from_list") if raw else ctx.t("fun.teams_from_voice")
         await ctx.answer("", embeds=[self.fun_card(f"👥 {ctx.t('fun.teams_title')}", lines(source, body))], allowed=AllowedMentions.nobody())
@@ -183,19 +193,27 @@ class FunCog:
 
         counts = self.polls.counts(poll)
         total = sum(counts)
+        voters = self.polls.voters(poll.poll_id) if poll.multiple else total
         rows: list[str] = []
         for index, answer in enumerate(poll.answers):
-            share = 0 if total == 0 else round(100 * counts[index] / total)
-            rows.append(f"**{index + 1}.** {answer}\n`{bar(counts[index], total)}` {t('fun.poll_share', percent=share, count=counts[index])}")
+            share = 0 if voters == 0 else round(100 * counts[index] / voters)
+            rows.append(f"**{index + 1}.** {answer}\n`{bar(counts[index], voters)}` {t('fun.poll_share', percent=share, count=counts[index])}")
         state = t("fun.poll_ends", time=f"<t:{poll.ends_at}:R>") if poll.open else t("fun.poll_ended")
-        description = lines("\n\n".join(rows), "", t("fun.poll_meta", author=f"<@{poll.author_id}>", total=total), state)
-        embed = card(f"📊 {clip(poll.question, 240)}", color=category_color("fun"), description=description, footer=t("fun.poll_footer" if poll.open else "fun.poll_footer_closed"))
+        meta = t("fun.poll_meta_multiple", author=f"<@{poll.author_id}>", voters=voters, total=total) if poll.multiple else t("fun.poll_meta", author=f"<@{poll.author_id}>", total=total)
+        short = len(poll.question) <= POLL_TITLE_MAX
+        description = lines(None if short else f"**{poll.question}**", None if short else "", "\n\n".join(rows), "", meta, state)
         if not poll.open:
-            return Panel([embed])
+            footer = t("fun.poll_footer_closed")
+        else:
+            footer = t("fun.poll_footer_multiple" if poll.multiple else "fun.poll_footer")
+        embed = card(f"📊 {poll.question if short else t('fun.poll_title')}", color=category_color("fun"), description=description, footer=footer)
+        voters_button = button("secondary", public_id("poll", "voters", poll.poll_id), t("fun.poll_voters"), emoji="👥")
+        if not poll.open:
+            return Panel([embed]).with_rows(buttons(voters_button))
         vote_buttons = [button("secondary", public_id("poll", "vote", poll.poll_id, index), clip(answer, 70)) for index, answer in enumerate(poll.answers)]
         first = buttons(*vote_buttons[:5])
         second = buttons(*vote_buttons[5:])
-        tools = buttons(button("danger", public_id("poll", "close", poll.poll_id), t("fun.poll_close"), emoji="🔒"))
+        tools = buttons(voters_button, button("danger", public_id("poll", "close", poll.poll_id), t("fun.poll_close"), emoji="🔒"))
         return Panel([embed]).with_rows(first, second, tools)
 
     async def slash_poll(self, ctx: Context, args: Args) -> None:
@@ -205,7 +223,7 @@ class FunCog:
         duration = args.duration("duree") or DURATION_DEFAULT
         await self.host.screen_text(ctx.guild_id, ctx.author_id, ctx.channel_id, question, *answers)
         await ctx.require_bot(POLL_BITS, ctx.channel_id)
-        poll = self.polls.create(ctx.guild_id, ctx.channel_id, ctx.author_id, question, answers, duration)
+        poll = self.polls.create(ctx.guild_id, ctx.channel_id, ctx.author_id, question, answers, duration, args.boolean("multiple") is True)
         panel = self.poll_panel(poll)
         try:
             sent = await self.outbox.send(ctx.channel_id, "", embeds=panel.embeds, components=panel.rows, allowed=AllowedMentions.nobody())
@@ -228,8 +246,24 @@ class FunCog:
         self.refresher.mark(poll.poll_id)
         answer = clip(poll.answers[choice], 80)
         title = ctx.t(f"fun.vote_{result}")
-        body = ctx.t("fun.vote_removed_text") if result == "removed" else ctx.t("fun.vote_text", answer=answer)
+        if poll.multiple:
+            held = [f"**{clip(poll.answers[index], 80)}**" for index in self.polls.choices_of(poll.poll_id, ctx.author_id)]
+            body = ctx.t("fun.vote_multiple_text", answers=", ".join(held)) if held else ctx.t("fun.vote_removed_text")
+        else:
+            body = ctx.t("fun.vote_removed_text") if result == "removed" else ctx.t("fun.vote_text", answer=answer)
         await ctx.answer("", embeds=[notice("info" if result == "removed" else "success", title, body)], ephemeral=True, allowed=AllowedMentions.nobody())
+
+    async def click_voters(self, ctx: Context, parts: list[str]) -> None:
+        poll = self._poll(ctx, parts)
+        counts = self.polls.counts(poll)
+        rows: list[str] = []
+        for index, users in enumerate(self.polls.voters_of(poll)):
+            names = ", ".join(f"<@{user}>" for user in users) if users else ctx.t("fun.poll_voters_none")
+            more = counts[index] - len(users)
+            rest = f" {ctx.t('fun.poll_voters_more', count=more)}" if more > 0 else ""
+            rows.append(f"**{index + 1}. {clip(poll.answers[index], 80)}** ({counts[index]})\n{names}{rest}")
+        embed = card(f"👥 {ctx.t('fun.poll_voters')}", color=category_color("fun"), description="\n\n".join(rows))
+        await ctx.answer("", embeds=[embed], ephemeral=True, allowed=AllowedMentions.nobody())
 
     async def click_close(self, ctx: Context, parts: list[str]) -> None:
         poll = self._poll(ctx, parts)
@@ -414,14 +448,25 @@ def setup(host: Host) -> None:
     registry.add(Command(("fun", "choix"), cog.slash_choose, (Param("options", "text", required=True, max_length=CHOICES_TEXT_MAX),), cooldown=3.0, dm=True))
     registry.add(Command(("fun", "piece"), cog.slash_coin, (Param("nombre", "integer", min_value=1, max_value=COINS_MAX),), cooldown=3.0, dm=True))
     registry.add(Command(("fun", "de"), cog.slash_dice, (Param("faces", "integer", min_value=2, max_value=DICE_FACES_MAX), Param("nombre", "integer", min_value=1, max_value=DICE_MAX), Param("formule", "text", max_length=FORMULA_MAX)), cooldown=3.0, dm=True))
-    registry.add(Command(("fun", "equipes"), cog.slash_teams, (Param("nombre", "integer", min_value=TEAMS_MIN, max_value=TEAMS_MAX), Param("noms", "text", max_length=CHOICES_TEXT_MAX)), cooldown=3.0, dm=True))
+    team_params = (
+        Param("nombre", "integer", min_value=TEAMS_MIN, max_value=TEAMS_MAX),
+        Param("noms", "text", max_length=CHOICES_TEXT_MAX),
+        Param("taille", "integer", min_value=1, max_value=TEAM_SIZE_MAX),
+    )
+    registry.add(Command(("fun", "equipes"), cog.slash_teams, team_params, cooldown=3.0, dm=True))
+    registry.add(Command(("team",), cog.slash_teams, team_params, cooldown=3.0, dm=True))
     registry.add(Command(("fun", "nombre"), cog.slash_number, (Param("min", "integer", min_value=-NUMBER_LIMIT, max_value=NUMBER_LIMIT), Param("max", "integer", min_value=-NUMBER_LIMIT, max_value=NUMBER_LIMIT)), cooldown=3.0, dm=True))
     registry.add(Command(("fun", "calin"), cog.slash_hug, (Param("membre", "member", required=True),), cooldown=5.0))
     registry.add(
         Command(
             ("fun", "sondage"),
             cog.slash_poll,
-            (Param("question", "text", required=True, max_length=QUESTION_MAX), Param("reponses", "text", required=True, max_length=POLL_ANSWERS_TEXT_MAX), Param("duree", "duration")),
+            (
+                Param("question", "text", required=True, max_length=QUESTION_MAX),
+                Param("reponses", "text", required=True, max_length=POLL_ANSWERS_TEXT_MAX),
+                Param("duree", "duration"),
+                Param("multiple", "boolean"),
+            ),
             cooldown=10.0,
         )
     )
@@ -429,6 +474,7 @@ def setup(host: Host) -> None:
     registry.route("pfcs:play", cog.route_solo, answer="update")
     registry.public_route("poll:vote", cog.click_vote, answer="reply", cooldown=3.0)
     registry.public_route("poll:close", cog.click_close, answer="update", cooldown=3.0)
+    registry.public_route("poll:voters", cog.click_voters, answer="reply", cooldown=3.0)
     registry.public_route("pfc:accept", cog.click_accept, answer="update", cooldown=3.0)
     registry.public_route("pfc:refuse", cog.click_refuse, answer="update", cooldown=3.0)
     registry.public_route("pfc:play", cog.click_play, answer="reply", cooldown=3.0)

@@ -8,7 +8,7 @@ JsonObject = dict[str, Any]
 ChannelKind = Literal["text", "voice", "category", "forum", "stage"]
 ButtonStyle = Literal["primary", "secondary", "success", "danger", "link"]
 InteractionContext = Literal["guild", "bot_dm"]
-EntitySelectType = Literal["user_select", "role_select", "channel_select"]
+EntitySelectType = Literal["user_select", "role_select", "mentionable_select", "channel_select"]
 TextInputStyle = Literal["short", "paragraph"]
 OverwriteTarget = Literal["role", "member"]
 VoiceMode = Literal["sfu", "p2p"]
@@ -301,6 +301,11 @@ class OfficialAi(TypedDict):
     model: NotRequired[str | None]
 
 
+class GuildCounts(TypedDict):
+    member_count: int
+    online_count: int
+
+
 class GuildMemberDetail(TypedDict):
     user: User
     role_ids: list[Snowflake]
@@ -561,6 +566,10 @@ class Activity(TypedDict):
     started_at: NotRequired[int]
     ends_at: NotRequired[int]
     app_icon_hint: NotRequired[str]
+
+
+class MemberActivities(TypedDict):
+    activities: list[Activity]
 
 
 class CustomStatus(TypedDict, total=False):

@@ -48,6 +48,7 @@ ROOT_CATEGORIES: Final[dict[str, Category]] = {
     "suggestion": "community",
     "birthday": "community",
     "fun": "fun",
+    "team": "fun",
     "perso": "community",
     "afk": "community",
     "stats": "community",

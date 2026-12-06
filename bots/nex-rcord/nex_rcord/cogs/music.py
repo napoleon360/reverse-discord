@@ -1,21 +1,24 @@
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Final
 
-from rcord_bot import Permissions, RcordApiError
+from rcord_bot import ErrorCodes, Permissions, RcordApiError
+from rcord_bot.models import CommandChoice, Message
 from rcord_bot.builders import ActionRowBuilder, EmbedBuilder
-from rcord_bot.models import CommandChoice
 
 from ..core.audio_sources import STATION_KEYS, STATIONS, Sources, station
 from ..core.commands import Args, Command, Context, Param
 from ..core.errors import InvalidArgument
 from ..core.host import Host
 from ..core.mentions import AllowedMentions
-from ..core.music import FILTERS, QUEUE_MAX, VOLUME_MAX, Track, VoteAction, format_position, move_item, needs_encoder, parse_position, progress_bar, remove_item
+from ..core.music import FILTERS, LOOP_MODES, QUEUE_MAX, VOLUME_DEFAULT, VOLUME_MAX, Track, VoteAction, format_position, move_item, needs_encoder, parse_position, progress_bar, remove_item
 from ..core.music_store import IDLE_MAX, IDLE_MIN, NAME_MAX, MusicStore, Playlist, SavedTrack
 from ..core.parsers import fold
 from ..core.player import BotVoice, Player, VoicePort
 from ..core.sections import ConfigSection
+from ..core.ytdlp import PLAYLIST_MAX, QUERY_MAX, SEARCH_MAX, SEARCH_PREFIXES, WebEntry, WebMusic, web_page
 from ..ui import Choice, Field, Panel, button, buttons, card, category_color, clip, close_button, confirm, lines, menu, modal, notice, pager, paginate, public_id, role_menu, text_field
 
 NAME = "music"
@@ -34,7 +37,19 @@ CHOICES_MAX: Final = 25
 CHOICE_VALUE_MAX: Final = 100
 IDLE_PRESETS: Final[tuple[int, ...]] = (60, 120, 180, 300, 600, 900, 1800, 3600)
 VOLUME_PRESETS: Final[tuple[int, ...]] = (0, 10, 25, 50, 75, 100, 125, 150, 200)
-KIND_EMOJIS: Final[dict[str, str]] = {"station": "📻", "file": "🎵", "url": "🔗"}
+KIND_EMOJIS: Final[dict[str, str]] = {"station": "📻", "file": "🎵", "url": "🔗", "web": "🎶"}
+LOOP_EMOJIS: Final[dict[str, str]] = {"off": "➡️", "track": "🔂", "queue": "🔁"}
+SEARCH_SOURCES: Final[tuple[str, ...]] = tuple(SEARCH_PREFIXES)
+SEARCHES_MAX: Final = 500
+COVERS_MAX: Final = 500
+
+
+@dataclass(frozen=True)
+class Found:
+    tracks: list[Track]
+    listing: str | None = None
+    truncated: bool = False
+    skipped: int = 0
 FILTER_EMOJIS: Final[dict[str, str]] = {"aucun": "🎚️", "bassboost": "🔊", "nightcore": "⚡"}
 
 
@@ -52,6 +67,8 @@ class MusicCog:
         self.players: dict[str, Player] = {}
         self.last_edit: dict[str, float] = {}
         self.dirty: set[str] = set()
+        self.searches: dict[tuple[str, str], tuple[WebEntry, ...]] = {}
+        self.no_cover: set[str] = set()
         self._voice: VoicePort | None = None
 
     @property
@@ -77,7 +94,7 @@ class MusicCog:
     def ensure_player(self, guild_id: str) -> Player:
         found = self.players.get(guild_id)
         if found is None:
-            found = Player(guild_id, self.sources, self.voice, volume=self.store.settings(guild_id).volume, on_change=self.mark, logger=self.log)
+            found = Player(guild_id, self.sources, self.voice, volume=self.store.settings(guild_id).volume, on_change=self.mark, logger=self.log, randomness=self.host.randomness)
             self.players[guild_id] = found
         return found
 
@@ -138,37 +155,71 @@ class MusicCog:
             found = station(track.ref)
             emoji = found.emoji if found is not None else KIND_EMOJIS["station"]
             return f"{emoji} {ctx.t(f'music.stations.{track.ref}') if found is not None else track.title}"
-        return f"{KIND_EMOJIS.get(track.kind, '🎵')} {track.title}"
+        author = track.author if isinstance(track, Track) else ""
+        suffix = f" · {clip(author, 40)}" if author else ""
+        return f"{KIND_EMOJIS.get(track.kind, '🎵')} {track.title}{suffix}"
 
-    async def resolve(self, ctx: Context, raw: str) -> list[Track]:
+    def require_web(self) -> WebMusic:
+        web = self.sources.web
+        if not web.enabled:
+            raise InvalidArgument("music.web_missing")
+        if not self.sources.encoder:
+            raise InvalidArgument("music.web_needs_ffmpeg")
+        return web
+
+    def web_track(self, ctx: Context, entry: WebEntry) -> Track:
+        checked = self.sources.web.checked(entry)
+        return Track("web", checked.url, checked.title, ctx.author_id, checked.duration_ms, checked.live, checked.author, checked.thumbnail)
+
+    async def web_page_tracks(self, ctx: Context, url: str) -> Found:
+        listing = await self.require_web().describe(url)
+        tracks: list[Track] = []
+        skipped = 0
+        for entry in listing.entries:
+            try:
+                tracks.append(self.web_track(ctx, entry))
+            except InvalidArgument:
+                if len(listing.entries) == 1:
+                    raise
+                skipped += 1
+        if not tracks:
+            raise InvalidArgument("music.web_unavailable")
+        return Found(tracks, listing.title if len(listing.entries) > 1 else None, listing.truncated, skipped)
+
+    async def resolve(self, ctx: Context, raw: str) -> Found:
         text = raw.strip()
+        lowered = text.lower()
+        if "://" in lowered and not lowered.startswith("https://"):
+            raise InvalidArgument("music.url_https")
         kind, _, rest = text.partition(":")
         if kind == "station" and rest:
-            return [await self.track(ctx, "station", rest)]
+            return Found([await self.track(ctx, "station", rest)])
         if kind == "file" and rest:
-            return [await self.track(ctx, "file", rest)]
+            return Found([await self.track(ctx, "file", rest)])
         if kind == "playlist" and rest.isdigit():
             found = self.store.playlist_by_id(ctx.guild_id, ctx.author_id, int(rest))
             if found is None:
                 raise InvalidArgument("music.unknown_playlist")
-            return await self.saved(ctx, list(found.tracks))
+            return Found(await self.saved(ctx, list(found.tracks)))
         if kind == "likes":
-            return await self.saved(ctx, self.store.likes(ctx.guild_id, ctx.author_id))
-        lowered = text.lower()
-        if lowered.startswith("http://"):
-            raise InvalidArgument("music.url_https")
+            return Found(await self.saved(ctx, self.store.likes(ctx.guild_id, ctx.author_id)))
         if lowered.startswith("https://"):
-            return [await self.track(ctx, "url", text)]
+            if web_page(text) is not None:
+                return await self.web_page_tracks(ctx, text)
+            return Found([await self.track(ctx, "url", text)])
+        if self.sources.web.enabled:
+            listing = await self.require_web().search(text, 1)
+            return Found([self.web_track(ctx, listing.entries[0])])
         wanted = fold(text)
         for entry in STATIONS:
             if wanted in (fold(entry.key), fold(ctx.t(f"music.stations.{entry.key}"))):
-                return [await self.track(ctx, "station", entry.key)]
+                return Found([await self.track(ctx, "station", entry.key)])
         for ref in self.sources.library.entries():
             if wanted and wanted in fold(ref):
-                return [await self.track(ctx, "file", ref)]
+                return Found([await self.track(ctx, "file", ref)])
         playlist = self.store.playlist(ctx.guild_id, ctx.author_id, text)
         if playlist is not None:
-            return await self.saved(ctx, list(playlist.tracks))
+            return Found(await self.saved(ctx, list(playlist.tracks)))
         raise InvalidArgument("music.not_found", value=clip(text, 80))
 
     async def track(self, ctx: Context, kind: str, ref: str) -> Track:
@@ -187,6 +238,10 @@ class MusicCog:
         for entry in saved[:QUEUE_MAX]:
             if entry.kind == "url":
                 tracks.append(Track("url", entry.ref, entry.title, ctx.author_id, None, True))
+                continue
+            if entry.kind == "web":
+                if self.sources.web.enabled and self.sources.encoder and web_page(entry.ref) is not None:
+                    tracks.append(Track("web", entry.ref, entry.title, ctx.author_id, None, False))
                 continue
             try:
                 tracks.append(await self.track(ctx, entry.kind, entry.ref))
@@ -212,6 +267,7 @@ class MusicCog:
         filter_text = f"{FILTER_EMOJIS[player.filter_name]} {t(f'music.filters.{player.filter_name}')}"
         if player.filter_name != "aucun" and not self.sources.encoder:
             filter_text += f" · {t('music.needs_ffmpeg_short')}"
+        cover: str | None = None
         if track is None:
             description = t("music.idle_hint")
         else:
@@ -222,16 +278,25 @@ class MusicCog:
             position = player.position_ms
             total = format_position(track.duration_ms) if track.duration_ms else t("music.live")
             state = t("music.state_paused") if player.paused else t("music.state_playing")
+            if player.loop != "off":
+                state = f"{state} · {LOOP_EMOJIS[player.loop]} {t(f'music.loop.{player.loop}')}"
             description = lines(
                 f"{emoji} **{clip(track.title, 90)}**",
+                t("music.by_author", author=clip(track.author, 80)) if track.author else None,
                 f"{progress_bar(position, track.duration_ms)} `{format_position(position)} / {total}`",
                 t("music.requested_by", user=f"<@{track.requester_id}>"),
                 state,
             )
+            if track.thumbnail is not None and track.thumbnail not in self.no_cover:
+                cover = track.thumbnail
         link = player.link
+        waiting = t("music.queue_count", count=len(player.queue))
+        known = sum(entry.duration_ms or 0 for entry in player.queue)
+        if known:
+            waiting = f"{waiting} · {format_position(known)}"
         fields.append(Field(t("music.field_volume"), volume_text, True))
         fields.append(Field(t("music.field_filter"), filter_text, True))
-        fields.append(Field(t("music.field_queue"), t("music.queue_count", count=len(player.queue)), True))
+        fields.append(Field(t("music.field_queue"), waiting, True))
         if link is not None and not link.closed:
             fields.append(Field(t("music.field_channel"), f"<#{link.channel_id}>", True))
         if player.queue:
@@ -241,7 +306,12 @@ class MusicCog:
         if player.notice is not None:
             key, values = player.notice
             footer = t(key, **values)
+            title = values.get("title")
+            if isinstance(title, str) and title not in footer:
+                footer = t("music.track_skipped", title=title, reason=footer)
         embed = card(f"{EMOJI} {t('music.player_title')}", color=color, description=description, fields=fields, footer=footer)
+        if cover is not None:
+            embed.set_thumbnail(cover)
         return Panel([embed], self.controller_rows(guild_id, player))
 
     def controller_rows(self, guild_id: str, player: Player) -> list[ActionRowBuilder]:
@@ -251,14 +321,12 @@ class MusicCog:
         current = player.current
         idle = current is None
         current_station = current.ref if current is not None and current.kind == "station" else None
-        stations = [Choice(t(f"music.stations.{entry.key}"), entry.key, description=t(f"music.station_blurb.{entry.key}"), emoji=entry.emoji, default=entry.key == current_station) for entry in STATIONS]
-        rows: list[ActionRowBuilder] = [menu(public_id("mu", "station"), t("music.pick_station"), stations)]
         playback = buttons(
             button("primary", public_id("mu", "pause"), t("music.resume") if player.paused else t("music.pause"), emoji="▶️" if player.paused else "⏸️", disabled=idle),
             button("secondary", public_id("mu", "skip"), t("music.skip"), emoji="⏭️", disabled=idle),
             button("danger", public_id("mu", "stop"), t("music.stop"), emoji="⏹️", disabled=idle),
-            button("secondary", public_id("mu", "like"), t("music.like"), emoji="❤️", disabled=idle),
-            button("secondary", public_id("mu", "queue"), t("music.queue_button"), emoji="📜"),
+            button("secondary", public_id("mu", "loop"), t(f"music.loop.{player.loop}"), emoji=LOOP_EMOJIS[player.loop]),
+            button("secondary", public_id("mu", "shuffle"), t("music.shuffle"), emoji="🔀", disabled=len(player.queue) < 2),
         )
         seekable = current is not None and current.seekable
         tuning = buttons(
@@ -266,14 +334,36 @@ class MusicCog:
             button("secondary", public_id("mu", "fwd"), t("music.fwd10"), emoji="⏩", disabled=not seekable),
             button("secondary", public_id("mu", "voldown"), t("music.vol_down"), emoji="🔉", disabled=player.volume <= 0),
             button("secondary", public_id("mu", "volup"), t("music.vol_up"), emoji="🔊", disabled=player.volume >= VOLUME_MAX),
+            button("secondary", public_id("mu", "like"), t("music.like"), emoji="❤️", disabled=idle),
+        )
+        library = buttons(
+            button("success", public_id("mu", "add"), t("music.add_title"), emoji="➕"),
+            button("secondary", public_id("mu", "queue"), t("music.queue_button"), emoji="📜"),
             button("secondary", public_id("mu", "leave"), t("music.leave"), emoji="🚪"),
         )
+        rows: list[ActionRowBuilder] = [row for row in (playback, tuning, library) if row is not None]
         filters = [Choice(t(f"music.filters.{name}"), name, description=t(f"music.filter_blurb.{name}"), emoji=FILTER_EMOJIS[name], default=name == player.filter_name) for name in FILTERS]
-        for row in (playback, tuning):
-            if row is not None:
-                rows.append(row)
         rows.append(menu(public_id("mu", "filter"), t("music.pick_filter"), filters))
+        if current_station is not None:
+            rows.append(self.station_menu(t, public_id("mu", "station"), current_station))
         return rows
+
+    def station_menu(self, t: Callable[..., str], custom_id: str, current: str | None) -> ActionRowBuilder:
+        stations = [Choice(t(f"music.stations.{entry.key}"), entry.key, description=t(f"music.station_blurb.{entry.key}"), emoji=entry.emoji, default=entry.key == current) for entry in STATIONS]
+        return menu(custom_id, t("music.pick_station"), stations)
+
+    async def publish(self, guild_id: str, player: Player, send: Callable[[Panel], Awaitable[Message]]) -> Message:
+        try:
+            return await send(self.controller(guild_id, player))
+        except RcordApiError as error:
+            track = player.current
+            if error.code != ErrorCodes.MEDIA_URL_REFUSED or track is None or track.thumbnail is None or track.thumbnail in self.no_cover:
+                raise
+            if len(self.no_cover) >= COVERS_MAX:
+                self.no_cover.clear()
+            self.no_cover.add(track.thumbnail)
+            self.log.info("cover of %s refused by the instance, player shown without it", track.ref)
+            return await send(self.controller(guild_id, player))
 
     def retired(self, guild_id: str, key: str) -> Panel:
         embed = card(f"{EMOJI} {self.guild_t(guild_id, 'music.player_title')}", color=category_color("music"), description=self.guild_t(guild_id, key))
@@ -285,9 +375,9 @@ class MusicCog:
         if player is None or player.controller_id is None or player.text_channel_id is None:
             return
         self.last_edit[guild_id] = self.clock()
-        panel = self.controller(guild_id, player)
+        channel_id, message_id = player.text_channel_id, player.controller_id
         try:
-            await self.outbox.edit(player.text_channel_id, player.controller_id, "", embeds=panel.embeds, components=panel.rows, allowed=AllowedMentions.nobody())
+            await self.publish(guild_id, player, lambda panel: self.outbox.edit(channel_id, message_id, "", embeds=panel.embeds, components=panel.rows, allowed=AllowedMentions.nobody()))
         except RcordApiError as error:
             self.log.info("music controller of %s not edited: %s", guild_id, error)
             if error.status == 404:
@@ -308,8 +398,7 @@ class MusicCog:
     async def post_controller(self, ctx: Context, player: Player) -> None:
         await ctx.require_bot(CONTROLLER_BITS, ctx.channel_id)
         previous = (player.text_channel_id, player.controller_id)
-        panel = self.controller(ctx.guild_id, player)
-        message = await self.outbox.send(ctx.channel_id, "", embeds=panel.embeds, components=panel.rows, allowed=AllowedMentions.nobody())
+        message = await self.publish(ctx.guild_id, player, lambda panel: self.outbox.send(ctx.channel_id, "", embeds=panel.embeds, components=panel.rows, allowed=AllowedMentions.nobody()))
         player.text_channel_id = ctx.channel_id
         player.controller_id = str(message["id"])
         self.last_edit[ctx.guild_id] = self.clock()
@@ -339,8 +428,7 @@ class MusicCog:
         if clicked is not None and self.can_edit_now(ctx.guild_id):
             self.last_edit[ctx.guild_id] = self.clock()
             self.dirty.discard(ctx.guild_id)
-            panel = self.controller(ctx.guild_id, player)
-            await ctx.replace(panel)
+            await self.publish(ctx.guild_id, player, ctx.replace)
             return
         self.dirty.add(ctx.guild_id)
         await ctx.acknowledge()
@@ -437,38 +525,101 @@ class MusicCog:
             if now - player.idle_since >= self.store.settings(guild_id).idle_secs:
                 await self.disconnect(guild_id, "music.left_alone" if connected and not listeners else "music.left_idle")
 
-    async def add_and_report(self, ctx: Context, player: Player, tracks: list[Track]) -> None:
-        was_idle = player.current is None
-        added = player.enqueue(tracks)
-        await self.ensure_controller(ctx, player)
-        first = tracks[0]
-        if was_idle and added == 1:
+    def added_text(self, ctx: Context, player: Player, found: Found, was_idle: bool, added: int) -> str:
+        first = found.tracks[0]
+        if found.listing is not None:
+            text = ctx.t("music.queued_playlist", count=added, name=clip(found.listing, 80))
+        elif was_idle and added == 1:
             text = ctx.t("music.now_playing", title=self.label_of(ctx, first))
         elif added == 1:
             text = ctx.t("music.queued", title=self.label_of(ctx, first), position=len(player.queue))
         else:
             text = ctx.t("music.queued_many", count=added)
-        if added < len(tracks):
-            text = lines(text, ctx.t("music.queue_truncated", maximum=QUEUE_MAX))
-        await ctx.show(Panel([notice("success", text)]))
+        return lines(
+            text,
+            ctx.t("music.playlist_truncated", maximum=PLAYLIST_MAX) if found.truncated else None,
+            ctx.t("music.playlist_skipped", count=found.skipped) if found.skipped else None,
+            ctx.t("music.queue_truncated", maximum=QUEUE_MAX) if added < len(found.tracks) else None,
+        )
+
+    async def add_and_report(self, ctx: Context, player: Player, found: Found) -> None:
+        was_idle = player.current is None
+        added = player.enqueue(found.tracks)
+        await self.ensure_controller(ctx, player)
+        await ctx.show(Panel([notice("success", self.added_text(ctx, player, found, was_idle, added))]))
 
     async def slash_play(self, ctx: Context, args: Args) -> None:
         raw = args.text("titre") or ""
+        await self.member_voice(ctx)
+        found = await self.resolve(ctx, raw)
         player = await self.connect(ctx)
-        tracks = await self.resolve(ctx, raw)
-        await self.add_and_report(ctx, player, tracks)
+        await self.add_and_report(ctx, player, found)
+
+    async def member_voice(self, ctx: Context) -> str:
+        channel = await self.member_channel(ctx.guild_id, ctx.author_id)
+        if channel is None:
+            raise InvalidArgument("music.join_voice_first")
+        return channel
+
+    def search_panel(self, ctx: Context, query: str, entries: tuple[WebEntry, ...]) -> Panel:
+        rows: list[str] = []
+        choices: list[Choice] = []
+        for index, entry in enumerate(entries, start=1):
+            length = ctx.t("music.live") if entry.live else (format_position(entry.duration_ms) if entry.duration_ms else "—")
+            author = f" · {clip(entry.author, 40)}" if entry.author else ""
+            rows.append(f"`{index}.` **{clip(entry.title, 80)}**{author} · `{length}`")
+            choices.append(Choice(clip(entry.title, 90), str(index), description=clip(f"{entry.author or '—'} · {length}", 90), emoji=KIND_EMOJIS["web"]))
+        embed = card(f"🔎 {ctx.t('music.search_title', query=clip(query, 60))}", color=category_color("music"), description="\n".join(rows), footer=ctx.t("music.search_footer"))
+        panel = Panel([embed], [menu(ctx.pid("mu", "pick"), ctx.t("music.pick_result"), choices)])
+        return panel.with_rows(buttons(close_button(ctx.t, ctx.pid("panel", "close"))))
+
+    async def slash_search(self, ctx: Context, args: Args) -> None:
+        query = args.text("requete") or ""
+        source = args.text("source") or SEARCH_SOURCES[0]
+        listing = await self.require_web().search(query, SEARCH_MAX, source)
+        if len(self.searches) >= SEARCHES_MAX:
+            del self.searches[next(iter(self.searches))]
+        self.searches.pop((ctx.guild_id, ctx.author_id), None)
+        self.searches[(ctx.guild_id, ctx.author_id)] = listing.entries
+        await ctx.show(self.search_panel(ctx, query, listing.entries))
+
+    async def route_pick(self, ctx: Context, parts: list[str]) -> None:
+        picked = self._picked(ctx)
+        entries = self.searches.get((ctx.guild_id, ctx.author_id), ())
+        index = int(picked[0]) if picked and picked[0].isdigit() else 0
+        if not 1 <= index <= len(entries):
+            raise InvalidArgument("music.search_expired")
+        await self.member_voice(ctx)
+        found = Found([self.web_track(ctx, entries[index - 1])])
+        player = await self.connect(ctx)
+        was_idle = player.current is None
+        added = player.enqueue(found.tracks)
+        await self.ensure_controller(ctx, player)
+        await ctx.replace(Panel([notice("success", self.added_text(ctx, player, found, was_idle, added))]))
 
     async def slash_radio(self, ctx: Context, args: Args) -> None:
         wanted = args.text("station")
+        if wanted is None:
+            embed = card(f"📻 {ctx.t('music.radio_title')}", color=category_color("music"), description=ctx.t("music.radio_intro"))
+            panel = Panel([embed], [self.station_menu(ctx.t, ctx.pid("mu", "radiopick"), None)])
+            await ctx.show(panel.with_rows(buttons(close_button(ctx.t, ctx.pid("panel", "close")))))
+            return
         await ctx.require_bot(CONTROLLER_BITS, ctx.channel_id)
-        text = ctx.t("music.player_posted")
-        if wanted is not None:
-            player = await self.connect(ctx)
-            text = lines(await self.switch_station(ctx, player, wanted), text)
-        else:
-            player = self.ensure_player(ctx.guild_id)
-        await self.post_controller(ctx, player)
+        player = await self.connect(ctx)
+        text = await self.switch_station(ctx, player, wanted)
+        await self.ensure_controller(ctx, player)
         await ctx.show(Panel([notice("success", text)]))
+
+    async def route_radio_pick(self, ctx: Context, parts: list[str]) -> None:
+        picked = self._picked(ctx)
+        key = picked[0] if picked else ""
+        if key not in STATION_KEYS:
+            raise InvalidArgument("music.unknown_station", value=key)
+        await ctx.require_bot(CONTROLLER_BITS, ctx.channel_id)
+        player = await self.connect(ctx)
+        text = await self.switch_station(ctx, player, key)
+        await self.ensure_controller(ctx, player)
+        await ctx.replace(Panel([notice("success", text)]))
 
     async def switch_station(self, ctx: Context, player: Player, key: str) -> str:
         if station(key) is None:
@@ -480,6 +631,32 @@ class MusicCog:
             return ctx.t("music.now_playing", title=self.label_of(ctx, track))
         player.enqueue([track])
         return ctx.t("music.queued", title=self.label_of(ctx, track), position=len(player.queue))
+
+    async def may_arrange(self, ctx: Context, player: Player) -> None:
+        if await self.privileged(ctx) or self.owns(ctx, player.tracks()):
+            return
+        link = player.link
+        others = set[str]() if link is None else await self.listeners(ctx.guild_id, link.channel_id) - {ctx.author_id}
+        if others:
+            raise InvalidArgument("music.arrange_needs_dj")
+
+    async def slash_loop(self, ctx: Context, args: Args) -> None:
+        player = await self.controlled(ctx)
+        await self.may_arrange(ctx, player)
+        wanted = args.text("mode")
+        if wanted is None:
+            player.cycle_loop()
+        else:
+            player.loop = next(mode for mode in LOOP_MODES if mode == wanted)
+            self.mark(player)
+        await ctx.show(Panel([notice("success", ctx.t("music.loop_set", mode=ctx.t(f"music.loop.{player.loop}")))]))
+
+    async def slash_shuffle(self, ctx: Context, args: Args) -> None:
+        player = await self.controlled(ctx)
+        await self.may_arrange(ctx, player)
+        if len(player.queue) < 2:
+            raise InvalidArgument("music.shuffle_needs_two")
+        await ctx.show(Panel([notice("success", ctx.t("music.shuffled", count=player.shuffle()))]))
 
     async def slash_join(self, ctx: Context, args: Args) -> None:
         wanted = args.channel("salon")
@@ -646,13 +823,11 @@ class MusicCog:
     async def complete_play(self, ctx: Context, option: str, typed: str) -> list[CommandChoice]:
         needle = fold(typed)
         choices: list[CommandChoice] = []
-        text = typed.strip()
+        text = " ".join(typed.split())
         if text.lower().startswith("https://") and len(text) <= CHOICE_VALUE_MAX:
             choices.append({"name": clip(f"🔗 {text}", 100), "value": text})
-        for entry in STATIONS:
-            label = ctx.t(f"music.stations.{entry.key}")
-            if not needle or needle in fold(label) or needle in entry.key:
-                choices.append({"name": clip(f"{entry.emoji} {label} · {ctx.t('music.kind_station')}", 100), "value": f"station:{entry.key}"})
+        elif text and len(text) <= CHOICE_VALUE_MAX and self.sources.web.enabled and not text.lower().startswith("http"):
+            choices.append({"name": clip(ctx.t("music.search_choice", query=text), 100), "value": text})
         for playlist in self.store.playlists(ctx.guild_id, ctx.author_id):
             if not needle or needle in fold(playlist.name):
                 choices.append({"name": clip(f"📁 {playlist.name} · {ctx.t('music.track_count', count=len(playlist.tracks))}", 100), "value": f"playlist:{playlist.playlist_id}"})
@@ -666,6 +841,10 @@ class MusicCog:
             value = f"file:{ref}"
             if len(value) <= CHOICE_VALUE_MAX and (not needle or needle in fold(ref)):
                 choices.append({"name": clip(f"🎵 {ref}", 100), "value": value})
+        for entry in STATIONS:
+            label = ctx.t(f"music.stations.{entry.key}")
+            if len(choices) < CHOICES_MAX and (not needle or needle in fold(label) or needle in entry.key):
+                choices.append({"name": clip(f"{entry.emoji} {label} · {ctx.t('music.kind_station')}", 100), "value": f"station:{entry.key}"})
         return choices[:CHOICES_MAX]
 
     async def complete_playlist(self, ctx: Context, option: str, typed: str) -> list[CommandChoice]:
@@ -846,6 +1025,36 @@ class MusicCog:
         player.notice = ("music.notice_action", {"user": self.member_label(ctx), "action": text})
         await self.answer_click(ctx, player)
 
+    async def click_loop(self, ctx: Context, parts: list[str]) -> None:
+        player = await self.controlled(ctx)
+        await self.may_arrange(ctx, player)
+        mode = player.cycle_loop()
+        player.notice = ("music.notice_loop", {"user": self.member_label(ctx), "mode": self.guild_t(ctx.guild_id, f"music.loop.{mode}")})
+        await self.answer_click(ctx, player)
+
+    async def click_shuffle(self, ctx: Context, parts: list[str]) -> None:
+        player = await self.controlled(ctx)
+        await self.may_arrange(ctx, player)
+        player.shuffle()
+        player.notice = ("music.notice_shuffle", {"user": self.member_label(ctx)})
+        await self.answer_click(ctx, player)
+
+    async def click_add(self, ctx: Context, parts: list[str]) -> None:
+        await self.member_voice(ctx)
+        await ctx.modal(modal(public_id("mu", "addsave"), ctx.t("music.add_title"), text_field("titre", ctx.t("music.add_field"), max_length=QUERY_MAX, placeholder=ctx.t("music.add_hint"))))
+
+    async def submit_add(self, ctx: Context, parts: list[str]) -> None:
+        await self.member_voice(ctx)
+        found = await self.resolve(ctx, self._field(ctx, "titre"))
+        player = await self.connect(ctx)
+        added = player.enqueue(found.tracks)
+        first = found.tracks[0]
+        if found.listing is not None or added > 1:
+            player.notice = ("music.notice_added_many", {"user": self.member_label(ctx), "count": added})
+        else:
+            player.notice = ("music.notice_added", {"user": self.member_label(ctx), "title": clip(first.title, 80)})
+        await self.answer_click(ctx, player)
+
     async def click_like(self, ctx: Context, parts: list[str]) -> None:
         player = self.player(ctx.guild_id)
         current = None if player is None else player.current
@@ -915,6 +1124,13 @@ class MusicCog:
     async def section_panel(self, ctx: Context, note: str | None = None) -> Panel:
         settings = self.store.settings(ctx.guild_id)
         encoder = ctx.t("music.ffmpeg_ready") if self.sources.encoder else ctx.t("music.ffmpeg_missing")
+        web = self.sources.web
+        if not web.enabled:
+            online = ctx.t("music.web_off")
+        elif not self.sources.encoder:
+            online = ctx.t("music.web_needs_ffmpeg")
+        else:
+            online = ctx.t("music.web_ready" if web.js_runtime is not None else "music.web_ready_plain", minutes=web.max_seconds // 60)
         library = self.sources.library
         files = ctx.t("music.library_count", count=len(library.entries())) if library.available() else ctx.t("music.library_none")
         fields = [
@@ -922,6 +1138,7 @@ class MusicCog:
             Field(ctx.t("music.field_dj"), f"<@&{settings.dj_role_id}>" if settings.dj_role_id else ctx.t("music.dj_none"), True),
             Field(ctx.t("music.field_idle"), self.delay_text(ctx, settings.idle_secs), True),
             Field(ctx.t("music.field_encoder"), encoder),
+            Field(ctx.t("music.field_web"), online),
             Field(ctx.t("music.field_sources"), lines(ctx.t("music.stations_count", count=len(STATIONS)), files)),
         ]
         embeds: list[EmbedBuilder] = []
@@ -959,7 +1176,7 @@ class MusicCog:
     async def route_cfg_volume(self, ctx: Context, parts: list[str]) -> None:
         await self._require_admin(ctx)
         picked = self._picked(ctx)
-        volume = int(picked[0]) if picked and picked[0].isdigit() else 50
+        volume = int(picked[0]) if picked and picked[0].isdigit() else VOLUME_DEFAULT
         if volume not in VOLUME_PRESETS:
             raise InvalidArgument("music.bad_volume", maximum=VOLUME_MAX)
         await ctx.replace(await self.section_panel(ctx, await self.set_volume(ctx, volume)))
@@ -977,6 +1194,9 @@ def setup(host: Host) -> None:
     registry.add(Command(("music", "join"), cog.slash_join, (Param("salon", "channel"),), cooldown=3.0))
     registry.add(Command(("music", "leave"), cog.slash_leave, cooldown=3.0))
     registry.add(Command(("music", "play"), cog.slash_play, (Param("titre", "text", required=True, autocomplete=True, max_length=512),), cooldown=3.0, completer=cog.complete_play))
+    registry.add(Command(("music", "search"), cog.slash_search, (Param("requete", "text", required=True, max_length=QUERY_MAX), Param("source", "word", choices=SEARCH_SOURCES)), cooldown=5.0))
+    registry.add(Command(("music", "loop"), cog.slash_loop, (Param("mode", "word", choices=LOOP_MODES),), cooldown=3.0))
+    registry.add(Command(("music", "shuffle"), cog.slash_shuffle, cooldown=3.0))
     registry.add(Command(("music", "radio"), cog.slash_radio, (Param("station", "word", choices=STATION_KEYS),), cooldown=3.0))
     registry.add(Command(("music", "stop"), cog.slash_stop, cooldown=3.0))
     registry.add(Command(("music", "skip"), cog.slash_skip, cooldown=3.0))
@@ -992,6 +1212,8 @@ def setup(host: Host) -> None:
     registry.add(Command(("music", "djrole"), cog.slash_djrole, (Param("role", "role"),), permissions=manage, cooldown=3.0))
     registry.add(Command(("music", "idle"), cog.slash_idle, (Param("delai", "duration", required=True),), permissions=manage, cooldown=3.0))
     registry.route("mu:queue", cog.route_queue_page)
+    registry.route("mu:pick", cog.route_pick)
+    registry.route("mu:radiopick", cog.route_radio_pick)
     registry.route("mu:plhome", cog.route_pl_home)
     registry.route("mu:plopen", cog.route_pl_open)
     registry.route("mu:plopenid", cog.route_pl_open_id)
@@ -1010,6 +1232,10 @@ def setup(host: Host) -> None:
     registry.public_route("mu:skip", cog.click_skip, answer="update", cooldown=1.0)
     registry.public_route("mu:stop", cog.click_stop, answer="update", cooldown=1.0)
     registry.public_route("mu:like", cog.click_like, answer="reply", cooldown=1.0)
+    registry.public_route("mu:loop", cog.click_loop, answer="update", cooldown=1.0)
+    registry.public_route("mu:shuffle", cog.click_shuffle, answer="update", cooldown=1.0)
+    registry.public_route("mu:add", cog.click_add, answer="modal", cooldown=2.0)
+    registry.public_route("mu:addsave", cog.submit_add, answer="update", cooldown=2.0)
     registry.public_route("mu:queue", cog.click_queue, answer="reply", cooldown=1.0)
     registry.public_route("mu:back", cog.click_back, answer="update", cooldown=1.0)
     registry.public_route("mu:fwd", cog.click_forward, answer="update", cooldown=1.0)

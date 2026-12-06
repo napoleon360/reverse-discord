@@ -279,7 +279,7 @@ async function moderationFixes(t: TestContext, harness: Harness, flavour: string
 const FINISHED = /^(Lecture (terminée|arrêtée|interrompue)|Flux coupé|Piste terminée)/;
 
 function finalMessage(account: Account, accepted: Json, prefix: RegExp, timeoutMs = 30_000): Promise<Json> {
-  return account.watcher.next("MESSAGE_CREATE", (message) => message.app?.interaction?.id === accepted.id && prefix.test(String(message.content)), timeoutMs);
+  return account.watcher.seek("MESSAGE_CREATE", (message) => message.app?.interaction?.id === accepted.id && prefix.test(String(message.content)), timeoutMs);
 }
 
 async function radioFixes(t: TestContext, harness: Harness, flavour: string, commandLine: string, args: string[]): Promise<void> {

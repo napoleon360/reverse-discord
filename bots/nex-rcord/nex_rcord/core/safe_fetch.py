@@ -50,9 +50,9 @@ def is_public(address: str) -> bool:
     return parsed.is_global and not (parsed.is_multicast or parsed.is_reserved or parsed.is_loopback or parsed.is_link_local or parsed.is_private or parsed.is_unspecified)
 
 
-def parse_target(url: str, schemes: tuple[str, ...] = ("http", "https")) -> Target:
+def parse_target(url: str, schemes: tuple[str, ...] = ("http", "https"), max_length: int = URL_MAX) -> Target:
     text = url.strip()
-    if not text or len(text) > URL_MAX or any(char.isspace() for char in text):
+    if not text or len(text) > max_length or any(char.isspace() for char in text):
         raise InvalidArgument("welcome.url_invalid")
     try:
         parts = urlsplit(text)

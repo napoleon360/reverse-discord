@@ -509,6 +509,11 @@ class LiveP2PTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(any(entry["id"] == gid for entry in await api.guilds()))
             self.assertEqual((await api.guild(gid))["owner_id"], owner.id)
             self.assertTrue(any(member["id"] == alice.id for member in await api.members(gid)))
+            with self.assertRaises(ForbiddenError):
+                await api.member_activities(gid, alice.id)
+            counts = await api.guild_counts(gid)
+            self.assertGreaterEqual(counts["member_count"], 2)
+            self.assertLessEqual(counts["online_count"], counts["member_count"])
             self.assertEqual((await api.member(gid, alice.id))["role_ids"], [])
             self.assertTrue(any(entry["user_id"] == app["bot_id"] for entry in await api.member_roles(gid)))
             self.assertTrue(any(role["id"] == app["role_id"] for role in await api.roles(gid)))

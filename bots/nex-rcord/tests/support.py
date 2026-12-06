@@ -97,6 +97,8 @@ class FakeGuilds:
         self.attachments: dict[str, bytes] = {}
         self.attachment_delay = 0.0
         self.voice: list[VoiceMember] = []
+        self.online: int | None = 4
+        self.shared_activities: dict[str, tuple[tuple[str, str], ...]] = {}
         self.stored: dict[tuple[str, str], StoredMessage] = {}
         self.deleted: list[tuple[str, str]] = []
         self.joined_at_map: dict[str, int] = {}
@@ -229,6 +231,13 @@ class FakeGuilds:
 
     async def roster(self, guild_id: str) -> list[RosterEntry]:
         return [RosterEntry(member.user_id, member.name, member.name, member.bot) for member in self.members.values()]
+
+    async def online_count(self, guild_id: str) -> int | None:
+        return self.online
+
+    async def activities(self, guild_id: str, user_id: str) -> tuple[tuple[str, str], ...]:
+        self.calls.append(("activities", guild_id, user_id))
+        return self.shared_activities.get(user_id, ())
 
     async def member_role_map(self, guild_id: str) -> dict[str, tuple[str, ...]]:
         return {member.user_id: member.role_ids for member in self.members.values()}

@@ -3,26 +3,31 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from . import font
-from .backend import Backend, encode
-from .canvas import Canvas, Color, Gradient, mix
+from PIL import Image
+
+from .backend import Stage, to_png
+from .colors import Color, mix
 
 CHART_WIDTH = 900
 CHART_HEIGHT = 440
 AVERAGE_WINDOW = 8
 GRID_LINES = 5
+TIME_LABELS_MAX = 6
 BACKGROUND_TOP: Color = (20, 22, 36)
 BACKGROUND_BOTTOM: Color = (34, 26, 52)
 TEXT: Color = (245, 246, 250)
-MUTED: Color = (170, 176, 198)
+MUTED: Color = (178, 184, 206)
 GRID: Color = (70, 74, 102)
 RISING: Color = (46, 204, 113)
 FALLING: Color = (240, 82, 82)
 AVERAGE: Color = (247, 196, 72)
+WHITE: Color = (255, 255, 255)
+BLACK: Color = (0, 0, 0)
 PLOT_LEFT = 150
-PLOT_RIGHT = CHART_WIDTH - 36
-PLOT_TOP = 140
-PLOT_BOTTOM = CHART_HEIGHT - 70
+PLOT_RIGHT = CHART_WIDTH - 40
+PLOT_TOP = 132
+PLOT_BOTTOM = CHART_HEIGHT - 96
+HEADER_SIDE = 400
 
 
 @dataclass(frozen=True)
@@ -37,6 +42,7 @@ class ChartData:
     max_label: str
     average_label: str
     axis: Callable[[int], str]
+    times: tuple[str, ...] = ()
 
 
 def moving_average(points: Sequence[int], window: int = AVERAGE_WINDOW) -> list[float]:
@@ -50,31 +56,18 @@ def moving_average(points: Sequence[int], window: int = AVERAGE_WINDOW) -> list[
     return averaged
 
 
-def _height_at(curve: Sequence[tuple[float, float]], x: float) -> float:
-    if len(curve) == 1:
-        return curve[0][1]
-    for index in range(1, len(curve)):
-        left_x, left_y = curve[index - 1]
-        right_x, right_y = curve[index]
-        if x <= right_x or index == len(curve) - 1:
-            ratio = 0.0 if right_x == left_x else max(0.0, min(1.0, (x - left_x) / (right_x - left_x)))
-            return left_y + (right_y - left_y) * ratio
-    return curve[-1][1]
-
-
-def _plain(text: str) -> str:
-    return text.replace(chr(0x202F), " ").replace(chr(0xA0), " ")
-
-
-def draw_chart(data: ChartData) -> Canvas:
-    canvas = Canvas(CHART_WIDTH, CHART_HEIGHT, BACKGROUND_TOP)
-    canvas.rect(0, 0, CHART_WIDTH, CHART_HEIGHT, Gradient(BACKGROUND_TOP, BACKGROUND_BOTTOM, (0, 0, CHART_WIDTH, CHART_HEIGHT), "diagonal"))
+def draw_chart(data: ChartData) -> Image.Image:
+    stage = Stage(CHART_WIDTH, CHART_HEIGHT, BACKGROUND_TOP, BACKGROUND_BOTTOM)
     trend = RISING if data.rising else FALLING
-    canvas.rounded_rect(16, 16, CHART_WIDTH - 32, CHART_HEIGHT - 32, 22, (255, 255, 255), alpha=14)
-    canvas.text(40, 32, _plain(data.title), TEXT, scale=4, bold=True, max_width=420)
-    canvas.text(40, 80, _plain(data.subtitle), MUTED, scale=2, max_width=420)
-    canvas.text(CHART_WIDTH - 40, 32, _plain(data.price_label), TEXT, scale=4, bold=True, anchor="right", max_width=380)
-    canvas.text(CHART_WIDTH - 40, 80, _plain(data.change_label), trend, scale=2, bold=True, anchor="right", max_width=380)
+    stage.rect(16, 16, CHART_WIDTH - 32, CHART_HEIGHT - 32, WHITE, 14, 22)
+    title_face, title = stage.fit(data.title, HEADER_SIDE, 38, 22, True)
+    stage.write(title_face, 40, 74 - stage.line_height(title_face), title, TEXT)
+    small = stage.face(19)
+    stage.write(small, 40, 82, stage.clipped(data.subtitle, small, HEADER_SIDE), MUTED)
+    price_face, price = stage.fit(data.price_label, HEADER_SIDE - 20, 38, 22, True)
+    stage.write(price_face, CHART_WIDTH - 40, 74 - stage.line_height(price_face), price, TEXT, anchor="right")
+    strong = stage.face(19, True)
+    stage.write(strong, CHART_WIDTH - 40, 82, stage.clipped(data.change_label, strong, HEADER_SIDE - 20), trend, anchor="right")
     points = data.points if data.points else (0,)
     low, high = min(points), max(points)
     span = max(1, high - low)
@@ -89,33 +82,42 @@ def draw_chart(data: ChartData) -> Canvas:
     def x_of(index: int) -> float:
         return PLOT_LEFT + index * (PLOT_RIGHT - PLOT_LEFT) / max(1, len(points) - 1)
 
-    line_height = font.line_height(2)
+    axis_face = stage.face(16)
+    half = stage.line_height(axis_face) / 2
     for step in range(GRID_LINES):
         value = bottom_value + extent * step // (GRID_LINES - 1)
         y = y_of(value)
-        canvas.line(PLOT_LEFT, y, PLOT_RIGHT, y, 1, GRID, alpha=160)
-        canvas.text(PLOT_LEFT - 12, int(y) - line_height // 2, _plain(data.axis(value)), MUTED, scale=2, anchor="right", max_width=PLOT_LEFT - 24)
-    curve = [(x_of(index), y_of(value)) for index, value in enumerate(points)]
-    for column in range(PLOT_LEFT, PLOT_RIGHT + 1):
-        top = int(_height_at(curve, column))
-        canvas.rect(column, top, 1, max(0, PLOT_BOTTOM - top), trend, alpha=40)
+        stage.line([(PLOT_LEFT, y), (PLOT_RIGHT, y)], 1, GRID, 170)
+        stage.write(axis_face, PLOT_LEFT - 12, y - half, stage.clipped(data.axis(value), axis_face, PLOT_LEFT - 30), MUTED, anchor="right")
+    times = data.times[:TIME_LABELS_MAX]
+    for position, label in enumerate(times):
+        ratio = 0.5 if len(times) == 1 else position / (len(times) - 1)
+        x = PLOT_LEFT + ratio * (PLOT_RIGHT - PLOT_LEFT)
+        stage.line([(x, PLOT_BOTTOM), (x, PLOT_BOTTOM + 6)], 1, GRID, 220)
+        anchor = "left" if position == 0 and len(times) > 1 else "right" if position == len(times) - 1 and len(times) > 1 else "center"
+        stage.write(axis_face, x, PLOT_BOTTOM + 10, stage.clipped(label, axis_face, 150), MUTED, anchor=anchor)
+    curve: list[tuple[float, float]] = [(x_of(index), y_of(value)) for index, value in enumerate(points)]
+    if len(curve) == 1:
+        curve = [(float(PLOT_LEFT), curve[0][1]), (float(PLOT_RIGHT), curve[0][1])]
+    stage.polygon([(curve[0][0], PLOT_BOTTOM), *curve, (curve[-1][0], PLOT_BOTTOM)], trend, 44)
     if len(points) >= AVERAGE_WINDOW:
         average = moving_average(points)
-        canvas.stroke([(x_of(index), y_of(value)) for index, value in enumerate(average)], 2, AVERAGE, alpha=210)
-    canvas.stroke(curve, 3.5, trend)
-    high_index = points.index(high)
-    low_index = points.index(low)
-    for index, color in ((high_index, mix(trend, TEXT, 0.4)), (low_index, mix(trend, (0, 0, 0), 0.1))):
-        x, y = curve[index]
-        canvas.circle(x, y, 7, TEXT)
-        canvas.circle(x, y, 4, color)
+        stage.line([(x_of(index), y_of(value)) for index, value in enumerate(average)], 2, AVERAGE, 215)
+    stage.line(curve, 3.5, trend)
+    marks = ((points.index(high), mix(trend, TEXT, 0.4)), (points.index(low), mix(trend, BLACK, 0.1))) if len(points) > 1 else ()
+    for index, color in marks:
+        x, y = x_of(index), y_of(points[index])
+        stage.circle(x, y, 7, TEXT)
+        stage.circle(x, y, 4, color)
     footer = CHART_HEIGHT - 52
-    canvas.text(40, footer, _plain(data.max_label), TEXT, scale=2, max_width=270)
-    canvas.text(CHART_WIDTH // 2, footer, _plain(data.min_label), TEXT, scale=2, anchor="center", max_width=270)
-    canvas.rect(CHART_WIDTH - 300, footer + line_height // 2 - 2, 22, 4, AVERAGE)
-    canvas.text(CHART_WIDTH - 40, footer, _plain(data.average_label), AVERAGE, scale=2, anchor="right", max_width=250)
-    return canvas
+    foot = stage.face(18)
+    stage.write(foot, 40, footer, stage.clipped(data.max_label, foot, 270), TEXT)
+    stage.write(foot, CHART_WIDTH // 2, footer, stage.clipped(data.min_label, foot, 270), TEXT, anchor="center")
+    legend = stage.clipped(data.average_label, foot, 230)
+    width = stage.write(foot, CHART_WIDTH - 40, footer, legend, AVERAGE, anchor="right")
+    stage.rect(CHART_WIDTH - 40 - width - 32, footer + stage.line_height(foot) / 2 - 2, 22, 4, AVERAGE, 255, 2)
+    return stage.finish()
 
 
-def render_chart(data: ChartData, backend: Backend = "auto") -> bytes:
-    return encode(draw_chart(data), backend)
+def render_chart(data: ChartData) -> bytes:
+    return to_png(draw_chart(data))

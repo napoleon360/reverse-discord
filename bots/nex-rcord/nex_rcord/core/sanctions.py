@@ -30,7 +30,7 @@ KIND_PERMISSIONS: dict[str, int] = {
     "unban": Permissions.BAN_MEMBERS,
     "softban": Permissions.BAN_MEMBERS,
 }
-DM_KINDS = frozenset({"timeout", "kick", "ban", "softban"})
+DM_KINDS = frozenset({"warn", "timeout", "kick", "ban", "softban"})
 SOFTBAN_PURGE_SECONDS = 7 * 86_400
 PURGE_WINDOWS: dict[str, int] = {"aucune": 0, "1h": 3_600, "6h": 21_600, "12h": 43_200, "24h": 86_400, "3j": 259_200, "7j": 604_800}
 PURGE_CHOICES: tuple[str, ...] = tuple(PURGE_WINDOWS)
@@ -203,22 +203,23 @@ class Sanctions:
     async def warn(self, guild_id: str, moderator_id: str, target_id: str, reason: str | None, *, automatic: bool = False) -> Outcome:
         cleaned = clean_reason(reason)
         await self.access.check_target(guild_id, moderator_id, target_id)
-        case = await self._record(guild_id, "warn", target_id, moderator_id, cleaned, active=True, automatic=automatic)
         settings = self.store.settings(guild_id)
+        dm = await self._dm(settings, "warn", target_id, moderator_id, cleaned, None)
+        case = await self._record(guild_id, "warn", target_id, moderator_id, cleaned, active=True, automatic=automatic, dm=dm)
         count = len(self.store.active_warns(guild_id, target_id, settings.warn_expiry_days))
         rule = next((entry for entry in settings.thresholds if entry.count == count), None)
         if rule is None:
-            return Outcome(case, warns=count)
+            return Outcome(case, dm=dm, warns=count)
         blocker = await self._threshold_blocker(guild_id, moderator_id, target_id, rule)
         if blocker is not None:
-            return Outcome(case, warns=count, threshold_rule=rule, threshold_skipped=blocker)
+            return Outcome(case, dm=dm, warns=count, threshold_rule=rule, threshold_skipped=blocker)
         automatic_reason = self.catalog.text(self.guild_locale(guild_id), "thresholds.reason", count=count, case=case.number)
         try:
             triggered = await self._apply_threshold(guild_id, target_id, rule, automatic_reason, case.number)
         except (NexError, RcordApiError) as error:
             self._log.warning("threshold %s on guild %s failed: %s", rule.render(), guild_id, error)
-            return Outcome(case, warns=count, threshold_rule=rule, threshold_skipped="thresholds.failed")
-        return Outcome(case, warns=count, threshold=triggered, threshold_rule=rule)
+            return Outcome(case, dm=dm, warns=count, threshold_rule=rule, threshold_skipped="thresholds.failed")
+        return Outcome(case, dm=dm, warns=count, threshold=triggered, threshold_rule=rule)
 
     async def _threshold_blocker(self, guild_id: str, moderator_id: str, target_id: str, rule: Threshold) -> str | None:
         bits = KIND_PERMISSIONS[rule.action]
@@ -276,8 +277,8 @@ class Sanctions:
         cleaned = clean_reason(reason)
         await self.access.check_target(guild_id, moderator_id, target_id)
         await self.access.check_timeout_target(guild_id, target_id)
-        dm = await self._dm(self.store.settings(guild_id), "timeout", target_id, moderator_id, cleaned, seconds)
         await self.guilds.timeout(guild_id, target_id, seconds, cleaned)
+        dm = await self._dm(self.store.settings(guild_id), "timeout", target_id, moderator_id, cleaned, seconds)
         case = await self._record(guild_id, "timeout", target_id, moderator_id, cleaned, duration=seconds, automatic=automatic, dm=dm, related=related)
         return Outcome(case, dm=dm)
 
@@ -356,7 +357,12 @@ class Sanctions:
         if member is not None:
             dm = await self._dm(self.store.settings(guild_id), "softban", target_id, moderator_id, cleaned, None)
         await self.guilds.ban(guild_id, target_id, cleaned, delete_seconds)
-        await self.guilds.unban(guild_id, target_id, cleaned)
+        try:
+            await self.guilds.unban(guild_id, target_id, cleaned)
+        except RcordApiError as error:
+            self._log.warning("softban of %s on guild %s left the ban in place: %s", target_id, guild_id, error)
+            await self._record(guild_id, "ban", target_id, moderator_id, cleaned, dm=dm)
+            raise InvalidArgument("softban.unban_failed", member=f"<@{target_id}>") from error
         self.store.remove_temp_ban(guild_id, target_id)
         return Outcome(await self._record(guild_id, "softban", target_id, moderator_id, cleaned, dm=dm))
 

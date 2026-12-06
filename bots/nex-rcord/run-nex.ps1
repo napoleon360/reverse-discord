@@ -14,6 +14,8 @@ $repoRoot = Split-Path -Parent (Split-Path -Parent $nexRoot)
 $sdkDir = Join-Path (Join-Path $repoRoot "sdk") "python"
 $venvDir = Join-Path $nexRoot ".venv"
 $sdkStamp = Join-Path $venvDir "rcord-sdk.sha256"
+$depsStamp = Join-Path $venvDir "nex-deps.sha256"
+$projectFile = Join-Path $nexRoot "pyproject.toml"
 $envFile = Join-Path $nexRoot ".env"
 $defaultUrl = "http://127.0.0.1:8080"
 $placeholderUrl = "https://chat.example.org"
@@ -30,12 +32,14 @@ Utilisation :
 Options :
   -Url        Adresse de l’instance rcord, sans /api. Par défaut : NEX_INSTANCE_URL ou RCORD_URL,
               puis le fichier .env de ce dossier, puis $defaultUrl.
-  -Check      Vérifie Python, prépare .venv et le SDK, contrôle le jeton et l’adresse,
-              puis s’arrête sans lancer Nex.
-  -Prepare    Prépare seulement .venv et le SDK, sans jeton ni adresse, puis s’arrête.
-              tools/scripts/run-local.ps1 s’en sert avant de lancer rcord-server, qui lance Nex.
-  -Reinstall  Recrée l’environnement .venv et réinstalle le SDK du dépôt (sdk/python).
-              Sans cette option, le SDK est réinstallé dès que sdk/python a changé.
+  -Check      Vérifie Python, prépare .venv, le SDK et les dépendances, contrôle le jeton
+              et l’adresse, puis s’arrête sans lancer Nex.
+  -Prepare    Prépare seulement .venv, le SDK et les dépendances, sans jeton ni adresse,
+              puis s’arrête. tools/scripts/run-local.ps1 s’en sert avant de lancer
+              rcord-server, qui lance Nex.
+  -Reinstall  Recrée l’environnement .venv, réinstalle le SDK du dépôt (sdk/python) et les
+              dépendances de pyproject.toml (yt-dlp, Pillow, tzdata). Sans cette option, ils
+              sont réinstallés dès que sdk/python ou pyproject.toml a changé.
   -Help       Affiche cette aide.
 
 Jeton du robot : RCORD_BOT_TOKEN ou NEX_TOKEN, sinon NEX_TOKEN ou RCORD_BOT_TOKEN dans le fichier .env
@@ -44,7 +48,8 @@ de ce dossier. Exemple :
   ./run-nex.ps1
 
 Le script vérifie que Python $minimum ou plus récent est installé, crée .venv au premier lancement,
-y installe le SDK, puis lance « python -m nex_rcord » dans ce dossier. Ctrl+C arrête Nex proprement.
+y installe le SDK et les dépendances, puis lance « python -m nex_rcord » dans ce dossier.
+Ctrl+C arrête Nex proprement. La musique en ligne (/music play) demande aussi ffmpeg dans le PATH.
 Fonctionne avec Windows PowerShell 5.1 et PowerShell 7. Si les scripts sont bloqués :
   powershell -ExecutionPolicy Bypass -File run-nex.ps1
 "@
@@ -170,21 +175,30 @@ if ($Reinstall -or $LASTEXITCODE -ne 0 -or $installed -ne $fingerprint) {
   if ($LASTEXITCODE -ne 0) { Stop-WithMessage "L’installation du SDK a échoué (code $LASTEXITCODE). Vérifiez votre connexion, puis relancez avec -Reinstall." 1 }
   [System.IO.File]::WriteAllText($sdkStamp, $fingerprint)
 }
-if ($onWindows) {
-  & $venvPython -c "import sys, zoneinfo; sys.exit(0 if zoneinfo.available_timezones() else 1)"
-  if ($LASTEXITCODE -ne 0) {
-    Write-Host "Installation de tzdata (noms de fuseaux horaires comme Europe/Paris)…"
-    & $venvPython -m pip install --disable-pip-version-check --quiet tzdata
-    if ($LASTEXITCODE -ne 0) { Write-Host "tzdata n’a pas pu être installé : Nex ne reconnaîtra que UTC et les décalages UTC+HH:MM." -ForegroundColor Yellow }
-  }
+if (-not (Test-Path -LiteralPath $projectFile)) {
+  Stop-WithMessage "Le fichier $projectFile est introuvable : il liste les dépendances de Nex. Récupérez un dépôt rcord complet."
+}
+$depsFingerprint = (Get-FileHash -LiteralPath $projectFile -Algorithm SHA256).Hash.ToLowerInvariant()
+$depsInstalled = if (Test-Path -LiteralPath $depsStamp) { (Get-Content -LiteralPath $depsStamp -Raw).Trim() } else { "" }
+& $venvPython -c "import importlib.util, sys; sys.exit(0 if all(importlib.util.find_spec(name) for name in ('yt_dlp', 'PIL', 'tzdata')) else 1)"
+if ($Reinstall -or $LASTEXITCODE -ne 0 -or $depsInstalled -ne $depsFingerprint) {
+  $requirements = @(& $venvPython -c "import sys, tomllib; print('\n'.join(tomllib.load(open(sys.argv[1], 'rb'))['project']['dependencies']))" $projectFile)
+  if ($LASTEXITCODE -ne 0 -or $requirements.Count -eq 0) { Stop-WithMessage "La liste des dépendances de $projectFile est illisible." 1 }
+  Write-Host "Installation des dépendances de Nex ($($requirements -join ', '))…"
+  & $venvPython -m pip install --disable-pip-version-check --quiet --upgrade @requirements
+  if ($LASTEXITCODE -ne 0) { Stop-WithMessage "L’installation des dépendances de Nex a échoué (code $LASTEXITCODE). Vérifiez votre connexion, puis relancez avec -Reinstall." 1 }
+  [System.IO.File]::WriteAllText($depsStamp, $depsFingerprint)
+}
+if (-not (Get-Command "ffmpeg" -ErrorAction SilentlyContinue) -and -not $env:NEX_FFMPEG) {
+  Write-Host "ffmpeg est introuvable dans le PATH : /music play (YouTube, SoundCloud), le volume et les filtres resteront indisponibles. Installez ffmpeg ou renseignez NEX_FFMPEG." -ForegroundColor Yellow
 }
 
 if ($Prepare) {
-  Write-Host "Nex est prêt : Python $venvVersion dans $venvDir, SDK installé."
+  Write-Host "Nex est prêt : Python $venvVersion dans $venvDir, SDK et dépendances installés."
   exit 0
 }
 if ($Check) {
-  Write-Host "Prêt : Python $venvVersion dans $venvDir, SDK installé, jeton trouvé. Nex se lancerait contre $instance."
+  Write-Host "Prêt : Python $venvVersion dans $venvDir, SDK et dépendances installés, jeton trouvé. Nex se lancerait contre $instance."
   exit 0
 }
 

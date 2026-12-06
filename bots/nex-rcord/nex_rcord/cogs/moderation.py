@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+
 from rcord_bot import EmbedBuilder, NotFoundError, Permissions
-from rcord_bot.models import CommandChoice
+from rcord_bot.models import CommandChoice, Message
 
 from ..core.commands import Args, Command, Context, Param
 from ..core.errors import InvalidArgument, NexError, NotFound
@@ -39,10 +43,14 @@ MODERATE = Permissions.MODERATE_MEMBERS
 SEND = Permissions.SEND_MESSAGES
 VIEW = Permissions.VIEW_CHANNEL
 HISTORY_PAGE = 5
-CLEAR_MAX = 100
+CLEAR_MAX = 500
+CLEAR_PAGE = 100
+CLEAR_SCANNED_MAX = 2_000
+CLEAR_KINDS: tuple[str, ...] = ("robots", "humains", "liens", "fichiers")
 BULK_MAX = 100
 SLOWMODE_OFF = frozenset({"0", "off", "aucun", "non", "none", "no"})
 CHOICE_NAME_MAX = 100
+LINK = re.compile(r"\b(?:https?://|rcord://|www\.)\S+", re.IGNORECASE)
 
 
 class ModerationCog:
@@ -372,11 +380,17 @@ class ModerationCog:
     async def clear(self, ctx: Context, args: Args) -> None:
         count = args.integer("nombre") or 0
         author_filter = args.member("membre")
+        kind = args.text("type")
+        needle = " ".join((args.text("contient") or "").split())
         channel = ctx.channel_id
         await ctx.require_bot(Permissions.MANAGE_MESSAGES | VIEW, channel)
         await ctx.defer(ephemeral=True)
-        fetched = await self.host.bot.api.messages(channel, limit=CLEAR_MAX)
-        chosen = [entry["id"] for entry in fetched if author_filter is None or entry["author_id"] == author_filter][:count]
+
+        async def page(before: str | None) -> list[Message]:
+            return await self.host.bot.api.messages(channel, before=before, limit=CLEAR_PAGE)
+
+        sweep = await collect_for_clear(page, count, author_filter, kind, needle)
+        chosen = sweep.ids
         targets = list(chosen)
         reason = audit_reason(ctx.services.catalog.text(self.sanctions.guild_locale(ctx.guild_id), "moderation.clear_reason", moderator=self._name(ctx.guild_id, ctx.author_id)))
         for batch in deletion_batches(targets):
@@ -384,8 +398,14 @@ class ModerationCog:
                 await self.host.bot.bulk_delete(channel, batch, reason=reason)
             else:
                 await self.host.bot.api.delete_message(channel, batch[0], reason=reason)
-        await self._log_action(ctx, "clear", channel, [("moderation.log_count", str(len(chosen)))])
-        await ctx.show(success(ctx.t("moderation.cleared_title"), ctx.t("moderation.cleared", count=len(chosen), channel=f"<#{channel}>")))
+        if chosen:
+            await self._log_action(ctx, "clear", channel, [("moderation.log_count", str(len(chosen)))])
+        report = lines(
+            ctx.t("moderation.cleared", count=len(chosen), channel=f"<#{channel}>") if chosen else ctx.t("moderation.cleared_none", channel=f"<#{channel}>"),
+            ctx.t("moderation.cleared_pinned", count=sweep.pinned) if sweep.pinned else None,
+            ctx.t("moderation.cleared_short", wanted=count, scanned=sweep.scanned) if len(chosen) < count and sweep.exhausted is False else None,
+        )
+        await ctx.show(success(ctx.t("moderation.cleared_title"), report))
 
     async def lock(self, ctx: Context, args: Args) -> None:
         target = await self._guild_text_channel(ctx, args.channel("salon"))
@@ -427,6 +447,55 @@ class ModerationCog:
         await ctx.show(success(ctx.t("moderation.slowmode_title"), ctx.t("moderation.slowmode_off" if seconds == 0 else "moderation.slowmode_set", channel=f"<#{target}>", duration=shown)))
 
 
+@dataclass(frozen=True)
+class ClearSweep:
+    ids: list[str]
+    pinned: int
+    scanned: int
+    exhausted: bool
+
+
+def clear_matches(entry: Message, author: str | None, kind: str | None, needle: str) -> bool:
+    if author is not None and entry["author_id"] != author:
+        return False
+    robot = bool(entry.get("author_bot"))
+    content = entry.get("content", "")
+    if kind == "robots" and not robot:
+        return False
+    if kind == "humains" and robot:
+        return False
+    if kind == "liens" and LINK.search(content) is None:
+        return False
+    if kind == "fichiers" and not entry.get("attachments"):
+        return False
+    return not needle or needle.casefold() in content.casefold()
+
+
+async def collect_for_clear(page: Callable[[str | None], Awaitable[list[Message]]], count: int, author: str | None, kind: str | None, needle: str) -> ClearSweep:
+    ids: list[str] = []
+    pinned = 0
+    scanned = 0
+    before: str | None = None
+    while len(ids) < count and scanned < CLEAR_SCANNED_MAX:
+        fetched = await page(before)
+        if not fetched:
+            return ClearSweep(ids, pinned, scanned, True)
+        for entry in fetched:
+            scanned += 1
+            if not clear_matches(entry, author, kind, needle):
+                continue
+            if entry.get("pinned"):
+                pinned += 1
+                continue
+            ids.append(str(entry["id"]))
+            if len(ids) == count:
+                break
+        before = str(min(fetched, key=lambda entry: int(entry["id"]))["id"])
+        if len(fetched) < CLEAR_PAGE:
+            return ClearSweep(ids, pinned, scanned, True)
+    return ClearSweep(ids, pinned, scanned, False)
+
+
 def deletion_batches(ids: list[str]) -> list[list[str]]:
     unique = list(dict.fromkeys(ids))
     return [unique[start : start + BULK_MAX] for start in range(0, len(unique), BULK_MAX)]
@@ -462,7 +531,7 @@ def setup(host: Host) -> None:
     registry.add(Command(("mod", "note"), cog.note, (member, Param("texte", "text", required=True, max_length=500)), moderate, True))
     registry.add(Command(("mod", "case"), cog.case, (Param("numero", "integer", required=True, min_value=1),), moderate, True))
     registry.add(Command(("mod", "history"), cog.history, (Param("membre", "member"), Param("page", "integer", min_value=1, max_value=1000))))
-    registry.add(Command(("mod", "clear"), cog.clear, (Param("nombre", "integer", required=True, min_value=1, max_value=CLEAR_MAX), Param("membre", "member")), (Permissions.MANAGE_MESSAGES,), True, cooldown=10.0))
+    registry.add(Command(("mod", "clear"), cog.clear, (Param("nombre", "integer", required=True, min_value=1, max_value=CLEAR_MAX), Param("membre", "member"), Param("type", "word", choices=CLEAR_KINDS), Param("contient", "text", max_length=100)), (Permissions.MANAGE_MESSAGES,), True, cooldown=10.0))
     registry.add(Command(("mod", "lock"), cog.lock, (Param("salon", "channel"), reason), (Permissions.MANAGE_CHANNELS,), True, cooldown=10.0))
     registry.add(Command(("mod", "unlock"), cog.unlock, (Param("salon", "channel"), reason), (Permissions.MANAGE_CHANNELS,), True, cooldown=10.0))
     registry.add(Command(("mod", "slowmode"), cog.slowmode, (Param("duree", "word", required=True), Param("salon", "channel"), reason), (Permissions.MANAGE_CHANNELS,), True, cooldown=5.0))

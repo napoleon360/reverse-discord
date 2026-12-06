@@ -128,7 +128,7 @@ export interface SelectMenuComponent {
   disabled?: boolean;
 }
 
-export type EntitySelectType = "user_select" | "role_select" | "channel_select";
+export type EntitySelectType = "user_select" | "role_select" | "mentionable_select" | "channel_select";
 
 export interface EntitySelectComponent {
   type: EntitySelectType;
@@ -339,6 +339,11 @@ export interface InteractionPayload {
   data: InteractionData;
   message?: Message;
   app_permissions?: number;
+}
+
+export interface GuildCounts {
+  member_count: number;
+  online_count: number;
 }
 
 export interface GuildMemberDetail {

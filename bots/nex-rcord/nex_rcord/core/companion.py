@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import random
 import re
+import zoneinfo
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Final, Literal, cast
 
-from .community import DEFAULT_ZONE, ZoneBook
+from .community import DEFAULT_ZONE, ZoneBook, fixed_offset
 from .errors import InvalidArgument
 from .parsers import fold_words, parse_dur
 
@@ -35,6 +37,35 @@ DICE_MAX_TERMS: Final = 8
 DICE_MAX_TOTAL: Final = 60
 COINS_MAX: Final = 100
 ZONE_NAME_MAX: Final = 64
+ZONE_CHOICES: Final = 25
+ZONE_FAVOURITES: Final[tuple[str, ...]] = (
+    "Europe/Paris",
+    "Europe/Brussels",
+    "Europe/Zurich",
+    "America/Montreal",
+    "Europe/London",
+    "Europe/Lisbon",
+    "Europe/Berlin",
+    "Europe/Madrid",
+    "Europe/Rome",
+    "Africa/Casablanca",
+    "Africa/Algiers",
+    "Africa/Tunis",
+    "Africa/Dakar",
+    "Africa/Abidjan",
+    "Indian/Reunion",
+    "America/Martinique",
+    "America/Guadeloupe",
+    "America/New_York",
+    "America/Chicago",
+    "America/Los_Angeles",
+    "America/Sao_Paulo",
+    "Asia/Dubai",
+    "Asia/Kolkata",
+    "Asia/Tokyo",
+    "Australia/Sydney",
+)
+_ZONE_NOISE: Final = ("Etc/", "SystemV/", "posix/", "right/")
 _CLOCK_DURATION = re.compile(r"^(?:(\d{1,2}):)?(\d{1,3}):(\d{1,3})$")
 _RELATIVE = re.compile(r"^(?:dans|in)\s+(.+)$")
 _DAY_WORDS: Final[dict[str, int]] = {"aujourd'hui": 0, "aujourdhui": 0, "today": 0, "demain": 1, "tomorrow": 1, "apres-demain": 2, "apres demain": 2}
@@ -44,6 +75,7 @@ _DICE_TERM = re.compile(r"([+-])?(?:(\d{1,3})?d(\d{1,5}|%)(?:(kh|kl|k)(\d{1,3}))
 _ADVANTAGE = re.compile(r"\s*\b(avantage|adv|advantage)$")
 _DISADVANTAGE = re.compile(r"\s*\b(desavantage|dis|disadv|disadvantage)$")
 _SIGNS = re.compile(r"\s*([+-])\s*")
+_KEEP_GAP = re.compile(r"\s+(?=k[hl]?\s*\d)|(?<=k)\s+(?=\d)|(?<=k[hl])\s+(?=\d)|(?<=\d)\s+(?=d)|(?<=d)\s+(?=[\d%])")
 _LINK = re.compile(r"https?://\S+", re.IGNORECASE)
 RECAP_COUNTS: Final = (20, 50, 100)
 RECAP_LINE_MAX: Final = 300
@@ -180,17 +212,54 @@ def reminder_due(now: float, zone: dt.tzinfo, delay: str | None, moment: str | N
     return due
 
 
+@functools.lru_cache(maxsize=1)
+def available_zones() -> frozenset[str]:
+    try:
+        return frozenset(name for name in zoneinfo.available_timezones() if "/" in name and not name.startswith(_ZONE_NOISE))
+    except (OSError, ValueError):
+        return frozenset()
+
+
+def zone_key(name: str) -> str:
+    return " ".join(fold_words(name.replace("_", " ").replace("-", " ").replace("/", " / ")).split())
+
+
+def zone_choices(book: ZoneBook, names: frozenset[str], typed: str, now: float, limit: int = ZONE_CHOICES) -> list[tuple[str, str]]:
+    needle = zone_key(" ".join(typed.split()))
+    ranked: list[tuple[int, str]] = []
+    for name in names:
+        city = zone_key(name.rsplit("/", 1)[-1])
+        whole = zone_key(name)
+        if not needle:
+            if name in ZONE_FAVOURITES:
+                ranked.append((ZONE_FAVOURITES.index(name), name))
+        elif city == needle or whole == needle:
+            ranked.append((0, name))
+        elif city.startswith(needle):
+            ranked.append((1, name))
+        elif needle in whole:
+            ranked.append((2, name))
+    found: list[tuple[str, str]] = []
+    for _, name in sorted(ranked)[:limit]:
+        try:
+            _, zone = book.resolve(name)
+        except InvalidArgument:
+            continue
+        local = dt.datetime.fromtimestamp(now, zone)
+        found.append((f"{name.replace('_', ' ')} · {local:%H:%M}", name))
+    return found
+
+
 def find_zone(book: ZoneBook, names: frozenset[str], raw: str) -> tuple[str, dt.tzinfo]:
     cleaned = " ".join(raw.split())
     if not 1 <= len(cleaned) <= ZONE_NAME_MAX:
         raise InvalidArgument("community.zone_unknown", zone=cleaned[:ZONE_NAME_MAX])
-    try:
+    if fixed_offset(cleaned) is not None:
         return book.resolve(cleaned)
-    except InvalidArgument:
-        if "/" in cleaned:
-            raise
-    wanted = fold_words(cleaned).replace(" ", "_")
-    matches = sorted(name for name in names if fold_words(name.rsplit("/", 1)[-1]) == wanted)
+    wanted = zone_key(cleaned)
+    matches = sorted(name for name in names if zone_key(name) == wanted)
+    if not matches and "/" not in cleaned:
+        matches = sorted(name for name in names if zone_key(name.rsplit("/", 1)[-1]) == wanted)
     if not matches:
         if not book.database:
             raise InvalidArgument("community.zone_no_database", zone=cleaned)
@@ -262,7 +331,7 @@ def roll_formula(spec: str, rng: random.Random) -> FormulaRoll:
     elif advantage is not None:
         mode = "advantage"
         text = text[: advantage.start()]
-    text = _SIGNS.sub(r"\1", text.strip())
+    text = _KEEP_GAP.sub("", _SIGNS.sub(r"\1", text.strip()))
     if not text:
         text = "1d6" if mode == "normal" else "1d20"
     if text.startswith("-") or " " in text:

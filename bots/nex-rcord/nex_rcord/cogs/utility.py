@@ -77,6 +77,8 @@ class UtilityCog:
             Field(ctx.t("info.roles"), str(len(roles)), True),
             Field(ctx.t("info.in_voice"), str(counts.voice), True),
         ]
+        if counts.online is not None:
+            fields.append(Field(ctx.t("info.online"), str(counts.online), True))
         embed = self.info_card(f"🏠 {guild.name}", None, fields)
         if guild.icon_url:
             embed.set_thumbnail(guild.icon_url)
@@ -113,6 +115,8 @@ class UtilityCog:
         embed = self.info_card(f"👤 {self.shown_name(profile)}", f"<@{profile.user_id}>", fields)
         if profile.avatar_url:
             embed.set_thumbnail(profile.avatar_url)
+        if profile.banner_url:
+            embed.set_image(profile.banner_url)
         await ctx.show(Panel([embed]))
 
     async def slash_avatar(self, ctx: Context, args: Args) -> None:

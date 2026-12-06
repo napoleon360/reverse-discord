@@ -1251,6 +1251,7 @@ fn clicked<'a>(
         }
         Component::UserSelect(select)
         | Component::RoleSelect(select)
+        | Component::MentionableSelect(select)
         | Component::ChannelSelect(select) => {
             if select.disabled {
                 return Err(AppError::BadRequest("this menu is disabled".into()));
@@ -1280,7 +1281,11 @@ async fn entities_known(
             let named = values.iter().all(|value| {
                 Snowflake::parse_decimal(value).is_some_and(|id| members.contains(&id))
             });
-            return if matches!(component, Component::UserSelect(_)) && named {
+            let people = matches!(
+                component,
+                Component::UserSelect(_) | Component::MentionableSelect(_)
+            );
+            return if people && named {
                 Ok(())
             } else {
                 Err(AppError::BadRequest(
@@ -1296,6 +1301,10 @@ async fn entities_known(
         let known = match component {
             Component::UserSelect(_) => guilds::is_member(&state.db.pool, guild_id, id).await?,
             Component::RoleSelect(_) => roles::get(&state.db.pool, guild_id, id).await?.is_some(),
+            Component::MentionableSelect(_) => {
+                guilds::is_member(&state.db.pool, guild_id, id).await?
+                    || roles::get(&state.db.pool, guild_id, id).await?.is_some()
+            }
             Component::ChannelSelect(select) => {
                 let visible = roles::channel_permissions(&state.db.pool, guild_id, id, viewer)
                     .await?

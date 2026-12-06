@@ -1,4 +1,5 @@
 import type { ActionReturn } from "svelte/action";
+import { holds } from "./portal";
 
 export type DismissOptions = {
   active: boolean;
@@ -11,10 +12,10 @@ export function dismissable(node: HTMLElement, initial: DismissOptions): ActionR
   let options = initial;
 
   function within(target: Node): boolean {
-    if (node.contains(target)) {
+    if (holds(node, target)) {
       return true;
     }
-    return (options.anchors?.() ?? []).some((anchor) => anchor !== null && anchor.contains(target));
+    return (options.anchors?.() ?? []).some((anchor) => anchor !== null && holds(anchor, target));
   }
 
   function onKeydown(event: KeyboardEvent): void {

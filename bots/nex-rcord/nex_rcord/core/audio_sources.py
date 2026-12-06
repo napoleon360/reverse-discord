@@ -2,20 +2,23 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 import shutil
 import ssl
 import struct
 import time
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 from rcord_bot import OPUS_SILENCE, OggOpusDemuxer, VoiceError, is_bot_opus_packet
 
 from .errors import InvalidArgument, NexError
-from .music import FRAME_MS, Track, gain_of, needs_encoder
-from .safe_fetch import Resolver, Target, parse_target, public_addresses, system_resolver
+from .music import FRAME_MS, VOLUME_DEFAULT, Track, gain_of, needs_encoder
+from .safe_fetch import URL_MAX, Resolver, Target, parse_target, public_addresses, system_resolver
+from .waiting import SETTLE_STEP, settle, within
+from .ytdlp import STREAM_URL_MAX, WebMusic, WebStream, child_environment
 
 STATION_DIR = Path(__file__).resolve().parent.parent / "assets" / "stations"
 OPUS_EXTENSIONS: tuple[str, ...] = (".opus", ".ogg", ".oga")
@@ -32,6 +35,17 @@ BUFFER_PACKETS = 250
 STALL_FRAMES = 400
 TITLE_MAX = 100
 ENCODER_BITRATE = "128k"
+REDIRECTS_MAX = 3
+REDIRECT_STATUSES = (301, 302, 303, 307, 308)
+RANGE_BYTES = 1024 * 1024
+SNIFF_BYTES = 64
+PLAYLIST_BYTES_MAX = 1024 * 1024
+HLS_START_BACK = 3
+HLS_IDLE_REFRESHES = 12
+HLS_REFRESH_MIN = 1.0
+HLS_REFRESH_MAX = 10.0
+RETRYABLE_WEB_KEYS = ("music.web_timeout", "music.web_failed", "music.url_unreachable")
+Header = tuple[str, str]
 Connector = Callable[[str, int, str], Awaitable[tuple[asyncio.StreamReader, asyncio.StreamWriter]]]
 
 
@@ -87,6 +101,7 @@ class AudioConfig:
     ffmpeg: str | None = None
     music_dir: Path | None = None
     resolver: Resolver = system_resolver
+    web: WebMusic | None = None
 
 
 def ogg_duration_ms(path: Path) -> int | None:
@@ -169,9 +184,9 @@ def title_of_url(url: str) -> str:
     return label[:TITLE_MAX]
 
 
-def check_stream_url(url: str, resolver: Resolver) -> tuple[Target, list[str]]:
+def check_stream_url(url: str, resolver: Resolver, max_length: int = URL_MAX) -> tuple[Target, list[str]]:
     try:
-        target = parse_target(url, ("https",))
+        target = parse_target(url, ("https",), max_length)
     except InvalidArgument as error:
         raise InvalidArgument("music.url_invalid") from error
     try:
@@ -179,6 +194,25 @@ def check_stream_url(url: str, resolver: Resolver) -> tuple[Target, list[str]]:
     except InvalidArgument as error:
         raise InvalidArgument("music.url_private" if error.key == "welcome.url_private" else "music.url_unreachable") from error
     return target, addresses
+
+
+def ipv4_first(addresses: Sequence[str]) -> list[str]:
+    def family(address: str) -> int:
+        try:
+            return 0 if ipaddress.ip_address(address.split("%", 1)[0]).version == 4 else 1
+        except ValueError:
+            return 2
+
+    return sorted(addresses, key=family)
+
+
+def header_lines(headers: Sequence[Header]) -> str:
+    lines: list[str] = []
+    for name, value in headers:
+        if not name.replace("-", "").isalnum() or any(char in value for char in "\r\n\x00") or not value.isascii():
+            raise InvalidArgument("music.url_invalid")
+        lines.append(f"{name}: {value}\r\n")
+    return "".join(lines)
 
 
 async def tls_connect(address: str, port: int, host: str) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
@@ -193,6 +227,9 @@ class HttpStream:
     length: int | None
     chunked: bool
     live: bool
+    status: int = 200
+    total: int | None = None
+    url: str = ""
 
     async def chunks(self) -> AsyncGenerator[bytes, None]:
         try:
@@ -202,14 +239,14 @@ class HttpStream:
             elif self.length is not None:
                 remaining = self.length
                 while remaining > 0:
-                    data = await asyncio.wait_for(self.reader.read(min(READ_CHUNK, remaining)), READ_TIMEOUT)
+                    data = await within(self.reader.read(min(READ_CHUNK, remaining)), READ_TIMEOUT)
                     if not data:
                         raise SourceCut("music.cut")
                     remaining -= len(data)
                     yield data
             else:
                 while True:
-                    data = await asyncio.wait_for(self.reader.read(READ_CHUNK), READ_TIMEOUT)
+                    data = await within(self.reader.read(READ_CHUNK), READ_TIMEOUT)
                     if not data:
                         raise SourceCut("music.cut")
                     yield data
@@ -220,37 +257,56 @@ class HttpStream:
 
     async def _chunked(self) -> AsyncGenerator[bytes, None]:
         while True:
-            line = await asyncio.wait_for(self.reader.readline(), READ_TIMEOUT)
+            line = await within(self.reader.readline(), READ_TIMEOUT)
             if not line:
                 raise SourceCut("music.cut")
             size = int(line.split(b";", 1)[0].strip() or b"0", 16)
             if size == 0:
                 return
-            data = await asyncio.wait_for(self.reader.readexactly(size), READ_TIMEOUT)
-            await asyncio.wait_for(self.reader.readexactly(2), READ_TIMEOUT)
+            data = await within(self.reader.readexactly(size), READ_TIMEOUT)
+            await within(self.reader.readexactly(2), READ_TIMEOUT)
             yield data
 
     async def close(self) -> None:
         self.writer.close()
         with contextlib.suppress(OSError, ssl.SSLError, asyncio.TimeoutError):
-            await asyncio.wait_for(self.writer.wait_closed(), 2.0)
+            await within(self.writer.wait_closed(), 2.0)
 
 
-async def open_stream(url: str, resolver: Resolver, connect: Connector = tls_connect) -> HttpStream:
-    target, addresses = await asyncio.to_thread(check_stream_url, url, resolver)
-    try:
-        reader, writer = await asyncio.wait_for(connect(addresses[0], target.port, target.host), CONNECT_TIMEOUT)
-    except (OSError, ssl.SSLError, asyncio.TimeoutError) as error:
-        raise InvalidArgument("music.url_unreachable") from error
+async def _request(
+    url: str,
+    resolver: Resolver,
+    connect: Connector,
+    headers: Sequence[Header],
+    byte_range: tuple[int, int] | None,
+    url_max: int,
+) -> tuple[int, dict[str, str], asyncio.StreamReader, asyncio.StreamWriter]:
+    extra = header_lines(headers)
+    target, addresses = await asyncio.to_thread(check_stream_url, url, resolver, url_max)
+    opened: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None = None
+    failure: BaseException | None = None
+    for address in ipv4_first(addresses)[:3]:
+        try:
+            opened = await within(connect(address, target.port, target.host), CONNECT_TIMEOUT)
+            break
+        except (OSError, ssl.SSLError, asyncio.TimeoutError) as error:
+            failure = error
+    if opened is None:
+        raise InvalidArgument("music.url_unreachable") from failure
+    reader, writer = opened
     host_header = target.host if target.port == 443 else f"{target.host}:{target.port}"
-    request = (
-        f"GET {target.path} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: nex-rcord\r\n"
-        "Accept: audio/ogg, audio/*;q=0.9, */*;q=0.1\r\nIcy-MetaData: 0\r\nConnection: close\r\n\r\n"
-    )
+    sent = {name.lower() for name, _ in headers}
+    if "user-agent" not in sent:
+        extra += "User-Agent: nex-rcord\r\n"
+    if "accept" not in sent:
+        extra += "Accept: audio/ogg, audio/*;q=0.9, */*;q=0.1\r\n"
+    if byte_range is not None:
+        extra += f"Range: bytes={byte_range[0]}-{byte_range[1]}\r\n"
+    request = f"GET {target.path} HTTP/1.1\r\nHost: {host_header}\r\n{extra}Icy-MetaData: 0\r\nConnection: close\r\n\r\n"
     try:
         writer.write(request.encode("ascii"))
         await writer.drain()
-        raw = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), READ_TIMEOUT)
+        raw = await within(reader.readuntil(b"\r\n\r\n"), READ_TIMEOUT)
     except (OSError, ssl.SSLError, asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, UnicodeError) as error:
         writer.close()
         raise InvalidArgument("music.url_unreachable") from error
@@ -260,22 +316,261 @@ async def open_stream(url: str, resolver: Resolver, connect: Connector = tls_con
     lines = raw.decode("latin-1").split("\r\n")
     status_parts = lines[0].split(" ", 2)
     status = int(status_parts[1]) if len(status_parts) >= 2 and status_parts[1].isdigit() else 0
-    if 300 <= status < 400:
-        writer.close()
-        raise InvalidArgument("music.url_redirect")
-    if status != 200:
-        writer.close()
-        raise InvalidArgument("music.url_status", status=status)
-    headers: dict[str, str] = {}
+    found: dict[str, str] = {}
     for line in lines[1:]:
         name, separator, value = line.partition(":")
         if separator:
-            headers[name.strip().lower()] = value.strip()
-    chunked = "chunked" in headers.get("transfer-encoding", "").lower()
-    declared = headers.get("content-length", "")
-    length = int(declared) if declared.isdigit() and not chunked else None
-    live = length is None or any(name.startswith("icy-") for name in headers)
-    return HttpStream(reader, writer, length, chunked, live)
+            found[name.strip().lower()] = value.strip()
+    return status, found, reader, writer
+
+
+def _total(headers: dict[str, str]) -> int | None:
+    declared = headers.get("content-range", "").rpartition("/")[2]
+    return int(declared) if declared.isdigit() else None
+
+
+async def open_stream(
+    url: str,
+    resolver: Resolver,
+    connect: Connector = tls_connect,
+    *,
+    headers: Sequence[Header] = (),
+    byte_range: tuple[int, int] | None = None,
+    url_max: int = URL_MAX,
+) -> HttpStream:
+    current = url
+    for _ in range(REDIRECTS_MAX + 1):
+        status, found, reader, writer = await _request(current, resolver, connect, headers, byte_range, url_max)
+        if status in REDIRECT_STATUSES:
+            writer.close()
+            location = found.get("location", "")
+            if not location:
+                raise InvalidArgument("music.url_redirect")
+            current = urljoin(current, location)
+            continue
+        if status not in (200, 206):
+            writer.close()
+            raise InvalidArgument("music.url_status", status=status)
+        chunked = "chunked" in found.get("transfer-encoding", "").lower()
+        declared = found.get("content-length", "")
+        length = int(declared) if declared.isdigit() and not chunked else None
+        live = length is None or any(name.startswith("icy-") for name in found)
+        return HttpStream(reader, writer, length, chunked, live, status, _total(found), current)
+    raise InvalidArgument("music.url_redirect")
+
+
+async def ranged_chunks(
+    url: str,
+    resolver: Resolver,
+    connect: Connector,
+    headers: Sequence[Header],
+    size: int | None,
+    span: int = RANGE_BYTES,
+) -> AsyncGenerator[bytes, None]:
+    offset = 0
+    known = size
+    while known is None or offset < known:
+        last = offset + span - 1 if known is None else min(known, offset + span) - 1
+        try:
+            stream = await open_stream(url, resolver, connect, headers=headers, byte_range=(offset, last), url_max=STREAM_URL_MAX)
+        except InvalidArgument as error:
+            if error.key == "music.url_status" and error.values.get("status") == 416 and offset > 0:
+                return
+            raise SourceCut("music.cut") from error
+        received = 0
+        async with contextlib.aclosing(stream.chunks()) as body:
+            async for data in body:
+                received += len(data)
+                yield data
+        if stream.status == 200 or received == 0:
+            return
+        offset += received
+        if stream.total is not None:
+            known = stream.total
+        elif received < span:
+            return
+
+
+@dataclass(frozen=True)
+class HlsPart:
+    url: str
+    byte_range: tuple[int, int] | None
+
+
+@dataclass(frozen=True)
+class HlsPlaylist:
+    variants: tuple[tuple[int, str], ...]
+    sequence: int
+    target: float
+    ended: bool
+    encrypted: bool
+    init: HlsPart | None
+    parts: tuple[HlsPart, ...]
+
+
+def _attribute(line: str, name: str) -> str | None:
+    marker = f"{name}="
+    index = line.find(marker)
+    if index < 0:
+        return None
+    rest = line[index + len(marker) :]
+    if rest.startswith('"'):
+        return rest[1:].partition('"')[0]
+    return rest.partition(",")[0].strip()
+
+
+def _byte_range(text: str | None, previous_end: int) -> tuple[tuple[int, int] | None, int]:
+    if not text:
+        return None, previous_end
+    length, _, offset = text.partition("@")
+    if not length.isdigit() or (offset and not offset.isdigit()):
+        return None, previous_end
+    first = int(offset) if offset else previous_end
+    return (first, first + int(length) - 1), first + int(length)
+
+
+def parse_hls(text: str, base: str) -> HlsPlaylist:
+    if not text.lstrip().startswith("#EXTM3U"):
+        raise SourceInvalid("music.web_no_audio")
+    variants: list[tuple[int, str]] = []
+    parts: list[HlsPart] = []
+    init: HlsPart | None = None
+    sequence = 0
+    target = 5.0
+    ended = False
+    encrypted = False
+    bandwidth: int | None = None
+    pending: tuple[int, int] | None = None
+    cursor = 0
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("#EXT-X-STREAM-INF"):
+            declared = _attribute(line, "BANDWIDTH") or ""
+            bandwidth = int(declared) if declared.isdigit() else 0
+        elif line.startswith("#EXT-X-MEDIA-SEQUENCE:"):
+            value = line.partition(":")[2].strip()
+            sequence = int(value) if value.isdigit() else 0
+        elif line.startswith("#EXT-X-TARGETDURATION:"):
+            value = line.partition(":")[2].strip()
+            target = float(value) if value.isdigit() else target
+        elif line.startswith("#EXT-X-ENDLIST"):
+            ended = True
+        elif line.startswith("#EXT-X-KEY"):
+            method = _attribute(line, "METHOD") or "NONE"
+            encrypted = encrypted or method != "NONE"
+        elif line.startswith("#EXT-X-MAP"):
+            uri = _attribute(line, "URI")
+            if uri:
+                span, _ = _byte_range(_attribute(line, "BYTERANGE"), 0)
+                init = HlsPart(urljoin(base, uri), span)
+        elif line.startswith("#EXT-X-BYTERANGE:"):
+            pending, cursor = _byte_range(line.partition(":")[2].strip(), cursor)
+        elif not line.startswith("#"):
+            if bandwidth is not None:
+                variants.append((bandwidth, urljoin(base, line)))
+                bandwidth = None
+            else:
+                parts.append(HlsPart(urljoin(base, line), pending))
+                pending = None
+    return HlsPlaylist(tuple(variants), sequence, target, ended, encrypted, init, tuple(parts))
+
+
+async def _read_text(url: str, resolver: Resolver, connect: Connector, headers: Sequence[Header]) -> tuple[str, str]:
+    try:
+        stream = await open_stream(url, resolver, connect, headers=headers, url_max=STREAM_URL_MAX)
+    except InvalidArgument as error:
+        raise SourceCut("music.cut") from error
+    data = bytearray()
+    async with contextlib.aclosing(stream.chunks()) as body:
+        async for chunk in body:
+            data += chunk
+            if len(data) > PLAYLIST_BYTES_MAX:
+                raise SourceInvalid("music.web_no_audio")
+    return data.decode("utf-8", "replace"), stream.url or url
+
+
+async def _read_part(part: HlsPart, resolver: Resolver, connect: Connector, headers: Sequence[Header]) -> AsyncGenerator[bytes, None]:
+    try:
+        stream = await open_stream(part.url, resolver, connect, headers=headers, byte_range=part.byte_range, url_max=STREAM_URL_MAX)
+    except InvalidArgument as error:
+        raise SourceCut("music.cut") from error
+    async with contextlib.aclosing(stream.chunks()) as body:
+        async for chunk in body:
+            yield chunk
+
+
+async def hls_chunks(
+    url: str,
+    resolver: Resolver,
+    connect: Connector,
+    headers: Sequence[Header],
+    live: bool,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> AsyncGenerator[bytes, None]:
+    text, base = await _read_text(url, resolver, connect, headers)
+    playlist = parse_hls(text, base)
+    if playlist.variants:
+        url = min(playlist.variants)[1]
+        text, base = await _read_text(url, resolver, connect, headers)
+        playlist = parse_hls(text, base)
+    sent_init: list[HlsPart] = []
+    following: int | None = None
+    idle = 0
+    while True:
+        if playlist.encrypted or playlist.variants:
+            raise SourceInvalid("music.web_no_audio")
+        if following is None:
+            back = HLS_START_BACK if live and not playlist.ended else len(playlist.parts)
+            following = playlist.sequence + max(0, len(playlist.parts) - back)
+        following = max(following, playlist.sequence)
+        fresh = playlist.parts[following - playlist.sequence :]
+        if playlist.init is not None and playlist.init not in sent_init and fresh:
+            async with contextlib.aclosing(_read_part(playlist.init, resolver, connect, headers)) as body:
+                async for chunk in body:
+                    yield chunk
+            sent_init = [playlist.init]
+        for part in fresh:
+            async with contextlib.aclosing(_read_part(part, resolver, connect, headers)) as body:
+                async for chunk in body:
+                    yield chunk
+            following += 1
+        if playlist.ended:
+            return
+        idle = 0 if fresh else idle + 1
+        if idle > HLS_IDLE_REFRESHES:
+            raise SourceCut("music.cut")
+        await sleep(min(HLS_REFRESH_MAX, max(HLS_REFRESH_MIN, playlist.target / 2)))
+        text, base = await _read_text(url, resolver, connect, headers)
+        playlist = parse_hls(text, base)
+
+
+def is_ogg_opus(head: bytes) -> bool:
+    return head.startswith(b"OggS") and b"OpusHead" in head
+
+
+async def sniffed(chunks: AsyncGenerator[bytes, None], wanted: int = SNIFF_BYTES) -> tuple[bytes, AsyncGenerator[bytes, None]]:
+    head = bytearray()
+    exhausted = False
+    while len(head) < wanted:
+        try:
+            head += await anext(chunks)
+        except StopAsyncIteration:
+            exhausted = True
+            break
+
+    async def replay() -> AsyncGenerator[bytes, None]:
+        try:
+            if head:
+                yield bytes(head)
+            if not exhausted:
+                async for chunk in chunks:
+                    yield chunk
+        finally:
+            await chunks.aclose()
+
+    return bytes(head), replay()
 
 
 async def file_chunks(path: Path) -> AsyncGenerator[bytes, None]:
@@ -322,6 +617,19 @@ def filter_chain(volume: int, filter_name: str) -> str:
     return ",".join(steps) or "anull"
 
 
+def web_args(copy: bool, start_ms: int, volume: int, filter_name: str) -> list[str]:
+    args = ["-hide_banner", "-loglevel", "error", "-protocol_whitelist", "pipe", "-i", "pipe:0"]
+    if start_ms > 0:
+        args += ["-ss", f"{start_ms / 1000:.3f}"]
+    args += ["-map", "0:a:0", "-vn", "-sn", "-dn"]
+    if copy:
+        args += ["-c:a", "copy"]
+    else:
+        args += ["-af", filter_chain(volume, filter_name), "-ac", "2", "-ar", "48000", "-c:a", "libopus", "-b:a", ENCODER_BITRATE, "-frame_duration", "20", "-application", "audio"]
+    args += ["-page_duration", "100000", "-flush_packets", "1", "-f", "ogg", "pipe:1"]
+    return args
+
+
 def encoder_args(source: Path | None, start_ms: int, volume: int, filter_name: str) -> list[str]:
     args = ["-hide_banner", "-loglevel", "error"]
     seek = ["-ss", f"{start_ms / 1000:.3f}"] if start_ms > 0 else []
@@ -364,6 +672,7 @@ async def encoded(ffmpeg: str, args: list[str], feed: AsyncIterator[bytes] | Non
             stdin=asyncio.subprocess.PIPE if feed is not None else asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
+            env=child_environment(),
         )
     except OSError as error:
         raise SourceInvalid("music.ffmpeg_failed") from error
@@ -436,9 +745,11 @@ class Sources:
     config: AudioConfig
     connect: Connector = tls_connect
     library: Library = field(init=False)
+    web: WebMusic = field(init=False)
 
     def __post_init__(self) -> None:
         self.library = Library(self.config.music_dir, self.config.ffmpeg is not None)
+        self.web = self.config.web or WebMusic(enabled=False)
 
     @property
     def encoder(self) -> bool:
@@ -467,6 +778,8 @@ class Sources:
             return self._station(track.ref, start_ms, volume, filter_name, encode, silent)
         if track.kind == "file":
             return self._file(track.ref, start_ms, volume, filter_name, encode, silent)
+        if track.kind == "web":
+            return self._web(track.ref, start_ms, volume, filter_name, encode, silent)
         return self._url(track.ref, 0 if track.live else start_ms, volume, filter_name, encode, silent)
 
     async def _station(self, key: str, start_ms: int, volume: int, filter_name: str, encode: bool, silent: bool) -> AsyncGenerator[bytes, None]:
@@ -508,16 +821,52 @@ class Sources:
 
     async def _url(self, url: str, start_ms: int, volume: int, filter_name: str, encode: bool, silent: bool) -> AsyncGenerator[bytes, None]:
         stream = await open_stream(url, self.config.resolver, self.connect)
-        if encode and self.config.ffmpeg is not None:
-            source = encoded(self.config.ffmpeg, encoder_args(None, start_ms, volume, filter_name), stream.chunks())
-        else:
-            source = demux(stream.chunks(), start_ms // FRAME_MS, silent)
+        ffmpeg = self.config.ffmpeg
         try:
+            head, body = await sniffed(stream.chunks())
+            opus = is_ogg_opus(head)
+            if not opus and ffmpeg is None:
+                await body.aclose()
+                raise SourceInvalid("music.needs_ffmpeg")
+            if (encode or not opus) and ffmpeg is not None:
+                source = encoded(ffmpeg, encoder_args(None, start_ms, volume if volume > 0 else VOLUME_DEFAULT, filter_name), body)
+            else:
+                source = demux(body, start_ms // FRAME_MS, silent)
             async with contextlib.aclosing(source) as packets:
                 async for packet in packets:
-                    yield packet
+                    yield OPUS_SILENCE if silent else packet
         finally:
             await stream.close()
+
+    def _web_chunks(self, stream: WebStream) -> AsyncGenerator[bytes, None]:
+        if stream.protocol == "m3u8_native":
+            return hls_chunks(stream.url, self.config.resolver, self.connect, stream.headers, stream.live)
+        return ranged_chunks(stream.url, self.config.resolver, self.connect, stream.headers, stream.size)
+
+    async def _web(self, url: str, start_ms: int, volume: int, filter_name: str, encode: bool, silent: bool) -> AsyncGenerator[bytes, None]:
+        ffmpeg = self.config.ffmpeg
+        if ffmpeg is None:
+            raise SourceInvalid("music.needs_ffmpeg")
+        try:
+            stream = await self.web.resolve(url)
+        except InvalidArgument as error:
+            if error.key in RETRYABLE_WEB_KEYS:
+                raise SourceCut(error.key) from error
+            raise SourceInvalid(error.key, **error.values) from error
+        offset = 0 if stream.live else start_ms
+        modes = (True, False) if stream.codec == "opus" and not encode else (False,)
+        for copy in modes:
+            produced = 0
+            source = encoded(ffmpeg, web_args(copy, offset, volume if volume > 0 else VOLUME_DEFAULT, filter_name), self._web_chunks(stream))
+            try:
+                async with contextlib.aclosing(source) as packets:
+                    async for packet in packets:
+                        produced += 1
+                        yield OPUS_SILENCE if silent else packet
+                return
+            except SourceInvalid as error:
+                if not copy or produced or error.key != "music.not_opus":
+                    raise
 
 
 class Feed:
@@ -529,12 +878,14 @@ class Feed:
         on_packet: Callable[[], None],
         buffer: int = BUFFER_PACKETS,
         stall_frames: int = STALL_FRAMES,
+        settle_step: float = SETTLE_STEP,
     ) -> None:
         self._packets = packets
         self._paused = paused
         self._on_packet = on_packet
         self._queue: asyncio.Queue[bytes | None] = asyncio.Queue(buffer)
         self._stall_frames = stall_frames
+        self._settle_step = settle_step
         self._stalled = 0
         self._error: BaseException | None = None
         self._task: asyncio.Task[None] | None = None
@@ -563,7 +914,7 @@ class Feed:
     async def start(self, timeout: float = FIRST_PACKET_TIMEOUT) -> None:
         self._task = asyncio.get_running_loop().create_task(self._produce())
         try:
-            await asyncio.wait_for(self._first.wait(), timeout)
+            await within(self._first.wait(), timeout)
         except asyncio.TimeoutError as error:
             raise SourceCut("music.cut") from error
         if self._error is not None and self._queue.qsize() <= 1:
@@ -593,11 +944,7 @@ class Feed:
         return packet
 
     async def close(self) -> None:
-        task = self._task
-        if task is not None and not task.done():
-            task.cancel()
-        if task is not None:
-            await asyncio.gather(task, return_exceptions=True)
+        await settle(self._task, self._settle_step)
         closer = getattr(self._packets, "aclose", None)
         if closer is not None:
             with contextlib.suppress(RuntimeError, SourceError, InvalidArgument, OSError):

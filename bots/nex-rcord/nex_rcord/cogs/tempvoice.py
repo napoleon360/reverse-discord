@@ -105,7 +105,7 @@ class TempVoiceCog:
         temp = self.tv.reserve(guild_id, hub_id, user_id, settings.user_limit)
         if temp is None:
             return
-        name = channel_name(settings.name_template, member.name)
+        name = channel_name(settings.name_template, member.name, await self.shared_activities(guild_id, user_id, settings.name_template))
         voice: ChannelInfo | None = None
         text: ChannelInfo | None = None
         try:
@@ -350,13 +350,18 @@ class TempVoiceCog:
             )
         )
 
+    async def shared_activities(self, guild_id: str, user_id: str, template: str) -> tuple[tuple[str, str], ...]:
+        if "{game}" not in template or not self.host.registry.official:
+            return ()
+        return await self.guilds.activities(guild_id, user_id)
+
     async def submit_rename(self, ctx: Context, parts: list[str]) -> None:
         temp = await self._controlled(ctx, parts)
         raw = "" if ctx.interaction is None else (ctx.interaction.field("nom") or "")
         if not raw.strip():
             raise InvalidArgument("tempvoice.bad_name", maximum=CHANNEL_NAME_MAX)
         owner = await self.guilds.member(ctx.guild_id, temp.owner_id)
-        name = channel_name(raw, owner.name if owner else temp.owner_id)
+        name = channel_name(raw, owner.name if owner else temp.owner_id, await self.shared_activities(ctx.guild_id, temp.owner_id, raw))
         reason = ctx.t("tempvoice.audit_rename")
         assert temp.channel_id is not None
         await self.guilds.edit_channel(temp.channel_id, name=name, reason=reason)
@@ -466,7 +471,7 @@ class TempVoiceCog:
         sample = channel_name(updated.name_template, ctx.t("tempvoice.sample_member"))
         note = ctx.t("tempvoice.template_set", sample=sample)
         if "{game}" in updated.name_template:
-            note = "\n".join((note, ctx.t("tempvoice.game_note")))
+            note = "\n".join((note, ctx.t("tempvoice.game_note" if self.host.registry.official else "tempvoice.game_note_unofficial")))
         await ctx.replace(await self.section_panel(ctx, note))
 
     async def route_limit(self, ctx: Context, parts: list[str]) -> None:

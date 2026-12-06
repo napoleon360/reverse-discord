@@ -10,12 +10,14 @@ FRAME_MS = 20
 FilterName = Literal["aucun", "bassboost", "nightcore"]
 FILTERS: tuple[FilterName, ...] = ("aucun", "bassboost", "nightcore")
 SPEEDS: dict[str, float] = {"aucun": 1.0, "bassboost": 1.0, "nightcore": 1.25}
-TrackKind = Literal["station", "file", "url"]
-TRACK_KINDS: tuple[TrackKind, ...] = ("station", "file", "url")
+TrackKind = Literal["station", "file", "url", "web"]
+TRACK_KINDS: tuple[TrackKind, ...] = ("station", "file", "url", "web")
+LoopMode = Literal["off", "track", "queue"]
+LOOP_MODES: tuple[LoopMode, ...] = ("off", "track", "queue")
 VoteAction = Literal["skip", "stop", "clearqueue"]
 VOTE_ACTIONS: tuple[VoteAction, ...] = ("skip", "stop", "clearqueue")
-QUEUE_MAX = 100
-VOLUME_DEFAULT = 50
+QUEUE_MAX = 200
+VOLUME_DEFAULT = 100
 VOLUME_MAX = 200
 POSITION_MAX_SECONDS = 24 * 3600
 BAR_CELLS = 14
@@ -29,6 +31,8 @@ class Track:
     requester_id: str
     duration_ms: int | None = None
     live: bool = False
+    author: str = ""
+    thumbnail: str | None = None
 
     @property
     def seekable(self) -> bool:

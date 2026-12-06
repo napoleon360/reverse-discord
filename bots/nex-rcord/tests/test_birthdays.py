@@ -170,6 +170,55 @@ class BirthdayJourney(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.birthdays.held_roles(GUILD), [])
         self.assertNotIn(PARTY_ROLE, self.world.guilds.members[MEMBER].role_ids)
 
+    async def test_a_custom_wish_fills_user_and_age_and_cannot_ping_anyone_else(self) -> None:
+        await self.set_date(MEMBER, "16/01/2000")
+        await self.set_date(OTHER, "16/01")
+        section = await self.configure(with_role=False)
+        self.assertIn("Par défaut : 🎂 Joyeux anniversaire @membre !", section.text)
+        form = await self.click(CHIEF, section.control("bdc:message")["custom_id"])
+        self.assertEqual(form.kind, "modal")
+        for raw, needle in (("Bravo {user} et {inconnu} !", "{inconnu}"), ("Bon anniversaire !", "doit contenir {user}"), ("x" * 501 + " {user}", "500")):
+            refused = await self.submit(CHIEF, form.body["custom_id"], {"message": raw})
+            self.assertIn(needle, refused.text, raw)
+        template = "🎉 {user} fête ses {age} ans ! @everyone @here <@&3001> <@1001> {user}"
+        saved = await self.submit(CHIEF, form.body["custom_id"], {"message": template})
+        self.assertIn("Message d’annonce enregistré", saved.text)
+        self.assertEqual(self.birthdays.settings(GUILD).message, template)
+        self.to(T0 + DAY + 6 * HOUR)
+        await self.cog.sweep()
+        posts = [post for post in self.world.sender.posts if post.channel_id == GENERAL]
+        self.assertEqual(len(posts), 2)
+        personal = next(post for post in posts if "fête ses" in post.content)
+        self.assertTrue(personal.content.startswith(f"🎉 <@{MEMBER}> fête ses 27 ans !"))
+        self.assertTrue(personal.content.endswith(f"<@{MEMBER}>"))
+        self.assertNotIn("<@&", personal.content)
+        self.assertNotIn("<@1001>", personal.content)
+        self.assertIn("\\@everyone", personal.content)
+        self.assertIn("\\@here", personal.content)
+        self.assertNotIn("{", personal.content)
+        default = next(post for post in posts if post is not personal)
+        self.assertEqual(default.content, f"🎂 Joyeux anniversaire <@{OTHER}> !")
+        home = await self.slash(CHIEF, "config voir")
+        section = await self.click(CHIEF, home.control("cfg:community")["custom_id"], ["anniversaires"])
+        self.assertIn(template, section.text)
+        again = await self.click(CHIEF, section.control("bdc:message")["custom_id"])
+        cleared = await self.submit(CHIEF, again.body["custom_id"], {"message": "  "})
+        self.assertIn("par défaut est rétabli", cleared.text)
+        self.assertIsNone(self.birthdays.settings(GUILD).message)
+
+    async def test_a_hostile_template_is_never_evaluated_as_a_format_string(self) -> None:
+        await self.set_date(MEMBER, "16/01/2000")
+        section = await self.configure(with_role=False)
+        form = await self.click(CHIEF, section.control("bdc:message")["custom_id"])
+        template = "{user} {user.__class__} {0} {age:>9} {user!r} {user[0]} {age.real} %s %(user)s {{user}} { {USER}"
+        saved = await self.submit(CHIEF, form.body["custom_id"], {"message": template})
+        self.assertIn("Message d’annonce enregistré", saved.text)
+        self.to(T0 + DAY + 6 * HOUR)
+        await self.cog.sweep()
+        posts = [post.content for post in self.world.sender.posts if post.channel_id == GENERAL]
+        self.assertEqual(posts, [f"<@{MEMBER}> {{user.__class__}} {{0}} {{age:>9}} {{user!r}} {{user[0]}} {{age.real}} %s %(user)s {{<@{MEMBER}>}} {{ {{USER}}"])
+        self.assertNotIn("class", posts[0].replace("__class__", ""))
+
     async def test_a_leap_day_birthday_is_announced_on_the_28th_without_an_age(self) -> None:
         saved = await self.set_date(OTHER, "29/02")
         self.assertIn("fêté le 28 février", saved.text)

@@ -248,6 +248,7 @@ test("modals, text inputs, entity menus and rich embeds build the J45 wire shape
   assert.throws(() => TextInputBuilder.short("a", "A").setLength(5, 2), RangeError);
   const picker = EntitySelectBuilder.users("assignee").setPlaceholder("Membre").setRange(1, 3).toJSON();
   assert.deepEqual(picker, { type: "user_select", custom_id: "assignee", placeholder: "Membre", min_values: 1, max_values: 3 });
+  assert.deepEqual(EntitySelectBuilder.mentionables("cibles").setRange(1, 3).toJSON(), { type: "mentionable_select", custom_id: "cibles", min_values: 1, max_values: 3 });
   assert.throws(() => new ActionRowBuilder().addComponents(picker, ButtonBuilder.primary("a", "A")).toJSON(), RangeError);
   const logs = EntitySelectBuilder.channels("logs").setRange(0, 1).setChannelTypes("text").setDefaultValues("42").toJSON();
   assert.deepEqual(logs, { type: "channel_select", custom_id: "logs", min_values: 0, max_values: 1, channel_types: ["text"], default_values: ["42"] });

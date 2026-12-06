@@ -297,6 +297,10 @@ class J45Test(unittest.IsolatedAsyncioTestCase):
         picker = EntitySelect.users("assignee", placeholder="Membre", max_values=3).to_dict()
         self.assertEqual(picker["type"], "user_select")
         self.assertNotIn("default_values", picker)
+        anyone = EntitySelect.mentionables("cibles", max_values=3, default_values=["7"]).to_dict()
+        self.assertEqual((anyone["type"], anyone["max_values"], anyone["default_values"]), ("mentionable_select", 3, ["7"]))
+        with self.assertRaises(ValueError):
+            EntitySelect("mentionable_select", "cibles", channel_types=["text"])
         logs = EntitySelect.channels("logs", min_values=0, channel_types=["text"], default_values=["42"]).to_dict()
         self.assertEqual((logs["channel_types"], logs["default_values"], logs["min_values"]), (["text"], ["42"], 0))
         with self.assertRaises(ValueError):

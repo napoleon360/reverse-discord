@@ -479,8 +479,8 @@ class EntitySelectBuilder:
         channel_types: Sequence[ChannelKind] = (),
         default_values: Sequence[str] = (),
     ) -> None:
-        if kind not in ("user_select", "role_select", "channel_select"):
-            raise BuilderError("an entity menu is user_select, role_select or channel_select")
+        if kind not in ("user_select", "role_select", "mentionable_select", "channel_select"):
+            raise BuilderError("an entity menu is user_select, role_select, mentionable_select or channel_select")
         _range(min_values, max_values)
         self.kind: EntitySelectType = kind
         self.custom_id = _bounded("custom_id", custom_id, Limits.CUSTOM_ID)
@@ -502,6 +502,10 @@ class EntitySelectBuilder:
     @classmethod
     def roles(cls, custom_id: str, *, placeholder: str | None = None, min_values: int = 1, max_values: int = 1, default_values: Sequence[str] = ()) -> EntitySelectBuilder:
         return cls("role_select", custom_id, placeholder=placeholder, min_values=min_values, max_values=max_values, default_values=default_values)
+
+    @classmethod
+    def mentionables(cls, custom_id: str, *, placeholder: str | None = None, min_values: int = 1, max_values: int = 1, default_values: Sequence[str] = ()) -> EntitySelectBuilder:
+        return cls("mentionable_select", custom_id, placeholder=placeholder, min_values=min_values, max_values=max_values, default_values=default_values)
 
     @classmethod
     def channels(

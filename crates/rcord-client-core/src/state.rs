@@ -204,6 +204,9 @@ impl ClientState {
             message.edited = event.edited;
             message.embeds = event.embeds;
             message.embeds_suppressed = event.embeds_suppressed;
+            if let Some(attachments) = event.attachments {
+                message.attachments = attachments;
+            }
         }
     }
 

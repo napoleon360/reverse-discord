@@ -22,6 +22,7 @@ from ..ui import Choice, Field, Panel, buttons, card, category_color, close_butt
 NAME = "market"
 CHART_PERMISSIONS = Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES | Permissions.ATTACH_FILES
 TICK_EVERY: Final = 60.0
+CHART_TIME_MARKS: Final = 4
 UP: Final = "\U0001F7E2"
 DOWN: Final = "\U0001F534"
 FLAT: Final = "⚪"
@@ -163,6 +164,23 @@ class MarketCog:
         embed = card(f"\U0001F4BC {ctx.t('market.portfolio_title')}", color=category_color("economy"), description="\n".join(rows) or ctx.t("market.portfolio_empty"), fields=fields)
         await ctx.show(Panel([embed]))
 
+    def chart_times(self, ctx: Context, moments: list[int]) -> tuple[str, ...]:
+        if len(moments) < 2:
+            return ()
+        last = moments[-1]
+        marks = min(CHART_TIME_MARKS, len(moments))
+        labels: list[str] = []
+        for position in range(marks):
+            moment = moments[round(position * (len(moments) - 1) / (marks - 1))]
+            minutes = max(0, last - moment) // 60
+            if minutes == 0:
+                labels.append(ctx.t("market.chart_now"))
+            elif minutes < 120:
+                labels.append(ctx.t("market.chart_ago_minutes", minutes=minutes))
+            else:
+                labels.append(ctx.t("market.chart_ago_hours", hours=round(minutes / 60)))
+        return tuple(labels)
+
     def chart_data(self, ctx: Context, asset: Asset) -> tuple[ChartData, str]:
         history = self.market.history(ctx.guild_id, asset.symbol)
         points = tuple(price for _, price in history)
@@ -180,6 +198,7 @@ class MarketCog:
             max_label=ctx.t("market.chart_max", price=price_text(high, ctx.locale)),
             average_label=ctx.t("market.chart_average", points=AVERAGE_WINDOW),
             axis=lambda value: price_text(value, ctx.locale),
+            times=self.chart_times(ctx, [moment for moment, _ in history]),
         )
         description = ctx.t("market.chart_alt", asset=asset.symbol, points=len(points), low=price_text(low, ctx.locale), high=price_text(high, ctx.locale), change=variation)
         return data, description

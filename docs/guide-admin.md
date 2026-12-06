@@ -488,7 +488,7 @@ Ouvrez 3478 (UDP et TCP), 5349 (TCP) et la plage de relais de coturn (`min-port`
 - **AutoMod** : deux déclencheurs. « Rafales de messages identiques » compare les messages récents d’un auteur sur tout le serveur (empreinte normalisée, trigrammes, seuil de ressemblance) ; « Vague d’arrivées » compte les arrivées par invitation ou par Découvrir (jamais les robots) et ouvre un confinement : invitations suspendues (`40101`), nouveaux arrivants en attente (`40102`, lecture seule), alerte dans un salon de logs. Le confinement se lève seul à son échéance ou par « Lever le confinement » (`DELETE /guilds/{id}/automod/raid`). Le suivi des rafales et des arrivées vit en mémoire : un redémarrage le remet à zéro, pas les confinements en cours.
 - **Bibliothèque GIF** : les GIF et WebP animés importés vont dans `<RCORD_DATA_DIR>/emojis/` (`gl_<id>_gif`, `gl_<id>_webp`), sont sauvegardés, purgés et comptés dans le quota de leur auteur, et effacés avec son compte. Un administrateur de l’instance peut retirer n’importe quel GIF de la bibliothèque.
 
-## 19. Nex, bot officiel de l’instance (J51d-1, J51d-2)
+## 19. Nex, bot officiel de l’instance (J51d-1, J51d-2, J51e)
 
 Nex est le bot officiel de l’instance. Depuis J51d-2, il fait seul l’absence, les statistiques, le résumé, l’IA locale, les minuteurs et les rappels datés (`/remind`) ; le client ne garde que ses commandes intégrées (`/status`, `/note`, `/password`, `/diagnostics`, `/shrug`…). Fiches de parité : `docs/parite/echo-vers-nex.md` et `docs/parite/commandes-natives.md` ; comptes rendus : `docs/etat/j51d-1-nex-officiel.md` et `docs/etat/j51d-2-retrait-echo.md`.
 
@@ -512,6 +512,26 @@ Nex porte le badge **OFFICIEL**. Il est le seul robot qui peut envoyer des fiche
 - Au tout premier démarrage, le jeton n’existe pas encore quand `nex-rcord.service` démarre : l’unité échoue, puis réessaie 30 s plus tard, quand `rcord-server` l’a écrit.
 - Ne pas faire tourner Nex sur une instance : `sudo systemctl mask nex-rcord` (ou ne pas installer l’unité) ; ajoutez `RCORD_OFFICIAL_BOT_PROVISION=0` dans `/etc/rcord/rcord.env` pour ne pas créer l’application.
 - Jamais essayé sur un Pi.
+
+### Dépendances de Nex et musique en ligne (J51e)
+
+Depuis J51e, Nex a trois dépendances Python obligatoires, listées dans `bots/nex-rcord/pyproject.toml` : `yt-dlp`, `Pillow` et `tzdata`. Sous Windows, `run-nex.ps1` (donc `run-local.ps1`) les installe et les met à jour. Sur le Pi, installez-les dans l’environnement de Nex **avant** de redémarrer un Nex mis à jour, sinon il ne démarre plus :
+
+```sh
+sudo /opt/nex-rcord/venv/bin/python -m pip install --upgrade yt-dlp "Pillow>=12,<14" tzdata
+sudo apt install ffmpeg fonts-noto-cjk fonts-noto-color-emoji
+sudo cp bots/nex-rcord/deploy/nex-rcord.service /etc/systemd/system/ && sudo systemctl daemon-reload
+sudo systemctl restart nex-rcord
+```
+
+- **Ce que cela ouvre** : `/music play` cherche un nom sur YouTube et lit les liens YouTube, SoundCloud et Bandcamp. Nex sort donc vers ces sites en HTTPS (port 443) ; aucun port entrant de plus. Pour l’interdire : `NEX_YTDLP=aucun` dans `/etc/nex-rcord/nex.env`.
+- **Garde-fous** : `yt-dlp` tourne sans interpréteur de commandes, en liste d’arguments, extracteurs limités ; les adresses privées, locales et de métadonnées sont refusées à chaque redirection ; un titre est plafonné à `NEX_MUSIC_MAX_MINUTES` (180 par défaut), une playlist à 50 titres, deux extractions à la fois.
+- **Limites de l’unité** : `MemoryHigh=384M`, `MemoryMax=512M`, `TasksMax=128`, `NEX_YTDLP_JS=aucun` (le moteur JavaScript est incompatible avec `MemoryDenyWriteExecute=true` ; détail dans le README de Nex, « Limites de l’unité et ffmpeg »).
+- **À tenir à jour** : YouTube change souvent. Si la musique en ligne cesse de marcher, mettez d’abord `yt-dlp` à jour par la commande ci-dessus.
+- **Volume** : la migration v10 de la base de Nex (précédée de sa sauvegarde) double le volume enregistré de chaque serveur, pour que 100 % soit le niveau d’origine ; rien ne change à l’oreille.
+- **Compteur « en ligne »** : `GET /guilds/{id}/counts` donne à tout membre d’un serveur, robot compris, le nombre de membres et le nombre de membres connectés non invisibles, sans aucune identité.
+- **Activité pour `{game}`** : `GET /guilds/{id}/members/{user_id}/activities` rend à un membre du serveur, et parmi les robots au seul bot officiel, l’activité qu’une personne partage sur les serveurs (rien si elle est invisible ou ne la partage pas ; 403 pour tout autre robot). Nex ne s’en sert que pour nommer un salon vocal temporaire dont le modèle contient `{game}` : retirez `{game}` du modèle pour qu’il ne la lise jamais.
+- Jamais essayé sur un Pi : ni la musique en ligne, ni le rendu des cartes, ni la tenue en mémoire sous ces limites.
 
 ### `rcord-cli admin official-bot`
 

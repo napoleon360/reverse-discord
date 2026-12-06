@@ -52,7 +52,7 @@ class TicketStorage(unittest.TestCase):
         self.world.store.erase_guild(GUILD)
         self.assertEqual(self.world.store.guild_row_count(GUILD), 0)
         self.assertIsNone(self.tickets.ticket(ticket.ticket_id))
-        self.assertEqual(music.settings(GUILD).volume, 50)
+        self.assertEqual(music.settings(GUILD).volume, 100)
 
     def test_numbers_come_from_one_counter_shared_by_every_connection(self) -> None:
         help_desk = self.tickets.add_category(GUILD, "Assistance")

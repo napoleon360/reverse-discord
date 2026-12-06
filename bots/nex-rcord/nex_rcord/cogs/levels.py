@@ -52,7 +52,7 @@ from ..core.media import PREVIEW_SECONDS, channel_chain, image_bytes, instance_o
 from ..core.mentions import AllowedMentions
 from ..core.permissions import GRANT_ROLES
 from ..core.publish import defer_public, publish
-from ..core.png_engine import CARD_HEIGHT, CARD_WIDTH, DEFAULT_ACCENT, CardData, Color, RgbaImage, active, hex_color, image_png, initials_of, load_avatar, load_image, render_card
+from ..core.png_engine import CARD_HEIGHT, CARD_WIDTH, DEFAULT_ACCENT, CardData, Color, RgbaImage, hex_color, image_png, initials_of, load_avatar, load_image, render_card
 from ..core.safe_fetch import IMAGE_BYTES_MAX, check_image_url
 from ..core.sections import ConfigSection
 from ..core.xp_service import LevelsService, SyncReport
@@ -384,7 +384,7 @@ class LevelsCog:
             self.images.put(key, None)
             return None
         data = await asyncio.to_thread(self.host.fetch_image, url)
-        loaded = None if data is None else await asyncio.to_thread(load_image, data, CARD_WIDTH, CARD_HEIGHT, "auto", IMAGE_BYTES_MAX)
+        loaded = None if data is None else await asyncio.to_thread(load_image, data, CARD_WIDTH, CARD_HEIGHT, IMAGE_BYTES_MAX)
         self.images.put(key, loaded)
         return loaded
 
@@ -439,7 +439,7 @@ class LevelsCog:
         await self.send_rank(ctx, args.member("membre") or ctx.author_id)
 
     def unreadable(self) -> InvalidArgument:
-        return InvalidArgument("levels.background_unreadable_pure" if active() == "pure" else "levels.background_unreadable")
+        return InvalidArgument("levels.background_unreadable")
 
     async def url_background(self, raw: str) -> Background:
         cleaned = raw.strip()
@@ -447,7 +447,7 @@ class LevelsCog:
         data = await asyncio.to_thread(self.host.fetch_image, cleaned)
         if data is None:
             raise InvalidArgument("levels.background_fetch")
-        loaded = await asyncio.to_thread(load_image, data, CARD_WIDTH, CARD_HEIGHT, "auto", IMAGE_BYTES_MAX)
+        loaded = await asyncio.to_thread(load_image, data, CARD_WIDTH, CARD_HEIGHT, IMAGE_BYTES_MAX)
         if loaded is None:
             raise self.unreadable()
         self.images.put("url:" + cleaned, loaded)
@@ -502,7 +502,7 @@ class LevelsCog:
         data = None if path is None else await self.guilds.instance_attachment(path)
         if data is None:
             raise InvalidArgument("levels.background_fetch")
-        loaded = await asyncio.to_thread(load_image, data, STORED_WIDTH, STORED_HEIGHT, "auto", IMAGE_BYTES_MAX)
+        loaded = await asyncio.to_thread(load_image, data, STORED_WIDTH, STORED_HEIGHT, IMAGE_BYTES_MAX)
         if loaded is None:
             raise self.unreadable()
         blob = await asyncio.to_thread(image_png, loaded)

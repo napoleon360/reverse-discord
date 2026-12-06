@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nex-rcord"
+version = "0.2.0"
+description = "Nex, the official community bot of rcord: moderation, levels, economy, web music, tickets, community tools and companion commands."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = [
+    "yt-dlp>=2026.11.23",
+    "Pillow>=12.0,<14",
+    "tzdata>=2025.2",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Framework :: AsyncIO",
+]
+
+[tool.setuptools]
+packages = ["nex_rcord", "nex_rcord.cogs", "nex_rcord.core", "nex_rcord.core.png_engine", "nex_rcord.ui"]
+
+[tool.setuptools.package-data]
+nex_rcord = ["locales/*.json", "assets/stations/*.opus", "assets/fonts/*"]

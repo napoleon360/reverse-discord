@@ -488,6 +488,8 @@ pub struct MessageUpdate {
     pub embeds_suppressed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<Box<crate::interaction::AppMessage>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<Attachment>>,
 }
 
 impl MessageUpdate {
@@ -504,7 +506,13 @@ impl MessageUpdate {
             embeds: message.embeds.clone(),
             embeds_suppressed: message.embeds_suppressed,
             app: message.app.clone(),
+            attachments: None,
         }
+    }
+
+    pub fn with_attachments(mut self, attachments: Vec<Attachment>) -> Self {
+        self.attachments = Some(attachments);
+        self
     }
 }
 

@@ -10,9 +10,9 @@ Depuis J51d-1, **Nex est le bot officiel de chaque instance rcord** : `rcord-ser
 
 - Python 3.11 ou plus récent : le SDK `rcord_bot` 0.3 l’exige. Raspberry Pi OS Bookworm fournit Python 3.11.
 - Le SDK du dépôt (`sdk/python`), installé dans l’environnement de Nex.
-- Pillow, facultatif : s’il est installé (`python -m pip install pillow`), Nex l’utilise pour dessiner les cartes, avec le même rendu. Sans lui, le moteur en Python pur suffit.
-- ffmpeg, facultatif : sans lui, la radio joue les stations intégrées, les fichiers Ogg Opus et les flux HTTPS en Ogg Opus. Avec lui (`sudo apt install ffmpeg`, ou `NEX_FFMPEG` vers son chemin), le volume, les filtres et les fichiers MP3, FLAC, WAV ou M4A deviennent disponibles.
-- tzdata, facultatif sous Linux, conseillé sous Windows (`python -m pip install tzdata`) : sans base IANA, les fuseaux horaires se limitent à `UTC` et `UTC+HH:MM`.
+- Les dépendances de `pyproject.toml`, obligatoires depuis J51e : `yt-dlp` (musique en ligne), `Pillow` (cartes de rang et d’accueil, graphiques, captcha) et `tzdata` (fuseaux horaires IANA). `run-nex.ps1` les installe et les réinstalle dès que `pyproject.toml` change ; à la main : `python -m pip install yt-dlp "Pillow>=12,<14" tzdata`. Il n’y a plus de moteur d’images en Python pur ni de variable `NEX_PNG_BACKEND`.
+- ffmpeg, nécessaire à la musique en ligne (`/music play` par nom ou par lien YouTube, SoundCloud, Bandcamp), au volume, aux filtres et aux fichiers MP3, FLAC, WAV ou M4A : `sudo apt install ffmpeg`, ou `NEX_FFMPEG` vers son chemin. Sans lui, la radio joue encore les stations intégrées, les fichiers Ogg Opus et les flux HTTPS en Ogg Opus.
+- Polices, facultatif : Nex embarque DejaVu Sans (latin, grec, cyrillique) et complète avec les polices du système. Sur un Pi, `sudo apt install fonts-noto-cjk fonts-noto-color-emoji` donne le chinois, le japonais, le coréen et les emojis sur les cartes ; sans elles, un caractère inconnu devient un cadre.
 - Une instance rcord J50b ou plus récente.
 
 ## Nex, bot officiel de l’instance (rcord J51d-1 et plus récent)
@@ -119,6 +119,9 @@ Il marche avec Windows PowerShell 5.1 comme avec PowerShell 7. Il vérifie que P
 | `NEX_LIBRETRANSLATE_URL`, `NEX_LIBRETRANSLATE_KEY` | vide | serveur LibreTranslate et sa clé |
 | `NEX_FFMPEG` | `ffmpeg` du PATH | programme ffmpeg, chemin complet, ou `aucun` |
 | `NEX_MUSIC_DIR` | `data/musique` | dossier des fichiers que `/music play` peut lire |
+| `NEX_YTDLP` | activé si `yt-dlp` est installé | `aucun` coupe la musique en ligne ; `oui` l’exige et refuse de démarrer sans le module |
+| `NEX_YTDLP_JS` | premier trouvé parmi `deno`, `node`, `bun`, `quickjs` | moteur JavaScript que `yt-dlp` peut lancer pour YouTube, ou son chemin ; `aucun` l’interdit (réglage de l’unité systemd) |
+| `NEX_MUSIC_MAX_MINUTES` | `180` | durée maximale d’un titre en ligne, de 1 à 720 minutes |
 | `HEALTHCHECK_PORT` | vide | active la sonde `GET /health` sur ce port |
 | `HEALTHCHECK_HOST` | `127.0.0.1` | adresse d’écoute de la sonde ; `0.0.0.0` seulement derrière un pare-feu |
 
@@ -132,6 +135,8 @@ sudo mkdir -p /opt/nex-rcord /etc/nex-rcord
 sudo cp -r bots/nex-rcord/nex_rcord /opt/nex-rcord/
 sudo python3 -m venv /opt/nex-rcord/venv
 sudo /opt/nex-rcord/venv/bin/python -m pip install ./sdk/python
+sudo /opt/nex-rcord/venv/bin/python -m pip install yt-dlp "Pillow>=12,<14" tzdata
+sudo apt install ffmpeg
 sudo install -m 600 -o root -g root bots/nex-rcord/.env.example /etc/nex-rcord/nex.env
 sudo nano /etc/nex-rcord/nex.env
 sudo cp bots/nex-rcord/deploy/nex-rcord.service /etc/systemd/system/
@@ -149,11 +154,11 @@ L’unité range les données dans `/var/lib/nex-rcord` et le journal dans `/var
 
 Si Nex s’arrête avec le code 3 parce qu’une autre copie tourne vraiment, l’unité abandonne après cinq essais (environ deux minutes et demie) ; arrêtez l’autre copie, puis `sudo systemctl reset-failed nex-rcord` et `sudo systemctl start nex-rcord`.
 
-Pour mettre Nex à jour, recopiez `nex_rcord`, réinstallez toujours le SDK du dépôt (`sudo /opt/nex-rcord/venv/bin/python -m pip install --force-reinstall --no-deps ./sdk/python`), puis `sudo systemctl restart nex-rcord`. Un Nex plus récent que son SDK refuse de démarrer (code 2) et l’écrit : « the installed rcord_bot SDK is older than this Nex ». Sous Windows, `run-nex.ps1` (et donc `run-local.ps1`) réinstalle le SDK dès que `sdk/python` a changé.
+Pour mettre Nex à jour, recopiez `nex_rcord`, réinstallez toujours le SDK du dépôt (`sudo /opt/nex-rcord/venv/bin/python -m pip install --force-reinstall --no-deps ./sdk/python`), mettez à jour les dépendances (`sudo /opt/nex-rcord/venv/bin/python -m pip install --upgrade yt-dlp "Pillow>=12,<14" tzdata` : YouTube change souvent, un `yt-dlp` ancien finit par ne plus rien lire), puis `sudo systemctl restart nex-rcord`. Une instance qui vient d’avant J51e doit installer ces trois paquets avant de redémarrer : sans Pillow, Nex ne démarre plus. Un Nex plus récent que son SDK refuse de démarrer (code 2) et l’écrit : « the installed rcord_bot SDK is older than this Nex ». Sous Windows, `run-nex.ps1` (et donc `run-local.ps1`) réinstalle le SDK dès que `sdk/python` a changé.
 
 ### Limites de l’unité et ffmpeg
 
-L’unité borne Nex à `MemoryMax=256M` et `TasksMax=64`, et active `MemoryDenyWriteExecute=true`. Ces limites valent aussi pour les processus ffmpeg que Nex lance, un par serveur qui écoute de la musique avec ffmpeg :
+L’unité borne Nex à `MemoryHigh=384M`, `MemoryMax=512M` et `TasksMax=128` (relevés en J51e pour `yt-dlp` et Pillow), et active `MemoryDenyWriteExecute=true`. Ces limites valent aussi pour les processus ffmpeg que Nex lance, un par serveur qui écoute de la musique avec ffmpeg :
 
 - **Mémoire et tâches** : chaque ffmpeg ajoute sa mémoire et ses fils d’exécution à ceux de Nex, et `TasksMax` compte chaque fil. `systemctl status nex-rcord` affiche la consommation réelle (lignes `Memory` et `Tasks`) : relevez les deux limites si elle approche du plafond pendant que plusieurs serveurs écoutent de la musique.
 - **`MemoryDenyWriteExecute`** : le réglage interdit de rendre exécutable une zone de mémoire écrite, et ffmpeg en hérite. L’encodage audio que Nex demande à ffmpeg n’en a pas besoin. Si, sous systemd seulement, le journal de Nex signale l’échec de ffmpeg alors que `ffmpeg -version` marche à la main, désactivez ce réglage (`MemoryDenyWriteExecute=false`), ou passez `NEX_FFMPEG=aucun`.
@@ -162,11 +167,13 @@ Pour changer une limite sans toucher au fichier livré : `sudo systemctl edit ne
 
 ```ini
 [Service]
-MemoryMax=512M
-TasksMax=128
+MemoryMax=768M
+TasksMax=192
 ```
 
 et `sudo systemctl restart nex-rcord`. Sans ffmpeg (`NEX_FFMPEG=aucun`), la radio n’ajoute ni processus ni fil.
+
+**Musique en ligne et moteur JavaScript** : l’unité pose `NEX_YTDLP_JS=aucun`. `yt-dlp` sait lancer un moteur JavaScript pour certaines vidéos de YouTube, mais un tel moteur compile du code en mémoire, ce que `MemoryDenyWriteExecute=true` interdit. Sans moteur, la recherche et la lecture marchent (essai du 6 décembre 2026 contre YouTube : premier son en moins de 2 s) ; si un jour des titres deviennent illisibles, installez `deno`, puis par `sudo systemctl edit nex-rcord` posez `Environment=NEX_YTDLP_JS=deno` et `MemoryDenyWriteExecute=false`. Chaque extraction lance un processus Python de plus pendant quelques secondes, deux au plus à la fois.
 
 ### Sonde de santé (`GET /health`)
 
@@ -311,7 +318,7 @@ L’économie est désactivée par défaut : `/eco admin`, ou la rubrique **Éco
 | `/bourse portefeuille` | tous | placements, valeur et résultat |
 | `/bourse graphique <actif>` | tous | graphique PNG publié dans le salon, avec **Fermer** |
 | `/casino menu` | tous | règles, table des gains et un bouton par jeu |
-| `/casino blackjack <mise>` | tous | tirer, rester, doubler |
+| `/casino blackjack <mise>` | tous | tirer, rester, doubler, séparer une paire (une fois par partie, mise doublée, as séparés servis d’une carte, 21 après séparation payé 1 pour 1) |
 | `/casino roulette <mise> [pari]` | tous | `rouge`, `noir`, `pair`, `impair`, `manque`, `passe` ou un numéro de 0 à 36 |
 | `/casino machine <mise>` | tous | trois rouleaux |
 | `/casino pile-ou-face <mise> [cote] [adversaire]` | tous | seul, ou en duel tout ou rien contre un membre |
@@ -334,18 +341,20 @@ Repères :
 
 ## Musique et radio (`/music`)
 
-Nex joue dans un salon vocal par serveur, sur plusieurs serveurs à la fois. `/music radio` publie le lecteur dans le salon : un menu de stations, les boutons pause, passer, arrêter, j’aime, file, ±10 s, volume ± et quitter, un menu de filtres, et une barre de progression rafraîchie au plus une fois toutes les 4 s.
+Nex joue dans un salon vocal par serveur, sur plusieurs serveurs à la fois. `/music play` est l’entrée principale : un nom (« daft punk around the world ») est cherché sur YouTube, un lien YouTube, SoundCloud ou Bandcamp est lu tel quel, une playlist est ajoutée d’un coup. Le lecteur publié dans le salon montre la pochette, l’auteur, la durée, une barre de progression rafraîchie au plus une fois toutes les 4 s, qui a demandé le titre, et les boutons pause, passer, arrêter, répéter, mélanger, ±10 s, volume ±, j’aime, **Ajouter un titre**, file et quitter, avec un menu de filtres.
 
 | Commande | Permission | Effet |
 |---|---|---|
-| `/music radio [station]` | tous | publie le lecteur ; avec une station, Nex rejoint votre salon et la lance |
-| `/music play <titre>` | tous | station (`station:lofi`), fichier du dossier de musique, playlist, morceaux aimés ou lien `https://` ; autocomplétion |
+| `/music play <titre>` | tous | nom à chercher, lien YouTube, SoundCloud ou Bandcamp, playlist, station (`station:lofi`), fichier du dossier de musique, morceaux aimés ou flux `https://` direct ; autocomplétion |
+| `/music search <requete> [source]` | tous | les cinq premiers résultats de YouTube ou de SoundCloud dans un menu, pour choisir |
+| `/music radio [station]` | tous | les stations intégrées ; sans station, un menu |
 | `/music join [salon]` / `/music leave` | tous | fait venir ou partir Nex ; un changement de salon garde la file et le volume |
 | `/music skip`, `/music stop`, `/music clearqueue` | tous | direct pour l’auteur du morceau, le rôle DJ et le staff ; sinon vote de la moitié des auditeurs, arrondie au-dessus |
+| `/music loop [mode]`, `/music shuffle` | tous | répète le titre, la file, ou rien ; mélange la file |
 | `/music seek <position>` | tous | `83`, `1:23` ou `1:02:03` |
 | `/music nowplaying`, `/music queue [page]` | tous | lecteur dans ce salon, file paginée |
 | `/music remove <position>`, `/music move <de> <vers>` | tous | vos propres morceaux ; tous pour le rôle DJ et le staff |
-| `/music volume [valeur]` | tous | 0 à 200 %, 50 % par défaut (niveau d’origine), gardé par serveur |
+| `/music volume [valeur]` | tous | 0 à 200 %, 100 % par défaut (niveau d’origine), gardé par serveur |
 | `/music filter <filtre>` | tous | `aucun`, `bassboost`, `nightcore` (×1,25) |
 | `/music playlist [nom]` | tous | vos playlists (10, de 100 morceaux) et vos 200 morceaux aimés, propres au serveur |
 | `/music djrole [role]`, `/music idle <delai>` | Gérer le serveur | rôle DJ ; départ automatique, 3 min par défaut, de 30 s à 1 h |
@@ -353,10 +362,13 @@ Nex joue dans un salon vocal par serveur, sur plusieurs serveurs à la fois. `/m
 Repères :
 
 - **Contrôles** : il faut être dans le même salon vocal que Nex. Le staff est l’administration, Gérer le serveur, Gérer les salons ou Déplacer des membres. Les auditeurs en sourdine ne votent pas.
+- **Musique en ligne** : demande `yt-dlp` et ffmpeg. Une playlist est plafonnée à 50 titres et un titre à `NEX_MUSIC_MAX_MINUTES` (180 min par défaut) ; le message dit ce qui a été écarté. Le lien de flux, qui expire, n’est résolu qu’au moment de jouer le titre. Spotify, Deezer et Apple Music ne sont pas pris en charge : ces services ne donnent pas de flux lisible sans compte, et le message le dit.
+- **Sécurité de la musique en ligne** : `yt-dlp` est lancé sans interpréteur de commandes, en liste d’arguments, avec `--` devant ce que le membre a écrit ; une saisie qui commence par `-` est refusée, les fichiers de configuration de `yt-dlp` sont ignorés et seuls les extracteurs YouTube, SoundCloud et Bandcamp sont permis. Nex tire le flux lui-même, en HTTPS vérifié, après avoir refusé les adresses privées, locales et de métadonnées à chaque redirection ; ffmpeg ne reçoit qu’un tube, jamais une adresse ni un chemin. Extraction et lecture ont un délai maximal, deux extractions au plus tournent à la fois.
+- **Volume** : 100 % est le niveau d’origine. À 100 % sans filtre, un flux déjà en Opus est recopié sans réencodage. Une instance d’avant J51e garde le niveau entendu : la migration v10 double la valeur enregistrée (50 % devient 100 %).
 - **Stations** : quatre boucles Ogg Opus synthétisées et livrées avec Nex (lofi calme, pluie, vagues, carillon).
 - **Dossier de musique** : `NEX_MUSIC_DIR` (par défaut `data/musique`), sous-dossiers compris ; Nex n’en sort jamais.
-- **Flux HTTPS** : Nex résout l’adresse, refuse les adresses privées ou locales, se connecte à l’adresse vérifiée avec un certificat TLS valide, ne suit aucune redirection et lit le flux lui-même ; ffmpeg ne reçoit jamais d’adresse. Un flux coupé est repris jusqu’à 3 fois, puis le morceau est passé.
-- **Sans ffmpeg** : le volume et le filtre sont enregistrés, mais seuls 50 % (niveau d’origine) et 0 % (silence) s’entendent. Le lecteur, la commande et `/config diagnostic` le disent.
+- **Flux HTTPS direct** : Nex résout l’adresse, refuse les adresses privées ou locales, se connecte à l’adresse vérifiée avec un certificat TLS valide et lit le flux lui-même. Un flux coupé est repris jusqu’à 3 fois, puis le morceau est passé.
+- **Sans ffmpeg** : la musique en ligne est refusée avec un message clair ; le volume et le filtre sont enregistrés, mais seuls 100 % (niveau d’origine) et 0 % (silence) s’entendent. Le lecteur, la commande et `/config diagnostic` le disent.
 - **Départ automatique** : quand plus personne n’écoute, ou que rien ne joue, Nex quitte le salon après le délai choisi.
 
 ## Tickets (`/ticket`)
@@ -372,12 +384,12 @@ Repères :
 
 Les cinq rubriques sont dans le groupe **Communauté** de `/config voir` (Gérer le serveur). Les panneaux publics (giveaway, événement, suggestion, contrôle d’un vocal) sont de vrais messages du salon, à boutons persistants : ils marchent des semaines après, même après un redémarrage de Nex. La commande qui les publie répond en éphémère. Tout message privé de Nex est en texte seul.
 
-- **Fuseau horaire** : un par serveur, partagé par les événements et les anniversaires (`Europe/Paris` par défaut), réglé dans la rubrique **Événements**. Sans base IANA (Python Windows sans le paquet `tzdata` : `pip install tzdata`), seuls `UTC` et `UTC+HH:MM` sont acceptés, et la rubrique le dit.
+- **Fuseau horaire** : un par serveur, partagé par les événements et les anniversaires (`Europe/Paris` par défaut), réglé dans la rubrique **Événements**. Tout nom IANA est accepté, sans souci de casse, d’espaces ou de tirets (`new york`, `Tokyo`, `america/sao_paulo`), ainsi que `UTC+HH:MM` ; `/time fuseau` propose les fuseaux au fil de la frappe avec leur heure locale. Les dates des panneaux d’événements et de giveaways sont des horodatages : chaque lecteur les voit dans son propre fuseau, avec le délai restant.
 - **Giveaways** : `/giveaway creer prix duree gagnants [salon] [niveau] [vocal] [messages] [anciennete] [role]` ouvre un brouillon où régler les bonus de chances par rôle (×2 à ×10) avant de publier. Boutons **Participer** et **Quitter**, compteur rafraîchi au plus toutes les 10 s. Conditions vérifiées à la participation et au tirage, tirage pondéré sans doublon, fait à l’échéance même après un redémarrage, résultats republiés si le message a été supprimé. `/giveaway modifier`, `end`, `list` et `reroll [gagnants]` (sans reprendre un gagnant, avec les poids du tirage) sont réservés à Gérer le serveur ou au rôle des giveaways.
 - **Événements** : `/evenement creer titre date [description] [places] [salon] [lieu]`, date au format `JJ/MM/AAAA HH:MM` dans le fuseau du serveur. Boutons **Présent**, **Peut-être**, **Absent** (un second clic retire la réponse). Avec des places, les suivants passent en liste d’attente et le premier est promu, par MP, quand une place se libère. Rappels en MP 1 h et 10 min avant, une seule fois. `/evenement liste` et `/evenement annuler [raison]` ; l’organisateur voit le résumé des participants.
 - **Suggestions** : salon réglé dans la rubrique, puis `/suggestion creer texte` (10 à 1 000 caractères, une par minute). Votes ✅/❌ modifiables et retirables, compteurs sur les boutons. Le bouton **Staff** (Gérer le serveur, Gérer les messages ou rôle du staff) change le statut avec une raison et prévient l’auteur par MP (désactivable). `/suggestion top [statut] [miennes]`.
 - **Anniversaires** : `/birthday menu` (date `JJ/MM` ou `JJ/MM/AAAA`, 31/04 et 30/02 refusés, 29/02 fêté le 28 les années non bissextiles) et `/birthday liste` (10 par page, âge quand l’année est connue). Annonce dans le salon à l’heure réglée, rattrapée le jour même après un arrêt ; le rôle du jour, validé comme tout rôle attribué par Nex, est retiré le lendemain.
-- **Vocaux temporaires** : rejoindre un salon hub (5 au plus) crée un salon vocal nommé d’après le modèle (`{user}`, `{game}`) et y déplace le membre, avec en option un salon texte privé pour les présents. Le panneau publié dans le chat du salon offre **Verrouiller**, **Masquer**, **Limite**, **Renommer**, **Mute All** et **Transférer**, au propriétaire et à Gérer les salons, sans écraser les autres réglages du salon. Le salon est supprimé quand il se vide. Deux limites propres à rcord : `{game}` vaut toujours « Discussion », rcord ne transmettant pas les activités aux robots ; et rcord interdit à un robot de déplacer le propriétaire du serveur ou un membre placé au-dessus de son rôle : ce membre reçoit un MP qui l’explique (une fois par heure).
+- **Vocaux temporaires** : rejoindre un salon hub (5 au plus) crée un salon vocal nommé d’après le modèle (`{user}`, `{game}`) et y déplace le membre, avec en option un salon texte privé pour les présents. Le panneau publié dans le chat du salon offre **Verrouiller**, **Masquer**, **Limite**, **Renommer**, **Mute All** et **Transférer**, au propriétaire et à Gérer les salons, sans écraser les autres réglages du salon. Le salon est supprimé quand il se vide. `{game}` devient le jeu que le membre partage sur les serveurs au moment où son salon est créé (Paramètres → Confidentialité de l’activité → « Partager l’activité sur les serveurs ») ; il vaut « Discussion » sans jeu partagé, pour une personne invisible, et toujours quand Nex n’est pas le bot officiel de l’instance, seul robot autorisé à lire cette activité. Une limite propre à rcord : rcord interdit à un robot de déplacer le propriétaire du serveur ou un membre placé au-dessus de son rôle : ce membre reçoit un MP qui l’explique (une fois par heure).
 
 ## Jeux et sondages (`/fun`)
 
@@ -389,16 +401,18 @@ Les cinq rubriques sont dans le groupe **Communauté** de `/config voir` (Gérer
 | `/fun de [faces] [nombre]` | 1 à 10 dés de 2 à 100 faces, 6 par défaut |
 | `/fun nombre [min] [max]` | nombre entier au hasard, de 1 à 100 par défaut |
 | `/fun calin <membre>` | câlin public, sans mention de rôle |
-| `/fun sondage <question> <reponses> [duree]` | sondage publié dans le salon : 2 à 10 réponses séparées par des `\|`, de 1 h à 7 jours (24 h par défaut), 25 ouverts au plus par serveur |
+| `/fun sondage <question> <reponses> [duree] [multiple]` | sondage publié dans le salon (`multiple:oui` laisse chaque membre cocher plusieurs réponses, bouton **Votants**) : 2 à 10 réponses séparées par des `\|`, de 1 h à 7 jours (24 h par défaut), 25 ouverts au plus par serveur |
 | `/fun pfc [adversaire] [coup]` | pierre-feuille-ciseaux contre Nex, ou duel contre un membre |
 
 Le sondage est un vrai message du salon, à boutons persistants : il survit à un redémarrage de Nex. Chaque membre a une voix ; cliquer sur une autre réponse change le vote, recliquer la même le retire. Les compteurs se mettent à jour quelques secondes après, sans dépasser la cadence permise par rcord. **Clore** est réservé à l’auteur et à Gérer les messages ; à l’échéance, Nex clôt le sondage et affiche le résultat. La question et les réponses passent par l’AutoMod.
 
 En duel, l’adversaire reçoit **Accepter** et **Refuser** ; chaque joueur choisit son coup en secret, par une réponse éphémère. Sans réponse en deux minutes, le duel expire proprement et le message le dit.
 
+`/team [nombre] [taille]` (la même commande que `/fun equipes`) répartit au hasard les membres de votre salon vocal en équipes : donnez le nombre d’équipes ou leur taille, pas les deux.
+
 ## Commandes personnalisées (`/perso`, rubrique **Commandes perso**)
 
-Gérer le serveur crée jusqu’à 50 commandes depuis `/config voir` › **Configuration** › **Commandes perso** : nom, mot déclencheur facultatif, réponse en texte ou en embed coloré (`#RRGGBB`), rôle facultatif.
+Gérer le serveur crée jusqu’à 50 commandes depuis `/config voir` › **Configuration** › **Commandes perso** : nom, mot déclencheur facultatif, réponse en texte ou en embed coloré (`#RRGGBB`), rôle facultatif. Le panneau est paginé : les 50 commandes s’y modifient et s’y suppriment.
 
 - **Utilisation** : `/perso <nom> [arguments]`, avec autocomplétion, marche toujours. Le mot déclencheur (par exemple `!regles`) marche aussi en début de message, si Nex a l’intent **Contenu des messages** ; il ne peut pas contenir `%`.
 - **Variables** : `{args}` (le texte qui suit), `{random:1-6}` (nombre au hasard), `{choose:a|b|c}` (2 à 20 choix). Une variable n’est lue qu’une fois : le texte apporté par `{args}` n’est jamais réinterprété, et 25 variables au plus sont lues par réponse.
@@ -408,11 +422,11 @@ Gérer le serveur crée jusqu’à 50 commandes depuis `/config voir` › **Conf
 
 ## Salons de statistiques (rubrique **Salons stats**)
 
-Nex crée, dans une catégorie « 📊 Statistiques », des salons vocaux que les membres voient sans pouvoir s’y connecter : **Membres**, **Humains**, **Robots**, **En vocal** (`🔊 • En vocal : N`) et **Objectif** (`🎯 • Objectif : 150/200`, puis 🎉 une fois atteint). Les noms suivent les arrivées, les départs et les vocaux, à raison de deux renommages au plus toutes les 10 minutes par salon : rcord limite les renommages, et Nex attend plutôt que d’être refusé. Le compteur « En ligne » de Discord n’existe pas : rcord ne transmet pas les présences aux robots, et la rubrique le dit. Supprimer un salon de statistiques à la main le retire de la liste.
+Nex crée, dans une catégorie « 📊 Statistiques », des salons vocaux que les membres voient sans pouvoir s’y connecter : **Membres**, **Humains**, **En ligne** (un total anonyme relevé toutes les cinq minutes, qui ne compte pas les personnes invisibles), **Robots**, **En vocal** (`🔊 • En vocal : N`) et **Objectif** (`🎯 • Objectif : 150/200`, puis 🎉 une fois atteint). Les noms suivent les arrivées, les départs et les vocaux, à raison de deux renommages au plus toutes les 10 minutes par salon : rcord limite les renommages, et Nex attend plutôt que d’être refusé. Le compteur « En ligne » de Discord n’existe pas : rcord ne transmet pas les présences aux robots, et la rubrique le dit. Supprimer un salon de statistiques à la main le retire de la liste.
 
 ## Thèmes de serveur (rubrique **Thèmes**)
 
-Trois thèmes, **Communauté**, **Gaming** et **Études et dev**, créent des rôles (sans aucune permission), des catégories et des salons. L’aperçu liste ce qui serait créé et ce qui existe déjà ; **Confirmer** lance le déploiement. Un thème ne supprime et ne modifie jamais rien : un rôle ou un salon du même nom (accents, casse et emoji ignorés) est laissé tel quel. Un seul déploiement à la fois par serveur ; Nex respecte les limites de débit de rcord, s’arrête proprement s’il perd une permission et publie un rapport : éléments créés, ignorés, en échec. La rubrique garde l’historique des derniers déploiements.
+Trois thèmes, **Communauté**, **Gaming** et **Études et dev**, créent des rôles (sans aucune permission), des catégories et des salons. L’aperçu liste ce qui serait créé et ce qui existe déjà ; **Confirmer** lance le déploiement. Un thème ne supprime et ne modifie jamais rien : un rôle ou un salon du même nom (accents, casse et emoji ignorés) est laissé tel quel. Un seul déploiement à la fois par serveur ; Nex respecte les limites de débit de rcord, s’arrête proprement s’il perd une permission et publie un rapport : éléments créés, ignorés, en échec. La rubrique garde l’historique des derniers déploiements. Depuis J51e, les salons d’accueil (bienvenue, règlement, annonces) sont créés en lecture seule, marqués 🔒 dans l’aperçu : seuls le rôle d’équipe du thème et Nex y écrivent, par des surcharges posées sur ces seuls salons neufs. Nex demande pour cela « Gérer les rôles » en plus de « Gérer le serveur » et « Gérer les salons » ; si une surcharge échoue, le rapport nomme le salon resté ouvert.
 
 ## Utilitaires
 
@@ -471,14 +485,15 @@ Les commandes `/owner` sont réservées aux identifiants listés dans `NEX_OWNER
 | `/mod softban <membre> [raison] [supprimer_messages]` | Bannir des membres |
 | `/mod case <numéro>` | Exclure temporairement |
 | `/mod history [membre] [page]` | libre pour soi ; Exclure temporairement pour un tiers |
-| `/mod clear <nombre> [membre]` | Gérer les messages |
+| `/mod clear <nombre> [membre] [type] [contient]` | Gérer les messages |
 | `/mod lock [salon] [raison]` / `unlock` | Gérer les salons |
 | `/mod slowmode <durée> [salon] [raison]` | Gérer les salons |
 
 Repères :
 
 - **Durées** : `10m`, `2h`, `7d`, mais aussi `10s`, `1h30`, `2j` ou `1sem`. L’exclusion temporaire va de 10 secondes à 28 jours, 1 heure par défaut. Le bannissement temporaire va d’une minute à un an.
-- **Plusieurs membres** : `/mod warn` avertit jusqu’à cinq membres d’un coup avec la même raison ; la réponse liste ceux qui n’ont pas pu l’être, avec la cause.
+- **Plusieurs membres** : `/mod warn` avertit jusqu’à cinq membres d’un coup avec la même raison ; la réponse liste ceux qui n’ont pas pu l’être, avec la cause. Chaque membre averti reçoit un message privé (comme pour les autres sanctions), et la carte dit s’il n’a pas pu être joint.
+- **Nettoyage** : `/mod clear` supprime jusqu’à 500 messages, cherchés dans les 2 000 derniers ; `type` ne vise que les messages des robots, des humains, ceux qui portent un lien ou un fichier, `contient` ceux qui portent un texte. Les messages épinglés ne sont jamais supprimés, et la réponse dit combien ont été gardés.
 - **Cas** : chaque sanction ouvre un cas numéroté par serveur ; un numéro n’est jamais réutilisé. La réponse à une sanction est la carte du cas, avec **Voir le cas**. `/mod case` affiche la fiche avec **Modifier la raison**, **Voir le casier** et **Supprimer** ; la suppression demande une confirmation dans le même message, et **Annuler** ramène à la fiche. Le casier (`/mod history`) montre 5 cas par page, avec **Précédent**, le numéro de page, **Suivant** et un menu pour ouvrir un cas. `clearwarns` désactive les avertissements sans effacer l’historique. Une note n’est jamais envoyée au membre.
 - **Bannissement temporaire** : la levée survit à un redémarrage de Nex et ouvre un cas `unban`.
 - **Purge au bannissement** : `supprimer_messages` vaut `aucune`, `1h`, `6h`, `12h`, `24h`, `3j` ou `7j`. Par défaut, `aucune` pour `ban` et `24h` pour `softban`. Seuls les messages de la période sont supprimés, les plus anciens restent. La réponse au bannissement et le journal d’audit de rcord donnent la période.

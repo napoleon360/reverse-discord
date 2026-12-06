@@ -955,6 +955,7 @@ async fn bots_send_files_with_alt_text_and_embeds_under_the_upload_rules() {
 
     let message_id = sent["id"].snowflake().expect("message id");
     let kept = chat["id"].as_str().expect("chat id").to_string();
+    let mut watcher = open_gateway(&server, &bob.token).await;
     let (status, edited) = server
         .upload(
             Method::PATCH,
@@ -976,6 +977,43 @@ async fn bots_send_files_with_alt_text_and_embeds_under_the_upload_rules() {
         .collect();
     names.sort_unstable();
     assert_eq!(names, ["chat.png", "plan.png"]);
+    let wanted = message_id.to_string();
+    let live = dispatch_where(&mut watcher, "MESSAGE_UPDATE", |data| {
+        data["id"] == wanted.as_str()
+    })
+    .await;
+    let mut shown: Vec<&str> = live["attachments"]
+        .as_array()
+        .expect("the update carries the files it changed")
+        .iter()
+        .filter_map(|file| file["filename"].as_str())
+        .collect();
+    shown.sort_unstable();
+    assert_eq!(shown, ["chat.png", "plan.png"]);
+    assert!(live["attachments"][0]["url"]
+        .as_str()
+        .is_some_and(|url| url.contains("sig=")));
+    let (status, reworded) = server
+        .patch(
+            &format!("{path}/{message_id}"),
+            &bot.account,
+            json!({ "content": "Deux fichiers, texte revu" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reworded}");
+    assert_eq!(
+        reworded["attachments"].as_array().map(Vec::len),
+        Some(2),
+        "{reworded}"
+    );
+    let text_only = dispatch_where(&mut watcher, "MESSAGE_UPDATE", |data| {
+        data["content"] == "Deux fichiers, texte revu"
+    })
+    .await;
+    assert!(
+        text_only.get("attachments").is_none(),
+        "an edit that leaves the files alone does not resend them: {text_only}"
+    );
 
     let (status, registered) = server
         .put(

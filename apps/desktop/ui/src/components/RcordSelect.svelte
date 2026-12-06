@@ -7,6 +7,7 @@
   import {
     SELECT_PAGE,
     TYPEAHEAD_RESET_MS,
+    clippedBy,
     edgeOption,
     indexOfValue,
     placeList,
@@ -14,7 +15,8 @@
     stepOption,
     typeahead,
   } from "../lib/selectModel";
-  import type { SelectOption } from "../lib/selectModel";
+  import type { SelectOption, SelectPlacement } from "../lib/selectModel";
+  import { portal } from "../lib/portal";
   import Icon from "./Icon.svelte";
 
   type Props = {
@@ -54,7 +56,7 @@
   let button = $state<HTMLButtonElement | null>(null);
   let list = $state<HTMLUListElement | null>(null);
   let wrapper = $state<HTMLDivElement | null>(null);
-  let placement = $state({ top: 0, left: 0, width: 0, maxHeight: LIST_WANTED, above: false });
+  let placement = $state<SelectPlacement>({ top: 0, bottom: null, left: 0, width: 0, maxHeight: LIST_WANTED, above: false });
   let typed = "";
   let typedAt = 0;
 
@@ -65,16 +67,41 @@
     return `${listId}-option-${index}`;
   }
 
+  function viewport(): { width: number; height: number } {
+    const root = document.documentElement;
+    return { width: root.clientWidth, height: root.clientHeight };
+  }
+
+  function contentHeight(): number {
+    if (list === null) {
+      return LIST_WANTED;
+    }
+    return list.scrollHeight + list.offsetHeight - list.clientHeight;
+  }
+
   function place(): void {
     if (button === null) {
       return;
     }
     const rect = button.getBoundingClientRect();
-    if (rect.bottom < 0 || rect.top > window.innerHeight) {
+    const frame = viewport();
+    if (clippedBy(rect, { top: 0, left: 0, bottom: frame.height, right: frame.width })) {
       close(false);
       return;
     }
-    placement = placeList(rect, { width: window.innerWidth, height: window.innerHeight }, LIST_WANTED);
+    placement = placeList(rect, frame, LIST_WANTED, contentHeight());
+  }
+
+  function onScroll(event: Event): void {
+    const target = event.target;
+    if (button === null || (list !== null && target instanceof Node && list.contains(target))) {
+      return;
+    }
+    if (target instanceof Element && target.contains(button) && clippedBy(button.getBoundingClientRect(), target.getBoundingClientRect())) {
+      close(false);
+      return;
+    }
+    place();
   }
 
   function reveal(): void {
@@ -94,9 +121,13 @@
   }
 
   function onWindowPointer(event: PointerEvent): void {
-    if (open && wrapper !== null && event.target instanceof Node && !wrapper.contains(event.target)) {
-      close(false);
+    if (!open || !(event.target instanceof Node)) {
+      return;
     }
+    if (wrapper?.contains(event.target) === true || list?.contains(event.target) === true) {
+      return;
+    }
+    close(false);
   }
 
   function listen(on: boolean): void {
@@ -104,12 +135,12 @@
       window.addEventListener("keydown", onWindowKey, true);
       window.addEventListener("pointerdown", onWindowPointer, true);
       window.addEventListener("resize", place);
-      window.addEventListener("scroll", place, true);
+      window.addEventListener("scroll", onScroll, true);
     } else {
       window.removeEventListener("keydown", onWindowKey, true);
       window.removeEventListener("pointerdown", onWindowPointer, true);
       window.removeEventListener("resize", place);
-      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("scroll", onScroll, true);
     }
   }
 
@@ -122,9 +153,14 @@
     open = true;
     listen(true);
     await tick();
+    if (!open) {
+      return;
+    }
     if (list !== null && typeof list.showPopover === "function" && !list.matches(":popover-open")) {
       list.showPopover();
     }
+    place();
+    await tick();
     reveal();
   }
 
@@ -242,9 +278,13 @@
 
   function onBlur(event: FocusEvent): void {
     const next = event.relatedTarget;
-    if (open && !(next instanceof Node && wrapper !== null && wrapper.contains(next))) {
-      close(false);
+    if (!open) {
+      return;
     }
+    if (next instanceof Node && (wrapper?.contains(next) === true || list?.contains(next) === true)) {
+      return;
+    }
+    close(false);
   }
 
   $effect(() => {
@@ -284,6 +324,7 @@
   </button>
   <ul
     bind:this={list}
+    use:portal={() => button}
     id={listId}
     class="listbox"
     class:above={placement.above}
@@ -294,12 +335,14 @@
     aria-label={label}
     aria-labelledby={labelledby}
     data-testid={testid === undefined ? undefined : `${testid}-list`}
-    style:top={`${placement.top}px`}
+    style:top={placement.top === null ? "auto" : `${placement.top}px`}
+    style:bottom={placement.bottom === null ? "auto" : `${placement.bottom}px`}
     style:left={`${placement.left}px`}
-    style:min-width={`${placement.width}px`}
+    style:width={`${placement.width}px`}
     style:max-height={`${placement.maxHeight}px`}
     onclick={pick}
     onkeydown={onKey}
+    onblur={onBlur}
   >
     {#each options as option, index (index)}
       <li
@@ -409,7 +452,7 @@
   .listbox {
     position: fixed;
     inset: auto;
-    z-index: 60;
+    z-index: var(--rcord-z-select, 1000);
     display: none;
     flex-direction: column;
     gap: 1px;
@@ -472,14 +515,13 @@
     margin-right: var(--rcord-space-2);
   }
   .option-label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
   .option-hint {
     color: var(--rcord-text-faint);
     font-size: var(--rcord-font-size-xs);
     font-weight: var(--rcord-font-weight-regular);
+    overflow-wrap: anywhere;
   }
   .check {
     display: flex;

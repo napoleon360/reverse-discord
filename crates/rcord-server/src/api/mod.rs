@@ -97,6 +97,11 @@ pub fn router() -> Router<AppState> {
         )
         .route("/guilds/{guild_id}/owner", put(guilds::transfer))
         .route("/guilds/{guild_id}/members", get(guilds::members))
+        .route("/guilds/{guild_id}/counts", get(guilds::counts))
+        .route(
+            "/guilds/{guild_id}/members/{user_id}/activities",
+            get(guilds::member_activities),
+        )
         .route("/guilds/{guild_id}/members/me", delete(guilds::leave))
         .route(
             "/guilds/{guild_id}/channels",

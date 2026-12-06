@@ -86,14 +86,14 @@ class ClockAndPositions(unittest.TestCase):
         self.assertEqual(votes.count("stop"), 0)
 
     def test_volume_maps_to_gain_and_decides_the_encoder(self) -> None:
-        self.assertEqual(gain_of(50), 1.0)
-        self.assertEqual(gain_of(100), 2.0)
-        self.assertEqual(gain_of(250), 4.0)
-        self.assertFalse(needs_encoder(50, "aucun"))
+        self.assertEqual(gain_of(100), 1.0)
+        self.assertEqual(gain_of(50), 0.5)
+        self.assertEqual(gain_of(250), 2.0)
+        self.assertFalse(needs_encoder(100, "aucun"))
         self.assertFalse(needs_encoder(0, "aucun"))
         self.assertTrue(needs_encoder(80, "aucun"))
-        self.assertTrue(needs_encoder(50, "nightcore"))
-        self.assertEqual(filter_chain(50, "aucun"), "anull")
+        self.assertTrue(needs_encoder(100, "nightcore"))
+        self.assertEqual(filter_chain(100, "aucun"), "anull")
         self.assertIn("alimiter", filter_chain(150, "aucun"))
         self.assertIn("asetrate=60000", filter_chain(50, "nightcore"))
         args = encoder_args(None, 12_000, 50, "bassboost")
@@ -179,7 +179,7 @@ class StreamSafety(unittest.IsolatedAsyncioTestCase):
                 check_stream_url(url, resolver)
             self.assertEqual(caught.exception.key, key, url)
 
-    async def test_the_stream_is_fetched_from_the_checked_address_without_redirects(self) -> None:
+    async def test_the_stream_is_fetched_from_the_checked_address_and_each_redirect_is_checked(self) -> None:
         resolver = resolver_for({"radio.example": ["93.184.216.34"]})
         body = b"5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"
         connector = FakeConnector(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: audio/ogg\r\n\r\n" + body)
@@ -192,9 +192,21 @@ class StreamSafety(unittest.IsolatedAsyncioTestCase):
         received = b"".join([chunk async for chunk in stream.chunks()])
         self.assertEqual(received, b"hello world")
         self.assertTrue(connector.writer.closed)
-        moved = FakeConnector(b"HTTP/1.1 302 Found\r\nLocation: https://10.0.0.7/\r\n\r\n")
+        for location, key in (
+            ("https://10.0.0.7/", "music.url_private"),
+            ("https://169.254.169.254/latest/meta-data/", "music.url_private"),
+            ("http://radio.example/a", "music.url_invalid"),
+            ("file:///etc/passwd", "music.url_invalid"),
+            ("/loop", "music.url_redirect"),
+        ):
+            moved = FakeConnector(b"HTTP/1.1 302 Found\r\nLocation: " + location.encode("ascii") + b"\r\n\r\n")
+            with self.assertRaises(InvalidArgument, msg=location) as caught:
+                await open_stream("https://radio.example/a", resolver, moved)
+            self.assertEqual(caught.exception.key, key, location)
+            self.assertEqual(len(moved.calls), 4 if location == "/loop" else 1, location)
+        bare = FakeConnector(b"HTTP/1.1 302 Found\r\n\r\n")
         with self.assertRaises(InvalidArgument) as caught:
-            await open_stream("https://radio.example/a", resolver, moved)
+            await open_stream("https://radio.example/a", resolver, bare)
         self.assertEqual(caught.exception.key, "music.url_redirect")
         missing = FakeConnector(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
         with self.assertRaises(InvalidArgument) as caught:
@@ -535,7 +547,7 @@ class MusicPersistence(unittest.TestCase):
         world = World()
         try:
             store = MusicStore(world.store)
-            self.assertEqual((store.settings(GUILD).volume, store.settings(GUILD).idle_secs), (50, IDLE_DEFAULT))
+            self.assertEqual((store.settings(GUILD).volume, store.settings(GUILD).idle_secs), (100, IDLE_DEFAULT))
             store.update(GUILD, volume=140, idle_secs=600)
             with self.assertRaises(InvalidArgument):
                 store.update(GUILD, volume=201)

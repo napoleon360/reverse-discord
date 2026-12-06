@@ -180,16 +180,53 @@ class TempVoiceJourney(unittest.IsolatedAsyncioTestCase):
         summary = await self.slash(CHIEF, "config voir")
         self.assertIn("1 hub(s) · 1 salon(s) actif(s)", summary.text)
 
+    async def test_j51e_the_channel_takes_the_game_a_member_shares_and_nothing_is_read_without_the_variable(self) -> None:
+        await self.configure()
+        guilds = self.world.guilds
+        self.panels.registry.official = True
+        guilds.shared_activities[MEMBER] = (("listening", "Spotify"), ("playing", "  Hades   II "))
+        plain = await self.spawned()
+        assert plain.channel_id is not None
+        self.assertEqual(self.creations()[-1][2], "Salon de Camille")
+        self.assertFalse([call for call in guilds.calls if call[0] == "activities"])
+        await self.leave_and_sweep()
+        self.tv.update(GUILD, name_template="{game} · {user}")
+        await self.join(MEMBER, HUB)
+        self.assertEqual(self.creations()[-1][2], "Hades II · Camille")
+        self.assertIn(("activities", GUILD, MEMBER), guilds.calls)
+        guilds.shared_activities[MEMBER] = ()
+        await self.leave_and_sweep()
+        await self.join(MEMBER, HUB)
+        self.assertEqual(self.creations()[-1][2], "Discussion · Camille")
+        await self.leave_and_sweep()
+        guilds.shared_activities[MEMBER] = (("playing", "Hades II"),)
+        self.panels.registry.official = False
+        asked = len([call for call in guilds.calls if call[0] == "activities"])
+        await self.join(MEMBER, HUB)
+        self.assertEqual(self.creations()[-1][2], "Discussion · Camille")
+        self.assertEqual(len([call for call in guilds.calls if call[0] == "activities"]), asked)
+
+    async def leave_and_sweep(self) -> None:
+        await self.join(MEMBER, None)
+        self.world.clock.advance(20)
+        await self.cog.sweep()
+        self.world.clock.advance(15)
+        await self.cog.sweep()
+        self.assertIsNone(self.tv.by_owner(GUILD, MEMBER))
+
     async def test_the_name_template_says_what_game_becomes_on_rcord(self) -> None:
         section = await self.configure()
         form = await self.click(CHIEF, section.control("tvc:template")["custom_id"])
         self.assertEqual(form.kind, "modal")
         plain = await self.submit(CHIEF, form.body["custom_id"], {"modele": "Coin de {user}"})
         self.assertIn("Coin de", plain.text)
-        self.assertNotIn("rcord ne transmet pas les activités", plain.text)
+        self.assertNotIn("{game} devient", plain.text)
         playing = await self.submit(CHIEF, form.body["custom_id"], {"modele": "{user} · {game}"})
         self.assertIn("· Discussion", playing.text)
-        self.assertIn("{game} affiche « Discussion » : rcord ne transmet pas les activités des membres aux robots.", playing.text)
+        self.assertIn("{game} affiche « Discussion » : seul le bot officiel de l’instance peut lire le jeu", playing.text)
+        self.panels.registry.official = True
+        shared = await self.submit(CHIEF, form.body["custom_id"], {"modele": "{user} · {game}"})
+        self.assertIn("{game} devient le jeu que le membre partage sur les serveurs", shared.text)
         self.assertEqual(self.tv.settings(GUILD).name_template, "{user} · {game}")
 
     async def test_a_failed_move_removes_the_half_created_channel(self) -> None:

@@ -2,6 +2,9 @@ use axum::http::header::RETRY_AFTER;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use rcord_proto::error::{
+    BAD_REQUEST_CODE, INTERNAL_CODE, PAYLOAD_TOO_LARGE_CODE, UNAVAILABLE_CODE,
+};
 use rcord_proto::hardening::{
     HASHING_BUSY, HASHING_BUSY_CODE, INVALID_CREDENTIALS, INVALID_CREDENTIALS_CODE, LOGIN_LOCKED,
     LOGIN_LOCKED_CODE, STORAGE_QUOTA_CODE,
@@ -116,7 +119,7 @@ impl IntoResponse for AppError {
             AppError::NotFound => (StatusCode::NOT_FOUND, ProtoError::not_found()),
             AppError::PayloadTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
-                ProtoError::new(40013, "payload too large"),
+                ProtoError::new(PAYLOAD_TOO_LARGE_CODE, "payload too large"),
             ),
             AppError::TooManyRequests => {
                 (StatusCode::TOO_MANY_REQUESTS, ProtoError::rate_limited())
@@ -131,10 +134,13 @@ impl IntoResponse for AppError {
             ),
             AppError::Unavailable => (
                 StatusCode::SERVICE_UNAVAILABLE,
-                ProtoError::new(50003, "service unavailable"),
+                ProtoError::new(UNAVAILABLE_CODE, "service unavailable"),
             ),
             AppError::Proto(e) => (StatusCode::BAD_REQUEST, e.clone()),
-            AppError::BadRequest(msg) => (StatusCode::BAD_REQUEST, ProtoError::new(40000, msg)),
+            AppError::BadRequest(msg) => (
+                StatusCode::BAD_REQUEST,
+                ProtoError::new(BAD_REQUEST_CODE, msg),
+            ),
             AppError::Sqlx(sqlx::Error::RowNotFound) => {
                 (StatusCode::NOT_FOUND, ProtoError::not_found())
             }
@@ -143,7 +149,7 @@ impl IntoResponse for AppError {
                 tracing::error!(error = %self, "internal error");
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    ProtoError::new(50000, "internal error"),
+                    ProtoError::new(INTERNAL_CODE, "internal error"),
                 )
             }
         };

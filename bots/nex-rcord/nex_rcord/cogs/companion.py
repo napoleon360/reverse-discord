@@ -204,10 +204,16 @@ class CompanionCog:
             return
         for user_id, _ in fresh:
             self.notified[(guild_id, author, user_id)] = now
-        shown = [self.guild_t(guild_id, "companion.notice_line", member=f"<@{user_id}>", since=f"<t:{absence.since}:R>", reason=absence.reason or self.guild_t(guild_id, "companion.no_reason")) for user_id, absence in fresh[:NOTICE_LINES]]
+        shown = [self.guild_t(guild_id, "companion.notice_line", member=f"<@{user_id}>", since=f"<t:{absence.since}:R>", reason=await self.public_reason(guild_id, user_id, message["channel_id"], absence.reason)) for user_id, absence in fresh[:NOTICE_LINES]]
         extra = self.guild_t(guild_id, "companion.notice_more", count=len(fresh) - NOTICE_LINES) if len(fresh) > NOTICE_LINES else None
         embed = self.companion_card(f"{AFK_EMOJI} {self.guild_t(guild_id, 'companion.notice_title')}", lines("\n".join(shown), extra), footer=self.guild_t(guild_id, "companion.notice_footer", seconds=settings.notice_seconds))
         await self.post_notice(message["channel_id"], embed, settings.notice_seconds)
+
+    async def public_reason(self, guild_id: str, user_id: str, channel_id: str, reason: str) -> str:
+        guard = self.host.text_guard
+        if reason and guard is not None and await guard(guild_id, user_id, channel_id, reason) is not None:
+            return self.guild_t(guild_id, "companion.reason_hidden")
+        return reason or self.guild_t(guild_id, "companion.no_reason")
 
     def flush(self, guild_id: str, user_id: str, start: int, end: int) -> None:
         if end > start and self.store.settings(guild_id).activity:

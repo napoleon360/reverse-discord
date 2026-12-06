@@ -427,7 +427,10 @@ pub async fn update(
     let (current, owner_only) = managed_or_owned(&state, channel_id, user.id).await?;
     super::roles::require_sight(&state, &user, &current).await?;
     if owner_only && !body.only_owner_fields() {
-        return Err(AppError::Refused(ProtoError::new(40003, TEMP_OWNER_FIELDS)));
+        return Err(AppError::Refused(ProtoError::new(
+            rcord_proto::error::FORBIDDEN_CODE,
+            TEMP_OWNER_FIELDS,
+        )));
     }
     let siblings = channels::list_guild(&state.db.pool, current.guild_id).await?;
     let next = merged_channel(&current, &siblings, body)?;

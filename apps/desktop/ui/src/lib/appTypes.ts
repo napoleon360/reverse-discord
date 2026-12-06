@@ -39,7 +39,7 @@ export type SelectComponent = {
   disabled?: boolean;
 };
 
-export type EntitySelectKind = "user_select" | "role_select" | "channel_select";
+export type EntitySelectKind = "user_select" | "role_select" | "mentionable_select" | "channel_select";
 
 export type EntitySelectComponent = {
   type: EntitySelectKind;

@@ -1,5 +1,14 @@
 use serde::{Deserialize, Serialize};
 
+pub const BAD_REQUEST_CODE: i32 = 40000;
+pub const UNAUTHORIZED_CODE: i32 = 40001;
+pub const FORBIDDEN_CODE: i32 = 40003;
+pub const NOT_FOUND_CODE: i32 = 40004;
+pub const PAYLOAD_TOO_LARGE_CODE: i32 = 40013;
+pub const RATE_LIMITED_CODE: i32 = 40029;
+pub const INTERNAL_CODE: i32 = 50000;
+pub const UNAVAILABLE_CODE: i32 = 50003;
+
 #[derive(Debug, Clone, thiserror::Error, Serialize, Deserialize)]
 #[error("{code}: {message}")]
 pub struct ProtoError {
@@ -16,18 +25,18 @@ impl ProtoError {
     }
 
     pub fn unauthorized() -> Self {
-        Self::new(40001, "unauthorized")
+        Self::new(UNAUTHORIZED_CODE, "unauthorized")
     }
 
     pub fn forbidden() -> Self {
-        Self::new(40003, "missing permission")
+        Self::new(FORBIDDEN_CODE, "missing permission")
     }
 
     pub fn not_found() -> Self {
-        Self::new(40004, "unknown resource")
+        Self::new(NOT_FOUND_CODE, "unknown resource")
     }
 
     pub fn rate_limited() -> Self {
-        Self::new(40029, "rate limited")
+        Self::new(RATE_LIMITED_CODE, "rate limited")
     }
 }

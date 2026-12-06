@@ -205,6 +205,8 @@ test("permission bits and error codes are the ones of rcord-proto", () => {
   for (const [name, code] of codes) {
     assert.equal((ErrorCodes as Record<string, number>)[name], code, `${name} = ${code}`);
   }
+  assert.deepEqual(Object.fromEntries(Object.entries(ErrorCodes).sort()), Object.fromEntries([...codes].sort()));
+  assert.equal(new Set(codes.values()).size, codes.size);
 });
 
 test("effective channel permissions follow the server: category first, then @everyone, roles and the member", () => {

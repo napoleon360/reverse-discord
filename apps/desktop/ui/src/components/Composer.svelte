@@ -1328,6 +1328,11 @@
     line-height: 1.4;
     resize: none;
   }
+  textarea::placeholder {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   textarea:disabled {
     cursor: not-allowed;
   }

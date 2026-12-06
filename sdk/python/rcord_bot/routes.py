@@ -21,6 +21,8 @@ from .models import (
     EditMessage,
     Guild,
     GuildBan,
+    GuildCounts,
+    MemberActivities,
     GuildMemberDetail,
     GuildMemberProfile,
     Invite,
@@ -60,6 +62,8 @@ BOT_ROUTES: tuple[RouteDescription, ...] = (
     RouteDescription("GET", "/guilds/{id}", "guild"),
     RouteDescription("DELETE", "/guilds/{id}/members/me", "leave_guild"),
     RouteDescription("GET", "/guilds/{id}/members", "members"),
+    RouteDescription("GET", "/guilds/{id}/counts", "guild_counts"),
+    RouteDescription("GET", "/guilds/{id}/members/{user_id}/activities", "member_activities"),
     RouteDescription("GET", "/guilds/{id}/members/{user_id}", "member"),
     RouteDescription("GET", "/guilds/{id}/member-roles", "member_roles"),
     RouteDescription("GET", "/guilds/{id}/channels", "channels"),
@@ -166,6 +170,12 @@ class RcordApi:
 
     async def members(self, guild_id: str) -> list[User]:
         return await self.rest.get(f"/guilds/{_segment(guild_id)}/members")
+
+    async def guild_counts(self, guild_id: str) -> GuildCounts:
+        return await self.rest.get(f"/guilds/{_segment(guild_id)}/counts")
+
+    async def member_activities(self, guild_id: str, user_id: str) -> MemberActivities:
+        return await self.rest.get(f"/guilds/{_segment(guild_id)}/members/{_segment(user_id)}/activities")
 
     async def member(self, guild_id: str, user_id: str) -> GuildMemberDetail:
         return await self.rest.get(f"/guilds/{_segment(guild_id)}/members/{_segment(user_id)}")

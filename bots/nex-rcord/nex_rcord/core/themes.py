@@ -28,6 +28,7 @@ class ThemeRole:
 class ThemeChannel:
     key: str
     kind: ChannelKind = "text"
+    read_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -42,13 +43,14 @@ class Theme:
     emoji: str
     roles: tuple[ThemeRole, ...]
     categories: tuple[ThemeCategory, ...]
+    staff: str
 
     @property
     def size(self) -> int:
         return len(self.roles) + sum(1 + len(category.channels) for category in self.categories)
 
 
-_WELCOME = ThemeCategory("accueil", (ThemeChannel("bienvenue"), ThemeChannel("reglement"), ThemeChannel("annonces")))
+_WELCOME = ThemeCategory("accueil", (ThemeChannel("bienvenue", read_only=True), ThemeChannel("reglement", read_only=True), ThemeChannel("annonces", read_only=True)))
 
 THEMES: Final[dict[str, Theme]] = {
     "communaute": Theme(
@@ -60,6 +62,7 @@ THEMES: Final[dict[str, Theme]] = {
             ThemeCategory("discussions", (ThemeChannel("general"), ThemeChannel("presentations"), ThemeChannel("medias"), ThemeChannel("idees"))),
             ThemeCategory("vocaux", (ThemeChannel("vocal", "voice"), ThemeChannel("detente", "voice"))),
         ),
+        "moderation",
     ),
     "gaming": Theme(
         "gaming",
@@ -70,6 +73,7 @@ THEMES: Final[dict[str, Theme]] = {
             ThemeCategory("jeux", (ThemeChannel("discussion_jeux"), ThemeChannel("groupe"), ThemeChannel("clips"), ThemeChannel("salon_tournois"))),
             ThemeCategory("vocaux", (ThemeChannel("partie_1", "voice"), ThemeChannel("partie_2", "voice"), ThemeChannel("detente", "voice"))),
         ),
+        "moderation",
     ),
     "etudes": Theme(
         "etudes",
@@ -80,6 +84,7 @@ THEMES: Final[dict[str, Theme]] = {
             ThemeCategory("entraide", (ThemeChannel("questions"), ThemeChannel("ressources"), ThemeChannel("projets"), ThemeChannel("relecture_code"))),
             ThemeCategory("vocaux", (ThemeChannel("salle_etude", "voice"), ThemeChannel("binome", "voice"))),
         ),
+        "mentor",
     ),
 }
 
@@ -95,6 +100,7 @@ class PlannedItem:
     name: str
     category: str | None
     existing_id: str | None
+    read_only: bool = False
 
     @property
     def exists(self) -> bool:
@@ -133,7 +139,7 @@ def plan_theme(theme: Theme, namer: Namer, roles: Sequence[Role], channels: Sequ
         items.append(PlannedItem("category", category.key, name, None, channel_ids.get(("category", fold_name(name)))))
         for channel in category.channels:
             label = namer("channels", channel.key)
-            items.append(PlannedItem(channel.kind, channel.key, label, category.key, channel_ids.get((channel.kind, fold_name(label)))))
+            items.append(PlannedItem(channel.kind, channel.key, label, category.key, channel_ids.get((channel.kind, fold_name(label))), channel.read_only))
     return Plan(theme, tuple(items))
 
 

@@ -13,11 +13,12 @@ from .store import Store
 RENAMES_PER_WINDOW: Final = 2
 RENAME_WINDOW: Final = 600.0
 GOAL_MAX: Final = 10_000_000
-STAT_ORDER: Final[tuple[str, ...]] = ("members", "humans", "bots", "voice", "goal")
-STAT_EMOJIS: Final[dict[str, str]] = {"members": "👥", "humans": "🧑", "bots": "🤖", "voice": "🔊", "goal": "🎯"}
+ONLINE_POLL: Final = 300.0
+STAT_ORDER: Final[tuple[str, ...]] = ("members", "humans", "online", "bots", "voice", "goal")
+STAT_EMOJIS: Final[dict[str, str]] = {"members": "👥", "humans": "🧑", "online": "🟢", "bots": "🤖", "voice": "🔊", "goal": "🎯"}
 GOAL_REACHED: Final = "🎉"
 
-StatKind = Literal["members", "humans", "bots", "voice", "goal"]
+StatKind = Literal["members", "humans", "online", "bots", "voice", "goal"]
 
 
 class RenameLimiter:
@@ -60,10 +61,13 @@ class Counts:
     humans: int
     bots: int
     voice: int
+    online: int | None = None
 
     def value(self, kind: str) -> int:
         if kind == "humans":
             return self.humans
+        if kind == "online":
+            return self.online or 0
         if kind == "bots":
             return self.bots
         if kind == "voice":
@@ -71,11 +75,11 @@ class Counts:
         return self.members
 
 
-async def count_members(guilds: GuildPort, guild_id: str) -> Counts:
+async def count_members(guilds: GuildPort, guild_id: str, *, online: bool = True) -> Counts:
     roster = await guilds.roster(guild_id)
     bots = sum(1 for entry in roster if entry.bot)
     voice = sum(1 for entry in await guilds.voice_members(guild_id) if not entry.bot)
-    return Counts(len(roster), len(roster) - bots, bots, voice)
+    return Counts(len(roster), len(roster) - bots, bots, voice, await guilds.online_count(guild_id) if online else None)
 
 
 @dataclass(frozen=True)
@@ -119,6 +123,10 @@ class StatsStore:
     def of_kind(self, guild_id: str, kind: str) -> StatChannel | None:
         row = self.db.one("SELECT * FROM stats_channels WHERE guild_id = ? AND kind = ?", (guild_id, kind))
         return None if row is None else _stat(row)
+
+    def guilds_of_kind(self, kind: str) -> list[str]:
+        rows = self.db.all("SELECT DISTINCT s.guild_id FROM stats_channels s JOIN guild_settings g ON g.guild_id = s.guild_id WHERE g.left_at IS NULL AND s.kind = ? ORDER BY s.guild_id", (kind,))
+        return [str(row["guild_id"]) for row in rows]
 
     def guilds(self) -> list[str]:
         rows = self.db.all("SELECT DISTINCT s.guild_id FROM stats_channels s JOIN guild_settings g ON g.guild_id = s.guild_id WHERE g.left_at IS NULL ORDER BY s.guild_id")

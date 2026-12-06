@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
@@ -10,7 +11,8 @@ from rcord_bot import RcordBot, VoiceConnection, VoiceError
 
 from .audio_sources import Feed, SourceError, SourceInvalid, Sources
 from .errors import InvalidArgument
-from .music import QUEUE_MAX, SPEEDS, PlaybackClock, Track, Votes, needs_encoder
+from .music import LOOP_MODES, QUEUE_MAX, SPEEDS, LoopMode, PlaybackClock, Track, Votes, needs_encoder
+from .waiting import settle
 
 RETRIES = 3
 VOICE_REFUSALS = (40087, 40088, 40032)
@@ -110,12 +112,14 @@ class Player:
         on_change: Callable[[Player], None],
         logger: logging.Logger,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        randomness: random.Random | None = None,
     ) -> None:
         self.guild_id = guild_id
         self.sources = sources
         self.voice = voice
         self.volume = volume
         self.filter_name = "aucun"
+        self.loop: LoopMode = "off"
         self.queue: list[Track] = []
         self.current: Track | None = None
         self.clock = PlaybackClock()
@@ -130,6 +134,7 @@ class Player:
         self._on_change = on_change
         self._log = logger
         self._sleep = sleep
+        self._random = randomness or random.Random()
         self._task: asyncio.Task[None] | None = None
 
     @property
@@ -174,7 +179,11 @@ class Player:
         self.queue.insert(0, track)
         self._next()
 
-    def _next(self) -> None:
+    def _next(self, finished: Track | None = None) -> None:
+        if finished is not None and self.loop == "track":
+            self.queue.insert(0, finished)
+        elif finished is not None and self.loop == "queue":
+            self.queue.append(finished)
         self.current = self.queue.pop(0) if self.queue else None
         self.clock = PlaybackClock(SPEEDS.get(self.filter_name, 1.0))
         self.failures = 0
@@ -236,7 +245,7 @@ class Player:
             if token != self.token:
                 return
             if failure is None and outcome is not None and not outcome.aborted and feed.finished:
-                self._advance(token)
+                self._advance(token, track)
                 return
             if link.closed:
                 self._lost(token)
@@ -256,10 +265,10 @@ class Player:
             self._changed()
             await self._sleep(0.5 * 2 ** (self.failures - 1))
 
-    def _advance(self, token: int) -> None:
+    def _advance(self, token: int, finished: Track | None = None) -> None:
         if token != self.token:
             return
-        self._next()
+        self._next(finished)
 
     def _lost(self, token: int) -> None:
         if token != self.token:
@@ -271,8 +280,18 @@ class Player:
 
     def skip(self) -> Track | None:
         skipped = self.current
-        self._next()
+        self._next(skipped if self.loop == "queue" else None)
         return skipped
+
+    def cycle_loop(self) -> LoopMode:
+        self.loop = LOOP_MODES[(LOOP_MODES.index(self.loop) + 1) % len(LOOP_MODES)]
+        self._changed()
+        return self.loop
+
+    def shuffle(self) -> int:
+        self._random.shuffle(self.queue)
+        self._changed()
+        return len(self.queue)
 
     def stop(self) -> None:
         self.queue.clear()
@@ -341,7 +360,4 @@ class Player:
         link = self.link
         if link is not None:
             link.stop()
-        task = self._task
-        if task is not None and not task.done():
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        await settle(self._task)

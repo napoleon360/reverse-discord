@@ -437,6 +437,10 @@ export class EntitySelectBuilder {
     return new EntitySelectBuilder("role_select", customId);
   }
 
+  static mentionables(customId: string): EntitySelectBuilder {
+    return new EntitySelectBuilder("mentionable_select", customId);
+  }
+
   static channels(customId: string): EntitySelectBuilder {
     return new EntitySelectBuilder("channel_select", customId);
   }

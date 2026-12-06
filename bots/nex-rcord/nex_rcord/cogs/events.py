@@ -8,6 +8,7 @@ from rcord_bot.models import CommandChoice
 
 from ..core.commands import Args, Command, Context, Param
 from ..core.community import ZONE_MAX, Refresher, ZoneBook, local_text, parse_moment
+from ..core.companion import available_zones, find_zone
 from ..core.community_store import CommunityStore
 from ..core.errors import InvalidArgument, MissingPermissions
 from ..core.event_store import CAPACITY_MAX, DESCRIPTION_MAX, LOCATION_MAX, REASON_MAX, TITLE_MAX, Event, EventStore, Rsvp
@@ -61,6 +62,9 @@ class EventsCog:
         zone, known = self.zones.effective(event.timezone)
         return f"{local_text(event.starts_at, zone)} ({event.timezone if known else 'UTC'})"
 
+    def moment(self, event: Event) -> str:
+        return f"<t:{event.starts_at}:F>" + "\n" + f"<t:{event.starts_at}:R>"
+
     async def is_organizer(self, guild_id: str, user_id: str) -> bool:
         if await self.access.has_any(guild_id, user_id, ORGANIZER_BITS):
             return True
@@ -89,7 +93,7 @@ class EventsCog:
             grouped[entry.status].append(entry)
         seats = t("events.seats", taken=len(grouped["going"]), capacity=event.capacity) if event.capacity is not None else t("events.seats_open", taken=len(grouped["going"]))
         fields = [
-            Field(t("events.field_date"), self.when(event), True),
+            Field(t("events.field_date"), self.moment(event), True),
             Field(t("events.field_organizer"), f"<@{event.organizer_id}>", True),
             Field(t("events.field_seats"), seats, True),
         ]
@@ -278,7 +282,7 @@ class EventsCog:
         tally = self.events.tally(event.event_id)
         mine = self.events.rsvp(event.event_id, ctx.author_id)
         fields = [
-            Field(ctx.t("events.field_date"), self.when(event), True),
+            Field(ctx.t("events.field_date"), self.moment(event), True),
             Field(ctx.t("events.field_seats"), ctx.t("events.seats", taken=tally.going, capacity=event.capacity) if event.capacity is not None else ctx.t("events.seats_open", taken=tally.going), True),
             Field(ctx.t("events.field_counts"), ctx.t("events.counts", going=tally.going, maybe=tally.maybe, declined=tally.declined, waiting=tally.waiting)),
             Field(ctx.t("events.field_mine"), ctx.t(f"events.rsvp.{mine.status}") if mine is not None else ctx.t("events.no_answer"), True),
@@ -359,7 +363,7 @@ class EventsCog:
     async def route_zone_save(self, ctx: Context, parts: list[str]) -> None:
         await ctx.require(Permissions.MANAGE_GUILD)
         raw = "" if ctx.interaction is None else (ctx.interaction.field("fuseau") or "")
-        canonical, _ = self.zones.resolve(raw)
+        canonical, _ = find_zone(self.zones, available_zones(), raw)
         self.community.update(ctx.guild_id, timezone=canonical)
         note = ctx.t("events.zone_set", zone=canonical)
         origin = self.host.sections.get(parts[0]) if parts else None

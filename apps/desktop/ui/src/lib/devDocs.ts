@@ -777,7 +777,7 @@ export const COMPONENT_FIELDS: readonly DocRow[] = [
   { name: "Bouton lien", detail: "{ type: \"button\", style: \"link\", url: \"https://…\", label } sans custom_id" },
   { name: "Menu", detail: "{ type: \"select\", custom_id, placeholder?, options: [{ label, value, description?, default? }] (1 à 25), min_values?, max_values? }" },
   { name: "custom_id", detail: "unique dans le message, 100 caractères au plus ; renvoyé dans INTERACTION_CREATE" },
-  { name: "Menus d'entités", detail: "{ type: \"user_select\" | \"role_select\" | \"channel_select\", custom_id, placeholder?, min_values?, max_values? (25) }" },
+  { name: "Menus d'entités", detail: "{ type: \"user_select\" | \"role_select\" | \"mentionable_select\" | \"channel_select\", custom_id, placeholder?, min_values?, max_values? (25) }" },
   { name: "Réponse", detail: "channel_message (ephemeral? pour « Visible uniquement par vous ») ou update_message pour un clic" },
   { name: "Différé", detail: "deferred_channel_message (« réfléchit… », ephemeral?) puis PATCH …/messages/@original ; deferred_update_message pour un clic" },
   { name: "Modale", detail: "{ type: \"modal\", data: { custom_id, title (45), components: 1 à 5 { custom_id, label (45), style: short | paragraph, placeholder?, value?, required?, min_length?, max_length? (4 000) } } }" },

@@ -721,7 +721,8 @@ pub(super) async fn revise_from_app(
         },
     )
     .await?;
-    if files.touches() {
+    let files_changed = files.touches();
+    if files_changed {
         let removed = attachments::revise_files(
             &state.db.pool,
             current.id,
@@ -748,12 +749,11 @@ pub(super) async fn revise_from_app(
     let mut edited = vec![next];
     hydrate(state, &mut edited, viewer).await?;
     let updated = edited.remove(0);
-    announce(
-        state,
-        channel,
-        MESSAGE_UPDATE,
-        &MessageUpdate::new(channel.guild_id, &updated),
-    );
+    let mut update = MessageUpdate::new(channel.guild_id, &updated);
+    if files_changed {
+        update = update.with_attachments(updated.attachments.clone());
+    }
+    announce(state, channel, MESSAGE_UPDATE, &update);
     Ok(updated)
 }
 

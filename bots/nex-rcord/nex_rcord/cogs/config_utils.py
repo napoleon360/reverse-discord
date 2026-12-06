@@ -20,15 +20,16 @@ from ..core.host import Host
 from ..core.mentions import AllowedMentions
 from ..core.permissions import GRANT_ROLES, top_position
 from ..core.sections import ConfigSection
-from ..core.stats import GOAL_MAX, STAT_EMOJIS, STAT_ORDER, Counts, RenameLimiter, StatChannel, StatsStore, count_members, counter_name
+from ..core.stats import GOAL_MAX, ONLINE_POLL, STAT_EMOJIS, STAT_ORDER, Counts, RenameLimiter, StatChannel, StatsStore, count_members, counter_name
 from ..core.themes import THEMES, Deployment, Plan, PlannedItem, Theme, ThemeStore, plan_theme
 from ..core.xp_store import XpStore
-from ..ui import Choice, Field, Panel, back_button, button, buttons, card, category_color, channel_menu, clip, confirm, lines, menu, modal, notice, role_menu, text_field
+from ..ui import Choice, Field, Panel, back_button, button, buttons, card, category_color, channel_menu, clip, confirm, lines, menu, modal, notice, pager, paginate, role_menu, text_field
 
 NAME = "config_utils"
 MANAGE_GUILD: Final = Permissions.MANAGE_GUILD
 STATS_BITS: Final = Permissions.MANAGE_CHANNELS | Permissions.MANAGE_ROLES
-THEME_BITS: Final = Permissions.MANAGE_GUILD | Permissions.MANAGE_CHANNELS
+THEME_BITS: Final = Permissions.MANAGE_GUILD | Permissions.MANAGE_CHANNELS | Permissions.MANAGE_ROLES
+READ_ONLY_MARK: Final = "🔒"
 LOGS_BITS: Final = Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES
 SEND_BITS: Final = Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES
 STATS_SWEEP: Final = 60.0
@@ -65,6 +66,7 @@ class ConfigUtilsCog:
         self.zones = ZoneBook()
         self.limiter = RenameLimiter(self.clock)
         self.counts: dict[str, Counts] = {}
+        self.online_polled: dict[str, float] = {}
         self.member_dirty: set[str] = set()
         self.voice_dirty: set[str] = set()
         self.last_full = 0.0
@@ -113,17 +115,19 @@ class ConfigUtilsCog:
     def message_content(self) -> bool:
         return bool(self.host.intents() & Intents.MESSAGE_CONTENT)
 
-    async def custom_panel(self, ctx: Context, note: str | None = None) -> Panel:
+    async def custom_panel(self, ctx: Context, note: str | None = None, wanted: int = 1) -> Panel:
         commands = self.custom.commands(ctx.guild_id)
+        page = paginate(len(commands), wanted, LISTED)
+        shown = commands[page.offset : page.offset + page.size]
         intent = ctx.t("custom.intent_on") if self.message_content() else ctx.t("custom.intent_off")
         description = lines(ctx.t("custom.section_text", limit=CUSTOM_MAX), ctx.t("custom.variables"), intent)
-        listed = [self.custom_line(ctx, command) for command in commands[:LISTED]]
+        listed = [self.custom_line(ctx, command) for command in shown]
         fields = [Field(ctx.t("custom.field_commands", count=len(commands), limit=CUSTOM_MAX), "\n".join(listed) or ctx.t("custom.none"))]
         embed = self.tools_card(f"🧩 {ctx.t('config.sections.perso')}", description, fields)
         rows: list[ActionRowBuilder] = []
         if commands:
-            rows.append(menu(ctx.pid("ccmd", "pick"), ctx.t("custom.pick"), [Choice(command.name, command.name, description=clip(command.body.replace("\n", " "), 90), emoji="🧩") for command in commands[:LISTED]]))
-        panel = Panel([embed], rows).with_rows(buttons(button("success", ctx.pid("ccmd", "new"), ctx.t("custom.add"), emoji="➕", disabled=len(commands) >= CUSTOM_MAX), back_button(ctx.t, ctx.pid("cfg", "home"))))
+            rows.append(menu(ctx.pid("ccmd", "pick"), ctx.t("custom.pick"), [Choice(command.name, command.name, description=clip(command.body.replace("\n", " "), 90), emoji="🧩") for command in shown]))
+        panel = Panel([embed], rows).with_rows(pager(ctx.t, page, target=lambda number: ctx.pid("ccmd", "page", number), indicator=ctx.pid("ccmd", "at", page.number)), buttons(button("success", ctx.pid("ccmd", "new"), ctx.t("custom.add"), emoji="➕", disabled=len(commands) >= CUSTOM_MAX), back_button(ctx.t, ctx.pid("cfg", "home"))))
         return self.with_note(ctx, note, panel)
 
     def custom_line(self, ctx: Context, command: CustomCommand) -> str:
@@ -241,6 +245,10 @@ class ConfigUtilsCog:
         command = self.custom_of(ctx, parts)
         await ctx.replace(confirm(ctx.t, ctx.t("custom.delete_title", name=command.name), ctx.t("custom.delete_text"), confirm_id=ctx.pid("ccmd", "delok", command.name), cancel_id=ctx.pid("ccmd", "show", command.name), confirm_label=ctx.t("custom.delete")))
 
+    async def route_custom_page(self, ctx: Context, parts: list[str]) -> None:
+        await self.require(ctx)
+        await ctx.replace(await self.custom_panel(ctx, wanted=self.step_of(parts)))
+
     async def route_custom_show(self, ctx: Context, parts: list[str]) -> None:
         await self.require(ctx)
         await ctx.replace(self.custom_detail(ctx, self.custom_of(ctx, parts)))
@@ -348,7 +356,7 @@ class ConfigUtilsCog:
         channels = self.stats.channels(ctx.guild_id)
         lacking = await self.access.bot_missing(ctx.guild_id, STATS_BITS)
         listed = [f"<#{channel.channel_id}> · {channel.last_name or self.stat_label(ctx.guild_id, channel.kind)}" for channel in channels]
-        description = lines(ctx.t("stats.section_text"), ctx.t("stats.online_unavailable"), ctx.t("stats.missing_permissions") if lacking else None)
+        description = lines(ctx.t("stats.section_text"), ctx.t("stats.online_note"), ctx.t("stats.missing_permissions") if lacking else None)
         fields = [Field(ctx.t("stats.field_counters", count=len(channels)), "\n".join(listed) or ctx.t("stats.none"))]
         embed = self.tools_card(f"📊 {ctx.t('config.sections.stats')}", description, fields)
         present = {channel.kind for channel in channels}
@@ -387,7 +395,10 @@ class ConfigUtilsCog:
             raise InvalidArgument("stats.exists")
         reason = ctx.t("stats.audit_create")
         counts = await count_members(self.guilds, ctx.guild_id)
+        if kind == "online" and counts.online is None:
+            raise InvalidArgument("stats.online_failed")
         self.counts[ctx.guild_id] = counts
+        self.online_polled[ctx.guild_id] = self.clock()
         parent = await self.stats_category(ctx.guild_id, await self.guilds.channels(ctx.guild_id), reason)
         name = self.stat_name(ctx.guild_id, kind, counts, goal)
         created = await self.guilds.create_voice_channel(ctx.guild_id, name, parent, 0, reason)
@@ -465,16 +476,26 @@ class ConfigUtilsCog:
             self.counts.pop(guild_id, None)
             return True
         previous = self.counts.get(guild_id)
+        watched = any(channel.kind == "online" for channel in channels)
+        stale = watched and self.clock() - self.online_polled.get(guild_id, 0.0) >= ONLINE_POLL
         if previous is None or guild_id in self.member_dirty:
-            counts = await count_members(self.guilds, guild_id)
+            counts = await count_members(self.guilds, guild_id, online=watched)
             self.member_dirty.discard(guild_id)
+            if watched:
+                self.online_polled[guild_id] = self.clock()
         else:
             voice = sum(1 for entry in await self.guilds.voice_members(guild_id) if not entry.bot)
-            counts = Counts(previous.members, previous.humans, previous.bots, voice)
+            online = previous.online
+            if stale:
+                online = await self.guilds.online_count(guild_id)
+                self.online_polled[guild_id] = self.clock()
+            counts = Counts(previous.members, previous.humans, previous.bots, voice, online)
         self.counts[guild_id] = counts
         settled = True
         reason = self.guild_t(guild_id, "stats.audit_refresh")
         for channel in channels:
+            if channel.kind == "online" and counts.online is None:
+                continue
             name = self.stat_name(guild_id, channel.kind, counts, channel.goal)
             if name == channel.last_name:
                 continue
@@ -502,6 +523,7 @@ class ConfigUtilsCog:
             self.last_full = now
             due |= set(self.stats.guilds())
             self.member_dirty |= due
+        due |= {guild_id for guild_id in self.stats.guilds_of_kind("online") if now - self.online_polled.get(guild_id, 0.0) >= ONLINE_POLL}
         for guild_id in sorted(due):
             try:
                 settled = await self.refresh_guild(guild_id)
@@ -544,8 +566,11 @@ class ConfigUtilsCog:
 
         return plan_theme(theme, namer, await self.guilds.roles(guild_id), await self.guilds.channels(guild_id))
 
+    def item_line(self, item: PlannedItem) -> str:
+        return f"{ITEM_EMOJIS[item.kind]} {item.name}" + (f" {READ_ONLY_MARK}" if item.read_only and not item.exists else "")
+
     def plan_lines(self, ctx: Context, items: list[PlannedItem]) -> str:
-        shown = [f"{ITEM_EMOJIS[item.kind]} {item.name}" for item in items[:PREVIEW_LINES]]
+        shown = [self.item_line(item) for item in items[:PREVIEW_LINES]]
         if len(items) > PREVIEW_LINES:
             shown.append(ctx.t("info.more", count=len(items) - PREVIEW_LINES))
         return "\n".join(shown) or ctx.t("themes.nothing")
@@ -557,7 +582,9 @@ class ConfigUtilsCog:
         plan = await self.plan_for(ctx.guild_id, key)
         fields = [Field(ctx.t("themes.to_create", count=len(plan.to_create)), self.plan_lines(ctx, plan.to_create)), Field(ctx.t("themes.existing", count=len(plan.existing)), self.plan_lines(ctx, plan.existing))]
         lacking = await self.access.bot_missing(ctx.guild_id, THEME_BITS)
-        description = lines(ctx.t("themes.preview_text"), ctx.t("themes.missing_permissions") if lacking else None)
+        staff = next((item.name for item in plan.items if item.kind == "role" and item.key == plan.theme.staff), "")
+        locked = any(item.read_only for item in plan.to_create)
+        description = lines(ctx.t("themes.preview_text"), ctx.t("themes.preview_read_only", role=staff) if locked else None, ctx.t("themes.missing_permissions") if lacking else None)
         embed = self.tools_card(f"🎨 {self.theme_name(ctx, key)}", description, fields)
         row = buttons(
             button("primary", ctx.pid("theme", "confirm", key), ctx.t("themes.continue"), emoji="✅", disabled=not plan.to_create or bool(lacking)),
@@ -618,6 +645,17 @@ class ConfigUtilsCog:
             return (await self.guilds.create_voice_channel(guild_id, item.name, parent, 0, reason)).channel_id
         return (await self.guilds.create_channel(guild_id, item.name, parent, reason)).channel_id
 
+    async def make_read_only(self, guild_id: str, channel_id: str, staff_role: str | None, reason: str) -> bool:
+        try:
+            await self.guilds.set_overwrite(channel_id, self.guilds.bot_id, "member", SEND_BITS, 0, reason)
+            if staff_role is not None:
+                await self.guilds.set_overwrite(channel_id, staff_role, "role", Permissions.SEND_MESSAGES, 0, reason)
+            await self.guilds.set_overwrite(channel_id, guild_id, "role", 0, Permissions.SEND_MESSAGES, reason)
+        except RcordApiError as error:
+            self.log.info("theme channel %s of %s left writable: %s", channel_id, guild_id, error)
+            return False
+        return True
+
     async def create_item(self, guild_id: str, theme: Theme, item: PlannedItem, parents: dict[str, str], reason: str) -> str:
         attempt = 1
         while True:
@@ -638,11 +676,13 @@ class ConfigUtilsCog:
         created: list[PlannedItem] = []
         skipped: list[PlannedItem] = []
         failed: list[PlannedItem] = []
+        unprotected: list[PlannedItem] = []
         status = "done"
         try:
             plan = await self.plan_for(guild_id, deployment.theme)
             theme = THEMES[deployment.theme]
             parents = {item.key: item.existing_id for item in plan.items if item.kind == "category" and item.existing_id is not None}
+            role_ids = {item.key: item.existing_id for item in plan.items if item.kind == "role" and item.existing_id is not None}
             reason = t("themes.audit", theme=t(f"themes.names.{deployment.theme}"))
             for item in plan.items:
                 if item.exists:
@@ -663,7 +703,11 @@ class ConfigUtilsCog:
                 created.append(item)
                 if item.kind == "category":
                     parents[item.key] = identifier
-            if failed and status == "done":
+                if item.kind == "role":
+                    role_ids[item.key] = identifier
+                if item.read_only and not await self.make_read_only(guild_id, identifier, role_ids.get(theme.staff), reason):
+                    unprotected.append(item)
+            if (failed or unprotected) and status == "done":
                 status = "failed"
         except asyncio.CancelledError:
             self.themes.finish(deployment.deployment_id, "interrupted", len(created), len(skipped), len(failed))
@@ -680,11 +724,13 @@ class ConfigUtilsCog:
         ]
         if failed:
             fields.append(Field(t("themes.report_failed", count=len(failed)), self.report_lines(t, failed)))
+        if unprotected:
+            fields.append(Field(t("themes.report_unprotected", count=len(unprotected)), self.report_lines(t, unprotected)))
         tone = "success" if status == "done" else "warning"
         await report(Panel([notice(tone, t("themes.report_title" if status == "done" else "themes.report_partial"), t("themes.report_text"), fields=fields)]))
 
     def report_lines(self, t: Callable[..., str], items: list[PlannedItem]) -> str:
-        shown = [f"{ITEM_EMOJIS[item.kind]} {item.name}" for item in items[:PREVIEW_LINES]]
+        shown = [self.item_line(item) for item in items[:PREVIEW_LINES]]
         if len(items) > PREVIEW_LINES:
             shown.append(t("info.more", count=len(items) - PREVIEW_LINES))
         return "\n".join(shown) or t("themes.nothing")
@@ -825,6 +871,7 @@ def setup(host: Host) -> None:
     registry.route("ccmd:del", cog.route_custom_delete)
     registry.route("ccmd:delok", cog.route_custom_delete_ok)
     registry.route("ccmd:show", cog.route_custom_show)
+    registry.route("ccmd:page", cog.route_custom_page)
     registry.route("stats:add", cog.route_stats_add)
     registry.route("stats:goalnew", cog.route_stats_goal_new)
     registry.route("stats:goal", cog.route_stats_goal, answer="modal")

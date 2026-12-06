@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import urllib.error
 import urllib.request
@@ -242,6 +243,10 @@ class GuildPort(Protocol):
 
     async def roster(self, guild_id: str) -> list[RosterEntry]: ...
 
+    async def online_count(self, guild_id: str) -> int | None: ...
+
+    async def activities(self, guild_id: str, user_id: str) -> tuple[tuple[str, str], ...]: ...
+
     async def member_role_map(self, guild_id: str) -> dict[str, tuple[str, ...]]: ...
 
     async def delete_message(self, channel_id: str, message_id: str, reason: str | None) -> None: ...
@@ -291,6 +296,7 @@ def audit_reason(reason: str | None) -> str | None:
 class BotGuilds:
     def __init__(self, bot: RcordBot) -> None:
         self._bot = bot
+        self._log = logging.getLogger("nex.guilds")
 
     @property
     def bot_id(self) -> str:
@@ -398,6 +404,22 @@ class BotGuilds:
     async def roster(self, guild_id: str) -> list[RosterEntry]:
         listed = await self._bot.api.members(guild_id)
         return [RosterEntry(user["id"], user["username"], user.get("display_name") or user["username"], bool(user.get("bot", False)), user.get("avatar_url")) for user in listed]
+
+    async def online_count(self, guild_id: str) -> int | None:
+        try:
+            counts = await self._bot.api.guild_counts(guild_id)
+        except RcordApiError as error:
+            self._log.info("online members of %s not read: %s", guild_id, error)
+            return None
+        return max(0, int(counts["online_count"]))
+
+    async def activities(self, guild_id: str, user_id: str) -> tuple[tuple[str, str], ...]:
+        try:
+            shared = await self._bot.api.member_activities(guild_id, user_id)
+        except RcordApiError as error:
+            self._log.info("activities of %s in %s not read: %s", user_id, guild_id, error)
+            return ()
+        return tuple((str(entry["kind"]), str(entry["name"])) for entry in shared["activities"])
 
     async def member_role_map(self, guild_id: str) -> dict[str, tuple[str, ...]]:
         listed = await self._bot.api.member_roles(guild_id)
