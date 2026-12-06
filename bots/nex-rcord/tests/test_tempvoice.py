@@ -194,6 +194,11 @@ class TempVoiceJourney(unittest.IsolatedAsyncioTestCase):
         await self.join(MEMBER, HUB)
         self.assertEqual(self.creations()[-1][2], "Hades II · Camille")
         self.assertIn(("activities", GUILD, MEMBER), guilds.calls)
+        playing = self.tv.by_owner(GUILD, MEMBER)
+        assert playing is not None and playing.channel_id is not None
+        rename = await self.click(MEMBER, f"nexp:tv:rename:{playing.temp_id}")
+        await self.submit(MEMBER, rename.body["custom_id"], {"nom": "Partie de {game}"})
+        self.assertEqual(next(entry.name for entry in guilds.channel_list if entry.channel_id == playing.channel_id), "Partie de Hades II")
         guilds.shared_activities[MEMBER] = ()
         await self.leave_and_sweep()
         await self.join(MEMBER, HUB)
