@@ -266,6 +266,19 @@ export function maskLetters(mask: (string | null)[]): number {
   return mask.filter((cell) => cell === null || /\p{L}/u.test(cell)).length;
 }
 
+export function hintLetters(mask: (string | null)[]): string[] {
+  return mask.flatMap((cell, index) => (cell !== null && /\p{L}/u.test(cell) ? [`${cell} en position ${index + 1}`] : []));
+}
+
+export function freshHints(before: (string | null)[], after: (string | null)[]): string[] {
+  if (before.length !== after.length) {
+    return [];
+  }
+  return after.flatMap((cell, index) =>
+    cell !== null && before[index] === null && /\p{L}/u.test(cell) ? [`${cell} en position ${index + 1}`] : [],
+  );
+}
+
 export function feedOf(journal: Record<string, unknown>[]): FeedEntry[] {
   const feed: FeedEntry[] = [];
   for (const entry of journal) {

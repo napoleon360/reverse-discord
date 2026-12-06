@@ -12,6 +12,8 @@
     dataUrlBlob,
     feedOf,
     galleryKey,
+    freshHints,
+    hintLetters,
     maskLetters,
     maskText,
     parseSketchBoard,
@@ -49,7 +51,7 @@
   let guess = $state("");
   let gallery = $state<GalleryItem[]>([]);
   let stageKey: string | null = null;
-  let hintKey = "";
+  let hintMask: { turn: number; mask: (string | null)[] } | null = null;
   let seenFeed = -1;
   let lastBeep = -1;
 
@@ -77,10 +79,6 @@
       detail: `${row.found} trouvé${row.found > 1 ? "s" : ""} · ${row.drawn} dessin${row.drawn > 1 ? "s" : ""}`,
     })),
   );
-
-  function revealedLetters(mask: (string | null)[]): string[] {
-    return mask.flatMap((cell, index) => (cell !== null && /\p{L}/u.test(cell) ? [`${cell} en position ${index + 1}`] : []));
-  }
 
   function nameOf(userId: Id | null): string {
     return userId === null ? "Joueur" : displayName(findUser($app, userId), userId);
@@ -218,13 +216,13 @@
     if (current === null || current.stage !== "drawing" || current.word !== null) {
       return;
     }
-    const shown = revealedLetters(current.mask);
-    const key = `${current.number}:${shown.length}`;
+    const mask = current.mask;
     untrack(() => {
-      if (hintKey !== "" && hintKey !== key && hintKey.startsWith(`${current.number}:`) && shown.length > 0) {
-        announce(`Indice : ${shown[shown.length - 1]}.`);
+      const fresh = hintMask !== null && hintMask.turn === current.number ? freshHints(hintMask.mask, mask) : [];
+      if (fresh.length > 0) {
+        announce(`Indice : ${fresh.join(", ")}.`);
       }
-      hintKey = key;
+      hintMask = { turn: current.number, mask };
     });
   });
 
@@ -345,7 +343,7 @@
           {:else}
             <span class="mask" aria-hidden="true" data-testid="sketch-mask">{maskText(turn.mask)}</span>
             <span class="sr-only">
-              Mot de {maskLetters(turn.mask)} lettres{revealedLetters(turn.mask).length > 0 ? `, indices : ${revealedLetters(turn.mask).join(", ")}` : ""}
+              Mot de {maskLetters(turn.mask)} lettres{hintLetters(turn.mask).length > 0 ? `, indices : ${hintLetters(turn.mask).join(", ")}` : ""}
             </span>
             <span class="letters" aria-hidden="true">{maskLetters(turn.mask)} lettres</span>
           {/if}

@@ -10,6 +10,8 @@ import {
   dataUrlBlob,
   describeImportProblem,
   feedOf,
+  freshHints,
+  hintLetters,
   maskLetters,
   maskText,
   packOps,
@@ -330,4 +332,17 @@ test("a drawing downloads as a png with a safe file name", () => {
   assert.equal(dataUrlBlob("https://example.org/a.png"), null);
   assert.equal(sketchFileName("Tour Eiffel !", new Date(2026, 11, 6)), "rcord-dessin-tour-eiffel-20261206.png");
   assert.equal(sketchFileName("…", new Date(2026, 0, 2)), "rcord-dessin-sans-titre-20260102.png");
+});
+
+test("only the letters a hint has just uncovered are announced, wherever they are", () => {
+  const empty = [null, null, null, null, null, null];
+  const second = [null, null, null, "p", null, null];
+  const third = ["c", null, null, "p", null, null];
+  assert.deepEqual(freshHints(empty, second), ["p en position 4"]);
+  assert.deepEqual(freshHints(second, third), ["c en position 1"]);
+  assert.deepEqual(freshHints(third, third), []);
+  assert.deepEqual(freshHints(empty, ["c", " ", "-", null, null, null]), ["c en position 1"]);
+  assert.deepEqual(freshHints(["c", null], ["c", null, null]), []);
+  assert.deepEqual(hintLetters(third), ["c en position 1", "p en position 4"]);
+  assert.deepEqual(hintLetters(["a", " ", "'", null]), ["a en position 1"]);
 });
