@@ -106,12 +106,23 @@ export function sendGameAction(sessionId: Id, payload: Record<string, unknown>):
   return sendGatewayOp(OP_ACTIVITY_ACTION, { session_id: sessionId, payload });
 }
 
+const syncAsked = new Map<Id, number>();
+
 function applyGameState(payload: unknown): void {
   if (!isGamePayload(payload)) {
     return;
   }
-  const merged = mergeGameState(get(gameRecords)[payload.session_id], payload, performance.now());
-  if (merged === null || !merged.changed) {
+  const now = performance.now();
+  const merged = mergeGameState(get(gameRecords)[payload.session_id], payload, now);
+  if (merged === null) {
+    const game = payload.game as { delta?: unknown } | null;
+    if (game?.delta === true && now - (syncAsked.get(payload.session_id) ?? -Infinity) > 1_000) {
+      syncAsked.set(payload.session_id, now);
+      sendGameAction(payload.session_id, { type: "sync" });
+    }
+    return;
+  }
+  if (!merged.changed) {
     return;
   }
   gameRecords.update((known) => ({ ...known, [payload.session_id]: merged.record }));

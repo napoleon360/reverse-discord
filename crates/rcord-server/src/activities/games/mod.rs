@@ -1,12 +1,19 @@
+pub mod bots;
 pub mod chess;
 pub mod clock;
 pub mod connect4;
 pub mod duel;
+pub mod sketch;
+pub mod trivia;
 
 #[cfg(test)]
 mod props;
+#[cfg(test)]
+mod solo;
 
-use rcord_proto::activity::{ActivityPhase, GameError, CHESS_ACTIVITY, CONNECT4_ACTIVITY};
+use rcord_proto::activity::{
+    ActivityPhase, GameError, CHESS_ACTIVITY, CONNECT4_ACTIVITY, SKETCH_ACTIVITY, TRIVIA_ACTIVITY,
+};
 use rcord_proto::ids::UserId;
 use serde_json::Value;
 use std::time::Instant;
@@ -51,9 +58,11 @@ impl Table {
 pub enum GameEffect {
     Public,
     Private(UserId),
+    Journal,
     Phase(ActivityPhase),
     Settings(Value),
     Concluded(Value),
+    Think(bots::BotRequest),
 }
 
 pub trait GameEngine: Send {
@@ -81,12 +90,46 @@ pub trait GameEngine: Send {
     fn phase(&self) -> ActivityPhase;
 
     fn holds(&self, user_id: UserId) -> bool;
+
+    fn delta_for(&self, viewer: UserId, journal_from: usize, table: &Table) -> Value {
+        self.state_for(viewer, journal_from, table)
+    }
+
+    fn thinking(&self) -> Option<u64> {
+        None
+    }
+
+    fn bot_answer(
+        &mut self,
+        _token: u64,
+        _answer: bots::BotAnswer,
+        _table: &Table,
+    ) -> Vec<GameEffect> {
+        Vec::new()
+    }
+
+    fn import(
+        &mut self,
+        _user_id: UserId,
+        _raw: &str,
+        _table: &Table,
+    ) -> Result<Vec<GameEffect>, GameError> {
+        Err(GameError::Disabled)
+    }
 }
 
-pub fn create(activity_id: &str, settings: &Value) -> Option<Box<dyn GameEngine>> {
+pub fn create(
+    activity_id: &str,
+    settings: &Value,
+    engines: bots::Engines,
+) -> Option<Box<dyn GameEngine>> {
     match activity_id {
-        CONNECT4_ACTIVITY => Some(Box::new(duel::Duel::<connect4::Connect4>::new(settings))),
-        CHESS_ACTIVITY => Some(Box::new(duel::Duel::<chess::Chess>::new(settings))),
+        CONNECT4_ACTIVITY => Some(Box::new(duel::Duel::<connect4::Connect4>::new(
+            settings, engines,
+        ))),
+        CHESS_ACTIVITY => Some(Box::new(duel::Duel::<chess::Chess>::new(settings, engines))),
+        SKETCH_ACTIVITY => Some(Box::new(sketch::Sketch::new(settings))),
+        TRIVIA_ACTIVITY => Some(Box::new(trivia::Trivia::new(settings))),
         _ => None,
     }
 }

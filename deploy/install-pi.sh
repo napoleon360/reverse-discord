@@ -254,6 +254,34 @@ else
   echo "no nex directory next to install-pi.sh: Nex is left untouched"
 fi
 
+stockfish_binary() {
+  local configured candidate
+  configured="$(setting RCORD_STOCKFISH_PATH)"
+  if [[ -n "$configured" ]]; then
+    [[ -x "$configured" ]] && echo "$configured"
+    return 0
+  fi
+  for candidate in "$(command -v stockfish 2>/dev/null)" /usr/games/stockfish /usr/local/bin/stockfish; do
+    if [[ -n "$candidate" && -x "$candidate" ]]; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+}
+
+if [[ -z "$(stockfish_binary)" && -z "$(setting RCORD_STOCKFISH_PATH)" ]] && command -v apt-get >/dev/null 2>&1; then
+  if ! DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends stockfish >/dev/null 2>&1; then
+    echo "warning: apt-get could not install stockfish now: run apt update then apt install stockfish when the network is up" >&2
+  fi
+fi
+if [[ -n "$(stockfish_binary)" ]]; then
+  echo "stockfish found at $(stockfish_binary): the chess bots from 1350 to 2400 Elo are available"
+elif [[ -n "$(setting RCORD_STOCKFISH_PATH)" ]]; then
+  echo "warning: RCORD_STOCKFISH_PATH in $ENV_FILE does not name an executable file: the chess bots from 1350 to 2400 Elo stay disabled" >&2
+else
+  echo "warning: stockfish is not installed: the chess bots from 1350 to 2400 Elo stay disabled until apt install stockfish; the 400 and 800 Elo bots and the Connect Four bots work without it" >&2
+fi
+
 systemctl enable rcord-server.service rcord-voice.service rcord-backup.timer
 systemctl restart rcord-voice.service rcord-server.service
 systemctl start rcord-backup.timer

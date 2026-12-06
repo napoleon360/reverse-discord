@@ -14,7 +14,17 @@ async def within(action: Awaitable[T], seconds: float) -> T:
         return await action
 
 
-async def settle(task: asyncio.Task[object] | None, step: float = SETTLE_STEP) -> None:
+async def settle(task: asyncio.Task[object] | None, step: float = SETTLE_STEP, *, cancel: bool = True) -> None:
+    loop = asyncio.get_running_loop()
+    interrupted: asyncio.CancelledError | None = None
+    due = loop.time()
     while task is not None and not task.done():
-        task.cancel()
-        await asyncio.wait({task}, timeout=step)
+        if cancel and loop.time() >= due:
+            task.cancel()
+            due = loop.time() + step
+        try:
+            await asyncio.wait({task}, timeout=max(0.0, due - loop.time()) if cancel else None)
+        except asyncio.CancelledError as error:
+            interrupted = error
+    if interrupted is not None:
+        raise interrupted

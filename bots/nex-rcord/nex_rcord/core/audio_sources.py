@@ -44,6 +44,7 @@ HLS_START_BACK = 3
 HLS_IDLE_REFRESHES = 12
 HLS_REFRESH_MIN = 1.0
 HLS_REFRESH_MAX = 10.0
+REAP_GRACE = 2.0
 RETRYABLE_WEB_KEYS = ("music.web_timeout", "music.web_failed", "music.url_unreachable")
 Header = tuple[str, str]
 Connector = Callable[[str, int, str], Awaitable[tuple[asyncio.StreamReader, asyncio.StreamWriter]]]
@@ -253,7 +254,7 @@ class HttpStream:
         except (OSError, asyncio.IncompleteReadError, asyncio.TimeoutError, ssl.SSLError, ValueError) as error:
             raise SourceCut("music.cut") from error
         finally:
-            await self.close()
+            self.writer.close()
 
     async def _chunked(self) -> AsyncGenerator[bytes, None]:
         while True:
@@ -378,10 +379,13 @@ async def ranged_chunks(
                 return
             raise SourceCut("music.cut") from error
         received = 0
-        async with contextlib.aclosing(stream.chunks()) as body:
-            async for data in body:
-                received += len(data)
-                yield data
+        try:
+            async with contextlib.aclosing(stream.chunks()) as body:
+                async for data in body:
+                    received += len(data)
+                    yield data
+        finally:
+            await stream.close()
         if stream.status == 200 or received == 0:
             return
         offset += received
@@ -483,11 +487,14 @@ async def _read_text(url: str, resolver: Resolver, connect: Connector, headers: 
     except InvalidArgument as error:
         raise SourceCut("music.cut") from error
     data = bytearray()
-    async with contextlib.aclosing(stream.chunks()) as body:
-        async for chunk in body:
-            data += chunk
-            if len(data) > PLAYLIST_BYTES_MAX:
-                raise SourceInvalid("music.web_no_audio")
+    try:
+        async with contextlib.aclosing(stream.chunks()) as body:
+            async for chunk in body:
+                data += chunk
+                if len(data) > PLAYLIST_BYTES_MAX:
+                    raise SourceInvalid("music.web_no_audio")
+    finally:
+        await stream.close()
     return data.decode("utf-8", "replace"), stream.url or url
 
 
@@ -496,9 +503,12 @@ async def _read_part(part: HlsPart, resolver: Resolver, connect: Connector, head
         stream = await open_stream(part.url, resolver, connect, headers=headers, byte_range=part.byte_range, url_max=STREAM_URL_MAX)
     except InvalidArgument as error:
         raise SourceCut("music.cut") from error
-    async with contextlib.aclosing(stream.chunks()) as body:
-        async for chunk in body:
-            yield chunk
+    try:
+        async with contextlib.aclosing(stream.chunks()) as body:
+            async for chunk in body:
+                yield chunk
+    finally:
+        await stream.close()
 
 
 async def hls_chunks(
@@ -544,6 +554,13 @@ async def hls_chunks(
         await sleep(min(HLS_REFRESH_MAX, max(HLS_REFRESH_MIN, playlist.target / 2)))
         text, base = await _read_text(url, resolver, connect, headers)
         playlist = parse_hls(text, base)
+
+
+async def shut(chunks: AsyncIterator[bytes] | None) -> None:
+    closer = getattr(chunks, "aclose", None)
+    if closer is not None:
+        with contextlib.suppress(SourceError, InvalidArgument, OSError, ValueError, VoiceError):
+            await closer()
 
 
 def is_ogg_opus(head: bytes) -> bool:
@@ -693,6 +710,7 @@ async def encoded(ffmpeg: str, args: list[str], feed: AsyncIterator[bytes] | Non
         finally:
             with contextlib.suppress(OSError, RuntimeError):
                 stdin.close()
+            await shut(feed)
 
     async def output() -> AsyncGenerator[bytes, None]:
         stdout = process.stdout
@@ -716,21 +734,42 @@ async def encoded(ffmpeg: str, args: list[str], feed: AsyncIterator[bytes] | Non
             raise failure[0] from None
         raise
     finally:
-        if not pumping.done():
-            pumping.cancel()
-        await asyncio.gather(pumping, return_exceptions=True)
-        if process.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                process.kill()
-        await process.wait()
-        if feed is not None:
-            closer = getattr(feed, "aclose", None)
-            if closer is not None:
-                await closer()
+        if not finished:
+            halt(process)
+        try:
+            await settle(pumping)
+        finally:
+            await reap(process)
     if failure:
         raise failure[0]
     if finished and process.returncode not in (0, None):
         raise SourceInvalid("music.ffmpeg_failed")
+
+
+def halt(process: asyncio.subprocess.Process) -> None:
+    if process.returncode is None:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+    stdin = process.stdin
+    if stdin is not None:
+        with contextlib.suppress(OSError, RuntimeError):
+            stdin.close()
+
+
+async def drained(process: asyncio.subprocess.Process) -> None:
+    stdout = process.stdout
+    if stdout is not None:
+        await stdout.read()
+    await process.wait()
+
+
+async def reap(process: asyncio.subprocess.Process, grace: float = REAP_GRACE) -> None:
+    try:
+        await within(drained(process), grace)
+    except (OSError, asyncio.TimeoutError):
+        halt(process)
+        with contextlib.suppress(OSError, asyncio.TimeoutError):
+            await within(drained(process), grace)
 
 
 @dataclass(frozen=True)
@@ -822,11 +861,12 @@ class Sources:
     async def _url(self, url: str, start_ms: int, volume: int, filter_name: str, encode: bool, silent: bool) -> AsyncGenerator[bytes, None]:
         stream = await open_stream(url, self.config.resolver, self.connect)
         ffmpeg = self.config.ffmpeg
+        raw = stream.chunks()
+        body: AsyncGenerator[bytes, None] | None = None
         try:
-            head, body = await sniffed(stream.chunks())
+            head, body = await sniffed(raw)
             opus = is_ogg_opus(head)
             if not opus and ffmpeg is None:
-                await body.aclose()
                 raise SourceInvalid("music.needs_ffmpeg")
             if (encode or not opus) and ffmpeg is not None:
                 source = encoded(ffmpeg, encoder_args(None, start_ms, volume if volume > 0 else VOLUME_DEFAULT, filter_name), body)
@@ -836,6 +876,8 @@ class Sources:
                 async for packet in packets:
                     yield OPUS_SILENCE if silent else packet
         finally:
+            await shut(body)
+            await shut(raw)
             await stream.close()
 
     def _web_chunks(self, stream: WebStream) -> AsyncGenerator[bytes, None]:
@@ -857,7 +899,8 @@ class Sources:
         modes = (True, False) if stream.codec == "opus" and not encode else (False,)
         for copy in modes:
             produced = 0
-            source = encoded(ffmpeg, web_args(copy, offset, volume if volume > 0 else VOLUME_DEFAULT, filter_name), self._web_chunks(stream))
+            chunks = self._web_chunks(stream)
+            source = encoded(ffmpeg, web_args(copy, offset, volume if volume > 0 else VOLUME_DEFAULT, filter_name), chunks)
             try:
                 async with contextlib.aclosing(source) as packets:
                     async for packet in packets:
@@ -867,6 +910,8 @@ class Sources:
             except SourceInvalid as error:
                 if not copy or produced or error.key != "music.not_opus":
                     raise
+            finally:
+                await shut(chunks)
 
 
 class Feed:
@@ -909,6 +954,7 @@ class Feed:
             self._error.__cause__ = error
         finally:
             self._first.set()
+            await shut(self._packets)
         await self._queue.put(None)
 
     async def start(self, timeout: float = FIRST_PACKET_TIMEOUT) -> None:
@@ -944,8 +990,7 @@ class Feed:
         return packet
 
     async def close(self) -> None:
+        if self._task is None:
+            await shut(self._packets)
+            return
         await settle(self._task, self._settle_step)
-        closer = getattr(self._packets, "aclose", None)
-        if closer is not None:
-            with contextlib.suppress(RuntimeError, SourceError, InvalidArgument, OSError):
-                await closer()

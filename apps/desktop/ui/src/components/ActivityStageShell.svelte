@@ -13,7 +13,7 @@
   import type { ActivityPhase, ActivitySession } from "../lib/activityState";
   import type { Id } from "../lib/api";
   import type { BridgeLayout } from "../lib/embeddedBridge";
-  import { gameRecords, isGameActivity } from "../lib/games/gameSync";
+  import { SKETCH_ACTIVITY, TRIVIA_ACTIVITY, gameRecords, isGameActivity } from "../lib/games/gameSync";
   import { displayName } from "../lib/format";
   import type { BoardTarget } from "../lib/panels";
   import { MANAGE_CHANNELS, grantsAny } from "../lib/permissions";
@@ -33,6 +33,8 @@
   const loadBoard = () => import("./WhiteboardRoom.svelte");
   const loadFrame = () => import("./EmbeddedActivityFrame.svelte");
   const loadGame = () => import("./activities/GameRoom.svelte");
+  const loadSketch = () => import("./activities/SketchRoom.svelte");
+  const loadTrivia = () => import("./activities/TriviaRoom.svelte");
 
   let { sessionId }: Props = $props();
 
@@ -367,6 +369,20 @@
             <WhiteboardRoom target={boardTarget} embedded compact={layout === "pip"} seat={seat.role} />
           {:catch}
             <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Tableau blanc indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+          {/await}
+        {:else if game && session.activity_id === SKETCH_ACTIVITY}
+          {#await loadSketch() then loaded}
+            {@const SketchRoom = loaded.default}
+            <SketchRoom {session} compact={layout === "pip"} />
+          {:catch}
+            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Jeu indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+          {/await}
+        {:else if game && session.activity_id === TRIVIA_ACTIVITY}
+          {#await loadTrivia() then loaded}
+            {@const TriviaRoom = loaded.default}
+            <TriviaRoom {session} compact={layout === "pip"} />
+          {:catch}
+            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Jeu indisponible hors ligne : reconnectez-vous puis réessayez.</p>
           {/await}
         {:else if game}
           {#await loadGame() then loaded}

@@ -14,8 +14,18 @@
 
   type Props = { resultId: Id };
   type Round = { winner: number | null; reason: string; aborted: boolean };
+  type Ranked = { userId: Id; score: number; rank: number };
+  type Party = {
+    kind: "sketch" | "trivia";
+    solo: boolean;
+    ranking: Ranked[];
+    count: number;
+    title: string | null;
+    source: string;
+  };
   type Summary = {
     kind: "connect4" | "chess";
+    bot: { seat: number; label: string } | null;
     seats: Id[];
     score: [number, number];
     series: Series;
@@ -31,7 +41,8 @@
     | { status: "loading" }
     | { status: "offline" }
     | { status: "missing" }
-    | { status: "ready"; sessionId: Id; live: boolean; summary: Summary; createdAt: number };
+    | { status: "ready"; sessionId: Id; live: boolean; summary: Summary; createdAt: number }
+    | { status: "party"; sessionId: Id; live: boolean; party: Party };
 
   let { resultId }: Props = $props();
 
@@ -41,9 +52,47 @@
 
   const selfId = $derived($app.user?.id ?? null);
 
-  function parse(value: unknown): Summary | null {
+  function parseParty(raw: Record<string, unknown>): Party | null {
+    if ((raw.kind !== "sketch" && raw.kind !== "trivia") || !Array.isArray(raw.ranking)) {
+      return null;
+    }
+    const ranking = raw.ranking
+      .map((entry) => (typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : null))
+      .filter((entry): entry is Record<string, unknown> => entry !== null && typeof entry.user_id === "string")
+      .map((entry) => ({
+        userId: String(entry.user_id),
+        score: typeof entry.score === "number" ? entry.score : 0,
+        rank: typeof entry.rank === "number" ? entry.rank : 1,
+      }));
+    const count = raw.kind === "sketch" ? raw.turns : raw.questions;
+    return {
+      kind: raw.kind,
+      solo: raw.solo === true,
+      ranking,
+      count: typeof count === "number" ? count : 0,
+      title: typeof raw.title === "string" ? raw.title : null,
+      source: typeof raw.source === "string" ? raw.source : "bank",
+    };
+  }
+
+  function isDuel(value: Summary | Party): value is Summary {
+    return value.kind === "connect4" || value.kind === "chess";
+  }
+
+  function parseBot(value: unknown): { seat: number; label: string } | null {
     const raw = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
-    if (raw === null || (raw.kind !== "connect4" && raw.kind !== "chess") || !Array.isArray(raw.seats) || raw.seats.length !== 2) {
+    return raw !== null && typeof raw.seat === "number" && typeof raw.label === "string" ? { seat: raw.seat, label: raw.label } : null;
+  }
+
+  function parse(value: unknown): Summary | Party | null {
+    const raw = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
+    if (raw === null) {
+      return null;
+    }
+    if (raw.kind === "sketch" || raw.kind === "trivia") {
+      return parseParty(raw);
+    }
+    if ((raw.kind !== "connect4" && raw.kind !== "chess") || !Array.isArray(raw.seats) || raw.seats.length !== 2) {
       return null;
     }
     const seats = raw.seats.map((seat) => String(seat));
@@ -61,6 +110,7 @@
       : [];
     return {
       kind: raw.kind,
+      bot: parseBot(raw.bot),
       seats,
       score: [score[0] ?? 0, score[1] ?? 0],
       series: raw.series === "bo3" || raw.series === "bo5" ? raw.series : "single",
@@ -85,16 +135,21 @@
       if (target !== resultId) {
         return;
       }
-      card =
-        body.result === null || body.result === undefined || summary === null || typeof body.result.session_id !== "string"
-          ? { status: "missing" }
-          : {
-              status: "ready",
-              sessionId: body.result.session_id,
-              live: body.live === true,
-              summary,
-              createdAt: typeof body.result.created_at === "number" ? body.result.created_at : 0,
-            };
+      const sessionId = body.result?.session_id;
+      const live = body.live === true;
+      if (summary === null || typeof sessionId !== "string") {
+        card = { status: "missing" };
+      } else if (!isDuel(summary)) {
+        card = { status: "party", sessionId, live, party: summary };
+      } else {
+        card = {
+          status: "ready",
+          sessionId,
+          live,
+          summary,
+          createdAt: typeof body.result?.created_at === "number" ? body.result.created_at : 0,
+        };
+      }
     } catch {
       if (target === resultId) {
         card = { status: "offline" };
@@ -106,12 +161,46 @@
     return displayName(findUser($app, userId), userId);
   }
 
+  function seatName(summary: Summary, seat: number): string {
+    return summary.bot !== null && summary.bot.seat === seat ? summary.bot.label : nameOf(summary.seats[seat] ?? "");
+  }
+
   function headline(summary: Summary): string {
     const series = summary.series !== "single";
     if (summary.winner === null) {
       return series ? "Série nulle" : "Partie nulle";
     }
-    return `${nameOf(summary.winner)} ${series ? "remporte la série" : "gagne"}`;
+    const seat = summary.seats.indexOf(summary.winner);
+    return `${seat >= 0 ? seatName(summary, seat) : nameOf(summary.winner)} ${series ? "remporte la série" : "gagne"}`;
+  }
+
+  function partyLabel(party: Party): string {
+    if (party.kind === "sketch") {
+      return `Sketch & Guess · ${party.count} dessin${party.count > 1 ? "s" : ""}`;
+    }
+    const origin = party.source === "import" && party.title !== null ? ` · ${party.title}` : party.source === "review" ? " · révision" : "";
+    return `Quiz · ${party.count} question${party.count > 1 ? "s" : ""}${origin}`;
+  }
+
+  function partyHeadline(party: Party): string {
+    const winners = party.ranking.filter((row) => row.rank === 1);
+    if (winners.length === 0) {
+      return "Partie terminée";
+    }
+    if (winners.length > 1) {
+      return `Égalité en tête : ${winners.map((row) => nameOf(row.userId)).join(", ")}`;
+    }
+    return `${nameOf(winners[0]?.userId ?? "")} remporte la partie`;
+  }
+
+  async function join(sessionId: Id): Promise<void> {
+    if (busy) {
+      return;
+    }
+    busy = true;
+    note = null;
+    note = await openActivity(sessionId, "player");
+    busy = false;
   }
 
   function recordOf(sessionId: Id, waitMs: number): Promise<GameRecord | null> {
@@ -204,6 +293,41 @@
     <p class="detail" role="status" data-testid="game-result-offline">Résultat indisponible hors ligne : reconnectez-vous puis réessayez.</p>
   {:else if card.status === "missing"}
     <p class="detail" role="status" data-testid="game-result-missing">Ce résultat n'existe plus ou ce salon ne vous est pas accessible.</p>
+  {:else if card.status === "party"}
+    {@const party = card.party}
+    <div class="head">
+      <span class="glyph" aria-hidden="true"><Icon name={party.kind === "sketch" ? "image" : "graduation"} size={20} /></span>
+      <div class="titles">
+        <p class="label">{partyLabel(party)}</p>
+        <p class="lead" data-testid="game-result-headline">{partyHeadline(party)}</p>
+      </div>
+    </div>
+    <ol class="podium" aria-label="Classement" data-testid="game-result-podium">
+      {#each party.ranking.slice(0, 5) as row (row.userId)}
+        <li class:first={row.rank === 1}>
+          <span class="place">{row.rank}</span>
+          {#if row.rank === 1}
+            <Icon name="crown" size={12} />
+          {/if}
+          <span class="name">{nameOf(row.userId)}</span>
+          <span class="points">{row.score} pts</span>
+        </li>
+      {/each}
+    </ol>
+    {#if party.ranking.length > 5}
+      <p class="detail">et {party.ranking.length - 5} autre{party.ranking.length - 5 > 1 ? "s" : ""} joueur{party.ranking.length - 5 > 1 ? "s" : ""}</p>
+    {/if}
+    {#if card.live}
+      {@const sessionId = card.sessionId}
+      <div class="actions">
+        <button type="button" class="button-quiet ui-compact" disabled={busy} data-testid="game-result-join" onclick={() => void join(sessionId)}>
+          Rejoindre la table
+        </button>
+      </div>
+    {/if}
+    {#if note !== null}
+      <p class="detail" role="status" data-testid="game-result-note">{note}</p>
+    {/if}
   {:else}
     {@const summary = card.summary}
     {@const seated = selfId !== null && summary.seats.includes(selfId)}
@@ -232,7 +356,7 @@
           {#if summary.winner === seat}
             <Icon name="crown" size={12} />
           {/if}
-          <span class="name">{nameOf(seat)}</span>
+          <span class="name">{seatName(summary, index)}</span>
           <span class="points">{scoreText(summary.score[index] ?? 0)}</span>
         </span>
       {/each}
@@ -242,7 +366,7 @@
         {#each summary.rounds as round, index (index)}
           <li>
             Manche {index + 1} :
-            {round.aborted ? "annulée" : round.winner === null ? "nulle" : nameOf(summary.seats[round.winner] ?? "")}
+            {round.aborted ? "annulée" : round.winner === null ? "nulle" : seatName(summary, round.winner)}
           </li>
         {/each}
       </ol>
@@ -380,5 +504,36 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+  }
+  .podium {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .podium li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 4px 8px;
+    border-radius: var(--rcord-radius-md);
+    background-color: var(--rcord-surface-inset);
+    color: var(--rcord-text-normal);
+  }
+  .podium li.first {
+    background-color: var(--rcord-bg-accent-soft);
+    color: var(--rcord-text-strong);
+  }
+  .podium .points {
+    font-size: var(--rcord-font-size-sm);
+  }
+  .place {
+    min-width: 2ch;
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-xs);
+    font-variant-numeric: tabular-nums;
   }
 </style>

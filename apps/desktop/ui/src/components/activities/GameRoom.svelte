@@ -41,7 +41,9 @@
   const hosting = $derived(session.host_id === selfId);
   const names = $derived.by((): [string, string] => {
     const seats = view?.seats ?? [];
-    return [nameOf(seats[0] ?? null), nameOf(seats[1] ?? null)];
+    const bot = view?.bot ?? null;
+    const label = (seat: number): string => (bot !== null && bot.seat === seat ? bot.label : nameOf(seats[seat] ?? null));
+    return [label(0), label(1)];
   });
   const whiteSeat = $derived(view?.kind === "chess" && typeof view.board?.white === "number" ? view.board.white : null);
   const turnSeat = $derived.by((): number | null => {
@@ -257,7 +259,9 @@
               {/if}
               <span class="who">
                 <span class="name">{names[seat]}{view.you === seat ? " (vous)" : ""}</span>
-                {#if turnSeat === seat}
+                {#if view.bot?.seat === seat && view.thinking && view.phase === "playing"}
+                  <span class="turn-tag" data-testid="game-bot-thinking">Réfléchit…</span>
+                {:else if turnSeat === seat}
                   <span class="turn-tag">{view.you === seat ? "À vous de jouer" : "Au trait"}</span>
                 {/if}
               </span>

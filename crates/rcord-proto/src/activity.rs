@@ -44,6 +44,11 @@ pub const WHITEBOARD_ACTIVITY: &str = "rcord:whiteboard";
 pub const WATCH_ACTIVITY: &str = "rcord:watch";
 pub const CONNECT4_ACTIVITY: &str = "rcord:connect4";
 pub const CHESS_ACTIVITY: &str = "rcord:chess";
+pub const SKETCH_ACTIVITY: &str = "rcord:sketch";
+pub const TRIVIA_ACTIVITY: &str = "rcord:trivia";
+pub const SKETCH_PLAYERS_MAX: u16 = 12;
+pub const TRIVIA_PLAYERS_MAX: u16 = 16;
+pub const QUIZ_IMPORT_MAX_BYTES: usize = 256 * 1024;
 
 pub const ACTIVITY_CHANNEL_BUSY_CODE: i32 = 40115;
 pub const ACTIVITY_CHANNEL_BUSY: &str =
@@ -320,10 +325,10 @@ pub fn native_catalog() -> Vec<ActivityCatalogEntry> {
             activity_id: CONNECT4_ACTIVITY.into(),
             name: "Puissance 4".into(),
             description:
-                "Alignez quatre jetons avant votre adversaire, en partie unique ou en série.".into(),
+                "Alignez quatre jetons avant votre adversaire ou contre un bot, en partie unique ou en série.".into(),
             kind: ActivityKind::Game,
             launch: ActivityLaunch::Session,
-            min_players: 2,
+            min_players: 1,
             max_players: 2,
             duration_minutes: Some(5),
             voice_only: false,
@@ -337,12 +342,46 @@ pub fn native_catalog() -> Vec<ActivityCatalogEntry> {
         ActivityCatalogEntry {
             activity_id: CHESS_ACTIVITY.into(),
             name: "Échecs".into(),
-            description: "Une partie d'échecs complète : pendules, coups anticipés, historique et export PGN.".into(),
+            description: "Une partie d'échecs complète contre un ami ou un bot : pendules, coups anticipés, historique et export PGN.".into(),
             kind: ActivityKind::Game,
             launch: ActivityLaunch::Session,
-            min_players: 2,
+            min_players: 1,
             max_players: 2,
             duration_minutes: Some(15),
+            voice_only: false,
+            spectators: true,
+            single_per_channel: false,
+            application_id: None,
+            entry_url: None,
+            origin: None,
+            icon_url: None,
+        },
+        ActivityCatalogEntry {
+            activity_id: SKETCH_ACTIVITY.into(),
+            name: "Sketch & Guess".into(),
+            description: "Dessinez un mot, faites-le deviner, ou entraînez-vous seul contre la montre.".into(),
+            kind: ActivityKind::Game,
+            launch: ActivityLaunch::Session,
+            min_players: 1,
+            max_players: SKETCH_PLAYERS_MAX,
+            duration_minutes: Some(20),
+            voice_only: false,
+            spectators: true,
+            single_per_channel: false,
+            application_id: None,
+            entry_url: None,
+            origin: None,
+            icon_url: None,
+        },
+        ActivityCatalogEntry {
+            activity_id: TRIVIA_ACTIVITY.into(),
+            name: "Quiz".into(),
+            description: "Questions de culture générale en solo ou à plusieurs, ou votre propre quiz importé.".into(),
+            kind: ActivityKind::Game,
+            launch: ActivityLaunch::Session,
+            min_players: 1,
+            max_players: TRIVIA_PLAYERS_MAX,
+            duration_minutes: Some(10),
             voice_only: false,
             spectators: true,
             single_per_channel: false,
@@ -355,7 +394,10 @@ pub fn native_catalog() -> Vec<ActivityCatalogEntry> {
 }
 
 pub fn native_game(activity_id: &str) -> bool {
-    activity_id == CONNECT4_ACTIVITY || activity_id == CHESS_ACTIVITY
+    matches!(
+        activity_id,
+        CONNECT4_ACTIVITY | CHESS_ACTIVITY | SKETCH_ACTIVITY | TRIVIA_ACTIVITY
+    )
 }
 
 pub fn game_result_link(result_id: Snowflake) -> String {
@@ -476,6 +518,12 @@ pub enum GameError {
     Disabled,
     TooManyPremoves,
     NoClaim,
+    InvalidWords,
+    BotUnavailable,
+    NotDrawer,
+    AlreadyAnswered,
+    CanvasFull,
+    NothingToReview,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -787,7 +835,9 @@ mod tests {
                 WHITEBOARD_ACTIVITY,
                 WATCH_ACTIVITY,
                 CONNECT4_ACTIVITY,
-                CHESS_ACTIVITY
+                CHESS_ACTIVITY,
+                SKETCH_ACTIVITY,
+                TRIVIA_ACTIVITY
             ]
         );
         assert!(catalog
@@ -800,9 +850,11 @@ mod tests {
         for game in &catalog[2..] {
             assert!(native_game(&game.activity_id), "{}", game.activity_id);
             assert_eq!(game.kind, ActivityKind::Game);
-            assert_eq!((game.min_players, game.max_players), (2, 2));
+            assert_eq!(game.min_players, 1, "{} opens solo", game.activity_id);
             assert!(game.spectators && !game.voice_only && !game.single_per_channel);
         }
+        let ceilings: Vec<u16> = catalog[2..].iter().map(|game| game.max_players).collect();
+        assert_eq!(ceilings, vec![2, 2, SKETCH_PLAYERS_MAX, TRIVIA_PLAYERS_MAX]);
         assert!(!native_game(WHITEBOARD_ACTIVITY));
         assert_eq!(game_result_link(Snowflake::from_u64(77)), "rcord://game/77");
     }

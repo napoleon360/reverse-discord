@@ -5,7 +5,7 @@
   import { timeControlFamily, timeControlLabel } from "../../lib/games/chessView";
   import { TURN_CHOICES } from "../../lib/games/connect4View";
   import { seriesLabel } from "../../lib/games/gameSync";
-  import type { GameOptions, GameView, Opening, Series } from "../../lib/games/gameSync";
+  import type { BotLevel, GameOptions, GameView, Opening, Series } from "../../lib/games/gameSync";
   import Icon from "../Icon.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
 
@@ -61,7 +61,11 @@
   const spectators = $derived(session.participants.length - players.length);
   const connected = $derived(players.filter((entry) => entry.connected !== false));
   const hostPlays = $derived(connected.some((entry) => entry.user_id === session.host_id));
-  const startable = $derived(editable && connected.length === 2 && hostPlays);
+  const solo = $derived(view.options.bot !== null);
+  const chosenLevel = $derived(view.bot_levels.find((level) => level.key === view.options.bot) ?? null);
+  const startable = $derived(
+    editable && hostPlays && (solo ? chosenLevel?.available === true : connected.length === 2),
+  );
   const rules = $derived(view.options.rules);
   const base = $derived(typeof rules.base_s === "number" ? rules.base_s : 600);
   const increment = $derived(typeof rules.increment_s === "number" ? rules.increment_s : 0);
@@ -84,6 +88,9 @@
     if (!hostPlays) {
       return "L'hôte doit être installé comme joueur pour lancer la partie.";
     }
+    if (solo) {
+      return chosenLevel?.available === true ? "" : "Choisissez un niveau de bot disponible.";
+    }
     if (connected.length < 2) {
       return "Il manque un adversaire : invitez quelqu'un, ou un spectateur peut rejoindre comme joueur.";
     }
@@ -105,10 +112,34 @@
       series: view.options.series,
       opening: view.options.opening,
       announce: view.options.announce,
+      bot: view.options.bot,
       ...patch,
       rules: { ...view.options.rules, ...rulesPatch },
     };
     send({ type: "configure", options });
+  }
+
+  function levelNote(level: BotLevel): string {
+    if (level.available) {
+      return level.engine === "stockfish" ? "Stockfish" : "Moteur rcord";
+    }
+    return level.note === "out_of_range" ? "Hors de la plage du moteur installé" : "Nécessite Stockfish sur le serveur";
+  }
+
+  function levelName(level: BotLevel): string {
+    return chess ? `${level.key} Elo` : level.label.replace(/^Bot rcord \((.*)\)$/, "$1");
+  }
+
+  function pickOpponent(useBot: boolean): void {
+    if (!useBot) {
+      configure({ bot: null });
+      return;
+    }
+    const preferred = chess ? "800" : "medium";
+    const level = view.bot_levels.find((entry) => entry.key === preferred && entry.available) ?? view.bot_levels.find((entry) => entry.available);
+    if (level !== undefined) {
+      configure({ bot: level.key });
+    }
   }
 
   function applyCustom(event: SubmitEvent): void {
@@ -146,7 +177,11 @@
   <div class="head">
     <h3 id="game-lobby-title">{chess ? "Préparer la partie d'échecs" : "Préparer la partie de Puissance 4"}</h3>
     <p class="ui-hint">
-      {hosting ? "Réglez la partie puis lancez-la quand vos deux joueurs sont là." : "Seul l'hôte règle et lance la partie : les options s'affichent ici en direct."}
+      {#if solo}
+        {hosting ? "Partie en solo contre un bot : les autres participants la regardent en spectateurs." : "L'hôte joue contre un bot : vous regarderez la partie en spectateur."}
+      {:else}
+        {hosting ? "Réglez la partie puis lancez-la quand vos deux joueurs sont là." : "Seul l'hôte règle et lance la partie : les options s'affichent ici en direct."}
+      {/if}
     </p>
   </div>
 
@@ -189,6 +224,38 @@
     </div>
 
     <div class="options" data-testid="game-options">
+      <fieldset disabled={!editable} data-testid="game-opponent">
+        <legend>Adversaire</legend>
+        <div class="choices">
+          <label class="ui-choice">
+            <input type="radio" name="game-opponent" checked={!solo} data-testid="game-opponent-human" onchange={() => pickOpponent(false)} />
+            Humain contre humain
+          </label>
+          <label class="ui-choice">
+            <input type="radio" name="game-opponent" checked={solo} data-testid="game-opponent-bot" onchange={() => pickOpponent(true)} />
+            Solo contre un bot
+          </label>
+        </div>
+        {#if solo}
+          <div class="levels" role="radiogroup" aria-label="Niveau du bot" data-testid="game-bot-levels">
+            {#each view.bot_levels as level (level.key)}
+              <label class="ui-choice level" class:unavailable={!level.available} data-testid={`game-bot-${level.key}`} data-available={level.available}>
+                <input
+                  type="radio"
+                  name="game-bot-level"
+                  value={level.key}
+                  checked={view.options.bot === level.key}
+                  disabled={!editable || !level.available}
+                  onchange={() => configure({ bot: level.key })}
+                />
+                <span class="level-name">{levelName(level)}</span>
+                <span class="level-note">{levelNote(level)}</span>
+              </label>
+            {/each}
+          </div>
+        {/if}
+      </fieldset>
+
       <fieldset disabled={!editable}>
         <legend>Format</legend>
         <div class="choices">
@@ -452,6 +519,29 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+  }
+  .levels {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .level {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 6px;
+    min-width: 0;
+  }
+  .level-name {
+    font-variant-numeric: tabular-nums;
+  }
+  .level-note {
+    grid-column: 2;
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-xs);
+  }
+  .level.unavailable .level-name {
+    color: var(--rcord-text-muted);
   }
   .family {
     display: flex;

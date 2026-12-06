@@ -1,3 +1,4 @@
+use super::bots::{BotAnswer, BotJob, Connect4Bot, Engines, LevelInfo};
 use super::clock::Countdown;
 use super::duel::{Outcome, Rules, Step};
 use rcord_proto::activity::GameError;
@@ -249,6 +250,44 @@ impl Rules for Connect4 {
             .collect()
     }
 
+    fn bot_levels(_engines: &Engines) -> Vec<LevelInfo> {
+        Connect4Bot::levels()
+    }
+
+    fn bot_job(&self, seat: usize, level: &str, _now: Instant) -> Option<BotJob> {
+        if self.over || self.turn != seat {
+            return None;
+        }
+        let bot = Connect4Bot::parse(level)?;
+        let budget = self
+            .limit
+            .map_or(bot.budget(), |limit| bot.budget().min(limit / 4));
+        Some(BotJob::Connect4 {
+            cells: Box::new(self.grid),
+            seat,
+            bot,
+            budget,
+        })
+    }
+
+    fn bot_auto(&mut self, _seat: usize, _now: Instant) -> Option<Step> {
+        None
+    }
+
+    fn bot_apply(
+        &mut self,
+        seat: usize,
+        answer: &BotAnswer,
+        now: Instant,
+    ) -> Result<Step, GameError> {
+        match answer {
+            BotAnswer::Column(column) => self.drop_disc(seat, *column, false, now),
+            BotAnswer::Move(_) | BotAnswer::Draw(_) | BotAnswer::Failed => {
+                Err(GameError::Malformed)
+            }
+        }
+    }
+
     fn moves(&self) -> usize {
         self.discs.len()
     }
@@ -411,11 +450,14 @@ mod tests {
     #[test]
     fn a_best_of_three_alternates_the_first_player_and_a_rematch_swaps_it_again() {
         let start = Instant::now();
-        let mut duel = Duel::<Connect4>::new(&json!({
-            "series": "bo3",
-            "opening": "host",
-            "rules": { "turn_s": 0 }
-        }));
+        let mut duel = Duel::<Connect4>::new(
+            &json!({
+                "series": "bo3",
+                "opening": "host",
+                "rules": { "turn_s": 0 }
+            }),
+            Engines::default(),
+        );
         let seated = table(start, &[ALICE, BOB], &[CAROL]);
         assert_eq!(
             duel.apply(BOB, &json!({ "type": "start" }), &seated),
@@ -541,11 +583,14 @@ mod tests {
     #[test]
     fn a_best_of_five_counts_half_points_and_stops_once_clinched() {
         let start = Instant::now();
-        let mut duel = Duel::<Connect4>::new(&json!({
-            "series": "bo5",
-            "opening": "host",
-            "rules": { "turn_s": 0 }
-        }));
+        let mut duel = Duel::<Connect4>::new(
+            &json!({
+                "series": "bo5",
+                "opening": "host",
+                "rules": { "turn_s": 0 }
+            }),
+            Engines::default(),
+        );
         let mut at = table(start, &[ALICE, BOB], &[]);
         act(&mut duel, ALICE, json!({ "type": "start" }), &at);
         let plan = [Some(BOB), None, Some(BOB), Some(BOB)];
@@ -597,7 +642,10 @@ mod tests {
     #[test]
     fn a_resignation_a_departure_and_the_lobby_close_the_match_cleanly() {
         let start = Instant::now();
-        let mut duel = Duel::<Connect4>::new(&json!({ "opening": "guest", "announce": false }));
+        let mut duel = Duel::<Connect4>::new(
+            &json!({ "opening": "guest", "announce": false }),
+            Engines::default(),
+        );
         let seated = table(start, &[ALICE, BOB], &[]);
         act(&mut duel, ALICE, json!({ "type": "start" }), &seated);
         assert_eq!(duel.state_for(ALICE, 0, &seated)["starter"], 1);
@@ -644,7 +692,8 @@ mod tests {
     #[test]
     fn lobby_options_are_validated_and_mirrored() {
         let start = Instant::now();
-        let mut duel = Duel::<Connect4>::new(&json!({ "rules": { "turn_s": 7 } }));
+        let mut duel =
+            Duel::<Connect4>::new(&json!({ "rules": { "turn_s": 7 } }), Engines::default());
         assert_eq!(
             duel.options()["rules"]["turn_s"],
             30,

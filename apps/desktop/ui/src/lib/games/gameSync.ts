@@ -3,9 +3,11 @@ import type { Id } from "../api";
 
 export const CONNECT4_ACTIVITY = "rcord:connect4";
 export const CHESS_ACTIVITY = "rcord:chess";
-export const GAME_ACTIVITIES: readonly string[] = [CONNECT4_ACTIVITY, CHESS_ACTIVITY];
+export const SKETCH_ACTIVITY = "rcord:sketch";
+export const TRIVIA_ACTIVITY = "rcord:trivia";
+export const GAME_ACTIVITIES: readonly string[] = [CONNECT4_ACTIVITY, CHESS_ACTIVITY, SKETCH_ACTIVITY, TRIVIA_ACTIVITY];
 
-export type GameKind = "connect4" | "chess";
+export type GameKind = "connect4" | "chess" | "sketch" | "trivia";
 export type GamePhase = "lobby" | "playing" | "round_over" | "match_over";
 export type Series = "single" | "bo3" | "bo5";
 export type Opening = "host" | "guest" | "random";
@@ -24,8 +26,13 @@ export type GameOptions = {
   series: Series;
   opening: Opening;
   announce: boolean;
+  bot: string | null;
   rules: Record<string, unknown>;
 };
+
+export type BotLevel = { key: string; label: string; engine: string; available: boolean; note: string | null };
+
+export type BotSeat = { seat: number; level: string; label: string };
 
 export type GameView = {
   kind: GameKind;
@@ -44,6 +51,10 @@ export type GameView = {
   concluded: MatchResult | null;
   next_round_ms: number | null;
   board: Record<string, unknown> | null;
+  bot: BotSeat | null;
+  bot_levels: BotLevel[];
+  thinking: boolean;
+  settings: Record<string, unknown>;
 };
 
 export type GameRecord = {
@@ -91,9 +102,32 @@ function parseOptions(value: unknown): GameOptions {
     series,
     opening,
     announce: raw.announce !== false,
+    bot: typeof raw.bot === "string" ? raw.bot : null,
     rules: asObject(raw.rules) ?? {},
   };
 }
+
+function parseBot(value: unknown): BotSeat | null {
+  const raw = asObject(value);
+  return raw !== null && typeof raw.seat === "number" && typeof raw.level === "string" && typeof raw.label === "string"
+    ? { seat: raw.seat, level: raw.level, label: raw.label }
+    : null;
+}
+
+function parseLevels(value: unknown): BotLevel[] {
+  return (Array.isArray(value) ? value : [])
+    .map((entry) => asObject(entry))
+    .filter((entry): entry is Record<string, unknown> => entry !== null && typeof entry.key === "string" && typeof entry.label === "string")
+    .map((entry) => ({
+      key: String(entry.key),
+      label: String(entry.label),
+      engine: typeof entry.engine === "string" ? entry.engine : "house",
+      available: entry.available === true,
+      note: typeof entry.note === "string" ? entry.note : null,
+    }));
+}
+
+const KINDS: readonly GameKind[] = ["connect4", "chess", "sketch", "trivia"];
 
 function parseRound(value: unknown): RoundResult | null {
   const raw = asObject(value);
@@ -111,7 +145,8 @@ function parseRound(value: unknown): RoundResult | null {
 
 export function parseView(value: unknown): GameView | null {
   const raw = asObject(value);
-  if (raw === null || (raw.kind !== "connect4" && raw.kind !== "chess")) {
+  const kind = KINDS.find((entry) => entry === raw?.kind);
+  if (raw === null || kind === undefined) {
     return null;
   }
   const phases: GamePhase[] = ["lobby", "playing", "round_over", "match_over"];
@@ -121,7 +156,7 @@ export function parseView(value: unknown): GameView | null {
   }
   const concluded = asObject(raw.concluded);
   return {
-    kind: raw.kind,
+    kind,
     phase,
     options: parseOptions(raw.options),
     seats: Array.isArray(raw.seats) ? raw.seats.filter((seat): seat is Id => typeof seat === "string") : [],
@@ -144,11 +179,16 @@ export function parseView(value: unknown): GameView | null {
         : null,
     next_round_ms: typeof raw.next_round_ms === "number" ? raw.next_round_ms : null,
     board: asObject(raw.board),
+    bot: parseBot(raw.bot),
+    bot_levels: parseLevels(raw.bot_levels),
+    thinking: raw.thinking === true,
+    settings: asObject(raw.options) ?? {},
   };
 }
 
 export function mergeGameState(previous: GameRecord | undefined, payload: GameStatePayload, now: number): Merge | null {
-  const view = parseView(payload.game);
+  const delta = asObject(payload.game)?.delta === true;
+  const view = delta ? (previous?.view ?? null) : parseView(payload.game);
   if (view === null) {
     return null;
   }
@@ -161,11 +201,11 @@ export function mergeGameState(previous: GameRecord | undefined, payload: GameSt
   const entries = Array.isArray(block.entries)
     ? block.entries.map((entry) => asObject(entry)).filter((entry): entry is Record<string, unknown> => entry !== null)
     : [];
-  const base = previous !== undefined && previous.journalRound === round ? previous.journal : from === 0 ? [] : null;
+  const base = previous !== undefined && previous.journalRound === round ? previous.journal : from === 0 && !delta ? [] : null;
   let journal: Record<string, unknown>[];
   let sync = false;
   if (base === null || from > base.length) {
-    journal = base ?? [];
+    journal = base ?? previous?.journal ?? [];
     sync = true;
   } else {
     journal = base.slice(0, from).concat(entries);
@@ -176,8 +216,8 @@ export function mergeGameState(previous: GameRecord | undefined, payload: GameSt
       rev: payload.rev,
       view,
       journal,
-      journalRound: round,
-      receivedAt: now,
+      journalRound: delta && sync && previous !== undefined ? previous.journalRound : round,
+      receivedAt: delta && previous !== undefined ? previous.receivedAt : now,
     },
     changed: true,
     sync,
@@ -238,6 +278,12 @@ const ERRORS: Record<string, string> = {
   disabled: "Cette option n'est pas activée pour cette partie.",
   too_many_premoves: "Cinq coups anticipés au plus.",
   no_claim: "Aucune nulle n'est réclamable dans cette position.",
+  bot_unavailable: "Ce niveau de bot n'est pas disponible sur ce serveur.",
+  invalid_words: "Mots refusés : 2 à 30 lettres chacun, sans chiffres ni balises, 100 au plus.",
+  not_drawer: "Seul le dessinateur peut faire cela.",
+  already_answered: "Votre réponse est déjà verrouillée.",
+  canvas_full: "Le dessin a atteint sa taille maximale.",
+  nothing_to_review: "Aucune erreur à réviser : toutes les réponses étaient justes.",
 };
 
 export function describeGameError(error: string): string {
@@ -282,6 +328,7 @@ const ENDINGS: Record<string, string> = {
   timeout_vs_insufficient: "temps écoulé contre matériel insuffisant",
   aborted: "partie annulée",
   first_move_timeout: "premier coup non joué à temps",
+  engine_failure: "le moteur du bot n'a pas répondu",
 };
 
 export function endingText(reason: string): string {

@@ -151,6 +151,13 @@ try {
       }
       if ($ready) { Write-Host "Nex, the official bot, was started by rcord-server and synchronised its commands." } else { Write-Host "Nex did not report ready within 60 s: see $serverLog and $serverLog.err." }
     }
+    $stockfish = [Environment]::GetEnvironmentVariable("RCORD_STOCKFISH_PATH")
+    if ([string]::IsNullOrWhiteSpace($stockfish)) { $stockfish = Get-Command stockfish -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object { $_.Source } }
+    if ($stockfish -and (Test-Path -LiteralPath $stockfish -PathType Leaf)) {
+      Write-Host "Stockfish: $stockfish, the chess bots from 1350 to 2400 Elo are available."
+    } else {
+      Write-Host "Stockfish not found (RCORD_STOCKFISH_PATH or PATH): the chess bots from 1350 to 2400 Elo stay disabled; the 400 and 800 Elo bots and the Connect Four bots work without it."
+    }
     $warnings = @(Get-Content "$serverLog.err", $serverLog -ErrorAction SilentlyContinue | Select-String -SimpleMatch -Pattern "WARN" | ForEach-Object { $_.Line })
     $warnings | ForEach-Object { Write-Host "server: $_" }
   } else {

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Final
 
-from rcord_bot import ErrorCodes, Permissions, RcordApiError
+from rcord_bot import ErrorCodes, Permissions, RcordApiError, RcordNetworkError, WebSocketClosed
 from rcord_bot.models import CommandChoice, Message
 from rcord_bot.builders import ActionRowBuilder, EmbedBuilder
 
@@ -18,6 +19,7 @@ from ..core.music_store import IDLE_MAX, IDLE_MIN, NAME_MAX, MusicStore, Playlis
 from ..core.parsers import fold
 from ..core.player import BotVoice, Player, VoicePort
 from ..core.sections import ConfigSection
+from ..core.waiting import within
 from ..core.ytdlp import PLAYLIST_MAX, QUERY_MAX, SEARCH_MAX, SEARCH_PREFIXES, WebEntry, WebMusic, web_page
 from ..ui import Choice, Field, Panel, button, buttons, card, category_color, clip, close_button, confirm, lines, menu, modal, notice, pager, paginate, public_id, role_menu, text_field
 
@@ -42,6 +44,8 @@ LOOP_EMOJIS: Final[dict[str, str]] = {"off": "➡️", "track": "🔂", "queue":
 SEARCH_SOURCES: Final[tuple[str, ...]] = tuple(SEARCH_PREFIXES)
 SEARCHES_MAX: Final = 500
 COVERS_MAX: Final = 500
+LEAVE_GRACE: Final = 2.0
+RETIRE_GRACE: Final = 3.0
 
 
 @dataclass(frozen=True)
@@ -412,7 +416,7 @@ class MusicCog:
         panel = self.retired(guild_id, key)
         try:
             await self.outbox.edit(channel_id, message_id, "", embeds=panel.embeds, components=[], allowed=AllowedMentions.nobody())
-        except RcordApiError as error:
+        except (RcordApiError, RcordNetworkError) as error:
             self.log.info("old music controller of %s not retired: %s", guild_id, error)
 
     async def answer_click(self, ctx: Context, player: Player) -> None:
@@ -501,14 +505,18 @@ class MusicCog:
         if player is None:
             return
         await player.shutdown()
-        link = player.link
-        if link is not None and not link.closed:
-            try:
-                await link.disconnect()
-            except RcordApiError as error:
-                self.log.info("leaving voice in %s failed: %s", guild_id, error)
+        await self.leave(player)
         self.dirty.discard(guild_id)
         await self.retire(guild_id, (player.text_channel_id, player.controller_id), key)
+
+    async def leave(self, player: Player) -> None:
+        link = player.link
+        if link is None or link.closed:
+            return
+        try:
+            await within(link.disconnect(), LEAVE_GRACE)
+        except (RcordApiError, RcordNetworkError, WebSocketClosed, OSError, asyncio.TimeoutError) as error:
+            self.log.info("leaving voice in %s failed: %r", player.guild_id, error)
 
     async def idle_check(self) -> None:
         now = self.clock()
@@ -1182,8 +1190,31 @@ class MusicCog:
         await ctx.replace(await self.section_panel(ctx, await self.set_volume(ctx, volume)))
 
     async def shutdown(self) -> None:
-        for guild_id in list(self.players):
-            await self.disconnect(guild_id, "music.left")
+        players = list(self.players.values())
+        self.players.clear()
+        for player in players:
+            self.dirty.discard(player.guild_id)
+        stopped = await asyncio.gather(*(player.shutdown() for player in players), return_exceptions=True)
+        for player, outcome in zip(players, stopped):
+            if isinstance(outcome, Exception):
+                self.log.error("music player of %s did not stop cleanly", player.guild_id, exc_info=outcome)
+        left = await asyncio.gather(*(self.leave(player) for player in players), return_exceptions=True)
+        self.report(players, left, "leaving voice in %s failed")
+        retiring = asyncio.gather(
+            *(self.retire(player.guild_id, (player.text_channel_id, player.controller_id), "music.left") for player in players),
+            return_exceptions=True,
+        )
+        try:
+            retired = await within(retiring, RETIRE_GRACE)
+        except asyncio.TimeoutError:
+            self.log.info("%d old music controller(s) left unchanged, the instance did not answer in time", len(players))
+            return
+        self.report(players, retired, "old music controller of %s not retired")
+
+    def report(self, players: list[Player], outcomes: list[None | BaseException], message: str) -> None:
+        for player, outcome in zip(players, outcomes):
+            if isinstance(outcome, Exception):
+                self.log.error(message, player.guild_id, exc_info=outcome)
 
 
 def setup(host: Host) -> None:

@@ -65,8 +65,11 @@
     min-width: 0;
     padding: var(--rcord-space-1) 0;
   }
-  .row.disabled {
+  .row.disabled .track {
     opacity: var(--rcord-state-disabled-opacity);
+  }
+  .row.disabled .label {
+    color: var(--rcord-text-muted);
   }
   .text {
     display: flex;

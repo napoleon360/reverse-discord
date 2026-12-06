@@ -71,6 +71,12 @@
     if (entry.activity_id === "rcord:connect4") {
       return "grid";
     }
+    if (entry.activity_id === "rcord:sketch") {
+      return "image";
+    }
+    if (entry.activity_id === "rcord:trivia") {
+      return "graduation";
+    }
     return entry.kind === "application" ? "sparkle" : "gamepad";
   }
 

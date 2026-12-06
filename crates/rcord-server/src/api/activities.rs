@@ -1,15 +1,17 @@
 use super::activity_apps;
-use crate::activities::games::chess;
+use crate::activities::games::{chess, trivia};
 use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::activities::{
     self, Conclusion, JoinRefusal, Launch, LaunchRefusal, Place, Replace, UpdateRefusal,
 };
 use crate::state::AppState;
-use axum::extract::{Path, State};
-use axum::routing::{get, patch, post};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use rcord_db::repos::{activity_results, dms, friends, roles, users};
+use rcord_proto::activity::GameError;
 use rcord_proto::activity::{
     activity_link, game_result_link, native_catalog, ActiveActivities, ActivityCard,
     ActivityCatalog, ActivityCatalogEntry, ActivityCode, ActivityEnd, ActivityIdentity,
@@ -20,7 +22,7 @@ use rcord_proto::activity::{
     ACTIVITY_FULL_CODE, ACTIVITY_GAME_IN_PROGRESS, ACTIVITY_GAME_IN_PROGRESS_CODE, ACTIVITY_LIMIT,
     ACTIVITY_LIMIT_CODE, ACTIVITY_NOT_IN_VOICE, ACTIVITY_NOT_IN_VOICE_CODE, ACTIVITY_PLAYERS_MIN,
     ACTIVITY_UNAVAILABLE, ACTIVITY_UNAVAILABLE_CODE, CHESS_ACTIVITY, GAME_SUMMARY_MAX_BYTES,
-    WHITEBOARD_ACTIVITY,
+    QUIZ_IMPORT_MAX_BYTES, TRIVIA_ACTIVITY, WHITEBOARD_ACTIVITY,
 };
 use rcord_proto::ids::{ChannelId, GuildId, Snowflake, UserId};
 use rcord_proto::rest::{ChannelType, CreateMessageRequest};
@@ -60,6 +62,10 @@ pub fn routes() -> Router<AppState> {
         .route("/activities/{session_id}/join", post(join))
         .route("/activities/{session_id}/leave", post(leave))
         .route("/activities/{session_id}/pgn", get(pgn))
+        .route(
+            "/activities/{session_id}/quiz",
+            put(import_quiz).layer(DefaultBodyLimit::max(QUIZ_IMPORT_MAX_BYTES + 1)),
+        )
         .route("/activities/{session_id}/settings", patch(settings))
         .route("/activities/{session_id}/invite", post(invite))
         .route("/activities/{session_id}/authorize", post(authorize))
@@ -252,7 +258,22 @@ async fn player_names(state: &AppState, summary: &Value) -> [String; 2] {
         .and_then(|seats| serde_json::from_value(seats.clone()).ok())
         .unwrap_or_default();
     let mut names = [String::from("?"), String::from("?")];
-    for (name, user_id) in names.iter_mut().zip(seats) {
+    let bot = summary.get("bot").and_then(|bot| {
+        let seat = bot
+            .get("seat")
+            .and_then(Value::as_u64)
+            .and_then(|seat| usize::try_from(seat).ok())
+            .filter(|seat| *seat < 2)?;
+        let label = bot.get("label").and_then(Value::as_str)?;
+        Some((seat, label.to_string()))
+    });
+    for (seat, (name, user_id)) in names.iter_mut().zip(seats).enumerate() {
+        if let Some((bot_seat, label)) = &bot {
+            if *bot_seat == seat {
+                name.clone_from(label);
+                continue;
+            }
+        }
         if let Ok(Some(user)) = users::find_by_id(&state.db.pool, user_id).await {
             *name = user.username;
         }
@@ -566,6 +587,53 @@ pub async fn leave(
         super::whiteboard::reseat(&state, session.channel_id, session.guild_id, user.id).await;
     }
     Ok("ok")
+}
+
+pub async fn import_quiz(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(session_id): Path<u64>,
+    body: Bytes,
+) -> AppResult<Json<Value>> {
+    let session = found(&state, session_id)?;
+    let visible = seated(&session, user.id).is_some()
+        || sees(&state, session.channel_id, session.guild_id, user.id).await;
+    if session.activity_id != TRIVIA_ACTIVITY || !visible {
+        return Err(AppError::NotFound);
+    }
+    if session.host_id != user.id {
+        return Err(AppError::Forbidden);
+    }
+    state.throttle(
+        &format!("activity-change:{}", user.id),
+        CHANGE_LIMIT,
+        WINDOW,
+    )?;
+    if body.len() > QUIZ_IMPORT_MAX_BYTES {
+        return Err(AppError::BadRequest("too_large".into()));
+    }
+    let text = std::str::from_utf8(&body).map_err(|_| AppError::BadRequest("utf8".into()))?;
+    let quiz = trivia::parse_import(text).map_err(|problem| {
+        AppError::BadRequest(match problem.question {
+            Some(number) => format!("{}@{number}", problem.code),
+            None => problem.code.to_string(),
+        })
+    })?;
+    let effects = state
+        .activities
+        .import(session.session_id, user.id, text, Instant::now())
+        .ok_or(AppError::NotFound)?
+        .map_err(|error| match error {
+            GameError::NotHost | GameError::NotAPlayer => AppError::Forbidden,
+            GameError::WrongPhase => {
+                refusal(ACTIVITY_GAME_IN_PROGRESS_CODE, ACTIVITY_GAME_IN_PROGRESS)
+            }
+            _ => AppError::BadRequest("schema".into()),
+        })?;
+    activities::publish(&state, effects);
+    Ok(Json(
+        json!({ "title": quiz.title, "count": quiz.questions.len() }),
+    ))
 }
 
 pub async fn settings(

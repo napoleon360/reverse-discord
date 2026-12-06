@@ -81,6 +81,8 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     }
     state.connections = Arc::new(crate::connections::ConnectionService::from_env()?);
     report_connections(&state.connections);
+    state.engines = Arc::new(crate::activities::games::bots::BotService::detect().await);
+    state.activities.set_engines(state.engines.engines());
     let system_id = crate::system::ensure(&state).await?;
     let official = match crate::official_bot::prepare(
         &state,

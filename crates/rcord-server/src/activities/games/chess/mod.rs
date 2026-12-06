@@ -1,6 +1,7 @@
 pub mod board;
 pub mod notation;
 
+use super::bots::{BotAnswer, BotJob, ChessBot, Engines, LevelInfo};
 use super::clock::{millis, Clock, Countdown};
 use super::duel::{Outcome, Rules, Step};
 use board::{square_name, Color, Move, Position, Uci};
@@ -14,6 +15,9 @@ pub const BASE_MAX_S: u32 = 10_800;
 pub const INCREMENT_MAX_S: u32 = 60;
 pub const PREMOVES_MAX: usize = 5;
 pub const PREMOVE_COST: Duration = Duration::from_millis(100);
+pub const BOT_THINK_MIN: Duration = Duration::from_millis(50);
+pub const BOT_THINK_MAX: Duration = Duration::from_millis(500);
+pub const BOT_CLOCK_SHARE: u32 = 30;
 
 const fn default_base() -> u32 {
     600
@@ -713,6 +717,59 @@ impl Rules for Chess {
             "fen": self.position.fen(),
         })
     }
+
+    fn bot_levels(engines: &Engines) -> Vec<LevelInfo> {
+        ChessBot::levels(engines)
+    }
+
+    fn bot_job(&self, seat: usize, level: &str, now: Instant) -> Option<BotJob> {
+        if self.over {
+            return None;
+        }
+        let bot = ChessBot::parse(level)?;
+        let color = self.color_of(seat);
+        if self.draw_offer == Some(color.other()) {
+            return Some(BotJob::ChessDraw {
+                fen: self.position.fen(),
+                bot,
+                color,
+            });
+        }
+        if self.position.turn() != color {
+            return None;
+        }
+        let budget = self.clock.as_ref().map_or(BOT_THINK_MAX, |clock| {
+            (clock.left(color.index(), now) / BOT_CLOCK_SHARE).clamp(BOT_THINK_MIN, BOT_THINK_MAX)
+        });
+        Some(BotJob::ChessMove {
+            fen: self.position.fen(),
+            bot,
+            budget,
+        })
+    }
+
+    fn bot_auto(&mut self, seat: usize, now: Instant) -> Option<Step> {
+        let human = self.color_of(seat).other();
+        if self.over || self.takeback != Some(human) {
+            return None;
+        }
+        self.undo(human, now);
+        Some(Step::Public)
+    }
+
+    fn bot_apply(
+        &mut self,
+        seat: usize,
+        answer: &BotAnswer,
+        now: Instant,
+    ) -> Result<Step, GameError> {
+        match answer {
+            BotAnswer::Move(uci) => self.act(seat, "move", &json!({ "uci": uci }), now),
+            BotAnswer::Draw(true) => self.act(seat, "draw_accept", &Value::Null, now),
+            BotAnswer::Draw(false) => self.act(seat, "draw_decline", &Value::Null, now),
+            BotAnswer::Column(_) | BotAnswer::Failed => Err(GameError::Malformed),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -789,6 +846,7 @@ mod tests {
         let start = Instant::now();
         let mut duel = Duel::<Chess>::new(
             &json!({ "opening": "host", "rules": { "base_s": 300, "increment_s": 2 } }),
+            Engines::default(),
         );
         let at = table(start);
         duel.apply(ALICE, &json!({ "type": "start" }), &at)
@@ -1134,8 +1192,10 @@ mod tests {
     #[test]
     fn premoves_stay_private_and_run_on_the_opponent_move() {
         let start = Instant::now();
-        let mut duel =
-            Duel::<Chess>::new(&json!({ "opening": "host", "rules": { "base_s": 300 } }));
+        let mut duel = Duel::<Chess>::new(
+            &json!({ "opening": "host", "rules": { "base_s": 300 } }),
+            Engines::default(),
+        );
         let at = table(start);
         duel.apply(ALICE, &json!({ "type": "start" }), &at)
             .expect("start");
@@ -1374,11 +1434,14 @@ mod tests {
     #[test]
     fn an_abort_after_a_finished_round_loses_that_round() {
         let start = Instant::now();
-        let mut duel = Duel::<Chess>::new(&json!({
-            "series": "bo3",
-            "opening": "host",
-            "rules": { "base_s": 60 }
-        }));
+        let mut duel = Duel::<Chess>::new(
+            &json!({
+                "series": "bo3",
+                "opening": "host",
+                "rules": { "base_s": 60 }
+            }),
+            Engines::default(),
+        );
         let at = table(start);
         duel.apply(ALICE, &json!({ "type": "start" }), &at)
             .expect("start");

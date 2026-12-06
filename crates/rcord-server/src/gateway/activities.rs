@@ -1,3 +1,4 @@
+use crate::activities::games::bots::{BotAnswer, BotRequest, Engines};
 use crate::activities::games::{self, GameEffect, GameEngine, Member, Table};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
@@ -21,6 +22,7 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
+use tokio::task::AbortHandle;
 use tracing::{debug, warn};
 
 pub const SWEEP_EVERY: Duration = Duration::from_secs(1);
@@ -57,6 +59,10 @@ pub enum Effect {
         deliveries: Vec<(UserId, ActivityGameState)>,
     },
     Concluded(Conclusion),
+    Think {
+        session_id: Snowflake,
+        request: BotRequest,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -179,6 +185,39 @@ struct Game {
     engine: Box<dyn GameEngine>,
     sent: HashMap<UserId, (u64, usize)>,
     revs: HashMap<UserId, u64>,
+    thought: Option<(u64, AbortHandle)>,
+}
+
+impl Game {
+    fn new(engine: Box<dyn GameEngine>) -> Self {
+        Self {
+            engine,
+            sent: HashMap::new(),
+            revs: HashMap::new(),
+            thought: None,
+        }
+    }
+
+    fn reap(&mut self) {
+        let current = self.engine.thinking();
+        if self
+            .thought
+            .as_ref()
+            .is_some_and(|(token, _)| Some(*token) != current)
+        {
+            if let Some((_, handle)) = self.thought.take() {
+                handle.abort();
+            }
+        }
+    }
+}
+
+impl Drop for Game {
+    fn drop(&mut self) {
+        if let Some((_, handle)) = self.thought.take() {
+            handle.abort();
+        }
+    }
 }
 
 struct Live {
@@ -227,8 +266,18 @@ impl Live {
         full: bool,
         now: Instant,
     ) -> Option<Effect> {
-        let table = self.table(now);
         let recipients = viewers.map_or_else(|| self.recipients(), <[UserId]>::to_vec);
+        self.deliver(recipients, full, false, now)
+    }
+
+    fn deliver(
+        &mut self,
+        recipients: Vec<UserId>,
+        full: bool,
+        delta: bool,
+        now: Instant,
+    ) -> Option<Effect> {
+        let table = self.table(now);
         let session_id = self.session_id;
         let game = self.game.as_mut()?;
         let key = game.engine.journal_key();
@@ -238,19 +287,26 @@ impl Live {
             if !table.is_member(user_id) {
                 continue;
             }
-            let from = match game.sent.get(&user_id) {
-                Some(&(sent_key, sent_len)) if !full && sent_key == key => sent_len.min(len),
-                _ => 0,
-            };
+            let known = game
+                .sent
+                .get(&user_id)
+                .filter(|(sent_key, _)| !full && *sent_key == key)
+                .map(|(_, sent_len)| (*sent_len).min(len));
+            let from = known.unwrap_or(0);
             game.sent.insert(user_id, (key, len));
             let rev = game.revs.entry(user_id).or_insert(0);
             *rev += 1;
+            let state = if delta && known.is_some() {
+                game.engine.delta_for(user_id, from, &table)
+            } else {
+                game.engine.state_for(user_id, from, &table)
+            };
             deliveries.push((
                 user_id,
                 ActivityGameState {
                     session_id,
                     rev: *rev,
-                    game: game.engine.state_for(user_id, from, &table),
+                    game: state,
                 },
             ));
         }
@@ -258,16 +314,26 @@ impl Live {
     }
 
     fn absorb(&mut self, produced: Vec<GameEffect>, now: Instant) -> Vec<Effect> {
+        if let Some(game) = self.game.as_mut() {
+            game.reap();
+        }
         if produced.is_empty() {
             return Vec::new();
         }
         let mut public = false;
+        let mut journal = false;
         let mut private: Vec<UserId> = Vec::new();
         let mut changed = false;
         let mut concluded = Vec::new();
+        let mut thoughts = Vec::new();
         for effect in produced {
             match effect {
                 GameEffect::Public => public = true,
+                GameEffect::Journal => journal = true,
+                GameEffect::Think(request) => thoughts.push(Effect::Think {
+                    session_id: self.session_id,
+                    request,
+                }),
                 GameEffect::Private(user_id) => {
                     if !private.contains(&user_id) {
                         private.push(user_id);
@@ -299,15 +365,23 @@ impl Live {
         if changed {
             effects.push(self.bump());
         }
-        let state = if public || changed {
-            self.game_state(None, false, now)
-        } else if private.is_empty() {
-            None
+        if public || changed {
+            effects.extend(self.game_state(None, false, now));
         } else {
-            self.game_state(Some(&private), false, now)
-        };
-        effects.extend(state);
+            if journal {
+                let others: Vec<UserId> = self
+                    .recipients()
+                    .into_iter()
+                    .filter(|user_id| !private.contains(user_id))
+                    .collect();
+                effects.extend(self.deliver(others, false, true, now));
+            }
+            if !private.is_empty() {
+                effects.extend(self.game_state(Some(&private), false, now));
+            }
+        }
         effects.extend(concluded);
+        effects.extend(thoughts);
         effects
     }
 
@@ -471,6 +545,7 @@ impl Live {
 pub struct ActivityHub {
     sessions: Mutex<HashMap<Snowflake, Live>>,
     grace: Duration,
+    engines: Mutex<Engines>,
 }
 
 impl Default for ActivityHub {
@@ -484,11 +559,20 @@ impl ActivityHub {
         Self {
             sessions: Mutex::new(HashMap::new()),
             grace,
+            engines: Mutex::new(Engines::default()),
         }
     }
 
     pub fn grace(&self) -> Duration {
         self.grace
+    }
+
+    pub fn set_engines(&self, engines: Engines) {
+        *self.engines.lock().unwrap_or_else(PoisonError::into_inner) = engines;
+    }
+
+    pub fn engines(&self) -> Engines {
+        *self.engines.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn sessions(&self) -> MutexGuard<'_, HashMap<Snowflake, Live>> {
@@ -499,6 +583,7 @@ impl ActivityHub {
         if !valid_settings(&launch.settings) {
             return Err(LaunchRefusal::Invalid);
         }
+        let engines = self.engines();
         let mut sessions = self.sessions();
         let conflicts: Vec<Snowflake> = sessions
             .values()
@@ -568,14 +653,10 @@ impl ActivityHub {
             touched: Instant::now(),
             game: None,
         };
-        if let Some(engine) = games::create(&live.activity_id, &live.settings) {
+        if let Some(engine) = games::create(&live.activity_id, &live.settings, engines) {
             live.settings = engine.options();
             live.max_players = live.ceiling;
-            live.game = Some(Game {
-                engine,
-                sent: HashMap::new(),
-                revs: HashMap::new(),
-            });
+            live.game = Some(Game::new(engine));
         }
         effects.push(Effect::Updated {
             session: live.snapshot(),
@@ -1063,6 +1144,69 @@ impl ActivityHub {
         )
     }
 
+    pub fn bot_answer(
+        &self,
+        session_id: Snowflake,
+        token: u64,
+        answer: BotAnswer,
+        now: Instant,
+    ) -> Vec<Effect> {
+        let mut sessions = self.sessions();
+        let Some(live) = sessions.get_mut(&session_id) else {
+            return Vec::new();
+        };
+        let table = live.table(now);
+        let Some(game) = live.game.as_mut() else {
+            return Vec::new();
+        };
+        if game
+            .thought
+            .as_ref()
+            .is_some_and(|(tracked, _)| *tracked == token)
+        {
+            game.thought = None;
+        }
+        let produced = game.engine.bot_answer(token, answer, &table);
+        live.absorb(produced, now)
+    }
+
+    pub fn track_think(&self, session_id: Snowflake, token: u64, handle: AbortHandle) {
+        let mut sessions = self.sessions();
+        let game = sessions
+            .get_mut(&session_id)
+            .and_then(|live| live.game.as_mut())
+            .filter(|game| game.engine.thinking() == Some(token));
+        match game {
+            Some(game) => {
+                if let Some((_, previous)) = game.thought.replace((token, handle)) {
+                    previous.abort();
+                }
+            }
+            None => handle.abort(),
+        }
+    }
+
+    pub fn import(
+        &self,
+        session_id: Snowflake,
+        user_id: UserId,
+        raw: &str,
+        now: Instant,
+    ) -> Option<Result<Vec<Effect>, GameError>> {
+        let mut sessions = self.sessions();
+        let live = sessions.get_mut(&session_id)?;
+        if live.seat(user_id).is_none() {
+            return Some(Err(GameError::NotAPlayer));
+        }
+        let table = live.table(now);
+        let game = live.game.as_mut()?;
+        let produced = match game.engine.import(user_id, raw, &table) {
+            Ok(produced) => produced,
+            Err(error) => return Some(Err(error)),
+        };
+        Some(Ok(live.absorb(produced, now)))
+    }
+
     pub fn tick_games(&self, now: Instant) -> Vec<Effect> {
         let mut sessions = self.sessions();
         let mut effects = Vec::new();
@@ -1218,6 +1362,17 @@ pub fn publish(state: &AppState, effects: Vec<Effect>) {
                     state.clone(),
                     conclusion,
                 ));
+                continue;
+            }
+            Effect::Think {
+                session_id,
+                request,
+            } => {
+                let token = request.token;
+                let task = tokio::spawn(games::bots::think(state.clone(), session_id, request));
+                state
+                    .activities
+                    .track_think(session_id, token, task.abort_handle());
                 continue;
             }
             Effect::Updated {

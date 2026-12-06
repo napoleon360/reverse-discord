@@ -136,6 +136,7 @@ class Player:
         self._sleep = sleep
         self._random = randomness or random.Random()
         self._task: asyncio.Task[None] | None = None
+        self._switch: asyncio.Task[None] | None = None
 
     @property
     def link(self) -> VoiceLink | None:
@@ -199,6 +200,7 @@ class Player:
         link = self.link
         if link is not None:
             link.stop()
+        self._hand_over(self.token, None, 0)
         self._changed()
 
     def _launch(self, start_ms: int) -> None:
@@ -212,8 +214,31 @@ class Player:
         link = self.link
         if link is not None:
             link.stop()
-        self._task = asyncio.get_running_loop().create_task(self._session(token, track, start_ms))
+        self._hand_over(token, track, start_ms)
         self._changed()
+
+    def _hand_over(self, token: int, track: Track | None, start_ms: int) -> asyncio.Task[None]:
+        self._switch = asyncio.get_running_loop().create_task(self._take_over(self._switch, token, track, start_ms))
+        return self._switch
+
+    async def _take_over(self, previous: asyncio.Task[None] | None, token: int, track: Track | None, start_ms: int) -> None:
+        await settle(previous, cancel=False)
+        session = self._task
+        self._task = None
+        if session is not None:
+            try:
+                await settle(session)
+            finally:
+                self._reap(session)
+        if track is not None and token == self.token:
+            self._task = asyncio.get_running_loop().create_task(self._session(token, track, start_ms))
+
+    def _reap(self, session: asyncio.Task[None]) -> None:
+        if session.cancelled():
+            return
+        error = session.exception()
+        if error is not None:
+            self._log.error("music session of %s failed", self.guild_id, exc_info=error)
 
     def _tick(self, token: int) -> None:
         if token == self.token:
@@ -360,4 +385,4 @@ class Player:
         link = self.link
         if link is not None:
             link.stop()
-        await settle(self._task)
+        await settle(self._hand_over(self.token, None, 0), cancel=False)

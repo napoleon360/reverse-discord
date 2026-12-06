@@ -1,0 +1,2132 @@
+{
+  "version": 1,
+  "language": "fr",
+  "categories": [
+    {
+      "id": "histoire",
+      "name": "Histoire"
+    },
+    {
+      "id": "geographie",
+      "name": "Géographie"
+    },
+    {
+      "id": "sciences",
+      "name": "Sciences"
+    },
+    {
+      "id": "nature",
+      "name": "Nature et animaux"
+    },
+    {
+      "id": "arts",
+      "name": "Arts et littérature"
+    },
+    {
+      "id": "sports",
+      "name": "Sports et jeux"
+    }
+  ],
+  "questions": [
+    {
+      "id": "histoire-01",
+      "category": "histoire",
+      "question": "En quelle année a eu lieu la prise de la Bastille ?",
+      "choices": [
+        "1789",
+        "1792",
+        "1776",
+        "1815"
+      ],
+      "answer": 0,
+      "explanation": "Le 14 juillet 1789, les Parisiens s’emparent de la forteresse de la Bastille.",
+      "source": "Wikipédia (fr), article « Prise de la Bastille »"
+    },
+    {
+      "id": "histoire-02",
+      "category": "histoire",
+      "question": "Quel roi de France a été surnommé le Roi-Soleil ?",
+      "choices": [
+        "Louis XIII",
+        "Louis XIV",
+        "Louis XV",
+        "Henri IV"
+      ],
+      "answer": 1,
+      "explanation": "Louis XIV, qui régna de 1643 à 1715, avait pris le soleil pour emblème.",
+      "source": "Wikipédia (fr), article « Louis XIV »"
+    },
+    {
+      "id": "histoire-03",
+      "category": "histoire",
+      "question": "En quelle année Christophe Colomb atteint-il les Amériques pour la première fois ?",
+      "choices": [
+        "1453",
+        "1515",
+        "1492",
+        "1607"
+      ],
+      "answer": 2,
+      "explanation": "Le 12 octobre 1492, l’expédition de Christophe Colomb aborde une île des Bahamas.",
+      "source": "Wikipédia (fr), article « Christophe Colomb »"
+    },
+    {
+      "id": "histoire-04",
+      "category": "histoire",
+      "question": "Quelle bataille de 1515 est associée à la victoire de François Ier ?",
+      "choices": [
+        "Austerlitz",
+        "Waterloo",
+        "Alésia",
+        "Marignan"
+      ],
+      "answer": 3,
+      "explanation": "La bataille de Marignan eut lieu les 13 et 14 septembre 1515, en Italie du Nord.",
+      "source": "Wikipédia (fr), article « Bataille de Marignan »"
+    },
+    {
+      "id": "histoire-05",
+      "category": "histoire",
+      "question": "Quel chef gaulois a capitulé devant Jules César à Alésia, en 52 av. J.-C. ?",
+      "choices": [
+        "Vercingétorix",
+        "Clovis",
+        "Brennus",
+        "Ambiorix"
+      ],
+      "answer": 0,
+      "explanation": "Assiégé dans Alésia, Vercingétorix se rend à César en 52 av. J.-C.",
+      "source": "Wikipédia (fr), article « Siège d'Alésia »"
+    },
+    {
+      "id": "histoire-06",
+      "category": "histoire",
+      "question": "En quelle année l’armistice qui met fin aux combats de la Première Guerre mondiale est-il signé ?",
+      "choices": [
+        "1914",
+        "1918",
+        "1919",
+        "1945"
+      ],
+      "answer": 1,
+      "explanation": "L’armistice est signé le 11 novembre 1918 à Rethondes, dans la forêt de Compiègne.",
+      "source": "Wikipédia (fr), article « Armistice du 11 novembre 1918 »"
+    },
+    {
+      "id": "histoire-07",
+      "category": "histoire",
+      "question": "En quelle année le mur de Berlin est-il tombé ?",
+      "choices": [
+        "1961",
+        "1991",
+        "1989",
+        "1975"
+      ],
+      "answer": 2,
+      "explanation": "Le mur de Berlin s’ouvre dans la nuit du 9 au 10 novembre 1989.",
+      "source": "Wikipédia (fr), article « Mur de Berlin »"
+    },
+    {
+      "id": "histoire-08",
+      "category": "histoire",
+      "question": "Quel pharaon est célèbre pour son tombeau découvert presque intact en 1922 ?",
+      "choices": [
+        "Ramsès II",
+        "Khéops",
+        "Akhenaton",
+        "Toutânkhamon"
+      ],
+      "answer": 3,
+      "explanation": "Howard Carter découvre la tombe de Toutânkhamon dans la Vallée des Rois en 1922.",
+      "source": "Wikipédia (fr), article « Toutânkhamon »"
+    },
+    {
+      "id": "histoire-09",
+      "category": "histoire",
+      "question": "Quelle civilisation a bâti la cité de Machu Picchu ?",
+      "choices": [
+        "Les Incas",
+        "Les Aztèques",
+        "Les Mayas",
+        "Les Olmèques"
+      ],
+      "answer": 0,
+      "explanation": "Machu Picchu est une cité inca du XVe siècle, dans les Andes péruviennes.",
+      "source": "Wikipédia (fr), article « Machu Picchu »"
+    },
+    {
+      "id": "histoire-10",
+      "category": "histoire",
+      "question": "Qui fut le premier empereur des Français ?",
+      "choices": [
+        "Charlemagne",
+        "Napoléon Ier",
+        "Louis-Philippe Ier",
+        "Napoléon III"
+      ],
+      "answer": 1,
+      "explanation": "Napoléon Bonaparte est sacré empereur des Français le 2 décembre 1804.",
+      "source": "Wikipédia (fr), article « Napoléon Ier »"
+    },
+    {
+      "id": "histoire-11",
+      "category": "histoire",
+      "question": "En quelle année des astronautes marchent-ils pour la première fois sur la Lune ?",
+      "choices": [
+        "1961",
+        "1972",
+        "1969",
+        "1957"
+      ],
+      "answer": 2,
+      "explanation": "Neil Armstrong et Buzz Aldrin posent le pied sur la Lune le 21 juillet 1969 (heure de Paris) lors de la mission Apollo 11.",
+      "source": "Wikipédia (fr), article « Apollo 11 »"
+    },
+    {
+      "id": "histoire-12",
+      "category": "histoire",
+      "question": "Quelle reine d’Égypte fut l’alliée de Marc Antoine ?",
+      "choices": [
+        "Néfertiti",
+        "Hatchepsout",
+        "Néfertari",
+        "Cléopâtre VII"
+      ],
+      "answer": 3,
+      "explanation": "Cléopâtre VII, dernière reine de l’Égypte ptolémaïque, s’allie à Marc Antoine contre Octave.",
+      "source": "Wikipédia (fr), article « Cléopâtre VII »"
+    },
+    {
+      "id": "histoire-13",
+      "category": "histoire",
+      "question": "Quelle ville était la capitale de l’Empire byzantin ?",
+      "choices": [
+        "Constantinople",
+        "Rome",
+        "Athènes",
+        "Alexandrie"
+      ],
+      "answer": 0,
+      "explanation": "Constantinople, l’actuelle Istanbul, fut la capitale de l’Empire romain d’Orient jusqu’en 1453.",
+      "source": "Wikipédia (fr), article « Empire byzantin »"
+    },
+    {
+      "id": "histoire-14",
+      "category": "histoire",
+      "question": "Quelle jeune femme a pris part à la levée du siège d’Orléans en 1429 ?",
+      "choices": [
+        "Aliénor d’Aquitaine",
+        "Jeanne d’Arc",
+        "Catherine de Médicis",
+        "Blanche de Castille"
+      ],
+      "answer": 1,
+      "explanation": "Jeanne d’Arc entre dans Orléans assiégée et participe à sa libération, le 8 mai 1429.",
+      "source": "Wikipédia (fr), article « Siège d'Orléans (1428-1429) »"
+    },
+    {
+      "id": "histoire-15",
+      "category": "histoire",
+      "question": "En quelle année la Seconde Guerre mondiale commence-t-elle en Europe ?",
+      "choices": [
+        "1936",
+        "1940",
+        "1939",
+        "1941"
+      ],
+      "answer": 2,
+      "explanation": "L’Allemagne envahit la Pologne le 1er septembre 1939 ; la France et le Royaume-Uni lui déclarent la guerre le 3 septembre.",
+      "source": "Wikipédia (fr), article « Seconde Guerre mondiale »"
+    },
+    {
+      "id": "histoire-16",
+      "category": "histoire",
+      "question": "Quel paquebot a coulé en 1912 après avoir heurté un iceberg ?",
+      "choices": [
+        "Le Lusitania",
+        "Le Britannic",
+        "Le Normandie",
+        "Le Titanic"
+      ],
+      "answer": 3,
+      "explanation": "Le Titanic sombre dans la nuit du 14 au 15 avril 1912 lors de son voyage inaugural.",
+      "source": "Wikipédia (fr), article « Titanic »"
+    },
+    {
+      "id": "histoire-17",
+      "category": "histoire",
+      "question": "Quel dirigeant romain a été assassiné aux ides de mars, en 44 av. J.-C. ?",
+      "choices": [
+        "Jules César",
+        "Auguste",
+        "Néron",
+        "Caligula"
+      ],
+      "answer": 0,
+      "explanation": "Jules César est poignardé au Sénat le 15 mars 44 av. J.-C.",
+      "source": "Wikipédia (fr), article « Jules César »"
+    },
+    {
+      "id": "histoire-18",
+      "category": "histoire",
+      "question": "Quel texte fondamental est adopté en France le 26 août 1789 ?",
+      "choices": [
+        "L’édit de Nantes",
+        "La Déclaration des droits de l’homme et du citoyen",
+        "La Charte de 1814",
+        "Le Code civil"
+      ],
+      "answer": 1,
+      "explanation": "L’Assemblée nationale constituante adopte la Déclaration des droits de l’homme et du citoyen le 26 août 1789.",
+      "source": "Wikipédia (fr), article « Déclaration des droits de l'homme et du citoyen de 1789 »"
+    },
+    {
+      "id": "histoire-19",
+      "category": "histoire",
+      "question": "Quel roi a signé l’édit de Nantes en 1598 ?",
+      "choices": [
+        "Louis XIII",
+        "François Ier",
+        "Henri IV",
+        "Charles IX"
+      ],
+      "answer": 2,
+      "explanation": "L’édit de Nantes, signé par Henri IV en 1598, accorde des droits aux protestants.",
+      "source": "Wikipédia (fr), article « Édit de Nantes »"
+    },
+    {
+      "id": "histoire-20",
+      "category": "histoire",
+      "question": "Quels navigateurs scandinaves ont mené des raids en Europe du VIIIe au XIe siècle ?",
+      "choices": [
+        "Les Wisigoths",
+        "Les Huns",
+        "Les Celtes",
+        "Les Vikings"
+      ],
+      "answer": 3,
+      "explanation": "Les Vikings, venus de Scandinavie, lancent des expéditions de pillage et de commerce dès la fin du VIIIe siècle.",
+      "source": "Wikipédia (fr), article « Vikings »"
+    },
+    {
+      "id": "histoire-21",
+      "category": "histoire",
+      "question": "Qui a mis au point l’imprimerie à caractères mobiles en Europe vers 1450 ?",
+      "choices": [
+        "Johannes Gutenberg",
+        "Galilée",
+        "Nicolas Copernic",
+        "Johannes Kepler"
+      ],
+      "answer": 0,
+      "explanation": "Gutenberg développe à Mayence l’imprimerie à caractères métalliques mobiles vers 1450.",
+      "source": "Wikipédia (fr), article « Johannes Gutenberg »"
+    },
+    {
+      "id": "histoire-22",
+      "category": "histoire",
+      "question": "En quelle année les Françaises votent-elles pour la première fois ?",
+      "choices": [
+        "1918",
+        "1945",
+        "1936",
+        "1958"
+      ],
+      "answer": 1,
+      "explanation": "Le droit de vote, accordé par l’ordonnance du 21 avril 1944, est exercé pour la première fois aux municipales d’avril 1945.",
+      "source": "Wikipédia (fr), article « Droit de vote des femmes »"
+    },
+    {
+      "id": "histoire-23",
+      "category": "histoire",
+      "question": "Quel monument parisien a été construit pour l’Exposition universelle de 1889 ?",
+      "choices": [
+        "L’Arc de triomphe",
+        "La basilique du Sacré-Cœur",
+        "La tour Eiffel",
+        "Le Panthéon"
+      ],
+      "answer": 2,
+      "explanation": "La tour Eiffel est inaugurée en 1889 pour l’Exposition universelle, centenaire de la Révolution.",
+      "source": "Wikipédia (fr), article « Tour Eiffel »"
+    },
+    {
+      "id": "histoire-24",
+      "category": "histoire",
+      "question": "Quelle cité romaine a été ensevelie par l’éruption du Vésuve en 79 ?",
+      "choices": [
+        "Carthage",
+        "Troie",
+        "Sparte",
+        "Pompéi"
+      ],
+      "answer": 3,
+      "explanation": "En 79 apr. J.-C., l’éruption du Vésuve recouvre Pompéi de cendres et de pierres ponces.",
+      "source": "Wikipédia (fr), article « Pompéi »"
+    },
+    {
+      "id": "histoire-25",
+      "category": "histoire",
+      "question": "Qui fut le premier président de la Ve République française ?",
+      "choices": [
+        "Charles de Gaulle",
+        "Georges Pompidou",
+        "René Coty",
+        "Vincent Auriol"
+      ],
+      "answer": 0,
+      "explanation": "Charles de Gaulle devient président de la République le 8 janvier 1959.",
+      "source": "Wikipédia (fr), article « Charles de Gaulle »"
+    },
+    {
+      "id": "geographie-01",
+      "category": "geographie",
+      "question": "Quel est le plus long fleuve de France ?",
+      "choices": [
+        "La Loire",
+        "La Seine",
+        "Le Rhône",
+        "La Garonne"
+      ],
+      "answer": 0,
+      "explanation": "Avec un peu plus de 1 000 km, la Loire est le plus long fleuve coulant entièrement en France.",
+      "source": "Wikipédia (fr), article « Loire »"
+    },
+    {
+      "id": "geographie-02",
+      "category": "geographie",
+      "question": "Quelle est la capitale de l’Australie ?",
+      "choices": [
+        "Sydney",
+        "Canberra",
+        "Melbourne",
+        "Perth"
+      ],
+      "answer": 1,
+      "explanation": "Canberra, ville créée pour être la capitale, accueille le Parlement australien.",
+      "source": "Wikipédia (fr), article « Canberra »"
+    },
+    {
+      "id": "geographie-03",
+      "category": "geographie",
+      "question": "Quel est le plus haut sommet des Alpes ?",
+      "choices": [
+        "Le Cervin",
+        "Le mont Rose",
+        "Le mont Blanc",
+        "La barre des Écrins"
+      ],
+      "answer": 2,
+      "explanation": "Le mont Blanc, à la frontière franco-italienne, dépasse 4 800 m d’altitude.",
+      "source": "Wikipédia (fr), article « Mont Blanc »"
+    },
+    {
+      "id": "geographie-04",
+      "category": "geographie",
+      "question": "Quel océan borde la côte ouest de la France ?",
+      "choices": [
+        "L’océan Indien",
+        "L’océan Pacifique",
+        "L’océan Arctique",
+        "L’océan Atlantique"
+      ],
+      "answer": 3,
+      "explanation": "La façade occidentale de la France donne sur l’Atlantique, du golfe de Gascogne à la Bretagne.",
+      "source": "Wikipédia (fr), article « Océan Atlantique »"
+    },
+    {
+      "id": "geographie-05",
+      "category": "geographie",
+      "question": "Sur quel continent se trouve la majeure partie de l’Égypte ?",
+      "choices": [
+        "L’Afrique",
+        "L’Asie",
+        "L’Europe",
+        "L’Océanie"
+      ],
+      "answer": 0,
+      "explanation": "L’Égypte est un pays d’Afrique du Nord ; seule la péninsule du Sinaï est en Asie.",
+      "source": "Wikipédia (fr), article « Égypte »"
+    },
+    {
+      "id": "geographie-06",
+      "category": "geographie",
+      "question": "Quelle est la capitale du Canada ?",
+      "choices": [
+        "Toronto",
+        "Ottawa",
+        "Montréal",
+        "Vancouver"
+      ],
+      "answer": 1,
+      "explanation": "Ottawa, en Ontario, est la capitale fédérale du Canada.",
+      "source": "Wikipédia (fr), article « Ottawa »"
+    },
+    {
+      "id": "geographie-07",
+      "category": "geographie",
+      "question": "Quel est le plus grand désert chaud du monde ?",
+      "choices": [
+        "Le Gobi",
+        "Le Kalahari",
+        "Le Sahara",
+        "L’Atacama"
+      ],
+      "answer": 2,
+      "explanation": "Le Sahara couvre plus de 8 millions de km² en Afrique du Nord.",
+      "source": "Wikipédia (fr), article « Sahara »"
+    },
+    {
+      "id": "geographie-08",
+      "category": "geographie",
+      "question": "Quel pays a pour capitale Lisbonne ?",
+      "choices": [
+        "L’Espagne",
+        "Le Brésil",
+        "L’Italie",
+        "Le Portugal"
+      ],
+      "answer": 3,
+      "explanation": "Lisbonne, sur l’estuaire du Tage, est la capitale du Portugal.",
+      "source": "Wikipédia (fr), article « Lisbonne »"
+    },
+    {
+      "id": "geographie-09",
+      "category": "geographie",
+      "question": "Quelle chaîne de montagnes sépare la France de l’Espagne ?",
+      "choices": [
+        "Les Pyrénées",
+        "Les Alpes",
+        "Le Jura",
+        "Les Vosges"
+      ],
+      "answer": 0,
+      "explanation": "Les Pyrénées s’étendent de l’Atlantique à la Méditerranée le long de la frontière franco-espagnole.",
+      "source": "Wikipédia (fr), article « Pyrénées »"
+    },
+    {
+      "id": "geographie-10",
+      "category": "geographie",
+      "question": "Quel est le plus grand océan du monde ?",
+      "choices": [
+        "L’océan Atlantique",
+        "L’océan Pacifique",
+        "L’océan Indien",
+        "L’océan Arctique"
+      ],
+      "answer": 1,
+      "explanation": "Le Pacifique couvre environ un tiers de la surface de la Terre.",
+      "source": "Wikipédia (fr), article « Océan Pacifique »"
+    },
+    {
+      "id": "geographie-11",
+      "category": "geographie",
+      "question": "Quel fleuve traverse Paris ?",
+      "choices": [
+        "La Loire",
+        "La Marne",
+        "La Seine",
+        "Le Rhin"
+      ],
+      "answer": 2,
+      "explanation": "La Seine traverse Paris d’est en ouest avant de se jeter dans la Manche.",
+      "source": "Wikipédia (fr), article « Seine »"
+    },
+    {
+      "id": "geographie-12",
+      "category": "geographie",
+      "question": "Quelle est la capitale du Japon ?",
+      "choices": [
+        "Kyoto",
+        "Osaka",
+        "Séoul",
+        "Tokyo"
+      ],
+      "answer": 3,
+      "explanation": "Tokyo est la capitale du Japon ; Séoul est celle de la Corée du Sud.",
+      "source": "Wikipédia (fr), article « Tokyo »"
+    },
+    {
+      "id": "geographie-13",
+      "category": "geographie",
+      "question": "Dans quel pays se trouve la ville de Marrakech ?",
+      "choices": [
+        "Le Maroc",
+        "L’Algérie",
+        "La Tunisie",
+        "L’Égypte"
+      ],
+      "answer": 0,
+      "explanation": "Marrakech est une grande ville du Maroc, au pied du Haut Atlas.",
+      "source": "Wikipédia (fr), article « Marrakech »"
+    },
+    {
+      "id": "geographie-14",
+      "category": "geographie",
+      "question": "Quel est le plus haut sommet du monde ?",
+      "choices": [
+        "Le K2",
+        "L’Everest",
+        "Le Kilimandjaro",
+        "L’Aconcagua"
+      ],
+      "answer": 1,
+      "explanation": "L’Everest, dans l’Himalaya, culmine à environ 8 849 m.",
+      "source": "Wikipédia (fr), article « Everest »"
+    },
+    {
+      "id": "geographie-15",
+      "category": "geographie",
+      "question": "Quelle île française se trouve en mer Méditerranée ?",
+      "choices": [
+        "La Réunion",
+        "La Martinique",
+        "La Corse",
+        "Belle-Île-en-Mer"
+      ],
+      "answer": 2,
+      "explanation": "La Corse est en Méditerranée ; Belle-Île est dans l’Atlantique, La Réunion dans l’océan Indien.",
+      "source": "Wikipédia (fr), article « Corse »"
+    },
+    {
+      "id": "geographie-16",
+      "category": "geographie",
+      "question": "Quelle est la capitale de l’Italie ?",
+      "choices": [
+        "Milan",
+        "Naples",
+        "Florence",
+        "Rome"
+      ],
+      "answer": 3,
+      "explanation": "Rome est la capitale de l’Italie depuis 1871.",
+      "source": "Wikipédia (fr), article « Rome »"
+    },
+    {
+      "id": "geographie-17",
+      "category": "geographie",
+      "question": "Quel détroit sépare l’Espagne du Maroc ?",
+      "choices": [
+        "Le détroit de Gibraltar",
+        "Le Bosphore",
+        "Le pas de Calais",
+        "Le détroit de Magellan"
+      ],
+      "answer": 0,
+      "explanation": "Le détroit de Gibraltar relie la Méditerranée à l’Atlantique entre l’Europe et l’Afrique.",
+      "source": "Wikipédia (fr), article « Détroit de Gibraltar »"
+    },
+    {
+      "id": "geographie-18",
+      "category": "geographie",
+      "question": "Quel est le pays le plus vaste du monde ?",
+      "choices": [
+        "Le Canada",
+        "La Russie",
+        "La Chine",
+        "Les États-Unis"
+      ],
+      "answer": 1,
+      "explanation": "La Russie s’étend sur plus de 17 millions de km², de l’Europe orientale au Pacifique.",
+      "source": "Wikipédia (fr), article « Russie »"
+    },
+    {
+      "id": "geographie-19",
+      "category": "geographie",
+      "question": "Quel fleuve forme un grand delta en Égypte avant de se jeter dans la Méditerranée ?",
+      "choices": [
+        "Le Niger",
+        "Le Congo",
+        "Le Nil",
+        "Le Zambèze"
+      ],
+      "answer": 2,
+      "explanation": "Le Nil traverse l’Égypte du sud au nord et forme son delta au nord du Caire.",
+      "source": "Wikipédia (fr), article « Nil »"
+    },
+    {
+      "id": "geographie-20",
+      "category": "geographie",
+      "question": "Quelle est la capitale de l’Allemagne ?",
+      "choices": [
+        "Munich",
+        "Bonn",
+        "Francfort",
+        "Berlin"
+      ],
+      "answer": 3,
+      "explanation": "Berlin est la capitale de l’Allemagne réunifiée ; Bonn fut celle de la RFA.",
+      "source": "Wikipédia (fr), article « Berlin »"
+    },
+    {
+      "id": "geographie-21",
+      "category": "geographie",
+      "question": "Dans quel océan se trouve l’île de La Réunion ?",
+      "choices": [
+        "L’océan Indien",
+        "L’océan Atlantique",
+        "L’océan Pacifique",
+        "La mer des Caraïbes"
+      ],
+      "answer": 0,
+      "explanation": "La Réunion est une île de l’océan Indien, à l’est de Madagascar.",
+      "source": "Wikipédia (fr), article « La Réunion »"
+    },
+    {
+      "id": "geographie-22",
+      "category": "geographie",
+      "question": "Quel pays est surnommé le « pays du Soleil-Levant » ?",
+      "choices": [
+        "La Chine",
+        "Le Japon",
+        "La Corée du Sud",
+        "La Thaïlande"
+      ],
+      "answer": 1,
+      "explanation": "Le nom japonais du pays, Nihon, signifie « origine du soleil ».",
+      "source": "Wikipédia (fr), article « Japon »"
+    },
+    {
+      "id": "geographie-23",
+      "category": "geographie",
+      "question": "Quelle mer borde la ville de Marseille ?",
+      "choices": [
+        "La Manche",
+        "La mer du Nord",
+        "La mer Méditerranée",
+        "La mer Baltique"
+      ],
+      "answer": 2,
+      "explanation": "Marseille est le grand port français de la Méditerranée.",
+      "source": "Wikipédia (fr), article « Marseille »"
+    },
+    {
+      "id": "geographie-24",
+      "category": "geographie",
+      "question": "Quel est le plus grand pays d’Amérique du Sud ?",
+      "choices": [
+        "L’Argentine",
+        "Le Pérou",
+        "La Colombie",
+        "Le Brésil"
+      ],
+      "answer": 3,
+      "explanation": "Le Brésil couvre près de la moitié de la superficie de l’Amérique du Sud.",
+      "source": "Wikipédia (fr), article « Brésil »"
+    },
+    {
+      "id": "geographie-25",
+      "category": "geographie",
+      "question": "Quelle ville, bâtie sur une lagune, est traversée par le Grand Canal ?",
+      "choices": [
+        "Venise",
+        "Amsterdam",
+        "Bruges",
+        "Stockholm"
+      ],
+      "answer": 0,
+      "explanation": "Venise est construite sur un ensemble d’îlots de la lagune vénitienne, en Italie.",
+      "source": "Wikipédia (fr), article « Venise »"
+    },
+    {
+      "id": "sciences-01",
+      "category": "sciences",
+      "question": "Quelle planète est la plus proche du Soleil ?",
+      "choices": [
+        "Mercure",
+        "Vénus",
+        "Mars",
+        "La Terre"
+      ],
+      "answer": 0,
+      "explanation": "Mercure orbite à environ 58 millions de km du Soleil en moyenne.",
+      "source": "Wikipédia (fr), article « Mercure (planète) »"
+    },
+    {
+      "id": "sciences-02",
+      "category": "sciences",
+      "question": "Quel est le symbole chimique de l’or ?",
+      "choices": [
+        "Ag",
+        "Au",
+        "Or",
+        "Fe"
+      ],
+      "answer": 1,
+      "explanation": "Le symbole Au vient du latin aurum ; Ag est l’argent et Fe le fer.",
+      "source": "Wikipédia (fr), article « Or »"
+    },
+    {
+      "id": "sciences-03",
+      "category": "sciences",
+      "question": "À quelle température l’eau pure bout-elle sous la pression atmosphérique normale ?",
+      "choices": [
+        "Environ 80 °C",
+        "Environ 120 °C",
+        "Environ 100 °C",
+        "Environ 60 °C"
+      ],
+      "answer": 2,
+      "explanation": "Sous une pression d’une atmosphère, l’eau pure bout à environ 100 °C ; en altitude, elle bout plus tôt.",
+      "source": "Wikipédia (fr), article « Eau »"
+    },
+    {
+      "id": "sciences-04",
+      "category": "sciences",
+      "question": "Combien de chromosomes compte une cellule humaine ordinaire ?",
+      "choices": [
+        "23",
+        "48",
+        "44",
+        "46"
+      ],
+      "answer": 3,
+      "explanation": "Une cellule humaine non sexuelle possède 23 paires de chromosomes, soit 46.",
+      "source": "Wikipédia (fr), article « Chromosome »"
+    },
+    {
+      "id": "sciences-05",
+      "category": "sciences",
+      "question": "Quelle planète est surnommée la planète rouge ?",
+      "choices": [
+        "Mars",
+        "Jupiter",
+        "Vénus",
+        "Saturne"
+      ],
+      "answer": 0,
+      "explanation": "La couleur de Mars vient de l’oxyde de fer présent à sa surface.",
+      "source": "Wikipédia (fr), article « Mars (planète) »"
+    },
+    {
+      "id": "sciences-06",
+      "category": "sciences",
+      "question": "Quel gaz les plantes absorbent-elles pour réaliser la photosynthèse ?",
+      "choices": [
+        "L’oxygène",
+        "Le dioxyde de carbone",
+        "L’azote",
+        "L’hélium"
+      ],
+      "answer": 1,
+      "explanation": "Grâce à la lumière, les plantes transforment le dioxyde de carbone et l’eau en sucres et rejettent du dioxygène.",
+      "source": "Wikipédia (fr), article « Photosynthèse »"
+    },
+    {
+      "id": "sciences-07",
+      "category": "sciences",
+      "question": "Quelle est la plus grande planète du Système solaire ?",
+      "choices": [
+        "Saturne",
+        "Neptune",
+        "Jupiter",
+        "La Terre"
+      ],
+      "answer": 2,
+      "explanation": "Jupiter est une géante gazeuse dont le diamètre vaut environ onze fois celui de la Terre.",
+      "source": "Wikipédia (fr), article « Jupiter (planète) »"
+    },
+    {
+      "id": "sciences-08",
+      "category": "sciences",
+      "question": "Qui a formulé la théorie de la relativité générale ?",
+      "choices": [
+        "Isaac Newton",
+        "Marie Curie",
+        "Niels Bohr",
+        "Albert Einstein"
+      ],
+      "answer": 3,
+      "explanation": "Albert Einstein publie la relativité générale en 1915.",
+      "source": "Wikipédia (fr), article « Relativité générale »"
+    },
+    {
+      "id": "sciences-09",
+      "category": "sciences",
+      "question": "Quel organe pompe le sang dans le corps humain ?",
+      "choices": [
+        "Le cœur",
+        "Le foie",
+        "Les poumons",
+        "Les reins"
+      ],
+      "answer": 0,
+      "explanation": "Le cœur est un muscle qui fait circuler le sang dans les vaisseaux.",
+      "source": "Wikipédia (fr), article « Cœur »"
+    },
+    {
+      "id": "sciences-10",
+      "category": "sciences",
+      "question": "Combien d’os compte habituellement le squelette d’un adulte ?",
+      "choices": [
+        "186",
+        "206",
+        "226",
+        "306"
+      ],
+      "answer": 1,
+      "explanation": "Le squelette adulte compte en général 206 os ; celui du nouveau-né en compte davantage, qui se soudent ensuite.",
+      "source": "Wikipédia (fr), article « Squelette humain »"
+    },
+    {
+      "id": "sciences-11",
+      "category": "sciences",
+      "question": "Comment appelle-t-on le passage de l’état solide à l’état liquide ?",
+      "choices": [
+        "La vaporisation",
+        "La condensation",
+        "La fusion",
+        "La sublimation"
+      ],
+      "answer": 2,
+      "explanation": "La fusion est le passage du solide au liquide, comme la glace qui fond.",
+      "source": "Wikipédia (fr), article « Fusion (physique) »"
+    },
+    {
+      "id": "sciences-12",
+      "category": "sciences",
+      "question": "Quelle scientifique a reçu un prix Nobel de physique puis un prix Nobel de chimie ?",
+      "choices": [
+        "Rosalind Franklin",
+        "Ada Lovelace",
+        "Lise Meitner",
+        "Marie Curie"
+      ],
+      "answer": 3,
+      "explanation": "Marie Curie reçoit le Nobel de physique en 1903 et celui de chimie en 1911.",
+      "source": "Wikipédia (fr), article « Marie Curie »"
+    },
+    {
+      "id": "sciences-13",
+      "category": "sciences",
+      "question": "Quelle est la formule chimique de l’eau ?",
+      "choices": [
+        "H2O",
+        "CO2",
+        "O2",
+        "NaCl"
+      ],
+      "answer": 0,
+      "explanation": "Une molécule d’eau est formée de deux atomes d’hydrogène et d’un atome d’oxygène.",
+      "source": "Wikipédia (fr), article « Eau »"
+    },
+    {
+      "id": "sciences-14",
+      "category": "sciences",
+      "question": "Quelle est l’unité de mesure de la résistance électrique ?",
+      "choices": [
+        "Le volt",
+        "L’ohm",
+        "L’ampère",
+        "Le watt"
+      ],
+      "answer": 1,
+      "explanation": "L’ohm, de symbole Ω, porte le nom du physicien Georg Ohm.",
+      "source": "Wikipédia (fr), article « Ohm (unité) »"
+    },
+    {
+      "id": "sciences-15",
+      "category": "sciences",
+      "question": "Quelle force attire les objets vers le sol ?",
+      "choices": [
+        "Le magnétisme",
+        "Le frottement",
+        "La gravitation",
+        "La poussée d’Archimède"
+      ],
+      "answer": 2,
+      "explanation": "La gravitation attire les masses entre elles ; sur Terre, elle nous donne notre poids.",
+      "source": "Wikipédia (fr), article « Gravitation »"
+    },
+    {
+      "id": "sciences-16",
+      "category": "sciences",
+      "question": "Combien de temps la lumière du Soleil met-elle environ pour atteindre la Terre ?",
+      "choices": [
+        "8 secondes",
+        "8 heures",
+        "1 seconde",
+        "8 minutes"
+      ],
+      "answer": 3,
+      "explanation": "La lumière parcourt les quelque 150 millions de km qui nous séparent du Soleil en un peu plus de 8 minutes.",
+      "source": "Wikipédia (fr), article « Unité astronomique »"
+    },
+    {
+      "id": "sciences-17",
+      "category": "sciences",
+      "question": "Quel savant anglais a énoncé la loi de la gravitation universelle ?",
+      "choices": [
+        "Isaac Newton",
+        "Charles Darwin",
+        "Michael Faraday",
+        "James Watt"
+      ],
+      "answer": 0,
+      "explanation": "Isaac Newton publie sa loi de la gravitation universelle en 1687.",
+      "source": "Wikipédia (fr), article « Loi universelle de la gravitation »"
+    },
+    {
+      "id": "sciences-18",
+      "category": "sciences",
+      "question": "Quel métal est liquide à température ambiante ?",
+      "choices": [
+        "Le plomb",
+        "Le mercure",
+        "L’étain",
+        "L’aluminium"
+      ],
+      "answer": 1,
+      "explanation": "Le mercure fond à environ −39 °C : il est liquide à température ambiante.",
+      "source": "Wikipédia (fr), article « Mercure (chimie) »"
+    },
+    {
+      "id": "sciences-19",
+      "category": "sciences",
+      "question": "Quelle particule porte une charge électrique négative ?",
+      "choices": [
+        "Le proton",
+        "Le neutron",
+        "L’électron",
+        "Le photon"
+      ],
+      "answer": 2,
+      "explanation": "L’électron est chargé négativement, le proton positivement, le neutron est neutre.",
+      "source": "Wikipédia (fr), article « Électron »"
+    },
+    {
+      "id": "sciences-20",
+      "category": "sciences",
+      "question": "Quel naturaliste a proposé la théorie de l’évolution par la sélection naturelle ?",
+      "choices": [
+        "Jean-Baptiste de Lamarck",
+        "Gregor Mendel",
+        "Louis Pasteur",
+        "Charles Darwin"
+      ],
+      "answer": 3,
+      "explanation": "Charles Darwin publie De l’origine des espèces en 1859.",
+      "source": "Wikipédia (fr), article « Charles Darwin »"
+    },
+    {
+      "id": "sciences-21",
+      "category": "sciences",
+      "question": "Qui a mis au point le premier vaccin contre la rage ?",
+      "choices": [
+        "Louis Pasteur",
+        "Robert Koch",
+        "Alexander Fleming",
+        "Edward Jenner"
+      ],
+      "answer": 0,
+      "explanation": "En 1885, Louis Pasteur vaccine avec succès le jeune Joseph Meister contre la rage.",
+      "source": "Wikipédia (fr), article « Louis Pasteur »"
+    },
+    {
+      "id": "sciences-22",
+      "category": "sciences",
+      "question": "Quels organes filtrent le sang pour produire l’urine ?",
+      "choices": [
+        "Le foie",
+        "Les reins",
+        "La rate",
+        "Le pancréas"
+      ],
+      "answer": 1,
+      "explanation": "Les reins filtrent le sang et éliminent les déchets sous forme d’urine.",
+      "source": "Wikipédia (fr), article « Rein »"
+    },
+    {
+      "id": "sciences-23",
+      "category": "sciences",
+      "question": "Combien de planètes compte le Système solaire ?",
+      "choices": [
+        "9",
+        "7",
+        "8",
+        "10"
+      ],
+      "answer": 2,
+      "explanation": "Depuis 2006, l’Union astronomique internationale compte huit planètes ; Pluton est une planète naine.",
+      "source": "Wikipédia (fr), article « Système solaire »"
+    },
+    {
+      "id": "sciences-24",
+      "category": "sciences",
+      "question": "Quelle vitamine la peau fabrique-t-elle sous l’effet du soleil ?",
+      "choices": [
+        "La vitamine C",
+        "La vitamine A",
+        "La vitamine B12",
+        "La vitamine D"
+      ],
+      "answer": 3,
+      "explanation": "Les rayons ultraviolets B permettent à la peau de synthétiser la vitamine D.",
+      "source": "Wikipédia (fr), article « Vitamine D »"
+    },
+    {
+      "id": "sciences-25",
+      "category": "sciences",
+      "question": "Quel gaz compose la majeure partie de l’air ?",
+      "choices": [
+        "L’azote",
+        "L’oxygène",
+        "Le dioxyde de carbone",
+        "L’argon"
+      ],
+      "answer": 0,
+      "explanation": "L’air sec contient environ 78 % de diazote et 21 % de dioxygène.",
+      "source": "Wikipédia (fr), article « Atmosphère terrestre »"
+    },
+    {
+      "id": "nature-01",
+      "category": "nature",
+      "question": "Quel est le plus grand animal vivant sur Terre ?",
+      "choices": [
+        "La baleine bleue",
+        "L’éléphant d’Afrique",
+        "Le requin-baleine",
+        "La girafe"
+      ],
+      "answer": 0,
+      "explanation": "La baleine bleue peut dépasser 25 m de long ; c’est le plus grand animal connu.",
+      "source": "Wikipédia (fr), article « Baleine bleue »"
+    },
+    {
+      "id": "nature-02",
+      "category": "nature",
+      "question": "Combien de pattes a une araignée ?",
+      "choices": [
+        "6",
+        "8",
+        "10",
+        "12"
+      ],
+      "answer": 1,
+      "explanation": "Les araignées sont des arachnides : elles ont huit pattes.",
+      "source": "Wikipédia (fr), article « Araneae »"
+    },
+    {
+      "id": "nature-03",
+      "category": "nature",
+      "question": "Quel est l’animal terrestre le plus rapide ?",
+      "choices": [
+        "Le lion",
+        "L’antilope",
+        "Le guépard",
+        "Le cheval"
+      ],
+      "answer": 2,
+      "explanation": "Le guépard peut dépasser 100 km/h sur de courtes distances.",
+      "source": "Wikipédia (fr), article « Guépard »"
+    },
+    {
+      "id": "nature-04",
+      "category": "nature",
+      "question": "Comment s’appelle le petit de la vache ?",
+      "choices": [
+        "Le poulain",
+        "L’agneau",
+        "Le chevreau",
+        "Le veau"
+      ],
+      "answer": 3,
+      "explanation": "Le veau est le petit de la vache ; le poulain est celui de la jument.",
+      "source": "Wikipédia (fr), article « Veau »"
+    },
+    {
+      "id": "nature-05",
+      "category": "nature",
+      "question": "Combien de pattes possède un insecte adulte ?",
+      "choices": [
+        "6",
+        "8",
+        "4",
+        "10"
+      ],
+      "answer": 0,
+      "explanation": "Les insectes ont trois paires de pattes fixées au thorax.",
+      "source": "Wikipédia (fr), article « Insecte »"
+    },
+    {
+      "id": "nature-06",
+      "category": "nature",
+      "question": "Quel oiseau incapable de voler vit en Antarctique ?",
+      "choices": [
+        "Le pingouin torda",
+        "Le manchot empereur",
+        "L’albatros",
+        "Le macareux"
+      ],
+      "answer": 1,
+      "explanation": "Le manchot empereur ne vole pas ; le pingouin torda, lui, vole et vit dans l’hémisphère nord.",
+      "source": "Wikipédia (fr), article « Manchot empereur »"
+    },
+    {
+      "id": "nature-07",
+      "category": "nature",
+      "question": "De quoi le panda géant se nourrit-il principalement ?",
+      "choices": [
+        "De poissons",
+        "D’insectes",
+        "De bambou",
+        "De fruits"
+      ],
+      "answer": 2,
+      "explanation": "Le bambou représente l’essentiel du régime alimentaire du panda géant.",
+      "source": "Wikipédia (fr), article « Panda géant »"
+    },
+    {
+      "id": "nature-08",
+      "category": "nature",
+      "question": "Quel mammifère est capable de vrai vol ?",
+      "choices": [
+        "L’écureuil",
+        "La loutre",
+        "Le hérisson",
+        "La chauve-souris"
+      ],
+      "answer": 3,
+      "explanation": "Les chauves-souris sont les seuls mammifères capables de voler activement.",
+      "source": "Wikipédia (fr), article « Chiroptera »"
+    },
+    {
+      "id": "nature-09",
+      "category": "nature",
+      "question": "Comment appelle-t-on un animal qui se nourrit uniquement de végétaux ?",
+      "choices": [
+        "Un herbivore",
+        "Un carnivore",
+        "Un omnivore",
+        "Un insectivore"
+      ],
+      "answer": 0,
+      "explanation": "Un herbivore se nourrit de plantes ; un omnivore mange de tout.",
+      "source": "Wikipédia (fr), article « Herbivore »"
+    },
+    {
+      "id": "nature-10",
+      "category": "nature",
+      "question": "Quel arbre produit les glands ?",
+      "choices": [
+        "Le hêtre",
+        "Le chêne",
+        "Le châtaignier",
+        "Le marronnier"
+      ],
+      "answer": 1,
+      "explanation": "Le gland est le fruit du chêne ; le hêtre produit des faînes.",
+      "source": "Wikipédia (fr), article « Chêne »"
+    },
+    {
+      "id": "nature-11",
+      "category": "nature",
+      "question": "Comment appelle-t-on la transformation d’une chenille en papillon ?",
+      "choices": [
+        "La mue",
+        "La pollinisation",
+        "La métamorphose",
+        "L’hibernation"
+      ],
+      "answer": 2,
+      "explanation": "La chenille devient chrysalide, puis papillon : c’est une métamorphose complète.",
+      "source": "Wikipédia (fr), article « Métamorphose (biologie) »"
+    },
+    {
+      "id": "nature-12",
+      "category": "nature",
+      "question": "Quel marsupial australien se déplace en faisant de grands bonds sur ses pattes arrière ?",
+      "choices": [
+        "Le koala",
+        "Le wombat",
+        "L’opossum",
+        "Le kangourou"
+      ],
+      "answer": 3,
+      "explanation": "Le kangourou se déplace par bonds grâce à ses puissantes pattes postérieures.",
+      "source": "Wikipédia (fr), article « Kangourou »"
+    },
+    {
+      "id": "nature-13",
+      "category": "nature",
+      "question": "Combien de cœurs possède une pieuvre ?",
+      "choices": [
+        "3",
+        "1",
+        "2",
+        "4"
+      ],
+      "answer": 0,
+      "explanation": "La pieuvre a un cœur principal et deux cœurs branchiaux.",
+      "source": "Wikipédia (fr), article « Pieuvre »"
+    },
+    {
+      "id": "nature-14",
+      "category": "nature",
+      "question": "Parmi ces mammifères, lequel pond des œufs ?",
+      "choices": [
+        "Le castor",
+        "L’ornithorynque",
+        "La loutre",
+        "Le hérisson"
+      ],
+      "answer": 1,
+      "explanation": "L’ornithorynque est un monotrème : un mammifère qui pond des œufs.",
+      "source": "Wikipédia (fr), article « Ornithorynque »"
+    },
+    {
+      "id": "nature-15",
+      "category": "nature",
+      "question": "Quelle partie de la plante absorbe l’eau du sol ?",
+      "choices": [
+        "Les feuilles",
+        "Les fleurs",
+        "Les racines",
+        "Les fruits"
+      ],
+      "answer": 2,
+      "explanation": "Les racines puisent l’eau et les sels minéraux dans le sol.",
+      "source": "Wikipédia (fr), article « Racine (botanique) »"
+    },
+    {
+      "id": "nature-16",
+      "category": "nature",
+      "question": "Comment s’appelle l’abri construit par l’apiculteur pour ses abeilles ?",
+      "choices": [
+        "Le terrier",
+        "La fourmilière",
+        "Le guêpier",
+        "La ruche"
+      ],
+      "answer": 3,
+      "explanation": "La ruche abrite une colonie d’abeilles domestiques.",
+      "source": "Wikipédia (fr), article « Ruche »"
+    },
+    {
+      "id": "nature-17",
+      "category": "nature",
+      "question": "Quel oiseau est capable de voler en arrière ?",
+      "choices": [
+        "Le colibri",
+        "L’aigle",
+        "Le moineau",
+        "La mouette"
+      ],
+      "answer": 0,
+      "explanation": "Grâce à des battements d’ailes très rapides, le colibri peut faire du surplace et reculer.",
+      "source": "Wikipédia (fr), article « Trochilidae »"
+    },
+    {
+      "id": "nature-18",
+      "category": "nature",
+      "question": "Quel est le plus grand félin du monde ?",
+      "choices": [
+        "Le lion",
+        "Le tigre",
+        "Le jaguar",
+        "Le léopard"
+      ],
+      "answer": 1,
+      "explanation": "Le tigre, notamment le tigre de Sibérie, est le plus grand des félins sauvages.",
+      "source": "Wikipédia (fr), article « Tigre »"
+    },
+    {
+      "id": "nature-19",
+      "category": "nature",
+      "question": "Avec quels organes les baleines respirent-elles ?",
+      "choices": [
+        "Des branchies",
+        "La peau",
+        "Des poumons",
+        "Des trachées"
+      ],
+      "answer": 2,
+      "explanation": "Les baleines sont des mammifères : elles remontent respirer l’air avec leurs poumons.",
+      "source": "Wikipédia (fr), article « Cetacea »"
+    },
+    {
+      "id": "nature-20",
+      "category": "nature",
+      "question": "Quel reptile change de couleur et a des yeux qui bougent indépendamment l’un de l’autre ?",
+      "choices": [
+        "L’iguane",
+        "La salamandre",
+        "Le gecko",
+        "Le caméléon"
+      ],
+      "answer": 3,
+      "explanation": "Le caméléon change de couleur et oriente chaque œil séparément.",
+      "source": "Wikipédia (fr), article « Chamaeleonidae »"
+    },
+    {
+      "id": "nature-21",
+      "category": "nature",
+      "question": "Comment s’appelle la larve de la grenouille ?",
+      "choices": [
+        "Le têtard",
+        "L’alevin",
+        "Le poussin",
+        "Le faon"
+      ],
+      "answer": 0,
+      "explanation": "Le têtard vit dans l’eau avant sa métamorphose en grenouille.",
+      "source": "Wikipédia (fr), article « Têtard »"
+    },
+    {
+      "id": "nature-22",
+      "category": "nature",
+      "question": "Quel conifère perd ses aiguilles en hiver ?",
+      "choices": [
+        "Le sapin",
+        "Le mélèze",
+        "L’épicéa",
+        "Le pin"
+      ],
+      "answer": 1,
+      "explanation": "Le mélèze est l’un des rares conifères à feuillage caduc.",
+      "source": "Wikipédia (fr), article « Mélèze »"
+    },
+    {
+      "id": "nature-23",
+      "category": "nature",
+      "question": "Combien d’ailes possède une abeille ?",
+      "choices": [
+        "2",
+        "6",
+        "4",
+        "8"
+      ],
+      "answer": 2,
+      "explanation": "L’abeille a deux paires d’ailes qui s’accrochent entre elles en vol.",
+      "source": "Wikipédia (fr), article « Abeille »"
+    },
+    {
+      "id": "nature-24",
+      "category": "nature",
+      "question": "Quel est le plus grand oiseau vivant ?",
+      "choices": [
+        "L’émeu",
+        "Le condor des Andes",
+        "Le casoar",
+        "L’autruche"
+      ],
+      "answer": 3,
+      "explanation": "L’autruche peut mesurer plus de 2,5 m et peser plus de 100 kg.",
+      "source": "Wikipédia (fr), article « Autruche »"
+    },
+    {
+      "id": "nature-25",
+      "category": "nature",
+      "question": "Quel cétacé à dents est aussi appelé épaulard ?",
+      "choices": [
+        "L’orque",
+        "Le cachalot",
+        "Le narval",
+        "Le béluga"
+      ],
+      "answer": 0,
+      "explanation": "L’orque, ou épaulard, est le plus grand membre de la famille des dauphins.",
+      "source": "Wikipédia (fr), article « Orque »"
+    },
+    {
+      "id": "arts-01",
+      "category": "arts",
+      "question": "Qui a peint La Joconde ?",
+      "choices": [
+        "Léonard de Vinci",
+        "Michel-Ange",
+        "Raphaël",
+        "Sandro Botticelli"
+      ],
+      "answer": 0,
+      "explanation": "Léonard de Vinci peint La Joconde au début du XVIe siècle.",
+      "source": "Wikipédia (fr), article « La Joconde »"
+    },
+    {
+      "id": "arts-02",
+      "category": "arts",
+      "question": "Qui a écrit Les Misérables ?",
+      "choices": [
+        "Émile Zola",
+        "Victor Hugo",
+        "Gustave Flaubert",
+        "Alexandre Dumas"
+      ],
+      "answer": 1,
+      "explanation": "Victor Hugo publie Les Misérables en 1862.",
+      "source": "Wikipédia (fr), article « Les Misérables »"
+    },
+    {
+      "id": "arts-03",
+      "category": "arts",
+      "question": "Quel compositeur, devenu sourd, a écrit la Neuvième Symphonie et son « Ode à la joie » ?",
+      "choices": [
+        "Wolfgang Amadeus Mozart",
+        "Jean-Sébastien Bach",
+        "Ludwig van Beethoven",
+        "Frédéric Chopin"
+      ],
+      "answer": 2,
+      "explanation": "Beethoven achève sa Neuvième Symphonie en 1824, alors qu’il est presque totalement sourd.",
+      "source": "Wikipédia (fr), article « Symphonie no 9 de Beethoven »"
+    },
+    {
+      "id": "arts-04",
+      "category": "arts",
+      "question": "Qui a écrit Le Petit Prince ?",
+      "choices": [
+        "Jules Verne",
+        "Albert Camus",
+        "Marcel Pagnol",
+        "Antoine de Saint-Exupéry"
+      ],
+      "answer": 3,
+      "explanation": "Le Petit Prince paraît en 1943 ; son auteur l’a aussi illustré.",
+      "source": "Wikipédia (fr), article « Le Petit Prince »"
+    },
+    {
+      "id": "arts-05",
+      "category": "arts",
+      "question": "Quel peintre néerlandais a peint La Nuit étoilée ?",
+      "choices": [
+        "Vincent van Gogh",
+        "Rembrandt",
+        "Johannes Vermeer",
+        "Piet Mondrian"
+      ],
+      "answer": 0,
+      "explanation": "Van Gogh peint La Nuit étoilée en 1889 à Saint-Rémy-de-Provence.",
+      "source": "Wikipédia (fr), article « La Nuit étoilée (1889) »"
+    },
+    {
+      "id": "arts-06",
+      "category": "arts",
+      "question": "Quel dramaturge a écrit Le Bourgeois gentilhomme ?",
+      "choices": [
+        "Jean Racine",
+        "Molière",
+        "Pierre Corneille",
+        "Marivaux"
+      ],
+      "answer": 1,
+      "explanation": "Molière crée Le Bourgeois gentilhomme en 1670.",
+      "source": "Wikipédia (fr), article « Le Bourgeois gentilhomme »"
+    },
+    {
+      "id": "arts-07",
+      "category": "arts",
+      "question": "Quel auteur a créé Phileas Fogg, héros du Tour du monde en quatre-vingts jours ?",
+      "choices": [
+        "H. G. Wells",
+        "Alexandre Dumas",
+        "Jules Verne",
+        "Mark Twain"
+      ],
+      "answer": 2,
+      "explanation": "Jules Verne publie Le Tour du monde en quatre-vingts jours en 1872.",
+      "source": "Wikipédia (fr), article « Le Tour du monde en quatre-vingts jours »"
+    },
+    {
+      "id": "arts-08",
+      "category": "arts",
+      "question": "Dans quel musée parisien La Joconde est-elle exposée ?",
+      "choices": [
+        "Le musée d’Orsay",
+        "Le Centre Pompidou",
+        "Le musée Rodin",
+        "Le Louvre"
+      ],
+      "answer": 3,
+      "explanation": "La Joconde fait partie des collections du musée du Louvre.",
+      "source": "Wikipédia (fr), article « Musée du Louvre »"
+    },
+    {
+      "id": "arts-09",
+      "category": "arts",
+      "question": "Qui a sculpté Le Penseur ?",
+      "choices": [
+        "Auguste Rodin",
+        "Camille Claudel",
+        "Michel-Ange",
+        "Aristide Maillol"
+      ],
+      "answer": 0,
+      "explanation": "Le Penseur est une œuvre d’Auguste Rodin, issue de La Porte de l’Enfer.",
+      "source": "Wikipédia (fr), article « Le Penseur »"
+    },
+    {
+      "id": "arts-10",
+      "category": "arts",
+      "question": "Combien de cordes compte un violon ?",
+      "choices": [
+        "5",
+        "4",
+        "6",
+        "3"
+      ],
+      "answer": 1,
+      "explanation": "Le violon a quatre cordes accordées en quintes : sol, ré, la, mi.",
+      "source": "Wikipédia (fr), article « Violon »"
+    },
+    {
+      "id": "arts-11",
+      "category": "arts",
+      "question": "Quel poète a écrit la fable « Le Corbeau et le Renard » ?",
+      "choices": [
+        "Charles Perrault",
+        "Ésope",
+        "Jean de La Fontaine",
+        "Molière"
+      ],
+      "answer": 2,
+      "explanation": "La fable ouvre le premier recueil des Fables de La Fontaine, en 1668.",
+      "source": "Wikipédia (fr), article « Le Corbeau et le Renard »"
+    },
+    {
+      "id": "arts-12",
+      "category": "arts",
+      "question": "Qui a écrit Roméo et Juliette ?",
+      "choices": [
+        "Christopher Marlowe",
+        "Molière",
+        "Goethe",
+        "William Shakespeare"
+      ],
+      "answer": 3,
+      "explanation": "Shakespeare écrit cette tragédie à la fin du XVIe siècle.",
+      "source": "Wikipédia (fr), article « Roméo et Juliette »"
+    },
+    {
+      "id": "arts-13",
+      "category": "arts",
+      "question": "À quel mouvement artistique Claude Monet est-il associé ?",
+      "choices": [
+        "L’impressionnisme",
+        "Le cubisme",
+        "Le surréalisme",
+        "Le baroque"
+      ],
+      "answer": 0,
+      "explanation": "Son tableau Impression, soleil levant a donné son nom à l’impressionnisme.",
+      "source": "Wikipédia (fr), article « Impressionnisme »"
+    },
+    {
+      "id": "arts-14",
+      "category": "arts",
+      "question": "Quel peintre espagnol est l’un des fondateurs du cubisme ?",
+      "choices": [
+        "Salvador Dalí",
+        "Pablo Picasso",
+        "Francisco de Goya",
+        "Diego Velázquez"
+      ],
+      "answer": 1,
+      "explanation": "Picasso fonde le cubisme avec Georges Braque au début du XXe siècle.",
+      "source": "Wikipédia (fr), article « Cubisme »"
+    },
+    {
+      "id": "arts-15",
+      "category": "arts",
+      "question": "Qui a publié en 1697 des contes comme Cendrillon et Le Petit Chaperon rouge ?",
+      "choices": [
+        "Les frères Grimm",
+        "Hans Christian Andersen",
+        "Charles Perrault",
+        "Jean de La Fontaine"
+      ],
+      "answer": 2,
+      "explanation": "Charles Perrault publie Histoires ou contes du temps passé en 1697.",
+      "source": "Wikipédia (fr), article « Les Contes de ma mère l'Oye »"
+    },
+    {
+      "id": "arts-16",
+      "category": "arts",
+      "question": "Quel compositeur a écrit l’opéra La Flûte enchantée ?",
+      "choices": [
+        "Joseph Haydn",
+        "Franz Schubert",
+        "Richard Wagner",
+        "Wolfgang Amadeus Mozart"
+      ],
+      "answer": 3,
+      "explanation": "Mozart compose La Flûte enchantée en 1791, l’année de sa mort.",
+      "source": "Wikipédia (fr), article « La Flûte enchantée »"
+    },
+    {
+      "id": "arts-17",
+      "category": "arts",
+      "question": "Combien de touches compte un piano standard moderne ?",
+      "choices": [
+        "88",
+        "76",
+        "92",
+        "64"
+      ],
+      "answer": 0,
+      "explanation": "Le piano moderne standard a 88 touches : 52 blanches et 36 noires.",
+      "source": "Wikipédia (fr), article « Piano »"
+    },
+    {
+      "id": "arts-18",
+      "category": "arts",
+      "question": "Qui a peint la voûte de la chapelle Sixtine ?",
+      "choices": [
+        "Raphaël",
+        "Michel-Ange",
+        "Le Caravage",
+        "Titien"
+      ],
+      "answer": 1,
+      "explanation": "Michel-Ange peint la voûte de la chapelle Sixtine entre 1508 et 1512.",
+      "source": "Wikipédia (fr), article « Chapelle Sixtine »"
+    },
+    {
+      "id": "arts-19",
+      "category": "arts",
+      "question": "Quel détective a été créé par Arthur Conan Doyle ?",
+      "choices": [
+        "Hercule Poirot",
+        "Arsène Lupin",
+        "Sherlock Holmes",
+        "Jules Maigret"
+      ],
+      "answer": 2,
+      "explanation": "Sherlock Holmes apparaît pour la première fois en 1887 dans Une étude en rouge.",
+      "source": "Wikipédia (fr), article « Sherlock Holmes »"
+    },
+    {
+      "id": "arts-20",
+      "category": "arts",
+      "question": "Qui a créé le personnage d’Arsène Lupin ?",
+      "choices": [
+        "Gaston Leroux",
+        "Georges Simenon",
+        "Agatha Christie",
+        "Maurice Leblanc"
+      ],
+      "answer": 3,
+      "explanation": "Maurice Leblanc publie les premières aventures d’Arsène Lupin en 1905.",
+      "source": "Wikipédia (fr), article « Arsène Lupin »"
+    },
+    {
+      "id": "arts-21",
+      "category": "arts",
+      "question": "Quel écrivain a écrit Germinal ?",
+      "choices": [
+        "Émile Zola",
+        "Honoré de Balzac",
+        "Guy de Maupassant",
+        "Victor Hugo"
+      ],
+      "answer": 0,
+      "explanation": "Germinal, roman sur les mineurs du Nord, paraît en 1885 dans le cycle des Rougon-Macquart.",
+      "source": "Wikipédia (fr), article « Germinal (roman) »"
+    },
+    {
+      "id": "arts-22",
+      "category": "arts",
+      "question": "Pour quel instrument Frédéric Chopin a-t-il écrit l’essentiel de ses œuvres ?",
+      "choices": [
+        "Le violon",
+        "Le piano",
+        "La harpe",
+        "L’orgue"
+      ],
+      "answer": 1,
+      "explanation": "Presque toute l’œuvre de Chopin est destinée au piano.",
+      "source": "Wikipédia (fr), article « Frédéric Chopin »"
+    },
+    {
+      "id": "arts-23",
+      "category": "arts",
+      "question": "Quel auteur a écrit L’Étranger, publié en 1942 ?",
+      "choices": [
+        "Jean-Paul Sartre",
+        "André Malraux",
+        "Albert Camus",
+        "Boris Vian"
+      ],
+      "answer": 2,
+      "explanation": "L’Étranger est le premier roman publié d’Albert Camus.",
+      "source": "Wikipédia (fr), article « L'Étranger »"
+    },
+    {
+      "id": "arts-24",
+      "category": "arts",
+      "question": "Quelle couleur obtient-on en mélangeant du bleu et du jaune en peinture ?",
+      "choices": [
+        "Du violet",
+        "De l’orange",
+        "Du marron",
+        "Du vert"
+      ],
+      "answer": 3,
+      "explanation": "En mélange de pigments, le bleu et le jaune donnent du vert.",
+      "source": "Wikipédia (fr), article « Synthèse soustractive »"
+    },
+    {
+      "id": "arts-25",
+      "category": "arts",
+      "question": "Dans quelle ville se trouve l’opéra aux toits en forme de voiles inauguré en 1973 ?",
+      "choices": [
+        "Sydney",
+        "Melbourne",
+        "Auckland",
+        "Vancouver"
+      ],
+      "answer": 0,
+      "explanation": "L’opéra de Sydney, conçu par Jørn Utzon, est inauguré en 1973.",
+      "source": "Wikipédia (fr), article « Opéra de Sydney »"
+    },
+    {
+      "id": "sports-01",
+      "category": "sports",
+      "question": "Combien de joueurs une équipe de football aligne-t-elle sur le terrain ?",
+      "choices": [
+        "11",
+        "10",
+        "12",
+        "9"
+      ],
+      "answer": 0,
+      "explanation": "Chaque équipe compte onze joueurs sur le terrain, gardien compris.",
+      "source": "Wikipédia (fr), article « Football »"
+    },
+    {
+      "id": "sports-02",
+      "category": "sports",
+      "question": "Combien de cases compte un échiquier ?",
+      "choices": [
+        "81",
+        "64",
+        "100",
+        "49"
+      ],
+      "answer": 1,
+      "explanation": "L’échiquier est un plateau de 8 cases sur 8.",
+      "source": "Wikipédia (fr), article « Échiquier »"
+    },
+    {
+      "id": "sports-03",
+      "category": "sports",
+      "question": "Combien de joueurs une équipe de hockey sur glace aligne-t-elle sur la glace, gardien compris ?",
+      "choices": [
+        "5",
+        "7",
+        "6",
+        "11"
+      ],
+      "answer": 2,
+      "explanation": "Chaque équipe aligne cinq joueurs de champ et un gardien.",
+      "source": "Wikipédia (fr), article « Hockey sur glace »"
+    },
+    {
+      "id": "sports-04",
+      "category": "sports",
+      "question": "Dans quel sport frappe-t-on un volant avec une raquette ?",
+      "choices": [
+        "Le tennis",
+        "Le squash",
+        "Le tennis de table",
+        "Le badminton"
+      ],
+      "answer": 3,
+      "explanation": "Le badminton se joue avec un volant plutôt qu’avec une balle.",
+      "source": "Wikipédia (fr), article « Badminton »"
+    },
+    {
+      "id": "sports-05",
+      "category": "sports",
+      "question": "Combien de joueurs une équipe de volley-ball aligne-t-elle sur le terrain ?",
+      "choices": [
+        "6",
+        "5",
+        "7",
+        "9"
+      ],
+      "answer": 0,
+      "explanation": "Au volley-ball en salle, chaque équipe compte six joueurs sur le terrain.",
+      "source": "Wikipédia (fr), article « Volley-ball »"
+    },
+    {
+      "id": "sports-06",
+      "category": "sports",
+      "question": "Selon leur rythme habituel, tous les combien d’années ont lieu les Jeux olympiques d’été ?",
+      "choices": [
+        "Tous les 2 ans",
+        "Tous les 4 ans",
+        "Tous les 3 ans",
+        "Tous les 5 ans"
+      ],
+      "answer": 1,
+      "explanation": "Les Jeux d’été ont lieu tous les quatre ans, une période appelée olympiade.",
+      "source": "Wikipédia (fr), article « Jeux olympiques »"
+    },
+    {
+      "id": "sports-07",
+      "category": "sports",
+      "question": "Combien d’anneaux figurent sur le drapeau olympique ?",
+      "choices": [
+        "4",
+        "6",
+        "5",
+        "7"
+      ],
+      "answer": 2,
+      "explanation": "Les cinq anneaux entrelacés symbolisent l’union des continents.",
+      "source": "Wikipédia (fr), article « Symboles olympiques »"
+    },
+    {
+      "id": "sports-08",
+      "category": "sports",
+      "question": "Au tennis, comment appelle-t-on le score de 40 partout ?",
+      "choices": [
+        "Avantage",
+        "Jeu blanc",
+        "Jeu décisif",
+        "Égalité"
+      ],
+      "answer": 3,
+      "explanation": "À 40-40, il y a égalité : il faut ensuite deux points d’écart pour gagner le jeu.",
+      "source": "Wikipédia (fr), article « Tennis »"
+    },
+    {
+      "id": "sports-09",
+      "category": "sports",
+      "question": "Quelle pièce du jeu d’échecs se déplace en forme de « L » ?",
+      "choices": [
+        "Le cavalier",
+        "Le fou",
+        "La tour",
+        "La dame"
+      ],
+      "answer": 0,
+      "explanation": "Le cavalier avance de deux cases dans une direction puis d’une case perpendiculairement.",
+      "source": "Wikipédia (fr), article « Cavalier (échecs) »"
+    },
+    {
+      "id": "sports-10",
+      "category": "sports",
+      "question": "Combien de points vaut un panier réussi derrière la ligne à trois points au basket ?",
+      "choices": [
+        "2",
+        "3",
+        "4",
+        "1"
+      ],
+      "answer": 1,
+      "explanation": "Un tir réussi au-delà de la ligne à trois points rapporte trois points.",
+      "source": "Wikipédia (fr), article « Basket-ball »"
+    },
+    {
+      "id": "sports-11",
+      "category": "sports",
+      "question": "Quelle est la distance officielle d’un marathon ?",
+      "choices": [
+        "40 km",
+        "45 km",
+        "42,195 km",
+        "21,1 km"
+      ],
+      "answer": 2,
+      "explanation": "La distance du marathon est fixée à 42,195 km ; le semi-marathon en fait la moitié.",
+      "source": "Wikipédia (fr), article « Marathon (sport) »"
+    },
+    {
+      "id": "sports-12",
+      "category": "sports",
+      "question": "Combien de faces a un dé à jouer classique ?",
+      "choices": [
+        "8",
+        "4",
+        "12",
+        "6"
+      ],
+      "answer": 3,
+      "explanation": "Le dé classique est un cube : il a six faces numérotées de 1 à 6.",
+      "source": "Wikipédia (fr), article « Dé »"
+    },
+    {
+      "id": "sports-13",
+      "category": "sports",
+      "question": "Dans quel sport réalise-t-on un « strike » en renversant toutes les quilles du premier lancer ?",
+      "choices": [
+        "Le bowling",
+        "Le golf",
+        "Le curling",
+        "Le billard"
+      ],
+      "answer": 0,
+      "explanation": "Au bowling, un strike consiste à faire tomber les dix quilles d’un seul lancer.",
+      "source": "Wikipédia (fr), article « Bowling »"
+    },
+    {
+      "id": "sports-14",
+      "category": "sports",
+      "question": "Combien de joueurs une équipe de basket-ball aligne-t-elle sur le terrain ?",
+      "choices": [
+        "6",
+        "5",
+        "7",
+        "4"
+      ],
+      "answer": 1,
+      "explanation": "Chaque équipe de basket-ball compte cinq joueurs sur le terrain.",
+      "source": "Wikipédia (fr), article « Basket-ball »"
+    },
+    {
+      "id": "sports-15",
+      "category": "sports",
+      "question": "Au golf, comment appelle-t-on un trou réussi en un seul coup ?",
+      "choices": [
+        "Un birdie",
+        "Un eagle",
+        "Un trou en un",
+        "Un bogey"
+      ],
+      "answer": 2,
+      "explanation": "Un trou en un signifie que la balle entre dans le trou dès le premier coup.",
+      "source": "Wikipédia (fr), article « Golf »"
+    },
+    {
+      "id": "sports-16",
+      "category": "sports",
+      "question": "Dans quel pays sont nés les Jeux olympiques antiques ?",
+      "choices": [
+        "L’Italie",
+        "L’Égypte",
+        "La Turquie",
+        "La Grèce"
+      ],
+      "answer": 3,
+      "explanation": "Les Jeux antiques se tenaient à Olympie, en Grèce, en l’honneur de Zeus.",
+      "source": "Wikipédia (fr), article « Jeux olympiques antiques »"
+    },
+    {
+      "id": "sports-17",
+      "category": "sports",
+      "question": "Combien de pions chaque joueur possède-t-il au début d’une partie d’échecs ?",
+      "choices": [
+        "8",
+        "6",
+        "10",
+        "16"
+      ],
+      "answer": 0,
+      "explanation": "Chaque camp commence avec huit pions, alignés sur la deuxième rangée.",
+      "source": "Wikipédia (fr), article « Pion (échecs) »"
+    },
+    {
+      "id": "sports-18",
+      "category": "sports",
+      "question": "Quelle couleur de maillot porte le leader du classement général du Tour de France ?",
+      "choices": [
+        "Vert",
+        "Jaune",
+        "Blanc",
+        "À pois rouges"
+      ],
+      "answer": 1,
+      "explanation": "Le maillot jaune distingue le premier du classement général depuis 1919.",
+      "source": "Wikipédia (fr), article « Maillot jaune »"
+    },
+    {
+      "id": "sports-19",
+      "category": "sports",
+      "question": "Combien de temps dure un match de football, hors arrêts de jeu et prolongations ?",
+      "choices": [
+        "80 minutes",
+        "100 minutes",
+        "90 minutes",
+        "60 minutes"
+      ],
+      "answer": 2,
+      "explanation": "Un match se joue en deux mi-temps de 45 minutes.",
+      "source": "Wikipédia (fr), article « Football »"
+    },
+    {
+      "id": "sports-20",
+      "category": "sports",
+      "question": "Au judo, quelle est la ceinture la plus élevée parmi celles-ci ?",
+      "choices": [
+        "Marron",
+        "Bleue",
+        "Verte",
+        "Noire"
+      ],
+      "answer": 3,
+      "explanation": "Dans la progression des ceintures, la marron précède la noire, qui marque les grades de dan.",
+      "source": "Wikipédia (fr), article « Judo »"
+    },
+    {
+      "id": "sports-21",
+      "category": "sports",
+      "question": "Combien de cases compte une grille de sudoku classique ?",
+      "choices": [
+        "81",
+        "64",
+        "100",
+        "72"
+      ],
+      "answer": 0,
+      "explanation": "La grille classique compte 9 lignes de 9 cases.",
+      "source": "Wikipédia (fr), article « Sudoku »"
+    },
+    {
+      "id": "sports-22",
+      "category": "sports",
+      "question": "Dans quel sport fait-on glisser une pierre de granit sur la glace ?",
+      "choices": [
+        "Le hockey sur glace",
+        "Le curling",
+        "Le patinage artistique",
+        "Le biathlon"
+      ],
+      "answer": 1,
+      "explanation": "Au curling, les équipes font glisser des pierres vers une cible, la maison.",
+      "source": "Wikipédia (fr), article « Curling »"
+    },
+    {
+      "id": "sports-23",
+      "category": "sports",
+      "question": "Combien de joueurs une équipe de handball aligne-t-elle sur le terrain, gardien compris ?",
+      "choices": [
+        "6",
+        "5",
+        "7",
+        "11"
+      ],
+      "answer": 2,
+      "explanation": "Au handball, chaque équipe compte six joueurs de champ et un gardien.",
+      "source": "Wikipédia (fr), article « Handball »"
+    },
+    {
+      "id": "sports-24",
+      "category": "sports",
+      "question": "Sur quel plateau se joue le jeu de dames international ?",
+      "choices": [
+        "8 × 8 cases",
+        "12 × 12 cases",
+        "9 × 9 cases",
+        "10 × 10 cases"
+      ],
+      "answer": 3,
+      "explanation": "Le jeu de dames international se joue sur un damier de cent cases.",
+      "source": "Wikipédia (fr), article « Dames »"
+    },
+    {
+      "id": "sports-25",
+      "category": "sports",
+      "question": "Combien de cartes compte le jeu utilisé à la belote ?",
+      "choices": [
+        "32",
+        "52",
+        "54",
+        "40"
+      ],
+      "answer": 0,
+      "explanation": "La belote se joue avec un jeu de 32 cartes, du 7 à l’as dans chaque couleur.",
+      "source": "Wikipédia (fr), article « Belote »"
+    }
+  ]
+}

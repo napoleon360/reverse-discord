@@ -77,6 +77,7 @@ Toutes les routes exigent une session utilisateur, sauf l’échange de code (je
 | `GET /api/v1/activities/catalog` | `{ activities: [ActivityCatalogEntry] }` : activités natives, puis applications approuvées |
 | `GET /api/v1/activities/active` | `{ sessions: [ActivitySession], channels: [ActivitySummary], games? }` : mes sessions, les résumés des salons que je vois et, pour chaque jeu natif dont je suis participant, son état vu par moi (`[ActivityGameState]`, section 6) |
 | `GET /api/v1/activities/results/{result_id}` | `{ result: GameResult \| null, live }` : fiche de score d’un jeu natif ; `result` vaut `null` pour une fiche inconnue comme pour un salon que l’appelant ne voit pas ; `live` dit si la session existe encore |
+| `PUT /api/v1/activities/{session_id}/quiz` | hôte d’une session `rcord:trivia`, au salon de partie : corps JSON brut (256 Kio au plus) → `{ title, count }` ; 400 avec `message` = code de problème, suivi de `@N` pour la question N (`json`, `schema`, `count`, `choices`, `duplicate_choice`, `answer`, `html`, `control`, `empty`, `too_long`, `utf8`, `too_large`) ; 403 hors hôte ; 404 pour un autre jeu ou une session invisible ; 413 au-delà de 256 Kio ; `40122` pendant une partie. Le quiz vit dans la mémoire de la session, jamais sur disque |
 | `GET /api/v1/activities/{session_id}/pgn` | partie d’échecs : `{ pgn }`, la dernière manche jouée ou en cours ; 404 pour un autre jeu, une session close, un salon invisible ou une table sans manche |
 | `POST /api/v1/channels/{channel_id}/activities` | lance une session dans un salon de serveur |
 | `POST /api/v1/dms/{dm_id}/activities` | lance une session dans un MP ou un groupe |
@@ -322,3 +323,43 @@ Dans un salon vocal, une place de jeu suit la connexion au gateway et non la pr�
 ### Fiche de score
 
 À la fin d’un match non annulé dont `announce` est vrai, le serveur enregistre un `GameResult` (`activity_results`, migration `0052`) et poste au nom de l’hôte un message `rcord://game/<result_id>` dans le salon de la session (texte, vocal ou MP). `GameResult` : `{ result_id, session_id, activity_id, channel_id, guild_id?, summary, created_at }` ; `summary` : `{ kind, match, board, seats, score, series, options, winner, reason, rounds, moves, record, ended_at }`, `record` portant pour les échecs la cadence, les coups SAN, les temps et la fin. Un message dont le contenu n’est que ce lien s’affiche comme une carte (résultat, score, « Revanche », « Regarder », « Exporter le PGN »).
+
+## 7. Bots, Sketch & Guess et Quiz (J53b)
+
+### Bots des duels
+
+- `options.bot` : clé d’un niveau, ou absent (humain contre humain). Puissance 4 : `easy`, `medium`, `hard`, `master`. Échecs : `400` et `800` (moteur maison), `1350`, `1500`, `1800`, `2000`, `2400` (Stockfish). `configure` refuse un niveau indisponible (`bot_unavailable`).
+- Avec un bot, l’hôte lance seul : le bot prend l’autre place, les autres participants regardent. `opening` garde son sens (aux échecs, `guest` donne les Blancs au bot).
+- Vue : `bot` `{ seat, level, label }` ou `null`, `bot_levels` `[{ key, label, engine (house | stockfish), available, note (stockfish_missing | out_of_range | null) }]`, `thinking` (vrai pendant le calcul du bot).
+- Le calcul tourne hors du runtime (`spawn_blocking` pour le moteur maison, processus Stockfish pour les autres niveaux) puis attend 250 à 500 ms avant de jouer (sous une pendule, jamais plus que le temps de réflexion alloué). Chaque coup proposé est revérifié par le moteur de règles ; un coup illégal, une absence de réponse ou une file Stockfish saturée donne droit à un second essai, puis annule le match sur `engine_failure` (`aborted`, sans fiche de score). Un calcul sans réponse au bout de 20 s compte comme un échec.
+- Le bot accepte la revanche d’office et répond aux propositions de nulle d’après son évaluation ; une reprise de coup (si `takeback` est actif) est acceptée et retire deux demi-coups. Le PGN le nomme (`[Black "Bot rcord (800 Elo)"]`).
+- Stockfish ne reçoit que `uci`, `setoption` (`Threads 1`, `Hash 16`, `UCI_LimitStrength`, `UCI_Elo`), `ucinewgame`, `isready`, `position fen <FEN du serveur>` et `go movetime <50 à 500>`.
+
+### Sketch & Guess (`rcord:sketch`)
+
+- 1 à 12 joueurs. Seul au lancement : entraînement (`board.solo`) avec chrono `solo_s` (`0`, `60` ou `90`), sans devinettes ni points.
+- `options` : `{ rounds (2 à 5), draw_s (60, 75, 90), hints (0 à 3), pack, custom_only, solo_s, announce, gallery, custom_words (lecture seule) }`.
+- Actions : `configure`, `words` `{ words: "a, b" | ["a", "b"] }` (hôte, 100 mots de 2 à 30 caractères, lettres, espaces, tirets et apostrophes ; 8 Kio au plus), `start` ou `rematch` (hôte), `choose` `{ index }` (dessinateur, 15 s, sinon tirage), `draw` `{ ops }` (dessinateur, 24 ops au plus), `guess` `{ text }` (100 caractères), `vote` `{ up }`, `finish` et `next` (solo), `stop` et `lobby` (hôte).
+- Ops de dessin : celles du tableau blanc (`stroke` par morceaux de 256 points, `remove`, `clear`) plus `background` `{ color }` et `restore` `{ id }` (annule un `remove`). Bornes par tour : 30 000 points, 2 000 traits, 6 000 ops ; au-delà, `canvas_full`.
+- `board` : `{ solo, round, rounds, order, ranking [{ user_id, score, found, drawn, rank }], turn, packs, custom (hôte, salon), words (fin de partie), limits }` ; `turn` : `{ number, round, stage (choosing | drawing | recap), drawer, choices (dessinateur seul), word (dessinateur, trouveurs, récapitulatif), mask, deadline_ms, total_ms, found, you_found, guessers, background, points, items, votes, your_vote, drawer_points, ended, drawer_present }`.
+- Le mot ne sort que dans la vue du dessinateur, de ceux qui l’ont trouvé et au récapitulatif ; `mask` montre `null` pour une lettre cachée et dévoile `hints` lettres réparties sur le tour, jamais plus de la moitié.
+- Devinette : comparaison sans casse ni accents ni ponctuation (`fold_guess`) ; à une lettre près (`within_one`), l’entrée `close` n’est visible que de son auteur (« Vous chauffez ! »). Un joueur qui a trouvé n’écrit plus qu’aux autres trouveurs (`finders`).
+- Points : 50 + 450 × temps restant / temps total pour un devineur ; le dessinateur reçoit la somme des points des devineurs divisée par leur nombre. Le tour finit quand tout le monde a trouvé, au temps écoulé, ou quand le dessinateur part (`drawer_left`, après la grâce de 30 s).
+- Journal du tour : `{ t: "op", op }`, `{ t: "chat", user, text }`, `{ t: "close", user, text }`, `{ t: "finders", user, text }`, `{ t: "found", user, points }` ; une entrée hors de l’audience d’un participant lui parvient comme `{ t: "hidden" }`.
+
+### Quiz (`rcord:trivia`)
+
+- 1 à 16 joueurs. `options` : `{ categories ([] = toutes), count (5, 10, 15, 20), answer_s (15, 20), source (bank | import), announce, review, import ({ title, count } ou null, lecture seule) }`.
+- Actions : `configure`, `start` ou `rematch`, `review` (rejoue les questions manquées), `answer` `{ choice: 0..3 }` (une fois, verrouillée), `next` (hôte, après la révélation), `stop`, `import_clear`, `lobby`.
+- Les choix sont mélangés par le serveur à chaque partie ; `board.question.reveal` reste `null` tant que la question est ouverte : ni la bonne réponse, ni l’explication, ni la répartition ne quittent le serveur avant. La révélation arrive au temps écoulé ou quand tous les joueurs ont répondu (aussitôt en solo).
+- Points : 1 000 à 500 selon la vitesse pour une bonne réponse, plus 100 par bonne réponse consécutive au-delà de la première (500 au plus).
+- `board` : `{ solo, stage (question | reveal | standings), source, title, question { id, number, total, text, category, choices, your_choice, answered, players, reveal { answer, counts, explanation, source } }, deadline_ms, limit_ms, ranking [{ user_id, score, correct, answered, streak, best_streak, gain, bonus, last_correct, rank }], categories, review { enabled, count }, limits }`. À plusieurs, la révélation dure 6 s et le classement 4 s ; en solo, la suite attend `next`.
+- Format d’import : `{ title?, questions: [{ question, choices: [4 textes distincts], answer: 0..3, explanation?, source?, category? }] }`, 50 questions au plus, champs inconnus refusés, texte brut sans balise ni caractère de contrôle.
+
+### Vues partielles
+
+Pour Sketch & Guess, une vue suivante peut n’être qu’un delta : `{ kind, delta: true, journal }`, sans `phase` ni `board`. Le client le fusionne dans la vue qu’il tient pour la même `journal.round` ; sans vue, ou pour une autre `round`, il demande `sync`. Une vue complète est toujours envoyée à l’arrivée, après `sync` et à chaque changement de `board`.
+
+### Fiche de score
+
+`summary` d’une partie à plusieurs : Sketch `{ kind, match, solo, rounds, turns, ranking, ended_at }`, Quiz `{ kind, match, solo, source, title, questions, ranking, ended_at }`. Une partie solo ne poste pas de fiche.

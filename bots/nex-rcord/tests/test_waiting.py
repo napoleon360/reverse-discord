@@ -75,6 +75,25 @@ class Waiting(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(cleaned)
         self.assertTrue(task.cancelled())
 
+    async def test_waiting_without_cancelling_outlasts_a_cancelled_waiter(self) -> None:
+        gate = asyncio.Event()
+
+        async def worker() -> None:
+            await gate.wait()
+
+        task = asyncio.create_task(worker())
+        waiter = asyncio.create_task(settle(task, cancel=False))
+        await asyncio.sleep(0)
+        waiter.cancel()
+        for _ in range(20):
+            await asyncio.sleep(0)
+        self.assertFalse(waiter.done())
+        self.assertFalse(task.done())
+        gate.set()
+        await within(asyncio.wait({waiter}), 5.0)
+        self.assertTrue(waiter.cancelled())
+        self.assertTrue(task.done() and not task.cancelled())
+
     async def test_a_feed_closes_when_its_source_swallowed_the_cancellation(self) -> None:
         async def packets() -> AsyncGenerator[bytes, None]:
             try:

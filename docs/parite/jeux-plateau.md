@@ -142,3 +142,22 @@ Fiche de référence construite avant l’intégration, à partir de la document
 | 10.2 | Modération | fermeture de la session par l’hôte ou un modérateur (J52) | identique |
 | 10.3 | Recherche et notifications | la carte de résultat est un message ordinaire, cherchable, qui suit les notifications du salon | identique |
 | 10.4 | Mode streamer | aucune information privée dans l’état public des jeux | identique |
+
+## 11. Mode solo contre un bot (J53b)
+
+Sources ajoutées : `support.chess.com/en/articles/8614091` (jouer contre les bots : choix du bot, de la couleur et des options, parties jamais classées), `https://www.chess.com/announcements/view/new-vs-computer-taken-over-by-bots` (niveaux, reprises de coup et indices en mode amical), wiki de Stockfish `https://github.com/official-stockfish/Stockfish/wiki/UCI-&-Commands` (`UCI_LimitStrength`, `UCI_Elo` borné à 1320–3190 dans les versions récentes, `Skill Level` 0 à 20, `Threads`, `Hash`).
+
+| # | Référence | rcord | Marque |
+| --- | --- | --- | --- |
+| 11.1 | Chess.com : « Jouer contre un bot » depuis le menu Jouer | « Adversaire : Humain ou Bot » dans le salon de partie des deux jeux ; une personne seule lance aussitôt | identique |
+| 11.2 | Chess.com : choix de la couleur Blancs, Noirs, Aléatoire | identique | identique |
+| 11.3 | Chess.com : bots de 250 à 3 200 Elo | 400 et 800 Elo (moteur maison en Rust), 1350, 1500, 1800, 2000 et 2400 Elo (Stockfish externe, `UCI_Elo`) | adapté à rcord : Stockfish ne descend pas sous 1320 Elo, les niveaux débutants sont maison |
+| 11.4 | Bot indisponible | sans `stockfish` sur le serveur, les paliers Stockfish sont grisés avec « Nécessite Stockfish sur le serveur » ; jamais remplacés par le moteur maison | adapté à rcord : instance auto-hébergée, moteur externe facultatif |
+| 11.5 | Partie non classée | aucune partie classée | identique |
+| 11.6 | Reprise de coup en partie amicale | « Reprise de coup » acceptée d’office par le bot : vos deux derniers demi-coups sont annulés | identique |
+| 11.7 | Proposition de nulle | le bot l’accepte s’il s’estime nettement moins bien (évaluation du moteur maison ou de Stockfish) | identique |
+| 11.8 | Indices et entraîneur | absents | non fait : hors du jalon |
+| 11.9 | Pendules, coups anticipés, abandon, revanche, export PGN | identiques à une partie entre humains ; le PGN nomme le bot (`Bot rcord (1800 Elo)`) | identique |
+| 11.10 | Spectateurs | un spectateur peut regarder une partie contre un bot | identique |
+| 11.11 | Puissance 4 contre l’ordinateur | quatre niveaux : Facile, Moyen, Difficile, Maître | adapté à rcord : référence Board Game Arena et applications Hasbro |
+| 11.12 | Stockfish en panne en cours de partie | une seconde tentative, puis la partie est annulée (« le moteur du bot n’a pas répondu »), sans fiche de score | adapté à rcord : jamais de coup maison à la place d’un palier Stockfish |

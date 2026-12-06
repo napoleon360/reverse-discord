@@ -384,16 +384,17 @@ class FakeLink:
     async def play(self, source: AsyncIterator[bytes]) -> PlayOutcome:
         generation = self.stops
         frames = 0
-        async for _packet in source:
-            frames += 1
-            if self.explode and frames > 2:
-                raise VoiceError("packet refused")
-            if self.stops != generation or self.dropped:
-                self.played.append(frames)
-                return PlayOutcome(frames, True)
-            await asyncio.sleep(self.delay)
-        self.played.append(frames)
-        return PlayOutcome(frames, False)
+        try:
+            async for _packet in source:
+                frames += 1
+                if self.explode and frames > 2:
+                    raise VoiceError("packet refused")
+                if self.stops != generation or self.dropped:
+                    return PlayOutcome(frames, True)
+                await asyncio.sleep(self.delay)
+            return PlayOutcome(frames, False)
+        finally:
+            self.played.append(frames)
 
     def stop(self) -> None:
         self.stops += 1

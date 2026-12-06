@@ -102,6 +102,7 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 | `RCORD_OAUTH_STEAM_CLIENT_SECRET` | vide | J46b : clé Web API Steam (pseudo et date de création) ; Steam OpenID n’a pas d’identifiant client |
 | `RCORD_OAUTH_RIOT_CLIENT_ID`, `RCORD_OAUTH_RIOT_CLIENT_SECRET` | vides | J49 : application Riot Sign On (RSO) approuvée par Riot (secret client envoyé en HTTP Basic, PKCE `S256`) ; vides, Riot Games reste « Non configuré » |
 | `RCORD_OAUTH_RIOT_REGION` | `europe` | J49 : grappe de l’API Account de Riot lue pour le Riot ID (`europe`, `americas` ou `asia` ; vide ou espaces valent `europe`, toute autre valeur arrête le démarrage) |
+| `RCORD_STOCKFISH_PATH` | vide | J53b : chemin du binaire Stockfish pour les bots d’échecs de 1350 à 2400 Elo (section 20) ; vide, `stockfish` est cherché dans le `PATH`, puis dans `/usr/games` et `/usr/local/bin` ; un chemin qui ne désigne pas un fichier désactive ces niveaux |
 | `RCORD_DNS_RESOLVER` | vide | J46b : `ip` ou `ip:port` du résolveur DNS utilisé pour la vérification de domaine (TXT, puis A et AAAA du fichier `.well-known`) ; vide : premier `nameserver` de `/etc/resolv.conf`, sinon vérification de domaine indisponible (cas de Windows, où `tools/scripts/run-local.ps1` le pose d’après la configuration DNS du système, avec `RCORD_PUBLIC_URL=http://127.0.0.1:<port>` et une `RCORD_OAUTH_ENC_KEY` de développement gardée dans `dev-secrets.env`) |
 | `RCORD_OFFICIAL_BOT_PROVISION` | actif | J51d-1 : `0`, `false`, `off` ou `non` empêchent `rcord-server` de créer et de désigner l’application « Nex » au démarrage (section 19) |
 | `RCORD_OFFICIAL_BOT_AUTOSTART` | actif (`0` dans `rcord-server.service`) | J51d-1 : mêmes valeurs ; coupé, `rcord-server` ne lance pas Nex lui-même (sous systemd, `nex-rcord.service` s’en charge) |
@@ -653,3 +654,26 @@ curl -sI https://votre-instance.example/ | grep -i content-security-policy
 ```
 
 La ligne doit lister `frame-src https://www.youtube-nocookie.com` suivi des origines approuvées.
+
+### Mini-jeux en solo, bots d’échecs et Stockfish (J53b)
+
+Chaque mini-jeu se joue seul : Puissance 4 et les échecs contre un bot, Sketch & Guess en entraînement chronométré, le Quiz à son rythme. Les bots de Puissance 4 (Facile à Maître) et les bots d’échecs 400 et 800 Elo sont calculés par `rcord-server` lui-même. Les niveaux 1350, 1500, 1800, 2000 et 2400 Elo demandent Stockfish, un moteur libre (GPLv3) que rcord lance comme un programme séparé, sans l’embarquer.
+
+Installation :
+
+- sur le Pi, `install-pi.sh` installe le paquet `stockfish` s’il manque (`apt-get install stockfish`) et ne s’arrête pas si l’installation échoue ; il affiche le binaire retenu ;
+- ailleurs, installez une version récente de Stockfish, puis mettez-le dans le `PATH` ou posez `RCORD_STOCKFISH_PATH` (sous Windows : chemin complet de `stockfish.exe`) ; `tools/scripts/run-local.ps1 -Check` indique s’il le trouve.
+
+Au démarrage, `rcord-server` vérifie que le binaire parle UCI et lit la plage d’Elo qu’il accepte (`UCI_Elo`). Le journal indique `stockfish answers: chess bots from 1350 Elo use it`, ou la raison de l’échec. Sans Stockfish, ces niveaux restent visibles mais grisés avec « Nécessite Stockfish sur le serveur » ; un niveau hors de la plage du moteur installé est marqué « Hors de la plage du moteur installé ».
+
+Limites appliquées à chaque calcul :
+
+- `Threads 1` et `Hash 16` (Mo), `UCI_LimitStrength` et `UCI_Elo` bornés par le moteur ;
+- `movetime` de 500 ms sans pendule ; avec une pendule, le trentième du temps restant, entre 50 et 500 ms ;
+- deux calculs Stockfish au plus en même temps sur l’instance ; un coup qui attend plus de 6 s une place, ou un moteur qui ne répond pas dans le délai, compte comme un échec : le bot réessaie une fois, puis la partie est annulée sur « le moteur du bot n’a pas répondu », sans carte de score ;
+- chaque calcul lance son propre processus Stockfish, fermé à la fin du calcul et tué s’il dépasse son délai (temps de réflexion plus 4 s) ;
+- Stockfish ne reçoit que la position en notation FEN calculée par rcord, jamais un pseudo ni un message ; chaque coup proposé est revérifié avant d’être joué.
+
+Le service `rcord-server` est limité à 1 Go de mémoire (`MemoryMax`), processus Stockfish compris.
+
+Les quiz importés par un hôte et les mots personnalisés de Sketch & Guess restent en mémoire, le temps de la session : ils ne sont jamais écrits sur disque. Les banques intégrées (`data/games/sketch_fr.json`, 300 mots et plus, et `data/games/trivia_fr.json`, 150 questions) sont compilées dans `rcord-server`.
