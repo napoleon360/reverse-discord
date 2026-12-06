@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .ai import ExternalAi, ExternalAiError, external_from
 from .audio_sources import find_ffmpeg
 from .safe_fetch import DEFAULT_IMAGE_HOSTS
 from .ytdlp import DISABLED_WORDS, DURATION_MAX_SECONDS, find_js_runtime, module_available
@@ -80,6 +81,28 @@ def read_token_file(path_text: str) -> str:
     if not token:
         raise SettingsError("RCORD_BOT_TOKEN_FILE is empty")
     return token
+
+
+def read_key_file(name: str, path_text: str) -> str:
+    path = Path(path_text)
+    try:
+        if path.stat().st_size > TOKEN_FILE_MAX_BYTES:
+            raise SettingsError(f"{name} is larger than {TOKEN_FILE_MAX_BYTES} bytes")
+        key = path.read_text(encoding="utf-8-sig").strip()
+    except OSError as error:
+        raise SettingsError(f"{name} cannot be read: {error.strerror or error}") from error
+    if not key:
+        raise SettingsError(f"{name} is empty")
+    return key
+
+
+def external_ai(environ: Mapping[str, str]) -> ExternalAi | None:
+    key_file = _value(environ, "NEX_AI_EXTERNAL_KEY_FILE")
+    key = _value(environ, "NEX_AI_EXTERNAL_KEY") or (None if key_file is None else read_key_file("NEX_AI_EXTERNAL_KEY_FILE", key_file))
+    try:
+        return external_from(_value(environ, "NEX_AI_EXTERNAL_URL"), _value(environ, "NEX_AI_EXTERNAL_MODEL"), key)
+    except ExternalAiError as error:
+        raise SettingsError(str(error)) from error
 
 
 def _https_or_local(name: str, url: str) -> str:
@@ -157,7 +180,9 @@ class Settings:
     music_dir: Path | None = None
     web_music: bool = False
     js_runtime: str | None = None
+    js_disabled: bool = False
     music_max_seconds: int = DURATION_MAX_SECONDS
+    ai_external: ExternalAi | None = None
     owner_ids: frozenset[str] = frozenset()
     health_host: str = HEALTH_HOST
     health_port: int | None = None
@@ -243,6 +268,8 @@ class Settings:
             music_dir=music_dir,
             web_music=web_music,
             js_runtime=js_runtime,
+            js_disabled=js_text is not None and js_text.lower() in DISABLED_WORDS,
+            ai_external=external_ai(environ),
             music_max_seconds=int(minutes_text) * 60,
             owner_ids=_owner_ids(_value(environ, "NEX_OWNER_IDS")),
             health_host=_health_host(_value(environ, "HEALTHCHECK_HOST")),

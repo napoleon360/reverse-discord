@@ -32,14 +32,18 @@ Utilisation :
 Options :
   -Url        Adresse de l’instance rcord, sans /api. Par défaut : NEX_INSTANCE_URL ou RCORD_URL,
               puis le fichier .env de ce dossier, puis $defaultUrl.
-  -Check      Vérifie Python, prépare .venv, le SDK et les dépendances, contrôle le jeton
+  -Check      Vérifie Python, prépare .venv, le SDK et les dépendances, affiche l’état des
+              outils (yt-dlp, Pillow, tzdata, ffmpeg, moteur JavaScript), contrôle le jeton
               et l’adresse, puis s’arrête sans lancer Nex.
   -Prepare    Prépare seulement .venv, le SDK et les dépendances, sans jeton ni adresse,
-              puis s’arrête. tools/scripts/run-local.ps1 s’en sert avant de lancer
-              rcord-server, qui lance Nex.
+              affiche l’état des outils, puis s’arrête. tools/scripts/run-local.ps1 s’en
+              sert avant de lancer rcord-server, qui lance Nex.
   -Reinstall  Recrée l’environnement .venv, réinstalle le SDK du dépôt (sdk/python) et les
               dépendances de pyproject.toml (yt-dlp, Pillow, tzdata). Sans cette option, ils
-              sont réinstallés dès que sdk/python ou pyproject.toml a changé.
+              sont réinstallés dès que sdk/python ou pyproject.toml a changé. Quand tout
+              est à jour, rien n’est téléchargé : le script marche hors ligne. Si la mise à
+              jour des dépendances échoue alors qu’elles sont déjà installées, les versions
+              en place sont gardées et la mise à jour est retentée au lancement suivant.
   -Help       Affiche cette aide.
 
 Jeton du robot : RCORD_BOT_TOKEN ou NEX_TOKEN, sinon NEX_TOKEN ou RCORD_BOT_TOKEN dans le fichier .env
@@ -49,7 +53,9 @@ de ce dossier. Exemple :
 
 Le script vérifie que Python $minimum ou plus récent est installé, crée .venv au premier lancement,
 y installe le SDK et les dépendances, puis lance « python -m nex_rcord » dans ce dossier.
-Ctrl+C arrête Nex proprement. La musique en ligne (/music play) demande aussi ffmpeg dans le PATH.
+Ctrl+C arrête Nex proprement. La musique en ligne (/music play) demande aussi ffmpeg dans le PATH ;
+un moteur JavaScript (deno, node, bun ou quickjs) est facultatif, il ouvre les titres de YouTube
+que yt-dlp ne lit pas sans lui. Le même état se lit à la main : « python -m nex_rcord doctor ».
 Fonctionne avec Windows PowerShell 5.1 et PowerShell 7. Si les scripts sont bloqués :
   powershell -ExecutionPolicy Bypass -File run-nex.ps1
 "@
@@ -126,6 +132,31 @@ function Get-VenvPython {
   if ($onWindows) { Join-Path $venvDir "Scripts\python.exe" } else { Join-Path $venvDir "bin/python" }
 }
 
+function Test-NexModules([string]$Python) {
+  & $Python -c "import importlib.util, sys; sys.exit(0 if all(importlib.util.find_spec(name) for name in ('yt_dlp', 'PIL', 'tzdata')) else 1)" | Out-Null
+  $LASTEXITCODE -eq 0
+}
+
+function Show-Tools([string]$Python) {
+  $lines = @()
+  $code = 1
+  Push-Location -LiteralPath $nexRoot -ErrorAction Stop
+  try {
+    $lines = @(& $Python -B -m nex_rcord doctor)
+    $code = $LASTEXITCODE
+  } finally {
+    Pop-Location
+  }
+  Write-Host "Outils de Nex :"
+  foreach ($line in $lines) {
+    $text = "$line"
+    if ($text -match 'MISSING') { Write-Host "  $text" -ForegroundColor Yellow } else { Write-Host "  $text" }
+  }
+  if ($code -ne 0) {
+    Write-Host "Une dépendance obligatoire de Nex manque dans $venvDir : relancez avec -Reinstall une fois en ligne." -ForegroundColor Yellow
+  }
+}
+
 if ($Help) {
   Show-Usage
   exit 0
@@ -180,18 +211,22 @@ if (-not (Test-Path -LiteralPath $projectFile)) {
 }
 $depsFingerprint = (Get-FileHash -LiteralPath $projectFile -Algorithm SHA256).Hash.ToLowerInvariant()
 $depsInstalled = if (Test-Path -LiteralPath $depsStamp) { (Get-Content -LiteralPath $depsStamp -Raw).Trim() } else { "" }
-& $venvPython -c "import importlib.util, sys; sys.exit(0 if all(importlib.util.find_spec(name) for name in ('yt_dlp', 'PIL', 'tzdata')) else 1)"
-if ($Reinstall -or $LASTEXITCODE -ne 0 -or $depsInstalled -ne $depsFingerprint) {
+$modulesPresent = Test-NexModules $venvPython
+if ($Reinstall -or -not $modulesPresent -or $depsInstalled -ne $depsFingerprint) {
   $requirements = @(& $venvPython -c "import sys, tomllib; print('\n'.join(tomllib.load(open(sys.argv[1], 'rb'))['project']['dependencies']))" $projectFile)
   if ($LASTEXITCODE -ne 0 -or $requirements.Count -eq 0) { Stop-WithMessage "La liste des dépendances de $projectFile est illisible." 1 }
   Write-Host "Installation des dépendances de Nex ($($requirements -join ', '))…"
   & $venvPython -m pip install --disable-pip-version-check --quiet --upgrade @requirements
-  if ($LASTEXITCODE -ne 0) { Stop-WithMessage "L’installation des dépendances de Nex a échoué (code $LASTEXITCODE). Vérifiez votre connexion, puis relancez avec -Reinstall." 1 }
-  [System.IO.File]::WriteAllText($depsStamp, $depsFingerprint)
+  $pipCode = $LASTEXITCODE
+  if ($pipCode -eq 0) {
+    [System.IO.File]::WriteAllText($depsStamp, $depsFingerprint)
+  } elseif (Test-NexModules $venvPython) {
+    Write-Host "La mise à jour des dépendances de Nex a échoué (code $pipCode, machine hors ligne ?). Les versions déjà installées sont gardées ; la mise à jour sera retentée au prochain lancement." -ForegroundColor Yellow
+  } else {
+    Stop-WithMessage "L’installation des dépendances de Nex a échoué (code $pipCode). Vérifiez votre connexion, puis relancez avec -Reinstall." 1
+  }
 }
-if (-not (Get-Command "ffmpeg" -ErrorAction SilentlyContinue) -and -not $env:NEX_FFMPEG) {
-  Write-Host "ffmpeg est introuvable dans le PATH : /music play (YouTube, SoundCloud), le volume et les filtres resteront indisponibles. Installez ffmpeg ou renseignez NEX_FFMPEG." -ForegroundColor Yellow
-}
+Show-Tools $venvPython
 
 if ($Prepare) {
   Write-Host "Nex est prêt : Python $venvVersion dans $venvDir, SDK et dépendances installés."

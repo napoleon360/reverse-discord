@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
@@ -48,7 +48,7 @@ def coins(ctx: Context, amount: int, settings: EcoSettings) -> str:
 
 
 @contextmanager
-def readable(ctx: Context, settings: EcoSettings | None = None) -> Iterator[None]:
+def readable(ctx: Context, settings: EcoSettings | None = None) -> Generator[None, None, None]:
     try:
         yield
     except NexError as error:

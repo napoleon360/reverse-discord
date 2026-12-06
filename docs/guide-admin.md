@@ -194,6 +194,8 @@ Puis relancez avec le pare-feu :
 
 `install-pi.sh` crée l’utilisateur système `rcord`, installe binaires et scripts dans `/opt/rcord`, l’interface dans `/opt/rcord/ui`, les unités systemd et `/etc/sysctl.d/99-rcord.conf` (tampons UDP), en mode `tailscale` obtient d’abord le certificat (`rcord-tailscale-cert.service`) et active son minuteur, écrit `/etc/caddy/Caddyfile` (droits `0640 root:caddy`, puisqu’il contient le secret du proxy) avec le nom, le mode TLS et le secret du proxy, le valide, recharge Caddy, applique `ufw-rules.sh` si `--firewall` est donné, puis active et démarre `rcord-voice`, `rcord-server` et `rcord-backup.timer`.
 
+Depuis J51e-2, le même passage installe et met à jour Nex, le bot officiel : `deploy-pi.sh` emporte `nex_rcord`, le SDK `rcord_bot`, `pyproject.toml` et l’unité, et `install-pi.sh` crée l’utilisateur `nex`, `/opt/nex-rcord/venv` avec les dépendances de Nex, `/etc/nex-rcord/nex.env` s’il n’existe pas, puis `nex-rcord.service` (section 19). Il faut `python3-venv` sur le Pi (`sudo apt install python3-venv ffmpeg`). Un échec de cette étape est un avertissement : rcord s’installe et démarre quand même, sans Nex. `sudo systemctl mask nex-rcord` avant le déploiement fait sauter l’étape.
+
 ### 6.3 HTTPS sur le Pi : deux façons
 
 Depuis J15, rien ne passe plus en HTTP ou en WebSocket clair, sauf vers `localhost` et `127.0.0.1` : l’application de bureau, l’interface, `rcord-cli` et `rcord-loadtest` refusent une adresse `http://` vers une autre machine, et le serveur refuse les requêtes en clair venues d’une autre machine. Il faut donc un certificat. Les deux façons ci-dessous passent par Caddy, qui termine TLS 1.3 et transmet à `127.0.0.1:8080`. **Rien de cette section n’a été exécuté** : ni Caddy, ni Tailscale, ni le minuteur.
@@ -488,7 +490,7 @@ Ouvrez 3478 (UDP et TCP), 5349 (TCP) et la plage de relais de coturn (`min-port`
 - **AutoMod** : deux déclencheurs. « Rafales de messages identiques » compare les messages récents d’un auteur sur tout le serveur (empreinte normalisée, trigrammes, seuil de ressemblance) ; « Vague d’arrivées » compte les arrivées par invitation ou par Découvrir (jamais les robots) et ouvre un confinement : invitations suspendues (`40101`), nouveaux arrivants en attente (`40102`, lecture seule), alerte dans un salon de logs. Le confinement se lève seul à son échéance ou par « Lever le confinement » (`DELETE /guilds/{id}/automod/raid`). Le suivi des rafales et des arrivées vit en mémoire : un redémarrage le remet à zéro, pas les confinements en cours.
 - **Bibliothèque GIF** : les GIF et WebP animés importés vont dans `<RCORD_DATA_DIR>/emojis/` (`gl_<id>_gif`, `gl_<id>_webp`), sont sauvegardés, purgés et comptés dans le quota de leur auteur, et effacés avec son compte. Un administrateur de l’instance peut retirer n’importe quel GIF de la bibliothèque.
 
-## 19. Nex, bot officiel de l’instance (J51d-1, J51d-2, J51e)
+## 19. Nex, bot officiel de l’instance (J51d-1, J51d-2, J51e, J51e-2)
 
 Nex est le bot officiel de l’instance. Depuis J51d-2, il fait seul l’absence, les statistiques, le résumé, l’IA locale, les minuteurs et les rappels datés (`/remind`) ; le client ne garde que ses commandes intégrées (`/status`, `/note`, `/password`, `/diagnostics`, `/shrug`…). Fiches de parité : `docs/parite/echo-vers-nex.md` et `docs/parite/commandes-natives.md` ; comptes rendus : `docs/etat/j51d-1-nex-officiel.md` et `docs/etat/j51d-2-retrait-echo.md`.
 
@@ -503,11 +505,11 @@ Nex porte le badge **OFFICIEL**. Il est le seul robot qui peut envoyer des fiche
 
 ### Sous Windows et en développement
 
-`tools/scripts/run-local.ps1` prépare l’environnement de Nex (`bots/nex-rcord/run-nex.ps1 -Prepare` : `.venv`, SDK du dépôt) puis lance `rcord-server`, qui lance Nex. Ses données vont dans `data/nex`, son journal dans `data/nex-logs`. `-NoNex` lance l’instance sans Nex ; `-Check` attend aussi que Nex ait synchronisé ses commandes.
+`tools/scripts/run-local.ps1` prépare l’environnement de Nex (`bots/nex-rcord/run-nex.ps1 -Prepare` : `.venv`, SDK du dépôt, dépendances de `pyproject.toml`, puis la liste « Outils de Nex : ») puis lance `rcord-server`, qui lance Nex. Ses données vont dans `data/nex`, son journal dans `data/nex-logs`. `-NoNex` lance l’instance sans Nex ; `-Check` attend aussi que Nex ait synchronisé ses commandes.
 
 ### Sur le Pi (systemd)
 
-`rcord-server.service` garde `RCORD_OFFICIAL_BOT_AUTOSTART=0` : c’est `nex-rcord.service` qui fait tourner Nex, avec son utilisateur et ses limites. Installation dans `bots/nex-rcord/README.md`, section 4. Dans `/etc/nex-rcord/nex.env`, laissez `NEX_TOKEN` vide et mettez `NEX_INSTANCE_URL=http://127.0.0.1:8080`. L’unité reçoit le jeton par `LoadCredential=` : systemd lit `/var/lib/rcord/official-bot/token` et l’expose au seul service, l’utilisateur `nex` n’a aucun droit sur `/var/lib/rcord`.
+`rcord-server.service` garde `RCORD_OFFICIAL_BOT_AUTOSTART=0` : c’est `nex-rcord.service` qui fait tourner Nex, avec son utilisateur et ses limites. `deploy-pi.sh` l’installe et le met à jour (section 6.2) ; détail et installation à la main dans `bots/nex-rcord/README.md`, section 4. Dans `/etc/nex-rcord/nex.env`, laissez `NEX_TOKEN` vide et mettez `NEX_INSTANCE_URL=http://127.0.0.1:8080`. L’unité reçoit le jeton par `LoadCredential=` : systemd lit `/var/lib/rcord/official-bot/token` et l’expose au seul service, l’utilisateur `nex` n’a aucun droit sur `/var/lib/rcord`.
 
 - Au tout premier démarrage, le jeton n’existe pas encore quand `nex-rcord.service` démarre : l’unité échoue, puis réessaie 30 s plus tard, quand `rcord-server` l’a écrit.
 - Ne pas faire tourner Nex sur une instance : `sudo systemctl mask nex-rcord` (ou ne pas installer l’unité) ; ajoutez `RCORD_OFFICIAL_BOT_PROVISION=0` dans `/etc/rcord/rcord.env` pour ne pas créer l’application.
@@ -515,19 +517,24 @@ Nex porte le badge **OFFICIEL**. Il est le seul robot qui peut envoyer des fiche
 
 ### Dépendances de Nex et musique en ligne (J51e)
 
-Depuis J51e, Nex a trois dépendances Python obligatoires, listées dans `bots/nex-rcord/pyproject.toml` : `yt-dlp`, `Pillow` et `tzdata`. Sous Windows, `run-nex.ps1` (donc `run-local.ps1`) les installe et les met à jour. Sur le Pi, installez-les dans l’environnement de Nex **avant** de redémarrer un Nex mis à jour, sinon il ne démarre plus :
+Depuis J51e, Nex a trois dépendances Python obligatoires, listées dans `bots/nex-rcord/pyproject.toml` : `yt-dlp`, `Pillow` et `tzdata`. Depuis J51e-2, elles s’installent seules :
+
+- **Sous Windows** : `run-nex.ps1` (donc `run-local.ps1`) les installe dans `bots/nex-rcord/.venv` au premier lancement et les réinstalle dès que `pyproject.toml` change. Hors ligne, un `.venv` à jour démarre sans rien télécharger ; si la mise à jour échoue alors que les trois modules sont là, le script garde les versions en place, l’écrit en jaune et réessaie au lancement suivant. `-NoNex` ne touche pas à l’environnement de Nex.
+- **Sur le Pi** : `deploy-pi.sh` emporte Nex, et `install-pi.sh` crée `/opt/nex-rcord/venv`, y installe les trois paquets quand `pyproject.toml` a changé ou qu’un module manque, copie `nex_rcord` et le SDK `rcord_bot` dans `/opt/nex-rcord`, puis installe l’unité (section 6.2 ; détail dans `bots/nex-rcord/README.md`, section 4). Hors ligne, il garde les versions en place si elles sont complètes. Reste à faire une fois, à la main :
 
 ```sh
-sudo /opt/nex-rcord/venv/bin/python -m pip install --upgrade yt-dlp "Pillow>=12,<14" tzdata
-sudo apt install ffmpeg fonts-noto-cjk fonts-noto-color-emoji
-sudo cp bots/nex-rcord/deploy/nex-rcord.service /etc/systemd/system/ && sudo systemctl daemon-reload
-sudo systemctl restart nex-rcord
+sudo apt install python3-venv ffmpeg fonts-noto-cjk fonts-noto-color-emoji
 ```
+
+- **Vérifier** : `python -m nex_rcord doctor` (dans `bots/nex-rcord` avec son `.venv`, ou sur le Pi `cd /opt/nex-rcord && sudo -u nex env NEX_YTDLP_JS=aucun venv/bin/python -m nex_rcord doctor`) affiche la version de `yt-dlp`, de `Pillow`, de `tzdata` et de ffmpeg, et l’état du moteur JavaScript ; code 1 s’il manque un paquet. Les deux scripts d’installation l’affichent à chaque passage. Dans rcord, `/config diagnostic` donne la même chose dans le champ « Chaîne média et outils », avec la commande d’installation de ce qui manque.
+- **Moteur JavaScript** : sur le Pi, il est désactivé (`NEX_YTDLP_JS=aucun` dans l’unité) et le diagnostic le dit comme un état normal ; ailleurs, le diagnostic signale un moteur absent, parce que certains titres de YouTube peuvent alors manquer.
+- **Messages de `/music play` et `/music search`** : un membre lit toujours la cause et le remède (ffmpeg absent, `yt-dlp` absent ou coupé, moteur JavaScript requis mais absent ou désactivé, `yt-dlp` dépassé), en français ou en anglais ; la fin de la sortie de `yt-dlp` va dans le journal de Nex, jamais dans le salon.
 
 - **Ce que cela ouvre** : `/music play` cherche un nom sur YouTube et lit les liens YouTube, SoundCloud et Bandcamp. Nex sort donc vers ces sites en HTTPS (port 443) ; aucun port entrant de plus. Pour l’interdire : `NEX_YTDLP=aucun` dans `/etc/nex-rcord/nex.env`.
 - **Garde-fous** : `yt-dlp` tourne sans interpréteur de commandes, en liste d’arguments, extracteurs limités ; les adresses privées, locales et de métadonnées sont refusées à chaque redirection ; un titre est plafonné à `NEX_MUSIC_MAX_MINUTES` (180 par défaut), une playlist à 50 titres, deux extractions à la fois.
 - **Limites de l’unité** : `MemoryHigh=384M`, `MemoryMax=512M`, `TasksMax=128`, `NEX_YTDLP_JS=aucun` (le moteur JavaScript est incompatible avec `MemoryDenyWriteExecute=true` ; détail dans le README de Nex, « Limites de l’unité et ffmpeg »).
-- **À tenir à jour** : YouTube change souvent. Si la musique en ligne cesse de marcher, mettez d’abord `yt-dlp` à jour par la commande ci-dessus.
+- **À tenir à jour** : YouTube change souvent. Si la musique en ligne cesse de marcher (`/music play` parle alors d’un `yt-dlp` dépassé), mettez-le à jour : `sudo /opt/nex-rcord/venv/bin/python -m pip install --upgrade yt-dlp`, puis `sudo systemctl restart nex-rcord`.
+- **Vocaux temporaires** : le rôle de départ de Nex n’est pas élargi. Dès qu’un serveur règle un salon hub, Nex a besoin de **Gérer les salons**, **Gérer les permissions** et **Déplacer des membres** ; `/config diagnostic` nomme ce qui manque, sur le serveur ou sur la catégorie du hub, et un refus (403) à la création prévient le membre par MP, le salon du journal du staff (une fois par heure) et le journal de Nex. Sans hub, rien n’est demandé.
 - **Volume** : la migration v10 de la base de Nex (précédée de sa sauvegarde) double le volume enregistré de chaque serveur, pour que 100 % soit le niveau d’origine ; rien ne change à l’oreille.
 - **Compteur « en ligne »** : `GET /guilds/{id}/counts` donne à tout membre d’un serveur, robot compris, le nombre de membres et le nombre de membres connectés non invisibles, sans aucune identité.
 - **Activité pour `{game}`** : `GET /guilds/{id}/members/{user_id}/activities` rend à un membre du serveur, et parmi les robots au seul bot officiel, l’activité qu’une personne partage sur les serveurs (rien si elle est invisible ou ne la partage pas ; 403 pour tout autre robot). Nex ne s’en sert que pour nommer un salon vocal temporaire dont le modèle contient `{game}` : retirez `{game}` du modèle pour qu’il ne la lise jamais.
@@ -599,3 +606,18 @@ Sous Windows, en développement : la copie automatique est dans `data\backups\` 
 ### IA de `/ask` et `/recap ia`
 
 L’IA locale se règle dans le Panneau Admin (« IA locale de l’instance ») ou par `rcord-cli admin instance-ai --enabled true --endpoint <adresse> --model <modèle>` (nommée `admin companion-ai` avant J51d-2). Nex lit ce réglage (`GET /official-bot/ai`, jamais de clé) et appelle le service avec la bibliothèque standard Python, avec la même règle que l’instance : seule une adresse locale ou privée est acceptée (nom résolu puis épinglé, aucune redirection), 15 s et 64 Kio au plus. Sans IA réglée, `/ask` l’explique et `/config diagnostic` le signale.
+
+**IA externe (option, J51e-2).** Par défaut, rien ne sort de l’instance : `/ask` n’utilise que l’IA locale ci-dessus. Vous pouvez autoriser à la place un fournisseur externe compatible OpenAI pour `/ask` seulement, par l’environnement de Nex (pas par le Panneau Admin : la clé ne passe ni par la base de rcord ni par son API) :
+
+```sh
+NEX_AI_EXTERNAL_URL=https://api.mistral.ai/v1/chat/completions
+NEX_AI_EXTERNAL_MODEL=mistral-small-latest
+NEX_AI_EXTERNAL_KEY=<clé>
+```
+
+- **Où** : `/etc/nex-rcord/nex.env` sur le Pi (`0600 root`), sinon `bots/nex-rcord/.env` ou l’environnement de `rcord-server`, qui transmet à Nex les variables `NEX_*` sauf `NEX_TOKEN`. Les trois réglages vont ensemble ; `NEX_AI_EXTERNAL_KEY_FILE=<fichier>` remplace la clé en clair (sous systemd : `LoadCredential=`, exemple dans le README de Nex). Redémarrez Nex ; un réglage refusé l’arrête avec le code 2 et un message sans la clé.
+- **Fournisseurs** : OpenAI (`https://api.openai.com/v1/chat/completions`), Mistral (`https://api.mistral.ai/v1/chat/completions`), Anthropic par sa couche de compatibilité OpenAI (`https://api.anthropic.com/v1/chat/completions`), ou tout point d’accès au même format. Nex envoie `model`, `messages`, `max_tokens` (700) et `stream: false`, sans température. Donnez l’adresse entière : une adresse qui s’arrête à `/v1` est appelée telle quelle. Pour Anthropic : cette couche est présentée par sa documentation comme un moyen de tester et de comparer, pas comme une solution de production ; une clé rattachée à toute l’organisation exige un en-tête `anthropic-workspace-id` que Nex n’envoie pas (prenez une clé d’un espace de travail) ; les modèles récents raisonnent par défaut, ce qui entame les 700 jetons.
+- **Règles appliquées** : `https://` et certificat vérifié, obligatoires ; seule l’adresse réglée ici est appelée, jamais une adresse fournie par un membre ; toutes les adresses du nom doivent être publiques, ce qui refuse les adresses privées, locales, link-local et de métadonnées (`169.254.169.254`), puis la connexion est épinglée sur l’adresse vérifiée, sans redirection ; 30 s au plus pour l’échange entier, 64 Kio de réponse au plus. La clé ne part que dans l’en-tête `Authorization: Bearer` : jamais dans un argument de commande, un journal, un message d’erreur ni `/config diagnostic`, qui affiche seulement l’hôte et le modèle.
+- **Ce que voient les membres** : chaque réponse dit « Réponse d’une IA externe (hôte), choisie par l’administrateur : votre question a quitté l’instance. » Seule la question part (1 000 caractères au plus), sans pseudo ni identifiant. `/recap ia` reste local : les messages d’un salon ne sont jamais envoyés à un fournisseur. Prévenez vos membres et vérifiez les conditions du fournisseur avant d’activer l’option.
+- **Revenir en arrière** : retirez les trois variables et redémarrez Nex.
+- Jamais essayée contre un vrai fournisseur : les tests passent par un faux serveur local (refus de TLS non vérifié, en-tête, 401, 403, 429, délai, taille).

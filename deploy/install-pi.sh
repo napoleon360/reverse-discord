@@ -5,6 +5,10 @@ SOURCE="$(cd "$(dirname "$0")" && pwd)"
 FIREWALL="${1:-}"
 ENV_FILE=/etc/rcord/rcord.env
 TLS_DIR=/etc/caddy/tls
+NEX_HOME=/opt/nex-rcord
+NEX_VENV=/opt/nex-rcord/venv
+NEX_ENV=/etc/nex-rcord/nex.env
+NEX_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 if [[ "$(id -u)" -ne 0 ]]; then
   echo "install-pi.sh must run as root" >&2
@@ -37,6 +41,95 @@ fill_secret() {
     echo "added $name to $ENV_FILE"
   fi
 }
+
+nex_setting() {
+  if [[ -f "$NEX_ENV" ]]; then
+    sed -n "s/^$1=//p" "$NEX_ENV" | tail -n 1
+  fi
+}
+
+nex_has() {
+  "$NEX_VENV/bin/python" -c "import importlib.util, sys; sys.exit(0 if all(importlib.util.find_spec(name) for name in sys.argv[1:]) else 1)" "$@" >/dev/null 2>&1
+}
+
+install_nex() (
+  umask 022
+  source="$SOURCE/nex"
+  if [[ "$(systemctl is-enabled nex-rcord.service 2>/dev/null || true)" == "masked" ]]; then
+    echo "nex-rcord.service is masked: Nex is left untouched"
+    return 0
+  fi
+  for needed in nex_rcord/__main__.py rcord_bot/__init__.py pyproject.toml nex-rcord.service nex.env.example; do
+    if [[ ! -e "$source/$needed" ]]; then
+      echo "missing $source/$needed" >&2
+      return 1
+    fi
+  done
+  if ! python3 -c 'import ensurepip, sys, venv; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
+    echo "Nex needs Python 3.11 or newer with its venv module: apt install python3-venv, then run install-pi.sh again" >&2
+    return 1
+  fi
+  id -u nex >/dev/null 2>&1 || useradd --system --home-dir "$NEX_HOME" --shell /usr/sbin/nologin nex || return 1
+  install -d -o root -g root -m 0755 "$NEX_HOME" || return 1
+  install -d -o root -g root -m 0700 /etc/nex-rcord || return 1
+  if ! "$NEX_VENV/bin/python" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
+    echo "creating the Python environment of Nex in $NEX_VENV"
+    python3 -m venv --clear "$NEX_VENV" || return 1
+  fi
+  wanted="$(sha256sum "$source/pyproject.toml" | cut -d' ' -f1)"
+  current="$(cat "$NEX_VENV/nex-deps.sha256" 2>/dev/null || true)"
+  if [[ "$current" != "$wanted" ]] || ! nex_has yt_dlp PIL tzdata; then
+    mapfile -t requirements < <("$NEX_VENV/bin/python" -c "import sys, tomllib; print('\n'.join(tomllib.load(open(sys.argv[1], 'rb'))['project']['dependencies']))" "$source/pyproject.toml")
+    if [[ "${#requirements[@]}" -eq 0 ]]; then
+      echo "the dependency list of $source/pyproject.toml cannot be read" >&2
+      return 1
+    fi
+    echo "installing the dependencies of Nex: ${requirements[*]}"
+    if "$NEX_VENV/bin/python" -m pip install --disable-pip-version-check --quiet --upgrade "${requirements[@]}"; then
+      echo "$wanted" > "$NEX_VENV/nex-deps.sha256"
+    elif nex_has yt_dlp PIL tzdata; then
+      echo "warning: the dependencies of Nex could not be updated (is the Pi offline?): the installed versions are kept and the next install-pi.sh tries again" >&2
+    else
+      echo "the dependencies of Nex could not be installed: check the network of the Pi, then run install-pi.sh again" >&2
+      return 1
+    fi
+  fi
+  for package in nex_rcord rcord_bot; do
+    rm -rf "$NEX_HOME/$package.new"
+    cp -r "$source/$package" "$NEX_HOME/$package.new" || return 1
+    chown -R root:root "$NEX_HOME/$package.new" || return 1
+    find "$NEX_HOME/$package.new" -type d -exec chmod 0755 {} + || return 1
+    find "$NEX_HOME/$package.new" -type f -exec chmod 0644 {} + || return 1
+    rm -rf "$NEX_HOME/$package"
+    mv "$NEX_HOME/$package.new" "$NEX_HOME/$package" || return 1
+  done
+  if [[ ! -f "$NEX_ENV" ]]; then
+    install -o root -g root -m 0600 "$source/nex.env.example" "$NEX_ENV" || return 1
+    bind="$(setting RCORD_HTTP_BIND)"
+    port="${bind##*:}"
+    if ! [[ "$port" =~ ^[0-9]+$ ]]; then
+      port=8080
+    fi
+    sed -i "s|^NEX_INSTANCE_URL=.*|NEX_INSTANCE_URL=http://127.0.0.1:${port}|" "$NEX_ENV" || return 1
+    echo "created $NEX_ENV: Nex reaches rcord-server on http://127.0.0.1:${port}, NEX_TOKEN stays empty because systemd hands the official token to the unit"
+  else
+    chown root:root "$NEX_ENV" || return 1
+    chmod 0600 "$NEX_ENV" || return 1
+  fi
+  install -o root -g root -m 0644 "$source/nex-rcord.service" /etc/systemd/system/nex-rcord.service || return 1
+  systemctl daemon-reload || return 1
+  systemctl enable nex-rcord.service >/dev/null 2>&1 || return 1
+  if ! command -v ffmpeg >/dev/null 2>&1 && [[ -z "$(nex_setting NEX_FFMPEG)" ]]; then
+    echo "warning: ffmpeg is not installed: /music play, the volume and the filters stay unavailable until apt install ffmpeg" >&2
+  fi
+  js="$(nex_setting NEX_YTDLP_JS)"
+  echo "tools of Nex, as nex-rcord.service sees them:"
+  if ! (cd "$NEX_HOME" && runuser -u nex -- env -i PATH="$NEX_PATH" PYTHONDONTWRITEBYTECODE=1 NEX_YTDLP_JS="${js:-aucun}" \
+    NEX_FFMPEG="$(nex_setting NEX_FFMPEG)" NEX_YTDLP="$(nex_setting NEX_YTDLP)" "$NEX_VENV/bin/python" -m nex_rcord doctor | sed 's/^/  /'); then
+    echo "warning: the tool check of Nex failed: journalctl -u nex-rcord tells whether Nex starts" >&2
+  fi
+  echo "Nex is installed in $NEX_HOME and follows rcord-server.service (journalctl -u nex-rcord -f)"
+)
 
 id -u rcord >/dev/null 2>&1 || useradd --system --home-dir /opt/rcord --shell /usr/sbin/nologin rcord
 install -d -o root -g root -m 0755 /opt/rcord
@@ -151,6 +244,14 @@ systemctl reload caddy || systemctl restart caddy
 
 if [[ "$FIREWALL" == "--firewall" ]]; then
   bash "$SOURCE/ufw-rules.sh"
+fi
+
+if [[ -d "$SOURCE/nex" ]]; then
+  if ! install_nex; then
+    echo "warning: Nex, the official bot, was not installed or updated (see above); rcord itself is installed and starts without it" >&2
+  fi
+else
+  echo "no nex directory next to install-pi.sh: Nex is left untouched"
 fi
 
 systemctl enable rcord-server.service rcord-voice.service rcord-backup.timer

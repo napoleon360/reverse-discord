@@ -22,7 +22,7 @@
   import type { MarkdownContext, MentionLabel } from "../lib/markdown";
   import { roleColor } from "../lib/permissions";
   import { pendingInteractions, press } from "../lib/slashCommands";
-  import { app, findUser, isEveryoneRole, memberColor } from "../lib/store";
+  import { app, dismissEphemeral, findUser, isEveryoneRole, memberColor } from "../lib/store";
   import EmbedMarkdown from "./EmbedMarkdown.svelte";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
@@ -165,11 +165,7 @@
   }
 
   function dismiss(): void {
-    app.update((state) => ({
-      ...state,
-      messages: state.messages.filter((entry) => entry.id !== message.id),
-      dmMessages: state.dmMessages.filter((entry) => entry.id !== message.id),
-    }));
+    dismissEphemeral(message.id);
   }
 
   function embedText(embed: RichEmbed): string {

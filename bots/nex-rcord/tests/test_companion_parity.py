@@ -280,6 +280,7 @@ class Engines(unittest.TestCase):
         self.assertEqual(seen[0][:2], ("ia.lan", "192.168.1.20"))
         self.assertEqual(seen[0][2]["messages"][1]["content"], "Question ?")
         self.assertEqual(seen[0][2]["max_tokens"], 700)
+        self.assertEqual(seen[0][2]["temperature"], 0.4)
         with self.assertRaises(AiUnavailable) as caught:
             consult(engine, "consigne", "Question ?", resolver=lambda host, port: ["192.168.1.20", "93.184.216.34"], poster=poster)
         self.assertEqual(caught.exception.reason, "endpoint")

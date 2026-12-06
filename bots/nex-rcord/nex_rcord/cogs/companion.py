@@ -11,7 +11,7 @@ from rcord_bot import ForbiddenError, Permissions, RcordApiError
 from rcord_bot.builders import ActionRowBuilder, EmbedBuilder
 from rcord_bot.models import Message
 
-from ..core.ai import ASK_MAX_CHARS, ASK_PROMPT, RECAP_PROMPT, AiUnavailable, Answer, Engine, consult, engine_from, post_pinned
+from ..core.ai import ASK_MAX_CHARS, ASK_PROMPT, RECAP_PROMPT, AiUnavailable, Answer, Engine, consult, engine_external, engine_from, post_pinned
 from ..core.commands import Args, Command, Context, Param
 from ..core.community import ZoneBook
 from ..core.community_store import CommunityStore
@@ -372,8 +372,18 @@ class CompanionCog:
             raise AiUnavailable("unreachable") from error
         return engine_from(settings)
 
-    async def ask_engine(self, instructions: str, question: str) -> Answer:
-        engine = await self.engine()
+    def external_engine(self) -> Engine | None:
+        config = self.host.external_ai
+        if config is None:
+            return None
+        if not self.host.registry.official:
+            raise AiUnavailable("not_official")
+        return engine_external(config)
+
+    async def ask_engine(self, instructions: str, question: str, *, allow_external: bool = False) -> Answer:
+        engine = self.external_engine() if allow_external else None
+        if engine is None:
+            engine = await self.engine()
         return await asyncio.to_thread(consult, engine, instructions, question, resolver=self.host.resolver, poster=self.poster)
 
     def unavailable(self, t: Translate, reason: str) -> EmbedBuilder:
@@ -396,11 +406,13 @@ class CompanionCog:
         private = not ctx.in_dm
         await ctx.defer(ephemeral=private)
         try:
-            answer = await self.ask_engine(ASK_PROMPT, question[:ASK_MAX_CHARS])
+            answer = await self.ask_engine(ASK_PROMPT, question[:ASK_MAX_CHARS], allow_external=True)
         except AiUnavailable as error:
             await ctx.show(Panel([self.unavailable(ctx.t, error.reason)]), ephemeral=private)
             return
-        footer = ctx.t("companion.ask_truncated") if answer.truncated else ctx.t("companion.ask_footer")
+        external = self.host.external_ai
+        source = ctx.t("companion.ask_footer") if external is None else ctx.t("companion.ask_footer_external", host=external.host)
+        footer = f"{ctx.t('companion.ask_truncated')} {source}" if answer.truncated else source
         embed = self.companion_card(f"{ASK_EMOJI} {ctx.t('companion.ask_title')}", answer.text, [Field(ctx.t("companion.field_question"), clip(question, 200))], footer=footer)
         await ctx.answer("", embeds=[embed], ephemeral=private, allowed=AllowedMentions.nobody())
 
@@ -441,7 +453,8 @@ class CompanionCog:
                 answer = await self.ask_engine(RECAP_PROMPT, transcript(fetched, names))
                 embeds.append(self.companion_card(f"{ASK_EMOJI} {ctx.t('companion.recap_ai_title')}", answer.text, footer=ctx.t("companion.ask_truncated") if answer.truncated else ctx.t("companion.ask_footer")))
             except AiUnavailable as error:
-                embeds.append(self.unavailable(ctx.t, error.reason))
+                local_only = self.host.external_ai is not None and error.reason in ("missing", "disabled")
+                embeds.append(self.unavailable(ctx.t, "recap_local" if local_only else error.reason))
         await ctx.show(Panel(embeds))
 
     async def section_panel(self, ctx: Context, note: str | None = None) -> Panel:

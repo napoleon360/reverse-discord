@@ -1,6 +1,19 @@
 import { get, writable } from "svelte/store";
 import { NO_RICH, readRich } from "./richPresence";
 import { lastEditable } from "./editable";
+import {
+  dropEphemeral,
+  dropEphemeralConversation,
+  dropEphemeralScope,
+  emptyEphemerals,
+  keepEphemeral,
+  keptEphemerals,
+  patchEphemeral,
+  shownEphemerals,
+  weaveEphemerals,
+  withoutEphemerals,
+} from "./ephemerals";
+import type { EphemeralBook } from "./ephemerals";
 import type { CustomStatus, RichPresence, UserActivity } from "./richPresence";
 import * as api from "./api";
 import type {
@@ -512,6 +525,8 @@ export type AppState = {
   mfaChallenge: string | null;
   instance: InstanceInfo | null;
   instanceReachable: boolean;
+  channelEphemerals: EphemeralBook<Message>;
+  dmEphemerals: EphemeralBook<DmMessage>;
   relationships: Relationship[];
   dms: DmChannel[];
   activeDmId: Id | null;
@@ -1003,6 +1018,8 @@ function initialState(): AppState {
     mfaChallenge: null,
     instance: null,
     instanceReachable: true,
+    channelEphemerals: emptyEphemerals<Message>(),
+    dmEphemerals: emptyEphemerals<DmMessage>(),
     relationships: [],
     dms: [],
     ...emptyDmConversation(null),
@@ -4367,6 +4384,7 @@ function patchMessage(
   return {
     ...state,
     messages: state.messages.map(apply),
+    channelEphemerals: patchEphemeral(state.channelEphemerals, messageId, transform),
     pins: state.pins.map(apply),
     replyTo: state.replyTo === null ? null : apply(state.replyTo),
     search: {
@@ -4381,6 +4399,7 @@ function dropMessage(state: AppState, messageId: Id): AppState {
   return {
     ...state,
     messages: state.messages.filter((message) => message.id !== messageId),
+    channelEphemerals: dropEphemeral(state.channelEphemerals, messageId),
     pins: state.pins.filter((message) => message.id !== messageId),
     replyTo: state.replyTo?.id === messageId ? null : state.replyTo,
     search: {
@@ -4516,6 +4535,7 @@ function patchDmMessage(
   return {
     ...state,
     dmMessages: state.dmMessages.map(apply),
+    dmEphemerals: patchEphemeral(state.dmEphemerals, messageId, transform),
     dmPins: state.dmPins.map(apply),
     dmReplyTo: state.dmReplyTo === null ? null : apply(state.dmReplyTo),
     dmSearch: {
@@ -4529,6 +4549,7 @@ function dropDmMessage(state: AppState, messageId: Id): AppState {
   return {
     ...state,
     dmMessages: state.dmMessages.filter((message) => message.id !== messageId),
+    dmEphemerals: dropEphemeral(state.dmEphemerals, messageId),
     dmPins: state.dmPins.filter((message) => message.id !== messageId),
     dmReplyTo: state.dmReplyTo?.id === messageId ? null : state.dmReplyTo,
     dmSearch: {
@@ -4539,6 +4560,40 @@ function dropDmMessage(state: AppState, messageId: Id): AppState {
       hits: state.dmSearch.hits.filter((hit) => hit.message.id !== messageId),
     },
   };
+}
+
+function channelWindow(
+  state: AppState,
+  channelId: Id,
+  listed: Message[],
+  historyComplete: boolean,
+  newerAvailable: boolean,
+): Message[] {
+  return weaveEphemerals(
+    listed,
+    keptEphemerals(state.channelEphemerals, channelId),
+    { fromStart: historyComplete, toPresent: !newerAvailable },
+    shownEphemerals(state.messages),
+  );
+}
+
+function dmWindow(
+  state: AppState,
+  dmId: Id,
+  listed: DmMessage[],
+  historyComplete: boolean,
+  newerAvailable: boolean,
+): DmMessage[] {
+  return weaveEphemerals(
+    listed,
+    keptEphemerals(state.dmEphemerals, dmId),
+    { fromStart: historyComplete, toPresent: !newerAvailable },
+    shownEphemerals(state.dmMessages),
+  );
+}
+
+export function dismissEphemeral(messageId: Id): void {
+  app.update((state) => dropDmMessage(dropMessage(state, messageId), messageId));
 }
 
 function updatePoll(state: AppState, messageId: Id, change: (poll: Poll) => Poll): AppState {
@@ -4641,11 +4696,15 @@ function applyDmMessage(payload: Record<string, unknown>): void {
     return;
   }
   if (message.app?.ephemeral === true) {
-    app.update((state) =>
-      state.activeDmId === channel.id && !state.dmMessages.some((known) => known.id === message.id)
-        ? { ...state, dmMessages: [...state.dmMessages, message] }
-        : state,
-    );
+    app.update((state) => {
+      const shown =
+        state.activeDmId === channel.id && !state.dmMessages.some((known) => known.id === message.id);
+      return {
+        ...state,
+        dmEphemerals: keepEphemeral(state.dmEphemerals, channel.id, null, message),
+        dmMessages: shown ? [...state.dmMessages, message] : state.dmMessages,
+      };
+    });
     return;
   }
   const before = get(app);
@@ -4806,11 +4865,15 @@ function applyMessageCreate(payload: Record<string, unknown>): void {
   const guildId = text(payload.guild_id);
   const channelId = message.channel_id;
   if (message.app?.ephemeral === true) {
-    app.update((state) =>
-      state.activeChannelId === channelId && !state.messages.some((known) => known.id === message.id)
-        ? { ...state, messages: [...state.messages, message] }
-        : state,
-    );
+    app.update((state) => {
+      const shown =
+        state.activeChannelId === channelId && !state.messages.some((known) => known.id === message.id);
+      return {
+        ...state,
+        channelEphemerals: keepEphemeral(state.channelEphemerals, channelId, guildId, message),
+        messages: shown ? [...state.messages, message] : state.messages,
+      };
+    });
     return;
   }
   const before = get(app);
@@ -5072,7 +5135,8 @@ function dropChannel(guildId: Id, channelId: Id): void {
     delete typing[channelId];
     const overwriteEditor =
       state.overwriteEditor?.channelId === channelId ? null : state.overwriteEditor;
-    const next = { ...state, channels, voiceChannelId, readStates, typing, overwriteEditor };
+    const channelEphemerals = dropEphemeralConversation(state.channelEphemerals, channelId);
+    const next = { ...state, channels, voiceChannelId, readStates, typing, overwriteEditor, channelEphemerals };
     if (state.activeChannelId !== channelId) {
       return next;
     }
@@ -5144,6 +5208,7 @@ function forgetGuild(guildId: Id): void {
       voiceStates,
       readStates,
       emojis,
+      channelEphemerals: dropEphemeralScope(state.channelEphemerals, guildId),
       voice: state.voice.guildId === guildId ? idleVoice() : state.voice,
     };
     return state.activeGuildId === guildId
@@ -5448,7 +5513,11 @@ function applyDispatch(event: string, data: unknown): void {
     if (get(app).activeDmId === id) {
       showFriends();
     }
-    app.update((state) => ({ ...state, dms: state.dms.filter((entry) => entry.id !== id) }));
+    app.update((state) => ({
+      ...state,
+      dms: state.dms.filter((entry) => entry.id !== id),
+      dmEphemerals: id === null ? state.dmEphemerals : dropEphemeralConversation(state.dmEphemerals, id),
+    }));
   } else if (event === "READY") {
     applyReady(payload);
     restoreVoice();
@@ -5729,7 +5798,7 @@ async function reloadState(): Promise<void> {
       state.activeDmId === activeDmId
         ? {
             ...state,
-            dmMessages: messages,
+            dmMessages: dmWindow(state, activeDmId, messages, messages.length < HISTORY_PAGE, false),
             dmHistoryComplete: messages.length < HISTORY_PAGE,
             dmNewerAvailable: false,
           }
@@ -5917,7 +5986,7 @@ async function openChannel(channelId: Id): Promise<void> {
     state.activeChannelId === channelId
       ? {
           ...state,
-          messages,
+          messages: channelWindow(state, channelId, messages, messages.length < HISTORY_PAGE, false),
           historyComplete: messages.length < HISTORY_PAGE,
           newerAvailable: false,
           channelPermissions: previewed(state, channelId, access.permissions),
@@ -5937,7 +6006,8 @@ async function openChannel(channelId: Id): Promise<void> {
 
 async function loadNewer(channelId: Id): Promise<void> {
   const { messages, newerAvailable, activeChannelId } = get(app);
-  const newest = messages[messages.length - 1];
+  const stored = withoutEphemerals(messages);
+  const newest = stored[stored.length - 1];
   if (!newerAvailable || activeChannelId !== channelId || newest === undefined) {
     return;
   }
@@ -5946,22 +6016,24 @@ async function loadNewer(channelId: Id): Promise<void> {
     if (state.activeChannelId !== channelId) {
       return state;
     }
-    const known = new Set(state.messages.map((message) => message.id));
-    const merged = [...state.messages, ...newer.filter((message) => !known.has(message.id))];
+    const kept = withoutEphemerals(state.messages);
+    const known = new Set(kept.map((message) => message.id));
+    const merged = [...kept, ...newer.filter((message) => !known.has(message.id))];
     const last = merged[merged.length - 1]?.id;
+    const behind =
+      newer.length >= HISTORY_PAGE ||
+      (newer.length > 0 && behindPresent(state, channelId, last));
     return {
       ...state,
-      messages: merged,
-      newerAvailable:
-        newer.length >= HISTORY_PAGE ||
-        (newer.length > 0 && behindPresent(state, channelId, last)),
+      messages: channelWindow(state, channelId, merged, state.historyComplete, behind),
+      newerAvailable: behind,
     };
   });
 }
 
 async function loadOlder(channelId: Id): Promise<boolean> {
   const { messages, historyComplete, activeChannelId } = get(app);
-  const oldest = messages[0];
+  const oldest = withoutEphemerals(messages)[0];
   if (historyComplete || activeChannelId !== channelId || oldest === undefined) {
     return false;
   }
@@ -5970,12 +6042,14 @@ async function loadOlder(channelId: Id): Promise<boolean> {
     if (state.activeChannelId !== channelId) {
       return state;
     }
-    const known = new Set(state.messages.map((message) => message.id));
+    const kept = withoutEphemerals(state.messages);
+    const known = new Set(kept.map((message) => message.id));
     const fresh = older.filter((message) => !known.has(message.id));
+    const complete = older.length < HISTORY_PAGE;
     return {
       ...state,
-      messages: [...fresh, ...state.messages],
-      historyComplete: older.length < HISTORY_PAGE,
+      messages: channelWindow(state, channelId, [...fresh, ...kept], complete, state.newerAvailable),
+      historyComplete: complete,
     };
   });
   return older.length > 0;
@@ -5992,6 +6066,8 @@ async function startSession(token: string, user: User): Promise<void> {
     ...state,
     token,
     user,
+    channelEphemerals: state.user?.id === user.id ? state.channelEphemerals : emptyEphemerals<Message>(),
+    dmEphemerals: state.user?.id === user.id ? state.dmEphemerals : emptyEphemerals<DmMessage>(),
     error: null,
     mfaChallenge: null,
     presences: { ...state.presences, [user.id]: "online" },
@@ -6778,10 +6854,11 @@ export async function jumpToMessage(channelId: Id, messageId: Id): Promise<void>
         if (state.activeChannelId !== channelId) {
           return state;
         }
+        const span = detachedWindow(state, channelId, around, messageId);
         return {
           ...state,
-          ...detachedWindow(state, channelId, around, messageId),
-          messages: around,
+          ...span,
+          messages: channelWindow(state, channelId, around, span.historyComplete, span.newerAvailable),
           channelPermissions:
             access === null ? state.channelPermissions : previewed(state, channelId, access.permissions),
         };
@@ -7697,7 +7774,7 @@ async function openDm(channel: DmChannel): Promise<void> {
     state.activeDmId === channel.id
       ? {
           ...state,
-          dmMessages: messages,
+          dmMessages: dmWindow(state, channel.id, messages, messages.length < HISTORY_PAGE, false),
           dmHistoryComplete: messages.length < HISTORY_PAGE,
           dmNewerAvailable: false,
           readStates: withLatest(state, channel.id, null, messages[messages.length - 1]?.id),
@@ -7954,7 +8031,7 @@ export function closeDmPins(): void {
 
 export async function loadOlderDmMessages(): Promise<void> {
   const { activeDmId: dmId, dmMessages, dmHistoryComplete } = get(app);
-  const oldest = dmMessages[0];
+  const oldest = withoutEphemerals(dmMessages)[0];
   if (dmId === null || dmHistoryComplete || oldest === undefined) {
     return;
   }
@@ -7964,12 +8041,14 @@ export async function loadOlderDmMessages(): Promise<void> {
       if (state.activeDmId !== dmId) {
         return state;
       }
-      const known = new Set(state.dmMessages.map((message) => message.id));
+      const kept = withoutEphemerals(state.dmMessages);
+      const known = new Set(kept.map((message) => message.id));
       const fresh = older.filter((message) => !known.has(message.id));
+      const complete = older.length < HISTORY_PAGE;
       return {
         ...state,
-        dmMessages: [...fresh, ...state.dmMessages],
-        dmHistoryComplete: older.length < HISTORY_PAGE,
+        dmMessages: dmWindow(state, dmId, [...fresh, ...kept], complete, state.dmNewerAvailable),
+        dmHistoryComplete: complete,
       };
     });
   });
@@ -7977,7 +8056,8 @@ export async function loadOlderDmMessages(): Promise<void> {
 
 export async function loadNewerDmMessages(): Promise<void> {
   const { activeDmId: dmId, dmMessages, dmNewerAvailable } = get(app);
-  const newest = dmMessages[dmMessages.length - 1];
+  const stored = withoutEphemerals(dmMessages);
+  const newest = stored[stored.length - 1];
   if (dmId === null || !dmNewerAvailable || newest === undefined) {
     return;
   }
@@ -7987,14 +8067,16 @@ export async function loadNewerDmMessages(): Promise<void> {
       if (state.activeDmId !== dmId) {
         return state;
       }
-      const known = new Set(state.dmMessages.map((message) => message.id));
-      const merged = [...state.dmMessages, ...newer.filter((message) => !known.has(message.id))];
+      const kept = withoutEphemerals(state.dmMessages);
+      const known = new Set(kept.map((message) => message.id));
+      const merged = [...kept, ...newer.filter((message) => !known.has(message.id))];
       const last = merged[merged.length - 1]?.id;
+      const behind =
+        newer.length >= HISTORY_PAGE || (newer.length > 0 && behindPresent(state, dmId, last));
       return {
         ...state,
-        dmMessages: merged,
-        dmNewerAvailable:
-          newer.length >= HISTORY_PAGE || (newer.length > 0 && behindPresent(state, dmId, last)),
+        dmMessages: dmWindow(state, dmId, merged, state.dmHistoryComplete, behind),
+        dmNewerAvailable: behind,
       };
     });
   });
@@ -8023,7 +8105,7 @@ export async function jumpToDmMessage(messageId: Id): Promise<void> {
         const span = detachedWindow(state, dmId, around, messageId);
         return {
           ...state,
-          dmMessages: around,
+          dmMessages: dmWindow(state, dmId, around, span.historyComplete, span.newerAvailable),
           dmHistoryComplete: span.historyComplete,
           dmNewerAvailable: span.newerAvailable,
         };

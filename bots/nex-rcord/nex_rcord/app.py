@@ -188,9 +188,11 @@ class Nex:
         self.registry = registry
         pipeline = MessagePipeline(log.getChild("pipeline"))
         events = EventHub(services.clock, log.getChild("events"))
-        web = WebMusic(enabled=self.settings.web_music, js_runtime=self.settings.js_runtime, max_seconds=self.settings.music_max_seconds)
+        web = WebMusic(enabled=self.settings.web_music, js_runtime=self.settings.js_runtime, js_disabled=self.settings.js_disabled, logger=log.getChild("music").getChild("web"), max_seconds=self.settings.music_max_seconds)
         audio = AudioConfig(self.settings.ffmpeg, self.settings.music_dir, web=web)
-        host = Host(services, registry, pipeline, bot, lambda: bot.intents, events=events, randomness=self._randomness, image_hosts=self.settings.image_hosts, audio=audio)
+        host = Host(services, registry, pipeline, bot, lambda: bot.intents, events=events, randomness=self._randomness, image_hosts=self.settings.image_hosts, audio=audio, external_ai=self.settings.ai_external)
+        if self.settings.ai_external is not None:
+            log.warning("external AI enabled for /ask by NEX_AI_EXTERNAL_URL: questions leave this instance for %s (model %s)", self.settings.ai_external.host, self.settings.ai_external.model)
         load_cogs(host)
         scheduler = Scheduler(store, sanctions, self.settings.database, self.settings.backups, backup_hours=self.settings.backup_hours, logger=log.getChild("scheduler"))
         scheduler_task: asyncio.Task[None] | None = None

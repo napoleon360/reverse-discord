@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import importlib.util
 import json
+import logging
 import os
 import re
 import shutil
@@ -78,6 +79,12 @@ YOUTUBE_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 DISABLED_WORDS: tuple[str, ...] = ("aucun", "none", "off", "0", "non", "no")
 JS_RUNTIMES: tuple[str, ...] = ("deno", "node", "bun", "quickjs")
+JS_SOLVER_HINTS: tuple[str, ...] = ("challenge solving failed", "signature solving failed")
+JS_HINTS: tuple[str, ...] = ("no supported javascript runtime", "without a js runtime", *JS_SOLVER_HINTS)
+OUTDATED_HINT = "confirm you are on the latest version"
+FORMAT_HINTS: tuple[str, ...] = ("requested format is not available", "no video formats found", "only images are available")
+ADMIN_KEYS: frozenset[str] = frozenset({"music.web_failed", "music.web_outdated", "music.web_needs_js"})
+ERROR_TAIL = 400
 ERROR_KEYS: tuple[tuple[str, str], ...] = (
     ("sign in to confirm your age", "music.web_age"),
     ("age-restricted", "music.web_age"),
@@ -91,8 +98,10 @@ ERROR_KEYS: tuple[tuple[str, str], ...] = (
     ("no suitable extractor", "music.web_unsupported"),
     ("unsupported url", "music.web_unsupported"),
     ("is not a valid url", "music.web_unsupported"),
-    ("requested format is not available", "music.web_no_audio"),
     ("drm", "music.web_no_audio"),
+    ("requested format is not available", "music.web_no_audio"),
+    ("no video formats found", "music.web_no_audio"),
+    ("only images are available", "music.web_no_audio"),
     ("is not available", "music.web_unavailable"),
     ("video unavailable", "music.web_unavailable"),
     ("is unavailable", "music.web_unavailable"),
@@ -214,7 +223,6 @@ def base_arguments(js_runtime: str | None) -> list[str]:
         "--ignore-config",
         "--no-plugin-dirs",
         "--no-cache-dir",
-        "--no-warnings",
         "--no-color",
         "--no-progress",
         "--quiet",
@@ -299,12 +307,25 @@ async def run_module(arguments: list[str], timeout: float) -> RunResult:
     return RunResult(code, output, (errors or b"").decode("utf-8", "replace"))
 
 
+def error_lines(errors: str) -> str:
+    return "\n".join(line for line in errors.lower().splitlines() if not line.lstrip().startswith("warning:"))
+
+
 def error_key(errors: str) -> str:
     lowered = errors.lower()
-    for needle, key in ERROR_KEYS:
-        if needle in lowered:
-            return key
-    return "music.web_failed"
+    failures = error_lines(errors)
+    found = next((key for needle, key in ERROR_KEYS if needle in failures), "music.web_failed")
+    starved = any(hint in lowered for hint in JS_HINTS) and any(hint in failures for hint in FORMAT_HINTS)
+    unsolved = any(hint in lowered for hint in JS_SOLVER_HINTS) and found == "music.web_failed"
+    if "drm" not in failures and (starved or unsolved):
+        return "music.web_needs_js"
+    if found == "music.web_failed" and OUTDATED_HINT in lowered:
+        return "music.web_outdated"
+    return found
+
+
+def error_tail(errors: str) -> str:
+    return CONTROL.sub(" ", errors).strip()[-ERROR_TAIL:]
 
 
 def _text(value: object, limit: int) -> str:
@@ -419,6 +440,8 @@ class WebMusic:
         *,
         enabled: bool = True,
         js_runtime: str | None = None,
+        js_disabled: bool = False,
+        logger: logging.Logger | None = None,
         runner: Runner = run_module,
         resolver: Resolver = system_resolver,
         clock: Callable[[], float] = time.monotonic,
@@ -426,7 +449,9 @@ class WebMusic:
     ) -> None:
         self.enabled = enabled
         self.js_runtime = js_runtime
+        self.js_disabled = js_disabled
         self.max_seconds = max_seconds
+        self._log = logger or logging.getLogger("nex.music.web")
         self._runner = runner
         self._resolver = resolver
         self._clock = clock
@@ -448,7 +473,10 @@ class WebMusic:
         async with self._slots:
             result = await self._runner(arguments, timeout)
         if result.code != 0:
-            raise InvalidArgument(error_key(result.errors))
+            key = error_key(result.errors)
+            if key in ADMIN_KEYS:
+                self._log.warning("yt-dlp failed (%s, javascript runtime: %s): %s", key, self.js_runtime or ("disabled" if self.js_disabled else "none"), error_tail(result.errors) or "no error output")
+            raise InvalidArgument(key)
         try:
             return cast("object", json.loads(result.output))
         except (ValueError, UnicodeDecodeError) as error:

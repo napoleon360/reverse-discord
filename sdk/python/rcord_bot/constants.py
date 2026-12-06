@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import functools
-import operator
 import re
 from urllib.parse import urlsplit, urlunsplit
 
@@ -102,7 +101,11 @@ TIMEOUT_MAX_SECONDS = 2_419_200
 TIMEOUT_PRESETS: tuple[int, ...] = (60, 300, 600, 3_600, 86_400, 604_800)
 AUDIT_REASON_MAX = 512
 
-ALL_PERMISSIONS: int = functools.reduce(operator.or_, (value for name, value in vars(Permissions).items() if name.isupper() and isinstance(value, int)), 0)
+def _union(left: int, right: int) -> int:
+    return left | right
+
+
+ALL_PERMISSIONS: int = functools.reduce(_union, (value for name, value in vars(Permissions).items() if name.isupper() and isinstance(value, int)), 0)
 
 
 def has_permission(granted: int, wanted: int) -> bool:

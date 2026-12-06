@@ -15,6 +15,8 @@ from ..core.sections import MENU_GROUPS, SECTION_GROUPS
 from ..core.store import GuildSettings
 from ..core.birthday_store import BirthdayStore
 from ..core.suggestion_store import SuggestionStore
+from ..core.tempvoice_gaps import gap_text, tempvoice_gaps
+from ..core.tempvoice_store import TempVoiceStore
 from ..core.ticket_store import TicketStore
 from ..core.welcome_store import WelcomeStore
 from ..core.xp_store import XpStore
@@ -65,7 +67,6 @@ MODULES: tuple[tuple[str, int], ...] = (
     ("diagnostic.events", Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES),
     ("diagnostic.suggestions", Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES),
     ("diagnostic.birthdays", GRANT_ROLES | Permissions.SEND_MESSAGES),
-    ("diagnostic.tempvoice", Permissions.MANAGE_CHANNELS | Permissions.MANAGE_ROLES | Permissions.MOVE_MEMBERS | Permissions.CONNECT),
     ("diagnostic.fun", Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES),
     ("diagnostic.custom", Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES),
     ("diagnostic.stats", Permissions.MANAGE_CHANNELS | Permissions.MANAGE_ROLES),
@@ -75,6 +76,8 @@ FIELD_VALUE_MAX: Final = 1024
 NL: Final = chr(10)
 OK_MARK = chr(0x2705)
 WARN_MARK = chr(0x26A0) + chr(0xFE0F)
+INFO_MARK = chr(0x2139) + chr(0xFE0F)
+IDLE_MARK = chr(0x26AA)
 SECTIONS: Final[tuple[str, ...]] = ("logs", "langue", "sanctions", "roles", "traduction", "diagnostic", "donnees")
 SECTION_EMOJIS: Final[dict[str, str]] = {
     "logs": "\U0001F4CB",
@@ -519,6 +522,7 @@ class ConfigCog:
                 checks.append(f"{WARN_MARK} {ctx.t(key)} : {ctx.t('diagnostic.missing', permissions=', '.join(ctx.t(f'permissions.{name}') for name in names_of(lacking)))}")
             else:
                 checks.append(f"{OK_MARK} {ctx.t(key)}")
+        checks.extend(await self.tempvoice_checks(ctx))
         setup: list[str] = []
         if settings.log_channel_id is None:
             setup.append(f"{WARN_MARK} {ctx.t('diagnostic.logs_missing')}")
@@ -544,7 +548,6 @@ class ConfigCog:
             setup.append(f"{WARN_MARK} {ctx.t('diagnostic.no_guild_members')}")
         if not intents & Intents.GUILD_VOICE_STATES:
             setup.append(f"{WARN_MARK} {ctx.t('diagnostic.no_voice_states')}")
-        setup.append(f"{OK_MARK} {ctx.t('diagnostic.ffmpeg_ok')}" if self.host.audio.ffmpeg else f"{WARN_MARK} {ctx.t('diagnostic.ffmpeg_missing')}")
         tickets = TicketStore(self.store)
         if tickets.categories(ctx.guild_id, enabled_only=True) and tickets.settings(ctx.guild_id).log_channel_id is None and settings.log_channel_id is None:
             setup.append(f"{WARN_MARK} {ctx.t('diagnostic.tickets_no_logs')}")
@@ -560,14 +563,52 @@ class ConfigCog:
         for checked in self.host.sections.checked():
             assert checked.problems is not None
             setup.extend(f"{WARN_MARK} {problem}" for problem in await checked.problems(ctx))
-        problems = sum(1 for line in checks + setup if line.startswith(WARN_MARK))
+        tools = await self.tool_lines(ctx)
+        problems = sum(1 for line in checks + setup + tools if line.startswith(WARN_MARK))
         summary = ctx.t("diagnostic.all_good") if problems == 0 else ctx.t("diagnostic.problems", count=problems)
         return card(
             self._title(ctx, "diagnostic"),
             color=category_color("config"),
             description=summary,
-            fields=[*line_fields(ctx, ctx.t("diagnostic.permissions"), checks), *line_fields(ctx, ctx.t("diagnostic.setup"), setup)],
+            fields=[*line_fields(ctx, ctx.t("diagnostic.permissions"), checks), *line_fields(ctx, ctx.t("diagnostic.setup"), setup), *line_fields(ctx, ctx.t("diagnostic.tools"), tools)],
         )
+
+    async def tempvoice_checks(self, ctx: Context) -> list[str]:
+        label = ctx.t("diagnostic.tempvoice")
+        gaps = await tempvoice_gaps(self.services.access, TempVoiceStore(self.store), ctx.guild_id)
+        if gaps is None:
+            return [f"{IDLE_MARK} {label} : {ctx.t('diagnostic.tempvoice_idle')}"]
+        if not gaps:
+            return [f"{OK_MARK} {label}"]
+        return [f"{WARN_MARK} {label} : {gap_text(ctx.t, gap)}" for gap in gaps]
+
+    async def tool_lines(self, ctx: Context) -> list[str]:
+        tools = await self.host.toolchain()
+        found: list[str] = []
+        if tools.ytdlp is None:
+            found.append(f"{WARN_MARK} {ctx.t('diagnostic.ytdlp_missing')}")
+        elif tools.web_music:
+            found.append(f"{OK_MARK} {ctx.t('diagnostic.tool_version', name='yt-dlp', version=tools.ytdlp)}")
+        else:
+            found.append(f"{INFO_MARK} {ctx.t('diagnostic.ytdlp_off', version=tools.ytdlp)}")
+        if tools.ffmpeg:
+            found.append(f"{OK_MARK} {ctx.t('diagnostic.ffmpeg_ok', version=tools.ffmpeg_version or ctx.t('diagnostic.version_unknown'))}")
+        else:
+            found.append(f"{WARN_MARK} {ctx.t('diagnostic.ffmpeg_missing')}")
+        found.append(f"{OK_MARK} {ctx.t('diagnostic.tool_version', name='Pillow', version=tools.pillow)}" if tools.pillow else f"{WARN_MARK} {ctx.t('diagnostic.pillow_missing')}")
+        found.append(f"{OK_MARK} {ctx.t('diagnostic.tool_version', name='tzdata', version=tools.tzdata)}" if tools.tzdata else f"{WARN_MARK} {ctx.t('diagnostic.tzdata_missing')}")
+        if tools.js == "active":
+            found.append(f"{OK_MARK} {ctx.t('diagnostic.js_active', kind=tools.js_kind or '')}")
+        elif tools.js == "disabled":
+            found.append(f"{INFO_MARK} {ctx.t('diagnostic.js_disabled')}")
+        elif tools.js == "missing":
+            found.append(f"{INFO_MARK} {ctx.t('diagnostic.js_missing')}")
+        else:
+            found.append(f"{IDLE_MARK} {ctx.t('diagnostic.js_unused')}")
+        external = self.host.external_ai
+        if external is not None and self.host.registry.official:
+            found.append(f"{INFO_MARK} {ctx.t('diagnostic.ai_external', host=external.host, model=external.model)}")
+        return found
 
     async def diagnostic(self, ctx: Context, args: Args) -> None:
         await ctx.show(Panel([await self.diagnostic_embed(ctx)]))

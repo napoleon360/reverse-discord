@@ -48,13 +48,14 @@ jobs:
           npm run check
           npx tsc -p tsconfig.build.json --noEmit
           npm test
-      - name: Python SDK (unit tests, pyright strict)
+      - name: Python SDK (unit tests, pyright strict in both pinned versions)
         working-directory: sdk/python
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           python -B -m unittest discover -s tests -v
           npx --yes pyright@1.1.408
+          npx --yes pyright@1.1.414
       - name: Nex bot (dependencies of pyproject.toml, unit tests, pyright strict for Linux and Windows)
         working-directory: bots/nex-rcord
         env:
@@ -67,6 +68,8 @@ jobs:
           python -B -m unittest discover -s tests -t . -v
           npx --yes pyright@1.1.408
           npx --yes pyright@1.1.408 --pythonplatform Windows
+          npx --yes pyright@1.1.414
+          npx --yes pyright@1.1.414 --pythonplatform Windows
       - name: Developer docs snippets
         working-directory: apps/desktop/ui
         run: node --test tests/j32.test.ts tests/j46.test.ts tests/j50b.test.ts

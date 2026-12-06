@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from typing import Final
 
-from rcord_bot import NotFoundError, Permissions, RcordApiError
+from rcord_bot import ForbiddenError, NotFoundError, Permissions, RcordApiError
 from rcord_bot.builders import EmbedBuilder
 
 from ..core.commands import Context
@@ -15,6 +15,7 @@ from ..core.host import Host
 from ..core.mentions import AllowedMentions
 from ..core.permissions import hierarchy_problem
 from ..core.sections import ConfigSection
+from ..core.tempvoice_gaps import SERVER_BITS, gap_text, tempvoice_gaps
 from ..core.tempvoice_store import HUBS_MAX, LIMIT_MAX, TempChannel, TempVoiceStore
 from ..ui import Field, Panel, button, buttons, card, category_color, channel_menu, modal, notice, public_id, text_field, user_menu
 
@@ -24,7 +25,7 @@ VIEW: Final = Permissions.VIEW_CHANNEL
 CONNECT: Final = Permissions.CONNECT
 SPEAK: Final = Permissions.SPEAK
 SEND: Final = Permissions.SEND_MESSAGES
-GUILD_BITS: Final = Permissions.MANAGE_CHANNELS | Permissions.MANAGE_ROLES | Permissions.MOVE_MEMBERS | VIEW | CONNECT | SPEAK | SEND
+GUILD_BITS: Final = SERVER_BITS
 BOT_BITS: Final = VIEW | CONNECT | SPEAK | SEND | Permissions.MOVE_MEMBERS
 OWNER_BITS: Final = VIEW | CONNECT | SPEAK | SEND
 OWNER_ONLY: Final = SPEAK
@@ -48,6 +49,8 @@ class TempVoiceCog:
         self.locks: dict[str, asyncio.Lock] = {}
         self.empty_since: dict[int, float] = {}
         self.refused: dict[tuple[str, str], float] = {}
+        self.blocked: dict[str, float] = {}
+        self.blocked_members: dict[tuple[str, str], float] = {}
         self.log = host.services.log.getChild("tempvoice")
 
     def guild_t(self, guild_id: str, key: str, **values: object) -> str:
@@ -85,7 +88,7 @@ class TempVoiceCog:
                     self.log.info("owner %s not brought back to %s: %s", user_id, existing.channel_id, error)
             return
         if await self.access.bot_missing(guild_id, GUILD_BITS):
-            self.log.warning("temporary voice of %s needs more permissions", guild_id)
+            await self.report_blocked(guild_id, user_id, None)
             return
         roles = await self.guilds.roles(guild_id)
         bot = await self.access.standing(guild_id, self.guilds.bot_id)
@@ -124,8 +127,31 @@ class TempVoiceCog:
         except (RcordApiError, NexError) as error:
             self.log.warning("temporary voice for %s in %s failed: %s", user_id, guild_id, error)
             await self.compensate(temp.temp_id, voice.channel_id if voice else None, text.channel_id if text else None, reason)
+            if isinstance(error, ForbiddenError):
+                await self.report_blocked(guild_id, user_id, error)
             return
         await self.post_panel(active)
+
+    async def report_blocked(self, guild_id: str, user_id: str, error: ForbiddenError | None) -> None:
+        gaps = await tempvoice_gaps(self.access, self.tv, guild_id) or []
+        wanted = "; ".join(f"{'server' if gap.channel_id is None else 'channel ' + gap.channel_id}: {', '.join(gap.names)}" for gap in gaps)
+        refusal = "" if error is None else f" (the server answered 403: {error})"
+        self.log.warning("temporary voice of %s blocked for member %s: Nex lacks %s%s; see /config diagnostic", guild_id, user_id, wanted or "no permission it can name, check the overwrites of the hub and of its category", refusal)
+        now = self.clock()
+        last = self.blocked.get(guild_id)
+        if last is None or now - last >= REFUSAL_EVERY:
+            self.blocked[guild_id] = now
+
+            def t(key: str, **values: object) -> str:
+                return self.guild_t(guild_id, key, **values)
+
+            detail = "\n".join(f"• {gap_text(t, gap)}" for gap in gaps) or f"• {t('tempvoice.gap_unknown')}"
+            await self.services.sanctions.log_embed(guild_id, notice("warning", t("tempvoice.blocked_title"), t("tempvoice.blocked_text", member=f"<@{user_id}>", detail=detail)))
+        told = self.blocked_members.get((guild_id, user_id))
+        if told is None or now - told >= REFUSAL_EVERY:
+            self.blocked_members[(guild_id, user_id)] = now
+            guild = await self.guilds.guild_name(guild_id)
+            await self.outbox.dm(user_id, self.catalog.text(self.services.locale_for(guild_id, user_id), "tempvoice.dm_blocked", guild=guild))
 
     async def explain_refusal(self, guild_id: str, user_id: str) -> None:
         now = self.clock()
@@ -407,7 +433,10 @@ class TempVoiceCog:
             Field(ctx.t("tempvoice.field_category"), f"<#{settings.category_id}>" if settings.category_id else ctx.t("tempvoice.category_hub"), True),
             Field(ctx.t("tempvoice.field_active"), str(self.tv.count(ctx.guild_id)), True),
         ]
-        if lacking:
+        gaps = await tempvoice_gaps(self.access, self.tv, ctx.guild_id)
+        if gaps:
+            fields.append(Field(ctx.t("tempvoice.field_warning"), "\n".join(f"• {gap_text(ctx.t, gap)}" for gap in gaps)))
+        elif lacking:
             fields.append(Field(ctx.t("tempvoice.field_warning"), ctx.t("tempvoice.warn_permissions")))
         embeds: list[EmbedBuilder] = []
         if note:

@@ -10,7 +10,7 @@ Depuis J51d-1, **Nex est le bot officiel de chaque instance rcord** : `rcord-ser
 
 - Python 3.11 ou plus récent : le SDK `rcord_bot` 0.3 l’exige. Raspberry Pi OS Bookworm fournit Python 3.11.
 - Le SDK du dépôt (`sdk/python`), installé dans l’environnement de Nex.
-- Les dépendances de `pyproject.toml`, obligatoires depuis J51e : `yt-dlp` (musique en ligne), `Pillow` (cartes de rang et d’accueil, graphiques, captcha) et `tzdata` (fuseaux horaires IANA). `run-nex.ps1` les installe et les réinstalle dès que `pyproject.toml` change ; à la main : `python -m pip install yt-dlp "Pillow>=12,<14" tzdata`. Il n’y a plus de moteur d’images en Python pur ni de variable `NEX_PNG_BACKEND`.
+- Les dépendances de `pyproject.toml`, obligatoires depuis J51e : `yt-dlp` (musique en ligne), `Pillow` (cartes de rang et d’accueil, graphiques, captcha) et `tzdata` (fuseaux horaires IANA). `run-nex.ps1` (donc `tools/scripts/run-local.ps1`) et, sur le Pi, `install-pi.sh` les installent et les réinstallent dès que `pyproject.toml` change, et gardent les versions en place quand le réseau manque ; `python -m nex_rcord doctor` dit ce qui est installé ; à la main : `python -m pip install yt-dlp "Pillow>=12,<14" tzdata`. Il n’y a plus de moteur d’images en Python pur ni de variable `NEX_PNG_BACKEND`.
 - ffmpeg, nécessaire à la musique en ligne (`/music play` par nom ou par lien YouTube, SoundCloud, Bandcamp), au volume, aux filtres et aux fichiers MP3, FLAC, WAV ou M4A : `sudo apt install ffmpeg`, ou `NEX_FFMPEG` vers son chemin. Sans lui, la radio joue encore les stations intégrées, les fichiers Ogg Opus et les flux HTTPS en Ogg Opus.
 - Polices, facultatif : Nex embarque DejaVu Sans (latin, grec, cyrillique) et complète avec les polices du système. Sur un Pi, `sudo apt install fonts-noto-cjk fonts-noto-color-emoji` donne le chinois, le japonais, le coréen et les emojis sur les cartes ; sans elles, un caractère inconnu devient un cadre.
 - Une instance rcord J50b ou plus récente.
@@ -99,7 +99,7 @@ $env:RCORD_BOT_TOKEN = "le jeton du robot"
 ./run-nex.ps1
 ```
 
-Il marche avec Windows PowerShell 5.1 comme avec PowerShell 7. Il vérifie que Python 3.11 ou plus récent est installé, crée `.venv` au premier lancement, y installe le SDK du dépôt, puis lance Nex. Le jeton vient de `RCORD_BOT_TOKEN` (ou `NEX_TOKEN`), sinon du fichier `.env` du dossier. `-Url` vise une autre instance, `-Check` prépare tout et vérifie le jeton et l’adresse sans lancer Nex, `-Reinstall` recrée `.venv` et réinstalle le SDK, et `-Help` décrit chaque option. Si PowerShell refuse les scripts, lancez `powershell -ExecutionPolicy Bypass -File run-nex.ps1`.
+Il marche avec Windows PowerShell 5.1 comme avec PowerShell 7. Il vérifie que Python 3.11 ou plus récent est installé, crée `.venv` au premier lancement, y installe le SDK du dépôt et les dépendances de `pyproject.toml`, affiche l’état des outils (« Outils de Nex : », ce que donne `python -m nex_rcord doctor`), puis lance Nex. Si l’installation des dépendances échoue alors qu’elles sont déjà là (machine hors ligne), il garde les versions en place, l’écrit en jaune et réessaie au lancement suivant ; s’il en manque une, il s’arrête. Le jeton vient de `RCORD_BOT_TOKEN` (ou `NEX_TOKEN`), sinon du fichier `.env` du dossier. `-Url` vise une autre instance, `-Check` prépare tout et vérifie le jeton et l’adresse sans lancer Nex, `-Reinstall` recrée `.venv` et réinstalle le SDK, et `-Help` décrit chaque option. Si PowerShell refuse les scripts, lancez `powershell -ExecutionPolicy Bypass -File run-nex.ps1`.
 
 ### Variables d’environnement
 
@@ -122,19 +122,43 @@ Il marche avec Windows PowerShell 5.1 comme avec PowerShell 7. Il vérifie que P
 | `NEX_YTDLP` | activé si `yt-dlp` est installé | `aucun` coupe la musique en ligne ; `oui` l’exige et refuse de démarrer sans le module |
 | `NEX_YTDLP_JS` | premier trouvé parmi `deno`, `node`, `bun`, `quickjs` | moteur JavaScript que `yt-dlp` peut lancer pour YouTube, ou son chemin ; `aucun` l’interdit (réglage de l’unité systemd) |
 | `NEX_MUSIC_MAX_MINUTES` | `180` | durée maximale d’un titre en ligne, de 1 à 720 minutes |
+| `NEX_AI_EXTERNAL_URL`, `NEX_AI_EXTERNAL_MODEL` | vide | fournisseur d’IA externe pour `/ask` et son modèle ; `https://` seulement (section « IA externe pour `/ask` ») |
+| `NEX_AI_EXTERNAL_KEY` ou `NEX_AI_EXTERNAL_KEY_FILE` | vide | clé de ce fournisseur, ou fichier qui la contient ; jamais journalisée ni affichée |
 | `HEALTHCHECK_PORT` | vide | active la sonde `GET /health` sur ce port |
 | `HEALTHCHECK_HOST` | `127.0.0.1` | adresse d’écoute de la sonde ; `0.0.0.0` seulement derrière un pare-feu |
 
 ## 4. Lancer Nex sur un Raspberry Pi (systemd)
 
-Depuis la racine du dépôt, sur le Pi :
+### Installation automatique (J51e-2)
+
+Depuis le PC, `tools/scripts/deploy-pi.sh pi@<ip>` (guide d’administration, section 6.2) emporte Nex avec rcord : `install-pi.sh` l’installe et le met à jour sans autre geste. À chaque passage, il :
+
+1. vérifie que le Pi a Python 3.11 ou plus récent avec son module `venv` (`sudo apt install python3-venv` s’il manque), crée l’utilisateur système `nex`, `/opt/nex-rcord` et `/etc/nex-rcord` (`0700 root`) ;
+2. crée `/opt/nex-rcord/venv` s’il n’existe pas ou n’est plus utilisable ;
+3. installe les dépendances lues dans `pyproject.toml` (`yt-dlp`, `Pillow`, `tzdata`) quand ce fichier a changé depuis le dernier passage (empreinte gardée dans `venv/nex-deps.sha256`) ou qu’un module manque. Si le Pi est hors ligne et que les trois modules sont déjà là, il garde les versions en place, l’écrit, et réessaie au passage suivant ; s’il en manque un, Nex n’est pas installé, mais rcord l’est quand même ;
+4. remplace `/opt/nex-rcord/nex_rcord` et `/opt/nex-rcord/rcord_bot` : le SDK du dépôt est copié à côté du code, jamais installé par `pip`, donc toujours à la version de Nex ;
+5. crée `/etc/nex-rcord/nex.env` (`0600 root`) seulement s’il n’existe pas, avec `NEX_INSTANCE_URL=http://127.0.0.1:<port de RCORD_HTTP_BIND>` ; un fichier existant n’est jamais modifié ;
+6. installe et active `nex-rcord.service`, prévient si ffmpeg manque, puis affiche l’état des outils tel que l’unité le verra.
+
+Ce qui reste à faire à la main, une fois : `sudo apt install ffmpeg` (musique en ligne, volume, filtres) et, pour les cartes, `sudo apt install fonts-noto-cjk fonts-noto-color-emoji`. Un `sudo systemctl mask nex-rcord` fait avant le déploiement saute toute l’étape : Nex n’est ni installé ni touché. Une installation faite à la main avant J51e-2 est reprise telle quelle : son `venv` et son `nex.env` sont gardés. Cette installation automatique n’a jamais été essayée sur un Pi (répétition sur un dossier de test seulement).
+
+Pour revoir l’état des outils, sur le Pi :
+
+```sh
+cd /opt/nex-rcord && sudo -u nex env NEX_YTDLP_JS=aucun venv/bin/python -m nex_rcord doctor
+```
+
+`doctor` affiche la version de `yt-dlp`, de `Pillow`, de `tzdata` et de ffmpeg, et l’état du moteur JavaScript, sans se connecter à rcord ; il sort avec le code 1 si l’un des trois paquets manque. `/config diagnostic` montre la même chose dans rcord, champ « Chaîne média et outils ».
+
+### Installation à la main
+
+Sans `deploy-pi.sh`, depuis la racine du dépôt, sur le Pi :
 
 ```sh
 sudo useradd --system --home-dir /opt/nex-rcord --shell /usr/sbin/nologin nex
 sudo mkdir -p /opt/nex-rcord /etc/nex-rcord
-sudo cp -r bots/nex-rcord/nex_rcord /opt/nex-rcord/
+sudo cp -r bots/nex-rcord/nex_rcord sdk/python/rcord_bot /opt/nex-rcord/
 sudo python3 -m venv /opt/nex-rcord/venv
-sudo /opt/nex-rcord/venv/bin/python -m pip install ./sdk/python
 sudo /opt/nex-rcord/venv/bin/python -m pip install yt-dlp "Pillow>=12,<14" tzdata
 sudo apt install ffmpeg
 sudo install -m 600 -o root -g root bots/nex-rcord/.env.example /etc/nex-rcord/nex.env
@@ -146,6 +170,8 @@ sudo systemctl restart rcord-server
 journalctl -u nex-rcord -f
 ```
 
+L’unité lance Nex depuis `/opt/nex-rcord` : le dossier `rcord_bot` posé à côté de `nex_rcord` est le SDK utilisé, et il passe devant une copie plus ancienne installée par `pip` dans le `venv`.
+
 Dans `/etc/nex-rcord/nex.env`, laissez `NEX_TOKEN` vide et mettez `NEX_INSTANCE_URL=http://127.0.0.1:8080` (l’adresse d’écoute de `rcord-server`). L’unité lit le jeton du bot officiel par `LoadCredential=` dans `/var/lib/rcord/official-bot/token` : systemd le lit et le confie au seul service (`RCORD_BOT_TOKEN_FILE`), l’utilisateur `nex` n’a aucun droit sur les données de rcord.
 
 L’unité suit `rcord-server.service` : `rcord-server.service` la tire (`Wants=`) et garde `RCORD_OFFICIAL_BOT_AUTOSTART=0` pour ne jamais lancer un second Nex ; `nex-rcord.service` démarre après lui (`After=`) et s’arrête ou redémarre avec lui (`PartOf=`), avec ses propres limites (`MemoryMax`, `TasksMax`). Au tout premier démarrage, le jeton n’existe pas encore quand Nex démarre : l’unité échoue puis réessaie 30 s plus tard. Pour ne pas lancer Nex sur une instance : `sudo systemctl mask nex-rcord`.
@@ -154,7 +180,7 @@ L’unité range les données dans `/var/lib/nex-rcord` et le journal dans `/var
 
 Si Nex s’arrête avec le code 3 parce qu’une autre copie tourne vraiment, l’unité abandonne après cinq essais (environ deux minutes et demie) ; arrêtez l’autre copie, puis `sudo systemctl reset-failed nex-rcord` et `sudo systemctl start nex-rcord`.
 
-Pour mettre Nex à jour, recopiez `nex_rcord`, réinstallez toujours le SDK du dépôt (`sudo /opt/nex-rcord/venv/bin/python -m pip install --force-reinstall --no-deps ./sdk/python`), mettez à jour les dépendances (`sudo /opt/nex-rcord/venv/bin/python -m pip install --upgrade yt-dlp "Pillow>=12,<14" tzdata` : YouTube change souvent, un `yt-dlp` ancien finit par ne plus rien lire), puis `sudo systemctl restart nex-rcord`. Une instance qui vient d’avant J51e doit installer ces trois paquets avant de redémarrer : sans Pillow, Nex ne démarre plus. Un Nex plus récent que son SDK refuse de démarrer (code 2) et l’écrit : « the installed rcord_bot SDK is older than this Nex ». Sous Windows, `run-nex.ps1` (et donc `run-local.ps1`) réinstalle le SDK dès que `sdk/python` a changé.
+Pour mettre Nex à jour, relancez `deploy-pi.sh` : le code, le SDK et, si `pyproject.toml` a changé, les dépendances suivent, puis `rcord-server` redémarre et Nex avec lui (`PartOf=`). Pour ne mettre à jour que `yt-dlp` (YouTube change souvent, un `yt-dlp` ancien finit par ne plus rien lire) : `sudo /opt/nex-rcord/venv/bin/python -m pip install --upgrade yt-dlp`, puis `sudo systemctl restart nex-rcord`. À la main : recopiez `nex_rcord` et `rcord_bot`, relancez `sudo /opt/nex-rcord/venv/bin/python -m pip install --upgrade yt-dlp "Pillow>=12,<14" tzdata`, puis redémarrez l’unité. Sans Pillow, Nex ne démarre plus. Un Nex plus récent que son SDK refuse de démarrer (code 2) et l’écrit : « the installed rcord_bot SDK is older than this Nex ». Sous Windows, `run-nex.ps1` (et donc `run-local.ps1`) réinstalle le SDK dès que `sdk/python` a changé, et les dépendances dès que `pyproject.toml` a changé.
 
 ### Limites de l’unité et ffmpeg
 
@@ -204,7 +230,7 @@ Après une coupure réseau brutale, rcord garde l’ancienne session environ deu
 | `/config moderation mp <oui\|non>` | message privé avant exclusion, bannissement, softban et exclusion temporaire |
 | `/config moderation modele <texte>` | modèle de ce message ; variables `{serveur}`, `{action}`, `{raison}`, `{duree}`, `{moderateur}`, `{membre}` ; `defaut` pour revenir au texte d’origine. Sans modèle, le message donne le serveur, la sanction, la raison et la durée, sans nommer le modérateur |
 | `/config moderation role-ajouter\|role-retirer <rôle>` | rôles modérateurs : ils ouvrent les commandes de modération, jamais `/config` |
-| `/config diagnostic` | vérifie les intents, les permissions de Nex module par module (Gérer les salons, les permissions, le serveur, déplacer et rendre muets des membres), les salons réglés qui n’existent plus et les réglages incomplets |
+| `/config diagnostic` | vérifie les intents, les permissions de Nex module par module (Gérer les salons, les permissions, le serveur, déplacer et rendre muets des membres), les salons réglés qui n’existent plus et les réglages incomplets ; le champ « Chaîne média et outils » donne la présence et la version de `yt-dlp`, de ffmpeg, de `Pillow` et de `tzdata`, et l’état du moteur JavaScript (actif, absent, ou désactivé sur le Pi) ; la ligne des vocaux temporaires nomme les permissions à accorder |
 | `/config effacer-donnees` | propriétaire du serveur seulement, confirmation en deux étapes |
 
 Le panneau `/config voir` s’ouvre sur un résumé et un menu de rubriques : **Journaux** (choix du salon textuel, ou désactivation), **Langue**, **Sanctions** (paliers, expiration et modèle par des fenêtres, message privé par un bouton), **Rôles modérateurs** (menu de rôles, 10 au plus), **Traduction**, **Diagnostic** et **Données** (effacement en deux étapes, propriétaire seulement). Puis viennent les rubriques de sécurité, **AutoMod**, **Anti-raid**, **Anti-nuke** et **Captcha**, celles d’accueil, **Arrivée**, **Départ**, **Autoroles**, **Règlement** et **Panneaux de rôles**, les rubriques **Niveaux**, **Économie**, **Tickets** et **Musique**, un menu **Communauté** (événements, suggestions, anniversaires, giveaways, vocaux temporaires) et un menu **Configuration** (**Fuseau horaire**, **Commandes perso**, **Salons stats**, **Thèmes**). Chaque changement met à jour le panneau sans nouveau message ; les sous-commandes restent disponibles pour aller vite.
@@ -369,6 +395,7 @@ Repères :
 - **Dossier de musique** : `NEX_MUSIC_DIR` (par défaut `data/musique`), sous-dossiers compris ; Nex n’en sort jamais.
 - **Flux HTTPS direct** : Nex résout l’adresse, refuse les adresses privées ou locales, se connecte à l’adresse vérifiée avec un certificat TLS valide et lit le flux lui-même. Un flux coupé est repris jusqu’à 3 fois, puis le morceau est passé.
 - **Sans ffmpeg** : la musique en ligne est refusée avec un message clair ; le volume et le filtre sont enregistrés, mais seuls 100 % (niveau d’origine) et 0 % (silence) s’entendent. Le lecteur, la commande et `/config diagnostic` le disent.
+- **Quand la musique en ligne échoue** : `/music play` et `/music search` disent pourquoi, en français ou en anglais, et quoi faire : ffmpeg absent (avec la commande d’installation), `yt-dlp` absent ou coupé par `NEX_YTDLP`, titre de YouTube qui exige un moteur JavaScript absent ou désactivé (essayer un autre titre ou SoundCloud ; `NEX_YTDLP_JS`), `yt-dlp` dépassé (le mettre à jour). Un échec sans cause reconnue le dit aussi et renvoie au journal de Nex, où la fin de la sortie de `yt-dlp` est écrite ; jamais de trace Python dans le salon.
 - **Départ automatique** : quand plus personne n’écoute, ou que rien ne joue, Nex quitte le salon après le délai choisi.
 
 ## Tickets (`/ticket`)
@@ -390,6 +417,7 @@ Les cinq rubriques sont dans le groupe **Communauté** de `/config voir` (Gérer
 - **Suggestions** : salon réglé dans la rubrique, puis `/suggestion creer texte` (10 à 1 000 caractères, une par minute). Votes ✅/❌ modifiables et retirables, compteurs sur les boutons. Le bouton **Staff** (Gérer le serveur, Gérer les messages ou rôle du staff) change le statut avec une raison et prévient l’auteur par MP (désactivable). `/suggestion top [statut] [miennes]`.
 - **Anniversaires** : `/birthday menu` (date `JJ/MM` ou `JJ/MM/AAAA`, 31/04 et 30/02 refusés, 29/02 fêté le 28 les années non bissextiles) et `/birthday liste` (10 par page, âge quand l’année est connue). Annonce dans le salon à l’heure réglée, rattrapée le jour même après un arrêt ; le rôle du jour, validé comme tout rôle attribué par Nex, est retiré le lendemain.
 - **Vocaux temporaires** : rejoindre un salon hub (5 au plus) crée un salon vocal nommé d’après le modèle (`{user}`, `{game}`) et y déplace le membre, avec en option un salon texte privé pour les présents. Le panneau publié dans le chat du salon offre **Verrouiller**, **Masquer**, **Limite**, **Renommer**, **Mute All** et **Transférer**, au propriétaire et à Gérer les salons, sans écraser les autres réglages du salon. Le salon est supprimé quand il se vide. `{game}` devient le jeu que le membre partage sur les serveurs au moment où son salon est créé (Paramètres → Confidentialité de l’activité → « Partager l’activité sur les serveurs ») ; il vaut « Discussion » sans jeu partagé, pour une personne invisible, et toujours quand Nex n’est pas le bot officiel de l’instance, seul robot autorisé à lire cette activité. Une limite propre à rcord : rcord interdit à un robot de déplacer le propriétaire du serveur ou un membre placé au-dessus de son rôle : ce membre reçoit un MP qui l’explique (une fois par heure).
+- **Permissions des vocaux temporaires** : le rôle de départ du bot officiel (voir, écrire, joindre des fichiers, réagir) n’est pas élargi. Tant qu’aucun salon hub n’est réglé, Nex ne demande rien. Dès qu’un hub existe, il lui faut **Gérer les salons**, **Gérer les permissions** et **Déplacer des membres** sur le serveur, sans surcharge qui les lui retire sur le hub ou sa catégorie : `/config diagnostic` et la rubrique nomment exactement ce qui manque et où l’accorder (Paramètres du serveur → Rôles → rôle de Nex, ou permissions de la catégorie). Si rcord refuse la création (403), le membre reçoit un MP, le salon du journal du staff reçoit une fiche « Vocaux temporaires bloqués » avec les permissions à accorder (une fois par heure et par serveur) et le journal de Nex garde un avertissement.
 
 ## Jeux et sondages (`/fun`)
 
@@ -449,7 +477,7 @@ Depuis J51d-2, ces fonctions n’existent plus que dans Nex : le client rcord ne
 | `/afk activer [raison] [duree]`, `fin`, `mentions` (MP) | absence jusqu’au prochain message ; qui vous mentionne (directement ou par un de vos rôles) reçoit un avis sans notification, supprimé après 30 s ; au retour, un bouton liste les mentions manquées avec un lien vers chacune |
 | `/stats moi` (MP), `salon`, `serveur`, `effacer` (MP) | messages et temps vocal (à la seconde) des 7 ou 30 derniers jours, jour et heure la plus active dans le fuseau du serveur ; seuls les salons que vous voyez comptent ; `effacer` supprime vos statistiques |
 | `/recap [nombre] [ia]` | résumé des 20, 50 ou 100 derniers messages : participants, liens, questions, pièces jointes, intégrations ; `ia` passe par l’IA de l’instance |
-| `/ask question` (MP) | question à l’IA configurée par l’administrateur (Panneau Admin) ; sans IA, Nex l’explique |
+| `/ask question` (MP) | question à l’IA locale de l’instance (Panneau Admin) ou, si l’administrateur l’a choisi, à un fournisseur externe (ci-dessous) ; sans IA, Nex l’explique |
 | `/timer lancer duree [nom] [ici]`, `liste`, `pause`, `reprendre`, `prolonger`, `arreter`, `pomodoro` (MP) | 5 minuteurs, persistants : ils sonnent même après un redémarrage, par MP (ou dans le salon avec `ici`), avec les boutons Pause, +5 min et Arrêter, réservés à leur propriétaire |
 | `/remind creer texte [dans] [quand] [ici]`, `liste`, `supprimer` (MP) | rappels datés (`dans: 1h30`, `quand: demain 9h`, `tomorrow 9am`, `18h30`) dans votre fuseau |
 | `/time horloge [lieux]`, `horodatage`, `fuseau` (MP) | heure de plusieurs villes (`Kolkata`, `UTC+2` compris), horodatage `<t:…>`, votre fuseau personnel |
@@ -457,6 +485,32 @@ Depuis J51d-2, ces fonctions n’existent plus que dans Nex : le client rcord ne
 | `/rate definir de vers taux`, `liste`, `effacer` (MP) | vos taux de change, liés à votre compte |
 
 Rubrique **Absences et activité** de `/config voir` : avis d’absence (et leur durée), statistiques, rappels et minuteurs dans les salons. `/config diagnostic` signale un serveur où Nex ne peut pas écrire, une IA inutilisable, une base des fuseaux absente (paquet `tzdata`) ou un Nex qui n’est pas le bot officiel. `/fun de formule:2d6+3`, `/fun piece nombre:10` et `/fun equipes` lancent des dés à formule, plusieurs pièces et forment des équipes.
+
+### IA externe pour `/ask` (option de l’administrateur, J51e-2)
+
+Par défaut, rien ne change : `/ask` n’appelle que l’IA locale ou privée de l’instance, et sans elle Nex l’explique. La personne qui héberge Nex peut autoriser **un** fournisseur externe compatible OpenAI (`POST …/v1/chat/completions`) par trois réglages de l’environnement de Nex, donnés ensemble :
+
+| Variable | Rôle |
+|---|---|
+| `NEX_AI_EXTERNAL_URL` | adresse du point d’accès, `https://` seulement, sans identifiants, sans `?` ni `#`, vers un hôte public ; sans chemin, Nex ajoute `/v1/chat/completions` |
+| `NEX_AI_EXTERNAL_MODEL` | nom du modèle chez ce fournisseur, 64 caractères au plus |
+| `NEX_AI_EXTERNAL_KEY` ou `NEX_AI_EXTERNAL_KEY_FILE` | la clé (8 à 512 caractères), ou le chemin d’un fichier qui ne contient qu’elle |
+
+Exemples d’adresses : `https://api.openai.com/v1/chat/completions`, `https://api.mistral.ai/v1/chat/completions`, `https://api.anthropic.com/v1/chat/completions` (la couche de compatibilité OpenAI d’Anthropic), ou tout service qui parle ce format. Donnez l’adresse entière : seule une adresse sans chemin reçoit `/v1/chat/completions` ; une adresse qui s’arrête à `/v1` est appelée telle quelle et échoue.
+
+- **Où les poser** : dans `/etc/nex-rcord/nex.env` sur le Pi ; ailleurs, dans `bots/nex-rcord/.env` ou dans l’environnement de `rcord-server`, qui transmet à Nex toutes les variables `NEX_*` sauf `NEX_TOKEN`. Redémarrez Nex ensuite. Un réglage incomplet ou refusé arrête Nex au démarrage (code 2) avec un message qui ne contient jamais la clé.
+- **Ce qui part** : la question de `/ask` (1 000 caractères au plus) et la consigne de Nex, rien d’autre : ni pseudo, ni identifiant, ni historique. La réponse porte le pied « Réponse d’une IA externe (hôte), choisie par l’administrateur : votre question a quitté l’instance. » `/recap ia` reste sur l’IA locale : les messages d’un salon ne partent jamais chez un fournisseur.
+- **Garde-fous** : `https://` avec certificat vérifié, sans exception ; seule l’adresse réglée est appelée, jamais une adresse écrite par un membre ; le nom est résolu et toutes ses adresses doivent être publiques (une adresse privée, locale, link-local ou de métadonnées comme `169.254.169.254` fait refuser l’appel), puis la connexion vise l’adresse vérifiée ; aucune redirection n’est suivie ; 30 s au plus pour tout l’échange et 64 Kio de réponse au plus. La clé ne voyage que dans l’en-tête `Authorization: Bearer` : elle n’est dans aucun argument, aucun journal, aucun message d’erreur, et `/config diagnostic` ne nomme que l’hôte et le modèle.
+- **Bot officiel seulement** : un Nex lancé à part, avec son propre jeton, refuse d’appeler le fournisseur.
+- **Corps envoyé** : `model`, `messages`, `max_tokens` (700) et `stream: false`, sans température. Un modèle qui refuse `max_tokens`, ou qui dépense ce budget en raisonnement avant de répondre, donnera une erreur ou une réponse vide : préférez un modèle de conversation courant. L’option n’a jamais été essayée contre un vrai fournisseur (tests contre un faux serveur local seulement).
+- **Anthropic** : sa documentation présente cette couche de compatibilité comme un moyen de tester et de comparer, pas comme une solution de production. Une clé rattachée à toute l’organisation y exige un en-tête `anthropic-workspace-id` que Nex n’envoie pas : prenez une clé d’un espace de travail. Les modèles Claude récents raisonnent par défaut, ce qui entame les 700 jetons de la réponse.
+- **Sous systemd, clé hors de `nex.env`** : `sudo systemctl edit nex-rcord`, puis les deux lignes ci-dessous, avec `/etc/nex-rcord/ia.cle` en `0600 root` ; systemd lit le fichier et ne l’expose qu’au service.
+
+```ini
+[Service]
+LoadCredential=nex-ai-key:/etc/nex-rcord/ia.cle
+Environment=NEX_AI_EXTERNAL_KEY_FILE=%d/nex-ai-key
+```
 
 ## Hébergement (`/owner`)
 
@@ -569,6 +623,8 @@ La première commande affiche le dossier de la sauvegarde (`/var/lib/rcord/backu
 | 2 | configuration invalide (`NEX_TOKEN` absent, URL refusée, `.env` mal formé) |
 | 3 | une autre copie tourne déjà (même dossier de données ou même jeton) |
 
+`python -m nex_rcord doctor` ne lance pas Nex : il sort avec 0 quand `yt-dlp`, `Pillow` et `tzdata` sont là, 1 s’il en manque un, 2 si le `.env` est mal formé.
+
 L’unité systemd ne relance pas Nex après le code 2. Après le code 3, elle réessaie toutes les 30 secondes : après une coupure de courant, la session d’avant reste ouverte jusqu’à 90 secondes côté rcord. Elle abandonne après cinq échecs en cinq minutes, le cas d’une vraie seconde copie.
 
 ## Tests
@@ -577,6 +633,7 @@ L’unité systemd ne relance pas Nex après le code 2. Après le code 3, elle r
 cd bots/nex-rcord
 PYTHONPATH=../../sdk/python python -m unittest discover -s tests -t .
 npx --yes pyright@1.1.408
+npx --yes pyright@1.1.414
 ```
 
 Les tests en conditions réelles lancent un vrai `rcord-server` éphémère : `tests/test_live.py` (modération, Nex comme processus séparé), `tests/test_live_security.py` (AutoMod, captcha image et défi sans image, carte de bienvenue, règlement, panneau de rôles, anti-raid déclenché puis levé, bannissement avec purge, Nex dans le même processus), `tests/test_live_levels.py` (niveaux, carte de rang, fonds, classements), `tests/test_live_economy.py` (quotidien, travail, boutique et rôle temporaire, achat en bourse et graphique PNG, blackjack, duel de pile ou face) `tests/test_live_tickets.py` (panneau, formulaire, salon privé, prise en charge, transcript HTML téléchargé, message privé) , `tests/test_live_community.py` (rubriques de `/config voir`, giveaway tiré, liste d’attente et MP de promotion, statut de suggestion et MP, vocal temporaire verrouillé, masqué puis réaffiché, qui survit à un redémarrage puis disparaît, anniversaire annoncé au redémarrage avec son rôle) `tests/test_live_official.py` (bot officiel : `/calc`, minuteur en MP mis à jour sur place puis sonnerie, `/ask` sans IA, absence et mentions dans un serveur, `migrate-echo` refusé sur la base en service, déjà migrée (`PUT /users/@me/afk` y répond 404), puis `rcord-server` qui lance et arrête Nex lui-même) et `tests/test_live_tools.py` (sondage voté, commande personnalisée par `/perso` et par déclencheur, recherche dans `/help`, `/ping`, `/profil`, `/owner botstats`, salon de statistiques, thème déployé, assistant de démarrage, sonde `/health` ouverte puis fermée). Ils ne s’exécutent que si `target/debug/rcord-server` existe (`cargo build -p rcord-server`) ou si `RCORD_SERVER_BIN` désigne un binaire. `tests/test_live_music.py` (radio sur deux serveurs à la fois, cadence mesurée au SFU, `skip`, `leave`, avec et sans ffmpeg) demande aussi `target/debug/rcord-voice` (`RCORD_VOICE_BIN`).

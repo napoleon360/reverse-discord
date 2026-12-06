@@ -256,7 +256,7 @@ class ConfigPanel(unittest.IsolatedAsyncioTestCase):
     async def test_the_diagnostic_is_a_card(self) -> None:
         diagnostic = await self.section("diagnostic")
         names = [field["name"] for field in diagnostic.embeds[0]["fields"]]
-        self.assertEqual(names, ["Permissions de Nex", "Permissions de Nex (suite)", "Réglages"])
+        self.assertEqual(names, ["Permissions de Nex", "Permissions de Nex (suite)", "Réglages", "Chaîne média et outils"])
         self.assertIn("point(s) à corriger", diagnostic.embeds[0]["description"])
 
     async def test_erasing_takes_two_steps_and_can_be_cancelled(self) -> None:

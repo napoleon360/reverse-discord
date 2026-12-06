@@ -4,7 +4,7 @@ import asyncio
 import random
 import secrets
 import time
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -17,7 +17,9 @@ from .events import EventHub
 from .ownership import CORE, Closers, Scoped, rank_in
 from .pipeline import MessagePipeline
 from .safe_fetch import DEFAULT_IMAGE_HOSTS, Resolver, fetch_image, fetch_public, system_resolver
+from .toolchain import Toolchain, probe
 from .xp_service import LevelsService
+from .ai import ExternalAi
 from .audio_sources import AudioConfig
 from .bank import Bank
 from .player import VoicePort
@@ -51,6 +53,20 @@ class Host:
     order: tuple[str, ...] = ()
     reload_module: Callable[[str], Awaitable[None]] | None = None
     text_guard: Callable[[str, str, str, str], Awaitable[str | None]] | None = None
+    tools: Toolchain | None = None
+    external_ai: ExternalAi | None = None
+
+    async def toolchain(self) -> Toolchain:
+        if self.tools is None:
+            web = self.audio.web
+            self.tools = await asyncio.to_thread(
+                probe,
+                ffmpeg=self.audio.ffmpeg,
+                web_music=web is not None and web.enabled,
+                js_runtime=None if web is None else web.js_runtime,
+                js_disabled=web is not None and web.js_disabled,
+            )
+        return self.tools
 
     async def screen_text(self, guild_id: str, author_id: str, channel_id: str, *texts: str) -> None:
         if self.text_guard is None or not guild_id:
@@ -64,7 +80,7 @@ class Host:
         return (self.registry, self.pipeline, self.events, self.sections, self.closers)
 
     @contextmanager
-    def scoped(self, owner: str) -> Iterator[None]:
+    def scoped(self, owner: str) -> Generator[None, None, None]:
         for part in self.parts():
             part.owner = owner
         try:
