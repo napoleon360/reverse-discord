@@ -292,6 +292,10 @@ C’est une assertion d’identité, pas un jeton d’accès ; `avatar_url` y es
 
 Un joueur qui quitte la session (ou dont la grâce de 30 s expire) pendant une manche la perd (`abandon`). Une manche annulée (`aborted`) après une manche jouée compte aussi comme un abandon.
 
+Dans un salon vocal, une place de jeu suit la connexion au gateway et non la présence vocale : quitter le vocal, ou recharger la page (le client web ne rétablit pas la voix après un F5), ne fait ni perdre la place ni passer à `connected: false` ; seule une coupure du gateway plus longue que la grâce de 30 s retire la place. Rejoindre une table exige toujours d’être dans le salon vocal (règle J52).
+
+`score` est celui du match en cours : une revanche ouvre un nouveau match (`match` + 1) à 0–0.
+
 ### Puissance 4
 
 - `rules` : `{ turn_s }` avec `turn_s` dans `0` (sans limite), `15`, `30` ou `60`.

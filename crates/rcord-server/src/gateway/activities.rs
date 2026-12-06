@@ -896,7 +896,7 @@ impl ActivityHub {
     pub fn reconnected(&self, user_id: UserId, now: Instant) -> Vec<Effect> {
         self.mark(
             now,
-            |live, seat| seat.user_id == user_id && !live.voice,
+            |live, seat| seat.user_id == user_id && (!live.voice || live.game.is_some()),
             |_, _| true,
         )
     }
@@ -909,13 +909,14 @@ impl ActivityHub {
     ) -> Vec<Effect> {
         let mut effects = self.drop_where(ActivityEnd::Removed, |live, seat| {
             live.voice
+                && live.game.is_none()
                 && seat.connected
                 && !in_voice(live.place.channel_id, seat.user_id)
                 && online(seat.user_id)
         });
         effects.extend(self.mark(
             now,
-            |live, _| live.voice,
+            |live, _| live.voice && live.game.is_none(),
             |live, seat| in_voice(live.place.channel_id, seat.user_id),
         ));
         effects

@@ -4,12 +4,13 @@ use rcord_db::Db;
 use rcord_proto::activity::ACTIVITY_PAYLOAD_MAX_BYTES;
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
 use rcord_server::config::{Config, DEFAULT_GATEWAY_EVENT_BUFFER, DEFAULT_GATEWAY_HEARTBEAT_MS};
-use rcord_server::gateway::activities;
+use rcord_server::gateway::activities::{self, ActivityHub};
 use rcord_server::state::AppState;
 use reqwest::header::AUTHORIZATION;
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
@@ -79,11 +80,18 @@ fn test_config() -> Config {
 }
 
 async fn spawn_server() -> TestServer {
+    spawn_server_with(None).await
+}
+
+async fn spawn_server_with(grace: Option<Duration>) -> TestServer {
     let config = test_config();
     let db = Db::connect(&config.database_url)
         .await
         .expect("in-memory database");
-    let state = AppState::new(db, config);
+    let mut state = AppState::new(db, config);
+    if let Some(grace) = grace {
+        state.activities = Arc::new(ActivityHub::with_grace(grace));
+    }
     *state.ids.lock().await = SnowflakeGenerator::new(common::next_worker());
     let app = rcord_server::app::router(state.clone());
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -900,4 +908,99 @@ async fn a_game_session_refuses_tampering_and_scores_a_departure_as_abandon() {
         Some(alice.id)
     );
     assert_eq!(shown["result"]["summary"]["reason"], "abandon");
+}
+
+fn seat_of(active: &Value, session_id: Snowflake, user: &Account) -> Option<Value> {
+    active["sessions"]
+        .as_array()?
+        .iter()
+        .find(|session| session["session_id"].snowflake() == Some(session_id))?["participants"]
+        .as_array()?
+        .iter()
+        .find(|seat| seat["user_id"].snowflake() == Some(user.id))
+        .cloned()
+}
+
+#[tokio::test]
+async fn a_player_who_reloads_during_a_voice_game_keeps_the_seat_past_the_grace() {
+    let server = spawn_server_with(Some(Duration::from_millis(500))).await;
+    let alice = server.register("alice").await;
+    let bob = server.register("bob").await;
+    let (guild_id, voice) = server.voice_room(&alice, &[&bob]).await;
+    let (mut alice_ws, _) = connect_ready(&server, &alice).await;
+    let (bob_ws, _) = connect_ready(&server, &bob).await;
+
+    let session_id = server
+        .launch(
+            voice,
+            &alice,
+            CONNECT4,
+            json!({ "opening": "host", "rules": { "turn_s": 0 } }),
+        )
+        .await;
+    let (status, joined) = server.join(session_id, &bob, "player").await;
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    act(&mut alice_ws, session_id, json!({ "type": "start" })).await;
+    game_where(&mut alice_ws, |game| game["phase"] == "playing").await;
+    act(
+        &mut alice_ws,
+        session_id,
+        json!({ "type": "drop", "column": 3 }),
+    )
+    .await;
+    game_where(&mut alice_ws, |game| game["board"]["moves"] == 1).await;
+
+    drop(bob_ws);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let (mut bob_ws, _) = connect_ready(&server, &bob).await;
+    let (status, reloaded) = server.get("/activities/active", &bob).await;
+    assert_eq!(status, StatusCode::OK, "{reloaded}");
+    let restored = reloaded["games"]
+        .as_array()
+        .and_then(|games| {
+            games
+                .iter()
+                .find(|entry| entry["session_id"].snowflake() == Some(session_id))
+        })
+        .map(|entry| entry["game"].clone())
+        .expect("the reloaded page reads its game");
+    assert_eq!(restored["you"], 1, "{restored}");
+    assert_eq!(restored["board"]["moves"], 1, "{restored}");
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+
+    let (status, active) = server.get("/activities/active", &bob).await;
+    assert_eq!(status, StatusCode::OK, "{active}");
+    let seat = seat_of(&active, session_id, &bob).expect("bob keeps his seat after the grace");
+    assert_eq!(seat["role"], "player", "{seat}");
+    assert_eq!(seat["connected"], true, "{seat}");
+    let (_, seen) = server.get("/activities/active", &alice).await;
+    assert_eq!(
+        seat_of(&seen, session_id, &bob).map(|seat| seat["connected"].clone()),
+        Some(json!(true)),
+        "{seen}"
+    );
+
+    act(
+        &mut bob_ws,
+        session_id,
+        json!({ "type": "drop", "column": 3 }),
+    )
+    .await;
+    let after = game_where(&mut alice_ws, |game| game["board"]["moves"] == 2).await;
+    assert_eq!(after["phase"], "playing", "{after}");
+
+    let (status, left) = server
+        .post(
+            "/voice/join",
+            &alice,
+            json!({ "guild_id": guild_id, "channel_id": voice }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{left}");
+    let (_, still) = server.get("/activities/active", &bob).await;
+    assert_eq!(
+        seat_of(&still, session_id, &bob).map(|seat| seat["connected"].clone()),
+        Some(json!(true)),
+        "a later voice event does not unseat a player who is out of the voice channel: {still}"
+    );
 }

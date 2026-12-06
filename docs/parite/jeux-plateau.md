@@ -41,10 +41,10 @@ Fiche de référence construite avant l’intégration, à partir de la document
 | 3.1 | Serveur d’autorité : un coup invalide est refusé | toute action passe par `GameEngine::apply`, refus typé `GameError`, état inchangé (tests de propriétés) | identique |
 | 3.2 | Pendules tenues par le serveur | horloge monotone côté serveur, temps restant et `server_now` envoyés, interpolation fluide côté client | identique |
 | 3.3 | Abandon avec confirmation | bouton « Abandonner » puis confirmation | identique |
-| 3.4 | Revanche en un clic | « Revanche » : les deux joueurs acceptent, couleurs ou premier joueur alternés, même session | identique |
+| 3.4 | Revanche en un clic | « Revanche » : les deux joueurs acceptent, couleurs ou premier joueur alternés, même session ; le score repart à 0–0 pour le nouveau match, les manches d’une série restant cumulées | adapté à rcord : le tableau suit le match (série BO3 ou BO5), notion absente de Chess.com |
 | 3.5 | Spectateurs illimités en direct | spectateurs de la session J52, état projeté sans informations privées | identique |
 | 3.6 | Reconnexion transparente | RESUME et F5 rendent l’état exact, l’historique complet et les pendules à jour | identique |
-| 3.7 | Chess.com : abandon après déconnexion (minuteur de déconnexion) | grâce de reconnexion J52 de 30 s, puis la partie est perdue par abandon ; les pendules continuent | adapté à rcord : la grâce J52 tient lieu de minuteur |
+| 3.7 | Chess.com : abandon après déconnexion (minuteur de déconnexion) | grâce de reconnexion J52 de 30 s, puis la partie est perdue par abandon ; les pendules continuent ; dans un salon vocal, la place suit la connexion et non la présence vocale (un F5 ne fait pas perdre la partie) | adapté à rcord : la grâce J52 tient lieu de minuteur ; Discord retire d’une Activité qui quitte le vocal, rcord garde la place d’un joueur pour que F5 reste transparent |
 | 3.8 | Inactivité | Échecs : pendule et minuteur du premier coup ; Puissance 4 : minuteur par tour, coup joué d’office puis défaite au deuxième dépassement consécutif | adapté à rcord : le coup d’office évite une défaite sur une seule absence |
 | 3.9 | Fin de partie publiée | fiche de score postée au nom de l’hôte dans le salon de la partie, chat d’un salon vocal compris (résultat, raison, score de série, nombre de coups, « Revanche », « Regarder », « Exporter le PGN », « Copier le PGN ») ; jamais pour une partie annulée | adapté à rcord : demandé par le jalon |
 | 3.10 | Bornes | 16 Kio par action, débit par participant J52, refus typés non limités à 1/s | identique |

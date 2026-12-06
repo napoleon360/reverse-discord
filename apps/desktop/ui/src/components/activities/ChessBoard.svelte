@@ -640,7 +640,17 @@
     }
     untrack(() => {
       void tick().then(() => {
-        list.querySelector<HTMLElement>(`[data-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
+        const item = list.querySelector<HTMLElement>(`[data-index="${index}"]`);
+        if (item === null || list.scrollHeight <= list.clientHeight) {
+          return;
+        }
+        const frame = list.getBoundingClientRect();
+        const box = item.getBoundingClientRect();
+        if (box.top < frame.top) {
+          list.scrollTop -= frame.top - box.top;
+        } else if (box.bottom > frame.bottom) {
+          list.scrollTop += box.bottom - frame.bottom;
+        }
       });
     });
   });
