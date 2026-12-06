@@ -10,6 +10,7 @@ pub const ACTIVITY_STATE_PATCH: &str = "ACTIVITY_STATE_PATCH";
 pub const ACTIVITY_ACTION: &str = "ACTIVITY_ACTION";
 pub const ACTIVITY_REJECTED: &str = "ACTIVITY_REJECTED";
 pub const ACTIVITY_CHANNEL_UPDATE: &str = "ACTIVITY_CHANNEL_UPDATE";
+pub const ACTIVITY_GAME_STATE: &str = "ACTIVITY_GAME_STATE";
 
 pub const ACTIVITY_ACTION_LIMIT: u32 = 20;
 pub const ACTIVITY_ACTION_WINDOW_MS: u64 = 1_000;
@@ -34,11 +35,15 @@ pub const ACTIVITY_CODE_BYTES: usize = 32;
 pub const ACTIVITY_CODES_PER_USER: usize = 8;
 pub const ACTIVITY_FRAME_ORIGINS_MAX: usize = 32;
 pub const ACTIVITY_LINK_PREFIX: &str = "rcord://activity/";
+pub const GAME_RESULT_LINK_PREFIX: &str = "rcord://game/";
+pub const GAME_SUMMARY_MAX_BYTES: usize = 48 * 1024;
 
 pub const NATIVE_ACTIVITY_PREFIX: &str = "rcord:";
 pub const APP_ACTIVITY_PREFIX: &str = "app:";
 pub const WHITEBOARD_ACTIVITY: &str = "rcord:whiteboard";
 pub const WATCH_ACTIVITY: &str = "rcord:watch";
+pub const CONNECT4_ACTIVITY: &str = "rcord:connect4";
+pub const CHESS_ACTIVITY: &str = "rcord:chess";
 
 pub const ACTIVITY_CHANNEL_BUSY_CODE: i32 = 40115;
 pub const ACTIVITY_CHANNEL_BUSY: &str =
@@ -56,6 +61,9 @@ pub const ACTIVITY_LIMIT_CODE: i32 = 40120;
 pub const ACTIVITY_LIMIT: &str = "too many activities are open here: close one first";
 pub const ACTIVITY_CODE_REFUSED_CODE: i32 = 40121;
 pub const ACTIVITY_CODE_REFUSED: &str = "this activity code is unknown, expired or already used";
+pub const ACTIVITY_GAME_IN_PROGRESS_CODE: i32 = 40122;
+pub const ACTIVITY_GAME_IN_PROGRESS: &str =
+    "a game is in progress: its players keep their seats and its options change from the game lobby";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ActivityRef {
@@ -187,6 +195,8 @@ pub struct ActiveActivities {
     pub sessions: Vec<ActivitySession>,
     #[serde(default)]
     pub channels: Vec<ActivitySummary>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub games: Vec<ActivityGameState>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -306,7 +316,50 @@ pub fn native_catalog() -> Vec<ActivityCatalogEntry> {
             origin: None,
             icon_url: None,
         },
+        ActivityCatalogEntry {
+            activity_id: CONNECT4_ACTIVITY.into(),
+            name: "Puissance 4".into(),
+            description:
+                "Alignez quatre jetons avant votre adversaire, en partie unique ou en série.".into(),
+            kind: ActivityKind::Game,
+            launch: ActivityLaunch::Session,
+            min_players: 2,
+            max_players: 2,
+            duration_minutes: Some(5),
+            voice_only: false,
+            spectators: true,
+            single_per_channel: false,
+            application_id: None,
+            entry_url: None,
+            origin: None,
+            icon_url: None,
+        },
+        ActivityCatalogEntry {
+            activity_id: CHESS_ACTIVITY.into(),
+            name: "Échecs".into(),
+            description: "Une partie d'échecs complète : pendules, coups anticipés, historique et export PGN.".into(),
+            kind: ActivityKind::Game,
+            launch: ActivityLaunch::Session,
+            min_players: 2,
+            max_players: 2,
+            duration_minutes: Some(15),
+            voice_only: false,
+            spectators: true,
+            single_per_channel: false,
+            application_id: None,
+            entry_url: None,
+            origin: None,
+            icon_url: None,
+        },
     ]
+}
+
+pub fn native_game(activity_id: &str) -> bool {
+    activity_id == CONNECT4_ACTIVITY || activity_id == CHESS_ACTIVITY
+}
+
+pub fn game_result_link(result_id: Snowflake) -> String {
+    format!("{GAME_RESULT_LINK_PREFIX}{result_id}")
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -403,12 +456,63 @@ pub enum ActivityRefusal {
     RateLimited,
     PayloadTooLarge,
     StateFull,
+    Game,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameError {
+    Malformed,
+    NotAPlayer,
+    NotHost,
+    WrongPhase,
+    NotYourTurn,
+    IllegalMove,
+    ColumnFull,
+    InvalidOptions,
+    NeedTwoPlayers,
+    NothingPending,
+    AlreadyAsked,
+    Disabled,
+    TooManyPremoves,
+    NoClaim,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActivityRejectedEvent {
     pub session_id: Snowflake,
     pub reason: ActivityRefusal,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<GameError>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityGameState {
+    pub session_id: Snowflake,
+    pub rev: u64,
+    #[serde(default)]
+    pub game: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameResult {
+    pub result_id: Snowflake,
+    pub session_id: Snowflake,
+    pub activity_id: String,
+    pub channel_id: ChannelId,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+    #[serde(default)]
+    pub summary: Value,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameResultCard {
+    #[serde(default)]
+    pub result: Option<GameResult>,
+    #[serde(default)]
+    pub live: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -671,13 +775,21 @@ mod tests {
     }
 
     #[test]
-    fn the_native_catalog_lists_the_whiteboard_and_watch_together() {
+    fn the_native_catalog_lists_the_whiteboard_watch_together_and_the_board_games() {
         let catalog = native_catalog();
         let ids: Vec<&str> = catalog
             .iter()
             .map(|entry| entry.activity_id.as_str())
             .collect();
-        assert_eq!(ids, [WHITEBOARD_ACTIVITY, WATCH_ACTIVITY]);
+        assert_eq!(
+            ids,
+            [
+                WHITEBOARD_ACTIVITY,
+                WATCH_ACTIVITY,
+                CONNECT4_ACTIVITY,
+                CHESS_ACTIVITY
+            ]
+        );
         assert!(catalog
             .iter()
             .all(|entry| ActivityRef::parse(&entry.activity_id).is_some()
@@ -685,6 +797,38 @@ mod tests {
                 && entry.application_id.is_none()));
         assert_eq!(catalog[1].launch, ActivityLaunch::Panel);
         assert!(catalog[1].voice_only);
+        for game in &catalog[2..] {
+            assert!(native_game(&game.activity_id), "{}", game.activity_id);
+            assert_eq!(game.kind, ActivityKind::Game);
+            assert_eq!((game.min_players, game.max_players), (2, 2));
+            assert!(game.spectators && !game.voice_only && !game.single_per_channel);
+        }
+        assert!(!native_game(WHITEBOARD_ACTIVITY));
+        assert_eq!(game_result_link(Snowflake::from_u64(77)), "rcord://game/77");
+    }
+
+    #[test]
+    fn a_game_refusal_carries_a_typed_error() {
+        let event = ActivityRejectedEvent {
+            session_id: Snowflake::from_u64(4),
+            reason: ActivityRefusal::Game,
+            error: Some(GameError::NotYourTurn),
+        };
+        let encoded = serde_json::to_value(event).expect("json");
+        assert_eq!(encoded["reason"], "game");
+        assert_eq!(encoded["error"], "not_your_turn");
+        let plain = ActivityRejectedEvent {
+            session_id: Snowflake::from_u64(4),
+            reason: ActivityRefusal::RateLimited,
+            error: None,
+        };
+        assert!(serde_json::to_value(plain)
+            .expect("json")
+            .get("error")
+            .is_none());
+        let decoded: ActivityRejectedEvent =
+            serde_json::from_value(json!({ "session_id": "4", "reason": "invalid" })).expect("old");
+        assert_eq!(decoded.error, None);
     }
 
     #[test]

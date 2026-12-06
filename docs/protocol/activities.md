@@ -75,7 +75,9 @@ Toutes les routes exigent une session utilisateur, sauf l’échange de code (je
 | Route | Effet |
 | --- | --- |
 | `GET /api/v1/activities/catalog` | `{ activities: [ActivityCatalogEntry] }` : activités natives, puis applications approuvées |
-| `GET /api/v1/activities/active` | `{ sessions: [ActivitySession], channels: [ActivitySummary] }` : mes sessions et les résumés des salons que je vois |
+| `GET /api/v1/activities/active` | `{ sessions: [ActivitySession], channels: [ActivitySummary], games? }` : mes sessions, les résumés des salons que je vois et, pour chaque jeu natif dont je suis participant, son état vu par moi (`[ActivityGameState]`, section 6) |
+| `GET /api/v1/activities/results/{result_id}` | `{ result: GameResult \| null, live }` : fiche de score d’un jeu natif ; `result` vaut `null` pour une fiche inconnue comme pour un salon que l’appelant ne voit pas ; `live` dit si la session existe encore |
+| `GET /api/v1/activities/{session_id}/pgn` | partie d’échecs : `{ pgn }`, la dernière manche jouée ou en cours ; 404 pour un autre jeu, une session close, un salon invisible ou une table sans manche |
 | `POST /api/v1/channels/{channel_id}/activities` | lance une session dans un salon de serveur |
 | `POST /api/v1/dms/{dm_id}/activities` | lance une session dans un MP ou un groupe |
 | `GET /api/v1/activities/{session_id}` | `{ session: ActivitySummary \| null, joined }` : état d’une carte d’invitation ; `session` vaut `null` pour une session close comme pour un salon que l’appelant ne voit pas |
@@ -130,6 +132,7 @@ Activités natives de J52 : `rcord:whiteboard` (session ; un spectateur ne dessi
 | `40119` | adresse d’entrée refusée |
 | `40120` | trop de sessions ouvertes (salon, hôte ou personne) |
 | `40121` | code d’échange inconnu, expiré, déjà utilisé ou émis pour une autre application |
+| `40122` | jeu natif : passer en spectateur pendant une manche où l’on joue, ou changer `settings`, `max_players` ou `state` par `PATCH …/settings` (les options d’un jeu se règlent dans son salon de partie, section 6) |
 
 Les 400 couvrent les corps invalides, les 403 l’absence de droit (hôte, modérateur, propriétaire), les 404 une session close ou un salon invisible, les 429 les limites de débit des routes.
 
@@ -144,12 +147,13 @@ Les 400 couvrent les corps invalides, les 403 l’absence de droit (hôte, modé
 | `ACTIVITY_SESSION_DELETE` | la personne qui sort, ou tous à la fermeture | `{ session_id, channel_id, guild_id?, reason }` |
 | `ACTIVITY_ACTION` | les participants, émetteur compris | `{ session_id, user_id, seq, payload }` |
 | `ACTIVITY_STATE_PATCH` | les participants, émetteur compris | `{ session_id, user_id, seq, set, unset }` |
-| `ACTIVITY_REJECTED` | l’émetteur seul | `{ session_id, reason }` |
+| `ACTIVITY_REJECTED` | l’émetteur seul | `{ session_id, reason, error? }` ; `error` n’accompagne que `reason: "game"` |
+| `ACTIVITY_GAME_STATE` | chaque participant d’un jeu natif, avec sa propre vue | `ActivityGameState` : `{ session_id, rev, game }` (section 6) |
 | `ACTIVITY_CHANNEL_UPDATE` | tous ceux qui voient le salon | `{ channel_id, guild_id?, sessions: [ActivitySummary] }` |
 
 `reason` d’un `ACTIVITY_SESSION_DELETE` : `left`, `removed`, `closed`, `empty`, `host_left`, `replaced`, `idle`, `revoked`, `channel_closed`.
 
-`reason` d’un `ACTIVITY_REJECTED` : `invalid`, `unknown_session`, `not_participant`, `spectator`, `not_host`, `rate_limited`, `payload_too_large`, `state_full`.
+`reason` d’un `ACTIVITY_REJECTED` : `invalid`, `unknown_session`, `not_participant`, `spectator`, `not_host`, `rate_limited`, `payload_too_large`, `state_full`, `game` (action refusée par le moteur d’un jeu natif, cause dans `error`, ou opcode 16 envoyé à un jeu natif).
 
 Seul `ACTIVITY_CHANNEL_UPDATE` sort de la session : il ne porte que des compteurs, pour le badge « Activité en cours » et la carte d’invitation. Aucune action, aucun état partagé ni la liste des participants ne sont envoyés hors de la session.
 
@@ -157,14 +161,14 @@ Seul `ACTIVITY_CHANNEL_UPDATE` sort de la session : il ne porte que des compteur
 
 | Opcode | Nom | Données |
 | --- | --- | --- |
-| 15 | `ACTIVITY_ACTION` | `{ session_id, payload }` : joueurs seulement ; relayé tel quel, le serveur n’interprète pas `payload` |
+| 15 | `ACTIVITY_ACTION` | `{ session_id, payload }` : joueurs seulement ; relayé tel quel, le serveur n’interprète pas `payload`. Pour un jeu natif (section 6), `payload` est une action du moteur : le serveur l’applique et répond par `ACTIVITY_GAME_STATE`, jamais par un relais |
 | 16 | `ACTIVITY_STATE_PATCH` | `{ session_id, set, unset }` : hôte seulement ; le serveur applique `unset` puis `set` à `shared_state` |
 
 Chaque participant a un seau de 20 messages par seconde, commun aux deux opcodes ; un message de plus de 16 Kio est refusé. Un refus ne ferme pas la connexion : l’émetteur reçoit `ACTIVITY_REJECTED`.
 
 ### Reconnexion
 
-- `RESUME` réussi : le serveur renvoie les événements manqués, puis un `ACTIVITY_SESSION_UPDATE` par session dont la personne est encore membre : c’est le snapshot courant, `seq` compris. Une session quittée ou close pendant la coupure a déjà produit son `ACTIVITY_SESSION_DELETE`.
+- `RESUME` réussi : le serveur renvoie les événements manqués, puis un `ACTIVITY_SESSION_UPDATE` par session dont la personne est encore membre : c’est le snapshot courant, `seq` compris, puis un `ACTIVITY_GAME_STATE` complet (journal depuis le début de la manche) par jeu natif. Une session quittée ou close pendant la coupure a déjà produit son `ACTIVITY_SESSION_DELETE`.
 - Nouvelle connexion (`IDENTIFY`) : le client relit `GET /activities/active`.
 - Le client ignore un snapshot ou un patch dont le `seq` n’est pas supérieur à celui qu’il tient déjà.
 
@@ -240,3 +244,77 @@ C’est une assertion d’identité, pas un jeton d’accès ; `avatar_url` y es
 ## 5. SDK
 
 `sdk/embedded-app/` (TypeScript strict, aucune dépendance) : `connect()`, `ready()`, `getContext()`, `sendAction(payload)`, `onEvent(cb)`, `setReady()`, `requestLeave()`, `authorize()`. Voir `sdk/embedded-app/README.md`.
+
+## 6. Jeux natifs à serveur arbitre (J53a)
+
+`rcord:connect4` (Puissance 4) et `rcord:chess` (Échecs) sont des sessions ordinaires (lancement, carte d’invitation, rôles, éviction, grâce de 30 s) dont l’état ne vient d’aucun client : un moteur en mémoire (`crates/rcord-server/src/activities/games/`) valide chaque action, tient les pendules et produit pour chaque participant sa propre vue. Deux places de joueur, spectateurs admis ; dans un salon vocal, une seule activité à la fois, comme pour toute activité.
+
+### Moteur
+
+- Trait `GameEngine` : `apply(user_id, action, table)` (action d’un joueur), `state_for(viewer, table)` (vue d’une personne : seule source de ce qu’elle voit) et `tick(table)` (toutes les 100 ms : pendules, minuteurs, inactivité, manche suivante). `Duel<R>` porte ce qui est commun aux duels (salon de partie, options, séries, abandon, revanche, score) ; `R` porte les règles d’un jeu.
+- Horloges monotones (`Instant`) ; `server_now` (ms depuis l’époque) accompagne chaque vue pour l’affichage. Les durées restantes sont données en millisecondes au moment de l’envoi ; le client décompte à partir de la réception.
+- Une vue ne contient que ce que la personne a le droit de voir : les coups anticipés d’un joueur ne figurent que dans sa vue à lui (`board.premoves`), jamais dans celle de l’adversaire ni d’un spectateur.
+- Même seau que les autres actions (20 par seconde et par participant, 16 Kio par action). Une action refusée ne change rien et produit `ACTIVITY_REJECTED` `{ reason: "game", error }` pour son seul émetteur.
+
+### `ActivityGameState`
+
+`{ session_id, rev, game }`. `rev` croît à chaque changement visible par cette personne ; le client ignore une vue dont `rev` n’est pas supérieur au sien. `game` :
+
+| Champ | Contenu |
+| --- | --- |
+| `kind` | `connect4` ou `chess` |
+| `phase` | `lobby`, `playing`, `round_over` (5 s avant la manche suivante d’une série), `match_over` |
+| `options` | `{ series, opening, announce, rules }` |
+| `seats` | `[UserId, UserId] \| null` : les deux joueurs de la manche, dans l’ordre des places |
+| `you` | `0`, `1` ou `null` (spectateur, ou participant non assis) |
+| `starter` | place qui commence la manche (aux échecs, celle qui a les Blancs) |
+| `match`, `round`, `series_rounds` | numéro du match (augmente à chaque revanche), de la manche, nombre de manches de la série |
+| `rounds` | résultats des manches du match : `{ winner, reason, aborted, starter, moves }` |
+| `score` | `[a, b]` en demi-points (une nulle vaut 1 pour chacun) |
+| `rematch` | `[bool, bool]` : qui a demandé la revanche |
+| `result`, `concluded` | résultat de la dernière manche, résultat du match une fois conclu |
+| `next_round_ms` | délai avant la manche suivante, en `round_over` |
+| `board` | vue du plateau propre au jeu (ci-dessous) |
+| `journal` | `{ round, from, entries }` : coups de la manche à partir de l’indice `from` ; une vue complète part de `0`, une vue suivante ne porte que les nouveaux coups, et une reprise de coup renvoie `from` plus petit. Un `from` plus grand que ce que tient le client (trou) ou une autre `round` : le client envoie `{ "type": "sync" }` et reçoit la vue complète |
+
+### Actions communes (opcode 15)
+
+| `type` | Qui | Effet |
+| --- | --- | --- |
+| `configure` | hôte, salon de partie | `{ options: { series, opening, announce, rules } }` remplace toutes les options |
+| `start` | hôte, salon de partie, deux joueurs connectés | lance la première manche |
+| `resign` | joueur, manche en cours | perd la manche (le client demande une confirmation) |
+| `rematch`, `rematch_cancel` | joueur, match conclu | revanche quand les deux l’ont demandée ; les couleurs ou le premier joueur s’inversent |
+| `lobby` | hôte, match conclu | retour au salon de partie pour changer les options |
+| `sync` | participant | renvoie à l’émetteur sa vue complète |
+
+`series` : `1`, `3` ou `5` (manche unique, au meilleur des trois, des cinq). `opening` : `host`, `guest` ou `random` (aux échecs : l’hôte a les Blancs, les Noirs ou une couleur tirée au sort) ; le premier joueur alterne ensuite à chaque manche et à chaque revanche. `announce` (vrai par défaut) : la fin d’un match non annulé poste une fiche de score dans le salon.
+
+Un joueur qui quitte la session (ou dont la grâce de 30 s expire) pendant une manche la perd (`abandon`). Une manche annulée (`aborted`) après une manche jouée compte aussi comme un abandon.
+
+### Puissance 4
+
+- `rules` : `{ turn_s }` avec `turn_s` dans `0` (sans limite), `15`, `30` ou `60`.
+- Action : `{ "type": "drop", "column": 0..6 }`.
+- `board` : `{ grid (7 colonnes de 6 cases, du bas vers le haut, 0, 1 ou null), turn, starter, winning ([[colonne, ligne]] de toutes les cases gagnantes), last, moves, full ([bool] par colonne), over, timer_ms, turn_ms, strikes }`.
+- Temps dépassé : le serveur joue d’office la colonne libre la plus centrale (`auto: true` dans le journal) ; deux dépassements de suite font perdre la manche (`inactivity`).
+- Fins : `four_in_a_row` (quatre directions), `board_full` (nulle), `inactivity`, `resignation`, `abandon`.
+- Journal : `{ column, row, seat, auto }`.
+
+### Échecs
+
+- `rules` : `{ base_s, increment_s, takeback, auto_draw }`. `base_s` vaut `0` (sans pendule) ou de 30 à 10 800 ; `increment_s` de 0 à 60. Préréglages de l’interface : 1+0, 2+1, 3+0, 3+2, 5+0, 5+3, 10+0, 10+5, 15+10, sans pendule.
+- Actions : `move` et `premove` `{ uci }` (`e2e4`, `e7e8q`, roque en `e1g1`), `premove_cancel`, `draw_offer`, `draw_accept`, `draw_decline`, `draw_claim`, `takeback`, `takeback_accept`, `takeback_decline`, `abort`.
+- Coups anticipés : 5 au plus par joueur, joués dès que leur tour vient s’ils sont encore légaux (sinon la file se vide), 0,1 s décompté par coup anticipé joué.
+- Nulle proposée : une proposition par coup adverse ; proposer quand l’adversaire a déjà proposé vaut acceptation ; jouer un coup décline la proposition reçue.
+- Reprise de coup (`takeback`, si les deux joueurs l’ont activée au salon) : une demande par coup ; acceptée, elle retire le dernier coup du demandeur (et la réponse adverse s’il y en a une).
+- `auto_draw` vrai (défaut) : triple répétition et 50 coups terminent la partie ; faux, elles se réclament par `draw_claim` et deviennent automatiques à cinq répétitions ou 75 coups.
+- Premier coup : 15 s, 20 s ou 60 s selon la cadence pour jouer son premier coup, sinon la manche est annulée (`first_move_timeout`). Annulation volontaire (`abort`) tant que le joueur n’a pas joué.
+- `board` : `{ fen, start_fen, turn, check, last { from, to }, legal ({ from: [to] } du joueur au trait), premoves (sa file, pour lui seul), white_ms, black_ms, running, clock, increment_ms, first_move_ms, draw_offer, can_offer_draw, takeback, can_take_back, takeback_enabled, claim, abortable, over, termination }`.
+- Fins : `checkmate`, `resignation`, `timeout`, `stalemate`, `agreement`, `repetition`, `fivefold_repetition`, `fifty_moves`, `seventy_five_moves`, `insufficient_material`, `timeout_vs_insufficient` (temps écoulé face à un matériel qui ne peut pas mater : nulle), `first_move_timeout`, `aborted`, `abandon`.
+- Journal : `{ uci, san, fen, color, clock_ms, premove }`.
+- PGN (`GET …/pgn`) : en-têtes `Event`, `Site`, `Date`, `Round`, `White`, `Black`, `Result`, `TimeControl` (`base+incrément` ou `-`), `Termination`, `FEN` et `SetUp` pour une position de départ différente, temps de pendule `[%clk]` après chaque coup.
+
+### Fiche de score
+
+À la fin d’un match non annulé dont `announce` est vrai, le serveur enregistre un `GameResult` (`activity_results`, migration `0052`) et poste au nom de l’hôte un message `rcord://game/<result_id>` dans le salon de la session (texte, vocal ou MP). `GameResult` : `{ result_id, session_id, activity_id, channel_id, guild_id?, summary, created_at }` ; `summary` : `{ kind, match, board, seats, score, series, options, winner, reason, rounds, moves, record, ended_at }`, `record` portant pour les échecs la cadence, les coups SAN, les temps et la fin. Un message dont le contenu n’est que ce lien s’affiche comme une carte (résultat, score, « Revanche », « Regarder », « Exporter le PGN »).

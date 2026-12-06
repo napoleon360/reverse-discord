@@ -1672,7 +1672,9 @@ Les fonctions d’absence, de statistiques, de résumé et d’IA passent à Nex
 Référence complète, avec les corps, les limites et le pont `postMessage` : `activities.md`.
 
 - `GET /activities/catalog` → `{ activities: [ActivityCatalogEntry] }` : activités natives (`rcord:whiteboard`, `rcord:watch`) puis applications approuvées (`app:<application_id>`, avec `entry_url` et `origin`).
-- `GET /activities/active` → `{ sessions, channels }` : les sessions de l’appelant et les résumés des salons qu’il voit.
+- `GET /activities/active` → `{ sessions, channels, games? }` : les sessions de l’appelant, les résumés des salons qu’il voit et l’état de chaque jeu natif dont il est participant (`ActivityGameState`, vue propre à l’appelant).
+- `GET /activities/results/{result_id}` → `{ result: GameResult | null, live }` : fiche de score d’un jeu natif (`null` si inconnue ou salon invisible).
+- `GET /activities/{session_id}/pgn` → `{ pgn }` : partie d’échecs de la session (participant ou personne qui voit le salon) ; 404 sinon.
 - `POST /channels/{id}/activities` et `POST /dms/{id}/activities` `{ activity_id, settings?, max_players?, replace? }` → `{ session, message_id }` : crée la session, l’appelant en devient l’hôte, et poste la carte d’invitation (message ordinaire de contenu `rcord://activity/<session_id>`). Droits : `VIEW_CHANNEL` et `SEND_MESSAGES` (texte) ou `CONNECT` et présence dans le salon (vocal), `require_participation`. Refus : `40115` salon vocal déjà occupé (`replace: true` pour l’hôte en place ou un modérateur `MANAGE_CHANNELS`), `40117` hors du salon vocal, `40118` activité indisponible, `40120` trop de sessions, 400 dans une conversation secrète.
 - `GET /activities/{session_id}` → `{ session, joined }` : état d’une carte (`session: null` si close ou invisible).
 - `POST /activities/{session_id}/join` `{ role, ready? }` → `ActivitySession` (`40116` complet) ; `POST …/leave` → 204.
@@ -1681,5 +1683,6 @@ Référence complète, avec les corps, les limites et le pont `postMessage` : `a
 - `DELETE /activities/{session_id}` (hôte ou modérateur `MANAGE_CHANNELS`) → 204.
 - `POST /activities/{session_id}/authorize` (participant d’une session `app:*`) → `{ code, expires_in }` : code de 60 s à usage unique.
 - `POST /activities/codes/exchange` (jeton de robot de l’application) `{ code }` → `ActivityIdentity` ; `40121` sinon.
+- Jeux natifs : `40122` refuse de passer en spectateur pendant une manche où l’on joue, et tout `PATCH …/settings` qui touche `settings`, `max_players` ou `state` (les options d’un jeu se règlent par l’action `configure` du gateway).
 - `PATCH /applications/{id}/activity` (propriétaire) `{ entry_url?, description?, max_players?, enabled? }` → `Application` (champ `activity` : `entry_url`, `origin`, `description`, `max_players`, `enabled`, `approval`, `reviewed_at`). Adresse refusée `40119` : pas `https://`, identifiants, fragment, port, adresse IP, nom privé ou résolution non publique.
 - `GET /admin/activity-apps` → `{ applications, frame_origins }` ; `PUT /admin/activity-apps/{id}` `{ approved }` (fenêtre sudo) → la même liste à jour. Une révocation ferme les sessions de l’application et retire son origine de `frame-src`.

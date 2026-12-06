@@ -13,6 +13,7 @@
   import type { ActivityPhase, ActivitySession } from "../lib/activityState";
   import type { Id } from "../lib/api";
   import type { BridgeLayout } from "../lib/embeddedBridge";
+  import { gameRecords, isGameActivity } from "../lib/games/gameSync";
   import { displayName } from "../lib/format";
   import type { BoardTarget } from "../lib/panels";
   import { MANAGE_CHANNELS, grantsAny } from "../lib/permissions";
@@ -31,6 +32,7 @@
 
   const loadBoard = () => import("./WhiteboardRoom.svelte");
   const loadFrame = () => import("./EmbeddedActivityFrame.svelte");
+  const loadGame = () => import("./activities/GameRoom.svelte");
 
   let { sessionId }: Props = $props();
 
@@ -65,6 +67,14 @@
   );
   const board = $derived(session?.activity_id === "rcord:whiteboard");
   const embedded = $derived(session?.activity_id.startsWith("app:") === true);
+  const game = $derived(session !== null && isGameActivity(session.activity_id));
+  const gamePhase = $derived(session === null ? null : ($gameRecords[session.session_id]?.view.phase ?? null));
+  const seatLocked = $derived(game && seat?.role === "player" && (gamePhase === "playing" || gamePhase === "round_over"));
+  const forfeits = $derived(
+    seatLocked && session !== null && ($gameRecords[session.session_id]?.view.you ?? null) !== null,
+  );
+  const gameLive = $derived(game && (gamePhase === "playing" || gamePhase === "round_over"));
+  let armed = $state<"leave" | "end" | null>(null);
   const boardTarget = $derived.by((): BoardTarget | null => {
     if (session === null) {
       return null;
@@ -124,14 +134,24 @@
     }, "Changement de rôle impossible.");
   }
 
-  function leave(): Promise<void> {
+  function leave(confirmed = false): Promise<void> {
+    if (forfeits && !confirmed) {
+      armed = "leave";
+      return Promise.resolve();
+    }
+    armed = null;
     return act(async () => {
       await exitFullscreen();
       await leaveActivity(sessionId);
     }, "Impossible de quitter l'activité : réessayez.");
   }
 
-  function end(): Promise<void> {
+  function end(confirmed = false): Promise<void> {
+    if (gameLive && !confirmed) {
+      armed = "end";
+      return Promise.resolve();
+    }
+    armed = null;
     return act(async () => {
       await exitFullscreen();
       await endActivity(sessionId);
@@ -211,6 +231,7 @@
   {/if}
   <section
     class="stage"
+    class:game
     class:pip={layout === "pip"}
     class:full={layout === "fullscreen"}
     aria-label={`Activité ${session.name}`}
@@ -226,7 +247,7 @@
     bind:this={root}
   >
     <header class="bar">
-      <span class="mark" aria-hidden="true"><Icon name={board ? "pencil" : "gamepad"} size={18} /></span>
+      <span class="mark" aria-hidden="true"><Icon name={board ? "pencil" : session.activity_id === "rcord:chess" ? "crown" : session.activity_id === "rcord:connect4" ? "grid" : "gamepad"} size={18} /></span>
       <div class="titles">
         <h2 data-testid="activity-stage-title">{session.name}</h2>
         <p>
@@ -274,8 +295,8 @@
         <button
           type="button"
           class="tool"
-          title={seat.role === "player" ? "Passer en spectateur" : "Rejoindre comme joueur"}
-          disabled={busy}
+          title={seatLocked ? "Une partie est en cours : abandonnez-la d'abord pour passer en spectateur" : seat.role === "player" ? "Passer en spectateur" : "Rejoindre comme joueur"}
+          disabled={busy || seatLocked}
           data-testid="activity-stage-role"
           onclick={() => void switchRole()}
         >
@@ -314,6 +335,29 @@
     {#if notice !== null}
       <p class="notice" role="status" data-testid="activity-stage-notice">{notice}</p>
     {/if}
+    {#if armed !== null}
+      <div class="notice confirm" role="alert" data-testid="activity-stage-confirm">
+        <span>
+          {armed === "leave"
+            ? "Quitter maintenant compte comme un abandon de la manche en cours."
+            : "Terminer pour tous arrête la partie en cours sans publier de résultat."}
+        </span>
+        <span class="confirm-actions">
+          <button
+            type="button"
+            class="button-danger ui-compact"
+            disabled={busy}
+            data-testid="activity-stage-confirm-yes"
+            onclick={() => void (armed === "leave" ? leave(true) : end(true))}
+          >
+            {armed === "leave" ? "Quitter et abandonner" : "Terminer pour tous"}
+          </button>
+          <button type="button" class="button-quiet ui-compact" data-testid="activity-stage-confirm-no" onclick={() => (armed = null)}>
+            Rester
+          </button>
+        </span>
+      </div>
+    {/if}
 
     <div class="body">
       <div class="surface">
@@ -323,6 +367,13 @@
             <WhiteboardRoom target={boardTarget} embedded compact={layout === "pip"} seat={seat.role} />
           {:catch}
             <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Tableau blanc indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+          {/await}
+        {:else if game}
+          {#await loadGame() then loaded}
+            {@const GameRoom = loaded.default}
+            <GameRoom {session} compact={layout === "pip"} />
+          {:catch}
+            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Jeu indisponible hors ligne : reconnectez-vous puis réessayez.</p>
           {/await}
         {:else if embedded}
           {#await loadFrame() then loaded}
@@ -378,7 +429,7 @@
               </li>
             {/each}
           </ul>
-          {#if hosting}
+          {#if hosting && !game}
             <form class="hosting" onsubmit={applySeats} data-testid="activity-host-settings">
               <label class="ui-form-label" for="activity-seats">Nombre maximal de joueurs</label>
               <div class="row">
@@ -457,6 +508,10 @@
     height: 260px;
     margin: 0;
     border-radius: var(--rcord-radius-lg);
+  }
+  .stage.pip.game {
+    width: min(320px, calc(100vw - 32px));
+    height: 380px;
   }
   .bar {
     display: flex;
@@ -606,6 +661,17 @@
     color: var(--rcord-text-normal);
     font-size: var(--rcord-font-size-sm);
   }
+  .confirm {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    background-color: var(--rcord-bg-danger-tint);
+  }
+  .confirm-actions {
+    display: flex;
+    gap: 6px;
+  }
   .body {
     display: flex;
     flex: 1;
@@ -730,7 +796,8 @@
       border: 0;
       border-radius: 0;
     }
-    .stage.pip {
+    .stage.pip,
+    .stage.pip.game {
       inset: auto 8px calc(76px + env(safe-area-inset-bottom, 0px)) 8px;
       width: auto;
       height: auto;

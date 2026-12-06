@@ -51,6 +51,7 @@ export type ActivityPlace = {
 export const ACTIVITY_CARDS_MAX = 3;
 
 const LINK = /rcord:\/\/activity\/(\d{1,20})(?![\w/])/g;
+const GAME_LINK = /rcord:\/\/game\/(\d{1,20})(?![\w/])/g;
 const HIDDEN = /```[\s\S]*?```|`[^`\n]+`|\|\|[\s\S]+?\|\|/g;
 
 export const activityLauncher = writable<ActivityPlace | null>(null);
@@ -74,7 +75,21 @@ export function activityIdsIn(content: string): Id[] {
 }
 
 export function activityLinkOnly(content: string): boolean {
-  return /^rcord:\/\/activity\/\d{1,20}$/.test(content.trim());
+  return /^rcord:\/\/(?:activity|game)\/\d{1,20}$/.test(content.trim());
+}
+
+export function gameResultIdsIn(content: string): Id[] {
+  if (!content.includes("rcord://game/")) {
+    return [];
+  }
+  const found: Id[] = [];
+  for (const match of content.replace(HIDDEN, " ").matchAll(GAME_LINK)) {
+    const id = match[1];
+    if (id !== undefined && !found.includes(id) && found.length < ACTIVITY_CARDS_MAX) {
+      found.push(id);
+    }
+  }
+  return found;
 }
 
 export function activityLinkOf(url: string): Id | null {

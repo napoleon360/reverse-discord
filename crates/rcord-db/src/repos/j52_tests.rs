@@ -106,10 +106,10 @@ async fn migration_0051_adds_a_disabled_activity_to_existing_applications() {
     let directory = scratch("migration");
     let db = migrated_from_0050(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 51);
+    assert_eq!(crate::pool::latest_migration(), 52);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        51
+        52
     );
     let record = activity_apps::get(pool, GAME)
         .await
@@ -134,7 +134,7 @@ async fn migration_0051_adds_a_disabled_activity_to_existing_applications() {
             entry
                 .file_name()
                 .to_string_lossy()
-                .starts_with("pre-migration-0050-to-0051-")
+                .starts_with("pre-migration-0050-to-0052-")
         })
         .count();
     assert_eq!(copies, 1);

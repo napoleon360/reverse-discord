@@ -588,7 +588,12 @@ async fn an_activity_is_launched_from_a_channel_joined_and_followed_in_real_time
         .collect();
     assert_eq!(
         listed,
-        [("rcord:whiteboard", "session"), ("rcord:watch", "panel")]
+        [
+            ("rcord:whiteboard", "session"),
+            ("rcord:watch", "panel"),
+            ("rcord:connect4", "session"),
+            ("rcord:chess", "session")
+        ]
     );
     let (status, empty) = server.get("/activities/active", &bob).await;
     assert_eq!(status, StatusCode::OK, "{empty}");

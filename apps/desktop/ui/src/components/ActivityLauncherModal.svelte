@@ -65,6 +65,12 @@
     if (entry.activity_id === "rcord:watch") {
       return "play";
     }
+    if (entry.activity_id === "rcord:chess") {
+      return "crown";
+    }
+    if (entry.activity_id === "rcord:connect4") {
+      return "grid";
+    }
     return entry.kind === "application" ? "sparkle" : "gamepad";
   }
 

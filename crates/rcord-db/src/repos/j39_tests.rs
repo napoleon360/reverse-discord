@@ -29,7 +29,7 @@ fn mute(id: &str, combo: &str) -> Keybind {
 #[tokio::test]
 async fn migration_0039_stores_one_bounded_keybind_list_per_user() {
     let db = seeded().await;
-    assert_eq!(crate::pool::latest_migration(), 51);
+    assert_eq!(crate::pool::latest_migration(), 52);
     let pool = &db.pool;
     let empty = keybinds::get(pool, ALICE).await.expect("empty");
     assert!(empty.keybinds.is_empty());

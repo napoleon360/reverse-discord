@@ -122,10 +122,10 @@ async fn migration_0046_keeps_rules_and_files_and_widens_the_automod_triggers() 
         .await
         .expect("migration 0046 on a 0045 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 51);
+    assert_eq!(crate::pool::latest_migration(), 52);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        51
+        52
     );
     let kept = rules::list(pool, GUILD).await.expect("rules");
     assert_eq!(kept.len(), 1);
@@ -164,7 +164,7 @@ async fn migration_0046_keeps_rules_and_files_and_widens_the_automod_triggers() 
     assert!(
         backups
             .iter()
-            .any(|name| name.starts_with("pre-migration-0045-to-0051-")),
+            .any(|name| name.starts_with("pre-migration-0045-to-0052-")),
         "{backups:?}"
     );
     db.pool.close().await;

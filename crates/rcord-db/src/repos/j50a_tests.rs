@@ -125,10 +125,10 @@ async fn migration_0048_types_commands_and_hands_manage_roles_to_channel_manager
     let directory = scratch("migration");
     let db = migrated_from_0047(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 51);
+    assert_eq!(crate::pool::latest_migration(), 52);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        51
+        52
     );
     let manager = count(pool, "SELECT permissions FROM roles WHERE id = 101").await;
     assert_eq!(
@@ -178,7 +178,7 @@ async fn migration_0048_types_commands_and_hands_manage_roles_to_channel_manager
     assert!(
         backups
             .iter()
-            .any(|name| name.starts_with("pre-migration-0047-to-0051-")),
+            .any(|name| name.starts_with("pre-migration-0047-to-0052-")),
         "{backups:?}"
     );
     db.pool.close().await;

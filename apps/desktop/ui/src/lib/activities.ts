@@ -4,7 +4,10 @@ import type { Id } from "./api";
 import { activitySessions, activityStage, activityStageLayout, channelActivities } from "./activityState";
 import type { ActivityPlace, ActivityRole, ActivitySession, ActivitySummary } from "./activityState";
 import type { CatalogEntry } from "./embeddedBridge";
+import { gameRecords, gameRejection, holdsLiveSeat, isGameActivity, mergeGameState } from "./games/gameSync";
+import type { GameStatePayload } from "./games/gameSync";
 import { onDispatch } from "./panels";
+import { sendGatewayOp } from "./store";
 import { pushToast } from "./toasts";
 
 export const ACTIVITY_BUSY_CODE = 40115;
@@ -13,7 +16,10 @@ export const ACTIVITY_NOT_IN_VOICE_CODE = 40117;
 export const ACTIVITY_UNAVAILABLE_CODE = 40118;
 export const ACTIVITY_ENTRY_URL_CODE = 40119;
 export const ACTIVITY_LIMIT_CODE = 40120;
+export const ACTIVITY_GAME_IN_PROGRESS_CODE = 40122;
 export const OP_ACTIVITY_ACTION = 15;
+export const LIVE_GAME_HOLD =
+  "Vous jouez une partie en cours : terminez-la ou abandonnez-la avant d'ouvrir une autre activité.";
 export const OP_ACTIVITY_STATE_PATCH = 16;
 
 export type ActivityCard = { session?: ActivitySummary | null; joined?: boolean };
@@ -84,7 +90,34 @@ function dropSession(sessionId: Id): ActivitySession | null {
   if (get(activityStage) === sessionId) {
     activityStage.set(null);
   }
+  gameRecords.update((known) => {
+    const { [sessionId]: _game, ...kept } = known;
+    return kept;
+  });
   return dropped;
+}
+
+function isGamePayload(value: unknown): value is GameStatePayload {
+  const payload = value as Partial<GameStatePayload> | null;
+  return typeof payload === "object" && payload !== null && typeof payload.session_id === "string" && typeof payload.rev === "number";
+}
+
+export function sendGameAction(sessionId: Id, payload: Record<string, unknown>): boolean {
+  return sendGatewayOp(OP_ACTIVITY_ACTION, { session_id: sessionId, payload });
+}
+
+function applyGameState(payload: unknown): void {
+  if (!isGamePayload(payload)) {
+    return;
+  }
+  const merged = mergeGameState(get(gameRecords)[payload.session_id], payload, performance.now());
+  if (merged === null || !merged.changed) {
+    return;
+  }
+  gameRecords.update((known) => ({ ...known, [payload.session_id]: merged.record }));
+  if (merged.sync) {
+    sendGameAction(payload.session_id, { type: "sync" });
+  }
 }
 
 function setChannel(channelId: Id, sessions: ActivitySummary[]): void {
@@ -95,7 +128,7 @@ function setChannel(channelId: Id, sessions: ActivitySummary[]): void {
 }
 
 export async function refreshActivities(): Promise<void> {
-  const active = await request<{ sessions?: unknown; channels?: unknown }>("GET", "/activities/active");
+  const active = await request<{ sessions?: unknown; channels?: unknown; games?: unknown }>("GET", "/activities/active");
   const sessions: Record<Id, ActivitySession> = {};
   for (const session of Array.isArray(active.sessions) ? active.sessions : []) {
     if (isSession(session)) {
@@ -108,20 +141,44 @@ export async function refreshActivities(): Promise<void> {
   }
   activitySessions.set(sessions);
   channelActivities.set(channels);
+  gameRecords.update((known) => {
+    const kept: typeof known = {};
+    for (const [sessionId, record] of Object.entries(known)) {
+      if (sessions[sessionId] !== undefined) {
+        kept[sessionId] = record;
+      }
+    }
+    return kept;
+  });
+  for (const game of Array.isArray(active.games) ? active.games : []) {
+    applyGameState(game);
+  }
   const staged = get(activityStage);
   if (staged !== null && sessions[staged] === undefined) {
     activityStage.set(null);
   }
   const resumed = Object.values(sessions).sort((left, right) => right.created_at - left.created_at)[0];
   if (get(activityStage) === null && resumed !== undefined) {
-    activityStageLayout.set("pip");
+    const record = get(gameRecords)[resumed.session_id];
+    activityStageLayout.set(record !== undefined && holdsLiveSeat(record.view) ? "focused" : "pip");
     activityStage.set(resumed.session_id);
   }
 }
 
+export function liveGameElsewhere(sessionId: Id | null): Id | null {
+  for (const [other, record] of Object.entries(get(gameRecords))) {
+    if (other !== sessionId && get(activitySessions)[other] !== undefined && holdsLiveSeat(record.view)) {
+      return other;
+    }
+  }
+  return null;
+}
+
 function stage(sessionId: Id): void {
+  const records = get(gameRecords);
   for (const other of Object.keys(get(activitySessions))) {
-    if (other !== sessionId) {
+    const record = records[other];
+    if (other !== sessionId && (record === undefined || !holdsLiveSeat(record.view))) {
       void leaveActivity(other).catch(() => undefined);
     }
   }
@@ -183,6 +240,18 @@ function onEvent(event: string, payload: Record<string, unknown>): void {
     }
   } else if (event === "ACTIVITY_STATE_PATCH") {
     applyPatch(payload);
+  } else if (event === "ACTIVITY_GAME_STATE") {
+    applyGameState(payload);
+  } else if (event === "ACTIVITY_REJECTED" && typeof payload.session_id === "string") {
+    const session = get(activitySessions)[payload.session_id];
+    if (session !== undefined && isGameActivity(session.activity_id)) {
+      gameRejection.set({
+        sessionId: payload.session_id,
+        error: typeof payload.error === "string" ? payload.error : null,
+        reason: typeof payload.reason === "string" ? payload.reason : "invalid",
+        at: Date.now(),
+      });
+    }
   }
 }
 
@@ -204,6 +273,8 @@ const REFUSALS: Record<number, string> = {
   [ACTIVITY_ENTRY_URL_CODE]:
     "Adresse refusée : elle doit commencer par https://, viser un nom de domaine public, sans port, sans identifiants et sans fragment « # ».",
   [ACTIVITY_LIMIT_CODE]: "Trop d'activités ouvertes à la fois : fermez-en une avant d'en lancer une autre.",
+  [ACTIVITY_GAME_IN_PROGRESS_CODE]:
+    "Une partie est en cours : les joueurs gardent leur place et les options se règlent depuis le salon de la partie.",
 };
 
 export function describeActivityError(failure: unknown, fallback: string): string {
@@ -236,6 +307,9 @@ function launchPath(place: ActivityPlace): string {
 }
 
 export async function launchActivity(place: ActivityPlace, activityId: string, replace: boolean): Promise<LaunchOutcome> {
+  if (liveGameElsewhere(null) !== null) {
+    return { status: "refused", message: LIVE_GAME_HOLD };
+  }
   const replaced = replace
     ? Object.values(get(activitySessions))
         .filter((session) => session.channel_id === place.channelId)
@@ -273,6 +347,9 @@ export async function joinActivity(sessionId: Id, role: ActivityRole, ready?: bo
 }
 
 export async function openActivity(sessionId: Id, role: ActivityRole): Promise<string | null> {
+  if (liveGameElsewhere(sessionId) !== null) {
+    return LIVE_GAME_HOLD;
+  }
   const known = get(activitySessions)[sessionId];
   try {
     if (known === undefined) {

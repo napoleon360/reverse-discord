@@ -11,7 +11,7 @@
   import type { GuildEmojis } from "../lib/emoji";
   import { minuteClock } from "../lib/clock";
   import { OFFICIAL_AVATAR, avatarSource, formatTime, initials, localeTag } from "../lib/format";
-  import { activityIdsIn, activityLinkOnly } from "../lib/activityState";
+  import { activityIdsIn, activityLinkOnly, gameResultIdsIn } from "../lib/activityState";
   import { inviteCodeOf, inviteCodesIn } from "../lib/invites";
   import { messageLinkTarget } from "../lib/messageLinks";
   import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../lib/markdown";
@@ -268,6 +268,7 @@
   }
   const inviteCodes = $derived(inviteCodesIn(content, getBaseUrl()));
   const activityIds = $derived(activityIdsIn(content));
+  const gameResultIds = $derived(gameResultIdsIn(content));
   const previewLinks = $derived(
     inviteCodes.length === 0
       ? parsed.links
@@ -684,7 +685,7 @@
             {/if}
           </div>
         {/if}
-        {#if parsed.blocks.length > 0 && !(activityIds.length > 0 && activityLinkOnly(content))}
+        {#if parsed.blocks.length > 0 && !(activityIds.length + gameResultIds.length > 0 && activityLinkOnly(content))}
           <div class="content" class:jumbo={parsed.emojiOnly}>{@render blockList(parsed.blocks)}</div>
         {/if}
         {#if stickers.length > 0}
@@ -737,6 +738,17 @@
             {/each}
           {:catch}
             <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Invitation à une activité indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+          {/await}
+        {/if}
+
+        {#if gameResultIds.length > 0}
+          {#await import("./activities/GameResultCard.svelte") then loaded}
+            {@const GameResultCard = loaded.default}
+            {#each gameResultIds as resultId (resultId)}
+              <GameResultCard {resultId} />
+            {/each}
+          {:catch}
+            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Résultat de partie indisponible hors ligne : reconnectez-vous puis réessayez.</p>
           {/await}
         {/if}
 

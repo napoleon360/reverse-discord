@@ -1,32 +1,36 @@
 use super::activity_apps;
+use crate::activities::games::chess;
 use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::activities::{
-    self, JoinRefusal, Launch, LaunchRefusal, Place, Replace, UpdateRefusal,
+    self, Conclusion, JoinRefusal, Launch, LaunchRefusal, Place, Replace, UpdateRefusal,
 };
 use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use rcord_db::repos::{dms, friends, roles, users};
+use rcord_db::repos::{activity_results, dms, friends, roles, users};
 use rcord_proto::activity::{
-    activity_link, native_catalog, ActiveActivities, ActivityCard, ActivityCatalog,
-    ActivityCatalogEntry, ActivityCode, ActivityEnd, ActivityIdentity, ActivityLaunch, ActivityRef,
-    ActivityRole, ActivitySession, ActivitySummary, ActivityUser, ExchangeActivityCodeRequest,
-    JoinActivityRequest, LaunchActivityRequest, LaunchedActivity, UpdateActivityRequest,
-    ACTIVITY_CHANNEL_BUSY, ACTIVITY_CHANNEL_BUSY_CODE, ACTIVITY_CODE_REFUSED,
-    ACTIVITY_CODE_REFUSED_CODE, ACTIVITY_FULL, ACTIVITY_FULL_CODE, ACTIVITY_LIMIT,
+    activity_link, game_result_link, native_catalog, ActiveActivities, ActivityCard,
+    ActivityCatalog, ActivityCatalogEntry, ActivityCode, ActivityEnd, ActivityIdentity,
+    ActivityLaunch, ActivityRef, ActivityRole, ActivitySession, ActivitySummary, ActivityUser,
+    ExchangeActivityCodeRequest, GameResult, GameResultCard, JoinActivityRequest,
+    LaunchActivityRequest, LaunchedActivity, UpdateActivityRequest, ACTIVITY_CHANNEL_BUSY,
+    ACTIVITY_CHANNEL_BUSY_CODE, ACTIVITY_CODE_REFUSED, ACTIVITY_CODE_REFUSED_CODE, ACTIVITY_FULL,
+    ACTIVITY_FULL_CODE, ACTIVITY_GAME_IN_PROGRESS, ACTIVITY_GAME_IN_PROGRESS_CODE, ACTIVITY_LIMIT,
     ACTIVITY_LIMIT_CODE, ACTIVITY_NOT_IN_VOICE, ACTIVITY_NOT_IN_VOICE_CODE, ACTIVITY_PLAYERS_MIN,
-    ACTIVITY_UNAVAILABLE, ACTIVITY_UNAVAILABLE_CODE, WHITEBOARD_ACTIVITY,
+    ACTIVITY_UNAVAILABLE, ACTIVITY_UNAVAILABLE_CODE, CHESS_ACTIVITY, GAME_SUMMARY_MAX_BYTES,
+    WHITEBOARD_ACTIVITY,
 };
-use rcord_proto::ids::{ChannelId, Snowflake, UserId};
+use rcord_proto::ids::{ChannelId, GuildId, Snowflake, UserId};
 use rcord_proto::rest::{ChannelType, CreateMessageRequest};
 use rcord_proto::social::CreateDmMessageRequest;
 use rcord_proto::{Permissions, ProtoError};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tracing::warn;
 
 const LAUNCH_LIMIT: u32 = 10;
 const JOIN_LIMIT: u32 = 40;
@@ -34,6 +38,7 @@ const CHANGE_LIMIT: u32 = 60;
 const INVITE_LIMIT: u32 = 4;
 const CODE_LIMIT: u32 = 12;
 const EXCHANGE_FAILURES: u32 = 20;
+const RESULT_LIMIT: u32 = 12;
 const WINDOW: Duration = Duration::from_secs(60);
 const NOT_AN_ACTIVITY_CHANNEL: &str =
     "activities open in text channels, voice channels and conversations";
@@ -47,12 +52,14 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/activities/catalog", get(catalog))
         .route("/activities/active", get(active))
+        .route("/activities/results/{result_id}", get(result_card))
         .route("/activities/codes/exchange", post(exchange))
         .route("/channels/{channel_id}/activities", post(launch_channel))
         .route("/dms/{dm_id}/activities", post(launch_dm))
         .route("/activities/{session_id}", get(card).delete(close))
         .route("/activities/{session_id}/join", post(join))
         .route("/activities/{session_id}/leave", post(leave))
+        .route("/activities/{session_id}/pgn", get(pgn))
         .route("/activities/{session_id}/settings", patch(settings))
         .route("/activities/{session_id}/invite", post(invite))
         .route("/activities/{session_id}/authorize", post(authorize))
@@ -190,9 +197,25 @@ async fn post_card(
     session: &ActivitySession,
     user_id: UserId,
 ) -> Option<Snowflake> {
-    let content = activity_link(session.session_id);
-    let channel_id = session.channel_id.as_u64();
-    match session.guild_id {
+    post_link(
+        state,
+        session.channel_id,
+        session.guild_id,
+        user_id,
+        activity_link(session.session_id),
+    )
+    .await
+}
+
+async fn post_link(
+    state: &AppState,
+    channel_id: ChannelId,
+    guild_id: Option<GuildId>,
+    user_id: UserId,
+    content: String,
+) -> Option<Snowflake> {
+    let channel_id = channel_id.as_u64();
+    match guild_id {
         Some(_) => {
             let access = super::roles::channel_access(state, channel_id, user_id)
                 .await
@@ -221,6 +244,121 @@ async fn post_card(
                 .map(|message| message.id)
         }
     }
+}
+
+async fn player_names(state: &AppState, summary: &Value) -> [String; 2] {
+    let seats: Vec<UserId> = summary
+        .get("seats")
+        .and_then(|seats| serde_json::from_value(seats.clone()).ok())
+        .unwrap_or_default();
+    let mut names = [String::from("?"), String::from("?")];
+    for (name, user_id) in names.iter_mut().zip(seats) {
+        if let Ok(Some(user)) = users::find_by_id(&state.db.pool, user_id).await {
+            *name = user.username;
+        }
+    }
+    names
+}
+
+fn encoded_len(value: &Value) -> usize {
+    serde_json::to_vec(value).map_or(usize::MAX, |encoded| encoded.len())
+}
+
+pub async fn record_result(state: AppState, conclusion: Conclusion) {
+    let channel_id = conclusion.place.channel_id;
+    if state
+        .throttle(
+            &format!("activity-result:{channel_id}"),
+            RESULT_LIMIT,
+            WINDOW,
+        )
+        .is_err()
+    {
+        warn!(%channel_id, "game result skipped: too many results in this channel");
+        return;
+    }
+    let mut summary = conclusion.summary;
+    if conclusion.activity_id == CHESS_ACTIVITY {
+        let names = player_names(&state, &summary).await;
+        if let (Some(pgn), Some(object)) =
+            (chess::export(&summary, &names), summary.as_object_mut())
+        {
+            object.insert("pgn".into(), Value::String(pgn));
+        }
+    }
+    if encoded_len(&summary) > GAME_SUMMARY_MAX_BYTES {
+        if let Some(object) = summary.as_object_mut() {
+            object.remove("pgn");
+            object.remove("record");
+        }
+    }
+    let result = GameResult {
+        result_id: state.next_id().await,
+        session_id: conclusion.session_id,
+        activity_id: conclusion.activity_id,
+        channel_id: conclusion.place.channel_id,
+        guild_id: conclusion.place.guild_id,
+        summary,
+        created_at: now_secs(),
+    };
+    if let Err(error) = activity_results::insert(&state.db.pool, &result).await {
+        warn!(%error, session_id = %result.session_id, "game result not recorded");
+        return;
+    }
+    let posted = post_link(
+        &state,
+        result.channel_id,
+        result.guild_id,
+        conclusion.host_id,
+        game_result_link(result.result_id),
+    )
+    .await;
+    if posted.is_none() {
+        warn!(result_id = %result.result_id, "game result card not posted");
+    }
+}
+
+pub async fn result_card(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(result_id): Path<u64>,
+) -> AppResult<Json<GameResultCard>> {
+    let Some(result) =
+        activity_results::get(&state.db.pool, Snowflake::from_u64(result_id)).await?
+    else {
+        return Ok(Json(GameResultCard::default()));
+    };
+    if !sees(&state, result.channel_id, result.guild_id, user.id).await {
+        return Ok(Json(GameResultCard::default()));
+    }
+    let live = state.activities.get(result.session_id).is_some();
+    Ok(Json(GameResultCard {
+        result: Some(result),
+        live,
+    }))
+}
+
+pub async fn pgn(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(session_id): Path<u64>,
+) -> AppResult<Json<Value>> {
+    let session = found(&state, session_id)?;
+    if session.activity_id != CHESS_ACTIVITY {
+        return Err(AppError::NotFound);
+    }
+    let allowed = seated(&session, user.id).is_some()
+        || sees(&state, session.channel_id, session.guild_id, user.id).await;
+    if !allowed {
+        return Err(AppError::NotFound);
+    }
+    let summary = state
+        .activities
+        .game_summary(session.session_id, Instant::now())
+        .ok_or(AppError::NotFound)?;
+    let names = player_names(&state, &summary).await;
+    let text = chess::export(&summary, &names).ok_or(AppError::NotFound)?;
+    Ok(Json(json!({ "pgn": text })))
 }
 
 async fn entry_of(state: &AppState, activity_id: &str) -> AppResult<ActivityCatalogEntry> {
@@ -267,7 +405,12 @@ pub async fn active(
             channels.push(summary);
         }
     }
-    Ok(Json(ActiveActivities { sessions, channels }))
+    let games = state.activities.game_states_of(user.id, Instant::now());
+    Ok(Json(ActiveActivities {
+        sessions,
+        channels,
+        games,
+    }))
 }
 
 async fn launch(
@@ -392,6 +535,9 @@ pub async fn join(
             JoinRefusal::Full => refusal(ACTIVITY_FULL_CODE, ACTIVITY_FULL),
             JoinRefusal::TooMany => refusal(ACTIVITY_LIMIT_CODE, ACTIVITY_LIMIT),
             JoinRefusal::NoSpectators => AppError::BadRequest(NO_SPECTATORS.into()),
+            JoinRefusal::InGame => {
+                refusal(ACTIVITY_GAME_IN_PROGRESS_CODE, ACTIVITY_GAME_IN_PROGRESS)
+            }
         })?;
     activities::publish(&state, effects);
     if session.activity_id == WHITEBOARD_ACTIVITY {
@@ -455,6 +601,9 @@ pub async fn settings(
             UpdateRefusal::Invalid => AppError::BadRequest(
                 "settings, max_players, state or host_id must hold a valid value".into(),
             ),
+            UpdateRefusal::InGame => {
+                refusal(ACTIVITY_GAME_IN_PROGRESS_CODE, ACTIVITY_GAME_IN_PROGRESS)
+            }
         })?;
     activities::publish(&state, effects);
     found(&state, session_id).map(Json)

@@ -1,13 +1,15 @@
+use crate::activities::games::{self, GameEffect, GameEngine, Member, Table};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
 use crate::state::AppState;
 use rcord_proto::activity::{
     clamp_players, valid_settings, valid_state_key, ActivityActionEvent, ActivityActionRequest,
-    ActivityChannelEvent, ActivityEnd, ActivityParticipant, ActivityPhase, ActivityRefusal,
-    ActivityRejectedEvent, ActivityRole, ActivitySession, ActivitySessionDeleteEvent,
-    ActivityStatePatchEvent, ActivityStatePatchRequest, ActivitySummary, UpdateActivityRequest,
-    ACTIVITY_ACTION, ACTIVITY_ACTION_LIMIT, ACTIVITY_ACTION_WINDOW_MS, ACTIVITY_CHANNEL_UPDATE,
-    ACTIVITY_GRACE_SECS, ACTIVITY_IDLE_SECS, ACTIVITY_PAYLOAD_MAX_BYTES, ACTIVITY_REJECTED,
+    ActivityChannelEvent, ActivityEnd, ActivityGameState, ActivityParticipant, ActivityPhase,
+    ActivityRefusal, ActivityRejectedEvent, ActivityRole, ActivitySession,
+    ActivitySessionDeleteEvent, ActivityStatePatchEvent, ActivityStatePatchRequest,
+    ActivitySummary, GameError, UpdateActivityRequest, ACTIVITY_ACTION, ACTIVITY_ACTION_LIMIT,
+    ACTIVITY_ACTION_WINDOW_MS, ACTIVITY_CHANNEL_UPDATE, ACTIVITY_GAME_STATE, ACTIVITY_GRACE_SECS,
+    ACTIVITY_IDLE_SECS, ACTIVITY_PAYLOAD_MAX_BYTES, ACTIVITY_REJECTED,
     ACTIVITY_SESSIONS_PER_CHANNEL, ACTIVITY_SESSIONS_PER_HOST, ACTIVITY_SESSIONS_PER_USER,
     ACTIVITY_SESSION_CREATE, ACTIVITY_SESSION_DELETE, ACTIVITY_SESSION_UPDATE,
     ACTIVITY_SPECTATORS_MAX, ACTIVITY_STATE_KEYS_MAX, ACTIVITY_STATE_MAX_BYTES,
@@ -22,6 +24,7 @@ use std::time::{Duration, Instant};
 use tracing::{debug, warn};
 
 pub const SWEEP_EVERY: Duration = Duration::from_secs(1);
+pub const GAME_TICK: Duration = Duration::from_millis(100);
 const REJECTION_WINDOW: Duration = Duration::from_secs(1);
 const ACTION_WINDOW: Duration = Duration::from_millis(ACTIVITY_ACTION_WINDOW_MS);
 
@@ -50,6 +53,34 @@ pub enum Effect {
         reason: ActivityEnd,
         place: Place,
     },
+    Game {
+        deliveries: Vec<(UserId, ActivityGameState)>,
+    },
+    Concluded(Conclusion),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Conclusion {
+    pub session_id: Snowflake,
+    pub activity_id: String,
+    pub place: Place,
+    pub host_id: UserId,
+    pub summary: Value,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rejection {
+    pub reason: ActivityRefusal,
+    pub error: Option<GameError>,
+}
+
+impl From<ActivityRefusal> for Rejection {
+    fn from(reason: ActivityRefusal) -> Self {
+        Self {
+            reason,
+            error: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +120,7 @@ pub enum JoinRefusal {
     Full,
     TooMany,
     NoSpectators,
+    InGame,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +128,7 @@ pub enum UpdateRefusal {
     Unknown,
     NotHost,
     Invalid,
+    InGame,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,6 +175,12 @@ impl Seat {
     }
 }
 
+struct Game {
+    engine: Box<dyn GameEngine>,
+    sent: HashMap<UserId, (u64, usize)>,
+    revs: HashMap<UserId, u64>,
+}
+
 struct Live {
     session_id: Snowflake,
     activity_id: String,
@@ -160,9 +199,161 @@ struct Live {
     single: bool,
     spectators: bool,
     touched: Instant,
+    game: Option<Game>,
 }
 
 impl Live {
+    fn table(&self, now: Instant) -> Table {
+        Table {
+            host_id: self.host_id,
+            members: self
+                .seats
+                .iter()
+                .map(|seat| Member {
+                    user_id: seat.user_id,
+                    player: seat.role == ActivityRole::Player,
+                    connected: seat.connected,
+                })
+                .collect(),
+            now,
+            wall_ms: games::wall_ms(),
+            coin: rand::random(),
+        }
+    }
+
+    fn game_state(
+        &mut self,
+        viewers: Option<&[UserId]>,
+        full: bool,
+        now: Instant,
+    ) -> Option<Effect> {
+        let table = self.table(now);
+        let recipients = viewers.map_or_else(|| self.recipients(), <[UserId]>::to_vec);
+        let session_id = self.session_id;
+        let game = self.game.as_mut()?;
+        let key = game.engine.journal_key();
+        let len = game.engine.journal_len();
+        let mut deliveries = Vec::new();
+        for user_id in recipients {
+            if !table.is_member(user_id) {
+                continue;
+            }
+            let from = match game.sent.get(&user_id) {
+                Some(&(sent_key, sent_len)) if !full && sent_key == key => sent_len.min(len),
+                _ => 0,
+            };
+            game.sent.insert(user_id, (key, len));
+            let rev = game.revs.entry(user_id).or_insert(0);
+            *rev += 1;
+            deliveries.push((
+                user_id,
+                ActivityGameState {
+                    session_id,
+                    rev: *rev,
+                    game: game.engine.state_for(user_id, from, &table),
+                },
+            ));
+        }
+        Some(Effect::Game { deliveries })
+    }
+
+    fn absorb(&mut self, produced: Vec<GameEffect>, now: Instant) -> Vec<Effect> {
+        if produced.is_empty() {
+            return Vec::new();
+        }
+        let mut public = false;
+        let mut private: Vec<UserId> = Vec::new();
+        let mut changed = false;
+        let mut concluded = Vec::new();
+        for effect in produced {
+            match effect {
+                GameEffect::Public => public = true,
+                GameEffect::Private(user_id) => {
+                    if !private.contains(&user_id) {
+                        private.push(user_id);
+                    }
+                }
+                GameEffect::Phase(phase) => {
+                    if self.phase != phase {
+                        self.phase = phase;
+                        changed = true;
+                    }
+                }
+                GameEffect::Settings(settings) => {
+                    self.settings = settings;
+                    changed = true;
+                }
+                GameEffect::Concluded(summary) => {
+                    concluded.push(Effect::Concluded(Conclusion {
+                        session_id: self.session_id,
+                        activity_id: self.activity_id.clone(),
+                        place: self.place.clone(),
+                        host_id: self.host_id,
+                        summary,
+                    }));
+                }
+            }
+        }
+        self.touched = now;
+        let mut effects = Vec::new();
+        if changed {
+            effects.push(self.bump());
+        }
+        let state = if public || changed {
+            self.game_state(None, false, now)
+        } else if private.is_empty() {
+            None
+        } else {
+            self.game_state(Some(&private), false, now)
+        };
+        effects.extend(state);
+        effects.extend(concluded);
+        effects
+    }
+
+    fn refresh(&mut self, now: Instant) -> Vec<Effect> {
+        let table = self.table(now);
+        let Some(game) = self.game.as_mut() else {
+            return Vec::new();
+        };
+        let produced = game.engine.roster(&table);
+        let mut effects = self.absorb(produced, now);
+        if !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Game { .. }))
+        {
+            effects.extend(self.game_state(None, false, now));
+        }
+        effects
+    }
+
+    fn play(
+        &mut self,
+        user_id: UserId,
+        action: &Value,
+        now: Instant,
+    ) -> Result<Vec<Effect>, Rejection> {
+        if action.get("type").and_then(Value::as_str) == Some("sync") {
+            return Ok(self
+                .game_state(Some(&[user_id]), true, now)
+                .into_iter()
+                .collect());
+        }
+        let table = self.table(now);
+        let game = self
+            .game
+            .as_mut()
+            .ok_or(Rejection::from(ActivityRefusal::Game))?;
+        let produced = game
+            .engine
+            .apply(user_id, action, &table)
+            .map_err(|error| Rejection {
+                reason: ActivityRefusal::Game,
+                error: Some(error),
+            })?;
+        Ok(self.absorb(produced, now))
+    }
+
     fn snapshot(&self) -> ActivitySession {
         ActivitySession {
             session_id: self.session_id,
@@ -352,7 +543,7 @@ impl ActivityHub {
                 effects.push(replaced.closing(ActivityEnd::Replaced));
             }
         }
-        let live = Live {
+        let mut live = Live {
             session_id: launch.session_id,
             activity_id: launch.activity_id,
             name: launch.name,
@@ -375,12 +566,23 @@ impl ActivityHub {
             single: launch.single,
             spectators: launch.spectators,
             touched: Instant::now(),
+            game: None,
         };
+        if let Some(engine) = games::create(&live.activity_id, &live.settings) {
+            live.settings = engine.options();
+            live.max_players = live.ceiling;
+            live.game = Some(Game {
+                engine,
+                sent: HashMap::new(),
+                revs: HashMap::new(),
+            });
+        }
         effects.push(Effect::Updated {
             session: live.snapshot(),
             fresh: vec![live.host_id],
             place: live.place.clone(),
         });
+        effects.extend(live.game_state(None, true, Instant::now()));
         sessions.insert(live.session_id, live);
         Ok(effects)
     }
@@ -416,6 +618,13 @@ impl ActivityHub {
         if takes_spectator_seat && live.seats.len() - live.players() >= ACTIVITY_SPECTATORS_MAX {
             return Err(JoinRefusal::Full);
         }
+        let holds = live
+            .game
+            .as_ref()
+            .is_some_and(|game| game.engine.holds(user_id));
+        if holds && role != ActivityRole::Player {
+            return Err(JoinRefusal::InGame);
+        }
         let fresh = current.is_none();
         match live.seat_mut(user_id) {
             Some(seat) => {
@@ -437,11 +646,13 @@ impl ActivityHub {
         live.touched = Instant::now();
         live.elect();
         live.seq += 1;
-        Ok(vec![Effect::Updated {
+        let mut effects = vec![Effect::Updated {
             session: live.snapshot(),
             fresh: if fresh { vec![user_id] } else { Vec::new() },
             place: live.place.clone(),
-        }])
+        }];
+        effects.extend(live.refresh(Instant::now()));
+        Ok(effects)
     }
 
     fn drop_seat(
@@ -459,6 +670,9 @@ impl ActivityHub {
         if live.seats.len() == before {
             return;
         }
+        if let Some(game) = live.game.as_mut() {
+            game.sent.remove(&user_id);
+        }
         effects.push(live.removal(user_id, reason));
         if live.seats.is_empty() {
             let end = if live.host_id == user_id && reason != ActivityEnd::Left {
@@ -472,6 +686,7 @@ impl ActivityHub {
         }
         live.elect();
         effects.push(live.bump());
+        effects.extend(live.refresh(Instant::now()));
     }
 
     fn drop_where(
@@ -550,6 +765,11 @@ impl ActivityHub {
         if patch.is_empty() {
             return Err(UpdateRefusal::Invalid);
         }
+        let reshapes =
+            patch.settings.is_some() || patch.max_players.is_some() || patch.state.is_some();
+        if live.game.is_some() && reshapes {
+            return Err(UpdateRefusal::InGame);
+        }
         if let Some(settings) = &patch.settings {
             if !valid_settings(settings) {
                 return Err(UpdateRefusal::Invalid);
@@ -585,7 +805,9 @@ impl ActivityHub {
             live.host_id = host_id;
         }
         live.touched = Instant::now();
-        Ok(vec![live.bump()])
+        let mut effects = vec![live.bump()];
+        effects.extend(live.refresh(Instant::now()));
+        Ok(effects)
     }
 
     fn close_where(&self, reason: ActivityEnd, matches: impl Fn(&Live) -> bool) -> Vec<Effect> {
@@ -661,6 +883,7 @@ impl ActivityHub {
             if changed {
                 live.elect();
                 effects.push(live.bump());
+                effects.extend(live.refresh(now));
             }
         }
         effects
@@ -760,6 +983,9 @@ impl ActivityHub {
     ) -> Result<Relayed, ActivityRefusal> {
         let mut sessions = self.sessions();
         let live = Self::admitted(&mut sessions, session_id, user_id, bytes, now)?;
+        if live.game.is_some() {
+            return Err(ActivityRefusal::Game);
+        }
         if live
             .seat(user_id)
             .is_some_and(|seat| seat.role == ActivityRole::Spectator)
@@ -783,6 +1009,9 @@ impl ActivityHub {
     ) -> Result<Relayed, ActivityRefusal> {
         let mut sessions = self.sessions();
         let live = Self::admitted(&mut sessions, request.session_id, user_id, bytes, now)?;
+        if live.game.is_some() {
+            return Err(ActivityRefusal::Game);
+        }
         if live.host_id != user_id {
             return Err(ActivityRefusal::NotHost);
         }
@@ -809,6 +1038,73 @@ impl ActivityHub {
             seq: live.seq,
             recipients: live.recipients(),
         })
+    }
+
+    pub fn play(
+        &self,
+        session_id: Snowflake,
+        user_id: UserId,
+        action: &Value,
+        bytes: usize,
+        now: Instant,
+    ) -> Option<Result<Vec<Effect>, Rejection>> {
+        let mut sessions = self.sessions();
+        if sessions
+            .get(&session_id)
+            .is_none_or(|live| live.game.is_none())
+        {
+            return None;
+        }
+        Some(
+            Self::admitted(&mut sessions, session_id, user_id, bytes, now)
+                .map_err(Rejection::from)
+                .and_then(|live| live.play(user_id, action, now)),
+        )
+    }
+
+    pub fn tick_games(&self, now: Instant) -> Vec<Effect> {
+        let mut sessions = self.sessions();
+        let mut effects = Vec::new();
+        for live in sessions.values_mut() {
+            if live.game.is_none() {
+                continue;
+            }
+            let table = live.table(now);
+            let Some(game) = live.game.as_mut() else {
+                continue;
+            };
+            let produced = game.engine.tick(&table);
+            if live.phase == ActivityPhase::Playing {
+                live.touched = now;
+            }
+            effects.extend(live.absorb(produced, now));
+        }
+        effects
+    }
+
+    pub fn game_states_of(&self, user_id: UserId, now: Instant) -> Vec<ActivityGameState> {
+        let mut sessions = self.sessions();
+        let mut found: Vec<ActivityGameState> = sessions
+            .values_mut()
+            .filter(|live| live.seat(user_id).is_some())
+            .filter_map(|live| live.game_state(Some(&[user_id]), true, now))
+            .flat_map(|effect| match effect {
+                Effect::Game { deliveries } => deliveries
+                    .into_iter()
+                    .map(|(_, game)| game)
+                    .collect::<Vec<_>>(),
+                _ => Vec::new(),
+            })
+            .collect();
+        found.sort_by_key(|game| game.session_id);
+        found
+    }
+
+    pub fn game_summary(&self, session_id: Snowflake, now: Instant) -> Option<Value> {
+        let sessions = self.sessions();
+        let live = sessions.get(&session_id)?;
+        let table = live.table(now);
+        live.game.as_ref().map(|game| game.engine.summary(&table))
     }
 
     pub fn get(&self, session_id: Snowflake) -> Option<ActivitySession> {
@@ -905,6 +1201,24 @@ pub fn publish(state: &AppState, effects: Vec<Effect>) {
     let mut places: Vec<Place> = Vec::new();
     for effect in effects {
         let place = match effect {
+            Effect::Game { deliveries } => {
+                for (user_id, game) in deliveries {
+                    tell(
+                        state,
+                        &[user_id],
+                        ACTIVITY_GAME_STATE,
+                        &GatewayEvent::payload(&game),
+                    );
+                }
+                continue;
+            }
+            Effect::Concluded(conclusion) => {
+                tokio::spawn(crate::api::activities::record_result(
+                    state.clone(),
+                    conclusion,
+                ));
+                continue;
+            }
             Effect::Updated {
                 session,
                 fresh,
@@ -978,14 +1292,19 @@ pub fn publish(state: &AppState, effects: Vec<Effect>) {
     }
 }
 
-fn reject(state: &AppState, user_id: UserId, session_id: Snowflake, reason: ActivityRefusal) {
-    if state
-        .throttle(&format!("activity-rejected:{user_id}"), 1, REJECTION_WINDOW)
-        .is_err()
+fn reject(state: &AppState, user_id: UserId, session_id: Snowflake, rejection: Rejection) {
+    if rejection.error.is_none()
+        && state
+            .throttle(&format!("activity-rejected:{user_id}"), 1, REJECTION_WINDOW)
+            .is_err()
     {
         return;
     }
-    let event = ActivityRejectedEvent { session_id, reason };
+    let event = ActivityRejectedEvent {
+        session_id,
+        reason: rejection.reason,
+        error: rejection.error,
+    };
     let _ = state.events.send(GatewayEvent::user(
         user_id,
         ACTIVITY_REJECTED,
@@ -1005,9 +1324,21 @@ pub fn relay_action(state: &AppState, user_id: UserId, data: Option<Value>) {
         return;
     };
     let bytes = encoded_len(&request.payload);
+    let now = Instant::now();
+    if let Some(played) =
+        state
+            .activities
+            .play(request.session_id, user_id, &request.payload, bytes, now)
+    {
+        match played {
+            Ok(effects) => publish(state, effects),
+            Err(rejection) => reject(state, user_id, request.session_id, rejection),
+        }
+        return;
+    }
     match state
         .activities
-        .act(request.session_id, user_id, bytes, Instant::now())
+        .act(request.session_id, user_id, bytes, now)
     {
         Ok(relayed) => {
             let event = ActivityActionEvent {
@@ -1023,7 +1354,7 @@ pub fn relay_action(state: &AppState, user_id: UserId, data: Option<Value>) {
                 &GatewayEvent::payload(&event),
             );
         }
-        Err(refusal) => reject(state, user_id, request.session_id, refusal),
+        Err(refusal) => reject(state, user_id, request.session_id, refusal.into()),
     }
 }
 
@@ -1055,7 +1386,7 @@ pub fn relay_patch(state: &AppState, user_id: UserId, data: Option<Value>) {
                 &GatewayEvent::payload(&event),
             );
         }
-        Err(refusal) => reject(state, user_id, request.session_id, refusal),
+        Err(refusal) => reject(state, user_id, request.session_id, refusal.into()),
     }
 }
 
@@ -1087,6 +1418,13 @@ pub fn resync(state: &AppState, user_id: UserId) {
             user_id,
             ACTIVITY_SESSION_UPDATE,
             GatewayEvent::payload(&session),
+        ));
+    }
+    for game in state.activities.game_states_of(user_id, Instant::now()) {
+        let _ = state.events.send(GatewayEvent::user(
+            user_id,
+            ACTIVITY_GAME_STATE,
+            GatewayEvent::payload(&game),
         ));
     }
 }
@@ -1156,11 +1494,25 @@ pub async fn reconcile(state: &AppState, guild_id: GuildId) {
     }
 }
 
+pub fn tick_games(state: &AppState) {
+    if state.activities.session_count() == 0 {
+        return;
+    }
+    let effects = state.activities.tick_games(Instant::now());
+    publish(state, effects);
+}
+
 pub async fn run(state: AppState) {
-    let mut tick = tokio::time::interval(SWEEP_EVERY);
+    let mut tick = tokio::time::interval(GAME_TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut swept = Instant::now();
     loop {
         tick.tick().await;
+        tick_games(&state);
+        if swept.elapsed() < SWEEP_EVERY {
+            continue;
+        }
+        swept = Instant::now();
         let settled = sweep(&state);
         if settled > 0 {
             debug!(settled, "activity sessions settled");
@@ -1666,5 +2018,222 @@ mod tests {
         let expired = hub.sweep(now + Duration::from_secs(36), IDLE);
         assert_eq!(removed(&expired), [HOST]);
         assert!(hub.is_voice_bound(FIRST));
+    }
+
+    fn chess_launch() -> Launch {
+        Launch {
+            activity_id: rcord_proto::activity::CHESS_ACTIVITY.into(),
+            name: "Échecs".into(),
+            ceiling: 2,
+            settings: json!({ "opening": "host", "rules": { "base_s": 60 } }),
+            ..launch(FIRST, HOST)
+        }
+    }
+
+    fn deliveries(effects: &[Effect]) -> Vec<(UserId, Value)> {
+        effects
+            .iter()
+            .flat_map(|effect| match effect {
+                Effect::Game { deliveries } => deliveries
+                    .iter()
+                    .map(|(user_id, game)| (*user_id, game.game.clone()))
+                    .collect::<Vec<_>>(),
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    fn play(hub: &ActivityHub, user_id: UserId, action: Value) -> Result<Vec<Effect>, Rejection> {
+        let bytes = encoded_len(&action);
+        hub.play(FIRST, user_id, &action, bytes, Instant::now())
+            .expect("a game session")
+    }
+
+    fn seated_game() -> ActivityHub {
+        let hub = ActivityHub::default();
+        let launched = hub.launch(chess_launch()).expect("launch");
+        let first = deliveries(&launched);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].0, HOST);
+        assert_eq!(first[0].1["phase"], "lobby");
+        assert_eq!(session_of(&launched).settings["rules"]["base_s"], 60);
+        assert_eq!(session_of(&launched).max_players, 2);
+        hub.join(FIRST, BOB, ActivityRole::Player, None, 101)
+            .expect("bob plays");
+        let watched = hub
+            .join(FIRST, CAROL, ActivityRole::Spectator, None, 102)
+            .expect("carol watches");
+        let carol: Vec<_> = deliveries(&watched)
+            .into_iter()
+            .filter(|(user_id, _)| *user_id == CAROL)
+            .collect();
+        assert_eq!(carol.len(), 1, "a newcomer gets the whole game");
+        hub
+    }
+
+    #[test]
+    fn a_game_session_routes_actions_to_its_engine_and_projects_per_viewer() {
+        let hub = seated_game();
+        assert!(hub
+            .play(
+                SECOND,
+                HOST,
+                &json!({ "type": "start" }),
+                20,
+                Instant::now()
+            )
+            .is_none());
+        let refused = play(&hub, BOB, json!({ "type": "start" })).expect_err("not host");
+        assert_eq!(refused.reason, ActivityRefusal::Game);
+        assert_eq!(refused.error, Some(GameError::NotHost));
+        let started = play(&hub, HOST, json!({ "type": "start" })).expect("start");
+        assert_eq!(session_of(&started).state, ActivityPhase::Playing);
+        let seen = deliveries(&started);
+        assert_eq!(seen.len(), 3);
+        assert!(seen.iter().all(|(_, game)| game["phase"] == "playing"));
+        let revs = |effects: &[Effect]| -> Vec<(UserId, u64)> {
+            effects
+                .iter()
+                .flat_map(|effect| match effect {
+                    Effect::Game { deliveries } => deliveries
+                        .iter()
+                        .map(|(user_id, game)| (*user_id, game.rev))
+                        .collect::<Vec<_>>(),
+                    _ => Vec::new(),
+                })
+                .collect()
+        };
+        let before = revs(&started);
+        let premove =
+            play(&hub, BOB, json!({ "type": "premove", "uci": "e7e5" })).expect("premove");
+        let private = deliveries(&premove);
+        assert_eq!(private.len(), 1, "a premove reaches its author only");
+        assert_eq!(private[0].0, BOB);
+        assert_eq!(private[0].1["board"]["premoves"], json!(["e7e5"]));
+        let moved = play(&hub, HOST, json!({ "type": "move", "uci": "e2e4" })).expect("e4");
+        for (user_id, rev) in revs(&moved) {
+            let earlier = before
+                .iter()
+                .find(|(seen, _)| *seen == user_id)
+                .map(|(_, rev)| *rev)
+                .expect("seen before");
+            let step = if user_id == BOB { 2 } else { 1 };
+            assert_eq!(rev, earlier + step, "{user_id} counts only its own states");
+        }
+        let after = deliveries(&moved);
+        assert_eq!(after.len(), 3);
+        for (user_id, game) in &after {
+            assert_eq!(game["journal"]["from"], 0, "{user_id} had no move yet");
+            assert_eq!(game["journal"]["entries"].as_array().map(Vec::len), Some(2));
+        }
+        let next = play(&hub, HOST, json!({ "type": "move", "uci": "g1f3" })).expect("nf3");
+        for (_, game) in deliveries(&next) {
+            assert_eq!(game["journal"]["from"], 2, "only the new move travels");
+            assert_eq!(game["journal"]["entries"].as_array().map(Vec::len), Some(1));
+        }
+        let synced = play(&hub, CAROL, json!({ "type": "sync" })).expect("sync");
+        let full = deliveries(&synced);
+        assert_eq!(full.len(), 1);
+        assert_eq!(
+            full[0].1["journal"]["entries"].as_array().map(Vec::len),
+            Some(3)
+        );
+        let watcher =
+            play(&hub, CAROL, json!({ "type": "move", "uci": "b8c6" })).expect_err("watcher");
+        assert_eq!(watcher.error, Some(GameError::NotAPlayer));
+        assert!(play(&hub, BOB, json!({ "type": "move", "uci": "e8e1" })).is_err());
+        let states = hub.game_states_of(BOB, Instant::now());
+        assert_eq!(states.len(), 1);
+        assert_eq!(states[0].game["journal"]["from"], 0);
+        assert!(states[0].rev > 0);
+        assert!(hub.game_states_of(DAVE, Instant::now()).is_empty());
+        let summary = hub.game_summary(FIRST, Instant::now()).expect("summary");
+        assert_eq!(summary["record"]["sans"], json!(["e4", "e5", "Nf3"]));
+    }
+
+    #[test]
+    fn a_game_session_refuses_relays_patches_reshaping_and_seat_swaps() {
+        let hub = seated_game();
+        assert_eq!(
+            hub.act(FIRST, HOST, 10, Instant::now()),
+            Err(ActivityRefusal::Game)
+        );
+        let patch = ActivityStatePatchRequest {
+            session_id: FIRST,
+            set: Map::from_iter([("k".to_string(), json!(1))]),
+            unset: Vec::new(),
+        };
+        assert_eq!(
+            hub.patch_state(&patch, HOST, 10, Instant::now()),
+            Err(ActivityRefusal::Game)
+        );
+        for body in [
+            json!({ "settings": { "rules": { "base_s": 0 } } }),
+            json!({ "max_players": 1 }),
+            json!({ "state": "finished" }),
+        ] {
+            let request: UpdateActivityRequest = serde_json::from_value(body).expect("patch");
+            assert_eq!(
+                hub.update(FIRST, HOST, false, &request),
+                Err(UpdateRefusal::InGame)
+            );
+        }
+        play(&hub, HOST, json!({ "type": "start" })).expect("start");
+        assert_eq!(
+            hub.join(FIRST, BOB, ActivityRole::Spectator, None, 103),
+            Err(JoinRefusal::InGame)
+        );
+        assert_eq!(
+            hub.join(FIRST, CAROL, ActivityRole::Player, None, 104),
+            Err(JoinRefusal::Full)
+        );
+        let left = hub.leave(FIRST, BOB);
+        assert_eq!(removed(&left), [BOB]);
+        assert_eq!(session_of(&left).state, ActivityPhase::Finished);
+        let game = deliveries(&left)
+            .into_iter()
+            .find(|(user_id, _)| *user_id == HOST)
+            .expect("host told")
+            .1;
+        assert_eq!(game["concluded"]["reason"], "abandon");
+        let concluded = left.iter().find_map(|effect| match effect {
+            Effect::Concluded(conclusion) => Some(conclusion.clone()),
+            _ => None,
+        });
+        let conclusion = concluded.expect("a result to record");
+        assert_eq!(conclusion.summary["winner"], json!(HOST));
+        assert_eq!(conclusion.host_id, HOST);
+    }
+
+    #[test]
+    fn the_game_tick_flags_a_silent_clock() {
+        let hub = seated_game();
+        let start = Instant::now();
+        hub.play(FIRST, HOST, &json!({ "type": "start" }), 20, start)
+            .expect("game")
+            .expect("start");
+        hub.play(
+            FIRST,
+            HOST,
+            &json!({ "type": "move", "uci": "e2e4" }),
+            20,
+            start,
+        )
+        .expect("game")
+        .expect("e4");
+        assert!(hub.tick_games(start + Duration::from_secs(10)).is_empty());
+        let aborted = hub.tick_games(start + Duration::from_secs(16));
+        assert_eq!(session_of(&aborted).state, ActivityPhase::Finished);
+        let told = deliveries(&aborted);
+        assert_eq!(told.len(), 3);
+        assert!(told
+            .iter()
+            .all(|(_, game)| game["concluded"]["reason"] == "first_move_timeout"));
+        assert!(
+            !aborted
+                .iter()
+                .any(|effect| matches!(effect, Effect::Concluded(_))),
+            "an aborted game posts no card"
+        );
     }
 }
