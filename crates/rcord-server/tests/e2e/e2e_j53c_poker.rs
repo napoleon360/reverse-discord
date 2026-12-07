@@ -21,6 +21,8 @@ const SECRET: &str = "0123456789abcdef0123456789abcdef";
 const PASSWORD: &str = "j53c correct horse battery";
 const FRAME_TIMEOUT: Duration = Duration::from_secs(20);
 const PUMP: Duration = Duration::from_millis(150);
+const BEAT: Duration = Duration::from_secs(2);
+const OP_HEARTBEAT: u64 = 1;
 const OP_DISPATCH: u64 = 0;
 const OP_IDENTIFY: u64 = 2;
 const OP_RESUME: u64 = 6;
@@ -58,6 +60,7 @@ struct Peer {
     states: Vec<Value>,
     gateway_session: String,
     seq: u64,
+    beat: tokio::time::Instant,
 }
 
 fn test_config() -> Config {
@@ -220,6 +223,7 @@ impl TestServer {
             states: Vec::new(),
             gateway_session: String::new(),
             seq: 0,
+            beat: tokio::time::Instant::now(),
         };
         assert_eq!(peer.next_frame().await["op"], OP_HELLO);
         peer.send_op(OP_IDENTIFY, json!({ "token": account.token }))
@@ -237,6 +241,7 @@ impl TestServer {
             states: Vec::new(),
             gateway_session: gateway_session.clone(),
             seq,
+            beat: tokio::time::Instant::now(),
         };
         assert_eq!(peer.next_frame().await["op"], OP_HELLO);
         peer.send_op(
@@ -291,8 +296,17 @@ impl Peer {
         frame
     }
 
+    async fn beat_if_due(&mut self) {
+        if self.beat.elapsed() >= BEAT {
+            self.beat = tokio::time::Instant::now();
+            let seq = self.seq;
+            self.send_op(OP_HEARTBEAT, json!(seq)).await;
+        }
+    }
+
     async fn next_frame(&mut self) -> Value {
         loop {
+            self.beat_if_due().await;
             let message = tokio::time::timeout(FRAME_TIMEOUT, self.socket.next())
                 .await
                 .expect("gateway activity before timeout")
@@ -324,6 +338,7 @@ impl Peer {
     }
 
     async fn pump(&mut self) {
+        self.beat_if_due().await;
         while let Ok(Some(Ok(message))) = tokio::time::timeout(PUMP, self.socket.next()).await {
             if let Message::Text(text) = message {
                 self.absorb(text.to_string());
