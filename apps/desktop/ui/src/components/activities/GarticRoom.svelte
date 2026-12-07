@@ -480,11 +480,11 @@
                       type="button"
                       class="reaction"
                       aria-pressed={page.mine === reaction.key}
-                      aria-label={`${reaction.label} (${count})`}
                       title={reaction.label}
                       data-testid={`gartic-react-${reaction.key}`}
                       onclick={() => react(page.index, reaction.key)}
                     >
+                      <span class="sr-only">{`${reaction.label}${count > 0 ? "," : ", aucune réaction"}`}</span>
                       <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
                         {#if reaction.key === "rire" || reaction.key === "surprise"}
                           <circle cx="12" cy="12" r="9" />

@@ -1163,6 +1163,9 @@
       font-size: 0.58rem;
       letter-spacing: 0;
     }
+    .history {
+      overflow-y: visible;
+    }
   }
   .compact .layout {
     grid-template-columns: minmax(0, 1fr);

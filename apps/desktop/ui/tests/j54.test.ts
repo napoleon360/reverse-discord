@@ -231,6 +231,8 @@ test("petit bac view hides answers until review and keeps contests readable", ()
 test("petit bac helpers fold accents, validate the category pool and score classes", () => {
   assert.equal(foldKey("Éléphant d'Afrique"), "elephantdafrique");
   assert.equal(sharedAnswer("éléphant", "Elephant !"), true);
+  assert.equal(sharedAnswer("Œuf", "oeuf"), true);
+  assert.equal(sharedAnswer("Ægle", "aegle"), true);
   assert.equal(sharedAnswer("Ours", "Otarie"), false);
   assert.equal(sharedAnswer("", "Otarie"), false);
   assert.equal(sharedAnswer(undefined, "Otarie"), false);

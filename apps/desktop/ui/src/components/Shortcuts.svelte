@@ -43,12 +43,20 @@
     overlayAtCapture = overlayOpen();
   }
 
+  function leaveNativeFullscreen(): void {
+    if (document.fullscreenElement !== null) {
+      void document.exitFullscreen().catch(() => undefined);
+    }
+  }
+
   function openPalette(): void {
+    leaveNativeFullscreen();
     helpOpen = false;
     paletteOpen = true;
   }
 
   function openHelp(): void {
+    leaveNativeFullscreen();
     paletteOpen = false;
     helpOpen = true;
   }
@@ -73,6 +81,7 @@
       if (get(inboxPanel) !== null) {
         inboxPanel.set(null);
       } else if (!overlayAtCapture && !paletteOpen && !helpOpen) {
+        leaveNativeFullscreen();
         toggleInbox();
       }
       return;

@@ -5,13 +5,34 @@ type Owner = () => HTMLElement | null;
 const OWNED_ATTRIBUTE = "data-portal-owned";
 const DEPTH_MAX = 8;
 const owners = new WeakMap<Element, Owner>();
+const hosted = new Set<HTMLElement>();
+let following = false;
+
+function layerHost(): HTMLElement {
+  const full = document.fullscreenElement;
+  return full instanceof HTMLElement ? full : document.body;
+}
+
+function rehome(): void {
+  const target = layerHost();
+  for (const node of hosted) {
+    if (node.parentElement !== target && !node.contains(target) && node.querySelector("iframe") === null) {
+      target.appendChild(node);
+    }
+  }
+}
 
 export function portal(node: HTMLElement, owner?: Owner): ActionReturn<Owner | undefined> {
   if (owner !== undefined) {
     owners.set(node, owner);
     node.setAttribute(OWNED_ATTRIBUTE, "");
   }
-  document.body.appendChild(node);
+  hosted.add(node);
+  if (!following) {
+    following = true;
+    document.addEventListener("fullscreenchange", rehome);
+  }
+  layerHost().appendChild(node);
   return {
     update(next: Owner | undefined) {
       if (next === undefined) {
@@ -23,6 +44,7 @@ export function portal(node: HTMLElement, owner?: Owner): ActionReturn<Owner | u
       }
     },
     destroy() {
+      hosted.delete(node);
       owners.delete(node);
       node.remove();
     },

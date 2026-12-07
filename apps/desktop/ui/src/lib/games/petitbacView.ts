@@ -164,9 +164,12 @@ export function parsePetitBac(value: Record<string, unknown>): PetitBacView | nu
 
 export function foldKey(text: string): string {
   return text
-    .normalize("NFD")
+    .normalize("NFKD")
     .replace(/\p{M}/gu, "")
     .toLocaleLowerCase("fr")
+    .replace(/œ/g, "oe")
+    .replace(/æ/g, "ae")
+    .replace(/ß/g, "ss")
     .replace(/[^\p{L}\p{N}]/gu, "");
 }
 
