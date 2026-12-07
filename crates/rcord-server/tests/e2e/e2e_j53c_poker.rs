@@ -534,7 +534,8 @@ async fn four_players_and_a_spectator_play_to_the_last_stack_without_seeing_a_hi
     let mut f5_done = false;
     let mut resume_done = false;
     let mut side_pot = false;
-    for _ in 0..600 {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(300);
+    while tokio::time::Instant::now() < deadline {
         for peer in &mut peers {
             peer.pump().await;
         }
@@ -748,7 +749,8 @@ async fn a_solo_player_picks_the_bot_levels_and_plays_a_full_hand_against_them()
     assert!(labels.contains(&"Robot 1 · Confirmé".to_string()));
     assert!(labels.contains(&"Robot 2 · Expert".to_string()));
     let mut acted = 0;
-    for _ in 0..400 {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
+    while tokio::time::Instant::now() < deadline {
         alice_ws.pump().await;
         let game = alice_ws.last();
         if game["journal"]["entries"].as_array().map_or(0, Vec::len)
