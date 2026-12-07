@@ -1117,7 +1117,6 @@
     gap: 6px;
     margin: 0;
     padding: 0;
-    overflow-y: auto;
     list-style: none;
   }
   .history li {
@@ -1162,9 +1161,6 @@
     .word {
       font-size: 0.58rem;
       letter-spacing: 0;
-    }
-    .history {
-      overflow-y: visible;
     }
   }
   .compact .layout {
