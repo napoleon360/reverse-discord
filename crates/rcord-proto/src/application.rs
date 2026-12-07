@@ -192,6 +192,7 @@ pub fn event_gate(event: &str) -> EventGate {
         | crate::activity::ACTIVITY_ACTION
         | crate::activity::ACTIVITY_REJECTED
         | crate::activity::ACTIVITY_CHANNEL_UPDATE
+        | crate::activity::GUILD_ACTIVITY_STATS_UPDATE
         | crate::interaction::INTERACTION_MODAL_CREATE
         | crate::interaction::INTERACTION_DEFERRED
         | crate::full_profile::FRIEND_NICKNAME_UPDATE
@@ -1026,6 +1027,7 @@ mod tests {
         crate::activity::ACTIVITY_ACTION,
         crate::activity::ACTIVITY_REJECTED,
         crate::activity::ACTIVITY_CHANNEL_UPDATE,
+        crate::activity::GUILD_ACTIVITY_STATS_UPDATE,
         "E2EE_KEY_UPDATE",
         "APPLICATION_COMMANDS_UPDATE",
         "GUILD_AUTOMATIONS_UPDATE",

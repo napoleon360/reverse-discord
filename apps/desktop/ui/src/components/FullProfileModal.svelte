@@ -693,7 +693,7 @@
 
 <style>
   .profile-overlay {
-    z-index: 40;
+    z-index: calc(var(--z-modal) + 10);
   }
   .profile {
     position: relative;

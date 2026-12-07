@@ -111,7 +111,7 @@
 <style>
   .voice-popover {
     position: fixed;
-    z-index: 55;
+    z-index: calc(var(--z-popover) + 15);
     display: flex;
     flex-direction: column;
     box-sizing: border-box;

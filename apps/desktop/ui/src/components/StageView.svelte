@@ -17,7 +17,7 @@
     setStageTopic,
   } from "../lib/stageApi";
   import type { StageState } from "../lib/stageApi";
-  import { app, findUser, guildPermissions, toggleMute } from "../lib/store";
+  import { app, findUser, guildPermissions, hearsSpeech, toggleMute } from "../lib/store";
   import Icon from "./Icon.svelte";
 
   type Props = { channelId: Id };
@@ -52,7 +52,7 @@
     const profile = $app.memberProfiles[userId];
     const presence = $app.voiceStates[userId];
     const muted = presence === undefined || presence.muted || presence.serverMuted;
-    const speaking = $app.speaking[userId] === true && !muted;
+    const speaking = hearsSpeech($app, userId) && !muted;
     return {
       id: userId,
       name: profile?.nick ?? displayName(user, userId),

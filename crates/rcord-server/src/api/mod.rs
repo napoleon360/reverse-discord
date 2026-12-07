@@ -1,6 +1,7 @@
 pub mod account;
 pub mod activities;
 pub mod activity_apps;
+pub mod activity_stats;
 pub mod admin;
 pub mod announcements;
 pub mod app_media;

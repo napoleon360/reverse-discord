@@ -59,6 +59,7 @@
   const loadIntegrations = () => import("./guild/GuildIntegrations.svelte");
   const loadAutomations = () => import("./guild/GuildAutomations.svelte");
   const loadExport = () => import("./guild/GuildExport.svelte");
+  const loadActivities = () => import("./guild/GuildActivities.svelte");
   const loadScreening = () => import("./guild/GuildScreening.svelte");
   const loadOnboarding = () => import("./guild/GuildOnboarding.svelte");
 
@@ -474,6 +475,14 @@
   {:else if shown === "automations" && guild}
     {#await loadAutomations()}
       <p class="ui-hint">Chargement des automatisations…</p>
+    {:then loaded}
+      <loaded.default guildId={guild.id} />
+    {:catch}
+      <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
+    {/await}
+  {:else if shown === "activities" && guild}
+    {#await loadActivities()}
+      <p class="ui-hint">Chargement…</p>
     {:then loaded}
       <loaded.default guildId={guild.id} />
     {:catch}

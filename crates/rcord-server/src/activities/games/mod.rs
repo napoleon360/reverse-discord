@@ -1,8 +1,13 @@
 pub mod bots;
 pub mod chess;
 pub mod clock;
+pub mod codenames;
 pub mod connect4;
+pub mod dice;
 pub mod duel;
+pub mod gartic;
+pub mod ink;
+pub mod petitbac;
 pub mod poker;
 pub mod sketch;
 pub mod trivia;
@@ -10,11 +15,13 @@ pub mod trivia;
 #[cfg(test)]
 mod props;
 #[cfg(test)]
+mod props_party;
+#[cfg(test)]
 mod solo;
 
 use rcord_proto::activity::{
-    ActivityPhase, GameError, CHESS_ACTIVITY, CONNECT4_ACTIVITY, POKER_ACTIVITY, SKETCH_ACTIVITY,
-    TRIVIA_ACTIVITY,
+    ActivityPhase, GameError, CHESS_ACTIVITY, CODENAMES_ACTIVITY, CONNECT4_ACTIVITY,
+    GARTIC_ACTIVITY, PETITBAC_ACTIVITY, POKER_ACTIVITY, SKETCH_ACTIVITY, TRIVIA_ACTIVITY,
 };
 use rcord_proto::ids::UserId;
 use serde_json::Value;
@@ -56,15 +63,67 @@ impl Table {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Standing {
+    pub user_id: UserId,
+    pub won: bool,
+    pub score: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ending {
+    pub summary: Value,
+    pub announce: bool,
+    pub standings: Vec<Standing>,
+}
+
+impl Ending {
+    pub fn new(summary: Value, announce: bool, standings: Vec<Standing>) -> Option<Self> {
+        let standings = if standings.len() >= 2 {
+            standings
+        } else {
+            Vec::new()
+        };
+        (announce || !standings.is_empty()).then_some(Self {
+            summary,
+            announce,
+            standings,
+        })
+    }
+
+    pub fn ranked(&self) -> bool {
+        !self.standings.is_empty()
+    }
+}
+
+pub fn scored(entries: &[(UserId, i64)]) -> Vec<Standing> {
+    let best = entries.iter().map(|(_, score)| *score).max().unwrap_or(0);
+    entries
+        .iter()
+        .map(|(user_id, score)| Standing {
+            user_id: *user_id,
+            won: best > 0 && *score == best,
+            score: Some(*score),
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum GameEffect {
     Public,
     Private(UserId),
     Journal,
+    Echo(UserId),
     Phase(ActivityPhase),
     Settings(Value),
-    Concluded(Value),
+    Concluded(Ending),
     Think(bots::BotRequest),
+}
+
+impl GameEffect {
+    pub fn concluded(summary: Value, announce: bool, standings: Vec<Standing>) -> Option<Self> {
+        Ending::new(summary, announce, standings).map(Self::Concluded)
+    }
 }
 
 pub trait GameEngine: Send {
@@ -95,6 +154,14 @@ pub trait GameEngine: Send {
 
     fn delta_for(&self, viewer: UserId, journal_from: usize, table: &Table) -> Value {
         self.state_for(viewer, journal_from, table)
+    }
+
+    fn journal_len_for(&self, _viewer: UserId) -> usize {
+        self.journal_len()
+    }
+
+    fn journal_key_for(&self, _viewer: UserId) -> u64 {
+        self.journal_key()
     }
 
     fn thinking(&self) -> Option<u64> {
@@ -133,6 +200,9 @@ pub fn create(
         SKETCH_ACTIVITY => Some(Box::new(sketch::Sketch::new(settings))),
         TRIVIA_ACTIVITY => Some(Box::new(trivia::Trivia::new(settings))),
         POKER_ACTIVITY => Some(Box::new(poker::Poker::new(settings))),
+        CODENAMES_ACTIVITY => Some(Box::new(codenames::Codenames::new(settings))),
+        GARTIC_ACTIVITY => Some(Box::new(gartic::Gartic::new(settings))),
+        PETITBAC_ACTIVITY => Some(Box::new(petitbac::PetitBac::new(settings))),
         _ => None,
     }
 }

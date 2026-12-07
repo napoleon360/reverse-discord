@@ -1,7 +1,8 @@
 <script lang="ts">
   import { get } from "svelte/store";
   import type { GameRecord } from "../../lib/games/gameSync";
-  import { openActivity, sendGameAction } from "../../lib/activities";
+  import { launchActivity, openActivity, sendGameAction } from "../../lib/activities";
+  import { activitySessions, channelActivities } from "../../lib/activityState";
   import { idSegment, request } from "../../lib/api";
   import type { Id } from "../../lib/api";
   import { saveBlob } from "../../lib/download";
@@ -11,6 +12,17 @@
   import { VIRTUAL_CHIPS, blindsLabel, chips, parsePokerOptions, parseRanking, rankLabel } from "../../lib/games/pokerView";
   import type { Ranked as Seated } from "../../lib/games/pokerView";
   import type { Series } from "../../lib/games/gameSync";
+  import { TEAM_LABELS, resultDetail, resultHeadline } from "../../lib/games/codenamesView";
+  import type { Team } from "../../lib/games/codenamesView";
+  import { BOARD_HEIGHT, BOARD_WIDTH } from "../../lib/whiteboardModel";
+  import {
+    parsePartyResult,
+    parseRecords,
+    partyLabel as gameLabel,
+    recordLine,
+    strokeStyle,
+  } from "../../lib/games/partyResults";
+  import type { PartyResult, RecordLine } from "../../lib/games/partyResults";
   import { app, findUser } from "../../lib/store";
   import Icon from "../Icon.svelte";
 
@@ -40,7 +52,9 @@
     pgn: string | null;
   };
   type PokerSummary = { kind: "poker"; hands: number; solo: boolean; ranking: Seated[]; small: number; stack: number };
+  type Meta = { activityId: string; channelId: Id; guildId: Id | null; records: RecordLine[] };
   type Card =
+    | { status: "games"; sessionId: Id; live: boolean; result: PartyResult }
     | { status: "poker"; sessionId: Id; live: boolean; poker: PokerSummary }
     | { status: "loading" }
     | { status: "offline" }
@@ -50,7 +64,11 @@
 
   let { resultId }: Props = $props();
 
+  const EXCERPT_PAGES = 6;
+  const EXCERPT_VIEWBOX = `0 0 ${BOARD_WIDTH} ${BOARD_HEIGHT}`;
+
   let card = $state<Card>({ status: "loading" });
+  let meta = $state<Meta | null>(null);
   let busy = $state(false);
   let note = $state<string | null>(null);
 
@@ -79,7 +97,7 @@
     };
   }
 
-  function isDuel(value: Summary | Party | PokerSummary): value is Summary {
+  function isDuel(value: Summary | Party | PokerSummary | PartyResult): value is Summary {
     return value.kind === "connect4" || value.kind === "chess";
   }
 
@@ -104,10 +122,13 @@
     return entry.bot !== null ? entry.bot.label : entry.userId !== null ? nameOf(entry.userId) : "Joueur";
   }
 
-  function parse(value: unknown): Summary | Party | PokerSummary | null {
+  function parse(value: unknown): Summary | Party | PokerSummary | PartyResult | null {
     const raw = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
     if (raw === null) {
       return null;
+    }
+    if (raw.kind === "codenames" || raw.kind === "gartic" || raw.kind === "petitbac") {
+      return parsePartyResult(raw);
     }
     if (raw.kind === "poker") {
       return parsePoker(raw);
@@ -149,19 +170,32 @@
 
   async function load(target: Id): Promise<void> {
     card = { status: "loading" };
+    meta = null;
     try {
-      const body = await request<{ result?: { session_id?: Id; summary?: unknown; created_at?: number } | null; live?: boolean }>(
-        "GET",
-        `/activities/results/${idSegment(target)}`,
-      );
+      const body = await request<{
+        result?: { session_id?: Id; activity_id?: string; channel_id?: Id; guild_id?: Id | null; summary?: unknown; created_at?: number } | null;
+        live?: boolean;
+      }>("GET", `/activities/results/${idSegment(target)}`);
       const summary = parse(body.result?.summary);
       if (target !== resultId) {
         return;
       }
       const sessionId = body.result?.session_id;
       const live = body.live === true;
+      const found = body.result;
+      if (found !== null && found !== undefined && typeof found.activity_id === "string" && typeof found.channel_id === "string") {
+        const raw = typeof found.summary === "object" && found.summary !== null ? (found.summary as Record<string, unknown>) : {};
+        meta = {
+          activityId: found.activity_id,
+          channelId: found.channel_id,
+          guildId: typeof found.guild_id === "string" ? found.guild_id : null,
+          records: parseRecords(raw.records),
+        };
+      }
       if (summary === null || typeof sessionId !== "string") {
         card = { status: "missing" };
+      } else if (summary.kind === "codenames" || summary.kind === "gartic" || summary.kind === "petitbac") {
+        card = { status: "games", sessionId, live, result: summary };
       } else if (summary.kind === "poker") {
         card = { status: "poker", sessionId, live, poker: summary };
       } else if (!isDuel(summary)) {
@@ -207,8 +241,8 @@
     return `Quiz · ${party.count} question${party.count > 1 ? "s" : ""}${origin}`;
   }
 
-  function partyHeadline(party: Party): string {
-    const winners = party.ranking.filter((row) => row.rank === 1);
+  function partyHeadline(ranking: Ranked[]): string {
+    const winners = ranking.filter((row) => row.rank === 1);
     if (winners.length === 0) {
       return "Partie terminée";
     }
@@ -216,16 +250,6 @@
       return `Égalité en tête : ${winners.map((row) => nameOf(row.userId)).join(", ")}`;
     }
     return `${nameOf(winners[0]?.userId ?? "")} remporte la partie`;
-  }
-
-  async function join(sessionId: Id): Promise<void> {
-    if (busy) {
-      return;
-    }
-    busy = true;
-    note = null;
-    note = await openActivity(sessionId, "player");
-    busy = false;
   }
 
   function recordOf(sessionId: Id, waitMs: number): Promise<GameRecord | null> {
@@ -272,6 +296,63 @@
     }
   }
 
+  function hostOf(sessionId: Id): Id | null {
+    const known = $activitySessions[sessionId]?.host_id;
+    if (known !== undefined) {
+      return known;
+    }
+    const channel = meta === null ? [] : ($channelActivities[meta.channelId] ?? []);
+    return channel.find((entry) => entry.session_id === sessionId)?.host_id ?? null;
+  }
+
+  async function again(sessionId: Id): Promise<void> {
+    if (busy) {
+      return;
+    }
+    busy = true;
+    note = null;
+    const issue = await openActivity(sessionId, "player");
+    if (issue !== null) {
+      busy = false;
+      note = issue;
+      return;
+    }
+    if (get(activitySessions)[sessionId]?.host_id === selfId) {
+      const record = get(gameRecords)[sessionId] ?? (await recordOf(sessionId, 3_000));
+      if (record?.view.phase === "match_over") {
+        sendGameAction(sessionId, { type: "rematch" });
+      }
+    }
+    busy = false;
+  }
+
+  async function replay(): Promise<void> {
+    if (busy || meta === null) {
+      return;
+    }
+    busy = true;
+    note = null;
+    const target = meta;
+    const channel = $app.channels.find((entry) => entry.id === target.channelId);
+    const outcome = await launchActivity(
+      { channelId: target.channelId, guildId: target.guildId, title: channel?.name ?? "ce salon", voice: channel?.kind === "voice" },
+      target.activityId,
+      false,
+    );
+    busy = false;
+    if (outcome.status !== "launched") {
+      note = outcome.message;
+    }
+  }
+
+  function sidesOf(result: { mode: "versus" | "coop" }): Team[] {
+    return result.mode === "coop" ? ["red"] : ["red", "blue"];
+  }
+
+  function unitOf(activityId: string): string {
+    return activityId === "rcord:poker" ? "jetons" : "points";
+  }
+
   async function watch(sessionId: Id): Promise<void> {
     if (busy) {
       return;
@@ -311,6 +392,43 @@
   });
 </script>
 
+{#snippet replayButton()}
+  <button type="button" class="button-primary ui-compact" disabled={busy || meta === null} data-testid="game-result-replay" onclick={() => void replay()}>
+    <Icon name="replay" size={14} /> Rejouer
+  </button>
+{/snippet}
+
+{#snippet liveButton(sessionId: Id, joinLabel: string)}
+  {@const hosting = hostOf(sessionId) === selfId}
+  <button
+    type="button"
+    class={hosting ? "button-primary ui-compact" : "button-quiet ui-compact"}
+    disabled={busy}
+    data-testid={hosting ? "game-result-rematch" : "game-result-join"}
+    onclick={() => void again(sessionId)}
+  >
+    {#if hosting}
+      <Icon name="replay" size={14} /> Rejouer
+    {:else}
+      {joinLabel}
+    {/if}
+  </button>
+{/snippet}
+
+{#snippet recordsList()}
+  {#if meta !== null && meta.records.length > 0}
+    {@const unit = unitOf(meta.activityId)}
+    <ul class="records" aria-label="Records battus" data-testid="game-result-records">
+      {#each meta.records as record (record.userId)}
+        <li class:server={record.server}>
+          <Icon name="star" size={12} />
+          <span>{recordLine(record, nameOf(record.userId), unit)}</span>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+{/snippet}
+
 <article class="card" aria-label="Résultat de partie" data-testid="game-result-card" data-status={card.status}>
   {#if card.status === "loading"}
     <p class="detail" role="status">Chargement du résultat…</p>
@@ -318,6 +436,98 @@
     <p class="detail" role="status" data-testid="game-result-offline">Résultat indisponible hors ligne : reconnectez-vous puis réessayez.</p>
   {:else if card.status === "missing"}
     <p class="detail" role="status" data-testid="game-result-missing">Ce résultat n'existe plus ou ce salon ne vous est pas accessible.</p>
+  {:else if card.status === "games"}
+    {@const result = card.result}
+    <div class="head">
+      <span class="glyph" aria-hidden="true"><Icon name={result.kind === "codenames" ? "key" : result.kind === "gartic" ? "notebook" : "file"} size={20} /></span>
+      <div class="titles">
+        <p class="label">{gameLabel(result)}</p>
+        {#if result.kind === "codenames"}
+          <p class="lead" data-testid="game-result-headline">{resultHeadline(result.mode, result.winner)}</p>
+          <p class="detail">{resultDetail(result.reason, result.clues, result.turns)}</p>
+        {:else if result.kind === "petitbac"}
+          <p class="lead" data-testid="game-result-headline">{result.solo ? "Contre-la-montre terminé" : partyHeadline(result.ranking)}</p>
+        {:else}
+          <p class="lead" data-testid="game-result-headline">
+            {result.notebook !== null && result.notebook.owner !== null ? `Carnet de ${nameOf(result.notebook.owner)}` : "Album terminé"}
+          </p>
+          <p class="detail">{result.players.length} joueur{result.players.length > 1 ? "s" : ""}</p>
+        {/if}
+      </div>
+    </div>
+    {#if result.kind === "codenames"}
+      <div class="scores" data-testid="game-result-scores">
+        {#each sidesOf(result) as team (team)}
+          <span class="contender team" class:winner={result.winner === team} data-team={team}>
+            <svg class="mark" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+              {#if team === "red"}
+                <circle cx="6" cy="6" r="5" />
+              {:else}
+                <path d="M6 1 11 6 6 11 1 6Z" />
+              {/if}
+            </svg>
+            <span class="name">
+              {result.mode === "coop" ? "Équipe" : `Équipe ${TEAM_LABELS[team]}`} : {result.teams[team].map((member) => nameOf(member)).join(", ") || "personne"}
+            </span>
+            {#if result.remaining !== null}
+              <span class="points" aria-label={`${result.remaining[team]} agent${result.remaining[team] > 1 ? "s" : ""} restant${result.remaining[team] > 1 ? "s" : ""}`}>{result.remaining[team]}</span>
+            {/if}
+          </span>
+        {/each}
+      </div>
+    {:else if result.kind === "petitbac"}
+      <ol class="podium" aria-label="Classement" data-testid="game-result-podium">
+        {#each result.ranking.slice(0, 5) as row (row.userId)}
+          <li class:first={row.rank === 1}>
+            <span class="place">{row.rank}</span>
+            {#if row.rank === 1}
+              <Icon name="crown" size={12} />
+            {/if}
+            <span class="name">{nameOf(row.userId)}</span>
+            <span class="points">{row.score} pts</span>
+          </li>
+        {/each}
+      </ol>
+    {:else if result.notebook !== null}
+      {@const pages = result.notebook.pages}
+      <ol class="excerpt" aria-label="Extrait du carnet" data-testid="game-result-notebook">
+        {#each pages.slice(0, EXCERPT_PAGES) as page, index (index)}
+          {@const author = page.author === null ? "Joueur" : nameOf(page.author)}
+          <li class="excerpt-page" data-task={page.task}>
+            <span class="by">{index + 1}. {author}</span>
+            {#if page.task === "write"}
+              <p class="said">{page.blank ? "(page restée blanche)" : `« ${page.text} »`}</p>
+            {:else if page.blank}
+              <p class="said">(dessin resté blanc)</p>
+            {:else}
+              <svg class="sketch" viewBox={EXCERPT_VIEWBOX} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`Dessin de ${author}`}>
+                <rect width="100%" height="100%" fill={page.background} />
+                {#each page.strokes as stroke, at (at)}
+                  {@const style = strokeStyle(stroke, page.background)}
+                  <path d={stroke.path} fill="none" stroke={style.color} stroke-width={style.width} stroke-opacity={style.opacity} stroke-linecap="round" stroke-linejoin="round" />
+                {/each}
+              </svg>
+            {/if}
+          </li>
+        {/each}
+      </ol>
+      {#if pages.length > EXCERPT_PAGES}
+        <p class="detail">et {pages.length - EXCERPT_PAGES} autre{pages.length - EXCERPT_PAGES > 1 ? "s" : ""} page{pages.length - EXCERPT_PAGES > 1 ? "s" : ""}</p>
+      {/if}
+    {:else}
+      <p class="detail" data-testid="game-result-no-notebook">L'hôte n'a pas publié de carnet : les dessins restent dans la partie.</p>
+    {/if}
+    {@render recordsList()}
+    <div class="actions">
+      {#if card.live}
+        {@render liveButton(card.sessionId, "Rejoindre la partie")}
+      {:else}
+        {@render replayButton()}
+      {/if}
+    </div>
+    {#if note !== null}
+      <p class="detail" role="status" data-testid="game-result-note">{note}</p>
+    {/if}
   {:else if card.status === "poker"}
     {@const poker = card.poker}
     {@const top = poker.ranking[0] ?? null}
@@ -344,14 +554,14 @@
     {#if poker.ranking.length > 5}
       <p class="detail">et {poker.ranking.length - 5} autre{poker.ranking.length - 5 > 1 ? "s" : ""} place{poker.ranking.length - 5 > 1 ? "s" : ""}</p>
     {/if}
-    {#if card.live}
-      {@const sessionId = card.sessionId}
-      <div class="actions">
-        <button type="button" class="button-quiet ui-compact" disabled={busy} data-testid="game-result-join" onclick={() => void join(sessionId)}>
-          Rejoindre la table
-        </button>
-      </div>
-    {/if}
+    {@render recordsList()}
+    <div class="actions">
+      {#if card.live}
+        {@render liveButton(card.sessionId, "Rejoindre la table")}
+      {:else}
+        {@render replayButton()}
+      {/if}
+    </div>
     {#if note !== null}
       <p class="detail" role="status" data-testid="game-result-note">{note}</p>
     {/if}
@@ -361,7 +571,7 @@
       <span class="glyph" aria-hidden="true"><Icon name={party.kind === "sketch" ? "image" : "graduation"} size={20} /></span>
       <div class="titles">
         <p class="label">{partyLabel(party)}</p>
-        <p class="lead" data-testid="game-result-headline">{partyHeadline(party)}</p>
+        <p class="lead" data-testid="game-result-headline">{partyHeadline(party.ranking)}</p>
       </div>
     </div>
     <ol class="podium" aria-label="Classement" data-testid="game-result-podium">
@@ -379,14 +589,14 @@
     {#if party.ranking.length > 5}
       <p class="detail">et {party.ranking.length - 5} autre{party.ranking.length - 5 > 1 ? "s" : ""} joueur{party.ranking.length - 5 > 1 ? "s" : ""}</p>
     {/if}
-    {#if card.live}
-      {@const sessionId = card.sessionId}
-      <div class="actions">
-        <button type="button" class="button-quiet ui-compact" disabled={busy} data-testid="game-result-join" onclick={() => void join(sessionId)}>
-          Rejoindre la table
-        </button>
-      </div>
-    {/if}
+    {@render recordsList()}
+    <div class="actions">
+      {#if card.live}
+        {@render liveButton(card.sessionId, "Rejoindre la table")}
+      {:else}
+        {@render replayButton()}
+      {/if}
+    </div>
     {#if note !== null}
       <p class="detail" role="status" data-testid="game-result-note">{note}</p>
     {/if}
@@ -433,6 +643,7 @@
         {/each}
       </ol>
     {/if}
+    {@render recordsList()}
     <div class="actions">
       {#if card.live && seated}
         {@const sessionId = card.sessionId}
@@ -444,6 +655,8 @@
         <button type="button" class="button-quiet ui-compact" disabled={busy} data-testid="game-result-watch" onclick={() => void watch(sessionId)}>
           Regarder la table
         </button>
+      {:else}
+        {@render replayButton()}
       {/if}
       {#if summary.pgn !== null}
         <button type="button" class="button-quiet ui-compact" data-testid="game-result-pgn" onclick={() => download(summary)}>
@@ -591,6 +804,73 @@
   }
   .podium .points {
     font-size: var(--rcord-font-size-sm);
+  }
+  .mark {
+    flex: none;
+    fill: currentColor;
+  }
+  .contender.team[data-team="red"] .mark {
+    color: var(--rcord-text-danger);
+  }
+  .contender.team[data-team="blue"] .mark {
+    color: var(--rcord-text-link);
+  }
+  .records {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .records li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--rcord-text-normal);
+    font-size: var(--rcord-font-size-xs);
+    font-variant-numeric: tabular-nums;
+  }
+  .records li.server {
+    color: var(--rcord-text-strong);
+    font-weight: var(--rcord-font-weight-semibold);
+  }
+  .excerpt {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .excerpt-page {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    padding: 6px;
+    border-radius: var(--rcord-radius-md);
+    background-color: var(--rcord-surface-inset);
+  }
+  .by {
+    overflow: hidden;
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-2xs);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .said {
+    color: var(--rcord-text-normal);
+    font-size: var(--rcord-font-size-xs);
+    font-style: italic;
+    overflow-wrap: anywhere;
+  }
+  .sketch {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--rcord-radius-sm);
   }
   .place {
     min-width: 2ch;

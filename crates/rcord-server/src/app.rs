@@ -309,6 +309,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::whiteboard::routes())
         .merge(api::activities::routes())
         .merge(api::activity_apps::routes())
+        .merge(api::activity_stats::routes())
         .merge(api::app_media::routes())
         .merge(api::applications::routes())
         .merge(crate::official_bot::routes())

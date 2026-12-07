@@ -351,7 +351,7 @@
 
 <style>
   .lightbox {
-    z-index: 60;
+    z-index: calc(var(--z-modal) + 30);
     padding: 0;
   }
   .shade {

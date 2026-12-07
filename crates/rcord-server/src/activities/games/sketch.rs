@@ -1,17 +1,15 @@
 use super::clock::millis;
-use super::{GameEffect, GameEngine, Table};
+use super::ink::{Ink, InkLimits};
+use super::{scored, GameEffect, GameEngine, Table};
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 use rand::{Rng, SeedableRng};
 use rcord_proto::activity::{ActivityPhase, GameError};
 use rcord_proto::ids::UserId;
-use rcord_proto::whiteboard::{
-    is_board_color, validated_op, WhiteboardOp, WHITEBOARD_POINTS_PER_STROKE,
-};
 use rcord_proto::wordplay::{fold_guess, within_one};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -34,6 +32,12 @@ pub const CANVAS_POINTS_MAX: usize = 30_000;
 pub const CANVAS_ITEMS_MAX: usize = 2_000;
 pub const OPS_MAX: usize = 6_000;
 pub const FEED_MAX: usize = 1_500;
+const CANVAS_LIMITS: InkLimits = InkLimits {
+    per_action: OPS_PER_ACTION,
+    points: CANVAS_POINTS_MAX,
+    items: CANVAS_ITEMS_MAX,
+    ops: OPS_MAX,
+};
 pub const GUESS_BASE: u32 = 50;
 pub const GUESS_SPEED: u32 = 450;
 pub const DEFAULT_BACKGROUND: &str = "#ffffff";
@@ -268,12 +272,8 @@ struct Turn {
     found: Vec<(UserId, u32)>,
     guessers: usize,
     journal: Vec<Entry>,
-    ops: usize,
     feed: usize,
-    strokes: HashMap<String, usize>,
-    removed: HashSet<String>,
-    points: usize,
-    background: String,
+    ink: Ink,
     votes: HashMap<UserId, bool>,
     drawer_points: u32,
     ended: Option<&'static str>,
@@ -497,12 +497,8 @@ impl Sketch {
             found: Vec::new(),
             guessers: 0,
             journal: Vec::new(),
-            ops: 0,
             feed: 0,
-            strokes: HashMap::new(),
-            removed: HashSet::new(),
-            points: 0,
-            background,
+            ink: Ink::new(&background),
             votes: HashMap::new(),
             drawer_points: 0,
             ended: None,
@@ -606,8 +602,17 @@ impl Sketch {
             GameEffect::Public,
             GameEffect::Phase(ActivityPhase::Finished),
         ];
-        if self.options.announce && !self.solo && !self.scores.is_empty() {
-            effects.push(GameEffect::Concluded(self.summary_value(table)));
+        if !self.solo && !self.scores.is_empty() {
+            let entries: Vec<(UserId, i64)> = self
+                .scores
+                .iter()
+                .map(|score| (score.user_id, i64::from(score.score)))
+                .collect();
+            effects.extend(GameEffect::concluded(
+                self.summary_value(table),
+                self.options.announce,
+                scored(&entries),
+            ));
         }
         effects
     }
@@ -802,85 +807,7 @@ impl Sketch {
         if turn.drawer != user_id {
             return Err(GameError::NotDrawer);
         }
-        let ops = action
-            .get("ops")
-            .and_then(Value::as_array)
-            .filter(|ops| !ops.is_empty() && ops.len() <= OPS_PER_ACTION)
-            .ok_or(GameError::Malformed)?;
-        let mut accepted: Vec<Value> = Vec::with_capacity(ops.len());
-        let mut points = turn.points;
-        let mut strokes = turn.strokes.clone();
-        let mut removed = turn.removed.clone();
-        let mut background = None;
-        for raw in ops {
-            if raw.get("kind").and_then(Value::as_str) == Some("restore") {
-                let id = raw
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .filter(|id| removed.contains(*id))
-                    .ok_or(GameError::Malformed)?;
-                removed.remove(id);
-                accepted.push(json!({ "kind": "restore", "id": id }));
-                continue;
-            }
-            if raw.get("kind").and_then(Value::as_str) == Some("background") {
-                let color = raw
-                    .get("color")
-                    .and_then(Value::as_str)
-                    .filter(|color| is_board_color(color))
-                    .ok_or(GameError::Malformed)?;
-                background = Some(color.to_ascii_lowercase());
-                accepted.push(json!({ "kind": "background", "color": color.to_ascii_lowercase() }));
-                continue;
-            }
-            let op: WhiteboardOp =
-                serde_json::from_value(raw.clone()).map_err(|_| GameError::Malformed)?;
-            validated_op(&op).map_err(|_| GameError::Malformed)?;
-            match &op {
-                WhiteboardOp::Stroke {
-                    id, points: chunk, ..
-                } => {
-                    if removed.contains(id) {
-                        return Err(GameError::Malformed);
-                    }
-                    let known = strokes.len();
-                    let drawn = strokes.entry(id.clone()).or_insert(0);
-                    if *drawn == 0 && known >= CANVAS_ITEMS_MAX {
-                        return Err(GameError::CanvasFull);
-                    }
-                    *drawn += chunk.len();
-                    if *drawn > WHITEBOARD_POINTS_PER_STROKE {
-                        return Err(GameError::CanvasFull);
-                    }
-                    points += chunk.len();
-                    if points > CANVAS_POINTS_MAX {
-                        return Err(GameError::CanvasFull);
-                    }
-                }
-                WhiteboardOp::Remove { id } => {
-                    if !strokes.contains_key(id) || !removed.insert(id.clone()) {
-                        return Err(GameError::Malformed);
-                    }
-                }
-                WhiteboardOp::Clear => removed.clear(),
-                WhiteboardOp::Shape { .. }
-                | WhiteboardOp::Text { .. }
-                | WhiteboardOp::Cursor { .. } => {
-                    return Err(GameError::Malformed);
-                }
-            }
-            accepted.push(serde_json::to_value(&op).map_err(|_| GameError::Malformed)?);
-        }
-        if turn.ops + accepted.len() > OPS_MAX {
-            return Err(GameError::CanvasFull);
-        }
-        turn.points = points;
-        turn.strokes = strokes;
-        turn.removed = removed;
-        if let Some(color) = background {
-            turn.background = color;
-        }
-        turn.ops += accepted.len();
+        let accepted = turn.ink.absorb(action.get("ops"), CANVAS_LIMITS)?;
         for op in accepted {
             turn.journal.push(Entry {
                 value: json!({ "t": "op", "op": op }),
@@ -1077,9 +1004,9 @@ impl Sketch {
                 "found": turn.found.iter().map(|(finder, points)| json!({ "user_id": finder, "points": points })).collect::<Vec<_>>(),
                 "you_found": turn.has_found(viewer),
                 "guessers": turn.guessers,
-                "background": turn.background,
-                "points": turn.points,
-                "items": turn.strokes.len(),
+                "background": turn.ink.background,
+                "points": turn.ink.points,
+                "items": turn.ink.strokes.len(),
                 "votes": { "up": up, "down": down },
                 "your_vote": turn.votes.get(&viewer),
                 "drawer_points": if turn.stage == Stage::Recap { Some(turn.drawer_points) } else { None },
@@ -1577,7 +1504,7 @@ mod tests {
                 .apply(ALICE, &json!({ "type": "draw", "ops": ops }), &at)
                 .expect("draw");
             drawn += OPS_PER_ACTION;
-            if sketch.turn.as_ref().map_or(0, |turn| turn.points) + OPS_PER_ACTION * 30
+            if sketch.turn.as_ref().map_or(0, |turn| turn.ink.points) + OPS_PER_ACTION * 30
                 > CANVAS_POINTS_MAX
             {
                 break;
@@ -1896,8 +1823,8 @@ mod tests {
             }
             now += Duration::from_secs(91);
             for effect in sketch.tick(&crowd(now)) {
-                if let GameEffect::Concluded(summary) = effect {
-                    concluded = Some(summary);
+                if let GameEffect::Concluded(ending) = effect {
+                    concluded = Some(ending.summary);
                 }
             }
             if sketch.phase == Phase::Over {

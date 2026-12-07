@@ -1,5 +1,5 @@
 use crate::common;
-use futures_util::{SinkExt, StreamExt};
+use crate::common::{connect_async, GatewaySocket};
 use rcord_db::Db;
 use rcord_proto::activity::ACTIVITY_PAYLOAD_MAX_BYTES;
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
@@ -12,11 +12,10 @@ use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+type Socket = GatewaySocket;
 
 const SECRET: &str = "0123456789abcdef0123456789abcdef";
 const PASSWORD: &str = "j53a correct horse battery";

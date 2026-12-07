@@ -152,7 +152,7 @@
   .scrim {
     position: fixed;
     inset: 0;
-    z-index: 40;
+    z-index: calc(var(--z-modal) + 10);
     border: 0;
     background: var(--overlay);
   }
@@ -161,7 +161,7 @@
     position: fixed;
     top: 50%;
     left: 50%;
-    z-index: 41;
+    z-index: calc(var(--z-modal) + 11);
     box-sizing: border-box;
     width: min(440px, calc(100vw - 32px));
     max-height: calc(100vh - 32px);

@@ -286,6 +286,10 @@ fn encoded_len(value: &Value) -> usize {
 }
 
 pub async fn record_result(state: AppState, conclusion: Conclusion) {
+    let records = super::activity_stats::record_stats(&state, &conclusion).await;
+    if !conclusion.announce {
+        return;
+    }
     let channel_id = conclusion.place.channel_id;
     if state
         .throttle(
@@ -299,6 +303,9 @@ pub async fn record_result(state: AppState, conclusion: Conclusion) {
         return;
     }
     let mut summary = conclusion.summary;
+    if let (Some(records), Some(object)) = (records, summary.as_object_mut()) {
+        object.insert("records".into(), records);
+    }
     if conclusion.activity_id == CHESS_ACTIVITY {
         let names = player_names(&state, &summary).await;
         if let (Some(pgn), Some(object)) =
@@ -311,6 +318,8 @@ pub async fn record_result(state: AppState, conclusion: Conclusion) {
         if let Some(object) = summary.as_object_mut() {
             object.remove("pgn");
             object.remove("record");
+            object.remove("notebook");
+            object.remove("records");
         }
     }
     let result = GameResult {

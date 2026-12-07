@@ -4,7 +4,7 @@ use super::eval::Made;
 use super::hand::{Flow, Hand, Logged, Move, Positions, Seating};
 use super::pots::Award;
 use crate::activities::games::bots::{BotAnswer, BotJob, BotRequest};
-use crate::activities::games::{GameEffect, GameEngine, Table};
+use crate::activities::games::{GameEffect, GameEngine, Standing, Table};
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 use rand::{Rng, SeedableRng};
@@ -849,8 +849,23 @@ impl Poker {
             GameEffect::Public,
             GameEffect::Phase(ActivityPhase::Finished),
         ];
-        if self.options.announce && self.hand_no > 0 {
-            effects.push(GameEffect::Concluded(self.summary_value(table)));
+        if self.hand_no > 0 {
+            let standings: Vec<Standing> = self
+                .seats
+                .iter()
+                .filter_map(|seat| {
+                    seat.human().map(|user_id| Standing {
+                        user_id,
+                        won: seat.rank == Some(1),
+                        score: None,
+                    })
+                })
+                .collect();
+            effects.extend(GameEffect::concluded(
+                self.summary_value(table),
+                self.options.announce,
+                standings,
+            ));
         }
         effects
     }

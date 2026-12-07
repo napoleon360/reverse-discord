@@ -212,7 +212,7 @@
 
 <style>
   .bot-modal-layer {
-    z-index: 1050;
+    z-index: calc(var(--z-modal) + 70);
   }
   .bot-modal {
     width: min(460px, 100%);

@@ -4,6 +4,7 @@
   import { CINEMA_IDLE_MS, IdleTimer, pointerMoved, qualityBadge, streamTitle } from "../lib/cinema";
   import type { Point } from "../lib/cinema";
   import { displayName } from "../lib/format";
+  import { FullscreenSwitch } from "../lib/fullscreen";
   import {
     app,
     enableStreamSound,
@@ -52,6 +53,7 @@
   let root = $state<HTMLDivElement | null>(null);
   let idle = $state(false);
   let fullscreen = $state(false);
+  let windowed = $state(false);
   let measure = $state<Measure | null>(null);
   let lastPoint: Point | null = null;
   let lastPress = Number.NEGATIVE_INFINITY;
@@ -64,6 +66,12 @@
     undefined,
     () => root === null || root.querySelector('[data-cinema-bar] [aria-expanded="true"]') === null,
   );
+
+  const screen = new FullscreenSwitch((mode) => {
+    fullscreen = mode !== "off";
+    windowed = mode === "window";
+    timer.wake();
+  });
 
   const entries = $derived(new Map($app.watching.map((entry) => [streamKey(entry.userId, entry.source), entry])));
   const keys = $derived([...entries.keys()]);
@@ -115,18 +123,12 @@
     if (root === null) {
       return;
     }
-    if (document.fullscreenElement === root) {
-      await document.exitFullscreen().catch(() => undefined);
-    } else if (typeof root.requestFullscreen === "function") {
-      await root.requestFullscreen().catch(() => undefined);
-    }
+    await screen.toggle(root);
     timer.wake();
   }
 
   async function minimize(): Promise<void> {
-    if (document.fullscreenElement === root) {
-      await document.exitFullscreen().catch(() => undefined);
-    }
+    await screen.exit();
     minimizeStage();
   }
 
@@ -223,7 +225,7 @@
     if (event.key === "Escape" && fullscreen) {
       event.preventDefault();
       event.stopPropagation();
-      void document.exitFullscreen().catch(() => undefined);
+      void screen.exit();
     }
   }
 
@@ -304,12 +306,15 @@
 
   onMount(() => {
     const sync = (): void => {
-      fullscreen = root !== null && document.fullscreenElement === root;
+      screen.sync();
       timer.wake();
     };
     document.addEventListener("fullscreenchange", sync);
     timer.wake();
-    return () => document.removeEventListener("fullscreenchange", sync);
+    return () => {
+      document.removeEventListener("fullscreenchange", sync);
+      void screen.exit();
+    };
   });
 
   onDestroy(() => {
@@ -479,6 +484,7 @@
 <div
   class="cinema-root"
   class:fullscreen
+  class:windowed
   bind:this={root}
   data-testid="cinema"
   data-idle={idle ? "true" : "false"}
@@ -517,6 +523,12 @@
   }
   .cinema-root:fullscreen {
     background-color: var(--rcord-surface-stage);
+  }
+  .cinema-root.windowed {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-fullscreen);
+    overflow: hidden;
   }
   .screen {
     position: relative;

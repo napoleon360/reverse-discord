@@ -31,6 +31,7 @@ export const DRIFT_TOLERANCE_SECS = 1.5;
 export const PLAYER_ORIGIN = "https://www.youtube-nocookie.com";
 export const PLAYER_STATE = { unstarted: -1, ended: 0, playing: 1, paused: 2, buffering: 3, cued: 5 } as const;
 export const WATCH_VOLUME_KEY = "rcord.watch.volume";
+export const WATCH_CAPTIONS_KEY = "rcord.watch.captions";
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 
@@ -178,7 +179,7 @@ export function syncStep(
   return { seek, play };
 }
 
-export function playerSrc(videoId: string, origin: string, startSecs: number): string {
+export function playerSrc(videoId: string, origin: string, startSecs: number, captions = false): string {
   if (!VIDEO_ID.test(videoId)) {
     throw new Error("invalid YouTube video id");
   }
@@ -193,6 +194,7 @@ export function playerSrc(videoId: string, origin: string, startSecs: number): s
     modestbranding: "1",
     autoplay: "1",
     start: String(start),
+    cc_load_policy: captions ? "1" : "0",
   });
   return `${PLAYER_ORIGIN}/embed/${videoId}?${query.toString()}`;
 }
@@ -236,6 +238,46 @@ export function readPlayerMessage(data: unknown): PlayerInfo | null {
     title: typeof video?.title === "string" && video.title !== "" ? video.title : null,
     ready,
   };
+}
+
+export function readCaptions(raw: string | null): boolean {
+  return raw === "on";
+}
+
+export function captionCommands(on: boolean): [string, unknown[]][] {
+  return on
+    ? [
+        ["loadModule", ["captions"]],
+        ["loadModule", ["cc"]],
+        ["setOption", ["captions", "reload", true]],
+      ]
+    : [
+        ["setOption", ["captions", "track", {}]],
+        ["unloadModule", ["captions"]],
+        ["unloadModule", ["cc"]],
+      ];
+}
+
+export function readCaptionTracks(data: unknown): boolean | null {
+  let parsed: unknown = data;
+  if (typeof data === "string") {
+    try {
+      parsed = JSON.parse(data);
+    } catch {
+      return null;
+    }
+  }
+  const message = record(parsed);
+  if (message === null || message.event !== "apiInfoDelivery") {
+    return null;
+  }
+  const info = record(message.info);
+  const lists = [info?.namespaces, info?.modules, info?.options].filter((entry): entry is unknown[] => Array.isArray(entry));
+  if (lists.length === 0) {
+    return null;
+  }
+  const names = lists.flat();
+  return names.includes("captions") || names.includes("cc");
 }
 
 export function readVolume(raw: string | null): number {

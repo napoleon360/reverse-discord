@@ -48,6 +48,25 @@ export type ActivityPlace = {
   voice: boolean;
 };
 
+export type LauncherContext = {
+  voice: { connected: boolean; guildId: Id | null; channelId: Id | null };
+  channels: ReadonlyArray<{ id: Id; name: string }>;
+};
+
+export function composerPlace(context: LauncherContext, channelId: Id, guildId: Id | null, title: string): ActivityPlace {
+  const { voice } = context;
+  if (voice.connected && voice.channelId !== null) {
+    if (guildId !== null && voice.guildId === guildId) {
+      const room = context.channels.find((entry) => entry.id === voice.channelId);
+      return { channelId: voice.channelId, guildId, title: room?.name ?? "votre salon vocal", voice: true };
+    }
+    if (guildId === null && voice.channelId === channelId) {
+      return { channelId, guildId: null, title, voice: true };
+    }
+  }
+  return { channelId, guildId, title, voice: false };
+}
+
 export const ACTIVITY_CARDS_MAX = 3;
 
 const LINK = /rcord:\/\/activity\/(\d{1,20})(?![\w/])/g;

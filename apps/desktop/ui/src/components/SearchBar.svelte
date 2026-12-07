@@ -344,7 +344,7 @@
     position: absolute;
     top: calc(100% + 6px);
     right: 0;
-    z-index: 25;
+    z-index: var(--z-popover);
     display: flex;
     flex-direction: column;
     gap: 2px;

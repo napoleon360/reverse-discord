@@ -703,7 +703,7 @@
     overflow-wrap: anywhere;
   }
   .top {
-    z-index: 60;
+    z-index: calc(var(--z-modal) + 30);
   }
   .panel {
     width: min(440px, 100%);

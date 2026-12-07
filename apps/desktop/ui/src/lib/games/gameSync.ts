@@ -6,10 +6,22 @@ export const CHESS_ACTIVITY = "rcord:chess";
 export const SKETCH_ACTIVITY = "rcord:sketch";
 export const TRIVIA_ACTIVITY = "rcord:trivia";
 export const POKER_ACTIVITY = "rcord:poker";
-export const GAME_ACTIVITIES: readonly string[] = [CONNECT4_ACTIVITY, CHESS_ACTIVITY, SKETCH_ACTIVITY, TRIVIA_ACTIVITY, POKER_ACTIVITY];
+export const CODENAMES_ACTIVITY = "rcord:codenames";
+export const GARTIC_ACTIVITY = "rcord:gartic";
+export const PETITBAC_ACTIVITY = "rcord:petitbac";
+export const GAME_ACTIVITIES: readonly string[] = [
+  CONNECT4_ACTIVITY,
+  CHESS_ACTIVITY,
+  SKETCH_ACTIVITY,
+  TRIVIA_ACTIVITY,
+  POKER_ACTIVITY,
+  CODENAMES_ACTIVITY,
+  GARTIC_ACTIVITY,
+  PETITBAC_ACTIVITY,
+];
 
-export type GameKind = "connect4" | "chess" | "sketch" | "trivia" | "poker";
-export type GamePhase = "lobby" | "playing" | "round_over" | "match_over";
+export type GameKind = "connect4" | "chess" | "sketch" | "trivia" | "poker" | "codenames" | "gartic" | "petitbac";
+export type GamePhase = "lobby" | "playing" | "round_over" | "reveal" | "match_over";
 export type Series = "single" | "bo3" | "bo5";
 export type Opening = "host" | "guest" | "random";
 
@@ -56,6 +68,7 @@ export type GameView = {
   bot_levels: BotLevel[];
   thinking: boolean;
   settings: Record<string, unknown>;
+  raw: Record<string, unknown>;
 };
 
 export type GameRecord = {
@@ -128,7 +141,7 @@ function parseLevels(value: unknown): BotLevel[] {
     }));
 }
 
-const KINDS: readonly GameKind[] = ["connect4", "chess", "sketch", "trivia", "poker"];
+const KINDS: readonly GameKind[] = ["connect4", "chess", "sketch", "trivia", "poker", "codenames", "gartic", "petitbac"];
 
 function parseRound(value: unknown): RoundResult | null {
   const raw = asObject(value);
@@ -150,7 +163,7 @@ export function parseView(value: unknown): GameView | null {
   if (raw === null || kind === undefined) {
     return null;
   }
-  const phases: GamePhase[] = ["lobby", "playing", "round_over", "match_over"];
+  const phases: GamePhase[] = ["lobby", "playing", "round_over", "reveal", "match_over"];
   const phase = phases.find((entry) => entry === raw.phase);
   if (phase === undefined) {
     return null;
@@ -184,7 +197,23 @@ export function parseView(value: unknown): GameView | null {
     bot_levels: parseLevels(raw.bot_levels),
     thinking: raw.thinking === true,
     settings: asObject(raw.options) ?? {},
+    raw,
   };
+}
+
+export function seatedIn(view: GameView | null | undefined, userId: Id | null): boolean {
+  if (view === null || view === undefined || userId === null) {
+    return false;
+  }
+  if (view.kind === "codenames") {
+    const seats = Array.isArray(view.raw.seats) ? view.raw.seats : [];
+    return seats.some((seat) => asObject(seat)?.user_id === userId);
+  }
+  if (view.kind === "gartic" || view.kind === "petitbac") {
+    const players = Array.isArray(view.raw.players) ? view.raw.players : [];
+    return players.includes(userId);
+  }
+  return view.you !== null;
 }
 
 export function mergeGameState(previous: GameRecord | undefined, payload: GameStatePayload, now: number): Merge | null {
@@ -287,6 +316,12 @@ const ERRORS: Record<string, string> = {
   nothing_to_review: "Aucune erreur à réviser : toutes les réponses étaient justes.",
   invalid_bet: "Montant refusé : choisissez une mise entre le minimum et votre tapis.",
   table_full: "La table est complète : 8 places au plus, robots compris.",
+  invalid_clue: "Indice refusé : un seul mot de 2 à 24 lettres, différent des mots encore cachés de la grille.",
+  not_your_team: "Ce n'est pas le tour de votre équipe.",
+  teams_unbalanced: "Équipes incomplètes : chaque équipe doit avoir un Maître-Espion et au moins un agent.",
+  invalid_answer: "Réponse refusée : vérifiez sa longueur et son contenu.",
+  invalid_categories: "Catégories refusées : 7 à 40 catégories de 2 à 32 caractères, sans doublon.",
+  not_ready: "Remplissez d'abord toute votre grille.",
 };
 
 export function describeGameError(error: string): string {
@@ -337,6 +372,10 @@ const ENDINGS: Record<string, string> = {
   aborted: "partie annulée",
   first_move_timeout: "premier coup non joué à temps",
   engine_failure: "le moteur du bot n'a pas répondu",
+  assassin: "l'assassin a été révélé",
+  agents: "tous les agents ont été trouvés",
+  turns: "les tours sont épuisés",
+  forfeit: "équipe incomplète",
 };
 
 export function endingText(reason: string): string {

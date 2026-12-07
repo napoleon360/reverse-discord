@@ -9,6 +9,7 @@
     app,
     clearError,
     enableNotifications,
+    hearsSpeech,
     setNotificationPreference,
     setPresenceStatus,
     signOut,
@@ -44,7 +45,7 @@
   const name = $derived(displayName(user));
   const picture = $derived(avatarPicture(user?.avatar_url, { motion: $motion, always: true }));
   const connected = $derived($app.voice.connected);
-  const speaking = $derived(user !== null && $app.speaking[user.id] === true);
+  const speaking = $derived(user !== null && hearsSpeech($app, user.id));
   const realtime = $derived(
     $app.gatewayStatus === "online"
       ? "connecté"

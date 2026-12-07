@@ -190,7 +190,7 @@
   .landing {
     position: fixed;
     inset: 0;
-    z-index: 45;
+    z-index: calc(var(--z-modal) + 15);
     display: flex;
     align-items: center;
     justify-content: center;

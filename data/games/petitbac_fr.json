@@ -1,0 +1,134 @@
+{
+  "version": 1,
+  "language": "fr",
+  "categories": [
+    {
+      "id": "prenom",
+      "name": "Prénom"
+    },
+    {
+      "id": "pays",
+      "name": "Pays"
+    },
+    {
+      "id": "ville",
+      "name": "Ville"
+    },
+    {
+      "id": "animal",
+      "name": "Animal"
+    },
+    {
+      "id": "fruit-ou-legume",
+      "name": "Fruit ou légume"
+    },
+    {
+      "id": "metier",
+      "name": "Métier"
+    },
+    {
+      "id": "objet",
+      "name": "Objet"
+    },
+    {
+      "id": "couleur",
+      "name": "Couleur"
+    },
+    {
+      "id": "marque",
+      "name": "Marque"
+    },
+    {
+      "id": "sport",
+      "name": "Sport"
+    },
+    {
+      "id": "plat-ou-dessert",
+      "name": "Plat ou dessert"
+    },
+    {
+      "id": "instrument-de-musique",
+      "name": "Instrument de musique"
+    },
+    {
+      "id": "personnage-celebre",
+      "name": "Personnage célèbre"
+    },
+    {
+      "id": "film-ou-serie",
+      "name": "Film ou série"
+    },
+    {
+      "id": "partie-du-corps",
+      "name": "Partie du corps"
+    },
+    {
+      "id": "vetement",
+      "name": "Vêtement"
+    },
+    {
+      "id": "moyen-de-transport",
+      "name": "Moyen de transport"
+    },
+    {
+      "id": "fleur-ou-plante",
+      "name": "Fleur ou plante"
+    },
+    {
+      "id": "boisson",
+      "name": "Boisson"
+    },
+    {
+      "id": "chanteur-ou-groupe",
+      "name": "Chanteur ou groupe"
+    },
+    {
+      "id": "personnage-de-fiction",
+      "name": "Personnage de fiction"
+    },
+    {
+      "id": "jeu-ou-jouet",
+      "name": "Jeu ou jouet"
+    },
+    {
+      "id": "ustensile-de-cuisine",
+      "name": "Ustensile de cuisine"
+    },
+    {
+      "id": "capitale",
+      "name": "Capitale"
+    },
+    {
+      "id": "fleuve-ou-riviere",
+      "name": "Fleuve ou rivière"
+    },
+    {
+      "id": "verbe",
+      "name": "Verbe"
+    },
+    {
+      "id": "adjectif",
+      "name": "Adjectif"
+    },
+    {
+      "id": "insecte",
+      "name": "Insecte"
+    },
+    {
+      "id": "dans-une-trousse",
+      "name": "Dans une trousse"
+    },
+    {
+      "id": "dans-une-salle-de-bains",
+      "name": "Dans une salle de bains"
+    },
+    {
+      "id": "metal-ou-matiere",
+      "name": "Métal ou matière"
+    },
+    {
+      "id": "heros-de-dessin-anime",
+      "name": "Héros de dessin animé"
+    }
+  ]
+}

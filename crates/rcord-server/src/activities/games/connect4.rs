@@ -550,7 +550,7 @@ mod tests {
         }
         assert!(last.contains(&GameEffect::Phase(ActivityPhase::Finished)));
         let concluded = last.iter().find_map(|effect| match effect {
-            GameEffect::Concluded(summary) => Some(summary.clone()),
+            GameEffect::Concluded(ending) => Some(ending.summary.clone()),
             _ => None,
         });
         let summary = concluded.expect("a summary for the card");
@@ -651,12 +651,23 @@ mod tests {
         assert_eq!(duel.state_for(ALICE, 0, &seated)["starter"], 1);
         assert!(duel.holds(BOB) && !duel.holds(CAROL));
         let resigned = act(&mut duel, BOB, json!({ "type": "resign" }), &seated);
-        assert!(
-            !resigned
-                .iter()
-                .any(|effect| matches!(effect, GameEffect::Concluded(_))),
-            "announce is off"
-        );
+        let ending = resigned
+            .iter()
+            .find_map(|effect| match effect {
+                GameEffect::Concluded(ending) => Some(ending.clone()),
+                _ => None,
+            })
+            .expect("a ranked ending even without a card");
+        assert!(!ending.announce, "announce is off");
+        assert!(ending.ranked());
+        assert!(ending
+            .standings
+            .iter()
+            .any(|standing| standing.user_id == ALICE && standing.won));
+        assert!(ending
+            .standings
+            .iter()
+            .any(|standing| standing.user_id == BOB && !standing.won));
         assert_eq!(duel.state_for(ALICE, 0, &seated)["concluded"]["winner"], 0);
         assert_eq!(
             duel.apply(ALICE, &json!({ "type": "resign" }), &seated),

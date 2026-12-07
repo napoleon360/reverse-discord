@@ -242,14 +242,14 @@ test("application tags are trimmed, deduplicated and bounded like the server doe
   assert.ok(proto.includes("pub const APP_TAG_MAX_CHARS: usize = 24;"));
 });
 
-test("the cinema bars hide after 2.5 s of stillness unless a control is hovered or a menu is open", () => {
-  assert.equal(CINEMA_IDLE_MS, 2500);
+test("the cinema bars hide after 3 s of stillness unless a control is hovered or a menu is open", () => {
+  assert.equal(CINEMA_IDLE_MS, 3000);
   const clock = new FakeClock();
   const changes: boolean[] = [];
   let menuOpen = false;
   const timer = new IdleTimer(CINEMA_IDLE_MS, (idle) => changes.push(idle), clock, () => !menuOpen);
   timer.wake();
-  clock.advance(2499);
+  clock.advance(2999);
   assert.equal(timer.isIdle, false);
   clock.advance(1);
   assert.equal(timer.isIdle, true);
@@ -259,14 +259,14 @@ test("the cinema bars hide after 2.5 s of stillness unless a control is hovered 
   clock.advance(10_000);
   assert.equal(timer.isIdle, false, "hovering the pill keeps the bars");
   timer.hold("pill", false);
-  clock.advance(2500);
+  clock.advance(3000);
   assert.equal(timer.isIdle, true);
   timer.wake();
   menuOpen = true;
   clock.advance(7_500);
   assert.equal(timer.isIdle, false, "an open menu keeps the bars");
   menuOpen = false;
-  clock.advance(2500);
+  clock.advance(3000);
   assert.equal(timer.isIdle, true);
   timer.hold("unknown", false);
   assert.equal(timer.isIdle, true, "releasing a hold that was never taken changes nothing");
@@ -440,7 +440,8 @@ test("the new views stay out of the startup bundle and respect the CSP", () => {
     assert.ok(!/(^|\s)\/\/\s/m.test(text.replace(/https?:\/\//g, "")), `${file}: line comment`);
   }
   const cinema = source("../src/components/CinemaStage.svelte");
-  assert.ok(cinema.includes("requestFullscreen"), "fullscreen targets the cinema container");
+  assert.ok(cinema.includes("screen.toggle(root)"), "fullscreen targets the cinema container");
+  assert.ok(source("../src/lib/fullscreen.ts").includes("requestFullscreen"), "the shared switch asks the browser first");
   assert.ok(!/video[^\n]*requestFullscreen/.test(source("../src/components/VoiceStage.svelte")));
   assert.ok(cinema.includes('"fullscreenchange"'));
 });

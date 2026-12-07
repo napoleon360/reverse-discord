@@ -423,6 +423,7 @@ export type GuildSection =
   | "onboarding"
   | "integrations"
   | "automations"
+  | "activities"
   | "export"
   | "profile"
   | "delete";
@@ -472,7 +473,10 @@ export function guildGroups(guildName: string, grants: GuildGrants): GuildNavGro
     integrations.push({ id: "integrations", label: "Webhooks & Bots", icon: "link" });
   }
   if (grants.manage) {
-    integrations.push({ id: "automations", label: "Automatisations", icon: "refresh" });
+    integrations.push(
+      { id: "automations", label: "Automatisations", icon: "refresh" },
+      { id: "activities", label: "Activités", icon: "gamepad" },
+    );
   }
   const access: GuildNavEntry[] = [
     { id: "members", label: "Membres", icon: "users" },

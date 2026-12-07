@@ -1,5 +1,5 @@
 use crate::common;
-use futures_util::{SinkExt, StreamExt};
+use crate::common::{connect_async, GatewaySocket};
 use rcord_db::Db;
 use rcord_proto::activity::{
     ACTIVITY_ACTION_LIMIT, ACTIVITY_GRACE_SECS, ACTIVITY_PAYLOAD_MAX_BYTES,
@@ -21,11 +21,10 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+type Socket = GatewaySocket;
 
 const SECRET: &str = "0123456789abcdef0123456789abcdef";
 const TOTP_KEY: &str = "j52-totp-sealing-key-0123456789abcdef";
@@ -595,7 +594,10 @@ async fn an_activity_is_launched_from_a_channel_joined_and_followed_in_real_time
             ("rcord:chess", "session"),
             ("rcord:sketch", "session"),
             ("rcord:trivia", "session"),
-            ("rcord:poker", "session")
+            ("rcord:poker", "session"),
+            ("rcord:codenames", "session"),
+            ("rcord:gartic", "session"),
+            ("rcord:petitbac", "session")
         ]
     );
     let (status, empty) = server.get("/activities/active", &bob).await;

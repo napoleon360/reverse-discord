@@ -6,6 +6,7 @@
   import {
     app,
     findUser,
+    hearsSpeech,
     inLocalSet,
     openProfile,
     setWhisper,
@@ -99,7 +100,7 @@
         suppressed: presence.suppressed === true,
         streaming: presence.streaming,
         video: presence.video,
-        speaking: $app.speaking[userId] === true && !presence.muted && !presence.serverMuted,
+        speaking: hearsSpeech($app, userId) && !presence.muted && !presence.serverMuted,
         whispering: $app.whisper.from.includes(userId),
         whispered: $app.whisper.targets.includes(userId),
         link: peer ?? null,

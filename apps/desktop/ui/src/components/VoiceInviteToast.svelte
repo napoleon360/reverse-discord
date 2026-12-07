@@ -75,7 +75,7 @@
     position: fixed;
     right: 16px;
     bottom: 16px;
-    z-index: 60;
+    z-index: var(--z-toast);
     display: flex;
     flex-direction: column;
     gap: 8px;

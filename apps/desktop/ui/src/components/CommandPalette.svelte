@@ -267,7 +267,7 @@
 
 <style>
   .top {
-    z-index: 40;
+    z-index: calc(var(--z-modal) + 10);
     align-items: flex-start;
     padding-top: 12vh;
   }

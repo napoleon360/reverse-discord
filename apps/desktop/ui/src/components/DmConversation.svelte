@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { activityLauncher } from "../lib/activityState";
+  import { activityLauncher, composerPlace } from "../lib/activityState";
   import type { DmChannel, DmMessage, Id, PollDraft, SendOptions, UploadTarget } from "../lib/api";
   import { openContextMenu, uiIntent } from "../lib/contextMenu";
   import { usableEmojis } from "../lib/emoji";
@@ -1024,7 +1024,7 @@
       onpoll={secret ? undefined : (draft: PollDraft) => postPoll({ kind: "dm", dmId: channel.id }, draft)}
       onactivity={channel.saved_notes === true || secret || official || botPeer !== null
         ? undefined
-        : () => activityLauncher.set({ channelId: channel.id, guildId: null, title, voice: false })}
+        : () => activityLauncher.set(composerPlace($app, channel.id, null, title))}
       ontyping={notifyDmTyping}
       onedit={secret ? undefined : () => editLastMessage("dm")}
       draftKey={secret ? "" : undefined}

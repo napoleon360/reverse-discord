@@ -114,10 +114,10 @@ async fn migration_0028_adds_empty_user_volumes_and_keeps_existing_preferences()
     let directory = scratch("migration");
     let db = migrated_from_0027(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 52);
+    assert_eq!(crate::pool::latest_migration(), 53);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        52
+        53
     );
     let copies: Vec<String> = std::fs::read_dir(directory.join("backups"))
         .map(|entries| {
@@ -130,7 +130,7 @@ async fn migration_0028_adds_empty_user_volumes_and_keeps_existing_preferences()
     assert!(
         copies
             .iter()
-            .any(|name| name.starts_with("pre-migration-0027-to-0052-")),
+            .any(|name| name.starts_with("pre-migration-0027-to-0053-")),
         "{copies:?}"
     );
     assert_eq!(

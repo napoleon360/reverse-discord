@@ -96,7 +96,7 @@
 <style>
   .card {
     position: fixed;
-    z-index: 70;
+    z-index: calc(var(--z-popover) + 30);
     display: flex;
     flex-direction: column;
     gap: 6px;

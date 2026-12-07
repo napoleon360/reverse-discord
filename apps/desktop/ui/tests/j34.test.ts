@@ -125,7 +125,7 @@ test("the server rail opens the centred modal on demand and offers Discover belo
     assert.ok(modal.includes(text), text);
   }
   assert.ok(modal.includes("use:portal"), "the modal is rendered in document.body");
-  assert.ok(/z-index:\s*1000/.test(modal));
+  assert.ok(/z-index:\s*calc\(var\(--z-modal\)/.test(modal), "the modal sits on the shared modal layer");
   const app = source("../src/App.svelte");
   assert.ok(app.includes('import("./components/DiscoverView.svelte")'));
   assert.ok(!/import DiscoverView/.test(app));

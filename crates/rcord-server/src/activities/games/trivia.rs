@@ -1,5 +1,5 @@
 use super::clock::millis;
-use super::{GameEffect, GameEngine, Table};
+use super::{scored, GameEffect, GameEngine, Table};
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 use rand::SeedableRng;
@@ -632,8 +632,20 @@ impl Trivia {
             GameEffect::Public,
             GameEffect::Phase(ActivityPhase::Finished),
         ];
-        if self.options.announce && self.players.iter().any(|(_, player)| player.answered > 0) {
-            effects.push(GameEffect::Concluded(self.summary_value(table)));
+        if self.players.iter().any(|(_, player)| player.answered > 0) {
+            let entries: Vec<(UserId, i64)> = if self.solo {
+                Vec::new()
+            } else {
+                self.players
+                    .iter()
+                    .map(|(user_id, player)| (*user_id, i64::from(player.score)))
+                    .collect()
+            };
+            effects.extend(GameEffect::concluded(
+                self.summary_value(table),
+                self.options.announce,
+                scored(&entries),
+            ));
         }
         effects
     }
@@ -1546,8 +1558,8 @@ mod tests {
         for _ in 1..5 {
             wrong(&mut trivia, ALICE, &alone).expect("answer");
             for effect in trivia.next(ALICE, &alone).expect("next") {
-                if let GameEffect::Concluded(summary) = effect {
-                    concluded = Some(summary);
+                if let GameEffect::Concluded(ending) = effect {
+                    concluded = Some(ending.summary);
                 }
             }
         }

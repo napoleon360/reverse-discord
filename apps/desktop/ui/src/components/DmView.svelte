@@ -1318,7 +1318,7 @@
       top: 0;
       bottom: 0;
       left: var(--rail-width);
-      z-index: 20;
+      z-index: var(--z-drawer);
       width: min(var(--sidebar-width), calc(100vw - 120px));
       visibility: hidden;
       transform: translateX(calc(-100% - 72px));

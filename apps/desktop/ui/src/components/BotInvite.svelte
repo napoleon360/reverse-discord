@@ -167,7 +167,7 @@
   .landing {
     position: fixed;
     inset: 0;
-    z-index: 46;
+    z-index: calc(var(--z-modal) + 16);
     display: flex;
     align-items: center;
     justify-content: center;

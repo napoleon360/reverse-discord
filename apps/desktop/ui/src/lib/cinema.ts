@@ -1,4 +1,4 @@
-export const CINEMA_IDLE_MS = 2500;
+export const CINEMA_IDLE_MS = 3000;
 export const STRIP_STORAGE_KEY = "rcord.stageParticipants";
 
 export type IdleClock = {

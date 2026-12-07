@@ -1,5 +1,5 @@
 use super::bots::{BotAnswer, BotJob, BotRequest, Engines, LevelInfo};
-use super::{GameEffect, GameEngine, Table};
+use super::{GameEffect, GameEngine, Standing, Table};
 use rcord_proto::activity::{ActivityPhase, GameError};
 use rcord_proto::ids::UserId;
 use serde::de::DeserializeOwned;
@@ -415,6 +415,24 @@ impl<R: Rules> Duel<R> {
         })
     }
 
+    fn standings(&self, result: MatchResult) -> Vec<Standing> {
+        let Some(seats) = self.seats else {
+            return Vec::new();
+        };
+        if self.bot.is_some() || seats[0] == seats[1] {
+            return Vec::new();
+        }
+        seats
+            .iter()
+            .enumerate()
+            .map(|(seat, user_id)| Standing {
+                user_id: *user_id,
+                won: result.winner == Some(seat),
+                score: None,
+            })
+            .collect()
+    }
+
     fn close_match(&mut self, result: MatchResult, table: &Table) -> Vec<GameEffect> {
         self.phase = Phase::MatchOver;
         self.next_round = None;
@@ -428,8 +446,13 @@ impl<R: Rules> Duel<R> {
             GameEffect::Public,
             GameEffect::Phase(ActivityPhase::Finished),
         ];
-        if self.options.announce && !result.aborted {
-            effects.push(GameEffect::Concluded(self.summary(table)));
+        if !result.aborted {
+            let standings = self.standings(result);
+            effects.extend(GameEffect::concluded(
+                self.summary(table),
+                self.options.announce,
+                standings,
+            ));
         }
         effects
     }

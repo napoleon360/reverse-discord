@@ -3,18 +3,25 @@
   import { displayName } from "../lib/format";
   import { app, findUser } from "../lib/store";
   import { PLAYER_ALLOW, PLAYER_REFERRER, PLAYER_SANDBOX } from "../lib/embedView";
+  import { FullscreenSwitch } from "../lib/fullscreen";
+  import { idleChrome } from "../lib/idleChrome";
+  import type { FullscreenMode } from "../lib/fullscreen";
   import { sendWatch, watchClock, watchError, watchEvent, watchPanelOpen } from "../lib/watchTogether";
   import {
     PLAYER_ORIGIN,
     PLAYER_STATE,
+    WATCH_CAPTIONS_KEY,
     WATCH_VOLUME_KEY,
     canControl,
+    captionCommands,
     expectedPosition,
     formatClock,
     isHost,
     listeningMessage,
     playerCommand,
     playerSrc,
+    readCaptionTracks,
+    readCaptions,
     readPlayerMessage,
     readVolume,
     syncStep,
@@ -41,7 +48,13 @@
   let urlDraft = $state("");
   let sharedDraft = $state(false);
   let busy = $state(false);
-  let large = $state(false);
+  let root = $state<HTMLElement | undefined>(undefined);
+  let screenMode = $state<FullscreenMode>("off");
+  let captions = $state(readCaptions(localStorage.getItem(WATCH_CAPTIONS_KEY)));
+  let tracks = $state<"unknown" | "available" | "none">("unknown");
+  const screen = new FullscreenSwitch((mode) => {
+    screenMode = mode;
+  });
   let clockNow = $state(Date.now());
   let lastCommandAt = 0;
   let reportedEnd: number | null = null;
@@ -62,6 +75,15 @@
   const shownTitle = $derived(current === null ? null : (current.title ?? playerTitle ?? current.video_id));
   const target = $derived(session === null ? 0 : expectedPosition(session, watchClock.now(clockNow)));
   const duration = $derived(session?.duration_secs ?? playerDuration);
+  const full = $derived(screenMode !== "off");
+  const captionHint = $derived(
+    tracks === "none"
+      ? "Cette vidéo ne propose pas de piste de sous-titres : des sous-titres incrustés dans l'image ne peuvent pas être masqués."
+      : captions
+        ? "Masquer les sous-titres (pour vous seulement)"
+        : "Afficher les sous-titres (pour vous seulement)",
+  );
+  const captionLabel = $derived(tracks === "none" ? "Sous-titres CC : aucune piste pour cette vidéo" : "Sous-titres CC, pour vous seulement");
 
   function post(func: string, args: unknown[] = []): void {
     frame?.contentWindow?.postMessage(playerCommand(func, args), PLAYER_ORIGIN);
@@ -70,6 +92,32 @@
   function applyVolume(): void {
     post("setVolume", [volume]);
     post(muted || autoMuted || volume === 0 ? "mute" : "unMute");
+  }
+
+  function applyCaptions(): void {
+    for (const [func, args] of captionCommands(captions)) {
+      post(func, args);
+    }
+  }
+
+  function toggleCaptions(): void {
+    captions = !captions;
+    localStorage.setItem(WATCH_CAPTIONS_KEY, captions ? "on" : "off");
+    applyCaptions();
+  }
+
+  function toggleFullscreen(): void {
+    if (root !== undefined) {
+      void screen.toggle(root);
+    }
+  }
+
+  function onKey(event: KeyboardEvent): void {
+    screen.escape(event);
+  }
+
+  function onFullscreenChange(): void {
+    screen.sync();
   }
 
   function restoreSound(): void {
@@ -102,6 +150,12 @@
     if (event.origin !== PLAYER_ORIGIN || frame === undefined || event.source !== frame.contentWindow) {
       return;
     }
+    const found = readCaptionTracks(event.data);
+    if (found === true) {
+      tracks = "available";
+    } else if (found === false && tracks === "unknown") {
+      tracks = "none";
+    }
     const info = readPlayerMessage(event.data);
     if (info === null) {
       return;
@@ -110,6 +164,7 @@
       playerReady = true;
       stopHandshake();
       applyVolume();
+      applyCaptions();
     }
     if (info.time !== null) {
       playerTime = info.time;
@@ -132,7 +187,8 @@
     playerState = PLAYER_STATE.unstarted;
     playerDuration = null;
     playerTitle = null;
-    src = videoId === null ? null : playerSrc(videoId, window.location.origin, start);
+    tracks = "unknown";
+    src = videoId === null ? null : playerSrc(videoId, window.location.origin, start, captions);
   }
 
   function reportProgress(): void {
@@ -277,11 +333,16 @@
 
   onMount(() => {
     window.addEventListener("message", onPlayerMessage);
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("fullscreenchange", onFullscreenChange);
     ticker = setInterval(synchronize, SYNC_EVERY_MS);
   });
 
   onDestroy(() => {
     window.removeEventListener("message", onPlayerMessage);
+    window.removeEventListener("keydown", onKey);
+    document.removeEventListener("fullscreenchange", onFullscreenChange);
+    void screen.exit();
     stopHandshake();
     if (ticker !== null) {
       clearInterval(ticker);
@@ -291,9 +352,14 @@
 
 <section
   use:portal
+  bind:this={root}
   class="watch ui-glass"
-  class:large
+  class:fullscreen={full}
+  class:windowed={screenMode === "window"}
+  use:idleChrome={{ active: full }}
   aria-label="Watch Together"
+  data-fullscreen={screenMode}
+  data-captions={captions ? "on" : "off"}
   data-testid="watch-panel"
   data-revision={session?.revision ?? 0}
   data-target={target.toFixed(2)}
@@ -301,14 +367,22 @@
   data-syncs={syncs}
   data-volume={volume}
 >
-  <header>
+  <header data-fullscreen-bar={full ? "" : undefined}>
     <Icon name="play" size={16} />
-    <h3>Watch Together</h3>
+    <h3>{full && shownTitle !== null ? shownTitle : "Watch Together"}</h3>
     {#if session !== null}
       <span class="muted" data-testid="watch-host">Hôte : {hostName}{session.shared_control ? " · contrôle partagé" : ""}</span>
     {/if}
-    <button type="button" class="icon-button" title={large ? "Réduire" : "Agrandir"} aria-label={large ? "Réduire le lecteur" : "Agrandir le lecteur"} onclick={() => (large = !large)}>
-      <Icon name={large ? "fullscreen-exit" : "fullscreen"} size={14} />
+    <button
+      type="button"
+      class="icon-button"
+      title={full ? "Quitter le plein écran (Échap)" : "Plein écran"}
+      aria-label={full ? "Quitter le plein écran" : "Afficher le lecteur en plein écran"}
+      aria-pressed={full}
+      data-testid="watch-fullscreen"
+      onclick={toggleFullscreen}
+    >
+      <Icon name={full ? "fullscreen-exit" : "fullscreen"} size={14} />
     </button>
     <button type="button" class="icon-button" title="Fermer" aria-label="Fermer Watch Together" data-testid="watch-close" onclick={() => watchPanelOpen.set(false)}>
       <Icon name="close" size={14} />
@@ -351,6 +425,17 @@
           <span>Le navigateur a bloqué le son : cliquer pour l'activer</span>
         </button>
       {/if}
+      {#if captions && tracks === "none"}
+        <p class="muted side" role="status" data-testid="watch-captions-none">
+          Aucune piste de sous-titres pour cette vidéo : des sous-titres incrustés dans l'image ne peuvent pas être masqués.
+        </p>
+      {/if}
+    {:else}
+      <p class="muted">La file est vide : ajoutez une vidéo pour reprendre.</p>
+    {/if}
+
+    <div class="dock" data-fullscreen-bar={full ? "" : undefined}>
+    {#if current !== null && src !== null}
       <div class="controls">
         <button type="button" class="icon-button" disabled={!controller || busy} title={session.playing ? "Pause" : "Lecture"} aria-label={session.playing ? "Mettre en pause pour tout le salon" : "Reprendre pour tout le salon"} data-testid="watch-playpause" onclick={togglePlay}>
           <Icon name={session.playing ? "pause" : "play"} size={16} />
@@ -376,9 +461,21 @@
         <button type="button" class="icon-button" disabled={!controller || busy} title="Vidéo suivante" aria-label="Passer à la vidéo suivante" data-testid="watch-skip" onclick={() => current !== null && void command(() => sendWatch({ action: "skip", entry_id: current.entry_id }))}>
           <Icon name="chevron-right" size={16} />
         </button>
+        <button
+          type="button"
+          class="icon-button cc"
+          class:none={tracks === "none"}
+          aria-pressed={captions}
+          title={captionHint}
+          aria-label={captionLabel}
+          data-testid="watch-captions"
+          data-tracks={tracks}
+          onclick={toggleCaptions}
+        >
+          <Icon name="captions" size={16} />
+          <span class="cc-text" aria-hidden="true">CC</span>
+        </button>
       </div>
-    {:else}
-      <p class="muted">La file est vide : ajoutez une vidéo pour reprendre.</p>
     {/if}
 
     <div class="controls">
@@ -400,13 +497,14 @@
         <button type="button" class="button-quiet danger" disabled={busy} data-testid="watch-stop" onclick={() => void command(() => sendWatch({ action: "stop" }))}>Arrêter</button>
       {/if}
     </div>
+    </div>
 
-    <form class="row" onsubmit={(event) => { event.preventDefault(); enqueue(); }}>
+    <form class="row side" onsubmit={(event) => { event.preventDefault(); enqueue(); }}>
       <input type="url" bind:value={urlDraft} placeholder="Ajouter un lien YouTube à la file" aria-label="Ajouter une vidéo à la file" data-testid="watch-enqueue-url" />
       <button type="submit" class="button-quiet" disabled={busy || urlDraft.trim() === ""} data-testid="watch-enqueue">Ajouter</button>
     </form>
     {#if session.queue.length > 0}
-      <ol class="queue" data-testid="watch-queue">
+      <ol class="queue side" data-testid="watch-queue">
         {#each session.queue as video (video.entry_id)}
           <li>
             <span class="queued">{video.title ?? video.video_id}</span>
@@ -432,7 +530,7 @@
     position: fixed;
     right: 24px;
     bottom: 96px;
-    z-index: 60;
+    z-index: var(--z-pip);
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -443,8 +541,74 @@
     border-radius: var(--radius-lg, 14px);
     box-shadow: var(--shadow-lg, 0 18px 48px rgba(0, 0, 0, 0.45));
   }
-  .watch.large {
-    width: min(880px, calc(100vw - 32px));
+  .watch.fullscreen {
+    inset: 0;
+    align-items: center;
+    justify-content: center;
+    width: 100vw;
+    height: 100dvh;
+    max-height: none;
+    padding: 0;
+    overflow: hidden;
+    border-radius: 0;
+    background-color: var(--rcord-surface-stage);
+    box-shadow: none;
+  }
+  .watch.windowed {
+    z-index: var(--z-fullscreen);
+  }
+  .watch.fullscreen .player {
+    width: min(100vw, calc(100dvh * 16 / 9));
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+  .watch.fullscreen header,
+  .watch.fullscreen .dock {
+    position: absolute;
+    right: 12px;
+    left: 12px;
+    z-index: 2;
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 8px 12px;
+    border: 1px solid var(--rcord-border-muted);
+    border-radius: var(--rcord-radius-lg);
+    background-color: var(--rcord-surface-glass);
+    color: var(--rcord-text-normal);
+    box-shadow: var(--rcord-shadow-lg);
+  }
+  .watch.fullscreen header {
+    top: 12px;
+  }
+  .watch.fullscreen .dock {
+    bottom: 16px;
+  }
+  .watch.fullscreen .title,
+  .watch.fullscreen .side,
+  .watch.fullscreen .error {
+    display: none;
+  }
+  .dock {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .cc {
+    gap: 2px;
+    width: auto;
+    padding: 0 6px;
+  }
+  .cc-text {
+    font-size: var(--rcord-font-size-xs);
+    font-weight: var(--rcord-font-weight-bold);
+    letter-spacing: 0.04em;
+  }
+  .cc[aria-pressed="true"] {
+    background-color: var(--rcord-bg-accent-soft);
+    color: var(--rcord-text-accent);
+  }
+  .cc.none {
+    color: var(--rcord-text-faint);
   }
   header,
   .controls,
@@ -457,8 +621,12 @@
   }
   header h3 {
     flex: 1;
+    min-width: 0;
     margin: 0;
+    overflow: hidden;
     font-size: 0.95rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .muted {
     color: var(--text-muted);
@@ -470,7 +638,7 @@
     aspect-ratio: 16 / 9;
     overflow: hidden;
     border-radius: var(--radius-md, 10px);
-    background: #000;
+    background-color: var(--rcord-surface-stage);
   }
   .player iframe {
     width: 100%;
@@ -517,9 +685,9 @@
   }
   .error {
     margin: 0;
-    color: var(--rcord-danger, #ef4444);
+    color: var(--rcord-text-danger);
   }
   .danger {
-    color: var(--rcord-danger, #ef4444);
+    color: var(--rcord-text-danger);
   }
 </style>

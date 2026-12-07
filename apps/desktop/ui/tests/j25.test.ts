@@ -491,7 +491,7 @@ test("the settings tree has every requested section, grouped like Discord", () =
     ["overview", "roles", "emojis", "stickers", "soundboard"],
     ["safety", "audit", "bans", "reports"],
     ["members", "invites", "rules", "onboarding"],
-    ["integrations", "automations"],
+    ["integrations", "automations", "activities"],
     ["export"],
     ["profile"],
   ]);
@@ -502,7 +502,7 @@ test("the settings tree has every requested section, grouped like Discord", () =
   const hooks = guildGroups("Pi", { manage: false, ban: false, audit: false, moderate: false, webhooks: true, follows: true });
   assert.deepEqual(hooks.find((group) => group.title === "Intégrations")?.entries.map((entry) => entry.id), ["integrations"]);
   const moderator = guildGroups("Pi", { manage: false, ban: true, audit: true, moderate: true, webhooks: false, follows: false });
-  assert.ok(!moderator.flatMap((group) => group.entries).some((entry) => entry.id === "automations"));
+  assert.ok(!moderator.flatMap((group) => group.entries).some((entry) => entry.id === "automations" || entry.id === "activities"));
 });
 
 test("registered games are deduplicated and bounded", () => {

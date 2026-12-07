@@ -908,7 +908,7 @@
     position: fixed;
     right: 16px;
     bottom: 16px;
-    z-index: 40;
+    z-index: var(--z-popover);
   }
   @media (prefers-reduced-motion: reduce) {
     .card,

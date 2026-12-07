@@ -4,7 +4,7 @@
   import { openContextMenu } from "../lib/contextMenu";
   import { accentColor, avatarPicture, compareIds, displayName, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
-  import { app, findUser, inLocalSet } from "../lib/store";
+  import { app, findUser, hearsSpeech, inLocalSet } from "../lib/store";
   import type { VoicePresence } from "../lib/store";
   import { showStream } from "../lib/voiceDock";
   import Icon from "./Icon.svelte";
@@ -42,7 +42,7 @@
         return {
           userId,
           presence,
-          speaking: $app.speaking[userId] === true && !presence.muted && !presence.serverMuted,
+          speaking: hearsSpeech($app, userId) && !presence.muted && !presence.serverMuted,
           camera: ownCamera ?? watchedCamera?.stream ?? null,
           watchingScreen: $app.watching.some((entry) => entry.userId === userId && entry.source === "screen"),
         };

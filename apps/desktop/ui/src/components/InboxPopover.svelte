@@ -662,7 +662,7 @@
   .veil {
     position: fixed;
     inset: 0;
-    z-index: 60;
+    z-index: calc(var(--z-popover) + 20);
     border: 0;
     background: transparent;
     cursor: default;
@@ -671,7 +671,7 @@
     position: fixed;
     top: 56px;
     right: 16px;
-    z-index: 61;
+    z-index: calc(var(--z-popover) + 21);
     display: flex;
     flex-direction: column;
     width: min(440px, calc(100vw - 24px));

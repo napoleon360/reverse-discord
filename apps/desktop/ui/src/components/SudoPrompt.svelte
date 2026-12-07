@@ -111,7 +111,7 @@
 
 <style>
   .sudo-layer {
-    z-index: 1100;
+    z-index: calc(var(--z-modal) + 80);
   }
   .sudo {
     width: min(420px, 100%);

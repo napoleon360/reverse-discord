@@ -148,7 +148,7 @@
     position: fixed;
     top: 16px;
     right: 16px;
-    z-index: 60;
+    z-index: var(--z-toast);
     display: flex;
     flex-wrap: wrap;
     align-items: center;

@@ -113,7 +113,15 @@
 </script>
 
 {#if board !== null}
-  <div class="connect4" class:compact data-testid="connect4" data-turn={board.turn} data-moves={board.moves} data-over={board.over}>
+  <div
+    class="connect4"
+    class:compact
+    data-testid="connect4"
+    data-turn={board.turn}
+    data-moves={board.moves}
+    data-over={board.over}
+    data-you={you ?? ""}
+  >
     {#if !compact}
       <div class="status">
         <p class="line" data-testid="connect4-status">
@@ -172,7 +180,15 @@
               {#each columns as column (column)}
                 {@const seat = board.grid[column]?.[row] ?? null}
                 {@const preview = mine && hover === column && landingRow(board, column) === row}
-                <span class="cell" class:preview data-testid="connect4-cell" data-column={column} data-row={row} data-seat={seat ?? ""}>
+                <span
+                  class="cell"
+                  class:preview
+                  class:lit={mine && hover === column}
+                  data-testid="connect4-cell"
+                  data-column={column}
+                  data-row={row}
+                  data-seat={seat ?? ""}
+                >
                   {#if seat !== null}
                     <span
                       class={`disc seat${seat}`}
@@ -189,7 +205,7 @@
             {/each}
           </div>
           {#if you !== null}
-            <div class="columns" role="group" aria-label="Colonnes : choisissez où lâcher votre jeton">
+            <div class="columns" class:live={mine} data-seat={you} role="group" aria-label="Colonnes : choisissez où lâcher votre jeton">
               {#each columns as column (column)}
                 <button
                   type="button"
@@ -230,8 +246,18 @@
 
 <style>
   .connect4 {
-    --rcord-game-frame: #1f4fbf;
-    --rcord-game-frame-edge: #163a8c;
+    --c4-frame: color-mix(in srgb, var(--rcord-accent) 62%, var(--rcord-surface-stage));
+    --c4-frame-hi: color-mix(in srgb, var(--c4-frame) 76%, var(--rcord-text-on-accent));
+    --c4-frame-lo: color-mix(in srgb, var(--c4-frame) 68%, var(--rcord-surface-stage));
+    --c4-frame-edge: color-mix(in srgb, var(--c4-frame) 42%, var(--rcord-surface-stage));
+    --c4-gloss: color-mix(in srgb, var(--rcord-text-on-accent) 22%, transparent);
+    --c4-shade: var(--rcord-overlay);
+    --c4-red-hi: color-mix(in srgb, var(--rcord-game-red) 50%, var(--rcord-text-on-accent));
+    --c4-yellow-hi: color-mix(in srgb, var(--rcord-game-yellow) 45%, var(--rcord-text-on-accent));
+    --c4-mark: var(--rcord-text-on-accent);
+    --c4-mark-edge: var(--rcord-surface-stage);
+    --c4-glow: color-mix(in srgb, var(--rcord-warning) 85%, transparent);
+    --c4-light: color-mix(in srgb, var(--rcord-text-on-accent) 20%, transparent);
     display: flex;
     flex: 1;
     flex-direction: column;
@@ -286,6 +312,7 @@
     height: 100%;
     border-radius: inherit;
     background-color: var(--rcord-text-accent);
+    transition: width 240ms linear;
   }
   .timer.low .fill {
     background-color: var(--rcord-danger);
@@ -320,7 +347,7 @@
   .board {
     display: grid;
     grid-template-rows: 1fr 6fr;
-    width: min(100cqw, 100cqh, 620px);
+    width: min(100cqw, 96cqh, 620px);
     aspect-ratio: 1;
   }
   .ghosts {
@@ -335,6 +362,9 @@
     justify-content: center;
   }
   .full-tag {
+    padding: 2px 6px;
+    border-radius: var(--rcord-radius-pill);
+    background-color: var(--rcord-surface-raised);
     color: var(--rcord-text-muted);
     font-size: var(--rcord-font-size-xs);
     font-weight: var(--rcord-font-weight-semibold);
@@ -342,9 +372,22 @@
   .frame {
     position: relative;
     padding: 2.5%;
-    border: 2px solid var(--rcord-game-frame-edge);
-    border-radius: var(--rcord-radius-lg);
-    background-color: var(--rcord-game-frame);
+    border: 2px solid var(--c4-frame-edge);
+    border-radius: 18px 18px 10px 10px;
+    background:
+      linear-gradient(180deg, var(--c4-gloss), transparent 18%),
+      linear-gradient(160deg, var(--c4-frame-hi), var(--c4-frame) 42%, var(--c4-frame-lo));
+    box-shadow:
+      inset 0 2px 0 var(--c4-gloss),
+      inset 0 -5px 0 var(--c4-frame-lo),
+      0 7px 0 var(--c4-frame-edge),
+      0 18px 32px var(--c4-shade);
+  }
+  .compact .frame {
+    border-radius: 10px;
+    box-shadow:
+      inset 0 2px 0 var(--c4-gloss),
+      0 3px 0 var(--c4-frame-edge);
   }
   .grid {
     display: grid;
@@ -358,64 +401,106 @@
     margin: 9%;
     border-radius: 50%;
     background-color: var(--rcord-surface-inset);
-    box-shadow: inset 0 2px 3px var(--rcord-game-frame-edge);
+    box-shadow:
+      inset 0 5px 7px var(--c4-shade),
+      inset 0 -1px 0 var(--c4-gloss),
+      0 0 0 2px var(--c4-frame-edge),
+      0 2px 0 var(--c4-gloss);
+    transition: background-color 120ms ease-out;
   }
-  .cell.preview {
-    outline: 2px dashed var(--rcord-text-on-accent);
-    outline-offset: -4px;
+  .cell.lit {
+    background-color: var(--rcord-surface-raised);
+  }
+  .cell.preview::after {
+    position: absolute;
+    inset: 12%;
+    border: 2px dashed var(--c4-mark);
+    border-radius: 50%;
+    background-color: var(--rcord-game-red);
+    content: "";
+    opacity: 0.4;
+  }
+  .connect4[data-you="1"] .cell.preview::after {
+    background-color: var(--rcord-game-yellow);
   }
   .disc {
     position: absolute;
     inset: 0;
-    border: 3px solid var(--rcord-game-red-edge);
+    border: 2px solid var(--rcord-game-red-edge);
     border-radius: 50%;
-    background-color: var(--rcord-game-red);
+    background: radial-gradient(circle at 34% 28%, var(--c4-red-hi) 0 14%, var(--rcord-game-red) 46%, var(--rcord-game-red-edge) 100%);
+    box-shadow:
+      inset 0 -4px 6px var(--c4-shade),
+      inset 0 3px 3px var(--c4-gloss),
+      0 3px 4px var(--c4-shade);
   }
   .disc.seat1 {
     border-color: var(--rcord-game-yellow-edge);
-    background-color: var(--rcord-game-yellow);
-    box-shadow: inset 0 0 0 5px var(--rcord-game-yellow), inset 0 0 0 8px var(--rcord-game-yellow-edge);
+    background: radial-gradient(circle at 34% 28%, var(--c4-yellow-hi) 0 14%, var(--rcord-game-yellow) 46%, var(--rcord-game-yellow-edge) 100%);
+  }
+  .disc.seat1::before {
+    position: absolute;
+    inset: 18%;
+    border: 3px solid var(--rcord-game-yellow-edge);
+    border-radius: 50%;
+    content: "";
   }
   .disc.ghost {
     inset: 10%;
-    opacity: 0.55;
+    opacity: 0.6;
+    animation: hover 1.4s ease-in-out infinite alternate;
   }
   .disc.last::after {
     position: absolute;
     top: 50%;
     left: 50%;
-    width: 22%;
-    height: 22%;
+    width: 24%;
+    height: 24%;
     border-radius: 50%;
-    background-color: var(--rcord-game-frame-edge);
+    background-color: var(--c4-mark);
+    box-shadow: 0 0 0 2px var(--c4-mark-edge);
     content: "";
     transform: translate(-50%, -50%);
   }
   .disc.win {
-    outline: 3px solid var(--rcord-text-on-accent);
+    z-index: 1;
+    outline: 3px solid var(--c4-mark);
     outline-offset: 2px;
     animation: glow 900ms ease-in-out infinite alternate;
   }
   .disc.dim {
-    opacity: 0.45;
+    filter: saturate(0.45);
+    opacity: 0.5;
   }
   .disc.fall {
-    animation: fall calc(160ms + var(--fall) * 28ms) cubic-bezier(0.33, 0, 0.67, 1);
+    z-index: 2;
+    animation: fall calc(220ms + var(--fall) * 40ms) linear;
   }
   .disc.fall.win {
     animation:
-      fall calc(160ms + var(--fall) * 28ms) cubic-bezier(0.33, 0, 0.67, 1),
-      glow 900ms ease-in-out calc(160ms + var(--fall) * 28ms) infinite alternate;
+      fall calc(220ms + var(--fall) * 40ms) linear,
+      glow 900ms ease-in-out calc(220ms + var(--fall) * 40ms) infinite alternate;
   }
   @keyframes fall {
     0% {
       transform: translateY(calc(var(--fall) * -122%));
+      animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
     }
-    72% {
+    62% {
       transform: translateY(0);
+      animation-timing-function: cubic-bezier(0, 0.55, 0.45, 1);
+    }
+    76% {
+      transform: translateY(-14%);
+      animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
     }
     86% {
-      transform: translateY(-9%);
+      transform: translateY(0);
+      animation-timing-function: cubic-bezier(0, 0.55, 0.45, 1);
+    }
+    93% {
+      transform: translateY(-4%);
+      animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
     }
     100% {
       transform: translateY(0);
@@ -423,10 +508,22 @@
   }
   @keyframes glow {
     from {
-      outline-color: var(--rcord-text-on-accent);
+      box-shadow:
+        inset 0 -4px 6px var(--c4-shade),
+        0 0 4px 1px var(--c4-glow);
     }
     to {
-      outline-color: var(--rcord-game-frame-edge);
+      box-shadow:
+        inset 0 -4px 6px var(--c4-shade),
+        0 0 18px 7px var(--c4-glow);
+    }
+  }
+  @keyframes hover {
+    from {
+      transform: translateY(-6%);
+    }
+    to {
+      transform: translateY(6%);
     }
   }
   .columns {
@@ -441,13 +538,15 @@
     margin: 0;
     padding: 0;
     border: 0;
-    border-radius: var(--rcord-radius-md);
+    border-radius: 14px;
     background-color: transparent;
     cursor: pointer;
+    transition: background-color 120ms ease-out;
   }
-  .column:hover:not([aria-disabled="true"]),
-  .column:focus-visible {
-    background-color: var(--rcord-state-hover);
+  .columns.live .column:hover:not([aria-disabled="true"]),
+  .columns.live .column:focus-visible {
+    background: linear-gradient(180deg, var(--c4-light), transparent 85%);
+    box-shadow: inset 0 0 0 1px var(--c4-gloss);
   }
   .column:focus-visible {
     outline: 2px solid var(--rcord-focus-ring);
@@ -462,8 +561,19 @@
   @media (prefers-reduced-motion: reduce) {
     .disc.fall,
     .disc.win,
-    .disc.fall.win {
+    .disc.fall.win,
+    .disc.ghost {
       animation: none;
+    }
+    .disc.win {
+      box-shadow:
+        inset 0 -4px 6px var(--c4-shade),
+        0 0 12px 4px var(--c4-glow);
+    }
+    .cell,
+    .column,
+    .fill {
+      transition: none;
     }
   }
 </style>

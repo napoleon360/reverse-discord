@@ -11,6 +11,7 @@ pub const ACTIVITY_ACTION: &str = "ACTIVITY_ACTION";
 pub const ACTIVITY_REJECTED: &str = "ACTIVITY_REJECTED";
 pub const ACTIVITY_CHANNEL_UPDATE: &str = "ACTIVITY_CHANNEL_UPDATE";
 pub const ACTIVITY_GAME_STATE: &str = "ACTIVITY_GAME_STATE";
+pub const GUILD_ACTIVITY_STATS_UPDATE: &str = "GUILD_ACTIVITY_STATS_UPDATE";
 
 pub const ACTIVITY_ACTION_LIMIT: u32 = 20;
 pub const ACTIVITY_ACTION_WINDOW_MS: u64 = 1_000;
@@ -47,6 +48,13 @@ pub const CHESS_ACTIVITY: &str = "rcord:chess";
 pub const SKETCH_ACTIVITY: &str = "rcord:sketch";
 pub const TRIVIA_ACTIVITY: &str = "rcord:trivia";
 pub const POKER_ACTIVITY: &str = "rcord:poker";
+pub const CODENAMES_ACTIVITY: &str = "rcord:codenames";
+pub const GARTIC_ACTIVITY: &str = "rcord:gartic";
+pub const PETITBAC_ACTIVITY: &str = "rcord:petitbac";
+pub const CODENAMES_PLAYERS_MAX: u16 = 12;
+pub const GARTIC_PLAYERS_MAX: u16 = 12;
+pub const PETITBAC_PLAYERS_MAX: u16 = 12;
+pub const ACTIVITY_STATS_TOP: u32 = 10;
 pub const SKETCH_PLAYERS_MAX: u16 = 12;
 pub const TRIVIA_PLAYERS_MAX: u16 = 16;
 pub const POKER_SEATS_MAX: u16 = 8;
@@ -409,13 +417,71 @@ pub fn native_catalog() -> Vec<ActivityCatalogEntry> {
             origin: None,
             icon_url: None,
         },
+        ActivityCatalogEntry {
+            activity_id: CODENAMES_ACTIVITY.into(),
+            name: "Mots Codés".into(),
+            description: "Deux équipes, deux Maîtres-Espions et 25 mots : faites deviner vos agents d'un seul mot, sans toucher l'Assassin. Mode coopératif de 1 à 3 joueurs.".into(),
+            kind: ActivityKind::Game,
+            launch: ActivityLaunch::Session,
+            min_players: 1,
+            max_players: CODENAMES_PLAYERS_MAX,
+            duration_minutes: Some(20),
+            voice_only: false,
+            spectators: true,
+            single_per_channel: false,
+            application_id: None,
+            entry_url: None,
+            origin: None,
+            icon_url: None,
+        },
+        ActivityCatalogEntry {
+            activity_id: GARTIC_ACTIVITY.into(),
+            name: "Téléphone Arabe Dessiné".into(),
+            description: "Une phrase devient un dessin, qui redevient une phrase… puis l'album des carnets se dévoile pour tout le salon.".into(),
+            kind: ActivityKind::Game,
+            launch: ActivityLaunch::Session,
+            min_players: 1,
+            max_players: GARTIC_PLAYERS_MAX,
+            duration_minutes: Some(15),
+            voice_only: false,
+            spectators: true,
+            single_per_channel: false,
+            application_id: None,
+            entry_url: None,
+            origin: None,
+            icon_url: None,
+        },
+        ActivityCatalogEntry {
+            activity_id: PETITBAC_ACTIVITY.into(),
+            name: "Petit Bac".into(),
+            description: "Une lettre, sept catégories, un chrono : remplissez votre grille avant le « Stop ! », puis validez ensemble les réponses.".into(),
+            kind: ActivityKind::Game,
+            launch: ActivityLaunch::Session,
+            min_players: 1,
+            max_players: PETITBAC_PLAYERS_MAX,
+            duration_minutes: Some(15),
+            voice_only: false,
+            spectators: true,
+            single_per_channel: false,
+            application_id: None,
+            entry_url: None,
+            origin: None,
+            icon_url: None,
+        },
     ]
 }
 
 pub fn native_game(activity_id: &str) -> bool {
     matches!(
         activity_id,
-        CONNECT4_ACTIVITY | CHESS_ACTIVITY | SKETCH_ACTIVITY | TRIVIA_ACTIVITY | POKER_ACTIVITY
+        CONNECT4_ACTIVITY
+            | CHESS_ACTIVITY
+            | SKETCH_ACTIVITY
+            | TRIVIA_ACTIVITY
+            | POKER_ACTIVITY
+            | CODENAMES_ACTIVITY
+            | GARTIC_ACTIVITY
+            | PETITBAC_ACTIVITY
     )
 }
 
@@ -545,6 +611,12 @@ pub enum GameError {
     NothingToReview,
     InvalidBet,
     TableFull,
+    InvalidClue,
+    NotYourTeam,
+    TeamsUnbalanced,
+    InvalidAnswer,
+    InvalidCategories,
+    NotReady,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -582,6 +654,49 @@ pub struct GameResultCard {
     pub result: Option<GameResult>,
     #[serde(default)]
     pub live: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityStatsEntry {
+    pub user_id: UserId,
+    pub games_played: u32,
+    pub wins: u32,
+    #[serde(default)]
+    pub best_score: Option<i64>,
+    pub rank: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityStatsBoard {
+    pub guild_id: GuildId,
+    pub game_id: String,
+    pub enabled: bool,
+    #[serde(default)]
+    pub entries: Vec<ActivityStatsEntry>,
+    #[serde(default)]
+    pub you: Option<ActivityStatsEntry>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityStatsSettings {
+    pub enabled: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityStatsReset {
+    pub removed: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityStatsUpdateEvent {
+    pub guild_id: GuildId,
+    #[serde(default)]
+    pub game_id: Option<String>,
+    pub enabled: bool,
+}
+
+pub fn ranked_game(activity_id: &str) -> bool {
+    native_game(activity_id)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -859,7 +974,10 @@ mod tests {
                 CHESS_ACTIVITY,
                 SKETCH_ACTIVITY,
                 TRIVIA_ACTIVITY,
-                POKER_ACTIVITY
+                POKER_ACTIVITY,
+                CODENAMES_ACTIVITY,
+                GARTIC_ACTIVITY,
+                PETITBAC_ACTIVITY
             ]
         );
         assert!(catalog
@@ -883,7 +1001,10 @@ mod tests {
                 2,
                 SKETCH_PLAYERS_MAX,
                 TRIVIA_PLAYERS_MAX,
-                POKER_SEATS_MAX
+                POKER_SEATS_MAX,
+                CODENAMES_PLAYERS_MAX,
+                GARTIC_PLAYERS_MAX,
+                PETITBAC_PLAYERS_MAX
             ]
         );
         assert!(!native_game(WHITEBOARD_ACTIVITY));

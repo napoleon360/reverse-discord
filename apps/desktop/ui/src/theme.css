@@ -475,6 +475,14 @@
 }
 
 :root {
+  --z-drawer: 20;
+  --z-banner: 25;
+  --z-stage: 28;
+  --z-pip: 32;
+  --z-fullscreen: 36;
+  --z-popover: 40;
+  --z-modal: 100;
+  --z-toast: 200;
   --rail-width: var(--rcord-rail-width);
   --sidebar-width: var(--rcord-sidebar-width);
   --members-width: var(--rcord-members-width);
@@ -1075,7 +1083,7 @@ textarea {
 .ui-overlay {
   position: fixed;
   inset: 0;
-  z-index: 30;
+  z-index: var(--z-modal);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2096,4 +2104,38 @@ article.message.swiping-reply::before {
 
 article.message.swipe-armed::before {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+[data-fullscreen-bar] {
+  transition:
+    opacity 150ms cubic-bezier(0.2, 0, 0, 1),
+    transform 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+[data-chrome-idle="true"] {
+  cursor: none;
+}
+
+[data-chrome-idle="true"] [data-fullscreen-bar] {
+  opacity: 0;
+  transform: translateY(-4px);
+  pointer-events: none;
+}
+
+:fullscreen {
+  overflow: hidden;
+}
+
+:fullscreen::backdrop {
+  background-color: var(--rcord-surface-stage);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-fullscreen-bar] {
+    transition: none;
+  }
+
+  [data-chrome-idle="true"] [data-fullscreen-bar] {
+    transform: none;
+  }
 }

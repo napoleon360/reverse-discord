@@ -1183,7 +1183,7 @@
     position: fixed;
     right: 16px;
     bottom: 16px;
-    z-index: 40;
+    z-index: calc(var(--z-modal) + 10);
     display: flex;
     align-items: center;
     gap: 10px;

@@ -414,7 +414,7 @@
     position: fixed;
     top: 0;
     left: 0;
-    z-index: 60;
+    z-index: calc(var(--z-popover) + 20);
     width: 0;
     height: 0;
   }

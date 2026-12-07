@@ -407,3 +407,48 @@ Pour Sketch & Guess, une vue suivante peut n’être qu’un delta : `{ kind, de
 ### Fiche de score
 
 `summary` : `{ kind: "poker", match, hands, solo, bots, ranking [{ seat, user_id, bot, rank, stack, left }], options, ended_at }`, postée si `announce` est actif et qu'au moins une main a été jouée. `GameResultCard` nomme les robots par leur libellé.
+
+## 9. Jeux de soirée et classements de serveur (J54)
+
+Trois moteurs `GameEngine` qui ne sont pas des duels, dans `crates/rcord-server/src/activities/games/` (`codenames.rs`, `gartic.rs`, `petitbac.rs`). Ils suivent les règles de la section 6 : vue par personne calculée par `state_for`, phases `lobby`, `playing`, `match_over` (plus `round_over` et `reveal` selon le jeu), `rematch` et `lobby` réservés à l'hôte, `sync` pour redemander la vue complète. Aucune route ni opcode à part : tout passe par l'opcode 15 et la vue de l'opcode 16.
+
+### Mots Codés (`rcord:codenames`)
+
+- 1 à 12 participants joueurs (`CODENAMES_PLAYERS_MAX`). Mode `versus` à partir de 4 joueurs (`VERSUS_MIN`), deux équipes `red` et `blue` avec un Maître-Espion chacune ; mode `coop` de 1 à 3 joueurs, tous Agents, contre un Maître-Espion robot du serveur, en `coop_turns` tours (5 à 12).
+- `options` : `{ timer_s (0 = illimité, 60, 90, 120), coop_turns, announce }`. Grille de 25 mots tirée par `OsRng` dans `data/games/codenames_fr.json` (plus de 600 mots, embarquée par `include_str!`, jamais servie au client) : 9 cartes pour l'équipe qui commence (tirée au sort), 8 pour l'autre, 7 témoins, 1 Assassin.
+- Actions : `seat` `{ team, role (spymaster | agent) }`, `balance` et `shuffle` (hôte, salon de partie : répartition équitable ou tirage au sort des équipes), `configure` `{ options }`, `start`, `clue` `{ word, number (0 à 9, ou null pour ∞) }` (Maître-Espion de l'équipe qui joue), `pick` `{ card }` (pastille d'Agent, réversible), `reveal` `{ card }`, `pass`, `stop`, `lobby`, `rematch`.
+- Indice validé par le serveur : un seul mot de 24 caractères au plus, ni un mot non révélé de la grille, ni une variante de casse ou d'accents, ni une sous-chaîne de 3 lettres et plus d'un tel mot (`invalid_clue`). Au plus nombre + 1 essais, au moins un ; 0 et ∞ laissent les essais libres jusqu'à une erreur ou `pass`. Témoin ou carte adverse : fin du tour ; Assassin : défaite immédiate ; la dernière carte d'une équipe la fait gagner, même retournée par l'adversaire.
+- Vue : `{ phase, options, match, server_now, seats, you { team, role }, mode_hint, board }` avec `board` = `{ mode, starting, turn, stage (clue | guess), clue { word, number, left } | null, deadline_ms, turns_left, cards [{ index, word, color | null, revealed }], picks, remaining { red, blue }, history, teams, spymasters, ended, winner, reason, key }`. `color` d'une carte non révélée n'est rempli que pour un Maître-Espion (`key: true`) : un Agent ou un spectateur ne reçoit jamais la clé.
+- Fiche de score : `{ kind: "codenames", match, mode, winner, reason, teams, spymasters, remaining, clues, turns, ended_at }`.
+
+### Téléphone Arabe Dessiné (`rcord:gartic`)
+
+- 1 à 12 participants joueurs (`GARTIC_PLAYERS_MAX`) : carnets parallèles à partir de 3, alternance courte à 2 (`DUO_STEPS`, 4 pages), entraînement libre à 1 (`SOLO_STEPS`, 4 pages, le serveur propose la première phrase).
+- `options` : `{ pace (classic | express | custom), write_s, draw_s, post_summary, announce }` ; Classique 45 s / 90 s, Express 30 s / 45 s, personnalisé dans `WRITE_CHOICES` et `DRAW_CHOICES`.
+- Actions : `configure`, `start`, `write` `{ text }` (120 caractères au plus, brouillon gardé), `draw` `{ ops }` (24 opérations au plus par action, bornes `PAGE_POINTS_MAX`, `PAGE_ITEMS_MAX`, `PAGE_OPS_MAX` par page), `done` `{ done }` (« Terminé », réversible tant que l'étape court), `album` `{ move (prev | next | notebook | auto | finish) }` (hôte), `react` `{ page, reaction }` sur le carnet affiché (`rire`, `bravo`, `coeur`, `surprise`, `feu`), `stop`, `lobby`, `rematch`.
+- Permutation des carnets sans collision pour tout N ; chacun ne reçoit que l'étape précédente du carnet qu'il traite. Le brouillon part d'office à l'échéance ; l'étape passe dès que tous les joueurs ont « Terminé ». Un joueur parti laisse une page vide marquée, la partie n'attend pas.
+- Vue : `{ phase, options, match, server_now, solo, players, play, album, journal }`. `play` : `{ step, steps, task (write | draw), deadline_ms, prompt, draft, done, ready, total }` ; `album` (phase `reveal`) : `{ notebook, cursor, seen, auto, notebooks [{ owner, pages }], pages [{ index, author, task, text | points, background, blank, reactions, mine }] }`, même vue chez tous et pages dévoilées jusqu'au curseur de l'hôte. Les traits voyagent par le journal par différences (`delta`) de la section 6.
+- Fiche de score : `{ kind: "gartic", match, solo, players, notebooks, steps, pace, notebook, ended_at }` ; `notebook` (extrait du carnet le plus applaudi, seulement si l'hôte a coché `post_summary`) : `{ owner, grid, pages [{ task, author, text | background, strokes [{ c, w, t, p }], blank }] }`, coordonnées divisées par `EXCERPT_GRID`, 900 points par page et 40 Kio au plus ; au-delà de la taille d'une fiche, l'extrait est retiré.
+
+### Petit Bac (`rcord:petitbac`)
+
+- 1 à 12 participants joueurs (`PETITBAC_PLAYERS_MAX`) ; seul, contre-la-montre sans contestation.
+- `options` : `{ rounds (3 à 8), timer_s (60, 75, 90), rare_letters (K Q W X Y Z exclues par défaut), categories (2 à 40 noms ; banque du serveur ou personnelles, 10 personnelles au plus, 2 à 32 caractères), announce }`. Chaque manche tire 7 catégories (`PER_ROUND`) et une lettre par `OsRng`, sans répétition dans la partie.
+- Actions : `configure`, `start`, `answer` `{ texts }` (brouillon de la grille, 40 caractères par case), `bac` (« Stop ! », accepté quand chaque case de la grille de l'auteur est remplie, `not_ready` sinon ; 10 s annoncées, `STOP_GRACE` ; seul, la manche se ferme aussitôt et les secondes restantes s'ajoutent en bonus), `contest` `{ category, user_id }`, `vote` `{ contest, keep }`, `next` (hôte), `stop`, `lobby`, `rematch`.
+- Correction : initiale contrôlée par le serveur (accents et casse ignorés), 10 points pour une réponse unique, 5 pour une réponse partagée (même clé une fois pliée), 0 pour une case vide ou fausse. Une contestation ne peut venir que d'un joueur qui n'a pas donné la même réponse (`illegal_move` sinon) ; elle compte un vote « refuser » de son auteur, se tranche à la majorité des joueurs concernés, l'égalité garde la réponse. La correction se ferme par `next` ou au bout de 45 s (`REVIEW_TIME`).
+- Vue : `{ phase, options, match, server_now, solo, players, bank, round, ranking [{ user_id, score }], history }`. `round` : `{ number, rounds, letter, categories, stage (writing | countdown | review), deadline_ms, stop_by, mine, filled, answers, contests }` ; `answers` (les grilles des autres) n'est envoyé qu'en correction, avec `points` et `bonus` ; `contests[]` : `{ index, category, text, by, voters, keep, refuse, refused, mine }`.
+- Fiche de score : `{ kind: "petitbac", match, solo, rounds, letters, ranking, ended_at }`.
+
+### Classements de serveur
+
+- Migration `0053` : `activity_stats (guild_id, game_id, user_id, games_played, wins, best_score, updated_at)` et `guild_activity_settings (guild_id, stats_enabled)`. Absence de ligne = classements actifs.
+- Alimentés par les huit jeux natifs (`ranked_game`) à chaque fin de partie, seulement dans un serveur, avec au moins deux humains classés : jamais en MP, jamais en solo, en coopération ni contre un robot. `best_score` n'est tenu que pour les jeux à score (Sketch & Guess, Quiz, Poker, Petit Bac) ; Téléphone Arabe compte les parties jouées seulement.
+- REST : `GET /guilds/{id}/activity-stats` (membre) → `{ enabled }` ; `PATCH` `{ enabled }` et `DELETE ?game_id=` (`MANAGE_GUILD`, `game_id` absent = tout le serveur) → `{ removed }` ; `GET /guilds/{id}/activity-stats/board?game_id=` (membre) → `{ guild_id, game_id, enabled, entries [{ user_id, games_played, wins, best_score, rank }], you }`, Top 10 (`ACTIVITY_STATS_TOP`) trié par victoires, meilleur score puis parties, `you` toujours rempli pour qui a une ligne. Un ancien membre disparaît du classement.
+- Gateway : `GUILD_ACTIVITY_STATS_UPDATE` `{ guild_id, game_id | null, enabled }` aux membres du serveur après une partie classée, un réglage ou une remise à zéro.
+- Records : quand une partie bat un record personnel ou le record du serveur, la fiche de score porte `records [{ user_id, score, previous, server }]` ; une première partie ne bat aucun record (pas d'ancien score).
+
+### Interface
+
+- Composants chargés par `import()` : `CodenamesRoom`, `GarticRoom`, `PetitBacRoom`, `ActivityLeaderboard`, `GuildActivities` (onglet « Activités » des paramètres du serveur), `PartyPodium` ; vues pures `codenamesView.ts`, `garticView.ts`, `petitbacView.ts`, `partyResults.ts`, `activityStatsView.ts`.
+- Onglet « Classement » de la scène dans le salon de partie et en fin de partie, masqué en MP, en mode réduit et quand l'administrateur l'a désactivé. La carte de fin (`GameResultCard`) montre podium, records battus et « Rejouer » (revanche dans la session vivante, nouveau lancement dans le même salon sinon).
+- Plein écran commun (`lib/fullscreen.ts`, `lib/idleChrome.ts`) : API native, repli en fenêtre thémée si elle est refusée, barre effacée après 3 s, Échap. Couches : `--z-drawer` 20, `--z-banner` 25, `--z-stage` 28, `--z-pip` 32, `--z-fullscreen` 36, `--z-popover` 40, `--z-modal` 100, `--z-toast` 200 dans `theme.css`, aucune valeur brute ailleurs.

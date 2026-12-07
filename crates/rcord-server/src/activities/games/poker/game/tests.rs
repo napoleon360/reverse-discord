@@ -430,8 +430,8 @@ fn busted_players_become_spectators_and_the_last_one_standing_wins() {
             None => run.wait(),
         };
         for effect in effects {
-            if let GameEffect::Concluded(summary) = effect {
-                concluded = Some(summary);
+            if let GameEffect::Concluded(ending) = effect {
+                concluded = Some(ending.summary);
             }
         }
         assert_eq!(run.poker.chips(), 1_500);
@@ -731,8 +731,8 @@ fn ten_thousand_random_hands_keep_every_chip_and_every_hidden_card() {
                 Vec::new()
             };
             for effect in &effects {
-                if let GameEffect::Concluded(summary) = effect {
-                    assert_eq!(summary["kind"], "poker");
+                if let GameEffect::Concluded(ending) = effect {
+                    assert_eq!(ending.summary["kind"], "poker");
                 }
             }
             assert_eq!(run.poker.chips(), total, "match {matches} step {steps}");

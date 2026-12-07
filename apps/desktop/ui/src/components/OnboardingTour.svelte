@@ -108,7 +108,7 @@
     position: fixed;
     right: 20px;
     bottom: 96px;
-    z-index: 40;
+    z-index: calc(var(--z-modal) + 10);
     box-sizing: border-box;
     width: min(380px, calc(100vw - 32px));
     max-height: calc(100dvh - 112px);

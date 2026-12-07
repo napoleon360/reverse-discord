@@ -13,8 +13,24 @@
   import type { ActivityPhase, ActivitySession } from "../lib/activityState";
   import type { Id } from "../lib/api";
   import type { BridgeLayout } from "../lib/embeddedBridge";
-  import { POKER_ACTIVITY, SKETCH_ACTIVITY, TRIVIA_ACTIVITY, gameRecords, isGameActivity } from "../lib/games/gameSync";
+  import {
+    CODENAMES_ACTIVITY,
+    GARTIC_ACTIVITY,
+    PETITBAC_ACTIVITY,
+    POKER_ACTIVITY,
+    SKETCH_ACTIVITY,
+    TRIVIA_ACTIVITY,
+    gameRecords,
+    isGameActivity,
+    seatedIn,
+  } from "../lib/games/gameSync";
   import { displayName } from "../lib/format";
+  import { fetchStatsEnabled } from "../lib/activityStats";
+  import { STATS_UPDATE_EVENT, rankedGame } from "../lib/activityStatsView";
+  import { FullscreenSwitch } from "../lib/fullscreen";
+  import { idleChrome } from "../lib/idleChrome";
+  import { onDispatch } from "../lib/panels";
+  import type { FullscreenMode } from "../lib/fullscreen";
   import type { BoardTarget } from "../lib/panels";
   import { MANAGE_CHANNELS, grantsAny } from "../lib/permissions";
   import { app, dmTitle, findUser, guildPermissions } from "../lib/store";
@@ -36,6 +52,10 @@
   const loadSketch = () => import("./activities/SketchRoom.svelte");
   const loadTrivia = () => import("./activities/TriviaRoom.svelte");
   const loadPoker = () => import("./activities/PokerRoom.svelte");
+  const loadLeaderboard = () => import("./activities/ActivityLeaderboard.svelte");
+  const loadCodenames = () => import("./activities/CodenamesRoom.svelte");
+  const loadGartic = () => import("./activities/GarticRoom.svelte");
+  const loadPetitBac = () => import("./activities/PetitBacRoom.svelte");
 
   let { sessionId }: Props = $props();
 
@@ -46,7 +66,16 @@
   let notice = $state<string | null>(null);
   let origin = $state<string | null>(null);
   let seatsDraft = $state("");
-  let fullscreenSeen = false;
+  let screenMode = $state<FullscreenMode>("off");
+  let tab = $state<"game" | "board">("game");
+  let statsEnabled = $state<boolean | null>(null);
+  let statsGuild: Id | null = null;
+  const screen = new FullscreenSwitch((mode) => {
+    screenMode = mode;
+    if (mode === "off" && layout === "fullscreen") {
+      layout = "focused";
+    }
+  });
 
   let kept: ActivitySession | null = null;
 
@@ -74,10 +103,46 @@
   const gamePhase = $derived(session === null ? null : ($gameRecords[session.session_id]?.view.phase ?? null));
   const seatLocked = $derived(game && seat?.role === "player" && (gamePhase === "playing" || gamePhase === "round_over"));
   const forfeits = $derived(
-    seatLocked && session !== null && ($gameRecords[session.session_id]?.view.you ?? null) !== null,
+    seatLocked && session !== null && seatedIn($gameRecords[session.session_id]?.view, selfId),
   );
   const gameLive = $derived(game && (gamePhase === "playing" || gamePhase === "round_over"));
   let armed = $state<"leave" | "end" | null>(null);
+  const rankedGuild = $derived(
+    game && session !== null && typeof session.guild_id === "string" && rankedGame(session.activity_id) ? session.guild_id : null,
+  );
+  const boardTab = $derived(
+    rankedGuild !== null && statsEnabled === true && layout !== "pip" && (gamePhase === "lobby" || gamePhase === "match_over"),
+  );
+
+  async function loadStats(guildId: Id): Promise<void> {
+    try {
+      const enabled = await fetchStatsEnabled(guildId);
+      if (statsGuild === guildId) {
+        statsEnabled = enabled;
+      }
+    } catch {
+      if (statsGuild === guildId) {
+        statsEnabled = false;
+      }
+    }
+  }
+
+  $effect(() => {
+    const guildId = rankedGuild;
+    if (guildId !== statsGuild) {
+      statsGuild = guildId;
+      statsEnabled = null;
+      if (guildId !== null) {
+        void loadStats(guildId);
+      }
+    }
+  });
+
+  $effect(() => {
+    if (!boardTab && tab === "board") {
+      tab = "game";
+    }
+  });
   const boardTarget = $derived.by((): BoardTarget | null => {
     if (session === null) {
       return null;
@@ -176,9 +241,7 @@
   }
 
   async function exitFullscreen(): Promise<void> {
-    if (root !== null && document.fullscreenElement === root) {
-      await document.exitFullscreen().catch(() => undefined);
-    }
+    await screen.exit();
   }
 
   async function toggleFullscreen(): Promise<void> {
@@ -189,8 +252,8 @@
     }
     layout = "fullscreen";
     rosterOpen = false;
-    if (root !== null && typeof root.requestFullscreen === "function") {
-      await root.requestFullscreen().catch(() => undefined);
+    if (root !== null) {
+      await screen.enter(root);
     }
   }
 
@@ -205,10 +268,11 @@
   }
 
   function onFullscreenChange(): void {
-    if (layout === "fullscreen" && document.fullscreenElement !== root && fullscreenSeen) {
-      layout = "focused";
-    }
-    fullscreenSeen = document.fullscreenElement === root;
+    screen.sync();
+  }
+
+  function onEscape(event: KeyboardEvent): void {
+    screen.escape(event);
   }
 
   $effect(() => {
@@ -219,7 +283,18 @@
 
   onMount(() => {
     document.addEventListener("fullscreenchange", onFullscreenChange);
-    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
+    window.addEventListener("keydown", onEscape);
+    const stopStats = onDispatch((event, payload) => {
+      if (event === STATS_UPDATE_EVENT && statsGuild !== null && payload.guild_id === statsGuild && typeof payload.enabled === "boolean") {
+        statsEnabled = payload.enabled;
+      }
+    });
+    return () => {
+      stopStats();
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+      window.removeEventListener("keydown", onEscape);
+      void screen.exit();
+    };
   });
 
   function leftBy(reason: string): void {
@@ -237,7 +312,10 @@
     class:game
     class:pip={layout === "pip"}
     class:full={layout === "fullscreen"}
+    class:window={screenMode === "window"}
     aria-label={`Activité ${session.name}`}
+    data-fullscreen={layout === "fullscreen" ? screenMode : "off"}
+    use:idleChrome={{ active: layout === "fullscreen" }}
     data-testid="activity-stage"
     data-layout={layout}
     data-session={session.session_id}
@@ -249,8 +327,8 @@
     data-phase={session.state}
     bind:this={root}
   >
-    <header class="bar">
-      <span class="mark" aria-hidden="true"><Icon name={board ? "pencil" : session.activity_id === "rcord:chess" ? "crown" : session.activity_id === "rcord:connect4" ? "grid" : session.activity_id === "rcord:poker" ? "cards" : "gamepad"} size={18} /></span>
+    <header class="bar" data-fullscreen-bar={layout === "fullscreen" ? "" : undefined}>
+      <span class="mark" aria-hidden="true"><Icon name={board ? "pencil" : session.activity_id === "rcord:chess" ? "crown" : session.activity_id === "rcord:connect4" ? "grid" : session.activity_id === "rcord:poker" ? "cards" : session.activity_id === CODENAMES_ACTIVITY ? "key" : session.activity_id === GARTIC_ACTIVITY ? "notebook" : session.activity_id === PETITBAC_ACTIVITY ? "file" : "gamepad"} size={18} /></span>
       <div class="titles">
         <h2 data-testid="activity-stage-title">{session.name}</h2>
         <p>
@@ -362,9 +440,42 @@
       </div>
     {/if}
 
+    {#if boardTab && rankedGuild !== null}
+      <div class="tabs" role="tablist" aria-label="Vues de l'activité">
+        <button
+          type="button"
+          role="tab"
+          id="activity-tab-game"
+          aria-selected={tab === "game"}
+          aria-controls="activity-panel"
+          data-testid="activity-tab-game"
+          onclick={() => (tab = "game")}
+        >
+          Partie
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="activity-tab-board"
+          aria-selected={tab === "board"}
+          aria-controls="activity-panel"
+          data-testid="activity-tab-board"
+          onclick={() => (tab = "board")}
+        >
+          <Icon name="crown" size={14} /> Classement
+        </button>
+      </div>
+    {/if}
     <div class="body">
-      <div class="surface">
-        {#if board && boardTarget !== null}
+      <div class="surface" id="activity-panel" role={boardTab ? "tabpanel" : undefined} aria-labelledby={boardTab ? (tab === "board" ? "activity-tab-board" : "activity-tab-game") : undefined}>
+        {#if boardTab && rankedGuild !== null && tab === "board"}
+          {#await loadLeaderboard() then loaded}
+            {@const Leaderboard = loaded.default}
+            <Leaderboard guildId={rankedGuild} gameId={session.activity_id} ondisabled={() => (statsEnabled = false)} />
+          {:catch}
+            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Classement indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+          {/await}
+        {:else if board && boardTarget !== null}
           {#await loadBoard() then loaded}
             {@const WhiteboardRoom = loaded.default}
             <WhiteboardRoom target={boardTarget} embedded compact={layout === "pip"} seat={seat.role} />
@@ -382,6 +493,27 @@
           {#await loadTrivia() then loaded}
             {@const TriviaRoom = loaded.default}
             <TriviaRoom {session} compact={layout === "pip"} />
+          {:catch}
+            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Jeu indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+          {/await}
+        {:else if game && session.activity_id === CODENAMES_ACTIVITY}
+          {#await loadCodenames() then loaded}
+            {@const CodenamesRoom = loaded.default}
+            <CodenamesRoom {session} compact={layout === "pip"} />
+          {:catch}
+            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Jeu indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+          {/await}
+        {:else if game && session.activity_id === GARTIC_ACTIVITY}
+          {#await loadGartic() then loaded}
+            {@const GarticRoom = loaded.default}
+            <GarticRoom {session} compact={layout === "pip"} />
+          {:catch}
+            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Jeu indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+          {/await}
+        {:else if game && session.activity_id === PETITBAC_ACTIVITY}
+          {#await loadPetitBac() then loaded}
+            {@const PetitBacRoom = loaded.default}
+            <PetitBacRoom {session} compact={layout === "pip"} />
           {:catch}
             <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Jeu indisponible hors ligne : reconnectez-vous puis réessayez.</p>
           {/await}
@@ -502,13 +634,13 @@
   .scrim {
     position: fixed;
     inset: 0;
-    z-index: 27;
+    z-index: calc(var(--z-stage) - 1);
     background-color: var(--rcord-overlay);
   }
   .stage {
     position: fixed;
     inset: 24px;
-    z-index: 28;
+    z-index: var(--z-stage);
     display: flex;
     flex-direction: column;
     max-width: 1320px;
@@ -525,6 +657,29 @@
     max-width: none;
     border: 0;
     border-radius: 0;
+    background-color: var(--rcord-surface-main);
+  }
+  .stage.full.window {
+    z-index: var(--z-fullscreen);
+  }
+  .stage.full .bar {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    left: 12px;
+    z-index: 2;
+    max-width: 1080px;
+    margin: 0 auto;
+    border: 1px solid var(--rcord-border-muted);
+    border-radius: var(--rcord-radius-lg);
+    box-shadow: var(--rcord-shadow-lg);
+  }
+  .stage.full .body {
+    height: 100%;
+    overflow: hidden;
+  }
+  .stage.full .surface {
+    padding-top: 76px;
   }
   .stage.pip {
     inset: calc(var(--rcord-header-height) + 12px) 16px auto auto;
@@ -700,6 +855,44 @@
     display: flex;
     flex: 1;
     min-height: 0;
+  }
+  .tabs {
+    display: flex;
+    flex: none;
+    gap: 4px;
+    padding: 6px 12px 0;
+    border-bottom: 1px solid var(--rcord-border-subtle);
+  }
+  .tabs button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 4px 12px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-sm);
+    font-weight: var(--rcord-font-weight-semibold);
+    cursor: pointer;
+  }
+  .tabs button[aria-selected="true"] {
+    border-bottom-color: var(--rcord-accent);
+    color: var(--rcord-text-strong);
+  }
+  .tabs button:focus-visible {
+    outline: 2px solid var(--rcord-focus-ring);
+    outline-offset: -2px;
+  }
+  .stage.full .tabs {
+    margin-top: 76px;
+  }
+  .stage.full .tabs + .body {
+    height: auto;
+  }
+  .stage.full .tabs + .body .surface {
+    padding-top: 0;
   }
   .surface {
     display: flex;

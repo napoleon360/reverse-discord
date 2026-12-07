@@ -1,5 +1,5 @@
 use crate::activities::games::bots::{BotAnswer, BotRequest, Engines};
-use crate::activities::games::{self, GameEffect, GameEngine, Member, Table};
+use crate::activities::games::{self, GameEffect, GameEngine, Member, Standing, Table};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
 use crate::state::AppState;
@@ -72,6 +72,8 @@ pub struct Conclusion {
     pub place: Place,
     pub host_id: UserId,
     pub summary: Value,
+    pub announce: bool,
+    pub standings: Vec<Standing>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -280,13 +282,13 @@ impl Live {
         let table = self.table(now);
         let session_id = self.session_id;
         let game = self.game.as_mut()?;
-        let key = game.engine.journal_key();
-        let len = game.engine.journal_len();
         let mut deliveries = Vec::new();
         for user_id in recipients {
             if !table.is_member(user_id) {
                 continue;
             }
+            let key = game.engine.journal_key_for(user_id);
+            let len = game.engine.journal_len_for(user_id);
             let known = game
                 .sent
                 .get(&user_id)
@@ -323,6 +325,7 @@ impl Live {
         let mut public = false;
         let mut journal = false;
         let mut private: Vec<UserId> = Vec::new();
+        let mut echoes: Vec<UserId> = Vec::new();
         let mut changed = false;
         let mut concluded = Vec::new();
         let mut thoughts = Vec::new();
@@ -339,6 +342,11 @@ impl Live {
                         private.push(user_id);
                     }
                 }
+                GameEffect::Echo(user_id) => {
+                    if !echoes.contains(&user_id) {
+                        echoes.push(user_id);
+                    }
+                }
                 GameEffect::Phase(phase) => {
                     if self.phase != phase {
                         self.phase = phase;
@@ -349,13 +357,15 @@ impl Live {
                     self.settings = settings;
                     changed = true;
                 }
-                GameEffect::Concluded(summary) => {
+                GameEffect::Concluded(ending) => {
                     concluded.push(Effect::Concluded(Conclusion {
                         session_id: self.session_id,
                         activity_id: self.activity_id.clone(),
                         place: self.place.clone(),
                         host_id: self.host_id,
-                        summary,
+                        summary: ending.summary,
+                        announce: ending.announce,
+                        standings: ending.standings,
                     }));
                 }
             }
@@ -378,6 +388,13 @@ impl Live {
             }
             if !private.is_empty() {
                 effects.extend(self.game_state(Some(&private), false, now));
+            }
+            let echoed: Vec<UserId> = echoes
+                .into_iter()
+                .filter(|user_id| !private.contains(user_id))
+                .collect();
+            if !echoed.is_empty() {
+                effects.extend(self.deliver(echoed, false, true, now));
             }
         }
         effects.extend(concluded);

@@ -884,7 +884,7 @@ mod tests {
         let summary = mate
             .iter()
             .find_map(|effect| match effect {
-                GameEffect::Concluded(summary) => Some(summary.clone()),
+                GameEffect::Concluded(ending) => Some(ending.summary.clone()),
                 _ => None,
             })
             .expect("summary");

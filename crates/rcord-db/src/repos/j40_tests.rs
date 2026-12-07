@@ -72,7 +72,7 @@ async fn store(db: &Db, user: UserId, settings: &[NotificationSetting]) {
 #[tokio::test]
 async fn migration_0040_keeps_dm_mutes_for_recipients_and_expires_them() {
     let db = seeded().await;
-    assert_eq!(crate::pool::latest_migration(), 52);
+    assert_eq!(crate::pool::latest_migration(), 53);
     let pool = &db.pool;
     store(
         &db,

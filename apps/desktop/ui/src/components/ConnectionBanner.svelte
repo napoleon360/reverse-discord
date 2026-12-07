@@ -36,7 +36,7 @@
     position: fixed;
     top: 8px;
     left: 50%;
-    z-index: 25;
+    z-index: var(--z-banner);
     max-width: calc(100vw - 32px);
     transform: translateX(-50%);
     pointer-events: none;

@@ -1,8 +1,100 @@
+use futures_util::{SinkExt, StreamExt};
 use rcord_server::auth::totp::{base32_decode, code_for_step, step_of};
 use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::net::TcpStream;
+use tokio::time::Instant;
+use tokio_tungstenite::tungstenite::handshake::client::Response;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+pub const GATEWAY_BEAT: Duration = Duration::from_secs(2);
+const OP_HEARTBEAT: u64 = 1;
+const OP_HEARTBEAT_ACK: u64 = 11;
+
+pub type WsResult<T> = Result<T, Box<WsError>>;
+
+pub struct GatewaySocket {
+    inner: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    due: Instant,
+    seq: Option<u64>,
+    beats: u64,
+}
+
+pub async fn connect_async(url: &str) -> WsResult<(GatewaySocket, Response)> {
+    let (inner, response) = tokio_tungstenite::connect_async(url)
+        .await
+        .map_err(Box::new)?;
+    Ok((
+        GatewaySocket {
+            inner,
+            due: Instant::now() + GATEWAY_BEAT,
+            seq: None,
+            beats: 0,
+        },
+        response,
+    ))
+}
+
+impl GatewaySocket {
+    async fn beat(&mut self) -> WsResult<()> {
+        self.due = Instant::now() + GATEWAY_BEAT;
+        self.beats += 1;
+        let frame = json!({ "op": OP_HEARTBEAT, "d": self.seq });
+        self.inner
+            .send(Message::Text(frame.to_string().into()))
+            .await
+            .map_err(Box::new)
+    }
+
+    fn acknowledged(&mut self, message: &Message) -> bool {
+        let Message::Text(text) = message else {
+            return false;
+        };
+        let Ok(frame) = serde_json::from_str::<Value>(text) else {
+            return false;
+        };
+        if let Some(seq) = frame["s"].as_u64() {
+            self.seq = Some(self.seq.map_or(seq, |seen| seen.max(seq)));
+        }
+        frame["op"] == OP_HEARTBEAT_ACK
+    }
+
+    pub fn beats(&self) -> u64 {
+        self.beats
+    }
+
+    pub async fn next(&mut self) -> Option<Result<Message, WsError>> {
+        loop {
+            if Instant::now() >= self.due {
+                if let Err(error) = self.beat().await {
+                    return Some(Err(*error));
+                }
+            }
+            let due = self.due;
+            tokio::select! {
+                incoming = self.inner.next() => {
+                    match incoming {
+                        Some(Ok(message)) if self.acknowledged(&message) => continue,
+                        other => return other,
+                    }
+                }
+                () = tokio::time::sleep_until(due) => continue,
+            }
+        }
+    }
+
+    pub async fn send(&mut self, message: Message) -> WsResult<()> {
+        self.inner.send(message).await.map_err(Box::new)
+    }
+
+    pub async fn close(&mut self, frame: Option<CloseFrame>) -> WsResult<()> {
+        self.inner.close(frame).await.map_err(Box::new)
+    }
+}
 
 const FIRST_WORKER: usize = 32;
 const WORKER_SPAN: usize = 224;

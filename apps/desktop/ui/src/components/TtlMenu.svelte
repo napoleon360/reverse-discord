@@ -34,7 +34,7 @@
     position: absolute;
     right: 0;
     bottom: calc(100% + 6px);
-    z-index: 20;
+    z-index: var(--z-popover);
     display: flex;
     flex-direction: column;
     min-width: 9.5rem;

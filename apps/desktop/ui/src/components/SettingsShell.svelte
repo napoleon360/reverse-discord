@@ -158,7 +158,7 @@
   .shell {
     position: fixed;
     inset: 0;
-    z-index: 30;
+    z-index: var(--z-modal);
     display: grid;
     grid-template-columns: minmax(240px, calc(50% + 108px - var(--column) / 2)) minmax(0, 1fr);
     background-color: var(--rcord-bg-primary);

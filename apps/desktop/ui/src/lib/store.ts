@@ -1,5 +1,6 @@
 import { get, writable } from "svelte/store";
 import { NO_RICH, readRich } from "./richPresence";
+export { hearsSpeech } from "./speakingRing";
 import { lastEditable } from "./editable";
 import {
   dropEphemeral,

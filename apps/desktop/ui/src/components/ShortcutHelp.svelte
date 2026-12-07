@@ -182,7 +182,7 @@
   }
   }
   .top {
-    z-index: 40;
+    z-index: calc(var(--z-modal) + 10);
   }
   section {
     display: flex;

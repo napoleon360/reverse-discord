@@ -235,7 +235,7 @@
 
 <style>
   .top {
-    z-index: 50;
+    z-index: calc(var(--z-modal) + 20);
   }
   .panel {
     width: min(620px, 100%);

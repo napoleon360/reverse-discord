@@ -2,13 +2,13 @@
   import { onMount } from "svelte";
   import { focusTrap } from "../lib/a11y";
   import { launchActivity, loadCatalog, openActivity, resumeActivity } from "../lib/activities";
-  import { activitySessions, channelActivities } from "../lib/activityState";
+  import { activityLauncher, activitySessions, channelActivities } from "../lib/activityState";
   import type { ActivityPlace, ActivityRole, ActivitySummary } from "../lib/activityState";
   import { absoluteUrl } from "../lib/api";
   import type { CatalogEntry } from "../lib/embeddedBridge";
   import type { IconName } from "../lib/icons";
   import { DESKTOP } from "../lib/platform";
-  import { app } from "../lib/store";
+  import { app, connectVoice, selectVoiceChannel } from "../lib/store";
   import Icon from "./Icon.svelte";
 
   type Props = { place: ActivityPlace; onclose: () => void };
@@ -43,6 +43,12 @@
   let replacing = $state<{ entry: CatalogEntry; message: string } | null>(null);
 
   const inVoice = $derived(place.voice && $app.voice.connected && $app.voice.channelId === place.channelId);
+  const joinable = $derived(
+    place.guildId === null || place.voice
+      ? []
+      : $app.channels.filter((channel) => channel.kind === "voice" && channel.guild_id === place.guildId).slice(0, 3),
+  );
+  let joining = $state<string | null>(null);
   const active = $derived($channelActivities[place.channelId] ?? []);
   const needle = $derived(query.trim().toLocaleLowerCase("fr"));
   const shown = $derived.by(() => {
@@ -80,6 +86,15 @@
     if (entry.activity_id === "rcord:poker") {
       return "cards";
     }
+    if (entry.activity_id === "rcord:codenames") {
+      return "key";
+    }
+    if (entry.activity_id === "rcord:gartic") {
+      return "notebook";
+    }
+    if (entry.activity_id === "rcord:petitbac") {
+      return "file";
+    }
     return entry.kind === "application" ? "sparkle" : "gamepad";
   }
 
@@ -98,6 +113,22 @@
       return "Rejoignez un salon vocal pour lancer cette activité.";
     }
     return null;
+  }
+
+  async function joinVoice(channelId: string, name: string): Promise<void> {
+    if (joining !== null) {
+      return;
+    }
+    joining = channelId;
+    failure = null;
+    selectVoiceChannel(channelId);
+    const joined = await connectVoice();
+    joining = null;
+    if (joined && $app.voice.channelId === channelId) {
+      activityLauncher.set({ channelId, guildId: place.guildId, title: name, voice: true });
+    } else {
+      failure = "Connexion au salon vocal impossible : vérifiez vos droits et votre micro, puis réessayez.";
+    }
   }
 
   async function load(): Promise<void> {
@@ -186,7 +217,12 @@
       <span class="ui-dialog-mark" aria-hidden="true"><Icon name="gamepad" size={20} /></span>
       <div class="ui-dialog-titles">
         <h2 class="ui-dialog-title" id="activity-launcher-title">Activités</h2>
-        <p class="ui-dialog-subtitle">Dans {place.title}</p>
+        <p class="ui-dialog-subtitle" data-testid="activity-launcher-place" data-voice={place.voice ? "true" : "false"}>
+          {#if place.voice}
+            <Icon name="volume" size={12} />
+          {/if}
+          Dans {place.title}
+        </p>
       </div>
       <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" data-testid="activity-launcher-close" onclick={onclose}>
         <Icon name="close" size={18} />
@@ -343,6 +379,21 @@
               </ul>
               {#if blocked !== null}
                 <p class="blocked" data-testid="activity-card-blocked">{blocked}</p>
+                {#if entry.voice_only === true && !inVoice && joinable.length > 0}
+                  <div class="joins" data-testid="activity-card-join-voice">
+                    {#each joinable as room (room.id)}
+                      <button
+                        type="button"
+                        class="button-quiet ui-compact"
+                        disabled={joining !== null}
+                        onclick={() => void joinVoice(room.id, room.name)}
+                      >
+                        <Icon name="volume" size={13} />
+                        {joining === room.id ? "Connexion…" : `Rejoindre ${room.name}`}
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
               {/if}
               <button
                 type="button"
@@ -570,6 +621,14 @@
   }
   .launch {
     align-self: stretch;
+  }
+  .joins {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .joins button {
+    min-width: 0;
   }
   @media (max-width: 767px) {
     .panel {

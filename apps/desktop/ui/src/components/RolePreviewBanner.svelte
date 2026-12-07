@@ -79,7 +79,7 @@
     top: 0;
     right: 0;
     left: 0;
-    z-index: 900;
+    z-index: calc(var(--z-toast) - 1);
     display: flex;
     flex-wrap: wrap;
     align-items: center;

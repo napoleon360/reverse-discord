@@ -269,7 +269,7 @@
   .details-layer {
     position: fixed;
     inset: 0;
-    z-index: 1000;
+    z-index: calc(var(--z-modal) + 60);
     display: flex;
     align-items: center;
     justify-content: center;

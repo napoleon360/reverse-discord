@@ -9,6 +9,7 @@
     endCamera,
     endScreenShare,
     findUser,
+    hearsSpeech,
     inDmCall,
     ringDmCall,
     selectChannel,
@@ -51,7 +52,7 @@
       .map(([userId, presence]) => ({
         userId,
         presence,
-        speaking: $app.speaking[userId] === true && !presence.muted && !presence.serverMuted,
+        speaking: hearsSpeech($app, userId) && !presence.muted && !presence.serverMuted,
       }))
       .sort((left, right) => compareIds(left.userId, right.userId));
   });
@@ -87,7 +88,7 @@
   }
 
   function picture(userId: Id): string | null {
-    return avatarPicture(findUser($app, userId)?.avatar_url, { motion: $motion, hovering: $app.speaking[userId] === true });
+    return avatarPicture(findUser($app, userId)?.avatar_url, { motion: $motion, hovering: hearsSpeech($app, userId) });
   }
 
   let ringing = $state(false);

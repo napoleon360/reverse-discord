@@ -1130,7 +1130,7 @@
   }
   .card {
     position: fixed;
-    z-index: 41;
+    z-index: calc(var(--z-popover) + 1);
     width: 320px;
     max-height: calc(100vh - 16px);
     overflow-y: auto;
@@ -1230,7 +1230,7 @@
   .backdrop {
     position: fixed;
     inset: 0;
-    z-index: 40;
+    z-index: var(--z-popover);
     border: 0;
     background-color: transparent;
     cursor: default;

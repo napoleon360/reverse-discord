@@ -7,7 +7,7 @@
   import { activeStatus, activityLabel } from "../lib/richPresence";
   import { animates, motion } from "../lib/avatarMotion";
   import { openFullProfile } from "../lib/profileModal";
-  import { app, isEveryoneRole, memberColor, rolesOf, timeoutEnd } from "../lib/store";
+  import { app, hearsSpeech, isEveryoneRole, memberColor, rolesOf, timeoutEnd } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
   import Icon from "./Icon.svelte";
   import OfficialBadge from "./OfficialBadge.svelte";
@@ -67,7 +67,7 @@
       channel: $app.channels.find((entry) => entry.id === state.channelId)?.name ?? "salon vocal",
       streaming: state.streaming,
       video: state.video,
-      speaking: $app.speaking[member.id] === true && !state.muted && !state.serverMuted,
+      speaking: hearsSpeech($app, member.id) && !state.muted && !state.serverMuted,
     };
   }
 </script>
