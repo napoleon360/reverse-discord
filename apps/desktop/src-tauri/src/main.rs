@@ -5,6 +5,8 @@
 
 #[cfg(any(test, all(windows, feature = "desktop-gui")))]
 mod agent;
+#[cfg(any(test, all(windows, feature = "desktop-gui")))]
+mod audio_issue;
 #[cfg(not(all(windows, feature = "desktop-gui")))]
 mod commands;
 #[cfg(test)]

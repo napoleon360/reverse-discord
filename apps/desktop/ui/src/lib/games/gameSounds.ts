@@ -13,7 +13,12 @@ export type GameSound =
   | "win"
   | "loss"
   | "draw"
-  | "low";
+  | "low"
+  | "deal"
+  | "chips"
+  | "knock"
+  | "fold"
+  | "turn";
 
 type Note = { at: number; length: number; from: number; to: number; wave: OscillatorType; gain: number };
 
@@ -60,6 +65,24 @@ const SCORES: Record<GameSound, Note[]> = {
     { at: 0.15, length: 0.18, from: 494, to: 494, wave: "sine", gain: 0.12 },
   ],
   low: [{ at: 0, length: 0.06, from: 1200, to: 1200, wave: "square", gain: 0.05 }],
+  deal: [
+    { at: 0, length: 0.035, from: 2400, to: 1400, wave: "triangle", gain: 0.08 },
+    { at: 0.07, length: 0.035, from: 2400, to: 1400, wave: "triangle", gain: 0.08 },
+  ],
+  chips: [
+    { at: 0, length: 0.03, from: 3200, to: 2600, wave: "triangle", gain: 0.1 },
+    { at: 0.04, length: 0.03, from: 2900, to: 2300, wave: "triangle", gain: 0.09 },
+    { at: 0.08, length: 0.04, from: 3400, to: 2500, wave: "triangle", gain: 0.08 },
+  ],
+  knock: [
+    { at: 0, length: 0.05, from: 180, to: 120, wave: "sine", gain: 0.3 },
+    { at: 0.11, length: 0.05, from: 180, to: 120, wave: "sine", gain: 0.3 },
+  ],
+  fold: [{ at: 0, length: 0.08, from: 900, to: 300, wave: "triangle", gain: 0.07 }],
+  turn: [
+    { at: 0, length: 0.08, from: 660, to: 660, wave: "sine", gain: 0.14 },
+    { at: 0.09, length: 0.11, from: 880, to: 880, wave: "sine", gain: 0.14 },
+  ],
 };
 
 function readMuted(): boolean {

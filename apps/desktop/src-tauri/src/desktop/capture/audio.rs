@@ -1,5 +1,6 @@
 use super::frame::encode_audio;
 use super::link::Link;
+use crate::audio_issue::{classify, AudioIssue};
 use serde::Serialize;
 use std::mem::ManuallyDrop;
 use std::sync::mpsc::{sync_channel, RecvTimeoutError};
@@ -420,7 +421,7 @@ pub fn spawn(
     scope: AudioScope,
     link: Arc<Link>,
     epoch: Instant,
-) -> Result<(JoinHandle<()>, Option<AudioFormat>), String> {
+) -> Result<(JoinHandle<()>, Result<AudioFormat, AudioIssue>), String> {
     let (opened, answer) = sync_channel::<Result<AudioFormat, String>>(1);
     let worker = std::thread::Builder::new()
         .name("rcord-capture-audio".into())
@@ -442,12 +443,17 @@ pub fn spawn(
         })
         .map_err(|error| error.to_string())?;
     let format = match answer.recv_timeout(OPEN_TIMEOUT) {
-        Ok(Ok(format)) => Some(format),
+        Ok(Ok(format)) => Ok(format),
         Ok(Err(error)) => {
-            tracing::warn!("system audio capture unavailable: {error}");
-            None
+            let issue = classify(&error);
+            tracing::warn!(?issue, "system audio capture unavailable: {error}");
+            Err(issue)
         }
-        Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => None,
+        Err(RecvTimeoutError::Timeout) => {
+            tracing::warn!("system audio capture did not open within {OPEN_TIMEOUT:?}");
+            Err(AudioIssue::Timeout)
+        }
+        Err(RecvTimeoutError::Disconnected) => Err(AudioIssue::Failed),
     };
     Ok((worker, format))
 }

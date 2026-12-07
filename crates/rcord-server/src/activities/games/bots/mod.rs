@@ -3,6 +3,8 @@ pub mod house_chess;
 pub mod stockfish;
 
 use crate::activities::games::chess::board::{Color, Position, Uci};
+use crate::activities::games::poker::ai::{self as poker_ai, BotView, Level};
+use crate::activities::games::poker::hand::Move;
 use crate::state::AppState;
 use rcord_proto::ids::Snowflake;
 use serde::Serialize;
@@ -19,6 +21,8 @@ pub const PAUSE_MAX: Duration = Duration::from_millis(500);
 pub const DRAW_ACCEPT_CP: i32 = -150;
 pub const DRAW_SEARCH: Duration = Duration::from_millis(200);
 pub const HOUSE_NODES: u64 = 4_000_000;
+pub const POKER_PAUSE_MIN: Duration = Duration::from_millis(350);
+pub const POKER_PAUSE_SPREAD_MS: u64 = 550;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Engines {
@@ -56,6 +60,11 @@ pub enum BotJob {
         seat: usize,
         bot: Connect4Bot,
         budget: Duration,
+    },
+    Poker {
+        view: Box<BotView>,
+        level: Level,
+        delay: Duration,
     },
 }
 
@@ -165,6 +174,7 @@ impl BotJob {
                 }
                 key
             }
+            Self::Poker { view, .. } => view.key(),
         }
     }
 
@@ -172,13 +182,21 @@ impl BotJob {
         match self {
             Self::ChessMove { budget, .. } | Self::Connect4 { budget, .. } => *budget,
             Self::ChessDraw { .. } => DRAW_SEARCH,
+            Self::Poker { .. } => PAUSE_MAX,
         }
     }
 
     pub const fn pause_cap(&self) -> Duration {
         match self {
             Self::ChessMove { budget, .. } => *budget,
-            Self::ChessDraw { .. } | Self::Connect4 { .. } => PAUSE_MAX,
+            Self::ChessDraw { .. } | Self::Connect4 { .. } | Self::Poker { .. } => PAUSE_MAX,
+        }
+    }
+
+    pub fn pause(&self, seed: u64) -> Duration {
+        match self {
+            Self::Poker { delay, .. } => poker_pause(seed) + *delay,
+            _ => natural_pause(seed, self.pause_cap()),
         }
     }
 }
@@ -195,6 +213,7 @@ pub enum BotAnswer {
     Move(String),
     Column(usize),
     Draw(bool),
+    Poker(Move),
     Failed,
 }
 
@@ -321,6 +340,10 @@ pub fn natural_pause(seed: u64, budget: Duration) -> Duration {
     wanted.min(budget)
 }
 
+pub fn poker_pause(seed: u64) -> Duration {
+    POKER_PAUSE_MIN + Duration::from_millis(seed % (POKER_PAUSE_SPREAD_MS + 1))
+}
+
 pub fn movetime(budget: Duration) -> u64 {
     let millis = u64::try_from(budget.as_millis()).unwrap_or(u64::MAX);
     millis.clamp(stockfish::MOVETIME_MIN_MS, stockfish::MOVETIME_MAX_MS)
@@ -439,6 +462,10 @@ async fn compute(
                 .flatten()
                 .map_or(BotAnswer::Failed, BotAnswer::Column)
         }
+        BotJob::Poker { view, level, .. } => service
+            .blocking(move || poker_ai::decide(&view, level, seed))
+            .await
+            .map_or(BotAnswer::Failed, BotAnswer::Poker),
     }
 }
 
@@ -446,7 +473,7 @@ pub async fn think(state: AppState, session_id: Snowflake, request: BotRequest) 
     let cancel = Arc::new(AtomicBool::new(false));
     let guard = CancelOnDrop(Arc::clone(&cancel));
     let started = Instant::now();
-    let pause = natural_pause(request.seed, request.job.pause_cap());
+    let pause = request.job.pause(request.seed);
     let answer = compute(&state.engines, request.job, request.seed, cancel).await;
     let elapsed = started.elapsed();
     if elapsed < pause {
@@ -462,6 +489,23 @@ pub async fn think(state: AppState, session_id: Snowflake, request: BotRequest) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_poker_bot_waits_between_350_and_900_ms_plus_the_deal() {
+        let mut seen = std::collections::HashSet::new();
+        for seed in 0..2_000 {
+            let pause = poker_pause(seed);
+            assert!(pause >= Duration::from_millis(350) && pause <= Duration::from_millis(900));
+            seen.insert(pause.as_millis());
+        }
+        assert_eq!(seen.len(), 551);
+        let job = BotJob::ChessDraw {
+            fen: String::new(),
+            bot: ChessBot::House(400),
+            color: Color::White,
+        };
+        assert_eq!(job.pause(7), natural_pause(7, PAUSE_MAX));
+    }
 
     #[test]
     fn the_natural_pause_stays_between_a_quarter_and_half_a_second_within_the_budget() {

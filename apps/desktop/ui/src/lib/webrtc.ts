@@ -12,6 +12,16 @@ import type { Processing } from "./audioPrefs";
 import type { RelaySession } from "./relay/session";
 import { OutgoingAudio } from "./outgoing";
 import { withOpusParams } from "./sdp";
+import {
+  PROCESSING_OFF,
+  ScreenShareError,
+  classifyShareFailure,
+  displayMediaOptions,
+  failureName,
+  playbackBlocked,
+  shouldRetryMinimal,
+} from "./shareAudio";
+import type { ShareSurface } from "./shareAudio";
 import { whisperReaches } from "./whisper";
 import { scaledBitrate } from "./videoSaver";
 import { gradeQuality } from "./voiceQuality";
@@ -116,6 +126,7 @@ export type VoiceOptions = {
   negotiate: (request: SfuRequest) => Promise<SfuAnswer>;
   probeToken: (() => Promise<ProbeToken>) | null;
   onSfuFailure: (failure: unknown) => void;
+  onPlaybackBlocked?: (blocked: boolean) => void;
 };
 
 export type VolumeBoost = {
@@ -526,7 +537,13 @@ function attach(voice: VoiceConnection, userId: Id | null, playback: Playback, t
   } else {
     playback.audio.muted = true;
   }
-  void playback.audio.play().catch(() => undefined);
+  void playback.audio.play().catch((failure: unknown) => noteBlocked(voice, failure));
+}
+
+function noteBlocked(voice: VoiceConnection, failure: unknown): void {
+  if (playbackBlocked(failure)) {
+    voice.linkOptions.onPlaybackBlocked?.(true);
+  }
 }
 
 function detach(playback: Playback): void {
@@ -865,6 +882,9 @@ function streamVolume(voice: VoiceConnection, userId: Id | null): number {
 function applyEar(voice: VoiceConnection, link: SfuLink, ear: SfuSlot): void {
   ear.audio.volume = Math.min(streamVolume(voice, ear.userId) * voice.master, 1);
   ear.audio.muted = !voice.playback || ear.userId === null || link.probing;
+  if (!ear.audio.muted && ear.audio.srcObject !== null && ear.audio.paused) {
+    void ear.audio.play().catch((failure: unknown) => noteBlocked(voice, failure));
+  }
 }
 
 function earSlot(voice: VoiceConnection, link: SfuLink): SfuSlot {
@@ -1752,6 +1772,27 @@ export function setPlaybackEnabled(connection: VoiceConnection, enabled: boolean
   connection.relay?.setPlayback(enabled);
 }
 
+export async function resumePlayback(connection: VoiceConnection): Promise<boolean> {
+  const link = connection.sfu;
+  const players = [...(link?.slots ?? []), ...(link?.ears ?? []), ...connection.peers.values()].filter(
+    (player) => player.audio.srcObject !== null,
+  );
+  const started = await Promise.all(
+    players.map((player) =>
+      player.audio.play().then(
+        () => true,
+        () => false,
+      ),
+    ),
+  );
+  await connection.context?.resume().catch(() => undefined);
+  const resumed = started.every(Boolean);
+  if (resumed) {
+    connection.linkOptions.onPlaybackBlocked?.(false);
+  }
+  return resumed;
+}
+
 export function setStreamVolume(connection: VoiceConnection, userId: Id, volume: number): void {
   const bounded = Number.isFinite(volume) ? Math.min(Math.max(volume, 0), 1) : 1;
   connection.streamVolumes.set(userId, bounded);
@@ -2194,24 +2235,49 @@ export function leaveVoice(connection: VoiceConnection): void {
   }
 }
 
+export { audioIssueText, isShareError, missingAudio, parseAudioIssue } from "./shareAudio";
+
+function shareError(failure: unknown, withAudio: boolean): unknown {
+  const name = failureName(failure);
+  return name === "" ? failure : new ScreenShareError(classifyShareFailure(name, withAudio));
+}
+
+export type CaptureOptions = { surface?: ShareSurface; onRetry?: () => void };
+
 export async function captureScreen(
   profile: ShareProfile,
   withAudio: boolean = true,
   fps: number = profileFrameRate(profile),
+  options: CaptureOptions = {},
 ): Promise<MediaStream> {
   const devices = mediaDevices();
   if (devices === null || typeof devices.getDisplayMedia !== "function") {
     throw new Error("Le partage d'écran n'est pas disponible dans cet environnement");
   }
-  const stream = await devices.getDisplayMedia({
-    video: captureConstraints(profile, fps),
-    audio: withAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
-  });
+  const video = { ...captureConstraints(profile, fps) } as Record<string, unknown>;
+  const surface = options.surface ?? "any";
+  const ask = (attempt: "advanced" | "minimal"): Promise<MediaStream> =>
+    devices.getDisplayMedia(displayMediaOptions(video, withAudio, attempt, surface) as DisplayMediaStreamOptions);
+  let stream: MediaStream;
+  try {
+    stream = await ask("advanced");
+  } catch (failure) {
+    if (!shouldRetryMinimal(failureName(failure), withAudio, "advanced")) {
+      throw shareError(failure, withAudio);
+    }
+    options.onRetry?.();
+    try {
+      stream = await ask("minimal");
+    } catch (second) {
+      throw shareError(second, withAudio);
+    }
+  }
   for (const track of stream.getVideoTracks()) {
     track.contentHint = fps > 30 ? "motion" : "detail";
   }
   for (const track of stream.getAudioTracks()) {
     track.contentHint = "music";
+    await track.applyConstraints(PROCESSING_OFF).catch(() => undefined);
   }
   return stream;
 }

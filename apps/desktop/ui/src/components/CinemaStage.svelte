@@ -6,6 +6,7 @@
   import { displayName } from "../lib/format";
   import {
     app,
+    enableStreamSound,
     findUser,
     selectChannel,
     setStreamQuality,
@@ -374,6 +375,18 @@
       </div>
     </header>
     <div class="cinema-pill" use:bar={"pill"} data-testid="cinema-controls" role="toolbar" aria-label="Contrôles du stream">
+      {#if screenAudio && $app.streamSoundBlocked}
+        <button
+          type="button"
+          class="cinema-button unblock"
+          data-testid="stream-sound-unblock"
+          onclick={() => void enableStreamSound()}
+        >
+          <Icon name="volume" size={18} />
+          <span>Activer le son du stream</span>
+        </button>
+        <span class="divider" aria-hidden="true"></span>
+      {/if}
       {#if screenAudio}
         <div class="volume" data-testid="cinema-volume">
           <button
@@ -624,6 +637,20 @@
   }
   .cinema-button:active {
     transform: scale(0.94);
+  }
+  .cinema-button.unblock {
+    gap: 6px;
+    width: auto;
+    padding: 0 12px;
+    border-radius: var(--rcord-radius-pill);
+    background-color: var(--rcord-accent);
+    color: var(--rcord-text-on-accent);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .cinema-button.unblock:hover {
+    background-color: var(--rcord-accent-end);
   }
   .cinema-button[aria-pressed="true"] {
     background-color: var(--rcord-stage-control-hover);

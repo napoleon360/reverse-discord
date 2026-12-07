@@ -35,6 +35,7 @@ mod e2e_j51e;
 mod e2e_j52_activities_sdk;
 mod e2e_j53a_board_games;
 mod e2e_j53b_sketch_trivia;
+mod e2e_j53c_poker;
 mod e2e_messaging;
 mod e2e_moderation_admin;
 mod e2e_moderation_forums_voice_admin;

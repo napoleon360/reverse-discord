@@ -4,6 +4,7 @@
   import { motion } from "../lib/avatarMotion";
   import {
     app,
+    dismissShareAudioNotice,
     dmTitle,
     endCamera,
     endScreenShare,
@@ -148,6 +149,16 @@
     </button>
   </li>
 {/snippet}
+
+{#if shown && $app.screenSharing && $app.shareAudioNotice !== null}
+  <p class="share-notice" role="status" data-testid="share-audio-notice">
+    <Icon name="volume-off" size={16} />
+    <span>{$app.shareAudioNotice}</span>
+    <button type="button" class="notice-close" aria-label="Masquer cet avis" title="Masquer" onclick={dismissShareAudioNotice}>
+      <Icon name="close" size={14} />
+    </button>
+  </p>
+{/if}
 
 {#if handedToMini}
   <p class="sr-only" role="status" data-testid="stage-in-mini">Le stream continue dans le lecteur réduit.</p>
@@ -325,6 +336,46 @@
 {/if}
 
 <style>
+  .share-notice {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    margin: 8px 12px 0;
+    padding: 6px 8px 6px 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-hover);
+    color: var(--text-normal);
+    font-size: 0.8125rem;
+    line-height: 1.4;
+  }
+  .share-notice span {
+    flex: 1;
+    min-width: 0;
+  }
+  .notice-close {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background-color: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+  .notice-close:hover {
+    background-color: var(--bg-selected);
+    color: var(--text-strong);
+  }
+  .notice-close:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
   .viewer {
     --stage-cap: min(44vh, calc(100vh - 26rem));
     display: flex;

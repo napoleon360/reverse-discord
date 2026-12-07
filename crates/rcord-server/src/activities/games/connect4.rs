@@ -282,7 +282,7 @@ impl Rules for Connect4 {
     ) -> Result<Step, GameError> {
         match answer {
             BotAnswer::Column(column) => self.drop_disc(seat, *column, false, now),
-            BotAnswer::Move(_) | BotAnswer::Draw(_) | BotAnswer::Failed => {
+            BotAnswer::Move(_) | BotAnswer::Draw(_) | BotAnswer::Poker(_) | BotAnswer::Failed => {
                 Err(GameError::Malformed)
             }
         }

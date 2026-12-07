@@ -309,6 +309,9 @@ fn bot_reply(rng: &mut StdRng, request: &BotRequest) -> BotAnswer {
             cells, seat, bot, ..
         } => connect4_ai::choose(cells, *seat, *bot, request.seed, &limits)
             .map_or(BotAnswer::Failed, BotAnswer::Column),
+        BotJob::Poker { view, level, .. } => BotAnswer::Poker(
+            crate::activities::games::poker::ai::decide(view, *level, request.seed),
+        ),
     }
 }
 

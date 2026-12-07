@@ -363,3 +363,47 @@ Pour Sketch & Guess, une vue suivante peut n’être qu’un delta : `{ kind, de
 ### Fiche de score
 
 `summary` d’une partie à plusieurs : Sketch `{ kind, match, solo, rounds, turns, ranking, ended_at }`, Quiz `{ kind, match, solo, source, title, questions, ranking, ended_at }`. Une partie solo ne poste pas de fiche.
+
+## 8. Poker Texas Hold'em No Limit (J53c)
+
+### Table et options (`rcord:poker`)
+
+- 1 à 8 participants joueurs (`POKER_SEATS_MAX`), robots compris. Le lancement exige deux places occupées au moins (`need_two_players`) et huit au plus (`table_full`) ; seul, l'hôte ajoute des robots.
+- `options` : `{ stack (500, 1000, 2000, 5000), small_blind (5, 10, 25 ; la grosse blinde vaut le double), progression (off | minutes | hands), every (0 si off ; 5, 10 ou 15 minutes ; 10, 20 ou 30 mains), turn_s (15, 30, 45), bots ([beginner | intermediate | confirmed | expert], 7 au plus), announce }`. Un champ inconnu ou une valeur hors liste donne `invalid_options`.
+- Montée des blindes : multiplicateurs 1, 2, 3, 5, 8, 10, 15, 20, 30, 50, 75, 100, 150 et 200 de la blinde de départ ; le niveau change à la première main distribuée après l'échéance. La vue annonce le niveau suivant (`blinds.next`, `in_hands` ou `at`).
+- Places tirées au sort à chaque partie, premier bouton tiré au sort parmi elles. Jetons virtuels uniquement, sans valeur monétaire : aucun lien avec l'économie de Nex ni avec de l'argent réel.
+
+### Actions (opcode 15)
+
+- `configure` `{ options }`, `start`, `rematch` (même table, mêmes réglages), `lobby` : hôte seulement.
+- `act` `{ kind: fold | check | call | bet | raise | all_in, to? }` : `to` est la mise totale du tour pour `bet` et `raise`, comprise dans `legal.bet` ou `legal.raise`. Refus : `not_your_turn`, `illegal_move`, `invalid_bet`.
+- `muck` `{ value }` : préférence de la place, vraie par défaut à chaque partie ; à l'abattage, une main qui ne peut gagner aucun pot est cachée si elle vaut `true`, montrée sinon.
+- `show` : pendant le paiement, montre une main non couchée (vainqueur sans abattage compris). `back` : met fin à l'état « absent ».
+
+### Règles appliquées par le serveur
+
+- Paquet de 52 cartes mélangé par `OsRng` à chaque main, carte brûlée avant le flop, le turn et la river.
+- Bouton mort : la grosse blinde avance d'une place vivante, la petite blinde prend la place de l'ancienne grosse blinde (elle ne paie rien si ce joueur est éliminé) et le bouton celle de l'ancienne petite blinde. En tête-à-tête, le bouton paie la petite blinde, parle en premier avant le flop et en dernier après.
+- Relance minimale : la dernière relance complète, la grosse blinde au départ. Un tapis inférieur à une relance complète ne rouvre pas les enchères pour qui a déjà parlé. Ce qu'un joueur doit suivre est plafonné par ce que l'adversaire encore en main le plus couvert peut engager : une grosse blinde à tapis pour moins que la petite ne laisse aucune décision. Une mise non suivie revient à son auteur (action `returned` du journal).
+- Pots : construits par niveaux de mise, mises des joueurs couchés comprises ; un pot se partage à parts égales entre les meilleures mains qui y ont droit, et chaque jeton indivisible va, un par un, au premier gagnant à gauche du bouton.
+- Abattage : montre en premier le dernier à avoir misé ou relancé à la river, sinon le premier joueur en main à gauche du bouton. Quand plus personne ne peut miser après un tapis, les mains sont retournées (`tabled`) et le tableau se dévoile carte par carte.
+- Temps de parole : à l'échéance, parole si elle est gratuite, sinon la main se couche (`auto` dans le journal). Après deux échéances de suite, la place passe « absente » et ses décisions tombent au bout de 1,5 s, jusqu'à `back`.
+- Un joueur sans jetons est éliminé et devient spectateur ; plusieurs éliminés d'une même main sont classés par tapis de départ de la main. Un joueur qui quitte la session abandonne : son tapis sort du jeu et il prend la dernière place disponible. La partie se termine au dernier tapis, ou quand il ne reste plus d'humain en jeu.
+
+### Vue
+
+- `board` : `{ server_now, muck, seats, hand, blinds, lobby { humans, seats, max }, ranking, hands_played, total }`.
+- `seats[]` : `{ seat, user_id | null, bot { level, label } | null, stack, bet, in_hand, folded, all_in, last, cards, out (rang d'élimination), left, away, connected }`.
+- `hand` : `{ number, button, sb, bb, small_blind, big_blind, street, board, stage (betting | runout | payout), pots [{ amount, eligible }], pot, current, full_raise, to_act, deadline, legal, tabled, log, result }`. `legal` n'est envoyé qu'à la place qui doit parler : `{ fold, check, call, bet { min, max } | null, raise { min, max } | null, all_in }`.
+- `result` : `{ uncontested, pots [{ amount, eligible, winners [{ seat, amount, hand { label, category, best } }] }], shown [{ seat, hand }], mucked }`. `best` donne les cinq cartes retenues, `label` le libellé français (« Full aux Rois par les 9 »).
+- Secret : `cards` d'une place n'est rempli que pour la place elle-même, ou pour une main montrée et non couchée. Une main couchée n'est jamais révélée, ni dans la vue ni dans le journal. Les spectateurs ne reçoivent aucune carte cachée.
+- Journal : une entrée par main terminée `{ number, small_blind, big_blind, button, board, players [{ seat, start, end, won, cards, label }], actions, pots [{ amount, winners }], uncontested }`, avec la même règle de secret. Au-delà de 80 mains, les 60 dernières sont gardées ; `journal.round` vaut `(match << 16) | coupes`, si bien qu'un client qui arrive après une coupe reçoit l'historique depuis le début.
+
+### Robots
+
+- Niveaux `beginner` (Débutant), `intermediate` (Intermédiaire), `confirmed` (Confirmé), `expert` (Expert), libellé « Robot N · Niveau ». Un robot ne reçoit que sa propre vue (`BotView` : ses cartes, le tableau, les mises, les tapis), jamais les cartes des autres.
+- Décision hors du runtime : score de Chen avant le flop, équité par Monte-Carlo ensuite (0, 150, 400 ou 800 tirages selon le niveau), texture du tableau, cotes du pot, bluffs dosés ; toute décision est ramenée à une action légale. Pause naturelle de 350 à 900 ms, plus 600 ms après une distribution.
+
+### Fiche de score
+
+`summary` : `{ kind: "poker", match, hands, solo, bots, ranking [{ seat, user_id, bot, rank, stack, left }], options, ended_at }`, postée si `announce` est actif et qu'au moins une main a été jouée. `GameResultCard` nomme les robots par leur libellé.

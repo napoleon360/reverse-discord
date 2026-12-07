@@ -113,7 +113,7 @@ test("a gap in the journal asks for a full sync instead of guessing", () => {
 });
 
 test("unknown or malformed game states are refused", () => {
-  assert.equal(mergeGameState(undefined, { session_id: "9", rev: 1, game: { kind: "poker", phase: "playing" } }, 0), null);
+  assert.equal(mergeGameState(undefined, { session_id: "9", rev: 1, game: { kind: "go", phase: "playing" } }, 0), null);
   assert.equal(mergeGameState(undefined, { session_id: "9", rev: 1, game: { kind: "chess", phase: "dancing" } }, 0), null);
   assert.equal(parseView(null), null);
   const view = parseView(game(1, 0, [], { score: [3, "x"], rematch: "no", series_rounds: "3" }));

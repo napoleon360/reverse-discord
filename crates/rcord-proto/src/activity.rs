@@ -46,8 +46,10 @@ pub const CONNECT4_ACTIVITY: &str = "rcord:connect4";
 pub const CHESS_ACTIVITY: &str = "rcord:chess";
 pub const SKETCH_ACTIVITY: &str = "rcord:sketch";
 pub const TRIVIA_ACTIVITY: &str = "rcord:trivia";
+pub const POKER_ACTIVITY: &str = "rcord:poker";
 pub const SKETCH_PLAYERS_MAX: u16 = 12;
 pub const TRIVIA_PLAYERS_MAX: u16 = 16;
+pub const POKER_SEATS_MAX: u16 = 8;
 pub const QUIZ_IMPORT_MAX_BYTES: usize = 256 * 1024;
 
 pub const ACTIVITY_CHANNEL_BUSY_CODE: i32 = 40115;
@@ -390,13 +392,30 @@ pub fn native_catalog() -> Vec<ActivityCatalogEntry> {
             origin: None,
             icon_url: None,
         },
+        ActivityCatalogEntry {
+            activity_id: POKER_ACTIVITY.into(),
+            name: "Poker".into(),
+            description: "Texas Hold'em No Limit de 2 à 8 places, entre amis ou contre des robots. Jetons virtuels uniquement, sans valeur monétaire.".into(),
+            kind: ActivityKind::Game,
+            launch: ActivityLaunch::Session,
+            min_players: 1,
+            max_players: POKER_SEATS_MAX,
+            duration_minutes: Some(45),
+            voice_only: false,
+            spectators: true,
+            single_per_channel: false,
+            application_id: None,
+            entry_url: None,
+            origin: None,
+            icon_url: None,
+        },
     ]
 }
 
 pub fn native_game(activity_id: &str) -> bool {
     matches!(
         activity_id,
-        CONNECT4_ACTIVITY | CHESS_ACTIVITY | SKETCH_ACTIVITY | TRIVIA_ACTIVITY
+        CONNECT4_ACTIVITY | CHESS_ACTIVITY | SKETCH_ACTIVITY | TRIVIA_ACTIVITY | POKER_ACTIVITY
     )
 }
 
@@ -524,6 +543,8 @@ pub enum GameError {
     AlreadyAnswered,
     CanvasFull,
     NothingToReview,
+    InvalidBet,
+    TableFull,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -837,7 +858,8 @@ mod tests {
                 CONNECT4_ACTIVITY,
                 CHESS_ACTIVITY,
                 SKETCH_ACTIVITY,
-                TRIVIA_ACTIVITY
+                TRIVIA_ACTIVITY,
+                POKER_ACTIVITY
             ]
         );
         assert!(catalog
@@ -854,7 +876,16 @@ mod tests {
             assert!(game.spectators && !game.voice_only && !game.single_per_channel);
         }
         let ceilings: Vec<u16> = catalog[2..].iter().map(|game| game.max_players).collect();
-        assert_eq!(ceilings, vec![2, 2, SKETCH_PLAYERS_MAX, TRIVIA_PLAYERS_MAX]);
+        assert_eq!(
+            ceilings,
+            vec![
+                2,
+                2,
+                SKETCH_PLAYERS_MAX,
+                TRIVIA_PLAYERS_MAX,
+                POKER_SEATS_MAX
+            ]
+        );
         assert!(!native_game(WHITEBOARD_ACTIVITY));
         assert_eq!(game_result_link(Snowflake::from_u64(77)), "rcord://game/77");
     }

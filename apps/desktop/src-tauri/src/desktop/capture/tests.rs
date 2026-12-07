@@ -654,6 +654,7 @@ fn streams_frames_and_stops(backend: Backend, expected: &str) {
     assert_eq!(ticket.credits, CREDIT_WINDOW);
     assert!(ticket.width <= 320 && ticket.height <= 180);
     assert_eq!(ticket.audio, None);
+    assert_eq!(ticket.audio_issue, None);
     let mut client = connect(ticket.port, &format!("?token={}", ticket.token)).expect("admitted");
     let mut frames = 0;
     while frames < 4 {
@@ -779,9 +780,13 @@ fn closing_the_socket_stops_the_capture() {
 fn an_unclaimed_session_stops_without_a_client_and_audio_follows() {
     let session = start(true);
     let ticket = session.ticket().clone();
-    if let Some(audio) = ticket.audio {
-        assert_eq!(audio.channels, 2);
-        assert!(audio.sample_rate >= 8_000);
+    match ticket.audio {
+        Some(audio) => {
+            assert_eq!(audio.channels, 2);
+            assert!(audio.sample_rate >= 8_000);
+            assert_eq!(ticket.audio_issue, None);
+        }
+        None => assert!(ticket.audio_issue.is_some()),
     }
     assert!(session.running());
     let started = Instant::now();

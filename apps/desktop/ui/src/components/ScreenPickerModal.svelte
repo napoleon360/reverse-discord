@@ -13,7 +13,9 @@
   } from "../lib/screenPicker";
   import { assembleShareProfile, pickerDefaults } from "../lib/shareProfile";
   import type { CaptureSources, PickerFps, PickerResolution, PickerTab, SourceRef } from "../lib/screenPicker";
-  import { app, startNativeScreenShare, startScreenShare } from "../lib/store";
+  import { MINIMAL_RETRY_TEXT } from "../lib/shareAudio";
+  import type { ShareSurface } from "../lib/shareAudio";
+  import { app, screenShareFailureKind, startNativeScreenShare, startScreenShare } from "../lib/store";
   import Icon from "./Icon.svelte";
 
   type Props = { mode: "native" | "web"; onclose: () => void };
@@ -30,6 +32,8 @@
   let selection = $state<SourceRef | null>(null);
   let loading = $state(false);
   let failure = $state<string | null>(null);
+  let failureKind = $state<string | null>(null);
+  let retrying = $state<string | null>(null);
   let starting = $state(false);
   let primaryButton = $state<HTMLButtonElement | null>(null);
 
@@ -71,34 +75,52 @@
     selection = source;
   }
 
-  async function goLive(): Promise<void> {
-    if (!canStart) {
-      return;
-    }
-    starting = true;
-    failure = null;
-    const started =
-      native && selection !== null
-        ? await startNativeScreenShare(choice, selection)
-        : await startScreenShare(choice.profile, { fps: choice.fps, audio: choice.audio });
+  function settle(started: boolean): void {
     starting = false;
+    retrying = null;
     if (started) {
       onclose();
-    } else {
-      failure = $app.error ?? "Le partage n'a pas pu démarrer.";
+      return;
     }
+    failure = $app.error ?? "Le partage n'a pas pu démarrer.";
+    failureKind = screenShareFailureKind();
   }
 
-  async function systemPicker(): Promise<void> {
+  async function browserShare(surface: ShareSurface, withAudio: boolean, remember: boolean): Promise<void> {
     if (starting) {
       return;
     }
     starting = true;
-    const started = await startScreenShare(choice.profile, { fps: choice.fps, audio: choice.audio });
-    starting = false;
-    if (started) {
-      onclose();
+    failure = null;
+    failureKind = null;
+    const started = await startScreenShare(choice.profile, {
+      fps: choice.fps,
+      audio: withAudio,
+      surface,
+      remember,
+      onRetry: () => {
+        retrying = MINIMAL_RETRY_TEXT;
+      },
+    });
+    settle(started);
+  }
+
+  async function goLive(): Promise<void> {
+    if (!canStart) {
+      return;
     }
+    if (!native || selection === null) {
+      await browserShare("any", choice.audio, true);
+      return;
+    }
+    starting = true;
+    failure = null;
+    failureKind = null;
+    settle(await startNativeScreenShare(choice, selection));
+  }
+
+  function systemPicker(): Promise<void> {
+    return browserShare("any", choice.audio, true);
   }
 
   function onKey(event: KeyboardEvent): void {
@@ -207,17 +229,51 @@
           </p>
         {/each}
       </div>
+      {#if audio}
+        <p class="native-note" data-testid="screen-picker-audio-hint">
+          Son partagé : celui de l'application choisie, ou pour un écran tout le son de l'ordinateur sauf rcord. Avec le
+          sélecteur système, le son dépend de WebView2 : choisissez l'écran entier si la case du son n'apparaît pas pour
+          une fenêtre.
+        </p>
+      {/if}
     {:else}
       <div class="ui-dialog-body web">
         <p>
           Après « Passer en direct », votre navigateur vous demandera quel onglet, quelle fenêtre ou quel écran
           partager.
         </p>
+        {#if audio}
+          <p class="hint" data-testid="screen-picker-audio-hint">
+            Pour le son, cochez la case audio du sélecteur. Si elle échoue pour une fenêtre, partagez plutôt l'écran
+            entier ou un onglet.
+          </p>
+        {/if}
       </div>
     {/if}
 
+    {#if retrying}
+      <p class="ui-alert alert" role="status" data-testid="screen-picker-retry">{retrying}</p>
+    {/if}
+
     {#if failure}
-      <p class="ui-alert danger alert" role="alert" data-testid="screen-picker-error">{failure}</p>
+      <div class="ui-alert danger alert" role="alert" data-testid="screen-picker-error" data-kind={failureKind ?? "other"}>
+        <p>{failure}</p>
+        {#if failureKind === "audio"}
+          <div class="remedies">
+            <button type="button" class="button-quiet" disabled={starting} data-testid="screen-picker-retry-screen" onclick={() => void browserShare("monitor", true, false)}>
+              Réessayer avec tout l'écran
+            </button>
+            {#if !native}
+              <button type="button" class="button-quiet" disabled={starting} data-testid="screen-picker-retry-tab" onclick={() => void browserShare("browser", true, false)}>
+                Réessayer avec un onglet
+              </button>
+            {/if}
+            <button type="button" class="button-quiet" disabled={starting} data-testid="screen-picker-retry-silent" onclick={() => void browserShare("any", false, false)}>
+              Passer en direct sans le son
+            </button>
+          </div>
+        {/if}
+      </div>
     {/if}
 
     <footer class="ui-dialog-foot settings">
@@ -259,7 +315,13 @@
       </label>
       <span class="spacer"></span>
       {#if native}
-        <button type="button" class="button-quiet" disabled={starting} data-testid="screen-picker-system" onclick={() => void systemPicker()}>
+        <button
+          type="button"
+          class="button-quiet"
+          disabled={starting}
+          data-testid="screen-picker-system"
+          onclick={() => void systemPicker()}
+        >
           Utiliser le sélecteur système
         </button>
       {/if}
@@ -387,6 +449,27 @@
   }
   .alert {
     margin: 0 18px 12px;
+  }
+  .alert p {
+    margin: 0;
+  }
+  .remedies {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .native-note {
+    flex: none;
+    margin: 0;
+    padding: 0 18px 10px;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+    line-height: 1.45;
+  }
+  .web .hint {
+    margin-top: 8px;
+    font-size: 0.8125rem;
   }
   .settings {
     justify-content: flex-start;

@@ -13,7 +13,7 @@
   import type { ActivityPhase, ActivitySession } from "../lib/activityState";
   import type { Id } from "../lib/api";
   import type { BridgeLayout } from "../lib/embeddedBridge";
-  import { SKETCH_ACTIVITY, TRIVIA_ACTIVITY, gameRecords, isGameActivity } from "../lib/games/gameSync";
+  import { POKER_ACTIVITY, SKETCH_ACTIVITY, TRIVIA_ACTIVITY, gameRecords, isGameActivity } from "../lib/games/gameSync";
   import { displayName } from "../lib/format";
   import type { BoardTarget } from "../lib/panels";
   import { MANAGE_CHANNELS, grantsAny } from "../lib/permissions";
@@ -35,6 +35,7 @@
   const loadGame = () => import("./activities/GameRoom.svelte");
   const loadSketch = () => import("./activities/SketchRoom.svelte");
   const loadTrivia = () => import("./activities/TriviaRoom.svelte");
+  const loadPoker = () => import("./activities/PokerRoom.svelte");
 
   let { sessionId }: Props = $props();
 
@@ -249,7 +250,7 @@
     bind:this={root}
   >
     <header class="bar">
-      <span class="mark" aria-hidden="true"><Icon name={board ? "pencil" : session.activity_id === "rcord:chess" ? "crown" : session.activity_id === "rcord:connect4" ? "grid" : "gamepad"} size={18} /></span>
+      <span class="mark" aria-hidden="true"><Icon name={board ? "pencil" : session.activity_id === "rcord:chess" ? "crown" : session.activity_id === "rcord:connect4" ? "grid" : session.activity_id === "rcord:poker" ? "cards" : "gamepad"} size={18} /></span>
       <div class="titles">
         <h2 data-testid="activity-stage-title">{session.name}</h2>
         <p>
@@ -381,6 +382,13 @@
           {#await loadTrivia() then loaded}
             {@const TriviaRoom = loaded.default}
             <TriviaRoom {session} compact={layout === "pip"} />
+          {:catch}
+            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Jeu indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+          {/await}
+        {:else if game && session.activity_id === POKER_ACTIVITY}
+          {#await loadPoker() then loaded}
+            {@const PokerRoom = loaded.default}
+            <PokerRoom {session} compact={layout === "pip"} />
           {:catch}
             <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Jeu indisponible hors ligne : reconnectez-vous puis réessayez.</p>
           {/await}

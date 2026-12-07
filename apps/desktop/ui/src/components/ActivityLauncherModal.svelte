@@ -77,6 +77,9 @@
     if (entry.activity_id === "rcord:trivia") {
       return "graduation";
     }
+    if (entry.activity_id === "rcord:poker") {
+      return "cards";
+    }
     return entry.kind === "application" ? "sparkle" : "gamepad";
   }
 

@@ -275,6 +275,12 @@ export const ICONS = {
     "M8.8 12.2l2.2 2.2 4.2-4.4",
   ],
   minimize: ["M4 14h6v6", "M20 10h-6V4", "M14 10l6.5-6.5", "M3.5 20.5L10 14"],
+  cards: [
+    "M10 3.5h8a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 8.5 19V5A1.5 1.5 0 0 1 10 3.5z",
+    "M8.5 6.6l-3.6 1a1.5 1.5 0 0 0-1 1.9l3.2 9.6",
+    "M14 9c1.7 1.4 2.6 2.3 2.6 3.4a1.3 1.3 0 0 1-2.6.4 1.3 1.3 0 0 1-2.6-.4c0-1.1.9-2 2.6-3.4z",
+    "M14 13v2.2",
+  ],
 } as const satisfies Record<string, readonly string[]>;
 
 export type IconName = keyof typeof ICONS;

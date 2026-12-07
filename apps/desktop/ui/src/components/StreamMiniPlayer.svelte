@@ -2,7 +2,7 @@
   import type { Id } from "../lib/api";
   import { streamTitle } from "../lib/cinema";
   import { displayName } from "../lib/format";
-  import { app, findUser, setStreamVolumeOf, stopWatching, streamKey } from "../lib/store";
+  import { app, enableStreamSound, findUser, setStreamVolumeOf, stopWatching, streamKey } from "../lib/store";
   import { mainKey, toggledVolume } from "../lib/stageGrid";
   import { expandStage } from "../lib/voiceDock";
   import Icon from "./Icon.svelte";
@@ -82,6 +82,18 @@
           >
             <Icon name="fullscreen" size={16} />
           </button>
+          {#if entry.source === "screen" && $app.streamSoundBlocked}
+            <button
+              type="button"
+              class="mini-button unblock"
+              aria-label="Activer le son du stream"
+              title="Activer le son du stream"
+              data-testid="stream-mini-unblock"
+              onclick={() => void enableStreamSound()}
+            >
+              <Icon name="volume-off" size={16} />
+            </button>
+          {/if}
           {#if entry.source === "screen"}
             <button
               type="button"
@@ -212,6 +224,10 @@
     color: var(--rcord-stage-text);
     cursor: pointer;
     transition: background-color var(--rcord-transition);
+  }
+  .mini-button.unblock {
+    background-color: var(--rcord-accent);
+    color: var(--rcord-text-on-accent);
   }
   .mini-button:hover {
     background-color: var(--rcord-stage-control-solid);

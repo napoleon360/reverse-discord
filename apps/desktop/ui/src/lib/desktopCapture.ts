@@ -1,6 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { LEGACY_CAPTURE_KEY, nativeRequest, readLegacyCapture, readSources } from "./screenPicker";
 import type { CaptureSources, ShareChoice, SourceRef } from "./screenPicker";
+import { parseAudioIssue } from "./shareAudio";
+import type { ShareAudioIssue } from "./shareAudio";
+
+export { audioIssueText } from "./shareAudio";
 
 export type NativeAudioMode = "application" | "system_without_rcord" | "system";
 
@@ -16,6 +20,7 @@ export type CaptureTicket = {
   credits: number;
   sharedSlots: number;
   audio: NativeAudio | null;
+  audioIssue: ShareAudioIssue | null;
 };
 
 export type StageReport = { count: number; mean_ms: number; max_ms: number };
@@ -51,6 +56,7 @@ export type NativeShareStats = { native: NativeCaptureReport | null; page: PageC
 export type NativeShare = {
   stream: MediaStream;
   ticket: CaptureTicket;
+  audioIssue: ShareAudioIssue | null;
   retarget: (choice: ShareChoice) => Promise<boolean>;
   stats: () => Promise<NativeShareStats>;
   stop: () => Promise<void>;
@@ -209,6 +215,7 @@ function readTicket(value: unknown): CaptureTicket {
             channels: count(audio.channels),
             mode: mode === "application" || mode === "system_without_rcord" ? mode : "system",
           },
+    audioIssue: parseAudioIssue(record.audio_issue),
   };
   if (ticket.port <= 0 || ticket.token === "") {
     throw new Error("La capture native n'a pas pu démarrer");
@@ -480,9 +487,11 @@ export async function startNativeShare(
     audio.track.contentHint = "music";
     tracks.push(audio.track);
   }
+  const audioIssue = !choice.audio || audio !== null ? null : ticket.audio === null ? (ticket.audioIssue ?? "failed") : "playback";
   return {
     stream: new MediaStream(tracks),
     ticket,
+    audioIssue,
     retarget: (next) =>
       invoke<boolean>("configure_native_capture", { width: next.width, height: next.height, fps: next.fps }).catch(
         () => false,

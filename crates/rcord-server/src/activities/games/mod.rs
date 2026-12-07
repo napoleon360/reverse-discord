@@ -3,6 +3,7 @@ pub mod chess;
 pub mod clock;
 pub mod connect4;
 pub mod duel;
+pub mod poker;
 pub mod sketch;
 pub mod trivia;
 
@@ -12,7 +13,8 @@ mod props;
 mod solo;
 
 use rcord_proto::activity::{
-    ActivityPhase, GameError, CHESS_ACTIVITY, CONNECT4_ACTIVITY, SKETCH_ACTIVITY, TRIVIA_ACTIVITY,
+    ActivityPhase, GameError, CHESS_ACTIVITY, CONNECT4_ACTIVITY, POKER_ACTIVITY, SKETCH_ACTIVITY,
+    TRIVIA_ACTIVITY,
 };
 use rcord_proto::ids::UserId;
 use serde_json::Value;
@@ -130,6 +132,7 @@ pub fn create(
         CHESS_ACTIVITY => Some(Box::new(duel::Duel::<chess::Chess>::new(settings, engines))),
         SKETCH_ACTIVITY => Some(Box::new(sketch::Sketch::new(settings))),
         TRIVIA_ACTIVITY => Some(Box::new(trivia::Trivia::new(settings))),
+        POKER_ACTIVITY => Some(Box::new(poker::Poker::new(settings))),
         _ => None,
     }
 }

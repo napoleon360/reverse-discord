@@ -69,7 +69,7 @@ test("party games are game activities with their own kinds", () => {
   assert.ok(GAME_ACTIVITIES.includes("rcord:trivia"));
   assert.equal(parseView({ kind: "sketch", phase: "playing" })?.kind, "sketch");
   assert.equal(parseView({ kind: "trivia", phase: "match_over" })?.kind, "trivia");
-  assert.equal(parseView({ kind: "poker", phase: "playing" }), null);
+  assert.equal(parseView({ kind: "go", phase: "playing" }), null);
   assert.deepEqual(parseView({ kind: "trivia", phase: "lobby", options: { count: 10 } })?.settings, { count: 10 });
 });
 

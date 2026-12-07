@@ -18,6 +18,7 @@ use self::sources::{CaptureSources, Source};
 use self::timing::{CaptureReport, Pacer, Waiter, LONGEST_WAIT};
 use self::wgc::{Apartment, WgcCapture};
 use super::lock;
+use crate::audio_issue::AudioIssue;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -88,6 +89,7 @@ pub struct CaptureTicket {
     pub credits: u32,
     pub shared_slots: u32,
     pub audio: Option<AudioFormat>,
+    pub audio_issue: Option<AudioIssue>,
 }
 
 pub struct Session {
@@ -465,12 +467,16 @@ impl Session {
                 credits: CREDIT_WINDOW,
                 shared_slots: link.shared_slots() as u32,
                 audio: None,
+                audio_issue: None,
             },
         };
         if request.capture_audio {
-            let (worker, format) = audio::spawn(audio_scope(&source), Arc::clone(&link), epoch)?;
+            let (worker, opened) = audio::spawn(audio_scope(&source), Arc::clone(&link), epoch)?;
             session.workers.push(worker);
-            session.ticket.audio = format;
+            match opened {
+                Ok(format) => session.ticket.audio = Some(format),
+                Err(issue) => session.ticket.audio_issue = Some(issue),
+            }
         }
         let filmed = Arc::clone(&link);
         let backend = request.backend;

@@ -8,6 +8,8 @@
   import { displayName } from "../../lib/format";
   import { pgnFileName, timeControlFamily, timeControlLabel } from "../../lib/games/chessView";
   import { endingText, gameRecords, scoreText, seriesLabel } from "../../lib/games/gameSync";
+  import { VIRTUAL_CHIPS, blindsLabel, chips, parsePokerOptions, parseRanking, rankLabel } from "../../lib/games/pokerView";
+  import type { Ranked as Seated } from "../../lib/games/pokerView";
   import type { Series } from "../../lib/games/gameSync";
   import { app, findUser } from "../../lib/store";
   import Icon from "../Icon.svelte";
@@ -37,7 +39,9 @@
     increment: number;
     pgn: string | null;
   };
+  type PokerSummary = { kind: "poker"; hands: number; solo: boolean; ranking: Seated[]; small: number; stack: number };
   type Card =
+    | { status: "poker"; sessionId: Id; live: boolean; poker: PokerSummary }
     | { status: "loading" }
     | { status: "offline" }
     | { status: "missing" }
@@ -75,7 +79,7 @@
     };
   }
 
-  function isDuel(value: Summary | Party): value is Summary {
+  function isDuel(value: Summary | Party | PokerSummary): value is Summary {
     return value.kind === "connect4" || value.kind === "chess";
   }
 
@@ -84,10 +88,29 @@
     return raw !== null && typeof raw.seat === "number" && typeof raw.label === "string" ? { seat: raw.seat, label: raw.label } : null;
   }
 
-  function parse(value: unknown): Summary | Party | null {
+  function parsePoker(raw: Record<string, unknown>): PokerSummary {
+    const options = parsePokerOptions(raw.options);
+    return {
+      kind: "poker",
+      hands: typeof raw.hands === "number" ? raw.hands : 0,
+      solo: raw.solo === true,
+      ranking: parseRanking(raw.ranking),
+      small: options.small_blind,
+      stack: options.stack,
+    };
+  }
+
+  function rankedName(entry: Seated): string {
+    return entry.bot !== null ? entry.bot.label : entry.userId !== null ? nameOf(entry.userId) : "Joueur";
+  }
+
+  function parse(value: unknown): Summary | Party | PokerSummary | null {
     const raw = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
     if (raw === null) {
       return null;
+    }
+    if (raw.kind === "poker") {
+      return parsePoker(raw);
     }
     if (raw.kind === "sketch" || raw.kind === "trivia") {
       return parseParty(raw);
@@ -139,6 +162,8 @@
       const live = body.live === true;
       if (summary === null || typeof sessionId !== "string") {
         card = { status: "missing" };
+      } else if (summary.kind === "poker") {
+        card = { status: "poker", sessionId, live, poker: summary };
       } else if (!isDuel(summary)) {
         card = { status: "party", sessionId, live, party: summary };
       } else {
@@ -293,6 +318,43 @@
     <p class="detail" role="status" data-testid="game-result-offline">Résultat indisponible hors ligne : reconnectez-vous puis réessayez.</p>
   {:else if card.status === "missing"}
     <p class="detail" role="status" data-testid="game-result-missing">Ce résultat n'existe plus ou ce salon ne vous est pas accessible.</p>
+  {:else if card.status === "poker"}
+    {@const poker = card.poker}
+    {@const top = poker.ranking[0] ?? null}
+    <div class="head">
+      <span class="glyph" aria-hidden="true"><Icon name="cards" size={20} /></span>
+      <div class="titles">
+        <p class="label">Poker · {poker.hands} main{poker.hands > 1 ? "s" : ""} · tapis {chips(poker.stack)} · blindes {blindsLabel(poker.small, poker.small * 2)}</p>
+        <p class="lead" data-testid="game-result-headline">{top === null ? "Partie terminée" : `${rankedName(top)} remporte la table`}</p>
+        <p class="detail">{VIRTUAL_CHIPS}</p>
+      </div>
+    </div>
+    <ol class="podium" aria-label="Classement" data-testid="game-result-podium">
+      {#each poker.ranking.slice(0, 5) as row (row.seat)}
+        <li class:first={row.rank === 1}>
+          <span class="place">{rankLabel(row.rank)}</span>
+          {#if row.rank === 1}
+            <Icon name="crown" size={12} />
+          {/if}
+          <span class="name">{rankedName(row)}</span>
+          <span class="points">{row.stack > 0 ? `${chips(row.stack)} jetons` : "éliminé"}</span>
+        </li>
+      {/each}
+    </ol>
+    {#if poker.ranking.length > 5}
+      <p class="detail">et {poker.ranking.length - 5} autre{poker.ranking.length - 5 > 1 ? "s" : ""} place{poker.ranking.length - 5 > 1 ? "s" : ""}</p>
+    {/if}
+    {#if card.live}
+      {@const sessionId = card.sessionId}
+      <div class="actions">
+        <button type="button" class="button-quiet ui-compact" disabled={busy} data-testid="game-result-join" onclick={() => void join(sessionId)}>
+          Rejoindre la table
+        </button>
+      </div>
+    {/if}
+    {#if note !== null}
+      <p class="detail" role="status" data-testid="game-result-note">{note}</p>
+    {/if}
   {:else if card.status === "party"}
     {@const party = card.party}
     <div class="head">

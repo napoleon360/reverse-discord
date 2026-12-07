@@ -1,0 +1,126 @@
+export type ShareSurface = "any" | "monitor" | "browser";
+
+export type CaptureAttempt = "advanced" | "minimal";
+
+export type ShareFailureKind = "audio" | "denied" | "source" | "activation" | "other";
+
+export type ShareAudioIssue = "no_track" | "refused" | "busy" | "unsupported" | "timeout" | "failed" | "playback";
+
+export const PROCESSING_OFF: Readonly<Record<string, boolean>> = {
+  echoCancellation: false,
+  noiseSuppression: false,
+  autoGainControl: false,
+};
+
+export const SHARE_ERROR_NAME = "ScreenShareError";
+
+const RETRYABLE = new Set(["NotReadableError", "OverconstrainedError", "TypeError"]);
+
+const AUDIO_ISSUES: readonly ShareAudioIssue[] = ["no_track", "refused", "busy", "unsupported", "timeout", "failed", "playback"];
+
+const FAILURES: Readonly<Record<ShareFailureKind, string>> = {
+  audio:
+    "Le navigateur ou Windows a refusé la capture du son de cette source. Réessayez en partageant tout l'écran ou un onglet, ou passez en direct sans le son.",
+  denied: "Partage annulé ou refusé par le navigateur.",
+  source: "Le navigateur ou le système n'a pas pu capturer cette source : choisissez-en une autre.",
+  activation: "Le navigateur demande un nouveau clic pour ouvrir le sélecteur de partage.",
+  other: "Le partage d'écran n'a pas pu démarrer.",
+};
+
+const ISSUES: Readonly<Record<ShareAudioIssue, string>> = {
+  no_track:
+    "Aucune piste audio reçue — activez le partage audio dans le sélecteur, ou partagez l'écran entier ou un onglet.",
+  refused:
+    "Windows a refusé la capture du son de cette application (elle tourne peut-être en administrateur). Le direct continue sans le son.",
+  busy: "La sortie audio est réservée en mode exclusif par une autre application : le son ne peut pas être capturé. Le direct continue sans le son.",
+  unsupported:
+    "Cette version de Windows ne capture pas le son d'une seule application (Windows 10 version 2004 ou plus récent). Le direct continue sans le son.",
+  timeout: "Windows n'a pas ouvert la capture du son à temps. Le direct continue sans le son.",
+  failed: "Le son de cette source n'a pas pu être capturé. Le direct continue sans le son.",
+  playback: "Le son capturé n'a pas pu être préparé pour l'envoi. Le direct continue sans le son.",
+};
+
+export const MINIMAL_RETRY_TEXT =
+  "Nouvel essai avec des réglages audio minimaux : choisissez de nouveau la source à partager.";
+
+export class ScreenShareError extends Error {
+  readonly kind: ShareFailureKind;
+
+  constructor(kind: ShareFailureKind) {
+    super(FAILURES[kind]);
+    this.name = SHARE_ERROR_NAME;
+    this.kind = kind;
+  }
+}
+
+export function displayMediaOptions(
+  video: Record<string, unknown>,
+  withAudio: boolean,
+  attempt: CaptureAttempt,
+  surface: ShareSurface,
+): Record<string, unknown> {
+  const shaped = surface === "any" ? { ...video } : { ...video, displaySurface: surface };
+  if (attempt === "minimal") {
+    return { video: shaped, audio: withAudio };
+  }
+  return {
+    video: shaped,
+    audio: withAudio,
+    systemAudio: withAudio ? "include" : "exclude",
+    windowAudio: withAudio ? "window" : "exclude",
+    selfBrowserSurface: "exclude",
+    surfaceSwitching: "include",
+    monitorTypeSurfaces: "include",
+  };
+}
+
+export function failureName(failure: unknown): string {
+  if (typeof failure === "object" && failure !== null && typeof (failure as { name?: unknown }).name === "string") {
+    return (failure as { name: string }).name;
+  }
+  return "";
+}
+
+export function shouldRetryMinimal(name: string, withAudio: boolean, attempt: CaptureAttempt): boolean {
+  return attempt === "advanced" && withAudio && RETRYABLE.has(name);
+}
+
+export function classifyShareFailure(name: string, withAudio: boolean): ShareFailureKind {
+  if (name === "NotAllowedError") {
+    return "denied";
+  }
+  if (name === "InvalidStateError") {
+    return withAudio ? "audio" : "activation";
+  }
+  if (name === "NotReadableError" || name === "OverconstrainedError" || name === "AbortError" || name === "TypeError") {
+    return withAudio ? "audio" : "source";
+  }
+  if (name === "NotFoundError") {
+    return "source";
+  }
+  return "other";
+}
+
+export function shareFailureText(kind: ShareFailureKind): string {
+  return FAILURES[kind];
+}
+
+export function isShareError(failure: unknown): failure is ScreenShareError {
+  return failure instanceof Error && failure.name === SHARE_ERROR_NAME;
+}
+
+export function missingAudio(requested: boolean, stream: { getAudioTracks(): readonly unknown[] }): boolean {
+  return requested && stream.getAudioTracks().length === 0;
+}
+
+export function parseAudioIssue(value: unknown): ShareAudioIssue | null {
+  return AUDIO_ISSUES.find((issue) => issue === value) ?? null;
+}
+
+export function audioIssueText(issue: ShareAudioIssue): string {
+  return ISSUES[issue];
+}
+
+export function playbackBlocked(failure: unknown): boolean {
+  return failureName(failure) === "NotAllowedError";
+}

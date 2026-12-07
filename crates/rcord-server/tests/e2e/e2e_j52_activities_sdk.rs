@@ -594,7 +594,8 @@ async fn an_activity_is_launched_from_a_channel_joined_and_followed_in_real_time
             ("rcord:connect4", "session"),
             ("rcord:chess", "session"),
             ("rcord:sketch", "session"),
-            ("rcord:trivia", "session")
+            ("rcord:trivia", "session"),
+            ("rcord:poker", "session")
         ]
     );
     let (status, empty) = server.get("/activities/active", &bob).await;

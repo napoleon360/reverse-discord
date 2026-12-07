@@ -767,7 +767,9 @@ impl Rules for Chess {
             BotAnswer::Move(uci) => self.act(seat, "move", &json!({ "uci": uci }), now),
             BotAnswer::Draw(true) => self.act(seat, "draw_accept", &Value::Null, now),
             BotAnswer::Draw(false) => self.act(seat, "draw_decline", &Value::Null, now),
-            BotAnswer::Column(_) | BotAnswer::Failed => Err(GameError::Malformed),
+            BotAnswer::Column(_) | BotAnswer::Poker(_) | BotAnswer::Failed => {
+                Err(GameError::Malformed)
+            }
         }
     }
 }

@@ -5,9 +5,10 @@ export const CONNECT4_ACTIVITY = "rcord:connect4";
 export const CHESS_ACTIVITY = "rcord:chess";
 export const SKETCH_ACTIVITY = "rcord:sketch";
 export const TRIVIA_ACTIVITY = "rcord:trivia";
-export const GAME_ACTIVITIES: readonly string[] = [CONNECT4_ACTIVITY, CHESS_ACTIVITY, SKETCH_ACTIVITY, TRIVIA_ACTIVITY];
+export const POKER_ACTIVITY = "rcord:poker";
+export const GAME_ACTIVITIES: readonly string[] = [CONNECT4_ACTIVITY, CHESS_ACTIVITY, SKETCH_ACTIVITY, TRIVIA_ACTIVITY, POKER_ACTIVITY];
 
-export type GameKind = "connect4" | "chess" | "sketch" | "trivia";
+export type GameKind = "connect4" | "chess" | "sketch" | "trivia" | "poker";
 export type GamePhase = "lobby" | "playing" | "round_over" | "match_over";
 export type Series = "single" | "bo3" | "bo5";
 export type Opening = "host" | "guest" | "random";
@@ -127,7 +128,7 @@ function parseLevels(value: unknown): BotLevel[] {
     }));
 }
 
-const KINDS: readonly GameKind[] = ["connect4", "chess", "sketch", "trivia"];
+const KINDS: readonly GameKind[] = ["connect4", "chess", "sketch", "trivia", "poker"];
 
 function parseRound(value: unknown): RoundResult | null {
   const raw = asObject(value);
@@ -284,6 +285,8 @@ const ERRORS: Record<string, string> = {
   already_answered: "Votre réponse est déjà verrouillée.",
   canvas_full: "Le dessin a atteint sa taille maximale.",
   nothing_to_review: "Aucune erreur à réviser : toutes les réponses étaient justes.",
+  invalid_bet: "Montant refusé : choisissez une mise entre le minimum et votre tapis.",
+  table_full: "La table est complète : 8 places au plus, robots compris.",
 };
 
 export function describeGameError(error: string): string {
@@ -307,7 +310,12 @@ export function describeRejection(rejection: Pick<GameRejection, "error" | "reas
 }
 
 export function holdsLiveSeat(view: GameView): boolean {
-  return view.you !== null && (view.phase === "playing" || view.phase === "round_over");
+  if (view.you === null || (view.phase !== "playing" && view.phase !== "round_over")) {
+    return false;
+  }
+  const seats = view.kind === "poker" ? view.board?.seats : null;
+  const seat = Array.isArray(seats) ? asObject(seats[view.you]) : null;
+  return seat === null || (typeof seat.out !== "number" && seat.left !== true);
 }
 
 const ENDINGS: Record<string, string> = {
