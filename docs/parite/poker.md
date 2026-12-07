@@ -26,7 +26,7 @@ Fiche de référence écrite avant l’intégration, marques relues ligne à lig
 | 2.1 | Discord : 7 joueurs (ou 8 selon les copies), 17 spectateurs | 2 à 8 places ; spectateurs du siège J52 (bornés par la session) | adapté à rcord : 8 places demandées par le jalon |
 | 2.2 | Jouer seul contre l’ordinateur | solo : 1 humain et 1 à 7 bots | adapté à rcord : Poker Night se joue entre humains seulement |
 | 2.3 | Compléter une table de bots | table mixte : l’hôte ajoute des bots depuis le salon de partie, chacun avec son niveau | adapté à rcord : absent de Poker Night |
-| 2.4 | PokerNow : placement libre aux sièges | placement tiré au sort (`OsRng`) au lancement | adapté à rcord : évite un avantage de position choisi |
+| 2.4 | PokerNow : placement libre aux sièges | placement tiré au sort au lancement (générateur initialisé sur l’entropie du système ; le paquet, lui, est mélangé par `OsRng`) | adapté à rcord : évite un avantage de position choisi |
 | 2.5 | Rejoindre une table en cours | un arrivant regarde la partie en cours et joue à la suivante (revanche) | adapté à rcord : un tournoi à tapis égaux ne s’ouvre pas en cours de route |
 | 2.6 | Spectateurs : ne voient jamais de carte cachée | vue de spectateur sans aucune carte privée, même après la main | identique |
 
