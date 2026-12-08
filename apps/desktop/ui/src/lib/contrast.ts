@@ -83,8 +83,8 @@ function layered(text: Rgb, veil: Rgb, alpha: number, samples: readonly Rgb[]) {
   };
 }
 
-export function themedPalette(primary: number, accent: number): ThemedPalette {
-  const samples = gradientSamples(primary, accent);
+export function themedPalette(primary: number, accent: number, over: readonly Rgb[] = []): ThemedPalette {
+  const samples = [...gradientSamples(primary, accent), ...over];
   const light = worstRatio(LIGHT_TEXT, samples);
   const dark = worstRatio(DARK_TEXT, samples);
   const text = light >= dark ? LIGHT_TEXT : DARK_TEXT;

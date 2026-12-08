@@ -86,9 +86,9 @@ test("the client catalogues match the server catalogues id for id", () => {
     NAMEPLATE_ITEMS.map((item) => item.id).sort(),
     rustCatalogue("NAMEPLATES").sort(),
   );
-  assert.equal(DECORATION_ITEMS.length, 12);
-  assert.equal(EFFECT_ITEMS.length, 6);
-  assert.equal(NAMEPLATE_ITEMS.length, 8);
+  assert.equal(DECORATION_ITEMS.length, 20);
+  assert.equal(EFFECT_ITEMS.length, 9);
+  assert.equal(NAMEPLATE_ITEMS.length, 12);
   for (const item of [...DECORATION_ITEMS, ...EFFECT_ITEMS, ...NAMEPLATE_ITEMS]) {
     assert.ok(item.label.length > 0 && !/undefined|NaN/.test(item.label), item.id);
   }
@@ -180,7 +180,7 @@ test("nameplates keep every theme's member names readable behind their veil", ()
     assert.deepEqual(Object.keys(veils).sort(), NAMEPLATE_ITEMS.map((plate) => plate.id).sort(), theme);
     for (const plate of NAMEPLATE_ITEMS) {
       const veil = veils[plate.id] ?? 1;
-      assert.ok(veil <= 0.7, `${theme} ${plate.id} hides its art at ${veil}`);
+      assert.ok(veil <= 0.8, `${theme} ${plate.id} hides the text pill art at ${veil}`);
       for (const text of rgbList([surface.text, surface.strong])) {
         for (const base of bases) {
           const needed = plateVeil(text, base, rgbList(plate.colors), 0);

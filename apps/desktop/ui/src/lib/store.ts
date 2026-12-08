@@ -206,6 +206,9 @@ import type { RelaySession } from "./relay/session";
 import type { NativeShare, NativeShareStats } from "./desktopCapture";
 import { SHARE_PROFILES, assembleShareProfile, pickerDefaults } from "./shareProfile";
 import type { ShareChoice } from "./shareProfile";
+import { ShareFailureRoute } from "./shareFailures";
+import type { ShareFailure } from "./shareFailures";
+import type { ShareSurface } from "./shareAudio";
 import type { SourceRef } from "./screenPicker";
 import { holdDecision, STREAM_HOLD_MS } from "./streamHold";
 import { evictedForWatch } from "./stageGrid";
@@ -7628,7 +7631,8 @@ async function beginBroadcast(
 ): Promise<MediaStream | null> {
   const media = rtc;
   if (voiceConnection === null || media === null || !get(app).voice.connected) {
-    app.update((state) => ({ ...state, error: "Rejoignez un salon vocal avant de diffuser" }));
+    shareFailureKind = null;
+    noteBroadcastError("Rejoignez un salon vocal avant de diffuser");
     return null;
   }
   let stream: MediaStream;
@@ -7658,12 +7662,26 @@ async function beginBroadcast(
 
 let broadcastError: string | null = null;
 
+const shareFailures = new ShareFailureRoute();
+
+export function holdShareFailures(): () => void {
+  return shareFailures.hold();
+}
+
+export function takeShareFailure(): ShareFailure | null {
+  return shareFailures.take();
+}
+
 function noteBroadcastError(text: string): void {
+  if (shareFailures.route({ text, kind: shareFailureKind }) === "picker") {
+    return;
+  }
   broadcastError = text;
   app.update((state) => ({ ...state, error: text }));
 }
 
 function clearBroadcastError(): void {
+  shareFailures.clear();
   const text = broadcastError;
   broadcastError = null;
   if (text !== null) {
@@ -7674,12 +7692,12 @@ function clearBroadcastError(): void {
 export type ScreenShareOptions = {
   fps?: number;
   audio?: boolean;
-  surface?: "any" | "monitor" | "browser";
+  surface?: ShareSurface;
   remember?: boolean;
   onRetry?: () => void;
 };
 
-export let shareFailureKind: string | null = null;
+let shareFailureKind: string | null = null;
 
 function releaseNativeShare(): void {
   const share = nativeShare;

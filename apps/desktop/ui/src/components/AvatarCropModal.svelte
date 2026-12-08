@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import { focusTrap } from "../lib/a11y";
-  import { decorationUrl } from "../lib/cosmeticIds";
+  import { DECORATION_SCALE, decorationUrl } from "../lib/cosmeticIds";
   import {
     OUTPUT,
     PAN_STEP,
@@ -289,12 +289,13 @@
       </button>
       {#if decorationSource !== null}
         <img
-          class="decoration"
+          class="rcord-decoration"
           src={decorationSource}
           alt=""
           aria-hidden="true"
-          style:width={`${frame.width * 1.2}px`}
-          style:height={`${frame.height * 1.2}px`}
+          data-testid="crop-preview-decoration"
+          style:width={`${frame.width * DECORATION_SCALE}px`}
+          style:height={`${frame.height * DECORATION_SCALE}px`}
         />
       {/if}
     </div>
@@ -405,7 +406,7 @@
     position: relative;
     display: grid;
     place-items: center;
-    padding: 24px 0;
+    padding: 40px 0;
     border-radius: var(--radius-lg);
     background-color: var(--surface-inset);
   }
@@ -451,13 +452,6 @@
     place-items: center;
     color: var(--text-muted);
     font-size: 0.8125rem;
-  }
-  .decoration {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    pointer-events: none;
   }
   .controls {
     display: flex;

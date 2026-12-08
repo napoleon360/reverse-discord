@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { focusTrap } from "../lib/a11y";
+  import { focusTrap, scrollFocus } from "../lib/a11y";
   import {
     PICKER_FPS,
     PICKER_RESOLUTIONS,
@@ -13,10 +13,9 @@
   } from "../lib/screenPicker";
   import { assembleShareProfile, pickerDefaults } from "../lib/shareProfile";
   import type { CaptureSources, PickerFps, PickerResolution, PickerTab, SourceRef } from "../lib/screenPicker";
-  import { MINIMAL_RETRY_TEXT } from "../lib/shareAudio";
+  import { MINIMAL_RETRY_TEXT, WINDOWS_AUDIO_TIPS, isAudioFailure } from "../lib/shareAudio";
   import type { ShareSurface } from "../lib/shareAudio";
-  import { app, startNativeScreenShare, startScreenShare } from "../lib/store";
-  import { screenShareFailureKind } from "../lib/voiceActions";
+  import { app, holdShareFailures, startNativeScreenShare, startScreenShare, takeShareFailure } from "../lib/store";
   import Icon from "./Icon.svelte";
 
   type Props = { mode: "native" | "web"; onclose: () => void };
@@ -83,8 +82,9 @@
       onclose();
       return;
     }
-    failure = $app.error ?? "Le partage n'a pas pu démarrer.";
-    failureKind = screenShareFailureKind();
+    const held = takeShareFailure();
+    failure = held?.text ?? "Le partage n'a pas pu démarrer.";
+    failureKind = held?.kind ?? null;
   }
 
   async function browserShare(surface: ShareSurface, withAudio: boolean, remember: boolean): Promise<void> {
@@ -132,9 +132,49 @@
   }
 
   onMount(() => {
+    const release = holdShareFailures();
     void refresh(true);
+    return release;
   });
 </script>
+
+{#snippet shareFailure()}
+  {#if failure}
+    <div class="ui-alert danger alert" role="alert" data-testid="screen-picker-error" data-kind={failureKind ?? "other"}>
+      <p>{failure}</p>
+      {#if isAudioFailure(failureKind)}
+        <div class="remedies">
+          <button type="button" class="button-quiet" disabled={starting} data-testid="screen-picker-retry-window" onclick={() => void browserShare("window", true, false)}>
+            Réessayer avec une fenêtre
+          </button>
+          {#if !native}
+            <button type="button" class="button-quiet" disabled={starting} data-testid="screen-picker-retry-tab" onclick={() => void browserShare("browser", true, false)}>
+              Réessayer avec un onglet
+            </button>
+          {/if}
+          {#if failureKind === "audio"}
+            <button type="button" class="button-quiet" disabled={starting} data-testid="screen-picker-retry-screen" onclick={() => void browserShare("monitor", true, false)}>
+              Réessayer avec tout l'écran
+            </button>
+          {/if}
+          <button type="button" class="button-quiet" disabled={starting} data-testid="screen-picker-retry-silent" onclick={() => void browserShare("any", false, false)}>
+            Passer en direct sans le son
+          </button>
+        </div>
+        {#if failureKind === "audio_blocked"}
+          <details class="tips" data-testid="screen-picker-windows-tips">
+            <summary>Pistes sous Windows</summary>
+            <ul>
+              {#each WINDOWS_AUDIO_TIPS as tip (tip)}
+                <li>{tip}</li>
+              {/each}
+            </ul>
+          </details>
+        {/if}
+      {/if}
+    </div>
+  {/if}
+{/snippet}
 
 <svelte:window onkeydown={onKey} />
 
@@ -238,17 +278,18 @@
         </p>
       {/if}
     {:else}
-      <div class="ui-dialog-body web">
+      <div class="ui-dialog-body web" use:scrollFocus={"Explications du partage d'écran"}>
         <p>
           Après « Passer en direct », votre navigateur vous demandera quel onglet, quelle fenêtre ou quel écran
           partager.
         </p>
         {#if audio}
           <p class="hint" data-testid="screen-picker-audio-hint">
-            Pour le son, cochez la case audio du sélecteur. Si elle échoue pour une fenêtre, partagez plutôt l'écran
-            entier ou un onglet.
+            Pour partager le son, cochez la case audio du sélecteur. Si la capture du son échoue pour une source,
+            essayez-en une autre : une fenêtre, un onglet ou l'écran entier.
           </p>
         {/if}
+        {@render shareFailure()}
       </div>
     {/if}
 
@@ -256,25 +297,8 @@
       <p class="ui-alert alert" role="status" data-testid="screen-picker-retry">{retrying}</p>
     {/if}
 
-    {#if failure}
-      <div class="ui-alert danger alert" role="alert" data-testid="screen-picker-error" data-kind={failureKind ?? "other"}>
-        <p>{failure}</p>
-        {#if failureKind === "audio"}
-          <div class="remedies">
-            <button type="button" class="button-quiet" disabled={starting} data-testid="screen-picker-retry-screen" onclick={() => void browserShare("monitor", true, false)}>
-              Réessayer avec tout l'écran
-            </button>
-            {#if !native}
-              <button type="button" class="button-quiet" disabled={starting} data-testid="screen-picker-retry-tab" onclick={() => void browserShare("browser", true, false)}>
-                Réessayer avec un onglet
-              </button>
-            {/if}
-            <button type="button" class="button-quiet" disabled={starting} data-testid="screen-picker-retry-silent" onclick={() => void browserShare("any", false, false)}>
-              Passer en direct sans le son
-            </button>
-          </div>
-        {/if}
-      </div>
+    {#if native}
+      {@render shareFailure()}
     {/if}
 
     <footer class="ui-dialog-foot settings">
@@ -442,14 +466,19 @@
   .empty {
     grid-column: 1 / -1;
   }
-  .web p {
+  .web > p {
     margin: 0;
     color: var(--text-muted);
     font-size: 0.875rem;
     line-height: 1.5;
   }
   .alert {
+    flex-direction: column;
+    align-items: stretch;
     margin: 0 18px 12px;
+  }
+  .web .alert {
+    margin: 0;
   }
   .alert p {
     margin: 0;
@@ -459,6 +488,24 @@
     flex-wrap: wrap;
     gap: 8px;
     margin-top: 8px;
+  }
+  .tips {
+    margin-top: 8px;
+    font-size: 0.8125rem;
+    line-height: 1.45;
+  }
+  .tips summary {
+    width: fit-content;
+    border-radius: var(--radius-sm);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tips ul {
+    margin: 6px 0 0;
+    padding-left: 18px;
+  }
+  .tips li + li {
+    margin-top: 4px;
   }
   .native-note {
     flex: none;

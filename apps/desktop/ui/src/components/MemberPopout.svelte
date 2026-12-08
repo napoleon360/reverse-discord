@@ -7,6 +7,7 @@
   import { animates, motion } from "../lib/avatarMotion";
   import { uiIntent } from "../lib/contextMenu";
   import { hexOfColor, themedPalette } from "../lib/contrast";
+  import { effectColors } from "../lib/cosmetics";
   import { decorationUrl, effectUrl, memberCosmetics, profileLook, shownCosmetics } from "../lib/cosmeticIds";
   import { developerIdentifier, display } from "../lib/displayPrefs";
   import { OFFICIAL_AVATAR, accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
@@ -107,7 +108,9 @@
     shownCosmetics(memberCosmetics(user?.cosmetics, profile), $profileLook, self),
   );
   const theme = $derived(cosmetics?.theme ?? null);
-  const palette = $derived(theme === null ? null : themedPalette(theme.primary, theme.accent));
+  const palette = $derived(
+    theme === null ? null : themedPalette(theme.primary, theme.accent, effectColors(cosmetics?.profile_effect)),
+  );
   const decoration = $derived(
     cosmetics?.avatar_decoration === undefined ? null : decorationUrl(cosmetics.avatar_decoration, $profileFrozen),
   );
@@ -406,6 +409,7 @@
   class="card"
   class:sheet
   class:themed={palette !== null}
+  class:veiled={palette === null && effectArt !== null}
   role="dialog"
   aria-modal="true"
   aria-labelledby={`${uid}-name`}
@@ -578,7 +582,7 @@
         {/if}
         <span class="veil" aria-hidden="true">Voir le profil</span>
         {#if decoration !== null}
-          <img class="decoration" src={decoration} alt="" aria-hidden="true" data-testid="popout-decoration" />
+          <img class="rcord-decoration" src={decoration} alt="" aria-hidden="true" data-testid="popout-decoration" />
         {/if}
         <span class="dot rcord-presence {presence}" title={PRESENCE_LABELS[presence]}></span>
       </button>
@@ -799,6 +803,9 @@
     box-shadow: var(--shadow-lg);
     outline: none;
   }
+  .card.veiled {
+    --pop-panel: color-mix(in srgb, var(--bg-floating) 88%, transparent);
+  }
   .card.sheet {
     right: 0;
     bottom: 0;
@@ -907,7 +914,8 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    margin-top: -44px;
+    margin-top: -56px;
+    padding-top: 12px;
     overflow-y: auto;
     overscroll-behavior: contain;
   }
@@ -960,24 +968,17 @@
   .avatar:focus-visible .veil {
     opacity: 1;
   }
-  .decoration {
-    position: absolute;
-    top: -12px;
-    left: -12px;
-    width: 104px;
-    height: 104px;
-    pointer-events: none;
-  }
   .dot {
     --presence-cutout: var(--pop-cutout);
     position: absolute;
-    right: 0;
-    bottom: 2px;
+    right: 1px;
+    bottom: 1px;
+    z-index: 2;
     width: 18px;
     height: 18px;
     border-radius: 50%;
     background-color: var(--status-offline);
-    box-shadow: 0 0 0 4px var(--pop-cutout);
+    box-shadow: 0 0 0 3px var(--pop-cutout);
   }
   .dot.online {
     background-color: var(--status-online);
@@ -1043,9 +1044,9 @@
   .medals {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px;
+    gap: 6px;
     margin: 2px 0 0;
-    padding: 4px;
+    padding: 3px 6px;
     border-radius: var(--radius-md);
     background-color: var(--pop-pill);
     list-style: none;

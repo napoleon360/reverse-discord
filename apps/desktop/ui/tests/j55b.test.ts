@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { DETAILED_FROM, MEDAL_SIZES, glyphTransform, medalOutline, pipCentres, rankedMedal, roleMedal } from "../src/lib/badgeArt.ts";
+import { BADGE_SIZES, PIP_Y, pipCentres, rankedArt, roleArt } from "../src/lib/badgeArt.ts";
 import { GAME_ICONS, gameIconOf } from "../src/lib/gameIcons.ts";
 import { ICONS, SLASH } from "../src/lib/icons.ts";
 import {
@@ -216,7 +216,7 @@ test("presence pastilles change shape with the status, not only colour", () => {
 
 const ROLE_BADGES = Object.keys(BADGE_LABELS) as ProfileBadge[];
 
-test("every role badge has a name, a way to earn it and its own medallion", () => {
+test("every role badge has a name, a way to earn it and its own full-colour silhouette", () => {
   assert.deepEqual(ROLE_BADGES, [
     "system",
     "official",
@@ -231,45 +231,44 @@ test("every role badge has a name, a way to earn it and its own medallion", () =
   const looks = new Set<string>();
   for (const badge of ROLE_BADGES) {
     assert.ok(BADGE_HINTS[badge].endsWith("."), badge);
-    const medal = roleMedal(badge);
-    assert.equal(medal.shape, "hex");
-    assert.equal(medal.pips, 0);
-    assert.ok(medal.glyph.fill.length + medal.glyph.stroke.length > 0, badge);
-    inside([...medal.glyph.fill, ...medal.glyph.stroke, ...medal.glyph.cut], 2.5, 21.5, badge);
-    looks.add(`${medal.tone}:${medal.glyph.fill.join()}${medal.glyph.stroke.join()}`);
+    const art = roleArt(badge);
+    assert.equal(art.pips, 0);
+    assert.ok(art.shape.body.length > 0, badge);
+    inside([...art.shape.body, ...art.shape.ink, ...art.shape.line], 1, 23, badge);
+    looks.add(`${art.tone}:${art.shape.body.join()}`);
   }
   assert.equal(looks.size, ROLE_BADGES.length);
 });
 
-test("ranked medallions grade bronze to platinum with a pip per tier for colour-blind readers", () => {
+test("ranked badges grade bronze to platinum with a pip per tier for colour-blind readers", () => {
   const tiers = ["bronze", "silver", "gold", "platinum"] as const;
   tiers.forEach((tier, index) => {
-    const medal = rankedMedal({ kind: "voice_hours", tier, value: 1 });
-    assert.equal(medal.tone, tier);
-    assert.equal(medal.shape, "round");
-    assert.equal(medal.pips, index + 1);
-    const centres = pipCentres(medal.pips);
+    const art = rankedArt({ kind: "voice_hours", tier, value: 1 });
+    assert.equal(art.tone, tier);
+    assert.equal(art.pips, index + 1);
+    const centres = pipCentres(art.pips);
     assert.equal(centres.length, index + 1);
-    assert.ok(Math.abs(centres.reduce((sum, x) => sum + x, 0) / centres.length - 16) < 1e-9);
+    assert.ok(Math.abs(centres.reduce((sum, x) => sum + x, 0) / centres.length - 12) < 1e-9);
+    for (const x of centres) {
+      assert.ok(x - 1 >= 3.6 && x + 1 <= 20.4, String(x));
+    }
   });
-  assert.deepEqual(MEDAL_SIZES, [16, 18, 22, 32]);
-  assert.equal(DETAILED_FROM, 22);
-  for (const shape of ["hex", "round"] as const) {
-    inside([medalOutline(shape, 14)], 1.9, 30.1, shape);
-  }
-  assert.match(glyphTransform(false, 0), /^translate\(5\.68 5\.68\) scale\(0\.86\)$/);
-  assert.match(glyphTransform(true, 3), /^translate\(7\.12 5\.52\) scale\(0\.74\)$/);
+  assert.ok(PIP_Y > 19.2 && PIP_Y < 22.6);
+  assert.deepEqual(BADGE_SIZES, [20, 22, 28, 32]);
   const kinds = Object.keys(RANKED_LABELS) as RankedBadge["kind"][];
-  const glyphs = new Set(kinds.map((kind) => JSON.stringify(rankedMedal({ kind, tier: "gold", value: 1 }).glyph)));
-  assert.equal(glyphs.size, kinds.length);
+  const bodies = new Set(kinds.map((kind) => JSON.stringify(rankedArt({ kind, tier: "gold", value: 1 }).shape.body)));
+  assert.equal(bodies.size, kinds.length);
+  for (const kind of kinds) {
+    inside(rankedArt({ kind, tier: "gold", value: 1 }).shape.body, 1, 23, kind);
+  }
 });
 
 test("every medallion tone is painted from theme tokens", () => {
   const badge = source("components/RcordBadge.svelte");
   const theme = source("theme.css");
   const tones = new Set([
-    ...ROLE_BADGES.map((entry) => roleMedal(entry).tone),
-    ...(["bronze", "silver", "gold", "platinum"] as const).map((tier) => rankedMedal({ kind: "game_wins", tier, value: 1 }).tone),
+    ...ROLE_BADGES.map((entry) => roleArt(entry).tone),
+    ...(["bronze", "silver", "gold", "platinum"] as const).map((tier) => rankedArt({ kind: "game_wins", tier, value: 1 }).tone),
   ]);
   for (const tone of tones) {
     assert.ok(badge.includes(`.tone-${tone} {`), tone);

@@ -3,7 +3,7 @@ import type { Id } from "./api";
 import type { LayerStats, VideoStats } from "./webrtc";
 import type { NativeShareStats } from "./desktopCapture";
 import { soundGain } from "./audio/soundPrefs";
-import { STREAM_VOLUMES_KEY, STREAM_VOLUME_MAX, app, audibleRingingCalls, nativeShare, othersSpeaking, pushToTalk, remember, rtc, shareFailureKind, voiceConnection } from "./store";
+import { STREAM_VOLUMES_KEY, STREAM_VOLUME_MAX, app, audibleRingingCalls, nativeShare, othersSpeaking, pushToTalk, remember, rtc, voiceConnection } from "./store";
 import type { AppState } from "./store";
 
 export function ringtoneAudible(state: AppState, dmId: Id): boolean {
@@ -19,10 +19,6 @@ export function holdPushToTalk(held: boolean): void {
   } else {
     pushToTalk?.lift();
   }
-}
-
-export function screenShareFailureKind(): string | null {
-  return shareFailureKind;
 }
 
 export function dismissShareAudioNotice(): void {

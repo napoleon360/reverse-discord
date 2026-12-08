@@ -235,21 +235,20 @@
       <span class="mini-banner" style:background-color={shown.theme === null ? accentColor(userId) : "transparent"}></span>
       <span class="mini-avatar" style:background={picture === null ? accentColor(userId) : undefined}>
         {#if picture}<img class="mini-face" src={picture} alt="" />{:else}{initials(name)}{/if}
-        {#if decoration !== null}<img class="mini-decoration" src={decoration} alt="" />{/if}
+        {#if decoration !== null}<img class="rcord-decoration" src={decoration} alt="" data-testid={`${scope}-preview-decoration`} />{/if}
       </span>
       <span class="mini-panel">
         <strong>{name}</strong>
         <small>@{username}</small>
       </span>
     </div>
-    <div class="row-preview" data-testid={`${scope}-preview-row`}>
+    <div class="row-preview" class:plated={plate !== null} style:--plate-veil={veil} data-testid={`${scope}-preview-row`}>
       {#if plate !== null}
         <img class="plate-art" src={plate} alt="" />
-        <span class="plate-veil" style:opacity={veil}></span>
       {/if}
       <span class="row-avatar" style:background={picture === null ? accentColor(userId) : undefined}>
         {#if picture}<img class="row-face" src={picture} alt="" />{:else}{initials(name)}{/if}
-        {#if decoration !== null}<img class="row-decoration" src={decoration} alt="" />{/if}
+        {#if decoration !== null}<img class="rcord-decoration" src={decoration} alt="" />{/if}
       </span>
       <span class="row-name">{name}</span>
     </div>
@@ -460,13 +459,6 @@
     border-radius: 50%;
     object-fit: cover;
   }
-  .mini-decoration {
-    position: absolute;
-    top: -10px;
-    left: -10px;
-    width: 84px;
-    height: 84px;
-  }
   .mini-panel {
     position: relative;
     display: flex;
@@ -499,13 +491,13 @@
     inset: 0;
     width: 100%;
     height: 100%;
-    -webkit-mask-image: linear-gradient(to left, var(--text-strong) 30%, transparent 100%);
-    mask-image: linear-gradient(to left, var(--text-strong) 30%, transparent 100%);
   }
-  .plate-veil {
-    position: absolute;
-    inset: 0;
-    background-color: var(--surface-sidebar);
+  .row-preview.plated .row-name {
+    padding: 1px 8px 2px;
+    margin-inline-start: -4px;
+    border-radius: var(--radius-md);
+    background-color: color-mix(in srgb, var(--surface-sidebar) calc(var(--plate-veil) * 100%), transparent);
+    color: var(--text-strong);
   }
   .row-avatar {
     position: relative;
@@ -524,13 +516,6 @@
     height: 100%;
     border-radius: 50%;
     object-fit: cover;
-  }
-  .row-decoration {
-    position: absolute;
-    top: -5px;
-    left: -5px;
-    width: 42px;
-    height: 42px;
   }
   .row-name {
     position: relative;

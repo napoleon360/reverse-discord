@@ -171,10 +171,10 @@
   {#if roleBadges.length + rankedBadges.length > 0}
     <ul class="medals" aria-label="Vos badges">
       {#each roleBadges as badge (badge)}
-        <li><RcordBadge item={badge} size={32} /></li>
+        <li><RcordBadge item={badge} size={28} /></li>
       {/each}
       {#each rankedBadges as entry (entry.kind)}
-        <li><RcordBadge item={entry} size={32} /></li>
+        <li><RcordBadge item={entry} size={28} /></li>
       {/each}
     </ul>
   {:else if loaded}
@@ -223,7 +223,7 @@
   .medals {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px;
+    gap: 10px;
     margin: 0 0 8px;
     padding: 0;
     list-style: none;

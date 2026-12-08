@@ -14,20 +14,25 @@ pub const SENIORITY_TIER_DAYS: [i64; 4] = [91, 182, 365, 730];
 pub const ACTIVITY_TIER_HOURS: [i64; 4] = [1, 10, 50, 200];
 pub const WIN_TIERS: [i64; 4] = [1, 10, 50, 200];
 pub const PIONEER_WINDOW_SECS: i64 = 90 * 86_400;
-pub const AVATAR_DECORATIONS: [&str; 12] = [
+pub const AVATAR_DECORATIONS: [&str; 20] = [
     "aurora", "ember", "frost", "neon", "sakura", "gold", "stellar", "ocean", "wings", "ivy",
-    "nebula", "crest",
+    "nebula", "crest", "dragon", "seraph", "amethyst", "blaze", "storm", "bloom", "kitsune",
+    "arcade",
 ];
-pub const PROFILE_EFFECTS: [&str; 6] = [
+pub const PROFILE_EFFECTS: [&str; 9] = [
     "borealis",
     "starfall",
     "embers",
     "crystals",
     "spectral",
     "golden_mist",
+    "petals",
+    "bubbles",
+    "fireflies",
 ];
-pub const NAMEPLATES: [&str; 8] = [
-    "dusk", "lagoon", "forest", "ember", "aurora", "sakura", "cosmos", "slate",
+pub const NAMEPLATES: [&str; 12] = [
+    "dusk", "lagoon", "forest", "ember", "aurora", "sakura", "cosmos", "slate", "circuit", "koi",
+    "peaks", "meadow",
 ];
 pub const FRIEND_NICKNAME_UPDATE: &str = "FRIEND_NICKNAME_UPDATE";
 
@@ -506,9 +511,41 @@ mod tests {
 
     #[test]
     fn cosmetics_come_only_from_the_server_catalogues() {
-        assert_eq!(AVATAR_DECORATIONS.len(), 12);
-        assert_eq!(PROFILE_EFFECTS.len(), 6);
-        assert_eq!(NAMEPLATES.len(), 8);
+        assert_eq!(AVATAR_DECORATIONS.len(), 20);
+        assert_eq!(PROFILE_EFFECTS.len(), 9);
+        assert_eq!(NAMEPLATES.len(), 12);
+        for kept in [
+            "aurora", "ember", "frost", "neon", "sakura", "gold", "stellar", "ocean", "wings",
+            "ivy", "nebula", "crest",
+        ] {
+            assert_eq!(known_decoration(Some(kept.into())), Some(kept.into()));
+        }
+        for kept in [
+            "borealis",
+            "starfall",
+            "embers",
+            "crystals",
+            "spectral",
+            "golden_mist",
+        ] {
+            assert_eq!(known_effect(Some(kept.into())), Some(kept.into()));
+        }
+        for kept in [
+            "dusk", "lagoon", "forest", "ember", "aurora", "sakura", "cosmos", "slate",
+        ] {
+            assert_eq!(known_nameplate(Some(kept.into())), Some(kept.into()));
+        }
+        for id in AVATAR_DECORATIONS
+            .iter()
+            .chain(PROFILE_EFFECTS.iter())
+            .chain(NAMEPLATES.iter())
+        {
+            assert!(
+                id.bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte == b'_'),
+                "{id}"
+            );
+        }
         assert_eq!(
             validated_effect(Some(" starfall ")),
             Ok(Some("starfall".into()))

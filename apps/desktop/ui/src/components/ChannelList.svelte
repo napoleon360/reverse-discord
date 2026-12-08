@@ -624,7 +624,7 @@
                   aria-current={!voice && isActive(channel) ? "page" : undefined}
                   aria-pressed={voice ? isActive(channel) : undefined}
                   aria-label={voice
-                    ? `${channel.stage ? "Conférence" : generator ? "Rejoindre pour créer" : "Salon vocal"} ${locked ? "privé " : ""}${channel.name}${timer === null ? "" : ", occupé"}${occupancy === null ? "" : `, ${occupancy} places${full ? ", complet" : ""}`}${activity === null ? "" : ", activité en cours"}${mentions > 0 ? `, ${mentions} mention${mentions > 1 ? "s" : ""}` : ""}${unread ? ", messages non lus" : ""}`
+                    ? undefined
                     : `${channel.is_announcement ? "Salon d'annonces" : "Salon"} ${locked ? "privé " : ""}${channel.name}${mentions > 0 ? `, ${mentions} mention${mentions > 1 ? "s" : ""}` : ""}${activity === null ? "" : ", activité en cours"}${unread ? ", messages non lus" : ""}${muted ? ", en sourdine" : ""}`}
                   onclick={() => void open(channel)}
                 >
@@ -640,7 +640,15 @@
                       </span>
                     {/if}
                   </span>
+                  {#if voice}
+                    <span class="sr-only">{`${channel.stage ? "Conférence" : generator ? "Rejoindre pour créer" : "Salon vocal"} ${locked ? "privé " : ""}`}</span>
+                  {/if}
                   <span class="channel-name">{channel.name}</span>
+                  {#if voice && (timer !== null || occupancy !== null || activity !== null || mentions > 0 || unread)}
+                    <span class="sr-only" data-testid="voice-row-state"
+                      >{`${timer === null ? "" : ", occupé"}${occupancy === null ? "" : `, ${occupancy} places${full ? ", complet" : ""}`}${activity === null ? "" : ", activité en cours"}${mentions > 0 ? `, ${mentions} mention${mentions > 1 ? "s" : ""}` : ""}${unread ? ", messages non lus" : ""}`}</span
+                    >
+                  {/if}
                   {#if joining}
                     <span class="joining-hint" aria-hidden="true">Connexion…</span>
                   {/if}

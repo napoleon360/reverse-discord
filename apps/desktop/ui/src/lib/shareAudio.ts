@@ -1,8 +1,8 @@
-export type ShareSurface = "any" | "monitor" | "browser";
+export type ShareSurface = "any" | "monitor" | "window" | "browser";
 
 export type CaptureAttempt = "advanced" | "minimal";
 
-export type ShareFailureKind = "audio" | "denied" | "source" | "activation" | "other";
+export type ShareFailureKind = "audio" | "audio_blocked" | "denied" | "source" | "activation" | "other";
 
 export type ShareAudioIssue = "no_track" | "refused" | "busy" | "unsupported" | "timeout" | "failed" | "playback";
 
@@ -14,13 +14,19 @@ export const PROCESSING_OFF: Readonly<Record<string, boolean>> = {
 
 export const SHARE_ERROR_NAME = "ScreenShareError";
 
-const RETRYABLE = new Set(["NotReadableError", "OverconstrainedError", "TypeError"]);
+const RETRYABLE = new Set(["OverconstrainedError", "TypeError"]);
+
+const CANCELLED = new Set(["NotAllowedError", "AbortError"]);
+
+const LOGGED_MESSAGE_MAX = 200;
 
 const AUDIO_ISSUES: readonly ShareAudioIssue[] = ["no_track", "refused", "busy", "unsupported", "timeout", "failed", "playback"];
 
 const FAILURES: Readonly<Record<ShareFailureKind, string>> = {
   audio:
-    "Le navigateur ou Windows a refusé la capture du son de cette source. Réessayez en partageant tout l'écran ou un onglet, ou passez en direct sans le son.",
+    "Le navigateur a refusé la capture du son de cette source. Essayez une autre source (une fenêtre, un onglet ou l'écran entier), ou passez en direct sans le son.",
+  audio_blocked:
+    "Windows a bloqué le son de cette source : la capture audio n'a pas pu démarrer. Réessayez avec une fenêtre ou un onglet, ou passez en direct sans le son.",
   denied: "Partage annulé ou refusé par le navigateur.",
   source: "Le navigateur ou le système n'a pas pu capturer cette source : choisissez-en une autre.",
   activation: "Le navigateur demande un nouveau clic pour ouvrir le sélecteur de partage.",
@@ -39,6 +45,12 @@ const ISSUES: Readonly<Record<ShareAudioIssue, string>> = {
   failed: "Le son de cette source n'a pas pu être capturé. Le direct continue sans le son.",
   playback: "Le son capturé n'a pas pu être préparé pour l'envoi. Le direct continue sans le son.",
 };
+
+export const WINDOWS_AUDIO_TIPS: readonly string[] = [
+  "Réglez la sortie audio en stéréo, 48 000 Hz (Paramètres de Windows → Son → votre sortie → Format).",
+  "Désactivez le mode exclusif et le son spatial de cette sortie.",
+  "Avec un casque Bluetooth, choisissez sa sortie « Stéréo » : quand son micro sert, Windows le passe en mode mains libres et la capture échoue.",
+];
 
 export const MINIMAL_RETRY_TEXT =
   "Nouvel essai avec des réglages audio minimaux : choisissez de nouveau la source à partager.";
@@ -92,13 +104,38 @@ export function classifyShareFailure(name: string, withAudio: boolean): ShareFai
   if (name === "InvalidStateError") {
     return withAudio ? "audio" : "activation";
   }
-  if (name === "NotReadableError" || name === "OverconstrainedError" || name === "AbortError" || name === "TypeError") {
+  if (name === "NotReadableError") {
+    return withAudio ? "audio_blocked" : "source";
+  }
+  if (name === "OverconstrainedError" || name === "AbortError" || name === "TypeError") {
     return withAudio ? "audio" : "source";
   }
   if (name === "NotFoundError") {
     return "source";
   }
   return "other";
+}
+
+export function retriedFailureKind(first: string, second: string, withAudio: boolean): ShareFailureKind {
+  const original = classifyShareFailure(first, withAudio);
+  if (CANCELLED.has(second) || original === "audio_blocked") {
+    return original;
+  }
+  return classifyShareFailure(second, withAudio);
+}
+
+export function isAudioFailure(kind: string | null): boolean {
+  return kind === "audio" || kind === "audio_blocked";
+}
+
+export function failureLine(stage: string, failure: unknown): string {
+  const name = failureName(failure) || "Error";
+  const raw =
+    typeof failure === "object" && failure !== null && typeof (failure as { message?: unknown }).message === "string"
+      ? (failure as { message: string }).message
+      : "";
+  const message = raw.replace(/\s+/g, " ").trim().slice(0, LOGGED_MESSAGE_MAX);
+  return `Partage d'écran (${stage}) : ${name}${message === "" ? "" : ` — ${message}`}`;
 }
 
 export function shareFailureText(kind: ShareFailureKind): string {

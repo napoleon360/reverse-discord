@@ -571,6 +571,104 @@ async fn cosmetics_reach_the_member_list_the_profile_and_the_gateway() {
 }
 
 #[tokio::test]
+async fn new_cosmetics_are_accepted_and_every_published_id_still_works() {
+    let server = spawn_server("cosmetics-hsc").await;
+    let alice = server.register("alice").await;
+    let bob = server.register("bob").await;
+    let guild_id = server.guild(&alice, "Atelier", &[&bob]).await;
+
+    let decorations = [
+        "aurora", "ember", "frost", "neon", "sakura", "gold", "stellar", "ocean", "wings", "ivy",
+        "nebula", "crest", "dragon", "seraph", "amethyst", "blaze", "storm", "bloom", "kitsune",
+        "arcade",
+    ];
+    let effects = [
+        "borealis",
+        "starfall",
+        "embers",
+        "crystals",
+        "spectral",
+        "golden_mist",
+        "petals",
+        "bubbles",
+        "fireflies",
+    ];
+    let plates = [
+        "dusk", "lagoon", "forest", "ember", "aurora", "sakura", "cosmos", "slate", "circuit",
+        "koi", "peaks", "meadow",
+    ];
+    for (index, decoration) in decorations.iter().enumerate() {
+        let owner = if index < 10 { &alice } else { &bob };
+        let effect = effects[index % effects.len()];
+        let plate = plates[index % plates.len()];
+        let (status, saved) = server
+            .patch(
+                "/users/@me/profile",
+                owner,
+                json!({
+                    "avatar_decoration": decoration,
+                    "profile_effect": effect,
+                    "nameplate": plate
+                }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{decoration}: {saved}");
+        assert_eq!(saved["avatar_decoration"], *decoration);
+        assert_eq!(saved["profile_effect"], effect);
+        assert_eq!(saved["nameplate"], plate);
+    }
+
+    let (status, member_profile) = server
+        .patch(
+            &format!("/guilds/{guild_id}/members/@me"),
+            &alice,
+            json!({
+                "avatar_decoration": "kitsune",
+                "profile_effect": "fireflies",
+                "nameplate": "meadow"
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "server profile: {member_profile}");
+    assert_eq!(member_profile["avatar_decoration"], "kitsune");
+    let (status, profiles) = server
+        .get(&format!("/guilds/{guild_id}/member-profiles"), &bob)
+        .await;
+    assert_eq!(status, StatusCode::OK, "profiles: {profiles}");
+    let listed = profiles
+        .as_array()
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| row["user_id"].snowflake() == Some(alice.id))
+        })
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(listed["avatar_decoration"], "kitsune");
+    assert_eq!(listed["profile_effect"], "fireflies");
+    assert_eq!(listed["nameplate"], "meadow");
+    let (status, own) = server.get("/users/@me", &bob).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(own["cosmetics"]["avatar_decoration"], "arcade");
+    assert_eq!(
+        own["cosmetics"]["profile_effect"],
+        effects[19 % effects.len()]
+    );
+    assert_eq!(own["cosmetics"]["nameplate"], plates[19 % plates.len()]);
+
+    for body in [
+        json!({ "avatar_decoration": "phoenix" }),
+        json!({ "avatar_decoration": "dragon2" }),
+        json!({ "avatar_decoration": "Kitsune" }),
+        json!({ "profile_effect": "/assets/cosmetics/effects/petals.svg" }),
+        json!({ "nameplate": "koi.svg" }),
+    ] {
+        let (status, refused) = server.patch("/users/@me/profile", &bob, body.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body} → {refused}");
+    }
+    server.cleanup();
+}
+
+#[tokio::test]
 async fn cropped_stills_and_gifs_are_cut_by_the_server_and_bad_frames_are_refused() {
     let server = spawn_server("crop").await;
     let alice = server.register("alice").await;

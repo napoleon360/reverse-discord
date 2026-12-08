@@ -109,6 +109,7 @@
             class="member"
             class:offline={status === "offline"}
             class:plated={look.plate !== null}
+            style:--plate-veil={look.plate === null ? undefined : look.veil}
             data-testid={`member-${member.id}`}
             aria-haspopup="dialog"
             onclick={(event) => openProfile(member.id, event.clientX, event.clientY, undefined, event.currentTarget)}
@@ -117,7 +118,6 @@
           >
             {#if look.plate !== null}
               <img class="plate" src={look.plate} alt="" aria-hidden="true" data-testid={`member-nameplate-${member.id}`} />
-              <span class="plate-veil" style:opacity={look.veil} aria-hidden="true"></span>
             {/if}
             <span
               class="avatar"
@@ -136,7 +136,7 @@
               {/if}
               {#if look.decoration !== null}
                 <img
-                  class="decoration"
+                  class="rcord-decoration"
                   src={look.decoration}
                   alt=""
                   aria-hidden="true"
@@ -261,30 +261,29 @@
   .member.offline .text {
     color: var(--text-faint);
   }
-  .plate,
-  .plate-veil {
+  .plate {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
     border-radius: inherit;
-    pointer-events: none;
-  }
-  .plate {
     object-fit: cover;
-    -webkit-mask-image: linear-gradient(to left, var(--text-strong) 30%, transparent 100%);
-    mask-image: linear-gradient(to left, var(--text-strong) 30%, transparent 100%);
-  }
-  .plate-veil {
-    background-color: var(--surface-sidebar);
-  }
-  .member.plated:hover .plate-veil,
-  .member.plated:focus-visible .plate-veil {
-    background-color: var(--surface-raised);
+    pointer-events: none;
   }
   .member.plated .text,
   .member.plated > .ui-badge {
     position: relative;
+  }
+  .member.plated .text {
+    flex: 0 1 auto;
+    padding: 1px 8px 2px;
+    margin-inline-start: -4px;
+    border-radius: var(--radius-md);
+    background-color: color-mix(in srgb, var(--surface-sidebar) calc(var(--plate-veil) * 100%), transparent);
+  }
+  .member.plated:hover .text,
+  .member.plated:focus-visible .text {
+    background-color: color-mix(in srgb, var(--surface-raised) calc(var(--plate-veil) * 100%), transparent);
   }
   .member.plated .text,
   .member.plated.offline .text {
@@ -297,15 +296,6 @@
   .member.plated .activity,
   .member.plated .activity.live {
     color: var(--text-normal);
-  }
-  .avatar .decoration {
-    position: absolute;
-    top: -0.3rem;
-    left: -0.3rem;
-    width: 2.6rem;
-    height: 2.6rem;
-    border-radius: 0;
-    pointer-events: none;
   }
   .avatar {
     position: relative;
@@ -326,7 +316,7 @@
       0 0 0 2px var(--surface-sidebar),
       0 0 0 4px var(--emerald);
   }
-  .avatar img {
+  .avatar img:not(.rcord-decoration) {
     width: 100%;
     height: 100%;
     border-radius: 50%;
@@ -336,6 +326,7 @@
     position: absolute;
     right: -3px;
     bottom: -3px;
+    z-index: 2;
     width: 0.625rem;
     height: 0.625rem;
     border: 3px solid var(--presence-cutout);

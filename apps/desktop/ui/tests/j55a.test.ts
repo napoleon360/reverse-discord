@@ -66,7 +66,7 @@ test("every catalogued sound has both files on disk, at the size the manifest re
     }
     assert.ok(entry.webm <= (LOOPS.includes(id) ? 60_000 : 18_000), `${id}: ${entry.webm}`);
   }
-  const files = readdirSync(SOUNDS).filter((name) => name !== "LICENSE-ELEVENLABS.txt");
+  const files = readdirSync(SOUNDS).filter((name) => name !== "CREDITS.md");
   assert.equal(files.length, IDS.length * 2);
   for (const name of files) {
     assert.ok(IDS.includes(name.replace(/\.(webm|m4a)$/, "") as SoundId), name);
@@ -82,23 +82,21 @@ test("webm files carry an EBML header and m4a files an ftyp box", () => {
   }
 });
 
-test("every sound has a French label and the ElevenLabs takes are credited one by one", () => {
+test("every sound has a French label and every file is credited to its CC0 source", () => {
   const catalog = readFileSync(join(UI, "src", "lib", "audio", "soundCatalog.ts"), "utf8");
   for (const id of IDS) {
     assert.match(catalog, new RegExp(`"${id.replace(".", "\\.")}": "[^"]+"`), id);
   }
-  const organic = IDS.filter((id) => SOUND_MANIFEST[id].origin === "elevenlabs");
-  assert.equal(organic.length, 20);
-  const license = readFileSync(join(SOUNDS, "LICENSE-ELEVENLABS.txt"), "utf8");
-  assert.match(license, /elevenlabs\.io/);
-  assert.match(license, /non commercial/);
-  for (const id of organic) {
-    assert.ok(license.split(/\r?\n/).includes(`- ${id}`), id);
+  const credits = readFileSync(join(SOUNDS, "CREDITS.md"), "utf8");
+  assert.match(credits, /CC0/);
+  assert.match(credits, /creativecommons\.org\/publicdomain\/zero\/1\.0/);
+  for (const id of IDS) {
+    assert.ok(credits.includes(`| \`${id}\` | ${SOUND_MANIFEST[id].source}.ogg`), id);
   }
-  assert.ok(organic.every((id) => soundCategory(id) === "games"));
+  assert.ok(IDS.some((id) => soundCategory(id) === "games"));
   const settings = readFileSync(join(UI, "src", "components", "settings", "SoundSettings.svelte"), "utf8");
-  assert.match(settings, /ElevenLabs/);
-  assert.match(settings, /elevenlabs\.io/);
+  assert.match(settings, /Kenney \(kenney\.nl\), domaine public sous licence CC0/);
+  assert.doesNotMatch(settings, /ElevenLabs|elevenlabs|non commercial/);
 });
 
 test("the eager client code never imports sound data, only types and the engine", () => {

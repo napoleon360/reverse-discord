@@ -83,7 +83,7 @@ Sources secondaires, jamais seules pour une ligne marquée « identique » : gui
 
 | # | Discord | rcord | Marque |
 | --- | --- | --- | --- |
-| 5.1 | Cadre animé autour de l’avatar, achat en boutique | catalogue fixe de 12 décorations SVG originales, offertes | adapté à rcord : pas de boutique ni de paiement |
+| 5.1 | Cadre animé autour de l’avatar, achat en boutique | catalogue fixe de 20 décorations SVG originales, offertes (12 de J55-HS-b, 8 de J55-HS-c) | adapté à rcord : pas de boutique ni de paiement |
 | 5.2 | Affichée sur le profil, le popout et dans le chat | popout, profil complet, liste des membres (variante fixe, animée au survol) ; dans le chat derrière la préférence « Afficher les décorations d’avatar dans le chat » (fixe, animée au survol de l’avatar) | adapté à rcord : préférence pour garder le chat sobre |
 | 5.3 | Décoration par serveur (Nitro) | surcharge par serveur | adapté à rcord : pas de Nitro |
 | 5.4 | Mouvement réduit : décorations figées | variante fixe chargée quand les animations sont réduites | identique |
@@ -93,7 +93,7 @@ Sources secondaires, jamais seules pour une ligne marquée « identique » : gui
 
 | # | Discord | rcord | Marque |
 | --- | --- | --- | --- |
-| 6.1 | Effet animé couvrant le profil quand on l’ouvre | 6 effets SVG légers sur le popout et le profil complet | identique |
+| 6.1 | Effet animé couvrant le profil quand on l’ouvre | 9 effets SVG légers sur le popout et le profil complet (3 ajoutés en J55-HS-c) | identique |
 | 6.2 | Mouvement réduit : aucun effet n’anime, même ceux des autres | variante fixe ; « Masquer les cosmétiques des autres membres » les cache | identique |
 | 6.3 | Effet par serveur (Nitro) | surcharge par serveur | adapté à rcord : pas de Nitro |
 
@@ -101,7 +101,7 @@ Sources secondaires, jamais seules pour une ligne marquée « identique » : gui
 
 | # | Discord | rcord | Marque |
 | --- | --- | --- | --- |
-| 7.1 | Illustration derrière le nom dans la liste des membres | 8 plaques en fond de ligne, dégradé qui s’efface vers la gauche et voile de lisibilité vérifié WCAG | identique |
+| 7.1 | Illustration derrière le nom dans la liste des membres | 12 plaques en fond de ligne entière (4 ajoutées en J55-HS-c) ; voile WCAG limité à une pastille derrière le texte depuis J55-HS-c | identique |
 | 7.2 | Visible aussi dans la liste des MP au survol et sur sa propre barre d’utilisateur | liste des membres et aperçu de l’éditeur | non fait : liste des MP et barre d’utilisateur hors du budget de démarrage du jalon |
 | 7.3 | Masquée hors ligne et en invisible | identique | identique |
 | 7.4 | Par serveur : non confirmé | surcharge par serveur offerte, vide = profil principal | adapté à rcord : consigne du jalon (cosmétiques du profil et du profil par serveur) |
@@ -138,6 +138,21 @@ Sources secondaires, jamais seules pour une ligne marquée « identique » : gui
 | 10.3 | Contraste suffisant | moteur WCAG 2.1, aucune violation axe dans les six thèmes | identique |
 | 10.4 | Pas d’indicateur de contraste | ratio affiché en direct sous les couleurs du thème (« 8,2:1 (conforme WCAG AA) ») | adapté à rcord : affichage du moteur de contraste demandé par la consigne |
 | 10.5 | Pas d’équivalent | « Masquer les cosmétiques des autres membres » (Paramètres → Accessibilité, par appareil) : thèmes, décorations, effets et plaques des autres ne s’affichent plus ; les siens restent visibles | adapté à rcord : initiative du jalon (section 8), sobriété et confort visuel |
+
+## 11. J55-HS-c : décorations centrées et catalogue enrichi
+
+Lignes ajoutées par J55-HS-c, marquées après l’intégration et le scénario Chrome (six thèmes, 1440 × 900, 1280 × 720 et 390 × 844).
+
+| # | Discord | rcord | Marque |
+| --- | --- | --- | --- |
+| 11.1 | Décoration centrée sur l’avatar, qui le déborde | 125 % de la face, centrée par `top`/`left` à 50 % et `translate(-50%, -50%)` ; écart mesuré 0 px (±1 px toléré) dans la liste des membres, le popout de 80 px, le profil complet, l’aperçu de l’éditeur et le recadrage | identique |
+| 11.2 | Décoration entière, jamais rognée | dessin limité à un rayon de 57,5 sur 120 (débord de 15 à 19,8 % hors du cercle) ; décoration dans la carte et dans chaque conteneur qui rogne, vérifié par le scénario | identique |
+| 11.3 | Décorations plus marquées | les 12 décorations redessinées, plus épaisses, sans toucher la face ; 8 nouvelles (Dragon de Jade, Ailes Séraphiques, Géode d’Améthyste, Flammes Astrales, Orage Électrique, Couronne de Roses, Renard Malicieux, Borne Arcade) | adapté à rcord : catalogue de l’instance, identifiants publiés jamais renommés ni retirés |
+| 11.4 | Effets de profil variés | effets enrichis et 3 nouveaux (Pétales au vent, Bulles irisées, Lucioles), figés en mouvement réduit | identique |
+| 11.5 | Plaques variées | plaques enrichies et 4 nouvelles (circuit, koi, sommets, prairie), chacune limitée à ses couleurs déclarées | adapté à rcord : catalogue de l’instance |
+| 11.6 | Lisibilité sur une plaque : non documentée | pastille voilée derrière le nom et la seconde ligne seulement, 4,5:1 au moins sur les six thèmes, au survol compris (plus faible mesure : 5,56:1) | adapté à rcord : exigence WCAG |
+| 11.7 | Profil à thème avec un effet : non documenté | le panneau du popout et du profil complet tient 4,5:1 sur le dégradé du thème et sur chaque couleur de l’effet | adapté à rcord : exigence WCAG |
+| 11.8 | Chargement à la demande | fichiers statiques chargés seulement à l’affichage ; vignettes de l’éditeur en chargement différé | identique |
 
 ## Limites retenues
 

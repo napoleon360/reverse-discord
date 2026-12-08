@@ -1,69 +1,83 @@
 <script lang="ts">
-  import { DETAILED_FROM, glyphTransform, medalOutline, pipCentres, rankedMedal, roleMedal } from "../lib/badgeArt";
-  import type { MedalSize } from "../lib/badgeArt";
+  import { BADGE_VIEWBOX, PIP_RADIUS, PIP_Y, pipCentres, rankedArt, roleArt } from "../lib/badgeArt";
+  import type { BadgeSize } from "../lib/badgeArt";
   import { BADGE_HINTS, BADGE_LABELS, rankedHint, rankedName } from "../lib/profileView";
   import type { ProfileBadge, RankedBadge } from "../lib/profileView";
   import { showTooltip, tooltip } from "../lib/tooltip";
 
-  type Props = { item: ProfileBadge | RankedBadge; size?: MedalSize };
+  type Props = { item: ProfileBadge | RankedBadge; size?: BadgeSize };
 
   let { item, size = 22 }: Props = $props();
 
   const uid = $props.id();
-  const fill = `${uid}-medal`;
+  const fill = `${uid}-fill`;
+  const clip = `${uid}-clip`;
 
-  const medal = $derived(typeof item === "string" ? roleMedal(item) : rankedMedal(item));
+  const art = $derived(typeof item === "string" ? roleArt(item) : rankedArt(item));
   const name = $derived(typeof item === "string" ? BADGE_LABELS[item] : rankedName(item));
   const hint = $derived(typeof item === "string" ? BADGE_HINTS[item] : rankedHint(item));
   const text = $derived(`${name} : ${hint}`);
-  const detailed = $derived(size >= DETAILED_FROM);
   const extent = $derived(`${size / 16}rem`);
 
   function reveal(event: MouseEvent & { currentTarget: HTMLButtonElement }): void {
     showTooltip(event.currentTarget, text, true);
   }
+
+  function keepFocus(event: MouseEvent): void {
+    event.preventDefault();
+  }
 </script>
 
 <button
   type="button"
-  class="rcord-badge tone-{medal.tone}"
-  class:detailed
+  class="rcord-badge tone-{art.tone}"
   aria-label={name}
   data-testid="rcord-badge"
-  data-badge={medal.key}
+  data-badge={art.key}
   data-size={size}
   use:tooltip={text}
+  onmousedown={keepFocus}
   onclick={reveal}
 >
-  <svg viewBox="0 0 32 32" width={extent} height={extent} aria-hidden="true" focusable="false">
+  <svg viewBox={`0 0 ${BADGE_VIEWBOX} ${BADGE_VIEWBOX}`} width={extent} height={extent} aria-hidden="true" focusable="false">
     <defs>
-      <linearGradient id={fill} x1="0" y1="0" x2="0" y2="1">
+      <linearGradient id={fill} x1="0.2" y1="0" x2="0.55" y2="1">
         <stop offset="0" class="hi" />
         <stop offset="1" class="lo" />
       </linearGradient>
+      <clipPath id={clip}>
+        {#each art.shape.body as outline, index (index)}
+          <path d={outline} />
+        {/each}
+      </clipPath>
     </defs>
-    <path class="rim" d={medalOutline(medal.shape, 14)} />
-    <path class="body" d={medalOutline(medal.shape, 13)} fill={`url(#${fill})`} />
-    {#if detailed}
-      <path class="sheen" d="M5.2 14.2a11 11 0 0 1 21.6 0c-6.5-2.4-15.1-2.4-21.6 0z" />
-      <path class="ring" d={medalOutline(medal.shape, 10.9)} />
-    {/if}
-    <g transform={glyphTransform(detailed, medal.pips)}>
-      {#each medal.glyph.fill as outline, index (index)}
-        <path class="ink-fill" d={outline} />
-      {/each}
-      {#each medal.glyph.stroke as outline, index (index)}
-        <path class="ink-line" d={outline} />
-      {/each}
-      {#each medal.glyph.cut as outline, index (index)}
-        <path class="cut" d={outline} />
+    <g class="rim">
+      {#each art.shape.body as outline, index (index)}
+        <path d={outline} />
       {/each}
     </g>
-    {#if detailed}
-      {#each pipCentres(medal.pips) as x, index (index)}
-        <circle class="pip" cx={x} cy="25.6" r="1.3" />
+    <g fill={`url(#${fill})`}>
+      {#each art.shape.body as outline, index (index)}
+        <path d={outline} />
       {/each}
-    {/if}
+    </g>
+    <g clip-path={`url(#${clip})`}>
+      {#each art.shape.shade as outline, index (index)}
+        <path class="shade" d={outline} />
+      {/each}
+      {#each art.shape.shine as outline, index (index)}
+        <path class="shine" d={outline} />
+      {/each}
+    </g>
+    {#each art.shape.ink as outline, index (index)}
+      <path class="ink" d={outline} />
+    {/each}
+    {#each art.shape.line as outline, index (index)}
+      <path class="line" d={outline} />
+    {/each}
+    {#each pipCentres(art.pips) as x, index (index)}
+      <circle class="ink" cx={x} cy={PIP_Y} r={PIP_RADIUS} />
+    {/each}
   </svg>
 </button>
 
@@ -77,7 +91,7 @@
     min-height: 24px;
     padding: 0;
     border: 0;
-    border-radius: 50%;
+    border-radius: var(--radius-sm);
     background: none;
     color: inherit;
     cursor: help;
@@ -85,6 +99,9 @@
   }
   .rcord-badge:hover {
     transform: translateY(-1px);
+  }
+  .rcord-badge:focus {
+    outline: none;
   }
   .rcord-badge:focus-visible {
     outline: 2px solid var(--rcord-focus-ring);
@@ -98,12 +115,7 @@
   .rim {
     fill: var(--rcord-medal-rim);
     stroke: var(--rcord-medal-rim);
-    stroke-width: 2;
-    stroke-linejoin: round;
-  }
-  .body {
-    stroke: var(--lo);
-    stroke-width: 1;
+    stroke-width: 1.7;
     stroke-linejoin: round;
   }
   .hi {
@@ -112,41 +124,22 @@
   .lo {
     stop-color: var(--lo);
   }
-  .sheen {
+  .shade {
+    fill: var(--lo);
+    opacity: 0.45;
+  }
+  .shine {
     fill: var(--rcord-medal-sheen);
   }
-  .ring {
-    fill: none;
-    stroke: var(--ink);
-    stroke-opacity: 0.38;
-    stroke-width: 0.9;
-    stroke-linejoin: round;
-  }
-  .ink-fill {
+  .ink {
     fill: var(--ink);
   }
-  .ink-line {
+  .line {
     fill: none;
     stroke: var(--ink);
-    stroke-width: 2.9;
+    stroke-width: 1.7;
     stroke-linecap: round;
     stroke-linejoin: round;
-  }
-  .cut {
-    fill: none;
-    stroke: var(--lo);
-    stroke-width: 2.3;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-  .detailed .ink-line {
-    stroke-width: 2.4;
-  }
-  .detailed .cut {
-    stroke-width: 2;
-  }
-  .pip {
-    fill: var(--ink);
   }
   .tone-bronze {
     --hi: var(--rcord-medal-bronze-hi);

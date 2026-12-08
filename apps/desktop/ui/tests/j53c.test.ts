@@ -55,8 +55,8 @@ test("a one-click retry hints the picker towards the whole screen or a tab", () 
   assert.equal("displaySurface" in VIDEO, false);
 });
 
-test("only constraint and device failures with sound requested trigger the automatic minimal retry", () => {
-  assert.equal(shouldRetryMinimal("NotReadableError", true, "advanced"), true);
+test("only constraint failures with sound requested trigger the automatic minimal retry", () => {
+  assert.equal(shouldRetryMinimal("NotReadableError", true, "advanced"), false);
   assert.equal(shouldRetryMinimal("OverconstrainedError", true, "advanced"), true);
   assert.equal(shouldRetryMinimal("TypeError", true, "advanced"), true);
   assert.equal(shouldRetryMinimal("NotReadableError", true, "minimal"), false);
@@ -67,10 +67,10 @@ test("only constraint and device failures with sound requested trigger the autom
 
 test("a NotReadableError with sound no longer reads as a busy microphone", () => {
   const kind = classifyShareFailure("NotReadableError", true);
-  assert.equal(kind, "audio");
+  assert.equal(kind, "audio_blocked");
   const text = shareFailureText(kind);
   assert.equal(text.includes("Périphérique indisponible"), false);
-  assert.equal(text.includes("tout l'écran"), true);
+  assert.equal(text.includes("une fenêtre ou un onglet"), true);
   assert.equal(text.includes("sans le son"), true);
   assert.equal(classifyShareFailure("NotReadableError", false), "source");
   assert.equal(classifyShareFailure("OverconstrainedError", true), "audio");

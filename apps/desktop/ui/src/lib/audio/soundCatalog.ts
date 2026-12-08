@@ -15,10 +15,6 @@ export const LOOP_BYTES_MAX = 60_000;
 
 export const LOOP_IDS: readonly SoundId[] = ["call.incoming", "call.outgoing"];
 
-export function soundOrigin(id: SoundId): "elevenlabs" | "local" {
-  return SOUND_MANIFEST[id].origin;
-}
-
 export function isSoundId(value: unknown): value is SoundId {
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(SOUND_MANIFEST, value);
 }

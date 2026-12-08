@@ -203,30 +203,31 @@
   --rcord-scrollbar-thumb: rgba(255, 255, 255, 0.14);
   --rcord-focus-ring: #6366f1;
   --rcord-icon-stroke: 1.85;
-  --rcord-medal-rim: rgba(255, 255, 255, 0.42);
-  --rcord-medal-sheen: rgba(255, 255, 255, 0.22);
+  --rcord-decoration-scale: 125%;
+  --rcord-medal-rim: rgba(255, 255, 255, 0.5);
+  --rcord-medal-sheen: rgba(255, 255, 255, 0.3);
   --rcord-medal-ink-light: #ffffff;
   --rcord-medal-ink-dark: #1c1917;
-  --rcord-medal-bronze-hi: #b8692e;
-  --rcord-medal-bronze-lo: #6b3410;
-  --rcord-medal-silver-hi: #eef2f7;
-  --rcord-medal-silver-lo: #7b8494;
-  --rcord-medal-gold-hi: #fde68a;
-  --rcord-medal-gold-lo: #b7791f;
-  --rcord-medal-platinum-hi: #e3f4ff;
-  --rcord-medal-platinum-lo: #5d8fb5;
-  --rcord-medal-violet-hi: #7c3aed;
-  --rcord-medal-violet-lo: #4c1d95;
-  --rcord-medal-indigo-hi: #4f46e5;
-  --rcord-medal-indigo-lo: #312e81;
-  --rcord-medal-emerald-hi: #059669;
+  --rcord-medal-bronze-hi: #dd8447;
+  --rcord-medal-bronze-lo: #7c3a12;
+  --rcord-medal-silver-hi: #f1f5f9;
+  --rcord-medal-silver-lo: #8b97aa;
+  --rcord-medal-gold-hi: #fde047;
+  --rcord-medal-gold-lo: #d97706;
+  --rcord-medal-platinum-hi: #e0f7ff;
+  --rcord-medal-platinum-lo: #5e9fd1;
+  --rcord-medal-violet-hi: #a274ff;
+  --rcord-medal-violet-lo: #5b21b6;
+  --rcord-medal-indigo-hi: #7178ff;
+  --rcord-medal-indigo-lo: #3730a3;
+  --rcord-medal-emerald-hi: #12c08a;
   --rcord-medal-emerald-lo: #065f46;
-  --rcord-medal-teal-hi: #0d9488;
-  --rcord-medal-teal-lo: #134e4a;
-  --rcord-medal-sky-hi: #0284c7;
-  --rcord-medal-sky-lo: #0c4a6e;
-  --rcord-medal-slate-hi: #64748b;
-  --rcord-medal-slate-lo: #1e293b;
+  --rcord-medal-teal-hi: #16c2b0;
+  --rcord-medal-teal-lo: #115e59;
+  --rcord-medal-sky-hi: #17a9ee;
+  --rcord-medal-sky-lo: #075985;
+  --rcord-medal-slate-hi: #8a99b0;
+  --rcord-medal-slate-lo: #334155;
 }
 
 :where(:root[data-theme="light"]) {
@@ -320,7 +321,7 @@
   --rcord-border-neutral: #7b8496;
   --rcord-scrollbar-thumb: rgba(15, 23, 42, 0.2);
   --rcord-focus-ring: #4f46e5;
-  --rcord-medal-rim: rgba(15, 23, 42, 0.72);
+  --rcord-medal-rim: rgba(15, 23, 42, 0.62);
   --rcord-medal-sheen: rgba(255, 255, 255, 0.3);
 }
 
@@ -1059,6 +1060,26 @@ textarea {
 
 .ui-pip.dnd {
   background-color: var(--status-dnd);
+}
+
+.rcord-decoration {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 1;
+  display: block;
+  box-sizing: border-box;
+  width: var(--rcord-decoration-scale);
+  height: var(--rcord-decoration-scale);
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  object-fit: contain;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
 }
 
 .rcord-presence {

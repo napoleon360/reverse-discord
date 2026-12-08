@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CATEGORY_LABELS, SOUND_LABELS, soundOrigin, soundsOf } from "../../lib/audio/soundCatalog";
+  import { CATEGORY_LABELS, SOUND_LABELS, soundsOf } from "../../lib/audio/soundCatalog";
   import { SOUND_CATEGORIES, VOLUME_MAX, soundEnabled } from "../../lib/audio/soundPrefs";
   import type { SoundCategory } from "../../lib/audio/soundPrefs";
   import type { SoundId } from "../../lib/audio/soundManifest";
@@ -15,7 +15,6 @@
     games: "game.win",
   };
   const DETAILED: readonly SoundCategory[] = ["calls", "chat"];
-  const ORGANIC = soundsOf("games").filter((id) => soundOrigin(id) === "elevenlabs").length;
 
   const prefs = $derived($app.soundfx);
   let testing = $state<string | null>(null);
@@ -156,8 +155,8 @@
     catégorie « Mini-jeux ». « Écouter » et « Tester » jouent même si le son est désactivé.
   </p>
   <p class="ui-hint credits" data-testid="sound-credits">
-    {ORGANIC} bruitages des mini-jeux (bois, jetons, cartes, papier) ont été générés avec ElevenLabs
-    (elevenlabs.io) et sont utilisés à titre non commercial. Tous les autres sons sont synthétisés par rcord.
+    Sons : Kenney (kenney.nl), domaine public sous licence CC0. Recoupés et mixés par rcord ; la liste des
+    fichiers d'origine figure dans le fichier assets/sounds/CREDITS.md du code source de rcord.
   </p>
 </div>
 

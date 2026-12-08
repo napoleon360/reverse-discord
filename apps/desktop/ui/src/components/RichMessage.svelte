@@ -615,7 +615,7 @@
       {/if}
       {#if decoration !== null}
         <img
-          class="decoration"
+          class="rcord-decoration"
           src={avatarHover ? decoration.moving : decoration.still}
           alt=""
           aria-hidden="true"
@@ -1047,7 +1047,7 @@
   .avatar:active {
     transform: scale(0.96);
   }
-  .avatar img {
+  .avatar img:not(.rcord-decoration) {
     display: block;
     width: 100%;
     height: 100%;
@@ -1057,17 +1057,8 @@
     position: relative;
     overflow: visible;
   }
-  .avatar.decorated img:not(.decoration) {
+  .avatar.decorated img:not(.rcord-decoration) {
     border-radius: 50%;
-  }
-  .avatar .decoration {
-    position: absolute;
-    top: -15%;
-    left: -15%;
-    width: 130%;
-    height: 130%;
-    border-radius: 0;
-    pointer-events: none;
   }
   .body {
     flex: 1;

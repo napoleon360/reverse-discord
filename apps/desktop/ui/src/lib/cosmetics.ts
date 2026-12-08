@@ -14,38 +14,53 @@ export type ThemeSurface = {
 };
 
 export const DECORATION_ITEMS: readonly CosmeticItem[] = [
-  { id: "gold", label: "Halo Solaire", colors: ["#fde68a", "#f59e0b", "#b45309"] },
-  { id: "aurora", label: "Anneau Prismatique", colors: ["#5eead4", "#818cf8", "#f0abfc"] },
-  { id: "sakura", label: "Couronne Botanique", colors: ["#fbcfe8", "#f472b6", "#86efac"] },
-  { id: "frost", label: "Éclats de Cristal", colors: ["#e0f2fe", "#7dd3fc", "#c4b5fd"] },
-  { id: "neon", label: "Circuit Cyber", colors: ["#22d3ee", "#a3e635", "#f472b6"] },
-  { id: "stellar", label: "Orbite Stellaire", colors: ["#e0e7ff", "#a5b4fc", "#fef08a"] },
-  { id: "ember", label: "Braises Douces", colors: ["#fdba74", "#f97316", "#dc2626"] },
-  { id: "ocean", label: "Vague Océane", colors: ["#67e8f9", "#0ea5e9", "#1d4ed8"] },
-  { id: "wings", label: "Ailes Dorées", colors: ["#fef3c7", "#fbbf24", "#d97706"] },
-  { id: "ivy", label: "Lierre d'Automne", colors: ["#bef264", "#ea580c", "#92400e"] },
-  { id: "nebula", label: "Nébuleuse", colors: ["#c084fc", "#6366f1", "#ec4899"] },
-  { id: "crest", label: "Écusson Royal", colors: ["#fde047", "#1e3a8a", "#b91c1c"] },
+  { id: "gold", label: "Halo Solaire", colors: ["#fde68a", "#f59e0b", "#b45309", "#fff7d6"] },
+  { id: "aurora", label: "Anneau Prismatique", colors: ["#5eead4", "#818cf8", "#f0abfc", "#ffffff"] },
+  { id: "sakura", label: "Couronne Botanique", colors: ["#fbcfe8", "#f472b6", "#86efac", "#7c4a2d"] },
+  { id: "frost", label: "Éclats de Cristal", colors: ["#e0f2fe", "#7dd3fc", "#c4b5fd", "#1e3a8a"] },
+  { id: "neon", label: "Circuit Cyber", colors: ["#22d3ee", "#a3e635", "#f472b6", "#0b1020"] },
+  { id: "stellar", label: "Orbite Stellaire", colors: ["#e0e7ff", "#a5b4fc", "#fef08a", "#312e81"] },
+  { id: "ember", label: "Braises Douces", colors: ["#fdba74", "#f97316", "#dc2626", "#fef3c7"] },
+  { id: "ocean", label: "Vague Océane", colors: ["#67e8f9", "#0ea5e9", "#1d4ed8", "#e0f2fe"] },
+  { id: "wings", label: "Ailes Dorées", colors: ["#fef3c7", "#fbbf24", "#d97706", "#92400e"] },
+  { id: "ivy", label: "Lierre d'Automne", colors: ["#65a30d", "#ea580c", "#78350f", "#bef264"] },
+  { id: "nebula", label: "Nébuleuse", colors: ["#c084fc", "#6366f1", "#ec4899", "#1e1b4b"] },
+  { id: "crest", label: "Écusson Royal", colors: ["#fde047", "#1e3a8a", "#b91c1c", "#fef9c3"] },
+  { id: "dragon", label: "Dragon de Jade", colors: ["#6ee7b7", "#10b981", "#064e3b", "#fbbf24"] },
+  { id: "seraph", label: "Ailes Séraphiques", colors: ["#ffffff", "#e0f2fe", "#bae6fd", "#fde68a"] },
+  { id: "amethyst", label: "Géode d'Améthyste", colors: ["#e9d5ff", "#a855f7", "#4c1d95", "#ffffff"] },
+  { id: "blaze", label: "Flammes Astrales", colors: ["#e0f2fe", "#38bdf8", "#7c3aed", "#ffffff"] },
+  { id: "storm", label: "Orage Électrique", colors: ["#fefce8", "#facc15", "#22d3ee", "#1e293b"] },
+  { id: "bloom", label: "Couronne de Roses", colors: ["#fbcfe8", "#e11d48", "#22c55e", "#fde047"] },
+  { id: "kitsune", label: "Renard Malicieux", colors: ["#fb923c", "#c2410c", "#fff7ed", "#431407"] },
+  { id: "arcade", label: "Borne Arcade", colors: ["#e879f9", "#22d3ee", "#8b5cf6", "#0f0a1f"] },
 ];
 
 export const EFFECT_ITEMS: readonly CosmeticItem[] = [
-  { id: "borealis", label: "Aurore boréale", colors: ["#34d399", "#22d3ee", "#a78bfa"] },
-  { id: "starfall", label: "Pluie d'étoiles fines", colors: ["#ffffff", "#c7d2fe", "#fde68a"] },
+  { id: "borealis", label: "Aurore boréale", colors: ["#34d399", "#22d3ee", "#a78bfa", "#ffffff"] },
+  { id: "starfall", label: "Pluie d'étoiles filantes", colors: ["#ffffff", "#c7d2fe", "#fde68a"] },
   { id: "embers", label: "Braises ascendantes", colors: ["#fdba74", "#f97316", "#ef4444"] },
-  { id: "crystals", label: "Cristaux flottants", colors: ["#bae6fd", "#a5b4fc", "#f5d0fe"] },
+  { id: "crystals", label: "Cristaux flottants", colors: ["#bae6fd", "#a5b4fc", "#f5d0fe", "#ffffff"] },
   { id: "spectral", label: "Onde spectrale", colors: ["#f472b6", "#818cf8", "#2dd4bf"] },
   { id: "golden_mist", label: "Brume dorée", colors: ["#fef3c7", "#fcd34d", "#f59e0b"] },
+  { id: "petals", label: "Pétales au vent", colors: ["#fce7f3", "#f9a8d4", "#db2777"] },
+  { id: "bubbles", label: "Bulles irisées", colors: ["#67e8f9", "#c4b5fd", "#ffffff"] },
+  { id: "fireflies", label: "Lucioles", colors: ["#bef264", "#fde047", "#f59e0b"] },
 ];
 
 export const NAMEPLATE_ITEMS: readonly CosmeticItem[] = [
-  { id: "dusk", label: "Crépuscule", colors: ["#f97316", "#db2777", "#7c3aed"] },
-  { id: "lagoon", label: "Lagon", colors: ["#06b6d4", "#0ea5e9", "#3b82f6"] },
-  { id: "forest", label: "Forêt", colors: ["#4ade80", "#16a34a", "#065f46"] },
-  { id: "ember", label: "Braise", colors: ["#f59e0b", "#ea580c", "#dc2626"] },
-  { id: "aurora", label: "Aurore", colors: ["#22d3ee", "#a855f7", "#ec4899"] },
-  { id: "sakura", label: "Sakura", colors: ["#fbcfe8", "#f9a8d4", "#f472b6"] },
-  { id: "cosmos", label: "Cosmos", colors: ["#312e81", "#6d28d9", "#c026d3"] },
-  { id: "slate", label: "Ardoise", colors: ["#94a3b8", "#64748b", "#334155"] },
+  { id: "dusk", label: "Crépuscule", colors: ["#f97316", "#db2777", "#7c3aed", "#1e1b4b"] },
+  { id: "lagoon", label: "Lagon", colors: ["#06b6d4", "#0ea5e9", "#1e40af", "#ecfeff"] },
+  { id: "forest", label: "Forêt", colors: ["#4ade80", "#16a34a", "#065f46", "#d1fae5"] },
+  { id: "ember", label: "Braise", colors: ["#f59e0b", "#ea580c", "#dc2626", "#450a0a"] },
+  { id: "aurora", label: "Aurore", colors: ["#22d3ee", "#a855f7", "#ec4899", "#0f172a", "#ffffff"] },
+  { id: "sakura", label: "Sakura", colors: ["#fbcfe8", "#f9a8d4", "#f472b6", "#7c4a2d"] },
+  { id: "cosmos", label: "Cosmos", colors: ["#312e81", "#6d28d9", "#c026d3", "#ffffff"] },
+  { id: "slate", label: "Ardoise", colors: ["#94a3b8", "#64748b", "#334155", "#e2e8f0"] },
+  { id: "circuit", label: "Circuit", colors: ["#0b1324", "#134e4a", "#22d3ee", "#e879f9"] },
+  { id: "koi", label: "Bassin Koï", colors: ["#38bdf8", "#0ea5e9", "#0369a1", "#f97316", "#fff7ed"] },
+  { id: "peaks", label: "Cimes", colors: ["#c7d2fe", "#818cf8", "#4338ca", "#f8fafc", "#1e1b4b"] },
+  { id: "meadow", label: "Prairie", colors: ["#bae6fd", "#86efac", "#22c55e", "#15803d", "#fde047"] },
 ];
 
 export const THEME_PRESETS: readonly ThemePreset[] = [
@@ -93,6 +108,10 @@ export function effectLabel(id: string | null | undefined): string | null {
 
 export function nameplateLabel(id: string | null | undefined): string | null {
   return labelOf(NAMEPLATE_ITEMS, id);
+}
+
+export function effectColors(id: string | null | undefined): Rgb[] {
+  return rgbList(EFFECT_ITEMS.find((item) => item.id === id)?.colors ?? []);
 }
 
 export function rgbList(colors: readonly string[]): Rgb[] {

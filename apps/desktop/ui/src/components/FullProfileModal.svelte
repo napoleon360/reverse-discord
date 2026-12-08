@@ -7,6 +7,7 @@
   import { motion, animates } from "../lib/avatarMotion";
   import { uiIntent } from "../lib/contextMenu";
   import { themedPalette } from "../lib/contrast";
+  import { effectColors } from "../lib/cosmetics";
   import { decorationUrl, effectUrl, memberCosmetics, profileLook, readCosmetics, shownCosmetics } from "../lib/cosmeticIds";
   import { OFFICIAL_AVATAR, accentColor, avatarSource, displayName, initials, localeTag } from "../lib/format";
   import { loadProfileExtras, saveNote } from "../lib/profileExtras";
@@ -101,7 +102,9 @@
     ),
   );
   const theme = $derived(cosmetics?.theme ?? null);
-  const palette = $derived(theme === null ? null : themedPalette(theme.primary, theme.accent));
+  const palette = $derived(
+    theme === null ? null : themedPalette(theme.primary, theme.accent, effectColors(cosmetics?.profile_effect)),
+  );
   const primary = $derived(theme === null ? accentColor(userId) : hexColor(theme.primary));
   const textColor = $derived(palette?.text ?? null);
   const decoration = $derived(
@@ -332,7 +335,7 @@
           {/if}
         </span>
         {#if decoration !== null}
-          <img class="decoration" src={decoration} alt="" aria-hidden="true" data-testid="full-profile-decoration" />
+          <img class="rcord-decoration" src={decoration} alt="" aria-hidden="true" data-testid="full-profile-decoration" />
         {/if}
         <span class="dot rcord-presence {presence}" title={PRESENCE_LABELS[presence]}></span>
       </div>
@@ -756,20 +759,12 @@
   .avatar-wrap {
     position: relative;
     flex: none;
-    width: 132px;
-    height: 132px;
-    padding: 6px;
+    box-sizing: border-box;
+    width: 144px;
+    height: 144px;
+    border: 10px solid var(--bg-floating, var(--surface-glass));
     border-radius: 50%;
     background-color: var(--bg-floating, var(--surface-glass));
-  }
-  .decoration {
-    position: absolute;
-    top: -16px;
-    left: -16px;
-    z-index: 2;
-    width: 164px;
-    height: 164px;
-    pointer-events: none;
   }
   .profile > :not(.effect) {
     position: relative;
@@ -794,7 +789,6 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    border: 4px solid var(--bg-floating);
     border-radius: 50%;
     box-sizing: border-box;
     color: var(--text-on-accent);
@@ -808,11 +802,11 @@
   }
   .dot {
     position: absolute;
-    right: 10px;
-    bottom: 10px;
+    right: 3px;
+    bottom: 3px;
     z-index: 2;
-    width: 26px;
-    height: 26px;
+    width: 28px;
+    height: 28px;
     border: 5px solid var(--presence-cutout);
     border-radius: 50%;
     box-sizing: border-box;
@@ -872,9 +866,9 @@
   .badges {
     display: flex;
     flex-wrap: wrap;
-    gap: 2px;
+    gap: 6px;
     margin: 0;
-    padding: 2px 4px;
+    padding: 3px 6px;
     border-radius: var(--radius-md);
     background-color: var(--bg-secondary, rgb(0 0 0 / 30%));
     list-style: none;

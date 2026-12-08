@@ -17,8 +17,10 @@ import {
   ScreenShareError,
   classifyShareFailure,
   displayMediaOptions,
+  failureLine,
   failureName,
   playbackBlocked,
+  retriedFailureKind,
   shouldRetryMinimal,
 } from "./shareAudio";
 import type { ShareSurface } from "./shareAudio";
@@ -2242,6 +2244,11 @@ function shareError(failure: unknown, withAudio: boolean): unknown {
   return name === "" ? failure : new ScreenShareError(classifyShareFailure(name, withAudio));
 }
 
+function retriedShareError(first: unknown, second: unknown, withAudio: boolean): unknown {
+  const name = failureName(second);
+  return name === "" ? second : new ScreenShareError(retriedFailureKind(failureName(first), name, withAudio));
+}
+
 export type CaptureOptions = { surface?: ShareSurface; onRetry?: () => void };
 
 export async function captureScreen(
@@ -2262,6 +2269,7 @@ export async function captureScreen(
   try {
     stream = await ask("advanced");
   } catch (failure) {
+    console.warn(failureLine("premier essai", failure));
     if (!shouldRetryMinimal(failureName(failure), withAudio, "advanced")) {
       throw shareError(failure, withAudio);
     }
@@ -2269,7 +2277,8 @@ export async function captureScreen(
     try {
       stream = await ask("minimal");
     } catch (second) {
-      throw shareError(second, withAudio);
+      console.warn(failureLine("essai minimal", second));
+      throw retriedShareError(failure, second, withAudio);
     }
   }
   for (const track of stream.getVideoTracks()) {
