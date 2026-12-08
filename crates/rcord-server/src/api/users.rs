@@ -102,6 +102,7 @@ pub async fn update_me(
     let updated = users::update_profile(&state.db.pool, user.id, &update)
         .await?
         .ok_or(AppError::NotFound)?;
+    let updated = users::with_cosmetics(&state.db.pool, updated).await?;
     if !update.is_empty() {
         announce_profile(&state, &updated).await?;
     }
