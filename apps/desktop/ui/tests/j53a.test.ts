@@ -26,7 +26,7 @@ import {
   toggleHighlight,
 } from "../src/lib/games/chessView.ts";
 import { describeColumn, landingRow, nextColumn, parseConnect4 } from "../src/lib/games/connect4View.ts";
-import { chessSound, soundScore } from "../src/lib/games/gameSounds.ts";
+import { chessSound } from "../src/lib/games/chessSound.ts";
 import {
   countdown,
   describeGameError,
@@ -220,12 +220,11 @@ test("notation in figurines or French letters and spoken moves", () => {
   assert.equal(spokenSan("Qxf7#"), "Dame, prend en f7, échec et mat");
   assert.equal(spokenSan("e8=Q+"), "Pion, en e8, promu en dame, échec");
   assert.equal(spokenSan("O-O"), "petit roque");
-  assert.equal(chessSound("Qxf7#"), "check");
-  assert.equal(chessSound("exd8=Q"), "promote");
-  assert.equal(chessSound("O-O"), "castle");
-  assert.equal(chessSound("Bxc6"), "capture");
-  assert.equal(chessSound("e4"), "move");
-  assert.ok(soundScore("win").length > 1);
+  assert.equal(chessSound("Qxf7#"), "chess.check");
+  assert.equal(chessSound("exd8=Q"), "chess.promote");
+  assert.equal(chessSound("O-O"), "chess.castle");
+  assert.equal(chessSound("Bxc6"), "chess.capture");
+  assert.equal(chessSound("e4"), "chess.move");
 });
 
 test("move rows pair plies, history navigation keys and marks toggle like Chess.com", () => {

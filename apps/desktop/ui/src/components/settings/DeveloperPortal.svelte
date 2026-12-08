@@ -391,7 +391,7 @@
           <div class="pane">
             <p class="ui-hint">
               Compte robot <strong>{selected.bot.display_name ?? selected.bot.username}</strong>
-              <span class="ui-badge accent">BOT</span> · <code>@{selected.bot.username}</code>
+              <span class="ui-badge accent">APP</span> · <code>@{selected.bot.username}</code>
             </p>
             {#if token !== null && token.applicationId === selected.id}
               <div class="reveal" data-testid="portal-token">

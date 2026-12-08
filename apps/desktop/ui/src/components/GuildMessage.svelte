@@ -76,7 +76,7 @@
         : message.app?.follow_id !== undefined
         ? "SUIVI"
         : message.author_bot === true || author?.bot === true
-        ? "BOT"
+        ? "APP"
         : null,
   );
   const own = $derived($app.user?.id === message.author_id);

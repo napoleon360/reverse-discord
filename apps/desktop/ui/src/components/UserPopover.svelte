@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { focusTrap } from "../lib/a11y";
   import { animatedAvatarUrl } from "../lib/avatarPick";
   import { animates, motion } from "../lib/avatarMotion";
@@ -7,12 +8,14 @@
   import { hexOf } from "../lib/accent";
   import { OFFICIAL_AVATAR, accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
   import { roleColor } from "../lib/permissions";
-  import { loadProfileConnections, loadProfileExtras, saveNote } from "../lib/profileExtras";
+  import { loadOwnProfile, loadProfileExtras, saveNote } from "../lib/profileExtras";
+  import { readDetails, shownBadges } from "../lib/profileView";
   import { openContextMenu, uiIntent } from "../lib/contextMenu";
   import type { Mutuals } from "../lib/profileExtras";
   import { NOTE_MAX, mutualTabLabel } from "../lib/socialView";
   import { activeStatus } from "../lib/richPresence";
   import ActivityCard from "./ActivityCard.svelte";
+  import RcordBadge from "./RcordBadge.svelte";
   import {
     VOLUME_PERCENT_MAX,
     acceptFriendRequest,
@@ -113,6 +116,7 @@
   let mutuals = $state<Mutuals>({ guilds: [], friends: [] });
   let loadedPronouns = $state<string | null>(null);
   let connectionsRaw = $state<unknown[]>([]);
+  let detailsRaw = $state<unknown>(null);
 
   const user = $derived(findUser($app, userId));
   const self = $derived($app.user?.id === userId);
@@ -137,6 +141,9 @@
   const stillBanner = $derived(avatarSource(user?.banner_url));
   const banner = $derived(animates($motion, true) ? (animatedAvatarUrl(stillBanner) ?? stillBanner) : stillBanner);
   const pronouns = $derived(loadedPronouns);
+  const loadedDetails = $derived(readDetails(detailsRaw));
+  const medals = $derived(shownBadges(loadedDetails?.badges ?? [], loadedDetails?.ranked_badges ?? []));
+  const rankedMedals = $derived(loadedDetails?.ranked_badges ?? []);
   const rights = $derived(memberModerationRights($app, userId));
   const silencedUntil = $derived(inGuild ? timeoutEnd($app, userId) : null);
   const canReport = $derived(inGuild && !self);
@@ -174,20 +181,23 @@
       return;
     }
     let stale = false;
+    const context = untrack(() => (inGuild ? $app.activeGuildId : null));
     if (viewerId === userId) {
-      void loadProfileConnections(userId).then((raw) => {
+      void loadOwnProfile(userId, context).then((own) => {
         if (!stale) {
-          connectionsRaw = raw;
+          connectionsRaw = own.connections;
+          detailsRaw = own.details;
         }
       });
     } else {
-      void loadProfileExtras(userId).then((extras) => {
+      void loadProfileExtras(userId, context).then((extras) => {
         if (!stale) {
           note = extras.note;
           savedNote = extras.note;
           mutuals = extras.mutuals;
           loadedPronouns = extras.pronouns;
           connectionsRaw = extras.connections;
+          detailsRaw = extras.details;
         }
       });
     }
@@ -421,7 +431,7 @@
       {:else}
         {initials(name)}
       {/if}
-      <span class="dot {presence}" title={PRESENCE_LABELS[presence]}></span>
+      <span class="dot rcord-presence {presence}" title={PRESENCE_LABELS[presence]}></span>
     </button>
     <div class="names">
       <strong id="user-popover-name" data-testid="user-popover-name">{name}</strong>
@@ -431,7 +441,7 @@
         {#if user.official === true}
           <OfficialBadge kind="bot" />
         {/if}
-        <span class="ui-badge" data-testid="user-popover-bot">BOT</span>
+        <span class="ui-badge" data-testid="user-popover-bot">APP</span>
       {/if}
       {#if closeFriend}
         <span class="close-badge" data-testid="user-popover-close-badge">
@@ -443,6 +453,16 @@
         <span class="username">{globalName}</span>
       {/if}
       <span class="username">@{user?.username ?? userId}{#if pronouns} · <span data-testid="user-popover-pronouns">{pronouns}</span>{/if}</span>
+      {#if medals.length + rankedMedals.length > 0}
+        <ul class="medals" aria-label="Badges" data-testid="user-popover-badges">
+          {#each medals as badge (badge)}
+            <li><RcordBadge item={badge} size={18} /></li>
+          {/each}
+          {#each rankedMedals as entry (entry.kind)}
+            <li><RcordBadge item={entry} size={18} /></li>
+          {/each}
+        </ul>
+      {/if}
       <span class="presence">{PRESENCE_LABELS[presence]}</span>
       <button type="button" class="ui-link full-link" data-testid="user-popover-full-profile" onclick={showFull}>
         Voir le profil
@@ -1029,6 +1049,14 @@
     font-size: 0.75rem;
     font-weight: 600;
   }
+  .medals {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    margin: 2px 0 0;
+    padding: 0;
+    list-style: none;
+  }
   .username,
   .presence {
     color: var(--text-muted);
@@ -1154,9 +1182,10 @@
     bottom: -2px;
     width: 14px;
     height: 14px;
-    border: 3px solid var(--surface-raised);
+    border: 3px solid var(--presence-cutout);
     border-radius: 50%;
     background-color: var(--status-offline);
+    --presence-cutout: var(--surface-raised);
   }
   .names strong {
     color: var(--text-strong);

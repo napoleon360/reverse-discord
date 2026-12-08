@@ -209,7 +209,7 @@
             </button>
           {:else}
             <button type="button" class="button-primary" disabled={busy} data-testid="dock-stage-raise" onclick={() => void act(() => raiseHand(channelId))}>
-              <span aria-hidden="true">✋</span> Lever la main
+              <Icon name="hand" size={16} /> Lever la main
             </button>
           {/if}
           {#if moderator}

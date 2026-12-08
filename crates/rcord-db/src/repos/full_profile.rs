@@ -1,7 +1,7 @@
 use super::begin_immediate;
 use rcord_proto::full_profile::{
-    ProfileBadge, ProfileDetails, ProfileTheme, RecentActivity, LONG_TIME_MEMBER_SECS,
-    RECENT_ACTIVITIES_MAX,
+    ranked_badges, ProfileBadge, ProfileDetails, ProfileTheme, RecentActivity,
+    LONG_TIME_MEMBER_SECS, PIONEER_WINDOW_SECS, RECENT_ACTIVITIES_MAX,
 };
 use rcord_proto::ids::{GuildId, UserId};
 use rcord_proto::presence::ActivityKind;
@@ -18,6 +18,10 @@ pub struct ProfileBasics {
     pub bot: bool,
     pub system: bool,
     pub official: bool,
+    pub instance_admin: bool,
+    pub founder: bool,
+    pub pioneer: bool,
+    pub hide_activity: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +36,8 @@ pub struct DetailsView {
     pub activities: ActivityAudience,
     pub guild: Option<GuildId>,
     pub now: i64,
+    pub own: bool,
+    pub moderator: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -40,6 +46,7 @@ pub struct DetailsChanges<'a> {
     pub theme: Option<Option<ProfileTheme>>,
     pub avatar_decoration: Option<Option<&'a str>>,
     pub showcase_games: Option<&'a [String]>,
+    pub hide_activity_badges: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +67,10 @@ type BasicsRow = (
     i64,
     i64,
     i64,
+    i64,
+    i64,
+    Option<i64>,
+    Option<i64>,
 );
 
 const fn kind_name(kind: ActivityKind) -> Option<&'static str> {
@@ -89,29 +100,67 @@ fn color(raw: Option<i64>) -> Option<u32> {
 
 pub async fn basics(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Option<ProfileBasics>> {
     let row = sqlx::query_as::<_, BasicsRow>(
-        "SELECT pronouns, theme_primary, theme_accent, avatar_decoration,
-                COALESCE(CAST(strftime('%s', created_at) AS INTEGER), 0), is_bot + 2 * is_official, is_system
+        "WITH first AS (
+             SELECT id, COALESCE(CAST(strftime('%s', created_at) AS INTEGER), 0) AS at
+             FROM users WHERE is_bot = 0 AND is_system = 0
+             ORDER BY created_at, id LIMIT 1
+         )
+         SELECT pronouns, theme_primary, theme_accent, avatar_decoration,
+                COALESCE(CAST(strftime('%s', created_at) AS INTEGER), 0), is_bot + 2 * is_official, is_system,
+                is_instance_admin, hide_activity_badges,
+                (SELECT id FROM first), (SELECT at FROM first)
          FROM users WHERE id = ?",
     )
     .bind(user_id.as_u64() as i64)
     .fetch_optional(pool)
     .await?;
     Ok(row.map(
-        |(pronouns, primary, accent, avatar_decoration, created_at, bot, system)| ProfileBasics {
+        |(
             pronouns,
-            theme: color(primary)
-                .zip(color(accent))
-                .map(|(primary, accent)| ProfileTheme { primary, accent }),
+            primary,
+            accent,
             avatar_decoration,
             created_at,
-            bot: bot != 0,
-            system: system != 0,
-            official: bot >= 2,
+            bot,
+            system,
+            admin,
+            hide,
+            first_id,
+            first_at,
+        )| {
+            let human = bot == 0 && system == 0;
+            let founder = human && first_id == Some(user_id.as_u64() as i64);
+            let pioneer = human
+                && !founder
+                && created_at > 0
+                && first_at.is_some_and(|first| {
+                    first > 0 && created_at.saturating_sub(first) <= PIONEER_WINDOW_SECS
+                });
+            ProfileBasics {
+                pronouns,
+                theme: color(primary)
+                    .zip(color(accent))
+                    .map(|(primary, accent)| ProfileTheme { primary, accent }),
+                avatar_decoration,
+                created_at,
+                bot: bot != 0,
+                system: system != 0,
+                official: bot >= 2,
+                instance_admin: human && admin != 0,
+                founder,
+                pioneer,
+                hide_activity: hide != 0,
+            }
         },
     ))
 }
 
-pub fn badges(basics: &ProfileBasics, develops: bool, now: i64) -> Vec<ProfileBadge> {
+pub fn badges(
+    basics: &ProfileBasics,
+    develops: bool,
+    moderator: bool,
+    now: i64,
+) -> Vec<ProfileBadge> {
     let mut badges = Vec::new();
     if basics.system {
         badges.push(ProfileBadge::System);
@@ -122,8 +171,20 @@ pub fn badges(basics: &ProfileBasics, develops: bool, now: i64) -> Vec<ProfileBa
     if basics.bot {
         badges.push(ProfileBadge::Bot);
     }
+    if basics.founder {
+        badges.push(ProfileBadge::Founder);
+    }
+    if basics.instance_admin {
+        badges.push(ProfileBadge::InstanceAdmin);
+    }
+    if moderator && !basics.bot && !basics.system {
+        badges.push(ProfileBadge::GuildModerator);
+    }
     if develops {
         badges.push(ProfileBadge::ActiveDeveloper);
+    }
+    if basics.pioneer {
+        badges.push(ProfileBadge::Pioneer);
     }
     if !basics.system
         && !basics.bot
@@ -203,7 +264,8 @@ pub async fn update(
              pronouns = CASE WHEN ?1 THEN ?2 ELSE pronouns END,
              theme_primary = CASE WHEN ?3 THEN ?4 ELSE theme_primary END,
              theme_accent = CASE WHEN ?3 THEN ?5 ELSE theme_accent END,
-             avatar_decoration = CASE WHEN ?6 THEN ?7 ELSE avatar_decoration END
+             avatar_decoration = CASE WHEN ?6 THEN ?7 ELSE avatar_decoration END,
+             hide_activity_badges = CASE WHEN ?9 THEN ?10 ELSE hide_activity_badges END
          WHERE id = ?8 AND deleted_at IS NULL",
     )
     .bind(changes.pronouns.is_some())
@@ -214,6 +276,8 @@ pub async fn update(
     .bind(changes.avatar_decoration.is_some())
     .bind(changes.avatar_decoration.flatten())
     .bind(user_id.as_u64() as i64)
+    .bind(changes.hide_activity_badges.is_some())
+    .bind(i64::from(changes.hide_activity_badges.unwrap_or(false)))
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -343,8 +407,24 @@ pub async fn details(
         Some(guild) => joined_at(pool, guild, user_id).await?,
         None => None,
     };
+    let human = !basics.bot && !basics.system;
+    let mut ranked = if human {
+        let age = if basics.created_at > 0 {
+            view.now.saturating_sub(basics.created_at)
+        } else {
+            0
+        };
+        ranked_badges(age, super::activity_time::totals(pool, user_id).await?)
+    } else {
+        Vec::new()
+    };
+    if basics.hide_activity && !view.own {
+        ranked.retain(|badge| !badge.kind.is_activity());
+    }
     Ok(Some(ProfileDetails {
-        badges: badges(&basics, develops, view.now),
+        badges: badges(&basics, develops, view.moderator, view.now),
+        ranked_badges: ranked,
+        hide_activity_badges: (view.own && human).then_some(basics.hide_activity),
         pronouns: basics.pronouns,
         theme: basics.theme,
         avatar_decoration: basics.avatar_decoration,
@@ -364,8 +444,9 @@ pub(crate) async fn erase(
     for statement in [
         "DELETE FROM user_showcase_games WHERE user_id = ?1",
         "DELETE FROM user_activity_history WHERE user_id = ?1",
+        "DELETE FROM user_activity_time WHERE user_id = ?1",
         "UPDATE users SET pronouns = NULL, theme_primary = NULL, theme_accent = NULL,
-             avatar_decoration = NULL
+             avatar_decoration = NULL, hide_activity_badges = 0
          WHERE id = ?1",
     ] {
         sqlx::query(statement)

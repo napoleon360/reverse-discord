@@ -260,7 +260,7 @@
         {:else}
           {initials(name)}
         {/if}
-        <span class="presence-pip {$app.selfStatus}"></span>
+        <span class="presence-pip rcord-presence {$app.selfStatus}"></span>
       </span>
       <span class="text">
         <span class="name">{name}</span>
@@ -416,9 +416,10 @@
     bottom: -3px;
     width: 0.625rem;
     height: 0.625rem;
-    border: 3px solid var(--surface-raised);
+    border: 3px solid var(--presence-cutout);
     border-radius: 50%;
     background-color: var(--status-offline);
+    --presence-cutout: var(--surface-raised);
   }
   .presence-pip.online {
     background-color: var(--status-online);

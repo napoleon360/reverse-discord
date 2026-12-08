@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { focusTrap } from "../lib/a11y";
+  import Icon from "./Icon.svelte";
   import { ApiError } from "../lib/api";
   import type { InstallPreview } from "../lib/appTypes";
   import { parseInvitePath } from "../lib/botKit";
@@ -99,7 +100,7 @@
           {initials(preview.name)}
         {/if}
       </span>
-      <h2 id="bot-invite-title">{preview.name} <span class="ui-badge accent">BOT</span></h2>
+      <h2 id="bot-invite-title">{preview.name} <span class="ui-badge accent">APP</span></h2>
       {#if preview.description}
         <p class="description">{preview.description}</p>
       {/if}
@@ -132,7 +133,7 @@
           {:else}
             <ul data-testid="bot-invite-permissions">
               {#each requested as flag (flag.key)}
-                <li title={flag.hint}>✓ {flag.label}</li>
+                <li title={flag.hint}><Icon name="check" size={14} />{flag.label}</li>
               {/each}
             </ul>
           {/if}
@@ -229,6 +230,9 @@
     list-style: none;
   }
   .permissions li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     color: var(--text-normal);
     font-size: 0.875rem;
   }

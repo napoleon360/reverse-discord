@@ -32,6 +32,7 @@
   let now = $state(performance.now());
   let notice = $state<string | null>(null);
   let announcement = $state("");
+  const OUTCOME_DELAY_MS = 700;
   let phaseKey: string | null = null;
 
   const record = $derived($gameRecords[session.session_id] ?? null);
@@ -126,12 +127,25 @@
   }
 
   function outcomeSound(current: GameView): void {
-    const result = current.phase === "match_over" && current.concluded !== null ? current.concluded : current.result;
-    if (result === null || result.aborted || result.winner === null) {
-      playGameSound("draw");
+    const round = current.result;
+    if (round !== null && !round.aborted) {
+      if (current.kind === "chess") {
+        playGameSound("chess.game_end");
+      } else {
+        playGameSound(round.winner === null ? "connect4.round_end" : "connect4.win_line");
+      }
+    }
+    if (current.phase !== "match_over") {
       return;
     }
-    playGameSound(current.you === null || current.you === result.winner ? "win" : "loss");
+    const result = current.concluded ?? current.result;
+    const verdict =
+      result === null || result.aborted || result.winner === null
+        ? "game.draw"
+        : current.you === null || current.you === result.winner
+          ? "game.win"
+          : "game.lose";
+    setTimeout(() => playGameSound(verdict), round === null ? 0 : OUTCOME_DELAY_MS);
   }
 
   function onPhase(current: GameView): void {
@@ -139,7 +153,7 @@
       const starter =
         current.kind === "chess" && whiteSeat !== null ? `${names[whiteSeat]} a les Blancs` : `${names[current.starter]} commence`;
       announce(`Manche ${roundNumber(current)} : ${starter}.`);
-      playGameSound("start");
+      playGameSound("game.start");
       return;
     }
     if (current.phase === "round_over" || current.phase === "match_over") {
@@ -186,7 +200,7 @@
     if (rejected !== null && rejected.sessionId === session.session_id && rejected.at >= mountedAt) {
       untrack(() => {
         notice = describeRejection(rejected);
-        playGameSound("illegal");
+        playGameSound(view?.kind === "chess" ? "chess.illegal" : "connect4.full");
       });
     }
   });

@@ -283,25 +283,6 @@
   </svg>
 {/snippet}
 
-{#snippet glyph(paths: string[])}
-  <svg
-    viewBox="0 0 24 24"
-    width="18"
-    height="18"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="1.75"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    aria-hidden="true"
-    focusable="false"
-  >
-    {#each paths as outline, index (index)}
-      <path d={outline} />
-    {/each}
-  </svg>
-{/snippet}
-
 {#snippet shareButton()}
   {#if $app.screenSharing}
     <button
@@ -311,7 +292,7 @@
       data-testid="share-stop"
       onclick={() => void endScreenShare(true)}
     >
-      <Icon name="screen-share" size={18} />
+      <Icon name="screen-share" size={18} duo />
       <span class="sr-only">Arrêter le partage</span>
     </button>
   {:else}
@@ -379,7 +360,7 @@
           disabled={!connected}
           onclick={() => void togglePrioritySpeaking()}
         >
-          <Icon name="megaphone" size={18} />
+          <Icon name="megaphone" size={18} duo={prioritized} />
           <span class="sr-only">Voix prioritaire</span>
         </button>
       {/if}
@@ -395,7 +376,7 @@
         disabled={!connected || ((!allowed || !videoReady) && !$app.cameraOn) || switching}
         onclick={() => void toggleCamera()}
       >
-        <Icon name="camera" size={18} />
+        <Icon name="camera" size={18} duo={$app.cameraOn} />
         <span class="sr-only">{$app.cameraOn ? "Couper la caméra" : "Activer la caméra"}</span>
       </button>
       <button
@@ -422,7 +403,7 @@
         disabled={!connected}
         onclick={toggleWatch}
       >
-        <Icon name="play" size={18} />
+        <Icon name="play" size={18} duo={$watchPanelOpen} />
         <span class="sr-only">Watch Together</span>
       </button>
       <button
@@ -553,7 +534,7 @@
         disabled={!connected || ((!allowed || !videoReady) && !$app.cameraOn) || switching}
         onclick={() => void toggleCamera()}
       >
-        <Icon name="camera" size={18} />
+        <Icon name="camera" size={18} duo={$app.cameraOn} />
         <span class="sr-only">{$app.cameraOn ? "Couper la caméra" : "Activer la caméra"}</span>
       </button>
       <button
@@ -570,7 +551,7 @@
         bind:this={screenTrigger}
         onclick={pressScreen}
       >
-        <Icon name="screen-share" size={18} />
+        <Icon name="screen-share" size={18} duo={$app.screenSharing} />
         <span class="sr-only">{$app.screenSharing ? "Options du partage d'écran" : "Partager l'écran"}</span>
       </button>
       <button
@@ -587,13 +568,7 @@
         bind:this={activitiesTrigger}
         onclick={() => toggle("activities")}
       >
-        {@render glyph([
-          "M12 2.5c2.9 2.1 4.4 5.2 4.4 8.8V15H7.6v-3.7c0-3.6 1.5-6.7 4.4-8.8z",
-          "M12 7.6a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2z",
-          "M7.6 12.2 5 14.6v3.2l2.6-1.6",
-          "M16.4 12.2l2.6 2.4v3.2l-2.6-1.6",
-          "M10.2 18c.3 1.5.9 2.6 1.8 3.4.9-.8 1.5-1.9 1.8-3.4",
-        ])}
+        <Icon name="rocket" size={18} duo={activitiesLit} />
         {#if activitiesLit}
           <span class="badge" aria-hidden="true"></span>
         {/if}
@@ -612,13 +587,7 @@
         bind:this={soundboardTrigger}
         onclick={() => toggle("soundboard")}
       >
-        {@render glyph([
-          "M3.5 9.5h3l4-3.5v12l-4-3.5h-3z",
-          "M14.5 9.6a3.4 3.4 0 0 1 0 4.8",
-          "M18.4 3.2l.7 1.7 1.7.7-1.7.7-.7 1.7-.7-1.7-1.7-.7 1.7-.7z",
-          "M18 12.5l.5 1.2 1.2.5-1.2.5-.5 1.2-.5-1.2-1.2-.5 1.2-.5z",
-          "M15.2 19.2h.01",
-        ])}
+        <Icon name="soundboard" size={18} />
         <span class="sr-only">Soundboard</span>
       </button>
     </div>

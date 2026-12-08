@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import {
     describeActivityError,
     endActivity,
@@ -34,7 +34,10 @@
   import type { BoardTarget } from "../lib/panels";
   import { MANAGE_CHANNELS, grantsAny } from "../lib/permissions";
   import { app, dmTitle, findUser, guildPermissions } from "../lib/store";
+  import { playGameSound, preloadActivity } from "../lib/games/gameSounds";
   import { pushToast } from "../lib/toasts";
+  import { gameIconOf } from "../lib/gameIcons";
+  import GameIcon from "./GameIcon.svelte";
   import Icon from "./Icon.svelte";
 
   type Props = { sessionId: Id };
@@ -90,6 +93,33 @@
   const seat = $derived(session?.participants.find((entry) => entry.user_id === selfId) ?? null);
   const players = $derived(session?.participants.filter((entry) => entry.role === "player").length ?? 0);
   const spectators = $derived((session?.participants.length ?? 0) - players);
+  let seenPlayers: { id: Id; players: Set<Id> } | null = null;
+
+  $effect(() => {
+    const current = session;
+    untrack(() => {
+      if (current === null) {
+        seenPlayers = null;
+        return;
+      }
+      const present = new Set(current.participants.filter((entry) => entry.role === "player").map((entry) => entry.user_id));
+      const arrived =
+        seenPlayers !== null && seenPlayers.id === current.session_id
+          ? [...present].filter((userId) => !seenPlayers?.players.has(userId) && userId !== selfId)
+          : [];
+      if (arrived.length > 0 && current.state === "lobby" && isGameActivity(current.activity_id)) {
+        playGameSound("game.lobby_join");
+      }
+      seenPlayers = { id: current.session_id, players: present };
+    });
+  });
+
+  $effect(() => {
+    const activityId = session?.activity_id;
+    if (activityId !== undefined) {
+      untrack(() => preloadActivity(activityId));
+    }
+  });
   const hosting = $derived(session !== null && session.host_id === selfId);
   const moderating = $derived(
     session !== null &&
@@ -98,6 +128,7 @@
       grantsAny(guildPermissions($app), MANAGE_CHANNELS),
   );
   const board = $derived(session?.activity_id === "rcord:whiteboard");
+  const gameGlyph = $derived(session === null ? null : gameIconOf(session.activity_id));
   const embedded = $derived(session?.activity_id.startsWith("app:") === true);
   const game = $derived(session !== null && isGameActivity(session.activity_id));
   const gamePhase = $derived(session === null ? null : ($gameRecords[session.session_id]?.view.phase ?? null));
@@ -328,7 +359,7 @@
     bind:this={root}
   >
     <header class="bar" data-fullscreen-bar={layout === "fullscreen" ? "" : undefined}>
-      <span class="mark" aria-hidden="true"><Icon name={board ? "pencil" : session.activity_id === "rcord:chess" ? "crown" : session.activity_id === "rcord:connect4" ? "grid" : session.activity_id === "rcord:poker" ? "cards" : session.activity_id === CODENAMES_ACTIVITY ? "key" : session.activity_id === GARTIC_ACTIVITY ? "notebook" : session.activity_id === PETITBAC_ACTIVITY ? "file" : "gamepad"} size={18} /></span>
+      <span class="mark" aria-hidden="true">{#if gameGlyph !== null}<GameIcon name={gameGlyph} size={18} />{:else}<Icon name={board ? "pencil" : "gamepad"} size={18} />{/if}</span>
       <div class="titles">
         <h2 data-testid="activity-stage-title">{session.name}</h2>
         <p>
@@ -364,7 +395,7 @@
           <span aria-hidden="true" data-testid="activity-stage-players">{players}/{session.max_players}</span>
         </span>
         <span class="count" aria-label={`${spectators} spectateur${spectators > 1 ? "s" : ""}`}>
-          <Icon name="eye" size={14} />
+          <GameIcon name="spectator" size={14} />
           <span aria-hidden="true" data-testid="activity-stage-spectators">{spectators}</span>
         </span>
       </button>
@@ -381,7 +412,7 @@
           data-testid="activity-stage-role"
           onclick={() => void switchRole()}
         >
-          <Icon name={seat.role === "player" ? "eye" : "gamepad"} size={16} />
+          {#if seat.role === "player"}<GameIcon name="spectator" size={16} />{:else}<Icon name="gamepad" size={16} />{/if}
           <span class="text">{seat.role === "player" ? "Passer en spectateur" : "Rejoindre comme joueur"}</span>
         </button>
         <button
@@ -462,7 +493,7 @@
           data-testid="activity-tab-board"
           onclick={() => (tab = "board")}
         >
-          <Icon name="crown" size={14} /> Classement
+          <GameIcon name="trophy" size={14} /> Classement
         </button>
       </div>
     {/if}

@@ -1,6 +1,21 @@
 export type ProfileTheme = { primary: number; accent: number };
 
-export type ProfileBadge = "system" | "official" | "bot" | "active_developer" | "long_time_member";
+export type ProfileBadge =
+  | "system"
+  | "official"
+  | "bot"
+  | "founder"
+  | "instance_admin"
+  | "guild_moderator"
+  | "active_developer"
+  | "pioneer"
+  | "long_time_member";
+
+export type BadgeTier = "bronze" | "silver" | "gold" | "platinum";
+
+export type RankedKind = "seniority" | "voice_hours" | "stream_hours" | "game_hours" | "game_wins";
+
+export type RankedBadge = { kind: RankedKind; tier: BadgeTier; value: number };
 
 export type RecentKind = "playing" | "listening" | "watching" | "streaming";
 
@@ -19,6 +34,8 @@ export type ProfileDetails = {
   showcase_games: string[];
   connections: unknown[];
   badges: ProfileBadge[];
+  ranked_badges: RankedBadge[];
+  hide_activity_badges: boolean | null;
   created_at: number;
   guild_joined_at: number | null;
   recent_activities: RecentActivity[];
@@ -50,9 +67,95 @@ export const BADGE_LABELS: Readonly<Record<ProfileBadge, string>> = {
   system: "Système",
   official: "Bot officiel de l’instance",
   bot: "Bot",
+  founder: "Fondateur de l’instance",
+  instance_admin: "Administrateur de l’instance",
+  guild_moderator: "Modérateur du serveur",
   active_developer: "Développeur actif",
+  pioneer: "Pionnier",
   long_time_member: "Membre de longue date",
 };
+
+export const BADGE_HINTS: Readonly<Record<ProfileBadge, string>> = {
+  system: "Compte du système rcord : annonces et messages automatiques de l’instance.",
+  official: "Bot officiel installé par l’administrateur de cette instance.",
+  bot: "Application automatisée, pilotée par un programme.",
+  founder: "Premier compte créé sur cette instance.",
+  instance_admin: "Administre cette instance rcord.",
+  guild_moderator: "Peut exclure, bannir, mettre en sourdine ou gérer les messages de ce serveur.",
+  active_developer: "A créé au moins une application dans le Portail Développeur.",
+  pioneer: "Compte créé dans les 90 premiers jours de l’instance.",
+  long_time_member: "Compte créé il y a plus d’un an.",
+};
+
+export const TIER_LABELS: Readonly<Record<BadgeTier, string>> = {
+  bronze: "Bronze",
+  silver: "Argent",
+  gold: "Or",
+  platinum: "Platine",
+};
+
+export const RANKED_LABELS: Readonly<Record<RankedKind, string>> = {
+  seniority: "Ancienneté",
+  voice_hours: "Vocal",
+  stream_hours: "Diffusion",
+  game_hours: "Mini-jeux",
+  game_wins: "Victoires",
+};
+
+export const RANKED_STEPS: Readonly<Record<RankedKind, readonly [number, number, number, number]>> = {
+  seniority: [91, 182, 365, 730],
+  voice_hours: [1, 10, 50, 200],
+  stream_hours: [1, 10, 50, 200],
+  game_hours: [1, 10, 50, 200],
+  game_wins: [1, 10, 50, 200],
+};
+
+const TIERS: readonly BadgeTier[] = ["bronze", "silver", "gold", "platinum"];
+
+function plural(value: number, one: string, many: string): string {
+  return `${value.toLocaleString("fr-FR")} ${value > 1 ? many : one}`;
+}
+
+const SENIORITY_SPANS: readonly string[] = ["3 mois", "6 mois", "1 an", "2 ans"];
+
+function amount(kind: Exclude<RankedKind, "seniority">, value: number): string {
+  if (kind === "game_wins") {
+    return plural(value, "victoire", "victoires");
+  }
+  return plural(value, "heure", "heures");
+}
+
+const RANKED_WHAT: Readonly<Record<Exclude<RankedKind, "seniority">, string>> = {
+  voice_hours: "en vocal avec d’autres membres",
+  stream_hours: "de diffusion devant d’autres membres",
+  game_hours: "de mini-jeux en partie",
+  game_wins: "en mini-jeux, sur les serveurs qui gardent leurs statistiques",
+};
+
+export function rankedName(badge: RankedBadge): string {
+  return `${RANKED_LABELS[badge.kind]} · ${TIER_LABELS[badge.tier]}`;
+}
+
+export function rankedHint(badge: RankedBadge): string {
+  const kind = badge.kind;
+  const steps = RANKED_STEPS[kind];
+  const at = TIERS.indexOf(badge.tier);
+  const next = at + 1;
+  const reached =
+    kind === "seniority" ? `Compte créé il y a plus de ${SENIORITY_SPANS[at]}.` : `${amount(kind, badge.value)} ${RANKED_WHAT[kind]}.`;
+  if (next >= steps.length) {
+    return `${reached} Palier le plus haut atteint.`;
+  }
+  const goal = kind === "seniority" ? SENIORITY_SPANS[next] : amount(kind, steps[next]);
+  return `${reached} Prochain palier, ${TIER_LABELS[TIERS[next]].toLowerCase()} : ${goal}.`;
+}
+
+export function shownBadges(badges: readonly ProfileBadge[], ranked: readonly RankedBadge[]): ProfileBadge[] {
+  const senior = ranked.some((badge) => badge.kind === "seniority");
+  return badges.filter((badge) => !(senior && badge === "long_time_member"));
+}
+
+const RANKED_KINDS = new Set<string>(Object.keys(RANKED_LABELS));
 
 export const RECENT_LABELS: Readonly<Record<RecentKind, string>> = {
   playing: "A joué à",
@@ -194,6 +297,17 @@ export function readDetails(raw: unknown): ProfileDetails | null {
     showcase_games: list(entry.showcase_games).filter((game): game is string => typeof game === "string"),
     connections: list(entry.connections),
     badges: list(entry.badges).filter((badge): badge is ProfileBadge => typeof badge === "string" && BADGES.has(badge)),
+    ranked_badges: list(entry.ranked_badges).flatMap((item) => {
+      const badge = record(item);
+      const kind = text(badge?.kind);
+      const tier = text(badge?.tier);
+      const value = count(badge?.value);
+      if (kind === null || tier === null || value === null || !RANKED_KINDS.has(kind) || !TIERS.includes(tier as BadgeTier)) {
+        return [];
+      }
+      return [{ kind: kind as RankedKind, tier: tier as BadgeTier, value }];
+    }),
+    hide_activity_badges: typeof entry.hide_activity_badges === "boolean" ? entry.hide_activity_badges : null,
     created_at: count(entry.created_at) ?? 0,
     guild_joined_at: count(entry.guild_joined_at),
     recent_activities: list(entry.recent_activities).flatMap((item) => {

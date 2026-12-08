@@ -72,7 +72,7 @@ export function receiveVoiceInvite(payload: Record<string, unknown>): void {
   if (state.selfStatus === "dnd") {
     return;
   }
-  playFx("message_in");
+  playFx("chat.message");
   if (!windowIsActive()) {
     showSystemNotification({
       title: "Invitation vocale",

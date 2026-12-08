@@ -196,7 +196,7 @@
   <div class="audience">
     {#if hands.length > 0}
       <div class="hands" data-testid="stage-hands">
-        <h3><span aria-hidden="true">✋</span> Mains levées · {hands.length}</h3>
+        <h3 class="hands-title"><Icon name="hand" size={14} /> Mains levées · {hands.length}</h3>
         <ul>
           {#each hands as hand (hand.id)}
             <li data-testid="stage-hand" data-user-id={hand.id}>
@@ -262,7 +262,7 @@
         </button>
       {:else}
         <button type="button" class="button-primary" disabled={busy} data-testid="stage-raise-hand" onclick={() => void act(() => raiseHand(channelId))}>
-          <span aria-hidden="true">✋</span> Lever la main
+          <Icon name="hand" size={16} /> Lever la main
         </button>
       {/if}
       {#if moderator && self !== null}
@@ -335,6 +335,11 @@
     min-width: 10rem;
   }
 
+  .hands-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
   h3 {
     margin: 0 0 0.4rem;
     font-size: 0.72rem;

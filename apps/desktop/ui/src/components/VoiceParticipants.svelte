@@ -238,13 +238,13 @@
               </span>
               {#if badge !== null}
                 <span class="sound-badge" data-testid="sound-badge" title={`Joue ${badge.name}`} aria-hidden="true">
-                  {badge.emoji ?? "🔊"}
+                  {#if badge.emoji}{badge.emoji}{:else}<Icon name="volume" size={12} />{/if}
                 </span>
               {/if}
             </span>
             <span class="name">{participant.name}{participant.self ? " (vous)" : ""}</span>
             {#if participant.bot}
-              <span class="bot-badge" data-testid="badge-bot">BOT</span>
+              <span class="bot-badge" data-testid="badge-bot">APP</span>
             {/if}
             {#if participant.whispering}
               <span class="whisper-badge" data-testid="badge-whisper">Chuchote</span>

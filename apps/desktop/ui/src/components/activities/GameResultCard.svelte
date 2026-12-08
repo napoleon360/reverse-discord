@@ -24,6 +24,7 @@
   } from "../../lib/games/partyResults";
   import type { PartyResult, RecordLine } from "../../lib/games/partyResults";
   import { app, findUser } from "../../lib/store";
+  import GameIcon from "../GameIcon.svelte";
   import Icon from "../Icon.svelte";
 
   type Props = { resultId: Id };
@@ -439,7 +440,7 @@
   {:else if card.status === "games"}
     {@const result = card.result}
     <div class="head">
-      <span class="glyph" aria-hidden="true"><Icon name={result.kind === "codenames" ? "key" : result.kind === "gartic" ? "notebook" : "file"} size={20} /></span>
+      <span class="glyph" aria-hidden="true"><GameIcon name={result.kind} size={20} /></span>
       <div class="titles">
         <p class="label">{gameLabel(result)}</p>
         {#if result.kind === "codenames"}
@@ -481,7 +482,7 @@
           <li class:first={row.rank === 1}>
             <span class="place">{row.rank}</span>
             {#if row.rank === 1}
-              <Icon name="crown" size={12} />
+              <GameIcon name="trophy" size={12} />
             {/if}
             <span class="name">{nameOf(row.userId)}</span>
             <span class="points">{row.score} pts</span>
@@ -532,7 +533,7 @@
     {@const poker = card.poker}
     {@const top = poker.ranking[0] ?? null}
     <div class="head">
-      <span class="glyph" aria-hidden="true"><Icon name="cards" size={20} /></span>
+      <span class="glyph" aria-hidden="true"><GameIcon name="poker" size={20} /></span>
       <div class="titles">
         <p class="label">Poker · {poker.hands} main{poker.hands > 1 ? "s" : ""} · tapis {chips(poker.stack)} · blindes {blindsLabel(poker.small, poker.small * 2)}</p>
         <p class="lead" data-testid="game-result-headline">{top === null ? "Partie terminée" : `${rankedName(top)} remporte la table`}</p>
@@ -544,7 +545,7 @@
         <li class:first={row.rank === 1}>
           <span class="place">{rankLabel(row.rank)}</span>
           {#if row.rank === 1}
-            <Icon name="crown" size={12} />
+            <GameIcon name="trophy" size={12} />
           {/if}
           <span class="name">{rankedName(row)}</span>
           <span class="points">{row.stack > 0 ? `${chips(row.stack)} jetons` : "éliminé"}</span>
@@ -568,7 +569,7 @@
   {:else if card.status === "party"}
     {@const party = card.party}
     <div class="head">
-      <span class="glyph" aria-hidden="true"><Icon name={party.kind === "sketch" ? "image" : "graduation"} size={20} /></span>
+      <span class="glyph" aria-hidden="true"><GameIcon name={party.kind} size={20} /></span>
       <div class="titles">
         <p class="label">{partyLabel(party)}</p>
         <p class="lead" data-testid="game-result-headline">{partyHeadline(party.ranking)}</p>
@@ -579,7 +580,7 @@
         <li class:first={row.rank === 1}>
           <span class="place">{row.rank}</span>
           {#if row.rank === 1}
-            <Icon name="crown" size={12} />
+            <GameIcon name="trophy" size={12} />
           {/if}
           <span class="name">{nameOf(row.userId)}</span>
           <span class="points">{row.score} pts</span>
@@ -604,7 +605,7 @@
     {@const summary = card.summary}
     {@const seated = selfId !== null && summary.seats.includes(selfId)}
     <div class="head">
-      <span class="glyph" aria-hidden="true"><Icon name={summary.kind === "chess" ? "crown" : "grid"} size={20} /></span>
+      <span class="glyph" aria-hidden="true"><GameIcon name={summary.kind} size={20} /></span>
       <div class="titles">
         <p class="label">{summary.kind === "chess" ? "Échecs" : "Puissance 4"} · {seriesLabel(summary.series)}</p>
         <p class="lead" data-testid="game-result-headline">{headline(summary)}</p>
@@ -626,7 +627,7 @@
       {#each summary.seats as seat, index (seat)}
         <span class="contender" class:winner={summary.winner === seat}>
           {#if summary.winner === seat}
-            <Icon name="crown" size={12} />
+            <GameIcon name="trophy" size={12} />
           {/if}
           <span class="name">{seatName(summary, index)}</span>
           <span class="points">{scoreText(summary.score[index] ?? 0)}</span>

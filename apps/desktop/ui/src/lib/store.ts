@@ -213,18 +213,25 @@ import { display } from "./displayPrefs";
 import { NO_WHISPER, toggledTarget, whisperAfter } from "./whisper";
 import type { Whisper } from "./whisper";
 import {
-  ROOM_EVENTS,
-  SOUNDFX_KEY,
   installAudioUnlock,
-  patchSoundFx,
   playSound as playEffect,
   previewSound,
-  readSoundFx,
   setCalmSounds,
   startLoop,
   stopLoop,
-} from "./soundfx";
-import type { LoopEvent, SoundEvent, SoundFxPatch, SoundFxPrefs } from "./soundfx";
+} from "./audio/soundEngine";
+import {
+  LEGACY_GAMES_MUTED_KEY,
+  SOUND_PREFS_KEY,
+  patchSoundPrefs,
+  previewGain,
+  readSoundPrefs,
+  situationGain,
+  soundGain,
+  soundQuiet,
+} from "./audio/soundPrefs";
+import type { SoundPrefs, SoundPrefsPatch, SoundSituation } from "./audio/soundPrefs";
+import type { SoundId } from "./audio/soundManifest";
 
 export type PresenceStatus = "online" | "idle" | "dnd" | "offline";
 
@@ -564,7 +571,7 @@ export type AppState = {
   audioInputId: string | null;
   audioOutputId: string | null;
   audio: AudioPrefs;
-  soundfx: SoundFxPrefs;
+  soundfx: SoundPrefs;
   showEmbeds: boolean;
   screenSharing: boolean;
   screenAudio: boolean;
@@ -968,11 +975,11 @@ function initialShareProfile(audio: AudioPrefs): ShareProfile {
   return SHARE_PROFILES.find((profile) => profile === audio.shareProfile) ?? "720p30";
 }
 
-function initialSoundFx(): SoundFxPrefs {
-  const stored = recall(SOUNDFX_KEY);
-  const prefs = readSoundFx(stored, recall(AUDIO_PREFS_KEY));
-  if (stored === null) {
-    remember(SOUNDFX_KEY, JSON.stringify(prefs));
+function initialSoundFx(): SoundPrefs {
+  const stored = recall(SOUND_PREFS_KEY);
+  const prefs = readSoundPrefs(stored, recall(AUDIO_PREFS_KEY), recall(LEGACY_GAMES_MUTED_KEY));
+  if (JSON.stringify(prefs) !== stored) {
+    remember(SOUND_PREFS_KEY, JSON.stringify(prefs));
   }
   return prefs;
 }
@@ -1081,8 +1088,10 @@ export const app = writable<AppState>(initialState());
 const READY_QUIET_MS = 1500;
 let soundsQuietUntil = 0;
 let quietTimer: ReturnType<typeof setTimeout> | null = null;
-const loopsOn: Record<LoopEvent, boolean> = { call_outgoing: false, call_incoming: false };
-
+const MOVED_JOIN_MS = 10_000;
+let movedAt = 0;
+type LoopId = "call.outgoing" | "call.incoming";
+const loopsOn: Record<LoopId, boolean> = { "call.outgoing": false, "call.incoming": false };
 function soundsSettled(): boolean {
   return Date.now() >= soundsQuietUntil;
 }
@@ -1098,40 +1107,56 @@ function silenceUntilSettled(): void {
   }, READY_QUIET_MS + 50);
 }
 
-function soundQuiet(state: AppState, event: SoundEvent): boolean {
-  if (state.selfStatus === "dnd" && event !== "vip_alert") {
-    return true;
-  }
-  return (state.voice.deafened || state.voice.serverDeafened) && ROOM_EVENTS.includes(event);
+function othersSpeaking(state: AppState): boolean {
+  const self = state.user?.id;
+  return state.voice.connected && Object.entries(state.speaking).some(([userId, on]) => on && userId !== self);
 }
 
-function setLoop(event: LoopEvent, wanted: boolean): void {
-  if (loopsOn[event] === wanted) {
+function soundSituation(state: AppState): SoundSituation {
+  return {
+    dnd: state.selfStatus === "dnd",
+    deafened: state.voice.deafened || state.voice.serverDeafened,
+    streamerQuiet: streamerQuiet("sounds"),
+    settled: soundsSettled(),
+    othersSpeaking: othersSpeaking(state),
+    hour: new Date().getHours(),
+  };
+}
+
+export function soundLevel(id: SoundId): number {
+  const state = get(app);
+  return situationGain(state.soundfx, id, soundSituation(state));
+}
+
+function loopLevel(id: LoopId): number {
+  const state = get(app);
+  return soundGain(state.soundfx, id, { othersSpeaking: false, hour: new Date().getHours() });
+}
+
+function setLoop(id: LoopId, wanted: boolean): void {
+  if (loopsOn[id] === wanted) {
     return;
   }
-  loopsOn[event] = wanted;
+  loopsOn[id] = wanted;
   if (wanted) {
-    startLoop(event, () => get(app).soundfx);
+    startLoop(id, () => loopLevel(id));
   } else {
-    stopLoop(event);
+    stopLoop(id);
   }
 }
 
 function syncSoundLoops(state: AppState): void {
   const settled = soundsSettled() && !streamerQuiet("sounds");
   const ringing = audibleRingingCalls(state);
-  const wasRinging = loopsOn.call_incoming;
-  const ring = settled && ringing.length > 0 && state.soundfx.enabled.call_incoming;
+  const wasRinging = loopsOn["call.incoming"];
+  const ring = settled && ringing.length > 0 && loopLevel("call.incoming") > 0;
   if (ring && !wasRinging && ringing.some((call) => call.alert === "vip")) {
-    playEffect("vip_alert", state.soundfx);
+    playFx("chat.vip");
   }
-  setLoop("call_incoming", ring);
+  setLoop("call.incoming", ring);
   setLoop(
-    "call_outgoing",
-    settled &&
-      outgoingCalls(state).length > 0 &&
-      !soundQuiet(state, "call_outgoing") &&
-      state.soundfx.enabled.call_outgoing,
+    "call.outgoing",
+    settled && outgoingCalls(state).length > 0 && !soundQuiet(soundSituation(state), "call.outgoing") && loopLevel("call.outgoing") > 0,
   );
 }
 
@@ -2521,7 +2546,7 @@ function applyReminderTriggered(payload: Record<string, unknown>): void {
     return;
   }
   if (state.notifications.sound) {
-    playFx("reminder");
+    playFx("chat.reminder");
   }
   if (state.notifications.desktop) {
     showSystemNotification({
@@ -2985,22 +3010,18 @@ function transmitting(state: AppState): boolean {
   );
 }
 
-export function playFx(event: SoundEvent): void {
-  const state = get(app);
-  if (!soundsSettled() || soundQuiet(state, event) || streamerQuiet("sounds")) {
-    return;
-  }
-  playEffect(event, state.soundfx);
+export function playFx(id: SoundId): boolean {
+  return playEffect(id, soundLevel(id));
 }
 
-export function setSoundFx(patch: SoundFxPatch): void {
-  const soundfx = patchSoundFx(get(app).soundfx, patch);
-  remember(SOUNDFX_KEY, JSON.stringify(soundfx));
+export function setSoundFx(patch: SoundPrefsPatch): void {
+  const soundfx = patchSoundPrefs(get(app).soundfx, patch);
+  remember(SOUND_PREFS_KEY, JSON.stringify(soundfx));
   app.update((state) => ({ ...state, soundfx }));
 }
 
-export function previewSoundFx(event: SoundEvent): Promise<boolean> {
-  return previewSound(event, get(app).soundfx);
+export function previewSoundFx(id: SoundId): Promise<boolean> {
+  return previewSound(id, previewGain(get(app).soundfx, id));
 }
 
 function applyLocalAudio(): void {
@@ -3102,7 +3123,9 @@ function ensurePushToTalk(): void {
     key: () => get(app).settings.ui.ptt_key,
     releaseMs: () => get(app).settings.ui.ptt_release_ms,
     onChange: setPushToTalkHeld,
-    sound: playFx,
+    sound: (cue) => {
+      playFx(cue === "ptt_on" ? "voice.ptt_on" : "voice.ptt_off");
+    },
   });
 }
 
@@ -3585,9 +3608,9 @@ function announceStream(previous: VoicePresence | undefined, presence: VoicePres
     return;
   }
   if (!previous.streaming && presence.streaming) {
-    playFx("stream_start");
+    playFx("stream.start");
   } else if (previous.streaming && !presence.streaming) {
-    playFx("stream_stop");
+    playFx("stream.stop");
   }
 }
 
@@ -3642,20 +3665,22 @@ function applyVoiceState(payload: Record<string, unknown>): void {
   const here = presence !== null && presence.channelId === voiceTarget.channelId;
   const arrived = here && previous?.channelId !== voiceTarget.channelId;
   if (userId !== user?.id) {
+    const current = get(app);
+    const others = voiceTarget.guildId === null ? callOthers(current, current.calls[voiceTarget.channelId]) : 2;
     if (here) {
       if (arrived || voiceConnection.mode === "sfu") {
         rtc.addVoiceParticipant(voiceConnection, userId, presence.bot === true);
       }
       applyLocalAudio();
-      if (arrived) {
-        playFx("peer_join");
-      } else {
+      if (arrived && others >= 2) {
+        playFx("voice.join_other");
+      } else if (!arrived) {
         announceStream(previous, presence);
       }
     } else {
       rtc.removeVoicePeer(voiceConnection, userId);
-      if (previous?.channelId === voiceTarget.channelId) {
-        playFx("peer_leave");
+      if (previous?.channelId === voiceTarget.channelId && others >= 1) {
+        playFx("voice.leave_other");
       }
     }
     return;
@@ -3669,13 +3694,15 @@ function applyVoiceState(payload: Record<string, unknown>): void {
     }
     resetVoice();
     app.update((state) => ({ ...state, voice: idleVoice() }));
-    playFx("voice_leave");
+    playFx("voice.disconnected");
     return;
   }
   if (!here && spawnedFor(presence.channelId, voiceTarget.channelId)) {
     voiceTarget = { guildId: presence.guildId, channelId: presence.channelId };
   } else if (!here) {
     const { muted, deafened } = get(app).voice;
+    movedAt = Date.now();
+    playFx("voice.moved");
     void run(() => enterVoice(presence.guildId, presence.channelId, { muted, deafened }));
     return;
   }
@@ -3817,7 +3844,7 @@ function applyWhisper(payload: Record<string, unknown>): void {
     rtc.setWhisperTargets(voiceConnection, next.targets);
   }
   if (next.from.length > before.from.length) {
-    playFx("whisper");
+    playFx("voice.whisper");
   }
 }
 
@@ -3850,11 +3877,18 @@ function applyVoiceSpeaking(payload: Record<string, unknown>): void {
   setSpeaking(userId, payload.speaking === true);
 }
 
+function callOthers(state: AppState, call: DmCallState | undefined): number {
+  const self = state.user?.id;
+  return call === undefined ? 0 : call.participants.filter((member) => member.userId !== self).length;
+}
+
 function applyCall(payload: Record<string, unknown>, fresh: boolean): void {
   const call = readCall(payload);
   if (call === null) {
     return;
   }
+  const before = get(app);
+  const alone = inDmCall(before, call.dmId) && callOthers(before, before.calls[call.dmId]) === 0;
   app.update((state) => ({
     ...state,
     calls: { ...state.calls, [call.dmId]: call },
@@ -3862,6 +3896,9 @@ function applyCall(payload: Record<string, unknown>, fresh: boolean): void {
   }));
   learnDm(call.dmId);
   const state = get(app);
+  if (alone && inDmCall(state, call.dmId) && callOthers(state, call) > 0) {
+    playFx("call.connected");
+  }
   const self = state.user?.id;
   if (!fresh || self === undefined || !call.ringing.includes(self)) {
     return;
@@ -3904,6 +3941,10 @@ function applyCallEnded(payload: Record<string, unknown>): void {
     return;
   }
   const reason = isCallEndReason(payload.reason) ? payload.reason : "left";
+  const before = get(app);
+  if (inDmCall(before, dmId) && callOthers(before, before.calls[dmId]) > 0) {
+    playFx("call.ended");
+  }
   app.update((state) => {
     const calls = { ...state.calls };
     const ended = calls[dmId];
@@ -3968,8 +4009,7 @@ export function ringingCalls(state: AppState): DmCallState[] {
 
 export function ringtoneAudible(state: AppState, dmId: Id): boolean {
   return (
-    state.soundfx.enabled.call_incoming &&
-    state.soundfx.volume > 0 &&
+    soundGain(state.soundfx, "call.incoming", { othersSpeaking: false, hour: 12 }) > 0 &&
     audibleRingingCalls(state).some((call) => call.dmId === dmId)
   );
 }
@@ -4168,8 +4208,11 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
   if (server.mode === "p2p") {
     voiceRecoveries = 0;
   }
-  if (previousTarget?.channelId !== channelId && !restoring) {
-    playFx("voice_join");
+  const answered = guildId === null && callOthers(get(app), get(app).calls[channelId]) > 0;
+  if (answered && previousTarget?.channelId !== channelId && !restoring) {
+    playFx("call.connected");
+  } else if (guildId !== null && previousTarget?.channelId !== channelId && !restoring && Date.now() - movedAt > MOVED_JOIN_MS) {
+    playFx("voice.join_self");
   }
   const microphone = media.hasMicrophone(connection);
   const muted = flags.muted || !microphone;
@@ -4367,6 +4410,9 @@ export async function run<T>(task: () => Promise<T>): Promise<T | undefined> {
   } catch (failure) {
     if (!sessionExpired(failure)) {
       app.update((state) => ({ ...state, error: describe(failure) }));
+      if (!(failure instanceof api.UnreachableError)) {
+        playFx("ui.error");
+      }
     }
     return undefined;
   }
@@ -8279,7 +8325,7 @@ export function setNotificationPreference(key: "desktop" | "sound", enabled: boo
 }
 
 export function testNotificationSound(): Promise<boolean> {
-  return previewSoundFx("message_in");
+  return previewSoundFx("chat.message");
 }
 
 function readIds(value: unknown): Id[] {
@@ -9194,6 +9240,9 @@ export async function connectVoice(): Promise<boolean> {
 
 export function disconnectVoice(): void {
   const joined = voiceTarget !== null;
+  const before = get(app);
+  const call = before.voice.guildId === null && before.voice.channelId !== null ? before.calls[before.voice.channelId] : undefined;
+  const hangUp = joined && callOthers(before, call) > 0;
   const userId = get(app).user?.id;
   resetVoice();
   app.update((state) => {
@@ -9203,8 +9252,10 @@ export function disconnectVoice(): void {
     }
     return { ...state, speaking, voice: idleVoice() };
   });
-  if (joined) {
-    playFx("voice_leave");
+  if (hangUp) {
+    playFx("call.ended");
+  } else if (joined) {
+    playFx("voice.leave_self");
     void api.leaveVoice().catch(() => undefined);
   }
 }
@@ -9218,7 +9269,7 @@ export function toggleMute(): void {
   app.update((state) => ({ ...state, voice: { ...state.voice, muted } }));
   applyLocalAudio();
   syncVoiceFlags();
-  playFx(muted ? "mute" : "unmute");
+  playFx(muted ? "voice.mute" : "voice.unmute");
   if (muted) {
     reportOwnSpeech(false);
   }
@@ -9233,7 +9284,7 @@ export function toggleDeafen(): void {
   app.update((state) => ({ ...state, voice: { ...state.voice, deafened } }));
   applyLocalAudio();
   syncVoiceFlags();
-  playFx(deafened ? "deafen" : "undeafen");
+  playFx(deafened ? "voice.deafen" : "voice.undeafen");
   if (deafened) {
     reportOwnSpeech(false);
   }

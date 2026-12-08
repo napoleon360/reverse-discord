@@ -34,7 +34,7 @@
     toggleHighlight,
   } from "../../lib/games/chessView";
   import type { Arrow, Highlight, MarkColor, PieceKind, Side, Squares } from "../../lib/games/chessView";
-  import { chessSound, gameMuted, playGameSound, setGameMuted } from "../../lib/games/gameSounds";
+  import { chessSound, countdownTick, gameMuted, playGameSound, setGameMuted } from "../../lib/games/gameSounds";
   import { countdown, formatClock, gameRejection } from "../../lib/games/gameSync";
   import type { GameRecord, GameView } from "../../lib/games/gameSync";
   import Icon from "../Icon.svelte";
@@ -181,6 +181,7 @@
   const ranksShown = $derived(flipped ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0]);
   const filesShown = $derived(flipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7]);
   const opponent = $derived<Side | null>(mySide === null ? null : mySide === "white" ? "black" : "white");
+  let offerHeard = "";
   const drawOffer = $derived(raw.draw_offer === "white" || raw.draw_offer === "black" ? raw.draw_offer : null);
   const takeback = $derived(raw.takeback === "white" || raw.takeback === "black" ? raw.takeback : null);
   const claim = $derived(typeof raw.claim === "string" ? raw.claim : null);
@@ -252,7 +253,7 @@
     selected = null;
     promotion = null;
     if (premove && queued.length >= PREMOVES_MAX) {
-      playGameSound("illegal");
+      playGameSound("chess.illegal");
       announce("Cinq coups anticipés au plus.");
       return;
     }
@@ -260,7 +261,7 @@
     if (send({ type: premove ? "premove" : "move", uci })) {
       pending = { rev: record.rev, moves: [...optimistic, { uci, premove }] };
       if (premove) {
-        playGameSound("premove");
+        playGameSound("chess.premove");
         announce(`Coup anticipé ${squareName(from)}–${squareName(to)} en file.`);
       }
     }
@@ -575,7 +576,7 @@
         return;
       }
       if (journal.length < previous.length) {
-        playGameSound("move");
+        playGameSound("chess.move");
         announce("Coup repris : la position précédente est rétablie.");
         if (cursor !== null && cursor >= journal.length) {
           cursor = null;
@@ -619,15 +620,25 @@
   });
 
   $effect(() => {
+    const incoming = mySide !== null && !over && (drawOffer === opponent || takeback === opponent);
+    const key = incoming ? `${drawOffer ?? ""}:${takeback ?? ""}:${plies.length}` : "";
+    if (key !== "" && key !== offerHeard) {
+      untrack(() => playGameSound("chess.offer"));
+    }
+    offerHeard = key;
+  });
+
+  $effect(() => {
     if (mySide === null || clock === null || clock.running !== mySide || over) {
       return;
     }
     const left = clockOf(mySide);
     if (left !== null && left > 0 && left <= LOW_MS) {
       const key = `${view.match}:${view.round}`;
+      untrack(() => countdownTick(`chess:${key}`, left));
       if (lowWarned !== key) {
         lowWarned = key;
-        untrack(() => playGameSound("low"));
+        untrack(() => playGameSound("game.timer_low"));
       }
     }
   });
@@ -905,7 +916,7 @@
         <h3>Coups</h3>
         <div class="nav" role="group" aria-label="Parcourir la partie">
           <button type="button" class="tool" title="Premier coup" aria-label="Position de départ" disabled={currentPly < 0} data-testid="chess-first" onclick={() => goTo(-1)}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M18 6l-7 6 7 6" /></svg>
+            <Icon name="skip-back" size={16} />
           </button>
           <button type="button" class="tool" title="Coup précédent" aria-label="Coup précédent" disabled={currentPly < 0} data-testid="chess-prev" onclick={() => step(-1)}>
             <Icon name="chevron-left" size={16} />
@@ -914,7 +925,7 @@
             <Icon name="chevron-right" size={16} />
           </button>
           <button type="button" class="tool" title="Dernier coup" aria-label="Dernier coup, en direct" disabled={cursor === null} data-testid="chess-last" onclick={() => goTo(null)}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M6 6l7 6-7 6" /></svg>
+            <Icon name="skip-forward" size={16} />
           </button>
           <button type="button" class="tool" title="Retourner l'échiquier (X)" aria-label="Retourner l'échiquier" aria-pressed={flipOverride} data-testid="chess-flip" onclick={flip}>
             <Icon name="refresh" size={16} />
@@ -1495,15 +1506,6 @@
     color: var(--rcord-text-normal);
     cursor: pointer;
     transition: background-color var(--rcord-transition);
-  }
-  .tool svg {
-    width: 16px;
-    height: 16px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
   }
   .tool:hover:not(:disabled),
   .tool[aria-pressed="true"] {

@@ -223,7 +223,7 @@
                 {/if}
               </span>
               <span class="grow">
-                <strong>{install.name} <span class="ui-badge accent">BOT</span></strong>
+                <strong>{install.name} <span class="ui-badge accent">APP</span></strong>
                 <span class="ui-hint">{grantedLabels(install.permissions)}</span>
               </span>
               <button

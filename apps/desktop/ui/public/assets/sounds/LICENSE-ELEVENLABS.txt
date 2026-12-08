@@ -1,0 +1,63 @@
+Bruitages générés avec ElevenLabs
+=================================
+
+Les sons ci-dessous ont été produits avec le générateur d'effets sonores
+d'ElevenLabs (https://elevenlabs.io), modèle eleven_text_to_sound_v3, puis
+découpés, filtrés et masterisés par tools/sounds/build_sounds.py.
+
+Conditions
+----------
+- Attribution : « Bruitages générés avec ElevenLabs (elevenlabs.io) ».
+  Cette mention figure aussi dans Paramètres → Voix & Vidéo → Sons.
+- Usage non commercial uniquement : ces fichiers ont été générés avec une
+  offre gratuite d'ElevenLabs, dont les conditions réservent les créations
+  à un usage non commercial avec attribution. Une instance rcord exploitée
+  à des fins commerciales doit les remplacer par les versions synthétisées
+  localement : `python build_sounds.py --local` dans tools/sounds.
+- Les autres sons de rcord sont synthétisés par rcord (tools/sounds/recipes.py)
+  et suivent la licence du dépôt.
+
+Sons concernés (20)
+------------------
+- chess.capture
+- chess.castle
+- chess.move
+- codenames.mark
+- connect4.drop
+- gartic.album_next
+- gartic.pass_book
+- gartic.react
+- gartic.ready
+- petitbac.letter_lock
+- petitbac.letter_spin
+- petitbac.vote
+- poker.all_in
+- poker.check
+- poker.chips
+- poker.deal
+- poker.flip
+- poker.fold
+- sketch.react
+- sketch.word_pick
+
+Prises brutes (tools/sounds/sources)
+------------------------------------
+- allin-4.mp3
+- capture-1.mp3
+- chess-place-1.mp3
+- chess-place-2.mp3
+- chips-2.mp3
+- deal-1.mp3
+- deal-3.mp3
+- drop-1.mp3
+- flip-2.mp3
+- knock-1.mp3
+- page-1.mp3
+- page-4.mp3
+- pen-2.mp3
+- pen-3.mp3
+- pen-4.mp3
+- pencil-2.mp3
+- pop-1.mp3
+- stamp-1.mp3
+- wheel-1.mp3

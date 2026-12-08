@@ -10,6 +10,10 @@ pub const SHOWCASE_GAME_MAX_CHARS: usize = 64;
 pub const FRIEND_NICKNAME_MAX_CHARS: usize = 32;
 pub const RECENT_ACTIVITIES_MAX: usize = 10;
 pub const LONG_TIME_MEMBER_SECS: i64 = 365 * 86_400;
+pub const SENIORITY_TIER_DAYS: [i64; 4] = [91, 182, 365, 730];
+pub const ACTIVITY_TIER_HOURS: [i64; 4] = [1, 10, 50, 200];
+pub const WIN_TIERS: [i64; 4] = [1, 10, 50, 200];
+pub const PIONEER_WINDOW_SECS: i64 = 90 * 86_400;
 pub const AVATAR_DECORATIONS: [&str; 6] = ["aurora", "ember", "frost", "neon", "sakura", "gold"];
 pub const FRIEND_NICKNAME_UPDATE: &str = "FRIEND_NICKNAME_UPDATE";
 
@@ -33,6 +37,97 @@ pub enum ProfileBadge {
     Bot,
     ActiveDeveloper,
     LongTimeMember,
+    Founder,
+    InstanceAdmin,
+    GuildModerator,
+    Pioneer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BadgeTier {
+    Bronze,
+    Silver,
+    Gold,
+    Platinum,
+}
+
+impl BadgeTier {
+    const ALL: [BadgeTier; 4] = [
+        BadgeTier::Bronze,
+        BadgeTier::Silver,
+        BadgeTier::Gold,
+        BadgeTier::Platinum,
+    ];
+
+    pub fn reached(value: i64, thresholds: [i64; 4]) -> Option<BadgeTier> {
+        thresholds
+            .iter()
+            .zip(Self::ALL)
+            .rev()
+            .find(|(threshold, _)| value >= **threshold)
+            .map(|(_, tier)| tier)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RankedBadgeKind {
+    Seniority,
+    VoiceHours,
+    StreamHours,
+    GameHours,
+    GameWins,
+}
+
+impl RankedBadgeKind {
+    pub const fn is_activity(self) -> bool {
+        !matches!(self, RankedBadgeKind::Seniority)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RankedBadge {
+    pub kind: RankedBadgeKind,
+    pub tier: BadgeTier,
+    pub value: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ActivityTotals {
+    pub voice_secs: i64,
+    pub stream_secs: i64,
+    pub game_secs: i64,
+    pub wins: i64,
+}
+
+pub fn ranked_badges(age_secs: i64, totals: ActivityTotals) -> Vec<RankedBadge> {
+    let days = age_secs.max(0) / 86_400;
+    let hours = |secs: i64| secs.max(0) / 3_600;
+    [
+        (RankedBadgeKind::Seniority, days, SENIORITY_TIER_DAYS),
+        (
+            RankedBadgeKind::VoiceHours,
+            hours(totals.voice_secs),
+            ACTIVITY_TIER_HOURS,
+        ),
+        (
+            RankedBadgeKind::StreamHours,
+            hours(totals.stream_secs),
+            ACTIVITY_TIER_HOURS,
+        ),
+        (
+            RankedBadgeKind::GameHours,
+            hours(totals.game_secs),
+            ACTIVITY_TIER_HOURS,
+        ),
+        (RankedBadgeKind::GameWins, totals.wins.max(0), WIN_TIERS),
+    ]
+    .into_iter()
+    .filter_map(|(kind, value, thresholds)| {
+        BadgeTier::reached(value, thresholds).map(|tier| RankedBadge { kind, tier, value })
+    })
+    .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +154,10 @@ pub struct ProfileDetails {
     pub connections: Vec<crate::connections::PublicConnection>,
     #[serde(default)]
     pub badges: Vec<ProfileBadge>,
+    #[serde(default)]
+    pub ranked_badges: Vec<RankedBadge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hide_activity_badges: Option<bool>,
     #[serde(default)]
     pub created_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -91,6 +190,8 @@ pub struct UpdateProfileDetailsRequest {
     pub avatar_decoration: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub showcase_games: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hide_activity_badges: Option<bool>,
 }
 
 impl UpdateProfileDetailsRequest {
@@ -99,6 +200,7 @@ impl UpdateProfileDetailsRequest {
             && self.theme.is_none()
             && self.avatar_decoration.is_none()
             && self.showcase_games.is_none()
+            && self.hide_activity_badges.is_none()
     }
 }
 
@@ -291,5 +393,76 @@ mod tests {
         assert_eq!(parsed.showcase_games, Some(vec!["Hades".to_string()]));
         assert!(!parsed.is_empty());
         assert!(UpdateProfileDetailsRequest::default().is_empty());
+    }
+
+    #[test]
+    fn tiers_climb_from_bronze_to_platinum_at_their_thresholds() {
+        assert_eq!(BadgeTier::reached(0, ACTIVITY_TIER_HOURS), None);
+        assert_eq!(
+            BadgeTier::reached(1, ACTIVITY_TIER_HOURS),
+            Some(BadgeTier::Bronze)
+        );
+        assert_eq!(
+            BadgeTier::reached(49, ACTIVITY_TIER_HOURS),
+            Some(BadgeTier::Silver)
+        );
+        assert_eq!(
+            BadgeTier::reached(50, ACTIVITY_TIER_HOURS),
+            Some(BadgeTier::Gold)
+        );
+        assert_eq!(
+            BadgeTier::reached(10_000, ACTIVITY_TIER_HOURS),
+            Some(BadgeTier::Platinum)
+        );
+        assert_eq!(
+            serde_json::to_value(RankedBadge {
+                kind: RankedBadgeKind::StreamHours,
+                tier: BadgeTier::Platinum,
+                value: 200,
+            })
+            .expect("badge"),
+            serde_json::json!({ "kind": "stream_hours", "tier": "platinum", "value": 200 })
+        );
+    }
+
+    #[test]
+    fn ranked_badges_count_whole_hours_days_and_wins() {
+        let totals = ActivityTotals {
+            voice_secs: 3_599,
+            stream_secs: 3_600,
+            game_secs: 36_000,
+            wins: 50,
+        };
+        let badges = ranked_badges(90 * 86_400, totals);
+        assert_eq!(
+            badges,
+            vec![
+                RankedBadge {
+                    kind: RankedBadgeKind::StreamHours,
+                    tier: BadgeTier::Bronze,
+                    value: 1,
+                },
+                RankedBadge {
+                    kind: RankedBadgeKind::GameHours,
+                    tier: BadgeTier::Silver,
+                    value: 10,
+                },
+                RankedBadge {
+                    kind: RankedBadgeKind::GameWins,
+                    tier: BadgeTier::Gold,
+                    value: 50,
+                },
+            ]
+        );
+        let elder = ranked_badges(730 * 86_400, ActivityTotals::default());
+        assert_eq!(elder.len(), 1);
+        assert_eq!(elder[0].tier, BadgeTier::Platinum);
+        assert!(!elder[0].kind.is_activity());
+        assert!(ranked_badges(-5, ActivityTotals::default()).is_empty());
+        let parsed: UpdateProfileDetailsRequest =
+            serde_json::from_value(serde_json::json!({ "hide_activity_badges": true }))
+                .expect("request");
+        assert_eq!(parsed.hide_activity_badges, Some(true));
+        assert!(!parsed.is_empty());
     }
 }

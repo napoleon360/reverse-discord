@@ -100,7 +100,6 @@
   --rcord-space-2: calc(8px * var(--rcord-density));
   --rcord-space-3: calc(12px * var(--rcord-density));
   --rcord-space-4: calc(16px * var(--rcord-density));
-  --rcord-icon-stroke: 1.75;
   --rcord-motion-fast: 120ms;
   --rcord-motion-slow: 220ms;
   --rcord-scrollbar-size: 10px;
@@ -203,6 +202,31 @@
   --rcord-border-neutral: #6b7280;
   --rcord-scrollbar-thumb: rgba(255, 255, 255, 0.14);
   --rcord-focus-ring: #6366f1;
+  --rcord-icon-stroke: 1.85;
+  --rcord-medal-rim: rgba(255, 255, 255, 0.42);
+  --rcord-medal-sheen: rgba(255, 255, 255, 0.22);
+  --rcord-medal-ink-light: #ffffff;
+  --rcord-medal-ink-dark: #1c1917;
+  --rcord-medal-bronze-hi: #b8692e;
+  --rcord-medal-bronze-lo: #6b3410;
+  --rcord-medal-silver-hi: #eef2f7;
+  --rcord-medal-silver-lo: #7b8494;
+  --rcord-medal-gold-hi: #fde68a;
+  --rcord-medal-gold-lo: #b7791f;
+  --rcord-medal-platinum-hi: #e3f4ff;
+  --rcord-medal-platinum-lo: #5d8fb5;
+  --rcord-medal-violet-hi: #7c3aed;
+  --rcord-medal-violet-lo: #4c1d95;
+  --rcord-medal-indigo-hi: #4f46e5;
+  --rcord-medal-indigo-lo: #312e81;
+  --rcord-medal-emerald-hi: #059669;
+  --rcord-medal-emerald-lo: #065f46;
+  --rcord-medal-teal-hi: #0d9488;
+  --rcord-medal-teal-lo: #134e4a;
+  --rcord-medal-sky-hi: #0284c7;
+  --rcord-medal-sky-lo: #0c4a6e;
+  --rcord-medal-slate-hi: #64748b;
+  --rcord-medal-slate-lo: #1e293b;
 }
 
 :where(:root[data-theme="light"]) {
@@ -296,6 +320,8 @@
   --rcord-border-neutral: #7b8496;
   --rcord-scrollbar-thumb: rgba(15, 23, 42, 0.2);
   --rcord-focus-ring: #4f46e5;
+  --rcord-medal-rim: rgba(15, 23, 42, 0.72);
+  --rcord-medal-sheen: rgba(255, 255, 255, 0.3);
 }
 
 :where(:root[data-theme="midnight_obsidian"]) {
@@ -1033,6 +1059,41 @@ textarea {
 
 .ui-pip.dnd {
   background-color: var(--status-dnd);
+}
+
+.rcord-presence {
+  position: relative;
+}
+
+.rcord-presence::after {
+  position: absolute;
+  border-radius: 50%;
+  background-color: var(--presence-cutout, var(--rcord-bg-primary));
+}
+
+.rcord-presence.idle::after {
+  top: -18%;
+  left: -18%;
+  width: 68%;
+  height: 68%;
+  content: "";
+}
+
+.rcord-presence.dnd::after {
+  top: 37.5%;
+  left: 16%;
+  width: 68%;
+  height: 25%;
+  border-radius: 999px;
+  content: "";
+}
+
+.rcord-presence:is(.offline, .invisible)::after {
+  top: 27%;
+  left: 27%;
+  width: 46%;
+  height: 46%;
+  content: "";
 }
 
 .ui-glass {
@@ -1849,6 +1910,8 @@ input[type="range"] {
   --rcord-border-faint: var(--rcord-border-muted);
   --rcord-border-muted: var(--rcord-border-neutral);
   --rcord-scrollbar-thumb: var(--rcord-border-neutral);
+  --rcord-icon-stroke: 2;
+  --rcord-medal-rim: var(--rcord-text-normal);
 }
 
 :root[data-rcord-contrast="high"] :focus-visible {

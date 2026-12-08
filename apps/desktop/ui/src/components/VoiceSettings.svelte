@@ -21,14 +21,10 @@
     isPttKey,
   } from "../lib/preferences";
   import { keyLabel, suspendPushToTalk } from "../lib/pushToTalk";
-  import { PROFILE_LABELS, SOUNDFX_VOLUME_MAX, SOUND_EVENTS, SOUND_LABELS, SOUND_PROFILES } from "../lib/soundfx";
-  import type { SoundEvent, SoundProfile } from "../lib/soundfx";
   import {
     app,
     changeShareProfile,
-    previewSoundFx,
     setAudioPrefs,
-    setSoundFx,
     testMicrophone,
     updateSettings,
     voiceInput,
@@ -42,6 +38,7 @@
   import RcordSelect from "./RcordSelect.svelte";
   import RcordSlider from "./RcordSlider.svelte";
   import RcordSwitch from "./RcordSwitch.svelte";
+  import SoundSettings from "./settings/SoundSettings.svelte";
   import { normalizePrefs, setNormalizeAll } from "../lib/voiceExtras";
 
   type ProfileChoice = { id: InputProfile; label: string; hint: string };
@@ -86,7 +83,6 @@
 
   const ui = $derived($app.settings.ui);
   const audio = $derived($app.audio);
-  const soundfx = $derived($app.soundfx);
   const profile = $derived(chosenProfile(audio, ui));
   const input = $derived(voiceInput($app));
   const noiseMode = $derived(noiseModeOf(input.processing));
@@ -256,15 +252,6 @@
     if (Math.abs(value - ui.vad_threshold) > 1e-9) {
       updateSettings({ ui: { vad_threshold: Math.round(value * 1000) / 1000 } });
     }
-  }
-
-  function toggleSound(event: SoundEvent, enabled: boolean): void {
-    setSoundFx({ enabled: { [event]: enabled } });
-  }
-
-  function pickSoundProfile(chosen: SoundProfile): void {
-    setSoundFx({ profile: chosen });
-    void previewSoundFx("voice_join");
   }
 
   function pickCamera(value: string): void {
@@ -653,65 +640,7 @@
     format={(value) => `${value} %`}
     oninput={(value) => setAudioPrefs({ soundboardVolume: value })}
   />
-  <fieldset class="profiles" data-testid="soundfx-profiles">
-    <legend>Profil sonore</legend>
-    {#each SOUND_PROFILES as entry (entry)}
-      <label class="profile" class:chosen={soundfx.profile === entry}>
-        <input
-          type="radio"
-          name="soundfx-profile"
-          value={entry}
-          checked={soundfx.profile === entry}
-          data-testid={`soundfx-profile-${entry}`}
-          onchange={() => pickSoundProfile(entry)}
-        />
-        <span class="profile-text">
-          <strong>{PROFILE_LABELS[entry].label}</strong>
-          <span>{PROFILE_LABELS[entry].help}</span>
-        </span>
-      </label>
-    {/each}
-  </fieldset>
-  <div data-setting="Volume global des effets sonores">
-    <RcordSlider
-      label="Volume global des effets sonores"
-      testid="soundfx-volume"
-      min={0}
-      max={SOUNDFX_VOLUME_MAX}
-      value={soundfx.volume}
-      format={(value) => `${value} %`}
-      oninput={(value) => setSoundFx({ volume: value })}
-    />
-  </div>
-  <p class="group-title">Effets sonores</p>
-  <ul class="sounds" data-testid="soundfx-list">
-    {#each SOUND_EVENTS as event (event)}
-      <li class="sound" data-sound={event}>
-        <div class="switch" data-setting={SOUND_LABELS[event]}>
-          <RcordSwitch
-            label={SOUND_LABELS[event]}
-            checked={soundfx.enabled[event]}
-            testid={`soundfx-toggle-${event}`}
-            onchange={(on) => toggleSound(event, on)}
-          />
-        </div>
-        <button
-          type="button"
-          class="button-quiet ui-compact"
-          aria-label={`Écouter : ${SOUND_LABELS[event]}`}
-          data-testid={`soundfx-preview-${event}`}
-          onclick={() => void previewSoundFx(event)}
-        >
-          <Icon name="volume" size={14} />
-          Écouter
-        </button>
-      </li>
-    {/each}
-  </ul>
-  <p class="ui-hint">
-    En « Ne pas déranger », tous ces sons se taisent, sauf l'alerte et la sonnerie d'un ami proche
-    quand l'exception est active (Paramètres utilisateur → Notifications). « Écouter » joue toujours.
-  </p>
+  <SoundSettings />
 </section>
 
 <style>
@@ -745,29 +674,6 @@
   .switch {
     min-width: 0;
   }
-  .sounds {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .sound {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-  .sound .switch {
-    flex: 1;
-    min-width: 0;
-  }
-  .sound button {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
   .profiles {
     display: flex;
     flex-direction: column;
@@ -777,8 +683,7 @@
     padding: 0;
     border: 0;
   }
-  .profiles legend,
-  .group-title {
+  .profiles legend {
     margin: 0 0 6px;
     padding: 0;
     color: var(--text-faint);
@@ -786,9 +691,6 @@
     font-weight: 700;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-  }
-  .group-title {
-    margin: 0;
   }
   .profile {
     display: flex;

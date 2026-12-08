@@ -7,7 +7,7 @@ import type { CatalogEntry } from "./embeddedBridge";
 import { gameRecords, gameRejection, holdsLiveSeat, isGameActivity, mergeGameState } from "./games/gameSync";
 import type { GameStatePayload } from "./games/gameSync";
 import { onDispatch } from "./panels";
-import { sendGatewayOp } from "./store";
+import { app, playFx, sendGatewayOp } from "./store";
 import { pushToast } from "./toasts";
 
 export const ACTIVITY_BUSY_CODE = 40115;
@@ -132,6 +132,12 @@ function applyGameState(payload: unknown): void {
 }
 
 function setChannel(channelId: Id, sessions: ActivitySummary[]): void {
+  const state = get(app);
+  const known = new Set((get(channelActivities)[channelId] ?? []).map((entry) => entry.session_id));
+  const started = sessions.some((entry) => !known.has(entry.session_id) && entry.host_id !== state.user?.id);
+  if (started && state.voice.connected && state.voice.channelId === channelId) {
+    playFx("ui.activity_invite");
+  }
   channelActivities.update((known) => {
     const { [channelId]: _previous, ...others } = known;
     return sessions.length === 0 ? others : { ...others, [channelId]: sessions };

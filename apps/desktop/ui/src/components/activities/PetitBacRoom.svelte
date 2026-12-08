@@ -34,6 +34,7 @@
 
   const SAVE_DELAY_MS = 350;
 
+  const SPIN_MS = 900;
   let { session, compact }: Props = $props();
 
   const mountedAt = Date.now();
@@ -51,6 +52,8 @@
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let touched = new Set<number>();
   let roundKey: string | null = null;
+  let roundSeen = false;
+  let spinRound = $state<number | null>(null);
   let stageKey: string | null = null;
   let lastBeep = -1;
 
@@ -141,11 +144,15 @@
     }
   }
 
+  function vote(contest: number, keep: boolean): void {
+    if (send({ type: "vote", contest, keep })) {
+      playGameSound("petitbac.vote");
+    }
+  }
+
   function callStop(): void {
     flush();
-    if (send({ type: "bac" })) {
-      playGameSound("knock");
-    }
+    send({ type: "bac" });
   }
 
   function setDraft(next: string[]): void {
@@ -188,13 +195,16 @@
       if (key !== null && key !== roundKey && current !== null) {
         touched = new Set<number>();
         texts = current.categories.map((_, index) => current.mine[index] ?? "");
-        if (roundKey !== null) {
+        if (roundSeen) {
+          spinRound = current.number;
           announce(`Manche ${current.number} : lettre ${current.letter}.`);
-          playGameSound("start");
+          playGameSound(current.number === 1 ? "game.start" : "petitbac.letter_spin");
+          setTimeout(() => playGameSound("petitbac.letter_lock"), SPIN_MS);
         }
         void tick().then(() => inputs[0]?.focus());
       }
       roundKey = key;
+      roundSeen = roundSeen || view !== null;
     });
   });
 
@@ -221,15 +231,15 @@
         if (stage === "countdown") {
           flush();
           announce(`Stop ! ${nameOf(round?.stopBy ?? null)} a rempli sa grille : plus que 10 secondes.`);
-          playGameSound("knock");
+          playGameSound("petitbac.stop_alert");
         } else if (stage === "review") {
           flush();
           announce("Correction de la manche : vérifiez les réponses et contestez si besoin.");
-          playGameSound("deal");
+          playGameSound("petitbac.round_score");
         } else if (view?.phase === "match_over") {
           const top = view.ranking[0]?.userId ?? null;
           announce(view.solo ? "Contre-la-montre terminé." : `Partie terminée : ${nameOf(top)} remporte la partie.`);
-          playGameSound(top === selfId ? "win" : "draw");
+          playGameSound(top === selfId && !view.solo ? "game.win" : "game.podium");
         }
       }
       stageKey = key;
@@ -243,7 +253,7 @@
     }
     untrack(() => {
       lastBeep = left;
-      playGameSound("low");
+      playGameSound("game.countdown_tick");
     });
   });
 
@@ -277,7 +287,7 @@
     if (rejected !== null && rejected.sessionId === session.session_id && rejected.at >= mountedAt) {
       untrack(() => {
         notice = describeRejection(rejected);
-        playGameSound("illegal");
+        playGameSound("ui.error");
       });
     }
   });
@@ -453,7 +463,7 @@
     {:else if view.phase === "playing" && round !== null && round.stage !== "review"}
       <section class="sheet play" aria-label={`Manche ${round.number}, lettre ${round.letter}`} data-testid="petitbac-play">
         <div class="letter-row">
-          <span class="letter" aria-hidden="true" data-testid="petitbac-letter">{round.letter}</span>
+          <span class="letter" class:spin={spinRound === round.number} aria-hidden="true" data-testid="petitbac-letter">{round.letter}</span>
           <div class="letter-text">
             <p class="kicker">Lettre de la manche</p>
             <p class="sr-only">Lettre {round.letter}</p>
@@ -568,7 +578,11 @@
                           class="contest"
                           aria-label={`Contester « ${text} » de ${nameOf(row.userId)}`}
                           data-testid="petitbac-contest"
-                          onclick={() => send({ type: "contest", category: index, user_id: row.userId })}
+                          onclick={() => {
+                            if (send({ type: "contest", category: index, user_id: row.userId })) {
+                              playGameSound("petitbac.contest");
+                            }
+                          }}
                         >
                           Contester
                         </button>
@@ -600,10 +614,10 @@
                 <span class="tally">{contest.keep} pour · {contest.refuse} contre</span>
                 {#if voter}
                   <span class="vote" role="group" aria-label="Votre vote">
-                    <button type="button" class="button-quiet ui-compact" aria-pressed={contest.mine === true} data-testid="petitbac-vote-keep" onclick={() => send({ type: "vote", contest: contest.index, keep: true })}>
+                    <button type="button" class="button-quiet ui-compact" aria-pressed={contest.mine === true} data-testid="petitbac-vote-keep" onclick={() => vote(contest.index, true)}>
                       Valable
                     </button>
-                    <button type="button" class="button-quiet ui-compact" aria-pressed={contest.mine === false} data-testid="petitbac-vote-refuse" onclick={() => send({ type: "vote", contest: contest.index, keep: false })}>
+                    <button type="button" class="button-quiet ui-compact" aria-pressed={contest.mine === false} data-testid="petitbac-vote-refuse" onclick={() => vote(contest.index, false)}>
                       Refusée
                     </button>
                   </span>
@@ -857,6 +871,10 @@
     font-weight: var(--rcord-font-weight-bold);
     line-height: 1;
     animation: stamp 200ms cubic-bezier(0.2, 0, 0, 1);
+  }
+  .letter.spin {
+    animation-delay: 900ms;
+    animation-fill-mode: backwards;
   }
   .letter.small {
     width: 48px;

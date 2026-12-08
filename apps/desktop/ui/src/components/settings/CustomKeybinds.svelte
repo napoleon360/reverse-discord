@@ -53,7 +53,7 @@
   );
   const soundOptions = $derived([
     ...BUILTIN_SOUNDS.map((sound) => ({ value: sound.key, label: `${sound.emoji} ${sound.name}` })),
-    ...guildSounds.map((sound) => ({ value: sound.id, label: `${sound.emoji ?? "🔊"} ${sound.name}` })),
+    ...guildSounds.map((sound) => ({ value: sound.id, label: sound.emoji ? `${sound.emoji} ${sound.name}` : sound.name })),
   ]);
 
   function conflictText(id: string): string | null {

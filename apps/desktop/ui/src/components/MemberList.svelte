@@ -110,7 +110,7 @@
               {:else}
                 {initials(profile?.nick ?? displayName(member))}
               {/if}
-              <span class="dot {status}" title={labels[status]}></span>
+              <span class="dot rcord-presence {status}" title={labels[status]}></span>
             </span>
             <span class="text">
               <span class="headline">
@@ -126,7 +126,7 @@
                 {:else if member.bot === true && member.official === true}
                   <OfficialBadge compact kind="bot" />
                 {:else if member.bot === true}
-                  <span class="ui-badge" data-testid={`member-bot-${member.id}`}>BOT</span>
+                  <span class="ui-badge" data-testid={`member-bot-${member.id}`}>APP</span>
                 {/if}
                 {#if role}
                   <span class="role" style:--role-color={roleColor(role.color) ?? undefined} title={`Rôle : ${role.name}`}>
@@ -259,14 +259,15 @@
     bottom: -3px;
     width: 0.625rem;
     height: 0.625rem;
-    border: 3px solid var(--surface-sidebar);
+    border: 3px solid var(--presence-cutout);
     border-radius: 50%;
     background-color: var(--status-offline);
     transition: border-color var(--transition);
+    --presence-cutout: var(--surface-sidebar);
   }
   .member:hover .dot,
   .member:focus-visible .dot {
-    border-color: var(--surface-raised);
+    --presence-cutout: var(--surface-raised);
   }
   .dot.online {
     background-color: var(--status-online);

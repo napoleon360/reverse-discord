@@ -94,7 +94,7 @@ function deliver(reminder: EventReminder, guildName: string | null): void {
     return;
   }
   if (state.notifications.sound) {
-    playFx("reminder");
+    playFx("chat.reminder");
   }
   if (!state.notifications.desktop || windowIsActive() || streamerQuiet("notifications")) {
     return;

@@ -334,5 +334,6 @@ test("the poker room is lazy, shows the virtual chips mention and respects reduc
   assert.match(card, /raw\.kind === "poker"/);
   assert.match(card, /entry\.bot !== null \? entry\.bot\.label/);
   const launcher = source("../src/components/ActivityLauncherModal.svelte");
-  assert.match(launcher, /"rcord:poker"[\s\S]*?return "cards"/);
+  assert.match(launcher, /gameIconOf\(entry\.activity_id\)/);
+  assert.match(source("../src/lib/gameIcons.ts"), /"rcord:poker": "poker"/);
 });

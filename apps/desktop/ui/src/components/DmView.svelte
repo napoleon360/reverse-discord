@@ -226,7 +226,7 @@
       {initials(displayName(user))}
     {/if}
     {#if withPresence}
-      <span class="dot {presenceOf(user.id)}"></span>
+      <span class="dot rcord-presence {presenceOf(user.id)}"></span>
     {/if}
   </span>
 {/snippet}
@@ -920,9 +920,10 @@
     bottom: -2px;
     width: 10px;
     height: 10px;
-    border: 2px solid var(--bg-secondary);
+    border: 2px solid var(--presence-cutout);
     border-radius: 50%;
     background: var(--status-offline);
+    --presence-cutout: var(--bg-secondary);
   }
   .dot.online {
     background: var(--status-online);

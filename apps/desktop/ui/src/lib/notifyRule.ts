@@ -6,7 +6,7 @@ import type {
   NotificationTarget,
   UserSettings,
 } from "./api";
-import type { SoundEvent } from "./soundfx";
+import type { SoundId } from "./audio/soundManifest";
 
 export type PresenceChoice = "online" | "idle" | "dnd" | "offline";
 
@@ -109,12 +109,12 @@ export function reminderDecision(
   return "normal";
 }
 
-export function alertSound(decision: NotifyDecision, mentioned = false): SoundEvent | null {
+export function alertSound(decision: NotifyDecision, mentioned = false): SoundId | null {
   if (decision === "vip") {
-    return "vip_alert";
+    return "chat.vip";
   }
   if (decision !== "normal") {
     return null;
   }
-  return mentioned ? "mention" : "message_in";
+  return mentioned ? "chat.mention" : "chat.message";
 }

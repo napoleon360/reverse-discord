@@ -154,27 +154,32 @@
     }
   }
 
+  function vote(up: boolean): void {
+    if (send({ type: "vote", up })) {
+      playGameSound("sketch.react");
+    }
+  }
+
   function onStage(current: SketchTurn, phase: string): void {
     if (phase === "match_over") {
       const top = board?.ranking[0]?.userId ?? null;
       announce(board?.solo ? "Entraînement terminé." : `Partie terminée : ${nameOf(top)} remporte la partie.`);
-      playGameSound(top === selfId && !board?.solo ? "win" : "draw");
+      playGameSound(top === selfId && !board?.solo ? "game.win" : "game.podium");
       return;
     }
     if (current.stage === "choosing") {
       if (current.drawer === selfId) {
         announce("À vous de dessiner : choisissez un mot.");
-        playGameSound("start");
       } else {
         announce(`${nameOf(current.drawer)} choisit un mot.`);
       }
+      playGameSound(current.number === 1 ? "game.start" : current.drawer === selfId ? "game.your_turn" : "sketch.round_clear");
     } else if (current.stage === "drawing") {
       announce(current.drawer === selfId ? `Dessinez « ${current.word ?? ""} ».` : `${nameOf(current.drawer)} dessine : ${maskLetters(current.mask)} lettres.`);
+      playGameSound("sketch.word_pick");
     } else {
       announce(`Le mot était « ${current.word ?? ""} ». ${ENDINGS[current.ended ?? ""] ?? ""}.`);
-      if (current.found.length === 0 && !board?.solo) {
-        playGameSound("draw");
-      }
+      playGameSound("sketch.round_clear");
       capture(current);
     }
   }
@@ -184,14 +189,14 @@
       if (entry.kind === "found") {
         if (entry.userId === selfId) {
           announce(`Bravo, vous avez trouvé ! Plus ${entry.points} points.`);
-          playGameSound("win");
+          playGameSound("sketch.found_self");
         } else {
           announce(`${nameOf(entry.userId)} a trouvé le mot.`);
-          playGameSound("move");
+          playGameSound("sketch.found_other");
         }
       } else if (entry.kind === "close" && entry.userId === selfId) {
         announce("Vous chauffez !");
-        playGameSound("check");
+        playGameSound("sketch.warm");
       }
     }
   }
@@ -221,6 +226,7 @@
       const fresh = hintMask !== null && hintMask.turn === current.number ? freshHints(hintMask.mask, mask) : [];
       if (fresh.length > 0) {
         announce(`Indice : ${fresh.join(", ")}.`);
+        playGameSound("sketch.hint_reveal");
       }
       hintMask = { turn: current.number, mask };
     });
@@ -248,7 +254,7 @@
     }
     untrack(() => {
       lastBeep = left;
-      playGameSound("low");
+      playGameSound(left === 5 ? "game.timer_low" : "game.countdown_tick");
     });
   });
 
@@ -273,7 +279,7 @@
     if (rejected !== null && rejected.sessionId === session.session_id && rejected.at >= mountedAt) {
       untrack(() => {
         notice = describeRejection(rejected);
-        playGameSound("illegal");
+        playGameSound("ui.error");
       });
     }
   });
@@ -446,7 +452,7 @@
                     class="button-quiet ui-compact"
                     aria-pressed={turn.yourVote === true}
                     data-testid="sketch-vote-up"
-                    onclick={() => send({ type: "vote", up: true })}
+                    onclick={() => vote(true)}
                   >
                     J'aime · {turn.votes.up}
                   </button>
@@ -455,7 +461,7 @@
                     class="button-quiet ui-compact"
                     aria-pressed={turn.yourVote === false}
                     data-testid="sketch-vote-down"
-                    onclick={() => send({ type: "vote", up: false })}
+                    onclick={() => vote(false)}
                   >
                     Bof · {turn.votes.down}
                   </button>

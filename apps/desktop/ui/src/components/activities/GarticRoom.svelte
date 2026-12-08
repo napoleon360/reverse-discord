@@ -5,7 +5,7 @@
   import type { Id } from "../../lib/api";
   import { saveBlob } from "../../lib/download";
   import { displayName } from "../../lib/format";
-  import { gameMuted, playGameSound, setGameMuted, unlockGameAudio } from "../../lib/games/gameSounds";
+  import { countdownTick, gameMuted, playGameSound, setGameMuted, unlockGameAudio } from "../../lib/games/gameSounds";
   import { describeRejection, gameRecords, gameRejection } from "../../lib/games/gameSync";
   import {
     DRAW_CHOICES,
@@ -45,6 +45,10 @@
   let canvases = $state<Record<number, SketchCanvas | undefined>>({});
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let stepKey: string | null = null;
+  let stepSeen = false;
+  let lowWarned = "";
+  const STEP_CHIME_MS = 380;
+  const LOW_S = 10;
   let pageKey: string | null = null;
 
   const record = $derived($gameRecords[session.session_id] ?? null);
@@ -122,8 +126,8 @@
       }
       flushSentence();
     }
-    if (send({ type: "done", done })) {
-      playGameSound(done ? "chips" : "move");
+    if (send({ type: "done", done }) && done) {
+      playGameSound("gartic.ready");
     }
   }
 
@@ -132,7 +136,9 @@
   }
 
   function react(page: number, reaction: string): void {
-    send({ type: "react", page, reaction });
+    if (send({ type: "react", page, reaction })) {
+      playGameSound("gartic.react");
+    }
   }
 
   function move(step: string): void {
@@ -167,12 +173,18 @@
     untrack(() => {
       if (key !== null && key !== stepKey) {
         sentence = current?.draft?.text ?? "";
-        if (stepKey !== null && current !== null) {
+        if (current !== null && stepSeen) {
           announce(current.task === "draw" ? `${stepLabel(current)} : à vous de dessiner.` : `${stepLabel(current)} : à vous d'écrire.`);
-          playGameSound("start");
+          if (current.step === 0) {
+            playGameSound("game.start");
+          } else {
+            playGameSound("gartic.pass_book");
+            setTimeout(() => playGameSound("gartic.step_start"), STEP_CHIME_MS);
+          }
         }
       }
       stepKey = key;
+      stepSeen = stepSeen || view !== null;
     });
   });
 
@@ -192,7 +204,7 @@
         const page = album.pages[album.cursor - 1];
         if (page !== undefined) {
           announce(`Page ${page.index + 1} par ${nameOf(page.author)}${page.task === "write" ? ` : « ${page.text} »` : " : un dessin"}.`);
-          playGameSound("deal");
+          playGameSound("gartic.album_next");
         }
         void tick().then(() => albumList?.lastElementChild?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
       }
@@ -205,6 +217,14 @@
     untrack(() => {
       if (left !== null && left <= 1 && play?.task === "write" && !locked) {
         flushSentence();
+      }
+      if (left !== null && play !== null && !locked) {
+        const key = `${view?.match ?? 0}:${play.step}`;
+        countdownTick(`gartic:${key}`, left * 1000);
+        if (left <= LOW_S && lowWarned !== key) {
+          lowWarned = key;
+          playGameSound("game.timer_low");
+        }
       }
     });
   });
@@ -230,7 +250,7 @@
     if (rejected !== null && rejected.sessionId === session.session_id && rejected.at >= mountedAt) {
       untrack(() => {
         notice = describeRejection(rejected);
-        playGameSound("illegal");
+        playGameSound("ui.error");
       });
     }
   });
@@ -825,7 +845,7 @@
   .reaction svg {
     fill: none;
     stroke: currentColor;
-    stroke-width: 1.8;
+    stroke-width: var(--rcord-icon-stroke);
     stroke-linecap: round;
     stroke-linejoin: round;
   }

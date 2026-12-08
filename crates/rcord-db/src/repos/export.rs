@@ -371,6 +371,8 @@ pub async fn head(
                 activities: full_profile::ActivityAudience::Everything,
                 guild: None,
                 now: generated_at,
+                own: true,
+                moderator: false,
             },
         )
         .await?

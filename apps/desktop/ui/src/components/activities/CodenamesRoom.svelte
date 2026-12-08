@@ -161,11 +161,20 @@
         return;
       }
       if (seenReveals >= 0 && count > seenReveals) {
-        const last = current.history.at(-1)?.reveals.at(-1) ?? null;
-        if (last !== null) {
+        const entry = current.history.at(-1) ?? null;
+        const last = entry?.reveals.at(-1) ?? null;
+        if (entry !== null && last !== null) {
           const word = current.cards[last.card]?.word ?? "";
           announce(`${nameOf(last.by)} révèle « ${word} » : ${COLOR_LABELS[last.color]}.`);
-          playGameSound(last.color === "assassin" ? "loss" : last.color === "neutral" ? "knock" : "move");
+          playGameSound(
+            last.color === "assassin"
+              ? "codenames.assassin"
+              : last.color === "neutral"
+                ? "codenames.neutral"
+                : last.color === entry.team
+                  ? "codenames.ally"
+                  : "codenames.enemy",
+          );
         }
       }
       seenReveals = count;
@@ -180,11 +189,19 @@
         if (phase === "match_over" && board !== null) {
           const won = board.winner !== null && view.you?.team === board.winner;
           announce(board.winner === null ? `Partie terminée. ${endingLine(board.reason)}` : `L'équipe ${TEAM_LABELS[board.winner]} gagne. ${endingLine(board.reason)}`);
-          playGameSound(won ? "win" : board.winner === null ? "draw" : "loss");
+          playGameSound(won ? "game.win" : board.winner === null ? "game.draw" : "game.lose");
         } else if (phase === "playing" && board !== null) {
           announce(turnLine());
-          if (view.you?.team === board.turn && ((board.stage === "clue" && view.you.role === "spymaster") || (board.stage === "guess" && view.you.role === "agent"))) {
-            playGameSound("start");
+          const [, previousPhase, previousTurn, previousStage] = seenKey.split(":");
+          if (previousPhase !== "playing") {
+            playGameSound("game.start");
+          } else if (previousTurn !== board.turn || previousStage !== board.stage) {
+            const acting =
+              view.you?.team === board.turn &&
+              ((board.stage === "clue" && view.you.role === "spymaster") || (board.stage === "guess" && view.you.role === "agent"));
+            playGameSound(
+              acting ? "game.your_turn" : previousTurn !== board.turn ? "codenames.turn_end" : "codenames.clue",
+            );
           }
         }
       }
@@ -213,7 +230,7 @@
     if (rejected !== null && rejected.sessionId === session.session_id && rejected.at >= mountedAt) {
       untrack(() => {
         notice = describeRejection(rejected);
-        playGameSound("illegal");
+        playGameSound("ui.error");
       });
     }
   });
@@ -503,7 +520,11 @@
                   data-index={card.index}
                   data-color={card.color ?? ""}
                   data-revealed={card.revealed ? "true" : "false"}
-                  onclick={() => send({ type: "pick", card: card.index })}
+                  onclick={() => {
+                    if (send({ type: "pick", card: card.index })) {
+                      playGameSound("codenames.mark");
+                    }
+                  }}
                 >
                   <span class="face front">
                     {#if card.color !== null && !card.revealed}

@@ -453,7 +453,8 @@ async fn pronouns_games_theme_and_badges_shape_the_full_profile() {
     assert!(details["guild_joined_at"]
         .as_i64()
         .is_some_and(|at| at > 1_700_000_000));
-    assert_eq!(details["badges"], json!([]));
+    assert_eq!(details["badges"], json!(["founder", "guild_moderator"]));
+    assert_eq!(details["ranked_badges"], json!([]));
     let (_, elsewhere) = server
         .get(&format!("/users/{}?guild_id=12345", alice.id), &bob)
         .await;
@@ -466,7 +467,10 @@ async fn pronouns_games_theme_and_badges_shape_the_full_profile() {
         .await;
     assert_eq!(status, StatusCode::OK, "{app}");
     let (_, after) = server.get(&format!("/users/{}", alice.id), &bob).await;
-    assert_eq!(after["details"]["badges"], json!(["active_developer"]));
+    assert_eq!(
+        after["details"]["badges"],
+        json!(["founder", "active_developer"])
+    );
     let application = &app["application"];
     let bot_id = application["bot"]["id"]
         .as_str()

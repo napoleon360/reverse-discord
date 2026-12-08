@@ -17,6 +17,7 @@
   import { NATIVE_ORIGIN, findNative, keptBinding, nativeSuggestions } from "../lib/natives";
   import type { NativeBinding, NativeCommand } from "../lib/natives";
   import { commandLists, commandsFor, pendingInteractions, suggestChoices } from "../lib/slashCommands";
+  import Icon from "./Icon.svelte";
 
   type Props = {
     guildId: Id | null;
@@ -199,7 +200,7 @@
           onclick={() => pick(entry)}
         >
           {#if entry.kind === "branch"}
-            <span class="icon" aria-hidden="true">↳</span>
+            <span class="icon" aria-hidden="true"><Icon name="reply" size={16} /></span>
             <span class="main">
               <span class="line">
                 <strong>/{entry.command.name} {entry.option.name}</strong>

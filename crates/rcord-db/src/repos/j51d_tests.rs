@@ -115,10 +115,10 @@ async fn migration_0049_keeps_every_bot_unofficial_and_commands_in_servers() {
     let directory = scratch("migration");
     let db = migrated_from_0048(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 53);
+    assert_eq!(crate::pool::latest_migration(), 54);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        53
+        54
     );
     assert_eq!(
         count(pool, "SELECT COUNT(*) FROM users WHERE is_official = 1").await,

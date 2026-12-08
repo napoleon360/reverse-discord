@@ -34,6 +34,7 @@
     studio,
   } from "../../lib/themeStudio";
   import RcordSelect from "../RcordSelect.svelte";
+  import Icon from "../Icon.svelte";
   import RcordSlider from "../RcordSlider.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
 
@@ -397,8 +398,8 @@
               />
               <span class="ui-hint">{Math.ceil(cssBytes(theme.css) / 1024)} Ko</span>
             </span>
-            <button type="button" class="icon-text" aria-label="Monter" disabled={index === 0} onclick={() => void saveThemes(moveTheme(themes, theme.id, -1))}>↑</button>
-            <button type="button" class="icon-text" aria-label="Descendre" disabled={index === themes.length - 1} onclick={() => void saveThemes(moveTheme(themes, theme.id, 1))}>↓</button>
+            <button type="button" class="icon-text" aria-label="Monter" disabled={index === 0} onclick={() => void saveThemes(moveTheme(themes, theme.id, -1))}><Icon name="arrow-up" size={16} /></button>
+            <button type="button" class="icon-text" aria-label="Descendre" disabled={index === themes.length - 1} onclick={() => void saveThemes(moveTheme(themes, theme.id, 1))}><Icon name="arrow-down" size={16} /></button>
             <button type="button" class="button-ghost ui-compact" data-testid="css-theme-edit" onclick={() => (theme.id === editingId ? closeEditor() : openEditor(theme))}>
               {theme.id === editingId ? "Fermer" : "Éditer"}
             </button>
@@ -563,6 +564,9 @@
     border-color: var(--rcord-border-muted);
   }
   .icon-text {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     width: 1.75rem;
     height: 1.75rem;
     padding: 0;

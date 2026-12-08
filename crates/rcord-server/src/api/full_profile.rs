@@ -57,6 +57,14 @@ pub(crate) async fn details_for(
     } else {
         ActivityAudience::SharedInGuilds
     };
+    let moderator = match guild {
+        Some(guild_id) if rcord_db::repos::guilds::is_member(pool, guild_id, target).await? => {
+            rcord_db::repos::guilds::member_permissions(pool, guild_id, target)
+                .await?
+                .moderates()
+        }
+        _ => false,
+    };
     let mut details = full_profile::details(
         pool,
         target,
@@ -64,6 +72,8 @@ pub(crate) async fn details_for(
             activities: audience,
             guild,
             now: now(),
+            own,
+            moderator,
         },
     )
     .await?;
@@ -92,7 +102,8 @@ pub async fn update(
 ) -> AppResult<Json<ProfileDetails>> {
     if body.is_empty() {
         return Err(AppError::BadRequest(
-            "give pronouns, theme, avatar_decoration or showcase_games".into(),
+            "give pronouns, theme, avatar_decoration, showcase_games or hide_activity_badges"
+                .into(),
         ));
     }
     let pronouns = body
@@ -129,6 +140,7 @@ pub async fn update(
             theme: body.theme,
             avatar_decoration: decoration.as_ref().map(Option::as_deref),
             showcase_games: games.as_deref(),
+            hide_activity_badges: body.hide_activity_badges,
         },
     )
     .await?;

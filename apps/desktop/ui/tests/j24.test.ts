@@ -11,7 +11,8 @@ import { WHISPER_BACK_LABEL, namesList, whisperHeadline, whisperMenuLabel } from
 import { OVERLAY_LIMIT, overlayRoster } from "../src/lib/overlayModel.ts";
 import type { OverlayInput, OverlayPresence } from "../src/lib/overlayModel.ts";
 import { OVERLAY_TONES, describeRow, initialsOf, readSnapshot, toneOf } from "../src/overlay/view.ts";
-import { SOUND_EVENTS, SOUND_LABELS, soundRecipe, soundSignature } from "../src/lib/soundfx.ts";
+import { DEFAULT_SOUND_PREFS, soundCategory, soundGain } from "../src/lib/audio/soundPrefs.ts";
+import { SOUND_MANIFEST } from "../src/lib/audio/soundManifest.ts";
 
 const ME = "1";
 const BOB = "2";
@@ -148,14 +149,9 @@ test("the overlay page reads its snapshot defensively and labels each row", () =
   assert.equal(toneOf(BOB), tone);
 });
 
-test("the whisper chime is a subtle sound with its own signature", () => {
-  assert.ok(SOUND_EVENTS.includes("whisper"));
-  assert.equal(SOUND_LABELS.whisper, "Quelqu'un me chuchote");
-  for (const profile of ["crystal", "soft", "minimal"] as const) {
-    const signatures = SOUND_EVENTS.map((event) => soundSignature(profile, event));
-    assert.equal(new Set(signatures).size, SOUND_EVENTS.length, profile);
-    const recipe = soundRecipe(profile, "whisper");
-    assert.ok(recipe.voices.every((voice) => voice.peak <= 0.03), profile);
-    assert.ok(recipe.length < 0.4, profile);
-  }
+test("the whisper chime is a subtle calls sound that is never ducked", () => {
+  assert.ok(SOUND_MANIFEST["voice.whisper"].webm > 0);
+  assert.equal(soundCategory("voice.whisper"), "calls");
+  const quiet = soundGain(DEFAULT_SOUND_PREFS, "voice.whisper", { othersSpeaking: true, hour: 12 });
+  assert.equal(quiet, soundGain(DEFAULT_SOUND_PREFS, "voice.whisper", { othersSpeaking: false, hour: 12 }));
 });

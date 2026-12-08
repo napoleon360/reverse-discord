@@ -1289,6 +1289,24 @@ impl ActivityHub {
             .is_some_and(|live| live.voice)
     }
 
+    pub fn playing_seats(&self) -> Vec<UserId> {
+        let mut players: Vec<UserId> = self
+            .sessions()
+            .values()
+            .filter(|live| live.game.is_some() && live.phase == ActivityPhase::Playing)
+            .flat_map(|live| {
+                live.seats
+                    .iter()
+                    .filter(|seat| seat.role == ActivityRole::Player && seat.connected)
+                    .map(|seat| seat.user_id)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        players.sort_unstable();
+        players.dedup();
+        players
+    }
+
     pub fn sessions_of(&self, user_id: UserId) -> Vec<ActivitySession> {
         let mut found: Vec<ActivitySession> = self
             .sessions()

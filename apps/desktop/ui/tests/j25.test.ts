@@ -61,8 +61,6 @@ import {
 import type { KeyLike } from "../src/lib/keybinds.ts";
 import { groupedEntries, guildGroups, sectionFor, visibleEntries } from "../src/lib/settingsTree.ts";
 import { GAMES_MAX, addGame, normalizeActivity, removeGame } from "../src/lib/activityPrefs.ts";
-import { SOUND_EVENTS, SOUND_PROFILES, soundRecipe } from "../src/lib/soundfx.ts";
-import type { Recipe } from "../src/lib/soundfx.ts";
 import { ICONS } from "../src/lib/icons.ts";
 
 function blocked(source: string): string[] {
@@ -522,42 +520,6 @@ test("registered games are deduplicated and bounded", () => {
   const many = normalizeActivity({ games: Array.from({ length: 80 }, (_, index) => ({ id: `g${index}`, name: `Jeu ${index}` })) });
   assert.equal(many.games.length, GAMES_MAX);
   assert.equal(normalizeActivity({ clips: { duration: 999, quality: "8k" } }).clips.duration, 30);
-});
-
-const WAVE_RMS: Readonly<Record<string, number>> = { sine: Math.SQRT1_2, triangle: 1 / Math.sqrt(3) };
-
-function level(recipe: Recipe): number {
-  const main = recipe.voices.filter((voice) => voice.wave === recipe.voices[0].wave);
-  const first = main[0];
-  const partials = recipe.voices.filter((voice) => voice !== first && voice.start === first.start && voice.frequency === first.frequency * 2);
-  const energy = (first.peak * WAVE_RMS[first.wave]) ** 2 + partials.reduce((sum, voice) => sum + (voice.peak * Math.SQRT1_2) ** 2, 0);
-  return Math.sqrt(energy);
-}
-
-function worstOverlap(recipe: Recipe): number {
-  let worst = 0;
-  for (let step = 0; step <= 400; step += 1) {
-    const at = (recipe.length * step) / 400;
-    const sum = recipe.voices.filter((voice) => voice.start <= at && at <= voice.end).reduce((total, voice) => total + voice.peak, 0);
-    worst = Math.max(worst, sum);
-  }
-  return worst;
-}
-
-test("the nineteen sound effects are balanced across profiles and never saturate", () => {
-  assert.equal(SOUND_EVENTS.length, 19);
-  for (const event of SOUND_EVENTS) {
-    const levels = SOUND_PROFILES.map((profile) => level(soundRecipe(profile, event)));
-    const spread = Math.max(...levels) / Math.min(...levels);
-    assert.ok(spread < 1.05, `${event}: ${levels.map((value) => value.toFixed(4)).join(" / ")}`);
-    for (const profile of SOUND_PROFILES) {
-      const recipe = soundRecipe(profile, event);
-      assert.ok(worstOverlap(recipe) <= 0.2, `${profile} ${event} ${worstOverlap(recipe)}`);
-      assert.ok(recipe.voices.every((voice) => voice.peak <= 0.08), `${profile} ${event}`);
-    }
-  }
-  const crystal = SOUND_EVENTS.map((event) => worstOverlap(soundRecipe("crystal", event)));
-  assert.ok(Math.max(...crystal) * 4 < 1, "four overlapping effects stay below full scale");
 });
 
 function pathPoints(d: string): Array<[number, number]> {

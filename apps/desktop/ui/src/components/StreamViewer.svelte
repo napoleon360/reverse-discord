@@ -245,7 +245,7 @@
               </span>
               {#if badge !== null}
                 <span class="sound-badge" data-testid="sound-badge" title={`Joue ${badge.name}`}>
-                  {badge.emoji ?? "🔊"}
+                  {#if badge.emoji}{badge.emoji}{:else}<Icon name="volume" size={12} />{/if}
                 </span>
               {/if}
             </span>

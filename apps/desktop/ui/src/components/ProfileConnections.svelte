@@ -70,7 +70,7 @@
                 >
                   <span class="label">{connection.name}</span>
                   <span class="badge" title="Compte vérifié"><Icon name="verified" size={14} /></span>
-                  <span class="arrow" aria-hidden="true">↗</span>
+                  <span class="arrow" aria-hidden="true"><Icon name="external" size={14} /></span>
                 </a>
               {:else}
                 <span class="name">

@@ -44,6 +44,8 @@ fn everything(guild: Option<GuildId>) -> DetailsView {
         activities: ActivityAudience::Everything,
         guild,
         now: NOW,
+        own: false,
+        moderator: false,
     }
 }
 
@@ -51,7 +53,7 @@ fn everything(guild: Option<GuildId>) -> DetailsView {
 async fn migration_0036_adds_profile_columns_and_tables() {
     let db = seeded().await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 53);
+    assert_eq!(crate::pool::latest_migration(), 54);
     let basics = full_profile::basics(pool, ALICE)
         .await
         .expect("basics")
@@ -101,6 +103,7 @@ async fn profile_details_are_updated_and_read_back() {
             })),
             avatar_decoration: Some(Some("neon")),
             showcase_games: Some(&games),
+            hide_activity_badges: None,
         },
     )
     .await
@@ -161,10 +164,14 @@ async fn badges_follow_the_account_kind_age_and_applications() {
         bot: false,
         system: false,
         official: false,
+        instance_admin: false,
+        founder: false,
+        pioneer: false,
+        hide_activity: false,
     };
-    assert!(full_profile::badges(&basics, false, NOW).is_empty());
+    assert!(full_profile::badges(&basics, false, false, NOW).is_empty());
     assert_eq!(
-        full_profile::badges(&basics, true, NOW + 10),
+        full_profile::badges(&basics, true, false, NOW + 10),
         vec![ProfileBadge::ActiveDeveloper, ProfileBadge::LongTimeMember]
     );
     let bot = ProfileBasics {
@@ -173,7 +180,7 @@ async fn badges_follow_the_account_kind_age_and_applications() {
         ..basics.clone()
     };
     assert_eq!(
-        full_profile::badges(&bot, false, NOW),
+        full_profile::badges(&bot, false, true, NOW),
         vec![ProfileBadge::Bot]
     );
     let official = ProfileBasics {
@@ -181,7 +188,7 @@ async fn badges_follow_the_account_kind_age_and_applications() {
         ..bot.clone()
     };
     assert_eq!(
-        full_profile::badges(&official, false, NOW),
+        full_profile::badges(&official, false, false, NOW),
         vec![ProfileBadge::Official, ProfileBadge::Bot]
     );
     let system = ProfileBasics {
@@ -190,7 +197,7 @@ async fn badges_follow_the_account_kind_age_and_applications() {
         ..basics
     };
     assert_eq!(
-        full_profile::badges(&system, false, NOW),
+        full_profile::badges(&system, false, true, NOW),
         vec![ProfileBadge::System]
     );
     let db = seeded().await;

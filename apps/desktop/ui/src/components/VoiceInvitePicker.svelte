@@ -99,10 +99,11 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background-color: var(--rcord-status-offline);
+    box-shadow: inset 0 0 0 2px var(--rcord-status-offline);
   }
   .dot.online {
     background-color: var(--rcord-status-online);
+    box-shadow: none;
   }
   .name {
     overflow: hidden;

@@ -104,7 +104,7 @@ async function knobs(): Promise<SessionKnobs> {
     status: state.selfStatus,
     dndAllowCloseFriends: state.settings.ui.dnd_allow_close_friends !== false,
     overlayEnabled: overlay,
-    soundVolume: state.soundfx.volume,
+    soundVolume: state.soundfx.master,
     inputProfile: state.audio.inputProfile,
     pttEnabled: state.settings.ui.ptt_enabled,
     pushToTalk: voiceInput(state).pushToTalk,
@@ -119,7 +119,7 @@ async function apply(changes: SessionChanges): Promise<void> {
     setDndAllowCloseFriends(changes.dndAllowCloseFriends);
   }
   if (changes.soundVolume !== undefined) {
-    setSoundFx({ volume: changes.soundVolume });
+    setSoundFx({ master: changes.soundVolume });
   }
   if (changes.inputProfile !== undefined) {
     setAudioPrefs({ inputProfile: changes.inputProfile });

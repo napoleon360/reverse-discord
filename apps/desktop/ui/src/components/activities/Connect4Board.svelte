@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { COLUMNS, ROWS, describeColumn, isWinning, landingRow, nextColumn, parseConnect4, parseDisc } from "../../lib/games/connect4View";
-  import { playGameSound } from "../../lib/games/gameSounds";
+  import { countdownTick, playGameSound } from "../../lib/games/gameSounds";
   import { countdown } from "../../lib/games/gameSync";
   import type { GameRecord, GameView } from "../../lib/games/gameSync";
   import TwoStepButton from "./TwoStepButton.svelte";
@@ -41,7 +41,7 @@
   function drop(column: number): void {
     if (board === null || !mine || board.full[column]) {
       if (board !== null && board.full[column] && mine) {
-        playGameSound("illegal");
+        playGameSound("connect4.full");
         announce(`La colonne ${column + 1} est pleine.`);
       }
       return;
@@ -92,7 +92,7 @@
         return;
       }
       fresh = `${round}:${disc.column}:${disc.row}`;
-      playGameSound("drop");
+      playGameSound("connect4.drop");
       const who = names[disc.seat] ?? "Un joueur";
       const winning = current.winning.length > 0 ? ", quatre alignés" : "";
       announce(`${who} (${COLOR_NAMES[disc.seat] ?? ""}) : colonne ${disc.column + 1}${disc.auto ? ", coup joué d'office" : ""}${winning}.`);
@@ -105,9 +105,17 @@
       return;
     }
     const key = `${view.round}:${board?.moves ?? 0}`;
+    untrack(() => countdownTick(`connect4:${key}`, left));
     if (warned !== key) {
       warned = key;
-      untrack(() => playGameSound("low"));
+      untrack(() => playGameSound("game.timer_low"));
+    }
+  });
+
+  $effect(() => {
+    const column = hover;
+    if (column !== null && mine) {
+      untrack(() => playGameSound("connect4.hover"));
     }
   });
 </script>

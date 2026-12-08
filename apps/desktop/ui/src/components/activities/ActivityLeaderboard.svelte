@@ -7,6 +7,7 @@
   import { displayName } from "../../lib/format";
   import { onDispatch } from "../../lib/panels";
   import { app, findUser } from "../../lib/store";
+  import GameIcon from "../GameIcon.svelte";
   import Icon from "../Icon.svelte";
 
   type Props = { guildId: Id; gameId: string; ondisabled?: () => void };
@@ -75,7 +76,7 @@
 </script>
 
 <section class="board" aria-labelledby="leaderboard-title" data-testid="activity-leaderboard" data-status={load.status}>
-  <h3 id="leaderboard-title"><Icon name="crown" size={16} /> Classement du serveur · {gameName(gameId)}</h3>
+  <h3 id="leaderboard-title"><GameIcon name="trophy" size={16} /> Classement du serveur · {gameName(gameId)}</h3>
   {#if load.status === "loading"}
     <p class="ui-hint" role="status">Chargement du classement…</p>
   {:else if load.status === "failed"}
@@ -109,7 +110,7 @@
           <tr class:self={entry.userId === selfId} aria-label={rowLabel(entry)} data-testid="activity-leaderboard-row">
             <td class="rank">
               {#if entry.rank === 1}
-                <Icon name="crown" size={14} />
+                <GameIcon name="trophy" size={14} />
               {:else}
                 {entry.rank}
               {/if}

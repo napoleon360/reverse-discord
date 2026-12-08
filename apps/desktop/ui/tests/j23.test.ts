@@ -23,7 +23,7 @@ import {
   tomorrowAtNine,
   whenLabel,
 } from "../src/lib/reminderTimes.ts";
-import { SOUND_EVENTS, SOUND_LABELS, soundSignature } from "../src/lib/soundfx.ts";
+import { SOUND_MANIFEST } from "../src/lib/audio/soundManifest.ts";
 
 const NOW = 1_800_000_000;
 
@@ -172,9 +172,8 @@ test("the inbox lists fired reminders first and counts mentions, direct messages
   assert.equal(badgeLabel(100), "99+");
 });
 
-test("the reminder chime is a seventeenth sound with its own signature", () => {
-  assert.ok(SOUND_EVENTS.includes("reminder"));
-  assert.ok(SOUND_LABELS.reminder.length > 0);
-  const signatures = SOUND_EVENTS.map((event) => soundSignature("crystal", event));
-  assert.equal(new Set(signatures).size, SOUND_EVENTS.length);
+test("the reminder chime is its own mastered sound", () => {
+  const entry = SOUND_MANIFEST["chat.reminder"];
+  assert.ok(entry.webm > 0 && entry.m4a > 0);
+  assert.notEqual(entry.webm, SOUND_MANIFEST["chat.message"].webm);
 });

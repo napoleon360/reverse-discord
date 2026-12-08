@@ -1,7 +1,7 @@
 import { DESKTOP } from "./platform";
 import { alertSound } from "./notifyRule";
 import type { NotifyDecision } from "./notifyRule";
-import type { SoundEvent } from "./soundfx";
+import type { SoundId } from "./audio/soundManifest";
 import { streamerQuiet } from "./streamerMode";
 
 export type NotificationPermissionState = "unsupported" | "default" | "granted" | "denied";
@@ -10,7 +10,7 @@ export type NotificationPreferences = { desktop: boolean; sound: boolean };
 
 export type AlertChannels = { sound: boolean; desktop: boolean };
 
-export type AlertOutcome = { sound: SoundEvent | null; shown: boolean };
+export type AlertOutcome = { sound: SoundId | null; shown: boolean };
 
 export type SystemNotification = {
   title: string;
@@ -150,7 +150,7 @@ export function showSystemNotification(notification: SystemNotification): boolea
 export function deliverAlert(
   decision: NotifyDecision,
   channels: AlertChannels,
-  play: (event: SoundEvent) => void,
+  play: (event: SoundId) => void,
   notification: SystemNotification,
   mentioned = false,
 ): AlertOutcome {

@@ -124,7 +124,7 @@
         <h2 class="ui-dialog-title" id={titleId} data-testid="bot-modal-title">{shown.title}</h2>
         <p class="ui-dialog-subtitle">
           <span class="app-name">{shown.application_name}</span>
-          <span class="bot-badge">BOT</span>
+          <span class="bot-badge">APP</span>
         </p>
       </div>
     </header>

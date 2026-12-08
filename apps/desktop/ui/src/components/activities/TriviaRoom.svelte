@@ -15,6 +15,8 @@
 
   type Props = { session: ActivitySession; compact: boolean };
 
+  const STREAK_FROM = 3;
+  const STREAK_DELAY_MS = 450;
   let { session, compact }: Props = $props();
 
   const mountedAt = Date.now();
@@ -82,7 +84,9 @@
 
   function pick(choice: number): void {
     if (canAnswer && question !== null && choice < question.choices.length) {
-      send({ type: "answer", choice });
+      if (send({ type: "answer", choice })) {
+        playGameSound("trivia.lock");
+      }
     }
   }
 
@@ -121,7 +125,7 @@
     if (phase === "match_over") {
       const top = board.ranking[0]?.userId ?? null;
       announce(board.solo ? `Quiz terminé : ${mine?.correct ?? 0} bonne(s) réponse(s).` : `Quiz terminé : ${nameOf(top)} l'emporte.`);
-      playGameSound(!board.solo && top === selfId ? "win" : "draw");
+      playGameSound(!board.solo && top === selfId ? "game.win" : "game.podium");
       return;
     }
     if (question === null) {
@@ -129,16 +133,21 @@
     }
     if (board.stage === "question") {
       announce(`Question ${question.number} sur ${question.total} : ${question.text}`);
-      playGameSound("start");
+      playGameSound(question.number === 1 ? "game.start" : "trivia.question");
     } else if (board.stage === "reveal" && question.reveal !== null) {
       const right = question.choices[question.reveal.answer] ?? "";
       const verdict =
         question.yourChoice === null ? "Pas de réponse." : question.yourChoice === question.reveal.answer ? `Bonne réponse, plus ${mine?.gain ?? 0} points.` : "Mauvaise réponse.";
       announce(`Réponse : ${right}. ${amPlayer ? verdict : ""}`);
       if (amPlayer) {
-        playGameSound(question.yourChoice === null ? "draw" : question.yourChoice === question.reveal.answer ? "win" : "loss");
+        const right = question.yourChoice !== null && question.yourChoice === question.reveal.answer;
+        playGameSound(right ? "trivia.correct" : "trivia.wrong");
+        if (right && (mine?.streak ?? 0) >= STREAK_FROM) {
+          setTimeout(() => playGameSound("trivia.streak"), STREAK_DELAY_MS);
+        }
       }
     } else if (board.stage === "standings") {
+      playGameSound("trivia.leaderboard");
       announce(mine === null ? "Classement provisoire." : `Classement provisoire : vous êtes ${mine.rank === 1 ? "premier" : `${mine.rank}e`} avec ${mine.score} points.`);
     }
   }
@@ -161,7 +170,7 @@
     }
     untrack(() => {
       lastBeep = left;
-      playGameSound("low");
+      playGameSound(left === 5 ? "game.timer_low" : "game.countdown_tick");
     });
   });
 
@@ -186,7 +195,7 @@
     if (rejected !== null && rejected.sessionId === session.session_id && rejected.at >= mountedAt) {
       untrack(() => {
         notice = describeRejection(rejected);
-        playGameSound("illegal");
+        playGameSound("ui.error");
       });
     }
   });

@@ -14,8 +14,11 @@
     hexColor,
     readDetails,
     readableText,
+    shownBadges,
   } from "../../lib/profileView";
+  import type { ProfileBadge, RankedBadge } from "../../lib/profileView";
   import { app, chooseAvatarMotion } from "../../lib/store";
+  import RcordBadge from "../RcordBadge.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
 
   const MOTIONS: readonly { id: AvatarMotion; label: string }[] = [
@@ -33,6 +36,12 @@
   let accent = $state("#eb459e");
   let decoration = $state<string | null>(null);
   let games = $state<string[]>(Array.from({ length: GAMES_MAX }, () => ""));
+  let roleBadges = $state<ProfileBadge[]>([]);
+  let rankedBadges = $state<RankedBadge[]>([]);
+  let hideActivity = $state(false);
+  let hiding = $state(false);
+  let hideNotice = $state<string | null>(null);
+  let hideFailure = $state<string | null>(null);
 
   onMount(() => {
     void request<unknown>("GET", "/users/@me/profile")
@@ -47,6 +56,9 @@
           }
           decoration = details.avatar_decoration;
           games = Array.from({ length: GAMES_MAX }, (_, index) => details.showcase_games[index] ?? "");
+          roleBadges = shownBadges(details.badges, details.ranked_badges);
+          rankedBadges = details.ranked_badges;
+          hideActivity = details.hide_activity_badges === true;
         }
         loaded = true;
       })
@@ -77,6 +89,22 @@
       failure = "Le profil détaillé n'a pas pu être enregistré : vérifiez les champs.";
     } finally {
       busy = false;
+    }
+  }
+
+  async function chooseHidden(next: boolean): Promise<void> {
+    hiding = true;
+    hideNotice = null;
+    hideFailure = null;
+    try {
+      const raw = await request<unknown>("PATCH", "/users/@me/profile", { hide_activity_badges: next });
+      hideActivity = readDetails(raw)?.hide_activity_badges === true;
+      hideNotice = hideActivity ? "Badges d'activité masqués aux autres" : "Badges d'activité visibles";
+    } catch {
+      hideActivity = !next;
+      hideFailure = "Le réglage n'a pas pu être enregistré. Réessayez.";
+    } finally {
+      hiding = false;
     }
   }
 
@@ -190,6 +218,36 @@
   </fieldset>
 </form>
 
+<fieldset class="ui-section" id="settings-anchor-badges" disabled={!loaded} data-testid="profile-badges">
+  <legend>Badges</legend>
+  {#if roleBadges.length + rankedBadges.length > 0}
+    <ul class="medals" aria-label="Vos badges">
+      {#each roleBadges as badge (badge)}
+        <li><RcordBadge item={badge} size={32} /></li>
+      {/each}
+      {#each rankedBadges as entry (entry.kind)}
+        <li><RcordBadge item={entry} size={32} /></li>
+      {/each}
+    </ul>
+  {:else if loaded}
+    <p class="ui-hint" data-testid="profile-badges-empty">Aucun badge pour l'instant : le temps passé en vocal, en diffusion et en mini-jeux en fait gagner.</p>
+  {/if}
+  <RcordSwitch
+    bind:checked={hideActivity}
+    label="Masquer mes badges d'activité aux autres"
+    hint="Vocal, diffusion, mini-jeux et victoires : vous continuez de les voir, les autres ne voient que l'ancienneté et les rôles. Le temps reste compté par le serveur."
+    testid="profile-hide-activity"
+    disabled={hiding || !loaded}
+    onchange={(next) => void chooseHidden(next)}
+  />
+  {#if hideNotice}
+    <span class="ui-hint" role="status" data-testid="profile-hide-activity-saved">{hideNotice}</span>
+  {/if}
+  {#if hideFailure}
+    <p class="ui-alert danger" role="alert">{hideFailure}</p>
+  {/if}
+</fieldset>
+
 <fieldset class="ui-section" id="settings-anchor-avatar-motion">
   <legend>Animation des avatars et bannières</legend>
   <div class="chips" role="radiogroup" aria-label="Animation des GIF">
@@ -214,6 +272,14 @@
 </fieldset>
 
 <style>
+  .medals {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 0 0 8px;
+    padding: 0;
+    list-style: none;
+  }
   .details {
     display: contents;
   }

@@ -1,6 +1,7 @@
 pub mod activity_apps;
 pub mod activity_results;
 pub mod activity_stats;
+pub mod activity_time;
 pub mod applications;
 pub mod attachments;
 pub mod automations;
@@ -140,6 +141,8 @@ mod j52_tests;
 mod j53a_tests;
 #[cfg(test)]
 mod j54_tests;
+#[cfg(test)]
+mod j55_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

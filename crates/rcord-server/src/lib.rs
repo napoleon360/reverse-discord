@@ -1,4 +1,5 @@
 pub mod activities;
+pub mod activity_time;
 pub mod api;
 pub mod app;
 pub mod auth;

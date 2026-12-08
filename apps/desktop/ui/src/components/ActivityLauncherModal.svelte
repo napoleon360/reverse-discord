@@ -9,6 +9,8 @@
   import type { IconName } from "../lib/icons";
   import { DESKTOP } from "../lib/platform";
   import { app, connectVoice, selectVoiceChannel } from "../lib/store";
+  import { gameIconOf } from "../lib/gameIcons";
+  import GameIcon from "./GameIcon.svelte";
   import Icon from "./Icon.svelte";
 
   type Props = { place: ActivityPlace; onclose: () => void };
@@ -70,30 +72,6 @@
     }
     if (entry.activity_id === "rcord:watch") {
       return "play";
-    }
-    if (entry.activity_id === "rcord:chess") {
-      return "crown";
-    }
-    if (entry.activity_id === "rcord:connect4") {
-      return "grid";
-    }
-    if (entry.activity_id === "rcord:sketch") {
-      return "image";
-    }
-    if (entry.activity_id === "rcord:trivia") {
-      return "graduation";
-    }
-    if (entry.activity_id === "rcord:poker") {
-      return "cards";
-    }
-    if (entry.activity_id === "rcord:codenames") {
-      return "key";
-    }
-    if (entry.activity_id === "rcord:gartic") {
-      return "notebook";
-    }
-    if (entry.activity_id === "rcord:petitbac") {
-      return "file";
     }
     return entry.kind === "application" ? "sparkle" : "gamepad";
   }
@@ -343,12 +321,15 @@
           {#each shown as entry (entry.activity_id)}
             {@const blocked = blocker(entry)}
             {@const icon = entry.kind === "application" ? absoluteUrl(entry.icon_url) : null}
+            {@const gameMark = gameIconOf(entry.activity_id)}
             {@const verb = pending === entry.activity_id ? "Lancement…" : entry.launch === "panel" ? "Ouvrir" : "Lancer"}
             <li class="card" data-testid="activity-card" data-activity={entry.activity_id} data-kind={entry.kind}>
               <div class="top">
                 <span class="glyph" data-kind={entry.kind} aria-hidden="true">
                   {#if icon !== null}
                     <img src={icon} alt="" width="40" height="40" loading="lazy" />
+                  {:else if gameMark !== null}
+                    <GameIcon name={gameMark} size={22} />
                   {:else}
                     <Icon name={glyph(entry)} size={22} />
                   {/if}

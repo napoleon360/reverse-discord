@@ -213,6 +213,13 @@ pub struct Joined {
 
 pub type Evicted = Vec<(UserId, VoiceState)>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoiceSample {
+    pub user_id: UserId,
+    pub joined_at: Instant,
+    pub streaming: bool,
+}
+
 pub struct LapsedWhisper {
     pub user_id: UserId,
     pub scope: VoiceState,
@@ -651,6 +658,29 @@ impl VoiceRegistry {
 
     pub fn is_full(&self, user_id: UserId, channel_id: ChannelId, limit: usize) -> bool {
         self.table().full_for(user_id, channel_id, limit)
+    }
+
+    pub fn time_sample(&self) -> Vec<VoiceSample> {
+        let table = self.table();
+        let mut humans: HashMap<ChannelId, usize> = HashMap::new();
+        for state in table.states.values().filter(|state| !state.bot) {
+            *humans.entry(state.channel_id).or_default() += 1;
+        }
+        let mut sample: Vec<VoiceSample> = table
+            .states
+            .iter()
+            .filter(|(_, state)| !state.bot)
+            .filter(|(_, state)| humans.get(&state.channel_id).copied().unwrap_or(0) >= 2)
+            .filter(|(_, state)| !state.self_deaf && !state.server_deaf)
+            .map(|(seat, state)| VoiceSample {
+                user_id: seat.user_id,
+                joined_at: state.joined_at,
+                streaming: state.self_stream,
+            })
+            .collect();
+        sample.sort_by_key(|entry| entry.user_id);
+        sample.dedup_by_key(|entry| entry.user_id);
+        sample
     }
 
     pub fn occupancy(&self, channel_id: ChannelId) -> usize {
@@ -2583,6 +2613,36 @@ mod tests {
             rcord_proto::rest::ChannelType::Voice,
             Permissions::ADMINISTRATOR
         ));
+    }
+
+    #[test]
+    fn the_time_sample_counts_humans_together_with_their_headset_on() {
+        let registry = VoiceRegistry::default();
+        let robot = Admission {
+            moderation: FREE,
+            bot: true,
+            ..Admission::default()
+        };
+        registry
+            .join(user(70), room(LOBBY), robot, VoiceMode::Sfu, None, None)
+            .expect("bot seat");
+        join(&registry, 1, LOBBY);
+        assert!(registry.time_sample().is_empty());
+        join(&registry, 2, LOBBY);
+        join(&registry, 3, LOBBY);
+        join(&registry, 9, STAGE);
+        registry
+            .update(user(2), LOBBY, flags(false, false, true))
+            .expect("stream starts");
+        registry
+            .update(user(3), LOBBY, flags(true, true, false))
+            .expect("deafened");
+        let sample = registry.time_sample();
+        let counted: Vec<(UserId, bool)> = sample
+            .iter()
+            .map(|entry| (entry.user_id, entry.streaming))
+            .collect();
+        assert_eq!(counted, [(user(1), false), (user(2), true)]);
     }
 
     #[test]

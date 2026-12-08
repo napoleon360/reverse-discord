@@ -11,6 +11,7 @@
     potName,
     streetName,
   } from "../../lib/games/pokerView";
+  import GameIcon from "../GameIcon.svelte";
   import Icon from "../Icon.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
   import PokerCard from "./PokerCard.svelte";
@@ -185,7 +186,7 @@
       </ol>
       <p class="ui-hint">Le meilleur ensemble de 5 cartes parmi vos 2 cartes et les 5 du tableau compte. À combinaison égale, les cartes restantes départagent.</p>
     {:else}
-      <h4>Règles de la table</h4>
+      <h4 class="rules-title"><GameIcon name="rulebook" size={16} /> Règles de la table</h4>
       <ul class="rules" data-testid="poker-rules">
         <li>Texas Hold'em No Limit : vous pouvez miser tout votre tapis à tout moment.</li>
         <li>Relance minimale : au moins la dernière relance complète. Un tapis incomplet ne rouvre pas les enchères pour ceux qui ont déjà parlé.</li>
@@ -225,6 +226,11 @@
 </aside>
 
 <style>
+  .rules-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
   .side {
     display: flex;
     flex-direction: column;

@@ -101,6 +101,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     tokio::spawn(maintenance::run_periodic(state.clone()));
     tokio::spawn(crate::timers::run(state.clone()));
     tokio::spawn(gateway::activities::run(state.clone()));
+    tokio::spawn(crate::activity_time::run(state.clone()));
     api::activity_apps::refresh_quietly(&state).await;
     tokio::spawn(crate::feeds::run(state.clone()));
     tokio::spawn(crate::connections::activity::run(state.clone()));
@@ -190,6 +191,7 @@ pub async fn wind_down(state: &AppState, supervisor: Option<crate::supervisor::S
     if let Some(supervisor) = supervisor {
         supervisor.stop().await;
     }
+    crate::activity_time::checkpoint(state).await;
     crate::health::flush_server_errors(&state.db.pool).await;
 }
 
@@ -339,6 +341,27 @@ fn api_routes() -> Router<AppState> {
 }
 
 pub const UI_CONTENT_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.youtube-nocookie.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+pub const UI_SOUND_ROUTE: &str = "/assets/sounds/{file}";
+pub const UI_SOUND_CACHE: &str = "public, max-age=86400";
+pub const UI_SOUND_TYPES: [(&str, &str); 2] = [("webm", "audio/webm"), ("m4a", "audio/mp4")];
+
+pub fn ui_sound_type(file: &str) -> Option<&'static str> {
+    let (stem, extension) = file.rsplit_once('.')?;
+    let named = !stem.is_empty()
+        && !stem.starts_with('.')
+        && stem.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'.'
+        })
+        && !stem.contains("..");
+    if !named {
+        return None;
+    }
+    UI_SOUND_TYPES
+        .iter()
+        .find(|(known, _)| *known == extension)
+        .map(|(_, content_type)| *content_type)
+}
+
 pub const UI_STATIC_FILES: [(&str, &str, &str); 4] = [
     (
         "/manifest.webmanifest",
@@ -503,6 +526,21 @@ fn ui_routes(directory: PathBuf, state: AppState) -> Router {
             }),
         );
     }
+    let sounds = directory.join("assets").join("sounds");
+    router = router.route(
+        UI_SOUND_ROUTE,
+        get(move |RoutePath(file): RoutePath<String>| {
+            let sounds = sounds.clone();
+            async move {
+                match ui_sound_type(&file) {
+                    Some(content_type) => {
+                        ui_static_file(&sounds.join(&file), content_type, UI_SOUND_CACHE).await
+                    }
+                    None => StatusCode::NOT_FOUND.into_response(),
+                }
+            }
+        }),
+    );
     let files = ServeDir::new(directory)
         .append_index_html_on_directories(false)
         .fallback(get(page));
@@ -637,6 +675,26 @@ mod tests {
         assert!(page.find("og:title").expect("tag") < head_end);
         assert!(page.find("rcord-api").expect("meta") < head_end);
         assert!(page_with_head("<body></body>", "<meta />").starts_with("<meta />"));
+    }
+
+    #[test]
+    fn sounds_are_served_as_audio_with_a_daily_cache_and_only_by_their_plain_name() {
+        assert_eq!(ui_sound_type("call.incoming.webm"), Some("audio/webm"));
+        assert_eq!(ui_sound_type("poker.all_in.m4a"), Some("audio/mp4"));
+        assert_eq!(ui_sound_type("call.incoming.mp3"), None);
+        assert_eq!(ui_sound_type(".webm"), None);
+        assert_eq!(ui_sound_type("..webm"), None);
+        assert_eq!(ui_sound_type("a..b.webm"), None);
+        assert_eq!(ui_sound_type("Call.webm"), None);
+        assert_eq!(ui_sound_type("a/b.webm"), None);
+        assert_eq!(ui_sound_type("a%2fb.webm"), None);
+        assert_eq!(ui_sound_type("webm"), None);
+        let caddyfile = include_str!("../../../deploy/caddy/Caddyfile");
+        assert!(caddyfile.contains(&format!(
+            "header @sounds Cache-Control \"{UI_SOUND_CACHE}\""
+        )));
+        assert!(caddyfile.contains("header @soundwebm >Content-Type \"audio/webm\""));
+        assert!(caddyfile.contains("header @soundm4a >Content-Type \"audio/mp4\""));
     }
 
     #[test]

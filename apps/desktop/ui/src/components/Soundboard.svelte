@@ -138,7 +138,7 @@
             aria-busy={busy === sound.id}
             onclick={() => void play(sound.id, { sound })}
           >
-            <span class="emoji" aria-hidden="true">{sound.emoji ?? "🔊"}</span>
+            <span class="emoji" aria-hidden="true">{#if sound.emoji}{sound.emoji}{:else}<Icon name="volume" size={18} />{/if}</span>
             <span class="name">{sound.name}</span>
           </button>
           {#if removable(sound)}
@@ -251,7 +251,9 @@
     background-color: var(--bg-success-soft);
   }
   .emoji {
+    display: inline-flex;
     flex: none;
+    align-items: center;
     font-size: 0.9375rem;
   }
   .name {

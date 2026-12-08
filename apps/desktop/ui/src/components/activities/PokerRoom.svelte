@@ -6,7 +6,7 @@
   import { saveBlob } from "../../lib/download";
   import { displayName } from "../../lib/format";
   import { gameMuted, playGameSound, setGameMuted, unlockGameAudio } from "../../lib/games/gameSounds";
-  import type { GameSound } from "../../lib/games/gameSounds";
+  import type { SoundId } from "../../lib/audio/soundManifest";
   import { countdown, describeRejection, gameRecords, gameRejection } from "../../lib/games/gameSync";
   import type { GameRejection } from "../../lib/games/gameSync";
   import type { PokerPrefs, Ranked } from "../../lib/games/pokerView";
@@ -47,6 +47,7 @@
     log: number;
     toAct: number | null;
     out: number | null;
+    level: number;
   };
 
   let { session, compact }: Props = $props();
@@ -166,14 +167,17 @@
     announce("Historique enregistré sur votre appareil.");
   }
 
-  function soundFor(act: string): GameSound | null {
+  function soundFor(act: string): SoundId | null {
     if (act === "check") {
-      return "knock";
+      return "poker.check";
     }
     if (act === "fold") {
-      return "fold";
+      return "poker.fold";
     }
-    return act === "call" || act === "bet" || act === "raise" || act === "all_in" ? "chips" : null;
+    if (act === "all_in") {
+      return "poker.all_in";
+    }
+    return act === "call" || act === "bet" || act === "raise" ? "poker.chips" : null;
   }
 
   function react(previous: Snapshot, next: Snapshot): void {
@@ -181,14 +185,14 @@
       return;
     }
     const lines: string[] = [];
-    let sound: GameSound | null = null;
+    let sound: SoundId | null = null;
     if (next.phase === "match_over" && previous.phase !== "match_over") {
       const top = board.ranking[0] ?? null;
       lines.push(top === null ? "Partie terminée." : `Partie terminée : ${top.seat === you ? "vous remportez" : `${rankedName(top)} remporte`} la table.`);
-      sound = top !== null && top.seat === you ? "win" : you !== null ? "loss" : "draw";
+      sound = top !== null && top.seat === you ? "game.win" : you !== null ? "game.lose" : "game.podium";
     } else if (next.match !== previous.match && next.phase === "playing") {
       lines.push("La partie commence.");
-      sound = "start";
+      sound = "game.start";
     }
     if (hand !== null && next.phase === "playing") {
       if (next.hand !== previous.hand) {
@@ -196,12 +200,12 @@
         if (mine?.cards !== null && mine?.cards !== undefined && mine.cards.length > 0) {
           lines.push(`Vos cartes : ${cardsName(mine.cards)}.`);
         }
-        sound = sound ?? "deal";
+        sound = sound ?? (next.level > previous.level && previous.level > 0 ? "poker.blinds_up" : "poker.deal");
       } else {
         if (next.street !== previous.street && hand.board.length > 0) {
           const fresh = next.street === "flop" ? hand.board.slice(0, 3) : hand.board.slice(-1);
           lines.push(`${streetName(hand.street)} : ${cardsName(fresh)}.`);
-          sound = sound ?? "deal";
+          sound = sound ?? "poker.flip";
         }
         if (next.log > previous.log) {
           const entry = hand.log[hand.log.length - 1];
@@ -217,17 +221,17 @@
             lines.push(`${names} : ${chips(pot.amount)}${label !== undefined ? `, ${label}` : ""}.`);
           }
           const won = you === null ? 0 : wonBy(hand.result, you);
-          sound = won > 0 ? "win" : mine?.inHand === true && !mine.folded && !hand.result.uncontested ? "loss" : "chips";
+          sound = won > 0 ? "poker.pot_win" : "poker.chips";
         }
       }
       if (next.toAct === you && you !== null && (previous.toAct !== you || next.hand !== previous.hand) && legal !== null) {
         lines.push(legal.call !== null ? `À vous de jouer : ${chips(legal.call)} à suivre.` : "À vous de jouer : parole possible.");
-        sound = "turn";
+        sound = "game.your_turn";
       }
     }
     if (next.out !== null && previous.out === null) {
       lines.push(`Vous êtes éliminé à la ${rankLabel(next.out)} place : vous suivez la suite en spectateur.`);
-      sound = "loss";
+      sound = "poker.eliminated";
     }
     if (lines.length > 0) {
       announce(lines.join(" "));
@@ -247,6 +251,7 @@
       log: hand?.log.length ?? 0,
       toAct: hand?.stage === "betting" ? hand.toAct : null,
       out: mine?.out ?? null,
+      level: board?.blinds.level ?? 0,
     };
     untrack(() => {
       if (last !== null) {
@@ -263,7 +268,7 @@
     }
     untrack(() => {
       lastBeep = left;
-      playGameSound("low");
+      playGameSound(left === 5 ? "game.timer_low" : "game.countdown_tick");
     });
   });
 
@@ -288,7 +293,7 @@
     if (rejected !== null && rejected.sessionId === session.session_id && rejected.at >= mountedAt) {
       untrack(() => {
         notice = describe(rejected);
-        playGameSound("illegal");
+        playGameSound("ui.error");
       });
     }
   });

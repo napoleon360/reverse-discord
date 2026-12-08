@@ -34,7 +34,7 @@ import {
   routeCommand,
 } from "../src/lib/natives.ts";
 import type { DiagnosticsInput, NativeBinding } from "../src/lib/natives.ts";
-import { SOUND_EVENTS } from "../src/lib/soundfx.ts";
+import { SOUND_MANIFEST } from "../src/lib/audio/soundManifest.ts";
 import { NATIVES_CARD, RCORD_CARD, SETTINGS_CARD, tourAfter, tourCards } from "../src/lib/welcomeTour.ts";
 
 const SRC = fileURLToPath(new URL("../src", import.meta.url));
@@ -317,7 +317,7 @@ test("the tour presents rcord, then the official bot or the built-in commands, t
 });
 
 test("the client keeps no companion code, no timer sound and no html sink in its new surfaces", () => {
-  assert.ok(!(SOUND_EVENTS as readonly string[]).includes("timer"));
+  assert.ok(!Object.keys(SOUND_MANIFEST).some((id) => id.endsWith(".timer")));
   const leftovers: string[] = [];
   for (const path of sourcesUnder(SRC)) {
     const text = readFileSync(path, "utf8");

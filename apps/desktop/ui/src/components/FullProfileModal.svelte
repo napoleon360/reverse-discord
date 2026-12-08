@@ -12,7 +12,6 @@
   import { openFullProfile } from "../lib/profileModal";
   import type { FullProfileTarget } from "../lib/profileModal";
   import {
-    BADGE_LABELS,
     NICKNAME_MAX,
     NOTE_SAVE_DELAY_MS,
     RECENT_LABELS,
@@ -21,10 +20,11 @@
     hexColor,
     readDetails,
     readableText,
+    shownBadges,
     sinceLabel,
     themeGradient,
   } from "../lib/profileView";
-  import type { ProfileBadge, ProfileDetails } from "../lib/profileView";
+  import type { ProfileBadge, ProfileDetails, RankedBadge } from "../lib/profileView";
   import { activeStatus } from "../lib/richPresence";
   import { NOTE_MAX, mutualTabLabel } from "../lib/socialView";
   import {
@@ -44,7 +44,7 @@
   import ActivityCard from "./ActivityCard.svelte";
   import Icon from "./Icon.svelte";
   import ProfileConnections from "./ProfileConnections.svelte";
-  import type { IconName } from "../lib/icons";
+  import RcordBadge from "./RcordBadge.svelte";
 
   type Props = { target: FullProfileTarget; onclose: () => void };
   type Tab = "about" | "activity" | "guilds" | "friends";
@@ -54,13 +54,6 @@
     idle: "Absent",
     dnd: "Ne pas déranger",
     offline: "Hors ligne",
-  };
-  const BADGE_ICONS: Record<ProfileBadge, IconName> = {
-    system: "shield-check",
-    official: "verified",
-    bot: "server",
-    active_developer: "keyboard",
-    long_time_member: "clock",
   };
   let { target, onclose }: Props = $props();
 
@@ -111,7 +104,8 @@
   const theme = $derived(details?.theme ?? null);
   const primary = $derived(theme === null ? accentColor(userId) : hexColor(theme.primary));
   const textColor = $derived(theme === null ? null : readableText(theme.primary));
-  const badges = $derived<ProfileBadge[]>(details?.badges ?? []);
+  const badges = $derived<ProfileBadge[]>(shownBadges(details?.badges ?? [], details?.ranked_badges ?? []));
+  const ranked = $derived<RankedBadge[]>(details?.ranked_badges ?? []);
   const guildName = $derived(
     guildId === null ? null : ($app.guilds.find((guild) => guild.id === guildId)?.name ?? null),
   );
@@ -330,7 +324,7 @@
             {initials(name)}
           {/if}
         </span>
-        <span class="dot {presence}" title={PRESENCE_LABELS[presence]}></span>
+        <span class="dot rcord-presence {presence}" title={PRESENCE_LABELS[presence]}></span>
       </div>
       <div class="actions">
           {#if self}
@@ -425,12 +419,16 @@
     <div class="card">
       <div class="identity">
         <h2 id="full-profile-name" data-testid="full-profile-name">{name}</h2>
-        {#if badges.length > 0}
+        {#if badges.length + ranked.length > 0}
           <ul class="badges" aria-label="Badges">
             {#each badges as badge (badge)}
-              <li class="badge {badge}" title={BADGE_LABELS[badge]} data-testid="full-profile-badge" data-badge={badge}>
-                <Icon name={BADGE_ICONS[badge]} size={14} />
-                <span>{BADGE_LABELS[badge]}</span>
+              <li data-testid="full-profile-badge" data-badge={badge}>
+                <RcordBadge item={badge} size={22} />
+              </li>
+            {/each}
+            {#each ranked as entry (entry.kind)}
+              <li data-testid="full-profile-ranked" data-kind={entry.kind} data-tier={entry.tier}>
+                <RcordBadge item={entry} size={22} />
               </li>
             {/each}
           </ul>
@@ -816,19 +814,20 @@
     z-index: 2;
     width: 26px;
     height: 26px;
-    border: 5px solid var(--bg-floating, #1e1f22);
+    border: 5px solid var(--presence-cutout);
     border-radius: 50%;
     box-sizing: border-box;
-    background-color: var(--status-offline, #80848e);
+    background-color: var(--status-offline);
+    --presence-cutout: var(--bg-floating);
   }
   .dot.online {
-    background-color: var(--status-online, #23a55a);
+    background-color: var(--status-online);
   }
   .dot.idle {
-    background-color: var(--status-idle, #f0b232);
+    background-color: var(--status-idle);
   }
   .dot.dnd {
-    background-color: var(--status-dnd, #f23f43);
+    background-color: var(--status-dnd);
   }
   .actions {
     display: flex;
@@ -874,41 +873,12 @@
   .badges {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 2px;
     margin: 0;
-    padding: 4px 6px;
+    padding: 2px 4px;
     border-radius: var(--radius-md);
     background-color: var(--bg-secondary, rgb(0 0 0 / 30%));
     list-style: none;
-  }
-  .badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 6px;
-    border-radius: var(--radius-pill, 999px);
-    font-size: 0.75rem;
-    font-weight: 700;
-  }
-  .badge.system {
-    background-color: #4f46e5;
-    color: #fff;
-  }
-  .badge.official {
-    background-color: var(--rcord-accent);
-    color: var(--rcord-text-on-accent);
-  }
-  .badge.bot {
-    background-color: #5865f2;
-    color: #fff;
-  }
-  .badge.active_developer {
-    background-color: #166534;
-    color: #fff;
-  }
-  .badge.long_time_member {
-    background-color: #92400e;
-    color: #fff;
   }
   .handle {
     display: flex;
