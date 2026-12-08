@@ -81,7 +81,7 @@ function roleRefusal(failure: unknown): string {
       return "Ce rôle est géré par une application : il ne peut pas être attribué à la main.";
     }
     if (failure.status === 403) {
-      return "Vous ne pouvez pas modifier ce rôle pour ce membre : il est au même rang que vous ou au-dessus.";
+      return "Modification refusée : ce rôle ou ce membre est au même rang que vous ou au-dessus, le rôle donne une permission que vous n'avez pas, ou vous ne pouvez plus gérer les rôles.";
     }
     if (failure.status === 404) {
       return "Ce membre ou ce rôle n'existe plus.";
