@@ -329,6 +329,9 @@ test("a themed panel stays at 4.5:1 over every effect colour as well as over the
   for (const file of ["../src/components/MemberPopout.svelte", "../src/components/FullProfileModal.svelte"]) {
     assert.match(source(file), /themedPalette\(theme\.primary, theme\.accent, effectColors\(cosmetics\?\.profile_effect\)\)/, file);
   }
+  const editor = source("../src/components/settings/CosmeticsEditor.svelte");
+  assert.match(editor, /const over = \$derived\(effectColors\(shown\.profile_effect\)\);/);
+  assert.equal(editor.match(/themedPalette\([^)]*\)/g)?.filter((call) => call.endsWith(", over)")).length, 2);
 });
 
 test("a voice row is named by its own text so the visible timer never contradicts its accessible name", () => {

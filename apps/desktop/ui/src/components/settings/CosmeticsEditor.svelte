@@ -3,7 +3,7 @@
   import { AA_BODY, formatRatio, hexOfColor, parseHex, themedPalette } from "../../lib/contrast";
   import { decorationUrl, effectUrl, nameplateUrl, plateVeilFor } from "../../lib/cosmeticIds";
   import type { CosmeticDraft, Cosmetics } from "../../lib/cosmeticIds";
-  import { DECORATION_ITEMS, EFFECT_ITEMS, NAMEPLATE_ITEMS, THEME_PRESETS } from "../../lib/cosmetics";
+  import { DECORATION_ITEMS, EFFECT_ITEMS, NAMEPLATE_ITEMS, THEME_PRESETS, effectColors } from "../../lib/cosmetics";
   import { accentColor, initials } from "../../lib/format";
   import { profileFrozen } from "../../lib/profileMotion";
   import RcordSwitch from "../RcordSwitch.svelte";
@@ -31,8 +31,9 @@
     profile_effect: draft.profile_effect ?? inherited?.profile_effect ?? null,
     nameplate: draft.nameplate ?? inherited?.nameplate ?? null,
   });
-  const palette = $derived(draft.theme === null ? null : themedPalette(draft.theme.primary, draft.theme.accent));
-  const shownPalette = $derived(shown.theme === null ? null : themedPalette(shown.theme.primary, shown.theme.accent));
+  const over = $derived(effectColors(shown.profile_effect));
+  const palette = $derived(draft.theme === null ? null : themedPalette(draft.theme.primary, draft.theme.accent, over));
+  const shownPalette = $derived(shown.theme === null ? null : themedPalette(shown.theme.primary, shown.theme.accent, over));
   const decoration = $derived(shown.avatar_decoration === null ? null : decorationUrl(shown.avatar_decoration, $profileFrozen));
   const effect = $derived(shown.profile_effect === null ? null : effectUrl(shown.profile_effect, $profileFrozen));
   const plate = $derived(shown.nameplate === null ? null : nameplateUrl(shown.nameplate));
