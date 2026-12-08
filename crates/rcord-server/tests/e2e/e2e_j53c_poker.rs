@@ -621,7 +621,16 @@ async fn four_players_and_a_spectator_play_to_the_last_stack_without_seeing_a_hi
         if mine["board"]["hand"]["legal"].is_null() || hand_no(&mine) != number {
             continue;
         }
-        let kind = if number == 1 { "fold" } else { "all_in" };
+        let legal = &mine["board"]["hand"]["legal"];
+        let kind = if number == 1 {
+            "fold"
+        } else if !legal["all_in"].is_null() {
+            "all_in"
+        } else if !legal["call"].is_null() {
+            "call"
+        } else {
+            "check"
+        };
         peers[index]
             .act(session_id, json!({ "type": "act", "kind": kind }))
             .await;
