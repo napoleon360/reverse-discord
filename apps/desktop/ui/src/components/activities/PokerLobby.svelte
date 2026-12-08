@@ -117,7 +117,7 @@
       <ul class="bots" data-testid="poker-lobby-bots">
         {#each options.bots as level, index (index)}
           <li data-testid="poker-bot-row" data-level={level}>
-            <span class="name">Robot {index + 1}</span>
+            <span class="name"><span class="bot-mark"><Icon name="bot" size={14} /></span>Robot {index + 1}</span>
             {#if editable}
               <span class="pick">
                 <RcordSelect
@@ -337,6 +337,12 @@
     color: var(--rcord-text-normal);
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .bot-mark {
+    display: inline-flex;
+    margin-right: 4px;
+    color: var(--rcord-text-muted);
+    vertical-align: -2px;
   }
   .bots .name {
     flex: none;

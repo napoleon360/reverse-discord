@@ -127,6 +127,20 @@ test("every mini-game has its own icon on the 24-unit grid, plus trophy, spectat
   assert.equal(drawings.size, Object.keys(GAME_ICONS).length);
 });
 
+test("game screens show the rulebook, the robot, the hourglass and the rematch icons", () => {
+  const uses: [string, RegExp][] = [
+    ["components/activities/PokerSide.svelte", /<GameIcon name="rulebook"/],
+    ["components/activities/GameRoom.svelte", /view\.bot\?\.seat === seat\}<span class="bot-mark"[^>]*><Icon name="bot"/],
+    ["components/activities/PokerLobby.svelte", /<Icon name="bot"/],
+    ["components/activities/CodenamesRoom.svelte", /<Icon name="bot"/],
+    ["components/activities/CodenamesRoom.svelte", /<Icon name="hourglass"/],
+    ["components/activities/GameResultCard.svelte", /<Icon name="replay"/],
+  ];
+  for (const [file, pattern] of uses) {
+    assert.match(source(file), pattern, file);
+  }
+});
+
 test("every cut state ends with the shared slash, drawn once, and actions keep their own shape", () => {
   const cut = Object.entries(ICONS).filter(([, outlines]) => (outlines as readonly string[]).includes(SLASH));
   const names = cut.map(([name]) => name).sort();

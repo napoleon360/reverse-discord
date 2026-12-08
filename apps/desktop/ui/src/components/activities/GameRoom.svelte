@@ -272,7 +272,7 @@
                 <span class="ui-badge" class:dark={whiteSeat !== seat}>{sideOf(seat)}</span>
               {/if}
               <span class="who">
-                <span class="name">{names[seat]}{view.you === seat ? " (vous)" : ""}</span>
+                <span class="name">{#if view.bot?.seat === seat}<span class="bot-mark" data-testid="game-bot-mark"><Icon name="bot" size={14} /></span>{/if}{names[seat]}{view.you === seat ? " (vous)" : ""}</span>
                 {#if view.bot?.seat === seat && view.thinking && view.phase === "playing"}
                   <span class="turn-tag" data-testid="game-bot-thinking">Réfléchit…</span>
                 {:else if turnSeat === seat}
@@ -472,6 +472,12 @@
     font-weight: var(--rcord-font-weight-semibold);
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .bot-mark {
+    display: inline-flex;
+    margin-right: 4px;
+    color: var(--rcord-text-muted);
+    vertical-align: -2px;
   }
   .turn-tag {
     color: var(--rcord-text-accent);
