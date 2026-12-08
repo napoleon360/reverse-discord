@@ -1,6 +1,6 @@
 import { get } from "svelte/store";
-import * as api from "./api";
-import type { Id, SearchFilters, SearchSort } from "./api";
+import * as api from "./apiAll";
+import type { Id, SearchFilters, SearchSort } from "./apiAll";
 import { displayName } from "./format";
 import { filtersOf, parseTyped } from "./searchTokens";
 import { app, closedDmSearch, run } from "./store";

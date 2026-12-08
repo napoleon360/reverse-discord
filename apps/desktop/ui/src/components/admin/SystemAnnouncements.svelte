@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { ApiError, listAdminUsers } from "../../lib/api";
-  import type { AdminUser } from "../../lib/api";
+  import { ApiError, listAdminUsers } from "../../lib/apiAll";
+  import type { AdminUser } from "../../lib/apiAll";
   import { displayName, formatDate } from "../../lib/format";
   import { PLAIN_CONTEXT } from "../../lib/markdown";
   import { listAnnouncements, publishAnnouncement } from "../../lib/systemApi";

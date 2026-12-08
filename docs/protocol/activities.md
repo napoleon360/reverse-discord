@@ -65,7 +65,7 @@ Le résumé de salon (`ActivitySummary`) ne porte que `session_id`, `activity_id
 
 - Une personne expulsée, bannie, exclue temporairement, qui perd `VIEW_CHANNEL`, qui quitte le serveur ou le groupe, qui est bloquée (MP) ou qui quitte le salon vocal d’une session vocale est retirée aussitôt : elle reçoit `ACTIVITY_SESSION_DELETE` (`reason: "removed"`), les autres `ACTIVITY_SESSION_UPDATE`.
 - Un participant dont la dernière connexion gateway tombe passe `connected: false`. S’il revient dans les 30 s (`RESUME` ou nouvelle connexion), il retrouve sa place ; sinon il est retiré.
-- Si l’hôte part ou se déconnecte, le plus ancien joueur connecté devient hôte aussitôt (à défaut, le plus ancien spectateur connecté). Si personne d’autre n’est connecté, l’hôte garde son rôle pendant la grâce ; à son terme les places perdues sont retirées et la session, vide, se ferme (`host_left` si l’hôte en était le dernier membre, `empty` sinon).
+- Si l’hôte part volontairement (départ de la session, ou sortie du salon vocal alors qu’il est toujours en ligne), le plus ancien joueur connecté devient hôte aussitôt (à défaut, le plus ancien spectateur connecté). S’il se déconnecte, il garde `host_id` pendant toute la grâce de 30 s : un F5 ou un `RESUME` dans ce délai lui rend sa place d’hôte intacte, et personne ne peut se l’attribuer entre-temps. À l’expiration de la grâce, sa place est retirée et l’hôte passe au plus ancien joueur connecté ; si personne d’autre n’est assis, la session, vide, se ferme (`host_left` si l’hôte en était le dernier membre, `empty` sinon) (J55-HS-b).
 - Un salon, un serveur ou une conversation supprimés ferment leurs sessions (`channel_closed`). Une application révoquée ferme les siennes (`revoked`).
 
 ## 2. REST

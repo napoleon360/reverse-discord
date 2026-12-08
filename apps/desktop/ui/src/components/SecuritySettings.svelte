@@ -5,17 +5,8 @@
   import { compactCode, formatDate } from "../lib/format";
   import { qrMatrix, qrPath } from "../lib/qrcode";
   import type { QrPath } from "../lib/qrcode";
-  import {
-    app,
-    disableTotp,
-    enableTotp,
-    exportAccountData,
-    fetchSessions,
-    regenerateBackupCodes,
-    revokeOtherSessions,
-    revokeSession,
-    setupTotp,
-  } from "../lib/store";
+  import { app, disableTotp, enableTotp, regenerateBackupCodes, revokeOtherSessions, revokeSession, setupTotp } from "../lib/store";
+  import { exportAccountData, fetchSessions } from "../lib/accountActions";
   import { describeDevice } from "../lib/useragent";
   import Icon from "./Icon.svelte";
 

@@ -6,7 +6,8 @@
   import { displayName } from "../lib/format";
   import { onDispatch, whiteboardPanel } from "../lib/panels";
   import type { BoardTarget } from "../lib/panels";
-  import { app, findUser, sendGatewayOp } from "../lib/store";
+  import { app, findUser } from "../lib/store";
+  import { sendGatewayOp } from "../lib/sharedActions";
   import {
     BoardModel,
     CURSOR_MS,

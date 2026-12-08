@@ -1,22 +1,16 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { focusTrap } from "../lib/a11y";
-  import * as api from "../lib/api";
-  import type { AuditLogEntry, Id, User } from "../lib/api";
+  import * as api from "../lib/apiAll";
+  import type { AuditLogEntry, Id, User } from "../lib/apiAll";
   import { escapeLayer } from "../lib/escapeStack";
   import { displayName, formatDate } from "../lib/format";
   import { banMember, kickMember, timeoutMember } from "../lib/moderation";
   import type { VoiceToolsView } from "../lib/panels";
   import { VIEW_AUDIT_LOG, grants } from "../lib/permissions";
   import { safetyFor } from "../lib/secretDm";
-  import {
-    app,
-    findUser,
-    guildPermissions,
-    memberModerationRights,
-    rolesOf,
-    timeoutEnd,
-  } from "../lib/store";
+  import { app, findUser, guildPermissions, rolesOf, timeoutEnd } from "../lib/store";
+  import { memberModerationRights } from "../lib/sharedActions";
   import { pushToast } from "../lib/toasts";
   import { rawDump, sampleLinks } from "../lib/voiceDiagnostics";
   import { sessionCode, sessionDigest } from "../lib/voiceStats";

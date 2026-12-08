@@ -10,7 +10,8 @@
     boundedSetting,
     formatSlowmode,
   } from "../lib/channelSettings";
-  import { app, editChannel } from "../lib/store";
+  import { app } from "../lib/store";
+  import { editChannel } from "../lib/guildActions";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
   import RcordSwitch from "./RcordSwitch.svelte";

@@ -6,7 +6,8 @@
   import { displayName } from "../../lib/format";
   import { MANAGE_GUILD, grants } from "../../lib/permissions";
   import type { GuildSection } from "../../lib/settingsTree";
-  import { app, canModerateGuild, findUser, guildPermissions } from "../../lib/store";
+  import { app, findUser, guildPermissions } from "../../lib/store";
+  import { canModerateGuild } from "../../lib/guildActions";
 
   type Props = { guildId: Id; onsection: (section: GuildSection) => void };
 

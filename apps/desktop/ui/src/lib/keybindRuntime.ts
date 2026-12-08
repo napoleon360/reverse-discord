@@ -11,16 +11,9 @@ import {
 } from "./customKeybinds";
 import type { CustomKeybind } from "./customKeybinds";
 import { DESKTOP } from "./platform";
-import {
-  app,
-  endCamera,
-  holdPushToTalk,
-  loadSounds,
-  playSound,
-  startCamera,
-  toggleDeafen,
-  toggleMute,
-} from "./store";
+import { app, endCamera, playSound, startCamera, toggleDeafen, toggleMute } from "./store";
+import { holdPushToTalk } from "./voiceActions";
+import { loadSounds } from "./sharedActions";
 import { togglePrioritySpeaking } from "./prioritySpeaker";
 
 export type SaveOutcome = { ok: true } | { ok: false; text: string };

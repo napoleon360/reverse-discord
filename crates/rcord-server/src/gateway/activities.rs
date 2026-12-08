@@ -493,11 +493,7 @@ impl Live {
     }
 
     fn elect(&mut self) -> bool {
-        let host_present = self
-            .seats
-            .iter()
-            .any(|seat| seat.user_id == self.host_id && seat.connected);
-        if host_present {
+        if self.seat(self.host_id).is_some() {
             return false;
         }
         let connected = |role: ActivityRole| {
@@ -506,16 +502,9 @@ impl Live {
                 .find(|seat| seat.connected && seat.role == role)
                 .map(|seat| seat.user_id)
         };
-        let host_seated = self.seat(self.host_id).is_some();
         let heir = connected(ActivityRole::Player)
             .or_else(|| connected(ActivityRole::Spectator))
-            .or_else(|| {
-                if host_seated {
-                    None
-                } else {
-                    self.seats.first().map(|seat| seat.user_id)
-                }
-            });
+            .or_else(|| self.seats.first().map(|seat| seat.user_id));
         match heir {
             Some(heir) if heir != self.host_id => {
                 self.host_id = heir;
@@ -1887,7 +1876,7 @@ mod tests {
     }
 
     #[test]
-    fn the_host_seat_passes_on_when_the_host_leaves_or_drops() {
+    fn the_host_seat_waits_out_the_grace_then_passes_on() {
         let hub = ActivityHub::with_grace(Duration::from_secs(30));
         hub.launch(launch(FIRST, HOST)).expect("launch");
         hub.join(FIRST, BOB, ActivityRole::Spectator, None, 101)
@@ -1897,7 +1886,7 @@ mod tests {
         let start = Instant::now();
         let dropped = hub.disconnected(HOST, start);
         let session = session_of(&dropped);
-        assert_eq!(session.host_id, CAROL, "a connected player comes first");
+        assert_eq!(session.host_id, HOST, "a drop is not a departure");
         assert!(session
             .participants
             .iter()
@@ -1905,14 +1894,22 @@ mod tests {
         assert!(hub.sweep(start + Duration::from_secs(29), IDLE).is_empty());
         let back = hub.reconnected(HOST, start + Duration::from_secs(29));
         let session = session_of(&back);
-        assert_eq!(session.host_id, CAROL, "the seat is not handed back");
+        assert_eq!(session.host_id, HOST);
         assert!(session.participants.iter().all(|seat| seat.connected));
         assert!(hub.sweep(start + Duration::from_secs(120), IDLE).is_empty());
 
+        hub.disconnected(HOST, start + Duration::from_secs(130));
+        assert!(hub.sweep(start + Duration::from_secs(159), IDLE).is_empty());
+        let expired = hub.sweep(start + Duration::from_secs(160), IDLE);
+        assert_eq!(removed(&expired), [HOST]);
+        assert_eq!(
+            session_of(&expired).host_id,
+            CAROL,
+            "a connected player comes first"
+        );
+
         let left = hub.leave(FIRST, CAROL);
         assert_eq!(removed(&left), [CAROL]);
-        assert_eq!(session_of(&left).host_id, HOST);
-        let left = hub.leave(FIRST, HOST);
         assert_eq!(session_of(&left).host_id, BOB, "a spectator inherits last");
         let last = hub.leave(FIRST, BOB);
         assert_eq!(closed(&last), Some(ActivityEnd::Empty));
@@ -2187,7 +2184,10 @@ mod tests {
         let dropped = hub.settle_voice(now, |_, user| user != HOST, |user| user != HOST);
         assert!(removed(&dropped).is_empty());
         let session = session_of(&dropped);
-        assert_eq!(session.host_id, CAROL);
+        assert_eq!(
+            session.host_id, HOST,
+            "the host keeps the seat during the grace"
+        );
         assert!(session
             .participants
             .iter()
@@ -2208,7 +2208,55 @@ mod tests {
         );
         let expired = hub.sweep(now + Duration::from_secs(36), IDLE);
         assert_eq!(removed(&expired), [HOST]);
+        assert_eq!(
+            session_of(&expired).host_id,
+            CAROL,
+            "handed over once the grace ends"
+        );
         assert!(hub.is_voice_bound(FIRST));
+    }
+
+    #[test]
+    fn a_host_who_reloads_within_the_grace_keeps_the_host_seat() {
+        let hub = ActivityHub::with_grace(Duration::from_secs(30));
+        let mut voice = launch(FIRST, HOST);
+        voice.voice = true;
+        hub.launch(voice).expect("launch");
+        hub.join(FIRST, BOB, ActivityRole::Player, None, 101)
+            .expect("bob");
+        let start = Instant::now();
+        let gone = hub.settle_voice(start, |_, user| user != HOST, |user| user != HOST);
+        assert_eq!(session_of(&gone).host_id, HOST);
+        let claim = UpdateActivityRequest {
+            host_id: Some(BOB),
+            ..UpdateActivityRequest::default()
+        };
+        assert_eq!(
+            hub.update(FIRST, BOB, false, &claim).err(),
+            Some(UpdateRefusal::NotHost),
+            "nobody takes the seat while the host may come back"
+        );
+        assert!(hub.sweep(start + Duration::from_secs(29), IDLE).is_empty());
+        let back = hub.settle_voice(start + Duration::from_secs(29), |_, _| true, |_| true);
+        let session = session_of(&back);
+        assert_eq!(
+            session.host_id, HOST,
+            "F5 and RESUME give the seat back untouched"
+        );
+        assert!(session.participants.iter().all(|seat| seat.connected));
+        assert!(hub.sweep(start + Duration::from_secs(90), IDLE).is_empty());
+
+        let quit = hub.settle_voice(
+            start + Duration::from_secs(91),
+            |_, user| user != HOST,
+            |_| true,
+        );
+        assert_eq!(
+            removed(&quit),
+            [HOST],
+            "leaving the channel on purpose is not a drop"
+        );
+        assert_eq!(session_of(&quit).host_id, BOB);
     }
 
     fn chess_launch() -> Launch {

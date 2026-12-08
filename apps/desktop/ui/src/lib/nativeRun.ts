@@ -1,6 +1,6 @@
 import { get } from "svelte/store";
-import { ApiError, idSegment, request, updateStatus } from "./api";
-import type { DmMessage, Id } from "./api";
+import { ApiError, idSegment, request, updateStatus } from "./apiAll";
+import type { DmMessage, Id } from "./apiAll";
 import { displayNow } from "./displayPrefs";
 import { localeTag } from "./format";
 import { nativeDialog } from "./nativeDialog";
@@ -21,7 +21,8 @@ import {
 } from "./natives";
 import type { DiagnosticsInput } from "./natives";
 import { DESKTOP } from "./platform";
-import { app, gatewayLatency, richOf, setPresenceStatus } from "./store";
+import { app, setPresenceStatus } from "./store";
+import { gatewayLatency, richOf } from "./sharedActions";
 import { instanceStatus } from "./systemApi";
 import { formatTimestamp } from "./timestamps";
 import { pushToast } from "./toasts";

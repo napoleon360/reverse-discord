@@ -53,7 +53,7 @@ fn everything(guild: Option<GuildId>) -> DetailsView {
 async fn migration_0036_adds_profile_columns_and_tables() {
     let db = seeded().await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 54);
+    assert_eq!(crate::pool::latest_migration(), 55);
     let basics = full_profile::basics(pool, ALICE)
         .await
         .expect("basics")
@@ -104,6 +104,7 @@ async fn profile_details_are_updated_and_read_back() {
             avatar_decoration: Some(Some("neon")),
             showcase_games: Some(&games),
             hide_activity_badges: None,
+            ..DetailsChanges::default()
         },
     )
     .await
@@ -160,6 +161,8 @@ async fn badges_follow_the_account_kind_age_and_applications() {
         pronouns: None,
         theme: None,
         avatar_decoration: None,
+        profile_effect: None,
+        nameplate: None,
         created_at: NOW - LONG_TIME_MEMBER_SECS + 10,
         bot: false,
         system: false,

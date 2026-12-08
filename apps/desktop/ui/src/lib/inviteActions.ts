@@ -1,6 +1,6 @@
 import { get } from "svelte/store";
-import * as api from "./api";
-import type { Id, InvitePreview } from "./api";
+import * as api from "./apiAll";
+import type { Id, InvitePreview } from "./apiAll";
 import { NO_LIMIT, reusableInvite } from "./inviteOptions";
 import type { InviteSettings, InviteTarget } from "./inviteOptions";
 import { app, attempt } from "./store";

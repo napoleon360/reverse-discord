@@ -5,18 +5,8 @@
   import type { Point } from "../lib/cinema";
   import { displayName } from "../lib/format";
   import { FullscreenSwitch } from "../lib/fullscreen";
-  import {
-    app,
-    enableStreamSound,
-    findUser,
-    selectChannel,
-    setStreamQuality,
-    setStreamVolumeOf,
-    STREAM_VOLUME_MAX,
-    stopWatching,
-    streamKey,
-    streamStats,
-  } from "../lib/store";
+  import { app, findUser, selectChannel, STREAM_VOLUME_MAX, stopWatching, streamKey } from "../lib/store";
+  import { enableStreamSound, setStreamQuality, setStreamVolumeOf, streamStats } from "../lib/voiceActions";
   import type { WatchedStream } from "../lib/store";
   import { mainKey, toggledVolume } from "../lib/stageGrid";
   import { closePip, openPip, pipKey, pipSupported, refreshPip } from "../lib/streamPip";

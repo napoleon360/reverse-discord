@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { GuildBan, Id } from "../lib/api";
+  import type { GuildBan, Id } from "../lib/apiAll";
   import { displayName, formatDate } from "../lib/format";
   import { app, findUser } from "../lib/store";
   import { loadBans, unbanMember } from "../lib/moderation";

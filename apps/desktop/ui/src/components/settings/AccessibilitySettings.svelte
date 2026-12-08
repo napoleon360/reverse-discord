@@ -13,6 +13,8 @@
   import RcordSelect from "../RcordSelect.svelte";
   import RcordSlider from "../RcordSlider.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
+  import { profileLook, setProfileLook } from "../../lib/cosmeticIds";
+  import { motionFollowsSystem, profileFrozen } from "../../lib/profileMotion";
 
   const ttsSupported = typeof window !== "undefined" && "speechSynthesis" in window;
 
@@ -81,6 +83,41 @@
       checked={prefs.reducedMotion}
       testid="a11y-reduced-motion"
       onchange={(on) => setDisplay({ accessibility: { reducedMotion: on } })}
+    />
+  </fieldset>
+  <fieldset class="ui-section" data-testid="a11y-profiles">
+    <legend>Profils</legend>
+    <RcordSwitch
+      label="Réduire les animations et décorations de profil"
+      hint="Décorations d'avatar, effets de profil et avatars de la liste restent figés."
+      checked={$profileFrozen}
+      testid="a11y-profile-reduced"
+      onchange={(on) => setProfileLook({ mode: on === $motionFollowsSystem ? "auto" : on ? "reduce" : "full" })}
+    />
+    <p class="ui-hint" data-testid="a11y-profile-mode">
+      {#if $profileLook.mode === "auto"}
+        Ce réglage suit votre système et l'option « Réduire les animations » : il s'active tout seul quand ils
+        demandent moins de mouvement.
+      {:else}
+        Réglé à la main : il ne suit plus votre système.
+        <button type="button" class="ui-link" data-testid="a11y-profile-auto" onclick={() => setProfileLook({ mode: "auto" })}>
+          Suivre de nouveau le système
+        </button>
+      {/if}
+    </p>
+    <RcordSwitch
+      label="Afficher les décorations d'avatar dans le chat"
+      hint="Par défaut, les décorations n'apparaissent que sur les profils et dans la liste des membres."
+      checked={$profileLook.chatDecorations}
+      testid="a11y-chat-decorations"
+      onchange={(on) => setProfileLook({ chatDecorations: on })}
+    />
+    <RcordSwitch
+      label="Masquer les cosmétiques des autres membres"
+      hint="Thèmes, décorations, effets et plaques de nom des autres ne s'affichent plus sur cet appareil. Les vôtres restent visibles pour vous comme pour les autres."
+      checked={$profileLook.hideOthers}
+      testid="a11y-hide-others"
+      onchange={(on) => setProfileLook({ hideOthers: on })}
     />
   </fieldset>
   <fieldset class="ui-section">

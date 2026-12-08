@@ -5,7 +5,7 @@
   import type { AppDiscoverCategory } from "../../lib/discover";
   import { applicationDiscovery, saveApplicationDiscovery } from "../../lib/discoverApi";
   import type { SelectOption } from "../../lib/selectModel";
-  import { failureText } from "../../lib/store";
+  import { failureText } from "../../lib/sharedActions";
   import RcordSelect from "../RcordSelect.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
 

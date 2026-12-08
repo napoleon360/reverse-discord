@@ -4,22 +4,16 @@
   import { motion } from "../../lib/avatarMotion";
   import type { AvatarMotion } from "../../lib/avatarMotion";
   import { openFullProfile } from "../../lib/profileModal";
-  import {
-    DECORATIONS,
-    GAMES_MAX,
-    GAME_MAX,
-    PRONOUNS_MAX,
-    cleanGames,
-    colorValue,
-    hexColor,
-    readDetails,
-    readableText,
-    shownBadges,
-  } from "../../lib/profileView";
+  import { cosmeticsOf, draftOf, readCosmetics } from "../../lib/cosmeticIds";
+  import type { CosmeticDraft } from "../../lib/cosmeticIds";
+  import { avatarSource, displayName } from "../../lib/format";
+  import { GAMES_MAX, GAME_MAX, PRONOUNS_MAX, cleanGames, readDetails, shownBadges } from "../../lib/profileView";
   import type { ProfileBadge, RankedBadge } from "../../lib/profileView";
-  import { app, chooseAvatarMotion } from "../../lib/store";
+  import { app } from "../../lib/store";
+  import { chooseAvatarMotion } from "../../lib/accountActions";
   import RcordBadge from "../RcordBadge.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
+  import CosmeticsEditor from "./CosmeticsEditor.svelte";
 
   const MOTIONS: readonly { id: AvatarMotion; label: string }[] = [
     { id: "hover", label: "Au survol" },
@@ -31,10 +25,7 @@
   let notice = $state<string | null>(null);
   let failure = $state<string | null>(null);
   let pronouns = $state("");
-  let themed = $state(false);
-  let primary = $state("#5865f2");
-  let accent = $state("#eb459e");
-  let decoration = $state<string | null>(null);
+  let draft = $state<CosmeticDraft>(draftOf(null));
   let games = $state<string[]>(Array.from({ length: GAMES_MAX }, () => ""));
   let roleBadges = $state<ProfileBadge[]>([]);
   let rankedBadges = $state<RankedBadge[]>([]);
@@ -49,12 +40,7 @@
         const details = readDetails(raw);
         if (details !== null) {
           pronouns = details.pronouns ?? "";
-          themed = details.theme !== null;
-          if (details.theme !== null) {
-            primary = hexColor(details.theme.primary);
-            accent = hexColor(details.theme.accent);
-          }
-          decoration = details.avatar_decoration;
+          draft = draftOf(readCosmetics(raw));
           games = Array.from({ length: GAMES_MAX }, (_, index) => details.showcase_games[index] ?? "");
           roleBadges = shownBadges(details.badges, details.ranked_badges);
           rankedBadges = details.ranked_badges;
@@ -72,21 +58,22 @@
     if (busy) {
       return;
     }
-    const first = colorValue(primary);
-    const second = colorValue(accent);
+    const chosen = cosmeticsOf(draft);
     busy = true;
     notice = null;
     failure = null;
     try {
       await request<unknown>("PATCH", "/users/@me/profile", {
         pronouns: pronouns.trim() === "" ? null : pronouns.trim(),
-        theme: themed && first !== null && second !== null ? { primary: first, accent: second } : null,
-        avatar_decoration: decoration,
+        theme: chosen.theme ?? null,
+        avatar_decoration: chosen.avatar_decoration ?? null,
+        profile_effect: chosen.profile_effect ?? null,
+        nameplate: chosen.nameplate ?? null,
         showcase_games: cleanGames(games),
       });
       notice = "Profil détaillé enregistré";
     } catch {
-      failure = "Le profil détaillé n'a pas pu être enregistré : vérifiez les champs.";
+      failure = "Le profil détaillé n'a pas pu être enregistré : vérifiez les champs, puis réessayez.";
     } finally {
       busy = false;
     }
@@ -131,58 +118,19 @@
       />
     </label>
 
-    <div class="block">
-      <RcordSwitch bind:checked={themed} label="Thème de profil bicolore" testid="profile-theme-toggle" />
-      {#if themed}
-        <div class="colors">
-          <label class="color">
-            Couleur principale
-            <input type="color" bind:value={primary} data-testid="profile-theme-primary" />
-          </label>
-          <label class="color">
-            Couleur d'accentuation
-            <input type="color" bind:value={accent} data-testid="profile-theme-accent" />
-          </label>
-          <span
-            class="swatch"
-            style:background-image={`linear-gradient(180deg, ${primary}, ${accent})`}
-            style:color={readableText(colorValue(primary) ?? 0)}
-            data-testid="profile-theme-preview"
-          >
-            Aperçu
-          </span>
-        </div>
-      {/if}
-    </div>
-
-    <div class="block" role="radiogroup" aria-label="Décoration de l'avatar">
-      <span class="ui-form-label">Décoration de l'avatar</span>
-      <div class="chips">
-        <button
-          type="button"
-          class="chip"
-          role="radio"
-          aria-checked={decoration === null}
-          data-testid="profile-decoration-none"
-          onclick={() => (decoration = null)}
-        >
-          Aucune
-        </button>
-        {#each DECORATIONS as entry (entry.id)}
-          <button
-            type="button"
-            class="chip ring-{entry.id}"
-            role="radio"
-            aria-checked={decoration === entry.id}
-            data-testid={`profile-decoration-${entry.id}`}
-            onclick={() => (decoration = entry.id)}
-          >
-            <span class="ring" aria-hidden="true"></span>
-            {entry.label}
-          </button>
-        {/each}
-      </div>
-    </div>
+    <CosmeticsEditor
+      {draft}
+      scope="user"
+      name={displayName($app.user)}
+      username={$app.user?.username ?? ""}
+      userId={$app.user?.id ?? ""}
+      picture={avatarSource($app.user?.avatar_url)}
+      disabled={busy || !loaded}
+      onchange={(next) => {
+        draft = next;
+        notice = null;
+      }}
+    />
 
     <div class="block">
       <span class="ui-form-label">Jeux préférés (vitrine du profil, {GAMES_MAX} au plus)</span>
@@ -288,35 +236,6 @@
     flex-direction: column;
     gap: 8px;
   }
-  .colors {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 12px;
-  }
-  .color {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    font-size: 0.8125rem;
-  }
-  .color input {
-    width: 72px;
-    height: 36px;
-    padding: 2px;
-    border: 1px solid var(--rcord-border-subtle);
-    border-radius: var(--rcord-radius-md);
-    background: transparent;
-  }
-  .swatch {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 140px;
-    height: 56px;
-    border-radius: var(--rcord-radius-lg);
-    font-weight: 700;
-  }
   .chips {
     display: flex;
     flex-wrap: wrap;
@@ -338,29 +257,6 @@
   .chip[aria-checked="true"] {
     border-color: var(--rcord-brand);
     box-shadow: 0 0 0 1px var(--rcord-brand);
-  }
-  .ring {
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-  }
-  .ring-aurora .ring {
-    background: conic-gradient(#5eead4, #818cf8, #f0abfc, #5eead4);
-  }
-  .ring-ember .ring {
-    background: conic-gradient(#f97316, #ef4444, #facc15, #f97316);
-  }
-  .ring-frost .ring {
-    background: conic-gradient(#e0f2fe, #7dd3fc, #c4b5fd, #e0f2fe);
-  }
-  .ring-neon .ring {
-    background: conic-gradient(#22d3ee, #a3e635, #f472b6, #22d3ee);
-  }
-  .ring-sakura .ring {
-    background: conic-gradient(#fbcfe8, #f9a8d4, #fde68a, #fbcfe8);
-  }
-  .ring-gold .ring {
-    background: conic-gradient(#fde68a, #b45309, #fcd34d, #fde68a);
   }
   .games {
     display: grid;

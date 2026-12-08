@@ -28,6 +28,18 @@ InteractionKind = Literal["command", "component", "modal_submit", "autocomplete"
 CommandTypeValue = Literal[1, 2, 3]
 
 
+class ProfileTheme(TypedDict):
+    primary: int
+    accent: int
+
+
+class UserCosmetics(TypedDict):
+    theme: NotRequired[ProfileTheme]
+    avatar_decoration: NotRequired[str]
+    profile_effect: NotRequired[str]
+    nameplate: NotRequired[str]
+
+
 class User(TypedDict):
     id: Snowflake
     username: str
@@ -39,6 +51,7 @@ class User(TypedDict):
     bot: NotRequired[bool]
     system: NotRequired[bool]
     official: NotRequired[bool]
+    cosmetics: NotRequired[UserCosmetics]
 
 
 class Guild(TypedDict):
@@ -320,6 +333,9 @@ class GuildMemberProfile(TypedDict):
     avatar_url: NotRequired[str | None]
     bio: NotRequired[str | None]
     accent_color: NotRequired[int | None]
+    theme: NotRequired[ProfileTheme]
+    avatar_decoration: NotRequired[str]
+    profile_effect: NotRequired[str]
 
 
 class MemberUpdate(TypedDict):

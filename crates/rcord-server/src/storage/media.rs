@@ -6,6 +6,7 @@ use image::metadata::{LoopCount, Orientation};
 use image::{
     AnimationDecoder, DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader, Limits,
 };
+use rcord_proto::profile::ImageCrop;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::num::NonZeroU64;
@@ -738,6 +739,63 @@ pub struct RenderOptions {
     pub keep_animation: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Framing {
+    pub crop: Option<ImageCrop>,
+    pub animation_fit: Option<Fit>,
+}
+
+fn base_size(width: u32, height: u32, crop: Option<ImageCrop>) -> (u32, u32) {
+    match crop {
+        Some(crop) => {
+            let region = crop.region(width, height);
+            (region.crop_width, region.crop_height)
+        }
+        None => (width, height),
+    }
+}
+
+fn framed_target(width: u32, height: u32, fit: Fit, crop: Option<ImageCrop>) -> (u32, u32) {
+    let (base_width, base_height) = base_size(width, height, crop);
+    let (_, _, cropped_width, cropped_height) = fit.crop(base_width, base_height);
+    fit.target(cropped_width, cropped_height)
+}
+
+fn cut(picture: DynamicImage, crop: ImageCrop) -> DynamicImage {
+    let region = crop.region(picture.width(), picture.height());
+    let turned = match crop.rotation {
+        90 => picture.rotate90(),
+        180 => picture.rotate180(),
+        270 => picture.rotate270(),
+        _ => picture,
+    };
+    if (
+        region.left,
+        region.top,
+        region.crop_width,
+        region.crop_height,
+    ) == (0, 0, turned.width(), turned.height())
+    {
+        turned
+    } else {
+        turned.crop_imm(
+            region.left,
+            region.top,
+            region.crop_width,
+            region.crop_height,
+        )
+    }
+}
+
+fn turn(buffer: image::RgbaImage, rotation: u16) -> image::RgbaImage {
+    match rotation {
+        90 => image::imageops::rotate90(&buffer),
+        180 => image::imageops::rotate180(&buffer),
+        270 => image::imageops::rotate270(&buffer),
+        _ => buffer,
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct RenderTargets<'a> {
     pub still: &'a Path,
@@ -813,6 +871,14 @@ fn output_stride(target_pixels: u64, frames: usize) -> Result<usize, MediaError>
 }
 
 pub fn survey_gif(source: &Path, fit: Fit) -> Result<GifSurvey, MediaError> {
+    survey_framed_gif(source, fit, None)
+}
+
+pub fn survey_framed_gif(
+    source: &Path,
+    fit: Fit,
+    crop: Option<ImageCrop>,
+) -> Result<GifSurvey, MediaError> {
     let mut options = gif::DecodeOptions::new();
     options.set_color_output(gif::ColorOutput::Indexed);
     options.skip_frame_decoding(true);
@@ -824,7 +890,7 @@ pub fn survey_gif(source: &Path, fit: Fit) -> Result<GifSurvey, MediaError> {
         .map_err(unreadable)?;
     let (width, height) = (u32::from(decoder.width()), u32::from(decoder.height()));
     within_budget(width, height)?;
-    let copied = fit.keeps(width, height);
+    let copied = crop.is_none() && fit.keeps(width, height);
     let canvas = u64::from(width) * u64::from(height);
     let mut frames = 0usize;
     let mut drawn = 0u64;
@@ -845,8 +911,7 @@ pub fn survey_gif(source: &Path, fit: Fit) -> Result<GifSurvey, MediaError> {
     let stride = if copied || frames < 2 {
         1
     } else {
-        let (_, _, cropped_width, cropped_height) = fit.crop(width, height);
-        let (target_width, target_height) = fit.target(cropped_width, cropped_height);
+        let (target_width, target_height) = framed_target(width, height, fit, crop);
         output_stride(u64::from(target_width) * u64::from(target_height), frames)?
     };
     Ok(GifSurvey {
@@ -880,6 +945,7 @@ struct Canvas {
     height: u32,
     fit: Fit,
     repeat: Repeat,
+    crop: Option<ImageCrop>,
 }
 
 fn resize_animation(
@@ -887,6 +953,7 @@ fn resize_animation(
     target: &Path,
     fit: Fit,
     survey: &GifSurvey,
+    crop: Option<ImageCrop>,
 ) -> Result<(), MediaError> {
     let mut decoder = GifDecoder::new(BufReader::new(File::open(source)?))?;
     decoder.set_limits(limits())?;
@@ -898,6 +965,7 @@ fn resize_animation(
         height,
         fit,
         repeat: repeat_of(decoder.loop_count()),
+        crop,
     };
     write_frames(decoder.into_frames(), target, &canvas, survey.stride).map(|_| ())
 }
@@ -950,6 +1018,14 @@ fn webp_chunks(source: &Path) -> Result<Option<(u32, u32, usize)>, MediaError> {
 }
 
 pub fn webp_stride(source: &Path, fit: Fit) -> Result<usize, MediaError> {
+    webp_framed_stride(source, fit, None)
+}
+
+pub fn webp_framed_stride(
+    source: &Path,
+    fit: Fit,
+    crop: Option<ImageCrop>,
+) -> Result<usize, MediaError> {
     let Some((width, height, frames)) = webp_chunks(source)? else {
         return Ok(1);
     };
@@ -958,8 +1034,7 @@ pub fn webp_stride(source: &Path, fit: Fit) -> Result<usize, MediaError> {
     if canvas.saturating_mul(u64::try_from(frames).unwrap_or(u64::MAX)) > GIF_MAX_TOTAL_PIXELS {
         return Err(MediaError::AnimationTooLarge);
     }
-    let (_, _, cropped_width, cropped_height) = fit.crop(width, height);
-    let (target_width, target_height) = fit.target(cropped_width, cropped_height);
+    let (target_width, target_height) = framed_target(width, height, fit, crop);
     output_stride(u64::from(target_width) * u64::from(target_height), frames)
 }
 
@@ -968,6 +1043,7 @@ fn webp_animation(
     target: &Path,
     fit: Fit,
     stride: usize,
+    crop: Option<ImageCrop>,
 ) -> Result<bool, MediaError> {
     let mut decoder = WebPDecoder::new(BufReader::new(File::open(source)?))?;
     if !decoder.has_animation() {
@@ -982,6 +1058,7 @@ fn webp_animation(
         height,
         fit,
         repeat: repeat_of(decoder.loop_count()),
+        crop,
     };
     Ok(write_frames(decoder.into_frames(), target, &canvas, stride)? > 1)
 }
@@ -998,8 +1075,23 @@ fn write_frames(
     stride: usize,
 ) -> Result<usize, MediaError> {
     let (width, height) = (canvas.width, canvas.height);
-    let (left, top, cropped_width, cropped_height) = canvas.fit.crop(width, height);
+    let (base_left, base_top, base_width, base_height) = match canvas.crop {
+        Some(crop) => {
+            let region = crop.region(width, height);
+            (
+                region.left,
+                region.top,
+                region.crop_width,
+                region.crop_height,
+            )
+        }
+        None => (0, 0, width, height),
+    };
+    let (inner_left, inner_top, cropped_width, cropped_height) =
+        canvas.fit.crop(base_width, base_height);
+    let (left, top) = (base_left + inner_left, base_top + inner_top);
     let (target_width, target_height) = canvas.fit.target(cropped_width, cropped_height);
+    let rotation = canvas.crop.map_or(0, |crop| crop.rotation);
     let stride = stride.max(1);
     let mut written = Vec::new();
     let count = {
@@ -1035,7 +1127,7 @@ fn write_frames(
             if pixels > ANIMATION_OUTPUT_PIXELS {
                 return Err(MediaError::AnimationTooLarge);
             }
-            let canvas = frame.into_buffer();
+            let canvas = turn(frame.into_buffer(), rotation);
             let cropped =
                 image::imageops::crop_imm(&canvas, left, top, cropped_width, cropped_height)
                     .to_image();
@@ -1074,16 +1166,35 @@ pub fn render(
     targets: RenderTargets<'_>,
     options: RenderOptions,
 ) -> Result<Rendered, MediaError> {
+    render_framed(kind, source, targets, options, Framing::default())
+}
+
+pub fn render_framed(
+    kind: ImageKind,
+    source: &Path,
+    targets: RenderTargets<'_>,
+    options: RenderOptions,
+    framing: Framing,
+) -> Result<Rendered, MediaError> {
+    let crop = framing.crop.filter(|crop| crop.is_valid());
+    if framing.crop.is_some() && crop.is_none() {
+        return Err(MediaError::Unreadable);
+    }
+    let motion = framing.animation_fit.unwrap_or(options.fit);
     let survey = match kind {
-        ImageKind::Gif if options.keep_animation => Some(survey_gif(source, options.fit)?),
+        ImageKind::Gif if options.keep_animation => Some(survey_framed_gif(source, motion, crop)?),
         _ => None,
     };
     let webp_step = match kind {
-        ImageKind::WebP if options.keep_animation => webp_stride(source, options.fit)?,
+        ImageKind::WebP if options.keep_animation => webp_framed_stride(source, motion, crop)?,
         _ => 1,
     };
     let decoded = decode(kind, source)?;
-    let still = fitted(&decoded, options.fit);
+    let framed = match crop {
+        Some(crop) => cut(decoded, crop),
+        None => decoded,
+    };
+    let still = fitted(&framed, options.fit);
     let format = write_still(&still, targets.still, options.jpeg_for_opaque)?;
     let animated = match (kind, survey) {
         (ImageKind::Gif, Some(survey)) => {
@@ -1091,13 +1202,13 @@ pub fn render(
                 if survey.copied {
                     copy_animation(source, targets.animation)?;
                 } else {
-                    resize_animation(source, targets.animation, options.fit, &survey)?;
+                    resize_animation(source, targets.animation, motion, &survey, crop)?;
                 }
             }
             survey.frames > 1
         }
         (ImageKind::WebP, _) if options.keep_animation => {
-            webp_animation(source, targets.animation, options.fit, webp_step)?
+            webp_animation(source, targets.animation, motion, webp_step, crop)?
         }
         _ => false,
     };
@@ -2044,6 +2155,124 @@ mod tests {
                 .expect("single")
                 .animated
         );
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    fn crop(x: f64, y: f64, w: f64, h: f64, rotation: u16) -> Option<ImageCrop> {
+        Some(ImageCrop {
+            x,
+            y,
+            w,
+            h,
+            rotation,
+        })
+    }
+
+    #[test]
+    fn framed_avatars_turn_then_cut_stills_and_every_gif_frame() {
+        let dir = workspace("framed");
+        let source = dir.join("halves.png");
+        let halves = DynamicImage::ImageRgba8(RgbaImage::from_fn(600, 200, |x, _| {
+            if x < 300 {
+                Rgba([220, 20, 20, 255])
+            } else {
+                Rgba([20, 20, 220, 255])
+            }
+        }));
+        std::fs::write(&source, bytes_of(&halves, ImageFormat::Png)).expect("source");
+        let still = dir.join("still");
+        let animation = dir.join("still_gif");
+        let targets = RenderTargets {
+            still: &still,
+            animation: &animation,
+        };
+        let avatar = RenderOptions {
+            fit: Fit::Square(512),
+            jpeg_for_opaque: false,
+            keep_animation: true,
+        };
+        let turned = render_framed(
+            ImageKind::Png,
+            &source,
+            targets,
+            avatar,
+            Framing {
+                crop: crop(0.0, 0.0, 1.0, 0.5, 90),
+                animation_fit: Some(Fit::Square(256)),
+            },
+        )
+        .expect("turned still");
+        assert_eq!((turned.width, turned.height), (200, 200));
+        let written = image::load_from_memory(&std::fs::read(&still).expect("written still"))
+            .expect("decoded still")
+            .to_rgba8();
+        assert_eq!(written.get_pixel(100, 100).0, [220, 20, 20, 255]);
+        render_framed(
+            ImageKind::Png,
+            &source,
+            targets,
+            avatar,
+            Framing {
+                crop: crop(0.0, 0.5, 1.0, 0.5, 90),
+                animation_fit: None,
+            },
+        )
+        .expect("lower half");
+        let lower = image::load_from_memory(&std::fs::read(&still).expect("lower"))
+            .expect("decoded lower")
+            .to_rgba8();
+        assert_eq!(lower.get_pixel(100, 100).0, [20, 20, 220, 255]);
+        let dance = dir.join("dance.gif");
+        animated_gif(&dance, 300, 200, 3);
+        let framed = render_framed(
+            ImageKind::Gif,
+            &dance,
+            targets,
+            avatar,
+            Framing {
+                crop: crop(0.5, 0.0, 0.5, 1.0, 0),
+                animation_fit: Some(Fit::Square(64)),
+            },
+        )
+        .expect("framed gif");
+        assert!(framed.animated);
+        assert_eq!((framed.width, framed.height), (150, 150));
+        assert_eq!(frames_of(&animation), [(64, 64, 8); 3]);
+        render_framed(
+            ImageKind::Gif,
+            &dance,
+            targets,
+            RenderOptions {
+                fit: Fit::Within(1000, 1000),
+                ..avatar
+            },
+            Framing {
+                crop: crop(0.0, 0.0, 1.0, 1.0, 270),
+                animation_fit: None,
+            },
+        )
+        .expect("turned gif");
+        assert_eq!(frames_of(&animation), [(200, 300, 8); 3]);
+        for outside in [
+            crop(0.8, 0.0, 0.5, 1.0, 0),
+            crop(0.0, 0.0, 0.0, 1.0, 0),
+            crop(f64::NAN, 0.0, 0.5, 0.5, 0),
+            crop(0.0, 0.0, 1.0, 1.0, 45),
+        ] {
+            assert!(matches!(
+                render_framed(
+                    ImageKind::Gif,
+                    &dance,
+                    targets,
+                    avatar,
+                    Framing {
+                        crop: outside,
+                        animation_fit: None,
+                    },
+                ),
+                Err(MediaError::Unreadable)
+            ));
+        }
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 

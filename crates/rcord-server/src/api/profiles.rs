@@ -11,6 +11,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use rcord_db::repos::guilds::{self, GuildMedia};
 use rcord_db::repos::profiles::{self, ProfileChanges};
+use rcord_proto::full_profile::{validated_decoration, validated_effect, validated_nameplate};
 use rcord_proto::ids::{GuildId, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::preferences::is_accent_color;
@@ -59,9 +60,32 @@ pub fn routes() -> Router<AppState> {
 fn validated_changes(body: UpdateGuildProfileRequest) -> AppResult<UpdateGuildProfileRequest> {
     if body.is_empty() {
         return Err(AppError::BadRequest(
-            "nick, bio or accent_color is required".into(),
+            "nick, bio, accent_color, theme, avatar_decoration, profile_effect or nameplate is required"
+                .into(),
         ));
     }
+    if let Some(Some(theme)) = body.theme {
+        if !theme.is_valid() {
+            return Err(AppError::BadRequest(
+                "theme colors must be between 0 and 16777215".into(),
+            ));
+        }
+    }
+    let avatar_decoration = body
+        .avatar_decoration
+        .map(|raw| validated_decoration(raw.as_deref()))
+        .transpose()
+        .map_err(|issue| AppError::BadRequest(issue.message()))?;
+    let profile_effect = body
+        .profile_effect
+        .map(|raw| validated_effect(raw.as_deref()))
+        .transpose()
+        .map_err(|issue| AppError::BadRequest(issue.message()))?;
+    let nameplate = body
+        .nameplate
+        .map(|raw| validated_nameplate(raw.as_deref()))
+        .transpose()
+        .map_err(|issue| AppError::BadRequest(issue.message()))?;
     if let Some(Some(color)) = body.accent_color {
         if !is_accent_color(color) {
             return Err(AppError::BadRequest(
@@ -73,6 +97,10 @@ fn validated_changes(body: UpdateGuildProfileRequest) -> AppResult<UpdateGuildPr
         nick: validated_nick(body.nick)?,
         bio: bounded_text("bio", body.bio, GUILD_BIO_MAX_CHARS, true)?,
         accent_color: body.accent_color,
+        theme: body.theme,
+        avatar_decoration,
+        profile_effect,
+        nameplate,
     })
 }
 
@@ -137,6 +165,10 @@ pub async fn update(
             nick: changes.nick.as_ref().map(Option::as_deref),
             bio: changes.bio.as_ref().map(Option::as_deref),
             accent_color: changes.accent_color,
+            theme: changes.theme,
+            avatar_decoration: changes.avatar_decoration.as_ref().map(Option::as_deref),
+            profile_effect: changes.profile_effect.as_ref().map(Option::as_deref),
+            nameplate: changes.nameplate.as_ref().map(Option::as_deref),
         },
     )
     .await?
@@ -340,6 +372,7 @@ mod tests {
             nick: Some(Some("  Robert  ".into())),
             bio: Some(Some("ligne 1\nligne 2".into())),
             accent_color: Some(Some(0x00FF00)),
+            ..UpdateGuildProfileRequest::default()
         })
         .expect("valid");
         assert_eq!(accepted.nick, Some(Some("Robert".into())));
@@ -364,11 +397,38 @@ mod tests {
                 accent_color: Some(Some(0x0100_0000)),
                 ..UpdateGuildProfileRequest::default()
             },
+            UpdateGuildProfileRequest {
+                avatar_decoration: Some(Some("https://example.org/cadre.png".into())),
+                ..UpdateGuildProfileRequest::default()
+            },
+            UpdateGuildProfileRequest {
+                profile_effect: Some(Some("confettis".into())),
+                ..UpdateGuildProfileRequest::default()
+            },
+            UpdateGuildProfileRequest {
+                nameplate: Some(Some("data:image/svg+xml,<svg/>".into())),
+                ..UpdateGuildProfileRequest::default()
+            },
+            UpdateGuildProfileRequest {
+                theme: Some(Some(rcord_proto::full_profile::ProfileTheme {
+                    primary: 0x0100_0000,
+                    accent: 0,
+                })),
+                ..UpdateGuildProfileRequest::default()
+            },
         ] {
             assert!(matches!(
                 validated_changes(refused),
                 Err(AppError::BadRequest(_))
             ));
         }
+        let dressed = validated_changes(UpdateGuildProfileRequest {
+            avatar_decoration: Some(Some(" nebula ".into())),
+            profile_effect: Some(None),
+            ..UpdateGuildProfileRequest::default()
+        })
+        .expect("dressed");
+        assert_eq!(dressed.avatar_decoration, Some(Some("nebula".into())));
+        assert_eq!(dressed.profile_effect, Some(None));
     }
 }

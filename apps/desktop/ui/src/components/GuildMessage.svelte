@@ -5,8 +5,9 @@
   import { visibleAttachments } from "../lib/embeddedFiles";
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, displayName } from "../lib/format";
+  import { chatDecoration, memberCosmetics, profileLook } from "../lib/cosmeticIds";
+  import { profileFrozen } from "../lib/profileMotion";
   import { reminderModal, threadPanel } from "../lib/panels";
-  import { openFullProfile } from "../lib/profileModal";
   import { ADD_REACTIONS, MANAGE_MESSAGES, SEND_MESSAGES, grants } from "../lib/permissions";
   import { beginSelection, selection, toggleSelected } from "../lib/selection";
   import {
@@ -80,6 +81,11 @@
         : null,
   );
   const own = $derived($app.user?.id === message.author_id);
+  const decoration = $derived(
+    message.app === undefined
+      ? chatDecoration(memberCosmetics(author?.cosmetics, profile), $profileLook, own, $profileFrozen)
+      : null,
+  );
   const silenced = $derived($app.user !== null && timeoutEnd($app, $app.user.id) !== null);
   const granted = $derived(
     message.channel_id === $app.activeChannelId && !silenced ? $app.channelPermissions : 0,
@@ -181,6 +187,7 @@
   authorName={message.app?.author_name ?? profile?.nick ?? displayName(author, message.author_id)}
   authorColor={memberColor($app, message.author_id)}
   avatarUrl={message.app?.author_avatar_url ?? profile?.avatar_url ?? author?.avatar_url ?? null}
+  {decoration}
   {badge}
   extra={message.app === undefined ? undefined : appParts}
   officialBot={author?.official === true}
@@ -216,7 +223,7 @@
   onedit={(content) => reviseMessage(message.id, content)}
   ondraft={() => editableContent($app, message)}
   ondelete={() => void removeMessage(message.id)}
-  onauthor={() => openFullProfile(message.author_id, $app.activeGuildId)}
+  onauthor={(event) => openProfile(message.author_id, event.clientX, event.clientY, undefined, event.currentTarget as Element | null)}
   oncontext={interactive
     ? (event) => openContextMenu(event, { kind: "message", messageId: message.id, dm: false })
     : undefined}
@@ -227,7 +234,7 @@
   onreactors={onreactors ?? ((emoji) => fetchReactors(message.id, emoji))}
   onrefresh={onrefresh ?? (() => refreshAttachments(message.id))}
   onchannel={(channelId) => void openChannelLink(channelId)}
-  onmention={(userId, event) => openProfile(userId, event.clientX, event.clientY)}
+  onmention={(userId, event) => openProfile(userId, event.clientX, event.clientY, undefined, event.target as Element | null)}
   editSignal={interactive && $app.editRequest?.messageId === message.id ? $app.editRequest.nonce : 0}
   oneditstart={settleEditRequest}
   poll={message.poll ?? null}

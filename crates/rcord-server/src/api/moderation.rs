@@ -345,8 +345,7 @@ pub async fn update_nick(
         target,
         ProfileChanges {
             nick: Some(nick.as_deref()),
-            bio: None,
-            accent_color: None,
+            ..ProfileChanges::default()
         },
     )
     .await?

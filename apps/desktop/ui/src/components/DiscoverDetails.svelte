@@ -12,7 +12,8 @@
   import { motion } from "../lib/avatarMotion";
   import { ADD_REACTIONS, ATTACH_FILES, SEND_MESSAGES, VIEW_CHANNEL } from "../lib/permissions";
   import { portal } from "../lib/portal";
-  import { app, failureText, selectGuild } from "../lib/store";
+  import { app, selectGuild } from "../lib/store";
+  import { failureText } from "../lib/sharedActions";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
   import RcordSwitch from "./RcordSwitch.svelte";

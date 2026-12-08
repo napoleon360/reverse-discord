@@ -3,7 +3,7 @@
   import { THEMES, THEME_LABELS, appearance } from "../../lib/appearance";
   import type { Theme } from "../../lib/appearance";
   import { display, effectiveFontPx } from "../../lib/displayPrefs";
-  import { chooseAppearance } from "../../lib/store";
+  import { chooseAppearance } from "../../lib/accountActions";
 
   type Props = { ongo: (section: "accessibility" | "custom-css") => void };
 

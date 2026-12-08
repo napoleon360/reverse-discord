@@ -14,12 +14,28 @@ pub const SENIORITY_TIER_DAYS: [i64; 4] = [91, 182, 365, 730];
 pub const ACTIVITY_TIER_HOURS: [i64; 4] = [1, 10, 50, 200];
 pub const WIN_TIERS: [i64; 4] = [1, 10, 50, 200];
 pub const PIONEER_WINDOW_SECS: i64 = 90 * 86_400;
-pub const AVATAR_DECORATIONS: [&str; 6] = ["aurora", "ember", "frost", "neon", "sakura", "gold"];
+pub const AVATAR_DECORATIONS: [&str; 12] = [
+    "aurora", "ember", "frost", "neon", "sakura", "gold", "stellar", "ocean", "wings", "ivy",
+    "nebula", "crest",
+];
+pub const PROFILE_EFFECTS: [&str; 6] = [
+    "borealis",
+    "starfall",
+    "embers",
+    "crystals",
+    "spectral",
+    "golden_mist",
+];
+pub const NAMEPLATES: [&str; 8] = [
+    "dusk", "lagoon", "forest", "ember", "aurora", "sakura", "cosmos", "slate",
+];
 pub const FRIEND_NICKNAME_UPDATE: &str = "FRIEND_NICKNAME_UPDATE";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileTheme {
+    #[serde(deserialize_with = "theme_color")]
     pub primary: u32,
+    #[serde(deserialize_with = "theme_color")]
     pub accent: u32,
 }
 
@@ -27,6 +43,54 @@ impl ProfileTheme {
     pub fn is_valid(self) -> bool {
         is_accent_color(self.primary) && is_accent_color(self.accent)
     }
+}
+
+pub fn parse_hex_color(raw: &str) -> Option<u32> {
+    let digits = raw.strip_prefix('#')?;
+    if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(digits, 16).ok()
+}
+
+struct ThemeColorVisitor;
+
+impl serde::de::Visitor<'_> for ThemeColorVisitor {
+    type Value = u32;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("a color written #RRGGBB or an integer from 0 to 16777215")
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<u32, E> {
+        u32::try_from(value).map_err(|_| E::custom("theme colors must be between 0 and 16777215"))
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<u32, E> {
+        u64::try_from(value)
+            .map_err(|_| E::custom("theme colors must be between 0 and 16777215"))
+            .and_then(|value| self.visit_u64(value))
+    }
+
+    fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<u32, E> {
+        parse_hex_color(value).ok_or_else(|| E::custom("theme colors must be written #RRGGBB"))
+    }
+}
+
+fn theme_color<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    deserializer.deserialize_any(ThemeColorVisitor)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserCosmetics {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<ProfileTheme>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_decoration: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_effect: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nameplate: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -148,6 +212,10 @@ pub struct ProfileDetails {
     pub theme: Option<ProfileTheme>,
     #[serde(default)]
     pub avatar_decoration: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_effect: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nameplate: Option<String>,
     #[serde(default)]
     pub showcase_games: Vec<String>,
     #[serde(default)]
@@ -188,6 +256,18 @@ pub struct UpdateProfileDetailsRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub avatar_decoration: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub profile_effect: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub nameplate: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub showcase_games: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -199,8 +279,17 @@ impl UpdateProfileDetailsRequest {
         self.pronouns.is_none()
             && self.theme.is_none()
             && self.avatar_decoration.is_none()
+            && self.profile_effect.is_none()
+            && self.nameplate.is_none()
             && self.showcase_games.is_none()
             && self.hide_activity_badges.is_none()
+    }
+
+    pub fn touches_cosmetics(&self) -> bool {
+        self.theme.is_some()
+            || self.avatar_decoration.is_some()
+            || self.profile_effect.is_some()
+            || self.nameplate.is_some()
     }
 }
 
@@ -229,6 +318,8 @@ pub enum ProfileIssue {
     TooManyGames,
     Theme,
     Decoration,
+    Effect,
+    Nameplate,
     Nickname,
 }
 
@@ -247,6 +338,8 @@ impl ProfileIssue {
                 "avatar_decoration must be one of {}",
                 AVATAR_DECORATIONS.join(", ")
             ),
+            Self::Effect => format!("profile_effect must be one of {}", PROFILE_EFFECTS.join(", ")),
+            Self::Nameplate => format!("nameplate must be one of {}", NAMEPLATES.join(", ")),
             Self::Nickname => format!(
                 "nickname must contain at most {FRIEND_NICKNAME_MAX_CHARS} printable characters"
             ),
@@ -305,15 +398,43 @@ pub fn validated_games(raw: &[String]) -> Result<Vec<String>, ProfileIssue> {
     Ok(games)
 }
 
-pub fn validated_decoration(raw: Option<&str>) -> Result<Option<String>, ProfileIssue> {
+fn catalogued(
+    raw: Option<&str>,
+    catalogue: &[&str],
+    issue: ProfileIssue,
+) -> Result<Option<String>, ProfileIssue> {
     let Some(id) = raw.map(str::trim).filter(|id| !id.is_empty()) else {
         return Ok(None);
     };
-    AVATAR_DECORATIONS
+    catalogue
         .iter()
         .find(|known| **known == id)
         .map(|known| Some((*known).to_string()))
-        .ok_or(ProfileIssue::Decoration)
+        .ok_or(issue)
+}
+
+pub fn validated_decoration(raw: Option<&str>) -> Result<Option<String>, ProfileIssue> {
+    catalogued(raw, &AVATAR_DECORATIONS, ProfileIssue::Decoration)
+}
+
+pub fn validated_effect(raw: Option<&str>) -> Result<Option<String>, ProfileIssue> {
+    catalogued(raw, &PROFILE_EFFECTS, ProfileIssue::Effect)
+}
+
+pub fn validated_nameplate(raw: Option<&str>) -> Result<Option<String>, ProfileIssue> {
+    catalogued(raw, &NAMEPLATES, ProfileIssue::Nameplate)
+}
+
+pub fn known_decoration(raw: Option<String>) -> Option<String> {
+    raw.filter(|id| AVATAR_DECORATIONS.contains(&id.as_str()))
+}
+
+pub fn known_effect(raw: Option<String>) -> Option<String> {
+    raw.filter(|id| PROFILE_EFFECTS.contains(&id.as_str()))
+}
+
+pub fn known_nameplate(raw: Option<String>) -> Option<String> {
+    raw.filter(|id| NAMEPLATES.contains(&id.as_str()))
 }
 
 #[cfg(test)]
@@ -381,6 +502,84 @@ mod tests {
             accent: 0
         }
         .is_valid());
+    }
+
+    #[test]
+    fn cosmetics_come_only_from_the_server_catalogues() {
+        assert_eq!(AVATAR_DECORATIONS.len(), 12);
+        assert_eq!(PROFILE_EFFECTS.len(), 6);
+        assert_eq!(NAMEPLATES.len(), 8);
+        assert_eq!(
+            validated_effect(Some(" starfall ")),
+            Ok(Some("starfall".into()))
+        );
+        assert_eq!(
+            validated_nameplate(Some("cosmos")),
+            Ok(Some("cosmos".into()))
+        );
+        assert_eq!(validated_nameplate(Some("")), Ok(None));
+        for hostile in [
+            "https://example.org/plate.png",
+            "//evil.test/a.svg",
+            "../../etc/passwd",
+            "data:image/svg+xml,<svg/>",
+            "COSMOS",
+        ] {
+            assert_eq!(validated_effect(Some(hostile)), Err(ProfileIssue::Effect));
+            assert_eq!(
+                validated_nameplate(Some(hostile)),
+                Err(ProfileIssue::Nameplate)
+            );
+            assert_eq!(
+                validated_decoration(Some(hostile)),
+                Err(ProfileIssue::Decoration)
+            );
+        }
+        assert_eq!(known_nameplate(Some("ghost".into())), None);
+        assert_eq!(known_effect(Some("embers".into())), Some("embers".into()));
+    }
+
+    #[test]
+    fn theme_colors_read_hex_or_integers_and_nothing_else() {
+        assert_eq!(parse_hex_color("#5865F2"), Some(0x5865F2));
+        assert_eq!(parse_hex_color("#5865f2"), Some(0x5865F2));
+        for bad in [
+            "5865F2",
+            "#5865F",
+            "#5865F2AA",
+            "#GG0000",
+            "url(#a)",
+            "#+12345",
+        ] {
+            assert_eq!(parse_hex_color(bad), None, "{bad}");
+        }
+        let theme: ProfileTheme =
+            serde_json::from_str(r##"{"primary":"#000000","accent":16777215}"##).expect("theme");
+        assert_eq!(
+            theme,
+            ProfileTheme {
+                primary: 0,
+                accent: 0xFF_FF_FF
+            }
+        );
+        for bad in [
+            r##"{"primary":"https://example.org/x.png","accent":0}"##,
+            r##"{"primary":4294967296,"accent":0}"##,
+            r##"{"primary":-1,"accent":0}"##,
+            r##"{"primary":"#FFF","accent":0}"##,
+        ] {
+            assert!(serde_json::from_str::<ProfileTheme>(bad).is_err(), "{bad}");
+        }
+        let wide: ProfileTheme =
+            serde_json::from_str(r##"{"primary":16777216,"accent":0}"##).expect("read");
+        assert!(!wide.is_valid());
+        let patch: UpdateProfileDetailsRequest =
+            serde_json::from_str(r#"{"profile_effect":null,"nameplate":"dusk"}"#).expect("patch");
+        assert!(patch.touches_cosmetics());
+        assert_eq!(patch.profile_effect, Some(None));
+        let quiet: UpdateProfileDetailsRequest =
+            serde_json::from_str(r#"{"pronouns":"il"}"#).expect("quiet");
+        assert!(!quiet.touches_cosmetics());
     }
 
     #[test]

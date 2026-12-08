@@ -1,7 +1,8 @@
 import { get } from "svelte/store";
 import type { Id } from "./api";
 import { saveBlob } from "./download";
-import { app, voiceStatsPeers } from "./store";
+import { app } from "./store";
+import { voiceStatsPeers } from "./voiceActions";
 import { relayedBroadcast, relayedVideo } from "./voiceDock";
 import { diagnosticsDocument, encryptionStatus, linkSecurity } from "./voiceStats";
 import type { EncryptionStatus, LinkSecurity } from "./voiceStats";

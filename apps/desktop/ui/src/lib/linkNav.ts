@@ -1,14 +1,7 @@
 import { get } from "svelte/store";
 import type { ChannelLinkTarget, MessageLinkTarget } from "./messageLinks";
-import {
-  app,
-  revealDmMessage,
-  revealMessage,
-  selectChannel,
-  selectGuild,
-  showLatestDmMessages,
-  showLatestMessages,
-} from "./store";
+import { app, revealDmMessage, revealMessage, selectChannel, selectGuild, showLatestMessages } from "./store";
+import { showLatestDmMessages } from "./sharedActions";
 
 const UNKNOWN_PLACE = "Ce lien mène à un message auquel vous n'avez pas accès";
 const UNKNOWN_MESSAGE = "Le message lié est introuvable : il a peut-être été supprimé";

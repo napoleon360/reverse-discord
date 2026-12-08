@@ -1,12 +1,104 @@
 use rcord_proto::canonical::canonical_username;
+use rcord_proto::full_profile::{
+    known_decoration, known_effect, known_nameplate, ProfileTheme, UserCosmetics,
+};
 use rcord_proto::gateway::PresenceStatus;
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::presence::CustomStatus;
 use rcord_proto::rest::User;
 use rcord_proto::social::{MutualGuild, UpdateProfileRequest};
 use sqlx::SqlitePool;
+use std::collections::HashMap;
 
 pub const MUTUAL_FRIENDS_MAX: i64 = 100;
+
+type CosmeticsRow = (
+    i64,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+const COSMETIC_COLUMNS: &str =
+    "u.id, u.theme_primary, u.theme_accent, u.avatar_decoration, u.profile_effect, u.nameplate";
+
+fn theme_color(raw: Option<i64>) -> Option<u32> {
+    raw.and_then(|value| u32::try_from(value).ok())
+        .filter(|value| *value <= 0x00FF_FFFF)
+}
+
+pub fn stored_theme(primary: Option<i64>, accent: Option<i64>) -> Option<ProfileTheme> {
+    theme_color(primary)
+        .zip(theme_color(accent))
+        .map(|(primary, accent)| ProfileTheme { primary, accent })
+}
+
+fn map_cosmetics(row: CosmeticsRow) -> (UserId, UserCosmetics) {
+    let (id, primary, accent, decoration, effect, nameplate) = row;
+    (
+        UserId::from_u64(id as u64),
+        UserCosmetics {
+            theme: stored_theme(primary, accent),
+            avatar_decoration: known_decoration(decoration),
+            profile_effect: known_effect(effect),
+            nameplate: known_nameplate(nameplate),
+        },
+    )
+}
+
+pub async fn cosmetics_of(pool: &SqlitePool, id: UserId) -> sqlx::Result<UserCosmetics> {
+    let row = sqlx::query_as::<_, CosmeticsRow>(&format!(
+        "SELECT {COSMETIC_COLUMNS} FROM users u WHERE u.id = ? AND u.deleted_at IS NULL"
+    ))
+    .bind(id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| map_cosmetics(row).1).unwrap_or_default())
+}
+
+pub async fn cosmetics_in_guild(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+) -> sqlx::Result<HashMap<UserId, UserCosmetics>> {
+    let rows = sqlx::query_as::<_, CosmeticsRow>(&format!(
+        "SELECT {COSMETIC_COLUMNS}
+         FROM guild_members m
+         JOIN users u ON u.id = m.user_id
+         WHERE m.guild_id = ? AND u.deleted_at IS NULL"
+    ))
+    .bind(guild_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(map_cosmetics).collect())
+}
+
+pub async fn with_cosmetics(pool: &SqlitePool, user: User) -> sqlx::Result<User> {
+    let cosmetics = cosmetics_of(pool, user.id).await?;
+    Ok(User {
+        cosmetics: Some(cosmetics),
+        ..user
+    })
+}
+
+pub async fn members_with_cosmetics(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    members: Vec<User>,
+) -> sqlx::Result<Vec<User>> {
+    let mut cosmetics = cosmetics_in_guild(pool, guild_id).await?;
+    Ok(members
+        .into_iter()
+        .map(|user| {
+            let found = cosmetics.remove(&user.id).unwrap_or_default();
+            User {
+                cosmetics: Some(found),
+                ..user
+            }
+        })
+        .collect())
+}
 
 pub(crate) type UserColumns = (
     i64,
@@ -56,6 +148,7 @@ pub(crate) fn map_columns(row: UserColumns) -> User {
         bot: false,
         system: false,
         official: false,
+        cosmetics: None,
     }
 }
 

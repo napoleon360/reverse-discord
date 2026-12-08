@@ -9,7 +9,8 @@ import {
   settleAxis,
 } from "./mobileGestures";
 import type { Point, SwipeAxis } from "./mobileGestures";
-import { app, setDmReplyTarget, setReplyTarget } from "./store";
+import { app, setReplyTarget } from "./store";
+import { setDmReplyTarget } from "./sharedActions";
 
 export type DrawerControls = {
   drawerOpen: () => boolean;

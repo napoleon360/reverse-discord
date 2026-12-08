@@ -6,6 +6,8 @@
   import type { Id, User } from "../lib/api";
   import { motion, animates } from "../lib/avatarMotion";
   import { uiIntent } from "../lib/contextMenu";
+  import { themedPalette } from "../lib/contrast";
+  import { decorationUrl, effectUrl, memberCosmetics, profileLook, readCosmetics, shownCosmetics } from "../lib/cosmeticIds";
   import { OFFICIAL_AVATAR, accentColor, avatarSource, displayName, initials, localeTag } from "../lib/format";
   import { loadProfileExtras, saveNote } from "../lib/profileExtras";
   import type { Mutuals } from "../lib/profileExtras";
@@ -19,26 +21,16 @@
     durationLabel,
     hexColor,
     readDetails,
-    readableText,
     shownBadges,
     sinceLabel,
     themeGradient,
   } from "../lib/profileView";
   import type { ProfileBadge, ProfileDetails, RankedBadge } from "../lib/profileView";
+  import { profileFrozen } from "../lib/profileMotion";
   import { activeStatus } from "../lib/richPresence";
   import { NOTE_MAX, mutualTabLabel } from "../lib/socialView";
-  import {
-    acceptFriendRequest,
-    app,
-    befriend,
-    blockFriend,
-    closeProfile,
-    findUser,
-    openDirectMessage,
-    removeFriend,
-    richOf,
-    selectGuild,
-  } from "../lib/store";
+  import { app, closeProfile, findUser, selectGuild } from "../lib/store";
+  import { acceptFriendRequest, befriend, blockFriend, openDirectMessage, removeFriend, richOf } from "../lib/sharedActions";
   import type { PresenceStatus } from "../lib/store";
   import { joinCall } from "../lib/voiceDock";
   import ActivityCard from "./ActivityCard.svelte";
@@ -66,7 +58,7 @@
   let loaded = $state<User | null>(null);
   let details = $state<ProfileDetails | null>(null);
   let failure = $state<string | null>(null);
-  let tab = $state<Tab>("about");
+  let tab = $state<Tab>(untrack(() => target.tab ?? "about"));
   let note = $state("");
   let savedNote = $state("");
   let noteState = $state<"idle" | "saving" | "saved" | "failed">("idle");
@@ -101,9 +93,23 @@
   const avatar = $derived(moving ? (animatedAvatarUrl(stillAvatar) ?? stillAvatar) : stillAvatar);
   const stillBanner = $derived(avatarSource(user?.banner_url));
   const banner = $derived(moving ? (animatedAvatarUrl(stillBanner) ?? stillBanner) : stillBanner);
-  const theme = $derived(details?.theme ?? null);
+  const cosmetics = $derived(
+    shownCosmetics(
+      memberCosmetics(readCosmetics((loaded as { cosmetics?: unknown } | null)?.cosmetics) ?? user?.cosmetics, guildProfile),
+      $profileLook,
+      self,
+    ),
+  );
+  const theme = $derived(cosmetics?.theme ?? null);
+  const palette = $derived(theme === null ? null : themedPalette(theme.primary, theme.accent));
   const primary = $derived(theme === null ? accentColor(userId) : hexColor(theme.primary));
-  const textColor = $derived(theme === null ? null : readableText(theme.primary));
+  const textColor = $derived(palette?.text ?? null);
+  const decoration = $derived(
+    cosmetics?.avatar_decoration === undefined ? null : decorationUrl(cosmetics.avatar_decoration, $profileFrozen),
+  );
+  const effectArt = $derived(
+    cosmetics?.profile_effect === undefined ? null : effectUrl(cosmetics.profile_effect, $profileFrozen),
+  );
   const badges = $derived<ProfileBadge[]>(shownBadges(details?.badges ?? [], details?.ranked_badges ?? []));
   const ranked = $derived<RankedBadge[]>(details?.ranked_badges ?? []);
   const guildName = $derived(
@@ -297,6 +303,9 @@
     style:background-image={themeGradient(theme) ?? undefined}
     use:focusTrap
   >
+    {#if effectArt !== null}
+      <img class="effect" src={effectArt} alt="" aria-hidden="true" data-testid="full-profile-effect" />
+    {/if}
     <div
       class="banner"
       data-testid="full-profile-banner"
@@ -312,18 +321,19 @@
     <div class="head">
       <div
         class="avatar-wrap"
-        class:decorated={details?.avatar_decoration != null}
-        class:spin={moving}
-        data-decoration={details?.avatar_decoration ?? undefined}
+        data-decoration={cosmetics?.avatar_decoration ?? undefined}
         data-testid="full-profile-avatar"
       >
-        <span class="avatar" style:background={avatar === null ? primary : undefined}>
+        <span class="avatar" style:background={avatar === null ? accentColor(userId) : undefined}>
           {#if avatar}
             <img src={avatar} alt="" referrerpolicy="no-referrer" data-animated={avatar !== stillAvatar} />
           {:else}
             {initials(name)}
           {/if}
         </span>
+        {#if decoration !== null}
+          <img class="decoration" src={decoration} alt="" aria-hidden="true" data-testid="full-profile-decoration" />
+        {/if}
         <span class="dot rcord-presence {presence}" title={PRESENCE_LABELS[presence]}></span>
       </div>
       <div class="actions">
@@ -731,8 +741,8 @@
     height: 32px;
     border: 0;
     border-radius: 50%;
-    background-color: rgb(0 0 0 / 55%);
-    color: #fff;
+    background-color: var(--stage-control-solid);
+    color: var(--stage-text);
     cursor: pointer;
   }
   .head {
@@ -752,39 +762,28 @@
     border-radius: 50%;
     background-color: var(--bg-floating, var(--surface-glass));
   }
-  .avatar-wrap.decorated::before {
+  .decoration {
     position: absolute;
-    inset: -2px;
+    top: -16px;
+    left: -16px;
+    z-index: 2;
+    width: 164px;
+    height: 164px;
+    pointer-events: none;
+  }
+  .profile > :not(.effect) {
+    position: relative;
+    z-index: 1;
+  }
+  .effect {
+    position: absolute;
+    inset: 0;
     z-index: 0;
-    border-radius: 50%;
-    content: "";
-  }
-  .avatar-wrap.spin.decorated::before {
-    animation: decoration-turn 6s linear infinite;
-  }
-  .avatar-wrap[data-decoration="aurora"]::before {
-    background: conic-gradient(#5eead4, #818cf8, #f0abfc, #5eead4);
-  }
-  .avatar-wrap[data-decoration="ember"]::before {
-    background: conic-gradient(#f97316, #ef4444, #facc15, #f97316);
-  }
-  .avatar-wrap[data-decoration="frost"]::before {
-    background: conic-gradient(#e0f2fe, #7dd3fc, #c4b5fd, #e0f2fe);
-  }
-  .avatar-wrap[data-decoration="neon"]::before {
-    background: conic-gradient(#22d3ee, #a3e635, #f472b6, #22d3ee);
-    filter: drop-shadow(0 0 8px #22d3ee);
-  }
-  .avatar-wrap[data-decoration="sakura"]::before {
-    background: conic-gradient(#fbcfe8, #f9a8d4, #fde68a, #fbcfe8);
-  }
-  .avatar-wrap[data-decoration="gold"]::before {
-    background: conic-gradient(#fde68a, #b45309, #fcd34d, #fde68a);
-  }
-  @keyframes decoration-turn {
-    to {
-      transform: rotate(1turn);
-    }
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    object-fit: cover;
+    pointer-events: none;
   }
   .avatar {
     position: relative;
@@ -795,10 +794,10 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    border: 4px solid var(--bg-floating, #1e1f22);
+    border: 4px solid var(--bg-floating);
     border-radius: 50%;
     box-sizing: border-box;
-    color: #fff;
+    color: var(--text-on-accent);
     font-size: 2.5rem;
     font-weight: 800;
   }
@@ -984,7 +983,7 @@
     height: 36px;
     border-radius: var(--radius-md);
     background-color: color-mix(in srgb, var(--profile-accent) 35%, transparent);
-    color: #fff;
+    color: var(--text-on-accent);
   }
   .recent-text {
     display: flex;
@@ -1050,7 +1049,7 @@
     height: 36px;
     overflow: hidden;
     border-radius: var(--radius-md);
-    color: #fff;
+    color: var(--text-on-accent);
     font-weight: 700;
   }
   .mutual-mark.round {
@@ -1071,11 +1070,6 @@
     }
     .banner {
       height: 150px;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .avatar-wrap.spin.decorated::before {
-      animation: none;
     }
   }
 </style>

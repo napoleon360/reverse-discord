@@ -1,7 +1,7 @@
 <script lang="ts">
   import { focusTrap } from "../lib/a11y";
   import { onDestroy, onMount } from "svelte";
-  import { PRIVACY_POLICY_MAX, REPORT_STATUSES, RETENTION_DAYS_MAX, request } from "../lib/api";
+  import { PRIVACY_POLICY_MAX, REPORT_STATUSES, RETENTION_DAYS_MAX, request } from "../lib/apiAll";
   import type {
     AdminGuild,
     AdminOverview,
@@ -15,28 +15,10 @@
     RegistrationMode,
     Report,
     ReportStatus,
-  } from "../lib/api";
+  } from "../lib/apiAll";
   import { displayName, formatBytes, formatDate, formatDuration } from "../lib/format";
-  import {
-    app,
-    backupInstance,
-    createAdminInvite,
-    deleteAdminGuild,
-    fetchAdminGuilds,
-    fetchAdminInvites,
-    fetchAdminOverview,
-    fetchAdminReports,
-    fetchAdminSettings,
-    fetchAdminUsers,
-    fetchInstancePrivacy,
-    purgeInstance,
-    resetAdminUserPassword,
-    revokeAdminInvite,
-    revokeAdminUserSessions,
-    saveAdminPrivacy,
-    saveAdminSettings,
-    updateAdminUser,
-  } from "../lib/store";
+  import { app, backupInstance, createAdminInvite, deleteAdminGuild, fetchInstancePrivacy, purgeInstance, resetAdminUserPassword, revokeAdminInvite, revokeAdminUserSessions, updateAdminUser } from "../lib/store";
+  import { fetchAdminGuilds, fetchAdminInvites, fetchAdminOverview, fetchAdminReports, fetchAdminSettings, fetchAdminUsers, saveAdminPrivacy, saveAdminSettings } from "../lib/guildActions";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
 

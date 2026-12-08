@@ -37,7 +37,7 @@
   <button
     type="button"
     class="chip"
-    onclick={(event) => openProfile(participant.id, event.clientX, event.clientY)}
+    onclick={(event) => openProfile(participant.id, event.clientX, event.clientY, undefined, event.currentTarget)}
   >
     <Icon name="user" size={14} />
     <span>Profil et volume</span>

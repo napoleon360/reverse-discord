@@ -22,7 +22,8 @@
   import type { MarkdownContext, MentionLabel } from "../lib/markdown";
   import { roleColor } from "../lib/permissions";
   import { pendingInteractions, press } from "../lib/slashCommands";
-  import { app, dismissEphemeral, findUser, isEveryoneRole, memberColor } from "../lib/store";
+  import { app, findUser, isEveryoneRole, memberColor } from "../lib/store";
+  import { dismissEphemeral } from "../lib/accountActions";
   import EmbedMarkdown from "./EmbedMarkdown.svelte";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";

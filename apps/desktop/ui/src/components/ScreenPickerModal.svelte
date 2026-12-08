@@ -15,7 +15,8 @@
   import type { CaptureSources, PickerFps, PickerResolution, PickerTab, SourceRef } from "../lib/screenPicker";
   import { MINIMAL_RETRY_TEXT } from "../lib/shareAudio";
   import type { ShareSurface } from "../lib/shareAudio";
-  import { app, screenShareFailureKind, startNativeScreenShare, startScreenShare } from "../lib/store";
+  import { app, startNativeScreenShare, startScreenShare } from "../lib/store";
+  import { screenShareFailureKind } from "../lib/voiceActions";
   import Icon from "./Icon.svelte";
 
   type Props = { mode: "native" | "web"; onclose: () => void };

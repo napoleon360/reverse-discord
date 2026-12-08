@@ -3,6 +3,7 @@
   import { animates, motion } from "../lib/avatarMotion";
   import { tick, untrack } from "svelte";
   import type { Snippet } from "svelte";
+  import type { ChatDecoration } from "../lib/cosmeticIds";
   import { absoluteUrl, emojiUrl, getBaseUrl } from "../lib/api";
   import { animatedAvatarUrl } from "../lib/avatarPick";
   import type { Attachment, Embed, ForwardedMessage, Id, Poll, ReactionSummary, StickerItem } from "../lib/api";
@@ -37,6 +38,7 @@
     authorName: string;
     authorColor?: string | null;
     avatarUrl?: string | null;
+    decoration?: ChatDecoration | null;
     accent?: string;
     context?: MarkdownContext;
     reply?: ReplyPreview | null;
@@ -122,6 +124,7 @@
     authorName,
     authorColor = null,
     avatarUrl = null,
+    decoration = null,
     accent = "#5865f2",
     context = PLAIN_CONTEXT,
     reply = null,
@@ -185,6 +188,7 @@
   }: Props = $props();
 
   let hovering = $state(false);
+  let avatarHover = $state(false);
   let focused = $state(false);
 
   let editing = $state(false);
@@ -596,15 +600,27 @@
     <button
       type="button"
       class="avatar"
+      class:decorated={decoration !== null}
       style:background={avatar === null ? accent : undefined}
       aria-label={`Profil de ${authorName}`}
       onclick={(event) => onauthor?.(event)}
       oncontextmenu={(event) => onauthorcontext?.(event)}
+      onpointerenter={() => (avatarHover = true)}
+      onpointerleave={() => (avatarHover = false)}
     >
       {#if shownAvatar}
         <img src={shownAvatar} alt="" loading="lazy" referrerpolicy="no-referrer" />
       {:else}
         {initials(authorName)}
+      {/if}
+      {#if decoration !== null}
+        <img
+          class="decoration"
+          src={avatarHover ? decoration.moving : decoration.still}
+          alt=""
+          aria-hidden="true"
+          data-testid="message-decoration"
+        />
       {/if}
     </button>
 
@@ -1036,6 +1052,22 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+  .avatar.decorated {
+    position: relative;
+    overflow: visible;
+  }
+  .avatar.decorated img:not(.decoration) {
+    border-radius: 50%;
+  }
+  .avatar .decoration {
+    position: absolute;
+    top: -15%;
+    left: -15%;
+    width: 130%;
+    height: 130%;
+    border-radius: 0;
+    pointer-events: none;
   }
   .body {
     flex: 1;

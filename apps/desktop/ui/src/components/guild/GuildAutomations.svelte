@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { ApiError, addReaction, createRole, idSegment, request, sendMessage } from "../../lib/api";
-  import type { Id, Role } from "../../lib/api";
+  import { ApiError, addReaction, createRole, idSegment, request, sendMessage } from "../../lib/apiAll";
+  import type { Id, Role } from "../../lib/apiAll";
   import {
     ACTION_LABELS,
     ACTIONS_MAX,

@@ -2,15 +2,9 @@
   import type { GuildSound, Id } from "../lib/api";
   import { MANAGE_GUILD, grants } from "../lib/permissions";
   import { BUILTIN_SOUNDS, SOUND_ACCEPT, SOUND_MAX_BYTES } from "../lib/soundboard";
-  import {
-    addSound,
-    app,
-    canPlaySounds,
-    guildPermissions,
-    loadSounds,
-    playSound,
-    removeSound,
-  } from "../lib/store";
+  import { app, canPlaySounds, guildPermissions, playSound } from "../lib/store";
+  import { addSound, removeSound } from "../lib/guildActions";
+  import { loadSounds } from "../lib/sharedActions";
   import Icon from "./Icon.svelte";
 
   type Props = { guildId: Id | null; manage?: boolean };

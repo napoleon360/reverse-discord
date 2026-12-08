@@ -21,7 +21,7 @@
   });
 
   function open(event: MouseEvent, userId: string): void {
-    openProfile(userId, event.clientX, event.clientY);
+    openProfile(userId, event.clientX, event.clientY, undefined, event.currentTarget as Element | null);
   }
   let hoveredMember = $state<string | null>(null);
 </script>

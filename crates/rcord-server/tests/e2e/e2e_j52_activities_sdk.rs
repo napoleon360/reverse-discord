@@ -1331,7 +1331,7 @@ async fn kicks_bans_timeouts_and_blocks_evict_participants_at_once() {
 }
 
 #[tokio::test]
-async fn the_host_seat_is_handed_over_and_a_deserted_session_closes_after_the_grace() {
+async fn the_host_seat_waits_out_the_grace_and_a_deserted_session_closes_after_it() {
     assert_eq!(
         ActivityHub::default().grace(),
         Duration::from_secs(ACTIVITY_GRACE_SECS)
@@ -1357,13 +1357,14 @@ async fn the_host_seat_is_handed_over_and_a_deserted_session_closes_after_the_gr
         .await;
     server.joined(session_id, &bob, "spectator").await;
     hang_up(&server, alice_ws, session_id, &alice).await;
-    let handed = dispatch_where(&mut bob_ws, "ACTIVITY_SESSION_UPDATE", |data| {
-        data["host_id"].snowflake() == Some(bob.id)
+    let dropped = dispatch_where(&mut bob_ws, "ACTIVITY_SESSION_UPDATE", |data| {
+        seat_of(data, &alice).is_some_and(|seat| seat["connected"] == false)
     })
     .await;
     assert_eq!(
-        seat_of(&handed, &alice).expect("kept for the grace")["connected"],
-        false
+        dropped["host_id"].snowflake(),
+        Some(alice.id),
+        "the host keeps the seat for the whole grace"
     );
     assert_eq!(activities::sweep(&server.state), 0, "the grace is not over");
     tokio::time::sleep(SHORT_GRACE + Duration::from_millis(150)).await;
@@ -1375,6 +1376,11 @@ async fn the_host_seat_is_handed_over_and_a_deserted_session_closes_after_the_gr
     })
     .await;
     assert_eq!(seats(&after), [(bob.id, "spectator".to_string())]);
+    assert_eq!(
+        after["host_id"].snowflake(),
+        Some(bob.id),
+        "handed over once the grace ends"
+    );
 
     hang_up(&server, bob_ws, session_id, &bob).await;
     let (_, waiting) = server
@@ -1443,8 +1449,8 @@ async fn a_resumed_gateway_session_receives_the_current_activity_snapshot() {
     );
     assert_eq!(
         session["host_id"].snowflake(),
-        Some(bob.id),
-        "a connected player takes the seat meanwhile"
+        Some(alice.id),
+        "the host keeps the seat while the grace runs"
     );
 
     let (mut resumed, _) = connect_async(&server.gateway)
@@ -1472,7 +1478,11 @@ async fn a_resumed_gateway_session_receives_the_current_activity_snapshot() {
     })
     .await;
     assert_eq!(snapshot["session_id"].snowflake(), Some(session_id));
-    assert_eq!(snapshot["host_id"].snowflake(), Some(bob.id));
+    assert_eq!(
+        snapshot["host_id"].snowflake(),
+        Some(alice.id),
+        "RESUME gives the host seat back untouched"
+    );
     assert_eq!(snapshot["participants"].as_array().expect("seats").len(), 2);
     assert_eq!(snapshot["state"], "lobby");
     let current = server.state.activities.get(session_id).expect("session");

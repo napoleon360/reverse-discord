@@ -204,7 +204,7 @@ pub async fn join(
     announce_membership(&state, user.id, &guild, listed).await?;
     if joined {
         let member = known_user(&state, user.id).await?;
-        announce_arrival(&state, guild.id, member);
+        announce_arrival(&state, guild.id, member).await;
         super::moderation::announce_kept_sanctions(&state, guild.id, user.id).await;
         super::automation_engine::member_joined(&state, guild.id, user.id);
         super::raid::after_join(&state, guild.id, user.id).await;

@@ -12,51 +12,14 @@
   import { openFullProfile } from "../lib/profileModal";
   import { LOCKED_MESSAGE, UNENCRYPTED_BADGE, lockedOut, secretSendBlock, unencryptedInSecret } from "../lib/secretGate";
   import type { SecretVaultStatus } from "../lib/secretGate";
-  import {
-    acknowledgeDm,
-    app,
-    closeDmPins,
-    closedDmSearch,
-    disconnectVoice,
-    dismissCallNotice,
-    dmMentionDirectory,
-    dmUnreadCount,
-    editableContent,
-    fetchDmReactors,
-    blockFriend,
-    findUser,
-    hideEmbeds,
-    jumpToDmMessage,
-    loadNewerDmMessages,
-    loadOlderDmMessages,
-    markDmRead,
-    mentionContext,
-    messageExcerpt,
-    notifyDmTyping,
-    openChannelLink,
-    openDmPins,
-    openProfile,
-    pendingReminder,
-    postDirectMessage,
-    postPoll,
-    refreshDmAttachments,
-    removeDirectMessage,
-    reviseDirectMessage,
-    savedKey,
-    editLastMessage,
-    endCamera,
-    inDmCall,
-    setAttention,
-    setDmReplyTarget,
-    setReplyPing,
-    settleEditRequest,
-    showLatestDmMessages,
-    startCamera,
-    toggleDmPin,
-    toggleDmReaction,
-  } from "../lib/store";
+  import { app, closedDmSearch, editableContent, findUser, hideEmbeds, jumpToDmMessage, markDmRead, mentionContext, messageExcerpt, openChannelLink, openProfile, pendingReminder, postPoll, savedKey, editLastMessage, endCamera, inDmCall, setAttention, settleEditRequest, startCamera } from "../lib/store";
+  import { dmMentionDirectory } from "../lib/deferredActions";
+  import { acknowledgeDm, closeDmPins, dismissCallNotice, dmUnreadCount, fetchDmReactors, loadNewerDmMessages, loadOlderDmMessages, notifyDmTyping, openDmPins, postDirectMessage, refreshDmAttachments, reviseDirectMessage } from "../lib/dmActions";
+  import { disconnectVoice, blockFriend, removeDirectMessage, setDmReplyTarget, setReplyPing, showLatestDmMessages, toggleDmPin, toggleDmReaction } from "../lib/sharedActions";
   import type { CallEndReason } from "../lib/store";
   import { pushToast } from "../lib/toasts";
+  import { chatDecoration, profileLook } from "../lib/cosmeticIds";
+  import { profileFrozen } from "../lib/profileMotion";
   import { joinCall, voiceJoining } from "../lib/voiceDock";
   import CallBanner from "./CallBanner.svelte";
   import Composer from "./Composer.svelte";
@@ -588,6 +551,7 @@
     attachments={opaque ? [] : (message.attachments ?? [])}
     authorName={displayName(author, message.author_id)}
     avatarUrl={author?.avatar_url ?? null}
+    decoration={chatDecoration(author?.cosmetics, $profileLook, message.author_id === $app.user?.id, $profileFrozen)}
     reactionEmojis={usableEmojis($app.emojis, $app.guilds, null)}
     accent={accentColor(message.author_id)}
     context={mentionContext($app, message)}
@@ -614,7 +578,7 @@
     onedit={(content) => reviseDirectMessage(message.id, content)}
     ondraft={() => editableContent($app, message)}
     ondelete={() => void removeDirectMessage(message.id)}
-    onauthor={() => openFullProfile(message.author_id)}
+    onauthor={(event) => openProfile(message.author_id, event.clientX, event.clientY, undefined, event.currentTarget as Element | null)}
     oncontext={interactive
       ? (event) => openContextMenu(event, { kind: "message", messageId: message.id, dm: true })
       : undefined}
@@ -629,7 +593,7 @@
     onreactors={(emoji) => fetchDmReactors(message.id, emoji)}
     onrefresh={() => refreshDmAttachments(message.id)}
     onchannel={(channelId) => void openChannelLink(channelId)}
-    onmention={(userId, event) => openProfile(userId, event.clientX, event.clientY)}
+    onmention={(userId, event) => openProfile(userId, event.clientX, event.clientY, undefined, event.target as Element | null)}
     editSignal={interactive && $app.editRequest?.messageId === message.id ? $app.editRequest.nonce : 0}
     poll={message.poll ?? null}
     embeds={message.embeds}

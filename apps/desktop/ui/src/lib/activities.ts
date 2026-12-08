@@ -7,7 +7,8 @@ import type { CatalogEntry } from "./embeddedBridge";
 import { gameRecords, gameRejection, holdsLiveSeat, isGameActivity, mergeGameState } from "./games/gameSync";
 import type { GameStatePayload } from "./games/gameSync";
 import { onDispatch } from "./panels";
-import { app, playFx, sendGatewayOp } from "./store";
+import { app, playFx } from "./store";
+import { sendGatewayOp } from "./sharedActions";
 import { pushToast } from "./toasts";
 
 export const ACTIVITY_BUSY_CODE = 40115;

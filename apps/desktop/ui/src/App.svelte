@@ -6,7 +6,7 @@
   import type { UserSection } from "./lib/settingsTree";
   import { closeContextMenu, contextMenu, uiIntent } from "./lib/contextMenu";
   import { closeLightbox, lightbox } from "./lib/lightbox";
-  import { chatOverlay, closeChatLayer } from "./lib/chatOverlay";
+  import { chatOverlay } from "./lib/chatOverlay";
   import { accountSwitcher, fullProfile } from "./lib/profileModal";
   import {
     closePanels,
@@ -30,7 +30,6 @@
     closeInviteLanding,
     closeOverwriteEditor,
     closePins,
-    closeProfile,
     closeSearch,
     dmTitle,
     inviteLanding,
@@ -138,6 +137,28 @@
   const miniShown = $derived(stageView($app, $stageFocus) === "mini");
   const dockSpace = $derived(mobile || signedOut ? "0px" : `${dockHeight + DOCK_GAP}px`);
   const inviteLogin = $derived(signedOut && $inviteLanding?.stage === "login");
+  const layersWanted = $derived(
+    $fullProfile !== null ||
+      $accountSwitcher ||
+      $app.profileCard !== null ||
+      $lightbox !== null ||
+      $chatOverlay !== null ||
+      $eventsModal !== null ||
+      $screenPicker !== null ||
+      $inboxPanel !== null ||
+      $reminderModal !== null ||
+      $exportModal !== null ||
+      $voiceTools !== null ||
+      $whiteboardPanel !== null ||
+      $activityStage !== null ||
+      $activityLauncher !== null ||
+      $toasts.length > 0 ||
+      $groupModal !== null ||
+      $contextMenu !== null ||
+      ($app.user !== null && $app.settings.ui.onboarding_completed === false) ||
+      $nativeDialog !== null ||
+      $app.reportTarget !== null,
+  );
   const landingShown = $derived($inviteLanding !== null && !inviteLogin);
 
   $effect(() => {
@@ -787,33 +808,6 @@
   {/if}
 </main>
 
-{#if $fullProfile !== null || $accountSwitcher}
-  {#await import("./components/ProfileLayer.svelte") then layer}
-    <layer.default />
-  {:catch}
-    <span class="sr-only">Module indisponible hors ligne.</span>
-  {/await}
-{/if}
-
-{#if $app.profileCard}
-  {#key $app.profileCard.userId}
-    {#await import("./components/UserPopover.svelte") then loaded}
-      {@const UserPopover = loaded.default}
-      {#if $app.profileCard}
-        <UserPopover
-          userId={$app.profileCard.userId}
-          x={$app.profileCard.x}
-          y={$app.profileCard.y}
-          intent={$app.profileCard.intent}
-          onclose={closeProfile}
-        />
-      {/if}
-    {:catch}
-      <span class="sr-only">Module indisponible hors ligne.</span>
-    {/await}
-  {/key}
-{/if}
-
 {#if settingsOpen && !homeMode && $app.activeGuildId !== null}
   {#await loadGuildSettings() then view}
     <view.default initialSection={guildSection} onclose={() => (settingsOpen = false)} />
@@ -861,14 +855,6 @@
     {/if}
   {:catch}
     {@render loadFailure(() => (inviteOpen = false))}
-  {/await}
-{/if}
-
-{#if $lightbox !== null || $chatOverlay !== null}
-  {#await import("./components/ChatLayer.svelte") then loaded}
-    <loaded.default />
-  {:catch}
-    {@render loadFailure(closeChatLayer)}
   {/await}
 {/if}
 
@@ -985,144 +971,6 @@
   {/await}
 {/if}
 
-{#if $eventsModal !== null && !homeMode}
-  {#await import("./components/GuildEvents.svelte") then loaded}
-    {@const GuildEvents = loaded.default}
-    {#if $eventsModal !== null}
-      {#key $eventsModal.guildId}
-        <GuildEvents view={$eventsModal} onclose={() => eventsModal.set(null)} />
-      {/key}
-    {/if}
-  {:catch}
-    {@render loadFailure(() => eventsModal.set(null))}
-  {/await}
-{/if}
-
-{#if $screenPicker !== null}
-  {#await import("./components/ScreenPickerModal.svelte") then loaded}
-    {@const ScreenPickerModal = loaded.default}
-    {#if $screenPicker !== null}
-      <ScreenPickerModal mode={$screenPicker} onclose={() => screenPicker.set(null)} />
-    {/if}
-  {:catch}
-    {@render loadFailure(() => screenPicker.set(null))}
-  {/await}
-{/if}
-
-{#if $inboxPanel !== null}
-  {#await import("./components/InboxPopover.svelte") then loaded}
-    {@const InboxPopover = loaded.default}
-    {#if $inboxPanel !== null}
-      <InboxPopover tab={$inboxPanel} />
-    {/if}
-  {:catch}
-    {@render loadFailure(() => inboxPanel.set(null))}
-  {/await}
-{/if}
-
-{#if $reminderModal !== null}
-  {#await import("./components/ReminderModal.svelte") then loaded}
-    {@const ReminderModal = loaded.default}
-    {#if $reminderModal !== null}
-      {#key $reminderModal}
-        <ReminderModal target={$reminderModal} onclose={() => reminderModal.set(null)} />
-      {/key}
-    {/if}
-  {:catch}
-    {@render loadFailure(() => reminderModal.set(null))}
-  {/await}
-{/if}
-
-{#if $exportModal !== null}
-  {#await import("./components/ExportModal.svelte") then loaded}
-    {#if $exportModal !== null}
-      {#key $exportModal}
-        <loaded.default target={$exportModal} onclose={() => exportModal.set(null)} />
-      {/key}
-    {/if}
-  {:catch}
-    {@render loadFailure(() => exportModal.set(null))}
-  {/await}
-{/if}
-
-{#if $voiceTools !== null}
-  {#await import("./components/VoiceToolsLayer.svelte") then loaded}
-    {#if $voiceTools !== null}
-      <loaded.default view={$voiceTools} onclose={() => voiceTools.set(null)} />
-    {/if}
-  {:catch}
-    {@render loadFailure(() => voiceTools.set(null))}
-  {/await}
-{/if}
-
-{#if $whiteboardPanel !== null}
-  {#await import("./components/WhiteboardRoom.svelte") then loaded}
-    {#if $whiteboardPanel !== null}
-      {#key $whiteboardPanel.channelId}
-        <loaded.default target={$whiteboardPanel} />
-      {/key}
-    {/if}
-  {:catch}
-    {@render loadFailure(() => whiteboardPanel.set(null))}
-  {/await}
-{/if}
-
-{#if $activityStage !== null && !signedOut}
-  {#await import("./components/ActivityStageShell.svelte") then loaded}
-    {#if $activityStage !== null}
-      {#key $activityStage}
-        <loaded.default sessionId={$activityStage} />
-      {/key}
-    {/if}
-  {:catch}
-    {@render loadFailure(() => activityStage.set(null))}
-  {/await}
-{/if}
-
-{#if $activityLauncher !== null && !signedOut}
-  {#await import("./components/ActivityLauncherModal.svelte") then loaded}
-    {#if $activityLauncher !== null}
-      <loaded.default place={$activityLauncher} onclose={() => activityLauncher.set(null)} />
-    {/if}
-  {:catch}
-    {@render loadFailure(() => activityLauncher.set(null))}
-  {/await}
-{/if}
-
-{#if $toasts.length > 0}
-  {#await import("./components/ToastStack.svelte") then loaded}
-    <loaded.default />
-  {:catch}
-    <span class="sr-only">Module indisponible hors ligne.</span>
-  {/await}
-{/if}
-
-{#if $groupModal !== null && homeMode}
-  {#await import("./components/GroupSettings.svelte") then loaded}
-    {@const GroupSettings = loaded.default}
-    {#if $groupModal !== null}
-      {#key $groupModal}
-        <GroupSettings dmId={$groupModal} onclose={() => groupModal.set(null)} />
-      {/key}
-    {/if}
-  {:catch}
-    {@render loadFailure(() => groupModal.set(null))}
-  {/await}
-{/if}
-
-{#if $contextMenu !== null}
-  {#await import("./components/ContextMenu.svelte") then loaded}
-    {@const ContextMenu = loaded.default}
-    {#if $contextMenu !== null}
-      {#key $contextMenu}
-        <ContextMenu view={$contextMenu} />
-      {/key}
-    {/if}
-  {:catch}
-    <span class="sr-only">Module indisponible hors ligne.</span>
-  {/await}
-{/if}
-
 {#if incomingCall !== null && $app.user !== null}
   {#await loadCallBanner() then loaded}
     {@const CallBanner = loaded.default}
@@ -1134,26 +982,8 @@
   {/await}
 {/if}
 
-
 <ConnectionBanner />
 <Shortcuts />
-
-{#if $app.user !== null && $app.settings.ui.onboarding_completed === false}
-  {#await import("./components/OnboardingTour.svelte") then tour}
-    <tour.default />
-  {:catch}
-    <span class="sr-only">Module indisponible hors ligne.</span>
-  {/await}
-{/if}
-
-{#if $nativeDialog !== null}
-  {@const dialog = $nativeDialog}
-  {#await import("./components/NativeDialog.svelte") then loaded}
-    <loaded.default {dialog} onclose={() => nativeDialog.set(null)} />
-  {:catch}
-    <span class="sr-only">Module indisponible hors ligne.</span>
-  {/await}
-{/if}
 
 {#if adminOpen && $app.user !== null && $app.isInstanceAdmin}
   {#await loadAdmin() then view}
@@ -1169,10 +999,9 @@
   {/await}
 {/if}
 
-{#if $app.reportTarget !== null && !homeMode}
-  {#await import("./components/ReportDialog.svelte") then loaded}
-    {@const ReportDialog = loaded.default}
-    <ReportDialog />
+{#if layersWanted}
+  {#await import("./components/GlobalLayers.svelte") then layers}
+    <layers.default />
   {:catch}
     <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}

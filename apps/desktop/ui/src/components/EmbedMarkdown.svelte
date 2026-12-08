@@ -42,7 +42,7 @@
 
   function profile(userId: string | null, event: MouseEvent): void {
     if (userId !== null) {
-      openProfile(userId, event.clientX, event.clientY);
+      openProfile(userId, event.clientX, event.clientY, undefined, event.target as Element | null);
     }
   }
 

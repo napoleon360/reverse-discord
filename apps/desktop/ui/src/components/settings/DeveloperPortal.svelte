@@ -15,7 +15,7 @@
     uploadApplicationAvatar,
   } from "../../lib/botsApi";
   import { formatDate } from "../../lib/format";
-  import { codeFailure } from "../../lib/store";
+  import { codeFailure } from "../../lib/sharedActions";
   import { PERMISSION_FLAGS, SEND_MESSAGES, VIEW_CHANNEL } from "../../lib/permissions";
   import RcordSwitch from "../RcordSwitch.svelte";
   import AppActivitySettings from "./AppActivitySettings.svelte";

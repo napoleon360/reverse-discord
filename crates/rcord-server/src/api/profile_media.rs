@@ -4,7 +4,8 @@ use crate::maintenance::{avatar_dir, AVATAR_ROUTE, UPLOAD_SUFFIX};
 use crate::state::AppState;
 use crate::storage::local_fs;
 use crate::storage::media::{
-    self, Detected, Fit, ImageKind, MediaError, RenderOptions, RenderTargets, Rendered, StillFormat,
+    self, Detected, Fit, Framing, ImageKind, MediaError, RenderOptions, RenderTargets, Rendered,
+    StillFormat,
 };
 use axum::extract::multipart::Field;
 use axum::extract::{Multipart, Path, Request, State};
@@ -16,7 +17,8 @@ use axum::response::Response;
 use rand::RngCore;
 use rcord_proto::admin::{AVATAR_MAX_BYTES, AVATAR_MAX_EDGE};
 use rcord_proto::profile::{
-    BANNER_MAX_BYTES, BANNER_MAX_HEIGHT, BANNER_MAX_WIDTH, GUILD_ICON_MAX_EDGE,
+    ImageCrop, AVATAR_STILL_EDGE, BANNER_MAX_BYTES, BANNER_MAX_HEIGHT, BANNER_MAX_WIDTH,
+    CROP_FIELDS, CROP_FIELD_MAX_BYTES, GUILD_ICON_MAX_EDGE, ROTATION_FIELD,
 };
 use rcord_proto::Snowflake;
 use std::collections::HashSet;
@@ -32,6 +34,7 @@ pub const MEDIA_CACHE: &str = "public, max-age=31536000, immutable";
 pub const MEDIA_POLICY: &str = "default-src 'none'; img-src 'self'; sandbox";
 const STILL_STAGE: &str = "_s";
 const ANIMATION_STAGE: &str = "_g";
+const EXTRA_FIELDS_MAX: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProfileImage {
@@ -54,9 +57,16 @@ impl ProfileImage {
         self.max_bytes() + 64 * 1024
     }
 
+    const fn animation_fit(self) -> Option<Fit> {
+        match self {
+            Self::Avatar | Self::MemberAvatar => Some(Fit::Square(AVATAR_MAX_EDGE)),
+            Self::GuildIcon | Self::Banner | Self::GuildBanner => None,
+        }
+    }
+
     const fn options(self) -> RenderOptions {
         let (fit, jpeg_for_opaque) = match self {
-            Self::Avatar | Self::MemberAvatar => (Fit::Square(AVATAR_MAX_EDGE), false),
+            Self::Avatar | Self::MemberAvatar => (Fit::Square(AVATAR_STILL_EDGE), false),
             Self::GuildIcon => (Fit::Square(GUILD_ICON_MAX_EDGE), false),
             Self::Banner | Self::GuildBanner => {
                 (Fit::Within(BANNER_MAX_WIDTH, BANNER_MAX_HEIGHT), true)
@@ -166,17 +176,55 @@ pub(super) async fn stage_field(
     Ok(head)
 }
 
+fn framing_field(name: &str) -> bool {
+    name == ROTATION_FIELD || CROP_FIELDS.contains(&name)
+}
+
+async fn framing_value(mut field: Field<'_>) -> AppResult<String> {
+    let mut value = Vec::new();
+    while let Some(chunk) = field.chunk().await.map_err(invalid_multipart)? {
+        value.extend_from_slice(&chunk);
+        if value.len() > CROP_FIELD_MAX_BYTES {
+            return Err(AppError::BadRequest(
+                "crop and rotation fields must be short numbers".into(),
+            ));
+        }
+    }
+    String::from_utf8(value)
+        .map_err(|_| AppError::BadRequest("crop and rotation fields must be text".into()))
+}
+
+struct Staged {
+    head: Vec<u8>,
+    crop: Option<ImageCrop>,
+}
+
 async fn stage_file(
     multipart: &mut Multipart,
     temp_path: &FilePath,
     max_bytes: usize,
-) -> AppResult<Vec<u8>> {
+) -> AppResult<Staged> {
+    let mut head = None;
+    let mut fields = Vec::new();
+    let mut extra = 0usize;
     while let Some(field) = multipart.next_field().await.map_err(invalid_multipart)? {
-        if field.name() == Some("file") {
-            return stage_field(field, temp_path, max_bytes).await;
+        let name = field.name().unwrap_or_default().to_string();
+        if name == "file" && head.is_none() {
+            head = Some(stage_field(field, temp_path, max_bytes).await?);
+            continue;
+        }
+        extra += 1;
+        if extra > EXTRA_FIELDS_MAX {
+            return Err(AppError::BadRequest("too many form fields".into()));
+        }
+        if framing_field(&name) {
+            fields.push((name, framing_value(field).await?));
         }
     }
-    Err(AppError::BadRequest("file field is required".into()))
+    let head = head.ok_or_else(|| AppError::BadRequest("file field is required".into()))?;
+    let crop =
+        ImageCrop::parse(&fields).map_err(|issue| AppError::BadRequest(issue.message().into()))?;
+    Ok(Staged { head, crop })
 }
 
 pub(super) async fn render_blocking(
@@ -186,6 +234,7 @@ pub(super) async fn render_blocking(
     still: PathBuf,
     animation: PathBuf,
     options: RenderOptions,
+    framing: Framing,
 ) -> AppResult<Rendered> {
     let permit = tokio::time::timeout(
         IMAGE_QUEUE_TIMEOUT,
@@ -197,7 +246,7 @@ pub(super) async fn render_blocking(
     .ok_or(AppError::Unavailable)?;
     let outcome = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        media::render(
+        media::render_framed(
             kind,
             &source,
             RenderTargets {
@@ -205,6 +254,7 @@ pub(super) async fn render_blocking(
                 animation: &animation,
             },
             options,
+            framing,
         )
     })
     .await
@@ -237,10 +287,10 @@ async fn convert(
     state: &AppState,
     image: ProfileImage,
     owner: Snowflake,
-    head: &[u8],
+    staged: &Staged,
     paths: &Staging,
 ) -> AppResult<String> {
-    let Detected::Image(kind) = media::sniff(head, None) else {
+    let Detected::Image(kind) = media::sniff(&staged.head, None) else {
         return Err(AppError::BadRequest(format!(
             "{} must be a PNG, JPEG, GIF or WebP image",
             image.label()
@@ -253,6 +303,10 @@ async fn convert(
         paths.still.clone(),
         paths.animation.clone(),
         image.options(),
+        Framing {
+            crop: staged.crop,
+            animation_fit: image.animation_fit(),
+        },
     )
     .await?;
     let name = still_name(owner, &paths.token, &rendered);
@@ -299,15 +353,15 @@ pub async fn receive(
         token,
     };
     let outcome = match stage_file(multipart, &paths.upload, image.max_bytes()).await {
-        Ok(head) => {
-            let staged = tokio::fs::metadata(&paths.upload)
+        Ok(staged) => {
+            let size = tokio::fs::metadata(&paths.upload)
                 .await
-                .map_or(head.len() as u64, |metadata| metadata.len());
-            match super::uploads::storage_admission(state, payer, staged).await {
+                .map_or(staged.head.len() as u64, |metadata| metadata.len());
+            match super::uploads::storage_admission(state, payer, size).await {
                 Ok(()) => {
-                    let converted = convert(state, image, owner, &head, &paths).await;
+                    let converted = convert(state, image, owner, &staged, &paths).await;
                     if converted.is_ok() {
-                        state.disk.add(staged);
+                        state.disk.add(size);
                     }
                     converted
                 }

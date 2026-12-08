@@ -86,7 +86,7 @@ Fiche de référence construite avant le code, à partir de la documentation off
 | # | Discord | rcord | Marque |
 | --- | --- | --- | --- |
 | 6.1 | Nombre de participants fixé par l’application | `max_players` par activité (1 à 25), spectateurs jusqu’à 50 | adapté à rcord |
-| 6.2 | Reconnexion : l’utilisateur relance l’activité | `RESUME` renvoie le snapshot, grâce de 30 s, transfert d’hôte | adapté à rcord : mieux que la référence |
+| 6.2 | Reconnexion : l’utilisateur relance l’activité | `RESUME` renvoie le snapshot ; grâce de 30 s pendant laquelle l’hôte déconnecté garde son rôle, transfert seulement à l’expiration ou au départ volontaire (J55-HS-b) | adapté à rcord : mieux que la référence |
 | 6.3 | États vide, erreur, chargement | lanceur (chargement, vide, erreur, hors ligne), carte (session close), scène (application révoquée, origine non approuvée, bureau) | identique |
 | 6.4 | Activités sur bureau, web et mobile | activités natives partout ; applications tierces dans le client web seulement, message clair dans `rcord.exe` | adapté à rcord : CSP du bureau figée à la compilation |
 | 6.5 | Pas d’activité dans une conversation chiffrée (sans objet chez Discord) | refus dans une conversation secrète | adapté à rcord |

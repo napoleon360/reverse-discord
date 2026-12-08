@@ -1,7 +1,7 @@
 import { get } from "svelte/store";
-import * as api from "./api";
-import { ApiError, getBaseUrl, request } from "./api";
-import type { DmChannel, DmMessage, Id, Message, NotificationLevel } from "./api";
+import * as api from "./apiAll";
+import { ApiError, getBaseUrl, request } from "./apiAll";
+import type { DmChannel, DmMessage, Id, Message, NotificationLevel } from "./apiAll";
 import { composerInsert, openChatOverlay } from "./chatOverlay";
 import { contextMenu, menuRefresh, uiIntent } from "./contextMenu";
 import { TIMEOUT_PRESETS } from "./timeoutDurations";
@@ -31,63 +31,9 @@ import { normalizePrefs, toggleUserNormalized } from "./voiceExtras";
 import { displayName } from "./format";
 import { developerIdentifier, displayNow } from "./displayPrefs";
 import type { IdentifierTarget } from "./displayPrefs";
-import {
-  VOLUME_PERCENT_MAX,
-  app,
-  attempt,
-  blockFriend,
-  delegableRoles,
-  channelMentions,
-  channelUnread,
-  editableContent,
-  findUser,
-  guildBadge,
-  guildPermissions,
-  inLocalSet,
-  inheritedNotificationLevel,
-  isCloseFriend,
-  joinDmCall,
-  leaveGuild,
-  markChannelRead,
-  markConversationRead,
-  mayRename,
-  memberModerationRights,
-  moderateVoice,
-  muteNotifications,
-  notificationSetting,
-  openDirectMessage,
-  openOverwriteEditor,
-  openProfile,
-  openReport,
-  refreshGuilds,
-  removeChannel,
-  removeDirectMessage,
-  removeFriend,
-  removeMessage,
-  run,
-  savedKey,
-  scopeMuted,
-  selectChannel,
-  selectGuild,
-  setCloseFriend,
-  setLocalSet,
-  setMemberRole,
-  setNotificationLevel,
-  setSuppressEveryone,
-  secretDm,
-  setDmReplyTarget,
-  setReplyTarget,
-  setUserVolume,
-  timeoutEnd,
-  toggleDmPin,
-  toggleWhisper,
-  toggleDmReaction,
-  togglePin,
-  toggleReaction,
-  unmuteNotifications,
-  updateSettings,
-  voiceModerationRights,
-} from "./store";
+import { VOLUME_PERCENT_MAX, app, attempt, channelMentions, channelUnread, editableContent, findUser, guildBadge, guildPermissions, inLocalSet, inheritedNotificationLevel, isCloseFriend, joinDmCall, leaveGuild, markChannelRead, moderateVoice, muteNotifications, notificationSetting, openOverwriteEditor, openProfile, openReport, removeMessage, run, savedKey, scopeMuted, selectChannel, selectGuild, setMemberRole, setReplyTarget, timeoutEnd, togglePin, toggleReaction, updateSettings } from "./store";
+import { blockFriend, delegableRoles, markConversationRead, mayRename, memberModerationRights, openDirectMessage, refreshGuilds, removeChannel, removeDirectMessage, removeFriend, setCloseFriend, setLocalSet, setNotificationLevel, setSuppressEveryone, setDmReplyTarget, setUserVolume, toggleDmPin, toggleWhisper, toggleDmReaction, unmuteNotifications, voiceModerationRights } from "./sharedActions";
+import { secretDm } from "./dmActions";
 import { banMember, kickMember, timeoutMember } from "./moderation";
 import type { AppState } from "./store";
 import { commandsFor, contextCommands, contextLists, runContext } from "./slashCommands";

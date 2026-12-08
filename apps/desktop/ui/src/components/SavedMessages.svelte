@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import * as api from "../lib/api";
-  import type { Bookmark } from "../lib/api";
+  import * as api from "../lib/apiAll";
+  import type { Bookmark } from "../lib/apiAll";
   import { accentColor, compareIds, displayName } from "../lib/format";
   import {
     app,

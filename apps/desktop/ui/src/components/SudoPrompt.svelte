@@ -2,7 +2,8 @@
   import { onMount, tick } from "svelte";
   import { focusTrap } from "../lib/a11y";
   import { request } from "../lib/api";
-  import { app, failureText } from "../lib/store";
+  import { app } from "../lib/store";
+  import { failureText } from "../lib/sharedActions";
   import Icon from "./Icon.svelte";
 
   type Props = { settle: (confirmed: boolean) => void };

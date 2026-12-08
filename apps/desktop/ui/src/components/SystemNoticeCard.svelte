@@ -3,7 +3,7 @@
   import type { HealthReport, Id, SystemCard } from "../lib/api";
   import { formatBytes, localeTag } from "../lib/format";
   import { display } from "../lib/displayPrefs";
-  import { adoptSystemCard } from "../lib/store";
+  import { adoptSystemCard } from "../lib/accountActions";
   import { acknowledgeLogin, fetchChangelog, revokeLoginSession } from "../lib/systemApi";
   import type { Changelog } from "../lib/systemApi";
   import Icon from "./Icon.svelte";

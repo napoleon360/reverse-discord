@@ -3,7 +3,8 @@
   import { focusTrap } from "../lib/a11y";
   import type { ChannelKind, Id } from "../lib/api";
   import type { IconName } from "../lib/icons";
-  import { addChannel, app, sortChannels } from "../lib/store";
+  import { app, sortChannels } from "../lib/store";
+  import { addChannel } from "../lib/guildActions";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
 

@@ -147,7 +147,7 @@ fn pre_migration_copy(directory: &Path) -> PathBuf {
         .filter(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("pre-migration-0049-to-0054-"))
+                .is_some_and(|name| name.starts_with("pre-migration-0049-to-0055-"))
         })
         .collect();
     assert_eq!(found.len(), 1, "{found:?}");
@@ -159,10 +159,10 @@ async fn migration_0050_drops_the_companion_tables_after_a_full_copy() {
     let directory = scratch("migration");
     let db = migrated_from_0049(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 54);
+    assert_eq!(crate::pool::latest_migration(), 55);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        54
+        55
     );
     for table in DROPPED {
         assert!(!table_exists(pool, table).await, "{table}");

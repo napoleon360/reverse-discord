@@ -364,6 +364,28 @@ fn role_changes(previous: Option<&Role>, next: Option<&Role>) -> serde_json::Val
     serde_json::json!({ "old": previous, "new": next })
 }
 
+async fn outranks_member(
+    state: &AppState,
+    authority: &Authority,
+    guild_id: GuildId,
+    member_id: UserId,
+) -> AppResult<bool> {
+    if authority.owner {
+        return Ok(true);
+    }
+    let pool = &state.db.pool;
+    let guild = guilds::get(pool, guild_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if guild.owner_id == member_id {
+        return Ok(false);
+    }
+    let top = roles::top_position(pool, guild_id, member_id)
+        .await?
+        .unwrap_or(i32::MIN);
+    Ok(authority.outranks(top))
+}
+
 async fn managed_role(
     state: &AppState,
     authority: &Authority,
@@ -539,6 +561,12 @@ async fn assignable(
     }
     let role = managed_role(state, &authority, guild_id, role_id).await?;
     refuse_everyone(&role, "assigned or withdrawn, every member holds it")?;
+    if !actor.is_bot()
+        && member_id != actor.id
+        && !outranks_member(state, &authority, guild_id, member_id).await?
+    {
+        return Err(AppError::Forbidden);
+    }
     if rcord_db::repos::applications::is_managed_role(&state.db.pool, guild_id, role.id).await? {
         return Err(AppError::Refused(rcord_proto::ProtoError::new(
             rcord_proto::hardening::MANAGED_ROLE_CODE,

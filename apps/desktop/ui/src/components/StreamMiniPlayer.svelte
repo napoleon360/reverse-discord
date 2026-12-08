@@ -2,7 +2,8 @@
   import type { Id } from "../lib/api";
   import { streamTitle } from "../lib/cinema";
   import { displayName } from "../lib/format";
-  import { app, enableStreamSound, findUser, setStreamVolumeOf, stopWatching, streamKey } from "../lib/store";
+  import { app, findUser, stopWatching, streamKey } from "../lib/store";
+  import { enableStreamSound, setStreamVolumeOf } from "../lib/voiceActions";
   import { mainKey, toggledVolume } from "../lib/stageGrid";
   import { expandStage } from "../lib/voiceDock";
   import Icon from "./Icon.svelte";

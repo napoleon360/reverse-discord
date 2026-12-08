@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { DmMessage, Message } from "../lib/api";
   import { displayName } from "../lib/format";
-  import { app, findUser, messageExcerpt, setReplyPing } from "../lib/store";
+  import { app, findUser, messageExcerpt } from "../lib/store";
+  import { setReplyPing } from "../lib/sharedActions";
   import Icon from "./Icon.svelte";
 
   type Props = { message: Message | DmMessage; ondismiss: () => void };

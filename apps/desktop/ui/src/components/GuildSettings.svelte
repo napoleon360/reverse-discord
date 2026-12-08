@@ -1,28 +1,14 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from "svelte";
-  import type { GuildArtwork, GuildPatch, Id, InviteInfo } from "../lib/api";
+  import type { GuildArtwork, GuildPatch, Id, InviteInfo } from "../lib/apiAll";
   import { avatarPicture, displayName } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
   import type { IconName } from "../lib/icons";
   import { BAN_MEMBERS, MANAGE_GUILD, MANAGE_WEBHOOKS, VIEW_AUDIT_LOG, grants, grantsAny } from "../lib/permissions";
   import { guildGroups } from "../lib/settingsTree";
   import type { GuildNavGroup, GuildSection } from "../lib/settingsTree";
-  import {
-    app,
-    canModerateGuild,
-    changeGuildArtwork,
-    closeGuildModeration,
-    fetchInvites,
-    findUser,
-    guildPermissions,
-    isGuildOwner,
-    leaveGuild,
-    makeInvite,
-    removeGuild,
-    revokeGuildInvite,
-    saveGuild,
-    transferOwnership,
-  } from "../lib/store";
+  import { app, findUser, guildPermissions, isGuildOwner, leaveGuild } from "../lib/store";
+  import { canModerateGuild, changeGuildArtwork, closeGuildModeration, fetchInvites, makeInvite, removeGuild, revokeGuildInvite, saveGuild, transferOwnership } from "../lib/guildActions";
   import AuditLog from "./AuditLog.svelte";
   import GuildBans from "./GuildBans.svelte";
   import GuildProfileSettings from "./GuildProfileSettings.svelte";

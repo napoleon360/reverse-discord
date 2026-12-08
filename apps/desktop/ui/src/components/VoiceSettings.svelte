@@ -21,14 +21,9 @@
     isPttKey,
   } from "../lib/preferences";
   import { keyLabel, suspendPushToTalk } from "../lib/pushToTalk";
-  import {
-    app,
-    changeShareProfile,
-    setAudioPrefs,
-    testMicrophone,
-    updateSettings,
-    voiceInput,
-  } from "../lib/store";
+  import { app, setAudioPrefs, updateSettings, voiceInput } from "../lib/store";
+  import { changeShareProfile } from "../lib/sharedActions";
+  import { testMicrophone } from "../lib/accountActions";
   import { SHARE_PROFILES } from "../lib/shareProfile";
   import { captureCamera, listCameras, profileFrameRate, stopStream } from "../lib/webrtc";
   import type { AudioDevice, MicrophoneTest, ShareProfile } from "../lib/webrtc";

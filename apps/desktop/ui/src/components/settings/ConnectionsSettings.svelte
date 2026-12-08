@@ -28,7 +28,8 @@
   import { escapeLayer } from "../../lib/escapeStack";
   import { onDispatch } from "../../lib/panels";
   import { DESKTOP } from "../../lib/platform";
-  import { app, forgetRememberedDevice, rememberedDevices } from "../../lib/store";
+  import { app } from "../../lib/store";
+  import { forgetRememberedDevice, rememberedDevices } from "../../lib/accountActions";
   import ConnectionMark from "../ConnectionMark.svelte";
   import Icon from "../Icon.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";

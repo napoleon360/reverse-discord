@@ -14,7 +14,8 @@
   import type { CreationScreen } from "../lib/guildCreation";
   import { portal } from "../lib/portal";
   import { createFromTemplate } from "../lib/serverTools";
-  import { addGuild, adoptGuild, app, redeemInvite, selectGuild } from "../lib/store";
+  import { app, redeemInvite, selectGuild } from "../lib/store";
+  import { addGuild, adoptGuild } from "../lib/guildActions";
   import { TEMPLATE_MAX_BYTES, channelGlyph, readTemplate } from "../lib/templatePreview";
   import type { TemplatePreview } from "../lib/templatePreview";
   import Icon from "./Icon.svelte";

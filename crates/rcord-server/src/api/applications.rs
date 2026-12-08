@@ -756,7 +756,7 @@ async fn seat_bot(
     let listed = channels::list_guild(pool, guild_id).await?;
     announce_membership(state, record.bot_user_id, &guild, listed).await?;
     let bot = bot_user(state, record).await?;
-    announce_arrival(state, guild_id, bot);
+    announce_arrival(state, guild_id, bot).await;
     announce_member_state(state, guild_id, record.bot_user_id).await?;
     Audit::new(guild_id, seat.actor, AuditActionType::BotAdd)
         .target(record.bot_user_id)

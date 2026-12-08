@@ -206,7 +206,7 @@ test("presence pastilles change shape with the status, not only colour", () => {
   for (const rule of [".rcord-presence.idle::after", ".rcord-presence.dnd::after", ".rcord-presence:is(.offline, .invisible)::after"]) {
     assert.ok(theme.includes(rule), rule);
   }
-  for (const file of ["MemberList", "DmView", "UserPopover", "FullProfileModal", "UserBar"]) {
+  for (const file of ["MemberList", "DmView", "MemberPopout", "FullProfileModal", "UserBar"]) {
     const text = source(`components/${file}.svelte`);
     assert.match(text, /rcord-presence/, file);
     assert.match(text, /--presence-cutout: var\(/, file);
@@ -338,7 +338,8 @@ test("profile details keep known badges, ranked medallions and the hide flag", (
 
 test("the badge screens stay out of the initial bundle", () => {
   const app = source("App.svelte");
-  assert.match(app, /import\("\.\/components\/UserPopover\.svelte"\)/);
+  assert.match(app, /import\("\.\/components\/GlobalLayers\.svelte"\)/);
+  assert.match(source("components/GlobalLayers.svelte"), /import\("\.\/MemberPopout\.svelte"\)/);
   assert.match(source("components/ProfileLayer.svelte"), /import\("\.\/FullProfileModal\.svelte"\)/);
   for (const eager of ["App.svelte", "components/MemberList.svelte", "components/UserBar.svelte", "lib/store.ts"]) {
     assert.doesNotMatch(source(eager), /RcordBadge|badgeArt|gameIcons/, eager);

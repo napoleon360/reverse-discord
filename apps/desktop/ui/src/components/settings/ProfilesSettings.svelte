@@ -1,11 +1,14 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { BANNER_MAX_BYTES } from "../../lib/api";
+  import { BANNER_MAX_BYTES } from "../../lib/apiAll";
   import { accentColor, avatarSource, displayName, formatBytes, initials } from "../../lib/format";
-  import { AVATAR_MAX_BYTES, app, changeAvatar, changeBanner, clearAvatar, saveProfile } from "../../lib/store";
+  import { AVATAR_MAX_BYTES, app } from "../../lib/store";
+  import { changeAvatar, changeBanner, saveProfile } from "../../lib/sharedActions";
+  import { clearAvatar } from "../../lib/accountActions";
   import { animatedAvatarUrl } from "../../lib/avatarPick";
   import { animates, motion } from "../../lib/avatarMotion";
   import { pushToast } from "../../lib/toasts";
+  import type { CropResult, CropTarget } from "../../lib/crop";
   import GuildProfileSettings from "../GuildProfileSettings.svelte";
   import ProfileDetailsSettings from "./ProfileDetailsSettings.svelte";
   import Icon from "../Icon.svelte";
@@ -25,6 +28,7 @@
   let profileBusy = $state(false);
   let profileNotice = $state<string | null>(null);
   let guildId = $state(untrack(() => $app.activeGuildId ?? $app.guilds[0]?.id ?? ""));
+  let cropping = $state<{ target: CropTarget; file: File } | null>(null);
 
   const user = $derived($app.user);
   const name = $derived(displayName(user));
@@ -57,18 +61,39 @@
     }
   }
 
-  async function pickAvatar(event: Event): Promise<void> {
+  function pick(event: Event, target: CropTarget): void {
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0] ?? null;
     input.value = "";
     if (file === null || avatarBusy) {
       return;
     }
-    avatarBusy = true;
+    const limit = target === "avatar" ? AVATAR_MAX_BYTES : BANNER_MAX_BYTES;
+    if (file.size > limit) {
+      const message = `Image trop volumineuse : ${formatBytes(limit)} au plus.`;
+      if (target === "avatar") {
+        avatarError = message;
+      } else {
+        bannerError = message;
+      }
+      return;
+    }
     avatarError = null;
-    const outcome = await changeAvatar(file);
+    bannerError = null;
+    cropping = { target, file };
+  }
+
+  async function applyCrop(target: CropTarget, result: CropResult): Promise<void> {
+    cropping = null;
+    avatarBusy = true;
+    if (target === "avatar") {
+      const outcome = await changeAvatar(result.file, result.fields);
+      avatarError = outcome.ok ? null : outcome.error;
+    } else {
+      const outcome = await changeBanner(result.file, result.fields);
+      bannerError = outcome.ok ? null : outcome.error;
+    }
     avatarBusy = false;
-    avatarError = outcome.ok ? null : outcome.error;
   }
 
   async function dropAvatar(): Promise<void> {
@@ -80,20 +105,6 @@
     const outcome = await clearAvatar();
     avatarBusy = false;
     avatarError = outcome.ok ? null : outcome.error;
-  }
-
-  async function pickBanner(event: Event): Promise<void> {
-    const input = event.currentTarget as HTMLInputElement;
-    const file = input.files?.[0] ?? null;
-    input.value = "";
-    if (file === null || avatarBusy) {
-      return;
-    }
-    avatarBusy = true;
-    bannerError = null;
-    const outcome = await changeBanner(file);
-    avatarBusy = false;
-    bannerError = outcome.ok ? null : outcome.error;
   }
 
   async function dropBanner(): Promise<void> {
@@ -163,7 +174,7 @@
           <label class="button-primary file">
             <Icon name="upload" size={16} />
             {avatarBusy ? "Envoi…" : "Choisir une image"}
-            <input type="file" accept={IMAGE_TYPES} data-testid="avatar-input" onchange={(event) => void pickAvatar(event)} />
+            <input type="file" accept={IMAGE_TYPES} data-testid="avatar-input" onchange={(event) => pick(event, "avatar")} />
           </label>
           {#if picture}
             <button type="button" class="button-secondary" data-testid="avatar-remove" onclick={() => void dropAvatar()}>
@@ -172,7 +183,8 @@
           {/if}
         </div>
         <p class="ui-hint">
-          PNG, JPEG, GIF (animé) ou WebP, {formatBytes(AVATAR_MAX_BYTES)} au maximum, recadrée au carré (256 × 256).
+          PNG, JPEG, GIF (animé) ou WebP, {formatBytes(AVATAR_MAX_BYTES)} au maximum. Vous recadrez l'image avant l'envoi :
+          512 × 512 pour une image fixe, 256 × 256 pour une animation.
         </p>
       </div>
     </div>
@@ -192,7 +204,7 @@
       <label class="button-primary file">
         <Icon name="upload" size={16} />
         {avatarBusy ? "Envoi…" : "Choisir une bannière"}
-        <input type="file" accept={IMAGE_TYPES} data-testid="banner-upload" onchange={(event) => void pickBanner(event)} />
+        <input type="file" accept={IMAGE_TYPES} data-testid="banner-upload" onchange={(event) => pick(event, "banner")} />
       </label>
       {#if bannerPicture}
         <button type="button" class="button-secondary" data-testid="banner-remove" onclick={() => void dropBanner()}>
@@ -200,13 +212,32 @@
         </button>
       {/if}
     </div>
-    <p class="ui-hint">PNG, JPEG, WebP ou GIF animé, {formatBytes(BANNER_MAX_BYTES)} au maximum, réduite à 960 × 540.</p>
+    <p class="ui-hint">
+      PNG, JPEG, WebP ou GIF animé, {formatBytes(BANNER_MAX_BYTES)} au maximum, recadrée au format 5:2 (960 × 384).
+    </p>
     {#if bannerError}
       <p class="ui-alert danger" role="alert">{bannerError}</p>
     {/if}
   </fieldset>
 
   <ProfileDetailsSettings />
+
+  {#if cropping !== null}
+    {@const job = cropping}
+    {#await import("../AvatarCropModal.svelte") then loaded}
+      <loaded.default
+        file={job.file}
+        target={job.target}
+        decoration={$app.user?.cosmetics?.avatar_decoration ?? null}
+        onconfirm={(result) => void applyCrop(job.target, result)}
+        oncancel={() => (cropping = null)}
+      />
+    {:catch}
+      <p class="ui-alert danger" role="alert">
+        L'éditeur de recadrage n'a pas pu être chargé : vérifiez la connexion au serveur, puis réessayez.
+      </p>
+    {/await}
+  {/if}
 
   <fieldset class="ui-section" id="settings-anchor-profile-guild">
     <legend>Profil par serveur</legend>

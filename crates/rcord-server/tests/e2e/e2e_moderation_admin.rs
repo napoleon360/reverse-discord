@@ -1420,7 +1420,7 @@ async fn avatars_are_reencoded_square_and_served_without_credentials() {
     );
     let bytes = response.bytes().await.expect("avatar bytes");
     let decoded = image::load_from_memory(&bytes).expect("png avatar");
-    assert_eq!((decoded.width(), decoded.height()), (256, 256));
+    assert_eq!((decoded.width(), decoded.height()), (300, 300));
 
     let (status, again) = server
         .form(

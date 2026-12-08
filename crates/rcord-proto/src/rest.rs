@@ -76,6 +76,8 @@ pub struct User {
     pub system: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub official: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cosmetics: Option<crate::full_profile::UserCosmetics>,
 }
 
 impl User {
@@ -88,6 +90,7 @@ impl User {
             banner_url: None,
             bio: None,
             custom_status: None,
+            cosmetics: None,
             bot: false,
             system: false,
             official: false,

@@ -1,5 +1,5 @@
-import { idSegment, postForm, request } from "./api";
-import type { Id } from "./api";
+import { idSegment, postForm, request } from "./apiAll";
+import type { Id } from "./apiAll";
 import type {
   Application,
   ApplicationCommand,

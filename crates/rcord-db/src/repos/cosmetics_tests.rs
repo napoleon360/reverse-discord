@@ -120,9 +120,9 @@ async fn migration_0016_keeps_nicknames_preferences_and_seeds_the_server_cap() {
     let pool = &db.pool;
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        54
+        55
     );
-    assert_eq!(crate::pool::latest_migration(), 54);
+    assert_eq!(crate::pool::latest_migration(), 55);
     let cheffe = profiles::get(pool, HQ, ALICE)
         .await
         .expect("profile")
@@ -331,6 +331,7 @@ async fn member_profiles_and_profile_media_are_tracked_for_the_purge() {
             nick: Some(Some("Robert")),
             bio: Some(Some("Pilote\nde chasse")),
             accent_color: Some(Some(0x3366FF)),
+            ..ProfileChanges::default()
         },
     )
     .await

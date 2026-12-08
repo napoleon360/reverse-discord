@@ -6,7 +6,8 @@
   import type { GithubFeed } from "../../lib/feedSources";
   import { checkFeed, createFeed, deleteFeed, listFeeds, updateFeed } from "../../lib/serverTools";
   import type { ChannelFeed } from "../../lib/serverTools";
-  import { app, codeFailure } from "../../lib/store";
+  import { app } from "../../lib/store";
+  import { codeFailure } from "../../lib/sharedActions";
   import RcordSelect from "../RcordSelect.svelte";
 
   type Props = { guildId: Id };

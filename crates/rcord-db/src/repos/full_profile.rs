@@ -1,7 +1,8 @@
 use super::begin_immediate;
 use rcord_proto::full_profile::{
-    ranked_badges, ProfileBadge, ProfileDetails, ProfileTheme, RecentActivity,
-    LONG_TIME_MEMBER_SECS, PIONEER_WINDOW_SECS, RECENT_ACTIVITIES_MAX,
+    known_decoration, known_effect, known_nameplate, ranked_badges, ProfileBadge, ProfileDetails,
+    ProfileTheme, RecentActivity, LONG_TIME_MEMBER_SECS, PIONEER_WINDOW_SECS,
+    RECENT_ACTIVITIES_MAX,
 };
 use rcord_proto::ids::{GuildId, UserId};
 use rcord_proto::presence::ActivityKind;
@@ -14,6 +15,8 @@ pub struct ProfileBasics {
     pub pronouns: Option<String>,
     pub theme: Option<ProfileTheme>,
     pub avatar_decoration: Option<String>,
+    pub profile_effect: Option<String>,
+    pub nameplate: Option<String>,
     pub created_at: i64,
     pub bot: bool,
     pub system: bool,
@@ -45,6 +48,8 @@ pub struct DetailsChanges<'a> {
     pub pronouns: Option<Option<&'a str>>,
     pub theme: Option<Option<ProfileTheme>>,
     pub avatar_decoration: Option<Option<&'a str>>,
+    pub profile_effect: Option<Option<&'a str>>,
+    pub nameplate: Option<Option<&'a str>>,
     pub showcase_games: Option<&'a [String]>,
     pub hide_activity_badges: Option<bool>,
 }
@@ -63,6 +68,8 @@ type BasicsRow = (
     Option<String>,
     Option<i64>,
     Option<i64>,
+    Option<String>,
+    Option<String>,
     Option<String>,
     i64,
     i64,
@@ -93,11 +100,6 @@ fn kind_of(raw: &str) -> Option<ActivityKind> {
     }
 }
 
-fn color(raw: Option<i64>) -> Option<u32> {
-    raw.and_then(|value| u32::try_from(value).ok())
-        .filter(|value| *value <= 0x00FF_FFFF)
-}
-
 pub async fn basics(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Option<ProfileBasics>> {
     let row = sqlx::query_as::<_, BasicsRow>(
         "WITH first AS (
@@ -105,7 +107,7 @@ pub async fn basics(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Option<P
              FROM users WHERE is_bot = 0 AND is_system = 0
              ORDER BY created_at, id LIMIT 1
          )
-         SELECT pronouns, theme_primary, theme_accent, avatar_decoration,
+         SELECT pronouns, theme_primary, theme_accent, avatar_decoration, profile_effect, nameplate,
                 COALESCE(CAST(strftime('%s', created_at) AS INTEGER), 0), is_bot + 2 * is_official, is_system,
                 is_instance_admin, hide_activity_badges,
                 (SELECT id FROM first), (SELECT at FROM first)
@@ -120,6 +122,8 @@ pub async fn basics(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Option<P
             primary,
             accent,
             avatar_decoration,
+            profile_effect,
+            nameplate,
             created_at,
             bot,
             system,
@@ -138,10 +142,10 @@ pub async fn basics(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Option<P
                 });
             ProfileBasics {
                 pronouns,
-                theme: color(primary)
-                    .zip(color(accent))
-                    .map(|(primary, accent)| ProfileTheme { primary, accent }),
-                avatar_decoration,
+                theme: super::users::stored_theme(primary, accent),
+                avatar_decoration: known_decoration(avatar_decoration),
+                profile_effect: known_effect(profile_effect),
+                nameplate: known_nameplate(nameplate),
                 created_at,
                 bot: bot != 0,
                 system: system != 0,
@@ -265,7 +269,9 @@ pub async fn update(
              theme_primary = CASE WHEN ?3 THEN ?4 ELSE theme_primary END,
              theme_accent = CASE WHEN ?3 THEN ?5 ELSE theme_accent END,
              avatar_decoration = CASE WHEN ?6 THEN ?7 ELSE avatar_decoration END,
-             hide_activity_badges = CASE WHEN ?9 THEN ?10 ELSE hide_activity_badges END
+             hide_activity_badges = CASE WHEN ?9 THEN ?10 ELSE hide_activity_badges END,
+             profile_effect = CASE WHEN ?11 THEN ?12 ELSE profile_effect END,
+             nameplate = CASE WHEN ?13 THEN ?14 ELSE nameplate END
          WHERE id = ?8 AND deleted_at IS NULL",
     )
     .bind(changes.pronouns.is_some())
@@ -278,6 +284,10 @@ pub async fn update(
     .bind(user_id.as_u64() as i64)
     .bind(changes.hide_activity_badges.is_some())
     .bind(i64::from(changes.hide_activity_badges.unwrap_or(false)))
+    .bind(changes.profile_effect.is_some())
+    .bind(changes.profile_effect.flatten())
+    .bind(changes.nameplate.is_some())
+    .bind(changes.nameplate.flatten())
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -428,6 +438,8 @@ pub async fn details(
         pronouns: basics.pronouns,
         theme: basics.theme,
         avatar_decoration: basics.avatar_decoration,
+        profile_effect: basics.profile_effect,
+        nameplate: basics.nameplate,
         showcase_games: showcase_games(pool, user_id).await?,
         connections: super::connections::public(pool, user_id).await?,
         created_at: basics.created_at,
@@ -446,7 +458,8 @@ pub(crate) async fn erase(
         "DELETE FROM user_activity_history WHERE user_id = ?1",
         "DELETE FROM user_activity_time WHERE user_id = ?1",
         "UPDATE users SET pronouns = NULL, theme_primary = NULL, theme_accent = NULL,
-             avatar_decoration = NULL, hide_activity_badges = 0
+             avatar_decoration = NULL, profile_effect = NULL, nameplate = NULL,
+             hide_activity_badges = 0
          WHERE id = ?1",
     ] {
         sqlx::query(statement)

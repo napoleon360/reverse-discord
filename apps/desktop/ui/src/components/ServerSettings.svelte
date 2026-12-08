@@ -6,7 +6,8 @@
   import { comboLabel, keybinds } from "../lib/keybinds";
   import { DESKTOP } from "../lib/platform";
   import { keyLabel } from "../lib/pushToTalk";
-  import { app, switchServer, voiceInput } from "../lib/store";
+  import { app, voiceInput } from "../lib/store";
+  import { switchServer } from "../lib/guildActions";
   import RcordSwitch from "./RcordSwitch.svelte";
 
   type Props = { part: "server" | "desktop" | "overlay" };

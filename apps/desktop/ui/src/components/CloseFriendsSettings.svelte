@@ -2,7 +2,8 @@
   import type { Relationship } from "../lib/api";
   import { accentColor, avatarPicture, displayName, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
-  import { app, setCloseFriend, setDndAllowCloseFriends } from "../lib/store";
+  import { app } from "../lib/store";
+  import { setCloseFriend, setDndAllowCloseFriends } from "../lib/sharedActions";
   import Icon from "./Icon.svelte";
   import RcordSwitch from "./RcordSwitch.svelte";
 

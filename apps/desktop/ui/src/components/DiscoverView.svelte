@@ -21,7 +21,9 @@
   import { avatarPicture, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
   import { onboardingPanel } from "../lib/panels";
-  import { adoptGuild, failureText, selectGuild } from "../lib/store";
+  import { selectGuild } from "../lib/store";
+  import { adoptGuild } from "../lib/guildActions";
+  import { failureText } from "../lib/sharedActions";
   import Icon from "./Icon.svelte";
 
   type Details = { kind: "server"; guild: DiscoverableGuild } | { kind: "app"; app: DiscoverableApp };

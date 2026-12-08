@@ -7,14 +7,8 @@ import type { Keybinds } from "./keybinds";
 import { OBS_POLL_MS, setStreamerSignal, streamerPrefs } from "./streamerMode";
 import { activateNotification } from "./notify";
 import { startOverlayFeed } from "./overlayFeed";
-import {
-  app,
-  holdPushToTalk,
-  openInviteLanding,
-  toggleDeafen,
-  toggleMute,
-  voiceInput,
-} from "./store";
+import { app, openInviteLanding, toggleDeafen, toggleMute, voiceInput } from "./store";
+import { holdPushToTalk } from "./voiceActions";
 
 let started = false;
 

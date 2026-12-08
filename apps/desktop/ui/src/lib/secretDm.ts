@@ -41,7 +41,8 @@ import type { KnownPeerKey } from "./e2eeVault";
 import { onDispatch } from "./panels";
 import { peerKeyChanged, secretSendBlock } from "./secretGate";
 import type { SecretVaultStatus } from "./secretGate";
-import { adoptDirectMessage, app, showDmChannel } from "./store";
+import { app } from "./store";
+import { adoptDirectMessage, showDmChannel } from "./dmActions";
 import type { UploadOutcome, UploadTask } from "./store";
 import { displayName } from "./format";
 

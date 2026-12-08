@@ -2,7 +2,8 @@
   import { display, setDisplay } from "../../lib/displayPrefs";
   import type { ChatDensity, ClockFormat, SpoilerMode, TimestampMode } from "../../lib/displayPrefs";
   import { formatTime } from "../../lib/format";
-  import { app, setShowEmbeds, updateSettings } from "../../lib/store";
+  import { app, updateSettings } from "../../lib/store";
+  import { setShowEmbeds } from "../../lib/accountActions";
   import RcordSelect from "../RcordSelect.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
 

@@ -4,8 +4,13 @@
   import { hexOf, parseHex } from "../lib/accent";
   import { accentColor, avatarPicture, displayName, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
-  import { app, changeGuildAvatar, fetchGuildProfile, saveGuildProfile } from "../lib/store";
+  import { app } from "../lib/store";
+  import { changeGuildAvatar, fetchGuildProfile, saveGuildProfile } from "../lib/guildActions";
   import { pushToast } from "../lib/toasts";
+  import { cosmeticsOf, draftOf, readCosmetics } from "../lib/cosmeticIds";
+  import type { CosmeticDraft } from "../lib/cosmeticIds";
+  import type { CropResult } from "../lib/crop";
+  import CosmeticsEditor from "./settings/CosmeticsEditor.svelte";
   import Icon from "./Icon.svelte";
   import RcordSwitch from "./RcordSwitch.svelte";
 
@@ -26,6 +31,8 @@
   let error = $state<string | null>(null);
   let notice = $state<string | null>(null);
   let loaded = $state(false);
+  let draft = $state<CosmeticDraft>(draftOf(null));
+  let cropping = $state<File | null>(null);
 
   const profile = $derived($app.memberProfiles[$app.user?.id ?? ""] ?? null);
   const picture = $derived(
@@ -44,6 +51,7 @@
       bio = outcome.value.bio ?? "";
       accentEnabled = outcome.value.accent_color !== null;
       accent = outcome.value.accent_color === null ? DEFAULT_ACCENT : hexOf(outcome.value.accent_color);
+      draft = draftOf(readCosmetics(outcome.value));
       loaded = true;
     } else {
       error = outcome.error;
@@ -59,6 +67,10 @@
       nick: nick.trim() === "" ? null : nick.trim(),
       bio: bio.trim() === "" ? null : bio.trim(),
       accent_color: accentEnabled ? parseHex(accent) : null,
+      theme: cosmeticsOf(draft).theme ?? null,
+      avatar_decoration: draft.avatar_decoration,
+      profile_effect: draft.profile_effect,
+      nameplate: draft.nameplate,
     };
     busy = true;
     error = null;
@@ -73,16 +85,22 @@
     }
   }
 
-  async function pickAvatar(event: Event): Promise<void> {
+  function pickAvatar(event: Event): void {
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0] ?? null;
     input.value = "";
     if (file === null || busy) {
       return;
     }
+    error = null;
+    cropping = file;
+  }
+
+  async function applyCrop(result: CropResult): Promise<void> {
+    cropping = null;
     busy = true;
     error = null;
-    const outcome = await changeGuildAvatar(guildId, file);
+    const outcome = await changeGuildAvatar(guildId, result.file, result.fields);
     busy = false;
     if (!outcome.ok) {
       error = outcome.error;
@@ -126,13 +144,15 @@
       <label class="button-primary file">
         <Icon name="upload" size={16} />
         Choisir une image
-        <input type="file" accept={IMAGE_TYPES} onchange={(event) => void pickAvatar(event)} data-testid="guild-avatar-input" />
+        <input type="file" accept={IMAGE_TYPES} onchange={pickAvatar} data-testid="guild-avatar-input" />
       </label>
       {#if profile?.avatar_url}
         <button type="button" class="button-quiet" onclick={() => void dropAvatar()}>Retirer</button>
       {/if}
     </div>
-    <p class="ui-hint">GIF animé accepté, recadré au carré (256 × 256).</p>
+    <p class="ui-hint">
+      GIF animé accepté. Vous recadrez l'image avant l'envoi : 512 × 512 pour une image fixe, 256 × 256 pour une animation.
+    </p>
   </fieldset>
   <fieldset class="ui-section" disabled={busy || !loaded}>
     <legend>Identité</legend>
@@ -149,6 +169,24 @@
       <input class="color" type="color" bind:value={accent} aria-label="Couleur d'accentuation" data-testid="guild-accent" />
     {/if}
   </fieldset>
+  <fieldset class="ui-section" disabled={busy || !loaded}>
+    <legend>Apparence sur ce serveur</legend>
+    <p class="ui-hint">Laissez « Comme votre profil principal » pour reprendre le thème et les décorations de votre compte.</p>
+    <CosmeticsEditor
+      {draft}
+      scope="guild"
+      name={shownName}
+      username={$app.user?.username ?? ""}
+      userId={$app.user?.id ?? ""}
+      {picture}
+      inherited={$app.user?.cosmetics}
+      disabled={busy || !loaded}
+      onchange={(next) => {
+        draft = next;
+        notice = null;
+      }}
+    />
+  </fieldset>
   {#if error}
     <p class="ui-alert danger" role="alert">{error}</p>
   {/if}
@@ -161,6 +199,23 @@
     </button>
   </div>
 </form>
+
+{#if cropping !== null}
+  {@const file = cropping}
+  {#await import("./AvatarCropModal.svelte") then loaded}
+    <loaded.default
+      {file}
+      target="avatar"
+      decoration={draft.avatar_decoration ?? $app.user?.cosmetics?.avatar_decoration ?? null}
+      onconfirm={(result) => void applyCrop(result)}
+      oncancel={() => (cropping = null)}
+    />
+  {:catch}
+    <p class="ui-alert danger" role="alert">
+      L'éditeur de recadrage n'a pas pu être chargé : vérifiez la connexion au serveur, puis réessayez.
+    </p>
+  {/await}
+{/if}
 
 <style>
   .guild-profile {

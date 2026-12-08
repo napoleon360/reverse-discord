@@ -86,7 +86,7 @@ pub async fn me(State(state): State<AppState>, user: Caller) -> AppResult<Json<U
     let user = users::find_by_id(&state.db.pool, user.id)
         .await?
         .ok_or(AppError::NotFound)?;
-    Ok(Json(user))
+    Ok(Json(users::with_cosmetics(&state.db.pool, user).await?))
 }
 
 pub async fn update_me(
@@ -115,6 +115,7 @@ pub async fn update_me(
 }
 
 pub(crate) async fn announce_profile(state: &AppState, user: &User) -> AppResult<()> {
+    let user = &users::with_cosmetics(&state.db.pool, user.clone()).await?;
     let payload = GatewayEvent::payload(user);
     let _ = state
         .events
@@ -143,7 +144,11 @@ async fn visible_profile(state: &AppState, viewer: UserId, target: UserId) -> Ap
     let user = users::find_by_id(pool, target)
         .await?
         .ok_or(AppError::NotFound)?;
-    Ok(if full { user } else { author_card(user) })
+    Ok(if full {
+        users::with_cosmetics(pool, user).await?
+    } else {
+        author_card(user)
+    })
 }
 
 pub async fn get(

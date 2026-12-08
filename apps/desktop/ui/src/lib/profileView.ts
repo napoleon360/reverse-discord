@@ -54,15 +54,6 @@ export const PROFILE_URL_MAX = 512;
 export const NICKNAME_MAX = 32;
 export const NOTE_SAVE_DELAY_MS = 800;
 
-export const DECORATIONS: readonly { id: string; label: string }[] = [
-  { id: "aurora", label: "Aurore" },
-  { id: "ember", label: "Braise" },
-  { id: "frost", label: "Givre" },
-  { id: "neon", label: "Néon" },
-  { id: "sakura", label: "Sakura" },
-  { id: "gold", label: "Or" },
-];
-
 export const BADGE_LABELS: Readonly<Record<ProfileBadge, string>> = {
   system: "Système",
   official: "Bot officiel de l’instance",

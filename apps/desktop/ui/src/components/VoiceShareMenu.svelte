@@ -2,7 +2,9 @@
   import type { NativeShareStats } from "../lib/desktopCapture";
   import { screenPicker } from "../lib/panels";
   import { DESKTOP } from "../lib/platform";
-  import { app, broadcastStats, changeShareProfile, endScreenShare, nativeCaptureStats } from "../lib/store";
+  import { app, endScreenShare } from "../lib/store";
+  import { broadcastStats, nativeCaptureStats } from "../lib/voiceActions";
+  import { changeShareProfile } from "../lib/sharedActions";
   import { relayedBroadcast } from "../lib/voiceDock";
   import { SHARE_PROFILES } from "../lib/shareProfile";
   import { profileCeilingKbps, profileFrameRate } from "../lib/webrtc";

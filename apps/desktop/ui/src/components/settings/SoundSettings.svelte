@@ -3,7 +3,8 @@
   import { SOUND_CATEGORIES, VOLUME_MAX, soundEnabled } from "../../lib/audio/soundPrefs";
   import type { SoundCategory } from "../../lib/audio/soundPrefs";
   import type { SoundId } from "../../lib/audio/soundManifest";
-  import { app, previewSoundFx, setSoundFx } from "../../lib/store";
+  import { app, previewSoundFx } from "../../lib/store";
+  import { setSoundFx } from "../../lib/sharedActions";
   import Icon from "../Icon.svelte";
   import RcordSlider from "../RcordSlider.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";

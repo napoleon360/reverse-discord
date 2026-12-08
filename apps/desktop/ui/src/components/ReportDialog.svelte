@@ -1,7 +1,8 @@
 <script lang="ts">
   import { focusTrap } from "../lib/a11y";
   import { displayName } from "../lib/format";
-  import { app, closeReport, findUser, messageExcerpt, submitReport } from "../lib/store";
+  import { app, findUser, messageExcerpt } from "../lib/store";
+  import { closeReport, submitReport } from "../lib/accountActions";
   import Icon from "./Icon.svelte";
 
   const REASON_MAX = 512;

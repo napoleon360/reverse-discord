@@ -20,7 +20,8 @@
   import type { AuthMode } from "../lib/authForm";
   import { DESKTOP } from "../lib/platform";
   import { accountSwitcher } from "../lib/profileModal";
-  import { app, clearError, dismissMfaChallenge, loadInstance, signIn } from "../lib/store";
+  import { app, clearError, loadInstance } from "../lib/store";
+  import { dismissMfaChallenge, signIn } from "../lib/accountActions";
   import Icon from "./Icon.svelte";
 
   type Props = { onprivacy?: (serverUrl: string) => void };

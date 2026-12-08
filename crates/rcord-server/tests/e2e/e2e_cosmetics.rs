@@ -723,7 +723,7 @@ async fn banners_guild_artwork_and_server_profiles_are_uploaded_as_files() {
     assert!(avatar_url.starts_with("/api/v1/avatars/a_"), "{avatar_url}");
     let (status, kind, _, still) = server.public(&avatar_url).await;
     assert_eq!((status, kind.as_str()), (StatusCode::OK, "image/png"));
-    assert_eq!(dimensions(&still), (256, 256));
+    assert_eq!(dimensions(&still), (300, 300));
     let (status, kind, _, animated) = server.public(&format!("{avatar_url}_gif")).await;
     assert_eq!((status, kind.as_str()), (StatusCode::OK, "image/gif"));
     assert_eq!(gif_frames(&animated), [(256, 256); 4]);

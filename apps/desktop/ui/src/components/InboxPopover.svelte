@@ -1,8 +1,8 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { focusTrap } from "../lib/a11y";
-  import type { Bookmark, DmMessage, Id, Message } from "../lib/api";
-  import { listBookmarks } from "../lib/api";
+  import type { Bookmark, DmMessage, Id, Message } from "../lib/apiAll";
+  import { listBookmarks } from "../lib/apiAll";
   import { escapeLayer } from "../lib/escapeStack";
   import { compareIds, displayName, formatTime } from "../lib/format";
   import { acknowledgeInbox, loadUnread } from "../lib/inboxApi";
@@ -13,21 +13,8 @@
   import { sortReminders, whenLabel } from "../lib/reminderTimes";
   import { badgeLabel, unseenReminders } from "../lib/signature";
   import { pushToast } from "../lib/toasts";
-  import {
-    app,
-    attempt,
-    dmTitle,
-    findUser,
-    isUnread,
-    jumpToReminder,
-    lookupUser,
-    markRemindersSeen,
-    messageExcerpt,
-    reminderSummary,
-    revealDmMessage,
-    revealMessage,
-    scopeMuted,
-  } from "../lib/store";
+  import { app, attempt, dmTitle, findUser, isUnread, jumpToReminder, lookupUser, messageExcerpt, reminderSummary, revealDmMessage, revealMessage, scopeMuted } from "../lib/store";
+  import { markRemindersSeen } from "../lib/accountActions";
   import type { AppState } from "../lib/store";
   import Icon from "./Icon.svelte";
 

@@ -13,14 +13,8 @@
     roleColorHex,
     withFlag,
   } from "../lib/permissions";
-  import {
-    app,
-    guildPermissions,
-    isEveryoneRole,
-    removeRole,
-    saveRole,
-    setMemberRole,
-  } from "../lib/store";
+  import { app, guildPermissions, isEveryoneRole, setMemberRole } from "../lib/store";
+  import { removeRole, saveRole } from "../lib/guildActions";
   import Icon from "./Icon.svelte";
 
   type Props = { onclose?: () => void; embedded?: boolean };

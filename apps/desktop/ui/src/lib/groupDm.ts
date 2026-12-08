@@ -1,6 +1,6 @@
-import { ApiError, idSegment, postForm, request } from "./api";
+import { ApiError, idSegment, postForm, request } from "./apiAll";
 import { imageRefusal } from "./imageRefusal";
-import type { DmChannel, Id } from "./api";
+import type { DmChannel, Id } from "./apiAll";
 import { groupModal } from "./panels";
 import { app, run, showFriends } from "./store";
 

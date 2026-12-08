@@ -2,13 +2,9 @@
   import { onMount } from "svelte";
   import { AUDIO_VOLUME_MAX, chosenProfile } from "../lib/audioPrefs";
   import type { InputProfile } from "../lib/audioPrefs";
-  import {
-    app,
-    chooseAudioInput,
-    chooseAudioOutput,
-    refreshAudioDevices,
-    setAudioPrefs,
-  } from "../lib/store";
+  import { app, setAudioPrefs } from "../lib/store";
+  import { refreshAudioDevices } from "../lib/deferredActions";
+  import { chooseAudioInput, chooseAudioOutput } from "../lib/accountActions";
   import { canChooseOutput } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";

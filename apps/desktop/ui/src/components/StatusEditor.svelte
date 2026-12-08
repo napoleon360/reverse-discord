@@ -2,7 +2,9 @@
   import { activeStatus } from "../lib/richPresence";
   import { QUICK_EMOJIS, STATUS_DURATIONS, draftStatus, expiryLabel, statusDraftIssue } from "../lib/statusChoices";
   import type { StatusDuration } from "../lib/statusChoices";
-  import { app, richOf, setCustomStatus } from "../lib/store";
+  import { app } from "../lib/store";
+  import { richOf } from "../lib/sharedActions";
+  import { setCustomStatus } from "../lib/accountActions";
   import RcordSelect from "./RcordSelect.svelte";
 
   const current = $derived(

@@ -693,6 +693,9 @@ mod tests {
         assert!(caddyfile.contains(&format!(
             "header @sounds Cache-Control \"{UI_SOUND_CACHE}\""
         )));
+        assert!(caddyfile.contains(&format!(
+            "header @cosmetics Cache-Control \"{UI_SOUND_CACHE}\""
+        )));
         assert!(caddyfile.contains("header @soundwebm >Content-Type \"audio/webm\""));
         assert!(caddyfile.contains("header @soundm4a >Content-Type \"audio/mp4\""));
     }

@@ -13,16 +13,8 @@
     withChoice,
   } from "../lib/permissions";
   import type { OverwriteChoice } from "../lib/permissions";
-  import {
-    app,
-    clearError,
-    guildPermissions,
-    isEveryoneRole,
-    openOverwriteEditor,
-    resetOverwrite,
-    run,
-    saveOverwrite,
-  } from "../lib/store";
+  import { app, clearError, guildPermissions, isEveryoneRole, openOverwriteEditor, run } from "../lib/store";
+  import { resetOverwrite, saveOverwrite } from "../lib/guildActions";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
 

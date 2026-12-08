@@ -4,7 +4,8 @@
   import { officialBot } from "../lib/officialBot";
   import { tourAfter, tourCards } from "../lib/welcomeTour";
   import type { TourAction } from "../lib/welcomeTour";
-  import { completeOnboarding, openDirectMessage } from "../lib/store";
+  import { completeOnboarding } from "../lib/accountActions";
+  import { openDirectMessage } from "../lib/sharedActions";
   import Icon from "./Icon.svelte";
 
   let index = $state(0);

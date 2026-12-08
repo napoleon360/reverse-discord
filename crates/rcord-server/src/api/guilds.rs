@@ -265,8 +265,15 @@ pub(super) async fn announce_membership(
     Ok(())
 }
 
-pub(super) fn announce_arrival(state: &AppState, guild_id: GuildId, user: User) {
+pub(super) async fn announce_arrival(state: &AppState, guild_id: GuildId, user: User) {
     let user_id = user.id;
+    let user = match users::cosmetics_of(&state.db.pool, user_id).await {
+        Ok(cosmetics) => User {
+            cosmetics: Some(cosmetics),
+            ..user
+        },
+        Err(_) => user,
+    };
     let payload = GuildMemberAddEvent {
         guild_id,
         status: presence::visible(user_id),
@@ -442,7 +449,11 @@ pub async fn members(
 ) -> AppResult<Json<Vec<User>>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_member(&state, guild_id, user.id).await?;
-    Ok(Json(guilds::list_members(&state.db.pool, guild_id).await?))
+    let pool = &state.db.pool;
+    let members = guilds::list_members(pool, guild_id).await?;
+    Ok(Json(
+        users::members_with_cosmetics(pool, guild_id, members).await?,
+    ))
 }
 
 pub async fn counts(

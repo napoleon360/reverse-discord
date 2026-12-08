@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { EMOJI_MAX_BYTES, emojiUrl } from "../lib/api";
-  import type { CustomEmoji, Id } from "../lib/api";
+  import { EMOJI_MAX_BYTES, emojiUrl } from "../lib/apiAll";
+  import type { CustomEmoji, Id } from "../lib/apiAll";
   import { displayName, formatBytes } from "../lib/format";
-  import { addGuildEmoji, app, findUser, removeGuildEmoji } from "../lib/store";
+  import { app, findUser } from "../lib/store";
+  import { addGuildEmoji, removeGuildEmoji } from "../lib/guildActions";
   import Icon from "./Icon.svelte";
 
   type Props = { guildId: Id; canManage: boolean };

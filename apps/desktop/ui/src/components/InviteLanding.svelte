@@ -5,14 +5,8 @@
   import { motion } from "../lib/avatarMotion";
   import { forgetInvitePreview, loadInvitePreview } from "../lib/inviteActions";
   import { counted } from "../lib/inviteOptions";
-  import {
-    app,
-    closeInviteLanding,
-    confirmInvite,
-    inviteLanding,
-    requestInviteLogin,
-    selectGuild,
-  } from "../lib/store";
+  import { app, closeInviteLanding, confirmInvite, inviteLanding, selectGuild } from "../lib/store";
+  import { requestInviteLogin } from "../lib/accountActions";
   import Icon from "./Icon.svelte";
 
   type View =

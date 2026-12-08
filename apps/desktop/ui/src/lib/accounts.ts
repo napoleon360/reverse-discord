@@ -13,7 +13,8 @@ import {
   upsertAccount,
 } from "./accountVault";
 import type { SavedAccount } from "./accountVault";
-import { app, enterSession, leaveSession } from "./store";
+import { app } from "./store";
+import { enterSession, leaveSession } from "./accountActions";
 
 const REFRESH_KEY = "rcord.refresh";
 

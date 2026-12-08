@@ -6,16 +6,8 @@ import { EMPTY_REPORT, detectedActivity, gameSessionState } from "./desktopState
 import type { ActivityReport } from "./desktopState";
 import { GAME_SESSION_KEY, beginSession, readSavedSession, restorePlan, sessionSummary } from "./gameSessionPlan";
 import type { SavedSession, SessionChanges, SessionKnobs } from "./gameSessionPlan";
-import {
-  app,
-  setAudioPrefs,
-  setDndAllowCloseFriends,
-  setPresenceStatus,
-  setSoundFx,
-  shareActivities,
-  updateSettings,
-  voiceInput,
-} from "./store";
+import { app, setAudioPrefs, setPresenceStatus, shareActivities, updateSettings, voiceInput } from "./store";
+import { setDndAllowCloseFriends, setSoundFx } from "./sharedActions";
 
 let prefs = loadActivity();
 let report: ActivityReport = EMPTY_REPORT;

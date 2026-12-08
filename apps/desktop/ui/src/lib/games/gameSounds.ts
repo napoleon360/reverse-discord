@@ -2,7 +2,8 @@ import { derived } from "svelte/store";
 import { COMMON_GAME_SOUNDS, GAME_SOUNDS } from "../audio/soundCatalog";
 import type { GameKind, SoundId } from "../audio/soundCatalog";
 import { playSound, preloadSounds, unlockAudio } from "../audio/soundEngine";
-import { app, setSoundFx, soundLevel } from "../store";
+import { app, soundLevel } from "../store";
+import { setSoundFx } from "../sharedActions";
 
 export { chessSound } from "./chessSound";
 

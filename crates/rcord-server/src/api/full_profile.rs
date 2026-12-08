@@ -8,9 +8,9 @@ use axum::{Json, Router};
 use rcord_db::repos::friends;
 use rcord_db::repos::full_profile::{self, ActivityAudience, DetailsChanges, DetailsView};
 use rcord_proto::full_profile::{
-    validated_decoration, validated_games, validated_nickname, validated_pronouns, FriendNickname,
-    FriendNicknameRequest, ProfileDetails, ProfileIssue, UpdateProfileDetailsRequest,
-    FRIEND_NICKNAME_UPDATE,
+    validated_decoration, validated_effect, validated_games, validated_nameplate,
+    validated_nickname, validated_pronouns, FriendNickname, FriendNicknameRequest, ProfileDetails,
+    ProfileIssue, UpdateProfileDetailsRequest, FRIEND_NICKNAME_UPDATE,
 };
 use rcord_proto::ids::{GuildId, UserId};
 use std::time::Duration;
@@ -102,10 +102,11 @@ pub async fn update(
 ) -> AppResult<Json<ProfileDetails>> {
     if body.is_empty() {
         return Err(AppError::BadRequest(
-            "give pronouns, theme, avatar_decoration, showcase_games or hide_activity_badges"
+            "give pronouns, theme, avatar_decoration, profile_effect, nameplate, showcase_games or hide_activity_badges"
                 .into(),
         ));
     }
+    let cosmetic = body.touches_cosmetics();
     let pronouns = body
         .pronouns
         .map(|raw| validated_pronouns(raw.as_deref()))
@@ -119,6 +120,16 @@ pub async fn update(
     let decoration = body
         .avatar_decoration
         .map(|raw| validated_decoration(raw.as_deref()))
+        .transpose()
+        .map_err(refused)?;
+    let effect = body
+        .profile_effect
+        .map(|raw| validated_effect(raw.as_deref()))
+        .transpose()
+        .map_err(refused)?;
+    let nameplate = body
+        .nameplate
+        .map(|raw| validated_nameplate(raw.as_deref()))
         .transpose()
         .map_err(refused)?;
     let games = body
@@ -139,6 +150,8 @@ pub async fn update(
             pronouns: pronouns.as_ref().map(Option::as_deref),
             theme: body.theme,
             avatar_decoration: decoration.as_ref().map(Option::as_deref),
+            profile_effect: effect.as_ref().map(Option::as_deref),
+            nameplate: nameplate.as_ref().map(Option::as_deref),
             showcase_games: games.as_deref(),
             hide_activity_badges: body.hide_activity_badges,
         },
@@ -146,6 +159,11 @@ pub async fn update(
     .await?;
     if !stored {
         return Err(AppError::NotFound);
+    }
+    if cosmetic {
+        if let Some(profile) = rcord_db::repos::users::find_by_id(&state.db.pool, user.id).await? {
+            super::users::announce_profile(&state, &profile).await?;
+        }
     }
     Ok(Json(own_details(&state, user.id).await?))
 }

@@ -2,19 +2,8 @@
   import type { Id, VideoSource } from "../lib/api";
   import { accentColor, avatarPicture, compareIds, displayName, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
-  import {
-    app,
-    dismissShareAudioNotice,
-    dmTitle,
-    endCamera,
-    endScreenShare,
-    findUser,
-    hearsSpeech,
-    inDmCall,
-    ringDmCall,
-    selectChannel,
-    streamKey,
-  } from "../lib/store";
+  import { app, dmTitle, endCamera, endScreenShare, findUser, hearsSpeech, inDmCall, ringDmCall, selectChannel, streamKey } from "../lib/store";
+  import { dismissShareAudioNotice } from "../lib/voiceActions";
   import type { VoicePresence } from "../lib/store";
   import { showStream, stageFocus, stageOffers, stageOpen, stageView, toggleStage } from "../lib/voiceDock";
   import type { StageOffer } from "../lib/voiceDock";

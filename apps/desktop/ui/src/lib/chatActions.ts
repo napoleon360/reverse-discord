@@ -1,10 +1,11 @@
 import { get, writable } from "svelte/store";
-import * as api from "./api";
-import type { Attachment, DmMessage, Id, Message, ReactionUsers, StickerItem, UploadTarget } from "./api";
+import * as api from "./apiAll";
+import type { Attachment, DmMessage, Id, Message, ReactionUsers, StickerItem, UploadTarget } from "./apiAll";
 import { QUICK_DEFAULTS, rankQuick } from "./chatV2";
 import type { ChatPlace } from "./chatOverlay";
 import { planForward } from "./notesForward";
-import { app, receiveReadState, selectDm, startUpload } from "./store";
+import { app, selectDm, startUpload } from "./store";
+import { receiveReadState } from "./sharedActions";
 import { pushToast } from "./toasts";
 
 export type Sticker = StickerItem & {

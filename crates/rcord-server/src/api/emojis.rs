@@ -237,6 +237,7 @@ async fn store(
             jpeg_for_opaque: false,
             keep_animation: true,
         },
+        crate::storage::media::Framing::default(),
     )
     .await?;
     Ok(rendered.animated)

@@ -6,8 +6,10 @@
   import { openContextMenu } from "../lib/contextMenu";
   import { activeStatus, activityLabel } from "../lib/richPresence";
   import { animates, motion } from "../lib/avatarMotion";
-  import { openFullProfile } from "../lib/profileModal";
-  import { app, hearsSpeech, isEveryoneRole, memberColor, rolesOf, timeoutEnd } from "../lib/store";
+  import { appearance } from "../lib/appearance";
+  import { decorationUrl, memberCosmetics, nameplateUrl, plateVeilFor, profileLook, shownCosmetics } from "../lib/cosmeticIds";
+  import { profileFrozen } from "../lib/profileMotion";
+  import { app, hearsSpeech, isEveryoneRole, memberColor, openProfile, rolesOf, timeoutEnd } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
   import Icon from "./Icon.svelte";
   import OfficialBadge from "./OfficialBadge.svelte";
@@ -70,6 +72,21 @@
       speaking: hearsSpeech($app, member.id) && !state.muted && !state.serverMuted,
     };
   }
+
+  function looks(member: User): { decoration: string | null; plate: string | null; veil: number } {
+    const shown = shownCosmetics(
+      memberCosmetics(member.cosmetics, $app.memberProfiles[member.id]),
+      $profileLook,
+      member.id === $app.user?.id,
+    );
+    const still = $profileFrozen || hovered !== member.id;
+    const plate = presence(member) === "offline" ? null : (shown?.nameplate ?? null);
+    return {
+      decoration: shown?.avatar_decoration === undefined ? null : decorationUrl(shown.avatar_decoration, still),
+      plate: plate === null ? null : nameplateUrl(plate),
+      veil: plate === null ? 0 : plateVeilFor($appearance.theme, plate),
+    };
+  }
 </script>
 
 <section class="members" aria-label="Membres du serveur">
@@ -85,16 +102,23 @@
         {@const silencedUntil = timeoutEnd($app, member.id)}
         {@const role = topRole(member)}
         {@const doing = activity(member)}
+        {@const look = looks(member)}
         <li oncontextmenu={(event) => openContextMenu(event, { kind: "member", userId: member.id })}>
           <button
             type="button"
             class="member"
             class:offline={status === "offline"}
+            class:plated={look.plate !== null}
             data-testid={`member-${member.id}`}
-            onclick={() => openFullProfile(member.id, $app.activeGuildId)}
+            aria-haspopup="dialog"
+            onclick={(event) => openProfile(member.id, event.clientX, event.clientY, undefined, event.currentTarget)}
             onmouseenter={() => (hovered = member.id)}
             onmouseleave={() => (hovered = null)}
           >
+            {#if look.plate !== null}
+              <img class="plate" src={look.plate} alt="" aria-hidden="true" data-testid={`member-nameplate-${member.id}`} />
+              <span class="plate-veil" style:opacity={look.veil} aria-hidden="true"></span>
+            {/if}
             <span
               class="avatar"
               class:speaking={doing?.speaking === true}
@@ -110,13 +134,22 @@
               {:else}
                 {initials(profile?.nick ?? displayName(member))}
               {/if}
+              {#if look.decoration !== null}
+                <img
+                  class="decoration"
+                  src={look.decoration}
+                  alt=""
+                  aria-hidden="true"
+                  data-testid={`member-decoration-${member.id}`}
+                />
+              {/if}
               <span class="dot rcord-presence {status}" title={labels[status]}></span>
             </span>
             <span class="text">
               <span class="headline">
                 <span
                   class="name"
-                  style:color={memberColor($app, member.id) ?? undefined}
+                  style:color={look.plate === null ? (memberColor($app, member.id) ?? undefined) : undefined}
                   data-testid={`member-name-${member.id}`}
                 >
                   {profile?.nick ?? displayName(member)}
@@ -227,6 +260,52 @@
   }
   .member.offline .text {
     color: var(--text-faint);
+  }
+  .plate,
+  .plate-veil {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+  .plate {
+    object-fit: cover;
+    -webkit-mask-image: linear-gradient(to left, var(--text-strong) 30%, transparent 100%);
+    mask-image: linear-gradient(to left, var(--text-strong) 30%, transparent 100%);
+  }
+  .plate-veil {
+    background-color: var(--surface-sidebar);
+  }
+  .member.plated:hover .plate-veil,
+  .member.plated:focus-visible .plate-veil {
+    background-color: var(--surface-raised);
+  }
+  .member.plated .text,
+  .member.plated > .ui-badge {
+    position: relative;
+  }
+  .member.plated .text,
+  .member.plated.offline .text {
+    color: var(--text-normal);
+  }
+  .member.plated .name {
+    color: var(--text-strong);
+  }
+  .member.plated .role,
+  .member.plated .activity,
+  .member.plated .activity.live {
+    color: var(--text-normal);
+  }
+  .avatar .decoration {
+    position: absolute;
+    top: -0.3rem;
+    left: -0.3rem;
+    width: 2.6rem;
+    height: 2.6rem;
+    border-radius: 0;
+    pointer-events: none;
   }
   .avatar {
     position: relative;

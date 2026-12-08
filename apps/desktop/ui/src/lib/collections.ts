@@ -1,7 +1,8 @@
 import { get } from "svelte/store";
-import * as api from "./api";
-import type { Id, PollTarget } from "./api";
-import { app, run, savedKey, setPoll } from "./store";
+import * as api from "./apiAll";
+import type { Id, PollTarget } from "./apiAll";
+import { app, run, savedKey } from "./store";
+import { setPoll } from "./sharedActions";
 
 export type SavedPlace = { channelId: Id } | { dmId: Id };
 

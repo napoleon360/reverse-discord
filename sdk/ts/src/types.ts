@@ -1,5 +1,17 @@
 export type Snowflake = string;
 
+export interface ProfileTheme {
+  primary: number;
+  accent: number;
+}
+
+export interface UserCosmetics {
+  theme?: ProfileTheme;
+  avatar_decoration?: string;
+  profile_effect?: string;
+  nameplate?: string;
+}
+
 export interface User {
   id: Snowflake;
   username: string;
@@ -10,6 +22,7 @@ export interface User {
   custom_status?: string | null;
   bot?: boolean;
   system?: boolean;
+  cosmetics?: UserCosmetics;
 }
 
 export interface Guild {
@@ -360,6 +373,9 @@ export interface GuildMemberProfile {
   avatar_url?: string | null;
   bio?: string | null;
   accent_color?: number | null;
+  theme?: ProfileTheme;
+  avatar_decoration?: string;
+  profile_effect?: string;
 }
 
 export interface MemberUpdate {

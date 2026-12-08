@@ -3,16 +3,8 @@
   import { animatedAvatarUrl } from "../lib/avatarPick";
   import { openContextMenu } from "../lib/contextMenu";
   import { accentColor, avatarSource, displayName, initials } from "../lib/format";
-  import {
-    app,
-    findUser,
-    hearsSpeech,
-    inLocalSet,
-    openProfile,
-    setWhisper,
-    toggleWhisper,
-    voiceModerationRights,
-  } from "../lib/store";
+  import { app, findUser, hearsSpeech, inLocalSet, openProfile, setWhisper } from "../lib/store";
+  import { toggleWhisper, voiceModerationRights } from "../lib/sharedActions";
   import type { VoiceModerationRights } from "../lib/store";
   import { showStream } from "../lib/voiceDock";
   import type { PeerStatus } from "../lib/webrtc";
@@ -128,7 +120,7 @@
 
   function activate(participant: Participant, event: MouseEvent): void {
     if (!live(participant)) {
-      openProfile(participant.id, event.clientX, event.clientY);
+      openProfile(participant.id, event.clientX, event.clientY, undefined, event.currentTarget as Element | null);
       return;
     }
     showStream(participant.id, participant.streaming ? "screen" : "camera");

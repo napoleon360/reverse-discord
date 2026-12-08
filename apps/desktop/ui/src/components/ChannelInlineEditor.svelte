@@ -3,7 +3,9 @@
   import type { Channel, ChannelPatch, Id } from "../lib/api";
   import { kindLabel } from "../lib/channelView";
   import { uiIntent } from "../lib/contextMenu";
-  import { app, channelSiblings, editChannel, moveChannel, removeChannel } from "../lib/store";
+  import { app } from "../lib/store";
+  import { channelSiblings, editChannel, moveChannel } from "../lib/guildActions";
+  import { removeChannel } from "../lib/sharedActions";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
 

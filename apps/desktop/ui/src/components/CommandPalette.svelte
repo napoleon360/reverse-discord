@@ -3,7 +3,9 @@
   import { focusTrap } from "../lib/a11y";
   import { getBaseUrl } from "../lib/api";
   import { messageLinkTarget, messagePathTarget } from "../lib/messageLinks";
-  import { app, dmTitle, goToChannel, selectDm, selectGuild, showSaved } from "../lib/store";
+  import { app, dmTitle, selectDm, selectGuild } from "../lib/store";
+  import { goToChannel } from "../lib/accountActions";
+  import { showSaved } from "../lib/sharedActions";
   import Icon from "./Icon.svelte";
 
   type Props = { onclose: () => void };

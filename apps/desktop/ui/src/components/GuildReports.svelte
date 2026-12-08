@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { REPORT_STATUSES } from "../lib/api";
-  import type { Id, Report, ReportStatus } from "../lib/api";
+  import { REPORT_STATUSES } from "../lib/apiAll";
+  import type { Id, Report, ReportStatus } from "../lib/apiAll";
   import { displayName, formatDate } from "../lib/format";
   import { app, findUser } from "../lib/store";
   import { loadGuildReports, setGuildReportStatus } from "../lib/moderation";

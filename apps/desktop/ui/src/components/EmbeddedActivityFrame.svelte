@@ -19,7 +19,8 @@
   import type { ApprovedEntry, BridgeLayout, ContextChannel, ContextUser } from "../lib/embeddedBridge";
   import { onDispatch } from "../lib/panels";
   import { DESKTOP } from "../lib/platform";
-  import { app, dmTitle, findUser, sendGatewayOp } from "../lib/store";
+  import { app, dmTitle, findUser } from "../lib/store";
+  import { sendGatewayOp } from "../lib/sharedActions";
   import Icon from "./Icon.svelte";
 
   type Props = {

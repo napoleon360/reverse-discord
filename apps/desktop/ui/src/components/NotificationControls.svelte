@@ -3,16 +3,8 @@
   import { formatDate } from "../lib/format";
   import { LEVEL_LABELS, MUTED_FOREVER, MUTE_CHOICES, SCOPE_LABELS } from "../lib/preferences";
   import type { LevelChoice } from "../lib/preferences";
-  import {
-    app,
-    inheritedNotificationLevel,
-    muteNotifications,
-    notificationSetting,
-    scopeMuted,
-    setNotificationLevel,
-    setSuppressEveryone,
-    unmuteNotifications,
-  } from "../lib/store";
+  import { app, inheritedNotificationLevel, muteNotifications, notificationSetting, scopeMuted } from "../lib/store";
+  import { setNotificationLevel, setSuppressEveryone, unmuteNotifications } from "../lib/sharedActions";
   import Icon from "./Icon.svelte";
   import RcordSwitch from "./RcordSwitch.svelte";
 
