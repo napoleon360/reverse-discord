@@ -387,7 +387,7 @@
     height: 72px;
     overflow: hidden;
     border-radius: var(--radius-md);
-    background-color: var(--surface-inset);
+    background-color: var(--media-bg);
   }
   .thumb.tall img {
     object-fit: cover;
@@ -407,6 +407,7 @@
   .thumb.tall.empty,
   .thumb.plate.empty {
     border-radius: var(--radius-md);
+    background-color: transparent;
   }
   .preview {
     position: sticky;
