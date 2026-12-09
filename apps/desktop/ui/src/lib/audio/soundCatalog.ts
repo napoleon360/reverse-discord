@@ -11,7 +11,9 @@ export const SOUND_FORMATS = ["webm", "m4a"] as const;
 
 export const SOUND_BYTES_MAX = 18_000;
 
-export const LOOP_BYTES_MAX = 60_000;
+export const CUSTOM_BYTES_MAX = 32_000;
+
+export const LOOP_BYTES_MAX = 96_000;
 
 export const LOOP_IDS: readonly SoundId[] = ["call.incoming", "call.outgoing"];
 
@@ -20,7 +22,7 @@ export function isSoundId(value: unknown): value is SoundId {
 }
 
 export const CATEGORY_LABELS: Readonly<Record<SoundCategory, { title: string; help: string }>> = {
-  calls: { title: "Appels & Vocal", help: "Sonneries, entrées et sorties du vocal, micro, sourdine et partage d'écran." },
+  calls: { title: "Appels & Vocal", help: "Sonneries, entrées et sorties du vocal, micro, sourdine, partage d'écran et visionnage d'un partage." },
   chat: { title: "Notifications & Chat", help: "Messages, mentions, rappels, invitations et erreurs." },
   games: { title: "Mini-jeux", help: "Tous les effets des huit Activités de jeu." },
 };
@@ -45,6 +47,8 @@ export const SOUND_LABELS: Readonly<Record<SoundId, string>> = {
   "voice.whisper": "Quelqu'un me chuchote",
   "stream.start": "Partage d'écran lancé dans mon salon",
   "stream.stop": "Partage d'écran arrêté dans mon salon",
+  "stream.watch_start": "Je commence à regarder un partage d'écran",
+  "stream.watch_stop": "J'arrête de regarder un partage d'écran",
   "chat.message": "Nouveau message",
   "chat.mention": "Mention ou message privé prioritaire",
   "chat.vip": "Ami proche en « Ne pas déranger »",
@@ -199,6 +203,8 @@ export const VOICE_SOUNDS: readonly SoundId[] = [
   "voice.whisper",
   "stream.start",
   "stream.stop",
+  "stream.watch_start",
+  "stream.watch_stop",
   "call.connected",
   "call.ended",
 ];

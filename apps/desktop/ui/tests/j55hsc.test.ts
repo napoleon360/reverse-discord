@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import {
   WINDOWS_AUDIO_TIPS,
@@ -211,18 +212,36 @@ test("badges keep keyboard focus visible and never keep a ring after a mouse cli
 
 const SOUND_DIR = new URL("../public/assets/sounds/", import.meta.url);
 const SHORT_SOUNDS = [
-  "voice.mute", "voice.unmute", "voice.deafen", "voice.undeafen", "voice.ptt_on", "voice.ptt_off",
-  "chat.message", "chat.mention", "game.countdown_tick", "game.timer_low", "connect4.hover",
-  "codenames.mark", "petitbac.vote", "trivia.lock",
+  "voice.ptt_on", "voice.ptt_off", "chat.message", "chat.mention", "game.countdown_tick", "game.timer_low",
+  "connect4.hover", "codenames.mark", "petitbac.vote", "trivia.lock",
 ];
 const JINGLE_SOUNDS = [
   "game.win", "game.lose", "game.draw", "game.podium", "chess.game_end", "connect4.win_line",
   "connect4.round_end", "poker.pot_win", "poker.eliminated", "trivia.leaderboard",
   "sketch.round_clear", "codenames.assassin", "petitbac.round_score",
 ];
+const CUSTOM_CAPS: Readonly<Record<string, number>> = {
+  "call.incoming": 4950,
+  "voice.join_self": 1550,
+  "voice.join_other": 1550,
+  "voice.leave_self": 1150,
+  "voice.leave_other": 1150,
+  "voice.mute": 1100,
+  "voice.unmute": 1150,
+  "voice.deafen": 1150,
+  "voice.undeafen": 900,
+  "stream.start": 950,
+  "stream.stop": 800,
+  "stream.watch_start": 900,
+  "stream.watch_stop": 900,
+};
 
 function expectedCap(id: string): number {
-  if (id === "call.incoming" || id === "call.outgoing") {
+  const custom = CUSTOM_CAPS[id];
+  if (custom !== undefined) {
+    return custom;
+  }
+  if (id === "call.outgoing") {
     return 2600;
   }
   if (JINGLE_SOUNDS.includes(id)) {
@@ -255,14 +274,26 @@ test("every sound stays under the cap of its class in both formats, read from th
   const catalog = source("../src/lib/audio/soundCatalog.ts");
   assert.match(catalog, /SOUND_FORMATS = \["webm", "m4a"\] as const;/);
   const python = readFileSync(new URL("../../../../tools/sounds/catalog.py", import.meta.url), "utf8");
-  for (const line of ["SHORT_MS = 250", "MEDIUM_MS = 450", "JINGLE_MS = 1200", "LOOP_MS = 2600", "UI_LUFS = -18.0", "GAME_LUFS = -16.0"]) {
+  for (const line of [
+    "SHORT_MS = 250",
+    "MEDIUM_MS = 450",
+    "JINGLE_MS = 1200",
+    "LOOP_MS = 2600",
+    "CUSTOM_LUFS = -18.0",
+    "SYNTH_LUFS = -19.0",
+    "SYNTH_JINGLE_LUFS = -17.0",
+    "GAME_LUFS = -16.0",
+  ]) {
     assert.ok(python.includes(line), line);
   }
+  for (const [id, cap] of Object.entries(CUSTOM_CAPS)) {
+    assert.match(python, new RegExp(`"${id.replace(".", "\\.")}": Custom\\("[a-z_]+\\.(mp3|m4a)", ${cap}\\)`), id);
+  }
   const dsp = readFileSync(new URL("../../../../tools/sounds/dsp.py", import.meta.url), "utf8");
-  assert.ok(dsp.includes("FADE_IN_S = 0.005") && dsp.includes("FADE_OUT_S = 0.012"));
+  assert.ok(dsp.includes("FADE_IN_S = 0.005") && dsp.includes("FADE_OUT_S = 0.012") && dsp.includes("CUSTOM_FADE_S = 0.005"));
   const ids = Object.keys(SOUND_MANIFEST);
-  assert.equal(ids.length, 88);
-  for (const id of [...SHORT_SOUNDS, ...JINGLE_SOUNDS]) {
+  assert.equal(ids.length, 90);
+  for (const id of [...SHORT_SOUNDS, ...JINGLE_SOUNDS, ...Object.keys(CUSTOM_CAPS)]) {
     assert.ok(ids.includes(id), id);
   }
   for (const id of ids) {
@@ -277,25 +308,44 @@ test("every sound stays under the cap of its class in both formats, read from th
   }
 });
 
-test("every sound comes from a vendored CC0 Kenney file and nothing names ElevenLabs any more", async () => {
+test("every sound comes from a vendored Kenney file, a custom file or the synthesizer, and nothing names ElevenLabs", async () => {
   const { SOUND_MANIFEST } = await import("../src/lib/audio/soundManifest.ts");
-  const packs = ["interface", "casino", "rpg", "jingles"];
+  const packs = ["casino", "rpg"];
   const tools = new URL("../../../../tools/sounds/", import.meta.url);
+  const dsp = readFileSync(new URL("dsp.py", tools), "utf8");
   for (const [id, entry] of Object.entries(SOUND_MANIFEST)) {
-    assert.ok(packs.includes(entry.source.split("/")[0] ?? ""), id);
-    assert.ok(existsSync(new URL(`sources/${entry.source}.ogg`, tools)), entry.source);
+    const [origin = "", name = ""] = entry.source.split("/");
+    if (origin === "custom") {
+      assert.ok(existsSync(new URL(`custom/${name}`, tools)), entry.source);
+    } else if (origin === "synth") {
+      assert.ok(dsp.includes(`"${name}": ${name},`), `${id} ${entry.source}`);
+    } else {
+      assert.ok(packs.includes(origin), id);
+      assert.ok(existsSync(new URL(`sources/${entry.source}.ogg`, tools)), entry.source);
+    }
   }
   for (const pack of packs) {
     assert.match(readFileSync(new URL(`sources/${pack}/LICENSE.txt`, tools), "utf8"), /CC0|Creative Commons Zero/, pack);
   }
+  for (const gone of ["interface", "jingles"]) {
+    assert.equal(existsSync(new URL(`sources/${gone}/`, tools)), false, gone);
+  }
   const credits = readFileSync(new URL("CREDITS.md", SOUND_DIR), "utf8");
   for (const sha of [
-    "f2193d072726d6758a5f7871b2dcc54dcce0d5c35c6f0a62f92549b327c81232",
     "f36250766ac5bc378c13708ddf12a23a8e54a3251f8d482c7536e51b5dbafa18",
     "3ae398ad63e293f9c450bda22d5d81c3af69c74df66fc1400f33c012c0bbc231",
-    "be324b6cf26e35c95c2a344569a2470512819d0246cc81328bef3499de3682e5",
   ]) {
     assert.ok(credits.includes(sha), sha);
+  }
+  for (const sha of [
+    "f2193d072726d6758a5f7871b2dcc54dcce0d5c35c6f0a62f92549b327c81232",
+    "be324b6cf26e35c95c2a344569a2470512819d0246cc81328bef3499de3682e5",
+  ]) {
+    assert.equal(credits.includes(sha), false, sha);
+  }
+  for (const file of readdirSync(new URL("custom/", tools))) {
+    const digest = createHash("sha256").update(readFileSync(new URL(`custom/${file}`, tools))).digest("hex");
+    assert.ok(credits.includes(`| \`custom/${file}\` | \`${digest}\` |`), file);
   }
   const listed = readdirSync(SOUND_DIR);
   assert.equal(listed.includes("LICENSE-ELEVENLABS.txt"), false);
@@ -306,6 +356,7 @@ test("every sound comes from a vendored CC0 Kenney file and nothing names Eleven
   assert.equal(existsSync(new URL("recipes.py", tools)), false);
   const catalog = readFileSync(new URL("../../../../tools/sounds/catalog.py", import.meta.url), "utf8");
   assert.doesNotMatch(catalog, /freesound|mixkit|zapsplat/i);
+  assert.doesNotMatch(catalog, /"interface"|"jingles"|Layer\("interface"|jingle\(/);
 });
 
 test("a themed panel stays at 4.5:1 over every effect colour as well as over the theme gradient", async () => {

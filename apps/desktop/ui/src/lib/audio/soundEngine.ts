@@ -450,6 +450,16 @@ export function loopRunning(id: SoundId): boolean {
   return loops.has(id);
 }
 
+function arm(id: SoundId, loop: Loop): void {
+  env.clearTimer(loop.timer);
+  loop.timer = env.setTimer(() => {
+    if (loops.get(id) === loop) {
+      loop.voice = null;
+      ring(id);
+    }
+  }, loopPeriod(id));
+}
+
 function ring(id: SoundId): void {
   const loop = loops.get(id);
   if (loop === undefined) {
@@ -465,15 +475,11 @@ function ring(id: SoundId): void {
       const live = running();
       if (ready !== null && live !== null && loops.get(id) === loop && loop.voice === null) {
         loop.voice = start(live, id, ready, loop.gain());
+        arm(id, loop);
       }
     });
   }
-  loop.timer = env.setTimer(() => {
-    if (loops.get(id) === loop) {
-      loop.voice = null;
-      ring(id);
-    }
-  }, loopPeriod(id));
+  arm(id, loop);
 }
 
 export function startLoop(id: SoundId, gain: () => number): void {

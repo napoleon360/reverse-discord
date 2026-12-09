@@ -155,8 +155,9 @@
     catégorie « Mini-jeux ». « Écouter » et « Tester » jouent même si le son est désactivé.
   </p>
   <p class="ui-hint credits" data-testid="sound-credits">
-    Sons : Kenney (kenney.nl), domaine public sous licence CC0. Recoupés et mixés par rcord ; la liste des
-    fichiers d'origine figure dans le fichier assets/sounds/CREDITS.md du code source de rcord.
+    Sons : Kenney (kenney.nl), domaine public sous licence CC0, pour les cartes, jetons, dés, coups de bois et
+    pages ; sons propres à rcord pour le vocal, le partage d'écran et la sonnerie ; les autres sont synthétisés par
+    rcord. L'origine de chaque son figure dans le fichier assets/sounds/CREDITS.md du code source de rcord.
   </p>
 </div>
 

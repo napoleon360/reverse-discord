@@ -27,6 +27,7 @@ import {
   CACHE_LIMIT,
   LATE_MS,
   LOOP_FIRST_MS,
+  LOOP_GAP_S,
   MAX_PER_SOUND,
   MAX_VOICES,
   RETRY_MS,
@@ -53,7 +54,17 @@ const IDS = Object.keys(SOUND_MANIFEST) as SoundId[];
 const LOOPS: readonly SoundId[] = ["call.incoming", "call.outgoing"];
 
 test("every catalogued sound has both files on disk, at the size the manifest records and under its cap", () => {
-  assert.equal(IDS.length, 88);
+  const catalog = readFileSync(join(UI, "src", "lib", "audio", "soundCatalog.ts"), "utf8");
+  const bytes = (name: string): number => Number((new RegExp(`export const ${name} = ([0-9_]+);`).exec(catalog)?.[1] ?? "0").replaceAll("_", ""));
+  const SOUND_BYTES_MAX = bytes("SOUND_BYTES_MAX");
+  const CUSTOM_BYTES_MAX = bytes("CUSTOM_BYTES_MAX");
+  const LOOP_BYTES_MAX = bytes("LOOP_BYTES_MAX");
+  assert.deepEqual([SOUND_BYTES_MAX, CUSTOM_BYTES_MAX, LOOP_BYTES_MAX], [18_000, 32_000, 96_000]);
+  const builder = readFileSync(join(UI, "..", "..", "..", "tools", "sounds", "build_sounds.py"), "utf8");
+  for (const line of ["SOUND_BYTES = 18_000", "CUSTOM_BYTES = 32_000", "LOOP_BYTES = 96_000"]) {
+    assert.ok(builder.includes(line), line);
+  }
+  assert.equal(IDS.length, 90);
   for (const id of IDS) {
     assert.match(id, /^[a-z0-9]+\.[a-z0-9_]+$/);
     const entry = SOUND_MANIFEST[id];
@@ -64,7 +75,8 @@ test("every catalogued sound has both files on disk, at the size the manifest re
       assert.equal(size, entry[kind], `${id}.${kind}`);
       assert.ok(size > 0, `${id}.${kind}`);
     }
-    assert.ok(entry.webm <= (LOOPS.includes(id) ? 60_000 : 18_000), `${id}: ${entry.webm}`);
+    const budget = LOOPS.includes(id) ? LOOP_BYTES_MAX : entry.source.startsWith("custom/") ? CUSTOM_BYTES_MAX : SOUND_BYTES_MAX;
+    assert.ok(entry.webm <= budget && entry.m4a <= budget, `${id}: ${entry.webm} ${entry.m4a} / ${budget}`);
   }
   const files = readdirSync(SOUNDS).filter((name) => name !== "CREDITS.md");
   assert.equal(files.length, IDS.length * 2);
@@ -91,7 +103,7 @@ test("every sound has a French label and every file is credited to its CC0 sourc
   assert.match(credits, /CC0/);
   assert.match(credits, /creativecommons\.org\/publicdomain\/zero\/1\.0/);
   for (const id of IDS) {
-    assert.ok(credits.includes(`| \`${id}\` | ${SOUND_MANIFEST[id].source}.ogg`), id);
+    assert.ok(credits.includes(`| \`${id}\` | ${SOUND_MANIFEST[id].source}`), id);
   }
   assert.ok(IDS.some((id) => soundCategory(id) === "games"));
   const settings = readFileSync(join(UI, "src", "components", "settings", "SoundSettings.svelte"), "utf8");
@@ -218,6 +230,7 @@ type Fake = {
   failWebm: boolean;
   missing: Set<string>;
   slowMs: number;
+  durationS: number;
 };
 
 function param(): EngineParam {
@@ -268,7 +281,7 @@ function fake(webm = true): Fake {
       if (fakeState.failWebm && url.endsWith(".webm")) {
         throw new Error("decode");
       }
-      return { duration: 0.5, url } as EngineBuffer;
+      return { duration: fakeState.durationS, url } as EngineBuffer;
     },
   };
   Object.assign(fakeState, {
@@ -279,6 +292,7 @@ function fake(webm = true): Fake {
     failWebm: false,
     missing: new Set<string>(),
     slowMs: 0,
+    durationS: 0.5,
     advance: (ms: number) => {
       clock += ms;
       for (const timer of timers.filter((entry) => entry.at <= clock).sort((a, b) => a.at - b.at)) {
@@ -452,4 +466,24 @@ test("loops ring on their period, follow their live gain and stop cleanly", asyn
   await settle();
   assert.equal(audio.started.length, 3);
   assert.equal(activeVoices(), 0);
+});
+
+test("a ring longer than the first guess never overlaps itself: the timer follows the decoded length", async () => {
+  const audio = fake();
+  audio.durationS = 4.889;
+  unlockAudio();
+  await settle();
+  startLoop("call.incoming", () => 0.5);
+  await settle();
+  assert.equal(audio.started.length, 1);
+  audio.advance(LOOP_FIRST_MS);
+  await settle();
+  assert.equal(audio.started.length, 1);
+  audio.advance(Math.round((4.889 + LOOP_GAP_S) * 1000) - LOOP_FIRST_MS - 10);
+  await settle();
+  assert.equal(audio.started.length, 1);
+  audio.advance(20);
+  await settle();
+  assert.equal(audio.started.length, 2);
+  stopLoop("call.incoming");
 });

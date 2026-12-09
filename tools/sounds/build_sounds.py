@@ -8,32 +8,77 @@ import sys
 
 import numpy as np
 
-from catalog import LOOPS, PACKS, SOUNDS, cap_ms, source_files, target_lufs
-from dsp import LOUDNESS_TOLERANCE, RATE, faded, highpass, loudness, lowpass, master, resample, trim, true_peak
+from catalog import (
+    JINGLES,
+    LOOPS,
+    PACKS,
+    SOUNDS,
+    Custom,
+    Synth,
+    cap_ms,
+    custom_files,
+    source_files,
+    target_lufs,
+)
+from dsp import (
+    CENTROID_MAX_HZ,
+    CUSTOM_FADE_S,
+    CUSTOM_PEAK_DB,
+    EDGE_FLOOR_DB,
+    HIGH_BAND_HZ,
+    HIGH_SHARE_MAX,
+    INSTRUMENTS,
+    JINGLE_MAX_S,
+    LOUDNESS_TOLERANCE,
+    RATE,
+    SYNTH_PEAK_DB,
+    centroid,
+    decibels,
+    edge_levels,
+    fade_in,
+    fade_out,
+    faded,
+    gentle_trim,
+    high_share,
+    highpass,
+    loudness,
+    lowpass,
+    master,
+    resample,
+    static_gain,
+    trim,
+    true_peak,
+)
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 OUT = ROOT / "apps" / "desktop" / "ui" / "public" / "assets" / "sounds"
 RAW = HERE / "sources"
+CUSTOM = HERE / "custom"
 MANIFEST = ROOT / "apps" / "desktop" / "ui" / "src" / "lib" / "audio" / "soundManifest.ts"
 CREDITS = OUT / "CREDITS.md"
 CODEC_MARGIN_S = 0.025
 SOUND_BYTES = 18_000
-LOOP_BYTES = 60_000
+CUSTOM_BYTES = 32_000
+LOOP_BYTES = 96_000
 BITRATES = [64, 48, 40, 32, 28, 24]
+CUSTOM_OPUS_KBPS = 96
+CUSTOM_AAC_KBPS = 128
 FORMATS = {
     "webm": lambda kbps: ["-c:a", "libopus", "-b:a", f"{kbps}k", "-vbr", "on", "-application", "audio", "-frame_duration", "20", "-f", "webm"],
     "m4a": lambda kbps: ["-c:a", "aac", "-b:a", f"{max(kbps, 48)}k", "-movflags", "+faststart", "-f", "mp4"],
 }
+CODECS = {"webm": "opus", "m4a": "aac"}
 
 
-def decode(path):
+def decode(path, count=1, resampler=()):
     raw = subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", str(path), "-f", "f32le", "-ac", "1", "-ar", str(RATE), "-"],
+        ["ffmpeg", "-v", "error", "-i", str(path), *resampler, "-f", "f32le", "-ac", str(count), "-ar", str(RATE), "-"],
         capture_output=True,
         check=True,
     ).stdout
-    return np.frombuffer(raw, dtype=np.float32).astype(np.float64)
+    samples = np.frombuffer(raw, dtype=np.float32).astype(np.float64)
+    return samples if count == 1 else samples.reshape(-1, count)
 
 
 def source_path(pack, name):
@@ -55,57 +100,152 @@ def render(recipe):
     return trim(mix, recipe.trim_db)
 
 
-def encode(samples, target, kind, kbps):
+def count_of(name):
+    return 2 if isinstance(SOUNDS[name], Custom) else 1
+
+
+def budget_of(name):
+    if name in LOOPS:
+        return LOOP_BYTES
+    return CUSTOM_BYTES if isinstance(SOUNDS[name], Custom) else SOUND_BYTES
+
+
+def encode(samples, target, kind, kbps, count):
     pcm = np.clip(samples, -1.0, 1.0).astype(np.float32).tobytes()
     command = [
-        "ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(RATE), "-ac", "1", "-i", "-",
-        "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:a", "+bitexact", "-ac", "1",
+        "ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(RATE), "-ac", str(count), "-i", "-",
+        "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:a", "+bitexact", "-ac", str(count),
     ]
     command += FORMATS[kind](kbps) + [str(target)]
     subprocess.run(command, input=pcm, check=True)
 
 
 def encode_within(samples, name):
-    budget = LOOP_BYTES if name in LOOPS else SOUND_BYTES
+    budget = budget_of(name)
+    count = count_of(name)
     for kind in FORMATS:
         target = OUT / f"{name}.{kind}"
-        for kbps in BITRATES:
-            encode(samples, target, kind, kbps)
-            if target.stat().st_size <= budget:
-                break
+        if count == 2:
+            encode(samples, target, kind, CUSTOM_OPUS_KBPS if kind == "webm" else CUSTOM_AAC_KBPS, count)
+        else:
+            for kbps in BITRATES:
+                encode(samples, target, kind, kbps, count)
+                if target.stat().st_size <= budget:
+                    break
         if target.stat().st_size > budget:
             raise SystemExit(f"{name}.{kind} dépasse {budget} octets")
 
 
-def decoded_ms(path):
-    return int(np.ceil(len(decode(path)) / RATE * 1000))
+def decoded_ms(path, count):
+    return int(np.ceil(len(decode(path, count)) / RATE * 1000))
+
+
+def probe(path):
+    raw = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,sample_rate,channels:format=duration", "-of", "json", str(path)],
+        capture_output=True,
+        check=True,
+    ).stdout
+    data = json.loads(raw)
+    stream = data["streams"][0]
+    return stream["codec_name"], int(stream["sample_rate"]), int(stream["channels"]), float(data["format"]["duration"])
+
+
+def check_probe(name, cap, count):
+    for kind, codec in CODECS.items():
+        found, rate, channels, seconds = probe(OUT / f"{name}.{kind}")
+        if (found, rate, channels) != (codec, RATE, count):
+            raise SystemExit(f"{name}.{kind} : ffprobe lit {found} {rate} Hz {channels} canaux, attendu {codec} {RATE} Hz {count}")
+        if not 0.02 < seconds <= cap / 1000:
+            raise SystemExit(f"{name}.{kind} : ffprobe lit {seconds * 1000:.0f} ms, plafond {cap} ms")
+
+
+def build_custom(name, recipe):
+    path = CUSTOM / recipe.file
+    raw = decode(path, 2, ("-af", "aresample=resampler=soxr:precision=28"))
+    gain = static_gain(raw, target_lufs(name), CUSTOM_PEAK_DB)
+    kept = gentle_trim(raw * gain)
+    return fade_out(fade_in(kept, CUSTOM_FADE_S), CUSTOM_FADE_S)
+
+
+def build_synth(name, recipe):
+    rendered = INSTRUMENTS[recipe.instrument](*recipe.args, **dict(recipe.options))
+    if name in JINGLES and len(rendered) / RATE > JINGLE_MAX_S:
+        raise SystemExit(f"{name} : jingle de {len(rendered) / RATE * 1000:.0f} ms, 1 000 ms au plus")
+    return rendered * static_gain(rendered, target_lufs(name), SYNTH_PEAK_DB)
+
+
+def check_synth(name, samples):
+    failures = []
+    spread = centroid(samples)
+    share = high_share(samples)
+    head, tail = edge_levels(samples)
+    peak = decibels(true_peak(samples))
+    if spread > CENTROID_MAX_HZ:
+        failures.append(f"centroïde {spread:.0f} Hz > {CENTROID_MAX_HZ:.0f} Hz")
+    if share >= HIGH_SHARE_MAX:
+        failures.append(f"{share * 100:.2f} % de l'énergie au-dessus de {HIGH_BAND_HZ:.0f} Hz")
+    if peak > SYNTH_PEAK_DB:
+        failures.append(f"crête vraie {peak:.2f} dBTP > {SYNTH_PEAK_DB} dBTP")
+    if max(head, tail) >= EDGE_FLOOR_DB:
+        failures.append(f"bords à {head:.1f} et {tail:.1f} dBFS, plancher {EDGE_FLOOR_DB} dBFS")
+    if failures:
+        raise SystemExit(f"{name} : " + " ; ".join(failures))
+
+
+def mastered(name):
+    recipe = SOUNDS[name]
+    if isinstance(recipe, Custom):
+        samples = build_custom(name, recipe)
+        if true_peak(samples) > 10 ** (CUSTOM_PEAK_DB / 20):
+            raise SystemExit(f"{name} : crête vraie {decibels(true_peak(samples)):.2f} dBTP > {CUSTOM_PEAK_DB} dBTP")
+        return samples
+    if isinstance(recipe, Synth):
+        samples = build_synth(name, recipe)
+        check_synth(name, samples)
+        return samples
+    return master(faded(render(recipe)), target_lufs(name))
+
+
+def origin(name):
+    recipe = SOUNDS[name]
+    if isinstance(recipe, Custom):
+        return f"custom/{recipe.file}"
+    if isinstance(recipe, Synth):
+        return f"synth/{recipe.instrument}"
+    first = recipe.layers[0]
+    return f"{first.pack}/{pathlib.PurePosixPath(first.name).name}"
 
 
 def build_one(name):
-    recipe = SOUNDS[name]
     cap = cap_ms(name)
-    rendered = render(recipe)
+    samples = mastered(name)
     budget = cap / 1000 - CODEC_MARGIN_S
-    if len(rendered) / RATE > budget:
-        raise SystemExit(f"{name} dure {len(rendered) / RATE * 1000:.0f} ms avant coupe, plafond utile {budget * 1000:.0f} ms")
-    mastered = master(faded(rendered), target_lufs(name))
-    reached = loudness(mastered)
+    if len(samples) / RATE > budget:
+        raise SystemExit(f"{name} dure {len(samples) / RATE * 1000:.0f} ms, plafond utile {budget * 1000:.0f} ms")
+    reached = loudness(samples)
     if abs(reached - target_lufs(name)) > LOUDNESS_TOLERANCE:
         raise SystemExit(f"{name} atteint {reached:.1f} LUFS au lieu de {target_lufs(name)}")
-    encode_within(mastered, name)
-    played = {kind: decoded_ms(OUT / f"{name}.{kind}") for kind in FORMATS}
+    encode_within(samples, name)
+    count = count_of(name)
+    played = {kind: decoded_ms(OUT / f"{name}.{kind}", count) for kind in FORMATS}
     longest = max(played.values())
     if longest > cap:
         raise SystemExit(f"{name} dure {longest} ms décodé, plafond {cap} ms")
-    first = recipe.layers[0]
+    check_probe(name, cap, count)
+    head, tail = edge_levels(samples)
     return {
         "id": name,
         "ms": longest,
         "cap": cap,
-        "source": f"{first.pack}/{pathlib.PurePosixPath(first.name).name}",
-        "lufs": round(loudness(mastered), 1),
+        "source": origin(name),
+        "channels": count,
+        "lufs": round(reached, 2),
         "target": target_lufs(name),
-        "peak_db": round(20 * np.log10(true_peak(mastered) + 1e-12), 1),
+        "peak_db": round(decibels(true_peak(samples)), 2),
+        "centroid_hz": round(centroid(samples)),
+        "above_3k": round(high_share(samples) * 100, 2),
+        "edges_db": [round(head, 1), round(tail, 1)],
         "webm": (OUT / f"{name}.webm").stat().st_size,
         "m4a": (OUT / f"{name}.m4a").stat().st_size,
     }
@@ -134,32 +274,59 @@ def write_manifest(rows):
     MANIFEST.write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 
+def describe(name):
+    recipe = SOUNDS[name]
+    if isinstance(recipe, Custom):
+        return f"custom/{recipe.file}"
+    if isinstance(recipe, Synth):
+        return f"synth/{recipe.describe()}"
+    return ", ".join(f"{layer.pack}/{pathlib.PurePosixPath(layer.name).name}.ogg" for layer in recipe.layers)
+
+
 def write_credits(rows):
     lines = [
         "# Sons de rcord",
         "",
-        "Tous les sons de ce dossier sont dérivés d’enregistrements de Kenney (www.kenney.nl), publiés sous licence",
-        "Creative Commons Zero 1.0 (CC0, domaine public) : https://creativecommons.org/publicdomain/zero/1.0/.",
-        "Aucun son ne provient d’un générateur ni d’une banque à licence restrictive. La mention de Kenney n’est pas",
-        "exigée par la licence ; rcord la fait quand même.",
+        "Les sons de ce dossier ont trois origines.",
         "",
-        "Chaque son est recoupé, filtré, normalisé (-18 LUFS pour l’interface, la voix et les notifications, -16 LUFS",
-        "pour les mini-jeux, crête à -1,5 dBTP) puis encodé en WebM Opus et en M4A AAC par `tools/sounds/build_sounds.py`.",
+        "- Enregistrements de Kenney (www.kenney.nl), publiés sous licence Creative Commons Zero 1.0 (CC0, domaine",
+        "  public) : https://creativecommons.org/publicdomain/zero/1.0/. Ils servent aux cartes, jetons, dés, coups de",
+        "  bois et pages des mini-jeux. La mention de Kenney n’est pas exigée par la licence ; rcord la fait quand même.",
+        "- Fichiers propres à rcord, rangés dans `tools/sounds/custom/` : vocal, partage d’écran, visionnage d’un",
+        "  partage et sonnerie d’appel. Ils ne viennent pas de Kenney et ne relèvent pas de sa licence CC0.",
+        "- Synthèse de `tools/sounds/dsp.py` (bulle sinusoïdale, maillet feutré, toc boisé, tonalité d’appel) pour le chat,",
+        "  les notifications, l’interface, les alertes et les jingles des mini-jeux.",
         "",
-        "## Archives d’origine",
+        "Traitement par `tools/sounds/build_sounds.py`, puis encodage en WebM Opus et en M4A AAC, contrôlés par ffprobe.",
+        "",
+        "- Fichiers propres : décodés en stéréo à 48 kHz, seul le silence sous -70 dBFS est retiré aux extrémités, gain",
+        "  statique vers -18 LUFS (crête vraie sous -1 dBTP), fondus de 5 ms ; aucun filtre, aucun limiteur, aucune coupe",
+        "  de la queue. Opus 96 kbit/s et AAC 128 kbit/s.",
+        "- Synthèse : sinus seulement, passe-bas de Butterworth d’ordre 4 à 2 000 Hz (et 1 400 Hz pour les erreurs),",
+        "  fondamentales sous 1 400 Hz, -19 LUFS (-17 LUFS pour les jingles des jeux), crête vraie sous -1,5 dBTP ;",
+        "  centroïde spectral sous 1 350 Hz, moins de 5 % de l’énergie au-dessus de 3 000 Hz et bords sous -45 dBFS,",
+        "  refusés à la construction sinon.",
+        "- Enregistrements Kenney : recoupés, filtrés, -16 LUFS, crête vraie sous -1,5 dBTP.",
+        "",
+        "La sonie est mesurée selon BS.1770 (pondération K) sur la fenêtre momentanée de 400 ms la plus forte, ou sur",
+        "toute la durée d’un son plus court.",
+        "",
+        "## Archives d’origine des enregistrements Kenney",
         "",
         "| Pack | Page (licence CC0) | Archive | SHA-256 |",
         "| --- | --- | --- | --- |",
     ]
-    used = source_files()
-    for key in sorted(used):
+    for key in sorted(source_files()):
         pack = PACKS[key]
         lines.append(f"| {pack.title} | {pack.page} | {pack.archive} | `{pack.sha256}` |")
-    lines += ["", "## Correspondance", "", "| Son | Fichiers source | Durée | Plafond |", "| --- | --- | --- | --- |"]
+    lines += ["", "## Fichiers propres", "", "| Fichier | SHA-256 |", "| --- | --- |"]
+    for file in custom_files():
+        digest = hashlib.sha256((CUSTOM / file).read_bytes()).hexdigest()
+        lines.append(f"| `custom/{file}` | `{digest}` |")
+    lines += ["", "## Correspondance", "", "| Son | Origine | Durée | Plafond |", "| --- | --- | --- | --- |"]
     by_id = {row["id"]: row for row in rows}
     for name in sorted(SOUNDS):
-        files = ", ".join(f"{layer.pack}/{pathlib.PurePosixPath(layer.name).name}.ogg" for layer in SOUNDS[name].layers)
-        lines.append(f"| `{name}` | {files} | {by_id[name]['ms']} ms | {by_id[name]['cap']} ms |")
+        lines.append(f"| `{name}` | {describe(name)} | {by_id[name]['ms']} ms | {by_id[name]['cap']} ms |")
     CREDITS.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
@@ -182,8 +349,21 @@ def check_archive(path, expected):
         raise SystemExit(f"{path} : empreinte {digest}, attendue {expected}")
 
 
+def check_sources():
+    wanted = {key: set(names) for key, names in source_files().items()}
+    for folder in sorted(path for path in RAW.iterdir() if path.is_dir()):
+        if folder.name not in wanted:
+            raise SystemExit(f"sources/{folder.name} n’est utilisé par aucun son")
+        present = {path.stem for path in folder.glob("*.ogg")}
+        if present != wanted[folder.name]:
+            raise SystemExit(f"sources/{folder.name} : en trop {sorted(present - wanted[folder.name])}, manquants {sorted(wanted[folder.name] - present)}")
+    for file in custom_files():
+        if not (CUSTOM / file).is_file():
+            raise SystemExit(f"custom/{file} manquant")
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Construction des sons CC0 de rcord")
+    parser = argparse.ArgumentParser(description="Construction des sons de rcord")
     parser.add_argument("--vendor", default="", help="dossier où les archives Kenney sont extraites")
     parser.add_argument("--archives", default="", help="dossier des archives Kenney à vérifier par SHA-256")
     parser.add_argument("--only", default="", help="identifiants séparés par des virgules")
@@ -198,6 +378,7 @@ def main():
             check_archive(pathlib.Path(arguments.archives) / pathlib.PurePosixPath(pack.archive).name, pack.sha256)
     if arguments.vendor:
         vendor(arguments.vendor)
+    check_sources()
     names = sorted(SOUNDS)
     if arguments.only:
         wanted = [name.strip() for name in arguments.only.split(",") if name.strip()]
@@ -212,9 +393,18 @@ def main():
         if arguments.report:
             sys.stdout.write(json.dumps(rows[-1]) + "\n")
     if len(rows) == len(SOUNDS):
+        expected = {f"{name}.{kind}" for name in SOUNDS for kind in FORMATS} | {"CREDITS.md"}
+        for stale in sorted(path for path in OUT.iterdir() if path.name not in expected):
+            stale.unlink()
         write_manifest(rows)
         write_credits(rows)
-    sys.stdout.write(f"{len(rows)} sons, {sum(row['webm'] for row in rows)} octets en WebM\n")
+    kinds = {"custom": 0, "synth": 0, "kenney": 0}
+    for row in rows:
+        kinds[row["source"].split("/")[0] if row["source"].split("/")[0] in kinds else "kenney"] += 1
+    sys.stdout.write(
+        f"{len(rows)} sons ({kinds['custom']} propres, {kinds['synth']} synthétisés, {kinds['kenney']} Kenney), "
+        f"{sum(row['webm'] for row in rows)} octets en WebM, contrôles spectraux, sonie, durée et ffprobe réussis\n"
+    )
 
 
 if __name__ == "__main__":

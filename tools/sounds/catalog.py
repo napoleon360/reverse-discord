@@ -28,15 +28,24 @@ class Recipe:
     trim_db: float = -48.0
 
 
+@dataclass(frozen=True)
+class Custom:
+    file: str
+    cap: int
+
+
+@dataclass(frozen=True)
+class Synth:
+    instrument: str
+    args: tuple = ()
+    options: tuple = ()
+
+    def describe(self):
+        values = [str(value) if not isinstance(value, tuple) else "–".join(value) for value in self.args]
+        return f"{self.instrument} ({', '.join(values)})" if values else self.instrument
+
+
 PACKS = {
-    "interface": Pack(
-        "Interface Sounds 1.0",
-        "https://opengameart.org/content/interface-sounds",
-        "https://opengameart.org/sites/default/files/kenney_interfaceSounds.zip",
-        "f2193d072726d6758a5f7871b2dcc54dcce0d5c35c6f0a62f92549b327c81232",
-        "kenney_interfaceSounds/Audio",
-        "kenney_interfaceSounds/License.txt",
-    ),
     "casino": Pack(
         "Casino Audio 1.1",
         "https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips",
@@ -53,14 +62,6 @@ PACKS = {
         "RPGsounds_Kenney/OGG",
         "RPGsounds_Kenney/license.txt",
     ),
-    "jingles": Pack(
-        "Short Jingles",
-        "https://opengameart.org/content/85-short-music-jingles",
-        "https://opengameart.org/sites/default/files/jingleSounds_Kenney.zip",
-        "be324b6cf26e35c95c2a344569a2470512819d0246cc81328bef3499de3682e5",
-        "jingleSounds_Kenney/OGG",
-        "jingleSounds_Kenney/license.txt",
-    ),
 }
 
 SHORT_MS = 250
@@ -69,9 +70,8 @@ JINGLE_MS = 1200
 LOOP_MS = 2600
 
 SHORT = {
-    "voice.mute", "voice.unmute", "voice.deafen", "voice.undeafen", "voice.ptt_on", "voice.ptt_off",
-    "chat.message", "chat.mention", "game.countdown_tick", "game.timer_low", "connect4.hover",
-    "codenames.mark", "petitbac.vote", "trivia.lock",
+    "voice.ptt_on", "voice.ptt_off", "chat.message", "chat.mention", "game.countdown_tick", "game.timer_low",
+    "connect4.hover", "codenames.mark", "petitbac.vote", "trivia.lock",
 }
 JINGLES = {
     "game.win", "game.lose", "game.draw", "game.podium", "chess.game_end", "connect4.win_line",
@@ -81,11 +81,16 @@ JINGLES = {
 LOOPS = {"call.incoming", "call.outgoing"}
 
 GAME_PREFIXES = ("game.", "chess.", "connect4.", "sketch.", "trivia.", "poker.", "codenames.", "gartic.", "petitbac.")
-UI_LUFS = -18.0
+CUSTOM_LUFS = -18.0
+SYNTH_LUFS = -19.0
+SYNTH_JINGLE_LUFS = -17.0
 GAME_LUFS = -16.0
 
 
 def cap_ms(name):
+    recipe = SOUNDS[name]
+    if isinstance(recipe, Custom):
+        return recipe.cap
     if name in LOOPS:
         return LOOP_MS
     if name in JINGLES:
@@ -96,92 +101,90 @@ def cap_ms(name):
 
 
 def target_lufs(name):
-    return GAME_LUFS if name.startswith(GAME_PREFIXES) else UI_LUFS
+    recipe = SOUNDS[name]
+    if isinstance(recipe, Custom):
+        return CUSTOM_LUFS
+    if isinstance(recipe, Synth):
+        return SYNTH_JINGLE_LUFS if name in JINGLES else SYNTH_LUFS
+    return GAME_LUFS
 
 
 def one(pack, name, rate=1.0, **options):
     return Recipe((Layer(pack, name, rate=rate),), **options)
 
 
-def jingle(name, lowpass=12000.0):
-    family = name.rstrip("0123456789")
-    return Recipe((Layer("jingles", f"jingles_{family}/jingles_{name}"),), lowpass=lowpass)
+def wood(*layers, lowpass=16000.0):
+    return Recipe(tuple(Layer("rpg", name, at=at, rate=rate, gain=gain) for name, at, rate, gain in layers), highpass=150.0, lowpass=lowpass)
+
+
+def synth(instrument, *args, **options):
+    return Synth(instrument, args, tuple(sorted(options.items())))
 
 
 SOUNDS = {
-    "call.incoming": Recipe(
-        (Layer("interface", "glass_004"), Layer("interface", "glass_004", at=0.42, rate=0.89, gain=0.85)),
-        lowpass=5000.0,
-    ),
-    "call.outgoing": Recipe(
-        (Layer("interface", "glass_001", rate=0.75), Layer("interface", "glass_001", at=0.36, rate=0.75, gain=0.8)),
-        lowpass=4000.0,
-    ),
-    "call.connected": one("interface", "confirmation_001"),
-    "call.ended": one("interface", "minimize_003"),
-    "voice.join_self": one("interface", "maximize_008"),
-    "voice.leave_self": one("interface", "minimize_008"),
-    "voice.join_other": one("interface", "maximize_009", rate=1.12),
-    "voice.leave_other": one("interface", "minimize_009", rate=1.12),
-    "voice.mute": one("interface", "toggle_002"),
-    "voice.unmute": one("interface", "toggle_001"),
-    "voice.deafen": one("interface", "toggle_003", rate=0.8),
-    "voice.undeafen": one("interface", "toggle_004", rate=0.9),
-    "voice.ptt_on": one("interface", "select_001"),
-    "voice.ptt_off": one("interface", "select_002", rate=0.9),
-    "voice.moved": one("interface", "drop_002"),
-    "voice.disconnected": one("interface", "close_004"),
-    "voice.whisper": one("interface", "glass_005", rate=0.9, lowpass=5000.0),
-    "stream.start": one("interface", "open_002"),
-    "stream.stop": one("interface", "close_002"),
-    "chat.message": one("interface", "pluck_001"),
-    "chat.mention": one("interface", "glass_002"),
-    "chat.vip": one("interface", "glass_001"),
-    "chat.reminder": one("interface", "question_003"),
-    "ui.activity_invite": one("interface", "confirmation_003"),
-    "ui.error": one("interface", "error_008"),
-    "game.lobby_join": one("interface", "maximize_007"),
-    "game.countdown_tick": one("interface", "tick_004"),
-    "game.start": jingle("SAX16"),
-    "game.timer_low": Recipe((Layer("interface", "tick_002"), Layer("interface", "tick_002", at=0.11, rate=0.8))),
-    "game.win": jingle("PIZZA02"),
-    "game.lose": jingle("PIZZA01"),
-    "game.draw": jingle("PIZZA03"),
-    "game.podium": jingle("STEEL15"),
-    "game.your_turn": jingle("SAX04"),
-    "chess.move": one("rpg", "bookPlace3", rate=1.3, highpass=150.0),
-    "chess.capture": Recipe(
-        (Layer("rpg", "bookPlace1", rate=1.2), Layer("casino", "chips-collide-2", at=0.01, gain=0.6)),
-        highpass=150.0,
-    ),
-    "chess.castle": Recipe(
-        (Layer("rpg", "bookPlace3", rate=1.35), Layer("rpg", "bookPlace2", at=0.14, rate=1.35)),
-        highpass=150.0,
-    ),
-    "chess.check": one("interface", "bong_001"),
-    "chess.promote": jingle("HIT00"),
-    "chess.premove": one("rpg", "bookPlace2", rate=1.5, highpass=150.0, lowpass=4000.0),
-    "chess.illegal": one("interface", "error_004"),
-    "chess.offer": one("interface", "question_004"),
-    "chess.game_end": jingle("STEEL13"),
-    "connect4.hover": one("interface", "click_001"),
+    "call.incoming": Custom("sonnerie_call.mp3", 4950),
+    "call.outgoing": synth("ringback", "A4", "C#5"),
+    "call.connected": synth("pair", "C5", "G5"),
+    "call.ended": synth("pair", "E5", "B4", gap=0.07, length=0.22),
+    "voice.join_self": Custom("join_vocal.m4a", 1550),
+    "voice.leave_self": Custom("left_vocal.mp3", 1150),
+    "voice.join_other": Custom("join_vocal.m4a", 1550),
+    "voice.leave_other": Custom("left_vocal.mp3", 1150),
+    "voice.mute": Custom("mute_vocal.mp3", 1100),
+    "voice.unmute": Custom("unmute_vocal.mp3", 1150),
+    "voice.deafen": Custom("mute_casque_vocal.mp3", 1150),
+    "voice.undeafen": Custom("unmute_casque_vocal.mp3", 900),
+    "voice.ptt_on": synth("bubble", 260.0, 420.0, 0.06),
+    "voice.ptt_off": synth("bubble", 320.0, 190.0, 0.06),
+    "voice.moved": synth("pair", "D5", "G5", gap=0.07, length=0.22),
+    "voice.disconnected": synth("phrase", ("A4", "F4", "D4"), 0.09, 0.4),
+    "voice.whisper": synth("single", "A5", length=0.22, decay=0.06),
+    "stream.start": Custom("start_streamshare.mp3", 950),
+    "stream.stop": Custom("stop_streamshare.mp3", 800),
+    "stream.watch_start": Custom("start_watching_stream.mp3", 900),
+    "stream.watch_stop": Custom("stop_watching_stream.mp3", 900),
+    "chat.message": synth("bubble", 260.0, 420.0, 0.08),
+    "chat.mention": synth("pair", "E5", "A5", gap=0.06, length=0.2),
+    "chat.vip": synth("phrase", ("A4", "E5", "A5"), 0.07, 0.34),
+    "chat.reminder": synth("pair", "E5", "C5", gap=0.075, length=0.24),
+    "ui.activity_invite": synth("phrase", ("C5", "E5", "G5"), 0.065, 0.32),
+    "ui.error": synth("soft_error", "E4", "C4"),
+    "game.lobby_join": synth("pair", "G4", "C5"),
+    "game.countdown_tick": synth("wood_tick"),
+    "game.start": synth("phrase", ("C5", "E5", "G5"), 0.08, 0.38),
+    "game.timer_low": synth("tick_tock"),
+    "game.win": synth("arpeggio", ("C5", "E5", "G5", "C6"), step=0.1, length=0.94),
+    "game.lose": synth("cadence", ("E5", "C5", "A4")),
+    "game.draw": synth("arpeggio", ("C5", "G4", "C5"), step=0.13, length=0.8, last_decay=0.22),
+    "game.podium": synth("arpeggio", ("C5", "E5", "G5", "B5"), step=0.12, length=0.98, last_decay=0.32),
+    "game.your_turn": synth("pair", "G4", "D5", gap=0.07, length=0.22),
+    "chess.move": wood(("footstep07", 0.0, 1.7, 1.0)),
+    "chess.capture": wood(("footstep05", 0.0, 1.5, 1.0), ("footstep07", 0.018, 1.9, 0.8)),
+    "chess.castle": wood(("footstep07", 0.0, 1.7, 1.0), ("footstep00", 0.13, 1.8, 0.9)),
+    "chess.check": synth("pair", "A4", "E5", gap=0.06, length=0.22),
+    "chess.promote": wood(("footstep05", 0.0, 1.6, 1.0), ("footstep07", 0.09, 2.0, 0.85)),
+    "chess.premove": wood(("footstep07", 0.0, 2.1, 1.0), lowpass=5000.0),
+    "chess.illegal": synth("soft_error", "D4", "A3"),
+    "chess.offer": synth("pair", "C5", "D5", gap=0.07, length=0.24),
+    "chess.game_end": synth("arpeggio", ("C5", "E5", "G5", "B5"), step=0.11, length=0.95),
+    "connect4.hover": synth("bubble", 280.0, 400.0, 0.05),
     "connect4.drop": one("casino", "chip-lay-2"),
-    "connect4.win_line": jingle("NES12", lowpass=7000.0),
-    "connect4.round_end": jingle("NES13", lowpass=7000.0),
-    "connect4.full": one("interface", "minimize_004"),
-    "sketch.word_pick": one("interface", "select_003"),
-    "sketch.hint_reveal": one("interface", "maximize_002"),
-    "sketch.warm": one("interface", "pluck_002"),
-    "sketch.found_self": jingle("NES14", lowpass=7000.0),
-    "sketch.found_other": jingle("SAX08"),
-    "sketch.round_clear": jingle("PIZZA15"),
-    "sketch.react": one("interface", "drop_001"),
-    "trivia.question": one("interface", "question_002"),
-    "trivia.lock": one("interface", "select_007"),
-    "trivia.correct": jingle("HIT12"),
-    "trivia.wrong": one("interface", "error_002"),
-    "trivia.streak": jingle("HIT08"),
-    "trivia.leaderboard": jingle("STEEL10"),
+    "connect4.win_line": synth("arpeggio", ("E5", "G5", "B5", "C6"), step=0.09, length=0.9),
+    "connect4.round_end": synth("arpeggio", ("G4", "C5", "E5"), step=0.12, length=0.85),
+    "connect4.full": synth("soft_error", "E4", "D4", gap=0.07, length=0.2),
+    "sketch.word_pick": synth("bubble", 270.0, 430.0, 0.07),
+    "sketch.hint_reveal": synth("single", "E5", length=0.26, decay=0.08),
+    "sketch.warm": synth("pair", "G4", "B4", gap=0.065, length=0.2),
+    "sketch.found_self": synth("phrase", ("C5", "E5", "G5"), 0.07, 0.36),
+    "sketch.found_other": synth("pair", "D5", "G5", gap=0.06, length=0.2),
+    "sketch.round_clear": synth("arpeggio", ("C5", "G5", "E5", "C6"), step=0.1, length=0.92),
+    "sketch.react": synth("bubble", 250.0, 410.0, 0.055),
+    "trivia.question": synth("pair", "A4", "D5", gap=0.07, length=0.22),
+    "trivia.lock": synth("bubble", 330.0, 200.0, 0.06),
+    "trivia.correct": synth("pair", "C5", "G5", gap=0.06, length=0.21),
+    "trivia.wrong": synth("soft_error", "E4", "C4", gap=0.07, length=0.22),
+    "trivia.streak": synth("phrase", ("E5", "G5", "C6"), 0.06, 0.34),
+    "trivia.leaderboard": synth("arpeggio", ("G4", "C5", "E5", "G5"), step=0.12, length=0.96),
     "poker.deal": one("casino", "card-slide-4", rate=1.15),
     "poker.flip": one("casino", "card-place-2"),
     "poker.check": Recipe(
@@ -191,33 +194,38 @@ SOUNDS = {
     "poker.chips": one("casino", "chips-stack-1"),
     "poker.all_in": one("casino", "chips-handle-4"),
     "poker.fold": one("casino", "cards-pack-take-out-1", rate=1.2),
-    "poker.pot_win": one("casino", "chips-handle-5"),
-    "poker.blinds_up": one("interface", "maximize_004"),
-    "poker.eliminated": jingle("SAX01"),
+    "poker.pot_win": synth("arpeggio", ("C5", "E5", "G5", "B5"), step=0.085, length=0.9),
+    "poker.blinds_up": synth("pair", "D5", "A5", gap=0.07, length=0.22),
+    "poker.eliminated": synth("cadence", ("D5", "A4", "F4")),
     "codenames.clue": one("rpg", "bookOpen"),
-    "codenames.mark": one("interface", "select_008"),
-    "codenames.ally": one("interface", "maximize_001"),
-    "codenames.neutral": one("interface", "drop_004"),
-    "codenames.enemy": one("interface", "error_001"),
-    "codenames.assassin": jingle("STEEL16"),
-    "codenames.turn_end": one("interface", "switch_003"),
-    "gartic.step_start": one("interface", "open_003"),
-    "gartic.ready": jingle("HIT13"),
+    "codenames.mark": synth("bubble", 265.0, 405.0, 0.055),
+    "codenames.ally": synth("pair", "E5", "B5", gap=0.065, length=0.21),
+    "codenames.neutral": synth("single", "A4", length=0.24, decay=0.07),
+    "codenames.enemy": synth("soft_error", "D4", "A3", gap=0.07, length=0.2),
+    "codenames.assassin": synth("cadence", ("C5", "A4", "E4"), step=0.16, length=0.92),
+    "codenames.turn_end": synth("pair", "G5", "D5", gap=0.07, length=0.22),
+    "gartic.step_start": synth("pair", "C5", "E5", gap=0.065, length=0.21),
+    "gartic.ready": synth("pair", "G5", "C6", gap=0.065, length=0.22),
     "gartic.pass_book": one("rpg", "bookFlip2"),
     "gartic.album_next": one("rpg", "bookFlip3", rate=0.85),
-    "gartic.react": one("interface", "drop_003"),
+    "gartic.react": synth("bubble", 285.0, 435.0, 0.055),
     "petitbac.letter_spin": one("casino", "dice-throw-2"),
-    "petitbac.letter_lock": one("interface", "back_002"),
-    "petitbac.stop_alert": jingle("NES10", lowpass=7000.0),
-    "petitbac.contest": one("interface", "scratch_002"),
-    "petitbac.vote": one("interface", "back_001"),
-    "petitbac.round_score": jingle("PIZZA12"),
+    "petitbac.letter_lock": synth("pair", "G4", "G5", gap=0.065, length=0.22),
+    "petitbac.stop_alert": synth("phrase", ("G5", "G5", "C5"), 0.11, 0.4),
+    "petitbac.contest": synth("pair", "D5", "E5", gap=0.07, length=0.22),
+    "petitbac.vote": synth("bubble", 255.0, 395.0, 0.06),
+    "petitbac.round_score": synth("arpeggio", ("C5", "E5", "G5"), step=0.11, length=0.85),
 }
 
 
 def source_files():
     used = {}
     for recipe in SOUNDS.values():
-        for layer in recipe.layers:
-            used.setdefault(layer.pack, set()).add(layer.name)
+        if isinstance(recipe, Recipe):
+            for layer in recipe.layers:
+                used.setdefault(layer.pack, set()).add(layer.name)
     return {pack: sorted(names) for pack, names in used.items()}
+
+
+def custom_files():
+    return sorted({recipe.file for recipe in SOUNDS.values() if isinstance(recipe, Custom)})

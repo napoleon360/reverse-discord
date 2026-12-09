@@ -8,7 +8,8 @@ Fiche de référence écrite avant l’intégration, marques relues ligne à lig
 - Balise des applications : la balise « BOT » a été renommée « APP » pour toutes les applications (`https://support.discord.com/hc/en-us/articles/360035962891-Profile-Badges-101`, section des applications, et `https://discord.com/developers/docs/topics/community-resources`).
 - Sons : « Notifications Settings 101 », `https://support.discord.com/hc/en-us/articles/215253258-Notifications-Settings-101` (Paramètres → Notifications → Sons : une bascule par son, « Désactiver tous les sons de notification ») ; « Soundboard », `https://support.discord.com/hc/en-us/articles/12612888127767` (volume du soundboard dans Voix et vidéo) ; « Mobile Notifications », `https://support.discord.com/hc/en-us/articles/218892547` ; « Group Chat and Calls », `https://support.discord.com/hc/en-us/articles/223657667` (sonnerie entrante, sonnerie sortante, fin d’appel).
 - Pastilles de présence : « Status » de Discord (en ligne pastille verte, inactif croissant jaune, ne pas déranger disque rouge barré, invisible et hors ligne anneau gris, téléphone pour une connexion mobile), relevé sur l’application et dans `https://support.discord.com/hc/en-us/articles/227779547` (statut personnalisé, « Invisible »).
-- Licence des sons depuis J55-HS-c : Creative Commons Zero 1.0, `https://creativecommons.org/publicdomain/zero/1.0/` ; packs Kenney publiés sur OpenGameArt avec un fichier de licence CC0 : `https://opengameart.org/content/interface-sounds`, `https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips`, `https://opengameart.org/content/50-rpg-sound-effects`, `https://opengameart.org/content/85-short-music-jingles` ; page de l’auteur `https://kenney.nl/assets`. Les bruitages ElevenLabs de J55-HS-a et leur licence non commerciale sont retirés.
+- Licence des sons depuis J55-HS-c : Creative Commons Zero 1.0, `https://creativecommons.org/publicdomain/zero/1.0/` ; packs Kenney publiés sur OpenGameArt avec un fichier de licence CC0 : `https://opengameart.org/content/interface-sounds`, `https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips`, `https://opengameart.org/content/50-rpg-sound-effects`, `https://opengameart.org/content/85-short-music-jingles` ; page de l’auteur `https://kenney.nl/assets`. Les bruitages ElevenLabs de J55-HS-a et leur licence non commerciale sont retirés. Depuis la passe « sons chauds » du 9 décembre 2026, les packs « Interface Sounds » et « Short Jingles » sont retirés à leur tour (sons jugés électriques ou de jeu rétro) : il ne reste que Casino Audio et RPG Audio, à côté de onze fichiers propres à rcord (`tools/sounds/custom/`, hors CC0) et de la synthèse de `tools/sounds/dsp.py`.
+- Spectateurs d’une diffusion : les sons « spectateur qui rejoint / quitte » de Discord se règlent pour tout le compte seulement, d’après les demandes de la communauté (`https://support.discord.com/hc/en-us/community/posts/1500000979742-Feature-Request-Channel-Specific-Viewer-Notifications`) ; aucune page officielle ne décrit un son propre au spectateur lui-même.
 
 ## 1. Sons : réglages
 
@@ -37,7 +38,7 @@ Fiche de référence écrite avant l’intégration, marques relues ligne à lig
 | 2.5 | Micro coupé / rétabli ; casque coupé / rétabli | `voice.mute`, `voice.unmute`, `voice.deafen`, `voice.undeafen` | identique |
 | 2.6 | Appuyer-pour-parler : activation / relâchement | `voice.ptt_on`, `voice.ptt_off` | identique |
 | 2.7 | Début / fin de diffusion | `stream.start`, `stream.stop` | identique |
-| 2.8 | Spectateur qui rejoint / quitte une diffusion | aucun | non fait : le serveur ne suit pas les spectateurs d’une diffusion (aucune donnée) |
+| 2.8 | Spectateur qui rejoint / quitte une diffusion, entendu par le diffuseur et les autres spectateurs | aucun | non fait : le serveur ne suit pas les spectateurs d’une diffusion (aucune donnée) ; le spectateur lui-même a ses sons depuis la ligne 2.18 |
 | 2.9 | Invité à parler (scène) | aucun | non fait : aucune invitation à parler n’existe côté scène rcord (lever la main seulement) |
 | 2.10 | Sonnerie entrante / sortante en boucle | `call.incoming`, `call.outgoing`, relancées par période (pas de boucle de tampon) | identique |
 | 2.11 | Appel connecté / appel terminé | `call.connected`, `call.ended` | identique |
@@ -47,17 +48,18 @@ Fiche de référence écrite avant l’intégration, marques relues ligne à lig
 | 2.15 | Chuchotement reçu | `voice.whisper` | adapté à rcord : chuchotement propre à rcord (J24) |
 | 2.16 | Échec d’une action | `ui.error`, jamais pour une coupure réseau | adapté à rcord : Discord ne sonne pas les erreurs ; son discret, coupé avec la catégorie chat |
 | 2.17 | Invitation à une Activité | `ui.activity_invite` | identique |
+| 2.18 | Vous commencez / arrêtez de regarder une diffusion | `stream.watch_start` quand vous ouvrez un partage d’écran (pas une caméra, pas un partage déjà ouvert), `stream.watch_stop` quand vous le quittez (« Quitter » de la scène, fermeture du lecteur réduit) ; silence pour l’éviction d’un flux au profit d’un autre, la fin de la diffusion (déjà annoncée par `stream.stop`) et le départ du vocal ; joué même casque coupé, comme vos autres actions ; bascule et « Écouter » dans Paramètres → Voix & Vidéo → Sons | adapté à rcord : Discord ne fait entendre que l’arrivée et le départ des spectateurs (ligne 2.8) ; rcord donne au spectateur un retour de son propre geste, à la demande de l’utilisateur |
 
 ## 3. Sons : production et lecture
 
 | # | Référence | rcord | Marque |
 | --- | --- | --- | --- |
-| 3.1 | Fichiers courts compressés (Discord sert des `.mp3`) | `.webm` Opus de 1 à 18 Ko, boucles sous 60 Ko, repli `.m4a` AAC pour les navigateurs sans Opus en WebM | adapté à rcord : Opus plus léger ; repli automatique et basculement unique si le décodage WebM échoue |
-| 3.2 | Sonie homogène | silences coupés avec fondus de 5 ms et 12 ms, sonie BS.1770 à −18 LUFS (interface, voix, notifications) et −16 LUFS (mini-jeux) à 1 LU près, crête vraie sous −1,5 dBTP par écrêtage doux et limiteur à anticipation ; volume de lecture à 0,5 dans le moteur (J55-HS-c) | adapté à rcord : chaîne de mastering reproductible dans `tools/sounds` |
+| 3.1 | Fichiers courts compressés (Discord sert des `.mp3`) | `.webm` Opus de 1 à 18 Ko (mono), fichiers propres en stéréo sous 32 Ko (Opus 96 kbit/s, AAC 128 kbit/s), boucles sous 96 Ko, repli `.m4a` AAC pour les navigateurs sans Opus en WebM | adapté à rcord : Opus plus léger ; repli automatique et basculement unique si le décodage WebM échoue |
+| 3.2 | Sonie homogène | sonie BS.1770 (fenêtre momentanée de 400 ms la plus forte) à 1 LU près : fichiers propres à −18 LUFS par gain statique seul, crête vraie sous −1 dBTP, fondus de 5 ms, silence retiré sous −70 dBFS seulement ; synthèse à −19 LUFS (−17 pour les jingles des jeux), crête sous −1,5 dBTP par gain statique ; enregistrements Kenney à −16 LUFS, crête sous −1,5 dBTP par écrêtage doux et limiteur ; volume de lecture à 0,5 dans le moteur | adapté à rcord : chaîne de mastering reproductible dans `tools/sounds` |
 | 3.3 | Chargement à la demande | rien dans le chunk initial ; octets prérécupérés avant le premier geste, décodés au déverrouillage ; cache décodé LRU de 48 sons ; préchargement par jeu à l’ouverture d’une partie | identique |
 | 3.4 | Polyphonie | 8 voix au plus, 2 par son, intervalle minimal par son (1,5 s pour les sons de chat) ; un son prêt plus de 500 ms trop tard est abandonné | identique |
 | 3.5 | Cache HTTP | `Content-Type: audio/webm` ou `audio/mp4`, `Cache-Control: public, max-age=86400` (serveur et Caddy) | adapté à rcord : un jour et non immuable, car les fichiers publics ne portent pas d’empreinte |
-| 3.6 | Bruitages organiques | depuis J55-HS-c, 88 sons tirés d’enregistrements Kenney CC0 (interface, casino, RPG, jingles), recoupés, filtrés et masterisés par `tools/sounds/build_sounds.py` ; sources et empreintes dans `CREDITS.md`, mention dans Paramètres → Voix & Vidéo → Sons | adapté à rcord : licence libre redistribuable avec le code source, sans compte ni générateur |
+| 3.6 | Bruitages organiques | depuis la passe « sons chauds », 90 sons : 13 tirés des 11 fichiers propres (vocal, partage, visionnage, sonnerie), 16 enregistrements Kenney CC0 (cartes, jetons, dés, coups de bois, pages) et 61 synthétisés ; origines, empreintes des archives et des fichiers propres dans `CREDITS.md`, mention dans Paramètres → Voix & Vidéo → Sons | adapté à rcord : sources redistribuables avec le code source, synthèse reproductible sans générateur externe |
 
 ## 4. Sons des mini-jeux (sans équivalent Discord)
 
@@ -112,7 +114,7 @@ Fiche de référence écrite avant l’intégration, marques relues ligne à lig
 
 ## 7. J55-HS-c : sons courts CC0 et badges en silhouettes
 
-Lignes ajoutées par J55-HS-c, marquées après l’intégration. Durées mesurées sur les fichiers encodés (conteneur et décodage).
+Lignes ajoutées par J55-HS-c, marquées après l’intégration. Durées mesurées sur les fichiers encodés (conteneur et décodage). Pour les sons, les lignes 7.1 à 7.7 décrivent l’état de J55-HS-c ; la section 8 les remplace.
 
 | # | Référence | rcord | Marque |
 | --- | --- | --- | --- |
@@ -125,3 +127,22 @@ Lignes ajoutées par J55-HS-c, marquées après l’intégration. Durées mesur�
 | 7.7 | Formats | chaque son en `.webm` Opus et `.m4a` AAC, contrôlés par `j55hsc.test.ts` (durées des conteneurs) et par le scénario (176 fichiers en 200, type MIME, `Cache-Control`) | identique |
 | 7.8 | Badges découpés sur le profil | silhouettes sans hexagone, 22 px, contrastées sur les six thèmes | identique |
 | 7.9 | Focus d’un badge | anneau au clavier seulement (`:focus-visible`), aucun anneau après un clic souris | identique |
+
+## 8. Passe « sons chauds » : fichiers propres, synthèse douce, bois et papier
+
+Lignes ajoutées le 9 décembre 2026, marquées après la construction. Durées, sonies et spectres relevés par `build_sounds.py --report` sur les fichiers encodés.
+
+| # | Référence | rcord | Marque |
+| --- | --- | --- | --- |
+| 8.1 | Sons du micro, du casque, de l’arrivée, du départ et de la diffusion (sons propres à Discord) | onze fichiers propres de `tools/sounds/custom/` : `voice.mute`, `voice.unmute`, `voice.deafen`, `voice.undeafen`, `voice.join_self` et `voice.join_other`, `voice.leave_self` et `voice.leave_other`, `stream.start`, `stream.stop`, `stream.watch_start`, `stream.watch_stop`, `call.incoming` ; stéréo d’origine, timbre intact (ni filtre, ni limiteur), queue gardée, de 746 ms à 4,89 s | adapté à rcord : sons choisis par l’utilisateur, plus longs que les clics de Discord ; plafond propre à chaque fichier |
+| 8.2 | Sonnerie sortante en boucle | `call.outgoing` synthétisée : la (A4) et do dièse (C#5) au maillet feutré, attaque de 25 à 30 ms, 1,2 s de son puis silence, une sonnerie toutes les 3,1 s | adapté à rcord : timbre propre, sans bip électrique |
+| 8.3 | Message, mention, notifications : sons brefs et ronds | `chat.message` bulle sinusoïdale 260 → 420 Hz en 80 ms ; push-to-talk 260 → 420 Hz et 320 → 190 Hz en 60 ms ; mention mi → la (E5 → A5) à 60 ms d’écart ; confirmations, invitations, notifications au maillet feutré (fondamentale, harmonique 2 à −16 dB, harmonique 3 à −26 dB, harmoniques 2,5 fois plus brèves, résonance à −14 dB) | identique |
+| 8.4 | Erreurs (Discord n’en sonne pas, ligne 2.16) | deux notes graves descendantes, la première étouffée quand la seconde arrive : `ui.error` et `trivia.wrong` mi → do (E4 → C4), `chess.illegal` et `codenames.enemy` ré → la (D4 → A3), `connect4.full` mi → ré ; passe-bas supplémentaire à 1 400 Hz ; de 206 à 226 ms, silences de garde compris | adapté à rcord : jamais de buzzer |
+| 8.5 | Tic et temps bas | `game.countdown_tick` toc boisé de 34 ms en passe-bande 400 à 760 Hz (centre 550 Hz) ; `game.timer_low` tic-tac à 600 puis 500 Hz | adapté à rcord : sans équivalent Discord |
+| 8.6 | Échecs : coups de bois (référence Lichess et Chess.com) | coup, prise, roque, promotion et prémouvement tirés de trois vrais impacts sur plancher de bois du pack RPG (`footstep00`, `footstep05`, `footstep07`, attaque de 2 à 4,5 ms) accélérés de 1,5 à 2,1 fois ; `bookPlace1` et `bookPlace3` (attaque lente, bruit de papier) et le jeton `chips-collide-2` retirés ; échec au roi, coup refusé, proposition et fin de partie synthétisés | adapté à rcord : pas d’enregistrement de pièce sur échiquier sous licence CC0 dans les packs retenus |
+| 8.7 | Jingles de victoire, de fin et de défaite | arpèges de 3 ou 4 notes au maillet en accord majeur ou majeur 7 (do-mi-sol-si, do-mi-sol-do) de 806 à 986 ms ; défaites en cadence descendante douce (mi-do-la, ré-la-fa, do-la-mi) ; `poker.pot_win` passe des jetons à l’arpège | adapté à rcord : sans équivalent Discord |
+| 8.8 | Cartes, jetons, dés, pages | enregistrements Kenney gardés : distribution, carte retournée, mise, tapis, abandon, jeton du Puissance 4, dés du Petit Bac, indice de Mots Codés, carnets du Téléphone Arabe, parole du poker | identique |
+| 8.9 | Garde-fous de la synthèse (sans équivalent Discord) | refus à la construction si centroïde spectral au-dessus de 1 350 Hz, 5 % ou plus de l’énergie au-dessus de 3 000 Hz, crête vraie au-dessus de −1,5 dBTP, 2 premières ou 2 dernières ms à −45 dBFS ou plus, fondamentale au-dessus de 1 400 Hz, passe-bas hors de 1 600 à 2 400 Hz, jingle de plus de 1 s ; relevé : centroïdes de 277 à 1 020 Hz, 0 % au-dessus de 3 kHz, bords à zéro | adapté à rcord : exigence de la consigne |
+| 8.10 | Formats | 180 fichiers (WebM Opus et M4A AAC) vérifiés par ffprobe à la construction (codec, 48 kHz, nombre de canaux, durée sous le plafond) ; anciens fichiers absents du catalogue effacés | identique |
+| 8.11 | Mention de licence | « Sons : Kenney (kenney.nl), domaine public sous licence CC0, pour les cartes, jetons, dés, coups de bois et pages ; sons propres à rcord pour le vocal, le partage d’écran et la sonnerie ; les autres sont synthétisés par rcord » dans Paramètres → Voix & Vidéo → Sons | adapté à rcord : la licence des fichiers propres n’est pas précisée dans le dépôt (à confirmer par le mainteneur) |
+| 8.12 | Sonnerie entrante longue | la boucle attend la durée décodée du fichier (4,89 s plus 0,7 s) ; une sonnerie encore en décodage ne se superpose plus à elle-même au bout de 3 s | identique |

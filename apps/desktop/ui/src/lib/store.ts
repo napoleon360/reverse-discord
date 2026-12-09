@@ -7899,7 +7899,7 @@ export function watchStream(userId: Id, source: api.VideoSource): boolean {
   );
   const dropped = current.watching.find((entry) => streamKey(entry.userId, entry.source) === evicted);
   if (dropped !== undefined) {
-    stopWatching(dropped.userId, dropped.source);
+    forgetStream(dropped.userId, dropped.source);
   }
   const quality = existing?.quality ?? "auto";
   const stream = media.watchVideo(connection, userId, source, quality);
@@ -7919,10 +7919,14 @@ export function watchStream(userId: Id, source: api.VideoSource): boolean {
     ],
     focusedStream: key,
   }));
+  if (source === "screen" && existing === undefined) {
+    playFx("stream.watch_start");
+  }
   return true;
 }
 
-export function stopWatching(userId: Id, source: api.VideoSource): void {
+function forgetStream(userId: Id, source: api.VideoSource): boolean {
+  const watched = get(app).watching.some((entry) => entry.userId === userId && entry.source === source);
   endHold(streamKey(userId, source));
   if (voiceConnection !== null && rtc !== null) {
     rtc.unwatchVideo(voiceConnection, userId, source);
@@ -7933,6 +7937,13 @@ export function stopWatching(userId: Id, source: api.VideoSource): void {
       state.watching.filter((entry) => entry.userId === userId && entry.source === source),
     ),
   );
+  return watched;
+}
+
+export function stopWatching(userId: Id, source: api.VideoSource): void {
+  if (forgetStream(userId, source) && source === "screen") {
+    playFx("stream.watch_stop");
+  }
 }
 
 export function canPlaySounds(state: AppState): boolean {
