@@ -31,3 +31,16 @@ Client bureau : `apps/desktop/ui` (Svelte) + `apps/desktop/src-tauri`.
 ## Déploiement Pi
 
 Voir `docs/deploy-raspberry-pi.md` et `tools/scripts/cross-build.sh`.
+
+## Site web
+
+`apps/site` contient le site officiel : vitrine, page de téléchargement et guides d’installation. C’est un projet Vite, Svelte et TypeScript autonome, entièrement statique, sans lien avec `apps/desktop/ui`.
+
+```bash
+cd apps/site
+npm ci
+npm run build
+npm run preview
+```
+
+Le site se déploie tel quel sur Cloudflare Pages, GitHub Pages (`SITE_BASE=/reverse-discord/`) ou derrière Caddy (`deploy/caddy/Caddyfile.site`). Voir `apps/site/README.md`.

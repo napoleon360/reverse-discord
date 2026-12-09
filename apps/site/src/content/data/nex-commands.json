@@ -1,0 +1,3974 @@
+{
+	"roots": [
+		{
+			"name": "langue",
+			"description": "Choisir la langue dans laquelle Nex vous répond"
+		},
+		{
+			"name": "config",
+			"description": "Configurer Nex sur ce serveur"
+		},
+		{
+			"name": "mod",
+			"description": "Commandes de modération"
+		},
+		{
+			"name": "xp",
+			"description": "Niveaux, XP et classements"
+		},
+		{
+			"name": "eco",
+			"description": "Économie virtuelle du serveur"
+		},
+		{
+			"name": "boutique",
+			"description": "Boutique et inventaire"
+		},
+		{
+			"name": "bourse",
+			"description": "Bourse virtuelle"
+		},
+		{
+			"name": "casino",
+			"description": "Casino en monnaie virtuelle"
+		},
+		{
+			"name": "music",
+			"description": "Musique dans votre salon vocal : YouTube, SoundCloud, playlists et radio"
+		},
+		{
+			"name": "ticket",
+			"description": "Tickets d'assistance privés"
+		},
+		{
+			"name": "giveaway",
+			"description": "Giveaways avec conditions et chances pondérées"
+		},
+		{
+			"name": "evenement",
+			"description": "Événements datés avec réponses et rappels"
+		},
+		{
+			"name": "suggestion",
+			"description": "Suggestions votées par les membres"
+		},
+		{
+			"name": "birthday",
+			"description": "Anniversaires des membres"
+		},
+		{
+			"name": "fun",
+			"description": "Jeux et commandes amusantes"
+		},
+		{
+			"name": "team",
+			"description": "Former des équipes au hasard (salon vocal ou liste de noms)"
+		},
+		{
+			"name": "afk",
+			"description": "Absence : prévenir ceux qui vous mentionnent"
+		},
+		{
+			"name": "stats",
+			"description": "Statistiques d’activité (messages et vocal)"
+		},
+		{
+			"name": "recap",
+			"description": "Résumer les derniers messages de ce salon"
+		},
+		{
+			"name": "ask",
+			"description": "Poser une question à l’IA de l’instance"
+		},
+		{
+			"name": "timer",
+			"description": "Minuteurs et pomodoro qui sonnent par message"
+		},
+		{
+			"name": "remind",
+			"description": "Rappels personnels, livrés en MP ou dans le salon"
+		},
+		{
+			"name": "time",
+			"description": "Heure mondiale, horodatages et votre fuseau"
+		},
+		{
+			"name": "calc",
+			"description": "Calculer une expression (sans exécuter de code)"
+		},
+		{
+			"name": "convert",
+			"description": "Convertir des unités, des devises ou une heure entre fuseaux"
+		},
+		{
+			"name": "rate",
+			"description": "Vos taux de change personnels pour /convert"
+		},
+		{
+			"name": "perso",
+			"description": "Lance une commande personnalisée du serveur"
+		},
+		{
+			"name": "ping",
+			"description": "Affiche la latence de Nex"
+		},
+		{
+			"name": "profil",
+			"description": "Affiche le profil d’un membre sur ce serveur"
+		},
+		{
+			"name": "info",
+			"description": "Informations sur Nex, le serveur ou un membre"
+		},
+		{
+			"name": "owner",
+			"description": "Commandes réservées aux personnes qui hébergent Nex"
+		},
+		{
+			"name": "help",
+			"description": "Ouvrir le centre d’aide de Nex"
+		}
+	],
+	"commands": [
+		{
+			"name": "/langue",
+			"root": "langue",
+			"description": "Choisir la langue dans laquelle Nex vous répond",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "choix",
+					"description": "fr, en, ou reset pour revenir à la langue du serveur",
+					"type": "string",
+					"required": true,
+					"choices": [
+						"fr",
+						"en",
+						"reset"
+					]
+				}
+			]
+		},
+		{
+			"name": "/config voir",
+			"root": "config",
+			"description": "Afficher toute la configuration du serveur",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/config logs",
+			"root": "config",
+			"description": "Choisir le salon des journaux de modération",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "salon",
+					"description": "Salon des journaux ; laissez vide pour désactiver",
+					"type": "channel",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/config langue",
+			"root": "config",
+			"description": "Choisir la langue du serveur",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "langue",
+					"description": "Langue du serveur",
+					"type": "string",
+					"required": true,
+					"choices": [
+						"fr",
+						"en"
+					]
+				}
+			]
+		},
+		{
+			"name": "/config traduction",
+			"root": "config",
+			"description": "Choisir le service de traduction des messages",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "fournisseur",
+					"description": "Service de traduction",
+					"type": "string",
+					"required": true,
+					"choices": [
+						"aucun",
+						"deepl",
+						"libretranslate"
+					]
+				}
+			]
+		},
+		{
+			"name": "/config effacer-donnees",
+			"root": "config",
+			"description": "Effacer toutes les données de Nex pour ce serveur",
+			"access": "Propriétaire du serveur",
+			"dm": false,
+			"cooldown": 30,
+			"params": []
+		},
+		{
+			"name": "/config diagnostic",
+			"root": "config",
+			"description": "Vérifier les permissions et les réglages de Nex",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 10,
+			"params": []
+		},
+		{
+			"name": "/config moderation paliers",
+			"root": "config",
+			"description": "Définir les paliers automatiques d’avertissements",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "valeur",
+					"description": "Exemple : 3:timeout:1h, 5:kick, 7:ban (aucun pour tout retirer)",
+					"type": "string",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/config moderation expiration",
+			"root": "config",
+			"description": "Durée de validité des avertissements",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "jours",
+					"description": "Nombre de jours (0 = jamais)",
+					"type": "integer",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/config moderation mp",
+			"root": "config",
+			"description": "Activer ou couper le message privé avant une sanction",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "actif",
+					"description": "Activer (oui) ou couper (non)",
+					"type": "boolean",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/config moderation modele",
+			"root": "config",
+			"description": "Modèle du message privé envoyé avant une sanction",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "texte",
+					"description": "Variables : {serveur} {action} {raison} {duree} {moderateur} {membre} ; defaut pour revenir",
+					"type": "string",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/config moderation role-ajouter",
+			"root": "config",
+			"description": "Ajouter un rôle modérateur",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "role",
+					"description": "Rôle",
+					"type": "role",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/config moderation role-retirer",
+			"root": "config",
+			"description": "Retirer un rôle modérateur",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "role",
+					"description": "Rôle",
+					"type": "role",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/config automod voir",
+			"root": "config",
+			"description": "Afficher les règles de l’AutoMod",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/config automod regle",
+			"root": "config",
+			"description": "Activer et régler une règle de l’AutoMod",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "regle",
+					"description": "Règle visée",
+					"type": "string",
+					"required": true,
+					"choices": [
+						"spam",
+						"doublons",
+						"mentions",
+						"majuscules",
+						"emojis",
+						"zalgo",
+						"invitations",
+						"liens",
+						"mots"
+					]
+				},
+				{
+					"name": "actif",
+					"description": "Activer (oui) ou couper (non)",
+					"type": "boolean",
+					"required": false
+				},
+				{
+					"name": "action",
+					"description": "Sanction ajoutée à la suppression",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"supprimer",
+						"avertir",
+						"exclure",
+						"expulser"
+					]
+				},
+				{
+					"name": "duree",
+					"description": "Durée d’exclusion en minutes entières (ex. 10m)",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "limite",
+					"description": "Seuil de la règle",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "fenetre",
+					"description": "Fenêtre en secondes",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "pourcentage",
+					"description": "Pourcentage de majuscules",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "journal",
+					"description": "Écrire dans le journal (oui ou non)",
+					"type": "boolean",
+					"required": false
+				},
+				{
+					"name": "moderateurs",
+					"description": "Exempter les modérateurs (oui ou non)",
+					"type": "boolean",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/config automod liste",
+			"root": "config",
+			"description": "Modifier la liste d’une règle (invitations, liens, mots)",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "regle",
+					"description": "Règle visée",
+					"type": "string",
+					"required": true,
+					"choices": [
+						"invitations",
+						"liens",
+						"mots"
+					]
+				},
+				{
+					"name": "action",
+					"description": "Ajouter, retirer ou vider",
+					"type": "string",
+					"required": true,
+					"choices": [
+						"ajouter",
+						"retirer",
+						"vider"
+					]
+				},
+				{
+					"name": "valeur",
+					"description": "Entrées séparées par des virgules",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/config automod exemption",
+			"root": "config",
+			"description": "Exempter un salon ou un rôle d’une règle",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "regle",
+					"description": "Règle visée",
+					"type": "string",
+					"required": true,
+					"choices": [
+						"spam",
+						"doublons",
+						"mentions",
+						"majuscules",
+						"emojis",
+						"zalgo",
+						"invitations",
+						"liens",
+						"mots"
+					]
+				},
+				{
+					"name": "action",
+					"description": "Ajouter ou retirer l’exemption",
+					"type": "string",
+					"required": true,
+					"choices": [
+						"ajouter",
+						"retirer"
+					]
+				},
+				{
+					"name": "salon",
+					"description": "Salon à exempter (ses fils suivent)",
+					"type": "channel",
+					"required": false
+				},
+				{
+					"name": "role",
+					"description": "Rôle à exempter",
+					"type": "role",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/config automod tester",
+			"root": "config",
+			"description": "Voir quelles règles bloqueraient un texte, sans l’envoyer",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "texte",
+					"description": "Texte à tester",
+					"type": "string",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/config antiraid regler",
+			"root": "config",
+			"description": "Seuil, durée du verrouillage et âge minimal des comptes",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "actif",
+					"description": "Activer (oui) ou couper (non)",
+					"type": "boolean",
+					"required": false
+				},
+				{
+					"name": "arrivees",
+					"description": "Arrivées qui déclenchent le verrouillage",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "secondes",
+					"description": "Fenêtre en secondes",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "minutes",
+					"description": "Réouverture après ce nombre de minutes",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "age_compte",
+					"description": "Âge minimal du compte en jours (0 = aucun)",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "action_jeune",
+					"description": "Que faire d’un compte trop récent",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"expulser",
+						"quarantaine"
+					]
+				},
+				{
+					"name": "role_quarantaine",
+					"description": "Rôle de quarantaine",
+					"type": "role",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/config antiraid lever",
+			"root": "config",
+			"description": "Lever tout de suite le verrouillage anti-raid",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/config antinuke",
+			"root": "config",
+			"description": "Régler l’anti-nuke (actions massives du journal d’audit)",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "actif",
+					"description": "Activer (oui) ou couper (non)",
+					"type": "boolean",
+					"required": false
+				},
+				{
+					"name": "seuil",
+					"description": "Actions qui déclenchent la réaction",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "secondes",
+					"description": "Fenêtre en secondes",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "confiance",
+					"description": "Ajouter un membre de confiance",
+					"type": "user",
+					"required": false
+				},
+				{
+					"name": "retirer_confiance",
+					"description": "Retirer un membre de confiance",
+					"type": "user",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/config captcha",
+			"root": "config",
+			"description": "Régler le captcha de vérification des nouveaux membres",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "actif",
+					"description": "Activer (oui) ou couper (non)",
+					"type": "boolean",
+					"required": false
+				},
+				{
+					"name": "salon",
+					"description": "Salon de vérification",
+					"type": "channel",
+					"required": false
+				},
+				{
+					"name": "role_non_verifie",
+					"description": "Rôle donné à l’arrivée, seul à voir le salon",
+					"type": "role",
+					"required": false
+				},
+				{
+					"name": "role_verifie",
+					"description": "Rôle donné après réussite (facultatif)",
+					"type": "role",
+					"required": false
+				},
+				{
+					"name": "alternative",
+					"description": "Proposer la question en texte (oui ou non)",
+					"type": "boolean",
+					"required": false
+				},
+				{
+					"name": "essais",
+					"description": "Nombre d’essais (1 à 10)",
+					"type": "integer",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/config accueil arrivee",
+			"root": "config",
+			"description": "Régler le message ou la carte de bienvenue",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "actif",
+					"description": "Activer (oui) ou couper (non)",
+					"type": "boolean",
+					"required": false
+				},
+				{
+					"name": "salon",
+					"description": "Salon du message de bienvenue",
+					"type": "channel",
+					"required": false
+				},
+				{
+					"name": "mode",
+					"description": "Format : texte, embed ou carte",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"texte",
+						"embed",
+						"carte"
+					]
+				},
+				{
+					"name": "texte",
+					"description": "Texte du message (variables dans /config voir)",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "fond",
+					"description": "Lien de l’image de fond de la carte",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/config accueil depart",
+			"root": "config",
+			"description": "Régler le message ou la carte de départ",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "actif",
+					"description": "Activer (oui) ou couper (non)",
+					"type": "boolean",
+					"required": false
+				},
+				{
+					"name": "salon",
+					"description": "Salon du message de départ",
+					"type": "channel",
+					"required": false
+				},
+				{
+					"name": "mode",
+					"description": "Format : texte, embed ou carte",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"texte",
+						"embed",
+						"carte"
+					]
+				},
+				{
+					"name": "texte",
+					"description": "Texte du message (variables dans /config voir)",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "fond",
+					"description": "Lien de l’image de fond de la carte",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/config accueil mp",
+			"root": "config",
+			"description": "Régler le MP de bienvenue (texte seul)",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "actif",
+					"description": "Activer (oui) ou couper (non)",
+					"type": "boolean",
+					"required": false
+				},
+				{
+					"name": "texte",
+					"description": "Texte du MP",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/config accueil tester",
+			"root": "config",
+			"description": "Publier un message de test, sans rôle ni captcha",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 10,
+			"params": [
+				{
+					"name": "type",
+					"description": "Message à tester",
+					"type": "string",
+					"required": true,
+					"choices": [
+						"arrivee",
+						"depart"
+					]
+				}
+			]
+		},
+		{
+			"name": "/config autoroles",
+			"root": "config",
+			"description": "Gérer les rôles donnés automatiquement",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "action",
+					"description": "Voir, ajouter ou retirer",
+					"type": "string",
+					"required": true,
+					"choices": [
+						"voir",
+						"ajouter",
+						"retirer"
+					]
+				},
+				{
+					"name": "role",
+					"description": "Rôle automatique",
+					"type": "role",
+					"required": false
+				},
+				{
+					"name": "mode",
+					"description": "Quand donner le rôle",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"immediat",
+						"differe",
+						"apres-captcha",
+						"apres-reglement"
+					]
+				},
+				{
+					"name": "delai",
+					"description": "Délai du mode différé (ex. 1h)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/config reglement",
+			"root": "config",
+			"description": "Rédiger et publier le règlement avec un bouton d’acceptation",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "salon",
+					"description": "Salon du règlement",
+					"type": "channel",
+					"required": false
+				},
+				{
+					"name": "titre",
+					"description": "Titre",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "texte",
+					"description": "Texte du règlement (le panneau accepte plusieurs lignes)",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "publier",
+					"description": "Publier ou mettre à jour le message",
+					"type": "boolean",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/config panneaux-roles voir",
+			"root": "config",
+			"description": "Lister et modifier les panneaux de rôles",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/config panneaux-roles creer",
+			"root": "config",
+			"description": "Créer un panneau de rôles",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "titre",
+					"description": "Titre",
+					"type": "string",
+					"required": true
+				},
+				{
+					"name": "description",
+					"description": "Texte affiché sur le panneau",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "style",
+					"description": "Boutons ou menu",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"boutons",
+						"menu"
+					]
+				},
+				{
+					"name": "choix_unique",
+					"description": "Un seul rôle à la fois (oui ou non)",
+					"type": "boolean",
+					"required": false
+				},
+				{
+					"name": "maximum",
+					"description": "Maximum de rôles (0 = illimité)",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "role_requis",
+					"description": "Rôle requis pour en ajouter",
+					"type": "role",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/config panneaux-roles publier",
+			"root": "config",
+			"description": "Publier ou mettre à jour un panneau de rôles",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "numero",
+					"description": "Numéro du panneau",
+					"type": "integer",
+					"required": true
+				},
+				{
+					"name": "salon",
+					"description": "Salon de publication",
+					"type": "channel",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/config role-masse",
+			"root": "config",
+			"description": "Ajouter ou retirer un rôle à tous les membres",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 30,
+			"params": [
+				{
+					"name": "action",
+					"description": "Ajouter, retirer ou arrêter",
+					"type": "string",
+					"required": true,
+					"choices": [
+						"ajouter",
+						"retirer",
+						"arreter"
+					]
+				},
+				{
+					"name": "role",
+					"description": "Rôle concerné",
+					"type": "role",
+					"required": false
+				},
+				{
+					"name": "cible",
+					"description": "Membres visés (humains par défaut)",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"tous",
+						"humains",
+						"robots"
+					]
+				}
+			]
+		},
+		{
+			"name": "/config demarrage",
+			"root": "config",
+			"description": "Assistant de démarrage : langue, fuseau, journaux et modules",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 5,
+			"params": []
+		},
+		{
+			"name": "/mod warn",
+			"root": "mod",
+			"description": "Avertir un membre",
+			"access": "Exclure temporairement ou rôle modérateur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "membre1",
+					"description": "Membre visé",
+					"type": "user",
+					"required": true
+				},
+				{
+					"name": "membre2",
+					"description": "Membre supplémentaire",
+					"type": "user",
+					"required": false
+				},
+				{
+					"name": "membre3",
+					"description": "Membre supplémentaire",
+					"type": "user",
+					"required": false
+				},
+				{
+					"name": "membre4",
+					"description": "Membre supplémentaire",
+					"type": "user",
+					"required": false
+				},
+				{
+					"name": "membre5",
+					"description": "Membre supplémentaire",
+					"type": "user",
+					"required": false
+				},
+				{
+					"name": "raison",
+					"description": "Raison (casier et journal d’audit)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/mod unwarn",
+			"root": "mod",
+			"description": "Retirer un avertissement",
+			"access": "Exclure temporairement ou rôle modérateur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "cas",
+					"description": "Numéro de l’avertissement à retirer",
+					"type": "integer",
+					"required": true
+				},
+				{
+					"name": "raison",
+					"description": "Raison (casier et journal d’audit)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/mod clearwarns",
+			"root": "mod",
+			"description": "Effacer les avertissements actifs d’un membre",
+			"access": "Exclure temporairement ou rôle modérateur",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre visé",
+					"type": "user",
+					"required": true
+				},
+				{
+					"name": "raison",
+					"description": "Raison (casier et journal d’audit)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/mod timeout",
+			"root": "mod",
+			"description": "Exclure temporairement un membre",
+			"access": "Exclure temporairement ou rôle modérateur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre visé",
+					"type": "user",
+					"required": true
+				},
+				{
+					"name": "duree",
+					"description": "Durée (10 s à 28 j, 1 h par défaut)",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "raison",
+					"description": "Raison (casier et journal d’audit)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/mod untimeout",
+			"root": "mod",
+			"description": "Lever l’exclusion temporaire d’un membre",
+			"access": "Exclure temporairement ou rôle modérateur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre visé",
+					"type": "user",
+					"required": true
+				},
+				{
+					"name": "raison",
+					"description": "Raison (casier et journal d’audit)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/mod kick",
+			"root": "mod",
+			"description": "Expulser un membre",
+			"access": "Expulser des membres ou rôle modérateur",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre visé",
+					"type": "user",
+					"required": true
+				},
+				{
+					"name": "raison",
+					"description": "Raison (casier et journal d’audit)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/mod ban",
+			"root": "mod",
+			"description": "Bannir un membre, définitivement ou pour une durée",
+			"access": "Bannir des membres ou rôle modérateur",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre visé",
+					"type": "user",
+					"required": true
+				},
+				{
+					"name": "duree",
+					"description": "Durée du bannissement (ex. 7d) ; vide pour un bannissement définitif",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "raison",
+					"description": "Raison (casier et journal d’audit)",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "supprimer_messages",
+					"description": "Messages récents à supprimer (aucun par défaut)",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"aucune",
+						"1h",
+						"6h",
+						"12h",
+						"24h",
+						"3j",
+						"7j"
+					]
+				}
+			]
+		},
+		{
+			"name": "/mod unban",
+			"root": "mod",
+			"description": "Débannir un membre",
+			"access": "Bannir des membres ou rôle modérateur",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre banni (nom ou identifiant)",
+					"type": "string",
+					"required": true
+				},
+				{
+					"name": "raison",
+					"description": "Raison (casier et journal d’audit)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/mod softban",
+			"root": "mod",
+			"description": "Bannir puis débannir aussitôt pour purger les messages",
+			"access": "Bannir des membres ou rôle modérateur",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre visé",
+					"type": "user",
+					"required": true
+				},
+				{
+					"name": "raison",
+					"description": "Raison (casier et journal d’audit)",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "supprimer_messages",
+					"description": "Messages récents à supprimer (24 h par défaut)",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"aucune",
+						"1h",
+						"6h",
+						"12h",
+						"24h",
+						"3j",
+						"7j"
+					]
+				}
+			]
+		},
+		{
+			"name": "/mod note",
+			"root": "mod",
+			"description": "Ajouter une note interne au casier d’un membre",
+			"access": "Exclure temporairement ou rôle modérateur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre visé",
+					"type": "user",
+					"required": true
+				},
+				{
+					"name": "texte",
+					"description": "Contenu de la note (jamais envoyé au membre)",
+					"type": "string",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/mod case",
+			"root": "mod",
+			"description": "Afficher la fiche d’un cas",
+			"access": "Exclure temporairement ou rôle modérateur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "numero",
+					"description": "Numéro du cas",
+					"type": "integer",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/mod history",
+			"root": "mod",
+			"description": "Afficher le casier d’un membre",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre (vous par défaut)",
+					"type": "user",
+					"required": false
+				},
+				{
+					"name": "page",
+					"description": "Page",
+					"type": "integer",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/mod clear",
+			"root": "mod",
+			"description": "Supprimer des messages récents",
+			"access": "Gérer les messages ou rôle modérateur",
+			"dm": false,
+			"cooldown": 10,
+			"params": [
+				{
+					"name": "nombre",
+					"description": "Nombre de messages à supprimer (1 à 500, épinglés conservés)",
+					"type": "integer",
+					"required": true
+				},
+				{
+					"name": "membre",
+					"description": "Ne supprimer que les messages de ce membre",
+					"type": "user",
+					"required": false
+				},
+				{
+					"name": "type",
+					"description": "Ne supprimer que : robots, humains, liens ou fichiers",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"robots",
+						"humains",
+						"liens",
+						"fichiers"
+					]
+				},
+				{
+					"name": "contient",
+					"description": "Ne supprimer que les messages contenant ce texte",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/mod lock",
+			"root": "mod",
+			"description": "Verrouiller un salon",
+			"access": "Gérer les salons ou rôle modérateur",
+			"dm": false,
+			"cooldown": 10,
+			"params": [
+				{
+					"name": "salon",
+					"description": "Salon (celui-ci par défaut)",
+					"type": "channel",
+					"required": false
+				},
+				{
+					"name": "raison",
+					"description": "Raison (casier et journal d’audit)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/mod unlock",
+			"root": "mod",
+			"description": "Déverrouiller un salon",
+			"access": "Gérer les salons ou rôle modérateur",
+			"dm": false,
+			"cooldown": 10,
+			"params": [
+				{
+					"name": "salon",
+					"description": "Salon (celui-ci par défaut)",
+					"type": "channel",
+					"required": false
+				},
+				{
+					"name": "raison",
+					"description": "Raison (casier et journal d’audit)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/mod slowmode",
+			"root": "mod",
+			"description": "Régler le mode lent d’un salon",
+			"access": "Gérer les salons ou rôle modérateur",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "duree",
+					"description": "Délai entre deux messages (ex. 10s, 2m) ; 0 pour désactiver",
+					"type": "string",
+					"required": true
+				},
+				{
+					"name": "salon",
+					"description": "Salon (celui-ci par défaut)",
+					"type": "channel",
+					"required": false
+				},
+				{
+					"name": "raison",
+					"description": "Raison (casier et journal d’audit)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/xp rang",
+			"root": "xp",
+			"description": "Afficher la carte de rang d’un membre",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 10,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre à afficher (vous par défaut)",
+					"type": "user",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/xp classement",
+			"root": "xp",
+			"description": "Classement par XP, vocal ou messages",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "type",
+					"description": "Classer par XP, vocal ou messages",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"xp",
+						"vocal",
+						"messages"
+					]
+				},
+				{
+					"name": "periode",
+					"description": "Semaine, mois ou depuis toujours",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"semaine",
+						"mois",
+						"total"
+					]
+				}
+			]
+		},
+		{
+			"name": "/xp fond",
+			"root": "xp",
+			"description": "Choisir le fond de votre carte de rang",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 15,
+			"params": [
+				{
+					"name": "couleur",
+					"description": "Couleur #RRGGBB",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "url",
+					"description": "Image https:// d’un domaine autorisé, 5 Mo au plus",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "reinitialiser",
+					"description": "Revenir au fond par défaut",
+					"type": "boolean",
+					"required": false
+				},
+				{
+					"name": "membre",
+					"description": "Membre dont réinitialiser le fond (administrateurs)",
+					"type": "user",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/xp add",
+			"root": "xp",
+			"description": "Ajouter ou retirer de l’XP à un membre",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre concerné",
+					"type": "user",
+					"required": true
+				},
+				{
+					"name": "quantite",
+					"description": "XP à ajouter (négatif pour retirer)",
+					"type": "integer",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/xp set",
+			"root": "xp",
+			"description": "Fixer l’XP ou le niveau d’un membre",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre concerné",
+					"type": "user",
+					"required": true
+				},
+				{
+					"name": "xp",
+					"description": "XP totale à fixer",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "niveau",
+					"description": "Niveau à fixer (début du niveau)",
+					"type": "integer",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/xp reset",
+			"root": "xp",
+			"description": "Remettre à zéro un membre ou tout le serveur",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 10,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre à remettre à zéro (vide : tout le serveur)",
+					"type": "user",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/xp transfer",
+			"root": "xp",
+			"description": "Transférer l’XP d’un membre à un autre",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 10,
+			"params": [
+				{
+					"name": "source",
+					"description": "Membre qui cède son XP",
+					"type": "user",
+					"required": true
+				},
+				{
+					"name": "cible",
+					"description": "Membre qui la reçoit",
+					"type": "user",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/xp recompenses",
+			"root": "xp",
+			"description": "Rôles de récompense par niveau",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "action",
+					"description": "voir, ajouter, retirer, mode ou synchroniser",
+					"type": "string",
+					"required": true,
+					"choices": [
+						"voir",
+						"ajouter",
+						"retirer",
+						"mode",
+						"synchroniser"
+					]
+				},
+				{
+					"name": "niveau",
+					"description": "Niveau du palier",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "role",
+					"description": "Rôle donné à ce niveau",
+					"type": "role",
+					"required": false
+				},
+				{
+					"name": "mode",
+					"description": "cumuler ou remplacer",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"cumuler",
+						"remplacer"
+					]
+				}
+			]
+		},
+		{
+			"name": "/xp config general",
+			"root": "xp",
+			"description": "Activation, formule, gains et anti-farm",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "actif",
+					"description": "Activer le système de niveaux",
+					"type": "boolean",
+					"required": false
+				},
+				{
+					"name": "formule",
+					"description": "lineaire ou exponentielle",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"lineaire",
+						"exponentielle"
+					]
+				},
+				{
+					"name": "base",
+					"description": "Base de la formule (10 à 100 000)",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "facteur",
+					"description": "Facteur exponentiel (1,00 à 2,00)",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "gain_min",
+					"description": "XP minimale par message",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "gain_max",
+					"description": "XP maximale par message",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "delai",
+					"description": "Délai entre deux gains (5 s à 1 h)",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "anti_farm",
+					"description": "Ignorer les messages très courts ou répétés",
+					"type": "boolean",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/xp config vocal",
+			"root": "xp",
+			"description": "XP vocale (au moins 2 humains actifs)",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "actif",
+					"description": "Activer l’XP vocale",
+					"type": "boolean",
+					"required": false
+				},
+				{
+					"name": "xp",
+					"description": "XP par minute en vocal",
+					"type": "integer",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/xp config multiplicateurs",
+			"root": "xp",
+			"description": "Bonus de rôles, de salons et « booster »",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "valeurs",
+					"description": "Exemple : <@&123>:1,5 <#456>:0,5 booster:2",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "retirer",
+					"description": "Cibles à retirer : <@&123> <#456> booster",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "booster",
+					"description": "Rôle désigné par le mot-clé booster",
+					"type": "role",
+					"required": false
+				},
+				{
+					"name": "vider",
+					"description": "Retirer tous les multiplicateurs",
+					"type": "boolean",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/xp config exclusions",
+			"root": "xp",
+			"description": "Salons, catégories et rôles sans XP",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "action",
+					"description": "voir, ajouter ou retirer",
+					"type": "string",
+					"required": true,
+					"choices": [
+						"voir",
+						"ajouter",
+						"retirer"
+					]
+				},
+				{
+					"name": "salon",
+					"description": "Salon ou catégorie sans XP",
+					"type": "channel",
+					"required": false
+				},
+				{
+					"name": "role",
+					"description": "Rôle sans XP",
+					"type": "role",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/xp config annonces",
+			"root": "xp",
+			"description": "Annonces de passage de niveau",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "mode",
+					"description": "desactivees, salon-du-message, salon ou mp",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"desactivees",
+						"salon-du-message",
+						"salon",
+						"mp"
+					]
+				},
+				{
+					"name": "salon",
+					"description": "Salon dédié aux annonces",
+					"type": "channel",
+					"required": false
+				},
+				{
+					"name": "style",
+					"description": "texte ou embed",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"texte",
+						"embed"
+					]
+				},
+				{
+					"name": "texte",
+					"description": "Texte avec {user}, {level}… (« defaut » pour revenir)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/xp config classement-auto",
+			"root": "xp",
+			"description": "Classement tenu à jour dans un salon",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "salon",
+					"description": "Salon du classement automatique",
+					"type": "channel",
+					"required": false
+				},
+				{
+					"name": "desactiver",
+					"description": "Arrêter le classement automatique",
+					"type": "boolean",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/eco profil",
+			"root": "eco",
+			"description": "Portefeuille, banque, métier et classement",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre (vous par défaut)",
+					"type": "user",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/eco daily",
+			"root": "eco",
+			"description": "Récompense quotidienne",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 5,
+			"params": []
+		},
+		{
+			"name": "/eco work",
+			"root": "eco",
+			"description": "Travailler pour gagner un salaire",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 5,
+			"params": []
+		},
+		{
+			"name": "/eco metier",
+			"root": "eco",
+			"description": "Choisir ou changer de métier",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/eco crime",
+			"root": "eco",
+			"description": "Tenter un coup risqué",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 5,
+			"params": []
+		},
+		{
+			"name": "/eco rob",
+			"root": "eco",
+			"description": "Voler une partie du portefeuille d’un membre",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre à voler",
+					"type": "user",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/eco pay",
+			"root": "eco",
+			"description": "Virer de l’argent à un membre",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Destinataire",
+					"type": "user",
+					"required": true
+				},
+				{
+					"name": "montant",
+					"description": "Montant : nombre, 2k, moitié ou tout",
+					"type": "string",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/eco deposer",
+			"root": "eco",
+			"description": "Déposer à la banque",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "montant",
+					"description": "Montant, moitié ou tout (tout par défaut)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/eco retirer",
+			"root": "eco",
+			"description": "Retirer de la banque",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "montant",
+					"description": "Montant, moitié ou tout (tout par défaut)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/eco historique",
+			"root": "eco",
+			"description": "Historique de vos mouvements",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "page",
+					"description": "Page",
+					"type": "integer",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/eco classement",
+			"root": "eco",
+			"description": "Classement des fortunes du serveur",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "page",
+					"description": "Page",
+					"type": "integer",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/eco admin",
+			"root": "eco",
+			"description": "Régler l’économie du serveur",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/boutique voir",
+			"root": "boutique",
+			"description": "Parcourir la boutique",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "categorie",
+					"description": "Filtrer par catégorie",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "page",
+					"description": "Page",
+					"type": "integer",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/boutique acheter",
+			"root": "boutique",
+			"description": "Acheter un article",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "article",
+					"description": "Article (nom ou #numéro)",
+					"type": "string",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/boutique ajouter-article",
+			"root": "boutique",
+			"description": "Ajouter un article à la boutique",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "nom",
+					"description": "Nom de l’article",
+					"type": "string",
+					"required": true
+				},
+				{
+					"name": "prix",
+					"description": "Prix",
+					"type": "integer",
+					"required": true
+				},
+				{
+					"name": "type",
+					"description": "Type d’article",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"objet",
+						"role",
+						"role-temporaire",
+						"conso-xp",
+						"conso-argent",
+						"conso-prison"
+					]
+				},
+				{
+					"name": "categorie",
+					"description": "Catégorie (ex. rôles, objets)",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "description",
+					"description": "Description affichée dans la boutique",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "stock",
+					"description": "Stock (vide = illimité)",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "role",
+					"description": "Rôle vendu (permanent ou temporaire)",
+					"type": "role",
+					"required": false
+				},
+				{
+					"name": "duree",
+					"description": "Durée d’un rôle temporaire (ex. 7d)",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "valeur",
+					"description": "Gain d’un consommable : min-max (ex. 100-500)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/boutique inventaire",
+			"root": "boutique",
+			"description": "Voir votre inventaire et vos rôles temporaires",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/boutique utiliser",
+			"root": "boutique",
+			"description": "Utiliser un objet de votre inventaire",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "article",
+					"description": "Article (nom ou #numéro)",
+					"type": "string",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/bourse marche",
+			"root": "bourse",
+			"description": "Cours des 9 actifs",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/bourse acheter",
+			"root": "bourse",
+			"description": "Acheter un actif",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "actif",
+					"description": "Actif",
+					"type": "string",
+					"required": true,
+					"choices": [
+						"BTC",
+						"ETH",
+						"DOGE",
+						"SOL",
+						"XRP",
+						"ADA",
+						"NEX",
+						"GOLD",
+						"OIL"
+					]
+				},
+				{
+					"name": "quantite",
+					"description": "Quantité (ex. 0,5) ou tout",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "montant",
+					"description": "Montant à investir, au lieu d’une quantité",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/bourse vendre",
+			"root": "bourse",
+			"description": "Vendre un actif",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "actif",
+					"description": "Actif",
+					"type": "string",
+					"required": true,
+					"choices": [
+						"BTC",
+						"ETH",
+						"DOGE",
+						"SOL",
+						"XRP",
+						"ADA",
+						"NEX",
+						"GOLD",
+						"OIL"
+					]
+				},
+				{
+					"name": "quantite",
+					"description": "Quantité (ex. 0,5) ou tout",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/bourse portefeuille",
+			"root": "bourse",
+			"description": "Vos placements et leur valeur",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/bourse graphique",
+			"root": "bourse",
+			"description": "Graphique PNG d’un actif, publié dans le salon",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 10,
+			"params": [
+				{
+					"name": "actif",
+					"description": "Actif",
+					"type": "string",
+					"required": true,
+					"choices": [
+						"BTC",
+						"ETH",
+						"DOGE",
+						"SOL",
+						"XRP",
+						"ADA",
+						"NEX",
+						"GOLD",
+						"OIL"
+					]
+				}
+			]
+		},
+		{
+			"name": "/casino menu",
+			"root": "casino",
+			"description": "Tous les jeux et leurs règles",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/casino blackjack",
+			"root": "casino",
+			"description": "Jouer au blackjack : tirer, rester, doubler, séparer une paire",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "mise",
+					"description": "Mise en monnaie virtuelle",
+					"type": "integer",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/casino roulette",
+			"root": "casino",
+			"description": "Jouer à la roulette",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "mise",
+					"description": "Mise en monnaie virtuelle",
+					"type": "integer",
+					"required": true
+				},
+				{
+					"name": "pari",
+					"description": "rouge, noir, pair, impair, manque, passe ou 0 à 36",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/casino machine",
+			"root": "casino",
+			"description": "Jouer à la machine à sous",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "mise",
+					"description": "Mise en monnaie virtuelle",
+					"type": "integer",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/casino pile-ou-face",
+			"root": "casino",
+			"description": "Pile ou face, seul ou en duel",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "mise",
+					"description": "Mise en monnaie virtuelle",
+					"type": "integer",
+					"required": true
+				},
+				{
+					"name": "cote",
+					"description": "pile ou face",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"pile",
+						"face"
+					]
+				},
+				{
+					"name": "adversaire",
+					"description": "Membre à défier (duel tout ou rien)",
+					"type": "user",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/casino course",
+			"root": "casino",
+			"description": "Parier sur une course de chevaux",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 10,
+			"params": [
+				{
+					"name": "mise",
+					"description": "Mise en monnaie virtuelle",
+					"type": "integer",
+					"required": true
+				},
+				{
+					"name": "cheval",
+					"description": "Numéro du cheval",
+					"type": "integer",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/casino stats",
+			"root": "casino",
+			"description": "Statistiques de jeu",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre (vous par défaut)",
+					"type": "user",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/music join",
+			"root": "music",
+			"description": "Faire venir Nex dans un salon vocal",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "salon",
+					"description": "Salon vocal (le vôtre par défaut)",
+					"type": "channel",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/music leave",
+			"root": "music",
+			"description": "Faire partir Nex du salon vocal",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/music play",
+			"root": "music",
+			"description": "Lire un titre, un artiste, un lien YouTube ou SoundCloud, une playlist",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "titre",
+					"description": "Titre, artiste, lien YouTube/SoundCloud/Bandcamp ou flux https://",
+					"type": "string",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/music search",
+			"root": "music",
+			"description": "Chercher un titre et choisir parmi les cinq premiers résultats",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "requete",
+					"description": "Titre ou artiste à chercher",
+					"type": "string",
+					"required": true
+				},
+				{
+					"name": "source",
+					"description": "Site où chercher (YouTube par défaut)",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"youtube",
+						"soundcloud"
+					]
+				}
+			]
+		},
+		{
+			"name": "/music loop",
+			"root": "music",
+			"description": "Répéter le titre, la file, ou rien",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "mode",
+					"description": "off, track (le titre) ou queue (la file) ; sans valeur : mode suivant",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"off",
+						"track",
+						"queue"
+					]
+				}
+			]
+		},
+		{
+			"name": "/music shuffle",
+			"root": "music",
+			"description": "Mélanger la file d’attente",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/music radio",
+			"root": "music",
+			"description": "Lancer une station d’ambiance intégrée",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "station",
+					"description": "Station à lancer (la liste sinon)",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"lofi",
+						"pluie",
+						"vagues",
+						"carillon"
+					]
+				}
+			]
+		},
+		{
+			"name": "/music stop",
+			"root": "music",
+			"description": "Arrêter la lecture et vider la file",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/music skip",
+			"root": "music",
+			"description": "Passer au morceau suivant",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/music seek",
+			"root": "music",
+			"description": "Aller à une position du morceau",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "position",
+					"description": "Position : 83, 1:23 ou 1:02:03",
+					"type": "string",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/music nowplaying",
+			"root": "music",
+			"description": "Afficher le morceau en cours",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 5,
+			"params": []
+		},
+		{
+			"name": "/music queue",
+			"root": "music",
+			"description": "Afficher la file d'attente",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "page",
+					"description": "Page de la file",
+					"type": "integer",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/music clearqueue",
+			"root": "music",
+			"description": "Vider la file d'attente",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/music remove",
+			"root": "music",
+			"description": "Retirer un morceau de la file",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "position",
+					"description": "Position dans la file",
+					"type": "integer",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/music move",
+			"root": "music",
+			"description": "Déplacer un morceau dans la file",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "de",
+					"description": "Position actuelle du morceau",
+					"type": "integer",
+					"required": true
+				},
+				{
+					"name": "vers",
+					"description": "Nouvelle position",
+					"type": "integer",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/music volume",
+			"root": "music",
+			"description": "Voir ou régler le volume du serveur (0 à 200 %)",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "valeur",
+					"description": "Volume de 0 à 200 % (100 % = niveau d’origine)",
+					"type": "integer",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/music filter",
+			"root": "music",
+			"description": "Appliquer un filtre audio",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "filtre",
+					"description": "Filtre audio",
+					"type": "string",
+					"required": true,
+					"choices": [
+						"aucun",
+						"bassboost",
+						"nightcore"
+					]
+				}
+			]
+		},
+		{
+			"name": "/music playlist",
+			"root": "music",
+			"description": "Vos playlists et vos morceaux aimés",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "nom",
+					"description": "Playlist à ouvrir (la liste sinon)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/music djrole",
+			"root": "music",
+			"description": "Choisir le rôle DJ du serveur",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "role",
+					"description": "Rôle DJ (vide pour le retirer)",
+					"type": "role",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/music idle",
+			"root": "music",
+			"description": "Délai avant le départ automatique de Nex",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "delai",
+					"description": "Délai, par exemple 3m ou 90s",
+					"type": "string",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/ticket setup",
+			"root": "ticket",
+			"description": "Configurer les catégories et le panneau de tickets",
+			"access": "Gérer le serveur",
+			"dm": false,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/ticket stats",
+			"root": "ticket",
+			"description": "Statistiques des tickets du serveur",
+			"access": "Administrateur ou Gérer le serveur ou Gérer les salons",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "periode",
+					"description": "Période (30 jours par défaut)",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"7j",
+						"30j",
+						"tout"
+					]
+				}
+			]
+		},
+		{
+			"name": "/giveaway creer",
+			"root": "giveaway",
+			"description": "Préparer un giveaway : prix, durée, gagnants et conditions",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "prix",
+					"description": "Ce que les gagnants remportent",
+					"type": "string",
+					"required": true
+				},
+				{
+					"name": "duree",
+					"description": "Durée du giveaway (ex. 2j, 12h, 30m)",
+					"type": "string",
+					"required": true
+				},
+				{
+					"name": "gagnants",
+					"description": "Nombre de gagnants (1 à 50)",
+					"type": "integer",
+					"required": true
+				},
+				{
+					"name": "salon",
+					"description": "Salon du giveaway (celui-ci par défaut)",
+					"type": "channel",
+					"required": false
+				},
+				{
+					"name": "niveau",
+					"description": "Niveau XP minimum pour participer",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "vocal",
+					"description": "Temps vocal minimum pour participer (ex. 2h)",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "messages",
+					"description": "Nombre minimum de messages pour participer",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "anciennete",
+					"description": "Ancienneté minimum sur le serveur, en jours",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "role",
+					"description": "Rôle requis pour participer",
+					"type": "role",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/giveaway modifier",
+			"root": "giveaway",
+			"description": "Modifier un giveaway en cours",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "giveaway",
+					"description": "Giveaway concerné",
+					"type": "integer",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/giveaway end",
+			"root": "giveaway",
+			"description": "Terminer un giveaway et tirer les gagnants maintenant",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "giveaway",
+					"description": "Giveaway concerné",
+					"type": "integer",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/giveaway list",
+			"root": "giveaway",
+			"description": "Lister les giveaways du serveur",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "page",
+					"description": "Page",
+					"type": "integer",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/giveaway reroll",
+			"root": "giveaway",
+			"description": "Tirer de nouveaux gagnants d’un giveaway terminé",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "giveaway",
+					"description": "Giveaway concerné",
+					"type": "integer",
+					"required": true
+				},
+				{
+					"name": "gagnants",
+					"description": "Nombre de nouveaux gagnants (1 par défaut)",
+					"type": "integer",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/evenement creer",
+			"root": "evenement",
+			"description": "Publier un événement daté avec les réponses Présent, Peut-être et Absent",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "titre",
+					"description": "Titre de l’événement",
+					"type": "string",
+					"required": true
+				},
+				{
+					"name": "date",
+					"description": "Date et heure JJ/MM/AAAA HH:MM, dans le fuseau du serveur",
+					"type": "string",
+					"required": true
+				},
+				{
+					"name": "description",
+					"description": "Description de l’événement",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "places",
+					"description": "Nombre de places (sans limite par défaut)",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "salon",
+					"description": "Salon de l’annonce (celui-ci par défaut)",
+					"type": "channel",
+					"required": false
+				},
+				{
+					"name": "lieu",
+					"description": "Lieu ou salon vocal du rendez-vous",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/evenement liste",
+			"root": "evenement",
+			"description": "Lister les événements à venir",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "page",
+					"description": "Page",
+					"type": "integer",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/evenement annuler",
+			"root": "evenement",
+			"description": "Annuler un événement et prévenir les inscrits",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "evenement",
+					"description": "Événement concerné",
+					"type": "integer",
+					"required": true
+				},
+				{
+					"name": "raison",
+					"description": "Raison envoyée aux inscrits",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/suggestion creer",
+			"root": "suggestion",
+			"description": "Proposer une suggestion au serveur",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 10,
+			"params": [
+				{
+					"name": "texte",
+					"description": "Votre suggestion (10 à 1 000 caractères)",
+					"type": "string",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/suggestion top",
+			"root": "suggestion",
+			"description": "Classement des suggestions par score",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "statut",
+					"description": "Filtrer par statut",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"en-attente",
+						"en-etude",
+						"acceptee",
+						"refusee",
+						"implementee"
+					]
+				},
+				{
+					"name": "page",
+					"description": "Page",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "miennes",
+					"description": "Afficher seulement vos suggestions",
+					"type": "boolean",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/birthday menu",
+			"root": "birthday",
+			"description": "Renseigner ou retirer votre date d’anniversaire",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/birthday liste",
+			"root": "birthday",
+			"description": "Prochains anniversaires du serveur",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "page",
+					"description": "Page",
+					"type": "integer",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/fun 8ball",
+			"root": "fun",
+			"description": "Pose une question à la boule magique",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "question",
+					"description": "Votre question",
+					"type": "string",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/fun choix",
+			"root": "fun",
+			"description": "Choisit au hasard dans une liste",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "options",
+					"description": "Les choix, séparés par des virgules ou des |",
+					"type": "string",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/fun piece",
+			"root": "fun",
+			"description": "Lance une pièce : pile ou face",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "nombre",
+					"description": "Nombre de lancers (1 à 100)",
+					"type": "integer",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/fun de",
+			"root": "fun",
+			"description": "Lance un ou plusieurs dés",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "faces",
+					"description": "Nombre de faces (6 par défaut)",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "nombre",
+					"description": "Nombre de dés (1 par défaut)",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "formule",
+					"description": "Formule complète, ex. 2d20kh1+3, 4d6kh3, d% ou 1d20 avantage",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/fun equipes",
+			"root": "fun",
+			"description": "Former des équipes au hasard (salon vocal ou liste)",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "nombre",
+					"description": "Nombre d’équipes (2 par défaut)",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "noms",
+					"description": "Noms séparés par des virgules ; sinon votre salon vocal",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "taille",
+					"description": "Joueurs par équipe : le nombre d’équipes s’en déduit",
+					"type": "integer",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/fun nombre",
+			"root": "fun",
+			"description": "Tire un nombre au hasard",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "min",
+					"description": "Plus petit nombre (1 par défaut)",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "max",
+					"description": "Plus grand nombre (100 par défaut)",
+					"type": "integer",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/fun calin",
+			"root": "fun",
+			"description": "Fait un câlin à un membre",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Le membre à câliner",
+					"type": "user",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/fun sondage",
+			"root": "fun",
+			"description": "Publie un sondage à boutons, à choix unique ou multiple",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 10,
+			"params": [
+				{
+					"name": "question",
+					"description": "La question du sondage (300 caractères au plus)",
+					"type": "string",
+					"required": true
+				},
+				{
+					"name": "reponses",
+					"description": "2 à 10 réponses séparées par des |",
+					"type": "string",
+					"required": true
+				},
+				{
+					"name": "duree",
+					"description": "Durée : de 1h à 7d, 24h par défaut",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "multiple",
+					"description": "Autoriser plusieurs réponses par membre (non par défaut)",
+					"type": "boolean",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/fun pfc",
+			"root": "fun",
+			"description": "Pierre, feuille, ciseaux, seul ou en duel",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "adversaire",
+					"description": "Le membre à défier (sinon, vous jouez contre Nex)",
+					"type": "user",
+					"required": false
+				},
+				{
+					"name": "coup",
+					"description": "Votre coup",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"pierre",
+						"feuille",
+						"ciseaux"
+					]
+				}
+			]
+		},
+		{
+			"name": "/team",
+			"root": "team",
+			"description": "Former des équipes au hasard (salon vocal ou liste de noms)",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "nombre",
+					"description": "Nombre d’équipes (2 par défaut)",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "noms",
+					"description": "Noms séparés par des virgules ; sinon votre salon vocal",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "taille",
+					"description": "Joueurs par équipe : le nombre d’équipes s’en déduit",
+					"type": "integer",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/afk activer",
+			"root": "afk",
+			"description": "Vous déclarer absent jusqu’à votre prochain message",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "raison",
+					"description": "Raison affichée à ceux qui vous mentionnent",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "duree",
+					"description": "Fin automatique après (ex. 2h, 1d) ; sinon à votre prochain message",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/afk fin",
+			"root": "afk",
+			"description": "Mettre fin à votre absence et voir vos mentions",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/afk mentions",
+			"root": "afk",
+			"description": "Voir les mentions reçues pendant votre dernière absence",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/stats moi",
+			"root": "stats",
+			"description": "Votre semaine : messages et temps en vocal",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/stats salon",
+			"root": "stats",
+			"description": "Activité d’un salon sur 30 jours",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "salon",
+					"description": "Salon (celui-ci par défaut)",
+					"type": "channel",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/stats serveur",
+			"root": "stats",
+			"description": "Activité du serveur sur 30 jours",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 5,
+			"params": []
+		},
+		{
+			"name": "/stats effacer",
+			"root": "stats",
+			"description": "Effacer toutes vos données personnelles gardées par Nex",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/recap",
+			"root": "recap",
+			"description": "Résumer les derniers messages de ce salon",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 10,
+			"params": [
+				{
+					"name": "nombre",
+					"description": "Nombre de messages à résumer (50 par défaut)",
+					"type": "string",
+					"required": false,
+					"choices": [
+						"20",
+						"50",
+						"100"
+					]
+				},
+				{
+					"name": "ia",
+					"description": "Ajouter un résumé rédigé par l’IA locale",
+					"type": "boolean",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/ask",
+			"root": "ask",
+			"description": "Poser une question à l’IA de l’instance",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "question",
+					"description": "Votre question (1000 caractères au plus)",
+					"type": "string",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/timer lancer",
+			"root": "timer",
+			"description": "Lancer un minuteur (90s, 25m, 1:30:00…)",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "duree",
+					"description": "Durée : 90s, 25m, 1h30 ou 1:30:00 (5 s à 24 h)",
+					"type": "string",
+					"required": true
+				},
+				{
+					"name": "nom",
+					"description": "Nom du minuteur (facultatif)",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "ici",
+					"description": "Sonner dans ce salon plutôt qu’en MP",
+					"type": "boolean",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/timer liste",
+			"root": "timer",
+			"description": "Voir vos minuteurs",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/timer pause",
+			"root": "timer",
+			"description": "Mettre un minuteur en pause",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "nom",
+					"description": "Nom du minuteur (si vous en avez plusieurs)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/timer reprendre",
+			"root": "timer",
+			"description": "Reprendre un minuteur en pause",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "nom",
+					"description": "Nom du minuteur (si vous en avez plusieurs)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/timer prolonger",
+			"root": "timer",
+			"description": "Ajouter du temps à un minuteur (5 min par défaut)",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "nom",
+					"description": "Nom du minuteur (si vous en avez plusieurs)",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "duree",
+					"description": "Temps ajouté (5m par défaut)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/timer arreter",
+			"root": "timer",
+			"description": "Arrêter un minuteur",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "nom",
+					"description": "Nom du minuteur (si vous en avez plusieurs)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/timer pomodoro",
+			"root": "timer",
+			"description": "Lancer des cycles de travail et de pause",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "travail",
+					"description": "Minutes de travail (25 par défaut)",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "pause",
+					"description": "Minutes de pause (5 par défaut)",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "cycles",
+					"description": "Nombre de cycles (4 par défaut)",
+					"type": "integer",
+					"required": false
+				},
+				{
+					"name": "ici",
+					"description": "Annoncer les phases dans ce salon plutôt qu’en MP",
+					"type": "boolean",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/remind creer",
+			"root": "remind",
+			"description": "Programmer un rappel (dans 2h, à 23h, demain 9h…)",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "texte",
+					"description": "Ce qu’il faut vous rappeler",
+					"type": "string",
+					"required": true
+				},
+				{
+					"name": "dans",
+					"description": "Délai, ex. 10m, 2h, 1d",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "quand",
+					"description": "Moment, ex. 23h, 9h30, demain 9h, 25/12 18h",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "ici",
+					"description": "Rappeler dans ce salon plutôt qu’en MP",
+					"type": "boolean",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/remind liste",
+			"root": "remind",
+			"description": "Voir vos rappels à venir",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/remind supprimer",
+			"root": "remind",
+			"description": "Supprimer un rappel par son numéro",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "numero",
+					"description": "Numéro du rappel (voir /remind liste)",
+					"type": "integer",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/time horloge",
+			"root": "time",
+			"description": "Heure actuelle dans plusieurs lieux",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "lieux",
+					"description": "Lieux séparés par des virgules (Paris, Tokyo, UTC-5)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/time horodatage",
+			"root": "time",
+			"description": "Créer un horodatage <t:…> à partager",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "quand",
+					"description": "Moment, ex. 18h30, demain 9h, dans 2h, 25/12/2026 20:00",
+					"type": "string",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/time fuseau",
+			"root": "time",
+			"description": "Voir ou choisir votre fuseau horaire",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "zone",
+					"description": "Ville ou fuseau (Paris, Asia/Tokyo, UTC+2) ; « aucun » pour effacer",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/calc",
+			"root": "calc",
+			"description": "Calculer une expression (sans exécuter de code)",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "expression",
+					"description": "Expression, ex. (2+3)*4, sqrt(2), 150*20%",
+					"type": "string",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/convert",
+			"root": "convert",
+			"description": "Convertir des unités, des devises ou une heure entre fuseaux",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "valeur",
+					"description": "Quantité, montant ou heure (ex. 12,5, 100, 14h30)",
+					"type": "string",
+					"required": true
+				},
+				{
+					"name": "de",
+					"description": "Unité, devise ou fuseau de départ (km, EUR, Europe/Paris)",
+					"type": "string",
+					"required": true
+				},
+				{
+					"name": "vers",
+					"description": "Unité, devise ou fuseau d’arrivée (mi, USD, Tokyo)",
+					"type": "string",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/rate definir",
+			"root": "rate",
+			"description": "Enregistrer un taux de change",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "de",
+					"description": "Devise de base (ex. EUR)",
+					"type": "string",
+					"required": true
+				},
+				{
+					"name": "vers",
+					"description": "Devise cotée (ex. USD)",
+					"type": "string",
+					"required": true
+				},
+				{
+					"name": "taux",
+					"description": "Valeur d’une unité de la devise de base (ex. 1,08)",
+					"type": "string",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/rate liste",
+			"root": "rate",
+			"description": "Voir vos taux de change",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/rate effacer",
+			"root": "rate",
+			"description": "Effacer un taux ou tous vos taux",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "de",
+					"description": "Devise de base (vide : tous vos taux)",
+					"type": "string",
+					"required": false
+				},
+				{
+					"name": "vers",
+					"description": "Devise cotée (vide : tous vos taux)",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/perso",
+			"root": "perso",
+			"description": "Lance une commande personnalisée du serveur",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "nom",
+					"description": "Nom de la commande personnalisée",
+					"type": "string",
+					"required": true
+				},
+				{
+					"name": "arguments",
+					"description": "Texte inséré à la place de {args}",
+					"type": "string",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/ping",
+			"root": "ping",
+			"description": "Affiche la latence de Nex",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": []
+		},
+		{
+			"name": "/profil",
+			"root": "profil",
+			"description": "Affiche le profil d’un membre sur ce serveur",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre visé",
+					"type": "user",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/info bot",
+			"root": "info",
+			"description": "Informations sur Nex",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 5,
+			"params": []
+		},
+		{
+			"name": "/info serveur",
+			"root": "info",
+			"description": "Informations sur ce serveur",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 10,
+			"params": []
+		},
+		{
+			"name": "/info membre",
+			"root": "info",
+			"description": "Informations sur un membre",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 5,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre visé",
+					"type": "user",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/info avatar",
+			"root": "info",
+			"description": "Affiche l’avatar d’un membre",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre visé",
+					"type": "user",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/info banniere",
+			"root": "info",
+			"description": "Affiche la bannière d’un membre",
+			"access": "Tous les membres",
+			"dm": false,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "membre",
+					"description": "Membre visé",
+					"type": "user",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "/owner sync",
+			"root": "owner",
+			"description": "Renvoie toutes les commandes de Nex à rcord",
+			"access": "Hébergeur de Nex",
+			"dm": false,
+			"cooldown": 30,
+			"params": []
+		},
+		{
+			"name": "/owner reload",
+			"root": "owner",
+			"description": "Recharge un module de Nex à chaud",
+			"access": "Hébergeur de Nex",
+			"dm": false,
+			"cooldown": 10,
+			"params": [
+				{
+					"name": "module",
+					"description": "Le module à recharger",
+					"type": "string",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "/owner backup",
+			"root": "owner",
+			"description": "Sauvegarde la base de Nex tout de suite",
+			"access": "Hébergeur de Nex",
+			"dm": false,
+			"cooldown": 30,
+			"params": []
+		},
+		{
+			"name": "/owner botstats",
+			"root": "owner",
+			"description": "Statistiques techniques de Nex",
+			"access": "Hébergeur de Nex",
+			"dm": false,
+			"cooldown": 5,
+			"params": []
+		},
+		{
+			"name": "/help",
+			"root": "help",
+			"description": "Ouvrir le centre d’aide de Nex",
+			"access": "Tous les membres",
+			"dm": true,
+			"cooldown": 3,
+			"params": [
+				{
+					"name": "recherche",
+					"description": "Commande, chemin (/mod history) ou alias (bj, casier, rank…)",
+					"type": "string",
+					"required": false
+				}
+			]
+		}
+	],
+	"menus": [
+		{
+			"name": "Fond de carte XP",
+			"target": "message"
+		},
+		{
+			"name": "Infos membre",
+			"target": "membre"
+		},
+		{
+			"name": "Casier",
+			"target": "membre"
+		},
+		{
+			"name": "Warn rapide",
+			"target": "membre"
+		},
+		{
+			"name": "Signaler au staff",
+			"target": "message"
+		},
+		{
+			"name": "Infos / Traduire message",
+			"target": "message"
+		}
+	]
+}

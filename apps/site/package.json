@@ -1,0 +1,39 @@
+{
+	"name": "rcord-site",
+	"private": true,
+	"version": "1.0.0",
+	"type": "module",
+	"license": "MIT",
+	"imports": {
+		"#lib/*": "./src/lib/*"
+	},
+	"scripts": {
+		"dev": "vite dev",
+		"sync": "svelte-kit sync",
+		"build": "vite build",
+		"preview": "node scripts/serve.mjs",
+		"typecheck": "svelte-kit sync && tsc --noEmit",
+		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+		"test": "node --test \"tests/*.test.mjs\"",
+		"scenario": "node scripts/scenario.mjs"
+	},
+	"devDependencies": {
+		"@fontsource-variable/bricolage-grotesque": "^5.3.1",
+		"@fontsource-variable/ibm-plex-sans": "^5.3.1",
+		"@fontsource-variable/jetbrains-mono": "^5.3.1",
+		"@lucide/svelte": "^1.89.0",
+		"@sveltejs/adapter-static": "^4.0.1",
+		"@sveltejs/kit": "^3.5.2",
+		"@sveltejs/vite-plugin-svelte": "^7.3.3",
+		"@types/markdown-it": "^14.2.0",
+		"@types/node": "^26.6.11",
+		"axe-core": "^4.14.1",
+		"markdown-it": "^15.0.3",
+		"puppeteer-core": "^26.1.0",
+		"shiki": "^4.6.1",
+		"svelte": "^5.60.2",
+		"svelte-check": "^4.7.9",
+		"typescript": "^6.0.3",
+		"vite": "^8.4.2"
+	}
+}
