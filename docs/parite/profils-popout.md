@@ -150,8 +150,8 @@ Lignes ajoutées par J55-HS-c, marquées après l’intégration et le scénario
 | 11.3 | Décorations plus marquées | les 12 décorations redessinées, plus épaisses, sans toucher la face ; 8 nouvelles (Dragon de Jade, Ailes Séraphiques, Géode d’Améthyste, Flammes Astrales, Orage Électrique, Couronne de Roses, Renard Malicieux, Borne Arcade) | adapté à rcord : catalogue de l’instance, identifiants publiés jamais renommés ni retirés |
 | 11.4 | Effets de profil variés | effets enrichis et 3 nouveaux (Pétales au vent, Bulles irisées, Lucioles), figés en mouvement réduit | identique |
 | 11.5 | Plaques variées | plaques enrichies et 4 nouvelles (circuit, koi, sommets, prairie), chacune limitée à ses couleurs déclarées | adapté à rcord : catalogue de l’instance |
-| 11.6 | Lisibilité sur une plaque : non documentée | pastille voilée derrière le nom et la seconde ligne seulement, 4,5:1 au moins sur les six thèmes, au survol compris (plus faible mesure : 5,56:1) | adapté à rcord : exigence WCAG |
-| 11.7 | Profil à thème avec un effet : non documenté | le panneau du popout et du profil complet tient 4,5:1 sur le dégradé du thème et sur chaque couleur de l’effet | adapté à rcord : exigence WCAG |
+| 11.6 | Lisibilité sur une plaque : non documentée | pastille voilée derrière le nom et la seconde ligne seulement, 4,5:1 au moins sur les six thèmes, au survol compris, rôle et statut compris (plus faible mesure : 5,46:1) | adapté à rcord : exigence WCAG |
+| 11.7 | Profil à thème avec un effet : non documenté | le panneau du popout, du profil complet et de l’aperçu de l’éditeur tient 4,5:1 sur le dégradé du thème et sur chaque couleur de l’effet | adapté à rcord : exigence WCAG |
 | 11.8 | Chargement à la demande | fichiers statiques chargés seulement à l’affichage ; vignettes de l’éditeur en chargement différé | identique |
 
 ## Limites retenues
