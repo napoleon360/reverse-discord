@@ -144,6 +144,25 @@ pub struct ExportedAccount {
     pub storage_quota_bytes: Option<i64>,
     #[serde(default)]
     pub presence_status: PresenceStatus,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub email_verified_at: Option<i64>,
+    #[serde(default)]
+    pub pending_email: Option<String>,
+    #[serde(default)]
+    pub username_changed_at: Option<i64>,
+    #[serde(default)]
+    pub passkeys: Vec<ExportedPasskey>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedPasskey {
+    pub label: String,
+    pub algorithm: i64,
+    pub transports: Vec<String>,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

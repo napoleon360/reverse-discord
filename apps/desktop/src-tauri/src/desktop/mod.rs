@@ -4,6 +4,7 @@ mod closing;
 mod keymap;
 mod links;
 mod overlay;
+mod passkeys;
 mod pip;
 #[cfg(test)]
 mod release_tests;
@@ -154,7 +155,9 @@ pub fn run() {
             overlay::overlay_action,
             pip::close_stream_pip,
             pip::return_from_pip,
-            pip::drag_stream_pip
+            pip::drag_stream_pip,
+            passkeys::webauthn_register,
+            passkeys::webauthn_authenticate
         ])
         .setup(move |app| {
             app.manage(overlay::Overlay::load(app.handle()));

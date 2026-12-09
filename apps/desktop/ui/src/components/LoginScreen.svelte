@@ -55,6 +55,7 @@
   let loginTab = $state<HTMLButtonElement | null>(null);
   let registerTab = $state<HTMLButtonElement | null>(null);
   let instanceTimer: ReturnType<typeof setTimeout> | null = null;
+  const loadAlternatives = () => import("./AuthAlternatives.svelte");
 
   const registration = $derived($app.instance?.registration_mode ?? "open");
   const registerOpen = $derived(registration !== "closed");
@@ -718,6 +719,13 @@
               {/if}
             </button>
 
+            {#if !registering && settled && reachable}
+              {#await loadAlternatives() then loaded}
+                <loaded.default server={SERVED_ORIGIN ?? baseUrl} disabled={busy} />
+              {:catch}
+                <p class="aside" data-testid="auth-alternatives-offline">Autres méthodes de connexion indisponibles hors ligne.</p>
+              {/await}
+            {/if}
             {#if !registerOpen}
               <p class="aside" data-testid="registration-closed">Les inscriptions sont fermées sur ce serveur.</p>
             {:else if registering}

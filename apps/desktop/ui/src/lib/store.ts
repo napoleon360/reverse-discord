@@ -650,6 +650,14 @@ export const CODE_FAILURES: Readonly<Record<number, string>> = {
   40102: "Protection anti-raid : les nouveaux arrivants patientent avant de participer",
   40103: "Rôle refusé : un rôle d'accueil ne peut donner aucune permission de modération ou d'administration",
   40104: "La bibliothèque GIF de l'instance n'accepte pas d'import de votre compte",
+  40123: "Vous avez déjà changé de nom d'utilisateur récemment",
+  40124: "Ce lien n'est plus valable : il a déjà servi ou a expiré",
+  40125: "Cette instance n'envoie pas d'e-mails",
+  40126: "Limite atteinte : 10 passkeys par compte",
+  40127: "La passkey n'a pas pu être vérifiée",
+  40128: "Passkey refusée : elle a peut-être été copiée",
+  40129: "Ce QR Code a expiré ou a déjà servi",
+  40130: "Adresse e-mail invalide",
 };
 
 function scheduleRefresh(expiresAt: number | null | undefined): void {

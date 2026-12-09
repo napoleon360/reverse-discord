@@ -71,6 +71,18 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
         );
     }
     state.totp_vault = vault;
+    state.mail = Arc::new(crate::mail::MailService::from_env()?);
+    state.webauthn = Arc::new(crate::webauthn::Policy::from_env(
+        &state.config.public_host,
+        state.security.production,
+    )?);
+    state.username_cooldown_days = crate::api::username::cooldown_from_env()?;
+    if !state.mail.enabled() {
+        info!("outgoing e-mail is off: password reset by e-mail is unavailable");
+    }
+    if let Some(rp_id) = state.webauthn.rp_id() {
+        info!(rp_id, "passkeys are available");
+    }
     state.turn = Arc::new(crate::turn::TurnService::from_env()?);
     if state.turn.enabled() {
         info!(
@@ -272,6 +284,10 @@ fn warn_about_transport(config: &Config, http: &HttpPolicy) {
 fn api_routes() -> Router<AppState> {
     api::router()
         .merge(api::account::routes())
+        .merge(api::email::routes())
+        .merge(api::passkeys::routes())
+        .merge(api::qr_login::routes())
+        .merge(api::username::routes())
         .merge(api::admin::routes())
         .merge(api::moderation::routes())
         .merge(api::preferences::routes())

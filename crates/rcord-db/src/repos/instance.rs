@@ -806,6 +806,10 @@ pub async fn delete_account(
         "DELETE FROM guild_onboarding_answers WHERE user_id = ?1",
         "DELETE FROM user_guild_channel_prefs WHERE user_id = ?1",
         "DELETE FROM user_keybinds WHERE user_id = ?1",
+        "DELETE FROM account_tokens WHERE user_id = ?1",
+        "DELETE FROM user_passkeys WHERE user_id = ?1",
+        "DELETE FROM webauthn_challenges WHERE user_id = ?1",
+        "DELETE FROM qr_logins WHERE scanner_id = ?1",
         "DELETE FROM application_discovery
          WHERE application_id IN (SELECT id FROM applications WHERE owner_id = ?1)",
         "UPDATE channel_follows SET created_by = NULL WHERE created_by = ?1",
@@ -844,6 +848,9 @@ pub async fn delete_account(
              totp_secret = NULL,
              totp_enabled = 0,
              totp_last_step = 0,
+             email = NULL,
+             email_verified_at = NULL,
+             pending_email = NULL,
              deleted_at = ?
          WHERE id = ?",
     )

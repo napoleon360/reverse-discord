@@ -46,7 +46,7 @@ static HASH_SLOTS: Semaphore = Semaphore::const_new(HASH_CONCURRENCY);
 static PRIORITY_SLOT: Semaphore = Semaphore::const_new(1);
 static HASH_WAITING: AtomicUsize = AtomicUsize::new(0);
 
-fn valid_username(username: &str) -> bool {
+pub(super) fn valid_username(username: &str) -> bool {
     (USERNAME_MIN_CHARS..=USERNAME_MAX_CHARS).contains(&username.chars().count())
         && username
             .chars()
@@ -454,6 +454,60 @@ pub async fn login(
     Ok(issued)
 }
 
+pub(super) async fn passwordless_session(
+    state: &AppState,
+    user_id: UserId,
+    context: &SessionContext,
+    presented: Option<&str>,
+    announce: bool,
+) -> AppResult<(SessionId, (HeaderMap, Json<SessionResponse>))> {
+    let pool = &state.db.pool;
+    let now = AppState::now_secs() as i64;
+    let user = users::find_by_id(pool, user_id)
+        .await?
+        .ok_or_else(invalid_credentials)?;
+    if user.system {
+        return Err(crate::system::locked());
+    }
+    if rcord_db::repos::applications::is_bot(pool, user.id).await? {
+        return Err(invalid_credentials());
+    }
+    let usable = instance::account(pool, user.id)
+        .await?
+        .is_some_and(|flags| !flags.is_disabled && !flags.deleted);
+    if !usable {
+        return Err(AppError::Forbidden);
+    }
+    let device = presented_device(presented);
+    let trusted = match device {
+        Some(token) => devices::owner(pool, token, now).await? == Some(user.id),
+        None => false,
+    };
+    let device_token = match device.filter(|_| trusted) {
+        Some(token) => token.to_string(),
+        None => generate_token(),
+    };
+    let known_address = match context.ip_addr.as_deref() {
+        Some(address) => sessions::known_address(pool, user.id, address).await?,
+        None => true,
+    };
+    devices::remember(pool, user.id, &device_token, now).await?;
+    let (session_id, issued) = issue_session(state, user, context, Some(device_token)).await?;
+    if announce && (!trusted || !known_address) {
+        crate::system::notify(
+            state,
+            user_id,
+            crate::system::Notice::NewLogin {
+                address: context.ip_addr.clone(),
+                agent: context.user_agent.clone(),
+                new_device: !trusted,
+                session_id: Some(session_id),
+            },
+        );
+    }
+    Ok((session_id, issued))
+}
+
 async fn count_failure(
     state: &AppState,
     key: &str,
@@ -542,7 +596,7 @@ fn well_formed(token: &str) -> bool {
     token.len() == TOKEN_CHARS && token.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-async fn issue_session(
+pub(super) async fn issue_session(
     state: &AppState,
     user: User,
     context: &SessionContext,

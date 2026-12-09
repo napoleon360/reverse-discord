@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { fade, fly } from "svelte/transition";
   import { focusTrap } from "./lib/a11y";
+  import { takeAccountLink } from "./lib/accountLink";
   import type { ChannelKind, Id, Message, SearchSort } from "./lib/api";
   import type { UserSection } from "./lib/settingsTree";
   import { closeContextMenu, contextMenu, uiIntent } from "./lib/contextMenu";
@@ -105,6 +106,7 @@
   let channelDraft = $state<ChannelDraft | null>(null);
   let inviteOpen = $state(false);
   let botInvite = $state(window.location.pathname.startsWith("/bot-invite/"));
+  let accountLink = $state(takeAccountLink(window.location, window.history));
   let mobile = $state(window.matchMedia(MOBILE_QUERY).matches);
   let navOpen = $state(false);
   let membersOpen = $state(false);
@@ -855,6 +857,16 @@
     {/if}
   {:catch}
     {@render loadFailure(() => (inviteOpen = false))}
+  {/await}
+{/if}
+
+{#if accountLink !== null}
+  {#await import("./components/AccountLinkDialog.svelte") then loaded}
+    {#if accountLink !== null}
+      <loaded.default link={accountLink} onclose={() => (accountLink = null)} />
+    {/if}
+  {:catch}
+    <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Lien de compte indisponible hors ligne : reconnectez-vous puis rouvrez le lien.</p>
   {/await}
 {/if}
 

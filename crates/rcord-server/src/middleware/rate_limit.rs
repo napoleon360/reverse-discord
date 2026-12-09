@@ -67,6 +67,21 @@ pub const MEDIA_TIER: Tier = Tier {
     burst: 600.0,
     refill_per_sec: 60.0,
 };
+pub const RECOVERY_TIER: Tier = Tier {
+    name: "recovery",
+    burst: 20.0,
+    refill_per_sec: 20.0 / 3600.0,
+};
+pub const QR_START_TIER: Tier = Tier {
+    name: "qr-start",
+    burst: 12.0,
+    refill_per_sec: 12.0 / 600.0,
+};
+pub const QR_POLL_TIER: Tier = Tier {
+    name: "qr-poll",
+    burst: 120.0,
+    refill_per_sec: 1.0,
+};
 pub const INVITE_TIER: Tier = Tier {
     name: "invite",
     burst: 40.0,
@@ -290,6 +305,11 @@ pub fn tier_of(method: &Method, path: &str) -> Option<Tier> {
     let route: Vec<&str> = path.strip_prefix(API_PREFIX)?.split('/').collect();
     match route.as_slice() {
         ["auth", "login" | "sudo"] | ["auth", "totp", _] => Some(LOGIN_TIER),
+        ["auth", "passkeys", "login", _] | ["auth", "sudo", "passkey", ..] => Some(LOGIN_TIER),
+        ["auth", "qr", "scan" | "approve" | "cancel"] => Some(LOGIN_TIER),
+        ["auth", "password-reset", _] | ["auth", "email", "verify"] => Some(RECOVERY_TIER),
+        ["auth", "qr", "start"] => Some(QR_START_TIER),
+        ["auth", "qr", "poll" | "withdraw"] => Some(QR_POLL_TIER),
         ["auth", "refresh"] => Some(REFRESH_TIER),
         ["auth", "register"] => Some(REGISTER_TIER),
         ["channels", _, "messages"] | ["dms", _, "messages"] => Some(SEND_TIER),

@@ -103,6 +103,12 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 | `RCORD_OAUTH_RIOT_CLIENT_ID`, `RCORD_OAUTH_RIOT_CLIENT_SECRET` | vides | J49 : application Riot Sign On (RSO) approuvée par Riot (secret client envoyé en HTTP Basic, PKCE `S256`) ; vides, Riot Games reste « Non configuré » |
 | `RCORD_OAUTH_RIOT_REGION` | `europe` | J49 : grappe de l’API Account de Riot lue pour le Riot ID (`europe`, `americas` ou `asia` ; vide ou espaces valent `europe`, toute autre valeur arrête le démarrage) |
 | `RCORD_STOCKFISH_PATH` | vide | J53b : chemin du binaire Stockfish pour les bots d’échecs de 1350 à 2400 Elo (section 20) ; vide, `stockfish` est cherché dans le `PATH`, puis dans `/usr/games` et `/usr/local/bin` ; un chemin qui ne désigne pas un fichier désactive ces niveaux |
+| `RCORD_SMTP_HOST` | vide | J55 : relais SMTP d’envoi (`smtp.fournisseur.fr`). Vide : aucun e-mail, l’instance fonctionne sans (pas d’adresse de compte, pas de « Mot de passe oublié ? »). Exige `RCORD_PUBLIC_URL`, seule source des liens des e-mails |
+| `RCORD_SMTP_PORT` | `587` | J55 : 587 en STARTTLS (défaut), 465 en TLS direct. Le port 25 est refusé au démarrage |
+| `RCORD_SMTP_USER`, `RCORD_SMTP_PASS` | vides | J55 : identifiants du relais, tous deux ou aucun. Gardez-les dans `rcord.env` (droits 600), jamais dans le dépôt |
+| `RCORD_SMTP_FROM` | vide | J55 : expéditeur, `rcord <rcord@exemple.fr>` ; obligatoire quand `RCORD_SMTP_HOST` est posé |
+| `RCORD_SMTP_TLS` | `starttls` | J55 : `starttls` ou `tls` ; `none` est refusé, le mot de passe du relais ne circule jamais en clair |
+| `RCORD_USERNAME_COOLDOWN_DAYS` | `7` | J55 : délai entre deux changements de nom d’utilisateur, de 0 à 365 jours |
 | `RCORD_DNS_RESOLVER` | vide | J46b : `ip` ou `ip:port` du résolveur DNS utilisé pour la vérification de domaine (TXT, puis A et AAAA du fichier `.well-known`) ; vide : premier `nameserver` de `/etc/resolv.conf`, sinon vérification de domaine indisponible (cas de Windows, où `tools/scripts/run-local.ps1` le pose d’après la configuration DNS du système, avec `RCORD_PUBLIC_URL=http://127.0.0.1:<port>` et une `RCORD_OAUTH_ENC_KEY` de développement gardée dans `dev-secrets.env`) |
 | `RCORD_OFFICIAL_BOT_PROVISION` | actif | J51d-1 : `0`, `false`, `off` ou `non` empêchent `rcord-server` de créer et de désigner l’application « Nex » au démarrage (section 19) |
 | `RCORD_OFFICIAL_BOT_AUTOSTART` | actif (`0` dans `rcord-server.service`) | J51d-1 : mêmes valeurs ; coupé, `rcord-server` ne lance pas Nex lui-même (sous systemd, `nex-rcord.service` s’en charge) |
@@ -677,3 +683,34 @@ Limites appliquées à chaque calcul :
 Le service `rcord-server` est limité à 1 Go de mémoire (`MemoryMax`), processus Stockfish compris.
 
 Les quiz importés par un hôte et les mots personnalisés de Sketch & Guess restent en mémoire, le temps de la session : ils ne sont jamais écrits sur disque. Les banques intégrées (`data/games/sketch_fr.json`, 300 mots et plus, et `data/games/trivia_fr.json`, 150 questions) sont compilées dans `rcord-server`.
+
+## 21. E-mail, passkeys et connexion par QR Code (J55)
+
+### E-mail sortant
+
+L’e-mail est facultatif. Sans `RCORD_SMTP_HOST`, l’instance ne demande ni ne garde aucune adresse ; la réinitialisation d’un mot de passe passe alors par le Panneau Admin (fiche du membre, « Réinitialiser le mot de passe »).
+
+Pour l’activer, passez par un relais d’envoi authentifié sur le port 587 (STARTTLS) ou 465 (TLS) : celui de votre fournisseur d’accès ou de messagerie, ou un service d’envoi transactionnel. N’envoyez jamais directement sur le port 25 depuis une adresse IP résidentielle ou depuis le Pi : ces adresses figurent sur les listes de blocage, la plupart des fournisseurs ferment ce port, et vos e-mails finiraient en indésirables. rcord refuse d’ailleurs `RCORD_SMTP_PORT=25` au démarrage.
+
+Sur le domaine de `RCORD_SMTP_FROM`, publiez :
+
+- **SPF** : un enregistrement TXT qui autorise le relais (`v=spf1 include:<domaine du relais> -all`, selon la documentation du relais) ;
+- **DKIM** : la clé publique fournie par le relais, qui signe vos envois ;
+- **DMARC** : un enregistrement TXT `_dmarc` (`v=DMARC1; p=quarantine; rua=mailto:postmaster@<votre domaine>`), à durcir en `p=reject` une fois les rapports propres.
+
+Tous les liens des e-mails (confirmation d’adresse, réinitialisation) sont construits à partir de `RCORD_PUBLIC_URL`, jamais de l’en-tête `Host` d’une requête. Le jeton voyage dans le fragment (`#token=…`), qui n’atteint ni le serveur ni ses journaux ; la page n’agit qu’après un clic, jamais à l’ouverture du lien. Les adresses et les jetons ne sont jamais écrits dans les journaux : un envoi raté laisse seulement `an e-mail could not be delivered` et la catégorie de l’erreur.
+
+### Passkeys (WebAuthn)
+
+Les passkeys exigent une adresse publique fixe. L’identifiant de la partie de confiance (RP ID) est l’hôte de `RCORD_PUBLIC_URL` (`https://chat.exemple.fr` donne `chat.exemple.fr`) ; les origines admises sont `https://<RCORD_PUBLIC_HOST>` et l’origine exacte de `RCORD_PUBLIC_URL`. Changer d’hôte plus tard rend inutilisables toutes les passkeys déjà enregistrées : choisissez-le une fois pour toutes.
+
+- Une adresse IP dans `RCORD_PUBLIC_URL` désactive les passkeys (WebAuthn ne les admet pas) ; `tools/scripts/run-local.ps1` pose `http://127.0.0.1:<port>`, donc pas de passkey en développement sauf avec `RCORD_PUBLIC_URL=http://localhost:<port>` et une page ouverte sur `localhost`.
+- Sans `RCORD_PUBLIC_URL`, hors production, l’instance accepte `localhost` sur tout port, pour le développement seulement.
+- Dans `rcord.exe`, les passkeys passent par Windows Hello (`webauthn.dll`) ; l’application refuse toute demande dont le RP ID ne couvre pas l’hôte du serveur connecté.
+
+Une passkey vérifiée connecte seule, sans mot de passe ni code TOTP ; elle sert aussi à confirmer une action sensible. Dix passkeys au plus par compte. Une réinitialisation de mot de passe ne retire ni la double authentification ni les passkeys.
+
+### Connexion par QR Code
+
+Le QR Code de l’écran de connexion vaut 2 minutes et ne contient qu’un jeton de 256 bits ; le secret qui récupère la session reste dans la page qui l’a affiché. Seules des empreintes SHA-256 sont en base. L’approbation se fait depuis Paramètres → Appareils d’un appareil déjà connecté, avec l’avertissement contre l’hameçonnage, et laisse une alerte de sécurité dans le compte système.
+

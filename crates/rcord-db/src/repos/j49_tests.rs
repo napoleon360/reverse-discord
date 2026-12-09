@@ -144,10 +144,10 @@ async fn migration_0047_keeps_every_connection_and_admits_riot() {
         .await
         .expect("migration 0047 on a 0046 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 55);
+    assert_eq!(crate::pool::latest_migration(), 56);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        55
+        56
     );
     assert_eq!(rows(pool).await, kept, "every column survives the rebuild");
     assert_eq!(
@@ -180,7 +180,7 @@ async fn migration_0047_keeps_every_connection_and_admits_riot() {
     assert!(
         backups
             .iter()
-            .any(|name| name.starts_with("pre-migration-0046-to-0055-")),
+            .any(|name| name.starts_with("pre-migration-0046-to-0056-")),
         "{backups:?}"
     );
     let spotify = connections::own(pool, ALICE).await.expect("own");

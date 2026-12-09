@@ -32,25 +32,58 @@ fn snowflake(raw: i64) -> MessageId {
     MessageId::from_u64(raw as u64)
 }
 
+type AccountExportRow = (
+    String,
+    i64,
+    i64,
+    i64,
+    Option<i64>,
+    String,
+    Option<String>,
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+);
+
 async fn account(pool: &SqlitePool, id: i64) -> sqlx::Result<Option<ExportedAccount>> {
-    let row = sqlx::query_as::<_, (String, i64, i64, i64, Option<i64>, String)>(
+    let row = sqlx::query_as::<_, AccountExportRow>(
         "SELECT created_at, is_instance_admin, totp_enabled, storage_used_bytes,
-                storage_quota_bytes, presence_status
+                storage_quota_bytes, presence_status, email, email_verified_at, pending_email,
+                username_changed_at
          FROM users WHERE id = ? AND deleted_at IS NULL",
     )
     .bind(id)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(
-        |(created_at, admin, totp, used, quota, presence)| ExportedAccount {
-            created_at,
-            is_instance_admin: admin != 0,
-            totp_enabled: totp != 0,
-            storage_used_bytes: used,
-            storage_quota_bytes: quota,
-            presence_status: PresenceStatus::parse(&presence).unwrap_or_default(),
-        },
-    ))
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let passkeys = super::passkeys::exported(pool, UserId::from_u64(id as u64)).await?;
+    let (
+        created_at,
+        admin,
+        totp,
+        used,
+        quota,
+        presence,
+        email,
+        email_verified_at,
+        pending_email,
+        username_changed_at,
+    ) = row;
+    Ok(Some(ExportedAccount {
+        created_at,
+        is_instance_admin: admin != 0,
+        totp_enabled: totp != 0,
+        storage_used_bytes: used,
+        storage_quota_bytes: quota,
+        presence_status: PresenceStatus::parse(&presence).unwrap_or_default(),
+        email,
+        email_verified_at,
+        pending_email,
+        username_changed_at,
+        passkeys,
+    }))
 }
 
 type GuildExportRow = (

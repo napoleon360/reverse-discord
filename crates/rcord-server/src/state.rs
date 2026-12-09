@@ -113,6 +113,10 @@ pub struct AppState {
     pub spam: Arc<crate::automod_watch::SpamWatch>,
     pub joins: Arc<crate::automod_watch::JoinWatch>,
     pub gif_library: rcord_proto::chat::GifLibraryMode,
+    pub mail: Arc<crate::mail::MailService>,
+    pub webauthn: Arc<crate::webauthn::Policy>,
+    pub username_cooldown_days: u32,
+    pub qr_deliveries: Arc<crate::api::qr_login::Deliveries>,
 }
 
 impl AppState {
@@ -131,6 +135,11 @@ impl AppState {
             &config.voice_token_secret,
         ));
         let totp_vault = Arc::new(TotpVault::from_sources(&[&config.voice_token_secret]));
+        let webauthn = Arc::new(crate::webauthn::Policy::new(
+            None,
+            &config.public_host,
+            false,
+        ));
         Self {
             db,
             config,
@@ -175,6 +184,10 @@ impl AppState {
             spam: Arc::new(crate::automod_watch::SpamWatch::default()),
             joins: Arc::new(crate::automod_watch::JoinWatch::default()),
             gif_library: rcord_proto::chat::GifLibraryMode::Members,
+            mail: Arc::new(crate::mail::MailService::disabled()),
+            webauthn,
+            username_cooldown_days: rcord_proto::account::DEFAULT_USERNAME_COOLDOWN_DAYS,
+            qr_deliveries: Arc::new(crate::api::qr_login::Deliveries::default()),
         }
     }
 

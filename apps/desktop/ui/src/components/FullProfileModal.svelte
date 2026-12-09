@@ -197,6 +197,13 @@
     noteState = "saved";
   }
 
+  function onNoteKey(event: KeyboardEvent): void {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      flushNote();
+    }
+  }
+
   function flushNote(): void {
     if (noteTimer !== null) {
       clearTimeout(noteTimer);
@@ -607,6 +614,7 @@
                   bind:value={note}
                   oninput={scheduleNote}
                   onblur={flushNote}
+                  onkeydown={onNoteKey}
                 ></textarea>
               </label>
               <p class="hint" role="status" data-testid="full-profile-note-status">
@@ -617,7 +625,7 @@
                 {:else if noteState === "failed"}
                   La note n'a pas pu être enregistrée.
                 {:else}
-                  Visible de vous seul, enregistrée automatiquement.
+                  Visible de vous seul. Entrée pour enregistrer, Maj+Entrée pour aller à la ligne.
                 {/if}
               </p>
             </section>

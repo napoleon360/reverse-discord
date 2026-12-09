@@ -84,6 +84,9 @@ export const SETTINGS_TREE: readonly TreeEntry[] = [
     icon: "user",
     label: { fr: "Mon compte", en: "My account" },
     options: [
+      { label: "Nom d'utilisateur", anchor: "username" },
+      { label: "Adresse e-mail", anchor: "email" },
+      { label: "Passkeys", anchor: "passkeys" },
       { label: "Mot de passe", anchor: "password" },
       { label: "Double authentification (TOTP)", anchor: "totp" },
       { label: "Codes de secours", anchor: "totp" },
@@ -126,7 +129,11 @@ export const SETTINGS_TREE: readonly TreeEntry[] = [
     group: "user",
     icon: "screen",
     label: { fr: "Appareils", en: "Devices" },
-    options: [{ label: "Sessions actives" }, { label: "Déconnecter un appareil à distance" }],
+    options: [
+      { label: "Connecter un appareil par QR Code", anchor: "qr-login" },
+      { label: "Sessions actives" },
+      { label: "Déconnecter un appareil à distance" },
+    ],
   },
   {
     id: "encryption",

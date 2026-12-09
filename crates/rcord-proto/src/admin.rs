@@ -149,7 +149,7 @@ impl InstanceSettingsPatch {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceInfo {
     pub registration_mode: RegistrationMode,
     pub max_file_bytes: i64,
@@ -157,6 +157,18 @@ pub struct InstanceInfo {
     pub registration_locked: bool,
     #[serde(default)]
     pub password_min_chars: usize,
+    #[serde(default)]
+    pub email_enabled: bool,
+    #[serde(default)]
+    pub passkeys_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webauthn_rp_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webauthn_origin: Option<String>,
+    #[serde(default)]
+    pub username_cooldown_days: u32,
+    #[serde(default)]
+    pub qr_login_enabled: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -330,6 +342,18 @@ pub struct Account {
     pub totp_enabled: bool,
     #[serde(default)]
     pub backup_codes_outdated: bool,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub email_verified: bool,
+    #[serde(default)]
+    pub pending_email: Option<String>,
+    #[serde(default)]
+    pub username_changed_at: Option<i64>,
+    #[serde(default)]
+    pub username_available_at: Option<i64>,
+    #[serde(default)]
+    pub passkey_count: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

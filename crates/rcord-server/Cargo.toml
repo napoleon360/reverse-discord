@@ -10,18 +10,23 @@ aes-gcm.workspace = true
 anyhow.workspace = true
 argon2.workspace = true
 axum.workspace = true
+base64 = "0.22"
+ciborium = { version = "0.2", default-features = false, features = ["std"] }
+ed25519-dalek = { version = "3", default-features = false }
 futures-util.workspace = true
 gif.workspace = true
 hex.workspace = true
 hkdf.workspace = true
 hmac.workspace = true
 image.workspace = true
-p256 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa", "std"] }
+lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa", "pkcs8", "std"] }
 quick-xml = { version = "0.42", default-features = false }
 rand.workspace = true
 rcord-common.workspace = true
 rcord-db.workspace = true
 rcord-proto.workspace = true
+rsa = { version = "0.10", default-features = false, features = ["std", "pkcs1v15"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde.workspace = true
 serde_json.workspace = true

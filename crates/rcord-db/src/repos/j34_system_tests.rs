@@ -114,10 +114,10 @@ async fn migration_0034_spares_existing_accounts_the_tour_and_keeps_their_sync_s
     let directory = scratch("migration");
     let db = migrated_from_0033(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 55);
+    assert_eq!(crate::pool::latest_migration(), 56);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        55
+        56
     );
     let alice = preferences::ui(pool, ALICE).await.expect("alice");
     assert!(alice.onboarding_completed);

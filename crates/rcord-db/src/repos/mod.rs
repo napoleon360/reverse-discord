@@ -17,6 +17,7 @@ pub mod discovery;
 pub mod dm_apps;
 pub mod dms;
 pub mod e2ee_keys;
+pub mod emails;
 pub mod emojis;
 pub mod ephemeral;
 pub mod export;
@@ -42,10 +43,12 @@ pub mod notes;
 pub mod notices;
 pub mod official_bot;
 pub mod onboarding;
+pub mod passkeys;
 pub mod polls;
 pub mod preferences;
 pub mod profiles;
 pub mod push;
+pub mod qr_logins;
 pub mod reactions;
 pub mod read_states;
 pub mod reminders;
@@ -141,6 +144,8 @@ mod j52_tests;
 mod j53a_tests;
 #[cfg(test)]
 mod j54_tests;
+#[cfg(test)]
+mod j55_account_tests;
 #[cfg(test)]
 mod j55_tests;
 #[cfg(test)]

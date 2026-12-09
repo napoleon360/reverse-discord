@@ -143,6 +143,24 @@ pub enum Notice {
         previous: String,
         highlights: Vec<String>,
     },
+    PasswordResetByEmail {
+        revoked_sessions: u64,
+    },
+    EmailChanged,
+    EmailRemoved,
+    PasskeyAdded {
+        label: String,
+    },
+    PasskeyRemoved {
+        label: String,
+    },
+    PasskeyCloned {
+        label: String,
+    },
+    QrLoginApproved {
+        address: Option<String>,
+        agent: Option<String>,
+    },
 }
 
 pub fn inline(value: Option<&str>) -> String {
@@ -192,7 +210,14 @@ impl Notice {
             | Self::TotpDisabled
             | Self::BackupCodesRegenerated
             | Self::LoginLocked { .. }
-            | Self::RefreshReplayed { .. } => SystemNoticeKind::Security,
+            | Self::RefreshReplayed { .. }
+            | Self::PasswordResetByEmail { .. }
+            | Self::EmailChanged
+            | Self::EmailRemoved
+            | Self::PasskeyAdded { .. }
+            | Self::PasskeyRemoved { .. }
+            | Self::PasskeyCloned { .. }
+            | Self::QrLoginApproved { .. } => SystemNoticeKind::Security,
             Self::ExportReady => SystemNoticeKind::Export,
             Self::Warned { .. }
             | Self::Suspended
@@ -280,6 +305,28 @@ impl Notice {
                 highlights,
                 ..
             } => changelog_content(version, highlights),
+            Self::PasswordResetByEmail { revoked_sessions } => format!(
+                "**Mot de passe réinitialisé par e-mail**\n\nLe mot de passe de votre compte vient d’être réinitialisé avec le lien envoyé à votre adresse vérifiée. {revoked_sessions} session(s) ont été fermées et les appareils de confiance oubliés. La double authentification et vos passkeys restent actives.\n\nSi vous n’êtes pas à l’origine de cette réinitialisation, changez votre mot de passe et vérifiez votre adresse e-mail dans **Mon compte**."
+            ),
+            Self::EmailChanged => "**Adresse e-mail vérifiée**\n\nUne nouvelle adresse e-mail vient d’être vérifiée sur votre compte : elle sert désormais à réinitialiser votre mot de passe.\n\nSi ce n’était pas vous, changez votre mot de passe et retirez cette adresse dans **Mon compte**.".into(),
+            Self::EmailRemoved => "**Adresse e-mail retirée**\n\nL’adresse e-mail de votre compte vient d’être retirée : la réinitialisation du mot de passe par e-mail n’est plus possible.".into(),
+            Self::PasskeyAdded { label } => format!(
+                "**Passkey ajoutée**\n\nLa passkey « {} » peut désormais ouvrir une session sur votre compte sans mot de passe.\n\nSi ce n’était pas vous, supprimez-la dans **Mon compte** et changez votre mot de passe.",
+                inline(Some(label))
+            ),
+            Self::PasskeyRemoved { label } => format!(
+                "**Passkey supprimée**\n\nLa passkey « {} » ne peut plus ouvrir de session sur votre compte.",
+                inline(Some(label))
+            ),
+            Self::PasskeyCloned { label } => format!(
+                "**Passkey refusée : copie possible**\n\nLe compteur de signatures de la passkey « {} » est revenu en arrière, signe qu’elle a pu être copiée. La connexion a été refusée.\n\nSupprimez cette passkey dans **Mon compte**, puis ajoutez-en une nouvelle.",
+                inline(Some(label))
+            ),
+            Self::QrLoginApproved { address, agent } => format!(
+                "**Connexion par QR Code approuvée**\n\nVous venez d’approuver la connexion d’un autre appareil par QR Code.\n\n- Adresse : `{}`\n- Appareil : `{}`\n\nSi ce n’était pas vous, fermez cette session dans **Appareils et sessions** et changez votre mot de passe.",
+                inline(address.as_deref()),
+                inline(agent.as_deref())
+            ),
         }
     }
 }

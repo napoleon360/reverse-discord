@@ -39,6 +39,7 @@
   import Icon from "./Icon.svelte";
   import OfficialBadge from "./OfficialBadge.svelte";
   import PopoutModeration from "./PopoutModeration.svelte";
+  import PopoutNote from "./PopoutNote.svelte";
   import PopoutRoles from "./PopoutRoles.svelte";
   import RcordBadge from "./RcordBadge.svelte";
 
@@ -76,6 +77,7 @@
   let pronouns = $state<string | null>(null);
   let detailsRaw = $state<unknown>(null);
   let extrasLoaded = $state(false);
+  let noteText = $state<string | null>(null);
   let dmText = $state("");
   let composing = $state(false);
   let sending = $state(false);
@@ -181,6 +183,7 @@
         if (!stale) {
           mutuals = extras.mutuals;
           pronouns = extras.pronouns;
+          noteText = extras.note;
           detailsRaw = extras.details;
           extrasLoaded = true;
         }
@@ -685,6 +688,10 @@
 
       {#if inGuild && !system}
         <PopoutRoles {userId} />
+      {/if}
+
+      {#if !self && !system && noteText !== null}
+        <PopoutNote {userId} initial={noteText} />
       {/if}
 
       {#if system}

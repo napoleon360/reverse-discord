@@ -107,7 +107,7 @@ async fn migration_0055_keeps_profiles_and_bounds_the_new_cosmetics() {
     let directory = scratch("migration");
     let db = migrated_from_0054(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 55);
+    assert_eq!(crate::pool::latest_migration(), 56);
     let alice = users::cosmetics_of(pool, ALICE).await.expect("alice");
     assert_eq!(alice.avatar_decoration.as_deref(), Some("neon"));
     assert_eq!(
@@ -159,7 +159,7 @@ async fn migration_0055_keeps_profiles_and_bounds_the_new_cosmetics() {
             entry
                 .file_name()
                 .to_string_lossy()
-                .starts_with("pre-migration-0054-to-0055-")
+                .starts_with("pre-migration-0054-to-0056-")
         })
         .count();
     assert_eq!(copies, 1);

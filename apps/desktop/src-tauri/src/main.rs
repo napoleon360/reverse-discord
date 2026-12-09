@@ -15,6 +15,8 @@ mod csp_tests;
 mod deeplink;
 #[cfg(all(windows, feature = "desktop-gui"))]
 mod desktop;
+#[cfg(any(test, all(windows, feature = "desktop-gui")))]
+mod passkey_bridge;
 
 #[cfg(all(windows, feature = "desktop-gui"))]
 fn main() {

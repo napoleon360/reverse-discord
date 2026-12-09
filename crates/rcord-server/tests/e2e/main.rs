@@ -37,6 +37,7 @@ mod e2e_j53a_board_games;
 mod e2e_j53b_sketch_trivia;
 mod e2e_j53c_poker;
 mod e2e_j54_party_games;
+mod e2e_j55_account_v2_passkeys_qr;
 mod e2e_j55_badges;
 mod e2e_j55_hs_b_profiles_popout;
 mod e2e_messaging;

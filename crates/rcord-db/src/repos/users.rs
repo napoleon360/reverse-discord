@@ -200,6 +200,70 @@ pub async fn canonical_taken(pool: &SqlitePool, username: &str) -> sqlx::Result<
     Ok(found.is_some())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsernameChange {
+    Changed { changed_at: i64 },
+    Cooldown { next_change_at: i64 },
+    Taken,
+    Unknown,
+}
+
+pub async fn change_username(
+    pool: &SqlitePool,
+    id: UserId,
+    username: &str,
+    now: i64,
+    cooldown_secs: i64,
+) -> sqlx::Result<UsernameChange> {
+    let raw_id = id.as_u64() as i64;
+    let canonical = canonical_username(username);
+    let mut tx = super::begin_immediate(pool).await?;
+    let current = sqlx::query_as::<_, (Option<i64>,)>(
+        "SELECT username_changed_at FROM users
+         WHERE id = ? AND deleted_at IS NULL AND is_system = 0 AND is_bot = 0",
+    )
+    .bind(raw_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((changed_at,)) = current else {
+        tx.rollback().await?;
+        return Ok(UsernameChange::Unknown);
+    };
+    if let Some(changed_at) = changed_at {
+        let next_change_at = changed_at.saturating_add(cooldown_secs);
+        if next_change_at > now {
+            tx.rollback().await?;
+            return Ok(UsernameChange::Cooldown { next_change_at });
+        }
+    }
+    let taken = sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM users
+         WHERE id <> ? AND (username_canonical = ? OR username = ? COLLATE NOCASE) LIMIT 1",
+    )
+    .bind(raw_id)
+    .bind(&canonical)
+    .bind(username)
+    .fetch_optional(&mut *tx)
+    .await?
+    .is_some();
+    if taken {
+        tx.rollback().await?;
+        return Ok(UsernameChange::Taken);
+    }
+    sqlx::query(
+        "UPDATE users SET username = ?, username_canonical = ?, username_changed_at = ?
+         WHERE id = ?",
+    )
+    .bind(username)
+    .bind(&canonical)
+    .bind(now)
+    .bind(raw_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(UsernameChange::Changed { changed_at: now })
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CanonicalBackfill {
     pub filled: u64,

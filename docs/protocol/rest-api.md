@@ -1697,3 +1697,26 @@ Référence complète, avec les corps, les limites et le pont `postMessage` : `a
 - Jeux natifs : `40122` refuse de passer en spectateur pendant une manche où l’on joue, et tout `PATCH …/settings` qui touche `settings`, `max_players` ou `state` (les options d’un jeu se règlent par l’action `configure` du gateway).
 - `PATCH /applications/{id}/activity` (propriétaire) `{ entry_url?, description?, max_players?, enabled? }` → `Application` (champ `activity` : `entry_url`, `origin`, `description`, `max_players`, `enabled`, `approval`, `reviewed_at`). Adresse refusée `40119` : pas `https://`, identifiants, fragment, port, adresse IP, nom privé ou résolution non publique.
 - `GET /admin/activity-apps` → `{ applications, frame_origins }` ; `PUT /admin/activity-apps/{id}` `{ approved }` (fenêtre sudo) → la même liste à jour. Une révocation ferme les sessions de l’application et retire son origine de `frame-src`.
+
+## Compte v2 : e-mail, mot de passe oublié, nom d’utilisateur, passkeys, QR Code (J55)
+
+`GET /instance` ajoute `email_enabled`, `passkeys_enabled`, `webauthn_rp_id`, `webauthn_origin`, `username_cooldown_days` et `qr_login_enabled`. `GET /users/@me/account` ajoute `email`, `email_verified`, `pending_email`, `username_changed_at`, `username_available_at` et `passkey_count` ; l’adresse n’apparaît jamais dans `User`, `USER_UPDATE` ni le Gateway. L’export RGPD ajoute l’e-mail et la liste des passkeys (sans clé publique).
+
+Les routes sous « confirmation récente » acceptent `password` dans le corps ou une fenêtre sudo ouverte ; sans l’un ni l’autre, 403 `40058`.
+
+- `PATCH /users/@me/username` `{ username, password? }` → `{ user, username_changed_at, next_change_at }` ; 400 `40123` `{ code, message, next_change_at }` pendant le délai (`RCORD_USERNAME_COOLDOWN_DAYS`, 7 par défaut) ; nom pris, invalide ou réservé (`40056`) refusé. Diffuse `USER_UPDATE`.
+- `PUT /users/@me/email` `{ email, password? }` → 202 : normalise (espaces, minuscules), pose `pending_email` et envoie un lien de 30 min ; une adresse prise répond de même sans envoi. `40130` adresse invalide, `40125` instance sans SMTP.
+- `POST /users/@me/email/resend` → 202 (débit limité). `DELETE /users/@me/email` `{ password? }` → 204.
+- `POST /auth/email/verify` `{ token }` → 204 ; `40124` lien déjà servi, expiré ou inconnu. L’ancienne adresse vérifiée est prévenue.
+- `POST /auth/password-reset/request` `{ email }` → 202, réponse identique que l’adresse existe ou non (débit limité par IP et par adresse).
+- `POST /auth/password-reset/confirm` `{ token, new_password }` → 204 : jeton de 20 min à usage unique, règles de l’inscription, toutes les sessions révoquées (Gateway, voix et relais coupés), appareils de confiance oubliés, alerte de sécurité ; la double authentification et les passkeys restent.
+- `GET /auth/passkeys` → `PasskeyInfo[]` (`id`, `label`, `algorithm`, `transports`, `created_at`, `last_used_at`).
+- `POST /auth/passkeys/register/start` (confirmation récente) → `{ publicKey, origin }` (options de création : `residentKey` et `userVerification` requis, `attestation: "none"`, algorithmes −7, −8, −257) ; `40126` à 10 passkeys.
+- `POST /auth/passkeys/register/finish` `{ label, credential }` → `PasskeyInfo` ; `40127` vérification refusée.
+- `DELETE /auth/passkeys/{id}` `{ password? }` (confirmation récente) → 204, alerte de sécurité.
+- `POST /auth/passkeys/login/start` → `{ publicKey, origin }` ; `POST /auth/passkeys/login/finish` `{ credential, device_token? }` → `Session` ; compte banni, suspendu ou désactivé refusé comme `/auth/login` ; `40128` compteur de signature non croissant (clé clonée, alerte).
+- `POST /auth/sudo/passkey/options` → `{ publicKey, origin }` ; `POST /auth/sudo/passkey` `{ credential }` → `{ sudo_until }`.
+- `POST /auth/qr/start` → `{ challenge_id, qr_token, qr_uri, poll_secret, expires_at }` (2 min ; `qr_uri` = `rcord://qr-login/<qr_token>`, sans `poll_secret`).
+- `POST /auth/qr/poll` `{ challenge_id, poll_secret }` → `{ state, expires_at, session? }` (`pending`, `scanned`, `approved`, `cancelled`, `expired`) ; la session n’est rendue qu’une fois. `POST /auth/qr/withdraw` (mêmes champs) → 204.
+- `POST /auth/qr/scan` `{ qr_token }` (connecté) → `{ challenge_id, requester: { ip_addr, user_agent, browser }, expires_at }` ; `POST /auth/qr/approve` et `POST /auth/qr/cancel` `{ challenge_id }` → 204, une seule fois ; `40129` code expiré ou déjà servi.
+

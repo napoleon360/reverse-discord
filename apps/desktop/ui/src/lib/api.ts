@@ -541,7 +541,16 @@ export type VoiceModeration = {
 
 export type RegistrationMode = "open" | "invite_only" | "closed";
 
-export type InstanceInfo = { registration_mode: RegistrationMode; max_file_bytes: number };
+export type InstanceInfo = {
+  registration_mode: RegistrationMode;
+  max_file_bytes: number;
+  email_enabled?: boolean;
+  passkeys_enabled?: boolean;
+  webauthn_rp_id?: string | null;
+  webauthn_origin?: string | null;
+  username_cooldown_days?: number;
+  qr_login_enabled?: boolean;
+};
 
 export type Account = {
   user: User;
@@ -551,6 +560,12 @@ export type Account = {
   max_file_bytes: number;
   totp_enabled: boolean;
   backup_codes_outdated?: boolean;
+  email?: string | null;
+  email_verified?: boolean;
+  pending_email?: string | null;
+  username_changed_at?: number | null;
+  username_available_at?: number | null;
+  passkey_count?: number;
 };
 
 export type RevokedSessions = { revoked_sessions: number; device_token?: string | null };
@@ -1126,6 +1141,12 @@ export async function fetchInstance(serverUrl: string): Promise<InstanceInfo> {
   return {
     registration_mode: mode === "invite_only" || mode === "closed" ? mode : "open",
     max_file_bytes: typeof parsed.max_file_bytes === "number" ? parsed.max_file_bytes : UPLOAD_MAX_BYTES,
+    email_enabled: parsed.email_enabled === true,
+    passkeys_enabled: parsed.passkeys_enabled === true,
+    webauthn_rp_id: typeof parsed.webauthn_rp_id === "string" ? parsed.webauthn_rp_id : null,
+    webauthn_origin: typeof parsed.webauthn_origin === "string" ? parsed.webauthn_origin : null,
+    username_cooldown_days: typeof parsed.username_cooldown_days === "number" ? parsed.username_cooldown_days : 7,
+    qr_login_enabled: parsed.qr_login_enabled === true,
   };
 }
 

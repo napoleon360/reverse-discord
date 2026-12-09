@@ -38,6 +38,8 @@
   ];
 
   const loadProfiles = () => import("./settings/ProfilesSettings.svelte");
+  const loadIdentity = () => import("./settings/AccountIdentitySettings.svelte");
+  const loadQrApproval = () => import("./settings/QrApprovalSettings.svelte");
   const loadConnections = () => import("./settings/ConnectionsSettings.svelte");
   const loadData = () => import("./settings/DataSettings.svelte");
   const loadEncryption = () => import("./settings/E2eeBackupSettings.svelte");
@@ -305,8 +307,17 @@
     {#if loadError}
       <p class="ui-alert danger" role="alert">{loadError}</p>
     {/if}
+    {#if shown === "account"}
+      {#await loadIdentity()}
+        {@render loading()}
+      {:then loaded}
+        <loaded.default />
+      {:catch}
+        {@render failed()}
+      {/await}
+    {/if}
     <form id="settings-anchor-password" onsubmit={submitPassword}>
-      <fieldset class="ui-section first" disabled={passwordBusy}>
+      <fieldset class="ui-section" disabled={passwordBusy}>
         <legend>Mot de passe</legend>
         <input type="text" name="username" autocomplete="username" value={user?.username ?? ""} readonly hidden />
         <label class="ui-form-label">
@@ -429,6 +440,13 @@
     </div>
   {:else if shown === "devices"}
     <div class="pane" data-testid="settings-panel-devices">
+      {#await loadQrApproval()}
+        {@render loading()}
+      {:then loaded}
+        <loaded.default />
+      {:catch}
+        {@render failed()}
+      {/await}
       <SecuritySettings part="sessions" />
     </div>
   {:else if shown === "encryption"}

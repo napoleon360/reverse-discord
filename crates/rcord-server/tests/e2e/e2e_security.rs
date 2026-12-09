@@ -55,10 +55,10 @@ impl JsonId for Value {
 }
 
 #[derive(Clone, Default)]
-struct Capture(Arc<Mutex<Vec<u8>>>);
+pub(crate) struct Capture(Arc<Mutex<Vec<u8>>>);
 
 impl Capture {
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         String::from_utf8_lossy(&self.0.lock().unwrap_or_else(PoisonError::into_inner)).into_owned()
     }
 }
@@ -98,7 +98,11 @@ impl<'a> MakeWriter<'a> for ActiveCapture {
     }
 }
 
-struct CaptureGuard;
+static CAPTURE_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(crate) struct CaptureGuard {
+    _turn: tokio::sync::MutexGuard<'static, ()>,
+}
 
 impl Drop for CaptureGuard {
     fn drop(&mut self) {
@@ -109,7 +113,8 @@ impl Drop for CaptureGuard {
     }
 }
 
-fn capture_logs() -> (Capture, CaptureGuard) {
+pub(crate) async fn capture_logs() -> (Capture, CaptureGuard) {
+    let turn = CAPTURE_TURN.lock().await;
     static INSTALL: Once = Once::new();
     INSTALL.call_once(|| {
         tracing_subscriber::registry()
@@ -129,7 +134,7 @@ fn capture_logs() -> (Capture, CaptureGuard) {
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = Some(capture.clone());
     CAPTURING.store(true, Ordering::Release);
-    (capture, CaptureGuard)
+    (capture, CaptureGuard { _turn: turn })
 }
 
 struct TestServer {
@@ -834,7 +839,7 @@ async fn two_factor_authentication_guards_login_until_it_is_disabled() {
 
 #[tokio::test]
 async fn headers_cors_rate_tiers_and_redacted_logs_protect_the_api() {
-    let (capture, _capturing) = capture_logs();
+    let (capture, _capturing) = capture_logs().await;
     let server = spawn_server().await;
     let (status, headers, _) = server.send(Method::GET, "/instance", None, &[], None).await;
     assert_eq!(status, StatusCode::OK);

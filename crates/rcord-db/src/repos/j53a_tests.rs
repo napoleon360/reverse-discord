@@ -98,10 +98,10 @@ async fn migration_0052_adds_an_empty_results_table_and_keeps_the_rows() {
     let directory = scratch("migration");
     let db = migrated_from_0051(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 55);
+    assert_eq!(crate::pool::latest_migration(), 56);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        55
+        56
     );
     assert_eq!(count(pool, "SELECT COUNT(*) FROM users").await, 2);
     assert_eq!(
@@ -116,7 +116,7 @@ async fn migration_0052_adds_an_empty_results_table_and_keeps_the_rows() {
             entry
                 .file_name()
                 .to_string_lossy()
-                .starts_with("pre-migration-0051-to-0055-")
+                .starts_with("pre-migration-0051-to-0056-")
         })
         .count();
     assert_eq!(copies, 1);

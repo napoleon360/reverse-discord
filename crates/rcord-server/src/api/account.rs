@@ -191,6 +191,13 @@ pub async fn account(State(state): State<AppState>, user: AuthUser) -> AppResult
         .is_some_and(|totp| totp.enabled);
     let backup_codes_outdated =
         totp_enabled && security::has_outdated_backup_codes(&state.db.pool, user.id).await?;
+    let email = rcord_db::repos::emails::state(&state.db.pool, user.id).await?;
+    let passkey_count = rcord_db::repos::passkeys::count(&state.db.pool, user.id).await?;
+    let cooldown = rcord_proto::account::cooldown_secs(state.username_cooldown_days);
+    let username_available_at = email
+        .username_changed_at
+        .map(|changed| changed.saturating_add(cooldown))
+        .filter(|available| *available > AppState::now_secs() as i64);
     Ok(Json(Account {
         user: profile,
         is_instance_admin: flags.is_instance_admin && state.security.admits_admin(user.id),
@@ -201,6 +208,12 @@ pub async fn account(State(state): State<AppState>, user: AuthUser) -> AppResult
         max_file_bytes: settings.max_file_bytes,
         totp_enabled,
         backup_codes_outdated,
+        email_verified: email.email.is_some() && email.verified_at.is_some(),
+        email: email.email,
+        pending_email: email.pending,
+        username_changed_at: email.username_changed_at,
+        username_available_at,
+        passkey_count,
     }))
 }
 
@@ -213,6 +226,12 @@ pub async fn instance_info(State(state): State<AppState>) -> AppResult<Json<Inst
         max_file_bytes: settings.max_file_bytes,
         registration_locked: state.security.registration_mode.is_some(),
         password_min_chars: rcord_proto::hardening::PASSWORD_MIN_CHARS,
+        email_enabled: state.mail.enabled(),
+        passkeys_enabled: state.webauthn.enabled(),
+        webauthn_rp_id: state.webauthn.rp_id().map(str::to_owned),
+        webauthn_origin: state.webauthn.origin().map(str::to_owned),
+        username_cooldown_days: state.username_cooldown_days,
+        qr_login_enabled: true,
     }))
 }
 

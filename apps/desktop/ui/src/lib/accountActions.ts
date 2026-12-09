@@ -121,6 +121,21 @@ export async function signIn(
   return outcome === true;
 }
 
+export function useServer(baseUrl: string): string {
+  api.configure({ baseUrl });
+  remember(BASE_URL_KEY, api.getBaseUrl());
+  app.update((state) => ({ ...state, baseUrl: api.getBaseUrl(), error: null }));
+  return api.getBaseUrl();
+}
+
+export async function enterPasswordless(server: string, session: api.Session): Promise<void> {
+  rememberDevice(server, session.user.username, session.device_token);
+  await enterSession(session);
+  if (recall(VAULT_KEY) !== null || recall(ADDING_KEY) !== null) {
+    void import("./accounts").then((accounts) => accounts.enroll(session));
+  }
+}
+
 export function leaveSession(): void {
   dropSession(null);
 }
