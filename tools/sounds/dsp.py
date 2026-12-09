@@ -46,6 +46,19 @@ TICK_LENGTH_S = (0.03, 0.04)
 TICK_CENTER_HZ = 550.0
 TICK_BAND = (400.0, 760.0)
 
+PIECE_LOWPASS_HZ = 2400.0
+PIECE_CLICK_S = (0.002, 0.005)
+PIECE_CLICK_BAND = (800.0, 2100.0)
+PIECE_BODY_HZ = (190.0, 240.0)
+PIECE_CAVITY_HZ = (460.0, 620.0)
+PIECE_KNOCK_HZ = (1050.0, 1350.0)
+PIECE_LENGTH_S = (0.03, 0.065)
+PIECE_SAG = 0.04
+PIECE_SAG_S = 0.006
+CAPTURE_GAP_S = (0.015, 0.03)
+CASTLE_GAP_S = (0.1, 0.13)
+MARIMBA_OVERTONE_DB = -22.0
+
 NOTE_INDEX = {"C": -9, "D": -7, "E": -5, "F": -4, "G": -2, "A": 0, "B": 2}
 
 
@@ -393,6 +406,70 @@ def ringback(first="A4", second="C#5", length=1.2, hold=2.4):
     return finish(place([(0.0, low), (0.0, high)], length), hold=hold)
 
 
+def wood_contact(length, contact):
+    within(contact, PIECE_CLICK_S, "durée du contact bois sur bois")
+    impulse = np.zeros(int(round(length * RATE)))
+    impulse[0] = 1.0
+    ring = bandpass(impulse, *PIECE_CLICK_BAND)
+    n = int(round(contact * RATE))
+    window = np.zeros_like(ring)
+    window[:n] = 0.5 + 0.5 * np.cos(np.pi * np.arange(n) / n)
+    shaped = ring * window
+    return shaped / (np.max(np.abs(shaped)) + 1e-12)
+
+
+def piece_hit(body, cavity, knock, length=0.055, contact=0.003, weight=1.0, gain=1.0):
+    within(body, PIECE_BODY_HZ, "corps du plateau")
+    within(cavity, PIECE_CAVITY_HZ, "cavité du bois")
+    within(knock, PIECE_KNOCK_HZ, "claquement du bois dur")
+    within(length, PIECE_LENGTH_S, "durée de l'impact")
+    t = timeline(length)
+    sag = 1.0 + PIECE_SAG * np.exp(-t / PIECE_SAG_S)
+    board = weight * np.sin(2 * np.pi * np.cumsum(pitch(body) * sag) / RATE) * envelope(t, 0.0006, length / 4.5)
+    hollow = 0.8 * np.sin(2 * np.pi * pitch(cavity) * t) * envelope(t, 0.0004, length / 6)
+    snap = 0.6 * np.sin(2 * np.pi * pitch(knock) * t) * envelope(t, 0.0003, length / 11)
+    strike = board + hollow + snap + 1.0 * wood_contact(length, contact)
+    return gain * released(strike, length / 3)
+
+
+def marimba_note(freq, length, decay, attack=0.006, gain=1.0):
+    hz = pitch(freq)
+    t = timeline(length)
+    bar = np.sin(2 * np.pi * hz * t) * envelope(t, attack, decay)
+    bar += 10 ** (MARIMBA_OVERTONE_DB / 20) * np.sin(2 * np.pi * 4 * hz * t) * envelope(t, attack / 2, decay / 5)
+    return gain * released(bar, min(0.03, length / 3))
+
+
+def piece_move():
+    return finish(piece_hit(210.0, 540.0, 1180.0, 0.055, 0.003), (PIECE_LOWPASS_HZ,))
+
+
+def piece_capture(gap=0.022):
+    within(gap, CAPTURE_GAP_S, "écart des deux contacts")
+    taken = piece_hit(228.0, 590.0, 1270.0, 0.034, 0.0025, weight=0.7, gain=0.55)
+    landed = piece_hit(196.0, 505.0, 1100.0, 0.058, 0.0045, weight=1.25)
+    return finish(place([(0.0, taken), (gap, landed)], gap + 0.058), (PIECE_LOWPASS_HZ,))
+
+
+def piece_castle(gap=0.115):
+    within(gap, CASTLE_GAP_S, "écart du roi et de la tour")
+    king = piece_hit(202.0, 525.0, 1150.0, 0.055, 0.0035)
+    rook = piece_hit(226.0, 585.0, 1260.0, 0.05, 0.003, weight=0.9)
+    return finish(place([(0.0, king), (gap, rook)], gap + 0.05), (PIECE_LOWPASS_HZ,))
+
+
+def piece_premove():
+    return finish(piece_hit(236.0, 605.0, 1320.0, 0.04, 0.002, weight=0.7), (PIECE_LOWPASS_HZ,))
+
+
+def piece_promote(chord=("G4", "C5", "E5"), at=0.045, roll=0.012, length=0.25):
+    parts = [(0.0, piece_hit(210.0, 540.0, 1180.0, 0.055, 0.003))]
+    for index, name in enumerate(chord):
+        start = at + index * roll
+        parts.append((start, marimba_note(name, length - start, 0.075, gain=0.16)))
+    return finish(place(parts, length), (PIECE_LOWPASS_HZ,))
+
+
 INSTRUMENTS = {
     "bubble": bubble,
     "pair": pair,
@@ -404,4 +481,9 @@ INSTRUMENTS = {
     "wood_tick": wood_tick,
     "tick_tock": tick_tock,
     "ringback": ringback,
+    "piece_move": piece_move,
+    "piece_capture": piece_capture,
+    "piece_castle": piece_castle,
+    "piece_premove": piece_premove,
+    "piece_promote": piece_promote,
 }

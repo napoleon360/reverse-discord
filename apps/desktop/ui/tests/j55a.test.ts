@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -31,6 +32,7 @@ import {
   MAX_PER_SOUND,
   MAX_VOICES,
   RETRY_MS,
+  SOUND_ASSET_VERSION,
   activeVoices,
   cachedSounds,
   configureSoundEngine,
@@ -52,6 +54,10 @@ const UI = join(import.meta.dirname, "..");
 const SOUNDS = join(UI, "public", "assets", "sounds");
 const IDS = Object.keys(SOUND_MANIFEST) as SoundId[];
 const LOOPS: readonly SoundId[] = ["call.incoming", "call.outgoing"];
+
+function served(file: string): string {
+  return `/assets/sounds/${file}?v=${SOUND_ASSET_VERSION}`;
+}
 
 test("every catalogued sound has both files on disk, at the size the manifest records and under its cap", () => {
   const catalog = readFileSync(join(UI, "src", "lib", "audio", "soundCatalog.ts"), "utf8");
@@ -119,6 +125,31 @@ test("the eager client code never imports sound data, only types and the engine"
   const prefs = readFileSync(join(UI, "src", "lib", "audio", "soundPrefs.ts"), "utf8");
   assert.doesNotMatch(prefs, /^import \{/m);
   assert.ok(!existsSync(join(UI, "src", "lib", "soundfx.ts")));
+});
+
+test("every audio URL carries the asset version, and that version is the SHA-256 of the files on disk", () => {
+  assert.match(SOUND_ASSET_VERSION, /^[0-9a-f]{8}$/);
+  for (const id of IDS) {
+    for (const kind of ["webm", "m4a"] as const) {
+      const url = soundUrl(id, kind);
+      assert.equal(url, `/assets/sounds/${id}.${kind}?v=${SOUND_ASSET_VERSION}`, id);
+      assert.equal(new URL(url, "http://rcord.test").searchParams.get("v"), SOUND_ASSET_VERSION, id);
+    }
+  }
+  const digest = createHash("sha256");
+  for (const id of [...IDS].sort()) {
+    for (const kind of ["webm", "m4a"]) {
+      digest.update(`${id}.${kind}\0`);
+      digest.update(readFileSync(join(SOUNDS, `${id}.${kind}`)));
+    }
+  }
+  assert.equal(digest.digest("hex").slice(0, 8), SOUND_ASSET_VERSION);
+  const build = readFileSync(join(UI, "..", "..", "..", "tools", "sounds", "build_sounds.py"), "utf8");
+  assert.match(build, /VERSION_LINE = re\.compile\(r'export const SOUND_ASSET_VERSION = "\[0-9a-f\]\{8\}";'\)/);
+  assert.match(build, /    version = asset_version\(\)\n    write_version\(version\)\n/);
+  const engine = readFileSync(join(UI, "src", "lib", "audio", "soundEngine.ts"), "utf8");
+  assert.equal(engine.match(/export const SOUND_ASSET_VERSION = "[0-9a-f]{8}";/g)?.length, 1);
+  assert.equal(engine.match(/\$\{SOUND_PATH\}/g)?.length, 1);
 });
 
 test("legacy preferences migrate to master, categories and the off list", () => {
@@ -278,7 +309,7 @@ function fake(webm = true): Fake {
     },
     decodeAudioData: async (data: ArrayBuffer): Promise<EngineBuffer> => {
       const url = new TextDecoder().decode(data);
-      if (fakeState.failWebm && url.endsWith(".webm")) {
+      if (fakeState.failWebm && new URL(url, "http://rcord.test").pathname.endsWith(".webm")) {
         throw new Error("decode");
       }
       return { duration: fakeState.durationS, url } as EngineBuffer;
@@ -351,7 +382,7 @@ test("nothing plays and no context exists before a gesture, then the first gestu
   assert.equal(playSound("chat.message", 0.5), false);
   await settle();
   assert.equal(audio.contexts, 0);
-  assert.deepEqual(audio.fetched, ["/assets/sounds/chat.message.webm"]);
+  assert.deepEqual(audio.fetched, [served("chat.message.webm")]);
   assert.equal(cachedSounds(), 0);
   audio.unlock();
   await settle();
@@ -360,7 +391,7 @@ test("nothing plays and no context exists before a gesture, then the first gestu
   assert.equal(cachedSounds(), 1);
   audio.advance(cooldownFor("chat.message"));
   assert.equal(playSound("chat.message", 0.5), true);
-  assert.deepEqual(audio.started, ["/assets/sounds/chat.message.webm"]);
+  assert.deepEqual(audio.started, [served("chat.message.webm")]);
   assert.equal(audio.fetched.length, 1);
 });
 
@@ -402,17 +433,17 @@ test("the decoded cache is a bounded least recently used map", async () => {
 test("browsers without Opus in WebM get m4a, and a WebM that fails to decode switches to m4a once", async () => {
   const safari = fake(false);
   assert.equal(soundFormat(), "m4a");
-  assert.equal(soundUrl("chat.vip"), "/assets/sounds/chat.vip.m4a");
+  assert.equal(soundUrl("chat.vip"), served("chat.vip.m4a"));
   unlockAudio();
   await settle();
   assert.equal(await previewSound("chat.vip", 0.5), true);
-  assert.deepEqual(safari.started, ["/assets/sounds/chat.vip.m4a"]);
+  assert.deepEqual(safari.started, [served("chat.vip.m4a")]);
   const broken = fake(true);
   broken.failWebm = true;
   assert.equal(await previewSound("game.win", 0.5), true);
   assert.equal(soundFormat(), "m4a");
-  assert.deepEqual(broken.fetched, ["/assets/sounds/game.win.webm", "/assets/sounds/game.win.m4a"]);
-  assert.deepEqual(broken.started, ["/assets/sounds/game.win.m4a"]);
+  assert.deepEqual(broken.fetched, [served("game.win.webm"), served("game.win.m4a")]);
+  assert.deepEqual(broken.started, [served("game.win.m4a")]);
 });
 
 test("a sound that arrives too late is dropped and a missing file is not fetched again right away", async () => {
@@ -424,17 +455,17 @@ test("a sound that arrives too late is dropped and a missing file is not fetched
   await settle();
   assert.deepEqual(audio.started, []);
   audio.slowMs = 0;
-  audio.missing.add("/assets/sounds/poker.flip.webm");
+  audio.missing.add(served("poker.flip.webm"));
   playSound("poker.flip", 0.5);
   await settle();
   audio.advance(cooldownFor("poker.flip") + 1);
   playSound("poker.flip", 0.5);
   await settle();
-  assert.equal(audio.fetched.filter((url) => url.endsWith("poker.flip.webm")).length, 1);
+  assert.equal(audio.fetched.filter((url) => url === served("poker.flip.webm")).length, 1);
   audio.advance(RETRY_MS);
   playSound("poker.flip", 0.5);
   await settle();
-  assert.equal(audio.fetched.filter((url) => url.endsWith("poker.flip.webm")).length, 2);
+  assert.equal(audio.fetched.filter((url) => url === served("poker.flip.webm")).length, 2);
   assert.equal(await previewSound("poker.flip", 0.5), false);
 });
 

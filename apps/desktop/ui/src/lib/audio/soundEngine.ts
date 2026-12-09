@@ -50,6 +50,7 @@ type Voice = { id: SoundId; source: EngineSource; gain: EngineGain; started: num
 type Loop = { timer: unknown; gain: () => number; voice: Voice | null };
 
 export const SOUND_PATH = "/assets/sounds/";
+export const SOUND_ASSET_VERSION = "19c91c25";
 export const CACHE_LIMIT = 48;
 export const RAW_LIMIT = 64;
 export const MAX_VOICES = 8;
@@ -172,7 +173,7 @@ export function soundFormat(): SoundFormat {
 }
 
 export function soundUrl(id: SoundId, kind: SoundFormat = soundFormat()): string {
-  return `${SOUND_PATH}${id}.${kind}`;
+  return `${SOUND_PATH}${id}.${kind}?v=${SOUND_ASSET_VERSION}`;
 }
 
 function remember<T>(map: Map<SoundId, T>, id: SoundId, value: T, limit: number): void {

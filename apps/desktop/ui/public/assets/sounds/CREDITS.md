@@ -3,22 +3,29 @@
 Les sons de ce dossier ont trois origines.
 
 - Enregistrements de Kenney (www.kenney.nl), publiés sous licence Creative Commons Zero 1.0 (CC0, domaine
-  public) : https://creativecommons.org/publicdomain/zero/1.0/. Ils servent aux cartes, jetons, dés, coups de
-  bois et pages des mini-jeux. La mention de Kenney n’est pas exigée par la licence ; rcord la fait quand même.
+  public) : https://creativecommons.org/publicdomain/zero/1.0/. Ils servent aux cartes, jetons, dés et pages
+  des mini-jeux. La mention de Kenney n’est pas exigée par la licence ; rcord la fait quand même.
 - Fichiers propres à rcord, rangés dans `tools/sounds/custom/` : vocal, partage d’écran, visionnage d’un
   partage et sonnerie d’appel. Ils ne viennent pas de Kenney et ne relèvent pas de sa licence CC0.
-- Synthèse de `tools/sounds/dsp.py` (bulle sinusoïdale, maillet feutré, toc boisé, tonalité d’appel) pour le chat,
-  les notifications, l’interface, les alertes et les jingles des mini-jeux.
+- Synthèse de `tools/sounds/dsp.py` (bulle sinusoïdale, maillet feutré, toc boisé, tonalité d’appel, pièce
+  d’échecs en bois, accord de marimba) pour le chat, les notifications, l’interface, les alertes, les pièces
+  d’échecs et les jingles des mini-jeux.
 
 Traitement par `tools/sounds/build_sounds.py`, puis encodage en WebM Opus et en M4A AAC, contrôlés par ffprobe.
 
 - Fichiers propres : décodés en stéréo à 48 kHz, seul le silence sous -70 dBFS est retiré aux extrémités, gain
   statique vers -18 LUFS (crête vraie sous -1 dBTP), fondus de 5 ms ; aucun filtre, aucun limiteur, aucune coupe
   de la queue. Opus 96 kbit/s et AAC 128 kbit/s.
-- Synthèse : sinus seulement, passe-bas de Butterworth d’ordre 4 à 2 000 Hz (et 1 400 Hz pour les erreurs),
+- Synthèse : sinus amortis, passe-bas de Butterworth d’ordre 4 à 2 000 Hz (et 1 400 Hz pour les erreurs),
   fondamentales sous 1 400 Hz, -19 LUFS (-17 LUFS pour les jingles des jeux), crête vraie sous -1,5 dBTP ;
   centroïde spectral sous 1 350 Hz, moins de 5 % de l’énergie au-dessus de 3 000 Hz et bords sous -45 dBFS,
   refusés à la construction sinon.
+- Pièces d’échecs : synthèse modale d’une pièce en bois lestée posée sur un échiquier en bois, sans enregistrement.
+  Contact bois sur bois de 2 à 5 ms (impulsion unique filtrée entre 800 et 2 100 Hz), trois modes amortis (plateau
+  de 190 à 240 Hz, cavité de 460 à 620 Hz, bois dur de 1 050 à 1 350 Hz) éteints en 30 à 65 ms, passe-bas à
+  2 400 Hz ; accord de marimba doux après la promotion. Chaque impact sonne au niveau d’un coup : -19 LUFS pour
+  le coup et la prise, -20 pour le roque, -21 pour le coup anticipé et -23 pour la promotion, la sonie d’un son
+  court étant sa moyenne sur toute sa durée.
 - Enregistrements Kenney : recoupés, filtrés, -16 LUFS, crête vraie sous -1,5 dBTP.
 
 La sonie est mesurée selon BS.1770 (pondération K) sur la fenêtre momentanée de 400 ms la plus forte, ou sur
@@ -59,15 +66,15 @@ toute la durée d’un son plus court.
 | `chat.message` | synth/bubble (260.0, 420.0, 0.08) | 86 ms | 250 ms |
 | `chat.reminder` | synth/pair (E5, C5) | 246 ms | 450 ms |
 | `chat.vip` | synth/phrase (A4–E5–A5, 0.07, 0.34) | 346 ms | 450 ms |
-| `chess.capture` | rpg/footstep05.ogg, rpg/footstep07.ogg | 162 ms | 450 ms |
-| `chess.castle` | rpg/footstep07.ogg, rpg/footstep00.ogg | 258 ms | 450 ms |
+| `chess.capture` | synth/piece_capture | 84 ms | 450 ms |
+| `chess.castle` | synth/piece_castle | 170 ms | 450 ms |
 | `chess.check` | synth/pair (A4, E5) | 226 ms | 450 ms |
 | `chess.game_end` | synth/arpeggio (C5–E5–G5–B5) | 956 ms | 1200 ms |
 | `chess.illegal` | synth/soft_error (D4, A3) | 216 ms | 450 ms |
-| `chess.move` | rpg/footstep07.ogg | 133 ms | 450 ms |
+| `chess.move` | synth/piece_move | 60 ms | 450 ms |
 | `chess.offer` | synth/pair (C5, D5) | 246 ms | 450 ms |
-| `chess.premove` | rpg/footstep07.ogg | 84 ms | 450 ms |
-| `chess.promote` | rpg/footstep05.ogg, rpg/footstep07.ogg | 203 ms | 450 ms |
+| `chess.premove` | synth/piece_premove | 46 ms | 450 ms |
+| `chess.promote` | synth/piece_promote | 255 ms | 450 ms |
 | `codenames.ally` | synth/pair (E5, B5) | 216 ms | 450 ms |
 | `codenames.assassin` | synth/cadence (C5–A4–E4) | 926 ms | 1200 ms |
 | `codenames.clue` | rpg/bookOpen.ogg | 157 ms | 450 ms |

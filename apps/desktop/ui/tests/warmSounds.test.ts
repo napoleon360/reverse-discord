@@ -82,10 +82,11 @@ test("custom sounds stay stereo in both formats and are not shortened below thei
   }
 });
 
-test("cards, chips, dice, wood and pages stay recorded while every alert and jingle is synthesized", () => {
+test("cards, chips, dice and pages stay recorded while chess pieces, every alert and jingle are synthesized", () => {
   for (const id of ["chess.move", "chess.capture", "chess.castle", "chess.promote", "chess.premove"] as SoundId[]) {
-    assert.match(source(id), /^rpg\/footstep0[057]$/, id);
+    assert.equal(source(id), `synth/piece_${id.slice("chess.".length)}`, id);
   }
+  assert.ok(IDS.every((id) => !source(id).includes("footstep")));
   for (const id of ["poker.deal", "poker.flip", "poker.chips", "poker.all_in", "poker.fold", "connect4.drop", "petitbac.letter_spin"] as SoundId[]) {
     assert.match(source(id), /^casino\//, id);
   }
@@ -105,6 +106,48 @@ test("cards, chips, dice, wood and pages stay recorded while every alert and jin
   assert.equal(source("game.countdown_tick"), "synth/wood_tick");
   assert.equal(source("game.timer_low"), "synth/tick_tock");
   assert.ok(IDS.every((id) => !/^(interface|jingles)\//.test(source(id))));
+});
+
+test("chess pieces are a dry wooden impact without any musical tone, and the old floor recordings stay on disk", () => {
+  const dsp = readFileSync(join(TOOLS, "dsp.py"), "utf8").replaceAll("\r\n", "\n");
+  for (const line of [
+    "PIECE_LOWPASS_HZ = 2400.0",
+    "PIECE_CLICK_S = (0.002, 0.005)",
+    "PIECE_CLICK_BAND = (800.0, 2100.0)",
+    "PIECE_BODY_HZ = (190.0, 240.0)",
+    "PIECE_CAVITY_HZ = (460.0, 620.0)",
+    "PIECE_KNOCK_HZ = (1050.0, 1350.0)",
+    "PIECE_LENGTH_S = (0.03, 0.065)",
+    "CASTLE_GAP_S = (0.1, 0.13)",
+  ]) {
+    assert.ok(dsp.includes(line), line);
+  }
+  const hit = /def piece_hit\([\s\S]*?\n\n\n/.exec(dsp)?.[0] ?? "";
+  assert.doesNotMatch(hit, /mallet_note|marimba_note|note\(/);
+  for (const name of ["piece_move", "piece_capture", "piece_castle", "piece_premove"]) {
+    const body = new RegExp(`def ${name}\\([\\s\\S]*?\\n\\n\\n`).exec(dsp)?.[0] ?? "";
+    assert.match(body, /piece_hit\(/, name);
+    assert.match(body, /\(PIECE_LOWPASS_HZ,\)/, name);
+    assert.doesNotMatch(body, /mallet_note|marimba_note/, name);
+  }
+  assert.match(/def piece_promote\([\s\S]*?\n\n\n/.exec(dsp)?.[0] ?? "", /marimba_note\(/);
+  const durations: Readonly<Record<string, readonly [number, number]>> = {
+    "chess.move": [45, 70],
+    "chess.capture": [70, 95],
+    "chess.castle": [150, 185],
+    "chess.premove": [35, 55],
+    "chess.promote": [200, 300],
+  };
+  for (const [id, [low, high]] of Object.entries(durations) as [SoundId, readonly [number, number]][]) {
+    const { ms } = SOUND_MANIFEST[id];
+    assert.ok(ms >= low && ms <= high, `${id} ${ms} ms`);
+  }
+  const catalog = readFileSync(join(TOOLS, "catalog.py"), "utf8").replaceAll("\r\n", "\n");
+  assert.match(catalog, /KEPT_SOURCES = \{"rpg": \("footstep00", "footstep05", "footstep07"\)\}/);
+  assert.match(catalog, /"chess\.premove": -21\.0,/);
+  for (const name of ["footstep00", "footstep05", "footstep07"]) {
+    assert.ok(readFileSync(join(TOOLS, "sources", "rpg", `${name}.ogg`)).length > 0, name);
+  }
 });
 
 test("the synthesizer keeps to soft sines under 1400 Hz and the build refuses a sound past its spectral guards", () => {

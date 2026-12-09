@@ -85,6 +85,14 @@ CUSTOM_LUFS = -18.0
 SYNTH_LUFS = -19.0
 SYNTH_JINGLE_LUFS = -17.0
 GAME_LUFS = -16.0
+PIECE_LUFS = {
+    "chess.move": -19.0,
+    "chess.capture": -19.0,
+    "chess.castle": -20.0,
+    "chess.premove": -21.0,
+    "chess.promote": -23.0,
+}
+KEPT_SOURCES = {"rpg": ("footstep00", "footstep05", "footstep07")}
 
 
 def cap_ms(name):
@@ -104,6 +112,8 @@ def target_lufs(name):
     recipe = SOUNDS[name]
     if isinstance(recipe, Custom):
         return CUSTOM_LUFS
+    if name in PIECE_LUFS:
+        return PIECE_LUFS[name]
     if isinstance(recipe, Synth):
         return SYNTH_JINGLE_LUFS if name in JINGLES else SYNTH_LUFS
     return GAME_LUFS
@@ -111,10 +121,6 @@ def target_lufs(name):
 
 def one(pack, name, rate=1.0, **options):
     return Recipe((Layer(pack, name, rate=rate),), **options)
-
-
-def wood(*layers, lowpass=16000.0):
-    return Recipe(tuple(Layer("rpg", name, at=at, rate=rate, gain=gain) for name, at, rate, gain in layers), highpass=150.0, lowpass=lowpass)
 
 
 def synth(instrument, *args, **options):
@@ -158,12 +164,12 @@ SOUNDS = {
     "game.draw": synth("arpeggio", ("C5", "G4", "C5"), step=0.13, length=0.8, last_decay=0.22),
     "game.podium": synth("arpeggio", ("C5", "E5", "G5", "B5"), step=0.12, length=0.98, last_decay=0.32),
     "game.your_turn": synth("pair", "G4", "D5", gap=0.07, length=0.22),
-    "chess.move": wood(("footstep07", 0.0, 1.7, 1.0)),
-    "chess.capture": wood(("footstep05", 0.0, 1.5, 1.0), ("footstep07", 0.018, 1.9, 0.8)),
-    "chess.castle": wood(("footstep07", 0.0, 1.7, 1.0), ("footstep00", 0.13, 1.8, 0.9)),
+    "chess.move": synth("piece_move"),
+    "chess.capture": synth("piece_capture"),
+    "chess.castle": synth("piece_castle"),
     "chess.check": synth("pair", "A4", "E5", gap=0.06, length=0.22),
-    "chess.promote": wood(("footstep05", 0.0, 1.6, 1.0), ("footstep07", 0.09, 2.0, 0.85)),
-    "chess.premove": wood(("footstep07", 0.0, 2.1, 1.0), lowpass=5000.0),
+    "chess.promote": synth("piece_promote"),
+    "chess.premove": synth("piece_premove"),
     "chess.illegal": synth("soft_error", "D4", "A3"),
     "chess.offer": synth("pair", "C5", "D5", gap=0.07, length=0.24),
     "chess.game_end": synth("arpeggio", ("C5", "E5", "G5", "B5"), step=0.11, length=0.95),
@@ -225,6 +231,13 @@ def source_files():
             for layer in recipe.layers:
                 used.setdefault(layer.pack, set()).add(layer.name)
     return {pack: sorted(names) for pack, names in used.items()}
+
+
+def retained_files():
+    kept = {pack: set(names) for pack, names in source_files().items()}
+    for pack, names in KEPT_SOURCES.items():
+        kept.setdefault(pack, set()).update(names)
+    return {pack: sorted(names) for pack, names in kept.items()}
 
 
 def custom_files():
