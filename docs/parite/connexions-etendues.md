@@ -110,8 +110,8 @@ Provenance : [L] page officielle lue, [E] extrait d'une page officielle par mote
 | 1.5 | identique | Bluesky ouvre d’abord une fenêtre qui demande le pseudo ; Entrée sur un champ vide ou mal formé n’envoie rien au serveur et affiche l’aide de format (`40131`). |
 | 1.6 | adapté à rcord | Aucune liaison lancée depuis un partenaire : une instance auto-hébergée n’a pas de partenariat avec Riot, Blizzard ou Crunchyroll ; la liaison part toujours de rcord. |
 | 1.7 | non fait | Rôles liés (Linked Roles) : hors consigne J57 ; inscrit en section 11 d’`ETAT_PROJET.md`. |
-| 1.8 | identique | Connexions sur le popover (5 premières et « Voir les N autres connexions ») et sur le profil complet (toutes), avec un tiroir « Afficher les détails » par connexion. |
-| 1.9 | identique | « + Ajouter une connexion » sur son propre profil complet ; aucun menu contextuel. |
+| 1.8 | adapté à rcord | Mise en page de Discord non confirmée ([NC]) : connexions sur le popover (5 premières et « Voir les N autres connexions ») et sur le profil complet (toutes), avec un tiroir « Afficher les détails » par connexion. |
+| 1.9 | adapté à rcord | Comportement de Discord non confirmé ([NC]) : rcord met « + Ajouter une connexion » sur son propre profil complet, sans menu contextuel. |
 | 2.1 | non fait | Amazon Music, Bungie.net, eBay, Facebook, Mastodon, PayPal, PlayStation Network et Xbox : hors consigne J57 ; inscrits en section 11. Instagram, Crunchyroll et Skype : voir 2.12 et 2.13 (Skype n’existe plus). |
 | 2.2 | identique | Riot Games (J49) et Battle.net (J57) restent proposés. |
 | 2.3 | identique | YouTube : chaîne vérifiée, lien `https://www.youtube.com/channel/<id>` ; un compte sans chaîne est refusé avec un message clair. |
@@ -133,11 +133,11 @@ Provenance : [L] page officielle lue, [E] extrait d'une page officielle par mote
 | 3.6 | adapté à rcord | Changement de pseudo Bluesky suivi à « Actualiser » (DID gardé comme identifiant), pas en continu (voir 2.4). |
 | 3.7 | non fait | Intégrations de serveur YouTube (rôles de membres de chaîne) : hors consigne ; inscrites en section 11. |
 | 4.1 | adapté à rcord | Pictogrammes dessinés pour rcord, monochromes ou adaptatifs au thème (X, Epic, Roblox, TikTok), sans logo officiel ni ressource externe (CSP stricte) ; marque « vérifié » sur chaque connexion. |
-| 4.2 | identique | Lien vers le profil externe quand le service en a un (pas Epic, Battle.net, TikTok ni Riot). |
-| 4.3 | identique | Bouton « Copier le BattleTag » (et « Copier le Riot ID »), annonce polie au lecteur d’écran. |
-| 4.4 | identique | Tout lien de connexion passe par la fenêtre « Vous quittez rcord » (`guardMaskedLink`), au-dessus du profil complet et des paramètres. |
+| 4.2 | adapté à rcord | Comportement de Discord non confirmé ([NC]) : lien vers le profil externe quand le service en a un (pas Epic, Battle.net, TikTok ni Riot), construit par le serveur depuis un identifiant validé. |
+| 4.3 | adapté à rcord | Comportement de Discord non confirmé ([NC]) : rcord ajoute un bouton « Copier le BattleTag » (comme « Copier le Riot ID » de J49), avec annonce polie au lecteur d’écran ; initiative du jalon, Battle.net n’ayant pas de profil public à ouvrir. |
+| 4.4 | adapté à rcord | Avertissement de Discord non confirmé pour les connexions ([NC]) : rcord fait passer tout lien de connexion par la fenêtre « Vous quittez rcord » (`guardMaskedLink`), au-dessus du profil complet et des paramètres, comme les liens masqués des messages. |
 | 5.1 | adapté à rcord | Pas de réglage « amis seulement » dédié : les connexions ne sont visibles que de soi, des amis et des membres d’un serveur commun (règle du profil complet de rcord). |
-| 5.2 | adapté à rcord | Le mode streamer ne masque pas les connexions du profil : comportement de Discord non confirmé ([NC]) ; aucun jeton ni identifiant externe n’est jamais affiché aux autres. |
+| 5.2 | non fait | Le mode streamer de rcord ne masque pas les connexions du profil (hors consigne J57 ; masquage chez Discord non confirmé) ; inscrit en section 11. Aucun jeton ni identifiant externe n’est jamais affiché aux autres. |
 | 5.3 | identique | Aucune route d’administration ne montre les connexions ni leurs jetons. |
 | 5.4 | adapté à rcord | Aucune application tierce ne lit les connexions (pas de portée `connections`) : choix de confidentialité d’une instance auto-hébergée. |
 | 5.5 | identique | Aucune donnée n’est transmise à un tiers. |
@@ -152,5 +152,5 @@ Provenance : [L] page officielle lue, [E] extrait d'une page officielle par mote
 | 7.2 | adapté à rcord | Rien chez Discord ; rcord : boutons nommés, `aria-expanded` et `aria-controls` des tiroirs, filtres `aria-pressed`, focus piégé dans les fenêtres, Échap, mouvement réduit, 0 défaut axe critique ou grave sur 6 thèmes × 3 tailles. |
 | 8.1 | non fait | Voir 1.7. |
 | 8.2 | non fait | Pour Spotify seulement : le statut ignore encore « Partager l’activité sur les serveurs » (SEC-053, ouvert, section 11). Sans objet pour les fournisseurs de J57, qui n’ont pas d’activité. |
-| 8.3 | adapté à rcord | Voir 5.2. |
+| 8.3 | non fait | Voir 5.2. |
 | 8.4 | adapté à rcord | L’export des données personnelles contient les connexions, sans jeton ni clé DPoP. |

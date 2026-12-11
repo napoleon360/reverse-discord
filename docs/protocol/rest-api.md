@@ -1461,7 +1461,7 @@ Nouveaux codes : 40087 jonction vocale refusée à un robot, 40088 trop de robot
 
 ## Connexions vérifiées (J46b)
 
-Les comptes d’autres services ne se saisissent plus à la main : chaque connexion est prouvée par le service lui-même. Fournisseurs : `github` (OAuth 2.0 avec PKCE `S256`), `spotify` (OAuth 2.0 avec PKCE `S256`, sans secret client), `twitch` (OAuth 2.0 avec secret client, sans PKCE faute de prise en charge documentée), `steam` (OpenID 2.0) et `domain` (enregistrement DNS TXT ou fichier `.well-known`).
+Les comptes d’autres services ne se saisissent plus à la main : chaque connexion est prouvée par le service lui-même. Fournisseurs : `github` (OAuth 2.0 avec PKCE `S256`), `spotify` (OAuth 2.0 avec PKCE `S256`, sans secret client), `twitch` (OAuth 2.0 avec secret client ; sans PKCE en J46b, avec PKCE `S256` depuis J57), `steam` (OpenID 2.0) et `domain` (enregistrement DNS TXT ou fichier `.well-known`).
 
 ### Disponibilité
 

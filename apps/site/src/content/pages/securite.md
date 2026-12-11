@@ -77,7 +77,7 @@ Aucune faille critique : pas de prise de contrôle de compte sans prérequis, pa
 | Moyenne | 16 | 16 |
 | Faible | 29 | voir ci-dessous |
 | Informationnelle | 19 | voir ci-dessous |
-| **Total** | **66** | **46** |
+| **Total** | **66** | **48** |
 
 Les deux constats de sévérité haute, corrigés et verrouillés par des tests :
 
@@ -86,11 +86,10 @@ Les deux constats de sévérité haute, corrigés et verrouillés par des tests 
 
 ### Constats encore ouverts
 
-Vingt constats faibles ou informationnels restent ouverts : SEC-024, 032, 036, 040, 044, 048, 050, 051, 053 à 062, 064 et 065. Les plus utiles à connaître :
+SEC-024 (lien de départ de connexion transmissible) et SEC-055 (jetons OAuth non liés à leur colonne) sont corrigés depuis J57. Dix-huit constats faibles ou informationnels restent ouverts : SEC-032, 036, 040, 044, 048, 050, 051, 053, 054, 056 à 062, 064 et 065. Les plus utiles à connaître :
 
 | Constat | Ce que cela veut dire pour vous |
 | --- | --- |
-| SEC-024 | Un lien de départ de connexion de compte transmis à quelqu’un d’autre peut lier son compte externe au vôtre. N’ouvrez pas un lien de connexion reçu d’un tiers. |
 | SEC-044 | Clé privée E2EE extractible, sans confidentialité persistante. |
 | SEC-048 | Le texte déchiffré d’une conversation secrète peut déclencher des requêtes vers le serveur. |
 | SEC-050 | Un thème CSS importé peut dessiner une fausse invite. N’importez que des thèmes que vous avez lus. |

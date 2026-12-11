@@ -49,5 +49,5 @@ RCORD_OAUTH_GITHUB_CLIENT_SECRET=<Client secret>
 | Symptôme | Cause et remède |
 | --- | --- |
 | GitHub répond `redirect_uri_mismatch` | L’« Authorization callback URL » ne vaut pas exactement `{{origin}}/api/v1/connections/github/callback`. |
-| La tuile reste « Non configuré » | L’identifiant ou le secret est vide, ou `RCORD_OAUTH_ENC_KEY` manque. |
+| GitHub n’apparaît pas dans la grille | L’identifiant ou le secret est vide, ou `RCORD_OAUTH_ENC_KEY` manque. |
 | Le retour échoue avec un `state` refusé | Le flux a été terminé dans un autre navigateur, ou après 10 minutes : relancez depuis Paramètres → Connexions. |

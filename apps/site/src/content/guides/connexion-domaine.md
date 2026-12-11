@@ -60,6 +60,6 @@ curl -s https://exemple.fr/.well-known/rcord-verification.txt
 
 | Symptôme | Cause et remède |
 | --- | --- |
-| La tuile du domaine est « Non configuré » | Aucun résolveur : posez `RCORD_DNS_RESOLVER`. |
+| Le domaine n’apparaît pas dans la grille | Aucun résolveur : posez `RCORD_DNS_RESOLVER`. |
 | La vérification échoue alors que l’enregistrement existe | La propagation DNS n’est pas terminée, ou le TXT est posé sur le domaine nu au lieu de `_rcord.<domaine>`. |
 | Le fichier `.well-known` est refusé | Il est servi en HTTP, sur un autre port que 443, dépasse 4 Kio ou contient autre chose que la ligne attendue. |

@@ -6,7 +6,7 @@ order: 4
 summary: Enregistrer une application sur la console Twitch, en client confidentiel, sans aucune portée.
 ---
 
-rcord relie un compte Twitch par OAuth 2.0 avec un secret client. Twitch ne propose pas PKCE pour ce flux : c’est le seul fournisseur OAuth de rcord sans PKCE. Aucune portée n’est demandée ; seul le profil public est lu (`https://api.twitch.tv/helix/users`).
+rcord relie un compte Twitch par OAuth 2.0 avec un secret client, plus PKCE `S256` depuis J57. Aucune portée n’est demandée ; seul le profil public est lu (`https://api.twitch.tv/helix/users`).
 
 ## Prérequis
 
@@ -51,5 +51,5 @@ RCORD_OAUTH_TWITCH_CLIENT_SECRET=<Client Secret>
 | --- | --- |
 | « redirect_mismatch » | L’adresse de « OAuth Redirect URLs » diffère de `{{origin}}/api/v1/connections/twitch/callback`. |
 | Impossible d’enregistrer l’application | La double authentification n’est pas activée sur le compte Twitch. |
-| La tuile reste « Non configuré » | Le secret est vide : Twitch exige l’identifiant et le secret. |
+| Twitch n’apparaît pas dans la grille | Le secret est vide : Twitch exige l’identifiant et le secret. |
 | « Générer un nouveau secret » a cassé la connexion | Un nouveau secret invalide l’ancien : mettez à jour `RCORD_OAUTH_TWITCH_CLIENT_SECRET` et redémarrez. |

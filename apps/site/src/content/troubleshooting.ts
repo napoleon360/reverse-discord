@@ -142,7 +142,7 @@ export const TROUBLES: Trouble[] = [
 	{
 		id: 'non-configure',
 		area: 'Connexions',
-		symptom: 'Une tuile affiche « Non configuré »',
+		symptom: 'Un service manque dans la grille « Ajouter une connexion »',
 		cause: 'RCORD_PUBLIC_URL, RCORD_OAUTH_ENC_KEY ou les identifiants du fournisseur manquent.',
 		fix: 'Posez les variables du fournisseur, puis redémarrez rcord-server.',
 		link: { href: '/guides/oauth', label: 'Connexions de comptes' }

@@ -66,6 +66,6 @@ RCORD_OAUTH_RIOT_REGION=europe
 | Symptôme | Cause et remède |
 | --- | --- |
 | Le serveur refuse de démarrer | `RCORD_OAUTH_RIOT_REGION` ne vaut ni `europe`, ni `americas`, ni `asia`. |
-| La tuile reste « Non configuré » | L’identifiant ou le secret manque, ou `RCORD_OAUTH_ENC_KEY` est vide. |
+| Riot Games n’apparaît pas dans la grille | L’identifiant ou le secret manque, ou `RCORD_OAUTH_ENC_KEY` est vide. |
 | Riot refuse l’adresse de retour | Elle n’a pas été enregistrée à l’identique, ou son origine diffère de `RCORD_PUBLIC_URL`. |
 | `invalid_client` au point de jeton | L’application n’est pas réglée en « Client Secret Basic ». |

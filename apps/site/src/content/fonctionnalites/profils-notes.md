@@ -53,7 +53,7 @@ Avec une connexion Spotify vérifiée, « Afficher Spotify comme statut » montr
 
 ## Comptes liés
 
-GitHub, Spotify, Twitch, Steam, Riot Games et un nom de domaine, chacun prouvé par le service lui-même. Une tuile « Non configuré » signifie que l’administrateur n’a pas déclaré l’application : voir [Connexions de comptes](/guides/oauth).
+GitHub, Spotify, Twitch, Steam, Riot Games, YouTube, Bluesky, Reddit, Epic Games, Battle.net, Roblox, X, TikTok, AniList et un nom de domaine, chacun prouvé par le service lui-même. La grille ne montre que les services que l’administrateur a activés : voir [Connexions de comptes](/guides/oauth).
 
 ## Vos données
 

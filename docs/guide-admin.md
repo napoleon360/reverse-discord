@@ -98,9 +98,9 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 | `RCORD_OAUTH_ENC_KEY` | vide (tirée au hasard par `install-pi.sh` depuis J46b) | vide ou 32 octets au moins (`openssl rand -hex 32`), contrôlée comme les autres secrets au démarrage ; source (HKDF-SHA256) de la clé AES-256-GCM des jetons OAuth, de la clé DPoP de Bluesky et de la clé HMAC des `state`. Vide : tous les fournisseurs OAuth 2.0 et Bluesky indisponibles (aucun jeton n’est jamais gardé en clair), Steam et domaine restent possibles |
 | `RCORD_OAUTH_GITHUB_CLIENT_ID`, `RCORD_OAUTH_GITHUB_CLIENT_SECRET` | vides | J46b : application OAuth GitHub (PKCE `S256`) |
 | `RCORD_OAUTH_SPOTIFY_CLIENT_ID` | vide | J46b : application Spotify (PKCE `S256`, sans secret ; `RCORD_OAUTH_SPOTIFY_CLIENT_SECRET` est lu mais inutile) |
-| `RCORD_OAUTH_TWITCH_CLIENT_ID`, `RCORD_OAUTH_TWITCH_CLIENT_SECRET` | vides | J46b : application Twitch (secret client, pas de PKCE) |
+| `RCORD_OAUTH_TWITCH_CLIENT_ID`, `RCORD_OAUTH_TWITCH_CLIENT_SECRET` | vides | J46b : application Twitch (secret client ; PKCE `S256` en plus depuis J57) |
 | `RCORD_OAUTH_STEAM_CLIENT_SECRET` | vide | J46b : clé Web API Steam (pseudo et date de création) ; Steam OpenID n’a pas d’identifiant client |
-| `RCORD_OAUTH_RIOT_CLIENT_ID`, `RCORD_OAUTH_RIOT_CLIENT_SECRET` | vides | J49 : application Riot Sign On (RSO) approuvée par Riot (secret client envoyé en HTTP Basic, PKCE `S256`) ; vides, Riot Games reste « Non configuré » |
+| `RCORD_OAUTH_RIOT_CLIENT_ID`, `RCORD_OAUTH_RIOT_CLIENT_SECRET` | vides | J49 : application Riot Sign On (RSO) approuvée par Riot (secret client envoyé en HTTP Basic, PKCE `S256`) ; vides, Riot Games n’est pas proposé |
 | `RCORD_OAUTH_RIOT_REGION` | `europe` | J49 : grappe de l’API Account de Riot lue pour le Riot ID (`europe`, `americas` ou `asia` ; vide ou espaces valent `europe`, toute autre valeur arrête le démarrage) |
 | `RCORD_OAUTH_YOUTUBE_CLIENT_ID`, `RCORD_OAUTH_YOUTUBE_CLIENT_SECRET` | vides | J57 : client OAuth « Application Web » de Google Cloud, YouTube Data API v3 activée (section 16.2) |
 | `RCORD_OAUTH_REDDIT_CLIENT_ID`, `RCORD_OAUTH_REDDIT_CLIENT_SECRET` | vides | J57 : application Reddit de type « web app » (secret envoyé en HTTP Basic) |

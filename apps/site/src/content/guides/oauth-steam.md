@@ -46,7 +46,7 @@ RCORD_OAUTH_STEAM_CLIENT_SECRET=<clé Web API Steam>
 
 | Symptôme | Cause et remède |
 | --- | --- |
-| La tuile reste « Non configuré » | `RCORD_OAUTH_STEAM_CLIENT_SECRET` ou `RCORD_PUBLIC_URL` est vide. |
+| Steam n’apparaît pas dans la grille | `RCORD_OAUTH_STEAM_CLIENT_SECRET` ou `RCORD_PUBLIC_URL` est vide. |
 | Steam refuse de délivrer une clé | Le compte Steam est limité : utilisez un compte qui a déjà effectué un achat. |
 | Le retour échoue | L’assertion n’a pas été confirmée par Steam, ou le flux a été repris depuis un autre navigateur : relancez depuis Paramètres → Connexions. |
 | Le pseudo n’apparaît pas | La clé Web API est invalide ou révoquée : régénérez-la sur la même page. |
