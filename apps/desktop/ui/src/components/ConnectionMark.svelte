@@ -12,7 +12,8 @@
 
 <span
   class="mark"
-  style:background-color={info.color}
+  class:adaptive={info.color === null}
+  style:background-color={info.color ?? undefined}
   style:width={tile}
   style:height={tile}
   aria-hidden="true"
@@ -42,5 +43,9 @@
     justify-content: center;
     border-radius: var(--rcord-radius-md, 8px);
     color: #fff;
+  }
+  .mark.adaptive {
+    background-color: var(--rcord-text-strong);
+    color: var(--rcord-bg-primary);
   }
 </style>

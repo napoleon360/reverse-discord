@@ -39,7 +39,6 @@
   import { joinCall } from "../lib/voiceDock";
   import ActivityCard from "./ActivityCard.svelte";
   import Icon from "./Icon.svelte";
-  import ProfileConnections from "./ProfileConnections.svelte";
   import RcordBadge from "./RcordBadge.svelte";
 
   type Props = { target: FullProfileTarget; onclose: () => void };
@@ -610,12 +609,20 @@
               </ul>
             </section>
           {/if}
-          <ProfileConnections
-            raw={details?.connections ?? []}
-            self={self}
-            onadd={self ? addConnection : undefined}
-            testid="full-profile-connections"
-          />
+          {#if (details?.connections.length ?? 0) > 0 || self}
+            {#await import("./ProfileConnections.svelte") then loaded}
+              <loaded.default
+                raw={details?.connections ?? []}
+                self={self}
+                onadd={self ? addConnection : undefined}
+                testid="full-profile-connections"
+              />
+            {:catch}
+              <p class="ui-empty" data-testid="full-profile-connections-offline">
+                Les connexions ne peuvent pas s'afficher hors ligne.
+              </p>
+            {/await}
+          {/if}
           {#if !self && !official}
             <section>
               <label class="note">

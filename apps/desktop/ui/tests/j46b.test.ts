@@ -36,14 +36,30 @@ const OWN = {
   refreshed_at: 2,
 };
 
-test("the six verified providers are offered, manual ones are gone", () => {
+test("the verified providers are offered in the server order, manual ones are gone", () => {
   assert.deepEqual(
     PROVIDERS.map((provider) => provider.id),
-    ["github", "spotify", "twitch", "steam", "riot", "domain"],
+    [
+      "github",
+      "spotify",
+      "twitch",
+      "steam",
+      "riot",
+      "youtube",
+      "bluesky",
+      "reddit",
+      "epic",
+      "battlenet",
+      "roblox",
+      "x",
+      "tiktok",
+      "anilist",
+      "domain",
+    ],
   );
   for (const provider of PROVIDERS) {
     assert.ok(provider.paths.length > 0, provider.id);
-    assert.match(provider.color, /^#[0-9a-f]{6}$/);
+    assert.ok(provider.color === null || /^#[0-9a-f]{6}$/.test(provider.color), provider.id);
   }
   assert.match(unavailableHint("github"), /pas configuré sur ce serveur/);
   assert.match(unavailableHint("domain"), /résolveur DNS/);

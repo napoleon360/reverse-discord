@@ -11,10 +11,10 @@ use rcord_proto::ids::{Snowflake, SnowflakeGenerator, UserId};
 use rcord_server::auth::vault::TotpVault;
 use rcord_server::config::{Config, HttpPolicy};
 use rcord_server::connections::dns::{encode_answer, question_of, Record, Resolver};
-use rcord_server::connections::{token_aad, ConnectionService, Credentials, RiotRegion};
+use rcord_server::connections::{Column, ConnectionService, Credentials, RiotRegion};
 use rcord_server::state::AppState;
 use rcord_server::storage::unfurl::{Network, Outbound};
-use reqwest::header::{CONTENT_SECURITY_POLICY, COOKIE, LOCATION, SET_COOKIE};
+use reqwest::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, COOKIE, SET_COOKIE};
 use reqwest::{Client, Method, StatusCode, Url};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -196,8 +196,7 @@ fn code_ok(fake: &mut Fake, code: &str, verifier: Option<&str>) -> bool {
     }
     match (code.strip_prefix("ok."), verifier) {
         (Some(challenge), Some(verifier)) => s256(verifier) == challenge,
-        (Some(challenge), None) => challenge == "no-pkce",
-        (None, _) => false,
+        _ => false,
     }
 }
 
@@ -342,7 +341,7 @@ async fn twitch_token(
     match field("grant_type") {
         Some("authorization_code") => {
             let code = field("code").unwrap_or_default().to_string();
-            if form.contains_key("code_verifier") || !code_ok(&mut fake, &code, None) {
+            if !code_ok(&mut fake, &code, field("code_verifier")) {
                 return (
                     Code::BAD_REQUEST,
                     Json(json!({ "message": "Invalid authorization code" })),
@@ -859,36 +858,44 @@ impl Harness {
         (status, body, headers)
     }
 
-    async fn begin(&self, account: &Account, provider: &str) -> Flow {
-        let (status, authorized) = self
-            .post(
-                &format!("/users/@me/connections/{provider}/authorize"),
-                account,
-                json!({}),
-            )
-            .await;
-        assert_eq!(status, StatusCode::OK, "authorize {provider}: {authorized}");
-        let start = authorized["url"].as_str().expect("start url").to_string();
-        assert!(
-            start.starts_with(&format!(
-                "{}/api/v1/connections/{provider}/start?ticket=",
-                self.http
-            )),
-            "{start}"
-        );
-        let (status, body, headers) = self.page(&start, None).await;
-        assert_eq!(status, StatusCode::FOUND, "start {provider}: {body}");
-        assert_eq!(
-            headers.get("referrer-policy").and_then(|v| v.to_str().ok()),
-            Some("no-referrer")
-        );
-        let location = Url::parse(
-            headers
-                .get(LOCATION)
-                .and_then(|value| value.to_str().ok())
-                .expect("location"),
+    async fn authorize(
+        &self,
+        account: &Account,
+        provider: &str,
+        body: Value,
+    ) -> (StatusCode, Value, reqwest::header::HeaderMap) {
+        let response = self
+            .client
+            .post(self.url(&format!("/users/@me/connections/{provider}/authorize")))
+            .bearer_auth(&account.token)
+            .json(&body)
+            .send()
+            .await
+            .expect("authorize request");
+        let status = response.status();
+        let headers = response.headers().clone();
+        let text = response.text().await.expect("authorize body");
+        (
+            status,
+            serde_json::from_str(&text).unwrap_or(Value::String(text)),
+            headers,
         )
-        .expect("provider url");
+    }
+
+    async fn begin(&self, account: &Account, provider: &str) -> Flow {
+        let (status, authorized, headers) = self.authorize(account, provider, json!({})).await;
+        assert_eq!(status, StatusCode::OK, "authorize {provider}: {authorized}");
+        assert_eq!(authorized["code_required"], false);
+        assert_eq!(
+            headers.get(CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        let location =
+            Url::parse(authorized["url"].as_str().expect("provider url")).expect("provider url");
+        assert!(
+            !location.as_str().starts_with(&self.http) && !location.as_str().contains("ticket"),
+            "the provider address carries no transferable ticket: {location}"
+        );
         let set_cookie = headers
             .get(SET_COOKIE)
             .and_then(|value| value.to_str().ok())
@@ -929,10 +936,10 @@ impl Harness {
     }
 
     async fn approve(&self, provider: &str, flow: &Flow) -> (StatusCode, String) {
-        let code = match value_of(&flow.pairs, "code_challenge") {
-            Some(challenge) => format!("ok.{challenge}"),
-            None => "ok.no-pkce".to_string(),
-        };
+        let code = format!(
+            "ok.{}",
+            value_of(&flow.pairs, "code_challenge").expect("PKCE challenge")
+        );
         let query = encoded(&[("code", &code), ("state", &flow.state)]);
         let (status, body, _) = self
             .page(&self.callback(provider, &query), Some(&flow.cookie))
@@ -1103,21 +1110,32 @@ async fn github_flow_links_a_verified_account_with_pkce_and_sealed_tokens() {
     assert_eq!(stored.len(), 1);
     let (access, refresh, user_id, external) = &stored[0];
     let sealed = access.as_deref().expect("sealed access token");
-    assert!(sealed.starts_with("enc1:"), "{sealed}");
+    assert!(sealed.starts_with("enc2:"), "{sealed}");
     assert!(!sealed.contains("plaintext"));
     assert_eq!(refresh, &None);
+    let owner = UserId::from_u64(*user_id as u64);
     let plain = harness
         .state
         .connections
-        .open(
-            &token_aad(
-                UserId::from_u64(*user_id as u64),
-                ConnectionProvider::Github,
-                external,
-            ),
+        .open_token(
+            owner,
+            ConnectionProvider::Github,
+            Column::Access,
+            external,
             sealed,
         )
         .expect("AES-256-GCM opens with the right key and binding");
+    assert_eq!(
+        harness.state.connections.open_token(
+            owner,
+            ConnectionProvider::Github,
+            Column::Refresh,
+            external,
+            sealed,
+        ),
+        None,
+        "an access token cannot be read as a refresh token"
+    );
     assert!(plain.starts_with("gho-access-plaintext-"), "{plain}");
     let other_key = ConnectionService::configure(
         Some(&harness.http),
@@ -1126,12 +1144,11 @@ async fn github_flow_links_a_verified_account_with_pkce_and_sealed_tokens() {
     )
     .expect("other key");
     assert_eq!(
-        other_key.open(
-            &token_aad(
-                UserId::from_u64(*user_id as u64),
-                ConnectionProvider::Github,
-                external
-            ),
+        other_key.open_token(
+            owner,
+            ConnectionProvider::Github,
+            Column::Access,
+            external,
             sealed
         ),
         None
@@ -1142,7 +1159,7 @@ async fn github_flow_links_a_verified_account_with_pkce_and_sealed_tokens() {
     for answer in [&export, &profile, &providers] {
         let text = answer.to_string();
         assert!(!text.contains(&plain), "the token never leaves the server");
-        assert!(!text.contains("enc1:"), "nor its sealed form");
+        assert!(!text.contains("enc2:"), "nor its sealed form");
         assert!(!text.contains(GITHUB_SECRET));
     }
     let raw: Vec<(String,)> = sqlx::query_as(
@@ -1281,32 +1298,23 @@ async fn forged_expired_foreign_and_replayed_states_are_refused() {
     assert_eq!(alice_list, json!([]), "nothing was linked to Alice");
     let (_, bob_list) = harness.get("/users/@me/connections", &bob).await;
     assert_eq!(bob_list.as_array().map(Vec::len), Some(1));
-    let (status, authorized) = harness
-        .post("/users/@me/connections/github/authorize", &alice, json!({}))
+    let twitch_flow = harness.begin(&alice, "twitch").await;
+    let crossed = encoded(&[("code", "ok.x"), ("state", &twitch_flow.state)]);
+    let (status, body, _) = harness
+        .page(
+            &harness.callback("github", &crossed),
+            Some(&twitch_flow.cookie),
+        )
         .await;
-    assert_eq!(status, StatusCode::OK, "{authorized}");
-    let ticket_url = authorized["url"].as_str().expect("url").to_string();
-    let (status, _, _) = harness.page(&ticket_url, None).await;
-    assert_eq!(status, StatusCode::FOUND);
-    let (status, body, _) = harness.page(&ticket_url, None).await;
-    assert_eq!(
-        status,
-        StatusCode::BAD_REQUEST,
-        "a ticket opens one flow only: {body}"
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body.contains("data-outcome=\"invalid\""),
+        "a state is bound to its provider"
     );
-    assert!(body.contains("data-outcome=\"expired\""));
-    let (_, authorized) = harness
-        .post("/users/@me/connections/twitch/authorize", &alice, json!({}))
-        .await;
-    let crossed = authorized["url"]
-        .as_str()
-        .expect("url")
-        .replace("/twitch/start", "/github/start");
-    let (status, _, _) = harness.page(&crossed, None).await;
-    assert_eq!(
-        status,
-        StatusCode::BAD_REQUEST,
-        "a ticket is bound to its provider"
+    let (_, body) = harness.approve("twitch", &twitch_flow).await;
+    assert!(
+        body.contains("data-outcome=\"expired\""),
+        "the crossed attempt consumed the Twitch flow"
     );
     let mut limited = false;
     for _ in 0..12 {
@@ -1703,11 +1711,11 @@ async fn refresh_switches_public_profile_activity_and_unlinking() {
     assert!(after
         .0
         .as_deref()
-        .is_some_and(|token| token.starts_with("enc1:")));
+        .is_some_and(|token| token.starts_with("enc2:")));
     assert!(after
         .1
         .as_deref()
-        .is_some_and(|token| token.starts_with("enc1:")));
+        .is_some_and(|token| token.starts_with("enc2:")));
     for revoked in harness.fake.lock().expect("fake").tokens.values_mut() {
         if revoked.0 == "github" {
             revoked.1 = true;
@@ -1888,16 +1896,15 @@ async fn riot_connection(harness: &Harness, account: &Account) -> Value {
         .expect("riot connection")
 }
 
-fn riot_plain(harness: &Harness, user_id: i64, sealed: &str) -> String {
+fn riot_plain(harness: &Harness, user_id: i64, column: Column, sealed: &str) -> String {
     harness
         .state
         .connections
-        .open(
-            &token_aad(
-                UserId::from_u64(user_id as u64),
-                ConnectionProvider::Riot,
-                RIOT_PUUID,
-            ),
+        .open_token(
+            UserId::from_u64(user_id as u64),
+            ConnectionProvider::Riot,
+            column,
+            RIOT_PUUID,
             sealed,
         )
         .expect("the sealed Riot token opens with its binding")
@@ -1986,13 +1993,16 @@ async fn riot_rso_flow_links_the_riot_id_with_pkce_sealed_tokens_and_refresh() {
         .expect("sealed refresh token")
         .to_string();
     for sealed in [&sealed_access, &sealed_refresh] {
-        assert!(sealed.starts_with("enc1:"), "{sealed}");
+        assert!(sealed.starts_with("enc2:"), "{sealed}");
         assert!(!sealed.contains("plaintext") && !sealed.contains("eyJ"));
     }
-    let plain_access = riot_plain(&harness, *user_id, &sealed_access);
+    let plain_access = riot_plain(&harness, *user_id, Column::Access, &sealed_access);
     assert!(plain_access.starts_with("eyJ"), "{plain_access}");
     assert!(plain_access.len() > 700);
-    assert!(riot_plain(&harness, *user_id, &sealed_refresh).contains("riot-refresh-plaintext"));
+    assert!(
+        riot_plain(&harness, *user_id, Column::Refresh, &sealed_refresh)
+            .contains("riot-refresh-plaintext")
+    );
     let expires: (Option<i64>,) =
         sqlx::query_as("SELECT token_expires_at FROM user_connections WHERE provider = 'riot'")
             .fetch_one(&harness.state.db.pool)
@@ -2006,7 +2016,7 @@ async fn riot_rso_flow_links_the_riot_id_with_pkce_sealed_tokens_and_refresh() {
     for answer in [&own, &providers, &seen] {
         let text = answer.to_string();
         assert!(!text.contains("plaintext") && !text.contains("eyJ"));
-        assert!(!text.contains("enc1:"));
+        assert!(!text.contains("enc2:"));
         assert!(!text.contains(RIOT_SECRET));
     }
     let public_riot = seen["details"]["connections"]
@@ -2048,13 +2058,18 @@ async fn riot_rso_flow_links_the_riot_id_with_pkce_sealed_tokens_and_refresh() {
     let new_refresh = rotated.1.expect("new refresh token");
     assert_ne!(new_access, sealed_access, "a fresh sealed access token");
     assert_ne!(new_refresh, sealed_refresh, "the rotated refresh token");
-    assert!(new_access.starts_with("enc1:") && new_refresh.starts_with("enc1:"));
+    assert!(new_access.starts_with("enc2:") && new_refresh.starts_with("enc2:"));
     assert!(!harness
         .fake
         .lock()
         .expect("fake")
         .refreshes
-        .contains_key(&riot_plain(&harness, *user_id, &sealed_refresh)));
+        .contains_key(&riot_plain(
+            &harness,
+            *user_id,
+            Column::Refresh,
+            &sealed_refresh
+        )));
     loop {
         let update = next_dispatch(&mut socket, "USER_CONNECTIONS_UPDATE").await;
         if update["connections"]
@@ -2174,14 +2189,10 @@ async fn unconfigured_providers_are_reported_and_refused() {
         .collect();
     assert_eq!(
         listed,
-        [
-            ("github".to_string(), false),
-            ("spotify".to_string(), false),
-            ("twitch".to_string(), false),
-            ("steam".to_string(), false),
-            ("riot".to_string(), false),
-            ("domain".to_string(), false),
-        ]
+        ConnectionProvider::ALL
+            .iter()
+            .map(|provider| (provider.as_str().to_string(), false))
+            .collect::<Vec<_>>()
     );
     for provider in ["github", "spotify", "twitch", "steam", "riot"] {
         let (status, body) = harness
@@ -2206,8 +2217,11 @@ async fn unconfigured_providers_are_reported_and_refused() {
                 None,
             )
             .await;
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{provider}");
-        assert!(page.contains("data-outcome=\"unavailable\""));
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "{provider}: the ticket start page is gone: {page}"
+        );
     }
     for unknown in ["myspace", "domain"] {
         let (status, _) = harness

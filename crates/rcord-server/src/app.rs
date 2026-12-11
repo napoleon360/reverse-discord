@@ -93,6 +93,14 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     }
     state.connections = Arc::new(crate::connections::ConnectionService::from_env()?);
     report_connections(&state.connections);
+    match crate::connections::link::reseal_legacy(&state).await {
+        Ok((0, 0)) => {}
+        Ok((upgraded, unreadable)) => info!(
+            upgraded,
+            unreadable, "connection tokens resealed with their column-bound encryption context"
+        ),
+        Err(error) => warn!(%error, "connection tokens could not be resealed"),
+    }
     state.engines = Arc::new(crate::activities::games::bots::BotService::detect().await);
     state.activities.set_engines(state.engines.engines());
     let system_id = crate::system::ensure(&state).await?;
@@ -249,13 +257,19 @@ fn report_connections(service: &crate::connections::ConnectionService) {
         available = available.join(","),
         unavailable = service.missing().join(","),
         riot_region = service.riot_region.as_str(),
+        battlenet_region = service.battlenet_region.as_str(),
         "verified account connections"
     );
     if service.public_url().is_none() {
-        warn!("{} is not set: GitHub, Spotify, Twitch, Steam and Riot Games connections stay unavailable (no OAuth callback address)", crate::connections::PUBLIC_URL_VAR);
+        warn!("{} is not set: every OAuth and Bluesky connection stays unavailable (no callback address)", crate::connections::PUBLIC_URL_VAR);
     }
     if !service.seals() {
-        warn!("{} is not set: GitHub, Spotify, Twitch and Riot Games connections stay unavailable (their tokens are only stored encrypted)", crate::connections::ENC_KEY_VAR);
+        warn!("{} is not set: every OAuth and Bluesky connection stays unavailable (their tokens are only stored encrypted)", crate::connections::ENC_KEY_VAR);
+    }
+    if service.bluesky_enabled
+        && !service.available(rcord_proto::connections::ConnectionProvider::Bluesky)
+    {
+        warn!("{} is true but Bluesky needs an https:// {} and {}: the Bluesky connection stays unavailable", crate::connections::atproto::BLUESKY_ENABLED_VAR, crate::connections::PUBLIC_URL_VAR, crate::connections::ENC_KEY_VAR);
     }
     if service.dns.server().is_none() {
         warn!("{} is not set and /etc/resolv.conf names no resolver: domain verification stays unavailable", crate::connections::dns::RESOLVER_VAR);
@@ -595,12 +609,12 @@ pub fn router(state: AppState) -> Router {
         ));
     routes = routes
         .route(
-            crate::connections::START_ROUTE,
-            get(api::connections::start_page),
-        )
-        .route(
             crate::connections::CALLBACK_ROUTE,
             get(api::connections::callback_page),
+        )
+        .route(
+            crate::connections::atproto::CLIENT_METADATA_ROUTE,
+            get(api::connections::client_metadata),
         );
     if http.ui_dir.is_some() {
         routes = routes.route(

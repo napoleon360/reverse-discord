@@ -115,7 +115,7 @@ async fn migration_0057_keeps_every_existing_cosmetic_and_grants_the_soundboard(
     let directory = scratch("migration");
     let db = migrated_from_0056(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 57);
+    assert_eq!(crate::pool::latest_migration(), 58);
     let alice = users::cosmetics_of(pool, ALICE).await.expect("alice");
     assert_eq!(alice.avatar_decoration.as_deref(), Some("kitsune"));
     assert_eq!(alice.profile_effect.as_deref(), Some("fireflies"));

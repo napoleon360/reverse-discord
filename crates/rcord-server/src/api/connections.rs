@@ -1,31 +1,33 @@
 use crate::auth::AuthUser;
+use crate::connections::link::{self, Linked, Persisted, FLOW_DPOP_PURPOSE};
 use crate::connections::page::{self, Outcome};
-use crate::connections::providers::{self, Failure, Identity};
+use crate::connections::providers::{self, Failure};
 use crate::connections::{
-    activity, cookie_value, digest, domain, random_token, same_digest, steam, token_aad,
-    ConnectionService,
+    activity, atproto, claim_code, cookie_value, digest, domain, flow_aad, random_token,
+    same_digest, steam, ConnectionService,
 };
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::middleware::rate_limit::connection_page_admitted;
 use crate::state::AppState;
 use axum::extract::{Path, Request, State};
-use axum::http::header::{CACHE_CONTROL, LOCATION, REFERRER_POLICY, SET_COOKIE};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, SET_COOKIE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use rcord_db::repos::connections::{self, NewConnection, Saved, StoredConnection, Tokens};
+use rcord_db::repos::connections::{self, NewFlow, StoredConnection};
 use rcord_proto::connections::{
-    domain_record_name, domain_record_value, domain_well_known_url, is_verification_token,
-    validated_domain, AuthorizeConnectionResponse, ConnectionMetadata, ConnectionProvider,
+    account_hint, claim_code_display, claim_code_text, domain_record_name, domain_record_value,
+    domain_well_known_url, validated_domain, AuthorizeConnectionRequest,
+    AuthorizeConnectionResponse, CompleteConnectionRequest, ConnectionMetadata, ConnectionProvider,
     ConnectionProviderInfo, DomainChallenge, DomainChallengeRequest, DomainMethod,
     DomainVerifyRequest, ProviderMethod, UpdateConnectionRequest, UserConnection,
-    UserConnectionsUpdate, CONNECTIONS_LIMIT, CONNECTIONS_LIMIT_CODE, CONNECTION_REVOKED,
-    CONNECTION_REVOKED_CODE, DOMAIN_CHALLENGE_MISSING, DOMAIN_CHALLENGE_MISSING_CODE,
-    DOMAIN_CHALLENGE_TTL_SECS, DOMAIN_INVALID_CODE, DOMAIN_REFUSED, DOMAIN_REFUSED_CODE,
-    DOMAIN_UNVERIFIED, DOMAIN_UNVERIFIED_CODE, OAUTH_STATE_TTL_SECS, OAUTH_TICKET_TTL_SECS,
-    USER_CONNECTIONS_UPDATE,
+    UserConnectionsUpdate, CLAIM_INVALID, CLAIM_INVALID_CODE, CONNECTIONS_LIMIT,
+    CONNECTIONS_LIMIT_CODE, CONNECTION_REVOKED, CONNECTION_REVOKED_CODE, DOMAIN_CHALLENGE_MISSING,
+    DOMAIN_CHALLENGE_MISSING_CODE, DOMAIN_CHALLENGE_TTL_SECS, DOMAIN_INVALID_CODE, DOMAIN_REFUSED,
+    DOMAIN_REFUSED_CODE, DOMAIN_UNVERIFIED, DOMAIN_UNVERIFIED_CODE, HANDLE_INVALID_CODE,
+    OAUTH_CLAIM_TTL_SECS, OAUTH_STATE_TTL_SECS, USER_CONNECTIONS_UPDATE,
 };
 use rcord_proto::ids::{ConnectionId, Snowflake, UserId};
 use rcord_proto::ProtoError;
@@ -35,6 +37,8 @@ use tracing::{info, warn};
 
 const AUTHORIZE_LIMIT: u32 = 10;
 const AUTHORIZE_WINDOW: Duration = Duration::from_secs(600);
+const COMPLETE_LIMIT: u32 = 10;
+const COMPLETE_WINDOW: Duration = Duration::from_secs(600);
 const CHALLENGE_LIMIT: u32 = 20;
 const CHALLENGE_WINDOW: Duration = Duration::from_secs(600);
 const VERIFY_LIMIT: u32 = 10;
@@ -46,11 +50,13 @@ const UPDATE_WINDOW: Duration = Duration::from_secs(60);
 const QUERY_MAX_CHARS: usize = 8 * 1024;
 const CODE_MAX_CHARS: usize = 2048;
 const NONCE_CHARS: usize = 43;
+const REVOKE_BUDGET: Duration = Duration::from_secs(5);
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/connections/providers", get(providers_list))
         .route("/users/@me/connections", get(list))
+        .route("/users/@me/connections/complete", post(complete))
         .route(
             "/users/@me/connections/domain/challenge",
             post(domain_challenge),
@@ -116,15 +122,44 @@ pub async fn list(
     Ok(Json(own_view(&state, user.id).await?))
 }
 
+fn atproto_refusal(failure: atproto::AtFailure) -> AppError {
+    match failure {
+        atproto::AtFailure::Unresolved => refused(
+            rcord_proto::connections::HANDLE_UNRESOLVED_CODE,
+            rcord_proto::connections::HANDLE_UNRESOLVED,
+        ),
+        atproto::AtFailure::Unconfigured => AppError::Unavailable,
+    }
+}
+
 pub async fn authorize(
     State(state): State<AppState>,
     user: AuthUser,
     Path(target): Path<String>,
-) -> AppResult<Json<AuthorizeConnectionResponse>> {
+    Json(body): Json<AuthorizeConnectionRequest>,
+) -> AppResult<Response> {
     let provider = ConnectionProvider::parse(&target)
         .filter(|provider| provider.method() != ProviderMethod::Domain)
         .ok_or(AppError::NotFound)?;
-    if !state.connections.available(provider) {
+    let hint = match (provider.method(), body.handle.as_deref()) {
+        (ProviderMethod::Atproto, Some(raw)) => {
+            Some(account_hint(raw).map_err(|message| refused(HANDLE_INVALID_CODE, message))?)
+        }
+        (ProviderMethod::Atproto, None) => {
+            return Err(refused(
+                HANDLE_INVALID_CODE,
+                rcord_proto::connections::HANDLE_INVALID,
+            ))
+        }
+        (_, Some(_)) => {
+            return Err(AppError::BadRequest(
+                "only a Bluesky connection takes a handle".into(),
+            ))
+        }
+        (_, None) => None,
+    };
+    let service = &state.connections;
+    if !service.available(provider) {
         return Err(AppError::Unavailable);
     }
     state.throttle(
@@ -133,25 +168,71 @@ pub async fn authorize(
         AUTHORIZE_WINDOW,
     )?;
     let at = now();
-    let ticket = random_token();
-    let expires_at = at + OAUTH_TICKET_TTL_SECS;
+    let nonce = random_token();
+    let binding = random_token();
+    let expires_at = at + OAUTH_STATE_TTL_SECS;
+    let signed = service.signed_state(&nonce, user.id, provider, expires_at);
+    let verifier = service.pkce_verifier(&nonce);
+    let (url, dpop_key, session) = match (provider.method(), hint) {
+        (ProviderMethod::Atproto, Some(hint)) => {
+            let started = atproto::begin(&state, &hint, &signed, &verifier)
+                .await
+                .map_err(atproto_refusal)?;
+            let sealed = service
+                .seal(
+                    &flow_aad(user.id, provider, FLOW_DPOP_PURPOSE),
+                    &started.dpop_key,
+                )
+                .map_err(|_| AppError::Unavailable)?;
+            (started.url, Some(sealed), Some(started.session))
+        }
+        (ProviderMethod::Openid, _) => (
+            steam::login_url(service, &signed).ok_or(AppError::Unavailable)?,
+            None,
+            None,
+        ),
+        _ => (
+            providers::authorize_url(service, provider, &signed, &verifier)
+                .ok_or(AppError::Unavailable)?,
+            None,
+            None,
+        ),
+    };
+    let binding_hash = digest(&binding);
     if !connections::open_flow(
         &state.db.pool,
-        user.id,
-        provider,
-        &digest(&ticket),
-        expires_at,
-        at,
+        NewFlow {
+            user_id: user.id,
+            provider,
+            state_hash: &digest(&nonce),
+            binding_hash: (!body.desktop).then_some(&binding_hash[..]),
+            desktop: body.desktop,
+            dpop_key: dpop_key.as_deref(),
+            session: session.as_deref(),
+            expires_at,
+            now: at,
+        },
     )
     .await?
     {
         return Err(AppError::TooManyRequests);
     }
-    let url = state
-        .connections
-        .start_url(provider, &ticket)
-        .ok_or(AppError::Unavailable)?;
-    Ok(Json(AuthorizeConnectionResponse { url, expires_at }))
+    let mut response = Json(AuthorizeConnectionResponse {
+        url,
+        expires_at,
+        code_required: body.desktop,
+    })
+    .into_response();
+    let headers = response.headers_mut();
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if !body.desktop {
+        if let Ok(cookie) =
+            HeaderValue::from_str(&service.binding_cookie(provider, &binding, OAUTH_STATE_TTL_SECS))
+        {
+            headers.append(SET_COOKIE, cookie);
+        }
+    }
+    Ok(response)
 }
 
 fn query_pairs(request: &Request) -> Option<Vec<(String, String)>> {
@@ -163,7 +244,7 @@ fn query_pairs(request: &Request) -> Option<Vec<(String, String)>> {
     Some(url.query_pairs().into_owned().collect())
 }
 
-fn single<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
+pub fn single<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     let mut found = pairs.iter().filter(|(key, _)| key == name);
     let first = found.next()?;
     found.next().is_none().then_some(first.1.as_str())
@@ -177,112 +258,47 @@ fn label_of(raw: &str) -> &'static str {
     ConnectionProvider::parse(raw).map_or("ce service", ConnectionProvider::label)
 }
 
-pub async fn start_page(
-    State(state): State<AppState>,
-    Path(raw): Path<String>,
-    request: Request,
-) -> Response {
-    let label = label_of(&raw);
-    if !connection_page_admitted(&state, &request) {
-        return page::respond(Outcome::TooManyRequests, label, None, None);
-    }
-    let Some(provider) = page_provider(&raw) else {
-        return page::respond(Outcome::Invalid, label, None, None);
-    };
-    let service = &state.connections;
-    if !service.available(provider) {
-        return page::respond(Outcome::Unavailable, label, None, None);
-    }
-    let Some(ticket) = query_pairs(&request)
-        .as_deref()
-        .and_then(|pairs| single(pairs, "ticket").map(str::to_string))
-        .filter(|ticket| is_verification_token(ticket))
-    else {
-        return page::respond(Outcome::Invalid, label, None, None);
-    };
-    let at = now();
-    let nonce = random_token();
-    let binding = random_token();
-    let expires_at = at + OAUTH_STATE_TTL_SECS;
-    let started = connections::start_flow(
-        &state.db.pool,
-        provider,
-        &digest(&ticket),
-        &digest(&nonce),
-        &digest(&binding),
-        expires_at,
-        at,
-    )
-    .await;
-    let user_id = match started {
-        Ok(Some(user_id)) => user_id,
-        Ok(None) => return page::respond(Outcome::Expired, label, None, None),
-        Err(error) => {
-            warn!(%error, "connection flow could not start");
-            return page::respond(Outcome::ProviderFailed, label, None, None);
-        }
-    };
-    let signed = service.signed_state(&nonce, user_id, provider, expires_at);
-    let target = match provider.method() {
-        ProviderMethod::Openid => steam::login_url(service, &signed),
-        _ => providers::authorize_url(service, provider, &signed, &service.pkce_verifier(&nonce)),
-    };
-    let Some(target) = target.and_then(|url| HeaderValue::from_str(&url).ok()) else {
-        return page::respond(Outcome::Unavailable, label, None, None);
-    };
-    let mut response = StatusCode::FOUND.into_response();
-    let headers = response.headers_mut();
-    headers.insert(LOCATION, target);
-    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
-    if let Ok(cookie) =
-        HeaderValue::from_str(&service.binding_cookie(provider, &binding, OAUTH_STATE_TTL_SECS))
-    {
-        headers.append(SET_COOKIE, cookie);
-    }
-    response
-}
-
 fn failure_outcome(failure: Failure) -> Outcome {
     match failure {
         Failure::Unconfigured => Outcome::Unavailable,
+        Failure::NoAccount => Outcome::NoAccount,
         Failure::Refused | Failure::Unreachable | Failure::Malformed => Outcome::ProviderFailed,
     }
 }
 
-struct Linked {
-    identity: Identity,
-    access_token: Option<String>,
-    refresh_token: Option<String>,
-    expires_at: Option<i64>,
+struct FlowContext<'a> {
+    user_id: UserId,
+    provider: ConnectionProvider,
+    state_param: &'a str,
+    nonce: &'a str,
+    dpop_key: Option<String>,
+    session: Option<String>,
+    at: i64,
 }
 
 async fn linked_identity(
     state: &AppState,
-    provider: ConnectionProvider,
     pairs: &[(String, String)],
-    state_param: &str,
-    nonce: &str,
-    at: i64,
+    flow: FlowContext<'_>,
 ) -> Result<Linked, Outcome> {
-    if provider.method() == ProviderMethod::Openid {
-        if single(pairs, "openid.mode") == Some("cancel") {
-            return Err(Outcome::Cancelled);
+    let provider = flow.provider;
+    match provider.method() {
+        ProviderMethod::Openid => {
+            if single(pairs, "openid.mode") == Some("cancel") {
+                return Err(Outcome::Cancelled);
+            }
+            let expected = steam::return_to(&state.connections, flow.state_param)
+                .ok_or(Outcome::Unavailable)?;
+            let steam_id = steam::verify(state, pairs, &expected)
+                .await
+                .map_err(failure_outcome)?;
+            let identity = steam::identity(state, &steam_id)
+                .await
+                .map_err(failure_outcome)?;
+            return Ok(Linked::of(identity));
         }
-        let expected =
-            steam::return_to(&state.connections, state_param).ok_or(Outcome::Unavailable)?;
-        let steam_id = steam::verify(state, pairs, &expected)
-            .await
-            .map_err(failure_outcome)?;
-        let identity = steam::identity(state, &steam_id)
-            .await
-            .map_err(failure_outcome)?;
-        return Ok(Linked {
-            identity,
-            access_token: None,
-            refresh_token: None,
-            expires_at: None,
-        });
+        ProviderMethod::Domain => return Err(Outcome::Invalid),
+        ProviderMethod::Oauth2 | ProviderMethod::Atproto => {}
     }
     if single(pairs, "error").is_some() {
         return Err(Outcome::Cancelled);
@@ -290,27 +306,81 @@ async fn linked_identity(
     let code = single(pairs, "code")
         .filter(|code| !code.is_empty() && code.len() <= CODE_MAX_CHARS)
         .ok_or(Outcome::Invalid)?;
-    let verifier = state.connections.pkce_verifier(nonce);
-    let grant = providers::exchange(state, provider, code, &verifier, at)
+    let verifier = state.connections.pkce_verifier(flow.nonce);
+    if provider.method() == ProviderMethod::Atproto {
+        let sealed = flow.dpop_key.as_deref().ok_or(Outcome::Invalid)?;
+        let key = state
+            .connections
+            .open(&flow_aad(flow.user_id, provider, FLOW_DPOP_PURPOSE), sealed)
+            .ok_or(Outcome::Invalid)?;
+        let session = flow.session.as_deref().ok_or(Outcome::Invalid)?;
+        return atproto::finish(
+            state,
+            atproto::Callback {
+                code,
+                issuer: single(pairs, "iss"),
+                verifier: &verifier,
+                dpop_key: &key,
+                session,
+                now: flow.at,
+            },
+        )
+        .await
+        .map_err(failure_outcome);
+    }
+    let grant = providers::exchange(state, provider, code, &verifier, flow.at)
         .await
         .map_err(failure_outcome)?;
     let identity = providers::identity(state, provider, &grant.access_token)
         .await
         .map_err(failure_outcome)?;
-    Ok(Linked {
-        identity,
-        access_token: Some(grant.access_token),
-        refresh_token: grant.refresh_token,
-        expires_at: grant.expires_at,
-    })
+    let mut linked = Linked::of(identity);
+    linked.access_token = Some(grant.access_token);
+    linked.refresh_token = grant.refresh_token;
+    linked.expires_at = grant.expires_at;
+    Ok(linked)
 }
 
-async fn complete(
+enum Finished {
+    Linked {
+        name: String,
+        account: String,
+    },
+    Claim {
+        name: String,
+        account: String,
+        code: String,
+    },
+}
+
+async fn save_linked(
+    state: &AppState,
+    user_id: UserId,
+    provider: ConnectionProvider,
+    linked: &Linked,
+    at: i64,
+) -> Result<(), Outcome> {
+    match link::persist(state, user_id, provider, linked, at).await {
+        Ok(Persisted::Saved(_)) => {}
+        Ok(Persisted::Full) => return Err(Outcome::Full),
+        Err(error) => {
+            warn!(%error, provider = provider.as_str(), "the connection could not be stored");
+            return Err(Outcome::ProviderFailed);
+        }
+    }
+    if announce(state, user_id).await.is_err() {
+        warn!("the new connection could not be announced");
+    }
+    info!(provider = provider.as_str(), "account connection verified");
+    Ok(())
+}
+
+async fn finish_flow(
     state: &AppState,
     provider: ConnectionProvider,
     pairs: Option<Vec<(String, String)>>,
     binding: Option<String>,
-) -> Result<(String, String), Outcome> {
+) -> Result<Finished, Outcome> {
     let pairs = pairs.ok_or(Outcome::Invalid)?;
     let state_param = single(&pairs, "state").ok_or(Outcome::Invalid)?;
     let (nonce, signature) = state_param.split_once('.').ok_or(Outcome::Invalid)?;
@@ -337,12 +407,14 @@ async fn complete(
     if flow.expires_at < at {
         return Err(Outcome::Expired);
     }
-    let bound = match (flow.binding_hash.as_deref(), binding.as_deref()) {
-        (Some(stored), Some(presented)) => same_digest(stored, presented),
-        _ => false,
-    };
-    if !bound {
-        return Err(Outcome::OtherBrowser);
+    if !flow.desktop {
+        let bound = match (flow.binding_hash.as_deref(), binding.as_deref()) {
+            (Some(stored), Some(presented)) => same_digest(stored, presented),
+            _ => false,
+        };
+        if !bound {
+            return Err(Outcome::OtherBrowser);
+        }
     }
     let account = connections::holder(&state.db.pool, flow.user_id)
         .await
@@ -351,45 +423,44 @@ async fn complete(
     if !service.available(provider) {
         return Err(Outcome::Unavailable);
     }
-    let linked = linked_identity(state, provider, &pairs, state_param, nonce, at).await?;
-    let identity = linked.identity;
-    let aad = token_aad(flow.user_id, provider, &identity.external_id);
-    let seal = |token: Option<&str>| -> Result<Option<String>, Outcome> {
-        token
-            .map(|token| service.seal(&aad, token).map_err(|_| Outcome::Unavailable))
-            .transpose()
-    };
-    let access = seal(linked.access_token.as_deref())?;
-    let refresh = seal(linked.refresh_token.as_deref())?;
-    let id = state.next_id().await;
-    let saved = connections::save(
-        &state.db.pool,
-        NewConnection {
-            id,
+    let linked = linked_identity(
+        state,
+        &pairs,
+        FlowContext {
             user_id: flow.user_id,
             provider,
-            external_id: &identity.external_id,
-            name: &identity.name,
-            profile_url: identity.profile_url.as_deref(),
-            metadata: &identity.metadata,
-            tokens: Tokens {
-                access_token: access.as_deref(),
-                refresh_token: refresh.as_deref(),
-                expires_at: linked.expires_at,
-            },
-            now: at,
+            state_param,
+            nonce,
+            dpop_key: flow.dpop_key,
+            session: flow.session,
+            at,
         },
     )
-    .await
-    .map_err(|_| Outcome::ProviderFailed)?;
-    if saved == Saved::Full {
-        return Err(Outcome::Full);
+    .await?;
+    let name = linked.name.clone();
+    if flow.desktop {
+        let code = claim_code();
+        let pending = link::seal_pending(service, flow.user_id, provider, &linked)
+            .map_err(|_| Outcome::Unavailable)?;
+        connections::hold_claim(
+            &state.db.pool,
+            flow.user_id,
+            provider,
+            &digest(&code),
+            &pending,
+            at + OAUTH_CLAIM_TTL_SECS,
+            at,
+        )
+        .await
+        .map_err(|_| Outcome::ProviderFailed)?;
+        return Ok(Finished::Claim {
+            name,
+            account,
+            code: claim_code_display(&code),
+        });
     }
-    if announce(state, flow.user_id).await.is_err() {
-        warn!("the new connection could not be announced");
-    }
-    info!(provider = provider.as_str(), "account connection verified");
-    Ok((identity.name, account))
+    save_linked(state, flow.user_id, provider, &linked, at).await?;
+    Ok(Finished::Linked { name, account })
 }
 
 pub async fn callback_page(
@@ -408,15 +479,84 @@ pub async fn callback_page(
     let pairs = query_pairs(&request);
     let binding = cookie_value(request.headers(), &ConnectionService::cookie_name(provider));
     drop(request);
-    match complete(&state, provider, pairs, binding).await {
-        Ok((name, account)) => page::respond(
+    match finish_flow(&state, provider, pairs, binding).await {
+        Ok(Finished::Linked { name, account }) => page::respond(
             Outcome::Linked,
             label,
             Some((name.as_str(), account.as_str())),
             cleared,
         ),
+        Ok(Finished::Claim {
+            name,
+            account,
+            code,
+        }) => page::respond_claim(label, &name, &account, &code, cleared),
         Err(outcome) => page::respond(outcome, label, None, cleared),
     }
+}
+
+pub async fn client_metadata(State(state): State<AppState>) -> Response {
+    match atproto::client_metadata(&state.connections) {
+        Some(document) => {
+            let mut response = Json(document).into_response();
+            let headers = response.headers_mut();
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+            headers.insert(
+                CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=300"),
+            );
+            response
+        }
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+pub async fn complete(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<CompleteConnectionRequest>,
+) -> AppResult<(StatusCode, Json<UserConnection>)> {
+    state.throttle(
+        &format!("connections-complete:{}", user.id),
+        COMPLETE_LIMIT,
+        COMPLETE_WINDOW,
+    )?;
+    let invalid = || refused(CLAIM_INVALID_CODE, CLAIM_INVALID);
+    let code = claim_code_text(&body.code).ok_or_else(invalid)?;
+    let claim = connections::take_claim(&state.db.pool, &digest(&code))
+        .await?
+        .ok_or_else(invalid)?;
+    let at = now();
+    if claim.user_id != user.id || claim.expires_at < at {
+        if claim.user_id != user.id {
+            warn!(
+                provider = claim.provider.as_str(),
+                "a completion code was presented by another account and burned"
+            );
+        }
+        return Err(invalid());
+    }
+    let linked = link::open_pending(&state.connections, user.id, claim.provider, &claim.pending)
+        .ok_or_else(invalid)?;
+    let id = match link::persist(&state, user.id, claim.provider, &linked, at)
+        .await
+        .map_err(|_| AppError::Unavailable)?
+    {
+        Persisted::Saved(id) => id,
+        Persisted::Full => return Err(refused(CONNECTIONS_LIMIT_CODE, CONNECTIONS_LIMIT)),
+    };
+    announce(&state, user.id).await?;
+    info!(
+        provider = claim.provider.as_str(),
+        "account connection verified by completion code"
+    );
+    let connection = connections::get(&state.db.pool, user.id, id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(presented(&state.connections, connection.connection)),
+    ))
 }
 
 fn domain_of(raw: &str) -> AppResult<String> {
@@ -488,33 +628,26 @@ pub async fn domain_verify(
     domain::verify(&state.connections, &domain, &token, body.method)
         .await
         .map_err(domain_failure)?;
-    let metadata = ConnectionMetadata {
-        verified_at: Some(at),
-        ..ConnectionMetadata::default()
-    };
-    let profile_url = ConnectionProvider::Domain.profile_url(&domain, &domain);
-    let saved = connections::save(
-        &state.db.pool,
-        NewConnection {
-            id: state.next_id().await,
-            user_id: user.id,
-            provider: ConnectionProvider::Domain,
-            external_id: &domain,
-            name: &domain,
-            profile_url: profile_url.as_deref(),
-            metadata: &metadata,
-            tokens: Tokens {
-                access_token: None,
-                refresh_token: None,
-                expires_at: None,
-            },
-            now: at,
+    let linked = Linked {
+        external_id: domain.clone(),
+        name: domain.clone(),
+        profile_url: ConnectionProvider::Domain.profile_url(&domain, &domain),
+        metadata: ConnectionMetadata {
+            verified_at: Some(at),
+            ..ConnectionMetadata::default()
         },
-    )
-    .await?;
-    let id = match saved {
-        Saved::Created(id) | Saved::Updated(id) => id,
-        Saved::Full => return Err(refused(CONNECTIONS_LIMIT_CODE, CONNECTIONS_LIMIT)),
+        access_token: None,
+        refresh_token: None,
+        expires_at: None,
+        dpop_key: None,
+        session: None,
+    };
+    let id = match link::persist(&state, user.id, ConnectionProvider::Domain, &linked, at)
+        .await
+        .map_err(|_| AppError::Unavailable)?
+    {
+        Persisted::Saved(id) => id,
+        Persisted::Full => return Err(refused(CONNECTIONS_LIMIT_CODE, CONNECTIONS_LIMIT)),
     };
     connections::keep_challenge(&state.db.pool, user.id, &domain).await?;
     announce(&state, user.id).await?;
@@ -539,7 +672,7 @@ async fn stored_connection(
 
 fn provider_failure(failure: Failure) -> AppError {
     match failure {
-        Failure::Refused | Failure::Malformed => {
+        Failure::Refused | Failure::Malformed | Failure::NoAccount => {
             refused(CONNECTION_REVOKED_CODE, CONNECTION_REVOKED)
         }
         Failure::Unreachable | Failure::Unconfigured => AppError::Unavailable,
@@ -581,6 +714,12 @@ async fn fresh_identity(
         }
         ProviderMethod::Openid => {
             let identity = steam::identity(state, &connection.external_id)
+                .await
+                .map_err(provider_failure)?;
+            Ok((identity.name, identity.profile_url, identity.metadata))
+        }
+        ProviderMethod::Atproto => {
+            let identity = atproto::current_identity(state, &connection.external_id)
                 .await
                 .map_err(provider_failure)?;
             Ok((identity.name, identity.profile_url, identity.metadata))
@@ -681,6 +820,37 @@ pub async fn update(
     Ok(Json(presented(&state.connections, updated)))
 }
 
+async fn revoke_quietly(state: &AppState, stored: &StoredConnection) {
+    let provider = stored.connection.provider;
+    if !provider.stores_tokens() {
+        return;
+    }
+    let session = connections::session_of(&state.db.pool, stored.user_id, stored.connection.id)
+        .await
+        .unwrap_or_default();
+    let work = async {
+        if provider.method() == ProviderMethod::Atproto {
+            atproto::revoke(state, stored, &session).await
+        } else {
+            providers::revoke(state, stored).await
+        }
+    };
+    match tokio::time::timeout(REVOKE_BUDGET, work).await {
+        Ok(true) => info!(
+            provider = provider.as_str(),
+            "provider authorization revoked"
+        ),
+        Ok(false) => info!(
+            provider = provider.as_str(),
+            "provider authorization not revoked (no endpoint or refused)"
+        ),
+        Err(_) => warn!(
+            provider = provider.as_str(),
+            "provider revocation timed out; the connection is removed anyway"
+        ),
+    }
+}
+
 pub async fn remove(
     State(state): State<AppState>,
     user: AuthUser,
@@ -692,6 +862,10 @@ pub async fn remove(
         UPDATE_LIMIT,
         UPDATE_WINDOW,
     )?;
+    let stored = connections::get(&state.db.pool, user.id, id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    revoke_quietly(&state, &stored).await;
     let removed = connections::remove(&state.db.pool, user.id, id)
         .await?
         .ok_or(AppError::NotFound)?;

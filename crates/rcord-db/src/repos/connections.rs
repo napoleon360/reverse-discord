@@ -45,6 +45,7 @@ pub struct Tokens<'a> {
     pub access_token: Option<&'a str>,
     pub refresh_token: Option<&'a str>,
     pub expires_at: Option<i64>,
+    pub dpop_key: Option<&'a str>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -57,6 +58,7 @@ pub struct NewConnection<'a> {
     pub profile_url: Option<&'a str>,
     pub metadata: &'a ConnectionMetadata,
     pub tokens: Tokens<'a>,
+    pub session: Option<&'a str>,
     pub now: i64,
 }
 
@@ -67,12 +69,53 @@ pub enum Saved {
     Full,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct NewFlow<'a> {
+    pub user_id: UserId,
+    pub provider: ConnectionProvider,
+    pub state_hash: &'a [u8],
+    pub binding_hash: Option<&'a [u8]>,
+    pub desktop: bool,
+    pub dpop_key: Option<&'a str>,
+    pub session: Option<&'a str>,
+    pub expires_at: i64,
+    pub now: i64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TakenFlow {
     pub user_id: UserId,
     pub provider: ConnectionProvider,
     pub binding_hash: Option<Vec<u8>>,
+    pub desktop: bool,
+    pub dpop_key: Option<String>,
+    pub session: Option<String>,
     pub expires_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldClaim {
+    pub user_id: UserId,
+    pub provider: ConnectionProvider,
+    pub pending: String,
+    pub expires_at: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProviderSession {
+    pub dpop_key: Option<String>,
+    pub session: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SealedRow {
+    pub id: ConnectionId,
+    pub user_id: UserId,
+    pub provider: ConnectionProvider,
+    pub external_id: String,
+    pub access_token: Option<String>,
+    pub refresh_token: Option<String>,
+    pub dpop_key: Option<String>,
 }
 
 fn metadata_of(raw: &str) -> ConnectionMetadata {
@@ -181,7 +224,8 @@ pub async fn save(pool: &SqlitePool, new: NewConnection<'_>) -> sqlx::Result<Sav
     if let Some((id,)) = existing {
         sqlx::query(
             "UPDATE user_connections SET name = ?, profile_url = ?, metadata = ?,
-                 access_token = ?, refresh_token = ?, token_expires_at = ?, refreshed_at = ?
+                 access_token = ?, refresh_token = ?, token_expires_at = ?, dpop_key = ?,
+                 session = ?, refreshed_at = ?
              WHERE id = ?",
         )
         .bind(new.name)
@@ -190,6 +234,8 @@ pub async fn save(pool: &SqlitePool, new: NewConnection<'_>) -> sqlx::Result<Sav
         .bind(new.tokens.access_token)
         .bind(new.tokens.refresh_token)
         .bind(new.tokens.expires_at)
+        .bind(new.tokens.dpop_key)
+        .bind(new.session)
         .bind(new.now)
         .bind(id)
         .execute(&mut *tx)
@@ -212,8 +258,9 @@ pub async fn save(pool: &SqlitePool, new: NewConnection<'_>) -> sqlx::Result<Sav
     sqlx::query(
         "INSERT INTO user_connections
              (id, user_id, provider, external_id, name, profile_url, metadata,
-              access_token, refresh_token, token_expires_at, created_at, refreshed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              access_token, refresh_token, token_expires_at, dpop_key, session,
+              created_at, refreshed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(new.id.as_u64() as i64)
     .bind(user)
@@ -225,6 +272,8 @@ pub async fn save(pool: &SqlitePool, new: NewConnection<'_>) -> sqlx::Result<Sav
     .bind(new.tokens.access_token)
     .bind(new.tokens.refresh_token)
     .bind(new.tokens.expires_at)
+    .bind(new.tokens.dpop_key)
+    .bind(new.session)
     .bind(new.now)
     .bind(new.now)
     .execute(&mut *tx)
@@ -266,12 +315,13 @@ pub async fn store_tokens(
 ) -> sqlx::Result<bool> {
     let updated = sqlx::query(
         "UPDATE user_connections SET access_token = ?, refresh_token = COALESCE(?, refresh_token),
-             token_expires_at = ?
+             token_expires_at = ?, dpop_key = COALESCE(?, dpop_key)
          WHERE user_id = ? AND id = ?",
     )
     .bind(tokens.access_token)
     .bind(tokens.refresh_token)
     .bind(tokens.expires_at)
+    .bind(tokens.dpop_key)
     .bind(user_id.as_u64() as i64)
     .bind(id.as_u64() as i64)
     .execute(pool)
@@ -330,23 +380,98 @@ pub async fn activity_sources(pool: &SqlitePool) -> sqlx::Result<Vec<StoredConne
     Ok(rows.into_iter().filter_map(map_row).collect())
 }
 
-pub async fn open_flow(
+pub async fn session_of(
     pool: &SqlitePool,
     user_id: UserId,
-    provider: ConnectionProvider,
-    ticket_hash: &[u8],
-    ticket_expires_at: i64,
-    now: i64,
+    id: ConnectionId,
+) -> sqlx::Result<ProviderSession> {
+    let row = sqlx::query_as::<_, (Option<String>, Option<String>)>(
+        "SELECT dpop_key, session FROM user_connections WHERE user_id = ? AND id = ?",
+    )
+    .bind(user_id.as_u64() as i64)
+    .bind(id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row
+        .map(|(dpop_key, session)| ProviderSession { dpop_key, session })
+        .unwrap_or_default())
+}
+
+pub async fn sealed_rows(pool: &SqlitePool, prefix: &str) -> sqlx::Result<Vec<SealedRow>> {
+    let pattern = format!("{prefix}*");
+    let rows = sqlx::query_as::<
+        _,
+        (
+            i64,
+            i64,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        ),
+    >(
+        "SELECT id, user_id, provider, external_id, access_token, refresh_token, dpop_key
+         FROM user_connections
+         WHERE access_token GLOB ?1 OR refresh_token GLOB ?1 OR dpop_key GLOB ?1
+         ORDER BY id",
+    )
+    .bind(pattern)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(
+            |(id, user, provider, external_id, access_token, refresh_token, dpop_key)| {
+                ConnectionProvider::parse(&provider).map(|provider| SealedRow {
+                    id: ConnectionId::from_u64(id as u64),
+                    user_id: UserId::from_u64(user as u64),
+                    provider,
+                    external_id,
+                    access_token,
+                    refresh_token,
+                    dpop_key,
+                })
+            },
+        )
+        .collect())
+}
+
+pub async fn reseal(
+    pool: &SqlitePool,
+    row: &SealedRow,
+    access_token: Option<&str>,
+    refresh_token: Option<&str>,
+    dpop_key: Option<&str>,
 ) -> sqlx::Result<bool> {
-    let user = user_id.as_u64() as i64;
+    let updated = sqlx::query(
+        "UPDATE user_connections SET access_token = ?, refresh_token = ?, dpop_key = ?
+         WHERE id = ? AND user_id = ? AND access_token IS ? AND refresh_token IS ? AND dpop_key IS ?",
+    )
+    .bind(access_token)
+    .bind(refresh_token)
+    .bind(dpop_key)
+    .bind(row.id.as_u64() as i64)
+    .bind(row.user_id.as_u64() as i64)
+    .bind(row.access_token.as_deref())
+    .bind(row.refresh_token.as_deref())
+    .bind(row.dpop_key.as_deref())
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(updated > 0)
+}
+
+pub async fn open_flow(pool: &SqlitePool, flow: NewFlow<'_>) -> sqlx::Result<bool> {
+    let user = flow.user_id.as_u64() as i64;
     let mut tx = begin_immediate(pool).await?;
     sqlx::query(
         "DELETE FROM connection_flows
-         WHERE expires_at < ?1 OR (user_id = ?2 AND provider = ?3)",
+         WHERE expires_at < ?1 OR (user_id = ?2 AND provider = ?3 AND claim_hash IS NULL)",
     )
-    .bind(now)
+    .bind(flow.now)
     .bind(user)
-    .bind(provider.as_str())
+    .bind(flow.provider.as_str())
     .execute(&mut *tx)
     .await?;
     let (pending,) =
@@ -359,60 +484,107 @@ pub async fn open_flow(
     }
     sqlx::query(
         "INSERT INTO connection_flows
-             (user_id, provider, ticket_hash, ticket_expires_at, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)",
+             (user_id, provider, state_hash, binding_hash, desktop, dpop_key, session,
+              expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(user)
-    .bind(provider.as_str())
-    .bind(ticket_hash)
-    .bind(ticket_expires_at)
-    .bind(ticket_expires_at)
-    .bind(now)
+    .bind(flow.provider.as_str())
+    .bind(flow.state_hash)
+    .bind(flow.binding_hash)
+    .bind(flow.desktop)
+    .bind(flow.dpop_key)
+    .bind(flow.session)
+    .bind(flow.expires_at)
+    .bind(flow.now)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     Ok(true)
 }
 
-pub async fn start_flow(
-    pool: &SqlitePool,
-    provider: ConnectionProvider,
-    ticket_hash: &[u8],
-    state_hash: &[u8],
-    binding_hash: &[u8],
-    expires_at: i64,
-    now: i64,
-) -> sqlx::Result<Option<UserId>> {
-    let row = sqlx::query_as::<_, (i64,)>(
-        "UPDATE connection_flows SET ticket_hash = NULL, state_hash = ?, binding_hash = ?,
-             expires_at = ?
-         WHERE ticket_hash = ? AND provider = ? AND ticket_expires_at >= ? AND state_hash IS NULL
-         RETURNING user_id",
-    )
-    .bind(state_hash)
-    .bind(binding_hash)
-    .bind(expires_at)
-    .bind(ticket_hash)
-    .bind(provider.as_str())
-    .bind(now)
-    .fetch_optional(pool)
-    .await?;
-    Ok(row.map(|(user,)| UserId::from_u64(user as u64)))
-}
+type FlowRow = (
+    i64,
+    String,
+    Option<Vec<u8>>,
+    bool,
+    Option<String>,
+    Option<String>,
+    i64,
+);
 
 pub async fn take_flow(pool: &SqlitePool, state_hash: &[u8]) -> sqlx::Result<Option<TakenFlow>> {
-    let row = sqlx::query_as::<_, (i64, String, Option<Vec<u8>>, i64)>(
-        "DELETE FROM connection_flows WHERE state_hash = ?
-         RETURNING user_id, provider, binding_hash, expires_at",
+    let row = sqlx::query_as::<_, FlowRow>(
+        "DELETE FROM connection_flows WHERE state_hash = ? AND claim_hash IS NULL
+         RETURNING user_id, provider, binding_hash, desktop, dpop_key, session, expires_at",
     )
     .bind(state_hash)
     .fetch_optional(pool)
     .await?;
-    Ok(row.and_then(|(user, provider, binding_hash, expires_at)| {
-        ConnectionProvider::parse(&provider).map(|provider| TakenFlow {
+    Ok(row.and_then(
+        |(user, provider, binding_hash, desktop, dpop_key, session, expires_at)| {
+            ConnectionProvider::parse(&provider).map(|provider| TakenFlow {
+                user_id: UserId::from_u64(user as u64),
+                provider,
+                binding_hash,
+                desktop,
+                dpop_key,
+                session,
+                expires_at,
+            })
+        },
+    ))
+}
+
+pub async fn hold_claim(
+    pool: &SqlitePool,
+    user_id: UserId,
+    provider: ConnectionProvider,
+    claim_hash: &[u8],
+    pending: &str,
+    expires_at: i64,
+    now: i64,
+) -> sqlx::Result<()> {
+    let mut tx = begin_immediate(pool).await?;
+    sqlx::query(
+        "DELETE FROM connection_flows
+         WHERE expires_at < ?1 OR (user_id = ?2 AND provider = ?3 AND claim_hash IS NOT NULL)",
+    )
+    .bind(now)
+    .bind(user_id.as_u64() as i64)
+    .bind(provider.as_str())
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO connection_flows (user_id, provider, claim_hash, pending, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(user_id.as_u64() as i64)
+    .bind(provider.as_str())
+    .bind(claim_hash)
+    .bind(pending)
+    .bind(expires_at)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn take_claim(pool: &SqlitePool, claim_hash: &[u8]) -> sqlx::Result<Option<HeldClaim>> {
+    let row = sqlx::query_as::<_, (i64, String, Option<String>, i64)>(
+        "DELETE FROM connection_flows WHERE claim_hash = ?
+         RETURNING user_id, provider, pending, expires_at",
+    )
+    .bind(claim_hash)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.and_then(|(user, provider, pending, expires_at)| {
+        let provider = ConnectionProvider::parse(&provider)?;
+        Some(HeldClaim {
             user_id: UserId::from_u64(user as u64),
             provider,
-            binding_hash,
+            pending: pending?,
             expires_at,
         })
     }))

@@ -1207,6 +1207,20 @@ impl Outbound {
         body: Option<(&'static str, Vec<u8>)>,
         max_bytes: usize,
     ) -> Result<Answer, Refusal> {
+        self.call_reading(method, url, headers, body, max_bytes, None)
+            .await
+            .map(|(answer, _)| answer)
+    }
+
+    pub async fn call_reading(
+        &self,
+        method: reqwest::Method,
+        url: &Url,
+        headers: &[(&'static str, String)],
+        body: Option<(&'static str, Vec<u8>)>,
+        max_bytes: usize,
+        read: Option<&'static str>,
+    ) -> Result<(Answer, Option<String>), Refusal> {
         within(OUTBOUND_TIMEOUT, async {
             let client = self.client.as_ref().ok_or(Refusal::Unavailable)?;
             self.admits(url)?;
@@ -1231,8 +1245,17 @@ impl Outbound {
                 return Err(Refusal::Forbidden);
             }
             let status = response.status().as_u16();
+            let header = read.and_then(|name| {
+                response
+                    .headers()
+                    .get(name)
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty() && value.len() <= 512)
+                    .map(str::to_string)
+            });
             let body = read_capped(response, max_bytes, false).await?;
-            Ok(Answer { status, body })
+            Ok((Answer { status, body }, header))
         })
         .await
     }

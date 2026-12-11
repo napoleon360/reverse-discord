@@ -106,6 +106,9 @@ class ErrorCodes:
     PASSKEY_CLONED = 40128
     QR_LOGIN_EXPIRED = 40129
     INVALID_EMAIL = 40130
+    HANDLE_INVALID = 40131
+    HANDLE_UNRESOLVED = 40132
+    CLAIM_INVALID = 40133
     INTERNAL = 50000
     UNAVAILABLE = 50003
     HASHING_BUSY = 50004
@@ -216,6 +219,9 @@ ERROR_EXPLANATIONS: dict[int, str] = {
     40128: "the signature counter of this passkey went backwards; it may have been copied",
     40129: "this QR code expired or was already used",
     40130: "this e-mail address is not valid",
+    40131: "the Bluesky handle is not valid",
+    40132: "the Bluesky account could not be resolved",
+    40133: "the connection code is not valid",
     50000: "the server failed: see its logs",
     50003: "the service is unavailable: retry later",
     50004: "authentication is busy: retry in a few seconds",

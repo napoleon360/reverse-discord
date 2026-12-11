@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { focusTrap } from "../lib/a11y";
+  import { escapeLayer } from "../lib/escapeStack";
   import { linkHost, maskedLinkMismatch } from "../lib/chatV2";
   import { TRUSTED_HOSTS_KEY } from "../lib/chatOverlay";
   import Icon from "./Icon.svelte";
@@ -35,17 +36,12 @@
     props.onclose();
   }
 
-  function onKey(event: KeyboardEvent): void {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      props.onclose();
-    }
+  function close(): void {
+    props.onclose();
   }
 </script>
 
-<svelte:window onkeydown={onKey} />
-
-<div class="ui-overlay">
+<div class="ui-overlay link-layer">
   <button type="button" class="ui-backdrop" aria-label="Fermer" onclick={() => props.onclose()}></button>
   <div
     class="ui-dialog panel"
@@ -54,6 +50,7 @@
     aria-labelledby="link-confirm-title"
     data-testid="link-confirm"
     use:focusTrap
+    use:escapeLayer={close}
   >
     <header class="ui-dialog-head">
       <span class="ui-dialog-mark" aria-hidden="true"><Icon name="external" size={20} /></span>
@@ -95,6 +92,9 @@
 </div>
 
 <style>
+  .link-layer {
+    z-index: calc(var(--z-modal) + 40);
+  }
   .panel {
     width: min(460px, 100%);
   }

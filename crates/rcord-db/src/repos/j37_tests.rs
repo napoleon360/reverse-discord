@@ -56,7 +56,7 @@ fn sticker(id: u64, name: &str, format: StickerFormat) -> Sticker {
 #[tokio::test]
 async fn migration_0037_creates_the_chat_tables() {
     let db = seeded().await;
-    assert_eq!(crate::pool::latest_migration(), 57);
+    assert_eq!(crate::pool::latest_migration(), 58);
     let refused = sqlx::query(
         "INSERT INTO guild_stickers (id, guild_id, name, format, size_bytes, width, height, created_at)
          VALUES (1, 100, 'x', 'jpeg', 1, 1, 1, 1)",

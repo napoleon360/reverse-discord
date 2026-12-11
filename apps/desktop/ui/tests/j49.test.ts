@@ -24,6 +24,7 @@ import {
   readPublicConnection,
   readUserConnection,
   riotIdParts,
+  taggedLabel,
   safeProfileUrl,
   unavailableHint,
 } from "../src/lib/connections.ts";
@@ -172,5 +173,6 @@ test("the redesigned sign-in screen keeps its contracts", () => {
   assert.ok(!/(?<!\p{L})(ton|tu|toi|tes)(?!\p{L})/u.test(screen), "the screen speaks formally");
   const profile = source("../src/components/ProfileConnections.svelte");
   assert.ok(profile.includes('data-testid="profile-connection-copy"'));
-  assert.ok(profile.includes("Copier le Riot ID"));
+  assert.ok(profile.includes("Copier le ${kind}"));
+  assert.equal(taggedLabel("riot"), "Riot ID");
 });

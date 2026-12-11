@@ -1,5 +1,5 @@
 use super::begin_immediate;
-use super::connections::{self, NewConnection, Saved, Tokens};
+use super::connections::{self, NewConnection, NewFlow, Saved, Tokens};
 use crate::Db;
 use rcord_proto::connections::{
     ConnectionMetadata, ConnectionProvider, UpdateConnectionRequest, CONNECTIONS_MAX, DOMAINS_MAX,
@@ -101,7 +101,9 @@ fn new_connection<'a>(
             access_token: provider.stores_tokens().then_some(SEALED),
             refresh_token: None,
             expires_at: None,
+            dpop_key: None,
         },
+        session: None,
         now: NOW,
     }
 }
@@ -142,10 +144,10 @@ async fn migration_0043_drops_unverified_connections_and_creates_the_verified_ta
         .await
         .expect("migration 0043 on a 0042 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 57);
+    assert_eq!(crate::pool::latest_migration(), 58);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        57
+        58
     );
     assert_eq!(
         count(pool, "SELECT COUNT(*) FROM user_connections").await,
@@ -166,7 +168,7 @@ async fn migration_0043_drops_unverified_connections_and_creates_the_verified_ta
     assert!(
         backups
             .iter()
-            .any(|name| name.starts_with("pre-migration-0042-to-0057-")),
+            .any(|name| name.starts_with("pre-migration-0042-to-0058-")),
         "{backups:?}"
     );
     for refused in [
@@ -175,13 +177,13 @@ async fn migration_0043_drops_unverified_connections_and_creates_the_verified_ta
         "INSERT INTO user_connections (id, user_id, provider, external_id, name, refresh_token, created_at, refreshed_at)
              VALUES (11, 1, 'twitch', '1', 'octo', 'plain-refresh', 1, 1)",
         "INSERT INTO user_connections (id, user_id, provider, external_id, name, created_at, refreshed_at)
-             VALUES (12, 1, 'youtube', '1', 'octo', 1, 1)",
+             VALUES (12, 1, 'You Tube', '1', 'octo', 1, 1)",
         "INSERT INTO user_connections (id, user_id, provider, external_id, name, profile_url, created_at, refreshed_at)
              VALUES (13, 1, 'github', '1', 'octo', 'javascript:alert(1)', 1, 1)",
         "INSERT INTO user_connections (id, user_id, provider, external_id, name, metadata, created_at, refreshed_at)
              VALUES (14, 1, 'github', '1', 'octo', 'pas du json', 1, 1)",
-        "INSERT INTO connection_flows (user_id, provider, ticket_expires_at, expires_at, created_at)
-             VALUES (1, 'domain', 1, 1, 1)",
+        "INSERT INTO connection_flows (user_id, provider, desktop, expires_at, created_at)
+             VALUES (1, 'github', 2, 1, 1)",
     ] {
         assert!(
             sqlx::query(refused).execute(pool).await.is_err(),
@@ -356,6 +358,7 @@ async fn public_views_follow_the_switches_and_spotify_alone_shows_an_activity() 
             access_token: Some("enc1:ffee"),
             refresh_token: None,
             expires_at: Some(NOW + 3_600),
+            dpop_key: None,
         },
     )
     .await
@@ -478,79 +481,37 @@ async fn connections_and_domains_are_capped_per_account() {
     );
 }
 
+fn flow<'a>(
+    user_id: UserId,
+    provider: ConnectionProvider,
+    state_hash: &'a [u8],
+    binding_hash: Option<&'a [u8]>,
+) -> NewFlow<'a> {
+    NewFlow {
+        user_id,
+        provider,
+        state_hash,
+        binding_hash,
+        desktop: binding_hash.is_none(),
+        dpop_key: None,
+        session: None,
+        expires_at: NOW + 600,
+        now: NOW,
+    }
+}
+
 #[tokio::test]
 async fn oauth_flows_are_single_use_bound_and_one_per_provider() {
     let db = seeded().await;
     let pool = &db.pool;
-    let ticket = [1u8; 32];
     let state = [2u8; 32];
     let binding = [3u8; 32];
     assert!(connections::open_flow(
         pool,
-        ALICE,
-        ConnectionProvider::Github,
-        &ticket,
-        NOW + 60,
-        NOW
+        flow(ALICE, ConnectionProvider::Github, &state, Some(&binding))
     )
     .await
     .expect("open"));
-    assert_eq!(
-        connections::start_flow(
-            pool,
-            ConnectionProvider::Spotify,
-            &ticket,
-            &state,
-            &binding,
-            NOW + 600,
-            NOW
-        )
-        .await
-        .expect("wrong provider"),
-        None
-    );
-    assert_eq!(
-        connections::start_flow(
-            pool,
-            ConnectionProvider::Github,
-            &ticket,
-            &state,
-            &binding,
-            NOW + 600,
-            NOW + 61
-        )
-        .await
-        .expect("late ticket"),
-        None
-    );
-    assert_eq!(
-        connections::start_flow(
-            pool,
-            ConnectionProvider::Github,
-            &ticket,
-            &state,
-            &binding,
-            NOW + 600,
-            NOW + 5
-        )
-        .await
-        .expect("start"),
-        Some(ALICE)
-    );
-    assert_eq!(
-        connections::start_flow(
-            pool,
-            ConnectionProvider::Github,
-            &ticket,
-            &[4u8; 32],
-            &binding,
-            NOW + 600,
-            NOW + 6
-        )
-        .await
-        .expect("ticket reused"),
-        None
-    );
     let taken = connections::take_flow(pool, &state)
         .await
         .expect("take")
@@ -558,6 +519,7 @@ async fn oauth_flows_are_single_use_bound_and_one_per_provider() {
     assert_eq!(taken.user_id, ALICE);
     assert_eq!(taken.provider, ConnectionProvider::Github);
     assert_eq!(taken.binding_hash.as_deref(), Some(&binding[..]));
+    assert!(!taken.desktop);
     assert_eq!(taken.expires_at, NOW + 600);
     assert!(connections::take_flow(pool, &state)
         .await
@@ -566,11 +528,7 @@ async fn oauth_flows_are_single_use_bound_and_one_per_provider() {
     for index in 0..2u8 {
         assert!(connections::open_flow(
             pool,
-            BOB,
-            ConnectionProvider::Twitch,
-            &[10 + index; 32],
-            NOW + 60,
-            NOW
+            flow(BOB, ConnectionProvider::Twitch, &[10 + index; 32], None)
         )
         .await
         .expect("replaced"));
@@ -584,34 +542,36 @@ async fn oauth_flows_are_single_use_bound_and_one_per_provider() {
         1,
         "a new flow replaces the pending one of the same provider"
     );
+    let desktop = connections::take_flow(pool, &[11u8; 32])
+        .await
+        .expect("take")
+        .expect("desktop flow");
+    assert!(desktop.desktop);
+    assert_eq!(desktop.binding_hash, None);
     let providers = [
         ConnectionProvider::Github,
         ConnectionProvider::Spotify,
         ConnectionProvider::Steam,
+        ConnectionProvider::Twitch,
     ];
     for (index, provider) in providers.into_iter().enumerate() {
-        assert!(connections::open_flow(
-            pool,
-            BOB,
-            provider,
-            &[20 + index as u8; 32],
-            NOW + 60,
-            NOW
-        )
-        .await
-        .expect("open"));
+        assert!(
+            connections::open_flow(pool, flow(BOB, provider, &[20 + index as u8; 32], None))
+                .await
+                .expect("open")
+        );
     }
-    sqlx::query(
-        "INSERT INTO connection_flows (user_id, provider, ticket_hash, ticket_expires_at, expires_at, created_at)
-         VALUES (2, 'twitch', ?, ?, ?, ?)",
+    connections::hold_claim(
+        pool,
+        BOB,
+        ConnectionProvider::Reddit,
+        &[50u8; 32],
+        SEALED,
+        NOW + 600,
+        NOW,
     )
-    .bind(&[30u8; 32][..])
-    .bind(NOW + 60)
-    .bind(NOW + 60)
-    .bind(NOW)
-    .execute(pool)
     .await
-    .expect("fifth flow");
+    .expect("claim");
     assert_eq!(
         count(
             pool,
@@ -622,19 +582,33 @@ async fn oauth_flows_are_single_use_bound_and_one_per_provider() {
     );
     assert!(!connections::open_flow(
         pool,
-        BOB,
-        ConnectionProvider::Domain,
-        &[40u8; 32],
-        NOW + 60,
-        NOW
+        flow(BOB, ConnectionProvider::Youtube, &[40u8; 32], None)
     )
     .await
     .expect("capped"));
+    assert!(
+        connections::take_flow(pool, &[50u8; 32])
+            .await
+            .expect("not a flow")
+            .is_none(),
+        "a held claim is never taken as a flow"
+    );
+    let claim = connections::take_claim(pool, &[50u8; 32])
+        .await
+        .expect("take claim")
+        .expect("claim");
+    assert_eq!(claim.user_id, BOB);
+    assert_eq!(claim.provider, ConnectionProvider::Reddit);
+    assert_eq!(claim.pending, SEALED);
+    assert!(connections::take_claim(pool, &[50u8; 32])
+        .await
+        .expect("replay")
+        .is_none());
     assert_eq!(
-        connections::purge_expired(pool, NOW + 61)
+        connections::purge_expired(pool, NOW + 601)
             .await
             .expect("purge"),
-        OAUTH_PENDING_MAX as u64
+        (OAUTH_PENDING_MAX - 1) as u64
     );
 }
 
@@ -716,11 +690,7 @@ async fn domain_challenges_are_reused_until_they_expire_and_erased_with_the_acco
     .expect("domain");
     connections::open_flow(
         pool,
-        ALICE,
-        ConnectionProvider::Github,
-        &[9u8; 32],
-        NOW + 60,
-        NOW,
+        flow(ALICE, ConnectionProvider::Github, &[9u8; 32], None),
     )
     .await
     .expect("flow");

@@ -705,6 +705,20 @@
         <p class="silenced" role="status">Exclu temporairement jusqu'au {formatDate(silencedUntil)}</p>
       {/if}
 
+      {#if !system && (details?.connections.length ?? 0) > 0}
+        {#await import("./ProfileConnections.svelte") then loaded}
+          <loaded.default
+            raw={details?.connections ?? []}
+            {self}
+            compact
+            onmore={() => full()}
+            testid="popout-connections"
+          />
+        {:catch}
+          <p class="hint" data-testid="popout-connections-offline">Les connexions ne peuvent pas s'afficher hors ligne.</p>
+        {/await}
+      {/if}
+
       {#if inGuild && !system}
         <PopoutRoles {userId} />
       {/if}

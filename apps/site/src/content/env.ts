@@ -321,7 +321,7 @@ export const ENV_VARS: EnvVar[] = [
 		service: 'rcord-server',
 		group: 'oauth',
 		fallback: 'vide (tirée au hasard par `install-pi.sh`)',
-		rule: 'Vide ou 32 octets au moins (`openssl rand -hex 32`). Source (HKDF-SHA256) de la clé AES-256-GCM des jetons OAuth et de la clé HMAC des `state`. Vide : GitHub, Spotify, Twitch et Riot indisponibles ; Steam et le domaine restent possibles.',
+		rule: 'Vide ou 32 octets au moins (`openssl rand -hex 32`). Source (HKDF-SHA256) de la clé AES-256-GCM des jetons OAuth et de la clé HMAC des `state`. Chiffre aussi la clé DPoP de Bluesky. Vide : tous les fournisseurs OAuth 2.0 et Bluesky indisponibles ; Steam et le domaine restent possibles.',
 		secret: true,
 		guide: '/guides/oauth'
 	},
@@ -363,7 +363,7 @@ export const ENV_VARS: EnvVar[] = [
 		service: 'rcord-server',
 		group: 'oauth',
 		fallback: 'vide',
-		rule: 'Secret client de l’application Twitch (pas de PKCE chez Twitch).',
+		rule: 'Secret client de l’application Twitch (PKCE `S256` en plus depuis J57).',
 		secret: true,
 		guide: '/guides/oauth-twitch'
 	},
@@ -400,6 +400,166 @@ export const ENV_VARS: EnvVar[] = [
 		fallback: 'europe',
 		rule: 'Grappe de l’API Account de Riot : `europe`, `americas` ou `asia`. Toute autre valeur arrête le démarrage.',
 		guide: '/guides/oauth-riot'
+	},
+	{
+		name: 'RCORD_OAUTH_YOUTUBE_CLIENT_ID',
+		service: 'rcord-server',
+		group: 'oauth',
+		fallback: 'vide',
+		rule: 'Identifiant client OAuth « Application Web » de Google Cloud, YouTube Data API v3 activée (portée `youtube.readonly`, sensible : vérification de Google pour un usage public).',
+		guide: '/guides/oauth'
+	},
+	{
+		name: 'RCORD_OAUTH_YOUTUBE_CLIENT_SECRET',
+		service: 'rcord-server',
+		group: 'oauth',
+		fallback: 'vide',
+		rule: 'Secret client Google de la connexion YouTube.',
+		secret: true,
+		guide: '/guides/oauth'
+	},
+	{
+		name: 'RCORD_OAUTH_REDDIT_CLIENT_ID',
+		service: 'rcord-server',
+		group: 'oauth',
+		fallback: 'vide',
+		rule: 'Identifiant de l’application Reddit de type « web app » (accès à l’API soumis à l’approbation de Reddit).',
+		guide: '/guides/oauth'
+	},
+	{
+		name: 'RCORD_OAUTH_REDDIT_CLIENT_SECRET',
+		service: 'rcord-server',
+		group: 'oauth',
+		fallback: 'vide',
+		rule: 'Secret de l’application Reddit, envoyé en HTTP Basic.',
+		secret: true,
+		guide: '/guides/oauth'
+	},
+	{
+		name: 'RCORD_OAUTH_REDDIT_USERNAME',
+		service: 'rcord-server',
+		group: 'oauth',
+		fallback: 'vide',
+		rule: 'Nom Reddit de l’exploitant, repris dans le User-Agent exigé par Reddit (`web:rcord:<version> (by /u/<nom>)`). Un nom invalide arrête le démarrage.',
+		guide: '/guides/oauth'
+	},
+	{
+		name: 'RCORD_OAUTH_EPIC_CLIENT_ID',
+		service: 'rcord-server',
+		group: 'oauth',
+		fallback: 'vide',
+		rule: 'Identifiant du client Epic Account Services (politique `basic_profile`). Avant la revue de marque d’Epic, seuls les membres de l’organisation peuvent se connecter.',
+		guide: '/guides/oauth'
+	},
+	{
+		name: 'RCORD_OAUTH_EPIC_CLIENT_SECRET',
+		service: 'rcord-server',
+		group: 'oauth',
+		fallback: 'vide',
+		rule: 'Secret du client Epic, envoyé en HTTP Basic.',
+		secret: true,
+		guide: '/guides/oauth'
+	},
+	{
+		name: 'RCORD_OAUTH_BATTLENET_CLIENT_ID',
+		service: 'rcord-server',
+		group: 'oauth',
+		fallback: 'vide',
+		rule: 'Identifiant du client Battle.net (develop.battle.net).',
+		guide: '/guides/oauth'
+	},
+	{
+		name: 'RCORD_OAUTH_BATTLENET_CLIENT_SECRET',
+		service: 'rcord-server',
+		group: 'oauth',
+		fallback: 'vide',
+		rule: 'Secret du client Battle.net, envoyé en HTTP Basic.',
+		secret: true,
+		guide: '/guides/oauth'
+	},
+	{
+		name: 'RCORD_OAUTH_BATTLENET_REGION',
+		service: 'rcord-server',
+		group: 'oauth',
+		fallback: 'eu',
+		rule: '`eu`, `us` ou `apac` ; toute autre valeur arrête le démarrage. Les trois passent par `oauth.battle.net`.',
+		guide: '/guides/oauth'
+	},
+	{
+		name: 'RCORD_OAUTH_ROBLOX_CLIENT_ID',
+		service: 'rcord-server',
+		group: 'oauth',
+		fallback: 'vide',
+		rule: 'Identifiant de l’application OAuth 2.0 de Roblox (portées `openid profile`), limitée à quelques utilisateurs avant la revue de Roblox.',
+		guide: '/guides/oauth'
+	},
+	{
+		name: 'RCORD_OAUTH_ROBLOX_CLIENT_SECRET',
+		service: 'rcord-server',
+		group: 'oauth',
+		fallback: 'vide',
+		rule: 'Secret de l’application Roblox.',
+		secret: true,
+		guide: '/guides/oauth'
+	},
+	{
+		name: 'RCORD_OAUTH_X_CLIENT_ID',
+		service: 'rcord-server',
+		group: 'oauth',
+		fallback: 'vide',
+		rule: 'Identifiant client OAuth 2.0 d’une application X de type « Web App » (portées `users.read tweet.read offline.access`).',
+		guide: '/guides/oauth'
+	},
+	{
+		name: 'RCORD_OAUTH_X_CLIENT_SECRET',
+		service: 'rcord-server',
+		group: 'oauth',
+		fallback: 'vide',
+		rule: 'Secret client X, envoyé en HTTP Basic.',
+		secret: true,
+		guide: '/guides/oauth'
+	},
+	{
+		name: 'RCORD_OAUTH_TIKTOK_CLIENT_KEY',
+		service: 'rcord-server',
+		group: 'oauth',
+		fallback: 'vide',
+		rule: 'Client key de l’application TikTok (Login Kit, portée `user.info.basic`), ouverte au public après la revue de TikTok.',
+		guide: '/guides/oauth'
+	},
+	{
+		name: 'RCORD_OAUTH_TIKTOK_CLIENT_SECRET',
+		service: 'rcord-server',
+		group: 'oauth',
+		fallback: 'vide',
+		rule: 'Client secret de l’application TikTok.',
+		secret: true,
+		guide: '/guides/oauth'
+	},
+	{
+		name: 'RCORD_OAUTH_ANILIST_CLIENT_ID',
+		service: 'rcord-server',
+		group: 'oauth',
+		fallback: 'vide',
+		rule: 'Identifiant du client API d’AniList (sans revue ; jeton d’un an sans renouvellement).',
+		guide: '/guides/oauth'
+	},
+	{
+		name: 'RCORD_OAUTH_ANILIST_CLIENT_SECRET',
+		service: 'rcord-server',
+		group: 'oauth',
+		fallback: 'vide',
+		rule: 'Secret du client AniList.',
+		secret: true,
+		guide: '/guides/oauth'
+	},
+	{
+		name: 'RCORD_OAUTH_BLUESKY_ENABLED',
+		service: 'rcord-server',
+		group: 'oauth',
+		fallback: 'false',
+		rule: '`true` active Bluesky (OAuth d’ATProto, client public sans secret). Exige `RCORD_OAUTH_ENC_KEY` et un `RCORD_PUBLIC_URL` en `https://` joignable depuis Internet : Bluesky télécharge `/api/connections/bluesky/client-metadata.json`.',
+		guide: '/guides/oauth'
 	},
 	{
 		name: 'RCORD_DNS_RESOLVER',

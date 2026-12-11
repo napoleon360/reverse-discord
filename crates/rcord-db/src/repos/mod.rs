@@ -156,6 +156,8 @@ mod j55b_tests;
 #[cfg(test)]
 mod j56_tests;
 #[cfg(test)]
+mod j57_tests;
+#[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]
 mod preferences_tests;

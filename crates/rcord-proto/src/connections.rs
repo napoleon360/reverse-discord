@@ -4,9 +4,14 @@ use serde::{Deserialize, Serialize};
 pub const USER_CONNECTIONS_UPDATE: &str = "USER_CONNECTIONS_UPDATE";
 pub const CONNECTIONS_MAX: usize = 20;
 pub const DOMAINS_MAX: usize = 5;
-pub const OAUTH_TICKET_TTL_SECS: i64 = 60;
 pub const OAUTH_STATE_TTL_SECS: i64 = 600;
+pub const OAUTH_CLAIM_TTL_SECS: i64 = 600;
 pub const OAUTH_PENDING_MAX: usize = 5;
+pub const CLAIM_CODE_GROUPS: usize = 6;
+pub const CLAIM_CODE_GROUP_CHARS: usize = 4;
+pub const CLAIM_CODE_ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+pub const HANDLE_MAX_CHARS: usize = 253;
+pub const DID_MAX_CHARS: usize = 2048;
 pub const DOMAIN_CHALLENGE_TTL_SECS: i64 = 7 * 86_400;
 pub const DOMAIN_MAX_CHARS: usize = 253;
 pub const DOMAIN_LABEL_MAX_CHARS: usize = 63;
@@ -32,6 +37,15 @@ pub const CONNECTION_REVOKED_CODE: i32 = 40095;
 pub const CONNECTION_REVOKED: &str = "the provider refused the stored authorization";
 pub const DOMAIN_CHALLENGE_MISSING_CODE: i32 = 40096;
 pub const DOMAIN_CHALLENGE_MISSING: &str = "ask for a verification token for this domain first";
+pub const HANDLE_INVALID_CODE: i32 = 40131;
+pub const HANDLE_INVALID: &str =
+    "give a Bluesky handle such as name.bsky.social, or a did:plc or did:web identifier";
+pub const HANDLE_UNRESOLVED_CODE: i32 = 40132;
+pub const HANDLE_UNRESOLVED: &str =
+    "this Bluesky account could not be resolved to a public AT Protocol server";
+pub const CLAIM_INVALID_CODE: i32 = 40133;
+pub const CLAIM_INVALID: &str =
+    "this completion code is not valid, has expired or belongs to another rcord account";
 
 const RESERVED_SUFFIXES: [&str; 12] = [
     "localhost",
@@ -56,6 +70,15 @@ pub enum ConnectionProvider {
     Twitch,
     Steam,
     Riot,
+    Youtube,
+    Bluesky,
+    Reddit,
+    Epic,
+    Battlenet,
+    Roblox,
+    X,
+    Tiktok,
+    Anilist,
     Domain,
 }
 
@@ -64,16 +87,34 @@ pub enum ConnectionProvider {
 pub enum ProviderMethod {
     Oauth2,
     Openid,
+    Atproto,
     Domain,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderCategory {
+    Gaming,
+    Social,
+    Open,
+}
+
 impl ConnectionProvider {
-    pub const ALL: [ConnectionProvider; 6] = [
+    pub const ALL: [ConnectionProvider; 15] = [
         Self::Github,
         Self::Spotify,
         Self::Twitch,
         Self::Steam,
         Self::Riot,
+        Self::Youtube,
+        Self::Bluesky,
+        Self::Reddit,
+        Self::Epic,
+        Self::Battlenet,
+        Self::Roblox,
+        Self::X,
+        Self::Tiktok,
+        Self::Anilist,
         Self::Domain,
     ];
 
@@ -84,6 +125,15 @@ impl ConnectionProvider {
             Self::Twitch => "twitch",
             Self::Steam => "steam",
             Self::Riot => "riot",
+            Self::Youtube => "youtube",
+            Self::Bluesky => "bluesky",
+            Self::Reddit => "reddit",
+            Self::Epic => "epic",
+            Self::Battlenet => "battlenet",
+            Self::Roblox => "roblox",
+            Self::X => "x",
+            Self::Tiktok => "tiktok",
+            Self::Anilist => "anilist",
             Self::Domain => "domain",
         }
     }
@@ -95,24 +145,55 @@ impl ConnectionProvider {
             Self::Twitch => "Twitch",
             Self::Steam => "Steam",
             Self::Riot => "Riot Games",
+            Self::Youtube => "YouTube",
+            Self::Bluesky => "Bluesky",
+            Self::Reddit => "Reddit",
+            Self::Epic => "Epic Games",
+            Self::Battlenet => "Battle.net",
+            Self::Roblox => "Roblox",
+            Self::X => "X",
+            Self::Tiktok => "TikTok",
+            Self::Anilist => "AniList",
             Self::Domain => "Domaine",
         }
     }
 
     pub const fn method(self) -> ProviderMethod {
         match self {
-            Self::Github | Self::Spotify | Self::Twitch | Self::Riot => ProviderMethod::Oauth2,
             Self::Steam => ProviderMethod::Openid,
+            Self::Bluesky => ProviderMethod::Atproto,
             Self::Domain => ProviderMethod::Domain,
+            _ => ProviderMethod::Oauth2,
+        }
+    }
+
+    pub const fn category(self) -> ProviderCategory {
+        match self {
+            Self::Steam | Self::Riot | Self::Epic | Self::Battlenet | Self::Roblox => {
+                ProviderCategory::Gaming
+            }
+            Self::Spotify
+            | Self::Twitch
+            | Self::Youtube
+            | Self::Reddit
+            | Self::X
+            | Self::Tiktok => ProviderCategory::Social,
+            Self::Github | Self::Bluesky | Self::Anilist | Self::Domain => ProviderCategory::Open,
         }
     }
 
     pub const fn pkce(self) -> bool {
-        matches!(self, Self::Github | Self::Spotify | Self::Riot)
+        matches!(
+            self.method(),
+            ProviderMethod::Oauth2 | ProviderMethod::Atproto
+        )
     }
 
     pub const fn stores_tokens(self) -> bool {
-        matches!(self.method(), ProviderMethod::Oauth2)
+        matches!(
+            self.method(),
+            ProviderMethod::Oauth2 | ProviderMethod::Atproto
+        )
     }
 
     pub const fn activity(self) -> bool {
@@ -134,12 +215,144 @@ impl ConnectionProvider {
                 .then(|| format!("https://www.twitch.tv/{}", name.to_ascii_lowercase())),
             Self::Steam => is_steam_id(external_id)
                 .then(|| format!("https://steamcommunity.com/profiles/{external_id}")),
-            Self::Riot => None,
+            Self::Youtube => is_youtube_channel(external_id)
+                .then(|| format!("https://www.youtube.com/channel/{external_id}")),
+            Self::Bluesky => name
+                .strip_prefix('@')
+                .and_then(|handle| validated_handle(handle).ok())
+                .map(|handle| format!("https://bsky.app/profile/{handle}")),
+            Self::Reddit => name
+                .strip_prefix("u/")
+                .filter(|login| is_reddit_name(login))
+                .map(|login| format!("https://www.reddit.com/user/{login}")),
+            Self::Roblox => is_numeric_id(external_id)
+                .then(|| format!("https://www.roblox.com/users/{external_id}/profile")),
+            Self::X => name
+                .strip_prefix('@')
+                .filter(|login| is_x_username(login))
+                .map(|login| format!("https://x.com/{login}")),
+            Self::Anilist => {
+                is_anilist_name(name).then(|| format!("https://anilist.co/user/{name}"))
+            }
+            Self::Riot | Self::Epic | Self::Battlenet | Self::Tiktok => None,
             Self::Domain => validated_domain(external_id)
                 .ok()
                 .map(|domain| format!("https://{domain}")),
         }
     }
+}
+
+pub fn is_youtube_channel(id: &str) -> bool {
+    id.len() == 24
+        && id.starts_with("UC")
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+pub fn is_reddit_name(name: &str) -> bool {
+    (3..=20).contains(&name.len())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+pub fn is_x_username(name: &str) -> bool {
+    (1..=15).contains(&name.len())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+pub fn is_anilist_name(name: &str) -> bool {
+    (1..=40).contains(&name.len())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+pub fn is_opaque_id(id: &str) -> bool {
+    (1..=EXTERNAL_ID_MAX_CHARS).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+pub fn battle_tag(raw: &str) -> Option<String> {
+    let tag = raw.trim();
+    let (name, number) = tag.rsplit_once('#')?;
+    let name_chars = name.chars().count();
+    ((3..=12).contains(&name_chars)
+        && name.chars().all(char::is_alphanumeric)
+        && (1..=8).contains(&number.len())
+        && number.bytes().all(|byte| byte.is_ascii_digit()))
+    .then(|| format!("{name}#{number}"))
+}
+
+pub fn validated_handle(raw: &str) -> Result<String, &'static str> {
+    let handle = raw.trim().trim_start_matches('@');
+    if handle.chars().count() > HANDLE_MAX_CHARS {
+        return Err(HANDLE_INVALID);
+    }
+    validated_domain(handle).map_err(|_| HANDLE_INVALID)
+}
+
+pub fn is_plc_did(did: &str) -> bool {
+    did.strip_prefix("did:plc:").is_some_and(|rest| {
+        rest.len() == 24
+            && rest
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || (b'2'..=b'7').contains(&byte))
+    })
+}
+
+pub fn web_did_host(did: &str) -> Option<String> {
+    let host = did.strip_prefix("did:web:")?;
+    validated_domain(host).ok().filter(|valid| valid == host)
+}
+
+pub fn validated_did(raw: &str) -> Option<String> {
+    let did = raw.trim();
+    (did.len() <= DID_MAX_CHARS && (is_plc_did(did) || web_did_host(did).is_some()))
+        .then(|| did.to_string())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AccountHint {
+    Handle(String),
+    Did(String),
+}
+
+pub fn account_hint(raw: &str) -> Result<AccountHint, &'static str> {
+    let text = raw.trim();
+    if text.starts_with("did:") {
+        return validated_did(text)
+            .map(AccountHint::Did)
+            .ok_or(HANDLE_INVALID);
+    }
+    validated_handle(text).map(AccountHint::Handle)
+}
+
+pub fn claim_code_text(raw: &str) -> Option<String> {
+    let compact: String = raw
+        .chars()
+        .filter(|character| !matches!(character, '-' | ' '))
+        .map(|character| character.to_ascii_uppercase())
+        .collect();
+    (compact.len() == CLAIM_CODE_GROUPS * CLAIM_CODE_GROUP_CHARS
+        && compact
+            .bytes()
+            .all(|byte| CLAIM_CODE_ALPHABET.contains(&byte)))
+    .then_some(compact)
+}
+
+pub fn claim_code_display(compact: &str) -> String {
+    compact
+        .as_bytes()
+        .chunks(CLAIM_CODE_GROUP_CHARS)
+        .map(|chunk| String::from_utf8_lossy(chunk).into_owned())
+        .collect::<Vec<_>>()
+        .join("-")
 }
 
 pub fn is_github_login(login: &str) -> bool {
@@ -279,15 +492,33 @@ pub struct PublicConnection {
 pub struct ConnectionProviderInfo {
     pub provider: ConnectionProvider,
     pub method: ProviderMethod,
+    pub category: ProviderCategory,
     pub available: bool,
     pub refreshable: bool,
     pub activity: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuthorizeConnectionRequest {
+    #[serde(default)]
+    pub desktop: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthorizeConnectionResponse {
     pub url: String,
     pub expires_at: i64,
+    #[serde(default)]
+    pub code_required: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompleteConnectionRequest {
+    pub code: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -428,10 +659,49 @@ mod tests {
             );
         }
         assert_eq!(ConnectionProvider::parse("myspace"), None);
-        assert_eq!(ConnectionProvider::parse("youtube"), None);
+        assert_eq!(ConnectionProvider::parse("instagram"), None);
+        assert_eq!(ConnectionProvider::parse("crunchyroll"), None);
+        assert_eq!(
+            ConnectionProvider::parse("youtube"),
+            Some(ConnectionProvider::Youtube)
+        );
         assert!(ConnectionProvider::Github.pkce());
         assert!(ConnectionProvider::Spotify.pkce());
-        assert!(!ConnectionProvider::Twitch.pkce());
+        assert!(ConnectionProvider::Twitch.pkce());
+        assert!(!ConnectionProvider::Steam.pkce());
+        assert!(!ConnectionProvider::Domain.pkce());
+        assert_eq!(
+            ConnectionProvider::Bluesky.method(),
+            ProviderMethod::Atproto
+        );
+        assert!(ConnectionProvider::Bluesky.stores_tokens());
+        for provider in [
+            ConnectionProvider::Youtube,
+            ConnectionProvider::Reddit,
+            ConnectionProvider::Epic,
+            ConnectionProvider::Battlenet,
+            ConnectionProvider::Roblox,
+            ConnectionProvider::X,
+            ConnectionProvider::Tiktok,
+            ConnectionProvider::Anilist,
+        ] {
+            assert_eq!(provider.method(), ProviderMethod::Oauth2, "{provider:?}");
+            assert!(provider.pkce(), "{provider:?}");
+            assert!(!provider.activity(), "{provider:?}");
+        }
+        assert_eq!(
+            ConnectionProvider::Battlenet.category(),
+            ProviderCategory::Gaming
+        );
+        assert_eq!(ConnectionProvider::X.category(), ProviderCategory::Social);
+        assert_eq!(
+            ConnectionProvider::Anilist.category(),
+            ProviderCategory::Open
+        );
+        assert_eq!(
+            serde_json::to_value(ProviderCategory::Social).expect("category"),
+            serde_json::json!("social")
+        );
         assert_eq!(ConnectionProvider::Steam.method(), ProviderMethod::Openid);
         assert!(!ConnectionProvider::Steam.stores_tokens());
         assert!(!ConnectionProvider::Domain.stores_tokens());
@@ -512,6 +782,101 @@ mod tests {
             ConnectionProvider::Domain.profile_url("alice.dev", "alice.dev"),
             Some("https://alice.dev".into())
         );
+        assert_eq!(
+            ConnectionProvider::Youtube.profile_url("UC_x5XG1OV2P6uZZ5FSM9Ttw", "Google"),
+            Some("https://www.youtube.com/channel/UC_x5XG1OV2P6uZZ5FSM9Ttw".into())
+        );
+        assert_eq!(
+            ConnectionProvider::Youtube.profile_url("UC/../evil", "x"),
+            None
+        );
+        assert_eq!(
+            ConnectionProvider::Bluesky.profile_url("did:plc:abc", "@alice.bsky.social"),
+            Some("https://bsky.app/profile/alice.bsky.social".into())
+        );
+        assert_eq!(
+            ConnectionProvider::Bluesky.profile_url("did:plc:abc", "alice.bsky.social"),
+            None
+        );
+        assert_eq!(
+            ConnectionProvider::Reddit.profile_url("t2_abc", "u/spez"),
+            Some("https://www.reddit.com/user/spez".into())
+        );
+        assert_eq!(ConnectionProvider::Reddit.profile_url("t2", "spez"), None);
+        assert_eq!(
+            ConnectionProvider::X.profile_url("2244994945", "@XDevelopers"),
+            Some("https://x.com/XDevelopers".into())
+        );
+        assert_eq!(ConnectionProvider::X.profile_url("1", "@a/b"), None);
+        assert_eq!(
+            ConnectionProvider::Roblox.profile_url("156", "builderman"),
+            Some("https://www.roblox.com/users/156/profile".into())
+        );
+        assert_eq!(ConnectionProvider::Roblox.profile_url("1x", "b"), None);
+        assert_eq!(
+            ConnectionProvider::Anilist.profile_url("1", "Josh"),
+            Some("https://anilist.co/user/Josh".into())
+        );
+        for provider in [
+            ConnectionProvider::Epic,
+            ConnectionProvider::Battlenet,
+            ConnectionProvider::Tiktok,
+        ] {
+            assert_eq!(provider.profile_url("1", "name"), None, "{provider:?}");
+        }
+    }
+
+    #[test]
+    fn handles_dids_battle_tags_and_claim_codes_are_validated() {
+        assert_eq!(
+            validated_handle(" @Alice.BSKY.social ").as_deref(),
+            Ok("alice.bsky.social")
+        );
+        for refused in ["alice", "alice.local", "@", "a..b", "https://alice.dev"] {
+            assert_eq!(validated_handle(refused), Err(HANDLE_INVALID), "{refused}");
+        }
+        assert!(is_plc_did("did:plc:ewvi7nxzyoun6zhxrhs64oiz"));
+        assert!(!is_plc_did("did:plc:EWVI7NXZYOUN6ZHXRHS64OIZ"));
+        assert!(!is_plc_did("did:plc:short"));
+        assert_eq!(
+            web_did_host("did:web:alice.dev").as_deref(),
+            Some("alice.dev")
+        );
+        assert_eq!(web_did_host("did:web:localhost%3A8080"), None);
+        assert_eq!(web_did_host("did:web:10.0.0.1"), None);
+        assert_eq!(
+            account_hint("did:plc:ewvi7nxzyoun6zhxrhs64oiz"),
+            Ok(AccountHint::Did("did:plc:ewvi7nxzyoun6zhxrhs64oiz".into()))
+        );
+        assert_eq!(
+            account_hint("@bob.example"),
+            Err(HANDLE_INVALID),
+            "reserved names are refused"
+        );
+        assert_eq!(
+            account_hint("bob.bsky.social"),
+            Ok(AccountHint::Handle("bob.bsky.social".into()))
+        );
+        assert_eq!(account_hint("did:key:z6Mk"), Err(HANDLE_INVALID));
+        assert_eq!(battle_tag("Player#1234").as_deref(), Some("Player#1234"));
+        assert_eq!(battle_tag(" Zoé#21 ").as_deref(), Some("Zoé#21"));
+        for refused in ["Player", "Pl#1", "Player#12a4", "Bad Name#1234", "#1234"] {
+            assert_eq!(battle_tag(refused), None, "{refused}");
+        }
+        assert_eq!(
+            claim_code_text("abcd-efgh jkmn-pqrs-tuvw-xyz2").as_deref(),
+            Some("ABCDEFGHJKMNPQRSTUVWXYZ2")
+        );
+        assert_eq!(claim_code_text("ABCD-EFGH-IJKL-MNOP-QRST-UVWX"), None);
+        assert_eq!(claim_code_text("ABCD"), None);
+        assert_eq!(
+            claim_code_display("ABCDEFGHJKMNPQRSTUVWXYZ2"),
+            "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2"
+        );
+        let request: AuthorizeConnectionRequest =
+            serde_json::from_str("{}").expect("empty request");
+        assert!(!request.desktop);
+        assert!(serde_json::from_str::<AuthorizeConnectionRequest>(r#"{"ticket":"x"}"#).is_err());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use super::connections::{self, NewConnection, Saved, Tokens};
+use super::connections::{self, NewConnection, NewFlow, Saved, Tokens};
 use crate::Db;
 use rcord_proto::connections::{ConnectionMetadata, ConnectionProvider};
 use rcord_proto::ids::{ConnectionId, UserId};
@@ -144,10 +144,10 @@ async fn migration_0047_keeps_every_connection_and_admits_riot() {
         .await
         .expect("migration 0047 on a 0046 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 57);
+    assert_eq!(crate::pool::latest_migration(), 58);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        57
+        58
     );
     assert_eq!(rows(pool).await, kept, "every column survives the rebuild");
     assert_eq!(
@@ -180,7 +180,7 @@ async fn migration_0047_keeps_every_connection_and_admits_riot() {
     assert!(
         backups
             .iter()
-            .any(|name| name.starts_with("pre-migration-0046-to-0057-")),
+            .any(|name| name.starts_with("pre-migration-0046-to-0058-")),
         "{backups:?}"
     );
     let spotify = connections::own(pool, ALICE).await.expect("own");
@@ -201,7 +201,9 @@ async fn migration_0047_keeps_every_connection_and_admits_riot() {
                 access_token: Some(SEALED),
                 refresh_token: Some(SEALED_REFRESH),
                 expires_at: Some(1_900_000_600),
+                dpop_key: None,
             },
+            session: None,
             now: 1_900_000_000,
         },
     )
@@ -218,11 +220,17 @@ async fn migration_0047_keeps_every_connection_and_admits_riot() {
     assert_eq!(riot.profile_url, None);
     assert!(connections::open_flow(
         pool,
-        ALICE,
-        ConnectionProvider::Riot,
-        &[7u8; 32],
-        1_900_000_060,
-        1_900_000_000
+        NewFlow {
+            user_id: ALICE,
+            provider: ConnectionProvider::Riot,
+            state_hash: &[7u8; 32],
+            binding_hash: Some(&[8u8; 32]),
+            desktop: false,
+            dpop_key: None,
+            session: None,
+            expires_at: 1_900_000_060,
+            now: 1_900_000_000,
+        }
     )
     .await
     .expect("riot flow"));
@@ -232,11 +240,11 @@ async fn migration_0047_keeps_every_connection_and_admits_riot() {
         "INSERT INTO user_connections (id, user_id, provider, external_id, name, refresh_token, created_at, refreshed_at)
              VALUES (301, 1, 'riot', 'p', 'Faker#KR1', 'plain-refresh', 1, 1)",
         "INSERT INTO user_connections (id, user_id, provider, external_id, name, created_at, refreshed_at)
-             VALUES (302, 1, 'youtube', '1', 'octo', 1, 1)",
+             VALUES (302, 1, 'You Tube', '1', 'octo', 1, 1)",
         "INSERT INTO user_connections (id, user_id, provider, external_id, name, profile_url, created_at, refreshed_at)
              VALUES (303, 1, 'riot', 'p2', 'Faker#KR1', 'http://riot.example', 1, 1)",
-        "INSERT INTO connection_flows (user_id, provider, ticket_expires_at, expires_at, created_at)
-             VALUES (1, 'domain', 1, 1, 1)",
+        "INSERT INTO connection_flows (user_id, provider, desktop, expires_at, created_at)
+             VALUES (1, 'riot', 2, 1, 1)",
         "INSERT INTO user_connections (id, user_id, provider, external_id, name, created_at, refreshed_at)
              VALUES (304, 9, 'riot', 'p3', 'Ghost#EUW', 1, 1)",
     ] {

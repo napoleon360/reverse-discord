@@ -1,8 +1,11 @@
 pub mod activity;
+pub mod atproto;
 pub mod dns;
 pub mod domain;
+pub mod link;
 pub mod page;
 pub mod providers;
+pub mod registry;
 pub mod steam;
 
 use crate::storage::unfurl::Network;
@@ -11,7 +14,9 @@ use aes_gcm::Aes256Gcm;
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use rand::RngCore;
-use rcord_proto::connections::{ConnectionProvider, ConnectionProviderInfo, ProviderMethod};
+use rcord_proto::connections::{
+    is_reddit_name, ConnectionProvider, ConnectionProviderInfo, ProviderMethod,
+};
 use rcord_proto::e2ee::{decode_base64url, encode_base64url};
 use rcord_proto::ids::UserId;
 use reqwest::Url;
@@ -22,11 +27,13 @@ use std::time::Duration;
 pub const PUBLIC_URL_VAR: &str = "RCORD_PUBLIC_URL";
 pub const ENC_KEY_VAR: &str = "RCORD_OAUTH_ENC_KEY";
 pub const RIOT_REGION_VAR: &str = "RCORD_OAUTH_RIOT_REGION";
+pub const BATTLENET_REGION_VAR: &str = "RCORD_OAUTH_BATTLENET_REGION";
+pub const REDDIT_USERNAME_VAR: &str = "RCORD_OAUTH_REDDIT_USERNAME";
 pub const ROUTE_PREFIX: &str = "/api/v1/connections";
-pub const START_ROUTE: &str = "/api/v1/connections/{provider}/start";
 pub const CALLBACK_ROUTE: &str = "/api/v1/connections/{provider}/callback";
 pub const COOKIE_PREFIX: &str = "rcord_oauth_";
-pub const SEALED_PREFIX: &str = "enc1:";
+pub const SEALED_PREFIX: &str = "enc2:";
+pub const LEGACY_SEALED_PREFIX: &str = "enc1:";
 pub const ACTIVITY_EVERY: Duration = Duration::from_secs(30);
 const KEY_MIN_BYTES: usize = 32;
 const KEY_BYTES: usize = 32;
@@ -59,6 +66,10 @@ pub struct ConnectionService {
     pub web: Network,
     pub activity_every: Duration,
     pub riot_region: RiotRegion,
+    pub battlenet_region: BattlenetRegion,
+    pub reddit_owner: Option<String>,
+    pub bluesky_enabled: bool,
+    pub atproto_plain_origin: bool,
 }
 
 impl Default for ConnectionService {
@@ -73,6 +84,10 @@ impl Default for ConnectionService {
             web: Network::Public,
             activity_every: ACTIVITY_EVERY,
             riot_region: RiotRegion::default(),
+            battlenet_region: BattlenetRegion::default(),
+            reddit_owner: None,
+            bluesky_enabled: false,
+            atproto_plain_origin: false,
         }
     }
 }
@@ -116,6 +131,62 @@ impl RiotRegion {
             "https://{}.api.riotgames.com/riot/account/v1/accounts/me",
             self.as_str()
         )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BattlenetRegion {
+    #[default]
+    Eu,
+    Us,
+    Apac,
+}
+
+impl BattlenetRegion {
+    pub const ALL: [BattlenetRegion; 3] = [Self::Eu, Self::Us, Self::Apac];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Eu => "eu",
+            Self::Us => "us",
+            Self::Apac => "apac",
+        }
+    }
+
+    pub fn parse(raw: &str) -> anyhow::Result<Self> {
+        let value = raw.trim().to_ascii_lowercase();
+        if value.is_empty() {
+            return Ok(Self::default());
+        }
+        Self::ALL
+            .into_iter()
+            .find(|region| region.as_str() == value)
+            .ok_or_else(|| {
+                anyhow::anyhow!("{BATTLENET_REGION_VAR} must be eu, us or apac (empty means eu)")
+            })
+    }
+}
+
+pub fn parse_reddit_owner(raw: &str) -> anyhow::Result<Option<String>> {
+    let name = raw
+        .trim()
+        .trim_start_matches("/u/")
+        .trim_start_matches("u/");
+    if name.is_empty() {
+        return Ok(None);
+    }
+    anyhow::ensure!(
+        is_reddit_name(name),
+        "{REDDIT_USERNAME_VAR} must be the Reddit user name of the instance operator, such as alice"
+    );
+    Ok(Some(name.to_string()))
+}
+
+pub fn parse_flag(name: &str, raw: &str) -> anyhow::Result<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "0" | "false" | "no" | "off" => Ok(false),
+        "1" | "true" | "yes" | "on" => Ok(true),
+        _ => Err(anyhow::anyhow!("{name} must be true or false")),
     }
 }
 
@@ -185,7 +256,7 @@ fn credential_var(provider: ConnectionProvider, suffix: &str) -> String {
 
 pub fn credential_vars(provider: ConnectionProvider) -> (String, String) {
     (
-        credential_var(provider, "CLIENT_ID"),
+        credential_var(provider, registry::id_var(provider)),
         credential_var(provider, "CLIENT_SECRET"),
     )
 }
@@ -199,8 +270,60 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
             == 0
 }
 
-pub fn token_aad(user_id: UserId, provider: ConnectionProvider, external_id: &str) -> Vec<u8> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Column {
+    Access,
+    Refresh,
+    Dpop,
+}
+
+impl Column {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Access => "access",
+            Self::Refresh => "refresh",
+            Self::Dpop => "dpop",
+        }
+    }
+}
+
+pub fn token_aad(
+    user_id: UserId,
+    provider: ConnectionProvider,
+    column: Column,
+    external_id: &str,
+) -> Vec<u8> {
+    format!(
+        "{}|{}|{}|{external_id}",
+        user_id.as_u64(),
+        provider.as_str(),
+        column.as_str()
+    )
+    .into_bytes()
+}
+
+pub fn legacy_token_aad(
+    user_id: UserId,
+    provider: ConnectionProvider,
+    external_id: &str,
+) -> Vec<u8> {
     format!("{}|{}|{external_id}", user_id.as_u64(), provider.as_str()).into_bytes()
+}
+
+pub fn flow_aad(user_id: UserId, provider: ConnectionProvider, purpose: &str) -> Vec<u8> {
+    format!("{}|{}|{purpose}", user_id.as_u64(), provider.as_str()).into_bytes()
+}
+
+pub fn claim_code() -> String {
+    let alphabet = rcord_proto::connections::CLAIM_CODE_ALPHABET;
+    let length = rcord_proto::connections::CLAIM_CODE_GROUPS
+        * rcord_proto::connections::CLAIM_CODE_GROUP_CHARS;
+    let mut bytes = vec![0u8; length];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    bytes
+        .iter()
+        .map(|byte| char::from(alphabet[usize::from(*byte) % alphabet.len()]))
+        .collect()
 }
 
 impl ConnectionService {
@@ -248,6 +371,10 @@ impl ConnectionService {
             web: Network::Public,
             activity_every: ACTIVITY_EVERY,
             riot_region: RiotRegion::default(),
+            battlenet_region: BattlenetRegion::default(),
+            reddit_owner: None,
+            bluesky_enabled: false,
+            atproto_plain_origin: false,
         })
     }
 
@@ -255,7 +382,9 @@ impl ConnectionService {
         let read = |name: &str| std::env::var(name).unwrap_or_default();
         let credentials = ConnectionProvider::ALL
             .into_iter()
-            .filter(|provider| *provider != ConnectionProvider::Domain)
+            .filter(|provider| {
+                registry::spec(*provider).is_some() || *provider == ConnectionProvider::Steam
+            })
             .map(|provider| {
                 let (id, secret) = credential_vars(provider);
                 (
@@ -274,6 +403,12 @@ impl ConnectionService {
         )?;
         service.dns = dns::Resolver::from_env()?;
         service.riot_region = RiotRegion::parse(&read(RIOT_REGION_VAR))?;
+        service.battlenet_region = BattlenetRegion::parse(&read(BATTLENET_REGION_VAR))?;
+        service.reddit_owner = parse_reddit_owner(&read(REDDIT_USERNAME_VAR))?;
+        service.bluesky_enabled = parse_flag(
+            atproto::BLUESKY_ENABLED_VAR,
+            &read(atproto::BLUESKY_ENABLED_VAR),
+        )?;
         Ok(service)
     }
 
@@ -302,14 +437,32 @@ impl ConnectionService {
                     && credentials.is_some_and(|found| !found.client_secret.is_empty())
             }
             ProviderMethod::Oauth2 => {
+                let secret_required =
+                    registry::spec(provider).is_none_or(|spec| spec.secret_required);
                 self.public_url.is_some()
                     && self.sealing.is_some()
+                    && registry::spec(provider).is_some()
                     && credentials.is_some_and(|found| {
                         !found.client_id.is_empty()
-                            && (provider == ConnectionProvider::Spotify
-                                || !found.client_secret.is_empty())
+                            && (!secret_required || !found.client_secret.is_empty())
                     })
             }
+            ProviderMethod::Atproto => {
+                self.bluesky_enabled
+                    && self.sealing.is_some()
+                    && self
+                        .public_url
+                        .as_deref()
+                        .is_some_and(|url| url.starts_with("https://") || self.atproto_plain_origin)
+            }
+        }
+    }
+
+    pub fn reddit_agent(&self) -> String {
+        let version = env!("CARGO_PKG_VERSION");
+        match self.reddit_owner.as_deref() {
+            Some(owner) => format!("web:rcord:{version} (by /u/{owner})"),
+            None => format!("web:rcord:{version} (self-hosted rcord instance)"),
         }
     }
 
@@ -321,6 +474,7 @@ impl ConnectionService {
                 ConnectionProviderInfo {
                     provider,
                     method: provider.method(),
+                    category: provider.category(),
                     available,
                     refreshable: available,
                     activity: provider.activity() && available,
@@ -341,14 +495,6 @@ impl ConnectionService {
         self.public_url
             .as_deref()
             .map(|base| format!("{base}{ROUTE_PREFIX}/{}/callback", provider.as_str()))
-    }
-
-    pub fn start_url(&self, provider: ConnectionProvider, ticket: &str) -> Option<String> {
-        let base = self.public_url.as_deref()?;
-        let mut url =
-            Url::parse(&format!("{base}{ROUTE_PREFIX}/{}/start", provider.as_str())).ok()?;
-        url.query_pairs_mut().append_pair("ticket", ticket);
-        Some(url.to_string())
     }
 
     pub fn cookie_name(provider: ConnectionProvider) -> String {
@@ -449,9 +595,45 @@ impl ConnectionService {
         Ok(format!("{SEALED_PREFIX}{}", hex::encode(bytes)))
     }
 
+    pub fn seal_token(
+        &self,
+        user_id: UserId,
+        provider: ConnectionProvider,
+        column: Column,
+        external_id: &str,
+        plain: &str,
+    ) -> anyhow::Result<String> {
+        self.seal(&token_aad(user_id, provider, column, external_id), plain)
+    }
+
+    pub fn open_token(
+        &self,
+        user_id: UserId,
+        provider: ConnectionProvider,
+        column: Column,
+        external_id: &str,
+        stored: &str,
+    ) -> Option<String> {
+        if stored.starts_with(LEGACY_SEALED_PREFIX) {
+            if column == Column::Dpop {
+                return None;
+            }
+            return self.open_prefixed(
+                &legacy_token_aad(user_id, provider, external_id),
+                stored,
+                LEGACY_SEALED_PREFIX,
+            );
+        }
+        self.open(&token_aad(user_id, provider, column, external_id), stored)
+    }
+
     pub fn open(&self, aad: &[u8], stored: &str) -> Option<String> {
+        self.open_prefixed(aad, stored, SEALED_PREFIX)
+    }
+
+    fn open_prefixed(&self, aad: &[u8], stored: &str, prefix: &str) -> Option<String> {
         let key = self.sealing?;
-        let encoded = stored.strip_prefix(SEALED_PREFIX)?;
+        let encoded = stored.strip_prefix(prefix)?;
         if encoded.len() > SEALED_MAX_CHARS {
             return None;
         }
@@ -715,7 +897,10 @@ mod tests {
     #[test]
     fn tokens_are_sealed_and_bound_to_their_connection() {
         let service = service();
-        let aad = token_aad(UserId::from_u64(1), ConnectionProvider::Github, "583231");
+        let alice = UserId::from_u64(1);
+        let github = ConnectionProvider::Github;
+        let aad = token_aad(alice, github, Column::Access, "583231");
+        assert_eq!(aad, b"1|github|access|583231".to_vec());
         let sealed = service.seal(&aad, "gho_secret_token").expect("sealed");
         assert!(sealed.starts_with(SEALED_PREFIX));
         assert!(!sealed.contains("gho_secret_token"));
@@ -723,18 +908,52 @@ mod tests {
             service.open(&aad, &sealed).as_deref(),
             Some("gho_secret_token")
         );
-        let other = token_aad(UserId::from_u64(2), ConnectionProvider::Github, "583231");
+        let other = token_aad(UserId::from_u64(2), github, Column::Access, "583231");
         assert_eq!(
             service.open(&other, &sealed),
             None,
             "another account cannot open it"
+        );
+        for column in [Column::Refresh, Column::Dpop] {
+            assert_eq!(
+                service.open_token(alice, github, column, "583231", &sealed),
+                None,
+                "an access token does not open as {column:?}"
+            );
+        }
+        assert_eq!(
+            service
+                .open_token(alice, github, Column::Access, "583231", &sealed)
+                .as_deref(),
+            Some("gho_secret_token")
         );
         assert_eq!(
             service.open(&aad, "gho_secret_token"),
             None,
             "plaintext is never accepted"
         );
+        let legacy = service
+            .seal(&legacy_token_aad(alice, github, "583231"), "gho_legacy")
+            .expect("legacy")
+            .replacen(SEALED_PREFIX, LEGACY_SEALED_PREFIX, 1);
+        for column in [Column::Access, Column::Refresh] {
+            assert_eq!(
+                service
+                    .open_token(alice, github, column, "583231", &legacy)
+                    .as_deref(),
+                Some("gho_legacy"),
+                "{column:?}"
+            );
+        }
+        assert_eq!(
+            service.open_token(alice, github, Column::Dpop, "583231", &legacy),
+            None
+        );
         assert!(ConnectionService::default().seal(&aad, "x").is_err());
+        let code = claim_code();
+        assert_eq!(code.len(), 24);
+        assert!(rcord_proto::connections::claim_code_text(&code).is_some());
+        assert_ne!(code, claim_code());
     }
 
     #[test]

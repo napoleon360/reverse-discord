@@ -1,5 +1,5 @@
 use super::providers::{self, Failure, NowPlaying};
-use super::token_aad;
+use super::Column;
 use crate::gateway::presence;
 use crate::state::AppState;
 use rcord_db::repos::connections::{self, StoredConnection, Tokens};
@@ -49,43 +49,53 @@ pub async fn access_token(
     now: i64,
 ) -> Result<String, Failure> {
     let connection = &stored.connection;
-    let aad = token_aad(stored.user_id, connection.provider, &connection.external_id);
     let service = &state.connections;
-    let current = stored
-        .access_token
-        .as_deref()
-        .and_then(|sealed| service.open(&aad, sealed));
+    let open = |column: Column, sealed: Option<&str>| {
+        sealed.and_then(|sealed| {
+            service.open_token(
+                stored.user_id,
+                connection.provider,
+                column,
+                &connection.external_id,
+                sealed,
+            )
+        })
+    };
+    let seal = |column: Column, plain: &str| {
+        service
+            .seal_token(
+                stored.user_id,
+                connection.provider,
+                column,
+                &connection.external_id,
+                plain,
+            )
+            .map_err(|_| Failure::Unconfigured)
+    };
+    let current = open(Column::Access, stored.access_token.as_deref());
     let fresh = stored
         .token_expires_at
         .is_none_or(|expires_at| expires_at > now + EXPIRY_MARGIN_SECS);
     if let Some(token) = current.filter(|_| fresh) {
         return Ok(token);
     }
-    let refresh_token = stored
-        .refresh_token
-        .as_deref()
-        .and_then(|sealed| service.open(&aad, sealed))
-        .ok_or(Failure::Refused)?;
+    let refresh_token =
+        open(Column::Refresh, stored.refresh_token.as_deref()).ok_or(Failure::Refused)?;
     let grant = providers::refresh(state, connection.provider, &refresh_token, now).await?;
-    let access = service
-        .seal(&aad, &grant.access_token)
-        .map_err(|_| Failure::Unconfigured)?;
-    let rotated = match grant.refresh_token.as_deref() {
-        Some(token) => Some(
-            service
-                .seal(&aad, token)
-                .map_err(|_| Failure::Unconfigured)?,
-        ),
-        None => None,
-    };
+    let access = seal(Column::Access, &grant.access_token)?;
+    let rotated = seal(
+        Column::Refresh,
+        grant.refresh_token.as_deref().unwrap_or(&refresh_token),
+    )?;
     connections::store_tokens(
         &state.db.pool,
         stored.user_id,
         connection.id,
         Tokens {
             access_token: Some(&access),
-            refresh_token: rotated.as_deref(),
+            refresh_token: Some(&rotated),
             expires_at: grant.expires_at,
+            dpop_key: None,
         },
     )
     .await
