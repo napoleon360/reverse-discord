@@ -58,6 +58,7 @@ class Bits(unittest.TestCase):
 
     def test_auto_assignment_refuses_dangerous_roles(self) -> None:
         self.assertIsNone(auto_assign_problem(role("9", "Membre", 1, Permissions.SEND_MESSAGES | Permissions.STREAM), GUILD))
+        self.assertIsNone(auto_assign_problem(role("9", "Voix", 1, Permissions.SPEAK | Permissions.USE_SOUNDBOARD), GUILD))
         self.assertEqual(auto_assign_problem(role(GUILD, "@everyone", 0), GUILD), "permissions.auto_role_everyone")
         self.assertEqual(auto_assign_problem(role("9", "Admin", 1, Permissions.ADMINISTRATOR), GUILD), "permissions.auto_role_admin")
         self.assertEqual(auto_assign_problem(role("9", "Modo", 1, Permissions.KICK_MEMBERS), GUILD), "permissions.auto_role_sensitive")

@@ -2806,6 +2806,7 @@
   "permissions.SEND_MESSAGES": "Send messages",
   "permissions.SPEAK": "Speak",
   "permissions.STREAM": "Share screen",
+  "permissions.USE_SOUNDBOARD": "Use soundboard",
   "permissions.VIEW_AUDIT_LOG": "View audit log",
   "permissions.VIEW_CHANNEL": "View channels",
   "permissions.auto_role_admin": "The role {role} carries the Administrator permission: Nex will never assign it automatically.",

@@ -16,6 +16,7 @@ SAFE_PERMISSIONS = (
     | Permissions.ATTACH_FILES
     | Permissions.ADD_REACTIONS
     | Permissions.STREAM
+    | Permissions.USE_SOUNDBOARD
 )
 
 GRANT_ROLES = Permissions.MANAGE_GUILD
