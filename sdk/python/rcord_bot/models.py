@@ -33,11 +33,38 @@ class ProfileTheme(TypedDict):
     accent: int
 
 
+NameFont = Literal["default", "mono", "serif", "condensed", "rounded"]
+
+
+class DisplayNameStyle(TypedDict):
+    font: NameFont
+    color: NotRequired[int]
+    gradient: NotRequired[int]
+
+
+class CustomDecoration(TypedDict):
+    id: Snowflake
+    url: str
+    still_url: str
+    animated: bool
+
+
+class ActiveTag(TypedDict):
+    guild_id: Snowflake
+    text: str
+    badge: str
+    color: int
+
+
 class UserCosmetics(TypedDict):
     theme: NotRequired[ProfileTheme]
     avatar_decoration: NotRequired[str]
     profile_effect: NotRequired[str]
     nameplate: NotRequired[str]
+    profile_frame: NotRequired[str]
+    display_name_style: NotRequired[DisplayNameStyle]
+    custom_decoration: NotRequired[CustomDecoration]
+    tag: NotRequired[ActiveTag]
 
 
 class User(TypedDict):

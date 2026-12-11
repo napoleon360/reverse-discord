@@ -37,6 +37,9 @@ import { readUserVolumes } from "./volumeSync";
 
 export const VAD_THRESHOLD_STEP = 0.005;
 
+const APP_ICON_CHOICES = ["classic", "aurora", "ember", "forest", "night", "petal"] as const;
+const TYPING_CHOICES = ["dots", "wave", "bar", "keyboard"] as const;
+
 export const DEFAULT_UI: UiSettings = {
   theme: "dark",
   font_scale: 100,
@@ -145,6 +148,8 @@ function readUi(value: unknown): UiSettings {
     user_volumes: readUserVolumes(payload.user_volumes),
     avatar_motion:
       payload.avatar_motion === "always" || payload.avatar_motion === "hover" ? payload.avatar_motion : null,
+    app_icon: APP_ICON_CHOICES.find((icon) => icon === payload.app_icon) ?? null,
+    typing_indicator: TYPING_CHOICES.find((style) => style === payload.typing_indicator) ?? null,
     updated_at: updated,
   };
 }
@@ -287,6 +292,8 @@ export function sameSettings(left: UserSettings, right: UserSettings): boolean {
       value.guild_folders ?? [],
       Object.entries(value.user_volumes ?? {}).sort(([left], [right]) => left.localeCompare(right)),
       value.avatar_motion ?? null,
+      value.app_icon ?? null,
+      value.typing_indicator ?? null,
     ]);
   return (
     ui(left.ui) === ui(right.ui) &&

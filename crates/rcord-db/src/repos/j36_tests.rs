@@ -53,7 +53,7 @@ fn everything(guild: Option<GuildId>) -> DetailsView {
 async fn migration_0036_adds_profile_columns_and_tables() {
     let db = seeded().await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 56);
+    assert_eq!(crate::pool::latest_migration(), 57);
     let basics = full_profile::basics(pool, ALICE)
         .await
         .expect("basics")
@@ -171,6 +171,7 @@ async fn badges_follow_the_account_kind_age_and_applications() {
         founder: false,
         pioneer: false,
         hide_activity: false,
+        badge_layout: rcord_proto::identity::BadgeLayout::default(),
     };
     assert!(full_profile::badges(&basics, false, false, NOW).is_empty());
     assert_eq!(

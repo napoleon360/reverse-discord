@@ -1,4 +1,5 @@
 use super::begin_immediate;
+use rcord_proto::identity::{AppIcon, TypingIndicator};
 use rcord_proto::ids::{GuildId, Snowflake, UserId};
 use rcord_proto::preferences::{
     pruned_guild_folders, AvatarMotion, DmPrivacy, FriendRequestPrivacy, GuildFolder,
@@ -91,6 +92,8 @@ fn map_ui(row: UiRow) -> UiPreferences {
         user_volumes: serde_json::from_str::<BTreeMap<UserId, u16>>(&user_volumes)
             .unwrap_or_default(),
         avatar_motion: None,
+        app_icon: None,
+        typing_indicator: None,
         updated_at: (updated_at > 0).then_some(updated_at),
     }
 }
@@ -143,14 +146,16 @@ pub async fn ui(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<UiPreference
     .fetch_optional(pool)
     .await?;
     let mut preferences = row.map(map_ui).unwrap_or_default();
-    preferences.avatar_motion = sqlx::query_as::<_, (Option<String>,)>(
-        "SELECT avatar_motion FROM user_ui_preferences WHERE user_id = ?",
+    let looks = sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>)>(
+        "SELECT avatar_motion, app_icon, typing_indicator FROM user_ui_preferences WHERE user_id = ?",
     )
     .bind(user_id.as_u64() as i64)
     .fetch_optional(pool)
     .await?
-    .and_then(|(motion,)| motion)
-    .and_then(|motion| AvatarMotion::parse(&motion));
+    .unwrap_or((None, None, None));
+    preferences.avatar_motion = looks.0.as_deref().and_then(AvatarMotion::parse);
+    preferences.app_icon = looks.1.as_deref().and_then(AppIcon::parse);
+    preferences.typing_indicator = looks.2.as_deref().and_then(TypingIndicator::parse);
     if !preferences.guild_folders.is_empty() {
         let joined: HashSet<GuildId> =
             sqlx::query_as::<_, (i64,)>("SELECT guild_id FROM guild_members WHERE user_id = ?")
@@ -219,8 +224,8 @@ pub async fn update(
                  (user_id, theme, font_scale, ptt_enabled, ptt_key, ptt_release_ms, vad_threshold, accent_color,
                   dm_privacy, friend_request_privacy, dnd_allow_close_friends,
                   receive_system_announcements, onboarding_completed, data_saver_mode, guild_folders_json,
-                  user_volumes_json, avatar_motion, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  user_volumes_json, avatar_motion, app_icon, typing_indicator, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (user_id) DO UPDATE SET
                  theme = excluded.theme,
                  font_scale = excluded.font_scale,
@@ -238,6 +243,8 @@ pub async fn update(
                  guild_folders_json = excluded.guild_folders_json,
                  user_volumes_json = excluded.user_volumes_json,
                  avatar_motion = excluded.avatar_motion,
+                 app_icon = excluded.app_icon,
+                 typing_indicator = excluded.typing_indicator,
                  updated_at = excluded.updated_at",
         )
         .bind(id)
@@ -257,6 +264,8 @@ pub async fn update(
         .bind(serde_json::to_string(&ui.guild_folders).unwrap_or_else(|_| "[]".into()))
         .bind(serde_json::to_string(&ui.user_volumes).unwrap_or_else(|_| "{}".into()))
         .bind(ui.avatar_motion.map(AvatarMotion::as_str))
+        .bind(ui.app_icon.map(AppIcon::as_str))
+        .bind(ui.typing_indicator.map(TypingIndicator::as_str))
         .bind(update.now)
         .execute(&mut *tx)
         .await?;

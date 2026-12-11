@@ -1,7 +1,8 @@
 # Journal des versions de rcord-bot (TypeScript)
 
-## Non publié (jalons J51a-1, J51a-ui et J51d-2)
+## Non publié (jalons J51a-1, J51a-ui, J51d-2 et J56)
 
+- Identité (J56) : `Permissions.USE_SOUNDBOARD` (`1 << 23`, accordé par défaut et ajustable par salon) ; `UserCosmetics.profile_frame`, `display_name_style` (`DisplayNameStyle`, police parmi `NameFont`, couleurs `#RRGGBB` lues en entiers), `custom_decoration` (`CustomDecoration`, décoration PNG ou GIF de l’instance) et `tag` (`ActiveTag`, tag de serveur porté).
 - `ErrorCodes.RECAP_ENCRYPTED` (`40069`) et son explication sont retirés (J51d-2) : le serveur ne renvoie plus ce code depuis le retrait du résumé de l’ancien compagnon.
 - Menus (J51a-ui) : `SelectOption.emoji` (32 caractères au plus) ; au plus `max_values` options `default` ; `EntitySelectBuilder.setChannelTypes(...)` (menu de salons seulement) et `setDefaultValues(...)` (identifiants distincts, `max_values` au plus) ; `EntitySelectComponent.channel_types` et `default_values`.
 - `ReadyPayload.application.sessions` (facultatif) : nombre de sessions gateway ouvertes par l’application au moment du `READY`, elle comprise (serveur J51a-1).

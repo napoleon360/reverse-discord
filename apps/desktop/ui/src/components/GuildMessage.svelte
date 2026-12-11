@@ -5,7 +5,8 @@
   import { visibleAttachments } from "../lib/embeddedFiles";
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, displayName } from "../lib/format";
-  import { chatDecoration, memberCosmetics, profileLook } from "../lib/cosmeticIds";
+  import { chatDecoration, memberCosmetics, nameLook, profileLook, shownCosmetics } from "../lib/cosmeticIds";
+  import { appearance } from "../lib/appearance";
   import { profileFrozen } from "../lib/profileMotion";
   import { reminderModal, threadPanel } from "../lib/panels";
   import { ADD_REACTIONS, MANAGE_MESSAGES, SEND_MESSAGES, grants } from "../lib/permissions";
@@ -81,11 +82,13 @@
         : null,
   );
   const own = $derived($app.user?.id === message.author_id);
+  const worn = $derived(message.app === undefined ? memberCosmetics(author?.cosmetics, profile) : undefined);
   const decoration = $derived(
-    message.app === undefined
-      ? chatDecoration(memberCosmetics(author?.cosmetics, profile), $profileLook, own, $profileFrozen)
-      : null,
+    worn === undefined ? null : chatDecoration(worn, $profileLook, own, $profileFrozen),
   );
+  const roleColor = $derived(memberColor($app, message.author_id));
+  const visible = $derived(shownCosmetics(worn, $profileLook, own));
+  const look = $derived(nameLook(visible, $appearance.theme, roleColor !== null));
   const silenced = $derived($app.user !== null && timeoutEnd($app, $app.user.id) !== null);
   const granted = $derived(
     message.channel_id === $app.activeChannelId && !silenced ? $app.channelPermissions : 0,
@@ -185,7 +188,9 @@
   reactions={message.reactions ?? []}
   attachments={visibleAttachments(message.attachments ?? [], message.app?.embeds)}
   authorName={message.app?.author_name ?? profile?.nick ?? displayName(author, message.author_id)}
-  authorColor={memberColor($app, message.author_id)}
+  authorColor={roleColor}
+  nameLook={look}
+  tag={visible?.tag ?? null}
   avatarUrl={message.app?.author_avatar_url ?? profile?.avatar_url ?? author?.avatar_url ?? null}
   {decoration}
   {badge}

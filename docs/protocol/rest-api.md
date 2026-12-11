@@ -1229,7 +1229,7 @@ Nouveaux codes : 40083 aperçu publié sans partage d’écran dans un salon voc
 
 ### Personnalisation du profil et recadrage (J55-HS-b)
 
-- Catalogues du serveur, seules valeurs admises (400 sinon, URL comprises) : décorations `aurora`, `ember`, `frost`, `neon`, `sakura`, `gold`, `stellar`, `ocean`, `wings`, `ivy`, `nebula`, `crest`, `dragon`, `seraph`, `amethyst`, `blaze`, `storm`, `bloom`, `kitsune`, `arcade` ; effets `borealis`, `starfall`, `embers`, `crystals`, `spectral`, `golden_mist`, `petals`, `bubbles`, `fireflies` ; plaques `dusk`, `lagoon`, `forest`, `ember`, `aurora`, `sakura`, `cosmos`, `slate`, `circuit`, `koi`, `peaks`, `meadow`. Un identifiant publié n’est jamais renommé ni retiré. Les fichiers sont servis par l’instance sous `/assets/cosmetics/{decorations,effects,nameplates}/{id}.svg` (variante fixe `{id}.still.svg` pour les décorations et les effets) ; aucune URL externe n’est jamais stockée ni renvoyée.
+- Catalogues du serveur, seules valeurs admises (400 sinon, URL comprises) : décorations `aurora`, `ember`, `frost`, `neon`, `sakura`, `gold`, `stellar`, `ocean`, `wings`, `ivy`, `nebula`, `crest`, `dragon`, `seraph`, `amethyst`, `blaze`, `storm`, `bloom`, `kitsune`, `arcade`, puis depuis J56 `orbit`, `laurel`, `pixel`, `crystal`, `cat`, `constellation` ; effets `borealis`, `starfall`, `embers`, `crystals`, `spectral`, `golden_mist`, `petals`, `bubbles`, `fireflies`, puis depuis J56 `drizzle`, `confetti`, `retro_grid` ; plaques `dusk`, `lagoon`, `forest`, `ember`, `aurora`, `sakura`, `cosmos`, `slate`, `circuit`, `koi`, `peaks`, `meadow`. Un identifiant publié n’est jamais renommé ni retiré. Les fichiers sont servis par l’instance sous `/assets/cosmetics/{decorations,effects,nameplates}/{id}.svg` (variante fixe `{id}.still.svg` pour les décorations et les effets) ; aucune URL externe n’est jamais stockée ni renvoyée.
 - `PATCH /users/@me/profile` accepte aussi `profile_effect` et `nameplate` (`null` efface). `theme` vaut `{ primary, accent }`, chaque couleur en `#RRGGBB` ou en entier de 0 à 16 777 215 ; `ProfileDetails` renvoie des entiers et ajoute `profile_effect?` et `nameplate?`. Un changement de cosmétique émet `USER_UPDATE` avec `cosmetics`.
 - `User.cosmetics` : `{ theme?, avatar_decoration?, profile_effect?, nameplate? }`, présent (vide compris) dans les listes de membres, dans `USER_UPDATE`, dans `GET` et `PATCH /users/@me` et dans le profil d’un ami (`GET /users/{id}`) ; un objet vide signifie « rien », son absence signifie « non transmis ». Il ne porte que les choix globaux.
 - `PATCH /guilds/{id}/members/@me` accepte `theme`, `avatar_decoration`, `profile_effect` et `nameplate` (`null` efface la surcharge : le profil principal s’applique). `GuildMemberProfile` les renvoie quand ils sont posés et `GUILD_MEMBER_PROFILE_UPDATE` les diffuse.
@@ -1720,3 +1720,49 @@ Les routes sous « confirmation récente » acceptent `password` dans le corps o
 - `POST /auth/qr/poll` `{ challenge_id, poll_secret }` → `{ state, expires_at, session? }` (`pending`, `scanned`, `approved`, `cancelled`, `expired`) ; la session n’est rendue qu’une fois. `POST /auth/qr/withdraw` (mêmes champs) → 204.
 - `POST /auth/qr/scan` `{ qr_token }` (connecté) → `{ challenge_id, requester: { ip_addr, user_agent, browser }, expires_at }` ; `POST /auth/qr/approve` et `POST /auth/qr/cancel` `{ challenge_id }` → 204, une seule fois ; `40129` code expiré ou déjà servi.
 
+
+## Identité : tags de serveur, cosmétiques, badges et sons d’entrée (J56)
+
+Migration `0057_j56_identity_cosmetics.sql`, non destructive : colonnes ajoutées à `users`, `guild_member_profiles` et `guilds`, tables `custom_decorations` et `entrance_sounds` ; aucun identifiant de cosmétique existant n’est renommé ni retiré.
+
+### Tag de serveur
+
+- `GET /guilds/{id}/tag` (membre) : `GuildTag` `{ text, badge, color }` ou `null`. `color` est un entier `0xRRGGBB`.
+- `PUT /guilds/{id}/tag` (`MANAGE_GUILD`) : corps `{ text, badge, color }`. `text` : 2 à 4 caractères `[A-Za-z0-9]` ; `badge` : un des 20 identifiants `shield`, `flame`, `bolt`, `star`, `gamepad`, `crown`, `leaf`, `code`, `heart`, `moon`, `sun`, `diamond`, `anchor`, `rocket`, `music`, `paw`, `flower`, `wave`, `mountain`, `hexagon` ; `color` : chaîne `#RRGGBB`. 400 sinon. 10 modifications par serveur et par 10 minutes (429). Journal d’audit `guild_tag_update`. Diffuse `GUILD_UPDATE` avec la clé `tag`, puis `USER_UPDATE` pour chaque porteur.
+- `DELETE /guilds/{id}/tag` (`MANAGE_GUILD`) : retire le tag et le tag porté par tous les membres (`active_tag_guild_id` remis à `NULL`), journal `guild_tag_delete`, `GUILD_UPDATE` avec `tag: null` et `USER_UPDATE` pour chaque ancien porteur.
+- `GET /guilds/{id}/tag-card` (toute session, 60 par minute) : `TagCard` `{ text, badge, color, private, guild? }`. `guild` (`{ id, name, icon_url, member_count, member, joinable }`) n’est rempli que pour un membre, ou pour un serveur découvrable dont le lecteur n’est pas banni ; sinon `private: true` et rien d’autre que le badge, le texte et la couleur. 404 quand le serveur n’a pas de tag.
+- `GET /users/@me/tags` : `WearableTag[]` `{ guild_id, guild_name, tag }`, les serveurs dont on est membre et qui ont un tag.
+- `PATCH /users/@me/profile` accepte `active_tag_guild_id` (identifiant, ou `null` pour ne plus en porter). Un serveur dont on n’est pas membre ou sans tag : 400. Le tag porté est retiré automatiquement au départ, à l’expulsion, au bannissement, à la suppression du tag et à la suppression du serveur, avec un `USER_UPDATE`.
+- `DELETE /admin/guilds/{id}/tag` (administrateur de l’instance, confirmation sudo) : réinitialise un tag abusif ; journal d’audit du serveur `guild_tag_delete` avec la raison « instance administration », journal de sécurité de l’instance.
+
+### Cosmétiques du profil
+
+`PATCH /users/@me/profile` gagne les champs suivants, à trois états sauf `badge_layout` (absent : inchangé ; `null` : retiré ; valeur : posée) :
+
+- `profile_frame` : `gilded`, `double`, `ornate`, `neon_line`, `dotted`, `engraved` ;
+- `display_name_style` : `{ font, color?, gradient? }`, `font` parmi `default`, `mono`, `serif`, `condensed`, `rounded` ; `color` et `gradient` en `#RRGGBB`, `gradient` seulement avec `color` ;
+- `custom_decoration_id` : une décoration de l’instance (400 si elle n’existe pas). Avec `avatar_decoration` non nul dans le même corps : 400. Poser `avatar_decoration` retire la décoration d’instance, et inversement ;
+- `badge_layout` : `{ order, hidden }` (absent : inchangé ; `{ order: [], hidden: [] }` rétablit l’ordre par défaut et réaffiche tout), identifiants de badges personnels seulement (`active_developer`, `long_time_member`, `founder`, `pioneer`, `seniority`, `voice_hours`, `stream_hours`, `game_hours`, `game_wins`). Les badges `system`, `official`, `bot`, `instance_admin` et `guild_moderator` sont refusés (400) : ils restent toujours affichés, en tête. Le propriétaire reçoit `badge_layout` et voit tous ses badges ; les autres reçoivent les badges dans l’ordre choisi, sans les masqués ;
+- `entrance_sound` : `{ builtin }` ou `{ sound_id }`, ou `null`. Un son de serveur dont on n’est pas membre : 400.
+
+`cosmetics` (dans `User`, `USER_UPDATE` et les profils) gagne `profile_frame`, `display_name_style` (`color` et `gradient` en entiers), `custom_decoration` (`{ id, url, still_url, animated }`) et `tag` (`ActiveTag` `{ guild_id, text, badge, color }`). Le client n’accepte une adresse de décoration que sous la forme `/api/v1/decorations/{id}/image` ou `/still`. La résolution reste « surcharge du serveur, sinon profil principal, sinon défaut » ; la surcharge disparaît avec la ligne de membre.
+
+L’export des données personnelles (`GET /users/@me/export`) contient ces champs, le tag porté, la disposition des badges, les sons d’entrée et les surcharges de profil de chaque serveur (`server_profile`).
+
+### Décorations de l’instance
+
+- `GET /decorations` (toute session) : `DecorationAsset[]` `{ id, name, url, still_url, animated, width, height, created_at }`, 64 au plus.
+- `GET /decorations/{id}/image` et `/still` (publics, `X-Content-Type-Options: nosniff`) : le fichier envoyé et sa première image en PNG.
+- `POST /admin/decorations` (administrateur, sudo) : `multipart/form-data`, champs `name` (1 à 32 caractères sans caractère de contrôle) et `file`. Le type est lu dans les octets (signature PNG, `GIF87a`, `GIF89a`), jamais dans l’extension ni l’en-tête : 512 Kio, 512 × 512 pixels et 64 images au plus, décodage borné en mémoire. 201 et la décoration ; 400 pour un fichier refusé, 403 pour un non-administrateur.
+- `DELETE /admin/decorations/{id}` (administrateur, sudo) : supprime les deux fichiers, remet `custom_decoration_id` à `NULL` chez les porteurs et leur envoie `USER_UPDATE`.
+- Les routes `/admin/…` sont inscrites au journal de sécurité de l’instance (réussites et refus).
+
+### Son d’entrée
+
+- Global : `entrance_sound` de `PATCH /users/@me/profile`. Par serveur : `PATCH /guilds/{id}/members/@me` avec `entrance_sound` (seul ou avec d’autres champs) ; `GET` et `PATCH` de cette route renvoient `entrance_sound` (`{ builtin?, sound_id?, guild_id?, name }` ou `null`).
+- À l’arrivée dans un salon vocal (`kind: voice`, jamais une conférence ni un auditeur de conférence ; rcord n’a pas de salon AFK), le serveur choisit le son du serveur, sinon le son global, et ne le joue que si l’arrivant a `USE_SOUNDBOARD` et `SPEAK` dans ce salon, n’est pas mis en sourdine par le serveur, et n’a pas joué de son d’entrée depuis 30 secondes. Un son de serveur supprimé ou d’un autre serveur est ignoré sans erreur.
+- Nouvelle permission `USE_SOUNDBOARD` (`1 << 23`), propre aux salons et présente dans les permissions de départ. `ALL` vaut désormais `(1 << 24) - 1`. La migration la donne à tout rôle qui avait `SPEAK`, et un modèle de serveur antérieur qui ne la connaît pas la donne à chaque rôle doté de `SPEAK`. Jouer un son du soundboard la demande aussi.
+
+### Réglages synchronisés
+
+`ui` de `GET` et `PATCH /users/@me/settings` gagne `app_icon` (`classic`, `aurora`, `ember`, `forest`, `night`, `petal`) et `typing_indicator` (`dots`, `wave`, `bar`, `keyboard`) ; toute autre valeur : 400. L’icône change le favicon (`/icons/app/{id}.svg`) et, dans `rcord.exe`, l’icône de la fenêtre et de la zone de notification (commande Tauri `set_app_icon`, choix gardé dans `desktop.json` et réappliqué au démarrage).

@@ -21,6 +21,7 @@ export type AudioPrefs = {
   echoCancellation: boolean;
   autoGainControl: boolean;
   soundboardVolume: number;
+  entranceSounds: boolean;
   cameraId: string | null;
   cameraEffect: CameraEffect;
   cameraColor: string;
@@ -60,6 +61,7 @@ export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
   echoCancellation: true,
   autoGainControl: true,
   soundboardVolume: 100,
+  entranceSounds: true,
   cameraId: null,
   cameraEffect: "none",
   cameraColor: DEFAULT_CAMERA_COLOR,
@@ -133,6 +135,7 @@ export function normalizeAudioPrefs(value: unknown): AudioPrefs {
     echoCancellation: flag(raw.echoCancellation, base.echoCancellation),
     autoGainControl: flag(raw.autoGainControl, base.autoGainControl),
     soundboardVolume: percent(raw.soundboardVolume, base.soundboardVolume, SOUNDBOARD_VOLUME_MAX),
+    entranceSounds: flag(raw.entranceSounds, base.entranceSounds),
     cameraId: deviceId(raw.cameraId),
     cameraEffect: cameraEffect(raw.cameraEffect),
     cameraColor: cameraColor(raw.cameraColor),

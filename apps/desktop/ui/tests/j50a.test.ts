@@ -6,10 +6,9 @@ import { contextCommands } from "../src/lib/botKit.ts";
 import { attachmentAlt, embeddedFileUrls, visibleAttachments } from "../src/lib/embeddedFiles.ts";
 import {
   ALL_PERMISSIONS,
-  CHANNEL_PERMISSION_FLAGS,
   MANAGE_ROLES,
-  PERMISSION_FLAGS,
 } from "../src/lib/permissions.ts";
+import { CHANNEL_PERMISSION_FLAGS, PERMISSION_FLAGS } from "../src/lib/permissionFlags.ts";
 import {
   CUSTOM_DURATION,
   TIMEOUT_MAX_SECONDS,

@@ -86,8 +86,8 @@ test("the client catalogues match the server catalogues id for id", () => {
     NAMEPLATE_ITEMS.map((item) => item.id).sort(),
     rustCatalogue("NAMEPLATES").sort(),
   );
-  assert.equal(DECORATION_ITEMS.length, 20);
-  assert.equal(EFFECT_ITEMS.length, 9);
+  assert.equal(DECORATION_ITEMS.length, 26);
+  assert.equal(EFFECT_ITEMS.length, 12);
   assert.equal(NAMEPLATE_ITEMS.length, 12);
   for (const item of [...DECORATION_ITEMS, ...EFFECT_ITEMS, ...NAMEPLATE_ITEMS]) {
     assert.ok(item.label.length > 0 && !/undefined|NaN/.test(item.label), item.id);

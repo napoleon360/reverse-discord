@@ -65,6 +65,7 @@ class Permissions:
     MANAGE_WEBHOOKS = 1 << 20
     MANAGE_NICKNAMES = 1 << 21
     MANAGE_ROLES = 1 << 22
+    USE_SOUNDBOARD = 1 << 23
 
 
 CHANNEL_SCOPED_PERMISSIONS = (
@@ -82,6 +83,7 @@ CHANNEL_SCOPED_PERMISSIONS = (
     | Permissions.MENTION_EVERYONE
     | Permissions.PRIORITY_SPEAKER
     | Permissions.MANAGE_ROLES
+    | Permissions.USE_SOUNDBOARD
 )
 
 

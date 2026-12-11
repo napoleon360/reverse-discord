@@ -123,10 +123,10 @@ async fn migration_0023_adds_close_friends_and_keeps_preferences_with_the_except
     let directory = scratch("migration");
     let db = migrated_from_0022(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 56);
+    assert_eq!(crate::pool::latest_migration(), 57);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        56
+        57
     );
     let copies: Vec<String> = std::fs::read_dir(directory.join("backups"))
         .map(|entries| {
@@ -139,7 +139,7 @@ async fn migration_0023_adds_close_friends_and_keeps_preferences_with_the_except
     assert!(
         copies
             .iter()
-            .any(|name| name.starts_with("pre-migration-0022-to-0056-")),
+            .any(|name| name.starts_with("pre-migration-0022-to-0057-")),
         "{copies:?}"
     );
     assert_eq!(

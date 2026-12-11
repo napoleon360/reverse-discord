@@ -2,6 +2,7 @@
   import { focusTrap } from "../lib/a11y";
   import { onDestroy, onMount } from "svelte";
   import { PRIVACY_POLICY_MAX, REPORT_STATUSES, RETENTION_DAYS_MAX, request } from "../lib/apiAll";
+  import { ApiError, idSegment } from "../lib/api";
   import type {
     AdminGuild,
     AdminOverview,
@@ -143,6 +144,8 @@
   let confirmingGuild = $state<Id | null>(null);
   let guildBusyId = $state<Id | null>(null);
   let guildErrors = $state<Record<Id, string>>({});
+  let tagNotices = $state<Record<Id, string>>({});
+  let confirmingTag = $state<Id | null>(null);
 
   let reportStatus = $state<ReportStatus | null>("open");
   let reportsError = $state<string | null>(null);
@@ -636,6 +639,29 @@
     return fallback === null ? `${used} (quota par défaut : illimité)` : `${used} sur ${formatBytes(fallback)} (défaut)`;
   }
 
+  async function resetTag(guildId: Id): Promise<void> {
+    if (guildBusyId !== null) {
+      return;
+    }
+    if (confirmingTag !== guildId) {
+      confirmingTag = guildId;
+      return;
+    }
+    guildBusyId = guildId;
+    try {
+      await request<unknown>("DELETE", `/admin/guilds/${idSegment(guildId)}/tag`);
+      tagNotices = { ...tagNotices, [guildId]: "Tag réinitialisé et retiré des profils qui l'affichaient." };
+    } catch (error) {
+      guildErrors = {
+        ...guildErrors,
+        [guildId]: error instanceof ApiError && error.status === 404 ? "Ce serveur n'a pas de tag." : "Le tag n'a pas pu être réinitialisé.",
+      };
+    } finally {
+      guildBusyId = null;
+      confirmingTag = null;
+    }
+  }
+
   async function removeGuild(guildId: Id): Promise<void> {
     if (guildBusyId !== null) {
       return;
@@ -1005,6 +1031,15 @@
         {/await}
       </section>
 
+      <section aria-labelledby="admin-decorations-title">
+        <h3 id="admin-decorations-title">Décorations d'avatar importées</h3>
+        {#await import("./admin/CustomDecorations.svelte") then loaded}
+          <loaded.default />
+        {:catch}
+          <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Décorations importées indisponibles hors ligne : reconnectez-vous puis réessayez.</p>
+        {/await}
+      </section>
+
       <section aria-labelledby="admin-health-title">
         <h3 id="admin-health-title">Rapport de santé hebdomadaire</h3>
         {#await import("./admin/HealthReportSettings.svelte") then loaded}
@@ -1232,6 +1267,9 @@
                 {#if guildErrors[guildId]}
                   <small class="error" role="alert">{guildErrors[guildId]}</small>
                 {/if}
+                {#if tagNotices[guildId]}
+                  <small role="status" data-testid={`admin-guild-tag-reset-done-${guildId}`}>{tagNotices[guildId]}</small>
+                {/if}
               </span>
               <span class="row-actions">
                 {#if confirmingGuild === guildId}
@@ -1254,6 +1292,15 @@
                     Annuler
                   </button>
                 {:else}
+                  <button
+                    type="button"
+                    class="button-secondary"
+                    data-testid={`admin-guild-tag-reset-${guildId}`}
+                    disabled={guildBusyId !== null}
+                    onclick={() => void resetTag(guildId)}
+                  >
+                    {confirmingTag === guildId ? "Confirmer la réinitialisation" : "Réinitialiser le tag"}
+                  </button>
                   <button
                     type="button"
                     class="button-danger"

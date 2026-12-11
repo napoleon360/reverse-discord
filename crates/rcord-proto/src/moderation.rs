@@ -158,10 +158,12 @@ pub enum AuditActionType {
     AutomodRaidLockdown,
     AutomodRaidLift,
     OnboardingUpdate,
+    GuildTagUpdate,
+    GuildTagDelete,
 }
 
 impl AuditActionType {
-    pub const ALL: [Self; 49] = [
+    pub const ALL: [Self; 51] = [
         Self::GuildUpdate,
         Self::ChannelCreate,
         Self::ChannelUpdate,
@@ -211,6 +213,8 @@ impl AuditActionType {
         Self::AutomodRaidLockdown,
         Self::AutomodRaidLift,
         Self::OnboardingUpdate,
+        Self::GuildTagUpdate,
+        Self::GuildTagDelete,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -264,6 +268,8 @@ impl AuditActionType {
             Self::AutomodRaidLockdown => "automod_raid_lockdown",
             Self::AutomodRaidLift => "automod_raid_lift",
             Self::OnboardingUpdate => "onboarding_update",
+            Self::GuildTagUpdate => "guild_tag_update",
+            Self::GuildTagDelete => "guild_tag_delete",
         }
     }
 
@@ -478,7 +484,7 @@ mod tests {
             serde_json::to_value(&odd).expect("timeout json"),
             json!({ "duration_secs": 300, "reason": "trop long" })
         );
-        assert_eq!(AuditActionType::ALL.len(), 49);
+        assert_eq!(AuditActionType::ALL.len(), 51);
         assert_eq!(
             AuditActionType::parse("overwrite_create"),
             Some(AuditActionType::OverwriteCreate)

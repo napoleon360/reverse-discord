@@ -120,9 +120,9 @@ async fn migration_0015_replays_on_a_populated_0014_database() {
     let pool = &db.pool;
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        56
+        57
     );
-    assert_eq!(crate::pool::latest_migration(), 56);
+    assert_eq!(crate::pool::latest_migration(), 57);
     assert_eq!(count(pool, "SELECT COUNT(*) FROM guild_sounds").await, 0);
     assert_eq!(count(pool, "SELECT COUNT(*) FROM messages").await, 1);
     assert_eq!(count(pool, "SELECT COUNT(*) FROM audit_logs").await, 1);
@@ -163,7 +163,7 @@ async fn migration_0015_replays_on_a_populated_0014_database() {
     let name = backups[0]
         .file_name()
         .map(|n| n.to_string_lossy().into_owned());
-    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0014-to-0056-")));
+    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0014-to-0057-")));
     let saved = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(SqliteConnectOptions::from_str(&url_of(&backups[0])).expect("backup options"))

@@ -84,7 +84,7 @@ pub struct SoundboardPlayRequest {
     pub builtin: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VoiceSoundboardEvent {
     #[serde(default)]
     pub guild_id: Option<GuildId>,
@@ -100,6 +100,10 @@ pub struct VoiceSoundboardEvent {
     #[serde(default)]
     pub emoji: Option<String>,
     pub duration_ms: u32,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub entrance: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<f64>,
 }
 
 #[cfg(test)]
@@ -141,6 +145,8 @@ mod tests {
             name: "Tada".into(),
             emoji: Some("🎉".into()),
             duration_ms: 1_300,
+            entrance: false,
+            volume: None,
         };
         assert_eq!(
             serde_json::to_value(&event).expect("event json"),

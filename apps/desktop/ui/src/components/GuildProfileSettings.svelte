@@ -1,6 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { GuildProfilePatch, Id } from "../lib/api";
+  import { idSegment, request } from "../lib/api";
+  import type { GuildProfilePatch, GuildSound, Id } from "../lib/api";
+  import { listSounds } from "../lib/apiExtra";
+  import { entranceKey, entranceOfKey, readEntrance } from "../lib/identityDraft";
+  import { BUILTIN_SOUNDS } from "../lib/soundboard";
   import { hexOf, parseHex } from "../lib/accent";
   import { accentColor, avatarPicture, displayName, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
@@ -33,6 +37,18 @@
   let loaded = $state(false);
   let draft = $state<CosmeticDraft>(draftOf(null));
   let cropping = $state<File | null>(null);
+  let sounds = $state<GuildSound[]>([]);
+  let entrance = $state("none");
+  let entranceBase = $state("none");
+  let entranceBusy = $state(false);
+  let entranceNotice = $state<string | null>(null);
+  let entranceFailure = $state<string | null>(null);
+
+  const entranceOptions = $derived([
+    { key: "none", label: "Comme votre profil principal" },
+    ...BUILTIN_SOUNDS.map((sound) => ({ key: `builtin:${sound.key}`, label: `${sound.emoji} ${sound.name}` })),
+    ...sounds.map((sound) => ({ key: `sound:${sound.id}`, label: `${sound.emoji ?? "🔊"} ${sound.name}` })),
+  ]);
 
   const profile = $derived($app.memberProfiles[$app.user?.id ?? ""] ?? null);
   const picture = $derived(
@@ -52,7 +68,14 @@
       accentEnabled = outcome.value.accent_color !== null;
       accent = outcome.value.accent_color === null ? DEFAULT_ACCENT : hexOf(outcome.value.accent_color);
       draft = draftOf(readCosmetics(outcome.value));
+      entrance = entranceKey(readEntrance((outcome.value as unknown as Record<string, unknown>).entrance_sound));
+      entranceBase = entrance;
       loaded = true;
+      void listSounds(guildId)
+        .then((list) => {
+          sounds = list;
+        })
+        .catch(() => undefined);
     } else {
       error = outcome.error;
     }
@@ -82,6 +105,24 @@
       pushToast({ title: "Profil de serveur enregistré", body: "", tone: "info", action: null }, 2_500);
     } else {
       error = outcome.error;
+    }
+  }
+
+  async function saveEntrance(): Promise<void> {
+    entranceBusy = true;
+    entranceNotice = null;
+    entranceFailure = null;
+    try {
+      const raw = await request<Record<string, unknown>>("PATCH", `/guilds/${idSegment(guildId)}/members/@me`, {
+        entrance_sound: entranceOfKey(entrance),
+      });
+      entrance = entranceKey(readEntrance(raw.entrance_sound));
+      entranceBase = entrance;
+      entranceNotice = entrance === "none" ? "Ce serveur reprend votre son d'entrée principal." : "Son d'entrée de ce serveur enregistré.";
+    } catch {
+      entranceFailure = "Le son d'entrée n'a pas pu être enregistré. Réessayez dans un instant.";
+    } finally {
+      entranceBusy = false;
     }
   }
 
@@ -200,6 +241,48 @@
   </div>
 </form>
 
+<fieldset class="ui-section" disabled={!loaded || entranceBusy} data-testid="guild-entrance">
+  <legend>Son d'entrée sur ce serveur</legend>
+  <p class="ui-hint">
+    Remplace votre son d'entrée principal dans les salons vocaux de ce serveur. Les membres qui l'ont désactivé ne
+    l'entendent pas.
+  </p>
+  <div class="entrance-list" role="radiogroup" aria-label="Son d'entrée sur ce serveur">
+    {#each entranceOptions as option (option.key)}
+      <button
+        type="button"
+        class="entrance-choice"
+        role="radio"
+        aria-checked={entrance === option.key}
+        data-testid={`guild-entrance-${option.key.replace(":", "-")}`}
+        onclick={() => {
+          entrance = option.key;
+          entranceNotice = null;
+        }}
+      >
+        {option.label}
+      </button>
+    {/each}
+  </div>
+  <div class="ui-actions">
+    <button
+      type="button"
+      class="button-primary"
+      disabled={entrance === entranceBase || entranceBusy}
+      data-testid="guild-entrance-save"
+      onclick={() => void saveEntrance()}
+    >
+      {entranceBusy ? "Enregistrement…" : "Enregistrer le son d'entrée"}
+    </button>
+    {#if entranceNotice}
+      <span class="ui-hint" role="status" data-testid="guild-entrance-saved">{entranceNotice}</span>
+    {/if}
+  </div>
+  {#if entranceFailure}
+    <p class="ui-alert danger" role="alert">{entranceFailure}</p>
+  {/if}
+</fieldset>
+
 {#if cropping !== null}
   {@const file = cropping}
   {#await import("./AvatarCropModal.svelte") then loaded}
@@ -218,6 +301,38 @@
 {/if}
 
 <style>
+  .entrance-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .entrance-choice {
+    min-height: 32px;
+    padding: 4px 12px;
+    border: 1px solid var(--rcord-border-muted);
+    border-radius: 6px;
+    background-color: var(--rcord-bg-secondary);
+    color: var(--rcord-text-strong);
+    font: inherit;
+    font-size: 0.8125rem;
+    cursor: pointer;
+  }
+  .entrance-choice:hover {
+    border-color: var(--rcord-border-strong);
+  }
+  .entrance-choice[aria-checked="true"] {
+    border-color: var(--rcord-focus-ring);
+    box-shadow: 0 0 0 1px var(--rcord-focus-ring);
+  }
+  .entrance-choice:focus-visible {
+    outline: 2px solid var(--rcord-focus-ring);
+    outline-offset: 2px;
+  }
+  @media (max-width: 767px) {
+    .entrance-choice {
+      min-height: 44px;
+    }
+  }
   .guild-profile {
     display: flex;
     flex-direction: column;

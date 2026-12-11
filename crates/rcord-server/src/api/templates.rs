@@ -266,8 +266,9 @@ async fn planned(state: &AppState, template: ServerTemplate, owner: Snowflake) -
         icon_url: None,
         banner_url: None,
     };
+    let upgraded = soundboard_upgrade(&template);
     let mut roles = vec![Role {
-        permissions: template.guild.everyone_permissions,
+        permissions: upgraded(template.guild.everyone_permissions),
         ..Role::everyone(guild_id)
     }];
     for (index, role) in template.roles.iter().enumerate() {
@@ -275,7 +276,7 @@ async fn planned(state: &AppState, template: ServerTemplate, owner: Snowflake) -
             id: remap.role(role.id),
             guild_id,
             name: role.name.clone(),
-            permissions: role.permissions,
+            permissions: upgraded(role.permissions),
             position: i32::try_from(index + 1).unwrap_or(i32::MAX),
             color: role.color,
             hoist: role.hoist,
@@ -417,6 +418,24 @@ async fn import(
     Ok(Json(plan.guild))
 }
 
+fn soundboard_upgrade(template: &ServerTemplate) -> impl Fn(Permissions) -> Permissions {
+    let legacy = !template
+        .guild
+        .everyone_permissions
+        .contains(Permissions::USE_SOUNDBOARD)
+        && template
+            .roles
+            .iter()
+            .all(|role| !role.permissions.contains(Permissions::USE_SOUNDBOARD));
+    move |permissions| {
+        if legacy && permissions.contains(Permissions::SPEAK) {
+            permissions | Permissions::USE_SOUNDBOARD
+        } else {
+            permissions
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -424,6 +443,52 @@ mod tests {
     use rcord_proto::automod::{AutomodTrigger, AutomodTriggerMetadata};
     use rcord_proto::rest::ChannelType;
     use rcord_proto::template::validated_template;
+
+    fn bare_template(everyone: Permissions, role: Permissions) -> ServerTemplate {
+        ServerTemplate {
+            format: TEMPLATE_FORMAT.to_string(),
+            exported_at: 0,
+            guild: rcord_proto::template::TemplateGuild {
+                name: "Atelier".into(),
+                description: String::new(),
+                everyone_permissions: everyone,
+            },
+            roles: vec![rcord_proto::template::TemplateRole {
+                id: Snowflake::from_u64(1),
+                name: "Voix".into(),
+                permissions: role,
+                color: 0,
+                hoist: false,
+                mentionable: true,
+            }],
+            channels: Vec::new(),
+            automod_rules: Vec::new(),
+            automations: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn templates_older_than_the_soundboard_right_grant_it_to_speakers_only() {
+        let legacy = bare_template(
+            Permissions::VIEW_CHANNEL | Permissions::SPEAK,
+            Permissions::MANAGE_MESSAGES,
+        );
+        let upgraded = soundboard_upgrade(&legacy);
+        assert!(upgraded(legacy.guild.everyone_permissions).contains(Permissions::USE_SOUNDBOARD));
+        assert_eq!(
+            upgraded(Permissions::MANAGE_MESSAGES),
+            Permissions::MANAGE_MESSAGES
+        );
+        let current = bare_template(
+            Permissions::VIEW_CHANNEL | Permissions::SPEAK,
+            Permissions::SPEAK | Permissions::USE_SOUNDBOARD,
+        );
+        let kept = soundboard_upgrade(&current);
+        assert_eq!(
+            kept(current.guild.everyone_permissions),
+            Permissions::VIEW_CHANNEL | Permissions::SPEAK
+        );
+    }
 
     #[test]
     fn a_snapshot_exports_to_a_template_that_validates_without_identifiers() {

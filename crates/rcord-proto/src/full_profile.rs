@@ -1,4 +1,8 @@
-use crate::ids::{GuildId, UserId};
+use crate::identity::{
+    ActiveTag, BadgeLayout, CustomDecoration, DisplayNameStyle, DisplayNameStyleRequest,
+    EntranceSound, EntranceSoundChoice,
+};
+use crate::ids::{GuildId, Snowflake, UserId};
 use crate::patch::nullable;
 use crate::preferences::is_accent_color;
 use crate::presence::ActivityKind;
@@ -14,12 +18,35 @@ pub const SENIORITY_TIER_DAYS: [i64; 4] = [91, 182, 365, 730];
 pub const ACTIVITY_TIER_HOURS: [i64; 4] = [1, 10, 50, 200];
 pub const WIN_TIERS: [i64; 4] = [1, 10, 50, 200];
 pub const PIONEER_WINDOW_SECS: i64 = 90 * 86_400;
-pub const AVATAR_DECORATIONS: [&str; 20] = [
-    "aurora", "ember", "frost", "neon", "sakura", "gold", "stellar", "ocean", "wings", "ivy",
-    "nebula", "crest", "dragon", "seraph", "amethyst", "blaze", "storm", "bloom", "kitsune",
+pub const AVATAR_DECORATIONS: [&str; 26] = [
+    "aurora",
+    "ember",
+    "frost",
+    "neon",
+    "sakura",
+    "gold",
+    "stellar",
+    "ocean",
+    "wings",
+    "ivy",
+    "nebula",
+    "crest",
+    "dragon",
+    "seraph",
+    "amethyst",
+    "blaze",
+    "storm",
+    "bloom",
+    "kitsune",
     "arcade",
+    "orbit",
+    "laurel",
+    "pixel",
+    "crystal",
+    "cat",
+    "constellation",
 ];
-pub const PROFILE_EFFECTS: [&str; 9] = [
+pub const PROFILE_EFFECTS: [&str; 12] = [
     "borealis",
     "starfall",
     "embers",
@@ -29,6 +56,9 @@ pub const PROFILE_EFFECTS: [&str; 9] = [
     "petals",
     "bubbles",
     "fireflies",
+    "drizzle",
+    "confetti",
+    "retro_grid",
 ];
 pub const NAMEPLATES: [&str; 12] = [
     "dusk", "lagoon", "forest", "ember", "aurora", "sakura", "cosmos", "slate", "circuit", "koi",
@@ -96,6 +126,14 @@ pub struct UserCosmetics {
     pub profile_effect: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nameplate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_frame: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name_style: Option<DisplayNameStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_decoration: Option<CustomDecoration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<ActiveTag>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -221,6 +259,18 @@ pub struct ProfileDetails {
     pub profile_effect: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nameplate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_frame: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name_style: Option<DisplayNameStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_decoration: Option<CustomDecoration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<ActiveTag>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge_layout: Option<BadgeLayout>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entrance_sound: Option<EntranceSound>,
     #[serde(default)]
     pub showcase_games: Vec<String>,
     #[serde(default)]
@@ -273,6 +323,38 @@ pub struct UpdateProfileDetailsRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub nameplate: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub profile_frame: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub display_name_style: Option<Option<DisplayNameStyleRequest>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub custom_decoration_id: Option<Option<Snowflake>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub active_tag_guild_id: Option<Option<GuildId>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge_layout: Option<BadgeLayout>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub entrance_sound: Option<Option<EntranceSoundChoice>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub showcase_games: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -286,6 +368,12 @@ impl UpdateProfileDetailsRequest {
             && self.avatar_decoration.is_none()
             && self.profile_effect.is_none()
             && self.nameplate.is_none()
+            && self.profile_frame.is_none()
+            && self.display_name_style.is_none()
+            && self.custom_decoration_id.is_none()
+            && self.active_tag_guild_id.is_none()
+            && self.badge_layout.is_none()
+            && self.entrance_sound.is_none()
             && self.showcase_games.is_none()
             && self.hide_activity_badges.is_none()
     }
@@ -295,6 +383,11 @@ impl UpdateProfileDetailsRequest {
             || self.avatar_decoration.is_some()
             || self.profile_effect.is_some()
             || self.nameplate.is_some()
+            || self.profile_frame.is_some()
+            || self.display_name_style.is_some()
+            || self.custom_decoration_id.is_some()
+            || self.active_tag_guild_id.is_some()
+            || self.badge_layout.is_some()
     }
 }
 
@@ -511,15 +604,38 @@ mod tests {
 
     #[test]
     fn cosmetics_come_only_from_the_server_catalogues() {
-        assert_eq!(AVATAR_DECORATIONS.len(), 20);
-        assert_eq!(PROFILE_EFFECTS.len(), 9);
+        assert_eq!(AVATAR_DECORATIONS.len(), 26);
+        assert_eq!(PROFILE_EFFECTS.len(), 12);
         assert_eq!(NAMEPLATES.len(), 12);
         for kept in [
             "aurora", "ember", "frost", "neon", "sakura", "gold", "stellar", "ocean", "wings",
-            "ivy", "nebula", "crest",
+            "ivy", "nebula", "crest", "dragon", "seraph", "amethyst", "blaze", "storm", "bloom",
+            "kitsune", "arcade",
         ] {
             assert_eq!(known_decoration(Some(kept.into())), Some(kept.into()));
         }
+        assert_eq!(
+            &AVATAR_DECORATIONS[..20],
+            &[
+                "aurora", "ember", "frost", "neon", "sakura", "gold", "stellar", "ocean", "wings",
+                "ivy", "nebula", "crest", "dragon", "seraph", "amethyst", "blaze", "storm",
+                "bloom", "kitsune", "arcade",
+            ]
+        );
+        assert_eq!(
+            &PROFILE_EFFECTS[..9],
+            &[
+                "borealis",
+                "starfall",
+                "embers",
+                "crystals",
+                "spectral",
+                "golden_mist",
+                "petals",
+                "bubbles",
+                "fireflies",
+            ]
+        );
         for kept in [
             "borealis",
             "starfall",
@@ -617,6 +733,18 @@ mod tests {
         let quiet: UpdateProfileDetailsRequest =
             serde_json::from_str(r#"{"pronouns":"il"}"#).expect("quiet");
         assert!(!quiet.touches_cosmetics());
+        let worn: UpdateProfileDetailsRequest = serde_json::from_str(
+            r#"{"active_tag_guild_id":null,"entrance_sound":{"builtin":"chime"},"display_name_style":null}"#,
+        )
+        .expect("worn");
+        assert_eq!(worn.active_tag_guild_id, Some(None));
+        assert_eq!(worn.display_name_style, Some(None));
+        assert!(worn.entrance_sound.is_some());
+        assert!(worn.touches_cosmetics());
+        let sound_only: UpdateProfileDetailsRequest =
+            serde_json::from_str(r#"{"entrance_sound":null}"#).expect("sound");
+        assert!(!sound_only.is_empty());
+        assert!(!sound_only.touches_cosmetics());
     }
 
     #[test]

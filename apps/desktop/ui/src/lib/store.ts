@@ -1,6 +1,7 @@
 import { get, writable } from "svelte/store";
 import { NO_RICH, readRich } from "./richPresence";
-import { readCosmetics } from "./cosmeticIds";
+import { readCosmetics, readWornTag } from "./cosmeticIds";
+import type { WornTag } from "./cosmeticIds";
 import type { AnchorRect } from "./popout";
 export { hearsSpeech } from "./speakingRing";
 import { lastEditable } from "./editable";
@@ -85,6 +86,8 @@ import type {
 } from "./api";
 import { appearance, isFontScale, setAppearance } from "./appearance";
 import { adoptAvatarMotion, motion, setAvatarMotion } from "./avatarMotion";
+import { adoptIdentityPrefs } from "./identityPrefs";
+import { entranceAllowed, entranceCue, entranceGain } from "./entranceGate";
 import { imageRefusal } from "./imageRefusal";
 import { friendRequestFailure } from "./friendErrors";
 import type { ImageSlot } from "./imageRefusal";
@@ -182,6 +185,7 @@ import {
   MOVE_MEMBERS,
   MUTE_MEMBERS,
   STREAM,
+  USE_SOUNDBOARD,
   grants,
   grantsAny,
   roleColor,
@@ -3171,6 +3175,7 @@ function showSettings(settings: UserSettings): void {
   }
   const before = get(app).settings;
   adoptVolumes(settings.ui.user_volumes);
+  adoptIdentityPrefs(settings.ui.app_icon, settings.ui.typing_indicator);
   app.update((state) => ({ ...state, settings, settingsClock: nowSeconds() }));
   const scale = settings.ui.font_scale;
   setAppearance({
@@ -5413,6 +5418,10 @@ function applyDispatch(event: string, data: unknown): void {
     const guild = readGuild(payload);
     if (guild !== null) {
       replaceGuild(guild);
+      if (payload !== null && "tag" in payload) {
+        const raw = record(payload.tag);
+        app.update((state) => retagWearers(state, guild.id, raw === null ? undefined : readWornTag({ ...raw, guild_id: guild.id })));
+      }
     }
   } else if (event === "GUILD_DELETE") {
     if (id !== null) {
@@ -7422,6 +7431,28 @@ export async function setMemberRole(userId: Id, roleId: Id, assigned: boolean): 
   return outcome === true;
 }
 
+export function retagWearers(state: AppState, guildId: Id, tag: WornTag | undefined): AppState {
+  const swap = (existing: User): User => {
+    if (existing.cosmetics?.tag?.guild_id !== guildId) {
+      return existing;
+    }
+    const { tag: _worn, ...rest } = existing.cosmetics;
+    return { ...existing, cosmetics: tag === undefined ? rest : { ...rest, tag } };
+  };
+  const directory: Record<Id, User> = {};
+  for (const [key, entry] of Object.entries(state.directory)) {
+    directory[key] = swap(entry);
+  }
+  return {
+    ...state,
+    user: state.user === null ? null : swap(state.user),
+    members: state.members.map(swap),
+    relationships: state.relationships.map((entry) => ({ ...entry, user: swap(entry.user) })),
+    dms: state.dms.map((channel) => ({ ...channel, recipients: channel.recipients.map(swap) })),
+    directory,
+  };
+}
+
 export function replaceUser(state: AppState, incoming: User): AppState {
   const known = findUser(state, incoming.id);
   const user =
@@ -7954,6 +7985,17 @@ export function stopWatching(userId: Id, source: api.VideoSource): void {
   }
 }
 
+function soundboardGranted(state: AppState): boolean {
+  const guildId = voiceTarget?.guildId ?? null;
+  if (guildId === null) {
+    return true;
+  }
+  if (state.voiceChannelId !== null && state.activeChannelId === state.voiceChannelId) {
+    return grants(state.channelPermissions, USE_SOUNDBOARD);
+  }
+  return state.activeGuildId === guildId ? grants(guildPermissions(state), USE_SOUNDBOARD) : true;
+}
+
 export function canPlaySounds(state: AppState): boolean {
   const { voice } = state;
   return (
@@ -7962,7 +8004,8 @@ export function canPlaySounds(state: AppState): boolean {
     !voice.muted &&
     !voice.deafened &&
     !voice.serverMuted &&
-    !voice.serverDeafened
+    !voice.serverDeafened &&
+    soundboardGranted(state)
   );
 }
 
@@ -8025,11 +8068,35 @@ function applySoundboard(payload: Record<string, unknown>): void {
   if (userId === null || name === null || duration === null) {
     return;
   }
+  if (payload.entrance === true) {
+    playEntranceCue(payload, userId);
+    showBadge(userId, name, typeof payload.emoji === "string" ? payload.emoji : null, duration);
+    return;
+  }
   if (inLocalSet(get(app), "soundboardMuted", userId)) {
     hushClip(userId, duration);
     return;
   }
   showBadge(userId, name, typeof payload.emoji === "string" ? payload.emoji : null, duration);
+}
+
+function playEntranceCue(payload: Record<string, unknown>, userId: Id): void {
+  const state = get(app);
+  const cue = entranceCue(payload);
+  const allowed = entranceAllowed({
+    enabled: state.audio.entranceSounds,
+    connected: state.voice.connected,
+    sameChannel: text(payload.channel_id) === state.voiceChannelId,
+    deafened: state.voice.deafened || state.voice.serverDeafened,
+    ignored: inLocalSet(state, "soundboardMuted", userId),
+  });
+  if (cue === null || !allowed) {
+    return;
+  }
+  const gain = entranceGain(payload.volume, state.audio.soundboardVolume);
+  void import("./entrancePlayer")
+    .then((player) => player.playEntrance(cue, gain, state.audioOutputId))
+    .catch(() => false);
 }
 
 export type SoundChoice = { builtin: string } | { sound: api.GuildSound };

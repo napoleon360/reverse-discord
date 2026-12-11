@@ -22,6 +22,7 @@ pub mod forum;
 pub mod full_profile;
 pub mod gateway;
 pub mod hardening;
+pub mod identity;
 pub mod ids;
 pub mod inbox;
 pub mod instance_ai;

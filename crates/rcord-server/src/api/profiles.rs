@@ -9,6 +9,7 @@ use crate::state::AppState;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use rcord_db::repos::entrance::{self, Scope};
 use rcord_db::repos::guilds::{self, GuildMedia};
 use rcord_db::repos::profiles::{self, ProfileChanges};
 use rcord_proto::full_profile::{validated_decoration, validated_effect, validated_nameplate};
@@ -60,7 +61,7 @@ pub fn routes() -> Router<AppState> {
 fn validated_changes(body: UpdateGuildProfileRequest) -> AppResult<UpdateGuildProfileRequest> {
     if body.is_empty() {
         return Err(AppError::BadRequest(
-            "nick, bio, accent_color, theme, avatar_decoration, profile_effect or nameplate is required"
+            "nick, bio, accent_color, theme, avatar_decoration, profile_effect, nameplate or entrance_sound is required"
                 .into(),
         ));
     }
@@ -101,6 +102,7 @@ fn validated_changes(body: UpdateGuildProfileRequest) -> AppResult<UpdateGuildPr
         avatar_decoration,
         profile_effect,
         nameplate,
+        entrance_sound: body.entrance_sound,
     })
 }
 
@@ -136,10 +138,12 @@ pub async fn show(
     Path(guild_id): Path<u64>,
 ) -> AppResult<Json<GuildMemberProfile>> {
     let guild_id = GuildId::from_u64(guild_id);
-    profiles::get(&state.db.pool, guild_id, user.id)
+    let mut profile = profiles::get(&state.db.pool, guild_id, user.id)
         .await?
-        .map(Json)
-        .ok_or(AppError::NotFound)
+        .ok_or(AppError::NotFound)?;
+    profile.entrance_sound =
+        entrance::describe(&state.db.pool, user.id, Scope::Guild(guild_id)).await?;
+    Ok(Json(profile))
 }
 
 pub async fn update(
@@ -152,28 +156,47 @@ pub async fn update(
     require_member(&state, guild_id, user.id).await?;
     super::moderation::require_participation(&state, guild_id, user.id).await?;
     let changes = validated_changes(body)?;
+    let entrance_sound = super::full_profile::checked_entrance(
+        &state,
+        user.id,
+        changes.entrance_sound.clone(),
+        Some(guild_id),
+    )
+    .await?;
     state.throttle(
         &format!("member-profile:{}", user.id),
         PROFILE_LIMIT,
         PROFILE_WINDOW,
     )?;
-    let profile = profiles::update(
-        &state.db.pool,
-        guild_id,
-        user.id,
-        ProfileChanges {
-            nick: changes.nick.as_ref().map(Option::as_deref),
-            bio: changes.bio.as_ref().map(Option::as_deref),
-            accent_color: changes.accent_color,
-            theme: changes.theme,
-            avatar_decoration: changes.avatar_decoration.as_ref().map(Option::as_deref),
-            profile_effect: changes.profile_effect.as_ref().map(Option::as_deref),
-            nameplate: changes.nameplate.as_ref().map(Option::as_deref),
-        },
-    )
-    .await?
+    let pool = &state.db.pool;
+    let mut profile = if changes.only_entrance_sound() {
+        profiles::get(pool, guild_id, user.id).await?
+    } else {
+        let updated = profiles::update(
+            pool,
+            guild_id,
+            user.id,
+            ProfileChanges {
+                nick: changes.nick.as_ref().map(Option::as_deref),
+                bio: changes.bio.as_ref().map(Option::as_deref),
+                accent_color: changes.accent_color,
+                theme: changes.theme,
+                avatar_decoration: changes.avatar_decoration.as_ref().map(Option::as_deref),
+                profile_effect: changes.profile_effect.as_ref().map(Option::as_deref),
+                nameplate: changes.nameplate.as_ref().map(Option::as_deref),
+            },
+        )
+        .await?;
+        if let Some(found) = updated.as_ref() {
+            announce(&state, found);
+        }
+        updated
+    }
     .ok_or(AppError::NotFound)?;
-    announce(&state, &profile);
+    if let Some(choice) = entrance_sound {
+        entrance::set(pool, user.id, Scope::Guild(guild_id), choice.as_ref()).await?;
+    }
+    profile.entrance_sound = entrance::describe(pool, user.id, Scope::Guild(guild_id)).await?;
     Ok(Json(profile))
 }
 

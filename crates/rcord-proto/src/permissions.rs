@@ -27,6 +27,7 @@ bitflags! {
         const MANAGE_WEBHOOKS   = 1 << 20;
         const MANAGE_NICKNAMES  = 1 << 21;
         const MANAGE_ROLES      = 1 << 22;
+        const USE_SOUNDBOARD    = 1 << 23;
     }
 }
 
@@ -46,6 +47,7 @@ impl Permissions {
             | Self::SPEAK
             | Self::ATTACH_FILES
             | Self::ADD_REACTIONS
+            | Self::USE_SOUNDBOARD
     }
 
     pub fn channel_scoped() -> Self {
@@ -63,6 +65,7 @@ impl Permissions {
             | Self::MENTION_EVERYONE
             | Self::PRIORITY_SPEAKER
             | Self::MANAGE_ROLES
+            | Self::USE_SOUNDBOARD
     }
 
     pub fn with_overwrite(self, allow: Self, deny: Self) -> Self {
@@ -179,6 +182,14 @@ mod tests {
         assert!(!Permissions::everyone_default().contains(Permissions::MANAGE_ROLES));
         assert!(!Permissions::MANAGE_ROLES.moderates());
         assert!(Permissions::ADMINISTRATOR.grants(Permissions::MANAGE_ROLES));
-        assert_eq!(Permissions::all().bits(), (1 << 23) - 1);
+        assert_eq!(Permissions::all().bits(), (1 << 24) - 1);
+    }
+
+    #[test]
+    fn soundboard_is_a_default_channel_scoped_right() {
+        assert_eq!(Permissions::USE_SOUNDBOARD.bits(), 8_388_608);
+        assert!(Permissions::everyone_default().contains(Permissions::USE_SOUNDBOARD));
+        assert!(Permissions::channel_scoped().contains(Permissions::USE_SOUNDBOARD));
+        assert!(!Permissions::USE_SOUNDBOARD.moderates());
     }
 }

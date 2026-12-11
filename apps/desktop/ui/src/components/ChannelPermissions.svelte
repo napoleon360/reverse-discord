@@ -5,13 +5,13 @@
   import type { ChannelOverwrite, Id, OverwriteTarget } from "../lib/api";
   import { displayName } from "../lib/format";
   import {
-    CHANNEL_PERMISSION_FLAGS,
     MANAGE_ROLES,
     grants,
     overwriteChoice,
     roleColor,
     withChoice,
   } from "../lib/permissions";
+  import { CHANNEL_PERMISSION_FLAGS } from "../lib/permissionFlags";
   import type { OverwriteChoice } from "../lib/permissions";
   import { app, clearError, guildPermissions, isEveryoneRole, openOverwriteEditor, run } from "../lib/store";
   import { resetOverwrite, saveOverwrite } from "../lib/guildActions";

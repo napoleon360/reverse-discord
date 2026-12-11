@@ -56,6 +56,7 @@ fn map_profile(row: ProfileRow) -> GuildMemberProfile {
         avatar_decoration: known_decoration(decoration),
         profile_effect: known_effect(effect),
         nameplate: known_nameplate(nameplate),
+        entrance_sound: None,
     }
 }
 

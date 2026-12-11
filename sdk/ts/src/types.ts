@@ -5,11 +5,37 @@ export interface ProfileTheme {
   accent: number;
 }
 
+export type NameFont = "default" | "mono" | "serif" | "condensed" | "rounded";
+
+export interface DisplayNameStyle {
+  font: NameFont;
+  color?: number;
+  gradient?: number;
+}
+
+export interface CustomDecoration {
+  id: Snowflake;
+  url: string;
+  still_url: string;
+  animated: boolean;
+}
+
+export interface ActiveTag {
+  guild_id: Snowflake;
+  text: string;
+  badge: string;
+  color: number;
+}
+
 export interface UserCosmetics {
   theme?: ProfileTheme;
   avatar_decoration?: string;
   profile_effect?: string;
   nameplate?: string;
+  profile_frame?: string;
+  display_name_style?: DisplayNameStyle;
+  custom_decoration?: CustomDecoration;
+  tag?: ActiveTag;
 }
 
 export interface User {

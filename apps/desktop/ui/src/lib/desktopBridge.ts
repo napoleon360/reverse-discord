@@ -67,7 +67,7 @@ export function onCustomShortcut(handler: (signal: CustomShortcutSignal) => void
   return listen<CustomShortcutSignal>("rcord:custom-shortcut", (event) => handler(event.payload));
 }
 
-export type DesktopPrefs = { closeToTray: boolean };
+export type DesktopPrefs = { closeToTray: boolean; appIcon?: string };
 
 export function desktopPrefs(): Promise<DesktopPrefs> {
   return invoke("desktop_prefs");
@@ -75,6 +75,10 @@ export function desktopPrefs(): Promise<DesktopPrefs> {
 
 export function setCloseToTray(enabled: boolean): Promise<DesktopPrefs> {
   return invoke("set_close_to_tray", { enabled });
+}
+
+export function setAppIcon(icon: string): Promise<DesktopPrefs> {
+  return invoke("set_app_icon", { icon });
 }
 
 export function streamingAppRunning(): Promise<boolean> {

@@ -236,6 +236,10 @@ pub struct UiPreferences {
     pub user_volumes: BTreeMap<UserId, u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar_motion: Option<AvatarMotion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_icon: Option<crate::identity::AppIcon>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typing_indicator: Option<crate::identity::TypingIndicator>,
     #[serde(default)]
     pub updated_at: Option<i64>,
 }
@@ -413,6 +417,8 @@ impl Default for UiPreferences {
             guild_folders: Vec::new(),
             user_volumes: BTreeMap::new(),
             avatar_motion: None,
+            app_icon: None,
+            typing_indicator: None,
             updated_at: None,
         }
     }
@@ -456,6 +462,10 @@ pub struct UiPreferencesPatch {
     pub user_volumes: Option<BTreeMap<UserId, u16>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar_motion: Option<AvatarMotion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_icon: Option<crate::identity::AppIcon>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typing_indicator: Option<crate::identity::TypingIndicator>,
 }
 
 impl UiPreferencesPatch {
@@ -476,6 +486,8 @@ impl UiPreferencesPatch {
             && self.guild_folders.is_none()
             && self.user_volumes.is_none()
             && self.avatar_motion.is_none()
+            && self.app_icon.is_none()
+            && self.typing_indicator.is_none()
     }
 
     pub fn apply_to(&self, current: &UiPreferences) -> UiPreferences {
@@ -513,6 +525,8 @@ impl UiPreferencesPatch {
                 .clone()
                 .unwrap_or_else(|| current.user_volumes.clone()),
             avatar_motion: self.avatar_motion.or(current.avatar_motion),
+            app_icon: self.app_icon.or(current.app_icon),
+            typing_indicator: self.typing_indicator.or(current.typing_indicator),
             updated_at: current.updated_at,
         }
     }

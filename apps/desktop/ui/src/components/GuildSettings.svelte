@@ -357,6 +357,14 @@
     {:catch}
       <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
     {/await}
+  {:else if shown === "identity" && guild}
+    {#await import("./guild/GuildIdentity.svelte")}
+      <p class="ui-hint">Chargement…</p>
+    {:then loaded}
+      <loaded.default guildId={guild.id} {canManage} />
+    {:catch}
+      <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
+    {/await}
   {:else if shown === "invites"}
     <fieldset class="ui-section first" data-testid="guild-invites">
       <legend>Invitations</legend>

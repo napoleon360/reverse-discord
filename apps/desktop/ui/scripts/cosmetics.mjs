@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DECORATION_ITEMS, EFFECT_ITEMS, NAMEPLATE_ITEMS } from "../src/lib/cosmetics.ts";
+import { DECORATION_ITEMS, EFFECT_ITEMS, NAMEPLATE_ITEMS, TAG_BADGE_ITEMS } from "../src/lib/cosmetics.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "public", "assets", "cosmetics");
 const C = 60;
@@ -187,6 +187,8 @@ function featherWing(side, rows, colors, outline) {
   });
   return out;
 }
+
+const shard = crystal;
 
 const DECORATIONS = {
   gold(still, [light, mid, deep, glow]) {
@@ -637,6 +639,104 @@ const DECORATIONS = {
     const [cx, cy] = P(52.2, 135);
     return `<path d="${annulus(46.6, 50)}" fill="${night}" fill-rule="evenodd"/><circle cx="${C}" cy="${C}" r="48.3" fill="none" stroke="${cyan}" stroke-width="0.8" stroke-dasharray="2 2">${still ? "" : `<animate attributeName="stroke-dashoffset" from="0" to="8" dur="1s" repeatCount="indefinite"/>`}</circle>${pixels.join("")}${sprite(heart, 1.4, hx - 3.5, hy - 3.5, "#fb7185", pulse(still, "1;1;0.2;1", 1.6))}${sprite(coin, 1.4, cx - 3.5, cy - 3.5, "#facc15", pulse(still, "1;0.3;1", 2.2))}`;
   },
+  orbit(still, [ring, first, second, glow]) {
+    const planet = (radius, angle, size, color, seconds, reverse) =>
+      `<g transform="rotate(${angle} ${C} ${C})"><g><circle cx="${C + radius}" cy="${C}" r="${size}" fill="${color}" stroke="${glow}" stroke-width="0.5"/>${spin(still, seconds, reverse)}</g></g>`;
+    return `<defs>${linear("ob", [ring, glow, ring])}</defs><circle cx="${C}" cy="${C}" r="50.5" fill="none" stroke="url(#ob)" stroke-width="2.4"/><ellipse cx="${C}" cy="${C}" rx="55" ry="53" fill="none" stroke="${ring}" stroke-width="0.7" stroke-dasharray="1.5 3" opacity="0.8"/>${planet(50.5, -30, 3.6, first, 14, false)}${planet(50.5, 150, 2.6, second, 9, true)}${planet(54, 70, 1.8, glow, 20, false)}`;
+  },
+  laurel(still, [leaf, deep, berry, ribbon]) {
+    const branch = (from, to, left) =>
+      Array.from({ length: 9 }, (_, index) => {
+        const angle = from + ((to - from) * index) / 8;
+        const outer = index % 2 === 0;
+        const [x, y] = P(outer ? 52.4 : 48.8, angle);
+        const base = left ? angle + 180 : angle;
+        const tilt = base + (outer ? 1 : -1) * 35 * (left ? -1 : 1);
+        return `<path d="${leafPath(6.4 - index * 0.2, 3.4)}" fill="${index % 3 === 0 ? deep : leaf}" stroke="${deep}" stroke-width="0.35" transform="translate(${x} ${y}) rotate(${r2(tilt)})"/>`;
+      }).join("");
+    const berries = [118, 172, 226, 62, 8, -46]
+      .map((angle, index) => {
+        const [x, y] = P(50.6, angle);
+        return `<circle cx="${x}" cy="${y}" r="1.3" fill="${berry}">${pulse(still, "0.6;1;0.6", 3, index * 0.5)}</circle>`;
+      })
+      .join("");
+    const bow = `<path d="M${C - 6} ${C + 52}L${C} ${C + 49}L${C + 6} ${C + 52}L${C + 6} ${C + 56}L${C} ${C + 53}L${C - 6} ${C + 56}Z" fill="${ribbon}" stroke="${deep}" stroke-width="0.4"/>`;
+    return `<g>${branch(100, 250, true)}${branch(80, -70, false)}${berries}${sway(still, 2, 6)}</g>${bow}`;
+  },
+  pixel(still, [first, second, third, night]) {
+    const unit = 3.2;
+    const seen = new Set();
+    const cells = [];
+    for (let index = 0; index < 96; index += 1) {
+      const [x, y] = P(51.2, index * 3.75);
+      const gx = r2(Math.round(x / unit) * unit);
+      const gy = r2(Math.round(y / unit) * unit);
+      const key = `${gx}:${gy}`;
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      const color = [first, second, third][Math.floor(cells.length / 5) % 3];
+      const blink = cells.length % 6 === 0 ? pulse(still, "1;0.25;1", 1.8, (cells.length / 6) * 0.15) : "";
+      cells.push(`<rect x="${r2(gx - unit / 2)}" y="${r2(gy - unit / 2)}" width="${unit}" height="${unit}" fill="${color}" stroke="${night}" stroke-width="0.3">${blink}</rect>`);
+    }
+    return `<circle cx="${C}" cy="${C}" r="48.2" fill="none" stroke="${night}" stroke-width="1.4"/>${cells.join("")}`;
+  },
+  crystal(still, [light, mid, dark, glint]) {
+    const shards = Array.from({ length: 12 }, (_, index) => {
+      const angle = index * 30 - 90;
+      const length = index % 2 === 0 ? 8.4 : 5.6;
+      return along(47.6, angle, shard(length, index % 2 === 0 ? 4.2 : 3.2, light, mid, dark));
+    }).join("");
+    const glints = [-90, 30, 150]
+      .map((angle, index) => {
+        const [x, y] = P(55.2, angle);
+        return `<g>${sparkle(x, y, 2.2, glint)}${pulse(still, "0;1;0", 2.4, index * 0.8)}</g>`;
+      })
+      .join("");
+    return `<circle cx="${C}" cy="${C}" r="48" fill="none" stroke="${mid}" stroke-width="1.6"/><g>${shards}${spin(still, 60)}</g>${glints}`;
+  },
+  cat(still, [fur, inner, nose, line]) {
+    const ear = (angle) =>
+      `<path d="${poly([P(47.5, angle - 13), P(57, angle), P(47.5, angle + 13)])}" fill="${fur}" stroke="${line}" stroke-width="0.8" stroke-linejoin="round"/><path d="${poly([P(49, angle - 7), P(54.4, angle), P(49, angle + 7)])}" fill="${inner}"/>`;
+    const whiskers = [
+      [176, 168],
+      [184, 192],
+      [4, 12],
+      [-4, -12],
+    ]
+      .map(([start, end]) => {
+        const [x1, y1] = P(48.6, start);
+        const [x2, y2] = P(56.4, end);
+        return `<path d="M${x1} ${y1}L${x2} ${y2}" stroke="${line}" stroke-width="0.8" stroke-linecap="round"/>`;
+      })
+      .join("");
+    const [t1x, t1y] = P(50, 38);
+    const [t2x, t2y] = P(55.6, 56);
+    const [t3x, t3y] = P(52.6, 72);
+    const tail = `<path d="M${t1x} ${t1y}Q${t2x} ${t2y} ${t3x} ${t3y}" fill="none" stroke="${fur}" stroke-width="2.4" stroke-linecap="round"/>`;
+    const [nx, ny] = P(52.4, 90);
+    return `<circle cx="${C}" cy="${C}" r="48.6" fill="none" stroke="${fur}" stroke-width="2"/><g>${ear(-125)}${sway(still, 4, 3.2, ...P(47.5, -125))}</g>${ear(-55)}${whiskers}${tail}<circle cx="${nx}" cy="${ny}" r="1.6" fill="${nose}"/>`;
+  },
+  constellation(still, [star, line, glow, night]) {
+    const points = [
+      [52, -150],
+      [55, -118],
+      [50.5, -92],
+      [54.5, -60],
+      [51, -28],
+      [55.5, 4],
+      [50.5, 38],
+      [54, 74],
+      [51.5, 112],
+      [55, 146],
+    ].map(([radius, angle]) => P(radius, angle));
+    const path = `M${points.map(pt).join("L")}`;
+    const stars = points
+      .map(([x, y], index) => `<g>${sparkle(x, y, index % 3 === 0 ? 2.4 : 1.6, index % 2 === 0 ? star : glow)}${pulse(still, "0.35;1;0.35", 2.2 + (index % 3) * 0.6, index * 0.3)}</g>`)
+      .join("");
+    return `<circle cx="${C}" cy="${C}" r="48.4" fill="none" stroke="${night}" stroke-width="1.2" opacity="0.8"/><path d="${path}" fill="none" stroke="${line}" stroke-width="0.6" stroke-dasharray="1.6 1.4" opacity="0.85"/>${stars}`;
+  },
 };
 
 const FIELD = "0 0 300 520";
@@ -770,6 +870,49 @@ const EFFECTS = {
       return `<g><circle cx="${x}" cy="${y}" r="${r2(size * 5)}" fill="url(#fh)"/><circle cx="${x}" cy="${y}" r="${size}" fill="${index % 4 === 0 ? amber : yellow}"/>${drift(still, path, 9 + random() * 8, -random() * 10)}${pulse(still, "0.2;1;0.2", 2.4 + random() * 2.4, -random() * 3)}</g>`;
     }).join("")}`;
   },
+  drizzle(still, [light, mid, deep]) {
+    const random = seeded(83);
+    const drops = Array.from({ length: 40 }, (_, index) => {
+      const x = r2(random() * 320 - 10);
+      const y = r2(random() * 520);
+      const length = r2(10 + random() * 14);
+      return `<g><path d="M${x} ${y}l${r2(-length * 0.25)} ${length}" stroke="${index % 3 === 0 ? light : mid}" stroke-width="1.2" stroke-linecap="round" opacity="0.7"/>${drift(still, "0 -80;-40 600", 2.4 + random() * 1.6, -random() * 4)}</g>`;
+    }).join("");
+    const ripples = Array.from({ length: 5 }, () => {
+      const x = r2(30 + random() * 240);
+      const y = r2(470 + random() * 40);
+      const begin = r2(-random() * 2);
+      const motion = still
+        ? ""
+        : `<animate attributeName="rx" values="2;16" dur="2s" begin="${begin}s" repeatCount="indefinite"/><animate attributeName="opacity" values="0.8;0" dur="2s" begin="${begin}s" repeatCount="indefinite"/>`;
+      return `<ellipse cx="${x}" cy="${y}" rx="10" ry="3" fill="none" stroke="${deep}" stroke-width="1" opacity="0.6">${motion}</ellipse>`;
+    }).join("");
+    return `${drops}${ripples}`;
+  },
+  confetti(still, [pink, yellow, green, blue]) {
+    const random = seeded(97);
+    return Array.from({ length: 36 }, (_, index) => {
+      const x = r2(random() * 300);
+      const y = r2(random() * 520);
+      const color = [pink, yellow, green, blue][index % 4];
+      const turn = r2(random() * 360);
+      const piece = index % 3 === 0
+        ? `<circle r="2.4" fill="${color}"/>`
+        : `<rect x="-2" y="-4" width="4" height="8" rx="0.8" fill="${color}"/>`;
+      const fall = drift(still, `0 -60;${r2((random() - 0.5) * 60)} 600`, 7 + random() * 5, -random() * 12);
+      const roll = still
+        ? ""
+        : `<animateTransform attributeName="transform" type="rotate" values="${turn};${turn + 360}" dur="${r2(2 + random() * 2)}s" repeatCount="indefinite"/>`;
+      return `<g transform="translate(${x} ${y})"><g>${fall}<g transform="rotate(${turn})">${piece}${roll}</g></g></g>`;
+    }).join("");
+  },
+  retro_grid(still, [line, sun, glow, night]) {
+    const horizon = 330;
+    const verticals = Array.from({ length: 13 }, (_, index) => `<path d="M150 ${horizon}L${-150 + index * 50} 540" stroke="${line}" stroke-width="1.2" opacity="0.7"/>`).join("");
+    const rows = Array.from({ length: 9 }, (_, index) => `<path d="M-20 ${horizon + index * index * 3 + index * 6}H320" stroke="${line}" stroke-width="1" opacity="0.6"/>`).join("");
+    const stripes = Array.from({ length: 5 }, (_, index) => `<rect x="60" y="${horizon - 34 + index * 7}" width="180" height="${2 + index * 0.6}" fill="#000"/>`).join("");
+    return `<defs>${linear("rs", [sun, glow], 0, 0, 0, 1)}<mask id="rm"><rect width="300" height="${horizon}" fill="#fff"/>${stripes}</mask></defs><rect y="${horizon}" width="300" height="${520 - horizon}" fill="${night}" opacity="0.45"/><circle cx="150" cy="${horizon}" r="72" fill="url(#rs)" opacity="0.8" mask="url(#rm)"/>${verticals}<g>${rows}${drift(still, "0 0;0 15", 1.6, 0)}</g>`;
+  },
 };
 
 const PLATES = {
@@ -881,6 +1024,59 @@ const PLATES = {
   },
 };
 
+
+const TAG_BADGES = {
+  shield: "M12 2L20 5V11C20 16.2 16.6 20.4 12 22C7.4 20.4 4 16.2 4 11V5Z",
+  flame: "M12 2C13 6 17 8 17 13.5C17 17.6 14.8 21 12 21S7 17.6 7 13.5C7 10.8 8.4 9.2 9.6 8C9.6 10.4 10.6 11.6 11.8 12C11 8.6 11.4 5 12 2Z",
+  bolt: "M13.5 2L5 13.5H11L9.5 22L19 9.5H13L13.5 2Z",
+  star: (() => {
+    const points = [];
+    for (let index = 0; index < 10; index += 1) {
+      const radius = index % 2 === 0 ? 10.5 : 4.4;
+      const angle = rad(index * 36 - 90);
+      points.push([r2(12 + radius * Math.cos(angle)), r2(12.6 + radius * Math.sin(angle))]);
+    }
+    return poly(points);
+  })(),
+  gamepad: "M7 7H17C19.8 7 21.5 9.5 21.8 13L22 16.5C22.2 18.4 20.2 19.4 18.8 18L16.5 15.5H7.5L5.2 18C3.8 19.4 1.8 18.4 2 16.5L2.2 13C2.5 9.5 4.2 7 7 7ZM6.5 10V12H4.8V13.6H6.5V15.3H8.1V13.6H9.8V12H8.1V10ZM15 11.5A1 1 0 1 0 17 11.5A1 1 0 1 0 15 11.5ZM17 13.6A1 1 0 1 0 19 13.6A1 1 0 1 0 17 13.6Z",
+  crown: "M3 18L2 7L7.5 11L12 4L16.5 11L22 7L21 18ZM3 19.5H21V21.5H3Z",
+  leaf: "M20 3C20 3 9 3 6 9C3.6 13.8 5.5 18 5.5 18L4 21L5.6 21.6L7 18.8C7 18.8 11.8 20.2 16 17C20.6 13.4 20 3 20 3Z",
+  code: "M8.6 6.4L3 12L8.6 17.6L10 16.2L5.8 12L10 7.8ZM15.4 6.4L21 12L15.4 17.6L14 16.2L18.2 12L14 7.8ZM13.2 4L15 4.5L10.8 20L9 19.5Z",
+  heart: "M12 21L10.6 19.7C5.4 15 2 11.9 2 8.1C2 5 4.4 2.6 7.5 2.6C9.2 2.6 10.9 3.4 12 4.7C13.1 3.4 14.8 2.6 16.5 2.6C19.6 2.6 22 5 22 8.1C22 11.9 18.6 15 13.4 19.7Z",
+  moon: "M20 15.5A8.5 8.5 0 0 1 8.5 4A8.5 8.5 0 1 0 20 15.5Z",
+  sun: (() => {
+    const rays = Array.from({ length: 8 }, (_, index) => {
+      const angle = index * 45;
+      const at = (radius, offset) => {
+        const value = rad(angle + offset);
+        return [r2(12 + radius * Math.cos(value)), r2(12 + radius * Math.sin(value))];
+      };
+      return poly([at(7, -9), at(10.8, 0), at(7, 9)]);
+    }).join("");
+    return `M7.5 12A4.5 4.5 0 1 0 16.5 12A4.5 4.5 0 1 0 7.5 12Z${rays}`;
+  })(),
+  diamond: "M7 3H17L22 9L12 21L2 9Z",
+  anchor: "M12 2A2.5 2.5 0 0 1 13 6.8V8.5H16V10.5H13V19.4C15.9 19 18.2 17 18.8 14.3H16.8L20 10.5L22 15C21.2 18.9 17.1 21.9 12 22C6.9 21.9 2.8 18.9 2 15L4 10.5L7.2 14.3H5.2C5.8 17 8.1 19 11 19.4V10.5H8V8.5H11V6.8A2.5 2.5 0 0 1 12 2ZM12 3.6A0.9 0.9 0 1 0 12 5.4A0.9 0.9 0 1 0 12 3.6Z",
+  rocket: "M12 2C15.5 4.5 17 8.5 16.5 13.5L19 16.5V20L15.5 18H8.5L5 20V16.5L7.5 13.5C7 8.5 8.5 4.5 12 2ZM12 7.5A1.8 1.8 0 1 0 12 11.1A1.8 1.8 0 1 0 12 7.5ZM10.5 19H13.5L12 22.5Z",
+  music: "M9 18.5A3 3 0 1 1 7 15.7V4.5L20 2V15.5A3 3 0 1 1 18 12.7V6.6L9 8.3Z",
+  paw: "M12 12C15 12 18 15.5 18 18C18 20 16.5 21 15 21C13.8 21 13 20.4 12 20.4C11 20.4 10.2 21 9 21C7.5 21 6 20 6 18C6 15.5 9 12 12 12ZM3 10.5A2 2 0 1 0 7 10.5A2 2 0 1 0 3 10.5ZM6.8 6A2.2 2.2 0 1 0 11.2 6A2.2 2.2 0 1 0 6.8 6ZM12.8 6A2.2 2.2 0 1 0 17.2 6A2.2 2.2 0 1 0 12.8 6ZM17 10.5A2 2 0 1 0 21 10.5A2 2 0 1 0 17 10.5Z",
+  flower: (() => {
+    const petals = Array.from({ length: 5 }, (_, index) => {
+      const angle = rad(index * 72 - 90);
+      const x = r2(12 + 5 * Math.cos(angle));
+      const y = r2(12 + 5 * Math.sin(angle));
+      return `M${r2(x - 3.8)} ${y}A3.8 3.8 0 1 0 ${r2(x + 3.8)} ${y}A3.8 3.8 0 1 0 ${r2(x - 3.8)} ${y}Z`;
+    }).join("");
+    return `${petals}M9.4 12A2.6 2.6 0 1 0 14.6 12A2.6 2.6 0 1 0 9.4 12Z`;
+  })(),
+  wave: "M2 9C4.5 9 5.5 5 8.5 5S12.5 9 15.5 9S19.5 5 22 5V8C19.5 8 18.5 12 15.5 12S11.5 8 8.5 8S4.5 12 2 12ZM2 16C4.5 16 5.5 12 8.5 12S12.5 16 15.5 16S19.5 12 22 12V15C19.5 15 18.5 19 15.5 19S11.5 15 8.5 15S4.5 19 2 19Z",
+  mountain: "M2 20L9 7L13 14L15.5 10.5L22 20Z",
+  hexagon: poly(Array.from({ length: 6 }, (_, index) => {
+    const angle = rad(index * 60 + 30);
+    return [r2(12 + 10 * Math.cos(angle)), r2(12 + 10 * Math.sin(angle))];
+  })),
+};
+
 function write(folder, name, content) {
   const directory = join(ROOT, folder);
   mkdirSync(directory, { recursive: true });
@@ -895,7 +1091,7 @@ function clear(folder) {
   }
 }
 
-for (const folder of ["decorations", "effects", "nameplates"]) {
+for (const folder of ["decorations", "effects", "nameplates", "tags"]) {
   clear(folder);
 }
 
@@ -928,4 +1124,12 @@ for (const item of NAMEPLATE_ITEMS) {
   write("nameplates", `${item.id}.svg`, svgDoc("0 0 240 48", body, ' width="240" height="48" preserveAspectRatio="xMaxYMid slice"'));
 }
 
-process.stdout.write(`${DECORATION_ITEMS.length} décorations, ${EFFECT_ITEMS.length} effets, ${NAMEPLATE_ITEMS.length} plaques (rayon ${FACE}, marge ${SAFE})\n`);
+for (const item of TAG_BADGE_ITEMS) {
+  const path = TAG_BADGES[item.id];
+  if (path === undefined) {
+    throw new Error(`missing tag badge ${item.id}`);
+  }
+  write("tags", `${item.id}.svg`, svgDoc("0 0 24 24", `<path d="${path}" fill="#000" fill-rule="evenodd"/>`, ' width="24" height="24"'));
+}
+
+process.stdout.write(`${TAG_BADGE_ITEMS.length} badges de tag, ${DECORATION_ITEMS.length} décorations, ${EFFECT_ITEMS.length} effets, ${NAMEPLATE_ITEMS.length} plaques (rayon ${FACE}, marge ${SAFE})\n`);

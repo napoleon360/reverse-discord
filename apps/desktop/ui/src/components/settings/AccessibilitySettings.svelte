@@ -114,7 +114,7 @@
     />
     <RcordSwitch
       label="Masquer les cosmétiques des autres membres"
-      hint="Thèmes, décorations, effets et plaques de nom des autres ne s'affichent plus sur cet appareil. Les vôtres restent visibles pour vous comme pour les autres."
+      hint="Thèmes, décorations, effets, plaques, styles de pseudo et tags de serveur des autres ne s'affichent plus sur cet appareil. Les vôtres restent visibles pour vous comme pour les autres."
       checked={$profileLook.hideOthers}
       testid="a11y-hide-others"
       onchange={(on) => setProfileLook({ hideOthers: on })}

@@ -4,7 +4,6 @@
   import { displayName } from "../lib/format";
   import {
     MANAGE_GUILD,
-    PERMISSION_FLAGS,
     ROLE_SWATCHES,
     colorToHex,
     grants,
@@ -13,6 +12,7 @@
     roleColorHex,
     withFlag,
   } from "../lib/permissions";
+  import { PERMISSION_FLAGS } from "../lib/permissionFlags";
   import { app, guildPermissions, isEveryoneRole, setMemberRole } from "../lib/store";
   import { removeRole, saveRole } from "../lib/guildActions";
   import Icon from "./Icon.svelte";

@@ -18,7 +18,8 @@
   import { disconnectVoice, blockFriend, removeDirectMessage, setDmReplyTarget, setReplyPing, showLatestDmMessages, toggleDmPin, toggleDmReaction } from "../lib/sharedActions";
   import type { CallEndReason } from "../lib/store";
   import { pushToast } from "../lib/toasts";
-  import { chatDecoration, profileLook } from "../lib/cosmeticIds";
+  import { chatDecoration, nameLook, profileLook, shownCosmetics } from "../lib/cosmeticIds";
+  import { appearance } from "../lib/appearance";
   import { profileFrozen } from "../lib/profileMotion";
   import { joinCall, voiceJoining } from "../lib/voiceDock";
   import CallBanner from "./CallBanner.svelte";
@@ -552,6 +553,8 @@
     authorName={displayName(author, message.author_id)}
     avatarUrl={author?.avatar_url ?? null}
     decoration={chatDecoration(author?.cosmetics, $profileLook, message.author_id === $app.user?.id, $profileFrozen)}
+    nameLook={nameLook(shownCosmetics(author?.cosmetics, $profileLook, message.author_id === $app.user?.id), $appearance.theme, false)}
+    tag={shownCosmetics(author?.cosmetics, $profileLook, message.author_id === $app.user?.id)?.tag ?? null}
     reactionEmojis={usableEmojis($app.emojis, $app.guilds, null)}
     accent={accentColor(message.author_id)}
     context={mentionContext($app, message)}

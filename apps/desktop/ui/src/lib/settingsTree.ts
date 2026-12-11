@@ -108,8 +108,12 @@ export const SETTINGS_TREE: readonly TreeEntry[] = [
       { label: "Thème de profil bicolore", anchor: "profile-details" },
       { label: "Décoration de l'avatar", anchor: "profile-details" },
       { label: "Jeux préférés", anchor: "profile-details" },
+      { label: "Cadre de profil, style du pseudo et plaque", anchor: "profile-details" },
+      { label: "Tag de serveur affiché", anchor: "profile-details" },
       { label: "Badges", anchor: "badges" },
+      { label: "Ordre et visibilité des badges", anchor: "badges" },
       { label: "Masquer les badges d'activité", anchor: "badges" },
+      { label: "Son d'entrée vocal", anchor: "entrance" },
       { label: "Animation des avatars et bannières", anchor: "avatar-motion" },
       { label: "Profil par serveur", anchor: "profile-guild" },
     ],
@@ -179,6 +183,8 @@ export const SETTINGS_TREE: readonly TreeEntry[] = [
     options: [
       { label: "Thème", anchor: "theme" },
       { label: "Couleur d'accentuation", anchor: "accent" },
+      { label: "Icône de l'application", anchor: "app-icon" },
+      { label: "Indicateur de saisie", anchor: "typing" },
     ],
   },
   {
@@ -423,6 +429,7 @@ export type GuildSection =
   | "emojis"
   | "stickers"
   | "soundboard"
+  | "identity"
   | "safety"
   | "audit"
   | "bans"
@@ -472,6 +479,7 @@ export function guildGroups(guildName: string, grants: GuildGrants): GuildNavGro
       { id: "emojis", label: "Emojis", icon: "smile" },
       { id: "stickers", label: "Autocollants", icon: "sparkle" },
       { id: "soundboard", label: "Soundboard", icon: "music" },
+      { id: "identity", label: "Identité / Tag", icon: "tag" },
     );
   }
   const groups: GuildNavGroup[] = [{ title: guildName === "" ? "Serveur" : guildName, entries: server }];

@@ -10,7 +10,6 @@
   import { pushToast } from "../../lib/toasts";
   import type { CropResult, CropTarget } from "../../lib/crop";
   import GuildProfileSettings from "../GuildProfileSettings.svelte";
-  import ProfileDetailsSettings from "./ProfileDetailsSettings.svelte";
   import Icon from "../Icon.svelte";
   import RcordSelect from "../RcordSelect.svelte";
 
@@ -220,7 +219,15 @@
     {/if}
   </fieldset>
 
-  <ProfileDetailsSettings />
+  {#await import("./ProfileDetailsSettings.svelte")}
+    <p class="ui-hint" aria-busy="true">Chargement de la personnalisation…</p>
+  {:then loaded}
+    <loaded.default />
+  {:catch}
+    <p class="ui-alert danger" role="alert" data-testid="profile-details-offline">
+      La personnalisation n'a pas pu être chargée : vérifiez la connexion au serveur, puis réessayez.
+    </p>
+  {/await}
 
   {#if cropping !== null}
     {@const job = cropping}

@@ -8,7 +8,10 @@
   import { uiIntent } from "../lib/contextMenu";
   import { themedPalette } from "../lib/contrast";
   import { effectColors } from "../lib/cosmetics";
-  import { decorationUrl, effectUrl, memberCosmetics, profileLook, readCosmetics, shownCosmetics } from "../lib/cosmeticIds";
+  import { decorationOf, effectUrl, memberCosmetics, nameLook, profileLook, readCosmetics, shownCosmetics } from "../lib/cosmeticIds";
+  import { appearance } from "../lib/appearance";
+  import ProfileFrame from "./ProfileFrame.svelte";
+  import TagPill from "./TagPill.svelte";
   import { OFFICIAL_AVATAR, accentColor, avatarSource, displayName, initials, localeTag } from "../lib/format";
   import { loadProfileExtras, saveNote } from "../lib/profileExtras";
   import type { Mutuals } from "../lib/profileExtras";
@@ -107,9 +110,8 @@
   );
   const primary = $derived(theme === null ? accentColor(userId) : hexColor(theme.primary));
   const textColor = $derived(palette?.text ?? null);
-  const decoration = $derived(
-    cosmetics?.avatar_decoration === undefined ? null : decorationUrl(cosmetics.avatar_decoration, $profileFrozen),
-  );
+  const decoration = $derived(decorationOf(cosmetics, $profileFrozen));
+  const look = $derived(nameLook(cosmetics, $appearance.theme, palette !== null));
   const effectArt = $derived(
     cosmetics?.profile_effect === undefined ? null : effectUrl(cosmetics.profile_effect, $profileFrozen),
   );
@@ -316,6 +318,7 @@
     {#if effectArt !== null}
       <img class="effect" src={effectArt} alt="" aria-hidden="true" data-testid="full-profile-effect" />
     {/if}
+    <ProfileFrame id={cosmetics?.profile_frame} />
     <div
       class="banner"
       data-testid="full-profile-banner"
@@ -438,7 +441,23 @@
 
     <div class="card">
       <div class="identity">
-        <h2 id="full-profile-name" data-testid="full-profile-name">{name}</h2>
+        <div class="name-line">
+          <h2
+            id="full-profile-name"
+            class="rcord-name"
+            data-name-font={look?.font}
+            data-gradient={look?.gradient ? "" : undefined}
+            style:color={look?.color ?? undefined}
+            style:--name-from={look?.gradient ? look.color : undefined}
+            style:--name-to={look?.gradient ?? undefined}
+            data-testid="full-profile-name"
+          >
+            {name}
+          </h2>
+          {#if cosmetics?.tag !== undefined}
+            <TagPill tag={cosmetics.tag} />
+          {/if}
+        </div>
         {#if badges.length + ranked.length > 0}
           <ul class="badges" aria-label="Badges">
             {#each badges as badge (badge)}
@@ -864,7 +883,15 @@
     align-items: center;
     gap: 10px;
   }
+  .name-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
   h2 {
+    min-width: 0;
     margin: 0;
     color: var(--text-strong);
     font-size: 1.5rem;

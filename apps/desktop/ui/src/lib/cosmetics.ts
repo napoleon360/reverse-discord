@@ -34,6 +34,12 @@ export const DECORATION_ITEMS: readonly CosmeticItem[] = [
   { id: "bloom", label: "Couronne de Roses", colors: ["#fbcfe8", "#e11d48", "#22c55e", "#fde047"] },
   { id: "kitsune", label: "Renard Malicieux", colors: ["#fb923c", "#c2410c", "#fff7ed", "#431407"] },
   { id: "arcade", label: "Borne Arcade", colors: ["#e879f9", "#22d3ee", "#8b5cf6", "#0f0a1f"] },
+  { id: "orbit", label: "Orbite Planétaire", colors: ["#a5b4fc", "#f59e0b", "#38bdf8", "#e0e7ff"] },
+  { id: "laurel", label: "Couronne de Laurier", colors: ["#84cc16", "#3f6212", "#dc2626", "#facc15"] },
+  { id: "pixel", label: "Anneau Pixel", colors: ["#22d3ee", "#f472b6", "#facc15", "#111827"] },
+  { id: "crystal", label: "Couronne de Quartz", colors: ["#e0f2fe", "#93c5fd", "#1e40af", "#ffffff"] },
+  { id: "cat", label: "Oreilles de Chat", colors: ["#f5d0a9", "#f9a8d4", "#fb7185", "#3f2a1d"] },
+  { id: "constellation", label: "Constellation", colors: ["#fef9c3", "#c7d2fe", "#818cf8", "#1e1b4b"] },
 ];
 
 export const EFFECT_ITEMS: readonly CosmeticItem[] = [
@@ -46,6 +52,65 @@ export const EFFECT_ITEMS: readonly CosmeticItem[] = [
   { id: "petals", label: "Pétales au vent", colors: ["#fce7f3", "#f9a8d4", "#db2777"] },
   { id: "bubbles", label: "Bulles irisées", colors: ["#67e8f9", "#c4b5fd", "#ffffff"] },
   { id: "fireflies", label: "Lucioles", colors: ["#bef264", "#fde047", "#f59e0b"] },
+  { id: "drizzle", label: "Bruine", colors: ["#e0f2fe", "#93c5fd", "#3b82f6"] },
+  { id: "confetti", label: "Confettis", colors: ["#f472b6", "#facc15", "#34d399", "#60a5fa"] },
+  { id: "retro_grid", label: "Grille rétro", colors: ["#e879f9", "#fb923c", "#facc15", "#1e1b4b"] },
+];
+
+export const FRAME_ITEMS: readonly CosmeticItem[] = [
+  { id: "gilded", label: "Dorure", colors: ["#fde68a", "#b45309"] },
+  { id: "double", label: "Double filet", colors: ["#94a3b8", "#475569"] },
+  { id: "ornate", label: "Ornements", colors: ["#c4b5fd", "#6d28d9"] },
+  { id: "neon_line", label: "Trait lumineux", colors: ["#22d3ee", "#e879f9"] },
+  { id: "dotted", label: "Pointillés", colors: ["#f9a8d4", "#be185d"] },
+  { id: "engraved", label: "Gravure", colors: ["#d6d3d1", "#57534e"] },
+];
+
+export const TAG_BADGE_ITEMS: readonly { id: string; label: string }[] = [
+  { id: "shield", label: "Bouclier" },
+  { id: "flame", label: "Flamme" },
+  { id: "bolt", label: "Éclair" },
+  { id: "star", label: "Étoile" },
+  { id: "gamepad", label: "Manette" },
+  { id: "crown", label: "Couronne" },
+  { id: "leaf", label: "Feuille" },
+  { id: "code", label: "Code" },
+  { id: "heart", label: "Cœur" },
+  { id: "moon", label: "Lune" },
+  { id: "sun", label: "Soleil" },
+  { id: "diamond", label: "Diamant" },
+  { id: "anchor", label: "Ancre" },
+  { id: "rocket", label: "Fusée" },
+  { id: "music", label: "Musique" },
+  { id: "paw", label: "Patte" },
+  { id: "flower", label: "Fleur" },
+  { id: "wave", label: "Vague" },
+  { id: "mountain", label: "Montagne" },
+  { id: "hexagon", label: "Hexagone" },
+];
+
+export const NAME_FONT_ITEMS: readonly { id: "default" | "mono" | "serif" | "condensed" | "rounded"; label: string }[] = [
+  { id: "default", label: "Défaut" },
+  { id: "mono", label: "Mono" },
+  { id: "serif", label: "Serif éditorial" },
+  { id: "condensed", label: "Condensé" },
+  { id: "rounded", label: "Arrondi" },
+];
+
+export const APP_ICON_ITEMS: readonly { id: string; label: string }[] = [
+  { id: "classic", label: "Classique" },
+  { id: "aurora", label: "Aurore" },
+  { id: "ember", label: "Braise" },
+  { id: "forest", label: "Forêt" },
+  { id: "night", label: "Nuit" },
+  { id: "petal", label: "Pétale" },
+];
+
+export const TYPING_ITEMS: readonly { id: string; label: string }[] = [
+  { id: "dots", label: "Points" },
+  { id: "wave", label: "Vague" },
+  { id: "bar", label: "Barre" },
+  { id: "keyboard", label: "Clavier" },
 ];
 
 export const NAMEPLATE_ITEMS: readonly CosmeticItem[] = [

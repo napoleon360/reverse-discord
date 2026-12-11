@@ -3,7 +3,7 @@
   import { animates, motion } from "../lib/avatarMotion";
   import { tick, untrack } from "svelte";
   import type { Snippet } from "svelte";
-  import type { ChatDecoration } from "../lib/cosmeticIds";
+  import type { ChatDecoration, NameLook, WornTag } from "../lib/cosmeticIds";
   import { absoluteUrl, emojiUrl, getBaseUrl } from "../lib/api";
   import { animatedAvatarUrl } from "../lib/avatarPick";
   import type { Attachment, Embed, ForwardedMessage, Id, Poll, ReactionSummary, StickerItem } from "../lib/api";
@@ -21,6 +21,7 @@
   import { formatTimestamp, fullTimestamp, isoTimestamp } from "../lib/timestamps";
   import Icon from "./Icon.svelte";
   import OfficialBadge from "./OfficialBadge.svelte";
+  import TagPill from "./TagPill.svelte";
 
   type ReplyPreview = { author: string; content: string };
 
@@ -37,6 +38,8 @@
     attachments?: Attachment[];
     authorName: string;
     authorColor?: string | null;
+    nameLook?: NameLook | null;
+    tag?: WornTag | null;
     avatarUrl?: string | null;
     decoration?: ChatDecoration | null;
     accent?: string;
@@ -123,6 +126,8 @@
     attachments = NO_ATTACHMENTS,
     authorName,
     authorColor = null,
+    nameLook = null,
+    tag = null,
     avatarUrl = null,
     decoration = null,
     accent = "#5865f2",
@@ -628,13 +633,20 @@
       <header>
         <button
           type="button"
-          class="author"
-          style:color={authorColor ?? undefined}
+          class="author rcord-name"
+          data-name-font={nameLook?.font}
+          data-gradient={nameLook?.gradient ? "" : undefined}
+          style:color={authorColor ?? nameLook?.color ?? undefined}
+          style:--name-from={nameLook?.gradient ? nameLook.color : undefined}
+          style:--name-to={nameLook?.gradient ?? undefined}
           onclick={(event) => onauthor?.(event)}
           oncontextmenu={(event) => onauthorcontext?.(event)}
         >
           {authorName}
         </button>
+        {#if tag !== null}
+          <TagPill {tag} />
+        {/if}
         {#if official}
           <OfficialBadge />
         {:else}

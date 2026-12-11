@@ -169,6 +169,13 @@ pub async fn join(
         if current.on_stage() {
             super::stage::announce_later(&state, current.channel_id);
         }
+        let entered_new_channel = joined
+            .previous
+            .as_ref()
+            .is_none_or(|previous| previous.channel_id != current.channel_id);
+        if current.guild_id.is_some() && entered_new_channel {
+            super::sounds::play_entrance(&state, user.id).await;
+        }
     }
     if let VoiceTarget::Dm(dm_id) = target {
         match joined.ring {

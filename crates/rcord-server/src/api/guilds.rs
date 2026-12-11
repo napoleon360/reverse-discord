@@ -340,9 +340,11 @@ pub(super) async fn dissolve(state: &AppState, guild_id: GuildId) -> AppResult<(
     let mut emoji_files = emojis::guild_files(&state.db.pool, guild_id).await?;
     emoji_files.extend(rcord_db::repos::chat::guild_sticker_files(&state.db.pool, guild_id).await?);
     let artwork = guilds::get(&state.db.pool, guild_id).await?;
+    let wearers = rcord_db::repos::tags::wearers(&state.db.pool, guild_id).await?;
     let stored = guilds::delete(&state.db.pool, guild_id)
         .await?
         .ok_or(AppError::NotFound)?;
+    super::tags::announce_wearers(state, wearers, None);
     local_fs::remove_all(&crate::maintenance::sound_dir(&state.config), &clips).await;
     local_fs::remove_all(&crate::maintenance::emoji_dir(&state.config), &emoji_files).await;
     if let Some(guild) = artwork {
@@ -384,6 +386,7 @@ pub(super) fn announce_departure(state: &AppState, guild_id: GuildId, user_id: U
     voice_state::leave_guild_member(state, guild_id, user_id);
     crate::gateway::whiteboard::evict_guild_member(state, guild_id, user_id);
     crate::gateway::activities::evict_guild_member(state, guild_id, user_id);
+    super::tags::release_departed(state, guild_id, user_id);
     let _ = state.events.send(GatewayEvent::guild(
         guild_id,
         GUILD_MEMBER_REMOVE,

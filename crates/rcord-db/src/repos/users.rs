@@ -3,7 +3,10 @@ use rcord_proto::full_profile::{
     known_decoration, known_effect, known_nameplate, ProfileTheme, UserCosmetics,
 };
 use rcord_proto::gateway::PresenceStatus;
-use rcord_proto::ids::{ChannelId, GuildId, UserId};
+use rcord_proto::identity::{
+    known_frame, stored_name_style, stored_tag, ActiveTag, CustomDecoration,
+};
+use rcord_proto::ids::{ChannelId, GuildId, Snowflake, UserId};
 use rcord_proto::presence::CustomStatus;
 use rcord_proto::rest::User;
 use rcord_proto::social::{MutualGuild, UpdateProfileRequest};
@@ -12,17 +15,34 @@ use std::collections::HashMap;
 
 pub const MUTUAL_FRIENDS_MAX: i64 = 100;
 
-type CosmeticsRow = (
-    i64,
-    Option<i64>,
-    Option<i64>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-);
+#[derive(sqlx::FromRow)]
+struct CosmeticsRow {
+    id: i64,
+    theme_primary: Option<i64>,
+    theme_accent: Option<i64>,
+    avatar_decoration: Option<String>,
+    profile_effect: Option<String>,
+    nameplate: Option<String>,
+    profile_frame: Option<String>,
+    name_font: Option<String>,
+    name_color: Option<i64>,
+    name_gradient: Option<i64>,
+    decoration_id: Option<i64>,
+    decoration_animated: Option<i64>,
+    tag_guild_id: Option<i64>,
+    tag_text: Option<String>,
+    tag_badge: Option<String>,
+    tag_color: Option<i64>,
+}
 
-const COSMETIC_COLUMNS: &str =
-    "u.id, u.theme_primary, u.theme_accent, u.avatar_decoration, u.profile_effect, u.nameplate";
+const COSMETIC_SELECT: &str = "SELECT u.id, u.theme_primary, u.theme_accent, u.avatar_decoration,
+        u.profile_effect, u.nameplate, u.profile_frame, u.name_font, u.name_color, u.name_gradient,
+        d.id AS decoration_id, d.animated AS decoration_animated,
+        tg.id AS tag_guild_id, tg.tag_text, tg.tag_badge, tg.tag_color
+     FROM users u
+     LEFT JOIN decoration_assets d ON d.id = u.custom_decoration_id
+     LEFT JOIN guilds tg ON tg.id = u.active_tag_guild_id AND tg.tag_text IS NOT NULL
+         AND EXISTS (SELECT 1 FROM guild_members tm WHERE tm.guild_id = tg.id AND tm.user_id = u.id)";
 
 fn theme_color(raw: Option<i64>) -> Option<u32> {
     raw.and_then(|value| u32::try_from(value).ok())
@@ -35,22 +55,45 @@ pub fn stored_theme(primary: Option<i64>, accent: Option<i64>) -> Option<Profile
         .map(|(primary, accent)| ProfileTheme { primary, accent })
 }
 
+pub fn served_decoration(id: i64, animated: bool) -> CustomDecoration {
+    let id = Snowflake::from_u64(id as u64);
+    CustomDecoration {
+        id,
+        url: format!("/api/v1/decorations/{id}/image"),
+        still_url: format!("/api/v1/decorations/{id}/still"),
+        animated,
+    }
+}
+
 fn map_cosmetics(row: CosmeticsRow) -> (UserId, UserCosmetics) {
-    let (id, primary, accent, decoration, effect, nameplate) = row;
+    let tag = row.tag_guild_id.and_then(|guild_id| {
+        stored_tag(row.tag_text, row.tag_badge, row.tag_color).map(|tag| ActiveTag {
+            guild_id: GuildId::from_u64(guild_id as u64),
+            text: tag.text,
+            badge: tag.badge,
+            color: tag.color,
+        })
+    });
     (
-        UserId::from_u64(id as u64),
+        UserId::from_u64(row.id as u64),
         UserCosmetics {
-            theme: stored_theme(primary, accent),
-            avatar_decoration: known_decoration(decoration),
-            profile_effect: known_effect(effect),
-            nameplate: known_nameplate(nameplate),
+            theme: stored_theme(row.theme_primary, row.theme_accent),
+            avatar_decoration: known_decoration(row.avatar_decoration),
+            profile_effect: known_effect(row.profile_effect),
+            nameplate: known_nameplate(row.nameplate),
+            profile_frame: known_frame(row.profile_frame),
+            display_name_style: stored_name_style(row.name_font, row.name_color, row.name_gradient),
+            custom_decoration: row
+                .decoration_id
+                .map(|id| served_decoration(id, row.decoration_animated.unwrap_or(0) != 0)),
+            tag,
         },
     )
 }
 
 pub async fn cosmetics_of(pool: &SqlitePool, id: UserId) -> sqlx::Result<UserCosmetics> {
     let row = sqlx::query_as::<_, CosmeticsRow>(&format!(
-        "SELECT {COSMETIC_COLUMNS} FROM users u WHERE u.id = ? AND u.deleted_at IS NULL"
+        "{COSMETIC_SELECT} WHERE u.id = ? AND u.deleted_at IS NULL"
     ))
     .bind(id.as_u64() as i64)
     .fetch_optional(pool)
@@ -63,15 +106,46 @@ pub async fn cosmetics_in_guild(
     guild_id: GuildId,
 ) -> sqlx::Result<HashMap<UserId, UserCosmetics>> {
     let rows = sqlx::query_as::<_, CosmeticsRow>(&format!(
-        "SELECT {COSMETIC_COLUMNS}
-         FROM guild_members m
-         JOIN users u ON u.id = m.user_id
+        "{COSMETIC_SELECT}
+         JOIN guild_members m ON m.user_id = u.id
          WHERE m.guild_id = ? AND u.deleted_at IS NULL"
     ))
     .bind(guild_id.as_u64() as i64)
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().map(map_cosmetics).collect())
+}
+
+pub async fn cosmetics_for(
+    pool: &SqlitePool,
+    ids: &[UserId],
+) -> sqlx::Result<HashMap<UserId, UserCosmetics>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = sqlx::query_as::<_, CosmeticsRow>(&format!(
+        "{COSMETIC_SELECT}
+         WHERE u.id IN (SELECT value FROM json_each(?)) AND u.deleted_at IS NULL"
+    ))
+    .bind(super::id_list(ids))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(map_cosmetics).collect())
+}
+
+pub async fn dress_all<'a>(
+    pool: &SqlitePool,
+    users: impl IntoIterator<Item = &'a mut User>,
+) -> sqlx::Result<()> {
+    let users: Vec<&mut User> = users.into_iter().collect();
+    let mut ids: Vec<UserId> = users.iter().map(|user| user.id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let cosmetics = cosmetics_for(pool, &ids).await?;
+    for user in users {
+        user.cosmetics = Some(cosmetics.get(&user.id).cloned().unwrap_or_default());
+    }
+    Ok(())
 }
 
 pub async fn with_cosmetics(pool: &SqlitePool, user: User) -> sqlx::Result<User> {

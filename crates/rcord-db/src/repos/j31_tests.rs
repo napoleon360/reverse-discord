@@ -112,10 +112,10 @@ async fn migration_0030_marks_existing_accounts_as_humans_and_adds_the_bot_table
     let directory = scratch("migration");
     let db = migrated_from_0029(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 56);
+    assert_eq!(crate::pool::latest_migration(), 57);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        56
+        57
     );
     let copies: Vec<String> = std::fs::read_dir(directory.join("backups"))
         .map(|entries| {
@@ -128,7 +128,7 @@ async fn migration_0030_marks_existing_accounts_as_humans_and_adds_the_bot_table
     assert!(
         copies
             .iter()
-            .any(|name| name.starts_with("pre-migration-0029-to-0056-")),
+            .any(|name| name.starts_with("pre-migration-0029-to-0057-")),
         "{copies:?}"
     );
     assert_eq!(

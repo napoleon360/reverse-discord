@@ -15,6 +15,8 @@
   import InboxButton from "./InboxButton.svelte";
   import Icon from "./Icon.svelte";
   import OfficialBadge from "./OfficialBadge.svelte";
+  import TagPill from "./TagPill.svelte";
+  import { profileLook, shownCosmetics } from "../lib/cosmeticIds";
 
   type Tab = "online" | "all" | "pending" | "blocked" | "add";
 
@@ -498,6 +500,7 @@
       {#each conversations as channel (channel.id)}
         {@const unread = dmUnreadCount($app, channel.id)}
         {@const first = others(channel)[0]}
+        {@const worn = channel.is_group || first === undefined ? undefined : shownCosmetics(first.cosmetics, $profileLook, false)?.tag}
         <li>
           <button
             type="button"
@@ -528,12 +531,15 @@
               {@render avatar(first, true, hovered === channel.id)}
             {/if}
             <span class="entry-text">
-              <strong>
-                {title(channel)}
-                {#if !channel.is_group && first !== undefined && nicknameOf(first.id) !== null}
-                  <span class="real-name">{displayName(first)}</span>
-                {/if}
-              </strong>
+              <span class="title-line">
+                <strong>
+                  {title(channel)}
+                  {#if !channel.is_group && first !== undefined && nicknameOf(first.id) !== null}
+                    <span class="real-name">{displayName(first)}</span>
+                  {/if}
+                </strong>
+                {#if worn !== undefined}<TagPill tag={worn} inert />{/if}
+              </span>
               <span class="muted">{subtitle(channel)}</span>
             </span>
             {#if channel.is_system_dm === true}
@@ -807,6 +813,12 @@
     display: flex;
     flex: 1;
     flex-direction: column;
+    min-width: 0;
+  }
+  .title-line {
+    display: flex;
+    align-items: center;
+    gap: 4px;
     min-width: 0;
   }
   .entry-text strong,

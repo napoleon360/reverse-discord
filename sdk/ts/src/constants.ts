@@ -57,6 +57,7 @@ export const Permissions = {
   MANAGE_WEBHOOKS: 1 << 20,
   MANAGE_NICKNAMES: 1 << 21,
   MANAGE_ROLES: 1 << 22,
+  USE_SOUNDBOARD: 1 << 23,
 } as const;
 
 export const CHANNEL_SCOPED_PERMISSIONS: number =
@@ -73,7 +74,8 @@ export const CHANNEL_SCOPED_PERMISSIONS: number =
   Permissions.STREAM |
   Permissions.MENTION_EVERYONE |
   Permissions.PRIORITY_SPEAKER |
-  Permissions.MANAGE_ROLES;
+  Permissions.MANAGE_ROLES |
+  Permissions.USE_SOUNDBOARD;
 
 export const CommandType = {
   CHAT_INPUT: 1,

@@ -486,7 +486,7 @@ test("the settings tree has every requested section, grouped like Discord", () =
   const guild = guildGroups("Pi", { manage: true, ban: true, audit: true, moderate: true, webhooks: true, follows: true });
   assert.deepEqual(guild.map((group) => group.title), ["Pi", "Modération", "Membres & Accès", "Intégrations", "Outils", "Vous"]);
   assert.deepEqual(guild.map((group) => group.entries.map((entry) => entry.id)), [
-    ["overview", "roles", "emojis", "stickers", "soundboard"],
+    ["overview", "roles", "emojis", "stickers", "soundboard", "identity"],
     ["safety", "audit", "bans", "reports"],
     ["members", "invites", "rules", "onboarding"],
     ["integrations", "automations", "activities"],

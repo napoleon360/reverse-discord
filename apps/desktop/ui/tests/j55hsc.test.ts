@@ -137,8 +137,8 @@ test("every published cosmetic id survives and the new ones follow the id rule",
       assert.match(id, /^[a-z][a-z_]{0,31}$/, id);
     }
   }
-  assert.equal(ids.decorations.length - kept.decorations.length, 8);
-  assert.ok(ids.effects.length - kept.effects.length >= 2 && ids.effects.length - kept.effects.length <= 4);
+  assert.equal(ids.decorations.length - kept.decorations.length, 14);
+  assert.equal(ids.effects.length - kept.effects.length, 6);
   assert.equal(ids.plates.length - kept.plates.length, 4);
 });
 

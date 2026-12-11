@@ -343,13 +343,12 @@ pub async fn get(pool: &SqlitePool, dm_id: ChannelId) -> sqlx::Result<Option<DmC
     .bind(id)
     .fetch_all(pool)
     .await?;
-    Ok(Some(map_channel(
-        row,
-        recipients
-            .into_iter()
-            .map(|row| map_recipient(row).1)
-            .collect(),
-    )))
+    let mut recipients: Vec<User> = recipients
+        .into_iter()
+        .map(|row| map_recipient(row).1)
+        .collect();
+    super::users::dress_all(pool, recipients.iter_mut()).await?;
+    Ok(Some(map_channel(row, recipients)))
 }
 
 pub async fn list_for_user(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<DmChannel>> {
@@ -433,6 +432,7 @@ async fn listed_for_user(
         let (dm_id, user) = map_recipient(row);
         by_channel.entry(dm_id).or_default().push(user);
     }
+    super::users::dress_all(pool, by_channel.values_mut().flatten()).await?;
     Ok(channels
         .into_iter()
         .map(|row| {

@@ -62,6 +62,12 @@ fn on_menu(app: &AppHandle, id: &str) {
     }
 }
 
+pub fn set_icon(app: &AppHandle, icon: tauri::image::Image<'static>) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_icon(Some(icon));
+    }
+}
+
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, OPEN, "Ouvrir rcord", true, None::<&str>)?;
     let mute = CheckMenuItem::with_id(app, MUTE, "Couper le micro", false, false, None::<&str>)?;

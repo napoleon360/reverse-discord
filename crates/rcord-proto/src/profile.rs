@@ -1,4 +1,5 @@
 use crate::full_profile::ProfileTheme;
+use crate::identity::{EntranceSound, EntranceSoundChoice};
 use crate::ids::{GuildId, UserId};
 use crate::patch::nullable;
 use serde::{Deserialize, Serialize};
@@ -38,6 +39,8 @@ pub struct GuildMemberProfile {
     pub profile_effect: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nameplate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entrance_sound: Option<EntranceSound>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +87,12 @@ pub struct UpdateGuildProfileRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub nameplate: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub entrance_sound: Option<Option<EntranceSoundChoice>>,
 }
 
 impl UpdateGuildProfileRequest {
@@ -95,6 +104,16 @@ impl UpdateGuildProfileRequest {
             && self.avatar_decoration.is_none()
             && self.profile_effect.is_none()
             && self.nameplate.is_none()
+            && self.entrance_sound.is_none()
+    }
+
+    pub fn only_entrance_sound(&self) -> bool {
+        self.entrance_sound.is_some()
+            && Self {
+                entrance_sound: None,
+                ..self.clone()
+            }
+            .is_empty()
     }
 }
 
@@ -272,6 +291,7 @@ mod tests {
             avatar_decoration: None,
             profile_effect: None,
             nameplate: None,
+            entrance_sound: None,
         };
         let value = serde_json::to_value(&profile).expect("json");
         assert_eq!(value["nick"], json!("Capitaine"));

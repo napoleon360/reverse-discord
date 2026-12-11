@@ -107,23 +107,35 @@ async fn guilds(pool: &SqlitePool, id: i64) -> sqlx::Result<Vec<ExportedGuild>> 
     .bind(id)
     .fetch_all(pool)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(
-            |(guild_id, name, owner, nick, joined_at, bio, accent_color, avatar_url)| {
-                ExportedGuild {
-                    id: GuildId::from_u64(guild_id as u64),
-                    name,
-                    owner: owner != 0,
-                    nick,
-                    joined_at,
-                    bio,
-                    accent_color: accent_color.and_then(|value| u32::try_from(value).ok()),
-                    avatar_url,
-                }
-            },
-        )
-        .collect())
+    let user_id = UserId::from_u64(id as u64);
+    let mut exported = Vec::with_capacity(rows.len());
+    for (guild_id, name, owner, nick, joined_at, bio, accent_color, avatar_url) in rows {
+        let guild_id = GuildId::from_u64(guild_id as u64);
+        let server_profile = match super::profiles::get(pool, guild_id, user_id).await? {
+            Some(mut profile) => {
+                profile.entrance_sound = super::entrance::describe(
+                    pool,
+                    user_id,
+                    super::entrance::Scope::Guild(guild_id),
+                )
+                .await?;
+                Some(profile)
+            }
+            None => None,
+        };
+        exported.push(ExportedGuild {
+            id: guild_id,
+            name,
+            owner: owner != 0,
+            nick,
+            joined_at,
+            bio,
+            accent_color: accent_color.and_then(|value| u32::try_from(value).ok()),
+            avatar_url,
+            server_profile,
+        });
+    }
+    Ok(exported)
 }
 
 async fn relationships(pool: &SqlitePool, id: i64) -> sqlx::Result<Vec<ExportedRelationship>> {

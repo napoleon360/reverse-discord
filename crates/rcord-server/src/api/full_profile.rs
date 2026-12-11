@@ -5,12 +5,17 @@ use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use rcord_db::repos::friends;
+use rcord_db::repos::entrance::{self, Scope};
 use rcord_db::repos::full_profile::{self, ActivityAudience, DetailsChanges, DetailsView};
+use rcord_db::repos::{decorations, friends, tags};
 use rcord_proto::full_profile::{
     validated_decoration, validated_effect, validated_games, validated_nameplate,
     validated_nickname, validated_pronouns, FriendNickname, FriendNicknameRequest, ProfileDetails,
     ProfileIssue, UpdateProfileDetailsRequest, FRIEND_NICKNAME_UPDATE,
+};
+use rcord_proto::identity::{
+    validated_badge_layout, validated_entrance_shape, validated_frame, validated_name_style,
+    EntranceSoundChoice, IdentityIssue,
 };
 use rcord_proto::ids::{GuildId, UserId};
 use std::time::Duration;
@@ -31,6 +36,34 @@ pub fn routes() -> Router<AppState> {
 
 fn refused(issue: ProfileIssue) -> AppError {
     AppError::BadRequest(issue.message())
+}
+
+fn rejected(issue: IdentityIssue) -> AppError {
+    AppError::BadRequest(issue.message())
+}
+
+pub(crate) async fn checked_entrance(
+    state: &AppState,
+    user_id: UserId,
+    raw: Option<Option<EntranceSoundChoice>>,
+    guild: Option<GuildId>,
+) -> AppResult<Option<Option<EntranceSoundChoice>>> {
+    let Some(Some(choice)) = raw else {
+        return Ok(raw);
+    };
+    let choice = validated_entrance_shape(&choice).map_err(rejected)?;
+    if let Some(sound_id) = choice.sound_id {
+        let owner = entrance::sound_guild_for_member(&state.db.pool, sound_id, user_id).await?;
+        let allowed = match (owner, guild) {
+            (Some(owner), Some(guild)) => owner == guild,
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        if !allowed {
+            return Err(rejected(IdentityIssue::EntranceSound));
+        }
+    }
+    Ok(Some(Some(choice)))
 }
 
 fn now() -> i64 {
@@ -102,7 +135,7 @@ pub async fn update(
 ) -> AppResult<Json<ProfileDetails>> {
     if body.is_empty() {
         return Err(AppError::BadRequest(
-            "give pronouns, theme, avatar_decoration, profile_effect, nameplate, showcase_games or hide_activity_badges"
+            "give pronouns, theme, avatar_decoration, profile_effect, nameplate, profile_frame, display_name_style, custom_decoration_id, active_tag_guild_id, badge_layout, entrance_sound, showcase_games or hide_activity_badges"
                 .into(),
         ));
     }
@@ -138,6 +171,47 @@ pub async fn update(
         .map(validated_games)
         .transpose()
         .map_err(refused)?;
+    let frame = body
+        .profile_frame
+        .map(|raw| validated_frame(raw.as_deref()))
+        .transpose()
+        .map_err(rejected)?;
+    let name_style = match body.display_name_style {
+        Some(Some(request)) => Some(validated_name_style(&request).map_err(rejected)?),
+        Some(None) => Some(None),
+        None => None,
+    };
+    let layout = body
+        .badge_layout
+        .as_ref()
+        .map(validated_badge_layout)
+        .transpose()
+        .map_err(rejected)?;
+    let pool = &state.db.pool;
+    let custom_decoration = body.custom_decoration_id;
+    if let Some(Some(id)) = custom_decoration {
+        if matches!(decoration, Some(Some(_))) {
+            return Err(AppError::BadRequest(
+                "choose either avatar_decoration or custom_decoration_id".into(),
+            ));
+        }
+        if !decorations::exists(pool, id).await? {
+            return Err(AppError::BadRequest("unknown custom_decoration_id".into()));
+        }
+    }
+    let (decoration, custom_decoration) = match (decoration, custom_decoration) {
+        (Some(Some(id)), _) => (Some(Some(id)), Some(None)),
+        (_, Some(Some(id))) => (Some(None), Some(Some(id))),
+        other => other,
+    };
+    if let Some(Some(guild_id)) = body.active_tag_guild_id {
+        if !tags::can_wear(pool, user.id, guild_id).await? {
+            return Err(AppError::BadRequest(
+                "active_tag_guild_id must name a server you belong to that has a tag".into(),
+            ));
+        }
+    }
+    let entrance_sound = checked_entrance(&state, user.id, body.entrance_sound, None).await?;
     state.throttle(
         &format!("profile-details:{}", user.id),
         DETAILS_LIMIT,
@@ -154,11 +228,25 @@ pub async fn update(
             nameplate: nameplate.as_ref().map(Option::as_deref),
             showcase_games: games.as_deref(),
             hide_activity_badges: body.hide_activity_badges,
+            profile_frame: frame.as_ref().map(Option::as_deref),
+            name_style,
+            custom_decoration,
+            badge_layout: layout.as_ref(),
         },
     )
     .await?;
     if !stored {
         return Err(AppError::NotFound);
+    }
+    if let Some(worn) = body.active_tag_guild_id {
+        if !tags::set_worn(pool, user.id, worn).await? {
+            return Err(AppError::BadRequest(
+                "active_tag_guild_id must name a server you belong to that has a tag".into(),
+            ));
+        }
+    }
+    if let Some(choice) = entrance_sound {
+        entrance::set(pool, user.id, Scope::Global, choice.as_ref()).await?;
     }
     if cosmetic {
         if let Some(profile) = rcord_db::repos::users::find_by_id(&state.db.pool, user.id).await? {

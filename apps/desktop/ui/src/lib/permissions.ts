@@ -1,10 +1,3 @@
-export type PermissionFlag = {
-  bit: number;
-  key: string;
-  label: string;
-  hint: string;
-};
-
 export const VIEW_CHANNEL = 1 << 0;
 export const SEND_MESSAGES = 1 << 1;
 export const MANAGE_MESSAGES = 1 << 2;
@@ -28,8 +21,9 @@ export const PRIORITY_SPEAKER = 1 << 19;
 export const MANAGE_WEBHOOKS = 1 << 20;
 export const MANAGE_NICKNAMES = 1 << 21;
 export const MANAGE_ROLES = 1 << 22;
+export const USE_SOUNDBOARD = 1 << 23;
 
-export const ALL_PERMISSIONS = (1 << 23) - 1;
+export const ALL_PERMISSIONS = (1 << 24) - 1;
 
 export const MODERATION_PERMISSIONS =
   MANAGE_MESSAGES | KICK_MEMBERS | BAN_MEMBERS | MODERATE_MEMBERS | ADMINISTRATOR;
@@ -62,154 +56,10 @@ export const CHANNEL_PERMISSIONS =
   STREAM |
   MENTION_EVERYONE |
   PRIORITY_SPEAKER |
-  MANAGE_ROLES;
+  MANAGE_ROLES |
+  USE_SOUNDBOARD;
 
 export type OverwriteChoice = "inherit" | "allow" | "deny";
-
-export const PERMISSION_FLAGS: readonly PermissionFlag[] = [
-  {
-    bit: ADMINISTRATOR,
-    key: "ADMINISTRATOR",
-    label: "Administrateur",
-    hint: "Accorde toutes les permissions et ignore les réglages par salon.",
-  },
-  {
-    bit: MANAGE_GUILD,
-    key: "MANAGE_GUILD",
-    label: "Gérer le serveur",
-    hint: "Renommer le serveur, changer son icône, révoquer les invitations, gérer les rôles situés sous le sien.",
-  },
-  {
-    bit: MANAGE_CHANNELS,
-    key: "MANAGE_CHANNELS",
-    label: "Gérer les salons",
-    hint: "Créer, renommer, déplacer et supprimer les salons, régler leurs permissions.",
-  },
-  {
-    bit: MANAGE_MESSAGES,
-    key: "MANAGE_MESSAGES",
-    label: "Gérer les messages",
-    hint: "Épingler et supprimer les messages des autres membres.",
-  },
-  {
-    bit: KICK_MEMBERS,
-    key: "KICK_MEMBERS",
-    label: "Expulser des membres",
-    hint: "Retirer un membre du serveur.",
-  },
-  {
-    bit: BAN_MEMBERS,
-    key: "BAN_MEMBERS",
-    label: "Bannir des membres",
-    hint: "Interdire définitivement l'accès au serveur.",
-  },
-  {
-    bit: MODERATE_MEMBERS,
-    key: "MODERATE_MEMBERS",
-    label: "Exclure temporairement",
-    hint: "Empêcher un membre d'écrire, de réagir et de rejoindre le vocal pendant une durée choisie.",
-  },
-  {
-    bit: VIEW_AUDIT_LOG,
-    key: "VIEW_AUDIT_LOG",
-    label: "Voir le journal d'audit",
-    hint: "Consulter l'historique des actions de gestion et de modération du serveur.",
-  },
-  {
-    bit: VIEW_CHANNEL,
-    key: "VIEW_CHANNEL",
-    label: "Voir les salons",
-    hint: "Lire les salons textuels et voir les salons vocaux.",
-  },
-  {
-    bit: SEND_MESSAGES,
-    key: "SEND_MESSAGES",
-    label: "Envoyer des messages",
-    hint: "Écrire dans les salons textuels.",
-  },
-  {
-    bit: ATTACH_FILES,
-    key: "ATTACH_FILES",
-    label: "Joindre des fichiers",
-    hint: "Envoyer des pièces jointes.",
-  },
-  {
-    bit: ADD_REACTIONS,
-    key: "ADD_REACTIONS",
-    label: "Ajouter des réactions",
-    hint: "Réagir aux messages avec un emoji.",
-  },
-  {
-    bit: MENTION_EVERYONE,
-    key: "MENTION_EVERYONE",
-    label: "Mentionner @everyone et @here",
-    hint: "Notifier tous les membres d'un salon, ou ceux qui sont connectés.",
-  },
-  {
-    bit: CONNECT,
-    key: "CONNECT",
-    label: "Se connecter en vocal",
-    hint: "Rejoindre les salons vocaux.",
-  },
-  {
-    bit: SPEAK,
-    key: "SPEAK",
-    label: "Parler",
-    hint: "Prendre la parole dans les salons vocaux.",
-  },
-  {
-    bit: STREAM,
-    key: "STREAM",
-    label: "Partager son écran",
-    hint: "Diffuser son écran dans un salon vocal.",
-  },
-  {
-    bit: MUTE_MEMBERS,
-    key: "MUTE_MEMBERS",
-    label: "Rendre muet",
-    hint: "Couper le micro d'autres membres.",
-  },
-  {
-    bit: DEAFEN_MEMBERS,
-    key: "DEAFEN_MEMBERS",
-    label: "Mettre en sourdine",
-    hint: "Couper le son que reçoivent d'autres membres dans un salon vocal.",
-  },
-  {
-    bit: MOVE_MEMBERS,
-    key: "MOVE_MEMBERS",
-    label: "Déplacer des membres",
-    hint: "Changer un membre de salon vocal ou le déconnecter.",
-  },
-  {
-    bit: PRIORITY_SPEAKER,
-    key: "PRIORITY_SPEAKER",
-    label: "Voix prioritaire",
-    hint: "Baisser le volume des autres participants pendant sa prise de parole.",
-  },
-  {
-    bit: MANAGE_WEBHOOKS,
-    key: "MANAGE_WEBHOOKS",
-    label: "Gérer les webhooks",
-    hint: "Créer et supprimer les webhooks entrants du serveur.",
-  },
-  {
-    bit: MANAGE_NICKNAMES,
-    key: "MANAGE_NICKNAMES",
-    label: "Gérer les pseudos",
-    hint: "Changer le pseudo de serveur des membres situés sous son rôle le plus haut.",
-  },
-  {
-    bit: MANAGE_ROLES,
-    key: "MANAGE_ROLES",
-    label: "Gérer les permissions",
-    hint: "Modifier les permissions propres aux salons. L'accorder dans un salon est réservé aux administrateurs.",
-  },
-];
-
-export const CHANNEL_PERMISSION_FLAGS: readonly PermissionFlag[] = PERMISSION_FLAGS.filter(
-  (flag) => (CHANNEL_PERMISSIONS & flag.bit) !== 0,
-);
 
 export function overwriteChoice(allow: number, deny: number, bit: number): OverwriteChoice {
   if ((allow & bit) !== 0) {

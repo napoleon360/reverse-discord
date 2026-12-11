@@ -8,7 +8,10 @@
   import { uiIntent } from "../lib/contextMenu";
   import { hexOfColor, themedPalette } from "../lib/contrast";
   import { effectColors } from "../lib/cosmetics";
-  import { decorationUrl, effectUrl, memberCosmetics, profileLook, shownCosmetics } from "../lib/cosmeticIds";
+  import { decorationOf, effectUrl, memberCosmetics, nameLook, profileLook, shownCosmetics } from "../lib/cosmeticIds";
+  import { appearance } from "../lib/appearance";
+  import ProfileFrame from "./ProfileFrame.svelte";
+  import TagPill from "./TagPill.svelte";
   import { developerIdentifier, display } from "../lib/displayPrefs";
   import { OFFICIAL_AVATAR, accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
   import { sendQuickDm } from "../lib/memberPopout";
@@ -113,9 +116,8 @@
   const palette = $derived(
     theme === null ? null : themedPalette(theme.primary, theme.accent, effectColors(cosmetics?.profile_effect)),
   );
-  const decoration = $derived(
-    cosmetics?.avatar_decoration === undefined ? null : decorationUrl(cosmetics.avatar_decoration, $profileFrozen),
-  );
+  const decoration = $derived(decorationOf(cosmetics, $profileFrozen));
+  const look = $derived(nameLook(cosmetics, $appearance.theme, palette !== null));
   const effectArt = $derived(
     cosmetics?.profile_effect === undefined ? null : effectUrl(cosmetics.profile_effect, $profileFrozen),
   );
@@ -436,6 +438,7 @@
   {#if effectArt !== null}
     <img class="effect" src={effectArt} alt="" aria-hidden="true" data-testid="popout-effect" />
   {/if}
+  <ProfileFrame id={cosmetics?.profile_frame} />
   <div
     class="banner"
     style:background-color={banner !== null ? undefined : theme !== null ? "transparent" : accent}
@@ -593,7 +596,23 @@
 
     <div class="panel">
       <div class="names">
-        <h2 id={`${uid}-name`} data-testid="user-popover-name">{name}</h2>
+        <div class="name-line">
+          <h2
+            id={`${uid}-name`}
+            class="rcord-name"
+            data-name-font={look?.font}
+            data-gradient={look?.gradient ? "" : undefined}
+            style:color={look?.color ?? undefined}
+            style:--name-from={look?.gradient ? look.color : undefined}
+            style:--name-to={look?.gradient ?? undefined}
+            data-testid="user-popover-name"
+          >
+            {name}
+          </h2>
+          {#if cosmetics?.tag !== undefined}
+            <TagPill tag={cosmetics.tag} />
+          {/if}
+        </div>
         <p class="handle">
           <span>@{username}</span>
           {#if pronouns}
@@ -1012,7 +1031,14 @@
     gap: 4px;
     min-width: 0;
   }
+  .name-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
   h2 {
+    min-width: 0;
     margin: 0;
     overflow: hidden;
     color: var(--pop-strong);

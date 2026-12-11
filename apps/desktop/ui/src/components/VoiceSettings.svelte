@@ -635,6 +635,13 @@
     format={(value) => `${value} %`}
     oninput={(value) => setAudioPrefs({ soundboardVolume: value })}
   />
+  <RcordSwitch
+    checked={audio.entranceSounds}
+    label="Jouer les sons d'entrée vocal"
+    hint="Le son choisi par un membre retentit chez vous quand il rejoint votre salon, au volume du soundboard."
+    testid="voice-entrance-sounds"
+    onchange={(next) => setAudioPrefs({ entranceSounds: next })}
+  />
   <SoundSettings />
 </section>
 

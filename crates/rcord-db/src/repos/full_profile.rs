@@ -4,7 +4,10 @@ use rcord_proto::full_profile::{
     ProfileTheme, RecentActivity, LONG_TIME_MEMBER_SECS, PIONEER_WINDOW_SECS,
     RECENT_ACTIVITIES_MAX,
 };
-use rcord_proto::ids::{GuildId, UserId};
+use rcord_proto::identity::{
+    arranged_badges, arranged_ranked, stored_badge_layout, BadgeLayout, DisplayNameStyle,
+};
+use rcord_proto::ids::{GuildId, Snowflake, UserId};
 use rcord_proto::presence::ActivityKind;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
@@ -25,6 +28,7 @@ pub struct ProfileBasics {
     pub founder: bool,
     pub pioneer: bool,
     pub hide_activity: bool,
+    pub badge_layout: BadgeLayout,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +56,10 @@ pub struct DetailsChanges<'a> {
     pub nameplate: Option<Option<&'a str>>,
     pub showcase_games: Option<&'a [String]>,
     pub hide_activity_badges: Option<bool>,
+    pub profile_frame: Option<Option<&'a str>>,
+    pub name_style: Option<Option<DisplayNameStyle>>,
+    pub custom_decoration: Option<Option<Snowflake>>,
+    pub badge_layout: Option<&'a BadgeLayout>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,6 +86,7 @@ type BasicsRow = (
     i64,
     Option<i64>,
     Option<i64>,
+    Option<String>,
 );
 
 const fn kind_name(kind: ActivityKind) -> Option<&'static str> {
@@ -110,7 +119,7 @@ pub async fn basics(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Option<P
          SELECT pronouns, theme_primary, theme_accent, avatar_decoration, profile_effect, nameplate,
                 COALESCE(CAST(strftime('%s', created_at) AS INTEGER), 0), is_bot + 2 * is_official, is_system,
                 is_instance_admin, hide_activity_badges,
-                (SELECT id FROM first), (SELECT at FROM first)
+                (SELECT id FROM first), (SELECT at FROM first), badge_layout_json
          FROM users WHERE id = ?",
     )
     .bind(user_id.as_u64() as i64)
@@ -131,6 +140,7 @@ pub async fn basics(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Option<P
             hide,
             first_id,
             first_at,
+            layout,
         )| {
             let human = bot == 0 && system == 0;
             let founder = human && first_id == Some(user_id.as_u64() as i64);
@@ -154,6 +164,7 @@ pub async fn basics(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Option<P
                 founder,
                 pioneer,
                 hide_activity: hide != 0,
+                badge_layout: stored_badge_layout(layout.as_deref()),
             }
         },
     ))
@@ -263,6 +274,7 @@ pub async fn update(
 ) -> sqlx::Result<bool> {
     let mut tx = begin_immediate(pool).await?;
     let theme = changes.theme.flatten();
+    let name_style = changes.name_style.flatten();
     let updated = sqlx::query(
         "UPDATE users SET
              pronouns = CASE WHEN ?1 THEN ?2 ELSE pronouns END,
@@ -271,7 +283,13 @@ pub async fn update(
              avatar_decoration = CASE WHEN ?6 THEN ?7 ELSE avatar_decoration END,
              hide_activity_badges = CASE WHEN ?9 THEN ?10 ELSE hide_activity_badges END,
              profile_effect = CASE WHEN ?11 THEN ?12 ELSE profile_effect END,
-             nameplate = CASE WHEN ?13 THEN ?14 ELSE nameplate END
+             nameplate = CASE WHEN ?13 THEN ?14 ELSE nameplate END,
+             profile_frame = CASE WHEN ?15 THEN ?16 ELSE profile_frame END,
+             name_font = CASE WHEN ?17 THEN ?18 ELSE name_font END,
+             name_color = CASE WHEN ?17 THEN ?19 ELSE name_color END,
+             name_gradient = CASE WHEN ?17 THEN ?20 ELSE name_gradient END,
+             custom_decoration_id = CASE WHEN ?21 THEN ?22 ELSE custom_decoration_id END,
+             badge_layout_json = CASE WHEN ?23 THEN ?24 ELSE badge_layout_json END
          WHERE id = ?8 AND deleted_at IS NULL",
     )
     .bind(changes.pronouns.is_some())
@@ -288,6 +306,26 @@ pub async fn update(
     .bind(changes.profile_effect.flatten())
     .bind(changes.nameplate.is_some())
     .bind(changes.nameplate.flatten())
+    .bind(changes.profile_frame.is_some())
+    .bind(changes.profile_frame.flatten())
+    .bind(changes.name_style.is_some())
+    .bind(name_style.map(|style| style.font.as_str()))
+    .bind(name_style.and_then(|style| style.color).map(i64::from))
+    .bind(name_style.and_then(|style| style.gradient).map(i64::from))
+    .bind(changes.custom_decoration.is_some())
+    .bind(
+        changes
+            .custom_decoration
+            .flatten()
+            .map(|id| id.as_u64() as i64),
+    )
+    .bind(changes.badge_layout.is_some())
+    .bind(
+        changes
+            .badge_layout
+            .filter(|layout| !layout.is_empty())
+            .and_then(|layout| serde_json::to_string(layout).ok()),
+    )
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -431,9 +469,24 @@ pub async fn details(
     if basics.hide_activity && !view.own {
         ranked.retain(|badge| !badge.kind.is_activity());
     }
+    arranged_ranked(&mut ranked, &basics.badge_layout, view.own);
+    let mut shown = badges(&basics, develops, view.moderator, view.now);
+    arranged_badges(&mut shown, &basics.badge_layout, view.own);
+    let cosmetics = super::users::cosmetics_of(pool, user_id).await?;
+    let entrance_sound = if view.own {
+        super::entrance::describe(pool, user_id, super::entrance::Scope::Global).await?
+    } else {
+        None
+    };
     Ok(Some(ProfileDetails {
-        badges: badges(&basics, develops, view.moderator, view.now),
+        badges: shown,
         ranked_badges: ranked,
+        profile_frame: cosmetics.profile_frame,
+        display_name_style: cosmetics.display_name_style,
+        custom_decoration: cosmetics.custom_decoration,
+        tag: cosmetics.tag,
+        badge_layout: view.own.then(|| basics.badge_layout.clone()),
+        entrance_sound,
         hide_activity_badges: (view.own && human).then_some(basics.hide_activity),
         pronouns: basics.pronouns,
         theme: basics.theme,
@@ -459,7 +512,10 @@ pub(crate) async fn erase(
         "DELETE FROM user_activity_time WHERE user_id = ?1",
         "UPDATE users SET pronouns = NULL, theme_primary = NULL, theme_accent = NULL,
              avatar_decoration = NULL, profile_effect = NULL, nameplate = NULL,
-             hide_activity_badges = 0
+             hide_activity_badges = 0, active_tag_guild_id = NULL, profile_frame = NULL,
+             name_font = NULL, name_color = NULL, name_gradient = NULL,
+             custom_decoration_id = NULL, badge_layout_json = NULL,
+             entrance_builtin = NULL, entrance_sound_id = NULL
          WHERE id = ?1",
     ] {
         sqlx::query(statement)

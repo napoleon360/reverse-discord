@@ -19,9 +19,12 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
+use rcord_db::repos::entrance::{self, Entrance};
 use rcord_db::repos::sounds::{self, NewSound, StoredSound};
-use rcord_proto::ids::{GuildId, Snowflake};
+use rcord_proto::identity::{ENTRANCE_SOUND_COOLDOWN_SECS, ENTRANCE_SOUND_VOLUME};
+use rcord_proto::ids::{GuildId, Snowflake, UserId};
 use rcord_proto::moderation::AuditActionType;
+use rcord_proto::rest::ChannelType;
 use rcord_proto::soundboard::{
     builtin_sound, GuildSound, SoundboardPlayRequest, VoiceSoundboardEvent, GUILD_SOUNDS_MAX,
     SOUND_EMOJI_MAX_CHARS, SOUND_MAX_BYTES, SOUND_MAX_DURATION_MS, SOUND_NAME_MAX_CHARS,
@@ -327,6 +330,19 @@ pub async fn play(
     if current.muted() || current.deafened() {
         return Err(AppError::Forbidden);
     }
+    if let Some(guild_id) = current.guild_id {
+        let granted = rcord_db::repos::roles::channel_permissions(
+            &state.db.pool,
+            guild_id,
+            current.channel_id,
+            user.id,
+        )
+        .await?
+        .unwrap_or_else(Permissions::empty);
+        if !granted.grants(Permissions::USE_SOUNDBOARD) {
+            return Err(AppError::Forbidden);
+        }
+    }
     let event = match (body.sound_id, body.builtin.as_deref()) {
         (Some(sound_id), None) => {
             let guild_id = current.guild_id.ok_or_else(|| {
@@ -345,6 +361,8 @@ pub async fn play(
                 name: sound.name,
                 emoji: sound.emoji,
                 duration_ms: sound.duration_ms,
+                entrance: false,
+                volume: None,
             }
         }
         (None, Some(key)) => {
@@ -359,6 +377,8 @@ pub async fn play(
                 name: builtin.name.to_string(),
                 emoji: Some(builtin.emoji.to_string()),
                 duration_ms: builtin.duration_ms,
+                entrance: false,
+                volume: None,
             }
         }
         _ => {
@@ -375,6 +395,87 @@ pub async fn play(
         GatewayEvent::payload(&event),
     );
     Ok(Json(event))
+}
+
+pub(crate) async fn play_entrance(state: &AppState, user_id: UserId) {
+    if let Err(error) = entrance_for(state, user_id).await {
+        tracing::warn!(?error, %user_id, "entrance sound skipped");
+    }
+}
+
+async fn entrance_for(state: &AppState, user_id: UserId) -> AppResult<()> {
+    let Some(current) = state.voice.get(user_id) else {
+        return Ok(());
+    };
+    let Some(guild_id) = current.guild_id else {
+        return Ok(());
+    };
+    if current.server_mute || current.speak_denied || current.stage_role.is_some() {
+        return Ok(());
+    }
+    let pool = &state.db.pool;
+    let voice_channel = rcord_db::repos::channels::get(pool, current.channel_id)
+        .await?
+        .is_some_and(|channel| channel.kind == ChannelType::Voice);
+    if !voice_channel {
+        return Ok(());
+    }
+    let granted =
+        rcord_db::repos::roles::channel_permissions(pool, guild_id, current.channel_id, user_id)
+            .await?
+            .unwrap_or_else(Permissions::empty);
+    if !granted.grants(Permissions::USE_SOUNDBOARD) || !granted.grants(Permissions::SPEAK) {
+        return Ok(());
+    }
+    let Some(chosen) = entrance::effective(pool, guild_id, user_id).await? else {
+        return Ok(());
+    };
+    if !state.rate_limiter.allow(
+        &format!("entrance-sound:{user_id}"),
+        1,
+        Duration::from_secs(ENTRANCE_SOUND_COOLDOWN_SECS),
+    ) {
+        return Ok(());
+    }
+    let event = match chosen {
+        Entrance::Sound(sound) => VoiceSoundboardEvent {
+            guild_id: Some(guild_id),
+            channel_id: current.channel_id,
+            dm_id: None,
+            user_id,
+            sound_id: Some(sound.id),
+            builtin: None,
+            name: sound.name,
+            emoji: sound.emoji,
+            duration_ms: sound.duration_ms,
+            entrance: true,
+            volume: Some(ENTRANCE_SOUND_VOLUME * sound.volume),
+        },
+        Entrance::Builtin(key) => {
+            let Some(builtin) = builtin_sound(key) else {
+                return Ok(());
+            };
+            VoiceSoundboardEvent {
+                guild_id: Some(guild_id),
+                channel_id: current.channel_id,
+                dm_id: None,
+                user_id,
+                sound_id: None,
+                builtin: Some(builtin.key.to_string()),
+                name: builtin.name.to_string(),
+                emoji: Some(builtin.emoji.to_string()),
+                duration_ms: builtin.duration_ms,
+                entrance: true,
+                volume: Some(ENTRANCE_SOUND_VOLUME),
+            }
+        }
+    };
+    let listeners = state.voice.members_of(current.channel_id);
+    let payload = GatewayEvent::payload(&event);
+    for delivery in GatewayEvent::users(&listeners, VOICE_SOUNDBOARD, &payload) {
+        let _ = state.events.send(delivery);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -274,30 +274,32 @@ async fn migration_0008_backfills_the_everyone_role_of_existing_guilds() {
         assert_eq!(count(&pool, "roles").await, 3);
     }
 
+    let legacy_default = Permissions::everyone_default() - Permissions::USE_SOUNDBOARD;
+    let legacy_everyone = |guild_id| Role {
+        permissions: legacy_default,
+        ..Role::everyone(guild_id)
+    };
     for guild_id in [GUILD, OTHER_GUILD] {
         let everyone = roles::get(&pool, guild_id, Role::everyone_id(guild_id))
             .await
             .expect("role lookup")
             .expect("backfilled everyone role");
-        assert_eq!(everyone, Role::everyone(guild_id));
+        assert_eq!(everyone, legacy_everyone(guild_id));
         assert_eq!(everyone.name, EVERYONE_ROLE_NAME);
         assert!(everyone.is_everyone());
     }
     let listed = roles::list(&pool, GUILD).await.expect("roles");
-    assert_eq!(listed, [moderators, Role::everyone(GUILD)]);
+    assert_eq!(listed, [moderators, legacy_everyone(GUILD)]);
 
     let base = guilds::member_permissions(&pool, GUILD, MEMBER)
         .await
         .expect("member permissions");
-    assert_eq!(base, Permissions::everyone_default());
+    assert_eq!(base, legacy_default);
     let in_channel = roles::channel_permissions(&pool, GUILD, GENERAL, MEMBER)
         .await
         .expect("channel permissions")
         .expect("member access");
-    assert_eq!(
-        in_channel,
-        Permissions::everyone_default() - Permissions::SEND_MESSAGES
-    );
+    assert_eq!(in_channel, legacy_default - Permissions::SEND_MESSAGES);
     assert_eq!(
         guilds::member_permissions(&pool, GUILD, OWNER)
             .await

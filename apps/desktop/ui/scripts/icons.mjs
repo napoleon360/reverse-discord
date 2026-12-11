@@ -16,10 +16,18 @@ const DESKTOP_PNG_SIZES = [
 const CANVAS = 512;
 const CORNER = 112;
 const SAMPLES = 4;
-const FROM = [0x4f, 0x46, 0xe5];
-const TO = [0x7c, 0x3a, 0xed];
 const INK = [0xff, 0xff, 0xff];
-const DOT = [0x4f, 0x46, 0xe5];
+const VARIANTS = {
+  classic: { from: [0x4f, 0x46, 0xe5], to: [0x7c, 0x3a, 0xed], dot: [0x4f, 0x46, 0xe5] },
+  aurora: { from: [0x0e, 0x74, 0x90], to: [0x43, 0x38, 0xca], dot: [0x0e, 0x74, 0x90] },
+  ember: { from: [0xc2, 0x41, 0x0c], to: [0xbe, 0x12, 0x3c], dot: [0xc2, 0x41, 0x0c] },
+  forest: { from: [0x04, 0x78, 0x57], to: [0x16, 0x65, 0x34], dot: [0x04, 0x78, 0x57] },
+  night: { from: [0x1e, 0x29, 0x3b], to: [0x0f, 0x17, 0x2a], dot: [0x33, 0x41, 0x55] },
+  petal: { from: [0xbe, 0x18, 0x5d], to: [0x86, 0x19, 0x8f], dot: [0xbe, 0x18, 0x5d] },
+};
+const CLASSIC = VARIANTS.classic;
+const APP_ICON_SIZE = 64;
+const hex = (rgb) => `#${rgb.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 const BUBBLE = { x0: 104, y0: 124, x1: 408, y1: 344, radius: 72 };
 const TAIL = [
   [150, 300],
@@ -56,9 +64,9 @@ function insideCircle(x, y, circle) {
   return (x - circle.x) ** 2 + (y - circle.y) ** 2 <= circle.radius ** 2;
 }
 
-function background(x, y) {
+function background(x, y, palette) {
   const t = Math.min(Math.max((x + y) / (2 * CANVAS), 0), 1);
-  return FROM.map((channel, index) => channel + (TO[index] - channel) * t);
+  return palette.from.map((channel, index) => channel + (palette.to[index] - channel) * t);
 }
 
 function sample(x, y, options) {
@@ -71,13 +79,14 @@ function sample(x, y, options) {
   const center = CANVAS / 2;
   const gx = center + (x - center) / options.scale;
   const gy = center + (y - center) / options.scale;
+  const palette = options.palette ?? CLASSIC;
   if (DOTS.some((dot) => insideCircle(gx, gy, dot))) {
-    return DOT;
+    return palette.dot;
   }
   if (insideRoundedRect(gx, gy, BUBBLE) || insideTriangle(gx, gy, TAIL)) {
     return INK;
   }
-  return background(x, y);
+  return background(x, y, palette);
 }
 
 function render(size, options) {
@@ -227,17 +236,17 @@ function desktopIco(sizes) {
   return Buffer.concat([header, ...entries, ...images]);
 }
 
-function svg() {
+function svg(palette = CLASSIC) {
   const tail = TAIL.map(([x, y]) => `${x} ${y}`).join(" ");
   const dots = DOTS.map(
-    (dot) => `<circle cx="${dot.x}" cy="${dot.y}" r="${dot.radius}" fill="#4f46e5"/>`,
+    (dot) => `<circle cx="${dot.x}" cy="${dot.y}" r="${dot.radius}" fill="${hex(palette.dot)}"/>`,
   ).join("");
   const width = BUBBLE.x1 - BUBBLE.x0;
   const height = BUBBLE.y1 - BUBBLE.y0;
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${CANVAS} ${CANVAS}">`,
     `<defs><linearGradient id="brand" x1="0" y1="0" x2="1" y2="1">`,
-    `<stop offset="0" stop-color="#4f46e5"/><stop offset="1" stop-color="#7c3aed"/>`,
+    `<stop offset="0" stop-color="${hex(palette.from)}"/><stop offset="1" stop-color="${hex(palette.to)}"/>`,
     `</linearGradient></defs>`,
     `<rect width="${CANVAS}" height="${CANVAS}" rx="${CORNER}" fill="url(#brand)"/>`,
     `<rect x="${BUBBLE.x0}" y="${BUBBLE.y0}" width="${width}" height="${height}" rx="${BUBBLE.radius}" fill="#fff"/>`,
@@ -259,4 +268,12 @@ mkdirSync(DESKTOP, { recursive: true });
 writeFileSync(join(DESKTOP, "icon.ico"), desktopIco(DESKTOP_ICO_SIZES));
 for (const [name, size] of DESKTOP_PNG_SIZES) {
   writeFileSync(join(DESKTOP, name), png(size, { rounded: true, scale: 1 }));
+}
+mkdirSync(join(ROOT, "icons", "app"), { recursive: true });
+mkdirSync(join(DESKTOP, "app"), { recursive: true });
+for (const [name, palette] of Object.entries(VARIANTS)) {
+  if (name !== "classic") {
+    writeFileSync(join(ROOT, "icons", "app", `${name}.svg`), svg(palette));
+  }
+  writeFileSync(join(DESKTOP, "app", `${name}.png`), png(APP_ICON_SIZE, { rounded: true, scale: 1, palette }));
 }

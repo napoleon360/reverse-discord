@@ -304,6 +304,8 @@ fn api_routes() -> Router<AppState> {
         .merge(api::sounds::routes())
         .merge(api::emojis::routes())
         .merge(api::profiles::routes())
+        .merge(api::tags::routes())
+        .merge(api::decorations::routes())
         .merge(api::polls::routes())
         .merge(api::bookmarks::routes())
         .merge(api::reminders::routes())

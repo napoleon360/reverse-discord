@@ -1,4 +1,5 @@
 mod activity;
+mod app_icon;
 mod capture;
 mod closing;
 mod keymap;
@@ -136,6 +137,7 @@ pub fn run() {
             activity::activity_report,
             closing::desktop_prefs,
             closing::set_close_to_tray,
+            closing::set_app_icon,
             tray::tray_state,
             capture::list_capture_sources,
             capture::start_native_capture,
@@ -189,6 +191,10 @@ pub fn run() {
                 .build()?;
             overlay::start(app.handle());
             tray::install(app.handle())?;
+            let chosen = app.state::<closing::Closing>().app_icon();
+            if chosen != app_icon::AppIconChoice::Classic {
+                app_icon::show(app.handle(), chosen);
+            }
             listen_to_notifications(app.handle())?;
             if started_hidden {
                 window::conceal(app.handle());

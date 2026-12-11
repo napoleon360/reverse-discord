@@ -17,6 +17,7 @@
   import { activityLauncher, activityStage } from "../lib/activityState";
   import { app, closeProfile } from "../lib/store";
   import { nativeDialog } from "../lib/nativeDialog";
+  import { closeTagCard, tagCard } from "../lib/tagCard";
   import Icon from "./Icon.svelte";
 
   const homeMode = $derived($app.mode === "home");
@@ -48,6 +49,18 @@
       {/if}
     {:catch}
       <span class="sr-only">Module indisponible hors ligne.</span>
+    {/await}
+  {/key}
+{/if}
+
+{#if $tagCard !== null}
+  {#key $tagCard}
+    {#await import("./TagCardPopover.svelte") then loaded}
+      {#if $tagCard !== null}
+        <loaded.default target={$tagCard} onclose={closeTagCard} />
+      {/if}
+    {:catch}
+      {@render loadFailure(closeTagCard)}
     {/await}
   {/key}
 {/if}

@@ -4,6 +4,10 @@
   import type { Theme } from "../../lib/appearance";
   import { display, effectiveFontPx } from "../../lib/displayPrefs";
   import { chooseAppearance } from "../../lib/accountActions";
+  import { APP_ICON_ITEMS, TYPING_ITEMS } from "../../lib/cosmetics";
+  import { appIcon, iconHref, typingStyle } from "../../lib/identityPrefs";
+  import type { AppIconChoice, TypingStyle } from "../../lib/identityPrefs";
+  import { updateSettings } from "../../lib/store";
 
   type Props = { ongo: (section: "accessibility" | "custom-css") => void };
 
@@ -42,6 +46,14 @@
   function resetAccent(): void {
     accentDraft = null;
     chooseAppearance({ accent: null });
+  }
+
+  function pickIcon(id: string): void {
+    updateSettings({ ui: { app_icon: id as AppIconChoice } });
+  }
+
+  function pickTyping(id: string): void {
+    updateSettings({ ui: { typing_indicator: id as TypingStyle } });
   }
 </script>
 
@@ -109,6 +121,57 @@
       foncée au besoin. Thème et accent sont enregistrés sur le serveur pour toutes vos sessions.
     </p>
   </fieldset>
+  <fieldset class="ui-section" id="settings-anchor-app-icon">
+    <legend>Icône de l'application</legend>
+    <div class="icons" role="radiogroup" aria-label="Icône de l'application">
+      {#each APP_ICON_ITEMS as item (item.id)}
+        <label class="icon-card" class:chosen={$appIcon === item.id}>
+          <input
+            class="sr-only"
+            type="radio"
+            name="appearance-app-icon"
+            value={item.id}
+            checked={$appIcon === item.id}
+            data-testid={`app-icon-${item.id}`}
+            onchange={() => pickIcon(item.id)}
+          />
+          <img src={iconHref(item.id as AppIconChoice)} alt="" width="40" height="40" />
+          <span class="theme-name">{item.label}</span>
+        </label>
+      {/each}
+    </div>
+    <p class="ui-hint">
+      Change l'icône de l'onglet et, dans l'application de bureau, celle de la fenêtre et de la zone de notification. Le choix
+      vous suit sur toutes vos sessions.
+    </p>
+  </fieldset>
+  <fieldset class="ui-section" id="settings-anchor-typing">
+    <legend>Indicateur de saisie</legend>
+    <div class="typing-choices" role="radiogroup" aria-label="Indicateur de saisie">
+      {#each TYPING_ITEMS as item (item.id)}
+        <label class="typing-card" class:chosen={$typingStyle === item.id}>
+          <input
+            class="sr-only"
+            type="radio"
+            name="appearance-typing"
+            value={item.id}
+            checked={$typingStyle === item.id}
+            data-testid={`typing-style-${item.id}`}
+            onchange={() => pickTyping(item.id)}
+          />
+          <span class="typing-sample" data-style={item.id} aria-hidden="true">
+            {#if item.id === "bar"}
+              <span></span>
+            {:else}
+              <span></span><span></span><span></span>{#if item.id === "keyboard"}<span></span>{/if}
+            {/if}
+          </span>
+          <span class="theme-name">{item.label}</span>
+        </label>
+      {/each}
+    </div>
+    <p class="ui-hint">L'animation s'arrête si vous avez réduit les animations dans Accessibilité.</p>
+  </fieldset>
   <fieldset class="ui-section">
     <legend>Aller plus loin</legend>
     <div class="links">
@@ -125,6 +188,74 @@
 </div>
 
 <style>
+  .icons,
+  .typing-choices {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: 8px;
+  }
+  .icon-card,
+  .typing-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 10px 6px;
+    border: 1px solid var(--rcord-border-muted);
+    border-radius: 8px;
+    background-color: var(--rcord-bg-secondary);
+    color: var(--rcord-text-strong);
+    font-size: 0.8125rem;
+    cursor: pointer;
+  }
+  .icon-card:hover,
+  .typing-card:hover {
+    border-color: var(--rcord-border-strong);
+  }
+  .icon-card.chosen,
+  .typing-card.chosen {
+    border-color: var(--rcord-focus-ring);
+    box-shadow: 0 0 0 1px var(--rcord-focus-ring);
+  }
+  .icon-card:has(:focus-visible),
+  .typing-card:has(:focus-visible) {
+    outline: 2px solid var(--rcord-focus-ring);
+    outline-offset: 2px;
+  }
+  .icon-card img {
+    border-radius: 10px;
+  }
+  .typing-sample {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 20px;
+  }
+  .typing-sample span {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background-color: var(--rcord-text-strong);
+  }
+  .typing-sample[data-style="wave"] span:nth-child(2) {
+    transform: translateY(-3px);
+  }
+  .typing-sample[data-style="bar"] span {
+    width: 26px;
+    height: 4px;
+    border-radius: 2px;
+  }
+  .typing-sample[data-style="keyboard"] {
+    padding: 2px;
+    border: 1px solid var(--rcord-text-muted);
+    border-radius: 3px;
+  }
+  .typing-sample[data-style="keyboard"] span {
+    width: 5px;
+    height: 4px;
+    border-radius: 1px;
+  }
   .pane {
     display: flex;
     flex-direction: column;

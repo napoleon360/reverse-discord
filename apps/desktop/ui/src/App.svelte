@@ -9,6 +9,7 @@
   import { closeLightbox, lightbox } from "./lib/lightbox";
   import { chatOverlay } from "./lib/chatOverlay";
   import { accountSwitcher, fullProfile } from "./lib/profileModal";
+  import { tagCard } from "./lib/tagCard";
   import {
     closePanels,
     eventsModal,
@@ -141,6 +142,7 @@
   const inviteLogin = $derived(signedOut && $inviteLanding?.stage === "login");
   const layersWanted = $derived(
     $fullProfile !== null ||
+      $tagCard !== null ||
       $accountSwitcher ||
       $app.profileCard !== null ||
       $lightbox !== null ||

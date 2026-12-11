@@ -12,6 +12,7 @@ pub mod channels;
 pub mod chat;
 pub mod close_friends;
 pub mod connections;
+pub mod decorations;
 pub mod devices;
 pub mod discovery;
 pub mod dm_apps;
@@ -19,6 +20,7 @@ pub mod dms;
 pub mod e2ee_keys;
 pub mod emails;
 pub mod emojis;
+pub mod entrance;
 pub mod ephemeral;
 pub mod export;
 pub mod feeds;
@@ -62,6 +64,7 @@ pub mod sessions;
 pub mod sounds;
 pub mod stage;
 pub mod system;
+pub mod tags;
 pub mod temp_voice;
 pub mod templates;
 pub mod threads;
@@ -150,6 +153,8 @@ mod j55_account_tests;
 mod j55_tests;
 #[cfg(test)]
 mod j55b_tests;
+#[cfg(test)]
+mod j56_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

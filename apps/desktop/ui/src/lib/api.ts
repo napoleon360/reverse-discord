@@ -832,6 +832,8 @@ export type UiSettings = {
   guild_folders?: GuildFolder[];
   user_volumes?: Record<Id, number>;
   avatar_motion?: "hover" | "always" | null;
+  app_icon?: "classic" | "aurora" | "ember" | "forest" | "night" | "petal" | null;
+  typing_indicator?: "dots" | "wave" | "bar" | "keyboard" | null;
   updated_at: number | null;
 };
 
@@ -919,6 +921,10 @@ type Hooks = {
   sudo?: () => Promise<boolean>;
 };
 let hooks: Hooks = {};
+
+export async function elevate(): Promise<boolean> {
+  return (await hooks.sudo?.()) ?? false;
+}
 
 export function normalizeBaseUrl(raw: string): string {
   return normalizeServerAddress(raw);

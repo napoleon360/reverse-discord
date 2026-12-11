@@ -481,6 +481,7 @@ pub async fn sweep(pool: &SqlitePool, config: &Config) -> anyhow::Result<Sweep> 
     let mut kept_emojis = emojis::kept_files(pool).await?;
     kept_emojis.extend(rcord_db::repos::chat::kept_sticker_files(pool).await?);
     kept_emojis.extend(rcord_db::repos::gif_library::kept_files(pool).await?);
+    kept_emojis.extend(rcord_db::repos::decorations::kept_files(pool).await?);
     let emoji_directory = emoji_dir(config);
     stray_files +=
         local_fs::purge_suffixed(&emoji_directory, UPLOAD_SUFFIX, STRAY_MIN_AGE).await as u64;

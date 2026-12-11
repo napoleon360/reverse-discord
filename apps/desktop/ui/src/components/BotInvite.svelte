@@ -8,7 +8,7 @@
   import { installApplication, installPreview } from "../lib/botsApi";
   import { avatarPicture, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
-  import { PERMISSION_FLAGS } from "../lib/permissions";
+  import { PERMISSION_FLAGS } from "../lib/permissionFlags";
   import { selectGuild } from "../lib/store";
   import RcordSelect from "./RcordSelect.svelte";
 

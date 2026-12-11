@@ -19,7 +19,8 @@ import {
   toggledBit,
 } from "../src/lib/botKit.ts";
 import { EMPTY_DIRECTORY, tokenizeMentions } from "../src/lib/markdown.ts";
-import { ALL_PERMISSIONS, MANAGE_WEBHOOKS, PERMISSION_FLAGS } from "../src/lib/permissions.ts";
+import { ALL_PERMISSIONS, MANAGE_WEBHOOKS } from "../src/lib/permissions.ts";
+import { PERMISSION_FLAGS } from "../src/lib/permissionFlags.ts";
 
 function command(name: string, options: AvailableCommand["options"] = []): AvailableCommand {
   return {

@@ -5,7 +5,8 @@
   import type { ApplicationInstall, Webhook } from "../../lib/appTypes";
   import { createWebhook, deleteWebhook, guildApplications, listWebhooks } from "../../lib/botsApi";
   import { formatDate } from "../../lib/format";
-  import { MANAGE_GUILD, MANAGE_WEBHOOKS, PERMISSION_FLAGS, grants, grantsAny } from "../../lib/permissions";
+  import { MANAGE_GUILD, MANAGE_WEBHOOKS, grants, grantsAny } from "../../lib/permissions";
+  import { PERMISSION_FLAGS } from "../../lib/permissionFlags";
   import { app, guildPermissions } from "../../lib/store";
   import { codeFailure } from "../../lib/sharedActions";
   import RcordSelect from "../RcordSelect.svelte";

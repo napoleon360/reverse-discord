@@ -7,12 +7,14 @@
   import { activeStatus, activityLabel } from "../lib/richPresence";
   import { animates, motion } from "../lib/avatarMotion";
   import { appearance } from "../lib/appearance";
-  import { decorationUrl, memberCosmetics, nameplateUrl, plateVeilFor, profileLook, shownCosmetics } from "../lib/cosmeticIds";
+  import { decorationOf, memberCosmetics, nameLook, nameplateUrl, plateVeilFor, profileLook, shownCosmetics } from "../lib/cosmeticIds";
+  import type { NameLook, WornTag } from "../lib/cosmeticIds";
   import { profileFrozen } from "../lib/profileMotion";
   import { app, hearsSpeech, isEveryoneRole, memberColor, openProfile, rolesOf, timeoutEnd } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
   import Icon from "./Icon.svelte";
   import OfficialBadge from "./OfficialBadge.svelte";
+  import TagPill from "./TagPill.svelte";
 
   type Group = { key: string; title: string; color: string | null; members: User[] };
 
@@ -73,18 +75,24 @@
     };
   }
 
-  function looks(member: User): { decoration: string | null; plate: string | null; veil: number } {
-    const shown = shownCosmetics(
-      memberCosmetics(member.cosmetics, $app.memberProfiles[member.id]),
-      $profileLook,
-      member.id === $app.user?.id,
-    );
+  function looks(member: User): {
+    decoration: string | null;
+    plate: string | null;
+    veil: number;
+    name: NameLook | null;
+    tag: WornTag | null;
+  } {
+    const worn = memberCosmetics(member.cosmetics, $app.memberProfiles[member.id]);
+    const shown = shownCosmetics(worn, $profileLook, member.id === $app.user?.id);
     const still = $profileFrozen || hovered !== member.id;
     const plate = presence(member) === "offline" ? null : (shown?.nameplate ?? null);
+    const tinted = plate !== null || memberColor($app, member.id) !== null;
     return {
-      decoration: shown?.avatar_decoration === undefined ? null : decorationUrl(shown.avatar_decoration, still),
+      decoration: decorationOf(shown, still),
       plate: plate === null ? null : nameplateUrl(plate),
       veil: plate === null ? 0 : plateVeilFor($appearance.theme, plate),
+      name: nameLook(shown, $appearance.theme, tinted),
+      tag: shown?.tag ?? null,
     };
   }
 </script>
@@ -148,12 +156,19 @@
             <span class="text">
               <span class="headline">
                 <span
-                  class="name"
-                  style:color={look.plate === null ? (memberColor($app, member.id) ?? undefined) : undefined}
+                  class="name rcord-name"
+                  data-name-font={look.name?.font}
+                  data-gradient={look.name?.gradient ? "" : undefined}
+                  style:color={look.plate === null ? (memberColor($app, member.id) ?? look.name?.color ?? undefined) : undefined}
+                  style:--name-from={look.name?.gradient ? look.name.color : undefined}
+                  style:--name-to={look.name?.gradient ?? undefined}
                   data-testid={`member-name-${member.id}`}
                 >
                   {profile?.nick ?? displayName(member)}
                 </span>
+                {#if look.tag !== null}
+                  <TagPill tag={look.tag} inert />
+                {/if}
                 {#if member.system === true}
                   <OfficialBadge compact />
                 {:else if member.bot === true && member.official === true}
