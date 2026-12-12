@@ -141,6 +141,9 @@ pub fn media_title(content: &str, first_file: Option<&str>) -> String {
         .map(str::trim)
         .find(|line| !line.is_empty())
         .unwrap_or_default();
+    if line.contains("||") {
+        return MEDIA_UNTITLED.to_string();
+    }
     let base = if line.is_empty() {
         first_file.map(str::trim).unwrap_or_default()
     } else {
@@ -425,6 +428,14 @@ mod tests {
         );
         assert_eq!(media_title("  ", Some("plage.jpg")), "plage.jpg");
         assert_eq!(media_title("", None), MEDIA_UNTITLED);
+        assert_eq!(
+            media_title("||Le héros meurt||", Some("plage.jpg")),
+            MEDIA_UNTITLED
+        );
+        assert_eq!(
+            media_title("\nVoyez ||la fin|| ici\nsuite", None),
+            MEDIA_UNTITLED
+        );
         assert_eq!(media_title(&"a".repeat(140), None).chars().count(), 100);
         let request: CreateForumPostRequest =
             serde_json::from_value(json!({ "content": "" })).expect("untitled");

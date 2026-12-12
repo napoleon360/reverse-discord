@@ -469,11 +469,16 @@ fn tag_required() -> AppError {
     AppError::Proto(ProtoError::new(FORUM_TAG_REQUIRED_CODE, FORUM_TAG_REQUIRED))
 }
 
-async fn media_first_name(
+struct FirstMedia {
+    name: String,
+    spoiler: bool,
+}
+
+async fn first_media(
     state: &AppState,
     user_id: UserId,
     ids: &[AttachmentId],
-) -> AppResult<Option<String>> {
+) -> AppResult<Option<FirstMedia>> {
     let mut first = None;
     for id in ids {
         let Some(stored) = attachments::get(&state.db.pool, *id).await? else {
@@ -483,17 +488,25 @@ async fn media_first_name(
             continue;
         }
         if is_media_type(stored.content_type.as_deref()) {
-            first.get_or_insert(stored.filename);
+            first.get_or_insert(FirstMedia {
+                name: stored.filename,
+                spoiler: stored.spoiler,
+            });
         }
     }
     Ok(first)
 }
 
-fn untitled_media(spoiler: bool, content: &str, first_file: Option<&str>) -> String {
+fn untitled_media(spoiler: bool, content: &str, first: Option<&FirstMedia>) -> String {
     if spoiler {
         MEDIA_UNTITLED.to_string()
     } else {
-        media_title(content, first_file)
+        media_title(
+            content,
+            first
+                .filter(|file| !file.spoiler)
+                .map(|file| file.name.as_str()),
+        )
     }
 }
 
@@ -509,7 +522,7 @@ pub async fn create_post(
     let media = access.channel.kind == ChannelType::Media;
     let attachment_ids = validated_attachments(&body.attachment_ids)?;
     let first_media = if media {
-        let found = media_first_name(&state, user.id, &attachment_ids).await?;
+        let found = first_media(&state, user.id, &attachment_ids).await?;
         if found.is_none() {
             return Err(AppError::Proto(ProtoError::new(
                 MEDIA_REQUIRED_CODE,
@@ -524,7 +537,7 @@ pub async fn create_post(
         validated_name(&untitled_media(
             access.channel.default_spoiler,
             &body.content,
-            first_media.as_deref(),
+            first_media.as_ref(),
         ))?
     } else {
         validated_name(&body.title)?
@@ -758,15 +771,36 @@ mod tests {
 
     #[test]
     fn an_untitled_post_of_a_spoiler_media_channel_never_borrows_its_caption_or_file_name() {
+        let open = FirstMedia {
+            name: "fin.png".into(),
+            spoiler: false,
+        };
+        let veiled = FirstMedia {
+            name: "fin-du-film.png".into(),
+            spoiler: true,
+        };
         assert_eq!(
-            untitled_media(false, "Le héros meurt\nà la fin", Some("fin.png")),
+            untitled_media(false, "Le héros meurt\nà la fin", Some(&open)),
             "Le héros meurt"
         );
-        assert_eq!(untitled_media(false, "", Some("fin.png")), "fin.png");
+        assert_eq!(untitled_media(false, "", Some(&open)), "fin.png");
         assert_eq!(
-            untitled_media(true, "Le héros meurt", Some("fin.png")),
+            untitled_media(true, "Le héros meurt", Some(&open)),
             MEDIA_UNTITLED
         );
-        assert_eq!(untitled_media(true, "", Some("fin.png")), MEDIA_UNTITLED);
+        assert_eq!(untitled_media(true, "", Some(&open)), MEDIA_UNTITLED);
+        assert_eq!(untitled_media(false, "", Some(&veiled)), MEDIA_UNTITLED);
+        assert_eq!(
+            untitled_media(false, "Coucher de soleil", Some(&veiled)),
+            "Coucher de soleil"
+        );
+        assert_eq!(
+            untitled_media(false, "Regardez ||le héros meurt||", Some(&open)),
+            MEDIA_UNTITLED
+        );
+        assert_eq!(
+            untitled_media(false, "||Le héros\nmeurt||", Some(&open)),
+            MEDIA_UNTITLED
+        );
     }
 }

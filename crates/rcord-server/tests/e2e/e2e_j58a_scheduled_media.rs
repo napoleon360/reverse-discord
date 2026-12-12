@@ -10,6 +10,7 @@ use p256::{PublicKey, SecretKey};
 use rcord_db::Db;
 use rcord_proto::e2ee::encode_base64url;
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
+use rcord_server::auth::vault::TotpVault;
 use rcord_server::config::Config;
 use rcord_server::push::{public_point, random_secret};
 use rcord_server::state::AppState;
@@ -40,6 +41,7 @@ const PASSWORD: &str = "j58a programmes et galeries";
 const BOUNDARY: &str = "rcordj58aboundary";
 const HOUR: i64 = 3_600;
 const SEND_MESSAGES: u64 = 1 << 1;
+const TOTP_KEY: &str = "j58a-totp-sealing-key-0123456789abcdef";
 
 struct TestServer {
     http: String,
@@ -129,6 +131,7 @@ async fn spawn_server(label: &str, scheduled_max: u32) -> TestServer {
         address,
     )])));
     state.scheduled_messages_max = scheduled_max;
+    state.totp_vault = Arc::new(TotpVault::from_sources(&[TOTP_KEY]));
     *state.ids.lock().await = SnowflakeGenerator::new(worker);
     let app = rcord_server::app::router(state.clone());
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -1319,6 +1322,75 @@ async fn spoiler_channels_mask_their_messages_files_and_notifications() {
         .and_then(|rest| rest.strip_suffix("||"))
         .expect("wrapped snapshot");
     assert!(!inner.contains("``") && !inner.contains("||"), "{escaped}");
+    let opens_block = |line: &str| line.starts_with(['#', '-', '>']);
+    let blocks = server
+        .say(
+            &alice,
+            spoilers_id,
+            json!({ "content": "Intro\n# Le héros meurt\n-# Paul trahit\n> tout le monde\nfin" }),
+        )
+        .await;
+    let (status, reblocked) = server
+        .post(
+            &format!(
+                "/channels/{spoilers_id}/messages/{}/forward",
+                blocks["id"].as_str().expect("id")
+            ),
+            &alice,
+            json!({ "channel_id": room.general.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reblocked}");
+    let veiled = reblocked["message"]["forwarded"]["content"]
+        .as_str()
+        .expect("forward snapshot");
+    let inner = veiled
+        .strip_prefix("||")
+        .and_then(|rest| rest.strip_suffix("||"))
+        .expect("wrapped snapshot");
+    assert!(!inner.split('\n').any(opens_block), "{veiled}");
+    let public = server
+        .say(
+            &alice,
+            room.general,
+            json!({ "content": "# Le traître est Paul" }),
+        )
+        .await;
+    let (status, inbound) = server
+        .post(
+            &format!(
+                "/channels/{}/messages/{}/forward",
+                room.general,
+                public["id"].as_str().expect("id")
+            ),
+            &alice,
+            json!({ "channel_id": spoilers_id.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{inbound}");
+    assert_eq!(inbound["message"]["spoiler"], true, "{inbound}");
+    let (status, outbound) = server
+        .post(
+            &format!(
+                "/channels/{spoilers_id}/messages/{}/forward",
+                inbound["message"]["id"].as_str().expect("id")
+            ),
+            &alice,
+            json!({ "channel_id": room.general.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{outbound}");
+    let relayed = outbound["message"]["forwarded"]["content"]
+        .as_str()
+        .expect("nested snapshot");
+    assert!(
+        relayed.starts_with("||") && relayed.ends_with("||"),
+        "{relayed}"
+    );
+    assert!(
+        !relayed.trim_start_matches('|').split('\n').any(opens_block),
+        "{relayed}"
+    );
 
     let (status, reminder) = server
         .post(
@@ -1469,6 +1541,52 @@ async fn media_channels_require_a_picture_or_video_on_every_post() {
     let (status, page) = server.get(&posts, &alice).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(page["posts"][0]["cover"]["id"], image["id"], "{page}");
+
+    let (status, poster) = server
+        .upload(
+            &alice,
+            ("channel_id", media_id),
+            ("affiche.png", "image/png", &picture),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{poster}");
+    let (status, captioned) = server
+        .post(
+            &posts,
+            &alice,
+            json!({ "content": "||Le héros meurt à la fin||", "attachment_ids": [poster["id"]] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{captioned}");
+    assert_eq!(captioned["thread"]["name"], "Publication", "{captioned}");
+    let response = server
+        .client
+        .post(server.url("/uploads"))
+        .bearer_auth(&alice.token)
+        .header(
+            CONTENT_TYPE,
+            format!("multipart/form-data; boundary={BOUNDARY}"),
+        )
+        .body(multipart(
+            &[
+                ("channel_id", media_id.to_string()),
+                ("spoiler", "true".into()),
+            ],
+            ("le-heros-meurt.png", "image/png", &picture),
+        ))
+        .send()
+        .await
+        .expect("spoiler upload");
+    assert_eq!(response.status(), StatusCode::OK);
+    let marked: Value = response.json().await.expect("spoiler upload body");
+    assert_eq!(marked["spoiler"], true, "{marked}");
+    let (status, hidden) = server
+        .post(&posts, &alice, json!({ "attachment_ids": [marked["id"]] }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{hidden}");
+    assert_eq!(hidden["thread"]["name"], "Publication", "{hidden}");
+    assert_eq!(hidden["spoiler"], true, "{hidden}");
+    assert_eq!(hidden["cover"]["spoiler"], true, "{hidden}");
 
     let (status, refused) = server
         .patch(
@@ -1653,5 +1771,146 @@ async fn media_channel_slowmode_spaces_out_posts_and_replies_of_a_member() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{owner_post}");
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_suspended_author_never_sends_and_reads_why_once_restored() {
+    let server = spawn_server("suspended", 25).await;
+    let alice = server.register("alice_j58a_susp").await;
+    let grace = server.register("grace_j58a_susp").await;
+    let room = server.room(&alice, "Suspension", &[&grace]).await;
+    let promoted = rcord_db::repos::instance::set_admin_by_username(
+        &server.state.db.pool,
+        "alice_j58a_susp",
+        true,
+    )
+    .await
+    .expect("promotion");
+    assert!(promoted.is_some(), "alice promoted");
+    crate::common::arm_admin(&server.client, &server.url(""), &alice.token, PASSWORD).await;
+
+    let empty = server.used_bytes(&grace).await;
+    let file = server
+        .uploaded(&grace, ("channel_id", room.general), "annonce.txt")
+        .await;
+    let file_id = id_of(&file["id"]);
+    let path = server.stored_path(file_id).await.expect("stored file");
+    let in_channel = server
+        .schedule(
+            &grace,
+            json!({
+                "channel_id": room.general.to_string(),
+                "content": "message de grace",
+                "attachment_ids": [file_id.to_string()],
+                "send_at": now() + HOUR,
+            }),
+        )
+        .await;
+    let dm = server.open_dm(&grace, &alice).await;
+    let in_dm = server
+        .schedule(
+            &grace,
+            json!({ "dm_id": dm.to_string(), "content": "coucou alice", "send_at": now() + HOUR }),
+        )
+        .await;
+
+    let (status, disabled) = server
+        .patch(
+            &format!("/admin/users/{}", grace.id),
+            &alice,
+            json!({ "is_disabled": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{disabled}");
+    let (status, _) = server.get("/scheduled-messages", &grace).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let ids = [id_of(&in_channel["id"]), id_of(&in_dm["id"])];
+    for id in ids {
+        server.backdate(id, now() - 1).await;
+    }
+    server.start_worker();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let mut settled = Vec::new();
+        for id in ids {
+            let row: (String, Option<String>) =
+                sqlx::query_as("SELECT status, failure FROM scheduled_messages WHERE id = ?")
+                    .bind(id.as_u64() as i64)
+                    .fetch_one(&server.state.db.pool)
+                    .await
+                    .expect("scheduled row");
+            settled.push(row);
+        }
+        if settled.iter().all(|(status, _)| status == "failed") {
+            assert!(
+                settled
+                    .iter()
+                    .all(|(_, failure)| failure.as_deref() == Some("suspended")),
+                "{settled:?}"
+            );
+            break;
+        }
+        assert!(
+            settled
+                .iter()
+                .all(|(status, _)| status == "pending" || status == "sending"),
+            "a suspended author must never send: {settled:?}"
+        );
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "still waiting: {settled:?}"
+        );
+        tokio::time::sleep(TICK).await;
+    }
+    assert!(server.stored_path(file_id).await.is_none());
+    assert!(!path.exists());
+    assert_eq!(server.used_bytes(&grace).await, empty);
+    let (status, history) = server
+        .get(&format!("/channels/{}/messages", room.general), &alice)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(history
+        .as_array()
+        .expect("history")
+        .iter()
+        .all(|message| message["content"] != "message de grace"));
+    let (status, conversation) = server.get(&format!("/dms/{dm}/messages"), &alice).await;
+    assert_eq!(status, StatusCode::OK, "{conversation}");
+    assert!(conversation
+        .as_array()
+        .expect("conversation")
+        .iter()
+        .all(|message| message["content"] != "coucou alice"));
+
+    let (status, restored) = server
+        .patch(
+            &format!("/admin/users/{}", grace.id),
+            &alice,
+            json!({ "is_disabled": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{restored}");
+    let response = server
+        .client
+        .post(server.url("/auth/login"))
+        .json(&json!({ "username": "grace_j58a_susp", "password": PASSWORD }))
+        .send()
+        .await
+        .expect("login request");
+    assert_eq!(response.status(), StatusCode::OK);
+    let session: Value = response.json().await.expect("login body");
+    let grace = Account {
+        token: session["token"].as_str().expect("token").to_string(),
+        id: grace.id,
+    };
+    let (status, listed) = server.get("/scheduled-messages", &grace).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let listed = listed.as_array().expect("scheduled list");
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert!(listed
+        .iter()
+        .all(|entry| entry["status"] == "failed" && entry["failure"] == "suspended"));
     server.cleanup().await;
 }

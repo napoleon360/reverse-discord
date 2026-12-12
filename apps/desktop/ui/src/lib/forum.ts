@@ -23,6 +23,7 @@ export type ForumState = {
   total: number;
   hasMore: boolean;
   loading: boolean;
+  failed: boolean;
   filter: ForumFilter;
 };
 
@@ -33,6 +34,7 @@ export const forum = writable<ForumState>({
   total: 0,
   hasMore: false,
   loading: false,
+  failed: false,
   filter: DEFAULT_FILTER,
 });
 
@@ -68,6 +70,7 @@ export async function openForum(channelId: Id, filter: ForumFilter = DEFAULT_FIL
     total: 0,
     hasMore: false,
     loading: true,
+    failed: false,
     filter,
   });
   const info = await run(() => request<ForumInfo>("GET", base(channelId)));
@@ -94,14 +97,20 @@ export async function loadPosts(append: boolean): Promise<void> {
     return;
   }
   forum.update((value) => {
-    const listed = page?.posts ?? [];
+    if (page === undefined) {
+      return append
+        ? { ...value, loading: false, failed: true }
+        : { ...value, posts: [], total: 0, hasMore: false, loading: false, failed: true };
+    }
+    const listed = page.posts;
     const posts = append ? [...value.posts, ...listed.filter((post) => !value.posts.some((entry) => entry.thread.id === post.thread.id))] : listed;
     return {
       ...value,
       posts: [...posts].sort(comparePosts(value.filter.sort)),
-      total: page?.total ?? value.total,
-      hasMore: page?.has_more ?? false,
+      total: page.total,
+      hasMore: page.has_more,
       loading: false,
+      failed: false,
     };
   });
 }
@@ -117,10 +126,11 @@ export async function createPost(
   content: string,
   tagIds: Id[],
   files: File[],
+  spoilers: readonly boolean[] = [],
 ): Promise<ForumPost | null> {
   const outcome = await attempt(async () => {
     const attachments = await Promise.all(
-      files.map((file) => uploadFile({ channelId }, file, () => undefined).done),
+      files.map((file, index) => uploadFile({ channelId }, file, () => undefined, null, spoilers[index] === true).done),
     );
     return request<ForumPost>("POST", `${base(channelId)}/posts`, {
       title: title.trim(),

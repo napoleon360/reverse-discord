@@ -53,7 +53,43 @@ fn spoiled_snapshot(content: String, spoiler: bool) -> String {
     if !spoiler || trimmed.is_empty() {
         return content;
     }
-    format!("||{}||", trimmed.replace('|', "\\|").replace('`', "\\`"))
+    let lines: Vec<String> = trimmed
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('|', "\\|")
+        .replace('`', "\\`")
+        .split('\n')
+        .map(|line| {
+            if line.starts_with(['#', '-', '>']) {
+                format!("\\{line}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect();
+    format!("||{}||", lines.join("\n"))
+}
+
+fn unveiled(content: &str) -> Option<String> {
+    let inner = content.strip_prefix("||")?.strip_suffix("||")?;
+    let lines: Vec<&str> = inner
+        .split('\n')
+        .map(|line| {
+            line.strip_prefix('\\')
+                .filter(|rest| rest.starts_with(['#', '-', '>']))
+                .unwrap_or(line)
+        })
+        .collect();
+    Some(lines.join("\n").replace("\\|", "|").replace("\\`", "`"))
+}
+
+fn kept_veiled(content: String) -> String {
+    let already = unveiled(&content).is_some_and(|raw| spoiled_snapshot(raw, true) == content);
+    if already {
+        content
+    } else {
+        spoiled_snapshot(content, true)
+    }
 }
 
 fn nested(content: &str, forwarded: Option<&ForwardedMessage>) -> Option<ForwardedMessage> {
@@ -66,7 +102,14 @@ pub(super) async fn channel_snapshot(
     message: &Message,
 ) -> AppResult<ForwardedMessage> {
     if let Some(inner) = nested(&message.content, message.forwarded.as_deref()) {
-        return Ok(inner);
+        return Ok(if message.spoiler {
+            ForwardedMessage {
+                content: kept_veiled(inner.content),
+                ..inner
+            }
+        } else {
+            inner
+        });
     }
     let pool = &state.db.pool;
     let named_roles: Vec<(_, String)> = roles::list(pool, guild_id)
@@ -326,7 +369,40 @@ pub async fn targets(
 
 #[cfg(test)]
 mod tests {
-    use super::spoiled_snapshot;
+    use super::{kept_veiled, spoiled_snapshot, unveiled};
+
+    fn opens_a_block(line: &str) -> bool {
+        line.starts_with(['#', '-', '>'])
+    }
+
+    #[test]
+    fn a_spoiler_snapshot_never_leaves_a_heading_subtext_or_quote_outside_its_veil() {
+        let source = "Intro\n# Le héros meurt\n-# Paul trahit\n> tout le monde\n>\n- fin";
+        let wrapped = spoiled_snapshot(source.into(), true);
+        let inner = wrapped
+            .strip_prefix("||")
+            .and_then(|rest| rest.strip_suffix("||"))
+            .expect("wrapped");
+        assert!(!inner.split('\n').any(opens_a_block), "{wrapped}");
+        assert_eq!(unveiled(&wrapped).as_deref(), Some(source));
+        let carriage = spoiled_snapshot("a\r# b\r\n> c".into(), true);
+        assert!(!carriage.contains('\r'), "{carriage}");
+        assert!(!carriage
+            .trim_start_matches('|')
+            .split('\n')
+            .any(opens_a_block));
+        assert_eq!(kept_veiled(wrapped.clone()), wrapped);
+        let forged = "||# Le héros meurt\nfin||".to_string();
+        let rewrapped = kept_veiled(forged.clone());
+        assert_ne!(rewrapped, forged);
+        assert!(!rewrapped
+            .trim_start_matches('|')
+            .split('\n')
+            .any(opens_a_block));
+        let plain = kept_veiled("Le héros meurt".into());
+        assert_eq!(plain, "||Le héros meurt||");
+        assert_eq!(kept_veiled(String::new()), "");
+    }
 
     #[test]
     fn a_spoiler_snapshot_cannot_close_its_wrapper_early() {

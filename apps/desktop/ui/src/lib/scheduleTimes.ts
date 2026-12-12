@@ -115,6 +115,7 @@ const FAILURES: Readonly<Record<string, string>> = {
   secret: "La conversation est devenue chiffrée de bout en bout.",
   invalid: "Le message n'était plus valide : contenu, fichiers ou réponse.",
   internal: "Le serveur a rencontré une erreur au moment de l'envoi.",
+  suspended: "Votre compte était suspendu par l'administration de l'instance à l'heure prévue.",
 };
 
 export function failureLabel(failure: string | undefined): string {

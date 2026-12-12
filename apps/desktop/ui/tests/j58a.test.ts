@@ -145,10 +145,13 @@ test("a draft is refused for scheduling with the first blocking reason", () => {
 });
 
 test("every failure reason of the server has a French explanation", () => {
-  for (const reason of ["missed", "interrupted", "unavailable", "permission", "timed_out", "screening", "dm_refused", "slowmode", "automod", "secret", "invalid", "internal"]) {
+  const reasons = ["missed", "interrupted", "unavailable", "permission", "timed_out", "screening", "dm_refused", "slowmode", "automod", "secret", "invalid", "internal", "suspended"];
+  for (const reason of reasons) {
     assert.notEqual(failureLabel(reason), "");
   }
+  assert.equal(new Set(reasons.map((reason) => failureLabel(reason))).size, reasons.length);
   assert.match(failureLabel("missed"), /Échéance manquée/);
+  assert.match(failureLabel("suspended"), /suspendu/);
   assert.equal(failureLabel("unknown"), failureLabel("internal"));
   assert.equal(failureLabel(undefined), failureLabel("internal"));
 });
@@ -307,9 +310,39 @@ test("refusals of scheduling and media posts are explained by their own code, an
 test("an empty gallery announces its state outside the list of posts", () => {
   const gallery = source("../src/components/MediaGalleryView.svelte");
   assert.match(gallery, /role=\{ordered\.length > 0 \? "list" : undefined\}/);
-  const list = gallery.slice(gallery.indexOf('data-testid="media-grid"'), gallery.indexOf("{#if ordered.length === 0}"));
+  const after = gallery.indexOf("{#if $forum.failed && !$forum.loading}");
+  assert.ok(after > gallery.indexOf('data-testid="media-grid"'));
+  const list = gallery.slice(gallery.indexOf('data-testid="media-grid"'), after);
   assert.doesNotMatch(list, /role="status"/);
-  assert.match(gallery, /\{#if ordered\.length === 0\}\s*<p class="empty" role="status" data-testid="media-empty">/);
+  assert.doesNotMatch(list, /role="alert"/);
+  assert.match(gallery, /\{:else if ordered\.length === 0\}\s*<p class="empty" role="status" data-testid="media-empty">/);
+});
+
+test("a gallery that fails to load says so and offers a retry instead of claiming to be empty", () => {
+  const gallery = source("../src/components/MediaGalleryView.svelte");
+  assert.match(
+    gallery,
+    /\{#if \$forum\.failed && !\$forum\.loading\}\s*<div class="ui-alert danger load-failed" role="alert" data-testid="media-load-error">/,
+  );
+  assert.match(gallery, /data-testid="media-retry" onclick=\{retry\}>Réessayer<\/button>/);
+  const forum = source("../src/lib/forum.ts");
+  const loader = forum.slice(forum.indexOf("export async function loadPosts("), forum.indexOf("export function setFilter("));
+  assert.match(
+    loader,
+    /if \(page === undefined\) \{\s*return append\s*\? \{ \.\.\.value, loading: false, failed: true \}\s*: \{ \.\.\.value, posts: \[\], total: 0, hasMore: false, loading: false, failed: true \};/,
+  );
+  assert.match(loader, /loading: false,\s*failed: false,\s*\};/);
+});
+
+test("each picked media can be marked spoiler and the flag reaches its upload", () => {
+  const gallery = source("../src/components/MediaGalleryView.svelte");
+  assert.match(gallery, /\{#if drafts\.length > 0\}\s*<div class="picked-list" role="list" aria-label="Fichiers choisis">/);
+  assert.match(gallery, /\{\/each\}\s*<\/div>\s*\{\/if\}\s*\{#if drafts\.length < MEDIA_FILES_MAX\}\s*<button type="button" class="add-media"/);
+  assert.match(gallery, /class:veiled=\{draft\.spoiler \|\| spoilerChannel\}/);
+  assert.match(gallery, /aria-label=\{`Marquer \$\{draft\.file\.name\} comme spoiler`\}\s*data-testid="media-draft-spoiler"/);
+  assert.match(gallery, /drafts\.map\(\(draft\) => draft\.file\),\s*drafts\.map\(\(draft\) => draft\.spoiler\),/);
+  const forum = source("../src/lib/forum.ts");
+  assert.match(forum, /uploadFile\(\{ channelId \}, file, \(\) => undefined, null, spoilers\[index\] === true\)/);
 });
 
 test("forum and media channels take a slowmode from Modifier le salon", () => {

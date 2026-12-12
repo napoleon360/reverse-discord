@@ -14,7 +14,6 @@ pub const SCHEDULED_MIN_LEAD_SECS: i64 = 60;
 pub const SCHEDULED_MAX_LEAD_SECS: i64 = 30 * 86_400;
 pub const SCHEDULED_LATE_GRACE_SECS: i64 = 15 * 60;
 pub const SCHEDULED_HISTORY_KEEP_SECS: i64 = 7 * 86_400;
-pub const SCHEDULED_CONTENT_MAX_CHARS: usize = 4000;
 
 pub const SCHEDULED_LIMIT_CODE: i32 = 40134;
 pub const SCHEDULED_LIMIT: &str = "too many scheduled messages are waiting";
@@ -78,10 +77,11 @@ pub enum ScheduledFailure {
     Secret,
     Invalid,
     Internal,
+    Suspended,
 }
 
 impl ScheduledFailure {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Missed,
         Self::Interrupted,
         Self::Unavailable,
@@ -94,6 +94,7 @@ impl ScheduledFailure {
         Self::Secret,
         Self::Invalid,
         Self::Internal,
+        Self::Suspended,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -110,6 +111,7 @@ impl ScheduledFailure {
             Self::Secret => "secret",
             Self::Invalid => "invalid",
             Self::Internal => "internal",
+            Self::Suspended => "suspended",
         }
     }
 

@@ -19,7 +19,7 @@ use rcord_db::repos::scheduled::{
     self, CancelOutcome, Changes, CreateOutcome, Failed, NewScheduled, StoredScheduled,
     UpdateOutcome,
 };
-use rcord_db::repos::{attachments, dms, messages};
+use rcord_db::repos::{attachments, dms, instance, messages};
 use rcord_proto::automod::AUTOMOD_BLOCKED_CODE;
 use rcord_proto::e2ee::{E2EE_KEY_CODE, E2EE_PLAINTEXT_REFUSED_CODE};
 use rcord_proto::forum::FORUM_DIRECT_MESSAGE;
@@ -472,11 +472,23 @@ async fn kept_reply(
     Ok(kept.then_some(reply_to))
 }
 
+async fn author_active(state: &AppState, author_id: UserId) -> AppResult<bool> {
+    Ok(instance::account(&state.db.pool, author_id)
+        .await?
+        .is_some_and(|flags| !flags.is_disabled && !flags.deleted))
+}
+
 async fn send(
     state: &AppState,
     row: &StoredScheduled,
     attachment_ids: Vec<AttachmentId>,
 ) -> Result<MessageId, Outcome> {
+    if !author_active(state, row.author_id)
+        .await
+        .map_err(|error| classify(error, row.dm_id.is_some()))?
+    {
+        return Err(Outcome::Failed(ScheduledFailure::Suspended));
+    }
     let reply_to = kept_reply(state, row.reply_to, row.channel_id, row.dm_id)
         .await
         .map_err(|error| classify(error, row.dm_id.is_some()))?;

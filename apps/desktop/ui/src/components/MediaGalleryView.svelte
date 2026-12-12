@@ -31,7 +31,7 @@
   import TimeoutBanner from "./TimeoutBanner.svelte";
 
   type Props = { channelId: Id };
-  type Draft = { file: File; preview: string | null };
+  type Draft = { file: File; preview: string | null; spoiler: boolean };
 
   const SORTS: readonly { value: ForumSort; label: string }[] = [
     { value: "created", label: "Plus récentes" },
@@ -61,6 +61,7 @@
   const tags = $derived($forum.info?.tags ?? []);
   const usableTags = $derived(tags.filter((tag) => canModerate || !tag.moderated));
   const requireTag = $derived($forum.info?.require_tag === true);
+  const spoilerChannel = $derived(channel?.default_spoiler === true);
   const sections = $derived(featured($forum.posts));
   const ordered = $derived([...sections.pinned, ...sections.rest]);
   const openId = $derived(
@@ -127,6 +128,7 @@
     const chosen = Array.from(input.files ?? []).map((file) => ({
       file,
       preview: file.type.startsWith("image/") ? URL.createObjectURL(file) : null,
+      spoiler: false,
     }));
     const kept = [...drafts, ...chosen].slice(0, MEDIA_FILES_MAX);
     release(chosen.filter((entry) => !kept.includes(entry)));
@@ -138,6 +140,14 @@
   function drop(index: number): void {
     release(drafts.filter((_, position) => position === index));
     drafts = drafts.filter((_, position) => position !== index);
+  }
+
+  function veil(index: number, spoiler: boolean): void {
+    drafts = drafts.map((draft, position) => (position === index ? { ...draft, spoiler } : draft));
+  }
+
+  function retry(): void {
+    void loadPosts(ordered.length > 0);
   }
 
   function closeComposer(): void {
@@ -168,6 +178,7 @@
       caption,
       chosenTags,
       drafts.map((draft) => draft.file),
+      drafts.map((draft) => draft.spoiler),
     );
     busy = false;
     if (created !== null) {
@@ -246,27 +257,43 @@
 
   {#if composing}
     <form class="composer ui-glass" data-testid="media-composer" onsubmit={publish}>
-      <div class="picked" role="list" aria-label="Fichiers choisis">
-        {#each drafts as draft, index (draft.file)}
-          <div class="picked-item" role="listitem">
-            {#if draft.preview !== null}
-              <img src={draft.preview} alt="" />
-            {:else}
-              <span class="picked-glyph" aria-hidden="true">
-                <Icon name={isMediaType(draft.file.type) ? "play" : "file"} size={20} />
-              </span>
-            {/if}
-            <span class="picked-name">{draft.file.name}</span>
-            <button
-              type="button"
-              class="icon-button small"
-              aria-label={`Retirer ${draft.file.name}`}
-              onclick={() => drop(index)}
-            >
-              <Icon name="close" size={14} />
-            </button>
+      <div class="picked">
+        {#if drafts.length > 0}
+          <div class="picked-list" role="list" aria-label="Fichiers choisis">
+            {#each drafts as draft, index (draft.file)}
+              <div class="picked-item" class:veiled={draft.spoiler || spoilerChannel} role="listitem">
+                {#if draft.preview !== null}
+                  <img src={draft.preview} alt="" />
+                {:else}
+                  <span class="picked-glyph" aria-hidden="true">
+                    <Icon name={isMediaType(draft.file.type) ? "play" : "file"} size={20} />
+                  </span>
+                {/if}
+                <span class="picked-name">{draft.file.name}</span>
+                {#if !spoilerChannel}
+                  <label class="picked-spoiler" title="Masquer ce fichier derrière un voile spoiler">
+                    <input
+                      type="checkbox"
+                      checked={draft.spoiler}
+                      aria-label={`Marquer ${draft.file.name} comme spoiler`}
+                      data-testid="media-draft-spoiler"
+                      onchange={(event) => veil(index, (event.currentTarget as HTMLInputElement).checked)}
+                    />
+                    <span>Spoiler</span>
+                  </label>
+                {/if}
+                <button
+                  type="button"
+                  class="icon-button small"
+                  aria-label={`Retirer ${draft.file.name}`}
+                  onclick={() => drop(index)}
+                >
+                  <Icon name="close" size={14} />
+                </button>
+              </div>
+            {/each}
           </div>
-        {/each}
+        {/if}
         {#if drafts.length < MEDIA_FILES_MAX}
           <button type="button" class="add-media" data-testid="media-pick" onclick={() => picker?.click()}>
             <Icon name="image" size={22} />
@@ -322,7 +349,9 @@
         <p class="ui-alert danger" role="alert" data-testid="media-issue">{issue}</p>
       {/if}
       <div class="actions">
-        <span class="ui-hint">Au moins une image ou une vidéo ; {MEDIA_FILES_MAX} fichiers au plus.</span>
+        <span class="ui-hint">
+          Au moins une image ou une vidéo ; {MEDIA_FILES_MAX} fichiers au plus.{spoilerChannel ? " Salon spoiler : vos fichiers seront masqués." : ""}
+        </span>
         <span class="grow"></span>
         <button type="button" class="button-quiet" onclick={closeComposer}>Annuler</button>
         <button type="submit" class="button-primary" data-testid="media-publish" disabled={busy}>
@@ -440,7 +469,16 @@
       </div>
     {/each}
   </div>
-  {#if ordered.length === 0}
+  {#if $forum.failed && !$forum.loading}
+    <div class="ui-alert danger load-failed" role="alert" data-testid="media-load-error">
+      <span>
+        {ordered.length === 0
+          ? "La galerie n'a pas pu être chargée. Vérifiez votre connexion puis réessayez."
+          : "Les publications suivantes n'ont pas pu être chargées. Vérifiez votre connexion puis réessayez."}
+      </span>
+      <button type="button" class="button-quiet" data-testid="media-retry" onclick={retry}>Réessayer</button>
+    </div>
+  {:else if ordered.length === 0}
     <p class="empty" role="status" data-testid="media-empty">
       {$forum.loading
         ? "Chargement de la galerie…"
@@ -508,7 +546,8 @@
     padding: 12px;
     border-radius: var(--radius-lg);
   }
-  .picked {
+  .picked,
+  .picked-list {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
@@ -543,6 +582,30 @@
     top: 4px;
     right: 4px;
     background-color: var(--surface-raised);
+  }
+  .picked-item.veiled img {
+    filter: blur(8px);
+  }
+  .picked-spoiler {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    min-height: 24px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .picked-item.veiled .picked-spoiler {
+    color: var(--text-accent);
+  }
+  .load-failed {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+    margin: 16px 0;
   }
   .add-media {
     display: flex;
@@ -737,6 +800,12 @@
     }
     .chip,
     .add-media {
+      min-height: 44px;
+    }
+    .picked-spoiler {
+      min-height: 44px;
+    }
+    .load-failed .button-quiet {
       min-height: 44px;
     }
     .pin {
