@@ -41,6 +41,7 @@ const PASSWORD: &str = "j58a programmes et galeries";
 const BOUNDARY: &str = "rcordj58aboundary";
 const HOUR: i64 = 3_600;
 const SEND_MESSAGES: u64 = 1 << 1;
+const MENTION_EVERYONE: u64 = 1 << 15;
 const TOTP_KEY: &str = "j58a-totp-sealing-key-0123456789abcdef";
 
 struct TestServer {
@@ -1912,5 +1913,72 @@ async fn a_suspended_author_never_sends_and_reads_why_once_restored() {
     assert!(listed
         .iter()
         .all(|entry| entry["status"] == "failed" && entry["failure"] == "suspended"));
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn mentions_follow_the_permissions_held_at_the_deadline() {
+    let server = spawn_server("mentions", 25).await;
+    let alice = server.register("alice_j58a_ment").await;
+    let bob = server.register("bob_j58a_ment").await;
+    let carol = server.register("carol_j58a_ment").await;
+    let room = server.room(&alice, "Mentions", &[&bob, &carol]).await;
+    let (status, role) = server
+        .post(
+            &format!("/guilds/{}/roles", room.guild),
+            &alice,
+            json!({ "name": "Annonces", "permissions": MENTION_EVERYONE }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{role}");
+    let role_id = id_of(&role["id"]);
+    let assignment = format!("/guilds/{}/members/{}/roles/{role_id}", room.guild, bob.id);
+    let (status, granted) = server.put(&assignment, &alice, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{granted}");
+
+    let kept = server
+        .schedule(
+            &bob,
+            json!({ "channel_id": room.general.to_string(), "content": "@everyone réunion à 18 h", "send_at": now() + HOUR }),
+        )
+        .await;
+    let lost = server
+        .schedule(
+            &bob,
+            json!({ "channel_id": room.general.to_string(), "content": "@everyone dernier rappel", "send_at": now() + HOUR }),
+        )
+        .await;
+    let mut carol_socket = connect_as(&server, &carol).await;
+    server.start_worker();
+
+    server.backdate(id_of(&kept["id"]), now() - 1).await;
+    let sent = server.settled(&bob, id_of(&kept["id"])).await;
+    assert_eq!(sent["status"], "sent", "{sent}");
+    let delivered = next_dispatch(&mut carol_socket, "MESSAGE_CREATE").await;
+    assert_eq!(delivered["id"], sent["message_id"]);
+    assert_eq!(delivered["content"], "@everyone réunion à 18 h");
+    assert_eq!(delivered["mention_everyone"], true, "{delivered}");
+
+    let (status, revoked) = server.delete(&assignment, &alice).await;
+    assert!(status.is_success(), "{revoked}");
+    server.backdate(id_of(&lost["id"]), now() - 1).await;
+    let sent = server.settled(&bob, id_of(&lost["id"])).await;
+    assert_eq!(sent["status"], "sent", "{sent}");
+    let delivered = next_dispatch(&mut carol_socket, "MESSAGE_CREATE").await;
+    assert_eq!(delivered["id"], sent["message_id"]);
+    assert_eq!(delivered["content"], "@everyone dernier rappel");
+    assert_eq!(delivered["mention_everyone"], false, "{delivered}");
+    let (status, stored) = server
+        .get(
+            &format!(
+                "/channels/{}/messages/{}",
+                room.general,
+                id_of(&sent["message_id"])
+            ),
+            &carol,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    assert_eq!(stored["mention_everyone"], false, "{stored}");
     server.cleanup().await;
 }

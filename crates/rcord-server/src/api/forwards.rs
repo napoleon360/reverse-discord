@@ -67,11 +67,17 @@ fn spoiled_snapshot(content: String, spoiler: bool) -> String {
             }
         })
         .collect();
-    format!("||{}||", lines.join("\n"))
+    let inner = lines.join("\n");
+    let gap = if inner.ends_with('|') { " " } else { "" };
+    format!("||{inner}{gap}||")
 }
 
 fn unveiled(content: &str) -> Option<String> {
     let inner = content.strip_prefix("||")?.strip_suffix("||")?;
+    let inner = inner
+        .strip_suffix(' ')
+        .filter(|rest| rest.ends_with("\\|"))
+        .unwrap_or(inner);
     let lines: Vec<&str> = inner
         .split('\n')
         .map(|line| {
@@ -419,6 +425,26 @@ mod tests {
         assert_eq!(
             inner.replace("\\|", "|").replace("\\`", "`"),
             "```\nfin\n``` ||| a|b `c`"
+        );
+    }
+
+    #[test]
+    fn a_spoiler_snapshot_ending_with_a_pipe_still_closes_on_its_own_wrapper() {
+        for source in ["fin ||||", "a|", "|", "# titre |"] {
+            let wrapped = spoiled_snapshot(source.into(), true);
+            let closing = wrapped.len() - 2;
+            assert_eq!(wrapped.find("||"), Some(0), "{wrapped}");
+            assert_eq!(
+                wrapped[2..].find("||").map(|at| at + 2),
+                Some(closing),
+                "{wrapped}"
+            );
+            assert_eq!(unveiled(&wrapped).as_deref(), Some(source), "{wrapped}");
+            assert_eq!(kept_veiled(wrapped.clone()), wrapped);
+        }
+        assert_eq!(
+            spoiled_snapshot("fin ||||".into(), true),
+            "||fin \\|\\|\\|\\| ||"
         );
     }
 }

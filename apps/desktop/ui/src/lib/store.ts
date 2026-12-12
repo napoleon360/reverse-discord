@@ -114,7 +114,7 @@ import { INBOX_SEEN_KEY, inboxCount, stripSilentPrefix } from "./signature";
 import { reminderDecision } from "./notifyRule";
 import { holdSlowmode } from "./slowmode";
 import { customToken, findCustom, usableEmojis } from "./emoji";
-import { plainExcerpt, readableText, tokenizeEmojis, tokenizeMentions } from "./markdown";
+import { filesExcerpt, plainExcerpt, readableText, tokenizeEmojis, tokenizeMentions } from "./markdown";
 import type {
   MarkdownContext,
   MentionDirectory,
@@ -1500,10 +1500,7 @@ export function messageExcerpt(
   if (message.poll !== undefined) {
     return `📊 ${message.poll.question.slice(0, limit)}`;
   }
-  if (files.length === 0) {
-    return excerpt;
-  }
-  return files.length === 1 ? `📎 ${files[0].filename}` : `📎 ${files.length} fichiers`;
+  return filesExcerpt(files);
 }
 
 export function editableContent(state: AppState, message: Message | DmMessage): string {

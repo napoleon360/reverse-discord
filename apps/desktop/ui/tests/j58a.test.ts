@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { spoilerHidden } from "../src/lib/displayPrefs.ts";
-import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../src/lib/markdown.ts";
+import { PLAIN_CONTEXT, filesExcerpt, parseMessage, plainExcerpt } from "../src/lib/markdown.ts";
 import {
   MEDIA_FILES_MAX,
   TAG_REQUIRED,
@@ -296,6 +296,34 @@ test("a forwarded spoiler snapshot stays under one veil despite code fences and 
   assert.doesNotMatch(plainExcerpt(snapshot, 160), /héros|la fin/);
   const tail = JSON.parse(JSON.stringify(parseMessage("||le héros meurt\\||", PLAIN_CONTEXT).blocks));
   assert.deepEqual(tail, [{ kind: "paragraph", children: [{ kind: "spoiler", id: 1, children: [{ kind: "text", text: "le héros meurt\\" }] }] }]);
+  const piped = JSON.parse(JSON.stringify(parseMessage("||la fin \\|\\| ||", PLAIN_CONTEXT).blocks));
+  assert.deepEqual(piped, [{ kind: "paragraph", children: [{ kind: "spoiler", id: 1, children: [{ kind: "text", text: "la fin || " }] }] }]);
+  assert.equal(plainExcerpt("||la fin \\|\\| ||", 160), "[spoiler]");
+});
+
+test("a failed or canceled entry gives back its whole text so the author can schedule it again", () => {
+  const drawer = source("../src/components/ScheduledDrawer.svelte");
+  const copier = drawer.slice(drawer.indexOf("async function copyText("), drawer.indexOf("function jump("));
+  assert.match(copier, /navigator\.clipboard\.writeText\(scheduledText\(\$app, entry\)\)/);
+  assert.match(copier, /catch \{\s*errors = \{ \.\.\.rest, \[entry\.id\]: "Copie refusée par le navigateur\." \};/);
+  const settled = drawer.slice(drawer.indexOf('{:else if entry.status !== "sending"}'), drawer.indexOf('data-testid="scheduled-remove"'));
+  assert.match(
+    settled,
+    /\{#if entry\.status !== "sent" && entry\.content\.trim\(\) !== ""\}\s*<button type="button" class="button-quiet small" data-testid="scheduled-copy" onclick=\{\(\) => void copyText\(entry\)\}>/,
+  );
+  assert.doesNotMatch(settled, /disabled=\{[^}]*\}\s*data-testid="scheduled-copy"/);
+});
+
+test("an excerpt never names a lone spoiler file, as the message itself hides it", () => {
+  assert.equal(filesExcerpt([{ filename: "fin-du-film.png", spoiler: true }]), "📎 Spoiler");
+  assert.equal(filesExcerpt([{ filename: "affiche.png", spoiler: false }]), "📎 affiche.png");
+  assert.equal(filesExcerpt([{ filename: "affiche.png" }]), "📎 affiche.png");
+  assert.equal(filesExcerpt([{ filename: "a.png", spoiler: true }, { filename: "b.png" }]), "📎 2 fichiers");
+  assert.equal(filesExcerpt([]), "");
+  const store = source("../src/lib/store.ts");
+  const excerpt = store.slice(store.indexOf("export function messageExcerpt("), store.indexOf("export function editableContent("));
+  assert.match(excerpt, /return filesExcerpt\(files\);\s*\}/);
+  assert.doesNotMatch(excerpt, /files\[0\]\.filename/);
 });
 
 test("refusals of scheduling and media posts are explained by their own code, and slowmode by its delay", () => {

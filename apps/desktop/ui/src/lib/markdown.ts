@@ -617,6 +617,16 @@ export function plainExcerpt(content: string, limit = 120, labels: TokenLabels =
   return characters.length > limit ? `${characters.slice(0, limit).join("")}…` : flattened;
 }
 
+export function filesExcerpt(files: readonly { filename: string; spoiler?: boolean }[]): string {
+  if (files.length === 0) {
+    return "";
+  }
+  if (files.length > 1) {
+    return `📎 ${files.length} fichiers`;
+  }
+  return files[0].spoiler === true ? "📎 Spoiler" : `📎 ${files[0].filename}`;
+}
+
 function startsWithName(rest: string, name: string): boolean {
   if (name === "" || rest.length < name.length) {
     return false;

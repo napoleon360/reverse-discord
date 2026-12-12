@@ -18,6 +18,7 @@
   import { scheduledLoad, scheduledMessages, scheduledPanel, waiting } from "../lib/scheduledState";
   import type { ScheduledMessage, ScheduledStatus } from "../lib/scheduledState";
   import { app, revealDmMessage, revealMessage } from "../lib/store";
+  import { pushToast } from "../lib/toasts";
   import Icon from "./Icon.svelte";
   import SchedulePicker from "./SchedulePicker.svelte";
 
@@ -85,6 +86,17 @@
     } else if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       void saveEdit(entry);
+    }
+  }
+
+  async function copyText(entry: ScheduledMessage): Promise<void> {
+    const { [entry.id]: _dropped, ...rest } = errors;
+    try {
+      await navigator.clipboard.writeText(scheduledText($app, entry));
+      errors = rest;
+      pushToast({ title: "Texte copié", body: "Collez-le dans le compositeur pour le reprogrammer.", tone: "info", action: null });
+    } catch {
+      errors = { ...rest, [entry.id]: "Copie refusée par le navigateur." };
     }
   }
 
@@ -252,6 +264,11 @@
                 {#if entry.status === "sent" && entry.message_id !== undefined}
                   <button type="button" class="button-quiet small" data-testid="scheduled-jump" onclick={() => jump(entry)}>
                     Aller au message
+                  </button>
+                {/if}
+                {#if entry.status !== "sent" && entry.content.trim() !== ""}
+                  <button type="button" class="button-quiet small" data-testid="scheduled-copy" onclick={() => void copyText(entry)}>
+                    <Icon name="copy" size={14} />Copier le texte
                   </button>
                 {/if}
                 <button
