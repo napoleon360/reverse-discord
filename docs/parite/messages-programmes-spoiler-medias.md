@@ -39,7 +39,7 @@ Fiche de référence construite avant le code du jalon J58a. Chaque ligne porte 
 | 2.4 | Contenu masqué tant que le membre n’a pas choisi de le voir | texte et pièces jointes voilés jusqu’au clic, selon la préférence « Afficher les spoilers » (au clic, au survol, toujours, jamais) | adapté à rcord : le choix se fait message par message et suit la préférence d’affichage existante |
 | 2.5 | Permission de gestion du salon, journal d’audit | `MANAGE_CHANNELS`, entrée `CHANNEL_UPDATE` avec l’ancien et le nouvel état | identique |
 | 2.6 | Aucune fuite hors du salon (notifications, boîte de réception, recherche, réponses, transferts) | notifications poussées, boîte de réception, recherche, réponses citées et aperçus de transfert affichent « Spoiler » ; le marquage est figé à l’envoi | identique |
-| 2.7 | Aperçus de liens | aperçus de liens sous le voile, floutés jusqu’au choix du membre | adapté à rcord : l’aperçu suit le voile du message au lieu d’un masquage séparé |
+| 2.7 | Aperçus de liens | aperçus de liens non affichés tant que le message est voilé, affichés au clic avec lui | adapté à rcord : l’aperçu suit le voile du message au lieu d’un floutage séparé, ce qui ne laisse rien deviner de la page liée |
 
 ## 3. Salons Médias
 
