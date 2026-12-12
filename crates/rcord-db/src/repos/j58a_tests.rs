@@ -476,3 +476,71 @@ async fn the_worker_claims_once_fails_late_rows_and_recovers_interrupted_sends()
         0
     );
 }
+
+#[tokio::test]
+async fn the_export_keeps_every_schedule_beyond_what_the_drawer_lists() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    for id in 1_000..1_250_i64 {
+        sqlx::query(
+            "INSERT INTO scheduled_messages (id, author_id, channel_id, content, send_at, status, created_at, updated_at)
+             VALUES (?, 1, 20, 'Archivé', ?, 'canceled', ?, ?)",
+        )
+        .bind(id)
+        .bind(NOW + id)
+        .bind(NOW)
+        .bind(NOW + id)
+        .execute(pool)
+        .await
+        .expect("settled row");
+    }
+    sqlx::query(
+        "INSERT INTO scheduled_messages (id, author_id, channel_id, content, send_at, status, created_at, updated_at)
+         VALUES (2000, 2, 20, 'Chez Bob', ?, 'canceled', ?, ?)",
+    )
+    .bind(NOW)
+    .bind(NOW)
+    .bind(NOW)
+    .execute(pool)
+    .await
+    .expect("foreign row");
+    let drawer = scheduled::list(pool, ALICE).await.expect("list");
+    assert_eq!(drawer.len(), 200);
+    let exported = scheduled::exported(pool, ALICE).await.expect("export");
+    assert_eq!(exported.len(), 250);
+    assert!(exported.iter().all(|row| row.author_id == ALICE));
+    assert_eq!(exported[0].id, Snowflake::from_u64(1_000));
+}
+
+#[tokio::test]
+async fn the_orphan_sweep_spares_files_released_for_an_ongoing_scheduled_send() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    let file = upload(pool, 90, ALICE).await;
+    let stray = upload(pool, 91, BOB).await;
+    assert!(matches!(
+        scheduled::create(pool, &draft(300, &[file], NOW - 5), 25)
+            .await
+            .expect("create"),
+        CreateOutcome::Created(_)
+    ));
+    let claimed = scheduled::claim_due(pool, NOW, 50).await.expect("claim");
+    assert_eq!(claimed.len(), 1);
+    let released = scheduled::release_for_send(pool, claimed[0].id)
+        .await
+        .expect("release");
+    assert_eq!(released, vec![file]);
+    let swept = attachments::take_orphans(pool, -86_400)
+        .await
+        .expect("orphans");
+    assert_eq!(swept, vec!["stored-91".to_string()]);
+    assert!(attachments::get(pool, file).await.expect("get").is_some());
+    assert!(attachments::get(pool, stray).await.expect("get").is_none());
+    scheduled::settle_sent(pool, claimed[0].id, MessageId::from_u64(901), NOW + 1)
+        .await
+        .expect("sent");
+    let later = attachments::take_orphans(pool, -86_400)
+        .await
+        .expect("orphans");
+    assert_eq!(later, vec!["stored-90".to_string()]);
+}

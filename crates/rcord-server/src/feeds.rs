@@ -14,6 +14,7 @@ use rcord_proto::feed::{
     GITHUB_HOST,
 };
 use rcord_proto::interaction::{AppMessage, EmbedFooter, RichEmbed};
+use rcord_proto::rest::ChannelType;
 use reqwest::Url;
 use std::time::Duration;
 
@@ -452,7 +453,7 @@ async fn publish(
     let channel = channels::get(&state.db.pool, feed.channel_id)
         .await
         .map_err(|error| error.to_string())?
-        .filter(|channel| channel.guild_id == feed.guild_id && channel.kind.holds_messages())
+        .filter(|channel| channel.guild_id == feed.guild_id && channel.kind == ChannelType::Text)
         .ok_or_else(|| "the target channel no longer exists".to_string())?;
     let author = identity(state, feed).await?;
     let app = AppMessage {

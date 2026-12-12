@@ -158,7 +158,7 @@
       <p class="ui-empty" data-testid="scheduled-empty">
         {$scheduledLoad === "loading"
           ? "Chargement des messages programmés…"
-          : "Aucun message programmé. Écrivez un message puis choisissez « Programmer l'envoi » dans le menu + ou par clic droit sur le bouton d'envoi."}
+          : "Aucun message programmé. Écrivez un message puis choisissez « Programmer l'envoi » : bouton horloge du compositeur (menu + sur téléphone), clic droit ou appui long sur le bouton d'envoi."}
       </p>
     {:else}
       <p class="ui-hint count">

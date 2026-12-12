@@ -16,7 +16,7 @@
   import { app, dmTitle, findUser, isUnread, jumpToReminder, lookupUser, messageExcerpt, reminderSummary, revealDmMessage, revealMessage, scopeMuted } from "../lib/store";
   import { attempt } from "../lib/lateActions";
   import { markRemindersSeen } from "../lib/accountActions";
-  import { scheduledMessages, scheduledPanel } from "../lib/scheduledState";
+  import { scheduledMessages, scheduledPanel, waiting } from "../lib/scheduledState";
   import type { AppState } from "../lib/store";
   import Icon from "./Icon.svelte";
   import ScheduledFailures from "./ScheduledFailures.svelte";
@@ -85,6 +85,7 @@
   );
   const reminders = $derived(sortReminders($app.reminders));
   const scheduleFailures = $derived($scheduledMessages.filter((entry) => entry.status === "failed"));
+  const pendingSchedules = $derived($scheduledMessages.filter(waiting).length);
   const unseen = $derived(unseenReminders($app.reminders, $app.remindersSeenAt));
   const bookmarkSignature = $derived($app.bookmarkKeys.map((key) => key.id).join(","));
 
@@ -398,6 +399,22 @@
   <header>
     <span class="mark" aria-hidden="true"><Icon name="inbox" size={18} /></span>
     <h2 id="inbox-title">Boîte de réception</h2>
+    <button
+      type="button"
+      class="icon-button scheduled-entry"
+      title="Messages programmés"
+      aria-label={pendingSchedules > 0 ? `Messages programmés, ${pendingSchedules} en attente` : "Messages programmés"}
+      data-testid="inbox-scheduled-drawer"
+      onclick={() => {
+        close();
+        scheduledPanel.set({ placeId: null });
+      }}
+    >
+      <Icon name="clock" size={16} />
+      {#if pendingSchedules > 0}
+        <span class="pending" aria-hidden="true" data-testid="inbox-scheduled-pending">{badgeLabel(pendingSchedules)}</span>
+      {/if}
+    </button>
     <button type="button" class="icon-button" title="Fermer (Échap)" aria-label="Fermer" onclick={close}>
       <Icon name="close" size={16} />
     </button>
@@ -696,6 +713,26 @@
   .mark {
     display: inline-flex;
     color: var(--text-accent);
+  }
+  .scheduled-entry {
+    position: relative;
+    flex: none;
+  }
+  .pending {
+    position: absolute;
+    top: 0;
+    right: -2px;
+    min-width: 1rem;
+    padding: 0 4px;
+    border-radius: var(--radius-pill);
+    background-color: var(--accent);
+    color: var(--text-on-accent);
+    font-size: 0.625rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1rem;
+    text-align: center;
+    pointer-events: none;
   }
   .list {
     flex: 1;

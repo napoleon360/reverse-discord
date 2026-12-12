@@ -642,7 +642,13 @@ pub async fn purge_settled(
 }
 
 pub async fn exported(pool: &SqlitePool, author_id: UserId) -> sqlx::Result<Vec<StoredScheduled>> {
-    list(pool, author_id).await
+    let rows = sqlx::query_as::<_, Row>(&format!(
+        "SELECT {COLUMNS} FROM scheduled_messages WHERE author_id = ? ORDER BY id"
+    ))
+    .bind(author_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    with_attachments(pool, rows).await
 }
 
 #[cfg(test)]

@@ -131,16 +131,18 @@ async fn claim_slowmode(
 }
 
 pub(super) fn validated_attachments(requested: &[AttachmentId]) -> AppResult<Vec<AttachmentId>> {
-    let mut distinct: Vec<AttachmentId> = Vec::with_capacity(requested.len());
+    let mut distinct: Vec<AttachmentId> =
+        Vec::with_capacity(requested.len().min(MAX_ATTACHMENTS_PER_MESSAGE));
     for id in requested {
-        if !distinct.contains(id) {
-            distinct.push(*id);
+        if distinct.contains(id) {
+            continue;
         }
-    }
-    if distinct.len() > MAX_ATTACHMENTS_PER_MESSAGE {
-        return Err(AppError::BadRequest(format!(
-            "a message cannot hold more than {MAX_ATTACHMENTS_PER_MESSAGE} attachments"
-        )));
+        if distinct.len() == MAX_ATTACHMENTS_PER_MESSAGE {
+            return Err(AppError::BadRequest(format!(
+                "a message cannot hold more than {MAX_ATTACHMENTS_PER_MESSAGE} attachments"
+            )));
+        }
+        distinct.push(*id);
     }
     Ok(distinct)
 }
@@ -1096,6 +1098,10 @@ mod tests {
         let overflow: Vec<AttachmentId> =
             (0..=MAX_ATTACHMENTS_PER_MESSAGE as u64).map(id).collect();
         assert!(rejected(validated_attachments(&overflow)));
+        let repeated: Vec<AttachmentId> = full.iter().cycle().take(200_000).copied().collect();
+        assert_eq!(validated_attachments(&repeated).unwrap(), full);
+        let flood: Vec<AttachmentId> = (1..=200_000).map(id).collect();
+        assert!(rejected(validated_attachments(&flood)));
     }
 
     #[test]

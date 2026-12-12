@@ -611,6 +611,10 @@ pub async fn take_orphans(pool: &SqlitePool, older_than_secs: i64) -> sqlx::Resu
         "DELETE FROM attachments
          WHERE message_id IS NULL AND dm_message_id IS NULL AND scheduled_message_id IS NULL
            AND created_at <= datetime('now', ?)
+           AND NOT EXISTS (
+               SELECT 1 FROM scheduled_messages sending
+               WHERE sending.author_id = attachments.uploader_id AND sending.status = 'sending'
+           )
          RETURNING stored_name, thumb_path",
     )
     .bind(format!("-{} seconds", older_than_secs.max(0)))

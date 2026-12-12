@@ -1,6 +1,6 @@
 use super::audit::Audit;
 use super::automod::{screen, Screening};
-use super::messages::post;
+use super::messages::{post, validated_attachments};
 use super::moderation::require_participation;
 use super::roles::{channel_access, ChannelAccess};
 use super::threads::{announce, validated_name};
@@ -21,7 +21,7 @@ use rcord_proto::forum::{
     ForumPostsQuery, ForumTag, ForumTagId, UpdateForumPostRequest, UpdateForumRequest,
     UpdateForumTagRequest, AUTO_ARCHIVE_CHOICES, FORUM_POSTS_PER_CHANNEL_MAX, FORUM_POST_TAGS_MAX,
     FORUM_POST_UPDATE, FORUM_TAGS_MAX, FORUM_TAG_NAME_MAX_CHARS, FORUM_TAG_REQUIRED,
-    FORUM_TAG_REQUIRED_CODE, FORUM_UPDATE, MEDIA_REQUIRED, MEDIA_REQUIRED_CODE,
+    FORUM_TAG_REQUIRED_CODE, FORUM_UPDATE, MEDIA_REQUIRED, MEDIA_REQUIRED_CODE, MEDIA_UNTITLED,
 };
 use rcord_proto::ids::{AttachmentId, ThreadId, UserId};
 use rcord_proto::moderation::AuditActionType;
@@ -489,6 +489,14 @@ async fn media_first_name(
     Ok(first)
 }
 
+fn untitled_media(spoiler: bool, content: &str, first_file: Option<&str>) -> String {
+    if spoiler {
+        MEDIA_UNTITLED.to_string()
+    } else {
+        media_title(content, first_file)
+    }
+}
+
 pub async fn create_post(
     State(state): State<AppState>,
     user: AuthUser,
@@ -499,8 +507,9 @@ pub async fn create_post(
     access.require(Permissions::SEND_MESSAGES)?;
     require_participation(&state, access.channel.guild_id, user.id).await?;
     let media = access.channel.kind == ChannelType::Media;
+    let attachment_ids = validated_attachments(&body.attachment_ids)?;
     let first_media = if media {
-        let found = media_first_name(&state, user.id, &body.attachment_ids).await?;
+        let found = media_first_name(&state, user.id, &attachment_ids).await?;
         if found.is_none() {
             return Err(AppError::Proto(ProtoError::new(
                 MEDIA_REQUIRED_CODE,
@@ -512,7 +521,11 @@ pub async fn create_post(
         None
     };
     let title = if media && body.title.trim().is_empty() {
-        validated_name(&media_title(&body.content, first_media.as_deref()))?
+        validated_name(&untitled_media(
+            access.channel.default_spoiler,
+            &body.content,
+            first_media.as_deref(),
+        ))?
     } else {
         validated_name(&body.title)?
     };
@@ -531,7 +544,7 @@ pub async fn create_post(
     let screened = format!("{title}\n{}", body.content);
     let request = CreateMessageRequest {
         content: body.content,
-        attachment_ids: body.attachment_ids,
+        attachment_ids,
         ..CreateMessageRequest::default()
     };
     let starter = post(&state, user.id, access, request, None, Some(&screened)).await?;
@@ -741,5 +754,19 @@ mod tests {
             validated_tags(&info(), &ids(&[1, 2, 3, 4, 5, 6]), &[], true),
             Err(AppError::BadRequest(_))
         ));
+    }
+
+    #[test]
+    fn an_untitled_post_of_a_spoiler_media_channel_never_borrows_its_caption_or_file_name() {
+        assert_eq!(
+            untitled_media(false, "Le héros meurt\nà la fin", Some("fin.png")),
+            "Le héros meurt"
+        );
+        assert_eq!(untitled_media(false, "", Some("fin.png")), "fin.png");
+        assert_eq!(
+            untitled_media(true, "Le héros meurt", Some("fin.png")),
+            MEDIA_UNTITLED
+        );
+        assert_eq!(untitled_media(true, "", Some("fin.png")), MEDIA_UNTITLED);
     }
 }

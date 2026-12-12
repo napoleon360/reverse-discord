@@ -53,7 +53,7 @@ fn spoiled_snapshot(content: String, spoiler: bool) -> String {
     if !spoiler || trimmed.is_empty() {
         return content;
     }
-    format!("||{}||", trimmed.replace("||", "| |"))
+    format!("||{}||", trimmed.replace('|', "\\|").replace('`', "\\`"))
 }
 
 fn nested(content: &str, forwarded: Option<&ForwardedMessage>) -> Option<ForwardedMessage> {
@@ -322,4 +322,27 @@ pub async fn targets(
     }
     listed.truncate(FORWARD_TARGETS_MAX);
     Ok(Json(listed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spoiled_snapshot;
+
+    #[test]
+    fn a_spoiler_snapshot_cannot_close_its_wrapper_early() {
+        assert_eq!(spoiled_snapshot("  ".into(), true), "  ");
+        assert_eq!(spoiled_snapshot("visible".into(), false), "visible");
+        assert_eq!(spoiled_snapshot(" fin ".into(), true), "||fin||");
+        let wrapped = spoiled_snapshot("```\nfin\n``` ||| a|b `c`".into(), true);
+        let inner = wrapped
+            .strip_prefix("||")
+            .and_then(|rest| rest.strip_suffix("||"))
+            .expect("wrapped");
+        assert!(!inner.contains("``"), "{wrapped}");
+        assert!(!inner.contains("||"), "{wrapped}");
+        assert_eq!(
+            inner.replace("\\|", "|").replace("\\`", "`"),
+            "```\nfin\n``` ||| a|b `c`"
+        );
+    }
 }

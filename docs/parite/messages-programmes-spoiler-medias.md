@@ -48,7 +48,7 @@ Fiche de référence construite avant le code du jalon J58a. Chaque ligne porte 
 | 3.1 | Création par « + » d’une catégorie, type « Médias » | type « Médias » dans la création de salon, depuis le « + » d’une catégorie ou de la liste | identique |
 | 3.2 | Publications comme un forum, commentables | publication = fil ; commentaires dans le panneau latéral ouvert depuis la vignette | identique |
 | 3.3 | Au moins un média par publication | refus `40138` côté serveur, vérification avant envoi côté client | identique |
-| 3.4 | Titre | titre facultatif ; à défaut, première ligne du texte, sinon nom du premier fichier, sinon « Publication » | adapté à rcord : la consigne rend le titre facultatif |
+| 3.4 | Titre | titre facultatif ; à défaut, première ligne du texte, sinon nom du premier fichier, sinon « Publication » ; dans un salon Médias Spoiler, toujours « Publication » à défaut de titre | adapté à rcord : la consigne rend le titre facultatif ; le titre déduit ne doit pas montrer hors du voile ce que le salon masque |
 | 3.5 | Étiquettes (20 par salon, 5 par publication), étiquettes modérées, étiquette obligatoire | mêmes limites, étiquettes modérées, interrupteur « Étiquette obligatoire » (`40139`), filtres par étiquette | identique |
 | 3.6 | Tri par activité ou par date de création | « Récentes » (création) ou « Actives » (activité) | identique |
 | 3.7 | Publication épinglée en tête | épinglage par les modérateurs, publication épinglée en tête et sur deux colonnes | identique, avec une initiative de mise en avant |

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { spoilerHidden } from "../src/lib/displayPrefs.ts";
-import { plainExcerpt } from "../src/lib/markdown.ts";
+import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../src/lib/markdown.ts";
 import {
   MEDIA_FILES_MAX,
   TAG_REQUIRED,
@@ -210,6 +210,14 @@ test("the scheduled drawer mounts the global layers on its own", () => {
   assert.match(layers, /import\("\.\/ScheduledDrawer\.svelte"\)/);
 });
 
+test("the inbox header opens the scheduled drawer for every conversation", () => {
+  const inbox = source("../src/components/InboxPopover.svelte");
+  const entry = inbox.slice(inbox.indexOf('data-testid="inbox-scheduled-drawer"') - 400, inbox.indexOf('data-testid="inbox-scheduled-drawer"') + 400);
+  assert.match(entry, /scheduledPanel\.set\(\{ placeId: null \}\)/);
+  assert.match(entry, /`Messages programmés, \$\{pendingSchedules\} en attente`/);
+  assert.match(inbox, /const pendingSchedules = \$derived\(\$scheduledMessages\.filter\(waiting\)\.length\);/);
+});
+
 test("gallery tiles carry video, GIF and multi-media badges and take their name from their visible text", () => {
   const video = post("1", { cover: { content_type: "video/mp4" } as ForumPost["cover"], media_count: 1 });
   assert.deepEqual(mediaBadges(video), ["video"]);
@@ -271,6 +279,18 @@ test("the forward dialog masks a spoiler it previews", () => {
   assert.match(dialog, /!\("spoiler" in message && message\.spoiler === true\) \? plainExcerpt\(message\.forwarded\.content, 160\)/);
   assert.doesNotMatch(dialog, /\? message\.forwarded\.content :/);
   assert.doesNotMatch(plainExcerpt("||La fin du film|| et la suite", 160), /La fin du film/);
+});
+
+test("a forwarded spoiler snapshot stays under one veil despite code fences and pipes", () => {
+  const snapshot = "||\\`\\`\\`\nle héros meurt\n\\`\\`\\` \\|\\|\\| la fin||";
+  const parsed = JSON.parse(JSON.stringify(parseMessage(snapshot, PLAIN_CONTEXT).blocks));
+  assert.deepEqual(parsed, [
+    {
+      kind: "paragraph",
+      children: [{ kind: "spoiler", id: 1, children: [{ kind: "text", text: "```\nle héros meurt\n``` ||| la fin" }] }],
+    },
+  ]);
+  assert.doesNotMatch(plainExcerpt(snapshot, 160), /héros|la fin/);
 });
 
 test("a spoiler message received live stays veiled", () => {

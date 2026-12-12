@@ -13,6 +13,7 @@ use rcord_proto::feed::{
     FEED_LIMIT_CODE, FEED_UNREADABLE_CODE, FEED_URL_REFUSED_CODE,
 };
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
+use rcord_proto::rest::ChannelType;
 use rcord_proto::{Permissions, ProtoError};
 use std::time::Duration;
 
@@ -54,7 +55,7 @@ async fn target_channel(
 ) -> AppResult<ChannelId> {
     channels::get(&state.db.pool, channel_id)
         .await?
-        .filter(|channel| channel.guild_id == guild_id && channel.kind.holds_messages())
+        .filter(|channel| channel.guild_id == guild_id && channel.kind == ChannelType::Text)
         .map(|channel| channel.id)
         .ok_or_else(|| {
             AppError::BadRequest("channel_id must name a text channel of this server".into())

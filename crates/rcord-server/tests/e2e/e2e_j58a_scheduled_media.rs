@@ -1293,6 +1293,32 @@ async fn spoiler_channels_mask_their_messages_files_and_notifications() {
         snapshot.starts_with("||") && snapshot.ends_with("||"),
         "{snapshot}"
     );
+    let fenced = server
+        .say(
+            &alice,
+            spoilers_id,
+            json!({ "content": "```\nle héros meurt\n``` puis ||| la fin" }),
+        )
+        .await;
+    let (status, refenced) = server
+        .post(
+            &format!(
+                "/channels/{spoilers_id}/messages/{}/forward",
+                fenced["id"].as_str().expect("id")
+            ),
+            &alice,
+            json!({ "channel_id": room.general.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{refenced}");
+    let escaped = refenced["message"]["forwarded"]["content"]
+        .as_str()
+        .expect("forward snapshot");
+    let inner = escaped
+        .strip_prefix("||")
+        .and_then(|rest| rest.strip_suffix("||"))
+        .expect("wrapped snapshot");
+    assert!(!inner.contains("``") && !inner.contains("||"), "{escaped}");
 
     let (status, reminder) = server
         .post(
@@ -1307,6 +1333,17 @@ async fn spoiler_channels_mask_their_messages_files_and_notifications() {
         .await;
     assert_eq!(status, StatusCode::OK, "{reminder}");
     assert!(!reminder.to_string().contains("héros"), "{reminder}");
+    let (status, edited) = server
+        .patch(
+            &format!(
+                "/channels/{spoilers_id}/messages/{}",
+                masked["id"].as_str().expect("id")
+            ),
+            &alice,
+            json!({ "content": "le héros survit finalement" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
 
     let (status, _) = server
         .patch(
@@ -1330,7 +1367,11 @@ async fn spoiler_channels_mask_their_messages_files_and_notifications() {
         .iter()
         .find(|message| message["id"] == masked["id"])
         .expect("masked message");
-    assert_eq!(kept["spoiler"], true, "earlier messages stay masked");
+    assert_eq!(kept["content"], "le héros survit finalement", "{kept}");
+    assert_eq!(
+        kept["spoiler"], true,
+        "edited and earlier messages stay masked"
+    );
     server.cleanup().await;
 }
 
@@ -1363,7 +1404,25 @@ async fn media_channels_require_a_picture_or_video_on_every_post() {
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    let (status, fed) = server
+        .post(
+            &format!("/guilds/{}/feeds", room.guild),
+            &alice,
+            json!({ "channel_id": media_id.to_string(), "url": "https://example.org/flux.xml" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{fed}");
     let posts = format!("/channels/{media_id}/forum/posts");
+    let flood: Vec<String> = (1..=5_000_u64).map(|id| id.to_string()).collect();
+    let (status, flooded) = server
+        .post(
+            &posts,
+            &bob,
+            json!({ "title": "", "content": "trop", "attachment_ids": flood }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{flooded}");
+    assert_ne!(flooded["code"], 40138, "{flooded}");
     let (status, refused) = server
         .post(
             &posts,
@@ -1496,6 +1555,7 @@ async fn media_channels_require_a_picture_or_video_on_every_post() {
         .await;
     assert_eq!(status, StatusCode::OK, "{veiled}");
     assert_eq!(veiled["spoiler"], true, "{veiled}");
+    assert_eq!(veiled["thread"]["name"], "Publication", "{veiled}");
     let veiled_thread = veiled["thread"]["id"].as_str().expect("thread id");
     let (status, reply) = server
         .post(
@@ -1508,6 +1568,7 @@ async fn media_channels_require_a_picture_or_video_on_every_post() {
     assert_eq!(reply["spoiler"], true, "{reply}");
     let (status, page) = server.get(&posts, &alice).await;
     assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(!page.to_string().contains("fin du film"), "{page}");
     let listed = page["posts"].as_array().expect("posts");
     assert!(
         listed.iter().any(
