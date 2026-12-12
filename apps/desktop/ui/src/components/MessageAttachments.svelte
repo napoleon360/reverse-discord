@@ -229,8 +229,8 @@
             ? "Spoiler masqué par vos réglages (Paramètres → Chat)"
             : "Cliquer pour afficher le spoiler"}
           aria-label={spoilerMode === "never"
-            ? "Pièce jointe masquée par vos réglages de spoilers"
-            : "Afficher la pièce jointe masquée (spoiler)"}
+            ? "Spoiler : pièce jointe masquée par vos réglages"
+            : "Spoiler : afficher la pièce jointe masquée"}
           data-testid="attachment-spoiler"
           onclick={() => reveal(attachment)}
         >

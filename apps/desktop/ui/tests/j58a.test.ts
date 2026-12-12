@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { spoilerHidden } from "../src/lib/displayPrefs.ts";
+import { plainExcerpt } from "../src/lib/markdown.ts";
 import {
   MEDIA_FILES_MAX,
   TAG_REQUIRED,
@@ -263,4 +264,25 @@ test("a media post needs an image or a video and respects the channel limits", (
   assert.match(mediaDraftIssue([image], "x".repeat(101), 0, false) ?? "", /titre/i);
   assert.equal(mediaDraftIssue([image], "", 0, true), TAG_REQUIRED);
   assert.equal(mediaDraftIssue([image], "", 1, true), null);
+});
+
+test("the forward dialog masks a spoiler it previews", () => {
+  const dialog = source("../src/components/ForwardMessageModal.svelte");
+  assert.match(dialog, /!\("spoiler" in message && message\.spoiler === true\) \? plainExcerpt\(message\.forwarded\.content, 160\)/);
+  assert.doesNotMatch(dialog, /\? message\.forwarded\.content :/);
+  assert.doesNotMatch(plainExcerpt("||La fin du film|| et la suite", 160), /La fin du film/);
+});
+
+test("a spoiler message received live stays veiled", () => {
+  const store = source("../src/lib/store.ts");
+  const reader = store.slice(store.indexOf("function readMessage("), store.indexOf("function chatExtras("));
+  assert.match(reader, /spoiler: payload\.spoiler === true \|\| undefined,/);
+  assert.match(source("../src/components/GuildMessage.svelte"), /veiled=\{message\.spoiler === true\}/);
+});
+
+test("a veiled attachment is named from its visible Spoiler pill first", () => {
+  const files = source("../src/components/MessageAttachments.svelte");
+  assert.match(files, /"Spoiler : pièce jointe masquée par vos réglages"/);
+  assert.match(files, /"Spoiler : afficher la pièce jointe masquée"/);
+  assert.doesNotMatch(files, /\(spoiler\)"/);
 });

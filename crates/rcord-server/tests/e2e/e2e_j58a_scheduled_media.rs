@@ -39,6 +39,7 @@ const OP_HELLO: u64 = 10;
 const PASSWORD: &str = "j58a programmes et galeries";
 const BOUNDARY: &str = "rcordj58aboundary";
 const HOUR: i64 = 3_600;
+const SEND_MESSAGES: u64 = 1 << 1;
 
 struct TestServer {
     http: String,
@@ -769,13 +770,18 @@ async fn a_scheduled_message_reaches_the_channel_at_its_deadline_and_stays_priva
 }
 
 #[tokio::test]
-async fn a_deadline_fails_cleanly_when_the_author_was_banned_timed_out_or_blocked() {
+async fn a_deadline_fails_cleanly_when_the_author_was_banned_timed_out_blocked_silenced_or_filtered(
+) {
     let server = spawn_server("refusals", 25).await;
     let alice = server.register("alice_j58a_ref").await;
     let bob = server.register("bob_j58a_ref").await;
     let carol = server.register("carol_j58a_ref").await;
     let dave = server.register("dave_j58a_ref").await;
-    let room = server.room(&alice, "Refus", &[&bob, &carol, &dave]).await;
+    let erin = server.register("erin_j58a_ref").await;
+    let frank = server.register("frank_j58a_ref").await;
+    let room = server
+        .room(&alice, "Refus", &[&bob, &carol, &dave, &erin, &frank])
+        .await;
     let mut bob_socket = connect_as(&server, &bob).await;
 
     let empty = server.used_bytes(&bob).await;
@@ -810,6 +816,18 @@ async fn a_deadline_fails_cleanly_when_the_author_was_banned_timed_out_or_blocke
             json!({ "dm_id": dm.to_string(), "content": "coucou alice", "send_at": now() + HOUR }),
         )
         .await;
+    let silenced = server
+        .schedule(
+            &erin,
+            json!({ "channel_id": room.general.to_string(), "content": "message d'erin", "send_at": now() + HOUR }),
+        )
+        .await;
+    let filtered = server
+        .schedule(
+            &frank,
+            json!({ "channel_id": room.general.to_string(), "content": "zut alors", "send_at": now() + HOUR }),
+        )
+        .await;
 
     let (status, ban) = server
         .put(
@@ -831,8 +849,29 @@ async fn a_deadline_fails_cleanly_when_the_author_was_banned_timed_out_or_blocke
         .put(&format!("/friends/{}/block", dave.id), &alice, json!({}))
         .await;
     assert!(status.is_success(), "{block}");
+    let (status, overwrite) = server
+        .put(
+            &format!("/channels/{}/overwrites/{}", room.general, erin.id),
+            &alice,
+            json!({ "target_kind": "member", "allow": 0, "deny": SEND_MESSAGES }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{overwrite}");
+    let (status, rule) = server
+        .post(
+            &format!("/guilds/{}/automod/rules", room.guild),
+            &alice,
+            json!({
+                "name": "Gros mots",
+                "trigger_type": "keyword",
+                "trigger_metadata": { "keywords": ["zut"] },
+                "actions": [{ "type": "block_message" }]
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{rule}");
 
-    for entry in [&banned, &timed_out, &blocked] {
+    for entry in [&banned, &timed_out, &blocked, &silenced, &filtered] {
         server.backdate(id_of(&entry["id"]), now() - 1).await;
     }
     server.start_worker();
@@ -854,6 +893,16 @@ async fn a_deadline_fails_cleanly_when_the_author_was_banned_timed_out_or_blocke
         (failed["status"].clone(), failed["failure"].clone()),
         (json!("failed"), json!("dm_refused"))
     );
+    let failed = server.settled(&erin, id_of(&silenced["id"])).await;
+    assert_eq!(
+        (failed["status"].clone(), failed["failure"].clone()),
+        (json!("failed"), json!("permission"))
+    );
+    let failed = server.settled(&frank, id_of(&filtered["id"])).await;
+    assert_eq!(
+        (failed["status"].clone(), failed["failure"].clone()),
+        (json!("failed"), json!("automod"))
+    );
 
     assert!(server.stored_path(file_id).await.is_none());
     assert!(!path.exists());
@@ -862,11 +911,11 @@ async fn a_deadline_fails_cleanly_when_the_author_was_banned_timed_out_or_blocke
         .get(&format!("/channels/{}/messages", room.general), &alice)
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(history
-        .as_array()
-        .expect("history")
-        .iter()
-        .all(|message| message["content"] != "message de carol"));
+    assert!(history.as_array().expect("history").iter().all(|message| {
+        message["content"] != "message de carol"
+            && message["content"] != "message d'erin"
+            && message["content"] != "zut alors"
+    }));
     server.cleanup().await;
 }
 
@@ -1419,5 +1468,58 @@ async fn media_channels_require_a_picture_or_video_on_every_post() {
         )
         .await;
     assert_eq!(comment.0, StatusCode::OK, "{}", comment.1);
+    assert!(comment.1.get("spoiler").is_none() || comment.1["spoiler"] == false);
+
+    let (status, updated) = server
+        .patch(
+            &format!("/channels/{media_id}"),
+            &alice,
+            json!({ "default_spoiler": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["default_spoiler"], true);
+    let (status, image) = server
+        .upload(
+            &bob,
+            ("channel_id", media_id),
+            ("intrigue.png", "image/png", &picture),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{image}");
+    let (status, veiled) = server
+        .post(
+            &posts,
+            &bob,
+            json!({ "content": "La fin du film", "attachment_ids": [image["id"]], "tag_ids": [tag["id"]] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{veiled}");
+    assert_eq!(veiled["spoiler"], true, "{veiled}");
+    let veiled_thread = veiled["thread"]["id"].as_str().expect("thread id");
+    let (status, reply) = server
+        .post(
+            &format!("/threads/{veiled_thread}/messages"),
+            &alice,
+            json!({ "content": "Je ne dirai rien" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["spoiler"], true, "{reply}");
+    let (status, page) = server.get(&posts, &alice).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let listed = page["posts"].as_array().expect("posts");
+    assert!(
+        listed.iter().any(
+            |entry| entry["thread"]["id"] == veiled["thread"]["id"] && entry["spoiler"] == true
+        ),
+        "{page}"
+    );
+    assert!(
+        listed.iter().any(
+            |entry| entry["thread"]["id"] == tagged["thread"]["id"] && entry["spoiler"] != true
+        ),
+        "{page}"
+    );
     server.cleanup().await;
 }

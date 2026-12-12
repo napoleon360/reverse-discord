@@ -2241,6 +2241,7 @@ function readMessage(payload: Record<string, unknown>): Message | null {
     expires_at: typeof payload.expires_at === "number" ? payload.expires_at : undefined,
     author_bot: payload.author_bot === true || undefined,
     app: (record(payload.app) as Message["app"] | null) ?? undefined,
+    spoiler: payload.spoiler === true || undefined,
     ...chatExtras(payload),
   };
 }
