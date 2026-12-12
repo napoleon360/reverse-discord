@@ -164,7 +164,7 @@ test("select menus, buttons, rows and embeds refuse what the server would refuse
   });
 });
 
-test("the REST gate paces requests, pauses every request after a 429 and retries reads on network errors", async () => {
+test("the REST gate paces requests, pauses every request after a 429 and retries reads on network errors", async (t) => {
   const window = new SlidingWindow(2, 1_000);
   window.record(0);
   window.record(10);
@@ -172,6 +172,7 @@ test("the REST gate paces requests, pauses every request after a 429 and retries
   assert.equal(window.delayFor(500), 500);
   assert.equal(window.delayFor(1_001), 0);
   const stamps: number[] = [];
+  const admissions = t.mock.method(SlidingWindow.prototype, "record");
   const paced = new RestClient({
     baseUrl: "http://127.0.0.1:1",
     token: "t",
@@ -182,8 +183,12 @@ test("the REST gate paces requests, pauses every request after a 429 and retries
     },
   });
   await Promise.all(Array.from({ length: 6 }, () => paced.get("/guilds")));
+  const admitted = admissions.mock.calls.map((call) => call.arguments[0]);
+  admissions.mock.restore();
   assert.equal(stamps.length, 6);
-  const waited = (stamps[3] as number) - (stamps[0] as number);
+  assert.equal(admitted.length, 6);
+  stamps.forEach((stamp, index) => assert.ok(stamp >= (admitted[index] as number), `request ${index + 1} reached fetch before the gate admitted it`));
+  const waited = (admitted[3] as number) - (admitted[0] as number);
   assert.ok(waited >= 195, `the fourth request waited ${waited} ms`);
   const reservedStamps: Array<[string, number]> = [];
   const reserving = new RestClient({
