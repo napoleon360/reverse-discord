@@ -104,6 +104,9 @@ class Translation(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(translatable_text({"content": "   "}))
         self.assertIsNone(translatable_text({}))
         self.assertEqual(translatable_text({"content": "  Bonjour  "}), "Bonjour")
+        self.assertIsNone(translatable_text({"content": "le héros meurt", "spoiler": True}))
+        self.assertIsNone(translatable_text({"content": "", "forwarded": {"content": "le héros meurt", "spoiler": True}}))
+        self.assertEqual(translatable_text({"content": "Bonjour", "spoiler": "oui"}), "Bonjour")
 
     def test_hosts_and_free_endpoint(self) -> None:
         self.assertEqual(self.hub.available, ["deepl", "libretranslate"])

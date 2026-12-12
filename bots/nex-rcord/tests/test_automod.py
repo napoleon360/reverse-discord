@@ -20,6 +20,7 @@ from nex_rcord.core.automod import (
 from nex_rcord.core.events import edit_event
 from nex_rcord.core.guilds import StoredMessage
 from nex_rcord.core.security_store import SecurityStore
+from nex_rcord.core.translate import Translation, TranslationHub
 
 from .slash import Panels, Reply
 from .support import CATEGORY, CHIEF, GENERAL, GUILD, LOGS, MEMBER, MODERATOR, NESTED, OTHER, OWNER, PRIVATE, THREAD_PARENT, VERIFY
@@ -396,6 +397,29 @@ class SpoilerReports(unittest.IsolatedAsyncioTestCase):
         logged = await self.report({"id": "42002", "channel_id": GENERAL, "guild_id": GUILD, "author_id": MEMBER, "content": "bonjour à tous"})
         self.assertIn("bonjour à tous", logged)
         self.assertNotIn("Masqué", logged)
+
+
+class SpoilerTranslation(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.panels = Panels()
+        self.panels.world.store.update_settings(GUILD, translation_provider="libretranslate")
+
+    def tearDown(self) -> None:
+        self.panels.close()
+
+    async def test_a_spoiler_message_is_never_sent_to_the_translator_nor_shown_translated(self) -> None:
+        hub = self.panels.services.translation
+        translated = Translation("the hero dies", "fr", "libretranslate")
+        with mock.patch.object(TranslationHub, "available", new_callable=mock.PropertyMock, return_value=["libretranslate"]), mock.patch.object(hub, "translate", mock.AsyncMock(return_value=translated)) as translate:
+            veiled = await self.panels.message_menu(OTHER, "Infos / Traduire message", {"id": "43001", "channel_id": GENERAL, "guild_id": GUILD, "author_id": MEMBER, "content": "le héros meurt", "spoiler": True})
+            translate.assert_not_awaited()
+            self.assertIn("Message d’un salon Spoiler", veiled.text)
+            for secret in ("héros", "hero dies"):
+                self.assertNotIn(secret, veiled.text)
+            plain = await self.panels.message_menu(OTHER, "Infos / Traduire message", {"id": "43002", "channel_id": GENERAL, "guild_id": GUILD, "author_id": MEMBER, "content": "le héros meurt"})
+            translate.assert_awaited_once()
+            self.assertIn("the hero dies", plain.text)
+            self.assertNotIn("Message d’un salon Spoiler", plain.text)
 
 
 if __name__ == "__main__":

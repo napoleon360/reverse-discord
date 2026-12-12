@@ -188,6 +188,8 @@ export function markdownHeader(meta: ArchiveMeta, options: ArchiveOptions = {}):
   return `${lines.join("\n")}\n`;
 }
 
+const FILE_VEIL = "Spoiler : afficher le fichier";
+
 export function markdownMessages(messages: readonly ArchiveMessage[], options: ArchiveOptions = {}): string {
   const blocks: string[] = [];
   for (const message of messages) {
@@ -204,8 +206,11 @@ export function markdownMessages(messages: readonly ArchiveMessage[], options: A
       body.push(message.content.replace(/\r\n?/g, "\n").trim());
     }
     for (const file of message.attachments) {
+      const line = `- 📎 [${linkLabel(file.filename)}](${file.reference}) — ${sizeLabel(file.size)}${file.spoiler ? " · spoiler" : ""}`;
       body.push(
-        `- 📎 [${linkLabel(file.filename)}](${file.reference}) — ${sizeLabel(file.size)}${file.spoiler ? " · spoiler" : ""}`,
+        file.spoiler && message.spoiler !== true
+          ? `<details><summary>${FILE_VEIL}</summary>\n\n${line}\n\n</details>`
+          : line,
       );
     }
     if (message.spoiler === true && body.length > 0) {
@@ -314,16 +319,18 @@ export function contentHtml(content: string): string {
   return parts.join("");
 }
 
-function attachmentHtml(file: ArchiveAttachment): string {
+function attachmentHtml(file: ArchiveAttachment, folded: boolean): string {
   const name = escapeHtml(file.filename);
   const href = escapeHtml(file.reference);
   const meta = `<span class="size">${sizeLabel(file.size)}${file.spoiler ? " · spoiler" : ""}</span>`;
+  const veiled = (inner: string) =>
+    file.spoiler && !folded ? `<details class="veil"><summary>${FILE_VEIL}</summary>${inner}</details>` : inner;
   if (file.dataUri !== null && DATA_URI.test(file.dataUri)) {
     const image = `<img src="${file.dataUri}" alt="${name}" loading="lazy">`;
     const shown = file.spoiler ? `<span class="spoiler-media" tabindex="0">${image}</span>` : image;
-    return `<li class="image"><figure>${shown}<figcaption><a href="${href}" rel="noopener noreferrer nofollow">${name}</a> ${meta}</figcaption></figure></li>`;
+    return `<li class="image">${veiled(`<figure>${shown}<figcaption><a href="${href}" rel="noopener noreferrer nofollow">${name}</a> ${meta}</figcaption></figure>`)}</li>`;
   }
-  return `<li><a href="${href}" rel="noopener noreferrer nofollow">📎 ${name}</a> ${meta}</li>`;
+  return `<li>${veiled(`<a href="${href}" rel="noopener noreferrer nofollow">📎 ${name}</a> ${meta}`)}</li>`;
 }
 
 export function htmlMessages(messages: readonly ArchiveMessage[], options: ArchiveOptions = {}): string {
@@ -343,7 +350,7 @@ export function htmlMessages(messages: readonly ArchiveMessage[], options: Archi
     const files =
       message.attachments.length === 0
         ? ""
-        : `<ul class="files">${message.attachments.map(attachmentHtml).join("")}</ul>`;
+        : `<ul class="files">${message.attachments.map((file) => attachmentHtml(file, message.spoiler === true)).join("")}</ul>`;
     const reactions =
       message.reactions.length === 0
         ? ""

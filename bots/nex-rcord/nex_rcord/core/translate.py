@@ -21,7 +21,7 @@ USER_AGENT = "nex-rcord-translation"
 
 
 def translatable_text(message: Mapping[str, object]) -> str | None:
-    if message.get("encrypted") is not None:
+    if message.get("encrypted") is not None or message.get("spoiler") is True:
         return None
     content = message.get("content")
     if not isinstance(content, str) or not content.strip():

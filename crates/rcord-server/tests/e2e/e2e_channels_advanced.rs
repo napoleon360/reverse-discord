@@ -675,7 +675,7 @@ async fn category_overwrites_are_inherited_and_a_sync_drops_the_channel_exceptio
         .patch(
             &format!("/channels/{plans}"),
             &alice,
-            json!({ "topic": "Plan du trimestre" }),
+            json!({ "topic": "Feuille de route" }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{topic}");
@@ -716,7 +716,7 @@ async fn category_overwrites_are_inherited_and_a_sync_drops_the_channel_exceptio
         .iter()
         .find(|channel| channel["id"] == json!(plans.to_string()))
         .expect("listed channel");
-    assert_eq!(clear["topic"], "Plan du trimestre");
+    assert_eq!(clear["topic"], "Feuille de route");
     let (_, ready) = connect_as(&server, &bob).await;
     assert!(ready["channels"]
         .as_array()

@@ -1275,6 +1275,40 @@ async fn spoiler_channels_mask_their_messages_files_and_notifications() {
         .await;
     assert_eq!(masked["spoiler"], true, "{masked}");
     assert_eq!(masked["attachments"][0]["spoiler"], true, "{masked}");
+    let (status, robot) = server
+        .post(
+            "/applications",
+            &alice,
+            json!({ "name": "Écho", "description": "Robot de test" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{robot}");
+    let (status, installed) = server
+        .post(
+            &format!(
+                "/applications/{}/install",
+                id_of(&robot["application"]["id"])
+            ),
+            &alice,
+            json!({ "guild_id": room.guild, "permissions": 3 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{installed}");
+    let echoed = server
+        .client
+        .post(server.url(&format!("/channels/{spoilers_id}/messages")))
+        .header(
+            "Authorization",
+            format!("Bot {}", robot["token"].as_str().expect("bot token")),
+        )
+        .json(&json!({ "content": "Lisez le règlement le héros meurt", "reply_to": masked["id"] }))
+        .send()
+        .await
+        .expect("bot message");
+    assert_eq!(echoed.status(), StatusCode::OK);
+    let echoed: Value = echoed.json().await.expect("bot message body");
+    assert_eq!(echoed["author_bot"], true, "{echoed}");
+    assert_eq!(echoed["spoiler"], true, "{echoed}");
     let payload = decrypt(&server.push_after(before).await, &secret, &auth);
     assert_eq!(payload["body"], "Spoiler", "{payload}");
     assert!(!payload.to_string().contains("héros"));

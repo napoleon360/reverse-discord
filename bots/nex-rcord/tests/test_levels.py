@@ -626,6 +626,24 @@ class Backgrounds(Base):
         empty = await self.menu(MEMBER, {**message, "attachments": []})
         self.assertIn(self.text("levels.background_no_image"), empty.text)
 
+    async def test_an_image_marked_spoiler_never_becomes_a_public_background(self) -> None:
+        message = self.attached(TINY)
+        veiled = {**message, "attachments": [{**message["attachments"][0], "spoiler": True}]}
+        refused = await self.menu(MEMBER, veiled)
+        self.assertIn(self.text("levels.background_spoiler"), refused.text)
+        self.assertEqual(refused.uploads, [])
+        self.assertIsNone(self.xp.background(GUILD, MEMBER))
+        whole = await self.menu(MEMBER, {**message, "spoiler": True})
+        self.assertIn(self.text("levels.background_spoiler"), whole.text)
+        self.assertEqual(whole.uploads, [])
+        mixed = {**message, "attachments": [{**message["attachments"][0], "id": "54", "filename": "fin.png", "spoiler": True}, message["attachments"][0]]}
+        chosen = await self.menu(MEMBER, mixed)
+        self.assertEqual(len(chosen.uploads), 1)
+        await self.confirm(chosen, "xpf:apply", MEMBER)
+        saved = self.xp.background(GUILD, MEMBER)
+        assert saved is not None
+        self.assertEqual(saved.value, "fond.png")
+
     async def test_only_administrators_reset_someone_else(self) -> None:
         self.xp.set_background(GUILD, MEMBER, "color", "#112233", None)
         refused = await self.slash(OTHER, "xp fond", reinitialiser=True, membre=MEMBER)

@@ -35,7 +35,7 @@ Conçue pour tourner sur un **Raspberry Pi 4**, accessible depuis un simple navi
 - [Tests et qualité](#tests-et-qualité)
 - [Performances](#performances)
 - [Documentation](#documentation)
-- [Avancement et jalons](#avancement-et-jalons)
+- [Avancement et feuille de route](#avancement-et-feuille-de-route)
 - [Contribuer](#contribuer)
 - [Licence](#licence)
 
@@ -526,9 +526,9 @@ Mesures relevées sur le poste de développement, en boucle locale (méthode, ma
 
 ---
 
-## Avancement et jalons
+## Avancement et feuille de route
 
-Le projet avance par **jalons numérotés** (J1, J2, …), chacun documenté dans `ETAT_PROJET.md` et `docs/etat/`. Les jalons prévus vont jusqu'à **J70**.
+Le projet avance par **jalons numérotés** (J1, J2, …), chacun documenté dans `ETAT_PROJET.md` et `docs/etat/`. La feuille de route s'étend jusqu'au jalon **J70**.
 
 | Période | Contenu principal |
 | --- | --- |
@@ -537,7 +537,7 @@ Le projet avance par **jalons numérotés** (J1, J2, …), chacun documenté dan
 | J31 – J46 | Écosystème : bots, interactions, webhooks, automatisations, SDK, compte officiel, connexions vérifiées |
 | J47 – J51 | Audits sécurité et UX, TURN, onboarding, API des bots v3, Nex devient bot officiel |
 | J52 – J55 | Activités embarquées, jeux, statistiques, cosmétiques, compte v2 |
-| J56 – J70 | Jalons suivants |
+| J56 – J70 | Suite de la feuille de route |
 
 Le serveur et le site sont déployés sur un Raspberry Pi 4 et accessibles publiquement.
 

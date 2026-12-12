@@ -455,7 +455,7 @@ test("a channel archive keeps a spoiler message folded and never quotes it in a 
   assert.ok(start > 0 && end > start, markdown);
   assert.doesNotMatch(markdown.slice(0, start) + markdown.slice(end), /héros|fin\.png/);
   assert.match(markdown.slice(start, end), /# Le héros meurt\n\|\|\| fin\n- 📎 \[fin\.png\]/);
-  const open = { ...message, spoiler: false };
+  const open = { ...message, spoiler: false, attachments: message.attachments.map((file) => ({ ...file, spoiler: false })) };
   assert.doesNotMatch(htmlMessages([open]), /<details/);
   assert.doesNotMatch(markdownMessages([open]), /<details/);
   assert.doesNotMatch(htmlMessages([{ ...message, content: "", attachments: [] }]), /<details/);
@@ -465,6 +465,41 @@ test("a channel archive keeps a spoiler message folded and never quotes it in a 
   const json = source("../src/components/guild/GuildExport.svelte");
   assert.match(json, /spoiler: message\.spoiler === true,/);
   assert.match(json, /spoiler: attachment\.spoiler === true,/);
+});
+
+test("a file marked spoiler keeps its name folded in the archive of a plain message", () => {
+  const message: ArchiveMessage = {
+    id: "4194304001",
+    author: "bob",
+    content: "",
+    edited: false,
+    pinned: false,
+    reply: null,
+    replyMissing: false,
+    attachments: [
+      { id: "11", filename: "mort-du-heros.png", contentType: "image/png", size: 2048, reference: "https://rcord.example/api/v1/attachments/11", spoiler: true, dataUri: "data:image/png;base64,iVBORw0KGgo=" },
+      { id: "12", filename: "plan.pdf", contentType: "application/pdf", size: 1024, reference: "https://rcord.example/api/v1/attachments/12", spoiler: false, dataUri: null },
+      { id: "13", filename: "fin-cachee.txt", contentType: "text/plain", size: 10, reference: "https://rcord.example/api/v1/attachments/13", spoiler: true, dataUri: null },
+    ],
+    reactions: [],
+    spoiler: false,
+  };
+  const html = htmlMessages([message]);
+  const htmlFolds = html.match(/<details class="veil"><summary>Spoiler : afficher le fichier<\/summary>[\s\S]*?<\/details>/g) ?? [];
+  assert.equal(htmlFolds.length, 2, html);
+  assert.ok(htmlFolds[0].includes("mort-du-heros.png") && htmlFolds[1].includes("fin-cachee.txt"), html);
+  const htmlOutside = htmlFolds.reduce((rest, fold) => rest.replace(fold, ""), html);
+  assert.doesNotMatch(htmlOutside, /mort-du-heros|fin-cachee/);
+  assert.match(htmlOutside, /plan\.pdf/);
+  const markdown = markdownMessages([message]);
+  const markdownFolds = markdown.match(/<details><summary>Spoiler : afficher le fichier<\/summary>\n\n[\s\S]*?\n\n<\/details>/g) ?? [];
+  assert.equal(markdownFolds.length, 2, markdown);
+  const markdownOutside = markdownFolds.reduce((rest, fold) => rest.replace(fold, ""), markdown);
+  assert.doesNotMatch(markdownOutside, /mort-du-heros|fin-cachee/);
+  assert.match(markdownOutside, /plan\.pdf/);
+  const veiled = { ...message, spoiler: true };
+  assert.doesNotMatch(htmlMessages([veiled]), /afficher le fichier/);
+  assert.doesNotMatch(markdownMessages([veiled]), /afficher le fichier/);
 });
 
 test("a forwarded spoiler snapshot stays under one veil despite code fences and pipes", () => {

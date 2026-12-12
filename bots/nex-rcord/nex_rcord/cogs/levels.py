@@ -493,9 +493,12 @@ class LevelsCog:
             raise InvalidArgument("menus.no_target")
         if message["author_id"] != ctx.author_id:
             raise InvalidArgument("levels.background_not_yours")
-        attachment = next((entry for entry in message.get("attachments", []) if is_image(entry)), None)
-        if attachment is None:
+        images = [entry for entry in message.get("attachments", []) if is_image(entry)]
+        if not images:
             raise InvalidArgument("levels.background_no_image")
+        attachment = None if message.get("spoiler") is True else next((entry for entry in images if entry.get("spoiler") is not True), None)
+        if attachment is None:
+            raise InvalidArgument("levels.background_spoiler")
         if int(attachment.get("size") or 0) > IMAGE_BYTES_MAX:
             raise InvalidArgument("levels.background_too_big", maximum=IMAGE_BYTES_MAX // (1024 * 1024))
         path = instance_path(attachment.get("url") or "", self.origin)

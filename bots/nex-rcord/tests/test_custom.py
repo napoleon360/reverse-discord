@@ -196,6 +196,14 @@ class CustomJourney(unittest.IsolatedAsyncioTestCase):
         unknown = await self.slash(MEMBER, "perso", nom="inconnue")
         self.assertIn(self.t("custom.unknown", name="inconnue"), unknown.text)
 
+    async def test_a_trigger_in_a_spoiler_channel_answers_only_in_that_channel(self) -> None:
+        self.store.save(GUILD, CHIEF, "regles", "!regles", "Lisez le règlement {args}", None)
+        before = len(self.world.sender.posts)
+        self.assertEqual(await self.say(MEMBER, "!regles le héros meurt", spoiler=True), ["consumed"])
+        answers = self.world.sender.posts[before:]
+        self.assertEqual(len(answers), 1)
+        self.assertEqual((answers[0].channel_id, answers[0].content), (GENERAL, "Lisez le règlement le héros meurt"))
+
     async def test_bots_webhooks_automod_and_bursts_never_trigger_a_command(self) -> None:
         self.store.save(GUILD, CHIEF, "regles", "!regles", "Lisez le règlement {args}", None)
         sent = len(self.world.sender.posts)

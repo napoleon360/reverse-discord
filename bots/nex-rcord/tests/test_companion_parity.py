@@ -471,6 +471,38 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(asked, [20, 50, 100])
         self.assertEqual(transcripts[-1].count("\n") + 1, 100)
 
+    async def test_e09_the_ai_recap_never_reads_a_spoiler_message(self) -> None:
+        async def messages(channel_id: str, *, around: str | None = None, before: str | None = None, after: str | None = None, limit: int | None = None) -> list[dict[str, object]]:
+            return [
+                {"id": "90001", "channel_id": channel_id, "author_id": MEMBER, "content": "le héros meurt à la fin", "spoiler": True, "attachments": [{"id": "5", "filename": "mort-du-heros.png", "spoiler": True}]},
+                {"id": "90002", "channel_id": channel_id, "author_id": OTHER, "content": "Bonjour à tous"},
+                {"id": "90003", "channel_id": channel_id, "author_id": OTHER, "content": "", "forwarded": {"content": "le héros meurt encore", "spoiler": True}, "attachments": [{"id": "6", "filename": "mort-du-heros-bis.png", "spoiler": True}]},
+            ]
+
+        async def official_ai() -> dict[str, object]:
+            return {"enabled": True, "endpoint": "http://127.0.0.1:11434", "model": "mistral"}
+
+        transcripts: list[str] = []
+
+        def poster(target: Engine, address: str, body: bytes) -> bytes:
+            transcripts.append(json.loads(body)["messages"][1]["content"])
+            return json.dumps({"message": {"content": "- Un échange de bienvenue."}}).encode()
+
+        setattr(self.panels.bot.api, "messages", messages)
+        setattr(self.panels.bot.api, "official_ai", official_ai)
+        cog_of(self.panels, ("recap",)).poster = poster
+        reply = await self.panels.slash(MEMBER, "recap", nombre="20", ia=True)
+        self.assertEqual(len(transcripts), 1)
+        self.assertIn("Bonjour à tous", transcripts[0])
+        self.assertIn("[Spoiler]", transcripts[0])
+        self.world.clock.advance(61)
+        counted = await self.panels.slash(MEMBER, "recap", nombre="20")
+        self.assertEqual(len(transcripts), 1)
+        for secret in ("héros", "mort-du-heros"):
+            self.assertNotIn(secret, transcripts[0])
+            self.assertNotIn(secret, reply.text)
+            self.assertNotIn(secret, counted.text)
+
     async def test_e10_zero_duration_is_refused(self) -> None:
         reply = await self.panels.slash(MEMBER, "afk activer", raison="Pause", duree="0m")
         self.assertIn("1 minute à 7 jours", reply.text)

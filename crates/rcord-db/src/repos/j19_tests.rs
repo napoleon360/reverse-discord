@@ -34,7 +34,7 @@ const HISTORY: &str = "INSERT INTO users (id, username, password_hash) VALUES (1
      INSERT INTO channels (id, guild_id, name, kind, parent_id, position)
          VALUES (112, 100, 'plans', 'text', 105, 3);
      INSERT INTO messages (id, channel_id, author_id, content) VALUES (1000, 110, 1, 'bonjour');
-     INSERT INTO messages (id, channel_id, author_id, content) VALUES (1001, 112, 1, 'plan du trimestre');";
+     INSERT INTO messages (id, channel_id, author_id, content) VALUES (1001, 112, 1, 'feuille de route');";
 
 fn scratch(name: &str) -> PathBuf {
     let stamp = std::time::SystemTime::now()

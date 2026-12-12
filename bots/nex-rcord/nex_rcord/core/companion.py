@@ -79,6 +79,7 @@ _KEEP_GAP = re.compile(r"\s+(?=k[hl]?\s*\d)|(?<=k)\s+(?=\d)|(?<=k[hl])\s+(?=\d)|
 _LINK = re.compile(r"https?://\S+", re.IGNORECASE)
 RECAP_COUNTS: Final = (20, 50, 100)
 RECAP_LINE_MAX: Final = 300
+SPOILER_LINE: Final = "[Spoiler]"
 RECAP_TRANSCRIPT_MAX: Final = 12_000
 Keep = Literal["high", "low"]
 Mode = Literal["normal", "advantage", "disadvantage"]
@@ -487,7 +488,7 @@ def transcript(messages: Iterable[Mapping[str, object]], names: Mapping[str, str
     written: list[str] = []
     for message in ordered:
         content = message.get("content")
-        text = " ".join(content.split()) if isinstance(content, str) else ""
+        text = SPOILER_LINE if message.get("spoiler") is True else " ".join(content.split()) if isinstance(content, str) else ""
         extras = len(_items(message.get("attachments"))) + len(_items(_fields(message.get("app")).get("embeds")))
         if not text and not extras:
             continue

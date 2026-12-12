@@ -172,7 +172,9 @@ class MenusCog:
         provider = self.store.settings(ctx.guild_id).translation_provider
         content = translatable_text(cast("Mapping[str, object]", message))
         hub = self.services.translation
-        if provider != "none" and provider in hub.available and content is not None:
+        if provider != "none" and provider in hub.available and message.get("spoiler") is True:
+            notice = ctx.t("translation.spoiler")
+        elif provider != "none" and provider in hub.available and content is not None:
             try:
                 translated = await hub.translate(provider, content, ctx.locale)
             except TranslationUnavailable:
