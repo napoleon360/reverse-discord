@@ -314,6 +314,23 @@ test("a failed or canceled entry gives back its whole text so the author can sch
   assert.doesNotMatch(settled, /disabled=\{[^}]*\}\s*data-testid="scheduled-copy"/);
 });
 
+function savedViewKeepsSpoilers(saved: string): void {
+  assert.match(saved, /\{@const spoiled = "spoiler" in message && message\.spoiler === true\}/);
+  assert.match(saved, /\{@const hiddenFile = file !== null && \(spoiled \|\| file\.spoiler === true\)\}/);
+  assert.match(saved, /\{hiddenFile \? "Fichier masqué" : file\.filename\}/);
+  assert.match(saved, /file === null \? "ce message" : hiddenFile \? "ce fichier" : file\.filename/);
+  const start = saved.indexOf("<RichMessage");
+  assert.match(saved.slice(start, saved.indexOf("/>", start)), /veiled=\{spoiled\}/);
+  assert.doesNotMatch(saved, /\{file\.filename\}<\/span>/);
+}
+
+test("a bookmarked spoiler stays veiled in the saved view and its file is not named", () => {
+  savedViewKeepsSpoilers(source("../src/components/SavedMessages.svelte"));
+  const attachments = source("../src/components/MessageAttachments.svelte");
+  assert.match(attachments, /`Retirer \$\{veiled\(attachment\) \? "le fichier masqué" : attachment\.filename\} des signets`/);
+  assert.match(attachments, /`Ajouter le fichier \$\{veiled\(attachment\) \? "masqué" : attachment\.filename\} aux signets`/);
+});
+
 test("an excerpt never names a lone spoiler file, as the message itself hides it", () => {
   assert.equal(filesExcerpt([{ filename: "fin-du-film.png", spoiler: true }]), "📎 Spoiler");
   assert.equal(filesExcerpt([{ filename: "affiche.png", spoiler: false }]), "📎 affiche.png");

@@ -385,8 +385,8 @@
           class:active={fileSaved}
           title={fileSaved ? "Retirer des signets" : "Ajouter le fichier aux signets"}
           aria-label={fileSaved
-            ? `Retirer ${attachment.filename} des signets`
-            : `Ajouter le fichier ${attachment.filename} aux signets`}
+            ? `Retirer ${veiled(attachment) ? "le fichier masqué" : attachment.filename} des signets`
+            : `Ajouter le fichier ${veiled(attachment) ? "masqué" : attachment.filename} aux signets`}
           aria-pressed={fileSaved}
           data-testid="save-file"
           onclick={() => onsave?.(attachment.id)}

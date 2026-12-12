@@ -116,13 +116,17 @@
         item.attachment_id === null
           ? null
           : ((message.attachments ?? []).find((entry) => entry.id === item.attachment_id) ?? null)}
+      {@const spoiled = "spoiler" in message && message.spoiler === true}
+      {@const hiddenFile = file !== null && (spoiled || file.spoiler === true)}
       <li data-testid="saved-item">
         <div class="meta">
           <span class="origin">
             <Icon name={item.kind === "dm" ? "at" : "hash"} size={12} />{origin(item)}
           </span>
           {#if file !== null}
-            <span class="file-tag"><Icon name="file" size={12} />{file.filename}</span>
+            <span class="file-tag" data-testid="saved-file">
+              <Icon name="file" size={12} />{hiddenFile ? "Fichier masqué" : file.filename}
+            </span>
           {/if}
           <button type="button" class="jump" data-testid="saved-jump" onclick={() => jump(item)}>
             Aller au message
@@ -131,7 +135,7 @@
             type="button"
             class="icon-button forget"
             title="Retirer"
-            aria-label={`Retirer ${file?.filename ?? "ce message"} des signets`}
+            aria-label={`Retirer ${file === null ? "ce message" : hiddenFile ? "ce fichier" : file.filename} des signets`}
             data-testid="saved-remove"
             onclick={() => void forget(item)}
           >
@@ -151,6 +155,7 @@
           embeds={file === null ? message.embeds : undefined}
           embedsSuppressed={message.embeds_suppressed === true}
           linkPreviews={$app.showEmbeds}
+          veiled={spoiled}
         />
       </li>
     {:else}
