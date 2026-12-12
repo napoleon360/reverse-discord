@@ -36,6 +36,7 @@
   const kind = $derived(channel?.kind ?? "text");
   const temporary = $derived(channel?.temp_voice_owner_id !== undefined || channel?.stage === true);
   const takesSpoiler = $derived(kind === "text" || kind === "forum" || kind === "media");
+  const takesSlowmode = $derived(kind === "text" || kind === "forum" || kind === "media");
   const title = $derived(
     kind === "category" ? "Modifier la catégorie" : kind === "voice" ? "Modifier le salon vocal" : "Modifier le salon",
   );
@@ -74,12 +75,14 @@
       if (topic.trim() !== (channel.topic ?? "")) {
         patch.topic = topic.trim();
       }
+      if (announcement !== (channel.is_announcement === true)) {
+        patch.is_announcement = announcement;
+      }
+    }
+    if (takesSlowmode) {
       const seconds = boundedSetting(slowmode, SLOWMODE_MAX);
       if (seconds !== (channel.slowmode_secs ?? 0)) {
         patch.slowmode_secs = seconds;
-      }
-      if (announcement !== (channel.is_announcement === true)) {
-        patch.is_announcement = announcement;
       }
     }
     if (takesSpoiler && spoilerDefault !== (channel.default_spoiler === true)) {
@@ -162,6 +165,8 @@
             data-testid="channel-edit-topic"
           ></textarea>
         </label>
+      {/if}
+      {#if takesSlowmode}
         <label class="entry">
           Mode lent
           <RcordSelect
@@ -171,9 +176,13 @@
           />
         </label>
         <p class="ui-hint">
-          Délai minimal entre deux messages d'un même membre. Les membres qui peuvent gérer les
-          salons ou les messages n'y sont pas soumis.
+          {kind === "text"
+            ? "Délai minimal entre deux messages d'un même membre."
+            : "Délai minimal entre deux publications ou réponses d'un même membre."}
+          Les membres qui peuvent gérer les salons ou les messages n'y sont pas soumis.
         </p>
+      {/if}
+      {#if kind === "text"}
         <RcordSwitch
           bind:checked={announcement}
           label="Salon d'annonces"

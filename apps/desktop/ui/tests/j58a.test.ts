@@ -291,6 +291,33 @@ test("a forwarded spoiler snapshot stays under one veil despite code fences and 
     },
   ]);
   assert.doesNotMatch(plainExcerpt(snapshot, 160), /héros|la fin/);
+  const tail = JSON.parse(JSON.stringify(parseMessage("||le héros meurt\\||", PLAIN_CONTEXT).blocks));
+  assert.deepEqual(tail, [{ kind: "paragraph", children: [{ kind: "spoiler", id: 1, children: [{ kind: "text", text: "le héros meurt\\" }] }] }]);
+});
+
+test("refusals of scheduling and media posts are explained by their own code, and slowmode by its delay", () => {
+  const store = source("../src/lib/store.ts");
+  const explainer = store.slice(store.indexOf("export function explain("), store.indexOf("export async function run<T>("));
+  assert.match(explainer, /CODE_FAILURES\[failure\.code \?\? 0\] \?\?\s*overrides\[failure\.code \?\? 0\] \?\?\s*overrides\[failure\.status\] \?\?/);
+  assert.match(explainer, /failure\.retryAfter === null \? STATUS_MESSAGES\[failure\.status\] : undefined/);
+  assert.match(source("../src/lib/scheduled.ts"), /attempt\(task, SCHEDULE_REFUSALS\)/);
+  assert.match(source("../src/lib/forum.ts"), /\}, FORUM_REFUSALS\);/);
+});
+
+test("an empty gallery announces its state outside the list of posts", () => {
+  const gallery = source("../src/components/MediaGalleryView.svelte");
+  assert.match(gallery, /role=\{ordered\.length > 0 \? "list" : undefined\}/);
+  const list = gallery.slice(gallery.indexOf('data-testid="media-grid"'), gallery.indexOf("{#if ordered.length === 0}"));
+  assert.doesNotMatch(list, /role="status"/);
+  assert.match(gallery, /\{#if ordered\.length === 0\}\s*<p class="empty" role="status" data-testid="media-empty">/);
+});
+
+test("forum and media channels take a slowmode from Modifier le salon", () => {
+  const edit = source("../src/components/ChannelEdit.svelte");
+  assert.match(edit, /const takesSlowmode = \$derived\(kind === "text" \|\| kind === "forum" \|\| kind === "media"\);/);
+  assert.match(edit, /if \(takesSlowmode\) \{\s*const seconds = boundedSetting\(slowmode, SLOWMODE_MAX\);/);
+  assert.match(edit, /\{#if takesSlowmode\}\s*<label class="entry">\s*Mode lent/);
+  assert.match(edit, /Délai minimal entre deux publications ou réponses d'un même membre\./);
 });
 
 test("a spoiler message received live stays veiled", () => {

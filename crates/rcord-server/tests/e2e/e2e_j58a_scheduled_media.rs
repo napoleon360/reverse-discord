@@ -1584,3 +1584,74 @@ async fn media_channels_require_a_picture_or_video_on_every_post() {
     );
     server.cleanup().await;
 }
+
+#[tokio::test]
+async fn media_channel_slowmode_spaces_out_posts_and_replies_of_a_member() {
+    let server = spawn_server("media-slowmode", 25).await;
+    let alice = server.register("alice_j58a_slow").await;
+    let bob = server.register("bob_j58a_slow").await;
+    let room = server.room(&alice, "Lenteur", &[&bob]).await;
+    let media = server
+        .channel(&alice, room.guild, "galerie-lente", "media")
+        .await;
+    let media_id = id_of(&media["id"]);
+    let (status, slowed) = server
+        .patch(
+            &format!("/channels/{media_id}"),
+            &alice,
+            json!({ "slowmode_secs": 30 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{slowed}");
+    assert_eq!(slowed["slowmode_secs"], 30);
+    let posts = format!("/channels/{media_id}/forum/posts");
+    let picture = png_bytes();
+    let mut images = Vec::new();
+    for name in ["premiere.png", "seconde.png"] {
+        let (status, image) = server
+            .upload(
+                &bob,
+                ("channel_id", media_id),
+                (name, "image/png", &picture),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{image}");
+        images.push(image);
+    }
+    let (status, first) = server
+        .post(
+            &posts,
+            &bob,
+            json!({ "title": "Première", "attachment_ids": [images[0]["id"]] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let (status, held) = server
+        .post(
+            &posts,
+            &bob,
+            json!({ "title": "Seconde", "attachment_ids": [images[1]["id"]] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{held}");
+    assert_eq!(held["code"], 40031, "{held}");
+    assert!(held["retry_after"].as_u64().unwrap_or(0) > 0, "{held}");
+    let thread = first["thread"]["id"].as_str().expect("thread id");
+    let (status, reply) = server
+        .post(
+            &format!("/threads/{thread}/messages"),
+            &bob,
+            json!({ "content": "Trop tôt" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{reply}");
+    let (status, owner_post) = server
+        .post(
+            &format!("/threads/{thread}/messages"),
+            &alice,
+            json!({ "content": "Les gestionnaires du salon n'attendent pas" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{owner_post}");
+    server.cleanup().await;
+}

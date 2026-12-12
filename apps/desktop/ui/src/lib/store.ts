@@ -4129,7 +4129,10 @@ export function sessionExpired(failure: unknown): boolean {
 export function explain(failure: unknown, overrides: Partial<Record<number, string>>): string {
   if (failure instanceof api.ApiError) {
     const specific =
-      CODE_FAILURES[failure.code ?? 0] ?? overrides[failure.status] ?? STATUS_MESSAGES[failure.status];
+      CODE_FAILURES[failure.code ?? 0] ??
+      overrides[failure.code ?? 0] ??
+      overrides[failure.status] ??
+      (failure.retryAfter === null ? STATUS_MESSAGES[failure.status] : undefined);
     if (specific !== undefined) {
       return specific;
     }

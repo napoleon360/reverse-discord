@@ -360,8 +360,8 @@
 
   <div
     class="grid"
-    role="list"
-    aria-label="Publications"
+    role={ordered.length > 0 ? "list" : undefined}
+    aria-label={ordered.length > 0 ? "Publications" : undefined}
     aria-busy={$forum.loading}
     data-testid="media-grid"
     bind:this={grid}
@@ -438,16 +438,17 @@
           </button>
         {/if}
       </div>
-    {:else}
-      <p class="empty" role="status" data-testid="media-empty">
-        {$forum.loading
-          ? "Chargement de la galerie…"
-          : $forum.filter.tags.length > 0
-            ? "Aucune publication ne porte ces tags."
-            : "Aucune publication pour le moment. Partagez la première image ou vidéo avec « Nouvelle publication »."}
-      </p>
     {/each}
   </div>
+  {#if ordered.length === 0}
+    <p class="empty" role="status" data-testid="media-empty">
+      {$forum.loading
+        ? "Chargement de la galerie…"
+        : $forum.filter.tags.length > 0
+          ? "Aucune publication ne porte ces tags."
+          : "Aucune publication pour le moment. Partagez la première image ou vidéo avec « Nouvelle publication »."}
+    </p>
+  {/if}
   {#if $forum.hasMore}
     <button type="button" class="button-quiet more" disabled={$forum.loading} onclick={() => void loadPosts(true)}>
       {$forum.loading ? "Chargement…" : "Afficher plus de publications"}
@@ -719,7 +720,6 @@
     color: var(--text-accent);
   }
   .empty {
-    grid-column: 1 / -1;
     margin: 24px 0;
     color: var(--text-muted);
     text-align: center;
