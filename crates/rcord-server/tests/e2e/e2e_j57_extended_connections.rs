@@ -1475,8 +1475,9 @@ async fn oauth_providers_link_with_exact_formats_and_column_sealed_tokens() {
     }
     let plaintext: (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM user_connections
-         WHERE access_token LIKE '%plaintext%' OR refresh_token LIKE '%plaintext%'",
+         WHERE access_token LIKE ?1 OR refresh_token LIKE ?1",
     )
+    .bind("%plaintext%")
     .fetch_one(&harness.state.db.pool)
     .await
     .expect("scan");

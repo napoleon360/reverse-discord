@@ -1170,8 +1170,9 @@ async fn github_flow_links_a_verified_account_with_pkce_and_sealed_tokens() {
     .expect("schema");
     assert_eq!(raw.len(), 1);
     let plaintext_rows: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM user_connections WHERE access_token LIKE '%plaintext%' OR refresh_token LIKE '%plaintext%'",
+        "SELECT COUNT(*) FROM user_connections WHERE access_token LIKE ?1 OR refresh_token LIKE ?1",
     )
+    .bind("%plaintext%")
     .fetch_one(&harness.state.db.pool)
     .await
     .expect("scan");
