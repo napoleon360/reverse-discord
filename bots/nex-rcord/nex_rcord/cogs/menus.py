@@ -137,7 +137,7 @@ class MenusCog:
             fields.append(Field(text(locale, "menus.message"), text(locale, "menus.message_gone", id=message_id)))
         else:
             fields.append(Field(text(locale, "menus.author"), f"<@{reported['author_id']}>", True))
-            excerpt = truncate(reported.get("content", "") or text(locale, "menus.no_text"), EXCERPT_MAX)
+            excerpt = text(locale, "menus.excerpt_spoiler") if reported.get("spoiler") is True else truncate(reported.get("content", "") or text(locale, "menus.no_text"), EXCERPT_MAX)
             fields.append(Field(text(locale, "menus.excerpt"), excerpt))
             fields.append(Field(text(locale, "menus.message"), f"`{message_id}`", True))
         embed = card(

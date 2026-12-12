@@ -263,6 +263,7 @@ class Message(TypedDict):
     mention_everyone: NotRequired[bool]
     thread_id: NotRequired[Snowflake]
     silent: NotRequired[bool]
+    spoiler: NotRequired[bool]
     author_bot: NotRequired[bool]
     app: NotRequired[AppMessage]
 

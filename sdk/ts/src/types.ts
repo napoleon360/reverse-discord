@@ -275,6 +275,7 @@ export interface Message {
   mention_everyone?: boolean;
   thread_id?: Snowflake;
   silent?: boolean;
+  spoiler?: boolean;
   expires_at?: number;
   author_bot?: boolean;
   app?: AppMessage;

@@ -128,6 +128,7 @@ class HistoryMessage:
     embeds: tuple[HistoryEmbed, ...] = ()
     attachments: tuple[str, ...] = ()
     edited: bool = False
+    spoiler: bool = False
 
 
 def _text(value: object) -> str:
@@ -161,6 +162,7 @@ def history_message(raw: Mapping[str, object]) -> HistoryMessage:
         tuple(embeds),
         tuple(names),
         bool(raw.get("edited")),
+        raw.get("spoiler") is True,
     )
 
 

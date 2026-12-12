@@ -28,6 +28,7 @@ class TranscriptMessage:
     embeds: tuple[TranscriptEmbed, ...] = ()
     attachments: tuple[str, ...] = ()
     edited: bool = False
+    spoiler: bool = False
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,7 @@ STYLE = (
     ".content{white-space:pre-wrap;word-break:break-word}"
     ".embed{border-left:4px solid #5865f2;background:#1f2229;border-radius:4px;padding:8px 12px;margin-top:6px}"
     ".embed b{display:block}.file{color:#c9cdd6;font-size:13px}"
+    "summary{cursor:pointer;color:#c9cdd6}"
     "footer{padding:16px 32px;color:#a3a9b6;font-size:13px}"
 )
 
@@ -86,6 +88,8 @@ def _message(entry: TranscriptMessage, t: Callable[..., str], locale: str) -> st
         f" · {esc(t('tickets.transcript_edited'))}" if entry.edited else "",
         "</div>",
     ]
+    if entry.spoiler:
+        parts.append(f"<details><summary>{esc(t('tickets.transcript_spoiler'))}</summary>")
     if entry.content:
         parts.append(f'<div class="content">{esc(entry.content[:CONTENT_MAX])}</div>')
     for embed in entry.embeds:
@@ -100,6 +104,8 @@ def _message(entry: TranscriptMessage, t: Callable[..., str], locale: str) -> st
             parts.append(f'<div class="embed">{"".join(inner)}</div>')
     for name in entry.attachments:
         parts.append(f'<div class="file">📎 {esc(name)}</div>')
+    if entry.spoiler:
+        parts.append("</details>")
     parts.append("</div></article>")
     return "".join(parts)
 

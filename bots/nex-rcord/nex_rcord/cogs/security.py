@@ -117,6 +117,7 @@ LIST_ACTIONS: tuple[str, ...] = ("ajouter", "retirer", "vider")
 EXEMPT_ACTIONS: tuple[str, ...] = ("ajouter", "retirer")
 YOUNG_ACTIONS: dict[str, str] = {"expulser": "kick", "quarantaine": "quarantine"}
 EXEMPT_KINDS = ("text", "forum", "media", "category", "voice", "stage")
+REVEALING_RULES = frozenset({"words", "links", "invites"})
 ON = chr(0x2705)
 OFF = chr(0x26D4)
 WARN_MARK = chr(0x26A0) + chr(0xFE0F)
@@ -215,7 +216,7 @@ class SecurityCog:
         if found is None:
             return Verdict.ALLOW
         config, hit = found
-        await self.enforce(guild_id, author_id, message["channel_id"], message["id"], thread_id is not None, config, hit, content)
+        await self.enforce(guild_id, author_id, message["channel_id"], message["id"], thread_id is not None, config, hit, content, spoiler=message.get("spoiler") is True)
         return Verdict.BLOCK
 
     async def edited(self, event: MessageEdit) -> None:
@@ -245,7 +246,7 @@ class SecurityCog:
         found = await self.evaluate(event.guild_id, author_id, event.channel_id, thread_id, event.content, configs, self.clock(), flood=False)
         if found is not None:
             config, hit = found
-            await self.enforce(event.guild_id, author_id, event.channel_id, event.message_id, thread_id is not None, config, hit, event.content)
+            await self.enforce(event.guild_id, author_id, event.channel_id, event.message_id, thread_id is not None, config, hit, event.content, spoiler=event.spoiler)
 
     async def evaluate(
         self,
@@ -321,7 +322,7 @@ class SecurityCog:
             return True
         return bool(held & set(self.store.settings(guild_id).moderator_roles))
 
-    async def enforce(self, guild_id: str, author_id: str, channel_id: str, message_id: str, in_thread: bool, config: RuleConfig, hit: Hit, content: str) -> None:
+    async def enforce(self, guild_id: str, author_id: str, channel_id: str, message_id: str, in_thread: bool, config: RuleConfig, hit: Hit, content: str, *, spoiler: bool = False) -> None:
         rule_name = self.text(guild_id, f"automod.rules.{config.rule}")
         reason = self.text(guild_id, "automod.reason", rule=rule_name)
         try:
@@ -339,8 +340,8 @@ class SecurityCog:
                 Field(self.text(guild_id, "automod.log_member"), f"<@{author_id}>", True),
                 Field(self.text(guild_id, "automod.log_channel"), f"<#{channel_id}>", True),
                 Field(self.text(guild_id, "automod.log_action"), applied, True),
-                Field(self.text(guild_id, "automod.log_detail"), truncate(hit.detail, 200)),
-                Field(self.text(guild_id, "automod.log_excerpt"), truncate(content, 900) or self.text(guild_id, "automod.log_empty")),
+                Field(self.text(guild_id, "automod.log_detail"), self.text(guild_id, "automod.log_spoiler") if spoiler and hit.rule in REVEALING_RULES else truncate(hit.detail, 200)),
+                Field(self.text(guild_id, "automod.log_excerpt"), self.text(guild_id, "automod.log_spoiler") if spoiler else truncate(content, 900) or self.text(guild_id, "automod.log_empty")),
             ]
             await self.sanctions.log_embed(guild_id, notice("warning", self.text(guild_id, "automod.log_title", rule=rule_name), fields=fields))
 

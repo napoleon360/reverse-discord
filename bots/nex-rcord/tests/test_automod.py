@@ -3,6 +3,7 @@ from __future__ import annotations
 import dataclasses
 import unittest
 from typing import Any, cast
+from unittest import mock
 
 from rcord_bot.models import Message
 
@@ -21,7 +22,7 @@ from nex_rcord.core.guilds import StoredMessage
 from nex_rcord.core.security_store import SecurityStore
 
 from .slash import Panels, Reply
-from .support import CATEGORY, CHIEF, GENERAL, GUILD, LOGS, MEMBER, MODERATOR, NESTED, OWNER, PRIVATE, THREAD_PARENT, VERIFY
+from .support import CATEGORY, CHIEF, GENERAL, GUILD, LOGS, MEMBER, MODERATOR, NESTED, OTHER, OWNER, PRIVATE, THREAD_PARENT, VERIFY
 
 
 def rule(name: str, **changes: object) -> RuleConfig:
@@ -100,6 +101,13 @@ class Engine(unittest.TestCase):
         self.assertIsNone(edit_event({"id": "77", "channel_id": GENERAL, "guild_id": GUILD, "content": "x", "edited": False}))
         self.assertIsNone(edit_event({"id": "77", "channel_id": GENERAL, "content": "x"}))
         self.assertIsNone(edit_event(["pas", "un", "objet"]))
+        self.assertFalse(decoded.spoiler)
+        veiled = edit_event({"id": "78", "channel_id": GENERAL, "guild_id": GUILD, "content": "fin", "edited": True, "spoiler": True})
+        assert veiled is not None
+        self.assertTrue(veiled.spoiler)
+        odd = edit_event({"id": "79", "channel_id": GENERAL, "guild_id": GUILD, "content": "fin", "edited": True, "spoiler": "oui"})
+        assert odd is not None
+        self.assertFalse(odd.spoiler)
 
 
 class Screening(unittest.IsolatedAsyncioTestCase):
@@ -135,6 +143,46 @@ class Screening(unittest.IsolatedAsyncioTestCase):
         self.world.clock.advance(30)
         await self.panels.events.tick()
         self.assertIn((GENERAL, notices[0].message_id), self.world.guilds.deleted)
+
+    def log_text(self) -> str:
+        return " ".join(str(cast("Any", embed).to_dict()) for post in self.world.sender.posts if post.channel_id == LOGS for embed in post.embeds)
+
+    async def test_the_log_of_a_spoiler_message_shows_neither_its_text_nor_what_matched(self) -> None:
+        self.enable("words", entries=("connard",))
+        self.enable("links")
+        veiled = cast("Message", {"id": "41001", "channel_id": GENERAL, "guild_id": GUILD, "author_id": MEMBER, "content": "le héros meurt, connard", "spoiler": True})
+        outcomes = await self.panels.pipeline.process(veiled)
+        self.assertTrue(any(outcome.status == "blocked" for outcome in outcomes))
+        self.assertIn((GENERAL, "41001"), self.world.guilds.deleted)
+        logged = self.log_text()
+        self.assertIn("Masqué : message d’un salon Spoiler", logged)
+        for secret in ("héros", "connard"):
+            self.assertNotIn(secret, logged)
+        self.world.sender.posts.clear()
+        self.world.clock.advance(60)
+        linked = cast("Message", {"id": "41002", "channel_id": GENERAL, "guild_id": GUILD, "author_id": OTHER, "content": "la fin sur https://fuite.example.net/fin", "spoiler": True})
+        await self.panels.pipeline.process(linked)
+        logged = self.log_text()
+        self.assertIn("Masqué : message d’un salon Spoiler", logged)
+        self.assertNotIn("fuite.example.net", logged)
+        self.world.sender.posts.clear()
+        self.world.clock.advance(60)
+        self.assertEqual(await self.say(MEMBER, "quel connard"), "blocked")
+        logged = self.log_text()
+        self.assertIn("quel connard", logged)
+        self.assertNotIn("Masqué", logged)
+
+    async def test_an_edited_spoiler_message_is_logged_without_its_text(self) -> None:
+        self.enable("words", entries=("connard",))
+        self.assertEqual(await self.say(MEMBER, "bonjour"), "allowed")
+        event = edit_event({"id": "40001", "channel_id": GENERAL, "guild_id": GUILD, "content": "le traître est un connard", "edited": True, "spoiler": True})
+        assert event is not None
+        await self.panels.events.message_edited(event)
+        self.assertIn((GENERAL, "40001"), self.world.guilds.deleted)
+        logged = self.log_text()
+        self.assertIn("Masqué : message d’un salon Spoiler", logged)
+        for secret in ("traître", "connard"):
+            self.assertNotIn(secret, logged)
 
     async def test_a_burst_of_blocked_messages_brings_a_single_sanction(self) -> None:
         self.enable("words", entries=("connard",), action="warn")
@@ -318,6 +366,36 @@ class BanPurge(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(reply.ephemeral)
         self.assertIn("2h", reply.text)
         self.assertEqual(self.banned_with(), [])
+
+
+class SpoilerReports(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.panels = Panels()
+        self.world = self.panels.world
+        self.world.store.update_settings(GUILD, log_channel_id=LOGS)
+
+    def tearDown(self) -> None:
+        self.panels.close()
+
+    async def report(self, reported: dict[str, Any]) -> str:
+        form = await self.panels.message_menu(OTHER, "Signaler au staff", reported)
+        self.assertEqual(form.kind, "modal")
+        with mock.patch.object(self.panels.bot.api, "message", mock.AsyncMock(return_value=reported)) as fetched:
+            sent = await self.panels.submit(OTHER, cast("str", form.body["custom_id"]), {"raison": "Divulgâcheur"})
+        fetched.assert_awaited_once_with(GENERAL, str(reported["id"]))
+        self.assertTrue(sent.ephemeral)
+        return " ".join(str(cast("Any", embed).to_dict()) for post in self.world.sender.posts if post.channel_id == LOGS for embed in post.embeds)
+
+    async def test_a_report_of_a_spoiler_message_keeps_its_text_out_of_the_logs(self) -> None:
+        logged = await self.report({"id": "42001", "channel_id": GENERAL, "guild_id": GUILD, "author_id": MEMBER, "content": "le héros meurt", "spoiler": True})
+        self.assertIn("Masqué : message d’un salon Spoiler, à lire dans son salon", logged)
+        self.assertIn("Divulgâcheur", logged)
+        self.assertIn("42001", logged)
+        self.assertNotIn("héros", logged)
+        self.world.sender.posts.clear()
+        logged = await self.report({"id": "42002", "channel_id": GENERAL, "guild_id": GUILD, "author_id": MEMBER, "content": "bonjour à tous"})
+        self.assertIn("bonjour à tous", logged)
+        self.assertNotIn("Masqué", logged)
 
 
 if __name__ == "__main__":

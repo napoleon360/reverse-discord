@@ -57,6 +57,7 @@ class MessageEdit:
     message_id: str
     content: str
     thread_id: str | None = None
+    spoiler: bool = False
 
 
 @dataclass(frozen=True)
@@ -115,7 +116,7 @@ def edit_event(payload: object) -> MessageEdit | None:
     content: object = data.get("content")
     if guild_id is None or channel_id is None or message_id is None or not isinstance(content, str) or data.get("edited") is False:
         return None
-    return MessageEdit(guild_id, channel_id, message_id, content, _text(data, "thread_id"))
+    return MessageEdit(guild_id, channel_id, message_id, content, _text(data, "thread_id"), data.get("spoiler") is True)
 
 
 def voice_event(payload: object) -> VoiceChange | None:

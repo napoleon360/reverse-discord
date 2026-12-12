@@ -583,6 +583,7 @@ class TicketsCog:
                     tuple(TranscriptEmbed(embed.title, embed.description, embed.fields) for embed in entry.embeds),
                     entry.attachments,
                     entry.edited,
+                    entry.spoiler,
                 )
             )
         return found, truncated

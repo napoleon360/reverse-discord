@@ -10,7 +10,7 @@ from rcord_bot.models import Message
 
 from nex_rcord.cogs.tickets import TicketsCog
 from nex_rcord.core.errors import InvalidArgument
-from nex_rcord.core.guilds import HistoryEmbed, HistoryMessage
+from nex_rcord.core.guilds import HistoryEmbed, HistoryMessage, history_message
 from nex_rcord.core.i18n import Catalog
 from nex_rcord.core.music_store import MusicStore, SavedTrack
 from nex_rcord.core.ticket_store import CATEGORIES_MAX, REOPEN_SECONDS, TicketStore
@@ -165,6 +165,27 @@ class Transcripts(unittest.TestCase):
         self.assertNotIn("http", document.split("<style>")[1].split("</style>")[0])
         empty = render_transcript(meta, [], t).decode("utf-8")
         self.assertIn("Aucun message dans ce ticket.", empty)
+
+    def test_a_spoiler_message_stays_folded_with_its_embeds_and_files(self) -> None:
+        catalog = Catalog.load()
+
+        def t(key: str, **values: object) -> str:
+            return catalog.text("fr", key, **values)
+
+        meta = TranscriptMeta("Serveur", "#0008", "Aide", "Camille", 1_800_000_000, 1_800_000_600, "Modo", None, None, None, "fr")
+        veiled = TranscriptMessage("1", MEMBER, "Camille", False, 1_800_000_000, "le héros meurt", (TranscriptEmbed("fin", "tout le monde", ()),), ("finale.png",), spoiler=True)
+        plain = TranscriptMessage("2", OTHER, "Modo", False, 1_800_000_010, "Nous regardons.")
+        document = render_transcript(meta, [veiled, plain], t).decode("utf-8")
+        opened = document.index("<details><summary>Spoiler : afficher le message</summary>")
+        closed = document.index("</details>")
+        for secret in ("le héros meurt", "tout le monde", "finale.png"):
+            self.assertTrue(opened < document.index(secret) < closed, secret)
+        self.assertGreater(document.index("Nous regardons."), closed)
+        self.assertEqual(document.count("<details>"), 1)
+        decoded = history_message({"id": "9", "author_id": MEMBER, "content": "fin", "spoiler": True})
+        self.assertTrue(decoded.spoiler)
+        self.assertFalse(history_message({"id": "9", "author_id": MEMBER, "content": "fin"}).spoiler)
+        self.assertFalse(history_message({"id": "9", "author_id": MEMBER, "content": "fin", "spoiler": "oui"}).spoiler)
 
 
 class TicketJourney(unittest.IsolatedAsyncioTestCase):
