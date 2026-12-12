@@ -46,6 +46,7 @@ pub mod security;
 pub mod social;
 pub mod soundboard;
 pub mod stage;
+pub mod super_reactions;
 pub mod system;
 pub mod template;
 pub mod thread;

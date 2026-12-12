@@ -152,6 +152,7 @@ SOUNDS = {
     "chat.message": synth("bubble", 260.0, 420.0, 0.08),
     "chat.mention": synth("pair", "E5", "A5", gap=0.06, length=0.2),
     "chat.vip": synth("phrase", ("A4", "E5", "A5"), 0.07, 0.34),
+    "chat.super_reaction": synth("phrase", ("C5", "E5", "G5"), 0.05, 0.3),
     "chat.reminder": synth("pair", "E5", "C5", gap=0.075, length=0.24),
     "ui.activity_invite": synth("phrase", ("C5", "E5", "G5"), 0.065, 0.32),
     "ui.error": synth("soft_error", "E4", "C4"),

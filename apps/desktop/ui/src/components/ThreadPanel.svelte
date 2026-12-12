@@ -303,8 +303,8 @@
               <GuildMessage
                 {message}
                 interactive={false}
-                onreact={(emoji) => void toggleThreadReaction(message, emoji)}
-                onreactors={(emoji) => threadReactors(message, emoji)}
+                onreact={(emoji, burst) => void toggleThreadReaction(message, emoji, burst)}
+                onreactors={(emoji, burst) => threadReactors(message, emoji, burst)}
                 onrefresh={() => refreshThreadAttachments(message)}
               />
               {#if mayDelete(message)}

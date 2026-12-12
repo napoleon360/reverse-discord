@@ -292,7 +292,7 @@ test("every sound stays under the cap of its class in both formats, read from th
   const dsp = readFileSync(new URL("../../../../tools/sounds/dsp.py", import.meta.url), "utf8");
   assert.ok(dsp.includes("FADE_IN_S = 0.005") && dsp.includes("FADE_OUT_S = 0.012") && dsp.includes("CUSTOM_FADE_S = 0.005"));
   const ids = Object.keys(SOUND_MANIFEST);
-  assert.equal(ids.length, 90);
+  assert.equal(ids.length, 91);
   for (const id of [...SHORT_SOUNDS, ...JINGLE_SOUNDS, ...Object.keys(CUSTOM_CAPS)]) {
     assert.ok(ids.includes(id), id);
   }

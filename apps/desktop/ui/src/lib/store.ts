@@ -201,6 +201,7 @@ import { evictedForWatch } from "./stageGrid";
 import { changedVolumeUsers, readUserVolumes, sameVolumes, volumesAtReady } from "./volumeSync";
 import { setStreamerSignal, streamer, streamerQuiet } from "./streamerMode";
 import { display } from "./displayPrefs";
+import { SUPER_LIMIT_CODE, holdsReaction, pulseSuperReaction, withReactionKind } from "./superReactions";
 import { NO_WHISPER, toggledTarget, whisperAfter } from "./whisper";
 import type { Whisper } from "./whisper";
 import {
@@ -613,6 +614,8 @@ let gatewayRenewedAt = 0;
 const REFRESH_LEAD_MS = 120_000;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 export const CODE_FAILURES: Readonly<Record<number, string>> = {
+  40140: "Vous avez atteint la limite horaire de Super Réactions : réessayez un peu plus tard",
+  40141: "Les Super Réactions ne sont pas disponibles ici",
   40056: "Nom réservé à rcord : choisissez-en un autre",
   40057: "Le Panneau Admin exige la double authentification",
   40058: "Confirmation par mot de passe ou code requise",
@@ -2164,7 +2167,16 @@ export function readReactions(value: unknown): ReactionSummary[] {
     const payload = record(entry);
     const emoji = text(payload?.emoji);
     if (payload !== null && emoji !== null && count(payload.count) > 0) {
-      listed.push({ emoji, count: count(payload.count), me: payload.me === true });
+      const details = record(payload.count_details);
+      const burst = details === null ? 0 : count(details.burst);
+      const normal = details === null ? count(payload.count) : count(details.normal);
+      listed.push({
+        emoji,
+        count: normal + burst,
+        me: payload.me === true,
+        me_burst: payload.me_burst === true,
+        count_details: { normal, burst },
+      });
     }
   }
   return listed;
@@ -4204,35 +4216,16 @@ export function findMessage(state: AppState, messageId: Id): Message | null {
   );
 }
 
-function withReaction(
-  reactions: ReactionSummary[] | undefined,
-  emoji: string,
-  added: boolean,
-  mine: boolean,
-): ReactionSummary[] {
-  const list = reactions ?? [];
-  const existing = list.find((entry) => entry.emoji === emoji);
-  if (added) {
-    if (existing === undefined) {
-      return [...list, { emoji, count: 1, me: mine }];
-    }
-    if (mine && existing.me) {
-      return list;
-    }
-    return list.map((entry) =>
-      entry.emoji === emoji ? { ...entry, count: entry.count + 1, me: entry.me || mine } : entry,
-    );
+export function celebrateSuperReaction(messageId: Id, emoji: string, mine: boolean, shown = true): void {
+  if (!shown) {
+    return;
   }
-  if (existing === undefined || (mine && !existing.me)) {
-    return list;
+  if (!calmBySystem && !calmByChoice) {
+    pulseSuperReaction(messageId, emoji);
   }
-  return list
-    .map((entry) =>
-      entry.emoji === emoji
-        ? { ...entry, count: entry.count - 1, me: mine ? false : entry.me }
-        : entry,
-    )
-    .filter((entry) => entry.count > 0);
+  if (!mine) {
+    playFx("chat.super_reaction");
+  }
 }
 
 function applyReaction(payload: Record<string, unknown>, added: boolean): void {
@@ -4242,10 +4235,16 @@ function applyReaction(payload: Record<string, unknown>, added: boolean): void {
   if (messageId === null || userId === null || emoji === null) {
     return;
   }
-  app.update((state) =>
-    patchMessage(state, messageId, (message) => ({
+  const burst = payload.burst === true;
+  const state = get(app);
+  const mine = userId === state.user?.id;
+  if (added && burst) {
+    celebrateSuperReaction(messageId, emoji, mine, state.messages.some((message) => message.id === messageId));
+  }
+  app.update((current) =>
+    patchMessage(current, messageId, (message) => ({
       ...message,
-      reactions: withReaction(message.reactions, emoji, added, userId === state.user?.id),
+      reactions: withReactionKind(message.reactions, emoji, burst, added, mine),
     })),
   );
 }
@@ -4575,10 +4574,16 @@ function applyDmReaction(payload: Record<string, unknown>, added: boolean): void
   if (messageId === null || userId === null || emoji === null) {
     return;
   }
-  app.update((state) =>
-    patchDmMessage(state, messageId, (message) => ({
+  const burst = payload.burst === true;
+  const state = get(app);
+  const mine = userId === state.user?.id;
+  if (added && burst) {
+    celebrateSuperReaction(messageId, emoji, mine, state.dmMessages.some((message) => message.id === messageId));
+  }
+  app.update((current) =>
+    patchDmMessage(current, messageId, (message) => ({
       ...message,
-      reactions: withReaction(message.reactions, emoji, added, userId === state.user?.id),
+      reactions: withReactionKind(message.reactions, emoji, burst, added, mine),
     })),
   );
 }
@@ -6837,19 +6842,38 @@ export function slowmodeOf(state: AppState, channelId: Id): number {
 
 
 
-export async function toggleReaction(messageId: Id, emoji: string): Promise<void> {
-  const target = findMessage(get(app), messageId);
+export function explainSuperRefusal(failure: unknown, guildId: Id | null): boolean {
+  if (!(failure instanceof api.ApiError) || failure.code !== SUPER_LIMIT_CODE) {
+    return false;
+  }
+  playFx("ui.error");
+  void import("./superQuota").then((loaded) => loaded.explainSuperLimit(guildId));
+  return true;
+}
+
+export async function toggleReaction(messageId: Id, emoji: string, burst = false): Promise<void> {
+  const state = get(app);
+  const target = findMessage(state, messageId);
   if (target === null) {
     return;
   }
-  const active = (target.reactions ?? []).some((entry) => entry.emoji === emoji && entry.me);
+  const active = holdsReaction(target.reactions, emoji, burst);
+  const guildId = state.activeGuildId;
   await run(async () => {
-    const reactions = active
-      ? await api.removeReaction(target.channel_id, messageId, emoji)
-      : await api.addReaction(target.channel_id, messageId, emoji);
-    app.update((state) =>
-      patchMessage(state, messageId, (message) => ({ ...message, reactions })),
-    );
+    try {
+      const reactions = readReactions(
+        active
+          ? await api.removeReaction(target.channel_id, messageId, emoji, burst)
+          : await api.addReaction(target.channel_id, messageId, emoji, burst),
+      );
+      app.update((current) =>
+        patchMessage(current, messageId, (message) => ({ ...message, reactions })),
+      );
+    } catch (failure) {
+      if (!explainSuperRefusal(failure, guildId)) {
+        throw failure;
+      }
+    }
   });
 }
 

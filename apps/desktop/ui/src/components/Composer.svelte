@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatField, previewMarkdown } from "../lib/formatAction";
   import { onDestroy, tick, untrack } from "svelte";
   import { ATTACHMENTS_PER_MESSAGE, MESSAGE_MAX_CHARS, emojiUrl, setUploadSpoiler } from "../lib/api";
   import type { Id, PollDraft, SendOptions, UploadTarget, VoiceNote } from "../lib/api";
@@ -126,6 +127,10 @@
   let ttlMenu = $state(false);
   let moreOpen = $state(false);
   let moreToggle = $state<HTMLButtonElement | undefined>(undefined);
+  const PHONE_QUERY = "(max-width: 767px)";
+  const COMPACT_WIDTH = 640;
+  let composerForm = $state<HTMLFormElement | null>(null);
+  let compact = $state(typeof matchMedia === "function" && matchMedia(PHONE_QUERY).matches);
   const extrasId = `composer-extras-${Math.random().toString(36).slice(2, 10)}`;
 
   function closeMore(): void {
@@ -932,6 +937,33 @@
   }
 
   $effect(() => {
+    const form = composerForm;
+    if (form === null || typeof ResizeObserver !== "function" || typeof matchMedia !== "function") {
+      return;
+    }
+    const phone = matchMedia(PHONE_QUERY);
+    let width = Number.POSITIVE_INFINITY;
+    const measure = (): void => {
+      const narrow = phone.matches || width <= COMPACT_WIDTH;
+      compact = narrow;
+      if (!narrow) {
+        moreOpen = false;
+      }
+    };
+    const observer = new ResizeObserver((entries) => {
+      width = entries[0]?.contentRect.width ?? width;
+      measure();
+    });
+    observer.observe(form);
+    phone.addEventListener("change", measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      phone.removeEventListener("change", measure);
+    };
+  });
+
+  $effect(() => {
     const key = targetKey;
     return () => {
       if (key !== "") {
@@ -1010,6 +1042,8 @@
 <form
   class="composer"
   class:dragging
+  class:compact
+  bind:this={composerForm}
   onsubmit={onSubmit}
   ondragenter={onDragOver}
   ondragover={onDragOver}
@@ -1085,6 +1119,11 @@
         canAttach={attachable}
         stickers={onsticker !== undefined}
         onfile={(file: File) => void sendFilesNow([file])}
+        onattach={(file: File) => {
+          addFiles([file]);
+          field?.focus();
+        }}
+        canQueue={uploads.length < ATTACHMENTS_PER_MESSAGE}
         onsticker={(stickerId: Id) => {
           gifOpen = false;
           void onsticker?.(stickerId);
@@ -1183,6 +1222,7 @@
       <Icon name="paperclip" size={20} />
     </button>
     <textarea
+      use:formatField
       bind:this={field}
       bind:value={content}
       {rows}
@@ -1220,8 +1260,8 @@
       bind:this={moreToggle}
       title="Plus d'actions"
       aria-label={schedulable
-        ? "Plus d'actions : emoji, GIF, message vocal, dessin, activité, sondage, programmation, silencieux, éphémère"
-        : "Plus d'actions : emoji, GIF, message vocal, dessin, activité, sondage, silencieux, éphémère"}
+        ? "Plus d'actions : emoji, GIF, aperçu, message vocal, dessin, activité, sondage, programmation, silencieux, éphémère"
+        : "Plus d'actions : emoji, GIF, aperçu, message vocal, dessin, activité, sondage, silencieux, éphémère"}
       aria-haspopup="true"
       aria-expanded={moreOpen}
       aria-controls={extrasId}
@@ -1270,6 +1310,22 @@
       }}
     >
       GIF
+    </button>
+    <button
+      type="button"
+      class="icon-button attach"
+      title="Aperçu du rendu Markdown"
+      aria-label="Afficher l'aperçu du rendu Markdown du message"
+      disabled={disabled}
+      data-testid="composer-preview"
+      onclick={() => {
+        moreOpen = false;
+        if (field !== undefined) {
+          previewMarkdown(field);
+        }
+      }}
+    >
+      <Icon name="eye" size={20} />
     </button>
     <button
       type="button"
@@ -1517,6 +1573,28 @@
   .more {
     display: none;
   }
+  .compact .more {
+    display: inline-flex;
+  }
+  .compact .extras {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 6px);
+    left: 0;
+    z-index: 5;
+    display: none;
+    flex-wrap: wrap;
+    gap: 4px;
+    box-sizing: border-box;
+    padding: 6px;
+    border: 1px solid var(--border-muted);
+    border-radius: 12px;
+    background-color: var(--bg-floating, var(--bg-input));
+    box-shadow: var(--shadow-md);
+  }
+  .compact .extras.open {
+    display: flex;
+  }
   .ttl {
     position: relative;
     display: flex;
@@ -1628,28 +1706,6 @@
       flex: none;
       width: 44px;
       height: 44px;
-    }
-    .more {
-      display: inline-flex;
-    }
-    .extras {
-      position: absolute;
-      right: 0;
-      bottom: calc(100% + 6px);
-      left: 0;
-      z-index: 5;
-      display: none;
-      flex-wrap: wrap;
-      gap: 4px;
-      box-sizing: border-box;
-      padding: 6px;
-      border: 1px solid var(--border-muted);
-      border-radius: 12px;
-      background-color: var(--bg-floating, var(--bg-input));
-      box-shadow: var(--shadow-md);
-    }
-    .extras.open {
-      display: flex;
     }
   }
 </style>

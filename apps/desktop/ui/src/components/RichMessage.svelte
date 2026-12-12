@@ -8,6 +8,8 @@
   import { animatedAvatarUrl } from "../lib/avatarPick";
   import type { Attachment, Embed, ForwardedMessage, Id, Poll, ReactionSummary, StickerItem } from "../lib/api";
   import { guardMaskedLink, openChatOverlay } from "../lib/chatOverlay";
+  import { chipKey, reactionChips, superPulses } from "../lib/superReactions";
+  import type { ReactionChip } from "../lib/superReactions";
   import type { ChatPlace } from "../lib/chatOverlay";
   import type { GuildEmojis } from "../lib/emoji";
   import { minuteClock } from "../lib/clock";
@@ -60,7 +62,7 @@
     onselectstart?: () => void;
     onselecttoggle?: () => void;
     onreport?: () => void;
-    onreact?: (emoji: string) => void;
+    onreact?: (emoji: string, burst: boolean) => void;
     onreply?: () => void;
     onpin?: () => void;
     onedit?: (content: string) => Promise<boolean>;
@@ -70,7 +72,7 @@
     oncontext?: (event: MouseEvent) => void;
     onauthorcontext?: (event: MouseEvent) => void;
     onjumpreply?: () => void;
-    onreactors?: (emoji: string) => Promise<ReactorList | null>;
+    onreactors?: (emoji: string, burst: boolean) => Promise<ReactorList | null>;
     onrefresh?: () => Promise<boolean>;
     onchannel?: (channelId: Id) => void;
     onmention?: (userId: Id, event: MouseEvent) => void;
@@ -103,6 +105,7 @@
     place?: ChatPlace | null;
     canModerate?: boolean;
     veiled?: boolean;
+    superGuildId?: Id | null;
   };
 
   type CustomReaction = { id: Id; name: string; animated: boolean };
@@ -192,6 +195,7 @@
     place = null,
     canModerate = false,
     veiled = false,
+    superGuildId = null,
   }: Props = $props();
 
   let unveiled = $state(false);
@@ -211,6 +215,23 @@
   let reveal = $state<{ source: string; ids: Record<number, boolean> }>({ source: "", ids: {} });
   let reactors = $state<Record<string, KnownReactors>>({});
   let hovered = $state<string | null>(null);
+  let burstColors = $state<Record<string, string>>({});
+  const chips = $derived(reactionChips(reactions));
+  const pulse = $derived($superPulses[id]);
+
+  $effect(() => {
+    const wanted = chips.filter((chip) => chip.burst && burstColors[chip.emoji] === undefined).map((chip) => chip.emoji);
+    if (wanted.length === 0) {
+      return;
+    }
+    void import("../lib/superColor").then(async (loaded) => {
+      for (const emoji of wanted) {
+        const custom = customReaction(emoji);
+        const color = await loaded.superColor(emoji, custom === null ? null : emojiUrl(custom.id, false));
+        burstColors = { ...burstColors, [emoji]: color };
+      }
+    }).catch(() => undefined);
+  });
   let hoverTimer: ReturnType<typeof setTimeout> | null = null;
 
   const parsed = $derived(parseMessage(content, context));
@@ -260,19 +281,19 @@
     onselectstart?.();
   }
 
-  function showReactions(emoji: string | null): void {
+  function showReactions(emoji: string | null, burst = false): void {
     if (place !== null) {
-      openChatOverlay({ kind: "reactions", place, messageId: id, emoji, moderate: canModerate });
+      openChatOverlay({ kind: "reactions", place, messageId: id, emoji, burst, moderate: canModerate });
     }
   }
 
-  function reactionMenu(event: MouseEvent, emoji: string): void {
+  function reactionMenu(event: MouseEvent, chip: ReactionChip): void {
     if (place === null) {
       return;
     }
     event.preventDefault();
     event.stopPropagation();
-    showReactions(emoji);
+    showReactions(chip.emoji, chip.burst);
   }
 
   function onPick(event: Event): void {
@@ -316,41 +337,48 @@
     }
   }
 
-  function reactionStamp(reaction: ReactionSummary): string {
-    return `${reaction.count}:${reaction.me}`;
+  function reactionStamp(chip: ReactionChip): string {
+    return `${chip.count}:${chip.mine}`;
   }
 
-  async function loadReactors(reaction: ReactionSummary): Promise<void> {
+  async function loadReactors(chip: ReactionChip): Promise<void> {
     if (onreactors === undefined) {
       return;
     }
-    const stamp = reactionStamp(reaction);
-    if (reactors[reaction.emoji]?.stamp === stamp) {
+    const key = chipKey(chip.emoji, chip.burst);
+    const stamp = reactionStamp(chip);
+    if (reactors[key]?.stamp === stamp) {
       return;
     }
-    reactors = { ...reactors, [reaction.emoji]: { stamp, count: reaction.count, names: null } };
-    const listed = await onreactors(reaction.emoji);
+    reactors = { ...reactors, [key]: { stamp, count: chip.count, names: null } };
+    const listed = await onreactors(chip.emoji, chip.burst);
     reactors = {
       ...reactors,
-      [reaction.emoji]: {
+      [key]: {
         stamp,
-        count: listed?.count ?? reaction.count,
+        count: listed?.count ?? chip.count,
         names: listed?.names ?? [],
       },
     };
   }
 
-  function reactorsLabel(reaction: ReactionSummary): string {
-    const known = reactors[reaction.emoji];
+  function chipCount(chip: ReactionChip): string {
+    const noun = chip.burst ? "Super Réaction" : "réaction";
+    return `${chip.count} ${noun}${chip.count > 1 ? "s" : ""}`;
+  }
+
+  function reactorsLabel(chip: ReactionChip): string {
+    const known = reactors[chipKey(chip.emoji, chip.burst)];
     if (known === undefined || known.names === null) {
       return "Chargement…";
     }
     if (known.names.length === 0) {
-      return `${reaction.count} réaction${reaction.count > 1 ? "s" : ""}`;
+      return chipCount(chip);
     }
     const hidden = Math.max(known.count - known.names.length, 0);
     const listed = known.names.join(", ");
-    return hidden === 0 ? listed : `${listed} et ${hidden} autre${hidden > 1 ? "s" : ""}`;
+    const names = hidden === 0 ? listed : `${listed} et ${hidden} autre${hidden > 1 ? "s" : ""}`;
+    return chip.burst ? `Super Réaction de ${names}` : names;
   }
 
   function clearHover(): void {
@@ -360,15 +388,15 @@
     }
   }
 
-  function hoverReaction(reaction: ReactionSummary): void {
+  function hoverReaction(chip: ReactionChip): void {
     if (onreactors === undefined) {
       return;
     }
     clearHover();
-    hovered = reaction.emoji;
+    hovered = chipKey(chip.emoji, chip.burst);
     hoverTimer = setTimeout(() => {
       hoverTimer = null;
-      void loadReactors(reaction);
+      void loadReactors(chip);
     }, HOVER_DELAY_MS);
   }
 
@@ -410,8 +438,8 @@
     }
   }
 
-  function react(emoji: string): void {
-    onreact?.(emoji);
+  function react(emoji: string, burst = false): void {
+    onreact?.(emoji, burst);
   }
 
   function startEdit(): void {
@@ -835,22 +863,25 @@
 
         {#if reactions.length > 0}
           <div class="reactions">
-            {#each reactions as reaction (reaction.emoji)}
-              {@const custom = customReaction(reaction.emoji)}
+            {#each chips as chip (chipKey(chip.emoji, chip.burst))}
+              {@const custom = customReaction(chip.emoji)}
               <span class="reaction-wrap">
                 <button
                   type="button"
                   class="reaction"
-                  class:mine={reaction.me}
-                  aria-pressed={reaction.me}
-                  aria-label={`${reactionLabel(reaction.emoji)} ${reaction.count} réaction${reaction.count > 1 ? "s" : ""}`}
-                  disabled={!canReact && !reaction.me}
-                  onclick={() => react(reaction.emoji)}
-                  onmouseenter={() => hoverReaction(reaction)}
+                  class:mine={chip.mine}
+                  class:super={chip.burst}
+                  style:--burst-color={chip.burst ? burstColors[chip.emoji] : undefined}
+                  aria-pressed={chip.mine}
+                  aria-label={`${reactionLabel(chip.emoji)} ${chipCount(chip)}`}
+                  data-testid={chip.burst ? "super-reaction" : undefined}
+                  disabled={!canReact && !chip.mine}
+                  onclick={() => react(chip.emoji, chip.burst)}
+                  onmouseenter={() => hoverReaction(chip)}
                   onmouseleave={leaveReaction}
-                  onfocus={() => hoverReaction(reaction)}
+                  onfocus={() => hoverReaction(chip)}
                   onblur={leaveReaction}
-                  oncontextmenu={(event) => reactionMenu(event, reaction.emoji)}
+                  oncontextmenu={(event) => reactionMenu(event, chip)}
                 >
                   {#if custom}
                     <img
@@ -860,12 +891,17 @@
                       loading="lazy"
                     />
                   {:else}
-                    <span aria-hidden="true">{reaction.emoji}</span>
+                    <span aria-hidden="true">{chip.emoji}</span>
                   {/if}
-                  <span class="count">{reaction.count}</span>
+                  <span class="count">{chip.count}</span>
+                  {#if chip.burst && pulse !== undefined && pulse.emoji === chip.emoji}
+                    {#key pulse.stamp}
+                      <span class="super-burst" aria-hidden="true" data-testid="super-burst"></span>
+                    {/key}
+                  {/if}
                 </button>
-                {#if hovered === reaction.emoji}
-                  <span class="reactors-tip" role="tooltip">{reactorsLabel(reaction)}</span>
+                {#if hovered === chipKey(chip.emoji, chip.burst)}
+                  <span class="reactors-tip" role="tooltip">{reactorsLabel(chip)}</span>
                 {/if}
               </span>
             {/each}
@@ -901,7 +937,9 @@
         {saved}
         {reactions}
         {reactionEmojis}
-        onreact={(emoji: string) => onreact?.(emoji)}
+        {superGuildId}
+        canSuper={canReact}
+        onreact={(emoji: string, burst: boolean) => onreact?.(emoji, burst)}
         onreply={onreply}
         onpin={onpin}
         onsave={onsave}
@@ -1304,6 +1342,44 @@
   .reaction.mine {
     border-color: var(--brand);
     background-color: var(--bg-accent-soft);
+  }
+  .reaction.super {
+    --burst-tint: var(--burst-color, var(--brand));
+    position: relative;
+    border-color: color-mix(in srgb, var(--burst-tint) 70%, var(--border-subtle));
+    background-color: color-mix(in srgb, var(--burst-tint) 14%, var(--bg-secondary));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--burst-tint) 35%, transparent);
+  }
+  .reaction.super.mine {
+    border-color: var(--burst-tint);
+    background-color: color-mix(in srgb, var(--burst-tint) 26%, var(--bg-secondary));
+  }
+  .super-burst {
+    position: absolute;
+    inset: -6px;
+    border: 2px solid var(--burst-tint);
+    border-radius: var(--radius-pill);
+    opacity: 0;
+    pointer-events: none;
+    animation: super-burst 250ms cubic-bezier(0.2, 0, 0, 1);
+  }
+  @keyframes super-burst {
+    from {
+      opacity: 0.9;
+      transform: scale(0.7);
+    }
+    to {
+      opacity: 0;
+      transform: scale(1.25);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .super-burst {
+      display: none;
+    }
+  }
+  :global(:root[data-rcord-motion="reduced"]) .super-burst {
+    display: none;
   }
   .reaction:disabled {
     cursor: default;

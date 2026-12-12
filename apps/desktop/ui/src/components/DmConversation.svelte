@@ -576,7 +576,7 @@
     officialBot={author?.official === true}
     badge={unencryptedInSecret(message, secret) ? UNENCRYPTED_BADGE : null}
     extra={noticeAction === undefined && card === undefined && !opaque && message.app === undefined ? undefined : noticeButton}
-    onreact={(emoji) => void toggleDmReaction(message.id, emoji)}
+    onreact={(emoji, burst) => void toggleDmReaction(message.id, emoji, burst)}
     onreply={() => setDmReplyTarget(message)}
     onpin={() => void toggleDmPin(message.id)}
     onedit={(content) => reviseDirectMessage(message.id, content)}
@@ -594,7 +594,7 @@
         void jumpToDmMessage(message.reply_to);
       }
     }}
-    onreactors={(emoji) => fetchDmReactors(message.id, emoji)}
+    onreactors={(emoji, burst) => fetchDmReactors(message.id, emoji, burst)}
     onrefresh={() => refreshDmAttachments(message.id)}
     onchannel={(channelId) => void openChannelLink(channelId)}
     onmention={(userId, event) => openProfile(userId, event.clientX, event.clientY, undefined, event.target as Element | null)}

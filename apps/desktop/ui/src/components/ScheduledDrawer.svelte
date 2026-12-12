@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatField } from "../lib/formatAction";
   import { untrack } from "svelte";
   import { focusTrap } from "../lib/a11y";
   import type { Id } from "../lib/api";
@@ -192,6 +193,7 @@
             <span class="place">{scheduledPlace($app, entry)}</span>
             {#if editing === entry.id}
               <textarea
+                use:formatField
                 class="ui-field"
                 rows="3"
                 aria-label="Texte du message programmé"

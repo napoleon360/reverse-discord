@@ -18,6 +18,7 @@
   } from "../lib/archiveExport";
   import type { ArchiveFormat, ArchiveMessage, ArchiveMeta } from "../lib/archiveExport";
   import { saveBlob } from "../lib/download";
+  import { reactionChips } from "../lib/superReactions";
   import { displayName } from "../lib/format";
   import type { ExportTarget } from "../lib/panels";
   import { app, editableContent, findUser } from "../lib/store";
@@ -165,9 +166,10 @@
         spoiler: file.spoiler === true,
         dataUri: null,
       })),
-      reactions: (raw.reactions ?? []).map((reaction) => ({
-        emoji: reactionLabel(reaction.emoji),
-        count: reaction.count,
+      reactions: reactionChips(raw.reactions ?? []).map((chip) => ({
+        emoji: reactionLabel(chip.emoji),
+        count: chip.count,
+        burst: chip.burst,
       })),
       spoiler: "spoiler" in raw && raw.spoiler === true,
     };

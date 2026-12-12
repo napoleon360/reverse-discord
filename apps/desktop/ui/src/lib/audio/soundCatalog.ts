@@ -53,6 +53,7 @@ export const SOUND_LABELS: Readonly<Record<SoundId, string>> = {
   "chat.mention": "Mention ou message privé prioritaire",
   "chat.vip": "Ami proche en « Ne pas déranger »",
   "chat.reminder": "Rappel arrivé à échéance",
+  "chat.super_reaction": "Super Réaction reçue sur un message affiché",
   "ui.activity_invite": "Invitation ou lancement d'Activité",
   "ui.error": "Action impossible",
   "game.lobby_join": "Un joueur rejoint la table",

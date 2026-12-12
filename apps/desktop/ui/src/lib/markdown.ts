@@ -368,6 +368,17 @@ function validSpan(source: string, start: number, close: number, delimiter: Deli
   return true;
 }
 
+function closingIndex(source: string, start: number, mark: string): number {
+  let close = source.indexOf(mark, start);
+  if (close === -1 || mark.length < 2) {
+    return close;
+  }
+  while (source[close + mark.length] === mark[0]) {
+    close += 1;
+  }
+  return close;
+}
+
 function matchDelimiter(
   source: string,
   index: number,
@@ -379,7 +390,7 @@ function matchDelimiter(
       continue;
     }
     const start = index + delimiter.mark.length;
-    const close = source.indexOf(delimiter.mark, start);
+    const close = closingIndex(source, start, delimiter.mark);
     if (close === -1 || !validSpan(source, start, close, delimiter)) {
       continue;
     }

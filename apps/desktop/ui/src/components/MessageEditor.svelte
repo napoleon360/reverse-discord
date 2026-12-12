@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatField } from "../lib/formatAction";
   import { onMount, untrack } from "svelte";
 
   type Props = {
@@ -54,6 +55,7 @@
 
 <form class="editor" onsubmit={onSubmit}>
   <textarea
+    use:formatField
     bind:this={field}
     bind:value={draft}
     maxlength="4000"

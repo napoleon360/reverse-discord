@@ -70,7 +70,7 @@ test("every catalogued sound has both files on disk, at the size the manifest re
   for (const line of ["SOUND_BYTES = 18_000", "CUSTOM_BYTES = 32_000", "LOOP_BYTES = 96_000"]) {
     assert.ok(builder.includes(line), line);
   }
-  assert.equal(IDS.length, 90);
+  assert.equal(IDS.length, 91);
   for (const id of IDS) {
     assert.match(id, /^[a-z0-9]+\.[a-z0-9_]+$/);
     const entry = SOUND_MANIFEST[id];

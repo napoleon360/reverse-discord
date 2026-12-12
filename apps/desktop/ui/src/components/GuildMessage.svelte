@@ -48,8 +48,8 @@
     message: Message;
     interactive?: boolean;
     highlighted?: boolean;
-    onreact?: (emoji: string) => void;
-    onreactors?: (emoji: string) => Promise<Reactors | null>;
+    onreact?: (emoji: string, burst: boolean) => void;
+    onreactors?: (emoji: string, burst: boolean) => Promise<Reactors | null>;
     onrefresh?: () => Promise<boolean>;
   };
 
@@ -226,7 +226,8 @@
   onselecttoggle={() => toggleSelected(message.id)}
   onreport={report}
   onpublish={publishable ? publish : undefined}
-  onreact={onreact ?? ((emoji) => void toggleReaction(message.id, emoji))}
+  onreact={onreact ?? ((emoji, burst) => void toggleReaction(message.id, emoji, burst))}
+  superGuildId={$app.activeGuildId}
   onreply={() => setReplyTarget(message)}
   onpin={() => void withActions((kit) => kit.togglePin(message.id), undefined)}
   onedit={(content) => withActions((kit) => kit.reviseMessage(message.id, content), false)}
@@ -240,7 +241,7 @@
     ? (event) => openContextMenu(event, { kind: "member", userId: message.author_id })
     : undefined}
   onjumpreply={jumpToReply}
-  onreactors={onreactors ?? ((emoji) => withActions((kit) => kit.fetchReactors(message.id, emoji), null))}
+  onreactors={onreactors ?? ((emoji, burst) => withActions((kit) => kit.fetchReactors(message.id, emoji, burst), null))}
   onrefresh={onrefresh ?? (() => withActions((kit) => kit.refreshAttachments(message.id), false))}
   onchannel={(channelId) => void openChannelLink(channelId)}
   onmention={(userId, event) => openProfile(userId, event.clientX, event.clientY, undefined, event.target as Element | null)}

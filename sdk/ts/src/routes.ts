@@ -314,8 +314,10 @@ export class RcordApi {
     return this.rest.delete<ReactionSummary[]>(`/channels/${snowflake(channelId)}/messages/${snowflake(messageId)}/reactions/${segment(emoji)}`);
   }
 
-  reactionUsers(channelId: Snowflake, messageId: Snowflake, emoji: string): Promise<ReactionUsers> {
-    return this.rest.get<ReactionUsers>(`/channels/${snowflake(channelId)}/messages/${snowflake(messageId)}/reactions/${segment(emoji)}`);
+  reactionUsers(channelId: Snowflake, messageId: Snowflake, emoji: string, options: { burst?: boolean } = {}): Promise<ReactionUsers> {
+    return this.rest.get<ReactionUsers>(`/channels/${snowflake(channelId)}/messages/${snowflake(messageId)}/reactions/${segment(emoji)}`, {
+      query: { burst: options.burst ? true : undefined },
+    });
   }
 
   reactions(channelId: Snowflake, messageId: Snowflake): Promise<ReactionUsers[]> {

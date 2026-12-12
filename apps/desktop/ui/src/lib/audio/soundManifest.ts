@@ -6,6 +6,7 @@ export const SOUND_MANIFEST = {
   "chat.mention": { webm: 3162, m4a: 2836, ms: 206, cap: 250, source: "synth/pair" },
   "chat.message": { webm: 1623, m4a: 1761, ms: 86, cap: 250, source: "synth/bubble" },
   "chat.reminder": { webm: 3410, m4a: 3165, ms: 246, cap: 450, source: "synth/pair" },
+  "chat.super_reaction": { webm: 4077, m4a: 3615, ms: 306, cap: 450, source: "synth/phrase" },
   "chat.vip": { webm: 4397, m4a: 3885, ms: 346, cap: 450, source: "synth/phrase" },
   "chess.capture": { webm: 2147, m4a: 1702, ms: 84, cap: 450, source: "synth/piece_capture" },
   "chess.castle": { webm: 3438, m4a: 3032, ms: 170, cap: 450, source: "synth/piece_castle" },

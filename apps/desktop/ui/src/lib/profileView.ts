@@ -43,7 +43,7 @@ export type ProfileDetails = {
 };
 
 export type BioSegment =
-  | { kind: "text" | "bold" | "italic" | "code" | "strike"; text: string }
+  | { kind: "text" | "bold" | "italic" | "underline" | "code" | "strike"; text: string }
   | { kind: "link"; text: string; href: string }
   | { kind: "break" };
 
@@ -327,8 +327,10 @@ function inline(line: string): BioSegment[] {
       segments.push({ kind: "text", text: line.slice(cursor, start) });
     }
     const [whole, bold, under, italic, soft, strike, code, link] = match;
-    if (bold !== undefined || under !== undefined) {
-      segments.push({ kind: "bold", text: bold ?? under ?? "" });
+    if (bold !== undefined) {
+      segments.push({ kind: "bold", text: bold });
+    } else if (under !== undefined) {
+      segments.push({ kind: "underline", text: under });
     } else if (italic !== undefined || soft !== undefined) {
       segments.push({ kind: "italic", text: italic ?? soft ?? "" });
     } else if (strike !== undefined) {
@@ -351,6 +353,39 @@ function inline(line: string): BioSegment[] {
     segments.push({ kind: "text", text: line.slice(cursor) });
   }
   return segments;
+}
+
+export function clipBioSegments(segments: readonly BioSegment[], limit: number): { segments: BioSegment[]; clipped: boolean } {
+  const kept: BioSegment[] = [];
+  let left = limit;
+  for (const segment of segments) {
+    if (segment.kind === "break") {
+      if (left <= 0) {
+        return { segments: kept, clipped: true };
+      }
+      kept.push(segment);
+      left -= 1;
+      continue;
+    }
+    const chars = Array.from(segment.text);
+    if (chars.length <= left) {
+      kept.push(segment);
+      left -= chars.length;
+      continue;
+    }
+    const cut = `${chars.slice(0, Math.max(left - 1, 0)).join("").trimEnd()}…`;
+    kept.push(segment.kind === "link" ? { kind: "text", text: cut } : { ...segment, text: cut });
+    return { segments: kept, clipped: true };
+  }
+  return { segments: kept, clipped: false };
+}
+
+export const BIO_POPOUT_CHARS = 190;
+
+export function clippedBio(bio: string, limit = BIO_POPOUT_CHARS): { text: string; segments: BioSegment[]; clipped: boolean } {
+  const kept = clipBioSegments(bioSegments(bio.trim()), limit);
+  const text = kept.segments.map((segment) => (segment.kind === "break" ? "\n" : segment.text)).join("");
+  return { text, segments: kept.segments, clipped: kept.clipped };
 }
 
 export function bioSegments(bio: string): BioSegment[] {

@@ -369,6 +369,8 @@ pub struct DmReactionEvent {
     pub message_id: MessageId,
     pub user_id: UserId,
     pub emoji: String,
+    #[serde(default)]
+    pub burst: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -416,7 +418,34 @@ pub struct ReactionSummary {
     pub emoji: String,
     pub count: u32,
     #[serde(default)]
+    pub count_details: ReactionCountDetails,
+    #[serde(default)]
     pub me: bool,
+    #[serde(default)]
+    pub me_burst: bool,
+}
+
+impl ReactionSummary {
+    pub fn normal(emoji: impl Into<String>, count: u32, me: bool) -> Self {
+        Self {
+            emoji: emoji.into(),
+            count,
+            count_details: ReactionCountDetails {
+                normal: count,
+                burst: 0,
+            },
+            me,
+            me_burst: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactionCountDetails {
+    #[serde(default)]
+    pub normal: u32,
+    #[serde(default)]
+    pub burst: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -424,6 +453,8 @@ pub struct ReactionUsers {
     pub emoji: String,
     pub count: u32,
     pub users: Vec<User>,
+    #[serde(default)]
+    pub burst: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -433,6 +464,8 @@ pub struct ReactionEvent {
     pub message_id: MessageId,
     pub user_id: UserId,
     pub emoji: String,
+    #[serde(default)]
+    pub burst: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1084,10 +1117,16 @@ mod tests {
                 message_id: MessageId::from_u64(5),
                 user_id: UserId::from_u64(7),
                 emoji: "👍".into(),
+                burst: true,
             })
             .expect("reaction json"),
-            json!({ "dm_id": "2", "message_id": "5", "user_id": "7", "emoji": "👍" })
+            json!({ "dm_id": "2", "message_id": "5", "user_id": "7", "emoji": "👍", "burst": true })
         );
+        let legacy_dm: DmReactionEvent = serde_json::from_value(
+            json!({ "dm_id": "2", "message_id": "5", "user_id": "7", "emoji": "👍" }),
+        )
+        .expect("reaction of an older server");
+        assert!(!legacy_dm.burst);
         assert_eq!(
             serde_json::to_value(DmPinsUpdateEvent {
                 dm_id: ChannelId::from_u64(2),
@@ -1138,11 +1177,11 @@ mod tests {
             emoji: "🎉".into(),
             count: 1,
             users: vec![User::named(UserId::from_u64(8), "bob")],
+            burst: true,
         };
-        assert_eq!(
-            serde_json::to_value(&users).expect("reaction users json")["users"][0]["id"],
-            "8"
-        );
+        let listed = serde_json::to_value(&users).expect("reaction users json");
+        assert_eq!(listed["users"][0]["id"], "8");
+        assert_eq!(listed["burst"], true);
         for event in [
             DM_MESSAGE_CREATE,
             DM_MESSAGE_UPDATE,
@@ -1163,6 +1202,7 @@ mod tests {
             message_id: MessageId::from_u64(3),
             user_id: UserId::from_u64(4),
             emoji: "👍".into(),
+            burst: false,
         };
         assert_eq!(
             serde_json::to_value(&reaction).expect("reaction json"),
@@ -1171,8 +1211,38 @@ mod tests {
                 "channel_id": "2",
                 "message_id": "3",
                 "user_id": "4",
-                "emoji": "👍"
+                "emoji": "👍",
+                "burst": false
             })
+        );
+        let summary = ReactionSummary {
+            emoji: "🎉".into(),
+            count: 3,
+            count_details: ReactionCountDetails {
+                normal: 2,
+                burst: 1,
+            },
+            me: false,
+            me_burst: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&summary).expect("summary json"),
+            json!({
+                "emoji": "🎉",
+                "count": 3,
+                "count_details": { "normal": 2, "burst": 1 },
+                "me": false,
+                "me_burst": true
+            })
+        );
+        let older: ReactionSummary =
+            serde_json::from_value(json!({ "emoji": "👍", "count": 2, "me": true }))
+                .expect("summary of an older server");
+        assert_eq!(older.count_details, ReactionCountDetails::default());
+        assert!(!older.me_burst);
+        assert_eq!(
+            ReactionSummary::normal("👍", 2, true).count_details.normal,
+            2
         );
         let speaking = VoiceSpeakingEvent {
             guild_id: Some(GuildId::from_u64(1)),

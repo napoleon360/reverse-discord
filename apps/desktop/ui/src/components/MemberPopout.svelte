@@ -15,14 +15,15 @@
   import { developerIdentifier, display } from "../lib/displayPrefs";
   import { OFFICIAL_AVATAR, accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
   import { sendQuickDm } from "../lib/memberPopout";
-  import { POPOUT_WIDTH, clippedBio, mutualSummary, placePopout, quickDmAllowed, quickDmReady, sheetMode, stackOf } from "../lib/popout";
+  import { POPOUT_WIDTH, mutualSummary, placePopout, quickDmAllowed, quickDmReady, sheetMode, stackOf } from "../lib/popout";
   import type { ModAction } from "../lib/popout";
   import { loadOwnProfile, loadProfileExtras } from "../lib/profileExtras";
   import type { Mutuals } from "../lib/profileExtras";
   import { openFullProfile } from "../lib/profileModal";
   import type { FullProfileTab } from "../lib/profileModal";
   import { profileFrozen } from "../lib/profileMotion";
-  import { readDetails, shownBadges } from "../lib/profileView";
+  import { clippedBio, readDetails, shownBadges } from "../lib/profileView";
+  import BioText from "./BioText.svelte";
   import { activeStatus } from "../lib/richPresence";
   import {
     acceptFriendRequest,
@@ -687,9 +688,9 @@
         </p>
       {/if}
 
-      {#if bio.text !== ""}
+      {#if bio.segments.length > 0}
         <p class="bio" data-testid="popout-bio">
-          {bio.text}
+          <BioText segments={bio.segments} />
           {#if bio.clipped}
             <button type="button" class="more-link" onclick={() => full()}>Voir plus</button>
           {/if}
@@ -1164,7 +1165,6 @@
     color: var(--pop-text);
     font-size: 0.875rem;
     line-height: 1.4;
-    white-space: pre-line;
     overflow-wrap: anywhere;
   }
   .bio.empty {

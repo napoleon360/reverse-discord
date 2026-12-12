@@ -23,6 +23,7 @@
       place={overlay.place}
       messageId={overlay.messageId}
       emoji={overlay.emoji}
+      burst={overlay.burst === true}
       moderate={overlay.moderate}
       onclose={close}
     />

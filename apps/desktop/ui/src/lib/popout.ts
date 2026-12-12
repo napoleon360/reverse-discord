@@ -70,14 +70,6 @@ export function quickDmReady(content: string, composing: boolean): boolean {
   return !composing && content.trim().length > 0 && content.length <= 2000;
 }
 
-export function clippedBio(bio: string, limit = 190): { text: string; clipped: boolean } {
-  const chars = Array.from(bio.trim());
-  if (chars.length <= limit) {
-    return { text: chars.join(""), clipped: false };
-  }
-  return { text: `${chars.slice(0, limit - 1).join("").trimEnd()}…`, clipped: true };
-}
-
 export type DmPeer = { self: boolean; system: boolean; bot: boolean; official: boolean; blocked: boolean };
 
 export function quickDmAllowed(peer: DmPeer): boolean {

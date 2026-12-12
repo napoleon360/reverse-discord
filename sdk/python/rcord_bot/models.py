@@ -218,16 +218,24 @@ class AppMessage(TypedDict, total=False):
     ephemeral: bool
 
 
+class ReactionCountDetails(TypedDict):
+    normal: int
+    burst: int
+
+
 class ReactionSummary(TypedDict):
     emoji: str
     count: int
+    count_details: NotRequired[ReactionCountDetails]
     me: NotRequired[bool]
+    me_burst: NotRequired[bool]
 
 
 class ReactionUsers(TypedDict):
     emoji: str
     count: int
     users: list[User]
+    burst: NotRequired[bool]
 
 
 class Attachment(TypedDict):

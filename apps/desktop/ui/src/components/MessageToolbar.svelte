@@ -6,6 +6,8 @@
   import { customToken } from "../lib/emoji";
   import type { GuildEmojis } from "../lib/emoji";
   import { loadQuickReactions, noteReaction, quickReactions } from "../lib/chatActions";
+  import type { SuperReactionQuota } from "../lib/apiExtra";
+  import { holdsReaction } from "../lib/superReactions";
   import Icon from "./Icon.svelte";
 
   type Props = {
@@ -20,7 +22,9 @@
     saved: boolean;
     reactions: readonly ReactionSummary[];
     reactionEmojis: readonly GuildEmojis[];
-    onreact?: (emoji: string) => void;
+    superGuildId?: Id | null;
+    canSuper?: boolean;
+    onreact?: (emoji: string, burst: boolean) => void;
     onreply?: () => void;
     onpin?: () => void;
     onsave?: (attachmentId: null) => void;
@@ -44,6 +48,8 @@
     saved,
     reactions,
     reactionEmojis,
+    superGuildId = null,
+    canSuper = false,
     onreact,
     onreply,
     onpin,
@@ -87,6 +93,11 @@
 
   let pickerOpen = $state(false);
   let confirmingDelete = $state(false);
+  let superMode = $state(false);
+  let quota = $state<SuperReactionQuota | null>(null);
+  let quotaText = $state("");
+  let quotaFailed = $state(false);
+  const superBlocked = $derived(quota !== null && (quota.limit === 0 || quota.remaining === 0));
 
   onMount(() => {
     void loadQuickReactions();
@@ -100,15 +111,52 @@
   }
 
   function mine(emoji: string): boolean {
-    return reactions.some((reaction) => reaction.emoji === emoji && reaction.me);
+    return holdsReaction(reactions, emoji, false);
   }
 
-  function react(emoji: string): void {
+  function react(emoji: string, burst = false): void {
     pickerOpen = false;
-    if (!mine(emoji)) {
+    if (!holdsReaction(reactions, emoji, burst)) {
       noteReaction(emoji);
     }
-    onreact?.(emoji);
+    onreact?.(emoji, burst);
+  }
+
+  async function refreshQuota(): Promise<void> {
+    quotaFailed = false;
+    quotaText = "Vérification de votre quota…";
+    try {
+      const loaded = await import("../lib/superQuota");
+      const fresh = await loaded.loadQuota(superGuildId);
+      quota = fresh;
+      quotaFailed = fresh === null;
+      quotaText = fresh === null ? "Quota indisponible hors ligne" : loaded.quotaSummary(fresh);
+    } catch {
+      quotaFailed = true;
+      quotaText = "Quota indisponible hors ligne";
+    }
+  }
+
+  function togglePicker(): void {
+    pickerOpen = !pickerOpen;
+    if (pickerOpen && superMode) {
+      void refreshQuota();
+    }
+  }
+
+  function toggleSuper(): void {
+    superMode = !superMode;
+    if (superMode) {
+      void refreshQuota();
+    }
+  }
+
+  function pick(emoji: string): void {
+    react(emoji, superMode && !superBlocked);
+  }
+
+  function emojiLabel(name: string): string {
+    return superMode && !superBlocked ? `Super Réaction avec ${name}` : `Réagir avec ${name}`;
   }
 
   function requestDelete(): void {
@@ -148,7 +196,7 @@
       title="Réagir"
       aria-label="Réagir avec un emoji"
       aria-expanded={pickerOpen}
-      onclick={() => (pickerOpen = !pickerOpen)}
+      onclick={togglePicker}
     >
       <Icon name="smile" size={18} />
     </button>
@@ -248,9 +296,26 @@
     </button>
   {/if}
   {#if pickerOpen}
-    <div class="picker" role="menu" aria-label="Choisir un emoji">
+    <div class="picker" class:super={superMode} role="menu" aria-label="Choisir un emoji">
+      {#if canSuper}
+        <button
+          type="button"
+          role="menuitemcheckbox"
+          class="super-toggle"
+          aria-checked={superMode}
+          title="Une réaction mise en valeur, animée chez les autres"
+          data-testid="super-toggle"
+          onclick={toggleSuper}
+        >
+          <Icon name="sparkle" size={16} />
+          <span class="super-name">Super Réaction</span>
+          {#if superMode}
+            <span class="super-quota" class:warn={superBlocked || quotaFailed} data-testid="super-quota">{quotaText}</span>
+          {/if}
+        </button>
+      {/if}
       {#each MORE_EMOJIS as emoji (emoji)}
-        <button type="button" role="menuitem" aria-label={`Réagir avec ${emoji}`} onclick={() => react(emoji)}>
+        <button type="button" role="menuitem" aria-label={emojiLabel(emoji)} onclick={() => pick(emoji)}>
           {emoji}
         </button>
       {/each}
@@ -260,9 +325,9 @@
             type="button"
             role="menuitem"
             title={`:${emoji.name}: — ${group.guild.name}`}
-            aria-label={`Réagir avec :${emoji.name}:`}
+            aria-label={emojiLabel(`:${emoji.name}:`)}
             data-testid={`react-${emoji.name}`}
-            onclick={() => react(customToken(emoji))}
+            onclick={() => pick(customToken(emoji))}
           >
             <img class="picker-emoji" src={emojiUrl(emoji.id, emoji.animated && !STILL_MOTION)} alt="" loading="lazy" />
           </button>
@@ -363,6 +428,47 @@
   .picker button:hover {
     background-color: var(--bg-selected);
     transform: scale(1.12);
+  }
+  .picker.super {
+    border-color: var(--brand);
+  }
+  .picker .super-toggle {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    width: 100%;
+    height: auto;
+    min-height: 34px;
+    padding: 6px 8px;
+    border: 1px solid var(--border-muted);
+    color: var(--text-normal);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-align: left;
+  }
+  .picker .super-toggle:hover {
+    transform: none;
+  }
+  .picker .super-toggle[aria-checked="true"] {
+    border-color: var(--brand);
+    background-color: var(--bg-accent-soft);
+    color: var(--text-accent);
+  }
+  .super-name {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .super-quota {
+    flex-basis: 100%;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  .super-quota.warn {
+    color: var(--text-warning);
   }
   .picker-emoji {
     width: 1.375rem;

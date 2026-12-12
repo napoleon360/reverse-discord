@@ -40,6 +40,7 @@
   import { joinCall } from "../lib/voiceDock";
   import ActivityCard from "./ActivityCard.svelte";
   import Icon from "./Icon.svelte";
+  import BioText from "./BioText.svelte";
   import RcordBadge from "./RcordBadge.svelte";
 
   type Props = { target: FullProfileTarget; onclose: () => void };
@@ -554,30 +555,14 @@
           {#if guildProfile?.bio}
             <section>
               <h3>Sur {guildName ?? "ce serveur"}</h3>
-              <p class="bio">{guildProfile.bio}</p>
+              <p class="bio"><BioText segments={bioSegments(guildProfile.bio)} /></p>
             </section>
           {/if}
           <section>
             <h3>À propos de moi</h3>
             {#if user?.bio}
               <p class="bio" data-testid="full-profile-bio">
-                {#each bioSegments(user.bio) as segment, index (index)}
-                  {#if segment.kind === "break"}
-                    <br />
-                  {:else if segment.kind === "bold"}
-                    <strong>{segment.text}</strong>
-                  {:else if segment.kind === "italic"}
-                    <em>{segment.text}</em>
-                  {:else if segment.kind === "strike"}
-                    <s>{segment.text}</s>
-                  {:else if segment.kind === "code"}
-                    <code>{segment.text}</code>
-                  {:else if segment.kind === "link"}
-                    <a href={segment.href} target="_blank" rel="noopener noreferrer">{segment.text}</a>
-                  {:else}
-                    {segment.text}
-                  {/if}
-                {/each}
+                <BioText segments={bioSegments(user.bio)} />
               </p>
             {:else}
               <p class="ui-empty">Aucune bio renseignée.</p>
@@ -972,14 +957,6 @@
     margin: 0;
     line-height: 1.45;
     overflow-wrap: anywhere;
-  }
-  .bio code {
-    padding: 0 4px;
-    border-radius: 4px;
-    background-color: var(--bg-secondary, rgb(0 0 0 / 30%));
-  }
-  .bio a {
-    color: var(--text-link, var(--text-accent));
   }
   .dates {
     flex-direction: row;

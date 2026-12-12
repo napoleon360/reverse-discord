@@ -7,6 +7,7 @@ import {
   GatewayConnection,
   Intents,
   Opcode,
+  RcordApi,
   RcordApiError,
   RestClient,
   SelectMenuBuilder,
@@ -134,6 +135,29 @@ test("the REST client retries a 429 and reports API errors with their code", asy
     return true;
   });
   assert.equal(calls[2]?.auth, null);
+});
+
+test("reaction users ask for super reactions only when told to", async () => {
+  const urls: string[] = [];
+  const api = new RcordApi(
+    new RestClient({
+      baseUrl: "http://127.0.0.1:3",
+      token: "secret",
+      fetch: async (url) => {
+        urls.push(url);
+        return new Response(JSON.stringify({ emoji: "🔥", count: 1, users: [], burst: urls.length > 1 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    }),
+  );
+  assert.equal((await api.reactionUsers("1", "2", "🔥")).burst, false);
+  assert.equal((await api.reactionUsers("1", "2", "🔥", { burst: true })).burst, true);
+  assert.deepEqual(
+    urls.map((url) => url.replace("http://127.0.0.1:3/api/v1", "")),
+    ["/channels/1/messages/2/reactions/%F0%9F%94%A5", "/channels/1/messages/2/reactions/%F0%9F%94%A5?burst=true"],
+  );
 });
 
 class FakeSocket extends EventTarget {

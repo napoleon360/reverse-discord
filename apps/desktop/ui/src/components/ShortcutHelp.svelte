@@ -46,6 +46,23 @@
       ],
     },
     {
+      title: "Mise en forme (avec du texte sélectionné)",
+      items: [
+        { keys: ["Ctrl", "B"], action: "Gras" },
+        { keys: ["Ctrl", "I"], action: "Italique" },
+        { keys: ["Ctrl", "U"], action: "Souligné" },
+        { keys: ["Ctrl", "Maj", "X"], action: "Barré" },
+        { keys: ["Ctrl", "E"], action: "Code en ligne" },
+        { keys: ["Ctrl", "Maj", "E"], action: "Bloc de code" },
+        { keys: ["Ctrl", "Maj", "."], action: "Citation" },
+        { keys: ["Ctrl", "Maj", "S"], action: "Spoiler" },
+        { keys: ["Ctrl", "K"], action: "Lien masqué avec texte et adresse" },
+        { keys: ["Alt", "F10"], action: "Aller dans la barre de mise en forme ; Échap pour revenir au texte" },
+        { keys: ["Ctrl", "Z"], action: "Annuler la dernière mise en forme (Ctrl+Y pour la rétablir)" },
+        { keys: ["Ctrl", "Maj", "V"], action: "Coller tel quel : les caractères Markdown collés restent du texte" },
+      ],
+    },
+    {
       title: "Palette de navigation",
       items: [
         { keys: ["Flèche haut", "Flèche bas"], action: "Choisir une destination" },

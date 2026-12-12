@@ -1,9 +1,10 @@
 use super::messages::{map_message, MessageRow, MESSAGE_COLUMNS};
 use super::users::{map_user, UserRow};
 use super::{begin_immediate, id_list};
-use rcord_proto::ids::{ChannelId, MessageId, UserId};
+use rcord_proto::ids::{ChannelId, GuildId, MessageId, UserId};
 use rcord_proto::rest::{Message, User};
-use rcord_proto::social::{DmMessage, ReactionSummary};
+use rcord_proto::social::{DmMessage, ReactionCountDetails, ReactionSummary};
+use rcord_proto::super_reactions::SUPER_REACTION_WINDOW_SECS;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 
@@ -51,6 +52,23 @@ pub enum AddOutcome {
     Added,
     AlreadyPresent,
     TooManyEmojis,
+    LimitReached,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BurstAllowance {
+    pub now: i64,
+    pub instance_limit: u32,
+    pub guild_id: Option<GuildId>,
+    pub guild_limit: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BurstUsage {
+    pub instance_used: u32,
+    pub instance_oldest: Option<i64>,
+    pub guild_used: u32,
+    pub guild_oldest: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,15 +79,83 @@ pub enum PinOutcome {
     Missing,
 }
 
+fn count_of(value: i64) -> u32 {
+    u32::try_from(value.max(0)).unwrap_or(u32::MAX)
+}
+
+async fn usage_in<'c, E>(
+    executor: E,
+    user_id: UserId,
+    guild_id: Option<GuildId>,
+    since: i64,
+) -> sqlx::Result<BurstUsage>
+where
+    E: sqlx::Executor<'c, Database = sqlx::Sqlite>,
+{
+    let (instance_used, instance_oldest, guild_used, guild_oldest) =
+        sqlx::query_as::<_, (i64, Option<i64>, i64, Option<i64>)>(
+            "SELECT COUNT(*), MIN(used_at),
+                    COALESCE(SUM(guild_id IS ?2 AND ?2 IS NOT NULL), 0),
+                    MIN(CASE WHEN guild_id IS ?2 AND ?2 IS NOT NULL THEN used_at END)
+             FROM super_reaction_uses
+             WHERE user_id = ?1 AND used_at > ?3",
+        )
+        .bind(user_id.as_u64() as i64)
+        .bind(guild_id.map(|id| id.as_u64() as i64))
+        .bind(since)
+        .fetch_one(executor)
+        .await?;
+    Ok(BurstUsage {
+        instance_used: count_of(instance_used),
+        instance_oldest,
+        guild_used: count_of(guild_used),
+        guild_oldest,
+    })
+}
+
+pub async fn purge_burst_uses(pool: &SqlitePool, now: i64) -> sqlx::Result<u64> {
+    Ok(
+        sqlx::query("DELETE FROM super_reaction_uses WHERE used_at <= ?")
+            .bind(now - SUPER_REACTION_WINDOW_SECS)
+            .execute(pool)
+            .await?
+            .rows_affected(),
+    )
+}
+
+pub async fn burst_usage(
+    pool: &SqlitePool,
+    user_id: UserId,
+    guild_id: Option<GuildId>,
+    now: i64,
+) -> sqlx::Result<BurstUsage> {
+    usage_in(pool, user_id, guild_id, now - SUPER_REACTION_WINDOW_SECS).await
+}
+
 pub async fn add(
     pool: &SqlitePool,
     board: Board,
     message_id: MessageId,
     user_id: UserId,
     emoji: &str,
+    burst: Option<BurstAllowance>,
 ) -> sqlx::Result<AddOutcome> {
     let table = board.reactions();
     let mut tx = begin_immediate(pool).await?;
+    let present = sqlx::query_as::<_, (i64,)>(&format!(
+        "SELECT 1 FROM {table} WHERE message_id = ? AND user_id = ? AND emoji = ? AND burst = ?"
+    ))
+    .bind(message_id.as_u64() as i64)
+    .bind(user_id.as_u64() as i64)
+    .bind(emoji)
+    .bind(burst.is_some())
+    .fetch_optional(&mut *tx)
+    .await?
+    .is_some();
+    if present {
+        tx.rollback().await?;
+        return Ok(AddOutcome::AlreadyPresent);
+    }
     let known = sqlx::query_as::<_, (i64,)>(&format!(
         "SELECT user_id FROM {table} WHERE message_id = ? AND emoji = ? LIMIT 1"
     ))
@@ -90,21 +176,41 @@ pub async fn add(
             return Ok(AddOutcome::TooManyEmojis);
         }
     }
-    let inserted = sqlx::query(&format!(
-        "INSERT OR IGNORE INTO {table} (message_id, user_id, emoji) VALUES (?, ?, ?)"
+    if let Some(allowance) = burst {
+        let since = allowance.now - SUPER_REACTION_WINDOW_SECS;
+        let usage = usage_in(&mut *tx, user_id, allowance.guild_id, since).await?;
+        let guild_full = allowance
+            .guild_limit
+            .is_some_and(|limit| allowance.guild_id.is_some() && usage.guild_used >= limit);
+        if usage.instance_used >= allowance.instance_limit || guild_full {
+            tx.rollback().await?;
+            return Ok(AddOutcome::LimitReached);
+        }
+        sqlx::query("DELETE FROM super_reaction_uses WHERE user_id = ? AND used_at <= ?")
+            .bind(user_id.as_u64() as i64)
+            .bind(since)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO super_reaction_uses (user_id, guild_id, used_at) VALUES (?, ?, ?)",
+        )
+        .bind(user_id.as_u64() as i64)
+        .bind(allowance.guild_id.map(|id| id.as_u64() as i64))
+        .bind(allowance.now)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query(&format!(
+        "INSERT INTO {table} (message_id, user_id, emoji, burst) VALUES (?, ?, ?, ?)"
     ))
     .bind(message_id.as_u64() as i64)
     .bind(user_id.as_u64() as i64)
     .bind(emoji)
+    .bind(burst.is_some())
     .execute(&mut *tx)
-    .await?
-    .rows_affected();
+    .await?;
     tx.commit().await?;
-    Ok(if inserted == 1 {
-        AddOutcome::Added
-    } else {
-        AddOutcome::AlreadyPresent
-    })
+    Ok(AddOutcome::Added)
 }
 
 pub async fn remove(
@@ -113,17 +219,73 @@ pub async fn remove(
     message_id: MessageId,
     user_id: UserId,
     emoji: &str,
+    burst: bool,
 ) -> sqlx::Result<bool> {
     let table = board.reactions();
     let deleted = sqlx::query(&format!(
-        "DELETE FROM {table} WHERE message_id = ? AND user_id = ? AND emoji = ?"
+        "DELETE FROM {table} WHERE message_id = ? AND user_id = ? AND emoji = ? AND burst = ?"
     ))
     .bind(message_id.as_u64() as i64)
     .bind(user_id.as_u64() as i64)
     .bind(emoji)
+    .bind(burst)
     .execute(pool)
     .await?;
     Ok(deleted.rows_affected() > 0)
+}
+
+pub async fn kinds_held(
+    pool: &SqlitePool,
+    board: Board,
+    message_id: MessageId,
+    user_id: UserId,
+    emoji: &str,
+) -> sqlx::Result<u32> {
+    let table = board.reactions();
+    let (held,) = sqlx::query_as::<_, (i64,)>(&format!(
+        "SELECT COUNT(*) FROM {table} WHERE message_id = ? AND user_id = ? AND emoji = ?"
+    ))
+    .bind(message_id.as_u64() as i64)
+    .bind(user_id.as_u64() as i64)
+    .bind(emoji)
+    .fetch_one(pool)
+    .await?;
+    Ok(count_of(held))
+}
+
+pub async fn guild_burst_limit(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Option<u32>> {
+    let stored = sqlx::query_as::<_, (i64,)>(
+        "SELECT per_hour FROM guild_super_reactions WHERE guild_id = ?",
+    )
+    .bind(guild_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(stored.map(|(per_hour,)| count_of(per_hour)))
+}
+
+pub async fn set_guild_burst_limit(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    per_hour: Option<u32>,
+) -> sqlx::Result<bool> {
+    let changed = match per_hour {
+        Some(value) => sqlx::query(
+            "INSERT INTO guild_super_reactions (guild_id, per_hour) VALUES (?, ?)
+             ON CONFLICT (guild_id) DO UPDATE SET per_hour = excluded.per_hour
+             WHERE per_hour <> excluded.per_hour",
+        )
+        .bind(guild_id.as_u64() as i64)
+        .bind(i64::from(value))
+        .execute(pool)
+        .await?
+        .rows_affected(),
+        None => sqlx::query("DELETE FROM guild_super_reactions WHERE guild_id = ?")
+            .bind(guild_id.as_u64() as i64)
+            .execute(pool)
+            .await?
+            .rows_affected(),
+    };
+    Ok(changed > 0)
 }
 
 pub async fn summaries(
@@ -137,10 +299,11 @@ pub async fn summaries(
         return Ok(grouped);
     }
     let table = board.reactions();
-    let rows = sqlx::query_as::<_, (i64, String, i64, i64)>(&format!(
-        "SELECT r.message_id, r.emoji, COUNT(*), MAX(r.user_id = ?)
+    let rows = sqlx::query_as::<_, (i64, String, i64, i64, i64, i64)>(&format!(
+        "SELECT r.message_id, r.emoji, SUM(r.burst = 0), SUM(r.burst = 1),
+                MAX(r.user_id = ?1 AND r.burst = 0), MAX(r.user_id = ?1 AND r.burst = 1)
          FROM {table} r
-         WHERE r.message_id IN (SELECT value FROM json_each(?))
+         WHERE r.message_id IN (SELECT value FROM json_each(?2))
          GROUP BY r.message_id, r.emoji
          ORDER BY r.message_id, MIN(r.rowid)"
     ))
@@ -148,14 +311,20 @@ pub async fn summaries(
     .bind(id_list(message_ids))
     .fetch_all(pool)
     .await?;
-    for (message_id, emoji, count, mine) in rows {
+    for (message_id, emoji, normal, burst, mine, mine_burst) in rows {
+        let count_details = ReactionCountDetails {
+            normal: count_of(normal),
+            burst: count_of(burst),
+        };
         grouped
             .entry(MessageId::from_u64(message_id as u64))
             .or_default()
             .push(ReactionSummary {
                 emoji,
-                count: u32::try_from(count).unwrap_or(u32::MAX),
+                count: count_details.normal.saturating_add(count_details.burst),
+                count_details,
                 me: mine != 0,
+                me_burst: mine_burst != 0,
             });
     }
     Ok(grouped)
@@ -192,26 +361,29 @@ pub async fn users(
     board: Board,
     message_id: MessageId,
     emoji: &str,
+    burst: bool,
     limit: i64,
 ) -> sqlx::Result<(u32, Vec<User>)> {
     let table = board.reactions();
     let (count,) = sqlx::query_as::<_, (i64,)>(&format!(
-        "SELECT COUNT(*) FROM {table} WHERE message_id = ? AND emoji = ?"
+        "SELECT COUNT(*) FROM {table} WHERE message_id = ? AND emoji = ? AND burst = ?"
     ))
     .bind(message_id.as_u64() as i64)
     .bind(emoji)
+    .bind(burst)
     .fetch_one(pool)
     .await?;
     let rows = sqlx::query_as::<_, UserRow>(&format!(
         "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot + 2 * u.is_official, u.is_system
          FROM {table} r
          JOIN users u ON u.id = r.user_id
-         WHERE r.message_id = ? AND r.emoji = ?
+         WHERE r.message_id = ? AND r.emoji = ? AND r.burst = ?
          ORDER BY r.rowid
          LIMIT ?"
     ))
     .bind(message_id.as_u64() as i64)
     .bind(emoji)
+    .bind(burst)
     .bind(limit)
     .fetch_all(pool)
     .await?;

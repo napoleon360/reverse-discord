@@ -65,6 +65,7 @@ toute la durée d’un son plus court.
 | `chat.mention` | synth/pair (E5, A5) | 206 ms | 250 ms |
 | `chat.message` | synth/bubble (260.0, 420.0, 0.08) | 86 ms | 250 ms |
 | `chat.reminder` | synth/pair (E5, C5) | 246 ms | 450 ms |
+| `chat.super_reaction` | synth/phrase (C5–E5–G5, 0.05, 0.3) | 306 ms | 450 ms |
 | `chat.vip` | synth/phrase (A4–E5–A5, 0.07, 0.34) | 346 ms | 450 ms |
 | `chess.capture` | synth/piece_capture | 84 ms | 450 ms |
 | `chess.castle` | synth/piece_castle | 170 ms | 450 ms |

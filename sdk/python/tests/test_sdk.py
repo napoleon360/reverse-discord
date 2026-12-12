@@ -22,6 +22,7 @@ from rcord_bot import (
     GatewayFatalError,
     Intents,
     Opcode,
+    RcordApi,
     RcordApiError,
     RestClient,
     SelectMenu,
@@ -277,6 +278,21 @@ class RestTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.status, 400)
         self.assertEqual(raised.exception.code, 40047)
         self.assertNotIn("Authorization", calls[2][2])
+
+    async def test_reaction_users_ask_for_super_reactions_only_when_told_to(self) -> None:
+        urls: list[str] = []
+
+        def transport(method: str, url: str, data: bytes | None, headers: dict[str, str], timeout: float) -> tuple[int, dict[str, str], str]:
+            urls.append(url)
+            return 200, {"content-type": "application/json"}, json.dumps({"emoji": "🔥", "count": 1, "users": [], "burst": len(urls) > 1})
+
+        api = RcordApi(RestClient("http://127.0.0.1:3", "secret", transport=transport))
+        self.assertFalse((await api.reaction_users("1", "2", "🔥")).get("burst"))
+        self.assertTrue((await api.reaction_users("1", "2", "🔥", burst=True)).get("burst"))
+        self.assertEqual(
+            [url.replace("http://127.0.0.1:3/api/v1", "") for url in urls],
+            ["/channels/1/messages/2/reactions/%F0%9F%94%A5", "/channels/1/messages/2/reactions/%F0%9F%94%A5?burst=true"],
+        )
 
 
 

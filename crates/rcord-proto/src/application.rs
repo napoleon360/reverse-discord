@@ -121,7 +121,10 @@ pub fn event_gate(event: &str) -> EventGate {
         | "FORUM_UPDATE"
         | "FORUM_POST_UPDATE"
         | "GUILD_SCREENING_UPDATE"
-        | crate::onboarding::GUILD_ONBOARDING_UPDATE => EventGate::Intent(Intents::GUILDS),
+        | crate::onboarding::GUILD_ONBOARDING_UPDATE
+        | crate::super_reactions::GUILD_SUPER_REACTIONS_UPDATE => {
+            EventGate::Intent(Intents::GUILDS)
+        }
         "GUILD_MEMBER_ADD"
         | "GUILD_MEMBER_UPDATE"
         | "GUILD_MEMBER_REMOVE"
@@ -1091,6 +1094,7 @@ mod tests {
             crate::scheduled::SCHEDULED_MESSAGE_CREATE,
             crate::scheduled::SCHEDULED_MESSAGE_UPDATE,
             crate::scheduled::SCHEDULED_MESSAGE_DELETE,
+            crate::super_reactions::GUILD_SUPER_REACTIONS_UPDATE,
         ] {
             assert_ne!(event_gate(constant), EventGate::Unclassified, "{constant}");
         }

@@ -13,6 +13,7 @@
     place: ChatPlace;
     messageId: Id;
     emoji: string | null;
+    burst?: boolean;
     moderate: boolean;
     onclose: () => void;
   };
@@ -26,19 +27,34 @@
 
   let listed = $state<ReactionUsers[] | null>(null);
   let chosen = $state<string | null>(untrack(() => props.emoji));
+  let superKind = $state(untrack(() => props.burst === true));
   let failure = $state<string | null>(null);
   let confirming = $state(false);
   let busy = $state(false);
 
-  const current = $derived(listed?.find((entry) => entry.emoji === chosen) ?? listed?.[0] ?? null);
+  const shown = $derived((listed ?? []).filter((entry) => (entry.burst === true) === superKind));
+  const current = $derived(shown.find((entry) => entry.emoji === chosen) ?? shown[0] ?? null);
   const total = $derived((listed ?? []).reduce((sum, entry) => sum + entry.count, 0));
+  const superTotal = $derived((listed ?? []).filter((entry) => entry.burst === true).reduce((sum, entry) => sum + entry.count, 0));
+
+  function chooseKind(burst: boolean): void {
+    superKind = burst;
+    if (!shown.some((entry) => entry.emoji === chosen)) {
+      chosen = shown[0]?.emoji ?? null;
+    }
+  }
 
   onMount(() => {
     reactionDetails(place, messageId)
       .then((found) => {
         listed = found;
-        if (chosen === null || !found.some((entry) => entry.emoji === chosen)) {
-          chosen = found[0]?.emoji ?? null;
+        const wanted = found.filter((entry) => (entry.burst === true) === superKind);
+        if (wanted.length === 0 && superKind && props.emoji === null) {
+          superKind = false;
+        }
+        const visible = found.filter((entry) => (entry.burst === true) === superKind);
+        if (chosen === null || !visible.some((entry) => entry.emoji === chosen)) {
+          chosen = visible[0]?.emoji ?? null;
         }
       })
       .catch(() => {
@@ -105,7 +121,9 @@
       <span class="ui-dialog-mark" aria-hidden="true"><Icon name="smile" size={20} /></span>
       <div class="ui-dialog-titles">
         <h2 class="ui-dialog-title" id="reactions-title">Réactions</h2>
-        <p class="ui-dialog-subtitle">{total} réaction{total > 1 ? "s" : ""}</p>
+        <p class="ui-dialog-subtitle">
+          {total} réaction{total > 1 ? "s" : ""}{superTotal > 0 ? `, dont ${superTotal} Super Réaction${superTotal > 1 ? "s" : ""}` : ""}
+        </p>
       </div>
       <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" onclick={() => props.onclose()}>
         <Icon name="close" size={18} />
@@ -117,8 +135,36 @@
       {:else if listed.length === 0}
         <p class="ui-empty">Aucune réaction sur ce message.</p>
       {:else}
-        <div class="tabs" role="tablist" aria-label="Emojis">
-          {#each listed as entry (entry.emoji)}
+        <div class="kinds" role="tablist" aria-label="Type de réaction">
+          <button
+            type="button"
+            role="tab"
+            class="kind"
+            aria-selected={!superKind}
+            data-testid="reaction-kind-normal"
+            onclick={() => chooseKind(false)}
+          >
+            Réactions
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="kind"
+            aria-selected={superKind}
+            data-testid="reaction-kind-super"
+            onclick={() => chooseKind(true)}
+          >
+            <Icon name="sparkle" size={14} />
+            Super Réactions
+          </button>
+        </div>
+        {#if shown.length === 0}
+          <p class="ui-empty" data-testid="reaction-kind-empty">
+            {superKind ? "Aucune Super Réaction sur ce message." : "Seules des Super Réactions ont été ajoutées à ce message."}
+          </p>
+        {:else}
+        <div class="tabs" role="tablist" aria-label={superKind ? "Emojis des Super Réactions" : "Emojis"}>
+          {#each shown as entry (entry.emoji)}
             <button
               type="button"
               role="tab"
@@ -159,6 +205,7 @@
             <li class="more">et {current.count - current.users.length} autre(s)</li>
           {/if}
         </ul>
+        {/if}
       {/if}
       {#if failure !== null}
         <p class="ui-alert danger" role="alert">{failure}</p>
@@ -193,6 +240,34 @@
   }
   .layout > :global(p) {
     grid-column: 1 / -1;
+  }
+  .kinds {
+    grid-column: 1 / -1;
+    display: flex;
+    gap: 4px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .kind {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 4px 12px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: none;
+    color: var(--text-muted);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .kind:hover {
+    background-color: var(--bg-selected);
+  }
+  .kind[aria-selected="true"] {
+    background-color: var(--bg-accent-soft);
+    color: var(--text-strong);
   }
   .tabs {
     display: flex;

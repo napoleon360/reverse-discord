@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatField } from "../../lib/formatAction";
   import { onDestroy, onMount } from "svelte";
   import { ApiError, addReaction, createRole, idSegment, request, sendMessage } from "../../lib/apiAll";
   import type { Id, Role } from "../../lib/apiAll";
@@ -432,6 +433,7 @@
                 <div class="kind">
                   <RcordSelect
                     testid={`automation-action-type-${index}`}
+                    label={`Type de l'action ${index + 1}`}
                     value={action.type}
                     options={ALLOWED_ACTIONS[draft.trigger].map((kind) => ({ value: kind, label: ACTION_LABELS[kind] }))}
                     onchange={(value: ActionKind) => retype(index, value)}
@@ -447,6 +449,7 @@
                 {:else}
                   <RcordSelect
                     testid={`automation-action-role-${index}`}
+                    label={`Rôle de l'action ${index + 1}`}
                     value={action.roleId}
                     placeholder="Choisir un rôle…"
                     options={roleChoices}
@@ -457,6 +460,7 @@
                 {#if action.type === "send_message" || action.type === "send_embed"}
                   <RcordSelect
                     testid={`automation-action-channel-${index}`}
+                    label={`Salon de l'action ${index + 1}`}
                     value={action.channelId}
                     options={draft.trigger === "member_join" ? channelChoices : [{ value: "", label: "Salon du déclenchement" }, ...channelChoices]}
                     placeholder="Choisir un salon…"
@@ -464,14 +468,14 @@
                   />
                 {/if}
                 {#if action.type === "send_embed"}
-                  <input class="ui-field" type="text" maxlength="256" placeholder="Titre de l'embed" bind:value={action.title} data-testid={`automation-action-title-${index}`} />
-                  <textarea class="ui-field" rows="3" maxlength="2000" placeholder="Description" bind:value={action.description}></textarea>
+                  <input use:formatField={{ inline: true }} class="ui-field" type="text" maxlength="256" placeholder="Titre de l'embed" aria-label={`Titre de l'embed de l'action ${index + 1}`} bind:value={action.title} data-testid={`automation-action-title-${index}`} />
+                  <textarea use:formatField class="ui-field" rows="3" maxlength="2000" placeholder="Description" aria-label={`Description de l'embed de l'action ${index + 1}`} bind:value={action.description} data-testid={`automation-action-description-${index}`}></textarea>
                   <label class="color">Couleur <input type="color" bind:value={action.color} /></label>
                   {#if action.title.trim() !== ""}
                     <p class="preview" data-testid={`automation-preview-${index}`}>{previewText(action.title, sample)}</p>
                   {/if}
                 {:else}
-                  <textarea class="ui-field" rows="3" maxlength="2000" placeholder="Texte du message" bind:value={action.content} data-testid={`automation-action-content-${index}`}></textarea>
+                  <textarea use:formatField class="ui-field" rows="3" maxlength="2000" placeholder="Texte du message" aria-label={`Texte du message de l'action ${index + 1}`} bind:value={action.content} data-testid={`automation-action-content-${index}`}></textarea>
                   {#if action.content.trim() !== ""}
                     <p class="preview" data-testid={`automation-preview-${index}`}>{previewText(action.content, sample)}</p>
                   {/if}
@@ -482,6 +486,7 @@
           {#if draft.actions.length < ACTIONS_MAX}
             <RcordSelect
               testid="automation-add-action"
+              label="Ajouter une action"
               value=""
               placeholder="Ajouter une action…"
               options={ALLOWED_ACTIONS[draft.trigger].map((kind) => ({ value: kind, label: ACTION_LABELS[kind] }))}

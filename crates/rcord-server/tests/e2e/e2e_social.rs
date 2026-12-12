@@ -788,7 +788,7 @@ async fn reactions_and_pins_are_aggregated_and_broadcast() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         summary,
-        json!([{ "emoji": THUMBS_UP, "count": 1, "me": true }])
+        json!([{ "emoji": THUMBS_UP, "count": 1, "count_details": { "normal": 1, "burst": 0 }, "me": true, "me_burst": false }])
     );
     let added = next_dispatch(&mut bob_ws, "REACTION_ADD").await;
     assert_eq!(added["d"]["message_id"].snowflake(), Some(message_id));
@@ -801,7 +801,7 @@ async fn reactions_and_pins_are_aggregated_and_broadcast() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         summary,
-        json!([{ "emoji": THUMBS_UP, "count": 2, "me": true }])
+        json!([{ "emoji": THUMBS_UP, "count": 2, "count_details": { "normal": 2, "burst": 0 }, "me": true, "me_burst": false }])
     );
     let (status, summary) = server.put(&party, &alice, None).await;
     assert_eq!(status, StatusCode::OK);
@@ -809,8 +809,8 @@ async fn reactions_and_pins_are_aggregated_and_broadcast() {
     let (status, summary) = server.put(&thumbs, &bob, None).await;
     assert_eq!(status, StatusCode::OK);
     let expected = json!([
-        { "emoji": THUMBS_UP, "count": 2, "me": true },
-        { "emoji": PARTY, "count": 1, "me": false }
+        { "emoji": THUMBS_UP, "count": 2, "count_details": { "normal": 2, "burst": 0 }, "me": true, "me_burst": false },
+        { "emoji": PARTY, "count": 1, "count_details": { "normal": 1, "burst": 0 }, "me": false, "me_burst": false }
     ]);
     assert_eq!(summary, expected);
 
@@ -839,8 +839,8 @@ async fn reactions_and_pins_are_aggregated_and_broadcast() {
     assert_eq!(
         summary,
         json!([
-            { "emoji": THUMBS_UP, "count": 1, "me": false },
-            { "emoji": PARTY, "count": 1, "me": false }
+            { "emoji": THUMBS_UP, "count": 1, "count_details": { "normal": 1, "burst": 0 }, "me": false, "me_burst": false },
+            { "emoji": PARTY, "count": 1, "count_details": { "normal": 1, "burst": 0 }, "me": false, "me_burst": false }
         ])
     );
     let removed = next_dispatch(&mut bob_ws, "REACTION_REMOVE").await;
@@ -1372,7 +1372,7 @@ async fn full_text_search_ranks_filters_and_paginates() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         found["hits"][0]["message"]["reactions"],
-        json!([{ "emoji": THUMBS_UP, "count": 1, "me": true }])
+        json!([{ "emoji": THUMBS_UP, "count": 1, "count_details": { "normal": 1, "burst": 0 }, "me": true, "me_burst": false }])
     );
 }
 

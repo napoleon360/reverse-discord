@@ -8,6 +8,7 @@ export type EnvGroup =
 	| 'oauth'
 	| 'smtp'
 	| 'gif'
+	| 'messages'
 	| 'nex'
 	| 'jeux'
 	| 'scripts'
@@ -33,6 +34,7 @@ export const ENV_GROUPS: Record<EnvGroup, string> = {
 	oauth: 'Connexions vérifiées',
 	smtp: 'E-mail et compte',
 	gif: 'GIF',
+	messages: 'Messages et réactions',
 	nex: 'Bot officiel Nex',
 	jeux: 'Mini-jeux',
 	scripts: 'Scripts d’installation',
@@ -660,6 +662,13 @@ export const ENV_VARS: EnvVar[] = [
 		group: 'gif',
 		fallback: 'members',
 		rule: 'Qui peut importer dans la bibliothèque GIF : `members`, `admins` ou `off` (403 `40104`). Recherche et lecture restent ouvertes à tous.'
+	},
+	{
+		name: 'RCORD_SUPER_REACTIONS_PER_HOUR',
+		service: 'rcord-server',
+		group: 'messages',
+		fallback: '20',
+		rule: 'Super Réactions permises par personne et par heure glissante, de 0 à 500 (`0` les désactive, 403 `40141`). Chaque serveur peut l’abaisser ; au-delà, 400 `40140`. Les robots ne peuvent pas en envoyer.'
 	},
 	{
 		name: 'RCORD_OFFICIAL_BOT_PROVISION',

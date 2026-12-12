@@ -161,6 +161,8 @@ mod j57_tests;
 #[cfg(test)]
 mod j58a_tests;
 #[cfg(test)]
+mod j58b_tests;
+#[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]
 mod preferences_tests;

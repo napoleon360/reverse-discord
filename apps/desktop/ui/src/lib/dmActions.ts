@@ -249,13 +249,13 @@ export async function refreshDmAttachments(messageId: Id): Promise<boolean> {
   }
 }
 
-export async function fetchDmReactors(messageId: Id, emoji: string): Promise<Reactors | null> {
+export async function fetchDmReactors(messageId: Id, emoji: string, burst = false): Promise<Reactors | null> {
   const target = findDmMessage(get(app), messageId);
   if (target === null) {
     return null;
   }
   try {
-    return describeReactors(await api.listDmReactionUsers(target.dm_id, messageId, emoji));
+    return describeReactors(await api.listDmReactionUsers(target.dm_id, messageId, emoji, burst));
   } catch {
     return null;
   }

@@ -177,6 +177,11 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
                     Ok(removed) => debug!(removed, "settled scheduled messages purged"),
                     Err(error) => warn!(%error, "settled scheduled messages could not be purged"),
                 }
+                match rcord_db::repos::reactions::purge_burst_uses(&state.db.pool, now_secs()).await {
+                    Ok(0) => {}
+                    Ok(removed) => debug!(removed, "expired super reaction uses removed"),
+                    Err(error) => warn!(%error, "super reaction uses could not be purged"),
+                }
             }
             _ = remind.tick() => {
                 match expire_mutes(&state, now_secs()).await {

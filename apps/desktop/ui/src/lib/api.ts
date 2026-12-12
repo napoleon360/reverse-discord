@@ -233,9 +233,17 @@ export type DmSearchHit = { message: DmMessage; score: number };
 
 export type DmSearchResults = { total: number; offset: number; limit: number; hits: DmSearchHit[] };
 
-export type ReactionSummary = { emoji: string; count: number; me: boolean };
+export type ReactionCountDetails = { normal: number; burst: number };
 
-export type ReactionUsers = { emoji: string; count: number; users: User[] };
+export type ReactionSummary = {
+  emoji: string;
+  count: number;
+  me: boolean;
+  me_burst?: boolean;
+  count_details?: ReactionCountDetails;
+};
+
+export type ReactionUsers = { emoji: string; count: number; users: User[]; burst?: boolean };
 
 export type ReadState = {
   channel_id: Id;
@@ -1511,21 +1519,22 @@ export function listDmPins(dmId: Id): Promise<DmMessage[]> {
   return request<DmMessage[]>("GET", `/dms/${idSegment(dmId)}/pins`);
 }
 
-export function reactionPath(channelId: Id, messageId: Id, emoji: string): string {
+export function reactionPath(channelId: Id, messageId: Id, emoji: string, burst = false): string {
   const message = `/channels/${idSegment(channelId)}/messages/${idSegment(messageId)}`;
-  return `${message}/reactions/${encodeURIComponent(emoji)}`;
+  return `${message}/reactions/${encodeURIComponent(emoji)}${burst ? "?burst=true" : ""}`;
 }
 
-export function addReaction(channelId: Id, messageId: Id, emoji: string): Promise<ReactionSummary[]> {
-  return request<ReactionSummary[]>("PUT", reactionPath(channelId, messageId, emoji));
+export function addReaction(channelId: Id, messageId: Id, emoji: string, burst = false): Promise<ReactionSummary[]> {
+  return request<ReactionSummary[]>("PUT", reactionPath(channelId, messageId, emoji, burst));
 }
 
 export function removeReaction(
   channelId: Id,
   messageId: Id,
   emoji: string,
+  burst = false,
 ): Promise<ReactionSummary[]> {
-  return request<ReactionSummary[]>("DELETE", reactionPath(channelId, messageId, emoji));
+  return request<ReactionSummary[]>("DELETE", reactionPath(channelId, messageId, emoji, burst));
 }
 
 export function listPins(channelId: Id): Promise<Message[]> {

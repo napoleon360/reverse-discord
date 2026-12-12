@@ -5,6 +5,7 @@
   import { app, findUser } from "../lib/store";
   import { addGuildEmoji, removeGuildEmoji } from "../lib/guildActions";
   import Icon from "./Icon.svelte";
+  import GuildSuperReactions from "./GuildSuperReactions.svelte";
 
   type Props = { guildId: Id; canManage: boolean };
 
@@ -133,6 +134,8 @@
   {#if notice}
     <p class="ui-alert success" role="status">{notice}</p>
   {/if}
+
+  <GuildSuperReactions {guildId} {canManage} />
 
   <ul class="list" aria-label="Emojis du serveur">
     {#each emojis as emoji (emoji.id)}

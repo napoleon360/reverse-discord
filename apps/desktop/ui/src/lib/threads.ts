@@ -5,7 +5,8 @@ import type { Attachment, Id, Message, ReactionSummary, SendOptions, ThreadInfo 
 import { onDispatch, threadPanel } from "./panels";
 import { sortThreads } from "./socialView";
 import { displayName } from "./format";
-import { app, findUser, run } from "./store";
+import { app, celebrateSuperReaction, explainSuperRefusal, findUser, readReactions, run } from "./store";
+import { holdsReaction, withReactionKind } from "./superReactions";
 
 export type ThreadState = {
   channelId: Id | null;
@@ -39,28 +40,9 @@ export function withThreadReaction(
   emoji: string,
   added: boolean,
   mine: boolean,
+  burst = false,
 ): ReactionSummary[] {
-  const list = reactions ?? [];
-  const existing = list.find((entry) => entry.emoji === emoji);
-  if (added) {
-    if (existing === undefined) {
-      return [...list, { emoji, count: 1, me: mine }];
-    }
-    if (mine && existing.me) {
-      return [...list];
-    }
-    return list.map((entry) =>
-      entry.emoji === emoji ? { ...entry, count: entry.count + 1, me: entry.me || mine } : entry,
-    );
-  }
-  if (existing === undefined || (mine && !existing.me)) {
-    return [...list];
-  }
-  return list
-    .map((entry) =>
-      entry.emoji === emoji ? { ...entry, count: entry.count - 1, me: mine ? false : entry.me } : entry,
-    )
-    .filter((entry) => entry.count > 0);
+  return withReactionKind(reactions, emoji, burst, added, mine);
 }
 
 function patchThreadMessage(messageId: Id, change: (message: Message) => Message): void {
@@ -120,9 +102,13 @@ function receive(event: string, payload: Record<string, unknown>): void {
       return;
     }
     const mine = payload.user_id === get(app).user?.id;
+    const burst = payload.burst === true;
+    if (event === "REACTION_ADD" && burst && get(threadState).messages.some((entry) => entry.id === messageId)) {
+      celebrateSuperReaction(messageId, emoji, mine);
+    }
     patchThreadMessage(messageId, (message) => ({
       ...message,
-      reactions: withThreadReaction(message.reactions, emoji, event === "REACTION_ADD", mine),
+      reactions: withThreadReaction(message.reactions, emoji, event === "REACTION_ADD", mine, burst),
     }));
   } else if (event === "MESSAGE_DELETE" || event === "MESSAGE_DELETE_BULK") {
     const gone = Array.isArray(payload.ids) ? payload.ids : [payload.id];
@@ -233,13 +219,23 @@ export async function updateThread(
   return true;
 }
 
-export async function toggleThreadReaction(message: Message, emoji: string): Promise<void> {
-  const active = (message.reactions ?? []).some((entry) => entry.emoji === emoji && entry.me);
-  const reactions = await run(() =>
-    active
-      ? removeReaction(message.channel_id, message.id, emoji)
-      : addReaction(message.channel_id, message.id, emoji),
-  );
+export async function toggleThreadReaction(message: Message, emoji: string, burst = false): Promise<void> {
+  const active = holdsReaction(message.reactions, emoji, burst);
+  const guildId = get(app).activeGuildId;
+  const reactions = await run(async () => {
+    try {
+      return readReactions(
+        active
+          ? await removeReaction(message.channel_id, message.id, emoji, burst)
+          : await addReaction(message.channel_id, message.id, emoji, burst),
+      );
+    } catch (failure) {
+      if (explainSuperRefusal(failure, guildId)) {
+        return undefined;
+      }
+      throw failure;
+    }
+  });
   if (reactions !== undefined) {
     patchThreadMessage(message.id, (entry) => ({ ...entry, reactions }));
   }
@@ -248,9 +244,10 @@ export async function toggleThreadReaction(message: Message, emoji: string): Pro
 export async function threadReactors(
   message: Message,
   emoji: string,
+  burst = false,
 ): Promise<{ count: number; names: string[] } | null> {
   try {
-    const listed = await listReactionUsers(message.channel_id, message.id, emoji);
+    const listed = await listReactionUsers(message.channel_id, message.id, emoji, burst);
     const state = get(app);
     return {
       count: listed.count,

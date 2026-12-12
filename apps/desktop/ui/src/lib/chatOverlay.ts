@@ -5,7 +5,7 @@ import { closeLightbox } from "./lightbox";
 export type ChatPlace = { channelId: Id } | { dmId: Id };
 
 export type ChatOverlay =
-  | { kind: "reactions"; place: ChatPlace; messageId: Id; emoji: string | null; moderate: boolean }
+  | { kind: "reactions"; place: ChatPlace; messageId: Id; emoji: string | null; burst?: boolean; moderate: boolean }
   | { kind: "forward"; place: ChatPlace; messageId: Id }
   | { kind: "link"; url: string; label: string };
 

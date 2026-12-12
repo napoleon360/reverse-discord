@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatField } from "../lib/formatAction";
   import { onDestroy, onMount, tick } from "svelte";
   import { absoluteUrl } from "../lib/api";
   import { display, spoilerHidden } from "../lib/displayPrefs";
@@ -322,6 +323,7 @@
         bind:value={title}
       />
       <textarea
+        use:formatField
         class="ui-field"
         rows="2"
         placeholder="Légende (facultative)"

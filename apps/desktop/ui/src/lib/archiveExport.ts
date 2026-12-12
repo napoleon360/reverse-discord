@@ -14,7 +14,12 @@ export type ArchiveAttachment = {
   dataUri: string | null;
 };
 
-export type ArchiveReaction = { emoji: string; count: number };
+export type ArchiveReaction = { emoji: string; count: number; burst?: boolean };
+
+function reactionText(reaction: ArchiveReaction): string {
+  const burst = reaction.burst === true ? ` en Super Réaction${reaction.count > 1 ? "s" : ""}` : "";
+  return `${reaction.emoji} ${reaction.count}${burst}`;
+}
 
 export type ArchiveReply = { author: string; excerpt: string };
 
@@ -219,7 +224,7 @@ export function markdownMessages(messages: readonly ArchiveMessage[], options: A
       lines.push(...body);
     }
     if (message.reactions.length > 0) {
-      lines.push(`Réactions : ${message.reactions.map((reaction) => `${reaction.emoji} ${reaction.count}`).join(" · ")}`);
+      lines.push(`Réactions : ${message.reactions.map(reactionText).join(" · ")}`);
     }
     blocks.push(lines.join("\n"));
   }
@@ -355,7 +360,11 @@ export function htmlMessages(messages: readonly ArchiveMessage[], options: Archi
       message.reactions.length === 0
         ? ""
         : `<p class="reactions">${message.reactions
-            .map((reaction) => `<span>${escapeHtml(reaction.emoji)} ${reaction.count}</span>`)
+            .map((reaction) =>
+              reaction.burst === true
+                ? `<span class="super" title="Super Réaction">${escapeHtml(reactionText(reaction))}</span>`
+                : `<span>${escapeHtml(reactionText(reaction))}</span>`,
+            )
             .join("")}</p>`;
     const body = `<div class="body">${contentHtml(message.content)}</div>${files}`;
     const shown =
@@ -386,7 +395,7 @@ pre.code{margin:6px 0;padding:10px 12px;overflow-x:auto;border:1px solid var(--l
 .files{margin:6px 0 0;padding:0;list-style:none}.files li{margin:4px 0}figure{margin:0}figure img{display:block;max-width:min(420px,100%);max-height:320px;border-radius:8px}
 .veil>summary{display:inline-block;margin:4px 0;padding:4px 12px;border-radius:6px;background:var(--code);color:var(--muted);cursor:pointer}.veil[open]>summary{margin-bottom:6px}
 .spoiler-media{display:inline-block;overflow:hidden;border-radius:8px}.spoiler-media img{filter:blur(28px)}.spoiler-media:hover img,.spoiler-media:focus img{filter:none}
-.reactions{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 0}.reactions span{padding:1px 8px;border:1px solid var(--line);border-radius:999px;font-size:13px}
+.reactions{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 0}.reactions span{padding:1px 8px;border:1px solid var(--line);border-radius:999px;font-size:13px}.reactions .super{border-width:2px;border-color:var(--accent);font-weight:600}
 footer{padding:20px;color:var(--muted);font-size:12px;text-align:center}`;
 
 export function htmlHeader(meta: ArchiveMeta, options: ArchiveOptions = {}): string {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatField } from "../lib/formatAction";
   import { onMount } from "svelte";
   import { idSegment, request } from "../lib/api";
   import type { GuildProfilePatch, GuildSound, Id } from "../lib/api";
@@ -203,7 +204,7 @@
     </label>
     <label class="ui-form-label">
       Biographie sur ce serveur ({Array.from(bio).length} / {BIO_MAX})
-      <textarea class="ui-field" bind:value={bio} maxlength={BIO_MAX} rows="3" data-testid="guild-bio"></textarea>
+      <textarea use:formatField={{ bio: true }} class="ui-field" bind:value={bio} maxlength={BIO_MAX} rows="3" data-testid="guild-bio"></textarea>
     </label>
     <RcordSwitch label="Couleur d'accentuation du profil" bind:checked={accentEnabled} testid="guild-accent-enabled" />
     {#if accentEnabled}

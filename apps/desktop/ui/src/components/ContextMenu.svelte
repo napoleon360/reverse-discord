@@ -390,7 +390,7 @@
   {#if branch !== null}
     <div
       class="menu ui-glass"
-      class:reactions={branch.id === "react"}
+      class:reactions={branch.id === "react" || branch.id === "super-react"}
       role="menu"
       tabindex="-1"
       aria-label={branch.label}

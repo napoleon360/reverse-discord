@@ -78,6 +78,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     )?);
     state.username_cooldown_days = crate::api::username::cooldown_from_env()?;
     state.scheduled_messages_max = crate::api::scheduled::max_from_env()?;
+    state.super_reactions_per_hour = crate::api::reactions::per_hour_from_env()?;
     if !state.mail.enabled() {
         info!("outgoing e-mail is off: password reset by e-mail is unavailable");
     }

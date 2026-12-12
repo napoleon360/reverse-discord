@@ -230,16 +230,24 @@ export interface AppMessage {
   ephemeral?: boolean;
 }
 
+export interface ReactionCountDetails {
+  normal: number;
+  burst: number;
+}
+
 export interface ReactionSummary {
   emoji: string;
   count: number;
+  count_details?: ReactionCountDetails;
   me?: boolean;
+  me_burst?: boolean;
 }
 
 export interface ReactionUsers {
   emoji: string;
   count: number;
   users: User[];
+  burst?: boolean;
 }
 
 export interface Attachment {
@@ -788,6 +796,14 @@ export interface ReactionPayload {
   user_id: Snowflake;
   emoji: string;
   guild_id?: Snowflake;
+  burst?: boolean;
+}
+
+export interface GuildSuperReactions {
+  guild_id: Snowflake;
+  per_hour: number | null;
+  instance_limit: number;
+  effective: number;
 }
 
 export interface TypingPayload {
@@ -824,6 +840,7 @@ export interface GatewayEvents {
   TYPING_START: TypingPayload;
   REACTION_ADD: ReactionPayload;
   REACTION_REMOVE: ReactionPayload;
+  GUILD_SUPER_REACTIONS_UPDATE: GuildSuperReactions;
   VOICE_STATE_UPDATE: VoiceState;
   VOICE_SERVER_UPDATE: VoiceServerUpdate;
   VOICE_STATE_REFUSED: VoiceStateRefused;

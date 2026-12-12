@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatField } from "../../lib/formatAction";
   import { untrack } from "svelte";
   import { BANNER_MAX_BYTES } from "../../lib/apiAll";
   import { accentColor, avatarSource, displayName, formatBytes, initials } from "../../lib/format";
@@ -146,7 +147,7 @@
       </label>
       <label class="ui-form-label">
         À propos de moi ({[...bioDraft].length}/{BIO_MAX})
-        <textarea class="ui-field" rows="3" maxlength={BIO_MAX} bind:value={bioDraft} data-testid="profile-bio"></textarea>
+        <textarea use:formatField={{ bio: true }} class="ui-field" rows="3" maxlength={BIO_MAX} bind:value={bioDraft} data-testid="profile-bio"></textarea>
       </label>
       <div class="ui-actions">
         <button type="submit" class="button-primary" disabled={!dirty} data-testid="profile-save">

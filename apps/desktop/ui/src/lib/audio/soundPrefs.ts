@@ -234,6 +234,7 @@ export function previewGain(prefs: SoundPrefs, id: SoundId): number {
 }
 
 export const ROOM_SOUNDS: readonly SoundId[] = [
+  "chat.super_reaction",
   "voice.join_other",
   "voice.leave_other",
   "stream.start",

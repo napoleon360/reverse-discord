@@ -291,6 +291,10 @@ async function sweep(harness: Harness, cast: Cast): Promise<void> {
     await api.typing(room.id);
     assert.ok((await api.react(room.id, posted.id, "👍")).some((reaction) => reaction.emoji === "👍"));
     assert.equal((await api.reactionUsers(room.id, posted.id, "👍")).users[0]?.id, app.botId);
+    const supers = await api.reactionUsers(room.id, posted.id, "👍", { burst: true });
+    assert.equal(supers.burst, true);
+    assert.equal(supers.count, 0);
+    assert.deepEqual((await api.messages(room.id)).find((message) => message.id === posted.id)?.reactions?.[0]?.count_details, { normal: 1, burst: 0 });
     assert.equal((await api.reactions(room.id, posted.id)).length, 1);
     await api.unreact(room.id, posted.id, "👍");
     await api.react(room.id, posted.id, "🎉");

@@ -50,7 +50,7 @@ type Voice = { id: SoundId; source: EngineSource; gain: EngineGain; started: num
 type Loop = { timer: unknown; gain: () => number; voice: Voice | null };
 
 export const SOUND_PATH = "/assets/sounds/";
-export const SOUND_ASSET_VERSION = "19c91c25";
+export const SOUND_ASSET_VERSION = "455cf737";
 export const CACHE_LIMIT = 48;
 export const RAW_LIMIT = 64;
 export const MAX_VOICES = 8;
@@ -70,6 +70,7 @@ const GAPS: Readonly<Partial<Record<SoundId, number>>> = {
   "chat.mention": 1_500,
   "chat.vip": 1_500,
   "chat.reminder": 1_500,
+  "chat.super_reaction": 1_000,
   "ui.activity_invite": 1_500,
   "ui.error": 250,
   "connect4.hover": 45,

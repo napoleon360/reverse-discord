@@ -49,7 +49,8 @@ import {
   zoomBy,
 } from "../src/lib/crop.ts";
 import { canToggleRole, editsAnyRole } from "../src/lib/roleGate.ts";
-import { clippedBio, mutualSummary, placePopout, quickDmAllowed, quickDmReady, sheetMode, stackOf } from "../src/lib/popout.ts";
+import { mutualSummary, placePopout, quickDmAllowed, quickDmReady, sheetMode, stackOf } from "../src/lib/popout.ts";
+import { clippedBio } from "../src/lib/profileView.ts";
 
 const UI = join(import.meta.dirname, "..");
 const SRC = join(UI, "src");

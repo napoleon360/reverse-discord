@@ -9,7 +9,8 @@ use super::messages::{
 use super::polls::{cast, throttle_votes, validated_poll, Ballot};
 use super::profile_media::{self, ProfileImage};
 use super::reactions::{
-    reactors, summary, throttle_pins, throttle_reactions, too_many_emojis, too_many_pins,
+    burst_allowance, limit_reached, reactors, summary, throttle_pins, throttle_reactions,
+    too_many_emojis, too_many_pins,
 };
 use super::search::{validated_query, OFFSET_MAX, SEARCH_LIMIT, SEARCH_WINDOW};
 use super::uploads::{present, present_grouped};
@@ -57,6 +58,7 @@ use rcord_proto::social::{
     DM_MESSAGE_DELETE, DM_MESSAGE_UPDATE, DM_PINS_UPDATE, DM_REACTION_ADD, DM_REACTION_REMOVE,
     DM_UPDATE, GROUP_DM_MAX_MEMBERS, SAVED_NOTES_NO_CALLS, SEARCH_MAX_LIMIT, SELF_RECIPIENT,
 };
+use rcord_proto::super_reactions::ReactionQuery;
 use rcord_proto::{ProtoError, Snowflake};
 use std::time::Duration;
 
@@ -1436,13 +1438,24 @@ pub async fn react(
     State(state): State<AppState>,
     user: AuthUser,
     Path((dm_id, message_id, emoji)): Path<(u64, u64, String)>,
+    Query(query): Query<ReactionQuery>,
 ) -> AppResult<Json<Vec<ReactionSummary>>> {
     stored_reaction(&emoji)?;
     throttle_reactions(&state, user.id)?;
     let channel = interactive_channel(&state, dm_id, user.id).await?;
     let message = dm_message(&state, &channel, message_id).await?;
     let emoji = usable_reaction(&state, user.id, &emoji).await?;
-    match reactions::add(&state.db.pool, Board::Dm, message.id, user.id, &emoji).await? {
+    let allowance = burst_allowance(&state, false, None, query.burst).await?;
+    match reactions::add(
+        &state.db.pool,
+        Board::Dm,
+        message.id,
+        user.id,
+        &emoji,
+        allowance,
+    )
+    .await?
+    {
         AddOutcome::Added => announce(
             &state,
             &recipient_ids(&channel),
@@ -1452,10 +1465,12 @@ pub async fn react(
                 message_id: message.id,
                 user_id: user.id,
                 emoji,
+                burst: query.burst,
             },
         ),
         AddOutcome::AlreadyPresent => {}
         AddOutcome::TooManyEmojis => return Err(too_many_emojis()),
+        AddOutcome::LimitReached => return Err(limit_reached()),
     }
     summary(&state, Board::Dm, message.id, user.id).await
 }
@@ -1464,12 +1479,22 @@ pub async fn unreact(
     State(state): State<AppState>,
     user: AuthUser,
     Path((dm_id, message_id, emoji)): Path<(u64, u64, String)>,
+    Query(query): Query<ReactionQuery>,
 ) -> AppResult<Json<Vec<ReactionSummary>>> {
     let emoji = stored_reaction(&emoji).map_err(|_| AppError::NotFound)?;
     throttle_reactions(&state, user.id)?;
     let channel = writable_channel(&state, dm_id, user.id).await?;
     let message = dm_message(&state, &channel, message_id).await?;
-    if !reactions::remove(&state.db.pool, Board::Dm, message.id, user.id, &emoji).await? {
+    if !reactions::remove(
+        &state.db.pool,
+        Board::Dm,
+        message.id,
+        user.id,
+        &emoji,
+        query.burst,
+    )
+    .await?
+    {
         return Err(AppError::NotFound);
     }
     announce(
@@ -1481,6 +1506,7 @@ pub async fn unreact(
             message_id: message.id,
             user_id: user.id,
             emoji,
+            burst: query.burst,
         },
     );
     summary(&state, Board::Dm, message.id, user.id).await
@@ -1490,12 +1516,13 @@ pub async fn reaction_users(
     State(state): State<AppState>,
     user: AuthUser,
     Path((dm_id, message_id, emoji)): Path<(u64, u64, String)>,
+    Query(query): Query<ReactionQuery>,
 ) -> AppResult<Json<ReactionUsers>> {
     let emoji = stored_reaction(&emoji).map_err(|_| AppError::NotFound)?;
     throttle_reactions(&state, user.id)?;
     let channel = recipient_channel(&state, dm_id, user.id).await?;
     let message = dm_message(&state, &channel, message_id).await?;
-    reactors(&state, Board::Dm, message.id, emoji).await
+    reactors(&state, Board::Dm, message.id, emoji, query.burst).await
 }
 
 async fn set_pinned(

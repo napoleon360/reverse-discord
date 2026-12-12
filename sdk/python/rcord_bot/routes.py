@@ -291,8 +291,8 @@ class RcordApi:
     async def unreact(self, channel_id: str, message_id: str, emoji: str) -> list[ReactionSummary]:
         return await self.rest.delete(self._reaction_path(channel_id, message_id, emoji))
 
-    async def reaction_users(self, channel_id: str, message_id: str, emoji: str) -> ReactionUsers:
-        return await self.rest.get(self._reaction_path(channel_id, message_id, emoji))
+    async def reaction_users(self, channel_id: str, message_id: str, emoji: str, *, burst: bool = False) -> ReactionUsers:
+        return await self.rest.get(self._reaction_path(channel_id, message_id, emoji), query={"burst": True if burst else None})
 
     async def reactions(self, channel_id: str, message_id: str) -> list[ReactionUsers]:
         return await self.rest.get(self._reaction_path(channel_id, message_id, None))

@@ -17,6 +17,7 @@
     toggleFavorite,
   } from "../lib/chatActions";
   import type { GifLibrary, GifResult, Sticker } from "../lib/chatActions";
+  import { GIF_REFUSALS, gifChoice, gifTileTitle, tileKeyAction } from "../lib/gifAttach";
   import { providerCredit } from "../lib/gifTags";
   import { app } from "../lib/store";
   import Icon from "./Icon.svelte";
@@ -42,13 +43,24 @@
     canAttach: boolean;
     stickers: boolean;
     onfile: (file: File) => void;
+    onattach?: (file: File) => void;
+    canQueue?: boolean;
     onsticker: (stickerId: Id) => void;
     onclose: () => void;
   };
 
   const SEARCH_DELAY_MS = 300;
 
-  let { canAttach, stickers, onfile, onsticker, onclose }: Props = $props();
+  let { canAttach, stickers, onfile, onattach, canQueue = true, onsticker, onclose }: Props = $props();
+
+  const LONG_PRESS_MS = 500;
+  const COARSE = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+  let menuFor = $state<string | null>(null);
+  let pressTimer: ReturnType<typeof setTimeout> | null = null;
+  let pressedKey: string | null = null;
+  let swallowClick = false;
+  let releaseTimer: ReturnType<typeof setTimeout> | null = null;
+  const RELEASE_CLICK_MS = 300;
 
   let tab = $state<Tab>(untrack(() => (canAttach ? "gifs" : "stickers")));
   let query = $state("");
@@ -220,8 +232,14 @@
     }
   }
 
-  async function send(tile: Tile): Promise<void> {
+  async function send(tile: Tile, attach = false): Promise<void> {
+    menuFor = null;
     if (busy) {
+      return;
+    }
+    const choice = gifChoice(attach, onattach !== undefined, canQueue);
+    if (choice === "unsupported" || choice === "full") {
+      notice = GIF_REFUSALS[choice];
       return;
     }
     busy = true;
@@ -234,8 +252,100 @@
     if (tile.library_id !== undefined) {
       countLibraryUse(tile.library_id);
     }
-    onfile(file);
+    if (choice === "attach" && onattach !== undefined) {
+      onattach(file);
+    } else {
+      onfile(file);
+    }
     onclose();
+  }
+
+  function clickTile(event: MouseEvent, tile: Tile): void {
+    void send(tile, event.shiftKey);
+  }
+
+  function swallowRelease(event: MouseEvent): void {
+    if (!swallowClick) {
+      return;
+    }
+    swallowClick = false;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  function endPress(): void {
+    cancelPress();
+    if (!swallowClick) {
+      return;
+    }
+    if (releaseTimer !== null) {
+      clearTimeout(releaseTimer);
+    }
+    releaseTimer = setTimeout(() => {
+      releaseTimer = null;
+      swallowClick = false;
+    }, RELEASE_CLICK_MS);
+  }
+
+  function tileKey(event: KeyboardEvent, tile: Tile): void {
+    const action = onattach === undefined ? null : tileKeyAction({ key: event.key, shift: event.shiftKey });
+    if (action === "attach") {
+      event.preventDefault();
+      event.stopPropagation();
+      void send(tile, true);
+    } else if (action === "menu") {
+      event.preventDefault();
+      menuFor = tile.key;
+    }
+  }
+
+  function tileMenu(event: MouseEvent, tile: Tile): void {
+    event.preventDefault();
+    menuFor = tile.key;
+  }
+
+  function cancelPress(): void {
+    if (pressTimer !== null) {
+      clearTimeout(pressTimer);
+      pressTimer = null;
+    }
+    pressedKey = null;
+  }
+
+  function startPress(event: PointerEvent, tile: Tile): void {
+    swallowClick = false;
+    if (event.pointerType !== "touch") {
+      return;
+    }
+    cancelPress();
+    pressedKey = tile.key;
+    pressTimer = setTimeout(() => {
+      pressTimer = null;
+      if (pressedKey === tile.key) {
+        swallowClick = true;
+        menuFor = tile.key;
+      }
+    }, LONG_PRESS_MS);
+  }
+
+  function menuKey(event: KeyboardEvent): void {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      menuFor = null;
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
+      return;
+    }
+    event.preventDefault();
+    const items = Array.from((event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>("[role='menuitem']"));
+    const index = items.findIndex((item) => item === document.activeElement);
+    items[(index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+  }
+
+  function focusMenu(node: HTMLElement): void {
+    node.querySelector<HTMLButtonElement>("[role='menuitem']")?.focus();
   }
 
   async function star(tile: Tile): Promise<void> {
@@ -274,10 +384,14 @@
     if (timer !== null) {
       clearTimeout(timer);
     }
+    cancelPress();
+    if (releaseTimer !== null) {
+      clearTimeout(releaseTimer);
+    }
   });
 </script>
 
-<svelte:window onpointerdown={onOutside} />
+<svelte:window onpointerdown={onOutside} onclickcapture={swallowRelease} />
 
 {#snippet grid(tiles: Tile[], empty: string)}
   {#if tiles.length === 0}
@@ -289,14 +403,28 @@
           <button
             type="button"
             class="gif"
-            title={tile.title}
+            title={gifTileTitle(tile.title, onattach !== undefined, COARSE)}
             aria-label={`Envoyer le GIF ${tile.title}`}
+            aria-keyshortcuts={onattach === undefined ? undefined : "Shift+Enter"}
+            aria-haspopup={onattach === undefined ? undefined : "menu"}
             disabled={busy || !canAttach}
             data-testid="gif-result"
-            onclick={() => void send(tile)}
+            onclick={(event) => clickTile(event, tile)}
+            onkeydown={(event) => tileKey(event, tile)}
+            oncontextmenu={onattach === undefined ? undefined : (event) => tileMenu(event, tile)}
+            onpointerdown={onattach === undefined ? undefined : (event) => startPress(event, tile)}
+            onpointerup={endPress}
+            onpointerleave={cancelPress}
+            onpointercancel={endPress}
           >
             <img src={absoluteUrl(tile.preview) ?? ""} alt={tile.title} loading="lazy" draggable="false" />
           </button>
+          {#if menuFor === tile.key && onattach !== undefined}
+            <div class="tile-menu" role="menu" aria-label={`Actions pour ${tile.title}`} tabindex="-1" use:focusMenu onkeydown={menuKey} data-testid="gif-tile-menu">
+              <button type="button" role="menuitem" data-testid="gif-send-now" onclick={() => void send(tile)}>Envoyer maintenant</button>
+              <button type="button" role="menuitem" disabled={!canQueue} data-testid="gif-attach" onclick={() => void send(tile, true)}>Ajouter au message</button>
+            </div>
+          {/if}
           <button
             type="button"
             class="star"
@@ -354,6 +482,13 @@
     />
   </div>
   <div class="scroll">
+    {#if onattach !== undefined && tab !== "stickers" && canAttach}
+      <p class="attach-hint" data-testid="gif-attach-hint">
+        {COARSE
+          ? "Touchez pour envoyer, appui long pour l'ajouter au message avec un commentaire."
+          : "Cliquez pour envoyer, Maj+clic ou Maj+Entrée pour l'ajouter au message avec un commentaire."}
+      </p>
+    {/if}
     {#if tab === "gifs" && browsing}
       <div class="shelves" role="group" aria-label="Sources de GIF">
         <button type="button" class="chip" class:on={shelf === "library"} aria-pressed={shelf === "library"} data-testid="gif-shelf-library" onclick={() => openShelf("library")}>Bibliothèque</button>
@@ -511,6 +646,51 @@
     position: relative;
     margin-bottom: 6px;
     break-inside: avoid;
+  }
+  .attach-hint {
+    margin: 0 0 8px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+  }
+  .tile-menu {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    left: 4px;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    padding: 4px;
+    border: 1px solid var(--border-muted);
+    border-radius: var(--radius-md);
+    background-color: var(--surface-raised);
+    box-shadow: var(--shadow-md);
+  }
+  .tile-menu button {
+    min-height: 36px;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-normal);
+    font: inherit;
+    font-size: 0.8125rem;
+    text-align: left;
+    cursor: pointer;
+  }
+  .tile-menu button:hover,
+  .tile-menu button:focus-visible {
+    background-color: var(--bg-selected);
+    color: var(--text-strong);
+  }
+  .tile-menu button:disabled {
+    color: var(--text-faint);
+    cursor: not-allowed;
+  }
+  @media (max-width: 767px) {
+    .tile-menu button {
+      min-height: 44px;
+    }
   }
   .gif {
     display: block;

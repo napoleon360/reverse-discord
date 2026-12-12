@@ -596,14 +596,14 @@ function requestEdit(messageId: Id): void {
   app.update((state) => ({ ...state, editRequest: { messageId, nonce: Date.now() } }));
 }
 
-function reactions(messageId: Id, react: (messageId: Id, emoji: string) => unknown): MenuItem {
+function reactions(messageId: Id, react: (messageId: Id, emoji: string, burst?: boolean) => unknown, burst = false): MenuItem {
   return {
     kind: "submenu",
-    id: "react",
-    label: "Ajouter une réaction",
-    icon: "smile",
+    id: burst ? "super-react" : "react",
+    label: burst ? "Ajouter une Super Réaction" : "Ajouter une réaction",
+    icon: burst ? "sparkle" : "smile",
     items: QUICK_REACTIONS.map((emoji, index) =>
-      action(`react-${index}`, emoji, undefined, () => void react(messageId, emoji)),
+      action(`${burst ? "super-react" : "react"}-${index}`, emoji, undefined, () => void react(messageId, emoji, burst)),
     ),
   };
 }
@@ -694,7 +694,7 @@ function guildMessageItems(messageId: Id): MenuItem[] {
     items.push(action("reply", "Répondre", "reply", () => setReplyTarget(message)));
   }
   if (grants(granted, ADD_REACTIONS)) {
-    items.push(reactions(messageId, toggleReaction));
+    items.push(reactions(messageId, toggleReaction), reactions(messageId, toggleReaction, true));
   }
   if (own) {
     items.push(action("edit", "Modifier", "pencil", () => requestEdit(messageId)));
@@ -786,6 +786,7 @@ function directMessageItems(messageId: Id): MenuItem[] {
   const items: MenuItem[] = [
     action("reply", "Répondre", "reply", () => setDmReplyTarget(message)),
     reactions(messageId, toggleDmReaction),
+    reactions(messageId, toggleDmReaction, true),
   ];
   if (own && !sealed) {
     items.push(action("edit", "Modifier", "pencil", () => requestEdit(messageId)));

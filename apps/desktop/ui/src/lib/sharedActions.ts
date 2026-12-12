@@ -10,8 +10,9 @@ import { assembleShareProfile, pickerDefaults } from "./shareProfile";
 import { toggledTarget } from "./whisper";
 import { SOUND_PREFS_KEY, patchSoundPrefs } from "./audio/soundPrefs";
 import type { SoundPrefsPatch } from "./audio/soundPrefs";
-import { CODE_FAILURES, LOCAL_SETS_KEY, LOCAL_SET_MAX, VOLUMES_KEY, app, callOthers, clampPercent, describe, dropChannel, dropDmMessage, emptyDmConversation, gateway, guildPermissions, idleVoice, isCloseFriend, isEveryoneRole, loadDmPins, loadGuilds, markRead, mergeReadState, nativeShare, notificationSetting, notificationTarget, openDm, patchDmMessage, playFx, readReactions, readReadState, remember, replaceUser, resetVoice, rtc, run, screenCapture, sendAck, sessionExpired, setSoundboard, stopWatching, updatePoll, updateSettings, upsertRelationship, voiceConnection, voiceTarget, whisperWanted } from "./store";
+import { CODE_FAILURES, LOCAL_SETS_KEY, LOCAL_SET_MAX, VOLUMES_KEY, app, callOthers, clampPercent, describe, dropChannel, dropDmMessage, emptyDmConversation, gateway, guildPermissions, idleVoice, isCloseFriend, isEveryoneRole, loadDmPins, loadGuilds, markRead, mergeReadState, nativeShare, notificationSetting, notificationTarget, openDm, patchDmMessage, playFx, explainSuperRefusal, readReactions, readReadState, remember, replaceUser, resetVoice, rtc, run, screenCapture, sendAck, sessionExpired, setSoundboard, stopWatching, updatePoll, updateSettings, upsertRelationship, voiceConnection, voiceTarget, whisperWanted } from "./store";
 import { findDmMessage } from "./messageActions";
+import { holdsReaction } from "./superReactions";
 import { AVATAR_MAX_BYTES, changeNotification, scheduleVolumeSync, setWhisper } from "./lateActions";
 import { adoptCloseFriends, applyOwnUser, attemptImage, releaseHush, topRolePosition } from "./deferredActions";
 import type { AppState, Attempt, ConversationKind, LocalSet, MemberModerationRights, VoiceModerationRights } from "./store";
@@ -231,20 +232,26 @@ export async function removeDirectMessage(messageId: Id): Promise<boolean> {
   return outcome === true;
 }
 
-export async function toggleDmReaction(messageId: Id, emoji: string): Promise<void> {
+export async function toggleDmReaction(messageId: Id, emoji: string, burst = false): Promise<void> {
   const target = findDmMessage(get(app), messageId);
   if (target === null) {
     return;
   }
-  const active = (target.reactions ?? []).some((entry) => entry.emoji === emoji && entry.me);
+  const active = holdsReaction(target.reactions, emoji, burst);
   await run(async () => {
-    const listed = active
-      ? await api.removeDmReaction(target.dm_id, messageId, emoji)
-      : await api.addDmReaction(target.dm_id, messageId, emoji);
-    const reactions = readReactions(listed);
-    app.update((state) =>
-      patchDmMessage(state, messageId, (message) => ({ ...message, reactions })),
-    );
+    try {
+      const listed = active
+        ? await api.removeDmReaction(target.dm_id, messageId, emoji, burst)
+        : await api.addDmReaction(target.dm_id, messageId, emoji, burst);
+      const reactions = readReactions(listed);
+      app.update((state) =>
+        patchDmMessage(state, messageId, (message) => ({ ...message, reactions })),
+      );
+    } catch (failure) {
+      if (!explainSuperRefusal(failure, null)) {
+        throw failure;
+      }
+    }
   });
 }
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatField } from "../lib/formatAction";
   import { onMount } from "svelte";
   import type { Id } from "../lib/api";
   import { displayName } from "../lib/format";
@@ -223,6 +224,7 @@
         bind:value={title}
       />
       <textarea
+        use:formatField
         class="ui-field"
         rows="4"
         placeholder="Premier message"

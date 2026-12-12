@@ -201,7 +201,7 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | `CALL_RINGING` | chaque destinataire du message privé | état complet de l’appel qui vient de s’ouvrir ou de resonner : `dm_id`, `caller_id`, `ringing` (destinataires qui sonnent), `participants` (`user_id`, `self_mute`, `self_deaf`, `self_stream`, `self_video`) ; le client ne fait sonner que si son identifiant figure dans `ringing` |
 | `CALL_UPDATE` | chaque destinataire | même forme que `CALL_RINGING`, après une arrivée, un départ, un changement de drapeaux, un refus ou la fin de la sonnerie |
 | `CALL_ENDED` | chaque destinataire | `dm_id`, `reason` (`left`, `unanswered`, `declined`, `blocked`) |
-| `REACTION_ADD`, `REACTION_REMOVE` | membres qui voient le salon | `guild_id`, `channel_id`, `message_id`, `user_id`, `emoji` |
+| `REACTION_ADD`, `REACTION_REMOVE` | membres qui voient le salon | `guild_id`, `channel_id`, `message_id`, `user_id`, `emoji`, `burst` (J58b : `true` pour une Super Réaction) |
 | `CHANNEL_PINS_UPDATE` | membres qui voient le salon | `guild_id`, `channel_id`, `message_id`, `pinned` |
 | `FRIEND_UPDATE` | chaque utilisateur concerné | `user` (l’autre utilisateur), `kind` (`null` = relation supprimée), `status` pour un ami |
 | `FRIEND_NICKNAME_UPDATE` (J36) | les seules sessions de l’utilisateur qui a donné le surnom | `user_id` (l’ami), `nickname` (`null` = effacé) ; `GET /friends` renvoie le surnom dans `nickname` |
@@ -209,7 +209,7 @@ Un événement de guilde n’est envoyé qu’aux connexions identifiées dont l
 | `DM_MESSAGE_CREATE` | chaque destinataire du salon privé | `channel` (`id`, `is_group`, `name`, `recipients`), `message` (le message privé complet : `id`, `dm_id`, `author_id`, `content`, `edited`, `reply_to`, `pinned`, `reactions`, `attachments`, `mentions`, `mention_roles`, `mention_everyone`, `poll` depuis J13) |
 | `DM_MESSAGE_UPDATE` | chaque destinataire | `id`, `dm_id`, `content`, `mentions`, `mention_everyone` et, depuis J18, `edited`, `embeds`, `embeds_suppressed` |
 | `DM_MESSAGE_DELETE` | chaque destinataire | `id`, `dm_id` |
-| `DM_REACTION_ADD`, `DM_REACTION_REMOVE` | chaque destinataire | `dm_id`, `message_id`, `user_id`, `emoji` |
+| `DM_REACTION_ADD`, `DM_REACTION_REMOVE` | chaque destinataire | `dm_id`, `message_id`, `user_id`, `emoji`, `burst` (J58b) |
 | `DM_PINS_UPDATE` | chaque destinataire | `dm_id`, `message_id`, `pinned` |
 | `POLL_VOTE_UPDATE` (J13) | salon (avec `VIEW_CHANNEL`) ou chaque destinataire du message privé | `message_id`, `guild_id`, `channel_id` (salon) ou `dm_id` (message privé, les deux autres à `null`), `user_id` (le votant), `answer_ids` (son nouveau choix, vide s’il retire son vote), `tallies` (`[{ answer_id, votes }]` pour toutes les réponses), `voters` ; le client met à jour les compteurs et, si `user_id` est le sien, `me_voted` |
 | `BOOKMARK_CREATE` (J13) | les connexions de l’utilisateur | le signet complet, forme de `POST /users/@me/bookmarks` |
@@ -317,3 +317,9 @@ Les commandes proposées dans un MP se relisent avec `GET /dms/{id}/commands` ; 
 - `SCHEDULED_MESSAGE_CREATE` et `SCHEDULED_MESSAGE_UPDATE` ne vont qu’aux connexions de l’auteur du message programmé, avec le message programmé complet (forme de `GET /scheduled-messages/{id}` : `id`, `channel_id` et `guild_id` ou `dm_id`, `content`, `attachments`, `reply_to`, `mention_replied_user`, `silent`, `send_at`, `status`, `failure`, `message_id`, `created_at`, `updated_at`). `UPDATE` part à chaque modification, annulation, report dû au mode lent, envoi réussi (`status: "sent"`, `message_id`) ou échec (`status: "failed"`, `failure`). `SCHEDULED_MESSAGE_DELETE` (`{ id }`) part quand l’auteur retire de sa liste un message envoyé, annulé ou en échec. Ces trois événements ne sont jamais envoyés aux robots, quels que soient leurs intents.
 - Le message produit à l’échéance est un `MESSAGE_CREATE` ou un `DM_MESSAGE_CREATE` ordinaire, avec les destinataires habituels.
 - `CHANNEL_CREATE` et `CHANNEL_UPDATE` portent `default_spoiler` ; `kind` vaut `media` pour un salon Médias. `MESSAGE_CREATE` et les messages de l’API portent `spoiler: true` dans un salon Spoiler. `MESSAGE_UPDATE` porte aussi `spoiler: true` pour un message voilé (absent sinon), afin qu’un client qui ne garde pas le message en mémoire ne l’affiche pas en clair après une modification. `forwarded.spoiler: true` (dans `MESSAGE_CREATE`, `DM_MESSAGE_CREATE` et les messages de l’API) marque l’instantané d’un message voilé : `forwarded.content` est le texte brut, à ne pas afficher avant le choix du lecteur. `FORUM_UPDATE` porte `require_tag` ; `FORUM_POST_UPDATE` porte, dans un salon Médias, `cover`, `media_count` et `spoiler`.
+
+## Super Réactions (J58b)
+
+- `REACTION_ADD`, `REACTION_REMOVE`, `DM_REACTION_ADD` et `DM_REACTION_REMOVE` portent `burst` : `true` pour une Super Réaction, `false` sinon. Une réaction ordinaire et une Super Réaction du même emoji par la même personne produisent deux événements distincts ; le client met à jour `count_details` et `me_burst`. Les robots (intent `GUILD_REACTIONS` ou `DIRECT_MESSAGES`) reçoivent le champ.
+- `GUILD_SUPER_REACTIONS_UPDATE` (membres du serveur ; intent `GUILDS` pour un robot) : `{ guild_id, per_hour, instance_limit, effective }`, après un `PUT /guilds/{id}/super-reactions`.
+- L’éclat d’une Super Réaction n’est joué qu’à la réception d’un `REACTION_ADD` ou `DM_REACTION_ADD` en direct avec `burst: true`, jamais au chargement de l’historique ; il est coupé par `prefers-reduced-motion` et par le réglage Accessibilité « Réduire les animations ».

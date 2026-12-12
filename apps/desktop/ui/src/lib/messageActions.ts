@@ -33,13 +33,13 @@ export async function refreshAttachments(messageId: Id): Promise<boolean> {
   }
 }
 
-export async function fetchReactors(messageId: Id, emoji: string): Promise<Reactors | null> {
+export async function fetchReactors(messageId: Id, emoji: string, burst = false): Promise<Reactors | null> {
   const target = findMessage(get(app), messageId);
   if (target === null) {
     return null;
   }
   try {
-    const listed = await api.listReactionUsers(target.channel_id, messageId, emoji);
+    const listed = await api.listReactionUsers(target.channel_id, messageId, emoji, burst);
     return describeReactors(listed);
   } catch {
     return null;

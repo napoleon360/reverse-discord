@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatField } from "../../lib/formatAction";
   import { onMount } from "svelte";
   import { ApiError, listAdminUsers } from "../../lib/apiAll";
   import type { AdminUser } from "../../lib/apiAll";
@@ -136,11 +137,11 @@
   <div class="editor">
     <label class="ui-form-label">
       Titre <span class="counter" class:over={titleLength > TITLE_MAX}>{titleLength} / {TITLE_MAX}</span>
-      <input class="ui-field" type="text" maxlength={TITLE_MAX + 20} bind:value={title} data-testid="announce-title" />
+      <input use:formatField={{ title: true }} class="ui-field" type="text" maxlength={TITLE_MAX + 20} bind:value={title} data-testid="announce-title" />
     </label>
     <label class="ui-form-label">
       Message (Markdown) <span class="counter" class:over={bodyLength > BODY_MAX}>{bodyLength} / {BODY_MAX}</span>
-      <textarea class="ui-field" rows="6" bind:value={body} data-testid="announce-body"></textarea>
+      <textarea use:formatField class="ui-field" rows="6" bind:value={body} data-testid="announce-body"></textarea>
     </label>
     <fieldset class="choices">
       <legend>Sévérité</legend>

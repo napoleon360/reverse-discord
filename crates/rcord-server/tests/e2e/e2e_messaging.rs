@@ -1488,7 +1488,7 @@ async fn direct_messages_match_channels_feature_for_feature() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         summary,
-        json!([{ "emoji": THUMBS_UP, "count": 1, "me": true }])
+        json!([{ "emoji": THUMBS_UP, "count": 1, "count_details": { "normal": 1, "burst": 0 }, "me": true, "me_burst": false }])
     );
     let added = next_dispatch(&mut bob_socket, "DM_REACTION_ADD").await;
     assert_eq!(
@@ -1497,7 +1497,8 @@ async fn direct_messages_match_channels_feature_for_feature() {
             "dm_id": dm_id,
             "message_id": first_id,
             "user_id": alice.id,
-            "emoji": THUMBS_UP
+            "emoji": THUMBS_UP,
+            "burst": false
         })
     );
     let (status, summary) = server.put(&reaction, &bob, None).await;
@@ -1524,7 +1525,7 @@ async fn direct_messages_match_channels_feature_for_feature() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         summary,
-        json!([{ "emoji": THUMBS_UP, "count": 1, "me": false }])
+        json!([{ "emoji": THUMBS_UP, "count": 1, "count_details": { "normal": 1, "burst": 0 }, "me": false, "me_burst": false }])
     );
     let removed = next_dispatch(&mut bob_socket, "DM_REACTION_REMOVE").await;
     assert_eq!(removed["user_id"].snowflake(), Some(alice.id));

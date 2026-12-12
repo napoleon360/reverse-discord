@@ -1389,19 +1389,19 @@ async fn direct_messages_have_replies_reactions_pins_files_and_unread_counts() {
     assert!(!read.is_unread());
 
     assert_eq!(
-        reactions::add(&pool, Board::Dm, first.id, MEMBER, THUMBS_UP)
+        reactions::add(&pool, Board::Dm, first.id, MEMBER, THUMBS_UP, None)
             .await
             .expect("reaction"),
         AddOutcome::Added
     );
     assert_eq!(
-        reactions::add(&pool, Board::Dm, first.id, MEMBER, THUMBS_UP)
+        reactions::add(&pool, Board::Dm, first.id, MEMBER, THUMBS_UP, None)
             .await
             .expect("repeated reaction"),
         AddOutcome::AlreadyPresent
     );
     assert_eq!(
-        reactions::add(&pool, Board::Dm, first.id, OWNER, THUMBS_UP)
+        reactions::add(&pool, Board::Dm, first.id, OWNER, THUMBS_UP, None)
             .await
             .expect("second reaction"),
         AddOutcome::Added
@@ -1418,23 +1418,23 @@ async fn direct_messages_have_replies_reactions_pins_files_and_unread_counts() {
             .expect("channel summaries")
             .is_empty()
     );
-    let (total, reactors) = reactions::users(&pool, Board::Dm, first.id, THUMBS_UP, 10)
+    let (total, reactors) = reactions::users(&pool, Board::Dm, first.id, THUMBS_UP, false, 10)
         .await
         .expect("reactors");
     assert_eq!(total, 2);
     assert_eq!(reactors, [bob.clone(), alice.clone()]);
-    let (total, limited) = reactions::users(&pool, Board::Dm, first.id, THUMBS_UP, 1)
+    let (total, limited) = reactions::users(&pool, Board::Dm, first.id, THUMBS_UP, false, 1)
         .await
         .expect("limited reactors");
     assert_eq!(total, 2);
     assert_eq!(limited, [bob]);
     assert!(
-        reactions::remove(&pool, Board::Dm, first.id, MEMBER, THUMBS_UP)
+        reactions::remove(&pool, Board::Dm, first.id, MEMBER, THUMBS_UP, false)
             .await
             .expect("removal")
     );
     assert!(
-        !reactions::remove(&pool, Board::Dm, first.id, MEMBER, THUMBS_UP)
+        !reactions::remove(&pool, Board::Dm, first.id, MEMBER, THUMBS_UP, false)
             .await
             .expect("repeated removal")
     );

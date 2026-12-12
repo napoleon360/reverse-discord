@@ -281,29 +281,61 @@ export function deleteDmMessage(dmId: Id, messageId: Id): Promise<void> {
   return request<void>("DELETE", `/dms/${idSegment(dmId)}/messages/${idSegment(messageId)}`);
 }
 
-function dmReactionPath(dmId: Id, messageId: Id, emoji: string): string {
+function dmReactionPath(dmId: Id, messageId: Id, emoji: string, burst: boolean): string {
   const message = `/dms/${idSegment(dmId)}/messages/${idSegment(messageId)}`;
-  return `${message}/reactions/${encodeURIComponent(emoji)}`;
+  return `${message}/reactions/${encodeURIComponent(emoji)}${burst ? "?burst=true" : ""}`;
 }
 
-export function addDmReaction(dmId: Id, messageId: Id, emoji: string): Promise<ReactionSummary[]> {
-  return request<ReactionSummary[]>("PUT", dmReactionPath(dmId, messageId, emoji));
+export function addDmReaction(dmId: Id, messageId: Id, emoji: string, burst = false): Promise<ReactionSummary[]> {
+  return request<ReactionSummary[]>("PUT", dmReactionPath(dmId, messageId, emoji, burst));
 }
 
 export function removeDmReaction(
   dmId: Id,
   messageId: Id,
   emoji: string,
+  burst = false,
 ): Promise<ReactionSummary[]> {
-  return request<ReactionSummary[]>("DELETE", dmReactionPath(dmId, messageId, emoji));
+  return request<ReactionSummary[]>("DELETE", dmReactionPath(dmId, messageId, emoji, burst));
 }
 
 export function listDmReactionUsers(
   dmId: Id,
   messageId: Id,
   emoji: string,
+  burst = false,
 ): Promise<ReactionUsers> {
-  return request<ReactionUsers>("GET", dmReactionPath(dmId, messageId, emoji));
+  return request<ReactionUsers>("GET", dmReactionPath(dmId, messageId, emoji, burst));
+}
+
+export type SuperReactionQuota = {
+  limit: number;
+  used: number;
+  remaining: number;
+  scope: "instance" | "guild";
+  reset_at: number | null;
+  instance_limit: number;
+  guild_limit: number | null;
+};
+
+export type GuildSuperReactions = {
+  guild_id: Id;
+  per_hour: number | null;
+  instance_limit: number;
+  effective: number;
+};
+
+export function superReactionQuota(guildId: Id | null): Promise<SuperReactionQuota> {
+  const query = guildId === null ? "" : `?guild_id=${idSegment(guildId)}`;
+  return request<SuperReactionQuota>("GET", `/users/@me/super-reactions${query}`);
+}
+
+export function guildSuperReactions(guildId: Id): Promise<GuildSuperReactions> {
+  return request<GuildSuperReactions>("GET", `/guilds/${idSegment(guildId)}/super-reactions`);
+}
+
+export function setGuildSuperReactions(guildId: Id, perHour: number | null): Promise<GuildSuperReactions> {
+  return request<GuildSuperReactions>("PUT", `/guilds/${idSegment(guildId)}/super-reactions`, { per_hour: perHour });
 }
 
 export function setDmPinned(dmId: Id, messageId: Id, pinned: boolean): Promise<void> {
@@ -712,8 +744,9 @@ export function listReactionUsers(
   channelId: Id,
   messageId: Id,
   emoji: string,
+  burst = false,
 ): Promise<ReactionUsers> {
-  return request<ReactionUsers>("GET", reactionPath(channelId, messageId, emoji));
+  return request<ReactionUsers>("GET", reactionPath(channelId, messageId, emoji, burst));
 }
 
 export function regenerateBackupCodes(password: string, code: string): Promise<TotpBackupCodes> {
