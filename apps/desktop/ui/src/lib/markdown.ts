@@ -1,4 +1,4 @@
-import type { Id } from "./api";
+import type { ForwardedMessage, Id } from "./api";
 
 export type MentionTarget = "user" | "role" | "everyone";
 
@@ -528,6 +528,26 @@ export function parseMessage(content: string, context: MarkdownContext): ParsedM
     spoilers: state.spoilers,
     emojiOnly: onlyEmojis(blocks),
   };
+}
+
+export function veiledExcerpt(content: string, hidden: boolean, limit: number): string {
+  return hidden ? "Spoiler" : plainExcerpt(content, limit);
+}
+
+export function forwardPreview(
+  content: string,
+  veiled: boolean,
+  forwarded: ForwardedMessage | null | undefined,
+  max = 160,
+): string | null {
+  if (content !== "" || veiled || forwarded === null || forwarded === undefined) {
+    return null;
+  }
+  return veiledExcerpt(forwarded.content, forwarded.spoiler === true, max);
+}
+
+export function veiledBlocks(content: string, hidden: boolean): BlockNode[] {
+  return hidden || content === "" ? [] : parseMessage(content, PLAIN_CONTEXT).blocks;
 }
 
 function onlyEmojis(blocks: BlockNode[]): boolean {

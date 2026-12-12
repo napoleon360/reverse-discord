@@ -6,7 +6,7 @@
   import type { ForwardTarget } from "../lib/chatActions";
   import type { ChatPlace } from "../lib/chatOverlay";
   import { displayName } from "../lib/format";
-  import { plainExcerpt } from "../lib/markdown";
+  import { forwardPreview } from "../lib/markdown";
   import { app, findUser, messageExcerpt } from "../lib/store";
   import Icon from "./Icon.svelte";
 
@@ -103,7 +103,7 @@
       {#if message !== null}
         <blockquote class="quote">
           <strong>{displayName(findUser($app, message.author_id), message.author_id)}</strong>
-          <span>{message.content === "" && message.forwarded && !("spoiler" in message && message.spoiler === true) ? plainExcerpt(message.forwarded.content, 160) : messageExcerpt($app, message, 160)}</span>
+          <span>{forwardPreview(message.content, "spoiler" in message && message.spoiler === true, message.forwarded) ?? messageExcerpt($app, message, 160)}</span>
         </blockquote>
       {/if}
       <input

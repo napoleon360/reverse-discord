@@ -494,6 +494,10 @@ pub(super) async fn post_with(
                 + found.role_ids.len()
                 + usize::from(found.mention_everyone()),
             posted: true,
+            spoiler: body
+                .forwarded
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.spoiler),
         },
     )
     .await?;
@@ -682,6 +686,7 @@ pub(super) async fn post_as_webhook(
             content: &screened_text(&content, Some(&app)),
             mentions: found.users.len() + found.role_ids.len(),
             posted: false,
+            spoiler: false,
         },
     )
     .await?;
@@ -755,6 +760,7 @@ pub(super) async fn revise_from_app(
                 + found.role_ids.len()
                 + usize::from(found.mention_everyone()),
             posted: false,
+            spoiler: current.spoiler,
         },
     )
     .await?;
@@ -925,6 +931,7 @@ async fn revise(
                     + found.role_ids.len()
                     + usize::from(found.mention_everyone()),
                 posted: false,
+                spoiler: next.spoiler,
             },
         )
         .await?;

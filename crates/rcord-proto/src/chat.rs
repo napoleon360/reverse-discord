@@ -252,6 +252,8 @@ pub struct ForwardedMessage {
     pub content: String,
     #[serde(default)]
     pub attachment_count: u32,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub spoiler: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -725,12 +727,25 @@ mod tests {
             author_name: "Bob".into(),
             content: "coucou".into(),
             attachment_count: 1,
+            spoiler: false,
         };
         let wire = serde_json::to_value(&forwarded).expect("forwarded json");
         assert_eq!(wire["kind"], "dm");
         assert!(wire.get("guild_id").is_none());
+        assert!(wire.get("spoiler").is_none());
         let back: ForwardedMessage = serde_json::from_value(wire).expect("forwarded back");
         assert_eq!(back, forwarded);
+        let hostile = "# titre\n> ```a``` ||| b |";
+        let veiled = ForwardedMessage {
+            content: hostile.into(),
+            spoiler: true,
+            ..forwarded.clone()
+        };
+        let wire = serde_json::to_value(&veiled).expect("veiled json");
+        assert_eq!(wire["spoiler"], true);
+        assert_eq!(wire["content"], hostile);
+        let back: ForwardedMessage = serde_json::from_value(wire).expect("veiled back");
+        assert_eq!(back, veiled);
         assert_eq!(
             ForwardSourceKind::parse("channel"),
             Some(ForwardSourceKind::Channel)

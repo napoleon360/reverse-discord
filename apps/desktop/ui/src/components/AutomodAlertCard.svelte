@@ -1,12 +1,14 @@
 <script lang="ts">
   import type { AutomodAlert } from "../lib/api";
   import { TRIGGER_LABELS, matchedLabel } from "../lib/automodRules";
+  import { display, spoilerHidden } from "../lib/displayPrefs";
   import { app } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import SpoilerQuote from "./SpoilerQuote.svelte";
 
-  type Props = { alert: AutomodAlert; content: string; authorName: string };
+  type Props = { alert: AutomodAlert; content: string; authorName: string; veiled?: boolean };
 
-  let { alert, content, authorName }: Props = $props();
+  let { alert, content, authorName, veiled = false }: Props = $props();
 
   const where = $derived($app.channels.find((channel) => channel.id === alert.channel_id)?.name ?? "salon inconnu");
   const timeout = $derived(
@@ -16,6 +18,9 @@
         ? `${Math.round(alert.timeout_secs / 3_600)} h`
         : `${Math.round(alert.timeout_secs / 60)} min`,
   );
+  const matched = $derived(matchedLabel(alert.trigger_type, alert.matched));
+  let revealed = $state(false);
+  const hidden = $derived(spoilerHidden(veiled, revealed, $display.chat.spoilers));
 </script>
 
 <article class="alert" data-testid="automod-alert" data-rule={alert.rule_name}>
@@ -26,11 +31,11 @@
       {alert.blocked ? "a bloqué" : "a signalé"} un message de <strong>{authorName}</strong> dans # {where}
     </span>
   </header>
-  {#if content !== ""}
-    <blockquote>{content}</blockquote>
+  {#if content !== "" || (veiled && matched !== null)}
+    <SpoilerQuote {content} {veiled} bind:revealed testid="automod-alert-excerpt" />
   {/if}
   <p class="meta">
-    Règle « {alert.rule_name} » · {TRIGGER_LABELS[alert.trigger_type]}{matchedLabel(alert.trigger_type, alert.matched) === null ? "" : ` · ${matchedLabel(alert.trigger_type, alert.matched)}`}{timeout === null ? "" : ` · exclusion de ${timeout}`}
+    Règle « {alert.rule_name} » · {TRIGGER_LABELS[alert.trigger_type]}{matched === null || hidden ? "" : ` · ${matched}`}{timeout === null ? "" : ` · exclusion de ${timeout}`}
   </p>
 </article>
 
@@ -56,7 +61,7 @@
     display: inline-flex;
     color: var(--danger);
   }
-  blockquote {
+  .alert :global(blockquote) {
     margin: 0;
     padding: 6px 10px;
     border-radius: var(--radius-sm);

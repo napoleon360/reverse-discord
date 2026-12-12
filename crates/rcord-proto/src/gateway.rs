@@ -496,6 +496,8 @@ pub struct MessageUpdate {
     pub app: Option<Box<crate::interaction::AppMessage>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<Attachment>>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub spoiler: bool,
 }
 
 impl MessageUpdate {
@@ -513,6 +515,7 @@ impl MessageUpdate {
             embeds_suppressed: message.embeds_suppressed,
             app: message.app.clone(),
             attachments: None,
+            spoiler: message.spoiler,
         }
     }
 
@@ -1045,6 +1048,20 @@ mod tests {
         assert!(!updated.edited);
         let wire = serde_json::to_value(&updated).expect("message update json");
         assert_eq!(wire["edited"], false);
+        assert!(wire.get("spoiler").is_none());
+        let veiled = MessageUpdate::new(
+            GuildId::from_u64(1),
+            &Message {
+                spoiler: true,
+                ..message.clone()
+            },
+        );
+        let veiled_wire = serde_json::to_value(&veiled).expect("message update json");
+        assert_eq!(veiled_wire["spoiler"], true);
+        assert_eq!(
+            serde_json::from_value::<MessageUpdate>(veiled_wire).expect("round trip"),
+            veiled
+        );
         assert_eq!(wire["embeds"], json!([]));
         assert!(wire.get("embeds_suppressed").is_none());
         let embedded = Message {

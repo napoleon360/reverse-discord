@@ -14,7 +14,18 @@ use std::future::Future;
 pub const EXPORT_PAGE_ROWS: i64 = 500;
 pub const FIRST_PAGE: i64 = i64::MIN;
 
-type MessageRow = (i64, i64, i64, String, String, Option<i64>, i64, i64, String);
+type MessageRow = (
+    i64,
+    i64,
+    i64,
+    String,
+    String,
+    Option<i64>,
+    i64,
+    i64,
+    i64,
+    String,
+);
 
 type DmMessageRow = (i64, i64, String, Option<i64>, i64, i64, String);
 
@@ -24,6 +35,7 @@ type AttachmentRow = (
     Option<i64>,
     String,
     Option<String>,
+    i64,
     i64,
     String,
 );
@@ -166,7 +178,7 @@ pub async fn messages_page(
 ) -> sqlx::Result<Vec<ExportedMessage>> {
     let rows = sqlx::query_as::<_, MessageRow>(
         "SELECT m.id, c.guild_id, m.channel_id, c.name, m.content, m.reply_to,
-                m.edited, m.pinned, m.created_at
+                m.edited, m.pinned, m.spoiler, m.created_at
          FROM messages m JOIN channels c ON c.id = m.channel_id
          WHERE m.author_id = ? AND m.deleted = 0 AND m.id > ? ORDER BY m.id LIMIT ?",
     )
@@ -187,6 +199,7 @@ pub async fn messages_page(
                 reply_to,
                 edited,
                 pinned,
+                spoiler,
                 created_at,
             )| {
                 ExportedMessage {
@@ -198,6 +211,7 @@ pub async fn messages_page(
                     reply_to: reply_to.map(snowflake),
                     edited: edited != 0,
                     pinned: pinned != 0,
+                    spoiler: spoiler != 0,
                     created_at,
                 }
             },
@@ -243,7 +257,7 @@ pub async fn attachments_page(
     limit: i64,
 ) -> sqlx::Result<Vec<ExportedAttachment>> {
     let rows = sqlx::query_as::<_, AttachmentRow>(
-        "SELECT id, message_id, dm_message_id, filename, content_type, size_bytes, created_at
+        "SELECT id, message_id, dm_message_id, filename, content_type, size_bytes, spoiler, created_at
          FROM attachments WHERE uploader_id = ? AND id > ? ORDER BY id LIMIT ?",
     )
     .bind(user_id.as_u64() as i64)
@@ -254,7 +268,16 @@ pub async fn attachments_page(
     Ok(rows
         .into_iter()
         .map(
-            |(attachment, message, dm_message, filename, content_type, size_bytes, created_at)| {
+            |(
+                attachment,
+                message,
+                dm_message,
+                filename,
+                content_type,
+                size_bytes,
+                spoiler,
+                created_at,
+            )| {
                 ExportedAttachment {
                     id: AttachmentId::from_u64(attachment as u64),
                     message_id: message.map(snowflake),
@@ -262,6 +285,7 @@ pub async fn attachments_page(
                     filename,
                     content_type,
                     size_bytes,
+                    spoiler: spoiler != 0,
                     created_at,
                 }
             },

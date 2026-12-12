@@ -96,6 +96,7 @@ async fn screen_name(
             content: name,
             mentions: 0,
             posted: false,
+            spoiler: false,
         },
     )
     .await

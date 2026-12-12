@@ -7,6 +7,7 @@
   import { loadGuildReports, setGuildReportStatus } from "../lib/moderation";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
+  import SpoilerQuote from "./SpoilerQuote.svelte";
 
   const STATUS_LABELS: Record<ReportStatus, string> = {
     open: "Ouvert",
@@ -105,7 +106,7 @@
             : ` dans ${where}`}
         </span>
         {#if report.message_content}
-          <blockquote>{report.message_content}</blockquote>
+          <SpoilerQuote content={report.message_content} veiled={report.message_spoiler === true} testid="report-excerpt" />
         {/if}
         <span class="reason">Raison : {report.reason}</span>
         {#if report.resolved_by !== null && report.status !== "open"}
@@ -185,7 +186,7 @@
     color: var(--text-faint);
     font-size: 0.75rem;
   }
-  blockquote {
+  .rows :global(blockquote) {
     margin: 0;
     padding: 4px 8px;
     border-left: 3px solid var(--border-strong);
@@ -242,7 +243,7 @@
     background-color: var(--bg-success-soft);
     color: var(--text-success);
   }
-  blockquote {
+  .rows :global(blockquote) {
     border-left-color: var(--brand);
     border-radius: 2px;
     background-color: var(--surface-raised);

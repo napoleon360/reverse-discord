@@ -80,7 +80,12 @@
         edited: message.edited,
         reply_to: message.reply_to,
         pinned: message.pinned === true,
-        attachments: (message.attachments ?? []).map((attachment) => ({ id: attachment.id, filename: attachment.filename })),
+        spoiler: message.spoiler === true,
+        attachments: (message.attachments ?? []).map((attachment) => ({
+          id: attachment.id,
+          filename: attachment.filename,
+          spoiler: attachment.spoiler === true,
+        })),
       }));
     const archive = {
       format: "rcord-channel-archive",

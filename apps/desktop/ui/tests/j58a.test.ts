@@ -2,7 +2,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { spoilerHidden } from "../src/lib/displayPrefs.ts";
-import { PLAIN_CONTEXT, filesExcerpt, parseMessage, plainExcerpt } from "../src/lib/markdown.ts";
+import {
+  PLAIN_CONTEXT,
+  filesExcerpt,
+  forwardPreview,
+  parseMessage,
+  plainExcerpt,
+  veiledBlocks,
+  veiledExcerpt,
+} from "../src/lib/markdown.ts";
+import { htmlMessages, markdownMessages } from "../src/lib/archiveExport.ts";
+import type { ArchiveMessage } from "../src/lib/archiveExport.ts";
+import type { ForwardedMessage } from "../src/lib/api.ts";
 import {
   MEDIA_FILES_MAX,
   TAG_REQUIRED,
@@ -279,9 +290,181 @@ test("a media post needs an image or a video and respects the channel limits", (
 
 test("the forward dialog masks a spoiler it previews", () => {
   const dialog = source("../src/components/ForwardMessageModal.svelte");
-  assert.match(dialog, /!\("spoiler" in message && message\.spoiler === true\) \? plainExcerpt\(message\.forwarded\.content, 160\)/);
-  assert.doesNotMatch(dialog, /\? message\.forwarded\.content :/);
+  assert.match(
+    dialog,
+    /forwardPreview\(message\.content, "spoiler" in message && message\.spoiler === true, message\.forwarded\) \?\? messageExcerpt\(\$app, message, 160\)/,
+  );
+  assert.doesNotMatch(dialog, /message\.forwarded\.content/);
+  assert.doesNotMatch(dialog, /plainExcerpt/);
   assert.doesNotMatch(plainExcerpt("||La fin du film|| et la suite", 160), /La fin du film/);
+  const snapshot = (content: string, spoiler?: boolean): ForwardedMessage => ({
+    kind: "channel",
+    channel_id: "2",
+    message_id: "3",
+    author_name: "alice",
+    content,
+    attachment_count: 0,
+    ...(spoiler === undefined ? {} : { spoiler }),
+  });
+  for (const content of HOSTILE) {
+    assert.equal(forwardPreview("", false, snapshot(content, true)), "Spoiler");
+    assert.equal(forwardPreview("", true, snapshot(content, true)), null);
+    assert.equal(forwardPreview("", true, snapshot(content)), null);
+    assert.equal(forwardPreview("un commentaire", false, snapshot(content, true)), null);
+  }
+  assert.equal(forwardPreview("", false, snapshot("La fin du film")), "La fin du film");
+  assert.equal(forwardPreview("", false, snapshot("La fin du film", false)), "La fin du film");
+  assert.equal(forwardPreview("", false, null), null);
+  assert.equal(forwardPreview("", false, undefined), null);
+});
+
+const HOSTILE: readonly string[] = [
+  "```\nle héros meurt\n``` ||| la fin",
+  "Intro\n# Le héros meurt\n-# Paul trahit\n> tout le monde\n>\n- fin",
+  "le héros meurt ||||",
+  "le héros meurt |",
+  "|",
+  "# le héros meurt |",
+  "a\r# le héros meurt\r\n> c",
+  "\\| \\` \\# le héros meurt \\\\",
+  "||à moitié|| voilé `||` le héros meurt ||",
+  "**le héros meurt** __x__ ~~y~~ *z* _w_",
+  "<@1> <#2> <@&3> @everyone https://example.org/le-heros-meurt [le héros meurt](https://example.org)",
+  "  le héros meurt  ",
+  "> le héros meurt\n```",
+  "||",
+  ":fin: <:fin:123> le héros meurt",
+];
+
+function fragments(seed: number, count: number): string[] {
+  const pieces = ["|", "||", "`", "```", "\\", "\n", "# ", "-# ", "> ", "- ", "*", "_", "~~", "<@1>", "[x](https://example.org)", " ", "é"];
+  const made: string[] = [];
+  let state = seed;
+  for (let index = 0; index < count; index += 1) {
+    let text = "";
+    const length = 1 + (state % 9);
+    for (let step = 0; step < length; step += 1) {
+      state = (state * 1103515245 + 12345) % 2147483648;
+      text += pieces[state % pieces.length];
+      if (state % 3 === 0) {
+        text += "canari";
+      }
+    }
+    made.push(`${text}canari`);
+  }
+  return made;
+}
+
+test("a forwarded spoiler is veiled by its flag: no text of it is parsed or rendered while hidden", () => {
+  const inputs = [...HOSTILE, ...fragments(58, 400)];
+  for (const content of inputs) {
+    assert.deepEqual(veiledBlocks(content, true), [], JSON.stringify(content));
+    assert.equal(veiledExcerpt(content, true, 300), "Spoiler");
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(veiledBlocks(content, false))),
+      JSON.parse(JSON.stringify(parseMessage(content, PLAIN_CONTEXT).blocks)),
+    );
+  }
+  assert.deepEqual(veiledBlocks("", false), []);
+  assert.equal(veiledExcerpt("la fin", false, 300), "la fin");
+  const rich = source("../src/components/RichMessage.svelte");
+  assert.match(
+    rich,
+    /const forwardHidden = \$derived\(\s*spoilerHidden\(!veiled && forwarded\?\.spoiler === true, forwardUnveiled, \$display\.chat\.spoilers\),\s*\);/,
+  );
+  assert.match(rich, /const forwardedBlocks = \$derived\(forwarded === null \? \[\] : veiledBlocks\(forwarded\.content, forwardHidden\)\);/);
+  assert.equal(rich.match(/forwarded\.content/g)?.length, 1);
+  assert.match(
+    rich,
+    /\{#if forwardHidden\}\s*\{@render veil\("forward-veil", "Spoiler : afficher le message transféré", \(shown\) => \(forwardUnveiled = shown\)\)\}\s*\{:else if forwardedBlocks\.length > 0\}/,
+  );
+  assert.match(rich, /\{#if forwarded && !hidden\}/);
+  assert.match(rich, /disabled=\{\$display\.chat\.spoilers === "never"\}\s*onclick=\{\(\) => reveal\(true\)\}\s*onpointerenter=\{\(\) => reveal\(\$display\.chat\.spoilers === "hover"\)\}/);
+});
+
+test("nothing a veiled message carries is drawn beside its veil", () => {
+  const rich = source("../src/components/RichMessage.svelte");
+  assert.match(rich, /\{#if extra && !hidden\}\s*\{@render extra\(\)\}/);
+  assert.match(rich, /\{#if activityIds\.length > 0 && !hidden\}/);
+  assert.match(rich, /\{#if gameResultIds\.length > 0 && !hidden\}/);
+  assert.doesNotMatch(rich, /\{#if extra\}/);
+});
+
+test("text to speech, thread names and moderation cards keep a spoiler veiled", () => {
+  const reader = source("../src/lib/tts.ts");
+  assert.match(reader, /const hidden = spoilerHidden\(message\.spoiler === true, false, displayNow\(\)\.chat\.spoilers\);/);
+  assert.match(reader, /const content = veiledExcerpt\(message\.content, hidden, SPOKEN_LIMIT\)\.trim\(\);/);
+  assert.doesNotMatch(reader, /plainExcerpt/);
+  assert.match(
+    source("../src/components/ThreadPanel.svelte"),
+    /defaultThreadName\(starter\.spoiler === true \? "" : starter\.content\)/,
+  );
+  const quote = source("../src/components/SpoilerQuote.svelte");
+  assert.match(quote, /const hidden = \$derived\(spoilerHidden\(veiled, revealed, \$display\.chat\.spoilers\)\);/);
+  assert.match(quote, /\{#if hidden\}\s*<button[\s\S]*?\{:else if content !== ""\}\s*<blockquote data-testid=\{testid\}>\{content\}<\/blockquote>\s*\{\/if\}/);
+  assert.equal(quote.match(/\{content\}/g)?.length, 1);
+  const alert = source("../src/components/AutomodAlertCard.svelte");
+  assert.match(
+    alert,
+    /\{#if content !== "" \|\| \(veiled && matched !== null\)\}\s*<SpoilerQuote \{content\} \{veiled\} bind:revealed testid="automod-alert-excerpt" \/>/,
+  );
+  assert.match(alert, /const hidden = \$derived\(spoilerHidden\(veiled, revealed, \$display\.chat\.spoilers\)\);/);
+  assert.match(alert, /\{matched === null \|\| hidden \? "" : ` · \$\{matched\}`\}/);
+  assert.equal(alert.match(/alert\.matched/g)?.length, 1);
+  assert.doesNotMatch(alert, /<blockquote>/);
+  assert.match(source("../src/components/GuildMessage.svelte"), /import\("\.\/AutomodAlertCard\.svelte"\) then loaded\}\s*<loaded\.default\s+alert=\{message\.automod\}[^>]*?veiled=\{message\.spoiler === true\}\s*\/>/);
+  const reports = source("../src/components/GuildReports.svelte");
+  assert.match(
+    reports,
+    /<SpoilerQuote content=\{report\.message_content\} veiled=\{report\.message_spoiler === true\} testid="report-excerpt" \/>/,
+  );
+  assert.doesNotMatch(reports, /<blockquote>/);
+  const admin = source("../src/components/AdminPanel.svelte");
+  assert.match(
+    admin,
+    /<SpoilerQuote content=\{report\.message_content\} veiled=\{report\.message_spoiler === true\} testid="admin-report-excerpt" \/>/,
+  );
+  assert.doesNotMatch(admin, /<blockquote>/);
+});
+
+test("a channel archive keeps a spoiler message folded and never quotes it in a reply", () => {
+  const message: ArchiveMessage = {
+    id: "4194304000",
+    author: "alice",
+    content: "# Le héros meurt\n||| fin",
+    edited: false,
+    pinned: false,
+    reply: null,
+    replyMissing: false,
+    attachments: [
+      { id: "9", filename: "fin.png", contentType: "image/png", size: 2048, reference: "https://rcord.example/api/v1/attachments/9", spoiler: true, dataUri: null },
+    ],
+    reactions: [{ emoji: "👍", count: 1 }],
+    spoiler: true,
+  };
+  const html = htmlMessages([message]);
+  const folded = html.slice(html.indexOf('<details class="veil">'), html.indexOf("</details>"));
+  assert.match(folded, /^<details class="veil"><summary>Spoiler : afficher le message<\/summary><div class="body">/);
+  assert.match(folded, /Le héros meurt/);
+  assert.match(folded, /fin\.png/);
+  assert.doesNotMatch(html.replace(folded, ""), /héros|fin\.png/);
+  assert.match(html, /<\/details><p class="reactions">/);
+  const markdown = markdownMessages([message]);
+  const start = markdown.indexOf("<details><summary>Spoiler</summary>\n\n");
+  const end = markdown.indexOf("\n\n</details>");
+  assert.ok(start > 0 && end > start, markdown);
+  assert.doesNotMatch(markdown.slice(0, start) + markdown.slice(end), /héros|fin\.png/);
+  assert.match(markdown.slice(start, end), /# Le héros meurt\n\|\|\| fin\n- 📎 \[fin\.png\]/);
+  const open = { ...message, spoiler: false };
+  assert.doesNotMatch(htmlMessages([open]), /<details/);
+  assert.doesNotMatch(markdownMessages([open]), /<details/);
+  assert.doesNotMatch(htmlMessages([{ ...message, content: "", attachments: [] }]), /<details/);
+  const dialog = source("../src/components/ExportModal.svelte");
+  assert.match(dialog, /excerpt: "spoiler" in raw && raw\.spoiler === true \? "Spoiler" : archiveExcerpt\(editableContent\(\$app, raw\)\),/);
+  assert.match(dialog, /spoiler: "spoiler" in raw && raw\.spoiler === true,\n    \};/);
+  const json = source("../src/components/guild/GuildExport.svelte");
+  assert.match(json, /spoiler: message\.spoiler === true,/);
+  assert.match(json, /spoiler: attachment\.spoiler === true,/);
 });
 
 test("a forwarded spoiler snapshot stays under one veil despite code fences and pipes", () => {

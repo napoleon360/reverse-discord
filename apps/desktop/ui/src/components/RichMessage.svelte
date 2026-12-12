@@ -15,7 +15,7 @@
   import { activityIdsIn, activityLinkOnly, gameResultIdsIn } from "../lib/activityState";
   import { inviteCodeOf, inviteCodesIn } from "../lib/invites";
   import { messageLinkTarget } from "../lib/messageLinks";
-  import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../lib/markdown";
+  import { PLAIN_CONTEXT, parseMessage, plainExcerpt, veiledBlocks } from "../lib/markdown";
   import type { BlockNode, InlineNode, MarkdownContext } from "../lib/markdown";
   import { openInviteLanding } from "../lib/store";
   import { formatTimestamp, fullTimestamp, isoTimestamp } from "../lib/timestamps";
@@ -196,6 +196,10 @@
 
   let unveiled = $state(false);
   const hidden = $derived(spoilerHidden(veiled, unveiled, $display.chat.spoilers));
+  let forwardUnveiled = $state(false);
+  const forwardHidden = $derived(
+    spoilerHidden(!veiled && forwarded?.spoiler === true, forwardUnveiled, $display.chat.spoilers),
+  );
 
   let hovering = $state(false);
   let avatarHover = $state(false);
@@ -210,9 +214,7 @@
   let hoverTimer: ReturnType<typeof setTimeout> | null = null;
 
   const parsed = $derived(parseMessage(content, context));
-  const forwardedBlocks = $derived(
-    forwarded === null || forwarded.content === "" ? [] : parseMessage(forwarded.content, PLAIN_CONTEXT).blocks,
-  );
+  const forwardedBlocks = $derived(forwarded === null ? [] : veiledBlocks(forwarded.content, forwardHidden));
   const avatar = $derived(official ? OFFICIAL_AVATAR : avatarSource(avatarUrl));
   const movingAvatar = $derived(animatedAvatarUrl(avatar));
   const shownAvatar = $derived(movingAvatar !== null && animates($motion, hovering) ? movingAvatar : avatar);
@@ -530,6 +532,19 @@
   {/each}
 {/snippet}
 
+{#snippet veil(testid: string, label: string, reveal: (shown: boolean) => void)}
+  <button
+    type="button"
+    class="message-veil"
+    data-testid={testid}
+    disabled={$display.chat.spoilers === "never"}
+    onclick={() => reveal(true)}
+    onpointerenter={() => reveal($display.chat.spoilers === "hover")}
+  >
+    <Icon name="eye-off" size={14} />{$display.chat.spoilers === "never" ? "Spoiler masqué par vos réglages" : label}
+  </button>
+{/snippet}
+
 {#snippet blockList(blocks: BlockNode[])}
   {#each blocks as block}
     {#if block.kind === "codeblock"}
@@ -707,22 +722,15 @@
         {/await}
       {:else}
         {#if hidden}
-          <button
-            type="button"
-            class="message-veil"
-            data-testid="spoiler-veil"
-            disabled={$display.chat.spoilers === "never"}
-            onclick={() => (unveiled = true)}
-            onpointerenter={() => (unveiled = $display.chat.spoilers === "hover")}
-          >
-            <Icon name="eye-off" size={14} />{$display.chat.spoilers === "never" ? "Spoiler masqué par vos réglages" : "Spoiler : afficher le message"}
-          </button>
+          {@render veil("spoiler-veil", "Spoiler : afficher le message", (shown) => (unveiled = shown))}
         {/if}
         {#if forwarded && !hidden}
           <div class="forwarded" data-testid="forwarded-message">
             <span class="forwarded-tag"><span class="forward-mark"><Icon name="reply" size={12} /></span>Transféré</span>
             <span class="forwarded-author">{forwarded.author_name === "" ? "Utilisateur supprimé" : forwarded.author_name}</span>
-            {#if forwardedBlocks.length > 0}
+            {#if forwardHidden}
+              {@render veil("forward-veil", "Spoiler : afficher le message transféré", (shown) => (forwardUnveiled = shown))}
+            {:else if forwardedBlocks.length > 0}
               <div class="content">{@render blockList(forwardedBlocks)}</div>
             {/if}
             {#if forwarded.attachment_count > attachments.length}
@@ -751,7 +759,7 @@
           </div>
         {/if}
 
-        {#if extra}
+        {#if extra && !hidden}
           {@render extra()}
         {/if}
 
@@ -775,7 +783,7 @@
           {/await}
         {/if}
 
-        {#if activityIds.length > 0}
+        {#if activityIds.length > 0 && !hidden}
           {#await import("./ActivityInviteCard.svelte") then loaded}
             {@const ActivityInviteCard = loaded.default}
             {#each activityIds as sessionId (sessionId)}
@@ -786,7 +794,7 @@
           {/await}
         {/if}
 
-        {#if gameResultIds.length > 0}
+        {#if gameResultIds.length > 0 && !hidden}
           {#await import("./activities/GameResultCard.svelte") then loaded}
             {@const GameResultCard = loaded.default}
             {#each gameResultIds as resultId (resultId)}

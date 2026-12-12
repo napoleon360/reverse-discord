@@ -151,10 +151,10 @@ async fn migration_0059_keeps_rows_and_adds_spoiler_media_and_schedule_columns()
         .await
         .expect("migration 0059 on a 0058 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 59);
+    assert_eq!(crate::pool::latest_migration(), 60);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        59
+        60
     );
     assert_eq!(count(pool, "SELECT COUNT(*) FROM attachments").await, 2);
     assert_eq!(
@@ -192,7 +192,7 @@ async fn migration_0059_keeps_rows_and_adds_spoiler_media_and_schedule_columns()
     assert!(
         backups
             .iter()
-            .any(|name| name.starts_with("pre-migration-0058-to-0059-")),
+            .any(|name| name.starts_with("pre-migration-0058-to-0060-")),
         "{backups:?}"
     );
     let refused = sqlx::query(
@@ -214,6 +214,166 @@ async fn migration_0059_keeps_rows_and_adds_spoiler_media_and_schedule_columns()
     assert!(bad_status.is_err());
     db.pool.close().await;
     remove_scratch(&directory).await;
+}
+
+const ROWS_AT_0059: &str =
+    "INSERT INTO users (id, username, password_hash) VALUES (1, 'alice', 'hash-a');
+     INSERT INTO guilds (id, name, owner_id) VALUES (10, 'Atelier', 1);
+     INSERT INTO channels (id, guild_id, name, kind, position, default_spoiler)
+         VALUES (20, 10, 'general', 'text', 0, 1);
+     INSERT INTO messages (id, channel_id, author_id, content, spoiler) VALUES (30, 20, 1, 'fin | du film', 1);
+     INSERT INTO messages (id, channel_id, author_id, content) VALUES (31, 20, 1, '');
+     INSERT INTO message_forwards (message_id, source_kind, source_guild_id, source_channel_id,
+                                   source_message_id, source_author_id, author_name, content, attachment_count)
+         VALUES (31, 'channel', 10, 20, 30, 1, 'alice', '||fin \\| du film||', 0);
+     INSERT INTO reports (id, guild_id, reporter_id, target_user_id, target_message_id, channel_id,
+                          message_content, reason)
+         VALUES (50, 10, 1, 1, 30, 20, 'fin | du film', 'divulgation');";
+
+#[tokio::test]
+async fn migration_0060_keeps_forwards_and_reports_and_adds_their_spoiler_flags() {
+    let directory = scratch("migration-0060");
+    let database = directory.join("rcord.db");
+    let options = SqliteConnectOptions::from_str(&url_of(&database))
+        .expect("connection options")
+        .foreign_keys(true);
+    let old_pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .expect("file database");
+    let before = Migrator {
+        migrations: Cow::Owned(
+            BEFORE
+                .iter()
+                .filter(|migration| migration.version <= 59)
+                .cloned()
+                .collect(),
+        ),
+        ..Migrator::DEFAULT
+    };
+    before.run(&old_pool).await.expect("schema 0059");
+    sqlx::raw_sql(ROWS_AT_0059)
+        .execute(&old_pool)
+        .await
+        .expect("rows at 0059");
+    old_pool.close().await;
+    let db = Db::connect(&url_of(&database))
+        .await
+        .expect("migration 0060 on a 0059 database");
+    let pool = &db.pool;
+    assert_eq!(crate::pool::latest_migration(), 60);
+    assert_eq!(
+        count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
+        60
+    );
+    assert_eq!(
+        count(pool, "SELECT COUNT(*) FROM message_forwards").await,
+        1
+    );
+    assert_eq!(count(pool, "SELECT spoiler FROM message_forwards").await, 0);
+    assert_eq!(count(pool, "SELECT message_spoiler FROM reports").await, 0);
+    let mut listed = vec![messages::get(pool, MessageId::from_u64(31))
+        .await
+        .expect("read")
+        .expect("forward")];
+    super::chat::attach(pool, &mut listed)
+        .await
+        .expect("extras");
+    let kept = listed[0].forwarded.as_deref().expect("snapshot");
+    assert_eq!(kept.content, "||fin \\| du film||");
+    assert!(!kept.spoiler);
+    let reports = super::moderation::reports(pool, Some(GUILD), None)
+        .await
+        .expect("reports");
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].message_content.as_deref(), Some("fin | du film"));
+    assert!(!reports[0].message_spoiler);
+    let backups: Vec<String> = std::fs::read_dir(directory.join("backups"))
+        .expect("directory")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        backups
+            .iter()
+            .any(|name| name.starts_with("pre-migration-0059-to-0060-")),
+        "{backups:?}"
+    );
+    for refused in [
+        "UPDATE message_forwards SET spoiler = 2",
+        "UPDATE reports SET message_spoiler = 2",
+    ] {
+        assert!(
+            sqlx::query(refused).execute(pool).await.is_err(),
+            "{refused}"
+        );
+    }
+    db.pool.close().await;
+    remove_scratch(&directory).await;
+}
+
+#[tokio::test]
+async fn forwards_and_reports_store_their_spoiler_flag_beside_the_untouched_text() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    let hostile = "# titre\n> citation\n```\ncode\n``` ||| a|b `c` \\| fin |";
+    for (id, spoiler) in [(700_u64, true), (701, false)] {
+        let message = Message::plain(MessageId::from_u64(id), GENERAL, ALICE, String::new());
+        let stored = NewMessage {
+            message: &message,
+            attachment_ids: &[],
+            notified: &[],
+        };
+        assert!(messages::create(pool, &stored).await.expect("message"));
+        let snapshot = rcord_proto::chat::ForwardedMessage {
+            kind: rcord_proto::chat::ForwardSourceKind::Channel,
+            guild_id: Some(GUILD),
+            channel_id: GENERAL,
+            message_id: MessageId::from_u64(600),
+            author_id: Some(BOB),
+            author_name: "bob".into(),
+            content: hostile.into(),
+            attachment_count: 0,
+            spoiler,
+        };
+        super::chat::insert_forward(pool, message.id, &snapshot)
+            .await
+            .expect("forward");
+        let mut listed = vec![messages::get(pool, message.id)
+            .await
+            .expect("read")
+            .expect("stored")];
+        super::chat::attach(pool, &mut listed)
+            .await
+            .expect("extras");
+        assert_eq!(listed[0].forwarded.as_deref(), Some(&snapshot));
+    }
+    for (id, spoiler) in [(800_u64, true), (801, false)] {
+        let filed = super::moderation::file_report(
+            pool,
+            &super::moderation::NewReport {
+                id: Snowflake::from_u64(id),
+                guild_id: GUILD,
+                reporter_id: BOB,
+                target_user_id: Some(ALICE),
+                target_message_id: Some(MessageId::from_u64(700)),
+                channel_id: Some(GENERAL),
+                message_content: Some(hostile),
+                message_spoiler: spoiler,
+                reason: "divulgation",
+            },
+        )
+        .await
+        .expect("report");
+        assert_eq!(filed.message_spoiler, spoiler);
+        assert_eq!(filed.message_content.as_deref(), Some(hostile));
+    }
+    let listed = super::moderation::reports(pool, Some(GUILD), None)
+        .await
+        .expect("reports");
+    let flags: Vec<bool> = listed.iter().map(|report| report.message_spoiler).collect();
+    assert_eq!(flags.iter().filter(|flag| **flag).count(), 1, "{flags:?}");
 }
 
 #[tokio::test]

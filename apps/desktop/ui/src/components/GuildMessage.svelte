@@ -171,6 +171,7 @@
       alert={message.automod}
       content={message.content}
       authorName={profile?.nick ?? displayName(author, message.author_id)}
+      veiled={message.spoiler === true}
     />
   {:catch}
     <span class="sr-only">Module indisponible hors ligne.</span>

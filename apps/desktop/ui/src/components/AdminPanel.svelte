@@ -23,6 +23,7 @@
   import { fetchAdminGuilds, fetchAdminInvites, fetchAdminOverview, fetchAdminReports, fetchAdminSettings, fetchAdminUsers, saveAdminPrivacy, saveAdminSettings } from "../lib/guildActions";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
+  import SpoilerQuote from "./SpoilerQuote.svelte";
 
   type Props = { onclose: () => void; onsecurity: () => void };
 
@@ -1350,7 +1351,7 @@
                   {STATUS_LABELS[report.status]}
                 </small>
                 {#if report.message_content}
-                  <blockquote>{report.message_content}</blockquote>
+                  <SpoilerQuote content={report.message_content} veiled={report.message_spoiler === true} testid="admin-report-excerpt" />
                 {/if}
                 <span class="reason">Raison : {report.reason}</span>
               </span>
@@ -1613,7 +1614,7 @@
     font-size: 0.75rem;
     overflow-wrap: anywhere;
   }
-  blockquote {
+  .report :global(blockquote) {
     margin: 2px 0;
     padding: 4px 8px;
     border-left: 3px solid var(--border-strong);

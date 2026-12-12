@@ -56,7 +56,7 @@ fn sticker(id: u64, name: &str, format: StickerFormat) -> Sticker {
 #[tokio::test]
 async fn migration_0037_creates_the_chat_tables() {
     let db = seeded().await;
-    assert_eq!(crate::pool::latest_migration(), 59);
+    assert_eq!(crate::pool::latest_migration(), 60);
     let refused = sqlx::query(
         "INSERT INTO guild_stickers (id, guild_id, name, format, size_bytes, width, height, created_at)
          VALUES (1, 100, 'x', 'jpeg', 1, 1, 1, 1)",
@@ -206,6 +206,7 @@ async fn message_extras_hydrate_and_vanish_with_their_message() {
         author_name: "alice".into(),
         content: "bonjour bob".into(),
         attachment_count: 0,
+        spoiler: false,
     };
     chat::insert_forward(pool, message_id, &forwarded)
         .await

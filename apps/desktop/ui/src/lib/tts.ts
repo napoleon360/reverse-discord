@@ -1,7 +1,7 @@
 import { get } from "svelte/store";
-import { displayNow } from "./displayPrefs";
+import { displayNow, spoilerHidden } from "./displayPrefs";
 import { displayName } from "./format";
-import { plainExcerpt } from "./markdown";
+import { veiledExcerpt } from "./markdown";
 import { onDispatch } from "./panels";
 import { app, findUser } from "./store";
 import { streamerQuiet } from "./streamerMode";
@@ -41,7 +41,8 @@ function heard(event: string, payload: Record<string, unknown>): void {
   if (message.author_id === state.user?.id || typeof message.content !== "string") {
     return;
   }
-  const content = plainExcerpt(message.content, SPOKEN_LIMIT).trim();
+  const hidden = spoilerHidden(message.spoiler === true, false, displayNow().chat.spoilers);
+  const content = veiledExcerpt(message.content, hidden, SPOKEN_LIMIT).trim();
   if (content === "") {
     return;
   }

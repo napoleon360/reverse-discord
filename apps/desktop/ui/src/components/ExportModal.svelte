@@ -169,6 +169,7 @@
         emoji: reactionLabel(reaction.emoji),
         count: reaction.count,
       })),
+      spoiler: "spoiler" in raw && raw.spoiler === true,
     };
   }
 
@@ -253,7 +254,7 @@
     for (const raw of ordered) {
       authors.set(raw.id, {
         author: displayName(findUser($app, raw.author_id), raw.author_id),
-        excerpt: archiveExcerpt(editableContent($app, raw)),
+        excerpt: "spoiler" in raw && raw.spoiler === true ? "Spoiler" : archiveExcerpt(editableContent($app, raw)),
       });
     }
     const meta = await buildMeta(ordered.length, truncated, server, thread);

@@ -381,6 +381,8 @@ pub struct Report {
     pub target_message_id: Option<MessageId>,
     pub channel_id: Option<ChannelId>,
     pub message_content: Option<String>,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub message_spoiler: bool,
     pub reason: String,
     pub status: ReportStatus,
     pub resolved_by: Option<UserId>,
@@ -516,6 +518,7 @@ mod tests {
             target_message_id: Some(MessageId::from_u64(5)),
             channel_id: Some(ChannelId::from_u64(6)),
             message_content: Some("spam".into()),
+            message_spoiler: false,
             reason: "publicité".into(),
             status: ReportStatus::Open,
             resolved_by: None,
@@ -526,6 +529,21 @@ mod tests {
         assert_eq!(wire["id"], "1");
         assert_eq!(wire["target_message_id"], "5");
         assert_eq!(wire["status"], "open");
+        assert!(wire.get("message_spoiler").is_none());
+        assert_eq!(
+            serde_json::from_value::<Report>(wire).expect("report without the flag"),
+            report
+        );
+        let veiled = Report {
+            message_spoiler: true,
+            ..report.clone()
+        };
+        let veiled_wire = serde_json::to_value(&veiled).expect("report json");
+        assert_eq!(veiled_wire["message_spoiler"], true);
+        assert_eq!(
+            serde_json::from_value::<Report>(veiled_wire).expect("round trip"),
+            veiled
+        );
         assert_eq!(
             ReportStatus::parse("dismissed"),
             Some(ReportStatus::Dismissed)

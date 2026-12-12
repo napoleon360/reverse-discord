@@ -184,6 +184,7 @@ export type ForwardedMessage = {
   author_name: string;
   content: string;
   attachment_count: number;
+  spoiler?: boolean;
 };
 
 export type SystemNoticeKind = "security" | "announcement" | "moderation" | "export";
@@ -697,6 +698,7 @@ export type Report = {
   target_message_id: Id | null;
   channel_id: Id | null;
   message_content: string | null;
+  message_spoiler?: boolean;
   reason: string;
   status: ReportStatus;
   resolved_by: Id | null;

@@ -131,10 +131,10 @@ async fn migration_0031_adds_the_automation_tables_and_keeps_app_messages() {
     let directory = scratch("migration");
     let db = migrated_from_0030(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 59);
+    assert_eq!(crate::pool::latest_migration(), 60);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        59
+        60
     );
     let copies: Vec<String> = std::fs::read_dir(directory.join("backups"))
         .map(|entries| {
@@ -147,7 +147,7 @@ async fn migration_0031_adds_the_automation_tables_and_keeps_app_messages() {
     assert!(
         copies
             .iter()
-            .any(|name| name.starts_with("pre-migration-0030-to-0059-")),
+            .any(|name| name.starts_with("pre-migration-0030-to-0060-")),
         "{copies:?}"
     );
     for table in ["guild_automations", "automation_identities"] {

@@ -365,6 +365,7 @@ async fn relay(
             content: &snapshot.content,
             mentions: 0,
             posted: false,
+            spoiler: snapshot.spoiler,
         },
     )
     .await;

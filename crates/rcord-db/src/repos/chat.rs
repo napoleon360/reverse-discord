@@ -275,8 +275,8 @@ pub async fn insert_forward(
 ) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO message_forwards (message_id, source_kind, source_guild_id, source_channel_id,
-                                       source_message_id, source_author_id, author_name, content, attachment_count)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                       source_message_id, source_author_id, author_name, content, attachment_count, spoiler)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(message_id.as_u64() as i64)
     .bind(forwarded.kind.as_str())
@@ -287,6 +287,7 @@ pub async fn insert_forward(
     .bind(&forwarded.author_name)
     .bind(&forwarded.content)
     .bind(i64::from(forwarded.attachment_count))
+    .bind(i64::from(forwarded.spoiler))
     .execute(pool)
     .await?;
     Ok(())
@@ -320,6 +321,7 @@ type ForwardRow = (
     Option<i64>,
     String,
     String,
+    i64,
     i64,
 );
 
@@ -357,7 +359,7 @@ async fn extras(pool: &SqlitePool, ids: &[MessageId]) -> sqlx::Result<Extras> {
     }
     let rows = sqlx::query_as::<_, ForwardRow>(
         "SELECT message_id, source_kind, source_guild_id, source_channel_id, source_message_id,
-                source_author_id, author_name, content, attachment_count
+                source_author_id, author_name, content, attachment_count, spoiler
          FROM message_forwards WHERE message_id IN (SELECT value FROM json_each(?))",
     )
     .bind(&listed)
@@ -373,6 +375,7 @@ async fn extras(pool: &SqlitePool, ids: &[MessageId]) -> sqlx::Result<Extras> {
         author_name,
         content,
         count,
+        spoiler,
     ) in rows
     {
         let Some(kind) = ForwardSourceKind::parse(&kind) else {
@@ -389,6 +392,7 @@ async fn extras(pool: &SqlitePool, ids: &[MessageId]) -> sqlx::Result<Extras> {
                 author_name,
                 content,
                 attachment_count: u32::try_from(count).unwrap_or_default(),
+                spoiler: spoiler != 0,
             },
         );
     }

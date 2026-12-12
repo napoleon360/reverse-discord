@@ -622,6 +622,7 @@ struct ReportedMessage {
     message_id: MessageId,
     author_id: UserId,
     excerpt: String,
+    spoiler: bool,
 }
 
 async fn reported_message(
@@ -653,6 +654,7 @@ async fn reported_message(
         message_id: found.id,
         author_id: found.author_id,
         excerpt: found.content.chars().take(EXCERPT_MAX_CHARS).collect(),
+        spoiler: found.spoiler,
     })
 }
 
@@ -700,6 +702,7 @@ pub async fn report(
             target_message_id: message.as_ref().map(|found| found.message_id),
             channel_id: message.as_ref().map(|found| found.channel_id),
             message_content: message.as_ref().map(|found| found.excerpt.as_str()),
+            message_spoiler: message.as_ref().is_some_and(|found| found.spoiler),
             reason: &reason,
         },
     )

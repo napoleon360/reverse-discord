@@ -1290,66 +1290,46 @@ async fn spoiler_channels_mask_their_messages_files_and_notifications() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{forwarded}");
-    let snapshot = forwarded["message"]["forwarded"]["content"]
-        .as_str()
-        .expect("forward snapshot");
-    assert!(
-        snapshot.starts_with("||") && snapshot.ends_with("||"),
-        "{snapshot}"
+    let carried = &forwarded["message"];
+    assert!(carried.get("spoiler").is_none(), "{carried}");
+    assert_eq!(carried["forwarded"]["spoiler"], true, "{carried}");
+    assert_eq!(
+        carried["forwarded"]["content"], "@bob_j58a_spoil le héros meurt à la fin",
+        "{carried}"
     );
-    let fenced = server
-        .say(
-            &alice,
-            spoilers_id,
-            json!({ "content": "```\nle héros meurt\n``` puis ||| la fin" }),
-        )
-        .await;
-    let (status, refenced) = server
-        .post(
-            &format!(
-                "/channels/{spoilers_id}/messages/{}/forward",
-                fenced["id"].as_str().expect("id")
-            ),
-            &alice,
-            json!({ "channel_id": room.general.to_string() }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{refenced}");
-    let escaped = refenced["message"]["forwarded"]["content"]
-        .as_str()
-        .expect("forward snapshot");
-    let inner = escaped
-        .strip_prefix("||")
-        .and_then(|rest| rest.strip_suffix("||"))
-        .expect("wrapped snapshot");
-    assert!(!inner.contains("``") && !inner.contains("||"), "{escaped}");
-    let opens_block = |line: &str| line.starts_with(['#', '-', '>']);
-    let blocks = server
-        .say(
-            &alice,
-            spoilers_id,
-            json!({ "content": "Intro\n# Le héros meurt\n-# Paul trahit\n> tout le monde\nfin" }),
-        )
-        .await;
-    let (status, reblocked) = server
-        .post(
-            &format!(
-                "/channels/{spoilers_id}/messages/{}/forward",
-                blocks["id"].as_str().expect("id")
-            ),
-            &alice,
-            json!({ "channel_id": room.general.to_string() }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{reblocked}");
-    let veiled = reblocked["message"]["forwarded"]["content"]
-        .as_str()
-        .expect("forward snapshot");
-    let inner = veiled
-        .strip_prefix("||")
-        .and_then(|rest| rest.strip_suffix("||"))
-        .expect("wrapped snapshot");
-    assert!(!inner.split('\n').any(opens_block), "{veiled}");
+    let hostile = [
+        "```\nle héros meurt\n``` puis ||| la fin",
+        "Intro\n# Le héros meurt\n-# Paul trahit\n> tout le monde\nfin",
+        "fin ||||",
+        "le héros meurt |",
+        "\\| \\` \\# le héros meurt \\\\",
+        "||à moitié|| voilé `||` le héros meurt ||",
+        "**gras** ~~barré~~ [lien](https://example.org/fin) le héros meurt",
+    ];
+    for content in hostile {
+        let source = server
+            .say(&alice, spoilers_id, json!({ "content": content }))
+            .await;
+        let (status, relayed) = server
+            .post(
+                &format!(
+                    "/channels/{spoilers_id}/messages/{}/forward",
+                    source["id"].as_str().expect("id")
+                ),
+                &bob,
+                json!({ "channel_id": room.general.to_string() }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{relayed}");
+        assert_eq!(
+            relayed["message"]["forwarded"]["spoiler"], true,
+            "{relayed}"
+        );
+        assert_eq!(
+            relayed["message"]["forwarded"]["content"], content,
+            "{relayed}"
+        );
+    }
     let public = server
         .say(
             &alice,
@@ -1357,6 +1337,22 @@ async fn spoiler_channels_mask_their_messages_files_and_notifications() {
             json!({ "content": "# Le traître est Paul" }),
         )
         .await;
+    let (status, sideways) = server
+        .post(
+            &format!(
+                "/channels/{}/messages/{}/forward",
+                room.general,
+                public["id"].as_str().expect("id")
+            ),
+            &alice,
+            json!({ "channel_id": room.general.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sideways}");
+    assert!(
+        sideways["message"]["forwarded"].get("spoiler").is_none(),
+        "a forward between ordinary channels carries no veil: {sideways}"
+    );
     let (status, inbound) = server
         .post(
             &format!(
@@ -1370,6 +1366,10 @@ async fn spoiler_channels_mask_their_messages_files_and_notifications() {
         .await;
     assert_eq!(status, StatusCode::OK, "{inbound}");
     assert_eq!(inbound["message"]["spoiler"], true, "{inbound}");
+    assert!(
+        inbound["message"]["forwarded"].get("spoiler").is_none(),
+        "{inbound}"
+    );
     let (status, outbound) = server
         .post(
             &format!(
@@ -1381,16 +1381,30 @@ async fn spoiler_channels_mask_their_messages_files_and_notifications() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{outbound}");
-    let relayed = outbound["message"]["forwarded"]["content"]
-        .as_str()
-        .expect("nested snapshot");
-    assert!(
-        relayed.starts_with("||") && relayed.ends_with("||"),
-        "{relayed}"
+    assert_eq!(
+        outbound["message"]["forwarded"]["spoiler"], true,
+        "{outbound}"
     );
+    assert_eq!(
+        outbound["message"]["forwarded"]["content"], "# Le traître est Paul",
+        "{outbound}"
+    );
+    let (status, reloaded) = server
+        .get(&format!("/channels/{}/messages", room.general), &bob)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reloaded}");
+    let stored: Vec<&Value> = reloaded
+        .as_array()
+        .expect("history")
+        .iter()
+        .filter(|message| message["forwarded"]["spoiler"] == true)
+        .collect();
+    assert_eq!(stored.len(), hostile.len() + 2, "{reloaded}");
     assert!(
-        !relayed.trim_start_matches('|').split('\n').any(opens_block),
-        "{relayed}"
+        stored
+            .iter()
+            .all(|message| message.get("spoiler").is_none()),
+        "{reloaded}"
     );
 
     let (status, reminder) = server
@@ -1485,6 +1499,31 @@ async fn media_channels_require_a_picture_or_video_on_every_post() {
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{fed}");
+    assert_eq!(
+        fed["message"], "channel_id must name a text channel of this server",
+        "{fed}"
+    );
+    let forum = server
+        .channel(&alice, room.guild, "debats-du-flux", "forum")
+        .await;
+    assert_eq!(forum["kind"], "forum");
+    let (status, fed_forum) = server
+        .post(
+            &format!("/guilds/{}/feeds", room.guild),
+            &alice,
+            json!({ "channel_id": forum["id"], "url": "https://example.org/flux.xml" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{fed_forum}");
+    assert_eq!(
+        fed_forum, fed,
+        "a forum and a media channel refuse a feed alike"
+    );
+    let (status, feeds) = server
+        .get(&format!("/guilds/{}/feeds", room.guild), &alice)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{feeds}");
+    assert_eq!(feeds.as_array().map(Vec::len), Some(0), "{feeds}");
     let posts = format!("/channels/{media_id}/forum/posts");
     let flood: Vec<String> = (1..=5_000_u64).map(|id| id.to_string()).collect();
     let (status, flooded) = server
@@ -1980,5 +2019,610 @@ async fn mentions_follow_the_permissions_held_at_the_deadline() {
         .await;
     assert_eq!(status, StatusCode::OK, "{stored}");
     assert_eq!(stored["mention_everyone"], false, "{stored}");
+    server.cleanup().await;
+}
+
+const CANARY: &str = "canari7391";
+
+fn unveiled_canaries(value: &Value, veiled: bool, path: &str, found: &mut Vec<String>) {
+    match value {
+        Value::Object(fields) => {
+            let veiled = veiled
+                || ["spoiler", "message_spoiler"]
+                    .iter()
+                    .any(|flag| fields.get(*flag) == Some(&Value::Bool(true)));
+            for (key, inner) in fields {
+                unveiled_canaries(inner, veiled, &format!("{path}.{key}"), found);
+            }
+        }
+        Value::Array(items) => {
+            for (index, inner) in items.iter().enumerate() {
+                unveiled_canaries(inner, veiled, &format!("{path}[{index}]"), found);
+            }
+        }
+        Value::String(text) if !veiled && text.contains(CANARY) => {
+            found.push(format!("{path} = {text}"));
+        }
+        _ => {}
+    }
+}
+
+#[derive(Default)]
+struct Sweep {
+    seen: usize,
+    carried: Vec<String>,
+    leaks: Vec<String>,
+}
+
+impl Sweep {
+    fn check(&mut self, surface: &str, value: &Value) {
+        self.seen += 1;
+        if value.to_string().contains(CANARY) {
+            self.carried.push(surface.to_string());
+        }
+        unveiled_canaries(value, false, surface, &mut self.leaks);
+    }
+
+    fn absent(&mut self, surface: &str, value: &Value) {
+        self.seen += 1;
+        if value.to_string().contains(CANARY) {
+            self.leaks.push(format!("{surface} = {value}"));
+        }
+    }
+}
+
+async fn drained(socket: &mut Socket) -> Vec<Value> {
+    let mut frames = Vec::new();
+    loop {
+        match tokio::time::timeout(QUIET, socket.next()).await {
+            Ok(Some(Ok(Message::Text(text)))) => {
+                frames.push(serde_json::from_str(&text).expect("gateway json"));
+            }
+            Ok(Some(Ok(_))) => {}
+            _ => return frames,
+        }
+    }
+}
+
+#[test]
+fn the_sweep_flags_a_canary_only_outside_a_spoiler_flag() {
+    let mut found = Vec::new();
+    let veiled = json!({
+        "message": { "spoiler": true, "content": CANARY, "attachments": [{ "filename": CANARY }] },
+        "report": { "message_spoiler": true, "message_content": CANARY },
+        "forward": { "content": "", "forwarded": { "spoiler": true, "content": CANARY } },
+    });
+    unveiled_canaries(&veiled, false, "veiled", &mut found);
+    assert!(found.is_empty(), "{found:?}");
+    let clear = json!({
+        "message": { "spoiler": false, "content": CANARY },
+        "sibling": [{ "spoiler": true }, { "name": CANARY }],
+        "channel": { "default_spoiler": true, "topic": CANARY },
+    });
+    unveiled_canaries(&clear, false, "clear", &mut found);
+    assert_eq!(found.len(), 3, "{found:?}");
+}
+
+#[tokio::test]
+async fn no_surface_outside_a_spoiler_channel_shows_its_text_file_name_or_link() {
+    let server = spawn_server("sweep", 25).await;
+    let alice = server.register("alice_j58a_sweep").await;
+    let bob = server.register("bob_j58a_sweep").await;
+    let room = server.room(&alice, "Cinéma", &[&bob]).await;
+    let guild = room.guild;
+    let fin = id_of(&server.channel(&alice, guild, "fin-du-film", "text").await["id"]);
+    let journal = id_of(&server.channel(&alice, guild, "journal", "text").await["id"]);
+    let debats = id_of(&server.channel(&alice, guild, "debats", "forum").await["id"]);
+    let affiches = id_of(&server.channel(&alice, guild, "affiches", "media").await["id"]);
+    let annonces = id_of(&server.channel(&alice, guild, "annonces", "text").await["id"]);
+    for channel in [fin, debats, affiches, annonces] {
+        let (status, updated) = server
+            .patch(
+                &format!("/channels/{channel}"),
+                &alice,
+                json!({ "default_spoiler": true }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{updated}");
+    }
+    let (status, flagged) = server
+        .patch(
+            &format!("/channels/{annonces}"),
+            &alice,
+            json!({ "is_announcement": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{flagged}");
+    let (status, followed) = server
+        .post(
+            &format!("/channels/{annonces}/followers"),
+            &alice,
+            json!({ "target_channel_id": room.general.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{followed}");
+    let (status, rule) = server
+        .post(
+            &format!("/guilds/{guild}/automod/rules"),
+            &alice,
+            json!({
+                "name": "Jurons",
+                "trigger_type": "keyword",
+                "trigger_metadata": { "keywords": ["saperlipopette"] },
+                "actions": [
+                    { "type": "block_message" },
+                    { "type": "send_alert", "channel_id": journal.to_string() }
+                ]
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{rule}");
+    for body in [
+        json!({
+            "name": "Fins",
+            "trigger_type": "keyword",
+            "trigger_metadata": { "keywords": ["survit"] },
+            "actions": [{ "type": "send_alert", "channel_id": journal.to_string() }]
+        }),
+        json!({
+            "name": "Liens",
+            "trigger_type": "link",
+            "trigger_metadata": { "allow_list": ["example.org"] },
+            "actions": [
+                { "type": "block_message" },
+                { "type": "send_alert", "channel_id": journal.to_string() }
+            ]
+        }),
+    ] {
+        let (status, rule) = server
+            .post(&format!("/guilds/{guild}/automod/rules"), &alice, body)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{rule}");
+    }
+
+    let secret = random_secret();
+    let auth = [9u8; 16];
+    let (status, subscribed) = server
+        .post(
+            "/push/subscribe",
+            &bob,
+            json!({
+                "endpoint": "https://push.example.test/push/bob-sweep",
+                "keys": {
+                    "p256dh": encode_base64url(&public_point(&secret)),
+                    "auth": encode_base64url(&auth),
+                },
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{subscribed}");
+    let mut sweep = Sweep::default();
+
+    let picture = png_bytes();
+    let (status, file) = server
+        .upload(
+            &alice,
+            ("channel_id", fin),
+            (&format!("{CANARY}-finale.png"), "image/png", &picture),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{file}");
+    let pushes = server.push_count().await;
+    let hidden = server
+        .say(
+            &alice,
+            fin,
+            json!({
+                "content": format!(
+                    "<@{}> # {CANARY} le héros meurt\n> ```{CANARY}``` ||| https://example.org/{CANARY} |",
+                    bob.id
+                ),
+                "attachment_ids": [file["id"]],
+            }),
+        )
+        .await;
+    let hidden_id = id_of(&hidden["id"]);
+    sweep.check("POST message", &hidden);
+    let pushed = decrypt(&server.push_after(pushes).await, &secret, &auth);
+    sweep.absent("push payload", &pushed);
+    let whisper = server.open_dm(&alice, &bob).await;
+    let pushes = server.push_count().await;
+    let (status, whispered) = server
+        .post(
+            &format!("/channels/{fin}/messages/{hidden_id}/forward"),
+            &alice,
+            json!({ "dm_id": whisper.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{whispered}");
+    assert!(whispered.to_string().contains(CANARY), "{whispered}");
+    sweep.check("forward to a DM", &whispered);
+    let pushed = decrypt(&server.push_after(pushes).await, &secret, &auth);
+    sweep.absent("push payload of a forwarded spoiler", &pushed);
+    let mut socket = connect_as(&server, &bob).await;
+
+    let (status, pinned) = server
+        .put(
+            &format!("/channels/{fin}/pins/{hidden_id}"),
+            &alice,
+            json!({}),
+        )
+        .await;
+    assert!(status.is_success(), "{pinned}");
+    let (status, edited) = server
+        .patch(
+            &format!("/channels/{fin}/messages/{hidden_id}"),
+            &alice,
+            json!({
+                "content": format!(
+                    "<@{}> # {CANARY} le héros survit\n> ```{CANARY}``` ||| https://example.org/{CANARY} |",
+                    bob.id
+                )
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    sweep.check("PATCH message", &edited);
+
+    for (surface, path) in [
+        ("history", format!("/channels/{fin}/messages")),
+        (
+            "one message",
+            format!("/channels/{fin}/messages/{hidden_id}"),
+        ),
+        ("pins", format!("/channels/{fin}/pins")),
+        ("search", format!("/guilds/{guild}/search?q={CANARY}")),
+        ("mentions", "/users/@me/mentions".to_string()),
+        ("unread inbox", "/users/@me/inbox/unread".to_string()),
+    ] {
+        let (status, listed) = server.get(&path, &bob).await;
+        assert_eq!(status, StatusCode::OK, "{surface}: {listed}");
+        sweep.check(surface, &listed);
+    }
+
+    let (status, reminder) = server
+        .post(
+            "/users/@me/reminders",
+            &bob,
+            json!({
+                "channel_id": fin.to_string(),
+                "message_id": hidden["id"],
+                "remind_at": now() + HOUR,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reminder}");
+    sweep.absent("POST reminder", &reminder);
+    let (status, reminders) = server.get("/users/@me/reminders", &bob).await;
+    assert_eq!(status, StatusCode::OK, "{reminders}");
+    sweep.absent("reminders", &reminders);
+
+    for body in [
+        json!({ "channel_id": fin.to_string(), "message_id": hidden["id"] }),
+        json!({ "channel_id": fin.to_string(), "message_id": hidden["id"], "attachment_id": file["id"] }),
+    ] {
+        let (status, saved) = server.post("/users/@me/bookmarks", &bob, body).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        sweep.check("POST bookmark", &saved);
+    }
+    let (status, bookmarks) = server.get("/users/@me/bookmarks", &bob).await;
+    assert_eq!(status, StatusCode::OK, "{bookmarks}");
+    assert!(bookmarks.to_string().contains(CANARY), "{bookmarks}");
+    sweep.check("bookmarks", &bookmarks);
+
+    let (status, thread) = server
+        .post(
+            &format!("/channels/{fin}/messages/{hidden_id}/threads"),
+            &bob,
+            json!({ "name": "Discussion" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{thread}");
+    sweep.check("POST thread", &thread);
+    let thread_id = id_of(&thread["id"]);
+    let (status, reply) = server
+        .post(
+            &format!("/threads/{thread_id}/messages"),
+            &alice,
+            json!({ "content": format!("{CANARY} dans le fil") }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    sweep.check("POST thread message", &reply);
+    for (surface, path) in [
+        ("threads", format!("/channels/{fin}/threads")),
+        ("thread", format!("/threads/{thread_id}")),
+        ("thread messages", format!("/threads/{thread_id}/messages")),
+    ] {
+        let (status, listed) = server.get(&path, &bob).await;
+        assert_eq!(status, StatusCode::OK, "{surface}: {listed}");
+        sweep.check(surface, &listed);
+    }
+
+    let (status, forwarded) = server
+        .post(
+            &format!("/channels/{fin}/messages/{hidden_id}/forward"),
+            &bob,
+            json!({ "channel_id": room.general.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{forwarded}");
+    assert!(forwarded.to_string().contains(CANARY), "{forwarded}");
+    sweep.check("forward to a channel", &forwarded);
+    let forward_id = id_of(&forwarded["message"]["id"]);
+    let (status, flagged) = server
+        .get(&format!("/channels/{journal}/messages"), &alice)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{flagged}");
+    assert_eq!(flagged.as_array().map(Vec::len), Some(1), "{flagged}");
+    assert_eq!(flagged[0]["automod"]["rule_name"], "Fins", "{flagged}");
+    assert!(flagged.to_string().contains(CANARY), "{flagged}");
+    sweep.check("automod alert of a forwarded spoiler", &flagged);
+    let dm = server.open_dm(&bob, &alice).await;
+    let (status, relayed) = server
+        .post(
+            &format!("/channels/{}/messages/{forward_id}/forward", room.general),
+            &bob,
+            json!({ "dm_id": dm.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{relayed}");
+    assert!(relayed.to_string().contains(CANARY), "{relayed}");
+    sweep.check("forward of a forward to a DM", &relayed);
+    let relayed_id = id_of(&relayed["dm_message"]["id"]);
+    let (status, returned) = server
+        .post(
+            &format!("/dms/{dm}/messages/{relayed_id}/forward"),
+            &alice,
+            json!({ "channel_id": room.general.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{returned}");
+    assert!(returned.to_string().contains(CANARY), "{returned}");
+    sweep.check("forward from a DM back to a channel", &returned);
+    let (status, forward_reminder) = server
+        .post(
+            "/users/@me/reminders",
+            &bob,
+            json!({
+                "channel_id": room.general.to_string(),
+                "message_id": forwarded["message"]["id"],
+                "remind_at": now() + HOUR,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{forward_reminder}");
+    sweep.absent("reminder of a forward", &forward_reminder);
+    for (surface, path) in [
+        (
+            "history of the forward",
+            format!("/channels/{}/messages", room.general),
+        ),
+        ("DM history", format!("/dms/{dm}/messages")),
+        ("DM list", "/dms".to_string()),
+        ("DM search", format!("/dms/search?q={CANARY}")),
+        (
+            "search after forwards",
+            format!("/guilds/{guild}/search?q={CANARY}"),
+        ),
+        ("mentions after forwards", "/users/@me/mentions".to_string()),
+        (
+            "unread inbox after forwards",
+            "/users/@me/inbox/unread".to_string(),
+        ),
+    ] {
+        let (status, listed) = server.get(&path, &alice).await;
+        assert_eq!(status, StatusCode::OK, "{surface}: {listed}");
+        sweep.check(surface, &listed);
+    }
+
+    let (status, report) = server
+        .post(
+            &format!("/guilds/{guild}/reports"),
+            &bob,
+            json!({ "target_message_id": hidden["id"], "channel_id": fin.to_string(), "reason": "divulgâche" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    assert!(report.to_string().contains(CANARY), "{report}");
+    sweep.check("POST report", &report);
+    let (status, reports) = server
+        .get(&format!("/guilds/{guild}/reports"), &alice)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reports}");
+    assert!(reports.to_string().contains(CANARY), "{reports}");
+    sweep.check("reports", &reports);
+
+    let (status, blocked) = server
+        .post(
+            &format!("/channels/{fin}/messages"),
+            &bob,
+            json!({ "content": format!("saperlipopette {CANARY} le traître") }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{blocked}");
+    sweep.absent("blocked message refusal", &blocked);
+    let (status, linked) = server
+        .post(
+            &format!("/channels/{fin}/messages"),
+            &bob,
+            json!({ "content": format!("la fin est sur https://{CANARY}.example.net/fin") }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{linked}");
+    let (status, alerts) = server
+        .get(&format!("/channels/{journal}/messages"), &alice)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{alerts}");
+    assert!(alerts.to_string().contains(CANARY), "{alerts}");
+    sweep.check("automod alert", &alerts);
+
+    let (status, topic) = server
+        .post(
+            &format!("/channels/{debats}/forum/posts"),
+            &alice,
+            json!({ "title": "Votre avis", "content": format!("{CANARY} tout le monde meurt") }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{topic}");
+    sweep.check("POST forum post", &topic);
+    let (status, poster) = server
+        .upload(
+            &alice,
+            ("channel_id", affiches),
+            (&format!("{CANARY}-affiche.png"), "image/png", &picture),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{poster}");
+    let (status, publication) = server
+        .post(
+            &format!("/channels/{affiches}/forum/posts"),
+            &alice,
+            json!({ "content": format!("{CANARY} la dernière scène"), "attachment_ids": [poster["id"]] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{publication}");
+    sweep.check("POST media post", &publication);
+    for (surface, path) in [
+        ("forum posts", format!("/channels/{debats}/forum/posts")),
+        ("media posts", format!("/channels/{affiches}/forum/posts")),
+        ("active threads", format!("/channels/{debats}/threads")),
+    ] {
+        let (status, listed) = server.get(&path, &bob).await;
+        assert_eq!(status, StatusCode::OK, "{surface}: {listed}");
+        sweep.check(surface, &listed);
+    }
+
+    let news = server
+        .say(
+            &alice,
+            annonces,
+            json!({ "content": format!("{CANARY} la suite sort demain") }),
+        )
+        .await;
+    let (status, published) = server
+        .post(
+            &format!(
+                "/channels/{annonces}/messages/{}/crosspost",
+                id_of(&news["id"])
+            ),
+            &alice,
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{published}");
+    assert_eq!(published["delivered"], 1, "{published}");
+    let (status, followed) = server
+        .get(&format!("/channels/{}/messages", room.general), &bob)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{followed}");
+    assert!(
+        followed.to_string().contains("la suite sort demain"),
+        "{followed}"
+    );
+    sweep.check("followed announcement", &followed);
+
+    let promoted = rcord_db::repos::instance::set_admin_by_username(
+        &server.state.db.pool,
+        "alice_j58a_sweep",
+        true,
+    )
+    .await
+    .expect("promotion");
+    assert!(promoted.is_some(), "alice promoted");
+    crate::common::arm_admin(&server.client, &server.url(""), &alice.token, PASSWORD).await;
+    let (status, instance_reports) = server.get("/admin/reports", &alice).await;
+    assert_eq!(status, StatusCode::OK, "{instance_reports}");
+    assert!(
+        instance_reports.to_string().contains(CANARY),
+        "{instance_reports}"
+    );
+    sweep.check("instance reports", &instance_reports);
+
+    let (status, audit) = server
+        .get(&format!("/guilds/{guild}/audit-logs"), &alice)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{audit}");
+    assert!(
+        audit["entries"]
+            .as_array()
+            .expect("audit entries")
+            .iter()
+            .any(|entry| entry["action_type"] == "automod_block_message"
+                && entry["changes"]["rule_name"] == "Liens"),
+        "{audit}"
+    );
+    sweep.absent("audit log", &audit);
+    let response = server
+        .client
+        .get(server.url("/users/@me/export"))
+        .bearer_auth(&alice.token)
+        .send()
+        .await
+        .expect("export request");
+    assert_eq!(response.status(), StatusCode::OK);
+    let export: Value = response.json().await.expect("export body");
+    assert!(export.to_string().contains(CANARY), "{export}");
+    sweep.check("data export", &export);
+
+    let frames = drained(&mut socket).await;
+    let events: Vec<&str> = frames
+        .iter()
+        .filter_map(|frame| frame["t"].as_str())
+        .collect();
+    for expected in ["MESSAGE_CREATE", "MESSAGE_UPDATE", "THREAD_CREATE"] {
+        assert!(
+            events.contains(&expected),
+            "{expected} missing from {events:?}"
+        );
+    }
+    for frame in &frames {
+        let name = frame["t"].as_str().unwrap_or("frame");
+        sweep.check(&format!("gateway {name}"), &frame["d"]);
+    }
+
+    for surface in [
+        "POST message",
+        "PATCH message",
+        "history",
+        "one message",
+        "pins",
+        "search",
+        "mentions",
+        "POST bookmark",
+        "bookmarks",
+        "POST thread message",
+        "thread messages",
+        "forward to a DM",
+        "forward to a channel",
+        "automod alert of a forwarded spoiler",
+        "forward of a forward to a DM",
+        "forward from a DM back to a channel",
+        "history of the forward",
+        "DM history",
+        "POST report",
+        "reports",
+        "instance reports",
+        "automod alert",
+        "POST media post",
+        "media posts",
+        "followed announcement",
+        "data export",
+        "gateway MESSAGE_CREATE",
+        "gateway MESSAGE_UPDATE",
+    ] {
+        assert!(
+            sweep.carried.iter().any(|carried| carried == surface),
+            "{surface} never carried the canary: {:?}",
+            sweep.carried
+        );
+    }
+    assert!(
+        sweep.leaks.is_empty(),
+        "{} of {} surfaces show a spoiler in clear:\n{}",
+        sweep.leaks.len(),
+        sweep.seen,
+        sweep.leaks.join("\n")
+    );
     server.cleanup().await;
 }

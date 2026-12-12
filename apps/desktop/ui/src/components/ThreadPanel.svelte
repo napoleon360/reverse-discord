@@ -61,7 +61,7 @@
   });
 
   $effect(() => {
-    name = starter === null ? "" : defaultThreadName(starter.content);
+    name = starter === null ? "" : defaultThreadName(starter.spoiler === true ? "" : starter.content);
   });
 
   $effect(() => {

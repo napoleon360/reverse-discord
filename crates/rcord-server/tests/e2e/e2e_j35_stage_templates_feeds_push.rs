@@ -1213,6 +1213,124 @@ async fn feeds_post_new_items_once_and_refuse_private_addresses() {
     let _ = std::fs::remove_dir_all(&server.files);
 }
 
+#[tokio::test]
+async fn a_feed_left_on_a_forum_or_media_channel_fails_visibly_and_stops_without_posting() {
+    let server = spawn_server("feeds-forum").await;
+    let admin = server.register("admin_j35ff").await;
+    let guild_id = server.guild_with(&admin, "Veille des forums", &[]).await;
+    let text_id = server.text_channel(&admin, guild_id).await;
+    let forum_id = server
+        .channel(
+            &admin,
+            guild_id,
+            json!({ "name": "debats", "kind": "forum" }),
+        )
+        .await;
+    let media_id = server
+        .channel(
+            &admin,
+            guild_id,
+            json!({ "name": "affiches", "kind": "media" }),
+        )
+        .await;
+    let feeds_path = format!("/guilds/{guild_id}/feeds");
+    let blog = "https://feeds.example.test/blog/feed.xml";
+    let mut refusals = Vec::new();
+    for target in [forum_id, media_id] {
+        let (status, refused) = server
+            .post(
+                &feeds_path,
+                &admin,
+                json!({ "channel_id": target.to_string(), "url": blog }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+        refusals.push(refused);
+    }
+    assert_eq!(refusals[0], refusals[1]);
+    assert_eq!(
+        refusals[0]["message"],
+        "channel_id must name a text channel of this server"
+    );
+    let (status, created) = server
+        .post(
+            &feeds_path,
+            &admin,
+            json!({ "channel_id": text_id.to_string(), "url": blog }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let feed_id = created["id"].snowflake().expect("feed id");
+    for target in [forum_id, media_id] {
+        let (status, moved) = server
+            .send(
+                Method::PATCH,
+                &format!("{feeds_path}/{feed_id}"),
+                Some(&admin.token),
+                Some(json!({ "channel_id": target.to_string() })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{moved}");
+        assert_eq!(moved, refusals[0]);
+    }
+    let pool = &server.state.db.pool;
+    let posted_in = |channel: Snowflake| async move {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages WHERE channel_id = ?")
+            .bind(channel.as_u64() as i64)
+            .fetch_one(pool)
+            .await
+            .expect("count")
+    };
+    let mut failures = 0;
+    for (target, version) in [(forum_id, 2), (media_id, 3)] {
+        sqlx::query("UPDATE channel_feeds SET channel_id = ? WHERE id = ?")
+            .bind(target.as_u64() as i64)
+            .bind(feed_id.as_u64() as i64)
+            .execute(pool)
+            .await
+            .expect("a row written before the refusal existed");
+        server.remote.lock().expect("remote").blog_version = version;
+        for _ in 0..5 {
+            let outcome = rcord_server::feeds::check(&server.state, feed_id).await;
+            assert_eq!(
+                outcome.err().as_deref(),
+                Some("the target channel no longer exists")
+            );
+            failures += 1;
+            let (status, listed) = server.get(&feeds_path, &admin).await;
+            assert_eq!(status, StatusCode::OK, "{listed}");
+            assert_eq!(listed[0]["error_count"], failures, "{listed}");
+            assert_eq!(
+                listed[0]["last_error"], "the target channel no longer exists",
+                "{listed}"
+            );
+            assert_eq!(listed[0]["disabled"], failures >= 10, "{listed}");
+        }
+        assert_eq!(posted_in(target).await, 0);
+    }
+    let (status, stopped) = server
+        .post(&format!("{feeds_path}/{feed_id}/check"), &admin, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{stopped}");
+    assert_eq!(posted_in(text_id).await, 0);
+    let (status, moved) = server
+        .send(
+            Method::PATCH,
+            &format!("{feeds_path}/{feed_id}"),
+            Some(&admin.token),
+            Some(json!({ "channel_id": text_id.to_string(), "enabled": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    assert_eq!(moved["disabled"], false, "{moved}");
+    let (status, resumed) = server
+        .post(&format!("{feeds_path}/{feed_id}/check"), &admin, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{resumed}");
+    assert!(posted_in(text_id).await > 0, "{resumed}");
+    let _ = std::fs::remove_dir_all(&server.files);
+}
+
 fn decrypt(body: &[u8], secret: &SecretKey, auth: &[u8]) -> Value {
     assert_eq!(&body[16..20], 4096u32.to_be_bytes());
     assert_eq!(body[20], 65);

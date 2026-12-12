@@ -28,6 +28,7 @@ export type ArchiveMessage = {
   replyMissing: boolean;
   attachments: ArchiveAttachment[];
   reactions: ArchiveReaction[];
+  spoiler?: boolean;
 };
 
 export type ArchiveMeta = {
@@ -198,13 +199,19 @@ export function markdownMessages(messages: readonly ArchiveMessage[], options: A
     } else if (message.replyMissing) {
       lines.push("> ↩ En réponse à un message absent de l'archive");
     }
+    const body: string[] = [];
     if (message.content.trim() !== "") {
-      lines.push(message.content.replace(/\r\n?/g, "\n").trim());
+      body.push(message.content.replace(/\r\n?/g, "\n").trim());
     }
     for (const file of message.attachments) {
-      lines.push(
+      body.push(
         `- 📎 [${linkLabel(file.filename)}](${file.reference}) — ${sizeLabel(file.size)}${file.spoiler ? " · spoiler" : ""}`,
       );
+    }
+    if (message.spoiler === true && body.length > 0) {
+      lines.push("<details><summary>Spoiler</summary>", "", ...body, "", "</details>");
+    } else {
+      lines.push(...body);
     }
     if (message.reactions.length > 0) {
       lines.push(`Réactions : ${message.reactions.map((reaction) => `${reaction.emoji} ${reaction.count}`).join(" · ")}`);
@@ -343,12 +350,15 @@ export function htmlMessages(messages: readonly ArchiveMessage[], options: Archi
         : `<p class="reactions">${message.reactions
             .map((reaction) => `<span>${escapeHtml(reaction.emoji)} ${reaction.count}</span>`)
             .join("")}</p>`;
+    const body = `<div class="body">${contentHtml(message.content)}</div>${files}`;
+    const shown =
+      message.spoiler === true && (message.content.trim() !== "" || files !== "")
+        ? `<details class="veil"><summary>Spoiler : afficher le message</summary>${body}</details>`
+        : body;
     chunks.push(
       `<article class="msg" id="m-${escapeHtml(message.id)}"><header><strong class="author">${escapeHtml(
         message.author,
-      )}</strong><time datetime="${iso}">${stamp}</time>${flags}</header>${reply}<div class="body">${contentHtml(
-        message.content,
-      )}</div>${files}${reactions}</article>\n`,
+      )}</strong><time datetime="${iso}">${stamp}</time>${flags}</header>${reply}${shown}${reactions}</article>\n`,
     );
   }
   return chunks.join("");
@@ -367,6 +377,7 @@ code{padding:1px 5px;border-radius:4px;background:var(--code);font:13px/1.45 ui-
 pre.code{margin:6px 0;padding:10px 12px;overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--code)}pre.code code{padding:0;background:none}
 .spoiler{border-radius:4px;background:#000;color:transparent;cursor:pointer}.spoiler:hover,.spoiler:focus{background:var(--code);color:inherit}
 .files{margin:6px 0 0;padding:0;list-style:none}.files li{margin:4px 0}figure{margin:0}figure img{display:block;max-width:min(420px,100%);max-height:320px;border-radius:8px}
+.veil>summary{display:inline-block;margin:4px 0;padding:4px 12px;border-radius:6px;background:var(--code);color:var(--muted);cursor:pointer}.veil[open]>summary{margin-bottom:6px}
 .spoiler-media{display:inline-block;overflow:hidden;border-radius:8px}.spoiler-media img{filter:blur(28px)}.spoiler-media:hover img,.spoiler-media:focus img{filter:none}
 .reactions{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 0}.reactions span{padding:1px 8px;border:1px solid var(--line);border-radius:999px;font-size:13px}
 footer{padding:20px;color:var(--muted);font-size:12px;text-align:center}`;

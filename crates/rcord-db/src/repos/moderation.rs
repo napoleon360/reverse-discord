@@ -46,6 +46,7 @@ type ReportRow = (
     Option<i64>,
     Option<i64>,
     i64,
+    i64,
 );
 
 const BAN_COLUMNS: &str = "b.guild_id, b.moderator_id, b.reason, b.created_at,
@@ -53,7 +54,8 @@ const BAN_COLUMNS: &str = "b.guild_id, b.moderator_id, b.reason, b.created_at,
 const AUDIT_COLUMNS: &str =
     "id, guild_id, actor_id, target_id, action_type, changes_json, reason, created_at";
 const REPORT_COLUMNS: &str = "id, guild_id, reporter_id, target_user_id, target_message_id,
-     channel_id, message_content, reason, status, resolved_by, resolved_at, created_at";
+     channel_id, message_content, reason, status, resolved_by, resolved_at, created_at,
+     message_spoiler";
 
 fn snowflake(raw: i64) -> Snowflake {
     Snowflake::from_u64(raw as u64)
@@ -110,6 +112,7 @@ fn map_report(row: ReportRow) -> Report {
         resolved_by,
         resolved_at,
         created_at,
+        message_spoiler,
     ) = row;
     Report {
         id: snowflake(id),
@@ -119,6 +122,7 @@ fn map_report(row: ReportRow) -> Report {
         target_message_id: target_message_id.map(snowflake),
         channel_id: channel_id.map(snowflake),
         message_content,
+        message_spoiler: message_spoiler != 0,
         reason,
         status: ReportStatus::parse(&status).unwrap_or_default(),
         resolved_by: resolved_by.map(snowflake),
@@ -422,14 +426,15 @@ pub struct NewReport<'a> {
     pub target_message_id: Option<MessageId>,
     pub channel_id: Option<ChannelId>,
     pub message_content: Option<&'a str>,
+    pub message_spoiler: bool,
     pub reason: &'a str,
 }
 
 pub async fn file_report(pool: &SqlitePool, draft: &NewReport<'_>) -> sqlx::Result<Report> {
     let row = sqlx::query_as::<_, ReportRow>(&format!(
         "INSERT INTO reports (id, guild_id, reporter_id, target_user_id, target_message_id,
-             channel_id, message_content, reason)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             channel_id, message_content, message_spoiler, reason)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          RETURNING {REPORT_COLUMNS}"
     ))
     .bind(draft.id.as_u64() as i64)
@@ -439,6 +444,7 @@ pub async fn file_report(pool: &SqlitePool, draft: &NewReport<'_>) -> sqlx::Resu
     .bind(draft.target_message_id.map(|id| id.as_u64() as i64))
     .bind(draft.channel_id.map(|id| id.as_u64() as i64))
     .bind(draft.message_content)
+    .bind(draft.message_spoiler)
     .bind(draft.reason)
     .fetch_one(pool)
     .await?;

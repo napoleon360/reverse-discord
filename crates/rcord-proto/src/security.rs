@@ -201,6 +201,8 @@ pub struct ExportedMessage {
     pub reply_to: Option<MessageId>,
     pub edited: bool,
     pub pinned: bool,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub spoiler: bool,
     pub created_at: String,
 }
 
@@ -223,6 +225,8 @@ pub struct ExportedAttachment {
     pub filename: String,
     pub content_type: Option<String>,
     pub size_bytes: i64,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub spoiler: bool,
     pub created_at: String,
 }
 
@@ -469,12 +473,22 @@ mod tests {
             reply_to: None,
             edited: false,
             pinned: true,
+            spoiler: false,
             created_at: "2026-11-12 03:00:00".into(),
         };
         let value = serde_json::to_value(&message).expect("message");
         assert_eq!(value["id"], "7");
         assert_eq!(value["guild_id"], "1");
         assert_eq!(value["reply_to"], serde_json::Value::Null);
+        assert!(value.get("spoiler").is_none());
+        assert_eq!(
+            serde_json::to_value(ExportedMessage {
+                spoiler: true,
+                ..message
+            })
+            .expect("message")["spoiler"],
+            true
+        );
         let attachment = ExportedAttachment {
             id: AttachmentId::from_u64(9),
             message_id: Some(MessageId::from_u64(7)),
@@ -482,10 +496,20 @@ mod tests {
             filename: "plan.png".into(),
             content_type: Some("image/png".into()),
             size_bytes: 12,
+            spoiler: false,
             created_at: "2026-11-12 03:00:00".into(),
         };
         let value = serde_json::to_value(&attachment).expect("attachment");
         assert_eq!(value["message_id"], "7");
         assert_eq!(value["dm_message_id"], serde_json::Value::Null);
+        assert!(value.get("spoiler").is_none());
+        assert_eq!(
+            serde_json::to_value(ExportedAttachment {
+                spoiler: true,
+                ..attachment
+            })
+            .expect("attachment")["spoiler"],
+            true
+        );
     }
 }

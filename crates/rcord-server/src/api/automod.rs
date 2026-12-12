@@ -348,6 +348,13 @@ pub(super) struct Screening<'a> {
     pub content: &'a str,
     pub mentions: usize,
     pub posted: bool,
+    pub spoiler: bool,
+}
+
+impl Screening<'_> {
+    fn veiled(&self) -> bool {
+        self.spoiler || self.channel.default_spoiler
+    }
 }
 
 struct Triggered {
@@ -530,7 +537,7 @@ async fn enforce(state: &AppState, screening: &Screening<'_>, entry: &Triggered,
                 "rule_name": rule.name,
                 "trigger_type": rule.trigger_type,
                 "channel_id": screening.channel.id,
-                "matched": entry.matched,
+                "matched": entry.matched.as_ref().filter(|_| !screening.veiled()),
             }))
             .record(state)
             .await;
@@ -629,7 +636,7 @@ async fn send_alert(
     };
     let message = Message {
         automod: Some(Box::new(alert.clone())),
-        spoiler: channel.default_spoiler,
+        spoiler: channel.default_spoiler || screening.veiled(),
         ..Message::plain(state.next_id().await, channel.id, screening.author, excerpt)
     };
     let draft = NewMessage {
