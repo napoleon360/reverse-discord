@@ -584,6 +584,7 @@ class TicketsCog:
                     entry.attachments,
                     entry.edited,
                     entry.spoiler,
+                    entry.veiled_files,
                 )
             )
         return found, truncated

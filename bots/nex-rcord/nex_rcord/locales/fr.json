@@ -3485,6 +3485,7 @@
   "tickets.transcript_empty": "Aucun message dans ce ticket.",
   "tickets.transcript_footer": "Transcript généré par Nex. Les pièces jointes sont listées par leur nom.",
   "tickets.transcript_spoiler": "Spoiler : afficher le message",
+  "tickets.transcript_spoiler_file": "Spoiler : afficher le fichier",
   "tickets.transcript_title": "Ticket {label} · {guild}",
   "tickets.transcript_truncated": "Seuls les {maximum} derniers messages figurent dans ce transcript.",
   "tickets.unclaim": "Libérer",

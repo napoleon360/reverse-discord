@@ -29,6 +29,7 @@ class TranscriptMessage:
     attachments: tuple[str, ...] = ()
     edited: bool = False
     spoiler: bool = False
+    veiled_files: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,9 @@ def _message(entry: TranscriptMessage, t: Callable[..., str], locale: str) -> st
             parts.append(f'<div class="embed">{"".join(inner)}</div>')
     for name in entry.attachments:
         parts.append(f'<div class="file">📎 {esc(name)}</div>')
+    for name in entry.veiled_files:
+        shown = f'<div class="file">📎 {esc(name)}</div>'
+        parts.append(shown if entry.spoiler else f"<details><summary>📎 {esc(t('tickets.transcript_spoiler_file'))}</summary>{shown}</details>")
     if entry.spoiler:
         parts.append("</details>")
     parts.append("</div></article>")

@@ -129,6 +129,7 @@ class HistoryMessage:
     attachments: tuple[str, ...] = ()
     edited: bool = False
     spoiler: bool = False
+    veiled_files: tuple[str, ...] = ()
 
 
 def _text(value: object) -> str:
@@ -150,10 +151,12 @@ def history_message(raw: Mapping[str, object]) -> HistoryMessage:
                 fields.append((_text(pair.get("name")), _text(pair.get("value"))))
         embeds.append(HistoryEmbed(_text(embed.get("title")), _text(embed.get("description")), tuple(fields)))
     names: list[str] = []
+    veiled: list[str] = []
     files = raw.get("attachments")
     for entry in cast("list[object]", files) if isinstance(files, list) else []:
         if isinstance(entry, dict):
-            names.append(_text(cast("dict[str, object]", entry).get("filename")) or "fichier")
+            item = cast("dict[str, object]", entry)
+            (veiled if item.get("spoiler") is True else names).append(_text(item.get("filename")) or "fichier")
     return HistoryMessage(
         _text(raw.get("id")),
         _text(raw.get("author_id")),
@@ -163,6 +166,7 @@ def history_message(raw: Mapping[str, object]) -> HistoryMessage:
         tuple(names),
         bool(raw.get("edited")),
         raw.get("spoiler") is True,
+        tuple(veiled),
     )
 
 

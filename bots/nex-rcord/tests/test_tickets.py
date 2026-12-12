@@ -187,6 +187,34 @@ class Transcripts(unittest.TestCase):
         self.assertFalse(history_message({"id": "9", "author_id": MEMBER, "content": "fin"}).spoiler)
         self.assertFalse(history_message({"id": "9", "author_id": MEMBER, "content": "fin", "spoiler": "oui"}).spoiler)
 
+    def test_a_file_marked_spoiler_keeps_its_name_folded_in_a_plain_message(self) -> None:
+        catalog = Catalog.load()
+
+        def t(key: str, **values: object) -> str:
+            return catalog.text("fr", key, **values)
+
+        forwarded = history_message(
+            {
+                "id": "9",
+                "author_id": MEMBER,
+                "content": "",
+                "attachments": [{"filename": "mort-du-heros.png", "spoiler": True}, {"filename": "plan.png"}, {"filename": "fin.txt", "spoiler": "oui"}],
+            }
+        )
+        self.assertFalse(forwarded.spoiler)
+        self.assertEqual(forwarded.attachments, ("plan.png", "fin.txt"))
+        self.assertEqual(forwarded.veiled_files, ("mort-du-heros.png",))
+        meta = TranscriptMeta("Serveur", "#0009", "Aide", "Camille", 1_800_000_000, 1_800_000_600, "Modo", None, None, None, "fr")
+        carrier = TranscriptMessage("1", MEMBER, "Camille", False, 1_800_000_000, "", attachments=forwarded.attachments, veiled_files=forwarded.veiled_files)
+        folded = TranscriptMessage("2", OTHER, "Modo", False, 1_800_000_010, "la fin", attachments=(), spoiler=True, veiled_files=("revelation.png",))
+        document = render_transcript(meta, [carrier, folded], t).decode("utf-8")
+        opened = document.index("<details><summary>📎 Spoiler : afficher le fichier</summary>")
+        self.assertTrue(opened < document.index("mort-du-heros.png") < document.index("</details>", opened))
+        self.assertLess(document.index("plan.png"), opened)
+        message_fold = document.index("<details><summary>Spoiler : afficher le message</summary>")
+        self.assertTrue(message_fold < document.index("revelation.png") < document.index("</details>", message_fold))
+        self.assertEqual(document.count("Spoiler : afficher le fichier"), 1)
+
 
 class TicketJourney(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
