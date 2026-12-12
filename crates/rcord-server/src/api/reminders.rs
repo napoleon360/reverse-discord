@@ -45,6 +45,13 @@ fn preview_of(author_id: UserId, content: &str) -> ReminderPreview {
     }
 }
 
+fn masked_preview(message: &rcord_proto::rest::Message) -> ReminderPreview {
+    preview_of(
+        message.author_id,
+        &crate::push::masked(&message.content, message.spoiler),
+    )
+}
+
 struct Target {
     guild_id: Option<GuildId>,
     channel_id: Option<ChannelId>,
@@ -68,7 +75,7 @@ async fn target_of(
                 guild_id: Some(access.channel.guild_id),
                 channel_id: Some(access.channel.id),
                 dm_id: None,
-                preview: preview_of(message.author_id, &message.content),
+                preview: masked_preview(&message),
             })
         }
         (None, Some(dm_id)) => {
@@ -202,7 +209,7 @@ pub async fn visible(state: &AppState, user_id: UserId) -> AppResult<Vec<Reminde
     }
     let mut previews: HashMap<MessageId, ReminderPreview> = HashMap::new();
     for message in messages::by_ids(pool, &in_channels).await? {
-        previews.insert(message.id, preview_of(message.author_id, &message.content));
+        previews.insert(message.id, masked_preview(&message));
     }
     for message in dms::messages_by_ids(pool, &in_dms).await? {
         previews.insert(message.id, preview_of(message.author_id, &message.content));

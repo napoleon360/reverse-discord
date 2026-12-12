@@ -55,6 +55,7 @@ fn text_channel(id: ChannelId, guild_id: GuildId, position: i32) -> Channel {
         is_temp_voice_generator: false,
         temp_voice_owner_id: None,
         is_announcement: false,
+        default_spoiler: false,
         permission_overwrites: Vec::new(),
     }
 }

@@ -130,6 +130,7 @@ async fn write_all(
         connections,
         onboarding_answers,
         library_gifs,
+        scheduled_messages,
     } = head;
     out.raw("{\"format\":");
     out.value(&format)?;
@@ -173,6 +174,9 @@ async fn write_all(
     }
     if !library_gifs.is_empty() {
         out.field("library_gifs", &library_gifs)?;
+    }
+    if !scheduled_messages.is_empty() {
+        out.field("scheduled_messages", &scheduled_messages)?;
     }
     out.raw("}");
     out.flush().await

@@ -2,7 +2,8 @@
   import { focusTrap } from "../lib/a11y";
   import { accentColor, avatarPicture, displayName, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
-  import { app, declineDmCall, findUser, selectDm } from "../lib/store";
+  import { app, findUser, selectDm } from "../lib/store";
+  import { declineDmCall } from "../lib/lateActions";
   import { ringtoneAudible } from "../lib/voiceActions";
   import type { DmCallState } from "../lib/store";
   import { joinCall, voiceJoining } from "../lib/voiceDock";

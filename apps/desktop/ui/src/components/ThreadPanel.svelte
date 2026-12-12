@@ -41,7 +41,9 @@
       : ($app.messages.find((entry) => entry.id === view.starterId) ?? null),
   );
   const thread = $derived($threadState.thread);
-  const forum = $derived($app.channels.find((entry) => entry.id === view.channelId)?.kind === "forum");
+  const forum = $derived(
+    ["forum", "media"].includes($app.channels.find((entry) => entry.id === view.channelId)?.kind ?? ""),
+  );
   const creating = $derived(view.threadId === null && view.starterId !== null);
   const listing = $derived(view.threadId === null && view.starterId === null);
   const canSend = $derived(grants($app.channelPermissions, SEND_MESSAGES));

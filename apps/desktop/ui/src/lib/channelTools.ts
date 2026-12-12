@@ -5,7 +5,8 @@ import { HIDE_MUTED_KEY, readHideMuted, withHideMuted } from "./channelFilter";
 import { crosspostLabel, pendingHiddenMuted } from "./channelTexts";
 import type { FollowOption, ScreeningDraft } from "./channelTexts";
 import { onDispatch } from "./panels";
-import { app, attempt, selectChannel, setScreeningPending } from "./store";
+import { app, selectChannel, setScreeningPending } from "./store";
+import { attempt } from "./lateActions";
 import { adoptRolePreview } from "./guildActions";
 import type { Attempt, RolePreviewState } from "./store";
 

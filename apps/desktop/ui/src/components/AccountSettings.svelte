@@ -9,7 +9,8 @@
   import type { SettingsEntry } from "../lib/settingsCatalog";
   import { GROUP_TITLES, SHELL_LABELS, entryOf, groupedEntries, sectionFor } from "../lib/settingsTree";
   import type { TreeEntry, UserSection } from "../lib/settingsTree";
-  import { app, changePassword, loadAccount, signOut } from "../lib/store";
+  import { app, signOut } from "../lib/store";
+  import { changePassword, loadAccount } from "../lib/lateActions";
   import { deleteOwnAccount, setReceiveSystemAnnouncements } from "../lib/accountActions";
   import Icon from "./Icon.svelte";
   import NotificationControls from "./NotificationControls.svelte";

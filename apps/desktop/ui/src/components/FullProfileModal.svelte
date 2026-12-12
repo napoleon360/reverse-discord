@@ -33,7 +33,8 @@
   import { profileFrozen } from "../lib/profileMotion";
   import { activeStatus } from "../lib/richPresence";
   import { NOTE_MAX, mutualTabLabel } from "../lib/socialView";
-  import { app, closeProfile, findUser, selectGuild } from "../lib/store";
+  import { app, findUser, selectGuild } from "../lib/store";
+  import { closeProfile } from "../lib/lateActions";
   import { acceptFriendRequest, befriend, blockFriend, openDirectMessage, removeFriend, richOf } from "../lib/sharedActions";
   import type { PresenceStatus } from "../lib/store";
   import { joinCall } from "../lib/voiceDock";

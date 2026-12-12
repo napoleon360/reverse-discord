@@ -26,6 +26,24 @@ type AttachmentRow = (
     i64,
     Option<String>,
 );
+type ReservedRow = (
+    i64,
+    i64,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    String,
+    String,
+    Option<String>,
+    i64,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+    Option<String>,
+    i64,
+    Option<String>,
+);
 type ScopeRow = (
     Option<i64>,
     Option<i64>,
@@ -176,7 +194,8 @@ pub async fn insert_pending_within(
              (id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path, duration_ms, waveform, spoiler, encrypted, animated, description)
          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          WHERE (SELECT COUNT(*) FROM attachments
-                WHERE uploader_id = ? AND message_id IS NULL AND dm_message_id IS NULL) < ?",
+                WHERE uploader_id = ? AND message_id IS NULL AND dm_message_id IS NULL
+                  AND scheduled_message_id IS NULL) < ?",
     )
     .bind(attachment.id.as_u64() as i64)
     .bind(uploader)
@@ -209,7 +228,7 @@ pub async fn set_pending_spoiler(
     let row = sqlx::query_as::<_, AttachmentRow>(&format!(
         "UPDATE attachments SET spoiler = ?
          WHERE id = ? AND uploader_id = ? AND message_id IS NULL AND dm_message_id IS NULL
-           AND encrypted = 0
+           AND scheduled_message_id IS NULL AND encrypted = 0
          RETURNING {COLUMNS}"
     ))
     .bind(i32::from(spoiler))
@@ -301,6 +320,7 @@ async fn link(
            AND uploader_id = ?
            AND message_id IS NULL
            AND dm_message_id IS NULL
+           AND scheduled_message_id IS NULL
            AND encrypted = ?"
     ))
     .bind(message_id.as_u64() as i64)
@@ -350,6 +370,7 @@ pub async fn revise_files(
         tx.rollback().await?;
         return Ok(None);
     }
+    follow_message_spoiler(&mut tx, message_id).await?;
     let held: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM attachments WHERE message_id = ?")
         .bind(message_id.as_u64() as i64)
         .fetch_one(&mut *tx)
@@ -395,7 +416,8 @@ pub(crate) fn flatten_names(rows: Vec<(String, Option<String>)>) -> Vec<String> 
 pub async fn count_pending(pool: &SqlitePool, uploader_id: UserId) -> sqlx::Result<i64> {
     let (count,) = sqlx::query_as::<_, (i64,)>(
         "SELECT COUNT(*) FROM attachments
-         WHERE uploader_id = ? AND message_id IS NULL AND dm_message_id IS NULL",
+         WHERE uploader_id = ? AND message_id IS NULL AND dm_message_id IS NULL
+           AND scheduled_message_id IS NULL",
     )
     .bind(uploader_id.as_u64() as i64)
     .fetch_one(pool)
@@ -411,6 +433,7 @@ pub async fn delete_pending(
     let row = sqlx::query_as::<_, (String, Option<String>)>(
         "DELETE FROM attachments
          WHERE id = ? AND uploader_id = ? AND message_id IS NULL AND dm_message_id IS NULL
+           AND scheduled_message_id IS NULL
          RETURNING stored_name, thumb_path",
     )
     .bind(id.as_u64() as i64)
@@ -420,10 +443,173 @@ pub async fn delete_pending(
     Ok(row.map(|row| flatten_names(vec![row])))
 }
 
+pub(crate) async fn follow_message_spoiler(
+    tx: &mut Transaction<'static, Sqlite>,
+    message_id: MessageId,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE attachments SET spoiler = 1
+         WHERE message_id = ?1 AND spoiler = 0
+           AND EXISTS (SELECT 1 FROM messages WHERE id = ?1 AND spoiler = 1)",
+    )
+    .bind(message_id.as_u64() as i64)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn reserve(
+    tx: &mut Transaction<'static, Sqlite>,
+    ids: &[AttachmentId],
+    uploader_id: UserId,
+    scheduled_id: i64,
+) -> sqlx::Result<bool> {
+    if ids.is_empty() {
+        return Ok(true);
+    }
+    let reserved = sqlx::query(
+        "UPDATE attachments SET scheduled_message_id = ?
+         WHERE id IN (SELECT value FROM json_each(?))
+           AND uploader_id = ?
+           AND message_id IS NULL
+           AND dm_message_id IS NULL
+           AND scheduled_message_id IS NULL
+           AND encrypted = 0",
+    )
+    .bind(scheduled_id)
+    .bind(id_list(ids))
+    .bind(uploader_id.as_u64() as i64)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    Ok(reserved == ids.len() as u64)
+}
+
+pub(crate) async fn drop_reserved_except(
+    tx: &mut Transaction<'static, Sqlite>,
+    scheduled_id: i64,
+    kept: &[AttachmentId],
+) -> sqlx::Result<Vec<String>> {
+    let rows = sqlx::query_as::<_, (String, Option<String>)>(
+        "DELETE FROM attachments
+         WHERE scheduled_message_id = ?
+           AND id NOT IN (SELECT value FROM json_each(?))
+         RETURNING stored_name, thumb_path",
+    )
+    .bind(scheduled_id)
+    .bind(id_list(kept))
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(flatten_names(rows))
+}
+
+pub(crate) async fn release_reserved(
+    tx: &mut Transaction<'static, Sqlite>,
+    scheduled_id: i64,
+) -> sqlx::Result<Vec<AttachmentId>> {
+    let rows = sqlx::query_as::<_, (i64,)>(
+        "UPDATE attachments SET scheduled_message_id = NULL
+         WHERE scheduled_message_id = ?
+           AND message_id IS NULL AND dm_message_id IS NULL
+         RETURNING id",
+    )
+    .bind(scheduled_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut ids: Vec<AttachmentId> = rows
+        .into_iter()
+        .map(|(id,)| AttachmentId::from_u64(id as u64))
+        .collect();
+    ids.sort();
+    Ok(ids)
+}
+
+pub async fn discard_unsent(
+    pool: &SqlitePool,
+    uploader_id: UserId,
+    ids: &[AttachmentId],
+) -> sqlx::Result<Vec<String>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query_as::<_, (String, Option<String>)>(
+        "DELETE FROM attachments
+         WHERE id IN (SELECT value FROM json_each(?))
+           AND uploader_id = ?
+           AND message_id IS NULL AND dm_message_id IS NULL AND scheduled_message_id IS NULL
+         RETURNING stored_name, thumb_path",
+    )
+    .bind(id_list(ids))
+    .bind(uploader_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(flatten_names(rows))
+}
+
+pub(crate) async fn reserved_for(
+    pool: &SqlitePool,
+    scheduled_ids: &[i64],
+) -> sqlx::Result<HashMap<i64, Vec<StoredAttachment>>> {
+    let mut by_schedule: HashMap<i64, Vec<StoredAttachment>> = HashMap::new();
+    if scheduled_ids.is_empty() {
+        return Ok(by_schedule);
+    }
+    let list = serde_json::to_string(scheduled_ids).unwrap_or_else(|_| "[]".into());
+    let rows = sqlx::query_as::<_, ReservedRow>(&format!(
+        "SELECT scheduled_message_id, {COLUMNS} FROM attachments
+         WHERE scheduled_message_id IN (SELECT value FROM json_each(?))
+         ORDER BY id"
+    ))
+    .bind(list)
+    .fetch_all(pool)
+    .await?;
+    for row in rows {
+        let (
+            scheduled,
+            id,
+            message_id,
+            dm_message_id,
+            uploader_id,
+            filename,
+            stored_name,
+            content_type,
+            size_bytes,
+            width,
+            height,
+            thumb_path,
+            duration_ms,
+            waveform,
+            flags,
+            description,
+        ) = row;
+        by_schedule
+            .entry(scheduled)
+            .or_default()
+            .push(map_attachment((
+                id,
+                message_id,
+                dm_message_id,
+                uploader_id,
+                filename,
+                stored_name,
+                content_type,
+                size_bytes,
+                width,
+                height,
+                thumb_path,
+                duration_ms,
+                waveform,
+                flags,
+                description,
+            )));
+    }
+    Ok(by_schedule)
+}
+
 pub async fn take_orphans(pool: &SqlitePool, older_than_secs: i64) -> sqlx::Result<Vec<String>> {
     let rows = sqlx::query_as::<_, (String, Option<String>)>(
         "DELETE FROM attachments
-         WHERE message_id IS NULL AND dm_message_id IS NULL
+         WHERE message_id IS NULL AND dm_message_id IS NULL AND scheduled_message_id IS NULL
            AND created_at <= datetime('now', ?)
          RETURNING stored_name, thumb_path",
     )

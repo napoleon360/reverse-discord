@@ -56,6 +56,7 @@ pub mod read_states;
 pub mod reminders;
 pub mod retention;
 pub mod roles;
+pub mod scheduled;
 pub mod screening;
 pub mod search;
 pub mod security;
@@ -157,6 +158,8 @@ mod j55b_tests;
 mod j56_tests;
 #[cfg(test)]
 mod j57_tests;
+#[cfg(test)]
+mod j58a_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

@@ -38,8 +38,7 @@ use rcord_proto::interaction::{
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{
     ephemeral_expiry, is_ephemeral_ttl, strip_silent_prefix, AroundMessagesQuery, Channel,
-    ChannelType, CreateMessageRequest, EditMessageRequest, HistoryWindow, Message,
-    MAX_ATTACHMENTS_PER_MESSAGE,
+    CreateMessageRequest, EditMessageRequest, HistoryWindow, Message, MAX_ATTACHMENTS_PER_MESSAGE,
 };
 use rcord_proto::{Permissions, ProtoError};
 use std::collections::HashMap;
@@ -317,7 +316,7 @@ pub async fn create(
 ) -> AppResult<Response> {
     state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
     let access = channel_access(&state, channel_id, user.id).await?;
-    if access.channel.kind == ChannelType::Forum {
+    if access.channel.kind.holds_posts() {
         return Err(AppError::BadRequest(FORUM_DIRECT_MESSAGE.into()));
     }
     let incoming = match super::bot_files::read::<CreateMessageRequest>(
@@ -397,6 +396,12 @@ pub(super) async fn kept_files(
         .collect())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReplyRule {
+    Live,
+    KeepRemoved,
+}
+
 pub(super) async fn post(
     state: &AppState,
     user_id: UserId,
@@ -404,6 +409,27 @@ pub(super) async fn post(
     body: CreateMessageRequest,
     thread_id: Option<ThreadId>,
     screened: Option<&str>,
+) -> AppResult<Message> {
+    post_with(
+        state,
+        user_id,
+        access,
+        body,
+        thread_id,
+        screened,
+        ReplyRule::Live,
+    )
+    .await
+}
+
+pub(super) async fn post_with(
+    state: &AppState,
+    user_id: UserId,
+    access: ChannelAccess,
+    body: CreateMessageRequest,
+    thread_id: Option<ThreadId>,
+    screened: Option<&str>,
+    rule: ReplyRule,
 ) -> AppResult<Message> {
     access.require(Permissions::SEND_MESSAGES)?;
     require_participation(state, access.channel.guild_id, user_id).await?;
@@ -433,11 +459,18 @@ pub(super) async fn post(
     if let Some(reply_to) = body.reply_to {
         let target = messages::get(&state.db.pool, reply_to)
             .await?
-            .filter(|target| target.channel_id == channel.id && target.thread_id == thread_id)
-            .ok_or_else(|| {
-                AppError::BadRequest("reply_to must reference a message of the same channel".into())
-            })?;
-        replied = Some(target.author_id);
+            .filter(|target| target.channel_id == channel.id && target.thread_id == thread_id);
+        match target {
+            Some(target) => replied = Some(target.author_id),
+            None if rule == ReplyRule::KeepRemoved
+                && messages::removed_in(&state.db.pool, reply_to, channel.id, thread_id)
+                    .await? => {}
+            None => {
+                return Err(AppError::BadRequest(
+                    "reply_to must reference a message of the same channel".into(),
+                ))
+            }
+        }
     }
     let mut found = mentions::in_channel(state, &channel, granted, &content).await?;
     if body.mention_replied_user {
@@ -468,6 +501,7 @@ pub(super) async fn post(
     };
     let author_bot = app.is_some() || applications::is_bot(&state.db.pool, user_id).await?;
     let mut msg = Message {
+        spoiler: channel.default_spoiler,
         reply_to: body.reply_to,
         mention_everyone: found.mention_everyone(),
         mentions: found.users,
@@ -543,7 +577,7 @@ pub(super) async fn post(
             crate::push::Delivery {
                 author_id: user_id,
                 message_id: msg.id,
-                content: msg.content.clone(),
+                content: crate::push::masked(&msg.content, msg.spoiler),
                 silent: msg.silent,
                 origin: crate::push::Origin::Channel {
                     guild_id: channel.guild_id,
@@ -656,6 +690,7 @@ pub(super) async fn post_as_webhook(
         mention_roles: found.role_ids,
         author_bot: true,
         app: Some(Box::new(app.clone())),
+        spoiler: channel.default_spoiler,
         ..Message::plain(state.next_id().await, channel.id, author, found.content)
     };
     let draft = NewMessage {

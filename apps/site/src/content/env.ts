@@ -195,6 +195,13 @@ export const ENV_VARS: EnvVar[] = [
 		rule: 'Délai entre deux changements de nom d’utilisateur, de 0 à 365 jours.'
 	},
 	{
+		name: 'RCORD_SCHEDULED_MESSAGES_MAX',
+		service: 'rcord-server',
+		group: 'donnees',
+		fallback: '25',
+		rule: 'Messages programmés en attente par compte, de 1 à 100 (400 `40134` au-delà).'
+	},
+	{
 		name: 'RCORD_ATTACHMENT_URL_SECRET',
 		service: 'rcord-server',
 		group: 'secrets',

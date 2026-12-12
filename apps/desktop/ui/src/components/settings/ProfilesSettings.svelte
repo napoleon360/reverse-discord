@@ -2,7 +2,8 @@
   import { untrack } from "svelte";
   import { BANNER_MAX_BYTES } from "../../lib/apiAll";
   import { accentColor, avatarSource, displayName, formatBytes, initials } from "../../lib/format";
-  import { AVATAR_MAX_BYTES, app } from "../../lib/store";
+  import { app } from "../../lib/store";
+  import { AVATAR_MAX_BYTES } from "../../lib/lateActions";
   import { changeAvatar, changeBanner, saveProfile } from "../../lib/sharedActions";
   import { clearAvatar } from "../../lib/accountActions";
   import { animatedAvatarUrl } from "../../lib/avatarPick";

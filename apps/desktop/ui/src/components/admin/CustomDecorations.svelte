@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { ApiError, SUDO_CODE, elevate, idSegment, request } from "../../lib/api";
+  import { ApiError, SUDO_CODE, idSegment, request } from "../../lib/api";
+  import { elevate } from "../../lib/apiExtra";
   import { postForm } from "../../lib/apiExtra";
   import { avatarSource } from "../../lib/format";
 

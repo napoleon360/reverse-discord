@@ -1,5 +1,5 @@
 import { get } from "svelte/store";
-import * as api from "./api";
+import * as api from "./apiAll";
 import type { DmChannel, Id, Role } from "./api";
 import { guildApplications } from "./botsApi";
 import { topRolePosition } from "./deferredActions";

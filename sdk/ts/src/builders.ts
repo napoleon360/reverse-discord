@@ -466,7 +466,7 @@ export class EntitySelectBuilder {
     if (this.#data.type !== "channel_select") {
       throw new BuilderError("channel_types only applies to a channel menu");
     }
-    const known: ChannelKind[] = ["text", "voice", "category", "forum", "stage"];
+    const known: ChannelKind[] = ["text", "voice", "category", "forum", "stage", "media"];
     if (new Set(kinds).size !== kinds.length || kinds.some((kind) => !known.includes(kind))) {
       throw new BuilderError("channel_types lists known channel types once each");
     }

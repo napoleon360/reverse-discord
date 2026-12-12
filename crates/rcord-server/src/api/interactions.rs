@@ -41,7 +41,7 @@ use rcord_proto::interaction::{
     INTERACTION_MODAL_CREATE, INTERACTION_TOKEN_TTL_SECS, MODAL_INVALID_CODE, MODAL_TTL_SECS,
     OPTION_STRING_MAX_CHARS,
 };
-use rcord_proto::rest::{ChannelType, CreateMessageRequest, Message};
+use rcord_proto::rest::{CreateMessageRequest, Message};
 use rcord_proto::social::{
     CreateDmMessageRequest, DmChannel, DmMessage, DmMessageCreateEvent, DmMessageDeleteEvent,
     DmMessageUpdateEvent, DM_MESSAGE_CREATE, DM_MESSAGE_DELETE, DM_MESSAGE_UPDATE,
@@ -1062,7 +1062,7 @@ async fn interaction_access(
     user_id: UserId,
 ) -> AppResult<ChannelAccess> {
     let access = channel_access(state, channel_id.as_u64(), user_id).await?;
-    if !access.channel.kind.has_text_chat() || access.channel.kind == ChannelType::Forum {
+    if !access.channel.kind.has_text_chat() || access.channel.kind.holds_posts() {
         return Err(AppError::BadRequest(
             "interactions run in text channels only".into(),
         ));

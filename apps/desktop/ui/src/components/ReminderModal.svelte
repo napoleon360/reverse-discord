@@ -11,7 +11,8 @@
     whenLabel,
   } from "../lib/reminderTimes";
   import { displayName } from "../lib/format";
-  import { app, attempt, findUser, messageExcerpt } from "../lib/store";
+  import { app, findUser, messageExcerpt } from "../lib/store";
+  import { attempt } from "../lib/lateActions";
   import Icon from "./Icon.svelte";
 
   type Props = { target: ReminderTarget; onclose: () => void };

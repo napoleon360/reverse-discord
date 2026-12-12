@@ -51,7 +51,7 @@ export function withHideMuted(guildIds: readonly string[], guildId: string, hidd
 }
 
 export function channelShown(channel: ChannelVisibility): boolean {
-  if (!channel.hideMuted || (channel.kind !== "text" && channel.kind !== "forum") || !channel.muted) {
+  if (!channel.hideMuted || (channel.kind !== "text" && channel.kind !== "forum" && channel.kind !== "media") || !channel.muted) {
     return true;
   }
   return channel.mentions > 0 || channel.active;

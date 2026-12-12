@@ -5,7 +5,7 @@ from typing import Any, Literal, NotRequired, TypedDict
 Snowflake = str
 JsonObject = dict[str, Any]
 
-ChannelKind = Literal["text", "voice", "category", "forum", "stage"]
+ChannelKind = Literal["text", "voice", "category", "forum", "stage", "media"]
 ButtonStyle = Literal["primary", "secondary", "success", "danger", "link"]
 InteractionContext = Literal["guild", "bot_dm"]
 EntitySelectType = Literal["user_select", "role_select", "mentionable_select", "channel_select"]

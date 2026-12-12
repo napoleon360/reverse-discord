@@ -18,7 +18,8 @@
   import { applyOwnUser } from "../../lib/deferredActions";
   import { formatDate } from "../../lib/format";
   import { createPasskey, passkeyFailure, passkeysUsable } from "../../lib/passkeys";
-  import { app, describe, deviceSlot, loadAccount, recallDevices, rememberDevice } from "../../lib/store";
+  import { app, describe } from "../../lib/store";
+  import { deviceSlot, loadAccount, recallDevices, rememberDevice } from "../../lib/lateActions";
   import Icon from "../Icon.svelte";
 
   const PASSKEY_LIMIT = 10;

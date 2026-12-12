@@ -411,6 +411,8 @@ pub struct MessageCreate {
     pub stickers: Vec<crate::chat::StickerItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forwarded: Option<Box<crate::chat::ForwardedMessage>>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub spoiler: bool,
 }
 
 impl MessageCreate {
@@ -436,6 +438,7 @@ impl MessageCreate {
             app: message.app.clone(),
             stickers: message.stickers.clone(),
             forwarded: message.forwarded.clone(),
+            spoiler: message.spoiler,
         }
     }
 
@@ -466,6 +469,7 @@ impl MessageCreate {
             stickers: self.stickers,
             forwarded: self.forwarded,
             crossposted: false,
+            spoiler: self.spoiler,
         }
     }
 }

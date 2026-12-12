@@ -13,10 +13,13 @@
   import { sortReminders, whenLabel } from "../lib/reminderTimes";
   import { badgeLabel, unseenReminders } from "../lib/signature";
   import { pushToast } from "../lib/toasts";
-  import { app, attempt, dmTitle, findUser, isUnread, jumpToReminder, lookupUser, messageExcerpt, reminderSummary, revealDmMessage, revealMessage, scopeMuted } from "../lib/store";
+  import { app, dmTitle, findUser, isUnread, jumpToReminder, lookupUser, messageExcerpt, reminderSummary, revealDmMessage, revealMessage, scopeMuted } from "../lib/store";
+  import { attempt } from "../lib/lateActions";
   import { markRemindersSeen } from "../lib/accountActions";
+  import { scheduledMessages, scheduledPanel } from "../lib/scheduledState";
   import type { AppState } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import ScheduledFailures from "./ScheduledFailures.svelte";
 
   type Props = { tab: InboxTab };
 
@@ -81,6 +84,7 @@
     ),
   );
   const reminders = $derived(sortReminders($app.reminders));
+  const scheduleFailures = $derived($scheduledMessages.filter((entry) => entry.status === "failed"));
   const unseen = $derived(unseenReminders($app.reminders, $app.remindersSeenAt));
   const bookmarkSignature = $derived($app.bookmarkKeys.map((key) => key.id).join(","));
 
@@ -400,7 +404,7 @@
   </header>
   <div class="ui-tabs" role="tablist" aria-label="Contenu de la boîte de réception">
     {#each TABS as entry (entry.id)}
-      {@const count = entry.id === "unread" ? unread.length : entry.id === "mentions" ? mentionTotal : unseen}
+      {@const count = entry.id === "unread" ? unread.length + scheduleFailures.length : entry.id === "mentions" ? mentionTotal : unseen}
       <button
         type="button"
         role="tab"
@@ -419,6 +423,15 @@
 
   <div class="list" role="tabpanel" aria-label={TABS.find((entry) => entry.id === tab)?.label}>
     {#if tab === "unread"}
+      {#if scheduleFailures.length > 0}
+        <ScheduledFailures
+          failures={scheduleFailures}
+          onopen={() => {
+            close();
+            scheduledPanel.set({ placeId: null });
+          }}
+        />
+      {/if}
       <div class="toolbar">
         <span class="ui-hint">{unread.length === 0 ? "Rien à lire" : `${unread.length} conversation${unread.length > 1 ? "s" : ""}`}</span>
         <button

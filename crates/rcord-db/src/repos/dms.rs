@@ -684,6 +684,16 @@ pub async fn messages_by_ids(pool: &SqlitePool, ids: &[MessageId]) -> sqlx::Resu
     Ok(rows.into_iter().map(map_message).collect())
 }
 
+pub async fn removed_in(pool: &SqlitePool, id: MessageId, dm_id: ChannelId) -> sqlx::Result<bool> {
+    let found: Option<i64> =
+        sqlx::query_scalar("SELECT 1 FROM dm_messages WHERE id = ? AND dm_id = ? AND deleted = 1")
+            .bind(id.as_u64() as i64)
+            .bind(dm_id.as_u64() as i64)
+            .fetch_optional(pool)
+            .await?;
+    Ok(found.is_some())
+}
+
 pub async fn get_message(pool: &SqlitePool, id: MessageId) -> sqlx::Result<Option<DmMessage>> {
     let row = sqlx::query_as::<_, DmMessageRow>(&format!(
         "SELECT {MESSAGE_COLUMNS} FROM dm_messages WHERE id = ? AND deleted = 0"

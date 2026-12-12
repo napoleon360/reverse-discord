@@ -5,6 +5,10 @@ export type ChatDensity = "cozy" | "compact";
 export type TimestampMode = "always" | "hover";
 export type ClockFormat = "24h" | "12h";
 export type SpoilerMode = "click" | "hover" | "never" | "always";
+
+export function spoilerHidden(veiled: boolean, revealed: boolean, mode: SpoilerMode): boolean {
+  return veiled && mode !== "always" && (mode === "never" || !revealed);
+}
 export type Locale = "fr" | "en";
 export type TtsMode = "off" | "active";
 

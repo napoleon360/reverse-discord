@@ -16,6 +16,7 @@
   import { formatTimestamp, readTimestampToken } from "../lib/timestamps";
   import { localeTag } from "../lib/format";
   import { display } from "../lib/displayPrefs";
+  import { scheduledMessages, waitingIn } from "../lib/scheduledState";
   import type { RecordedNote } from "../lib/voiceRecorder";
   import type { NativeBinding } from "../lib/natives";
   import Icon from "./Icon.svelte";
@@ -40,6 +41,8 @@
     dropPlace?: string | null;
     onsticker?: (stickerId: Id) => Promise<boolean>;
     uploader?: (file: File, onProgress: (fraction: number) => void) => UploadTask;
+    onschedule?: (content: string, attachmentIds: Id[], options: SendOptions, sendAt: number) => Promise<boolean | string>;
+    schedulePlace?: { id: Id; label: string } | null;
   };
 
   type SlashKit = typeof import("../lib/slashCommands");
@@ -102,7 +105,15 @@
     dropPlace = null,
     onsticker,
     uploader,
+    onschedule,
+    schedulePlace = null,
   }: Props = $props();
+
+  const LONG_PRESS_MS = 500;
+
+  let schedulePicking = $state(false);
+  let pressTimer: ReturnType<typeof setTimeout> | null = null;
+  let pressFired = false;
 
   let slash = $state<SlashKit | null>(null);
   let native = $state<NativeKit | null>(null);
@@ -187,6 +198,8 @@
       !recording &&
       (content.trim() !== "" || ready.length > 0),
   );
+  const schedulable = $derived(onschedule !== undefined && schedulePlace !== null);
+  const waitingHere = $derived(schedulePlace === null ? 0 : waitingIn($scheduledMessages, schedulePlace.id));
   const suggestions = $derived.by((): Suggestion[] => {
     if (query === null) {
       return emojiSearch === null ? [] : emojiSuggestions(emojiSearch.query);
@@ -538,6 +551,22 @@
       }
     }
     sending = true;
+    if (!(await syncSpoilers())) {
+      sending = false;
+      notice = "Le marquage spoiler n'a pas pu être enregistré.";
+      return;
+    }
+    const sent = await onsend(prepared(outgoingText), readyIds(), { silent, ttlSecs });
+    sending = false;
+    if (typeof sent === "string") {
+      notice = sent;
+    } else if (sent) {
+      resetAfterSend();
+    }
+    field?.focus();
+  }
+
+  async function syncSpoilers(): Promise<boolean> {
     const flagged = uploader === undefined ? ready.filter((upload) => upload.spoiler !== upload.serverSpoiler) : [];
     try {
       for (const upload of flagged) {
@@ -545,30 +574,105 @@
           upload.serverSpoiler = (await setUploadSpoiler(upload.attachmentId, upload.spoiler)).spoiler === true;
         }
       }
+      return true;
     } catch {
-      sending = false;
-      notice = "Le marquage spoiler n'a pas pu être enregistré.";
+      return false;
+    }
+  }
+
+  function readyIds(): Id[] {
+    return ready.flatMap((upload) => (upload.attachmentId === null ? [] : [upload.attachmentId]));
+  }
+
+  function resetAfterSend(): void {
+    silent = false;
+    content = "";
+    binding = null;
+    query = null;
+    emojiSearch = null;
+    notice = null;
+    lastTyping = 0;
+    clearUploads(false);
+    storeDraft();
+  }
+
+  function openSchedule(): void {
+    moreOpen = false;
+    if (!schedulable || disabled || sending || recording) {
       return;
     }
-    const attachmentIds = ready.flatMap((upload) =>
-      upload.attachmentId === null ? [] : [upload.attachmentId],
-    );
-    const sent = await onsend(prepared(outgoingText), attachmentIds, { silent, ttlSecs });
-    sending = false;
-    if (typeof sent === "string") {
-      notice = sent;
-    } else if (sent) {
-      silent = false;
-      content = "";
-      binding = null;
-      query = null;
-      emojiSearch = null;
-      notice = null;
-      lastTyping = 0;
-      clearUploads(false);
-      storeDraft();
+    const draft = {
+      ephemeral: ttlSecs !== null,
+      command: content.trimStart().startsWith("/"),
+      uploading,
+      overLimit,
+      empty: content.trim() === "" && ready.length === 0,
+    };
+    void import("../lib/scheduleTimes")
+      .then((kit) => {
+        notice = kit.draftRefusal(draft);
+        schedulePicking = notice === null;
+      })
+      .catch(() => (notice = "Programmation indisponible hors ligne : reconnectez-vous puis réessayez."));
+  }
+
+  async function confirmSchedule(sendAt: number): Promise<string | null> {
+    if (onschedule === undefined) {
+      return "La programmation n'est pas disponible ici.";
     }
+    sending = true;
+    if (!(await syncSpoilers())) {
+      sending = false;
+      return "Le marquage spoiler n'a pas pu être enregistré.";
+    }
+    const outcome = await onschedule(prepared(content), readyIds(), { silent, ttlSecs: null }, sendAt);
+    sending = false;
+    if (outcome === true) {
+      resetAfterSend();
+      return null;
+    }
+    return typeof outcome === "string" ? outcome : "Le message n'a pas pu être programmé.";
+  }
+
+  function closeSchedule(): void {
+    schedulePicking = false;
     field?.focus();
+  }
+
+  function releasePress(): void {
+    if (pressTimer !== null) {
+      clearTimeout(pressTimer);
+      pressTimer = null;
+    }
+  }
+
+  function onSendPress(event: PointerEvent): void {
+    pressFired = false;
+    if (!schedulable || event.button !== 0) {
+      return;
+    }
+    releasePress();
+    pressTimer = setTimeout(() => {
+      pressTimer = null;
+      pressFired = true;
+      openSchedule();
+    }, LONG_PRESS_MS);
+  }
+
+  function onSendClick(event: MouseEvent): void {
+    if (pressFired) {
+      pressFired = false;
+      event.preventDefault();
+    }
+  }
+
+  function onSendMenu(event: MouseEvent): void {
+    if (!schedulable) {
+      return;
+    }
+    event.preventDefault();
+    releasePress();
+    openSchedule();
   }
 
   function onSubmit(event: SubmitEvent): void {
@@ -938,6 +1042,20 @@
   {#if notice}
     <p class="notice" role="alert" data-testid="composer-notice">{notice}</p>
   {/if}
+  {#if schedulePlace !== null && (waitingHere > 0 || schedulePicking)}
+    {#await import("./ScheduleBar.svelte") then loaded}
+      <loaded.default
+        place={schedulePlace}
+        count={waitingHere}
+        picking={schedulePicking}
+        excerpt={content.trim().slice(0, 280)}
+        onpick={confirmSchedule}
+        onclose={closeSchedule}
+      />
+    {:catch}
+      <p class="notice" role="alert" data-testid="lazy-offline">Programmation indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+    {/await}
+  {/if}
   {#if stampPreview.length > 0}
     <p class="stamp-preview" data-testid="timestamp-preview">
       <Icon name="clock" size={12} />Aperçu dans votre fuseau : {stampPreview.join(" · ")}
@@ -1101,7 +1219,9 @@
       class:active={moreOpen}
       bind:this={moreToggle}
       title="Plus d'actions"
-      aria-label="Plus d'actions : emoji, GIF, message vocal, dessin, activité, sondage, silencieux, éphémère"
+      aria-label={schedulable
+        ? "Plus d'actions : emoji, GIF, message vocal, dessin, activité, sondage, programmation, silencieux, éphémère"
+        : "Plus d'actions : emoji, GIF, message vocal, dessin, activité, sondage, silencieux, éphémère"}
       aria-haspopup="true"
       aria-expanded={moreOpen}
       aria-controls={extrasId}
@@ -1215,6 +1335,20 @@
         <Icon name="poll" size={20} />
       </button>
     {/if}
+    {#if schedulable}
+      <button
+        type="button"
+        class="icon-button attach"
+        title="Programmer l'envoi"
+        aria-label="Programmer l'envoi"
+        aria-haspopup="dialog"
+        disabled={disabled || sending || recording}
+        data-testid="schedule-button"
+        onclick={openSchedule}
+      >
+        <Icon name="clock" size={20} />
+      </button>
+    {/if}
     <button
       type="button"
       class="icon-button attach"
@@ -1268,7 +1402,20 @@
     </div>
     {/if}
     </div>
-    <button type="submit" class="send" title="Envoyer" disabled={!sendable}>
+    <button
+      type="submit"
+      class="send"
+      title={schedulable ? "Envoyer (clic droit ou appui long : programmer l'envoi)" : "Envoyer"}
+      disabled={!sendable}
+      aria-keyshortcuts={schedulable ? "Shift+F10" : undefined}
+      data-testid="composer-send"
+      onpointerdown={onSendPress}
+      onpointerup={releasePress}
+      onpointerleave={releasePress}
+      onpointercancel={releasePress}
+      onclick={onSendClick}
+      oncontextmenu={onSendMenu}
+    >
       <Icon name="send" size={18} />
       <span class="sr-only">Envoyer</span>
     </button>
@@ -1462,6 +1609,7 @@
     color: var(--text-warning);
     font-size: 0.75rem;
   }
+
   @media (max-width: 767px) {
     .composer {
       padding: 0 8px 8px;

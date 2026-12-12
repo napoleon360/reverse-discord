@@ -10,6 +10,7 @@
     boundedSetting,
     formatSlowmode,
   } from "../lib/channelSettings";
+  import { channelGlyph } from "../lib/channelView";
   import { app } from "../lib/store";
   import { editChannel } from "../lib/guildActions";
   import Icon from "./Icon.svelte";
@@ -29,10 +30,12 @@
   let userLimit = $state(initial?.user_limit ?? 0);
   let generator = $state(initial?.is_temp_voice_generator === true);
   let announcement = $state(initial?.is_announcement === true);
+  let spoilerDefault = $state(initial?.default_spoiler === true);
   let busy = $state(false);
 
   const kind = $derived(channel?.kind ?? "text");
   const temporary = $derived(channel?.temp_voice_owner_id !== undefined || channel?.stage === true);
+  const takesSpoiler = $derived(kind === "text" || kind === "forum" || kind === "media");
   const title = $derived(
     kind === "category" ? "Modifier la catégorie" : kind === "voice" ? "Modifier le salon vocal" : "Modifier le salon",
   );
@@ -79,6 +82,9 @@
         patch.is_announcement = announcement;
       }
     }
+    if (takesSpoiler && spoilerDefault !== (channel.default_spoiler === true)) {
+      patch.default_spoiler = spoilerDefault;
+    }
     if (kind === "voice") {
       const limit = boundedSetting(userLimit, USER_LIMIT_MAX);
       if (limit !== (channel.user_limit ?? 0)) {
@@ -116,7 +122,7 @@
   >
     <header class="ui-dialog-head">
       <span class="ui-dialog-mark" aria-hidden="true">
-        <Icon name={kind === "voice" ? "volume" : kind === "category" ? "folder" : "hash"} size={20} />
+        <Icon name={kind === "category" ? "folder" : channel === null ? "hash" : channelGlyph(channel)} size={20} />
       </span>
       <div class="ui-dialog-titles">
         <h2 class="ui-dialog-title" id="channel-edit-title">{title}</h2>
@@ -173,6 +179,14 @@
           label="Salon d'annonces"
           hint="Les autres serveurs peuvent suivre ce salon ; chaque message publié y est relayé."
           testid="channel-edit-announcement"
+        />
+      {/if}
+      {#if takesSpoiler}
+        <RcordSwitch
+          bind:checked={spoilerDefault}
+          label="Salon spoiler"
+          hint="Les nouveaux messages et leurs pièces jointes sont masqués par défaut, chacun les révèle d'un clic. Les notifications, la recherche et la boîte de réception affichent « Spoiler » à la place du texte."
+          testid="channel-edit-spoiler"
         />
       {/if}
       {#if kind === "voice"}

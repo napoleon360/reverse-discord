@@ -1,5 +1,6 @@
 import { get, writable } from "svelte/store";
-import { addReaction, idSegment, listAttachments, listReactionUsers, removeReaction, request } from "./api";
+import { addReaction, idSegment, removeReaction, request } from "./api";
+import { listAttachments, listReactionUsers } from "./apiExtra";
 import type { Attachment, Id, Message, ReactionSummary, SendOptions, ThreadInfo } from "./api";
 import { onDispatch, threadPanel } from "./panels";
 import { sortThreads } from "./socialView";

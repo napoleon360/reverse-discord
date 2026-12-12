@@ -3,7 +3,8 @@
   import { animatedAvatarUrl } from "../lib/avatarPick";
   import { openContextMenu } from "../lib/contextMenu";
   import { accentColor, avatarSource, displayName, initials } from "../lib/format";
-  import { app, findUser, hearsSpeech, inLocalSet, openProfile, setWhisper } from "../lib/store";
+  import { app, findUser, hearsSpeech, inLocalSet, openProfile } from "../lib/store";
+  import { setWhisper } from "../lib/lateActions";
   import { toggleWhisper, voiceModerationRights } from "../lib/sharedActions";
   import type { VoiceModerationRights } from "../lib/store";
   import { showStream } from "../lib/voiceDock";

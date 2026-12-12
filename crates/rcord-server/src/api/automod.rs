@@ -586,6 +586,7 @@ pub(super) async fn post_raid_alert(
     };
     let message = Message {
         automod: Some(Box::new(alert.clone())),
+        spoiler: channel.default_spoiler,
         ..Message::plain(state.next_id().await, channel.id, author, String::new())
     };
     let draft = NewMessage {
@@ -628,6 +629,7 @@ async fn send_alert(
     };
     let message = Message {
         automod: Some(Box::new(alert.clone())),
+        spoiler: channel.default_spoiler,
         ..Message::plain(state.next_id().await, channel.id, screening.author, excerpt)
     };
     let draft = NewMessage {

@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { fade, fly } from "svelte/transition";
   import { focusTrap } from "./lib/a11y";
   import { takeAccountLink } from "./lib/accountLink";
   import type { ChannelKind, Id, Message, SearchSort } from "./lib/api";
@@ -25,6 +24,7 @@
     voiceTools,
   } from "./lib/panels";
   import { activityLauncher, activityStage } from "./lib/activityState";
+  import { scheduledLoad, scheduledMessages, scheduledPanel } from "./lib/scheduledState";
   import { readMemberListHidden, storeMemberListHidden } from "./lib/layoutPrefs";
   import {
     app,
@@ -43,9 +43,7 @@
     rememberPlace,
     restoreSession,
     ringingCalls,
-    runSearch,
     scopeMuted,
-    searchMore,
     showInviteCard,
   } from "./lib/store";
   import { stageFocus, stageOffers, stageView, voiceJoining } from "./lib/voiceDock";
@@ -150,6 +148,7 @@
       $eventsModal !== null ||
       $screenPicker !== null ||
       $inboxPanel !== null ||
+      $scheduledPanel !== null ||
       $reminderModal !== null ||
       $exportModal !== null ||
       $voiceTools !== null ||
@@ -260,7 +259,9 @@
       : discoverMode
         ? "Découvrir"
         : channel
-          ? `# ${channel.name}`
+          ? channel.kind === "text"
+            ? `# ${channel.name}`
+            : channel.name
           : (activeGuild?.name ?? "rcord"),
   );
 
@@ -338,6 +339,18 @@
     if (signedInId !== null) {
       void import("./lib/natives").then((kit) => kit.purgeLegacyStorage(localStorage)).catch(() => undefined);
     }
+  });
+
+  $effect(() => {
+    if (signedInId === null) {
+      scheduledPanel.set(null);
+      scheduledMessages.set([]);
+      scheduledLoad.set("idle");
+      return;
+    }
+    void import("./lib/scheduled")
+      .then((kit) => kit.bootScheduled(() => scheduledPanel.set({ placeId: null })))
+      .catch(() => scheduledLoad.set("error"));
   });
 
   function openAccountPrivacy(): void {
@@ -452,11 +465,17 @@
     return $app.channels.find((entry) => entry.id === channelId)?.name ?? "salon inconnu";
   }
 
+  function searchWith(step: (kit: typeof import("./lib/messageActions")) => Promise<void>): void {
+    void import("./lib/messageActions")
+      .then(step)
+      .catch(() => app.update((state) => ({ ...state, error: "La recherche est indisponible hors ligne : reconnectez-vous puis réessayez." })));
+  }
+
   function submitSearch(event: SubmitEvent): void {
     event.preventDefault();
     if (query.trim() !== "") {
       threadPanel.set(null);
-      void runSearch(query, sort, {}, undefined);
+      searchWith((kit) => kit.runSearch(query, sort, {}, undefined));
     }
   }
 
@@ -476,7 +495,7 @@
   function changeSort(next: SearchSort): void {
     sort = next;
     if ($app.search.open) {
-      void runSearch($app.search.query, next);
+      searchWith((kit) => kit.runSearch($app.search.query, next));
     }
   }
 
@@ -664,7 +683,7 @@
     {/if}
 
     {#if homeMode}
-      <div class="stage" in:fade={{ duration: 150 }}>
+      <div class="stage">
         {#await loadHome() then view}
           <view.default drawerId={DM_DRAWER_ID} drawerOpen={mobile && navOpen} onnavigate={onNavigate} />
         {:catch}
@@ -672,7 +691,7 @@
         {/await}
       </div>
     {:else if discoverMode}
-      <div class="stage discover-stage" in:fade={{ duration: 150 }}>
+      <div class="stage discover-stage">
         {#await import("./components/DiscoverView.svelte") then view}
           <view.default />
         {:catch}
@@ -680,7 +699,7 @@
         {/await}
       </div>
     {:else}
-      <div class="stage guild" in:fade={{ duration: 150 }}>
+      <div class="stage guild">
         <section class="chat">
           <ChannelHeader
             {channel}
@@ -717,14 +736,19 @@
 
           <div class="chat-body">
             <div class="conversation">
-              {#if channel?.kind === "forum"}
-                {#await import("./components/ForumView.svelte") then loaded}
-                  {@const ForumView = loaded.default}
+              {#if channel?.default_spoiler === true}
+                <p class="spoiler-note" role="note" data-testid="spoiler-banner">
+                  <Icon name="eye-off" size={14} />Salon spoiler : les messages sont masqués par défaut
+                </p>
+              {/if}
+              {#if channel?.kind === "media" || channel?.kind === "forum"}
+                {#await channel.kind === "media" ? import("./components/MediaGalleryView.svelte") : import("./components/ForumView.svelte") then loaded}
+                  {@const Posts = loaded.default}
                   {#key channel.id}
-                    <ForumView channelId={channel.id} />
+                    <Posts channelId={channel.id} />
                   {/key}
                 {:catch}
-                  <p class="ui-alert danger" role="alert">Le forum n'a pas pu être chargé.</p>
+                  <p class="ui-alert danger" role="alert">Ce salon n'a pas pu être chargé : reconnectez-vous puis réessayez.</p>
                 {/await}
               {:else}
                 <MessageList />
@@ -806,7 +830,6 @@
         aria-label="Fermer le panneau"
         data-testid="drawer-scrim"
         onclick={closeDrawers}
-        transition:fade={{ duration: 120 }}
       ></button>
     {/if}
   {/if}
@@ -1103,6 +1126,12 @@
     min-width: 0;
     min-height: 0;
     height: 100vh;
+    animation: stage-in 150ms var(--ease) both;
+  }
+  @keyframes stage-in {
+    from {
+      opacity: 0;
+    }
   }
   .stage.guild {
     display: grid;
@@ -1206,6 +1235,16 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
+  }
+  .spoiler-note {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    margin: 0;
+    padding: 6px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+    color: var(--text-muted);
+    font-size: 0.8125rem;
   }
   .side {
     display: flex;
@@ -1348,6 +1387,7 @@
       border: 0;
       background: var(--overlay);
       cursor: default;
+      animation: stage-in 120ms var(--ease) both;
     }
     .chat {
       border-left: 0;

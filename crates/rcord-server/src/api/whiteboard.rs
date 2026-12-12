@@ -42,7 +42,7 @@ async fn channel_place(state: &AppState, channel_id: u64, user_id: UserId) -> Ap
     let drawing = match access.channel.kind {
         ChannelType::Text => Permissions::SEND_MESSAGES,
         ChannelType::Voice | ChannelType::Stage => Permissions::CONNECT,
-        ChannelType::Category | ChannelType::Forum => {
+        ChannelType::Category | ChannelType::Forum | ChannelType::Media => {
             return Err(AppError::BadRequest(NOT_A_BOARD_CHANNEL.into()))
         }
     };

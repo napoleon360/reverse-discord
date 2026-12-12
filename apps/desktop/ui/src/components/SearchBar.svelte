@@ -15,7 +15,8 @@
     tokenOf,
   } from "../lib/searchTokens";
   import type { SearchToken, Suggestion, TokenContext } from "../lib/searchTokens";
-  import { app, runSearch } from "../lib/store";
+  import { app } from "../lib/store";
+  import { runSearch } from "../lib/messageActions";
   import Icon from "./Icon.svelte";
 
   type Props = { initial: string; sort: SearchSort; disabled: boolean };

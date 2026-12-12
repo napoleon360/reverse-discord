@@ -13,7 +13,8 @@
     withFlag,
   } from "../lib/permissions";
   import { PERMISSION_FLAGS } from "../lib/permissionFlags";
-  import { app, guildPermissions, isEveryoneRole, setMemberRole } from "../lib/store";
+  import { app, guildPermissions, isEveryoneRole } from "../lib/store";
+  import { setMemberRole } from "../lib/lateActions";
   import { removeRole, saveRole } from "../lib/guildActions";
   import Icon from "./Icon.svelte";
 

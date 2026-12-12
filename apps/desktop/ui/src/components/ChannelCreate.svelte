@@ -17,6 +17,7 @@
     { id: "text", label: "Textuel", hint: "Messages, fichiers et réactions", icon: "hash" },
     { id: "voice", label: "Vocal", hint: "Voix, caméra et partage d'écran", icon: "volume" },
     { id: "forum", label: "Forum", hint: "Posts avec titre, tags et réponses", icon: "forum" },
+    { id: "media", label: "Médias", hint: "Galerie de photos et vidéos commentables", icon: "image" },
     { id: "stage", label: "Conférence", hint: "Scène d'orateurs et public qui lève la main", icon: "radio" },
     { id: "category", label: "Catégorie", hint: "Regroupe plusieurs salons", icon: "folder" },
   ];

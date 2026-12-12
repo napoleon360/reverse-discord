@@ -10,7 +10,7 @@ use rcord_proto::preferences::USER_SETTINGS_UPDATE;
 use rcord_proto::reminder::REMINDER_TRIGGERED;
 use std::time::Duration;
 use tokio::time::MissedTickBehavior;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 pub const EPHEMERAL_SWEEP_EVERY: Duration = Duration::from_secs(15);
 pub const REMINDER_CHECK_EVERY: Duration = Duration::from_secs(5);
@@ -118,6 +118,14 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
     let mut remind = tokio::time::interval(remind_every);
     sweep.set_missed_tick_behavior(MissedTickBehavior::Delay);
     remind.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    match crate::api::scheduled::recover(&state, now_secs()).await {
+        Ok(0) => {}
+        Ok(interrupted) => info!(
+            interrupted,
+            "interrupted scheduled messages marked as failed"
+        ),
+        Err(error) => warn!(%error, "interrupted scheduled messages could not be settled"),
+    }
     loop {
         tokio::select! {
             _ = sweep.tick() => {
@@ -164,6 +172,11 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
                     Ok(removed) => debug!(removed, "ended raid lockdowns removed"),
                     Err(error) => warn!(%error, "ended raid lockdowns could not be removed"),
                 }
+                match crate::api::scheduled::purge(&state, now_secs()).await {
+                    Ok(0) => {}
+                    Ok(removed) => debug!(removed, "settled scheduled messages purged"),
+                    Err(error) => warn!(%error, "settled scheduled messages could not be purged"),
+                }
             }
             _ = remind.tick() => {
                 match expire_mutes(&state, now_secs()).await {
@@ -180,6 +193,11 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
                     Ok(0) => {}
                     Ok(fired) => debug!(fired, "event reminders fired"),
                     Err(error) => warn!(%error, "event reminders could not be fired"),
+                }
+                match crate::api::scheduled::fire_due(&state, now_secs()).await {
+                    Ok(0) => {}
+                    Ok(handled) => debug!(handled, "scheduled messages handled"),
+                    Err(error) => warn!(%error, "scheduled messages could not be handled"),
                 }
             }
         }

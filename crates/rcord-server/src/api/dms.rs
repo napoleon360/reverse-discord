@@ -3,8 +3,8 @@ use super::emojis::{canonical_content, stored_reaction, usable_reaction};
 use super::guilds::validated_name;
 use super::mentions;
 use super::messages::{
-    delivery, history_window, now_secs, validated_attachments, validated_content, EMPTY_EDIT,
-    FOREIGN_ATTACHMENT, SEND_LIMIT, SEND_WINDOW, TYPING_LIMIT, TYPING_WINDOW,
+    delivery, history_window, now_secs, validated_attachments, validated_content, ReplyRule,
+    EMPTY_EDIT, FOREIGN_ATTACHMENT, SEND_LIMIT, SEND_WINDOW, TYPING_LIMIT, TYPING_WINDOW,
 };
 use super::polls::{cast, throttle_votes, validated_poll, Ballot};
 use super::profile_media::{self, ProfileImage};
@@ -436,18 +436,32 @@ async fn check_reply(
     channel: &DmChannel,
     reply_to: Option<MessageId>,
 ) -> AppResult<Option<UserId>> {
+    check_reply_with(state, channel, reply_to, ReplyRule::Live).await
+}
+
+async fn check_reply_with(
+    state: &AppState,
+    channel: &DmChannel,
+    reply_to: Option<MessageId>,
+    rule: ReplyRule,
+) -> AppResult<Option<UserId>> {
     let Some(reply_to) = reply_to else {
         return Ok(None);
     };
     let target = dms::get_message(&state.db.pool, reply_to)
         .await?
-        .filter(|target| target.dm_id == channel.id)
-        .ok_or_else(|| {
-            AppError::BadRequest(
-                "reply_to must reference a message of the same conversation".into(),
-            )
-        })?;
-    Ok(Some(target.author_id))
+        .filter(|target| target.dm_id == channel.id);
+    match target {
+        Some(target) => Ok(Some(target.author_id)),
+        None if rule == ReplyRule::KeepRemoved
+            && dms::removed_in(&state.db.pool, reply_to, channel.id).await? =>
+        {
+            Ok(None)
+        }
+        None => Err(AppError::BadRequest(
+            "reply_to must reference a message of the same conversation".into(),
+        )),
+    }
 }
 
 async fn send_sealed(
@@ -1126,6 +1140,17 @@ pub(super) async fn deliver(
     body: CreateDmMessageRequest,
     interaction: Option<MessageInteraction>,
 ) -> AppResult<DmMessage> {
+    deliver_with(state, user, dm_id, body, interaction, ReplyRule::Live).await
+}
+
+pub(super) async fn deliver_with(
+    state: &AppState,
+    user: &Caller,
+    dm_id: u64,
+    body: CreateDmMessageRequest,
+    interaction: Option<MessageInteraction>,
+    rule: ReplyRule,
+) -> AppResult<DmMessage> {
     let state = state.clone();
     let channel = writable_channel(&state, dm_id, user.id).await?;
     let mut app = None;
@@ -1176,7 +1201,7 @@ pub(super) async fn deliver(
             + usize::from(super::messages::carries_parts(app.as_ref())),
     )?;
     refuse_blocked(&state, &channel, user.id).await?;
-    let replied = check_reply(&state, &channel, body.reply_to).await?;
+    let replied = check_reply_with(&state, &channel, body.reply_to, rule).await?;
     let mut found = mentions::in_dm(&channel, &content);
     if body.mention_replied_user {
         if let Some(author) = replied.filter(|author| *author != user.id) {

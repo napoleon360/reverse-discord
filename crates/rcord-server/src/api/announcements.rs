@@ -380,6 +380,7 @@ async fn relay(
         author_bot: true,
         app: Some(Box::new(app.clone())),
         forwarded: Some(Box::new(snapshot.clone())),
+        spoiler: target.default_spoiler,
         ..Message::plain(state.next_id().await, target.id, author, "")
     };
     let draft = NewMessage {

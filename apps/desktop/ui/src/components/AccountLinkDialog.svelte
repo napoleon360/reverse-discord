@@ -5,7 +5,8 @@
   import type { AccountLink } from "../lib/accountLink";
   import { PASSWORD_MAX_CHARS, PASSWORD_MIN_CHARS, issueMessage, passwordIssue } from "../lib/authForm";
   import { focusTrap } from "../lib/a11y";
-  import { describe, loadAccount, app } from "../lib/store";
+  import { describe, app } from "../lib/store";
+  import { loadAccount } from "../lib/lateActions";
   import Icon from "./Icon.svelte";
 
   type Props = { link: AccountLink; onclose: () => void };

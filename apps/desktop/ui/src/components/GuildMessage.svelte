@@ -14,9 +14,7 @@
   import {
     app,
     editableContent,
-    fetchReactors,
     findUser,
-    hideEmbeds,
     inLocalSet,
     jumpToMessage,
     lookupUser,
@@ -27,20 +25,24 @@
     openProfile,
     pendingReminder,
     openReport,
-    refreshAttachments,
-    removeMessage,
-    reviseMessage,
     savedKey,
     setReplyTarget,
     settleEditRequest,
     timeoutEnd,
-    togglePin,
     toggleReaction,
   } from "../lib/store";
   import Icon from "./Icon.svelte";
   import RichMessage from "./RichMessage.svelte";
 
   type Reactors = { count: number; names: string[] };
+  type MessageKit = typeof import("../lib/messageActions");
+
+  function withActions<T>(step: (kit: MessageKit) => Promise<T>, offline: T): Promise<T> {
+    return import("../lib/messageActions").then(step).catch(() => {
+      app.update((state) => ({ ...state, error: "Action indisponible hors ligne : reconnectez-vous puis réessayez." }));
+      return offline;
+    });
+  }
 
   type Props = {
     message: Message;
@@ -182,6 +184,7 @@
 {:else}
 <RichMessage
   id={message.id}
+  veiled={message.spoiler === true}
   content={message.content}
   edited={message.edited}
   pinned={message.pinned === true}
@@ -224,10 +227,10 @@
   onpublish={publishable ? publish : undefined}
   onreact={onreact ?? ((emoji) => void toggleReaction(message.id, emoji))}
   onreply={() => setReplyTarget(message)}
-  onpin={() => void togglePin(message.id)}
-  onedit={(content) => reviseMessage(message.id, content)}
+  onpin={() => void withActions((kit) => kit.togglePin(message.id), undefined)}
+  onedit={(content) => withActions((kit) => kit.reviseMessage(message.id, content), false)}
   ondraft={() => editableContent($app, message)}
-  ondelete={() => void removeMessage(message.id)}
+  ondelete={() => void withActions((kit) => kit.removeMessage(message.id), false)}
   onauthor={(event) => openProfile(message.author_id, event.clientX, event.clientY, undefined, event.currentTarget as Element | null)}
   oncontext={interactive
     ? (event) => openContextMenu(event, { kind: "message", messageId: message.id, dm: false })
@@ -236,8 +239,8 @@
     ? (event) => openContextMenu(event, { kind: "member", userId: message.author_id })
     : undefined}
   onjumpreply={jumpToReply}
-  onreactors={onreactors ?? ((emoji) => fetchReactors(message.id, emoji))}
-  onrefresh={onrefresh ?? (() => refreshAttachments(message.id))}
+  onreactors={onreactors ?? ((emoji) => withActions((kit) => kit.fetchReactors(message.id, emoji), null))}
+  onrefresh={onrefresh ?? (() => withActions((kit) => kit.refreshAttachments(message.id), false))}
   onchannel={(channelId) => void openChannelLink(channelId)}
   onmention={(userId, event) => openProfile(userId, event.clientX, event.clientY, undefined, event.target as Element | null)}
   editSignal={interactive && $app.editRequest?.messageId === message.id ? $app.editRequest.nonce : 0}
@@ -246,7 +249,7 @@
   embeds={message.embeds}
   embedsSuppressed={message.embeds_suppressed === true}
   linkPreviews={$app.showEmbeds}
-  onsuppress={interactive && (own || canModerate) ? () => void hideEmbeds(message.id) : undefined}
+  onsuppress={interactive && (own || canModerate) ? () => void withActions((kit) => kit.hideEmbeds(message.id), false) : undefined}
   canVote={interactive}
   onvote={(answerIds: number[]) =>
     import("../lib/collections").then((loaded) =>

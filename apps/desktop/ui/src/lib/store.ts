@@ -24,12 +24,9 @@ import type {
   Account,
   AdminGuild,
   AdminOverview,
-  AdminUser,
-  AdminUserPatch,
   Attachment,
   AuditActionType,
   AuditLogEntry,
-  BackupReport,
   Channel,
   ChannelKind,
   ChannelOverwrite,
@@ -45,8 +42,6 @@ import type {
   GuildProfilePatch,
   Id,
   InstanceInfo,
-  InstanceInvite,
-  InstancePrivacy,
   InstanceSettings,
   InstanceSettingsPatch,
   InviteInfo,
@@ -61,7 +56,6 @@ import type {
   NotificationSetting,
   OverwriteTarget,
   ProfilePatch,
-  PurgeReport,
   ReactionSummary,
   ReadState,
   Relationship,
@@ -76,8 +70,6 @@ import type {
   SearchSort,
   SessionInfo,
   ThreadInfo,
-  TotpEnabled,
-  TotpSetup,
   UploadTarget,
   User,
   VoiceNote,
@@ -97,13 +89,11 @@ import {
   gainOf,
   inputMode,
   occupancyStart,
-  patchAudioPrefs,
   readAudioPrefs,
-  sameProcessing,
 } from "./audioPrefs";
-import type { AudioPrefs, AudioPrefsPatch, InputMode } from "./audioPrefs";
+import type { AudioPrefs, InputMode } from "./audioPrefs";
 import { EMBEDS_KEY, EMBEDS_OFF, EMBEDS_ON, embedsWanted } from "./embedPrefs";
-import { compactCode, compareIds, displayName, formatBytes, latestId } from "./format";
+import { compareIds, displayName, formatBytes, latestId } from "./format";
 import { GatewayConnection } from "./gateway";
 import type { GatewayStatus } from "./gateway";
 import { lockedChannelIds } from "./channelAccess";
@@ -152,21 +142,17 @@ import type { OutboxItem, OutboxTarget } from "./outbox";
 import {
   DEFAULT_SETTINGS,
   DEFAULT_UI,
-  MUTE_CHOICES,
   applyPatch,
   findSetting,
-  inheritedLevel,
   isMuted,
   isPresenceChoice,
   mergePatches,
-  muteEnd,
   nextMuteExpiry,
   readSettings,
   notificationDecision,
   sameSettings,
 } from "./preferences";
-import type { Inherited, NotifyContext, NotifyDecision } from "./preferences";
-import { installPushToTalk } from "./pushToTalk";
+import type { NotifyContext, NotifyDecision } from "./preferences";
 import { askSudo } from "./sudoGate";
 import type { PushToTalk } from "./pushToTalk";
 import {
@@ -185,7 +171,6 @@ import {
   MOVE_MEMBERS,
   MUTE_MEMBERS,
   STREAM,
-  USE_SOUNDBOARD,
   grants,
   grantsAny,
   roleColor,
@@ -209,14 +194,11 @@ import type {
 import type { RelaySession } from "./relay/session";
 import type { NativeShare, NativeShareStats } from "./desktopCapture";
 import { SHARE_PROFILES, assembleShareProfile, pickerDefaults } from "./shareProfile";
-import type { ShareChoice } from "./shareProfile";
 import { ShareFailureRoute } from "./shareFailures";
-import type { ShareFailure } from "./shareFailures";
 import type { ShareSurface } from "./shareAudio";
-import type { SourceRef } from "./screenPicker";
 import { holdDecision, STREAM_HOLD_MS } from "./streamHold";
 import { evictedForWatch } from "./stageGrid";
-import { VOLUME_SYNC_DELAY_MS, changedVolumeUsers, readUserVolumes, sameVolumes, volumesAtReady } from "./volumeSync";
+import { changedVolumeUsers, readUserVolumes, sameVolumes, volumesAtReady } from "./volumeSync";
 import { setStreamerSignal, streamer, streamerQuiet } from "./streamerMode";
 import { display } from "./displayPrefs";
 import { NO_WHISPER, toggledTarget, whisperAfter } from "./whisper";
@@ -614,7 +596,6 @@ export const BASE_URL_KEY = "rcord.baseUrl";
 const TOKEN_KEY = "rcord.token";
 const ACTIVE_KEY = "rcord.activeAccount";
 export const VAULT_KEY = "rcord.accounts";
-export const ADDING_KEY = "rcord.addingAccount";
 
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
@@ -704,16 +685,13 @@ api.configure({
     sudo: askSudo,
   },
 });
-export const DEVICES_KEY = "rcord.devices";
-const DEVICES_MAX = 20;
-const DEVICE_TOKEN = /^[0-9a-f]{64}$/i;
 export const VOLUMES_KEY = "rcord.userVolumes";
 export const LOCAL_SETS_KEY = "rcord.localSets";
 const LOCAL_SET_NAMES: readonly LocalSet[] = ["ignored", "soundboardMuted", "videoBlocked"];
 export const LOCAL_SET_MAX = 500;
 const CLIP_TAIL_MS = 400;
 export const STREAM_VOLUMES_KEY = "rcord.streamVolumes";
-const VOLUMES_OWNER_KEY = "rcord.userVolumes.owner";
+export const VOLUMES_OWNER_KEY = "rcord.userVolumes.owner";
 export const STREAM_VOLUME_MAX = 100;
 export const AUDIO_INPUT_KEY = "rcord.audioInput";
 export const AUDIO_OUTPUT_KEY = "rcord.audioOutput";
@@ -723,7 +701,6 @@ const RELAY_LOAD_TIMEOUT_MS = 4_000;
 const PRESENCE_VALUES: readonly string[] = ["online", "idle", "dnd", "offline"];
 const RELATIONSHIP_KINDS: readonly string[] = ["pending_out", "pending_in", "friend", "blocked"];
 export const HISTORY_PAGE = 50;
-const SEARCH_PAGE = 25;
 const HIGHLIGHT_MS = 4000;
 const TYPING_TTL_MS = 10_000;
 const TYPING_SWEEP_MS = 1_000;
@@ -881,40 +858,6 @@ export function remember(key: string, value: string | null): void {
   } catch {
     return;
   }
-}
-
-export function deviceSlot(baseUrl: string, username: string): string {
-  return `${baseUrl}|${username.toLowerCase()}`;
-}
-
-export function recallDevices(): Record<string, string> {
-  const stored = recall(DEVICES_KEY);
-  if (stored === null) {
-    return {};
-  }
-  try {
-    const parsed = JSON.parse(stored) as unknown;
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return {};
-    }
-    return Object.fromEntries(
-      Object.entries(parsed).filter(
-        (entry): entry is [string, string] => typeof entry[1] === "string" && DEVICE_TOKEN.test(entry[1]),
-      ),
-    );
-  } catch {
-    return {};
-  }
-}
-
-export function rememberDevice(baseUrl: string, username: string, deviceToken: string | null | undefined): void {
-  if (typeof deviceToken !== "string" || !DEVICE_TOKEN.test(deviceToken)) {
-    return;
-  }
-  const slot = deviceSlot(baseUrl, username);
-  const devices = Object.entries(recallDevices()).filter(([key]) => key !== slot);
-  devices.push([slot, deviceToken]);
-  remember(DEVICES_KEY, JSON.stringify(Object.fromEntries(devices.slice(-DEVICES_MAX))));
 }
 
 export function clampPercent(value: number): number {
@@ -1190,22 +1133,40 @@ app.subscribe(syncDucking);
 let voiceRelay: { channelId: Id; session: RelaySession } | null = null;
 let relayModule: Promise<RelayModule | null> | null = null;
 export let voiceTarget: { guildId: Id | null; channelId: Id } | null = null;
-let voiceEpoch = 0;
+export let voiceEpoch = 0;
 let voiceStale = false;
 let pendingSignals: Array<[Id, VoiceSignal]> | null = null;
-let speakingMonitor: SpeakingMonitor | null = null;
+export let speakingMonitor: SpeakingMonitor | null = null;
+export function setSpeakingMonitor(next: SpeakingMonitor | null): void {
+  speakingMonitor = next;
+}
 let qualityTimer: ReturnType<typeof setInterval> | null = null;
 let voiceRecoveries = 0;
 export let screenCapture: MediaStream | null = null;
+export function setScreenCapture(next: MediaStream | null): void {
+  screenCapture = next;
+}
 export let nativeShare: NativeShare | null = null;
+export function setNativeShare(next: NativeShare | null): void {
+  nativeShare = next;
+}
 const streamHolds = new Map<string, { since: number; timer: ReturnType<typeof setTimeout> }>();
 const badgeTimers = new Map<Id, ReturnType<typeof setTimeout>>();
 let cameraCapture: MediaStream | null = null;
-let previewStop: (() => void) | null = null;
+export let previewStop: (() => void) | null = null;
+export function setPreviewStop(next: (() => void) | null): void {
+  previewStop = next;
+}
 let rejoining = false;
 export let whisperWanted: Id[] | null = null;
-let whisperQueue: Promise<unknown> = Promise.resolve();
-let searchEpoch = 0;
+export function setWhisperWanted(next: Id[] | null): void {
+  whisperWanted = next;
+}
+export let searchEpoch = 0;
+export function nextSearchEpoch(): number {
+  searchEpoch += 1;
+  return searchEpoch;
+}
 let attention: Attention | null = null;
 let typingTimer: ReturnType<typeof setInterval> | null = null;
 let readStateTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1219,11 +1180,15 @@ let settingsInFlight = false;
 let settingsQueued: UserSettingsPatch | null = null;
 let settingsClockTimer: ReturnType<typeof setTimeout> | null = null;
 export let pushToTalk: PushToTalk | null = null;
-let microphoneQueue: Promise<void> = Promise.resolve();
 let pendingPresence: PresenceStatus | null = null;
-let sharedActivities: { list: UserActivity[]; inGuilds: boolean; sent: string } = { list: [], inGuilds: false, sent: "[]|false" };
-let activityTimer: ReturnType<typeof setTimeout> | null = null;
-const ACTIVITY_SETTLE_MS = 1_500;
+export let sharedActivities: { list: UserActivity[]; inGuilds: boolean; sent: string } = { list: [], inGuilds: false, sent: "[]|false" };
+export function setSharedActivities(next: { list: UserActivity[]; inGuilds: boolean; sent: string }): void {
+  sharedActivities = next;
+}
+export let activityTimer: ReturnType<typeof setTimeout> | null = null;
+export function setActivityTimer(next: ReturnType<typeof setTimeout> | null): void {
+  activityTimer = next;
+}
 let outboxKey: string | null = null;
 let outboxFlushing = false;
 let outboxAgain = false;
@@ -1524,6 +1489,9 @@ export function messageExcerpt(
   if ("encrypted" in message && message.encrypted) {
     return "🔒 Message chiffré";
   }
+  if ("spoiler" in message && message.spoiler === true) {
+    return "Spoiler";
+  }
   const excerpt = plainExcerpt(message.content, limit, tokenLabels(state, message));
   const files = message.attachments ?? [];
   if (excerpt !== "") {
@@ -1643,7 +1611,7 @@ function isAttentive(kind: ConversationKind, id: Id): boolean {
   );
 }
 
-function stopSpeakingMonitor(): void {
+export function stopSpeakingMonitor(): void {
   if (speakingMonitor !== null) {
     const monitor = speakingMonitor;
     speakingMonitor = null;
@@ -1956,7 +1924,7 @@ function readChannel(payload: Record<string, unknown>): Channel | null {
   if (id === null || guildId === null || name === null) {
     return null;
   }
-  if (kind !== "text" && kind !== "voice" && kind !== "category" && kind !== "stage") {
+  if (kind !== "text" && kind !== "voice" && kind !== "category" && kind !== "stage" && kind !== "forum" && kind !== "media") {
     return null;
   }
   const position = typeof payload.position === "number" ? payload.position : 0;
@@ -1974,6 +1942,7 @@ function readChannel(payload: Record<string, unknown>): Channel | null {
     is_temp_voice_generator: payload.is_temp_voice_generator === true,
     temp_voice_owner_id: text(payload.temp_voice_owner_id) ?? undefined,
     is_announcement: payload.is_announcement === true,
+    default_spoiler: payload.default_spoiler === true,
   });
 }
 
@@ -2181,7 +2150,7 @@ export function readAttachments(value: unknown): Attachment[] {
   return listed;
 }
 
-function readUsers(value: unknown): User[] {
+export function readUsers(value: unknown): User[] {
   const listed: User[] = [];
   for (const entry of entries(value)) {
     const user = readUser(entry);
@@ -2748,10 +2717,9 @@ function notificationAlert(context: NotifyContext, authorId: Id): NotifyDecision
   );
 }
 
-let alertWatcher: ((alert: { title: string; body: string }) => void) | null = null;
-
-export function watchAlerts(watcher: (alert: { title: string; body: string }) => void): void {
-  alertWatcher = watcher;
+export let alertWatcher: ((alert: { title: string; body: string }) => void) | null = null;
+export function setAlertWatcher(next: ((alert: { title: string; body: string }) => void) | null): void {
+  alertWatcher = next;
 }
 
 function announce(
@@ -2948,7 +2916,7 @@ export function previewSoundFx(id: SoundId): Promise<boolean> {
   return previewSound(id, previewGain(get(app).soundfx, id));
 }
 
-function applyLocalAudio(): void {
+export function applyLocalAudio(): void {
   const state = get(app);
   const { voiceStates } = state;
   if (voiceConnection === null || rtc === null) {
@@ -3005,7 +2973,7 @@ function setSpeaking(userId: Id, speaking: boolean): void {
   });
 }
 
-function reportOwnSpeech(speaking: boolean): void {
+export function reportOwnSpeech(speaking: boolean): void {
   const state = get(app);
   const { user, voice } = state;
   if (user === null) {
@@ -3016,7 +2984,7 @@ function reportOwnSpeech(speaking: boolean): void {
   gateway?.sendSpeaking(audible);
 }
 
-function speechThreshold(): number {
+export function speechThreshold(): number {
   const state = get(app);
   const mode = voiceInput(state);
   const wanted =
@@ -3035,25 +3003,38 @@ function setPushToTalkHeld(held: boolean): void {
   }
 }
 
+let pushToTalkWanted = false;
+
 function ensurePushToTalk(): void {
-  if (pushToTalk !== null || typeof window === "undefined") {
+  if (pushToTalk !== null || pushToTalkWanted || typeof window === "undefined") {
     return;
   }
-  pushToTalk = installPushToTalk({
-    enabled: () => {
-      const state = get(app);
-      return voiceInput(state).pushToTalk && state.voice.connected;
-    },
-    key: () => get(app).settings.ui.ptt_key,
-    releaseMs: () => get(app).settings.ui.ptt_release_ms,
-    onChange: setPushToTalkHeld,
-    sound: (cue) => {
-      playFx(cue === "ptt_on" ? "voice.ptt_on" : "voice.ptt_off");
-    },
-  });
+  pushToTalkWanted = true;
+  void import("./pushToTalk")
+    .then((kit) => {
+      if (!pushToTalkWanted || pushToTalk !== null) {
+        return;
+      }
+      pushToTalk = kit.installPushToTalk({
+        enabled: () => {
+          const state = get(app);
+          return voiceInput(state).pushToTalk && state.voice.connected;
+        },
+        key: () => get(app).settings.ui.ptt_key,
+        releaseMs: () => get(app).settings.ui.ptt_release_ms,
+        onChange: setPushToTalkHeld,
+        sound: (cue) => {
+          playFx(cue === "ptt_on" ? "voice.ptt_on" : "voice.ptt_off");
+        },
+      });
+    })
+    .catch(() => {
+      pushToTalkWanted = false;
+    });
 }
 
 function removePushToTalk(): void {
+  pushToTalkWanted = false;
   pushToTalk?.uninstall();
   pushToTalk = null;
 }
@@ -3133,8 +3114,10 @@ function scheduleSettingsClock(settings: UserSettings): void {
   }, wait);
 }
 
-let volumesDirty = false;
-let volumeTimer: ReturnType<typeof setTimeout> | null = null;
+export let volumesDirty = false;
+export function setVolumesDirty(next: boolean): void {
+  volumesDirty = next;
+}
 
 function adoptVolumes(remote: Record<Id, number> | undefined): void {
   if (volumesDirty || remote === undefined) {
@@ -3152,21 +3135,6 @@ function adoptVolumes(remote: Record<Id, number> | undefined): void {
       rtc.setPeerVolume(voiceConnection, userId, (next[userId] ?? 100) / 100);
     }
   }
-}
-
-export function scheduleVolumeSync(): void {
-  volumesDirty = true;
-  remember(VOLUMES_OWNER_KEY, get(app).user?.id ?? "");
-  if (volumeTimer !== null) {
-    clearTimeout(volumeTimer);
-  }
-  volumeTimer = setTimeout(() => {
-    volumeTimer = null;
-    volumesDirty = false;
-    if (get(app).user !== null) {
-      updateSettings({ ui: { user_volumes: get(app).userVolumes } });
-    }
-  }, VOLUME_SYNC_DELAY_MS);
 }
 
 function showSettings(settings: UserSettings): void {
@@ -3293,7 +3261,7 @@ export function updateSettings(patch: UserSettingsPatch): void {
   void sendSettings(patch);
 }
 
-function channelGuild(state: AppState, channelId: Id): Id | null {
+export function channelGuild(state: AppState, channelId: Id): Id | null {
   return (
     state.channels.find((entry) => entry.id === channelId)?.guild_id ??
     state.channelIndex.find((entry) => entry.id === channelId)?.guild_id ??
@@ -3316,45 +3284,8 @@ export function notificationSetting(
   return findSetting(state.settings, scope, notificationTarget(scope, scopeId).scope_id);
 }
 
-export function inheritedNotificationLevel(
-  state: AppState,
-  scope: NotificationScope,
-  scopeId: Id | null,
-): Inherited {
-  const guildId = scope === "channel" && scopeId !== null ? channelGuild(state, scopeId) : null;
-  return inheritedLevel(state.settings, scope, guildId);
-}
-
 export function scopeMuted(state: AppState, scope: NotificationScope, scopeId: Id | null): boolean {
   return isMuted(notificationSetting(state, scope, scopeId), state.settingsClock);
-}
-
-export function changeNotification(
-  scope: NotificationScope,
-  scopeId: Id | null,
-  change: Partial<Pick<NotificationSetting, "level" | "muted_until" | "suppress_everyone">>,
-): void {
-  const state = get(app);
-  const target = notificationTarget(scope, scopeId);
-  if (target.scope !== "global" && target.scope_id === null) {
-    return;
-  }
-  const current = findSetting(state.settings, target.scope, target.scope_id);
-  const inherited = inheritedNotificationLevel(state, scope, scopeId);
-  const base: NotificationSetting = current ?? {
-    ...target,
-    level: inherited.level,
-    muted_until: null,
-    suppress_everyone: inherited.suppress,
-  };
-  updateSettings({ notifications: [{ ...base, ...change, ...target }] });
-}
-
-export function muteNotifications(scope: NotificationScope, scopeId: Id | null, choice: string): void {
-  const picked = MUTE_CHOICES.find((entry) => entry.id === choice);
-  if (picked !== undefined) {
-    changeNotification(scope, scopeId, { muted_until: muteEnd(picked, nowSeconds()) });
-  }
 }
 
 export function setPresenceStatus(status: PresenceStatus): void {
@@ -3706,23 +3637,6 @@ function applyWhisper(payload: Record<string, unknown>): void {
   }
 }
 
-export async function setWhisper(targets: Id[]): Promise<void> {
-  whisperWanted = targets;
-  const epoch = voiceEpoch;
-  const sent = whisperQueue.then(() => run(() => api.setVoiceStream({ whisper_targets: targets })));
-  whisperQueue = sent;
-  const confirmed = await sent;
-  if (confirmed !== undefined && epoch === voiceEpoch) {
-    app.update((state) => ({ ...state, whisper: { ...state.whisper, targets } }));
-    if (voiceConnection !== null && rtc !== null) {
-      rtc.setWhisperTargets(voiceConnection, targets);
-    }
-  }
-  if (whisperWanted === targets) {
-    whisperWanted = null;
-  }
-}
-
 function applyVoiceSpeaking(payload: Record<string, unknown>): void {
   const userId = text(payload.user_id);
   if (userId === null || userId === get(app).user?.id) {
@@ -3886,30 +3800,6 @@ export async function joinDmCall(dmId: Id, video: boolean): Promise<boolean> {
   return true;
 }
 
-export async function ringDmCall(dmId: Id): Promise<boolean> {
-  const outcome = await run(async () => {
-    await api.ringDmCall(dmId);
-    return true;
-  });
-  return outcome === true;
-}
-
-export async function declineDmCall(dmId: Id): Promise<void> {
-  const self = get(app).user?.id;
-  if (self === undefined) {
-    return;
-  }
-  app.update((state) => {
-    const call = state.calls[dmId];
-    if (call === undefined) {
-      return state;
-    }
-    const ringing = call.ringing.filter((userId) => userId !== self);
-    return { ...state, calls: { ...state.calls, [dmId]: { ...call, ringing } } };
-  });
-  await api.declineDmCall(dmId).catch(() => undefined);
-}
-
 function restoreVoice(): void {
   const { guildId, channelId, muted, deafened } = get(app).voice;
   if (!voiceStale || channelId === null) {
@@ -3929,6 +3819,9 @@ function volumeGains(volumes: Record<Id, number>): Record<Id, number> {
 
 async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags): Promise<void> {
   const restoring = flags.restoring === true;
+  if (get(app).user !== null) {
+    ensurePushToTalk();
+  }
   voiceEpoch += 1;
   const epoch = voiceEpoch;
   whisperWanted = null;
@@ -4257,21 +4150,7 @@ export async function run<T>(task: () => Promise<T>): Promise<T | undefined> {
   }
 }
 
-export async function attempt<T>(
-  task: () => Promise<T>,
-  overrides: Partial<Record<number, string>> = {},
-): Promise<Attempt<T>> {
-  try {
-    return { ok: true, value: await task() };
-  } catch (failure) {
-    if (sessionExpired(failure)) {
-      return { ok: false, error: SESSION_EXPIRED };
-    }
-    return { ok: false, error: explain(failure, overrides) };
-  }
-}
-
-function patchMessage(
+export function patchMessage(
   state: AppState,
   messageId: Id,
   transform: (message: Message) => Message,
@@ -4315,7 +4194,7 @@ export function forgetRole(state: AppState, roleId: Id): AppState {
   return { ...state, roles: state.roles.filter((role) => role.id !== roleId), memberRoles };
 }
 
-function findMessage(state: AppState, messageId: Id): Message | null {
+export function findMessage(state: AppState, messageId: Id): Message | null {
   return (
     state.messages.find((message) => message.id === messageId) ??
     state.pins.find((message) => message.id === messageId) ??
@@ -4558,13 +4437,6 @@ export function savedKey(state: AppState, messageId: Id, attachmentId: Id | null
   );
 }
 
-export function findDmMessage(state: AppState, messageId: Id): DmMessage | null {
-  return (
-    state.dmMessages.find((message) => message.id === messageId) ??
-    state.dmPins.find((message) => message.id === messageId) ??
-    null
-  );
-}
 
 export function dmTitle(state: AppState, channel: DmChannel): string {
   if (channel.saved_notes === true) {
@@ -5785,12 +5657,17 @@ async function syncGuild(guildId: Id, preferredChannelId: Id | null): Promise<vo
   }));
   scheduleTimeoutSweep();
   const texts = ordered.filter((channel) => channel.kind === "text");
-  const target = texts.find((channel) => channel.id === preferredChannelId) ?? texts[0];
+  const target =
+    ordered.find((channel) => channel.id === preferredChannelId && opensInPlace(channel.kind)) ?? texts[0];
   if (target !== undefined) {
     await openChannel(target.id);
   } else {
     app.update((state) => ({ ...state, ...emptyChannelView(null), pinsOpen: false }));
   }
+}
+
+function opensInPlace(kind: ChannelKind): boolean {
+  return kind === "text" || kind === "forum" || kind === "media";
 }
 
 export async function openGuild(guildId: Id, preferredChannelId: Id | null = null): Promise<void> {
@@ -5805,7 +5682,7 @@ export async function openGuild(guildId: Id, preferredChannelId: Id | null = nul
   await syncGuild(guildId, preferredChannelId);
 }
 
-async function loadPins(channelId: Id): Promise<void> {
+export async function loadPins(channelId: Id): Promise<void> {
   const pins = await api.listPins(channelId);
   app.update((state) =>
     state.activeChannelId === channelId && state.pinsOpen ? { ...state, pins } : state,
@@ -6006,7 +5883,7 @@ async function restorePlace(place: Place): Promise<void> {
   }
   const opened = get(app);
   const channel = opened.channels.find((entry) => entry.id === place.channelId);
-  if (channel !== undefined && channel.kind === "text" && opened.activeChannelId !== channel.id) {
+  if (channel !== undefined && opensInPlace(channel.kind) && opened.activeChannelId !== channel.id) {
     await selectChannel(channel.id);
   }
 }
@@ -6036,7 +5913,7 @@ export function rememberPlace(state: AppState): void {
   }
 }
 
-function applyAccount(account: Account): void {
+export function applyAccount(account: Account): void {
   app.update((state) => {
     if (state.user?.id !== account.user.id) {
       return state;
@@ -6227,14 +6104,6 @@ export async function redeemInvite(input: string): Promise<InviteOutcome> {
     }
     return { ok: false, invalid: false, error: describe(failure) };
   }
-}
-
-export async function acceptInvite(input: string): Promise<boolean> {
-  const outcome = await redeemInvite(input);
-  if (!outcome.ok) {
-    app.update((state) => (state.user === null ? state : { ...state, error: outcome.error }));
-  }
-  return outcome.ok;
 }
 
 export async function confirmInvite(): Promise<void> {
@@ -6444,7 +6313,7 @@ export async function revealMessage(
 export async function openChannelLink(channelId: Id): Promise<void> {
   const state = get(app);
   const channel = state.channels.find((entry) => entry.id === channelId);
-  if (channel === undefined || channel.kind !== "text") {
+  if (channel === undefined || !opensInPlace(channel.kind)) {
     return;
   }
   if (state.mode !== "guild") {
@@ -6621,43 +6490,8 @@ export function discardUpload(attachmentId: Id): void {
   void api.deleteUpload(attachmentId).catch(() => undefined);
 }
 
-export async function refreshAttachments(messageId: Id): Promise<boolean> {
-  const target = findMessage(get(app), messageId);
-  if (target === null) {
-    return false;
-  }
-  try {
-    const listed = readAttachments(await api.listAttachments(target.channel_id, messageId));
-    app.update((state) =>
-      patchMessage(state, messageId, (message) => ({ ...message, attachments: listed })),
-    );
-    return true;
-  } catch {
-    return false;
-  }
-}
 
-export async function fetchReactors(messageId: Id, emoji: string): Promise<Reactors | null> {
-  const target = findMessage(get(app), messageId);
-  if (target === null) {
-    return null;
-  }
-  try {
-    const listed = await api.listReactionUsers(target.channel_id, messageId, emoji);
-    return describeReactors(listed);
-  } catch {
-    return null;
-  }
-}
 
-export function describeReactors(listed: api.ReactionUsers): Reactors {
-  const state = get(app);
-  const users = readUsers(listed.users);
-  return {
-    count: Math.max(count(listed.count), users.length),
-    names: users.map((user) => displayName(findUser(state, user.id) ?? user)),
-  };
-}
 
 export function setReplyTarget(message: Message | null): void {
   app.update((state) => ({ ...state, replyTo: message }));
@@ -6998,95 +6832,9 @@ export function slowmodeOf(state: AppState, channelId: Id): number {
   return channel === undefined || exempt ? 0 : (channel.slowmode_secs ?? 0);
 }
 
-export function withEmojiTokens(state: AppState, text: string): string {
-  const groups = usableEmojis(state.emojis, state.guilds, state.activeGuildId);
-  return tokenizeEmojis(text, (name) => {
-    const found = findCustom(groups, name);
-    return found === null ? null : customToken(found);
-  });
-}
 
-export async function reviseMessage(messageId: Id, content: string): Promise<boolean> {
-  const target = findMessage(get(app), messageId);
-  const body = tokenizeMentions(
-    withEmojiTokens(get(app), content.trim()),
-    mentionDirectory(get(app)),
-  );
-  if (target === null || (body === "" && (target.attachments ?? []).length === 0)) {
-    return false;
-  }
-  const outcome = await run(async () => {
-    const updated = await api.editMessage(target.channel_id, messageId, body);
-    app.update((state) =>
-      patchMessage(state, messageId, (message) => ({
-        ...message,
-        content: updated?.content ?? body,
-        edited: true,
-        mentions: updated?.mentions ?? message.mentions,
-        mention_roles: updated?.mention_roles ?? message.mention_roles,
-        mention_everyone: updated?.mention_everyone ?? message.mention_everyone,
-        embeds: embedsOf(updated?.embeds),
-      })),
-    );
-    return true;
-  });
-  return outcome === true;
-}
 
-export async function hideEmbeds(messageId: Id): Promise<boolean> {
-  const state = get(app);
-  const target = findMessage(state, messageId);
-  const direct = target === null ? findDmMessage(state, messageId) : null;
-  if (target === null && direct === null) {
-    return false;
-  }
-  const hidden = { embeds: [], embeds_suppressed: true };
-  const outcome = await run(async () => {
-    if (target !== null) {
-      await api.suppressEmbeds(target.channel_id, messageId);
-      app.update((next) => patchMessage(next, messageId, (message) => ({ ...message, ...hidden })));
-    } else if (direct !== null) {
-      await api.suppressDmEmbeds(direct.dm_id, messageId);
-      app.update((next) => patchDmMessage(next, messageId, (message) => ({ ...message, ...hidden })));
-    }
-    return true;
-  });
-  return outcome === true;
-}
 
-export async function removeMessage(messageId: Id): Promise<boolean> {
-  const target = findMessage(get(app), messageId);
-  if (target === null) {
-    return false;
-  }
-  const outcome = await run(async () => {
-    await api.deleteMessage(target.channel_id, messageId);
-    app.update((state) => dropMessage(state, messageId));
-    return true;
-  });
-  return outcome === true;
-}
-
-export async function bulkDeleteMessages(channelId: Id, messageIds: Id[]): Promise<Attempt<number>> {
-  if (messageIds.length < api.BULK_DELETE_MIN || messageIds.length > api.BULK_DELETE_MAX) {
-    return {
-      ok: false,
-      error: `Sélectionnez entre ${api.BULK_DELETE_MIN} et ${api.BULK_DELETE_MAX} messages`,
-    };
-  }
-  const outcome = await attempt(() => api.bulkDeleteMessages(channelId, messageIds), {
-    400: `Sélection refusée : choisissez entre ${api.BULK_DELETE_MIN} et ${api.BULK_DELETE_MAX} messages du même salon`,
-    403: "Vous n'avez plus la permission de gérer les messages de ce salon",
-    404: "Salon introuvable : il a peut-être été supprimé",
-    429: "Trop de suppressions à la suite, réessayez dans un instant",
-  });
-  if (!outcome.ok) {
-    return outcome;
-  }
-  const deleted = entries(outcome.value?.ids).filter(api.isId);
-  app.update((state) => deleted.reduce((next, messageId) => dropMessage(next, messageId), state));
-  return { ok: true, value: deleted.length };
-}
 
 export async function toggleReaction(messageId: Id, emoji: string): Promise<void> {
   const target = findMessage(get(app), messageId);
@@ -7104,21 +6852,6 @@ export async function toggleReaction(messageId: Id, emoji: string): Promise<void
   });
 }
 
-export async function togglePin(messageId: Id): Promise<void> {
-  const target = findMessage(get(app), messageId);
-  if (target === null) {
-    return;
-  }
-  const pinned = target.pinned !== true;
-  await run(async () => {
-    await api.setPinned(target.channel_id, messageId, pinned);
-    app.update((state) => patchMessage(state, messageId, (message) => ({ ...message, pinned })));
-    const { pinsOpen, activeChannelId } = get(app);
-    if (pinsOpen && activeChannelId === target.channel_id) {
-      await loadPins(target.channel_id);
-    }
-  });
-}
 
 export async function openPins(): Promise<void> {
   const channelId = get(app).activeChannelId;
@@ -7133,73 +6866,7 @@ export function closePins(): void {
   app.update((state) => ({ ...state, pinsOpen: false, pins: [] }));
 }
 
-export async function runSearch(
-  query: string,
-  sort: SearchSort,
-  filters: SearchFilters = get(app).search.filters ?? {},
-  label = get(app).search.label,
-): Promise<void> {
-  const guildId = get(app).activeGuildId;
-  const trimmed = query.trim();
-  if (guildId === null || (trimmed === "" && Object.keys(filters).length === 0)) {
-    return;
-  }
-  searchEpoch += 1;
-  const epoch = searchEpoch;
-  app.update((state) => ({
-    ...state,
-    search: { open: true, query: trimmed, sort, loading: true, total: 0, hits: [], filters, label },
-  }));
-  const results = await run(() =>
-    api.searchMessages(guildId, { query: trimmed, sort, limit: SEARCH_PAGE, offset: 0, filters }),
-  );
-  if (epoch !== searchEpoch) {
-    return;
-  }
-  app.update((state) => ({
-    ...state,
-    search: {
-      ...state.search,
-      loading: false,
-      total: results?.total ?? 0,
-      hits: results?.hits ?? [],
-    },
-  }));
-}
 
-export async function searchMore(): Promise<void> {
-  const { activeGuildId: guildId, search } = get(app);
-  if (guildId === null || !search.open || search.loading || search.hits.length >= search.total) {
-    return;
-  }
-  const epoch = searchEpoch;
-  app.update((state) => ({ ...state, search: { ...state.search, loading: true } }));
-  const results = await run(() =>
-    api.searchMessages(guildId, {
-      query: search.query,
-      sort: search.sort,
-      limit: SEARCH_PAGE,
-      offset: search.hits.length,
-      filters: search.filters,
-    }),
-  );
-  if (epoch !== searchEpoch) {
-    return;
-  }
-  app.update((state) => {
-    const known = new Set(state.search.hits.map((hit) => hit.message.id));
-    const fresh = (results?.hits ?? []).filter((hit) => !known.has(hit.message.id));
-    return {
-      ...state,
-      search: {
-        ...state.search,
-        loading: false,
-        total: results?.total ?? state.search.total,
-        hits: [...state.search.hits, ...fresh],
-      },
-    };
-  });
-}
 
 export function closeSearch(): void {
   searchEpoch += 1;
@@ -7382,7 +7049,7 @@ export function readCloseFriends(value: unknown): Id[] {
   return Array.from(new Set(entries(value).filter(api.isId)));
 }
 
-function flushActivities(): void {
+export function flushActivities(): void {
   activityTimer = null;
   const payload = JSON.stringify(sharedActivities.list);
   const key = `${payload}|${sharedActivities.inGuilds}`;
@@ -7403,32 +7070,6 @@ function resendActivities(): void {
   if (sharedActivities.list.length > 0) {
     flushActivities();
   }
-}
-
-export function shareActivities(list: UserActivity[], inGuilds: boolean): void {
-  sharedActivities = { ...sharedActivities, list: list.slice(0, 2), inGuilds };
-  if (activityTimer === null) {
-    activityTimer = setTimeout(flushActivities, ACTIVITY_SETTLE_MS);
-  }
-}
-
-export async function setMemberRole(userId: Id, roleId: Id, assigned: boolean): Promise<boolean> {
-  const guildId = get(app).activeGuildId;
-  if (guildId === null) {
-    return false;
-  }
-  const outcome = await run(async () => {
-    await api.setMemberRole(guildId, userId, roleId, assigned);
-    app.update((state) => {
-      const held = (state.memberRoles[userId] ?? []).filter((id) => id !== roleId);
-      return {
-        ...state,
-        memberRoles: { ...state.memberRoles, [userId]: assigned ? [...held, roleId] : held },
-      };
-    });
-    return true;
-  });
-  return outcome === true;
 }
 
 export function retagWearers(state: AppState, guildId: Id, tag: WornTag | undefined): AppState {
@@ -7497,15 +7138,7 @@ export function openProfile(
     .catch(() => undefined);
 }
 
-let profileOrigin: HTMLElement | null = null;
-
-export function profileReturnFocus(): HTMLElement | null {
-  return profileOrigin !== null && profileOrigin.isConnected ? profileOrigin : null;
-}
-
-export function closeProfile(): void {
-  app.update((state) => (state.profileCard === null ? state : { ...state, profileCard: null }));
-}
+export let profileOrigin: HTMLElement | null = null;
 
 function streamPresence(presence: VoicePresence | null, source: api.VideoSource) {
   const channelId = voiceTarget?.channelId ?? null;
@@ -7663,7 +7296,7 @@ async function refreshStreamPermission(): Promise<void> {
   }
 }
 
-async function beginBroadcast(
+export async function beginBroadcast(
   source: api.VideoSource,
   capture: (media: RtcModule) => Promise<MediaStream>,
   profile: ShareProfile,
@@ -7701,15 +7334,7 @@ async function beginBroadcast(
 
 let broadcastError: string | null = null;
 
-const shareFailures = new ShareFailureRoute();
-
-export function holdShareFailures(): () => void {
-  return shareFailures.hold();
-}
-
-export function takeShareFailure(): ShareFailure | null {
-  return shareFailures.take();
-}
+export const shareFailures = new ShareFailureRoute();
 
 function noteBroadcastError(text: string): void {
   if (shareFailures.route({ text, kind: shareFailureKind }) === "picker") {
@@ -7736,6 +7361,10 @@ export type ScreenShareOptions = {
   onRetry?: () => void;
 };
 
+export function remembersShareChoice(options: ScreenShareOptions): boolean {
+  return options.audio !== undefined && options.remember !== false;
+}
+
 let shareFailureKind: string | null = null;
 
 function releaseNativeShare(): void {
@@ -7743,97 +7372,6 @@ function releaseNativeShare(): void {
   nativeShare = null;
   if (share !== null) {
     void share.stop();
-  }
-}
-
-function rememberShareChoice(profile: ShareProfile, audio: boolean): void {
-  const { audio: prefs } = get(app);
-  if (prefs.shareProfile !== profile || prefs.shareAudio !== audio) {
-    setAudioPrefs({ shareProfile: profile, shareAudio: audio });
-  }
-}
-
-export async function startScreenShare(profile: ShareProfile, options: ScreenShareOptions = {}): Promise<boolean> {
-  if (get(app).screenSharing) {
-    return true;
-  }
-  app.update((state) => ({ ...state, shareProfile: profile }));
-  const withAudio = options.audio ?? get(app).audio.shareAudio;
-  if (options.audio !== undefined && options.remember !== false) {
-    rememberShareChoice(profile, withAudio);
-  }
-  let notice: string | null = null;
-  const stream = await beginBroadcast(
-    "screen",
-    async (media) => {
-      const captured = await media.captureScreen(profile, withAudio, options.fps, {
-        surface: options.surface ?? "any",
-        onRetry: options.onRetry,
-      });
-      notice = media.missingAudio(withAudio, captured) ? media.audioIssueText("no_track") : null;
-      return captured;
-    },
-    profile,
-  );
-  if (stream === null) {
-    return false;
-  }
-  screenCapture = stream;
-  for (const track of stream.getVideoTracks()) {
-    track.addEventListener("ended", () => void endScreenShare(true), { once: true });
-  }
-  await adoptScreenStream(stream, notice);
-  return true;
-}
-
-export async function startNativeScreenShare(choice: ShareChoice, source: SourceRef): Promise<boolean> {
-  if (get(app).screenSharing) {
-    return true;
-  }
-  app.update((state) => ({ ...state, shareProfile: choice.profile }));
-  rememberShareChoice(choice.profile, choice.audio);
-  const opened: { share: NativeShare | null; notice: string | null } = { share: null, notice: null };
-  const stream = await beginBroadcast(
-    "screen",
-    async () => {
-      const module = await import("./desktopCapture");
-      const share = await module.startNativeShare(choice, source, () => void endScreenShare(true));
-      opened.share = share;
-      opened.notice = share.audioIssue === null ? null : module.audioIssueText(share.audioIssue);
-      return share.stream;
-    },
-    choice.profile,
-  );
-  if (stream === null) {
-    await opened.share?.stop();
-    return false;
-  }
-  nativeShare = opened.share;
-  screenCapture = stream;
-  await adoptScreenStream(stream, opened.notice);
-  return true;
-}
-
-async function adoptScreenStream(stream: MediaStream, notice: string | null): Promise<void> {
-  const sound = stream.getAudioTracks()[0] ?? null;
-  if (sound !== null && voiceConnection !== null && rtc !== null) {
-    await rtc.publishScreenAudio(voiceConnection, sound).catch(() => false);
-  }
-  app.update((state) => ({
-    ...state,
-    screenSharing: true,
-    screenAudio: sound !== null,
-    shareAudioNotice: notice,
-    localVideo: { ...state.localVideo, screen: stream },
-  }));
-  previewStop?.();
-  previewStop = null;
-  if (get(app).voice.guildId !== null) {
-    void import("./streamPreview").then((preview) => {
-      if (get(app).localVideo.screen === stream && previewStop === null) {
-        previewStop = preview.startPreviewPublisher(stream);
-      }
-    });
   }
 }
 
@@ -7985,37 +7523,13 @@ export function stopWatching(userId: Id, source: api.VideoSource): void {
   }
 }
 
-function soundboardGranted(state: AppState): boolean {
-  const guildId = voiceTarget?.guildId ?? null;
-  if (guildId === null) {
-    return true;
-  }
-  if (state.voiceChannelId !== null && state.activeChannelId === state.voiceChannelId) {
-    return grants(state.channelPermissions, USE_SOUNDBOARD);
-  }
-  return state.activeGuildId === guildId ? grants(guildPermissions(state), USE_SOUNDBOARD) : true;
-}
-
-export function canPlaySounds(state: AppState): boolean {
-  const { voice } = state;
-  return (
-    voice.connected &&
-    voice.microphone &&
-    !voice.muted &&
-    !voice.deafened &&
-    !voice.serverMuted &&
-    !voice.serverDeafened &&
-    soundboardGranted(state)
-  );
-}
-
 export function setSoundboard(update: (soundboard: SoundboardState) => SoundboardState): void {
   app.update((state) => ({ ...state, soundboard: update(state.soundboard) }));
 }
 
 const BADGE_MAX_MS = 5_000;
 
-function showBadge(userId: Id, name: string, emoji: string | null, durationMs: number): void {
+export function showBadge(userId: Id, name: string, emoji: string | null, durationMs: number): void {
   const lasting = Math.min(Math.max(durationMs, 1_200), BADGE_MAX_MS);
   const previous = badgeTimers.get(userId);
   if (previous !== undefined) {
@@ -8101,37 +7615,6 @@ function playEntranceCue(payload: Record<string, unknown>, userId: Id): void {
 
 export type SoundChoice = { builtin: string } | { sound: api.GuildSound };
 
-export async function playSound(choice: SoundChoice): Promise<boolean> {
-  const connection = voiceConnection;
-  const media = rtc;
-  if (connection === null || media === null || !canPlaySounds(get(app))) {
-    app.update((state) => ({
-      ...state,
-      error: "Rejoignez un salon vocal, micro et son actifs, pour jouer un son",
-    }));
-    return false;
-  }
-  const board = await import("./soundboard");
-  const known = "builtin" in choice ? board.builtinSound(choice.builtin) !== null : true;
-  const buffer =
-    "builtin" in choice
-      ? await board.builtinBuffer(choice.builtin)
-      : await board.soundBuffer(`sound:${choice.sound.id}`, () => api.soundAudio(choice.sound.guild_id, choice.sound.id));
-  if (buffer === null || !known) {
-    app.update((state) => ({ ...state, error: "Ce son n'a pas pu être lu" }));
-    return false;
-  }
-  const event = await run(() =>
-    api.playSoundboard("builtin" in choice ? { builtin: choice.builtin } : { sound_id: choice.sound.id }),
-  );
-  if (event === undefined || voiceConnection !== connection) {
-    return false;
-  }
-  showBadge(event.user_id, event.name, event.emoji, event.duration_ms);
-  const volume = ("sound" in choice ? choice.sound.volume : 1) * (get(app).audio.soundboardVolume / 100);
-  return media.playOutgoingSound(connection, buffer, volume, board.SOUND_MAX_SECONDS);
-}
-
 export function focusStream(userId: Id, source: api.VideoSource): void {
   app.update((state) => ({ ...state, focusedStream: streamKey(userId, source) }));
 }
@@ -8191,220 +7674,8 @@ export async function moderateVoice(userId: Id, patch: api.VoiceModeration): Pro
   return outcome === true;
 }
 
-function noGuild<T>(): Attempt<T> {
-  return { ok: false, error: "Aucun serveur sélectionné" };
-}
-
 export function openReport(target: ReportTarget): void {
   app.update((state) => ({ ...state, reportTarget: target, profileCard: null }));
-}
-
-export const AVATAR_MAX_BYTES = 8 * 1024 * 1024;
-
-export async function loadAccount(): Promise<Attempt<Account>> {
-  const outcome = await attempt(() => api.getAccount());
-  if (outcome.ok) {
-    applyAccount(outcome.value);
-  }
-  return outcome;
-}
-
-function renewDevice(deviceToken: string | null | undefined): void {
-  const username = get(app).user?.username;
-  if (username !== undefined) {
-    rememberDevice(api.getBaseUrl(), username, deviceToken);
-  }
-}
-
-export function changePassword(current: string, next: string): Promise<Attempt<number>> {
-  return attempt(async () => {
-    const changed = await api.changePassword(current, next);
-    renewDevice(changed.device_token);
-    return changed.revoked_sessions;
-  }, {
-    400: "Le nouveau mot de passe doit contenir entre 8 et 128 caractères",
-    403: "Mot de passe actuel incorrect",
-    429: "Trop de tentatives, réessayez dans quelques minutes",
-  });
-}
-
-export const SECURITY_RATE_LIMITED = "Trop de tentatives, réessayez dans un instant";
-
-function applyTotp(enabled: boolean): void {
-  if (get(app).account === null) {
-    void loadAccount();
-    return;
-  }
-  app.update((state) =>
-    state.account === null
-      ? state
-      : { ...state, account: { ...state.account, totp_enabled: enabled, backup_codes_outdated: false } },
-  );
-}
-
-export function revokeSession(sessionId: Id): Promise<Attempt<number>> {
-  return attempt(async () => (await api.revokeSession(sessionId)).revoked_sessions, {
-    404: "Session introuvable ou déjà révoquée",
-    429: SECURITY_RATE_LIMITED,
-  });
-}
-
-export function revokeOtherSessions(): Promise<Attempt<number>> {
-  return attempt(async () => (await api.revokeOtherSessions()).revoked_sessions, {
-    429: SECURITY_RATE_LIMITED,
-  });
-}
-
-export function setupTotp(password: string): Promise<Attempt<TotpSetup>> {
-  return attempt(() => api.setupTotp(password), {
-    400: "La double authentification est déjà activée",
-    403: "Mot de passe incorrect",
-    429: SECURITY_RATE_LIMITED,
-    503: "La double authentification n'est pas disponible sur ce serveur : son administrateur doit d'abord poser RCORD_TOTP_SECRET",
-  });
-}
-
-export async function enableTotp(code: string): Promise<Attempt<TotpEnabled>> {
-  const outcome = await attempt(() => api.enableTotp(compactCode(code)), {
-    400: "Aucune configuration en attente : relancez la configuration",
-    403: "Code invalide",
-    429: SECURITY_RATE_LIMITED,
-  });
-  if (outcome.ok) {
-    renewDevice(outcome.value.device_token);
-    applyTotp(true);
-  }
-  return outcome;
-}
-
-export async function disableTotp(password: string, code: string): Promise<Attempt<void>> {
-  const outcome = await attempt(
-    async () => {
-      renewDevice((await api.disableTotp(password, compactCode(code))).device_token);
-    },
-    {
-      400: "La double authentification n'est pas activée",
-      403: "Mot de passe ou code incorrect",
-      429: SECURITY_RATE_LIMITED,
-    },
-  );
-  if (outcome.ok) {
-    applyTotp(false);
-  }
-  return outcome;
-}
-
-export async function regenerateBackupCodes(password: string, code: string): Promise<Attempt<string[]>> {
-  const outcome = await attempt(
-    async () => (await api.regenerateBackupCodes(password, compactCode(code))).backup_codes,
-    {
-      400: "Saisissez le code à 6 chiffres affiché par votre application d'authentification",
-      403: "Mot de passe ou code incorrect",
-      429: SECURITY_RATE_LIMITED,
-    },
-  );
-  if (outcome.ok) {
-    applyTotp(true);
-  }
-  return outcome;
-}
-
-export function fetchInstancePrivacy(serverUrl: string): Promise<Attempt<InstancePrivacy>> {
-  return attempt(() => api.fetchInstancePrivacy(serverUrl), {
-    404: "Ce serveur ne publie pas de page de confidentialité",
-  });
-}
-
-export function createAdminInvite(options: InviteOptions): Promise<Attempt<InstanceInvite>> {
-  return attempt(() => api.createAdminInvite(options));
-}
-
-export function revokeAdminInvite(code: string): Promise<Attempt<void>> {
-  return attempt(() => api.revokeAdminInvite(code));
-}
-
-export function updateAdminUser(userId: Id, patch: AdminUserPatch): Promise<Attempt<AdminUser>> {
-  const self = get(app).user?.id === userId;
-  return attempt(
-    () => api.updateAdminUser(userId, patch),
-    self && patch.is_disabled === true ? { 400: "Vous ne pouvez pas désactiver votre propre compte" } : {},
-  );
-}
-
-export function revokeAdminUserSessions(userId: Id): Promise<Attempt<number>> {
-  return attempt(async () => (await api.revokeAdminUserSessions(userId)).revoked_sessions);
-}
-
-export function resetAdminUserPassword(userId: Id, password: string): Promise<Attempt<number>> {
-  return attempt(
-    async () => (await api.resetAdminUserPassword(userId, password)).revoked_sessions,
-    { 400: "Le mot de passe doit contenir entre 8 et 128 caractères" },
-  );
-}
-
-export async function deleteAdminGuild(guildId: Id): Promise<Attempt<void>> {
-  const outcome = await attempt(() => api.deleteAdminGuild(guildId));
-  if (outcome.ok) {
-    forgetGuild(guildId);
-  }
-  return outcome;
-}
-
-export function purgeInstance(): Promise<Attempt<PurgeReport>> {
-  return attempt(() => api.purgeInstance());
-}
-
-export function backupInstance(): Promise<Attempt<BackupReport>> {
-  return attempt(() => api.backupInstance());
-}
-
-async function reopenMicrophone(): Promise<void> {
-  const connection = voiceConnection;
-  const media = rtc;
-  if (connection === null || media === null) {
-    return;
-  }
-  const state = get(app);
-  const stream = await media.replaceMicrophone(connection, state.audioInputId, voiceInput(state).processing);
-  if (stream === null || connection !== voiceConnection) {
-    return;
-  }
-  stopSpeakingMonitor();
-  speakingMonitor = media.watchSpeaking(stream, reportOwnSpeech, speechThreshold);
-  app.update((current) => ({ ...current, voice: { ...current.voice, microphone: true } }));
-  applyLocalAudio();
-}
-
-export function queueMicrophone(): Promise<void> {
-  microphoneQueue = microphoneQueue.then(reopenMicrophone, reopenMicrophone);
-  return microphoneQueue;
-}
-
-export function setAudioPrefs(patch: AudioPrefsPatch): void {
-  const before = get(app);
-  const audio = patchAudioPrefs(before.audio, patch);
-  remember(AUDIO_PREFS_KEY, JSON.stringify(audio));
-  app.update((state) => ({ ...state, audio }));
-  const connection = voiceConnection;
-  const media = rtc;
-  if (connection === null || media === null) {
-    return;
-  }
-  if (audio.inputVolume !== before.audio.inputVolume) {
-    media.setInputGain(connection, gainOf(audio.inputVolume));
-  }
-  if (audio.outputVolume !== before.audio.outputVolume) {
-    media.setOutputGain(connection, gainOf(audio.outputVolume));
-  }
-  const previous = voiceInput(before);
-  const next = voiceInput(get(app));
-  if (previous.pushToTalk && !next.pushToTalk) {
-    pushToTalk?.release();
-  }
-  applyLocalAudio();
-  if (!sameProcessing(previous.processing, next.processing)) {
-    void queueMicrophone();
-  }
 }
 
 app.subscribe((state) => rtc?.saveVideoData(state.settings.ui.data_saver_mode === true));

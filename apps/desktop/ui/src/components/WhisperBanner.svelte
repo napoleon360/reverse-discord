@@ -1,6 +1,7 @@
 <script lang="ts">
   import { displayName } from "../lib/format";
-  import { app, findUser, setWhisper } from "../lib/store";
+  import { app, findUser } from "../lib/store";
+  import { setWhisper } from "../lib/lateActions";
   import { WHISPER_BACK_LABEL, whisperHeadline } from "../lib/whisperView";
   import Icon from "./Icon.svelte";
 

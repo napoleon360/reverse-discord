@@ -10,7 +10,9 @@ import {
 } from "./forumView";
 import type { ForumFilter, ForumInfo, ForumPost, ForumTag } from "./forumView";
 import { onDispatch } from "./panels";
-import { run } from "./store";
+import { FORUM_REFUSALS } from "./forumView";
+import { attempt } from "./lateActions";
+import { app, run } from "./store";
 
 type ForumPage = { posts: ForumPost[]; total: number; has_more: boolean };
 
@@ -58,7 +60,7 @@ function withPost(state: ForumState, post: ForumPost): ForumState {
   return { ...state, posts, total: Math.max(0, state.total + posts.length - state.posts.length) };
 }
 
-export async function openForum(channelId: Id): Promise<void> {
+export async function openForum(channelId: Id, filter: ForumFilter = DEFAULT_FILTER): Promise<void> {
   forum.set({
     channelId,
     info: null,
@@ -66,7 +68,7 @@ export async function openForum(channelId: Id): Promise<void> {
     total: 0,
     hasMore: false,
     loading: true,
-    filter: DEFAULT_FILTER,
+    filter,
   });
   const info = await run(() => request<ForumInfo>("GET", base(channelId)));
   if (get(forum).channelId === channelId) {
@@ -116,7 +118,7 @@ export async function createPost(
   tagIds: Id[],
   files: File[],
 ): Promise<ForumPost | null> {
-  const outcome = await run(async () => {
+  const outcome = await attempt(async () => {
     const attachments = await Promise.all(
       files.map((file) => uploadFile({ channelId }, file, () => undefined).done),
     );
@@ -126,11 +128,14 @@ export async function createPost(
       tag_ids: tagIds,
       attachment_ids: attachments.map((attachment) => attachment.id),
     });
-  });
-  if (outcome !== undefined) {
-    forum.update((state) => (state.channelId === channelId ? withPost(state, outcome) : state));
+  }, FORUM_REFUSALS);
+  if (!outcome.ok) {
+    app.update((state) => ({ ...state, error: outcome.error }));
+    return null;
   }
-  return outcome ?? null;
+  const created = outcome.value;
+  forum.update((state) => (state.channelId === channelId ? withPost(state, created) : state));
+  return created;
 }
 
 export async function updatePost(
@@ -167,6 +172,14 @@ export async function deleteTag(channelId: Id, tagId: Id): Promise<boolean> {
     return true;
   });
   return outcome === true;
+}
+
+export async function setRequireTag(channelId: Id, required: boolean): Promise<boolean> {
+  const outcome = await run(() => request<ForumInfo>("PATCH", base(channelId), { require_tag: required }));
+  if (outcome !== undefined) {
+    forum.update((state) => (state.channelId === channelId ? { ...state, info: outcome } : state));
+  }
+  return outcome !== undefined;
 }
 
 export async function setAutoArchive(channelId: Id, secs: number): Promise<boolean> {

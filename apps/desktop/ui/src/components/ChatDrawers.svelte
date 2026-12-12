@@ -1,7 +1,8 @@
 <script lang="ts">
   import { fly } from "svelte/transition";
   import type { Id, Message, SearchSort } from "../lib/api";
-  import { app, closePins, jumpToMessage, searchMore } from "../lib/store";
+  import { app, closePins, jumpToMessage } from "../lib/store";
+  import { searchMore } from "../lib/messageActions";
   import GuildMessage from "./GuildMessage.svelte";
   import Icon from "./Icon.svelte";
 

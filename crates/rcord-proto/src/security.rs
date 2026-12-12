@@ -321,6 +321,32 @@ pub struct DataExport {
     pub onboarding_answers: Vec<ExportedOnboardingAnswers>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub library_gifs: Vec<ExportedLibraryGif>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scheduled_messages: Vec<ExportedScheduledMessage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedScheduledMessage {
+    pub id: crate::scheduled::ScheduledMessageId,
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+    #[serde(default)]
+    pub channel_id: Option<ChannelId>,
+    #[serde(default)]
+    pub dm_id: Option<ChannelId>,
+    pub content: String,
+    #[serde(default)]
+    pub attachment_names: Vec<String>,
+    #[serde(default)]
+    pub reply_to: Option<MessageId>,
+    pub silent: bool,
+    pub send_at: i64,
+    pub status: crate::scheduled::ScheduledStatus,
+    #[serde(default)]
+    pub failure: Option<crate::scheduled::ScheduledFailure>,
+    #[serde(default)]
+    pub message_id: Option<MessageId>,
+    pub created_at: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

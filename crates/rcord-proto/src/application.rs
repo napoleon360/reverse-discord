@@ -197,7 +197,10 @@ pub fn event_gate(event: &str) -> EventGate {
         | crate::interaction::INTERACTION_DEFERRED
         | crate::full_profile::FRIEND_NICKNAME_UPDATE
         | crate::connections::USER_CONNECTIONS_UPDATE
-        | crate::automod::GUILD_RAID_UPDATE => EventGate::Never,
+        | crate::automod::GUILD_RAID_UPDATE
+        | crate::scheduled::SCHEDULED_MESSAGE_CREATE
+        | crate::scheduled::SCHEDULED_MESSAGE_UPDATE
+        | crate::scheduled::SCHEDULED_MESSAGE_DELETE => EventGate::Never,
         _ => EventGate::Unclassified,
     }
 }
@@ -1085,9 +1088,16 @@ mod tests {
             crate::connections::USER_CONNECTIONS_UPDATE,
             crate::onboarding::GUILD_ONBOARDING_UPDATE,
             crate::automod::GUILD_RAID_UPDATE,
+            crate::scheduled::SCHEDULED_MESSAGE_CREATE,
+            crate::scheduled::SCHEDULED_MESSAGE_UPDATE,
+            crate::scheduled::SCHEDULED_MESSAGE_DELETE,
         ] {
             assert_ne!(event_gate(constant), EventGate::Unclassified, "{constant}");
         }
+        assert!(!admits(
+            crate::scheduled::SCHEDULED_MESSAGE_UPDATE,
+            Intents::all()
+        ));
         assert_eq!(event_gate("SOMETHING_NEW"), EventGate::Unclassified);
         assert!(!admits("SOMETHING_NEW", Intents::all()));
         assert!(!admits("PRESENCE_UPDATE", Intents::all()));

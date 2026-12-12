@@ -4,7 +4,7 @@ export const TEMPLATE_CHANNELS_MAX = 500;
 export const TEMPLATE_ROLES_MAX = 249;
 export const TEMPLATE_RULES_MAX = 25;
 
-export type TemplateChannelKind = "text" | "voice" | "category" | "forum" | "stage";
+export type TemplateChannelKind = "text" | "voice" | "category" | "forum" | "stage" | "media";
 
 export type TemplatePreviewChannel = {
   id: string;
@@ -27,7 +27,7 @@ export type TemplatePreview = {
 
 export type TemplateReading = { preview: TemplatePreview } | { error: string };
 
-const KINDS: readonly TemplateChannelKind[] = ["text", "voice", "category", "forum", "stage"];
+const KINDS: readonly TemplateChannelKind[] = ["text", "voice", "category", "forum", "stage", "media"];
 
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -187,12 +187,14 @@ export function templateFileName(guildName: string, now: Date = new Date()): str
   return `${slug === "" ? "serveur" : slug}-${day}.rcord-template.json`;
 }
 
-export function channelGlyph(kind: TemplateChannelKind): "volume" | "forum" | "radio" | "hash" {
+export function channelGlyph(kind: TemplateChannelKind): "volume" | "forum" | "radio" | "hash" | "image" {
   switch (kind) {
     case "voice":
       return "volume";
     case "forum":
       return "forum";
+    case "media":
+      return "image";
     case "stage":
       return "radio";
     default:

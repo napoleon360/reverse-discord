@@ -35,7 +35,8 @@
     setLocalSet,
     toggleCloseFriend,
   } from "../lib/sharedActions";
-  import { app, findUser, inLocalSet, isCloseFriend, joinDmCall, openReport, profileReturnFocus, timeoutEnd } from "../lib/store";
+  import { app, findUser, inLocalSet, isCloseFriend, joinDmCall, openReport, timeoutEnd } from "../lib/store";
+  import { profileReturnFocus } from "../lib/lateActions";
   import type { PresenceStatus, ProfileCard } from "../lib/store";
   import { pushToast } from "../lib/toasts";
   import ActivityCard from "./ActivityCard.svelte";

@@ -311,3 +311,9 @@ Choix rcord : `data.type` reste le discriminant textuel du protocole rcord (`"co
 | `INTERACTION_MODAL_CREATE` | la personne | sans `guild_id` quand la fenêtre vient d’un MP |
 
 Les commandes proposées dans un MP se relisent avec `GET /dms/{id}/commands` ; l’interface vide ce cache à chaque `APPLICATION_COMMANDS_UPDATE`.
+
+## Messages programmés, salons Spoiler et salons Médias (J58a)
+
+- `SCHEDULED_MESSAGE_CREATE` et `SCHEDULED_MESSAGE_UPDATE` ne vont qu’aux connexions de l’auteur du message programmé, avec le message programmé complet (forme de `GET /scheduled-messages/{id}` : `id`, `channel_id` et `guild_id` ou `dm_id`, `content`, `attachments`, `reply_to`, `mention_replied_user`, `silent`, `send_at`, `status`, `failure`, `message_id`, `created_at`, `updated_at`). `UPDATE` part à chaque modification, annulation, report dû au mode lent, envoi réussi (`status: "sent"`, `message_id`) ou échec (`status: "failed"`, `failure`). `SCHEDULED_MESSAGE_DELETE` (`{ id }`) part quand l’auteur retire de sa liste un message envoyé, annulé ou en échec. Ces trois événements ne sont jamais envoyés aux robots, quels que soient leurs intents.
+- Le message produit à l’échéance est un `MESSAGE_CREATE` ou un `DM_MESSAGE_CREATE` ordinaire, avec les destinataires habituels.
+- `CHANNEL_CREATE` et `CHANNEL_UPDATE` portent `default_spoiler` ; `kind` vaut `media` pour un salon Médias. `MESSAGE_CREATE` et les messages de l’API portent `spoiler: true` dans un salon Spoiler. `FORUM_UPDATE` porte `require_tag` ; `FORUM_POST_UPDATE` porte, dans un salon Médias, `cover`, `media_count` et `spoiler`.

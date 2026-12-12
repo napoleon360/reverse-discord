@@ -6,7 +6,8 @@ import type { ImageSlot } from "./imageRefusal";
 import { displayName } from "./format";
 import type { MentionDirectory } from "./markdown";
 import type { AudioDevices } from "./webrtc";
-import { CODE_FAILURES, SESSION_EXPIRED, app, describe, deviceSlot, explain, hushTimers, isEveryoneRole, loadRtc, readCloseFriends, recallDevices, replaceUser, rolesOf, rtc, sessionExpired, voiceConnection } from "./store";
+import { CODE_FAILURES, SESSION_EXPIRED, app, describe, explain, hushTimers, isEveryoneRole, loadRtc, readCloseFriends, replaceUser, rolesOf, rtc, sessionExpired, voiceConnection } from "./store";
+import { deviceSlot, recallDevices } from "./lateActions";
 import type { AppState, Attempt } from "./store";
 
 let dmDirectoryCache: { channel: DmChannel; directory: MentionDirectory } | null = null;

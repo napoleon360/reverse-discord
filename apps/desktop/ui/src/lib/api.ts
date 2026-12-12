@@ -317,7 +317,7 @@ export type Guild = {
 
 export type GuildPatch = { name?: string; icon_url?: string | null };
 
-export type ChannelKind = "text" | "voice" | "category" | "forum" | "stage";
+export type ChannelKind = "text" | "voice" | "category" | "forum" | "stage" | "media";
 
 export type GuildFolder = { id: number | null; name?: string; color?: number; guild_ids: Id[] };
 
@@ -342,6 +342,7 @@ export type ChannelPatch = {
   user_limit?: number;
   is_temp_voice_generator?: boolean;
   is_announcement?: boolean;
+  default_spoiler?: boolean;
 };
 
 export type ChannelPlacement = { id: Id; position: number; parent_id?: Id | null };
@@ -371,6 +372,7 @@ export type Channel = {
   is_temp_voice_generator?: boolean;
   temp_voice_owner_id?: Id;
   is_announcement?: boolean;
+  default_spoiler?: boolean;
 };
 
 export function shaped(channel: Channel): Channel {
@@ -403,6 +405,7 @@ export type Message = {
   stickers?: StickerItem[];
   forwarded?: ForwardedMessage;
   crossposted?: boolean;
+  spoiler?: boolean;
 };
 
 export type SendOptions = { silent?: boolean; ttlSecs?: number | null; ping?: boolean };
@@ -920,11 +923,7 @@ type Hooks = {
   stored?: () => { token: string | null; refresh: string | null; expires: number | null };
   sudo?: () => Promise<boolean>;
 };
-let hooks: Hooks = {};
-
-export async function elevate(): Promise<boolean> {
-  return (await hooks.sudo?.()) ?? false;
-}
+export let hooks: Hooks = {};
 
 export function normalizeBaseUrl(raw: string): string {
   return normalizeServerAddress(raw);
@@ -1177,21 +1176,6 @@ export function readPrivacy(payload: unknown): InstancePrivacy {
   };
 }
 
-export async function fetchInstancePrivacy(serverUrl: string): Promise<InstancePrivacy> {
-  const response = await fetch(`${normalizeBaseUrl(serverUrl)}/api/v1/instance/privacy`);
-  const text = await response.text();
-  if (!response.ok) {
-    throw toApiError(response.status, text);
-  }
-  let payload: unknown;
-  try {
-    payload = JSON.parse(text);
-  } catch {
-    throw new Error("Réponse du serveur illisible");
-  }
-  return readPrivacy(payload);
-}
-
 export async function login(
   username: string,
   password: string,
@@ -1269,35 +1253,6 @@ export function sendMessage(
     attachment_ids: attachmentIds.map(idSegment),
     ...sendFlags(options),
   });
-}
-
-export function editMessage(
-  channelId: Id,
-  messageId: Id,
-  content: string,
-): Promise<Message | undefined> {
-  const path = `/channels/${idSegment(channelId)}/messages/${idSegment(messageId)}`;
-  return request<Message | undefined>("PATCH", path, { content });
-}
-
-export function suppressEmbeds(channelId: Id, messageId: Id): Promise<Message | undefined> {
-  const path = `/channels/${idSegment(channelId)}/messages/${idSegment(messageId)}`;
-  return request<Message | undefined>("PATCH", path, { suppress_embeds: true });
-}
-
-export function deleteMessage(channelId: Id, messageId: Id): Promise<void> {
-  const path = `/channels/${idSegment(channelId)}/messages/${idSegment(messageId)}`;
-  return request<void>("DELETE", path);
-}
-
-export function bulkDeleteMessages(channelId: Id, messageIds: Id[]): Promise<BulkDeleteResult> {
-  const path = `/channels/${idSegment(channelId)}/messages/bulk-delete`;
-  return request<BulkDeleteResult>("POST", path, { messages: messageIds.map(idSegment) });
-}
-
-export function listAttachments(channelId: Id, messageId: Id): Promise<Attachment[]> {
-  const path = `/channels/${idSegment(channelId)}/messages/${idSegment(messageId)}/attachments`;
-  return request<Attachment[]>("GET", path);
 }
 
 export function uploadFile(
@@ -1436,39 +1391,6 @@ export function probeToken(): Promise<ProbeToken> {
   return request<ProbeToken>("POST", "/voice/token", {});
 }
 
-export async function soundAudio(guildId: Id, soundId: Id): Promise<ArrayBuffer> {
-  const headers: Record<string, string> = {};
-  if (token) {
-    headers["authorization"] = `Bearer ${token}`;
-  }
-  let response: Response;
-  try {
-    response = await fetch(`${baseUrl}/api/v1/guilds/${idSegment(guildId)}/sounds/${idSegment(soundId)}/audio`, {
-      method: "GET",
-      headers,
-    });
-  } catch (failure) {
-    throw new UnreachableError(failure);
-  }
-  if (!response.ok) {
-    throw toApiError(response.status, await response.text());
-  }
-  return response.arrayBuffer();
-}
-
-export function playSoundboard(play: SoundboardPlay): Promise<SoundboardEvent> {
-  const body = "sound_id" in play ? { sound_id: idSegment(play.sound_id) } : { builtin: play.builtin };
-  return request<SoundboardEvent>("POST", "/voice/soundboard", body);
-}
-
-export function ringDmCall(dmId: Id): Promise<unknown> {
-  return request<unknown>("POST", `/dms/${idSegment(dmId)}/call/ring`, {});
-}
-
-export function declineDmCall(dmId: Id): Promise<unknown> {
-  return request<unknown>("POST", `/dms/${idSegment(dmId)}/call/decline`, {});
-}
-
 export async function negotiateSfu(body: SfuNegotiation): Promise<SfuAnswer> {
   const subscriptions = body.subscriptions.map((subscription) => {
     if (subscription.source === undefined) {
@@ -1583,26 +1505,13 @@ export function sendDmMessage(
   });
 }
 
-export function suppressDmEmbeds(dmId: Id, messageId: Id): Promise<DmMessage | undefined> {
-  const path = `/dms/${idSegment(dmId)}/messages/${idSegment(messageId)}`;
-  return request<DmMessage | undefined>("PATCH", path, { suppress_embeds: true });
-}
-
 export function listDmPins(dmId: Id): Promise<DmMessage[]> {
   return request<DmMessage[]>("GET", `/dms/${idSegment(dmId)}/pins`);
 }
 
-function reactionPath(channelId: Id, messageId: Id, emoji: string): string {
+export function reactionPath(channelId: Id, messageId: Id, emoji: string): string {
   const message = `/channels/${idSegment(channelId)}/messages/${idSegment(messageId)}`;
   return `${message}/reactions/${encodeURIComponent(emoji)}`;
-}
-
-export function listReactionUsers(
-  channelId: Id,
-  messageId: Id,
-  emoji: string,
-): Promise<ReactionUsers> {
-  return request<ReactionUsers>("GET", reactionPath(channelId, messageId, emoji));
 }
 
 export function addReaction(channelId: Id, messageId: Id, emoji: string): Promise<ReactionSummary[]> {
@@ -1621,11 +1530,6 @@ export function listPins(channelId: Id): Promise<Message[]> {
   return request<Message[]>("GET", `/channels/${idSegment(channelId)}/pins`);
 }
 
-export function setPinned(channelId: Id, messageId: Id, pinned: boolean): Promise<void> {
-  const path = `/channels/${idSegment(channelId)}/pins/${idSegment(messageId)}`;
-  return request<void>(pinned ? "PUT" : "DELETE", path);
-}
-
 export function listRoles(guildId: Id): Promise<Role[]> {
   return request<Role[]>("GET", `/guilds/${idSegment(guildId)}/roles`);
 }
@@ -1634,42 +1538,8 @@ export function listMemberRoles(guildId: Id): Promise<MemberRoles[]> {
   return request<MemberRoles[]>("GET", `/guilds/${idSegment(guildId)}/member-roles`);
 }
 
-export function setMemberRole(
-  guildId: Id,
-  userId: Id,
-  roleId: Id,
-  assigned: boolean,
-): Promise<void> {
-  const member = `/guilds/${idSegment(guildId)}/members/${idSegment(userId)}`;
-  return request<void>(assigned ? "PUT" : "DELETE", `${member}/roles/${idSegment(roleId)}`);
-}
-
 export function channelPermissions(channelId: Id): Promise<ChannelPermissions> {
   return request<ChannelPermissions>("GET", `/channels/${idSegment(channelId)}/permissions`);
-}
-
-export function searchMessages(
-  guildId: Id,
-  options: {
-    query: string;
-    channelId?: Id | null;
-    sort?: SearchSort;
-    limit?: number;
-    offset?: number;
-    filters?: SearchFilters;
-  },
-): Promise<SearchResults> {
-  const query = new URLSearchParams({
-    ...options.filters,
-    q: options.query,
-    sort: options.sort ?? "relevance",
-    limit: String(options.limit ?? 25),
-    offset: String(options.offset ?? 0),
-  });
-  if (options.channelId) {
-    query.set("channel_id", idSegment(options.channelId));
-  }
-  return request<SearchResults>("GET", `/guilds/${idSegment(guildId)}/search?${query}`);
 }
 
 export function memberPath(guildId: Id, userId: Id): string {
@@ -1684,40 +1554,6 @@ export function getAccount(): Promise<Account> {
   return request<Account>("GET", "/users/@me/account");
 }
 
-export function changePassword(
-  currentPassword: string,
-  newPassword: string,
-): Promise<RevokedSessions> {
-  return request<RevokedSessions>("POST", "/auth/password", {
-    current_password: currentPassword,
-    new_password: newPassword,
-  });
-}
-
-export function revokeSession(sessionId: Id): Promise<RevokedSessions> {
-  return request<RevokedSessions>("DELETE", `/auth/sessions/${idSegment(sessionId)}`);
-}
-
-export function revokeOtherSessions(): Promise<RevokedSessions> {
-  return request<RevokedSessions>("DELETE", "/auth/sessions");
-}
-
-export function setupTotp(password: string): Promise<TotpSetup> {
-  return request<TotpSetup>("POST", "/auth/totp/setup", { password });
-}
-
-export function enableTotp(code: string): Promise<TotpEnabled> {
-  return request<TotpEnabled>("POST", "/auth/totp/enable", { code });
-}
-
-export function disableTotp(password: string, code: string): Promise<TotpStatus> {
-  return request<TotpStatus>("POST", "/auth/totp/disable", { password, code });
-}
-
-export function regenerateBackupCodes(password: string, code: string): Promise<TotpBackupCodes> {
-  return request<TotpBackupCodes>("POST", "/auth/totp/backup-codes", { password, code });
-}
-
 export type GuildArtwork = "icon" | "banner";
 
 export function emojiUrl(emojiId: Id, animated: boolean): string {
@@ -1726,49 +1562,6 @@ export function emojiUrl(emojiId: Id, animated: boolean): string {
 
 export function listMemberProfiles(guildId: Id): Promise<GuildMemberProfile[]> {
   return request<GuildMemberProfile[]>("GET", `/guilds/${idSegment(guildId)}/member-profiles`);
-}
-
-export function createAdminInvite(
-  options: { maxUses?: number; ttlSecs?: number } = {},
-): Promise<InstanceInvite> {
-  const body: Record<string, number> = {};
-  if (options.maxUses !== undefined) {
-    body.max_uses = options.maxUses;
-  }
-  if (options.ttlSecs !== undefined) {
-    body.ttl_secs = options.ttlSecs;
-  }
-  return request<InstanceInvite>("POST", "/admin/invites", body);
-}
-
-export function revokeAdminInvite(code: string): Promise<void> {
-  return request<void>("DELETE", `/admin/invites/${encodeURIComponent(code)}`);
-}
-
-export function updateAdminUser(userId: Id, patch: AdminUserPatch): Promise<AdminUser> {
-  return request<AdminUser>("PATCH", `/admin/users/${idSegment(userId)}`, patch);
-}
-
-export function revokeAdminUserSessions(userId: Id): Promise<RevokedSessions> {
-  return request<RevokedSessions>("POST", `/admin/users/${idSegment(userId)}/revoke-sessions`);
-}
-
-export function resetAdminUserPassword(userId: Id, newPassword: string): Promise<RevokedSessions> {
-  return request<RevokedSessions>("POST", `/admin/users/${idSegment(userId)}/password`, {
-    new_password: newPassword,
-  });
-}
-
-export function deleteAdminGuild(guildId: Id): Promise<void> {
-  return request<void>("DELETE", `/admin/guilds/${idSegment(guildId)}`);
-}
-
-export function purgeInstance(): Promise<PurgeReport> {
-  return request<PurgeReport>("POST", "/admin/purge");
-}
-
-export function backupInstance(): Promise<BackupReport> {
-  return request<BackupReport>("POST", "/admin/backup");
 }
 
 export function getUserSettings(): Promise<UserSettings> {

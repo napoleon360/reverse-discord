@@ -116,6 +116,7 @@ pub struct AppState {
     pub mail: Arc<crate::mail::MailService>,
     pub webauthn: Arc<crate::webauthn::Policy>,
     pub username_cooldown_days: u32,
+    pub scheduled_messages_max: u32,
     pub qr_deliveries: Arc<crate::api::qr_login::Deliveries>,
 }
 
@@ -187,6 +188,7 @@ impl AppState {
             mail: Arc::new(crate::mail::MailService::disabled()),
             webauthn,
             username_cooldown_days: rcord_proto::account::DEFAULT_USERNAME_COOLDOWN_DAYS,
+            scheduled_messages_max: rcord_proto::scheduled::SCHEDULED_MESSAGES_DEFAULT_MAX,
             qr_deliveries: Arc::new(crate::api::qr_login::Deliveries::default()),
         }
     }

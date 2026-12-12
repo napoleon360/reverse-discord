@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { display } from "../lib/displayPrefs";
+  import { display, spoilerHidden } from "../lib/displayPrefs";
   import { animates, motion } from "../lib/avatarMotion";
   import { tick, untrack } from "svelte";
   import type { Snippet } from "svelte";
@@ -102,6 +102,7 @@
     replyPinged?: boolean;
     place?: ChatPlace | null;
     canModerate?: boolean;
+    veiled?: boolean;
   };
 
   type CustomReaction = { id: Id; name: string; animated: boolean };
@@ -190,7 +191,11 @@
     replyPinged = false,
     place = null,
     canModerate = false,
+    veiled = false,
   }: Props = $props();
+
+  let unveiled = $state(false);
+  const hidden = $derived(spoilerHidden(veiled, unveiled, $display.chat.spoilers));
 
   let hovering = $state(false);
   let avatarHover = $state(false);
@@ -701,7 +706,19 @@
           <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Éditeur indisponible hors ligne : reconnectez-vous puis réessayez.</p>
         {/await}
       {:else}
-        {#if forwarded}
+        {#if hidden}
+          <button
+            type="button"
+            class="message-veil"
+            data-testid="spoiler-veil"
+            disabled={$display.chat.spoilers === "never"}
+            onclick={() => (unveiled = true)}
+            onpointerenter={() => (unveiled = $display.chat.spoilers === "hover")}
+          >
+            <Icon name="eye-off" size={14} />{$display.chat.spoilers === "never" ? "Spoiler masqué par vos réglages" : "Spoiler : afficher le message"}
+          </button>
+        {/if}
+        {#if forwarded && !hidden}
           <div class="forwarded" data-testid="forwarded-message">
             <span class="forwarded-tag"><span class="forward-mark"><Icon name="reply" size={12} /></span>Transféré</span>
             <span class="forwarded-author">{forwarded.author_name === "" ? "Utilisateur supprimé" : forwarded.author_name}</span>
@@ -713,10 +730,10 @@
             {/if}
           </div>
         {/if}
-        {#if parsed.blocks.length > 0 && !(activityIds.length + gameResultIds.length > 0 && activityLinkOnly(content))}
+        {#if !hidden && parsed.blocks.length > 0 && !(activityIds.length + gameResultIds.length > 0 && activityLinkOnly(content))}
           <div class="content" class:jumbo={parsed.emojiOnly}>{@render blockList(parsed.blocks)}</div>
         {/if}
-        {#if stickers.length > 0}
+        {#if stickers.length > 0 && !hidden}
           <div class="stickers">
             {#each stickers as sticker (sticker.id)}
               <img
@@ -738,7 +755,7 @@
           {@render extra()}
         {/if}
 
-        {#if showCards}
+        {#if showCards && !hidden}
           {#await import("./EmbedList.svelte") then loaded}
             {@const EmbedList = loaded.default}
             <EmbedList {embeds} links={cardLinks} {onsuppress} />
@@ -747,7 +764,7 @@
           {/await}
         {/if}
 
-        {#if inviteCodes.length > 0}
+        {#if inviteCodes.length > 0 && !hidden}
           {#await import("./InviteCard.svelte") then loaded}
             {@const InviteCard = loaded.default}
             {#each inviteCodes as code (code)}
@@ -780,7 +797,7 @@
           {/await}
         {/if}
 
-        {#if poll !== null}
+        {#if poll !== null && !hidden}
           {#await import("./PollView.svelte") then loaded}
             {@const PollView = loaded.default}
             <PollView
@@ -1229,6 +1246,24 @@
     background-color: var(--bg-spoiler-revealed);
     cursor: text;
   }
+  .message-veil {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    min-height: 32px;
+    margin-top: 2px;
+    padding: 4px 12px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-spoiler);
+    color: var(--text-normal);
+    font: inherit;
+    font-size: 0.875rem;
+    cursor: pointer;
+  }
+  .message-veil:disabled {
+    cursor: not-allowed;
+  }
   .reactions {
     display: flex;
     flex-wrap: wrap;
@@ -1371,6 +1406,9 @@
     .pick input {
       width: 44px;
       height: 44px;
+    }
+    .message-veil {
+      min-height: 44px;
     }
     .reply-context {
       margin-left: 54px;

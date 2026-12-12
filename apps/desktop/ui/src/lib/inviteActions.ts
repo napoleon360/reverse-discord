@@ -3,7 +3,8 @@ import * as api from "./apiAll";
 import type { Id, InvitePreview } from "./apiAll";
 import { NO_LIMIT, reusableInvite } from "./inviteOptions";
 import type { InviteSettings, InviteTarget } from "./inviteOptions";
-import { app, attempt } from "./store";
+import { app } from "./store";
+import { attempt } from "./lateActions";
 import type { Attempt } from "./store";
 
 export type IssuedInvite = { code: string; settings: InviteSettings };

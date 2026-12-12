@@ -19,6 +19,7 @@ type ChannelHitRow = (
     Option<i64>,
     i32,
     Option<i64>,
+    i32,
     i64,
     i64,
 );
@@ -39,7 +40,7 @@ type DmHitRow = (
 );
 
 const CHANNEL_FIELDS: &str = "m.id, m.channel_id, m.author_id, m.content, m.edited, m.reply_to, m.pinned,
-     m.mention_everyone, m.embeds_suppressed, m.thread_id, m.silent, m.expires_at, c.guild_id AS guild_id";
+     m.mention_everyone, m.embeds_suppressed, m.thread_id, m.silent, m.expires_at, m.spoiler AS spoiler, c.guild_id AS guild_id";
 const CHANNEL_LIVE: &str =
     "m.deleted = 0 AND m.thread_id IS NULL AND m.author_id <> ?1 AND m.id < ?2
      AND (?4 IS NULL OR c.guild_id = ?4)
@@ -87,7 +88,7 @@ pub async fn channel_mentions_in(
     let everyone = MentionReason::Everyone.code();
     let rows = sqlx::query_as::<_, ChannelHitRow>(&format!(
         "SELECT id, channel_id, author_id, content, edited, reply_to, pinned, mention_everyone,
-                embeds_suppressed, thread_id, silent, expires_at, guild_id, MIN(reason)
+                embeds_suppressed, thread_id, silent, expires_at, spoiler, guild_id, MIN(reason)
          FROM (
              SELECT * FROM (
                  SELECT {CHANNEL_FIELDS}, {user} AS reason
@@ -140,13 +141,14 @@ pub async fn channel_mentions_in(
                 thread_id,
                 silent,
                 expires_at,
+                spoiler,
                 guild_id,
                 reason,
             )| ChannelMention {
                 guild_id: GuildId::from_u64(guild_id as u64),
                 message: map_message((
                     id, channel_id, author_id, content, edited, reply_to, pinned, everyone,
-                    suppressed, thread_id, silent, expires_at,
+                    suppressed, thread_id, silent, expires_at, spoiler,
                 )),
                 reason: MentionReason::from_code(reason),
             },

@@ -4,26 +4,31 @@ use super::messages::post;
 use super::moderation::require_participation;
 use super::roles::{channel_access, ChannelAccess};
 use super::threads::{announce, validated_name};
+use super::uploads::present;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
+use crate::storage::signed_url::UrlScope;
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, patch as patch_route};
 use axum::{Json, Router};
 use rcord_db::repos::forums::{self, PostChanges, PostFilter, TagOutcome};
+use rcord_db::repos::{attachments, messages};
 use rcord_proto::forum::{
-    is_auto_archive, tag_emoji, tag_name, CreateForumPostRequest, CreateForumTagRequest, ForumInfo,
-    ForumPost, ForumPostUpdateEvent, ForumPostsPage, ForumPostsQuery, ForumTag, ForumTagId,
-    UpdateForumPostRequest, UpdateForumRequest, UpdateForumTagRequest, AUTO_ARCHIVE_CHOICES,
-    FORUM_POSTS_PER_CHANNEL_MAX, FORUM_POST_TAGS_MAX, FORUM_POST_UPDATE, FORUM_TAGS_MAX,
-    FORUM_TAG_NAME_MAX_CHARS, FORUM_UPDATE,
+    is_auto_archive, is_media_type, media_title, tag_emoji, tag_name, CreateForumPostRequest,
+    CreateForumTagRequest, ForumInfo, ForumPost, ForumPostUpdateEvent, ForumPostsPage,
+    ForumPostsQuery, ForumTag, ForumTagId, UpdateForumPostRequest, UpdateForumRequest,
+    UpdateForumTagRequest, AUTO_ARCHIVE_CHOICES, FORUM_POSTS_PER_CHANNEL_MAX, FORUM_POST_TAGS_MAX,
+    FORUM_POST_UPDATE, FORUM_TAGS_MAX, FORUM_TAG_NAME_MAX_CHARS, FORUM_TAG_REQUIRED,
+    FORUM_TAG_REQUIRED_CODE, FORUM_UPDATE, MEDIA_REQUIRED, MEDIA_REQUIRED_CODE,
 };
-use rcord_proto::ids::{ThreadId, UserId};
+use rcord_proto::ids::{AttachmentId, ThreadId, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{ChannelType, CreateMessageRequest};
 use rcord_proto::thread::{Thread, THREAD_CREATE, THREAD_UPDATE};
 use rcord_proto::Permissions;
+use rcord_proto::ProtoError;
 use std::time::Duration;
 
 const POST_LIMIT: u32 = 5;
@@ -63,9 +68,9 @@ async fn forum_access(
     user: &AuthUser,
 ) -> AppResult<ChannelAccess> {
     let access = channel_access(state, channel_id, user.id).await?;
-    if access.channel.kind != ChannelType::Forum {
+    if !access.channel.kind.holds_posts() {
         return Err(AppError::BadRequest(
-            "channel_id must reference a forum channel".into(),
+            "channel_id must reference a forum or media channel".into(),
         ));
     }
     Ok(access)
@@ -84,6 +89,69 @@ fn announce_forum(state: &AppState, access: &ChannelAccess, info: &ForumInfo) {
     ));
 }
 
+pub(crate) async fn decorate(state: &AppState, posts: &mut [ForumPost]) -> AppResult<()> {
+    let starters: Vec<_> = posts
+        .iter()
+        .filter_map(|post| post.thread.starter_message_id)
+        .collect();
+    if starters.is_empty() {
+        return Ok(());
+    }
+    let pool = &state.db.pool;
+    let spoiled: std::collections::HashSet<_> = messages::by_ids(pool, &starters)
+        .await?
+        .into_iter()
+        .filter(|message| message.spoiler)
+        .map(|message| message.id)
+        .collect();
+    let channel_ids: Vec<_> = posts
+        .iter()
+        .map(|post| post.thread.parent_channel_id)
+        .collect();
+    let mut media_channels = std::collections::HashSet::new();
+    for channel_id in channel_ids {
+        if !media_channels.contains(&channel_id)
+            && rcord_db::repos::channels::get(pool, channel_id)
+                .await?
+                .is_some_and(|channel| channel.kind == ChannelType::Media)
+        {
+            media_channels.insert(channel_id);
+        }
+    }
+    let media_starters: Vec<_> = posts
+        .iter()
+        .filter(|post| media_channels.contains(&post.thread.parent_channel_id))
+        .filter_map(|post| post.thread.starter_message_id)
+        .collect();
+    let mut files = attachments::for_messages(pool, &media_starters).await?;
+    for post in posts.iter_mut() {
+        let Some(starter) = post.thread.starter_message_id else {
+            continue;
+        };
+        if let Some(stored) = files.remove(&starter) {
+            let media: Vec<_> = stored
+                .iter()
+                .filter(|file| is_media_type(file.content_type.as_deref()))
+                .collect();
+            post.media_count = u32::try_from(media.len()).unwrap_or(u32::MAX);
+            post.cover = media
+                .first()
+                .map(|file| present(state, UrlScope::Guild(post.thread.guild_id), file));
+        }
+        post.spoiler =
+            spoiled.contains(&starter) || post.cover.as_ref().is_some_and(|cover| cover.spoiler);
+        if spoiled.contains(&starter) {
+            post.preview = crate::push::SPOILER_MASK.to_string();
+        }
+    }
+    Ok(())
+}
+
+async fn decorated(state: &AppState, mut post: ForumPost) -> AppResult<ForumPost> {
+    decorate(state, std::slice::from_mut(&mut post)).await?;
+    Ok(post)
+}
+
 pub(crate) fn announce_post(state: &AppState, post: &ForumPost) {
     let _ = state.events.send(GatewayEvent::channel(
         post.thread.guild_id,
@@ -99,6 +167,7 @@ pub(crate) fn announce_post(state: &AppState, post: &ForumPost) {
 
 pub(crate) async fn announce_post_change(state: &AppState, thread_id: ThreadId) -> AppResult<()> {
     if let Some(post) = forums::post(&state.db.pool, thread_id).await? {
+        let post = decorated(state, post).await?;
         announce(state, THREAD_UPDATE, &post.thread);
         announce_post(state, &post);
     }
@@ -128,19 +197,31 @@ pub async fn configure(
 ) -> AppResult<Json<ForumInfo>> {
     let access = forum_access(&state, channel_id, &user).await?;
     access.require(Permissions::MANAGE_CHANNELS)?;
-    let Some(secs) = body.auto_archive_secs else {
-        return Err(AppError::BadRequest("auto_archive_secs is required".into()));
-    };
-    if !is_auto_archive(secs) {
+    if body.is_empty() {
+        return Err(AppError::BadRequest(
+            "auto_archive_secs or require_tag is required".into(),
+        ));
+    }
+    if let Some(secs) = body
+        .auto_archive_secs
+        .filter(|secs| !is_auto_archive(*secs))
+    {
         return Err(AppError::BadRequest(format!(
-            "auto_archive_secs must be one of {AUTO_ARCHIVE_CHOICES:?}"
+            "auto_archive_secs must be one of {AUTO_ARCHIVE_CHOICES:?}, not {secs}"
         )));
     }
     state.throttle(&format!("forum:{}", user.id), CHANGE_LIMIT, CHANGE_WINDOW)?;
     let before = current_info(&state, &access).await?;
-    forums::set_auto_archive(&state.db.pool, access.channel.id, secs).await?;
+    if let Some(secs) = body.auto_archive_secs {
+        forums::set_auto_archive(&state.db.pool, access.channel.id, secs).await?;
+    }
+    if let Some(required) = body.require_tag {
+        forums::set_require_tag(&state.db.pool, access.channel.id, required).await?;
+    }
     let updated = current_info(&state, &access).await?;
-    if before.auto_archive_secs != secs {
+    if before.auto_archive_secs != updated.auto_archive_secs
+        || before.require_tag != updated.require_tag
+    {
         Audit::new(
             access.channel.guild_id,
             user.id,
@@ -148,7 +229,8 @@ pub async fn configure(
         )
         .target(access.channel.id)
         .changes(serde_json::json!({
-            "auto_archive_secs": { "old": before.auto_archive_secs, "new": secs },
+            "auto_archive_secs": { "old": before.auto_archive_secs, "new": updated.auto_archive_secs },
+            "require_tag": { "old": before.require_tag, "new": updated.require_tag },
         }))
         .record(&state)
         .await;
@@ -360,7 +442,8 @@ pub async fn list_posts(
         limit,
         offset,
     };
-    let (posts, total) = forums::posts(&state.db.pool, access.channel.id, &filter).await?;
+    let (mut posts, total) = forums::posts(&state.db.pool, access.channel.id, &filter).await?;
+    decorate(&state, &mut posts).await?;
     let has_more = offset + (posts.len() as i64) < total;
     Ok(Json(ForumPostsPage {
         posts,
@@ -375,11 +458,35 @@ pub async fn show_post(
     Path((channel_id, thread_id)): Path<(u64, u64)>,
 ) -> AppResult<Json<ForumPost>> {
     let access = forum_access(&state, channel_id, &user).await?;
-    forums::post(&state.db.pool, ThreadId::from_u64(thread_id))
+    let post = forums::post(&state.db.pool, ThreadId::from_u64(thread_id))
         .await?
         .filter(|post| post.thread.parent_channel_id == access.channel.id)
-        .map(Json)
-        .ok_or(AppError::NotFound)
+        .ok_or(AppError::NotFound)?;
+    Ok(Json(decorated(&state, post).await?))
+}
+
+fn tag_required() -> AppError {
+    AppError::Proto(ProtoError::new(FORUM_TAG_REQUIRED_CODE, FORUM_TAG_REQUIRED))
+}
+
+async fn media_first_name(
+    state: &AppState,
+    user_id: UserId,
+    ids: &[AttachmentId],
+) -> AppResult<Option<String>> {
+    let mut first = None;
+    for id in ids {
+        let Some(stored) = attachments::get(&state.db.pool, *id).await? else {
+            continue;
+        };
+        if stored.uploader_id != Some(user_id) || stored.owner_message().is_some() {
+            continue;
+        }
+        if is_media_type(stored.content_type.as_deref()) {
+            first.get_or_insert(stored.filename);
+        }
+    }
+    Ok(first)
 }
 
 pub async fn create_post(
@@ -391,9 +498,29 @@ pub async fn create_post(
     let access = forum_access(&state, channel_id, &user).await?;
     access.require(Permissions::SEND_MESSAGES)?;
     require_participation(&state, access.channel.guild_id, user.id).await?;
-    let title = validated_name(&body.title)?;
+    let media = access.channel.kind == ChannelType::Media;
+    let first_media = if media {
+        let found = media_first_name(&state, user.id, &body.attachment_ids).await?;
+        if found.is_none() {
+            return Err(AppError::Proto(ProtoError::new(
+                MEDIA_REQUIRED_CODE,
+                MEDIA_REQUIRED,
+            )));
+        }
+        found
+    } else {
+        None
+    };
+    let title = if media && body.title.trim().is_empty() {
+        validated_name(&media_title(&body.content, first_media.as_deref()))?
+    } else {
+        validated_name(&body.title)?
+    };
     let info = current_info(&state, &access).await?;
     let tags = validated_tags(&info, &body.tag_ids, &[], moderates(&access))?;
+    if info.require_tag && tags.is_empty() {
+        return Err(tag_required());
+    }
     if forums::post_count(&state.db.pool, access.channel.id).await? >= FORUM_POSTS_PER_CHANNEL_MAX {
         return Err(AppError::BadRequest(format!(
             "a forum holds at most {FORUM_POSTS_PER_CHANNEL_MAX} posts"
@@ -427,6 +554,7 @@ pub async fn create_post(
     let created = forums::post(&state.db.pool, thread.id)
         .await?
         .ok_or(AppError::NotFound)?;
+    let created = decorated(&state, created).await?;
     announce(&state, THREAD_CREATE, &created.thread);
     announce_post(&state, &created);
     Ok(Json(created))
@@ -499,6 +627,9 @@ pub(super) async fn apply_post_update(
         .as_deref()
         .map(|requested| validated_tags(&info, requested, &kept_moderated, moderator))
         .transpose()?;
+    if info.require_tag && !moderator && tags.as_ref().is_some_and(Vec::is_empty) {
+        return Err(tag_required());
+    }
     state.throttle(&format!("forum:{user_id}"), CHANGE_LIMIT, CHANGE_WINDOW)?;
     let changes = PostChanges {
         name: title.as_deref(),
@@ -513,6 +644,7 @@ pub(super) async fn apply_post_update(
     let updated = forums::post(&state.db.pool, current.thread.id)
         .await?
         .ok_or(AppError::NotFound)?;
+    let updated = decorated(state, updated).await?;
     if moderator && !owner {
         Audit::new(
             access.channel.guild_id,
@@ -571,6 +703,7 @@ mod tests {
             channel_id: ChannelId::from_u64(1),
             auto_archive_secs: 86_400,
             tags: vec![tag(1, false), tag(2, true), tag(3, false)],
+            require_tag: false,
         }
     }
 

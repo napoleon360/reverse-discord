@@ -26,6 +26,7 @@ pub const RECORD_SIZE: u32 = 4096;
 pub const VAPID_LIFETIME_SECS: u64 = 12 * 3_600;
 const PUBLIC_KEY_BYTES: u8 = 65;
 const ACTIVITY_INVITATION: &str = "Invitation à une activité";
+pub const SPOILER_MASK: &str = "Spoiler";
 const DELIVERY_LANES: usize = 4;
 const DROP_AFTER_FAILURES: u32 = 5;
 const KEY_INFO: &[u8] = b"WebPush: info\0";
@@ -232,6 +233,14 @@ fn link_of(delivery: &Delivery) -> String {
             ..
         } => format!("/channels/{guild_id}/{channel_id}/{}", delivery.message_id),
         Origin::Dm { dm_id, .. } => format!("/channels/@me/{dm_id}/{}", delivery.message_id),
+    }
+}
+
+pub fn masked(content: &str, spoiler: bool) -> String {
+    if spoiler {
+        SPOILER_MASK.to_string()
+    } else {
+        content.to_string()
     }
 }
 
@@ -610,5 +619,13 @@ mod tests {
         };
         let payload = payload_of(&invitation, "Alice", NotifyDecision::Normal);
         assert_eq!(payload.body, ACTIVITY_INVITATION);
+        let spoiled = Delivery {
+            content: masked("Le héros meurt à la fin", true),
+            ..invitation
+        };
+        let payload = payload_of(&spoiled, "Alice", NotifyDecision::Normal);
+        assert_eq!(payload.body, SPOILER_MASK);
+        assert!(!payload.body.contains("héros"));
+        assert_eq!(masked("Bonjour", false), "Bonjour");
     }
 }

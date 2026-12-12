@@ -523,7 +523,7 @@ class EntitySelectBuilder:
     def set_channel_types(self, *kinds: ChannelKind) -> EntitySelectBuilder:
         if self.kind != "channel_select":
             raise BuilderError("channel_types only applies to a channel menu")
-        if len(set(kinds)) != len(kinds) or any(kind not in ("text", "voice", "category", "forum", "stage") for kind in kinds):
+        if len(set(kinds)) != len(kinds) or any(kind not in ("text", "voice", "category", "forum", "stage", "media") for kind in kinds):
             raise BuilderError("channel_types lists known channel types once each")
         self.channel_types = list(kinds)
         return self

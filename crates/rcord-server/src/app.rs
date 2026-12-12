@@ -77,6 +77,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
         state.security.production,
     )?);
     state.username_cooldown_days = crate::api::username::cooldown_from_env()?;
+    state.scheduled_messages_max = crate::api::scheduled::max_from_env()?;
     if !state.mail.enabled() {
         info!("outgoing e-mail is off: password reset by e-mail is unavailable");
     }
@@ -323,6 +324,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::polls::routes())
         .merge(api::bookmarks::routes())
         .merge(api::reminders::routes())
+        .merge(api::scheduled::routes())
         .merge(api::saved_notes::routes())
         .merge(api::inbox::routes())
         .merge(api::status::routes())

@@ -120,6 +120,7 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 | `RCORD_SMTP_FROM` | vide | J55 : expéditeur, `rcord <rcord@exemple.fr>` ; obligatoire quand `RCORD_SMTP_HOST` est posé |
 | `RCORD_SMTP_TLS` | `starttls` | J55 : `starttls` ou `tls` ; `none` est refusé, le mot de passe du relais ne circule jamais en clair |
 | `RCORD_USERNAME_COOLDOWN_DAYS` | `7` | J55 : délai entre deux changements de nom d’utilisateur, de 0 à 365 jours |
+| `RCORD_SCHEDULED_MESSAGES_MAX` | `25` | J58a : messages programmés en attente par compte, de 1 à 100 ; au-delà, 400 `40134` |
 | `RCORD_DNS_RESOLVER` | vide | J46b : `ip` ou `ip:port` du résolveur DNS utilisé pour la vérification de domaine (TXT, puis A et AAAA du fichier `.well-known`) ; vide : premier `nameserver` de `/etc/resolv.conf`, sinon vérification de domaine indisponible (cas de Windows, où `tools/scripts/run-local.ps1` le pose d’après la configuration DNS du système, avec `RCORD_PUBLIC_URL=http://127.0.0.1:<port>` et une `RCORD_OAUTH_ENC_KEY` de développement gardée dans `dev-secrets.env`) |
 | `RCORD_OFFICIAL_BOT_PROVISION` | actif | J51d-1 : `0`, `false`, `off` ou `non` empêchent `rcord-server` de créer et de désigner l’application « Nex » au démarrage (section 19) |
 | `RCORD_OFFICIAL_BOT_AUTOSTART` | actif (`0` dans `rcord-server.service`) | J51d-1 : mêmes valeurs ; coupé, `rcord-server` ne lance pas Nex lui-même (sous systemd, `nex-rcord.service` s’en charge) |

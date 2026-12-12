@@ -1,4 +1,5 @@
 use crate::ids::{AttachmentId, ChannelId, Snowflake, UserId};
+use crate::rest::Attachment;
 use crate::thread::Thread;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -19,6 +20,11 @@ pub const AUTO_ARCHIVE_CHOICES: [u32; 3] = [86_400, 259_200, 604_800];
 pub const DEFAULT_AUTO_ARCHIVE_SECS: u32 = 259_200;
 pub const FORUM_POST_LOCKED_CODE: i32 = 40036;
 pub const FORUM_POST_LOCKED: &str = "this post is locked";
+pub const MEDIA_REQUIRED_CODE: i32 = 40138;
+pub const MEDIA_REQUIRED: &str = "a media channel post needs at least one image or video";
+pub const FORUM_TAG_REQUIRED_CODE: i32 = 40139;
+pub const FORUM_TAG_REQUIRED: &str = "this channel requires at least one tag on every post";
+pub const MEDIA_UNTITLED: &str = "Publication";
 pub const FORUM_DIRECT_MESSAGE: &str =
     "a forum channel takes posts: use /channels/{channel_id}/forum/posts";
 
@@ -44,12 +50,22 @@ pub struct ForumInfo {
     pub channel_id: ChannelId,
     pub auto_archive_secs: u32,
     pub tags: Vec<ForumTag>,
+    #[serde(default)]
+    pub require_tag: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateForumRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_archive_secs: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require_tag: Option<bool>,
+}
+
+impl UpdateForumRequest {
+    pub fn is_empty(&self) -> bool {
+        self.auto_archive_secs.is_none() && self.require_tag.is_none()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,10 +116,49 @@ pub struct ForumPost {
     pub preview: String,
     #[serde(default)]
     pub attachment_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<Attachment>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub media_count: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spoiler: bool,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
+pub fn is_media_type(content_type: Option<&str>) -> bool {
+    content_type.is_some_and(|kind| {
+        let kind = kind.trim().to_ascii_lowercase();
+        kind.starts_with("image/") || kind.starts_with("video/")
+    })
+}
+
+pub fn media_title(content: &str, first_file: Option<&str>) -> String {
+    let line = content
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default();
+    let base = if line.is_empty() {
+        first_file.map(str::trim).unwrap_or_default()
+    } else {
+        line
+    };
+    let cleaned: String = base.chars().filter(|c| !c.is_control()).collect();
+    let cut: String = cleaned.trim().chars().take(100).collect();
+    let cut = cut.trim().to_string();
+    if cut.is_empty() {
+        MEDIA_UNTITLED.to_string()
+    } else {
+        cut
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateForumPostRequest {
+    #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub content: String,
@@ -328,8 +383,13 @@ mod tests {
             last_activity_at: 12,
             preview: "Lisez les règles".into(),
             attachment_count: 1,
+            cover: None,
+            media_count: 0,
+            spoiler: false,
         };
         let wire = serde_json::to_value(&post).expect("post json");
+        assert!(wire.get("cover").is_none() && wire.get("media_count").is_none());
+        assert!(wire.get("spoiler").is_none());
         assert_eq!(wire["thread"]["id"], "90");
         assert_eq!(wire["tag_ids"], json!(["5"]));
         assert_eq!(wire["pinned"], true);
@@ -346,5 +406,28 @@ mod tests {
             serde_json::from_value(json!({ "emoji": null })).expect("clear emoji");
         assert_eq!(tag.emoji, Some(None));
         assert!(!tag.is_empty());
+        let forum: UpdateForumRequest =
+            serde_json::from_value(json!({ "require_tag": true })).expect("require tag");
+        assert!(!forum.is_empty() && forum.auto_archive_secs.is_none());
+        assert!(UpdateForumRequest::default().is_empty());
+    }
+
+    #[test]
+    fn media_posts_need_an_image_or_a_video_and_name_themselves() {
+        assert!(is_media_type(Some("image/png")));
+        assert!(is_media_type(Some("Video/MP4")));
+        assert!(!is_media_type(Some("audio/ogg")));
+        assert!(!is_media_type(Some("application/pdf")));
+        assert!(!is_media_type(None));
+        assert_eq!(
+            media_title("\n  Coucher de soleil \nà Brest", None),
+            "Coucher de soleil"
+        );
+        assert_eq!(media_title("  ", Some("plage.jpg")), "plage.jpg");
+        assert_eq!(media_title("", None), MEDIA_UNTITLED);
+        assert_eq!(media_title(&"a".repeat(140), None).chars().count(), 100);
+        let request: CreateForumPostRequest =
+            serde_json::from_value(json!({ "content": "" })).expect("untitled");
+        assert!(request.title.is_empty());
     }
 }

@@ -17,20 +17,23 @@ type ChannelRow = (
     i64,
     Option<i64>,
     i64,
+    i64,
 );
 
 const CHANNEL_COLUMNS: &str = "id, guild_id, name,
-     CASE WHEN EXISTS (SELECT 1 FROM forum_channels f WHERE f.channel_id = channels.id)
+     CASE WHEN EXISTS (SELECT 1 FROM forum_channels f WHERE f.channel_id = channels.id AND f.media = 1)
+          THEN 'media'
+          WHEN EXISTS (SELECT 1 FROM forum_channels f WHERE f.channel_id = channels.id)
           THEN 'forum'
           WHEN EXISTS (SELECT 1 FROM stage_channels s WHERE s.channel_id = channels.id)
           THEN 'stage' ELSE kind END,
      parent_id, position, topic, slowmode_secs, user_limit, voice_status, is_temp_voice_generator,
      (SELECT t.owner_id FROM temp_voice_channels t WHERE t.channel_id = channels.id),
-     is_announcement";
+     is_announcement, default_spoiler";
 
 fn stored_kind(kind: ChannelType) -> &'static str {
     match kind {
-        ChannelType::Forum => ChannelType::Text.as_str(),
+        ChannelType::Forum | ChannelType::Media => ChannelType::Text.as_str(),
         ChannelType::Stage => ChannelType::Voice.as_str(),
         other => other.as_str(),
     }
@@ -49,8 +52,8 @@ where
     sqlx::query(
         "INSERT INTO channels
              (id, guild_id, name, kind, parent_id, position, topic, slowmode_secs, user_limit,
-              voice_status, is_temp_voice_generator, is_announcement)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              voice_status, is_temp_voice_generator, is_announcement, default_spoiler)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(ch.id.as_u64() as i64)
     .bind(ch.guild_id.as_u64() as i64)
@@ -64,6 +67,7 @@ where
     .bind(&ch.voice_status)
     .bind(i64::from(ch.is_temp_voice_generator))
     .bind(i64::from(ch.is_announcement))
+    .bind(i64::from(ch.default_spoiler))
     .execute(executor)
     .await?;
     Ok(())
@@ -76,9 +80,10 @@ pub(crate) async fn insert_kind_rows(
 ) -> sqlx::Result<()> {
     insert_with(&mut **tx, ch).await?;
     match ch.kind {
-        ChannelType::Forum => {
-            sqlx::query("INSERT INTO forum_channels (channel_id) VALUES (?)")
+        ChannelType::Forum | ChannelType::Media => {
+            sqlx::query("INSERT INTO forum_channels (channel_id, media) VALUES (?, ?)")
                 .bind(ch.id.as_u64() as i64)
+                .bind(i64::from(ch.kind == ChannelType::Media))
                 .execute(&mut **tx)
                 .await?;
         }
@@ -95,7 +100,10 @@ pub(crate) async fn insert_kind_rows(
 }
 
 pub async fn insert(pool: &SqlitePool, ch: &Channel) -> sqlx::Result<()> {
-    if !matches!(ch.kind, ChannelType::Forum | ChannelType::Stage) {
+    if !matches!(
+        ch.kind,
+        ChannelType::Forum | ChannelType::Media | ChannelType::Stage
+    ) {
         return insert_with(pool, ch).await;
     }
     let mut tx = begin_immediate(pool).await?;
@@ -166,7 +174,7 @@ pub async fn update(pool: &SqlitePool, ch: &Channel) -> sqlx::Result<bool> {
     let updated = sqlx::query(
         "UPDATE channels
          SET name = ?, parent_id = ?, position = ?, topic = ?, slowmode_secs = ?, user_limit = ?,
-             is_temp_voice_generator = ?, is_announcement = ?
+             is_temp_voice_generator = ?, is_announcement = ?, default_spoiler = ?
          WHERE id = ? AND guild_id = ?",
     )
     .bind(&ch.name)
@@ -177,6 +185,7 @@ pub async fn update(pool: &SqlitePool, ch: &Channel) -> sqlx::Result<bool> {
     .bind(i64::from(ch.user_limit))
     .bind(i64::from(ch.is_temp_voice_generator))
     .bind(i64::from(ch.is_announcement))
+    .bind(i64::from(ch.default_spoiler))
     .bind(ch.id.as_u64() as i64)
     .bind(ch.guild_id.as_u64() as i64)
     .execute(pool)
@@ -341,6 +350,7 @@ fn map_channel(row: ChannelRow) -> Option<Channel> {
         generator,
         temp_owner,
         announcement,
+        spoiler,
     ) = row;
     Some(Channel {
         id: ChannelId::from_u64(id as u64),
@@ -356,6 +366,7 @@ fn map_channel(row: ChannelRow) -> Option<Channel> {
         is_temp_voice_generator: generator != 0,
         temp_voice_owner_id: temp_owner.map(|owner| UserId::from_u64(owner as u64)),
         is_announcement: announcement != 0,
+        default_spoiler: spoiler != 0,
         permission_overwrites: Vec::new(),
     })
 }
@@ -379,6 +390,7 @@ mod tests {
             0,
             None,
             0,
+            1,
         )
     }
 
@@ -411,7 +423,13 @@ mod tests {
             Some(ChannelType::Forum)
         );
         assert_eq!(stored_kind(ChannelType::Forum), "text");
+        assert_eq!(stored_kind(ChannelType::Media), "text");
         assert_eq!(stored_kind(ChannelType::Voice), "voice");
+        assert_eq!(
+            map_channel(row("media", None)).map(|channel| channel.kind),
+            Some(ChannelType::Media)
+        );
+        assert!(text.default_spoiler);
     }
 
     #[test]

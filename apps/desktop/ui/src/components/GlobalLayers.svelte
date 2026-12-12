@@ -15,7 +15,9 @@
     voiceTools,
   } from "../lib/panels";
   import { activityLauncher, activityStage } from "../lib/activityState";
-  import { app, closeProfile } from "../lib/store";
+  import { scheduledPanel } from "../lib/scheduledState";
+  import { app } from "../lib/store";
+  import { closeProfile } from "../lib/lateActions";
   import { nativeDialog } from "../lib/nativeDialog";
   import { closeTagCard, tagCard } from "../lib/tagCard";
   import Icon from "./Icon.svelte";
@@ -105,6 +107,19 @@
     {/if}
   {:catch}
     {@render loadFailure(() => inboxPanel.set(null))}
+  {/await}
+{/if}
+
+{#if $scheduledPanel !== null}
+  {#await import("./ScheduledDrawer.svelte") then loaded}
+    {@const ScheduledDrawer = loaded.default}
+    {#if $scheduledPanel !== null}
+      {#key $scheduledPanel}
+        <ScheduledDrawer placeId={$scheduledPanel.placeId} />
+      {/key}
+    {/if}
+  {:catch}
+    {@render loadFailure(() => scheduledPanel.set(null))}
   {/await}
 {/if}
 

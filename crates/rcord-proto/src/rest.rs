@@ -155,6 +155,7 @@ pub enum ChannelType {
     Category,
     Forum,
     Stage,
+    Media,
 }
 
 impl ChannelType {
@@ -165,6 +166,7 @@ impl ChannelType {
             Self::Category => "category",
             Self::Forum => "forum",
             Self::Stage => "stage",
+            Self::Media => "media",
         }
     }
 
@@ -175,12 +177,21 @@ impl ChannelType {
             "category" => Some(Self::Category),
             "forum" => Some(Self::Forum),
             "stage" => Some(Self::Stage),
+            "media" => Some(Self::Media),
             _ => None,
         }
     }
 
     pub const fn holds_messages(self) -> bool {
-        matches!(self, Self::Text | Self::Forum)
+        matches!(self, Self::Text | Self::Forum | Self::Media)
+    }
+
+    pub const fn holds_posts(self) -> bool {
+        matches!(self, Self::Forum | Self::Media)
+    }
+
+    pub const fn takes_spoiler_default(self) -> bool {
+        matches!(self, Self::Text | Self::Forum | Self::Media)
     }
 
     pub const fn is_voice(self) -> bool {
@@ -188,7 +199,10 @@ impl ChannelType {
     }
 
     pub const fn has_text_chat(self) -> bool {
-        matches!(self, Self::Text | Self::Forum | Self::Voice | Self::Stage)
+        matches!(
+            self,
+            Self::Text | Self::Forum | Self::Media | Self::Voice | Self::Stage
+        )
     }
 }
 
@@ -216,6 +230,8 @@ pub struct Channel {
     pub temp_voice_owner_id: Option<UserId>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_announcement: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub default_spoiler: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permission_overwrites: Vec<crate::social::PermissionOverwrite>,
 }
@@ -243,6 +259,7 @@ impl Channel {
             is_temp_voice_generator: false,
             temp_voice_owner_id: None,
             is_announcement: false,
+            default_spoiler: false,
             permission_overwrites: Vec::new(),
         }
     }
@@ -305,6 +322,8 @@ pub struct UpdateChannelRequest {
     pub is_temp_voice_generator: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_announcement: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_spoiler: Option<bool>,
 }
 
 impl UpdateChannelRequest {
@@ -317,6 +336,7 @@ impl UpdateChannelRequest {
             && self.user_limit.is_none()
             && self.is_temp_voice_generator.is_none()
             && self.is_announcement.is_none()
+            && self.default_spoiler.is_none()
     }
 
     pub fn only_owner_fields(&self) -> bool {
@@ -326,6 +346,7 @@ impl UpdateChannelRequest {
             && self.slowmode_secs.is_none()
             && self.is_temp_voice_generator.is_none()
             && self.is_announcement.is_none()
+            && self.default_spoiler.is_none()
     }
 }
 
@@ -485,6 +506,8 @@ pub struct Message {
     pub forwarded: Option<Box<crate::chat::ForwardedMessage>>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub crossposted: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub spoiler: bool,
 }
 
 impl Message {
@@ -520,6 +543,7 @@ impl Message {
             stickers: Vec::new(),
             forwarded: None,
             crossposted: false,
+            spoiler: false,
         }
     }
 }
@@ -778,9 +802,16 @@ mod tests {
             ChannelType::Category,
             ChannelType::Forum,
             ChannelType::Stage,
+            ChannelType::Media,
         ] {
             assert_eq!(ChannelType::parse(kind.as_str()), Some(kind));
         }
+        assert!(ChannelType::Media.holds_posts() && ChannelType::Forum.holds_posts());
+        assert!(!ChannelType::Text.holds_posts() && ChannelType::Media.holds_messages());
+        assert!(
+            ChannelType::Media.takes_spoiler_default()
+                && !ChannelType::Voice.takes_spoiler_default()
+        );
         assert_eq!(ChannelType::parse("announcement"), None);
         assert!(ChannelType::Forum.holds_messages() && ChannelType::Text.holds_messages());
         assert!(!ChannelType::Voice.holds_messages() && !ChannelType::Category.holds_messages());
@@ -797,6 +828,7 @@ mod tests {
         );
         let encoded = serde_json::to_value(&plain).expect("json");
         assert!(encoded.get("voice_status").is_none() && encoded.get("is_announcement").is_none());
+        assert!(encoded.get("default_spoiler").is_none());
         assert!(!plain.is_temporary());
         assert!(ChannelType::Stage.is_voice() && ChannelType::Voice.is_voice());
         assert!(!ChannelType::Text.is_voice() && !ChannelType::Forum.is_voice());

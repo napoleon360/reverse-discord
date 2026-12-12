@@ -4,7 +4,8 @@
   import type { InputProfile } from "../lib/audioPrefs";
   import { keyLabel } from "../lib/pushToTalk";
   import { replayWanted } from "../lib/replayPrefs";
-  import { app, setAudioPrefs, voiceInput } from "../lib/store";
+  import { app, voiceInput } from "../lib/store";
+  import { setAudioPrefs } from "../lib/lateActions";
   import { replayPrefs, setReplayPrefs } from "../lib/voiceExtras";
   import { noisePatch } from "../lib/voicePopover";
   import { togglePrioritySpeaking } from "../lib/prioritySpeaker";

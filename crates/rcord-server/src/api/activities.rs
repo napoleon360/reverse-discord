@@ -101,7 +101,7 @@ async fn channel_standing(
     let (required, voice) = match access.channel.kind {
         ChannelType::Text => (Permissions::SEND_MESSAGES, false),
         ChannelType::Voice | ChannelType::Stage => (Permissions::CONNECT, true),
-        ChannelType::Category | ChannelType::Forum => {
+        ChannelType::Category | ChannelType::Forum | ChannelType::Media => {
             return Err(AppError::BadRequest(NOT_AN_ACTIVITY_CHANNEL.into()))
         }
     };

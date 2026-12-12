@@ -1,0 +1,266 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { spoilerHidden } from "../src/lib/displayPrefs.ts";
+import {
+  MEDIA_FILES_MAX,
+  TAG_REQUIRED,
+  adjacentPost,
+  badgeLabel,
+  featured,
+  isGalleryKey,
+  isMediaType,
+  mediaBadges,
+  mediaDraftIssue,
+  neighbour,
+  replyWord,
+} from "../src/lib/forumView.ts";
+import type { ForumPost } from "../src/lib/forumView.ts";
+import {
+  SCHEDULE_MAX_LEAD_SECS,
+  SCHEDULE_MIN_LEAD_SECS,
+  draftRefusal,
+  failureLabel,
+  scheduleIssue,
+  schedulePresets,
+  zoneLabel,
+} from "../src/lib/scheduleTimes.ts";
+import { ordered, waiting, waitingIn } from "../src/lib/scheduledState.ts";
+import type { ScheduledMessage, ScheduledStatus } from "../src/lib/scheduledState.ts";
+
+const source = (path: string): string =>
+  readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+
+const at = (year: number, month: number, day: number, hour: number, minute = 0): number =>
+  new Date(year, month - 1, day, hour, minute, 0, 0).getTime();
+
+const local = (epochSecs: number): Date => new Date(epochSecs * 1000);
+
+function preset(nowMs: number, key: string): { label: string; at: number } {
+  const found = schedulePresets(nowMs).find((entry) => entry.key === key);
+  assert.ok(found, `preset ${key}`);
+  return found;
+}
+
+function entry(id: string, status: ScheduledStatus, sendAt: number, updatedAt: number, place: Partial<ScheduledMessage> = {}): ScheduledMessage {
+  return { id, content: "", status, send_at: sendAt, created_at: 0, updated_at: updatedAt, channel_id: "10", ...place };
+}
+
+function post(id: string, extra: Partial<ForumPost> = {}): ForumPost {
+  return {
+    thread: {
+      id,
+      guild_id: "1",
+      parent_channel_id: "2",
+      starter_message_id: `${id}0`,
+      creator_id: "3",
+      name: `Publication ${id}`,
+      archived: false,
+      message_count: 0,
+      last_message_id: null,
+      created_at: 0,
+    },
+    tag_ids: [],
+    pinned: false,
+    locked: false,
+    last_activity_at: 0,
+    preview: "",
+    attachment_count: 0,
+    ...extra,
+  } as ForumPost;
+}
+
+test("the schedule shortcuts land on local wall-clock hours", () => {
+  const saturday = at(2026, 12, 12, 14, 7);
+  const hour = preset(saturday, "hour");
+  assert.equal(hour.label, "Dans 1 h");
+  assert.equal(hour.at, Math.floor(at(2026, 12, 12, 15, 7) / 1000));
+  const evening = preset(saturday, "evening");
+  assert.equal(evening.label, "Ce soir");
+  assert.equal(local(evening.at).getHours(), 20);
+  assert.equal(local(evening.at).getDate(), 12);
+  const morning = preset(saturday, "morning");
+  assert.equal(local(morning.at).getDate(), 13);
+  assert.equal(local(morning.at).getHours(), 9);
+  const monday = preset(saturday, "monday");
+  assert.equal(local(monday.at).getDay(), 1);
+  assert.equal(local(monday.at).getDate(), 14);
+  assert.equal(local(monday.at).getHours(), 9);
+});
+
+test("after eight in the evening the evening shortcut moves to tomorrow", () => {
+  const late = at(2026, 12, 12, 21, 30);
+  const evening = preset(late, "evening");
+  assert.equal(evening.label, "Demain soir");
+  assert.equal(local(evening.at).getDate(), 13);
+  assert.equal(local(evening.at).getHours(), 20);
+  assert.equal(preset(at(2026, 12, 12, 19, 59), "evening").label, "Ce soir");
+  assert.equal(preset(at(2026, 12, 12, 20, 0), "evening").label, "Demain soir");
+});
+
+test("Monday morning keeps today only while nine o'clock is still ahead", () => {
+  const early = preset(at(2026, 12, 14, 7, 0), "monday");
+  assert.equal(local(early.at).getDate(), 14);
+  const after = preset(at(2026, 12, 14, 10, 0), "monday");
+  assert.equal(local(after.at).getDate(), 21);
+  assert.equal(local(after.at).getDay(), 1);
+});
+
+test("shortcuts survive a daylight saving change and stay inside the window", () => {
+  for (const start of [at(2026, 3, 28, 22, 0), at(2026, 10, 24, 22, 0), at(2026, 12, 31, 23, 30)]) {
+    const now = Math.floor(start / 1000);
+    for (const entry of schedulePresets(start)) {
+      assert.equal(scheduleIssue(entry.at, now), null, entry.key);
+    }
+    assert.equal(local(preset(start, "morning").at).getHours(), 9);
+    assert.equal(local(preset(start, "evening").at).getHours(), 20);
+  }
+});
+
+test("the picker refuses moments outside one minute to thirty days", () => {
+  const now = 1_800_000_000;
+  assert.equal(scheduleIssue(now + SCHEDULE_MIN_LEAD_SECS, now), null);
+  assert.equal(scheduleIssue(now + SCHEDULE_MAX_LEAD_SECS, now), null);
+  assert.match(scheduleIssue(now + 30, now) ?? "", /au moins une minute/);
+  assert.match(scheduleIssue(now + SCHEDULE_MAX_LEAD_SECS + 1, now) ?? "", /30 jours/);
+  assert.match(scheduleIssue(null, now) ?? "", /date et une heure valides/);
+  assert.match(scheduleIssue(Number.NaN, now) ?? "", /date et une heure valides/);
+});
+
+test("the timezone label names the zone and its UTC offset", () => {
+  const label = zoneLabel(at(2026, 12, 12, 12), "Europe/Paris");
+  assert.match(label, /^Europe\/Paris \(UTC[+−]\d{2}:\d{2}\)$/);
+  assert.match(zoneLabel(at(2026, 12, 12, 12), undefined), /^UTC[+−]\d{2}:\d{2}$/);
+});
+
+test("a draft is refused for scheduling with the first blocking reason", () => {
+  const clean = { ephemeral: false, command: false, uploading: false, overLimit: false, empty: false };
+  assert.equal(draftRefusal(clean), null);
+  assert.match(draftRefusal({ ...clean, ephemeral: true, empty: true }) ?? "", /éphémère/);
+  assert.match(draftRefusal({ ...clean, command: true }) ?? "", /commande/);
+  assert.match(draftRefusal({ ...clean, uploading: true }) ?? "", /fin de l'envoi des fichiers/);
+  assert.match(draftRefusal({ ...clean, overLimit: true }) ?? "", /longueur maximale/);
+  assert.match(draftRefusal({ ...clean, empty: true }) ?? "", /Écrivez un message/);
+});
+
+test("every failure reason of the server has a French explanation", () => {
+  for (const reason of ["missed", "interrupted", "unavailable", "permission", "timed_out", "screening", "dm_refused", "slowmode", "automod", "secret", "invalid", "internal"]) {
+    assert.notEqual(failureLabel(reason), "");
+  }
+  assert.match(failureLabel("missed"), /Échéance manquée/);
+  assert.equal(failureLabel("unknown"), failureLabel("internal"));
+  assert.equal(failureLabel(undefined), failureLabel("internal"));
+});
+
+test("the drawer lists waiting messages by deadline before settled ones by recency", () => {
+  const list = ordered([
+    entry("1", "sent", 100, 500),
+    entry("2", "pending", 300, 10),
+    entry("3", "failed", 100, 900),
+    entry("4", "sending", 200, 20),
+    entry("5", "canceled", 100, 100),
+  ]);
+  assert.deepEqual(list.map((item) => item.id), ["4", "2", "3", "1", "5"]);
+  assert.equal(waiting(entry("6", "sending", 0, 0)), true);
+  assert.equal(waiting(entry("7", "failed", 0, 0)), false);
+});
+
+test("the composer indicator counts only waiting messages of the open conversation", () => {
+  const list = [
+    entry("1", "pending", 100, 0, { channel_id: "10" }),
+    entry("2", "sending", 100, 0, { channel_id: "10" }),
+    entry("3", "failed", 100, 0, { channel_id: "10" }),
+    entry("4", "pending", 100, 0, { channel_id: undefined, dm_id: "20" }),
+  ];
+  assert.equal(waitingIn(list, "10"), 2);
+  assert.equal(waitingIn(list, "20"), 1);
+  assert.equal(waitingIn(list, null), 0);
+});
+
+test("a spoiler message stays veiled until revealed, unless the reader always shows spoilers", () => {
+  assert.equal(spoilerHidden(true, false, "click"), true);
+  assert.equal(spoilerHidden(true, true, "click"), false);
+  assert.equal(spoilerHidden(true, true, "hover"), false);
+  assert.equal(spoilerHidden(true, true, "never"), true);
+  assert.equal(spoilerHidden(true, false, "always"), false);
+  assert.equal(spoilerHidden(false, false, "never"), false);
+});
+
+test("previews of spoiler messages read Spoiler in excerpts, inbox and notifications", () => {
+  const store = source("../src/lib/store.ts");
+  assert.match(store, /if \("spoiler" in message && message\.spoiler === true\) \{\n    return "Spoiler";\n  \}/);
+  const guildMessage = source("../src/components/GuildMessage.svelte");
+  assert.match(guildMessage, /veiled=\{message\.spoiler === true\}/);
+  const app = source("../src/App.svelte");
+  assert.match(app, /Salon spoiler : les messages sont masqués par défaut/);
+});
+
+test("a forum or media channel survives a reload and a direct link", () => {
+  const store = source("../src/lib/store.ts");
+  assert.match(store, /function opensInPlace\(kind: ChannelKind\): boolean \{\s*return kind === "text" \|\| kind === "forum" \|\| kind === "media";/);
+  assert.match(store, /channel\.id === preferredChannelId && opensInPlace\(channel\.kind\)/);
+  assert.match(store, /channel !== undefined && opensInPlace\(channel\.kind\) && opened\.activeChannelId !== channel\.id/);
+});
+
+test("the scheduled drawer mounts the global layers on its own", () => {
+  const app = source("../src/App.svelte");
+  assert.match(app, /layersWanted = \$derived\([\s\S]*?\$scheduledPanel !== null/);
+  const layers = source("../src/components/GlobalLayers.svelte");
+  assert.match(layers, /import\("\.\/ScheduledDrawer\.svelte"\)/);
+});
+
+test("gallery tiles carry video, GIF and multi-media badges and take their name from their visible text", () => {
+  const video = post("1", { cover: { content_type: "video/mp4" } as ForumPost["cover"], media_count: 1 });
+  assert.deepEqual(mediaBadges(video), ["video"]);
+  const gif = post("2", { cover: { content_type: "image/gif" } as ForumPost["cover"], media_count: 3 });
+  assert.deepEqual(mediaBadges(gif), ["gif", "multiple"]);
+  assert.equal(badgeLabel("multiple", 3), "3 médias");
+  const still = post("3", { cover: { content_type: "image/png" } as ForumPost["cover"], media_count: 1, spoiler: true, pinned: true });
+  assert.deepEqual(mediaBadges(still), []);
+  assert.equal(replyWord(0), "réponse");
+  assert.equal(replyWord(1), "réponse");
+  assert.equal(replyWord(2), "réponses");
+  const gallery = source("../src/components/MediaGalleryView.svelte");
+  const tile = gallery.slice(gallery.indexOf('data-testid="media-tile"'), gallery.indexOf("</button>", gallery.indexOf('data-testid="media-tile"')));
+  assert.doesNotMatch(tile, /aria-label=/);
+  assert.doesNotMatch(tile, /aria-hidden="true">\s*\{#if post\.pinned\}/);
+  assert.match(tile, /<span class="sr-only">\s*\{replyWord\(post\.thread\.message_count\)\}<\/span/);
+});
+
+test("arrow keys move through the gallery grid and stop at its edges", () => {
+  assert.equal(isGalleryKey("ArrowDown"), true);
+  assert.equal(isGalleryKey("Enter"), false);
+  assert.equal(neighbour(1, "ArrowDown", 3, 7), 4);
+  assert.equal(neighbour(5, "ArrowDown", 3, 7), 6);
+  assert.equal(neighbour(1, "ArrowUp", 3, 7), 0);
+  assert.equal(neighbour(0, "ArrowLeft", 3, 7), 0);
+  assert.equal(neighbour(6, "ArrowRight", 3, 7), 6);
+  assert.equal(neighbour(3, "Home", 3, 7), 0);
+  assert.equal(neighbour(3, "End", 3, 7), 6);
+  assert.equal(neighbour(0, "End", 3, 0), -1);
+});
+
+test("pinned posts lead the gallery and the viewer steps between neighbours", () => {
+  const posts = [post("1"), post("2", { pinned: true }), post("3")];
+  const sections = featured(posts);
+  assert.deepEqual(sections.pinned.map((item) => item.thread.id), ["2"]);
+  assert.deepEqual(sections.rest.map((item) => item.thread.id), ["1", "3"]);
+  const order = [...sections.pinned, ...sections.rest];
+  assert.equal(adjacentPost(order, "1", 1)?.thread.id, "3");
+  assert.equal(adjacentPost(order, "1", -1)?.thread.id, "2");
+  assert.equal(adjacentPost(order, "3", 1), null);
+  assert.equal(adjacentPost(order, "9", 1), null);
+});
+
+test("a media post needs an image or a video and respects the channel limits", () => {
+  const image = { type: "image/png" };
+  const text = { type: "text/plain" };
+  assert.equal(isMediaType("video/webm"), true);
+  assert.equal(isMediaType("application/pdf"), false);
+  assert.match(mediaDraftIssue([text], "", 0, false) ?? "", /image ou une vidéo/);
+  assert.equal(mediaDraftIssue([image, text], "", 0, false), null);
+  assert.match(mediaDraftIssue(Array.from({ length: MEDIA_FILES_MAX + 1 }, () => image), "", 0, false) ?? "", /au plus/);
+  assert.match(mediaDraftIssue([image], "x".repeat(101), 0, false) ?? "", /titre/i);
+  assert.equal(mediaDraftIssue([image], "", 0, true), TAG_REQUIRED);
+  assert.equal(mediaDraftIssue([image], "", 1, true), null);
+});

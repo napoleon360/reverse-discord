@@ -7,7 +7,8 @@ import { avatarSource, displayName } from "./format";
 import { overlayRoster } from "./overlayModel";
 import type { OverlayLabel, OverlayParticipant } from "./overlayModel";
 import { streamerQuiet } from "./streamerMode";
-import { app, dmTitle, findUser, toggleDeafen, toggleMute, watchAlerts } from "./store";
+import { app, dmTitle, findUser, toggleDeafen, toggleMute } from "./store";
+import { watchAlerts } from "./lateActions";
 import type { AppState } from "./store";
 import { shortcutLabel } from "../overlay/view";
 

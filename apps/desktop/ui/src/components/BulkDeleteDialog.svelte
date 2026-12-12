@@ -1,7 +1,7 @@
 <script lang="ts">
   import { focusTrap } from "../lib/a11y";
   import type { Id } from "../lib/api";
-  import { bulkDeleteMessages } from "../lib/store";
+  import { bulkDeleteMessages } from "../lib/lateActions";
   import Icon from "./Icon.svelte";
 
   type Props = {

@@ -3,7 +3,7 @@
   import { focusTrap } from "../lib/a11y";
   import type { InstancePrivacy } from "../lib/api";
   import { formatDate } from "../lib/format";
-  import { fetchInstancePrivacy } from "../lib/store";
+  import { fetchInstancePrivacy } from "../lib/lateActions";
   import Icon from "./Icon.svelte";
 
   type Props = {

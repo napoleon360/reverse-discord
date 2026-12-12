@@ -107,6 +107,9 @@ fn map_post(row: PostRow) -> ForumPost {
         last_activity_at: row.12,
         preview: rcord_proto::forum::post_preview(&row.13),
         attachment_count: u32::try_from(row.14.max(0)).unwrap_or(u32::MAX),
+        cover: None,
+        media_count: 0,
+        spoiler: false,
     }
 }
 
@@ -122,20 +125,34 @@ pub async fn tags(pool: &SqlitePool, channel_id: ChannelId) -> sqlx::Result<Vec<
 }
 
 pub async fn info(pool: &SqlitePool, channel_id: ChannelId) -> sqlx::Result<Option<ForumInfo>> {
-    let found = sqlx::query_as::<_, (i64,)>(
-        "SELECT auto_archive_secs FROM forum_channels WHERE channel_id = ?",
+    let found = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT auto_archive_secs, require_tag FROM forum_channels WHERE channel_id = ?",
     )
     .bind(channel_id.as_u64() as i64)
     .fetch_optional(pool)
     .await?;
-    let Some((secs,)) = found else {
+    let Some((secs, require_tag)) = found else {
         return Ok(None);
     };
     Ok(Some(ForumInfo {
         channel_id,
         auto_archive_secs: u32::try_from(secs).unwrap_or(DEFAULT_AUTO_ARCHIVE_SECS),
         tags: tags(pool, channel_id).await?,
+        require_tag: require_tag != 0,
     }))
+}
+
+pub async fn set_require_tag(
+    pool: &SqlitePool,
+    channel_id: ChannelId,
+    required: bool,
+) -> sqlx::Result<bool> {
+    let updated = sqlx::query("UPDATE forum_channels SET require_tag = ? WHERE channel_id = ?")
+        .bind(i64::from(required))
+        .bind(channel_id.as_u64() as i64)
+        .execute(pool)
+        .await?;
+    Ok(updated.rows_affected() == 1)
 }
 
 pub async fn set_auto_archive(

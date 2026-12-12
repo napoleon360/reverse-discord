@@ -6,7 +6,8 @@ import { friendRequestFailure } from "./friendErrors";
 import { stripSilentPrefix } from "./signature";
 import { tokenizeMentions } from "./markdown";
 import type { OutboxTarget } from "./outbox";
-import { HISTORY_PAGE, SESSION_EXPIRED, app, behindPresent, claimAck, conversationAnchor, describe, describeReactors, dmWindow, embedsOf, explainWithNotice, findDmMessage, flushOutbox, isUnread, loadDmPins, markRead, openDm, outboxPending, patchDmMessage, queueMessage, readAttachments, requestAck, retryOutboxSoon, run, sessionExpired, showDirectMessage, text, upsertRelationship, withEmojiTokens } from "./store";
+import { HISTORY_PAGE, SESSION_EXPIRED, app, behindPresent, claimAck, conversationAnchor, describe, dmWindow, embedsOf, explainWithNotice, flushOutbox, isUnread, loadDmPins, markRead, openDm, outboxPending, patchDmMessage, queueMessage, readAttachments, requestAck, retryOutboxSoon, run, sessionExpired, showDirectMessage, text, upsertRelationship } from "./store";
+import { describeReactors, findDmMessage, withEmojiTokens } from "./messageActions";
 import { dmMentionDirectory } from "./deferredActions";
 import type { AppState, Attempt, Reactors } from "./store";
 

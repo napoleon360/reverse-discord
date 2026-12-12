@@ -1,4 +1,4 @@
-import type { Id, ThreadInfo } from "./api";
+import type { Attachment, Id, ThreadInfo } from "./api";
 
 export type ForumSort = "activity" | "created";
 export type ForumLayout = "cards" | "list";
@@ -12,7 +12,7 @@ export type ForumTag = {
   position: number;
 };
 
-export type ForumInfo = { channel_id: Id; auto_archive_secs: number; tags: ForumTag[] };
+export type ForumInfo = { channel_id: Id; auto_archive_secs: number; tags: ForumTag[]; require_tag?: boolean };
 
 export type ForumPost = {
   thread: ThreadInfo;
@@ -22,6 +22,9 @@ export type ForumPost = {
   last_activity_at: number;
   preview: string;
   attachment_count: number;
+  cover?: Attachment;
+  media_count?: number;
+  spoiler?: boolean;
 };
 
 export type ForumFilter = { tags: Id[]; search: string; sort: ForumSort; archived: boolean };
@@ -128,6 +131,13 @@ export function activityLabel(seconds: number, nowMs: number): string {
   return `il y a ${days} jour${days > 1 ? "s" : ""}`;
 }
 
+export const TAG_REQUIRED = "Choisissez au moins un tag : ce salon en demande un sur chaque publication.";
+
+export const FORUM_REFUSALS: Partial<Record<number, string>> = {
+  40138: "Ajoutez au moins une image ou une vidéo : c'est obligatoire dans un salon Médias.",
+  40139: TAG_REQUIRED,
+};
+
 export function postDraftIssue(title: string, content: string, files: number, tags: number): string | null {
   const trimmed = title.trim();
   if (trimmed === "") {
@@ -158,4 +168,109 @@ export function tagDraftIssue(name: string, tags: readonly ForumTag[], editing: 
 
 export function readLayout(stored: string | null): ForumLayout {
   return stored === "list" ? "list" : "cards";
+}
+
+export type MediaBadge = "video" | "gif" | "multiple";
+
+export type GalleryKey = "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown" | "Home" | "End";
+
+export const MEDIA_ACCEPT = "image/*,video/*";
+export const MEDIA_FILES_MAX = 10;
+
+const GALLERY_KEYS: readonly string[] = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"];
+
+export function isMediaType(contentType: string | null | undefined): boolean {
+  const kind = (contentType ?? "").toLowerCase();
+  return kind.startsWith("image/") || kind.startsWith("video/");
+}
+
+export function isVideo(attachment: Pick<Attachment, "content_type"> | null | undefined): boolean {
+  return (attachment?.content_type ?? "").toLowerCase().startsWith("video/");
+}
+
+export function mediaBadges(post: Pick<ForumPost, "cover" | "media_count">): MediaBadge[] {
+  const badges: MediaBadge[] = [];
+  const cover = post.cover;
+  if (isVideo(cover)) {
+    badges.push("video");
+  } else if ((cover?.content_type ?? "").toLowerCase() === "image/gif" || cover?.animated === true) {
+    badges.push("gif");
+  }
+  if ((post.media_count ?? 0) > 1) {
+    badges.push("multiple");
+  }
+  return badges;
+}
+
+export function badgeLabel(badge: MediaBadge, count: number): string {
+  if (badge === "video") {
+    return "Vidéo";
+  }
+  if (badge === "gif") {
+    return "GIF";
+  }
+  return `${count} médias`;
+}
+
+export function replyWord(count: number): string {
+  return count > 1 ? "réponses" : "réponse";
+}
+
+export function isGalleryKey(key: string): key is GalleryKey {
+  return GALLERY_KEYS.includes(key);
+}
+
+export function neighbour(index: number, key: GalleryKey, columns: number, count: number): number {
+  if (count <= 0) {
+    return -1;
+  }
+  const width = Math.max(1, Math.floor(columns));
+  const moves: Record<GalleryKey, number> = {
+    ArrowLeft: index - 1,
+    ArrowRight: index + 1,
+    ArrowUp: index - width,
+    ArrowDown: index + width,
+    Home: 0,
+    End: count - 1,
+  };
+  return Math.min(Math.max(moves[key], 0), count - 1);
+}
+
+export function adjacentPost(posts: readonly ForumPost[], threadId: Id | null, step: 1 | -1): ForumPost | null {
+  const index = posts.findIndex((post) => post.thread.id === threadId);
+  if (index < 0) {
+    return null;
+  }
+  return posts[index + step] ?? null;
+}
+
+export function featured(posts: readonly ForumPost[]): { pinned: ForumPost[]; rest: ForumPost[] } {
+  return {
+    pinned: posts.filter((post) => post.pinned),
+    rest: posts.filter((post) => !post.pinned),
+  };
+}
+
+export function mediaDraftIssue(
+  files: readonly Pick<File, "type">[],
+  title: string,
+  tags: number,
+  requireTag: boolean,
+): string | null {
+  if (!files.some((file) => isMediaType(file.type))) {
+    return "Ajoutez au moins une image ou une vidéo.";
+  }
+  if (files.length > MEDIA_FILES_MAX) {
+    return `Une publication porte au plus ${MEDIA_FILES_MAX} fichiers.`;
+  }
+  if ([...title.trim()].length > FORUM_TITLE_MAX) {
+    return `Le titre fait au plus ${FORUM_TITLE_MAX} caractères.`;
+  }
+  if (tags > FORUM_POST_TAGS_MAX) {
+    return `Une publication porte au plus ${FORUM_POST_TAGS_MAX} tags.`;
+  }
+  if (requireTag && tags === 0) {
+    return TAG_REQUIRED;
+  }
+  return null;
 }

@@ -48,6 +48,14 @@ fn shown_name(user: Option<User>) -> String {
         .unwrap_or_default()
 }
 
+fn spoiled_snapshot(content: String, spoiler: bool) -> String {
+    let trimmed = content.trim();
+    if !spoiler || trimmed.is_empty() {
+        return content;
+    }
+    format!("||{}||", trimmed.replace("||", "| |"))
+}
+
 fn nested(content: &str, forwarded: Option<&ForwardedMessage>) -> Option<ForwardedMessage> {
     forwarded.filter(|_| content.trim().is_empty()).cloned()
 }
@@ -78,11 +86,14 @@ pub(super) async fn channel_snapshot(
         message_id: message.id,
         author_id: Some(message.author_id),
         author_name: shown_name(users::find_by_id(pool, message.author_id).await?),
-        content: readable_snapshot(
-            &message.content,
-            &message.mentions,
-            &named_roles,
-            &named_channels,
+        content: spoiled_snapshot(
+            readable_snapshot(
+                &message.content,
+                &message.mentions,
+                &named_roles,
+                &named_channels,
+            ),
+            message.spoiler,
         ),
         attachment_count: message.attachments.len() as u32,
     })
@@ -109,6 +120,7 @@ async fn deliver(
     user: AuthUser,
     body: ForwardRequest,
     snapshot: ForwardedMessage,
+    spoiler: bool,
 ) -> AppResult<Json<ForwardResult>> {
     if body.attachment_ids.len() > snapshot.attachment_count as usize {
         return Err(AppError::BadRequest(
@@ -120,10 +132,16 @@ async fn deliver(
             "a forward copies at most {FORWARD_FILES_MAX} files"
         )));
     }
+    if spoiler {
+        for id in &body.attachment_ids {
+            rcord_db::repos::attachments::set_pending_spoiler(&state.db.pool, *id, user.id, true)
+                .await?;
+        }
+    }
     match (body.channel_id, body.dm_id) {
         (Some(channel_id), None) => {
             let access = channel_access(state, channel_id.as_u64(), user.id).await?;
-            if access.channel.kind == ChannelType::Forum {
+            if access.channel.kind.holds_posts() {
                 return Err(AppError::BadRequest(FORUM_DIRECT_MESSAGE.into()));
             }
             let request = CreateMessageRequest {
@@ -188,7 +206,8 @@ pub async fn from_channel(
     let mut listed = vec![source];
     hydrate(&state, &mut listed, user.id).await?;
     let snapshot = channel_snapshot(&state, access.channel.guild_id, &listed[0]).await?;
-    deliver(&state, user, body, snapshot).await
+    let spoiler = listed[0].spoiler;
+    deliver(&state, user, body, snapshot, spoiler).await
 }
 
 pub async fn from_dm(
@@ -212,7 +231,7 @@ pub async fn from_dm(
     let mut listed = vec![source];
     super::dms::hydrate(&state, &mut listed, user.id).await?;
     let snapshot = dm_snapshot(&state, &listed[0]).await?;
-    deliver(&state, user, body, snapshot).await
+    deliver(&state, user, body, snapshot, false).await
 }
 
 fn dm_label(channel: &rcord_proto::social::DmChannel, viewer: UserId) -> String {

@@ -17,10 +17,11 @@ pub(crate) type MessageRow = (
     Option<i64>,
     i32,
     Option<i64>,
+    i32,
 );
 
 pub(crate) const MESSAGE_COLUMNS: &str =
-    "id, channel_id, author_id, content, edited, reply_to, pinned, mention_everyone, embeds_suppressed, thread_id, silent, expires_at";
+    "id, channel_id, author_id, content, edited, reply_to, pinned, mention_everyone, embeds_suppressed, thread_id, silent, expires_at, spoiler";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Lane {
@@ -54,8 +55,9 @@ where
     E: Executor<'e, Database = Sqlite>,
 {
     sqlx::query(
-        "INSERT INTO messages (id, channel_id, author_id, content, reply_to, edited, mention_everyone, thread_id, silent, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO messages (id, channel_id, author_id, content, reply_to, edited, mention_everyone, thread_id, silent, expires_at, spoiler)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                 MAX(?, COALESCE((SELECT default_spoiler FROM channels WHERE id = ?), 0)))",
     )
     .bind(msg.id.as_u64() as i64)
     .bind(msg.channel_id.as_u64() as i64)
@@ -67,6 +69,8 @@ where
     .bind(msg.thread_id.map(|id| id.as_u64() as i64))
     .bind(msg.silent as i32)
     .bind(msg.expires_at)
+    .bind(msg.spoiler as i32)
+    .bind(msg.channel_id.as_u64() as i64)
     .execute(executor)
     .await?;
     Ok(())
@@ -134,6 +138,7 @@ pub async fn create(pool: &SqlitePool, draft: &NewMessage<'_>) -> sqlx::Result<b
         tx.rollback().await?;
         return Ok(false);
     }
+    attachments::follow_message_spoiler(&mut tx, msg.id).await?;
     if msg.thread_id.is_none() {
         read_states::advance_author(&mut tx, msg.channel_id, msg.author_id, msg.id).await?;
         read_states::bump_mentions(&mut tx, msg.channel_id, draft.notified).await?;
@@ -154,6 +159,24 @@ pub async fn by_ids(pool: &SqlitePool, ids: &[MessageId]) -> sqlx::Result<Vec<Me
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().map(map_message).collect())
+}
+
+pub async fn removed_in(
+    pool: &SqlitePool,
+    id: MessageId,
+    channel_id: ChannelId,
+    thread_id: Option<ThreadId>,
+) -> sqlx::Result<bool> {
+    let found: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM messages
+         WHERE id = ? AND channel_id = ? AND thread_id IS ? AND deleted = 1",
+    )
+    .bind(id.as_u64() as i64)
+    .bind(channel_id.as_u64() as i64)
+    .bind(thread_id.map(|thread| thread.as_u64() as i64))
+    .fetch_optional(pool)
+    .await?;
+    Ok(found.is_some())
 }
 
 pub async fn get(pool: &SqlitePool, id: MessageId) -> sqlx::Result<Option<Message>> {
@@ -398,6 +421,7 @@ pub(crate) fn map_message(row: MessageRow) -> Message {
         thread_id,
         silent,
         expires_at,
+        spoiler,
     ) = row;
     Message {
         edited: edited != 0,
@@ -408,6 +432,7 @@ pub(crate) fn map_message(row: MessageRow) -> Message {
         thread_id: thread_id.map(|id| ThreadId::from_u64(id as u64)),
         silent: silent != 0,
         expires_at,
+        spoiler: spoiler != 0,
         ..Message::plain(
             MessageId::from_u64(id as u64),
             ChannelId::from_u64(channel_id as u64),
@@ -446,15 +471,18 @@ mod tests {
             Some(9),
             1,
             Some(1_700_000_300),
+            1,
         ));
         assert!(message.embeds_suppressed);
+        assert!(message.spoiler);
         assert!(message.silent);
         assert_eq!(message.expires_at, Some(1_700_000_300));
         assert!(message.embeds.is_empty());
         assert_eq!(message.thread_id, Some(ThreadId::from_u64(9)));
         assert_eq!(message.thread, None);
-        let plain = map_message((5, 2, 7, "salut".into(), 0, None, 0, 0, 0, None, 0, None));
+        let plain = map_message((5, 2, 7, "salut".into(), 0, None, 0, 0, 0, None, 0, None, 0));
         assert!(!plain.embeds_suppressed);
+        assert!(!plain.spoiler);
         assert!(!plain.silent);
         assert_eq!(plain.expires_at, None);
         assert_eq!(plain.thread_id, None);

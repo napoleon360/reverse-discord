@@ -122,6 +122,15 @@ fn validated_announcement(kind: ChannelType, wanted: bool) -> AppResult<bool> {
     Ok(wanted)
 }
 
+fn validated_spoiler_default(kind: ChannelType, wanted: bool) -> AppResult<bool> {
+    if wanted && !kind.takes_spoiler_default() {
+        return Err(AppError::BadRequest(
+            "only text, forum and media channels can mask their messages by default".into(),
+        ));
+    }
+    Ok(wanted)
+}
+
 fn merged_channel(
     current: &Channel,
     siblings: &[Channel],
@@ -129,7 +138,7 @@ fn merged_channel(
 ) -> AppResult<Channel> {
     if patch.is_empty() {
         return Err(AppError::BadRequest(
-            "name, position, parent_id, topic, slowmode_secs, user_limit, is_temp_voice_generator or is_announcement is required".into(),
+            "name, position, parent_id, topic, slowmode_secs, user_limit, is_temp_voice_generator, is_announcement or default_spoiler is required".into(),
         ));
     }
     let name = match patch.name {
@@ -164,6 +173,10 @@ fn merged_channel(
         Some(wanted) => validated_announcement(current.kind, wanted)?,
         None => current.is_announcement,
     };
+    let default_spoiler = match patch.default_spoiler {
+        Some(wanted) => validated_spoiler_default(current.kind, wanted)?,
+        None => current.default_spoiler,
+    };
     Ok(Channel {
         name,
         position,
@@ -173,6 +186,7 @@ fn merged_channel(
         user_limit,
         is_temp_voice_generator,
         is_announcement,
+        default_spoiler,
         ..current.clone()
     })
 }
@@ -565,6 +579,7 @@ mod tests {
             is_temp_voice_generator: false,
             temp_voice_owner_id: None,
             is_announcement: false,
+            default_spoiler: false,
             permission_overwrites: Vec::new(),
         }
     }

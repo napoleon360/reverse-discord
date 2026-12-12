@@ -89,6 +89,11 @@
           })}
     commandGuild={channel?.guild_id ?? null}
     commandChannel={channel?.id ?? null}
+    onschedule={(content: string, attachmentIds: string[], options: SendOptions, sendAt: number) =>
+      import("../lib/scheduled")
+        .then((kit) => kit.scheduleDraft("channel", content, attachmentIds, options, sendAt))
+        .catch(() => "Programmation indisponible hors ligne : reconnectez-vous puis réessayez.")}
+    schedulePlace={channel === null || !allowed ? null : { id: channel.id, label: `#${channel.name}` }}
   />
   {#if channel !== null && slowmode > 0 && allowed}
     {#await import("./SlowmodeNotice.svelte") then loaded}

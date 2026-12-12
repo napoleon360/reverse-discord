@@ -444,5 +444,30 @@ pub async fn head(
                 created_at: gif.created_at,
             })
             .collect(),
+        scheduled_messages: super::scheduled::exported(pool, user_id)
+            .await?
+            .into_iter()
+            .map(
+                |scheduled| rcord_proto::security::ExportedScheduledMessage {
+                    id: scheduled.id,
+                    guild_id: scheduled.guild_id,
+                    channel_id: scheduled.channel_id,
+                    dm_id: scheduled.dm_id,
+                    attachment_names: scheduled
+                        .attachments
+                        .iter()
+                        .map(|stored| stored.filename.clone())
+                        .collect(),
+                    content: scheduled.content,
+                    reply_to: scheduled.reply_to,
+                    silent: scheduled.silent,
+                    send_at: scheduled.send_at,
+                    status: scheduled.status,
+                    failure: scheduled.failure,
+                    message_id: scheduled.message_id,
+                    created_at: scheduled.created_at,
+                },
+            )
+            .collect(),
     }))
 }

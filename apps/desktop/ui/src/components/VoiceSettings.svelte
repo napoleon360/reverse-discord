@@ -21,7 +21,8 @@
     isPttKey,
   } from "../lib/preferences";
   import { keyLabel, suspendPushToTalk } from "../lib/pushToTalk";
-  import { app, setAudioPrefs, updateSettings, voiceInput } from "../lib/store";
+  import { app, updateSettings, voiceInput } from "../lib/store";
+  import { setAudioPrefs } from "../lib/lateActions";
   import { changeShareProfile } from "../lib/sharedActions";
   import { testMicrophone } from "../lib/accountActions";
   import { SHARE_PROFILES } from "../lib/shareProfile";

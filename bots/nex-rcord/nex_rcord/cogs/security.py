@@ -116,7 +116,7 @@ ACTION_SLUGS: dict[str, str] = {"supprimer": "delete", "avertir": "warn", "exclu
 LIST_ACTIONS: tuple[str, ...] = ("ajouter", "retirer", "vider")
 EXEMPT_ACTIONS: tuple[str, ...] = ("ajouter", "retirer")
 YOUNG_ACTIONS: dict[str, str] = {"expulser": "kick", "quarantaine": "quarantine"}
-EXEMPT_KINDS = ("text", "forum", "category", "voice", "stage")
+EXEMPT_KINDS = ("text", "forum", "media", "category", "voice", "stage")
 ON = chr(0x2705)
 OFF = chr(0x26D4)
 WARN_MARK = chr(0x26A0) + chr(0xFE0F)
@@ -429,7 +429,7 @@ class SecurityCog:
         kept = {self.store.settings(guild_id).log_channel_id, self.security.settings(guild_id).captcha_channel_id} - {None}
         found: list[tuple[str, EveryoneRule]] = []
         for channel in channels:
-            if channel.kind not in ("text", "forum") or channel.channel_id in kept or self.store.lock_of(channel.channel_id) is not None:
+            if channel.kind not in ("text", "forum", "media") or channel.channel_id in kept or self.store.lock_of(channel.channel_id) is not None:
                 continue
             own = everyone.get(channel.channel_id)
             effective = layered(None if channel.parent_id is None else everyone.get(channel.parent_id), own)

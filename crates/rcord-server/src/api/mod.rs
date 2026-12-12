@@ -58,6 +58,7 @@ pub mod reminders;
 pub mod role_preview;
 pub mod roles;
 pub mod saved_notes;
+pub mod scheduled;
 pub mod screening;
 pub mod search;
 pub mod security;

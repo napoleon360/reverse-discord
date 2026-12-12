@@ -109,6 +109,12 @@ class ErrorCodes:
     HANDLE_INVALID = 40131
     HANDLE_UNRESOLVED = 40132
     CLAIM_INVALID = 40133
+    SCHEDULED_LIMIT = 40134
+    SCHEDULED_WINDOW = 40135
+    SCHEDULED_SECRET = 40136
+    SCHEDULED_SETTLED = 40137
+    MEDIA_REQUIRED = 40138
+    FORUM_TAG_REQUIRED = 40139
     INTERNAL = 50000
     UNAVAILABLE = 50003
     HASHING_BUSY = 50004
@@ -222,6 +228,12 @@ ERROR_EXPLANATIONS: dict[int, str] = {
     40131: "the Bluesky handle is not valid",
     40132: "the Bluesky account could not be resolved",
     40133: "the connection code is not valid",
+    40134: "too many messages are already scheduled",
+    40135: "a scheduled message is sent between one minute and thirty days from now",
+    40136: "a message cannot be scheduled in an end-to-end encrypted conversation",
+    40137: "this scheduled message was already sent, canceled or is being sent",
+    40138: "a post in a media channel needs at least one image or video",
+    40139: "this forum asks for at least one tag on each post",
     50000: "the server failed: see its logs",
     50003: "the service is unavailable: retry later",
     50004: "authentication is busy: retry in a few seconds",

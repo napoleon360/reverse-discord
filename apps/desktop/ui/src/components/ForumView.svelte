@@ -3,24 +3,23 @@
   import type { Id } from "../lib/api";
   import { displayName } from "../lib/format";
   import {
-    AUTO_ARCHIVE_CHOICES,
     FORUM_POST_TAGS_MAX,
     FORUM_SORTS,
-    FORUM_TAG_MAX,
     FORUM_TITLE_MAX,
     LAYOUT_KEY,
+    TAG_REQUIRED,
     activityLabel,
     postDraftIssue,
     readLayout,
-    tagDraftIssue,
     toggleTag,
   } from "../lib/forumView";
   import type { ForumLayout, ForumPost, ForumSort, ForumTag } from "../lib/forumView";
-  import { createPost, deleteTag, forum, loadPosts, openForum, saveTag, setAutoArchive, setFilter, updatePost } from "../lib/forum";
+  import { createPost, forum, loadPosts, openForum, setFilter, updatePost } from "../lib/forum";
   import { threadPanel } from "../lib/panels";
   import { MANAGE_CHANNELS, MANAGE_MESSAGES, SEND_MESSAGES, grants } from "../lib/permissions";
   import { replyLabel } from "../lib/socialView";
   import { app, findUser, timeoutEnd } from "../lib/store";
+  import ForumManagePanel from "./ForumManagePanel.svelte";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
   import TimeoutBanner from "./TimeoutBanner.svelte";
@@ -39,10 +38,6 @@
   let files = $state<File[]>([]);
   let busy = $state(false);
   let issue = $state<string | null>(null);
-  let tagName = $state("");
-  let tagEmoji = $state("");
-  let tagModerated = $state(false);
-  let editingTag = $state<Id | null>(null);
   let now = $state(Date.now());
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -102,7 +97,9 @@
 
   async function publish(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    issue = postDraftIssue(title, content, files.length, chosenTags.length);
+    issue =
+      postDraftIssue(title, content, files.length, chosenTags.length) ??
+      ($forum.info?.require_tag === true && chosenTags.length === 0 ? TAG_REQUIRED : null);
     if (issue !== null || busy) {
       return;
     }
@@ -116,25 +113,6 @@
       chosenTags = [];
       files = [];
       open(created);
-    }
-  }
-
-  function editTag(tag: ForumTag | null): void {
-    editingTag = tag?.id ?? null;
-    tagName = tag?.name ?? "";
-    tagEmoji = tag?.emoji ?? "";
-    tagModerated = tag?.moderated ?? false;
-    issue = null;
-  }
-
-  async function submitTag(event: SubmitEvent): Promise<void> {
-    event.preventDefault();
-    issue = tagDraftIssue(tagName, tags, editingTag);
-    if (issue !== null) {
-      return;
-    }
-    if (await saveTag(channelId, editingTag, { name: tagName, emoji: tagEmoji, moderated: tagModerated })) {
-      editTag(null);
     }
   }
 </script>
@@ -230,52 +208,7 @@
   </div>
 
   {#if managing && canManage}
-    <div class="panel ui-glass" data-testid="forum-tags-panel">
-      <form class="tag-form" onsubmit={submitTag}>
-        <input class="ui-field emoji" type="text" maxlength="32" placeholder="🙂" aria-label="Emoji du tag" bind:value={tagEmoji} />
-        <input
-          class="ui-field"
-          type="text"
-          maxlength={FORUM_TAG_MAX}
-          placeholder="Nom du tag"
-          aria-label="Nom du tag"
-          data-testid="forum-tag-name"
-          bind:value={tagName}
-        />
-        <label class="check">
-          <input type="checkbox" bind:checked={tagModerated} data-testid="forum-tag-moderated" />
-          Modérateurs uniquement
-        </label>
-        <button type="submit" class="button-primary ui-compact" data-testid="forum-tag-save">
-          {editingTag === null ? "Ajouter" : "Enregistrer"}
-        </button>
-        {#if editingTag !== null}
-          <button type="button" class="button-quiet ui-compact" onclick={() => editTag(null)}>Annuler</button>
-        {/if}
-      </form>
-      <ul class="tag-list">
-        {#each tags as tag (tag.id)}
-          <li>
-            <span>{tag.emoji ?? ""} {tag.name}{tag.moderated ? " · modérateurs" : ""}</span>
-            <button type="button" class="icon-button small" title="Modifier" aria-label={`Modifier ${tag.name}`} onclick={() => editTag(tag)}>
-              <Icon name="pencil" size={14} />
-            </button>
-            <button type="button" class="icon-button small" title="Supprimer" aria-label={`Supprimer ${tag.name}`} onclick={() => void deleteTag(channelId, tag.id)}>
-              <Icon name="trash" size={14} />
-            </button>
-          </li>
-        {/each}
-      </ul>
-      <label class="ui-form-label">
-        Archivage après inactivité
-        <RcordSelect
-          testid="forum-auto-archive"
-          value={String($forum.info?.auto_archive_secs ?? 259_200)}
-          options={AUTO_ARCHIVE_CHOICES.map((choice) => ({ value: String(choice.value), label: choice.label }))}
-          onchange={(value: string) => void setAutoArchive(channelId, Number(value))}
-        />
-      </label>
-    </div>
+    <ForumManagePanel {channelId} info={$forum.info} noun="post" />
   {/if}
 
   {#if composing}
@@ -468,38 +401,6 @@
     gap: 8px;
     padding: 12px;
     border-radius: var(--radius-lg);
-  }
-  .tag-form {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    align-items: center;
-  }
-  .tag-form .emoji {
-    width: 3.5rem;
-  }
-  .check {
-    display: inline-flex;
-    gap: 6px;
-    align-items: center;
-    color: var(--text-muted);
-    font-size: 0.8125rem;
-  }
-  .tag-list {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .tag-list li {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-  }
-  .tag-list li span {
-    flex: 1;
   }
   .actions {
     display: flex;

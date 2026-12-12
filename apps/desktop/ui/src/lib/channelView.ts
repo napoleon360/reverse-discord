@@ -19,6 +19,9 @@ export function channelGlyph(channel: ChannelShape): IconName {
   if (channel.kind === "forum") {
     return "forum";
   }
+  if (channel.kind === "media") {
+    return "image";
+  }
   return channel.is_announcement === true ? "megaphone" : "hash";
 }
 

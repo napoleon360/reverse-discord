@@ -59,7 +59,7 @@ export interface Guild {
   banner_url?: string | null;
 }
 
-export type ChannelKind = "text" | "voice" | "category" | "forum" | "stage";
+export type ChannelKind = "text" | "voice" | "category" | "forum" | "stage" | "media";
 
 export interface Channel {
   id: Snowflake;

@@ -26,6 +26,7 @@ type HitRow = (
     Option<i64>,
     i32,
     Option<i64>,
+    i32,
     f64,
 );
 type DmHitRow = (
@@ -45,7 +46,7 @@ type DmHitRow = (
 
 const MESSAGE_FIELDS: &str =
     "m.id, m.channel_id, m.author_id, m.content, m.edited, m.reply_to, m.pinned,
-            m.mention_everyone, m.embeds_suppressed, m.thread_id, m.silent, m.expires_at";
+            m.mention_everyone, m.embeds_suppressed, m.thread_id, m.silent, m.expires_at, m.spoiler";
 const DM_MESSAGE_FIELDS: &str =
     "m.id, m.dm_id, m.author_id, m.content, m.edited, m.reply_to_id, m.pinned,
             m.mention_everyone, m.embeds_suppressed, m.silent, m.expires_at";
@@ -280,11 +281,12 @@ pub async fn filtered_messages(
                 thread_id,
                 silent,
                 expires_at,
+                spoiler,
                 relevance,
             )| {
                 let message = map_message((
                     id, channel_id, author_id, content, edited, reply_to, pinned, everyone,
-                    suppressed, thread_id, silent, expires_at,
+                    suppressed, thread_id, silent, expires_at, spoiler,
                 ));
                 (message, score(relevance))
             },

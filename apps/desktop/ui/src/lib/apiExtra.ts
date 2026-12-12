@@ -1,5 +1,5 @@
-import { UnreachableError, baseUrl, idSegment, isId, me, memberPath, readPrivacy, request, shaped, toApiError, token } from "./api";
-import type { AdminGuild, AdminOverview, AdminUser, Attachment, AuditLogPage, AuditLogQuery, Bookmark, Channel, ChannelKind, ChannelOverwrite, ChannelPatch, CustomEmoji, DmMessage, DmSearchResults, Guild, GuildArtwork, GuildBan, GuildMemberProfile, GuildPatch, GuildProfilePatch, GuildSound, GuildTemplate, Id, InstanceInvite, InstancePrivacy, InstanceSettings, InstanceSettingsPatch, Invite, InviteInfo, InvitePreview, MemberUpdate, OverwriteTarget, Poll, PollTarget, ProfilePatch, ReactionSummary, ReactionUsers, Relationship, Report, ReportRequest, ReportStatus, Role, RoleSpec, SearchFilters, SearchSort, SessionInfo, StatusUpdate, User } from "./api";
+import { UnreachableError, baseUrl, hooks, idSegment, isId, me, memberPath, normalizeBaseUrl, reactionPath, readPrivacy, request, shaped, toApiError, token } from "./api";
+import type { AdminGuild, AdminOverview, AdminUser, AdminUserPatch, Attachment, AuditLogPage, AuditLogQuery, BackupReport, Bookmark, BulkDeleteResult, Channel, ChannelKind, ChannelOverwrite, ChannelPatch, CustomEmoji, DmMessage, DmSearchResults, Guild, GuildArtwork, GuildBan, GuildMemberProfile, GuildPatch, GuildProfilePatch, GuildSound, GuildTemplate, Id, InstanceInvite, InstancePrivacy, InstanceSettings, InstanceSettingsPatch, Invite, InviteInfo, InvitePreview, MemberUpdate, Message, OverwriteTarget, Poll, PollTarget, ProfilePatch, PurgeReport, ReactionSummary, ReactionUsers, Relationship, Report, ReportRequest, ReportStatus, RevokedSessions, Role, RoleSpec, SearchFilters, SearchResults, SearchSort, SessionInfo, SoundboardEvent, SoundboardPlay, StatusUpdate, TotpBackupCodes, TotpEnabled, TotpSetup, TotpStatus, User } from "./api";
 
 export const EMOJI_MAX_BYTES = 2 * 1024 * 1024;
 
@@ -564,4 +564,214 @@ export function listAdminGuilds(): Promise<AdminGuild[]> {
 
 export function listAdminReports(status: ReportStatus | null): Promise<Report[]> {
   return request<Report[]>("GET", `/admin/reports${statusQuery(status)}`);
+}
+
+export function searchMessages(
+  guildId: Id,
+  options: {
+    query: string;
+    channelId?: Id | null;
+    sort?: SearchSort;
+    limit?: number;
+    offset?: number;
+    filters?: SearchFilters;
+  },
+): Promise<SearchResults> {
+  const query = new URLSearchParams({
+    ...options.filters,
+    q: options.query,
+    sort: options.sort ?? "relevance",
+    limit: String(options.limit ?? 25),
+    offset: String(options.offset ?? 0),
+  });
+  if (options.channelId) {
+    query.set("channel_id", idSegment(options.channelId));
+  }
+  return request<SearchResults>("GET", `/guilds/${idSegment(guildId)}/search?${query}`);
+}
+
+export async function soundAudio(guildId: Id, soundId: Id): Promise<ArrayBuffer> {
+  const headers: Record<string, string> = {};
+  if (token) {
+    headers["authorization"] = `Bearer ${token}`;
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}/api/v1/guilds/${idSegment(guildId)}/sounds/${idSegment(soundId)}/audio`, {
+      method: "GET",
+      headers,
+    });
+  } catch (failure) {
+    throw new UnreachableError(failure);
+  }
+  if (!response.ok) {
+    throw toApiError(response.status, await response.text());
+  }
+  return response.arrayBuffer();
+}
+
+export async function fetchInstancePrivacy(serverUrl: string): Promise<InstancePrivacy> {
+  const response = await fetch(`${normalizeBaseUrl(serverUrl)}/api/v1/instance/privacy`);
+  const text = await response.text();
+  if (!response.ok) {
+    throw toApiError(response.status, text);
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    throw new Error("Réponse du serveur illisible");
+  }
+  return readPrivacy(payload);
+}
+
+export function createAdminInvite(
+  options: { maxUses?: number; ttlSecs?: number } = {},
+): Promise<InstanceInvite> {
+  const body: Record<string, number> = {};
+  if (options.maxUses !== undefined) {
+    body.max_uses = options.maxUses;
+  }
+  if (options.ttlSecs !== undefined) {
+    body.ttl_secs = options.ttlSecs;
+  }
+  return request<InstanceInvite>("POST", "/admin/invites", body);
+}
+
+export function setMemberRole(
+  guildId: Id,
+  userId: Id,
+  roleId: Id,
+  assigned: boolean,
+): Promise<void> {
+  const member = `/guilds/${idSegment(guildId)}/members/${idSegment(userId)}`;
+  return request<void>(assigned ? "PUT" : "DELETE", `${member}/roles/${idSegment(roleId)}`);
+}
+
+export function editMessage(
+  channelId: Id,
+  messageId: Id,
+  content: string,
+): Promise<Message | undefined> {
+  const path = `/channels/${idSegment(channelId)}/messages/${idSegment(messageId)}`;
+  return request<Message | undefined>("PATCH", path, { content });
+}
+
+export function bulkDeleteMessages(channelId: Id, messageIds: Id[]): Promise<BulkDeleteResult> {
+  const path = `/channels/${idSegment(channelId)}/messages/bulk-delete`;
+  return request<BulkDeleteResult>("POST", path, { messages: messageIds.map(idSegment) });
+}
+
+export function suppressEmbeds(channelId: Id, messageId: Id): Promise<Message | undefined> {
+  const path = `/channels/${idSegment(channelId)}/messages/${idSegment(messageId)}`;
+  return request<Message | undefined>("PATCH", path, { suppress_embeds: true });
+}
+
+export function playSoundboard(play: SoundboardPlay): Promise<SoundboardEvent> {
+  const body = "sound_id" in play ? { sound_id: idSegment(play.sound_id) } : { builtin: play.builtin };
+  return request<SoundboardEvent>("POST", "/voice/soundboard", body);
+}
+
+export function suppressDmEmbeds(dmId: Id, messageId: Id): Promise<DmMessage | undefined> {
+  const path = `/dms/${idSegment(dmId)}/messages/${idSegment(messageId)}`;
+  return request<DmMessage | undefined>("PATCH", path, { suppress_embeds: true });
+}
+
+export function changePassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<RevokedSessions> {
+  return request<RevokedSessions>("POST", "/auth/password", {
+    current_password: currentPassword,
+    new_password: newPassword,
+  });
+}
+
+export function listAttachments(channelId: Id, messageId: Id): Promise<Attachment[]> {
+  const path = `/channels/${idSegment(channelId)}/messages/${idSegment(messageId)}/attachments`;
+  return request<Attachment[]>("GET", path);
+}
+
+export function setPinned(channelId: Id, messageId: Id, pinned: boolean): Promise<void> {
+  const path = `/channels/${idSegment(channelId)}/pins/${idSegment(messageId)}`;
+  return request<void>(pinned ? "PUT" : "DELETE", path);
+}
+
+export function resetAdminUserPassword(userId: Id, newPassword: string): Promise<RevokedSessions> {
+  return request<RevokedSessions>("POST", `/admin/users/${idSegment(userId)}/password`, {
+    new_password: newPassword,
+  });
+}
+
+export function deleteMessage(channelId: Id, messageId: Id): Promise<void> {
+  const path = `/channels/${idSegment(channelId)}/messages/${idSegment(messageId)}`;
+  return request<void>("DELETE", path);
+}
+
+export function listReactionUsers(
+  channelId: Id,
+  messageId: Id,
+  emoji: string,
+): Promise<ReactionUsers> {
+  return request<ReactionUsers>("GET", reactionPath(channelId, messageId, emoji));
+}
+
+export function regenerateBackupCodes(password: string, code: string): Promise<TotpBackupCodes> {
+  return request<TotpBackupCodes>("POST", "/auth/totp/backup-codes", { password, code });
+}
+
+export function revokeAdminUserSessions(userId: Id): Promise<RevokedSessions> {
+  return request<RevokedSessions>("POST", `/admin/users/${idSegment(userId)}/revoke-sessions`);
+}
+
+export function updateAdminUser(userId: Id, patch: AdminUserPatch): Promise<AdminUser> {
+  return request<AdminUser>("PATCH", `/admin/users/${idSegment(userId)}`, patch);
+}
+
+export function disableTotp(password: string, code: string): Promise<TotpStatus> {
+  return request<TotpStatus>("POST", "/auth/totp/disable", { password, code });
+}
+
+export function revokeSession(sessionId: Id): Promise<RevokedSessions> {
+  return request<RevokedSessions>("DELETE", `/auth/sessions/${idSegment(sessionId)}`);
+}
+
+export function revokeAdminInvite(code: string): Promise<void> {
+  return request<void>("DELETE", `/admin/invites/${encodeURIComponent(code)}`);
+}
+
+export function declineDmCall(dmId: Id): Promise<unknown> {
+  return request<unknown>("POST", `/dms/${idSegment(dmId)}/call/decline`, {});
+}
+
+export function setupTotp(password: string): Promise<TotpSetup> {
+  return request<TotpSetup>("POST", "/auth/totp/setup", { password });
+}
+
+export function deleteAdminGuild(guildId: Id): Promise<void> {
+  return request<void>("DELETE", `/admin/guilds/${idSegment(guildId)}`);
+}
+
+export function enableTotp(code: string): Promise<TotpEnabled> {
+  return request<TotpEnabled>("POST", "/auth/totp/enable", { code });
+}
+
+export function ringDmCall(dmId: Id): Promise<unknown> {
+  return request<unknown>("POST", `/dms/${idSegment(dmId)}/call/ring`, {});
+}
+
+export function revokeOtherSessions(): Promise<RevokedSessions> {
+  return request<RevokedSessions>("DELETE", "/auth/sessions");
+}
+
+export function backupInstance(): Promise<BackupReport> {
+  return request<BackupReport>("POST", "/admin/backup");
+}
+
+export function purgeInstance(): Promise<PurgeReport> {
+  return request<PurgeReport>("POST", "/admin/purge");
+}
+
+export async function elevate(): Promise<boolean> {
+  return (await hooks.sudo?.()) ?? false;
 }

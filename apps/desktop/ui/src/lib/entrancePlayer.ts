@@ -1,4 +1,4 @@
-import { soundAudio } from "./api";
+import { soundAudio } from "./apiExtra";
 import type { EntranceCue } from "./entranceGate";
 import { SOUND_MAX_SECONDS, builtinBuffer, soundBuffer } from "./soundboard";
 

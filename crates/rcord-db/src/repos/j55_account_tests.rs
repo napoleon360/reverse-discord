@@ -119,7 +119,7 @@ async fn migration_0056_keeps_accounts_and_notes_and_bounds_the_new_tables() {
     let directory = scratch("migration");
     let db = migrated_from_0055(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 58);
+    assert_eq!(crate::pool::latest_migration(), 59);
     let state = emails::state(pool, ALICE).await.expect("state");
     assert_eq!(state, emails::EmailState::default());
     let note = super::notes::get(pool, ALICE, BOB).await.expect("note");
