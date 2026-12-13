@@ -125,3 +125,16 @@ Fiche de référence écrite avant l’intégration. Discord ne propose plus de 
 | 9.2 | Mode réduit | vignette (ordinateur) et bandeau (téléphone) de J52 | identique |
 | 9.3 | Mobile | toile 16:9 pleine largeur, outils sur plusieurs lignes au-dessus, fil de devinettes sous la toile ; quiz en quatre tuiles empilées | adapté à rcord : la toile garde les proportions de l’ordinateur pour que le dessin soit le même pour tous |
 | 9.4 | Mode streamer | aucune donnée privée dans l’état public | identique |
+
+## 10. Salle d’attente refondue (J58-HS-a)
+
+Sources : `https://docs.discord.com/developers/activities/design-patterns` ; Gartic Phone sépare « Presets » et « Custom settings » (`https://medium.com/gartic/unlocking-gartic-phone-how-to-fully-customize-your-gartic-phone-match-3c3d67f418de`).
+
+| # | Référence | rcord | Marque |
+| --- | --- | --- | --- |
+| 10.1 | Discord (design patterns) : comment jouer, sans encombrer | en-tête avec emblème et badges, « Les règles en trois étapes » repliables | identique |
+| 10.2 | Gartic Phone : préréglages | Sketch & Guess : Express (2 manches, 60 s), Classique (3 manches, 75 s), Marathon (5 manches, 90 s) ; Quiz : Express (5 questions, 15 s), Classique (10, 20 s), Marathon (20, 20 s) ; « Personnalisé » sinon | identique |
+| 10.3 | Skribbl.io : réglages en listes déroulantes | pastilles segmentées pour 2 à 5 choix, sélecteur rcord au-delà (paquet de mots) | adapté à rcord : composants de la charte, aucun contrôle natif |
+| 10.4 | Kahoot : choix des thèmes | catégories du Quiz en puces cochables, source des questions en pastilles | identique |
+| 10.5 | État « prêt » | « Je suis prêt », pastille animée, compteur ; jamais bloquant | adapté à rcord : signal social |
+| 10.6 | Mobile 390×844 | cartes empilées, pied d’action fixe | identique |

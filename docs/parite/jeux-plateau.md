@@ -8,6 +8,7 @@ Fiche de référence construite avant l’intégration, à partir de la document
 - Chess.com : `support.chess.com/en/articles/8584509` (cadences), `8572743` (nulles), `8557986` (temps écoulé et matériel insuffisant), `8562432` (coups anticipés), `8594400` (reprise de coup), `8609759` (annulation de partie), `8593801` (abandon par déconnexion), `8568781` (flèches et cases marquées : Maj vert, Alt bleu, Ctrl jaune ; une version de l’article donne Ctrl rouge), `8705305` (PGN), `8614003` (réglages de partie en direct), `8609779` (lancer une partie), `support.chess.com/article/1304` (choix de la couleur), `support.chess.com/article/704` (plateau et pièces), `www.chess.com/terms/chess-time-controls`, `www.chess.com/terms/draw-chess`, `www.chess.com/article/view/an-introduction-to-chess-clocks`.
 - FIDE : Laws of Chess, `https://handbook.fide.com/chapter/E012023` (articles 3.7, 3.8, 5.2.2, 6.9, 9.2, 9.3, 9.6).
 - Validation du générateur : `https://www.chessprogramming.org/Perft_Results`.
+- Salle d’attente (J58-HS-a) : `https://docs.discord.com/developers/activities/design-patterns` (consignes de jeu courtes, invitation quand il manque un adversaire, clavier sans piège, Échap ferme une fenêtre de l’Activité, couleurs contrastées jamais seules, zone sûre sur téléphone ; ni préréglage ni état « prêt » dans la page) ; Gartic Phone sépare « Presets » et « Custom settings » dans sa salle d’attente (`https://medium.com/gartic/unlocking-gartic-phone-how-to-fully-customize-your-gartic-phone-match-3c3d67f418de`).
 - Puissance 4 : règles Hasbro (`instructions.hasbro.com`, notices A5640 et 01081), `https://en.wikipedia.org/wiki/Connect_Four`, pendules de Board Game Arena (`en.doc.boardgamearena.com/Game_clock`).
 
 ## 1. Points d’entrée et accès
@@ -161,3 +162,18 @@ Sources ajoutées : `support.chess.com/en/articles/8614091` (jouer contre les bo
 | 11.10 | Spectateurs | un spectateur peut regarder une partie contre un bot | identique |
 | 11.11 | Puissance 4 contre l’ordinateur | quatre niveaux : Facile, Moyen, Difficile, Maître | adapté à rcord : référence Board Game Arena et applications Hasbro |
 | 11.12 | Stockfish en panne en cours de partie | une seconde tentative, puis la partie est annulée (« le moteur du bot n’a pas répondu »), sans fiche de score | adapté à rcord : jamais de coup maison à la place d’un palier Stockfish |
+
+## 12. Salle d’attente refondue (J58-HS-a)
+
+| # | Référence | rcord | Marque |
+| --- | --- | --- | --- |
+| 12.1 | Discord (design patterns) : comment jouer, sans encombrer | en-tête avec l’emblème du jeu, badges (2 joueurs, solo contre un bot possible, cadence ou temps par coup) et « Les règles en trois étapes » repliables, illustrées | identique |
+| 12.2 | Gartic Phone : préréglages à côté des réglages libres | Échecs : Express (Blitz 3+2), Classique (Rapide 10+0), Match (10+5 au meilleur des 3), Amicale (sans pendule, reprise de coup) ; Puissance 4 : Express (15 s), Classique (30 s), Match (au meilleur des 3), Détente (sans limite) ; « Personnalisé » s’allume dès qu’un réglage s’en écarte | identique |
+| 12.3 | Chess.com : cadences rangées par famille | familles Bullet, Blitz, Rapide, Amicale, Personnalisée en pastilles, puis les cadences de la famille ; forme libre (minutes et incrément) sous « Personnalisée » | identique |
+| 12.4 | Choix de l’adversaire, du format, de la couleur, du premier joueur | pastilles segmentées au clavier (flèches, Début, Fin) | identique |
+| 12.5 | Niveau du bot | Puissance 4 : quatre pastilles ; Échecs : sept niveaux dans un sélecteur rcord, les paliers Stockfish indisponibles grisés avec leur raison | identique |
+| 12.6 | Thème du plateau | pastilles avec aperçu des deux couleurs de cases | identique |
+| 12.7 | État « prêt » (absent de la page Discord) | « Je suis prêt » sur votre ligne, pastille animée, compteur ; jamais bloquant pour l’hôte | adapté à rcord : signal social sans figer une partie |
+| 12.8 | Pied d’action | récapitulatif (« 10 min + 0 s (Rapide) · Partie unique · à deux joueurs ») et bouton principal fixés en bas, raison du blocage affichée à côté | identique |
+| 12.9 | Mobile 390×844 | cartes empilées, pied fixe, cibles de 44 px | identique |
+| 12.10 | Contrôles du navigateur | aucun `select`, case à cocher, bouton radio ni champ numérique natif dans les jeux, le lanceur et la scène | adapté à rcord : composants de la charte, mêmes dans les six thèmes |

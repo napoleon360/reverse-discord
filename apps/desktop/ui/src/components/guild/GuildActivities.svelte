@@ -6,6 +6,7 @@
   import { RANKED_GAMES, STATS_UPDATE_EVENT } from "../../lib/activityStatsView";
   import { onDispatch } from "../../lib/panels";
   import { app } from "../../lib/store";
+  import RcordSelect from "../RcordSelect.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
   import TwoStepButton from "../activities/TwoStepButton.svelte";
 
@@ -111,13 +112,14 @@
       <h3 id="guild-activities-reset" class="ui-label">Remettre à zéro</h3>
       <p class="ui-hint">Efface définitivement les victoires, parties et records enregistrés. Cette action est inscrite au journal d'audit.</p>
       <div class="row">
-        <label class="sr-only" for="guild-activities-game">Jeu à remettre à zéro</label>
-        <select id="guild-activities-game" bind:value={target} disabled={busy} data-testid="guild-activities-game">
-          <option value="">Tous les jeux</option>
-          {#each RANKED_GAMES as game (game.id)}
-            <option value={game.id}>{game.name}</option>
-          {/each}
-        </select>
+        <RcordSelect
+          id="guild-activities-game"
+          bind:value={target}
+          options={[{ value: "", label: "Tous les jeux" }, ...RANKED_GAMES.map((game) => ({ value: game.id, label: game.name }))]}
+          label="Jeu à remettre à zéro"
+          disabled={busy}
+          testid="guild-activities-game"
+        />
         <TwoStepButton
           label="Remettre à zéro"
           confirmLabel={`Effacer ${targetName}`}

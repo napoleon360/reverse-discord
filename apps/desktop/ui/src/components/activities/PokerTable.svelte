@@ -23,9 +23,10 @@
     compact: boolean;
     remainingMs: number | null;
     turnMs: number;
+    pill: { text: string; key: string; improved: boolean } | null;
   };
 
-  let { board, you, nameOf, fourColor, compact, remainingMs, turnMs }: Props = $props();
+  let { board, you, nameOf, fourColor, compact, remainingMs, turnMs, pill }: Props = $props();
 
   let width = $state(0);
   let height = $state(0);
@@ -194,6 +195,11 @@
                 <span class={`state ${state.tone}`}>{state.text}</span>
               {/if}
             </span>
+            {#if self && pill !== null && made === null}
+              {#key pill.key}
+                <span class="track" class:improved={pill.improved} data-testid="poker-track-pill">{pill.text}</span>
+              {/key}
+            {/if}
             {#if made !== null}
               <span class="made" data-testid="poker-made">{made.label}</span>
             {:else if result !== null && result.mucked.includes(seat.seat)}
@@ -237,6 +243,11 @@
   @media (max-width: 767px) {
     .table:not(.compact) {
       min-height: 500px;
+    }
+  }
+  @media (min-width: 768px) and (max-height: 760px) {
+    .table:not(.compact) {
+      min-height: 300px;
     }
   }
   .felt,
@@ -448,6 +459,37 @@
   .made {
     color: var(--rcord-text-accent);
   }
+  .track {
+    align-self: flex-start;
+    max-width: 100%;
+    margin-top: 2px;
+    padding: 0 6px;
+    border: 1px solid var(--rcord-poker-gold);
+    border-radius: var(--rcord-radius-pill);
+    background-color: var(--rcord-poker-plaque);
+    color: var(--rcord-poker-text);
+    font-size: var(--rcord-font-size-2xs);
+    font-weight: var(--rcord-font-weight-semibold);
+    line-height: 1.5;
+    overflow-wrap: break-word;
+  }
+  .track.improved {
+    animation: track-glow 900ms var(--rcord-ease);
+  }
+  @keyframes track-glow {
+    0% {
+      box-shadow: 0 0 0 0 var(--rcord-poker-gold);
+      transform: scale(0.96);
+    }
+    40% {
+      box-shadow: 0 0 0 4px transparent;
+      transform: scale(1.04);
+    }
+    100% {
+      box-shadow: 0 0 0 0 transparent;
+      transform: none;
+    }
+  }
   .position {
     display: inline-flex;
     flex: none;
@@ -562,7 +604,8 @@
   @media (prefers-reduced-motion: reduce) {
     .result li,
     .won,
-    .bet {
+    .bet,
+    .track.improved {
       animation: none;
     }
     .plate,

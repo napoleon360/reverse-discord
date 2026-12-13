@@ -9,12 +9,15 @@
   import type { SoundId } from "../../lib/audio/soundManifest";
   import { countdown, describeRejection, gameRecords, gameRejection } from "../../lib/games/gameSync";
   import type { GameRejection } from "../../lib/games/gameSync";
-  import type { PokerPrefs, Ranked } from "../../lib/games/pokerView";
+  import type { PokerPrefs, Ranked, TrackerRow, TrackerView } from "../../lib/games/pokerView";
   import {
     POKER_PREFS_KEY,
+    POKER_TRACKER_KEY,
     VIRTUAL_CHIPS,
     actLabel,
     blindsLabel,
+    cardText,
+    cardsFrom,
     cardsName,
     chips,
     exportHistory,
@@ -25,6 +28,7 @@
     parsePokerOptions,
     rankLabel,
     readPokerPrefs,
+    readTracker,
     relative,
     streetName,
     wonBy,
@@ -37,6 +41,7 @@
   import PokerTable from "./PokerTable.svelte";
 
   type Props = { session: ActivitySession; compact: boolean };
+  type Odds = typeof import("../../lib/games/handOdds");
 
   type Snapshot = {
     match: number;
@@ -58,6 +63,12 @@
   let notice = $state<string | null>(null);
   let announcement = $state("");
   let prefs = $state<PokerPrefs>(loadPrefs());
+  let tracker = $state(loadTracker());
+  let odds = $state<Odds | null>(null);
+  let oddsFailed = $state(false);
+  let oddsLoading = false;
+  let improvedKey = $state("");
+  let rankMemo: { hand: number; rank: number } | null = null;
   let last: Snapshot | null = null;
   let lastBeep = -1;
 
@@ -100,12 +111,91 @@
     return "Main en cours.";
   });
   const winner = $derived(board?.ranking[0] ?? null);
+  const trackInput = $derived(odds === null || view?.phase !== "playing" ? null : odds.trackerInput(mine, hand));
+  const tracking = $derived(odds === null || trackInput === null ? null : odds.trackHand(trackInput.hole, trackInput.board));
+  const trackerView = $derived.by((): TrackerView => {
+    if (!tracker) {
+      return { state: "off", key: "", preflop: false, note: "", summary: "", label: "", rows: {} };
+    }
+    if (odds === null) {
+      return {
+        state: oddsFailed ? "error" : "loading",
+        key: "",
+        preflop: false,
+        note: oddsFailed ? "Le suivi n'a pas pu être chargé : vérifiez votre connexion puis réessayez." : "Chargement du suivi…",
+        summary: "",
+        label: "",
+        rows: {},
+      };
+    }
+    if (tracking === null) {
+      const note =
+        you === null
+          ? "Vous regardez la table : en attente de la prochaine main."
+          : mine?.out !== null && mine?.out !== undefined
+            ? "Vous êtes éliminé : en attente de la prochaine main."
+            : mine?.folded === true
+              ? "Vous êtes couché : en attente de la prochaine main."
+              : "En attente de la prochaine main.";
+      return { state: "neutral", key: "", preflop: false, note, summary: "", label: "", rows: {} };
+    }
+    const module = odds;
+    const live = tracking;
+    const rows: TrackerView["rows"] = {};
+    for (const row of live.rows) {
+      const chance = module.chanceText(row, live);
+      let detail = "";
+      if (row.status === "current") {
+        detail = live.toCome > 0 && chance !== "" ? `${live.label} · ${chance} de finir ainsi` : live.label;
+      } else if (row.status === "possible") {
+        detail = row.probability === null ? module.reachText(row) : chance;
+      }
+      const outs = row.status === "possible" && row.outs.length > 0 ? cardsFrom(row.outs.join(" ")).map(cardText).join(" ") : "";
+      rows[row.category] = { status: row.status, detail, outs } satisfies TrackerRow;
+    }
+    return { state: "live", key: live.key, preflop: live.street === "preflop", note: "", summary: module.streetSummary(live), label: live.label, rows };
+  });
+  const trackPill = $derived(
+    tracker && odds !== null && tracking !== null ? { text: odds.pillText(tracking), key: improvedKey, improved: improvedKey === tracking.key } : null,
+  );
 
   function loadPrefs(): PokerPrefs {
     try {
       return readPokerPrefs(typeof localStorage === "undefined" ? null : localStorage.getItem(POKER_PREFS_KEY));
     } catch {
       return readPokerPrefs(null);
+    }
+  }
+
+  function loadTracker(): boolean {
+    try {
+      return readTracker(typeof localStorage === "undefined" ? null : localStorage.getItem(POKER_TRACKER_KEY));
+    } catch {
+      return false;
+    }
+  }
+
+  function setTracker(value: boolean): void {
+    tracker = value;
+    try {
+      localStorage.setItem(POKER_TRACKER_KEY, value ? "on" : "off");
+    } catch {
+      notice = "Préférence appliquée pour cette session seulement : le stockage local est indisponible.";
+    }
+  }
+
+  async function loadOdds(): Promise<void> {
+    if (oddsLoading) {
+      return;
+    }
+    oddsLoading = true;
+    oddsFailed = false;
+    try {
+      odds = await import("../../lib/games/handOdds");
+    } catch {
+      oddsFailed = true;
+    } finally {
+      oddsLoading = false;
     }
   }
 
@@ -304,13 +394,40 @@
     }
   });
 
+  $effect(() => {
+    if (tracker && odds === null) {
+      untrack(() => void loadOdds());
+    }
+  });
+
+  $effect(() => {
+    const live = tracking;
+    const number = hand?.number ?? 0;
+    if (live === null) {
+      return;
+    }
+    untrack(() => {
+      if (rankMemo !== null && rankMemo.hand === number && live.rank > rankMemo.rank) {
+        improvedKey = live.key;
+      }
+      rankMemo = { hand: number, rank: live.rank };
+    });
+  });
+
   onMount(() => {
     const unlock = () => unlockGameAudio();
+    const synced = (event: StorageEvent) => {
+      if (event.key === POKER_TRACKER_KEY) {
+        tracker = readTracker(event.newValue);
+      }
+    };
     root?.addEventListener("pointerdown", unlock);
     window.addEventListener("keydown", unlock);
+    window.addEventListener("storage", synced);
     return () => {
       root?.removeEventListener("pointerdown", unlock);
       window.removeEventListener("keydown", unlock);
+      window.removeEventListener("storage", synced);
     };
   });
 </script>
@@ -424,7 +541,7 @@
               {/if}
             </section>
           {:else}
-            <PokerTable {board} {you} nameOf={seatName} fourColor={prefs.fourColor} {compact} remainingMs={remaining} {turnMs} />
+            <PokerTable {board} {you} nameOf={seatName} fourColor={prefs.fourColor} {compact} remainingMs={remaining} {turnMs} pill={trackPill} />
             {#if you !== null}
               <PokerActions {hand} {legal} {myTurn} {mine} muck={board.muck} {seconds} {waiting} {compact} {online} {send} />
             {:else}
@@ -435,7 +552,20 @@
           {/if}
         </div>
         {#if !compact}
-          <PokerSide {hand} {journal} nameOf={seatName} {prefs} turnSeconds={options.turn_s} {compact} onprefs={updatePrefs} onexport={exportText} />
+          <PokerSide
+            {hand}
+            {journal}
+            nameOf={seatName}
+            {prefs}
+            turnSeconds={options.turn_s}
+            {compact}
+            {tracker}
+            tracking={trackerView}
+            onprefs={updatePrefs}
+            onexport={exportText}
+            ontracker={setTracker}
+            onretry={() => void loadOdds()}
+          />
         {/if}
       </div>
       <p class="mention" data-testid="poker-virtual">{VIRTUAL_CHIPS}</p>
@@ -604,10 +734,14 @@
     gap: 8px;
   }
   .mention {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
     flex: none;
     margin: 0;
     padding: 4px 12px;
     border-top: 1px solid var(--rcord-border-subtle);
+    background-color: var(--rcord-surface-main);
     color: var(--rcord-text-muted);
     font-size: var(--rcord-font-size-xs);
     text-align: center;

@@ -8,17 +8,9 @@
   import { describeRejection, gameRecords, gameRejection } from "../../lib/games/gameSync";
   import {
     ANSWER_MAX_CHARS,
-    CATEGORY_MAX_CHARS,
-    PER_ROUND,
-    RARE_LETTERS,
-    ROUND_CHOICES,
-    TIMER_CHOICES,
-    categoryProblem,
-    cleanCategory,
     foldKey,
     sharedAnswer,
     gridFull,
-    moveCategory,
     parsePetitBac,
     pointsClass,
     secondsLeft,
@@ -28,6 +20,7 @@
   import { app, findUser } from "../../lib/store";
   import Icon from "../Icon.svelte";
   import PartyPodium from "./PartyPodium.svelte";
+  import PetitBacLobby from "./PetitBacLobby.svelte";
   import TwoStepButton from "./TwoStepButton.svelte";
 
   type Props = { session: ActivitySession; compact: boolean };
@@ -46,9 +39,6 @@
   let announcement = $state("");
   let texts = $state<string[]>([]);
   let focused = $state<number | null>(null);
-  let draft = $state<string[] | null>(null);
-  let customDraft = $state("");
-  let bankPick = $state("");
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let touched = new Set<number>();
   let roundKey: string | null = null;
@@ -68,10 +58,6 @@
   const writing = $derived(view?.phase === "playing" && round !== null && round.stage !== "review" && seated);
   const seconds = $derived(round === null || view === null || record === null ? null : secondsLeft(round.deadlineMs, view.serverNow, now - record.receivedAt));
   const full = $derived(round !== null && gridFull(texts, round.categories.length));
-  const categories = $derived(draft ?? options.categories);
-  const problem = $derived(view === null ? null : categoryProblem(categories, view.bank));
-  const unused = $derived(view === null ? [] : view.bank.filter((name) => !categories.some((entry) => foldKey(entry) === foldKey(name))));
-  const changed = $derived(draft !== null && JSON.stringify(draft) !== JSON.stringify(options.categories));
   const podium = $derived(
     (view?.ranking ?? []).map((row, index, rows) => ({
       userId: row.userId,
@@ -100,10 +86,6 @@
       return false;
     }
     return true;
-  }
-
-  function configure(patch: Partial<PetitBacOptions>): void {
-    send({ type: "configure", options: { ...options, ...patch } });
   }
 
   function flush(): void {
@@ -153,31 +135,6 @@
   function callStop(): void {
     flush();
     send({ type: "bac" });
-  }
-
-  function setDraft(next: string[]): void {
-    draft = next;
-  }
-
-  function addCategory(label: string): void {
-    const clean = cleanCategory(label);
-    if (clean === null) {
-      notice = `Une catégorie fait de 2 à ${CATEGORY_MAX_CHARS} caractères.`;
-      return;
-    }
-    if (categories.some((entry) => foldKey(entry) === foldKey(clean))) {
-      notice = "Cette catégorie est déjà dans la liste.";
-      return;
-    }
-    setDraft([...categories, clean]);
-    customDraft = "";
-    bankPick = "";
-  }
-
-  function applyCategories(): void {
-    if (draft !== null && problem === null && send({ type: "configure", options: { ...options, categories: draft } })) {
-      draft = null;
-    }
   }
 
   function rowOf(userId: Id | null): PetitBacRow | null {
@@ -356,110 +313,7 @@
     </header>
 
     {#if view.phase === "lobby"}
-      <section class="sheet lobby" aria-labelledby="petitbac-lobby-title" data-testid="petitbac-lobby">
-        <h3 id="petitbac-lobby-title" class="masthead">Le Petit Bac</h3>
-        <p class="lede">
-          {view.players.length <= 1
-            ? "Contre-la-montre en solo : remplissez la grille au plus vite, chaque seconde restante rapporte un point."
-            : "Une lettre, sept catégories : 10 points pour une réponse unique, 5 si quelqu'un a eu la même idée. Le premier qui remplit sa grille peut crier « Stop ! »."}
-        </p>
-        {#if hosting}
-          <div class="settings" role="group" aria-label="Réglages de l'hôte">
-            <label class="field">
-              <span>Manches</span>
-              <select value={String(options.rounds)} data-testid="petitbac-rounds" onchange={(event) => configure({ rounds: Number((event.currentTarget as HTMLSelectElement).value) })}>
-                {#each ROUND_CHOICES as value (value)}
-                  <option value={String(value)}>{value}</option>
-                {/each}
-              </select>
-            </label>
-            <label class="field">
-              <span>Temps par manche</span>
-              <select value={String(options.timer_s)} data-testid="petitbac-timer" onchange={(event) => configure({ timer_s: Number((event.currentTarget as HTMLSelectElement).value) })}>
-                {#each TIMER_CHOICES as value (value)}
-                  <option value={String(value)}>{value} s</option>
-                {/each}
-              </select>
-            </label>
-            <label class="toggle">
-              <input type="checkbox" checked={options.rare_letters} data-testid="petitbac-rare" onchange={(event) => configure({ rare_letters: (event.currentTarget as HTMLInputElement).checked })} />
-              <span>Lettres rares ({RARE_LETTERS.split("").join(", ")})</span>
-            </label>
-            <label class="toggle">
-              <input type="checkbox" checked={options.announce} data-testid="petitbac-announce" onchange={(event) => configure({ announce: (event.currentTarget as HTMLInputElement).checked })} />
-              <span>Publier le résultat dans le salon</span>
-            </label>
-          </div>
-        {/if}
-
-        <section class="categories" aria-labelledby="petitbac-categories-title" data-testid="petitbac-categories">
-          <h4 id="petitbac-categories-title">Catégories ({categories.length}) · {PER_ROUND} tirées à chaque manche</h4>
-          <ol class="category-list">
-            {#each categories as category, index (category)}
-              <li>
-                <span class="category-name">{category}</span>
-                {#if hosting}
-                  <span class="category-actions">
-                    <button type="button" class="icon-button" aria-label={`Monter ${category}`} disabled={index === 0} onclick={() => setDraft(moveCategory(categories, index, -1))}>
-                      <Icon name="chevron-up" size={14} />
-                    </button>
-                    <button type="button" class="icon-button" aria-label={`Descendre ${category}`} disabled={index === categories.length - 1} onclick={() => setDraft(moveCategory(categories, index, 1))}>
-                      <Icon name="chevron-down" size={14} />
-                    </button>
-                    <button type="button" class="icon-button" aria-label={`Retirer ${category}`} data-testid="petitbac-category-remove" onclick={() => setDraft(categories.filter((_, at) => at !== index))}>
-                      <Icon name="close" size={14} />
-                    </button>
-                  </span>
-                {/if}
-              </li>
-            {/each}
-          </ol>
-          {#if hosting}
-            <div class="category-add">
-              {#if unused.length > 0}
-                <label class="sr-only" for="petitbac-bank">Ajouter une catégorie de la liste</label>
-                <select id="petitbac-bank" bind:value={bankPick} data-testid="petitbac-bank">
-                  <option value="">Catégorie de la liste…</option>
-                  {#each unused as name (name)}
-                    <option value={name}>{name}</option>
-                  {/each}
-                </select>
-                <button type="button" class="button-quiet ui-compact" disabled={bankPick === ""} onclick={() => addCategory(bankPick)}>Ajouter</button>
-              {/if}
-              <form
-                class="custom"
-                onsubmit={(event) => {
-                  event.preventDefault();
-                  addCategory(customDraft);
-                }}
-              >
-                <label class="sr-only" for="petitbac-custom">Catégorie personnalisée</label>
-                <input id="petitbac-custom" type="text" maxlength={CATEGORY_MAX_CHARS} placeholder="Catégorie personnalisée" bind:value={customDraft} data-testid="petitbac-custom" />
-                <button type="submit" class="button-quiet ui-compact" disabled={cleanCategory(customDraft) === null} data-testid="petitbac-custom-add">Créer</button>
-              </form>
-            </div>
-            {#if problem !== null}
-              <p class="ui-hint warn" role="status" data-testid="petitbac-category-problem">{problem}</p>
-            {/if}
-            {#if changed}
-              <div class="apply">
-                <button type="button" class="button-primary ui-compact" disabled={problem !== null} data-testid="petitbac-categories-apply" onclick={applyCategories}>
-                  Enregistrer les catégories
-                </button>
-                <button type="button" class="button-quiet ui-compact" onclick={() => (draft = null)}>Annuler</button>
-              </div>
-            {/if}
-          {/if}
-        </section>
-
-        {#if hosting}
-          <button type="button" class="button-primary start" disabled={changed} data-testid="petitbac-start" onclick={() => send({ type: "start" })}>
-            <Icon name="play" size={14} /> Tirer la première lettre
-          </button>
-        {:else}
-          <p class="ui-hint" role="status">L'hôte règle la partie puis tire la première lettre.</p>
-        {/if}
-      </section>
+      <PetitBacLobby {session} {view} {options} {selfId} {hosting} {online} {compact} {send} {nameOf} />
     {:else if view.phase === "playing" && round !== null && round.stage !== "review"}
       <section class="sheet play" aria-label={`Manche ${round.number}, lettre ${round.letter}`} data-testid="petitbac-play">
         <div class="letter-row">
@@ -767,64 +621,6 @@
     color: var(--pb-ink-soft);
     font-size: var(--rcord-font-size-sm);
   }
-  .settings {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 12px;
-  }
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    color: var(--pb-ink-soft);
-    font-size: var(--rcord-font-size-xs);
-  }
-  .toggle {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: var(--rcord-font-size-sm);
-  }
-  .categories h4 {
-    margin: 0 0 8px;
-    font-size: var(--rcord-font-size-sm);
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-  }
-  .category-list {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-    gap: 4px 12px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    counter-reset: category;
-  }
-  .category-list li {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    padding: 2px 0;
-    border-bottom: 1px dotted var(--pb-paper-edge);
-  }
-  .category-name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .category-actions {
-    display: inline-flex;
-  }
-  .category-actions .icon-button {
-    color: var(--pb-ink-soft);
-  }
-  .category-add,
-  .custom,
-  .apply,
   .over-actions {
     display: flex;
     flex-wrap: wrap;
@@ -834,9 +630,6 @@
   }
   .warn {
     color: var(--pb-accent-text);
-  }
-  .start {
-    align-self: flex-start;
   }
   .letter-row,
   .review-head {

@@ -38,6 +38,7 @@ export type PetitBacView = {
   solo: boolean;
   players: Id[];
   bank: string[];
+  catalog: { id: string; name: string }[];
   round: PetitBacRound | null;
   ranking: { userId: Id; score: number }[];
   history: { letter: string; points: Record<Id, number> }[];
@@ -144,6 +145,10 @@ export function parsePetitBac(value: Record<string, unknown>): PetitBacView | nu
     bank: (Array.isArray(value.bank) ? value.bank : [])
       .map((entry) => asObject(entry)?.name)
       .filter((name): name is string => typeof name === "string"),
+    catalog: (Array.isArray(value.bank) ? value.bank : [])
+      .map((entry) => asObject(entry))
+      .filter((entry): entry is Record<string, unknown> => entry !== null && typeof entry.id === "string" && typeof entry.name === "string")
+      .map((entry) => ({ id: String(entry.id), name: String(entry.name) })),
     round: parseRound(value.round),
     ranking: (Array.isArray(value.ranking) ? value.ranking : [])
       .map((entry) => asObject(entry))

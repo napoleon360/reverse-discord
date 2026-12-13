@@ -91,3 +91,19 @@ Fiche de référence écrite avant l’intégration, marques relues ligne à lig
 | 6.3 | Discord : modales toujours au-dessus des lecteurs | échelle de couches commune (`--z-*` de `theme.css`, aucune valeur brute dans les composants), couches portées par `portal.ts` rattachées à `document.body`, au-dessus de Watch Together et de la scène, ou à l’élément en plein écran natif tant qu’il y en a un (`fullscreenchange`), sauf une couche qui contient une iframe, que le déplacement rechargerait ; Ctrl+K, l’aide des raccourcis et la boîte de réception quittent d’abord le plein écran natif ; les toasts et notifications de l’application ne s’affichent pas pendant le plein écran natif | adapté à rcord : en plein écran natif du navigateur, seul l’élément en plein écran est peint ; vérifié dans Chrome pour le menu d’un sélecteur et la palette, pas pour les toasts (section 9 de `ETAT_PROJET.md`) |
 | 6.4 | Discord Watch Together (lecteur YouTube) : sous-titres activables | bouton CC propre à chaque spectateur, mémorisé sur l’appareil | identique |
 | 6.5 | Puissance 4 | plateau refait (alvéoles creusées, jetons en relief à repère, chute amortie) | adapté à rcord : pas d’équivalent Discord, direction visuelle propre |
+
+## 7. Salles d’attente refondues (J58-HS-a)
+
+Sources : `https://docs.discord.com/developers/activities/design-patterns` ; salle d’attente de Gartic Phone, onglets « Presets » et « Custom settings » (`https://medium.com/gartic/unlocking-gartic-phone-how-to-fully-customize-your-gartic-phone-match-3c3d67f418de`) ; grille traditionnelle du Petit Bac (`https://regles2jeux.fr/la-regle-du-petit-bac/`).
+
+| # | Référence | rcord | Marque |
+| --- | --- | --- | --- |
+| 7.1 | Gartic Phone : préréglages et réglages libres | Mots Codés : Détente, Chrono, Express ; Téléphone Arabe Dessiné : Classique, Express, Détente (90 s pour écrire, 150 s pour dessiner) ; Petit Bac : Express, Classique, Marathon ; « Personnalisé » sinon | identique |
+| 7.2 | Gartic Phone : durées réglables | rythme en pastilles, temps d’écriture et de dessin dans des sélecteurs rcord | identique |
+| 7.3 | Codenames.game : équipes visibles avant la partie | équipes et rôles dans la carte « Salon », équilibrer et mélanger ; minuteur en pastilles, tours de coopération dans un sélecteur rcord ; nombre d’un indice dans un sélecteur rcord | identique |
+| 7.4 | Petit Bac : grille traditionnelle | pack « Classique 8 », « Culture Pop », « Complet », « Tout cocher » (garde vos catégories personnelles), « Tout vider » ; compteur « N catégories actives · 7 tirées à chaque manche » | adapté à rcord : packs absents de la règle de table, demandés pour aller vite |
+| 7.5 | Petit Bac : ordre des catégories | réordonner par boutons (et Alt + flèches) ou par glisser-déposer, rang affiché sur chaque puce, noms jamais tronqués | identique |
+| 7.6 | Petit Bac : catégories personnelles | ajout dans la liste même, 2 à 32 caractères, 10 au plus, 7 à 40 catégories actives ; enregistrement refusé sous 7 avec la raison, lancement bloqué tant que la liste n’est pas enregistrée | identique |
+| 7.7 | État « prêt » | « Je suis prêt », pastille animée, compteur ; jamais bloquant | adapté à rcord : signal social |
+| 7.8 | Mobile 390×844 | cartes empilées, pied d’action fixe, puces sur plusieurs lignes | identique |
+| 7.9 | Contrôles du navigateur | aucun `select`, case à cocher ni bouton radio natif | adapté à rcord : composants de la charte |

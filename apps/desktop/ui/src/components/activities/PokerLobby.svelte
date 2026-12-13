@@ -1,6 +1,9 @@
 <script lang="ts">
   import type { ActivitySession } from "../../lib/activityState";
   import type { Id } from "../../lib/api";
+  import { pickOptions, playersBadge } from "../../lib/games/lobbyKit";
+  import type { PresetSpec } from "../../lib/games/lobbyKit";
+  import { rememberLast } from "../../lib/games/lobbyStore";
   import type { BotLevel, PokerBoard, PokerOptions, Progression } from "../../lib/games/pokerView";
   import {
     BOT_LEVELS,
@@ -19,8 +22,15 @@
   } from "../../lib/games/pokerView";
   import type { SelectOption } from "../../lib/selectModel";
   import Icon from "../Icon.svelte";
+  import RcordSegmented from "../RcordSegmented.svelte";
   import RcordSelect from "../RcordSelect.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
+  import ActivityLobbyShell from "./lobby/ActivityLobbyShell.svelte";
+  import LobbyField from "./lobby/LobbyField.svelte";
+  import LobbyPresets from "./lobby/LobbyPresets.svelte";
+  import LobbyRoster from "./lobby/LobbyRoster.svelte";
+  import LobbySeat from "./lobby/LobbySeat.svelte";
+  import LobbyStart from "./lobby/LobbyStart.svelte";
 
   type Props = {
     session: ActivitySession;
@@ -36,9 +46,9 @@
 
   let { session, board, options, selfId, hosting, interactive, compact, send, nameOf }: Props = $props();
 
+  const uid = $props.id();
   const editable = $derived(hosting && interactive);
   const players = $derived(session.participants.filter((entry) => entry.role === "player"));
-  const spectators = $derived(session.participants.length - players.length);
   const seats = $derived(players.length + options.bots.length);
   const full = $derived(seats >= board.lobby.max || options.bots.length >= POKER_BOTS_MAX);
   const levels: SelectOption<BotLevel>[] = BOT_LEVELS.map((level) => ({ value: level.value, label: level.label, hint: level.hint }));
@@ -47,6 +57,16 @@
     { value: "minutes", label: "Selon le temps" },
     { value: "hands", label: "Selon les mains" },
   ];
+  const SPEC: PresetSpec = {
+    stack: { kind: "one", values: POKER_STACKS },
+    small_blind: { kind: "one", values: POKER_SMALL_BLINDS },
+    progression: { kind: "one", values: ["off", "minutes", "hands"] },
+    every: { kind: "one", values: [0, ...POKER_EVERY_MINUTES, ...POKER_EVERY_HANDS] },
+    turn_s: { kind: "one", values: POKER_TURNS },
+    bots: { kind: "many", values: BOT_LEVELS.map((level) => level.value), max: POKER_BOTS_MAX },
+    announce: { kind: "flag" },
+  };
+  const current = $derived<Record<string, unknown>>({ ...options, bots: [...options.bots] });
   const blocker = $derived.by((): string | null => {
     if (players.length === 0) {
       return "Aucun joueur n'est installé à la table.";
@@ -61,6 +81,21 @@
     }
     return null;
   });
+  const progressionText = $derived(
+    options.progression === "off"
+      ? "blindes fixes"
+      : options.progression === "minutes"
+        ? `blindes qui montent toutes les ${options.every} min`
+        : `blindes qui montent toutes les ${options.every} mains`,
+  );
+  const recap = $derived(
+    `Tapis de ${chips(options.stack)} · blindes ${blindsLabel(options.small_blind, options.small_blind * 2)}, ${progressionText} · ${options.turn_s} s pour décider · ${seats}/${board.lobby.max} places`,
+  );
+  const badges = $derived([
+    { icon: "users" as const, text: playersBadge(2, board.lobby.max) },
+    { icon: "bot" as const, text: "Robots disponibles" },
+    { icon: "cards" as const, text: "Texas Hold'em sans limite" },
+  ]);
 
   function configure(patch: Partial<PokerOptions>): void {
     if (editable) {
@@ -81,312 +116,210 @@
   function removeBot(index: number): void {
     configure({ bots: options.bots.filter((_, at) => at !== index) });
   }
+
+  function start(): void {
+    if (send({ type: "start" })) {
+      rememberLast(selfId, "poker", pickOptions(current, SPEC));
+    }
+  }
 </script>
 
-<section class="lobby" class:compact aria-labelledby="poker-lobby-title" data-testid="poker-lobby" data-startable={editable && blocker === null}>
-  <div class="head">
-    <h3 id="poker-lobby-title">Préparer la table</h3>
-    <p class="ui-hint" data-testid="poker-seat-count">
+<ActivityLobbyShell
+  game="poker"
+  title="Poker Texas Hold'em"
+  subtitle="Réglez la table, installez des robots si besoin, puis distribuez la première main."
+  {badges}
+  testid="poker-lobby"
+  {compact}
+  startable={editable && blocker === null}
+  {recap}
+  notice={VIRTUAL_CHIPS}
+>
+  {#snippet presets()}
+    <LobbyPresets game="poker" {current} spec={SPEC} {editable} {selfId} apply={(patch) => configure(patch as Partial<PokerOptions>)} />
+  {/snippet}
+
+  {#snippet settings()}
+    <div class="options" data-testid="poker-options">
+      <LobbyField label="Tapis de départ">
+        {#snippet children(labelId)}
+          <RcordSegmented
+            value={options.stack}
+            options={POKER_STACKS.map((stack) => ({ value: stack, label: chips(stack), testid: `poker-stack-${stack}` }))}
+            labelledby={labelId}
+            disabled={!editable}
+            onchange={(stack: number) => configure({ stack })}
+          />
+        {/snippet}
+      </LobbyField>
+
+      <LobbyField label="Blindes de départ">
+        {#snippet children(labelId)}
+          <RcordSegmented
+            value={options.small_blind}
+            options={POKER_SMALL_BLINDS.map((small) => ({ value: small, label: blindsLabel(small, small * 2), testid: `poker-blinds-${small}` }))}
+            labelledby={labelId}
+            disabled={!editable}
+            onchange={(small: number) => configure({ small_blind: small })}
+          />
+        {/snippet}
+      </LobbyField>
+
+      <LobbyField
+        label="Montée des blindes"
+        hint={options.progression === "off" ? undefined : "Le niveau suivant est annoncé à la table et s'applique à la main qui suit l'échéance."}
+      >
+        {#snippet children(labelId, hintId)}
+          <RcordSegmented
+            value={options.progression}
+            options={PROGRESSIONS.map((entry) => ({ value: entry.value, label: entry.label, testid: `poker-progression-${entry.value}` }))}
+            labelledby={labelId}
+            disabled={!editable}
+            onchange={(progression: Progression) => configure({ progression })}
+          />
+          {#if options.progression !== "off"}
+            {@const every = options.progression === "minutes" ? POKER_EVERY_MINUTES : POKER_EVERY_HANDS}
+            <RcordSegmented
+              value={options.every}
+              options={every.map((value) => ({
+                value,
+                label: options.progression === "minutes" ? `Toutes les ${value} min` : `Toutes les ${value} mains`,
+                testid: `poker-every-${value}`,
+              }))}
+              label="Fréquence de la montée"
+              describedby={hintId}
+              compact
+              disabled={!editable}
+              onchange={(value: number) => configure({ every: value })}
+            />
+          {/if}
+        {/snippet}
+      </LobbyField>
+
+      <LobbyField label="Temps de parole" hint="À l'échéance, la main checke si c'est gratuit, sinon elle se couche.">
+        {#snippet children(labelId, hintId)}
+          <RcordSegmented
+            value={options.turn_s}
+            options={POKER_TURNS.map((seconds) => ({ value: seconds, label: `${seconds} s`, testid: `poker-turn-${seconds}` }))}
+            labelledby={labelId}
+            describedby={hintId}
+            disabled={!editable}
+            onchange={(seconds: number) => configure({ turn_s: seconds })}
+          />
+        {/snippet}
+      </LobbyField>
+
+      <RcordSwitch
+        checked={options.announce}
+        label="Publier le classement dans le salon"
+        hint="Une carte de résultat est postée quand il ne reste qu'un tapis."
+        testid="poker-announce"
+        disabled={!editable}
+        onchange={(value) => configure({ announce: value })}
+      />
+
+      <p class="rule">{ODD_CHIP_RULE}</p>
+    </div>
+  {/snippet}
+
+  {#snippet salon()}
+    <p class="seat-count" data-testid="poker-seat-count">
       {seats} place{seats > 1 ? "s" : ""} occupée{seats > 1 ? "s" : ""} sur {board.lobby.max} : {players.length} joueur{players.length > 1 ? "s" : ""}, {options.bots.length}
       robot{options.bots.length > 1 ? "s" : ""}.
     </p>
-    <p class="chips-note"><Icon name="info" size={14} /> {VIRTUAL_CHIPS}</p>
-  </div>
-
-  <div class="columns">
-    <div class="people">
-      <h4>Joueurs</h4>
-      <ul data-testid="poker-lobby-players">
-        {#each players as entry (entry.user_id)}
-          <li>
-            <span class="name">{nameOf(entry.user_id)}{entry.user_id === selfId ? " (vous)" : ""}</span>
-            {#if entry.user_id === session.host_id}
-              <span class="ui-badge accent"><Icon name="crown" size={10} /> Hôte</span>
-            {/if}
-            {#if entry.connected === false}
-              <span class="ui-badge warning">Connexion perdue</span>
-            {/if}
-          </li>
-        {:else}
-          <li class="empty">Aucun joueur pour l'instant.</li>
-        {/each}
-      </ul>
-      <p class="ui-hint">{spectators} spectateur{spectators > 1 ? "s" : ""}</p>
-
-      <h4>Robots</h4>
-      <ul class="bots" data-testid="poker-lobby-bots">
+    <LobbyRoster {session} {selfId} {nameOf} testid="poker-lobby-players" heading="Joueurs et robots">
+      {#snippet bots()}
         {#each options.bots as level, index (index)}
-          <li data-testid="poker-bot-row" data-level={level}>
-            <span class="name"><span class="bot-mark"><Icon name="bot" size={14} /></span>Robot {index + 1}</span>
-            {#if editable}
-              <span class="pick">
-                <RcordSelect
-                  value={level}
-                  options={levels}
-                  label={`Niveau du robot ${index + 1}`}
-                  compact
-                  testid={`poker-bot-level-${index + 1}`}
-                  onchange={(next: BotLevel) => setBot(index, next)}
-                />
-              </span>
-              <button
-                type="button"
-                class="icon-button"
-                title={`Retirer le robot ${index + 1}`}
-                aria-label={`Retirer le robot ${index + 1}`}
-                data-testid={`poker-bot-remove-${index + 1}`}
-                onclick={() => removeBot(index)}
-              >
-                <Icon name="close" size={14} />
-              </button>
-            {:else}
-              <span class="ui-badge">{levelName(level)}</span>
-            {/if}
-          </li>
-        {:else}
-          <li class="empty">Aucun robot.</li>
+          <LobbySeat name={`Robot ${index + 1}`} bot level={level} testid="poker-bot-row">
+            {#snippet trailing()}
+              {#if editable}
+                <span class="pick">
+                  <RcordSelect
+                    value={level}
+                    options={levels}
+                    label={`Niveau du robot ${index + 1}`}
+                    compact
+                    testid={`poker-bot-level-${index + 1}`}
+                    onchange={(next: BotLevel) => setBot(index, next)}
+                  />
+                </span>
+                <button
+                  type="button"
+                  class="icon-button"
+                  title={`Retirer le robot ${index + 1}`}
+                  aria-label={`Retirer le robot ${index + 1}`}
+                  data-testid={`poker-bot-remove-${index + 1}`}
+                  onclick={() => removeBot(index)}
+                >
+                  <Icon name="close" size={14} />
+                </button>
+              {:else}
+                <span class="ui-badge">{levelName(level)}</span>
+              {/if}
+            {/snippet}
+          </LobbySeat>
         {/each}
-      </ul>
-      {#if editable}
-        <button type="button" class="button-quiet ui-compact add" disabled={full} data-testid="poker-bot-add" onclick={addBot}>
-          <Icon name="plus" size={14} /> Ajouter un robot
-        </button>
-        {#if full}
-          <p class="ui-hint">La table est complète : {board.lobby.max} places au plus.</p>
-        {/if}
+      {/snippet}
+    </LobbyRoster>
+    {#if editable}
+      <button type="button" class="button-secondary ui-compact add" disabled={full} data-testid="poker-bot-add" onclick={addBot}>
+        <Icon name="bot" size={14} /> Ajouter un robot
+      </button>
+      {#if full}
+        <p class="hint">La table est complète : {board.lobby.max} places au plus.</p>
       {/if}
+    {/if}
+  {/snippet}
 
-      {#if hosting}
-        <button type="button" class="button-primary start" disabled={!editable || blocker !== null} data-testid="poker-start" onclick={() => send({ type: "start" })}>
-          <Icon name="play" size={16} />
-          Lancer la partie
-        </button>
-        {#if blocker !== null}
-          <p class="ui-hint" data-testid="poker-start-blocker">{blocker}</p>
-        {/if}
-      {:else}
-        <p class="ui-hint" role="status">En attente du lancement par l'hôte.</p>
+  {#snippet actions()}
+    {#if hosting}
+      {#if blocker !== null}
+        <p class="blocker" id={`${uid}-blocker`} data-testid="poker-start-blocker">{blocker}</p>
       {/if}
-    </div>
-
-    <div class="options" data-testid="poker-options">
-      <fieldset disabled={!editable}>
-        <legend>Tapis de départ</legend>
-        <div class="choices">
-          {#each POKER_STACKS as stack (stack)}
-            <label class="ui-choice">
-              <input type="radio" name="poker-stack" checked={options.stack === stack} data-testid={`poker-stack-${stack}`} onchange={() => configure({ stack })} />
-              {chips(stack)}
-            </label>
-          {/each}
-        </div>
-      </fieldset>
-
-      <fieldset disabled={!editable}>
-        <legend>Blindes de départ</legend>
-        <div class="choices">
-          {#each POKER_SMALL_BLINDS as small (small)}
-            <label class="ui-choice">
-              <input
-                type="radio"
-                name="poker-blinds"
-                checked={options.small_blind === small}
-                data-testid={`poker-blinds-${small}`}
-                onchange={() => configure({ small_blind: small })}
-              />
-              {blindsLabel(small, small * 2)}
-            </label>
-          {/each}
-        </div>
-      </fieldset>
-
-      <fieldset disabled={!editable}>
-        <legend>Montée des blindes</legend>
-        <div class="choices">
-          {#each PROGRESSIONS as entry (entry.value)}
-            <label class="ui-choice">
-              <input
-                type="radio"
-                name="poker-progression"
-                checked={options.progression === entry.value}
-                data-testid={`poker-progression-${entry.value}`}
-                onchange={() => configure({ progression: entry.value })}
-              />
-              {entry.label}
-            </label>
-          {/each}
-        </div>
-        {#if options.progression !== "off"}
-          {@const every = options.progression === "minutes" ? POKER_EVERY_MINUTES : POKER_EVERY_HANDS}
-          <div class="choices">
-            {#each every as value (value)}
-              <label class="ui-choice">
-                <input type="radio" name="poker-every" checked={options.every === value} data-testid={`poker-every-${value}`} onchange={() => configure({ every: value })} />
-                {options.progression === "minutes" ? `Toutes les ${value} min` : `Toutes les ${value} mains`}
-              </label>
-            {/each}
-          </div>
-          <p class="ui-hint">Le niveau suivant est annoncé à la table et s'applique à la main qui suit l'échéance.</p>
-        {/if}
-      </fieldset>
-
-      <fieldset disabled={!editable}>
-        <legend>Temps de parole</legend>
-        <div class="choices">
-          {#each POKER_TURNS as seconds (seconds)}
-            <label class="ui-choice">
-              <input type="radio" name="poker-turn" checked={options.turn_s === seconds} data-testid={`poker-turn-${seconds}`} onchange={() => configure({ turn_s: seconds })} />
-              {seconds} s
-            </label>
-          {/each}
-        </div>
-        <p class="ui-hint">À l'échéance, la main checke si c'est gratuit, sinon elle se couche.</p>
-      </fieldset>
-
-      <fieldset disabled={!editable}>
-        <legend>Fin de partie</legend>
-        <RcordSwitch
-          checked={options.announce}
-          label="Publier le classement dans le salon"
-          hint="Une carte de résultat est postée quand il ne reste qu'un tapis."
-          testid="poker-announce"
-          disabled={!editable}
-          onchange={(value) => configure({ announce: value })}
-        />
-      </fieldset>
-
-      <p class="ui-hint rule">{ODD_CHIP_RULE}</p>
-    </div>
-  </div>
-</section>
+      <LobbyStart
+        label="Lancer la partie"
+        disabled={!editable || blocker !== null}
+        describedby={blocker !== null ? `${uid}-blocker` : undefined}
+        testid="poker-start"
+        onclick={start}
+      />
+    {:else}
+      <p class="blocker" role="status"><Icon name="hourglass" size={14} /> En attente du lancement par l'hôte.</p>
+    {/if}
+  {/snippet}
+</ActivityLobbyShell>
 
 <style>
-  .lobby {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    min-width: 0;
-    padding: 16px;
-    overflow: auto;
-  }
-  .lobby.compact {
-    gap: 8px;
-    padding: 8px;
-  }
-  .head {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .head h3 {
-    margin: 0;
-    color: var(--rcord-text-strong);
-    font-size: var(--rcord-font-size-lg);
-  }
-  .chips-note {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    margin: 0;
-    color: var(--rcord-text-normal);
-    font-size: var(--rcord-font-size-sm);
-    font-weight: var(--rcord-font-weight-semibold);
-  }
-  .columns {
-    display: grid;
-    grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
-    gap: 16px;
-    min-width: 0;
-  }
-  .people,
   .options {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 16px;
     min-width: 0;
   }
-  h4 {
+  .rule,
+  .hint,
+  .seat-count {
     margin: 0;
     color: var(--rcord-text-muted);
     font-size: var(--rcord-font-size-xs);
-    font-weight: var(--rcord-font-weight-semibold);
-    letter-spacing: var(--rcord-letter-spacing-caps);
-    text-transform: uppercase;
-  }
-  ul {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  li {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-  .bots li {
-    flex-wrap: nowrap;
-  }
-  .name {
-    min-width: 0;
-    overflow: hidden;
-    color: var(--rcord-text-normal);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .bot-mark {
-    display: inline-flex;
-    margin-right: 4px;
-    color: var(--rcord-text-muted);
-    vertical-align: -2px;
-  }
-  .bots .name {
-    flex: none;
-    width: 8ch;
+    line-height: var(--rcord-line-height-normal);
   }
   .pick {
-    flex: 1 1 auto;
+    display: inline-flex;
     min-width: 0;
+    max-width: 160px;
   }
-  .empty {
-    color: var(--rcord-text-muted);
-  }
-  .add,
-  .start {
+  .add {
     align-self: flex-start;
   }
-  fieldset {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-width: 0;
-    margin: 0;
-    padding: 10px 12px;
-    border: 1px solid var(--rcord-border-subtle);
-    border-radius: var(--rcord-radius-md);
-  }
-  legend {
-    padding: 0 4px;
-    color: var(--rcord-text-strong);
-    font-size: var(--rcord-font-size-sm);
-    font-weight: var(--rcord-font-weight-semibold);
-  }
-  .choices {
-    display: flex;
-    flex-wrap: wrap;
+  .blocker {
+    display: inline-flex;
     align-items: center;
     gap: 6px;
-  }
-  p {
+    max-width: 420px;
     margin: 0;
-  }
-  @media (max-width: 767px) {
-    .columns {
-      grid-template-columns: minmax(0, 1fr);
-    }
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-xs);
+    line-height: var(--rcord-line-height-normal);
   }
 </style>

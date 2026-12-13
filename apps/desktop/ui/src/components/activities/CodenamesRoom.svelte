@@ -25,8 +25,19 @@
   import type { CodenamesCard, CodenamesOptions, Role, Team } from "../../lib/games/codenamesView";
   import { gameMuted, playGameSound, setGameMuted, unlockGameAudio } from "../../lib/games/gameSounds";
   import { describeRejection, gameRecords, gameRejection } from "../../lib/games/gameSync";
+  import { pickOptions, playersBadge } from "../../lib/games/lobbyKit";
+  import type { PresetSpec } from "../../lib/games/lobbyKit";
+  import { rememberLast } from "../../lib/games/lobbyStore";
   import { app, findUser } from "../../lib/store";
   import Icon from "../Icon.svelte";
+  import RcordSegmented from "../RcordSegmented.svelte";
+  import RcordSelect from "../RcordSelect.svelte";
+  import RcordSwitch from "../RcordSwitch.svelte";
+  import ActivityLobbyShell from "./lobby/ActivityLobbyShell.svelte";
+  import LobbyField from "./lobby/LobbyField.svelte";
+  import LobbyPresets from "./lobby/LobbyPresets.svelte";
+  import LobbyRoster from "./lobby/LobbyRoster.svelte";
+  import LobbyStart from "./lobby/LobbyStart.svelte";
   import TwoStepButton from "./TwoStepButton.svelte";
 
   type Props = { session: ActivitySession; compact: boolean };
@@ -62,6 +73,14 @@
     session.participants
       .filter((entry) => entry.role === "player" && !(view?.seats ?? []).some((seat) => seat.userId === entry.user_id && seat.team !== null))
       .map((entry) => entry.user_id),
+  );
+  const CODENAMES_SPEC: PresetSpec = {
+    timer_s: { kind: "one", values: CODENAMES_TIMERS },
+    coop_turns: { kind: "one", values: COOP_TURNS },
+    announce: { kind: "flag" },
+  };
+  const lobbyRecap = $derived(
+    `${view?.modeHint === "versus" ? "Deux équipes" : `Coopération en ${options.coop_turns} tours`} · ${options.timer_s === 0 ? "sans minuteur" : `${options.timer_s} s par étape`} · ${present} joueur${present > 1 ? "s" : ""}`,
   );
   const revealCount = $derived(board?.cards.filter((card) => card.revealed).length ?? 0);
   const clueError = $derived.by(() => {
@@ -104,6 +123,12 @@
 
   function configure(patch: Partial<CodenamesOptions>): void {
     send({ type: "configure", options: { ...options, ...patch } });
+  }
+
+  function startGame(): void {
+    if (send({ type: "start" })) {
+      rememberLast(selfId, "codenames", pickOptions({ ...options }, CODENAMES_SPEC));
+    }
   }
 
   function seat(team: Team | null, role: Role): void {
@@ -270,16 +295,24 @@
     {/if}
 
     {#if view.phase === "lobby"}
-      <section class="lobby" aria-labelledby="codenames-lobby-title" data-testid="codenames-lobby">
-        <header class="lobby-head">
-          <div>
-            <h3 id="codenames-lobby-title">Formez les équipes</h3>
-            <p class="ui-hint" data-testid="codenames-mode-hint">
-              {view.modeHint === "versus"
-                ? "Mode équipes : deux Maîtres-Espions guident leurs agents. Le premier camp qui retrouve tous ses agents gagne."
-                : "Mode coopération (1 à 3 joueurs) : un robot Maître-Espion vous donne les indices, trouvez les 9 agents rouges avant la fin des tours."}
-            </p>
-          </div>
+      <ActivityLobbyShell
+        game="codenames"
+        title="Mots Codés"
+        subtitle={view.modeHint === "versus"
+          ? "Mode équipes : deux Maîtres-Espions guident leurs agents. Le premier camp qui retrouve tous ses agents gagne."
+          : "Mode coopération (1 à 3 joueurs) : un robot Maître-Espion vous donne les indices, trouvez les 9 agents rouges avant la fin des tours."}
+        badges={[
+          { icon: "users", text: playersBadge(1, session.max_players) },
+          { icon: view.modeHint === "versus" ? "flag" : "bot", text: view.modeHint === "versus" ? "Deux équipes" : "Coopération contre le robot", testid: "codenames-mode-hint" },
+          { icon: "clock", text: options.timer_s === 0 ? "Sans minuteur" : `${options.timer_s} s par étape` },
+        ]}
+        testid="codenames-lobby"
+        {compact}
+        startable={hosting && online && problem === null}
+        recap={lobbyRecap}
+        salonTitle={view.modeHint === "versus" ? "Équipes" : "Agents"}
+      >
+        {#snippet tools()}
           <button
             type="button"
             class="icon-button"
@@ -291,123 +324,145 @@
           >
             <Icon name={$gameMuted ? "volume-off" : "volume"} size={16} />
           </button>
-        </header>
+        {/snippet}
 
-        {#if view.modeHint === "versus"}
-          <div class="teams">
-            {#each ["red", "blue"] as const as team (team)}
-              {@const side = teamOf(view, team)}
-              <article class={`team ${team}`} aria-label={`Équipe ${TEAM_LABELS[team]}`} data-testid={`codenames-team-${team}`}>
-                <h4><span class={`badge ${team}`} aria-hidden="true"></span>Équipe {TEAM_LABELS[team]}</h4>
-                <p class="slot" data-testid={`codenames-spymaster-${team}`}>
-                  <Icon name="key" size={14} />
-                  <span class="role">Maître-Espion</span>
-                  <span class="who">{side.spymaster === null ? "à désigner" : nameOf(side.spymaster.userId)}</span>
-                </p>
-                <ul class="agents" aria-label="Agents">
-                  {#each side.agents as agent (agent.userId)}
-                    <li>{nameOf(agent.userId)}{agent.userId === selfId ? " (vous)" : ""}</li>
-                  {:else}
-                    <li class="empty">Aucun agent pour l'instant</li>
-                  {/each}
-                </ul>
-                {#if amPlayer}
-                  <div class="seat-actions">
-                    <button
-                      type="button"
-                      class="button-quiet ui-compact"
-                      disabled={side.spymaster !== null && side.spymaster.userId !== selfId}
-                      aria-pressed={view.you?.team === team && view.you.role === "spymaster"}
-                      data-testid={`codenames-seat-${team}-spymaster`}
-                      onclick={() => seat(team, "spymaster")}
-                    >
-                      Maître-Espion
-                    </button>
-                    <button
-                      type="button"
-                      class="button-quiet ui-compact"
-                      aria-pressed={view.you?.team === team && view.you.role === "agent"}
-                      data-testid={`codenames-seat-${team}-agent`}
-                      onclick={() => seat(team, "agent")}
-                    >
-                      Agent
-                    </button>
-                  </div>
-                {/if}
-              </article>
-            {/each}
-          </div>
-          {#if unseated.length > 0}
-            <p class="ui-hint" data-testid="codenames-unseated">
-              Sans équipe : {unseated.map((userId) => nameOf(userId)).join(", ")}. Ils seront répartis au lancement.
-            </p>
-          {/if}
-        {:else}
-          <p class="ui-hint coop" data-testid="codenames-coop-intro">
-            <Icon name="bot" size={16} />
-            Le robot choisit un indice par thème : retrouvez les agents rouges, évitez les passants et surtout l'assassin.
-          </p>
-        {/if}
+        {#snippet presets()}
+          <LobbyPresets game="codenames" current={{ ...options }} spec={CODENAMES_SPEC} editable={hosting && online} {selfId} apply={(patch) => configure(patch as Partial<CodenamesOptions>)} />
+        {/snippet}
 
-        {#if hosting}
-          <div class="host" role="group" aria-label="Réglages de l'hôte">
-            <label class="field">
-              <span>Minuteur par étape</span>
-              <select
-                value={String(options.timer_s)}
-                data-testid="codenames-timer"
-                onchange={(event) => configure({ timer_s: Number((event.currentTarget as HTMLSelectElement).value) })}
-              >
-                {#each CODENAMES_TIMERS as value (value)}
-                  <option value={String(value)}>{value === 0 ? "Illimité" : `${value} s`}</option>
-                {/each}
-              </select>
-            </label>
+        {#snippet settings()}
+          <div class="lobby-options" data-testid="codenames-options">
+            <LobbyField label="Minuteur par étape" hint="Le temps de chaque indice puis de chaque série d'essais.">
+              {#snippet children(labelId, hintId)}
+                <RcordSegmented
+                  value={options.timer_s}
+                  options={CODENAMES_TIMERS.map((value) => ({ value, label: value === 0 ? "Illimité" : `${value} s`, testid: `codenames-timer-${value}` }))}
+                  labelledby={labelId}
+                  describedby={hintId}
+                  disabled={!hosting || !online}
+                  testid="codenames-timer"
+                  onchange={(value: number) => configure({ timer_s: value })}
+                />
+              {/snippet}
+            </LobbyField>
             {#if view.modeHint === "coop"}
-              <label class="field">
-                <span>Tours en coopération</span>
-                <select
-                  value={String(options.coop_turns)}
-                  data-testid="codenames-coop-turns"
-                  onchange={(event) => configure({ coop_turns: Number((event.currentTarget as HTMLSelectElement).value) })}
-                >
-                  {#each COOP_TURNS as value (value)}
-                    <option value={String(value)}>{value} tours</option>
-                  {/each}
-                </select>
-              </label>
+              <LobbyField label="Tours en coopération">
+                {#snippet children(labelId)}
+                  <RcordSelect
+                    value={options.coop_turns}
+                    options={COOP_TURNS.map((value) => ({ value, label: `${value} tours` }))}
+                    labelledby={labelId}
+                    testid="codenames-coop-turns"
+                    disabled={!hosting || !online}
+                    onchange={(value: number) => configure({ coop_turns: value })}
+                  />
+                {/snippet}
+              </LobbyField>
             {/if}
-            <label class="toggle">
-              <input type="checkbox" checked={options.announce} data-testid="codenames-announce" onchange={(event) => configure({ announce: (event.currentTarget as HTMLInputElement).checked })} />
-              <span>Publier le résultat dans le salon</span>
-            </label>
-            <div class="host-actions">
-              {#if view.modeHint === "versus"}
-                <button type="button" class="button-quiet ui-compact" data-testid="codenames-balance" onclick={() => send({ type: "balance" })}>
+            <RcordSwitch
+              checked={options.announce}
+              label="Publier le résultat dans le salon"
+              hint="Une carte de score est postée à la fin de la partie."
+              testid="codenames-announce"
+              disabled={!hosting || !online}
+              onchange={(value) => configure({ announce: value })}
+            />
+          </div>
+        {/snippet}
+
+        {#snippet salon()}
+          {#if view.modeHint === "versus"}
+            <div class="teams">
+              {#each ["red", "blue"] as const as team (team)}
+                {@const side = teamOf(view, team)}
+                <article class={`team ${team}`} aria-label={`Équipe ${TEAM_LABELS[team]}`} data-testid={`codenames-team-${team}`}>
+                  <h4><span class={`badge ${team}`} aria-hidden="true"></span>Équipe {TEAM_LABELS[team]}</h4>
+                  <p class="slot" data-testid={`codenames-spymaster-${team}`}>
+                    <Icon name="key" size={14} />
+                    <span class="role">Maître-Espion</span>
+                    <span class="who">{side.spymaster === null ? "à désigner" : nameOf(side.spymaster.userId)}</span>
+                  </p>
+                  <ul class="agents" aria-label="Agents">
+                    {#each side.agents as agent (agent.userId)}
+                      <li>{nameOf(agent.userId)}{agent.userId === selfId ? " (vous)" : ""}</li>
+                    {:else}
+                      <li class="empty">Aucun agent pour l'instant</li>
+                    {/each}
+                  </ul>
+                  {#if amPlayer}
+                    <div class="seat-actions">
+                      <button
+                        type="button"
+                        class="button-quiet ui-compact"
+                        disabled={side.spymaster !== null && side.spymaster.userId !== selfId}
+                        aria-pressed={view.you?.team === team && view.you.role === "spymaster"}
+                        data-testid={`codenames-seat-${team}-spymaster`}
+                        onclick={() => seat(team, "spymaster")}
+                      >
+                        Maître-Espion
+                      </button>
+                      <button
+                        type="button"
+                        class="button-quiet ui-compact"
+                        aria-pressed={view.you?.team === team && view.you.role === "agent"}
+                        data-testid={`codenames-seat-${team}-agent`}
+                        onclick={() => seat(team, "agent")}
+                      >
+                        Agent
+                      </button>
+                    </div>
+                  {/if}
+                </article>
+              {/each}
+            </div>
+            {#if unseated.length > 0}
+              <p class="ui-hint" data-testid="codenames-unseated">
+                Sans équipe : {unseated.map((userId) => nameOf(userId)).join(", ")}. Ils seront répartis au lancement.
+              </p>
+            {/if}
+            {#if hosting}
+              <div class="host-actions">
+                <button type="button" class="button-secondary ui-compact" disabled={!online} data-testid="codenames-balance" onclick={() => send({ type: "balance" })}>
                   <Icon name="users" size={14} /> Équilibrer
                 </button>
                 <button
                   type="button"
-                  class="button-quiet ui-compact"
+                  class="button-secondary ui-compact"
                   title="Nouvelles équipes : ceux qui ont le moins souvent été Maîtres-Espions le deviennent."
+                  disabled={!online}
                   data-testid="codenames-shuffle"
                   onclick={() => send({ type: "shuffle" })}
                 >
                   <Icon name="refresh" size={14} /> Mélanger les équipes
                 </button>
-              {/if}
-              <button type="button" class="button-primary" data-testid="codenames-start" onclick={() => send({ type: "start" })}>
-                <Icon name="play" size={14} /> Lancer la partie
-              </button>
-            </div>
-            {#if problem !== null}
-              <p class="ui-hint" role="status" data-testid="codenames-problem">{problem}</p>
+              </div>
             {/if}
-          </div>
-        {:else}
-          <p class="ui-hint" role="status">L'hôte lance la partie quand les équipes sont prêtes.</p>
-        {/if}
-      </section>
+          {:else}
+            <p class="ui-hint coop" data-testid="codenames-coop-intro">
+              <Icon name="bot" size={16} />
+              Le robot choisit un indice par thème : retrouvez les agents rouges, évitez les passants et surtout l'assassin.
+            </p>
+            <LobbyRoster {session} {selfId} {nameOf} testid="codenames-lobby-players" heading="Agents" />
+          {/if}
+        {/snippet}
+
+        {#snippet actions()}
+          {#if hosting}
+            {#if problem !== null}
+              <p class="lobby-blocker" id="codenames-problem" role="status" data-testid="codenames-problem">{problem}</p>
+            {/if}
+            <LobbyStart
+              label="Lancer la partie"
+              disabled={!online}
+              describedby={problem === null ? undefined : "codenames-problem"}
+              testid="codenames-start"
+              onclick={startGame}
+            />
+          {:else}
+            <p class="lobby-blocker" role="status"><Icon name="hourglass" size={14} /> L'hôte lance la partie quand les équipes sont prêtes.</p>
+          {/if}
+        {/snippet}
+      </ActivityLobbyShell>
     {:else if board !== null}
       <div class="table" data-turn={board.turn} data-stage={board.stage}>
         <header class="status">
@@ -477,12 +532,14 @@
                   aria-describedby="codenames-clue-help"
                   data-testid="codenames-clue-word"
                 />
-                <label class="sr-only" for="codenames-clue-number">Nombre de mots liés</label>
-                <select id="codenames-clue-number" bind:value={clueNumber} data-testid="codenames-clue-number">
-                  {#each CLUE_NUMBERS as choice (choice)}
-                    <option value={choice}>{choice === "inf" ? "∞" : choice}</option>
-                  {/each}
-                </select>
+                <RcordSelect
+                  id="codenames-clue-number"
+                  bind:value={clueNumber}
+                  options={CLUE_NUMBERS.map((choice) => ({ value: choice, label: choice === "inf" ? "∞" : choice }))}
+                  label="Nombre de mots liés"
+                  compact
+                  testid="codenames-clue-number"
+                />
                 <button type="submit" class="button-primary" disabled={cleanClue(clueWord) === null || clueError !== null} data-testid="codenames-clue-send">
                   Donner l'indice
                 </button>
@@ -664,27 +721,6 @@
     flex: none;
     margin: 8px 12px 0;
   }
-  .lobby {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    width: 100%;
-    max-width: 880px;
-    margin: 0 auto;
-    padding: 16px;
-    box-sizing: border-box;
-  }
-  .lobby-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px;
-  }
-  .lobby-head h3 {
-    margin: 0 0 4px;
-    color: var(--rcord-text-strong);
-    font-size: var(--rcord-font-size-lg);
-  }
   .teams {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -774,32 +810,21 @@
     align-items: center;
     gap: 8px;
   }
-  .host {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 12px;
-    padding: 12px;
-    border: 1px solid var(--rcord-border-subtle);
-    border-radius: var(--rcord-radius-md);
-  }
-  .host .ui-hint {
-    flex-basis: 100%;
-    margin: 0;
-  }
-  .field {
+  .lobby-options {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    color: var(--rcord-text-muted);
-    font-size: var(--rcord-font-size-xs);
+    gap: 16px;
+    min-width: 0;
   }
-  .toggle {
-    display: flex;
+  .lobby-blocker {
+    display: inline-flex;
     align-items: center;
     gap: 6px;
-    color: var(--rcord-text-normal);
-    font-size: var(--rcord-font-size-sm);
+    max-width: 420px;
+    margin: 0;
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-xs);
+    line-height: var(--rcord-line-height-normal);
   }
   .table {
     display: flex;

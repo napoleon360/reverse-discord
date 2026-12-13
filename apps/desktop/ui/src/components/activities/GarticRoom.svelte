@@ -22,8 +22,19 @@
     stepLabel,
   } from "../../lib/games/garticView";
   import type { ExportPage, GarticOptions, GarticPace } from "../../lib/games/garticView";
+  import { pickOptions, playersBadge } from "../../lib/games/lobbyKit";
+  import type { PresetSpec } from "../../lib/games/lobbyKit";
+  import { rememberLast } from "../../lib/games/lobbyStore";
   import { app, findUser } from "../../lib/store";
   import Icon from "../Icon.svelte";
+  import RcordSegmented from "../RcordSegmented.svelte";
+  import RcordSelect from "../RcordSelect.svelte";
+  import RcordSwitch from "../RcordSwitch.svelte";
+  import ActivityLobbyShell from "./lobby/ActivityLobbyShell.svelte";
+  import LobbyField from "./lobby/LobbyField.svelte";
+  import LobbyPresets from "./lobby/LobbyPresets.svelte";
+  import LobbyRoster from "./lobby/LobbyRoster.svelte";
+  import LobbyStart from "./lobby/LobbyStart.svelte";
   import SketchCanvas from "./SketchCanvas.svelte";
   import TwoStepButton from "./TwoStepButton.svelte";
 
@@ -60,6 +71,13 @@
   const online = $derived($app.gatewayStatus === "online");
   const hosting = $derived(session.host_id === selfId);
   const seated = $derived(selfId !== null && (view?.players ?? []).includes(selfId));
+  const GARTIC_SPEC: PresetSpec = {
+    pace: { kind: "one", values: PACES.map((pace) => pace.value) },
+    write_s: { kind: "one", values: WRITE_CHOICES },
+    draw_s: { kind: "one", values: DRAW_CHOICES },
+    post_summary: { kind: "flag" },
+    announce: { kind: "flag" },
+  };
   const lobbyPlayers = $derived(session.participants.filter((entry) => entry.role === "player").length);
   const seconds = $derived(
     play === null || view === null || record === null || play.deadlineMs === null
@@ -93,6 +111,12 @@
 
   function configure(patch: Partial<GarticOptions>): void {
     send({ type: "configure", options: { ...options, ...patch } });
+  }
+
+  function startGame(): void {
+    if (send({ type: "start" })) {
+      rememberLast(selfId, "gartic", pickOptions({ ...options }, GARTIC_SPEC));
+    }
   }
 
   function choosePace(pace: GarticPace): void {
@@ -326,56 +350,105 @@
     </header>
 
     {#if view.phase === "lobby"}
-      <section class="lobby" aria-labelledby="gartic-lobby-title" data-testid="gartic-lobby">
-        <div class="notebook cover">
-          <h3 id="gartic-lobby-title">Chacun écrit une phrase, le voisin la dessine, le suivant devine…</h3>
-          <p data-testid="gartic-mode">{playersNeeded(lobbyPlayers)}</p>
-          <p class="fine">Les pages restent secrètes jusqu'à l'album final, que l'hôte fait défiler pour tout le monde.</p>
-        </div>
-        {#if hosting}
-          <div class="host" role="group" aria-label="Réglages de l'hôte">
-            <label class="field">
-              <span>Rythme</span>
-              <select value={options.pace} data-testid="gartic-pace" onchange={(event) => choosePace((event.currentTarget as HTMLSelectElement).value as GarticPace)}>
-                {#each PACES as pace (pace.value)}
-                  <option value={pace.value}>{pace.label}{pace.value === "custom" ? "" : ` (${pace.write} s / ${pace.draw} s)`}</option>
-                {/each}
-              </select>
-            </label>
+      <ActivityLobbyShell
+        game="gartic"
+        title="Téléphone Arabe Dessiné"
+        subtitle="Chacun écrit une phrase, le voisin la dessine, le suivant devine… jusqu'à l'album final."
+        badges={[
+          { icon: "users", text: playersBadge(1, session.max_players) },
+          { icon: "clock", text: `${options.write_s} s pour écrire, ${options.draw_s} s pour dessiner` },
+          { icon: "notebook", text: "Album à la fin" },
+        ]}
+        testid="gartic-lobby"
+        {compact}
+        startable={hosting && online}
+        recap={`${PACES.find((pace) => pace.value === options.pace)?.label ?? "Rythme"} · écriture ${options.write_s} s · dessin ${options.draw_s} s · ${lobbyPlayers} joueur${lobbyPlayers > 1 ? "s" : ""}`}
+        salonTitle="Carnets et joueurs"
+      >
+        {#snippet presets()}
+          <LobbyPresets game="gartic" current={{ ...options }} spec={GARTIC_SPEC} editable={hosting && online} {selfId} apply={(patch) => configure(patch as Partial<GarticOptions>)} />
+        {/snippet}
+
+        {#snippet settings()}
+          <div class="lobby-options" data-testid="gartic-options">
+            <LobbyField label="Rythme">
+              {#snippet children(labelId)}
+                <RcordSegmented
+                  value={options.pace}
+                  options={PACES.map((pace) => ({
+                    value: pace.value,
+                    label: pace.value === "custom" ? pace.label : `${pace.label} · ${pace.write}/${pace.draw} s`,
+                    testid: `gartic-pace-${pace.value}`,
+                  }))}
+                  labelledby={labelId}
+                  disabled={!hosting || !online}
+                  testid="gartic-pace"
+                  onchange={(pace: GarticPace) => choosePace(pace)}
+                />
+              {/snippet}
+            </LobbyField>
             {#if options.pace === "custom"}
-              <label class="field">
-                <span>Écriture</span>
-                <select value={String(options.write_s)} data-testid="gartic-write-s" onchange={(event) => configure({ write_s: Number((event.currentTarget as HTMLSelectElement).value) })}>
-                  {#each WRITE_CHOICES as value (value)}
-                    <option value={String(value)}>{value} s</option>
-                  {/each}
-                </select>
-              </label>
-              <label class="field">
-                <span>Dessin</span>
-                <select value={String(options.draw_s)} data-testid="gartic-draw-s" onchange={(event) => configure({ draw_s: Number((event.currentTarget as HTMLSelectElement).value) })}>
-                  {#each DRAW_CHOICES as value (value)}
-                    <option value={String(value)}>{value} s</option>
-                  {/each}
-                </select>
-              </label>
+              <div class="lobby-pair">
+                <LobbyField label="Écriture">
+                  {#snippet children(labelId)}
+                    <RcordSelect
+                      value={options.write_s}
+                      options={WRITE_CHOICES.map((value) => ({ value, label: `${value} s` }))}
+                      labelledby={labelId}
+                      testid="gartic-write-s"
+                      disabled={!hosting || !online}
+                      onchange={(value: number) => configure({ write_s: value })}
+                    />
+                  {/snippet}
+                </LobbyField>
+                <LobbyField label="Dessin">
+                  {#snippet children(labelId)}
+                    <RcordSelect
+                      value={options.draw_s}
+                      options={DRAW_CHOICES.map((value) => ({ value, label: `${value} s` }))}
+                      labelledby={labelId}
+                      testid="gartic-draw-s"
+                      disabled={!hosting || !online}
+                      onchange={(value: number) => configure({ draw_s: value })}
+                    />
+                  {/snippet}
+                </LobbyField>
+              </div>
             {/if}
-            <label class="toggle">
-              <input type="checkbox" checked={options.post_summary} data-testid="gartic-post-summary" onchange={(event) => configure({ post_summary: (event.currentTarget as HTMLInputElement).checked })} />
-              <span>Publier le carnet le plus applaudi dans le salon à la fin (aperçu allégé)</span>
-            </label>
-            <label class="toggle">
-              <input type="checkbox" checked={options.announce} data-testid="gartic-announce" onchange={(event) => configure({ announce: (event.currentTarget as HTMLInputElement).checked })} />
-              <span>Publier le résultat dans le salon</span>
-            </label>
-            <button type="button" class="button-primary" data-testid="gartic-start" onclick={() => send({ type: "start" })}>
-              <Icon name="play" size={14} /> Ouvrir les carnets
-            </button>
+            <RcordSwitch
+              checked={options.post_summary}
+              label="Publier le carnet le plus applaudi"
+              hint="Un aperçu allégé est posté dans le salon à la fin."
+              testid="gartic-post-summary"
+              disabled={!hosting || !online}
+              onchange={(value) => configure({ post_summary: value })}
+            />
+            <RcordSwitch
+              checked={options.announce}
+              label="Publier le résultat dans le salon"
+              testid="gartic-announce"
+              disabled={!hosting || !online}
+              onchange={(value) => configure({ announce: value })}
+            />
           </div>
-        {:else}
-          <p class="ui-hint" role="status">L'hôte règle le rythme puis ouvre les carnets.</p>
-        {/if}
-      </section>
+        {/snippet}
+
+        {#snippet salon()}
+          <div class="notebook cover">
+            <p data-testid="gartic-mode">{playersNeeded(lobbyPlayers)}</p>
+            <p class="fine">Les pages restent secrètes jusqu'à l'album final, que l'hôte fait défiler pour tout le monde.</p>
+          </div>
+          <LobbyRoster {session} {selfId} {nameOf} testid="gartic-lobby-players" />
+        {/snippet}
+
+        {#snippet actions()}
+          {#if hosting}
+            <LobbyStart label="Ouvrir les carnets" icon="notebook" disabled={!online} testid="gartic-start" onclick={startGame} />
+          {:else}
+            <p class="lobby-waiting" role="status"><Icon name="hourglass" size={14} /> L'hôte règle le rythme puis ouvre les carnets.</p>
+          {/if}
+        {/snippet}
+      </ActivityLobbyShell>
     {:else if view.phase === "playing" && play !== null}
       {#if !seated || play.task === null}
         <div class="notebook waiting" role="status" data-testid="gartic-spectating">
@@ -635,22 +708,8 @@
     box-shadow: 0 6px 18px var(--gp-shadow);
     box-sizing: border-box;
   }
-  .lobby {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    width: 100%;
-    max-width: 760px;
-    margin: 0 auto;
-    padding: 16px;
-    box-sizing: border-box;
-  }
   .cover {
     width: 100%;
-  }
-  .cover h3 {
-    margin: 0 0 8px;
-    font-size: var(--rcord-font-size-lg);
   }
   .cover p {
     margin: 0 0 6px;
@@ -659,29 +718,24 @@
     color: var(--gp-ink-soft);
     font-size: var(--rcord-font-size-sm);
   }
-  .host {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 12px;
-    padding: 12px;
-    border: 1px solid var(--rcord-border-subtle);
-    border-radius: var(--rcord-radius-md);
-  }
-  .field {
+  .lobby-options {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    color: var(--rcord-text-muted);
-    font-size: var(--rcord-font-size-xs);
+    gap: 16px;
+    min-width: 0;
   }
-  .toggle {
-    display: flex;
-    flex-basis: 100%;
+  .lobby-pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 12px;
+  }
+  .lobby-waiting {
+    display: inline-flex;
     align-items: center;
     gap: 6px;
-    color: var(--rcord-text-normal);
-    font-size: var(--rcord-font-size-sm);
+    margin: 0;
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-xs);
   }
   .waiting {
     width: min(560px, calc(100% - 24px));

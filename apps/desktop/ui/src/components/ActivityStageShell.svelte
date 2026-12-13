@@ -261,6 +261,12 @@
     return act(() => updateActivity(sessionId, patch), fallback);
   }
 
+  function stepSeats(delta: number): void {
+    const floor = Math.max(1, players);
+    const base = Number.isInteger(Number(seatsDraft)) && seatsDraft !== "" ? Number(seatsDraft) : (session?.max_players ?? floor);
+    seatsDraft = String(Math.min(PLAYERS_CEILING, Math.max(floor, base + delta)));
+  }
+
   function applySeats(event: SubmitEvent): void {
     event.preventDefault();
     const wanted = Number(seatsDraft);
@@ -620,15 +626,34 @@
             <form class="hosting" onsubmit={applySeats} data-testid="activity-host-settings">
               <label class="ui-form-label" for="activity-seats">Nombre maximal de joueurs</label>
               <div class="row">
-                <input
-                  class="ui-field"
-                  id="activity-seats"
-                  type="number"
-                  min={Math.max(1, players)}
-                  max={PLAYERS_CEILING}
-                  bind:value={seatsDraft}
-                  data-testid="activity-host-seats"
-                />
+                <span class="stepper">
+                  <button
+                    type="button"
+                    class="icon-button"
+                    aria-label="Un joueur de moins"
+                    disabled={busy || Number(seatsDraft) <= Math.max(1, players)}
+                    data-testid="activity-host-seats-less"
+                    onclick={() => stepSeats(-1)}>−</button
+                  >
+                  <input
+                    class="ui-field seats"
+                    id="activity-seats"
+                    type="text"
+                    inputmode="numeric"
+                    autocomplete="off"
+                    maxlength="2"
+                    bind:value={seatsDraft}
+                    data-testid="activity-host-seats"
+                  />
+                  <button
+                    type="button"
+                    class="icon-button"
+                    aria-label="Un joueur de plus"
+                    disabled={busy || Number(seatsDraft) >= PLAYERS_CEILING}
+                    data-testid="activity-host-seats-more"
+                    onclick={() => stepSeats(1)}>+</button
+                  >
+                </span>
                 <button type="submit" class="button-quiet" disabled={busy} data-testid="activity-host-seats-save">Appliquer</button>
               </div>
               {#if !board}
@@ -1004,9 +1029,21 @@
     display: flex;
     gap: 8px;
   }
-  .row .ui-field {
+  .stepper {
+    display: inline-flex;
     flex: 1;
+    align-items: center;
+    gap: 4px;
     min-width: 0;
+  }
+  .stepper .icon-button {
+    font-size: var(--rcord-font-size-lg);
+    font-weight: var(--rcord-font-weight-bold);
+  }
+  .seats {
+    width: 4rem;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
   }
   .stage.pip .titles p,
   .stage.pip .origin,

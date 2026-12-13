@@ -7,6 +7,7 @@ Fiche de référence écrite avant l’intégration, marques relues ligne à lig
 - Discord : `https://support-apps.discord.com/hc/en-us/articles/26502258215703-Poker-Night-FAQ`. La page répond **403** aux lectures automatisées ; son contenu n’est connu que par les extraits des moteurs de recherche et par des copies tierces (`https://discord.fandom.com/wiki/Poker_Night`, `https://www.coursehero.com/file/179565056/Poker-Night-FAQ-Discordpdf/`). **Conflit non résolu** : la version actuelle de la FAQ annonce « jusqu’à 7 joueurs au total par partie » et 17 spectateurs de plus ; des copies plus anciennes et plusieurs guides tiers disent 8 joueurs. Le jalon demande 2 à 8 places : rcord retient 8.
 - Discord (extraits de la même FAQ) : en mode « Casual », les gains sont remis à zéro en quittant la table ; en mode « Showdown », mise d’entrée prise sur une réserve de jetons ; achats cosmétiques liés au compte. Jetons sans valeur réelle (`https://rarepike.com/how-to-play-poker-on-discord/`, guide tiers).
 - PokerNow : `https://network.pokernow.com/blog/2020-poker-now-recap` (banques de temps, mode spectateur, pause, journal de session téléchargeable), `https://network.pokernow.com/blog/update-january-11-2021` (joueurs absents).
+- Salle d’attente et suivi de main (J58-HS-a) : `https://docs.discord.com/developers/activities/design-patterns` (consignes « How To Play » sans encombrement, invitation quand il manque des joueurs, navigation au clavier sans piège, couleurs contrastées et jamais seules, zone sûre sur téléphone ; la page ne parle ni de préréglages ni d’état « prêt »). PokerStars : la force de la main du joueur est affichée en bas à droite, au-dessus du curseur de mise, et peut être masquée par l’éditeur de disposition (`https://www.sites.google.com/site/starscaption/layout-editor`, guide communautaire et non officiel ; aucune page officielle de PokerStars trouvée).
 - Règles d’arbitrage : règles TDA (bouton mort, tapis incomplet qui ne rouvre pas les enchères à un joueur qui a déjà parlé et ne fait pas face à au moins une relance complète, mains retournées sur un tapis quand l’action est close, jeton indivisible au premier joueur à gauche du bouton, ordre d’abattage : dernier agresseur de la river, sinon premier joueur à gauche du bouton). Ces règles sont citées de la règle publique, non relues en ligne pendant le jalon.
 
 ## 1. Accès et lancement
@@ -118,7 +119,7 @@ Fiche de référence écrite avant l’intégration, marques relues ligne à lig
 
 | # | Référence | rcord | Marque |
 | --- | --- | --- | --- |
-| 10.1 | Jetons sans valeur réelle | mention permanente « Jetons virtuels uniquement, sans valeur monétaire » dans le salon et sur la table | identique |
+| 10.1 | Jetons sans valeur réelle | mention permanente « Jetons virtuels uniquement, sans valeur monétaire » : dans le pied d’action de la salle d’attente (visible aussi en mode réduit) et sous la table, épinglée en bas de la salle ; sur une fenêtre de moins de 760 px de haut, la table descend à 300 px au lieu de 380 pour que la barre d’actions et la mention tiennent sans défiler ; mesurée entièrement visible, sans débordement vertical, en 1440×900, 1280×720 et 1280×640 au moment le plus haut (votre tour, barre de mise ouverte) depuis J58-HS-a | identique |
 | 10.2 | Réserve de jetons entre parties, achats | aucune : chaque partie part de zéro, aucune passerelle avec l’économie de Nex (`/bourse`, soldes) ni avec de l’argent | adapté à rcord : séparation monétaire demandée par le jalon |
 
 ## 11. Interactions avec le reste de rcord
@@ -128,7 +129,7 @@ Fiche de référence écrite avant l’intégration, marques relues ligne à lig
 | 11.1 | Modération : expulsion, bannissement, retrait du salon | éviction J52 : vaut départ de la table (7.4) | identique |
 | 11.2 | Mode réduit pendant une partie | table compacte et barre d’actions, sans le panneau latéral ; sous 768 px, bandeau de J52 | identique |
 | 11.3 | Notifications | aucune notification propre ; l’invitation J52 suffit | identique |
-| 11.4 | Anti-triche | aucune aide stratégique en direct, aucun calcul de cotes affiché pendant une main | identique |
+| 11.4 | Anti-triche | aucun conseil d’action (se coucher, suivre, relancer) ni aucune cote contre les adversaires ; depuis J58-HS-a, le suivi en direct (13.8), désactivé par défaut, calcule sur l’appareil les chances de votre propre main à partir de vos deux cartes et du tableau visible, jamais des cartes adverses | adapté à rcord : jetons virtuels sans enjeu ; le suivi n’utilise que ce que le joueur voit déjà |
 
 ## 12. Initiatives (désactivables)
 
@@ -137,3 +138,22 @@ Fiche de référence écrite avant l’intégration, marques relues ligne à lig
 | 12.1 | Un débutant ne sait pas quelle main bat laquelle | onglet « Mains » du panneau de la table : les dix combinaisons dans l’ordre, avec un exemple en cartes et une phrase ; désactivable par « Aide-mémoire des mains » (onglet « Règles », section « Affichage ») | adapté à rcord : absent de Poker Night |
 | 12.2 | Garder une trace d’une partie entre amis | bouton « Exporter (.txt) » de l’historique : fichier texte local des mains terminées, avec la mention des jetons virtuels et la règle du jeton indivisible, sans aucune carte que la personne n’a pas vue ; rien n’est envoyé au serveur ; désactivable par « Export texte de l’historique » | adapté à rcord : PokerNow propose un journal téléchargeable |
 
+## 13. Salle d’attente et suivi de main (J58-HS-a)
+
+| # | Référence | rcord | Marque |
+| --- | --- | --- | --- |
+| 13.1 | Discord (design patterns) : comment jouer, sans encombrer | en-tête avec l’emblème du jeu, sous-titre, badges (2 à 8 places, durée estimée, solo possible avec des robots) et « Les règles en trois étapes » repliables | identique |
+| 13.2 | Poker Night : modes fixes (« Casual », « Showdown ») | préréglages en un clic Express (tapis 500, blindes qui montent toutes les 5 min, 15 s), Classique (1 000, blindes fixes, 30 s), Tournoi (2 000, montée toutes les 20 mains) ; « Personnalisé » s’allume dès qu’un réglage s’en écarte | adapté à rcord : réglages modifiables au lieu de modes figés, jetons sans réserve |
+| 13.3 | Réglages de la table | pastilles segmentées (tapis, blindes, montée, fréquence, temps de parole), interrupteur « Publier le classement », niveau de chaque robot dans un sélecteur rcord ; aucun contrôle natif du navigateur | identique |
+| 13.4 | Discord (design patterns) : inviter quand il manque des joueurs | bloqueur dans le pied d’action (« Ajoutez au moins un robot pour jouer seul, ou attendez un autre joueur : il faut deux places occupées. ») et bouton « Inviter » de la scène | identique |
+| 13.5 | État « prêt » (absent de la page Discord) | « Je suis prêt » sur votre ligne, pastille « Prêt » animée chez tous, compteur « N prêts sur M » ; l’hôte peut lancer sans attendre que tous soient prêts ; remis à zéro au retour en salle d’attente | adapté à rcord : signal social, jamais bloquant, pour ne pas figer une table par un absent |
+| 13.6 | Mobile | cartes empilées en 390×844, pied d’action fixé en bas, cibles de 44 px | identique |
+| 13.7 | PokerStars : force de la main affichée près de la barre de mise | pastille sous votre nom (« Paire de 6 », « Tirage couleur »), animée quand la main s’améliore, sans animation sous `prefers-reduced-motion` | identique |
+| 13.8 | PokerStars : indicateur masquable | interrupteur « Suivi en direct de ma main » en tête de l’onglet « Mains », désactivé par défaut, modifiable en pleine main, mémorisé sur l’appareil et repris par les autres onglets ouverts | adapté à rcord : réglage de l’appareil, pas du compte (section 8 d’`ETAT_PROJET.md`) |
+| 13.9 | Libellé de la main | badge « Actuelle » sur la combinaison tenue et libellé exact (« Double paire (Rois et 6) », « Couleur à Pique », « Full aux 7 par les Rois », « Quinte au Roi ») | identique |
+| 13.10 | Statuts de chaque combinaison (absents des clients de référence) | « Actuelle », « Déjà dépassée », « Possible », « Impossible », chacun avec icône et texte | adapté à rcord : lisible sans la couleur |
+| 13.11 | Chances de finir sur une combinaison | flop : énumération exacte des 1 081 tirages ; turn : 46 cartes avec le nombre de cartes utiles et leur liste (« 9 cartes · 19,6 % ») ; la ligne actuelle et les lignes possibles font 100 % ; calcul en moins de 5 ms, mémorisé | adapté à rcord : aucun client de référence ne le montre ; calcul local, cartes adverses jamais lues |
+| 13.12 | Préflop | faisabilité exacte sans pourcentage : « Accessible · N cartes du tableau suffisent » ou « Théorique · il faut N cartes précises du tableau » | adapté à rcord : un pourcentage préflop sur 1,7 million de tableaux serait coûteux et peu parlant |
+| 13.13 | River | seule la main finale reste « Actuelle », tout ce qui est plus fort devient « Impossible » | identique |
+| 13.14 | Couché, éliminé, spectateur | état neutre « en attente de la prochaine main » et classement statique, plus de pastille | identique |
+| 13.15 | Accessibilité | interrupteur au clavier, libellé de la main annoncé (`aria-live`), statuts en texte | identique |

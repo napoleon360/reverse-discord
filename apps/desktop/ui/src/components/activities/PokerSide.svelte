@@ -1,5 +1,6 @@
 <script lang="ts">
-  import type { JournalEntry, PokerHand, PokerPrefs } from "../../lib/games/pokerView";
+  import type { IconName } from "../../lib/icons";
+  import type { JournalEntry, PokerHand, PokerPrefs, TrackStatus, TrackerView } from "../../lib/games/pokerView";
   import {
     HAND_RANKINGS,
     ODD_CHIP_RULE,
@@ -25,15 +26,28 @@
     prefs: PokerPrefs;
     turnSeconds: number;
     compact: boolean;
+    tracker: boolean;
+    tracking: TrackerView;
     onprefs: (patch: Partial<PokerPrefs>) => void;
     onexport: () => void;
+    ontracker: (value: boolean) => void;
+    onretry: () => void;
   };
 
-  let { hand, journal, nameOf, prefs, turnSeconds, compact, onprefs, onexport }: Props = $props();
+  const STATUS: Record<TrackStatus, { label: string; icon: IconName }> = {
+    current: { label: "Actuelle", icon: "star" },
+    beaten: { label: "Déjà dépassée", icon: "check" },
+    possible: { label: "Possible", icon: "sparkle" },
+    impossible: { label: "Impossible", icon: "ban" },
+  };
+
+  let { hand, journal, nameOf, prefs, turnSeconds, compact, tracker, tracking, onprefs, onexport, ontracker, onretry }: Props = $props();
 
   let tab = $state<Tab>("history");
 
-  const shown = $derived<Tab>(tab === "hands" && !prefs.memo ? "history" : tab);
+  const handsTab = $derived(prefs.memo || tracker);
+  const shown = $derived<Tab>(tab === "hands" && !handsTab ? "history" : tab);
+
   const recent = $derived([...journal].reverse());
   const live = $derived(hand === null || hand.stage === "payout" ? [] : hand.log.filter((entry) => entry.act !== "small_blind" && entry.act !== "big_blind"));
   const examples = HAND_RANKINGS.map((entry) => ({ ...entry, cards: cardsFrom(entry.example) }));
@@ -74,7 +88,7 @@
     >
       Historique
     </button>
-    {#if prefs.memo}
+    {#if handsTab}
       <button
         type="button"
         class="ui-tab"
@@ -167,14 +181,66 @@
         </ol>
       {/if}
     {:else if shown === "hands"}
-      <h4>Classement des mains, de la plus forte à la plus faible</h4>
-      <ol class="memo" data-testid="poker-memo">
+      <div class="tracker-switch">
+        <RcordSwitch
+          checked={tracker}
+          label="Suivi en direct de ma main"
+          hint="Calculé sur cet appareil avec vos deux cartes et le tableau visible, jamais avec les cartes adverses."
+          testid="poker-tracker-toggle"
+          onchange={ontracker}
+        />
+      </div>
+      {#if tracking.state === "live"}
+        <div class="tracker-head" data-testid="poker-tracker-status" data-key={tracking.key}>
+          <p class="tracker-label" aria-live="polite">Votre main : <strong data-testid="poker-tracker-label">{tracking.label}</strong></p>
+          <p class="ui-hint">{tracking.summary}</p>
+        </div>
+      {:else if tracking.state === "neutral"}
+        <p class="tracker-note" role="status" data-testid="poker-tracker-waiting"><Icon name="hourglass" size={14} /> {tracking.note}</p>
+      {:else if tracking.state === "loading"}
+        <p class="tracker-note" role="status" data-testid="poker-tracker-loading">{tracking.note}</p>
+      {:else if tracking.state === "error"}
+        <div class="tracker-note error" role="alert" data-testid="poker-tracker-error">
+          <span><Icon name="alert" size={14} /> {tracking.note}</span>
+          <button type="button" class="button-quiet ui-compact" onclick={onretry}>Réessayer</button>
+        </div>
+      {/if}
+      <h4>
+        {tracking.state !== "live"
+          ? "Classement des mains, de la plus forte à la plus faible"
+          : tracking.preflop
+            ? "Ce que vos deux cartes rendent accessible"
+            : "Chances de finir sur chaque combinaison"}
+      </h4>
+      <ol class="memo" class:tracked={tracking.state === "live"} data-testid="poker-memo" data-tracking={tracking.state}>
         {#each examples as entry, index (entry.category)}
-          <li>
+          {@const row = tracking.state === "live" ? (tracking.rows[entry.category] ?? null) : null}
+          <li class={row === null ? "" : row.status} data-testid="poker-memo-row" data-category={entry.category} data-status={row?.status ?? "static"}>
             <span class="rank">{index + 1}</span>
             <span class="memo-text">
-              <span class="memo-name">{entry.name}</span>
-              <span class="ui-hint">{entry.detail}</span>
+              <span class="memo-name">
+                {entry.name}
+                {#if row !== null && row.status === "current"}
+                  {#key tracking.key}
+                    <span class="now" data-testid="poker-tracker-current">Actuelle</span>
+                  {/key}
+                {/if}
+              </span>
+              {#if row === null}
+                <span class="ui-hint">{entry.detail}</span>
+              {:else}
+                <span class="verdict" data-testid="poker-tracker-verdict">
+                  {#if row.status !== "current"}
+                    <span class="status"><Icon name={STATUS[row.status].icon} size={12} />{STATUS[row.status].label}</span>
+                  {/if}
+                  {#if row.detail !== ""}
+                    <span class="chance" data-testid="poker-tracker-chance">{row.detail}</span>
+                  {/if}
+                </span>
+                {#if row.outs !== ""}
+                  <span class="outs" data-testid="poker-tracker-outs">Cartes utiles : {row.outs}</span>
+                {/if}
+              {/if}
             </span>
             <span class="mini" aria-hidden="true">
               {#each entry.cards as card (card.code)}
@@ -184,7 +250,11 @@
           </li>
         {/each}
       </ol>
-      <p class="ui-hint">Le meilleur ensemble de 5 cartes parmi vos 2 cartes et les 5 du tableau compte. À combinaison égale, les cartes restantes départagent.</p>
+      <p class="ui-hint">
+        {tracking.state === "live"
+          ? "Pourcentages exacts sur toutes les cartes encore inconnues de vous : les cartes adverses ne sont jamais utilisées."
+          : "Le meilleur ensemble de 5 cartes parmi vos 2 cartes et les 5 du tableau compte. À combinaison égale, les cartes restantes départagent."}
+      </p>
     {:else}
       <h4 class="rules-title"><GameIcon name="rulebook" size={16} /> Règles de la table</h4>
       <ul class="rules" data-testid="poker-rules">
@@ -205,6 +275,13 @@
           hint="Carreaux en bleu et trèfles en vert pour distinguer les couleurs d'un coup d'œil."
           testid="poker-pref-four-color"
           onchange={(value) => onprefs({ fourColor: value })}
+        />
+        <RcordSwitch
+          checked={tracker}
+          label="Suivi en direct de ma main"
+          hint="Ajoute à l'onglet Mains vos chances de finir sur chaque combinaison, calculées sur cet appareil."
+          testid="poker-pref-tracker"
+          onchange={ontracker}
         />
         <RcordSwitch
           checked={prefs.memo}
@@ -401,6 +478,128 @@
   }
   .compact .mini {
     display: none;
+  }
+  .tracker-switch {
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--rcord-border-subtle);
+  }
+  .tracker-head {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    animation: tracker-in var(--rcord-motion-slow) var(--rcord-ease);
+  }
+  .tracker-label {
+    margin: 0;
+    color: var(--rcord-text-normal);
+    font-size: var(--rcord-font-size-sm);
+  }
+  .tracker-label strong {
+    color: var(--rcord-text-strong);
+  }
+  .tracker-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: var(--rcord-radius-md);
+    background-color: var(--rcord-surface-inset);
+    color: var(--rcord-text-normal);
+    font-size: var(--rcord-font-size-sm);
+  }
+  .tracker-note.error {
+    background-color: var(--rcord-bg-danger-soft);
+    color: var(--rcord-text-danger);
+  }
+  .memo li {
+    padding: 4px 6px;
+    border: 1px solid transparent;
+    border-radius: var(--rcord-radius-md);
+    transition:
+      background-color var(--rcord-motion-slow) var(--rcord-ease),
+      border-color var(--rcord-motion-slow) var(--rcord-ease),
+      opacity var(--rcord-motion-slow) var(--rcord-ease);
+  }
+  .memo li.current {
+    border-color: var(--rcord-brand);
+    background-color: var(--rcord-bg-accent-soft);
+  }
+  .memo li.beaten .memo-name,
+  .memo li.impossible .memo-name {
+    color: var(--rcord-text-muted);
+  }
+  .memo li.impossible {
+    opacity: 0.6;
+  }
+  .memo li.impossible .mini {
+    filter: grayscale(1);
+  }
+  .now {
+    display: inline-flex;
+    margin-left: 6px;
+    padding: 0 6px;
+    border-radius: var(--rcord-radius-pill);
+    background-color: var(--rcord-accent);
+    background-image: var(--rcord-accent-gradient);
+    color: var(--rcord-text-on-accent);
+    font-size: var(--rcord-font-size-2xs);
+    font-weight: var(--rcord-font-weight-bold);
+    vertical-align: 1px;
+    animation: tracker-pop var(--rcord-motion-slow) var(--rcord-ease);
+  }
+  .verdict {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 8px;
+    font-size: var(--rcord-font-size-xs);
+  }
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    color: var(--rcord-text-muted);
+    font-weight: var(--rcord-font-weight-semibold);
+  }
+  .possible .status {
+    color: var(--rcord-text-accent);
+  }
+  .chance {
+    color: var(--rcord-text-normal);
+    font-variant-numeric: tabular-nums;
+  }
+  .current .chance {
+    color: var(--rcord-text-strong);
+    font-weight: var(--rcord-font-weight-semibold);
+  }
+  .outs {
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-2xs);
+    overflow-wrap: anywhere;
+  }
+  @keyframes tracker-in {
+    from {
+      opacity: 0;
+      transform: translateY(-2px);
+    }
+  }
+  @keyframes tracker-pop {
+    from {
+      opacity: 0;
+      transform: scale(0.7);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .memo li {
+      transition: none;
+    }
+    .tracker-head,
+    .now {
+      animation: none;
+    }
   }
   .rules li {
     padding-left: 10px;

@@ -204,8 +204,9 @@
           </div>
           <div class="amount">
             <input
-              class="slider"
+              class="slider rcord-range"
               type="range"
+              style:--fill={`${sizing.max > sizing.min ? Math.round(((amount - sizing.min) / (sizing.max - sizing.min)) * 100) : 100}%`}
               min={sizing.min}
               max={sizing.max}
               step="1"
@@ -379,7 +380,6 @@
   .slider {
     flex: 1 1 auto;
     min-width: 80px;
-    accent-color: var(--rcord-accent);
   }
   .exact {
     width: 9ch;

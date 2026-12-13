@@ -6,8 +6,21 @@
   import { TURN_CHOICES } from "../../lib/games/connect4View";
   import { seriesLabel } from "../../lib/games/gameSync";
   import type { BotLevel, GameOptions, GameView, Opening, Series } from "../../lib/games/gameSync";
+  import { pickOptions } from "../../lib/games/lobbyKit";
+  import type { PresetSpec } from "../../lib/games/lobbyKit";
+  import { rememberLast } from "../../lib/games/lobbyStore";
+  import type { Segment } from "../../lib/segmented";
+  import type { SelectOption } from "../../lib/selectModel";
   import Icon from "../Icon.svelte";
+  import RcordSegmented from "../RcordSegmented.svelte";
+  import RcordSelect from "../RcordSelect.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
+  import ActivityLobbyShell from "./lobby/ActivityLobbyShell.svelte";
+  import LobbyField from "./lobby/LobbyField.svelte";
+  import LobbyPresets from "./lobby/LobbyPresets.svelte";
+  import LobbyRoster from "./lobby/LobbyRoster.svelte";
+  import LobbySeat from "./lobby/LobbySeat.svelte";
+  import LobbyStart from "./lobby/LobbyStart.svelte";
 
   type Props = {
     session: ActivitySession;
@@ -21,18 +34,21 @@
   };
 
   type Preset = { base: number; increment: number };
+  type Family = "bullet" | "blitz" | "rapid" | "friendly" | "custom";
 
   const SERIES: Series[] = ["single", "bo3", "bo5"];
-  const PRESETS: ReadonlyArray<{ family: string; presets: Preset[] }> = [
+  const FAMILIES: ReadonlyArray<{ value: Exclude<Family, "custom">; label: string; presets: Preset[] }> = [
     {
-      family: "Bullet",
+      value: "bullet",
+      label: "Bullet",
       presets: [
         { base: 60, increment: 0 },
         { base: 120, increment: 1 },
       ],
     },
     {
-      family: "Blitz",
+      value: "blitz",
+      label: "Blitz",
       presets: [
         { base: 180, increment: 0 },
         { base: 180, increment: 2 },
@@ -41,36 +57,38 @@
       ],
     },
     {
-      family: "Rapide",
+      value: "rapid",
+      label: "Rapide",
       presets: [
         { base: 600, increment: 0 },
         { base: 600, increment: 5 },
         { base: 900, increment: 10 },
       ],
     },
-    { family: "Amicale", presets: [{ base: 0, increment: 0 }] },
+    { value: "friendly", label: "Amicale", presets: [{ base: 0, increment: 0 }] },
   ];
   const MINUTES_MAX = 180;
   const INCREMENT_MAX = 60;
 
   let { session, view, selfId, hosting, interactive, compact, send, nameOf }: Props = $props();
 
+  const uid = $props.id();
   const chess = $derived(view.kind === "chess");
+  const game = $derived(chess ? "chess" : "connect4");
   const editable = $derived(hosting && interactive);
   const players = $derived(session.participants.filter((entry) => entry.role === "player"));
-  const spectators = $derived(session.participants.length - players.length);
   const connected = $derived(players.filter((entry) => entry.connected !== false));
   const hostPlays = $derived(connected.some((entry) => entry.user_id === session.host_id));
   const solo = $derived(view.options.bot !== null);
   const chosenLevel = $derived(view.bot_levels.find((level) => level.key === view.options.bot) ?? null);
-  const startable = $derived(
-    editable && hostPlays && (solo ? chosenLevel?.available === true : connected.length === 2),
-  );
+  const startable = $derived(editable && hostPlays && (solo ? chosenLevel?.available === true : connected.length === 2));
   const rules = $derived(view.options.rules);
   const base = $derived(typeof rules.base_s === "number" ? rules.base_s : 600);
   const increment = $derived(typeof rules.increment_s === "number" ? rules.increment_s : 0);
   const turnSeconds = $derived(typeof rules.turn_s === "number" ? rules.turn_s : 30);
-  const preset = $derived(PRESETS.some((group) => group.presets.some((entry) => entry.base === base && entry.increment === increment)));
+  const presetFamily = $derived(
+    FAMILIES.find((group) => group.presets.some((entry) => entry.base === base && entry.increment === increment))?.value ?? null,
+  );
   const openings = $derived<ReadonlyArray<{ value: Opening; label: string }>>(
     chess
       ? [
@@ -84,6 +102,35 @@
           { value: "guest", label: "Invité" },
         ],
   );
+  const spec = $derived<PresetSpec>(
+    chess
+      ? {
+          series: { kind: "one", values: SERIES },
+          opening: { kind: "one", values: ["random", "host", "guest"] },
+          announce: { kind: "flag" },
+          rules: {
+            kind: "group",
+            fields: {
+              base_s: { kind: "int", min: 0, max: MINUTES_MAX * 60 },
+              increment_s: { kind: "int", min: 0, max: INCREMENT_MAX },
+              takeback: { kind: "flag" },
+              auto_draw: { kind: "flag" },
+            },
+          },
+        }
+      : {
+          series: { kind: "one", values: SERIES },
+          opening: { kind: "one", values: ["random", "host", "guest"] },
+          announce: { kind: "flag" },
+          rules: { kind: "group", fields: { turn_s: { kind: "one", values: TURN_CHOICES.map((choice) => choice.value) } } },
+        },
+  );
+  const current = $derived<Record<string, unknown>>({
+    series: view.options.series,
+    opening: view.options.opening,
+    announce: view.options.announce,
+    rules: { ...view.options.rules },
+  });
   const blocker = $derived.by((): string => {
     if (!hostPlays) {
       return "L'hôte doit être installé comme joueur pour lancer la partie.";
@@ -99,10 +146,35 @@
     }
     return "";
   });
+  const levelOptions = $derived<SelectOption<string>[]>(
+    view.bot_levels.map((level) => ({ value: level.key, label: levelName(level), hint: levelNote(level), disabled: !level.available })),
+  );
+  const levelSegments = $derived<Segment<string>[]>(
+    view.bot_levels.map((level) => ({
+      value: level.key,
+      label: levelName(level),
+      hint: levelNote(level),
+      disabled: !level.available,
+      testid: `game-bot-${level.key}`,
+    })),
+  );
+  const timing = $derived(chess ? `${timeControlLabel(base, increment)} (${timeControlFamily(base, increment)})` : `${TURN_CHOICES.find((choice) => choice.value === turnSeconds)?.label ?? `${turnSeconds} s`} par coup`);
+  const recap = $derived(
+    `${timing} · ${seriesLabel(view.options.series)} · ${solo ? `contre le bot ${chosenLevel === null ? "" : levelName(chosenLevel)}`.trim() : "à deux joueurs"}`,
+  );
+  const badges = $derived([
+    { icon: "users" as const, text: "2 joueurs" },
+    { icon: "bot" as const, text: "Solo contre un bot possible" },
+    { icon: "clock" as const, text: chess ? timeControlLabel(base, increment) : "Coups chronométrés" },
+  ]);
 
   let minutesDraft = $state("");
   let incrementDraft = $state("");
   let customError = $state<string | null>(null);
+  let customOpen = $state(false);
+
+  const family = $derived<Family>(customOpen || presetFamily === null ? "custom" : presetFamily);
+  const familyPresets = $derived(FAMILIES.find((group) => group.value === family)?.presets ?? []);
 
   function configure(patch: Partial<Omit<GameOptions, "rules">>, rulesPatch: Record<string, unknown> = {}): void {
     if (!editable) {
@@ -117,6 +189,12 @@
       rules: { ...view.options.rules, ...rulesPatch },
     };
     send({ type: "configure", options });
+  }
+
+  function applyPreset(patch: Record<string, unknown>): void {
+    const { rules: rulesPatch, ...rest } = patch;
+    customOpen = false;
+    configure(rest as Partial<Omit<GameOptions, "rules">>, (rulesPatch ?? {}) as Record<string, unknown>);
   }
 
   function levelNote(level: BotLevel): string {
@@ -142,6 +220,19 @@
     }
   }
 
+  function pickFamily(next: Family): void {
+    customError = null;
+    if (next === "custom") {
+      customOpen = true;
+      return;
+    }
+    customOpen = false;
+    const first = FAMILIES.find((group) => group.value === next)?.presets[0];
+    if (first !== undefined) {
+      choose(first);
+    }
+  }
+
   function applyCustom(event: SubmitEvent): void {
     event.preventDefault();
     const minutes = Number(minutesDraft.replace(",", "."));
@@ -163,6 +254,12 @@
     configure({}, { base_s: value.base, increment_s: value.increment });
   }
 
+  function start(): void {
+    if (send({ type: "start" })) {
+      rememberLast(selfId, game, pickOptions(current, spec));
+    }
+  }
+
   $effect(() => {
     const minutes = base;
     const extra = increment;
@@ -173,181 +270,161 @@
   });
 </script>
 
-<section class="lobby" class:compact aria-labelledby="game-lobby-title" data-testid="game-lobby" data-startable={startable}>
-  <div class="head">
-    <h3 id="game-lobby-title">{chess ? "Préparer la partie d'échecs" : "Préparer la partie de Puissance 4"}</h3>
-    <p class="ui-hint">
-      {#if solo}
-        {hosting ? "Partie en solo contre un bot : les autres participants la regardent en spectateurs." : "L'hôte joue contre un bot : vous regarderez la partie en spectateur."}
-      {:else}
-        {hosting ? "Réglez la partie puis lancez-la quand vos deux joueurs sont là." : "Seul l'hôte règle et lance la partie : les options s'affichent ici en direct."}
-      {/if}
-    </p>
-  </div>
+<ActivityLobbyShell
+  {game}
+  title={chess ? "Échecs" : "Puissance 4"}
+  subtitle={solo
+    ? hosting
+      ? "Partie en solo contre un bot : les autres participants la regardent en spectateurs."
+      : "L'hôte joue contre un bot : vous regarderez la partie en spectateur."
+    : hosting
+      ? "Réglez la partie puis lancez-la quand vos deux joueurs sont là."
+      : "Seul l'hôte règle et lance la partie : les options s'affichent ici en direct."}
+  {badges}
+  testid="game-lobby"
+  {compact}
+  {startable}
+  {recap}
+>
+  {#snippet presets()}
+    <LobbyPresets {game} {current} {spec} {editable} {selfId} apply={applyPreset} />
+  {/snippet}
 
-  <div class="columns">
-    <div class="people">
-      <h4>Joueurs</h4>
-      <ul data-testid="game-lobby-players">
-        {#each players as entry (entry.user_id)}
-          <li data-testid="game-lobby-player" data-user={entry.user_id}>
-            <span class="name">{nameOf(entry.user_id)}{entry.user_id === selfId ? " (vous)" : ""}</span>
-            {#if entry.user_id === session.host_id}
-              <span class="ui-badge accent"><Icon name="crown" size={10} /> Hôte</span>
-            {/if}
-            {#if entry.connected === false}
-              <span class="ui-badge warning">Connexion perdue</span>
-            {/if}
-          </li>
-        {:else}
-          <li class="empty">Aucun joueur pour l'instant.</li>
-        {/each}
-      </ul>
-      <p class="ui-hint">{spectators} spectateur{spectators > 1 ? "s" : ""}</p>
-      {#if hosting}
-        <button
-          type="button"
-          class="button-primary start"
-          disabled={!startable}
-          data-testid="game-start"
-          onclick={() => send({ type: "start" })}
-        >
-          <Icon name="play" size={16} />
-          Lancer la partie
-        </button>
-        {#if blocker !== ""}
-          <p class="ui-hint" data-testid="game-start-blocker">{blocker}</p>
-        {/if}
-      {:else}
-        <p class="ui-hint waiting" role="status">En attente du lancement par l'hôte.</p>
-      {/if}
-    </div>
-
+  {#snippet settings()}
     <div class="options" data-testid="game-options">
-      <fieldset disabled={!editable} data-testid="game-opponent">
-        <legend>Adversaire</legend>
-        <div class="choices">
-          <label class="ui-choice">
-            <input type="radio" name="game-opponent" checked={!solo} data-testid="game-opponent-human" onchange={() => pickOpponent(false)} />
-            Humain contre humain
-          </label>
-          <label class="ui-choice">
-            <input type="radio" name="game-opponent" checked={solo} data-testid="game-opponent-bot" onchange={() => pickOpponent(true)} />
-            Solo contre un bot
-          </label>
-        </div>
-        {#if solo}
-          <div class="levels" role="radiogroup" aria-label="Niveau du bot" data-testid="game-bot-levels">
-            {#each view.bot_levels as level (level.key)}
-              <label class="ui-choice level" class:unavailable={!level.available} data-testid={`game-bot-${level.key}`} data-available={level.available}>
-                <input
-                  type="radio"
-                  name="game-bot-level"
-                  value={level.key}
-                  checked={view.options.bot === level.key}
-                  disabled={!editable || !level.available}
-                  onchange={() => configure({ bot: level.key })}
+      <LobbyField label="Adversaire" testid="game-opponent">
+        {#snippet children(labelId)}
+          <RcordSegmented
+            value={solo}
+            options={[
+              { value: false, label: "Humain contre humain", testid: "game-opponent-human" },
+              { value: true, label: "Solo contre un bot", testid: "game-opponent-bot" },
+            ]}
+            labelledby={labelId}
+            disabled={!editable}
+            onchange={(useBot: boolean) => pickOpponent(useBot)}
+          />
+          {#if solo}
+            <div class="levels" data-testid="game-bot-levels">
+              {#if view.bot_levels.length <= 5}
+                <RcordSegmented
+                  value={view.options.bot ?? ""}
+                  options={levelSegments}
+                  label="Niveau du bot"
+                  compact
+                  disabled={!editable}
+                  onchange={(key: string) => configure({ bot: key })}
                 />
-                <span class="level-name">{levelName(level)}</span>
-                <span class="level-note">{levelNote(level)}</span>
-              </label>
-            {/each}
-          </div>
-        {/if}
-      </fieldset>
+              {:else}
+                <RcordSelect
+                  value={view.options.bot ?? ""}
+                  options={levelOptions}
+                  label="Niveau du bot"
+                  testid="game-bot-level"
+                  disabled={!editable}
+                  onchange={(key: string) => configure({ bot: key })}
+                />
+              {/if}
+              {#if chosenLevel !== null}
+                <p class="hint">{levelNote(chosenLevel)}</p>
+              {/if}
+            </div>
+          {/if}
+        {/snippet}
+      </LobbyField>
 
-      <fieldset disabled={!editable}>
-        <legend>Format</legend>
-        <div class="choices">
-          {#each SERIES as series (series)}
-            <label class="ui-choice">
-              <input
-                type="radio"
-                name="game-series"
-                value={series}
-                checked={view.options.series === series}
-                data-testid={`game-series-${series}`}
-                onchange={() => configure({ series })}
-              />
-              {seriesLabel(series)}
-            </label>
-          {/each}
-        </div>
-      </fieldset>
+      <LobbyField label="Format">
+        {#snippet children(labelId)}
+          <RcordSegmented
+            value={view.options.series}
+            options={SERIES.map((series) => ({ value: series, label: seriesLabel(series), testid: `game-series-${series}` }))}
+            labelledby={labelId}
+            disabled={!editable}
+            onchange={(series: Series) => configure({ series })}
+          />
+        {/snippet}
+      </LobbyField>
 
-      <fieldset disabled={!editable}>
-        <legend>{chess ? "Couleur de l'hôte" : "Premier joueur"}</legend>
-        <div class="choices">
-          {#each openings as opening (opening.value)}
-            <label class="ui-choice">
-              <input
-                type="radio"
-                name="game-opening"
-                value={opening.value}
-                checked={view.options.opening === opening.value}
-                data-testid={`game-opening-${opening.value}`}
-                onchange={() => configure({ opening: opening.value })}
-              />
-              {opening.label}
-            </label>
-          {/each}
-        </div>
-        <p class="ui-hint">
-          {chess ? "Les couleurs s'inversent à chaque manche et à chaque revanche." : "Le premier joueur alterne à chaque manche et à chaque revanche."}
-        </p>
-      </fieldset>
+      <LobbyField
+        label={chess ? "Couleur de l'hôte" : "Premier joueur"}
+        hint={chess ? "Les couleurs s'inversent à chaque manche et à chaque revanche." : "Le premier joueur alterne à chaque manche et à chaque revanche."}
+      >
+        {#snippet children(labelId, hintId)}
+          <RcordSegmented
+            value={view.options.opening}
+            options={openings.map((opening) => ({ value: opening.value, label: opening.label, testid: `game-opening-${opening.value}` }))}
+            labelledby={labelId}
+            describedby={hintId}
+            disabled={!editable}
+            onchange={(opening: Opening) => configure({ opening })}
+          />
+        {/snippet}
+      </LobbyField>
 
       {#if chess}
-        <fieldset disabled={!editable} data-testid="game-time-control">
-          <legend>Cadence <span class="current">{timeControlLabel(base, increment)} · {timeControlFamily(base, increment)}</span></legend>
-          {#each PRESETS as group (group.family)}
-            <div class="family">
-              <span class="family-name">{group.family}</span>
-              <div class="choices">
-                {#each group.presets as entry (`${entry.base}+${entry.increment}`)}
-                  <label class="ui-choice">
-                    <input
-                      type="radio"
-                      name="game-cadence"
-                      checked={base === entry.base && increment === entry.increment}
-                      data-testid={`game-cadence-${entry.base}-${entry.increment}`}
-                      onchange={() => choose(entry)}
-                    />
-                    {entry.base === 0 ? "Sans pendule" : `${entry.base / 60}+${entry.increment}`}
-                  </label>
-                {/each}
-              </div>
-            </div>
-          {/each}
-          <form class="custom" class:active={!preset} onsubmit={applyCustom} data-testid="game-custom">
-            <span class="family-name">Personnalisée</span>
-            <div class="custom-row">
-              <label class="ui-form-label" for="game-custom-minutes">Minutes</label>
-              <input
-                class="ui-field"
-                id="game-custom-minutes"
-                inputmode="decimal"
-                bind:value={minutesDraft}
-                data-testid="game-custom-minutes"
+        <LobbyField label="Cadence" testid="game-time-control">
+          {#snippet children(labelId)}
+            <p class="current">{timeControlLabel(base, increment)} · {timeControlFamily(base, increment)}</p>
+            <RcordSegmented
+              value={family}
+              options={[
+                ...FAMILIES.map((group) => ({ value: group.value, label: group.label, testid: `game-family-${group.value}` })),
+                { value: "custom" as const, label: "Personnalisée", testid: "game-family-custom" },
+              ]}
+              labelledby={labelId}
+              disabled={!editable}
+              onchange={(next: Family) => pickFamily(next)}
+            />
+            {#if family !== "custom"}
+              <RcordSegmented
+                value={`${base}+${increment}`}
+                options={familyPresets.map((entry) => ({
+                  value: `${entry.base}+${entry.increment}`,
+                  label: entry.base === 0 ? "Sans pendule" : `${entry.base / 60}+${entry.increment}`,
+                  testid: `game-cadence-${entry.base}-${entry.increment}`,
+                }))}
+                label="Cadence de la famille"
+                compact
+                disabled={!editable}
+                onchange={(key: string) => {
+                  const [nextBase, nextIncrement] = key.split("+").map(Number);
+                  choose({ base: nextBase ?? 0, increment: nextIncrement ?? 0 });
+                }}
               />
-              <label class="ui-form-label" for="game-custom-increment">Incrément (s)</label>
-              <input
-                class="ui-field"
-                id="game-custom-increment"
-                inputmode="numeric"
-                bind:value={incrementDraft}
-                data-testid="game-custom-increment"
-              />
-              <button type="submit" class="button-quiet ui-compact" data-testid="game-custom-apply">Appliquer</button>
-            </div>
-            {#if customError !== null}
-              <p class="ui-hint error" role="alert" data-testid="game-custom-error">{customError}</p>
+            {:else}
+              <form class="custom" onsubmit={applyCustom} data-testid="game-custom">
+                <div class="custom-row">
+                  <label class="ui-form-label" for={`${uid}-minutes`}>Minutes</label>
+                  <input
+                    class="ui-field"
+                    id={`${uid}-minutes`}
+                    inputmode="decimal"
+                    autocomplete="off"
+                    disabled={!editable}
+                    bind:value={minutesDraft}
+                    data-testid="game-custom-minutes"
+                  />
+                  <label class="ui-form-label" for={`${uid}-increment`}>Incrément (s)</label>
+                  <input
+                    class="ui-field"
+                    id={`${uid}-increment`}
+                    inputmode="numeric"
+                    autocomplete="off"
+                    disabled={!editable}
+                    bind:value={incrementDraft}
+                    data-testid="game-custom-increment"
+                  />
+                  <button type="submit" class="button-secondary ui-compact" disabled={!editable} data-testid="game-custom-apply">Appliquer</button>
+                </div>
+                {#if customError !== null}
+                  <p class="hint error" role="alert" data-testid="game-custom-error">{customError}</p>
+                {/if}
+              </form>
             {/if}
-          </form>
-        </fieldset>
+          {/snippet}
+        </LobbyField>
 
-        <fieldset disabled={!editable}>
-          <legend>Options amicales</legend>
+        <div class="switches">
           <RcordSwitch
             checked={rules.takeback === true}
             label="Reprise de coup"
@@ -364,208 +441,89 @@
             disabled={!editable}
             onchange={(value) => configure({}, { auto_draw: value })}
           />
-        </fieldset>
+        </div>
       {:else}
-        <fieldset disabled={!editable}>
-          <legend>Temps par coup</legend>
-          <div class="choices">
-            {#each TURN_CHOICES as choice (choice.value)}
-              <label class="ui-choice">
-                <input
-                  type="radio"
-                  name="game-turn"
-                  checked={turnSeconds === choice.value}
-                  data-testid={`game-turn-${choice.value}`}
-                  onchange={() => configure({}, { turn_s: choice.value })}
-                />
-                {choice.label}
-              </label>
-            {/each}
-          </div>
-          <p class="ui-hint">Temps dépassé : le jeton tombe au centre d'office ; deux dépassements de suite font perdre la manche.</p>
-        </fieldset>
+        <LobbyField label="Temps par coup" hint="Temps dépassé : le jeton tombe au centre d'office ; deux dépassements de suite font perdre la manche.">
+          {#snippet children(labelId, hintId)}
+            <RcordSegmented
+              value={turnSeconds}
+              options={TURN_CHOICES.map((choice) => ({ value: choice.value, label: choice.label, testid: `game-turn-${choice.value}` }))}
+              labelledby={labelId}
+              describedby={hintId}
+              disabled={!editable}
+              onchange={(seconds: number) => configure({}, { turn_s: seconds })}
+            />
+          {/snippet}
+        </LobbyField>
       {/if}
 
-      <fieldset disabled={!editable}>
-        <legend>Salon</legend>
-        <RcordSwitch
-          checked={view.options.announce}
-          label="Publier le résultat dans le salon"
-          hint="Une carte de score est postée à la fin du match."
-          testid="game-announce"
-          disabled={!editable}
-          onchange={(value) => configure({ announce: value })}
-        />
-      </fieldset>
+      <RcordSwitch
+        checked={view.options.announce}
+        label="Publier le résultat dans le salon"
+        hint="Une carte de score est postée à la fin du match."
+        testid="game-announce"
+        disabled={!editable}
+        onchange={(value) => configure({ announce: value })}
+      />
     </div>
-  </div>
-</section>
+  {/snippet}
+
+  {#snippet salon()}
+    <LobbyRoster {session} {selfId} {nameOf} testid="game-lobby-players" seatTestid="game-lobby-player">
+      {#snippet bots()}
+        {#if solo && chosenLevel !== null}
+          <LobbySeat name={`Bot ${levelName(chosenLevel)}`} bot level={chosenLevel.key} testid="game-lobby-bot" state={chosenLevel.available ? "ready" : null} />
+        {/if}
+      {/snippet}
+    </LobbyRoster>
+  {/snippet}
+
+  {#snippet actions()}
+    {#if hosting}
+      {#if blocker !== ""}
+        <p class="blocker" id={`${uid}-blocker`} data-testid="game-start-blocker">{blocker}</p>
+      {/if}
+      <LobbyStart
+        label="Lancer la partie"
+        disabled={!startable}
+        describedby={blocker !== "" ? `${uid}-blocker` : undefined}
+        testid="game-start"
+        onclick={start}
+      />
+    {:else}
+      <p class="blocker waiting" role="status"><Icon name="hourglass" size={14} /> En attente du lancement par l'hôte.</p>
+    {/if}
+  {/snippet}
+</ActivityLobbyShell>
 
 <style>
-  .lobby {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: 16px;
-    min-height: 0;
-    padding: 16px;
-    overflow-y: auto;
-  }
-  .lobby.compact {
-    gap: 8px;
-    padding: 8px;
-  }
-  .lobby.compact .options,
-  .lobby.compact .head .ui-hint {
-    display: none;
-  }
-  .head h3 {
-    margin: 0 0 4px;
-    color: var(--rcord-text-strong);
-    font-size: var(--rcord-font-size-lg);
-    font-weight: var(--rcord-font-weight-bold);
-  }
-  .head .ui-hint {
-    margin: 0;
-  }
-  .columns {
-    display: grid;
-    grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
-    gap: 16px;
-    min-width: 0;
-  }
-  .lobby.compact .columns {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .people {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    min-width: 0;
-  }
-  h4,
-  legend {
-    margin: 0 0 6px;
-    padding: 0;
-    color: var(--rcord-text-faint);
-    font-size: var(--rcord-font-size-xs);
-    font-weight: var(--rcord-font-weight-bold);
-    letter-spacing: var(--rcord-letter-spacing-caps);
-    text-transform: uppercase;
-  }
-  ul {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  li {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    padding: 6px 8px;
-    border-radius: var(--rcord-radius-md);
-    background-color: var(--rcord-surface-inset);
-  }
-  li.empty {
-    color: var(--rcord-text-muted);
-    font-size: var(--rcord-font-size-sm);
-  }
-  .name {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    color: var(--rcord-text-strong);
-    font-size: var(--rcord-font-size-sm);
-    font-weight: var(--rcord-font-weight-semibold);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .people .ui-hint {
-    margin: 0;
-  }
-  .start {
-    align-self: flex-start;
-  }
   .options {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
     min-width: 0;
   }
-  fieldset {
+  .levels,
+  .switches {
     display: flex;
     flex-direction: column;
     gap: 8px;
     min-width: 0;
-    margin: 0;
-    padding: 0;
-    border: 0;
-  }
-  fieldset .ui-hint {
-    margin: 0;
   }
   .current {
-    margin-left: 6px;
-    color: var(--rcord-text-normal);
-    letter-spacing: normal;
-    text-transform: none;
-  }
-  .choices {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .levels {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    gap: 6px;
-    margin-top: 8px;
-  }
-  .level {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    column-gap: 6px;
-    min-width: 0;
-  }
-  .level-name {
-    font-variant-numeric: tabular-nums;
-  }
-  .level-note {
-    grid-column: 2;
-    color: var(--rcord-text-muted);
-    font-size: var(--rcord-font-size-xs);
-  }
-  .level.unavailable .level-name {
-    color: var(--rcord-text-muted);
-  }
-  .family {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-  }
-  .family-name {
-    flex: none;
-    width: 86px;
-    color: var(--rcord-text-muted);
-    font-size: var(--rcord-font-size-xs);
+    margin: 0;
+    color: var(--rcord-text-accent);
+    font-size: var(--rcord-font-size-sm);
     font-weight: var(--rcord-font-weight-semibold);
+    font-variant-numeric: tabular-nums;
   }
   .custom {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 8px;
-    border: 1px solid var(--rcord-border-subtle);
+    padding: 10px;
+    border: 1px solid var(--rcord-brand);
     border-radius: var(--rcord-radius-md);
-  }
-  .custom.active {
-    border-color: var(--rcord-border-strong);
     background-color: var(--rcord-bg-accent-faint);
   }
   .custom-row {
@@ -578,34 +536,22 @@
     margin: 0;
   }
   .custom-row .ui-field {
-    width: 72px;
-    font-variant-numeric: tabular-nums;
+    width: 6rem;
   }
-  .error {
+  .hint,
+  .blocker {
+    margin: 0;
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-xs);
+    line-height: var(--rcord-line-height-normal);
+  }
+  .hint.error {
     color: var(--rcord-text-danger);
   }
-  fieldset:disabled .ui-choice {
-    opacity: 0.85;
-    cursor: default;
-  }
-  @media (max-width: 767px) {
-    .lobby {
-      padding: 12px;
-    }
-    .columns {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .family {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 4px;
-    }
-    .family-name {
-      width: auto;
-    }
-    .start {
-      align-self: stretch;
-      min-height: 44px;
-    }
+  .blocker {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 420px;
   }
 </style>

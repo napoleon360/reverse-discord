@@ -349,6 +349,11 @@ impl Live {
                 }
                 GameEffect::Phase(phase) => {
                     if self.phase != phase {
+                        if phase == ActivityPhase::Lobby {
+                            for seat in &mut self.seats {
+                                seat.ready = false;
+                            }
+                        }
                         self.phase = phase;
                         changed = true;
                     }
@@ -2388,6 +2393,24 @@ mod tests {
         assert!(hub.game_states_of(DAVE, Instant::now()).is_empty());
         let summary = hub.game_summary(FIRST, Instant::now()).expect("summary");
         assert_eq!(summary["record"]["sans"], json!(["e4", "e5", "Nf3"]));
+    }
+
+    #[test]
+    fn a_game_back_in_its_lobby_clears_every_ready_flag() {
+        let hub = seated_game();
+        let ready = hub
+            .join(FIRST, BOB, ActivityRole::Player, Some(true), 103)
+            .expect("bob is ready");
+        assert!(session_of(&ready)
+            .participants
+            .iter()
+            .any(|seat| seat.user_id == BOB && seat.ready));
+        play(&hub, HOST, json!({ "type": "start" })).expect("start");
+        play(&hub, BOB, json!({ "type": "resign" })).expect("resign");
+        let back = play(&hub, HOST, json!({ "type": "lobby" })).expect("back to the lobby");
+        let session = session_of(&back);
+        assert_eq!(session.state, ActivityPhase::Lobby);
+        assert!(session.participants.iter().all(|seat| !seat.ready));
     }
 
     #[test]

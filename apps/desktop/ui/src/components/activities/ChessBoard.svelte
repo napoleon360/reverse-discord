@@ -4,6 +4,7 @@
   import type { Id } from "../../lib/api";
   import { saveBlob } from "../../lib/download";
   import { BOARD_THEMES, chessPrefs, updateChessPrefs } from "../../lib/games/chessPrefs";
+  import type { BoardTheme } from "../../lib/games/chessPrefs";
   import {
     PREMOVES_MAX,
     PROMOTIONS,
@@ -38,6 +39,7 @@
   import { countdown, formatClock, gameRejection } from "../../lib/games/gameSync";
   import type { GameRecord, GameView } from "../../lib/games/gameSync";
   import Icon from "../Icon.svelte";
+  import RcordSegmented from "../RcordSegmented.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
   import ChessPiece from "./ChessPiece.svelte";
   import TwoStepButton from "./TwoStepButton.svelte";
@@ -1027,24 +1029,21 @@
         </button>
         {#if settingsOpen}
           <div class="settings-body" id={`chess-settings-${sessionId}`} data-testid="chess-settings">
-            <fieldset>
-              <legend>Thème du plateau</legend>
-              <div class="themes">
-                {#each BOARD_THEMES as theme (theme.value)}
-                  <label class="ui-choice">
-                    <input
-                      type="radio"
-                      name={`chess-theme-${sessionId}`}
-                      checked={$chessPrefs.theme === theme.value}
-                      data-testid={`chess-theme-${theme.value}`}
-                      onchange={() => updateChessPrefs({ theme: theme.value })}
-                    />
-                    <span class={`theme-swatch ${theme.value}`} aria-hidden="true"></span>
-                    {theme.label}
-                  </label>
-                {/each}
-              </div>
-            </fieldset>
+            <div class="themes">
+              <p class="themes-title" id={`chess-themes-${sessionId}`}>Thème du plateau</p>
+              <RcordSegmented
+                value={$chessPrefs.theme}
+                options={BOARD_THEMES.map((theme) => ({ value: theme.value, label: theme.label, testid: `chess-theme-${theme.value}` }))}
+                labelledby={`chess-themes-${sessionId}`}
+                compact
+                onchange={(theme: BoardTheme) => updateChessPrefs({ theme })}
+              >
+                {#snippet item(option)}
+                  <span class={`theme-swatch ${option.value}`} aria-hidden="true"></span>
+                  {option.label}
+                {/snippet}
+              </RcordSegmented>
+            </div>
             <RcordSwitch checked={$chessPrefs.coordinates} label="Coordonnées" testid="chess-pref-coordinates" onchange={(value) => updateChessPrefs({ coordinates: value })} />
             <RcordSwitch checked={$chessPrefs.legalMoves} label="Afficher les coups légaux" testid="chess-pref-legal" onchange={(value) => updateChessPrefs({ legalMoves: value })} />
             <RcordSwitch checked={$chessPrefs.figurines} label="Notation à figurines" testid="chess-pref-figurines" onchange={(value) => updateChessPrefs({ figurines: value })} />
@@ -1595,13 +1594,8 @@
     border: 1px solid var(--rcord-border-subtle);
     border-radius: var(--rcord-radius-md);
   }
-  fieldset {
-    margin: 0;
-    padding: 0;
-    border: 0;
-  }
-  legend {
-    margin-bottom: 6px;
+  .themes-title {
+    margin: 0 0 6px;
     padding: 0;
     color: var(--rcord-text-faint);
     font-size: var(--rcord-font-size-xs);
@@ -1611,10 +1605,10 @@
   }
   .themes {
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+    flex-direction: column;
   }
   .theme-swatch {
+    flex: none;
     width: 16px;
     height: 16px;
     border-radius: var(--rcord-radius-xs);

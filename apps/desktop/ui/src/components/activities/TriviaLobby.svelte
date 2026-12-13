@@ -2,11 +2,21 @@
   import type { ActivitySession } from "../../lib/activityState";
   import type { Id } from "../../lib/api";
   import { saveBlob } from "../../lib/download";
+  import { aboutMinutes, pickOptions, playersBadge } from "../../lib/games/lobbyKit";
+  import type { PresetSpec } from "../../lib/games/lobbyKit";
+  import { rememberLast } from "../../lib/games/lobbyStore";
   import { QUIZ_TEMPLATE, TRIVIA_COUNTS, TRIVIA_TIMES, triviaOptionsPayload } from "../../lib/games/partyView";
   import { importQuiz } from "../../lib/games/quizImport";
   import type { TriviaBoard, TriviaOptions } from "../../lib/games/partyView";
   import Icon from "../Icon.svelte";
+  import RcordCheckbox from "../RcordCheckbox.svelte";
+  import RcordSegmented from "../RcordSegmented.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
+  import ActivityLobbyShell from "./lobby/ActivityLobbyShell.svelte";
+  import LobbyField from "./lobby/LobbyField.svelte";
+  import LobbyPresets from "./lobby/LobbyPresets.svelte";
+  import LobbyRoster from "./lobby/LobbyRoster.svelte";
+  import LobbyStart from "./lobby/LobbyStart.svelte";
 
   type Props = {
     session: ActivitySession;
@@ -22,9 +32,9 @@
 
   let { session, board, options, selfId, hosting, interactive, compact, send, nameOf }: Props = $props();
 
+  const uid = $props.id();
   const editable = $derived(hosting && interactive);
   const players = $derived(session.participants.filter((entry) => entry.role === "player"));
-  const spectators = $derived(session.participants.length - players.length);
   const connected = $derived(players.filter((entry) => entry.connected !== false));
   const hostPlays = $derived(connected.some((entry) => entry.user_id === session.host_id));
   const importing = $derived(options.source === "import");
@@ -34,6 +44,33 @@
       .filter((category) => options.categories.length === 0 || options.categories.includes(category.id))
       .reduce((total, category) => total + category.size, 0),
   );
+  const chosen = $derived(options.categories.length === 0 ? board.categories.length : options.categories.length);
+  const spec = $derived<PresetSpec>({
+    count: { kind: "one", values: TRIVIA_COUNTS },
+    answer_s: { kind: "one", values: TRIVIA_TIMES },
+    categories: { kind: "many", values: board.categories.map((category) => category.id), max: board.categories.length },
+    review: { kind: "flag" },
+    announce: { kind: "flag" },
+  });
+  const current = $derived<Record<string, unknown>>({ ...triviaOptionsPayload(options), categories: [...options.categories] });
+  const questions = $derived(importing ? (options.imported?.count ?? 0) : options.count);
+  const blocker = $derived(
+    !hostPlays
+      ? "L'hôte doit être installé comme joueur pour lancer le quiz."
+      : importing && options.imported === null
+        ? "Importez d'abord votre quiz, ou revenez à la banque rcord."
+        : null,
+  );
+  const recap = $derived(
+    `${questions} question${questions > 1 ? "s" : ""} · ${options.answer_s} s pour répondre · ${
+      importing ? (options.imported === null ? "quiz importé manquant" : `quiz « ${options.imported.title} »`) : `${chosen} catégorie${chosen > 1 ? "s" : ""}`
+    } · ${aboutMinutes(questions * (options.answer_s + 6))}`,
+  );
+  const badges = $derived([
+    { icon: "users" as const, text: playersBadge(1, session.max_players) },
+    { icon: "clock" as const, text: aboutMinutes(questions * (options.answer_s + 6)) },
+    { icon: "help" as const, text: "Quatre choix par question" },
+  ]);
 
   let pasted = $state("");
   let busy = $state(false);
@@ -47,8 +84,8 @@
   }
 
   function toggleCategory(id: string, on: boolean): void {
-    const current = options.categories.length === 0 ? board.categories.map((category) => category.id) : options.categories;
-    const next = on ? [...new Set([...current, id])] : current.filter((entry) => entry !== id);
+    const selection = options.categories.length === 0 ? board.categories.map((category) => category.id) : options.categories;
+    const next = on ? [...new Set([...selection, id])] : selection.filter((entry) => entry !== id);
     if (next.length === 0) {
       return;
     }
@@ -98,120 +135,98 @@
   function downloadTemplate(): void {
     saveBlob(new Blob([QUIZ_TEMPLATE], { type: "application/json" }), "modele-quiz-rcord.json");
   }
+
+  function start(): void {
+    if (send({ type: "start" })) {
+      rememberLast(selfId, "trivia", pickOptions(current, spec));
+    }
+  }
 </script>
 
-<section class="lobby" class:compact aria-labelledby="trivia-lobby-title" data-testid="trivia-lobby" data-startable={startable}>
-  <div class="head">
-    <h3 id="trivia-lobby-title">Préparer le quiz</h3>
-    <p class="ui-hint">
-      {connected.length <= 1
-        ? "Vous jouez seul : chaque réponse est révélée aussitôt, à votre rythme."
-        : `${connected.length} joueurs répondent en même temps : la vitesse et les séries rapportent des points.`}
-    </p>
-  </div>
+<ActivityLobbyShell
+  game="trivia"
+  title="Quiz rcord"
+  subtitle={connected.length <= 1
+    ? "Vous jouez seul : chaque réponse est révélée aussitôt, à votre rythme."
+    : `${connected.length} joueurs répondent en même temps : la vitesse et les séries rapportent des points.`}
+  {badges}
+  testid="trivia-lobby"
+  {compact}
+  {startable}
+  {recap}
+>
+  {#snippet presets()}
+    <LobbyPresets game="trivia" {current} {spec} {editable} {selfId} apply={(patch) => configure(patch as Partial<TriviaOptions>)} />
+  {/snippet}
 
-  <div class="columns">
-    <div class="people">
-      <h4>Joueurs</h4>
-      <ul data-testid="trivia-lobby-players">
-        {#each players as entry (entry.user_id)}
-          <li>
-            <span class="name">{nameOf(entry.user_id)}{entry.user_id === selfId ? " (vous)" : ""}</span>
-            {#if entry.user_id === session.host_id}
-              <span class="ui-badge accent"><Icon name="crown" size={10} /> Hôte</span>
-            {/if}
-            {#if entry.connected === false}
-              <span class="ui-badge warning">Connexion perdue</span>
-            {/if}
-          </li>
-        {:else}
-          <li class="empty">Aucun joueur pour l'instant.</li>
-        {/each}
-      </ul>
-      <p class="ui-hint">{spectators} spectateur{spectators > 1 ? "s" : ""}</p>
-      {#if hosting}
-        <button type="button" class="button-primary start" disabled={!startable} data-testid="trivia-start" onclick={() => send({ type: "start" })}>
-          <Icon name="play" size={16} />
-          Lancer le quiz
-        </button>
-        {#if !hostPlays}
-          <p class="ui-hint">L'hôte doit être installé comme joueur pour lancer le quiz.</p>
-        {:else if importing && options.imported === null}
-          <p class="ui-hint">Importez d'abord votre quiz, ou revenez à la banque rcord.</p>
-        {/if}
-      {:else}
-        <p class="ui-hint" role="status">En attente du lancement par l'hôte.</p>
-      {/if}
-    </div>
-
+  {#snippet settings()}
     <div class="options" data-testid="trivia-options">
-      <fieldset disabled={!editable}>
-        <legend>Questions</legend>
-        <div class="choices">
-          <label class="ui-choice">
-            <input type="radio" name="trivia-source" checked={!importing} data-testid="trivia-source-bank" onchange={() => configure({ source: "bank" })} />
-            Banque rcord
-          </label>
-          <label class="ui-choice">
-            <input
-              type="radio"
-              name="trivia-source"
-              checked={importing}
-              disabled={!editable || options.imported === null}
-              data-testid="trivia-source-import"
-              onchange={() => configure({ source: "import" })}
-            />
-            {options.imported === null ? "Quiz importé (aucun)" : `${options.imported.title} (${options.imported.count})`}
-          </label>
-        </div>
-      </fieldset>
+      <LobbyField label="Questions">
+        {#snippet children(labelId)}
+          <RcordSegmented
+            value={options.source}
+            options={[
+              { value: "bank" as const, label: "Banque rcord", testid: "trivia-source-bank" },
+              {
+                value: "import" as const,
+                label: options.imported === null ? "Quiz importé (aucun)" : `${options.imported.title} (${options.imported.count})`,
+                disabled: options.imported === null,
+                testid: "trivia-source-import",
+              },
+            ]}
+            labelledby={labelId}
+            disabled={!editable}
+            onchange={(source: "bank" | "import") => configure({ source })}
+          />
+        {/snippet}
+      </LobbyField>
 
       {#if !importing}
-        <fieldset disabled={!editable} data-testid="trivia-categories">
-          <legend>Catégories</legend>
-          <div class="grid">
-            {#each board.categories as category (category.id)}
-              <label class="ui-choice">
-                <input
-                  type="checkbox"
-                  checked={options.categories.length === 0 || options.categories.includes(category.id)}
-                  data-testid={`trivia-category-${category.id}`}
-                  onchange={(event) => toggleCategory(category.id, event.currentTarget.checked)}
+        <LobbyField label="Catégories" hint={`${chosen} sur ${board.categories.length} · ${pool} questions disponibles avec cette sélection.`} testid="trivia-categories">
+          {#snippet children(labelId)}
+            <div class="chips" role="group" aria-labelledby={labelId}>
+              {#each board.categories as category (category.id)}
+                {@const on = options.categories.length === 0 || options.categories.includes(category.id)}
+                <RcordCheckbox
+                  checked={on}
+                  label={category.name}
+                  hint={`${category.size} questions`}
+                  chip
+                  disabled={!editable || (on && chosen === 1)}
+                  testid={`trivia-category-${category.id}`}
+                  onchange={(value) => toggleCategory(category.id, value)}
                 />
-                {category.name}
-              </label>
-            {/each}
-          </div>
-          <p class="ui-hint">{pool} questions disponibles avec cette sélection.</p>
-        </fieldset>
+              {/each}
+            </div>
+          {/snippet}
+        </LobbyField>
 
-        <fieldset disabled={!editable}>
-          <legend>Nombre de questions</legend>
-          <div class="choices">
-            {#each TRIVIA_COUNTS as count (count)}
-              <label class="ui-choice">
-                <input type="radio" name="trivia-count" checked={options.count === count} data-testid={`trivia-count-${count}`} onchange={() => configure({ count })} />
-                {count}
-              </label>
-            {/each}
-          </div>
-        </fieldset>
+        <LobbyField label="Nombre de questions">
+          {#snippet children(labelId)}
+            <RcordSegmented
+              value={options.count}
+              options={TRIVIA_COUNTS.map((count) => ({ value: count, label: String(count), testid: `trivia-count-${count}` }))}
+              labelledby={labelId}
+              disabled={!editable}
+              onchange={(count: number) => configure({ count })}
+            />
+          {/snippet}
+        </LobbyField>
       {/if}
 
-      <fieldset disabled={!editable}>
-        <legend>Temps par question</legend>
-        <div class="choices">
-          {#each TRIVIA_TIMES as seconds (seconds)}
-            <label class="ui-choice">
-              <input type="radio" name="trivia-time" checked={options.answer_s === seconds} data-testid={`trivia-time-${seconds}`} onchange={() => configure({ answer_s: seconds })} />
-              {seconds} s
-            </label>
-          {/each}
-        </div>
-      </fieldset>
+      <LobbyField label="Temps par question">
+        {#snippet children(labelId)}
+          <RcordSegmented
+            value={options.answer_s}
+            options={TRIVIA_TIMES.map((seconds) => ({ value: seconds, label: `${seconds} s`, testid: `trivia-time-${seconds}` }))}
+            labelledby={labelId}
+            disabled={!editable}
+            onchange={(seconds: number) => configure({ answer_s: seconds })}
+          />
+        {/snippet}
+      </LobbyField>
 
-      <fieldset disabled={!editable}>
-        <legend>Fin de partie</legend>
+      <div class="switches">
         <RcordSwitch
           checked={options.review}
           label="Proposer de réviser les erreurs"
@@ -228,12 +243,12 @@
           disabled={!editable}
           onchange={(value) => configure({ announce: value })}
         />
-      </fieldset>
+      </div>
 
       {#if hosting}
         <fieldset class="import" disabled={!editable || busy} data-testid="trivia-import">
           <legend>Importer votre quiz</legend>
-          <p class="ui-hint">
+          <p class="hint">
             Un fichier JSON de {board.importQuestions} questions au plus, 4 choix chacune. Il reste en mémoire sur le serveur le temps de la session, jamais écrit sur disque.
           </p>
           <div class="row">
@@ -248,10 +263,10 @@
               <Icon name="download" size={14} /> Télécharger le modèle
             </button>
           </div>
-          <label class="ui-form-label" for="trivia-paste">Ou collez le JSON ici</label>
-          <textarea id="trivia-paste" class="ui-field mono" rows="5" spellcheck="false" placeholder={QUIZ_TEMPLATE} bind:value={pasted} data-testid="trivia-paste"></textarea>
+          <label class="ui-form-label" for={`${uid}-paste`}>Ou collez le JSON ici</label>
+          <textarea id={`${uid}-paste`} class="ui-field mono" rows="5" spellcheck="false" placeholder={QUIZ_TEMPLATE} bind:value={pasted} data-testid="trivia-paste"></textarea>
           <div class="row">
-            <button type="button" class="button-primary ui-compact" disabled={pasted.trim() === ""} data-testid="trivia-import-paste" onclick={() => upload(pasted)}>
+            <button type="button" class="button-secondary ui-compact" disabled={pasted.trim() === ""} data-testid="trivia-import-paste" onclick={() => upload(pasted)}>
               {busy ? "Import…" : "Importer le texte collé"}
             </button>
             {#if options.imported !== null}
@@ -268,84 +283,55 @@
         </fieldset>
       {/if}
     </div>
-  </div>
-</section>
+  {/snippet}
+
+  {#snippet salon()}
+    <LobbyRoster {session} {selfId} {nameOf} testid="trivia-lobby-players" />
+  {/snippet}
+
+  {#snippet actions()}
+    {#if hosting}
+      {#if blocker !== null}
+        <p class="blocker" id={`${uid}-blocker`} data-testid="trivia-start-blocker">{blocker}</p>
+      {/if}
+      <LobbyStart
+        label="Lancer le quiz"
+        disabled={!startable}
+        describedby={blocker === null ? undefined : `${uid}-blocker`}
+        testid="trivia-start"
+        onclick={start}
+      />
+    {:else}
+      <p class="blocker" role="status"><Icon name="hourglass" size={14} /> En attente du lancement par l'hôte.</p>
+    {/if}
+  {/snippet}
+</ActivityLobbyShell>
 
 <style>
-  .lobby {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    min-width: 0;
-    padding: 16px;
-    overflow: auto;
-  }
-  .lobby.compact {
-    gap: 8px;
-    padding: 8px;
-  }
-  .head h3 {
-    margin: 0 0 4px;
-    color: var(--rcord-text-strong);
-    font-size: var(--rcord-font-size-lg);
-  }
-  .columns {
-    display: grid;
-    grid-template-columns: minmax(200px, 260px) minmax(0, 1fr);
-    gap: 16px;
-    min-width: 0;
-  }
-  .people,
   .options {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 16px;
     min-width: 0;
   }
-  h4 {
-    margin: 0;
-    color: var(--rcord-text-muted);
-    font-size: var(--rcord-font-size-xs);
-    font-weight: var(--rcord-font-weight-semibold);
-    letter-spacing: var(--rcord-letter-spacing-caps);
-    text-transform: uppercase;
-  }
-  ul {
+  .switches {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
+    gap: 8px;
   }
-  li {
+  .chips {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
     gap: 6px;
-    min-width: 0;
   }
-  .name {
-    min-width: 0;
-    overflow: hidden;
-    color: var(--rcord-text-normal);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .empty {
-    color: var(--rcord-text-muted);
-  }
-  .start {
-    align-self: flex-start;
-  }
-  fieldset {
+  .import {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
     min-width: 0;
     margin: 0;
-    padding: 10px 12px;
-    border: 1px solid var(--rcord-border-subtle);
+    padding: 12px;
+    border: 1px dashed var(--rcord-border-muted);
     border-radius: var(--rcord-radius-md);
   }
   legend {
@@ -354,32 +340,29 @@
     font-size: var(--rcord-font-size-sm);
     font-weight: var(--rcord-font-weight-semibold);
   }
-  .choices,
   .row {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-  }
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
     gap: 6px;
   }
   .mono {
     font-family: var(--rcord-font-mono);
     font-size: var(--rcord-font-size-xs);
-    resize: vertical;
   }
-  .ui-form-label {
+  .import .ui-form-label {
     margin: 0;
   }
-  p {
+  .hint,
+  .blocker {
     margin: 0;
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-xs);
+    line-height: var(--rcord-line-height-normal);
   }
-  @media (max-width: 767px) {
-    .columns {
-      grid-template-columns: minmax(0, 1fr);
-    }
+  .blocker {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 420px;
   }
 </style>

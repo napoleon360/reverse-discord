@@ -808,6 +808,25 @@ export function historyFileName(at: Date): string {
   return `poker-rcord-${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}-${pad(at.getHours())}${pad(at.getMinutes())}.txt`;
 }
 
+export type TrackStatus = "current" | "beaten" | "possible" | "impossible";
+export type TrackerState = "off" | "loading" | "error" | "live" | "neutral";
+export type TrackerRow = { status: TrackStatus; detail: string; outs: string };
+export type TrackerView = {
+  state: TrackerState;
+  key: string;
+  preflop: boolean;
+  note: string;
+  summary: string;
+  label: string;
+  rows: Partial<Record<Category, TrackerRow>>;
+};
+
+export const POKER_TRACKER_KEY = "rcord.poker.tracker";
+
+export function readTracker(raw: string | null): boolean {
+  return raw === "on";
+}
+
 export type PokerPrefs = { fourColor: boolean; memo: boolean; exportHistory: boolean };
 
 export const DEFAULT_POKER_PREFS: PokerPrefs = { fourColor: false, memo: true, exportHistory: true };
