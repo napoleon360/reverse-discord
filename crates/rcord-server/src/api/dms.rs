@@ -160,13 +160,28 @@ pub(super) async fn dm_message(
         .ok_or(AppError::NotFound)
 }
 
+const GROUP_NOTICE_LOCKED: &str =
+    "a group notice cannot be edited, deleted, replied to, reacted to, pinned or forwarded";
+
+pub(super) async fn actionable_message(
+    state: &AppState,
+    channel: &DmChannel,
+    message_id: u64,
+) -> AppResult<DmMessage> {
+    let message = dm_message(state, channel, message_id).await?;
+    if message.group_event.is_some() {
+        return Err(AppError::BadRequest(GROUP_NOTICE_LOCKED.into()));
+    }
+    Ok(message)
+}
+
 async fn own_message(
     state: &AppState,
     channel: &DmChannel,
     message_id: u64,
     user_id: UserId,
 ) -> AppResult<DmMessage> {
-    let message = dm_message(state, channel, message_id).await?;
+    let message = actionable_message(state, channel, message_id).await?;
     if message.author_id == user_id {
         Ok(message)
     } else {
@@ -464,6 +479,9 @@ async fn check_reply_with(
         .await?
         .filter(|target| target.dm_id == channel.id);
     match target {
+        Some(target) if target.group_event.is_some() => {
+            Err(AppError::BadRequest(GROUP_NOTICE_LOCKED.into()))
+        }
         Some(target) => Ok(Some(target.author_id)),
         None if rule == ReplyRule::KeepRemoved
             && dms::removed_in(&state.db.pool, reply_to, channel.id).await? =>
@@ -1596,7 +1614,7 @@ pub async fn react(
     stored_reaction(&emoji)?;
     throttle_reactions(&state, user.id)?;
     let channel = interactive_channel(&state, dm_id, user.id).await?;
-    let message = dm_message(&state, &channel, message_id).await?;
+    let message = actionable_message(&state, &channel, message_id).await?;
     let emoji = usable_reaction(&state, user.id, &emoji).await?;
     let allowance = burst_allowance(&state, false, None, query.burst).await?;
     match reactions::add(
@@ -1687,6 +1705,9 @@ async fn set_pinned(
 ) -> AppResult<&'static str> {
     let channel = interactive_channel(state, dm_id, user_id).await?;
     throttle_pins(state, user_id)?;
+    if pinned {
+        actionable_message(state, &channel, message_id).await?;
+    }
     let message_id = MessageId::from_u64(message_id);
     let outcome =
         reactions::set_pinned(&state.db.pool, Board::Dm, channel.id, message_id, pinned).await?;

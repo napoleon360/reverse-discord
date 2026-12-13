@@ -852,6 +852,12 @@ pub async fn delete_account(
         "UPDATE announcement_publications SET published_by = NULL WHERE published_by = ?1",
         "UPDATE guild_stickers SET creator_id = NULL WHERE creator_id = ?1",
         "UPDATE message_forwards SET source_author_id = NULL, author_name = '' WHERE source_author_id = ?1",
+        "UPDATE channel_summaries SET stale = 1
+         WHERE stale = 0 AND EXISTS (
+             SELECT 1 FROM messages m
+             WHERE m.channel_id = channel_summaries.channel_id AND m.author_id = ?1
+               AND m.thread_id IS NULL
+               AND m.id BETWEEN channel_summaries.first_message_id AND channel_summaries.last_message_id)",
     ] {
         sqlx::query(statement).bind(id).execute(&mut *tx).await?;
     }

@@ -1,4 +1,5 @@
 use super::dms::{self, DepartureNotice};
+use super::instance::{self, AccountDeletion};
 use super::online_alerts::{self, WatchOutcome};
 use super::summaries::{self, Generated, ReportOutcome, SourceMessage, StoreOutcome};
 use crate::Db;
@@ -573,6 +574,59 @@ async fn a_summary_goes_stale_when_a_covered_message_changes_and_never_lists_mea
     assert!(!summaries::delete(pool, Snowflake::from_u64(500), GENERAL)
         .await
         .expect("gone"));
+}
+
+#[tokio::test]
+async fn a_deleted_account_makes_the_topics_that_quote_it_stale() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    let covered = covered_general(pool).await;
+    assert_eq!(covered[1].author_name, "bob");
+    let print = summaries::fingerprint(&covered);
+    summaries::store(pool, &generated(500, &covered, "Sortie de samedi"), print)
+        .await
+        .expect("store");
+    sqlx::query("INSERT INTO messages (id, channel_id, author_id, content) VALUES (200, 22, 3, 'Calme plat')")
+        .execute(pool)
+        .await
+        .expect("quiet message");
+    let quiet = summaries::covered(
+        pool,
+        QUIET,
+        MessageId::from_u64(200),
+        MessageId::from_u64(200),
+        50,
+    )
+    .await
+    .expect("quiet covered");
+    summaries::store(
+        pool,
+        &Generated {
+            channel_id: QUIET,
+            ..generated(501, &quiet, "Calme")
+        },
+        summaries::fingerprint(&quiet),
+    )
+    .await
+    .expect("store quiet");
+    let deletion = instance::delete_account(pool, BOB, "deleted:2", "Utilisateur supprimé", NOW)
+        .await
+        .expect("delete account");
+    assert!(matches!(deletion, AccountDeletion::Deleted(_)));
+    assert!(listed(pool, ALICE).await.is_empty());
+    let stale = summaries::stale(pool, 10).await.expect("stale");
+    assert_eq!(stale.len(), 1);
+    assert_eq!(
+        count(
+            pool,
+            "SELECT COUNT(*) FROM channel_summaries WHERE id = 501 AND stale = 0"
+        )
+        .await,
+        1
+    );
+    let refreshed = covered_general(pool).await;
+    assert_eq!(refreshed.len(), 4);
+    assert!(refreshed.iter().all(|message| message.author_name != "bob"));
 }
 
 #[tokio::test]

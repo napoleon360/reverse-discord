@@ -192,7 +192,7 @@ async fn checked_target(
             if let Some(reply_to) = reply_to {
                 dms::get_message(&state.db.pool, reply_to)
                     .await?
-                    .filter(|target| target.dm_id == channel.id)
+                    .filter(|target| target.dm_id == channel.id && target.group_event.is_none())
                     .ok_or_else(|| {
                         AppError::BadRequest(
                             "reply_to must reference a message of the same conversation".into(),

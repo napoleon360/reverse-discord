@@ -1079,6 +1079,79 @@ async fn leaving_groups_in_bulk_transfers_ownership_and_reports_partial_failures
     assert_eq!(id_of(&updated["id"]), theirs);
     never_dispatched(&mut bob_socket, "DM_MESSAGE_CREATE").await;
 
+    let notice = history
+        .as_array()
+        .expect("history")
+        .iter()
+        .find(|message| message["group_event"] == "leave")
+        .map(|message| id_of(&message["id"]))
+        .expect("leave notice");
+    let (status, _) = server
+        .put(
+            &format!("/dms/{mine}/recipients/{}", alice.id),
+            &bob,
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    for (method, path, account, body) in [
+        (
+            Method::PUT,
+            format!("/dms/{mine}/messages/{notice}/reactions/%F0%9F%91%8D"),
+            &bob,
+            json!({}),
+        ),
+        (
+            Method::PUT,
+            format!("/dms/{mine}/pins/{notice}"),
+            &bob,
+            json!({}),
+        ),
+        (
+            Method::POST,
+            format!("/dms/{mine}/messages"),
+            &bob,
+            json!({ "content": "réponse", "reply_to": notice.to_string() }),
+        ),
+        (
+            Method::POST,
+            format!("/dms/{mine}/messages/{notice}/forward"),
+            &bob,
+            json!({ "dm_id": mine.to_string() }),
+        ),
+        (
+            Method::PATCH,
+            format!("/dms/{mine}/messages/{notice}"),
+            &alice,
+            json!({ "content": "bob_j58c_grp" }),
+        ),
+        (
+            Method::DELETE,
+            format!("/dms/{mine}/messages/{notice}"),
+            &alice,
+            Value::Null,
+        ),
+    ] {
+        let body = (!body.is_null()).then_some(body);
+        let (status, refused) = server.call(method.clone(), &path, account, body).await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "{method} {path}: {refused}"
+        );
+    }
+    let (status, history) = server.get(&format!("/dms/{mine}/messages"), &bob).await;
+    assert_eq!(status, StatusCode::OK, "{history}");
+    let kept = history
+        .as_array()
+        .expect("history")
+        .iter()
+        .find(|message| id_of(&message["id"]) == notice)
+        .cloned()
+        .expect("notice kept");
+    assert_eq!(kept["content"], "alice_j58c_grp");
+    assert_eq!(kept["pinned"], false);
+
     for refused in [
         "/users/@me/inactive-groups?days=5",
         "/users/@me/inactive-groups?days=400",
@@ -1123,6 +1196,57 @@ async fn leaving_groups_in_bulk_transfers_ownership_and_reports_partial_failures
     assert_eq!(ids_in(&left["left"]), [Snowflake::from_u64(old_id as u64)]);
     let (_, remaining) = server.get(&format!("/dms/{old_id}"), &alice).await;
     assert_eq!(id_of(&remaining["owner_id"]), alice.id);
+
+    let (status, created) = server
+        .post(
+            "/applications",
+            &alice,
+            json!({ "name": "Rangeur", "description": "Range les groupes" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let token = created["token"].as_str().expect("bot token");
+    let robot = Account {
+        authorization: format!("Bot {token}"),
+        identify: format!("Bot {token}"),
+        id: id_of(&created["application"]["bot"]["id"]),
+    };
+    for (method, path, body) in [
+        (
+            Method::GET,
+            "/users/@me/inactive-groups?days=30".to_string(),
+            None,
+        ),
+        (
+            Method::POST,
+            "/users/@me/groups/leave".to_string(),
+            Some(json!({ "group_ids": [mine.to_string()] })),
+        ),
+        (Method::GET, "/users/@me/online-alerts".to_string(), None),
+        (
+            Method::PUT,
+            format!("/users/@me/online-alerts/{}", alice.id),
+            Some(json!({})),
+        ),
+        (Method::GET, format!("/channels/{mine}/summaries"), None),
+        (
+            Method::POST,
+            format!("/channels/{mine}/summaries/1/report"),
+            Some(json!({})),
+        ),
+        (
+            Method::PATCH,
+            format!("/guilds/{mine}/summaries"),
+            Some(json!({ "enabled": true })),
+        ),
+    ] {
+        let (status, refused) = server.call(method.clone(), &path, &robot, body).await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "{method} {path}: {refused}"
+        );
+    }
     server.cleanup().await;
 }
 

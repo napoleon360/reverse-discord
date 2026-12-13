@@ -1,4 +1,4 @@
-use super::dms::{dm_message, recipient_channel, writable_channel};
+use super::dms::{actionable_message, recipient_channel, writable_channel};
 use super::messages::{channel_message, hydrate, post};
 use super::roles::channel_access;
 use crate::auth::AuthUser;
@@ -223,7 +223,7 @@ pub async fn from_dm(
     if channel.is_encrypted {
         return Err(sealed());
     }
-    let source = dm_message(&state, &channel, message_id).await?;
+    let source = actionable_message(&state, &channel, message_id).await?;
     if source.encrypted.is_some() {
         return Err(sealed());
     }

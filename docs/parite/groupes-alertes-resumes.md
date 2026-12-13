@@ -15,7 +15,7 @@ Fiche de référence construite avant le code du jalon J58c. Chaque ligne porte 
 | # | Référence | rcord | Marque |
 | --- | --- | --- | --- |
 | 1.1 | Quitter un groupe : clic droit sur le groupe, « Quitter le groupe », confirmation | clic droit (ou appui long) sur le groupe : « Quitter le groupe » et « Quitter sans prévenir le groupe », chacun confirmé par un second clic ; « Gérer le groupe » → « Quitter le groupe » affiche la case « Partir sans prévenir le groupe » avant la confirmation | identique pour le geste ; adapté à rcord pour le départ discret |
-| 1.2 | Un départ affiche « X a quitté le groupe » chez les autres | ligne système « X a quitté le groupe » dans la conversation des membres restants, en direct et après F5 ; elle ne compte ni comme non-lu notifié, ni comme activité pour le nettoyage | identique |
+| 1.2 | Un départ affiche « X a quitté le groupe » chez les autres | ligne système « X a quitté le groupe » dans la conversation des membres restants, en direct et après F5 ; elle ne compte ni comme non-lu notifié, ni comme activité pour le nettoyage, et n’accepte aucune action (modification, suppression, réaction, épinglage, réponse, transfert), comme un message système | identique |
 | 1.3 | Départ discret (demande de la communauté) | case « Partir sans prévenir le groupe » : aucune ligne système ; les membres voient seulement la liste des membres changer | adapté à rcord : absent de Discord |
 | 1.4 | Le propriétaire qui part transmet le groupe | règle existante gardée : le membre restant au plus petit identifiant devient propriétaire, pour un départ seul comme pour un départ groupé | identique dans l’esprit (Discord désigne un autre membre) |
 | 1.5 | Dernier membre qui part : le groupe disparaît | conversation, messages et fichiers supprimés, comme avant | identique |
@@ -49,7 +49,7 @@ Fiche de référence construite avant le code du jalon J58c. Chaque ligne porte 
 | 3.7 | Messages privés et conversations secrètes | jamais résumés ; une conversation secrète est refusée par son code (`40142`) | identique |
 | 3.8 | Fournisseur d’IA | l’IA de l’instance (réseau privé, réglée par l’administrateur), jamais un service extérieur | adapté à rcord : auto-hébergement |
 | 3.9 | Rafales | tâche de fond : plus de 25 messages dans une fenêtre réglable (60 min par défaut) ; résumé une fois la rafale calmée | adapté à rcord |
-| 3.10 | Messages modifiés ou supprimés | un résumé dont un message couvert change n’est plus servi : il est régénéré ou retiré | adapté à rcord |
+| 3.10 | Messages modifiés ou supprimés | un résumé dont un message couvert change n’est plus servi : il est régénéré ou retiré ; la suppression d’un compte rend périmés les résumés qui couvrent ses messages, régénérés sous le nom anonyme | adapté à rcord |
 | 3.11 | Salons Spoiler | jamais résumés ; un spoiler `||…||` d’un autre salon est masqué avant l’envoi à l’IA | adapté à rcord |
 | 3.12 | Visibilité | tout membre voit que le salon est résumé (bouton de l’en-tête, mention du tiroir) | identique |
 | 3.13 | Conservation | durée réglable par l’administrateur (30 jours par défaut) | adapté à rcord |
