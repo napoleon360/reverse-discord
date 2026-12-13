@@ -159,9 +159,6 @@ async fn withdrawn(
     actor: UserId,
     reports: u32,
 ) -> AppResult<()> {
-    let topic = summaries::get(&state.db.pool, summary_id, channel.id, actor)
-        .await?
-        .map(|summary| summary.topic);
     if !summaries::delete(&state.db.pool, summary_id, channel.id).await? {
         return Err(AppError::NotFound);
     }
@@ -169,7 +166,7 @@ async fn withdrawn(
     Audit::new(channel.guild_id, actor, AuditActionType::ChannelUpdate)
         .target(channel.id)
         .changes(serde_json::json!({
-            "summary_withdrawn": { "id": summary_id, "topic": topic, "reports": reports }
+            "summary_withdrawn": { "id": summary_id, "reports": reports }
         }))
         .record(state)
         .await;

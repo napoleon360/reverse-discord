@@ -861,6 +861,13 @@ pub async fn delete_account(
     ] {
         sqlx::query(statement).bind(id).execute(&mut *tx).await?;
     }
+    sqlx::query(
+        "UPDATE dm_messages SET content = ? WHERE author_id = ? AND group_event IS NOT NULL",
+    )
+    .bind(display_name)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     super::preferences::erase(&mut tx, user_id).await?;
     super::full_profile::erase(&mut tx, user_id).await?;
     let pending = sqlx::query_as::<_, (String, Option<String>)>(

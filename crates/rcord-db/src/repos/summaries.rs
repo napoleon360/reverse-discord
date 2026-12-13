@@ -112,6 +112,7 @@ pub fn fingerprint(messages: &[SourceMessage]) -> u64 {
     let mut hasher = DefaultHasher::new();
     for message in messages {
         message.id.as_u64().hash(&mut hasher);
+        message.author_name.hash(&mut hasher);
         message.content.hash(&mut hasher);
         message.spoiler.hash(&mut hasher);
     }

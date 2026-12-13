@@ -713,7 +713,62 @@ async fn edits_regenerate_and_reports_or_moderators_withdraw_a_topic() {
         .get(&format!("/guilds/{}/audit-logs", room.guild), &alice)
         .await;
     assert_eq!(status, StatusCode::OK, "{audit}");
-    assert!(audit.to_string().contains("summary_withdrawn"), "{audit}");
+    let written = audit.to_string();
+    assert!(written.contains("summary_withdrawn"), "{audit}");
+    assert!(!written.contains("Sortie de samedi"), "{audit}");
+    assert!(!written.contains("covoiturage"), "{audit}");
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_burst_behind_many_waiting_channels_is_still_summarized() {
+    let server = spawn_server("crowd", AlertTiming::default()).await;
+    let ai = fake_ai().await;
+    let alice = server.register("alice_j58c_crowd").await;
+    let bob = server.register("bob_j58c_crowd").await;
+    let room = server.room(&alice, "Foule", &[&bob]).await;
+    server.configure_ai(&ai.url, 10).await;
+    let (status, _) = server
+        .patch(
+            &format!("/guilds/{}/summaries", room.guild),
+            &alice,
+            json!({ "enabled": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    for index in 0..17 {
+        let (status, created) = server
+            .post(
+                &format!("/guilds/{}/channels", room.guild),
+                &alice,
+                json!({ "name": format!("calme-{index}"), "kind": "text" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        let author = if index % 2 == 0 { &alice } else { &bob };
+        server
+            .say(author, id_of(&created["id"]), "Un mot en passant")
+            .await;
+    }
+    let (status, lively) = server
+        .post(
+            &format!("/guilds/{}/channels", room.guild),
+            &alice,
+            json!({ "name": "anime", "kind": "text" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{lively}");
+    let lively = id_of(&lively["id"]);
+    server.burst(&[&alice, &bob], lively, 11, None).await;
+    let report = tick(&server.state, settled()).await;
+    assert_eq!((report.stored, report.failed), (1, 0), "{report:?}");
+    assert_eq!(ai.calls(), 1);
+    assert_eq!(
+        server.topics(&bob, lively).await["topics"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
     server.cleanup().await;
 }
 

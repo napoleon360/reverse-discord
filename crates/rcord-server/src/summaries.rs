@@ -17,7 +17,8 @@ use tracing::warn;
 pub const TICK_EVERY: Duration = Duration::from_secs(30);
 pub const SETTLE_MS: i64 = 5 * 60 * 1_000;
 pub const BURST_CAP: usize = 150;
-const CHANNELS_PER_TICK: i64 = 16;
+const CANDIDATES_PER_TICK: i64 = 256;
+const CALLS_PER_TICK: usize = 16;
 const STALE_PER_TICK: i64 = 8;
 const MESSAGE_MAX_CHARS: usize = 400;
 const NAME_MAX_CHARS: usize = 32;
@@ -312,7 +313,7 @@ async fn summarize_candidate(
     candidate: Candidate,
     now_ms: i64,
     report: &mut TickReport,
-) -> sqlx::Result<()> {
+) -> sqlx::Result<bool> {
     let pool = &state.db.pool;
     let fetch = i64::try_from(BURST_CAP * 2).unwrap_or(i64::MAX);
     let pending = summaries::pending(pool, candidate.channel_id, candidate.cursor, fetch).await?;
@@ -320,9 +321,10 @@ async fn summarize_candidate(
     let burst = settings.summary_burst_messages as usize;
     let loaded_all = (pending.len() as i64) < fetch;
     match plan(&pending, burst, window_ms, now_ms, loaded_all) {
-        Plan::Wait => Ok(()),
+        Plan::Wait => Ok(false),
         Plan::Advance(through) => {
-            summaries::advance_cursor(pool, candidate.channel_id, through).await
+            summaries::advance_cursor(pool, candidate.channel_id, through).await?;
+            Ok(false)
         }
         Plan::Summarize { start, end } => {
             let covered = &pending[start..=end];
@@ -349,11 +351,9 @@ async fn summarize_candidate(
                         report.stored += 1;
                         announce(state, candidate.guild_id, candidate.channel_id);
                     }
-                    Ok(())
                 }
                 Err(error) if error.is_transient() => {
                     report.failed += 1;
-                    Ok(())
                 }
                 Err(_) => {
                     report.skipped += 1;
@@ -364,9 +364,10 @@ async fn summarize_candidate(
                             .last()
                             .map_or(candidate.cursor, |last| last.id.as_u64() as i64),
                     )
-                    .await
+                    .await?;
                 }
             }
+            Ok(true)
         }
     }
 }
@@ -469,8 +470,14 @@ async fn pass(state: &AppState, now_ms: i64, report: &mut TickReport) -> sqlx::R
     for stale in summaries::stale(&state.db.pool, STALE_PER_TICK).await? {
         refresh(state, &settings, &stale, now_ms, report).await?;
     }
-    for candidate in summaries::candidates(&state.db.pool, CHANNELS_PER_TICK).await? {
-        summarize_candidate(state, &settings, candidate, now_ms, report).await?;
+    let mut calls = 0;
+    for candidate in summaries::candidates(&state.db.pool, CANDIDATES_PER_TICK).await? {
+        if calls >= CALLS_PER_TICK {
+            break;
+        }
+        if summarize_candidate(state, &settings, candidate, now_ms, report).await? {
+            calls += 1;
+        }
     }
     Ok(())
 }

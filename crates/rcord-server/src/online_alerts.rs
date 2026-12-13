@@ -130,7 +130,9 @@ async fn notify_watchers(state: &AppState, friend_id: UserId) -> anyhow::Result<
         if presence::visible(friend_id) == PresenceStatus::Offline {
             return Ok(());
         }
-        deliver(state, watcher, friend_id, &name).await?;
+        if let Err(error) = deliver(state, watcher, friend_id, &name).await {
+            info!(%error, "a friend online alert could not be delivered");
+        }
     }
     Ok(())
 }

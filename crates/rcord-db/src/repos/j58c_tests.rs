@@ -630,6 +630,62 @@ async fn a_deleted_account_makes_the_topics_that_quote_it_stale() {
 }
 
 #[tokio::test]
+async fn a_deleted_account_leaves_no_name_in_its_notices_nor_in_a_topic_written_meanwhile() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    dms::leave_group(
+        pool,
+        GROUP,
+        BOB,
+        Some(DepartureNotice {
+            id: MessageId::from_u64(9_000),
+            name: "Bob",
+        }),
+    )
+    .await
+    .expect("leave")
+    .expect("member");
+    let covered = covered_general(pool).await;
+    assert_eq!(covered[1].author_name, "bob");
+    let print = summaries::fingerprint(&covered);
+    let deletion = instance::delete_account(pool, BOB, "deleted:2", "Utilisateur supprimé", NOW)
+        .await
+        .expect("delete account");
+    assert!(matches!(deletion, AccountDeletion::Deleted(_)));
+    let notice = dms::get_message(pool, MessageId::from_u64(9_000))
+        .await
+        .expect("read")
+        .expect("kept");
+    assert_eq!(notice.group_event, Some(GroupEvent::Leave));
+    assert_eq!(notice.author_id, BOB);
+    assert_eq!(notice.content, "Utilisateur supprimé");
+    assert_eq!(
+        count(
+            pool,
+            "SELECT COUNT(*) FROM dm_messages_fts WHERE dm_messages_fts MATCH 'bob'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            pool,
+            "SELECT COUNT(*) FROM dm_messages WHERE id = 5000 AND content = 'coucou'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        summaries::store(pool, &generated(502, &covered, "Sortie de samedi"), print)
+            .await
+            .expect("store"),
+        StoreOutcome::StoredStale
+    );
+    assert!(listed(pool, ALICE).await.is_empty());
+    assert_eq!(summaries::stale(pool, 10).await.expect("stale").len(), 1);
+}
+
+#[tokio::test]
 async fn a_change_between_reading_and_storing_stores_the_summary_as_stale() {
     let db = seeded().await;
     let pool = &db.pool;
