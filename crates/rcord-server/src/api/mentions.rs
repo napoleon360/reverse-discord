@@ -571,6 +571,18 @@ mod tests {
     }
 
     #[test]
+    fn a_token_pasted_as_plain_text_pings_nobody() {
+        let text = "<\\@10> <\\@&20> <\\@&1> <\\@everyone> \\@here \\\\<\\@11>";
+        let resolved = resolve(text, &directory(true));
+        assert_eq!(resolved.content, text);
+        assert!(resolved.user_ids.is_empty());
+        assert!(resolved.role_ids.is_empty());
+        assert!(!resolved.everyone);
+        assert!(!resolved.here);
+        assert_eq!(candidates(text), Candidates::default());
+    }
+
+    #[test]
     fn candidates_list_every_name_variant_and_explicit_identifier() {
         let found = candidates("@Jean-Luc.P. <@10> <@&20> `@code` bob@alice.fr @bob @bob");
         assert!(found.possible);

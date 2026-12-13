@@ -115,6 +115,21 @@ export async function reactionDetails(place: ChatPlace, messageId: Id): Promise<
   return Array.isArray(listed) ? listed : [];
 }
 
+export async function removeOwnReaction(place: ChatPlace, messageId: Id, emoji: string, burst: boolean): Promise<string | null> {
+  try {
+    await api.request<unknown>(
+      "DELETE",
+      `${placePath(place)}/messages/${api.idSegment(messageId)}/reactions/${encodeURIComponent(emoji)}${burst ? "?burst=true" : ""}`,
+    );
+    return null;
+  } catch (error) {
+    if (error instanceof api.ApiError && error.status === 404) {
+      return null;
+    }
+    return failure(error, burst ? "Impossible de retirer votre Super Réaction." : "Impossible de retirer votre réaction.");
+  }
+}
+
 export async function clearReactions(channelId: Id, messageId: Id): Promise<string | null> {
   try {
     await api.request<unknown>(

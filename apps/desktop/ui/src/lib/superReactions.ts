@@ -1,5 +1,5 @@
 import { writable } from "svelte/store";
-import type { ReactionCountDetails, ReactionSummary } from "./api";
+import type { Id, ReactionCountDetails, ReactionSummary, ReactionUsers } from "./api";
 
 export type ReactionChip = { emoji: string; burst: boolean; count: number; mine: boolean };
 
@@ -74,6 +74,16 @@ export function withReactionKind(
     return [...current, updated];
   }
   return current.map((entry) => (entry.emoji === emoji ? updated : entry)).filter((entry) => entry.count > 0);
+}
+
+export function withoutReactor(listed: readonly ReactionUsers[], emoji: string, burst: boolean, userId: Id): ReactionUsers[] {
+  return listed.flatMap((entry) => {
+    if (entry.emoji !== emoji || (entry.burst === true) !== burst || !entry.users.some((user) => user.id === userId)) {
+      return [entry];
+    }
+    const count = Math.max(entry.count - 1, 0);
+    return count === 0 ? [] : [{ ...entry, count, users: entry.users.filter((user) => user.id !== userId) }];
+  });
 }
 
 export function pulseSuperReaction(messageId: string, emoji: string): void {

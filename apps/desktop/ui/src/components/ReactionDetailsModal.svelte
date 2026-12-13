@@ -1,12 +1,14 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { focusTrap } from "../lib/a11y";
   import { emojiUrl } from "../lib/api";
   import type { Id, ReactionUsers } from "../lib/api";
-  import { clearReactions, reactionDetails } from "../lib/chatActions";
+  import { clearReactions, reactionDetails, removeOwnReaction } from "../lib/chatActions";
   import type { ChatPlace } from "../lib/chatOverlay";
   import { avatarPicture, displayName, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
+  import { app } from "../lib/store";
+  import { withoutReactor } from "../lib/superReactions";
   import Icon from "./Icon.svelte";
 
   type Props = {
@@ -31,11 +33,37 @@
   let failure = $state<string | null>(null);
   let confirming = $state(false);
   let busy = $state(false);
+  let removing = $state(false);
+  let dialog = $state<HTMLDivElement | undefined>(undefined);
 
+  const selfId = $derived($app.user?.id ?? null);
   const shown = $derived((listed ?? []).filter((entry) => (entry.burst === true) === superKind));
   const current = $derived(shown.find((entry) => entry.emoji === chosen) ?? shown[0] ?? null);
   const total = $derived((listed ?? []).reduce((sum, entry) => sum + entry.count, 0));
   const superTotal = $derived((listed ?? []).filter((entry) => entry.burst === true).reduce((sum, entry) => sum + entry.count, 0));
+  const normalTotal = $derived(total - superTotal);
+
+  async function removeMine(): Promise<void> {
+    if (current === null || selfId === null || removing) {
+      return;
+    }
+    const emoji = current.emoji;
+    const burst = superKind;
+    removing = true;
+    failure = null;
+    const issue = await removeOwnReaction(place, messageId, emoji, burst);
+    removing = false;
+    if (issue !== null) {
+      failure = issue;
+      return;
+    }
+    listed = withoutReactor(listed ?? [], emoji, burst, selfId);
+    if (!shown.some((entry) => entry.emoji === chosen)) {
+      chosen = shown[0]?.emoji ?? null;
+    }
+    await tick();
+    dialog?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"], .ui-dialog-foot button:last-child')?.focus();
+  }
 
   function chooseKind(burst: boolean): void {
     superKind = burst;
@@ -66,6 +94,11 @@
   function custom(emoji: string): { id: Id; name: string; animated: boolean } | null {
     const found = CUSTOM.exec(emoji);
     return found === null ? null : { id: found[3], name: found[2], animated: found[1] === "a" };
+  }
+
+  function emojiName(emoji: string): string {
+    const found = custom(emoji);
+    return found === null ? emoji : `:${found.name}:`;
   }
 
   async function clearAll(): Promise<void> {
@@ -115,6 +148,7 @@
     aria-modal="true"
     aria-labelledby="reactions-title"
     data-testid="reaction-details-modal"
+    bind:this={dialog}
     use:focusTrap
   >
     <header class="ui-dialog-head">
@@ -135,29 +169,33 @@
       {:else if listed.length === 0}
         <p class="ui-empty">Aucune réaction sur ce message.</p>
       {:else}
-        <div class="kinds" role="tablist" aria-label="Type de réaction">
-          <button
-            type="button"
-            role="tab"
-            class="kind"
-            aria-selected={!superKind}
-            data-testid="reaction-kind-normal"
-            onclick={() => chooseKind(false)}
-          >
-            Réactions
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="kind"
-            aria-selected={superKind}
-            data-testid="reaction-kind-super"
-            onclick={() => chooseKind(true)}
-          >
-            <Icon name="sparkle" size={14} />
-            Super Réactions
-          </button>
-        </div>
+        {#if superTotal > 0 || superKind}
+          <div class="kinds" role="tablist" aria-label="Type de réaction">
+            <button
+              type="button"
+              role="tab"
+              class="kind"
+              aria-selected={!superKind}
+              data-testid="reaction-kind-normal"
+              onclick={() => chooseKind(false)}
+            >
+              Réactions
+              <span class="count">{normalTotal}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="kind"
+              aria-selected={superKind}
+              data-testid="reaction-kind-super"
+              onclick={() => chooseKind(true)}
+            >
+              <Icon name="sparkle" size={14} />
+              Super Réactions
+              <span class="count">{superTotal}</span>
+            </button>
+          </div>
+        {/if}
         {#if shown.length === 0}
           <p class="ui-empty" data-testid="reaction-kind-empty">
             {superKind ? "Aucune Super Réaction sur ce message." : "Seules des Super Réactions ont été ajoutées à ce message."}
@@ -199,6 +237,20 @@
                 <strong>{displayName(user, user.id)}</strong>
                 <span class="handle">{user.username}</span>
               </span>
+              {#if user.id === selfId && current !== null}
+                {@const removal = `${superKind ? "Retirer votre Super Réaction" : "Retirer votre réaction"} ${emojiName(current.emoji)}`}
+                <button
+                  type="button"
+                  class="icon-button remove"
+                  title={removal}
+                  aria-label={removal}
+                  disabled={removing}
+                  data-testid="reaction-remove-mine"
+                  onclick={() => void removeMine()}
+                >
+                  <Icon name="close" size={16} />
+                </button>
+              {/if}
             </li>
           {/each}
           {#if current !== null && current.count > current.users.length}
@@ -235,6 +287,7 @@
   .layout {
     display: grid;
     grid-template-columns: 110px 1fr;
+    align-content: start;
     gap: 12px;
     min-height: 220px;
   }
@@ -342,8 +395,22 @@
   }
   .who {
     display: flex;
+    flex: 1 1 auto;
     flex-direction: column;
     min-width: 0;
+  }
+  .remove:focus-visible {
+    background-color: var(--bg-selected);
+    color: var(--text-strong);
+  }
+  @media (max-width: 767px) {
+    .remove {
+      width: 44px;
+      height: 44px;
+    }
+    .kind {
+      min-height: 44px;
+    }
   }
   .handle,
   .more {

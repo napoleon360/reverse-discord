@@ -22,8 +22,8 @@ import { clampNumber, placeBar } from "../src/lib/formatGeometry.ts";
 import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../src/lib/markdown.ts";
 import type { InlineNode } from "../src/lib/markdown.ts";
 import { bioSegments, clipBioSegments } from "../src/lib/profileView.ts";
-import { chipKey, holdsReaction, kindsOf, reactionChips, withReactionKind } from "../src/lib/superReactions.ts";
-import type { ReactionSummary } from "../src/lib/api.ts";
+import { chipKey, holdsReaction, kindsOf, reactionChips, withReactionKind, withoutReactor } from "../src/lib/superReactions.ts";
+import type { ReactionSummary, ReactionUsers } from "../src/lib/api.ts";
 import { limitText, quotaLine, superDisabled } from "../src/lib/superQuotaText.ts";
 import type { SuperReactionQuota } from "../src/lib/apiExtra.ts";
 import { dominantColor, fallbackColor } from "../src/lib/superColor.ts";
@@ -321,6 +321,22 @@ test("pasting as plain text escapes every mark the renderer would read", () => {
   assert.deepEqual(edit, { from: 2, to: 4, insert: "\\*x\\*", selectStart: 7, selectEnd: 7 });
 });
 
+test("a mention token pasted as plain text reads as text and leaves nothing the server would resolve", () => {
+  for (const raw of ["<@123>", "<@&456>", "salut <@&1> et <@7>", "\\<@7>", "<@everyone>", "@here", "\\@everyone"]) {
+    const literal = literalText(raw);
+    assert.ok(!literal.includes("<@"), literal);
+    assert.ok(!/(^|[^\\])@/.test(literal), literal);
+    const parsed = parseMessage(literal, PLAIN_CONTEXT);
+    const shown = parsed.blocks
+      .map((block) => (block.kind === "codeblock" ? block.text : block.children.map((node) => (node.kind === "text" ? node.text : `[${node.kind}]`)).join("")))
+      .join("\n");
+    assert.equal(shown, raw, literal);
+    assert.equal(parsed.mentionsSelf, false);
+  }
+  assert.equal(literalText("<@123>"), "<\\@123>");
+  assert.equal(literalText("@everyone"), "\\@everyone");
+});
+
 test("shortcuts map to marks, bios and one-line fields only get the marks they render, Ctrl+Maj+V is plain paste", () => {
   assert.equal(formatShortcut(press("b"), "message"), "bold");
   assert.equal(formatShortcut(press("I"), "message"), "italic");
@@ -481,6 +497,27 @@ test("the bar follows its field when the field moves, and the server limit text 
   assert.ok(bar.includes("frame = requestAnimationFrame(follow);") && bar.includes("cancelAnimationFrame(frame);"));
   const setting = readFileSync(new URL("../src/components/GuildSuperReactions.svelte", import.meta.url), "utf8");
   assert.ok(setting.includes('{setting.instance_limit} Super Réaction{setting.instance_limit > 1 ? "s" : ""} par heure'));
+});
+
+test("the reactions window lets you remove your own reaction of the shown kind, and names its kinds with their totals", () => {
+  const alice = { id: "10", username: "alice" } as ReactionUsers["users"][number];
+  const bob = { id: "11", username: "bob" } as ReactionUsers["users"][number];
+  const listed: ReactionUsers[] = [
+    { emoji: "🔥", count: 2, users: [alice, bob], burst: false },
+    { emoji: "🔥", count: 1, users: [bob], burst: true },
+    { emoji: "🎉", count: 1, users: [bob], burst: false },
+  ];
+  assert.deepEqual(withoutReactor(listed, "🔥", true, "11"), [listed[0], listed[2]]);
+  assert.deepEqual(withoutReactor(listed, "🔥", false, "11"), [{ emoji: "🔥", count: 1, users: [alice], burst: false }, listed[1], listed[2]]);
+  assert.deepEqual(withoutReactor(listed, "🎉", false, "10"), listed);
+  const modal = readFileSync(new URL("../src/components/ReactionDetailsModal.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.match(modal, /\{#if user\.id === selfId && current !== null\}/);
+  assert.match(modal, /data-testid="reaction-remove-mine"/);
+  assert.match(modal, /removeOwnReaction\(place, messageId, emoji, burst\)/);
+  assert.match(modal, /\{#if superTotal > 0 \|\| superKind\}/);
+  assert.match(modal, /Super Réactions\s*<span class="count">\{superTotal\}<\/span>/);
+  const actions = readFileSync(new URL("../src/lib/chatActions.ts", import.meta.url), "utf8");
+  assert.match(actions, /reactions\/\$\{encodeURIComponent\(emoji\)\}\$\{burst \? "\?burst=true" : ""\}/);
 });
 
 test("archives say which reactions were super reactions", () => {

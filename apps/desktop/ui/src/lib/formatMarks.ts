@@ -255,11 +255,12 @@ export function pastedLink(value: string, start: number, end: number, pasted: st
 
 const INLINE_SPECIALS = /([\\*_~|`[\]<])/g;
 const LINE_SPECIALS = /^(\s*)(>|#|-#)/gm;
-const LOUD_MENTION = /@(everyone|here)\b/g;
+const MENTION_OPENING = /\\<@/g;
+const LOUD_MENTION = /(?<!\\)@(everyone|here)\b/g;
 const LITERAL_URL = /https?:\/\/[^\s<>"'`|]+/g;
 
 function escapePlain(part: string): string {
-  return part.replace(INLINE_SPECIALS, "\\$1").replace(LOUD_MENTION, "\\@$1");
+  return part.replace(INLINE_SPECIALS, "\\$1").replace(MENTION_OPENING, "<\\@").replace(LOUD_MENTION, "\\@$1");
 }
 
 export function literalText(pasted: string): string {
