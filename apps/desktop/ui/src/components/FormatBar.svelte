@@ -293,7 +293,19 @@
     if (host !== null) {
       resized?.observe(host);
     }
+    let anchor = field.getBoundingClientRect();
+    let frame = 0;
+    const follow = (): void => {
+      const box = field.getBoundingClientRect();
+      if (box.top !== anchor.top || box.left !== anchor.left || box.width !== anchor.width) {
+        anchor = box;
+        void place();
+      }
+      frame = requestAnimationFrame(follow);
+    };
+    frame = requestAnimationFrame(follow);
     return () => {
+      cancelAnimationFrame(frame);
       resized?.disconnect();
       host?.removeEventListener("mousedown", keepSelection);
       host?.removeEventListener("keydown", onKey);

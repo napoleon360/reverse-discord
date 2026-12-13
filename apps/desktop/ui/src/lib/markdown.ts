@@ -90,12 +90,14 @@ type Match = { node: InlineNode; end: number };
 
 type Replacement = { token: string; end: number };
 
+const STAR_ITALIC: Delimiter = { mark: "*", kind: "italic" };
+
 const DELIMITERS: readonly Delimiter[] = [
   { mark: "**", kind: "bold" },
   { mark: "__", kind: "underline" },
   { mark: "~~", kind: "strike" },
   { mark: "||", kind: "spoiler" },
-  { mark: "*", kind: "italic" },
+  STAR_ITALIC,
   { mark: "_", kind: "italic" },
 ];
 
@@ -368,15 +370,71 @@ function validSpan(source: string, start: number, close: number, delimiter: Deli
   return true;
 }
 
-function closingIndex(source: string, start: number, mark: string): number {
-  let close = source.indexOf(mark, start);
-  if (close === -1 || mark.length < 2) {
+function trialParse(source: string, start: number, end: number, state: ParseState, depth: number): InlineNode[] {
+  return parseInline(source.slice(start, end), { ...state, links: [], spoilers: 0 }, depth + 1);
+}
+
+function boldClose(source: string, start: number, state: ParseState, depth: number): number {
+  const close = source.indexOf("**", start);
+  if (close === -1 || source[close + 2] !== "*" || source[close + 3] === "*" || depth + 1 >= MAX_DEPTH) {
     return close;
   }
-  while (source[close + mark.length] === mark[0]) {
-    close += 1;
+  const trial = trialParse(source, start, close + 1, state, depth);
+  return trial[trial.length - 1]?.kind === "italic" ? close + 1 : close;
+}
+
+function leavesStar(source: string, start: number, close: number, state: ParseState, depth: number): boolean {
+  const first = trialParse(source, start, close, state, depth)[0];
+  return first?.kind === "text" && first.text.startsWith("*");
+}
+
+function italicClose(source: string, start: number, state: ParseState, depth: number): number {
+  const naive = source.indexOf("*", start);
+  if (naive === -1 || source[naive + 1] !== "*" || validSpan(source, start, naive, STAR_ITALIC)) {
+    return naive;
   }
-  return close;
+  let from = naive;
+  while (source.startsWith("**", from)) {
+    const close = boldClose(source, from + 2, state, depth + 1);
+    if (close === -1 || source.slice(from + 2, close).trim() === "") {
+      return naive;
+    }
+    const next = source.indexOf("*", close + 2);
+    if (next === -1) {
+      return naive;
+    }
+    from = next;
+  }
+  return from;
+}
+
+function closingIndex(source: string, start: number, delimiter: Delimiter, state: ParseState, depth: number): number {
+  if (delimiter.mark === "**") {
+    return boldClose(source, start, state, depth);
+  }
+  if (delimiter === STAR_ITALIC) {
+    return italicClose(source, start, state, depth);
+  }
+  return source.indexOf(delimiter.mark, start);
+}
+
+function wrapped(delimiter: Delimiter, source: string, start: number, close: number, state: ParseState, depth: number): Match {
+  const children = parseInline(source.slice(start, close), state, depth + 1);
+  const end = close + delimiter.mark.length;
+  if (delimiter.kind === "spoiler") {
+    state.spoilers += 1;
+    return { node: { kind: "spoiler", id: state.spoilers, children }, end };
+  }
+  return { node: { kind: delimiter.kind, children }, end };
+}
+
+function italicOverBold(source: string, index: number, boldEnd: number, state: ParseState, depth: number): Match | null {
+  const start = index + 1;
+  const close = italicClose(source, start, state, depth);
+  if (close === -1 || close + 1 <= boldEnd || !validSpan(source, start, close, STAR_ITALIC)) {
+    return null;
+  }
+  return wrapped(STAR_ITALIC, source, start, close, state, depth);
 }
 
 function matchDelimiter(
@@ -390,17 +448,17 @@ function matchDelimiter(
       continue;
     }
     const start = index + delimiter.mark.length;
-    const close = closingIndex(source, start, delimiter.mark);
+    const close = closingIndex(source, start, delimiter, state, depth);
     if (close === -1 || !validSpan(source, start, close, delimiter)) {
       continue;
     }
-    const children = parseInline(source.slice(start, close), state, depth + 1);
-    const end = close + delimiter.mark.length;
-    if (delimiter.kind === "spoiler") {
-      state.spoilers += 1;
-      return { node: { kind: "spoiler", id: state.spoilers, children }, end };
+    if (delimiter.mark === "**" && source[start] === "*" && leavesStar(source, start, close, state, depth)) {
+      const wider = italicOverBold(source, index, close + 2, state, depth);
+      if (wider !== null) {
+        return wider;
+      }
     }
-    return { node: { kind: delimiter.kind, children }, end };
+    return wrapped(delimiter, source, start, close, state, depth);
   }
   return null;
 }
@@ -622,10 +680,22 @@ export function readableText(content: string, labels: TokenLabels): string {
   return mapOutsideCode(content, (segment) => readableSegment(segment, labels));
 }
 
+const PAIRED_MARKS = /(\*\*|__|~~)(?=\S)([^\n]*?\S)\1/g;
+
+function unpaired(text: string): string {
+  let flat = text;
+  for (let pass = 0; pass < MAX_DEPTH; pass += 1) {
+    const next = flat.replace(PAIRED_MARKS, "$2");
+    if (next === flat) {
+      break;
+    }
+    flat = next;
+  }
+  return flat;
+}
+
 export function stripMarkdown(text: string): string {
-  return text
-    .replace(/\[([^\]\n]+)\]\(<?https?:\/\/[^)\s>]+>?\)/g, "$1")
-    .replace(/(\*\*|__|~~)(?=\S)([^\n]*?\S)\1/g, "$2")
+  return unpaired(text.replace(/\[([^\]\n]+)\]\(<?https?:\/\/[^)\s>]+>?\)/g, "$1"))
     .replace(/(^|[\s(«"'])\*(?=\S)([^*\n]*?\S)\*(?=$|[\s).,;:!?»"'])/g, "$1$2")
     .replace(/(^|[\s(«"'])_(?=\S)([^_\n]*?\S)_(?=$|[\s).,;:!?»"'])/g, "$1$2")
     .replace(/`([^`\n]+)`/g, "$1")

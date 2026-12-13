@@ -19,7 +19,7 @@ import type { MarkId, TextEdit } from "../src/lib/formatMarks.ts";
 import { formatShortcut, literalPastePress, shortcutText } from "../src/lib/formatKeys.ts";
 import type { FormatPress } from "../src/lib/formatKeys.ts";
 import { clampNumber, placeBar } from "../src/lib/formatGeometry.ts";
-import { PLAIN_CONTEXT, parseMessage } from "../src/lib/markdown.ts";
+import { PLAIN_CONTEXT, parseMessage, plainExcerpt } from "../src/lib/markdown.ts";
 import type { InlineNode } from "../src/lib/markdown.ts";
 import { bioSegments, clipBioSegments } from "../src/lib/profileView.ts";
 import { chipKey, holdsReaction, kindsOf, reactionChips, withReactionKind } from "../src/lib/superReactions.ts";
@@ -111,6 +111,85 @@ test("a mark that ends with the bold around it renders inside it, announcement t
   assert.equal(announced.kind === "bold" ? announced.children.at(-1)?.kind : null, "italic");
   const pair = parseMessage("**gras** et **encore**", PLAIN_CONTEXT).blocks[0];
   assert.deepEqual(pair !== undefined && pair.kind === "paragraph" ? pair.children.map((child) => child.kind) : [], ["bold", "text", "bold"]);
+});
+
+function outline(node: InlineNode): string {
+  if (node.kind === "text") {
+    return node.text;
+  }
+  if (node.kind === "code") {
+    return `code(${node.text})`;
+  }
+  return "children" in node ? `${node.kind}(${node.children.map(outline).join("")})` : node.kind;
+}
+
+function shape(content: string): string {
+  const block = parseMessage(content, PLAIN_CONTEXT).blocks[0];
+  return block !== undefined && block.kind === "paragraph" ? block.children.map(outline).join("") : "";
+}
+
+test("strings whose markers all rendered before keep exactly their rendering", () => {
+  const plain = (text: string) => [{ kind: "paragraph", children: [{ kind: "text", text }] }];
+  for (const run of ["*****", "f*****", "**********", "__________", "~~~~~", "|||||", "|".repeat(4000), "*".repeat(4000)]) {
+    const parsed = parseMessage(run, PLAIN_CONTEXT);
+    assert.deepEqual(parsed.blocks, plain(run), run.slice(0, 12));
+    assert.equal(parsed.spoilers, 0);
+  }
+  const kept: ReadonlyArray<[string, string]> = [
+    ["**a****b**", "bold(a)bold(b)"],
+    ["**gras***", "bold(gras)*"],
+    ["**2 * 3***", "bold(2 * 3)*"],
+    ["**a \\* b***", "bold(a * b)*"],
+    ["**`*` x***", "bold(code(*) x)*"],
+    ["***a* ***a*", "bold(italic(a) )italic(a)"],
+    ["***a*a***a*", "bold(italic(a)a)italic(a)"],
+    ["*a**b**c*", "italic(a)italic(b)italic(c)"],
+    ["*a **b* c**", "*a bold(b* c)"],
+    ["*a* **b**", "italic(a) bold(b)"],
+  ];
+  for (const [content, expected] of kept) {
+    assert.equal(shape(content), expected, content);
+  }
+});
+
+test("an italic around a bold and a bold around an italic both render, wherever the inner mark sits", () => {
+  assert.equal(shape("*un **mot** ici*"), "italic(un bold(mot) ici)");
+  assert.equal(shape("*un mot **ici***"), "italic(un mot bold(ici))");
+  assert.equal(shape("***un** mot ici*"), "italic(bold(un) mot ici)");
+  assert.equal(shape("**un *mot***"), "bold(un italic(mot))");
+  assert.equal(shape("***un*** mot ici"), "bold(italic(un)) mot ici");
+  const wrapping: readonly MarkId[] = ["bold", "italic", "underline", "strike", "spoiler"];
+  const inner: readonly MarkId[] = [...wrapping, "code"];
+  const leaked = (content: string) => /[*_~|`]/.test(shape(content).replace(/code\([^)]*\)/g, "").replace(/[a-z]+\(/g, "(").replace(/[()]/g, ""));
+  for (const outer of wrapping) {
+    for (const mark of inner) {
+      if (mark === outer) {
+        continue;
+      }
+      for (const [start, end] of [[0, 2], [3, 6], [7, 10]]) {
+        const first = run("un mot ici", start, end, mark);
+        const inside = run(first.value, 0, first.value.length, outer);
+        const kept = run(first.value, first.start, first.end, outer);
+        const wide = run("un mot ici", 0, 10, outer);
+        const offset = wide.start;
+        const later = run(wide.value, start + offset, end + offset, mark);
+        const cases = mark === "code" ? [inside.value, later.value] : [inside.value, kept.value, later.value];
+        for (const content of cases) {
+          const drawn = shape(content);
+          assert.ok(drawn.includes(`${outer}(`) && drawn.includes(`${mark}(`), `${content} => ${drawn}`);
+          assert.equal(leaked(content), false, `${content} => ${drawn}`);
+        }
+      }
+    }
+  }
+});
+
+test("plain excerpts drop every nested mark the bar can produce, announcement titles included", () => {
+  assert.equal(plainExcerpt("**[Information] Coupure *prévue***"), "[Information] Coupure prévue");
+  assert.equal(plainExcerpt("**[Avertissement] Maintenance __ce soir__ ~~demain~~**"), "[Avertissement] Maintenance ce soir demain");
+  assert.equal(plainExcerpt("*un **mot** ici*"), "un mot ici");
+  assert.equal(plainExcerpt("__un ~~mot **fort**~~__"), "un mot fort");
+  assert.equal(plainExcerpt("salut ux_alice et __bob__"), "salut ux_alice et bob");
 });
 
 test("an empty selection inserts a pair of markers with the caret between them", () => {
@@ -369,8 +448,10 @@ test("the composer hands a shift-clicked GIF to its pending uploads and every Ma
     ["../src/components/MediaGalleryView.svelte", "use:formatField\n"],
     ["../src/components/admin/SystemAnnouncements.svelte", "use:formatField "],
     ["../src/components/admin/SystemAnnouncements.svelte", '<input use:formatField={{ title: true }} class="ui-field" type="text" maxlength={TITLE_MAX + 20} bind:value={title} data-testid="announce-title" />'],
+    ["../src/components/admin/SystemAnnouncements.svelte", "<EmbedMarkdown text={entry.title} context={PLAIN_CONTEXT} inline />"],
     ["../src/components/settings/ProfilesSettings.svelte", "use:formatField={{ bio: true }}"],
     ["../src/components/GuildProfileSettings.svelte", "use:formatField={{ bio: true }}"],
+    ["../src/components/MemberPopout.svelte", "use:formatField={{ inline: true }}\n          class=\"dm-field\""],
   ];
   for (const [path, marker] of fields) {
     assert.ok(read(path).replace(/\r\n/g, "\n").includes(marker), path);
@@ -383,6 +464,23 @@ test("the composer hands a shift-clicked GIF to its pending uploads and every Ma
   const automations = read("../src/components/guild/GuildAutomations.svelte");
   assert.equal(automations.match(/use:formatField /g)?.length, 2);
   assert.equal(automations.match(/<input use:formatField=\{\{ inline: true \}\}[^>]*automation-action-title-/g)?.length, 1);
+});
+
+test("Escape in the scheduled message editor cancels the edit, not the drawer, and focus comes back", () => {
+  const drawer = readFileSync(new URL("../src/components/ScheduledDrawer.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.ok(drawer.includes("use:escapeLayer={dismiss}"));
+  assert.ok(drawer.includes("if (editing !== null && editField !== undefined && document.activeElement === editField) {\n      void endEdit(editing);"));
+  assert.ok(drawer.includes("bind:this={editField}") && drawer.includes("await tick();\n    editField?.focus();"));
+  assert.ok(drawer.includes('[data-entry="${id}"] [data-testid="scheduled-edit"]'));
+  assert.ok(!/function onEditKey[\s\S]*?"Escape"[\s\S]*?\n  \}/.test(drawer));
+});
+
+test("the bar follows its field when the field moves, and the server limit text agrees in number", () => {
+  const bar = readFileSync(new URL("../src/components/FormatBar.svelte", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.ok(bar.includes("if (box.top !== anchor.top || box.left !== anchor.left || box.width !== anchor.width) {\n        anchor = box;\n        void place();"));
+  assert.ok(bar.includes("frame = requestAnimationFrame(follow);") && bar.includes("cancelAnimationFrame(frame);"));
+  const setting = readFileSync(new URL("../src/components/GuildSuperReactions.svelte", import.meta.url), "utf8");
+  assert.ok(setting.includes('{setting.instance_limit} Super Réaction{setting.instance_limit > 1 ? "s" : ""} par heure'));
 });
 
 test("archives say which reactions were super reactions", () => {

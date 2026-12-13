@@ -13,6 +13,7 @@
   import ProfileFrame from "./ProfileFrame.svelte";
   import TagPill from "./TagPill.svelte";
   import { developerIdentifier, display } from "../lib/displayPrefs";
+  import { formatField } from "../lib/formatAction";
   import { OFFICIAL_AVATAR, accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
   import { sendQuickDm } from "../lib/memberPopout";
   import { POPOUT_WIDTH, mutualSummary, placePopout, quickDmAllowed, quickDmReady, sheetMode, stackOf } from "../lib/popout";
@@ -758,6 +759,7 @@
     <div class="quick-dm">
       <div class="dm-row">
         <input
+          use:formatField={{ inline: true }}
           class="dm-field"
           type="text"
           maxlength="2000"

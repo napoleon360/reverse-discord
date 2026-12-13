@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatField } from "../lib/formatAction";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { focusTrap } from "../lib/a11y";
   import type { Id } from "../lib/api";
   import { escapeLayer } from "../lib/escapeStack";
@@ -38,6 +38,8 @@
   let scope = $state<"here" | "all">(untrack(() => placeId) === null ? "all" : "here");
   let editing = $state<Id | null>(null);
   let draft = $state("");
+  let drawer = $state<HTMLDivElement | undefined>(undefined);
+  let editField = $state<HTMLTextAreaElement | undefined>(undefined);
   let rescheduling = $state<ScheduledMessage | null>(null);
   let busy = $state<Id | null>(null);
   let errors = $state<Record<Id, string>>({});
@@ -63,9 +65,25 @@
     return refused === null;
   }
 
-  function startEdit(entry: ScheduledMessage): void {
+  async function startEdit(entry: ScheduledMessage): Promise<void> {
     editing = entry.id;
     draft = scheduledText($app, entry);
+    await tick();
+    editField?.focus();
+  }
+
+  async function endEdit(id: Id): Promise<void> {
+    editing = null;
+    await tick();
+    drawer?.querySelector<HTMLElement>(`[data-entry="${id}"] [data-testid="scheduled-edit"]`)?.focus();
+  }
+
+  function dismiss(): void {
+    if (editing !== null && editField !== undefined && document.activeElement === editField) {
+      void endEdit(editing);
+      return;
+    }
+    close();
   }
 
   async function saveEdit(entry: ScheduledMessage): Promise<void> {
@@ -75,16 +93,12 @@
       return;
     }
     if (await act(entry, () => reviseScheduled(entry.id, { content: body }))) {
-      editing = null;
+      await endEdit(entry.id);
     }
   }
 
   function onEditKey(event: KeyboardEvent, entry: ScheduledMessage): void {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      editing = null;
-    } else if (event.key === "Enter" && !event.shiftKey) {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       void saveEdit(entry);
     }
@@ -121,8 +135,9 @@
   aria-modal="false"
   aria-labelledby="scheduled-title"
   data-testid="scheduled-drawer"
+  bind:this={drawer}
   use:focusTrap
-  use:escapeLayer={close}
+  use:escapeLayer={dismiss}
 >
   <header>
     <span class="mark" aria-hidden="true"><Icon name="clock" size={18} /></span>
@@ -179,7 +194,7 @@
       </p>
       <ul>
         {#each shown as entry (entry.id)}
-          <li class="item" class:failed={entry.status === "failed"} data-testid="scheduled-item" data-status={entry.status}>
+          <li class="item" class:failed={entry.status === "failed"} data-testid="scheduled-item" data-status={entry.status} data-entry={entry.id}>
             <div class="row">
               <span class={`status ${entry.status}`} data-testid="scheduled-status">{STATUS[entry.status]}</span>
               <span class="when">
@@ -198,6 +213,7 @@
                 rows="3"
                 aria-label="Texte du message programmé"
                 data-testid="scheduled-edit-field"
+                bind:this={editField}
                 bind:value={draft}
                 onkeydown={(event) => onEditKey(event, entry)}
               ></textarea>
@@ -215,7 +231,7 @@
             {/if}
             <div class="actions">
               {#if entry.status === "pending" && editing === entry.id}
-                <button type="button" class="button-quiet small" onclick={() => (editing = null)}>Annuler la modification</button>
+                <button type="button" class="button-quiet small" data-testid="scheduled-edit-cancel" onclick={() => void endEdit(entry.id)}>Annuler la modification</button>
                 <button
                   type="button"
                   class="button-primary small"
@@ -231,7 +247,7 @@
                   class="button-quiet small"
                   disabled={busy === entry.id || !online}
                   data-testid="scheduled-edit"
-                  onclick={() => startEdit(entry)}
+                  onclick={() => void startEdit(entry)}
                 >
                   <Icon name="pencil" size={14} />Modifier
                 </button>

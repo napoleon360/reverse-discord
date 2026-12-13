@@ -83,7 +83,7 @@
     <p class="ui-hint">L'hébergeur a désactivé les Super Réactions sur cette instance.</p>
   {:else}
     <p class="ui-hint">
-      Chaque personne peut ajouter au plus {setting.instance_limit} Super Réactions par heure sur cette instance.
+      Chaque personne peut ajouter au plus {setting.instance_limit} Super Réaction{setting.instance_limit > 1 ? "s" : ""} par heure sur cette instance.
       Ce serveur peut abaisser cette limite pour ses salons, ou la mettre à 0 pour les désactiver.
       Limite appliquée ici : <strong data-testid="super-effective">{setting.effective}</strong> par heure.
     </p>

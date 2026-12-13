@@ -7,6 +7,7 @@
   import { PLAIN_CONTEXT } from "../../lib/markdown";
   import { listAnnouncements, publishAnnouncement } from "../../lib/systemApi";
   import type { AnnouncementSeverity, SystemAnnouncement } from "../../lib/systemApi";
+  import EmbedMarkdown from "../EmbedMarkdown.svelte";
   import RichMessage from "../RichMessage.svelte";
 
   const TITLE_MAX = 120;
@@ -211,7 +212,7 @@
     {#each history as entry (entry.id)}
       <li>
         <span class="pill" data-severity={entry.severity}>{SEVERITIES.find((level) => level.value === entry.severity)?.label ?? entry.severity}</span>
-        <strong>{entry.title}</strong>
+        <strong data-testid="announce-history-title"><EmbedMarkdown text={entry.title} context={PLAIN_CONTEXT} inline /></strong>
         <span class="meta">
           {formatDate(entry.created_at)} · {entry.target_user_id === null ? "tous les comptes" : "compte ciblé"} · {entry.recipient_count} destinataire{entry.recipient_count > 1 ? "s" : ""}
         </span>
