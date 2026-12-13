@@ -331,6 +331,8 @@ fn default_settings() -> Value {
             "dm_privacy": "guild_members",
             "friend_request_privacy": "everyone",
             "dnd_allow_close_friends": true,
+            "friend_online_alerts": true,
+            "missed_digest": true,
             "receive_system_announcements": true,
             "onboarding_completed": false,
             "data_saver_mode": false,
