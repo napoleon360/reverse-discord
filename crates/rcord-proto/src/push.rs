@@ -181,6 +181,14 @@ pub fn notification_decision(
     }
 }
 
+pub fn friend_alert_allowed(settings: &UserSettings, status: PresenceStatus, now: i64) -> bool {
+    if status == PresenceStatus::Dnd || !settings.ui.friend_online_alerts {
+        return false;
+    }
+    let global = find_setting(settings, NotificationScope::Global, None);
+    !is_muted(global, now) && global.is_none_or(|global| global.level != NotificationLevel::Nothing)
+}
+
 pub fn clipped(text: &str, max: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() <= max {
@@ -194,6 +202,39 @@ pub fn clipped(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn friend_alerts_follow_do_not_disturb_the_switch_and_the_global_mute() {
+        let mut settings = UserSettings::default();
+        assert!(friend_alert_allowed(&settings, PresenceStatus::Online, 100));
+        assert!(friend_alert_allowed(
+            &settings,
+            PresenceStatus::Offline,
+            100
+        ));
+        assert!(!friend_alert_allowed(&settings, PresenceStatus::Dnd, 100));
+        settings.notifications.push(setting(
+            NotificationScope::Global,
+            None,
+            NotificationLevel::Mentions,
+            Some(200),
+        ));
+        assert!(!friend_alert_allowed(
+            &settings,
+            PresenceStatus::Online,
+            100
+        ));
+        assert!(friend_alert_allowed(&settings, PresenceStatus::Online, 300));
+        settings.notifications[0].level = NotificationLevel::Nothing;
+        assert!(!friend_alert_allowed(&settings, PresenceStatus::Idle, 300));
+        settings.notifications.clear();
+        settings.ui.friend_online_alerts = false;
+        assert!(!friend_alert_allowed(
+            &settings,
+            PresenceStatus::Online,
+            100
+        ));
+    }
 
     const GUILD: GuildId = Snowflake::from_u64(10);
     const CHANNEL: ChannelId = Snowflake::from_u64(20);

@@ -18,6 +18,7 @@ type ChannelRow = (
     Option<i64>,
     i64,
     i64,
+    i64,
 );
 
 const CHANNEL_COLUMNS: &str = "id, guild_id, name,
@@ -29,7 +30,7 @@ const CHANNEL_COLUMNS: &str = "id, guild_id, name,
           THEN 'stage' ELSE kind END,
      parent_id, position, topic, slowmode_secs, user_limit, voice_status, is_temp_voice_generator,
      (SELECT t.owner_id FROM temp_voice_channels t WHERE t.channel_id = channels.id),
-     is_announcement, default_spoiler";
+     is_announcement, default_spoiler, summaries_disabled";
 
 fn stored_kind(kind: ChannelType) -> &'static str {
     match kind {
@@ -52,8 +53,9 @@ where
     sqlx::query(
         "INSERT INTO channels
              (id, guild_id, name, kind, parent_id, position, topic, slowmode_secs, user_limit,
-              voice_status, is_temp_voice_generator, is_announcement, default_spoiler)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              voice_status, is_temp_voice_generator, is_announcement, default_spoiler,
+              summaries_disabled)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(ch.id.as_u64() as i64)
     .bind(ch.guild_id.as_u64() as i64)
@@ -68,6 +70,7 @@ where
     .bind(i64::from(ch.is_temp_voice_generator))
     .bind(i64::from(ch.is_announcement))
     .bind(i64::from(ch.default_spoiler))
+    .bind(i64::from(ch.summaries_disabled))
     .execute(executor)
     .await?;
     Ok(())
@@ -174,7 +177,8 @@ pub async fn update(pool: &SqlitePool, ch: &Channel) -> sqlx::Result<bool> {
     let updated = sqlx::query(
         "UPDATE channels
          SET name = ?, parent_id = ?, position = ?, topic = ?, slowmode_secs = ?, user_limit = ?,
-             is_temp_voice_generator = ?, is_announcement = ?, default_spoiler = ?
+             is_temp_voice_generator = ?, is_announcement = ?, default_spoiler = ?,
+             summaries_disabled = ?
          WHERE id = ? AND guild_id = ?",
     )
     .bind(&ch.name)
@@ -186,6 +190,7 @@ pub async fn update(pool: &SqlitePool, ch: &Channel) -> sqlx::Result<bool> {
     .bind(i64::from(ch.is_temp_voice_generator))
     .bind(i64::from(ch.is_announcement))
     .bind(i64::from(ch.default_spoiler))
+    .bind(i64::from(ch.summaries_disabled))
     .bind(ch.id.as_u64() as i64)
     .bind(ch.guild_id.as_u64() as i64)
     .execute(pool)
@@ -351,6 +356,7 @@ fn map_channel(row: ChannelRow) -> Option<Channel> {
         temp_owner,
         announcement,
         spoiler,
+        unsummarized,
     ) = row;
     Some(Channel {
         id: ChannelId::from_u64(id as u64),
@@ -367,6 +373,7 @@ fn map_channel(row: ChannelRow) -> Option<Channel> {
         temp_voice_owner_id: temp_owner.map(|owner| UserId::from_u64(owner as u64)),
         is_announcement: announcement != 0,
         default_spoiler: spoiler != 0,
+        summaries_disabled: unsummarized != 0,
         permission_overwrites: Vec::new(),
     })
 }
@@ -391,6 +398,7 @@ mod tests {
             None,
             0,
             1,
+            0,
         )
     }
 

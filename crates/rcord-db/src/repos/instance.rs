@@ -27,6 +27,9 @@ const PRIVACY_POLICY_UPDATED_AT: &str = "privacy_policy_updated_at";
 const INSTANCE_AI_ENABLED: &str = "instance_ai_enabled";
 const INSTANCE_AI_ENDPOINT: &str = "instance_ai_endpoint";
 const INSTANCE_AI_MODEL: &str = "instance_ai_model";
+const INSTANCE_AI_SUMMARY_WINDOW: &str = "instance_ai_summary_window_minutes";
+const INSTANCE_AI_SUMMARY_BURST: &str = "instance_ai_summary_burst_messages";
+const INSTANCE_AI_SUMMARY_RETENTION: &str = "instance_ai_summary_retention_days";
 const INVITE_LIST_LIMIT: i64 = 500;
 const GUILD_LIST_LIMIT: i64 = 1_000;
 
@@ -107,6 +110,7 @@ pub struct DeletedAccount {
     pub stored: Vec<String>,
     pub media_paths: Vec<String>,
     pub close_friend_owners: Vec<UserId>,
+    pub online_alert_owners: Vec<UserId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -312,18 +316,33 @@ pub async fn save_settings(pool: &SqlitePool, settings: &InstanceSettings) -> sq
 
 pub async fn ai_settings(pool: &SqlitePool) -> sqlx::Result<InstanceAiSettings> {
     let rows = sqlx::query_as::<_, (String, String)>(
-        "SELECT key, value FROM instance_settings WHERE key IN (?, ?, ?)",
+        "SELECT key, value FROM instance_settings WHERE key IN (?, ?, ?, ?, ?, ?)",
     )
     .bind(INSTANCE_AI_ENABLED)
     .bind(INSTANCE_AI_ENDPOINT)
     .bind(INSTANCE_AI_MODEL)
+    .bind(INSTANCE_AI_SUMMARY_WINDOW)
+    .bind(INSTANCE_AI_SUMMARY_BURST)
+    .bind(INSTANCE_AI_SUMMARY_RETENTION)
     .fetch_all(pool)
     .await?;
     let lookup = |key: &str| rows.iter().find(|(name, _)| name == key).map(|(_, v)| v);
+    let defaults = InstanceAiSettings::default();
+    let number = |key: &str, fallback: u32| {
+        lookup(key)
+            .and_then(|raw| raw.parse::<u32>().ok())
+            .unwrap_or(fallback)
+    };
     Ok(InstanceAiSettings {
         enabled: lookup(INSTANCE_AI_ENABLED).is_some_and(|raw| raw == "true"),
         endpoint: lookup(INSTANCE_AI_ENDPOINT).cloned(),
         model: lookup(INSTANCE_AI_MODEL).cloned(),
+        summary_window_minutes: number(INSTANCE_AI_SUMMARY_WINDOW, defaults.summary_window_minutes),
+        summary_burst_messages: number(INSTANCE_AI_SUMMARY_BURST, defaults.summary_burst_messages),
+        summary_retention_days: number(
+            INSTANCE_AI_SUMMARY_RETENTION,
+            defaults.summary_retention_days,
+        ),
     })
 }
 
@@ -331,10 +350,22 @@ pub async fn save_ai_settings(
     pool: &SqlitePool,
     settings: &InstanceAiSettings,
 ) -> sqlx::Result<()> {
-    let entries: [(&str, Option<String>); 3] = [
+    let entries: [(&str, Option<String>); 6] = [
         (INSTANCE_AI_ENABLED, Some(settings.enabled.to_string())),
         (INSTANCE_AI_ENDPOINT, settings.endpoint.clone()),
         (INSTANCE_AI_MODEL, settings.model.clone()),
+        (
+            INSTANCE_AI_SUMMARY_WINDOW,
+            Some(settings.summary_window_minutes.to_string()),
+        ),
+        (
+            INSTANCE_AI_SUMMARY_BURST,
+            Some(settings.summary_burst_messages.to_string()),
+        ),
+        (
+            INSTANCE_AI_SUMMARY_RETENTION,
+            Some(settings.summary_retention_days.to_string()),
+        ),
     ];
     let mut tx = begin_immediate(pool).await?;
     for (key, value) in entries {
@@ -661,6 +692,7 @@ pub async fn admin_guilds(pool: &SqlitePool) -> sqlx::Result<Vec<AdminGuild>> {
                         owner_id: UserId::from_u64(owner_id as u64),
                         icon_url: icon,
                         banner_url,
+                        summaries_enabled: false,
                     },
                     owner,
                     members,
@@ -748,6 +780,7 @@ pub async fn delete_account(
     media_paths.extend(avatar_path);
     media_paths.extend(banner_path);
     let close_friend_owners = super::close_friends::forget_user(&mut tx, user_id).await?;
+    let online_alert_owners = super::online_alerts::forget_user(&mut tx, user_id).await?;
     super::e2ee_keys::forget(&mut tx, user_id).await?;
     let notes = sqlx::query_as::<_, (String, Option<String>)>(
         "DELETE FROM attachments
@@ -872,6 +905,7 @@ pub async fn delete_account(
         stored,
         media_paths,
         close_friend_owners,
+        online_alert_owners,
     }))
 }
 

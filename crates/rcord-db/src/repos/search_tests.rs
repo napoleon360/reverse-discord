@@ -57,6 +57,7 @@ fn text_channel(id: ChannelId, guild_id: GuildId, position: i32) -> Channel {
         is_announcement: false,
         default_spoiler: false,
         permission_overwrites: Vec::new(),
+        summaries_disabled: false,
     }
 }
 
@@ -94,6 +95,7 @@ async fn corpus() -> SqlitePool {
             owner_id: AUTHOR,
             icon_url: None,
             banner_url: None,
+            summaries_enabled: false,
         };
         guilds::create(&pool, &guild, &channels)
             .await

@@ -84,7 +84,7 @@ pub async fn channel(
 pub async fn dms(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<ReadState>> {
     let rows = sqlx::query_as::<_, DmStateRow>(
         "SELECT d.dm_id,
-                (SELECT MAX(m.id) FROM dm_messages m WHERE m.dm_id = d.dm_id AND m.deleted = 0),
+                (SELECT MAX(m.id) FROM dm_messages m WHERE m.dm_id = d.dm_id AND m.deleted = 0 AND m.group_event IS NULL),
                 r.last_read_message_id, r.unread_count
          FROM dm_recipients d
          LEFT JOIN dm_read_states r ON r.dm_id = d.dm_id AND r.user_id = d.user_id
@@ -104,7 +104,7 @@ pub async fn dm(
 ) -> sqlx::Result<Option<ReadState>> {
     let row = sqlx::query_as::<_, DmStateRow>(
         "SELECT d.dm_id,
-                (SELECT MAX(m.id) FROM dm_messages m WHERE m.dm_id = d.dm_id AND m.deleted = 0),
+                (SELECT MAX(m.id) FROM dm_messages m WHERE m.dm_id = d.dm_id AND m.deleted = 0 AND m.group_event IS NULL),
                 r.last_read_message_id, r.unread_count
          FROM dm_recipients d
          LEFT JOIN dm_read_states r ON r.dm_id = d.dm_id AND r.user_id = d.user_id
@@ -349,6 +349,7 @@ pub(crate) async fn recount_dm(
              SELECT COUNT(*) FROM dm_messages m
              WHERE m.dm_id = dm_read_states.dm_id
                AND m.deleted = 0
+               AND m.group_event IS NULL
                AND m.id > dm_read_states.last_read_message_id
                AND m.author_id <> dm_read_states.user_id
          )

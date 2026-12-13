@@ -62,9 +62,11 @@ const INDEXED_DM_MESSAGES: &str = "FROM dm_messages_fts
      JOIN dm_messages m ON m.id = dm_messages_fts.rowid
      WHERE dm_messages_fts MATCH ?
        AND m.deleted = 0
+       AND m.group_event IS NULL
        AND m.dm_id IN (SELECT dm_id FROM dm_recipients WHERE user_id = ?)";
 const LISTED_DM_MESSAGES: &str = "FROM dm_messages m
      WHERE m.deleted = 0
+       AND m.group_event IS NULL
        AND m.dm_id IN (SELECT value FROM json_each(?))
        AND m.dm_id IN (SELECT dm_id FROM dm_recipients WHERE user_id = ?)";
 
@@ -441,7 +443,7 @@ pub async fn filtered_dm_messages(
             )| {
                 let message = dms::map_message((
                     id, dm_id, author_id, content, edited, reply_to, pinned, everyone, suppressed,
-                    silent, expires_at, None, None, None, None,
+                    silent, expires_at, None, None, None, None, None,
                 ));
                 (message, score(relevance))
             },

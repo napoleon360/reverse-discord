@@ -265,6 +265,7 @@ async fn planned(state: &AppState, template: ServerTemplate, owner: Snowflake) -
         owner_id: owner,
         icon_url: None,
         banner_url: None,
+        summaries_enabled: false,
     };
     let upgraded = soundboard_upgrade(&template);
     let mut roles = vec![Role {
@@ -306,6 +307,7 @@ async fn planned(state: &AppState, template: ServerTemplate, owner: Snowflake) -
                 is_announcement: false,
                 default_spoiler: false,
                 permission_overwrites: Vec::new(),
+                summaries_disabled: false,
             },
             stage_topic: entry.stage_topic.clone(),
         });
@@ -527,6 +529,7 @@ mod tests {
                 owner_id: Snowflake::from_u64(1),
                 icon_url: Some("/avatars/secret.png".into()),
                 banner_url: None,
+                summaries_enabled: false,
             },
             description: "Desc".into(),
             roles: vec![moderator.clone(), Role::everyone(guild_id)],

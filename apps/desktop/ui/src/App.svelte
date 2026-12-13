@@ -14,11 +14,13 @@
     eventsModal,
     exportModal,
     groupModal,
+    inactiveGroupsOpen,
     inboxPanel,
     onboardingPanel,
     reminderModal,
     screenPicker,
     threadPanel,
+    topicsPanel,
     toasts,
     whiteboardPanel,
     voiceTools,
@@ -26,6 +28,7 @@
   import { activityLauncher, activityStage } from "./lib/activityState";
   import { scheduledLoad, scheduledMessages, scheduledPanel } from "./lib/scheduledState";
   import { readMemberListHidden, storeMemberListHidden } from "./lib/layoutPrefs";
+  import { missedAnchor, summarizedChannel } from "./lib/summaryRules";
   import {
     app,
     clearError,
@@ -157,6 +160,7 @@
       $activityLauncher !== null ||
       $toasts.length > 0 ||
       $groupModal !== null ||
+      $inactiveGroupsOpen ||
       $contextMenu !== null ||
       ($app.user !== null && $app.settings.ui.onboarding_completed === false) ||
       $nativeDialog !== null ||
@@ -191,6 +195,13 @@
     const view = $threadPanel;
     if (view !== null && (homeMode || view.channelId !== $app.activeChannelId)) {
       threadPanel.set(null);
+    }
+  });
+
+  $effect(() => {
+    const view = $topicsPanel;
+    if (view !== null && (homeMode || view.channelId !== $app.activeChannelId || $app.search.open || $app.pinsOpen || $threadPanel !== null)) {
+      topicsPanel.set(null);
     }
   });
 
@@ -286,6 +297,9 @@
       drawersWanted = true;
     }
   });
+  const missedTopicsAnchor = $derived(
+    missedAnchor(summarizedChannel(channel, $app.guilds), $app.settings.ui.missed_digest !== false, $app.unreadMarkerId),
+  );
   const notificationName = $derived.by((): string | null => {
     const target = notificationTarget;
     if (target === null) {
@@ -525,7 +539,19 @@
     } else {
       closeSearch();
       threadPanel.set(null);
+      topicsPanel.set(null);
       void openPins();
+    }
+  }
+
+  function toggleTopics(): void {
+    if ($topicsPanel !== null) {
+      topicsPanel.set(null);
+    } else if (channel !== null) {
+      closeSearch();
+      closePins();
+      threadPanel.set(null);
+      topicsPanel.set({ channelId: channel.id, after: null });
     }
   }
 </script>
@@ -709,6 +735,7 @@
             ontopic={(channelId) => (topicChannelId = channelId)}
             onthreads={toggleThreads}
             onpins={togglePins}
+            ontopics={toggleTopics}
             onmembers={toggleMemberList}
             onnotifications={openChannelNotifications}
             onfollow={(channelId) => (followChannelId = channelId)}
@@ -751,6 +778,15 @@
                   <p class="ui-alert danger" role="alert">Ce salon n'a pas pu être chargé : reconnectez-vous puis réessayez.</p>
                 {/await}
               {:else}
+                {#if missedTopicsAnchor !== null && channel !== null}
+                  {#await import("./components/MissedTopics.svelte") then loaded}
+                    {#key `${channel.id}:${missedTopicsAnchor}`}
+                      <loaded.default channelId={channel.id} after={missedTopicsAnchor} />
+                    {/key}
+                  {:catch}
+                    <span class="sr-only">Module indisponible hors ligne.</span>
+                  {/await}
+                {/if}
                 <MessageList />
                 <TypingBar conversationId={$app.activeChannelId} />
                 {#if screeningPending}
@@ -779,6 +815,15 @@
                 {/if}
               {:catch}
                 {@render loadFailure(() => threadPanel.set(null))}
+              {/await}
+            {:else if $topicsPanel !== null}
+              {#await import("./components/TopicsPanel.svelte") then loaded}
+                {@const TopicsPanel = loaded.default}
+                {#if $topicsPanel !== null}
+                  <TopicsPanel view={$topicsPanel} />
+                {/if}
+              {:catch}
+                {@render loadFailure(() => topicsPanel.set(null))}
               {/await}
             {:else if drawersWanted}
               {#await import("./components/ChatDrawers.svelte") then loaded}

@@ -117,6 +117,8 @@ class ErrorCodes:
     FORUM_TAG_REQUIRED = 40139
     SUPER_REACTION_LIMIT = 40140
     SUPER_REACTIONS_UNAVAILABLE = 40141
+    SUMMARIES_SECRET = 40142
+    SUMMARIES_UNAVAILABLE = 40143
     INTERNAL = 50000
     UNAVAILABLE = 50003
     HASHING_BUSY = 50004
@@ -238,6 +240,8 @@ ERROR_EXPLANATIONS: dict[int, str] = {
     40139: "this forum asks for at least one tag on each post",
     40140: "the hourly super reaction limit is reached: wait before the next one",
     40141: "super reactions are not available here, and bots cannot send them",
+    40142: "secret conversations are never summarized",
+    40143: "the instance AI is not configured, so conversation summaries are unavailable",
     50000: "the server failed: see its logs",
     50003: "the service is unavailable: retry later",
     50004: "authentication is busy: retry in a few seconds",

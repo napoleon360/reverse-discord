@@ -227,7 +227,7 @@ pub async fn dm_messages_page(
 ) -> sqlx::Result<Vec<ExportedDmMessage>> {
     let rows = sqlx::query_as::<_, DmMessageRow>(
         "SELECT id, dm_id, content, reply_to_id, edited, pinned, created_at
-         FROM dm_messages WHERE author_id = ? AND deleted = 0 AND id > ? ORDER BY id LIMIT ?",
+         FROM dm_messages WHERE author_id = ? AND deleted = 0 AND group_event IS NULL AND id > ? ORDER BY id LIMIT ?",
     )
     .bind(user_id.as_u64() as i64)
     .bind(after)
@@ -420,6 +420,7 @@ pub async fn head(
             .collect(),
         notes: notes::exported(pool, user_id).await?,
         close_friends: close_friends::exported(pool, user_id).await?,
+        online_alerts: super::online_alerts::exported(pool, user_id).await?,
         gif_favorites: super::chat::gif_favorites(pool, user_id)
             .await?
             .into_iter()

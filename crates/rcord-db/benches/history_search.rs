@@ -192,6 +192,7 @@ fn build(messages: u64) -> Corpus {
                 is_announcement: false,
                 default_spoiler: false,
                 permission_overwrites: Vec::new(),
+                summaries_disabled: false,
             })
             .collect();
         let guild = Guild {
@@ -200,6 +201,7 @@ fn build(messages: u64) -> Corpus {
             owner_id: author(0),
             icon_url: None,
             banner_url: None,
+            summaries_enabled: false,
         };
         guilds::create(&pool, &guild, &defaults)
             .await

@@ -203,7 +203,10 @@ pub fn event_gate(event: &str) -> EventGate {
         | crate::automod::GUILD_RAID_UPDATE
         | crate::scheduled::SCHEDULED_MESSAGE_CREATE
         | crate::scheduled::SCHEDULED_MESSAGE_UPDATE
-        | crate::scheduled::SCHEDULED_MESSAGE_DELETE => EventGate::Never,
+        | crate::scheduled::SCHEDULED_MESSAGE_DELETE
+        | crate::summaries::CHANNEL_SUMMARIES_UPDATE
+        | crate::summaries::FRIEND_ONLINE
+        | crate::summaries::ONLINE_ALERTS_UPDATE => EventGate::Never,
         _ => EventGate::Unclassified,
     }
 }
@@ -1095,8 +1098,18 @@ mod tests {
             crate::scheduled::SCHEDULED_MESSAGE_UPDATE,
             crate::scheduled::SCHEDULED_MESSAGE_DELETE,
             crate::super_reactions::GUILD_SUPER_REACTIONS_UPDATE,
+            crate::summaries::CHANNEL_SUMMARIES_UPDATE,
+            crate::summaries::FRIEND_ONLINE,
+            crate::summaries::ONLINE_ALERTS_UPDATE,
         ] {
             assert_ne!(event_gate(constant), EventGate::Unclassified, "{constant}");
+        }
+        for private in [
+            crate::summaries::CHANNEL_SUMMARIES_UPDATE,
+            crate::summaries::FRIEND_ONLINE,
+            crate::summaries::ONLINE_ALERTS_UPDATE,
+        ] {
+            assert!(!admits(private, Intents::all()), "{private}");
         }
         assert!(!admits(
             crate::scheduled::SCHEDULED_MESSAGE_UPDATE,

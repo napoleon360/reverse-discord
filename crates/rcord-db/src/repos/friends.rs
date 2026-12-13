@@ -35,12 +35,14 @@ pub struct Removal {
     pub previous: RelationshipKind,
     pub mirrored: bool,
     pub severed: Vec<UserId>,
+    pub alerts_severed: Vec<UserId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Blocking {
     pub mirrored: bool,
     pub severed: Vec<UserId>,
+    pub alerts_severed: Vec<UserId>,
 }
 
 pub fn resolve_request(
@@ -191,11 +193,13 @@ pub async fn remove(
         delete_unblocked_mirror(&mut tx, user_id, target_id).await?
     };
     let severed = close_friends::sever(&mut tx, user_id, target_id).await?;
+    let alerts_severed = super::online_alerts::sever(&mut tx, user_id, target_id).await?;
     tx.commit().await?;
     Ok(Some(Removal {
         previous,
         mirrored,
         severed,
+        alerts_severed,
     }))
 }
 
@@ -208,8 +212,13 @@ pub async fn block(
     upsert(&mut tx, user_id, target_id, RelationshipKind::Blocked).await?;
     let mirrored = delete_unblocked_mirror(&mut tx, user_id, target_id).await?;
     let severed = close_friends::sever(&mut tx, user_id, target_id).await?;
+    let alerts_severed = super::online_alerts::sever(&mut tx, user_id, target_id).await?;
     tx.commit().await?;
-    Ok(Blocking { mirrored, severed })
+    Ok(Blocking {
+        mirrored,
+        severed,
+        alerts_severed,
+    })
 }
 
 pub async fn list(

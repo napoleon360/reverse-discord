@@ -58,6 +58,12 @@ use rcord_proto::social::{
     DM_MESSAGE_DELETE, DM_MESSAGE_UPDATE, DM_PINS_UPDATE, DM_REACTION_ADD, DM_REACTION_REMOVE,
     DM_UPDATE, GROUP_DM_MAX_MEMBERS, SAVED_NOTES_NO_CALLS, SEARCH_MAX_LIMIT, SELF_RECIPIENT,
 };
+use rcord_proto::summaries::{
+    first_id_at, snowflake_ms, InactiveGroup, InactiveGroups, InactiveGroupsQuery, LeaveFailure,
+    LeaveFailureReason, LeaveGroupsRequest, LeaveGroupsResponse, LeaveQuery,
+    INACTIVE_GROUP_DAYS_DEFAULT, INACTIVE_GROUP_DAYS_MAX, INACTIVE_GROUP_DAYS_MIN,
+    LEAVE_GROUPS_MAX,
+};
 use rcord_proto::super_reactions::ReactionQuery;
 use rcord_proto::{ProtoError, Snowflake};
 use std::time::Duration;
@@ -68,6 +74,10 @@ const GROUP_CHANGE_WINDOW: Duration = Duration::from_secs(60);
 const GROUP_ICON_LIMIT: u32 = 10;
 const GROUP_ICON_WINDOW: Duration = Duration::from_secs(600);
 const NOT_A_GROUP: &str = "only group conversations can be managed";
+const BULK_LEAVE_LIMIT: u32 = 10;
+const BULK_LEAVE_WINDOW: Duration = Duration::from_secs(600);
+const INACTIVE_LIMIT: u32 = 30;
+const INACTIVE_WINDOW: Duration = Duration::from_secs(60);
 const OPEN_LIMIT: u32 = 30;
 const OPEN_WINDOW: Duration = Duration::from_secs(600);
 const RING_LIMIT: u32 = 10;
@@ -587,6 +597,8 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/dms", get(list).post(open))
         .route("/users/@me/channels", post(create_direct))
+        .route("/users/@me/inactive-groups", get(inactive_groups))
+        .route("/users/@me/groups/leave", post(leave_groups))
         .route("/dms/search", get(search))
         .route("/dms/{dm_id}", get(show).patch(rename))
         .route("/dms/{dm_id}/close", post(close))
@@ -778,10 +790,88 @@ pub async fn add_recipient(
     }
 }
 
+async fn departure_notice_name(state: &AppState, user_id: UserId) -> AppResult<String> {
+    let user = users::find_by_id(&state.db.pool, user_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok(user
+        .display_name
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or(user.username))
+}
+
+async fn depart(
+    state: &AppState,
+    channel: &DmChannel,
+    target_id: UserId,
+    announced: bool,
+) -> AppResult<Option<dms::Departure>> {
+    let notice_name = if announced {
+        Some(departure_notice_name(state, target_id).await?)
+    } else {
+        None
+    };
+    let notice_id = match notice_name {
+        Some(_) => Some(state.next_id().await),
+        None => None,
+    };
+    let notice = notice_name
+        .as_deref()
+        .zip(notice_id)
+        .map(|(name, id)| dms::DepartureNotice { id, name });
+    let Some(departure) = dms::leave_group(&state.db.pool, channel.id, target_id, notice).await?
+    else {
+        return Ok(None);
+    };
+    finish_departure(state, channel, target_id, &departure).await?;
+    Ok(Some(departure))
+}
+
+async fn finish_departure(
+    state: &AppState,
+    channel: &DmChannel,
+    target_id: UserId,
+    departure: &dms::Departure,
+) -> AppResult<()> {
+    let remaining: Vec<UserId> = recipient_ids(channel)
+        .into_iter()
+        .filter(|member| *member != target_id)
+        .collect();
+    calls::resync(state, channel.id, &remaining, Some(target_id));
+    crate::gateway::whiteboard::evict(state, channel.id, target_id);
+    state.activities.reseat(channel.id, &remaining);
+    crate::gateway::activities::evict(state, channel.id, target_id);
+    announce(
+        state,
+        &[target_id],
+        DM_DELETE,
+        &DmDeleteEvent { id: channel.id },
+    );
+    if departure.emptied {
+        local_fs::remove_all(&state.config.attachment_dir, &departure.stored).await;
+        profile_media::discard(state, departure.icon_path.as_deref()).await;
+        return Ok(());
+    }
+    let updated = announce_group(state, channel.id).await?;
+    if let Some(notice) = &departure.notice {
+        announce(
+            state,
+            &recipient_ids(&updated),
+            DM_MESSAGE_CREATE,
+            &DmMessageCreateEvent {
+                channel: updated.clone(),
+                message: notice.clone(),
+            },
+        );
+    }
+    Ok(())
+}
+
 pub async fn remove_recipient(
     State(state): State<AppState>,
     user: AuthUser,
     Path((dm_id, target)): Path<(u64, String)>,
+    Query(leave): Query<LeaveQuery>,
 ) -> AppResult<&'static str> {
     let channel = group_channel(&state, dm_id, user.id).await?;
     let target_id = departing(&target, user.id)?;
@@ -789,30 +879,93 @@ pub async fn remove_recipient(
         return Err(AppError::Forbidden);
     }
     throttle_group(&state, user.id)?;
-    let departure = dms::remove_recipient(&state.db.pool, channel.id, target_id)
+    let announced = target_id == user.id && !leave.silent;
+    depart(&state, &channel, target_id, announced)
         .await?
         .ok_or(AppError::NotFound)?;
-    let remaining: Vec<UserId> = recipient_ids(&channel)
-        .into_iter()
-        .filter(|member| *member != target_id)
-        .collect();
-    calls::resync(&state, channel.id, &remaining, Some(target_id));
-    crate::gateway::whiteboard::evict(&state, channel.id, target_id);
-    state.activities.reseat(channel.id, &remaining);
-    crate::gateway::activities::evict(&state, channel.id, target_id);
-    announce(
-        &state,
-        &[target_id],
-        DM_DELETE,
-        &DmDeleteEvent { id: channel.id },
-    );
-    if departure.emptied {
-        local_fs::remove_all(&state.config.attachment_dir, &departure.stored).await;
-        profile_media::discard(&state, departure.icon_path.as_deref()).await;
-    } else {
-        announce_group(&state, channel.id).await?;
-    }
     Ok("ok")
+}
+
+pub async fn inactive_groups(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<InactiveGroupsQuery>,
+) -> AppResult<Json<InactiveGroups>> {
+    let days = query.days.unwrap_or(INACTIVE_GROUP_DAYS_DEFAULT);
+    if !(INACTIVE_GROUP_DAYS_MIN..=INACTIVE_GROUP_DAYS_MAX).contains(&days) {
+        return Err(AppError::BadRequest(format!(
+            "days must be between {INACTIVE_GROUP_DAYS_MIN} and {INACTIVE_GROUP_DAYS_MAX}"
+        )));
+    }
+    state.throttle(
+        &format!("inactive-groups:{}", user.id),
+        INACTIVE_LIMIT,
+        INACTIVE_WINDOW,
+    )?;
+    let quiet_since = crate::summaries::now_ms() - i64::from(days) * 86_400_000;
+    let groups = dms::inactive_groups(&state.db.pool, user.id, first_id_at(quiet_since))
+        .await?
+        .into_iter()
+        .filter(|(group, _)| crate::system::refuse_system_dm(group).is_ok())
+        .map(|(group, last_id)| {
+            InactiveGroup::from_channel(group, snowflake_ms(Snowflake::from_u64(last_id as u64)))
+        })
+        .collect();
+    Ok(Json(InactiveGroups { days, groups }))
+}
+
+async fn leave_one(
+    state: &AppState,
+    user_id: UserId,
+    group_id: ChannelId,
+    silent: bool,
+) -> Result<(), LeaveFailureReason> {
+    let channel = match writable_channel(state, group_id.as_u64(), user_id).await {
+        Ok(channel) => channel,
+        Err(AppError::NotFound) => return Err(LeaveFailureReason::NotFound),
+        Err(_) => return Err(LeaveFailureReason::Failed),
+    };
+    if !channel.is_group {
+        return Err(LeaveFailureReason::NotGroup);
+    }
+    match depart(state, &channel, user_id, !silent).await {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(LeaveFailureReason::NotFound),
+        Err(_) => Err(LeaveFailureReason::Failed),
+    }
+}
+
+pub async fn leave_groups(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<LeaveGroupsRequest>,
+) -> AppResult<Json<LeaveGroupsResponse>> {
+    if body.group_ids.is_empty() || body.group_ids.len() > LEAVE_GROUPS_MAX {
+        return Err(AppError::BadRequest(format!(
+            "between 1 and {LEAVE_GROUPS_MAX} groups can be left at once"
+        )));
+    }
+    state.throttle(
+        &format!("dm-group-bulk:{}", user.id),
+        BULK_LEAVE_LIMIT,
+        BULK_LEAVE_WINDOW,
+    )?;
+    let mut seen: Vec<ChannelId> = Vec::with_capacity(body.group_ids.len());
+    let mut result = LeaveGroupsResponse::default();
+    for group_id in body.group_ids {
+        if seen.contains(&group_id) {
+            continue;
+        }
+        seen.push(group_id);
+        match leave_one(&state, user.id, group_id, body.silent).await {
+            Ok(()) => result.left.push(group_id),
+            Err(reason) => result.failed.push(LeaveFailure {
+                id: group_id,
+                reason,
+            }),
+        }
+    }
+    Ok(Json(result))
 }
 
 pub async fn ring_call(

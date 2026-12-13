@@ -1,5 +1,6 @@
 import { idSegment, request } from "./api";
 import type { HealthReport, Id, SystemCard, User } from "./api";
+import type { SummaryTuning } from "./socialText";
 
 export type AnnouncementSeverity = "info" | "maintenance" | "security";
 
@@ -25,9 +26,13 @@ export type InstanceStatus = { version: string; uptime_secs: number; ask_enabled
 
 export type OfficialBotStatus = { user: User | null; online: boolean };
 
-export type InstanceAiSettings = { enabled: boolean; endpoint: string | null; model: string | null };
+export type InstanceAiSettings = { enabled: boolean; endpoint: string | null; model: string | null } & SummaryTuning;
 
-export type InstanceAiPatch = { enabled?: boolean; endpoint?: string | null; model?: string | null };
+export type InstanceAiPatch = {
+  enabled?: boolean;
+  endpoint?: string | null;
+  model?: string | null;
+} & Partial<SummaryTuning>;
 
 export function listAnnouncements(): Promise<SystemAnnouncement[]> {
   return request<SystemAnnouncement[]>("GET", "/admin/system-announcements");

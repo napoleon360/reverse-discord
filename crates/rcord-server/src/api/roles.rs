@@ -1479,6 +1479,7 @@ mod tests {
                 is_announcement: false,
                 default_spoiler: false,
                 permission_overwrites: Vec::new(),
+                summaries_disabled: false,
             },
             granted: Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
             restriction: None,

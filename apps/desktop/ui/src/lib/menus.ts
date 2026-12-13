@@ -382,6 +382,13 @@ function memberItems(userId: Id): MenuItem[] {
         icon: "star",
         checked: isCloseFriend(state, userId),
         run: (checked) => void setCloseFriend(userId, checked),
+      }, {
+        kind: "check",
+        id: "online-alert",
+        label: "M'avertir quand cette personne se connecte",
+        icon: "bell",
+        checked: state.onlineAlerts.includes(userId),
+        run: (checked) => void import("./onlineAlerts").then((alerts) => alerts.setOnlineAlert(userId, checked)),
       });
     }
     items.push(separator("block"), blockItem(userId));
@@ -1420,7 +1427,14 @@ function dmItems(dmId: Id): MenuItem[] {
         "dm-leave",
         "Quitter le groupe",
         "logout",
-        () => void import("./groupDm").then((group) => group.leaveGroup(dmId)),
+        () => void import("./groupDm").then((group) => group.leaveGroup(dmId, false)),
+        { danger: true, confirm: true },
+      ),
+      action(
+        "dm-leave-silent",
+        "Quitter sans prévenir le groupe",
+        "logout",
+        () => void import("./groupDm").then((group) => group.leaveGroup(dmId, true)),
         { danger: true, confirm: true },
       ),
     );

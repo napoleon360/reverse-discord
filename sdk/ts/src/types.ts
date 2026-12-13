@@ -57,6 +57,7 @@ export interface Guild {
   owner_id: Snowflake;
   icon_url?: string | null;
   banner_url?: string | null;
+  summaries_enabled?: boolean;
 }
 
 export type ChannelKind = "text" | "voice" | "category" | "forum" | "stage" | "media";
@@ -75,6 +76,7 @@ export interface Channel {
   is_temp_voice_generator?: boolean;
   temp_voice_owner_id?: Snowflake;
   is_announcement?: boolean;
+  summaries_disabled?: boolean;
   permission_overwrites?: PermissionOverwrite[];
 }
 
@@ -711,6 +713,7 @@ export interface DmMessage {
   edited?: boolean;
   reply_to?: Snowflake | null;
   attachments?: Attachment[];
+  group_event?: "leave";
 }
 
 export interface VoiceModeration {

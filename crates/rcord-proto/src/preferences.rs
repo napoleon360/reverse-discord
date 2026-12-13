@@ -240,6 +240,10 @@ pub struct UiPreferences {
     pub app_icon: Option<crate::identity::AppIcon>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typing_indicator: Option<crate::identity::TypingIndicator>,
+    #[serde(default = "allowed_by_default")]
+    pub friend_online_alerts: bool,
+    #[serde(default = "allowed_by_default")]
+    pub missed_digest: bool,
     #[serde(default)]
     pub updated_at: Option<i64>,
 }
@@ -419,6 +423,8 @@ impl Default for UiPreferences {
             avatar_motion: None,
             app_icon: None,
             typing_indicator: None,
+            friend_online_alerts: true,
+            missed_digest: true,
             updated_at: None,
         }
     }
@@ -466,6 +472,10 @@ pub struct UiPreferencesPatch {
     pub app_icon: Option<crate::identity::AppIcon>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typing_indicator: Option<crate::identity::TypingIndicator>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub friend_online_alerts: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missed_digest: Option<bool>,
 }
 
 impl UiPreferencesPatch {
@@ -488,6 +498,8 @@ impl UiPreferencesPatch {
             && self.avatar_motion.is_none()
             && self.app_icon.is_none()
             && self.typing_indicator.is_none()
+            && self.friend_online_alerts.is_none()
+            && self.missed_digest.is_none()
     }
 
     pub fn apply_to(&self, current: &UiPreferences) -> UiPreferences {
@@ -527,6 +539,10 @@ impl UiPreferencesPatch {
             avatar_motion: self.avatar_motion.or(current.avatar_motion),
             app_icon: self.app_icon.or(current.app_icon),
             typing_indicator: self.typing_indicator.or(current.typing_indicator),
+            friend_online_alerts: self
+                .friend_online_alerts
+                .unwrap_or(current.friend_online_alerts),
+            missed_digest: self.missed_digest.unwrap_or(current.missed_digest),
             updated_at: current.updated_at,
         }
     }
@@ -617,6 +633,8 @@ mod tests {
                     "receive_system_announcements": true,
                     "onboarding_completed": false,
                     "data_saver_mode": false,
+                    "friend_online_alerts": true,
+                    "missed_digest": true,
                     "updated_at": null
                 },
                 "notifications": []

@@ -136,6 +136,7 @@ pub async fn create(
         owner_id: user.id,
         icon_url: None,
         banner_url: None,
+        summaries_enabled: false,
     };
     let defaults = match body.template {
         Some(template) => templated_channels(&state, guild.id, template).await,
@@ -188,6 +189,7 @@ fn channel_of(
         is_announcement: false,
         default_spoiler: false,
         permission_overwrites: Vec::new(),
+        summaries_disabled: false,
     }
 }
 

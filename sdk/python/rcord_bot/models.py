@@ -87,6 +87,7 @@ class Guild(TypedDict):
     owner_id: Snowflake
     icon_url: NotRequired[str | None]
     banner_url: NotRequired[str | None]
+    summaries_enabled: NotRequired[bool]
 
 
 class Channel(TypedDict):
@@ -102,6 +103,7 @@ class Channel(TypedDict):
     voice_status: NotRequired[str]
     is_temp_voice_generator: NotRequired[bool]
     is_announcement: NotRequired[bool]
+    summaries_disabled: NotRequired[bool]
     permission_overwrites: NotRequired[list[PermissionOverwrite]]
 
 
@@ -498,6 +500,7 @@ class DmMessage(TypedDict):
     reply_to: NotRequired[Snowflake | None]
     attachments: NotRequired[list[Attachment]]
     app: NotRequired[AppMessage]
+    group_event: NotRequired[Literal["leave"]]
 
 
 class BulkDeleteResult(TypedDict):

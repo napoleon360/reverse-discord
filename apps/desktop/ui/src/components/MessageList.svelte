@@ -27,7 +27,7 @@
   const WINDOW_EDGE = 600;
   const OVERLAYS = '[aria-modal="true"]';
 
-  let viewport = $state<HTMLDivElement | undefined>(undefined);
+  let viewport = $state<HTMLDivElement | null>(null);
   let loadingOlder = $state(false);
   let loadingNewer = $state(false);
   let atBottom = $state(false);
@@ -127,7 +127,7 @@
   }
 
   function measure(): void {
-    if (viewport === undefined) {
+    if (viewport === null) {
       return;
     }
     const remaining = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
@@ -150,7 +150,7 @@
   }
 
   function revealSeparator(separator: HTMLElement): void {
-    if (viewport === undefined) {
+    if (viewport === null) {
       return;
     }
     const origin = viewport.getBoundingClientRect().top - viewport.scrollTop;
@@ -162,7 +162,7 @@
   }
 
   function scrollToBottom(): void {
-    if (viewport !== undefined) {
+    if (viewport !== null) {
       viewport.scrollTop = viewport.scrollHeight;
     }
     measure();
@@ -179,7 +179,7 @@
   }
 
   async function keepPivot(change: () => Promise<void> | void): Promise<void> {
-    if (viewport === undefined) {
+    if (viewport === null) {
       await change();
       return;
     }
@@ -203,7 +203,7 @@
 
   function onScroll(): void {
     measure();
-    if (reframing || viewport === undefined || ids.length <= WINDOW_MAX) {
+    if (reframing || viewport === null || ids.length <= WINDOW_MAX) {
       return;
     }
     if (!atBottom && frame.kind === "latest") {
@@ -220,7 +220,7 @@
   }
 
   async function loadOlder(): Promise<void> {
-    if (loadingOlder || viewport === undefined) {
+    if (loadingOlder || viewport === null) {
       return;
     }
     loadingOlder = true;
@@ -263,7 +263,7 @@
 
   $effect(() => {
     const element = viewport;
-    if (element === undefined) {
+    if (element === null) {
       return;
     }
     const growth = new ResizeObserver(() => {
@@ -296,7 +296,7 @@
     const highlight = $app.highlightedMessageId;
     const selfId = $app.user?.id;
     const pending = unread;
-    if (viewport === undefined) {
+    if (viewport === null) {
       return;
     }
     if (channelId !== lastChannelId) {

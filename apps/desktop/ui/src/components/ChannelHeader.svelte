@@ -2,8 +2,9 @@
   import type { Snippet } from "svelte";
   import type { Channel, Id } from "../lib/api";
   import { channelGlyph } from "../lib/channelView";
-  import { threadPanel, whiteboardPanel } from "../lib/panels";
+  import { threadPanel, topicsPanel, whiteboardPanel } from "../lib/panels";
   import { app } from "../lib/store";
+  import { summarizedChannel } from "../lib/summaryRules";
   import Icon from "./Icon.svelte";
   import InboxButton from "./InboxButton.svelte";
 
@@ -15,6 +16,7 @@
     ontopic: (channelId: Id) => void;
     onthreads: () => void;
     onpins: () => void;
+    ontopics: () => void;
     onmembers: () => void;
     onnotifications: () => void;
     onfollow: (channelId: Id) => void;
@@ -28,12 +30,15 @@
     ontopic,
     onthreads,
     onpins,
+    ontopics,
     onmembers,
     onnotifications,
     onfollow,
   }: Props = $props();
 
   let truncated = $state(false);
+
+  const summarized = $derived(summarizedChannel(channel, $app.guilds));
 
   const subtitle = $derived(
     channel === null ? "" : channel.kind === "voice" ? (channel.voice_status ?? "") : (channel.topic ?? ""),
@@ -121,6 +126,19 @@
   >
     <Icon name="pin" size={18} />
   </button>
+  {#if summarized}
+    <button
+      type="button"
+      class="icon-button header-button"
+      title="Sujets récents, résumés par l'IA de l'instance"
+      aria-label="Sujets récents : ce salon est résumé par l'IA de l'instance"
+      aria-pressed={$topicsPanel !== null}
+      data-testid="open-topics"
+      onclick={ontopics}
+    >
+      <Icon name="sparkle" size={18} />
+    </button>
+  {/if}
   <button
     type="button"
     class="icon-button header-button"

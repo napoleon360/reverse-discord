@@ -760,3 +760,38 @@ Une passkey vérifiée connecte seule, sans mot de passe ni code TOTP ; elle ser
 
 Le QR Code de l’écran de connexion vaut 2 minutes et ne contient qu’un jeton de 256 bits ; le secret qui récupère la session reste dans la page qui l’a affiché. Seules des empreintes SHA-256 sont en base. L’approbation se fait depuis Paramètres → Appareils d’un appareil déjà connecté, avec l’avertissement contre l’hameçonnage, et laisse une alerte de sécurité dans le compte système.
 
+## 22. Résumés de conversations, groupes inactifs et alertes de connexion (J58c)
+
+### Résumés de conversations
+
+Les résumés « Sujets récents » utilisent l’IA de l’instance, la même que `/ask` de Nex (section 19). Sans elle, les serveurs voient l’option grisée avec son explication et rien n’est envoyé nulle part.
+
+1. Réglez l’IA dans le Panneau Admin (« IA locale de l’instance » : adresse, modèle, puis « Activer l’IA de l’instance (/ask, /recap et résumés) ») ou par `rcord-cli admin instance-ai --enabled true --endpoint http://<machine>:11434 --model <modèle>`.
+2. Les propriétaires et gestionnaires de chaque serveur activent ensuite « Résumés de conversations » dans Paramètres du serveur → Vue d’ensemble (`MANAGE_GUILD`). Un salon peut en être exclu par « Résumer ce salon » dans ses paramètres ; les salons Spoiler, les fils, les messages privés et les conversations secrètes ne sont jamais résumés.
+
+**L’IA peut tourner sur une autre machine que le Pi.** Un Raspberry Pi 4 fait tourner rcord sans difficulté mais n’a pas la puissance d’un modèle de langage utile. Installez plutôt Ollama, llama.cpp (`llama-server`), LM Studio ou vLLM sur un PC du réseau local doté d’une carte graphique, et donnez son adresse privée à rcord (`http://192.168.1.20:11434` par exemple). Le serveur appelle `<adresse>/v1/chat/completions` au format compatible OpenAI et demande une réponse au format `json_schema` strict : vérifiez que votre serveur accepte ce champ `response_format` (un serveur qui le refuse fait échouer chaque appel, `outcome="status"` dans le journal ; une réponse qui ne suit pas le schéma donne `outcome="malformed"`). Pour Ollama, faites-le écouter sur le réseau (`OLLAMA_HOST=0.0.0.0`) et limitez l’accès au port 11434 au seul Pi par le pare-feu de la machine. Seule une adresse privée est acceptée (boucle locale, RFC 1918, lien local, `.lan`, `.local`…), jamais un service sur Internet : le texte des messages ne quitte pas votre réseau.
+
+Charge et sécurité :
+
+- une demande à la fois, 4 en attente au plus ; 3 s pour se connecter, 25 s pour la réponse ; une IA lente ou arrêtée ne bloque ni les messages ni le reste du serveur, la rafale est simplement retentée au passage suivant (toutes les 30 s) ;
+- les messages partent dans un bloc JSON délimité par un jeton tiré au hasard, avec une consigne qui interdit d’y obéir ; la réponse doit être exactement `{ topic, summary }`, sinon elle est jetée ;
+- les spoilers sont masqués avant l’envoi et les mentions remplacées par `@membre`, `#salon` ou `@rôle` ;
+- le journal du serveur ne garde que l’usage, l’issue, la durée et la taille de chaque appel (`instance AI call purpose="channel_summary" outcome="ok" …`), jamais le texte.
+
+Réglages (Panneau Admin, « IA locale de l’instance », partie « Résumés de conversations », ou `rcord-cli admin instance-ai`) :
+
+| Réglage | Option de `rcord-cli` | Défaut | Bornes |
+| --- | --- | --- | --- |
+| Fenêtre d’une rafale (minutes) | `--summary-window-minutes` | 60 | 10 à 1 440 |
+| Messages au-delà desquels la fenêtre devient une rafale | `--summary-burst-messages` | 25 | 10 à 500 |
+| Conservation des résumés (jours) | `--summary-retention-days` | 30 | 1 à 365 |
+
+Un résumé dont un message est modifié ou supprimé est régénéré, ou supprimé si ses messages ne forment plus une rafale. Trois signalements « Signaler un résumé inexact », ou le signalement d’un modérateur, le retirent ; chaque retrait est inscrit au journal d’audit du serveur. Désactiver les résumés d’un serveur ou d’un salon supprime ceux qui existaient.
+
+### Groupes inactifs
+
+Chaque membre peut quitter d’un coup jusqu’à 100 groupes sans message depuis 30, 60 ou 90 jours (Accueil, bouton en sablier à côté de « Messages privés »), avec ou sans message de départ dans chaque groupe. Rien à régler côté instance ; l’appel est limité à 10 départs groupés par 10 minutes et par compte.
+
+### Alertes de connexion des amis
+
+Un membre peut demander à être averti quand un ami se connecte (clic droit sur l’ami, ou Paramètres → Notifications). Le serveur garde la liste (100 amis au plus) et la synchronise entre les appareils ; il prévient par la connexion ouverte, ou par une notification poussée si aucun client n’est ouvert et que la personne a autorisé les notifications poussées sur un appareil. Les alertes sont muettes pendant les 2 minutes qui suivent le démarrage du serveur, pour qu’un redémarrage ne déclenche pas une avalanche. L’ami suivi n’en sait rien.

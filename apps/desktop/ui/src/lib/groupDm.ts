@@ -62,9 +62,9 @@ export async function removeGroupRecipient(dmId: Id, userId: Id): Promise<boolea
   return done === true;
 }
 
-export async function leaveGroup(dmId: Id): Promise<boolean> {
+export async function leaveGroup(dmId: Id, silent: boolean): Promise<boolean> {
   const done = await run(async () => {
-    await request<void>("DELETE", `${path(dmId)}/recipients/@me`);
+    await request<void>("DELETE", `${path(dmId)}/recipients/@me${silent ? "?silent=true" : ""}`);
     return true;
   });
   if (done !== true) {

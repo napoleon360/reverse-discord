@@ -122,6 +122,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     tokio::spawn(gateway::voice_state::sweep_orphans(state.clone()));
     tokio::spawn(maintenance::run_periodic(state.clone()));
     tokio::spawn(crate::timers::run(state.clone()));
+    tokio::spawn(crate::summaries::run(state.clone()));
     tokio::spawn(gateway::activities::run(state.clone()));
     tokio::spawn(crate::activity_time::run(state.clone()));
     api::activity_apps::refresh_quietly(&state).await;
@@ -309,6 +310,8 @@ fn api_routes() -> Router<AppState> {
         .merge(api::preferences::routes())
         .merge(api::friends::routes())
         .merge(api::close_friends::routes())
+        .merge(api::online_alerts::routes())
+        .merge(api::summaries::routes())
         .merge(api::full_profile::routes())
         .merge(api::connections::routes())
         .merge(api::dms::routes())

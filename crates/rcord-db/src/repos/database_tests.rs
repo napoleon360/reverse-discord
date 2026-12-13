@@ -38,7 +38,8 @@ const LEGACY_MIGRATIONS: [&str; 7] = [
 const EVERYONE_MIGRATION: &str = include_str!("../../migrations/0008_everyone_role.sql");
 const LATER_COLUMNS: &str = "ALTER TABLE roles ADD COLUMN mentionable INTEGER NOT NULL DEFAULT 1;
      ALTER TABLE messages ADD COLUMN thread_id INTEGER;
-     ALTER TABLE users ADD COLUMN username_canonical TEXT;";
+     ALTER TABLE users ADD COLUMN username_canonical TEXT;
+     ALTER TABLE dm_messages ADD COLUMN group_event TEXT;";
 const MESSAGING_MIGRATION: &str = include_str!("../../migrations/0009_j2_messaging.sql");
 
 type LegacyAttachmentRow = (
@@ -74,6 +75,7 @@ fn guild(id: GuildId, owner_id: UserId) -> Guild {
         owner_id,
         icon_url: None,
         banner_url: None,
+        summaries_enabled: false,
     }
 }
 
@@ -109,6 +111,7 @@ fn channel(id: ChannelId, kind: ChannelType, position: i32) -> Channel {
         temp_voice_owner_id: None,
         is_announcement: false,
         default_spoiler: false,
+        summaries_disabled: false,
         permission_overwrites: Vec::new(),
     }
 }

@@ -114,6 +114,8 @@ pub struct Guild {
     pub icon_url: Option<String>,
     #[serde(default)]
     pub banner_url: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub summaries_enabled: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -232,6 +234,8 @@ pub struct Channel {
     pub is_announcement: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub default_spoiler: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub summaries_disabled: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permission_overwrites: Vec<crate::social::PermissionOverwrite>,
 }
@@ -260,6 +264,7 @@ impl Channel {
             temp_voice_owner_id: None,
             is_announcement: false,
             default_spoiler: false,
+            summaries_disabled: false,
             permission_overwrites: Vec::new(),
         }
     }
@@ -324,6 +329,8 @@ pub struct UpdateChannelRequest {
     pub is_announcement: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_spoiler: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summaries_disabled: Option<bool>,
 }
 
 impl UpdateChannelRequest {
@@ -337,6 +344,7 @@ impl UpdateChannelRequest {
             && self.is_temp_voice_generator.is_none()
             && self.is_announcement.is_none()
             && self.default_spoiler.is_none()
+            && self.summaries_disabled.is_none()
     }
 
     pub fn only_owner_fields(&self) -> bool {
@@ -347,6 +355,7 @@ impl UpdateChannelRequest {
             && self.is_temp_voice_generator.is_none()
             && self.is_announcement.is_none()
             && self.default_spoiler.is_none()
+            && self.summaries_disabled.is_none()
     }
 }
 
@@ -744,6 +753,7 @@ mod tests {
             owner_id: UserId::from_u64(7),
             icon_url: None,
             banner_url: None,
+            summaries_enabled: false,
         };
         assert_eq!(
             serde_json::to_value(&guild).expect("guild json"),

@@ -54,6 +54,12 @@ export type OnboardingView = { guildId: Id; mode: "welcome" | "browse" };
 
 export const onboardingPanel = writable<OnboardingView | null>(null);
 
+export type TopicsView = { channelId: Id; after: Id | null };
+
+export const topicsPanel = writable<TopicsView | null>(null);
+
+export const inactiveGroupsOpen = writable(false);
+
 export type ToastAction = { label: string; testid: string; run: () => void };
 
 export type Toast = {
@@ -88,4 +94,5 @@ export function closePanels(): void {
   reminderModal.set(null);
   inboxPanel.set(null);
   exportModal.set(null);
+  topicsPanel.set(null);
 }

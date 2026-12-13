@@ -1,0 +1,574 @@
+use super::begin_immediate;
+use rcord_proto::ids::{ChannelId, GuildId, MessageId, Snowflake, UserId};
+use rcord_proto::summaries::{snowflake_ms, ChannelSummary};
+use sqlx::{SqliteConnection, SqlitePool};
+use std::collections::BTreeSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+type SummaryRow = (
+    i64,
+    i64,
+    i64,
+    String,
+    String,
+    i64,
+    i64,
+    i64,
+    i64,
+    String,
+    i64,
+    i64,
+    i64,
+);
+
+const SUMMARY_COLUMNS: &str = "s.id, s.guild_id, s.channel_id, s.topic, s.summary,
+     s.first_message_id, s.last_message_id, s.message_count, s.participant_count, s.model,
+     s.created_at,
+     EXISTS (SELECT 1 FROM channel_summary_reports r WHERE r.summary_id = s.id AND r.user_id = ?1),
+     (SELECT COUNT(*) FROM channel_summary_reports r WHERE r.summary_id = s.id)";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Candidate {
+    pub guild_id: GuildId,
+    pub channel_id: ChannelId,
+    pub cursor: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceMessage {
+    pub id: MessageId,
+    pub author_id: UserId,
+    pub author_name: String,
+    pub content: String,
+    pub spoiler: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Generated<'a> {
+    pub id: Snowflake,
+    pub guild_id: GuildId,
+    pub channel_id: ChannelId,
+    pub topic: &'a str,
+    pub summary: &'a str,
+    pub covered: &'a [SourceMessage],
+    pub model: &'a str,
+    pub now: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreOutcome {
+    Stored,
+    StoredStale,
+    Replaced,
+    ChangedMeanwhile,
+    Gone,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportOutcome {
+    Counted(u32),
+    AlreadyReported(u32),
+    Missing,
+}
+
+fn map_summary(row: SummaryRow, moderator: bool) -> ChannelSummary {
+    let (
+        id,
+        guild_id,
+        channel_id,
+        topic,
+        summary,
+        first,
+        last,
+        messages,
+        participants,
+        model,
+        created_at,
+        reported,
+        reports,
+    ) = row;
+    let first_message_id = MessageId::from_u64(first as u64);
+    let last_message_id = MessageId::from_u64(last as u64);
+    ChannelSummary {
+        id: Snowflake::from_u64(id as u64),
+        guild_id: GuildId::from_u64(guild_id as u64),
+        channel_id: ChannelId::from_u64(channel_id as u64),
+        topic,
+        summary,
+        first_message_id,
+        last_message_id,
+        message_count: u32::try_from(messages).unwrap_or(0),
+        participant_count: u32::try_from(participants).unwrap_or(0),
+        model,
+        created_at,
+        started_at: snowflake_ms(first_message_id),
+        ended_at: snowflake_ms(last_message_id),
+        reported: reported != 0,
+        report_count: moderator.then(|| u32::try_from(reports).unwrap_or(0)),
+    }
+}
+
+pub fn fingerprint(messages: &[SourceMessage]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for message in messages {
+        message.id.as_u64().hash(&mut hasher);
+        message.content.hash(&mut hasher);
+        message.spoiler.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+pub fn participants(messages: &[SourceMessage]) -> u32 {
+    let authors: BTreeSet<UserId> = messages.iter().map(|message| message.author_id).collect();
+    u32::try_from(authors.len()).unwrap_or(u32::MAX)
+}
+
+pub async fn set_guild_enabled(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    enabled: bool,
+    floor: i64,
+) -> sqlx::Result<bool> {
+    let guild = guild_id.as_u64() as i64;
+    let mut tx = begin_immediate(pool).await?;
+    let changed = sqlx::query(
+        "UPDATE guilds SET summaries_enabled = ? WHERE id = ? AND summaries_enabled <> ?",
+    )
+    .bind(i64::from(enabled))
+    .bind(guild)
+    .bind(i64::from(enabled))
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        == 1;
+    if changed && enabled {
+        sqlx::query(
+            "INSERT INTO channel_summary_cursors (channel_id, last_message_id)
+             SELECT id, ? FROM channels WHERE guild_id = ?
+             ON CONFLICT (channel_id) DO UPDATE SET last_message_id = excluded.last_message_id",
+        )
+        .bind(floor)
+        .bind(guild)
+        .execute(&mut *tx)
+        .await?;
+    }
+    if changed && !enabled {
+        sqlx::query("DELETE FROM channel_summaries WHERE guild_id = ?")
+            .bind(guild)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "DELETE FROM channel_summary_cursors
+             WHERE channel_id IN (SELECT id FROM channels WHERE guild_id = ?)",
+        )
+        .bind(guild)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(changed)
+}
+
+pub async fn guild_enabled(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<bool> {
+    let row = sqlx::query_as::<_, (i64,)>("SELECT summaries_enabled FROM guilds WHERE id = ?")
+        .bind(guild_id.as_u64() as i64)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.is_some_and(|(enabled,)| enabled != 0))
+}
+
+pub async fn channel_resumed(
+    pool: &SqlitePool,
+    channel_id: ChannelId,
+    floor: i64,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO channel_summary_cursors (channel_id, last_message_id) VALUES (?, ?)
+         ON CONFLICT (channel_id) DO UPDATE SET last_message_id = excluded.last_message_id",
+    )
+    .bind(channel_id.as_u64() as i64)
+    .bind(floor)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn channel_stopped(pool: &SqlitePool, channel_id: ChannelId) -> sqlx::Result<u64> {
+    let mut tx = begin_immediate(pool).await?;
+    let removed = sqlx::query("DELETE FROM channel_summaries WHERE channel_id = ?")
+        .bind(channel_id.as_u64() as i64)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    sqlx::query("DELETE FROM channel_summary_cursors WHERE channel_id = ?")
+        .bind(channel_id.as_u64() as i64)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(removed)
+}
+
+pub async fn candidates(pool: &SqlitePool, limit: i64) -> sqlx::Result<Vec<Candidate>> {
+    let rows = sqlx::query_as::<_, (i64, i64, i64)>(
+        "SELECT c.guild_id, c.id, COALESCE(k.last_message_id, 0)
+         FROM channels c
+         JOIN guilds g ON g.id = c.guild_id
+         LEFT JOIN channel_summary_cursors k ON k.channel_id = c.id
+         WHERE g.summaries_enabled = 1
+           AND c.summaries_disabled = 0
+           AND c.default_spoiler = 0
+           AND c.kind = 'text'
+           AND NOT EXISTS (SELECT 1 FROM forum_channels f WHERE f.channel_id = c.id)
+           AND EXISTS (
+               SELECT 1 FROM messages m
+               WHERE m.channel_id = c.id AND m.thread_id IS NULL AND m.deleted = 0
+                 AND m.id > COALESCE(k.last_message_id, 0)
+           )
+         ORDER BY c.id
+         LIMIT ?",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(guild, channel, cursor)| Candidate {
+            guild_id: GuildId::from_u64(guild as u64),
+            channel_id: ChannelId::from_u64(channel as u64),
+            cursor,
+        })
+        .collect())
+}
+
+const SOURCE_SELECT: &str =
+    "SELECT m.id, m.author_id, COALESCE(NULLIF(u.display_name, ''), u.username),
+            m.content, m.spoiler
+     FROM messages m JOIN users u ON u.id = m.author_id";
+
+fn map_source(rows: Vec<(i64, i64, String, String, i64)>) -> Vec<SourceMessage> {
+    rows.into_iter()
+        .map(
+            |(id, author, author_name, content, spoiler)| SourceMessage {
+                id: MessageId::from_u64(id as u64),
+                author_id: UserId::from_u64(author as u64),
+                author_name,
+                content,
+                spoiler: spoiler != 0,
+            },
+        )
+        .collect()
+}
+
+pub async fn pending(
+    pool: &SqlitePool,
+    channel_id: ChannelId,
+    after: i64,
+    limit: i64,
+) -> sqlx::Result<Vec<SourceMessage>> {
+    let rows = sqlx::query_as::<_, (i64, i64, String, String, i64)>(&format!(
+        "{SOURCE_SELECT}
+         WHERE m.channel_id = ? AND m.thread_id IS NULL AND m.deleted = 0 AND m.id > ?
+         ORDER BY m.id ASC LIMIT ?"
+    ))
+    .bind(channel_id.as_u64() as i64)
+    .bind(after)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    Ok(map_source(rows))
+}
+
+async fn covered_with(
+    connection: &mut SqliteConnection,
+    channel_id: ChannelId,
+    first: MessageId,
+    last: MessageId,
+    limit: i64,
+) -> sqlx::Result<Vec<SourceMessage>> {
+    let rows = sqlx::query_as::<_, (i64, i64, String, String, i64)>(&format!(
+        "{SOURCE_SELECT}
+         WHERE m.channel_id = ? AND m.thread_id IS NULL AND m.deleted = 0
+           AND m.id BETWEEN ? AND ?
+         ORDER BY m.id ASC LIMIT ?"
+    ))
+    .bind(channel_id.as_u64() as i64)
+    .bind(first.as_u64() as i64)
+    .bind(last.as_u64() as i64)
+    .bind(limit)
+    .fetch_all(&mut *connection)
+    .await?;
+    Ok(map_source(rows))
+}
+
+pub async fn covered(
+    pool: &SqlitePool,
+    channel_id: ChannelId,
+    first: MessageId,
+    last: MessageId,
+    limit: i64,
+) -> sqlx::Result<Vec<SourceMessage>> {
+    let mut connection = pool.acquire().await?;
+    covered_with(&mut connection, channel_id, first, last, limit).await
+}
+
+pub async fn advance_cursor(
+    pool: &SqlitePool,
+    channel_id: ChannelId,
+    through: i64,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT INTO channel_summary_cursors (channel_id, last_message_id) VALUES (?, ?)
+         ON CONFLICT (channel_id) DO UPDATE
+         SET last_message_id = MAX(last_message_id, excluded.last_message_id)",
+    )
+    .bind(channel_id.as_u64() as i64)
+    .bind(through)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+fn span(covered: &[SourceMessage]) -> Option<(MessageId, MessageId)> {
+    Some((covered.first()?.id, covered.last()?.id))
+}
+
+pub async fn store(
+    pool: &SqlitePool,
+    generated: &Generated<'_>,
+    sent_fingerprint: u64,
+) -> sqlx::Result<StoreOutcome> {
+    let Some((first, last)) = span(generated.covered) else {
+        return Ok(StoreOutcome::Gone);
+    };
+    let limit = i64::try_from(generated.covered.len()).unwrap_or(i64::MAX);
+    let mut tx = begin_immediate(pool).await?;
+    let current = covered_with(&mut tx, generated.channel_id, first, last, limit + 1).await?;
+    let stale = fingerprint(&current) != sent_fingerprint;
+    sqlx::query(
+        "INSERT INTO channel_summaries
+             (id, guild_id, channel_id, topic, summary, first_message_id, last_message_id,
+              message_count, participant_count, model, created_at, stale)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(generated.id.as_u64() as i64)
+    .bind(generated.guild_id.as_u64() as i64)
+    .bind(generated.channel_id.as_u64() as i64)
+    .bind(generated.topic)
+    .bind(generated.summary)
+    .bind(first.as_u64() as i64)
+    .bind(last.as_u64() as i64)
+    .bind(limit)
+    .bind(i64::from(participants(generated.covered)))
+    .bind(generated.model)
+    .bind(generated.now)
+    .bind(i64::from(stale))
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO channel_summary_cursors (channel_id, last_message_id) VALUES (?, ?)
+         ON CONFLICT (channel_id) DO UPDATE
+         SET last_message_id = MAX(last_message_id, excluded.last_message_id)",
+    )
+    .bind(generated.channel_id.as_u64() as i64)
+    .bind(last.as_u64() as i64)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(if stale {
+        StoreOutcome::StoredStale
+    } else {
+        StoreOutcome::Stored
+    })
+}
+
+pub async fn replace(
+    pool: &SqlitePool,
+    generated: &Generated<'_>,
+    sent_fingerprint: u64,
+) -> sqlx::Result<StoreOutcome> {
+    let Some((first, last)) = span(generated.covered) else {
+        return Ok(StoreOutcome::Gone);
+    };
+    let limit = i64::try_from(generated.covered.len()).unwrap_or(i64::MAX);
+    let mut tx = begin_immediate(pool).await?;
+    let current = covered_with(&mut tx, generated.channel_id, first, last, limit + 1).await?;
+    if fingerprint(&current) != sent_fingerprint {
+        tx.rollback().await?;
+        return Ok(StoreOutcome::ChangedMeanwhile);
+    }
+    let updated = sqlx::query(
+        "UPDATE channel_summaries
+         SET topic = ?, summary = ?, first_message_id = ?, last_message_id = ?, message_count = ?,
+             participant_count = ?, model = ?, created_at = ?, stale = 0
+         WHERE id = ? AND channel_id = ?",
+    )
+    .bind(generated.topic)
+    .bind(generated.summary)
+    .bind(first.as_u64() as i64)
+    .bind(last.as_u64() as i64)
+    .bind(limit)
+    .bind(i64::from(participants(generated.covered)))
+    .bind(generated.model)
+    .bind(generated.now)
+    .bind(generated.id.as_u64() as i64)
+    .bind(generated.channel_id.as_u64() as i64)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    sqlx::query("DELETE FROM channel_summary_reports WHERE summary_id = ?")
+        .bind(generated.id.as_u64() as i64)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(if updated == 1 {
+        StoreOutcome::Replaced
+    } else {
+        StoreOutcome::Gone
+    })
+}
+
+pub async fn stale(pool: &SqlitePool, limit: i64) -> sqlx::Result<Vec<ChannelSummary>> {
+    let rows = sqlx::query_as::<_, SummaryRow>(&format!(
+        "SELECT {SUMMARY_COLUMNS} FROM channel_summaries s
+         WHERE s.stale = 1
+         ORDER BY s.id LIMIT ?2"
+    ))
+    .bind(0_i64)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| map_summary(row, false))
+        .collect())
+}
+
+pub async fn delete(pool: &SqlitePool, id: Snowflake, channel_id: ChannelId) -> sqlx::Result<bool> {
+    let removed = sqlx::query("DELETE FROM channel_summaries WHERE id = ? AND channel_id = ?")
+        .bind(id.as_u64() as i64)
+        .bind(channel_id.as_u64() as i64)
+        .execute(pool)
+        .await?;
+    Ok(removed.rows_affected() == 1)
+}
+
+pub async fn list(
+    pool: &SqlitePool,
+    channel_id: ChannelId,
+    viewer: UserId,
+    moderator: bool,
+    before: Option<MessageId>,
+    after: Option<MessageId>,
+    limit: u32,
+) -> sqlx::Result<(Vec<ChannelSummary>, bool)> {
+    let rows = sqlx::query_as::<_, SummaryRow>(&format!(
+        "SELECT {SUMMARY_COLUMNS} FROM channel_summaries s
+         WHERE s.channel_id = ?2 AND s.stale = 0
+           AND s.last_message_id < ?3
+           AND s.last_message_id > ?4
+         ORDER BY s.last_message_id DESC, s.id DESC
+         LIMIT ?5"
+    ))
+    .bind(viewer.as_u64() as i64)
+    .bind(channel_id.as_u64() as i64)
+    .bind(before.map_or(i64::MAX, |id| id.as_u64() as i64))
+    .bind(after.map_or(0, |id| id.as_u64() as i64))
+    .bind(i64::from(limit) + 1)
+    .fetch_all(pool)
+    .await?;
+    let has_more = rows.len() > limit as usize;
+    Ok((
+        rows.into_iter()
+            .take(limit as usize)
+            .map(|row| map_summary(row, moderator))
+            .collect(),
+        has_more,
+    ))
+}
+
+pub async fn get(
+    pool: &SqlitePool,
+    id: Snowflake,
+    channel_id: ChannelId,
+    viewer: UserId,
+) -> sqlx::Result<Option<ChannelSummary>> {
+    let row = sqlx::query_as::<_, SummaryRow>(&format!(
+        "SELECT {SUMMARY_COLUMNS} FROM channel_summaries s
+         WHERE s.id = ?2 AND s.channel_id = ?3 AND s.stale = 0"
+    ))
+    .bind(viewer.as_u64() as i64)
+    .bind(id.as_u64() as i64)
+    .bind(channel_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| map_summary(row, true)))
+}
+
+pub async fn report(
+    pool: &SqlitePool,
+    id: Snowflake,
+    channel_id: ChannelId,
+    user_id: UserId,
+    now: i64,
+) -> sqlx::Result<ReportOutcome> {
+    let mut tx = begin_immediate(pool).await?;
+    let found = sqlx::query_as::<_, (i64,)>(
+        "SELECT 1 FROM channel_summaries WHERE id = ? AND channel_id = ? AND stale = 0",
+    )
+    .bind(id.as_u64() as i64)
+    .bind(channel_id.as_u64() as i64)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if found.is_none() {
+        tx.rollback().await?;
+        return Ok(ReportOutcome::Missing);
+    }
+    let inserted = sqlx::query(
+        "INSERT OR IGNORE INTO channel_summary_reports (summary_id, user_id, created_at)
+         VALUES (?, ?, ?)",
+    )
+    .bind(id.as_u64() as i64)
+    .bind(user_id.as_u64() as i64)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        == 1;
+    let (count,) = sqlx::query_as::<_, (i64,)>(
+        "SELECT COUNT(*) FROM channel_summary_reports WHERE summary_id = ?",
+    )
+    .bind(id.as_u64() as i64)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let count = u32::try_from(count).unwrap_or(u32::MAX);
+    Ok(if inserted {
+        ReportOutcome::Counted(count)
+    } else {
+        ReportOutcome::AlreadyReported(count)
+    })
+}
+
+pub async fn sweep(
+    pool: &SqlitePool,
+    created_before: i64,
+) -> sqlx::Result<Vec<(GuildId, ChannelId)>> {
+    let rows = sqlx::query_as::<_, (i64, i64)>(
+        "DELETE FROM channel_summaries WHERE created_at < ? RETURNING guild_id, channel_id",
+    )
+    .bind(created_before)
+    .fetch_all(pool)
+    .await?;
+    let mut touched: Vec<(GuildId, ChannelId)> = rows
+        .into_iter()
+        .map(|(guild, channel)| {
+            (
+                GuildId::from_u64(guild as u64),
+                ChannelId::from_u64(channel as u64),
+            )
+        })
+        .collect();
+    touched.sort();
+    touched.dedup();
+    Ok(touched)
+}

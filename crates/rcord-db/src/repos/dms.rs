@@ -6,13 +6,14 @@ use rcord_proto::e2ee::EncryptedPayload;
 use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, UserId};
 use rcord_proto::rest::{HistoryWindow, User};
 use rcord_proto::social::{DmChannel, DmMessage};
+use rcord_proto::summaries::GroupEvent;
 use rcord_proto::system::SystemNoticeKind;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::collections::HashMap;
 
 const LIST_LIMIT: i64 = 200;
 const MESSAGE_COLUMNS: &str =
-    "id, dm_id, author_id, content, edited, reply_to_id, pinned, mention_everyone, embeds_suppressed, silent, expires_at, ciphertext, nonce, sender_key_id, system_notice_kind";
+    "id, dm_id, author_id, content, edited, reply_to_id, pinned, mention_everyone, embeds_suppressed, silent, expires_at, ciphertext, nonce, sender_key_id, system_notice_kind, group_event";
 
 type DmRow = (
     i64,
@@ -41,6 +42,13 @@ pub struct Departure {
     pub emptied: bool,
     pub stored: Vec<String>,
     pub icon_path: Option<String>,
+    pub notice: Option<DmMessage>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct DepartureNotice<'a> {
+    pub id: MessageId,
+    pub name: &'a str,
 }
 
 fn map_channel(row: DmRow, recipients: Vec<User>) -> DmChannel {
@@ -70,6 +78,7 @@ pub(crate) type DmMessageRow = (
     i32,
     i32,
     Option<i64>,
+    Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -126,6 +135,7 @@ pub(crate) fn map_message(row: DmMessageRow) -> DmMessage {
         nonce,
         sender_key_id,
         system_notice_kind,
+        group_event,
     ) = row;
     let encrypted = match (ciphertext, nonce, sender_key_id) {
         (Some(ciphertext), Some(nonce), Some(sender_key_id)) => Some(Box::new(EncryptedPayload {
@@ -147,6 +157,7 @@ pub(crate) fn map_message(row: DmMessageRow) -> DmMessage {
         system_notice_kind: system_notice_kind
             .as_deref()
             .and_then(SystemNoticeKind::parse),
+        group_event: group_event.as_deref().and_then(GroupEvent::parse),
         ..DmMessage::plain(
             MessageId::from_u64(id as u64),
             ChannelId::from_u64(dm_id as u64),
@@ -405,10 +416,10 @@ async fn listed_for_user(
            AND (?3 = 0 OR NOT EXISTS (
                SELECT 1 FROM dm_closures k
                WHERE k.user_id = ?1 AND k.dm_id = d.id
-                 AND k.closed_through >= COALESCE((SELECT MAX(m.id) FROM dm_messages m WHERE m.dm_id = d.id), 0)
+                 AND k.closed_through >= COALESCE((SELECT MAX(m.id) FROM dm_messages m WHERE m.dm_id = d.id AND m.group_event IS NULL), 0)
            ))
          ORDER BY d.saved_notes DESC,
-                  COALESCE((SELECT MAX(m.id) FROM dm_messages m WHERE m.dm_id = d.id), d.id) DESC
+                  COALESCE((SELECT MAX(m.id) FROM dm_messages m WHERE m.dm_id = d.id AND m.group_event IS NULL), d.id) DESC
          LIMIT ?2"
     ))
     .bind(user_id.as_u64() as i64)
@@ -536,6 +547,15 @@ pub async fn remove_recipient(
     dm_id: ChannelId,
     user_id: UserId,
 ) -> sqlx::Result<Option<Departure>> {
+    leave_group(pool, dm_id, user_id, None).await
+}
+
+pub async fn leave_group(
+    pool: &SqlitePool,
+    dm_id: ChannelId,
+    user_id: UserId,
+    notice: Option<DepartureNotice<'_>>,
+) -> sqlx::Result<Option<Departure>> {
     let dm = dm_id.as_u64() as i64;
     let user = user_id.as_u64() as i64;
     let mut tx = begin_immediate(pool).await?;
@@ -594,6 +614,7 @@ pub async fn remove_recipient(
             emptied: true,
             stored: attachments::flatten_names(stored),
             icon_path,
+            notice: None,
         }));
     };
     let next_owner = match owner {
@@ -607,13 +628,65 @@ pub async fn remove_recipient(
         }
         other => other,
     };
+    let notice = match notice {
+        Some(notice) => {
+            sqlx::query(
+                "INSERT INTO dm_messages (id, dm_id, author_id, content, group_event)
+                 VALUES (?, ?, ?, ?, ?)",
+            )
+            .bind(notice.id.as_u64() as i64)
+            .bind(dm)
+            .bind(user)
+            .bind(notice.name)
+            .bind(GroupEvent::Leave.as_str())
+            .execute(&mut *tx)
+            .await?;
+            Some(DmMessage {
+                group_event: Some(GroupEvent::Leave),
+                ..DmMessage::plain(notice.id, dm_id, user_id, notice.name.to_string())
+            })
+        }
+        None => None,
+    };
     tx.commit().await?;
     Ok(Some(Departure {
         owner_id: next_owner.map(|owner| UserId::from_u64(owner as u64)),
         emptied: false,
         stored: Vec::new(),
         icon_path: None,
+        notice,
     }))
+}
+
+pub async fn inactive_groups(
+    pool: &SqlitePool,
+    user_id: UserId,
+    quiet_before: i64,
+) -> sqlx::Result<Vec<(DmChannel, i64)>> {
+    let found = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT d.id,
+                COALESCE((SELECT MAX(m.id) FROM dm_messages m
+                          WHERE m.dm_id = d.id AND m.deleted = 0 AND m.group_event IS NULL), d.id) AS last_id
+         FROM dm_channels d
+         JOIN dm_recipients r ON r.dm_id = d.id
+         WHERE r.user_id = ? AND d.is_group = 1 AND d.saved_notes = 0
+           AND COALESCE((SELECT MAX(m.id) FROM dm_messages m
+                         WHERE m.dm_id = d.id AND m.deleted = 0 AND m.group_event IS NULL), d.id) < ?
+         ORDER BY last_id ASC, d.id ASC
+         LIMIT ?",
+    )
+    .bind(user_id.as_u64() as i64)
+    .bind(quiet_before)
+    .bind(LIST_LIMIT)
+    .fetch_all(pool)
+    .await?;
+    let mut groups = Vec::with_capacity(found.len());
+    for (id, last_id) in found {
+        if let Some(channel) = get(pool, ChannelId::from_u64(id as u64)).await? {
+            groups.push((channel, last_id));
+        }
+    }
+    Ok(groups)
 }
 
 pub async fn create_message(pool: &SqlitePool, draft: &NewDmMessage<'_>) -> sqlx::Result<bool> {

@@ -50,6 +50,7 @@
   const loadVoice = () => import("./VoiceSettings.svelte");
   const loadChat = () => import("./settings/ChatSettings.svelte");
   const loadCloseFriends = () => import("./CloseFriendsSettings.svelte");
+  const loadOnlineAlerts = () => import("./OnlineAlertsSettings.svelte");
   const loadPush = () => import("./settings/PushSettings.svelte");
   const loadKeybinds = () => import("./settings/KeybindSettings.svelte");
   const loadShortcuts = () => import("./ShortcutHelp.svelte");
@@ -541,6 +542,13 @@
         <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Réglages des notifications push indisponible hors ligne : reconnectez-vous puis réessayez.</p>
       {/await}
       {#await loadCloseFriends()}
+        {@render loading()}
+      {:then loaded}
+        <loaded.default />
+      {:catch}
+        {@render failed()}
+      {/await}
+      {#await loadOnlineAlerts()}
         {@render loading()}
       {:then loaded}
         <loaded.default />

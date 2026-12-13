@@ -5,17 +5,18 @@ use rcord_proto::rest::{Channel, Guild, Role, User};
 use rcord_proto::Permissions;
 use sqlx::SqlitePool;
 
-type GuildRow = (i64, String, i64, Option<String>, Option<String>);
+type GuildRow = (i64, String, i64, Option<String>, Option<String>, i64);
 type PermissionRow = (i64, Option<i64>, Option<i64>, Option<i64>);
 
 fn map_guild(row: GuildRow) -> Guild {
-    let (id, name, owner_id, icon_url, banner_url) = row;
+    let (id, name, owner_id, icon_url, banner_url, summaries_enabled) = row;
     Guild {
         id: GuildId::from_u64(id as u64),
         name,
         owner_id: UserId::from_u64(owner_id as u64),
         icon_url,
         banner_url,
+        summaries_enabled: summaries_enabled != 0,
     }
 }
 
@@ -66,7 +67,7 @@ pub async fn add_member(pool: &SqlitePool, guild_id: GuildId, user_id: UserId) -
 
 pub async fn get(pool: &SqlitePool, id: GuildId) -> sqlx::Result<Option<Guild>> {
     let row = sqlx::query_as::<_, GuildRow>(
-        "SELECT id, name, owner_id, icon_path, banner_path FROM guilds WHERE id = ?",
+        "SELECT id, name, owner_id, icon_path, banner_path, summaries_enabled FROM guilds WHERE id = ?",
     )
     .bind(id.as_u64() as i64)
     .fetch_optional(pool)
@@ -76,7 +77,7 @@ pub async fn get(pool: &SqlitePool, id: GuildId) -> sqlx::Result<Option<Guild>> 
 
 pub async fn list_for_user(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<Guild>> {
     let rows = sqlx::query_as::<_, GuildRow>(
-        "SELECT g.id, g.name, g.owner_id, g.icon_path, g.banner_path
+        "SELECT g.id, g.name, g.owner_id, g.icon_path, g.banner_path, g.summaries_enabled
          FROM guilds g
          JOIN guild_members m ON m.guild_id = g.id
          WHERE m.user_id = ?
@@ -99,7 +100,7 @@ pub async fn update(
              name = COALESCE(?, name),
              icon_path = CASE WHEN ? THEN ? ELSE icon_path END
          WHERE id = ?
-         RETURNING id, name, owner_id, icon_path, banner_path",
+         RETURNING id, name, owner_id, icon_path, banner_path, summaries_enabled",
     )
     .bind(name)
     .bind(icon_url.is_some())
@@ -130,7 +131,7 @@ pub async fn replace_media(
     };
     let row = sqlx::query_as::<_, GuildRow>(&format!(
         "UPDATE guilds SET {column} = ? WHERE id = ?
-         RETURNING id, name, owner_id, icon_path, banner_path"
+         RETURNING id, name, owner_id, icon_path, banner_path, summaries_enabled"
     ))
     .bind(path)
     .bind(id.as_u64() as i64)
@@ -159,7 +160,7 @@ pub async fn transfer_ownership(
            AND EXISTS (
                SELECT 1 FROM guild_members m WHERE m.guild_id = guilds.id AND m.user_id = ?
            )
-         RETURNING id, name, owner_id, icon_path, banner_path",
+         RETURNING id, name, owner_id, icon_path, banner_path, summaries_enabled",
     )
     .bind(successor_id.as_u64() as i64)
     .bind(id.as_u64() as i64)

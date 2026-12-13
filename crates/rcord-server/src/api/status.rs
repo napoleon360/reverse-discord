@@ -81,8 +81,15 @@ pub async fn apply(
     let pool = &state.db.pool;
     let mut changed = false;
     if let Some(status) = request.status {
+        let before = presence::visible(user_id);
         users::set_presence_status(pool, user_id, status).await?;
-        changed |= presence::set_status(user_id, status);
+        let switched = presence::set_status(user_id, status);
+        changed |= switched;
+        if switched && status == PresenceStatus::Offline {
+            crate::online_alerts::departed(state, user_id);
+        } else if switched && before == PresenceStatus::Offline {
+            crate::online_alerts::arrived(state, user_id);
+        }
         if status == PresenceStatus::Offline {
             activity_log::persist(state, user_id, activity_log::close_user(user_id, now)).await;
         }

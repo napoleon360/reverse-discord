@@ -227,6 +227,8 @@ pub struct ReadyEvent {
     pub bookmarks: Vec<BookmarkKey>,
     #[serde(default)]
     pub close_friends: Vec<UserId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub online_alerts: Vec<UserId>,
     #[serde(default)]
     pub reminders: Vec<Reminder>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

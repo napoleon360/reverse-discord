@@ -139,10 +139,10 @@ async fn migration_0035_keeps_channels_messages_and_preferences() {
     let directory = scratch("migration");
     let db = migrated_from_0034(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 61);
+    assert_eq!(crate::pool::latest_migration(), 62);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        61
+        62
     );
     let listed = channels::list_guild(pool, GUILD).await.expect("channels");
     assert_eq!(listed.len(), 2);
@@ -489,6 +489,7 @@ async fn a_blueprint_creates_a_whole_server_in_one_transaction() {
         owner_id: BOB,
         icon_url: None,
         banner_url: None,
+        summaries_enabled: false,
     };
     let everyone = Role {
         permissions: Permissions::VIEW_CHANNEL,

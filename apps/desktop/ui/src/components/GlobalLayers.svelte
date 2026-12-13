@@ -7,6 +7,7 @@
     eventsModal,
     exportModal,
     groupModal,
+    inactiveGroupsOpen,
     inboxPanel,
     reminderModal,
     screenPicker,
@@ -210,6 +211,15 @@
     {/if}
   {:catch}
     {@render loadFailure(() => groupModal.set(null))}
+  {/await}
+{/if}
+
+{#if $inactiveGroupsOpen && homeMode}
+  {#await import("./InactiveGroupsModal.svelte") then loaded}
+    {@const InactiveGroupsModal = loaded.default}
+    <InactiveGroupsModal onclose={() => inactiveGroupsOpen.set(false)} />
+  {:catch}
+    {@render loadFailure(() => inactiveGroupsOpen.set(false))}
   {/await}
 {/if}
 

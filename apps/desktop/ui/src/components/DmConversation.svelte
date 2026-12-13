@@ -4,7 +4,7 @@
   import type { DmChannel, DmMessage, Id, PollDraft, SendOptions, UploadTarget } from "../lib/api";
   import { openContextMenu, uiIntent } from "../lib/contextMenu";
   import { usableEmojis } from "../lib/emoji";
-  import { accentColor, compareIds, displayName } from "../lib/format";
+  import { accentColor, compareIds, displayName, formatTime } from "../lib/format";
   import { dmScope } from "../lib/interactionTrace";
   import { windowIsActive } from "../lib/notify";
   import { followOfficialBot, officialBot as officialStatus, officialOnline } from "../lib/officialBot";
@@ -221,7 +221,7 @@
     void loaded.decryptMessages(channel, listed);
   });
 
-  let viewport = $state<HTMLDivElement | undefined>(undefined);
+  let viewport = $state<HTMLDivElement | null>(null);
   let loadingOlder = $state(false);
   let loadingNewer = $state(false);
   let atBottom = $state(false);
@@ -303,7 +303,7 @@
   }
 
   function measure(): void {
-    if (viewport === undefined) {
+    if (viewport === null) {
       return;
     }
     const remaining = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
@@ -325,7 +325,7 @@
   }
 
   function scrollToBottom(): void {
-    if (viewport !== undefined) {
+    if (viewport !== null) {
       viewport.scrollTop = viewport.scrollHeight;
     }
     measure();
@@ -333,7 +333,7 @@
 
   $effect(() => {
     const element = viewport;
-    if (element === undefined) {
+    if (element === null) {
       return;
     }
     const growth = new ResizeObserver(() => {
@@ -360,7 +360,7 @@
   });
 
   async function loadOlder(): Promise<void> {
-    if (loadingOlder || viewport === undefined) {
+    if (loadingOlder || viewport === null) {
       return;
     }
     loadingOlder = true;
@@ -434,7 +434,7 @@
     const highlight = $app.dmHighlightedMessageId;
     const pending = unread;
     const own = selfId;
-    if (viewport === undefined) {
+    if (viewport === null) {
       return;
     }
     if (channelId !== lastChannelId) {
@@ -857,7 +857,15 @@
             <span>NOUVEAUX MESSAGES</span>
           </div>
         {/if}
-        {@render row(message, true)}
+        {#if message.group_event === "leave"}
+          <p class="group-event" data-testid="dm-group-leave" data-message-id={message.id}>
+            <Icon name="logout" size={14} />
+            <span class="group-event-text"><strong>{message.content}</strong> a quitté le groupe.</span>
+            <time class="group-event-time">{formatTime(message.id)}</time>
+          </p>
+        {:else}
+          {@render row(message, true)}
+        {/if}
       {:else}
         <div class="start">
           <span class="start-mark" aria-hidden="true"><Icon name={channel.saved_notes ? "notebook" : channel.is_group ? "users" : "at"} size={28} /></span>
@@ -1394,6 +1402,34 @@
   }
   .unread-bar button:hover {
     border-color: var(--border-on-accent);
+  }
+  .group-event {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    margin: 2px 0;
+    padding: 4px 20px 4px 28px;
+    color: var(--text-muted);
+    font-size: 0.8125rem;
+  }
+  .group-event :global(svg) {
+    flex: none;
+    color: var(--text-danger);
+  }
+  .group-event-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .group-event-text strong {
+    color: var(--text-strong);
+    font-weight: 600;
+  }
+  .group-event-time {
+    flex: none;
+    color: var(--text-faint);
+    font-size: 0.6875rem;
+    font-variant-numeric: tabular-nums;
   }
   .separator {
     display: flex;

@@ -276,6 +276,12 @@ pub enum AdminCommand {
         endpoint: Option<String>,
         #[arg(long)]
         model: Option<String>,
+        #[arg(long)]
+        summary_window_minutes: Option<u32>,
+        #[arg(long)]
+        summary_burst_messages: Option<u32>,
+        #[arg(long)]
+        summary_retention_days: Option<u32>,
     },
     HealthReport,
     OfficialBot {
@@ -722,12 +728,18 @@ async fn administer(
             enabled,
             endpoint,
             model,
+            summary_window_minutes,
+            summary_burst_messages,
+            summary_retention_days,
         } => {
             let db = Db::connect(&config.database_url).await?;
             let patch = InstanceAiPatch {
                 enabled,
                 endpoint: endpoint.map(Some),
                 model: model.map(Some),
+                summary_window_minutes,
+                summary_burst_messages,
+                summary_retention_days,
             };
             let current = instance::ai_settings(&db.pool).await?;
             if !patch.is_empty() {

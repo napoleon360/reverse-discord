@@ -131,6 +131,15 @@ fn validated_spoiler_default(kind: ChannelType, wanted: bool) -> AppResult<bool>
     Ok(wanted)
 }
 
+fn validated_summaries_off(kind: ChannelType, wanted: bool) -> AppResult<bool> {
+    if wanted && kind != ChannelType::Text {
+        return Err(AppError::BadRequest(
+            "only text channels can be kept out of conversation summaries".into(),
+        ));
+    }
+    Ok(wanted)
+}
+
 fn merged_channel(
     current: &Channel,
     siblings: &[Channel],
@@ -138,7 +147,7 @@ fn merged_channel(
 ) -> AppResult<Channel> {
     if patch.is_empty() {
         return Err(AppError::BadRequest(
-            "name, position, parent_id, topic, slowmode_secs, user_limit, is_temp_voice_generator, is_announcement or default_spoiler is required".into(),
+            "name, position, parent_id, topic, slowmode_secs, user_limit, is_temp_voice_generator, is_announcement, default_spoiler or summaries_disabled is required".into(),
         ));
     }
     let name = match patch.name {
@@ -177,6 +186,10 @@ fn merged_channel(
         Some(wanted) => validated_spoiler_default(current.kind, wanted)?,
         None => current.default_spoiler,
     };
+    let summaries_disabled = match patch.summaries_disabled {
+        Some(wanted) => validated_summaries_off(current.kind, wanted)?,
+        None => current.summaries_disabled,
+    };
     Ok(Channel {
         name,
         position,
@@ -187,6 +200,7 @@ fn merged_channel(
         is_temp_voice_generator,
         is_announcement,
         default_spoiler,
+        summaries_disabled,
         ..current.clone()
     })
 }
@@ -466,6 +480,7 @@ pub async fn update(
     if current.is_announcement && !next.is_announcement {
         super::announcements::forget_source(&state, next.id).await?;
     }
+    super::summaries::channel_changed(&state, &current, &next).await?;
     announce_update(&state, &next).await;
     if next.parent_id != current.parent_id {
         announce_permissions_sync(&state, &next);
@@ -581,6 +596,7 @@ mod tests {
             is_announcement: false,
             default_spoiler: false,
             permission_overwrites: Vec::new(),
+            summaries_disabled: false,
         }
     }
 

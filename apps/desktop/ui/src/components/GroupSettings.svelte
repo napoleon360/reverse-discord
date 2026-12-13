@@ -29,6 +29,7 @@
   let name = $state("");
   let busy = $state(false);
   let leaving = $state(false);
+  let silent = $state(false);
   let picker = $state<HTMLInputElement | null>(null);
   let seeded = false;
 
@@ -81,7 +82,7 @@
       leaving = true;
       return;
     }
-    void guarded(() => leaveGroup(dmId));
+    void guarded(() => leaveGroup(dmId, silent));
   }
 </script>
 
@@ -241,6 +242,12 @@
         </div>
       </div>
       <footer class="ui-dialog-foot">
+        {#if leaving}
+          <label class="ui-choice leave-silent">
+            <input type="checkbox" bind:checked={silent} disabled={busy} data-testid="group-leave-silent" />
+            Partir sans prévenir le groupe
+          </label>
+        {/if}
         <button
           type="button"
           class="button-danger"
@@ -259,6 +266,9 @@
 <style>
   .panel {
     width: min(480px, 100%);
+  }
+  .leave-silent {
+    margin-right: auto;
   }
   .line {
     display: flex;

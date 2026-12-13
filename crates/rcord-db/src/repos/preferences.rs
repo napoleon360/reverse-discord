@@ -94,6 +94,8 @@ fn map_ui(row: UiRow) -> UiPreferences {
         avatar_motion: None,
         app_icon: None,
         typing_indicator: None,
+        friend_online_alerts: true,
+        missed_digest: true,
         updated_at: (updated_at > 0).then_some(updated_at),
     }
 }
@@ -146,16 +148,19 @@ pub async fn ui(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<UiPreference
     .fetch_optional(pool)
     .await?;
     let mut preferences = row.map(map_ui).unwrap_or_default();
-    let looks = sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>)>(
-        "SELECT avatar_motion, app_icon, typing_indicator FROM user_ui_preferences WHERE user_id = ?",
+    let looks = sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>, i64, i64)>(
+        "SELECT avatar_motion, app_icon, typing_indicator, friend_online_alerts, missed_digest
+         FROM user_ui_preferences WHERE user_id = ?",
     )
     .bind(user_id.as_u64() as i64)
     .fetch_optional(pool)
     .await?
-    .unwrap_or((None, None, None));
+    .unwrap_or((None, None, None, 1, 1));
     preferences.avatar_motion = looks.0.as_deref().and_then(AvatarMotion::parse);
     preferences.app_icon = looks.1.as_deref().and_then(AppIcon::parse);
     preferences.typing_indicator = looks.2.as_deref().and_then(TypingIndicator::parse);
+    preferences.friend_online_alerts = looks.3 != 0;
+    preferences.missed_digest = looks.4 != 0;
     if !preferences.guild_folders.is_empty() {
         let joined: HashSet<GuildId> =
             sqlx::query_as::<_, (i64,)>("SELECT guild_id FROM guild_members WHERE user_id = ?")
@@ -224,8 +229,9 @@ pub async fn update(
                  (user_id, theme, font_scale, ptt_enabled, ptt_key, ptt_release_ms, vad_threshold, accent_color,
                   dm_privacy, friend_request_privacy, dnd_allow_close_friends,
                   receive_system_announcements, onboarding_completed, data_saver_mode, guild_folders_json,
-                  user_volumes_json, avatar_motion, app_icon, typing_indicator, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  user_volumes_json, avatar_motion, app_icon, typing_indicator,
+                  friend_online_alerts, missed_digest, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (user_id) DO UPDATE SET
                  theme = excluded.theme,
                  font_scale = excluded.font_scale,
@@ -245,6 +251,8 @@ pub async fn update(
                  avatar_motion = excluded.avatar_motion,
                  app_icon = excluded.app_icon,
                  typing_indicator = excluded.typing_indicator,
+                 friend_online_alerts = excluded.friend_online_alerts,
+                 missed_digest = excluded.missed_digest,
                  updated_at = excluded.updated_at",
         )
         .bind(id)
@@ -266,6 +274,8 @@ pub async fn update(
         .bind(ui.avatar_motion.map(AvatarMotion::as_str))
         .bind(ui.app_icon.map(AppIcon::as_str))
         .bind(ui.typing_indicator.map(TypingIndicator::as_str))
+        .bind(i64::from(ui.friend_online_alerts))
+        .bind(i64::from(ui.missed_digest))
         .bind(update.now)
         .execute(&mut *tx)
         .await?;

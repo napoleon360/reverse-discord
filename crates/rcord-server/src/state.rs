@@ -119,6 +119,8 @@ pub struct AppState {
     pub scheduled_messages_max: u32,
     pub super_reactions_per_hour: u32,
     pub qr_deliveries: Arc<crate::api::qr_login::Deliveries>,
+    pub ai: Arc<crate::ai::AiClient>,
+    pub online_alerts: Arc<crate::online_alerts::AlertBook>,
 }
 
 impl AppState {
@@ -193,6 +195,8 @@ impl AppState {
             super_reactions_per_hour:
                 rcord_proto::super_reactions::SUPER_REACTIONS_DEFAULT_PER_HOUR,
             qr_deliveries: Arc::new(crate::api::qr_login::Deliveries::default()),
+            ai: Arc::new(crate::ai::AiClient::default()),
+            online_alerts: Arc::new(crate::online_alerts::AlertBook::default()),
         }
     }
 

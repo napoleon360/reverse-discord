@@ -123,6 +123,7 @@ async fn write_all(
         poll_votes,
         notes,
         close_friends,
+        online_alerts,
         gif_favorites,
         reminders,
         keybinds,
@@ -164,6 +165,9 @@ async fn write_all(
     out.field("poll_votes", &poll_votes)?;
     out.field("notes", &notes)?;
     out.field("close_friends", &close_friends)?;
+    if !online_alerts.is_empty() {
+        out.field("online_alerts", &online_alerts)?;
+    }
     out.field("gif_favorites", &gif_favorites)?;
     out.field("reminders", &reminders)?;
     out.field("keybinds", &keybinds)?;

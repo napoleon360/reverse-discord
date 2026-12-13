@@ -262,6 +262,8 @@ export const SETTINGS_TREE: readonly TreeEntry[] = [
       { label: "Mettre en sourdine" },
       { label: "Mentions de tout le monde" },
       { label: "Amis proches (Ne pas déranger)" },
+      { label: "Alertes de connexion des amis" },
+      { label: "Ce que vous avez manqué" },
     ],
   },
   {

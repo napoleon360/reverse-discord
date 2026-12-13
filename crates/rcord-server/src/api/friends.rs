@@ -213,6 +213,7 @@ pub async fn remove(
         notify(&state, target.id, &me, None);
     }
     super::close_friends::announce_all(&state, &removal.severed).await;
+    super::online_alerts::announce_all(&state, &removal.alerts_severed).await;
     Ok("ok")
 }
 
@@ -247,6 +248,7 @@ pub async fn block(
     }
     notify(&state, user.id, &target, Some(RelationshipKind::Blocked));
     super::close_friends::announce_all(&state, &blocking.severed).await;
+    super::online_alerts::announce_all(&state, &blocking.alerts_severed).await;
     if blocking.mirrored {
         let me = known_user(&state, user.id).await?;
         notify(&state, target.id, &me, None);

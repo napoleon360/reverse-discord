@@ -31,12 +31,18 @@
   let generator = $state(initial?.is_temp_voice_generator === true);
   let announcement = $state(initial?.is_announcement === true);
   let spoilerDefault = $state(initial?.default_spoiler === true);
+  let summarized = $state(initial?.summaries_disabled !== true);
   let busy = $state(false);
 
   const kind = $derived(channel?.kind ?? "text");
   const temporary = $derived(channel?.temp_voice_owner_id !== undefined || channel?.stage === true);
   const takesSpoiler = $derived(kind === "text" || kind === "forum" || kind === "media");
   const takesSlowmode = $derived(kind === "text" || kind === "forum" || kind === "media");
+  const takesSummaries = $derived(
+    kind === "text" &&
+      channel !== null &&
+      $app.guilds.some((guild) => guild.id === channel.guild_id && guild.summaries_enabled === true),
+  );
   const title = $derived(
     kind === "category" ? "Modifier la catégorie" : kind === "voice" ? "Modifier le salon vocal" : "Modifier le salon",
   );
@@ -87,6 +93,9 @@
     }
     if (takesSpoiler && spoilerDefault !== (channel.default_spoiler === true)) {
       patch.default_spoiler = spoilerDefault;
+    }
+    if (takesSummaries && summarized === (channel.summaries_disabled === true)) {
+      patch.summaries_disabled = !summarized;
     }
     if (kind === "voice") {
       const limit = boundedSetting(userLimit, USER_LIMIT_MAX);
@@ -196,6 +205,16 @@
           label="Salon spoiler"
           hint="Les nouveaux messages et leurs pièces jointes sont masqués par défaut, chacun les révèle d'un clic. Les notifications, la recherche et la boîte de réception affichent « Spoiler » à la place du texte."
           testid="channel-edit-spoiler"
+        />
+      {/if}
+      {#if takesSummaries}
+        <RcordSwitch
+          bind:checked={summarized}
+          label="Résumer ce salon"
+          hint={spoilerDefault
+            ? "Un salon spoiler n'est jamais résumé, même si ce réglage est actif."
+            : "L'IA de l'instance résume les conversations animées en « Sujets récents ». Désactiver supprime les résumés existants de ce salon."}
+          testid="channel-edit-summaries"
         />
       {/if}
       {#if kind === "voice"}

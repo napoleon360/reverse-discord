@@ -275,6 +275,7 @@ async fn announce(state: &AppState, user_id: UserId, seat: SessionId) {
     let custom = stored_custom(state, user_id).await;
     if presence::connect(user_id, seat, chosen, custom).is_some() {
         presence::broadcast_arrival(state, user_id).await;
+        crate::online_alerts::arrived(state, user_id);
     }
 }
 
@@ -466,6 +467,13 @@ async fn ready_event(
     let bookmarks = rcord_db::repos::bookmarks::keys(&state.db.pool, user_id)
         .await
         .unwrap_or_default();
+    let online_alerts = if application.is_some() {
+        Vec::new()
+    } else {
+        rcord_db::repos::online_alerts::list(&state.db.pool, user_id)
+            .await
+            .unwrap_or_default()
+    };
     let close_friends = rcord_db::repos::close_friends::list(&state.db.pool, user_id)
         .await
         .unwrap_or_default();
@@ -511,6 +519,7 @@ async fn ready_event(
         application,
         hidden_muted_guilds,
         screening_pending,
+        online_alerts,
     };
     (ready, guild_ids)
 }
@@ -801,6 +810,7 @@ async fn on_frame(
             Ok((identified, announced)) => {
                 if announced.is_some() {
                     presence::broadcast_arrival(state, identified.user_id).await;
+                    crate::online_alerts::arrived(state, identified.user_id);
                 }
                 if identified.bot.is_none() {
                     activities::reconnected(state, identified.user_id);
@@ -1013,7 +1023,11 @@ pub async fn handle(socket: WebSocket, state: AppState, ticket: LobbyTicket) {
             }
         }
         resume::detach(&active.id, active.epoch);
-        if presence::disconnect(active.user_id, active.seat) != presence::Departure::Quiet {
+        let departure = presence::disconnect(active.user_id, active.seat);
+        if departure == presence::Departure::Offline {
+            crate::online_alerts::departed(&state, active.user_id);
+        }
+        if departure != presence::Departure::Quiet {
             presence::broadcast(&state, active.user_id).await;
         }
         if !presence::seat_connected(active.user_id, active.seat) {

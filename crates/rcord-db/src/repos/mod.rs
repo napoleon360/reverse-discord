@@ -45,6 +45,7 @@ pub mod notes;
 pub mod notices;
 pub mod official_bot;
 pub mod onboarding;
+pub mod online_alerts;
 pub mod passkeys;
 pub mod polls;
 pub mod preferences;
@@ -64,6 +65,7 @@ pub mod security_log;
 pub mod sessions;
 pub mod sounds;
 pub mod stage;
+pub mod summaries;
 pub mod system;
 pub mod tags;
 pub mod temp_voice;
@@ -162,6 +164,8 @@ mod j57_tests;
 mod j58a_tests;
 #[cfg(test)]
 mod j58b_tests;
+#[cfg(test)]
+mod j58c_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

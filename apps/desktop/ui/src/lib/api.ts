@@ -166,6 +166,7 @@ export type DmMessage = {
   encrypted?: SealedPayload | null;
   system_notice_kind?: SystemNoticeKind;
   system_card?: SystemCard;
+  group_event?: "leave";
   stickers?: StickerItem[];
   forwarded?: ForwardedMessage;
   app?: AppMessage;
@@ -322,6 +323,7 @@ export type Guild = {
   owner_id: Id;
   icon_url?: string | null;
   banner_url?: string | null;
+  summaries_enabled?: boolean;
 };
 
 export type GuildPatch = { name?: string; icon_url?: string | null };
@@ -352,6 +354,7 @@ export type ChannelPatch = {
   is_temp_voice_generator?: boolean;
   is_announcement?: boolean;
   default_spoiler?: boolean;
+  summaries_disabled?: boolean;
 };
 
 export type ChannelPlacement = { id: Id; position: number; parent_id?: Id | null };
@@ -382,6 +385,7 @@ export type Channel = {
   temp_voice_owner_id?: Id;
   is_announcement?: boolean;
   default_spoiler?: boolean;
+  summaries_disabled?: boolean;
 };
 
 export function shaped(channel: Channel): Channel {
@@ -842,6 +846,8 @@ export type UiSettings = {
   receive_system_announcements?: boolean;
   onboarding_completed?: boolean;
   data_saver_mode?: boolean;
+  friend_online_alerts?: boolean;
+  missed_digest?: boolean;
   guild_folders?: GuildFolder[];
   user_volumes?: Record<Id, number>;
   avatar_motion?: "hover" | "always" | null;

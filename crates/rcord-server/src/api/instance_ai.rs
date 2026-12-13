@@ -151,10 +151,15 @@ pub fn merged_instance_ai(
 ) -> AppResult<InstanceAiSettings> {
     if patch.is_empty() {
         return Err(AppError::BadRequest(
-            "enabled, endpoint or model is required".into(),
+            "enabled, endpoint, model or a summary setting is required".into(),
         ));
     }
     let mut next = patch.apply_to(current);
+    if !next.tuning_is_valid() {
+        return Err(AppError::BadRequest(
+            "summaries: window 10 to 1440 minutes, burst 10 to 500 messages, retention 1 to 365 days".into(),
+        ));
+    }
     next.endpoint = match next.endpoint.as_deref().map(str::trim) {
         Some("") | None => None,
         Some(raw) => {
@@ -185,7 +190,14 @@ pub async fn update_admin_settings(
     let current = instance::ai_settings(&state.db.pool).await?;
     let next = merged_instance_ai(&current, &patch)?;
     instance::save_ai_settings(&state.db.pool, &next).await?;
-    info!(admin_id = %admin.id, enabled = next.enabled, "instance AI settings changed");
+    info!(
+        admin_id = %admin.id,
+        enabled = next.enabled,
+        summary_window_minutes = next.summary_window_minutes,
+        summary_burst_messages = next.summary_burst_messages,
+        summary_retention_days = next.summary_retention_days,
+        "instance AI settings changed"
+    );
     Ok(Json(next))
 }
 
@@ -239,6 +251,7 @@ mod tests {
             enabled: Some(true),
             endpoint: Some(Some("http://127.0.0.1:11434".into())),
             model: Some(Some("llama3.2".into())),
+            ..InstanceAiPatch::default()
         };
         let on = merged_instance_ai(&off, &full).expect("enabled");
         assert!(ask_ready(&on));
@@ -247,5 +260,30 @@ mod tests {
             ..InstanceAiPatch::default()
         };
         assert!(merged_instance_ai(&on, &public).is_err());
+        let tuned = InstanceAiPatch {
+            summary_burst_messages: Some(40),
+            summary_window_minutes: Some(30),
+            summary_retention_days: Some(90),
+            ..InstanceAiPatch::default()
+        };
+        let retuned = merged_instance_ai(&on, &tuned).expect("tuned");
+        assert_eq!(retuned.summary_burst_messages, 40);
+        assert_eq!(retuned.summary_retention_days, 90);
+        for refused in [
+            InstanceAiPatch {
+                summary_burst_messages: Some(9),
+                ..InstanceAiPatch::default()
+            },
+            InstanceAiPatch {
+                summary_window_minutes: Some(1_441),
+                ..InstanceAiPatch::default()
+            },
+            InstanceAiPatch {
+                summary_retention_days: Some(0),
+                ..InstanceAiPatch::default()
+            },
+        ] {
+            assert!(merged_instance_ai(&on, &refused).is_err());
+        }
     }
 }

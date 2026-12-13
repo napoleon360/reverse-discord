@@ -241,6 +241,8 @@ pub struct DmMessage {
     pub forwarded: Option<Box<crate::chat::ForwardedMessage>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<Box<crate::interaction::AppMessage>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_event: Option<crate::summaries::GroupEvent>,
 }
 
 impl DmMessage {
@@ -274,6 +276,7 @@ impl DmMessage {
             stickers: Vec::new(),
             forwarded: None,
             app: None,
+            group_event: None,
         }
     }
 }

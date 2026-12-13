@@ -54,6 +54,8 @@ export const DEFAULT_UI: UiSettings = {
   receive_system_announcements: true,
   onboarding_completed: true,
   data_saver_mode: false,
+  friend_online_alerts: true,
+  missed_digest: true,
   updated_at: null,
 };
 
@@ -144,6 +146,8 @@ function readUi(value: unknown): UiSettings {
     receive_system_announcements: payload.receive_system_announcements !== false,
     onboarding_completed: payload.onboarding_completed !== false,
     data_saver_mode: payload.data_saver_mode === true,
+    friend_online_alerts: payload.friend_online_alerts !== false,
+    missed_digest: payload.missed_digest !== false,
     guild_folders: readFolders(payload.guild_folders),
     user_volumes: readUserVolumes(payload.user_volumes),
     avatar_motion:
@@ -289,6 +293,8 @@ export function sameSettings(left: UserSettings, right: UserSettings): boolean {
       value.receive_system_announcements !== false,
       value.onboarding_completed !== false,
       value.data_saver_mode === true,
+      value.friend_online_alerts !== false,
+      value.missed_digest !== false,
       value.guild_folders ?? [],
       Object.entries(value.user_volumes ?? {}).sort(([left], [right]) => left.localeCompare(right)),
       value.avatar_motion ?? null,

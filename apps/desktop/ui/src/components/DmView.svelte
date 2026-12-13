@@ -10,6 +10,7 @@
   import { app, isCloseFriend, scopeMuted, selectDm, showFriends } from "../lib/store";
   import { acceptFriendRequest, blockFriend, openDirectMessage, removeFriend, showSaved, toggleCloseFriend } from "../lib/sharedActions";
   import { createGroupDm, dmUnreadCount, sendFriendRequest } from "../lib/dmActions";
+  import { inactiveGroupsOpen } from "../lib/panels";
   import type { PresenceStatus } from "../lib/store";
   import DmConversation from "./DmConversation.svelte";
   import InboxButton from "./InboxButton.svelte";
@@ -224,7 +225,6 @@
   <button
     type="button"
     class="person"
-    aria-label={`Profil de ${displayName(entry.user)}`}
     data-testid="friend-person"
     onclick={() => openFullProfile(entry.user.id)}
     onpointerenter={() => (hovered = entry.user.id)}
@@ -232,6 +232,7 @@
   >
     {@render avatar(entry.user, entry.kind === "friend", hovered === entry.user.id)}
     <span class="person-text">
+      <span class="sr-only">Profil de </span>
       <strong>
         {entry.kind === "friend" ? (entry.nickname ?? displayName(entry.user)) : displayName(entry.user)}
         {#if entry.kind === "friend" && entry.nickname}
@@ -393,6 +394,16 @@
 
     <div class="section-title">
       <h3>Messages privés</h3>
+      <button
+        type="button"
+        class="icon"
+        title="Nettoyer les groupes inactifs"
+        aria-label="Nettoyer les groupes inactifs"
+        data-testid="open-inactive-groups"
+        onclick={() => inactiveGroupsOpen.set(true)}
+      >
+        <Icon name="hourglass" size={16} />
+      </button>
       <button
         type="button"
         class="icon"
@@ -842,10 +853,12 @@
   .section-title {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 4px;
     padding: 8px 8px 0;
   }
   h3 {
+    flex: 1;
+    min-width: 0;
     margin: 0;
     color: var(--text-faint);
     font-size: 0.6875rem;
@@ -1309,6 +1322,10 @@
     .add-form button,
     .group-form button {
       min-height: 44px;
+    }
+    .section-title .icon {
+      width: 44px;
+      height: 44px;
     }
     .home {
       grid-template-columns: minmax(0, 1fr);

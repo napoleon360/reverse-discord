@@ -548,6 +548,7 @@ export type AppState = {
   dmSearch: DmSearchState;
   bookmarkKeys: BookmarkKey[];
   closeFriends: Id[];
+  onlineAlerts: Id[];
   reminders: api.Reminder[];
   remindersSeenAt: number;
   homeView: HomeView;
@@ -616,6 +617,8 @@ let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 export const CODE_FAILURES: Readonly<Record<number, string>> = {
   40140: "Vous avez atteint la limite horaire de Super Réactions : réessayez un peu plus tard",
   40141: "Les Super Réactions ne sont pas disponibles ici",
+  40142: "Les conversations secrètes ne sont jamais résumées",
+  40143: "L'IA de l'instance n'est pas configurée : les résumés sont indisponibles",
   40056: "Nom réservé à rcord : choisissez-en un autre",
   40057: "Le Panneau Admin exige la double authentification",
   40058: "Confirmation par mot de passe ou code requise",
@@ -975,6 +978,7 @@ function initialState(): AppState {
     dmSearch: closedDmSearch(),
     bookmarkKeys: [],
     closeFriends: [],
+    onlineAlerts: [],
     reminders: [],
     remindersSeenAt: 0,
     homeView: "friends",
@@ -1943,6 +1947,7 @@ function readChannel(payload: Record<string, unknown>): Channel | null {
     temp_voice_owner_id: text(payload.temp_voice_owner_id) ?? undefined,
     is_announcement: payload.is_announcement === true,
     default_spoiler: payload.default_spoiler === true,
+    summaries_disabled: payload.summaries_disabled === true,
   });
 }
 
@@ -1960,6 +1965,7 @@ function readGuild(entry: unknown): Guild | null {
     owner_id: ownerId,
     icon_url: text(payload.icon_url),
     banner_url: text(payload.banner_url),
+    summaries_enabled: payload.summaries_enabled === true,
   };
 }
 
@@ -2303,6 +2309,7 @@ function readDmMessage(entry: unknown): DmMessage | null {
     encrypted: readSealed(payload.encrypted),
     ...(notice === null ? {} : { system_notice_kind: notice }),
     ...(card === null ? {} : { system_card: card }),
+    ...(payload.group_event === "leave" ? { group_event: "leave" as const } : {}),
     ...(record(payload.app) === null ? {} : { app: record(payload.app) as DmMessage["app"] }),
     ...chatExtras(payload),
   };
@@ -3337,6 +3344,7 @@ function applyReady(payload: Record<string, unknown>): void {
     return key === null ? [] : [key];
   });
   const closeFriends = readCloseFriends(payload.close_friends);
+  const onlineAlerts = readCloseFriends(payload.online_alerts);
   const reminders = readReminders(payload.reminders);
   const remindersSeenAt = recallSeen(get(app).user?.id);
   silenceUntilSettled();
@@ -3367,6 +3375,7 @@ function applyReady(payload: Record<string, unknown>): void {
       emojis,
       bookmarkKeys,
       closeFriends,
+      onlineAlerts,
       reminders,
       remindersSeenAt,
       hiddenMutedGuilds: readIds(payload.hidden_muted_guilds),
@@ -4468,6 +4477,14 @@ function applyDmMessage(payload: Record<string, unknown>): void {
     });
     return;
   }
+  if (message.group_event !== undefined) {
+    app.update((state) =>
+      state.activeDmId !== channel.id || state.dmNewerAvailable || state.dmMessages.some((known) => known.id === message.id)
+        ? state
+        : { ...state, dmMessages: [...state.dmMessages, message] },
+    );
+    return;
+  }
   const before = get(app);
   const mine = message.author_id === before.user?.id;
   const active = before.activeDmId === channel.id;
@@ -5394,6 +5411,14 @@ function applyDispatch(event: string, data: unknown): void {
   } else if (event === "CLOSE_FRIENDS_UPDATE") {
     const closeFriends = readCloseFriends(payload.close_friends);
     app.update((state) => ({ ...state, closeFriends }));
+  } else if (event === "ONLINE_ALERTS_UPDATE") {
+    const onlineAlerts = readCloseFriends(payload.online_alerts);
+    app.update((state) => ({ ...state, onlineAlerts }));
+  } else if (event === "FRIEND_ONLINE") {
+    const friend = text(payload.user_id);
+    if (friend !== null) {
+      void import("./friendAlerts").then((alerts) => alerts.friendCameOnline(friend)).catch(() => undefined);
+    }
   } else if (event === "REMINDER_CREATE") {
     const reminder = readReminder(payload);
     if (reminder !== null) {

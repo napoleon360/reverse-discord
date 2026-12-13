@@ -44,6 +44,7 @@ mod e2e_j56_cosmetics_server_tags;
 mod e2e_j57_extended_connections;
 mod e2e_j58a_scheduled_media;
 mod e2e_j58b_reactions_format;
+mod e2e_j58c_social_summaries;
 mod e2e_messaging;
 mod e2e_moderation_admin;
 mod e2e_moderation_forums_voice_admin;

@@ -617,6 +617,14 @@
     </fieldset>
 
     {#if canManage && guild !== null}
+      {#await import("./GuildSummaries.svelte") then loaded}
+        <loaded.default guildId={guild.id} />
+      {:catch}
+        <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Réglage des résumés indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+      {/await}
+    {/if}
+
+    {#if canManage && guild !== null}
       <fieldset class="ui-section" data-testid="guild-template-export">
         <legend>Modèle du serveur</legend>
         <p class="ui-hint">
