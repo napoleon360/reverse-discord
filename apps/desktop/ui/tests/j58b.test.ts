@@ -301,9 +301,11 @@ test("each toggle, link and pasted address is one history step that undoes and r
   }
 });
 
+const READ = (content: string) => parseMessage(content, PLAIN_CONTEXT);
+
 test("pasting as plain text escapes every mark the renderer would read", () => {
   const raw = "**gras** _it_ ~~b~~ ||s|| `c` [l](https://x.example.org)\n> cite\n# titre\n-# sous\n@everyone <@1>";
-  const literal = literalText(raw);
+  const literal = literalText(raw, READ);
   const parsed = parseMessage(literal, PLAIN_CONTEXT);
   assert.equal(parsed.spoilers, 0);
   assert.ok(parsed.blocks.every((block) => block.kind === "paragraph"));
@@ -315,15 +317,15 @@ test("pasting as plain text escapes every mark the renderer would read", () => {
       );
     }
   }
-  assert.equal(literalText("voir https://x.example.org/a_b_c"), "voir https://x.example.org/a_b_c");
-  assert.equal(literalText("a\r\nb"), "a\nb");
-  const edit = literalEdit(2, 4, "*x*");
+  assert.equal(literalText("voir https://x.example.org/a_b_c", READ), "voir https://x.example.org/a_b_c");
+  assert.equal(literalText("a\r\nb", READ), "a\nb");
+  const edit = literalEdit(2, 4, "*x*", READ);
   assert.deepEqual(edit, { from: 2, to: 4, insert: "\\*x\\*", selectStart: 7, selectEnd: 7 });
 });
 
 test("a mention token pasted as plain text reads as text and leaves nothing the server would resolve", () => {
   for (const raw of ["<@123>", "<@&456>", "salut <@&1> et <@7>", "\\<@7>", "<@everyone>", "@here", "\\@everyone"]) {
-    const literal = literalText(raw);
+    const literal = literalText(raw, READ);
     assert.ok(!literal.includes("<@"), literal);
     assert.ok(!/(^|[^\\])@/.test(literal), literal);
     const parsed = parseMessage(literal, PLAIN_CONTEXT);
@@ -333,8 +335,8 @@ test("a mention token pasted as plain text reads as text and leaves nothing the 
     assert.equal(shown, raw, literal);
     assert.equal(parsed.mentionsSelf, false);
   }
-  assert.equal(literalText("<@123>"), "<\\@123>");
-  assert.equal(literalText("@everyone"), "\\@everyone");
+  assert.equal(literalText("<@123>", READ), "<\\@123>");
+  assert.equal(literalText("@everyone", READ), "\\@everyone");
 });
 
 test("shortcuts map to marks, bios and one-line fields only get the marks they render, Ctrl+Maj+V is plain paste", () => {

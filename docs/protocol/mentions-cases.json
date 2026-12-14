@@ -56,7 +56,12 @@
       "everyone": false,
       "here": false,
       "live": [],
-      "shown": []
+      "shown": [],
+      "pasted": "\\\\<\\@10> merci",
+      "me": "_\\<@10> merci_",
+      "me_composer": "_\\<@10> merci_",
+      "spoiler": "||\\<@10> merci||",
+      "spoiler_composer": "||\\<@10> merci||"
     },
     {
       "name": "échappement simple d'un rôle",
@@ -69,7 +74,12 @@
       "everyone": false,
       "here": false,
       "live": [],
-      "shown": []
+      "shown": [],
+      "pasted": "\\\\<\\@&20> à vous",
+      "me": "_\\<@&20> à vous_",
+      "me_composer": "_\\<@&20> à vous_",
+      "spoiler": "||\\<@&20> à vous||",
+      "spoiler_composer": "||\\<@&20> à vous||"
     },
     {
       "name": "échappement simple de @everyone et @here",
@@ -82,7 +92,12 @@
       "everyone": false,
       "here": false,
       "live": [],
-      "shown": []
+      "shown": [],
+      "pasted": "\\\\\\@everyone et \\\\\\@here",
+      "me": "_\\@everyone et \\@here_",
+      "me_composer": "_\\@everyone et \\@here_",
+      "spoiler": "||\\@everyone et \\@here||",
+      "spoiler_composer": "||\\@everyone et \\@here||"
     },
     {
       "name": "échappement d'un nom",
@@ -95,7 +110,12 @@
       "everyone": false,
       "here": false,
       "live": [],
-      "shown": []
+      "shown": [],
+      "pasted": "\\\\\\@alice",
+      "me": "_\\@alice_",
+      "me_composer": "_\\@alice_",
+      "spoiler": "||\\@alice||",
+      "spoiler_composer": "||\\@alice||"
     },
     {
       "name": "double barre oblique inverse devant un membre",
@@ -114,7 +134,12 @@
       ],
       "shown": [
         "user:10"
-      ]
+      ],
+      "pasted": "\\\\\\\\<\\@10>",
+      "me": "_\\\\<@10>_",
+      "me_composer": "_\\\\<@10>_",
+      "spoiler": "||\\\\<@10>||",
+      "spoiler_composer": "||\\\\<@10>||"
     },
     {
       "name": "double barre oblique inverse devant @everyone",
@@ -131,7 +156,12 @@
       ],
       "shown": [
         "everyone"
-      ]
+      ],
+      "pasted": "\\\\\\\\\\@everyone",
+      "me": "*\\\\@everyone*",
+      "me_composer": "*\\\\@everyone*",
+      "spoiler": "||\\\\@everyone||",
+      "spoiler_composer": "||\\\\@everyone||"
     },
     {
       "name": "double barre oblique inverse devant un nom",
@@ -150,7 +180,12 @@
       ],
       "shown": [
         "user:10"
-      ]
+      ],
+      "pasted": "\\\\\\\\\\@alice",
+      "me": "*\\\\@alice*",
+      "me_composer": "*\\\\@alice*",
+      "spoiler": "||\\\\@alice||",
+      "spoiler_composer": "||\\\\@alice||"
     },
     {
       "name": "code en ligne",
@@ -163,7 +198,12 @@
       "everyone": false,
       "here": false,
       "live": [],
-      "shown": []
+      "shown": [],
+      "pasted": "\\`<\\@10>\\` puis \\`\\@alice\\` puis \\`\\@everyone\\`",
+      "me": "_\\`<\\@10>\\` puis \\`\\@alice\\` puis \\`\\@everyone\\`_",
+      "me_composer": "_\\`<\\@10>\\` puis \\`\\@alice\\` puis \\`\\@everyone\\`_",
+      "spoiler": "||\\`<\\@10>\\` puis \\`\\@alice\\` puis \\`\\@everyone\\`||",
+      "spoiler_composer": "||\\`<\\@10>\\` puis \\`\\@alice\\` puis \\`\\@everyone\\`||"
     },
     {
       "name": "bloc de code",
@@ -176,7 +216,12 @@
       "everyone": false,
       "here": false,
       "live": [],
-      "shown": []
+      "shown": [],
+      "pasted": "\\`\\`\\`\n<\\@10> \\@alice \\@everyone\n\\`\\`\\`",
+      "me": "_\\`\\`\\` <\\@10> \\@alice \\@everyone \\`\\`\\`_",
+      "me_composer": "_\\`\\`\\` <\\@10> \\@alice \\@everyone \\`\\`\\`_",
+      "spoiler": "||\\`\\`\\`\n<\\@10> \\@alice \\@everyone\n\\`\\`\\`||",
+      "spoiler_composer": "||\\`\\`\\`\n<\\@10> \\@alice \\@everyone\n\\`\\`\\`||"
     },
     {
       "name": "bloc de code avec langage",
@@ -189,7 +234,12 @@
       "everyone": false,
       "here": false,
       "live": [],
-      "shown": []
+      "shown": [],
+      "pasted": "\\`\\`\\`js\nconst x = \"<\\@11>\";\n\\`\\`\\`\nfin",
+      "me": "_\\`\\`\\`js const x = \"<\\@11>\"; \\`\\`\\` fin_",
+      "me_composer": "_\\`\\`\\`js const x = \"<\\@11>\"; \\`\\`\\` fin_",
+      "spoiler": "||\\`\\`\\`js\nconst x = \"<\\@11>\";\n\\`\\`\\`\nfin||",
+      "spoiler_composer": "||\\`\\`\\`js\nconst x = \"<\\@11>\";\n\\`\\`\\`\nfin||"
     },
     {
       "name": "accent grave échappé",
@@ -208,7 +258,12 @@
       ],
       "shown": [
         "user:10"
-      ]
+      ],
+      "pasted": "\\\\\\`<\\@10>\\` fin",
+      "me": "_\\\\\\`<@10>\\` fin_",
+      "me_composer": "_\\\\\\`<@10>\\` fin_",
+      "spoiler": "||\\\\\\`<@10>\\` fin||",
+      "spoiler_composer": "||\\\\\\`<@10>\\` fin||"
     },
     {
       "name": "code non fermé",
@@ -230,7 +285,12 @@
       "shown": [
         "user:10",
         "user:11"
-      ]
+      ],
+      "pasted": "\\`<\\@10> et \\@bob",
+      "me": "*\\`<@10> et @bob*",
+      "me_composer": "*\\`<@10> et @bob*",
+      "spoiler": "||\\`<@10> et @bob||",
+      "spoiler_composer": "||\\`<@10> et @bob||"
     },
     {
       "name": "spoiler",
@@ -252,7 +312,12 @@
       "shown": [
         "user:10",
         "user:11"
-      ]
+      ],
+      "pasted": "\\|\\|<\\@10>\\|\\| et \\|\\|\\@bob\\|\\|",
+      "me": "_\\|\\|<@10>\\|\\| et \\|\\|@bob\\|\\|_",
+      "me_composer": "_\\|\\|<@10>\\|\\| et \\|\\|@bob\\|\\|_",
+      "spoiler": "||\\|\\|<@10>\\|\\| et \\|\\|@bob\\|\\|||",
+      "spoiler_composer": "||\\|\\|<@10>\\|\\| et \\|\\|@bob\\|\\|||"
     },
     {
       "name": "spoiler composé par nom",
@@ -271,7 +336,12 @@
       ],
       "shown": [
         "user:11"
-      ]
+      ],
+      "pasted": "\\|\\|\\@bob\\|\\|",
+      "me": "_\\|\\|@bob\\|\\|_",
+      "me_composer": "_\\|\\|@bob\\|\\|_",
+      "spoiler": "||\\|\\|@bob\\|\\|||",
+      "spoiler_composer": "||\\|\\|@bob\\|\\|||"
     },
     {
       "name": "citation",
@@ -292,7 +362,12 @@
       "shown": [
         "user:11",
         "everyone"
-      ]
+      ],
+      "pasted": "\\> \\@bob et \\@everyone\n\\> suite",
+      "me": "*> @bob et @everyone > suite*",
+      "me_composer": "*> <@11> et @everyone > suite*",
+      "spoiler": "||> @bob et @everyone\n> suite||",
+      "spoiler_composer": "||> <@11> et @everyone\n> suite||"
     },
     {
       "name": "lien masqué",
@@ -305,7 +380,12 @@
       "everyone": false,
       "here": false,
       "live": [],
-      "shown": []
+      "shown": [],
+      "pasted": "\\[<\\@10> et \\@bob\\](https://exemple.fr)",
+      "me": "_[<\\@10> et \\@bob](https://exemple.fr)_",
+      "me_composer": "_[<\\@10> et \\@bob](https://exemple.fr)_",
+      "spoiler": "||[<\\@10> et \\@bob](https://exemple.fr)||",
+      "spoiler_composer": "||[<\\@10> et \\@bob](https://exemple.fr)||"
     },
     {
       "name": "adresse nue",
@@ -318,7 +398,12 @@
       "everyone": false,
       "here": false,
       "live": [],
-      "shown": []
+      "shown": [],
+      "pasted": "https://exemple.fr/@everyone et https://exemple.fr/@bob",
+      "me": "_https://exemple.fr/@everyone et https://exemple.fr/@bob_",
+      "me_composer": "_https://exemple.fr/@everyone et https://exemple.fr/@bob_",
+      "spoiler": "||https://exemple.fr/@everyone et https://exemple.fr/@bob||",
+      "spoiler_composer": "||https://exemple.fr/@everyone et https://exemple.fr/@bob||"
     },
     {
       "name": "adresse entre chevrons",
@@ -331,7 +416,12 @@
       "everyone": false,
       "here": false,
       "live": [],
-      "shown": []
+      "shown": [],
+      "pasted": "\\<https://exemple.fr/@here>",
+      "me": "_<https://exemple.fr/@here>_",
+      "me_composer": "_<https://exemple.fr/@here>_",
+      "spoiler": "||<https://exemple.fr/@here>||",
+      "spoiler_composer": "||<https://exemple.fr/@here>||"
     },
     {
       "name": "mention collée au texte",
@@ -350,7 +440,12 @@
       ],
       "shown": [
         "user:10"
-      ]
+      ],
+      "pasted": "salut<\\@10> merci\\@bob x\\@everyone",
+      "me": "_salut<@10> merci@bob x@everyone_",
+      "me_composer": "_salut<@10> merci@bob x@everyone_",
+      "spoiler": "||salut<@10> merci@bob x@everyone||",
+      "spoiler_composer": "||salut<@10> merci@bob x@everyone||"
     },
     {
       "name": "nom collé au texte",
@@ -363,7 +458,12 @@
       "everyone": false,
       "here": false,
       "live": [],
-      "shown": []
+      "shown": [],
+      "pasted": "merci\\@bob et x\\@alice",
+      "me": "_merci@bob et x@alice_",
+      "me_composer": "_merci@bob et x@alice_",
+      "spoiler": "||merci@bob et x@alice||",
+      "spoiler_composer": "||merci@bob et x@alice||"
     },
     {
       "name": "@everyone sans la permission",
@@ -379,7 +479,12 @@
         "@everyone",
         "@here"
       ],
-      "shown": []
+      "shown": [],
+      "pasted": "\\@everyone et \\@here",
+      "me": "*@everyone et @here*",
+      "me_composer": "*@everyone et @here*",
+      "spoiler": "||@everyone et @here||",
+      "spoiler_composer": "||@everyone et @here||"
     },
     {
       "name": "@everyone avec la permission",
@@ -398,7 +503,12 @@
       "shown": [
         "everyone",
         "here"
-      ]
+      ],
+      "pasted": "\\@everyone et \\@here",
+      "me": "*@everyone et @here*",
+      "me_composer": "*@everyone et @here*",
+      "spoiler": "||@everyone et @here||",
+      "spoiler_composer": "||@everyone et @here||"
     },
     {
       "name": "mention de rôle",
@@ -420,7 +530,12 @@
       "shown": [
         "role:20",
         "role:21"
-      ]
+      ],
+      "pasted": "<\\@&20> et \\@Chefs de projet",
+      "me": "*<@&20> et @Chefs de projet*",
+      "me_composer": "*<@&20> et @Chefs de projet*",
+      "spoiler": "||<@&20> et @Chefs de projet||",
+      "spoiler_composer": "||<@&20> et @Chefs de projet||"
     },
     {
       "name": "rôle par son nom",
@@ -442,7 +557,12 @@
       "shown": [
         "role:21",
         "role:22"
-      ]
+      ],
+      "pasted": "\\@Chefs de projet et \\@chefs",
+      "me": "*@Chefs de projet et @chefs*",
+      "me_composer": "*<@&21> et <@&22>*",
+      "spoiler": "||@Chefs de projet et @chefs||",
+      "spoiler_composer": "||<@&21> et <@&22>||"
     },
     {
       "name": "rôle fermé aux mentions sans la permission",
@@ -457,7 +577,12 @@
       "live": [
         "<@&23>"
       ],
-      "shown": []
+      "shown": [],
+      "pasted": "\\@Secret et <\\@&23>",
+      "me": "*@Secret et <@&23>*",
+      "me_composer": "*@Secret et <@&23>*",
+      "spoiler": "||@Secret et <@&23>||",
+      "spoiler_composer": "||@Secret et <@&23>||"
     },
     {
       "name": "rôle fermé aux mentions avec la permission",
@@ -476,7 +601,12 @@
       ],
       "shown": [
         "role:23"
-      ]
+      ],
+      "pasted": "\\@Secret",
+      "me": "*@Secret*",
+      "me_composer": "*<@&23>*",
+      "spoiler": "||@Secret||",
+      "spoiler_composer": "||<@&23>||"
     },
     {
       "name": "rôle @everyone avec la permission",
@@ -493,7 +623,12 @@
       ],
       "shown": [
         "role:1"
-      ]
+      ],
+      "pasted": "<\\@&1>",
+      "me": "_<@&1>_",
+      "me_composer": "_<@&1>_",
+      "spoiler": "||<@&1>||",
+      "spoiler_composer": "||<@&1>||"
     },
     {
       "name": "rôle @everyone sans la permission",
@@ -508,7 +643,12 @@
       "live": [
         "<@&1>"
       ],
-      "shown": []
+      "shown": [],
+      "pasted": "<\\@&1>",
+      "me": "_<@&1>_",
+      "me_composer": "_<@&1>_",
+      "spoiler": "||<@&1>||",
+      "spoiler_composer": "||<@&1>||"
     },
     {
       "name": "mention de salon",
@@ -524,7 +664,12 @@
       "shown": [
         "channel:5",
         "channel:99"
-      ]
+      ],
+      "pasted": "\\<#5> et \\<#99>",
+      "me": "_<#5> et <#99>_",
+      "me_composer": "_<#5> et <#99>_",
+      "spoiler": "||<#5> et <#99>||",
+      "spoiler_composer": "||<#5> et <#99>||"
     },
     {
       "name": "noms et ponctuation",
@@ -549,7 +694,12 @@
         "user:10",
         "user:11",
         "user:12"
-      ]
+      ],
+      "pasted": "salut \\@alice, \\@BOB. et \\@jean-luc.p.",
+      "me": "*salut @alice, @BOB. et @jean-luc.p.*",
+      "me_composer": "*salut <@10>, <@11>. et <@12>.*",
+      "spoiler": "||salut @alice, @BOB. et @jean-luc.p.||",
+      "spoiler_composer": "||salut <@10>, <@11>. et <@12>.||"
     },
     {
       "name": "nom suivi d'un tiret bas ou d'un tilde",
@@ -568,7 +718,12 @@
       ],
       "shown": [
         "user:11"
-      ]
+      ],
+      "pasted": "\\@bob\\_ et \\@bob\\~",
+      "me": "*@bob_ et @bob\\~*",
+      "me_composer": "*@bob_ et @bob\\~*",
+      "spoiler": "||@bob_ et @bob\\~||",
+      "spoiler_composer": "||@bob_ et @bob\\~||"
     },
     {
       "name": "gras et barré",
@@ -590,7 +745,12 @@
       "shown": [
         "user:10",
         "user:11"
-      ]
+      ],
+      "pasted": "\\*\\*\\@alice\\*\\* et \\~\\~\\@bob\\~\\~",
+      "me": "_\\*\\*@alice\\*\\* et \\~\\~@bob\\~\\~_",
+      "me_composer": "_\\*\\*@alice\\*\\* et \\~\\~@bob\\~\\~_",
+      "spoiler": "||\\*\\*@alice\\*\\* et \\~\\~@bob\\~\\~||",
+      "spoiler_composer": "||\\*\\*@alice\\*\\* et \\~\\~@bob\\~\\~||"
     },
     {
       "name": "jetons inconnus",
@@ -606,7 +766,12 @@
         "<@99>",
         "<@&98>"
       ],
-      "shown": []
+      "shown": [],
+      "pasted": "<\\@99> et <\\@&98>",
+      "me": "_<@99> et <@&98>_",
+      "me_composer": "_<@99> et <@&98>_",
+      "spoiler": "||<@99> et <@&98>||",
+      "spoiler_composer": "||<@99> et <@&98>||"
     },
     {
       "name": "en-tête et sous-texte",
@@ -628,7 +793,12 @@
       "shown": [
         "user:10",
         "user:11"
-      ]
+      ],
+      "pasted": "\\# \\@alice\n\\-# \\@bob",
+      "me": "*# @alice -# @bob*",
+      "me_composer": "*# <@10> -# <@11>*",
+      "spoiler": "||# @alice\n-# @bob||",
+      "spoiler_composer": "||# <@10>\n-# <@11>||"
     },
     {
       "name": "italique par tiret bas collé",
@@ -641,7 +811,102 @@
       "everyone": false,
       "here": false,
       "live": [],
-      "shown": []
+      "shown": [],
+      "pasted": "\\_\\@bob\\_",
+      "me": "*\\_@bob\\_*",
+      "me_composer": "*\\_@bob\\_*",
+      "spoiler": "||\\_@bob\\_||",
+      "spoiler_composer": "||\\_@bob\\_||"
+    },
+    {
+      "name": "nom suivi d'un tiret bas seul",
+      "typed": "merci @bob_",
+      "allowed": false,
+      "composer": "merci @bob_",
+      "stored": "merci @bob_",
+      "users": [],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [],
+      "shown": [],
+      "pasted": "merci \\@bob\\_",
+      "me": "*merci @bob_*",
+      "me_composer": "*merci @bob_*",
+      "spoiler": "||merci @bob_||",
+      "spoiler_composer": "||merci @bob_||"
+    },
+    {
+      "name": "adresses avec marques",
+      "typed": "voir https://exemple.fr/a_b/@everyone et https://exemple.fr/*x*/@bob fin",
+      "allowed": true,
+      "composer": "voir https://exemple.fr/a_b/@everyone et https://exemple.fr/*x*/@bob fin",
+      "stored": "voir https://exemple.fr/a_b/@everyone et https://exemple.fr/*x*/@bob fin",
+      "users": [],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [],
+      "shown": [],
+      "pasted": "voir https://exemple.fr/a_b/@everyone et https://exemple.fr/*x*/@bob fin",
+      "me": "_voir https://exemple.fr/a_b/@everyone et https://exemple.fr/*x*/@bob fin_",
+      "me_composer": "_voir https://exemple.fr/a_b/@everyone et https://exemple.fr/*x*/@bob fin_",
+      "spoiler": "||voir https://exemple.fr/a_b/@everyone et https://exemple.fr/*x*/@bob fin||",
+      "spoiler_composer": "||voir https://exemple.fr/a_b/@everyone et https://exemple.fr/*x*/@bob fin||"
+    },
+    {
+      "name": "adresses invalides",
+      "typed": "https://exemple.fr:99999/@everyone et https://[/@bob",
+      "allowed": true,
+      "composer": "https://exemple.fr:99999/@everyone et https://[/@bob",
+      "stored": "https://exemple.fr:99999/@everyone et https://[/<@11>",
+      "users": [
+        "11"
+      ],
+      "roles": [],
+      "everyone": true,
+      "here": false,
+      "live": [
+        "@everyone",
+        "<@11>"
+      ],
+      "shown": [
+        "everyone",
+        "user:11"
+      ],
+      "pasted": "https://exemple.fr:99999/\\@everyone et https://\\[/\\@bob",
+      "me": "*https://exemple.fr:99999/@everyone et https://[/@bob*",
+      "me_composer": "*https://exemple.fr:99999/@everyone et https://[/@bob*",
+      "spoiler": "||https://exemple.fr:99999/@everyone et https://[/@bob||",
+      "spoiler_composer": "||https://exemple.fr:99999/@everyone et https://[/@bob||"
+    },
+    {
+      "name": "adresses sans hôte valide",
+      "typed": "https://a:b/@everyone https://1.2.3.999/@here https://a@/@bob https://u@exemple.fr/@alice",
+      "allowed": true,
+      "composer": "https://a:b/@everyone https://1.2.3.999/@here https://a@/@bob https://u@exemple.fr/@alice",
+      "stored": "https://a:b/@everyone https://1.2.3.999/@here https://a@/<@11> https://u@exemple.fr/@alice",
+      "users": [
+        "11"
+      ],
+      "roles": [],
+      "everyone": true,
+      "here": true,
+      "live": [
+        "@everyone",
+        "@here",
+        "<@11>"
+      ],
+      "shown": [
+        "everyone",
+        "here",
+        "user:11"
+      ],
+      "pasted": "https://a:b/\\@everyone https://1.2.3.999/\\@here https://a\\@/\\@bob https://u@exemple.fr/@alice",
+      "me": "*https://a:b/@everyone https://1.2.3.999/@here https://a@/@bob https://u@exemple.fr/@alice*",
+      "me_composer": "*https://a:b/@everyone https://1.2.3.999/@here https://a@/@bob https://u@exemple.fr/@alice*",
+      "spoiler": "||https://a:b/@everyone https://1.2.3.999/@here https://a@/@bob https://u@exemple.fr/@alice||",
+      "spoiler_composer": "||https://a:b/@everyone https://1.2.3.999/@here https://a@/@bob https://u@exemple.fr/@alice||"
     }
   ]
 }

@@ -1,3 +1,7 @@
+import type { ParsedMessage } from "./markdown";
+
+export type PlainReader = (content: string) => ParsedMessage;
+
 export type InlineMark = "bold" | "italic" | "underline" | "strike" | "code" | "spoiler";
 
 export type BlockMark = "codeblock" | "quote" | "heading1" | "heading2" | "heading3" | "subtext";
@@ -256,28 +260,42 @@ export function pastedLink(value: string, start: number, end: number, pasted: st
 const INLINE_SPECIALS = /([\\*_~|`[\]<])/g;
 const LINE_SPECIALS = /^(\s*)(>|#|-#)/gm;
 const MENTION_OPENING = /\\<@/g;
-const LOUD_MENTION = /(?<!\\)((?:\\\\)*)@(everyone|here)\b/g;
-const SHIELDED_AT = /(?<!\\)((?:\\\\)+)@/g;
+const OPEN_AT = /(?<!\\)((?:\\\\)*)@/g;
 const LITERAL_URL = /https?:\/\/[^\s<>"'`|]+/g;
+const WORD_CHARACTER = /^[\p{L}\p{N}_]$/u;
 
 function escapePlain(part: string): string {
-  return part.replace(INLINE_SPECIALS, "\\$1").replace(MENTION_OPENING, "<\\@").replace(LOUD_MENTION, "$1\\@$2").replace(SHIELDED_AT, "$1\\@");
+  return part.replace(INLINE_SPECIALS, "\\$1").replace(MENTION_OPENING, "<\\@").replace(OPEN_AT, "$1\\@");
 }
 
-export function literalText(pasted: string): string {
+function literalAddress(before: string, address: string, read: PlainReader): string {
+  const previous = before[before.length - 1];
+  if (previous !== undefined && WORD_CHARACTER.test(previous)) {
+    return escapePlain(address);
+  }
+  const first = read(address).blocks[0];
+  const node = first === undefined || first.kind === "codeblock" ? undefined : first.children[0];
+  if (node === undefined || node.kind !== "link" || node.masked === true || !address.startsWith(node.text)) {
+    return escapePlain(address);
+  }
+  return node.text + escapePlain(address.slice(node.text.length));
+}
+
+export function literalText(pasted: string, read: PlainReader): string {
   const text = pasted.replace(/\r\n?/g, "\n");
   let out = "";
   let cursor = 0;
   for (const found of text.matchAll(LITERAL_URL)) {
     const index = found.index ?? 0;
-    out += escapePlain(text.slice(cursor, index)) + found[0];
+    out += escapePlain(text.slice(cursor, index));
+    out += literalAddress(out, found[0], read);
     cursor = index + found[0].length;
   }
   out += escapePlain(text.slice(cursor));
   return out.replace(LINE_SPECIALS, "$1\\$2");
 }
 
-export function literalEdit(start: number, end: number, pasted: string): TextEdit {
-  const insert = literalText(pasted);
+export function literalEdit(start: number, end: number, pasted: string, read: PlainReader): TextEdit {
+  const insert = literalText(pasted, read);
   return { from: start, to: end, insert, selectStart: start + insert.length, selectEnd: start + insert.length };
 }

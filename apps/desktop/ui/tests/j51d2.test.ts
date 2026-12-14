@@ -36,6 +36,7 @@ import {
 import type { DiagnosticsInput, NativeBinding } from "../src/lib/natives.ts";
 import { SOUND_MANIFEST } from "../src/lib/audio/soundManifest.ts";
 import { NATIVES_CARD, RCORD_CARD, SETTINGS_CARD, tourAfter, tourCards } from "../src/lib/welcomeTour.ts";
+import { PLAIN_CONTEXT, parseMessage } from "../src/lib/markdown.ts";
 
 const SRC = fileURLToPath(new URL("../src", import.meta.url));
 
@@ -129,17 +130,19 @@ test("a typed native wins over a namesake bot command, a menu pick survives the 
   assert.equal(routeCommand("/mdp 24", native), "native");
 });
 
+const READ = (content: string) => parseMessage(content, PLAIN_CONTEXT);
+
 test("chat shortcuts format the outgoing text and escape markdown inside actions and spoilers", () => {
   assert.equal(SHRUG, "¯\\\\\\_(ツ)\\_/¯");
-  assert.deepEqual(chatText("shrug", ""), { ok: true, content: SHRUG });
-  assert.deepEqual(chatText("shrug", "tant pis"), { ok: true, content: `tant pis ${SHRUG}` });
-  assert.deepEqual(chatText("tableflip", ""), { ok: true, content: TABLEFLIP });
-  assert.deepEqual(chatText("unflip", "pardon"), { ok: true, content: `pardon ${UNFLIP}` });
-  assert.deepEqual(chatText("me", "danse   la *java*"), { ok: true, content: "_danse la \\*java\\*_" });
-  assert.equal(chatText("me", "  ").ok, false);
-  assert.deepEqual(chatText("spoiler", "Bruce || meurt"), { ok: true, content: "||Bruce \\|\\| meurt||" });
-  assert.equal(chatText("spoiler", "").ok, false);
-  assert.equal(chatText("status", "").ok, false);
+  assert.deepEqual(chatText("shrug", "", READ), { ok: true, content: SHRUG });
+  assert.deepEqual(chatText("shrug", "tant pis", READ), { ok: true, content: `tant pis ${SHRUG}` });
+  assert.deepEqual(chatText("tableflip", "", READ), { ok: true, content: TABLEFLIP });
+  assert.deepEqual(chatText("unflip", "pardon", READ), { ok: true, content: `pardon ${UNFLIP}` });
+  assert.deepEqual(chatText("me", "danse   la *java*", READ), { ok: true, content: "_danse la \\*java\\*_" });
+  assert.equal(chatText("me", "  ", READ).ok, false);
+  assert.deepEqual(chatText("spoiler", "Bruce || meurt", READ), { ok: true, content: "||Bruce \\|\\| meurt||" });
+  assert.equal(chatText("spoiler", "", READ).ok, false);
+  assert.equal(chatText("status", "", READ).ok, false);
 });
 
 test("/status reads a presence, a custom text with an optional duration, or clears it", () => {

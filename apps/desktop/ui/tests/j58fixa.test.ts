@@ -178,6 +178,11 @@ type MentionCase = {
   here: boolean;
   live: string[];
   shown: string[];
+  pasted: string;
+  me: string;
+  me_composer: string;
+  spoiler: string;
+  spoiler_composer: string;
 };
 
 type MentionTable = {
@@ -191,6 +196,7 @@ type MentionTable = {
 };
 
 const PROTOCOL = new URL("../../../../docs/protocol/", import.meta.url);
+const READ = (content: string) => current.parseMessage(content, current.PLAIN_CONTEXT);
 const TABLE = JSON.parse(readFileSync(new URL("mentions-cases.json", PROTOCOL), "utf8")) as MentionTable;
 
 function shownMentions(nodes: readonly current.InlineNode[], into: string[]): string[] {
@@ -312,7 +318,7 @@ test("text pasted as is shows no mention whatever the backslashes before it", ()
     ),
   ];
   for (const raw of pasted) {
-    const literal = literalText(raw);
+    const literal = literalText(raw, READ);
     assert.deepEqual(shownIn(literal, EVERYTHING_KNOWN), [], `${JSON.stringify(raw)} -> ${JSON.stringify(literal)}`);
   }
 });
@@ -321,7 +327,7 @@ test("a named mention pasted as is behind backslashes stays text the server will
   for (const slashes of [1, 2, 3, 4, 5]) {
     for (const name of ["@Alice", "@moderation", "@bob_fixa", "@everyone", "@here"]) {
       const raw = `voir ${"\\".repeat(slashes)}${name} ici`;
-      const literal = literalText(raw);
+      const literal = literalText(raw, READ);
       assert.doesNotMatch(literal, /(?<!\\)(?:\\\\)*@/, `${JSON.stringify(raw)} -> ${JSON.stringify(literal)}`);
       const shown = current
         .parseMessage(literal, current.PLAIN_CONTEXT)
@@ -337,13 +343,153 @@ test("/me and /spoiler keep a backslash typed before a mention as it was typed",
     for (const tail of ["@everyone", "@here", "<@11>", "<@&20>", "<#5>", "<@everyone>"]) {
       const raw = `salut ${"\\".repeat(slashes)}${tail} !`;
       for (const name of ["me", "spoiler"] as const) {
-        const sent = chatText(name, raw);
+        const sent = chatText(name, raw, READ);
         assert.ok(sent.ok, raw);
         assert.deepEqual(shownIn(sent.content, EVERYTHING_KNOWN), shownIn(raw, EVERYTHING_KNOWN), `/${name} ${JSON.stringify(raw)} -> ${JSON.stringify(sent.content)}`);
       }
     }
   }
-  assert.deepEqual(chatText("me", "lève *la* main"), { ok: true, content: "_lève \\*la\\* main_" });
+  assert.deepEqual(chatText("me", "lève *la* main", READ), { ok: true, content: "_lève \\*la\\* main_" });
+});
+
+function composerDirectory(entry: MentionCase) {
+  const { directory } = TABLE;
+  return {
+    users: directory.users.map((user) => ({ ...user, label: user.username })),
+    roles: directory.roles
+      .filter((role) => entry.allowed || role.mentionable)
+      .map((role) => ({ id: role.id, name: role.name, color: null })),
+    channels: directory.channels,
+    everyone: entry.allowed,
+  };
+}
+
+test("paste as is, /me and /spoiler send exactly what the shared mention table holds", () => {
+  for (const entry of TABLE.cases) {
+    const directory = composerDirectory(entry);
+    assert.equal(literalText(entry.typed, READ), entry.pasted, `${entry.name} (pasted)`);
+    assert.equal(current.tokenizeMentions(entry.pasted, directory), entry.pasted, `${entry.name} (pasted, composer)`);
+    for (const name of ["me", "spoiler"] as const) {
+      const sent = chatText(name, entry.typed, READ);
+      assert.ok(sent.ok, entry.name);
+      assert.equal(sent.content, entry[name], `${entry.name} (${name})`);
+      assert.equal(current.tokenizeMentions(sent.content, directory), entry[`${name}_composer`], `${entry.name} (${name}, composer)`);
+    }
+  }
+});
+
+const MARKER = "\u{e000}";
+const OPEN_AT = /(?<!\\)((?:\\\\)*)@/g;
+
+function markerPlaces(nodes: readonly current.InlineNode[], into: string[]): string[] {
+  const note = (text: string, place: string) => {
+    for (const character of text) {
+      if (character === MARKER) {
+        into.push(place);
+      }
+    }
+  };
+  for (const node of nodes) {
+    if (node.kind === "text" || node.kind === "code") {
+      note(node.text, node.kind);
+    } else if (node.kind === "link") {
+      note(node.text, "link");
+      if (node.masked === true) {
+        note(node.url.split(encodeURIComponent(MARKER)).join(MARKER), "link");
+      }
+    } else if ("children" in node) {
+      markerPlaces(node.children, into);
+    }
+  }
+  return into;
+}
+
+function openAts(text: string): { free: number; text: number } {
+  const glued = [...text.matchAll(OPEN_AT)].map((found) => {
+    const at = (found.index ?? 0) + found[1].length;
+    return found[1] === "" && at > 0 && /[\p{L}\p{N}_]/u.test(text[at - 1]);
+  });
+  const places: string[] = [];
+  for (const block of current.parseMessage(text.replace(OPEN_AT, `$1${MARKER}@`), current.PLAIN_CONTEXT).blocks) {
+    if (block.kind === "codeblock") {
+      markerPlaces([{ kind: "code", text: block.text }], places);
+    } else {
+      markerPlaces(block.children, places);
+    }
+  }
+  return {
+    free: places.filter((place, index) => place === "text" && !glued[index]).length,
+    text: places.filter((place) => place === "text").length,
+  };
+}
+
+function multisetMissing(found: readonly string[], allowed: readonly string[]): string[] {
+  const left = [...allowed];
+  return found.filter((item) => {
+    const index = left.indexOf(item);
+    if (index === -1) {
+      return true;
+    }
+    left.splice(index, 1);
+    return false;
+  });
+}
+
+const ADDRESS_CASES = [
+  "https://exemple.fr/a_b/@here",
+  "https://exemple.fr/a*b*/@here",
+  "https://exemple.fr/~a~/@everyone",
+  "https://exemple.fr/a`b`/@here",
+  "https://exemple.fr/a\\b/@here",
+  "https://exemple.fr/a|b|/@here",
+  "https://[/@everyone",
+  "https://a:b/@everyone",
+  "https://exemple.fr:99999/@here",
+  "https://1.2.3.999/@everyone",
+  "https://a@/@everyone",
+  "https://u@exemple.fr/@here",
+].flatMap((address) => [
+  address,
+  `voir ${address} fin`,
+  `<${address}>`,
+  `[lien](${address})`,
+  `[@here ${address}](https://x.y)`,
+  `_${address}_`,
+  `**${address}**`,
+  `@bob_ ${address}`,
+  `@bob_fixa ${address} @alice`,
+  `@bob~~ ${address}`,
+  `\\${address}`,
+  `\`${address}\``,
+  `x${address}`,
+]);
+
+test("text pasted as is leaves no mention and no open @ in its text, whatever its marks or addresses", () => {
+  const inputs = [
+    ...TABLE.cases.flatMap((entry) => [entry.typed, entry.stored]),
+    ...mentionCorpus().map((entry) => entry.text),
+    ...ADDRESS_CASES,
+    ...[0, 1, 2, 3, 4, 5].flatMap((slashes) => ["@alice", "@bob_", "@bob_fixa", "@Chefs de projet"].map((tail) => `${"\\".repeat(slashes)}${tail}`)),
+  ];
+  for (const raw of inputs) {
+    const literal = literalText(raw, READ);
+    assert.deepEqual(shownIn(literal, EVERYTHING_KNOWN), [], `${JSON.stringify(raw)} -> ${JSON.stringify(literal)}`);
+    assert.equal(openAts(literal).text, 0, `${JSON.stringify(raw)} -> ${JSON.stringify(literal)}`);
+  }
+});
+
+test("/me and /spoiler never add a mention or an open @ that the typed text did not have", () => {
+  const inputs = [...TABLE.cases.map((entry) => entry.typed), ...mentionCorpus().map((entry) => entry.text), ...ADDRESS_CASES];
+  for (const raw of inputs.filter((text) => text.trim() !== "")) {
+    for (const name of ["me", "spoiler"] as const) {
+      const typed = name === "me" ? raw.trim().replace(/\s+/g, " ") : raw.trim();
+      const sent = chatText(name, raw, READ);
+      assert.ok(sent.ok, raw);
+      const label = `/${name} ${JSON.stringify(typed)} -> ${JSON.stringify(sent.content)}`;
+      assert.deepEqual(multisetMissing(shownIn(sent.content, EVERYTHING_KNOWN), shownIn(typed, EVERYTHING_KNOWN)), [], label);
+      assert.ok(openAts(sent.content).free <= openAts(typed).free, label);
+    }
+  }
 });
 
 const SERVER = "https://chat.exemple.fr";

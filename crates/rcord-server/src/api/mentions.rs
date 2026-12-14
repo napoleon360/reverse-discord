@@ -609,9 +609,7 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn the_shared_case_table_resolves_typed_and_composed_text_alike() {
-        let table = table();
+    fn shared_people(table: &serde_json::Value) -> (Vec<User>, Vec<Role>) {
         let shared = &table["directory"];
         let members: Vec<User> = shared["users"]
             .as_array()
@@ -638,6 +636,28 @@ mod tests {
             .collect();
         assert_eq!(snowflake(&shared["everyone_role"]), GUILD);
         roles.push(Role::everyone(GUILD));
+        (members, roles)
+    }
+
+    fn assert_resolves_like(resolved: &Resolved, case: &serde_json::Value, label: &str) {
+        assert_eq!(resolved.user_ids, listed(&case["users"]), "{label}");
+        assert_eq!(resolved.role_ids, listed(&case["roles"]), "{label}");
+        assert_eq!(
+            resolved.everyone,
+            case["everyone"].as_bool().expect("everyone"),
+            "{label}"
+        );
+        assert_eq!(
+            resolved.here,
+            case["here"].as_bool().expect("here"),
+            "{label}"
+        );
+    }
+
+    #[test]
+    fn the_shared_case_table_resolves_typed_and_composed_text_alike() {
+        let table = table();
+        let (members, roles) = shared_people(&table);
         let cases = table["cases"].as_array().expect("cases");
         assert!(cases.len() >= 30);
         for case in cases {
@@ -654,26 +674,70 @@ mod tests {
                     case["stored"].as_str().expect("stored"),
                     "{name} ({field})"
                 );
-                assert_eq!(
-                    resolved.user_ids,
-                    listed(&case["users"]),
-                    "{name} ({field})"
-                );
-                assert_eq!(
-                    resolved.role_ids,
-                    listed(&case["roles"]),
-                    "{name} ({field})"
-                );
-                assert_eq!(
-                    resolved.everyone,
-                    case["everyone"].as_bool().expect("everyone"),
-                    "{name} ({field})"
-                );
-                assert_eq!(
-                    resolved.here,
-                    case["here"].as_bool().expect("here"),
-                    "{name} ({field})"
-                );
+                assert_resolves_like(&resolved, case, &format!("{name} ({field})"));
+            }
+        }
+    }
+
+    #[test]
+    fn the_shared_case_table_holds_what_paste_me_and_spoiler_send() {
+        let table = table();
+        let (members, roles) = shared_people(&table);
+        for case in table["cases"].as_array().expect("cases") {
+            let name = case["name"].as_str().expect("name");
+            let directory = Directory::new(
+                &members,
+                &roles,
+                case["allowed"].as_bool().expect("allowed"),
+            );
+            let pasted = case["pasted"].as_str().expect("pasted");
+            let resolved = resolve(pasted, &directory);
+            assert_eq!(resolved.content, pasted, "{name} (pasted)");
+            assert!(resolved.user_ids.is_empty(), "{name} (pasted)");
+            assert!(resolved.role_ids.is_empty(), "{name} (pasted)");
+            assert!(!resolved.everyone && !resolved.here, "{name} (pasted)");
+            assert!(
+                mention_scan::live_spots(pasted).is_empty(),
+                "{name} (pasted)"
+            );
+            for field in ["me", "me_composer", "spoiler", "spoiler_composer"] {
+                let resolved = resolve(case[field].as_str().expect("text"), &directory);
+                assert_resolves_like(&resolved, case, &format!("{name} ({field})"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_ending_in_backslashes_never_changes_the_mentions_of_an_automation_template() {
+        let table = table();
+        let (members, roles) = shared_people(&table);
+        for case in table["cases"].as_array().expect("cases") {
+            let name = case["name"].as_str().expect("name");
+            let directory = Directory::new(
+                &members,
+                &roles,
+                case["allowed"].as_bool().expect("allowed"),
+            );
+            let template = format!("{{username}}{}", case["typed"].as_str().expect("typed"));
+            let shown = |username: String| {
+                let variables = rcord_proto::automation::Variables {
+                    user_id: ALICE,
+                    username,
+                    server: "Atelier".into(),
+                    member_count: 3,
+                };
+                resolve(
+                    &rcord_proto::automation::render(&template, &variables, usize::MAX),
+                    &directory,
+                )
+            };
+            let plain = shown("Zoé".into());
+            for slashes in 1..=5 {
+                let named = shown(format!("Zoé{}", "\\".repeat(slashes)));
+                assert_eq!(named.user_ids, plain.user_ids, "{name} ({slashes})");
+                assert_eq!(named.role_ids, plain.role_ids, "{name} ({slashes})");
+                assert_eq!(named.everyone, plain.everyone, "{name} ({slashes})");
+                assert_eq!(named.here, plain.here, "{name} ({slashes})");
             }
         }
     }

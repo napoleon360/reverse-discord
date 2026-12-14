@@ -3,6 +3,7 @@ import { ApiError, idSegment, request, updateStatus } from "./apiAll";
 import type { DmMessage, Id } from "./apiAll";
 import { displayNow } from "./displayPrefs";
 import { localeTag } from "./format";
+import { PLAIN_CONTEXT, parseMessage } from "./markdown";
 import { nativeDialog } from "./nativeDialog";
 import {
   CLIENT_VERSION,
@@ -220,7 +221,7 @@ export async function runNative(context: NativeContext, content: string): Promis
       await openDiagnostics(context.dmId !== null);
       return { kind: "handled" };
     default: {
-      const text = chatText(parsed.name, parsed.args);
+      const text = chatText(parsed.name, parsed.args, (content) => parseMessage(content, PLAIN_CONTEXT));
       return text.ok ? { kind: "send", content: text.content } : { kind: "error", message: text.error };
     }
   }

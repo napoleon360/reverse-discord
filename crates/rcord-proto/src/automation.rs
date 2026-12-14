@@ -441,7 +441,7 @@ pub struct Variables {
 
 fn inert(raw: &str) -> String {
     raw.chars()
-        .filter(|c| !matches!(c, '@' | '<' | '>' | '`') && !c.is_control())
+        .filter(|c| !matches!(c, '@' | '<' | '>' | '`' | '\\') && !c.is_control())
         .collect()
 }
 
@@ -518,6 +518,19 @@ mod tests {
             ..variables()
         };
         assert_eq!(render("{username}", &tricky, 100), "{server}");
+        let slashed = Variables {
+            username: "Zoé\\\\\\".into(),
+            server: "Atelier\\".into(),
+            ..variables()
+        };
+        assert_eq!(
+            render(
+                "{username}\\@everyone {server}<@7> {username}\\<@7>",
+                &slashed,
+                100
+            ),
+            "Zoé\\@everyone Atelier<@7> Zoé\\<@7>"
+        );
         assert_eq!(render("{user", &variables(), 100), "{user");
         let flooded = render(&"{server}".repeat(500), &variables(), 4_000);
         assert_eq!(flooded.chars().count(), 3_500);

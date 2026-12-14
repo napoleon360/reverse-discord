@@ -1,4 +1,12 @@
+import type { InlineNode, ParsedMessage } from "./markdown";
+
+export type MarkdownReader = (content: string) => ParsedMessage;
+
 export type NativeName = "shrug" | "tableflip" | "unflip" | "me" | "spoiler" | "status" | "note" | "password" | "diagnostics";
+
+type MarkPlace = "code" | "link" | "text";
+
+type Literal = { content: string; edge: boolean; guarded: number[] };
 
 export type NativeCommand = {
   name: NativeName;
@@ -82,7 +90,14 @@ export const NATIVE_NAMES: readonly string[] = NATIVE_COMMANDS.flatMap((command)
 
 const NAME_PATTERN = /^\/([a-z]{0,32})$/;
 const COMMAND_PATTERN = /^\/([a-z]{1,32})(?:\s+([\s\S]*))?$/i;
-const MARKDOWN_SPECIALS = /(\\+(?=<?[@#]))|[\\*_~|`]/g;
+const MARKDOWN_SPECIALS = "\\*_~|`";
+const MENTION_MARKS = /@|(?<=<)#/g;
+const USERNAME_CHARACTER = /^[\p{L}\p{N}_.~-]$/u;
+const WORD_CHARACTER = /^[\p{L}\p{N}_]$/u;
+const USERNAME_MAX_CHARS = 32;
+const NAME_TAIL = /[.~-]+$/u;
+const PRIVATE_USE_START = 0xe000;
+const LITERAL_URL = /https?:\/\/[^\s<>"'`|]+/g;
 const DURATION_PART = /(\d{1,6})\s*(secondes|seconde|secs|sec|s|minutes|minute|mins|min|m|heures|heure|h|jours|jour|j|d|semaines|semaine|sem|w)/gy;
 const UNIT_SECS: Readonly<Record<string, number>> = {
   s: 1,
@@ -178,11 +193,172 @@ export function allowedInSecret(name: NativeName): boolean {
   return NATIVE_COMMANDS.find((command) => command.name === name)?.secret !== false;
 }
 
-export function escapeInline(text: string): string {
-  return text.replace(MARKDOWN_SPECIALS, (found: string, run: string | undefined) => (run === undefined ? `\\${found}` : found));
+function markPlaces(text: string, read: MarkdownReader): MarkPlace[] {
+  let code = PRIVATE_USE_START;
+  while (text.includes(String.fromCharCode(code))) {
+    code += 1;
+  }
+  const marker = String.fromCharCode(code);
+  const encoded = encodeURIComponent(marker);
+  const places: MarkPlace[] = [];
+  const note = (value: string, place: MarkPlace): void => {
+    for (const character of value) {
+      if (character === marker) {
+        places.push(place);
+      }
+    }
+  };
+  const visit = (nodes: readonly InlineNode[]): void => {
+    for (const node of nodes) {
+      if (node.kind === "text" || node.kind === "code") {
+        note(node.text, node.kind);
+      } else if (node.kind === "link") {
+        note(node.text, "link");
+        if (node.masked === true) {
+          note(node.url.split(encoded).join(marker), "link");
+        }
+      } else if ("children" in node) {
+        visit(node.children);
+      }
+    }
+  };
+  for (const block of read(text.replace(MENTION_MARKS, `${marker}$&`)).blocks) {
+    if (block.kind === "codeblock") {
+      note(block.text, "code");
+    } else {
+      visit(block.children);
+    }
+  }
+  return places;
 }
 
-export function chatText(name: NativeName, args: string): { ok: true; content: string } | { ok: false; error: string } {
+function opensMention(text: string, index: number): boolean {
+  return text[index] === "@" || (text[index] === "<" && (text[index + 1] === "@" || text[index + 1] === "#"));
+}
+
+function addressSpans(text: string, read: MarkdownReader): Map<number, string> {
+  const spans = new Map<number, string>();
+  for (const found of text.matchAll(LITERAL_URL)) {
+    const index = found.index ?? 0;
+    const previous = text[index - 1];
+    if (previous !== undefined && WORD_CHARACTER.test(previous)) {
+      continue;
+    }
+    const first = read(found[0]).blocks[0];
+    const node = first === undefined || first.kind === "codeblock" ? undefined : first.children[0];
+    if (node !== undefined && node.kind === "link" && node.masked !== true && found[0].startsWith(node.text)) {
+      spans.set(index, node.text);
+    }
+  }
+  return spans;
+}
+
+function literalPass(text: string, places: readonly MarkPlace[], spans: ReadonlyMap<number, string>): Literal {
+  let content = "";
+  let edge = false;
+  let named = false;
+  const guarded: number[] = [];
+  let mark = 0;
+  let index = 0;
+  while (index < text.length) {
+    const character = text[index];
+    const address = spans.get(index);
+    if (address !== undefined) {
+      for (let at = address.indexOf("@"); at !== -1; at = address.indexOf("@", at + 1)) {
+        guarded.push(content.length + at);
+        mark += 1;
+      }
+      content += address;
+      index += address.length;
+      continue;
+    }
+    if (character === "\\") {
+      let end = index;
+      while (text[end] === "\\") {
+        end += 1;
+      }
+      const run = text.slice(index, end);
+      content += opensMention(text, end) && places[mark] === "text" ? run : run.replace(/\\/g, "\\\\");
+      index = end;
+      continue;
+    }
+    if (character === "@" || (character === "#" && text[index - 1] === "<")) {
+      const place = places[mark];
+      mark += 1;
+      index += 1;
+      if (place !== "text") {
+        content += `\\${character}`;
+        continue;
+      }
+      content += character;
+      const before = text[index - 2];
+      let run = 0;
+      while (text[index - 2 - run] === "\\") {
+        run += 1;
+      }
+      if (character !== "@" || run % 2 === 1 || before === "<" || (run === 0 && before !== undefined && WORD_CHARACTER.test(before))) {
+        continue;
+      }
+      const opening = index - 1;
+      let end = index;
+      for (let taken = 0; taken < USERNAME_MAX_CHARS; taken += 1) {
+        const point = text.codePointAt(end);
+        const unit = point === undefined ? "" : String.fromCodePoint(point);
+        if (unit === "" || !USERNAME_CHARACTER.test(unit)) {
+          break;
+        }
+        end += unit.length;
+      }
+      const typed = text.slice(index, end);
+      const tail = NAME_TAIL.exec(typed)?.[0] ?? "";
+      const name = typed.slice(0, typed.length - tail.length) + tail.replace(/~/g, "\\~");
+      content += name;
+      named = true;
+      edge ||= opening === 0;
+      index = end;
+      continue;
+    }
+    content += MARKDOWN_SPECIALS.includes(character) ? `\\${character}` : character;
+    index += 1;
+  }
+  const last = content.at(-1);
+  const glued = last !== undefined && USERNAME_CHARACTER.test(last) && content.at(-2) !== "\\";
+  return { content, edge: edge || (named && glued), guarded };
+}
+
+function linkedMarks(message: string, guarded: readonly number[], read: MarkdownReader): boolean {
+  if (guarded.length === 0) {
+    return true;
+  }
+  const places = markPlaces(message, read);
+  const ordinals = new Map<number, number>();
+  for (const found of message.matchAll(MENTION_MARKS)) {
+    ordinals.set(found.index ?? 0, ordinals.size);
+  }
+  return guarded.every((offset) => places[ordinals.get(offset) ?? -1] === "link");
+}
+
+function actionMark(literal: Literal): string {
+  return literal.edge || (literal.content.includes("_") && !literal.content.includes("*")) ? "*" : "_";
+}
+
+function literalMessage(text: string, read: MarkdownReader, wrapper: (literal: Literal) => string): string {
+  const places = markPlaces(text, read);
+  const spans = addressSpans(text, read);
+  const attempts: ReadonlyMap<number, string>[] = [spans, new Map([...spans].filter(([, address]) => !/[*_~]/.test(address))), new Map()];
+  let message = "";
+  for (const kept of attempts) {
+    const literal = literalPass(text, places, kept);
+    const mark = wrapper(literal);
+    message = `${mark}${literal.content}${mark}`;
+    if (linkedMarks(message, literal.guarded.map((offset) => offset + mark.length), read)) {
+      return message;
+    }
+  }
+  return message;
+}
+
+export function chatText(name: NativeName, args: string, read: MarkdownReader): { ok: true; content: string } | { ok: false; error: string } {
   const text = args.trim();
   switch (name) {
     case "shrug":
@@ -192,9 +368,9 @@ export function chatText(name: NativeName, args: string): { ok: true; content: s
     case "unflip":
       return { ok: true, content: text === "" ? UNFLIP : `${text} ${UNFLIP}` };
     case "me":
-      return text === "" ? { ok: false, error: "Indiquez une action : /me <action>." } : { ok: true, content: `_${escapeInline(text.replace(/\s+/g, " "))}_` };
+      return text === "" ? { ok: false, error: "Indiquez une action : /me <action>." } : { ok: true, content: literalMessage(text.replace(/\s+/g, " "), read, actionMark) };
     case "spoiler":
-      return text === "" ? { ok: false, error: "Indiquez le texte à masquer : /spoiler <texte>." } : { ok: true, content: `||${escapeInline(text)}||` };
+      return text === "" ? { ok: false, error: "Indiquez le texte à masquer : /spoiler <texte>." } : { ok: true, content: literalMessage(text, read, () => "||") };
     default:
       return { ok: false, error: `/${name} n'envoie pas de message.` };
   }

@@ -5,6 +5,7 @@ import { portal } from "./portal";
 import { selectionOf } from "./formatKeys";
 import type { FieldKind, FormatTarget } from "./formatKeys";
 import { literalEdit, pastedLink, toggleMark } from "./formatMarks";
+import { PLAIN_CONTEXT, parseMessage } from "./markdown";
 import type { MarkId, TextEdit } from "./formatMarks";
 
 type BarControl = {
@@ -182,7 +183,7 @@ export function pasteLink(field: FormatTarget, kind: FieldKind, text: string, st
 }
 
 export function pasteLiteral(field: FormatTarget, kind: FieldKind, text: string, start: number, end: number): void {
-  if (!applyEdit(field, literalEdit(start, end, text))) {
+  if (!applyEdit(field, literalEdit(start, end, text, (content) => parseMessage(content, PLAIN_CONTEXT)))) {
     refuse(field, kind);
     return;
   }
