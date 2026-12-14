@@ -16,6 +16,7 @@ use rcord_proto::instance_ai::InstanceAiSettings;
 use rcord_proto::Permissions;
 use rcord_server::ai::{AiClient, AiLimits};
 use rcord_server::config::Config;
+use rcord_server::online_alerts::{AlertBook, AlertTiming};
 use rcord_server::push::{public_point, random_secret};
 use rcord_server::state::AppState;
 use rcord_server::storage::unfurl::{Network, Outbound};
@@ -257,6 +258,11 @@ async fn spawn_server_with(label: &str, push: Option<SocketAddr>) -> TestServer 
             "push.example.test",
             address,
         )])));
+        state.online_alerts = Arc::new(AlertBook::new(AlertTiming {
+            cooldown: Duration::ZERO,
+            grace: Duration::ZERO,
+            startup_quiet: Duration::ZERO,
+        }));
     }
     *state.ids.lock().await = SnowflakeGenerator::new(worker);
     let app = rcord_server::app::router(state.clone());
@@ -1081,14 +1087,56 @@ enum Loss {
     Kick,
     Permission,
     Block,
+    Blocks,
+    LeaveGroup,
+    RemovedFromGroup,
+}
+
+async fn befriend(server: &ChessServer, asker: &Player, friend: &Player) {
+    let (status, asked) = server
+        .post(
+            "/friends",
+            asker,
+            json!({ "user_id": friend.id.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "friend request: {asked}");
+    let (status, accepted) = server
+        .call(Method::PUT, &format!("/friends/{}", asker.id), friend, None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "friend accept: {accepted}");
 }
 
 async fn a_follower_stops_hearing_after(loss: Loss) {
     let log = scratch_log(&format!("fixa-loss-{loss:?}"));
     let server = spawn_chess(Some(engine("slow:700", &log).await)).await;
     let carol = server.register("carol").await;
-    let (alice, _bob, mut alice_ws, _bob_ws, guild_id, channel_id, result_id) =
+    let (alice, bob, mut alice_ws, _bob_ws, guild_id, channel_id, played) =
         chess_table(&server, "alice", "bob", &[&carol]).await;
+    let group = match loss {
+        Loss::LeaveGroup | Loss::RemovedFromGroup => {
+            befriend(&server, &alice, &bob).await;
+            befriend(&server, &alice, &carol).await;
+            let (status, opened) = server
+                .post(
+                    "/dms",
+                    &alice,
+                    json!({ "recipient_ids": [bob.id.to_string(), carol.id.to_string()] }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{opened}");
+            opened["id"].snowflake()
+        }
+        _ => None,
+    };
+    let result_id = match group {
+        Some(group_id) => {
+            server
+                .archive_copy(played, raw_id(played) + 1, group_id, None)
+                .await
+        }
+        None => played,
+    };
     let mut carol_ws = server.connect(&carol).await;
     let (status, launched) = server.review(result_id, &alice, json!({})).await;
     assert_eq!(status, StatusCode::OK, "{launched}");
@@ -1150,6 +1198,38 @@ async fn a_follower_stops_hearing_after(loss: Loss) {
                 )
                 .await
         }
+        Loss::Blocks => {
+            server
+                .call(
+                    Method::PUT,
+                    &format!("/friends/{}/block", alice.id),
+                    &carol,
+                    None,
+                )
+                .await
+        }
+        Loss::LeaveGroup => {
+            let group_id = group.expect("group conversation");
+            server
+                .call(
+                    Method::DELETE,
+                    &format!("/dms/{group_id}/recipients/@me"),
+                    &carol,
+                    None,
+                )
+                .await
+        }
+        Loss::RemovedFromGroup => {
+            let group_id = group.expect("group conversation");
+            server
+                .call(
+                    Method::DELETE,
+                    &format!("/dms/{group_id}/recipients/{}", carol.id),
+                    &alice,
+                    None,
+                )
+                .await
+        }
     };
     assert!(status.is_success(), "{loss:?}: {changed}");
     let ready = alice_ws.review_settled(result_id).await;
@@ -1184,6 +1264,21 @@ async fn a_follower_who_loses_the_channel_stops_hearing_the_review() {
 #[tokio::test]
 async fn a_follower_blocked_by_a_player_stops_hearing_the_review() {
     a_follower_stops_hearing_after(Loss::Block).await;
+}
+
+#[tokio::test]
+async fn a_follower_who_blocks_a_player_stops_hearing_the_review() {
+    a_follower_stops_hearing_after(Loss::Blocks).await;
+}
+
+#[tokio::test]
+async fn a_follower_who_leaves_the_group_stops_hearing_the_review() {
+    a_follower_stops_hearing_after(Loss::LeaveGroup).await;
+}
+
+#[tokio::test]
+async fn a_follower_removed_from_the_group_stops_hearing_the_review() {
+    a_follower_stops_hearing_after(Loss::RemovedFromGroup).await;
 }
 
 #[tokio::test]
@@ -1385,6 +1480,112 @@ async fn the_streamer_mode_follows_the_account_across_sessions_and_into_push() {
     let plain = decrypt(&pushes[1], &secret, &auth);
     assert_eq!(plain["title"], "alice_stream");
     assert_eq!(plain["body"], "Fin du live, on se voit demain");
+    assert!(plain.get("silent").is_none(), "{plain}");
+    server.cleanup().await;
+}
+
+async fn subscribe_push(
+    server: &TestServer,
+    account: &Account,
+    name: &str,
+) -> (SecretKey, [u8; 16]) {
+    let secret = random_secret();
+    let auth = [9u8; 16];
+    let (status, subscribed) = server
+        .post(
+            "/push/subscribe",
+            account,
+            json!({
+                "endpoint": format!("https://push.example.test/push/{name}"),
+                "keys": {
+                    "p256dh": encode_base64url(&public_point(&secret)),
+                    "auth": encode_base64url(&auth)
+                }
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{subscribed}");
+    (secret, auth)
+}
+
+async fn arrive_and_leave(server: &TestServer, account: &Account) {
+    let mut session = connect_as(server, account).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let _ = session.close(None).await;
+    offline(account.id).await;
+}
+
+#[tokio::test]
+async fn a_friend_online_push_follows_the_streamer_mode() {
+    let (inbox, address) = push_service().await;
+    let server = spawn_server_with("streameralert", Some(address)).await;
+    let alice = server.register("alice_alert").await;
+    let bob = server.register("bob_alert").await;
+    let (status, asked) = server
+        .post("/friends", &alice, json!({ "user_id": bob.id.to_string() }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{asked}");
+    let (status, accepted) = server
+        .call(Method::PUT, &format!("/friends/{}", alice.id), &bob, None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{accepted}");
+    let (secret, auth) = subscribe_push(&server, &bob, "bob-alert").await;
+    let (status, watched) = server
+        .call(
+            Method::PUT,
+            &format!("/users/@me/online-alerts/{}", alice.id),
+            &bob,
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{watched}");
+
+    let mut mode: Value = serde_json::from_str(STREAMING).expect("streamer json");
+    let (status, _) = server
+        .patch(
+            "/users/@me/settings",
+            &bob,
+            json!({ "ui": { "streamer_mode": mode } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    arrive_and_leave(&server, &alice).await;
+    let pushes = pushes_after(&inbox, 0).await.expect("a veiled alert");
+    let veiled = decrypt(&pushes[0], &secret, &auth);
+    assert_eq!(veiled["title"], "rcord", "{veiled}");
+    assert_eq!(veiled["body"], "Un de vos amis vient de se connecter.");
+    assert_eq!(veiled["silent"], true);
+    assert_eq!(veiled["tag"], format!("friend-online-{}", alice.id));
+    assert!(!veiled.to_string().contains("alice_alert"), "{veiled}");
+
+    mode["mute_notifications"] = json!(true);
+    let (status, _) = server
+        .patch(
+            "/users/@me/settings",
+            &bob,
+            json!({ "ui": { "streamer_mode": mode } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    arrive_and_leave(&server, &alice).await;
+    assert!(
+        pushes_after(&inbox, 1).await.is_none(),
+        "an alert muted by the streamer mode sends no push"
+    );
+
+    mode["enabled"] = json!(false);
+    let (status, _) = server
+        .patch(
+            "/users/@me/settings",
+            &bob,
+            json!({ "ui": { "streamer_mode": mode } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    arrive_and_leave(&server, &alice).await;
+    let pushes = pushes_after(&inbox, 1).await.expect("a plain alert");
+    let plain = decrypt(&pushes[1], &secret, &auth);
+    assert_eq!(plain["title"], "alice_alert est en ligne", "{plain}");
     assert!(plain.get("silent").is_none(), "{plain}");
     server.cleanup().await;
 }

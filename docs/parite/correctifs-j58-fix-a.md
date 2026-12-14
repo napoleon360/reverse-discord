@@ -36,6 +36,7 @@ Fiche de référence des sept correctifs de J58-fix-a (conversations secrètes, 
 | 2.4 | Mention dans une adresse ou le texte d’un lien masqué | jamais une mention | adapté à rcord : règle propre à rcord (ce que l’écran montre), aucune source Discord trouvée pour ces cas |
 | 2.5 | Serveur, interface et robots d’accord | une seule table de cas, `docs/protocol/mentions-cases.json`, lue par les tests du serveur, de l’interface et de Nex | adapté à rcord : garantie testée, absente de la documentation de Discord |
 | 2.6 | Durée d’analyse | linéaire en la taille du message | adapté à rcord |
+| 2.7 | Mention échappée reprise par un robot, collée en texte brut ou envoyée par `/me` et `/spoiler` | reste échappée : la barre oblique ajoutée tient compte de celles qui précèdent déjà `@` (`\\@everyone` est une barre oblique suivie d’une mention) | adapté à rcord : règle propre à rcord, Discord ne documente pas ces chemins |
 
 ## 3. Markdown
 
@@ -56,7 +57,7 @@ Fiche de référence des sept correctifs de J58-fix-a (conversations secrètes, 
 
 | # | Référence | rcord | Marque |
 | --- | --- | --- | --- |
-| 5.1 | Discord ne documente pas ses pannes d’IA | une rafale est abandonnée après trois échecs de suite, toutes causes confondues ; une réussite remet le compte à zéro ; une IA occupée ne compte pas | adapté à rcord : IA locale de l’instance, qui peut tomber |
+| 5.1 | Discord ne documente pas ses pannes d’IA | une rafale est abandonnée après trois échecs de suite (statut, délai, connexion refusée, dans n’importe quel ordre), dès le premier coup pour une réponse hors format (section 8, décision 9) ; une réussite remet le compte à zéro ; une IA occupée ne compte pas | adapté à rcord : IA locale de l’instance, qui peut tomber |
 | 5.2 | Journal | aucun texte de message ni réponse de l’IA dans le journal | adapté à rcord |
 
 ## 6. Mode streamer
@@ -65,7 +66,7 @@ Fiche de référence des sept correctifs de J58-fix-a (conversations secrètes, 
 | --- | --- | --- | --- |
 | 6.1 | Réglage propre à chaque appareil | activation manuelle et quatre effets suivent le compte (toutes les sessions, après F5) ; les détections automatiques restent propres à l’appareil | adapté à rcord, **à valider** : une notification poussée part quand aucun appareil n’est ouvert, le réglage doit donc vivre sur le serveur |
 | 6.2 | Coupe les notifications du bureau | coupe aussi les notifications poussées quand aucune session n’est ouverte | adapté à rcord : Discord ne touche pas aux notifications de l’application mobile |
-| 6.3 | Masque les informations personnelles | une notification poussée devient « rcord », « Nouveau message » | adapté à rcord |
+| 6.3 | Masque les informations personnelles | une notification poussée devient « rcord », « Nouveau message » ; le client, lui, ne voile pas ses notifications locales (il masque seulement les données personnelles de l’écran) | adapté à rcord, **à valider** : plus strict que le client, que le correctif devait suivre à l’identique ; une notification poussée arrive sur un appareil sans session ouverte, souvent un téléphone visible pendant un direct (section 8, décision 6) |
 | 6.4 | Coupe les sons | notification poussée silencieuse (`silent: true`) | adapté à rcord |
 | 6.5 | Activation automatique par OBS ou XSplit | inchangée, propre à l’appareil (bureau) | identique |
 | 6.6 | Valeur invalide | 422, rien ne change, l’interface revient à l’état précédent avec un message en français | adapté à rcord |

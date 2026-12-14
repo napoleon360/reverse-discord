@@ -8,7 +8,7 @@ _SENTINEL = chr(0)
 _USER_TOKEN = re.compile(r"<@!?(\d{1,20})>")
 _ROLE_TOKEN = re.compile(r"<@&(\d{1,20})>")
 _BROADCAST = re.compile(r"@(everyone|here)\b")
-_UNESCAPED_AT = re.compile(r"(?<!\\)@")
+_UNESCAPED_AT = re.compile(r"(?<!\\)((?:\\\\)*)@")
 _PLACEHOLDER = re.compile(_SENTINEL + r"(\d+)" + _SENTINEL)
 
 
@@ -38,6 +38,13 @@ class AllowedMentions:
         return self.users or user_id in self.user_ids
 
 
+def _escaped(text: str, index: int) -> bool:
+    run = 0
+    while run < index and text[index - run - 1] == "\\":
+        run += 1
+    return run % 2 == 1
+
+
 def neutralize(text: str, allowed: AllowedMentions | None = None, role_names: Mapping[str, str] | None = None, user_names: Mapping[str, str] | None = None) -> str:
     rules = allowed or AllowedMentions.default()
     roles = role_names or {}
@@ -61,13 +68,13 @@ def neutralize(text: str, allowed: AllowedMentions | None = None, role_names: Ma
         return "@" + roles.get(identifier, "role")
 
     def broadcast(match: re.Match[str]) -> str:
-        return keep(match.group(0)) if rules.everyone and (match.start() == 0 or match.string[match.start() - 1] != "\\") else match.group(0)
+        return keep(match.group(0)) if rules.everyone and not _escaped(match.string, match.start()) else match.group(0)
 
     working = text.replace(_SENTINEL, "")
     working = _USER_TOKEN.sub(user, working)
     working = _ROLE_TOKEN.sub(role, working)
     working = _BROADCAST.sub(broadcast, working)
-    working = _UNESCAPED_AT.sub(lambda _match: "\\@", working)
+    working = _UNESCAPED_AT.sub(lambda match: match.group(1) + "\\@", working)
     return _PLACEHOLDER.sub(lambda match: kept[int(match.group(1))], working)
 
 

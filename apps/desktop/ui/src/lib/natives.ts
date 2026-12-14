@@ -82,7 +82,7 @@ export const NATIVE_NAMES: readonly string[] = NATIVE_COMMANDS.flatMap((command)
 
 const NAME_PATTERN = /^\/([a-z]{0,32})$/;
 const COMMAND_PATTERN = /^\/([a-z]{1,32})(?:\s+([\s\S]*))?$/i;
-const MARKDOWN_SPECIALS = /[\\*_~|`]/g;
+const MARKDOWN_SPECIALS = /(\\+(?=<?[@#]))|[\\*_~|`]/g;
 const DURATION_PART = /(\d{1,6})\s*(secondes|seconde|secs|sec|s|minutes|minute|mins|min|m|heures|heure|h|jours|jour|j|d|semaines|semaine|sem|w)/gy;
 const UNIT_SECS: Readonly<Record<string, number>> = {
   s: 1,
@@ -179,7 +179,7 @@ export function allowedInSecret(name: NativeName): boolean {
 }
 
 export function escapeInline(text: string): string {
-  return text.replace(MARKDOWN_SPECIALS, (found) => `\\${found}`);
+  return text.replace(MARKDOWN_SPECIALS, (found: string, run: string | undefined) => (run === undefined ? `\\${found}` : found));
 }
 
 export function chatText(name: NativeName, args: string): { ok: true; content: string } | { ok: false; error: string } {

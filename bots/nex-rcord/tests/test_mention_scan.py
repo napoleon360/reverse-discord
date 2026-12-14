@@ -7,6 +7,7 @@ from typing import Any, cast
 
 from nex_rcord.core.automod import mention_count
 from nex_rcord.core.mention_scan import live_mentions, valid_http_url
+from nex_rcord.core.mentions import AllowedMentions, neutralize
 
 PROTOCOL = Path(__file__).resolve().parents[3] / "docs" / "protocol"
 
@@ -21,6 +22,17 @@ def label(token: str) -> str:
     if token.startswith("<@"):
         return f"u:{token[2:-1]}"
     return token[1:]
+
+
+def open_ats(text: str) -> list[int]:
+    found: list[int] = []
+    for index, char in enumerate(text):
+        run = 0
+        while char == "@" and run < index and text[index - run - 1] == "\\":
+            run += 1
+        if char == "@" and run % 2 == 0:
+            found.append(index)
+    return found
 
 
 class SharedMentionTableTests(unittest.TestCase):
@@ -50,6 +62,23 @@ class SharedMentionTableTests(unittest.TestCase):
             self.assertTrue(valid_http_url(good), good)
         for bad in ("https://[", "https://a:b", "https://exemple.fr:99999", "https://1.2.3.999", "ftp://exemple.fr", "https://a@"):
             self.assertFalse(valid_http_url(bad), bad)
+
+    def test_text_cleaned_for_nobody_holds_no_live_mention_whatever_the_backslashes(self) -> None:
+        table = cast(dict[str, Any], load("mentions-cases.json"))
+        users = {cast(str, entry["id"]): cast(str, entry["username"]) for entry in table["directory"]["users"]}
+        roles = {cast(str, entry["id"]): cast(str, entry["name"]) for entry in table["directory"]["roles"]}
+        texts = [cast(str, case[key]) for case in table["cases"] for key in ("typed", "stored")]
+        texts += [cast(str, entry["text"]) for entry in cast(list[dict[str, Any]], load("mentions-corpus.json"))]
+        texts += ["\\" * slashes + tail for slashes in range(6) for tail in ("@everyone", "@here", "<@11>", "<@&20>", "@bob", "<@&1>")]
+        for text in texts:
+            cleaned = neutralize(text, AllowedMentions.nobody(), roles, users)
+            self.assertEqual([entry for entry in live_mentions(cleaned) if not entry.startswith("c:")], [], f"{text!r} -> {cleaned!r}")
+            self.assertEqual(open_ats(cleaned), [], f"{text!r} -> {cleaned!r}")
+
+    def test_an_allowed_broadcast_after_an_escaped_backslash_stays_live(self) -> None:
+        self.assertEqual(live_mentions(neutralize("\\\\@everyone", AllowedMentions(everyone=True))), ["everyone"])
+        self.assertEqual(live_mentions(neutralize("\\@everyone", AllowedMentions(everyone=True))), [])
+        self.assertEqual(neutralize("\\\\@here", AllowedMentions.nobody()), "\\\\\\@here")
 
 
 if __name__ == "__main__":

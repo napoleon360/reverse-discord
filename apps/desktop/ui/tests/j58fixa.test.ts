@@ -7,6 +7,8 @@ import type { MarkdownContext, MentionLabel, TokenLabels } from "../src/lib/mark
 import { messageLoads } from "../src/lib/activityState.ts";
 import type { InviteRules } from "../src/lib/activityState.ts";
 import { inviteCodeOf, inviteCodesIn } from "../src/lib/invites.ts";
+import { literalText } from "../src/lib/formatMarks.ts";
+import { chatText } from "../src/lib/natives.ts";
 import { DEFAULT_STREAMER } from "../src/lib/streamerMode.ts";
 import { readStreamerSync, streamerSync, syncedPrefs } from "../src/lib/streamerSync.ts";
 
@@ -302,6 +304,33 @@ test("the shared mention corpus is what the renderer shows today", () => {
   assert.ok(expected.filter((entry) => entry.live.length > 0).length > 500);
 });
 
+test("text pasted as is shows no mention whatever the backslashes before it", () => {
+  const pasted = [
+    ...TABLE.cases.flatMap((entry) => [entry.typed, entry.stored]),
+    ...[0, 1, 2, 3, 4, 5].flatMap((slashes) =>
+      ["@everyone", "@here", "<@11>", "<@&20>", "<@&1>", "<#5>", "<@everyone>"].map((tail) => "\\".repeat(slashes) + tail),
+    ),
+  ];
+  for (const raw of pasted) {
+    const literal = literalText(raw);
+    assert.deepEqual(shownIn(literal, EVERYTHING_KNOWN), [], `${JSON.stringify(raw)} -> ${JSON.stringify(literal)}`);
+  }
+});
+
+test("/me and /spoiler keep a backslash typed before a mention as it was typed", () => {
+  for (const slashes of [0, 1, 2, 3, 4, 5]) {
+    for (const tail of ["@everyone", "@here", "<@11>", "<@&20>", "<#5>", "<@everyone>"]) {
+      const raw = `salut ${"\\".repeat(slashes)}${tail} !`;
+      for (const name of ["me", "spoiler"] as const) {
+        const sent = chatText(name, raw);
+        assert.ok(sent.ok, raw);
+        assert.deepEqual(shownIn(sent.content, EVERYTHING_KNOWN), shownIn(raw, EVERYTHING_KNOWN), `/${name} ${JSON.stringify(raw)} -> ${JSON.stringify(sent.content)}`);
+      }
+    }
+  }
+  assert.deepEqual(chatText("me", "lève *la* main"), { ok: true, content: "_lève \\*la\\* main_" });
+});
+
 const SERVER = "https://chat.exemple.fr";
 const RULES: InviteRules = {
   codesIn: (text) => inviteCodesIn(text, SERVER),
@@ -369,9 +398,15 @@ test("every card, preview and inline image of a message goes through the sealed 
   assert.match(store, /if \("encrypted" in message && message\.encrypted\) \{\n {4}return "🔒 Message chiffré";/, "local notifications and excerpts never read the decrypted text");
 });
 
-test("a quoted secret reply keeps its text and loads nothing", () => {
+test("a quoted secret reply shows the lock excerpt as plain text and loads nothing", () => {
+  const conversation = component("../src/components/DmConversation.svelte");
+  assert.match(conversation, /content: messageExcerpt\(\$app, target\),/, "the quoted message goes through messageExcerpt, which answers « 🔒 Message chiffré » for a secret message");
+  assert.match(conversation, /\n {4}\{reply\}\n/, "the excerpt reaches the message as its reply");
+  const message = component("../src/components/RichMessage.svelte");
+  assert.match(message, /<span class="reply-excerpt">\{plainExcerpt\(reply\.content\)\}<\/span>/, "the quoted excerpt is shown as text, never rendered");
   const quoted = current.plainExcerpt("<:fete:612345678901234567> rcord://review/712345678901234567 https://exemple.fr/x");
   assert.ok(quoted.includes(":fete:") && quoted.includes("rcord://review/712345678901234567"), quoted);
+  assert.equal(current.plainExcerpt("🔒 Message chiffré"), "🔒 Message chiffré");
 });
 
 test("the personal review cap is explained in French and lets you relaunch", () => {
