@@ -118,6 +118,14 @@ pub async fn launch(
     Ok(Json(progress))
 }
 
+async fn with_current_names(state: &AppState, result: &GameResult, report: &mut ChessReport) {
+    let names = player_names(state, &result.summary).await;
+    if let Some(parts) = chess::pgn_parts(&result.summary, &names) {
+        report.white.name = parts.headers.white;
+        report.black.name = parts.headers.black;
+    }
+}
+
 pub async fn read(
     State(state): State<AppState>,
     user: AuthUser,
@@ -126,7 +134,10 @@ pub async fn read(
     read_throttle(&state, user.id)?;
     let result = reachable(&state, result_id, user.id).await?;
     let progress = progress_of(&state, result.result_id, user.id).await?;
-    let report = report_of(&state, result.result_id).await?;
+    let mut report = report_of(&state, result.result_id).await?;
+    if let Some(report) = report.as_mut() {
+        with_current_names(&state, &result, report).await;
+    }
     Ok(Json(ChessReviewState { progress, report }))
 }
 

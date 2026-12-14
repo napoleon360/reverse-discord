@@ -1821,6 +1821,8 @@ J58-HS-b (14 décembre 2026) :
 - Motifs tactiques heuristiques (échange statique simplifié, clouages et enfilades des seules pièces à longue portée, fourchettes sur la position d’arrivée) ; la performance estimée n’est pas étalonnée.
 - Table ECO courte (721 lignes) : une partie sort de la théorie plus tôt que dans l’arbre complet de Lichess ; une partie partie d’une position personnalisée n’a ni ouverture ni théorie.
 - Une fiche de score sans coups gardés (partie non annoncée, historique de plus de 48 Kio) ne peut pas recevoir de bilan (`40144`).
+- Un joueur dont le compte est supprimé apparaît sous son nom de tombe (`deleted:<id>`) dans un bilan recalculé, comme dans l’export PGN de J53a ; son ancien bilan est effacé avec le compte.
+- Libellés français des codes `40144` et `40145` dans le client (`CODE_FAILURES` de `store.ts`) : à poser avec l’écran, en J58-HS-c.
 
 Premier audit de J58-HS-a (14 décembre 2026), écarts de finition non corrigés :
 

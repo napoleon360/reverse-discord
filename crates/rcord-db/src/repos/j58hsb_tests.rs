@@ -1,4 +1,5 @@
 use super::chess_reviews::{self, Finished, Queued};
+use super::instance;
 use crate::Db;
 use rcord_proto::chess_review::{
     ChessReviewProfile, ChessReviewStatus, CHESS_REVIEW_ALGORITHM, CHESS_REVIEW_INTERRUPTED,
@@ -350,5 +351,52 @@ async fn the_schema_refuses_orphans_bad_statuses_and_oversized_payloads() {
     assert_eq!(
         count(pool, "SELECT COUNT(*) FROM chess_game_reviews").await,
         0
+    );
+}
+
+#[tokio::test]
+async fn deleting_a_seated_player_erases_the_reviews_that_name_them_and_only_those() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    sqlx::raw_sql(
+        "UPDATE activity_results SET summary = '{\"kind\":\"chess\",\"seats\":[\"1\",\"2\"]}' WHERE id = 500;
+         UPDATE activity_results SET summary = '{\"kind\":\"chess\",\"seats\":[\"1\",\"3\"]}' WHERE id = 501;
+         INSERT INTO activity_results (id, session_id, activity_id, channel_id, guild_id, summary, created_at)
+             VALUES (502, 92, 'rcord:chess', 20, 10, '{\"kind\":\"chess\",\"seats\":\"2\"}', 1002);",
+    )
+    .execute(pool)
+    .await
+    .expect("seats");
+    let odd = Snowflake::from_u64(502);
+    for result_id in [GAME, OTHER, odd] {
+        chess_reviews::queue(pool, &queued(result_id, ChessReviewProfile::Quick, 14, NOW))
+            .await
+            .expect("queued");
+    }
+    let deletion = instance::delete_account(
+        pool,
+        Snowflake::from_u64(2),
+        "deleted:2",
+        "Utilisateur supprimé",
+        NOW,
+    )
+    .await
+    .expect("deletion");
+    assert!(matches!(deletion, instance::AccountDeletion::Deleted(_)));
+    assert!(chess_reviews::stored(pool, GAME)
+        .await
+        .expect("read")
+        .is_none());
+    assert!(chess_reviews::stored(pool, OTHER)
+        .await
+        .expect("read")
+        .is_some());
+    assert!(chess_reviews::stored(pool, odd)
+        .await
+        .expect("read")
+        .is_some());
+    assert_eq!(
+        count(pool, "SELECT COUNT(*) FROM activity_results").await,
+        3
     );
 }

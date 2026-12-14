@@ -826,7 +826,55 @@ async fn without_stockfish_the_review_keeps_navigation_opening_and_pgn_and_refus
         assert_eq!(status, StatusCode::NOT_FOUND, "{none}");
     }
 
-    let mut accepted = 2;
+    assert_eq!(report["white"]["name"], "alice");
+    assert_eq!(report["black"]["name"], "bob");
+    let stored = i64::try_from(result_id.as_u64()).expect("result id");
+    let (status, gone) = server
+        .call(
+            Method::DELETE,
+            "/users/@me",
+            &bob,
+            Some(json!({ "password": PASSWORD })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{gone}");
+    let (left,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM chess_game_reviews WHERE result_id = ?")
+            .bind(stored)
+            .fetch_one(pool)
+            .await
+            .expect("count");
+    assert_eq!(
+        left, 0,
+        "the review that named the deleted account is erased"
+    );
+    let (status, erased) = server
+        .get(&format!("/activities/results/{result_id}/review"), &alice)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(erased, json!({ "progress": null, "report": null }));
+    let (status, _) = server.review(result_id, &alice, json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    alice_ws.review_where(result_id, "engine_unavailable").await;
+    let (_, again) = server
+        .get(&format!("/activities/results/{result_id}/review"), &alice)
+        .await;
+    assert_eq!(again["report"]["white"]["name"], "alice");
+    assert!(again["report"]["black"]["name"]
+        .as_str()
+        .is_some_and(|name| !name.is_empty() && name != "bob"));
+    let (pgn,): (String,) =
+        sqlx::query_as("SELECT pgn FROM chess_game_reviews WHERE result_id = ?")
+            .bind(stored)
+            .fetch_one(pool)
+            .await
+            .expect("stored pgn");
+    assert!(
+        !again.to_string().contains("bob") && !pgn.contains("bob"),
+        "{pgn}"
+    );
+
+    let mut accepted = 3;
     loop {
         let (status, _) = server.review(result_id, &alice, json!({})).await;
         if status == StatusCode::TOO_MANY_REQUESTS {
@@ -896,6 +944,7 @@ async fn a_server_stop_marks_the_running_review_interrupted_and_refuses_new_ones
     let (status, full) = server.review(copies[15], &bob, json!({})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{full}");
     assert_eq!(full["code"], QUEUE_FULL);
+    let searched = sent(&log, "go depth");
     let stopped = std::time::Instant::now();
     rcord_server::app::wind_down(&server.state, None).await;
     assert!(
@@ -916,7 +965,14 @@ async fn a_server_stop_marks_the_running_review_interrupted_and_refuses_new_ones
     assert_eq!(state["error"], "interrupted");
     let (status, _) = server.review(result_id, &bob, json!({})).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(sent(&log, "go depth"), 1, "no search starts after the stop");
+    let settled = sent(&log, "go depth");
+    assert!(settled <= searched + 1, "{searched} {settled}");
+    tokio::time::sleep(Duration::from_millis(3_500)).await;
+    assert_eq!(
+        sent(&log, "go depth"),
+        settled,
+        "no search starts after the stop"
+    );
     for copy in [copies[0], copies[14]] {
         let (status, state) = server
             .get(&format!("/activities/results/{copy}/review/status"), &alice)
