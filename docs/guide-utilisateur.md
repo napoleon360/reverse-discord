@@ -185,6 +185,8 @@ Aucun HTML n’est interprété. Un lien affiche une carte avec l’hôte et le 
 
 `@` propose les membres et les rôles (Flèches puis Entrée ou Tab), plus `@everyone` (« Notifier tous les membres du salon ») et `@here` (« Notifier les membres connectés »). `#` propose les salons. Le serveur résout les mentions : une mention devient une pastille au nom et à la couleur du rôle, et elle reste juste si la personne change de nom. `@everyone` et `@here` exigent la permission « Mentionner @everyone et @here ».
 
+Pour écrire une mention sans prévenir personne, placez une barre oblique inverse devant : `\@everyone`, `\@here`, `\@nom` ou `\<@identifiant>` s’affichent tels quels et ne notifient personne (depuis J58-fix-a, le serveur suit exactement ce que montre l’écran). Une mention écrite dans du code, dans une adresse web ou dans le texte d’un lien masqué ne notifie pas non plus.
+
 ### Agir sur un message
 
 Survolez un message pour afficher sa barre d’actions en icônes :
@@ -426,6 +428,8 @@ Toutes les listes déroulantes sont propres à rcord : Flèches, Début, Fin, Pa
 ### Mode Streamer (J25)
 
 Paramètres → « Mode Streamer » : activé à la main, ou automatiquement pendant un partage d’écran et, dans l’application de bureau, dès qu’OBS, Streamlabs, XSplit, Twitch Studio ou PRISM est ouvert (vérification toutes les 15 secondes). Il floute les liens et codes d’invitation et les informations personnelles (adresses des sessions, adresse du serveur, secret et codes de double authentification), coupe les notifications et les sons ; chaque effet se désactive séparément.
+
+Depuis J58-fix-a, l’activation manuelle (« Activer le mode streamer ») et les quatre effets (« Masquer les liens et codes d’invitation », « Masquer les informations personnelles », « Couper les notifications du bureau », « Couper les sons ») suivent votre compte : les changer sur un appareil les applique aussitôt sur vos autres sessions, et ils restent après un rechargement. Ils s’appliquent aussi aux notifications poussées envoyées quand aucune session n’est ouverte : « Couper les notifications du bureau » les supprime, « Masquer les informations personnelles » les réduit à « rcord » et « Nouveau message », « Couper les sons » les rend silencieuses. Les deux activations automatiques (pendant un partage d’écran, quand OBS est ouvert) restent propres à chaque appareil.
 
 ### Personnalisation CSS & Modding local (J25)
 

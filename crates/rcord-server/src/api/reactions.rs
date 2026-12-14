@@ -219,7 +219,7 @@ pub async fn add(
         query.burst,
     )
     .await?;
-    match reactions::add(
+    match reactions::add_counted(
         &state.db.pool,
         Board::Channel,
         message.id,
@@ -229,7 +229,7 @@ pub async fn add(
     )
     .await?
     {
-        AddOutcome::Added => {
+        (AddOutcome::Added, held) => {
             let payload = ReactionEvent {
                 guild_id: access.channel.guild_id,
                 channel_id: access.channel.id,
@@ -244,14 +244,6 @@ pub async fn add(
                 REACTION_ADD,
                 GatewayEvent::payload(&payload),
             ));
-            let held = reactions::kinds_held(
-                &state.db.pool,
-                Board::Channel,
-                message.id,
-                user.id,
-                &payload.emoji,
-            )
-            .await?;
             if held == 1 {
                 super::automation_engine::reaction_changed(
                     &state,
@@ -263,9 +255,9 @@ pub async fn add(
                 );
             }
         }
-        AddOutcome::AlreadyPresent => {}
-        AddOutcome::TooManyEmojis => return Err(too_many_emojis()),
-        AddOutcome::LimitReached => return Err(limit_reached()),
+        (AddOutcome::AlreadyPresent, _) => {}
+        (AddOutcome::TooManyEmojis, _) => return Err(too_many_emojis()),
+        (AddOutcome::LimitReached, _) => return Err(limit_reached()),
     }
     summary(&state, Board::Channel, message.id, user.id).await
 }
@@ -280,7 +272,7 @@ pub async fn remove(
     throttle_reactions(&state, user.id)?;
     let access = channel_access(&state, channel_id, user.id).await?;
     let message = channel_message(&state, &access.channel, message_id).await?;
-    if !reactions::remove(
+    let Some(held) = reactions::remove_counted(
         &state.db.pool,
         Board::Channel,
         message.id,
@@ -289,9 +281,9 @@ pub async fn remove(
         query.burst,
     )
     .await?
-    {
+    else {
         return Err(AppError::NotFound);
-    }
+    };
     let payload = ReactionEvent {
         guild_id: access.channel.guild_id,
         channel_id: access.channel.id,
@@ -306,14 +298,6 @@ pub async fn remove(
         REACTION_REMOVE,
         GatewayEvent::payload(&payload),
     ));
-    let held = reactions::kinds_held(
-        &state.db.pool,
-        Board::Channel,
-        message.id,
-        user.id,
-        &payload.emoji,
-    )
-    .await?;
     if held == 0 {
         super::automation_engine::reaction_changed(
             &state,

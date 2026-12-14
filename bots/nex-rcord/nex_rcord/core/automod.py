@@ -7,6 +7,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
 from .errors import InvalidArgument
+from .mention_scan import live_mentions
 from .migrations import AUTOMOD_RULES
 
 ACTIONS: tuple[str, ...] = ("delete", "warn", "timeout", "kick")
@@ -89,7 +90,6 @@ _SYMBOLS = {"@": "a", "$": "s", "€": "e", "!": "i", "|": "i", "+": "t", "£": 
 _CUSTOM_EMOJI = re.compile(r"<a?:[A-Za-z0-9_]{1,32}:\d{1,20}>")
 _USER_MENTION = re.compile(r"<@!?(\d{1,20})>")
 _ROLE_MENTION = re.compile(r"<@&(\d{1,20})>")
-_BROADCAST = re.compile(r"@(everyone|here)\b")
 _URL = re.compile(r"\b[a-z][a-z0-9+.-]{1,15}://([^\s/?#<>\"']+)", re.IGNORECASE)
 _WWW = re.compile(r"(?<![\w.@/-])(www\.[^\s/?#<>\"']+)", re.IGNORECASE)
 _INVITE = re.compile(r"(?:\bhttps?://(?P<host>[A-Za-z0-9.-]+(?::\d{1,5})?)/invite/|\brcord://invite/)(?P<code>[A-Za-z0-9_-]{1,64})", re.IGNORECASE)
@@ -207,10 +207,7 @@ def match_words(text: str, patterns: Sequence[WordPattern]) -> WordPattern | Non
 
 
 def mention_count(text: str) -> int:
-    users = set(_USER_MENTION.findall(text))
-    roles = set(_ROLE_MENTION.findall(text))
-    broadcast = set(_BROADCAST.findall(text))
-    return len(users) + len(roles) + len(broadcast)
+    return len({found for found in live_mentions(text) if not found.startswith("c:")})
 
 
 def _visible(text: str) -> str:

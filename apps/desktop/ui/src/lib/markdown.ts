@@ -108,7 +108,9 @@ const HEADING_LINE = /^(#{1,3}) (.*\S.*)$/;
 const SUBTEXT_LINE = /^-# (.*\S.*)$/;
 const FENCE = /```(?:([A-Za-z0-9_+#.-]{1,24})\n)?([\s\S]*?)```/g;
 const CODE_SPAN = /```[\s\S]*?```|`[^`\n]+`/g;
-const URL_PATTERN = /https?:\/\/[^\s<>"'`|]+/y;
+const URL_HEAD = /https?:\/\/[^\s<>"'`|]/y;
+const URL_RUN = /[^\s<>"'`|]*/y;
+const CONTROL_TAIL = /[\u0000-\u001f]$/;
 const USER_TOKEN = /<@(\d{1,20})>/y;
 const ROLE_TOKEN = /<@&(\d{1,20})>/y;
 const CHANNEL_TOKEN = /<#(\d{1,20})>/y;
@@ -126,7 +128,9 @@ const BROADCAST = /@(everyone|here)(?![\p{L}\p{N}_])/uy;
 const USERNAME_RUN = /[\p{L}\p{N}_.~-]{2,32}/uy;
 const QUERY_PATTERN = /^[\p{L}\p{N}_.~-]{0,32}$/u;
 const WORD_CHARACTER = /[\p{L}\p{N}_]/u;
-const TRAILING_PUNCTUATION = /[.,;:!?'")\]]+$/;
+const SPACE = /\s/;
+const MENTION_SHIELD = /[`\\<[]|https?:\/\//;
+const TRAILING = ".,;:!?'\")]";
 const BROADCAST_NAMES: readonly string[] = ["everyone", "here"];
 const MAX_DEPTH = 6;
 const MAX_PREVIEWS = 4;
@@ -170,23 +174,6 @@ function isWordCharacter(character: string | undefined): boolean {
   return character !== undefined && WORD_CHARACTER.test(character);
 }
 
-function trimUrl(candidate: string): string {
-  const trailing = TRAILING_PUNCTUATION.exec(candidate);
-  if (trailing === null) {
-    return candidate;
-  }
-  let url = candidate.slice(0, trailing.index);
-  let unbalanced = url.split("(").length - url.split(")").length;
-  for (const character of trailing[0]) {
-    if (character !== ")" || unbalanced <= 0) {
-      break;
-    }
-    url += character;
-    unbalanced -= 1;
-  }
-  return url;
-}
-
 function registerLink(state: ParseState, href: string): void {
   if (state.links.length >= MAX_PREVIEWS || state.links.some((link) => link.url === href)) {
     return;
@@ -200,17 +187,59 @@ function registerLink(state: ParseState, href: string): void {
   });
 }
 
-function matchLink(source: string, index: number, state: ParseState): Match | null {
+function urlRun(source: string, index: number, memo: Memo): UrlRun {
+  const known = memo.run;
+  if (known !== null && index > known.start && index < known.tail) {
+    return known;
+  }
+  URL_RUN.lastIndex = index;
+  URL_RUN.test(source);
+  const end = URL_RUN.lastIndex;
+  let tail = end;
+  while (tail > index && TRAILING.includes(source[tail - 1])) {
+    tail -= 1;
+  }
+  let closers = 0;
+  while (tail + closers < end && source[tail + closers] === ")") {
+    closers += 1;
+  }
+  const balance = [0];
+  for (let at = index; closers > 0 && at < tail; at += 1) {
+    balance.push(balance[balance.length - 1] + (source[at] === "(" ? 1 : source[at] === ")" ? -1 : 0));
+  }
+  const run = { start: index, tail, closers, balance };
+  memo.run = run;
+  return run;
+}
+
+function linkHref(text: string): string | null {
+  let start = text.indexOf("//") + 2;
+  while (start < text.length && "/\\".includes(text[start])) {
+    start += 1;
+  }
+  let end = start;
+  while (end < text.length && !"/\\?#".includes(text[end])) {
+    end += 1;
+  }
+  const authority = text.slice(0, end);
+  if (end < text.length && !CONTROL_TAIL.test(authority) && safeHttpUrl(authority) === null) {
+    return null;
+  }
+  return safeHttpUrl(text);
+}
+
+function matchLink(source: string, index: number, state: ParseState, memo: Memo): Match | null {
   if (isWordCharacter(source[index - 1])) {
     return null;
   }
-  URL_PATTERN.lastIndex = index;
-  const found = URL_PATTERN.exec(source);
-  if (found === null) {
+  URL_HEAD.lastIndex = index;
+  if (!URL_HEAD.test(source)) {
     return null;
   }
-  const text = trimUrl(found[0]);
-  const href = safeHttpUrl(text);
+  const run = urlRun(source, index, memo);
+  const unbalanced = run.closers && run.balance[run.tail - run.start] - run.balance[index - run.start];
+  const text = source.slice(index, run.tail + Math.min(run.closers, Math.max(unbalanced, 0)));
+  const href = linkHref(text);
   if (href === null) {
     return null;
   }
@@ -351,21 +380,35 @@ function matchBroadcast(source: string, index: number, state: ParseState): Match
   };
 }
 
+type UrlRun = { start: number; tail: number; closers: number; balance: number[] };
+
+type Memo = { known: Map<number, number>; run: UrlRun | null };
+
+function isSpace(character: string | undefined): boolean {
+  return character !== undefined && SPACE.test(character);
+}
+
+function blank(source: string, start: number, end: number): boolean {
+  for (let index = start; index < end; index += 1) {
+    if (!isSpace(source[index])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function validSpan(source: string, start: number, close: number, delimiter: Delimiter): boolean {
-  const inner = source.slice(start, close);
-  if (inner === "") {
+  if (close <= start) {
     return false;
   }
   if (delimiter.kind !== "italic") {
-    return inner.trim() !== "";
+    return !blank(source, start, close);
   }
-  if (/^\s|\s$/.test(inner)) {
+  if (isSpace(source[start]) || isSpace(source[close - 1])) {
     return false;
   }
   if (delimiter.mark === "_") {
-    const before = source[start - 2];
-    const after = source[close + 1];
-    return !isWordCharacter(before) && !isWordCharacter(after);
+    return !isWordCharacter(source[start - 2]) && !isWordCharacter(source[close + 1]);
   }
   return true;
 }
@@ -374,13 +417,19 @@ function trialParse(source: string, start: number, end: number, state: ParseStat
   return parseInline(source.slice(start, end), { ...state, links: [], spoilers: 0 }, depth + 1);
 }
 
-function boldClose(source: string, start: number, state: ParseState, depth: number): number {
-  const close = source.indexOf("**", start);
-  if (close === -1 || source[close + 2] !== "*" || source[close + 3] === "*" || depth + 1 >= MAX_DEPTH) {
-    return close;
+function boldClose(source: string, start: number, state: ParseState, depth: number, memo: Memo, base: number): number {
+  const key = start * 2 + depth - base;
+  const known = memo.known.get(key);
+  if (known !== undefined) {
+    return known;
   }
-  const trial = trialParse(source, start, close + 1, state, depth);
-  return trial[trial.length - 1]?.kind === "italic" ? close + 1 : close;
+  let close = source.indexOf("**", start);
+  if (close !== -1 && source[close + 2] === "*" && source[close + 3] !== "*" && depth + 1 < MAX_DEPTH) {
+    const trial = trialParse(source, start, close + 1, state, depth);
+    close = trial[trial.length - 1]?.kind === "italic" ? close + 1 : close;
+  }
+  memo.known.set(key, close);
+  return close;
 }
 
 function leavesStar(source: string, start: number, close: number, state: ParseState, depth: number): boolean {
@@ -388,32 +437,49 @@ function leavesStar(source: string, start: number, close: number, state: ParseSt
   return first?.kind === "text" && first.text.startsWith("*");
 }
 
-function italicClose(source: string, start: number, state: ParseState, depth: number): number {
+function boldChain(source: string, from: number, state: ParseState, depth: number, memo: Memo): number {
+  const walked: number[] = [];
+  let found = -1;
+  let at = from;
+  for (;;) {
+    const known = memo.known.get(-1 - at);
+    if (known !== undefined) {
+      found = known;
+      break;
+    }
+    walked.push(at);
+    if (!source.startsWith("**", at)) {
+      found = at;
+      break;
+    }
+    const close = boldClose(source, at + 2, state, depth + 1, memo, depth);
+    const next = close === -1 || blank(source, at + 2, close) ? -1 : source.indexOf("*", close + 2);
+    if (next === -1) {
+      break;
+    }
+    at = next;
+  }
+  for (const position of walked) {
+    memo.known.set(-1 - position, found);
+  }
+  return found;
+}
+
+function italicClose(source: string, start: number, state: ParseState, depth: number, memo: Memo): number {
   const naive = source.indexOf("*", start);
   if (naive === -1 || source[naive + 1] !== "*" || validSpan(source, start, naive, STAR_ITALIC)) {
     return naive;
   }
-  let from = naive;
-  while (source.startsWith("**", from)) {
-    const close = boldClose(source, from + 2, state, depth + 1);
-    if (close === -1 || source.slice(from + 2, close).trim() === "") {
-      return naive;
-    }
-    const next = source.indexOf("*", close + 2);
-    if (next === -1) {
-      return naive;
-    }
-    from = next;
-  }
-  return from;
+  const chained = boldChain(source, naive, state, depth, memo);
+  return chained === -1 ? naive : chained;
 }
 
-function closingIndex(source: string, start: number, delimiter: Delimiter, state: ParseState, depth: number): number {
+function closingIndex(source: string, start: number, delimiter: Delimiter, state: ParseState, depth: number, memo: Memo): number {
   if (delimiter.mark === "**") {
-    return boldClose(source, start, state, depth);
+    return boldClose(source, start, state, depth, memo, depth);
   }
   if (delimiter === STAR_ITALIC) {
-    return italicClose(source, start, state, depth);
+    return italicClose(source, start, state, depth, memo);
   }
   return source.indexOf(delimiter.mark, start);
 }
@@ -428,9 +494,9 @@ function wrapped(delimiter: Delimiter, source: string, start: number, close: num
   return { node: { kind: delimiter.kind, children }, end };
 }
 
-function italicOverBold(source: string, index: number, boldEnd: number, state: ParseState, depth: number): Match | null {
+function italicOverBold(source: string, index: number, boldEnd: number, state: ParseState, depth: number, memo: Memo): Match | null {
   const start = index + 1;
-  const close = italicClose(source, start, state, depth);
+  const close = italicClose(source, start, state, depth, memo);
   if (close === -1 || close + 1 <= boldEnd || !validSpan(source, start, close, STAR_ITALIC)) {
     return null;
   }
@@ -442,18 +508,19 @@ function matchDelimiter(
   index: number,
   state: ParseState,
   depth: number,
+  memo: Memo,
 ): Match | null {
   for (const delimiter of DELIMITERS) {
     if (!source.startsWith(delimiter.mark, index)) {
       continue;
     }
     const start = index + delimiter.mark.length;
-    const close = closingIndex(source, start, delimiter, state, depth);
+    const close = closingIndex(source, start, delimiter, state, depth, memo);
     if (close === -1 || !validSpan(source, start, close, delimiter)) {
       continue;
     }
     if (delimiter.mark === "**" && source[start] === "*" && leavesStar(source, start, close, state, depth)) {
-      const wider = italicOverBold(source, index, close + 2, state, depth);
+      const wider = italicOverBold(source, index, close + 2, state, depth, memo);
       if (wider !== null) {
         return wider;
       }
@@ -471,13 +538,13 @@ function matchCode(source: string, index: number): Match | null {
   return { node: { kind: "code", text: source.slice(index + 1, close) }, end: close + 1 };
 }
 
-function matchAt(source: string, index: number, state: ParseState, depth: number): Match | null {
+function matchAt(source: string, index: number, state: ParseState, depth: number, memo: Memo): Match | null {
   const character = source[index];
   if (character === "`") {
     return matchCode(source, index);
   }
   if (character === "h") {
-    return matchLink(source, index, state);
+    return matchLink(source, index, state, memo);
   }
   if (character === "<") {
     return matchToken(source, index, state);
@@ -489,13 +556,14 @@ function matchAt(source: string, index: number, state: ParseState, depth: number
     return matchBroadcast(source, index, state);
   }
   if (depth < MAX_DEPTH && "*_~|".includes(character)) {
-    return matchDelimiter(source, index, state, depth);
+    return matchDelimiter(source, index, state, depth, memo);
   }
   return null;
 }
 
 function parseInline(source: string, state: ParseState, depth: number): InlineNode[] {
   const nodes: InlineNode[] = [];
+  const memo: Memo = { known: new Map(), run: null };
   let buffer = "";
   let index = 0;
   while (index < source.length) {
@@ -506,7 +574,7 @@ function parseInline(source: string, state: ParseState, depth: number): InlineNo
       index += 2;
       continue;
     }
-    const matched = matchAt(source, index, state, depth);
+    const matched = matchAt(source, index, state, depth, memo);
     if (matched === null) {
       buffer += character;
       index += 1;
@@ -768,7 +836,7 @@ function namedMention(
       return { token: `<@${id}>`, end: index + 1 + name.length };
     }
     const last = name[name.length - 1];
-    if (last !== "." && last !== "-" && last !== "_" && last !== "~") {
+    if (last !== "." && last !== "-" && last !== "~") {
       return null;
     }
     name = name.slice(0, -1);
@@ -797,6 +865,7 @@ export function tokenizeMentions(text: string, directory: MentionDirectory): str
   if (roles.length === 0 && channels.length === 0 && users.size === 0) {
     return text;
   }
+  const names = !MENTION_SHIELD.test(text);
   return mapOutsideCode(text, (segment) => {
     let output = "";
     let index = 0;
@@ -805,7 +874,7 @@ export function tokenizeMentions(text: string, directory: MentionDirectory): str
       const previous = segment[index - 1];
       const free = previous !== "\\" && !isWordCharacter(previous);
       const replaced =
-        free && character === "@"
+        free && names && character === "@"
           ? namedMention(segment, index, roles, users)
           : free && character === "#"
             ? namedChannel(segment, index, channels)

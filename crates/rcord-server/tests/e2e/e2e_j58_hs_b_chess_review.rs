@@ -962,7 +962,12 @@ async fn a_server_stop_marks_the_running_review_interrupted_and_refuses_new_ones
     let server = spawn_server(Some(engine("slow:3000", &log).await)).await;
     let alice = server.register("alice").await;
     let bob = server.register("bob").await;
-    let (_, channel_id) = server.guild_channel(&alice, &[&bob]).await;
+    let carol = server.register("carol").await;
+    let dave = server.register("dave").await;
+    let erin = server.register("erin").await;
+    let (_, channel_id) = server
+        .guild_channel(&alice, &[&bob, &carol, &dave, &erin])
+        .await;
     let mut alice_ws = server.connect(&alice).await;
     let mut bob_ws = server.connect(&bob).await;
     let result_id = server
@@ -1004,13 +1009,14 @@ async fn a_server_stop_marks_the_running_review_interrupted_and_refuses_new_ones
         .expect("copied game");
         copies.push(Snowflake::from_u64(u64::try_from(id).expect("copy id")));
     }
+    let askers = [&alice, &bob, &carol, &dave];
     for (index, copy) in copies.iter().take(15).enumerate() {
-        let asker = if index < 9 { &alice } else { &bob };
+        let asker = askers[(index + 1) / 4];
         let (status, queued) = server.review(*copy, asker, json!({})).await;
         assert_eq!(status, StatusCode::OK, "{index} {queued}");
         assert_eq!(queued["status"], "queued");
     }
-    let (status, full) = server.review(copies[15], &bob, json!({})).await;
+    let (status, full) = server.review(copies[15], &erin, json!({})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{full}");
     assert_eq!(full["code"], QUEUE_FULL);
     let searched = sent(&log, "go depth");
@@ -1178,8 +1184,24 @@ async fn access_follows_the_seat_the_channel_and_the_conversation_and_an_erased_
     for erased in [result_id, waiting] {
         assert_eq!(server.reviews_of(erased).await, 0);
     }
+    let mut settled_updates = std::collections::HashMap::new();
+    while settled_updates.len() < 2 {
+        let update = alice_ws
+            .dispatch_where(REVIEW_UPDATE, |data| {
+                ["ready", "engine_unavailable", "failed"]
+                    .iter()
+                    .any(|status| data["status"] == *status)
+            })
+            .await;
+        if let Some(erased) = update["result_id"]
+            .snowflake()
+            .filter(|id| [result_id, waiting].contains(id))
+        {
+            settled_updates.insert(erased, update);
+        }
+    }
     for erased in [result_id, waiting] {
-        let settled = alice_ws.review_settled(erased).await;
+        let settled = settled_updates.remove(&erased).expect("settled update");
         assert_eq!(
             settled["status"], "failed",
             "an erased review never turns ready: {settled}"

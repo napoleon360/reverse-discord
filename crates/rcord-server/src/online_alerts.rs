@@ -176,6 +176,14 @@ async fn deliver(
         url: "/channels/@me".into(),
         tag: format!("friend-online-{friend_id}"),
         vip: false,
+        silent: false,
+    };
+    let Some(payload) = crate::push::streamer_view(
+        settings.ui.streamer_mode,
+        payload,
+        crate::push::VEILED_FRIEND_ONLINE,
+    ) else {
+        return Ok(());
     };
     crate::push::send_to_user(state, watcher, &payload).await?;
     Ok(())

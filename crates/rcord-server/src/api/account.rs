@@ -153,6 +153,7 @@ pub async fn delete_account(
         }
         AccountDeletion::Unknown => return Err(AppError::NotFound),
     };
+    crate::chess_review::forget_erased(&state).await;
     voice_state::leave(&state, user.id);
     state.interactions.forget_user(user.id);
     activity_log::forget_user(user.id);

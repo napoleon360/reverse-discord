@@ -107,6 +107,40 @@ export function reviewIdsIn(content: string): Id[] {
   return linkedIds(content, "review");
 }
 
+export type InviteRules = { codesIn: (text: string) => string[]; codeOf: (url: string) => string | null };
+
+export type MessageLoads<Link extends { url: string }> = {
+  invites: string[];
+  activities: Id[];
+  results: Id[];
+  reviews: Id[];
+  previews: Link[];
+  remote: boolean;
+};
+
+const SEALED: MessageLoads<never> = { invites: [], activities: [], results: [], reviews: [], previews: [], remote: false };
+
+export function messageLoads<Link extends { url: string }>(
+  content: string,
+  links: readonly Link[],
+  spoilers: number,
+  secret: boolean,
+  invite: InviteRules,
+): MessageLoads<Link> {
+  if (secret) {
+    return SEALED;
+  }
+  const invites = invite.codesIn(content);
+  return {
+    invites,
+    activities: activityIdsIn(content),
+    results: gameResultIdsIn(content),
+    reviews: reviewIdsIn(content),
+    previews: spoilers > 0 ? [] : links.filter((link) => invites.length === 0 || invite.codeOf(link.url) === null),
+    remote: true,
+  };
+}
+
 export type ChessReviewTarget = { kind: "review"; resultId: Id; ply: number | null } | { kind: "exercises" };
 
 const REVIEW_KEY = "rcord.chess.review";

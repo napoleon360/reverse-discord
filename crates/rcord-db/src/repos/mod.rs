@@ -169,6 +169,8 @@ mod j58b_tests;
 #[cfg(test)]
 mod j58c_tests;
 #[cfg(test)]
+mod j58fixa_tests;
+#[cfg(test)]
 mod j58hsb_tests;
 #[cfg(test)]
 mod j58hsc_tests;

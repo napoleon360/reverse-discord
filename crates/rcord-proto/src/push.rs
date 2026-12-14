@@ -49,6 +49,8 @@ pub struct PushPayload {
     pub tag: String,
     #[serde(default, skip_serializing_if = "crate::embed::is_false")]
     pub vip: bool,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub silent: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -433,8 +435,10 @@ mod tests {
             url: "/channels/@me/1/2".into(),
             tag: "dm-1".into(),
             vip: false,
+            silent: false,
         };
         let json = serde_json::to_value(&payload).expect("payload");
         assert!(json.get("vip").is_none());
+        assert!(json.get("silent").is_none());
     }
 }

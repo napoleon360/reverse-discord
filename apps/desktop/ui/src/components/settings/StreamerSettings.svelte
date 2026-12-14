@@ -1,9 +1,17 @@
 <script lang="ts">
+  import { get } from "svelte/store";
   import { DESKTOP } from "../../lib/platform";
-  import { STREAMER_REASONS, setStreamerPrefs, streamer, streamerPrefs } from "../../lib/streamerMode";
+  import { updateSettings } from "../../lib/store";
+  import { STREAMER_REASONS, setStreamerPrefs, streamer, streamerPrefs, type StreamerPrefs } from "../../lib/streamerMode";
+  import { streamerSync } from "../../lib/streamerSync";
   import RcordSwitch from "../RcordSwitch.svelte";
 
   const prefs = $derived($streamerPrefs);
+
+  function chooseSynced(patch: Partial<StreamerPrefs>): void {
+    setStreamerPrefs(patch);
+    updateSettings({ ui: { streamer_mode: streamerSync(get(streamerPrefs)) } });
+  }
 </script>
 
 <div class="pane" data-testid="settings-panel-streamer">
@@ -19,14 +27,14 @@
     <legend>Activation</legend>
     <RcordSwitch
       label="Activer le mode streamer"
-      hint="Reste actif jusqu'à ce que vous le coupiez."
+      hint="Reste actif jusqu'à ce que vous le coupiez, sur tous vos appareils et dans les notifications poussées."
       checked={prefs.enabled}
       testid="streamer-enabled"
-      onchange={(on) => setStreamerPrefs({ enabled: on })}
+      onchange={(on) => chooseSynced({ enabled: on })}
     />
     <RcordSwitch
       label="L'activer pendant un partage d'écran"
-      hint="Dès que vous partagez votre écran dans un salon vocal ou un appel."
+      hint="Dès que vous partagez votre écran dans un salon vocal ou un appel, sur cet appareil seulement."
       checked={prefs.autoScreenShare}
       testid="streamer-auto-screen"
       onchange={(on) => setStreamerPrefs({ autoScreenShare: on })}
@@ -34,7 +42,7 @@
     <RcordSwitch
       label="L'activer quand OBS ou un logiciel de diffusion est ouvert"
       hint={DESKTOP
-        ? "rcord vérifie toutes les 15 secondes si OBS, Streamlabs, XSplit, Twitch Studio ou PRISM tourne sur ce PC."
+        ? "rcord vérifie toutes les 15 secondes si OBS, Streamlabs, XSplit, Twitch Studio ou PRISM tourne sur ce PC, sur cet appareil seulement."
         : "Détection disponible dans l'application de bureau Windows seulement."}
       checked={prefs.autoObs}
       disabled={!DESKTOP}
@@ -48,27 +56,27 @@
       label="Masquer les liens et codes d'invitation"
       checked={prefs.hideInvites}
       testid="streamer-hide-invites"
-      onchange={(on) => setStreamerPrefs({ hideInvites: on })}
+      onchange={(on) => chooseSynced({ hideInvites: on })}
     />
     <RcordSwitch
       label="Masquer les informations personnelles"
       hint="Adresses des sessions, adresse du serveur, secret et codes de la double authentification."
       checked={prefs.hidePersonal}
       testid="streamer-hide-personal"
-      onchange={(on) => setStreamerPrefs({ hidePersonal: on })}
+      onchange={(on) => chooseSynced({ hidePersonal: on })}
     />
     <RcordSwitch
       label="Couper les notifications du bureau"
       checked={prefs.muteNotifications}
       testid="streamer-mute-notifications"
-      onchange={(on) => setStreamerPrefs({ muteNotifications: on })}
+      onchange={(on) => chooseSynced({ muteNotifications: on })}
     />
     <RcordSwitch
       label="Couper les sons"
       hint="Effets sonores, sonneries, carillons et lecture vocale des messages."
       checked={prefs.muteSounds}
       testid="streamer-mute-sounds"
-      onchange={(on) => setStreamerPrefs({ muteSounds: on })}
+      onchange={(on) => chooseSynced({ muteSounds: on })}
     />
   </fieldset>
 </div>

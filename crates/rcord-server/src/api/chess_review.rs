@@ -9,7 +9,7 @@ use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use rcord_db::repos::{activity_results, chess_reviews};
+use rcord_db::repos::{activity_results, chess_reviews, friends};
 use rcord_proto::activity::{GameResult, CHESS_ACTIVITY};
 use rcord_proto::chess_review::{
     ChessReport, ChessResultTarget, ChessReviewCard, ChessReviewCardOpening, ChessReviewCardPlayer,
@@ -48,18 +48,43 @@ fn unreviewable() -> AppError {
 }
 
 fn seated(result: &GameResult, user_id: UserId) -> bool {
+    seats(result).contains(&user_id)
+}
+
+fn seats(result: &GameResult) -> Vec<UserId> {
     result
         .summary
         .get("seats")
         .and_then(|seats| serde_json::from_value::<Vec<UserId>>(seats.clone()).ok())
-        .is_some_and(|seats| seats.contains(&user_id))
+        .unwrap_or_default()
+}
+
+async fn blocked_by_a_player(state: &AppState, result: &GameResult, user_id: UserId) -> bool {
+    for seat in seats(result) {
+        if seat == user_id {
+            continue;
+        }
+        if friends::blocked_between(&state.db.pool, user_id, seat)
+            .await
+            .unwrap_or(true)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) async fn may_follow(state: &AppState, result: &GameResult, user_id: UserId) -> bool {
+    seated(result, user_id)
+        || (sees(state, result.channel_id, result.guild_id, user_id).await
+            && !blocked_by_a_player(state, result, user_id).await)
 }
 
 async fn reachable(state: &AppState, result_id: u64, user_id: UserId) -> AppResult<GameResult> {
     let result = activity_results::get(&state.db.pool, Snowflake::from_u64(result_id))
         .await?
         .ok_or(AppError::Forbidden)?;
-    if seated(&result, user_id) || sees(state, result.channel_id, result.guild_id, user_id).await {
+    if may_follow(state, &result, user_id).await {
         Ok(result)
     } else {
         Err(AppError::Forbidden)
@@ -241,8 +266,7 @@ pub async fn session_result(
     else {
         return Ok(Json(ChessResultTarget::default()));
     };
-    let allowed =
-        seated(&result, user.id) || sees(&state, result.channel_id, result.guild_id, user.id).await;
+    let allowed = may_follow(&state, &result, user.id).await;
     Ok(Json(ChessResultTarget {
         result_id: allowed.then_some(result.result_id),
     }))

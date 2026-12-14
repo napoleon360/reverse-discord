@@ -9,6 +9,7 @@ import type {
   UserSettings,
   UserSettingsPatch,
 } from "./api";
+import type { StreamerSync } from "./streamerSync";
 
 import { DEFAULT_LEVEL, findSetting, sameTarget } from "./notifyRule";
 import type { PresenceChoice } from "./notifyRule";
@@ -148,6 +149,7 @@ function readUi(value: unknown): UiSettings {
     data_saver_mode: payload.data_saver_mode === true,
     friend_online_alerts: payload.friend_online_alerts !== false,
     missed_digest: payload.missed_digest !== false,
+    streamer_mode: record(payload.streamer_mode) as StreamerSync | null,
     guild_folders: readFolders(payload.guild_folders),
     user_volumes: readUserVolumes(payload.user_volumes),
     avatar_motion:
@@ -295,6 +297,7 @@ export function sameSettings(left: UserSettings, right: UserSettings): boolean {
       value.data_saver_mode === true,
       value.friend_online_alerts !== false,
       value.missed_digest !== false,
+      value.streamer_mode ?? null,
       value.guild_folders ?? [],
       Object.entries(value.user_volumes ?? {}).sort(([left], [right]) => left.localeCompare(right)),
       value.avatar_motion ?? null,

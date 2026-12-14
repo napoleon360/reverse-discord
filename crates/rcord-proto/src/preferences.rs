@@ -208,6 +208,30 @@ impl AvatarMotion {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StreamerMode {
+    pub enabled: bool,
+    pub hide_invites: bool,
+    pub hide_personal: bool,
+    pub mute_notifications: bool,
+    pub mute_sounds: bool,
+}
+
+impl StreamerMode {
+    pub const fn silences_push(self) -> bool {
+        self.enabled && self.mute_notifications
+    }
+
+    pub const fn veils_push(self) -> bool {
+        self.enabled && self.hide_personal
+    }
+
+    pub const fn hushes_push(self) -> bool {
+        self.enabled && self.mute_sounds
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UiPreferences {
     pub theme: Theme,
@@ -244,6 +268,8 @@ pub struct UiPreferences {
     pub friend_online_alerts: bool,
     #[serde(default = "allowed_by_default")]
     pub missed_digest: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streamer_mode: Option<StreamerMode>,
     #[serde(default)]
     pub updated_at: Option<i64>,
 }
@@ -425,6 +451,7 @@ impl Default for UiPreferences {
             typing_indicator: None,
             friend_online_alerts: true,
             missed_digest: true,
+            streamer_mode: None,
             updated_at: None,
         }
     }
@@ -476,6 +503,8 @@ pub struct UiPreferencesPatch {
     pub friend_online_alerts: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missed_digest: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streamer_mode: Option<StreamerMode>,
 }
 
 impl UiPreferencesPatch {
@@ -500,6 +529,7 @@ impl UiPreferencesPatch {
             && self.typing_indicator.is_none()
             && self.friend_online_alerts.is_none()
             && self.missed_digest.is_none()
+            && self.streamer_mode.is_none()
     }
 
     pub fn apply_to(&self, current: &UiPreferences) -> UiPreferences {
@@ -543,6 +573,7 @@ impl UiPreferencesPatch {
                 .friend_online_alerts
                 .unwrap_or(current.friend_online_alerts),
             missed_digest: self.missed_digest.unwrap_or(current.missed_digest),
+            streamer_mode: self.streamer_mode.or(current.streamer_mode),
             updated_at: current.updated_at,
         }
     }
@@ -643,6 +674,49 @@ mod tests {
         assert_eq!(NotificationLevel::default(), NotificationLevel::Mentions);
         let empty: UserSettings = serde_json::from_value(json!({})).expect("empty settings");
         assert_eq!(empty, settings);
+    }
+
+    #[test]
+    fn streamer_mode_is_synced_whole_and_refuses_anything_else() {
+        let patch: UiPreferencesPatch = serde_json::from_value(json!({
+            "streamer_mode": {
+                "enabled": true,
+                "hide_invites": true,
+                "hide_personal": false,
+                "mute_notifications": false,
+                "mute_sounds": true
+            }
+        }))
+        .expect("streamer patch");
+        assert!(!patch.is_empty());
+        let merged = patch.apply_to(&UiPreferences::default());
+        let mode = merged.streamer_mode.expect("streamer mode");
+        assert!(!mode.silences_push() && !mode.veils_push() && mode.hushes_push());
+        let kept = UiPreferencesPatch::default().apply_to(&merged);
+        assert_eq!(kept.streamer_mode, Some(mode));
+        let off = StreamerMode {
+            enabled: false,
+            ..mode
+        };
+        assert!(!off.hushes_push());
+        for refused in [
+            json!({ "streamer_mode": { "enabled": "oui" } }),
+            json!({ "streamer_mode": { "enabled": true } }),
+            json!({ "streamer_mode": {
+                "enabled": true, "hide_invites": true, "hide_personal": true,
+                "mute_notifications": true, "mute_sounds": true, "auto_obs": true
+            } }),
+            json!({ "streamer_mode": true }),
+        ] {
+            assert!(
+                serde_json::from_value::<UiPreferencesPatch>(refused.clone()).is_err(),
+                "{refused}"
+            );
+        }
+        assert!(serde_json::to_value(UiPreferences::default())
+            .expect("defaults")
+            .get("streamer_mode")
+            .is_none());
     }
 
     #[test]

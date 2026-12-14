@@ -14,7 +14,7 @@
   import type { GuildEmojis } from "../lib/emoji";
   import { minuteClock } from "../lib/clock";
   import { OFFICIAL_AVATAR, avatarSource, formatTime, initials, localeTag } from "../lib/format";
-  import { activityIdsIn, activityLinkOnly, gameResultIdsIn, reviewIdsIn } from "../lib/activityState";
+  import { activityLinkOnly, messageLoads } from "../lib/activityState";
   import { inviteCodeOf, inviteCodesIn } from "../lib/invites";
   import { messageLinkTarget } from "../lib/messageLinks";
   import { PLAIN_CONTEXT, parseMessage, plainExcerpt, veiledBlocks } from "../lib/markdown";
@@ -305,18 +305,19 @@
       input.checked = selected;
     });
   }
-  const inviteCodes = $derived(inviteCodesIn(content, getBaseUrl()));
-  const activityIds = $derived(activityIdsIn(content));
-  const gameResultIds = $derived(gameResultIdsIn(content));
-  const reviewIds = $derived(secret ? [] : reviewIdsIn(content));
-  const previewLinks = $derived(
-    inviteCodes.length === 0
-      ? parsed.links
-      : parsed.links.filter((link) => inviteCodeOf(link.url, getBaseUrl()) === null),
+  const loads = $derived(
+    messageLoads(content, parsed.links, parsed.spoilers, secret, {
+      codesIn: (text) => inviteCodesIn(text, getBaseUrl()),
+      codeOf: (url) => inviteCodeOf(url, getBaseUrl()),
+    }),
   );
-  const cardLinks = $derived(parsed.spoilers === 0 ? previewLinks : []);
+  const inviteCodes = $derived(loads.invites);
+  const activityIds = $derived(loads.activities);
+  const gameResultIds = $derived(loads.results);
+  const reviewIds = $derived(loads.reviews);
+  const cardLinks = $derived(loads.previews);
   const showCards = $derived(
-    linkPreviews && !embedsSuppressed && embeds.length + cardLinks.length > 0,
+    loads.remote && linkPreviews && !embedsSuppressed && embeds.length + cardLinks.length > 0,
   );
 
   function followLink(event: MouseEvent, url: string, label: string | null): void {
@@ -534,7 +535,7 @@
         type="button"
         class="mention channel"
         onclick={() => onchannel?.(node.id)}>#{node.name}</button
-      >{:else if node.kind === "emoji"}<img
+      >{:else if node.kind === "emoji" && !loads.remote}:{node.name}:{:else if node.kind === "emoji"}<img
         class="emoji"
         class:jumbo={parsed.emojiOnly}
         src={customImage(node.id, node.animated)}

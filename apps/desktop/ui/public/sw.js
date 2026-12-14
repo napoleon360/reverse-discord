@@ -40,6 +40,7 @@ self.addEventListener("push", (event) => {
       body: typeof payload.body === "string" ? payload.body : "",
       tag: typeof payload.tag === "string" ? payload.tag : undefined,
       renotify: payload.vip === true,
+      silent: payload.silent === true,
       icon: "icons/icon-192.png",
       badge: "icons/icon-192.png",
       data: { url },

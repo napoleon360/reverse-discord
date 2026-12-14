@@ -4793,6 +4793,7 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "unicode-properties",
  "uuid",
  "windows-sys 0.61.2",
 ]

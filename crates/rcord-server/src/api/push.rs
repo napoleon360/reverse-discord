@@ -123,6 +123,7 @@ async fn test(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<P
         url: "/".into(),
         tag: "push-test".into(),
         vip: false,
+        silent: false,
     };
     let sent = send_to_user(&state, user.id, &payload).await?;
     Ok(Json(PushSubscribed {

@@ -5,6 +5,7 @@ use super::roles::{may_delegate_role, set_member_role, ChannelAccess};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
+use rcord_db::repos::reactions::{self, Board};
 use rcord_db::repos::{automations, channels, guilds, users};
 use rcord_proto::application::{ApplicationCommand, AvailableCommand};
 use rcord_proto::automation::{
@@ -22,10 +23,12 @@ use rcord_proto::interaction::{
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{Channel, ChannelType, Guild, Message, User};
 use rcord_proto::ProtoError;
+use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
 const AUDIT_BURST: u32 = 3;
 const AUDIT_WINDOW: Duration = Duration::from_secs(10);
+const REACTION_TURN_STRIPES: usize = 64;
 
 #[derive(Default)]
 struct Report {
@@ -406,6 +409,18 @@ async fn react(
     if matching.is_empty() {
         return Ok(());
     }
+    let _turn = reaction_turn(message_id, member_id, &emoji).lock().await;
+    let held = reactions::kinds_held(
+        &state.db.pool,
+        Board::Channel,
+        message_id,
+        member_id,
+        &emoji,
+    )
+    .await?;
+    if (held > 0) != added {
+        return Ok(());
+    }
     let Some(scene) = scene(&state, channel.guild_id, member_id).await? else {
         return Ok(());
     };
@@ -415,6 +430,20 @@ async fn react(
         }
     }
     Ok(())
+}
+
+static REACTION_TURNS: [tokio::sync::Mutex<()>; REACTION_TURN_STRIPES] =
+    [const { tokio::sync::Mutex::const_new(()) }; REACTION_TURN_STRIPES];
+
+fn reaction_turn(
+    message_id: MessageId,
+    member_id: UserId,
+    emoji: &str,
+) -> &'static tokio::sync::Mutex<()> {
+    let mut hasher = std::hash::DefaultHasher::new();
+    (message_id, member_id, emoji).hash(&mut hasher);
+    let stripe = usize::try_from(hasher.finish() % REACTION_TURN_STRIPES as u64).unwrap_or(0);
+    &REACTION_TURNS[stripe]
 }
 
 fn spawn_logged<F>(task: F)

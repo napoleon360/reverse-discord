@@ -3,8 +3,8 @@ use rcord_proto::identity::{AppIcon, TypingIndicator};
 use rcord_proto::ids::{GuildId, Snowflake, UserId};
 use rcord_proto::preferences::{
     pruned_guild_folders, AvatarMotion, DmPrivacy, FriendRequestPrivacy, GuildFolder,
-    NotificationLevel, NotificationScope, NotificationSetting, NotificationTarget, Theme,
-    UiPreferences, UserSettings, DEFAULT_FONT_SCALE, DEFAULT_PTT_RELEASE_MS,
+    NotificationLevel, NotificationScope, NotificationSetting, NotificationTarget, StreamerMode,
+    Theme, UiPreferences, UserSettings, DEFAULT_FONT_SCALE, DEFAULT_PTT_RELEASE_MS,
     MAX_NOTIFICATION_SETTINGS,
 };
 use sqlx::{SqliteConnection, SqlitePool};
@@ -96,6 +96,7 @@ fn map_ui(row: UiRow) -> UiPreferences {
         typing_indicator: None,
         friend_online_alerts: true,
         missed_digest: true,
+        streamer_mode: None,
         updated_at: (updated_at > 0).then_some(updated_at),
     }
 }
@@ -148,19 +149,34 @@ pub async fn ui(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<UiPreference
     .fetch_optional(pool)
     .await?;
     let mut preferences = row.map(map_ui).unwrap_or_default();
-    let looks = sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>, i64, i64)>(
-        "SELECT avatar_motion, app_icon, typing_indicator, friend_online_alerts, missed_digest
+    let looks = sqlx::query_as::<
+        _,
+        (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            i64,
+            i64,
+            Option<String>,
+        ),
+    >(
+        "SELECT avatar_motion, app_icon, typing_indicator, friend_online_alerts, missed_digest,
+                streamer_mode
          FROM user_ui_preferences WHERE user_id = ?",
     )
     .bind(user_id.as_u64() as i64)
     .fetch_optional(pool)
     .await?
-    .unwrap_or((None, None, None, 1, 1));
+    .unwrap_or((None, None, None, 1, 1, None));
     preferences.avatar_motion = looks.0.as_deref().and_then(AvatarMotion::parse);
     preferences.app_icon = looks.1.as_deref().and_then(AppIcon::parse);
     preferences.typing_indicator = looks.2.as_deref().and_then(TypingIndicator::parse);
     preferences.friend_online_alerts = looks.3 != 0;
     preferences.missed_digest = looks.4 != 0;
+    preferences.streamer_mode = looks
+        .5
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<StreamerMode>(raw).ok());
     if !preferences.guild_folders.is_empty() {
         let joined: HashSet<GuildId> =
             sqlx::query_as::<_, (i64,)>("SELECT guild_id FROM guild_members WHERE user_id = ?")
@@ -230,8 +246,8 @@ pub async fn update(
                   dm_privacy, friend_request_privacy, dnd_allow_close_friends,
                   receive_system_announcements, onboarding_completed, data_saver_mode, guild_folders_json,
                   user_volumes_json, avatar_motion, app_icon, typing_indicator,
-                  friend_online_alerts, missed_digest, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  friend_online_alerts, missed_digest, streamer_mode, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (user_id) DO UPDATE SET
                  theme = excluded.theme,
                  font_scale = excluded.font_scale,
@@ -253,6 +269,7 @@ pub async fn update(
                  typing_indicator = excluded.typing_indicator,
                  friend_online_alerts = excluded.friend_online_alerts,
                  missed_digest = excluded.missed_digest,
+                 streamer_mode = excluded.streamer_mode,
                  updated_at = excluded.updated_at",
         )
         .bind(id)
@@ -276,6 +293,10 @@ pub async fn update(
         .bind(ui.typing_indicator.map(TypingIndicator::as_str))
         .bind(i64::from(ui.friend_online_alerts))
         .bind(i64::from(ui.missed_digest))
+        .bind(
+            ui.streamer_mode
+                .and_then(|mode| serde_json::to_string(&mode).ok()),
+        )
         .bind(update.now)
         .execute(&mut *tx)
         .await?;

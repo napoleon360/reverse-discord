@@ -121,6 +121,7 @@ class ErrorCodes:
     SUMMARIES_UNAVAILABLE = 40143
     CHESS_REVIEW_UNAVAILABLE = 40144
     CHESS_REVIEW_QUEUE_FULL = 40145
+    CHESS_REVIEW_PERSONAL_FULL = 40146
     INTERNAL = 50000
     UNAVAILABLE = 50003
     HASHING_BUSY = 50004
@@ -246,6 +247,7 @@ ERROR_EXPLANATIONS: dict[int, str] = {
     40143: "the instance AI is not configured, so conversation summaries are unavailable",
     40144: "this game cannot be reviewed: it is not a chess game or its moves were not kept",
     40145: "too many chess reviews are waiting on this instance: retry in a few minutes",
+    40146: "you already have 4 chess reviews waiting or running: wait until one of them is done",
     50000: "the server failed: see its logs",
     50003: "the service is unavailable: retry later",
     50004: "authentication is busy: retry in a few seconds",

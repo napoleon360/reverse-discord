@@ -140,6 +140,41 @@ pub async fn add(
     emoji: &str,
     burst: Option<BurstAllowance>,
 ) -> sqlx::Result<AddOutcome> {
+    Ok(add_counted(pool, board, message_id, user_id, emoji, burst)
+        .await?
+        .0)
+}
+
+async fn held_in<'c, E>(
+    executor: E,
+    board: Board,
+    message_id: MessageId,
+    user_id: UserId,
+    emoji: &str,
+) -> sqlx::Result<u32>
+where
+    E: sqlx::Executor<'c, Database = sqlx::Sqlite>,
+{
+    let table = board.reactions();
+    let (held,) = sqlx::query_as::<_, (i64,)>(&format!(
+        "SELECT COUNT(*) FROM {table} WHERE message_id = ? AND user_id = ? AND emoji = ?"
+    ))
+    .bind(message_id.as_u64() as i64)
+    .bind(user_id.as_u64() as i64)
+    .bind(emoji)
+    .fetch_one(executor)
+    .await?;
+    Ok(count_of(held))
+}
+
+pub async fn add_counted(
+    pool: &SqlitePool,
+    board: Board,
+    message_id: MessageId,
+    user_id: UserId,
+    emoji: &str,
+    burst: Option<BurstAllowance>,
+) -> sqlx::Result<(AddOutcome, u32)> {
     let table = board.reactions();
     let mut tx = begin_immediate(pool).await?;
     let present = sqlx::query_as::<_, (i64,)>(&format!(
@@ -154,7 +189,7 @@ pub async fn add(
     .is_some();
     if present {
         tx.rollback().await?;
-        return Ok(AddOutcome::AlreadyPresent);
+        return Ok((AddOutcome::AlreadyPresent, 0));
     }
     let known = sqlx::query_as::<_, (i64,)>(&format!(
         "SELECT user_id FROM {table} WHERE message_id = ? AND emoji = ? LIMIT 1"
@@ -173,7 +208,7 @@ pub async fn add(
         .await?;
         if distinct >= MAX_DISTINCT_EMOJIS {
             tx.rollback().await?;
-            return Ok(AddOutcome::TooManyEmojis);
+            return Ok((AddOutcome::TooManyEmojis, 0));
         }
     }
     if let Some(allowance) = burst {
@@ -184,7 +219,7 @@ pub async fn add(
             .is_some_and(|limit| allowance.guild_id.is_some() && usage.guild_used >= limit);
         if usage.instance_used >= allowance.instance_limit || guild_full {
             tx.rollback().await?;
-            return Ok(AddOutcome::LimitReached);
+            return Ok((AddOutcome::LimitReached, 0));
         }
         sqlx::query("DELETE FROM super_reaction_uses WHERE user_id = ? AND used_at <= ?")
             .bind(user_id.as_u64() as i64)
@@ -209,8 +244,9 @@ pub async fn add(
     .bind(burst.is_some())
     .execute(&mut *tx)
     .await?;
+    let held = held_in(&mut *tx, board, message_id, user_id, emoji).await?;
     tx.commit().await?;
-    Ok(AddOutcome::Added)
+    Ok((AddOutcome::Added, held))
 }
 
 pub async fn remove(
@@ -221,7 +257,23 @@ pub async fn remove(
     emoji: &str,
     burst: bool,
 ) -> sqlx::Result<bool> {
+    Ok(
+        remove_counted(pool, board, message_id, user_id, emoji, burst)
+            .await?
+            .is_some(),
+    )
+}
+
+pub async fn remove_counted(
+    pool: &SqlitePool,
+    board: Board,
+    message_id: MessageId,
+    user_id: UserId,
+    emoji: &str,
+    burst: bool,
+) -> sqlx::Result<Option<u32>> {
     let table = board.reactions();
+    let mut tx = begin_immediate(pool).await?;
     let deleted = sqlx::query(&format!(
         "DELETE FROM {table} WHERE message_id = ? AND user_id = ? AND emoji = ? AND burst = ?"
     ))
@@ -229,9 +281,15 @@ pub async fn remove(
     .bind(user_id.as_u64() as i64)
     .bind(emoji)
     .bind(burst)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
-    Ok(deleted.rows_affected() > 0)
+    if deleted.rows_affected() == 0 {
+        tx.rollback().await?;
+        return Ok(None);
+    }
+    let held = held_in(&mut *tx, board, message_id, user_id, emoji).await?;
+    tx.commit().await?;
+    Ok(Some(held))
 }
 
 pub async fn kinds_held(
@@ -241,16 +299,7 @@ pub async fn kinds_held(
     user_id: UserId,
     emoji: &str,
 ) -> sqlx::Result<u32> {
-    let table = board.reactions();
-    let (held,) = sqlx::query_as::<_, (i64,)>(&format!(
-        "SELECT COUNT(*) FROM {table} WHERE message_id = ? AND user_id = ? AND emoji = ?"
-    ))
-    .bind(message_id.as_u64() as i64)
-    .bind(user_id.as_u64() as i64)
-    .bind(emoji)
-    .fetch_one(pool)
-    .await?;
-    Ok(count_of(held))
+    held_in(pool, board, message_id, user_id, emoji).await
 }
 
 pub async fn guild_burst_limit(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Option<u32>> {

@@ -3,6 +3,7 @@ import { normalizeServerAddress, sameServer, serverAddressIssue, socketAddress }
 import type { AppMessage } from "./appTypes";
 import type { CustomStatus } from "./richPresence";
 import type { CosmeticTheme, Cosmetics } from "./cosmeticIds";
+import type { StreamerSync } from "./streamerSync";
 
 export { serverAddressIssue };
 
@@ -848,6 +849,7 @@ export type UiSettings = {
   data_saver_mode?: boolean;
   friend_online_alerts?: boolean;
   missed_digest?: boolean;
+  streamer_mode?: StreamerSync | null;
   guild_folders?: GuildFolder[];
   user_volumes?: Record<Id, number>;
   avatar_motion?: "hover" | "always" | null;

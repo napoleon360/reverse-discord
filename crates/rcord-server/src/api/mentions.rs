@@ -1,3 +1,4 @@
+use super::mention_scan::{self, Spot, SpotKind};
 use crate::error::AppResult;
 use crate::gateway::presence;
 use crate::state::AppState;
@@ -7,12 +8,12 @@ use rcord_proto::rest::{Channel, Role, User};
 use rcord_proto::social::DmChannel;
 use rcord_proto::Permissions;
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
 
 const USERNAME_MAX_CHARS: usize = 32;
+const USERNAME_MIN_CHARS: usize = 2;
+const USERNAME_MIN_UNITS: usize = 2;
 const MAX_CANDIDATES: usize = 100;
-const EVERYONE_KEYWORD: &str = "everyone";
-const HERE_KEYWORD: &str = "here";
+const BROADCAST_NAMES: [&str; 2] = ["everyone", "here"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Candidates {
@@ -62,33 +63,21 @@ impl Mentions {
     }
 }
 
-enum Hit {
-    Everyone,
-    Here,
-    Role(RoleId),
-    User(UserId),
-}
-
-enum Token {
-    User(UserId),
-    Role(RoleId),
-}
-
 impl Directory {
     pub fn new(members: &[User], listed: &[Role], allow_everyone: bool) -> Self {
         let mut roles: Vec<(String, RoleId)> = listed
             .iter()
             .filter(|role| !role.is_everyone())
             .filter(|role| allow_everyone || role.mentionable)
-            .map(|role| (role.name.to_lowercase(), role.id))
+            .map(|role| (role.name.clone(), role.id))
             .filter(|(name, _)| !name.is_empty())
             .collect();
         roles.sort_by(|left, right| {
             right
                 .0
-                .chars()
+                .encode_utf16()
                 .count()
-                .cmp(&left.0.chars().count())
+                .cmp(&left.0.encode_utf16().count())
                 .then(left.1.cmp(&right.1))
         });
         Self {
@@ -107,55 +96,64 @@ impl Directory {
         }
     }
 
-    fn keyword(after: &str, keyword: &str) -> bool {
-        after
-            .strip_prefix(keyword)
-            .is_some_and(|rest| !rest.chars().next().is_some_and(is_word_char))
-    }
-
     fn role_at(&self, after: &str) -> Option<(RoleId, usize)> {
-        self.roles.iter().find_map(|(name, id)| {
-            let length = name.chars().count();
-            let candidate: String = after.chars().take(length).collect();
-            let bounded = !after[candidate.len()..]
-                .chars()
-                .next()
-                .is_some_and(|next| is_word_char(next) || next == '~');
-            (bounded && candidate.to_lowercase() == *name).then_some((*id, candidate.len()))
-        })
+        self.roles
+            .iter()
+            .find_map(|(name, id)| starts_with_name(after, name).map(|length| (*id, length)))
     }
 
     fn user_at(&self, after: &str) -> Option<(UserId, usize)> {
         let mut name = username_run(after);
-        loop {
+        while name.encode_utf16().count() >= USERNAME_MIN_UNITS {
             if let Some(id) = self.users.get(&name.to_lowercase()) {
                 return Some((*id, name.len()));
             }
             name = trimmed(name)?;
         }
+        None
     }
 
-    fn hit(&self, after: &str) -> Option<(Hit, usize)> {
-        if Self::keyword(after, EVERYONE_KEYWORD) {
-            return Some((Hit::Everyone, EVERYONE_KEYWORD.len()));
-        }
-        if Self::keyword(after, HERE_KEYWORD) {
-            return Some((Hit::Here, HERE_KEYWORD.len()));
+    fn named(&self, after: &str) -> Option<(String, usize)> {
+        if BROADCAST_NAMES
+            .iter()
+            .any(|keyword| starts_with_name(after, keyword).is_some())
+        {
+            return None;
         }
         if let Some((id, length)) = self.role_at(after) {
-            return Some((Hit::Role(id), length));
+            return Some((format!("<@&{id}>"), length));
         }
         self.user_at(after)
-            .map(|(id, length)| (Hit::User(id), length))
+            .map(|(id, length)| (format!("<@{id}>"), length))
     }
 }
 
-fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+fn starts_with_name(after: &str, name: &str) -> Option<usize> {
+    let wanted = name.encode_utf16().count();
+    if wanted == 0 {
+        return None;
+    }
+    let mut taken = 0;
+    let mut length = 0;
+    for character in after.chars() {
+        if taken >= wanted {
+            break;
+        }
+        taken += character.len_utf16();
+        length += character.len_utf8();
+    }
+    if taken != wanted || after[..length].to_lowercase() != name.to_lowercase() {
+        return None;
+    }
+    let bounded = !after[length..]
+        .chars()
+        .next()
+        .is_some_and(|next| mention_scan::word_unit(next) || next == '~');
+    bounded.then_some(length)
 }
 
 fn is_username_char(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '~')
+    mention_scan::word_char(c) || matches!(c, '-' | '.' | '~')
 }
 
 fn username_run(after: &str) -> &str {
@@ -165,7 +163,11 @@ fn username_run(after: &str) -> &str {
         .take_while(|(_, c)| is_username_char(*c))
         .last()
         .map_or(0, |(index, c)| index + c.len_utf8());
-    &after[..end]
+    let run = &after[..end];
+    if run.chars().count() < USERNAME_MIN_CHARS {
+        return "";
+    }
+    run
 }
 
 fn trimmed(name: &str) -> Option<&str> {
@@ -173,52 +175,8 @@ fn trimmed(name: &str) -> Option<&str> {
         .filter(|shorter| !shorter.is_empty())
 }
 
-fn code_ranges(content: &str) -> Vec<Range<usize>> {
-    let bytes = content.as_bytes();
-    let mut ranges = Vec::new();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] != b'`' {
-            index += 1;
-            continue;
-        }
-        let fenced = content[index..]
-            .strip_prefix("```")
-            .and_then(|body| body.find("```"))
-            .map(|close| index + close + 6);
-        let inline = content[index + 1..]
-            .find('`')
-            .filter(|close| *close > 0)
-            .map(|close| index + close + 2);
-        match fenced.or(inline) {
-            Some(end) => {
-                ranges.push(index..end);
-                index = end;
-            }
-            None => index += 1,
-        }
-    }
-    ranges
-}
-
-fn token(rest: &str) -> Option<(Token, usize)> {
-    let body = rest.strip_prefix("<@")?;
-    let (role, digits_from) = match body.strip_prefix('&') {
-        Some(_) => (true, 3),
-        None => (false, 2),
-    };
-    let digits: &str = &rest[digits_from..];
-    let length = digits.bytes().take_while(u8::is_ascii_digit).count();
-    if !digits[length..].starts_with('>') {
-        return None;
-    }
-    let id = rcord_proto::Snowflake::parse_decimal(&digits[..length])?;
-    let consumed = digits_from + length + 1;
-    Some(if role {
-        (Token::Role(id), consumed)
-    } else {
-        (Token::User(id), consumed)
-    })
+fn token_id(text: &str, prefix: &str) -> Option<rcord_proto::Snowflake> {
+    rcord_proto::Snowflake::parse_decimal(text.strip_prefix(prefix)?.strip_suffix('>')?)
 }
 
 fn push_unique<T: PartialEq + Copy>(list: &mut Vec<T>, value: T) {
@@ -227,42 +185,12 @@ fn push_unique<T: PartialEq + Copy>(list: &mut Vec<T>, value: T) {
     }
 }
 
-fn walk(
-    content: &str,
-    mut on_token: impl FnMut(&str, Option<char>) -> Option<(String, usize)>,
-) -> String {
-    let code = code_ranges(content);
-    let mut out = String::with_capacity(content.len());
-    let mut index = 0;
-    let mut previous: Option<char> = None;
-    while index < content.len() {
-        if let Some(range) = code.iter().find(|range| range.start == index) {
-            out.push_str(&content[range.clone()]);
-            index = range.end;
-            previous = Some('`');
-            continue;
-        }
-        let rest = &content[index..];
-        let Some(current) = rest.chars().next() else {
-            break;
-        };
-        if matches!(current, '@' | '<') {
-            if let Some((replacement, consumed)) = on_token(rest, previous) {
-                out.push_str(&replacement);
-                index += consumed;
-                previous = Some('>');
-                continue;
-            }
-        }
-        out.push(current);
-        index += current.len_utf8();
-        previous = Some(current);
-    }
-    out
-}
-
-fn opens_mention(previous: Option<char>) -> bool {
-    previous != Some('\\') && !previous.is_some_and(is_word_char)
+fn opening_ats(content: &str) -> impl Iterator<Item = Spot> + '_ {
+    mention_scan::live_spots(content)
+        .into_iter()
+        .filter(|spot| {
+            spot.kind != SpotKind::At || !mention_scan::previous_is_word(content, spot.bytes.start)
+        })
 }
 
 pub(super) fn candidates(content: &str) -> Candidates {
@@ -270,74 +198,83 @@ pub(super) fn candidates(content: &str) -> Candidates {
     if !content.contains('@') {
         return found;
     }
-    walk(content, |rest, previous| {
-        if let Some((parsed, consumed)) = token(rest) {
-            found.possible = true;
-            if let Token::User(id) = parsed {
-                push_unique(&mut found.user_ids, id);
+    for spot in opening_ats(content) {
+        match spot.kind {
+            SpotKind::At => {
+                found.possible = true;
+                let mut name = username_run(&content[spot.bytes.end..]);
+                while name.encode_utf16().count() >= USERNAME_MIN_UNITS
+                    && found.names.len() < MAX_CANDIDATES
+                {
+                    let lowered = name.to_lowercase();
+                    if !found.names.contains(&lowered) {
+                        found.names.push(lowered);
+                    }
+                    match trimmed(name) {
+                        Some(shorter) => name = shorter,
+                        None => break,
+                    }
+                }
             }
-            return Some((rest[..consumed].to_string(), consumed));
+            SpotKind::User => {
+                found.possible = true;
+                if let Some(id) = token_id(&content[spot.bytes], "<@") {
+                    push_unique(&mut found.user_ids, id);
+                }
+            }
+            SpotKind::Role | SpotKind::Everyone | SpotKind::Here => found.possible = true,
+            SpotKind::Channel => {}
         }
-        let after = rest.strip_prefix('@').filter(|_| opens_mention(previous))?;
-        found.possible = true;
-        let mut name = username_run(after);
-        while !name.is_empty() && found.names.len() < MAX_CANDIDATES {
-            let lowered = name.to_lowercase();
-            if !found.names.contains(&lowered) {
-                found.names.push(lowered);
-            }
-            match trimmed(name) {
-                Some(shorter) => name = shorter,
-                None => break,
-            }
-        }
-        None
-    });
+    }
     found
 }
 
+fn rewritten(content: &str, directory: &Directory) -> String {
+    let mut out = String::with_capacity(content.len());
+    let mut cursor = 0;
+    for spot in opening_ats(content) {
+        if spot.kind != SpotKind::At || spot.bytes.start < cursor {
+            continue;
+        }
+        let Some((token, length)) = directory.named(&content[spot.bytes.end..]) else {
+            continue;
+        };
+        out.push_str(&content[cursor..spot.bytes.start]);
+        out.push_str(&token);
+        cursor = spot.bytes.end + length;
+    }
+    out.push_str(&content[cursor..]);
+    out
+}
+
 pub(super) fn resolve(content: &str, directory: &Directory) -> Resolved {
-    let mut resolved = Resolved::default();
-    let rewritten = walk(content, |rest, previous| {
-        if let Some((parsed, consumed)) = token(rest) {
-            match parsed {
-                Token::User(id) if directory.user_ids.contains(&id) => {
+    let mut resolved = Resolved {
+        content: rewritten(content, directory),
+        ..Resolved::default()
+    };
+    for spot in mention_scan::live_spots(&resolved.content) {
+        let text = &resolved.content[spot.bytes];
+        match spot.kind {
+            SpotKind::User => {
+                if let Some(id) = token_id(text, "<@").filter(|id| directory.user_ids.contains(id))
+                {
                     push_unique(&mut resolved.user_ids, id);
                 }
-                Token::Role(id) if directory.everyone_role == Some(id) => {
+            }
+            SpotKind::Role => match token_id(text, "<@&") {
+                Some(id) if directory.everyone_role == Some(id) => {
                     resolved.everyone = resolved.everyone || directory.allow_everyone;
                 }
-                Token::Role(id) if directory.role_ids.contains(&id) => {
+                Some(id) if directory.role_ids.contains(&id) => {
                     push_unique(&mut resolved.role_ids, id);
                 }
                 _ => {}
-            }
-            return Some((rest[..consumed].to_string(), consumed));
+            },
+            SpotKind::Everyone => resolved.everyone = resolved.everyone || directory.allow_everyone,
+            SpotKind::Here => resolved.here = resolved.here || directory.allow_everyone,
+            SpotKind::At | SpotKind::Channel => {}
         }
-        let after = rest.strip_prefix('@').filter(|_| opens_mention(previous))?;
-        let (hit, length) = directory.hit(after)?;
-        let consumed = 1 + length;
-        let replacement = match hit {
-            Hit::Everyone => {
-                resolved.everyone = resolved.everyone || directory.allow_everyone;
-                rest[..consumed].to_string()
-            }
-            Hit::Here => {
-                resolved.here = resolved.here || directory.allow_everyone;
-                rest[..consumed].to_string()
-            }
-            Hit::Role(id) => {
-                push_unique(&mut resolved.role_ids, id);
-                format!("<@&{id}>")
-            }
-            Hit::User(id) => {
-                push_unique(&mut resolved.user_ids, id);
-                format!("<@{id}>")
-            }
-        };
-        Some((replacement, consumed))
-    });
-    resolved.content = rewritten;
+    }
     resolved
 }
 
@@ -647,5 +584,161 @@ mod tests {
         let plain = in_dm(&channel, "bonjour");
         assert_eq!(plain, Mentions::plain("bonjour"));
         assert!(!plain.mention_everyone());
+    }
+
+    fn table() -> serde_json::Value {
+        serde_json::from_str(include_str!(
+            "../../../../docs/protocol/mentions-cases.json"
+        ))
+        .expect("the shared mention table is valid JSON")
+    }
+
+    fn snowflake(value: &serde_json::Value) -> rcord_proto::Snowflake {
+        value
+            .as_str()
+            .and_then(rcord_proto::Snowflake::parse_decimal)
+            .expect("identifiers of the table are decimal strings")
+    }
+
+    fn listed(value: &serde_json::Value) -> Vec<rcord_proto::Snowflake> {
+        value
+            .as_array()
+            .expect("a list of identifiers")
+            .iter()
+            .map(snowflake)
+            .collect()
+    }
+
+    #[test]
+    fn the_shared_case_table_resolves_typed_and_composed_text_alike() {
+        let table = table();
+        let shared = &table["directory"];
+        let members: Vec<User> = shared["users"]
+            .as_array()
+            .expect("users")
+            .iter()
+            .map(|user| {
+                User::named(
+                    snowflake(&user["id"]),
+                    user["username"].as_str().expect("username"),
+                )
+            })
+            .collect();
+        let mut roles: Vec<Role> = shared["roles"]
+            .as_array()
+            .expect("roles")
+            .iter()
+            .map(|entry| Role {
+                mentionable: entry["mentionable"].as_bool().expect("mentionable"),
+                ..role(
+                    snowflake(&entry["id"]),
+                    entry["name"].as_str().expect("name"),
+                )
+            })
+            .collect();
+        assert_eq!(snowflake(&shared["everyone_role"]), GUILD);
+        roles.push(Role::everyone(GUILD));
+        let cases = table["cases"].as_array().expect("cases");
+        assert!(cases.len() >= 30);
+        for case in cases {
+            let name = case["name"].as_str().expect("name");
+            let directory = Directory::new(
+                &members,
+                &roles,
+                case["allowed"].as_bool().expect("allowed"),
+            );
+            for field in ["typed", "composer"] {
+                let resolved = resolve(case[field].as_str().expect("text"), &directory);
+                assert_eq!(
+                    resolved.content,
+                    case["stored"].as_str().expect("stored"),
+                    "{name} ({field})"
+                );
+                assert_eq!(
+                    resolved.user_ids,
+                    listed(&case["users"]),
+                    "{name} ({field})"
+                );
+                assert_eq!(
+                    resolved.role_ids,
+                    listed(&case["roles"]),
+                    "{name} ({field})"
+                );
+                assert_eq!(
+                    resolved.everyone,
+                    case["everyone"].as_bool().expect("everyone"),
+                    "{name} ({field})"
+                );
+                assert_eq!(
+                    resolved.here,
+                    case["here"].as_bool().expect("here"),
+                    "{name} ({field})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_shared_case_table_lists_the_live_mentions_bots_count() {
+        let table = table();
+        for case in table["cases"].as_array().expect("cases") {
+            let name = case["name"].as_str().expect("name");
+            let live: Vec<String> =
+                mention_scan::live_spots(case["stored"].as_str().expect("stored"))
+                    .into_iter()
+                    .filter(|spot| !matches!(spot.kind, SpotKind::At | SpotKind::Channel))
+                    .map(|spot| case["stored"].as_str().expect("stored")[spot.bytes].to_string())
+                    .fold(Vec::new(), |mut kept, text| {
+                        if !kept.contains(&text) {
+                            kept.push(text);
+                        }
+                        kept
+                    });
+            let expected: Vec<String> = case["live"]
+                .as_array()
+                .expect("live")
+                .iter()
+                .map(|entry| entry.as_str().expect("live entry").to_string())
+                .collect();
+            assert_eq!(live, expected, "{name} (live)");
+        }
+    }
+
+    #[test]
+    fn escaped_tokens_and_broadcasts_notify_nobody() {
+        let text = "\\<@10> \\<@&20> \\@everyone \\@here \\<@&1>";
+        let resolved = resolve(text, &directory(true));
+        assert_eq!(resolved.content, text);
+        assert!(resolved.user_ids.is_empty());
+        assert!(resolved.role_ids.is_empty());
+        assert!(!resolved.everyone);
+        assert!(!resolved.here);
+        let doubled = resolve("\\\\<@10> \\\\@everyone", &directory(true));
+        assert_eq!(doubled.user_ids, [ALICE]);
+        assert!(doubled.everyone);
+    }
+
+    #[test]
+    fn the_scan_stays_linear_on_hostile_text() {
+        for unit in [
+            "** *** ||*_*",
+            "(https://[",
+            "[a](https://x",
+            "*a ",
+            "_a ",
+            "`a``",
+            "\\*\\_\\",
+            "<@1><@&2>@everyone",
+            "> @a\n# @b\n",
+            "```a",
+        ] {
+            let small = unit.repeat(16_000 / unit.len());
+            let large = unit.repeat(64_000 / unit.len());
+            let ratio = mention_scan::steps(&large) as f64 / mention_scan::steps(&small) as f64;
+            assert!(
+                ratio < 4.5,
+                "{unit:?} grew {ratio:.2} times for 4 times more text"
+            );
+        }
     }
 }

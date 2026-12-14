@@ -13,7 +13,8 @@ use rcord_db::repos::chess_reviews::{self, Finished, Queued};
 use rcord_proto::chess_review::{
     ChessReport, ChessReviewProfile, ChessReviewProgress, ChessReviewStatus, ReviewEval,
     CHESS_REVIEW_ALGORITHM, CHESS_REVIEW_ENGINE_FAILED, CHESS_REVIEW_INTERRUPTED,
-    CHESS_REVIEW_LINES, CHESS_REVIEW_QUEUE_FULL, CHESS_REVIEW_QUEUE_FULL_CODE, CHESS_REVIEW_UPDATE,
+    CHESS_REVIEW_LINES, CHESS_REVIEW_PERSONAL_FULL, CHESS_REVIEW_PERSONAL_FULL_CODE,
+    CHESS_REVIEW_QUEUE_FULL, CHESS_REVIEW_QUEUE_FULL_CODE, CHESS_REVIEW_UPDATE,
 };
 use rcord_proto::ids::{Snowflake, UserId};
 use rcord_proto::ProtoError;
@@ -39,6 +40,7 @@ pub const MOVETIME_MAX_MS: u64 = 2_000;
 pub const DEEP_EXTRA_DEPTH: u32 = 6;
 pub const DEEP_TIME_FACTOR: u64 = 4;
 pub const QUEUE_MAX: usize = 16;
+pub const PERSONAL_MAX: usize = 4;
 pub const BOT_PATIENCE: Duration = Duration::from_secs(5);
 pub const PROGRESS_PACE: Duration = Duration::from_millis(250);
 pub const STOP_GRACE: Duration = Duration::from_secs(3);
@@ -131,6 +133,27 @@ struct Job {
     progress: ChessReviewProgress,
     watchers: HashSet<UserId>,
     published: Option<Instant>,
+    owner: UserId,
+    cancel: watch::Sender<bool>,
+    stored: bool,
+}
+
+struct Halting {
+    stopping: watch::Receiver<bool>,
+    cancelled: watch::Receiver<bool>,
+}
+
+impl Halting {
+    fn now(&self) -> bool {
+        *self.stopping.borrow() || *self.cancelled.borrow()
+    }
+
+    async fn signalled(&mut self) {
+        tokio::select! {
+            _ = self.stopping.wait_for(|stop| *stop) => {}
+            _ = self.cancelled.wait_for(|cancel| *cancel) => {}
+        }
+    }
 }
 
 struct Alive<'a>(&'a ReviewService);
@@ -174,6 +197,13 @@ fn queue_full() -> AppError {
     ))
 }
 
+fn personal_full() -> AppError {
+    AppError::Proto(ProtoError::new(
+        CHESS_REVIEW_PERSONAL_FULL_CODE,
+        CHESS_REVIEW_PERSONAL_FULL,
+    ))
+}
+
 impl ReviewService {
     pub fn new(settings: ReviewSettings) -> Self {
         Self {
@@ -209,6 +239,40 @@ impl ReviewService {
         let job = jobs.get_mut(&result_id)?;
         job.watchers.insert(user_id);
         Some(job.progress.clone())
+    }
+
+    fn unwatch(&self, result_id: Snowflake, user_id: UserId) {
+        if let Some(job) = self.jobs().get_mut(&result_id) {
+            job.watchers.remove(&user_id);
+        }
+    }
+
+    fn mark_stored(&self, result_id: Snowflake) {
+        if let Some(job) = self.jobs().get_mut(&result_id) {
+            job.stored = true;
+        }
+    }
+
+    fn halting(&self, result_id: Snowflake) -> Option<Halting> {
+        let cancelled = self.jobs().get(&result_id)?.cancel.subscribe();
+        Some(Halting {
+            stopping: self.stopping.subscribe(),
+            cancelled,
+        })
+    }
+
+    fn stored_jobs(&self) -> Vec<Snowflake> {
+        self.jobs()
+            .iter()
+            .filter(|(_, job)| job.stored)
+            .map(|(result_id, _)| *result_id)
+            .collect()
+    }
+
+    fn cancel(&self, result_id: Snowflake) {
+        if let Some(job) = self.jobs().get(&result_id) {
+            job.cancel.send_replace(true);
+        }
     }
 
     fn enter(&self) -> Alive<'_> {
@@ -273,14 +337,39 @@ pub async fn settle(state: &AppState) {
     }
 }
 
-fn publish(state: &AppState, update: Option<(ChessReviewProgress, Vec<UserId>)>) {
+pub async fn forget_erased(state: &AppState) {
+    for result_id in state.reviews.stored_jobs() {
+        match chess_reviews::stored(&state.db.pool, result_id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => state.reviews.cancel(result_id),
+            Err(error) => warn!(%error, %result_id, "an erased chess review could not be checked"),
+        }
+    }
+}
+
+async fn publish(state: &AppState, update: Option<(ChessReviewProgress, Vec<UserId>)>) {
     let Some((progress, watchers)) = update else {
         return;
     };
     let Ok(data) = serde_json::to_value(&progress) else {
         return;
     };
+    let result = match activity_results::get(&state.db.pool, progress.result_id).await {
+        Ok(result) => result,
+        Err(error) => {
+            warn!(%error, result_id = %progress.result_id, "a reviewed game could not be read back");
+            None
+        }
+    };
     for user_id in watchers {
+        let allowed = match &result {
+            Some(result) => crate::api::chess_review::may_follow(state, result, user_id).await,
+            None => false,
+        };
+        if !allowed {
+            state.reviews.unwatch(progress.result_id, user_id);
+            continue;
+        }
         let _ = state.events.send(GatewayEvent::user(
             user_id,
             CHESS_REVIEW_UPDATE,
@@ -351,6 +440,9 @@ pub async fn request(
             job.watchers.insert(user_id);
             return Ok(job.progress.clone());
         }
+        if jobs.values().filter(|job| job.owner == user_id).count() >= PERSONAL_MAX {
+            return Err(personal_full());
+        }
         if jobs.len() >= QUEUE_MAX {
             return Err(queue_full());
         }
@@ -360,6 +452,9 @@ pub async fn request(
                 progress: progress.clone(),
                 watchers: HashSet::from([user_id]),
                 published: None,
+                owner: user_id,
+                cancel: watch::channel(false).0,
+                stored: false,
             },
         );
     }
@@ -382,6 +477,7 @@ pub async fn request(
         service.jobs().remove(&result_id);
         return Err(error.into());
     }
+    service.mark_stored(result_id);
     tokio::spawn(run(state.clone(), result_id, game, depth, movetime_ms));
     Ok(progress)
 }
@@ -436,7 +532,7 @@ async fn analyse_one(
     position: &Position,
     depth: u32,
     movetime_ms: u64,
-    stopping: &mut watch::Receiver<bool>,
+    halting: &mut Halting,
 ) -> Result<PositionReview, Halt> {
     let fen = position.fen();
     for _ in 0..ENGINE_ATTEMPTS {
@@ -447,7 +543,7 @@ async fn analyse_one(
             Some(running) => {
                 tokio::select! {
                     outcome = running.analyse(&fen, depth, movetime_ms) => outcome.ok(),
-                    _ = stopping.wait_for(|stop| *stop) => return Err(Halt::Stopped),
+                    () = halting.signalled() => return Err(Halt::Stopped),
                 }
             }
             None => None,
@@ -469,13 +565,13 @@ async fn analyse_game(
     result_id: Snowflake,
     depth: u32,
     movetime_ms: u64,
-    stopping: &mut watch::Receiver<bool>,
+    halting: &mut Halting,
 ) -> Result<Vec<PositionReview>, Halt> {
     let target = analysed_plies(game.plies());
     let mut analyst: Option<Analyst> = None;
     let mut reviews = Vec::with_capacity(target + 1);
     for (index, position) in game.positions.iter().enumerate().take(target + 1) {
-        if *stopping.borrow() {
+        if halting.now() {
             if let Some(running) = analyst.take() {
                 running.close().await;
             }
@@ -485,8 +581,7 @@ async fn analyse_game(
             Some(terminal) => terminal,
             None => {
                 state.engines.bots_idle(BOT_PATIENCE).await;
-                match analyse_one(engine, &mut analyst, position, depth, movetime_ms, stopping)
-                    .await
+                match analyse_one(engine, &mut analyst, position, depth, movetime_ms, halting).await
                 {
                     Ok(review) => review,
                     Err(halt) => {
@@ -507,7 +602,8 @@ async fn analyse_game(
                 |progress| progress.analyzed_plies = analyzed,
                 false,
             ),
-        );
+        )
+        .await;
     }
     if let Some(running) = analyst.take() {
         running.close().await;
@@ -525,7 +621,8 @@ async fn abandon(state: &AppState, result_id: Snowflake, error: &str) {
             progress.status = ChessReviewStatus::Failed;
             progress.error = Some(error.to_string());
         }),
-    );
+    )
+    .await;
 }
 
 struct Built {
@@ -561,10 +658,12 @@ async fn run(
 ) {
     let service = Arc::clone(&state.reviews);
     let _alive = service.enter();
-    let mut stopping = service.stopping.subscribe();
+    let Some(mut halting) = service.halting(result_id) else {
+        return;
+    };
     let permit = tokio::select! {
         permit = Arc::clone(&service.slots).acquire_owned() => permit.ok(),
-        _ = stopping.wait_for(|stop| *stop) => None,
+        () = halting.signalled() => None,
     };
     let Some(_permit) = permit else {
         abandon(&state, result_id, CHESS_REVIEW_INTERRUPTED).await;
@@ -585,7 +684,8 @@ async fn run(
             |progress| progress.status = ChessReviewStatus::Running,
             true,
         ),
-    );
+    )
+    .await;
     let engine = state.engines.stockfish();
     let analysis = match engine {
         Some(engine) => {
@@ -596,7 +696,7 @@ async fn run(
                 result_id,
                 depth,
                 movetime_ms,
-                &mut stopping,
+                &mut halting,
             )
             .await
             {
@@ -681,7 +781,8 @@ async fn run(
             progress.status = status;
             progress.analyzed_plies = analyzed;
         }),
-    );
+    )
+    .await;
 }
 
 #[cfg(test)]
@@ -776,6 +877,9 @@ mod tests {
                 },
                 watchers: HashSet::from([UserId::from_u64(1)]),
                 published: None,
+                owner: UserId::from_u64(1),
+                cancel: watch::channel(false).0,
+                stored: true,
             },
         );
         let joined = service.watch(result_id, UserId::from_u64(2)).expect("job");

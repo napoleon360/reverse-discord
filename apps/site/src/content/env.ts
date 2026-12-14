@@ -707,7 +707,7 @@ export const ENV_VARS: EnvVar[] = [
 		service: 'rcord-server',
 		group: 'jeux',
 		fallback: '1',
-		rule: 'Bilans de partie d’échecs analysés en même temps, de 1 à 4. Les autres attendent leur tour ; au-delà de 16 bilans en cours ou en attente, 400 `40145`. Hors bornes : le serveur ne démarre pas.',
+		rule: 'Bilans de partie d’échecs analysés en même temps, de 1 à 4. Les autres attendent leur tour ; au-delà de 4 bilans en cours ou en attente pour une même personne, 400 `40146`, et de 16 sur l’instance, 400 `40145`. Hors bornes : le serveur ne démarre pas.',
 		guide: '/guides/stockfish'
 	},
 	{

@@ -1,0 +1,647 @@
+{
+  "directory": {
+    "users": [
+      {
+        "id": "10",
+        "username": "Alice"
+      },
+      {
+        "id": "11",
+        "username": "bob"
+      },
+      {
+        "id": "12",
+        "username": "jean-luc.p"
+      }
+    ],
+    "roles": [
+      {
+        "id": "20",
+        "name": "Modérateurs",
+        "mentionable": true
+      },
+      {
+        "id": "21",
+        "name": "Chefs de projet",
+        "mentionable": true
+      },
+      {
+        "id": "22",
+        "name": "Chefs",
+        "mentionable": true
+      },
+      {
+        "id": "23",
+        "name": "Secret",
+        "mentionable": false
+      }
+    ],
+    "everyone_role": "1",
+    "channels": [
+      {
+        "id": "5",
+        "name": "général"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "échappement simple d'un membre",
+      "typed": "\\<@10> merci",
+      "allowed": false,
+      "composer": "\\<@10> merci",
+      "stored": "\\<@10> merci",
+      "users": [],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [],
+      "shown": []
+    },
+    {
+      "name": "échappement simple d'un rôle",
+      "typed": "\\<@&20> à vous",
+      "allowed": false,
+      "composer": "\\<@&20> à vous",
+      "stored": "\\<@&20> à vous",
+      "users": [],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [],
+      "shown": []
+    },
+    {
+      "name": "échappement simple de @everyone et @here",
+      "typed": "\\@everyone et \\@here",
+      "allowed": true,
+      "composer": "\\@everyone et \\@here",
+      "stored": "\\@everyone et \\@here",
+      "users": [],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [],
+      "shown": []
+    },
+    {
+      "name": "échappement d'un nom",
+      "typed": "\\@alice",
+      "allowed": false,
+      "composer": "\\@alice",
+      "stored": "\\@alice",
+      "users": [],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [],
+      "shown": []
+    },
+    {
+      "name": "double barre oblique inverse devant un membre",
+      "typed": "\\\\<@10>",
+      "allowed": false,
+      "composer": "\\\\<@10>",
+      "stored": "\\\\<@10>",
+      "users": [
+        "10"
+      ],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [
+        "<@10>"
+      ],
+      "shown": [
+        "user:10"
+      ]
+    },
+    {
+      "name": "double barre oblique inverse devant @everyone",
+      "typed": "\\\\@everyone",
+      "allowed": true,
+      "composer": "\\\\@everyone",
+      "stored": "\\\\@everyone",
+      "users": [],
+      "roles": [],
+      "everyone": true,
+      "here": false,
+      "live": [
+        "@everyone"
+      ],
+      "shown": [
+        "everyone"
+      ]
+    },
+    {
+      "name": "double barre oblique inverse devant un nom",
+      "typed": "\\\\@alice",
+      "allowed": false,
+      "composer": "\\\\@alice",
+      "stored": "\\\\<@10>",
+      "users": [
+        "10"
+      ],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [
+        "<@10>"
+      ],
+      "shown": [
+        "user:10"
+      ]
+    },
+    {
+      "name": "code en ligne",
+      "typed": "`<@10>` puis `@alice` puis `@everyone`",
+      "allowed": true,
+      "composer": "`<@10>` puis `@alice` puis `@everyone`",
+      "stored": "`<@10>` puis `@alice` puis `@everyone`",
+      "users": [],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [],
+      "shown": []
+    },
+    {
+      "name": "bloc de code",
+      "typed": "```\n<@10> @alice @everyone\n```",
+      "allowed": true,
+      "composer": "```\n<@10> @alice @everyone\n```",
+      "stored": "```\n<@10> @alice @everyone\n```",
+      "users": [],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [],
+      "shown": []
+    },
+    {
+      "name": "bloc de code avec langage",
+      "typed": "```js\nconst x = \"<@11>\";\n```\nfin",
+      "allowed": false,
+      "composer": "```js\nconst x = \"<@11>\";\n```\nfin",
+      "stored": "```js\nconst x = \"<@11>\";\n```\nfin",
+      "users": [],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [],
+      "shown": []
+    },
+    {
+      "name": "accent grave échappé",
+      "typed": "\\`<@10>` fin",
+      "allowed": false,
+      "composer": "\\`<@10>` fin",
+      "stored": "\\`<@10>` fin",
+      "users": [
+        "10"
+      ],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [
+        "<@10>"
+      ],
+      "shown": [
+        "user:10"
+      ]
+    },
+    {
+      "name": "code non fermé",
+      "typed": "`<@10> et @bob",
+      "allowed": false,
+      "composer": "`<@10> et @bob",
+      "stored": "`<@10> et <@11>",
+      "users": [
+        "10",
+        "11"
+      ],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [
+        "<@10>",
+        "<@11>"
+      ],
+      "shown": [
+        "user:10",
+        "user:11"
+      ]
+    },
+    {
+      "name": "spoiler",
+      "typed": "||<@10>|| et ||@bob||",
+      "allowed": false,
+      "composer": "||<@10>|| et ||@bob||",
+      "stored": "||<@10>|| et ||<@11>||",
+      "users": [
+        "10",
+        "11"
+      ],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [
+        "<@10>",
+        "<@11>"
+      ],
+      "shown": [
+        "user:10",
+        "user:11"
+      ]
+    },
+    {
+      "name": "spoiler composé par nom",
+      "typed": "||@bob||",
+      "allowed": false,
+      "composer": "||<@11>||",
+      "stored": "||<@11>||",
+      "users": [
+        "11"
+      ],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [
+        "<@11>"
+      ],
+      "shown": [
+        "user:11"
+      ]
+    },
+    {
+      "name": "citation",
+      "typed": "> @bob et @everyone\n> suite",
+      "allowed": true,
+      "composer": "> <@11> et @everyone\n> suite",
+      "stored": "> <@11> et @everyone\n> suite",
+      "users": [
+        "11"
+      ],
+      "roles": [],
+      "everyone": true,
+      "here": false,
+      "live": [
+        "<@11>",
+        "@everyone"
+      ],
+      "shown": [
+        "user:11",
+        "everyone"
+      ]
+    },
+    {
+      "name": "lien masqué",
+      "typed": "[<@10> et @bob](https://exemple.fr)",
+      "allowed": false,
+      "composer": "[<@10> et @bob](https://exemple.fr)",
+      "stored": "[<@10> et @bob](https://exemple.fr)",
+      "users": [],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [],
+      "shown": []
+    },
+    {
+      "name": "adresse nue",
+      "typed": "https://exemple.fr/@everyone et https://exemple.fr/@bob",
+      "allowed": true,
+      "composer": "https://exemple.fr/@everyone et https://exemple.fr/@bob",
+      "stored": "https://exemple.fr/@everyone et https://exemple.fr/@bob",
+      "users": [],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [],
+      "shown": []
+    },
+    {
+      "name": "adresse entre chevrons",
+      "typed": "<https://exemple.fr/@here>",
+      "allowed": true,
+      "composer": "<https://exemple.fr/@here>",
+      "stored": "<https://exemple.fr/@here>",
+      "users": [],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [],
+      "shown": []
+    },
+    {
+      "name": "mention collée au texte",
+      "typed": "salut<@10> merci@bob x@everyone",
+      "allowed": true,
+      "composer": "salut<@10> merci@bob x@everyone",
+      "stored": "salut<@10> merci@bob x@everyone",
+      "users": [
+        "10"
+      ],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [
+        "<@10>"
+      ],
+      "shown": [
+        "user:10"
+      ]
+    },
+    {
+      "name": "nom collé au texte",
+      "typed": "merci@bob et x@alice",
+      "allowed": false,
+      "composer": "merci@bob et x@alice",
+      "stored": "merci@bob et x@alice",
+      "users": [],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [],
+      "shown": []
+    },
+    {
+      "name": "@everyone sans la permission",
+      "typed": "@everyone et @here",
+      "allowed": false,
+      "composer": "@everyone et @here",
+      "stored": "@everyone et @here",
+      "users": [],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [
+        "@everyone",
+        "@here"
+      ],
+      "shown": []
+    },
+    {
+      "name": "@everyone avec la permission",
+      "typed": "@everyone et @here",
+      "allowed": true,
+      "composer": "@everyone et @here",
+      "stored": "@everyone et @here",
+      "users": [],
+      "roles": [],
+      "everyone": true,
+      "here": true,
+      "live": [
+        "@everyone",
+        "@here"
+      ],
+      "shown": [
+        "everyone",
+        "here"
+      ]
+    },
+    {
+      "name": "mention de rôle",
+      "typed": "<@&20> et @Chefs de projet",
+      "allowed": false,
+      "composer": "<@&20> et @Chefs de projet",
+      "stored": "<@&20> et <@&21>",
+      "users": [],
+      "roles": [
+        "20",
+        "21"
+      ],
+      "everyone": false,
+      "here": false,
+      "live": [
+        "<@&20>",
+        "<@&21>"
+      ],
+      "shown": [
+        "role:20",
+        "role:21"
+      ]
+    },
+    {
+      "name": "rôle par son nom",
+      "typed": "@Chefs de projet et @chefs",
+      "allowed": false,
+      "composer": "<@&21> et <@&22>",
+      "stored": "<@&21> et <@&22>",
+      "users": [],
+      "roles": [
+        "21",
+        "22"
+      ],
+      "everyone": false,
+      "here": false,
+      "live": [
+        "<@&21>",
+        "<@&22>"
+      ],
+      "shown": [
+        "role:21",
+        "role:22"
+      ]
+    },
+    {
+      "name": "rôle fermé aux mentions sans la permission",
+      "typed": "@Secret et <@&23>",
+      "allowed": false,
+      "composer": "@Secret et <@&23>",
+      "stored": "@Secret et <@&23>",
+      "users": [],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [
+        "<@&23>"
+      ],
+      "shown": []
+    },
+    {
+      "name": "rôle fermé aux mentions avec la permission",
+      "typed": "@Secret",
+      "allowed": true,
+      "composer": "<@&23>",
+      "stored": "<@&23>",
+      "users": [],
+      "roles": [
+        "23"
+      ],
+      "everyone": false,
+      "here": false,
+      "live": [
+        "<@&23>"
+      ],
+      "shown": [
+        "role:23"
+      ]
+    },
+    {
+      "name": "rôle @everyone avec la permission",
+      "typed": "<@&1>",
+      "allowed": true,
+      "composer": "<@&1>",
+      "stored": "<@&1>",
+      "users": [],
+      "roles": [],
+      "everyone": true,
+      "here": false,
+      "live": [
+        "<@&1>"
+      ],
+      "shown": [
+        "role:1"
+      ]
+    },
+    {
+      "name": "rôle @everyone sans la permission",
+      "typed": "<@&1>",
+      "allowed": false,
+      "composer": "<@&1>",
+      "stored": "<@&1>",
+      "users": [],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [
+        "<@&1>"
+      ],
+      "shown": []
+    },
+    {
+      "name": "mention de salon",
+      "typed": "<#5> et <#99>",
+      "allowed": false,
+      "composer": "<#5> et <#99>",
+      "stored": "<#5> et <#99>",
+      "users": [],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [],
+      "shown": [
+        "channel:5",
+        "channel:99"
+      ]
+    },
+    {
+      "name": "noms et ponctuation",
+      "typed": "salut @alice, @BOB. et @jean-luc.p.",
+      "allowed": false,
+      "composer": "salut <@10>, <@11>. et <@12>.",
+      "stored": "salut <@10>, <@11>. et <@12>.",
+      "users": [
+        "10",
+        "11",
+        "12"
+      ],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [
+        "<@10>",
+        "<@11>",
+        "<@12>"
+      ],
+      "shown": [
+        "user:10",
+        "user:11",
+        "user:12"
+      ]
+    },
+    {
+      "name": "nom suivi d'un tiret bas ou d'un tilde",
+      "typed": "@bob_ et @bob~",
+      "allowed": false,
+      "composer": "@bob_ et <@11>~",
+      "stored": "@bob_ et <@11>~",
+      "users": [
+        "11"
+      ],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [
+        "<@11>"
+      ],
+      "shown": [
+        "user:11"
+      ]
+    },
+    {
+      "name": "gras et barré",
+      "typed": "**@alice** et ~~@bob~~",
+      "allowed": false,
+      "composer": "**<@10>** et ~~<@11>~~",
+      "stored": "**<@10>** et ~~<@11>~~",
+      "users": [
+        "10",
+        "11"
+      ],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [
+        "<@10>",
+        "<@11>"
+      ],
+      "shown": [
+        "user:10",
+        "user:11"
+      ]
+    },
+    {
+      "name": "jetons inconnus",
+      "typed": "<@99> et <@&98>",
+      "allowed": false,
+      "composer": "<@99> et <@&98>",
+      "stored": "<@99> et <@&98>",
+      "users": [],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [
+        "<@99>",
+        "<@&98>"
+      ],
+      "shown": []
+    },
+    {
+      "name": "en-tête et sous-texte",
+      "typed": "# @alice\n-# @bob",
+      "allowed": false,
+      "composer": "# <@10>\n-# <@11>",
+      "stored": "# <@10>\n-# <@11>",
+      "users": [
+        "10",
+        "11"
+      ],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [
+        "<@10>",
+        "<@11>"
+      ],
+      "shown": [
+        "user:10",
+        "user:11"
+      ]
+    },
+    {
+      "name": "italique par tiret bas collé",
+      "typed": "_@bob_",
+      "allowed": false,
+      "composer": "_@bob_",
+      "stored": "_@bob_",
+      "users": [],
+      "roles": [],
+      "everyone": false,
+      "here": false,
+      "live": [],
+      "shown": []
+    }
+  ]
+}

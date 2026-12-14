@@ -13,6 +13,7 @@ use rcord_db::repos::{close_friends, friends, preferences, roles, users};
 use rcord_proto::activity::ACTIVITY_LINK_PREFIX;
 use rcord_proto::e2ee::{decode_base64url, encode_base64url};
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, RoleId, UserId};
+use rcord_proto::preferences::StreamerMode;
 use rcord_proto::push::{
     clipped, notification_decision, NotifyContext, NotifyDecision, PushPayload, PUSH_AUTH_BYTES,
     PUSH_BODY_MAX_CHARS, PUSH_TITLE_MAX_CHARS, PUSH_TTL_SECS, PUSH_UA_KEY_BYTES,
@@ -27,6 +28,9 @@ pub const VAPID_LIFETIME_SECS: u64 = 12 * 3_600;
 const PUBLIC_KEY_BYTES: u8 = 65;
 const ACTIVITY_INVITATION: &str = "Invitation à une activité";
 pub const SPOILER_MASK: &str = "Spoiler";
+pub const VEILED_TITLE: &str = "rcord";
+pub const VEILED_MESSAGE: &str = "Nouveau message";
+pub const VEILED_FRIEND_ONLINE: &str = "Un de vos amis vient de se connecter.";
 const DELIVERY_LANES: usize = 4;
 const DROP_AFTER_FAILURES: u32 = 5;
 const KEY_INFO: &[u8] = b"WebPush: info\0";
@@ -286,14 +290,45 @@ fn payload_of(delivery: &Delivery, author: &str, decision: NotifyDecision) -> Pu
     PushPayload {
         title: clipped(&title, PUSH_TITLE_MAX_CHARS),
         body: if body.is_empty() {
-            "Nouveau message".to_string()
+            VEILED_MESSAGE.to_string()
         } else {
             body
         },
         url: link_of(delivery),
         tag,
         vip: decision == NotifyDecision::Vip,
+        silent: false,
     }
+}
+
+pub fn streamer_view(
+    mode: Option<StreamerMode>,
+    payload: PushPayload,
+    veil: &str,
+) -> Option<PushPayload> {
+    let Some(mode) = mode else {
+        return Some(payload);
+    };
+    if mode.silences_push() {
+        return None;
+    }
+    let veiled = mode.veils_push();
+    Some(PushPayload {
+        title: if veiled {
+            VEILED_TITLE.to_string()
+        } else {
+            payload.title
+        },
+        body: if veiled {
+            veil.to_string()
+        } else {
+            payload.body
+        },
+        url: payload.url,
+        tag: payload.tag,
+        vip: payload.vip,
+        silent: mode.hushes_push(),
+    })
 }
 
 async fn candidates(state: &AppState, delivery: &Delivery) -> anyhow::Result<Vec<UserId>> {
@@ -319,10 +354,10 @@ async fn decision_for(
     state: &AppState,
     delivery: &Delivery,
     user_id: UserId,
-) -> anyhow::Result<NotifyDecision> {
+) -> anyhow::Result<(NotifyDecision, Option<StreamerMode>)> {
     let pool = &state.db.pool;
     if friends::blocked_between(pool, user_id, delivery.author_id).await? {
-        return Ok(NotifyDecision::Silent);
+        return Ok((NotifyDecision::Silent, None));
     }
     let settings = preferences::settings(pool, user_id).await?;
     let status = users::presence_status(pool, user_id).await?;
@@ -360,12 +395,9 @@ async fn decision_for(
             silent: delivery.silent,
         },
     };
-    Ok(notification_decision(
-        &settings,
-        status,
-        &context,
-        now_secs(),
-        close_friend,
+    Ok((
+        notification_decision(&settings, status, &context, now_secs(), close_friend),
+        settings.ui.streamer_mode,
     ))
 }
 
@@ -383,11 +415,17 @@ async fn deliver(state: &AppState, delivery: Delivery) -> anyhow::Result<usize> 
     let author = author_label(users::find_by_id(pool, delivery.author_id).await?);
     let mut sent = 0;
     for user_id in recipients {
-        let decision = decision_for(state, &delivery, user_id).await?;
+        let (decision, streamer) = decision_for(state, &delivery, user_id).await?;
         if !decision.delivers() {
             continue;
         }
-        let payload = payload_of(&delivery, &author, decision);
+        let Some(payload) = streamer_view(
+            streamer,
+            payload_of(&delivery, &author, decision),
+            VEILED_MESSAGE,
+        ) else {
+            continue;
+        };
         sent += send_to_user(state, user_id, &payload).await?;
     }
     Ok(sent)
@@ -478,6 +516,64 @@ mod tests {
 
     fn bytes(text: &str) -> Vec<u8> {
         decode_base64url(text).expect("base64url")
+    }
+
+    #[test]
+    fn streamer_mode_silences_veils_or_hushes_a_push() {
+        let payload = PushPayload {
+            title: "alice · #général".into(),
+            body: "Rendez-vous à 20 h chez moi".into(),
+            url: "/channels/1/2/3".into(),
+            tag: "channel-2".into(),
+            vip: true,
+            silent: false,
+        };
+        let mode = StreamerMode {
+            enabled: true,
+            hide_invites: true,
+            hide_personal: true,
+            mute_notifications: false,
+            mute_sounds: true,
+        };
+        assert_eq!(
+            streamer_view(None, payload.clone(), VEILED_MESSAGE),
+            Some(payload.clone())
+        );
+        let veiled = streamer_view(Some(mode), payload.clone(), VEILED_MESSAGE).expect("veiled");
+        assert_eq!(
+            (veiled.title.as_str(), veiled.body.as_str()),
+            (VEILED_TITLE, VEILED_MESSAGE)
+        );
+        assert_eq!(
+            (veiled.url.as_str(), veiled.tag.as_str()),
+            ("/channels/1/2/3", "channel-2")
+        );
+        assert!(veiled.silent && veiled.vip);
+        let shown = StreamerMode {
+            hide_personal: false,
+            mute_sounds: false,
+            ..mode
+        };
+        assert_eq!(
+            streamer_view(Some(shown), payload.clone(), VEILED_MESSAGE),
+            Some(payload.clone())
+        );
+        let muted = StreamerMode {
+            mute_notifications: true,
+            ..mode
+        };
+        assert_eq!(
+            streamer_view(Some(muted), payload.clone(), VEILED_MESSAGE),
+            None
+        );
+        let off = StreamerMode {
+            enabled: false,
+            ..muted
+        };
+        assert_eq!(
+            streamer_view(Some(off), payload.clone(), VEILED_FRIEND_ONLINE),
+            Some(payload)
+        );
     }
 
     #[test]

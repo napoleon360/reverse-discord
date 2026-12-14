@@ -5,14 +5,15 @@ use crate::state::AppState;
 use rand::RngCore;
 use rcord_db::repos::instance;
 use rcord_db::repos::summaries::{self, Candidate, Generated, SourceMessage, StoreOutcome};
-use rcord_proto::ids::{ChannelId, GuildId};
+use rcord_proto::ids::{ChannelId, GuildId, MessageId, Snowflake};
 use rcord_proto::instance_ai::InstanceAiSettings;
 use rcord_proto::summaries::{
     snowflake_ms, ChannelSummariesUpdateEvent, ChannelSummary, CHANNEL_SUMMARIES_UPDATE,
     SUMMARY_TEXT_MAX_CHARS, SUMMARY_TOPIC_MAX_CHARS,
 };
+use std::collections::HashMap;
 use std::time::Duration;
-use tracing::warn;
+use tracing::{info, warn};
 
 pub const TICK_EVERY: Duration = Duration::from_secs(30);
 pub const SETTLE_MS: i64 = 5 * 60 * 1_000;
@@ -26,6 +27,8 @@ const PAYLOAD_MAX_BYTES: usize = 24 * 1024;
 const ANSWER_TOKENS: u32 = 400;
 const SPOILER_MASK: &str = "[Spoiler]";
 const EMPTY_MASK: &str = "[pièce jointe ou contenu sans texte]";
+pub const FAILURES_BEFORE_GIVING_UP: u8 = 3;
+const STRIKES_TRACKED_MAX: usize = 4_096;
 
 pub static SUMMARY_SCHEMA: Schema = Schema {
     name: "conversation_topic",
@@ -53,6 +56,54 @@ pub struct TickReport {
     pub skipped: usize,
     pub failed: usize,
     pub swept: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Attempt {
+    Burst {
+        channel_id: ChannelId,
+        first: MessageId,
+    },
+    Stale(Snowflake),
+}
+
+#[derive(Debug, Default)]
+pub struct Strikes(std::sync::Mutex<HashMap<Attempt, u8>>);
+
+impl Strikes {
+    fn book(&self) -> std::sync::MutexGuard<'_, HashMap<Attempt, u8>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn settle(&self, attempt: Attempt, failure: Option<&AiError>) -> bool {
+        match failure {
+            Some(error) if error.is_transient() => counts_as_failure(*error) && self.fail(attempt),
+            _ => {
+                self.book().remove(&attempt);
+                false
+            }
+        }
+    }
+
+    fn fail(&self, attempt: Attempt) -> bool {
+        let mut book = self.book();
+        if book.len() >= STRIKES_TRACKED_MAX && !book.contains_key(&attempt) {
+            book.clear();
+        }
+        let failures = book.entry(attempt).or_insert(0);
+        *failures = failures.saturating_add(1);
+        if *failures < FAILURES_BEFORE_GIVING_UP {
+            return false;
+        }
+        book.remove(&attempt);
+        true
+    }
+}
+
+fn counts_as_failure(error: AiError) -> bool {
+    error.is_transient() && error != AiError::Busy
 }
 
 pub fn now_ms() -> i64 {
@@ -328,8 +379,16 @@ async fn summarize_candidate(
         }
         Plan::Summarize { start, end } => {
             let covered = &pending[start..=end];
+            let attempt = Attempt::Burst {
+                channel_id: candidate.channel_id,
+                first: covered[0].id,
+            };
             let sent = summaries::fingerprint(covered);
-            match generate(state, settings, covered).await {
+            let outcome = generate(state, settings, covered).await;
+            let gave_up = state
+                .summary_strikes
+                .settle(attempt, outcome.as_ref().err());
+            match outcome {
                 Ok((topic, summary, model)) => {
                     let id = state.next_id().await;
                     let outcome = summaries::store(
@@ -352,10 +411,18 @@ async fn summarize_candidate(
                         announce(state, candidate.guild_id, candidate.channel_id);
                     }
                 }
-                Err(error) if error.is_transient() => {
+                Err(error) if error.is_transient() && !gave_up => {
                     report.failed += 1;
                 }
-                Err(_) => {
+                Err(error) => {
+                    if gave_up {
+                        info!(
+                            channel_id = %candidate.channel_id,
+                            failures = FAILURES_BEFORE_GIVING_UP,
+                            %error,
+                            "a conversation burst is abandoned after repeated AI failures"
+                        );
+                    }
                     report.skipped += 1;
                     summaries::advance_cursor(
                         pool,
@@ -399,7 +466,12 @@ async fn refresh(
         return Ok(());
     }
     let sent = summaries::fingerprint(&covered);
-    match generate(state, settings, &covered).await {
+    let attempt = Attempt::Stale(stale.id);
+    let generated = generate(state, settings, &covered).await;
+    let gave_up = state
+        .summary_strikes
+        .settle(attempt, generated.as_ref().err());
+    match generated {
         Ok((topic, summary, model)) => {
             let outcome = summaries::replace(
                 pool,
@@ -422,11 +494,19 @@ async fn refresh(
             }
             Ok(())
         }
-        Err(error) if error.is_transient() => {
+        Err(error) if error.is_transient() && !gave_up => {
             report.failed += 1;
             Ok(())
         }
-        Err(_) => {
+        Err(error) => {
+            if gave_up {
+                info!(
+                    channel_id = %stale.channel_id,
+                    failures = FAILURES_BEFORE_GIVING_UP,
+                    %error,
+                    "a stale conversation summary is withdrawn after repeated AI failures"
+                );
+            }
             summaries::delete(pool, stale.id, stale.channel_id).await?;
             report.removed += 1;
             announce(state, stale.guild_id, stale.channel_id);
@@ -505,6 +585,32 @@ mod tests {
     }
 
     const WINDOW: i64 = 60 * 60_000;
+
+    #[test]
+    fn a_failing_attempt_is_given_up_at_the_third_counted_failure() {
+        let strikes = Strikes::default();
+        let burst = Attempt::Burst {
+            channel_id: ChannelId::from_u64(7),
+            first: MessageId::from_u64(70),
+        };
+        let stale = Attempt::Stale(Snowflake::from_u64(9));
+        assert!(!strikes.settle(burst, Some(&AiError::Status)));
+        assert!(!strikes.settle(burst, Some(&AiError::Busy)));
+        assert!(!strikes.settle(stale, Some(&AiError::Timeout)));
+        assert!(!strikes.settle(burst, Some(&AiError::Unreachable)));
+        assert!(strikes.settle(burst, Some(&AiError::Timeout)));
+        assert!(!strikes.settle(burst, Some(&AiError::Status)));
+        assert!(!strikes.settle(burst, None));
+        assert!(!strikes.settle(burst, Some(&AiError::Status)));
+        assert!(!strikes.settle(burst, Some(&AiError::Status)));
+        assert!(!strikes.settle(burst, Some(&AiError::Malformed)));
+        assert!(!strikes.settle(burst, Some(&AiError::Status)));
+        assert!(!strikes.settle(stale, Some(&AiError::Status)));
+        assert!(strikes.settle(stale, Some(&AiError::Unreachable)));
+        for busy in 0..10 {
+            assert!(!strikes.settle(stale, Some(&AiError::Busy)), "{busy}");
+        }
+    }
 
     #[test]
     fn a_burst_waits_until_the_conversation_calms_down() {

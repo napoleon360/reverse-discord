@@ -75,6 +75,7 @@
   const titleId = $props.id();
   const POLL_MS = 10_000;
   const STATUS_RETRIES = 3;
+  const PERSONAL_QUEUE_FULL = "Vous avez déjà 4 bilans en attente ou en cours : attendez qu'un de vos bilans se termine, puis relancez celui-ci.";
 
   const VIEW_KEY = "rcord.chess.review.view";
   const owned = claimReview(() => sessionStorage, get(app).user?.id ?? null);
@@ -238,6 +239,9 @@
       }
       if (failureValue.code === 40145) {
         return { text: CODE_FAILURES[40145] ?? describe(failureValue), action: "launch" };
+      }
+      if (failureValue.code === 40146) {
+        return { text: PERSONAL_QUEUE_FULL, action: "launch" };
       }
       if (failureValue.code === 40144) {
         return { text: CODE_FAILURES[40144] ?? describe(failureValue), action: null };

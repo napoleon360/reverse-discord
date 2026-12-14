@@ -122,6 +122,7 @@ pub struct AppState {
     pub ai: Arc<crate::ai::AiClient>,
     pub online_alerts: Arc<crate::online_alerts::AlertBook>,
     pub reviews: Arc<crate::chess_review::ReviewService>,
+    pub summary_strikes: Arc<crate::summaries::Strikes>,
 }
 
 impl AppState {
@@ -199,6 +200,7 @@ impl AppState {
             ai: Arc::new(crate::ai::AiClient::default()),
             online_alerts: Arc::new(crate::online_alerts::AlertBook::default()),
             reviews: Arc::new(crate::chess_review::ReviewService::default()),
+            summary_strikes: Arc::new(crate::summaries::Strikes::default()),
         }
     }
 

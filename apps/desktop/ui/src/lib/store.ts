@@ -199,7 +199,7 @@ import type { ShareSurface } from "./shareAudio";
 import { holdDecision, STREAM_HOLD_MS } from "./streamHold";
 import { evictedForWatch } from "./stageGrid";
 import { changedVolumeUsers, readUserVolumes, sameVolumes, volumesAtReady } from "./volumeSync";
-import { setStreamerSignal, streamer, streamerQuiet } from "./streamerMode";
+import { setStreamerPrefs, setStreamerSignal, streamer, streamerPrefs, streamerQuiet } from "./streamerMode";
 import { display } from "./displayPrefs";
 import { SUPER_LIMIT_CODE, holdsReaction, pulseSuperReaction, withReactionKind } from "./superReactions";
 import { NO_WHISPER, toggledTarget, whisperAfter } from "./whisper";
@@ -1438,7 +1438,8 @@ export function mentionContext(state: AppState, message: Message | DmMessage): M
     });
   }
   const roles = new Map<Id, MentionLabel>();
-  for (const roleId of direct ? [] : (message.mention_roles ?? [])) {
+  const everyoneRole = message.mention_everyone === true ? state.roles.find(isEveryoneRole) : undefined;
+  for (const roleId of direct ? [] : [...(message.mention_roles ?? []), ...(everyoneRole ? [everyoneRole.id] : [])]) {
     const role = state.roles.find((entry) => entry.id === roleId);
     if (role !== undefined) {
       roles.set(roleId, {
@@ -1532,7 +1533,7 @@ export function mentionDirectory(state: AppState): MentionDirectory {
         label: displayName(member),
       })),
       roles: state.roles
-        .filter((role) => !isEveryoneRole(role))
+        .filter((role) => !isEveryoneRole(role) && (everyone || role.mentionable !== false))
         .map((role) => ({ id: role.id, name: role.name, color: roleColor(role.color) })),
       channels: state.channels
         .filter((channel) => channel.kind === "text")
@@ -3163,6 +3164,14 @@ function showSettings(settings: UserSettings): void {
   const before = get(app).settings;
   adoptVolumes(settings.ui.user_volumes);
   adoptIdentityPrefs(settings.ui.app_icon, settings.ui.typing_indicator);
+  if (settings.ui.streamer_mode) {
+    void import("./streamerSync").then((sync) => {
+      const synced = sync.readStreamerSync(settings.ui.streamer_mode);
+      if (synced !== null) {
+        setStreamerPrefs(sync.syncedPrefs(synced));
+      }
+    });
+  }
   app.update((state) => ({ ...state, settings, settingsClock: nowSeconds() }));
   const scale = settings.ui.font_scale;
   setAppearance({
@@ -3201,6 +3210,9 @@ function receiveSettings(settings: UserSettings | null, fromReady: boolean): voi
   if (fromReady) {
     remember(syncedKey, "1");
     remember(VOLUMES_OWNER_KEY, owner);
+  }
+  if (fromReady && !settings.ui.streamer_mode && get(streamerPrefs).enabled) {
+    void import("./streamerSync").then((sync) => updateSettings({ ui: { streamer_mode: sync.streamerSync(get(streamerPrefs)) } }));
   }
   const uploaded = {
     ...(merged?.upload === true ? { user_volumes: merged.volumes } : {}),
