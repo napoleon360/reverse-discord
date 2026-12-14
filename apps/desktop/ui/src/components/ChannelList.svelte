@@ -115,7 +115,7 @@
     return official.display_name ?? official.username;
   });
 
-  async function configureOfficial(): Promise<void> {
+  function configureOfficial(): void {
     const name = officialName ?? "le bot officiel";
     const channelId = $app.activeChannelId;
     const textChannel = $app.channels.some((entry) => entry.id === channelId && entry.kind === "text");
@@ -123,17 +123,10 @@
       pushToast({ title: `Configurer ${name}`, body: `Ouvrez d'abord un salon textuel : ${name} y affichera ses réglages, visibles par vous seul.`, tone: "info", action: null });
       return;
     }
-    try {
-      const kit = await import("../lib/slashCommands");
-      const outcome = await kit.runSlash(guild.id, channelId, "/config voir");
-      if (outcome.kind === "none") {
-        pushToast({ title: `${name} n'est pas encore prêt ici`, body: `${name} ne propose pas encore ses commandes sur ce serveur : réessayez dans un instant.`, tone: "info", action: null });
-      } else if (outcome.kind === "error" || outcome.kind === "unloaded") {
-        pushToast({ title: `${name} n'a pas pu répondre`, body: outcome.message, tone: "info", action: null });
-      }
-    } catch {
-      pushToast({ title: "Commandes indisponibles hors ligne", body: "Reconnectez-vous puis réessayez.", tone: "info", action: null });
-    }
+    const guildId = guild.id;
+    void loadTools()
+      .then((tools) => tools.configureOfficial(guildId, channelId, name))
+      .catch(() => pushToast({ title: "Commandes indisponibles hors ligne", body: "Reconnectez-vous puis réessayez.", tone: "info", action: null }));
   }
 
   $effect(() => {
@@ -259,7 +252,7 @@
     } else if (action === "profile") {
       onsettings?.("profile");
     } else if (action === "official-config") {
-      void configureOfficial();
+      configureOfficial();
     } else {
       void leaveGuild();
     }

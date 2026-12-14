@@ -11,7 +11,8 @@
   import { mainKey, toggledVolume } from "../lib/stageGrid";
   import { closePip, openPip, pipKey, pipSupported, refreshPip } from "../lib/streamPip";
   import type { PipControls, PipTarget } from "../lib/streamPip";
-  import { expandStage, minimizeStage, relayedVideo, stageLayout } from "../lib/voiceDock";
+  import { expandStage, minimizeStage } from "../lib/voiceDock";
+  import { relayedVideo, stageLayout } from "../lib/stageActions";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
   import StageParticipants from "./StageParticipants.svelte";

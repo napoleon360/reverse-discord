@@ -81,6 +81,21 @@ jobs:
         working-directory: apps/desktop/ui
         run: node --test tests/j32.test.ts tests/j46.test.ts tests/j50b.test.ts
 
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Desktop UI startup bundle (build, 465 kB ceiling, on-demand modules)
+        working-directory: apps/desktop/ui
+        run: |
+          npm ci
+          npx vite build
+          node scripts/check-bundle.mjs
+          node --test tests/startupBundle.test.ts
+
   deny:
     runs-on: ubuntu-latest
     strategy:

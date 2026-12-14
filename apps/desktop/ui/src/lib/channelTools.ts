@@ -5,6 +5,7 @@ import { HIDE_MUTED_KEY, readHideMuted, withHideMuted } from "./channelFilter";
 import { crosspostLabel, pendingHiddenMuted } from "./channelTexts";
 import type { FollowOption, ScreeningDraft } from "./channelTexts";
 import { onDispatch } from "./panels";
+import { pushToast } from "./toasts";
 import { app, selectChannel, setScreeningPending } from "./store";
 import { attempt } from "./lateActions";
 import { adoptRolePreview } from "./guildActions";
@@ -271,4 +272,14 @@ export async function publishMessage(channelId: Id, messageId: Id): Promise<void
     tone: "info",
     action: null,
   });
+}
+
+export async function configureOfficial(guildId: Id, channelId: Id, name: string): Promise<void> {
+  const kit = await import("./slashCommands");
+  const outcome = await kit.runSlash(guildId, channelId, "/config voir");
+  if (outcome.kind === "none") {
+    pushToast({ title: `${name} n'est pas encore prêt ici`, body: `${name} ne propose pas encore ses commandes sur ce serveur : réessayez dans un instant.`, tone: "info", action: null });
+  } else if (outcome.kind === "error" || outcome.kind === "unloaded") {
+    pushToast({ title: `${name} n'a pas pu répondre`, body: outcome.message, tone: "info", action: null });
+  }
 }

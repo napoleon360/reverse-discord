@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { Id, NotificationLevel, NotificationScope } from "../lib/api";
   import { formatDate } from "../lib/format";
-  import { LEVEL_LABELS, MUTED_FOREVER, MUTE_CHOICES, SCOPE_LABELS } from "../lib/preferences";
+  import { MUTED_FOREVER } from "../lib/preferences";
+  import { LEVEL_LABELS, MUTE_CHOICES, SCOPE_LABELS } from "../lib/notificationChoices";
   import type { LevelChoice } from "../lib/preferences";
   import { app, notificationSetting, scopeMuted } from "../lib/store";
   import { inheritedNotificationLevel, muteNotifications } from "../lib/lateActions";

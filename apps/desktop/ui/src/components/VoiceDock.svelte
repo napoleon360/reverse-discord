@@ -7,7 +7,8 @@
   import { DESKTOP } from "../lib/platform";
   import { app, dmTitle, endCamera, endScreenShare, startCamera, toggleDeafen, toggleMute, voiceInput } from "../lib/store";
   import { disconnectVoice } from "../lib/sharedActions";
-  import { expandStage, onStage, openStage, stageOpen, voiceJoining } from "../lib/voiceDock";
+  import { expandStage, onStage, stageOpen, voiceJoining } from "../lib/voiceDock";
+  import { openStage } from "../lib/stageActions";
   import { nextPopover, pingTooltip, placeLabel, pushPing, signalOf, voiceStatus } from "../lib/voicePopover";
   import type { OpenPopover, PingSample, VoicePopover as PopoverState } from "../lib/voicePopover";
   import { tooltip } from "../lib/tooltip";

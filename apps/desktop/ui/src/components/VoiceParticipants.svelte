@@ -7,7 +7,7 @@
   import { setWhisper } from "../lib/lateActions";
   import { toggleWhisper, voiceModerationRights } from "../lib/sharedActions";
   import type { VoiceModerationRights } from "../lib/store";
-  import { showStream } from "../lib/voiceDock";
+  import { showStream } from "../lib/stageActions";
   import type { PeerStatus } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
 

@@ -3,6 +3,7 @@
   import type { Id, Message, SearchSort } from "../lib/api";
   import { app, closePins, jumpToMessage } from "../lib/store";
   import { searchMore } from "../lib/messageActions";
+  import { coverConversation, layeredPanels } from "../lib/panelCover";
   import GuildMessage from "./GuildMessage.svelte";
   import Icon from "./Icon.svelte";
 
@@ -14,13 +15,27 @@
 
   let { onjump, ondismiss, onsort }: Props = $props();
 
+  function jumpToHit(message: Message): void {
+    onjump(message);
+    if (message.thread_id === undefined && layeredPanels()) {
+      ondismiss();
+    }
+  }
+
+  function jumpToPin(message: Message): void {
+    void jumpToMessage(message.channel_id, message.id);
+    if (layeredPanels()) {
+      closePins();
+    }
+  }
+
   function channelName(channelId: Id): string {
     return $app.channels.find((entry) => entry.id === channelId)?.name ?? "salon inconnu";
   }
 </script>
 
 {#if $app.search.open}
-  <aside class="drawer ui-glass" aria-label="Résultats de recherche" transition:fly={{ x: 24, duration: 160 }}>
+  <aside class="drawer ui-glass" aria-label="Résultats de recherche" transition:fly={{ x: 24, duration: 160 }} use:coverConversation>
     <header>
       <span class="drawer-mark" aria-hidden="true"><Icon name="search" size={16} /></span>
       <h3>
@@ -58,7 +73,7 @@
         <li>
           <div class="result-meta">
             <span class="origin"><Icon name="hash" size={12} />{channelName(hit.message.channel_id)}</span>
-            <button type="button" class="jump" onclick={() => onjump(hit.message)}>
+            <button type="button" class="jump" onclick={() => jumpToHit(hit.message)}>
               {hit.message.thread_id === undefined ? "Aller au message" : "Ouvrir le fil"}
             </button>
           </div>
@@ -77,7 +92,7 @@
     {/if}
   </aside>
 {:else if $app.pinsOpen}
-  <aside class="drawer ui-glass" aria-label="Messages épinglés" transition:fly={{ x: 24, duration: 160 }}>
+  <aside class="drawer ui-glass" aria-label="Messages épinglés" transition:fly={{ x: 24, duration: 160 }} use:coverConversation>
     <header>
       <span class="drawer-mark" aria-hidden="true"><Icon name="pin" size={16} /></span>
       <h3>Messages épinglés</h3>
@@ -96,7 +111,7 @@
         <li>
           <div class="result-meta">
             <span class="origin"><Icon name="pin" size={12} />{channelName(message.channel_id)}</span>
-            <button type="button" class="jump" onclick={() => void jumpToMessage(message.channel_id, message.id)}>
+            <button type="button" class="jump" onclick={() => jumpToPin(message)}>
               Aller au message
             </button>
           </div>
@@ -116,7 +131,7 @@
     flex-direction: column;
     gap: 10px;
     box-sizing: border-box;
-    width: min(380px, 45%);
+    width: clamp(320px, 45%, 380px);
     min-height: 0;
     margin: 8px 12px 12px 0;
     padding: 12px 0;

@@ -1,5 +1,26 @@
-import { UnreachableError, baseUrl, hooks, idSegment, isId, me, memberPath, normalizeBaseUrl, reactionPath, readPrivacy, request, shaped, toApiError, token } from "./api";
+import { UnreachableError, baseUrl, hooks, idSegment, isId, me, memberPath, normalizeBaseUrl, reactionPath, request, shaped, toApiError, token } from "./api";
 import type { AdminGuild, AdminOverview, AdminUser, AdminUserPatch, Attachment, AuditLogPage, AuditLogQuery, BackupReport, Bookmark, BulkDeleteResult, Channel, ChannelKind, ChannelOverwrite, ChannelPatch, CustomEmoji, DmMessage, DmSearchResults, Guild, GuildArtwork, GuildBan, GuildMemberProfile, GuildPatch, GuildProfilePatch, GuildSound, GuildTemplate, Id, InstanceInvite, InstancePrivacy, InstanceSettings, InstanceSettingsPatch, Invite, InviteInfo, InvitePreview, MemberUpdate, Message, OverwriteTarget, Poll, PollTarget, ProfilePatch, PurgeReport, ReactionSummary, ReactionUsers, Relationship, Report, ReportRequest, ReportStatus, RevokedSessions, Role, RoleSpec, SearchFilters, SearchResults, SearchSort, SessionInfo, SoundboardEvent, SoundboardPlay, StatusUpdate, TotpBackupCodes, TotpEnabled, TotpSetup, TotpStatus, User } from "./api";
+
+function retentionDays(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function readPrivacy(payload: unknown): InstancePrivacy {
+  const parsed = (typeof payload === "object" && payload !== null ? payload : {}) as Record<string, unknown>;
+  const policy = parsed.policy;
+  const pending = parsed.pending_upload_retention_hours;
+  if (typeof policy !== "string" || typeof pending !== "number" || !Number.isFinite(pending)) {
+    throw new Error("Réponse du serveur illisible");
+  }
+  return {
+    policy,
+    updated_at: retentionDays(parsed.updated_at),
+    message_retention_days: retentionDays(parsed.message_retention_days),
+    attachment_retention_days: retentionDays(parsed.attachment_retention_days),
+    audit_log_retention_days: retentionDays(parsed.audit_log_retention_days),
+    pending_upload_retention_hours: pending,
+  };
+}
 
 export const EMOJI_MAX_BYTES = 2 * 1024 * 1024;
 

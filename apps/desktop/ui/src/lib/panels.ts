@@ -58,6 +58,8 @@ export type TopicsView = { channelId: Id; after: Id | null };
 
 export const topicsPanel = writable<TopicsView | null>(null);
 
+export const chatStacked = writable(false);
+
 export const inactiveGroupsOpen = writable(false);
 
 export type ToastAction = { label: string; testid: string; run: () => void };

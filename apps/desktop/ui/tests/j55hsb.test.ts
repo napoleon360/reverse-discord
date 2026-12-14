@@ -26,9 +26,7 @@ import {
 import {
   PLATE_VEILS,
   chatDecoration,
-  cosmeticsOf,
   decorationUrl,
-  draftOf,
   effectUrl,
   memberCosmetics,
   nameplateUrl,
@@ -36,6 +34,7 @@ import {
   readCosmetics,
   shownCosmetics,
 } from "../src/lib/cosmeticIds.ts";
+import { cosmeticsOf, draftOf } from "../src/lib/cosmeticDraft.ts";
 import {
   OUTPUT,
   animationKind,

@@ -4,8 +4,9 @@
   import { motion } from "../../lib/avatarMotion";
   import type { AvatarMotion } from "../../lib/avatarMotion";
   import { openFullProfile } from "../../lib/profileModal";
-  import { cosmeticsOf, draftOf, readCosmetics } from "../../lib/cosmeticIds";
-  import type { CosmeticDraft } from "../../lib/cosmeticIds";
+  import { readCosmetics } from "../../lib/cosmeticIds";
+  import { cosmeticsOf, draftOf } from "../../lib/cosmeticDraft";
+  import type { CosmeticDraft } from "../../lib/cosmeticDraft";
   import {
     LOCKED_BADGE_KEYS,
     arrangedKeys,

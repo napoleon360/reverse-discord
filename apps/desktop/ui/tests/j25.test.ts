@@ -51,13 +51,12 @@ import {
   SAFE_MODE_COMBO,
   bindingIssue,
   comboFromEvent,
-  conflicts,
   formatCombo,
   matchesCombo,
   normalizeKeybinds,
   parseCombo,
-  withBinding,
 } from "../src/lib/keybinds.ts";
+import { conflicts, withBinding } from "../src/lib/keybindEdit.ts";
 import type { KeyLike } from "../src/lib/keybinds.ts";
 import { groupedEntries, guildGroups, sectionFor, visibleEntries } from "../src/lib/settingsTree.ts";
 import { GAMES_MAX, addGame, normalizeActivity, removeGame } from "../src/lib/activityPrefs.ts";

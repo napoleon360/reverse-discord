@@ -399,7 +399,8 @@ test("a voice row is named by its own text so the visible timer never contradict
 
 test("the browser share explanation becomes a focusable region when the error pushes it into scrolling", () => {
   const picker = source("../src/components/ScreenPickerModal.svelte");
-  assert.match(picker, /import \{ focusTrap, scrollFocus \} from "\.\.\/lib\/a11y";/);
+  assert.match(picker, /import \{ focusTrap \} from "\.\.\/lib\/a11y";/);
+  assert.match(picker, /import \{ scrollFocus \} from "\.\.\/lib\/scrollFocus";/);
   assert.match(picker, /<div class="ui-dialog-body web" use:scrollFocus=\{"Explications du partage d'écran"\}>/);
 });
 

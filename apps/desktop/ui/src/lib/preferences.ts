@@ -1,5 +1,4 @@
 import type {
-  Id,
   NotificationLevel,
   NotificationScope,
   NotificationSetting,
@@ -11,7 +10,7 @@ import type {
 } from "./api";
 import type { StreamerSync } from "./streamerSync";
 
-import { DEFAULT_LEVEL, findSetting, sameTarget } from "./notifyRule";
+import { sameTarget } from "./notifyRule";
 import type { PresenceChoice } from "./notifyRule";
 
 export { DEFAULT_LEVEL, findSetting, isMuted, notificationDecision, sameTarget } from "./notifyRule";
@@ -61,27 +60,6 @@ export const DEFAULT_UI: UiSettings = {
 };
 
 export const DEFAULT_SETTINGS: UserSettings = { ui: DEFAULT_UI, notifications: [] };
-
-export const LEVEL_LABELS: Readonly<Record<NotificationLevel, string>> = {
-  all: "Tous les messages",
-  mentions: "Mentions seulement",
-  nothing: "Rien",
-};
-
-export const SCOPE_LABELS: Readonly<Record<NotificationScope, string>> = {
-  global: "réglage global",
-  guild: "réglage du serveur",
-  channel: "réglage du salon",
-  dm: "réglage de la conversation",
-};
-
-export const MUTE_CHOICES: readonly MuteChoice[] = [
-  { id: "15m", label: "15 minutes", seconds: 15 * 60 },
-  { id: "1h", label: "1 heure", seconds: 60 * 60 },
-  { id: "8h", label: "8 heures", seconds: 8 * 60 * 60 },
-  { id: "24h", label: "24 heures", seconds: 24 * 60 * 60 },
-  { id: "forever", label: "Jusqu'à réactivation", seconds: null },
-];
 
 export const PRESENCE_LABELS: Readonly<Record<PresenceChoice, string>> = {
   online: "En ligne",
@@ -214,26 +192,6 @@ export function readSettings(value: unknown): UserSettings | null {
   return { ui: readUi(payload.ui), notifications: notifications.sort(compareSettings) };
 }
 
-export function inheritedLevel(
-  settings: UserSettings,
-  scope: NotificationScope,
-  guildId: Id | null,
-): Inherited {
-  if (scope === "channel" && guildId !== null) {
-    const guild = findSetting(settings, "guild", guildId);
-    if (guild !== null) {
-      return { level: guild.level, suppress: guild.suppress_everyone, source: "guild" };
-    }
-  }
-  if (scope !== "global") {
-    const global = findSetting(settings, "global", null);
-    if (global !== null) {
-      return { level: global.level, suppress: global.suppress_everyone, source: "global" };
-    }
-  }
-  return { level: DEFAULT_LEVEL, suppress: false, source: null };
-}
-
 export function nextMuteExpiry(settings: UserSettings, now: number): number | null {
   let next: number | null = null;
   for (const entry of settings.notifications) {
@@ -310,6 +268,3 @@ export function sameSettings(left: UserSettings, right: UserSettings): boolean {
   );
 }
 
-export function muteEnd(choice: MuteChoice, now: number): number {
-  return choice.seconds === null ? MUTED_FOREVER : Math.min(now + choice.seconds, MUTED_FOREVER);
-}

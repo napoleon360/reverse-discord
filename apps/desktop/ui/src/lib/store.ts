@@ -4460,7 +4460,6 @@ export function savedKey(state: AppState, messageId: Id, attachmentId: Id | null
   );
 }
 
-
 export function dmTitle(state: AppState, channel: DmChannel): string {
   if (channel.saved_notes === true) {
     return "Messages enregistrés";
@@ -6389,32 +6388,6 @@ export async function markChannelRead(): Promise<void> {
   await sendAck("channel", channelId);
 }
 
-function pendingRead(mark: ReadMark | undefined): boolean {
-  return mark !== undefined && (isUnread(mark) || mark.mentionCount > 0 || mark.unreadCount > 0);
-}
-
-export function markOpenConversationRead(): boolean {
-  const state = get(app);
-  if (state.user === null) {
-    return false;
-  }
-  if (state.mode === "guild" && state.activeChannelId !== null) {
-    if (!pendingRead(state.readStates[state.activeChannelId]) && state.unreadMarkerId === null) {
-      return false;
-    }
-    void markChannelRead();
-    return true;
-  }
-  if (state.mode === "home" && state.activeDmId !== null) {
-    if (!pendingRead(state.readStates[state.activeDmId]) && state.dmUnreadMarkerId === null) {
-      return false;
-    }
-    void markDmRead();
-    return true;
-  }
-  return false;
-}
-
 export function editLastMessage(kind: ConversationKind): boolean {
   const state = get(app);
   const selfId = state.user?.id;
@@ -6534,9 +6507,6 @@ export function startUpload(
 export function discardUpload(attachmentId: Id): void {
   void api.deleteUpload(attachmentId).catch(() => undefined);
 }
-
-
-
 
 export function setReplyTarget(message: Message | null): void {
   app.update((state) => ({ ...state, replyTo: message }));
@@ -6877,10 +6847,6 @@ export function slowmodeOf(state: AppState, channelId: Id): number {
   return channel === undefined || exempt ? 0 : (channel.slowmode_secs ?? 0);
 }
 
-
-
-
-
 export function explainSuperRefusal(failure: unknown, guildId: Id | null): boolean {
   if (!(failure instanceof api.ApiError) || failure.code !== SUPER_LIMIT_CODE) {
     return false;
@@ -6916,7 +6882,6 @@ export async function toggleReaction(messageId: Id, emoji: string, burst = false
   });
 }
 
-
 export async function openPins(): Promise<void> {
   const channelId = get(app).activeChannelId;
   if (channelId === null) {
@@ -6929,8 +6894,6 @@ export async function openPins(): Promise<void> {
 export function closePins(): void {
   app.update((state) => ({ ...state, pinsOpen: false, pins: [] }));
 }
-
-
 
 export function closeSearch(): void {
   searchEpoch += 1;

@@ -4,6 +4,7 @@
   import type { Id } from "../lib/api";
   import { escapeLayer } from "../lib/escapeStack";
   import { onDispatch, topicsPanel } from "../lib/panels";
+  import { coverConversation, layeredPanels } from "../lib/panelCover";
   import type { TopicsView } from "../lib/panels";
   import { localeTag } from "../lib/format";
   import { STATE_NOTES, countLabel, periodLabel } from "../lib/socialText";
@@ -17,7 +18,6 @@
   let { view }: Props = $props();
 
   const REFRESH_DELAY_MS = 400;
-  const MOBILE_QUERY = "(max-width: 767px)";
 
   let loaded = $state<ChannelSummaries | null>(null);
   let topics = $state<ChannelSummary[]>([]);
@@ -104,7 +104,7 @@
 
   async function jump(topic: ChannelSummary): Promise<void> {
     await jumpToMessage(topic.channel_id, topic.first_message_id);
-    if (window.matchMedia(MOBILE_QUERY).matches) {
+    if (layeredPanels()) {
       close();
     }
   }
@@ -191,6 +191,7 @@
   class="drawer ui-glass"
   aria-labelledby={titleId}
   data-testid="topics-panel"
+  use:coverConversation
   tabindex="-1"
   bind:this={drawer}
   use:escapeLayer={close}
@@ -320,7 +321,7 @@
     flex-direction: column;
     gap: 10px;
     box-sizing: border-box;
-    width: min(380px, 45%);
+    width: clamp(320px, 45%, 380px);
     min-height: 0;
     margin: 8px 12px 12px 0;
     padding: 12px 0;

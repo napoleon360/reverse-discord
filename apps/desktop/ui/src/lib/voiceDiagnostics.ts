@@ -3,7 +3,7 @@ import type { Id } from "./api";
 import { saveBlob } from "./download";
 import { app } from "./store";
 import { voiceStatsPeers } from "./voiceActions";
-import { relayedBroadcast, relayedVideo } from "./voiceDock";
+import { relayedBroadcast, relayedVideo } from "./stageActions";
 import { diagnosticsDocument, encryptionStatus, linkSecurity } from "./voiceStats";
 import type { EncryptionStatus, LinkSecurity } from "./voiceStats";
 import type { PingSample } from "./voicePopover";

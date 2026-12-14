@@ -3,7 +3,8 @@
   import { get } from "svelte/store";
   import { keybinds, matchesCombo } from "../lib/keybinds";
   import { inboxPanel, toggleInbox } from "../lib/panels";
-  import { app, markOpenConversationRead, toggleDeafen, toggleMute } from "../lib/store";
+  import { app, toggleDeafen, toggleMute } from "../lib/store";
+  import { markOpenConversationRead } from "../lib/sharedActions";
 
   const OVERLAYS = '[aria-modal="true"],[data-escape-layer],[role="menu"]';
 

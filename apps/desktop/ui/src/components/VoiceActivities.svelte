@@ -7,7 +7,7 @@
   import { loadStage, lowerHand, moveToAudience, promoteSpeaker, raiseHand, readStage } from "../lib/stageApi";
   import type { StageState } from "../lib/stageApi";
   import { app, guildPermissions } from "../lib/store";
-  import { openStage } from "../lib/voiceDock";
+  import { openStage } from "../lib/stageActions";
   import { openWatch, watchPanelOpen } from "../lib/watchTogether";
   import Icon from "./Icon.svelte";
 

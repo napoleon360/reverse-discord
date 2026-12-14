@@ -37,7 +37,7 @@
   import { closeProfile } from "../lib/lateActions";
   import { acceptFriendRequest, befriend, blockFriend, openDirectMessage, removeFriend, richOf } from "../lib/sharedActions";
   import type { PresenceStatus } from "../lib/store";
-  import { joinCall } from "../lib/voiceDock";
+  import { joinCall } from "../lib/stageActions";
   import ActivityCard from "./ActivityCard.svelte";
   import Icon from "./Icon.svelte";
   import BioText from "./BioText.svelte";

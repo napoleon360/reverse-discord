@@ -6,7 +6,8 @@
   import { ringDmCall } from "../lib/lateActions";
   import { dismissShareAudioNotice } from "../lib/voiceActions";
   import type { VoicePresence } from "../lib/store";
-  import { showStream, stageFocus, stageOffers, stageOpen, stageView, toggleStage } from "../lib/voiceDock";
+  import { stageFocus, stageOffers, stageOpen, stageView, toggleStage } from "../lib/voiceDock";
+  import { showStream } from "../lib/stageActions";
   import type { StageOffer } from "../lib/voiceDock";
   import CinemaStage from "./CinemaStage.svelte";
   import Icon from "./Icon.svelte";

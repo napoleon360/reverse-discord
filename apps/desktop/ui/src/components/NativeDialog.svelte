@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { focusTrap, scrollFocus } from "../lib/a11y";
+  import { focusTrap } from "../lib/a11y";
+  import { scrollFocus } from "../lib/scrollFocus";
   import type { NativeDialog } from "../lib/nativeDialog";
   import Icon from "./Icon.svelte";
 

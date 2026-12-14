@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { focusTrap, scrollFocus } from "../lib/a11y";
+  import { focusTrap } from "../lib/a11y";
+  import { scrollFocus } from "../lib/scrollFocus";
   import {
     PICKER_FPS,
     PICKER_RESOLUTIONS,

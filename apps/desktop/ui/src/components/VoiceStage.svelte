@@ -7,7 +7,7 @@
   import { app, findUser, focusStream, streamKey } from "../lib/store";
   import { gridColumns, mainKey, stageSlots } from "../lib/stageGrid";
   import { pipKey } from "../lib/streamPip";
-  import { relayedVideo, stageLayout } from "../lib/voiceDock";
+  import { relayedVideo, stageLayout } from "../lib/stageActions";
   import Icon from "./Icon.svelte";
 
   type Props = { videos: Map<string, HTMLVideoElement>; onfullscreen: () => void; overlay?: Snippet };

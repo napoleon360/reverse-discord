@@ -6,7 +6,7 @@
   import { motion } from "../lib/avatarMotion";
   import { app, findUser, hearsSpeech, inLocalSet } from "../lib/store";
   import type { VoicePresence } from "../lib/store";
-  import { showStream } from "../lib/voiceDock";
+  import { showStream } from "../lib/stageActions";
   import Icon from "./Icon.svelte";
 
   type Props = { channelId: Id | null };

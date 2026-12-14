@@ -475,7 +475,7 @@ test("the composer hands a shift-clicked GIF to its pending uploads and every Ma
     assert.ok(read(path).replace(/\r\n/g, "\n").includes(marker), path);
   }
   const composerSource = read("../src/components/Composer.svelte").replace(/\r\n/g, "\n");
-  assert.ok(composerSource.includes('const PHONE_QUERY = "(max-width: 767px)";') && composerSource.includes("const COMPACT_WIDTH = 640;"));
+  assert.ok(composerSource.includes('const PHONE_QUERY = "(max-width: 767px)";') && composerSource.includes("const COMPACT_WIDTH = 660;"));
   assert.ok(composerSource.includes("const narrow = phone.matches || width <= COMPACT_WIDTH;\n      compact = narrow;") && composerSource.includes("class:compact"));
   assert.ok(composerSource.includes(".compact .more {\n    display: inline-flex;") && composerSource.includes(".compact .extras.open {\n    display: flex;"));
   assert.ok(!composerSource.includes("container-type") && !composerSource.includes("container: composer"));

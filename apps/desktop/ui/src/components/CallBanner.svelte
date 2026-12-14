@@ -6,7 +6,8 @@
   import { declineDmCall } from "../lib/lateActions";
   import { ringtoneAudible } from "../lib/voiceActions";
   import type { DmCallState } from "../lib/store";
-  import { joinCall, voiceJoining } from "../lib/voiceDock";
+  import { voiceJoining } from "../lib/voiceDock";
+  import { joinCall } from "../lib/stageActions";
   import Icon from "./Icon.svelte";
 
   type Props = { call: DmCallState; title: string; floating?: boolean };

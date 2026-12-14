@@ -1173,27 +1173,6 @@ export async function fetchInstance(serverUrl: string): Promise<InstanceInfo> {
   };
 }
 
-function retentionDays(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-export function readPrivacy(payload: unknown): InstancePrivacy {
-  const parsed = (typeof payload === "object" && payload !== null ? payload : {}) as Record<string, unknown>;
-  const policy = parsed.policy;
-  const pending = parsed.pending_upload_retention_hours;
-  if (typeof policy !== "string" || typeof pending !== "number" || !Number.isFinite(pending)) {
-    throw new Error("Réponse du serveur illisible");
-  }
-  return {
-    policy,
-    updated_at: retentionDays(parsed.updated_at),
-    message_retention_days: retentionDays(parsed.message_retention_days),
-    attachment_retention_days: retentionDays(parsed.attachment_retention_days),
-    audit_log_retention_days: retentionDays(parsed.audit_log_retention_days),
-    pending_upload_retention_hours: pending,
-  };
-}
-
 export async function login(
   username: string,
   password: string,

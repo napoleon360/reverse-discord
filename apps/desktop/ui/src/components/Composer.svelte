@@ -128,7 +128,7 @@
   let moreOpen = $state(false);
   let moreToggle = $state<HTMLButtonElement | undefined>(undefined);
   const PHONE_QUERY = "(max-width: 767px)";
-  const COMPACT_WIDTH = 640;
+  const COMPACT_WIDTH = 660;
   let composerForm = $state<HTMLFormElement | null>(null);
   let compact = $state(typeof matchMedia === "function" && matchMedia(PHONE_QUERY).matches);
   const extrasId = `composer-extras-${Math.random().toString(36).slice(2, 10)}`;

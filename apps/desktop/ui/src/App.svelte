@@ -2,8 +2,8 @@
   import { onMount, tick, untrack } from "svelte";
   import { focusTrap } from "./lib/a11y";
   import { takeAccountLink } from "./lib/accountLink";
-  import type { ChannelKind, Id, Message, SearchSort } from "./lib/api";
-  import type { UserSection } from "./lib/settingsTree";
+  import type { Id, Message, SearchSort } from "./lib/api";
+  import type { AccountTab, ChannelDraft, GuildSection, NotificationTarget, PrivacyView } from "./lib/appModals";
   import { closeContextMenu, contextMenu, uiIntent } from "./lib/contextMenu";
   import { closeLightbox, lightbox } from "./lib/lightbox";
   import { chatOverlay } from "./lib/chatOverlay";
@@ -15,6 +15,7 @@
     exportModal,
     groupModal,
     inactiveGroupsOpen,
+    chatStacked,
     inboxPanel,
     onboardingPanel,
     reminderModal,
@@ -61,25 +62,18 @@
   import MessageInput from "./components/MessageInput.svelte";
   import MessageList from "./components/MessageList.svelte";
   import ServerList from "./components/ServerList.svelte";
-  import Shortcuts from "./components/Shortcuts.svelte";
   import TypingBar from "./components/TypingBar.svelte";
   import UserBar from "./components/UserBar.svelte";
 
-  type NotificationTarget = { scope: "guild" | "channel"; id: Id };
-
-  type AccountTab = UserSection;
-
-  type GuildSection = "overview" | "profile";
-
-  type PrivacyView = { serverUrl: string; returnTab: AccountTab | null };
-
-  type ChannelDraft = { parentId: Id | null; kind: ChannelKind };
-
   const MOBILE_QUERY = "(max-width: 767px)";
+  const COMPACT_QUERY = "(min-width: 768px) and (max-width: 1100px)";
+  const STACK_WIDTH = 700;
   const DM_DRAWER_ID = "dm-drawer";
   const DOCK_GAP = 16;
   const WARM_DELAY_MS = 1200;
 
+  const loadModals = () => import("./components/AppModals.svelte");
+  const loadShortcuts = () => import("./components/Shortcuts.svelte");
   const loadAccount = () => import("./components/AccountSettings.svelte");
   const loadGuildSettings = () => import("./components/GuildSettings.svelte");
   const loadPermissions = () => import("./components/ChannelPermissions.svelte");
@@ -110,6 +104,8 @@
   let botInvite = $state(window.location.pathname.startsWith("/bot-invite/"));
   let accountLink = $state(takeAccountLink(window.location, window.history));
   let mobile = $state(window.matchMedia(MOBILE_QUERY).matches);
+  let compact = $state(window.matchMedia(COMPACT_QUERY).matches);
+  let chatWidth = $state(0);
   let navOpen = $state(false);
   let membersOpen = $state(false);
   let membersHidden = $state(readMemberListHidden(window.localStorage));
@@ -242,6 +238,8 @@
     const admin = warmAdmin;
     const timer = setTimeout(() => {
       const pending: Promise<unknown>[] = [
+        loadModals(),
+        loadShortcuts(),
         loadAccount(),
         loadGuildSettings(),
         loadPermissions(),
@@ -281,7 +279,21 @@
       untrack(closeDrawers);
     }
   });
-  const drawerOpen = $derived(mobile && (navOpen || membersOpen));
+  const membersLayered = $derived(compact && !homeMode && !discoverMode);
+  const drawerOpen = $derived((mobile && (navOpen || membersOpen)) || (membersLayered && membersOpen));
+  const stacked = $derived(!mobile && chatWidth > 0 && chatWidth < STACK_WIDTH);
+
+  $effect(() => {
+    chatStacked.set(stacked);
+  });
+
+  $effect(() => {
+    if (!membersLayered && !mobile) {
+      untrack(() => {
+        membersOpen = false;
+      });
+    }
+  });
   const conferenceId = $derived(
     $app.channels.some((entry) => entry.stage === true && entry.id === $app.voice.channelId)
       ? $app.voice.channelId
@@ -300,16 +312,36 @@
   const missedTopicsAnchor = $derived(
     missedAnchor(summarizedChannel(channel, $app.guilds), $app.settings.ui.missed_digest !== false, $app.unreadMarkerId),
   );
-  const notificationName = $derived.by((): string | null => {
-    const target = notificationTarget;
-    if (target === null) {
-      return null;
-    }
-    if (target.scope === "guild") {
-      return $app.guilds.find((entry) => entry.id === target.id)?.name ?? null;
-    }
-    return $app.channels.find((entry) => entry.id === target.id)?.name ?? null;
-  });
+  const modalsAsked = $derived(
+    settingsOpen ||
+      accountOpen ||
+      privacy !== null ||
+      notificationTarget !== null ||
+      editedFolderId !== null ||
+      editedChannelId !== null ||
+      channelDraft !== null ||
+      inviteOpen ||
+      topicChannelId !== null ||
+      screeningOpen ||
+      followChannelId !== null ||
+      $app.overwriteEditor !== null,
+  );
+  const modalsWanted = $derived(modalsAsked || $app.rolePreview !== null || $onboardingPanel !== null);
+
+  function closeModals(): void {
+    settingsOpen = false;
+    accountOpen = false;
+    privacy = null;
+    notificationTarget = null;
+    editedFolderId = null;
+    editedChannelId = null;
+    channelDraft = null;
+    inviteOpen = false;
+    topicChannelId = null;
+    screeningOpen = false;
+    followChannelId = null;
+    closeOverwriteEditor();
+  }
 
   function openAccount(tab: AccountTab): void {
     accountTab = tab;
@@ -367,26 +399,6 @@
       .catch(() => scheduledLoad.set("error"));
   });
 
-  function openAccountPrivacy(): void {
-    accountOpen = false;
-    privacy = { serverUrl: $app.baseUrl, returnTab: "data" };
-  }
-
-  function closePrivacy(): void {
-    const returnTab = privacy?.returnTab ?? null;
-    privacy = null;
-    if (returnTab !== null && $app.user !== null) {
-      openAccount(returnTab);
-    }
-  }
-
-  function leavePrivacyFor(tab: AccountTab): void {
-    privacy = null;
-    if ($app.user !== null) {
-      openAccount(tab);
-    }
-  }
-
   function openGuildNotifications(): void {
     if ($app.activeGuildId !== null) {
       notificationTarget = { scope: "guild", id: $app.activeGuildId };
@@ -409,6 +421,16 @@
       }
     };
     sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  });
+
+  onMount(() => {
+    const media = window.matchMedia(COMPACT_QUERY);
+    const sync = (): void => {
+      compact = media.matches;
+      membersOpen = false;
+    };
     media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
   });
@@ -450,8 +472,12 @@
     membersOpen = !membersOpen;
   }
 
+  function membersOrigin(): HTMLElement | null {
+    return membersLayered ? document.querySelector<HTMLElement>('[data-testid="toggle-member-list"]') : membersToggle;
+  }
+
   function closeDrawers(): void {
-    const toggle = navOpen ? navToggle : membersOpen ? membersToggle : null;
+    const toggle = navOpen ? navToggle : membersOpen ? membersOrigin() : null;
     navOpen = false;
     membersOpen = false;
     if (toggle !== null) {
@@ -726,17 +752,17 @@
       </div>
     {:else}
       <div class="stage guild">
-        <section class="chat">
+        <section class="chat" bind:clientWidth={chatWidth}>
           <ChannelHeader
             {channel}
-            {membersHidden}
+            membersHidden={membersLayered ? !membersOpen : membersHidden}
             {channelMuted}
             search={headerSearch}
             ontopic={(channelId) => (topicChannelId = channelId)}
             onthreads={toggleThreads}
             onpins={togglePins}
             ontopics={toggleTopics}
-            onmembers={toggleMemberList}
+            onmembers={membersLayered ? toggleMembers : toggleMemberList}
             onnotifications={openChannelNotifications}
             onfollow={(channelId) => (followChannelId = channelId)}
           />
@@ -761,7 +787,7 @@
             {/await}
           {/if}
 
-          <div class="chat-body">
+          <div class="chat-body" class:stacked>
             <div class="conversation">
               {#if channel?.default_spoiler === true}
                 <p class="spoiler-note" role="note" data-testid="spoiler-banner">
@@ -840,12 +866,12 @@
     <aside
       class="side"
       class:open={membersOpen}
-      class:collapsed={membersHidden && !mobile && !homeMode}
-      data-hidden={membersHidden && !mobile && !homeMode ? "true" : "false"}
+      class:collapsed={membersHidden && !mobile && !membersLayered && !homeMode}
+      data-hidden={membersHidden && !mobile && !membersLayered && !homeMode ? "true" : "false"}
       id="members-drawer"
       data-testid="members-drawer"
       aria-label={homeMode ? "Panneau du compte" : mobile ? "Membres et compte" : "Membres"}
-      use:focusTrap={{ active: mobile && membersOpen, restore: () => membersToggle }}
+      use:focusTrap={{ active: (mobile || membersLayered) && membersOpen, restore: membersOrigin }}
     >
       {#if !homeMode && !discoverMode}
         <div class="roster">
@@ -880,53 +906,31 @@
   {/if}
 </main>
 
-{#if settingsOpen && !homeMode && $app.activeGuildId !== null}
-  {#await loadGuildSettings() then view}
-    <view.default initialSection={guildSection} onclose={() => (settingsOpen = false)} />
+{#if modalsWanted}
+  {#await loadModals() then modals}
+    <modals.default
+      failure={loadFailure}
+      onadmin={() => (adminOpen = true)}
+      bind:settingsOpen
+      {guildSection}
+      bind:accountOpen
+      bind:accountTab
+      bind:privacy
+      bind:notificationTarget
+      bind:editedFolderId
+      bind:editedChannelId
+      bind:channelDraft
+      bind:inviteOpen
+      bind:topicChannelId
+      bind:screeningOpen
+      bind:followChannelId
+    />
   {:catch}
-    {@render loadFailure(() => (settingsOpen = false))}
-  {/await}
-{/if}
-
-{#if $app.overwriteEditor !== null && !homeMode && $app.activeGuildId !== null}
-  {#await loadPermissions() then view}
-    {#key $app.overwriteEditor?.channelId}
-      <view.default onclose={closeOverwriteEditor} />
-    {/key}
-  {:catch}
-    {@render loadFailure(closeOverwriteEditor)}
-  {/await}
-{/if}
-
-{#if channelDraft !== null && !homeMode && $app.activeGuildId !== null}
-  {#await import("./components/ChannelCreate.svelte") then loaded}
-    {@const ChannelCreate = loaded.default}
-    {#if channelDraft !== null}
-      <ChannelCreate
-        parentId={channelDraft.parentId}
-        initialKind={channelDraft.kind}
-        onclose={() => (channelDraft = null)}
-      />
+    {#if modalsAsked}
+      {@render loadFailure(closeModals)}
+    {:else}
+      <span class="sr-only">Module indisponible hors ligne.</span>
     {/if}
-  {:catch}
-    <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Création de salon indisponible hors ligne : reconnectez-vous puis réessayez.</p>
-  {/await}
-{/if}
-
-{#if inviteOpen && activeGuild !== null}
-  {#await import("./components/InviteModal.svelte") then loaded}
-    {@const InviteModal = loaded.default}
-    {#if inviteOpen && activeGuild !== null}
-      {#key activeGuild.id}
-        <InviteModal
-          guildId={activeGuild.id}
-          guildName={activeGuild.name}
-          onclose={() => (inviteOpen = false)}
-        />
-      {/key}
-    {/if}
-  {:catch}
-    {@render loadFailure(() => (inviteOpen = false))}
   {/await}
 {/if}
 
@@ -969,99 +973,6 @@
   {/await}
 {/if}
 
-{#if accountOpen && $app.user !== null}
-  {#await loadAccount() then view}
-    <view.default
-      initialTab={accountTab}
-      onclose={() => (accountOpen = false)}
-      onprivacy={openAccountPrivacy}
-      onadmin={() => (adminOpen = true)}
-    />
-  {:catch}
-    {@render loadFailure(() => (accountOpen = false))}
-  {/await}
-{/if}
-
-{#if privacy !== null}
-  {#await import("./components/PrivacyNotice.svelte") then loaded}
-    {@const PrivacyNotice = loaded.default}
-    {#if privacy !== null}
-      <PrivacyNotice
-        serverUrl={privacy.serverUrl}
-        signedIn={$app.user !== null}
-        onclose={closePrivacy}
-        onexport={() => leavePrivacyFor("data")}
-        ondelete={() => leavePrivacyFor("account")}
-      />
-    {/if}
-  {:catch}
-    <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Avis de confidentialité indisponible hors ligne : reconnectez-vous puis réessayez.</p>
-  {/await}
-{/if}
-
-{#if notificationTarget !== null && notificationName !== null && !homeMode}
-  {#await import("./components/NotificationSettings.svelte") then loaded}
-    {@const NotificationSettings = loaded.default}
-    {#if notificationTarget !== null && notificationName !== null}
-      <NotificationSettings
-        scope={notificationTarget.scope}
-        scopeId={notificationTarget.id}
-        name={notificationName}
-        onclose={() => (notificationTarget = null)}
-      />
-    {/if}
-  {:catch}
-    {@render loadFailure(() => (notificationTarget = null))}
-  {/await}
-{/if}
-
-{#if editedFolderId !== null}
-  {#await import("./components/FolderSettings.svelte") then loaded}
-    {@const FolderSettings = loaded.default}
-    {#if editedFolderId !== null}
-      <FolderSettings folderId={editedFolderId} onclose={() => (editedFolderId = null)} />
-    {/if}
-  {:catch}
-    {@render loadFailure(() => (editedFolderId = null))}
-  {/await}
-{/if}
-
-{#if editedChannelId !== null && !homeMode}
-  {#await import("./components/ChannelEdit.svelte") then loaded}
-    {@const ChannelEdit = loaded.default}
-    {#if editedChannelId !== null}
-      {#key editedChannelId}
-        <ChannelEdit channelId={editedChannelId} onclose={() => (editedChannelId = null)} />
-      {/key}
-    {/if}
-  {:catch}
-    {@render loadFailure(() => (editedChannelId = null))}
-  {/await}
-{/if}
-
-{#if (screeningOpen || followChannelId !== null || $app.rolePreview !== null || $onboardingPanel !== null) && !homeMode}
-  {#await import("./components/ChannelToolsLayer.svelte") then layer}
-    <layer.default
-      screening={screeningOpen}
-      followChannelId={followChannelId}
-      onclosescreening={() => (screeningOpen = false)}
-      onclosefollow={() => (followChannelId = null)}
-    />
-  {:catch}
-    <span class="sr-only">Module indisponible hors ligne.</span>
-  {/await}
-{/if}
-
-{#if topicChannelId !== null && !homeMode}
-  {#await import("./components/ChannelTopicModal.svelte") then loaded}
-    {@const ChannelTopicModal = loaded.default}
-    {#if topicChannelId !== null}
-      <ChannelTopicModal channelId={topicChannelId} onclose={() => (topicChannelId = null)} />
-    {/if}
-  {:catch}
-    {@render loadFailure(() => (topicChannelId = null))}
-  {/await}
-{/if}
 
 {#if incomingCall !== null && $app.user !== null}
   {#await loadCallBanner() then loaded}
@@ -1075,7 +986,11 @@
 {/if}
 
 <ConnectionBanner />
-<Shortcuts />
+{#await loadShortcuts() then shortcuts}
+  <shortcuts.default />
+{:catch}
+  <span class="sr-only">Raccourcis clavier indisponibles hors ligne : rechargez la page après la reconnexion.</span>
+{/await}
 
 {#if adminOpen && $app.user !== null && $app.isInstanceAdmin}
   {#await loadAdmin() then view}
@@ -1150,6 +1065,18 @@
   .mobile-error,
   .scrim {
     display: none;
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 15;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: var(--overlay);
+    cursor: default;
+    animation: stage-in 120ms var(--ease) both;
   }
   .nav {
     display: grid;
@@ -1322,9 +1249,46 @@
     min-height: 0;
     overflow-y: auto;
   }
+  .chat-body.stacked {
+    position: relative;
+    overflow: hidden;
+  }
+  .chat-body.stacked > :global(aside) {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    width: auto;
+    margin: 0;
+    border-radius: 0;
+    background-color: var(--surface-raised);
+  }
   @media (max-width: 1180px) {
     .search {
       width: 200px;
+    }
+  }
+  @media (min-width: 768px) and (max-width: 1100px) {
+    .side {
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 20;
+      height: auto;
+      visibility: hidden;
+      transform: translateX(100%);
+      transition:
+        transform 0.18s var(--ease),
+        visibility 0s linear 0.18s;
+    }
+    .side.open {
+      visibility: visible;
+      transform: none;
+      box-shadow: 0 0 24px var(--shadow-high);
+      transition: transform 0.18s var(--ease);
+    }
+    .scrim {
+      display: block;
     }
   }
   @media (max-width: 767px) {
@@ -1432,17 +1396,7 @@
       box-shadow: none;
     }
     .scrim {
-      position: fixed;
-      inset: 0;
-      z-index: 15;
       display: block;
-      width: 100%;
-      height: 100%;
-      padding: 0;
-      border: 0;
-      background: var(--overlay);
-      cursor: default;
-      animation: stage-in 120ms var(--ease) both;
     }
     .chat {
       border-left: 0;

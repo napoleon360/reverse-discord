@@ -4,15 +4,10 @@
   import { listOverwrites, request } from "../lib/api";
   import type { ChannelOverwrite, Id, OverwriteTarget } from "../lib/api";
   import { displayName } from "../lib/format";
-  import {
-    MANAGE_ROLES,
-    grants,
-    overwriteChoice,
-    roleColor,
-    withChoice,
-  } from "../lib/permissions";
+  import { MANAGE_ROLES, grants, roleColor } from "../lib/permissions";
+  import { overwriteChoice, withChoice } from "../lib/overwriteChoice";
   import { CHANNEL_PERMISSION_FLAGS } from "../lib/permissionFlags";
-  import type { OverwriteChoice } from "../lib/permissions";
+  import type { OverwriteChoice } from "../lib/overwriteChoice";
   import { app, clearError, guildPermissions, isEveryoneRole, openOverwriteEditor, run } from "../lib/store";
   import { resetOverwrite, saveOverwrite } from "../lib/guildActions";
   import Icon from "./Icon.svelte";

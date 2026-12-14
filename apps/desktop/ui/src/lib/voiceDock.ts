@@ -3,16 +3,13 @@ import type { Id, VideoSource } from "./api";
 import {
   app,
   connectVoice,
-  focusStream,
-  joinDmCall,
   selectChannel,
   selectDm,
   selectGuild,
   selectVoiceChannel,
   timeoutEnd,
-  watchStream,
 } from "./store";
-import type { AppState, VoiceState } from "./store";
+import type { AppState } from "./store";
 
 export type JoinOutcome = "joined" | "toggled" | "busy" | "silenced" | "failed";
 
@@ -27,8 +24,6 @@ export type StageView = "full" | "mini" | "none";
 export const voiceJoining = writable<Id | null>(null);
 
 export const stageOpen = writable(true);
-
-export const stageLayout = writable<StageLayout>("grid");
 
 export const stageFocus = writable<StageFocus>({ anchor: null, minimizedAt: null });
 
@@ -102,36 +97,6 @@ export function onStage(state: AppState): boolean {
   return state.mode === "guild" && state.activeGuildId === voice.guildId;
 }
 
-export function openStage(): void {
-  const state = get(app);
-  const { voice } = state;
-  if (!voice.connected || voice.channelId === null) {
-    return;
-  }
-  if (stageView(state, get(stageFocus)) === "mini") {
-    void expandStage();
-    return;
-  }
-  if (onStage(state)) {
-    toggleStage();
-    return;
-  }
-  stageOpen.set(true);
-  if (voice.guildId === null) {
-    void selectDm(voice.channelId);
-  } else {
-    void selectGuild(voice.guildId);
-  }
-}
-
-export function relayedVideo(voice: VoiceState, userId: Id): boolean {
-  return voice.mode === "p2p" || voice.transport === "relay" || voice.relayPeers.includes(userId);
-}
-
-export function relayedBroadcast(voice: VoiceState): boolean {
-  return voice.connected && (voice.mode === "p2p" || voice.transport === "relay");
-}
-
 export function stageOffers(state: AppState): StageOffer[] {
   const { voice } = state;
   if (!voice.connected || voice.channelId === null) {
@@ -159,41 +124,6 @@ export function stageOffers(state: AppState): StageOffer[] {
     }
   }
   return offers;
-}
-
-function anchorHere(): void {
-  stageFocus.set({ anchor: stageSpot(get(app)), minimizedAt: null });
-  stageOpen.set(true);
-}
-
-export function showStream(userId: Id, source: VideoSource): boolean {
-  const watched = get(app).watching.some((entry) => entry.userId === userId && entry.source === source);
-  if (watched) {
-    focusStream(userId, source);
-    anchorHere();
-    return true;
-  }
-  if (watchStream(userId, source)) {
-    anchorHere();
-    return true;
-  }
-  return false;
-}
-
-export async function joinCall(dmId: Id, video: boolean): Promise<JoinOutcome> {
-  if (get(voiceJoining) !== null) {
-    return "busy";
-  }
-  voiceJoining.set(dmId);
-  try {
-    const joined = await joinDmCall(dmId, video);
-    if (joined) {
-      stageOpen.set(true);
-    }
-    return joined ? "joined" : "failed";
-  } finally {
-    voiceJoining.set(null);
-  }
 }
 
 export async function joinVoiceChannel(channelId: Id): Promise<JoinOutcome> {

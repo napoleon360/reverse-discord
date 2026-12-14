@@ -23,7 +23,7 @@ import {
   VIEW_AUDIT_LOG,
   grants,
 } from "./permissions";
-import { LEVEL_LABELS, MUTE_CHOICES } from "./preferences";
+import { LEVEL_LABELS, MUTE_CHOICES } from "./notificationChoices";
 import { beginSelection } from "./selection";
 import { whisperMenuLabel } from "./whisperView";
 import { normalizedFor } from "./normalizePrefs";

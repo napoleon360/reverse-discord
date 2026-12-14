@@ -2,6 +2,7 @@
   import type { Snippet } from "svelte";
   import type { Channel, Id } from "../lib/api";
   import { channelGlyph } from "../lib/channelView";
+  import { headerFit } from "../lib/headerFit";
   import { threadPanel, topicsPanel, whiteboardPanel } from "../lib/panels";
   import { app } from "../lib/store";
   import { summarizedChannel } from "../lib/summaryRules";
@@ -62,7 +63,11 @@
   }
 </script>
 
-<header class="chat-header ui-glass" data-testid="channel-header">
+<header
+  class="chat-header ui-glass"
+  data-testid="channel-header"
+  use:headerFit={`${channel?.id ?? ""}|${channel?.is_announcement === true}|${summarized}|${subtitle !== ""}`}
+>
   <h2 class:grow={subtitle === ""}>
     {#if channel}
       <span class="sigil" aria-hidden="true"><Icon name={channelGlyph(channel)} size={20} /></span><span
@@ -279,6 +284,24 @@
     display: flex;
     flex: none;
     min-width: 0;
+  }
+  @media (min-width: 768px) {
+    .chat-header:global(.narrow) {
+      flex-wrap: wrap;
+      row-gap: 4px;
+      padding-block: 6px;
+    }
+    .chat-header:global(.narrow) .topic {
+      flex-basis: 0;
+    }
+    .chat-header:global(.narrow) .search-slot {
+      order: 10;
+      flex: 1 0 100%;
+    }
+    .chat-header:global(.narrow) .search-slot > :global(*) {
+      flex: 1;
+      width: auto;
+    }
   }
   @media (max-width: 767px) {
     .chat-header {

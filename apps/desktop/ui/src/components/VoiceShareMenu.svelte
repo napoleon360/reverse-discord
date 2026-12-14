@@ -5,7 +5,7 @@
   import { app, endScreenShare } from "../lib/store";
   import { broadcastStats, nativeCaptureStats } from "../lib/voiceActions";
   import { changeShareProfile } from "../lib/sharedActions";
-  import { relayedBroadcast } from "../lib/voiceDock";
+  import { relayedBroadcast } from "../lib/stageActions";
   import { SHARE_PROFILES } from "../lib/shareProfile";
   import { profileCeilingKbps, profileFrameRate } from "../lib/webrtc";
   import type { LayerStats, ShareProfile } from "../lib/webrtc";

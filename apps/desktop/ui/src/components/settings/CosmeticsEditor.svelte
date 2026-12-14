@@ -2,7 +2,8 @@
   import { appearance } from "../../lib/appearance";
   import { AA_BODY, formatRatio, hexOfColor, parseHex, themedPalette } from "../../lib/contrast";
   import { decorationUrl, effectUrl, nameLook, nameplateUrl, plateVeilFor, readableNameColor } from "../../lib/cosmeticIds";
-  import type { CosmeticDraft, Cosmetics, WornTag } from "../../lib/cosmeticIds";
+  import type { Cosmetics, WornTag } from "../../lib/cosmeticIds";
+  import type { CosmeticDraft } from "../../lib/cosmeticDraft";
   import {
     DECORATION_ITEMS,
     EFFECT_ITEMS,

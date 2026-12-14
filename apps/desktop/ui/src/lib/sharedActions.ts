@@ -10,12 +10,12 @@ import { assembleShareProfile, pickerDefaults } from "./shareProfile";
 import { toggledTarget } from "./whisper";
 import { SOUND_PREFS_KEY, patchSoundPrefs } from "./audio/soundPrefs";
 import type { SoundPrefsPatch } from "./audio/soundPrefs";
-import { CODE_FAILURES, LOCAL_SETS_KEY, LOCAL_SET_MAX, VOLUMES_KEY, app, callOthers, clampPercent, describe, dropChannel, dropDmMessage, emptyDmConversation, gateway, guildPermissions, idleVoice, isCloseFriend, isEveryoneRole, loadDmPins, loadGuilds, markRead, mergeReadState, nativeShare, notificationSetting, notificationTarget, openDm, patchDmMessage, playFx, explainSuperRefusal, readReactions, readReadState, remember, replaceUser, resetVoice, rtc, run, screenCapture, sendAck, sessionExpired, setSoundboard, stopWatching, updatePoll, updateSettings, upsertRelationship, voiceConnection, voiceTarget, whisperWanted } from "./store";
+import { CODE_FAILURES, LOCAL_SETS_KEY, LOCAL_SET_MAX, VOLUMES_KEY, app, callOthers, clampPercent, describe, dropChannel, dropDmMessage, emptyDmConversation, gateway, guildPermissions, idleVoice, isCloseFriend, isEveryoneRole, isUnread, loadDmPins, loadGuilds, markChannelRead, markDmRead, markRead, mergeReadState, nativeShare, notificationSetting, notificationTarget, openDm, patchDmMessage, playFx, explainSuperRefusal, readReactions, readReadState, remember, replaceUser, resetVoice, rtc, run, screenCapture, sendAck, sessionExpired, setSoundboard, stopWatching, updatePoll, updateSettings, upsertRelationship, voiceConnection, voiceTarget, whisperWanted } from "./store";
 import { findDmMessage } from "./messageActions";
 import { holdsReaction } from "./superReactions";
 import { AVATAR_MAX_BYTES, changeNotification, scheduleVolumeSync, setWhisper } from "./lateActions";
 import { adoptCloseFriends, applyOwnUser, attemptImage, releaseHush, topRolePosition } from "./deferredActions";
-import type { AppState, Attempt, ConversationKind, LocalSet, MemberModerationRights, VoiceModerationRights } from "./store";
+import type { AppState, Attempt, ConversationKind, LocalSet, MemberModerationRights, ReadMark, VoiceModerationRights } from "./store";
 
 export function setLocalSet(set: LocalSet, userId: Id, on: boolean): void {
   const current = get(app).localSets;
@@ -496,4 +496,30 @@ export async function changeBanner(file: File | null, fields: Record<string, str
     applyOwnUser(outcome.value);
   }
   return outcome;
+}
+
+function pendingRead(mark: ReadMark | undefined): boolean {
+  return mark !== undefined && (isUnread(mark) || mark.mentionCount > 0 || mark.unreadCount > 0);
+}
+
+export function markOpenConversationRead(): boolean {
+  const state = get(app);
+  if (state.user === null) {
+    return false;
+  }
+  if (state.mode === "guild" && state.activeChannelId !== null) {
+    if (!pendingRead(state.readStates[state.activeChannelId]) && state.unreadMarkerId === null) {
+      return false;
+    }
+    void markChannelRead();
+    return true;
+  }
+  if (state.mode === "home" && state.activeDmId !== null) {
+    if (!pendingRead(state.readStates[state.activeDmId]) && state.dmUnreadMarkerId === null) {
+      return false;
+    }
+    void markDmRead();
+    return true;
+  }
+  return false;
 }

@@ -3,19 +3,16 @@
   import {
     DEFAULT_KEYBINDS,
     GLOBAL_ACTIONS,
-    GLOBAL_LABELS,
     LOCAL_ACTIONS,
-    LOCAL_LABELS,
     SAFE_MODE_COMBO,
     bindingIssue,
     comboFromEvent,
     comboLabel,
-    conflicts,
     formatCombo,
     keybinds,
     saveKeybinds,
-    withBinding,
   } from "../../lib/keybinds";
+  import { GLOBAL_LABELS, LOCAL_LABELS, conflicts, withBinding } from "../../lib/keybindEdit";
   import type { GlobalAction, LocalAction } from "../../lib/keybinds";
   import { DESKTOP } from "../../lib/platform";
   import { keyLabel } from "../../lib/pushToTalk";

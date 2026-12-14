@@ -3,6 +3,7 @@
   import { activityLauncher, composerPlace } from "../lib/activityState";
   import type { DmChannel, DmMessage, Id, PollDraft, SendOptions, UploadTarget } from "../lib/api";
   import { openContextMenu, uiIntent } from "../lib/contextMenu";
+  import { headerFit } from "../lib/headerFit";
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, compareIds, displayName, formatTime } from "../lib/format";
   import { dmScope } from "../lib/interactionTrace";
@@ -22,7 +23,8 @@
   import { chatDecoration, nameLook, profileLook, shownCosmetics } from "../lib/cosmeticIds";
   import { appearance } from "../lib/appearance";
   import { profileFrozen } from "../lib/profileMotion";
-  import { joinCall, voiceJoining } from "../lib/voiceDock";
+  import { voiceJoining } from "../lib/voiceDock";
+  import { joinCall } from "../lib/stageActions";
   import CallBanner from "./CallBanner.svelte";
   import Composer from "./Composer.svelte";
   import PendingMessages from "./PendingMessages.svelte";
@@ -630,7 +632,11 @@
   />
 {/snippet}
 
-<header class="conversation-header ui-glass" class:fixed-name={official || officialBot}>
+<header
+  class="conversation-header ui-glass"
+  class:fixed-name={official || officialBot}
+  use:headerFit={`${channel.id}|${secret}|${subtitle !== ""}`}
+>
   <span class="sigil" class:secret aria-hidden="true"><Icon name={secret ? "lock" : channel.saved_notes ? "notebook" : channel.is_group ? "users" : "at"} size={20} /></span>
   {#if directPeer !== null && !official}
     {@const peer = directPeer}
@@ -1116,6 +1122,24 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .conversation-header .search-box {
+    min-width: 160px;
+  }
+  .conversation-header h2 {
+    min-width: 4.5rem;
+  }
+  .conversation-header:global(.narrow) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding-block: 6px;
+  }
+  .conversation-header:global(.narrow) .muted {
+    flex-basis: 0;
+  }
+  .conversation-header:global(.narrow) .search-box {
+    order: 10;
+    flex: 1 0 100%;
+  }
   .muted {
     flex: 1;
     min-width: 0;
@@ -1245,7 +1269,12 @@
     white-space: nowrap;
   }
   .peer-name {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
     padding: 0;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     border: 0;
     background: transparent;
     color: inherit;

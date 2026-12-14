@@ -14,7 +14,8 @@
     nextBindId,
   } from "../../lib/customKeybinds";
   import type { CustomAction, CustomKeybind, FixedBinding } from "../../lib/customKeybinds";
-  import { GLOBAL_ACTIONS, GLOBAL_LABELS, LOCAL_ACTIONS, LOCAL_LABELS, keybinds } from "../../lib/keybinds";
+  import { GLOBAL_ACTIONS, LOCAL_ACTIONS, keybinds } from "../../lib/keybinds";
+  import { GLOBAL_LABELS, LOCAL_LABELS } from "../../lib/keybindEdit";
   import {
     customKeybinds,
     customProblems,

@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, relative, resolve } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const UI_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const SRC = resolve(UI_ROOT, "src");
+const STATIC_IMPORT = /(?:^|[;\n])\s*(import|export)\s+(?!type\b)([^;'"`]*?\s+from\s+)?["']([^"']+)["']/g;
+
+function scriptOf(path: string): string {
+  const text = readFileSync(path, "utf8");
+  if (!path.endsWith(".svelte")) {
+    return text;
+  }
+  return [...text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((match) => match[1]).join("\n");
+}
+
+function resolveImport(from: string, specifier: string): string | null {
+  if (!specifier.startsWith(".")) {
+    return null;
+  }
+  const base = resolve(dirname(from), specifier);
+  for (const candidate of [base, `${base}.ts`, `${base}.svelte`, resolve(base, "index.ts")]) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) {
+      return candidate;
+    }
+  }
+  throw new Error(`${relative(UI_ROOT, from)} importe ${specifier}, introuvable`);
+}
+
+function staticImports(path: string): string[] {
+  const found: string[] = [];
+  for (const match of scriptOf(path).matchAll(STATIC_IMPORT)) {
+    if (match[1] === "export" && match[2] === undefined) {
+      continue;
+    }
+    const target = resolveImport(path, match[3]);
+    if (target !== null && !target.endsWith(".css")) {
+      found.push(target);
+    }
+  }
+  return found;
+}
+
+function entryModule(): string {
+  const page = readFileSync(resolve(UI_ROOT, "index.html"), "utf8");
+  const scripts = [...page.matchAll(/<script\b[^>]*\btype="module"[^>]*\bsrc="\/([^"]+)"/g)].map((match) => match[1]);
+  assert.equal(scripts.length, 1, "index.html charge un seul module");
+  return resolve(UI_ROOT, scripts[0]);
+}
+
+function startupModules(): Map<string, string> {
+  const reached = new Map<string, string>();
+  const pending: [string, string][] = [[entryModule(), "index.html"]];
+  while (pending.length > 0) {
+    const [file, parent] = pending.pop()!;
+    if (reached.has(file)) {
+      continue;
+    }
+    reached.set(file, parent);
+    for (const target of staticImports(file)) {
+      pending.push([target, file]);
+    }
+  }
+  return reached;
+}
+
+function chain(reached: Map<string, string>, file: string): string {
+  const steps: string[] = [];
+  let current: string | undefined = file;
+  while (current !== undefined && current !== "index.html") {
+    steps.unshift(relative(SRC, current).replaceAll("\\", "/"));
+    current = reached.get(current);
+  }
+  return steps.join(" → ");
+}
+
+const reached = startupModules();
+const at = (path: string): string => resolve(SRC, path);
+
+test("the startup walker follows static imports from main.ts through Svelte scripts", () => {
+  for (const path of ["main.ts", "App.svelte", "lib/store.ts", "lib/api.ts", "components/Composer.svelte", "components/MessageList.svelte"]) {
+    assert.ok(reached.has(at(path)), `${path} doit être vu au démarrage`);
+  }
+  assert.ok(!reached.has(at("components/GuildSettings.svelte")), "une fenêtre ouverte par import() reste hors du démarrage");
+  assert.ok(reached.size > 50, String(reached.size));
+});
+
+test("on-demand API functions never reach the startup chunk", () => {
+  for (const path of ["lib/apiExtra.ts", "lib/apiAll.ts"]) {
+    assert.ok(existsSync(at(path)), path);
+    assert.ok(!reached.has(at(path)), `${path} est importé au démarrage par ${chain(reached, at(path))}`);
+  }
+});
+
+test("screens moved out of the startup chunk stay on demand", () => {
+  for (const path of [
+    "components/AppModals.svelte",
+    "components/Shortcuts.svelte",
+    "lib/keybindEdit.ts",
+    "lib/stageActions.ts",
+    "lib/notificationChoices.ts",
+    "lib/overwriteChoice.ts",
+    "lib/cosmeticDraft.ts",
+    "lib/scrollFocus.ts",
+  ]) {
+    assert.ok(existsSync(at(path)), path);
+    assert.ok(!reached.has(at(path)), `${path} est importé au démarrage par ${chain(reached, at(path))}`);
+  }
+});
+
+test("what must work offline stays in the startup chunk", () => {
+  for (const path of [
+    "components/PendingMessages.svelte",
+    "components/ConnectionBanner.svelte",
+    "components/TypingBar.svelte",
+    "components/MessageInput.svelte",
+    "components/Composer.svelte",
+    "lib/outbox.ts",
+  ]) {
+    assert.ok(reached.has(at(path)), `${path} doit rester au démarrage`);
+  }
+});
+
+test("moved screens are warmed up after sign-in so they open offline", () => {
+  const app = readFileSync(at("App.svelte"), "utf8");
+  const warm = app.slice(app.indexOf("const pending: Promise<unknown>[] = ["), app.indexOf("WARM_DELAY_MS);"));
+  assert.match(warm, /loadModals\(\)/);
+  assert.match(warm, /loadShortcuts\(\)/);
+  assert.match(app, /const loadModals = \(\) => import\("\.\/components\/AppModals\.svelte"\);/);
+  assert.match(app, /const loadShortcuts = \(\) => import\("\.\/components\/Shortcuts\.svelte"\);/);
+});

@@ -21,6 +21,7 @@
     updateThread,
   } from "../lib/threads";
   import { exportModal } from "../lib/panels";
+  import { coverConversation } from "../lib/panelCover";
   import Composer from "./Composer.svelte";
   import GuildMessage from "./GuildMessage.svelte";
   import Icon from "./Icon.svelte";
@@ -138,6 +139,7 @@
   class="panel ui-glass"
   aria-label="Fils de discussion"
   data-testid="thread-panel"
+  use:coverConversation
   transition:fly={{ x: 24, duration: 160 }}
 >
   <header>
@@ -356,7 +358,7 @@
     flex-direction: column;
     gap: 10px;
     box-sizing: border-box;
-    width: min(400px, 45%);
+    width: clamp(320px, 45%, 400px);
     min-height: 0;
     margin: 8px 12px 12px 0;
     padding: 12px 0;

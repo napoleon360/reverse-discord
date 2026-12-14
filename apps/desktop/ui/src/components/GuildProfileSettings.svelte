@@ -12,8 +12,9 @@
   import { app } from "../lib/store";
   import { changeGuildAvatar, fetchGuildProfile, saveGuildProfile } from "../lib/guildActions";
   import { pushToast } from "../lib/toasts";
-  import { cosmeticsOf, draftOf, readCosmetics } from "../lib/cosmeticIds";
-  import type { CosmeticDraft } from "../lib/cosmeticIds";
+  import { readCosmetics } from "../lib/cosmeticIds";
+  import { cosmeticsOf, draftOf } from "../lib/cosmeticDraft";
+  import type { CosmeticDraft } from "../lib/cosmeticDraft";
   import type { CropResult } from "../lib/crop";
   import CosmeticsEditor from "./settings/CosmeticsEditor.svelte";
   import Icon from "./Icon.svelte";
