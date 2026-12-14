@@ -1329,7 +1329,7 @@
     overflow-y: auto;
   }
   .stage > :global(*) {
-    width: min(100%, 100dvh - 210px);
+    width: min(100%, 100dvh - 252px);
   }
   .panel {
     display: flex;
