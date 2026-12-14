@@ -1,0 +1,721 @@
+A00	Ouverture Amar	Amar Opening	Nh3
+A00	Ouverture Anderssen	Anderssen's Opening	a3
+A00	Ouverture Barnes	Barnes Opening	f3
+A00	Ouverture Clemenz	Clemenz Opening	h3
+A00	Ouverture Grob	Grob Opening	g4
+A00	Ouverture hongroise	Hungarian Opening	g3
+A00	Ouverture Kádas	Kádas Opening	h4
+A00	Ouverture Mieses	Mieses Opening	d3
+A00	Ouverture polonaise	Polish Opening	b4
+A00	Ouverture Saragosse	Saragossa Opening	c3
+A00	Attaque Sodium	Sodium Attack	Na3
+A00	Ouverture Van Geet	Van Geet Opening	Nc3
+A00	Ouverture Van't Kruijs	Van't Kruijs Opening	e3
+A00	Ouverture Ware	Ware Opening	a4
+A00	Ouverture Grob, gambit Alessi	Grob Opening: Alessi Gambit	g4 f5
+A00	Ouverture Grob, double Grob	Grob Opening: Double Grob	g4 g5
+A00	Ouverture hongroise, défense hollandaise	Hungarian Opening: Dutch Defense	g3 f5
+A00	Ouverture hongroise, défense indienne	Hungarian Opening: Indian Defense	g3 Nf6
+A00	Ouverture hongroise, défense Myers	Hungarian Opening: Myers Defense	g3 g5
+A00	Ouverture hongroise, invitation sicilienne	Hungarian Opening: Sicilian Invitation	g3 c5
+A00	Ouverture hongroise, variante symétrique	Hungarian Opening: Symmetrical Variation	g3 g6
+A00	Ouverture Kádas, variante Koola-Koola	Kádas Opening: Koola-Koola Variation	h4 a5
+A00	Ouverture Kádas, gambit Schneider	Kádas Opening: Schneider Gambit	h4 g5
+A00	Spéciale simultanée Lasker	Lasker Simul Special	g3 h5
+A00	Ouverture Mieses, rat inversé	Mieses Opening: Reversed Rat	d3 e5
+A00	Ouverture polonaise, avec d5	Polish Opening, with d5	b4 d5
+A00	Ouverture polonaise, gambit de Birmingham	Polish Opening: Birmingham Gambit	b4 c5
+A00	Ouverture polonaise, défense hollandaise	Polish Opening: Dutch Defense	b4 f5
+A00	Ouverture polonaise, variante Grigorian	Polish Opening: Grigorian Variation	b4 Nc6
+A00	Ouverture polonaise, variante Karniewski	Polish Opening: Karniewski Variation	b4 Nh6
+A00	Ouverture polonaise, variante de débordement	Polish Opening: Outflank Variation	b4 c6
+A00	Ouverture polonaise, variante symétrique	Polish Opening: Symmetrical Variation	b4 b5
+A00	Ouverture Van Geet, gambit Laroche	Van Geet Opening: Laroche Gambit	Nc3 b5
+A00	Ouverture Van Geet, Nimzowitsch inversée	Van Geet Opening: Reversed Nimzowitsch	Nc3 e5
+A00	Ouverture Ware, variante symétrique	Ware Opening: Symmetric Variation	a4 a5
+A00	Ouverture Anderssen, gambit polonais	Anderssen's Opening: Polish Gambit	a3 a5 b4
+A00	Ouverture Barnes, Hammerschlag	Barnes Opening: Hammerschlag	f3 e5 Kf2
+A00	Ouverture Clemenz, gambit Spike Lee	Clemenz Opening: Spike Lee Gambit	h3 h5 g4
+A00	Ouverture Global	Global Opening	h3 e5 a3
+A00	Ouverture Grob, double Grob, gambit Coca-Cola	Grob Opening: Double Grob, Coca-Cola Gambit	g4 g5 f4
+A00	Ouverture Grob, gambit Grob	Grob Opening: Grob Gambit	g4 d5 Bg2
+A00	Ouverture hongroise, Alekhine inversée	Hungarian Opening: Reversed Alekhine	g3 e5 Nf3
+A00	Ouverture Kádas, piège du débutant	Kádas Opening: Beginner's Trap	h4 d5 Rh3
+A00	Ouverture Kádas, gambit Kádas	Kádas Opening: Kádas Gambit	h4 c5 b4
+A00	Ouverture Mieses, attaque Myers Spike	Mieses Opening: Myers Spike Attack	d3 g6 g4
+A00	Ouverture polonaise, attaque Bugayev	Polish Opening: Bugayev Attack	b4 e5 a3
+A00	Attaque Sodium, variante Chenoboskion	Sodium Attack: Chenoboskion Variation	Na3 g6 g4
+A00	Ouverture Valence	Valencia Opening	d3 e5 Nd2
+A00	Ouverture Van Geet, variante Battambang	Van Geet Opening: Battambang Variation	a3 e5 Nc3
+A00	Ouverture Van Geet, gambit de Düsseldorf	Van Geet Opening: Düsseldorf Gambit	Nc3 c5 b4
+A00	Ouverture Van Geet, attaque Myers	Van Geet Opening: Myers Attack	Nc3 g6 h4
+A00	Ouverture Van Geet, attaque Twyble	Van Geet Opening: Twyble Attack	Nc3 c5 Rb1
+A00	Ouverture Van Geet, gambit de Tübingen	Van Geet Opening: Tübingen Gambit	Nc3 Nf6 g4
+A00	Ouverture Ware, variante du crabe	Ware Opening: Crab Variation	a4 e5 h4
+A00	Ouverture Ware, piège Meadow Hay	Ware Opening: Meadow Hay Trap	a4 e5 Ra3
+A01	Attaque Nimzo-Larsen	Nimzo-Larsen Attack	b3
+A01	Attaque Nimzo-Larsen, variante classique	Nimzo-Larsen Attack: Classical Variation	b3 d5
+A01	Attaque Nimzo-Larsen, variante hollandaise	Nimzo-Larsen Attack: Dutch Variation	b3 f5
+A01	Attaque Nimzo-Larsen, variante anglaise	Nimzo-Larsen Attack: English Variation	b3 c5
+A01	Attaque Nimzo-Larsen, variante indienne	Nimzo-Larsen Attack: Indian Variation	b3 Nf6
+A01	Attaque Nimzo-Larsen, variante moderne	Nimzo-Larsen Attack: Modern Variation	b3 e5
+A01	Attaque Nimzo-Larsen, variante polonaise	Nimzo-Larsen Attack: Polish Variation	b3 b5
+A01	Attaque Nimzo-Larsen, variante symétrique	Nimzo-Larsen Attack: Symmetrical Variation	b3 b6
+A01	Attaque Nimzo-Larsen, attaque de Graz	Nimzo-Larsen Attack: Graz Attack	b3 d5 Ba3
+A02	Ouverture Bird	Bird Opening	f4
+A02	Ouverture Bird, gambit From	Bird Opening: From's Gambit	f4 e5
+A02	Ouverture Bird, gambit Hobbs	Bird Opening: Hobbs Gambit	f4 g5
+A02	Ouverture Bird, défense du taon	Bird Opening: Horsefly Defense	f4 Nh6
+A02	Ouverture Bird, défense Myers	Bird Opening: Myers Defense	f4 b5
+A02	Ouverture Bird, gambit From, gambit Bahr	Bird Opening: From's Gambit, Bahr Gambit	f4 e5 Nc3
+A02	Ouverture Bird, Mujannah	Bird Opening: Mujannah	f4 Nf6 c4
+A02	Ouverture Bird, gambit Wagner-Zwitersch	Bird Opening: Wagner-Zwitersch Gambit	f4 f5 e4
+A03	Ouverture Bird, variante hollandaise	Bird Opening: Dutch Variation	f4 d5
+A03	Ouverture Bird, variante hollandaise, gambit Dudweiler	Bird Opening: Dutch Variation, Dudweiler Gambit	f4 d5 g4
+A03	Ouverture Bird, gambit Sturm	Bird Opening: Sturm Gambit	f4 d5 c4
+A03	Ouverture Bird, gambit Williams	Bird Opening: Williams Gambit	f4 d5 e4
+A04	Ouverture Zukertort	Zukertort Opening	Nf3
+A04	Ouverture Zukertort, défense arctique	Zukertort Opening: Arctic Defense	Nf3 f6
+A04	Ouverture Zukertort, défense Basman	Zukertort Opening: Basman Defense	Nf3 h6
+A04	Ouverture Zukertort, défense Mustang noir	Zukertort Opening: Black Mustang Defense	Nf3 Nc6
+A04	Ouverture Zukertort, variante hollandaise	Zukertort Opening: Dutch Variation	Nf3 f5
+A04	Ouverture Zukertort, gambit Herrstrom	Zukertort Opening: Herrstrom Gambit	Nf3 g5
+A04	Ouverture Zukertort, fianchetto côté roi	Zukertort Opening: Kingside Fianchetto	Nf3 g6
+A04	Ouverture Zukertort, invitation Pirc	Zukertort Opening: Pirc Invitation	Nf3 d6
+A04	Ouverture Zukertort, défense polonaise	Zukertort Opening: Polish Defense	Nf3 b5
+A04	Ouverture Zukertort, invitation au gambit dame	Zukertort Opening: Queen's Gambit Invitation	Nf3 e6
+A04	Ouverture Zukertort, variante du fianchetto côté dame	Zukertort Opening: Queenside Fianchetto Variation	Nf3 b6
+A04	Ouverture Zukertort, gambit Ross	Zukertort Opening: Ross Gambit	Nf3 e5
+A04	Ouverture Zukertort, invitation sicilienne	Zukertort Opening: Sicilian Invitation	Nf3 c5
+A04	Ouverture Zukertort, invitation slave	Zukertort Opening: Slav Invitation	Nf3 c6
+A04	Ouverture Zukertort, défense Saint-Georges	Zukertort Opening: St. George Defense	Nf3 a6
+A04	Ouverture Zukertort, défense Ware	Zukertort Opening: Ware Defense	Nf3 a5
+A04	Ouverture Zukertort, gambit Lisitsyn	Zukertort Opening: Lisitsyn Gambit	Nf3 f5 e4
+A05	Ouverture Zukertort	Zukertort Opening	Nf3 Nf6
+A05	Ouverture Zukertort, gambit Lemberger	Zukertort Opening: Lemberger Gambit	Nf3 Nf6 e4
+A05	Ouverture Zukertort, variante Nimzo-Larsen	Zukertort Opening: Nimzo-Larsen Variation	Nf3 Nf6 b3
+A05	Ouverture Zukertort, système tranquille	Zukertort Opening: Quiet System	Nf3 Nf6 e3
+A06	Ouverture Zukertort	Zukertort Opening	Nf3 d5
+A06	Attaque Nimzo-Larsen, variante classique	Nimzo-Larsen Attack: Classical Variation	Nf3 d5 b3
+A06	Ouverture Zukertort, variante Ampel	Zukertort Opening: Ampel Variation	Nf3 d5 Rg1
+A06	Ouverture Zukertort, attaque ancienne indienne	Zukertort Opening: Old Indian Attack	Nf3 d5 d3
+A06	Ouverture Zukertort, défense mexicaine inversée	Zukertort Opening: Reversed Mexican Defense	Nf3 d5 Nc3
+A06	Ouverture Zukertort, folie de Santasiere	Zukertort Opening: Santasiere's Folly	b4 d5 Nf3
+A06	Ouverture Zukertort, gambit Tennison	Zukertort Opening: Tennison Gambit	e4 d5 Nf3
+A06	Ouverture Zukertort, la patate	Zukertort Opening: The Potato	Nf3 d5 a4
+A07	Attaque est-indienne	King's Indian Attack	Nf3 d5 g3
+A08	Attaque est-indienne, variante sicilienne	King's Indian Attack: Sicilian Variation	Nf3 d5 g3 c5 Bg2
+A09	Ouverture Réti	Réti Opening	Nf3 d5 c4
+A10	Ouverture anglaise	English Opening	c4
+A10	Ouverture anglaise, défense anglo-hollandaise	English Opening: Anglo-Dutch Defense	c4 f5
+A10	Ouverture anglaise, variante anglo-lituanienne	English Opening: Anglo-Lithuanian Variation	c4 Nc6
+A10	Ouverture anglaise, défense anglo-scandinave	English Opening: Anglo-Scandinavian Defense	c4 d5
+A10	Ouverture anglaise, variante du grand serpent	English Opening: Great Snake Variation	c4 g6
+A10	Ouverture anglaise, gambit Jaenisch	English Opening: Jaenisch Gambit	c4 b5
+A10	Ouverture anglaise, défense Myers	English Opening: Myers Defense	c4 g5
+A10	Ouverture anglaise, gambit Achilles-Omega	English Opening: Achilles-Omega Gambit	c4 Nf6 e4
+A10	Ouverture anglaise, défense anglo-hollandaise, gambit Hickmann	English Opening: Anglo-Dutch Defense, Hickmann Gambit	c4 f5 e4
+A10	Ouverture anglaise, gambit Wade	English Opening: Wade Gambit	c4 f5 g4
+A11	Ouverture anglaise, système défensif Caro-Kann	English Opening: Caro-Kann Defensive System	c4 c6
+A12	Ouverture Réti, variante anglo-slave, variante Bogoljubow	Réti Opening: Anglo-Slav Variation, Bogoljubow Variation	Nf3 d5 c4 c6 b3
+A13	Ouverture anglaise, défense Agincourt	English Opening: Agincourt Defense	c4 e6
+A13	Ouverture anglaise, défense Agincourt	English Opening: Agincourt Defense	c4 e6 Nf3
+A14	Ouverture anglaise, défense Agincourt, néo-catalane refusée	English Opening: Agincourt Defense, Neo-Catalan Declined	c4 e6 Nf3 d5 g3 Nf6 Bg2 Be7 O-O
+A15	Ouverture anglaise, défense anglo-indienne	English Opening: Anglo-Indian Defense	c4 Nf6
+A15	Ouverture anglaise, défense anglo-indienne, variante du cavalier roi	English Opening: Anglo-Indian Defense, King's Knight Variation	c4 Nf6 Nf3
+A15	Orang-outan anglais	English Orangutan	c4 Nf6 b4
+A16	Ouverture anglaise, défense anglo-indienne, variante du cavalier dame	English Opening: Anglo-Indian Defense, Queen's Knight Variation	c4 Nf6 Nc3
+A17	Ouverture anglaise, défense anglo-indienne, système hérisson	English Opening: Anglo-Indian Defense, Hedgehog System	c4 Nf6 Nc3 e6
+A18	Ouverture anglaise, variante Mikenas-Carls	English Opening: Mikenas-Carls Variation	c4 e6 Nc3 Nf6 e4
+A19	Ouverture anglaise, Mikenas-Carls, sicilienne	English Opening: Mikenas-Carls, Sicilian	c4 e6 Nc3 Nf6 e4 c5
+A20	Ouverture anglaise, variante anglaise du roi	English Opening: King's English Variation	c4 e5
+A20	Ouverture anglaise, variante anglaise du roi, variante Nimzowitsch	English Opening: King's English Variation, Nimzowitsch Variation	c4 e5 Nf3
+A21	Ouverture anglaise, variante anglaise du roi, sicilienne inversée	English Opening: King's English Variation, Reversed Sicilian	c4 e5 Nc3
+A22	Ouverture anglaise, variante anglaise du roi, variante des deux cavaliers	English Opening: King's English Variation, Two Knights Variation	c4 e5 Nc3 Nf6
+A23	Ouverture anglaise, variante anglaise du roi, variante des deux cavaliers, variante Keres	English Opening: King's English Variation, Two Knights Variation, Keres Variation	c4 e5 Nc3 Nf6 g3 c6
+A24	Ouverture anglaise, variante anglaise du roi, variante des deux cavaliers, ligne du fianchetto	English Opening: King's English Variation, Two Knights Variation, Fianchetto Line	c4 e5 Nc3 Nf6 g3 g6
+A25	Ouverture anglaise, variante anglaise du roi, sicilienne fermée inversée	English Opening: King's English Variation, Reversed Closed Sicilian	c4 e5 Nc3 Nc6
+A26	Ouverture anglaise, variante anglaise du roi, système fermé, symétrie complète	English Opening: King's English Variation, Closed System, Full Symmetry	c4 e5 Nc3 Nc6 g3 g6 Bg2 Bg7 d3 d6
+A27	Ouverture anglaise, variante anglaise du roi, système des trois cavaliers	English Opening: King's English Variation, Three Knights System	c4 e5 Nc3 Nc6 Nf3
+A28	Ouverture anglaise, variante anglaise du roi, variante des quatre cavaliers	English Opening: King's English Variation, Four Knights Variation	c4 e5 Nc3 Nf6 Nf3 Nc6
+A29	Ouverture anglaise, variante anglaise du roi, variante des quatre cavaliers, ligne du fianchetto	English Opening: King's English Variation, Four Knights Variation, Fianchetto Line	c4 e5 Nc3 Nf6 Nf3 Nc6 g3
+A30	Ouverture anglaise, variante symétrique	English Opening: Symmetrical Variation	c4 c5
+A30	Ouverture anglaise, variante symétrique	English Opening: Symmetrical Variation	c4 c5 Nf3
+A30	Ouverture anglaise, gambit de l'aile	English Opening: Wing Gambit	c4 c5 b4
+A31	Ouverture anglaise, variante symétrique, variante anti-Benoni	English Opening: Symmetrical Variation, Anti-Benoni Variation	c4 Nf6 d4 c5 Nf3
+A32	Ouverture anglaise, variante symétrique, variante anti-Benoni, défense Spielmann	English Opening: Symmetrical Variation, Anti-Benoni Variation, Spielmann Defense	c4 e6 d4 c5 Nf3 cxd4 Nxd4 Nf6
+A33	Ouverture anglaise, variante symétrique, variante anti-Benoni, défense Spielmann	English Opening: Symmetrical Variation, Anti-Benoni Variation, Spielmann Defense	c4 e6 Nf3 Nf6 Nc3 c5 d4 cxd4 Nxd4 Nc6
+A34	Ouverture anglaise, variante symétrique, variante normale	English Opening: Symmetrical Variation, Normal Variation	c4 c5 Nc3
+A35	Ouverture anglaise, variante symétrique, variante des deux cavaliers	English Opening: Symmetrical Variation, Two Knights Variation	c4 c5 Nc3 Nc6
+A36	Ouverture anglaise, variante symétrique, deux cavaliers, variante du fianchetto	English Opening: Symmetrical Variation, Two Knights, Fianchetto Variation	c4 c5 Nc3 Nc6 g3
+A37	Ouverture anglaise, variante symétrique, trois cavaliers, variante du fianchetto	English Opening: Symmetrical Variation, Three Knights, Fianchetto Variation	c4 c5 Nc3 Nc6 g3 g6 Bg2 Bg7 Nf3
+A38	Ouverture anglaise, variante symétrique, ligne de symétrie complète	English Opening: Symmetrical Variation, Full Symmetry Line	c4 Nf6 Nf3 c5 Nc3 Nc6 g3 g6 Bg2 Bg7
+A39	Ouverture anglaise, variante symétrique, variante Mecking	English Opening: Symmetrical Variation, Mecking Variation	c4 Nf6 Nf3 c5 Nc3 Nc6 g3 g6 Bg2 Bg7 O-O O-O d4
+A40	Partie du pion dame	Queen's Pawn Game	d4
+A40	Défense australienne	Australian Defense	d4 Na6
+A40	Défense Borg, gambit Borg	Borg Defense: Borg Gambit	d4 g5
+A40	Défense anglaise	English Defense	d4 b6
+A40	Gambit Englund	Englund Gambit	d4 e5
+A40	Défense Horwitz	Horwitz Defense	d4 e6
+A40	Défense Mikenas	Mikenas Defense	d4 Nc6
+A40	Défense polonaise	Polish Defense	d4 b5
+A40	Partie du pion dame, défense moderne	Queen's Pawn Game: Modern Defense	d4 g6
+A40	Gambit Englund refusé	Englund Gambit Declined	d4 e5 d5
+A40	Gambit Englund refusé, Alekhine inversée	Englund Gambit Declined: Reversed Alekhine	d4 e5 Nf3
+A40	Gambit Englund refusé, française inversée	Englund Gambit Declined: Reversed French	d4 e5 e3
+A41	Partie du pion dame	Queen's Pawn Game	d4 d6
+A41	Ancienne défense indienne	Old Indian Defense	d4 d6 c4
+A42	Défense moderne, système Averbakh	Modern Defense: Averbakh System	d4 g6 c4 Bg7 Nc3 d6 e4
+A43	Défense Benoni, ancienne Benoni	Benoni Defense: Old Benoni	d4 c5
+A43	Défense Benoni, gambit Benoni accepté	Benoni Defense: Benoni Gambit Accepted	d4 c5 dxc5
+A43	Défense Benoni, ancienne Benoni	Benoni Defense: Old Benoni	d4 c5 d5
+A43	Défense Benoni, gambit Zilbermints-Benoni	Benoni Defense: Zilbermints-Benoni Gambit	d4 c5 b4
+A44	Défense Benoni, ancienne Benoni	Benoni Defense: Old Benoni	d4 c5 d5 e5
+A45	Défense indienne	Indian Defense	d4 Nf6
+A45	Ouverture basque	Basque Opening	d4 Nf6 b3
+A45	Ouverture Canard	Canard Opening	d4 Nf6 f4
+A45	Défense indienne, système de Londres accéléré	Indian Defense: Accelerated London System	d4 Nf6 Bf4
+A45	Défense indienne, gambit Gibbins-Weidenhagen	Indian Defense: Gibbins-Weidenhagen Gambit	d4 Nf6 g4
+A45	Défense indienne, gambit Omega	Indian Defense: Omega Gambit	d4 Nf6 e4
+A45	Défense indienne, variante de la poussée de pion	Indian Defense: Pawn Push Variation	d4 Nf6 d5
+A45	Défense indienne, attaque Tartakower	Indian Defense: Tartakower Attack	d4 Nf6 g3
+A45	Attaque Paleface	Paleface Attack	d4 Nf6 f3
+A45	Attaque Trompowsky	Trompowsky Attack	d4 Nf6 Bg5
+A46	Défense indienne, variante des cavaliers	Indian Defense: Knights Variation	d4 Nf6 Nf3
+A47	Pseudo-défense ouest-indienne	Pseudo Queen's Indian Defense	d4 Nf6 Nf3 b6
+A48	Défense indienne de l'Est	East Indian Defense	d4 Nf6 Nf3 g6
+A49	Défense indienne, variante Przepiorka	Indian Defense: Przepiorka Variation	d4 Nf6 Nf3 g6 g3
+A50	Défense indienne, variante normale	Indian Defense: Normal Variation	d4 Nf6 c4
+A51	Défense indienne, gambit de Budapest	Indian Defense: Budapest Gambit	d4 Nf6 c4 e5
+A52	Défense indienne, gambit de Budapest accepté, ligne principale	Indian Defense: Budapest Gambit Accepted, Main Line	d4 Nf6 c4 e5 dxe5 Ng4
+A53	Ancienne défense indienne	Old Indian Defense	d4 Nf6 c4 d6
+A54	Ancienne défense indienne, indienne Tartakower	Old Indian Defense: Tartakower-Indian	d4 Nf6 c4 d6 Nf3 Bg4
+A55	Ancienne défense indienne, variante normale	Old Indian Defense: Normal Variation	d4 Nf6 c4 d6 Nc3 Nbd7 e4 e5 Nf3
+A56	Défense Benoni	Benoni Defense	d4 Nf6 c4 c5
+A57	Gambit Benko	Benko Gambit	d4 Nf6 c4 c5 d5 b5
+A58	Gambit Benko accepté, variante entièrement acceptée	Benko Gambit Accepted: Fully Accepted Variation	d4 Nf6 c4 c5 d5 b5 cxb5 a6 bxa6
+A59	Gambit Benko accepté, yougoslave	Benko Gambit Accepted: Yugoslav	d4 Nf6 c4 c5 d5 b5 cxb5 a6 bxa6 Bxa6 Nc3 d6 e4
+A60	Défense Benoni, variante moderne	Benoni Defense: Modern Variation	d4 Nf6 c4 c5 d5 e6
+A61	Défense Benoni	Benoni Defense	d4 Nf6 c4 e6 Nf3 c5 d5 exd5 cxd5 d6 Nc3 g6
+A62	Défense Benoni, variante du fianchetto	Benoni Defense: Fianchetto Variation	d4 Nf6 c4 e6 g3 c5 d5 exd5 cxd5 d6 Nc3 g6 Bg2 Bg7 Nf3 O-O
+A63	Défense Benoni, variante du fianchetto, défense Hastings	Benoni Defense: Fianchetto Variation, Hastings Defense	d4 Nf6 c4 e6 g3 c5 d5 exd5 cxd5 d6 Nc3 g6 Bg2 Bg7 Nf3 O-O O-O Nbd7
+A64	Défense Benoni, variante du fianchetto, défense Hastings, ligne principale	Benoni Defense: Fianchetto Variation, Hastings Defense, Main Line	d4 Nf6 c4 e6 g3 c5 d5 exd5 cxd5 d6 Nc3 g6 Bg2 Bg7 Nf3 O-O O-O a6 a4 Nbd7 Nd2 Re8
+A65	Défense Benoni, ligne du pion roi	Benoni Defense: King's Pawn Line	d4 Nf6 c4 c5 d5 e6 Nc3 exd5 cxd5 d6 e4
+A66	Défense Benoni, variante de l'assaut de pions	Benoni Defense: Pawn Storm Variation	d4 Nf6 c4 c5 d5 e6 Nc3 exd5 cxd5 d6 e4 g6 f4
+A67	Défense Benoni, variante Taimanov	Benoni Defense: Taimanov Variation	d4 Nf6 c4 c5 d5 e6 Nc3 exd5 cxd5 d6 e4 g6 f4 Bg7 Bb5+
+A68	Défense Benoni, attaque des quatre pions	Benoni Defense: Four Pawns Attack	d4 Nf6 c4 c5 d5 e6 Nc3 exd5 cxd5 d6 e4 g6 f4 Bg7 Nf3 O-O
+A69	Défense Benoni, attaque des quatre pions, ligne principale	Benoni Defense: Four Pawns Attack, Main Line	d4 Nf6 c4 c5 d5 e6 Nc3 exd5 cxd5 d6 e4 g6 f4 Bg7 Nf3 O-O Be2 Re8
+A70	Défense Benoni, variante classique	Benoni Defense: Classical Variation	d4 Nf6 c4 e6 Nf3 c5 d5 exd5 cxd5 d6 Nc3 g6 e4
+A71	Défense Benoni, variante classique, attaque Averbakh-Grivas	Benoni Defense: Classical Variation, Averbakh-Grivas Attack	d4 Nf6 c4 e6 Nf3 c5 d5 exd5 cxd5 d6 Nc3 g6 e4 Bg7 Bg5
+A72	Défense Benoni, variante classique	Benoni Defense: Classical Variation	d4 Nf6 c4 c5 d5 e6 Nc3 exd5 cxd5 d6 e4 g6 Nf3 Bg7 Be2 O-O
+A73	Défense Benoni, variante classique, ligne principale	Benoni Defense: Classical Variation, Main Line	d4 Nf6 c4 c5 d5 e6 Nc3 exd5 cxd5 d6 e4 g6 Nf3 Bg7 Be2 O-O O-O
+A74	Défense Benoni, variante classique, ligne complète	Benoni Defense: Classical Variation, Full Line	d4 Nf6 c4 c5 d5 e6 Nc3 exd5 cxd5 d6 e4 g6 Nf3 Bg7 Be2 O-O O-O a6 a4
+A75	Défense Benoni, variante classique, contre-attaque argentine	Benoni Defense: Classical Variation, Argentine Counterattack	d4 Nf6 c4 e6 Nf3 c5 d5 exd5 cxd5 d6 Nc3 g6 e4 Bg7 Be2 O-O O-O a6 a4 Bg4
+A76	Défense Benoni, variante classique, défense Czerniak	Benoni Defense: Classical Variation, Czerniak Defense	d4 Nf6 c4 c5 d5 e6 Nc3 exd5 cxd5 d6 e4 g6 Nf3 Bg7 Be2 O-O O-O Re8
+A77	Défense Benoni, variante classique, défense Czerniak, ligne Tal	Benoni Defense: Classical Variation, Czerniak Defense, Tal Line	d4 Nf6 c4 c5 d5 e6 Nc3 exd5 cxd5 d6 e4 g6 Nf3 Bg7 Be2 O-O O-O Re8 Nd2
+A78	Défense Benoni, variante classique, défense Czerniak	Benoni Defense: Classical Variation, Czerniak Defense	d4 Nf6 c4 e6 Nf3 c5 d5 exd5 cxd5 d6 Nc3 g6 e4 Bg7 Be2 O-O O-O Re8 Nd2 Na6
+A79	Défense Benoni, variante classique, défense Czerniak	Benoni Defense: Classical Variation, Czerniak Defense	d4 Nf6 c4 c5 d5 e6 Nc3 exd5 cxd5 d6 e4 g6 Nf3 Bg7 Be2 O-O O-O Re8 Nd2 Na6 f3
+A80	Défense hollandaise	Dutch Defense	d4 f5
+A80	Défense hollandaise, variante Alapin	Dutch Defense: Alapin Variation	d4 f5 Qd3
+A80	Défense hollandaise, attaque Hopton	Dutch Defense: Hopton Attack	d4 f5 Bg5
+A80	Défense hollandaise, attaque Korchnoi	Dutch Defense: Korchnoi Attack	d4 f5 h3
+A80	Défense hollandaise, gambit Krejcik	Dutch Defense: Krejcik Gambit	d4 f5 g4
+A80	Défense hollandaise, variante Raphael	Dutch Defense: Raphael Variation	d4 f5 Nc3
+A81	Défense hollandaise, attaque en fianchetto	Dutch Defense: Fianchetto Attack	d4 f5 g3
+A82	Défense hollandaise, gambit Staunton	Dutch Defense: Staunton Gambit	d4 f5 e4
+A83	Défense hollandaise, gambit Staunton	Dutch Defense: Staunton Gambit	d4 f5 e4 fxe4 Nc3 Nf6 Bg5
+A84	Défense hollandaise	Dutch Defense	d4 f5 c4
+A85	Défense hollandaise, variante du cavalier dame	Dutch Defense: Queen's Knight Variation	d4 f5 c4 Nf6 Nc3
+A86	Défense hollandaise, variante du fianchetto	Dutch Defense: Fianchetto Variation	d4 f5 c4 Nf6 g3
+A87	Défense hollandaise, variante de Leningrad	Dutch Defense: Leningrad Variation	d4 f5 c4 Nf6 g3 g6 Bg2 Bg7 Nf3
+A88	Défense hollandaise, variante de Leningrad, variante de Varsovie	Dutch Defense: Leningrad Variation, Warsaw Variation	d4 f5 g3 Nf6 Bg2 g6 Nf3 Bg7 O-O O-O c4 d6 Nc3 c6
+A89	Défense hollandaise, variante de Leningrad, variante Matulovic	Dutch Defense: Leningrad Variation, Matulovic Variation	d4 f5 g3 Nf6 Bg2 g6 Nf3 Bg7 O-O O-O c4 d6 Nc3 Nc6
+A90	Défense hollandaise, variante classique	Dutch Defense: Classical Variation	d4 f5 c4 Nf6 g3 e6 Bg2
+A91	Défense hollandaise, variante classique	Dutch Defense: Classical Variation	d4 f5 c4 Nf6 g3 e6 Bg2 Be7
+A92	Défense hollandaise, variante classique	Dutch Defense: Classical Variation	d4 f5 c4 Nf6 g3 e6 Bg2 Be7 Nf3 O-O
+A93	Défense hollandaise, variante Stonewall, variante Botvinnik	Dutch Defense: Stonewall Variation, Botvinnik Variation	d4 f5 c4 Nf6 g3 e6 Bg2 Be7 Nf3 O-O O-O d5 b3
+A94	Défense hollandaise, variante Stonewall	Dutch Defense: Stonewall Variation	d4 f5 c4 Nf6 g3 e6 Bg2 Be7 Nf3 O-O O-O d5 b3 c6 Ba3
+A95	Défense hollandaise, variante Stonewall	Dutch Defense: Stonewall Variation	d4 f5 c4 Nf6 g3 e6 Bg2 Be7 Nf3 O-O O-O d5 Nc3 c6
+A96	Défense hollandaise, variante classique	Dutch Defense: Classical Variation	d4 f5 c4 Nf6 g3 e6 Bg2 Be7 Nf3 O-O O-O d6
+A97	Défense hollandaise, variante classique, variante Ilyin-Zhenevsky	Dutch Defense: Classical Variation, Ilyin-Zhenevsky Variation	d4 f5 c4 Nf6 g3 e6 Bg2 Be7 Nf3 O-O O-O d6 Nc3 Qe8
+A98	Défense hollandaise, variante classique, variante Ilyin-Zhenevsky, ligne Alatortsev-Lisitsyn	Dutch Defense: Classical Variation, Ilyin-Zhenevsky Variation, Alatortsev-Lisitsyn Line	d4 f5 c4 Nf6 g3 e6 Bg2 Be7 Nf3 O-O O-O d6 Nc3 Qe8 Qc2
+A99	Défense hollandaise, variante classique, variante Ilyin-Zhenevsky, ligne principale moderne	Dutch Defense: Classical Variation, Ilyin-Zhenevsky Variation, Modern Main Line	d4 f5 c4 Nf6 g3 e6 Bg2 Be7 Nf3 O-O O-O d6 Nc3 Qe8 b3
+B00	Partie du pion roi	King's Pawn Game	e4
+B00	Défense Barnes	Barnes Defense	e4 f6
+B00	Défense Borg	Borg Defense	e4 g5
+B00	Défense Carr	Carr Defense	e4 h6
+B00	Gambit Duras	Duras Gambit	e4 f5
+B00	Défense Goldsmith	Goldsmith Defense	e4 h5
+B00	Défense hippopotame	Hippopotamus Defense	e4 Nh6
+B00	Défense Lemming	Lemming Defense	e4 Na6
+B00	Défense Nimzowitsch	Nimzowitsch Defense	e4 Nc6
+B00	Défense Owen	Owen Defense	e4 b6
+B00	Défense Pirc	Pirc Defense	e4 d6
+B00	Défense Saint-Georges	St. George Defense	e4 a6
+B00	Défense Ware	Ware Defense	e4 a5
+B00	Défense Nimzowitsch	Nimzowitsch Defense	e4 Nc6 d4
+B00	Défense Nimzowitsch, variante refusée	Nimzowitsch Defense: Declined Variation	e4 Nc6 Nf3
+B00	Défense Nimzowitsch, variante pseudo-espagnole	Nimzowitsch Defense: Pseudo-Spanish Variation	e4 Nc6 Bb5
+B00	Défense Nimzowitsch, gambit Wheeler	Nimzowitsch Defense: Wheeler Gambit	e4 Nc6 b4
+B00	Défense Pirc	Pirc Defense	e4 d6 d4
+B00	Défense du rat, Harmonist	Rat Defense: Harmonist	e4 d6 f4
+B00	Défense du rat, attaque Petruccioli	Rat Defense: Petruccioli Attack	e4 d6 h4
+B00	Défense du rat, attaque Spike	Rat Defense: Spike Attack	e4 d6 g4
+B01	Défense scandinave	Scandinavian Defense	e4 d5
+B01	Défense scandinave	Scandinavian Defense	e4 d5 b3
+B01	Défense scandinave, gambit Zilbermints	Scandinavian Defense: Zilbermints Gambit	e4 d5 b4
+B02	Défense Alekhine	Alekhine Defense	e4 Nf6
+B02	Défense Alekhine, variante Krejcik	Alekhine Defense: Krejcik Variation	e4 Nf6 Bc4
+B02	Défense Alekhine, variante Maróczy	Alekhine Defense: Maróczy Variation	e4 Nf6 d3
+B03	Défense Alekhine	Alekhine Defense	e4 Nf6 e5 Nd5 d4
+B04	Défense Alekhine, variante moderne	Alekhine Defense: Modern Variation	e4 Nf6 e5 Nd5 d4 d6 Nf3
+B05	Défense Alekhine, variante moderne, ligne principale	Alekhine Defense: Modern Variation, Main Line	e4 Nf6 e5 Nd5 d4 d6 Nf3 Bg4
+B06	Défense moderne	Modern Defense	e4 g6
+B07	Partie du pion roi, défense Maróczy	King's Pawn Game: Maróczy Defense	e4 d6 d4 e5
+B08	Défense Pirc, variante classique	Pirc Defense: Classical Variation	e4 d6 d4 Nf6 Nc3 g6 Nf3
+B09	Défense Pirc, attaque autrichienne	Pirc Defense: Austrian Attack	e4 d6 d4 Nf6 Nc3 g6 f4
+B10	Défense Caro-Kann	Caro-Kann Defense	e4 c6
+B10	Défense Caro-Kann	Caro-Kann Defense	e4 c6 Nc3
+B10	Défense Caro-Kann, attaque Panov accélérée	Caro-Kann Defense: Accelerated Panov Attack	e4 c6 c4
+B10	Défense Caro-Kann, variante Breyer	Caro-Kann Defense: Breyer Variation	e4 c6 d3
+B10	Défense Caro-Kann, attaque Euwe	Caro-Kann Defense: Euwe Attack	e4 c6 b3
+B10	Défense Caro-Kann, attaque Hillbilly	Caro-Kann Defense: Hillbilly Attack	e4 c6 Bc4
+B10	Défense Caro-Kann, attaque Labahn	Caro-Kann Defense: Labahn Attack	e4 c6 b4
+B10	Défense Caro-Kann, variante Spike	Caro-Kann Defense: Spike Variation	e4 c6 g4
+B11	Défense Caro-Kann, attaque des deux cavaliers, variante Mindeno	Caro-Kann Defense: Two Knights Attack, Mindeno Variation	e4 c6 Nc3 d5 Nf3 Bg4
+B12	Défense Caro-Kann	Caro-Kann Defense	e4 c6 d4
+B13	Défense Caro-Kann, variante d'échange	Caro-Kann Defense: Exchange Variation	e4 c6 d4 d5 exd5
+B14	Défense Caro-Kann, attaque Panov	Caro-Kann Defense: Panov Attack	e4 c6 d4 d5 exd5 cxd5 c4 Nf6 Nc3 e6
+B15	Défense Caro-Kann	Caro-Kann Defense	e4 c6 d4 d5 Nc3
+B16	Défense Caro-Kann, variante finlandaise	Caro-Kann Defense: Finnish Variation	e4 c6 d4 d5 Nd2 dxe4 Nxe4 h6
+B17	Défense Caro-Kann, variante Karpov	Caro-Kann Defense: Karpov Variation	e4 c6 d4 d5 Nd2 dxe4 Nxe4 Nd7
+B18	Défense Caro-Kann, variante classique	Caro-Kann Defense: Classical Variation	e4 c6 d4 d5 Nd2 dxe4 Nxe4 Bf5
+B19	Défense Caro-Kann, variante classique	Caro-Kann Defense: Classical Variation	e4 c6 d4 d5 Nd2 dxe4 Nxe4 Bf5 Ng3 Bg6 h4 h6 Nf3 Nd7
+B20	Défense sicilienne	Sicilian Defense	e4 c5
+B20	Défense sicilienne, attaque Amazone	Sicilian Defense: Amazon Attack	e4 c5 Qg4
+B20	Défense sicilienne, attaque Bowdler	Sicilian Defense: Bowdler Attack	e4 c5 Bc4
+B20	Défense sicilienne, variante de la brique	Sicilian Defense: Brick Variation	e4 c5 Nh3
+B20	Défense sicilienne, attaque Czerniak	Sicilian Defense: Czerniak Attack	e4 c5 b3
+B20	Défense sicilienne, variante Grob	Sicilian Defense: Grob Variation	e4 c5 g4
+B20	Défense sicilienne, variante Keres	Sicilian Defense: Keres Variation	e4 c5 Ne2
+B20	Défense sicilienne, ouverture du roi David	Sicilian Defense: King David's Opening	e4 c5 Ke2
+B20	Défense sicilienne, variante Kronberger	Sicilian Defense: Kronberger Variation	e4 c5 Na3
+B20	Défense sicilienne, attaque Lasker-Dunne	Sicilian Defense: Lasker-Dunne Attack	e4 c5 g3
+B20	Défense sicilienne, variante Mengarini	Sicilian Defense: Mengarini Variation	e4 c5 a3
+B20	Défense sicilienne, attaque Myers, avec a4	Sicilian Defense: Myers Attack, with a4	e4 c5 a4
+B20	Défense sicilienne, attaque Myers, avec h4	Sicilian Defense: Myers Attack, with h4	e4 c5 h4
+B20	Défense sicilienne, variante Staunton-Cochrane	Sicilian Defense: Staunton-Cochrane Variation	e4 c5 c4
+B20	Défense sicilienne, gambit de l'aile	Sicilian Defense: Wing Gambit	e4 c5 b4
+B21	Défense sicilienne, attaque McDonnell	Sicilian Defense: McDonnell Attack	e4 c5 f4
+B21	Défense sicilienne, gambit Smith-Morra	Sicilian Defense: Smith-Morra Gambit	e4 c5 d4
+B22	Défense sicilienne, variante Alapin	Sicilian Defense: Alapin Variation	e4 c5 c3
+B23	Défense sicilienne, variante fermée	Sicilian Defense: Closed	e4 c5 Nc3
+B24	Défense sicilienne, variante fermée, variante du fianchetto	Sicilian Defense: Closed, Fianchetto Variation	e4 c5 Nc3 Nc6 g3
+B25	Défense sicilienne, variante fermée	Sicilian Defense: Closed	e4 c5 Nc3 Nc6 g3 g6 Bg2 Bg7 d3 d6
+B26	Défense sicilienne, variante fermée	Sicilian Defense: Closed	e4 c5 Nc3 Nc6 g3 g6 Bg2 Bg7 d3 d6 Be3
+B27	Défense sicilienne	Sicilian Defense	e4 c5 Nf3
+B28	Défense sicilienne, variante O'Kelly	Sicilian Defense: O'Kelly Variation	e4 c5 Nf3 a6
+B29	Défense sicilienne, variante Nimzowitsch	Sicilian Defense: Nimzowitsch Variation	e4 c5 Nf3 Nf6
+B30	Défense sicilienne, ancienne sicilienne	Sicilian Defense: Old Sicilian	e4 c5 Nf3 Nc6
+B31	Défense sicilienne, attaque Nyezhmetdinov-Rossolimo, variante du fianchetto	Sicilian Defense: Nyezhmetdinov-Rossolimo Attack, Fianchetto Variation	e4 c5 Nf3 Nc6 Bb5 g6
+B32	Défense sicilienne, variante ouverte	Sicilian Defense: Open	e4 c5 Nf3 Nc6 d4
+B33	Défense sicilienne, variante ouverte	Sicilian Defense: Open	e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6
+B34	Défense sicilienne, dragon accéléré, variante d'échange	Sicilian Defense: Accelerated Dragon, Exchange Variation	e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 g6 Nxc6
+B35	Défense sicilienne, dragon accéléré, variante moderne avec Fc4	Sicilian Defense: Accelerated Dragon, Modern Bc4 Variation	e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 g6 Nc3 Bg7 Be3 Nf6 Bc4
+B36	Défense sicilienne, dragon accéléré, étau Maróczy	Sicilian Defense: Accelerated Dragon, Maróczy Bind	e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 g6 c4
+B37	Défense sicilienne, dragon accéléré, étau Maróczy	Sicilian Defense: Accelerated Dragon, Maróczy Bind	e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 g6 c4 Bg7
+B38	Défense sicilienne, dragon accéléré, étau Maróczy	Sicilian Defense: Accelerated Dragon, Maróczy Bind	e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 g6 c4 Bg7 Be3
+B39	Défense sicilienne, dragon accéléré, étau Maróczy, variante Breyer	Sicilian Defense: Accelerated Dragon, Maróczy Bind, Breyer Variation	e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 g6 c4 Bg7 Be3 Nf6 Nc3 Ng4
+B40	Défense sicilienne, variante française	Sicilian Defense: French Variation	e4 c5 Nf3 e6
+B41	Défense sicilienne, variante Kan	Sicilian Defense: Kan Variation	e4 c5 Nf3 e6 d4 cxd4 Nxd4 a6
+B42	Défense sicilienne, variante Kan, variante moderne	Sicilian Defense: Kan Variation, Modern Variation	e4 c5 Nf3 e6 d4 cxd4 Nxd4 a6 Bd3
+B43	Défense sicilienne, variante Kan, variante du cavalier	Sicilian Defense: Kan Variation, Knight Variation	e4 c5 Nf3 e6 d4 cxd4 Nxd4 a6 Nc3
+B44	Défense sicilienne, variante Taimanov	Sicilian Defense: Taimanov Variation	e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nc6
+B45	Défense sicilienne, variante Taimanov	Sicilian Defense: Taimanov Variation	e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nc6 Nc3
+B46	Défense sicilienne, variante Taimanov	Sicilian Defense: Taimanov Variation	e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nc6 Nc3 a6
+B47	Défense sicilienne, variante Taimanov, variante Bastrikov	Sicilian Defense: Taimanov Variation, Bastrikov Variation	e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nc6 Nc3 Qc7
+B48	Défense sicilienne, variante Taimanov, variante Bastrikov, attaque anglaise	Sicilian Defense: Taimanov Variation, Bastrikov Variation, English Attack	e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nc6 Nc3 Qc7 Be3
+B49	Défense sicilienne, variante Taimanov, variante Bastrikov	Sicilian Defense: Taimanov Variation, Bastrikov Variation	e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nc6 Nc3 Qc7 Be3 a6 Be2
+B50	Défense sicilienne, variantes modernes	Sicilian Defense: Modern Variations	e4 c5 Nf3 d6
+B51	Défense sicilienne, variante de Moscou	Sicilian Defense: Moscow Variation	e4 c5 Nf3 d6 Bb5+
+B52	Défense sicilienne, variante de Moscou, ligne principale	Sicilian Defense: Moscow Variation, Main Line	e4 c5 Nf3 d6 Bb5+ Bd7
+B53	Défense sicilienne, variante Chekhover	Sicilian Defense: Chekhover Variation	e4 c5 Nf3 d6 d4 cxd4 Qxd4
+B54	Défense sicilienne, variante du dragon, dragon accéléré	Sicilian Defense: Dragon Variation, Accelerated Dragon	e4 c5 Nf3 d6 d4 cxd4 Nxd4 g6
+B55	Défense sicilienne, variante Prins, attaque de Venise	Sicilian Defense: Prins Variation, Venice Attack	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 f3 e5 Bb5+
+B56	Défense sicilienne, variante classique	Sicilian Defense: Classical Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 Nc6
+B57	Défense sicilienne, variante classique, attaque Sozin	Sicilian Defense: Classical Variation, Sozin Attack	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 Nc6 Bc4
+B58	Défense sicilienne, variante classique	Sicilian Defense: Classical Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 Nc6 Be2
+B59	Défense sicilienne, variante Boleslavsky	Sicilian Defense: Boleslavsky Variation	e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6 Nc3 d6 Be2 e5 Nb3
+B60	Défense sicilienne, variante Richter-Rauzer	Sicilian Defense: Richter-Rauzer Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 Nc6 Bg5
+B61	Défense sicilienne, variante Richter-Rauzer, variante moderne	Sicilian Defense: Richter-Rauzer Variation, Modern Variation	e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6 Nc3 d6 Bg5 Bd7 Qd2
+B62	Défense sicilienne, variante Richter-Rauzer	Sicilian Defense: Richter-Rauzer Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 Nc6 Bg5 e6
+B63	Défense sicilienne, variante Richter-Rauzer, variante traditionnelle	Sicilian Defense: Richter-Rauzer Variation, Traditional Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 Nc6 Bg5 e6 Qd2
+B64	Défense sicilienne, variante Richter-Rauzer, variante classique	Sicilian Defense: Richter-Rauzer Variation, Classical Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 Nc6 Bg5 e6 Qd2 Be7 O-O-O O-O f4
+B65	Défense sicilienne, variante Richter-Rauzer, attaque Rauzer	Sicilian Defense: Richter-Rauzer Variation, Rauzer Attack	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 Nc6 Bg5 e6 Qd2 Be7 O-O-O O-O f4 Nxd4
+B66	Défense sicilienne, variante Richter-Rauzer, variante néo-moderne, déviations précoces	Sicilian Defense: Richter-Rauzer Variation, Neo-Modern Variation, Early Deviations	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 Nc6 Bg5 e6 Qd2 a6
+B67	Défense sicilienne, variante Richter-Rauzer, variante néo-moderne	Sicilian Defense: Richter-Rauzer Variation, Neo-Modern Variation	e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6 Nc3 d6 Bg5 e6 Qd2 a6 O-O-O Bd7
+B68	Défense sicilienne, variante Richter-Rauzer, variante néo-moderne	Sicilian Defense: Richter-Rauzer Variation, Neo-Modern Variation	e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6 Nc3 d6 Bg5 e6 Qd2 a6 O-O-O Bd7 f4 Be7
+B69	Défense sicilienne, variante Richter-Rauzer, variante néo-moderne, attaque Nyezhmetdinov	Sicilian Defense: Richter-Rauzer Variation, Neo-Modern Variation, Nyezhmetdinov Attack	e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6 Nc3 d6 Bg5 e6 Qd2 a6 O-O-O Bd7 f4 Be7 Nf3 b5 Bxf6
+B70	Défense sicilienne, variante du dragon	Sicilian Defense: Dragon Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6
+B71	Défense sicilienne, variante du dragon, variante Levenfish	Sicilian Defense: Dragon Variation, Levenfish Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 f4
+B72	Défense sicilienne, variante du dragon	Sicilian Defense: Dragon Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be3
+B73	Défense sicilienne, variante du dragon, variante classique	Sicilian Defense: Dragon Variation, Classical Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be2 Bg7 O-O Nc6 Be3
+B74	Défense sicilienne, variante du dragon, variante classique, ligne normale	Sicilian Defense: Dragon Variation, Classical Variation, Normal Line	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be2 Bg7 O-O O-O Be3 Nc6 Nb3
+B75	Défense sicilienne, variante du dragon, attaque yougoslave, déviations précoces	Sicilian Defense: Dragon Variation, Yugoslav Attack, Early Deviations	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be3 Bg7 f3
+B76	Défense sicilienne, variante du dragon, attaque yougoslave	Sicilian Defense: Dragon Variation, Yugoslav Attack	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be3 Bg7 f3 O-O
+B77	Défense sicilienne, variante du dragon, attaque yougoslave, ligne principale	Sicilian Defense: Dragon Variation, Yugoslav Attack, Main Line	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be3 Bg7 f3 O-O Qd2 Nc6 Bc4
+B78	Défense sicilienne, variante du dragon, attaque yougoslave	Sicilian Defense: Dragon Variation, Yugoslav Attack	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be3 Bg7 f3 O-O Qd2 Nc6 Bc4 Bd7 O-O-O
+B79	Défense sicilienne, variante du dragon, attaque yougoslave	Sicilian Defense: Dragon Variation, Yugoslav Attack	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be3 Bg7 f3 O-O Qd2 Nc6 Bc4 Bd7 h4 Qa5 O-O-O Rfc8 Bb3
+B80	Défense sicilienne, variante Scheveningen	Sicilian Defense: Scheveningen Variation	e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nf6 Nc3 d6
+B81	Défense sicilienne, variante Scheveningen, attaque Keres	Sicilian Defense: Scheveningen Variation, Keres Attack	e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nf6 Nc3 d6 g4
+B82	Défense sicilienne, variante Scheveningen, attaque Matanovic	Sicilian Defense: Scheveningen Variation, Matanovic Attack	e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nf6 Nc3 d6 f4
+B83	Défense sicilienne, variante Scheveningen, variante classique	Sicilian Defense: Scheveningen Variation, Classical Variation	e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nf6 Nc3 d6 Be2
+B84	Défense sicilienne, variante Scheveningen, variante classique	Sicilian Defense: Scheveningen Variation, Classical Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Be2 e6
+B85	Défense sicilienne, variante Scheveningen, variante classique, variante Paulsen	Sicilian Defense: Scheveningen Variation, Classical Variation, Paulsen Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 f4 e6 Be2 Qc7 O-O Nc6
+B86	Défense sicilienne, attaque Sozin	Sicilian Defense: Sozin Attack	e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nf6 Nc3 d6 Bc4
+B87	Défense sicilienne, attaque Sozin, variante de flanc	Sicilian Defense: Sozin Attack, Flank Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Bc4 e6 Bb3 b5
+B88	Défense sicilienne, attaque Sozin, variante Leonhardt	Sicilian Defense: Sozin Attack, Leonhardt Variation	e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6 Nc3 d6 Bc4 e6
+B89	Défense sicilienne, attaque Sozin, ligne principale	Sicilian Defense: Sozin Attack, Main Line	e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6 Nc3 d6 Bc4 e6 Be3
+B90	Défense sicilienne, variante Najdorf	Sicilian Defense: Najdorf Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6
+B91	Défense sicilienne, variante Najdorf, variante de Zagreb	Sicilian Defense: Najdorf Variation, Zagreb Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 g3
+B92	Défense sicilienne, variante Najdorf, variante Opocensky	Sicilian Defense: Najdorf Variation, Opocensky Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Be2
+B93	Défense sicilienne, variante Najdorf, variante d'Amsterdam	Sicilian Defense: Najdorf Variation, Amsterdam Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 f4
+B94	Défense sicilienne, variante Najdorf	Sicilian Defense: Najdorf Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Bg5
+B95	Défense sicilienne, variante Najdorf	Sicilian Defense: Najdorf Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Bg5 e6
+B96	Défense sicilienne, variante Najdorf	Sicilian Defense: Najdorf Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Bg5 e6 f4
+B97	Défense sicilienne, variante Najdorf, variante du pion empoisonné	Sicilian Defense: Najdorf Variation, Poisoned Pawn Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Bg5 e6 f4 Qb6
+B98	Défense sicilienne, variante Najdorf	Sicilian Defense: Najdorf Variation	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Bg5 e6 f4 Be7
+B99	Défense sicilienne, variante Najdorf, ligne principale	Sicilian Defense: Najdorf Variation, Main Line	e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Bg5 e6 f4 Be7 Qf3 Qc7 O-O-O Nbd7
+C00	Défense française	French Defense	e4 e6
+C00	Défense française, gambit Banzai-Leong	French Defense: Banzai-Leong Gambit	e4 e6 b4
+C00	Défense française, invitation Bird	French Defense: Bird Invitation	e4 e6 Bb5
+C00	Défense française, variante Chigorin	French Defense: Chigorin Variation	e4 e6 Qe2
+C00	Défense française, attaque Horwitz	French Defense: Horwitz Attack	e4 e6 b3
+C00	Défense française, attaque est-indienne	French Defense: King's Indian Attack	e4 e6 d3
+C00	Défense française, variante du cavalier	French Defense: Knight Variation	e4 e6 Nf3
+C00	Défense française, variante La Bourdonnais	French Defense: La Bourdonnais Variation	e4 e6 f4
+C00	Défense française, variante normale	French Defense: Normal Variation	e4 e6 d4
+C00	Défense française, cavalier dame	French Defense: Queen's Knight	e4 e6 Nc3
+C00	Défense française, attaque Réti-Spielmann	French Defense: Réti-Spielmann Attack	e4 e6 g3
+C00	Défense française, variante Steiner	French Defense: Steiner Variation	e4 e6 c4
+C00	Défense française, attaque Steinitz	French Defense: Steinitz Attack	e4 e6 e5
+C01	Défense française, variante d'échange	French Defense: Exchange Variation	e4 e6 d4 d5 exd5
+C02	Défense française, variante d'avance	French Defense: Advance Variation	e4 e6 d4 d5 e5
+C03	Défense française, variante Tarrasch	French Defense: Tarrasch Variation	e4 e6 d4 d5 Nd2
+C04	Défense française, variante Tarrasch, défense Guimard, ligne principale	French Defense: Tarrasch Variation, Guimard Defense, Main Line	e4 e6 d4 d5 Nd2 Nc6 Ngf3 Nf6
+C05	Défense française, variante Tarrasch, variante fermée	French Defense: Tarrasch Variation, Closed Variation	e4 e6 d4 d5 Nd2 Nf6
+C06	Défense française, variante Tarrasch, variante fermée, ligne principale	French Defense: Tarrasch Variation, Closed Variation, Main Line	e4 e6 d4 d5 Nd2 Nf6 e5 Nfd7 Bd3 c5 c3 Nc6 Ne2 cxd4 cxd4
+C07	Défense française, variante Tarrasch, système ouvert	French Defense: Tarrasch Variation, Open System	e4 e6 d4 d5 Nd2 c5
+C08	Défense française, variante Tarrasch, système ouvert	French Defense: Tarrasch Variation, Open System	e4 e6 d4 d5 Nd2 c5 exd5 exd5
+C09	Défense française, variante Tarrasch, système ouvert, ligne principale	French Defense: Tarrasch Variation, Open System, Main Line	e4 e6 d4 d5 Nd2 c5 exd5 exd5 Ngf3 Nc6
+C10	Défense française, variante Paulsen	French Defense: Paulsen Variation	e4 e6 d4 d5 Nc3
+C11	Défense française, variante classique	French Defense: Classical Variation	e4 e6 d4 d5 Nc3 Nf6
+C12	Défense française, classique, 4.Fg5	French Defense: Classical, 4. Bg5	e4 e6 d4 d5 Nc3 Nf6 Bg5
+C13	Défense française, variante classique, variante Burn	French Defense: Classical Variation, Burn Variation	e4 e6 d4 d5 Nc3 Nf6 Bg5 dxe4
+C14	Défense française, variante classique	French Defense: Classical Variation	e4 e6 d4 d5 Nc3 a6 Nf3 Nf6 e5 Nfd7 Bg5
+C15	Défense française, variante Winawer	French Defense: Winawer Variation	e4 e6 d4 d5 Nc3 Bb4
+C16	Défense française, variante Winawer, variante d'avance	French Defense: Winawer Variation, Advance Variation	e4 e6 d4 d5 Nc3 Bb4 e5
+C17	Défense française, variante Winawer, variante d'avance	French Defense: Winawer Variation, Advance Variation	e4 e6 d4 d5 Nc3 Bb4 e5 c5
+C18	Défense française, variante Winawer, variante d'avance	French Defense: Winawer Variation, Advance Variation	e4 e6 d4 d5 Nc3 Bb4 e5 c5 a3 Bxc3+ bxc3
+C19	Défense française, variante Winawer, variante positionnelle	French Defense: Winawer Variation, Positional Variation	e4 e6 d4 d5 Nc3 Bb4 e5 c5 a3 Bxc3+ bxc3 Ne7 Nf3
+C20	Partie du pion roi	King's Pawn Game	e4 e5
+C20	Attaque Bongcloud	Bongcloud Attack	e4 e5 Ke2
+C20	Partie du centre	Center Game	e4 e5 d4
+C20	Ouverture anglaise, la baleine	English Opening: The Whale	e4 e5 c4
+C20	Partie du pion roi, ouverture Alapin	King's Pawn Game: Alapin Opening	e4 e5 Ne2
+C20	Partie du pion roi, ouverture de la tête du roi	King's Pawn Game: King's Head Opening	e4 e5 f3
+C20	Partie du pion roi, variante Leonardis	King's Pawn Game: Leonardis Variation	e4 e5 d3
+C20	Partie du pion roi, attaque MacLeod	King's Pawn Game: MacLeod Attack	e4 e5 c3
+C20	Partie du pion roi, ouverture Mengarini	King's Pawn Game: Mengarini's Opening	e4 e5 a3
+C20	Partie du pion roi, attaque Napoléon	King's Pawn Game: Napoleon Attack	e4 e5 Qf3
+C20	Partie du pion roi, ouverture de la tortue	King's Pawn Game: Tortoise Opening	e4 e5 Bd3
+C20	Partie du pion roi, attaque de la dame vagabonde	King's Pawn Game: Wayward Queen Attack	e4 e5 Qh5
+C20	Ouverture du pion roi	King's Pawn Opening	e4 e5 b3
+C20	Ouverture portugaise	Portuguese Opening	e4 e5 Bb5
+C21	Partie du centre acceptée	Center Game Accepted	e4 e5 d4 exd4
+C22	Partie du centre, variante normale	Center Game: Normal Variation	e4 e5 d4 exd4 Qxd4 Nc6
+C23	Ouverture du fou	Bishop's Opening	e4 e5 Bc4
+C24	Ouverture du fou, défense berlinoise	Bishop's Opening: Berlin Defense	e4 e5 Bc4 Nf6
+C25	Partie viennoise	Vienna Game	e4 e5 Nc3
+C26	Partie viennoise, variante Falkbeer	Vienna Game: Falkbeer Variation	e4 e5 Nc3 Nf6
+C27	Partie viennoise, variante Frankenstein-Dracula	Vienna Game: Frankenstein-Dracula Variation	e4 e5 Nc3 Nf6 Bc4 Nxe4
+C28	Partie viennoise, variante Stanley, variante des trois cavaliers	Vienna Game: Stanley Variation, Three Knights Variation	e4 e5 Nc3 Nc6 Bc4 Nf6
+C29	Partie viennoise, gambit viennois	Vienna Game: Vienna Gambit	e4 e5 Nc3 Nf6 f4
+C30	Gambit du roi	King's Gambit	e4 e5 f4
+C31	Gambit du roi refusé, contre-gambit Falkbeer	King's Gambit Declined: Falkbeer Countergambit	e4 e5 f4 d5
+C32	Gambit du roi refusé, contre-gambit Falkbeer, gambit Charousek accepté	King's Gambit Declined: Falkbeer Countergambit, Charousek Gambit Accepted	e4 e5 f4 d5 exd5 e4 d3 Nf6 dxe4
+C33	Gambit du roi accepté	King's Gambit Accepted	e4 e5 f4 exf4
+C34	Gambit du roi accepté, gambit du cavalier roi	King's Gambit Accepted: King's Knight's Gambit	e4 e5 f4 exf4 Nf3
+C35	Gambit du roi accepté, défense Cunningham	King's Gambit Accepted: Cunningham Defense	e4 e5 f4 exf4 Nf3 Be7
+C36	Gambit du roi accepté, défense moderne	King's Gambit Accepted: Modern Defense	e4 e5 f4 exf4 Nf3 d5
+C37	Gambit du roi accepté, gambit du cavalier roi	King's Gambit Accepted: King's Knight's Gambit	e4 e5 f4 exf4 Nf3 g5 Bc4
+C38	Gambit du roi accepté, variante traditionnelle	King's Gambit Accepted: Traditional Variation	e4 e5 f4 exf4 Nf3 g5 Bc4 Bg7
+C39	Gambit du roi accepté, gambit du cavalier roi	King's Gambit Accepted: King's Knight's Gambit	e4 e5 f4 exf4 Nf3 g5 h4
+C40	Ouverture du cavalier roi	King's Knight Opening	e4 e5 Nf3
+C41	Défense Philidor	Philidor Defense	e4 e5 Nf3 d6
+C42	Défense Petrov	Petrov's Defense	e4 e5 Nf3 Nf6
+C43	Défense Petrov, attaque moderne	Petrov's Defense: Modern Attack	e4 e5 Nf3 Nf6 d4
+C44	Ouverture du cavalier roi, variante normale	King's Knight Opening: Normal Variation	e4 e5 Nf3 Nc6
+C45	Partie écossaise	Scotch Game	e4 e5 Nf3 Nc6 d4 exd4 Nxd4
+C46	Partie des trois cavaliers	Three Knights Opening	e4 e5 Nf3 Nc6 Nc3
+C47	Partie des quatre cavaliers	Four Knights Game	e4 e5 Nf3 Nc6 Nc3 Nf6
+C48	Partie des quatre cavaliers, variante espagnole	Four Knights Game: Spanish Variation	e4 e5 Nf3 Nc6 Nc3 Nf6 Bb5
+C49	Partie des quatre cavaliers, variante espagnole, double espagnole	Four Knights Game: Spanish Variation, Double Spanish	e4 e5 Nf3 Nc6 Nc3 Nf6 Bb5 Bb4
+C50	Partie italienne	Italian Game	e4 e5 Nf3 Nc6 Bc4
+C51	Partie italienne, gambit Evans	Italian Game: Evans Gambit	e4 e5 Nf3 Nc6 Bc4 Bc5 b4
+C52	Partie italienne, gambit Evans, ligne principale	Italian Game: Evans Gambit, Main Line	e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bxb4 c3 Ba5
+C53	Partie italienne, variante classique	Italian Game: Classical Variation	e4 e5 Nf3 Nc6 Bc4 Bc5 c3
+C54	Partie italienne, variante classique	Italian Game: Classical Variation	e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6
+C55	Partie italienne, défense des deux cavaliers	Italian Game: Two Knights Defense	e4 e5 Nf3 Nc6 Bc4 Nf6
+C56	Partie italienne, défense des deux cavaliers, variante ouverte	Italian Game: Two Knights Defense, Open Variation	e4 e5 Nf3 Nc6 Bc4 Nf6 d4
+C57	Partie italienne, défense des deux cavaliers, attaque du cavalier	Italian Game: Two Knights Defense, Knight Attack	e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5
+C58	Partie italienne, défense des deux cavaliers, défense Polerio	Italian Game: Two Knights Defense, Polerio Defense	e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Na5
+C59	Partie italienne, défense des deux cavaliers, défense Polerio, défense Suhle	Italian Game: Two Knights Defense, Polerio Defense, Suhle Defense	e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Na5 Bb5+ c6 dxc6 bxc6 Be2 h6
+C60	Partie espagnole	Ruy Lopez	e4 e5 Nf3 Nc6 Bb5
+C61	Partie espagnole, variante Bird	Ruy Lopez: Bird Variation	e4 e5 Nf3 Nc6 Bb5 Nd4
+C62	Partie espagnole, défense Steinitz	Ruy Lopez: Steinitz Defense	e4 e5 Nf3 Nc6 Bb5 d6
+C63	Partie espagnole, défense Schliemann	Ruy Lopez: Schliemann Defense	e4 e5 Nf3 Nc6 Bb5 f5
+C64	Partie espagnole, variante classique	Ruy Lopez: Classical Variation	e4 e5 Nf3 Nc6 Bb5 Bc5
+C65	Partie espagnole, défense berlinoise	Ruy Lopez: Berlin Defense	e4 e5 Nf3 Nc6 Bb5 Nf6
+C66	Partie espagnole, défense berlinoise, défense Steinitz améliorée	Ruy Lopez: Berlin Defense, Improved Steinitz Defense	e4 e5 Nf3 Nc6 Bb5 Nf6 O-O d6
+C67	Partie espagnole, défense berlinoise, gambit de Rio accepté	Ruy Lopez: Berlin Defense, Rio Gambit Accepted	e4 e5 Nf3 Nc6 Bb5 Nf6 O-O Nxe4
+C68	Partie espagnole, variante d'échange	Ruy Lopez: Exchange Variation	e4 e5 Nf3 Nc6 Bb5 a6 Bxc6
+C69	Partie espagnole, variante d'échange, variante normale	Ruy Lopez: Exchange Variation, Normal Variation	e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6 O-O
+C70	Partie espagnole, défense Morphy	Ruy Lopez: Morphy Defense	e4 e5 Nf3 Nc6 Bb5 a6
+C71	Partie espagnole, défense Morphy, défense Steinitz moderne	Ruy Lopez: Morphy Defense, Modern Steinitz Defense	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 d6
+C72	Partie espagnole, défense Morphy, défense Steinitz moderne	Ruy Lopez: Morphy Defense, Modern Steinitz Defense	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 d6 O-O
+C73	Partie espagnole, défense Morphy, défense Steinitz moderne	Ruy Lopez: Morphy Defense, Modern Steinitz Defense	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 d6 Bxc6+ bxc6 d4
+C74	Partie espagnole, défense Morphy, défense Steinitz moderne	Ruy Lopez: Morphy Defense, Modern Steinitz Defense	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 d6 c3
+C75	Partie espagnole, défense Morphy, défense Steinitz moderne	Ruy Lopez: Morphy Defense, Modern Steinitz Defense	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 d6 c3 Bd7
+C76	Partie espagnole, défense Morphy, défense Steinitz moderne, variante du fianchetto	Ruy Lopez: Morphy Defense, Modern Steinitz Defense, Fianchetto Variation	e4 e5 Nf3 Nc6 Bb5 g6 c3 a6 Ba4 d6 d4 Bd7
+C77	Partie espagnole, défense Morphy, variante Anderssen	Ruy Lopez: Morphy Defense, Anderssen Variation	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 d3
+C78	Partie espagnole, défense Morphy	Ruy Lopez: Morphy Defense	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O
+C79	Partie espagnole, défense Morphy, Steinitz différée	Ruy Lopez: Morphy Defense, Steinitz Deferred	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O d6
+C80	Partie espagnole, variante ouverte	Ruy Lopez: Open	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Nxe4
+C81	Partie espagnole, variante ouverte, attaque Howell	Ruy Lopez: Open, Howell Attack	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Nxe4 d4 b5 Bb3 d5 dxe5 Be6 Qe2
+C82	Partie espagnole, variante ouverte	Ruy Lopez: Open	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Nxe4 d4 b5 Bb3 d5 dxe5 Be6 c3
+C83	Partie espagnole, variante ouverte, défense classique	Ruy Lopez: Open, Classical Defense	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Nxe4 d4 b5 Bb3 d5 dxe5 Be6 c3 Be7
+C84	Partie espagnole, variante fermée	Ruy Lopez: Closed	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7
+C85	Partie espagnole, variante fermée, échange différé	Ruy Lopez: Closed, Delayed Exchange	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Bxc6
+C86	Partie espagnole, variante fermée, attaque Worrall	Ruy Lopez: Closed, Worrall Attack	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Qe2
+C87	Partie espagnole, variante fermée, variante Averbakh	Ruy Lopez: Closed, Averbakh Variation	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 d6
+C88	Partie espagnole, variante fermée	Ruy Lopez: Closed	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3
+C89	Partie espagnole, attaque Marshall	Ruy Lopez: Marshall Attack	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 O-O c3 d5
+C90	Partie espagnole, variante fermée	Ruy Lopez: Closed	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O
+C91	Partie espagnole, variante fermée, variante Yates	Ruy Lopez: Closed, Yates Variation	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O d4
+C92	Partie espagnole, variante fermée	Ruy Lopez: Closed	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O h3
+C93	Partie espagnole, variante fermée, défense Smyslov	Ruy Lopez: Closed, Smyslov Defense	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O h3 h6
+C94	Partie espagnole, variante fermée, défense Breyer	Ruy Lopez: Closed, Breyer Defense	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O h3 Nb8
+C95	Partie espagnole, variante fermée, Breyer	Ruy Lopez: Closed, Breyer	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O h3 Nb8 d4
+C96	Partie espagnole, variante fermée, défense Chigorin	Ruy Lopez: Closed, Chigorin Defense	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O h3 Na5 Bc2
+C97	Partie espagnole, variante fermée, défense Chigorin	Ruy Lopez: Closed, Chigorin Defense	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O h3 Na5
+C98	Partie espagnole, variante fermée, défense Chigorin	Ruy Lopez: Closed, Chigorin Defense	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O h3 Na5 Bc2 c5 d4 Qc7 Nbd2 Nc6
+C99	Partie espagnole, variante fermée, défense Chigorin, système Panov	Ruy Lopez: Closed, Chigorin Defense, Panov System	e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O h3 Na5 Bc2 c5 d4 Qc7 Nbd2 cxd4 cxd4
+D00	Partie du pion dame	Queen's Pawn Game	d4 d5
+D00	Attaque Amazone	Amazon Attack	d4 d5 Qd3
+D00	Gambit Blackmar-Diemer	Blackmar-Diemer Gambit	d4 d5 e4
+D00	Partie du pion dame	Queen's Pawn Game	d4 d5 e3
+D00	Partie du pion dame, système de Londres accéléré	Queen's Pawn Game: Accelerated London System	d4 d5 Bf4
+D00	Partie du pion dame, variante Chigorin	Queen's Pawn Game: Chigorin Variation	d4 d5 Nc3
+D00	Partie du pion dame, attaque Levitsky	Queen's Pawn Game: Levitsky Attack	d4 d5 Bg5
+D00	Partie du pion dame, attaque Mason	Queen's Pawn Game: Mason Attack	d4 d5 f4
+D00	Partie du pion dame, gambit de Zurich	Queen's Pawn Game: Zurich Gambit	d4 d5 g4
+D01	Système Rapport-Jobava	Rapport-Jobava System	d4 d5 Nc3 Nf6 Bf4
+D02	Partie du pion dame, variante Zukertort	Queen's Pawn Game: Zukertort Variation	d4 d5 Nf3
+D03	Partie du pion dame, attaque Torre	Queen's Pawn Game: Torre Attack	d4 d5 Nf3 Nf6 Bg5
+D04	Partie du pion dame, système Colle	Queen's Pawn Game: Colle System	d4 d5 Nf3 Nf6 e3
+D05	Partie du pion dame, système Colle	Queen's Pawn Game: Colle System	d4 d5 Nf3 Nf6 e3 e6
+D06	Gambit dame	Queen's Gambit	d4 d5 c4
+D07	Gambit dame refusé, défense Chigorin	Queen's Gambit Declined: Chigorin Defense	d4 d5 c4 Nc6
+D08	Gambit dame refusé, contre-gambit Albin	Queen's Gambit Declined: Albin Countergambit	d4 d5 c4 e5
+D09	Gambit dame refusé, contre-gambit Albin, variante du fianchetto	Queen's Gambit Declined: Albin Countergambit, Fianchetto Variation	d4 d5 c4 e5 dxe5 d4 Nf3 Nc6 g3
+D10	Défense slave	Slav Defense	d4 d5 c4 c6
+D11	Défense slave, ligne moderne	Slav Defense: Modern Line	d4 d5 c4 c6 Nf3
+D12	Défense slave, variante tranquille, défense Schallopp	Slav Defense: Quiet Variation, Schallopp Defense	d4 d5 c4 c6 Nf3 Nf6 e3 Bf5
+D13	Défense slave, variante d'échange	Slav Defense: Exchange Variation	d4 d5 c4 c6 Nf3 Nf6 cxd5 cxd5
+D14	Défense slave, variante d'échange, ligne symétrique	Slav Defense: Exchange Variation, Symmetrical Line	d4 d5 c4 c6 cxd5 cxd5 Nc3 Nf6 Nf3 Nc6 Bf4 Bf5
+D15	Défense slave, variante des trois cavaliers	Slav Defense: Three Knights Variation	d4 d5 c4 c6 Nf3 Nf6 Nc3
+D16	Défense slave, variante Alapin	Slav Defense: Alapin Variation	d4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4 a4
+D17	Défense slave, variante tchèque	Slav Defense: Czech Variation	d4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4 a4 Bf5
+D18	Défense slave, variante tchèque, système classique	Slav Defense: Czech Variation, Classical System	d4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4 a4 Bf5 e3
+D19	Défense slave, variante tchèque, variante hollandaise	Slav Defense: Czech Variation, Dutch Variation	d4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4 a4 Bf5 e3 e6 Bxc4 Bb4 O-O
+D20	Gambit dame accepté	Queen's Gambit Accepted	d4 d5 c4 dxc4
+D21	Gambit dame accepté, variante normale	Queen's Gambit Accepted: Normal Variation	d4 d5 c4 dxc4 Nf3
+D22	Gambit dame accepté, défense Alekhine	Queen's Gambit Accepted: Alekhine Defense	d4 d5 c4 dxc4 Nf3 a6
+D23	Gambit dame accepté	Queen's Gambit Accepted	d4 d5 c4 dxc4 Nf3 Nf6
+D24	Gambit dame accepté, variante Showalter	Queen's Gambit Accepted: Showalter Variation	d4 d5 c4 dxc4 Nf3 Nf6 Nc3
+D25	Gambit dame accepté, variante normale	Queen's Gambit Accepted: Normal Variation	d4 d5 c4 dxc4 Nf3 Nf6 e3
+D26	Gambit dame accepté, variante normale, système traditionnel	Queen's Gambit Accepted: Normal Variation, Traditional System	d4 d5 c4 dxc4 Nf3 Nf6 e3 e6
+D27	Gambit dame accepté, défense classique, ligne principale	Queen's Gambit Accepted: Classical Defense, Main Line	d4 d5 c4 dxc4 Nf3 Nf6 e3 e6 Bxc4 c5 O-O a6
+D28	Gambit dame accepté, défense classique, système Alekhine	Queen's Gambit Accepted: Classical Defense, Alekhine System	d4 d5 c4 dxc4 Nf3 Nf6 e3 e6 Bxc4 c5 O-O a6 Qe2
+D29	Gambit dame accepté, défense classique, système Alekhine, ligne principale	Queen's Gambit Accepted: Classical Defense, Alekhine System, Main Line	d4 d5 c4 dxc4 Nf3 Nf6 e3 e6 Bxc4 c5 O-O a6 Qe2 b5 Bb3 Bb7
+D30	Gambit dame refusé	Queen's Gambit Declined	d4 d5 c4 e6
+D31	Gambit dame refusé, variante du cavalier dame	Queen's Gambit Declined: Queen's Knight Variation	d4 d5 c4 e6 Nc3
+D32	Défense Tarrasch	Tarrasch Defense	d4 d5 c4 e6 Nc3 c5
+D33	Défense Tarrasch, système Rubinstein	Tarrasch Defense: Rubinstein System	d4 d5 c4 e6 Nc3 c5 cxd5 exd5 Nf3 Nc6 g3
+D34	Défense Tarrasch, variante de Prague, ligne principale	Tarrasch Defense: Prague Variation, Main Line	d4 d5 c4 e6 Nc3 c5 cxd5 exd5 Nf3 Nc6 g3 Nf6 Bg2 Be7
+D35	Gambit dame refusé, défense normale	Queen's Gambit Declined: Normal Defense	d4 d5 c4 e6 Nc3 Nf6
+D36	Gambit dame refusé, variante d'échange, variante Reshevsky	Queen's Gambit Declined: Exchange Variation, Reshevsky Variation	d4 Nf6 c4 e6 Nc3 d5 cxd5 exd5 Bg5 c6 Qc2
+D37	Gambit dame refusé, variante des trois cavaliers	Queen's Gambit Declined: Three Knights Variation	d4 Nf6 c4 e6 Nf3 d5 Nc3
+D38	Gambit dame refusé, défense Ragozin	Queen's Gambit Declined: Ragozin Defense	d4 Nf6 c4 e6 Nf3 d5 Nc3 Bb4
+D39	Gambit dame refusé, défense Ragozin, variante viennoise	Queen's Gambit Declined: Ragozin Defense, Vienna Variation	d4 Nf6 c4 e6 Nf3 d5 Nc3 Bb4 Bg5 dxc4
+D40	Gambit dame refusé, défense semi-Tarrasch	Queen's Gambit Declined: Semi-Tarrasch Defense	d4 Nf6 c4 e6 Nf3 d5 Nc3 c5
+D41	Gambit dame refusé, défense semi-Tarrasch	Queen's Gambit Declined: Semi-Tarrasch Defense	d4 Nf6 c4 e6 Nf3 d5 Nc3 c5 cxd5
+D42	Gambit dame refusé, défense semi-Tarrasch, ligne principale	Queen's Gambit Declined: Semi-Tarrasch Defense, Main Line	d4 Nf6 c4 e6 Nf3 d5 Nc3 c5 cxd5 Nxd5 e3 Nc6 Bd3
+D43	Défense semi-slave	Semi-Slav Defense	d4 d5 c4 c6 Nf3 Nf6 Nc3 e6
+D44	Défense semi-slave acceptée	Semi-Slav Defense Accepted	d4 d5 c4 c6 Nf3 Nf6 Nc3 e6 Bg5 dxc4
+D45	Défense semi-slave, ligne principale	Semi-Slav Defense: Main Line	d4 d5 c4 c6 Nc3 Nf6 e3 e6 Nf3
+D46	Défense semi-slave, ligne principale	Semi-Slav Defense: Main Line	d4 d5 c4 c6 Nc3 Nf6 e3 e6 Nf3 Nbd7 Bd3
+D47	Défense semi-slave, variante semi-Meran	Semi-Slav Defense: Semi-Meran Variation	d4 d5 c4 c6 Nc3 Nf6 e3 e6 Nf3 Nbd7 Bd3 dxc4 Bxc4
+D48	Défense semi-slave, variante Meran	Semi-Slav Defense: Meran Variation	d4 d5 c4 c6 Nc3 Nf6 e3 e6 Nf3 Nbd7 Bd3 dxc4 Bxc4 b5 Bd3 a6
+D49	Défense semi-slave, variante Meran, variante Blumenfeld	Semi-Slav Defense: Meran Variation, Blumenfeld Variation	d4 d5 c4 c6 Nc3 Nf6 e3 e6 Nf3 Nbd7 Bd3 dxc4 Bxc4 b5 Bd3 a6 e4 c5 e5 cxd4 Nxb5
+D50	Gambit dame refusé, variante moderne	Queen's Gambit Declined: Modern Variation	d4 d5 c4 e6 Nc3 Nf6 Bg5
+D51	Gambit dame refusé, variante moderne, défense du cavalier	Queen's Gambit Declined: Modern Variation, Knight Defense	d4 d5 c4 e6 Nc3 Nf6 Bg5 Nbd7
+D52	Gambit dame refusé	Queen's Gambit Declined	d4 d5 c4 c6 Nf3 Nf6 Nc3 e6 Bg5 Nbd7 e3
+D53	Gambit dame refusé	Queen's Gambit Declined	d4 d5 c4 e6 Nc3 Nf6 Bg5 Be7
+D54	Gambit dame refusé, variante néo-orthodoxe	Queen's Gambit Declined: Neo-Orthodox Variation	d4 Nf6 c4 e6 Nc3 d5 Bg5 Be7 e3 O-O Rc1
+D55	Gambit dame refusé, variante moderne, ligne normale	Queen's Gambit Declined: Modern Variation, Normal Line	d4 Nf6 c4 e6 Nf3 d5 Nc3 Be7 Bg5 O-O e3
+D56	Gambit dame refusé, défense Lasker	Queen's Gambit Declined: Lasker Defense	d4 d5 c4 e6 Nc3 Be7 Nf3 Nf6 Bg5 h6 Bh4 O-O e3 Ne4
+D57	Gambit dame refusé, défense Lasker, ligne principale	Queen's Gambit Declined: Lasker Defense, Main Line	d4 d5 c4 e6 Nc3 Be7 Nf3 Nf6 Bg5 h6 Bh4 O-O e3 Ne4 Bxe7 Qxe7 cxd5 Nxc3 bxc3
+D58	Gambit dame refusé, défense Tartakower	Queen's Gambit Declined: Tartakower Defense	d4 Nf6 c4 e6 Nf3 d5 Nc3 Be7 Bg5 h6 Bh4 O-O e3 b6
+D59	Gambit dame refusé, défense Tartakower, variante d'échange Makogonov	Queen's Gambit Declined: Tartakower Defense, Makogonov Exchange Variation	d4 d5 c4 e6 Nc3 Be7 Nf3 Nf6 Bg5 h6 Bh4 O-O e3 b6 cxd5 Nxd5
+D60	Gambit dame refusé, défense orthodoxe	Queen's Gambit Declined: Orthodox Defense	d4 Nf6 c4 e6 Nf3 d5 Nc3 Be7 Bg5 O-O e3 Nbd7
+D61	Gambit dame refusé, défense orthodoxe, variante Rubinstein	Queen's Gambit Declined: Orthodox Defense, Rubinstein Variation	d4 d5 c4 e6 Nc3 Nf6 Bg5 Be7 e3 O-O Nf3 Nbd7 Qc2
+D62	Gambit dame refusé, défense orthodoxe, variante Rubinstein, ligne Flohr	Queen's Gambit Declined: Orthodox Defense, Rubinstein Variation, Flohr Line	d4 Nf6 c4 e6 Nf3 d5 Nc3 Be7 Bg5 O-O e3 Nbd7 Qc2 c5 cxd5
+D63	Gambit dame refusé, défense orthodoxe, ligne principale	Queen's Gambit Declined: Orthodox Defense, Main Line	d4 Nf6 c4 e6 Nf3 d5 Nc3 Be7 Bg5 O-O e3 Nbd7 Rc1
+D64	Gambit dame refusé, défense orthodoxe, attaque Rubinstein	Queen's Gambit Declined: Orthodox Defense, Rubinstein Attack	d4 Nf6 c4 e6 Nf3 d5 Nc3 Be7 Bg5 O-O e3 Nbd7 Rc1 c6 Qc2
+D65	Gambit dame refusé, défense orthodoxe, attaque Rubinstein	Queen's Gambit Declined: Orthodox Defense, Rubinstein Attack	d4 d5 Nf3 Nf6 c4 e6 Nc3 Be7 Bg5 O-O e3 Nbd7 Rc1 c6 Qc2 a6 cxd5
+D66	Gambit dame refusé, défense orthodoxe, ligne Fd3	Queen's Gambit Declined: Orthodox Defense, Bd3 Line	d4 d5 c4 e6 Nc3 Nf6 Bg5 Be7 e3 O-O Nf3 Nbd7 Rc1 c6 Bd3
+D67	Gambit dame refusé, défense orthodoxe, système Capablanca	Queen's Gambit Declined: Orthodox Defense, Capablanca System	d4 d5 c4 e6 Nc3 Nf6 Bg5 Be7 e3 O-O Nf3 Nbd7 Rc1 c6 Bd3 dxc4 Bxc4 Nd5
+D68	Gambit dame refusé, défense orthodoxe, variante classique	Queen's Gambit Declined: Orthodox Defense, Classical Variation	d4 d5 c4 e6 Nc3 Nf6 Bg5 Be7 e3 O-O Nf3 Nbd7 Rc1 c6 Bd3 dxc4 Bxc4 Nd5 Bxe7 Qxe7 O-O Nxc3 Rxc3 e5
+D69	Gambit dame refusé, défense orthodoxe, variante classique	Queen's Gambit Declined: Orthodox Defense, Classical Variation	d4 d5 c4 e6 Nc3 Nf6 Bg5 Be7 e3 O-O Nf3 Nbd7 Rc1 c6 Bd3 dxc4 Bxc4 Nd5 Bxe7 Qxe7 O-O Nxc3 Rxc3 e5 dxe5 Nxe5 Nxe5 Qxe5
+D70	Défense néo-Grünfeld, attaque Goglidze	Neo-Grünfeld Defense: Goglidze Attack	d4 Nf6 c4 g6 f3 d5
+D71	Défense néo-Grünfeld, variante d'échange	Neo-Grünfeld Defense: Exchange Variation	d4 Nf6 c4 g6 g3 Bg7 Bg2 d5 cxd5 Nxd5
+D72	Défense néo-Grünfeld, avec g3	Neo-Grünfeld Defense: with g3	d4 Nf6 c4 g6 g3 d5 Bg2 Bg7 cxd5 Nxd5 e4 Nb6 Ne2
+D73	Défense néo-Grünfeld, avec g3	Neo-Grünfeld Defense: with g3	d4 Nf6 c4 g6 g3 d5 Bg2 Bg7 Nf3
+D74	Défense néo-Grünfeld, variante d'échange différé	Neo-Grünfeld Defense: Delayed Exchange Variation	d4 Nf6 c4 g6 Nf3 Bg7 g3 O-O Bg2 d5 cxd5 Nxd5 O-O
+D75	Défense néo-Grünfeld, variante d'échange différé	Neo-Grünfeld Defense: Delayed Exchange Variation	d4 Nf6 c4 g6 Nc3 Bg7 Nf3 O-O g3 d5 cxd5 Nxd5 Bg2 c5 O-O
+D76	Défense néo-Grünfeld, variante d'échange différé	Neo-Grünfeld Defense: Delayed Exchange Variation	d4 Nf6 c4 g6 Nf3 Bg7 g3 O-O Bg2 d5 cxd5 Nxd5 O-O Nb6
+D77	Défense néo-Grünfeld, variante classique	Neo-Grünfeld Defense: Classical Variation	d4 Nf6 Nf3 g6 g3 Bg7 Bg2 O-O O-O d5 c4
+D78	Défense néo-Grünfeld, variante classique, défense originale	Neo-Grünfeld Defense: Classical Variation, Original Defense	d4 Nf6 c4 g6 Nf3 Bg7 g3 O-O Bg2 c6 O-O d5
+D79	Défense néo-Grünfeld, variante d'échange très différé	Neo-Grünfeld Defense: Ultra-Delayed Exchange Variation	d4 Nf6 c4 g6 Nf3 Bg7 g3 O-O Bg2 c6 O-O d5 cxd5 cxd5
+D80	Défense Grünfeld	Grünfeld Defense	d4 Nf6 c4 g6 Nc3 d5
+D81	Défense Grünfeld, variante russe, variante accélérée	Grünfeld Defense: Russian Variation, Accelerated Variation	d4 Nf6 c4 g6 Nc3 d5 Qb3
+D82	Défense Grünfeld, attaque Brinckmann	Grünfeld Defense: Brinckmann Attack	d4 Nf6 c4 g6 Nc3 d5 Bf4
+D83	Défense Grünfeld, attaque Brinckmann, gambit Grünfeld	Grünfeld Defense: Brinckmann Attack, Grünfeld Gambit	d4 Nf6 c4 g6 Nc3 d5 Bf4 Bg7 e3 O-O
+D84	Défense Grünfeld, attaque Brinckmann, gambit Grünfeld accepté	Grünfeld Defense: Brinckmann Attack, Grünfeld Gambit Accepted	d4 Nf6 c4 g6 Nc3 d5 Bf4 Bg7 e3 O-O cxd5 Nxd5 Nxd5 Qxd5 Bxc7
+D85	Défense Grünfeld, variante d'échange	Grünfeld Defense: Exchange Variation	d4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5
+D86	Défense Grünfeld, variante d'échange, variante classique	Grünfeld Defense: Exchange Variation, Classical Variation	d4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7 Bc4
+D87	Défense Grünfeld, variante d'échange, variante Spassky	Grünfeld Defense: Exchange Variation, Spassky Variation	d4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7 Bc4 c5 Ne2 O-O
+D88	Défense Grünfeld, variante d'échange, variante Spassky	Grünfeld Defense: Exchange Variation, Spassky Variation	d4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7 Bc4 c5 Ne2 Nc6 Be3 O-O O-O cxd4 cxd4
+D89	Défense Grünfeld, variante d'échange, variante Spassky	Grünfeld Defense: Exchange Variation, Spassky Variation	d4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7 Bc4 c5 Ne2 Nc6 Be3 O-O O-O Bg4 f3 Na5 Bd3 cxd4 cxd4 Be6
+D90	Défense Grünfeld, variante des trois cavaliers	Grünfeld Defense: Three Knights Variation	d4 Nf6 c4 g6 Nc3 d5 Nf3
+D91	Défense Grünfeld, variante des trois cavaliers, système Petrosian	Grünfeld Defense: Three Knights Variation, Petrosian System	d4 Nf6 c4 g6 Nc3 d5 Nf3 Bg7 Bg5
+D92	Défense Grünfeld, variante des trois cavaliers, attaque hongroise	Grünfeld Defense: Three Knights Variation, Hungarian Attack	d4 Nf6 c4 g6 Nc3 d5 Nf3 Bg7 Bf4
+D93	Défense Grünfeld, variante des trois cavaliers, variante hongroise	Grünfeld Defense: Three Knights Variation, Hungarian Variation	d4 Nf6 c4 g6 Nc3 d5 Nf3 Bg7 Bf4 O-O e3
+D94	Défense Grünfeld, variante des trois cavaliers, variante Burille	Grünfeld Defense: Three Knights Variation, Burille Variation	d4 Nf6 c4 g6 Nc3 d5 Nf3 Bg7 e3
+D95	Défense Grünfeld, variante des trois cavaliers, variante viennoise	Grünfeld Defense: Three Knights Variation, Vienna Variation	d4 Nf6 c4 g6 Nc3 d5 Nf3 Bg7 e3 O-O Qb3
+D96	Défense Grünfeld, variante russe	Grünfeld Defense: Russian Variation	d4 Nf6 c4 g6 Nc3 d5 Nf3 Bg7 Qb3
+D97	Défense Grünfeld, variante russe	Grünfeld Defense: Russian Variation	d4 Nf6 c4 g6 Nc3 d5 Nf3 Bg7 Qb3 dxc4 Qxc4 O-O e4
+D98	Défense Grünfeld, variante russe, variante Smyslov	Grünfeld Defense: Russian Variation, Smyslov Variation	d4 Nf6 c4 g6 Nc3 d5 Nf3 Bg7 Qb3 dxc4 Qxc4 O-O e4 Bg4
+D99	Défense Grünfeld, variante russe, variante Smyslov	Grünfeld Defense: Russian Variation, Smyslov Variation	d4 Nf6 c4 g6 Nc3 d5 Nf3 Bg7 Qb3 dxc4 Qxc4 O-O e4 Bg4 Be3 Nfd7 Qb3
+E00	Ouverture catalane	Catalan Opening	d4 Nf6 c4 e6 g3
+E01	Ouverture catalane, défense ouverte	Catalan Opening: Open Defense	d4 Nf6 c4 e6 g3 d5 Bg2
+E02	Ouverture catalane, défense ouverte	Catalan Opening: Open Defense	d4 Nf6 c4 e6 g3 d5 Bg2 dxc4
+E03	Ouverture catalane, défense ouverte	Catalan Opening: Open Defense	d4 Nf6 c4 e6 g3 d5 Bg2 dxc4 Qa4+ Nbd7 Qxc4
+E04	Ouverture catalane, défense ouverte	Catalan Opening: Open Defense	d4 Nf6 c4 e6 g3 d5 Bg2 dxc4 Nf3
+E05	Ouverture catalane, défense ouverte, ligne classique	Catalan Opening: Open Defense, Classical Line	d4 Nf6 c4 e6 g3 d5 Bg2 dxc4 Nf3 Be7
+E06	Ouverture catalane, variante fermée	Catalan Opening: Closed	d4 Nf6 c4 e6 g3 d5 Bg2 Be7 Nf3
+E07	Ouverture catalane, variante fermée	Catalan Opening: Closed	d4 Nf6 c4 e6 g3 d5 Bg2 Be7 Nf3 O-O O-O Nbd7
+E08	Ouverture catalane, variante fermée	Catalan Opening: Closed	d4 Nf6 c4 e6 g3 d5 Bg2 Be7 Nf3 O-O O-O Nbd7 Qc2
+E09	Ouverture catalane, variante fermée, ligne principale	Catalan Opening: Closed, Main Line	d4 Nf6 c4 e6 Nf3 d5 g3 Be7 Bg2 O-O O-O Nbd7 Qc2 c6 Nbd2
+E10	Défense indienne, anti-nimzo-indienne	Indian Defense: Anti-Nimzo-Indian	d4 Nf6 c4 e6 Nf3
+E11	Défense Bogo-indienne	Bogo-Indian Defense	d4 Nf6 c4 e6 Nf3 Bb4+
+E12	Défense ouest-indienne	Queen's Indian Defense	d4 Nf6 c4 e6 Nf3 b6
+E13	Défense ouest-indienne, variante Kasparov	Queen's Indian Defense: Kasparov Variation	d4 Nf6 c4 e6 Nf3 b6 Nc3 Bb4 Bg5 h6 Bh4 Bb7
+E14	Défense ouest-indienne, système Spassky	Queen's Indian Defense: Spassky System	d4 Nf6 c4 e6 Nf3 b6 e3
+E15	Défense ouest-indienne, variante du fianchetto	Queen's Indian Defense: Fianchetto Variation	d4 Nf6 c4 e6 Nf3 b6 g3
+E16	Défense ouest-indienne, variante Capablanca	Queen's Indian Defense: Capablanca Variation	d4 Nf6 c4 e6 Nf3 b6 g3 Bb7 Bg2 Bb4+
+E17	Défense ouest-indienne, variante traditionnelle	Queen's Indian Defense: Traditional Variation	d4 Nf6 c4 e6 Nf3 b6 g3 Bb7 Bg2 Be7
+E18	Défense ouest-indienne, variante classique, variante traditionnelle	Queen's Indian Defense: Classical Variation, Traditional Variation	d4 Nf6 c4 e6 Nf3 b6 g3 Bb7 Bg2 Be7 O-O O-O Nc3
+E19	Défense ouest-indienne, variante classique, variante traditionnelle, ligne principale	Queen's Indian Defense: Classical Variation, Traditional Variation, Main Line	d4 Nf6 c4 e6 Nf3 b6 g3 Bb7 Bg2 Be7 O-O O-O Nc3 Ne4 Qc2 Nxc3 Qxc3
+E20	Défense nimzo-indienne	Nimzo-Indian Defense	d4 Nf6 c4 e6 Nc3 Bb4
+E21	Défense nimzo-indienne, variante des trois cavaliers	Nimzo-Indian Defense: Three Knights Variation	d4 Nf6 c4 e6 Nc3 Bb4 Nf3
+E22	Défense nimzo-indienne, variante Spielmann	Nimzo-Indian Defense: Spielmann Variation	d4 Nf6 c4 e6 Nc3 Bb4 Qb3
+E23	Défense nimzo-indienne, variante Spielmann, gambit Romanovsky	Nimzo-Indian Defense: Spielmann Variation, Romanovsky Gambit	d4 Nf6 c4 e6 Nc3 Bb4 Qb3 c5 dxc5 Nc6
+E24	Défense nimzo-indienne, variante Sämisch	Nimzo-Indian Defense: Sämisch Variation	d4 Nf6 c4 e6 Nc3 Bb4 a3
+E25	Défense nimzo-indienne, variante Sämisch	Nimzo-Indian Defense: Sämisch Variation	d4 Nf6 c4 e6 Nc3 Bb4 f3 d5 a3 Bxc3+ bxc3 c5 cxd5
+E26	Défense nimzo-indienne, variante Sämisch	Nimzo-Indian Defense: Sämisch Variation	d4 Nf6 c4 e6 Nc3 Bb4 a3 Bxc3+ bxc3 c5 e3
+E27	Défense nimzo-indienne, variante Sämisch	Nimzo-Indian Defense: Sämisch Variation	d4 Nf6 c4 e6 Nc3 Bb4 a3 Bxc3+ bxc3 O-O
+E28	Défense nimzo-indienne, variante Sämisch	Nimzo-Indian Defense: Sämisch Variation	d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O a3 Bxc3+ bxc3
+E29	Défense nimzo-indienne, variante Sämisch	Nimzo-Indian Defense: Sämisch Variation	d4 Nf6 c4 e6 Nc3 Bb4 e3 c5 Bd3 Nc6 a3 Bxc3+ bxc3 O-O
+E30	Défense nimzo-indienne, variante de Leningrad	Nimzo-Indian Defense: Leningrad Variation	d4 Nf6 c4 e6 Nc3 Bb4 Bg5
+E31	Défense nimzo-indienne, variante de Leningrad, défense Benoni	Nimzo-Indian Defense: Leningrad Variation, Benoni Defense	d4 Nf6 c4 e6 Nc3 Bb4 Bg5 h6 Bh4 c5 d5 d6
+E32	Défense nimzo-indienne, variante classique	Nimzo-Indian Defense: Classical Variation	d4 Nf6 c4 e6 Nc3 Bb4 Qc2
+E33	Défense nimzo-indienne, variante classique, variante de Zurich	Nimzo-Indian Defense: Classical Variation, Zurich Variation	d4 Nf6 c4 e6 Nc3 Bb4 Qc2 Nc6
+E34	Défense nimzo-indienne, variante classique, variante Noa	Nimzo-Indian Defense: Classical Variation, Noa Variation	d4 Nf6 c4 e6 Nc3 Bb4 Qc2 d5
+E35	Défense nimzo-indienne, variante classique, variante Noa	Nimzo-Indian Defense: Classical Variation, Noa Variation	d4 Nf6 c4 e6 Nc3 Bb4 Qc2 d5 cxd5 exd5
+E36	Défense nimzo-indienne, variante classique, variante Noa	Nimzo-Indian Defense: Classical Variation, Noa Variation	d4 Nf6 c4 e6 Nc3 Bb4 Qc2 d5 a3
+E37	Défense nimzo-indienne, variante classique, variante Noa	Nimzo-Indian Defense: Classical Variation, Noa Variation	d4 Nf6 c4 e6 Nc3 Bb4 Qc2 d5 a3 Bxc3+ Qxc3 Ne4 Qc2
+E38	Défense nimzo-indienne, variante classique, variante berlinoise	Nimzo-Indian Defense: Classical Variation, Berlin Variation	d4 Nf6 c4 e6 Nc3 Bb4 Qc2 c5
+E39	Défense nimzo-indienne, variante classique, variante berlinoise, variante Pirc	Nimzo-Indian Defense: Classical Variation, Berlin Variation, Pirc Variation	d4 Nf6 c4 e6 Nc3 Bb4 Qc2 c5 dxc5 O-O
+E40	Défense nimzo-indienne, système Rubinstein	Nimzo-Indian Defense: Rubinstein System	d4 Nf6 c4 e6 Nc3 Bb4 e3
+E41	Défense nimzo-indienne, système Rubinstein	Nimzo-Indian Defense: Rubinstein System	d4 Nf6 c4 e6 Nc3 Bb4 e3 c5
+E42	Défense nimzo-indienne, système Rubinstein, variante Rubinstein	Nimzo-Indian Defense: Rubinstein System, Rubinstein Variation	d4 Nf6 c4 e6 Nc3 Bb4 e3 c5 Ne2
+E43	Défense nimzo-indienne, variante de Saint-Pétersbourg	Nimzo-Indian Defense: St. Petersburg Variation	d4 Nf6 c4 e6 Nc3 Bb4 e3 b6
+E44	Défense nimzo-indienne, variante de Saint-Pétersbourg	Nimzo-Indian Defense: St. Petersburg Variation	d4 Nf6 c4 e6 Nc3 Bb4 e3 b6 Ne2
+E45	Défense nimzo-indienne, variante de Saint-Pétersbourg, variante Fischer	Nimzo-Indian Defense: St. Petersburg Variation, Fischer Variation	d4 Nf6 c4 e6 Nc3 Bb4 e3 b6 Ne2 Ba6
+E46	Défense nimzo-indienne, variante normale	Nimzo-Indian Defense: Normal Variation	d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O
+E47	Défense nimzo-indienne, variante normale	Nimzo-Indian Defense: Normal Variation	d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3
+E48	Défense nimzo-indienne, variante normale, défense classique	Nimzo-Indian Defense: Normal Variation, Classical Defense	d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5
+E49	Défense nimzo-indienne, variante normale, système Botvinnik	Nimzo-Indian Defense: Normal Variation, Botvinnik System	d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5 a3 Bxc3+ bxc3
+E50	Défense nimzo-indienne	Nimzo-Indian Defense	d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Nf3
+E51	Défense nimzo-indienne, variante normale, variante Ragozin	Nimzo-Indian Defense: Normal Variation, Ragozin Variation	d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Nf3 d5
+E52	Défense nimzo-indienne, variante normale, défense Schlechter	Nimzo-Indian Defense: Normal Variation, Schlechter Defense	d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5 Nf3 b6
+E53	Défense nimzo-indienne, variante normale, système Gligoric	Nimzo-Indian Defense: Normal Variation, Gligoric System	d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5 Nf3 c5
+E54	Défense nimzo-indienne, variante normale, système Gligoric, variante d'échange	Nimzo-Indian Defense: Normal Variation, Gligoric System, Exchange Variation	d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5 Nf3 c5 O-O dxc4 Bxc4
+E55	Défense nimzo-indienne, variante normale, système Gligoric, variante Bronstein	Nimzo-Indian Defense: Normal Variation, Gligoric System, Bronstein Variation	d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5 Nf3 c5 O-O dxc4 Bxc4 Nbd7
+E56	Défense nimzo-indienne, variante normale, système Gligoric, défense Bernstein	Nimzo-Indian Defense: Normal Variation, Gligoric System, Bernstein Defense	d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5 Nf3 c5 O-O Nc6
+E57	Défense nimzo-indienne, variante normale, système Gligoric, défense Bernstein	Nimzo-Indian Defense: Normal Variation, Gligoric System, Bernstein Defense	d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5 Nf3 c5 O-O Nc6 a3 dxc4 Bxc4 cxd4
+E58	Défense nimzo-indienne, variante normale, défense Bernstein, ligne d'échange	Nimzo-Indian Defense: Normal Variation, Bernstein Defense, Exchange Line	d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5 Nf3 c5 O-O Nc6 a3 Bxc3 bxc3
+E59	Défense nimzo-indienne, variante normale, défense Bernstein	Nimzo-Indian Defense: Normal Variation, Bernstein Defense	d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5 Nf3 c5 O-O Nc6 a3 Bxc3 bxc3 dxc4 Bxc4
+E60	Défense indienne, défense indienne de l'Ouest	Indian Defense: West Indian Defense	d4 Nf6 c4 g6
+E61	Défense est-indienne	King's Indian Defense	d4 Nf6 c4 g6 Nc3
+E62	Défense est-indienne, variante du fianchetto, fianchetto retardé	King's Indian Defense: Fianchetto Variation, Delayed Fianchetto	d4 Nf6 c4 g6 Nc3 Bg7 Nf3 d6 g3
+E63	Défense est-indienne, variante du fianchetto, variante Panno	King's Indian Defense: Fianchetto Variation, Panno Variation	d4 Nf6 c4 g6 Nf3 Bg7 g3 O-O Bg2 d6 O-O Nc6 Nc3 a6
+E64	Défense est-indienne, variante du fianchetto, variante ptérodactyle	King's Indian Defense: Fianchetto Variation, Pterodactyl Variation	d4 Nf6 c4 g6 Nf3 Bg7 g3 c5 Bg2 Qa5+
+E65	Défense est-indienne, variante du fianchetto, variante yougoslave	King's Indian Defense: Fianchetto Variation, Yugoslav Variation	d4 Nf6 c4 g6 Nf3 Bg7 g3 O-O Bg2 d6 O-O c5 Nc3
+E66	Défense est-indienne, variante du fianchetto, variante yougoslave, ligne d'avance	King's Indian Defense: Fianchetto Variation, Yugoslav Variation, Advance Line	d4 Nf6 c4 g6 Nf3 Bg7 g3 O-O Bg2 d6 O-O c5 Nc3 Nc6 d5
+E67	Défense est-indienne, variante du fianchetto, défense de Debrecen	King's Indian Defense: Fianchetto Variation, Debrecen Defense	d4 Nf6 c4 g6 g3 Bg7 Bg2 O-O Nc3 d6 Nf3 Nbd7
+E68	Défense est-indienne, variante du fianchetto, variante classique	King's Indian Defense: Fianchetto Variation, Classical Variation	d4 Nf6 c4 g6 Nf3 Bg7 g3 O-O Bg2 d6 O-O Nbd7 Nc3 e5 e4
+E69	Défense est-indienne, variante du fianchetto, ligne principale classique	King's Indian Defense: Fianchetto Variation, Classical Main Line	d4 Nf6 c4 g6 Nf3 Bg7 g3 O-O Bg2 d6 O-O Nbd7 Nc3 e5 e4 c6 h3
+E70	Défense est-indienne, variante normale	King's Indian Defense: Normal Variation	d4 Nf6 c4 g6 Nc3 Bg7 e4
+E71	Défense est-indienne, variante Makogonov	King's Indian Defense: Makogonov Variation	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 h3
+E72	Défense est-indienne, variante normale, fianchetto différé	King's Indian Defense: Normal Variation, Deferred Fianchetto	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 g3
+E73	Défense est-indienne, variante normale, développement standard	King's Indian Defense: Normal Variation, Standard Development	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Be2
+E74	Défense est-indienne, variante Averbakh, défense Benoni	King's Indian Defense: Averbakh Variation, Benoni Defense	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Be2 O-O Bg5 c5
+E75	Défense est-indienne, variante Averbakh, ligne principale	King's Indian Defense: Averbakh Variation, Main Line	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Be2 O-O Bg5 c5 d5 e6
+E76	Défense est-indienne, attaque des quatre pions	King's Indian Defense: Four Pawns Attack	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 f4
+E77	Défense est-indienne, attaque des quatre pions	King's Indian Defense: Four Pawns Attack	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Be2 O-O f4
+E78	Défense est-indienne, attaque des quatre pions, attaque fluide	King's Indian Defense: Four Pawns Attack, Fluid Attack	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 f4 O-O Nf3 c5 Be2
+E79	Défense est-indienne, attaque des quatre pions, variante d'échange	King's Indian Defense: Four Pawns Attack, Exchange Variation	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 f4 O-O Nf3 c5 Be2 cxd4 Nxd4 Nc6 Be3
+E80	Défense est-indienne, variante Sämisch	King's Indian Defense: Sämisch Variation	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 f3
+E81	Défense est-indienne, variante Sämisch, défense normale	King's Indian Defense: Sämisch Variation, Normal Defense	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 f3 O-O
+E82	Défense est-indienne, variante Sämisch, double fianchetto	King's Indian Defense: Sämisch Variation, Double Fianchetto	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 f3 O-O Be3 b6
+E83	Défense est-indienne, variante Sämisch, défense Yates	King's Indian Defense: Sämisch Variation, Yates Defense	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 f3 O-O Be3 Nc6
+E84	Défense est-indienne, variante Sämisch, ligne principale Panno	King's Indian Defense: Sämisch Variation, Panno Main Line	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 f3 O-O Be3 Nc6 Nge2 a6 Qd2 Rb8
+E85	Défense est-indienne, variante Sämisch, variante orthodoxe	King's Indian Defense: Sämisch Variation, Orthodox Variation	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 f3 O-O Be3 e5
+E86	Défense est-indienne, variante Sämisch	King's Indian Defense: Sämisch Variation	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 f3 O-O Be3 e5 Nge2 c6
+E87	Défense est-indienne, variante Sämisch, variante fermée	King's Indian Defense: Sämisch Variation, Closed Variation	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 f3 O-O Be3 e5 d5
+E88	Défense est-indienne, variante Sämisch, variante fermée	King's Indian Defense: Sämisch Variation, Closed Variation	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 f3 O-O Be3 e5 d5 c6
+E89	Défense est-indienne, variante Sämisch, variante fermée, ligne principale	King's Indian Defense: Sämisch Variation, Closed Variation, Main Line	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 f3 O-O Be3 e5 Nge2 c6 d5 cxd5
+E90	Défense est-indienne, variante normale, défenses rares	King's Indian Defense: Normal Variation, Rare Defenses	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3
+E91	Défense est-indienne, variante orthodoxe	King's Indian Defense: Orthodox Variation	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2
+E92	Défense est-indienne, variante orthodoxe	King's Indian Defense: Orthodox Variation	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5
+E93	Défense est-indienne, variante Petrosian, défense normale	King's Indian Defense: Petrosian Variation, Normal Defense	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 d5 Nbd7
+E94	Défense est-indienne, variante orthodoxe	King's Indian Defense: Orthodox Variation	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 O-O
+E95	Défense est-indienne, variante orthodoxe	King's Indian Defense: Orthodox Variation	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 O-O Nbd7 Re1
+E96	Défense est-indienne, variante orthodoxe, défense positionnelle, ligne principale	King's Indian Defense: Orthodox Variation, Positional Defense, Main Line	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 O-O Nbd7 Re1 c6 Bf1 a5
+E97	Défense est-indienne, variante orthodoxe, défense Aronin-Taimanov	King's Indian Defense: Orthodox Variation, Aronin-Taimanov Defense	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 O-O Nc6
+E98	Défense est-indienne, variante orthodoxe, système classique	King's Indian Defense: Orthodox Variation, Classical System	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 O-O Nc6 d5 Ne7 Ne1
+E99	Défense est-indienne, variante orthodoxe, système classique, ligne traditionnelle	King's Indian Defense: Orthodox Variation, Classical System, Traditional Line	d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 O-O Nc6 d5 Ne7 Ne1 Nd7 f3 f5

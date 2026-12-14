@@ -703,6 +703,30 @@ export const ENV_VARS: EnvVar[] = [
 		guide: '/guides/stockfish'
 	},
 	{
+		name: 'RCORD_CHESS_REVIEW_CONCURRENCY',
+		service: 'rcord-server',
+		group: 'jeux',
+		fallback: '1',
+		rule: 'Bilans de partie d’échecs analysés en même temps, de 1 à 4. Les autres attendent leur tour ; au-delà de 16 bilans en cours ou en attente, 400 `40145`. Hors bornes : le serveur ne démarre pas.',
+		guide: '/guides/stockfish'
+	},
+	{
+		name: 'RCORD_CHESS_REVIEW_DEPTH',
+		service: 'rcord-server',
+		group: 'jeux',
+		fallback: '14',
+		rule: 'Profondeur maximale par position d’un bilan « Rapide », de 4 à 24 ; « Approfondi » ajoute 6, 24 au plus. Hors bornes : le serveur ne démarre pas.',
+		guide: '/guides/stockfish'
+	},
+	{
+		name: 'RCORD_CHESS_REVIEW_MOVETIME_MS',
+		service: 'rcord-server',
+		group: 'jeux',
+		fallback: '120',
+		rule: 'Temps de calcul maximal par demi-coup d’un bilan « Rapide », de 20 à 2 000 ms ; « Approfondi » le multiplie par 4, 2 000 ms au plus. Hors bornes : le serveur ne démarre pas.',
+		guide: '/guides/stockfish'
+	},
+	{
 		name: 'RCORD_URL',
 		service: 'rcord-cli',
 		group: 'reseau',

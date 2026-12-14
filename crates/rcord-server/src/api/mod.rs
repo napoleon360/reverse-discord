@@ -15,6 +15,7 @@ pub mod bookmarks;
 pub mod bot_files;
 pub mod channel_prefs;
 pub mod channels;
+pub mod chess_review;
 pub mod close_friends;
 pub mod connections;
 pub mod decorations;

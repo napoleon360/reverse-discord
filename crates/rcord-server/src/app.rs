@@ -79,6 +79,9 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     state.username_cooldown_days = crate::api::username::cooldown_from_env()?;
     state.scheduled_messages_max = crate::api::scheduled::max_from_env()?;
     state.super_reactions_per_hour = crate::api::reactions::per_hour_from_env()?;
+    state.reviews = Arc::new(crate::chess_review::ReviewService::new(
+        crate::chess_review::ReviewSettings::from_env()?,
+    ));
     if !state.mail.enabled() {
         info!("outgoing e-mail is off: password reset by e-mail is unavailable");
     }
@@ -105,6 +108,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     }
     state.engines = Arc::new(crate::activities::games::bots::BotService::detect().await);
     state.activities.set_engines(state.engines.engines());
+    crate::chess_review::settle(&state).await;
     let system_id = crate::system::ensure(&state).await?;
     let official = match crate::official_bot::prepare(
         &state,
@@ -214,6 +218,7 @@ pub async fn wind_down(state: &AppState, supervisor: Option<crate::supervisor::S
     if let Some(supervisor) = supervisor {
         supervisor.stop().await;
     }
+    state.reviews.stop(state).await;
     crate::activity_time::checkpoint(state).await;
     crate::health::flush_server_errors(&state.db.pool).await;
 }
@@ -312,6 +317,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::close_friends::routes())
         .merge(api::online_alerts::routes())
         .merge(api::summaries::routes())
+        .merge(api::chess_review::routes())
         .merge(api::full_profile::routes())
         .merge(api::connections::routes())
         .merge(api::dms::routes())

@@ -151,7 +151,7 @@ async fn standing_in(
     }
 }
 
-async fn sees(
+pub(crate) async fn sees(
     state: &AppState,
     channel_id: ChannelId,
     guild_id: Option<rcord_proto::ids::GuildId>,
@@ -252,7 +252,7 @@ async fn post_link(
     }
 }
 
-async fn player_names(state: &AppState, summary: &Value) -> [String; 2] {
+pub(crate) async fn player_names(state: &AppState, summary: &Value) -> [String; 2] {
     let seats: Vec<UserId> = summary
         .get("seats")
         .and_then(|seats| serde_json::from_value(seats.clone()).ok())

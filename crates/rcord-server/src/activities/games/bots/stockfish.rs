@@ -18,6 +18,11 @@ pub const HANDSHAKE_LIMIT: Duration = Duration::from_secs(5);
 pub const SEARCH_GRACE: Duration = Duration::from_secs(4);
 pub const QUEUE_LIMIT: Duration = Duration::from_secs(6);
 pub const QUIT_GRACE: Duration = Duration::from_millis(300);
+pub const ANALYSIS_LINES_MAX: usize = 5;
+pub const ANALYSIS_DEPTH_MAX: u32 = 30;
+pub const ANALYSIS_MOVETIME_MIN_MS: u64 = 10;
+pub const ANALYSIS_MOVETIME_MAX_MS: u64 = 5_000;
+pub const PV_MOVES_MAX: usize = rcord_proto::chess_review::CHESS_REVIEW_PV_MAX;
 const LINE_MAX: usize = 8 * 1024;
 const LINES_MAX: usize = 20_000;
 const FALLBACK_PATHS: [&str; 2] = ["/usr/games/stockfish", "/usr/local/bin/stockfish"];
@@ -89,6 +94,14 @@ pub struct Search {
     pub score: Option<Score>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PvLine {
+    pub rank: usize,
+    pub depth: u32,
+    pub score: Score,
+    pub moves: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Handshake {
     pub name: Option<String>,
@@ -132,6 +145,43 @@ fn parse_score(line: &str) -> Option<Score> {
         "mate" => Some(Score::Mate(value)),
         _ => None,
     }
+}
+
+fn uci_word(word: &str) -> bool {
+    (4..=5).contains(&word.len()) && word.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+fn parse_info(line: &str) -> Option<PvLine> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    if words.first() != Some(&"info")
+        || words.get(1) == Some(&"string")
+        || words
+            .iter()
+            .any(|word| *word == "lowerbound" || *word == "upperbound")
+    {
+        return None;
+    }
+    let read = |label: &str| -> Option<u32> {
+        let at = words.iter().position(|word| *word == label)?;
+        words.get(at + 1)?.parse().ok()
+    };
+    let score = parse_score(line)?;
+    let start = words.iter().position(|word| *word == "pv")? + 1;
+    let moves: Vec<String> = words[start..]
+        .iter()
+        .take_while(|word| uci_word(word))
+        .take(PV_MOVES_MAX)
+        .map(|word| (*word).to_string())
+        .collect();
+    if moves.is_empty() {
+        return None;
+    }
+    Some(PvLine {
+        rank: usize::try_from(read("multipv").unwrap_or(1)).unwrap_or(usize::MAX),
+        depth: read("depth").unwrap_or(0),
+        score,
+        moves,
+    })
 }
 
 pub struct Uci<R, W> {
@@ -238,6 +288,64 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Uci<R, W> {
         }
     }
 
+    pub async fn configure_analysis(&mut self, lines: usize) -> Result<(), UciError> {
+        self.send(&format!("setoption name Threads value {THREADS}"))
+            .await?;
+        self.send(&format!("setoption name Hash value {HASH_MB}"))
+            .await?;
+        self.send("setoption name UCI_LimitStrength value false")
+            .await?;
+        self.send(&format!(
+            "setoption name MultiPV value {}",
+            lines.clamp(1, ANALYSIS_LINES_MAX)
+        ))
+        .await?;
+        self.send("ucinewgame").await?;
+        self.send("isready").await?;
+        loop {
+            if self.line().await? == "readyok" {
+                return Ok(());
+            }
+        }
+    }
+
+    pub async fn analyse(
+        &mut self,
+        fen: &str,
+        depth: u32,
+        movetime_ms: u64,
+    ) -> Result<Vec<PvLine>, UciError> {
+        self.lines = 0;
+        let depth = depth.clamp(1, ANALYSIS_DEPTH_MAX);
+        let movetime = movetime_ms.clamp(ANALYSIS_MOVETIME_MIN_MS, ANALYSIS_MOVETIME_MAX_MS);
+        self.send(&format!("position fen {fen}")).await?;
+        self.send(&format!("go depth {depth} movetime {movetime}"))
+            .await?;
+        let mut found: Vec<PvLine> = Vec::new();
+        loop {
+            let line = self.line().await?;
+            if line.starts_with("info ") {
+                if let Some(info) =
+                    parse_info(&line).filter(|info| (1..=ANALYSIS_LINES_MAX).contains(&info.rank))
+                {
+                    match found.iter_mut().find(|known| known.rank == info.rank) {
+                        Some(known) => *known = info,
+                        None => found.push(info),
+                    }
+                }
+                continue;
+            }
+            if line.starts_with("bestmove") {
+                found.sort_by_key(|line| line.rank);
+                return if found.is_empty() {
+                    Err(UciError::NoBestMove)
+                } else {
+                    Ok(found)
+                };
+            }
+        }
+    }
+
     pub async fn search(&mut self, fen: &str, movetime_ms: u64) -> Result<Search, UciError> {
         let movetime = movetime_ms.clamp(MOVETIME_MIN_MS, MOVETIME_MAX_MS);
         self.send(&format!("position fen {fen}")).await?;
@@ -309,6 +417,30 @@ impl Process {
     }
 }
 
+pub struct Analyst {
+    process: Process,
+}
+
+impl Analyst {
+    pub async fn analyse(
+        &mut self,
+        fen: &str,
+        depth: u32,
+        movetime_ms: u64,
+    ) -> Result<Vec<PvLine>, UciError> {
+        let limit = Duration::from_millis(
+            movetime_ms.clamp(ANALYSIS_MOVETIME_MIN_MS, ANALYSIS_MOVETIME_MAX_MS),
+        ) + SEARCH_GRACE;
+        tokio::time::timeout(limit, self.process.uci.analyse(fen, depth, movetime_ms))
+            .await
+            .map_err(|_| UciError::Timeout)?
+    }
+
+    pub async fn close(self) {
+        self.process.close().await;
+    }
+}
+
 pub struct Stockfish {
     command: EngineCommand,
     handshake: Handshake,
@@ -369,6 +501,27 @@ impl Stockfish {
 
     pub fn last_pid(&self) -> u32 {
         self.last_pid.load(Ordering::Relaxed)
+    }
+
+    pub async fn analyst(&self, lines: usize) -> Result<Analyst, UciError> {
+        let (mut process, pid) = Process::spawn(&self.command)?;
+        self.last_pid.store(pid, Ordering::Relaxed);
+        let ready = tokio::time::timeout(HANDSHAKE_LIMIT, async {
+            process.uci.handshake().await?;
+            process.uci.configure_analysis(lines).await
+        })
+        .await;
+        match ready {
+            Ok(Ok(())) => Ok(Analyst { process }),
+            Ok(Err(error)) => {
+                process.close().await;
+                Err(error)
+            }
+            Err(_) => {
+                process.close().await;
+                Err(UciError::Timeout)
+            }
+        }
     }
 
     pub async fn best_move(
@@ -433,6 +586,16 @@ mod tests {
             }
             "isready" => vec!["readyok".into()],
             "go" if kind == "silent" => Vec::new(),
+            "go" if kind == "review" => vec![
+                "info depth 1 seldepth 1 multipv 1 score cp 10 nodes 20 pv e2e4".into(),
+                "info depth 2 seldepth 2 multipv 1 score cp 90 lowerbound nodes 40 pv d2d4".into(),
+                "info string NNUE evaluation using nn-test.nnue pv a2a3".into(),
+                "info depth 2 seldepth 3 multipv 1 score cp 31 nodes 80 nps 1 hashfull 0 tbhits 0 time 1 pv e2e4 e7e5 g1f3".into(),
+                "info depth 2 seldepth 3 multipv 2 score cp 25 nodes 80 pv d2d4 d7d5".into(),
+                "info depth 2 seldepth 3 multipv 3 score mate -4 nodes 80 pv g2g4 e7e5".into(),
+                "info depth 2 currmove h2h3 currmovenumber 20".into(),
+                "bestmove e2e4 ponder e7e5".into(),
+            ],
             "go" => vec![
                 format!(
                     "info depth 3 score cp {} pv {reply}",
@@ -708,6 +871,128 @@ mod tests {
                 "process {pid} still listed"
             );
         }
+    }
+
+    #[test]
+    fn analysis_lines_keep_their_rank_depth_score_and_bounded_pv() {
+        assert_eq!(
+            parse_info(
+                "info depth 14 seldepth 20 multipv 2 score cp -35 nodes 9 pv e7e5 g1f3 b8c6"
+            ),
+            Some(PvLine {
+                rank: 2,
+                depth: 14,
+                score: Score::Cp(-35),
+                moves: vec!["e7e5".into(), "g1f3".into(), "b8c6".into()],
+            })
+        );
+        assert_eq!(
+            parse_info("info depth 9 score mate 2 pv h5f7").map(|line| (line.rank, line.score)),
+            Some((1, Score::Mate(2)))
+        );
+        assert_eq!(
+            parse_info("info depth 9 score cp 50 upperbound pv e2e4"),
+            None
+        );
+        assert_eq!(parse_info("info depth 9 score cp 50 nodes 3"), None);
+        assert_eq!(parse_info("info string pv e2e4 score cp 3"), None);
+        let long = format!("info depth 30 score cp 1 pv {}", ["e2e4"; 20].join(" "));
+        assert_eq!(
+            parse_info(&long).map(|line| line.moves.len()),
+            Some(PV_MOVES_MAX)
+        );
+        assert_eq!(
+            parse_info("info depth 3 score cp 1 pv e2e4 ;rm -rf e7e5").map(|line| line.moves),
+            Some(vec!["e2e4".to_string()])
+        );
+    }
+
+    #[tokio::test]
+    async fn an_analysis_asks_for_three_lines_at_full_strength_and_reads_them_in_rank_order() {
+        let (client, server) = tokio::io::duplex(8192);
+        let (client_read, client_write) = tokio::io::split(client);
+        let (server_read, mut server_write) = tokio::io::split(server);
+        let engine = tokio::spawn(async move {
+            let mut reader = BufReader::new(server_read).lines();
+            let mut seen = Vec::new();
+            while let Ok(Some(line)) = reader.next_line().await {
+                seen.push(line.clone());
+                for answer in double_answers("review", &line) {
+                    server_write
+                        .write_all(format!("{answer}\n").as_bytes())
+                        .await
+                        .expect("write");
+                }
+                if line.starts_with("go") {
+                    break;
+                }
+            }
+            seen
+        });
+        let mut uci = Uci::new(BufReader::new(client_read), client_write);
+        uci.handshake().await.expect("handshake");
+        uci.configure_analysis(3).await.expect("configure");
+        let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        let lines = uci.analyse(start, 99, 120).await.expect("analysis");
+        assert_eq!(
+            lines
+                .iter()
+                .map(|line| (line.rank, line.score, line.moves[0].as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                (1, Score::Cp(31), "e2e4"),
+                (2, Score::Cp(25), "d2d4"),
+                (3, Score::Mate(-4), "g2g4"),
+            ]
+        );
+        assert_eq!(lines[0].moves.len(), 3);
+        let seen = engine.await.expect("engine");
+        for wanted in [
+            "setoption name Threads value 1",
+            "setoption name Hash value 16",
+            "setoption name UCI_LimitStrength value false",
+            "setoption name MultiPV value 3",
+            "ucinewgame",
+            &format!("position fen {start}"),
+            &format!("go depth {ANALYSIS_DEPTH_MAX} movetime 120"),
+        ] {
+            assert!(
+                seen.iter().any(|line| line == wanted),
+                "{wanted} missing from {seen:?}"
+            );
+        }
+        assert!(!seen.iter().any(|line| line.contains("UCI_Elo")));
+    }
+
+    #[tokio::test]
+    async fn a_persistent_analyst_answers_position_after_position_then_quits() {
+        let log = scratch("review");
+        let engine = Stockfish::probe(double("review", Some(&log)))
+            .await
+            .expect("probe");
+        let mut analyst = engine.analyst(3).await.expect("analyst");
+        let start = crate::activities::games::chess::board::Position::start().fen();
+        for _ in 0..3 {
+            let lines = analyst.analyse(&start, 12, 40).await.expect("analysis");
+            assert_eq!(lines.len(), 3);
+        }
+        analyst.close().await;
+        let sent = std::fs::read_to_string(&log).unwrap_or_default();
+        let _ = std::fs::remove_file(&log);
+        assert_eq!(sent.lines().filter(|line| *line == "uci").count(), 2);
+        assert_eq!(
+            sent.lines()
+                .filter(|line| *line == "go depth 12 movetime 40")
+                .count(),
+            3
+        );
+        assert!(sent.lines().any(|line| line == "quit"));
+        let silent = Stockfish::probe(double("silent", None))
+            .await
+            .expect("probe");
+        let mut stuck = silent.analyst(3).await.expect("analyst");
+        assert_eq!(stuck.analyse(&start, 12, 20).await, Err(UciError::Timeout));
+        stuck.close().await;
     }
 
     #[tokio::test]

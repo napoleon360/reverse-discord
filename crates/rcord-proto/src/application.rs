@@ -206,7 +206,8 @@ pub fn event_gate(event: &str) -> EventGate {
         | crate::scheduled::SCHEDULED_MESSAGE_DELETE
         | crate::summaries::CHANNEL_SUMMARIES_UPDATE
         | crate::summaries::FRIEND_ONLINE
-        | crate::summaries::ONLINE_ALERTS_UPDATE => EventGate::Never,
+        | crate::summaries::ONLINE_ALERTS_UPDATE
+        | crate::chess_review::CHESS_REVIEW_UPDATE => EventGate::Never,
         _ => EventGate::Unclassified,
     }
 }
@@ -1101,6 +1102,7 @@ mod tests {
             crate::summaries::CHANNEL_SUMMARIES_UPDATE,
             crate::summaries::FRIEND_ONLINE,
             crate::summaries::ONLINE_ALERTS_UPDATE,
+            crate::chess_review::CHESS_REVIEW_UPDATE,
         ] {
             assert_ne!(event_gate(constant), EventGate::Unclassified, "{constant}");
         }
@@ -1108,6 +1110,7 @@ mod tests {
             crate::summaries::CHANNEL_SUMMARIES_UPDATE,
             crate::summaries::FRIEND_ONLINE,
             crate::summaries::ONLINE_ALERTS_UPDATE,
+            crate::chess_review::CHESS_REVIEW_UPDATE,
         ] {
             assert!(!admits(private, Intents::all()), "{private}");
         }

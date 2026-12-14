@@ -121,6 +121,7 @@ pub struct AppState {
     pub qr_deliveries: Arc<crate::api::qr_login::Deliveries>,
     pub ai: Arc<crate::ai::AiClient>,
     pub online_alerts: Arc<crate::online_alerts::AlertBook>,
+    pub reviews: Arc<crate::chess_review::ReviewService>,
 }
 
 impl AppState {
@@ -197,6 +198,7 @@ impl AppState {
             qr_deliveries: Arc::new(crate::api::qr_login::Deliveries::default()),
             ai: Arc::new(crate::ai::AiClient::default()),
             online_alerts: Arc::new(crate::online_alerts::AlertBook::default()),
+            reviews: Arc::new(crate::chess_review::ReviewService::default()),
         }
     }
 

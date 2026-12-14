@@ -6,6 +6,7 @@ pub mod app;
 pub mod auth;
 pub mod automod_watch;
 pub mod changelog;
+pub mod chess_review;
 pub mod config;
 pub mod connections;
 pub mod error;

@@ -115,7 +115,7 @@ Fiche de référence construite avant l’intégration, à partir de la document
 | 8.4 | Pièces prises et avantage matériel (P=1, C/F=3, T=5, D=9) | identique | identique |
 | 8.5 | Téléchargement du PGN avec en-têtes et temps de pendule | « Copier le PGN » et « Télécharger le PGN » : Event, Site, Date, Round, White, Black, Result, TimeControl, Termination, et `[%clk]` | identique |
 | 8.6 | Copie du FEN | « Copier le FEN » de la position affichée (directe ou inspectée) | identique |
-| 8.7 | Analyse par moteur après la partie | absente | non fait : aucun moteur d’analyse embarqué, hors du jalon |
+| 8.7 | Analyse par moteur après la partie | bilan calculé par le serveur depuis J58-HS-b (Stockfish externe en MultiPV, précision, dix classes, explications, PGN annoté ; `rest-api.md`, « Bilan de partie d’échecs ») ; pas encore d’écran | non fait côté interface : l’écran du bilan vient en J58-HS-c |
 | 8.8 | Classement Elo, parties classées | absent | adapté à rcord : instance auto-hébergée sans classement global |
 
 ## 9. Échecs — plateau et ergonomie

@@ -10,6 +10,7 @@ pub mod calls;
 pub mod canonical;
 pub mod channel_tools;
 pub mod chat;
+pub mod chess_review;
 pub mod connections;
 pub mod discovery;
 pub mod e2ee;

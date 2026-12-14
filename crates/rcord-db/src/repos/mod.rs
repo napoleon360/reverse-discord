@@ -10,6 +10,7 @@ pub mod bookmarks;
 pub mod channel_prefs;
 pub mod channels;
 pub mod chat;
+pub mod chess_reviews;
 pub mod close_friends;
 pub mod connections;
 pub mod decorations;
@@ -166,6 +167,8 @@ mod j58a_tests;
 mod j58b_tests;
 #[cfg(test)]
 mod j58c_tests;
+#[cfg(test)]
+mod j58hsb_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

@@ -332,3 +332,7 @@ Les commandes proposées dans un MP se relisent avec `GET /dms/{id}/commands` ; 
 - `CHANNEL_SUMMARIES_UPDATE` (`{ guild_id, channel_id }`) part vers les membres qui voient le salon, après une création, une régénération, une suppression, un signalement compté, un retrait ou un changement de réglage qui touche les résumés du salon ; le client relit `GET /channels/{id}/summaries` si son tiroir « Sujets récents » est ouvert sur ce salon.
 - `GUILD_UPDATE` porte `summaries_enabled` ; `CHANNEL_CREATE` et `CHANNEL_UPDATE` portent `summaries_disabled`.
 - `CHANNEL_SUMMARIES_UPDATE`, `FRIEND_ONLINE` et `ONLINE_ALERTS_UPDATE` ne sont jamais envoyés aux robots, quels que soient leurs intents.
+
+## Bilan de partie d’échecs (J58-HS-b)
+
+- `CHESS_REVIEW_UPDATE` (`ChessReviewProgress` : `{ result_id, status, profile, depth, analyzed_plies, total_plies, algorithm, error?, updated_at }`) part vers les seules connexions des personnes qui ont lancé le bilan ou lu son état pendant le calcul : à chaque changement de statut (`queued`, `running`, `ready`, `failed`, `engine_unavailable`) et au plus toutes les 250 ms pendant l’analyse. `error` vaut `interrupted` (arrêt du serveur) ou `engine_failed` (moteur sans réponse après une relance). Le bilan lui-même se lit ensuite par `GET /activities/results/{result_id}/review`. Jamais envoyé aux robots, quels que soient leurs intents.

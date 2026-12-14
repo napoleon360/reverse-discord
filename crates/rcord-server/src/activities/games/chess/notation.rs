@@ -93,22 +93,21 @@ fn quoted(value: &str) -> String {
         .collect()
 }
 
-pub fn clock_comment(ms: u64) -> String {
+pub fn clock_command(ms: u64) -> String {
     let tenths = ms / 100;
     let hours = tenths / 36_000;
     let minutes = (tenths / 600) % 60;
     let seconds = (tenths / 10) % 60;
     let fraction = tenths % 10;
-    format!("{{[%clk {hours}:{minutes:02}:{seconds:02}.{fraction}]}}")
+    format!("[%clk {hours}:{minutes:02}:{seconds:02}.{fraction}]")
 }
 
-pub fn pgn(
-    headers: &PgnHeaders,
-    moves: &[PgnMove],
-    first_fullmove: u32,
-    black_first: bool,
-) -> String {
-    let mut text = String::with_capacity(256 + moves.len() * 16);
+pub fn clock_comment(ms: u64) -> String {
+    format!("{{{}}}", clock_command(ms))
+}
+
+pub fn tag_section(headers: &PgnHeaders, extra: &[(&str, String)]) -> String {
+    let mut text = String::with_capacity(512);
     let mut tags: Vec<(&str, String)> = vec![
         ("Event", headers.event.clone()),
         ("Site", headers.site.clone()),
@@ -124,10 +123,40 @@ pub fn pgn(
     }
     tags.push(("TimeControl", headers.time_control.clone()));
     tags.push(("Termination", headers.termination.clone()));
+    tags.extend(extra.iter().map(|(name, value)| (*name, value.clone())));
     for (name, value) in tags {
         let _ = writeln!(text, "[{name} \"{}\"]", quoted(&value));
     }
     text.push('\n');
+    text
+}
+
+pub fn wrap_movetext(tokens: &[String]) -> String {
+    let mut text = String::with_capacity(tokens.iter().map(|token| token.len() + 1).sum());
+    let mut line = String::new();
+    for token in tokens {
+        if !line.is_empty() && line.len() + 1 + token.len() > 79 {
+            text.push_str(&line);
+            text.push('\n');
+            line.clear();
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(token);
+    }
+    text.push_str(&line);
+    text.push('\n');
+    text
+}
+
+pub fn pgn(
+    headers: &PgnHeaders,
+    moves: &[PgnMove],
+    first_fullmove: u32,
+    black_first: bool,
+) -> String {
+    let mut text = tag_section(headers, &[]);
     let mut tokens: Vec<String> = Vec::with_capacity(moves.len() * 2 + 1);
     let mut number = first_fullmove;
     let mut black = black_first;
@@ -147,20 +176,7 @@ pub fn pgn(
         black = !black;
     }
     tokens.push(headers.result.clone());
-    let mut line = String::new();
-    for token in tokens {
-        if !line.is_empty() && line.len() + 1 + token.len() > 79 {
-            text.push_str(&line);
-            text.push('\n');
-            line.clear();
-        }
-        if !line.is_empty() {
-            line.push(' ');
-        }
-        line.push_str(&token);
-    }
-    text.push_str(&line);
-    text.push('\n');
+    text.push_str(&wrap_movetext(&tokens));
     text
 }
 

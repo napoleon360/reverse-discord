@@ -1,5 +1,6 @@
 pub mod board;
 pub mod notation;
+pub mod review;
 
 use super::bots::{BotAnswer, BotJob, ChessBot, Engines, LevelInfo};
 use super::clock::{millis, Clock, Countdown};
@@ -435,7 +436,27 @@ fn seat_index(value: &Value) -> Option<usize> {
         .filter(|seat| *seat < 2)
 }
 
+pub struct PgnParts {
+    pub headers: notation::PgnHeaders,
+    pub moves: Vec<notation::PgnMove>,
+    pub first_fullmove: u32,
+    pub black_first: bool,
+    pub white_seat: usize,
+    pub winner_seat: Option<usize>,
+    pub termination: Option<String>,
+}
+
 pub fn export(summary: &Value, names: &[String; 2]) -> Option<String> {
+    let parts = pgn_parts(summary, names)?;
+    Some(notation::pgn(
+        &parts.headers,
+        &parts.moves,
+        parts.first_fullmove,
+        parts.black_first,
+    ))
+}
+
+pub fn pgn_parts(summary: &Value, names: &[String; 2]) -> Option<PgnParts> {
     let record = summary.get("record")?;
     let white_seat = seat_index(record.get("white")?)?;
     let termination = record.get("termination").and_then(Value::as_str);
@@ -499,7 +520,15 @@ pub fn export(summary: &Value, names: &[String; 2]) -> Option<String> {
         .get("black_first")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    Some(notation::pgn(&headers, &moves, first_fullmove, black_first))
+    Some(PgnParts {
+        headers,
+        moves,
+        first_fullmove,
+        black_first,
+        white_seat,
+        winner_seat: winner,
+        termination: termination.map(str::to_string),
+    })
 }
 
 impl Rules for Chess {

@@ -8,10 +8,10 @@ use crate::activities::games::poker::hand::Move;
 use crate::state::AppState;
 use rcord_proto::ids::Snowflake;
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 use tracing::{info, warn};
 
 pub const CPU_SLOTS: usize = 2;
@@ -255,9 +255,31 @@ impl Drop for CancelOnDrop {
     }
 }
 
+struct Thinking<'a> {
+    busy: &'a AtomicUsize,
+    idle: &'a Notify,
+}
+
+impl<'a> Thinking<'a> {
+    fn start(busy: &'a AtomicUsize, idle: &'a Notify) -> Self {
+        busy.fetch_add(1, Ordering::AcqRel);
+        Self { busy, idle }
+    }
+}
+
+impl Drop for Thinking<'_> {
+    fn drop(&mut self) {
+        if self.busy.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.idle.notify_waiters();
+        }
+    }
+}
+
 pub struct BotService {
     stockfish: Option<stockfish::Stockfish>,
     cpu: Arc<Semaphore>,
+    busy: AtomicUsize,
+    idle: Notify,
 }
 
 impl Default for BotService {
@@ -271,13 +293,34 @@ impl BotService {
         Self {
             stockfish: None,
             cpu: Arc::new(Semaphore::new(CPU_SLOTS)),
+            busy: AtomicUsize::new(0),
+            idle: Notify::new(),
         }
     }
 
     pub fn with_stockfish(stockfish: stockfish::Stockfish) -> Self {
         Self {
             stockfish: Some(stockfish),
-            cpu: Arc::new(Semaphore::new(CPU_SLOTS)),
+            ..Self::house_only()
+        }
+    }
+
+    pub fn thinking(&self) -> usize {
+        self.busy.load(Ordering::Acquire)
+    }
+
+    pub async fn bots_idle(&self, patience: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + patience;
+        loop {
+            let notified = self.idle.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.thinking() == 0 {
+                return true;
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return false;
+            }
         }
     }
 
@@ -288,16 +331,17 @@ impl BotService {
         };
         let shown = command.program().display().to_string();
         match stockfish::Stockfish::probe(command).await {
-            Ok(found) => match found.range() {
-                Some(range) => {
-                    info!(path = %shown, min = range.min, max = range.max, "stockfish answers: chess bots from 1350 Elo use it");
-                    Self::with_stockfish(found)
+            Ok(found) => {
+                match found.range() {
+                    Some(range) => {
+                        info!(path = %shown, min = range.min, max = range.max, "stockfish answers: chess bots from 1350 Elo and game reviews use it");
+                    }
+                    None => {
+                        warn!(path = %shown, "this chess engine has no UCI_LimitStrength or UCI_Elo option: stockfish levels stay disabled, game reviews still use it");
+                    }
                 }
-                None => {
-                    warn!(path = %shown, "this chess engine has no UCI_LimitStrength or UCI_Elo option: stockfish levels stay disabled");
-                    Self::house_only()
-                }
-            },
+                Self::with_stockfish(found)
+            }
             Err(error) => {
                 warn!(path = %shown, ?error, "stockfish did not answer the UCI handshake: stockfish levels stay disabled");
                 Self::house_only()
@@ -375,6 +419,7 @@ async fn compute(
     seed: u64,
     cancel: Arc<AtomicBool>,
 ) -> BotAnswer {
+    let _thinking = Thinking::start(&service.busy, &service.idle);
     match job {
         BotJob::ChessMove {
             fen,
@@ -563,6 +608,37 @@ mod tests {
             Some(-house_chess::MATE)
         );
         assert_eq!(bot_view(None, &white_to_move, Color::White), None);
+    }
+
+    #[tokio::test]
+    async fn a_review_waits_while_a_bot_thinks_and_resumes_when_it_is_done() {
+        let service = Arc::new(BotService::house_only());
+        assert!(service.bots_idle(Duration::from_millis(10)).await);
+        let thinking = Thinking::start(&service.busy, &service.idle);
+        assert_eq!(service.thinking(), 1);
+        assert!(!service.bots_idle(Duration::from_millis(30)).await);
+        let waiter = {
+            let service = Arc::clone(&service);
+            tokio::spawn(async move { service.bots_idle(Duration::from_secs(5)).await })
+        };
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        drop(thinking);
+        assert!(waiter.await.expect("waiter"));
+        assert_eq!(service.thinking(), 0);
+        let answer = compute(
+            &service,
+            BotJob::Connect4 {
+                cells: Box::default(),
+                seat: 0,
+                bot: Connect4Bot::Easy,
+                budget: Duration::from_millis(50),
+            },
+            3,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await;
+        assert!(matches!(answer, BotAnswer::Column(_)));
+        assert_eq!(service.thinking(), 0);
     }
 
     #[test]

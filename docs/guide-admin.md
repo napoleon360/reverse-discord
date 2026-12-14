@@ -114,7 +114,10 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 | `RCORD_OAUTH_TIKTOK_CLIENT_KEY`, `RCORD_OAUTH_TIKTOK_CLIENT_SECRET` | vides | J57 : application TikTok for Developers avec Login Kit (TikTok parle de *client key*, d’où le nom de la première variable) |
 | `RCORD_OAUTH_ANILIST_CLIENT_ID`, `RCORD_OAUTH_ANILIST_CLIENT_SECRET` | vides | J57 : client API d’AniList (anilist.co/settings/developer) |
 | `RCORD_OAUTH_BLUESKY_ENABLED` | `false` | J57 : `true` active Bluesky (ATProto OAuth, client public sans secret) ; il faut aussi `RCORD_OAUTH_ENC_KEY` et un `RCORD_PUBLIC_URL` en `https://`. Valeurs admises : `true`, `false`, `1`, `0`, `yes`, `no`, `on`, `off` ; toute autre arrête le démarrage |
-| `RCORD_STOCKFISH_PATH` | vide | J53b : chemin du binaire Stockfish pour les bots d’échecs de 1350 à 2400 Elo (section 20) ; vide, `stockfish` est cherché dans le `PATH`, puis dans `/usr/games` et `/usr/local/bin` ; un chemin qui ne désigne pas un fichier désactive ces niveaux |
+| `RCORD_STOCKFISH_PATH` | vide | J53b : chemin du binaire Stockfish pour les bots d’échecs de 1350 à 2400 Elo et pour le bilan des parties (section 20) ; vide, `stockfish` est cherché dans le `PATH`, puis dans `/usr/games` et `/usr/local/bin` ; un chemin qui ne désigne pas un fichier désactive ces niveaux |
+| `RCORD_CHESS_REVIEW_CONCURRENCY` | `1` | J58-HS-b : bilans de partie d’échecs analysés en même temps, de 1 à 4 ; les autres attendent leur tour (16 bilans au plus en cours ou en attente sur l’instance, 400 `40145` au-delà). Une valeur hors bornes ou non entière empêche le démarrage |
+| `RCORD_CHESS_REVIEW_DEPTH` | `14` | J58-HS-b : profondeur maximale demandée à Stockfish pour chaque position d’un bilan « Rapide », de 4 à 24 ; le profil « Approfondi » ajoute 6 (24 au plus). Une valeur hors bornes empêche le démarrage |
+| `RCORD_CHESS_REVIEW_MOVETIME_MS` | `120` | J58-HS-b : temps de calcul maximal par demi-coup d’un bilan « Rapide », de 20 à 2 000 ms ; « Approfondi » le multiplie par 4 (2 000 ms au plus). Une partie de 300 demi-coups prend donc 36 s environ en « Rapide ». Une valeur hors bornes empêche le démarrage |
 | `RCORD_SMTP_HOST` | vide | J55 : relais SMTP d’envoi (`smtp.fournisseur.fr`). Vide : aucun e-mail, l’instance fonctionne sans (pas d’adresse de compte, pas de « Mot de passe oublié ? »). Exige `RCORD_PUBLIC_URL`, seule source des liens des e-mails |
 | `RCORD_SMTP_PORT` | `587` | J55 : 587 en STARTTLS (défaut), 465 en TLS direct. Le port 25 est refusé au démarrage |
 | `RCORD_SMTP_USER`, `RCORD_SMTP_PASS` | vides | J55 : identifiants du relais, tous deux ou aucun. Gardez-les dans `rcord.env` (droits 600), jamais dans le dépôt |
@@ -716,15 +719,23 @@ Installation :
 - sur le Pi, `install-pi.sh` installe le paquet `stockfish` s’il manque (`apt-get install stockfish`) et ne s’arrête pas si l’installation échoue ; il affiche le binaire retenu ;
 - ailleurs, installez une version récente de Stockfish, puis mettez-le dans le `PATH` ou posez `RCORD_STOCKFISH_PATH` (sous Windows : chemin complet de `stockfish.exe`) ; `tools/scripts/run-local.ps1 -Check` indique s’il le trouve.
 
-Au démarrage, `rcord-server` vérifie que le binaire parle UCI et lit la plage d’Elo qu’il accepte (`UCI_Elo`). Le journal indique `stockfish answers: chess bots from 1350 Elo use it`, ou la raison de l’échec. Sans Stockfish, ces niveaux restent visibles mais grisés avec « Nécessite Stockfish sur le serveur » ; un niveau hors de la plage du moteur installé est marqué « Hors de la plage du moteur installé ».
+Au démarrage, `rcord-server` vérifie que le binaire parle UCI et lit la plage d’Elo qu’il accepte (`UCI_Elo`). Le journal indique `stockfish answers: chess bots from 1350 Elo and game reviews use it` (ou l’avertissement `this chess engine has no UCI_LimitStrength or UCI_Elo option: stockfish levels stay disabled, game reviews still use it` pour un moteur sans limite de force), ou la raison de l’échec. Sans Stockfish, ces niveaux restent visibles mais grisés avec « Nécessite Stockfish sur le serveur » ; un niveau hors de la plage du moteur installé est marqué « Hors de la plage du moteur installé ».
 
 Limites appliquées à chaque calcul :
 
 - `Threads 1` et `Hash 16` (Mo), `UCI_LimitStrength` et `UCI_Elo` bornés par le moteur ;
 - `movetime` de 500 ms sans pendule ; avec une pendule, le trentième du temps restant, entre 50 et 500 ms ;
-- deux calculs Stockfish au plus en même temps sur l’instance ; un coup qui attend plus de 6 s une place, ou un moteur qui ne répond pas dans le délai, compte comme un échec : le bot réessaie une fois, puis la partie est annulée sur « le moteur du bot n’a pas répondu », sans carte de score ;
-- chaque calcul lance son propre processus Stockfish, fermé à la fin du calcul et tué s’il dépasse son délai (temps de réflexion plus 4 s) ;
+- deux calculs de bots au plus en même temps sur l’instance ; un coup qui attend plus de 6 s une place, ou un moteur qui ne répond pas dans le délai, compte comme un échec : le bot réessaie une fois, puis la partie est annulée sur « le moteur du bot n’a pas répondu », sans carte de score ;
+- chaque calcul de bot lance son propre processus Stockfish, fermé à la fin du calcul et tué s’il dépasse son délai (temps de réflexion plus 4 s) ;
 - Stockfish ne reçoit que la position en notation FEN calculée par rcord, jamais un pseudo ni un message ; chaque coup proposé est revérifié avant d’être joué.
+
+Bilan de partie (J58-HS-b) : à la fin d’une partie d’échecs archivée, un joueur ou un membre qui voit le salon peut demander un bilan (précision, classification de chaque coup, explications, PGN annoté). Il est calculé une fois, enregistré dans `chess_game_reviews`, puis relu depuis SQLite sans relancer Stockfish. Garde-fous :
+
+- `RCORD_CHESS_REVIEW_CONCURRENCY` bilans au plus en même temps (1 par défaut), chacun avec un seul processus Stockfish gardé le temps de la partie (`Threads 1`, `Hash 16`, `MultiPV 3`) ; s’ajoute donc aux deux calculs de bots ;
+- les bots en partie passent d’abord : avant chaque position, le bilan attend que plus aucun bot ne calcule (5 s au plus) ;
+- profondeur `RCORD_CHESS_REVIEW_DEPTH` et temps `RCORD_CHESS_REVIEW_MOVETIME_MS` par demi-coup, 300 demi-coups analysés au plus par partie ; deux demandes pour la même partie partagent le même calcul ; 10 lancements par personne et par 10 minutes ;
+- un moteur qui ne répond pas est relancé une fois, puis le bilan passe en échec (`engine_failed`) ; à l’arrêt du service, le calcul en cours s’arrête en moins de 3 s et les bilans non terminés sont marqués interrompus (`interrupted`), relançables au redémarrage ;
+- sans Stockfish, le bilan reste disponible sans évaluation (`engine_unavailable`) : ouverture, matériel, phases et PGN.
 
 Le service `rcord-server` est limité à 1 Go de mémoire (`MemoryMax`), processus Stockfish compris.
 
