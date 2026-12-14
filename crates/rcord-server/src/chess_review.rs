@@ -569,8 +569,13 @@ async fn run(
         abandon(&state, result_id, CHESS_REVIEW_INTERRUPTED).await;
         return;
     };
-    if let Err(error) = chess_reviews::start(&state.db.pool, result_id, now_secs()).await {
-        warn!(%error, %result_id, "a chess review could not be marked running");
+    match chess_reviews::start(&state.db.pool, result_id, now_secs()).await {
+        Ok(true) => {}
+        Ok(false) => {
+            abandon(&state, result_id, CHESS_REVIEW_INTERRUPTED).await;
+            return;
+        }
+        Err(error) => warn!(%error, %result_id, "a chess review could not be marked running"),
     }
     publish(
         &state,
@@ -647,10 +652,17 @@ async fn run(
         },
     )
     .await;
-    if let Err(error) = finished {
-        warn!(%error, %result_id, "a chess review could not be stored");
-        abandon(&state, result_id, CHESS_REVIEW_ENGINE_FAILED).await;
-        return;
+    match finished {
+        Ok(true) => {}
+        Ok(false) => {
+            abandon(&state, result_id, CHESS_REVIEW_INTERRUPTED).await;
+            return;
+        }
+        Err(error) => {
+            warn!(%error, %result_id, "a chess review could not be stored");
+            abandon(&state, result_id, CHESS_REVIEW_ENGINE_FAILED).await;
+            return;
+        }
     }
     let analyzed = report.analyzed_plies;
     publish(

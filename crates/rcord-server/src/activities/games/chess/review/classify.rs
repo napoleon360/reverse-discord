@@ -326,6 +326,12 @@ mod tests {
         let mut collapse = ply.clone();
         collapse.after = Eval::Cp(-400);
         assert_eq!(class_of(&collapse), MoveClass::Blunder);
+        let mut offered_mate = ply.clone();
+        offered_mate.before = Eval::Mate(2);
+        offered_mate.lines[0].eval = Eval::Mate(2);
+        assert_eq!(class_of(&offered_mate), MoveClass::Miss);
+        offered_mate.previous_loss = Some(2.0);
+        assert_eq!(class_of(&offered_mate), MoveClass::Blunder);
     }
 
     #[test]

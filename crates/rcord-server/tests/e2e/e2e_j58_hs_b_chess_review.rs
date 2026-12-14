@@ -2,6 +2,7 @@ use crate::common;
 use crate::common::{connect_async, GatewaySocket};
 use rcord_db::Db;
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
+use rcord_proto::Permissions;
 use rcord_server::activities::games::bots::stockfish::{EngineCommand, Stockfish};
 use rcord_server::activities::games::bots::BotService;
 use rcord_server::activities::games::chess::board::{Color, Kind, Position, Uci};
@@ -65,6 +66,7 @@ struct TestServer {
 
 struct Account {
     token: String,
+    id: Snowflake,
 }
 
 struct Peer {
@@ -139,6 +141,7 @@ impl TestServer {
         let body: Value = response.json().await.expect("register body");
         Account {
             token: body["token"].as_str().expect("token").to_string(),
+            id: body["user"]["id"].snowflake().expect("user id"),
         }
     }
 
@@ -278,6 +281,49 @@ impl TestServer {
         assert_eq!(last["board"]["termination"], "checkmate");
         black_ws.result_card(channel_id).await
     }
+
+    async fn archive_copy(
+        &self,
+        source: Snowflake,
+        id: i64,
+        channel_id: Snowflake,
+        guild_id: Option<Snowflake>,
+    ) -> Snowflake {
+        let pool = &self.state.db.pool;
+        let (activity, summary): (String, String) =
+            sqlx::query_as("SELECT activity_id, summary FROM activity_results WHERE id = ?")
+                .bind(raw_id(source))
+                .fetch_one(pool)
+                .await
+                .expect("archived game");
+        sqlx::query(
+            "INSERT INTO activity_results (id, session_id, activity_id, channel_id, guild_id, summary, created_at)
+             VALUES (?, 1, ?, ?, ?, ?, 1)",
+        )
+        .bind(id)
+        .bind(activity)
+        .bind(raw_id(channel_id))
+        .bind(guild_id.map(raw_id))
+        .bind(summary)
+        .execute(pool)
+        .await
+        .expect("copied game");
+        Snowflake::from_u64(u64::try_from(id).expect("copy id"))
+    }
+
+    async fn reviews_of(&self, result_id: Snowflake) -> i64 {
+        let (count,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM chess_game_reviews WHERE result_id = ?")
+                .bind(raw_id(result_id))
+                .fetch_one(&self.state.db.pool)
+                .await
+                .expect("count");
+        count
+    }
+}
+
+fn raw_id(id: Snowflake) -> i64 {
+    i64::try_from(id.as_u64()).expect("snowflake")
 }
 
 impl Peer {
@@ -312,6 +358,16 @@ impl Peer {
     async fn review_where(&mut self, result_id: Snowflake, status: &str) -> Value {
         self.dispatch_where(REVIEW_UPDATE, |data| {
             data["result_id"].snowflake() == Some(result_id) && data["status"] == status
+        })
+        .await
+    }
+
+    async fn review_settled(&mut self, result_id: Snowflake) -> Value {
+        self.dispatch_where(REVIEW_UPDATE, |data| {
+            data["result_id"].snowflake() == Some(result_id)
+                && ["ready", "engine_unavailable", "failed"]
+                    .iter()
+                    .any(|status| data["status"] == *status)
         })
         .await
     }
@@ -988,5 +1044,149 @@ async fn a_server_stop_marks_the_running_review_interrupted_and_refuses_new_ones
         )
         .await;
     assert_eq!(never, Value::Null);
+    let _ = std::fs::remove_file(&log);
+}
+
+#[tokio::test]
+async fn access_follows_the_seat_the_channel_and_the_conversation_and_an_erased_review_never_turns_ready(
+) {
+    let log = scratch_log("access");
+    let server = spawn_server(Some(engine("slow:1500", &log).await)).await;
+    let alice = server.register("alice").await;
+    let bob = server.register("bob").await;
+    let erin = server.register("erin").await;
+    let frank = server.register("frank").await;
+    let dave = server.register("dave").await;
+    let (guild_id, channel_id) = server.guild_channel(&alice, &[&bob, &erin, &frank]).await;
+    let mut alice_ws = server.connect(&alice).await;
+    let mut bob_ws = server.connect(&bob).await;
+    let result_id = server
+        .scholars_mate(channel_id, (&alice, &mut alice_ws), (&bob, &mut bob_ws))
+        .await;
+    let stored = raw_id(result_id);
+
+    let (status, unknown) = server
+        .review(Snowflake::from_u64(987_654_321), &erin, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{unknown}");
+    let (status, hidden) = server
+        .call(
+            Method::PUT,
+            &format!("/channels/{channel_id}/overwrites/{}", erin.id),
+            &alice,
+            Some(json!({
+                "target_kind": "member",
+                "allow": 0,
+                "deny": Permissions::VIEW_CHANNEL.bits()
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{hidden}");
+    let (status, refused) = server.review(result_id, &erin, json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(
+        refused, unknown,
+        "a member who cannot see the channel learns nothing about the game"
+    );
+    for path in ["review", "review/status", "review/pgn"] {
+        let (status, _) = server
+            .get(&format!("/activities/results/{result_id}/{path}"), &erin)
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+    }
+    let (status, seen) = server
+        .get(&format!("/activities/results/{result_id}/review"), &frank)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{seen}");
+
+    let (status, direct) = server
+        .post("/dms", &alice, json!({ "recipient_ids": [frank.id] }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{direct}");
+    let dm_id = direct["id"].snowflake().expect("dm id");
+    let private = server
+        .archive_copy(result_id, stored + 1, dm_id, None)
+        .await;
+    for (account, expected) in [
+        (&frank, StatusCode::OK),
+        (&alice, StatusCode::OK),
+        (&bob, StatusCode::OK),
+        (&erin, StatusCode::FORBIDDEN),
+        (&dave, StatusCode::FORBIDDEN),
+    ] {
+        let (status, body) = server
+            .get(&format!("/activities/results/{private}/review"), account)
+            .await;
+        assert_eq!(status, expected, "{body}");
+    }
+    let (status, outside) = server.review(private, &dave, json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(outside, unknown);
+
+    let (status, left) = server
+        .call(
+            Method::DELETE,
+            &format!("/guilds/{guild_id}/members/me"),
+            &bob,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{left}");
+    let (status, seat) = server
+        .get(
+            &format!("/activities/results/{result_id}/review/status"),
+            &bob,
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a player keeps the review of the game: {seat}"
+    );
+
+    let waiting = server
+        .archive_copy(result_id, stored + 2, channel_id, Some(guild_id))
+        .await;
+    let (status, launched) = server.review(result_id, &alice, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{launched}");
+    let (status, queued) = server.review(waiting, &alice, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{queued}");
+    assert_eq!(queued["status"], "queued");
+    alice_ws.review_where(result_id, "running").await;
+    let (status, gone) = server
+        .call(
+            Method::DELETE,
+            "/users/@me",
+            &bob,
+            Some(json!({ "password": PASSWORD })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{gone}");
+    for erased in [result_id, waiting] {
+        assert_eq!(server.reviews_of(erased).await, 0);
+    }
+    for erased in [result_id, waiting] {
+        let settled = alice_ws.review_settled(erased).await;
+        assert_eq!(
+            settled["status"], "failed",
+            "an erased review never turns ready: {settled}"
+        );
+        assert_eq!(settled["error"], "interrupted");
+        assert_eq!(server.reviews_of(erased).await, 0);
+        let (status, state) = server
+            .get(&format!("/activities/results/{erased}/review"), &alice)
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(state, json!({ "progress": null, "report": null }));
+    }
+    assert!(
+        sent(&log, "position fen ") <= 7,
+        "the erased review waiting in line is never analysed"
+    );
+
+    let (status, asked) = server.review(private, &frank, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{asked}");
+    assert_eq!(asked["status"], "queued");
+    rcord_server::app::wind_down(&server.state, None).await;
     let _ = std::fs::remove_file(&log);
 }
