@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
+  import { trapDepth } from "../../lib/a11y";
   import { sendGameAction } from "../../lib/activities";
   import type { ActivitySession } from "../../lib/activityState";
   import type { Id } from "../../lib/api";
@@ -91,7 +92,7 @@
   }
 
   function onKey(event: KeyboardEvent): void {
-    if (!canAnswer || event.ctrlKey || event.metaKey || event.altKey) {
+    if (!canAnswer || trapDepth() > 0 || event.ctrlKey || event.metaKey || event.altKey) {
       return;
     }
     const target = event.target instanceof HTMLElement ? event.target : null;

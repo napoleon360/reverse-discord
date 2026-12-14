@@ -318,6 +318,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::online_alerts::routes())
         .merge(api::summaries::routes())
         .merge(api::chess_review::routes())
+        .merge(api::chess_exercises::routes())
         .merge(api::full_profile::routes())
         .merge(api::connections::routes())
         .merge(api::dms::routes())

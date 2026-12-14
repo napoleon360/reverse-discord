@@ -567,6 +567,7 @@
     stickers={message.stickers ?? []}
     forwarded={message.forwarded ?? null}
     place={interactive && !secret && !transient ? { dmId: message.dm_id } : null}
+    {secret}
     canReact={!official && !transient}
     canReply={interactive && !official && !transient}
     canPin={!official && !transient}

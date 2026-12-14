@@ -1,5 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
+  import "../../lib/games/chessPalette.css";
+  import { trapDepth } from "../../lib/a11y";
   import { idSegment, request } from "../../lib/api";
   import type { Id } from "../../lib/api";
   import { saveBlob } from "../../lib/download";
@@ -475,7 +477,7 @@
   }
 
   function onWindowKey(event: KeyboardEvent): void {
-    if (compact || root === null || editable(event.target) || event.ctrlKey || event.metaKey || event.altKey) {
+    if (compact || root === null || trapDepth() > 0 || editable(event.target) || event.ctrlKey || event.metaKey || event.altKey) {
       return;
     }
     const target = event.target as Node | null;
@@ -709,7 +711,7 @@
 {/snippet}
 
 <div
-  class="chess"
+  class="chess rcord-chess-palette"
   class:compact
   bind:this={root}
   data-board={$chessPrefs.theme}
@@ -1065,42 +1067,12 @@
 
 <style>
   .chess {
-    --rcord-board-light: #ebecd0;
-    --rcord-board-dark: #739552;
-    --rcord-board-last: rgba(255, 221, 51, 0.45);
-    --rcord-board-selected: rgba(255, 221, 51, 0.65);
-    --rcord-board-premove: rgba(214, 48, 49, 0.55);
-    --rcord-board-hint: rgba(20, 20, 20, 0.2);
-    --rcord-board-hint-pre: rgba(150, 20, 20, 0.35);
-    --rcord-board-check: rgba(230, 20, 20, 0.9);
-    --rcord-board-hover: rgba(255, 255, 255, 0.65);
-    --rcord-board-focus: #1d4ed8;
-    --rcord-mark-red: rgba(235, 97, 80, 0.82);
-    --rcord-mark-green: rgba(120, 180, 40, 0.82);
-    --rcord-mark-blue: rgba(60, 140, 220, 0.82);
-    --rcord-mark-yellow: rgba(240, 175, 0, 0.82);
-    --rcord-piece-white: #fbfaf7;
-    --rcord-piece-white-edge: #23211e;
-    --rcord-piece-black: #2c2a27;
-    --rcord-piece-black-edge: #0e0d0c;
-    --rcord-piece-black-detail: #d8d3ca;
-    --rcord-piece-shadow: rgba(0, 0, 0, 0.35);
     display: flex;
     flex: 1;
     gap: 12px;
     min-width: 0;
     min-height: 0;
     padding: 8px 12px 12px;
-  }
-  .chess[data-board="wood"] {
-    --rcord-board-light: #ecd3a8;
-    --rcord-board-dark: #a9784b;
-    --rcord-board-focus: #0f3d91;
-  }
-  .chess[data-board="slate"] {
-    --rcord-board-light: #d7dde3;
-    --rcord-board-dark: #6f8193;
-    --rcord-board-focus: #7c2d12;
   }
   .chess.compact {
     gap: 0;
@@ -1171,6 +1143,16 @@
     display: flex;
     align-items: center;
     min-height: 16px;
+  }
+  .taken:has(.mini) {
+    align-self: flex-start;
+    max-width: 100%;
+    padding: 1px 9px 1px 4px;
+    border-radius: var(--rcord-radius-pill);
+    background-color: var(--rcord-board-light);
+  }
+  .taken:has(.mini) .lead {
+    color: var(--rcord-review-ink-dark);
   }
   .mini {
     display: inline-block;

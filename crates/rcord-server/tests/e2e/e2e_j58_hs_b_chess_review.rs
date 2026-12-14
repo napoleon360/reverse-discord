@@ -21,7 +21,7 @@ use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 
 const SECRET: &str = "0123456789abcdef0123456789abcdef";
-const PASSWORD: &str = "j58 hs-b correct horse battery";
+pub(crate) const PASSWORD: &str = "j58 hs-b correct horse battery";
 const FRAME_TIMEOUT: Duration = Duration::from_secs(20);
 const QUIET: Duration = Duration::from_millis(400);
 const OP_DISPATCH: u64 = 0;
@@ -47,7 +47,7 @@ const SCHOLAR: [(&str, bool); 7] = [
     ("h5f7", true),
 ];
 
-trait JsonId {
+pub(crate) trait JsonId {
     fn snowflake(&self) -> Option<Snowflake>;
 }
 
@@ -57,19 +57,19 @@ impl JsonId for Value {
     }
 }
 
-struct TestServer {
+pub(crate) struct TestServer {
     http: String,
     gateway: String,
     client: Client,
-    state: AppState,
+    pub(crate) state: AppState,
 }
 
-struct Account {
-    token: String,
-    id: Snowflake,
+pub(crate) struct Account {
+    pub(crate) token: String,
+    pub(crate) id: Snowflake,
 }
 
-struct Peer {
+pub(crate) struct Peer {
     socket: GatewaySocket,
 }
 
@@ -95,7 +95,7 @@ fn test_config() -> Config {
     }
 }
 
-async fn spawn_server(engines: Option<BotService>) -> TestServer {
+pub(crate) async fn spawn_server(engines: Option<BotService>) -> TestServer {
     let config = test_config();
     let db = Db::connect(&config.database_url)
         .await
@@ -125,11 +125,11 @@ async fn spawn_server(engines: Option<BotService>) -> TestServer {
 }
 
 impl TestServer {
-    fn url(&self, path: &str) -> String {
+    pub(crate) fn url(&self, path: &str) -> String {
         format!("{}/api/v1{path}", self.http)
     }
 
-    async fn register(&self, username: &str) -> Account {
+    pub(crate) async fn register(&self, username: &str) -> Account {
         let response = self
             .client
             .post(self.url("/auth/register"))
@@ -145,7 +145,7 @@ impl TestServer {
         }
     }
 
-    async fn call(
+    pub(crate) async fn call(
         &self,
         method: Method,
         path: &str,
@@ -166,15 +166,20 @@ impl TestServer {
         (status, value)
     }
 
-    async fn get(&self, path: &str, account: &Account) -> (StatusCode, Value) {
+    pub(crate) async fn get(&self, path: &str, account: &Account) -> (StatusCode, Value) {
         self.call(Method::GET, path, account, None).await
     }
 
-    async fn post(&self, path: &str, account: &Account, body: Value) -> (StatusCode, Value) {
+    pub(crate) async fn post(
+        &self,
+        path: &str,
+        account: &Account,
+        body: Value,
+    ) -> (StatusCode, Value) {
         self.call(Method::POST, path, account, Some(body)).await
     }
 
-    async fn review(
+    pub(crate) async fn review(
         &self,
         result_id: Snowflake,
         account: &Account,
@@ -188,7 +193,11 @@ impl TestServer {
         .await
     }
 
-    async fn guild_channel(&self, owner: &Account, guests: &[&Account]) -> (Snowflake, Snowflake) {
+    pub(crate) async fn guild_channel(
+        &self,
+        owner: &Account,
+        guests: &[&Account],
+    ) -> (Snowflake, Snowflake) {
         let (status, guild) = self
             .post("/guilds", owner, json!({ "name": "Club d'échecs" }))
             .await;
@@ -219,7 +228,7 @@ impl TestServer {
         (guild_id, channel_id)
     }
 
-    async fn connect(&self, account: &Account) -> Peer {
+    pub(crate) async fn connect(&self, account: &Account) -> Peer {
         let (socket, _) = connect_async(&self.gateway).await.expect("gateway upgrade");
         let mut peer = Peer { socket };
         assert_eq!(peer.next_frame().await["op"], OP_HELLO);
@@ -229,7 +238,7 @@ impl TestServer {
         peer
     }
 
-    async fn scholars_mate(
+    pub(crate) async fn scholars_mate(
         &self,
         channel_id: Snowflake,
         white: (&Account, &mut Peer),
@@ -282,7 +291,7 @@ impl TestServer {
         black_ws.result_card(channel_id).await
     }
 
-    async fn archive_copy(
+    pub(crate) async fn archive_copy(
         &self,
         source: Snowflake,
         id: i64,
@@ -311,7 +320,7 @@ impl TestServer {
         Snowflake::from_u64(u64::try_from(id).expect("copy id"))
     }
 
-    async fn reviews_of(&self, result_id: Snowflake) -> i64 {
+    pub(crate) async fn reviews_of(&self, result_id: Snowflake) -> i64 {
         let (count,): (i64,) =
             sqlx::query_as("SELECT COUNT(*) FROM chess_game_reviews WHERE result_id = ?")
                 .bind(raw_id(result_id))
@@ -322,12 +331,12 @@ impl TestServer {
     }
 }
 
-fn raw_id(id: Snowflake) -> i64 {
+pub(crate) fn raw_id(id: Snowflake) -> i64 {
     i64::try_from(id.as_u64()).expect("snowflake")
 }
 
 impl Peer {
-    async fn next_frame(&mut self) -> Value {
+    pub(crate) async fn next_frame(&mut self) -> Value {
         loop {
             let message = tokio::time::timeout(FRAME_TIMEOUT, self.socket.next())
                 .await
@@ -340,7 +349,11 @@ impl Peer {
         }
     }
 
-    async fn dispatch_where(&mut self, event: &str, check: impl Fn(&Value) -> bool) -> Value {
+    pub(crate) async fn dispatch_where(
+        &mut self,
+        event: &str,
+        check: impl Fn(&Value) -> bool,
+    ) -> Value {
         loop {
             let frame = self.next_frame().await;
             if frame["op"] == OP_DISPATCH && frame["t"] == event && check(&frame["d"]) {
@@ -349,20 +362,20 @@ impl Peer {
         }
     }
 
-    async fn game_where(&mut self, check: impl Fn(&Value) -> bool) -> Value {
+    pub(crate) async fn game_where(&mut self, check: impl Fn(&Value) -> bool) -> Value {
         self.dispatch_where(GAME_STATE, |data| check(&data["game"]))
             .await["game"]
             .clone()
     }
 
-    async fn review_where(&mut self, result_id: Snowflake, status: &str) -> Value {
+    pub(crate) async fn review_where(&mut self, result_id: Snowflake, status: &str) -> Value {
         self.dispatch_where(REVIEW_UPDATE, |data| {
             data["result_id"].snowflake() == Some(result_id) && data["status"] == status
         })
         .await
     }
 
-    async fn review_settled(&mut self, result_id: Snowflake) -> Value {
+    pub(crate) async fn review_settled(&mut self, result_id: Snowflake) -> Value {
         self.dispatch_where(REVIEW_UPDATE, |data| {
             data["result_id"].snowflake() == Some(result_id)
                 && ["ready", "engine_unavailable", "failed"]
@@ -372,7 +385,7 @@ impl Peer {
         .await
     }
 
-    async fn quiet(&mut self, event: &str) -> bool {
+    pub(crate) async fn quiet(&mut self, event: &str) -> bool {
         let deadline = tokio::time::Instant::now() + QUIET;
         loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -393,7 +406,7 @@ impl Peer {
         }
     }
 
-    async fn send_op(&mut self, op: u64, data: Value) {
+    pub(crate) async fn send_op(&mut self, op: u64, data: Value) {
         let frame = json!({ "op": op, "d": data });
         self.socket
             .send(Message::Text(frame.to_string().into()))
@@ -401,7 +414,7 @@ impl Peer {
             .expect("gateway send");
     }
 
-    async fn act(&mut self, session_id: Snowflake, payload: Value) {
+    pub(crate) async fn act(&mut self, session_id: Snowflake, payload: Value) {
         self.send_op(
             OP_ACTIVITY_ACTION,
             json!({ "session_id": session_id, "payload": payload }),
@@ -409,7 +422,7 @@ impl Peer {
         .await;
     }
 
-    async fn result_card(&mut self, channel_id: Snowflake) -> Snowflake {
+    pub(crate) async fn result_card(&mut self, channel_id: Snowflake) -> Snowflake {
         let message = self
             .dispatch_where("MESSAGE_CREATE", |data| {
                 data["channel_id"].snowflake() == Some(channel_id)
@@ -577,7 +590,7 @@ fn double(mode: &str, log: &Path) -> EngineCommand {
         .env(LOG_VAR, log.display().to_string())
 }
 
-fn scratch_log(name: &str) -> PathBuf {
+pub(crate) fn scratch_log(name: &str) -> PathBuf {
     let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("j58hsb-{name}-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log);
@@ -592,7 +605,7 @@ fn sent(log: &Path, prefix: &str) -> usize {
         .count()
 }
 
-async fn engine(mode: &str, log: &Path) -> BotService {
+pub(crate) async fn engine(mode: &str, log: &Path) -> BotService {
     let found = Stockfish::probe(double(mode, log))
         .await
         .expect("the UCI double answers the handshake");

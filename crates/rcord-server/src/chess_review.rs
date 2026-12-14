@@ -8,6 +8,7 @@ use crate::activities::games::chess::review::{
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
+use rcord_db::repos::activity_results;
 use rcord_db::repos::chess_reviews::{self, Finished, Queued};
 use rcord_proto::chess_review::{
     ChessReport, ChessReviewProfile, ChessReviewProgress, ChessReviewStatus, ReviewEval,
@@ -662,6 +663,15 @@ async fn run(
             warn!(%error, %result_id, "a chess review could not be stored");
             abandon(&state, result_id, CHESS_REVIEW_ENGINE_FAILED).await;
             return;
+        }
+    }
+    if status == ChessReviewStatus::Ready {
+        match activity_results::get(&state.db.pool, result_id).await {
+            Ok(Some(result)) => {
+                crate::api::chess_exercises::remember(&state, &result, report, None).await;
+            }
+            Ok(None) => {}
+            Err(error) => warn!(%error, %result_id, "the reviewed game could not be read back"),
         }
     }
     let analyzed = report.analyzed_plies;

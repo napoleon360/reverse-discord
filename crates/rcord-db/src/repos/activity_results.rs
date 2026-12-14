@@ -55,3 +55,23 @@ pub async fn get(pool: &SqlitePool, result_id: Snowflake) -> sqlx::Result<Option
     .await?;
     Ok(row.map(map_result))
 }
+
+pub async fn latest_for_session(
+    pool: &SqlitePool,
+    session_id: Snowflake,
+    activity_id: &str,
+    match_no: Option<u32>,
+) -> sqlx::Result<Option<GameResult>> {
+    let row = sqlx::query_as::<_, ResultRow>(
+        "SELECT id, session_id, activity_id, channel_id, guild_id, summary, created_at
+         FROM activity_results WHERE session_id = ?1 AND activity_id = ?2
+           AND (?3 IS NULL OR json_extract(summary, '$.match') = ?3)
+         ORDER BY id DESC LIMIT 1",
+    )
+    .bind(raw(session_id))
+    .bind(activity_id)
+    .bind(match_no.map(i64::from))
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(map_result))
+}

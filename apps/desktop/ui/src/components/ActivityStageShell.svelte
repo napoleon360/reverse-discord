@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { trapDepth } from "../lib/a11y";
   import { onMount, untrack } from "svelte";
   import {
     describeActivityError,
@@ -309,7 +310,9 @@
   }
 
   function onEscape(event: KeyboardEvent): void {
-    screen.escape(event);
+    if (trapDepth() === 0) {
+      screen.escape(event);
+    }
   }
 
   $effect(() => {

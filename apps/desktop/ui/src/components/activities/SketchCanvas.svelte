@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from "svelte";
+  import { trapDepth } from "../../lib/a11y";
   import { SKETCH_BACKGROUNDS, SKETCH_FLUSH_MS, SketchInk, chunkStroke, packOps } from "../../lib/games/partyView";
   import { BOARD_COLORS, BOARD_HEIGHT, BOARD_WIDTH, POINTS_PER_STROKE, clampPoint, nextItemId, paintOp } from "../../lib/whiteboardModel";
   import type { Point, StrokeOp } from "../../lib/whiteboardModel";
@@ -215,7 +216,7 @@
   }
 
   function onKey(event: KeyboardEvent): void {
-    if (!canDraw || typingInField(event.target) || event.altKey) {
+    if (!canDraw || trapDepth() > 0 || typingInField(event.target) || event.altKey) {
       return;
     }
     const key = event.key.toLowerCase();

@@ -69,8 +69,6 @@ export function composerPlace(context: LauncherContext, channelId: Id, guildId: 
 
 export const ACTIVITY_CARDS_MAX = 3;
 
-const LINK = /rcord:\/\/activity\/(\d{1,20})(?![\w/])/g;
-const GAME_LINK = /rcord:\/\/game\/(\d{1,20})(?![\w/])/g;
 const HIDDEN = /```[\s\S]*?```|`[^`\n]+`|\|\|[\s\S]+?\|\|/g;
 
 export const activityLauncher = writable<ActivityPlace | null>(null);
@@ -79,37 +77,67 @@ export const activityStageLayout = writable<"focused" | "pip">("focused");
 export const activitySessions = writable<Record<Id, ActivitySession>>({});
 export const channelActivities = writable<Record<Id, ActivitySummary[]>>({});
 
-export function activityIdsIn(content: string): Id[] {
-  if (!content.includes("rcord://activity/")) {
+function linkedIds(content: string, kind: string): Id[] {
+  if (!content.includes(`rcord://${kind}/`)) {
     return [];
   }
   const found: Id[] = [];
-  for (const match of content.replace(HIDDEN, " ").matchAll(LINK)) {
+  for (const match of content.replace(HIDDEN, " ").matchAll(new RegExp(`rcord:\\/\\/${kind}\\/(\\d{1,20})(?![\\w/])`, "g"))) {
     const id = match[1];
     if (id !== undefined && !found.includes(id) && found.length < ACTIVITY_CARDS_MAX) {
       found.push(id);
     }
   }
   return found;
+}
+
+export function activityIdsIn(content: string): Id[] {
+  return linkedIds(content, "activity");
 }
 
 export function activityLinkOnly(content: string): boolean {
-  return /^rcord:\/\/(?:activity|game)\/\d{1,20}$/.test(content.trim());
+  return /^rcord:\/\/(?:activity|game|review)\/\d{1,20}$/.test(content.trim());
 }
 
 export function gameResultIdsIn(content: string): Id[] {
-  if (!content.includes("rcord://game/")) {
-    return [];
-  }
-  const found: Id[] = [];
-  for (const match of content.replace(HIDDEN, " ").matchAll(GAME_LINK)) {
-    const id = match[1];
-    if (id !== undefined && !found.includes(id) && found.length < ACTIVITY_CARDS_MAX) {
-      found.push(id);
-    }
-  }
-  return found;
+  return linkedIds(content, "game");
 }
+
+export function reviewIdsIn(content: string): Id[] {
+  return linkedIds(content, "review");
+}
+
+export type ChessReviewTarget = { kind: "review"; resultId: Id; ply: number | null } | { kind: "exercises" };
+
+const REVIEW_KEY = "rcord.chess.review";
+
+function storedReview(): ChessReviewTarget | null {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(REVIEW_KEY) ?? "null") as Record<string, unknown> | null;
+    if (raw?.kind === "exercises") {
+      return { kind: "exercises" };
+    }
+    return raw?.kind === "review" && typeof raw.resultId === "string" && /^\d{1,20}$/.test(raw.resultId)
+      ? { kind: "review", resultId: raw.resultId, ply: typeof raw.ply === "number" ? raw.ply : null }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export const chessReview = writable<ChessReviewTarget | null>(storedReview());
+
+chessReview.subscribe((target) => {
+  try {
+    if (target === null) {
+      sessionStorage.removeItem(REVIEW_KEY);
+    } else {
+      sessionStorage.setItem(REVIEW_KEY, JSON.stringify(target));
+    }
+  } catch {
+    return;
+  }
+});
 
 export function activityLinkOf(url: string): Id | null {
   return /^rcord:\/\/activity\/(\d{1,20})\/?$/.exec(url.trim())?.[1] ?? null;

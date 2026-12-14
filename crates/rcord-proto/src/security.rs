@@ -329,6 +329,25 @@ pub struct DataExport {
     pub library_gifs: Vec<ExportedLibraryGif>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scheduled_messages: Vec<ExportedScheduledMessage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chess_exercises: Vec<ExportedChessExercise>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedChessExercise {
+    pub result_id: crate::ids::Snowflake,
+    pub ply: u32,
+    pub fen: String,
+    pub played_san: String,
+    pub class: crate::chess_review::MoveClass,
+    pub attempts: u32,
+    pub successes: u32,
+    pub streak: u32,
+    pub due_at: i64,
+    #[serde(default)]
+    pub last_attempt_at: Option<i64>,
+    pub dismissed: bool,
+    pub created_at: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

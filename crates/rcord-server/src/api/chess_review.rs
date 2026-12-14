@@ -6,17 +6,19 @@ use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use rcord_db::repos::{activity_results, chess_reviews};
 use rcord_proto::activity::{GameResult, CHESS_ACTIVITY};
 use rcord_proto::chess_review::{
-    ChessReport, ChessReviewPgn, ChessReviewProgress, ChessReviewRequest, ChessReviewState,
+    ChessReport, ChessResultTarget, ChessReviewCard, ChessReviewCardOpening, ChessReviewCardPlayer,
+    ChessReviewPgn, ChessReviewProgress, ChessReviewRequest, ChessReviewState,
     CHESS_REVIEW_UNAVAILABLE, CHESS_REVIEW_UNAVAILABLE_CODE,
 };
 use rcord_proto::ids::{Snowflake, UserId};
 use rcord_proto::ProtoError;
+use serde::Deserialize;
 use std::time::Duration;
 
 pub const LAUNCH_LIMIT: u32 = 10;
@@ -33,6 +35,8 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/activities/results/{result_id}/review/status", get(status))
         .route("/activities/results/{result_id}/review/pgn", get(pgn))
+        .route("/activities/results/{result_id}/review/card", get(card))
+        .route("/activities/{session_id}/result", get(session_result))
         .layer(DefaultBodyLimit::max(BODY_MAX))
 }
 
@@ -136,6 +140,9 @@ pub async fn read(
     let progress = progress_of(&state, result.result_id, user.id).await?;
     let mut report = report_of(&state, result.result_id).await?;
     if let Some(report) = report.as_mut() {
+        if seated(&result, user.id) {
+            super::chess_exercises::remember(&state, &result, report, Some(user.id)).await;
+        }
         with_current_names(&state, &result, report).await;
     }
     Ok(Json(ChessReviewState { progress, report }))
@@ -165,5 +172,78 @@ pub async fn pgn(
     let parts = chess::pgn_parts(&result.summary, &names).ok_or(AppError::NotFound)?;
     Ok(Json(ChessReviewPgn {
         pgn: annotated_pgn(&parts.headers, &report),
+    }))
+}
+
+pub async fn card(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(result_id): Path<u64>,
+) -> AppResult<Json<ChessReviewCard>> {
+    read_throttle(&state, user.id)?;
+    let result = reachable(&state, result_id, user.id).await?;
+    if result.activity_id != CHESS_ACTIVITY {
+        return Err(unreviewable());
+    }
+    let names = player_names(&state, &result.summary).await;
+    let parts = chess::pgn_parts(&result.summary, &names).ok_or_else(unreviewable)?;
+    let facts = chess_reviews::card_facts(&state.db.pool, result.result_id).await?;
+    let played = u32::try_from(parts.moves.len()).unwrap_or(u32::MAX);
+    let (status, opening, white, black, total) = match facts {
+        Some(facts) => (
+            Some(facts.status),
+            facts
+                .eco
+                .zip(facts.opening)
+                .map(|(eco, name)| ChessReviewCardOpening { eco, name }),
+            facts.white_accuracy,
+            facts.black_accuracy,
+            facts.total_plies,
+        ),
+        None => (None, None, None, None, played),
+    };
+    Ok(Json(ChessReviewCard {
+        result_id: result.result_id,
+        status,
+        white: ChessReviewCardPlayer {
+            name: parts.headers.white,
+            accuracy: white,
+        },
+        black: ChessReviewCardPlayer {
+            name: parts.headers.black,
+            accuracy: black,
+        },
+        opening,
+        total_plies: total,
+    }))
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct SessionResultQuery {
+    #[serde(default, rename = "match")]
+    pub match_no: Option<u32>,
+}
+
+pub async fn session_result(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(session_id): Path<u64>,
+    Query(query): Query<SessionResultQuery>,
+) -> AppResult<Json<ChessResultTarget>> {
+    read_throttle(&state, user.id)?;
+    let Some(result) = activity_results::latest_for_session(
+        &state.db.pool,
+        Snowflake::from_u64(session_id),
+        CHESS_ACTIVITY,
+        query.match_no,
+    )
+    .await?
+    else {
+        return Ok(Json(ChessResultTarget::default()));
+    };
+    let allowed =
+        seated(&result, user.id) || sees(&state, result.channel_id, result.guild_id, user.id).await;
+    Ok(Json(ChessResultTarget {
+        result_id: allowed.then_some(result.result_id),
     }))
 }

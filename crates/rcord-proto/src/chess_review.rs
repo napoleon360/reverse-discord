@@ -452,6 +452,102 @@ pub struct ChessReport {
     pub plies: Vec<ReviewPly>,
 }
 
+pub const CHESS_EXERCISES_KEPT: usize = 500;
+pub const CHESS_EXERCISES_LISTED: usize = 200;
+pub const CHESS_EXERCISE_MASTERED_STREAK: u32 = 4;
+pub const CHESS_EXERCISE_INTERVALS_SECS: [i64; 4] = [86_400, 259_200, 604_800, 1_814_400];
+pub const CHESS_EXERCISE_HINTED_SECS: i64 = 86_400;
+pub const CHESS_EXERCISE_CLASSES: [MoveClass; 3] =
+    [MoveClass::Mistake, MoveClass::Miss, MoveClass::Blunder];
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChessResultTarget {
+    #[serde(default)]
+    pub result_id: Option<Snowflake>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChessReviewCardPlayer {
+    pub name: String,
+    #[serde(default)]
+    pub accuracy: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChessReviewCardOpening {
+    pub eco: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChessReviewCard {
+    pub result_id: Snowflake,
+    #[serde(default)]
+    pub status: Option<ChessReviewStatus>,
+    pub white: ChessReviewCardPlayer,
+    pub black: ChessReviewCardPlayer,
+    #[serde(default)]
+    pub opening: Option<ChessReviewCardOpening>,
+    pub total_plies: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChessExercise {
+    pub result_id: Snowflake,
+    pub ply: u32,
+    pub move_number: u32,
+    pub side: ReviewSide,
+    pub fen: String,
+    pub played_uci: String,
+    pub played_san: String,
+    pub class: MoveClass,
+    pub lines: Vec<ReviewLine>,
+    pub opponent: String,
+    #[serde(default)]
+    pub opening: Option<String>,
+    pub attempts: u32,
+    pub successes: u32,
+    pub streak: u32,
+    pub mastered: bool,
+    pub due_at: i64,
+    #[serde(default)]
+    pub last_attempt_at: Option<i64>,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ChessExerciseList {
+    pub exercises: Vec<ChessExercise>,
+    pub total: u32,
+    pub due: u32,
+    pub mastered: u32,
+    pub now: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChessExerciseAttempt {
+    pub solved: bool,
+    #[serde(default)]
+    pub hinted: bool,
+}
+
+pub const fn exercise_schedule(streak: u32, attempt: ChessExerciseAttempt, now: i64) -> (u32, i64) {
+    if !attempt.solved {
+        return (0, now);
+    }
+    if attempt.hinted {
+        return (streak, now + CHESS_EXERCISE_HINTED_SECS);
+    }
+    let next = if streak >= CHESS_EXERCISE_MASTERED_STREAK {
+        CHESS_EXERCISE_MASTERED_STREAK
+    } else {
+        streak + 1
+    };
+    let index = (next - 1) as usize;
+    (next, now + CHESS_EXERCISE_INTERVALS_SECS[index])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -488,6 +584,33 @@ mod tests {
         assert_eq!(deep.profile, ChessReviewProfile::Deep);
         assert!(serde_json::from_str::<ChessReviewRequest>(r#"{"depth":40}"#).is_err());
         assert!(serde_json::from_str::<ChessReviewRequest>(r#"{"profile":"max"}"#).is_err());
+    }
+
+    #[test]
+    fn exercises_space_out_on_success_and_come_back_at_once_on_failure() {
+        let solved = ChessExerciseAttempt {
+            solved: true,
+            hinted: false,
+        };
+        assert_eq!(exercise_schedule(0, solved, 100), (1, 100 + 86_400));
+        assert_eq!(exercise_schedule(1, solved, 100), (2, 100 + 259_200));
+        assert_eq!(exercise_schedule(3, solved, 100), (4, 100 + 1_814_400));
+        assert_eq!(exercise_schedule(4, solved, 100), (4, 100 + 1_814_400));
+        let hinted = ChessExerciseAttempt {
+            solved: true,
+            hinted: true,
+        };
+        assert_eq!(exercise_schedule(2, hinted, 100), (2, 100 + 86_400));
+        let failed = ChessExerciseAttempt {
+            solved: false,
+            hinted: true,
+        };
+        assert_eq!(exercise_schedule(3, failed, 100), (0, 100));
+        assert!(
+            serde_json::from_str::<ChessExerciseAttempt>(r#"{"solved":true,"streak":4}"#).is_err()
+        );
+        let target: ChessResultTarget = serde_json::from_str("{}").expect("empty target");
+        assert_eq!(target.result_id, None);
     }
 
     #[test]

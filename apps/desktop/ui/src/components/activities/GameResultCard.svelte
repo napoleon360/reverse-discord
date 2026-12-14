@@ -2,7 +2,7 @@
   import { get } from "svelte/store";
   import type { GameRecord } from "../../lib/games/gameSync";
   import { launchActivity, openActivity, sendGameAction } from "../../lib/activities";
-  import { activitySessions, channelActivities } from "../../lib/activityState";
+  import { activitySessions, channelActivities, chessReview } from "../../lib/activityState";
   import { idSegment, request } from "../../lib/api";
   import type { Id } from "../../lib/api";
   import { saveBlob } from "../../lib/download";
@@ -615,8 +615,7 @@
             · {timeControlLabel(summary.base, summary.increment)} ({timeControlFamily(summary.base, summary.increment)})
           {/if}
           {#if summary.kind === "chess"}
-            {@const moves = Math.ceil(summary.moves / 2)}
-            · {moves} coup{moves > 1 ? "s" : ""} dans la dernière manche
+            · {summary.moves} coup{summary.moves > 1 ? "s" : ""} dans la dernière manche
           {:else}
             · {summary.moves} jeton{summary.moves > 1 ? "s" : ""} dans la dernière manche
           {/if}
@@ -658,6 +657,11 @@
         </button>
       {:else}
         {@render replayButton()}
+      {/if}
+      {#if summary.kind === "chess" && summary.pgn !== null}
+        <button type="button" class="button-quiet ui-compact" data-testid="game-result-review" onclick={() => chessReview.set({ kind: "review", resultId, ply: null })}>
+          <Icon name="graduation" size={14} /> Bilan
+        </button>
       {/if}
       {#if summary.pgn !== null}
         <button type="button" class="button-quiet ui-compact" data-testid="game-result-pgn" onclick={() => download(summary)}>

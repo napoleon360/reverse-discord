@@ -14,7 +14,7 @@
   import type { GuildEmojis } from "../lib/emoji";
   import { minuteClock } from "../lib/clock";
   import { OFFICIAL_AVATAR, avatarSource, formatTime, initials, localeTag } from "../lib/format";
-  import { activityIdsIn, activityLinkOnly, gameResultIdsIn } from "../lib/activityState";
+  import { activityIdsIn, activityLinkOnly, gameResultIdsIn, reviewIdsIn } from "../lib/activityState";
   import { inviteCodeOf, inviteCodesIn } from "../lib/invites";
   import { messageLinkTarget } from "../lib/messageLinks";
   import { PLAIN_CONTEXT, parseMessage, plainExcerpt, veiledBlocks } from "../lib/markdown";
@@ -106,6 +106,7 @@
     canModerate?: boolean;
     veiled?: boolean;
     superGuildId?: Id | null;
+    secret?: boolean;
   };
 
   type CustomReaction = { id: Id; name: string; animated: boolean };
@@ -196,6 +197,7 @@
     canModerate = false,
     veiled = false,
     superGuildId = null,
+    secret = false,
   }: Props = $props();
 
   let unveiled = $state(false);
@@ -306,6 +308,7 @@
   const inviteCodes = $derived(inviteCodesIn(content, getBaseUrl()));
   const activityIds = $derived(activityIdsIn(content));
   const gameResultIds = $derived(gameResultIdsIn(content));
+  const reviewIds = $derived(secret ? [] : reviewIdsIn(content));
   const previewLinks = $derived(
     inviteCodes.length === 0
       ? parsed.links
@@ -766,7 +769,7 @@
             {/if}
           </div>
         {/if}
-        {#if !hidden && parsed.blocks.length > 0 && !(activityIds.length + gameResultIds.length > 0 && activityLinkOnly(content))}
+        {#if !hidden && parsed.blocks.length > 0 && !(activityIds.length + gameResultIds.length + reviewIds.length > 0 && activityLinkOnly(content))}
           <div class="content" class:jumbo={parsed.emojiOnly}>{@render blockList(parsed.blocks)}</div>
         {/if}
         {#if stickers.length > 0 && !hidden}
@@ -830,6 +833,16 @@
             {/each}
           {:catch}
             <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Résultat de partie indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+          {/await}
+        {/if}
+
+        {#if reviewIds.length > 0 && !hidden}
+          {#await import("./activities/review/ReviewShareCard.svelte") then loaded}
+            {#each reviewIds as resultId (resultId)}
+              <loaded.default {resultId} />
+            {/each}
+          {:catch}
+            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Bilan de partie indisponible hors ligne : reconnectez-vous puis réessayez.</p>
           {/await}
         {/if}
 

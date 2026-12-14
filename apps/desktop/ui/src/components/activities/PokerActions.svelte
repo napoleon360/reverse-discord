@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
+  import { trapDepth } from "../../lib/a11y";
   import type { Legal, PokerHand, PokerSeat } from "../../lib/games/pokerView";
   import {
     aggressiveLabel,
@@ -118,7 +119,7 @@
   }
 
   function onKey(event: KeyboardEvent): void {
-    if (!myTurn || legal === null || event.ctrlKey || event.metaKey || event.altKey || event.repeat || event.defaultPrevented) {
+    if (!myTurn || legal === null || trapDepth() > 0 || event.ctrlKey || event.metaKey || event.altKey || event.repeat || event.defaultPrevented) {
       return;
     }
     const target = event.target instanceof HTMLElement ? event.target : null;

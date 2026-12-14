@@ -25,7 +25,7 @@
     whiteboardPanel,
     voiceTools,
   } from "./lib/panels";
-  import { activityLauncher, activityStage } from "./lib/activityState";
+  import { activityLauncher, activityStage, chessReview } from "./lib/activityState";
   import { scheduledLoad, scheduledMessages, scheduledPanel } from "./lib/scheduledState";
   import { readMemberListHidden, storeMemberListHidden } from "./lib/layoutPrefs";
   import { missedAnchor, summarizedChannel } from "./lib/summaryRules";
@@ -927,6 +927,16 @@
     {/if}
   {:catch}
     {@render loadFailure(() => (inviteOpen = false))}
+  {/await}
+{/if}
+
+{#if $chessReview !== null && !signedOut}
+  {#await import("./components/activities/review/ChessReview.svelte") then loaded}
+    {#if $chessReview !== null}
+      <loaded.default target={$chessReview} onclose={() => chessReview.set(null)} />
+    {/if}
+  {:catch}
+    {@render loadFailure(() => chessReview.set(null))}
   {/await}
 {/if}
 

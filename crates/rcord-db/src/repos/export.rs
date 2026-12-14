@@ -494,5 +494,6 @@ pub async fn head(
                 },
             )
             .collect(),
+        chess_exercises: super::chess_exercises::exported(pool, user_id).await?,
     }))
 }

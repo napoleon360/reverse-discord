@@ -132,6 +132,7 @@ async fn write_all(
         onboarding_answers,
         library_gifs,
         scheduled_messages,
+        chess_exercises,
     } = head;
     out.raw("{\"format\":");
     out.value(&format)?;
@@ -181,6 +182,9 @@ async fn write_all(
     }
     if !scheduled_messages.is_empty() {
         out.field("scheduled_messages", &scheduled_messages)?;
+    }
+    if !chess_exercises.is_empty() {
+        out.field("chess_exercises", &chess_exercises)?;
     }
     out.raw("}");
     out.flush().await

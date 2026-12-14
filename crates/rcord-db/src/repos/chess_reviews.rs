@@ -217,3 +217,47 @@ pub async fn report(pool: &SqlitePool, result_id: Snowflake) -> sqlx::Result<Opt
     .await?;
     Ok(row.and_then(|(report,)| report))
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CardFacts {
+    pub status: ChessReviewStatus,
+    pub eco: Option<String>,
+    pub opening: Option<String>,
+    pub white_accuracy: Option<f64>,
+    pub black_accuracy: Option<f64>,
+    pub total_plies: u32,
+}
+
+type CardRow = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<f64>,
+    Option<f64>,
+    i64,
+);
+
+pub async fn card_facts(
+    pool: &SqlitePool,
+    result_id: Snowflake,
+) -> sqlx::Result<Option<CardFacts>> {
+    let row = sqlx::query_as::<_, CardRow>(
+        "SELECT status, eco, opening, white_accuracy, black_accuracy, total_plies
+         FROM chess_game_reviews WHERE result_id = ?",
+    )
+    .bind(raw(result_id))
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.and_then(
+        |(status, eco, opening, white_accuracy, black_accuracy, total)| {
+            Some(CardFacts {
+                status: ChessReviewStatus::parse(&status)?,
+                eco,
+                opening,
+                white_accuracy,
+                black_accuracy,
+                total_plies: unsigned(total),
+            })
+        },
+    ))
+}

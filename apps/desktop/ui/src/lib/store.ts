@@ -619,6 +619,8 @@ export const CODE_FAILURES: Readonly<Record<number, string>> = {
   40141: "Les Super Réactions ne sont pas disponibles ici",
   40142: "Les conversations secrètes ne sont jamais résumées",
   40143: "L'IA de l'instance n'est pas configurée : les résumés sont indisponibles",
+  40144: "Cette partie ne peut pas être analysée",
+  40145: "File d'analyse pleine : réessayez dans quelques minutes",
   40056: "Nom réservé à rcord : choisissez-en un autre",
   40057: "Le Panneau Admin exige la double authentification",
   40058: "Confirmation par mot de passe ou code requise",

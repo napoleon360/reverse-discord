@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { sendGameAction } from "../../lib/activities";
+  import { chessReview } from "../../lib/activityState";
   import type { ActivitySession } from "../../lib/activityState";
+  import { sessionResult } from "../../lib/games/chessReviewApi";
   import type { Id } from "../../lib/api";
   import { displayName } from "../../lib/format";
   import { gameMuted, playGameSound, setGameMuted, unlockGameAudio } from "../../lib/games/gameSounds";
@@ -33,7 +35,12 @@
   let notice = $state<string | null>(null);
   let announcement = $state("");
   const OUTCOME_DELAY_MS = 700;
+  const REVIEW_LOOKUPS = 5;
+  const REVIEW_LOOKUP_MS = 1_000;
   let phaseKey: string | null = null;
+  let reviewId = $state<Id | null>(null);
+  let reviewLookup = $state<"idle" | "searching" | "missing">("idle");
+  let reviewKey: string | null = null;
 
   const record = $derived($gameRecords[session.session_id] ?? null);
   const view = $derived(record?.view ?? null);
@@ -63,6 +70,48 @@
   const nextRoundMs = $derived(
     record === null || view?.next_round_ms === null ? null : countdown(view?.next_round_ms, record, now, true),
   );
+
+  $effect(() => {
+    const over = view !== null && view.kind === "chess" && view.phase === "match_over" && view.options.announce;
+    const key = over && view !== null ? `${session.session_id}:${view.match}` : null;
+    untrack(() => {
+      if (key === reviewKey) {
+        return;
+      }
+      reviewKey = key;
+      reviewId = null;
+      reviewLookup = "idle";
+      if (key !== null && view !== null) {
+        void findReview(key, view.match);
+      }
+    });
+  });
+
+  async function findReview(key: string, match: number): Promise<void> {
+    reviewLookup = "searching";
+    for (let attempt = 0; attempt < REVIEW_LOOKUPS; attempt += 1) {
+      try {
+        const found = await sessionResult(session.session_id, match);
+        if (reviewKey !== key) {
+          return;
+        }
+        if (found !== null) {
+          reviewId = found;
+          reviewLookup = "idle";
+          return;
+        }
+      } catch {
+        if (reviewKey !== key) {
+          return;
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, REVIEW_LOOKUP_MS));
+      if (reviewKey !== key) {
+        return;
+      }
+    }
+    reviewLookup = "missing";
+  }
 
   function nameOf(userId: Id | null): string {
     if (userId === null) {
@@ -352,6 +401,32 @@
                     {theirs ? "Accepter la revanche" : "Revanche"}
                   </button>
                 {/if}
+              {/if}
+              {#if view.kind === "chess" && view.options.announce}
+                <button
+                  type="button"
+                  class="button-quiet ui-compact"
+                  disabled={reviewId === null}
+                  data-testid="game-review"
+                  onclick={() => {
+                    if (reviewId !== null) {
+                      chessReview.set({ kind: "review", resultId: reviewId, ply: null });
+                    }
+                  }}
+                >
+                  <Icon name="graduation" size={14} />
+                  {view.series_rounds > 1 ? "Bilan de la dernière manche" : "Bilan de la partie"}
+                </button>
+                {#if reviewLookup === "missing"}
+                  <span class="ui-hint" data-testid="game-review-missing">Bilan indisponible : la partie n'a pas été archivée.</span>
+                {/if}
+                {#if view.you !== null}
+                  <button type="button" class="button-quiet ui-compact" data-testid="game-exercises" onclick={() => chessReview.set({ kind: "exercises" })}>
+                    Mes exercices
+                  </button>
+                {/if}
+              {:else if view.kind === "chess"}
+                <span class="ui-hint" data-testid="game-review-unpublished">Partie non publiée dans le salon : pas de bilan.</span>
               {/if}
               {#if hosting}
                 <button

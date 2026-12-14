@@ -852,6 +852,7 @@ pub async fn delete_account(
         "UPDATE announcement_publications SET published_by = NULL WHERE published_by = ?1",
         "UPDATE guild_stickers SET creator_id = NULL WHERE creator_id = ?1",
         "UPDATE message_forwards SET source_author_id = NULL, author_name = '' WHERE source_author_id = ?1",
+        "DELETE FROM chess_exercises WHERE user_id = ?1",
         "DELETE FROM chess_game_reviews
          WHERE result_id IN (
              SELECT r.id FROM activity_results r

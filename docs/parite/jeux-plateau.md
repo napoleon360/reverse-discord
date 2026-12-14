@@ -9,6 +9,7 @@ Fiche de référence construite avant l’intégration, à partir de la document
 - FIDE : Laws of Chess, `https://handbook.fide.com/chapter/E012023` (articles 3.7, 3.8, 5.2.2, 6.9, 9.2, 9.3, 9.6).
 - Validation du générateur : `https://www.chessprogramming.org/Perft_Results`.
 - Salle d’attente (J58-HS-a) : `https://docs.discord.com/developers/activities/design-patterns` (consignes de jeu courtes, invitation quand il manque un adversaire, clavier sans piège, Échap ferme une fenêtre de l’Activité, couleurs contrastées jamais seules, zone sûre sur téléphone ; ni préréglage ni état « prêt » dans la page) ; Gartic Phone sépare « Presets » et « Custom settings » dans sa salle d’attente (`https://medium.com/gartic/unlocking-gartic-phone-how-to-fully-customize-your-gartic-phone-match-3c3d67f418de`).
+- Bilan de partie (J58-HS-c) : `support.chess.com/en/articles/8584089-what-is-game-review` (bouton « Game Review » de la fenêtre de fin, graphe, précision, classes, « Retry », bulles « Show … », réglages « Show Arrows », « Highlight Key Moves », « Show Move Classification On Board », « Autoplay Show Moves », « Delay Between Moves »), `www.chess.com/terms/game-review` (entrée par la liste des coups et l’archive, clic sur le graphe, note par phase, « Show Moves », « Retry » avec retour immédiat), `www.chess.com/news/view/game-review-design-update` (coach en haut, meilleure suite après chaque coup, flèche verte de suggestion), Lichess `lichess.org/page/blind-mode-changelog` (F retourne le plateau dans toutes les vues), `lichess.org/blog/WFvLpiQAACMA8e9D/learn-from-your-mistakes` (« Learn from your mistakes » : après l’analyse par ordinateur, chercher un meilleur coup à chaque erreur de sa partie, solution sur demande ; ni révision d’une partie à l’autre ni rappel, demandés dans le forum `lichess.org/forum/lichess-feedback/create-learn-from-your-mistakes-across-all-games`).
 - Puissance 4 : règles Hasbro (`instructions.hasbro.com`, notices A5640 et 01081), `https://en.wikipedia.org/wiki/Connect_Four`, pendules de Board Game Arena (`en.doc.boardgamearena.com/Game_clock`).
 
 ## 1. Points d’entrée et accès
@@ -115,7 +116,7 @@ Fiche de référence construite avant l’intégration, à partir de la document
 | 8.4 | Pièces prises et avantage matériel (P=1, C/F=3, T=5, D=9) | identique | identique |
 | 8.5 | Téléchargement du PGN avec en-têtes et temps de pendule | « Copier le PGN » et « Télécharger le PGN » : Event, Site, Date, Round, White, Black, Result, TimeControl, Termination, et `[%clk]` | identique |
 | 8.6 | Copie du FEN | « Copier le FEN » de la position affichée (directe ou inspectée) | identique |
-| 8.7 | Analyse par moteur après la partie | bilan calculé par le serveur depuis J58-HS-b (Stockfish externe en MultiPV, précision, dix classes, explications, PGN annoté ; `rest-api.md`, « Bilan de partie d’échecs ») ; pas encore d’écran | non fait côté interface : l’écran du bilan vient en J58-HS-c |
+| 8.7 | Analyse par moteur après la partie | bilan calculé par le serveur (J58-HS-b) et écran « Bilan de la partie » ouvert depuis l’écran de fin et la carte du salon (J58-HS-c, détail en section 13) | identique |
 | 8.8 | Classement Elo, parties classées | absent | adapté à rcord : instance auto-hébergée sans classement global |
 
 ## 9. Échecs — plateau et ergonomie
@@ -177,3 +178,36 @@ Sources ajoutées : `support.chess.com/en/articles/8614091` (jouer contre les bo
 | 12.8 | Pied d’action | récapitulatif (« 10 min + 0 s (Rapide) · Partie unique · à deux joueurs ») et bouton principal fixés en bas, raison du blocage affichée à côté | identique |
 | 12.9 | Mobile 390×844 | cartes empilées, pied fixe, cibles de 44 px | identique |
 | 12.10 | Contrôles du navigateur | aucun `select`, case à cocher, bouton radio ni champ numérique natif dans les jeux, le lanceur et la scène | adapté à rcord : composants de la charte, mêmes dans les six thèmes |
+
+## 13. Bilan de partie d’échecs (J58-HS-c)
+
+| # | Référence | rcord | Marque |
+| --- | --- | --- | --- |
+| 13.1 | Chess.com : bouton « Game Review » dans la fenêtre de fin | « Bilan de la partie » sur l’écran de fin (« Bilan de la dernière manche » dans une série), actif dès que la manche est archivée | identique |
+| 13.2 | Chess.com : entrée depuis la liste des coups et l’archive | « Bilan » sur la carte de score du salon ou de la conversation, et carte « rcord://review/… » partagée | adapté à rcord : la carte de score tient lieu d’archive |
+| 13.3 | Analyse rapide puis complète | lancement automatique en profil rapide, texte « Analyse Stockfish en cours : coup N / M » (« coup 1 / 18 » au début de la partie du scénario) et barre de progression en direct | identique |
+| 13.4 | Moteur absent ou analyse partielle | message propre « Stockfish n'est pas installé sur ce serveur… », avertissement de bilan partiel, erreurs 403, 429, 503, 40144, 40145 et hors ligne avec « Réessayer » | adapté à rcord : moteur facultatif sur une instance auto-hébergée |
+| 13.5 | Barre d’évaluation | verticale (horizontale sur téléphone), animée, valeur chiffrée (« -9.0 » après la gaffe du scénario, « M3 » pour un mat), retournée avec le plateau, annoncée en texte | identique |
+| 13.6 | « Show Move Classification On Board » | badge SVG de la classe sur la case d’arrivée, icône, signe (`!!`, `!`, `?!`, `?`, `??`) et nom accessible, jamais la couleur seule | identique |
+| 13.7 | « Show Arrows » : meilleur coup, visualisations du coach | flèche émeraude du meilleur coup, flèche du coup joué, flèche de la menace, chacune basculable et mémorisée sur l’appareil | identique |
+| 13.8 | Pièces prises et avantage matériel | pièces prises et avantage (« +9 » après la prise de la Dame dans le scénario) dans le bandeau de chaque joueur | identique |
+| 13.9 | Sons en avançant dans la partie | sons `chess.move`, `chess.capture`, `chess.castle`, `chess.check`, `chess.promote` en avançant, selon les préférences audio | identique |
+| 13.10 | Précision, « Game Rating » par joueur | face-à-face Blancs contre Noirs : avatars, jauge de précision, performance estimée avec sa confiance, ACPL | identique |
+| 13.11 | Note par phase | tableau Ouverture, Milieu de jeu, Finale, avec pastille et pourcentage par camp | identique |
+| 13.12 | Décompte des classes | dix classes par camp, chaque compte annoncé « Gaffes des Blancs : 1, aller au coup » ; un clic saute au coup suivant de la classe | identique |
+| 13.13 | Graphe d’évaluation cliquable | courbe SVG : marqueurs des coups notables, ligne du coup courant, infobulle au survol et au focus, clic et clavier pour sauter | identique |
+| 13.14 | Bulle du coach | carte du coach : ouverture ECO, badge, explication en français | adapté à rcord : texte sans avatar ni voix (pas de synthèse vocale embarquée) |
+| 13.15 | « Show Moves », meilleure suite | « Voir la suite » joue la ligne du moteur coup par coup, bandeau « Variante suggérée », « Revenir à la partie » | identique |
+| 13.16 | « Retry » | « Réessayer ce coup » sur imprécision, erreur, occasion manquée et gaffe : solution masquée, position avant l’erreur, indices progressifs (la pièce puis la solution), « Bravo, c'est le meilleur coup ! » ou « Presque, réessayez » | identique |
+| 13.17 | Analyse libre | exploration au clic ou au clavier avec validation des coups légaux, fil d’Ariane, retour instantané | identique |
+| 13.18 | Moments clés guidés | visite « Moments clés (1/6) » sur la partie du scénario, « Moment précédent », « Moment suivant », Échap pour en sortir | identique |
+| 13.19 | Liste des coups annotée | deux colonnes Blancs et Noirs avec badges, défilement automatique vers le coup courant | identique |
+| 13.20 | Raccourcis | ↑ et Origine, ←, Espace (lecture automatique), →, ↓ et Fin, F (retourner, comme Lichess) | identique |
+| 13.21 | Export | copier ou télécharger le PGN annoté | identique |
+| 13.22 | Partage du bilan | « Partager le bilan dans le salon » : carte avec les précisions, l’ouverture et le lien, après confirmation et contrôle du droit d’écrire ; jamais dans une conversation secrète | adapté à rcord : partage dans la discussion où la partie a eu lieu |
+| 13.23 | Limites d’usage | aucun quota par jour ; dix lancements d’analyse par dix minutes et file d’analyse bornée | adapté à rcord : instance auto-hébergée sans abonnement |
+| 13.24 | « Highlight Key Moves For », avatar et voix du coach, recommandations de cours, « Skills » | absents | adapté à rcord : pas de catalogue de cours ni de synthèse vocale ; les moments clés couvrent les deux camps |
+| 13.25 | Analyse approfondie (« Deep », « Maximum ») | profil `deep` accepté par l’API, sans bouton dans l’écran | non fait : le profil rapide suffit au bilan ; bouton inscrit en section 11 d’`ETAT_PROJET.md` |
+| 13.26 | Mobile 390×844 | barre d’évaluation horizontale, panneau sous le plateau, cibles de 44 px | identique |
+| 13.27 | Lichess « Learn from your mistakes », exercices tirés de ses propres parties | « Mes exercices » : chaque erreur, occasion manquée ou gaffe d’une partie analysée devient un exercice privé, revu après 1, 3, 7 et 21 jours, maîtrisé à quatre réussites de suite, retirable et exporté avec les données | adapté à rcord : révision espacée entre appareils, initiative à valider (section 8 d’`ETAT_PROJET.md`) |
+| 13.28 | « Autoplay Show Moves » et « Delay Between Moves » | « Voir la suite » joue la ligne d’elle-même ; « Vitesse de lecture » Lente, Normale, Rapide (2 s, 1,2 s, 0,6 s par coup en lecture ; 1,5 s, 0,9 s, 0,45 s dans une variante), mémorisée sur l’appareil | adapté à rcord : trois crans au lieu d’un délai libre, lecture de la suite toujours automatique (Espace la met en pause) |
