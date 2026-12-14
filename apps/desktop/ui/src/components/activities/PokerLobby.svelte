@@ -93,6 +93,7 @@
   );
   const badges = $derived([
     { icon: "users" as const, text: playersBadge(2, board.lobby.max) },
+    { icon: "clock" as const, text: `${options.turn_s} s pour décider`, testid: "poker-lobby-pace" },
     { icon: "bot" as const, text: "Robots disponibles" },
     { icon: "cards" as const, text: "Texas Hold'em sans limite" },
   ]);

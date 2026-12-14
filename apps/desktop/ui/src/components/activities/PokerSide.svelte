@@ -222,7 +222,7 @@
                 {entry.name}
                 {#if row !== null && row.status === "current"}
                   {#key tracking.key}
-                    <span class="now" data-testid="poker-tracker-current">Actuelle</span>
+                    <span class="now" data-testid="poker-tracker-current"><Icon name={STATUS.current.icon} size={10} />{STATUS.current.label}</span>
                   {/key}
                 {/if}
               </span>
@@ -539,6 +539,8 @@
   }
   .now {
     display: inline-flex;
+    align-items: center;
+    gap: 3px;
     margin-left: 6px;
     padding: 0 6px;
     border-radius: var(--rcord-radius-pill);

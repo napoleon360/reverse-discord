@@ -335,6 +335,28 @@ test("odds are computed in under 5 ms and remembered per cards", () => {
   assert.equal(percentText(1), "100 %");
 });
 
+test("every tracker status pairs an icon with its text, the Poker header gives the decision time and seats leave as they arrive", () => {
+  const side = source("components/activities/PokerSide.svelte");
+  for (const [status, label, icon] of [
+    ["current", "Actuelle", "star"],
+    ["beaten", "Déjà dépassée", "check"],
+    ["possible", "Possible", "sparkle"],
+    ["impossible", "Impossible", "ban"],
+  ]) {
+    assert.ok(side.includes(`${status}: { label: "${label}", icon: "${icon}" }`), status);
+  }
+  assert.match(side, /<span class="now" data-testid="poker-tracker-current"><Icon name=\{STATUS\.current\.icon\} size=\{10\} \/>\{STATUS\.current\.label\}<\/span>/);
+  assert.match(side, /<span class="status"><Icon name=\{STATUS\[row\.status\]\.icon\} size=\{12\} \/>\{STATUS\[row\.status\]\.label\}<\/span>/);
+  const lobby = source("components/activities/PokerLobby.svelte");
+  assert.match(lobby, /\{ icon: "users" as const, text: playersBadge\(2, board\.lobby\.max\) \}/);
+  assert.match(lobby, /\{ icon: "clock" as const, text: `\$\{options\.turn_s\} s pour décider`, testid: "poker-lobby-pace" \}/);
+  assert.match(lobby, /\{ icon: "bot" as const, text: "Robots disponibles" \}/);
+  const seat = source("components/activities/lobby/LobbySeat.svelte");
+  assert.match(seat, /transition:fly=\{appear\}/);
+  assert.doesNotMatch(seat, /\bin:fly=/);
+  assert.match(seat, /duration: \$motion\.reduced \? 0 : 180/);
+});
+
 test("segmented controls wrap with the arrows, skip disabled pills and honour Home, End and Space", () => {
   const options = [{ value: 1 }, { value: 2, disabled: true }, { value: 3 }, { value: 4 }];
   assert.equal(segmentStep(options, 0, "ArrowRight"), 2);

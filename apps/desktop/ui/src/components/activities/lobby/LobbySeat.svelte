@@ -26,7 +26,7 @@
   const appear = $derived({ y: 6, duration: $motion.reduced ? 0 : 180 });
 </script>
 
-<li class="seat" class:self class:bot data-testid={testid} data-user={userId ?? undefined} data-level={level} in:fly={appear}>
+<li class="seat" class:self class:bot data-testid={testid} data-user={userId ?? undefined} data-level={level} transition:fly={appear}>
   <span
     class="face"
     aria-hidden="true"
