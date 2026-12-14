@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
+  import { get } from "svelte/store";
   import { focusTrap } from "../../../lib/a11y";
   import { chessReview } from "../../../lib/activityState";
   import type { ChessReviewTarget } from "../../../lib/activityState";
@@ -12,6 +13,7 @@
     CLASS_META,
     MOTIF_LABELS,
     REVIEW_SPEEDS,
+    claimReview,
     classIndices,
     copyPgnText,
     evalAt,
@@ -26,6 +28,7 @@
     progressText,
     readArrowPrefs,
     readReviewSpeed,
+    releaseReview,
     retryFeedback,
     retryLines,
     retryable,
@@ -74,6 +77,7 @@
   const STATUS_RETRIES = 3;
 
   const VIEW_KEY = "rcord.chess.review.view";
+  const owned = claimReview(() => sessionStorage, get(app).user?.id ?? null);
 
   function rememberedView(): "review" | "exercises" {
     try {
@@ -353,12 +357,20 @@
 
   function showView(next: "review" | "exercises"): void {
     view = next;
+    if (next !== "exercises" || targetKind !== "review") {
+      forgetView();
+      return;
+    }
     try {
-      if (next === "exercises" && targetKind === "review") {
-        sessionStorage.setItem(VIEW_KEY, next);
-      } else {
-        sessionStorage.removeItem(VIEW_KEY);
-      }
+      sessionStorage.setItem(VIEW_KEY, next);
+    } catch {
+      return;
+    }
+  }
+
+  function forgetView(): void {
+    try {
+      sessionStorage.removeItem(VIEW_KEY);
     } catch {
       return;
     }
@@ -382,7 +394,7 @@
 
   $effect(() => {
     const id = resultId;
-    if (id === null) {
+    if (id === null || !owned) {
       return;
     }
     untrack(() => {
@@ -432,6 +444,11 @@
   });
 
   onMount(() => {
+    if (!owned) {
+      forgetView();
+      onclose();
+      return;
+    }
     preloadGame("chess");
     const stop = onDispatch((event, payload) => {
       const id = resultId;
@@ -453,7 +470,14 @@
         void load(id, false);
       }
     });
-    return stop;
+    return () => {
+      stop();
+      releaseReview(() => sessionStorage);
+      if (get(app).user === null) {
+        forgetView();
+        onclose();
+      }
+    };
   });
 
   function sound(text: string): void {
@@ -861,7 +885,7 @@
   {@const clock = clockAt(side)}
   <div class="strip" data-testid={`review-strip-${side}`}>
     <span class={`piece-dot ${side}`} aria-hidden="true"></span>
-    <span class="strip-name">{player?.name ?? (side === "white" ? "Blancs" : "Noirs")}</span>
+    <span class="strip-name">{#if player?.name}<span class="sr-only">{side === "white" ? "Blancs" : "Noirs"} :</span> {player.name}{:else}{side === "white" ? "Blancs" : "Noirs"}{/if}</span>
     <span class="taken" aria-label={taken.length === 0 ? undefined : `Pièces prises par les ${side === "white" ? "Blancs" : "Noirs"} : ${taken.map((kind: PieceKind) => pieceKindName(kind)).join(", ")}`} role={taken.length === 0 ? undefined : "img"}>
       {#each taken as kind, position (`${kind}-${position}`)}
         <span class="taken-piece" aria-hidden="true"><ChessPiece {kind} side={side === "white" ? "black" : "white"} /></span>

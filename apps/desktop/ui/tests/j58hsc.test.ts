@@ -6,6 +6,8 @@ import {
   CLASS_META,
   CLASS_ORDER,
   barShare,
+  cardTrouble,
+  claimReview,
   classButtonLabel,
   classIndices,
   copyPgnText,
@@ -15,6 +17,7 @@ import {
   exerciseDueText,
   frenchSan,
   judge,
+  lookUpResult,
   moveLabel,
   nextHint,
   nextIndexOf,
@@ -25,6 +28,8 @@ import {
   plyAtX,
   progressShare,
   progressText,
+  releaseReview,
+  retally,
   retryFeedback,
   retryable,
   reviewKey,
@@ -351,4 +356,89 @@ test("review links become cards and a lone link hides its raw text", () => {
   assert.ok(activityLinkOnly(" rcord://review/42 "));
   assert.ok(activityLinkOnly("rcord://game/42"));
   assert.ok(!activityLinkOnly("rcord://review/42 bravo"));
+});
+
+test("a shared review card tells a refusal from a limit or a lost connection", () => {
+  assert.equal(cardTrouble(null), "offline");
+  assert.equal(cardTrouble(500), "offline");
+  assert.equal(cardTrouble(503), "offline");
+  assert.equal(cardTrouble(429), "busy");
+  assert.equal(cardTrouble(403), "denied");
+  assert.equal(cardTrouble(400), "denied");
+  assert.equal(cardTrouble(404), "denied");
+});
+
+test("the end screen looks its game up a few times and tells an unarchived game from a silent server", async () => {
+  const run = async (answers: Array<string | null | "fail">, current: () => boolean = () => true) => {
+    let asked = 0;
+    let waited = 0;
+    const found = await lookUpResult(
+      async () => {
+        const answer = answers[asked] ?? null;
+        asked += 1;
+        if (answer === "fail") {
+          throw new Error("unreachable");
+        }
+        return answer;
+      },
+      current,
+      async () => {
+        waited += 1;
+      },
+      5,
+    );
+    return { found, asked, waited };
+  };
+  assert.deepEqual(await run([null, null, "77"]), { found: { outcome: "found", id: "77" }, asked: 3, waited: 2 });
+  assert.deepEqual(await run([null, null, null, null, null]), { found: { outcome: "missing", id: null }, asked: 5, waited: 4 });
+  assert.deepEqual(await run(["fail", "fail", "fail", "fail", "fail"]), { found: { outcome: "unreachable", id: null }, asked: 5, waited: 4 });
+  assert.deepEqual(await run(["fail", null, null, null, null]), { found: { outcome: "missing", id: null }, asked: 5, waited: 4 });
+  assert.deepEqual(await run([null, null, null, null, "fail"]), { found: { outcome: "unreachable", id: null }, asked: 5, waited: 4 });
+  let alive = true;
+  const stale = await run(["fail", "fail"], () => {
+    const now = alive;
+    alive = false;
+    return now;
+  });
+  assert.equal(stale.found, null);
+  assert.equal(stale.asked, 1);
+});
+
+test("exercise counters move by the exercise changed, even past the listed ones", () => {
+  const tally = { total: 350, due: 260, mastered: 40 };
+  const now = 1_000;
+  const due = { mastered: false, dueAt: 900 };
+  const later = { mastered: false, dueAt: 90_000 };
+  const mastered = { mastered: true, dueAt: 2_000_000 };
+  assert.deepEqual(retally(tally, now, due, later), { total: 350, due: 259, mastered: 40 });
+  assert.deepEqual(retally(tally, now, due, mastered), { total: 350, due: 259, mastered: 41 });
+  assert.deepEqual(retally(tally, now, later, due), { total: 350, due: 261, mastered: 40 });
+  assert.deepEqual(retally(tally, now, due, null), { total: 349, due: 259, mastered: 40 });
+  assert.deepEqual(retally(tally, now, mastered, null), { total: 349, due: 260, mastered: 39 });
+  assert.deepEqual(retally({ total: 0, due: 0, mastered: 0 }, now, due, null), { total: 0, due: 0, mastered: 0 });
+});
+
+test("an open review belongs to the account that opened it", () => {
+  const entries = new Map<string, string>();
+  const store = {
+    getItem: (name: string) => entries.get(name) ?? null,
+    setItem: (name: string, value: string) => {
+      entries.set(name, value);
+    },
+    removeItem: (name: string) => {
+      entries.delete(name);
+    },
+  };
+  assert.equal(claimReview(() => store, "1"), true);
+  assert.equal(claimReview(() => store, "1"), true);
+  assert.equal(claimReview(() => store, "2"), false);
+  assert.equal(entries.size, 0);
+  assert.equal(claimReview(() => store, "2"), true);
+  releaseReview(() => store);
+  assert.equal(claimReview(() => store, "1"), true);
+  const refusing = () => {
+    throw new Error("storage disabled");
+  };
+  assert.equal(claimReview(refusing, "1"), true);
+  releaseReview(refusing);
 });

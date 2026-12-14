@@ -719,3 +719,90 @@ export async function copyPgnText(text: string, clipboard: { writeText: (value: 
     return "Copie refusée par le navigateur.";
   }
 }
+
+export type CardTrouble = "offline" | "busy" | "denied";
+
+export function cardTrouble(status: number | null): CardTrouble {
+  if (status === null || status >= 500) {
+    return "offline";
+  }
+  return status === 429 ? "busy" : "denied";
+}
+
+export type ResultLookup = { outcome: "found"; id: string } | { outcome: "missing" | "unreachable"; id: null };
+
+export async function lookUpResult(
+  find: () => Promise<string | null>,
+  current: () => boolean,
+  pause: () => Promise<void>,
+  tries: number,
+): Promise<ResultLookup | null> {
+  let unreachable = false;
+  for (let attempt = 0; attempt < tries; attempt += 1) {
+    if (attempt > 0) {
+      await pause();
+      if (!current()) {
+        return null;
+      }
+    }
+    try {
+      const found = await find();
+      if (!current()) {
+        return null;
+      }
+      if (found !== null) {
+        return { outcome: "found", id: found };
+      }
+      unreachable = false;
+    } catch {
+      if (!current()) {
+        return null;
+      }
+      unreachable = true;
+    }
+  }
+  return { outcome: unreachable ? "unreachable" : "missing", id: null };
+}
+
+export type ExerciseTally = { total: number; due: number; mastered: number };
+export type TalliedExercise = { mastered: boolean; dueAt: number };
+
+export function retally(tally: ExerciseTally, now: number, before: TalliedExercise | null, after: TalliedExercise | null): ExerciseTally {
+  const present = (entry: TalliedExercise | null): number => (entry === null ? 0 : 1);
+  const due = (entry: TalliedExercise | null): number => (entry !== null && !entry.mastered && entry.dueAt <= now ? 1 : 0);
+  const mastered = (entry: TalliedExercise | null): number => (entry !== null && entry.mastered ? 1 : 0);
+  return {
+    total: Math.max(0, tally.total - present(before) + present(after)),
+    due: Math.max(0, tally.due - due(before) + due(after)),
+    mastered: Math.max(0, tally.mastered - mastered(before) + mastered(after)),
+  };
+}
+
+export type ReviewStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+export const REVIEW_OWNER_KEY = "rcord.chess.review.owner";
+
+export function claimReview(storage: () => ReviewStore, me: string | null): boolean {
+  try {
+    const store = storage();
+    const owner = store.getItem(REVIEW_OWNER_KEY);
+    if (owner !== null && owner !== me) {
+      store.removeItem(REVIEW_OWNER_KEY);
+      return false;
+    }
+    if (me !== null) {
+      store.setItem(REVIEW_OWNER_KEY, me);
+    }
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function releaseReview(storage: () => ReviewStore): void {
+  try {
+    storage().removeItem(REVIEW_OWNER_KEY);
+  } catch {
+    return;
+  }
+}

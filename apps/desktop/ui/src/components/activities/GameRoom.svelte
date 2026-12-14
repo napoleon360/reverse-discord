@@ -4,6 +4,7 @@
   import { chessReview } from "../../lib/activityState";
   import type { ActivitySession } from "../../lib/activityState";
   import { sessionResult } from "../../lib/games/chessReviewApi";
+  import { lookUpResult } from "../../lib/games/chessReviewView";
   import type { Id } from "../../lib/api";
   import { displayName } from "../../lib/format";
   import { gameMuted, playGameSound, setGameMuted, unlockGameAudio } from "../../lib/games/gameSounds";
@@ -39,7 +40,7 @@
   const REVIEW_LOOKUP_MS = 1_000;
   let phaseKey: string | null = null;
   let reviewId = $state<Id | null>(null);
-  let reviewLookup = $state<"idle" | "searching" | "missing">("idle");
+  let reviewLookup = $state<"idle" | "searching" | "missing" | "unreachable">("idle");
   let reviewKey: string | null = null;
 
   const record = $derived($gameRecords[session.session_id] ?? null);
@@ -89,28 +90,25 @@
 
   async function findReview(key: string, match: number): Promise<void> {
     reviewLookup = "searching";
-    for (let attempt = 0; attempt < REVIEW_LOOKUPS; attempt += 1) {
-      try {
-        const found = await sessionResult(session.session_id, match);
-        if (reviewKey !== key) {
-          return;
-        }
-        if (found !== null) {
-          reviewId = found;
-          reviewLookup = "idle";
-          return;
-        }
-      } catch {
-        if (reviewKey !== key) {
-          return;
-        }
-      }
-      await new Promise((resolve) => setTimeout(resolve, REVIEW_LOOKUP_MS));
-      if (reviewKey !== key) {
-        return;
-      }
+    const found = await lookUpResult(
+      () => sessionResult(session.session_id, match),
+      () => reviewKey === key,
+      () => new Promise((resolve) => setTimeout(resolve, REVIEW_LOOKUP_MS)),
+      REVIEW_LOOKUPS,
+    );
+    if (found === null) {
+      return;
     }
-    reviewLookup = "missing";
+    reviewId = found.id;
+    reviewLookup = found.outcome === "found" ? "idle" : found.outcome;
+  }
+
+  function retryReview(): void {
+    const key = reviewKey;
+    const match = view?.match;
+    if (key !== null && match !== undefined && reviewLookup !== "searching") {
+      void findReview(key, match);
+    }
   }
 
   function nameOf(userId: Id | null): string {
@@ -417,8 +415,15 @@
                   <Icon name="graduation" size={14} />
                   {view.series_rounds > 1 ? "Bilan de la dernière manche" : "Bilan de la partie"}
                 </button>
-                {#if reviewLookup === "missing"}
-                  <span class="ui-hint" data-testid="game-review-missing">Bilan indisponible : la partie n'a pas été archivée.</span>
+                {#if reviewLookup === "missing" || reviewLookup === "unreachable"}
+                  <span class="ui-hint" data-testid="game-review-missing" data-reason={reviewLookup}>
+                    {reviewLookup === "missing"
+                      ? "Bilan indisponible : la partie n'a pas été archivée."
+                      : "Bilan introuvable pour l'instant : le serveur ne répond pas."}
+                  </span>
+                  <button type="button" class="button-quiet ui-compact" data-testid="game-review-retry" onclick={retryReview}>
+                    <Icon name="refresh" size={14} /> Réessayer
+                  </button>
                 {/if}
                 {#if view.you !== null}
                   <button type="button" class="button-quiet ui-compact" data-testid="game-exercises" onclick={() => chessReview.set({ kind: "exercises" })}>

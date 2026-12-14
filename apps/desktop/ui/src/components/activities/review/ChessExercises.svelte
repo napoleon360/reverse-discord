@@ -10,6 +10,7 @@
     frenchSan,
     judge,
     moveLabel,
+    retally,
   } from "../../../lib/games/chessReviewView";
   import { dismissExercise, listExercises, recordAttempt } from "../../../lib/games/chessReviewApi";
   import type { Exercise, ExerciseList } from "../../../lib/games/chessReviewApi";
@@ -134,14 +135,9 @@
     if (list === null) {
       return;
     }
+    const before = list.exercises.find((entry) => keyOf(entry) === keyOf(updated)) ?? null;
     const exercises = list.exercises.map((entry) => (keyOf(entry) === keyOf(updated) ? updated : entry));
-    const now = list.now;
-    list = {
-      ...list,
-      exercises,
-      due: exercises.filter((entry) => !entry.mastered && entry.dueAt <= now).length,
-      mastered: exercises.filter((entry) => entry.mastered).length,
-    };
+    list = { ...list, ...retally(list, list.now, before, updated), exercises };
   }
 
   async function finish(solved: boolean): Promise<void> {
@@ -201,15 +197,9 @@
     try {
       await dismissExercise(exercise.resultId, exercise.ply);
       if (list !== null) {
+        const before = list.exercises.find((entry) => keyOf(entry) === key) ?? null;
         const exercises = list.exercises.filter((entry) => keyOf(entry) !== key);
-        const now = list.now;
-        list = {
-          ...list,
-          exercises,
-          total: Math.max(0, list.total - 1),
-          due: exercises.filter((entry) => !entry.mastered && entry.dueAt <= now).length,
-          mastered: exercises.filter((entry) => entry.mastered).length,
-        };
+        list = { ...list, ...retally(list, list.now, before, null), exercises };
       }
       note = "Exercice retiré.";
     } catch (value) {
@@ -365,6 +355,9 @@
           </li>
         {/each}
       </ul>
+      {#if list.exercises.length < list.total}
+        <p class="ui-hint" data-testid="exercises-capped">{list.exercises.length} exercice{list.exercises.length > 1 ? "s" : ""} affiché{list.exercises.length > 1 ? "s" : ""} sur {list.total}, les plus urgents d'abord.</p>
+      {/if}
     {/if}
     {#if note !== null}
       <p class="ui-hint" role="status" data-testid="exercise-note">{note}</p>

@@ -1,15 +1,19 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+  import "../../../lib/games/chessPalette.css";
   import { chessReview } from "../../../lib/activityState";
-  import { ApiError, UnreachableError } from "../../../lib/api";
+  import { ApiError } from "../../../lib/api";
   import type { Id } from "../../../lib/api";
-  import { percentText } from "../../../lib/games/chessReviewView";
+  import { cardTrouble, percentText } from "../../../lib/games/chessReviewView";
+  import type { CardTrouble } from "../../../lib/games/chessReviewView";
   import { reviewCard } from "../../../lib/games/chessReviewApi";
   import type { ReviewCard } from "../../../lib/games/chessReviewApi";
+  import { onDispatch } from "../../../lib/panels";
   import GameIcon from "../../GameIcon.svelte";
   import Icon from "../../Icon.svelte";
 
   type Props = { resultId: Id };
-  type State = { kind: "loading" } | { kind: "ready"; card: ReviewCard } | { kind: "denied" } | { kind: "offline" };
+  type State = { kind: "loading" } | { kind: "ready"; card: ReviewCard } | { kind: CardTrouble };
 
   let { resultId }: Props = $props();
 
@@ -26,13 +30,25 @@
       if (id !== resultId) {
         return;
       }
-      state = failure instanceof UnreachableError || (failure instanceof ApiError && failure.status >= 500) ? { kind: "offline" } : { kind: "denied" };
+      state = { kind: cardTrouble(failure instanceof ApiError ? failure.status : null) };
     }
+  }
+
+  function retryable(): boolean {
+    return state.kind === "offline" || state.kind === "busy";
   }
 
   $effect(() => {
     void load(resultId);
   });
+
+  onMount(() =>
+    onDispatch((event) => {
+      if (event === "READY" && retryable()) {
+        void load(resultId);
+      }
+    }),
+  );
 
   function statusText(card: ReviewCard): string {
     if (card.status === "ready") {
@@ -48,7 +64,7 @@
   }
 </script>
 
-<article class="card" aria-label="Bilan de partie d'échecs" data-testid="review-share-card" data-status={state.kind}>
+<article class="card rcord-chess-palette" aria-label="Bilan de partie d'échecs" data-testid="review-share-card" data-status={state.kind}>
   <div class="head">
     <span class="glyph" aria-hidden="true"><GameIcon name="chess" size={20} /></span>
     <div class="titles">
@@ -66,7 +82,9 @@
       {:else if state.kind === "loading"}
         <p class="detail" role="status">Chargement du bilan…</p>
       {:else if state.kind === "offline"}
-        <p class="detail" role="status" data-testid="review-share-offline">Bilan indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+        <p class="detail" role="status" data-testid="review-share-offline">Bilan momentanément indisponible : vérifiez votre connexion puis réessayez.</p>
+      {:else if state.kind === "busy"}
+        <p class="detail" role="status" data-testid="review-share-busy">Trop de bilans demandés à la fois : réessayez dans un instant.</p>
       {:else}
         <p class="detail" role="status" data-testid="review-share-denied">Ce bilan n'existe plus ou cette partie ne vous est pas accessible.</p>
       {/if}
@@ -75,12 +93,18 @@
   {#if state.kind === "ready"}
     {@const card = state.card}
     <div class="scores" data-testid="review-share-scores">
-      <span class="side"><span class="dot white" aria-hidden="true"></span>{card.white.name}<strong>{percentText(card.white.accuracy)}</strong></span>
-      <span class="side"><span class="dot black" aria-hidden="true"></span>{card.black.name}<strong>{percentText(card.black.accuracy)}</strong></span>
+      <span class="side"><span class="dot white" aria-hidden="true"></span><span class="sr-only">Blancs :</span>{card.white.name}<strong>{percentText(card.white.accuracy)}</strong></span>
+      <span class="side"><span class="dot black" aria-hidden="true"></span><span class="sr-only">Noirs :</span>{card.black.name}<strong>{percentText(card.black.accuracy)}</strong></span>
     </div>
     <div class="actions">
       <button type="button" class="button-primary ui-compact" data-testid="review-share-open" onclick={() => chessReview.set({ kind: "review", resultId, ply: null })}>
         <Icon name="graduation" size={14} /> Ouvrir le bilan
+      </button>
+    </div>
+  {:else if retryable()}
+    <div class="actions">
+      <button type="button" class="button-quiet ui-compact" data-testid="review-share-retry" onclick={() => void load(resultId)}>
+        <Icon name="refresh" size={14} /> Réessayer
       </button>
     </div>
   {/if}
@@ -162,10 +186,10 @@
     border-radius: 50%;
   }
   .dot.white {
-    background-color: var(--rcord-text-strong);
+    background-color: var(--rcord-eval-white);
   }
   .dot.black {
-    background-color: var(--rcord-surface-main);
+    background-color: var(--rcord-eval-black);
   }
   .actions {
     display: flex;
