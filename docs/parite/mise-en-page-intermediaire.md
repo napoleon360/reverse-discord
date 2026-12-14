@@ -40,6 +40,6 @@ Fiche de référence de la disposition de l’écran d’un salon quand la fenê
 | # | Référence | rcord | Marque |
 | --- | --- | --- | --- |
 | 4.1 | Thèmes | la géométrie mesurée est la même dans les six thèmes (800, 1 024 et 1 440 px) | identique |
-| 4.2 | Téléphone (390×844) | inchangé : tiroirs de navigation et de membres, panneaux plein écran | identique |
+| 4.2 | Téléphone (390×844) | salon inchangé : tiroirs de navigation et de membres, panneaux plein écran ; en-tête d’une conversation privée désormais sur deux lignes (nom et boutons, puis recherche pleine largeur) | identique pour le salon ; adapté à rcord, **à valider**, pour la conversation privée : le nom du correspondant y était réduit à 0 px et la recherche à rien |
 | 4.3 | Hors ligne | message en attente conservé, écrans préchargés après connexion, repli J47e pour ce qui ne l’est pas | adapté à rcord : Discord n’a pas de file d’envoi hors ligne visible |
 | 4.4 | Salon en sourdine dans la liste | nom atténué par une opacité de 0,6, signalé par axe-core (contraste insuffisant) dans les six thèmes, déjà avant ce jalon | non fait : hors du périmètre de ce correctif, reporté en section 11 |

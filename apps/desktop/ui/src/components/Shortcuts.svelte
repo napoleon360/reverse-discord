@@ -54,12 +54,18 @@
     leaveNativeFullscreen();
     helpOpen = false;
     paletteOpen = true;
+    void import("./CommandPalette.svelte").catch(() => {
+      paletteOpen = false;
+    });
   }
 
   function openHelp(): void {
     leaveNativeFullscreen();
     paletteOpen = false;
     helpOpen = true;
+    void import("./ShortcutHelp.svelte").catch(() => {
+      helpOpen = false;
+    });
   }
 
   function onKey(event: KeyboardEvent): void {
