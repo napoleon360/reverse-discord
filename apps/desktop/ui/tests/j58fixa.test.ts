@@ -317,6 +317,21 @@ test("text pasted as is shows no mention whatever the backslashes before it", ()
   }
 });
 
+test("a named mention pasted as is behind backslashes stays text the server will not resolve", () => {
+  for (const slashes of [1, 2, 3, 4, 5]) {
+    for (const name of ["@Alice", "@moderation", "@bob_fixa", "@everyone", "@here"]) {
+      const raw = `voir ${"\\".repeat(slashes)}${name} ici`;
+      const literal = literalText(raw);
+      assert.doesNotMatch(literal, /(?<!\\)(?:\\\\)*@/, `${JSON.stringify(raw)} -> ${JSON.stringify(literal)}`);
+      const shown = current
+        .parseMessage(literal, current.PLAIN_CONTEXT)
+        .blocks.map((block) => ("children" in block ? block.children.map((node) => (node.kind === "text" ? node.text : `[${node.kind}]`)).join("") : ""))
+        .join("\n");
+      assert.equal(shown, raw, literal);
+    }
+  }
+});
+
 test("/me and /spoiler keep a backslash typed before a mention as it was typed", () => {
   for (const slashes of [0, 1, 2, 3, 4, 5]) {
     for (const tail of ["@everyone", "@here", "<@11>", "<@&20>", "<#5>", "<@everyone>"]) {

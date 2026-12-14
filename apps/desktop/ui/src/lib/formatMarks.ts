@@ -257,10 +257,11 @@ const INLINE_SPECIALS = /([\\*_~|`[\]<])/g;
 const LINE_SPECIALS = /^(\s*)(>|#|-#)/gm;
 const MENTION_OPENING = /\\<@/g;
 const LOUD_MENTION = /(?<!\\)((?:\\\\)*)@(everyone|here)\b/g;
+const SHIELDED_AT = /(?<!\\)((?:\\\\)+)@/g;
 const LITERAL_URL = /https?:\/\/[^\s<>"'`|]+/g;
 
 function escapePlain(part: string): string {
-  return part.replace(INLINE_SPECIALS, "\\$1").replace(MENTION_OPENING, "<\\@").replace(LOUD_MENTION, "$1\\@$2");
+  return part.replace(INLINE_SPECIALS, "\\$1").replace(MENTION_OPENING, "<\\@").replace(LOUD_MENTION, "$1\\@$2").replace(SHIELDED_AT, "$1\\@");
 }
 
 export function literalText(pasted: string): string {
