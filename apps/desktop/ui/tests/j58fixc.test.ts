@@ -66,6 +66,12 @@ test("reaction tabs move with the arrows, Home and End and keep a single tab sto
   assert.equal((modal.match(/onkeydown=\{\(event\) => void moveTab\(/g) ?? []).length, 3);
   assert.match(modal, /role="tabpanel"/);
   assert.equal((modal.match(/aria-controls="reaction-panel"/g) ?? []).length, 3);
+  assert.equal((modal.match(/id="reaction-panel"/g) ?? []).length, 2);
+  const empty = modal.slice(modal.indexOf("{#if shown.length === 0}"), modal.indexOf('data-testid="reaction-kind-empty"'));
+  assert.match(empty, /id="reaction-panel"/);
+  assert.match(empty, /role="tabpanel"/);
+  assert.match(empty, /aria-labelledby=\{superKind \? "reaction-kind-super" : "reaction-kind-normal"\}/);
+  assert.match(modal, /\.layout > \.ui-empty \{\s*grid-column: 1 \/ -1;/);
 });
 
 test("a full preset shelf still lets you replace a preset by its name", () => {

@@ -545,6 +545,7 @@ pub async fn announce_expired(state: &AppState, expired: &ExpiredMessages) {
                 }),
             ));
         }
+        crate::summaries::announce_stale(state, *channel_id, ids).await;
     }
     for (dm_id, ids) in &expired.dms {
         let recipients = match dms::recipient_ids(&state.db.pool, *dm_id).await {

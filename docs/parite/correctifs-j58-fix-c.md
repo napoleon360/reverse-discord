@@ -25,7 +25,7 @@ Fiche de référence des correctifs de J58-fix-c (texte des notifications pouss�
 
 | # | Référence | rcord | Marque |
 | --- | --- | --- | --- |
-| 2.1 | — (pas de résumés automatiques sur Discord) | un message couvert modifié, supprimé, purgé par lot, par bannissement ou par suppression de compte rend le résumé périmé et émet `CHANNEL_SUMMARIES_UPDATE` ; le tiroir « Sujets récents » ouvert et le bandeau « Ce que vous avez manqué » le retirent sans rechargement | adapté à rcord : fonction propre à rcord |
+| 2.1 | — (pas de résumés automatiques sur Discord) | un message couvert modifié, supprimé, purgé par lot, par bannissement, par suppression de compte, expiré (message éphémère) ou effacé par la conservation des messages (ces deux derniers cas depuis le premier audit) rend le résumé périmé et émet `CHANNEL_SUMMARIES_UPDATE` ; le tiroir « Sujets récents » ouvert et le bandeau « Ce que vous avez manqué » le retirent sans rechargement | adapté à rcord : fonction propre à rcord |
 | 2.2 | — | un résumé retiré par un modérateur disparaît de même (déjà vrai avant J58-fix-c, désormais couvert par un test) | adapté à rcord |
 | 2.3 | — | l’avis de départ d’un groupe renommé « Utilisateur supprimé » après une suppression de compte part en `DM_MESSAGE_UPDATE` vers les membres du groupe | adapté à rcord |
 | 2.4 | — | « Il vous en restera N » compte tous vos groupes côté serveur (`group_count`), y compris ceux qui ne sont plus dans votre liste de conversations | adapté à rcord : un groupe ne se ferme pas dans rcord (seule une conversation à deux se ferme) ; le compte vient du serveur pour couvrir les groupes au-delà des 200 conversations listées |
@@ -37,7 +37,7 @@ Fiche de référence des correctifs de J58-fix-c (texte des notifications pouss�
 | # | Référence | rcord | Marque |
 | --- | --- | --- | --- |
 | 3.1 | Fenêtre des réactions par emoji | inchangée (J58b) | identique |
-| 3.2 | Navigation au clavier des onglets | modèle ARIA : un seul onglet dans l’ordre de tabulation, flèches (gauche, droite, haut, bas) avec bouclage, Début et Fin ; l’onglet atteint est sélectionné et annoncé (`aria-selected`, nom « emoji, N réactions ») ; le panneau est un `tabpanel` nommé par l’onglet actif | adapté à rcord : Discord ne documente pas son clavier, rcord suit l’APG |
+| 3.2 | Navigation au clavier des onglets | modèle ARIA : un seul onglet dans l’ordre de tabulation, flèches (gauche, droite, haut, bas) avec bouclage, Début et Fin ; l’onglet atteint est sélectionné et annoncé (`aria-selected`, nom « emoji, N réactions ») ; le panneau est un `tabpanel` nommé par l’onglet actif ; quand la sorte choisie (Réactions ou Super Réactions) est vide, son message est le `tabpanel` nommé par l’onglet de la sorte (premier audit : sans lui, `aria-controls` des sortes visait un élément absent, violation axe critique) | adapté à rcord : Discord ne documente pas son clavier, rcord suit l’APG |
 
 ## 4. Préréglages et Petit Bac
 

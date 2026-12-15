@@ -377,6 +377,65 @@ async fn an_account_deletion_announces_the_summaries_that_quoted_it() {
     server.cleanup().await;
 }
 
+fn unix_now() -> i64 {
+    i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_secs(),
+    )
+    .expect("seconds")
+}
+
+#[tokio::test]
+async fn an_expired_covered_message_announces_the_stale_summary() {
+    let (server, alice, _bob, channel, mut watcher) = summarised("fixcexpire").await;
+    let expiring = id_of(&covered_messages(&server, &alice, channel).await[0]["id"]);
+    sqlx::query("UPDATE messages SET expires_at = 1 WHERE id = ?")
+        .bind(raw_id(expiring))
+        .execute(&server.state.db.pool)
+        .await
+        .expect("an expiring message");
+    let vanished = rcord_server::timers::sweep_ephemeral(&server.state, unix_now())
+        .await
+        .expect("sweep");
+    assert_eq!(vanished, 1);
+    assert!(
+        hears_summaries_of(&mut watcher, channel).await,
+        "an expired covered message announces the stale topic"
+    );
+    assert!(server.topics(&alice, channel).await.is_empty());
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_covered_message_removed_by_retention_announces_the_stale_summary() {
+    let (server, alice, _bob, channel, mut watcher) = summarised("fixcretain").await;
+    let pool = &server.state.db.pool;
+    let old = id_of(&covered_messages(&server, &alice, channel).await[0]["id"]);
+    sqlx::query("UPDATE messages SET created_at = datetime('now', '-40 days') WHERE id = ?")
+        .bind(raw_id(old))
+        .execute(pool)
+        .await
+        .expect("an old message");
+    sqlx::query(
+        "INSERT OR REPLACE INTO instance_settings (key, value) VALUES ('message_retention_days', '30')",
+    )
+    .execute(pool)
+    .await
+    .expect("retention");
+    let report = rcord_server::maintenance::purge_and_announce(&server.state)
+        .await
+        .expect("purge");
+    assert_eq!(report.expired_messages, 1);
+    assert!(
+        hears_summaries_of(&mut watcher, channel).await,
+        "a covered message removed by retention announces the stale topic"
+    );
+    assert!(server.topics(&alice, channel).await.is_empty());
+    server.cleanup().await;
+}
+
 #[tokio::test]
 async fn a_withdrawn_summary_is_announced_to_open_clients() {
     let (server, _ai, alice, bob, room, _) = summary_room("fixcwithdraw").await;

@@ -218,9 +218,15 @@
           </div>
         {/if}
         {#if shown.length === 0}
-          <p class="ui-empty" data-testid="reaction-kind-empty">
+          <div
+            class="ui-empty"
+            id="reaction-panel"
+            role="tabpanel"
+            aria-labelledby={superKind ? "reaction-kind-super" : "reaction-kind-normal"}
+            data-testid="reaction-kind-empty"
+          >
             {superKind ? "Aucune Super Réaction sur ce message." : "Seules des Super Réactions ont été ajoutées à ce message."}
-          </p>
+          </div>
         {:else}
         <div class="tabs" role="tablist" aria-label={superKind ? "Emojis des Super Réactions" : "Emojis"}>
           {#each shown as entry, index (entry.emoji)}
@@ -324,7 +330,8 @@
     gap: 12px;
     min-height: 220px;
   }
-  .layout > :global(p) {
+  .layout > :global(p),
+  .layout > .ui-empty {
     grid-column: 1 / -1;
   }
   .kinds {
