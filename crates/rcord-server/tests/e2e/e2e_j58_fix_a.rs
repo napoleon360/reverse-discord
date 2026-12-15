@@ -15,6 +15,7 @@ use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
 use rcord_proto::instance_ai::InstanceAiSettings;
 use rcord_proto::Permissions;
 use rcord_server::ai::{AiClient, AiLimits};
+use rcord_server::auth::vault::TotpVault;
 use rcord_server::config::Config;
 use rcord_server::online_alerts::{AlertBook, AlertTiming};
 use rcord_server::push::{public_point, random_secret};
@@ -38,6 +39,7 @@ const OP_DISPATCH: u64 = 0;
 const OP_IDENTIFY: u64 = 2;
 const OP_HELLO: u64 = 10;
 pub(crate) const PASSWORD: &str = "j58 correctifs mentions bilans";
+const TOTP_KEY: &str = "j58 correctifs administrateur de l instance cle de scellement 0123456789";
 const REVIEW_UPDATE: &str = "CHESS_REVIEW_UPDATE";
 const PERSONAL_FULL: i64 = 40146;
 const INSTANCE_FULL: i64 = 40145;
@@ -253,6 +255,7 @@ pub(crate) async fn spawn_server_with(label: &str, push: Option<SocketAddr>) -> 
         request_timeout: Duration::from_secs(1),
         ..AiLimits::default()
     }));
+    state.totp_vault = Arc::new(TotpVault::from_sources(&[TOTP_KEY]));
     if let Some(address) = push {
         state.outbound = Arc::new(Outbound::new(Network::pinned([(
             "push.example.test",

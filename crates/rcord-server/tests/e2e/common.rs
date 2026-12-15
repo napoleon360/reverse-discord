@@ -105,7 +105,7 @@ pub fn next_worker() -> u8 {
     u8::try_from(FIRST_WORKER + slot).expect("worker ids stay below 256")
 }
 
-fn current_code(secret: &str) -> String {
+pub fn current_code(secret: &str) -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())

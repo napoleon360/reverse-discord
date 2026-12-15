@@ -5,7 +5,7 @@ use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use rcord_db::repos::{guilds, instance};
+use rcord_db::repos::{guilds, instance, summaries};
 use rcord_proto::ids::{GuildId, UserId};
 use rcord_proto::instance_ai::{
     validated_model, InstanceAiPatch, InstanceAiSettings, InstanceStatus, MemberSince,
@@ -190,6 +190,11 @@ pub async fn update_admin_settings(
     let current = instance::ai_settings(&state.db.pool).await?;
     let next = merged_instance_ai(&current, &patch)?;
     instance::save_ai_settings(&state.db.pool, &next).await?;
+    if ask_ready(&current) != ask_ready(&next) {
+        for (guild_id, channel_id) in summaries::shown_channels(&state.db.pool).await? {
+            crate::summaries::announce_channel(&state, guild_id, channel_id);
+        }
+    }
     info!(
         admin_id = %admin.id,
         enabled = next.enabled,

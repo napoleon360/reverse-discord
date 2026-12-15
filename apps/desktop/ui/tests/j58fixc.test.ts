@@ -149,3 +149,62 @@ test("the deep review is offered, followed and refused in French", () => {
     assert.match(review, new RegExp(`data-testid="${testid}"`));
   }
 });
+
+const IDREF = /\s(aria-controls|aria-labelledby|aria-describedby|aria-activedescendant|aria-owns|aria-errormessage|describedby|list|for)=(\{(?:[^{}]|\{[^{}]*\})*\}|"[^"]*")/g;
+const DECLARED = /\sid=(\{(?:[^{}]|\{[^{}]*\})*\}|"[^"]*")/g;
+
+function idTokens(value: string): string[] {
+  if (value.startsWith('"')) {
+    return [value.slice(1, -1)];
+  }
+  const inner = value.slice(1, -1);
+  const literals = [...inner.matchAll(/"([^"]+)"|`([^`]+)`/g)].map((found) => (found[1] ?? found[2] ?? "").replace(/\$\{[^}]*\}/g, "${}"));
+  return literals.length > 0 ? literals : [inner.trim()];
+}
+
+function dangling(path: string): string[] {
+  const source = read(path).replace(/<script[\s\S]*?<\/script>/, "").replace(/<style[\s\S]*?<\/style>/, "");
+  const declared = new Set([...source.matchAll(DECLARED)].flatMap((found) => idTokens(found[1] ?? "")));
+  return [...source.matchAll(IDREF)].flatMap((found) => idTokens(found[2] ?? "").map((token) => `${found[1]}=${token}`)).filter((entry) => !declared.has(entry.slice(entry.indexOf("=") + 1)));
+}
+
+function guarded(source: string, reference: RegExp, target: RegExp, condition: string): void {
+  const referenced = source.search(reference);
+  const declared = source.search(target);
+  assert.ok(referenced >= 0 && declared >= 0, `${reference} and ${target} are both present`);
+  const opening = source.lastIndexOf(`{#if ${condition}}`, declared);
+  assert.ok(opening >= 0 && source.indexOf("{/if}", opening) > declared, `${target} renders under {#if ${condition}}`);
+}
+
+test("every id named by the reaction tabs belongs to the reaction window", () => {
+  assert.deepEqual(dangling("../src/components/ReactionDetailsModal.svelte"), []);
+});
+
+test("the curve markers name themselves without pointing at another element", () => {
+  const curve = read("../src/components/activities/review/EvalCurve.svelte");
+  assert.deepEqual(dangling("../src/components/activities/review/EvalCurve.svelte"), []);
+  assert.doesNotMatch(curve.slice(curve.indexOf('role="toolbar"')), /aria-(controls|labelledby|describedby)=/);
+});
+
+test("every id named by the review screen and its deep review button belongs to it", () => {
+  const review = read("../src/components/activities/review/ChessReview.svelte");
+  assert.deepEqual(dangling("../src/components/activities/review/ChessReview.svelte"), []);
+  const button = review.slice(review.indexOf('data-testid="review-deep"') - 400, review.indexOf('data-testid="review-deep"'));
+  assert.doesNotMatch(button.slice(button.lastIndexOf("<button")), /aria-(controls|labelledby|describedby)=/);
+});
+
+test("the preset name field points at its name list and hint only when both are shown", () => {
+  const presets = read("../src/components/activities/lobby/LobbyPresets.svelte");
+  assert.deepEqual(dangling("../src/components/activities/lobby/LobbyPresets.svelte"), []);
+  assert.match(presets, /list=\{full \? `\$\{uid\}-names` : undefined\}/);
+  assert.match(presets, /aria-describedby=\{full \? `\$\{uid\}-full` : undefined\}/);
+  guarded(presets, /list=\{full/, /<datalist id=\{`\$\{uid\}-names`\}>/, "full");
+  guarded(presets, /aria-describedby=\{full/, /id=\{`\$\{uid\}-full`\}/, "full");
+});
+
+test("the Petit Bac start button points at its blocker only while it is shown", () => {
+  const lobby = read("../src/components/activities/PetitBacLobby.svelte");
+  assert.deepEqual(dangling("../src/components/activities/PetitBacLobby.svelte"), []);
+  assert.match(lobby, /describedby=\{blocker === null \? undefined : `\$\{uid\}-blocker`\}/);
+  guarded(lobby, /describedby=\{blocker/, /id=\{`\$\{uid\}-blocker`\}/, "blocker !== null");
+});

@@ -800,12 +800,21 @@ async fn enabling_a_guild_starts_every_channel_at_the_floor_and_disabling_forget
         .await
         .expect("off")
         .is_empty());
-    assert!(summaries::set_guild_enabled(pool, GUILD, true, 99)
-        .await
-        .expect("enable"));
-    assert!(!summaries::set_guild_enabled(pool, GUILD, true, 99)
-        .await
-        .expect("unchanged"));
+    assert_eq!(
+        summaries::set_guild_enabled(pool, GUILD, true, 99)
+            .await
+            .expect("enable"),
+        summaries::GuildSwitch {
+            changed: true,
+            cleared: Vec::new(),
+        }
+    );
+    assert!(
+        !summaries::set_guild_enabled(pool, GUILD, true, 99)
+            .await
+            .expect("unchanged")
+            .changed
+    );
     assert!(summaries::guild_enabled(pool, GUILD).await.expect("read"));
     let found = summaries::candidates(pool, 10).await.expect("candidates");
     assert_eq!(found.len(), 1);
@@ -882,9 +891,15 @@ async fn enabling_a_guild_starts_every_channel_at_the_floor_and_disabling_forget
     )
     .await
     .expect("store again");
-    assert!(summaries::set_guild_enabled(pool, GUILD, false, 0)
-        .await
-        .expect("disable"));
+    assert_eq!(
+        summaries::set_guild_enabled(pool, GUILD, false, 0)
+            .await
+            .expect("disable"),
+        summaries::GuildSwitch {
+            changed: true,
+            cleared: vec![GENERAL],
+        }
+    );
     assert_eq!(
         count(pool, "SELECT COUNT(*) FROM channel_summaries").await,
         0

@@ -249,13 +249,16 @@ pub async fn set_guild(
         SETTING_WINDOW,
     )?;
     let floor = crate::summaries::window_floor(&settings, crate::summaries::now_ms());
-    let changed =
+    let switched =
         summaries::set_guild_enabled(&state.db.pool, guild_id, body.enabled, floor).await?;
     let guild = guilds::get(&state.db.pool, guild_id)
         .await?
         .ok_or(AppError::NotFound)?;
-    if changed {
+    if switched.changed {
         announce_update(&state, &guild);
+        for channel_id in switched.cleared {
+            crate::summaries::announce_channel(&state, guild_id, channel_id);
+        }
         Audit::new(guild_id, user.id, AuditActionType::GuildUpdate)
             .target(guild_id)
             .changes(serde_json::json!({

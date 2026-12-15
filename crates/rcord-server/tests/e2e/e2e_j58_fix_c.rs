@@ -1,6 +1,6 @@
 use crate::e2e_j58_fix_a::{
     connect_as, decrypt, dispatch_where, id_of, offline, push_service, pushes_after, quiet_about,
-    settled, spawn_server, spawn_server_with, subscribe_push, summary_room, Account, Inbox,
+    settled, spawn_server, spawn_server_with, subscribe_push, summary_room, Account, Inbox, Room,
     TestServer, PASSWORD,
 };
 use crate::e2e_j58_hs_b_chess_review::{
@@ -274,6 +274,23 @@ async fn hears_summaries_of(
     .is_some()
 }
 
+async fn summarised_room(
+    label: &str,
+) -> (
+    TestServer,
+    Account,
+    Account,
+    Room,
+    crate::common::GatewaySocket,
+) {
+    let (server, _ai, alice, bob, room, _) = summary_room(label).await;
+    server.burst(&[&alice, &bob], room.general, "lac").await;
+    assert_eq!(tick(&server.state, settled()).await.stored, 1);
+    assert_eq!(server.topics(&alice, room.general).await.len(), 1);
+    let watcher = connect_as(&server, &alice).await;
+    (server, alice, bob, room, watcher)
+}
+
 async fn summarised(
     label: &str,
 ) -> (
@@ -283,12 +300,76 @@ async fn summarised(
     Snowflake,
     crate::common::GatewaySocket,
 ) {
-    let (server, _ai, alice, bob, room, _) = summary_room(label).await;
-    server.burst(&[&alice, &bob], room.general, "lac").await;
-    assert_eq!(tick(&server.state, settled()).await.stored, 1);
-    assert_eq!(server.topics(&alice, room.general).await.len(), 1);
-    let watcher = connect_as(&server, &alice).await;
+    let (server, alice, bob, room, watcher) = summarised_room(label).await;
     (server, alice, bob, room.general, watcher)
+}
+
+struct Robot {
+    authorization: String,
+}
+
+async fn robot(server: &TestServer, owner: &Account, guild: Snowflake) -> Robot {
+    let (status, created) = server
+        .post(
+            "/applications",
+            owner,
+            json!({ "name": "Rangement", "description": "Robot de rangement du salon" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let token = created["token"].as_str().expect("bot token").to_string();
+    let application = id_of(&created["application"]["id"]);
+    let granted =
+        Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES | Permissions::MANAGE_MESSAGES;
+    let (status, installed) = server
+        .post(
+            &format!("/applications/{application}/install"),
+            owner,
+            json!({ "guild_id": guild.to_string(), "permissions": granted.bits() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{installed}");
+    Robot {
+        authorization: format!("Bot {token}"),
+    }
+}
+
+async fn as_robot(
+    server: &TestServer,
+    robot: &Robot,
+    method: Method,
+    path: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let response = reqwest::Client::new()
+        .request(method, server.url(path))
+        .header(reqwest::header::AUTHORIZATION, &robot.authorization)
+        .json(&body)
+        .send()
+        .await
+        .expect("robot request");
+    let status = response.status();
+    let text = response.text().await.expect("robot body");
+    (
+        status,
+        serde_json::from_str(&text).unwrap_or(Value::String(text)),
+    )
+}
+
+fn covers(topic: &Value, message: Snowflake) -> bool {
+    id_of(&topic["first_message_id"]).as_u64() <= message.as_u64()
+        && message.as_u64() <= id_of(&topic["last_message_id"]).as_u64()
+}
+
+async fn summary_rows(server: &TestServer, column: &str, id: Snowflake) -> i64 {
+    sqlx::query_as::<_, (i64,)>(&format!(
+        "SELECT COUNT(*) FROM channel_summaries WHERE {column} = ?"
+    ))
+    .bind(raw_id(id))
+    .fetch_one(&server.state.db.pool)
+    .await
+    .expect("summary rows")
+    .0
 }
 
 #[tokio::test]
@@ -433,6 +514,243 @@ async fn a_covered_message_removed_by_retention_announces_the_stale_summary() {
         "a covered message removed by retention announces the stale topic"
     );
     assert!(server.topics(&alice, channel).await.is_empty());
+    server.cleanup().await;
+}
+
+async fn hears_event(
+    socket: &mut crate::common::GatewaySocket,
+    event: &str,
+    id: impl std::fmt::Display,
+) -> bool {
+    let wanted = id.to_string();
+    tokio::time::timeout(
+        Duration::from_secs(8),
+        dispatch_where(socket, event, |data| {
+            data["id"].as_str() == Some(wanted.as_str())
+        }),
+    )
+    .await
+    .ok()
+    .flatten()
+    .is_some()
+}
+
+#[tokio::test]
+async fn a_moderator_deleting_a_covered_message_announces_the_stale_summary() {
+    let (server, alice, bob, channel, mut watcher) = summarised("fixcmoddel").await;
+    let removed = covered_messages(&server, &alice, channel)
+        .await
+        .iter()
+        .find(|message| message["author_id"] == json!(bob.id.to_string()))
+        .map(|message| id_of(&message["id"]))
+        .expect("a message of bob");
+    let (status, _) = server
+        .delete(&format!("/channels/{channel}/messages/{removed}"), &alice)
+        .await;
+    assert!(status.is_success(), "{status}");
+    assert!(
+        hears_summaries_of(&mut watcher, channel).await,
+        "a covered message removed by a moderator announces the stale topic"
+    );
+    assert!(server.topics(&alice, channel).await.is_empty());
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_ban_that_purges_covered_messages_announces_the_stale_summary() {
+    let (server, alice, bob, room, mut watcher) = summarised_room("fixcban").await;
+    let (status, banned) = server
+        .call(
+            Method::PUT,
+            &format!("/guilds/{}/bans/{}", room.guild, bob.id),
+            &alice,
+            Some(json!({ "delete_message_seconds": 3_600 })),
+        )
+        .await;
+    assert!(status.is_success(), "{status} {banned}");
+    assert!(
+        hears_summaries_of(&mut watcher, room.general).await,
+        "a ban that purges covered messages announces the stale topic"
+    );
+    assert!(server.topics(&alice, room.general).await.is_empty());
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_robot_purge_announces_the_stale_summary() {
+    let (server, alice, _bob, room, mut watcher) = summarised_room("fixcrobot").await;
+    let cleaner = robot(&server, &alice, room.guild).await;
+    let batch: Vec<String> = covered_messages(&server, &alice, room.general)
+        .await
+        .iter()
+        .take(3)
+        .map(|message| message["id"].as_str().expect("id").to_string())
+        .collect();
+    let (status, purged) = as_robot(
+        &server,
+        &cleaner,
+        Method::POST,
+        &format!("/channels/{}/messages/bulk-delete", room.general),
+        json!({ "messages": batch }),
+    )
+    .await;
+    assert!(status.is_success(), "{status} {purged}");
+    assert!(
+        hears_summaries_of(&mut watcher, room.general).await,
+        "a robot purge announces the stale topic"
+    );
+    assert!(server.topics(&alice, room.general).await.is_empty());
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn an_application_edit_of_a_covered_message_announces_the_stale_summary() {
+    let (server, _ai, alice, bob, room, _) = summary_room("fixcappedit").await;
+    let helper = robot(&server, &alice, room.guild).await;
+    for index in 0..6 {
+        let author = if index % 2 == 0 { &alice } else { &bob };
+        say_in(
+            &server,
+            author,
+            room.general,
+            &format!("On part au lac samedi, détail {index}"),
+        )
+        .await;
+    }
+    let (status, posted) = as_robot(
+        &server,
+        &helper,
+        Method::POST,
+        &format!("/channels/{}/messages", room.general),
+        json!({ "content": "Covoiturage : trois places", "embeds": [{ "title": "Places libres" }] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{posted}");
+    let covered = id_of(&posted["id"]);
+    server.burst(&[&alice, &bob], room.general, "lac").await;
+    assert!(tick(&server.state, settled()).await.stored >= 1);
+    assert!(server
+        .topics(&alice, room.general)
+        .await
+        .iter()
+        .any(|topic| covers(topic, covered)));
+    let mut watcher = connect_as(&server, &alice).await;
+    let (status, edited) = as_robot(
+        &server,
+        &helper,
+        Method::PATCH,
+        &format!("/channels/{}/messages/{covered}", room.general),
+        json!({ "content": "Covoiturage : complet", "embeds": [{ "title": "Plus de place" }] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    assert!(
+        hears_summaries_of(&mut watcher, room.general).await,
+        "an application edit of a covered message announces the stale topic"
+    );
+    assert!(!server
+        .topics(&alice, room.general)
+        .await
+        .iter()
+        .any(|topic| covers(topic, covered)));
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn deleting_the_summarised_channel_takes_its_topics_away_with_it() {
+    let (server, alice, _bob, room, mut watcher) = summarised_room("fixcdropchannel").await;
+    let (status, removed) = server
+        .delete(&format!("/channels/{}", room.general), &alice)
+        .await;
+    assert!(status.is_success(), "{status} {removed}");
+    assert!(
+        hears_event(&mut watcher, "CHANNEL_DELETE", room.general).await,
+        "open clients drop the channel, its drawer and its banner"
+    );
+    assert_eq!(summary_rows(&server, "channel_id", room.general).await, 0);
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn deleting_the_server_takes_its_topics_away_with_it() {
+    let (server, alice, _bob, room, mut watcher) = summarised_room("fixcdropguild").await;
+    let (status, removed) = server
+        .delete(&format!("/guilds/{}", room.guild), &alice)
+        .await;
+    assert!(status.is_success(), "{status} {removed}");
+    assert!(
+        hears_event(&mut watcher, "GUILD_DELETE", room.guild).await,
+        "open clients drop the server, its drawers and its banners"
+    );
+    assert_eq!(summary_rows(&server, "guild_id", room.guild).await, 0);
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn turning_server_summaries_off_announces_every_cleared_channel() {
+    let (server, alice, _bob, room, mut watcher) = summarised_room("fixcswitchoff").await;
+    let (status, switched) = server
+        .patch(
+            &format!("/guilds/{}/summaries", room.guild),
+            &alice,
+            json!({ "enabled": false }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{switched}");
+    assert!(
+        hears_summaries_of(&mut watcher, room.general).await,
+        "an open drawer hears that its topics were cleared"
+    );
+    assert_eq!(summary_rows(&server, "guild_id", room.guild).await, 0);
+    assert!(server.topics(&alice, room.general).await.is_empty());
+    server.cleanup().await;
+}
+
+async fn instance_admin(server: &TestServer, account: &Account, username: &str) {
+    rcord_db::repos::instance::set_admin_by_username(&server.state.db.pool, username, true)
+        .await
+        .expect("promotion");
+    let (status, setup) = server
+        .post("/auth/totp/setup", account, json!({ "password": PASSWORD }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{setup}");
+    let secret = setup["secret"].as_str().expect("totp secret");
+    let (status, enabled) = server
+        .post(
+            "/auth/totp/enable",
+            account,
+            json!({ "code": crate::common::current_code(secret) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{enabled}");
+    let (status, sudo) = server
+        .post("/auth/sudo", account, json!({ "password": PASSWORD }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sudo}");
+}
+
+#[tokio::test]
+async fn turning_the_instance_ai_off_and_on_announces_every_summarised_channel() {
+    let (server, alice, bob, room, mut watcher) = summarised_room("fixcinstanceoff").await;
+    instance_admin(&server, &alice, "alice_fixcinstanceoff").await;
+    let (status, saved) = server
+        .patch("/admin/instance-ai", &alice, json!({ "enabled": false }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(
+        hears_summaries_of(&mut watcher, room.general).await,
+        "an open drawer hears that the instance AI went away"
+    );
+    assert!(server.topics(&bob, room.general).await.is_empty());
+    let (status, saved) = server
+        .patch("/admin/instance-ai", &alice, json!({ "enabled": true }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(
+        hears_summaries_of(&mut watcher, room.general).await,
+        "the topics come back when the instance AI returns"
+    );
+    assert_eq!(server.topics(&bob, room.general).await.len(), 1);
     server.cleanup().await;
 }
 

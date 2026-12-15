@@ -34,6 +34,12 @@ pub struct Candidate {
     pub cursor: i64,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GuildSwitch {
+    pub changed: bool,
+    pub cleared: Vec<ChannelId>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceMessage {
     pub id: MessageId,
@@ -129,9 +135,10 @@ pub async fn set_guild_enabled(
     guild_id: GuildId,
     enabled: bool,
     floor: i64,
-) -> sqlx::Result<bool> {
+) -> sqlx::Result<GuildSwitch> {
     let guild = guild_id.as_u64() as i64;
     let mut tx = begin_immediate(pool).await?;
+    let mut cleared = BTreeSet::new();
     let changed = sqlx::query(
         "UPDATE guilds SET summaries_enabled = ? WHERE id = ? AND summaries_enabled <> ?",
     )
@@ -154,10 +161,16 @@ pub async fn set_guild_enabled(
         .await?;
     }
     if changed && !enabled {
-        sqlx::query("DELETE FROM channel_summaries WHERE guild_id = ?")
+        cleared.extend(
+            sqlx::query_as::<_, (i64,)>(
+                "DELETE FROM channel_summaries WHERE guild_id = ? RETURNING channel_id",
+            )
             .bind(guild)
-            .execute(&mut *tx)
-            .await?;
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .map(|(channel_id,)| channel_id),
+        );
         sqlx::query(
             "DELETE FROM channel_summary_cursors
              WHERE channel_id IN (SELECT id FROM channels WHERE guild_id = ?)",
@@ -167,7 +180,13 @@ pub async fn set_guild_enabled(
         .await?;
     }
     tx.commit().await?;
-    Ok(changed)
+    Ok(GuildSwitch {
+        changed,
+        cleared: cleared
+            .into_iter()
+            .map(|channel_id| ChannelId::from_u64(channel_id as u64))
+            .collect(),
+    })
 }
 
 pub async fn guild_enabled(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<bool> {
@@ -577,6 +596,24 @@ pub async fn report(
     } else {
         ReportOutcome::AlreadyReported(count)
     })
+}
+
+pub async fn shown_channels(pool: &SqlitePool) -> sqlx::Result<Vec<(GuildId, ChannelId)>> {
+    let rows = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT DISTINCT guild_id, channel_id FROM channel_summaries
+         WHERE stale = 0 ORDER BY guild_id, channel_id",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(guild, channel)| {
+            (
+                GuildId::from_u64(guild as u64),
+                ChannelId::from_u64(channel as u64),
+            )
+        })
+        .collect())
 }
 
 pub async fn sweep(
