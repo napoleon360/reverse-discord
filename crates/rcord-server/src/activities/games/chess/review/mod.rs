@@ -747,7 +747,7 @@ mod tests {
         let opening = report.opening.as_ref().expect("opening");
         assert_eq!(
             (opening.eco.as_str(), opening.name.as_str()),
-            ("C23", "Ouverture du fou")
+            ("C23", "Partie du fou")
         );
         assert_eq!(opening.book_plies, 3);
         let classes: Vec<Option<MoveClass>> = report.plies.iter().map(|ply| ply.class).collect();
@@ -765,7 +765,7 @@ mod tests {
         );
         assert_eq!(
             report.plies[2].explanation.as_deref(),
-            Some("Théorie — Ouverture du fou (C23).")
+            Some("Théorie — Partie du fou (C23).")
         );
         assert_eq!(
             report.plies[5].explanation.as_deref(),
@@ -872,7 +872,7 @@ mod tests {
         assert_eq!(report.white.accuracy, None);
         assert!(report.key_moments.is_empty());
         let pgn = annotate::annotated_pgn(&game.parts.headers, &report);
-        assert!(!pgn.contains("%eval") && pgn.contains("[Opening \"Ouverture du fou\"]"));
+        assert!(!pgn.contains("%eval") && pgn.contains("[Opening \"Partie du fou\"]"));
     }
 
     #[test]

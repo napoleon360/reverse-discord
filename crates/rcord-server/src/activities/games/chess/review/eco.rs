@@ -157,6 +157,39 @@ mod tests {
     }
 
     #[test]
+    fn french_names_follow_one_spelling_and_french_usage() {
+        for opening in book().openings() {
+            let name = opening.name;
+            for odd in [
+                "indienne de l'Est",
+                "indienne de l'Ouest",
+                "Est-indienne",
+                "Ouest-indienne",
+                "est indienne",
+                "ouest indienne",
+                "Bogo-indienne",
+                "Ouverture du fou",
+                "Ouverture du cavalier roi",
+                "Ouverture du pion roi",
+                "Ouverture portugaise",
+            ] {
+                assert!(!name.contains(odd), "{} {name}", opening.eco);
+            }
+            if opening.source.starts_with("King's Indian") {
+                assert!(name.contains("est-indienne"), "{} {name}", opening.eco);
+            }
+            if opening.source.starts_with("Queen's Indian") {
+                assert!(name.contains("ouest-indienne"), "{} {name}", opening.eco);
+            }
+        }
+        assert_eq!(opening_of(&["e4", "e5", "Bc4"]), ("C23", "Partie du fou"));
+        assert_eq!(
+            opening_of(&["e4", "e5", "Nf3"]),
+            ("C40", "Partie du cavalier roi")
+        );
+    }
+
+    #[test]
     fn well_known_openings_get_their_code_and_french_name() {
         assert_eq!(
             opening_of(&["e4", "e5", "Nf3", "Nc6", "Bc4"]),

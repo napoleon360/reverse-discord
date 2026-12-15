@@ -9,6 +9,8 @@
     plyAtX,
   } from "../../../lib/games/chessReviewView";
   import type { KeyMoment, MoveClass, ReviewPly } from "../../../lib/games/chessReviewView";
+  import { tick } from "svelte";
+  import { tabTarget } from "../../../lib/tabKeys";
   import ClassBadge from "./ClassBadge.svelte";
 
   type Props = {
@@ -29,6 +31,8 @@
   let hover = $state<number | null>(null);
   let focused = $state(false);
   let box = $state<HTMLDivElement | null>(null);
+  let strip = $state<HTMLDivElement | null>(null);
+  let roving = $state<number | null>(null);
 
   const points = $derived(curvePoints(wins, WIDTH, HEIGHT));
   const total = $derived(plies.length);
@@ -44,6 +48,19 @@
     }),
   );
   const cursorX = $derived(total === 0 ? 0 : ((current + 1) / total) * 100);
+  const resting = $derived.by(() => {
+    if (markers.length === 0) {
+      return -1;
+    }
+    let found = 0;
+    for (const [position, marker] of markers.entries()) {
+      if (marker.index <= current) {
+        found = position;
+      }
+    }
+    return found;
+  });
+  const tabStop = $derived(roving !== null && roving < markers.length ? roving : resting);
 
   function describe(index: number): string {
     if (index < 0) {
@@ -69,9 +86,23 @@
     if (total === 0) {
       return;
     }
-    const marker = (event.target as Element | null)?.closest<HTMLElement>("[data-index]");
-    const index = marker !== null && marker !== undefined ? Number(marker.dataset.index) : indexAt(event.clientX);
-    onjump(Math.max(-1, Math.min(total - 1, index)));
+    onjump(Math.max(-1, Math.min(total - 1, indexAt(event.clientX))));
+  }
+
+  async function onMarkerKey(event: KeyboardEvent, position: number): Promise<void> {
+    const next = tabTarget(markers.length, position, event.key);
+    if (next === null) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    roving = next;
+    await tick();
+    strip?.querySelectorAll<HTMLButtonElement>("button")[next]?.focus();
+  }
+
+  function markerName(index: number): string {
+    return `Aller au coup ${describe(index)}`;
   }
 
   function onKey(event: KeyboardEvent): void {
@@ -126,34 +157,50 @@
       <path class="trace" d={curveLine(points)} />
     </svg>
     <span class="cursor" style:left={`${cursorX}%`} aria-hidden="true" data-testid="review-curve-cursor"></span>
-    {#each markers as marker (marker.index)}
-      <span
-        class="marker"
-        class:active={marker.index === current}
-        style:left={`clamp(var(--marker-half), ${marker.x * 100}%, calc(100% - var(--marker-half)))`}
-        style:top={`clamp(var(--marker-half), ${marker.y * 100}%, calc(100% - var(--marker-half)))`}
-        data-index={marker.index}
-        data-class={marker.cls}
-        data-testid="review-curve-marker"
-        title={describe(marker.index)}
-        aria-hidden="true"
-      >
-        <ClassBadge cls={marker.cls} size="xs" spoken={false} />
-      </span>
-    {/each}
     {#if shown !== null}
       {@const left = total === 0 ? 0 : ((shown + 1) / total) * 100}
       <span class="tip" class:end={left > 70} style:left={`${left}%`} aria-hidden="true" data-testid="review-curve-tip">{describe(shown)}</span>
     {/if}
   </div>
+  {#if markers.length > 0}
+    <div class="markers" role="toolbar" aria-label="Coups marqués sur la courbe" data-testid="review-curve-markers" bind:this={strip}>
+      {#each markers as marker, position (marker.index)}
+        <button
+          type="button"
+          class="marker"
+          class:active={marker.index === current}
+          style:left={`clamp(var(--marker-half), ${marker.x * 100}%, calc(100% - var(--marker-half)))`}
+          style:top={`clamp(var(--marker-half), ${marker.y * 100}%, calc(100% - var(--marker-half)))`}
+          tabindex={position === tabStop ? 0 : -1}
+          aria-label={markerName(marker.index)}
+          aria-current={marker.index === current ? "step" : undefined}
+          title={describe(marker.index)}
+          data-index={marker.index}
+          data-class={marker.cls}
+          data-testid="review-curve-marker"
+          onclick={() => {
+            roving = position;
+            onjump(marker.index);
+          }}
+          onfocus={() => (roving = position)}
+          onpointerenter={() => (hover = marker.index)}
+          onpointerleave={() => (hover = null)}
+          onkeydown={(event) => void onMarkerKey(event, position)}
+        >
+          <ClassBadge cls={marker.cls} size="xs" spoken={false} />
+        </button>
+      {/each}
+    </div>
+  {/if}
 </div>
 
 <style>
   .curve-wrap {
+    --marker-half: 10px;
+    position: relative;
     padding: 0 8px;
   }
   .curve {
-    --marker-half: 10px;
     position: relative;
     height: 96px;
     border-radius: var(--rcord-radius-sm);
@@ -202,17 +249,42 @@
     background-color: var(--rcord-text-accent);
     pointer-events: none;
   }
+  .markers {
+    position: absolute;
+    top: 0;
+    right: 8px;
+    left: 8px;
+    height: 96px;
+    pointer-events: none;
+  }
   .marker {
     position: absolute;
     z-index: 1;
     display: flex;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    cursor: pointer;
+    pointer-events: auto;
     transform: translate(-50%, -50%);
   }
   .marker.active {
     z-index: 2;
     outline: 2px solid var(--rcord-text-strong);
     outline-offset: 1px;
-    border-radius: 50%;
+  }
+  .marker:focus-visible {
+    z-index: 3;
+    outline: 2px solid var(--rcord-focus-ring);
+    outline-offset: 2px;
+  }
+  @media (pointer: coarse) {
+    .marker::before {
+      position: absolute;
+      inset: -12px;
+      content: "";
+    }
   }
   .tip {
     position: absolute;

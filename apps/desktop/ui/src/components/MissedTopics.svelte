@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Id } from "../lib/api";
-  import { topicsPanel } from "../lib/panels";
+  import { onDestroy } from "svelte";
+  import { onDispatch, topicsPanel } from "../lib/panels";
   import { countLabel } from "../lib/socialText";
   import { channelSummaries } from "../lib/summaries";
   import type { ChannelSummary } from "../lib/summaries";
@@ -19,13 +20,20 @@
 
   const preview = $derived(topics.slice(0, PREVIEW).map((entry) => entry.topic).join(" · "));
 
+  let generation = 0;
+
   async function load(): Promise<void> {
+    const ticket = ++generation;
     try {
       const page = await channelSummaries(channelId, { after, limit: LIMIT });
-      topics = page.state === "active" ? page.topics : [];
-      more = page.has_more;
+      if (ticket === generation) {
+        topics = page.state === "active" ? page.topics : [];
+        more = page.has_more;
+      }
     } catch {
-      topics = [];
+      if (ticket === generation) {
+        topics = [];
+      }
     }
   }
 
@@ -33,6 +41,14 @@
     dismissed = true;
     topicsPanel.set({ channelId, after });
   }
+
+  const stop = onDispatch((event, payload) => {
+    if (event === "CHANNEL_SUMMARIES_UPDATE" && payload.channel_id === channelId) {
+      void load();
+    }
+  });
+
+  onDestroy(stop);
 
   $effect(() => {
     void load();

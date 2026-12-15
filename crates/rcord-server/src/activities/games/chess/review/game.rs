@@ -1,7 +1,9 @@
 use super::super::board::{parse_square, Color, Kind, Move, Position, Special};
-use super::super::notation::{pgn, san};
+use super::super::notation::{pgn, san, PgnMove};
 use super::super::{pgn_parts, PgnParts};
 use serde_json::Value;
+
+const UNFINISHED: &str = "*";
 
 pub struct ReviewGame {
     pub positions: Vec<Position>,
@@ -65,6 +67,51 @@ impl ReviewGame {
             self.parts.first_fullmove,
             self.parts.black_first,
         )
+    }
+
+    pub fn stored_pgn(&self, cap: usize) -> String {
+        let full = self.pgn();
+        if full.len() <= cap {
+            return full;
+        }
+        let bare: Vec<PgnMove> = self
+            .parts
+            .moves
+            .iter()
+            .map(|entry| PgnMove {
+                san: entry.san.clone(),
+                clock_ms: None,
+            })
+            .collect();
+        let whole = pgn(
+            &self.parts.headers,
+            &bare,
+            self.parts.first_fullmove,
+            self.parts.black_first,
+        );
+        if whole.len() <= cap {
+            return whole;
+        }
+        let mut headers = self.parts.headers.clone();
+        headers.result = UNFINISHED.to_string();
+        let cut = |count: usize| {
+            pgn(
+                &headers,
+                &bare[..count],
+                self.parts.first_fullmove,
+                self.parts.black_first,
+            )
+        };
+        let (mut low, mut high) = (0, bare.len());
+        while low < high {
+            let middle = (low + high).div_ceil(2);
+            if cut(middle).len() <= cap {
+                low = middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+        cut(low)
     }
 
     pub fn plies(&self) -> usize {
@@ -168,6 +215,28 @@ mod tests {
         assert_eq!(game.mover(2), Color::Black);
         assert_eq!(game.move_number(7), 4);
         assert_eq!(game.sans[6], "Qxf7#");
+    }
+
+    #[test]
+    fn a_pgn_beyond_its_cap_drops_the_clocks_then_the_last_moves() {
+        let names = ["alice".to_string(), "bob".to_string()];
+        let shuffle = ["Nf3", "Nf6", "Ng1", "Ng8"];
+        let sans: Vec<&str> = shuffle.iter().copied().cycle().take(400).collect();
+        let game = ReviewGame::from_summary(&summary(&sans, 0, None, "agreement"), &names)
+            .expect("replayed");
+        let full = game.stored_pgn(usize::MAX);
+        assert!(full.contains("%clk"));
+        assert_eq!(game.stored_pgn(full.len()), full);
+        let bare = game.stored_pgn(full.len() - 1);
+        assert!(
+            !bare.contains("%clk") && bare.contains("200. Ng1") && bare.contains("Ng8 1/2-1/2")
+        );
+        let cap = bare.len() / 2;
+        let cut = game.stored_pgn(cap);
+        assert!(cut.len() <= cap, "{} > {cap}", cut.len());
+        assert!(!cut.contains("%clk") && !cut.contains("200. Ng1"));
+        assert!(cut.contains("[Result \"*\"]") && cut.trim_end().ends_with('*'));
+        assert!(cut.len() + 12 > cap, "{} far under {cap}", cut.len());
     }
 
     #[test]

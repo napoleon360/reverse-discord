@@ -173,6 +173,10 @@ pub async fn delete_account(
             let _ = state.events.send(event);
         }
     }
+    for (guild_id, channel_id) in &deleted.stale_summaries {
+        crate::summaries::announce_channel(&state, *guild_id, *channel_id);
+    }
+    super::dms::announce_renamed_notices(&state, &deleted.renamed_notices).await;
     super::close_friends::announce_all(&state, &deleted.close_friend_owners).await;
     super::online_alerts::announce_all(&state, &deleted.online_alert_owners).await;
     local_fs::remove_all(&state.config.attachment_dir, &deleted.stored).await;

@@ -12,9 +12,10 @@ use rcord_db::repos::activity_results;
 use rcord_db::repos::chess_reviews::{self, Finished, Queued};
 use rcord_proto::chess_review::{
     ChessReport, ChessReviewProfile, ChessReviewProgress, ChessReviewStatus, ReviewEval,
-    CHESS_REVIEW_ALGORITHM, CHESS_REVIEW_ENGINE_FAILED, CHESS_REVIEW_INTERRUPTED,
-    CHESS_REVIEW_LINES, CHESS_REVIEW_PERSONAL_FULL, CHESS_REVIEW_PERSONAL_FULL_CODE,
-    CHESS_REVIEW_QUEUE_FULL, CHESS_REVIEW_QUEUE_FULL_CODE, CHESS_REVIEW_UPDATE,
+    CHESS_REVIEW_ALGORITHM, CHESS_REVIEW_ENGINE_FAILED, CHESS_REVIEW_ENGINE_MISSING,
+    CHESS_REVIEW_ENGINE_MISSING_CODE, CHESS_REVIEW_INTERRUPTED, CHESS_REVIEW_LINES,
+    CHESS_REVIEW_PERSONAL_FULL, CHESS_REVIEW_PERSONAL_FULL_CODE, CHESS_REVIEW_QUEUE_FULL,
+    CHESS_REVIEW_QUEUE_FULL_CODE, CHESS_REVIEW_UPDATE,
 };
 use rcord_proto::ids::{Snowflake, UserId};
 use rcord_proto::ProtoError;
@@ -41,6 +42,8 @@ pub const DEEP_EXTRA_DEPTH: u32 = 6;
 pub const DEEP_TIME_FACTOR: u64 = 4;
 pub const QUEUE_MAX: usize = 16;
 pub const PERSONAL_MAX: usize = 4;
+pub const PGN_STORED_MAX: usize = 65_536;
+pub const REPORT_STORED_MAX: usize = 1_048_576;
 pub const BOT_PATIENCE: Duration = Duration::from_secs(5);
 pub const PROGRESS_PACE: Duration = Duration::from_millis(250);
 pub const STOP_GRACE: Duration = Duration::from_secs(3);
@@ -388,16 +391,78 @@ pub fn progress_of(stored: chess_reviews::Stored) -> ChessReviewProgress {
     progress
 }
 
+async fn kept_report(
+    state: &AppState,
+    stored: &chess_reviews::Stored,
+    depth: u32,
+    engine: bool,
+) -> AppResult<Option<ChessReviewProgress>> {
+    let current = &stored.progress;
+    if current.status != ChessReviewStatus::Failed
+        || !stored.has_report
+        || current.algorithm != CHESS_REVIEW_ALGORITHM
+    {
+        return Ok(None);
+    }
+    let Some(report) = chess_reviews::report(&state.db.pool, current.result_id).await? else {
+        return Ok(None);
+    };
+    let Ok(report) = serde_json::from_str::<ChessReport>(&report) else {
+        return Ok(None);
+    };
+    let analysed = report.engine.is_some();
+    let kept_depth = report.depth.unwrap_or_default();
+    let usable = if analysed {
+        kept_depth >= depth
+    } else {
+        !engine
+    };
+    if !usable {
+        return Ok(None);
+    }
+    let (deep_depth, _) = state.reviews.settings.budget(ChessReviewProfile::Deep);
+    let restored = chess_reviews::Restored {
+        result_id: current.result_id,
+        status: if analysed {
+            ChessReviewStatus::Ready
+        } else {
+            ChessReviewStatus::EngineUnavailable
+        },
+        profile: if analysed && kept_depth >= deep_depth {
+            ChessReviewProfile::Deep
+        } else {
+            ChessReviewProfile::Quick
+        },
+        depth: kept_depth,
+        analyzed_plies: report.analyzed_plies,
+        now: now_secs(),
+    };
+    if !chess_reviews::restore(&state.db.pool, &restored).await? {
+        return Ok(None);
+    }
+    Ok(chess_reviews::stored(&state.db.pool, current.result_id)
+        .await?
+        .map(progress_of))
+}
+
+fn engine_missing() -> AppError {
+    AppError::Proto(ProtoError::new(
+        CHESS_REVIEW_ENGINE_MISSING_CODE,
+        CHESS_REVIEW_ENGINE_MISSING,
+    ))
+}
+
 pub async fn request(
     state: &AppState,
     result_id: Snowflake,
     game: ReviewGame,
     profile: ChessReviewProfile,
     user_id: UserId,
-) -> AppResult<ChessReviewProgress> {
+    seats: &[(UserId, String)],
+) -> AppResult<Option<ChessReviewProgress>> {
     let service = Arc::clone(&state.reviews);
     if let Some(progress) = service.watch(result_id, user_id) {
-        return Ok(progress);
+        return Ok(Some(progress));
     }
     if service.stopping() {
         return Err(AppError::Unavailable);
@@ -413,14 +478,24 @@ pub async fn request(
             && current.algorithm == CHESS_REVIEW_ALGORITHM
             && match current.status {
                 ChessReviewStatus::Ready => current.depth >= depth,
-                ChessReviewStatus::EngineUnavailable => engine.is_none(),
+                ChessReviewStatus::EngineUnavailable => {
+                    engine.is_none() && profile == ChessReviewProfile::Quick
+                }
                 ChessReviewStatus::Queued
                 | ChessReviewStatus::Running
                 | ChessReviewStatus::Failed => false,
             };
         if reusable {
-            return Ok(progress_of(stored));
+            return Ok(Some(progress_of(stored)));
         }
+        if profile == ChessReviewProfile::Quick {
+            if let Some(progress) = kept_report(state, &stored, depth, engine.is_some()).await? {
+                return Ok(Some(progress));
+            }
+        }
+    }
+    if engine.is_none() && profile == ChessReviewProfile::Deep {
+        return Err(engine_missing());
     }
     let total = game.plies();
     let progress = ChessReviewProgress {
@@ -438,7 +513,7 @@ pub async fn request(
         let mut jobs = service.jobs();
         if let Some(job) = jobs.get_mut(&result_id) {
             job.watchers.insert(user_id);
-            return Ok(job.progress.clone());
+            return Ok(Some(job.progress.clone()));
         }
         if jobs.values().filter(|job| job.owner == user_id).count() >= PERSONAL_MAX {
             return Err(personal_full());
@@ -458,7 +533,11 @@ pub async fn request(
             },
         );
     }
-    let pgn = game.pgn();
+    let pgn = game.stored_pgn(PGN_STORED_MAX);
+    let seats: Vec<(UserId, &str)> = seats
+        .iter()
+        .map(|(seat, name)| (*seat, name.as_str()))
+        .collect();
     let queued = chess_reviews::queue(
         &state.db.pool,
         &Queued {
@@ -471,15 +550,23 @@ pub async fn request(
             total_plies: u32::try_from(total).unwrap_or(u32::MAX),
             now: progress.updated_at,
         },
+        &seats,
     )
     .await;
-    if let Err(error) = queued {
-        service.jobs().remove(&result_id);
-        return Err(error.into());
+    match queued {
+        Ok(true) => {}
+        Ok(false) => {
+            service.jobs().remove(&result_id);
+            return Ok(None);
+        }
+        Err(error) => {
+            service.jobs().remove(&result_id);
+            return Err(error.into());
+        }
     }
     service.mark_stored(result_id);
     tokio::spawn(run(state.clone(), result_id, game, depth, movetime_ms));
-    Ok(progress)
+    Ok(Some(progress))
 }
 
 fn convert(position: &Position, lines: &[PvLine]) -> Option<PositionReview> {
@@ -631,13 +718,42 @@ struct Built {
     evals_json: Option<String>,
 }
 
+fn fitted(mut report: ChessReport, cap: usize) -> Option<(ChessReport, String)> {
+    let whole = serde_json::to_string(&report).ok()?;
+    if whole.len() <= cap {
+        return Some((report, whole));
+    }
+    let plies = std::mem::take(&mut report.plies);
+    report.truncated = true;
+    let frame = serde_json::to_string(&report).ok()?.len();
+    let floor = usize::try_from(report.analyzed_plies)
+        .unwrap_or(usize::MAX)
+        .min(plies.len());
+    let mut used = frame;
+    let mut kept = 0;
+    for (index, ply) in plies.iter().enumerate() {
+        let size = serde_json::to_string(ply).ok()?.len() + usize::from(index > 0);
+        if index >= floor && used + size > cap {
+            break;
+        }
+        used += size;
+        kept = index + 1;
+    }
+    report.plies = plies;
+    report.plies.truncate(kept);
+    let json = serde_json::to_string(&report).ok()?;
+    (json.len() <= cap).then_some((report, json))
+}
+
 fn assemble(
     game: &ReviewGame,
     analysis: Option<&[PositionReview]>,
     info: Option<&EngineInfo>,
 ) -> Option<Built> {
-    let report = build(game, analysis.unwrap_or(&[]), info);
-    let report_json = serde_json::to_string(&report).ok()?;
+    let (report, report_json) = fitted(
+        build(game, analysis.unwrap_or(&[]), info),
+        REPORT_STORED_MAX,
+    )?;
     let evals_json = match analysis {
         Some(analysis) => Some(serde_json::to_string(&stored_lines(analysis)).ok()?),
         None => None,
@@ -788,6 +904,48 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_report_beyond_its_cap_keeps_its_first_plies_and_says_it_was_cut() {
+        let shuffle = ["Nf3", "Nf6", "Ng1", "Ng8"];
+        let sans: Vec<&str> = shuffle.iter().copied().cycle().take(300).collect();
+        let summary = serde_json::json!({
+            "kind": "chess",
+            "board": 1,
+            "seats": ["1", "2"],
+            "ended_at": 1_765_000_000_000_i64,
+            "record": {
+                "time_control": "300+2",
+                "start_fen": null,
+                "first_fullmove": 1,
+                "black_first": false,
+                "white": 0,
+                "sans": sans,
+                "clocks": sans.iter().map(|_| Some(290_000)).collect::<Vec<_>>(),
+                "termination": "agreement",
+                "winner": null,
+            }
+        });
+        let names = ["alice".to_string(), "bob".to_string()];
+        let game = ReviewGame::from_summary(&summary, &names).expect("replayed");
+        let report = build(&game, &[], None);
+        let whole = serde_json::to_string(&report).expect("json").len();
+        let (kept, json) = fitted(report.clone(), whole).expect("fits");
+        assert!(!kept.truncated && kept.plies.len() == 300 && json.len() == whole);
+        let cap = whole / 3;
+        let (cut, json) = fitted(report, cap).expect("cut");
+        assert!(json.len() <= cap, "{} > {cap}", json.len());
+        assert!(cut.truncated);
+        assert_eq!(cut.total_plies, 300);
+        assert!(
+            cut.plies.len() > 50 && cut.plies.len() < 300,
+            "{}",
+            cut.plies.len()
+        );
+        assert_eq!(cut.plies[0].san, "Nf3");
+        let reread: ChessReport = serde_json::from_str(&json).expect("stored report reads back");
+        assert_eq!(reread.plies.len(), cut.plies.len());
+    }
 
     #[test]
     fn settings_default_to_one_review_at_depth_fourteen_and_refuse_out_of_bounds_values() {

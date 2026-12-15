@@ -444,6 +444,35 @@ pub async fn stale(pool: &SqlitePool, limit: i64) -> sqlx::Result<Vec<ChannelSum
         .collect())
 }
 
+pub async fn stale_covering(
+    pool: &SqlitePool,
+    channel_id: ChannelId,
+    message_ids: &[MessageId],
+) -> sqlx::Result<Option<GuildId>> {
+    if message_ids.is_empty() {
+        return Ok(None);
+    }
+    let ids = serde_json::to_string(
+        &message_ids
+            .iter()
+            .map(|id| id.as_u64() as i64)
+            .collect::<Vec<_>>(),
+    )
+    .unwrap_or_else(|_| "[]".into());
+    let row = sqlx::query_as::<_, (i64,)>(
+        "SELECT s.guild_id FROM channel_summaries s
+         WHERE s.channel_id = ?1 AND s.stale = 1 AND EXISTS (
+             SELECT 1 FROM json_each(?2) m
+             WHERE m.value BETWEEN s.first_message_id AND s.last_message_id)
+         LIMIT 1",
+    )
+    .bind(channel_id.as_u64() as i64)
+    .bind(ids)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(guild_id,)| GuildId::from_u64(guild_id as u64)))
+}
+
 pub async fn delete(pool: &SqlitePool, id: Snowflake, channel_id: ChannelId) -> sqlx::Result<bool> {
     let removed = sqlx::query("DELETE FROM channel_summaries WHERE id = ? AND channel_id = ?")
         .bind(id.as_u64() as i64)

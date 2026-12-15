@@ -33,11 +33,11 @@
   let busy = $state(false);
   let result = $state<LeaveGroupsResult | null>(null);
   let titles = $state<Record<Id, string>>({});
+  let groupCount = $state(0);
   let generation = 0;
 
   const selfId = $derived($app.user?.id ?? null);
-  const ownGroups = $derived($app.dms.filter((entry) => entry.is_group === true && entry.saved_notes !== true).length);
-  const remaining = $derived(remainingGroups(ownGroups, selected.length));
+  const remaining = $derived(remainingGroups(groupCount, selected.length));
   const allSelected = $derived(groups.length > 0 && selected.length === groups.length);
   const someSelected = $derived(selected.length > 0 && !allSelected);
 
@@ -52,6 +52,7 @@
         return;
       }
       groups = listed.groups;
+      groupCount = listed.group_count;
       selected = selected.filter((id) => listed.groups.some((group) => group.id === id));
       titles = { ...titles, ...Object.fromEntries(listed.groups.map((group) => [group.id, groupTitle(group, selfId)])) };
     } catch (error) {
@@ -113,6 +114,7 @@
       showFriends();
     }
     groups = groups.filter((group) => !left.has(group.id));
+    groupCount = remainingGroups(groupCount, left.size);
     selected = outcome.failed.map((entry) => entry.id).filter((id) => groups.some((group) => group.id === id));
     result = outcome;
     confirming = false;

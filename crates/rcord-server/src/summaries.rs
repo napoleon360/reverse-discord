@@ -265,6 +265,14 @@ pub fn announce_channel(state: &AppState, guild_id: GuildId, channel_id: Channel
     announce(state, guild_id, channel_id);
 }
 
+pub async fn announce_stale(state: &AppState, channel_id: ChannelId, message_ids: &[MessageId]) {
+    match summaries::stale_covering(&state.db.pool, channel_id, message_ids).await {
+        Ok(Some(guild_id)) => announce(state, guild_id, channel_id),
+        Ok(None) => {}
+        Err(error) => warn!(%error, %channel_id, "a stale summary could not be announced"),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Plan {
     Wait,

@@ -253,6 +253,14 @@ async fn post_link(
 }
 
 pub(crate) async fn player_names(state: &AppState, summary: &Value) -> [String; 2] {
+    seat_names(state, summary).await.0
+}
+
+pub(crate) async fn seat_names(
+    state: &AppState,
+    summary: &Value,
+) -> ([String; 2], Vec<(UserId, String)>) {
+    let mut read = Vec::new();
     let seats: Vec<UserId> = summary
         .get("seats")
         .and_then(|seats| serde_json::from_value(seats.clone()).ok())
@@ -275,10 +283,11 @@ pub(crate) async fn player_names(state: &AppState, summary: &Value) -> [String; 
             }
         }
         if let Ok(Some(user)) = users::find_by_id(&state.db.pool, user_id).await {
+            read.push((user_id, user.username.clone()));
             *name = user.username;
         }
     }
-    names
+    (names, read)
 }
 
 fn encoded_len(value: &Value) -> usize {

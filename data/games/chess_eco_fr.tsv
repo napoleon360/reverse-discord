@@ -183,7 +183,7 @@ A45	Attaque Paleface	Paleface Attack	d4 Nf6 f3
 A45	Attaque Trompowsky	Trompowsky Attack	d4 Nf6 Bg5
 A46	Défense indienne, variante des cavaliers	Indian Defense: Knights Variation	d4 Nf6 Nf3
 A47	Pseudo-défense ouest-indienne	Pseudo Queen's Indian Defense	d4 Nf6 Nf3 b6
-A48	Défense indienne de l'Est	East Indian Defense	d4 Nf6 Nf3 g6
+A48	Défense est-indienne	East Indian Defense	d4 Nf6 Nf3 g6
 A49	Défense indienne, variante Przepiorka	Indian Defense: Przepiorka Variation	d4 Nf6 Nf3 g6 g3
 A50	Défense indienne, variante normale	Indian Defense: Normal Variation	d4 Nf6 c4
 A51	Défense indienne, gambit de Budapest	Indian Defense: Budapest Gambit	d4 Nf6 c4 e5
@@ -430,12 +430,12 @@ C20	Partie du pion roi, ouverture Mengarini	King's Pawn Game: Mengarini's Openin
 C20	Partie du pion roi, attaque Napoléon	King's Pawn Game: Napoleon Attack	e4 e5 Qf3
 C20	Partie du pion roi, ouverture de la tortue	King's Pawn Game: Tortoise Opening	e4 e5 Bd3
 C20	Partie du pion roi, attaque de la dame vagabonde	King's Pawn Game: Wayward Queen Attack	e4 e5 Qh5
-C20	Ouverture du pion roi	King's Pawn Opening	e4 e5 b3
-C20	Ouverture portugaise	Portuguese Opening	e4 e5 Bb5
+C20	Partie du pion roi	King's Pawn Opening	e4 e5 b3
+C20	Partie portugaise	Portuguese Opening	e4 e5 Bb5
 C21	Partie du centre acceptée	Center Game Accepted	e4 e5 d4 exd4
 C22	Partie du centre, variante normale	Center Game: Normal Variation	e4 e5 d4 exd4 Qxd4 Nc6
-C23	Ouverture du fou	Bishop's Opening	e4 e5 Bc4
-C24	Ouverture du fou, défense berlinoise	Bishop's Opening: Berlin Defense	e4 e5 Bc4 Nf6
+C23	Partie du fou	Bishop's Opening	e4 e5 Bc4
+C24	Partie du fou, défense berlinoise	Bishop's Opening: Berlin Defense	e4 e5 Bc4 Nf6
 C25	Partie viennoise	Vienna Game	e4 e5 Nc3
 C26	Partie viennoise, variante Falkbeer	Vienna Game: Falkbeer Variation	e4 e5 Nc3 Nf6
 C27	Partie viennoise, variante Frankenstein-Dracula	Vienna Game: Frankenstein-Dracula Variation	e4 e5 Nc3 Nf6 Bc4 Nxe4
@@ -451,11 +451,11 @@ C36	Gambit du roi accepté, défense moderne	King's Gambit Accepted: Modern Defe
 C37	Gambit du roi accepté, gambit du cavalier roi	King's Gambit Accepted: King's Knight's Gambit	e4 e5 f4 exf4 Nf3 g5 Bc4
 C38	Gambit du roi accepté, variante traditionnelle	King's Gambit Accepted: Traditional Variation	e4 e5 f4 exf4 Nf3 g5 Bc4 Bg7
 C39	Gambit du roi accepté, gambit du cavalier roi	King's Gambit Accepted: King's Knight's Gambit	e4 e5 f4 exf4 Nf3 g5 h4
-C40	Ouverture du cavalier roi	King's Knight Opening	e4 e5 Nf3
+C40	Partie du cavalier roi	King's Knight Opening	e4 e5 Nf3
 C41	Défense Philidor	Philidor Defense	e4 e5 Nf3 d6
 C42	Défense Petrov	Petrov's Defense	e4 e5 Nf3 Nf6
 C43	Défense Petrov, attaque moderne	Petrov's Defense: Modern Attack	e4 e5 Nf3 Nf6 d4
-C44	Ouverture du cavalier roi, variante normale	King's Knight Opening: Normal Variation	e4 e5 Nf3 Nc6
+C44	Partie du cavalier roi, variante normale	King's Knight Opening: Normal Variation	e4 e5 Nf3 Nc6
 C45	Partie écossaise	Scotch Game	e4 e5 Nf3 Nc6 d4 exd4 Nxd4
 C46	Partie des trois cavaliers	Three Knights Opening	e4 e5 Nf3 Nc6 Nc3
 C47	Partie des quatre cavaliers	Four Knights Game	e4 e5 Nf3 Nc6 Nc3 Nf6
@@ -630,7 +630,7 @@ E07	Ouverture catalane, variante fermée	Catalan Opening: Closed	d4 Nf6 c4 e6 g3
 E08	Ouverture catalane, variante fermée	Catalan Opening: Closed	d4 Nf6 c4 e6 g3 d5 Bg2 Be7 Nf3 O-O O-O Nbd7 Qc2
 E09	Ouverture catalane, variante fermée, ligne principale	Catalan Opening: Closed, Main Line	d4 Nf6 c4 e6 Nf3 d5 g3 Be7 Bg2 O-O O-O Nbd7 Qc2 c6 Nbd2
 E10	Défense indienne, anti-nimzo-indienne	Indian Defense: Anti-Nimzo-Indian	d4 Nf6 c4 e6 Nf3
-E11	Défense Bogo-indienne	Bogo-Indian Defense	d4 Nf6 c4 e6 Nf3 Bb4+
+E11	Défense bogo-indienne	Bogo-Indian Defense	d4 Nf6 c4 e6 Nf3 Bb4+
 E12	Défense ouest-indienne	Queen's Indian Defense	d4 Nf6 c4 e6 Nf3 b6
 E13	Défense ouest-indienne, variante Kasparov	Queen's Indian Defense: Kasparov Variation	d4 Nf6 c4 e6 Nf3 b6 Nc3 Bb4 Bg5 h6 Bh4 Bb7
 E14	Défense ouest-indienne, système Spassky	Queen's Indian Defense: Spassky System	d4 Nf6 c4 e6 Nf3 b6 e3
@@ -679,7 +679,7 @@ E56	Défense nimzo-indienne, variante normale, système Gligoric, défense Berns
 E57	Défense nimzo-indienne, variante normale, système Gligoric, défense Bernstein	Nimzo-Indian Defense: Normal Variation, Gligoric System, Bernstein Defense	d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5 Nf3 c5 O-O Nc6 a3 dxc4 Bxc4 cxd4
 E58	Défense nimzo-indienne, variante normale, défense Bernstein, ligne d'échange	Nimzo-Indian Defense: Normal Variation, Bernstein Defense, Exchange Line	d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5 Nf3 c5 O-O Nc6 a3 Bxc3 bxc3
 E59	Défense nimzo-indienne, variante normale, défense Bernstein	Nimzo-Indian Defense: Normal Variation, Bernstein Defense	d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5 Nf3 c5 O-O Nc6 a3 Bxc3 bxc3 dxc4 Bxc4
-E60	Défense indienne, défense indienne de l'Ouest	Indian Defense: West Indian Defense	d4 Nf6 c4 g6
+E60	Défense indienne, défense ouest-indienne	Indian Defense: West Indian Defense	d4 Nf6 c4 g6
 E61	Défense est-indienne	King's Indian Defense	d4 Nf6 c4 g6 Nc3
 E62	Défense est-indienne, variante du fianchetto, fianchetto retardé	King's Indian Defense: Fianchetto Variation, Delayed Fianchetto	d4 Nf6 c4 g6 Nc3 Bg7 Nf3 d6 g3
 E63	Défense est-indienne, variante du fianchetto, variante Panno	King's Indian Defense: Fianchetto Variation, Panno Variation	d4 Nf6 c4 g6 Nf3 Bg7 g3 O-O Bg2 d6 O-O Nc6 Nc3 a6

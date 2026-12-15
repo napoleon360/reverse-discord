@@ -42,7 +42,7 @@ export type InactiveGroup = {
   last_activity_at: number;
 };
 
-export type InactiveGroups = { days: number; groups: InactiveGroup[] };
+export type InactiveGroups = { days: number; groups: InactiveGroup[]; group_count: number };
 
 export type LeaveGroupsResult = { left: Id[]; failed: { id: Id; reason: LeaveFailureReason }[] };
 

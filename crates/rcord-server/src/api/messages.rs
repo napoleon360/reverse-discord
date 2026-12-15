@@ -797,6 +797,7 @@ pub(super) async fn revise_from_app(
         update = update.with_attachments(updated.attachments.clone());
     }
     announce(state, channel, MESSAGE_UPDATE, &update);
+    crate::summaries::announce_stale(state, channel.id, &[updated.id]).await;
     Ok(updated)
 }
 
@@ -968,6 +969,7 @@ async fn revise(
             MESSAGE_UPDATE,
             &MessageUpdate::new(channel.guild_id, &updated),
         );
+        crate::summaries::announce_stale(&state, channel.id, &[updated.id]).await;
         embeds::schedule(
             &state,
             EmbedTarget::Channel {
@@ -1022,6 +1024,7 @@ pub(super) async fn erase(state: &AppState, channel: &Channel, msg: &Message) ->
             thread_id: msg.thread_id,
         },
     );
+    crate::summaries::announce_stale(state, channel.id, &[msg.id]).await;
     if let Some(thread_id) = msg.thread_id {
         super::threads::announce_change(state, thread_id).await?;
     }

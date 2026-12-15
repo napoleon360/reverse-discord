@@ -5,7 +5,7 @@ use rcord_proto::admin::{
     AdminGuild, AdminUser, AdminUserPatch, InstanceInvite, InstanceSettings, PrivacyNotice,
     RegistrationMode,
 };
-use rcord_proto::ids::{GuildId, Snowflake, UserId};
+use rcord_proto::ids::{ChannelId, GuildId, MessageId, Snowflake, UserId};
 use rcord_proto::instance_ai::InstanceAiSettings;
 use rcord_proto::rest::Guild;
 use sqlx::SqlitePool;
@@ -111,6 +111,8 @@ pub struct DeletedAccount {
     pub media_paths: Vec<String>,
     pub close_friend_owners: Vec<UserId>,
     pub online_alert_owners: Vec<UserId>,
+    pub stale_summaries: Vec<(GuildId, ChannelId)>,
+    pub renamed_notices: Vec<(MessageId, ChannelId)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -860,22 +862,47 @@ pub async fn delete_account(
              WHERE json_type(r.summary, '$.seats') = 'array' AND EXISTS (
                  SELECT 1 FROM json_each(r.summary, '$.seats') s
                  WHERE s.value = CAST(?1 AS TEXT)))",
+    ] {
+        sqlx::query(statement).bind(id).execute(&mut *tx).await?;
+    }
+    let mut stale_summaries: Vec<(GuildId, ChannelId)> = Vec::new();
+    for (guild_id, channel_id) in sqlx::query_as::<_, (i64, i64)>(
         "UPDATE channel_summaries SET stale = 1
          WHERE stale = 0 AND EXISTS (
              SELECT 1 FROM messages m
              WHERE m.channel_id = channel_summaries.channel_id AND m.author_id = ?1
                AND m.thread_id IS NULL
-               AND m.id BETWEEN channel_summaries.first_message_id AND channel_summaries.last_message_id)",
-    ] {
-        sqlx::query(statement).bind(id).execute(&mut *tx).await?;
+               AND m.id BETWEEN channel_summaries.first_message_id AND channel_summaries.last_message_id)
+         RETURNING guild_id, channel_id",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?
+    {
+        let pair = (
+            GuildId::from_u64(guild_id as u64),
+            ChannelId::from_u64(channel_id as u64),
+        );
+        if !stale_summaries.contains(&pair) {
+            stale_summaries.push(pair);
+        }
     }
-    sqlx::query(
-        "UPDATE dm_messages SET content = ? WHERE author_id = ? AND group_event IS NOT NULL",
+    let renamed_notices = sqlx::query_as::<_, (i64, i64)>(
+        "UPDATE dm_messages SET content = ? WHERE author_id = ? AND group_event IS NOT NULL
+         RETURNING id, dm_id",
     )
     .bind(display_name)
     .bind(id)
-    .execute(&mut *tx)
-    .await?;
+    .fetch_all(&mut *tx)
+    .await?
+    .into_iter()
+    .map(|(message_id, dm_id)| {
+        (
+            MessageId::from_u64(message_id as u64),
+            ChannelId::from_u64(dm_id as u64),
+        )
+    })
+    .collect();
     super::preferences::erase(&mut tx, user_id).await?;
     super::full_profile::erase(&mut tx, user_id).await?;
     let pending = sqlx::query_as::<_, (String, Option<String>)>(
@@ -927,6 +954,8 @@ pub async fn delete_account(
         media_paths,
         close_friend_owners,
         online_alert_owners,
+        stale_summaries,
+        renamed_notices,
     }))
 }
 

@@ -17,6 +17,18 @@ const URL_TRAILING: &str = ".,;:!?'\")]";
 const AUTHORITY_ENDS: &str = "/\\?#";
 const STAMP_STYLES: &str = "tTdDfFR";
 const DELIMITER_MARKS: &str = "*_~|";
+const FENCE_LANGUAGE_MAX: usize = 24;
+const FENCE_LANGUAGE: &str = "_+#.-";
+pub(crate) const SPOILER_VEIL: &str = "[spoiler]";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reference {
+    User(u64),
+    Role(u64),
+    Channel(u64),
+}
+
+pub(crate) type Labels<'a> = &'a dyn Fn(Reference) -> Option<String>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SpotKind {
@@ -114,6 +126,8 @@ struct Inline<'a> {
     map: &'a [usize],
     spots: &'a mut Vec<RawSpot>,
     steps: &'a mut usize,
+    out: &'a mut Vec<u16>,
+    labels: Option<Labels<'a>>,
 }
 
 type Found = Option<(Node, usize)>;
@@ -209,6 +223,7 @@ struct Part<'a> {
     units: &'a [u16],
     base: usize,
     record: bool,
+    emit: bool,
 }
 
 impl<'a> Part<'a> {
@@ -220,11 +235,12 @@ impl<'a> Part<'a> {
         starts_with(self.units, index, prefix)
     }
 
-    fn slice(self, start: usize, end: usize, record: bool) -> Part<'a> {
+    fn slice(self, start: usize, end: usize, record: bool, emit: bool) -> Part<'a> {
         Part {
             units: &self.units[start..end],
             base: self.base + start,
             record,
+            emit,
         }
     }
 }
@@ -277,6 +293,9 @@ impl Inline<'_> {
             let current = part.units[index];
             let next = part.at(index + 1);
             if current == unit('\\') && among(ESCAPABLE, next) {
+                if part.emit {
+                    self.out.extend(next);
+                }
                 buffered = buffered.or(Some(next == Some(unit('*'))));
                 index += 2;
                 continue;
@@ -287,9 +306,15 @@ impl Inline<'_> {
                         outline.push(Node::Text(star));
                     }
                     outline.push(node);
+                    if part.emit {
+                        self.render(&part.units[index..end]);
+                    }
                     index = end;
                 }
                 None => {
+                    if part.emit {
+                        self.out.push(current);
+                    }
                     buffered = buffered.or(Some(current == unit('*')));
                     index += 1;
                 }
@@ -615,7 +640,7 @@ impl Inline<'_> {
     }
 
     fn trial(&mut self, part: Part, start: usize, end: usize, depth: usize) -> Outline {
-        self.parse(part.slice(start, end, false), depth + 1)
+        self.parse(part.slice(start, end, false, false), depth + 1)
     }
 
     fn bold_close(
@@ -728,7 +753,14 @@ impl Inline<'_> {
         close: usize,
         depth: usize,
     ) -> (Node, usize) {
-        self.parse(part.slice(start, close, part.record), depth + 1);
+        let veiled = delimiter.mark == "||";
+        self.parse(
+            part.slice(start, close, part.record, part.emit && !veiled),
+            depth + 1,
+        );
+        if part.emit && veiled {
+            self.out.extend(SPOILER_VEIL.encode_utf16());
+        }
         let node = if delimiter.italic {
             Node::Italic
         } else {
@@ -751,6 +783,73 @@ impl Inline<'_> {
             return None;
         }
         Some(self.wrapped(part, STAR_ITALIC, start, close, depth))
+    }
+
+    fn push_text(&mut self, text: &str) {
+        self.out.extend(text.encode_utf16());
+    }
+
+    fn render(&mut self, units: &[u16]) {
+        let Some(first) = units.first().copied() else {
+            return;
+        };
+        let last = units.len().saturating_sub(1);
+        if first == unit('`') {
+            self.out.extend_from_slice(&units[1..last]);
+        } else if first == unit('[') {
+            let label_end = units
+                .iter()
+                .position(|value| *value == unit(']'))
+                .unwrap_or(1);
+            let label = &units[1..label_end];
+            let from = label
+                .iter()
+                .position(|value| !is_space(Some(*value)))
+                .unwrap_or(label.len());
+            let to = label
+                .iter()
+                .rposition(|value| !is_space(Some(*value)))
+                .map_or(from, |end| end + 1);
+            self.out.extend_from_slice(&label[from..to]);
+        } else if first == unit('<') {
+            self.render_token(units);
+        } else if !among(DELIMITER_MARKS, Some(first)) {
+            self.out.extend_from_slice(units);
+        }
+    }
+
+    fn render_token(&mut self, units: &[u16]) {
+        let last = units.len().saturating_sub(1);
+        let reference = if starts_with(units, 0, "<@&") {
+            digits_of(&units[3..last]).map(Reference::Role)
+        } else if starts_with(units, 0, "<@") {
+            digits_of(&units[2..last]).map(Reference::User)
+        } else if starts_with(units, 0, "<#") {
+            digits_of(&units[2..last]).map(Reference::Channel)
+        } else {
+            None
+        };
+        if let Some(reference) = reference {
+            match self.labels.and_then(|labels| labels(reference)) {
+                Some(label) => self.push_text(&label),
+                None => self.out.extend_from_slice(units),
+            }
+            return;
+        }
+        if starts_with(units, 0, "<t") {
+            let inner = String::from_utf16_lossy(&units[3..last]);
+            self.push_text(&stamp_text(&inner));
+        } else if starts_with(units, 0, "<h") {
+            self.out.extend_from_slice(&units[1..last]);
+        } else {
+            let colon = 1 + usize::from(at(units, 1) == Some(unit('a')));
+            let name_end = (colon + 1..units.len())
+                .find(|index| units[*index] == unit(':'))
+                .unwrap_or(colon + 1);
+            self.out.push(unit(':'));
+            self.out.extend_from_slice(&units[colon + 1..name_end]);
+            self.out.push(unit(':'));
+        }
     }
 
     fn match_delimiter(
@@ -823,6 +922,8 @@ struct Scanner<'a> {
     units: &'a [u16],
     spots: Vec<RawSpot>,
     steps: usize,
+    out: Vec<u16>,
+    labels: Option<Labels<'a>>,
 }
 
 impl Scanner<'_> {
@@ -840,16 +941,20 @@ impl Scanner<'_> {
         if block.iter().all(|value| is_space(Some(*value))) {
             return;
         }
+        self.separate();
         let mut inline = Inline {
             map: &map,
             spots: &mut self.spots,
             steps: &mut self.steps,
+            out: &mut self.out,
+            labels: self.labels,
         };
         inline.parse(
             Part {
                 units: &block,
                 base: 0,
                 record: true,
+                emit: self.labels.is_some(),
             },
             0,
         );
@@ -907,6 +1012,40 @@ impl Scanner<'_> {
         self.inline(&pending);
     }
 
+    fn separate(&mut self) {
+        if self.labels.is_some() && !self.out.is_empty() {
+            self.out.push(unit('\n'));
+        }
+    }
+
+    fn fenced(&mut self, open: usize, close: usize) {
+        if self.labels.is_none() {
+            return;
+        }
+        let inner = &self.units[open + 3..close];
+        let language = inner
+            .iter()
+            .take(FENCE_LANGUAGE_MAX + 1)
+            .take_while(|value| {
+                char::from_u32(u32::from(**value)).is_some_and(|character| {
+                    character.is_ascii_alphanumeric() || FENCE_LANGUAGE.contains(character)
+                })
+            })
+            .count();
+        let body = if (1..=FENCE_LANGUAGE_MAX).contains(&language)
+            && at(inner, language) == Some(unit('\n'))
+        {
+            &inner[language + 1..]
+        } else {
+            inner
+        };
+        if body.iter().all(|value| is_space(Some(*value))) {
+            return;
+        }
+        self.separate();
+        self.out.extend_from_slice(body);
+    }
+
     fn find(&mut self, mark: &str, from: usize) -> Option<usize> {
         let length = mark.len();
         let mut index = from;
@@ -929,6 +1068,7 @@ impl Scanner<'_> {
             if open > cursor {
                 self.text_blocks(cursor, open);
             }
+            self.fenced(open, close);
             cursor = close + 3;
         }
         if cursor < self.units.len() {
@@ -937,12 +1077,78 @@ impl Scanner<'_> {
     }
 }
 
+fn digits_of(units: &[u16]) -> Option<u64> {
+    String::from_utf16_lossy(units).parse().ok()
+}
+
+fn stamp_text(inner: &str) -> String {
+    let (raw, style) = inner.split_once(':').unwrap_or((inner, "f"));
+    let Some(moment) = raw
+        .parse::<i64>()
+        .ok()
+        .and_then(|seconds| time::OffsetDateTime::from_unix_timestamp(seconds).ok())
+    else {
+        return inner.to_string();
+    };
+    let date = format!(
+        "{:02}/{:02}/{}",
+        moment.day(),
+        u8::from(moment.month()),
+        moment.year()
+    );
+    let clock = format!("{:02}:{:02}", moment.hour(), moment.minute());
+    match style {
+        "t" => format!("{clock} UTC"),
+        "T" => format!("{clock}:{:02} UTC", moment.second()),
+        "d" | "D" => date,
+        _ => format!("{date} {clock} UTC"),
+    }
+}
+
+pub(crate) fn readable(content: &str, labels: Labels<'_>) -> String {
+    let text = normalized(content);
+    let mut scanner = Scanner {
+        units: &text.units,
+        spots: Vec::new(),
+        steps: 0,
+        out: Vec::new(),
+        labels: Some(labels),
+    };
+    scanner.run();
+    String::from_utf16_lossy(&scanner.out)
+}
+
+pub(crate) fn references(content: &str) -> Vec<Reference> {
+    let mut found = Vec::new();
+    for spot in live_spots(content) {
+        let digits: String = content[spot.bytes]
+            .chars()
+            .filter(char::is_ascii_digit)
+            .collect();
+        let Ok(id) = digits.parse::<u64>() else {
+            continue;
+        };
+        let reference = match spot.kind {
+            SpotKind::User => Reference::User(id),
+            SpotKind::Role => Reference::Role(id),
+            SpotKind::Channel => Reference::Channel(id),
+            SpotKind::At | SpotKind::Everyone | SpotKind::Here => continue,
+        };
+        if !found.contains(&reference) {
+            found.push(reference);
+        }
+    }
+    found
+}
+
 fn scan(content: &str) -> (Vec<Spot>, usize) {
     let text = normalized(content);
     let mut scanner = Scanner {
         units: &text.units,
         spots: Vec::new(),
         steps: 0,
+        out: Vec::new(),
+        labels: None,
     };
     scanner.run();
     let spots = scanner
@@ -994,6 +1200,122 @@ mod tests {
             SpotKind::Everyone => Some("everyone".to_string()),
             SpotKind::Here => Some("here".to_string()),
             SpotKind::At => None,
+        }
+    }
+
+    fn directory(reference: Reference) -> Option<String> {
+        match reference {
+            Reference::User(10) => Some("@Alice".to_string()),
+            Reference::User(11) => Some("@bob".to_string()),
+            Reference::User(12) => Some("@jean-luc.p".to_string()),
+            Reference::Role(20) => Some("@Modérateurs".to_string()),
+            Reference::Role(21) => Some("@Chefs de projet".to_string()),
+            Reference::Role(22) => Some("@Chefs".to_string()),
+            Reference::Role(23) => Some("@Secret".to_string()),
+            Reference::Role(1) => Some("@everyone".to_string()),
+            Reference::Channel(5) => Some("#général".to_string()),
+            Reference::Channel(_) => Some("#salon inaccessible".to_string()),
+            Reference::User(_) | Reference::Role(_) => None,
+        }
+    }
+
+    fn flat(text: &str) -> String {
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn every_mark_is_removed_from_the_readable_text() {
+        for (content, expected) in [
+            ("**gras**", "gras"),
+            ("*italique* et _aussi_", "italique et aussi"),
+            ("__souligné__", "souligné"),
+            ("~~barré~~", "barré"),
+            ("# Titre", "Titre"),
+            ("## Sous-titre", "Sous-titre"),
+            ("### Petit titre", "Petit titre"),
+            ("-# note", "note"),
+            ("> cité\n> encore", "cité encore"),
+            ("`code`", "code"),
+            ("```js\nlet a = 1;\n```", "let a = 1;"),
+            ("```\nbrut\n```", "brut"),
+            ("[le site](https://exemple.fr)", "le site"),
+            ("[  espacé  ](https://exemple.fr)", "espacé"),
+            ("<https://exemple.fr/a>", "https://exemple.fr/a"),
+            ("https://exemple.fr/**x**", "https://exemple.fr/**x**"),
+            ("***__~~tout~~__***", "tout"),
+            ("**gras _et italique_**", "gras et italique"),
+            ("\\*pas italique\\*", "*pas italique*"),
+            ("\\# pas un titre", "# pas un titre"),
+            ("\\<@10>", "<@10>"),
+            ("`**brut**`", "**brut**"),
+            ("**non fermé", "**non fermé"),
+            ("<:chat:123>", ":chat:"),
+            ("<a:danse:456>", ":danse:"),
+            ("<t:0:d>", "01/01/1970"),
+            ("<t:0>", "01/01/1970 00:00 UTC"),
+            ("<t:0:R>", "01/01/1970 00:00 UTC"),
+            ("<t:3600:t>", "01:00 UTC"),
+            ("@everyone et @here", "@everyone et @here"),
+        ] {
+            let readable = flat(&readable(content, &directory));
+            assert_eq!(readable, expected, "{content:?}");
+        }
+    }
+
+    #[test]
+    fn mentions_become_names_and_spoilers_stay_veiled() {
+        for (content, expected) in [
+            ("<@10> <@&20> <#5>", "@Alice @Modérateurs #général"),
+            ("<@99> <@&98>", "<@99> <@&98>"),
+            ("<#77>", "#salon inaccessible"),
+            ("**<@12>**", "@jean-luc.p"),
+            ("`<@10>`", "<@10>"),
+            ("Fin : ||le majordome||", "Fin : [spoiler]"),
+            ("||court||", "[spoiler]"),
+            ("||**très** long secret avec <@10>||", "[spoiler]"),
+            ("**||caché||**", "[spoiler]"),
+            ("`||` ||caché||", "|| [spoiler]"),
+            ("\\||pas caché\\||", "||pas caché||"),
+        ] {
+            let readable = flat(&readable(content, &directory));
+            assert_eq!(readable, expected, "{content:?}");
+        }
+        assert_eq!(
+            references("<@10> `<@11>` <@&20> <#5> <@10> ||<@12>||"),
+            vec![
+                Reference::User(10),
+                Reference::Role(20),
+                Reference::Channel(5),
+                Reference::User(12)
+            ]
+        );
+    }
+
+    #[test]
+    fn the_readable_text_follows_the_shared_mention_cases() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../docs/protocol/mentions-cases.json"
+        ))
+        .expect("the shared cases are valid JSON");
+        let cases = cases["cases"].as_array().expect("a list of cases");
+        assert!(cases.len() >= 30);
+        for case in cases {
+            let stored = case["stored"].as_str().expect("stored");
+            let text = readable(stored, &directory);
+            for label in case["shown"].as_array().expect("shown") {
+                let label = label.as_str().expect("label");
+                let name = match label.split_once(':') {
+                    Some(("user", id)) => directory(Reference::User(id.parse().expect("id"))),
+                    Some(("role", id)) => directory(Reference::Role(id.parse().expect("id"))),
+                    Some(("channel", id)) => directory(Reference::Channel(id.parse().expect("id"))),
+                    _ => Some(format!("@{label}")),
+                }
+                .expect("a known name");
+                assert!(
+                    text.contains(&name) || text.contains(SPOILER_VEIL),
+                    "{stored:?} -> {text:?} lacks {name}"
+                );
+            }
         }
     }
 

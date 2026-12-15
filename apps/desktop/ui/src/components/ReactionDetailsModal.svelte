@@ -9,6 +9,7 @@
   import { motion } from "../lib/avatarMotion";
   import { app } from "../lib/store";
   import { withoutReactor } from "../lib/superReactions";
+  import { tabTarget } from "../lib/tabKeys";
   import Icon from "./Icon.svelte";
 
   type Props = {
@@ -120,6 +121,18 @@
     }
   }
 
+  async function moveTab(event: KeyboardEvent, count: number, index: number, pick: (next: number) => void): Promise<void> {
+    const next = tabTarget(count, index, event.key);
+    if (next === null) {
+      return;
+    }
+    event.preventDefault();
+    const list = (event.currentTarget as HTMLElement).closest('[role="tablist"]');
+    pick(next);
+    await tick();
+    list?.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
+  }
+
   function onKey(event: KeyboardEvent): void {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -175,9 +188,13 @@
               type="button"
               role="tab"
               class="kind"
+              id="reaction-kind-normal"
               aria-selected={!superKind}
+              aria-controls="reaction-panel"
+              tabindex={superKind ? -1 : 0}
               data-testid="reaction-kind-normal"
               onclick={() => chooseKind(false)}
+              onkeydown={(event) => void moveTab(event, 2, 0, (next) => chooseKind(next === 1))}
             >
               Réactions
               <span class="count">{normalTotal}</span>
@@ -186,9 +203,13 @@
               type="button"
               role="tab"
               class="kind"
+              id="reaction-kind-super"
               aria-selected={superKind}
+              aria-controls="reaction-panel"
+              tabindex={superKind ? 0 : -1}
               data-testid="reaction-kind-super"
               onclick={() => chooseKind(true)}
+              onkeydown={(event) => void moveTab(event, 2, 1, (next) => chooseKind(next === 1))}
             >
               <Icon name="sparkle" size={14} />
               Super Réactions
@@ -202,21 +223,32 @@
           </p>
         {:else}
         <div class="tabs" role="tablist" aria-label={superKind ? "Emojis des Super Réactions" : "Emojis"}>
-          {#each shown as entry (entry.emoji)}
+          {#each shown as entry, index (entry.emoji)}
             <button
               type="button"
               role="tab"
               class="tab"
+              id={`reaction-tab-${index}`}
               class:active={current?.emoji === entry.emoji}
               aria-selected={current?.emoji === entry.emoji}
+              aria-controls="reaction-panel"
+              aria-label={`${emojiName(entry.emoji)}, ${entry.count} réaction${entry.count > 1 ? "s" : ""}`}
+              tabindex={current?.emoji === entry.emoji ? 0 : -1}
               data-testid="reaction-tab"
               onclick={() => (chosen = entry.emoji)}
+              onkeydown={(event) => void moveTab(event, shown.length, index, (next) => (chosen = shown[next]?.emoji ?? chosen))}
             >
               {@render glyph(entry.emoji)}
               <span class="count">{entry.count}</span>
             </button>
           {/each}
         </div>
+        <div
+          class="people-panel"
+          id="reaction-panel"
+          role="tabpanel"
+          aria-labelledby={`reaction-tab-${Math.max(0, shown.findIndex((entry) => entry.emoji === current?.emoji))}`}
+        >
         <ul class="people" aria-label="Personnes ayant réagi" data-testid="reaction-people">
           {#each current?.users ?? [] as user (user.id)}
             {@const avatar = avatarPicture(user.avatar_url, { motion: $motion, hovering: hoveredPerson === user.id })}
@@ -257,6 +289,7 @@
             <li class="more">et {current.count - current.users.length} autre(s)</li>
           {/if}
         </ul>
+        </div>
         {/if}
       {/if}
       {#if failure !== null}
@@ -359,6 +392,9 @@
   .count {
     font-weight: 700;
     font-variant-numeric: tabular-nums;
+  }
+  .people-panel {
+    min-width: 0;
   }
   .people {
     display: flex;

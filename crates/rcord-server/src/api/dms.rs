@@ -221,6 +221,36 @@ async fn hydrate_links(
     embeds::attach(state, listed).await
 }
 
+pub(super) async fn announce_renamed_notices(state: &AppState, notices: &[(MessageId, ChannelId)]) {
+    let pool = &state.db.pool;
+    for (message_id, dm_id) in notices {
+        let found = match dms::get_message(pool, *message_id).await {
+            Ok(found) => found.filter(|message| message.dm_id == *dm_id),
+            Err(error) => {
+                tracing::warn!(%error, %message_id, "a renamed group notice could not be read back");
+                continue;
+            }
+        };
+        let Some(message) = found else {
+            continue;
+        };
+        match dms::recipient_ids(pool, *dm_id).await {
+            Ok(recipients) => announce(
+                state,
+                &recipients,
+                DM_MESSAGE_UPDATE,
+                &DmMessageUpdateEvent {
+                    edited: false,
+                    ..DmMessageUpdateEvent::new(&message)
+                },
+            ),
+            Err(error) => {
+                tracing::warn!(%error, %dm_id, "a renamed group notice could not be announced");
+            }
+        }
+    }
+}
+
 pub(super) async fn announce_embeds(
     state: &AppState,
     dm_id: ChannelId,
@@ -929,7 +959,12 @@ pub async fn inactive_groups(
             InactiveGroup::from_channel(group, snowflake_ms(Snowflake::from_u64(last_id as u64)))
         })
         .collect();
-    Ok(Json(InactiveGroups { days, groups }))
+    let group_count = dms::group_count(&state.db.pool, user.id).await?;
+    Ok(Json(InactiveGroups {
+        days,
+        groups,
+        group_count,
+    }))
 }
 
 async fn leave_one(

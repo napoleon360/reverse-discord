@@ -425,3 +425,26 @@ export function playersBadge(min: number, max: number): string {
 export function countLabel(count: number, singular: string, plural: string): string {
   return `${count} ${count > 1 ? plural : singular}`;
 }
+
+export type Box = { left: number; top: number; right: number; bottom: number };
+
+export function dropTarget(boxes: readonly (Box | null)[], x: number, y: number): number | null {
+  let nearest: number | null = null;
+  let best = Number.POSITIVE_INFINITY;
+  for (const [index, box] of boxes.entries()) {
+    if (box === null) {
+      continue;
+    }
+    if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) {
+      return index;
+    }
+    const dx = x - (box.left + box.right) / 2;
+    const dy = y - (box.top + box.bottom) / 2;
+    const distance = dx * dx + dy * dy;
+    if (distance < best) {
+      best = distance;
+      nearest = index;
+    }
+  }
+  return nearest;
+}

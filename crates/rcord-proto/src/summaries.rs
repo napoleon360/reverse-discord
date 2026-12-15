@@ -190,6 +190,8 @@ impl InactiveGroup {
 pub struct InactiveGroups {
     pub days: u32,
     pub groups: Vec<InactiveGroup>,
+    #[serde(default)]
+    pub group_count: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

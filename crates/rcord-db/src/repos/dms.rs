@@ -373,6 +373,18 @@ pub async fn list_open_for_user(
     listed_for_user(pool, user_id, true).await
 }
 
+pub async fn group_count(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<u32> {
+    let (count,) = sqlx::query_as::<_, (i64,)>(
+        "SELECT COUNT(*) FROM dm_channels d
+         JOIN dm_recipients r ON r.dm_id = d.id
+         WHERE r.user_id = ? AND d.is_group = 1 AND d.saved_notes = 0",
+    )
+    .bind(user_id.as_u64() as i64)
+    .fetch_one(pool)
+    .await?;
+    Ok(u32::try_from(count).unwrap_or(u32::MAX))
+}
+
 pub async fn close(pool: &SqlitePool, user_id: UserId, dm_id: ChannelId) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO dm_closures (user_id, dm_id, closed_through)

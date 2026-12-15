@@ -1,4 +1,4 @@
-use super::activities::{player_names, sees};
+use super::activities::{player_names, seat_names, sees};
 use crate::activities::games::chess;
 use crate::activities::games::chess::review::annotate::annotated_pgn;
 use crate::activities::games::chess::review::game::ReviewGame;
@@ -23,6 +23,7 @@ use std::time::Duration;
 
 pub const LAUNCH_LIMIT: u32 = 10;
 pub const LAUNCH_WINDOW: Duration = Duration::from_secs(600);
+const NAME_ATTEMPTS: usize = 3;
 pub const READ_LIMIT: u32 = 120;
 pub const READ_WINDOW: Duration = Duration::from_secs(60);
 pub const BODY_MAX: usize = 256;
@@ -139,12 +140,23 @@ pub async fn launch(
     if result.activity_id != CHESS_ACTIVITY {
         return Err(unreviewable());
     }
-    let names = player_names(&state, &result.summary).await;
-    let game = ReviewGame::from_summary(&result.summary, &names).ok_or_else(unreviewable)?;
-    let progress =
-        crate::chess_review::request(&state, result.result_id, game, request.profile, user.id)
-            .await?;
-    Ok(Json(progress))
+    for _ in 0..NAME_ATTEMPTS {
+        let (names, seats) = seat_names(&state, &result.summary).await;
+        let game = ReviewGame::from_summary(&result.summary, &names).ok_or_else(unreviewable)?;
+        let requested = crate::chess_review::request(
+            &state,
+            result.result_id,
+            game,
+            request.profile,
+            user.id,
+            &seats,
+        )
+        .await?;
+        if let Some(progress) = requested {
+            return Ok(Json(progress));
+        }
+    }
+    Err(AppError::Unavailable)
 }
 
 async fn with_current_names(state: &AppState, result: &GameResult, report: &mut ChessReport) {

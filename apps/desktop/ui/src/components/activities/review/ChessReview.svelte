@@ -47,6 +47,7 @@
   import type { ArrowPrefs, MoveClass, Progress, Report, Retry, ReviewSide, ReviewSpeed } from "../../../lib/games/chessReviewView";
   import { annotatedPgn, launchReview, readReview, resultFacts, reviewStatus } from "../../../lib/games/chessReviewApi";
   import type { ResultFacts } from "../../../lib/games/chessReviewApi";
+  import { DEEP_JOINED, cutNotice, deepFailed, deepOffered, deepRefusal, deepRunning } from "../../../lib/games/deepReview";
   import { captures, parseFen, pieceKindName, squareIndex } from "../../../lib/games/chessView";
   import type { PieceKind } from "../../../lib/games/chessView";
   import { chessSound, playGameSound, preloadGame } from "../../../lib/games/gameSounds";
@@ -114,6 +115,10 @@
   const targetKind = $derived(target.kind);
   const plies = $derived(report?.plies ?? []);
   const analysed = $derived(report !== null && report.analyzedPlies > 0);
+  const deepActive = $derived(deepRunning(progress));
+  const cut = $derived(report === null ? null : cutNotice(report));
+  let deepNote = $state<string | null>(null);
+  let deepBusy = $state(false);
   const wins = $derived(report === null ? [] : winsOf(report));
   const moments = $derived([...(report?.keyMoments ?? [])].sort((left, right) => left.ply - right.ply));
   const current = $derived(plies[index]);
@@ -329,6 +334,41 @@
     }
   }
 
+  async function launchDeep(): Promise<void> {
+    const id = resultId;
+    if (id === null || deepBusy) {
+      return;
+    }
+    deepBusy = true;
+    deepNote = null;
+    try {
+      const started = await launchReview(id, "deep");
+      if (id !== resultId) {
+        return;
+      }
+      if (started !== null) {
+        progress = started;
+        if (started.profile !== "deep") {
+          deepNote = DEEP_JOINED;
+        } else if (started.status === "ready") {
+          void load(id, false);
+        }
+      }
+    } catch (failureValue) {
+      if (id !== resultId) {
+        return;
+      }
+      deepNote =
+        deepRefusal({
+          code: failureValue instanceof ApiError ? (failureValue.code ?? undefined) : undefined,
+          status: failureValue instanceof ApiError ? failureValue.status : undefined,
+          offline: failureValue instanceof UnreachableError,
+        }) ?? describe(failureValue);
+    } finally {
+      deepBusy = false;
+    }
+  }
+
   function retryLoad(): void {
     if (resultId === null || failure === null) {
       return;
@@ -408,7 +448,7 @@
   });
 
   $effect(() => {
-    if (phase !== "waiting" || resultId === null) {
+    if ((phase !== "waiting" && !deepActive) || resultId === null) {
       return;
     }
     const id = resultId;
@@ -1102,12 +1142,12 @@
           {#if !analysed}
             <p class="ui-alert warning" data-testid="review-no-engine">
               <Icon name="info" size={16} />
-              <span>Stockfish n'est pas installé sur ce serveur : le bilan se limite à l'ouverture, aux coups joués et au PGN.</span>
+              <span>Stockfish n'est pas installé sur ce serveur : le bilan se limite à l'ouverture, aux coups joués et au PGN.{#if cut !== null}{" "}<span data-testid="review-cut">{cut}</span>{/if}</span>
             </p>
           {:else if report.analyzedPlies < report.totalPlies || report.truncated}
             <p class="ui-alert" data-testid="review-partial">
               <Icon name="info" size={16} />
-              <span>Analyse partielle : {report.analyzedPlies} demi-coups sur {report.totalPlies} ont été évalués.</span>
+              <span>Analyse partielle : {report.analyzedPlies} demi-coups sur {report.totalPlies} ont été évalués.{#if cut !== null}{" "}<span data-testid="review-cut">{cut}</span>{/if}</span>
             </p>
           {/if}
           {#if variation !== null}
@@ -1214,6 +1254,41 @@
         </div>
 
         <div class="panel">
+          {#if deepActive}
+            <div class="deep" role="status" data-testid="review-deep-progress" data-status={progress?.status ?? ""}>
+              <p class="deep-text">
+                <strong>Analyse approfondie</strong>
+                <span>{progressText(progress)} Le bilan rapide reste affiché en attendant.</span>
+              </p>
+              <div class="ui-meter progress-meter" aria-hidden="true">
+                <span style:width={`${progressShare(progress)}%`}></span>
+              </div>
+            </div>
+          {:else if deepFailed(progress) && progress !== null}
+            <div class="ui-alert danger deep" role="alert" data-testid="review-deep-failed">
+              <span>L'analyse approfondie a échoué. {failureText(progress)} Le bilan affiché reste celui déjà calculé.</span>
+              <button type="button" class="button-secondary ui-compact" data-testid="review-deep-retry" disabled={deepBusy} onclick={() => void launchDeep()}>
+                Relancer l'analyse approfondie
+              </button>
+            </div>
+          {:else if analysed && deepOffered(report, progress)}
+            <div class="deep" data-testid="review-deep-offer">
+              <p class="deep-text">
+                <strong>Analyse approfondie</strong>
+                <span>Stockfish réanalyse la partie plus en profondeur ; cela prend environ quatre fois plus de temps.</span>
+              </p>
+              <button type="button" class="button-secondary ui-compact" data-testid="review-deep" disabled={deepBusy} onclick={() => void launchDeep()}>
+                <Icon name="sparkle" size={14} />
+                {deepBusy ? "Demande en cours…" : "Lancer l'analyse approfondie"}
+              </button>
+            </div>
+          {/if}
+          {#if deepNote !== null}
+            <p class="ui-alert warning" role="alert" data-testid="review-deep-note">
+              <Icon name="info" size={16} />
+              <span>{deepNote}</span>
+            </p>
+          {/if}
           {#if analysed && plies.length > 0}
             <EvalCurve {wins} {plies} moments={moments} current={index} {flipped} onjump={(next) => {
               playing = false;
@@ -1345,6 +1420,37 @@
     flex: 1;
     grid-template-columns: minmax(0, 1fr) minmax(340px, 420px);
     min-height: 0;
+  }
+  .deep {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--rcord-border-subtle);
+    border-radius: var(--rcord-radius-md);
+    background-color: var(--rcord-surface-raised);
+  }
+  .deep .progress-meter {
+    flex-basis: 100%;
+    width: 100%;
+  }
+  .deep-text {
+    display: flex;
+    flex: 1 1 14rem;
+    flex-direction: column;
+    min-width: 0;
+    margin: 0;
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-sm);
+  }
+  .deep-text strong {
+    color: var(--rcord-text-strong);
+  }
+  @media (max-width: 767px) {
+    .deep button {
+      min-height: 44px;
+    }
   }
   .stage {
     display: flex;

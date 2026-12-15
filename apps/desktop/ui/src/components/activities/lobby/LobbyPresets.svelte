@@ -58,6 +58,7 @@
   });
   const shelf = $derived(shelves === null ? null : shelfOf(shelves, game));
   const personal = $derived<SavedPreset[]>(shelf === null ? [] : [...(shelf.last === null ? [] : [shelf.last]), ...shelf.saved]);
+  const full = $derived((shelf?.saved.length ?? 0) >= PERSONAL_MAX);
   const activeHint = $derived(builtins.find((preset) => preset.id === matched)?.hint ?? "Réglages sur mesure : ajustez les options ci-dessous.");
 
   function restored(entry: SavedPreset): Record<string, unknown> | null {
@@ -192,8 +193,10 @@
             class="ui-field"
             type="text"
             maxlength={PRESET_NAME_MAX}
-            placeholder="Nom du préréglage"
+            placeholder={full ? "Nom d'un préréglage à remplacer" : "Nom du préréglage"}
             autocomplete="off"
+            list={full ? `${uid}-names` : undefined}
+            aria-describedby={full ? `${uid}-full` : undefined}
             bind:value={draft}
             data-testid={`${game}-preset-name`}
             onkeydown={(event) => {
@@ -205,20 +208,31 @@
           />
           <button type="submit" class="button-secondary ui-compact" data-testid={`${game}-preset-save`}>Enregistrer</button>
           <button type="button" class="button-quiet ui-compact" onclick={cancel}>Annuler</button>
+          {#if full}
+            <datalist id={`${uid}-names`}>
+              {#each shelf?.saved ?? [] as entry (entry.name)}
+                <option value={entry.name}></option>
+              {/each}
+            </datalist>
+          {/if}
         </form>
+        {#if full}
+          <p class="hint" id={`${uid}-full`} data-testid={`${game}-preset-full`}>
+            {PERSONAL_MAX} préréglages au plus par jeu : reprenez le nom d'un préréglage existant pour le remplacer.
+          </p>
+        {/if}
       {:else}
         <button
           type="button"
           class="button-quiet ui-compact keep"
-          disabled={(shelf?.saved.length ?? 0) >= PERSONAL_MAX}
           data-testid={`${game}-preset-new`}
           onclick={openNaming}
         >
           <Icon name="bookmark" size={14} />
           Enregistrer ces réglages
         </button>
-        {#if (shelf?.saved.length ?? 0) >= PERSONAL_MAX}
-          <p class="hint">{PERSONAL_MAX} préréglages au plus par jeu : supprimez-en un pour en ajouter.</p>
+        {#if full}
+          <p class="hint">{PERSONAL_MAX} préréglages au plus par jeu : remplacez-en un en reprenant son nom, ou supprimez-en un pour en ajouter.</p>
         {/if}
       {/if}
       {#if !editable && personal.length > 0}

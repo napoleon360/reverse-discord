@@ -154,7 +154,7 @@ async fn migration_0063_adds_chess_reviews_and_keeps_rows() {
         count(pool, "SELECT COUNT(*) FROM chess_game_reviews").await,
         0
     );
-    chess_reviews::queue(pool, &queued(GAME, ChessReviewProfile::Quick, 14, NOW))
+    chess_reviews::queue(pool, &queued(GAME, ChessReviewProfile::Quick, 14, NOW), &[])
         .await
         .expect("queue on the migrated database");
     assert!(
@@ -179,7 +179,7 @@ async fn a_review_goes_from_queued_to_running_to_ready_and_is_read_back() {
         .await
         .expect("read")
         .is_none());
-    chess_reviews::queue(pool, &queued(GAME, ChessReviewProfile::Quick, 14, NOW))
+    chess_reviews::queue(pool, &queued(GAME, ChessReviewProfile::Quick, 14, NOW), &[])
         .await
         .expect("queue");
     let stored = chess_reviews::stored(pool, GAME)
@@ -237,16 +237,20 @@ async fn a_deeper_rerun_keeps_the_previous_report_until_it_is_replaced_and_a_fai
 {
     let db = seeded().await;
     let pool = &db.pool;
-    chess_reviews::queue(pool, &queued(GAME, ChessReviewProfile::Quick, 14, NOW))
+    chess_reviews::queue(pool, &queued(GAME, ChessReviewProfile::Quick, 14, NOW), &[])
         .await
         .expect("queue");
     let report = r#"{"algorithm":1,"depth":14}"#;
     chess_reviews::finish(pool, &finished(report, None, NOW + 5))
         .await
         .expect("finish");
-    chess_reviews::queue(pool, &queued(GAME, ChessReviewProfile::Deep, 20, NOW + 20))
-        .await
-        .expect("requeue");
+    chess_reviews::queue(
+        pool,
+        &queued(GAME, ChessReviewProfile::Deep, 20, NOW + 20),
+        &[],
+    )
+    .await
+    .expect("requeue");
     let stored = chess_reviews::stored(pool, GAME)
         .await
         .expect("read")
@@ -281,15 +285,19 @@ async fn a_deeper_rerun_keeps_the_previous_report_until_it_is_replaced_and_a_fai
 async fn reviews_left_pending_by_a_stop_are_settled_as_interrupted() {
     let db = seeded().await;
     let pool = &db.pool;
-    chess_reviews::queue(pool, &queued(GAME, ChessReviewProfile::Quick, 14, NOW))
+    chess_reviews::queue(pool, &queued(GAME, ChessReviewProfile::Quick, 14, NOW), &[])
         .await
         .expect("queue");
     chess_reviews::start(pool, GAME, NOW + 1)
         .await
         .expect("start");
-    chess_reviews::queue(pool, &queued(OTHER, ChessReviewProfile::Quick, 14, NOW))
-        .await
-        .expect("queue other");
+    chess_reviews::queue(
+        pool,
+        &queued(OTHER, ChessReviewProfile::Quick, 14, NOW),
+        &[],
+    )
+    .await
+    .expect("queue other");
     assert_eq!(
         chess_reviews::settle_interrupted(pool, CHESS_REVIEW_INTERRUPTED, NOW + 2)
             .await
@@ -321,11 +329,12 @@ async fn the_schema_refuses_orphans_bad_statuses_and_oversized_payloads() {
     let pool = &db.pool;
     assert!(chess_reviews::queue(
         pool,
-        &queued(Snowflake::from_u64(999), ChessReviewProfile::Quick, 14, NOW)
+        &queued(Snowflake::from_u64(999), ChessReviewProfile::Quick, 14, NOW),
+        &[]
     )
     .await
     .is_err());
-    chess_reviews::queue(pool, &queued(GAME, ChessReviewProfile::Quick, 14, NOW))
+    chess_reviews::queue(pool, &queued(GAME, ChessReviewProfile::Quick, 14, NOW), &[])
         .await
         .expect("queue");
     for statement in [
@@ -369,9 +378,13 @@ async fn deleting_a_seated_player_erases_the_reviews_that_name_them_and_only_tho
     .expect("seats");
     let odd = Snowflake::from_u64(502);
     for result_id in [GAME, OTHER, odd] {
-        chess_reviews::queue(pool, &queued(result_id, ChessReviewProfile::Quick, 14, NOW))
-            .await
-            .expect("queued");
+        chess_reviews::queue(
+            pool,
+            &queued(result_id, ChessReviewProfile::Quick, 14, NOW),
+            &[],
+        )
+        .await
+        .expect("queued");
     }
     let deletion = instance::delete_account(
         pool,

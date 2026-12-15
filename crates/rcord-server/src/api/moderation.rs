@@ -237,6 +237,7 @@ async fn announce_to_holders(
 
 pub(super) async fn announce_purge(state: &AppState, guild_id: GuildId, purged: Purged) {
     for (channel_id, ids) in purged.channels {
+        crate::summaries::announce_stale(state, channel_id, &ids).await;
         let _ = state.events.send(GatewayEvent::channel(
             guild_id,
             channel_id,

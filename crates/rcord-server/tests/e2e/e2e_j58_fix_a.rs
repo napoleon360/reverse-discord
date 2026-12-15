@@ -37,14 +37,14 @@ const QUIET: Duration = Duration::from_millis(1_200);
 const OP_DISPATCH: u64 = 0;
 const OP_IDENTIFY: u64 = 2;
 const OP_HELLO: u64 = 10;
-const PASSWORD: &str = "j58 correctifs mentions bilans";
+pub(crate) const PASSWORD: &str = "j58 correctifs mentions bilans";
 const REVIEW_UPDATE: &str = "CHESS_REVIEW_UPDATE";
 const PERSONAL_FULL: i64 = 40146;
 const INSTANCE_FULL: i64 = 40145;
 const BURST_TEXT: &str = "Rendez-vous samedi pour la sortie au lac";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Brain {
+pub(crate) enum Brain {
     Reply,
     Status,
     Slow,
@@ -53,18 +53,18 @@ enum Brain {
 
 type Shared = (Arc<Mutex<Brain>>, Arc<Mutex<usize>>);
 
-struct FakeAi {
+pub(crate) struct FakeAi {
     url: String,
     brain: Arc<Mutex<Brain>>,
     calls: Arc<Mutex<usize>>,
 }
 
 impl FakeAi {
-    fn set(&self, brain: Brain) {
+    pub(crate) fn set(&self, brain: Brain) {
         *self.brain.lock().expect("brain") = brain;
     }
 
-    fn calls(&self) -> usize {
+    pub(crate) fn calls(&self) -> usize {
         *self.calls.lock().expect("calls")
     }
 }
@@ -104,7 +104,7 @@ async fn answer(
     )
 }
 
-async fn fake_ai() -> FakeAi {
+pub(crate) async fn fake_ai() -> FakeAi {
     let brain = Arc::new(Mutex::new(Brain::Reply));
     let calls = Arc::new(Mutex::new(0));
     let app = axum::Router::new()
@@ -131,7 +131,7 @@ async fn closed_endpoint() -> String {
     gone
 }
 
-type Inbox = Arc<Mutex<Vec<Vec<u8>>>>;
+pub(crate) type Inbox = Arc<Mutex<Vec<Vec<u8>>>>;
 
 async fn delivered(
     State(inbox): State<Inbox>,
@@ -142,7 +142,7 @@ async fn delivered(
     StatusCode::CREATED
 }
 
-async fn push_service() -> (Inbox, SocketAddr) {
+pub(crate) async fn push_service() -> (Inbox, SocketAddr) {
     let inbox: Inbox = Arc::new(Mutex::new(Vec::new()));
     let app = axum::Router::new()
         .route("/push/{id}", axum::routing::post(delivered))
@@ -157,7 +157,7 @@ async fn push_service() -> (Inbox, SocketAddr) {
     (inbox, address)
 }
 
-fn decrypt(body: &[u8], secret: &SecretKey, auth: &[u8]) -> Value {
+pub(crate) fn decrypt(body: &[u8], secret: &SecretKey, auth: &[u8]) -> Value {
     let salt = &body[..16];
     let server_key = &body[21..86];
     let shared =
@@ -185,23 +185,23 @@ fn decrypt(body: &[u8], secret: &SecretKey, auth: &[u8]) -> Value {
     serde_json::from_slice(&plain[..plain.len() - 1]).expect("payload json")
 }
 
-struct TestServer {
+pub(crate) struct TestServer {
     http: String,
     gateway: String,
     client: Client,
     files: PathBuf,
-    state: AppState,
+    pub(crate) state: AppState,
 }
 
-struct Account {
+pub(crate) struct Account {
     authorization: String,
     identify: String,
-    id: Snowflake,
+    pub(crate) id: Snowflake,
 }
 
-struct Room {
-    guild: Snowflake,
-    general: Snowflake,
+pub(crate) struct Room {
+    pub(crate) guild: Snowflake,
+    pub(crate) general: Snowflake,
 }
 
 fn scratch(label: &str) -> PathBuf {
@@ -236,11 +236,11 @@ fn config_in(root: &Path) -> Config {
     }
 }
 
-async fn spawn_server(label: &str) -> TestServer {
+pub(crate) async fn spawn_server(label: &str) -> TestServer {
     spawn_server_with(label, None).await
 }
 
-async fn spawn_server_with(label: &str, push: Option<SocketAddr>) -> TestServer {
+pub(crate) async fn spawn_server_with(label: &str, push: Option<SocketAddr>) -> TestServer {
     let worker = crate::common::next_worker();
     let files = scratch(label);
     std::fs::create_dir_all(files.join("attachments")).expect("attachment directory");
@@ -283,14 +283,14 @@ async fn spawn_server_with(label: &str, push: Option<SocketAddr>) -> TestServer 
     }
 }
 
-fn id_of(value: &Value) -> Snowflake {
+pub(crate) fn id_of(value: &Value) -> Snowflake {
     value
         .as_str()
         .and_then(Snowflake::parse_decimal)
         .unwrap_or_else(|| panic!("identifier in {value}"))
 }
 
-fn settled() -> i64 {
+pub(crate) fn settled() -> i64 {
     rcord_server::summaries::now_ms() + SETTLE_MS + 1_000
 }
 
@@ -300,11 +300,11 @@ fn reaction(channel: Snowflake, message: Snowflake, burst: bool) -> String {
 }
 
 impl TestServer {
-    fn url(&self, path: &str) -> String {
+    pub(crate) fn url(&self, path: &str) -> String {
         format!("{}/api/v1{path}", self.http)
     }
 
-    async fn call(
+    pub(crate) async fn call(
         &self,
         method: Method,
         path: &str,
@@ -327,23 +327,33 @@ impl TestServer {
         )
     }
 
-    async fn get(&self, path: &str, account: &Account) -> (StatusCode, Value) {
+    pub(crate) async fn get(&self, path: &str, account: &Account) -> (StatusCode, Value) {
         self.call(Method::GET, path, account, None).await
     }
 
-    async fn post(&self, path: &str, account: &Account, body: Value) -> (StatusCode, Value) {
+    pub(crate) async fn post(
+        &self,
+        path: &str,
+        account: &Account,
+        body: Value,
+    ) -> (StatusCode, Value) {
         self.call(Method::POST, path, account, Some(body)).await
     }
 
-    async fn patch(&self, path: &str, account: &Account, body: Value) -> (StatusCode, Value) {
+    pub(crate) async fn patch(
+        &self,
+        path: &str,
+        account: &Account,
+        body: Value,
+    ) -> (StatusCode, Value) {
         self.call(Method::PATCH, path, account, Some(body)).await
     }
 
-    async fn delete(&self, path: &str, account: &Account) -> (StatusCode, Value) {
+    pub(crate) async fn delete(&self, path: &str, account: &Account) -> (StatusCode, Value) {
         self.call(Method::DELETE, path, account, None).await
     }
 
-    async fn register(&self, username: &str) -> Account {
+    pub(crate) async fn register(&self, username: &str) -> Account {
         let response = self
             .client
             .post(self.url("/auth/register"))
@@ -361,7 +371,7 @@ impl TestServer {
         }
     }
 
-    async fn room(&self, owner: &Account, name: &str, members: &[&Account]) -> Room {
+    pub(crate) async fn room(&self, owner: &Account, name: &str, members: &[&Account]) -> Room {
         let (status, guild) = self.post("/guilds", owner, json!({ "name": name })).await;
         assert_eq!(status, StatusCode::OK, "{guild}");
         let guild_id = id_of(&guild["id"]);
@@ -393,7 +403,12 @@ impl TestServer {
         }
     }
 
-    async fn text_channel(&self, owner: &Account, guild: Snowflake, name: &str) -> Snowflake {
+    pub(crate) async fn text_channel(
+        &self,
+        owner: &Account,
+        guild: Snowflake,
+        name: &str,
+    ) -> Snowflake {
         let (status, channel) = self
             .post(
                 &format!("/guilds/{guild}/channels"),
@@ -405,7 +420,7 @@ impl TestServer {
         id_of(&channel["id"])
     }
 
-    async fn send(&self, author: &Account, channel: Snowflake, content: &str) -> Value {
+    pub(crate) async fn send(&self, author: &Account, channel: Snowflake, content: &str) -> Value {
         let (status, message) = self
             .post(
                 &format!("/channels/{channel}/messages"),
@@ -417,7 +432,7 @@ impl TestServer {
         message
     }
 
-    async fn burst(&self, authors: &[&Account], channel: Snowflake, label: &str) {
+    pub(crate) async fn burst(&self, authors: &[&Account], channel: Snowflake, label: &str) {
         for index in 0..11 {
             let author = authors[index % authors.len()];
             self.send(author, channel, &format!("{BURST_TEXT} {label} {index}"))
@@ -425,7 +440,7 @@ impl TestServer {
         }
     }
 
-    async fn configure_ai(&self, endpoint: &str) {
+    pub(crate) async fn configure_ai(&self, endpoint: &str) {
         instance::save_ai_settings(
             &self.state.db.pool,
             &InstanceAiSettings {
@@ -440,7 +455,7 @@ impl TestServer {
         .expect("instance ai settings");
     }
 
-    async fn topics(&self, account: &Account, channel: Snowflake) -> Vec<Value> {
+    pub(crate) async fn topics(&self, account: &Account, channel: Snowflake) -> Vec<Value> {
         let (status, listed) = self
             .get(&format!("/channels/{channel}/summaries"), account)
             .await;
@@ -448,7 +463,7 @@ impl TestServer {
         listed["topics"].as_array().cloned().unwrap_or_default()
     }
 
-    async fn cursor_of(&self, channel: Snowflake) -> i64 {
+    pub(crate) async fn cursor_of(&self, channel: Snowflake) -> i64 {
         sqlx::query_as::<_, (i64,)>(
             "SELECT last_message_id FROM channel_summary_cursors WHERE channel_id = ?",
         )
@@ -478,7 +493,7 @@ impl TestServer {
             .is_some_and(|entry| holds(entry, role))
     }
 
-    async fn cleanup(self) {
+    pub(crate) async fn cleanup(self) {
         for _ in 0..50 {
             if std::fs::remove_dir_all(&self.files).is_ok() || !self.files.exists() {
                 return;
@@ -494,7 +509,7 @@ fn holds(entry: &Value, role: Snowflake) -> bool {
         .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(&role.to_string())))
 }
 
-async fn next_frame(socket: &mut GatewaySocket) -> Option<Value> {
+pub(crate) async fn next_frame(socket: &mut GatewaySocket) -> Option<Value> {
     loop {
         let message = tokio::time::timeout(FRAME_TIMEOUT, socket.next())
             .await
@@ -506,7 +521,7 @@ async fn next_frame(socket: &mut GatewaySocket) -> Option<Value> {
     }
 }
 
-async fn dispatch_where(
+pub(crate) async fn dispatch_where(
     socket: &mut GatewaySocket,
     event: &str,
     check: impl Fn(&Value) -> bool,
@@ -519,7 +534,7 @@ async fn dispatch_where(
     }
 }
 
-async fn quiet_about(socket: &mut GatewaySocket, event: &str) -> Option<Value> {
+pub(crate) async fn quiet_about(socket: &mut GatewaySocket, event: &str) -> Option<Value> {
     let deadline = tokio::time::Instant::now() + QUIET;
     loop {
         let left = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -540,7 +555,7 @@ async fn quiet_about(socket: &mut GatewaySocket, event: &str) -> Option<Value> {
     }
 }
 
-async fn connect_as(server: &TestServer, account: &Account) -> GatewaySocket {
+pub(crate) async fn connect_as(server: &TestServer, account: &Account) -> GatewaySocket {
     let (mut socket, _) = connect_async(&server.gateway)
         .await
         .expect("gateway upgrade");
@@ -785,7 +800,9 @@ enum Failure {
     Refused,
 }
 
-async fn summary_room(label: &str) -> (TestServer, FakeAi, Account, Account, Room, Snowflake) {
+pub(crate) async fn summary_room(
+    label: &str,
+) -> (TestServer, FakeAi, Account, Account, Room, Snowflake) {
     let server = spawn_server(label).await;
     let ai = fake_ai().await;
     let alice = server.register(&format!("alice_{label}")).await;
@@ -1320,7 +1337,7 @@ async fn a_review_erased_while_running_stops_its_engine_and_frees_the_slot() {
 
 const STREAMING: &str = r#"{"enabled":true,"hide_invites":true,"hide_personal":true,"mute_notifications":false,"mute_sounds":true}"#;
 
-async fn pushes_after(inbox: &Inbox, count: usize) -> Option<Vec<Vec<u8>>> {
+pub(crate) async fn pushes_after(inbox: &Inbox, count: usize) -> Option<Vec<Vec<u8>>> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
         let pushes = inbox.lock().expect("inbox").clone();
@@ -1334,7 +1351,7 @@ async fn pushes_after(inbox: &Inbox, count: usize) -> Option<Vec<Vec<u8>>> {
     }
 }
 
-async fn offline(user_id: Snowflake) {
+pub(crate) async fn offline(user_id: Snowflake) {
     let user = rcord_proto::ids::UserId::from_u64(user_id.as_u64());
     for _ in 0..100 {
         if !rcord_server::gateway::presence::is_connected(user) {
@@ -1484,7 +1501,7 @@ async fn the_streamer_mode_follows_the_account_across_sessions_and_into_push() {
     server.cleanup().await;
 }
 
-async fn subscribe_push(
+pub(crate) async fn subscribe_push(
     server: &TestServer,
     account: &Account,
     name: &str,
@@ -1508,7 +1525,7 @@ async fn subscribe_push(
     (secret, auth)
 }
 
-async fn arrive_and_leave(server: &TestServer, account: &Account) {
+pub(crate) async fn arrive_and_leave(server: &TestServer, account: &Account) {
     let mut session = connect_as(server, account).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     let _ = session.close(None).await;

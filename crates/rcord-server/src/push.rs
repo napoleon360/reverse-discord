@@ -1,3 +1,4 @@
+use crate::api::mention_scan::{self, Reference};
 use crate::gateway::presence;
 use crate::state::AppState;
 use aes_gcm::aead::{Aead, KeyInit, Nonce};
@@ -9,7 +10,7 @@ use p256::elliptic_curve::sec1::ToSec1Point;
 use p256::{PublicKey, SecretKey};
 use rand::RngCore;
 use rcord_db::repos::push::{self as push_repo, StoredSubscription, VapidKeys};
-use rcord_db::repos::{close_friends, friends, preferences, roles, users};
+use rcord_db::repos::{channels, close_friends, friends, guilds, preferences, roles, users};
 use rcord_proto::activity::ACTIVITY_LINK_PREFIX;
 use rcord_proto::e2ee::{decode_base64url, encode_base64url};
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, RoleId, UserId};
@@ -20,6 +21,7 @@ use rcord_proto::push::{
 };
 use reqwest::Url;
 use sha2::Sha256;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::{OnceCell, Semaphore};
 
@@ -31,6 +33,8 @@ pub const SPOILER_MASK: &str = "Spoiler";
 pub const VEILED_TITLE: &str = "rcord";
 pub const VEILED_MESSAGE: &str = "Nouveau message";
 pub const VEILED_FRIEND_ONLINE: &str = "Un de vos amis vient de se connecter.";
+const HIDDEN_CHANNEL: &str = "#salon inaccessible";
+const REFERENCES_MAX: usize = 32;
 const DELIVERY_LANES: usize = 4;
 const DROP_AFTER_FAILURES: u32 = 5;
 const KEY_INFO: &[u8] = b"WebPush: info\0";
@@ -248,15 +252,133 @@ pub fn masked(content: &str, spoiler: bool) -> String {
     }
 }
 
-fn shown(content: &str) -> String {
-    if content.trim_start().starts_with(ACTIVITY_LINK_PREFIX) {
-        ACTIVITY_INVITATION.to_string()
-    } else {
-        content.to_string()
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Names {
+    users: HashMap<u64, String>,
+    roles: HashMap<u64, String>,
+    channels: Vec<(ChannelId, GuildId, String)>,
+}
+
+impl Names {
+    fn label(&self, reference: Reference, visible: &HashSet<ChannelId>) -> Option<String> {
+        match reference {
+            Reference::User(id) => self.users.get(&id).cloned(),
+            Reference::Role(id) => self.roles.get(&id).cloned(),
+            Reference::Channel(id) => Some(
+                self.channels
+                    .iter()
+                    .find(|(channel_id, _, _)| {
+                        channel_id.as_u64() == id && visible.contains(channel_id)
+                    })
+                    .map_or_else(
+                        || HIDDEN_CHANNEL.to_string(),
+                        |(_, _, name)| format!("#{name}"),
+                    ),
+            ),
+        }
     }
 }
 
-fn payload_of(delivery: &Delivery, author: &str, decision: NotifyDecision) -> PushPayload {
+fn role_label(name: &str) -> String {
+    if name.starts_with('@') {
+        name.to_string()
+    } else {
+        format!("@{name}")
+    }
+}
+
+async fn names_of(state: &AppState, delivery: &Delivery) -> anyhow::Result<Names> {
+    let pool = &state.db.pool;
+    let mut names = Names::default();
+    let (guild, members) = match &delivery.origin {
+        Origin::Channel { guild_id, .. } => (Some(*guild_id), Vec::new()),
+        Origin::Dm {
+            encrypted: true, ..
+        } => return Ok(names),
+        Origin::Dm { recipients, .. } => {
+            let mut members = recipients.clone();
+            members.push(delivery.author_id);
+            (None, members)
+        }
+    };
+    let mut guild_roles = None;
+    for reference in mention_scan::references(&delivery.content)
+        .into_iter()
+        .take(REFERENCES_MAX)
+    {
+        match reference {
+            Reference::User(id) => {
+                let user_id = UserId::from_u64(id);
+                let known = match guild {
+                    Some(guild_id) => guilds::is_member(pool, guild_id, user_id).await?,
+                    None => members.contains(&user_id),
+                };
+                if known {
+                    if let Some(user) = users::find_by_id(pool, user_id).await? {
+                        names
+                            .users
+                            .insert(id, format!("@{}", author_label(Some(user))));
+                    }
+                }
+            }
+            Reference::Role(id) => {
+                let Some(guild_id) = guild else {
+                    continue;
+                };
+                if guild_roles.is_none() {
+                    guild_roles = Some(roles::list(pool, guild_id).await?);
+                }
+                if let Some(role) = guild_roles
+                    .iter()
+                    .flatten()
+                    .find(|role| role.id.as_u64() == id)
+                {
+                    names.roles.insert(id, role_label(&role.name));
+                }
+            }
+            Reference::Channel(id) => {
+                if let Some(channel) = channels::get(pool, ChannelId::from_u64(id)).await? {
+                    names
+                        .channels
+                        .push((channel.id, channel.guild_id, channel.name));
+                }
+            }
+        }
+    }
+    Ok(names)
+}
+
+async fn visible_channels(
+    state: &AppState,
+    names: &Names,
+    user_id: UserId,
+) -> anyhow::Result<HashSet<ChannelId>> {
+    let mut visible = HashSet::new();
+    for (channel_id, guild_id, _) in &names.channels {
+        let viewers =
+            roles::channel_viewers(&state.db.pool, *guild_id, *channel_id, &[user_id]).await?;
+        if viewers.contains(&user_id) {
+            visible.insert(*channel_id);
+        }
+    }
+    Ok(visible)
+}
+
+fn shown(content: &str, names: &Names, visible: &HashSet<ChannelId>) -> String {
+    if content.trim_start().starts_with(ACTIVITY_LINK_PREFIX) {
+        ACTIVITY_INVITATION.to_string()
+    } else {
+        mention_scan::readable(content, &|reference| names.label(reference, visible))
+    }
+}
+
+fn payload_of(
+    delivery: &Delivery,
+    author: &str,
+    decision: NotifyDecision,
+    names: &Names,
+    visible: &HashSet<ChannelId>,
+) -> PushPayload {
     let (title, tag, body) = match &delivery.origin {
         Origin::Channel {
             channel_id,
@@ -265,7 +387,7 @@ fn payload_of(delivery: &Delivery, author: &str, decision: NotifyDecision) -> Pu
         } => (
             format!("{author} · #{channel_name}"),
             format!("channel-{channel_id}"),
-            shown(&delivery.content),
+            shown(&delivery.content, names, visible),
         ),
         Origin::Dm {
             dm_id,
@@ -282,7 +404,7 @@ fn payload_of(delivery: &Delivery, author: &str, decision: NotifyDecision) -> Pu
             if *encrypted {
                 "Message chiffré de bout en bout".to_string()
             } else {
-                shown(&delivery.content)
+                shown(&delivery.content, names, visible)
             },
         ),
     };
@@ -413,15 +535,17 @@ async fn deliver(state: &AppState, delivery: Delivery) -> anyhow::Result<usize> 
     }
     let pool = &state.db.pool;
     let author = author_label(users::find_by_id(pool, delivery.author_id).await?);
+    let names = names_of(state, &delivery).await?;
     let mut sent = 0;
     for user_id in recipients {
         let (decision, streamer) = decision_for(state, &delivery, user_id).await?;
         if !decision.delivers() {
             continue;
         }
+        let visible = visible_channels(state, &names, user_id).await?;
         let Some(payload) = streamer_view(
             streamer,
-            payload_of(&delivery, &author, decision),
+            payload_of(&delivery, &author, decision, &names, &visible),
             VEILED_MESSAGE,
         ) else {
             continue;
@@ -683,7 +807,13 @@ mod tests {
                 everyone: false,
             },
         };
-        let payload = payload_of(&channel, "Alice", NotifyDecision::Normal);
+        let payload = payload_of(
+            &channel,
+            "Alice",
+            NotifyDecision::Normal,
+            &Names::default(),
+            &HashSet::new(),
+        );
         assert_eq!(payload.title, "Alice · #général");
         assert_eq!(payload.body, "Bonjour à tous");
         assert_eq!(payload.url, "/channels/2/3/9");
@@ -699,7 +829,13 @@ mod tests {
             },
             ..channel
         };
-        let payload = payload_of(&sealed, "Alice", NotifyDecision::Vip);
+        let payload = payload_of(
+            &sealed,
+            "Alice",
+            NotifyDecision::Vip,
+            &Names::default(),
+            &HashSet::new(),
+        );
         assert!(!payload.body.contains("secret"));
         assert_eq!(payload.url, "/channels/@me/4/9");
         assert!(payload.vip);
@@ -713,13 +849,25 @@ mod tests {
             },
             ..sealed
         };
-        let payload = payload_of(&invitation, "Alice", NotifyDecision::Normal);
+        let payload = payload_of(
+            &invitation,
+            "Alice",
+            NotifyDecision::Normal,
+            &Names::default(),
+            &HashSet::new(),
+        );
         assert_eq!(payload.body, ACTIVITY_INVITATION);
         let spoiled = Delivery {
             content: masked("Le héros meurt à la fin", true),
             ..invitation
         };
-        let payload = payload_of(&spoiled, "Alice", NotifyDecision::Normal);
+        let payload = payload_of(
+            &spoiled,
+            "Alice",
+            NotifyDecision::Normal,
+            &Names::default(),
+            &HashSet::new(),
+        );
         assert_eq!(payload.body, SPOILER_MASK);
         assert!(!payload.body.contains("héros"));
         assert_eq!(masked("Bonjour", false), "Bonjour");

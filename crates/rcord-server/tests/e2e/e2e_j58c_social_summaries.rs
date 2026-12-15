@@ -1218,7 +1218,7 @@ async fn leaving_groups_in_bulk_transfers_ownership_and_reports_partial_failures
         .get("/users/@me/inactive-groups?days=30", &dave)
         .await;
     assert_eq!(status, StatusCode::OK, "{fresh}");
-    assert_eq!(fresh, json!({ "days": 30, "groups": [] }));
+    assert_eq!(fresh, json!({ "days": 30, "group_count": 0, "groups": [] }));
     let hundred_days_ago = now_ms() - 100 * 86_400_000;
     let old_id = rcord_proto::summaries::first_id_at(hundred_days_ago) + 7;
     for statement in [

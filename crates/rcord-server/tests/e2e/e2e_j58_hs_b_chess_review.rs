@@ -724,7 +724,7 @@ async fn a_finished_game_is_reviewed_once_followed_live_stored_and_exported() {
     assert_eq!(report["analyzed_plies"], 7);
     assert_eq!(report["result"], "1-0");
     assert_eq!(report["opening"]["eco"], "C23");
-    assert_eq!(report["opening"]["name"], "Ouverture du fou");
+    assert_eq!(report["opening"]["name"], "Partie du fou");
     assert_eq!(report["white"]["name"], "alice");
     assert_eq!(report["black"]["name"], "bob");
     let plies = report["plies"].as_array().expect("plies");
@@ -779,7 +779,7 @@ async fn a_finished_game_is_reviewed_once_followed_live_stored_and_exported() {
     for needle in [
         "[White \"alice\"]",
         "[ECO \"C23\"]",
-        "[Opening \"Ouverture du fou\"]",
+        "[Opening \"Partie du fou\"]",
         "[WhiteAccuracy \"",
         "[BlackAccuracy \"",
         "Nf6 $4 {[%eval #1]",

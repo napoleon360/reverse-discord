@@ -19,6 +19,9 @@ pub const CHESS_REVIEW_QUEUE_FULL: &str =
 pub const CHESS_REVIEW_PERSONAL_FULL_CODE: i32 = 40146;
 pub const CHESS_REVIEW_PERSONAL_FULL: &str =
     "you already have 4 chess reviews waiting or running: wait until one of them is done";
+pub const CHESS_REVIEW_ENGINE_MISSING_CODE: i32 = 40147;
+pub const CHESS_REVIEW_ENGINE_MISSING: &str =
+    "a deep review needs the chess engine, which is not installed on this instance";
 pub const CHESS_REVIEW_INTERRUPTED: &str = "interrupted";
 pub const CHESS_REVIEW_ENGINE_FAILED: &str = "engine_failed";
 

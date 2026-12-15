@@ -4,7 +4,7 @@
   import type { ActivitySession } from "../../lib/activityState";
   import type { Id } from "../../lib/api";
   import { motion } from "../../lib/avatarMotion";
-  import { PETITBAC_PACKS, activePack, aboutMinutes, packCategories, pickOptions, playersBadge, reorder } from "../../lib/games/lobbyKit";
+  import { PETITBAC_PACKS, activePack, aboutMinutes, dropTarget, packCategories, pickOptions, playersBadge, reorder } from "../../lib/games/lobbyKit";
   import type { PetitBacPack, PresetSpec } from "../../lib/games/lobbyKit";
   import { rememberLast } from "../../lib/games/lobbyStore";
   import {
@@ -176,6 +176,55 @@
     over = null;
   }
 
+  let fingerDrag: { pointer: number; from: number } | null = null;
+
+  function chipAt(x: number, y: number): number | null {
+    return dropTarget(
+      categories.map((_, index) => chips[index]?.getBoundingClientRect() ?? null),
+      x,
+      y,
+    );
+  }
+
+  function onGripDown(event: PointerEvent, index: number): void {
+    if (!editable || event.pointerType === "mouse") {
+      return;
+    }
+    event.preventDefault();
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    fingerDrag = { pointer: event.pointerId, from: index };
+    dragging = index;
+    over = index;
+  }
+
+  function onGripMove(event: PointerEvent): void {
+    if (fingerDrag === null || fingerDrag.pointer !== event.pointerId) {
+      return;
+    }
+    event.preventDefault();
+    over = chipAt(event.clientX, event.clientY);
+  }
+
+  function onGripUp(event: PointerEvent): void {
+    if (fingerDrag === null || fingerDrag.pointer !== event.pointerId) {
+      return;
+    }
+    const from = fingerDrag.from;
+    const to = chipAt(event.clientX, event.clientY);
+    fingerDrag = null;
+    endDrag();
+    if (to !== null && to !== from) {
+      setDraft(reorder(categories, from, to));
+    }
+  }
+
+  function onGripCancel(event: PointerEvent): void {
+    if (fingerDrag !== null && fingerDrag.pointer === event.pointerId) {
+      fingerDrag = null;
+      endDrag();
+    }
+  }
+
   function applyCategories(): void {
     if (draft !== null && problem === null && send({ type: "configure", options: { ...options, categories: draft } })) {
       draft = null;
@@ -325,7 +374,15 @@
               animate:flip={slide}
             >
               {#if editable}
-                <span class="grip" aria-hidden="true"><Icon name="grip" size={12} /></span>
+                <span
+                  class="grip"
+                  aria-hidden="true"
+                  data-testid="petitbac-category-grip"
+                  onpointerdown={(event) => onGripDown(event, index)}
+                  onpointermove={onGripMove}
+                  onpointerup={onGripUp}
+                  onpointercancel={onGripCancel}
+                ><Icon name="grip" size={12} /></span>
               {/if}
               <span class="rank" aria-hidden="true">{index + 1}</span>
               <span class="name">{category}</span>
@@ -559,7 +616,17 @@
   }
   .grip {
     display: inline-flex;
+    align-items: center;
+    justify-content: center;
     color: var(--rcord-text-faint);
+    touch-action: none;
+  }
+  @media (pointer: coarse) {
+    .grip {
+      min-width: 44px;
+      min-height: 44px;
+      margin: -6px 0 -6px -6px;
+    }
   }
   .rank {
     min-width: 1.25rem;

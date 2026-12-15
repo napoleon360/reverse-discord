@@ -2,6 +2,7 @@ use crate::gateway::PresenceStatus;
 use crate::ids::{ChannelId, GuildId, Snowflake};
 use crate::preferences::{NotificationLevel, NotificationScope, NotificationSetting, UserSettings};
 use serde::{Deserialize, Serialize};
+use unicode_segmentation::UnicodeSegmentation;
 
 pub const PUSH_ENDPOINT_MAX_CHARS: usize = 1024;
 pub const PUSH_SUBSCRIPTIONS_PER_USER: usize = 10;
@@ -196,7 +197,18 @@ pub fn clipped(text: &str, max: usize) -> String {
     if flat.chars().count() <= max {
         return flat;
     }
-    let mut kept: String = flat.chars().take(max.saturating_sub(1)).collect();
+    let room = max.saturating_sub(1);
+    let mut kept = String::new();
+    let mut used = 0;
+    for grapheme in flat.graphemes(true) {
+        let width = grapheme.chars().count();
+        if used + width > room {
+            break;
+        }
+        kept.push_str(grapheme);
+        used += width;
+    }
+    let mut kept = kept.trim_end().to_string();
     kept.push('…');
     kept
 }
@@ -429,6 +441,14 @@ mod tests {
     fn texts_are_flattened_and_clipped() {
         assert_eq!(clipped("  a \n b  ", 10), "a b");
         assert_eq!(clipped("abcdef", 4), "abc…");
+        assert_eq!(clipped("abe\u{301}cdef", 4), "ab…");
+        assert_eq!(clipped("ab\u{1F469}\u{200D}\u{1F4BB}cd", 5), "ab…");
+        assert_eq!(clipped("ab\u{1F1EB}\u{1F1F7}cd", 4), "ab…");
+        assert_eq!(
+            clipped("ab\u{1F1EB}\u{1F1F7}cd", 5),
+            "ab\u{1F1EB}\u{1F1F7}…"
+        );
+        assert_eq!(clipped("abc de", 5), "abc…");
         let payload = PushPayload {
             title: "t".into(),
             body: "b".into(),

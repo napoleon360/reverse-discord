@@ -1,5 +1,5 @@
 use rcord_proto::chess_review::{ChessReviewProfile, ChessReviewProgress, ChessReviewStatus};
-use rcord_proto::ids::Snowflake;
+use rcord_proto::ids::{Snowflake, UserId};
 use sqlx::SqlitePool;
 
 type ProgressRow = (
@@ -60,12 +60,27 @@ fn unsigned(value: i64) -> u32 {
     u32::try_from(value).unwrap_or_default()
 }
 
-pub async fn queue(pool: &SqlitePool, queued: &Queued<'_>) -> sqlx::Result<()> {
-    sqlx::query(
+pub async fn queue(
+    pool: &SqlitePool,
+    queued: &Queued<'_>,
+    seats: &[(UserId, &str)],
+) -> sqlx::Result<bool> {
+    let seats = serde_json::to_string(
+        &seats
+            .iter()
+            .map(|(user_id, name)| (i64::try_from(user_id.as_u64()).unwrap_or(i64::MAX), *name))
+            .collect::<Vec<_>>(),
+    )
+    .unwrap_or_else(|_| "[]".into());
+    let done = sqlx::query(
         "INSERT INTO chess_game_reviews
              (result_id, status, algorithm, profile, depth, movetime_ms, pgn, total_plies,
               analyzed_plies, created_at, updated_at)
-         VALUES (?, 'queued', ?, ?, ?, ?, ?, ?, 0, ?, ?)
+         SELECT ?, 'queued', ?, ?, ?, ?, ?, ?, 0, ?, ?
+         WHERE NOT EXISTS (
+             SELECT 1 FROM json_each(?) seat
+             JOIN users u ON u.id = json_extract(seat.value, '$[0]')
+             WHERE u.username IS NOT json_extract(seat.value, '$[1]'))
          ON CONFLICT (result_id) DO UPDATE SET
              status = 'queued',
              algorithm = excluded.algorithm,
@@ -89,9 +104,38 @@ pub async fn queue(pool: &SqlitePool, queued: &Queued<'_>) -> sqlx::Result<()> {
     .bind(i64::from(queued.total_plies))
     .bind(queued.now)
     .bind(queued.now)
+    .bind(seats)
     .execute(pool)
     .await?;
-    Ok(())
+    Ok(done.rows_affected() > 0)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Restored {
+    pub result_id: Snowflake,
+    pub status: ChessReviewStatus,
+    pub profile: ChessReviewProfile,
+    pub depth: u32,
+    pub analyzed_plies: u32,
+    pub now: i64,
+}
+
+pub async fn restore(pool: &SqlitePool, restored: &Restored) -> sqlx::Result<bool> {
+    let done = sqlx::query(
+        "UPDATE chess_game_reviews SET
+             status = ?, profile = ?, depth = ?, analyzed_plies = ?, error = NULL,
+             updated_at = ?
+         WHERE result_id = ? AND status = 'failed' AND report IS NOT NULL",
+    )
+    .bind(restored.status.as_str())
+    .bind(restored.profile.as_str())
+    .bind(i64::from(restored.depth))
+    .bind(i64::from(restored.analyzed_plies))
+    .bind(restored.now)
+    .bind(raw(restored.result_id))
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
 }
 
 pub async fn start(pool: &SqlitePool, result_id: Snowflake, now: i64) -> sqlx::Result<bool> {
