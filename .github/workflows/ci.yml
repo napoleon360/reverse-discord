@@ -2,7 +2,15 @@ name: CI
 
 on:
   push:
+    paths-ignore:
+      - ETAT_PROJET.md
+      - docs/etat/**
+      - docs/parite/**
   pull_request:
+    paths-ignore:
+      - ETAT_PROJET.md
+      - docs/etat/**
+      - docs/parite/**
 
 jobs:
   rust:
