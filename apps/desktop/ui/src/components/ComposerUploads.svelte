@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from "svelte";
   import { formatBytes } from "../lib/format";
   import {
     fetchLimits,
@@ -65,10 +64,27 @@
     }
   }
 
-  onMount(() => {
+  let asked = 0;
+
+  const footprint = $derived(
+    `${uploads.length}:${uploads.filter((upload) => upload.status !== "uploading").length}:${uploads.filter((upload) => entryOf(upload)?.sessionId != null).length}`,
+  );
+
+  $effect(() => {
+    void footprint;
+    asked += 1;
+    const ask = asked;
     fetchLimits().then(
-      (loaded) => (limits = loaded),
-      () => (limits = null),
+      (loaded) => {
+        if (ask === asked) {
+          limits = loaded;
+        }
+      },
+      () => {
+        if (ask === asked) {
+          limits = null;
+        }
+      },
     );
   });
 </script>

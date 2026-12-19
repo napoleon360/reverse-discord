@@ -29,7 +29,7 @@
   });
   const summary = $derived.by(() => {
     if (running.length > 0) {
-      return `${running.length} transfert${running.length > 1 ? "s" : ""} en cours · ${overall} %`;
+      return `${running.length} transfert${running.length > 1 ? "s" : ""} en cours`;
     }
     const failed = listed.filter((entry) => entry.state === "failed").length;
     const ready = listed.length - failed;
@@ -79,7 +79,7 @@
     >
       <Icon name="upload" size={16} />
       <span class="title" id="transfers-title">Transferts</span>
-      <span class="summary" aria-live="polite">{summary}</span>
+      <span class="summary"><span aria-live="polite">{summary}</span>{running.length > 0 ? ` · ${overall} %` : ""}</span>
       <Icon name={open ? "chevron-down" : "chevron-up"} size={14} />
     </button>
   </header>

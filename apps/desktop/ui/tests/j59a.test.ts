@@ -258,3 +258,18 @@ test("the composer hands its spoiler choice to the transfer engine and reads the
   assert.match(engine, /spoiler: restoredSpoiler\(memory, session\.spoiler, done\)/);
   assert.match(engine, /writeRemembered\(withSpoiler\(remembered\(\), sessionId, spoiler\)\)/);
 });
+
+test("the remaining space follows the uploads of the batch and the transfer summary announces no running percentage", () => {
+  const source = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const uploads = source("../src/components/ComposerUploads.svelte");
+  assert.doesNotMatch(uploads, /onMount/);
+  assert.match(uploads, /const footprint = \$derived\(\n\s+`\$\{uploads\.length\}:\$\{uploads\.filter\(\(upload\) => upload\.status !== "uploading"\)\.length\}:\$\{uploads\.filter\(\(upload\) => entryOf\(upload\)\?\.sessionId != null\)\.length\}`,/);
+  assert.match(uploads, /\$effect\(\(\) => \{\n\s+void footprint;\n\s+asked \+= 1;\n\s+const ask = asked;\n\s+fetchLimits\(\)/);
+  assert.match(uploads, /if \(ask === asked\) \{\n\s+limits = loaded;/);
+  const panel = source("../src/components/TransfersPanel.svelte");
+  const live = [...panel.matchAll(/<span aria-live="polite">\{(\w+)\}<\/span>/g)].map((match) => match[1]);
+  assert.deepEqual(live, ["summary"]);
+  const summary = panel.slice(panel.indexOf("const summary"), panel.indexOf("function chooseAgain"));
+  assert.doesNotMatch(summary, /overall|%/, "the live summary only changes when a transfer starts, ends or fails");
+  assert.match(panel, /<span aria-live="polite">\{summary\}<\/span>\{running\.length > 0 \? ` \u00b7 \$\{overall\} %` : ""\}/);
+});
