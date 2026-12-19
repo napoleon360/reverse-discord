@@ -271,7 +271,7 @@ export type HistoryCursor = { before?: Id; after?: Id; around?: Id };
 
 export type UploadTarget = { channelId: Id } | { dmId: Id };
 
-export type UploadHandle = { done: Promise<Attachment>; abort: () => void };
+export type UploadHandle = { done: Promise<Attachment>; abort: () => void; transfer?: Promise<number> };
 
 export type Role = {
   id: Id;
@@ -1259,7 +1259,17 @@ export function uploadFile(
   voice: VoiceNote | null = null,
   spoiler = false,
   encrypted = false,
+  held = false,
 ): UploadHandle {
+  if (file.size > UPLOAD_MAX_BYTES && voice === null && !encrypted) {
+    const engine = import("./transfers");
+    const started = engine.then((loaded) => loaded.startTransfer({ target, file, spoiler, onProgress, held }));
+    return {
+      done: started.then((run) => run.done).then((outcome) => outcome.attachment),
+      abort: () => void Promise.all([engine, started]).then(([loaded, run]) => loaded.cancelTransfer(run.key)),
+      transfer: started.then((run) => run.key),
+    };
+  }
   const form = new FormData();
   if (spoiler) {
     form.append("spoiler", "true");

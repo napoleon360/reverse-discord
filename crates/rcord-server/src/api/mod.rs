@@ -76,6 +76,7 @@ pub mod system_announcements;
 pub mod tags;
 pub mod templates;
 pub mod threads;
+pub mod upload_sessions;
 pub mod uploads;
 pub mod username;
 pub mod users;
@@ -157,7 +158,25 @@ pub fn router() -> Router<AppState> {
         .route("/invites/{code}/accept", post(invites::join))
         .route(
             "/uploads",
-            post(uploads::upload).layer(DefaultBodyLimit::max(uploads::MAX_REQUEST_BYTES)),
+            post(uploads::upload).layer(DefaultBodyLimit::max(uploads::DIRECT_REQUEST_BYTES)),
+        )
+        .route("/uploads/limits", get(upload_sessions::limits))
+        .route(
+            "/uploads/sessions",
+            get(upload_sessions::list).post(upload_sessions::create),
+        )
+        .route(
+            "/uploads/sessions/{session_id}",
+            get(upload_sessions::show).delete(upload_sessions::cancel),
+        )
+        .route(
+            "/uploads/sessions/{session_id}/chunks/{index}",
+            put(upload_sessions::put_chunk)
+                .layer(DefaultBodyLimit::max(upload_sessions::CHUNK_REQUEST_BYTES)),
+        )
+        .route(
+            "/uploads/sessions/{session_id}/complete",
+            post(upload_sessions::complete),
         )
         .route(
             "/uploads/{attachment_id}",

@@ -316,7 +316,8 @@ pub fn tier_of(method: &Method, path: &str) -> Option<Tier> {
         ["webhooks", _, _] | ["interactions"] | ["interactions", _, _, "callback"] => {
             Some(SEND_TIER)
         }
-        ["uploads"] | ["users", "@me", "avatar" | "banner"] => Some(UPLOAD_TIER),
+        ["uploads"] | ["uploads", "sessions"] => Some(UPLOAD_TIER),
+        ["users", "@me", "avatar" | "banner"] => Some(UPLOAD_TIER),
         ["guilds", _, "icon" | "banner" | "emojis"] => Some(UPLOAD_TIER),
         ["guilds", _, "members", "@me", "avatar"] => Some(UPLOAD_TIER),
         _ => None,
@@ -634,6 +635,15 @@ mod tests {
         );
         assert_eq!(tier_of(&post, "/api/v1/dms/9/messages"), Some(SEND_TIER));
         assert_eq!(tier_of(&post, "/api/v1/uploads"), Some(UPLOAD_TIER));
+        assert_eq!(
+            tier_of(&post, "/api/v1/uploads/sessions"),
+            Some(UPLOAD_TIER)
+        );
+        assert_eq!(
+            tier_of(&Method::PUT, "/api/v1/uploads/sessions/4/chunks/0"),
+            None
+        );
+        assert_eq!(tier_of(&post, "/api/v1/uploads/sessions/4/complete"), None);
         assert_eq!(
             tier_of(&post, "/api/v1/users/@me/avatar"),
             Some(UPLOAD_TIER)

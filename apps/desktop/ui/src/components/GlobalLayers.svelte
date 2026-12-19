@@ -17,7 +17,7 @@
   } from "../lib/panels";
   import { activityLauncher, activityStage } from "../lib/activityState";
   import { scheduledPanel } from "../lib/scheduledState";
-  import { app } from "../lib/store";
+  import { app, liveTransfers } from "../lib/store";
   import { closeProfile } from "../lib/lateActions";
   import { nativeDialog } from "../lib/nativeDialog";
   import { closeTagCard, tagCard } from "../lib/tagCard";
@@ -190,6 +190,14 @@
     {/if}
   {:catch}
     {@render loadFailure(() => activityLauncher.set(null))}
+  {/await}
+{/if}
+
+{#if $liveTransfers > 0 && !signedOut}
+  {#await import("./TransfersPanel.svelte") then loaded}
+    <loaded.default />
+  {:catch}
+    <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}
 {/if}
 

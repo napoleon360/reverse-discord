@@ -151,10 +151,10 @@ async fn migration_0059_keeps_rows_and_adds_spoiler_media_and_schedule_columns()
         .await
         .expect("migration 0059 on a 0058 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 65);
+    assert_eq!(crate::pool::latest_migration(), 66);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        65
+        66
     );
     assert_eq!(count(pool, "SELECT COUNT(*) FROM attachments").await, 2);
     assert_eq!(
@@ -192,7 +192,7 @@ async fn migration_0059_keeps_rows_and_adds_spoiler_media_and_schedule_columns()
     assert!(
         backups
             .iter()
-            .any(|name| name.starts_with("pre-migration-0058-to-0065-")),
+            .any(|name| name.starts_with("pre-migration-0058-to-0066-")),
         "{backups:?}"
     );
     let refused = sqlx::query(
@@ -262,10 +262,10 @@ async fn migration_0060_keeps_forwards_and_reports_and_adds_their_spoiler_flags(
         .await
         .expect("migration 0060 on a 0059 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 65);
+    assert_eq!(crate::pool::latest_migration(), 66);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        65
+        66
     );
     assert_eq!(
         count(pool, "SELECT COUNT(*) FROM message_forwards").await,
@@ -297,7 +297,7 @@ async fn migration_0060_keeps_forwards_and_reports_and_adds_their_spoiler_flags(
     assert!(
         backups
             .iter()
-            .any(|name| name.starts_with("pre-migration-0059-to-0065-")),
+            .any(|name| name.starts_with("pre-migration-0059-to-0066-")),
         "{backups:?}"
     );
     for refused in [

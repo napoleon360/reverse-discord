@@ -30,6 +30,10 @@ https://{$RCORD_DOMAIN:localhost} {
 	handle @metrics {
 		respond 404
 	}
+	@uploadchunks path_regexp uploadchunks ^/api/v1/uploads/sessions/[0-9]+/chunks/[0-9]+$
+	request_body @uploadchunks {
+		max_size 6MB
+	}
 	@backend path /api/* /gateway /health
 	handle @backend {
 		reverse_proxy 127.0.0.1:8080 {

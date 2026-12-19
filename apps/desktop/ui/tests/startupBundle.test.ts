@@ -104,6 +104,11 @@ test("screens moved out of the startup chunk stay on demand", () => {
     "lib/overwriteChoice.ts",
     "lib/cosmeticDraft.ts",
     "lib/scrollFocus.ts",
+    "lib/transfers.ts",
+    "lib/chunkCrypto.ts",
+    "lib/transferWorker.ts",
+    "components/TransfersPanel.svelte",
+    "components/ComposerUploads.svelte",
   ]) {
     assert.ok(existsSync(at(path)), path);
     assert.ok(!reached.has(at(path)), `${path} est importé au démarrage par ${chain(reached, at(path))}`);

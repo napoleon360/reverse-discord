@@ -1,9 +1,13 @@
 import { get, writable } from "svelte/store";
-import { ApiError, absoluteUrl, request, uploadFile } from "./api";
+import { ApiError, UPLOAD_MAX_BYTES, absoluteUrl, request, uploadFile } from "./api";
 import type { Attachment, DmChannel, DmMessage, Id, SealedPayload, SendOptions, UploadHandle } from "./api";
 import { saveBlob } from "./download";
+import { SEALED_BROKEN, SealedReader, sealedLength } from "./chunkCrypto";
 import {
+  SECRET_FILE_TAG_BYTES,
+  SECRET_TYPE_MAX_CHARS,
   associatedData,
+  decodeBase64url,
   deriveConversationKey,
   envelopeData,
   exportKeyring,
@@ -41,10 +45,10 @@ import type { KnownPeerKey } from "./e2eeVault";
 import { onDispatch } from "./panels";
 import { peerKeyChanged, secretSendBlock } from "./secretGate";
 import type { SecretVaultStatus } from "./secretGate";
-import { app } from "./store";
+import { app, uploadLimit } from "./store";
 import { adoptDirectMessage, showDmChannel } from "./dmActions";
 import type { UploadOutcome, UploadTask } from "./store";
-import { displayName } from "./format";
+import { displayName, formatBytes } from "./format";
 
 export type VaultStatus = SecretVaultStatus;
 
@@ -68,7 +72,6 @@ type BlobEntry = { url: string; inline: string | null; count: number };
 
 export const UNREADABLE = "🔒 Message illisible : clé inconnue ou contenu altéré.";
 export const DECRYPTING = "🔒 Déchiffrement…";
-export const SECRET_FILE_MAX_BYTES = 100 * 1024 * 1024;
 
 export const secretState = writable<SecretState>({
   status: "loading",
@@ -478,15 +481,45 @@ export async function decryptMessages(channel: DmChannel, messages: DmMessage[])
   }
 }
 
+function chunkedSecretUpload(channel: DmChannel, file: File, onProgress: (fraction: number) => void): UploadTask {
+  const engine = import("./transfers");
+  const started = engine.then((loaded) => loaded.startTransfer({ target: { dmId: channel.id }, file, sealFor: channel.id, onProgress, held: true }));
+  const done = Promise.all([engine, started]).then(([loaded, run]) =>
+    run.done.then(
+      (outcome): UploadOutcome => {
+        if (outcome.sealed === null) {
+          return { attachment: null, error: "Fichier chiffré illisible." };
+        }
+        sealedUploads.set(outcome.attachment.id, {
+          ...outcome.sealed,
+          name: safeFileName(file.name),
+          type: Array.from(file.type).slice(0, SECRET_TYPE_MAX_CHARS).join(""),
+        });
+        return { attachment: outcome.attachment, error: null };
+      },
+      (failure: unknown): UploadOutcome => ({ attachment: null, error: loaded.describeTransferFailure(failure) }),
+    ),
+  ).catch((failure: unknown): UploadOutcome => ({ attachment: null, error: describe(failure) }));
+  return {
+    done,
+    abort: () => void Promise.all([engine, started]).then(([loaded, run]) => loaded.cancelTransfer(run.key)),
+    transfer: started.then((run) => run.key),
+  };
+}
+
 export function startSecretUpload(channel: DmChannel, file: File, onProgress: (fraction: number) => void): UploadTask {
+  const chunked = file.size + SECRET_FILE_TAG_BYTES > UPLOAD_MAX_BYTES;
+  if ((chunked ? sealedLength(file.size) : file.size + SECRET_FILE_TAG_BYTES) > uploadLimit()) {
+    return { done: Promise.resolve({ attachment: null, error: `Fichier trop volumineux (${formatBytes(uploadLimit())} au maximum).` }), abort: () => undefined };
+  }
+  if (chunked) {
+    return chunkedSecretUpload(channel, file, onProgress);
+  }
   let aborted = false;
   let handle: UploadHandle | null = null;
   const done = (async (): Promise<UploadOutcome> => {
     if (file.size === 0) {
       return { attachment: null, error: "Fichier vide" };
-    }
-    if (file.size > SECRET_FILE_MAX_BYTES) {
-      return { attachment: null, error: "Un fichier chiffré pèse au plus 100 Mio." };
     }
     try {
       const sealed = await sealFile(await file.arrayBuffer(), channel.id, file.name, file.type);
@@ -583,7 +616,7 @@ export async function sendSecretMessage(
   }
 }
 
-async function decrypted(channel: DmChannel, file: SecretFile, attachment: Attachment): Promise<Uint8Array<ArrayBuffer>> {
+async function fetched(file: SecretFile, attachment: Attachment): Promise<Response> {
   const url = absoluteUrl(attachment.url);
   if (url === null || attachment.encrypted !== true || attachment.id !== file.id) {
     throw new Error("Fichier chiffré introuvable.");
@@ -592,7 +625,59 @@ async function decrypted(channel: DmChannel, file: SecretFile, attachment: Attac
   if (!response.ok) {
     throw new Error(response.status === 404 ? "Fichier chiffré supprimé." : "Téléchargement impossible.");
   }
-  return openFile(await response.arrayBuffer(), file, channel.id);
+  return response;
+}
+
+async function decrypted(channel: DmChannel, file: SecretFile, attachment: Attachment): Promise<Uint8Array<ArrayBuffer>> {
+  return openFile(await (await fetched(file, attachment)).arrayBuffer(), file, channel.id);
+}
+
+async function streamed(
+  channel: DmChannel,
+  file: SecretFile,
+  attachment: Attachment,
+  sink: (part: Uint8Array<ArrayBuffer>) => Promise<void> | void,
+): Promise<void> {
+  const key = decodeBase64url(file.key);
+  const iv = decodeBase64url(file.iv);
+  const fid = decodeBase64url(file.fid ?? "");
+  const digest = decodeBase64url(file.digest);
+  if (key === null || iv === null || fid === null || digest === null || file.chunk === undefined) {
+    throw new Error(SEALED_BROKEN);
+  }
+  const reader = new SealedReader({ key, iv, fid, digest, record: file.chunk, dmId: channel.id, size: file.size });
+  const body = (await fetched(file, attachment)).body;
+  if (body === null) {
+    throw new Error("Téléchargement impossible.");
+  }
+  const source = body.getReader();
+  for (;;) {
+    const { done, value } = await source.read();
+    if (done) {
+      break;
+    }
+    for (const part of await reader.push(value)) {
+      await sink(part);
+    }
+  }
+  await reader.finish();
+}
+
+async function assembled(channel: DmChannel, file: SecretFile, attachment: Attachment): Promise<{ blob: Blob; inline: string | null }> {
+  if (file.format !== 2) {
+    const bytes = await decrypted(channel, file, attachment);
+    const inline = inlineMedia(bytes);
+    return { blob: new Blob([bytes], { type: inline ?? "application/octet-stream" }), inline };
+  }
+  let blob = new Blob([]);
+  let inline: string | null = null;
+  await streamed(channel, file, attachment, (part) => {
+    if (blob.size === 0 && part.length > 0) {
+      inline = inlineMedia(part);
+    }
+    blob = new Blob([blob, part]);
+  });
+  return { blob: inline === null ? blob : new Blob([blob], { type: inline }), inline };
 }
 
 export async function openSecretFile(
@@ -604,14 +689,11 @@ export async function openSecretFile(
   const cacheKey = `${messageId}:${file.id}`;
   let pending = blobs.get(cacheKey);
   if (pending === undefined) {
-    pending = decrypted(channel, file, attachment).then((bytes) => {
-      const inline = inlineMedia(bytes);
-      return {
-        url: URL.createObjectURL(new Blob([bytes], { type: inline ?? "application/octet-stream" })),
-        inline,
-        count: 0,
-      };
-    });
+    pending = assembled(channel, file, attachment).then(({ blob, inline }) => ({
+      url: URL.createObjectURL(blob),
+      inline,
+      count: 0,
+    }));
     blobs.set(cacheKey, pending);
     pending.catch(() => {
       if (blobs.get(cacheKey) === pending) {
@@ -639,10 +721,36 @@ export async function openSecretFile(
   };
 }
 
+type SavePicker = (options: { suggestedName: string }) => Promise<{
+  createWritable: () => Promise<{ write: (data: Uint8Array<ArrayBuffer>) => Promise<void>; close: () => Promise<void>; abort: () => Promise<void> }>;
+}>;
+
 export async function saveSecretFile(channel: DmChannel, file: SecretFile, attachment: Attachment): Promise<string | null> {
+  const picker = (globalThis as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
+  if (file.format === 2 && picker !== undefined) {
+    let writable: Awaited<ReturnType<Awaited<ReturnType<SavePicker>>["createWritable"]>> | null = null;
+    try {
+      writable = await (await picker({ suggestedName: safeFileName(file.name) })).createWritable();
+    } catch (failure) {
+      if (failure instanceof DOMException && failure.name === "AbortError") {
+        return null;
+      }
+    }
+    if (writable !== null) {
+      const sink = writable;
+      try {
+        await streamed(channel, file, attachment, (part) => sink.write(part));
+        await sink.close();
+        return null;
+      } catch (failure) {
+        await sink.abort().catch(() => undefined);
+        return describe(failure);
+      }
+    }
+  }
   try {
-    const bytes = await decrypted(channel, file, attachment);
-    saveBlob(new Blob([bytes], { type: "application/octet-stream" }), safeFileName(file.name));
+    const { blob } = await assembled(channel, file, attachment);
+    saveBlob(new Blob([blob], { type: "application/octet-stream" }), safeFileName(file.name));
     return null;
   } catch (failure) {
     return describe(failure);

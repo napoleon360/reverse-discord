@@ -141,10 +141,10 @@ async fn migration_0063_adds_chess_reviews_and_keeps_rows() {
         .await
         .expect("migration 0063 on a 0062 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 65);
+    assert_eq!(crate::pool::latest_migration(), 66);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        65
+        66
     );
     assert_eq!(
         count(pool, "SELECT COUNT(*) FROM activity_results").await,
@@ -164,7 +164,7 @@ async fn migration_0063_adds_chess_reviews_and_keeps_rows() {
             .any(|entry| entry
                 .file_name()
                 .to_string_lossy()
-                .starts_with("pre-migration-0062-to-0065-")),
+                .starts_with("pre-migration-0062-to-0066-")),
         "a backup is taken before migrating"
     );
     db.pool.close().await;

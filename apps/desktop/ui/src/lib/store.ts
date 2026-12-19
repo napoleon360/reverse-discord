@@ -378,7 +378,11 @@ export type OverwriteEditor = {
 
 export type UploadOutcome = { attachment: Attachment | null; error: string | null };
 
-export type UploadTask = { done: Promise<UploadOutcome>; abort: () => void };
+export type UploadTask = { done: Promise<UploadOutcome>; abort: () => void; transfer?: Promise<number> };
+
+export const liveTransfers = writable(0);
+
+export const transferEngineLoaded = writable(false);
 
 export type Reactors = { count: number; names: string[] };
 
@@ -5898,6 +5902,9 @@ export async function startSession(token: string, user: User): Promise<void> {
     } else if (place !== null && get(inviteLanding) === null) {
       await restorePlace(place);
     }
+    if (recall(`rcord.transfers.v1:${user.id}`) !== null) {
+      void import("./transfers").then((loaded) => loaded.restoreTransfers()).catch(() => undefined);
+    }
   }
 }
 
@@ -6050,6 +6057,9 @@ async function resumeStoredSession(storedToken: string, baseUrl: string): Promis
 
 export async function signOut(): Promise<void> {
   const leaving = get(app).user?.id;
+  if (leaving !== undefined && (get(transferEngineLoaded) || recall(`rcord.transfers.v1:${leaving}`) !== null)) {
+    await import("./transfers").then((loaded) => loaded.abandonTransfers()).catch(() => undefined);
+  }
   try {
     await api.logout();
   } catch {
@@ -6458,6 +6468,7 @@ export function startUpload(
   onProgress: (fraction: number) => void,
   voice: VoiceNote | null = null,
   spoiler = false,
+  held = false,
 ): UploadTask {
   const refused = (error: string): UploadTask => ({
     done: Promise.resolve({ attachment: null, error }),
@@ -6476,7 +6487,7 @@ export function startUpload(
   }
   let handle: api.UploadHandle;
   try {
-    handle = api.uploadFile(target, file, onProgress, voice, spoiler);
+    handle = api.uploadFile(target, file, onProgress, voice, spoiler, false, held);
   } catch (failure) {
     return refused(describe(failure));
   }
@@ -6501,7 +6512,7 @@ export function startUpload(
       return { attachment: null, error: uploadFailure(failure) };
     },
   );
-  return { done, abort: handle.abort };
+  return { done, abort: handle.abort, transfer: handle.transfer };
 }
 
 export function discardUpload(attachmentId: Id): void {

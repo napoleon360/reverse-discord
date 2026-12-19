@@ -49,6 +49,7 @@ mod e2e_j58_hs_c_review_ui;
 mod e2e_j58a_scheduled_media;
 mod e2e_j58b_reactions_format;
 mod e2e_j58c_social_summaries;
+mod e2e_j59a_chunked_uploads;
 mod e2e_messaging;
 mod e2e_moderation_admin;
 mod e2e_moderation_forums_voice_admin;

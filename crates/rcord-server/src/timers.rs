@@ -126,6 +126,11 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
         ),
         Err(error) => warn!(%error, "interrupted scheduled messages could not be settled"),
     }
+    match crate::api::upload_sessions::recover(&state).await {
+        Ok(0) => {}
+        Ok(reopened) => info!(reopened, "interrupted upload completions reopened"),
+        Err(error) => warn!(%error, "interrupted upload completions could not be reopened"),
+    }
     loop {
         tokio::select! {
             _ = sweep.tick() => {
@@ -176,6 +181,11 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
                     Ok(0) => {}
                     Ok(removed) => debug!(removed, "settled scheduled messages purged"),
                     Err(error) => warn!(%error, "settled scheduled messages could not be purged"),
+                }
+                match crate::api::upload_sessions::sweep(&state, now_secs()).await {
+                    Ok(0) => {}
+                    Ok(removed) => debug!(removed, "expired or orphan upload sessions removed"),
+                    Err(error) => warn!(%error, "upload sessions could not be swept"),
                 }
                 match rcord_db::repos::reactions::purge_burst_uses(&state.db.pool, now_secs()).await {
                     Ok(0) => {}

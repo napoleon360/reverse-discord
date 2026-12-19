@@ -74,6 +74,7 @@ pub mod temp_voice;
 pub mod templates;
 pub mod threads;
 pub mod throttle;
+pub mod upload_sessions;
 pub mod users;
 pub mod voice;
 pub mod webhooks;
@@ -174,6 +175,8 @@ mod j58fixa_tests;
 mod j58hsb_tests;
 #[cfg(test)]
 mod j58hsc_tests;
+#[cfg(test)]
+mod j59a_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

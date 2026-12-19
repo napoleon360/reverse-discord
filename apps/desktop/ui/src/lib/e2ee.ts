@@ -17,6 +17,9 @@ export type SecretFile = {
   size: number;
   digest: string;
   spoiler?: boolean;
+  format?: 2;
+  fid?: string;
+  chunk?: number;
 };
 
 export type SecretEnvelope = { v: 2; text: string; files: SecretFile[] };
@@ -288,6 +291,15 @@ function readSecretFile(value: unknown): SecretFile | null {
   const name = fieldText(raw.name, SECRET_NAME_MAX_CHARS);
   const type = fieldText(raw.type, SECRET_TYPE_MAX_CHARS);
   const size = raw.size;
+  const chunked = raw.format === 2;
+  const fid = chunked ? decodedLength(raw.fid, 16) : null;
+  const chunk = raw.chunk;
+  if (
+    chunked &&
+    (fid === null || typeof chunk !== "number" || !Number.isInteger(chunk) || chunk < 65_536 || chunk > 4_194_304)
+  ) {
+    return null;
+  }
   if (
     id === null ||
     key === null ||
@@ -302,7 +314,8 @@ function readSecretFile(value: unknown): SecretFile | null {
   ) {
     return null;
   }
-  return { id, key, iv, name, type, size, digest, spoiler: raw.spoiler === true };
+  const file: SecretFile = { id, key, iv, name, type, size, digest, spoiler: raw.spoiler === true };
+  return chunked && fid !== null && typeof chunk === "number" ? { ...file, format: 2, fid, chunk } : file;
 }
 
 export function readEnvelope(text: string): SecretEnvelope | null {

@@ -123,6 +123,10 @@ class ErrorCodes:
     CHESS_REVIEW_QUEUE_FULL = 40145
     CHESS_REVIEW_PERSONAL_FULL = 40146
     CHESS_REVIEW_ENGINE_MISSING = 40147
+    UPLOAD_SESSION_LIMIT = 40148
+    UPLOAD_CHUNK_CONFLICT = 40149
+    UPLOAD_DIGEST_MISMATCH = 40150
+    UPLOAD_INCOMPLETE = 40151
     INTERNAL = 50000
     UNAVAILABLE = 50003
     HASHING_BUSY = 50004
@@ -250,6 +254,10 @@ ERROR_EXPLANATIONS: dict[int, str] = {
     40145: "too many chess reviews are waiting on this instance: retry in a few minutes",
     40146: "you already have 4 chess reviews waiting or running: wait until one of them is done",
     40147: "a deep review needs the chess engine, which is not installed on this instance",
+    40148: "you already have 10 uploads in progress: finish or cancel one of them first",
+    40149: "this chunk was already received with a different content",
+    40150: "the received file does not match its declared SHA-256: the upload was discarded",
+    40151: "some chunks of this upload are still missing",
     50000: "the server failed: see its logs",
     50003: "the service is unavailable: retry later",
     50004: "authentication is busy: retry in a few seconds",

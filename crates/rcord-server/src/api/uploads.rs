@@ -18,7 +18,8 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
 use axum::Json;
 use rcord_db::repos::attachments::{self, AttachmentScope, StoredAttachment};
-use rcord_db::repos::{dms, instance};
+use rcord_db::repos::{dms, instance, upload_sessions};
+use rcord_proto::admin::InstanceSettings;
 use rcord_proto::admin::MAX_FILE_BYTES_CEILING;
 use rcord_proto::hardening::{INSTANCE_STORAGE_FULL, USER_STORAGE_FULL};
 use rcord_proto::ids::{AttachmentId, ChannelId, MessageId, UserId};
@@ -26,6 +27,7 @@ use rcord_proto::rest::{
     spoiler_filename, Attachment, UpdateUploadRequest, VOICE_MESSAGE_MAX_DURATION_MS,
     VOICE_WAVEFORM_MAX_BYTES,
 };
+use rcord_proto::uploads::DIRECT_UPLOAD_MAX_BYTES;
 use rcord_proto::{Permissions, Snowflake};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -37,6 +39,7 @@ use tower_http::services::ServeFile;
 
 pub const MAX_FILE_BYTES: usize = MAX_FILE_BYTES_CEILING as usize;
 pub const MAX_REQUEST_BYTES: usize = MAX_FILE_BYTES + 64 * 1024;
+pub const DIRECT_REQUEST_BYTES: usize = DIRECT_UPLOAD_MAX_BYTES as usize + 64 * 1024;
 const MAX_PENDING_UPLOADS: i64 = 20;
 const UPLOAD_LIMIT: u32 = 30;
 const UPLOAD_WINDOW: Duration = Duration::from_secs(600);
@@ -50,7 +53,7 @@ const FILE_POLICY: &str =
     "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Target {
+pub(super) enum Target {
     Channel(ChannelId),
     Dm(ChannelId),
 }
@@ -69,6 +72,29 @@ pub(super) struct Staged {
 impl Staged {
     pub(super) fn detected(&self) -> Detected {
         media::sniff(&self.head, self.declared.as_deref())
+    }
+
+    pub(super) fn declared(&self) -> Option<&str> {
+        self.declared.as_deref()
+    }
+
+    pub(super) fn assembled(
+        filename: String,
+        declared: Option<String>,
+        head: Vec<u8>,
+        size: u64,
+        spoiler: bool,
+    ) -> Self {
+        Self {
+            filename,
+            declared,
+            head,
+            size,
+            voice: None,
+            spoiler,
+            encrypted: false,
+            description: None,
+        }
     }
 }
 
@@ -177,7 +203,7 @@ pub(super) fn sanitized_filename(raw: Option<&str>) -> String {
     }
 }
 
-fn normalized_content_type(raw: &str) -> Option<String> {
+pub(super) fn normalized_content_type(raw: &str) -> Option<String> {
     let essence = raw
         .split(';')
         .next()
@@ -288,7 +314,11 @@ fn url_scope(scope: Option<&AttachmentScope>) -> UrlScope {
     }
 }
 
-async fn authorize(state: &AppState, user_id: UserId, target: Target) -> AppResult<bool> {
+pub(super) async fn authorize(
+    state: &AppState,
+    user_id: UserId,
+    target: Target,
+) -> AppResult<bool> {
     match target {
         Target::Channel(channel_id) => {
             let access = channel_access(state, channel_id.as_u64(), user_id).await?;
@@ -303,7 +333,7 @@ async fn authorize(state: &AppState, user_id: UserId, target: Target) -> AppResu
     }
 }
 
-fn sealed_upload(
+pub(super) fn sealed_upload(
     staged: &mut Staged,
     secret: bool,
     encrypted: bool,
@@ -373,20 +403,26 @@ pub async fn storage_admission(state: &AppState, payer: UserId, incoming: u64) -
     let account = instance::account(&state.db.pool, payer)
         .await?
         .ok_or(AppError::Unauthorized)?;
+    let (mine, total) = upload_sessions::reserved(&state.db.pool, payer).await?;
     let incoming = i64::try_from(incoming).unwrap_or(i64::MAX);
     if let Some(quota) = account
         .storage_quota_bytes
         .or(settings.default_storage_quota_bytes)
     {
         let media = i64::try_from(media_footprint(state, payer).await?).unwrap_or(i64::MAX);
-        let used = account.storage_used_bytes.saturating_add(media);
+        let used = account
+            .storage_used_bytes
+            .saturating_add(media)
+            .saturating_add(mine);
         if used.saturating_add(incoming) > quota {
             return Err(AppError::StorageFull(USER_STORAGE_FULL));
         }
     }
     if let Some(quota) = settings.instance_storage_quota_bytes {
         let on_disk = i64::try_from(state.disk.usage(&state.config).await).unwrap_or(i64::MAX);
-        let used = on_disk.max(instance::attachment_bytes(&state.db.pool).await?);
+        let used = on_disk
+            .max(instance::attachment_bytes(&state.db.pool).await?)
+            .saturating_add(total);
         if used.saturating_add(incoming) > quota {
             return Err(AppError::StorageFull(INSTANCE_STORAGE_FULL));
         }
@@ -398,7 +434,8 @@ pub async fn instance_room(state: &AppState) -> AppResult<()> {
     let settings = instance::settings(&state.db.pool).await?;
     if let Some(quota) = settings.instance_storage_quota_bytes {
         let on_disk = i64::try_from(state.disk.usage(&state.config).await).unwrap_or(i64::MAX);
-        if on_disk >= quota {
+        let reserved = upload_sessions::reserved_total(&state.db.pool).await?;
+        if on_disk.saturating_add(reserved) >= quota {
             return Err(AppError::StorageFull(INSTANCE_STORAGE_FULL));
         }
     }
@@ -487,6 +524,15 @@ impl UploadLedger {
         }
     }
 
+    pub fn reserve(self: &std::sync::Arc<Self>, user_id: UserId) -> UploadTicket {
+        UploadTicket {
+            ledger: std::sync::Arc::clone(self),
+            user_id,
+            bytes: 0,
+            permit: None,
+        }
+    }
+
     pub fn hold(&self, ticket: &mut UploadTicket, bytes: u64) -> (u64, u64) {
         let mut state = ledger_lock(self);
         let mine = state.reserved.entry(ticket.user_id).or_default();
@@ -513,44 +559,90 @@ impl Drop for UploadTicket {
 }
 
 pub(super) struct QuotaRooms {
-    per_file: i64,
+    pub(super) per_file: i64,
     personal: Option<(i64, i64)>,
     shared: Option<(i64, i64)>,
+    reserved: (i64, i64),
 }
 
 impl QuotaRooms {
-    fn personal_room(&self) -> Option<u64> {
+    fn personal_used(&self) -> Option<(i64, i64)> {
         self.personal
+            .map(|(quota, used)| (quota, used.saturating_add(self.reserved.0)))
+    }
+
+    fn shared_used(&self) -> Option<(i64, i64)> {
+        self.shared
+            .map(|(quota, used)| (quota, used.saturating_add(self.reserved.1)))
+    }
+
+    fn personal_room(&self) -> Option<u64> {
+        self.personal_used()
             .map(|(quota, used)| u64::try_from(quota.saturating_sub(used)).unwrap_or(0))
     }
 
     fn shared_room(&self) -> Option<u64> {
-        self.shared
+        self.shared_used()
             .map(|(quota, used)| u64::try_from(quota.saturating_sub(used)).unwrap_or(0))
     }
+
+    pub(super) fn committed_rooms(&self) -> (Option<i64>, Option<i64>) {
+        (
+            self.personal
+                .map(|(quota, used)| quota.saturating_sub(used)),
+            self.shared.map(|(quota, used)| quota.saturating_sub(used)),
+        )
+    }
+
+    pub(super) fn personal_quota(&self) -> Option<i64> {
+        self.personal.map(|(quota, _)| quota)
+    }
+
+    pub(super) fn personal_remaining(&self) -> Option<i64> {
+        self.personal_used()
+            .map(|(quota, used)| quota.saturating_sub(used).max(0))
+    }
+
+    pub(super) fn allowance(&self) -> i64 {
+        allowance(self.per_file, [self.personal_used(), self.shared_used()])
+    }
+}
+
+pub(super) fn per_file_limit(state: &AppState, settings: &InstanceSettings) -> i64 {
+    settings
+        .max_file_bytes
+        .clamp(1, MAX_FILE_BYTES_CEILING)
+        .min(state.max_upload_bytes)
 }
 
 pub(super) async fn upload_allowance(state: &AppState, user_id: UserId) -> AppResult<u64> {
     let rooms = quota_rooms(state, user_id).await?;
-    if rooms.personal.is_some_and(|(quota, used)| used >= quota) {
+    if rooms
+        .personal_used()
+        .is_some_and(|(quota, used)| used >= quota)
+    {
         return Err(AppError::StorageFull(USER_STORAGE_FULL));
     }
-    if rooms.shared.is_some_and(|(quota, used)| used >= quota) {
+    if rooms
+        .shared_used()
+        .is_some_and(|(quota, used)| used >= quota)
+    {
         return Err(AppError::StorageFull(INSTANCE_STORAGE_FULL));
     }
-    let allowance = allowance(rooms.per_file, [rooms.personal, rooms.shared]);
+    let allowance = rooms.allowance();
     if allowance <= 0 {
         return Err(AppError::PayloadTooLarge);
     }
     Ok(allowance as u64)
 }
 
-async fn quota_rooms(state: &AppState, user_id: UserId) -> AppResult<QuotaRooms> {
+pub(super) async fn quota_rooms(state: &AppState, user_id: UserId) -> AppResult<QuotaRooms> {
     let settings = instance::settings(&state.db.pool).await?;
     let account = instance::account(&state.db.pool, user_id)
         .await?
         .ok_or(AppError::Unauthorized)?;
-    let per_file = settings.max_file_bytes.clamp(1, MAX_FILE_BYTES_CEILING);
+    let per_file = per_file_limit(state, &settings);
+    let reserved = upload_sessions::reserved(&state.db.pool, user_id).await?;
     let personal = account
         .storage_quota_bytes
         .or(settings.default_storage_quota_bytes)
@@ -576,6 +668,7 @@ async fn quota_rooms(state: &AppState, user_id: UserId) -> AppResult<QuotaRooms>
         per_file,
         personal,
         shared,
+        reserved,
     })
 }
 
@@ -621,7 +714,9 @@ async fn receive(
     multipart: &mut Multipart,
     temp_path: &FilePath,
 ) -> AppResult<Staged> {
-    let limit = upload_allowance(state, user_id).await?;
+    let limit = upload_allowance(state, user_id)
+        .await?
+        .min(DIRECT_UPLOAD_MAX_BYTES as u64);
     let mut target: Option<Target> = None;
     let mut staged: Option<Staged> = None;
     let mut duration: Option<String> = None;

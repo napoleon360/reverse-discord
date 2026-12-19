@@ -211,7 +211,7 @@ pub async fn account(State(state): State<AppState>, user: AuthUser) -> AppResult
         storage_quota_bytes: flags
             .storage_quota_bytes
             .or(settings.default_storage_quota_bytes),
-        max_file_bytes: settings.max_file_bytes,
+        max_file_bytes: super::uploads::per_file_limit(&state, &settings),
         totp_enabled,
         backup_codes_outdated,
         email_verified: email.email.is_some() && email.verified_at.is_some(),
@@ -229,7 +229,7 @@ pub async fn instance_info(State(state): State<AppState>) -> AppResult<Json<Inst
         registration_mode: state
             .security
             .effective_registration(settings.registration_mode),
-        max_file_bytes: settings.max_file_bytes,
+        max_file_bytes: super::uploads::per_file_limit(&state, &settings),
         registration_locked: state.security.registration_mode.is_some(),
         password_min_chars: rcord_proto::hardening::PASSWORD_MIN_CHARS,
         email_enabled: state.mail.enabled(),

@@ -2,6 +2,7 @@
   import { fly } from "svelte/transition";
   import { toasts } from "../lib/panels";
   import type { Toast } from "../lib/panels";
+  import { liveTransfers } from "../lib/store";
   import { dismissToast } from "../lib/toasts";
   import Icon from "./Icon.svelte";
 
@@ -11,7 +12,7 @@
   }
 </script>
 
-<section class="toasts" aria-label="Notifications" aria-live="polite">
+<section class="toasts" class:lifted={$liveTransfers > 0} aria-label="Notifications" aria-live="polite">
   {#each $toasts as toast (toast.id)}
     <article
       class="toast ui-glass"
@@ -109,6 +110,9 @@
       bottom: 72px;
       left: 8px;
       width: auto;
+    }
+    .toasts.lifted {
+      bottom: 140px;
     }
   }
 </style>

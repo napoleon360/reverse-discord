@@ -78,6 +78,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     )?);
     state.username_cooldown_days = crate::api::username::cooldown_from_env()?;
     state.scheduled_messages_max = crate::api::scheduled::max_from_env()?;
+    state.max_upload_bytes = crate::api::upload_sessions::ceiling_from_env()?;
     state.super_reactions_per_hour = crate::api::reactions::per_hour_from_env()?;
     state.reviews = Arc::new(crate::chess_review::ReviewService::new(
         crate::chess_review::ReviewSettings::from_env()?,

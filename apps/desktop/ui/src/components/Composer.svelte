@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatField, previewMarkdown } from "../lib/formatAction";
   import { onDestroy, tick, untrack } from "svelte";
-  import { ATTACHMENTS_PER_MESSAGE, MESSAGE_MAX_CHARS, emojiUrl, setUploadSpoiler } from "../lib/api";
+  import { ATTACHMENTS_PER_MESSAGE, MESSAGE_MAX_CHARS, UPLOAD_MAX_BYTES, emojiUrl, setUploadSpoiler } from "../lib/api";
   import type { Id, PollDraft, SendOptions, UploadTarget, VoiceNote } from "../lib/api";
   import { composerInsert } from "../lib/chatOverlay";
   import { dismissable } from "../lib/dismiss";
@@ -12,10 +12,10 @@
   import type { StandardEmoji } from "../lib/emojiCatalog";
   import { EMPTY_DIRECTORY, mentionQuery, tokenizeEmojis, tokenizeMentions } from "../lib/markdown";
   import type { MentionDirectory, MentionQuery } from "../lib/markdown";
-  import { app, discardUpload, startUpload } from "../lib/store";
-  import type { UploadTask } from "../lib/store";
+  import { app, discardUpload, liveTransfers, startUpload } from "../lib/store";
+  import type { UploadOutcome, UploadTask } from "../lib/store";
   import { formatTimestamp, readTimestampToken } from "../lib/timestamps";
-  import { localeTag } from "../lib/format";
+  import { formatBytes, localeTag } from "../lib/format";
   import { display } from "../lib/displayPrefs";
   import { scheduledMessages, waitingIn } from "../lib/scheduledState";
   import type { RecordedNote } from "../lib/voiceRecorder";
@@ -51,7 +51,8 @@
 
   type PendingUpload = {
     key: number;
-    file: File;
+    file: File | null;
+    transfer: number | null;
     name: string;
     size: number;
     preview: string | null;
@@ -165,6 +166,7 @@
   let lastTyping = 0;
   let draftTimer: ReturnType<typeof setTimeout> | null = null;
   const aborts = new Map<number, () => void>();
+  const parked = new Set<number>();
 
   const rows = $derived(Math.min(Math.max(content.split("\n").length, 1), 8));
   const targetKey = $derived(
@@ -175,6 +177,7 @@
         : `dm:${uploadTarget.dmId}`,
   );
   const storageKey = $derived(draftKey ?? targetKey);
+  const fileLimit = $derived($app.account?.max_file_bytes ?? $app.instance?.max_file_bytes ?? UPLOAD_MAX_BYTES);
   const owner = $derived($app.user?.id ?? null);
   const emojiGroups = $derived(usableEmojis($app.emojis, $app.guilds, $app.activeGuildId));
   const attachable = $derived(canAttach && !disabled && uploadTarget !== null);
@@ -330,11 +333,27 @@
     }
   }
 
+  const engine = () => import("../lib/transfers");
+
+  function letGo(transfer: number | null, how: "releaseTransfer" | "detachTransfer"): void {
+    if (transfer !== null) {
+      void engine()
+        .then((loaded) => loaded[how](transfer))
+        .catch(() => undefined);
+    }
+  }
+
   function clearUploads(discard: boolean): void {
     for (const upload of uploads) {
-      aborts.get(upload.key)?.();
-      if (discard && upload.attachmentId !== null) {
-        discardUpload(upload.attachmentId);
+      if (discard && upload.transfer !== null) {
+        parked.add(upload.key);
+        letGo(upload.transfer, "detachTransfer");
+      } else {
+        aborts.get(upload.key)?.();
+        if (discard && upload.attachmentId !== null) {
+          discardUpload(upload.attachmentId);
+        }
+        letGo(upload.transfer, "releaseTransfer");
       }
       releasePreview(upload);
     }
@@ -352,6 +371,7 @@
     if (upload.attachmentId !== null) {
       discardUpload(upload.attachmentId);
     }
+    letGo(upload.transfer, "releaseTransfer");
     releasePreview(upload);
     uploads = uploads.filter((entry) => entry.key !== key);
     notice = null;
@@ -374,6 +394,7 @@
       uploads.push({
         key,
         file,
+        transfer: null,
         name: file.name === "" ? "fichier" : file.name,
         size: file.size,
         preview: file.type.startsWith("image/") ? URL.createObjectURL(file) : null,
@@ -384,35 +405,78 @@
         spoiler: /^spoiler_/i.test(file.name),
         serverSpoiler: false,
       });
-      const progress = (fraction: number): void => {
+      const task = uploader !== undefined ? uploader(file, (fraction) => progressed(key, fraction)) : startUpload(uploadTarget, file, (fraction) => progressed(key, fraction), voice, false, true);
+      aborts.set(key, task.abort);
+      void task.transfer?.then((transfer) => {
         const pending = uploads.find((entry) => entry.key === key);
         if (pending !== undefined) {
-          pending.progress = fraction;
-        }
-      };
-      const task = uploader !== undefined ? uploader(file, progress) : startUpload(uploadTarget, file, progress, voice);
-      aborts.set(key, task.abort);
-      void task.done.then((outcome) => {
-        aborts.delete(key);
-        const pending = uploads.find((entry) => entry.key === key);
-        if (pending === undefined) {
-          if (outcome.attachment !== null) {
-            discardUpload(outcome.attachment.id);
-          }
-          return;
-        }
-        if (outcome.attachment !== null) {
-          pending.status = "done";
-          pending.progress = 1;
-          pending.attachmentId = outcome.attachment.id;
-          pending.serverSpoiler = outcome.attachment.spoiler === true;
-        } else {
-          pending.status = "error";
-          pending.error = outcome.error ?? "Envoi impossible";
+          pending.transfer = transfer;
         }
       });
+      void task.done.then((outcome) => landed(key, outcome));
     }
     return added;
+  }
+
+  function progressed(key: number, fraction: number): void {
+    const pending = uploads.find((entry) => entry.key === key);
+    if (pending !== undefined) {
+      pending.progress = fraction;
+    }
+  }
+
+  function landed(key: number, outcome: UploadOutcome): void {
+    aborts.delete(key);
+    const pending = uploads.find((entry) => entry.key === key);
+    if (pending === undefined) {
+      if (outcome.attachment !== null && !parked.has(key)) {
+        discardUpload(outcome.attachment.id);
+      }
+      return;
+    }
+    if (outcome.attachment !== null) {
+      pending.status = "done";
+      pending.progress = 1;
+      pending.attachmentId = outcome.attachment.id;
+      pending.serverSpoiler = outcome.attachment.spoiler === true;
+    } else {
+      pending.status = "error";
+      pending.error = outcome.error ?? "Envoi impossible";
+    }
+  }
+
+  async function adopt(target: string): Promise<void> {
+    const loaded = await engine().catch(() => null);
+    if (loaded === null || targetKey !== target) {
+      return;
+    }
+    for (const entry of loaded.claimTransfers(target, ATTACHMENTS_PER_MESSAGE - uploads.length)) {
+      const key = nextKey;
+      nextKey += 1;
+      const ready = entry.attachment;
+      uploads.push({
+        key,
+        file: null,
+        transfer: entry.key,
+        name: entry.name,
+        size: entry.size,
+        preview: null,
+        progress: entry.size > 0 ? entry.sent / entry.size : 0,
+        status: ready === null ? "uploading" : "done",
+        error: null,
+        attachmentId: ready?.id ?? null,
+        spoiler: entry.spoiler,
+        serverSpoiler: entry.spoiler,
+      });
+      if (ready === null) {
+        aborts.set(key, () => loaded.cancelTransfer(entry.key));
+        loaded.watch(entry.key, (fraction) => progressed(key, fraction));
+        void loaded.outcome(entry.key).then(
+          (outcome) => landed(key, { attachment: outcome.attachment, error: null }),
+          (failure: unknown) => landed(key, { attachment: null, error: loaded.describeTransferFailure(failure) }),
+        );
+      }
+    }
   }
 
   function refreshQuery(): void {
@@ -974,6 +1038,13 @@
   });
 
   $effect(() => {
+    const key = targetKey;
+    if (key !== "" && $liveTransfers > 0) {
+      untrack(() => void adopt(key));
+    }
+  });
+
+  $effect(() => {
     const key = storageKey;
     const user = owner;
     if (key === "" || user === null) {
@@ -1214,7 +1285,7 @@
     <button
       type="button"
       class="icon-button attach"
-      title="Joindre un fichier"
+      title={`Joindre un fichier (jusqu'à ${formatBytes(fileLimit)})`}
       aria-label="Joindre un fichier"
       disabled={!attachable || uploads.length >= ATTACHMENTS_PER_MESSAGE}
       onclick={() => picker?.click()}

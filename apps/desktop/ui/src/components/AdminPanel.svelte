@@ -107,6 +107,7 @@
   let draftQuota = $state("");
   let draftInstanceQuota = $state("");
   let draftMaxFile = $state("");
+  let hostCeiling = $state<number | null>(null);
   let draftMaxGuilds = $state("");
   let draftRetention = $state("");
   let draftLinkPreviews = $state(true);
@@ -177,6 +178,10 @@
     if (!gated) {
       void refreshAll();
     }
+    request<{ ceiling_bytes: number }>("GET", "/uploads/limits").then(
+      (limits) => (hostCeiling = limits.ceiling_bytes),
+      () => (hostCeiling = null),
+    );
   });
 
   onDestroy(() => {
@@ -881,7 +886,20 @@
             </label>
             <label class="ui-form-label">
               Taille maximale d'un fichier (octets)
-              <input class="ui-field" type="text" inputmode="numeric" bind:value={draftMaxFile} data-testid="admin-max-file" />
+              <input
+                class="ui-field"
+                type="text"
+                inputmode="numeric"
+                bind:value={draftMaxFile}
+                aria-describedby={hostCeiling === null ? undefined : "admin-max-file-ceiling"}
+                data-testid="admin-max-file"
+              />
+              {#if hostCeiling !== null}
+                <span class="ui-hint" id="admin-max-file-ceiling" data-testid="admin-max-file-ceiling">
+                  Plafond fixé par l'hébergeur (RCORD_MAX_UPLOAD_MB) : {formatBytes(hostCeiling)}. Au-delà de 10 Mio, les fichiers partent par
+                  morceaux et reprennent après une coupure.
+                </span>
+              {/if}
             </label>
             <label class="ui-form-label">
               Serveurs par utilisateur (vide = illimité)

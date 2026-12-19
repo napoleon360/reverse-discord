@@ -355,7 +355,6 @@
           target="_blank"
           rel="noopener noreferrer"
           download={attachment.filename}
-          aria-label={`Télécharger ${attachment.filename}`}
           onclick={(event) => void openAttachment(event, attachment)}
         >
           <span class="file-icon" aria-hidden="true"><Icon name="file" size={22} /></span>

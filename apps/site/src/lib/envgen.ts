@@ -105,6 +105,7 @@ export function buildEnv(profile: Profile, enabled: Set<ModuleId>, domain: Domai
 		pair('RCORD_ATTACHMENT_DIR', '/var/lib/rcord/attachments');
 		pair('RCORD_DB_MMAP_MB', '128');
 	}
+	pair('RCORD_MAX_UPLOAD_MB', '50');
 
 	title('Sessions et inscriptions');
 	if (!local) {

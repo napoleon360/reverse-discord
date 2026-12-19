@@ -40,6 +40,7 @@
     dmTitle,
     inviteLanding,
     jumpToMessage,
+    liveTransfers,
     loadInstance,
     openChannelLink,
     openOverwriteEditor,
@@ -138,7 +139,8 @@
   const dockSpace = $derived(mobile || signedOut ? "0px" : `${dockHeight + DOCK_GAP}px`);
   const inviteLogin = $derived(signedOut && $inviteLanding?.stage === "login");
   const layersWanted = $derived(
-    $fullProfile !== null ||
+    $liveTransfers > 0 ||
+      $fullProfile !== null ||
       $tagCard !== null ||
       $accountSwitcher ||
       $app.profileCard !== null ||

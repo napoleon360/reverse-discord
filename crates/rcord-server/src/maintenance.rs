@@ -651,6 +651,22 @@ pub async fn set_instance_admin(
     Ok(changed)
 }
 
+#[cfg(windows)]
+pub fn process_memory() -> Option<u64> {
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let size = u32::try_from(std::mem::size_of::<PROCESS_MEMORY_COUNTERS>()).ok()?;
+    let mut counters = PROCESS_MEMORY_COUNTERS {
+        cb: size,
+        ..PROCESS_MEMORY_COUNTERS::default()
+    };
+    let read = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size) };
+    (read != 0 && counters.WorkingSetSize > 0).then_some(counters.WorkingSetSize as u64)
+}
+
+#[cfg(not(windows))]
 pub fn process_memory() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     let line = status.lines().find(|line| line.starts_with("VmRSS:"))?;
@@ -831,7 +847,7 @@ mod tests {
     #[test]
     fn resident_memory_is_read_from_proc_when_it_exists() {
         let reading = process_memory();
-        if Path::new("/proc/self/status").exists() {
+        if Path::new("/proc/self/status").exists() || cfg!(windows) {
             assert!(reading.is_some_and(|bytes| bytes > 0));
         } else {
             assert_eq!(reading, None);

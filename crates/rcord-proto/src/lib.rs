@@ -53,6 +53,7 @@ pub mod system;
 pub mod template;
 pub mod thread;
 pub mod transport;
+pub mod uploads;
 pub mod voice;
 pub mod voice_pro;
 pub mod watch;

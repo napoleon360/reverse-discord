@@ -60,7 +60,8 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 | `RCORD_HTTP_BIND` | `127.0.0.1:8080` (depuis J15) | adresse `ip:port` d’écoute. Quelle qu’elle soit, le serveur ne répond en HTTP clair qu’aux clients de sa propre machine : une requête venue d’une autre machine sans passer par un proxy de confiance qui transmet `X-Forwarded-Proto: https` reçoit 403 (`code` 40030). Une adresse d’écoute hors de la boucle locale est signalée au démarrage (cas de Docker, où Caddy est sur l’hôte) |
 | `DATABASE_URL` | `sqlite://data/rcord.db?mode=rwc` | base SQLite (mode WAL) ; chemin absolu Linux : `sqlite:///var/lib/rcord/rcord.db?mode=rwc` ; Windows : `sqlite://C:/chemin/rcord.db?mode=rwc` |
 | `RCORD_DATA_DIR` | `./data` | données : avatars (`avatars/`), sauvegardes (`backups/`) |
-| `RCORD_ATTACHMENT_DIR` | `<RCORD_DATA_DIR>/attachments` | pièces jointes et miniatures |
+| `RCORD_ATTACHMENT_DIR` | `<RCORD_DATA_DIR>/attachments` | pièces jointes et miniatures ; les envois fragmentés en cours vivent dans son sous-dossier `sessions/` (J59a) |
+| `RCORD_MAX_UPLOAD_MB` | `50` | plafond de l’hébergeur pour un fichier, en Mio, de 1 à 500 ; une autre valeur arrête le démarrage. La taille effective est le plus petit de ce plafond et du réglage « Taille maximale d’un fichier » (section 8). Au-delà de 10 Mio, les fichiers partent par morceaux, avec reprise (section 23) |
 | `RCORD_PUBLIC_HOST` | `127.0.0.1` | nom public de l’instance ; `install-pi.sh` exige un nom de domaine |
 | `RCORD_VOICE_PUBLIC_PORT` | `50000` | port média annoncé |
 | `RCORD_SESSION_TTL_SECS` | `1209600` (14 jours) | durée d’une session |
@@ -260,6 +261,7 @@ Le service lance `tailscale cert --cert-file /etc/caddy/tls/rcord.crt --key-file
 - en-têtes : HSTS (`max-age=31536000`), `nosniff`, `no-referrer`, `X-Frame-Options: DENY`, sans en-tête `Server` ;
 - `/metrics` et `/metrics/*` répondent 404 ;
 - `/api/*`, `/gateway` et `/health` vont à `127.0.0.1:8080` ;
+- depuis J59a, le corps d’un morceau d’envoi fragmenté (`PUT /api/v1/uploads/sessions/{id}/chunks/{index}`) est borné à 6 Mo par `request_body` (le serveur refuse lui-même au-delà de 5 Mio et 64 Kio) ; Caddy ne fixe par défaut aucun délai de lecture du corps ni d’écriture (seulement 1 minute pour les en-têtes et 5 minutes d’inactivité), si bien qu’un morceau lent n’est pas coupé par le mandataire, et `reverse_proxy` transmet le corps en flux sans le mettre en mémoire (relu, non exécuté : Caddy n’a pas été lancé sur ce poste) ;
 - le reste sert l’interface (`/opt/rcord/ui`, ou `RCORD_UI_DIR`) avec sa CSP, identique à celle que `rcord-server` pose quand il sert l’interface lui-même (un test le vérifie) : `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.youtube-nocookie.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`.
 
 Depuis J15, `img-src` n’admet plus `https:` : l’interface ne charge plus aucune image d’un autre site (une image tierce révélerait l’adresse IP des membres à ce site). Depuis J18, les aperçus de liens ont une miniature, mais elle est téléchargée et ré-encodée par le serveur puis servie par lui (`/api/v1/embeds/thumb/…`) : `img-src` reste `'self' data: blob:`. Seul `frame-src https://www.youtube-nocookie.com` s’ajoute, pour le lecteur vidéo qu’un membre lance lui-même d’un clic. Les avatars, bannières et icônes ne s’envoient qu’en fichiers. L’API pose elle-même sa CSP et ses en-têtes, et HSTS derrière un proxy de confiance en HTTPS.
@@ -321,7 +323,7 @@ Panneau « Administration », section « Réglages », ou `rcord-cli admin setti
 | --- | --- | --- | --- | --- |
 | Mode d’inscription | « Inscriptions » | `--registration-mode open\|invite-only\|closed` | ouvert | — |
 | Quota par défaut d’un compte | « Quota par défaut (octets, vide = illimité) » | `--default-quota-bytes <n>\|none` | illimité | positif ou vide |
-| Taille maximale d’un fichier | « Taille maximale d’un fichier (octets) » | `--max-file-bytes <n>` | 10 485 760 (10 Mio) | 1 024 à 524 288 000 (500 Mio depuis J12) |
+| Taille maximale d’un fichier | « Taille maximale d’un fichier (octets) » | `--max-file-bytes <n>` | 10 485 760 (10 Mio) | 1 024 à 524 288 000 (500 Mio depuis J12), ramenée au plafond `RCORD_MAX_UPLOAD_MB` (50 Mio par défaut, J59a) : le panneau affiche ce plafond sous le champ |
 | Serveurs créés par compte | « Serveurs par utilisateur (vide = illimité) » | `--max-guilds-per-user <n>\|none` | illimité | 0 à 10 000 |
 | Conservation des envois non rattachés | « Conservation des envois non rattachés (heures) » | `--upload-retention-hours <n>` | 24 | 1 à 720 |
 | Conservation des messages | « Conservation des messages » (jours, ou case « Illimitée ») | `--message-retention-days <n>` ou `none` | illimitée | 1 à 3650 |
@@ -806,3 +808,14 @@ Chaque membre peut quitter d’un coup jusqu’à 100 groupes sans message depui
 ### Alertes de connexion des amis
 
 Un membre peut demander à être averti quand un ami se connecte (clic droit sur l’ami, ou Paramètres → Notifications). Le serveur garde la liste (100 amis au plus) et la synchronise entre les appareils ; il prévient par la connexion ouverte, ou par une notification poussée si aucun client n’est ouvert et que la personne a autorisé les notifications poussées sur un appareil. Les alertes sont muettes pendant les 2 minutes qui suivent le démarrage du serveur, pour qu’un redémarrage ne déclenche pas une avalanche. L’ami suivi n’en sait rien.
+
+## 23. Gros fichiers : envoi fragmenté avec reprise (J59a)
+
+Un fichier de plus de 10 Mio part en morceaux de 4 Mio, trois à la fois, dans une session qui survit à une coupure réseau, à un rechargement de la page et à un redémarrage du serveur. Rien n’est jamais chargé en entier en mémoire, ni par le client, ni par le serveur : mesuré sur le vrai binaire, un envoi de 300 Mio fait passer la mémoire résidente de 38 à 39 Mio.
+
+- **Monter le plafond.** Posez `RCORD_MAX_UPLOAD_MB` (50 par défaut, 500 au plus) dans `/etc/rcord/rcord.env`, redémarrez `rcord-server`, puis réglez « Taille maximale d’un fichier » dans le Panneau Admin (ou `rcord-cli admin settings --max-file-bytes <octets>`). Tant que le plafond de l’hébergeur n’est pas relevé, un réglage plus haut est ramené à 50 Mio, pour les membres comme pour les robots.
+- **Quotas.** L’ouverture d’un envoi réserve toute sa taille sur le quota du compte et sur celui de l’instance ; l’annulation, l’expiration ou l’échec la rendent. Le serveur vérifie aussi l’espace libre du disque (taille du fichier plus 64 Mio de marge).
+- **Disque.** Les envois en cours sont des fichiers `<id>_part` dans `<RCORD_ATTACHMENT_DIR>/sessions/`, taillés à leur taille finale dès l’ouverture. Ils ne font pas partie des sauvegardes. Une session sans nouveau morceau depuis 2 heures, ou ouverte depuis 24 heures, est supprimée par le balayage périodique ; au démarrage, les fichiers sans session sont effacés et une finalisation interrompue repasse en attente.
+- **Limites.** 10 envois en cours par compte, 30 ouvertures par 10 minutes, 3 000 morceaux par 2 minutes, 60 finalisations par 10 minutes.
+- **Conversations secrètes.** Un gros fichier y est chiffré sur l’appareil, morceau par morceau (format « RCF2 », voir `docs/protocol/rest-api.md`) : le serveur ne stocke que le chiffré. Ce type d’envoi ne reprend pas après un rechargement de la page, car la clé du fichier ne quitte jamais la mémoire de l’onglet ; il est alors à relancer.
+- **Compression vidéo côté client.** Pas encore proposée (voir `ETAT_PROJET.md`, section 11).

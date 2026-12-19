@@ -132,6 +132,13 @@ export const ENV_VARS: EnvVar[] = [
 		guide: '/guides/sauvegardes'
 	},
 	{
+		name: 'RCORD_MAX_UPLOAD_MB',
+		service: 'rcord-server',
+		group: 'donnees',
+		fallback: '50',
+		rule: 'Plafond d’un fichier en Mio, de 1 à 500 (une autre valeur arrête le démarrage). La taille effective est le plus petit de ce plafond et du réglage « Taille maximale d’un fichier » du Panneau Admin ; au-delà de 10 Mio, les fichiers partent par morceaux, avec reprise.'
+	},
+	{
 		name: 'RCORD_DB_MMAP_MB',
 		service: 'rcord-server',
 		group: 'donnees',
