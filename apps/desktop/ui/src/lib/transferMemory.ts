@@ -28,3 +28,8 @@ export function withSpoiler(list: Remembered[], id: string, spoiler: boolean): R
 export function restoredSpoiler(memory: Remembered, declared: boolean, attachment: { spoiler?: boolean } | null): boolean {
   return memory.spoiler ?? (declared || attachment?.spoiler === true);
 }
+
+export function prunedRemembered(current: Remembered[], known: Remembered[], alive: ReadonlySet<string>): Remembered[] {
+  const checked = new Set(known.map((entry) => entry.id));
+  return current.filter((entry) => alive.has(entry.id) || !checked.has(entry.id));
+}

@@ -4,7 +4,7 @@ import type { Attachment, Id, UploadTarget } from "./api";
 import { SEALED_RECORD_BYTES, newSealPlan, sealedLength } from "./chunkCrypto";
 import type { SealPlan } from "./chunkCrypto";
 import { displayName, formatBytes } from "./format";
-import { readRemembered, restoredSpoiler, withSpoiler } from "./transferMemory";
+import { prunedRemembered, readRemembered, restoredSpoiler, withSpoiler } from "./transferMemory";
 import type { Remembered } from "./transferMemory";
 import { app, liveTransfers, selectChannel, selectDm, selectGuild, transferEngineLoaded } from "./store";
 import type { WorkerJob, WorkerReply } from "./transferWorker";
@@ -970,10 +970,11 @@ export async function restoreTransfers(): Promise<void> {
     return;
   }
   const alive = new Set(sessions.map((session) => session.id));
-  writeRemembered(known.filter((entry) => alive.has(entry.id)));
+  const current = prunedRemembered(remembered(), known, alive);
+  writeRemembered(current);
   const tracked = new Set(get(transfers).flatMap((entry) => (entry.sessionId === null ? [] : [entry.sessionId])));
   for (const session of sessions) {
-    const memory = known.find((entry) => entry.id === session.id);
+    const memory = current.find((entry) => entry.id === session.id);
     if (memory === undefined || tracked.has(session.id) || session.encrypted) {
       continue;
     }

@@ -18,7 +18,7 @@ import {
 } from "../src/lib/chunkCrypto.ts";
 import type { OpenPlan, SealPlan } from "../src/lib/chunkCrypto.ts";
 import { encodeBase64url, readEnvelope } from "../src/lib/e2ee.ts";
-import { readRemembered, restoredSpoiler, withSpoiler } from "../src/lib/transferMemory.ts";
+import { prunedRemembered, readRemembered, restoredSpoiler, withSpoiler } from "../src/lib/transferMemory.ts";
 
 const RECORD = SEALED_RECORD_MIN_BYTES;
 const DM = "1234567890123456789";
@@ -272,4 +272,27 @@ test("the remaining space follows the uploads of the batch and the transfer summ
   const summary = panel.slice(panel.indexOf("const summary"), panel.indexOf("function chooseAgain"));
   assert.doesNotMatch(summary, /overall|%/, "the live summary only changes when a transfer starts, ends or fails");
   assert.match(panel, /<span aria-live="polite">\{summary\}<\/span>\{running\.length > 0 \? ` \u00b7 \$\{overall\} %` : ""\}/);
+});
+
+test("restoring the resume list keeps what another tab wrote while the sessions were being read", () => {
+  const known = readRemembered(
+    JSON.stringify([
+      { id: "1", place: "#films", guildId: "9" },
+      { id: "2", place: "#general", guildId: "9" },
+    ]),
+  );
+  const current = readRemembered(
+    JSON.stringify([
+      { id: "1", place: "#films", guildId: "9", spoiler: true },
+      { id: "2", place: "#general", guildId: "9" },
+      { id: "3", place: "#series", guildId: "9" },
+    ]),
+  );
+  const kept = prunedRemembered(current, known, new Set(["1"]));
+  assert.deepEqual(kept, [current[0], current[2]], "a dead session is dropped, a session opened meanwhile is kept");
+  assert.equal(restoredSpoiler(kept[0], false, null), true, "a box ticked in another tab during the reading still veils the file after F5");
+  assert.deepEqual(prunedRemembered([current[2]], known, new Set(["1", "2"])), [current[2]], "an entry another tab forgot meanwhile stays forgotten");
+  const engine = readFileSync(new URL("../src/lib/transfers.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.match(engine, /const current = prunedRemembered\(remembered\(\), known, alive\);\n\s+writeRemembered\(current\);/);
+  assert.match(engine, /const memory = current\.find\(\(entry\) => entry\.id === session\.id\);/);
 });
