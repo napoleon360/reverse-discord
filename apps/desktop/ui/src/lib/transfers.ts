@@ -4,6 +4,8 @@ import type { Attachment, Id, UploadTarget } from "./api";
 import { SEALED_RECORD_BYTES, newSealPlan, sealedLength } from "./chunkCrypto";
 import type { SealPlan } from "./chunkCrypto";
 import { displayName, formatBytes } from "./format";
+import { readRemembered, restoredSpoiler, withSpoiler } from "./transferMemory";
+import type { Remembered } from "./transferMemory";
 import { app, liveTransfers, selectChannel, selectDm, selectGuild, transferEngineLoaded } from "./store";
 import type { WorkerJob, WorkerReply } from "./transferWorker";
 
@@ -81,8 +83,6 @@ type SessionView = {
   expires_at: number;
   attachment?: Attachment | null;
 };
-
-type Remembered = { id: Id; place: string; guildId: Id | null };
 
 type Run = {
   file: File | null;
@@ -175,13 +175,7 @@ function remembered(): Remembered[] {
     return [];
   }
   try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
-    return Array.isArray(parsed)
-      ? parsed.filter(
-          (entry): entry is Remembered =>
-            typeof entry === "object" && entry !== null && typeof entry.id === "string" && typeof entry.place === "string",
-        )
-      : [];
+    return readRemembered(localStorage.getItem(key));
   } catch {
     return [];
   }
@@ -624,7 +618,7 @@ async function drive(key: number): Promise<void> {
         channel_id: "channelId" in target ? target.channelId : undefined,
         dm_id: "dmId" in target ? target.dmId : undefined,
         encrypted: run.plan !== null,
-        spoiler: run.plan === null && entry.spoiler,
+        spoiler: run.plan === null && (entryOf(key)?.spoiler ?? entry.spoiler),
         content_type: run.plan === null && file.type !== "" ? file.type : undefined,
       });
       run.session = session;
@@ -634,7 +628,7 @@ async function drive(key: number): Promise<void> {
       }
       patch(key, { sessionId: session.id, size: session.total_size });
       if (run.plan === null) {
-        remember({ id: session.id, place: entry.place, guildId: entry.guildId });
+        remember({ id: session.id, place: entry.place, guildId: entry.guildId, spoiler: entryOf(key)?.spoiler ?? entry.spoiler });
       }
     }
     for (;;) {
@@ -912,6 +906,18 @@ export function detachTransfer(key: number): void {
   patch(key, { claimed: false });
 }
 
+export function markTransferSpoiler(key: number, spoiler: boolean): void {
+  const entry = entryOf(key);
+  if (entry === undefined || entry.sealed || entry.spoiler === spoiler) {
+    return;
+  }
+  patch(key, { spoiler });
+  const sessionId = entry.sessionId;
+  if (sessionId !== null) {
+    writeRemembered(withSpoiler(remembered(), sessionId, spoiler));
+  }
+}
+
 export function claimTransfers(targetKey: string, room: number): Transfer[] {
   const claimed = get(transfers)
     .filter((entry) => entry.held && entry.targetKey === targetKey && !entry.claimed && entry.state !== "failed")
@@ -1002,7 +1008,7 @@ export async function restoreTransfers(): Promise<void> {
         error: null,
         attachment: done,
         sealed: false,
-        spoiler: session.spoiler,
+        spoiler: restoredSpoiler(memory, session.spoiler, done),
         sessionId: session.id,
         claimed: false,
         held: true,

@@ -94,6 +94,8 @@ fn free() -> Admission {
     Admission {
         personal_room: None,
         shared_room: None,
+        personal_seen: 0,
+        shared_seen: 0,
         held_mine: 0,
         held_total: 0,
         max_open: 10,
@@ -279,6 +281,77 @@ async fn opening_reserves_quota_atomically_and_caps_open_sessions() {
             .await
             .expect("unwritten"),
         70 * mib
+    );
+}
+
+#[tokio::test]
+async fn bytes_committed_after_the_rooms_were_read_still_count_at_opening() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    let mib = 1024 * 1024;
+    let read_before = Admission {
+        personal_room: Some(100 * mib),
+        shared_room: Some(300 * mib),
+        ..free()
+    };
+    sqlx::query(
+        "INSERT INTO attachments (id, uploader_id, filename, stored_name, size_bytes)
+         VALUES (700, 1, 'film.mkv', '700', ?)",
+    )
+    .bind(60 * mib)
+    .execute(pool)
+    .await
+    .expect("alice attachment");
+    assert_eq!(
+        upload_sessions::open(pool, &session(130, ALICE, 50 * mib, 4 * mib), read_before)
+            .await
+            .expect("alice"),
+        Err(Refusal::PersonalFull),
+        "an upload finished between the quota read and the opening counts against the account"
+    );
+    assert_eq!(
+        upload_sessions::open(
+            pool,
+            &session(132, ALICE, 50 * mib, 4 * mib),
+            Admission {
+                personal_room: Some(100 * mib),
+                personal_seen: 60 * mib,
+                ..free()
+            }
+        )
+        .await
+        .expect("fits"),
+        Ok(()),
+        "a reading that already included the attachment does not count it twice"
+    );
+    sqlx::query(
+        "INSERT INTO attachments (id, uploader_id, filename, stored_name, size_bytes)
+         VALUES (701, 2, 'serie.mkv', '701', ?)",
+    )
+    .bind(200 * mib)
+    .execute(pool)
+    .await
+    .expect("bob attachment");
+    assert_eq!(
+        upload_sessions::open(
+            pool,
+            &session(133, BOB, 70 * mib, 4 * mib),
+            Admission {
+                shared_room: Some(300 * mib),
+                shared_seen: 60 * mib,
+                ..free()
+            }
+        )
+        .await
+        .expect("bob"),
+        Err(Refusal::SharedFull),
+        "bytes stored on the instance after the reading count against the instance room"
+    );
+    assert_eq!(
+        upload_sessions::reserved(pool, ALICE)
+            .await
+            .expect("reserved"),
+        (50 * mib, 50 * mib)
     );
 }
 

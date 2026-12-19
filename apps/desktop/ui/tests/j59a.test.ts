@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
+import { createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   SEALED_BROKEN,
@@ -17,6 +18,7 @@ import {
 } from "../src/lib/chunkCrypto.ts";
 import type { OpenPlan, SealPlan } from "../src/lib/chunkCrypto.ts";
 import { encodeBase64url, readEnvelope } from "../src/lib/e2ee.ts";
+import { readRemembered, restoredSpoiler, withSpoiler } from "../src/lib/transferMemory.ts";
 
 const RECORD = SEALED_RECORD_MIN_BYTES;
 const DM = "1234567890123456789";
@@ -182,4 +184,77 @@ test("a chunked descriptor is read back from the envelope and malformed ones are
   ]) {
     assert.equal(readEnvelope(JSON.stringify({ v: 2, text: "", files: [broken] })), null);
   }
+});
+
+test("each record is sealed under the file nonce xored with its number and bound to its place", async () => {
+  const plain = plainOf(2 * RECORD + 500);
+  const plan = newSealPlan(DM, plain.length, RECORD);
+  const sealed = await sealAll(plan, plain);
+  const header = sealed.subarray(0, SEALED_HEADER_BYTES);
+  assert.deepEqual([...header.subarray(0, 4)], [...new TextEncoder().encode("RCF2")]);
+  assert.equal(new DataView(header.buffer, header.byteOffset).getUint32(4), RECORD);
+  assert.deepEqual(header.subarray(8, 24), plan.fid);
+  const count = recordCount(plain.length, RECORD);
+  const nonces = new Set<string>();
+  for (let index = 0; index < count; index += 1) {
+    const start = SEALED_HEADER_BYTES + index * (RECORD + SEALED_TAG_BYTES);
+    const length = Math.min(RECORD, plain.length - index * RECORD);
+    const nonce = Buffer.from(plan.iv);
+    const counter = Buffer.alloc(8);
+    counter.writeBigUInt64BE(BigInt(index));
+    for (let at = 0; at < 8; at += 1) {
+      nonce[4 + at] ^= counter[at];
+    }
+    nonces.add(nonce.toString("hex"));
+    const place = Buffer.alloc(9);
+    place.writeBigUInt64BE(BigInt(index));
+    place[8] = index === count - 1 ? 1 : 0;
+    const decipher = createDecipheriv("aes-256-gcm", plan.key, nonce);
+    decipher.setAAD(Buffer.concat([Buffer.from(`rcord-file-v2:${DM}:`), header, place]));
+    decipher.setAuthTag(sealed.subarray(start + length, start + length + SEALED_TAG_BYTES));
+    const opened = Buffer.concat([decipher.update(sealed.subarray(start, start + length)), decipher.final()]);
+    assert.deepEqual(new Uint8Array(opened), plain.subarray(index * RECORD, index * RECORD + length), `record ${index}`);
+  }
+  assert.equal(nonces.size, count, "no two records share a nonce");
+});
+
+test("the spoiler chosen for a large upload is kept in the resume list and wins over the declaration", () => {
+  const list = readRemembered(
+    JSON.stringify([
+      { id: "1", place: "#general", guildId: "9" },
+      { id: "2", place: "#films", guildId: "9", spoiler: true },
+      { id: "3", place: "#x", guildId: null, spoiler: "oui" },
+      { id: 4, place: "#y", guildId: null },
+    ]),
+  );
+  assert.deepEqual(
+    list.map((entry) => entry.id),
+    ["1", "2"],
+  );
+  assert.deepEqual(readRemembered("pas du json"), []);
+  assert.deepEqual(readRemembered(null), []);
+  const marked = withSpoiler(list, "1", true);
+  assert.equal(marked[0].spoiler, true);
+  assert.equal(marked[1].spoiler, true);
+  assert.equal(withSpoiler(marked, "2", false)[1].spoiler, false);
+  assert.deepEqual(readRemembered(JSON.stringify(marked)), marked, "the mark survives a reload");
+  assert.equal(restoredSpoiler(marked[0], false, null), true, "a box ticked after the session opened survives F5");
+  assert.equal(restoredSpoiler({ ...marked[1], spoiler: false }, true, { spoiler: true }), false, "an explicit untick wins");
+  assert.equal(restoredSpoiler(list[0], true, null), true, "without a mark, the declared spoiler holds");
+  assert.equal(restoredSpoiler(list[0], false, { spoiler: true }), true, "without a mark, a veiled file stays veiled");
+  assert.equal(restoredSpoiler(list[0], false, null), false);
+});
+
+test("the composer hands its spoiler choice to the transfer engine and reads the veil from the stored file", () => {
+  const source = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const composer = source("../src/components/Composer.svelte");
+  assert.match(composer, /pending\.transfer = transfer;\n\s+carrySpoiler\(transfer, pending\.spoiler\);/);
+  assert.match(composer, /found\.spoiler = spoiler;\n\s+carrySpoiler\(found\.transfer, spoiler\);/);
+  assert.match(composer, /spoiler: entry\.spoiler,\n\s+serverSpoiler: ready\?\.spoiler === true,/);
+  assert.match(composer, /loaded\.markTransferSpoiler\(transfer, spoiler\)/);
+  const engine = source("../src/lib/transfers.ts");
+  assert.match(engine, /spoiler: run\.plan === null && \(entryOf\(key\)\?\.spoiler \?\? entry\.spoiler\)/);
+  assert.match(engine, /spoiler: entryOf\(key\)\?\.spoiler \?\? entry\.spoiler \}\);/);
+  assert.match(engine, /spoiler: restoredSpoiler\(memory, session\.spoiler, done\)/);
+  assert.match(engine, /writeRemembered\(withSpoiler\(remembered\(\), sessionId, spoiler\)\)/);
 });

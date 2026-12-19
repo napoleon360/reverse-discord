@@ -51,6 +51,8 @@ pub struct SessionRecord {
 pub struct Admission {
     pub personal_room: Option<i64>,
     pub shared_room: Option<i64>,
+    pub personal_seen: i64,
+    pub shared_seen: i64,
     pub held_mine: i64,
     pub held_total: i64,
     pub max_open: i64,
@@ -181,19 +183,27 @@ pub async fn open(
 ) -> sqlx::Result<Result<(), Refusal>> {
     let mut tx = begin_immediate(pool).await?;
     let user = session.user_id.as_u64() as i64;
-    let (open, mine, total) = sqlx::query_as::<_, (i64, i64, i64)>(&format!(
-        "SELECT COALESCE(SUM(CASE WHEN user_id = ?1 THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN user_id = ?1 THEN total_size ELSE 0 END), 0),
-                COALESCE(SUM(total_size), 0)
-         FROM upload_sessions WHERE {LIVE}"
-    ))
-    .bind(user)
-    .fetch_one(&mut *tx)
-    .await?;
+    let (open, mine, total, used, stored) =
+        sqlx::query_as::<_, (i64, i64, i64, i64, i64)>(&format!(
+            "SELECT COALESCE(SUM(CASE WHEN user_id = ?1 THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN user_id = ?1 THEN total_size ELSE 0 END), 0),
+                    COALESCE(SUM(total_size), 0),
+                    COALESCE((SELECT storage_used_bytes FROM users WHERE id = ?1), 0),
+                    CASE WHEN ?2 THEN (SELECT COALESCE(SUM(size_bytes), 0) FROM attachments)
+                         ELSE 0 END
+             FROM upload_sessions WHERE {LIVE}"
+        ))
+        .bind(user)
+        .bind(admission.shared_room.is_some())
+        .fetch_one(&mut *tx)
+        .await?;
+    let grown_mine = used.saturating_sub(admission.personal_seen).max(0);
+    let grown_total = stored.saturating_sub(admission.shared_seen).max(0);
     let refusal = if open >= admission.max_open {
         Some(Refusal::TooMany)
     } else if admission.personal_room.is_some_and(|room| {
         mine.saturating_add(admission.held_mine)
+            .saturating_add(grown_mine)
             .saturating_add(session.total_size)
             > room
     }) {
@@ -201,6 +211,7 @@ pub async fn open(
     } else if admission.shared_room.is_some_and(|room| {
         total
             .saturating_add(admission.held_total)
+            .saturating_add(grown_total)
             .saturating_add(session.total_size)
             > room
     }) {

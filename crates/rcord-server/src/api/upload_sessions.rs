@@ -315,9 +315,12 @@ pub async fn create(
     let incoming = body.total_size as u64;
     let (mine, total) = state.uploads.hold(&mut ticket, incoming);
     let (personal_room, shared_room) = rooms.committed_rooms();
+    let (personal_seen, shared_seen) = rooms.committed_seen();
     let admission = Admission {
         personal_room,
         shared_room,
+        personal_seen,
+        shared_seen,
         held_mine: i64::try_from(mine.saturating_sub(incoming)).unwrap_or(i64::MAX),
         held_total: i64::try_from(total.saturating_sub(incoming)).unwrap_or(i64::MAX),
         max_open: UPLOAD_SESSIONS_PER_USER,
@@ -633,6 +636,7 @@ pub async fn complete(
         COMPLETE_WINDOW,
     )?;
     let session_id = Snowflake::from_u64(session_id);
+    owned(&state, session_id, user.id).await?;
     let Some(pass) = state.chunk_writes.finish(session_id.as_u64()) else {
         return Err(AppError::BadRequest(
             "this upload is already being completed".into(),

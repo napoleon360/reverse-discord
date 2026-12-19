@@ -563,6 +563,7 @@ pub(super) struct QuotaRooms {
     personal: Option<(i64, i64)>,
     shared: Option<(i64, i64)>,
     reserved: (i64, i64),
+    seen: (i64, i64),
 }
 
 impl QuotaRooms {
@@ -592,6 +593,10 @@ impl QuotaRooms {
                 .map(|(quota, used)| quota.saturating_sub(used)),
             self.shared.map(|(quota, used)| quota.saturating_sub(used)),
         )
+    }
+
+    pub(super) fn committed_seen(&self) -> (i64, i64) {
+        self.seen
     }
 
     pub(super) fn personal_quota(&self) -> Option<i64> {
@@ -638,11 +643,11 @@ pub(super) async fn upload_allowance(state: &AppState, user_id: UserId) -> AppRe
 
 pub(super) async fn quota_rooms(state: &AppState, user_id: UserId) -> AppResult<QuotaRooms> {
     let settings = instance::settings(&state.db.pool).await?;
+    let reserved = upload_sessions::reserved(&state.db.pool, user_id).await?;
     let account = instance::account(&state.db.pool, user_id)
         .await?
         .ok_or(AppError::Unauthorized)?;
     let per_file = per_file_limit(state, &settings);
-    let reserved = upload_sessions::reserved(&state.db.pool, user_id).await?;
     let personal = account
         .storage_quota_bytes
         .or(settings.default_storage_quota_bytes)
@@ -654,13 +659,12 @@ pub(super) async fn quota_rooms(state: &AppState, user_id: UserId) -> AppResult<
         }
         None => None,
     };
+    let mut stored = 0;
     let shared = match settings.instance_storage_quota_bytes {
         Some(quota) => {
             let on_disk = i64::try_from(state.disk.usage(&state.config).await).unwrap_or(i64::MAX);
-            Some((
-                quota,
-                on_disk.max(instance::attachment_bytes(&state.db.pool).await?),
-            ))
+            stored = instance::attachment_bytes(&state.db.pool).await?;
+            Some((quota, on_disk.max(stored)))
         }
         None => None,
     };
@@ -669,6 +673,7 @@ pub(super) async fn quota_rooms(state: &AppState, user_id: UserId) -> AppResult<
         personal,
         shared,
         reserved,
+        seen: (account.storage_used_bytes, stored),
     })
 }
 

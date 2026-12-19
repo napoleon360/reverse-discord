@@ -1322,6 +1322,126 @@ async fn a_completion_left_by_its_client_still_settles_and_a_stranded_one_reopen
     server.finish().await;
 }
 
+async fn session_rows(pool: &SqlitePool, session: &str) -> i64 {
+    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM upload_sessions WHERE id = ?")
+        .bind(session.parse::<i64>().expect("numeric id"))
+        .fetch_one(pool)
+        .await
+        .expect("session rows")
+}
+
+#[tokio::test]
+async fn a_declared_spoiler_veils_the_file_a_stranger_never_learns_of_a_completion_and_the_timer_loop_settles_sessions(
+) {
+    let root = scratch("timers");
+    let server = start(&root, "sqlite::memory:", None).await;
+    let alice = server.register("j59a_timers_alice").await;
+    let bob = server.register("j59a_timers_bob").await;
+    let (_, channel) = server.guild_with(&alice, &[&bob]).await;
+    let chunk = 2 * MI;
+
+    let bytes = noise(51, 3 * MI);
+    let mut veiled = declaration("bande-annonce.bin", &bytes, chunk, channel);
+    veiled["spoiler"] = json!(true);
+    let (status, session) = server.open(&alice, veiled).await;
+    assert_eq!(status, StatusCode::OK, "{session}");
+    assert_eq!(session["spoiler"], true, "{session}");
+    let id = session["id"].text();
+    for index in 0..2 {
+        let (status, receipt) = server
+            .chunk(&alice, &id, index, piece(&bytes, chunk, index as usize))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{receipt}");
+    }
+    let held = server
+        .state
+        .chunk_writes
+        .finish(id.parse::<u64>().expect("numeric id"))
+        .expect("the owner's completion pass");
+    let (status, stranger) = server.complete(&bob, &id).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "a stranger gets the same answer whether or not the owner is completing: {stranger}"
+    );
+    let (status, busy) = server.complete(&alice, &id).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{busy}");
+    drop(held);
+    let (status, attachment) = server.complete(&alice, &id).await;
+    assert_eq!(status, StatusCode::OK, "{attachment}");
+    assert_eq!(
+        attachment["spoiler"], true,
+        "the spoiler declared at opening veils a file whose name says nothing: {attachment}"
+    );
+
+    let stranded_bytes = noise(52, 3 * MI);
+    let (status, stranded) = server
+        .open(
+            &alice,
+            declaration("bloque.bin", &stranded_bytes, chunk, channel),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{stranded}");
+    let stranded_id = stranded["id"].text();
+    sqlx::query("UPDATE upload_sessions SET state = 'completing' WHERE id = ?")
+        .bind(stranded_id.parse::<i64>().expect("numeric id"))
+        .execute(&server.pool)
+        .await
+        .expect("completion cut by a restart");
+    let stale_bytes = noise(53, 3 * MI);
+    let (status, stale) = server
+        .open(
+            &alice,
+            declaration("oublie.bin", &stale_bytes, chunk, channel),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{stale}");
+    let stale_id = stale["id"].text();
+    sqlx::query("UPDATE upload_sessions SET expires_at = ? WHERE id = ?")
+        .bind(now_secs() - 1)
+        .bind(stale_id.parse::<i64>().expect("numeric id"))
+        .execute(&server.pool)
+        .await
+        .expect("expired session");
+    assert!(server.part(&stale_id).exists());
+    assert_eq!(server.limits(&alice).await["open_sessions"], 2);
+    let sweep_kept_away = server
+        .state
+        .chunk_writes
+        .finish(stranded_id.parse::<u64>().expect("numeric id"))
+        .expect("a pass that keeps the periodic sweep from reopening");
+    tokio::spawn(rcord_server::timers::run_every(
+        server.state.clone(),
+        Duration::from_millis(100),
+        Duration::from_millis(100),
+    ));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let (status, seen) = server
+            .get(&format!("/uploads/sessions/{stranded_id}"), &alice)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{seen}");
+        let reopened = seen["state"] == "open";
+        let swept = session_rows(&server.pool, &stale_id).await == 0;
+        if reopened && swept {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the timer loop must reopen the interrupted completion at start and sweep the expired session: reopened {reopened}, swept {swept}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    drop(sweep_kept_away);
+    assert!(!server.part(&stale_id).exists());
+    assert_eq!(
+        server.limits(&alice).await["open_sessions"],
+        1,
+        "the expired session gave its reservation back"
+    );
+    server.finish().await;
+}
+
 #[tokio::test]
 async fn the_host_ceiling_bounds_the_admin_setting() {
     let root = scratch("ceiling");
@@ -1376,17 +1496,31 @@ fn free_port() -> u16 {
 }
 
 #[cfg(unix)]
-fn memory_of(pid: u32) -> Option<u64> {
-    if let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/status")) {
-        let line = status.lines().find(|line| line.starts_with("VmRSS:"))?;
-        let kib: u64 = line
-            .trim_start_matches("VmRSS:")
+fn status_bytes(pid: u32, field: &str) -> Option<Option<u64>> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let Some(line) = status.lines().find(|line| line.starts_with(field)) else {
+        return Some(None);
+    };
+    Some(
+        line.trim_start_matches(field)
             .trim()
             .trim_end_matches("kB")
             .trim()
-            .parse()
-            .ok()?;
-        return Some(kib * 1024);
+            .parse::<u64>()
+            .ok()
+            .map(|kib| kib * 1024),
+    )
+}
+
+#[cfg(unix)]
+fn peak_memory_of(pid: u32) -> Option<u64> {
+    status_bytes(pid, "VmHWM:").unwrap_or_else(|| memory_of(pid))
+}
+
+#[cfg(unix)]
+fn memory_of(pid: u32) -> Option<u64> {
+    if let Some(resident) = status_bytes(pid, "VmRSS:") {
+        return resident;
     }
     let output = std::process::Command::new("ps")
         .args(["-o", "rss=", "-p", &pid.to_string()])
@@ -1401,6 +1535,18 @@ fn memory_of(pid: u32) -> Option<u64> {
 
 #[cfg(windows)]
 fn memory_of(pid: u32) -> Option<u64> {
+    counters_of(pid).map(|counters| counters.WorkingSetSize as u64)
+}
+
+#[cfg(windows)]
+fn peak_memory_of(pid: u32) -> Option<u64> {
+    counters_of(pid).map(|counters| counters.PeakWorkingSetSize as u64)
+}
+
+#[cfg(windows)]
+fn counters_of(
+    pid: u32,
+) -> Option<windows_sys::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::ProcessStatus::{
         K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
@@ -1417,7 +1563,7 @@ fn memory_of(pid: u32) -> Option<u64> {
     }
     let read = unsafe { K32GetProcessMemoryInfo(handle, &mut counters, size) };
     unsafe { CloseHandle(handle) };
-    (read != 0).then_some(counters.WorkingSetSize as u64)
+    (read != 0).then_some(counters)
 }
 
 struct Spawned {
@@ -1581,11 +1727,14 @@ async fn the_real_server_reads_its_ceiling_and_keeps_flat_memory_through_300_mib
     assert_eq!(status, StatusCode::OK, "{attachment}");
     assert_eq!(attachment["size_bytes"], total);
     peak = peak.max(memory_of(pid).expect("server memory"));
+    let high_water = peak_memory_of(pid).expect("server peak memory");
+    peak = peak.max(high_water);
     let growth = peak.saturating_sub(baseline);
     eprintln!(
-        "j59a memory: baseline {} MiB, peak {} MiB, growth {} MiB over a {} MiB upload",
+        "j59a memory: baseline {} MiB, peak {} MiB, high water {} MiB, growth {} MiB over a {} MiB upload",
         baseline / MIB as u64,
         peak / MIB as u64,
+        high_water / MIB as u64,
         growth / MIB as u64,
         total / MIB
     );

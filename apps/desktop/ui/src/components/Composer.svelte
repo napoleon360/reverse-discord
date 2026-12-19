@@ -343,6 +343,14 @@
     }
   }
 
+  function carrySpoiler(transfer: number | null, spoiler: boolean): void {
+    if (transfer !== null) {
+      void engine()
+        .then((loaded) => loaded.markTransferSpoiler(transfer, spoiler))
+        .catch(() => undefined);
+    }
+  }
+
   function clearUploads(discard: boolean): void {
     for (const upload of uploads) {
       if (discard && upload.transfer !== null) {
@@ -411,6 +419,7 @@
         const pending = uploads.find((entry) => entry.key === key);
         if (pending !== undefined) {
           pending.transfer = transfer;
+          carrySpoiler(transfer, pending.spoiler);
         }
       });
       void task.done.then((outcome) => landed(key, outcome));
@@ -466,7 +475,7 @@
         error: null,
         attachmentId: ready?.id ?? null,
         spoiler: entry.spoiler,
-        serverSpoiler: entry.spoiler,
+        serverSpoiler: ready?.spoiler === true,
       });
       if (ready === null) {
         aborts.set(key, () => loaded.cancelTransfer(entry.key));
@@ -1134,6 +1143,7 @@
           const found = uploads.find((entry) => entry.key === key);
           if (found !== undefined) {
             found.spoiler = spoiler;
+            carrySpoiler(found.transfer, spoiler);
           }
         }}
         onremove={removeUpload}
