@@ -400,10 +400,10 @@ pub async fn media_footprint(state: &AppState, user_id: UserId) -> AppResult<u64
 
 pub async fn storage_admission(state: &AppState, payer: UserId, incoming: u64) -> AppResult<()> {
     let settings = instance::settings(&state.db.pool).await?;
+    let (mine, total) = upload_sessions::reserved(&state.db.pool, payer).await?;
     let account = instance::account(&state.db.pool, payer)
         .await?
         .ok_or(AppError::Unauthorized)?;
-    let (mine, total) = upload_sessions::reserved(&state.db.pool, payer).await?;
     let incoming = i64::try_from(incoming).unwrap_or(i64::MAX);
     if let Some(quota) = account
         .storage_quota_bytes
