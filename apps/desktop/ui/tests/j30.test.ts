@@ -58,8 +58,8 @@ const RFC_KEY: PublicJwk = {
 };
 
 async function pair(): Promise<{ alice: Identity; bob: Identity; aliceKey: CryptoKey; bobKey: CryptoKey }> {
-  const alice = await generateIdentity();
-  const bob = await generateIdentity();
+  const alice = await generateIdentity(true);
+  const bob = await generateIdentity(true);
   const aliceKey = await deriveConversationKey(alice.privateKey, alice.publicJwk, bob.publicJwk, DM);
   const bobKey = await deriveConversationKey(bob.privateKey, bob.publicJwk, alice.publicJwk, DM);
   return { alice, bob, aliceKey, bobKey };
@@ -87,7 +87,7 @@ test("base64url matches the server's alphabet and refuses non-canonical input", 
 
 test("the key id is the same truncated SHA-256 of the raw point as on the server", async () => {
   assert.equal(await keyIdOf(RFC_KEY), "dcd2446ca98830c8");
-  const identity = await generateIdentity();
+  const identity = await generateIdentity(true);
   assert.equal(identity.keyId.length, KEY_ID_CHARS);
   assert.equal(identity.keyId, await keyIdOf(identity.publicJwk));
   assert.deepEqual(Object.keys(identity.publicJwk).sort(), ["crv", "kty", "x", "y"]);
@@ -126,7 +126,7 @@ test("a tampered ciphertext, nonce or context is refused by the authentication t
   for (const [payload, context] of attempts) {
     await assert.rejects(openText(bobKey, payload, context));
   }
-  const stranger = await generateIdentity();
+  const stranger = await generateIdentity(true);
   const wrongKey = await deriveConversationKey(stranger.privateKey, stranger.publicJwk, alice.publicJwk, DM);
   await assert.rejects(openText(wrongKey, sealed, aad));
   const otherConversation = await deriveConversationKey(alice.privateKey, alice.publicJwk, stranger.publicJwk, "9002");
@@ -144,7 +144,7 @@ test("the safety code is identical on both sides and changes with any key", asyn
   assert.ok(seenByAlice.groups.every((group) => /^\d{5}$/.test(group)));
   assert.equal(seenByAlice.emojis.length, 16);
   assert.ok(seenByAlice.emojis.every((emoji) => SAFETY_EMOJIS.includes(emoji)));
-  const intruder = await generateIdentity();
+  const intruder = await generateIdentity(true);
   const attacked = await safetyCode(ALICE, alice.publicJwk, BOB, intruder.publicJwk);
   assert.notEqual(attacked.digits, seenByAlice.digits);
   assert.deepEqual(attacked.groups.slice(0, 6), seenByAlice.groups.slice(0, 6));

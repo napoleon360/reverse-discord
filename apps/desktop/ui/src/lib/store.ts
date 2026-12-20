@@ -2113,9 +2113,21 @@ function readSealed(entry: unknown): api.SealedPayload | null {
   const ciphertext = text(sealed?.ciphertext);
   const nonce = text(sealed?.nonce);
   const keyId = text(sealed?.sender_key_id);
-  return ciphertext === null || nonce === null || keyId === null
-    ? null
-    : { ciphertext, nonce, sender_key_id: keyId };
+  if (ciphertext === null || nonce === null || keyId === null) {
+    return null;
+  }
+  const device = text(sealed?.sender_device_id);
+  if (sealed?.v !== 3 || device === null || !Array.isArray(sealed.keys)) {
+    return { ciphertext, nonce, sender_key_id: keyId };
+  }
+  const keys = sealed.keys.flatMap((item: unknown) => {
+    const entry = record(item);
+    const deviceId = text(entry?.device_id);
+    const header = text(entry?.header);
+    const key = text(entry?.key);
+    return deviceId === null || header === null || key === null ? [] : [{ device_id: deviceId, header, key }];
+  });
+  return { ciphertext, nonce, sender_key_id: keyId, v: 3, sender_device_id: device, keys };
 }
 
 export function count(value: unknown): number {

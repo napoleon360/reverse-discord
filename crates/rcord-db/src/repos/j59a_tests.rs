@@ -150,10 +150,10 @@ async fn migration_0066_adds_upload_sessions_on_a_0065_database() {
         .await
         .expect("migration 0066 on a 0065 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 66);
+    assert_eq!(crate::pool::latest_migration(), 67);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        66
+        67
     );
     assert_eq!(count(pool, "SELECT COUNT(*) FROM users").await, 2);
     let first = session(100, BOB, 9 * 1024 * 1024, 4 * 1024 * 1024);
@@ -192,7 +192,7 @@ async fn migration_0066_adds_upload_sessions_on_a_0065_database() {
         .collect();
     assert!(backups
         .iter()
-        .any(|name| name.starts_with("pre-migration-0065-to-0066-")));
+        .any(|name| name.starts_with("pre-migration-0065-to-0067-")));
     remove_scratch(&directory).await;
 }
 

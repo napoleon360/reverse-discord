@@ -485,6 +485,27 @@ async fn sealed_by(
             E2EE_STALE_KEY,
         )));
     }
+    let refused = |message: &str| {
+        AppError::Proto(ProtoError::new(
+            rcord_proto::e2ee_devices::E2EE_DEVICE_CODE,
+            message,
+        ))
+    };
+    match sealed.sender_device_id.as_deref() {
+        Some(device) => {
+            if !rcord_db::repos::e2ee_devices::has_device(&state.db.pool, user_id, device).await? {
+                return Err(refused(rcord_proto::e2ee_devices::E2EE_UNKNOWN_DEVICE));
+            }
+        }
+        None => {
+            if rcord_db::repos::e2ee_devices::device_list(&state.db.pool, user_id)
+                .await?
+                .is_some()
+            {
+                return Err(refused(rcord_proto::e2ee_devices::E2EE_V3_ONLY));
+            }
+        }
+    }
     Ok(sealed)
 }
 

@@ -23,6 +23,7 @@ pub mod decorations;
 pub mod discovery;
 pub mod dms;
 pub mod e2ee;
+pub mod e2ee_devices;
 pub mod email;
 pub mod embeds;
 pub mod emojis;

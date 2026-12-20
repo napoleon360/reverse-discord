@@ -443,7 +443,7 @@ pub async fn filtered_dm_messages(
             )| {
                 let message = dms::map_message((
                     id, dm_id, author_id, content, edited, reply_to, pinned, everyone, suppressed,
-                    silent, expires_at, None, None, None, None, None,
+                    silent, expires_at, None, None, None,
                 ));
                 (message, score(relevance))
             },

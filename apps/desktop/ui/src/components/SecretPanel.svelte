@@ -3,17 +3,22 @@
   import type { DmChannel } from "../lib/api";
   import type { SafetyCode } from "../lib/e2ee";
   import { passphraseIssue } from "../lib/e2ee";
+  import { formatDate } from "../lib/format";
   import {
+    acknowledgeDevices,
     confirmPeerKey,
     createIdentity,
     downloadKeyring,
     inspectPeer,
     keepLocalIdentity,
     prepareIdentity,
+    readdThisDevice,
     restoreBackup,
     safetyFor,
     secretState,
+    upgradeKeys,
   } from "../lib/secretDm";
+  import type { DeviceView } from "../lib/secretDm";
   import Icon from "./Icon.svelte";
 
   type Props = { channel: DmChannel; title: string };
@@ -24,6 +29,7 @@
   let code = $state<SafetyCode | null>(null);
   let computing = $state(false);
   let passphrase = $state("");
+  let newPassphrase = $state("");
   let restorePassphrase = $state("");
   let restoreFile = $state<File | null>(null);
   let notice = $state<string | null>(null);
@@ -32,7 +38,22 @@
   const status = $derived($secretState.status);
   const changed = $derived($secretState.changed[channel.id] === true);
   const verified = $derived($secretState.verified[channel.id] === true);
+  const forward = $derived($secretState.forward[channel.id] === true);
+  const deviceAlert = $derived($secretState.deviceAlerts[channel.id] ?? null);
+  const peerDevices = $derived<DeviceView[]>($secretState.peerDevices[channel.id] ?? []);
+  const ownDevices = $derived<DeviceView[]>($secretState.devices);
   const exportIssue = $derived(passphrase === "" ? null : passphraseIssue(passphrase));
+  const newIssue = $derived(newPassphrase === "" ? null : passphraseIssue(newPassphrase));
+  const chosenPassphrase = $derived(newPassphrase === "" ? null : newPassphrase);
+  const statusLabel = $derived(
+    status === "ready"
+      ? "Clé prête"
+      : status === "loading"
+        ? "Préparation…"
+        : status === "revoked"
+          ? "Appareil retiré"
+          : "Action requise",
+  );
 
   async function revealCode(): Promise<void> {
     open = true;
@@ -57,6 +78,7 @@
       notice = typeof outcome === "string" ? outcome : success;
       if (typeof outcome !== "string") {
         code = null;
+        newPassphrase = "";
       }
     } finally {
       busy = false;
@@ -78,22 +100,72 @@
   });
 
   $effect(() => {
-    if (status === "ready") {
+    if (status === "ready" || status === "needs-upgrade" || status === "revoked") {
       void inspectPeer(channel);
     }
   });
 </script>
+
+{#snippet deviceList(devices: DeviceView[], label: string, testid: string)}
+  {#if devices.length === 0}
+    <p class="muted" data-testid={`${testid}-empty`}>Aucun appareil prêt pour la confidentialité persistante.</p>
+  {:else}
+    <ul class="devices" aria-label={label} data-testid={testid}>
+      {#each devices as entry (entry.id)}
+        <li data-device={entry.id} data-fresh={entry.fresh ? "yes" : "no"}>
+          <Icon name="key" size={14} />
+          <code>{entry.fingerprint}</code>
+          <span class="muted">ajouté le {formatDate(entry.addedAt)}</span>
+          {#if entry.current}
+            <span class="state">Cet appareil</span>
+          {/if}
+          {#if entry.fresh}
+            <span class="state fresh">Nouveau</span>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
+{/snippet}
+
+{#snippet newPassphraseField()}
+  <span class="row">
+    <input
+      type="password"
+      bind:value={newPassphrase}
+      placeholder="Phrase de récupération (recommandée)"
+      aria-label="Phrase de récupération de votre identité"
+      autocomplete="new-password"
+      data-testid="secret-new-passphrase"
+    />
+  </span>
+  {#if newIssue !== null}
+    <span class="muted">{newIssue}</span>
+  {:else if newPassphrase === ""}
+    <span class="muted" data-testid="secret-no-passphrase-warning">
+      Sans phrase de récupération, perdre cet appareil rend votre identité irrécupérable.
+    </span>
+  {/if}
+{/snippet}
 
 <section class="secret ui-glass" aria-label="Conversation secrète" data-testid="secret-panel">
   <div class="banner">
     <span class="lock" aria-hidden="true"><Icon name="lock" size={16} /></span>
     <span class="headline">
       <strong>Conversation secrète</strong>
-      <span class="muted">Chiffrée de bout en bout (ECDH P-256, AES-256-GCM) : le serveur ne voit que du texte chiffré.</span>
+      <span class="muted">
+        {forward
+          ? "Chiffrée de bout en bout par appareil (X3DH, Double Ratchet, AES-256-GCM) : le serveur ne voit que du texte chiffré."
+          : "Chiffrée de bout en bout (ECDH P-256, AES-256-GCM) : le serveur ne voit que du texte chiffré."}
+      </span>
     </span>
-    <span class="state" data-testid="secret-status" data-status={status}>
-      {status === "ready" ? "Clé prête" : status === "loading" ? "Préparation…" : "Action requise"}
-    </span>
+    <span class="state" data-testid="secret-status" data-status={status}>{statusLabel}</span>
+    {#if forward}
+      <span class="state checked" data-testid="secret-forward-badge">
+        <Icon name="shield-check" size={12} />
+        Confidentialité persistante
+      </span>
+    {/if}
     {#if status === "ready" && !changed}
       <span class="state" class:checked={verified} data-testid="secret-verified" data-verified={verified ? "yes" : "no"}>
         {verified ? "Code vérifié" : "Code non vérifié"}
@@ -101,7 +173,7 @@
     {/if}
     <button type="button" class="button-quiet" data-testid="secret-safety-open" onclick={() => void revealCode()}>
       <Icon name="shield-check" size={14} />
-      <span>Code de sécurité</span>
+      <span>Code de sécurité et appareils</span>
     </button>
   </div>
 
@@ -127,14 +199,75 @@
         </button>
       </span>
     </p>
+  {:else if deviceAlert !== null}
+    <p class="warning" role="alert" data-testid="secret-device-alert">
+      <Icon name="alert" size={14} />
+      <span>{deviceAlert}. Comparez les empreintes avec {title} si vous ne vous y attendiez pas.</span>
+      <span class="row">
+        <button type="button" class="button-quiet" data-testid="secret-device-review" onclick={() => void revealCode()}>
+          Voir les appareils
+        </button>
+        <button
+          type="button"
+          class="button-primary"
+          disabled={busy}
+          data-testid="secret-device-acknowledge"
+          onclick={() => void act(() => acknowledgeDevices(channel), "Liste d'appareils prise en compte.")}
+        >
+          J'ai pris connaissance
+        </button>
+      </span>
+    </p>
   {/if}
 
   {#if status === "missing"}
-    <p class="action">
+    <div class="action column">
       <span>Cet appareil n'a pas encore de clé de chiffrement.</span>
-      <button type="button" class="button-primary" disabled={busy} data-testid="secret-create-key" onclick={() => void act(createIdentity)}>
+      {@render newPassphraseField()}
+      <button
+        type="button"
+        class="button-primary"
+        disabled={busy || newIssue !== null}
+        data-testid="secret-create-key"
+        onclick={() => void act(() => createIdentity(chosenPassphrase))}
+      >
         Créer ma clé
       </button>
+    </div>
+  {:else if status === "needs-upgrade"}
+    <div class="action column" data-testid="secret-upgrade-needed">
+      <span>
+        Activez la confidentialité persistante : chaque appareil reçoit ses propres clés, renouvelées à chaque message.
+        Vos anciens messages restent lisibles.
+      </span>
+      {@render newPassphraseField()}
+      <button
+        type="button"
+        class="button-primary"
+        disabled={busy || newIssue !== null}
+        data-testid="secret-upgrade"
+        onclick={() => void act(() => upgradeKeys(chosenPassphrase), "Confidentialité persistante activée.")}
+      >
+        Activer la confidentialité persistante
+      </button>
+    </div>
+  {:else if status === "revoked"}
+    <p class="action" data-testid="secret-device-revoked">
+      <span>Cet appareil a été retiré de votre liste d'appareils depuis un autre appareil.</span>
+      <button
+        type="button"
+        class="button-primary"
+        disabled={busy}
+        data-testid="secret-device-readd"
+        onclick={() => void act(readdThisDevice, "Appareil ajouté de nouveau.")}
+      >
+        Ajouter de nouveau cet appareil
+      </button>
+    </p>
+  {:else if status === "devices-full"}
+    <p class="action" data-testid="secret-devices-full">
+      Votre compte a déjà 5 appareils de confidentialité persistante : retirez-en un depuis un appareil autorisé
+      (Paramètres, Chiffrement), puis rechargez cette page.
     </p>
   {:else if status === "needs-recovery" || status === "conflict"}
     <div class="action column" data-testid="secret-recovery-needed">
@@ -162,7 +295,7 @@
             Garder la clé de cet appareil
           </button>
         {/if}
-        <button type="button" class="button-quiet danger" disabled={busy} data-testid="secret-reset-key" onclick={() => void act(createIdentity)}>
+        <button type="button" class="button-quiet danger" disabled={busy} data-testid="secret-reset-key" onclick={() => void act(() => createIdentity(null))}>
           Créer une nouvelle clé (les anciens messages deviendront illisibles)
         </button>
       </span>
@@ -174,7 +307,7 @@
   {/if}
 
   {#if open}
-    <div class="safety" role="dialog" aria-modal="false" aria-label="Code de sécurité" data-testid="secret-safety">
+    <div class="safety" role="dialog" aria-modal="false" aria-label="Code de sécurité et appareils" data-testid="secret-safety">
       <header>
         <Icon name="shield-check" size={18} />
         <h3>Code de sécurité avec {title}</h3>
@@ -213,24 +346,35 @@
         </span>
       {/if}
       <div class="recovery">
+        <h4><Icon name="users" size={14} /> Appareils de {title}</h4>
+        {@render deviceList(peerDevices, `Appareils de ${title}`, "secret-peer-devices")}
+        <h4><Icon name="key" size={14} /> Vos appareils</h4>
+        {@render deviceList(ownDevices, "Vos appareils", "secret-own-devices")}
+        <p class="muted">
+          Chaque message est chiffré séparément pour chacun de ces appareils. Un appareil ajouté ne peut pas lire les
+          messages envoyés avant son ajout.
+        </p>
+      </div>
+      <div class="recovery">
         <h4><Icon name="key" size={14} /> Sauvegarde des clés</h4>
         <p class="muted">
-          Votre clé privée ne quitte jamais cet appareil. Le fichier de sauvegarde, chiffré par votre phrase de passe
-          (PBKDF2, 600 000 itérations), contient aussi les clés de vos correspondants et les codes déjà vérifiés.
+          {$secretState.protectedKeys
+            ? "Saisissez votre phrase de récupération : elle déchiffre votre identité sur cet appareil puis chiffre le fichier (PBKDF2, 600 000 itérations). Le fichier contient aussi les clés de vos correspondants et les codes déjà vérifiés."
+            : "Votre identité n'est protégée par aucune phrase de récupération : elle ne peut pas être sauvegardée. Protégez-la depuis Paramètres, Chiffrement."}
         </p>
         <span class="row">
           <input
             type="password"
             bind:value={passphrase}
-            placeholder="Phrase de passe (10 caractères ou plus)"
-            aria-label="Phrase de passe de la sauvegarde des clés"
-            autocomplete="new-password"
+            placeholder="Phrase de récupération (10 caractères ou plus)"
+            aria-label="Phrase de récupération pour la sauvegarde des clés"
+            autocomplete="current-password"
             data-testid="secret-recovery-passphrase"
           />
           <button
             type="button"
             class="button-primary"
-            disabled={busy || status !== "ready" || passphrase === "" || exportIssue !== null}
+            disabled={busy || (status !== "ready" && status !== "needs-upgrade") || passphrase === "" || exportIssue !== null}
             data-testid="secret-recovery-download"
             onclick={() => void act(() => downloadKeyring(passphrase), "Sauvegarde des clés téléchargée.")}
           >
@@ -288,6 +432,10 @@
     font-size: 0.85rem;
   }
   .state {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
     font-size: 0.75rem;
     padding: 2px 8px;
     border-radius: 999px;
@@ -301,7 +449,7 @@
   .warning,
   .error {
     margin: 0;
-    color: var(--rcord-warning, #f59e0b);
+    color: var(--rcord-text-warning, #f59e0b);
   }
   .error {
     color: var(--rcord-danger, #ef4444);
@@ -352,5 +500,33 @@
   }
   .notice {
     margin: 0;
+  }
+  .devices {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .devices li {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+  }
+  .devices code {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.04em;
+  }
+  .state.fresh {
+    color: var(--rcord-text-warning, #f59e0b);
+  }
+  .recovery {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
   }
 </style>

@@ -1,0 +1,298 @@
+{
+  "version": 1,
+  "kind": "rcord-e2ee-v3-vectors",
+  "dm_id": "5000",
+  "users": {
+    "alice": {
+      "user_id": "1001",
+      "identity": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "t1rUzWM-mrjz4xI1XAuSZjbhM7f_K5Vl3PtYMHzXPJM",
+        "y": "aMHt2o9k40rQ3ARsWSSmrCUs5zfJCh5a_n68W2ZP9nY",
+        "d": "78D9MoyDapyX7cSAd2Pd5WBL45pMBHf-B9rSXcoAM-U"
+      },
+      "signing": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "2xOWNyeHT6jD1kWHlZ0xwCLrUXiJSsm_-CWgH5VvjJU",
+        "y": "-U49vMLPq6gN02mnfyR9uA0EK5bLqcBqNnJqwZS9PFo",
+        "d": "3Ga85kcV9-rnrRA-s9OlRo73R_w893e-ocQqZfrPyOM"
+      },
+      "device": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "am_qpPHUqnmI45YBLJV62w1FFy-91CNSY9S-1QgV-uU",
+        "y": "ufQF6ueee_ohlfOFKWvZuWNB1-AmFr0SskU8bCqMsk8",
+        "d": "Kbe24jlUGAuQqy-KZpVcCojhJaAoVRIcFPWm1uRYVRg"
+      },
+      "device_id": "99b0172c772260a3",
+      "device_list": {
+        "payload": "eyJ2IjozLCJraW5kIjoicmNvcmQtZTJlZS1kZXZpY2VzIiwidXNlcl9pZCI6IjEwMDEiLCJ2ZXJzaW9uIjoxLCJpc3N1ZWRfYXQiOjE5MDAwMDAwMDAsImlkZW50aXR5X2tleV9pZCI6IjA0YzE1M2Q3NTY0NDJjZjciLCJzaWduaW5nX2tleV9pZCI6Ijg1YmJiYTQ3ZGZhYjk0YWUiLCJkZXZpY2VzIjpbeyJpZCI6Ijk5YjAxNzJjNzcyMjYwYTMiLCJrZXkiOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJhbV9xcFBIVXFubUk0NVlCTEpWNjJ3MUZGeS05MUNOU1k5Uy0xUWdWLXVVIiwieSI6InVmUUY2dWVlZV9vaGxmT0ZLV3ZadVdOQjEtQW1GcjBTc2tVOGJDcU1zazgifSwiYWRkZWRfYXQiOjE5MDAwMDAwMDB9XX0",
+        "signature": "VZKPEZBNu5qlD3kyJlEfF-_hUErEhxxMmGBMsEi4yfZu2e31sA8fu79ClNYFqjd5ui4U7-GJk2IHpkMUKfKr3g"
+      }
+    },
+    "bob": {
+      "user_id": "1002",
+      "identity": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "_EK2_iGbKpepYm5lh87dsN574hvhETD6NT-2Rk54s60",
+        "y": "iErBVTFXuCUq2obmCeHQee-mv-hQt9iP4Q5rTJ1AtkY",
+        "d": "xwWwfuFHsy6gAN8D5oyts-N0Yuf5RCrTbm0s0hV23YM"
+      },
+      "signing": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "NXHSyTRu94oxuJq2jilK3pmlVjrCMDXh9JLO_qeGqTg",
+        "y": "3Uvw5QqgFK8j_LK0J26dYO5vqAaVI8xni1vhLJz_aZI",
+        "d": "vDyDWzaPptrk5MDFZ7GH-WsiBsQgZYuXH8d1__TrdeQ"
+      },
+      "device": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "yAJF5rDEoRT3HrPtjhnCkl3_0ODnI17aeMSmw_C8FH8",
+        "y": "pD7GsIjA3QqIwzQSl75pkC7PXf7ATzy_Zf09FJZqxBY",
+        "d": "xfCt2-OHO8F5cXN-m76dWmMPdAhlG9KRTryDw-VHgXE"
+      },
+      "device_id": "7c3854401de2a61a",
+      "device_list": {
+        "payload": "eyJ2IjozLCJraW5kIjoicmNvcmQtZTJlZS1kZXZpY2VzIiwidXNlcl9pZCI6IjEwMDIiLCJ2ZXJzaW9uIjoxLCJpc3N1ZWRfYXQiOjE5MDAwMDAwMDAsImlkZW50aXR5X2tleV9pZCI6IjZiMWQ4ZTU0NDdhNjIzNTUiLCJzaWduaW5nX2tleV9pZCI6IjIzODhhNDM5OGJmMWU1NmUiLCJkZXZpY2VzIjpbeyJpZCI6IjdjMzg1NDQwMWRlMmE2MWEiLCJrZXkiOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJ5QUpGNXJERW9SVDNIclB0amhuQ2tsM18wT0RuSTE3YWVNU213X0M4Rkg4IiwieSI6InBEN0dzSWpBM1FxSXd6UVNsNzVwa0M3UFhmN0FUenlfWmYwOUZKWnF4QlkifSwiYWRkZWRfYXQiOjE5MDAwMDAwMDB9XX0",
+        "signature": "HAxUTPX2JmGhxHlYKhlPwFNqE2ESxuSE35SKPak8OtutLVNV7fbbjVkIo4uf67sWmHk48K80RVNPw3SgWJCvng"
+      },
+      "signed_prekey": {
+        "id": 7,
+        "key": {
+          "kty": "EC",
+          "crv": "P-256",
+          "x": "BOQxlQ8Ekk37Dv4QW_WvUVjD0VV17lUx_3jPKSo3EZs",
+          "y": "irLLMHTZ4KKmUlbWqQRq1e0FwaSvulslVX2iVZLq_ts",
+          "d": "965lVhH7C2tzbK-Ebp9PjsygvmN99ImPoi6JkjU_JOA"
+        },
+        "signature": "bX4XYW6nEIoTOuykP2e_SUsgHHPpkM0ouMAejHPB38TJPa3SuqsYnL4LgBHL3TS5xP_9vhO2PVCOx1wJMtQ9mQ"
+      },
+      "one_time_prekey": {
+        "id": 42,
+        "key": {
+          "kty": "EC",
+          "crv": "P-256",
+          "x": "wQUycCd-8N50HNoNxclzQnQj5NOwxaM-qAwM-3HfN4U",
+          "y": "bmlNuxI4s9-lzrDADicKLfh_1IDKAEHeAVn1vXRl0rI",
+          "d": "2OSI4DplYTAnNO7TJQ7VL0az6f1rY9KXo0TdEXBeobw"
+        }
+      }
+    }
+  },
+  "signed_prekey_statement": "72636f72642d653265652d73706b2d76333a313030323a376333383534343031646532613631613a373a0404e431950f04924dfb0efe105bf5af5158c3d15575ee5531ff78cf292a37119b8ab2cb3074d9e0a2a65256d6a9046ad5ed05c1a4afba5b25557da25592eafedb",
+  "x3dh": [
+    {
+      "name": "with_opk",
+      "ephemeral": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "BXylymCxD0A0setZyOvHDQy_SDmvb9utOX8ASqqO9Pk",
+        "y": "8IVO7-lCZsrYd5ONfYhkJ4ZTgpIm0eNBY8WKZCrwUhs",
+        "d": "vl1-zYCotGRwLOxUZN7WvyhaSPdl2JhD7jvxvWoAR0w"
+      },
+      "sk": "cbb5211137cfe2f963d6548ef8f5ccff58ef0265b9f9cc6162e22abc28905c68",
+      "ad": "72636f72642d653265652d61642d76333a313030313a393962303137326337373232363061333a313030323a376333383534343031646532613631613a046a6feaa4f1d4aa7988e396012c957adb0d45172fbdd4235263d4bed50815fae5b9f405eae79e7bfa2195f385296bd9b96341d7e02616bd12b2453c6c2a8cb24f04c80245e6b0c4a114f71eb3ed8e19c2925dffd0e0e7235eda78c4a6c3f0bc147fa43ec6b088c0dd0a88c3341297be69902ecf5dfec04f3cbf65fd3d14966ac416"
+    },
+    {
+      "name": "without_opk",
+      "ephemeral": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "-cJk0kDV1x2C664pi8ZcQwP2TzFvxJqc0rTmHAh5NXE",
+        "y": "5hFMKk4dQh12Y_VHDOE72W4F9VDAtNckNKiSI03lXZI",
+        "d": "E4ns7o7u0IjPi1MefaAxc-RNjIjyKVw16WLqA9BiLOw"
+      },
+      "sk": "5b61021802d2289906b1c5b83008c456315695e8e3d5f77e7db34896b4d82c29",
+      "ad": "72636f72642d653265652d61642d76333a313030313a393962303137326337373232363061333a313030323a376333383534343031646532613631613a046a6feaa4f1d4aa7988e396012c957adb0d45172fbdd4235263d4bed50815fae5b9f405eae79e7bfa2195f385296bd9b96341d7e02616bd12b2453c6c2a8cb24f04c80245e6b0c4a114f71eb3ed8e19c2925dffd0e0e7235eda78c4a6c3f0bc147fa43ec6b088c0dd0a88c3341297be69902ecf5dfec04f3cbf65fd3d14966ac416"
+    }
+  ],
+  "conversation": {
+    "alice_keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "IiI7RJpeWEBFjTGANTxKTbOX01UqQ41FfdckInJzm9M",
+        "y": "c6iOzwEk2wt7BQeiSm2ywRId_0bGCy4RiAc_YY8rW-s",
+        "d": "yxCThUM82iLhvDaMM4eWiC4luxjB-abzfNo9trf6Cqg"
+      },
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "VrCiFJjzi5sgWkohodFS805pMRpv1vG7EbnhKanGFO8",
+        "y": "q4ZMGX8_WhV1h4coJK26sAGDpYvwLhVTOZmNmsLIicE",
+        "d": "DX7UkOAd2YHIe_LY4aKb6hxUgIMSTJRspf2hyaWPQ-c"
+      },
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "0LfBMSO-GDEs8fpVaq9nv611henINzzVnU1XUnRMM1U",
+        "y": "naC_uJDiIOg4MgWZco1rAxZ62F6EhQgCXUkIL9E3Q-s",
+        "d": "wRc-IHcwpe0HDf1NEZdq_gswSpvP1z9G-UNin8a7DSw"
+      },
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "BkbSY9HkyjQ8OQ_O7mC5Yj_j-soEdc1rHUPQYagYXhk",
+        "y": "bE7bl04uPOC70GlxA86fCkzFS_Q6vVTPPiQpQZ-9Z7k",
+        "d": "1RDKN8Kw_dgnC4Hon4PLWZvWAKF_REJB8_fttQ71cCc"
+      }
+    ],
+    "bob_keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "YykRlMzZ5i2b3J0C6yh0yF5aDw-nSJ11zgvALHkQ9yk",
+        "y": "Ey7wGlQ61G_AKs5SybtD7lnX-WHZkUeUby5Xi0jIEuU",
+        "d": "izKVot6LZb0cxWiHlmhmctoxij1ECATUvVtsBjM80Io"
+      },
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "tUBRQVOBJOkCHkH8j6lfN3nPCfUnTtUBC6i2I5ALf8M",
+        "y": "3QrpUYcO7igT0ClIe5vKT97RlKpY1osjLLpufDYaqnw",
+        "d": "cLfG1Nv_0TMi1Q8oxsqVGjaGp6O1kDyB0_EAFw9RPPA"
+      }
+    ],
+    "messages": [
+      {
+        "from": "alice",
+        "author_id": "1001",
+        "content": {
+          "v": 3,
+          "text": "Bonjour Bob, premier message avec pré-clé.",
+          "files": [],
+          "id": "S-16Ki949wfyBnQ3AnwKng",
+          "sent_at": 1900000100000
+        },
+        "content_key": "d0d23c9e3f12f156d6eaec6ab665048f30220628b264c160bfed1b51b4613c82",
+        "nonce": "ee732fe80d3161f9e3d87949",
+        "sealed": {
+          "v": 3,
+          "ciphertext": "t6UB5EI4Zo41lYFU1B0XC9mN7RpJ4q-cFQjS60_AqkADBqY3yMPlrQYrcshg-GdNnc88ZK5DhiYyNTbTjHzDIVy7OmRdKv41y0e414brAcECYx9baawdBb06hwaVGYNS3NJQRueZs5wXy2UMwLif2ceqZY-8b7cQa_wpg8YxXQZIEi3VWFjAOgkjglVuCg",
+          "nonce": "7nMv6A0xYfnj2HlJ",
+          "sender_key_id": "04c153d756442cf7",
+          "sender_device_id": "99b0172c772260a3",
+          "keys": [
+            {
+              "device_id": "7c3854401de2a61a",
+              "header": "AwGZsBcsdyJgo3w4VEAd4qYaBFawohSY84ubIFpKIaHRUvNOaTEab9bxuxG54SmpxhTvq4ZMGX8_WhV1h4coJK26sAGDpYvwLhVTOZmNmsLIicEAAAAAAAAAAAQiIjtEml5YQEWNMYA1PEpNs5fTVSpDjUV91yQicnOb03Oojs8BJNsLewUHokptssESHf9GxgsuEYgHP2GPK1vrAAAABwAAACo",
+              "key": "AzUVwq1VzmsZ7wG80cc_XrjuDHSg7uDMvBnlX6dBCx-sEGevpRKKoe94vbCC-IdB"
+            }
+          ]
+        }
+      },
+      {
+        "from": "alice",
+        "author_id": "1001",
+        "content": {
+          "v": 3,
+          "text": "Deuxième message avant toute réponse.",
+          "files": [],
+          "id": "cYfEXxZvc6dKkYzoGOg8-Q",
+          "sent_at": 1900000160000
+        },
+        "content_key": "4fcd897d763c657aada79686bd91f6ee12583f94c89fa722f6258ab9ab2ed5f3",
+        "nonce": "f525cd4253ccb0c6f86fbd3e",
+        "sealed": {
+          "v": 3,
+          "ciphertext": "jWjwVnCF1mot9nDxOya7A8YkrgkA4siuesrH_ks0VdUpoGo4o_PhRsjMtnzhia51yGEVsODfhFyPJgQ8SDLzkorgfMRuaRW0yMO51akD03Ffku7knxFtn_Tx1UhrCKURKgT-aZMUAsEMarA-A248Cg1zWWvKewU4uuEXH5Ytano1AriZNIm3F6c",
+          "nonce": "9SXNQlPMsMb4b70-",
+          "sender_key_id": "04c153d756442cf7",
+          "sender_device_id": "99b0172c772260a3",
+          "keys": [
+            {
+              "device_id": "7c3854401de2a61a",
+              "header": "AwGZsBcsdyJgo3w4VEAd4qYaBFawohSY84ubIFpKIaHRUvNOaTEab9bxuxG54SmpxhTvq4ZMGX8_WhV1h4coJK26sAGDpYvwLhVTOZmNmsLIicEAAAAAAAAAAQQiIjtEml5YQEWNMYA1PEpNs5fTVSpDjUV91yQicnOb03Oojs8BJNsLewUHokptssESHf9GxgsuEYgHP2GPK1vrAAAABwAAACo",
+              "key": "1JShL5NUJcQenAQ05WyJFWZSttbfnfguAyTrnlccYei5rxDGt7j7V7RH-o0LGRzO"
+            }
+          ]
+        }
+      },
+      {
+        "from": "bob",
+        "author_id": "1002",
+        "content": {
+          "v": 3,
+          "text": "Bien reçu, voici ma réponse.",
+          "files": [],
+          "id": "g7kTFVjWIUpc162WP1hiqw",
+          "sent_at": 1900000220000
+        },
+        "content_key": "a0220d98e317993cb40a166fa67f867ed9d0c44e266faab39013c3c0a88143b4",
+        "nonce": "899af3951cc1a3112fd4c500",
+        "sealed": {
+          "v": 3,
+          "ciphertext": "hHaa16_4VWe5hQHhvMojdiWAYgueTg5FFOX5_W3IyTejMsKIosoRbXeqezf-7yiWIHU8DolXWF2IEUiF-F0NM_itjuAL0Bfei_Dyn_-LInFiWRyTxE4X1PYjSPoBNvg7qR0no9SGrFlbeqC3rqH16Iy2P-eoh7b1tOnojZgugM8",
+          "nonce": "iZrzlRzBoxEv1MUA",
+          "sender_key_id": "6b1d8e5447a62355",
+          "sender_device_id": "7c3854401de2a61a",
+          "keys": [
+            {
+              "device_id": "99b0172c772260a3",
+              "header": "AwB8OFRAHeKmGpmwFyx3ImCjBGMpEZTM2eYtm9ydAusodMheWg8Pp0iddc4LwCx5EPcpEy7wGlQ61G_AKs5SybtD7lnX-WHZkUeUby5Xi0jIEuUAAAAAAAAAAA",
+              "key": "cITZl1qe42VbweC7fE2cwiuWruYuj1_0mZUgcOBxQQ77eijTVNx0JpbwbY1QF8pl"
+            }
+          ]
+        }
+      },
+      {
+        "from": "alice",
+        "author_id": "1001",
+        "content": {
+          "v": 3,
+          "text": "Le cliquet a tourné de ton côté.",
+          "files": [],
+          "id": "gp_GTLE2dgx7So0QzkOy2Q",
+          "sent_at": 1900000280000
+        },
+        "content_key": "791c787a6b2afaaacb74b24b478e711f9900c6c209fcb7b6dc67973543b6482f",
+        "nonce": "322ec3e7a487ad0785775c3f",
+        "sealed": {
+          "v": 3,
+          "ciphertext": "A4XNqLWEpWvbIRUSIWg0wnXSKOb5wymzuw3UQ2DRbIO3vxmcioxxPPTSk0D2InajzSUOvKtOAy1PqCvaBijRpuzl_3awjmPoEK0JFfIdfEbJoa2WCyLByq6mpZNRlDmQJ3sIkle4jMH_FtpKB41VfBXDvV64njHoW6pI2qMBk7pHqVBIPA",
+          "nonce": "Mi7D56SHrQeFd1w_",
+          "sender_key_id": "04c153d756442cf7",
+          "sender_device_id": "99b0172c772260a3",
+          "keys": [
+            {
+              "device_id": "7c3854401de2a61a",
+              "header": "AwCZsBcsdyJgo3w4VEAd4qYaBNC3wTEjvhgxLPH6VWqvZ7-tdYXpyDc81Z1NV1J0TDNVnaC_uJDiIOg4MgWZco1rAxZ62F6EhQgCXUkIL9E3Q-sAAAACAAAAAA",
+              "key": "FFcLUrj2DNVhHsxGuDp6YOUbfG0P_4b_oEJiu8t2TbisJTb_Lg8cFuE6HCtGYRiA"
+            }
+          ]
+        }
+      },
+      {
+        "from": "bob",
+        "author_id": "1002",
+        "content": {
+          "v": 3,
+          "text": "Et du mien aussi : fin de l'échange. 🔐",
+          "files": [],
+          "id": "Jie5n9iwlCE-6py4FPxaHA",
+          "sent_at": 1900000340000
+        },
+        "content_key": "718d294f62538d4bacba370123f2a62580b0aac79526997a236fd94932739a8d",
+        "nonce": "479769dfd0644b4befac2988",
+        "sealed": {
+          "v": 3,
+          "ciphertext": "nlto6RO5611ONvHP9AMi6RHHPQja2WvQEaHrNfNf4-fD_qCo8Wpz4jVku3k7T-uE7-YYY9c8PTrbgfeKh3CMQRTQkQDS5ZqgEp4xjZw4ODZH7BqHBVazUIqso_JQY71gflthtS4Jmf7DTiOJ8cJBTWmHJKpVIk67GKbhz6Ll_nhtCbE_z7YlBX_lzqY",
+          "nonce": "R5dp39BkS0vvrCmI",
+          "sender_key_id": "6b1d8e5447a62355",
+          "sender_device_id": "7c3854401de2a61a",
+          "keys": [
+            {
+              "device_id": "99b0172c772260a3",
+              "header": "AwB8OFRAHeKmGpmwFyx3ImCjBLVAUUFTgSTpAh5B_I-pXzd5zwn1J07VAQuotiOQC3_D3QrpUYcO7igT0ClIe5vKT97RlKpY1osjLLpufDYaqnwAAAABAAAAAA",
+              "key": "u7LMo2YpebWxOSQPmAKC9LnjG1JYYwUaxKMbNDEUkyFBvdPO-qhuc_c4uL09Plka"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -179,6 +179,8 @@ pub fn event_gate(event: &str) -> EventGate {
         | "WHITEBOARD_PRESENCE"
         | "WHITEBOARD_REJECTED"
         | "E2EE_KEY_UPDATE"
+        | crate::e2ee_devices::E2EE_DEVICES_UPDATE
+        | crate::e2ee_devices::E2EE_PREKEYS_LOW
         | "APPLICATION_COMMANDS_UPDATE"
         | "GUILD_AUTOMATIONS_UPDATE"
         | "SYSTEM_CARD_UPDATE"
@@ -1039,6 +1041,8 @@ mod tests {
         crate::activity::ACTIVITY_CHANNEL_UPDATE,
         crate::activity::GUILD_ACTIVITY_STATS_UPDATE,
         "E2EE_KEY_UPDATE",
+        crate::e2ee_devices::E2EE_DEVICES_UPDATE,
+        crate::e2ee_devices::E2EE_PREKEYS_LOW,
         "APPLICATION_COMMANDS_UPDATE",
         "GUILD_AUTOMATIONS_UPDATE",
         crate::notices::SYSTEM_CARD_UPDATE,
@@ -1073,6 +1077,8 @@ mod tests {
             crate::gateway::VOICE_MODE_UPDATE,
             crate::gateway::VOICE_WHISPER_UPDATE,
             crate::e2ee::E2EE_KEY_UPDATE,
+            crate::e2ee_devices::E2EE_DEVICES_UPDATE,
+            crate::e2ee_devices::E2EE_PREKEYS_LOW,
             crate::interaction::INTERACTION_CREATE,
             APPLICATION_COMMANDS_UPDATE,
             crate::automation::GUILD_AUTOMATIONS_UPDATE,
@@ -1111,6 +1117,8 @@ mod tests {
             crate::summaries::FRIEND_ONLINE,
             crate::summaries::ONLINE_ALERTS_UPDATE,
             crate::chess_review::CHESS_REVIEW_UPDATE,
+            crate::e2ee_devices::E2EE_DEVICES_UPDATE,
+            crate::e2ee_devices::E2EE_PREKEYS_LOW,
         ] {
             assert!(!admits(private, Intents::all()), "{private}");
         }

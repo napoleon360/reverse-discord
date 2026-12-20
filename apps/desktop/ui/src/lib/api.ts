@@ -54,7 +54,16 @@ export type DmChannel = {
   is_system_dm?: boolean;
 };
 
-export type SealedPayload = { ciphertext: string; nonce: string; sender_key_id: string };
+export type SealedKeyEntry = { device_id: string; header: string; key: string };
+
+export type SealedPayload = {
+  ciphertext: string;
+  nonce: string;
+  sender_key_id: string;
+  v?: 3;
+  sender_device_id?: string;
+  keys?: SealedKeyEntry[];
+};
 
 export type ThreadInfo = {
   id: Id;

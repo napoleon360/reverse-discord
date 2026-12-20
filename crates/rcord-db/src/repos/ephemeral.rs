@@ -67,7 +67,7 @@ async fn vanish_dm_messages(
     let mut touched: Vec<i64> = Vec::new();
     for (id, dm_id) in &rows {
         let message_id = MessageId::from_u64(*id as u64);
-        sqlx::query("UPDATE dm_messages SET deleted = 1, pinned = 0, content = '', ciphertext = NULL, nonce = NULL, sender_key_id = NULL WHERE id = ?")
+        sqlx::query("UPDATE dm_messages SET deleted = 1, pinned = 0, content = '', ciphertext = NULL, nonce = NULL, sender_key_id = NULL, e2ee_envelope = NULL WHERE id = ?")
             .bind(id)
             .execute(&mut **tx)
             .await?;

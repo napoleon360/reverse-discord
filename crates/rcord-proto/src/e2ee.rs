@@ -1,3 +1,4 @@
+use crate::e2ee_devices::{validated_device_keys, DeviceKeyEntry, DeviceKeysIssue};
 use crate::ids::{ChannelId, UserId};
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +17,7 @@ pub const E2EE_CURVE: &str = "P-256";
 pub const E2EE_COORDINATE_BYTES: usize = 32;
 pub const E2EE_NONCE_BYTES: usize = 12;
 pub const E2EE_TAG_BYTES: usize = 16;
-pub const E2EE_CIPHERTEXT_MAX_CHARS: usize = 32_768;
+pub const E2EE_CIPHERTEXT_MAX_CHARS: usize = 65_536;
 pub const E2EE_KEY_ID_CHARS: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,18 +34,30 @@ pub struct E2eeKey {
     pub public_key_jwk: PublicKeyJwk,
     pub key_id: String,
     pub updated_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing_key_jwk: Option<PublicKeyJwk>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing_key_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PublishKeyRequest {
     pub public_key_jwk: serde_json::Value,
+    #[serde(default)]
+    pub signing_key_jwk: Option<serde_json::Value>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EncryptedPayload {
     pub ciphertext: String,
     pub nonce: String,
     pub sender_key_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keys: Option<Vec<DeviceKeyEntry>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +103,7 @@ pub enum PayloadIssue {
     Ciphertext,
     Nonce,
     KeyId,
+    Devices(DeviceKeysIssue),
 }
 
 impl PayloadIssue {
@@ -98,6 +112,7 @@ impl PayloadIssue {
             Self::Ciphertext => "ciphertext must be base64url and carry its authentication tag",
             Self::Nonce => "nonce must be 12 bytes in base64url",
             Self::KeyId => "sender_key_id must be 16 lowercase hexadecimal characters",
+            Self::Devices(issue) => issue.message(),
         }
     }
 }
@@ -224,7 +239,12 @@ pub fn validated_payload(payload: &EncryptedPayload) -> Result<(), PayloadIssue>
     if !is_key_id(&payload.sender_key_id) {
         return Err(PayloadIssue::KeyId);
     }
-    Ok(())
+    validated_device_keys(
+        payload.v,
+        payload.sender_device_id.as_deref(),
+        payload.keys.as_deref(),
+    )
+    .map_err(PayloadIssue::Devices)
 }
 
 #[cfg(test)]
@@ -289,6 +309,7 @@ mod tests {
             ciphertext: encode_base64url(&[7u8; 40]),
             nonce: encode_base64url(&[1u8; 12]),
             sender_key_id: "0123456789abcdef".into(),
+            ..EncryptedPayload::default()
         };
         assert_eq!(validated_payload(&valid), Ok(()));
         let tagless = EncryptedPayload {
@@ -311,5 +332,86 @@ mod tests {
             ..valid
         };
         assert_eq!(validated_payload(&key), Err(PayloadIssue::KeyId));
+    }
+
+    fn worst_case_content() -> String {
+        let file = |index: u64| {
+            format!(
+                "{{\"id\":\"{}\",\"key\":\"{}\",\"iv\":\"{}\",\"name\":\"{}\",\"type\":\"{}\",\"size\":1099511627776,\"digest\":\"{}\",\"spoiler\":true,\"format\":2,\"fid\":\"{}\",\"chunk\":4194304}}",
+                18_446_744_073_709_551_000u64 + index,
+                encode_base64url(&[0u8; 32]),
+                encode_base64url(&[0u8; 12]),
+                "\\ud800".repeat(120),
+                "\\u0001".repeat(100),
+                encode_base64url(&[0u8; 32]),
+                encode_base64url(&[0u8; 16]),
+            )
+        };
+        let files: Vec<String> = (0..10).map(file).collect();
+        format!(
+            "{{\"v\":3,\"text\":\"{}\",\"files\":[{}],\"id\":\"{}\",\"sent_at\":99999999999999}}",
+            "\\u0001".repeat(4_000),
+            files.join(","),
+            encode_base64url(&[0u8; 16]),
+        )
+    }
+
+    #[test]
+    fn the_largest_version_3_message_fits_with_ten_recipient_devices() {
+        use crate::e2ee_devices::{
+            E2EE_DEVICE_KEYS_MAX, E2EE_PREKEY_HEADER_BYTES, E2EE_WRAPPED_KEY_BYTES,
+        };
+        let content = worst_case_content();
+        assert!(content.len() > 39_000, "{}", content.len());
+        let sealed = vec![9u8; content.len() + E2EE_TAG_BYTES];
+        let ciphertext = encode_base64url(&sealed);
+        assert!(
+            ciphertext.len() <= E2EE_CIPHERTEXT_MAX_CHARS,
+            "{}",
+            ciphertext.len()
+        );
+        assert!(
+            ciphertext.len() > 32_768,
+            "the former limit did not hold: {}",
+            ciphertext.len()
+        );
+        let sender = "0123456789abcdef";
+        let keys: Vec<DeviceKeyEntry> = (0..E2EE_DEVICE_KEYS_MAX as u64)
+            .map(|index| {
+                let device = format!("{index:016x}");
+                let mut header = vec![3u8, 1];
+                header.extend_from_slice(&[0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]);
+                header.extend_from_slice(&index.to_be_bytes());
+                let mut point = vec![4u8];
+                point.extend_from_slice(&[7u8; 64]);
+                header.extend_from_slice(&point);
+                header.extend_from_slice(&1u32.to_be_bytes());
+                header.extend_from_slice(&2u32.to_be_bytes());
+                header.extend_from_slice(&point);
+                header.extend_from_slice(&3u32.to_be_bytes());
+                header.extend_from_slice(&4u32.to_be_bytes());
+                assert_eq!(header.len(), E2EE_PREKEY_HEADER_BYTES);
+                DeviceKeyEntry {
+                    device_id: device,
+                    header: encode_base64url(&header),
+                    key: encode_base64url(&[1u8; E2EE_WRAPPED_KEY_BYTES]),
+                }
+            })
+            .collect();
+        let payload = EncryptedPayload {
+            ciphertext,
+            nonce: encode_base64url(&[1u8; 12]),
+            sender_key_id: sender.into(),
+            v: Some(3),
+            sender_device_id: Some(sender.into()),
+            keys: Some(keys),
+        };
+        assert_eq!(validated_payload(&payload), Ok(()));
+        let body = serde_json::to_string(&payload).expect("json");
+        assert!(
+            body.len() < E2EE_CIPHERTEXT_MAX_CHARS + 4_096,
+            "{}",
+            body.len()
+        );
     }
 }

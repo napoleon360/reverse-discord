@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 const LIST_LIMIT: i64 = 200;
 const MESSAGE_COLUMNS: &str =
-    "id, dm_id, author_id, content, edited, reply_to_id, pinned, mention_everyone, embeds_suppressed, silent, expires_at, ciphertext, nonce, sender_key_id, system_notice_kind, group_event";
+    "id, dm_id, author_id, content, edited, reply_to_id, pinned, mention_everyone, embeds_suppressed, silent, expires_at, CASE WHEN ciphertext IS NULL OR nonce IS NULL OR sender_key_id IS NULL THEN NULL ELSE json_patch(json_object('ciphertext', ciphertext, 'nonce', nonce, 'sender_key_id', sender_key_id), COALESCE(e2ee_envelope, '{}')) END, system_notice_kind, group_event";
 
 type DmRow = (
     i64,
@@ -81,8 +81,6 @@ pub(crate) type DmMessageRow = (
     Option<String>,
     Option<String>,
     Option<String>,
-    Option<String>,
-    Option<String>,
 );
 
 pub struct NewDmMessage<'a> {
@@ -118,6 +116,16 @@ fn map_recipient(row: RecipientRow) -> (i64, User) {
     (dm_id, user)
 }
 
+fn envelope_of(sealed: &EncryptedPayload) -> Option<String> {
+    match (sealed.v, &sealed.sender_device_id, &sealed.keys) {
+        (Some(version), Some(device), Some(keys)) => Some(
+            serde_json::json!({ "v": version, "sender_device_id": device, "keys": keys })
+                .to_string(),
+        ),
+        _ => None,
+    }
+}
+
 pub(crate) fn map_message(row: DmMessageRow) -> DmMessage {
     let (
         id,
@@ -131,20 +139,13 @@ pub(crate) fn map_message(row: DmMessageRow) -> DmMessage {
         embeds_suppressed,
         silent,
         expires_at,
-        ciphertext,
-        nonce,
-        sender_key_id,
+        sealed,
         system_notice_kind,
         group_event,
     ) = row;
-    let encrypted = match (ciphertext, nonce, sender_key_id) {
-        (Some(ciphertext), Some(nonce), Some(sender_key_id)) => Some(Box::new(EncryptedPayload {
-            ciphertext,
-            nonce,
-            sender_key_id,
-        })),
-        _ => None,
-    };
+    let encrypted = sealed
+        .and_then(|json| serde_json::from_str::<EncryptedPayload>(&json).ok())
+        .map(Box::new);
     DmMessage {
         edited: edited != 0,
         reply_to: reply_to.map(|id| MessageId::from_u64(id as u64)),
@@ -713,8 +714,8 @@ pub async fn create_rich_message(
     let message = draft.message;
     let mut tx = begin_immediate(pool).await?;
     sqlx::query(
-        "INSERT INTO dm_messages (id, dm_id, author_id, content, reply_to_id, mention_everyone, silent, expires_at, ciphertext, nonce, sender_key_id, system_notice_kind)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO dm_messages (id, dm_id, author_id, content, reply_to_id, mention_everyone, silent, expires_at, ciphertext, nonce, sender_key_id, system_notice_kind, e2ee_envelope)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(message.id.as_u64() as i64)
     .bind(message.dm_id.as_u64() as i64)
@@ -728,6 +729,7 @@ pub async fn create_rich_message(
     .bind(message.encrypted.as_ref().map(|sealed| sealed.nonce.as_str()))
     .bind(message.encrypted.as_ref().map(|sealed| sealed.sender_key_id.as_str()))
     .bind(message.system_notice_kind.map(SystemNoticeKind::as_str))
+    .bind(message.encrypted.as_deref().and_then(envelope_of))
     .execute(&mut *tx)
     .await?;
     replace_mentions(&mut tx, message).await?;
@@ -914,7 +916,7 @@ pub async fn soft_delete_message(
 ) -> sqlx::Result<Vec<String>> {
     let mut tx = begin_immediate(pool).await?;
     sqlx::query(
-        "UPDATE dm_messages SET deleted = 1, pinned = 0, ciphertext = NULL, nonce = NULL, sender_key_id = NULL
+        "UPDATE dm_messages SET deleted = 1, pinned = 0, ciphertext = NULL, nonce = NULL, sender_key_id = NULL, e2ee_envelope = NULL
          WHERE id = ?",
     )
         .bind(message.id.as_u64() as i64)

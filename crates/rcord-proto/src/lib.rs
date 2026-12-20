@@ -14,6 +14,7 @@ pub mod chess_review;
 pub mod connections;
 pub mod discovery;
 pub mod e2ee;
+pub mod e2ee_devices;
 pub mod embed;
 pub mod emoji;
 pub mod error;

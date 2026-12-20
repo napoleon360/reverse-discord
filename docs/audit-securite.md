@@ -751,6 +751,7 @@ Les vulnérabilités sont classées de la plus grave à la moins grave. Les chem
 - **Impact réel** : une compromission ponctuelle devient permanente.
 - **Piste de correction structurelle** : copie non extractible pour `deriveBits`, copie enveloppée seulement pour l'export ; à terme, clés éphémères (pré-clés ou ratchet) ; PBKDF2 à au moins 600 000 itérations (recommandation OWASP 2023) ou Argon2id, plancher d'itérations à l'import. Risque de régression : fichiers de récupération existants (accepter l'ancien nombre en lecture, réécrire avec le nouveau).
 - **Statut** : confirmé par lecture du code ; limite documentée : partielle.
+- **Remédiation (J59b, 20 décembre 2026)** : l’identité (ECDH P-256 d’échange et ECDSA P-256 de signature) est créée extractible une seule fois, enveloppée par la phrase de récupération (PBKDF2-SHA256, 600 000 itérations, plancher vérifié à l’import par `unwrapIdentity` et `importKeyring`), puis réimportée non extractible ; sans phrase, l’interface prévient que l’identité ne pourra pas être récupérée. Chaque appareil a sa propre clé ECDH non extractible, signée dans une liste d’appareils. Les messages passent par X3DH puis Double Ratchet par paire d’appareils (`apps/desktop/ui/src/lib/e2ee.ts`, `secretEngine.ts`) : une clé volée à un instant ne déchiffre ni les messages antérieurs ni, après un aller-retour, les suivants. Changer la phrase exige l’ancienne (`changeIdentityPassphrase`). Preuves : `tests/j59b.test.ts` et `tests/j59b-sessions.test.ts`. Limite restante : un script injecté dans l’origine peut encore utiliser les clés non extractibles tant qu’il s’exécute, sans pouvoir les exporter.
 
 ### SEC-045 — Des raccourcis globaux sur touches nues peuvent être imposés à l'application de bureau
 
@@ -795,6 +796,7 @@ Ces points n'offrent pas d'exploitation réaliste dans le modèle de menace (acc
 - **Impact réel** : fuite partielle du contenu (codes d'invitation, emojis), contraire à la bannière « le serveur ne voit que du texte chiffré ».
 - **Piste de correction** : dans une conversation secrète, carte d'invitation au clic seulement et emojis personnalisés depuis un cache local, sinon `:nom:`.
 - **Statut** : confirmé par lecture du code ; limite documentée : non.
+- **Atténuation (J58-fix-a, contrôlée de nouveau en J59b)** : dans une conversation secrète, aucune carte d’invitation ni requête `GET /invites/{code}`, et `<:nom:id>` s’affiche en texte `:nom:` sans requête d’image (`tests/j58fixa.test.ts`). Le scénario Chrome de J59b relève zéro requête `/api/v1/invites/` pendant un échange v3 contenant un lien d’invitation. Le chargement de la carte au clic et le cache local d’emojis suggérés ici ne sont pas faits : la vue secrète reste plus stricte. Reste ouvert : dans le client web, le premier bloc de code affiché charge le module commun `CodeBlock` (requête sans contenu, dont l’instant peut suivre l’arrivée d’un message, `docs/parite/correctifs-j58-fix-a.md`, ligne 1.10).
 
 ### SEC-049 — Un message non chiffré ou rejoué s'affiche sans distinction dans une conversation secrète
 
@@ -805,6 +807,7 @@ Ces points n'offrent pas d'exploitation réaliste dans le modèle de menace (acc
 - **Impact réel** : falsification et rejeu indétectables par l'utilisateur face à un hébergeur malveillant.
 - **Piste de correction** : refuser ou marquer « non chiffré » tout message sans `encrypted` (hors notices système typées) ; compteur par expéditeur dans le clair chiffré ou identifiant client dans l'AAD, avec détection des doublons.
 - **Statut** : confirmé par lecture du code ; limite documentée : non.
+- **Remédiation (J59b, 20 décembre 2026)** : l’en-tête de chaque clé enveloppée (`dh_pub`, `n`, `pn`, appareil) entre dans les données associées, et le contenu v3 porte un identifiant aléatoire et sa date d’envoi. Le client garde dans IndexedDB l’empreinte de chaque entrée déjà ouverte et la vérifie avant tout déchiffrement : un ancien chiffré recopié sous un nouvel identifiant, même avec un en-tête de pré-clé, est refusé (« Message rejoué refusé »). L’expéditeur doit figurer dans la liste signée de l’auteur. Preuves : `tests/j59b-sessions.test.ts` (rejeu, bit inversé, mauvais auteur). Le marquage « Non chiffré » d’un message sans enveloppe date de J47e.
 
 ### SEC-050 — Un thème CSS importé peut dessiner une fausse invite
 

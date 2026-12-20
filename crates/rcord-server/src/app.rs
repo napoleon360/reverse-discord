@@ -349,6 +349,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::onboarding::routes())
         .merge(api::automations::routes())
         .merge(api::e2ee::routes())
+        .merge(api::e2ee_devices::routes())
         .merge(api::watch::routes())
         .merge(api::stage::routes())
         .merge(api::templates::routes())

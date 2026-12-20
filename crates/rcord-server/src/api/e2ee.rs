@@ -37,16 +37,32 @@ pub fn key_id(jwk: &PublicKeyJwk) -> Option<String> {
     Some(hex::encode(&digest[..8]))
 }
 
-fn presented(stored: StoredKey) -> AppResult<E2eeKey> {
-    let public_key_jwk: PublicKeyJwk = serde_json::from_str(&stored.public_key_jwk)
-        .map_err(|error| AppError::Anyhow(error.into()))?;
-    let key_id = key_id(&public_key_jwk)
+pub(crate) fn stored_jwk(text: &str) -> AppResult<(PublicKeyJwk, String)> {
+    let jwk: PublicKeyJwk =
+        serde_json::from_str(text).map_err(|error| AppError::Anyhow(error.into()))?;
+    let id = key_id(&jwk)
         .ok_or_else(|| AppError::Anyhow(anyhow::anyhow!("stored e2ee key is malformed")))?;
+    Ok((jwk, id))
+}
+
+fn presented(stored: StoredKey) -> AppResult<E2eeKey> {
+    let (public_key_jwk, key_id) = stored_jwk(&stored.public_key_jwk)?;
+    let signing = stored
+        .signing_key_jwk
+        .as_deref()
+        .map(stored_jwk)
+        .transpose()?;
+    let (signing_key_jwk, signing_key_id) = match signing {
+        Some((jwk, id)) => (Some(jwk), Some(id)),
+        None => (None, None),
+    };
     Ok(E2eeKey {
         user_id: stored.user_id,
         public_key_jwk,
         key_id,
         updated_at: stored.updated_at,
+        signing_key_jwk,
+        signing_key_id,
     })
 }
 
@@ -99,14 +115,46 @@ pub async fn publish(
     let jwk = validated_public_jwk(&body.public_key_jwk)
         .map_err(|issue| AppError::BadRequest(issue.message()))?;
     let canonical = serde_json::to_string(&jwk).map_err(|error| AppError::Anyhow(error.into()))?;
-    let replacing = e2ee_keys::get(&state.db.pool, user.id)
-        .await?
-        .is_some_and(|stored| stored.public_key_jwk != canonical);
+    let signing = body
+        .signing_key_jwk
+        .as_ref()
+        .map(|value| {
+            validated_public_jwk(value).map_err(|issue| {
+                AppError::BadRequest(issue.message().replace("public_key_jwk", "signing_key_jwk"))
+            })
+        })
+        .transpose()?;
+    if signing
+        .as_ref()
+        .is_some_and(|signing| signing.x == jwk.x && signing.y == jwk.y)
+    {
+        return Err(AppError::BadRequest(
+            "signing_key_jwk must differ from public_key_jwk".into(),
+        ));
+    }
+    let signing_canonical = signing
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|error| AppError::Anyhow(error.into()))?;
+    let previous = e2ee_keys::get(&state.db.pool, user.id).await?;
+    let kept = e2ee_keys::kept_signing(previous.as_ref(), &canonical, signing_canonical.as_deref())
+        .map(str::to_string);
+    let replacing = previous
+        .as_ref()
+        .is_some_and(|stored| stored.public_key_jwk != canonical || stored.signing_key_jwk != kept);
     if replacing {
         crate::hardening::require_sudo(&user)?;
     }
     let now = crate::api::messages::now_secs();
-    let outcome = e2ee_keys::publish(&state.db.pool, user.id, &canonical, now).await?;
+    let outcome = e2ee_keys::publish(
+        &state.db.pool,
+        user.id,
+        &canonical,
+        signing_canonical.as_deref(),
+        now,
+    )
+    .await?;
     let key = current_key(&state, user.id)
         .await?
         .ok_or(AppError::NotFound)?;
@@ -127,23 +175,44 @@ pub async fn peer_key(
     user: AuthUser,
     Path(user_id): Path<u64>,
 ) -> AppResult<Json<E2eeKey>> {
-    state.throttle(
-        &format!("e2ee-lookup:{}", user.id),
-        LOOKUP_LIMIT,
-        LOOKUP_WINDOW,
-    )?;
+    lookup_throttle(&state, user.id)?;
     let target = UserId::from_u64(user_id);
-    let shares_secret = e2ee_keys::secret_partners(&state.db.pool, user.id)
-        .await?
-        .iter()
-        .any(|partner| partner.user_id == target);
-    if !shares_secret && !users::profile_visible(&state.db.pool, user.id, target).await? {
+    if !key_visible(&state, user.id, target).await? {
         return Err(AppError::NotFound);
     }
     current_key(&state, target)
         .await?
         .map(Json)
         .ok_or(AppError::NotFound)
+}
+
+pub(crate) async fn shares_secret(
+    state: &AppState,
+    viewer: UserId,
+    target: UserId,
+) -> AppResult<bool> {
+    Ok(e2ee_keys::secret_partners(&state.db.pool, viewer)
+        .await?
+        .iter()
+        .any(|partner| partner.user_id == target))
+}
+
+pub(crate) async fn key_visible(
+    state: &AppState,
+    viewer: UserId,
+    target: UserId,
+) -> AppResult<bool> {
+    Ok(viewer == target
+        || shares_secret(state, viewer, target).await?
+        || users::profile_visible(&state.db.pool, viewer, target).await?)
+}
+
+pub(crate) fn lookup_throttle(state: &AppState, user_id: UserId) -> AppResult<()> {
+    state.throttle(
+        &format!("e2ee-lookup:{user_id}"),
+        LOOKUP_LIMIT,
+        LOOKUP_WINDOW,
+    )
 }
 
 pub async fn open_secret(

@@ -122,10 +122,10 @@ async fn migration_0046_keeps_rules_and_files_and_widens_the_automod_triggers() 
         .await
         .expect("migration 0046 on a 0045 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 66);
+    assert_eq!(crate::pool::latest_migration(), 67);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        66
+        67
     );
     let kept = rules::list(pool, GUILD).await.expect("rules");
     assert_eq!(kept.len(), 1);
@@ -164,7 +164,7 @@ async fn migration_0046_keeps_rules_and_files_and_widens_the_automod_triggers() 
     assert!(
         backups
             .iter()
-            .any(|name| name.starts_with("pre-migration-0045-to-0066-")),
+            .any(|name| name.starts_with("pre-migration-0045-to-0067-")),
         "{backups:?}"
     );
     db.pool.close().await;
@@ -464,6 +464,7 @@ async fn sealed_files_only_join_sealed_messages_and_plain_files_only_plain_ones(
         ciphertext: "A".repeat(40),
         nonce: "AAAAAAAAAAAAAAAA".into(),
         sender_key_id: "0123456789abcdef".into(),
+        ..EncryptedPayload::default()
     };
     let secret = |id: u64| DmMessage {
         encrypted: Some(Box::new(sealed.clone())),

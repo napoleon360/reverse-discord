@@ -99,6 +99,7 @@ fn sealed(seed: u8) -> EncryptedPayload {
         ciphertext: rcord_proto::e2ee::encode_base64url(&[seed; 48]),
         nonce: rcord_proto::e2ee::encode_base64url(&[seed.wrapping_add(1); 12]),
         sender_key_id: "00112233445566aa".into(),
+        ..EncryptedPayload::default()
     }
 }
 
@@ -117,10 +118,10 @@ async fn migration_0029_keeps_plain_history_searchable_and_adds_the_secret_colum
     let directory = scratch("migration");
     let db = migrated_from_0028(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 66);
+    assert_eq!(crate::pool::latest_migration(), 67);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        66
+        67
     );
     let copies: Vec<String> = std::fs::read_dir(directory.join("backups"))
         .map(|entries| {
@@ -133,7 +134,7 @@ async fn migration_0029_keeps_plain_history_searchable_and_adds_the_secret_colum
     assert!(
         copies
             .iter()
-            .any(|name| name.starts_with("pre-migration-0028-to-0066-")),
+            .any(|name| name.starts_with("pre-migration-0028-to-0067-")),
         "{copies:?}"
     );
     assert_eq!(
@@ -303,13 +304,13 @@ async fn public_keys_are_published_replaced_listed_and_forgotten() {
     let first = r#"{"kty":"EC","crv":"P-256","x":"a","y":"b"}"#;
     let second = r#"{"kty":"EC","crv":"P-256","x":"c","y":"d"}"#;
     assert_eq!(
-        e2ee_keys::publish(pool, ALICE, first, 10)
+        e2ee_keys::publish(pool, ALICE, first, None, 10)
             .await
             .expect("first"),
         PublishOutcome::Created
     );
     assert_eq!(
-        e2ee_keys::publish(pool, ALICE, first, 20)
+        e2ee_keys::publish(pool, ALICE, first, None, 20)
             .await
             .expect("same"),
         PublishOutcome::Unchanged
@@ -323,7 +324,7 @@ async fn public_keys_are_published_replaced_listed_and_forgotten() {
         (first, 10)
     );
     assert_eq!(
-        e2ee_keys::publish(pool, ALICE, second, 30)
+        e2ee_keys::publish(pool, ALICE, second, None, 30)
             .await
             .expect("second"),
         PublishOutcome::Replaced

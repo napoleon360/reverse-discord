@@ -3,15 +3,19 @@ import { ApiError, UPLOAD_MAX_BYTES, absoluteUrl, request, uploadFile } from "./
 import type { Attachment, DmChannel, DmMessage, Id, SealedPayload, SendOptions, UploadHandle } from "./api";
 import { saveBlob } from "./download";
 import { SEALED_BROKEN, SealedReader, sealedLength } from "./chunkCrypto";
+import * as kit from "./e2ee";
 import {
   SECRET_FILE_TAG_BYTES,
   SECRET_TYPE_MAX_CHARS,
   associatedData,
+  changeIdentityPassphrase,
+  createIdentityKeys,
   decodeBase64url,
   deriveConversationKey,
+  deviceFingerprint,
   envelopeData,
   exportKeyring,
-  generateIdentity,
+  identitySafetyCode,
   importKeyring,
   importRecovery,
   inlineMedia,
@@ -19,32 +23,72 @@ import {
   mergeTrust,
   openFile,
   openText,
+  privateJwkOf,
   publicJwkOf,
   readBackupFile,
   readEnvelope,
+  readSealedV3,
   safeFileName,
   safetyCode,
-  sealEnvelope,
   sealFile,
-  sealText,
+  sealIdentity,
+  unwrapIdentity,
+  upgradeIdentity,
+  wrapIdentity,
 } from "./e2ee";
-import type { Identity, PublicJwk, SafetyCode, SecretFile } from "./e2ee";
+import type {
+  DeviceList,
+  Identity,
+  IdentitySecrets,
+  PrekeyBundle,
+  PrivateJwk,
+  PublicJwk,
+  SafetyCode,
+  SecretFile,
+  SignedDeviceList,
+  SigningIdentity,
+} from "./e2ee";
 import {
   allPeerKeys,
   allTrust,
   importPeerKey,
   importTrust,
-  loadIdentity,
+  loadKeys,
   peerKeys,
   peerTrust,
   rememberPeerKey,
-  saveIdentity,
+  saveKeys,
   trustPeerKey,
 } from "./e2eeVault";
-import type { KnownPeerKey } from "./e2eeVault";
+import type { LocalKeys } from "./e2eeVault";
+import {
+  DeviceLimitError,
+  DeviceRevokedError,
+  dropSent,
+  forgetMessages,
+  maintainPrekeys,
+  openV3,
+  ownList,
+  pruneSessions,
+  recordSent,
+  removeDevice,
+  sealV3,
+  setUpDevice,
+  verifiedList,
+} from "./secretEngine";
+import type { Engine, OwnDeviceRecord, PrekeyUpload, ServerList, ServerStock, V3Api } from "./secretEngine";
+import { browserLock, browserStore } from "./secretStore";
 import { onDispatch } from "./panels";
-import { peerKeyChanged, secretSendBlock } from "./secretGate";
-import type { SecretVaultStatus } from "./secretGate";
+import {
+  adoptedTrust,
+  describeV3,
+  deviceAlert,
+  deviceChanges,
+  identityChanged,
+  secretSendBlock,
+  v3Placeholder,
+} from "./secretGate";
+import type { PeerTrust, SecretVaultStatus } from "./secretGate";
 import { app, uploadLimit } from "./store";
 import { adoptDirectMessage, showDmChannel } from "./dmActions";
 import type { UploadOutcome, UploadTask } from "./store";
@@ -52,19 +96,37 @@ import { displayName, formatBytes } from "./format";
 
 export type VaultStatus = SecretVaultStatus;
 
+export type DeviceView = { id: string; fingerprint: string; addedAt: number; current: boolean; fresh: boolean };
+
 export type SecretState = {
   status: VaultStatus;
   keyId: string | null;
+  signingKeyId: string | null;
+  deviceId: string | null;
+  protectedKeys: boolean;
+  devices: DeviceView[];
   error: string | null;
   changed: Record<Id, boolean>;
   verified: Record<Id, boolean>;
+  forward: Record<Id, boolean>;
+  deviceAlerts: Record<Id, string | null>;
+  peerDevices: Record<Id, DeviceView[]>;
 };
 
 export type OpenedFile = { url: string; inline: string | null; release: () => void };
 
 export type RestoreOutcome = { error: string | null; peers: number; trusted: number };
 
-type ServerKey = { user_id: Id; public_key_jwk: PublicJwk; key_id: string; updated_at: number };
+type ServerKey = {
+  user_id: Id;
+  public_key_jwk: PublicJwk;
+  key_id: string;
+  updated_at: number;
+  signing_key_jwk?: PublicJwk;
+  signing_key_id?: string;
+};
+
+type PeerKey = { keyId: string; publicJwk: PublicJwk; signingJwk: PublicJwk | null; signingKeyId: string | null };
 
 type Opened = { text: string; files: SecretFile[] };
 
@@ -76,22 +138,61 @@ export const DECRYPTING = "🔒 Déchiffrement…";
 export const secretState = writable<SecretState>({
   status: "loading",
   keyId: null,
+  signingKeyId: null,
+  deviceId: null,
+  protectedKeys: false,
+  devices: [],
   error: null,
   changed: {},
   verified: {},
+  forward: {},
+  deviceAlerts: {},
+  peerDevices: {},
 });
 export const plaintexts = writable<Record<Id, string | null>>({});
 export const secretFiles = writable<Record<Id, SecretFile[]>>({});
 
-let identity: Identity | null = null;
+let keys: LocalKeys | null = null;
+let device: OwnDeviceRecord | null = null;
 let owner: Id | null = null;
 let preparing: Promise<VaultStatus> | null = null;
+let engineCache: Engine | null = null;
 const conversationKeys = new Map<string, Promise<CryptoKey>>();
-const currentPeerKeys = new Map<Id, Promise<KnownPeerKey | null>>();
+const currentPeerKeys = new Map<Id, Promise<PeerKey | null>>();
+const peerLists = new Map<Id, Promise<DeviceList | null>>();
 const safetyCodes = new Map<string, Promise<SafetyCode>>();
 const attempted = new Set<Id>();
+const failedV3 = new Set<Id>();
 const sealedUploads = new Map<Id, Omit<SecretFile, "id">>();
 const blobs = new Map<string, Promise<BlobEntry>>();
+
+const v3Api: V3Api = {
+  ownList: () => optional(request<ServerList | null>("GET", "/users/@me/e2ee-devices")),
+  peerList: (userId) => optional(request<ServerList | null>("GET", `/users/${userId}/e2ee-devices`)),
+  publishList: (signed: SignedDeviceList) => request<ServerList>("PUT", "/users/@me/e2ee-devices", signed),
+  stock: (deviceId) => optional(request<ServerStock>("GET", `/users/@me/e2ee-devices/${deviceId}/prekeys`)),
+  publishPrekeys: (deviceId, body: PrekeyUpload) => request<ServerStock>("PUT", `/users/@me/e2ee-devices/${deviceId}/prekeys`, body),
+  claim: (userId, deviceIds) =>
+    request<{ bundles: PrekeyBundle[]; missing: string[] }>("POST", `/users/${userId}/e2ee-bundles`, { device_ids: deviceIds }),
+};
+
+async function optional<T>(pending: Promise<T | null>): Promise<T | null> {
+  try {
+    return await pending;
+  } catch (failure) {
+    if (failure instanceof ApiError && failure.status === 404) {
+      return null;
+    }
+    throw failure;
+  }
+}
+
+function engineFor(user: Id): Engine {
+  if (engineCache === null || engineCache.userId !== user) {
+    engineCache = { kit, store: browserStore, api: v3Api, userId: user, lock: browserLock(user), now: () => Date.now() };
+  }
+  return engineCache;
+}
 
 function patchState(change: Partial<SecretState>): void {
   secretState.update((state) => ({ ...state, ...change }));
@@ -101,6 +202,9 @@ function describe(failure: unknown): string {
   if (failure instanceof ApiError && failure.status === 413) {
     return "Fichier trop volumineux pour l'instance ou pour votre quota.";
   }
+  if (failure instanceof ApiError && failure.status === 429) {
+    return "Trop de demandes de clés en peu de temps : patientez quelques minutes puis réessayez.";
+  }
   return failure instanceof Error ? failure.message : "Opération impossible.";
 }
 
@@ -108,24 +212,36 @@ function selfId(): Id | null {
   return get(app).user?.id ?? null;
 }
 
-async function serverKey(path: string): Promise<ServerKey | null> {
-  try {
-    const key = await request<ServerKey | null>("GET", path);
-    if (key === null) {
-      return null;
-    }
-    const jwk = publicJwkOf(key.public_key_jwk);
-    return jwk === null ? null : { ...key, public_key_jwk: jwk };
-  } catch (failure) {
-    if (failure instanceof ApiError && failure.status === 404) {
-      return null;
-    }
-    throw failure;
-  }
+function deviceViews(list: DeviceList, current: string | null, known: string[] | undefined): DeviceView[] {
+  return list.devices.map((entry) => ({
+    id: entry.id,
+    fingerprint: deviceFingerprint(entry.id),
+    addedAt: entry.added_at,
+    current: entry.id === current,
+    fresh: known !== undefined && !known.includes(entry.id),
+  }));
 }
 
-async function publish(own: Identity): Promise<void> {
-  await request<ServerKey>("PUT", "/users/@me/e2ee-key", { public_key_jwk: own.publicJwk });
+async function serverKey(path: string): Promise<ServerKey | null> {
+  const key = await optional(request<ServerKey | null>("GET", path));
+  if (key === null) {
+    return null;
+  }
+  const jwk = publicJwkOf(key.public_key_jwk);
+  if (jwk === null) {
+    return null;
+  }
+  const signing = key.signing_key_jwk === undefined ? null : publicJwkOf(key.signing_key_jwk);
+  return signing === null
+    ? { user_id: key.user_id, public_key_jwk: jwk, key_id: key.key_id, updated_at: key.updated_at }
+    : { ...key, public_key_jwk: jwk, signing_key_jwk: signing };
+}
+
+async function publish(local: LocalKeys): Promise<void> {
+  await request<ServerKey>("PUT", "/users/@me/e2ee-key", {
+    public_key_jwk: local.identity.publicJwk,
+    ...(local.signing === null ? {} : { signing_key_jwk: local.signing.publicJwk }),
+  });
 }
 
 function revokeBlobs(): void {
@@ -138,28 +254,75 @@ function revokeBlobs(): void {
 function resetCaches(): void {
   conversationKeys.clear();
   currentPeerKeys.clear();
+  peerLists.clear();
   safetyCodes.clear();
   attempted.clear();
+  failedV3.clear();
   sealedUploads.clear();
   revokeBlobs();
   plaintexts.set({});
   secretFiles.set({});
+  patchState({ forward: {}, deviceAlerts: {}, peerDevices: {} });
 }
 
-async function adopt(next: Identity, publishIt: boolean): Promise<VaultStatus> {
+function keyState(local: LocalKeys | null): Partial<SecretState> {
+  return {
+    keyId: local?.identity.keyId ?? null,
+    signingKeyId: local?.signing?.keyId ?? null,
+    protectedKeys: local?.wrapped !== null && local?.wrapped !== undefined,
+  };
+}
+
+async function activate(user: Id, local: LocalKeys, readd = false): Promise<VaultStatus> {
+  if (local.signing === null) {
+    patchState({ status: "needs-upgrade", ...keyState(local), deviceId: null, devices: [], error: null });
+    return "needs-upgrade";
+  }
+  try {
+    const ready = await setUpDevice(engineFor(user), local.signing, local.identity.keyId, readd);
+    void browserStore.purgeOpened(user, Math.floor(Date.now() / 1000)).catch(() => 0);
+    const changedDevice = device?.id !== ready.device.id;
+    device = ready.device;
+    if (changedDevice) {
+      resetCaches();
+    }
+    patchState({
+      status: "ready",
+      ...keyState(local),
+      deviceId: ready.device.id,
+      devices: deviceViews(ready.list, ready.device.id, undefined),
+      error: null,
+    });
+    return "ready";
+  } catch (failure) {
+    if (failure instanceof DeviceRevokedError) {
+      device = await browserStore.device(user);
+      patchState({ status: "revoked", ...keyState(local), deviceId: device?.id ?? null, error: null });
+      return "revoked";
+    }
+    if (failure instanceof DeviceLimitError) {
+      device = null;
+      patchState({ status: "devices-full", ...keyState(local), deviceId: null, error: failure.message });
+      return "devices-full";
+    }
+    throw failure;
+  }
+}
+
+async function adopt(next: LocalKeys, publishIt: boolean): Promise<VaultStatus> {
   const user = selfId();
   if (user === null) {
     throw new Error("Session expirée.");
   }
-  await saveIdentity(user, next);
+  await saveKeys(user, next);
   if (publishIt) {
     await publish(next);
   }
-  identity = next;
+  keys = next;
   owner = user;
+  device = null;
   resetCaches();
-  patchState({ status: "ready", keyId: next.keyId, error: null });
-  return "ready";
+  return activate(user, next);
 }
 
 async function examine(): Promise<VaultStatus> {
@@ -169,23 +332,46 @@ async function examine(): Promise<VaultStatus> {
     return "error";
   }
   if (owner !== user) {
-    identity = null;
+    keys = null;
+    device = null;
     owner = user;
     resetCaches();
   }
-  const local = await loadIdentity(user);
+  const local = await loadKeys(user);
   const published = await serverKey("/users/@me/e2ee-key");
-  if (local !== null && published !== null && published.key_id === local.keyId) {
-    identity = local;
-    patchState({ status: "ready", keyId: local.keyId, error: null });
-    return "ready";
+  if (local !== null && published !== null && published.key_id === local.identity.keyId) {
+    keys = local;
+    const publishedSigning = published.signing_key_id ?? null;
+    if (publishedSigning === null) {
+      return activate(user, { ...local, signing: null });
+    }
+    if (local.signing === null || local.signing.keyId !== publishedSigning) {
+      keys = null;
+      patchState({
+        status: "needs-recovery",
+        ...keyState(local),
+        error: "La clé de signature de votre identité est sur un autre appareil : importez une sauvegarde récente de vos clés.",
+      });
+      return "needs-recovery";
+    }
+    return activate(user, local);
   }
   if (local !== null && published === null) {
-    return adopt(local, true);
+    if (local.signing !== null) {
+      return adopt(local, true);
+    }
+    if (local.wrapped === null) {
+      const upgraded = await upgradeIdentity(user, local.identity, null);
+      return adopt({ identity: upgraded.identity, signing: upgraded.signing, wrapped: null }, true);
+    }
+    keys = local;
+    patchState({ status: "needs-upgrade", ...keyState(local), deviceId: null, devices: [], error: null });
+    return "needs-upgrade";
   }
-  identity = null;
+  keys = null;
+  device = null;
   const status: VaultStatus = local !== null ? "conflict" : published !== null ? "needs-recovery" : "missing";
-  patchState({ status, keyId: local?.keyId ?? published?.key_id ?? null, error: null });
+  patchState({ status, keyId: local?.identity.keyId ?? published?.key_id ?? null, error: null });
   return status;
 }
 
@@ -203,9 +389,15 @@ export function prepareIdentity(): Promise<VaultStatus> {
   return preparing;
 }
 
-export async function createIdentity(): Promise<VaultStatus> {
+export async function createIdentity(passphrase: string | null = null): Promise<VaultStatus> {
+  const user = selfId();
+  if (user === null) {
+    patchState({ error: "Session expirée." });
+    return "error";
+  }
   try {
-    return await adopt(await generateIdentity(), true);
+    const created = await createIdentityKeys(user, passphrase);
+    return await adopt({ identity: created.identity, signing: created.signing, wrapped: created.wrapped }, true);
   } catch (failure) {
     patchState({ error: describe(failure) });
     return "error";
@@ -214,14 +406,14 @@ export async function createIdentity(): Promise<VaultStatus> {
 
 export async function provisionIdentity(): Promise<VaultStatus> {
   const status = await prepareIdentity();
-  return status === "missing" ? createIdentity() : status;
+  return status === "missing" ? createIdentity(null) : status;
 }
 
 export async function keepLocalIdentity(): Promise<VaultStatus> {
   const user = selfId();
-  const local = user === null ? null : await loadIdentity(user);
+  const local = user === null ? null : await loadKeys(user);
   if (local === null) {
-    return createIdentity();
+    return createIdentity(null);
   }
   try {
     return await adopt(local, true);
@@ -229,6 +421,101 @@ export async function keepLocalIdentity(): Promise<VaultStatus> {
     patchState({ error: describe(failure) });
     return "error";
   }
+}
+
+export async function upgradeKeys(passphrase: string | null): Promise<string | null> {
+  const user = selfId();
+  if (user === null || keys === null || owner !== user) {
+    return "Aucune clé sur cet appareil.";
+  }
+  try {
+    if (keys.signing !== null) {
+      const unprotected = passphrase !== null && keys.wrapped === null;
+      await adopt(keys, true);
+      return unprotected
+        ? "Confidentialité persistante activée, mais cette identité ne peut plus être protégée après coup : créez une identité protégée depuis Paramètres, Chiffrement."
+        : null;
+    }
+    let dhSecret: PrivateJwk | null = null;
+    if (keys.wrapped !== null) {
+      if (passphrase === null) {
+        return "Saisissez la phrase de récupération qui protège déjà votre identité.";
+      }
+      const secrets = await unwrapIdentity(keys.wrapped, passphrase, user);
+      if (secrets.sig !== null) {
+        const sealed = await sealIdentity(secrets);
+        await adopt({ identity: sealed.identity, signing: sealed.signing, wrapped: keys.wrapped }, true);
+        return null;
+      }
+      dhSecret = secrets.dh;
+    }
+    const upgraded = await upgradeIdentity(user, keys.identity, passphrase, dhSecret);
+    await adopt({ identity: upgraded.identity, signing: upgraded.signing, wrapped: upgraded.wrapped }, true);
+    return null;
+  } catch (failure) {
+    return describe(failure);
+  }
+}
+
+export async function readdThisDevice(): Promise<string | null> {
+  const user = selfId();
+  if (user === null || keys === null || owner !== user) {
+    return "Aucune clé sur cet appareil.";
+  }
+  try {
+    await activate(user, keys, true);
+    return null;
+  } catch (failure) {
+    return describe(failure);
+  }
+}
+
+export async function removeOwnDevice(deviceId: string): Promise<string | null> {
+  const user = selfId();
+  if (user === null || keys === null || keys.signing === null || owner !== user) {
+    return "Aucune clé sur cet appareil.";
+  }
+  if (deviceId === device?.id) {
+    return "Retirez cet appareil depuis un autre de vos appareils.";
+  }
+  try {
+    const list = await removeDevice(engineFor(user), keys.signing, keys.identity.keyId, deviceId);
+    patchState({ devices: deviceViews(list, device?.id ?? null, undefined) });
+    return null;
+  } catch (failure) {
+    return describe(failure);
+  }
+}
+
+async function refreshOwnDevices(): Promise<void> {
+  const user = selfId();
+  if (user === null || keys === null || keys.signing === null || owner !== user) {
+    return;
+  }
+  const list = await ownList(engineFor(user), keys.signing);
+  if (list === null) {
+    return;
+  }
+  if (device !== null && !list.devices.some((entry) => entry.id === device?.id)) {
+    patchState({ status: "revoked", devices: deviceViews(list, device.id, undefined) });
+    return;
+  }
+  patchState({ devices: deviceViews(list, device?.id ?? null, undefined) });
+}
+
+async function secretsFor(local: LocalKeys, passphrase: string, user: Id): Promise<IdentitySecrets> {
+  if (local.wrapped !== null) {
+    return unwrapIdentity(local.wrapped, passphrase, user);
+  }
+  if (local.identity.privateKey.extractable && local.signing === null) {
+    const dh = privateJwkOf(await crypto.subtle.exportKey("jwk", local.identity.privateKey));
+    if (dh !== null) {
+      return { dh, sig: null };
+    }
+  }
+  throw new Error(
+    "Cette identité a été créée sans phrase de récupération : elle ne peut pas être sauvegardée. Protégez-la par une phrase (une nouvelle identité sera créée).",
+  );
 }
 
 export async function restoreBackup(file: File, passphrase: string): Promise<RestoreOutcome> {
@@ -241,11 +528,16 @@ export async function restoreBackup(file: File, passphrase: string): Promise<Res
     return { error: "Ce fichier n'est pas une sauvegarde de clés rcord (600 000 itérations au moins).", peers: 0, trusted: 0 };
   }
   try {
+    const published = await serverKey("/users/@me/e2ee-key");
     if (parsed.v === 1) {
       const restored = await importRecovery(parsed, passphrase);
-      const published = await serverKey("/users/@me/e2ee-key");
-      await adopt(restored, published?.key_id !== restored.keyId);
-      return { error: null, peers: 0, trusted: 0 };
+      const local: LocalKeys = {
+        identity: { privateKey: restored.privateKey, publicJwk: restored.publicJwk, keyId: restored.keyId },
+        signing: null,
+        wrapped: await wrapIdentity(user, restored.secrets, passphrase),
+      };
+      const outcome = await restoreKeys(user, local, published);
+      return { error: outcome, peers: 0, trusted: 0 };
     }
     const keyring = await importKeyring(parsed, passphrase, user);
     for (const peer of keyring.peers) {
@@ -260,24 +552,39 @@ export async function restoreBackup(file: File, passphrase: string): Promise<Res
         trusted += 1;
       }
     }
-    const published = await serverKey("/users/@me/e2ee-key");
-    await adopt(keyring.identity, published?.key_id !== keyring.identity.keyId);
-    return { error: null, peers: keyring.peers.length, trusted };
+    const local: LocalKeys = {
+      identity: keyring.identity,
+      signing: keyring.signing,
+      wrapped: await wrapIdentity(user, keyring.secrets, passphrase),
+    };
+    const outcome = await restoreKeys(user, local, published);
+    return { error: outcome, peers: keyring.peers.length, trusted };
   } catch (failure) {
     return { error: describe(failure), peers: 0, trusted: 0 };
   }
 }
 
+async function restoreKeys(user: Id, local: LocalKeys, published: ServerKey | null): Promise<string | null> {
+  const sameIdentity = published?.key_id === local.identity.keyId;
+  const publishedSigning = published?.signing_key_id ?? null;
+  if (sameIdentity && local.signing === null && publishedSigning !== null) {
+    return "Cette sauvegarde est antérieure à la confidentialité persistante et ne contient pas votre clé de signature : importez une sauvegarde plus récente.";
+  }
+  const signingMatches = local.signing === null ? publishedSigning === null : local.signing.keyId === publishedSigning;
+  await adopt(local, !sameIdentity || !signingMatches);
+  return null;
+}
+
 export async function downloadKeyring(passphrase: string): Promise<string | null> {
   const user = selfId();
-  if (identity === null || user === null || owner !== user) {
+  if (keys === null || user === null || owner !== user) {
     return "Aucune clé sur cet appareil.";
   }
   try {
     const file = await exportKeyring(
       {
         userId: user,
-        identity,
+        secrets: await secretsFor(keys, passphrase, user),
         peers: await allPeerKeys(user),
         trust: await allTrust(user),
         createdAt: Math.floor(Date.now() / 1000),
@@ -289,6 +596,25 @@ export async function downloadKeyring(passphrase: string): Promise<string | null
       new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }),
       `rcord-trousseau-chiffre-${name}.json`,
     );
+    return null;
+  } catch (failure) {
+    return describe(failure);
+  }
+}
+
+export async function changePassphrase(previous: string, next: string): Promise<string | null> {
+  const user = selfId();
+  if (keys === null || user === null || owner !== user) {
+    return "Aucune clé sur cet appareil.";
+  }
+  if (keys.wrapped === null) {
+    return "Cette identité n'a pas encore de phrase de récupération.";
+  }
+  try {
+    const wrapped = await changeIdentityPassphrase(keys.wrapped, previous, next, user);
+    keys = { ...keys, wrapped };
+    await saveKeys(user, keys);
+    patchState(keyState(keys));
     return null;
   } catch (failure) {
     return describe(failure);
@@ -313,7 +639,17 @@ export function peerOf(channel: DmChannel): Id | null {
   return channel.recipients.find((user) => user.id !== self)?.id ?? null;
 }
 
-async function fetchPeerKey(peer: Id): Promise<KnownPeerKey | null> {
+function peerName(peer: Id): string {
+  for (const channel of get(app).dms) {
+    const user = channel.recipients.find((entry) => entry.id === peer);
+    if (user !== undefined) {
+      return displayName(user, peer);
+    }
+  }
+  return peer;
+}
+
+async function fetchPeerKey(peer: Id): Promise<PeerKey | null> {
   const key = await serverKey(`/users/${peer}/e2ee-key`);
   if (key === null) {
     return null;
@@ -322,20 +658,24 @@ async function fetchPeerKey(peer: Id): Promise<KnownPeerKey | null> {
   if (keyId !== key.key_id) {
     return null;
   }
-  const known = { keyId, publicJwk: key.public_key_jwk };
+  const signingJwk = key.signing_key_jwk ?? null;
+  const signingKeyId = signingJwk === null ? null : await keyIdOf(signingJwk);
+  if (signingJwk !== null && signingKeyId !== key.signing_key_id) {
+    return null;
+  }
+  const known: PeerKey = { keyId, publicJwk: key.public_key_jwk, signingJwk, signingKeyId };
   if (owner !== null) {
     const mine = owner;
-    const remembered = await peerKeys(mine, peer).catch((): KnownPeerKey[] => []);
+    const remembered = await peerKeys(mine, peer).catch(() => []);
     const trust = await peerTrust(mine, peer).catch(() => null);
     const previous = remembered[0]?.keyId ?? null;
-    const changed = peerKeyChanged(trust, previous, keyId);
+    const changed = identityChanged(trust, previous, { keyId, signingKeyId });
     if (trust === null) {
-      await trustPeerKey(mine, peer, { keyId: changed && previous !== null ? previous : keyId, verified: false }).catch(
-        () => undefined,
-      );
+      const first: PeerTrust = { keyId: changed && previous !== null ? previous : keyId, verified: false, signingKeyId };
+      await trustPeerKey(mine, peer, first).catch(() => undefined);
     }
     markPeer(peer, [], changed, !changed && trust?.verified === true);
-    await rememberPeerKey(mine, peer, known).catch(() => undefined);
+    await rememberPeerKey(mine, peer, { keyId, publicJwk: key.public_key_jwk }).catch(() => undefined);
   }
   return known;
 }
@@ -359,11 +699,7 @@ function markPeer(peer: Id, announced: Id[], changed: boolean, verified: boolean
   });
 }
 
-function flagChanged(peer: Id, announced: Id[]): void {
-  markPeer(peer, announced, true, false);
-}
-
-function currentPeerKey(peer: Id): Promise<KnownPeerKey | null> {
+function currentPeerKey(peer: Id): Promise<PeerKey | null> {
   let pending = currentPeerKeys.get(peer);
   if (pending === undefined) {
     const fetched = fetchPeerKey(peer).catch(() => null);
@@ -378,14 +714,86 @@ function currentPeerKey(peer: Id): Promise<KnownPeerKey | null> {
   return pending;
 }
 
-async function candidatePeerKeys(peer: Id): Promise<KnownPeerKey[]> {
-  const current = await currentPeerKey(peer);
-  const remembered = owner === null ? [] : await peerKeys(owner, peer).catch(() => []);
-  const all = current === null ? remembered : [current, ...remembered];
-  return all.filter((entry, index) => all.findIndex((other) => other.keyId === entry.keyId) === index);
+function peerDeviceList(peer: Id, target: PeerKey): Promise<DeviceList | null> {
+  const user = owner;
+  const signingJwk = target.signingJwk;
+  if (user === null || signingJwk === null) {
+    return Promise.resolve(null);
+  }
+  let pending = peerLists.get(peer);
+  if (pending === undefined) {
+    const engine = engineFor(user);
+    const fetched = (async () => {
+      const list = await verifiedList(engine, peer, await v3Api.peerList(peer), signingJwk);
+      if (list === null || list.identity_key_id !== target.keyId || list.signing_key_id !== target.signingKeyId) {
+        return null;
+      }
+      await pruneSessions(engine, peer, list);
+      return list;
+    })();
+    peerLists.set(peer, fetched);
+    fetched.then(
+      (list) => {
+        if (list === null && peerLists.get(peer) === fetched) {
+          peerLists.delete(peer);
+        }
+      },
+      () => {
+        if (peerLists.get(peer) === fetched) {
+          peerLists.delete(peer);
+        }
+      },
+    );
+    pending = fetched;
+  }
+  return pending;
 }
 
-function conversationKey(own: Identity, peer: KnownPeerKey, dmId: Id): Promise<CryptoKey> {
+async function reviewDevices(peer: Id, target: PeerKey, list: DeviceList | null): Promise<void> {
+  const mine = owner;
+  if (mine === null) {
+    return;
+  }
+  const dmIds = secretDmsWith(peer);
+  if (list === null) {
+    secretState.update((state) => {
+      const forward = { ...state.forward };
+      const alerts = { ...state.deviceAlerts };
+      const views = { ...state.peerDevices };
+      for (const dmId of dmIds) {
+        forward[dmId] = false;
+        alerts[dmId] = null;
+        views[dmId] = [];
+      }
+      return { ...state, forward, deviceAlerts: alerts, peerDevices: views };
+    });
+    return;
+  }
+  const ids = list.devices.map((entry) => entry.id);
+  const trust = await peerTrust(mine, peer).catch(() => null);
+  const adopted = adoptedTrust(trust, { keyId: target.keyId, signingKeyId: target.signingKeyId }, ids);
+  if (adopted !== null) {
+    await trustPeerKey(mine, peer, adopted).catch(() => undefined);
+  }
+  const effective = adopted ?? trust;
+  const sameIdentity = effective !== null && effective.keyId === target.keyId && (effective.signingKeyId ?? null) === target.signingKeyId;
+  const acknowledged = sameIdentity ? effective.devices : undefined;
+  const alert = deviceAlert(peerName(peer), deviceChanges(acknowledged, ids));
+  const views = deviceViews(list, null, acknowledged);
+  secretState.update((state) => {
+    const forward = { ...state.forward };
+    const alerts = { ...state.deviceAlerts };
+    const peerViews = { ...state.peerDevices };
+    for (const dmId of dmIds) {
+      forward[dmId] = state.status === "ready";
+      alerts[dmId] = alert;
+      peerViews[dmId] = views;
+    }
+    return { ...state, forward, deviceAlerts: alerts, peerDevices: peerViews };
+  });
+}
+
+function conversationKey(own: Identity, peer: { keyId: string; publicJwk: PublicJwk }, dmId: Id): Promise<CryptoKey> {
   const cacheKey = `${dmId}:${own.keyId}:${peer.keyId}`;
   let pending = conversationKeys.get(cacheKey);
   if (pending === undefined) {
@@ -395,14 +803,21 @@ function conversationKey(own: Identity, peer: KnownPeerKey, dmId: Id): Promise<C
   return pending;
 }
 
-async function ready(): Promise<Identity> {
-  if (identity === null || owner !== selfId()) {
+async function candidatePeerKeys(peer: Id): Promise<{ keyId: string; publicJwk: PublicJwk }[]> {
+  const current = await currentPeerKey(peer);
+  const remembered = owner === null ? [] : await peerKeys(owner, peer).catch(() => []);
+  const all = current === null ? remembered : [{ keyId: current.keyId, publicJwk: current.publicJwk }, ...remembered];
+  return all.filter((entry, index) => all.findIndex((other) => other.keyId === entry.keyId) === index);
+}
+
+async function ready(): Promise<LocalKeys> {
+  if (keys === null || owner !== selfId()) {
     await prepareIdentity();
   }
-  if (identity === null) {
+  if (keys === null) {
     throw new Error("Votre clé de chiffrement n'est pas prête sur cet appareil.");
   }
-  return identity;
+  return keys;
 }
 
 async function openWith(key: CryptoKey, channel: DmChannel, message: DmMessage, sealed: SealedPayload): Promise<Opened | null> {
@@ -447,20 +862,39 @@ async function openOne(own: Identity, channel: DmChannel, message: DmMessage, se
   return null;
 }
 
+async function authorList(author: Id, self: Id, local: LocalKeys): Promise<DeviceList | null> {
+  if (author === self) {
+    return local.signing === null ? null : ownList(engineFor(self), local.signing);
+  }
+  const target = await currentPeerKey(author);
+  return target === null ? null : peerDeviceList(author, target);
+}
+
+function compareIds(left: DmMessage, right: DmMessage): number {
+  const a = BigInt(left.id);
+  const b = BigInt(right.id);
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export async function decryptMessages(channel: DmChannel, messages: DmMessage[]): Promise<void> {
   if (channel.is_encrypted !== true) {
     return;
   }
-  const pending = messages.filter(
-    (message) => message.dm_id === channel.id && message.encrypted && !attempted.has(message.id),
-  );
+  const pending = messages
+    .filter((message) => message.dm_id === channel.id && message.encrypted && !attempted.has(message.id))
+    .filter((message, index, all) => all.findIndex((other) => other.id === message.id) === index)
+    .sort(compareIds);
   if (pending.length === 0) {
     return;
   }
-  let own: Identity;
+  let local: LocalKeys;
   try {
-    own = await ready();
+    local = await ready();
   } catch {
+    return;
+  }
+  const self = selfId();
+  if (self === null) {
     return;
   }
   for (const message of pending) {
@@ -468,8 +902,48 @@ export async function decryptMessages(channel: DmChannel, messages: DmMessage[])
   }
   const opened: Record<Id, string | null> = {};
   const files: Record<Id, SecretFile[]> = {};
+  const lists = new Map<Id, Promise<DeviceList | null>>();
   for (const message of pending) {
-    const read = message.encrypted ? await openOne(own, channel, message, message.encrypted) : null;
+    const sealed = message.encrypted ?? null;
+    const v3 = sealed !== null && sealed.v === 3 ? readSealedV3(sealed) : null;
+    if (sealed !== null && sealed.v === 3) {
+      if (v3 === null) {
+        opened[message.id] = v3Placeholder("unreadable");
+        continue;
+      }
+      if (device === null) {
+        opened[message.id] = v3Placeholder("elsewhere");
+        continue;
+      }
+      let list = lists.get(message.author_id);
+      if (list === undefined) {
+        list = authorList(message.author_id, self, local).catch(() => null);
+        lists.set(message.author_id, list);
+      }
+      const outcome = await openV3(engineFor(self), {
+        dmId: channel.id,
+        messageId: message.id,
+        authorId: message.author_id,
+        sealed: v3,
+        own: device,
+        authorList: await list,
+        expiresAt: message.expires_at ?? null,
+      }).catch(() => ({ status: "failed" as const }));
+      if (outcome.status === "ok") {
+        opened[message.id] = outcome.text;
+        if (outcome.files.length > 0) {
+          files[message.id] = outcome.files;
+        }
+        failedV3.delete(message.id);
+        continue;
+      }
+      if (outcome.status === "failed") {
+        failedV3.add(message.id);
+      }
+      opened[message.id] = v3Placeholder(describeV3(outcome.status, message.id, device.addedAt));
+      continue;
+    }
+    const read = sealed !== null ? await openOne(local.identity, channel, message, sealed) : null;
     opened[message.id] = read?.text ?? null;
     if (read !== null && read.files.length > 0) {
       files[message.id] = read.files;
@@ -479,6 +953,13 @@ export async function decryptMessages(channel: DmChannel, messages: DmMessage[])
   if (Object.keys(files).length > 0) {
     secretFiles.update((known) => ({ ...known, ...files }));
   }
+}
+
+function retryFailed(): void {
+  for (const id of failedV3) {
+    attempted.delete(id);
+  }
+  failedV3.clear();
 }
 
 function chunkedSecretUpload(channel: DmChannel, file: File, onProgress: (fraction: number) => void): UploadTask {
@@ -543,6 +1024,12 @@ export function startSecretUpload(channel: DmChannel, file: File, onProgress: (f
   };
 }
 
+function blockedDevice(userId: Id, deviceId: string, self: Id, name: string): string {
+  return userId === self
+    ? `Un de vos appareils (empreinte ${deviceFingerprint(deviceId)}) n'a aucune pré-clé valide : ouvrez rcord sur cet appareil ou retirez-le dans Paramètres, Chiffrement. Le message n'a pas été envoyé.`
+    : `Un appareil de ${name} (empreinte ${deviceFingerprint(deviceId)}) n'a aucune pré-clé valide : demandez-lui d'ouvrir rcord sur cet appareil. Le message n'a pas été envoyé.`;
+}
+
 export async function sendSecretMessage(
   channel: DmChannel,
   content: string,
@@ -558,43 +1045,72 @@ export async function sendSecretMessage(
   if (missing !== undefined) {
     return "Un fichier chiffré n'est plus disponible sur cet appareil : retirez-le puis ajoutez-le de nouveau.";
   }
-  const peerName = displayName(channel.recipients.find((user) => user.id === peer) ?? null, peer);
+  const name = displayName(channel.recipients.find((user) => user.id === peer) ?? null, peer);
+  let sealedSend: { engine: Engine; digest: string } | null = null;
   try {
     const status = await prepared();
-    const early = secretSendBlock(status, false, peerName);
+    const early = secretSendBlock(status, false, name);
     if (early !== null) {
       return early;
     }
-    const own = await ready();
+    const local = await ready();
+    const self = selfId();
+    const own = device;
+    if (self === null || own === null || local.signing === null) {
+      return "Votre appareil n'est pas prêt pour la confidentialité persistante : rechargez la page.";
+    }
     const target = await currentPeerKey(peer);
     if (target === null) {
-      throw new Error(`${peerName} n'a pas encore de clé de chiffrement : demandez-lui d'ouvrir rcord.`);
+      return `${name} n'a pas encore de clé de chiffrement : demandez-lui d'ouvrir rcord.`;
     }
-    const blocked = secretSendBlock("ready", get(secretState).changed[channel.id] === true, peerName);
+    const blocked = secretSendBlock("ready", get(secretState).changed[channel.id] === true, name);
     if (blocked !== null) {
       return blocked;
     }
-    const self = selfId() ?? "";
-    const key = await conversationKey(own, target, channel.id);
+    if (target.signingJwk === null) {
+      return `${name} n'a pas encore activé la confidentialité persistante : demandez-lui d'ouvrir rcord pour l'activer. Le message n'a pas été envoyé.`;
+    }
+    const engine = engineFor(self);
+    const [peerList, mine] = await Promise.all([peerDeviceList(peer, target), ownList(engine, local.signing)]);
+    if (peerList === null) {
+      return `${name} n'a encore aucun appareil prêt pour la confidentialité persistante : demandez-lui d'ouvrir rcord. Le message n'a pas été envoyé.`;
+    }
+    if (mine === null || !mine.devices.some((entry) => entry.id === own.id)) {
+      void refreshOwnDevices();
+      return "Cet appareil ne figure plus dans votre liste d'appareils : ajoutez-le de nouveau (panneau ci-dessus) avant d'écrire.";
+    }
     const files: SecretFile[] = attachmentIds.flatMap((id) => {
       const meta = sealedUploads.get(id);
       return meta === undefined ? [] : [{ id, ...meta }];
     });
-    const sealed =
-      files.length === 0
-        ? await sealText(key, text, associatedData(channel.id, self, own.keyId), own.keyId)
-        : await sealEnvelope(key, { v: 2, text, files }, envelopeData(channel.id, self, own.keyId), own.keyId);
+    const outcome = await sealV3(engine, {
+      dmId: channel.id,
+      text,
+      files,
+      senderKeyId: local.identity.keyId,
+      own,
+      participants: [
+        { userId: self, list: mine, signing: local.signing.publicJwk },
+        { userId: peer, list: peerList, signing: target.signingJwk },
+      ],
+    });
+    if (outcome.status === "blocked") {
+      return blockedDevice(outcome.userId, outcome.deviceId, self, name);
+    }
+    sealedSend = { engine, digest: outcome.digest };
     const state = get(app);
     const replyTo = state.dmReplyTo !== null && state.dmReplyTo.dm_id === channel.id ? state.dmReplyTo.id : null;
     const message = await request<DmMessage>("POST", `/dms/${channel.id}/messages`, {
       content: "",
-      encrypted: sealed,
+      encrypted: outcome.sealed,
       attachment_ids: attachmentIds,
       reply_to: replyTo,
       silent: options.silent === true,
       ttl_secs: options.ttlSecs ?? undefined,
     });
     attempted.add(message.id);
+    sealedSend = null;
+    await recordSent(engine, outcome.digest, message.id, message.expires_at ?? null).catch(() => undefined);
     for (const id of attachmentIds) {
       sealedUploads.delete(id);
     }
@@ -602,13 +1118,22 @@ export async function sendSecretMessage(
     if (files.length > 0) {
       secretFiles.update((known) => ({ ...known, [message.id]: files }));
     }
-    adoptDirectMessage({ ...message, encrypted: sealed });
+    adoptDirectMessage({ ...message, encrypted: outcome.sealed });
     return true;
   } catch (failure) {
+    if (sealedSend !== null) {
+      void dropSent(sealedSend.engine, sealedSend.digest).catch(() => undefined);
+    }
     if (failure instanceof ApiError && failure.code === 40038) {
       currentPeerKeys.delete(peer);
+      peerLists.delete(peer);
       void prepareIdentity();
       return "Votre clé ou celle de votre correspondant vient de changer : vérifiez le panneau ci-dessus puis renvoyez le message.";
+    }
+    if (failure instanceof ApiError && failure.code === 40152) {
+      peerLists.clear();
+      void prepareIdentity();
+      return "Votre liste d'appareils vient de changer : patientez un instant puis renvoyez le message.";
     }
     const reason = describe(failure);
     patchState({ error: reason });
@@ -762,8 +1287,8 @@ export function forgetSecretUpload(attachmentId: Id): void {
 }
 
 async function prepared(): Promise<VaultStatus> {
-  if (identity !== null && owner === selfId()) {
-    return "ready";
+  if (keys !== null && owner === selfId()) {
+    return get(secretState).status;
   }
   return prepareIdentity();
 }
@@ -773,10 +1298,16 @@ export async function inspectPeer(channel: DmChannel): Promise<void> {
   if (peer === null || channel.is_encrypted !== true) {
     return;
   }
-  if ((await prepared()) !== "ready") {
+  const status = await prepared();
+  if (status !== "ready" && status !== "needs-upgrade" && status !== "revoked") {
     return;
   }
-  await currentPeerKey(peer);
+  const target = await currentPeerKey(peer);
+  if (target === null) {
+    return;
+  }
+  const list = await peerDeviceList(peer, target).catch(() => null);
+  await reviewDevices(peer, target, list);
 }
 
 export async function confirmPeerKey(channel: DmChannel, verified: boolean): Promise<string | null> {
@@ -789,25 +1320,61 @@ export async function confirmPeerKey(channel: DmChannel, verified: boolean): Pro
     return "Clé de votre correspondant introuvable.";
   }
   try {
-    await trustPeerKey(owner, peer, { keyId: target.keyId, verified });
+    const list = await peerDeviceList(peer, target).catch(() => null);
+    const previous = await peerTrust(owner, peer).catch(() => null);
+    const sameIdentity =
+      previous !== null && previous.keyId === target.keyId && (previous.signingKeyId ?? null) === target.signingKeyId;
+    const devices = list === null ? (sameIdentity ? previous.devices : undefined) : sameIdentity && previous.devices !== undefined ? previous.devices : list.devices.map((entry) => entry.id);
+    await trustPeerKey(owner, peer, {
+      keyId: target.keyId,
+      verified,
+      signingKeyId: target.signingKeyId,
+      ...(devices === undefined ? {} : { devices }),
+    });
+    markPeer(peer, [channel.id], false, verified);
+    await reviewDevices(peer, target, list);
   } catch (failure) {
     return describe(failure);
   }
-  markPeer(peer, [channel.id], false, verified);
   return null;
+}
+
+export async function acknowledgeDevices(channel: DmChannel): Promise<string | null> {
+  const peer = peerOf(channel);
+  if (peer === null || owner === null) {
+    return "Conversation introuvable.";
+  }
+  const target = await currentPeerKey(peer);
+  if (target === null) {
+    return "Clé de votre correspondant introuvable.";
+  }
+  try {
+    const list = await peerDeviceList(peer, target);
+    const trust = await peerTrust(owner, peer);
+    if (list === null || trust === null || trust.keyId !== target.keyId) {
+      return "Liste d'appareils introuvable.";
+    }
+    await trustPeerKey(owner, peer, { ...trust, signingKeyId: target.signingKeyId, devices: list.devices.map((entry) => entry.id) });
+    await reviewDevices(peer, target, list);
+    return null;
+  } catch (failure) {
+    return describe(failure);
+  }
 }
 
 export async function startSecretConversation(userId: Id): Promise<boolean> {
   let status = await prepareIdentity();
   if (status === "missing") {
-    status = await createIdentity();
+    status = await createIdentity(null);
   }
   if (status !== "ready") {
     patchState({
       error:
         status === "needs-recovery"
           ? "Importez votre sauvegarde de clés ou créez une nouvelle clé dans le panneau de la conversation secrète."
-          : "Votre clé de chiffrement n'est pas prête sur cet appareil.",
+          : status === "needs-upgrade"
+            ? "Activez la confidentialité persistante dans le panneau de la conversation secrète pour y écrire."
+            : "Votre clé de chiffrement n'est pas prête sur cet appareil.",
     });
   }
   try {
@@ -830,38 +1397,109 @@ export async function safetyFor(channel: DmChannel): Promise<SafetyCode | null> 
   if (peer === null || self === null) {
     return null;
   }
-  const own = await ready();
+  const local = await ready();
   const target = await currentPeerKey(peer);
   if (target === null) {
     return null;
   }
-  const cacheKey = `${own.keyId}:${target.keyId}`;
+  const signed = local.signing !== null && target.signingJwk !== null;
+  const cacheKey = `${local.identity.keyId}:${signed ? (local.signing?.keyId ?? "") : ""}:${target.keyId}:${signed ? (target.signingKeyId ?? "") : ""}`;
   let pending = safetyCodes.get(cacheKey);
   if (pending === undefined) {
-    pending = safetyCode(self, own.publicJwk, peer, target.publicJwk);
+    pending =
+      local.signing !== null && target.signingJwk !== null
+        ? identitySafetyCode(
+            { user: self, dh: local.identity.publicJwk, sig: local.signing.publicJwk },
+            { user: peer, dh: target.publicJwk, sig: target.signingJwk },
+          )
+        : safetyCode(self, local.identity.publicJwk, peer, target.publicJwk);
     safetyCodes.set(cacheKey, pending);
   }
   return pending;
 }
 
+async function topUpPrekeys(): Promise<void> {
+  const user = selfId();
+  if (user === null || keys === null || keys.signing === null || device === null || owner !== user) {
+    return;
+  }
+  await maintainPrekeys(engineFor(user), device, keys.signing);
+}
+
+function stringsOf(value: unknown): Id[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+}
+
+function forgetOpened(ids: Id[]): void {
+  const user = owner;
+  if (ids.length === 0 || user === null) {
+    return;
+  }
+  void forgetMessages(engineFor(user), ids).catch(() => undefined);
+  plaintexts.update((known) => {
+    const next = { ...known };
+    for (const id of ids) {
+      delete next[id];
+    }
+    return next;
+  });
+  secretFiles.update((known) => {
+    const next = { ...known };
+    for (const id of ids) {
+      delete next[id];
+    }
+    return next;
+  });
+}
+
 onDispatch((event, payload) => {
-  if (event !== "E2EE_KEY_UPDATE") {
+  if (event === "DM_MESSAGE_DELETE") {
+    forgetOpened(typeof payload.id === "string" ? [payload.id] : []);
+    return;
+  }
+  if (event === "MESSAGE_DELETE_BULK") {
+    forgetOpened(typeof payload.dm_id === "string" ? stringsOf(payload.ids) : []);
+    return;
+  }
+  if (event === "E2EE_PREKEYS_LOW") {
+    if (typeof payload.device_id === "string" && payload.device_id === device?.id) {
+      void topUpPrekeys().catch(() => undefined);
+    }
+    return;
+  }
+  if (event !== "E2EE_KEY_UPDATE" && event !== "E2EE_DEVICES_UPDATE") {
     return;
   }
   const userId = typeof payload.user_id === "string" ? payload.user_id : null;
-  const keyId = typeof payload.key_id === "string" ? payload.key_id : null;
   if (userId === null) {
     return;
   }
   if (userId === selfId()) {
-    if (keyId !== identity?.keyId) {
+    if (event === "E2EE_DEVICES_UPDATE") {
+      retryFailed();
+      void refreshOwnDevices().catch(() => undefined);
+      return;
+    }
+    const keyId = typeof payload.key_id === "string" ? payload.key_id : null;
+    if (keyId !== keys?.identity.keyId || keys?.signing === null) {
       void prepareIdentity();
     }
     return;
   }
-  currentPeerKeys.delete(userId);
+  peerLists.delete(userId);
   safetyCodes.clear();
-  attempted.clear();
-  const dmIds = Array.isArray(payload.dm_ids) ? payload.dm_ids.filter((entry): entry is string => typeof entry === "string") : [];
-  flagChanged(userId, dmIds);
+  retryFailed();
+  const dmIds = stringsOf(payload.dm_ids);
+  if (event === "E2EE_KEY_UPDATE") {
+    currentPeerKeys.delete(userId);
+    attempted.clear();
+    markPeer(userId, dmIds, true, false);
+  }
+  void currentPeerKey(userId)
+    .then(async (target) => {
+      if (target !== null) {
+        await reviewDevices(userId, target, await peerDeviceList(userId, target).catch(() => null));
+      }
+    })
+    .catch(() => undefined);
 });

@@ -19,6 +19,7 @@ pub mod devices;
 pub mod discovery;
 pub mod dm_apps;
 pub mod dms;
+pub mod e2ee_devices;
 pub mod e2ee_keys;
 pub mod emails;
 pub mod emojis;
@@ -177,6 +178,8 @@ mod j58hsb_tests;
 mod j58hsc_tests;
 #[cfg(test)]
 mod j59a_tests;
+#[cfg(test)]
+mod j59b_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

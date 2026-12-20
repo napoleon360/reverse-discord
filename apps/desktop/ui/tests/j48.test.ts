@@ -12,6 +12,7 @@ import {
   inlineMedia,
   keyIdOf,
   mergeTrust,
+  privateJwkOf,
   openFile,
   openText,
   readBackupFile,
@@ -48,8 +49,8 @@ const BOB = "1002";
 const DM = "5000";
 
 async function pair() {
-  const alice = await generateIdentity();
-  const bob = await generateIdentity();
+  const alice = await generateIdentity(true);
+  const bob = await generateIdentity(true);
   const aliceKey = await deriveConversationKey(alice.privateKey, alice.publicJwk, bob.publicJwk, DM);
   const bobKey = await deriveConversationKey(bob.privateKey, bob.publicJwk, alice.publicJwk, DM);
   return { alice, bob, aliceKey, bobKey };
@@ -109,10 +110,12 @@ test("only recognised media are shown inline, everything else is a download", ()
 
 test("the keyring backup needs 600 000 iterations, restores peers and trust and checks its integrity", async () => {
   const { alice, bob } = await pair();
-  const carol = await generateIdentity();
+  const carol = await generateIdentity(true);
+  const secret = privateJwkOf(await globalThis.crypto.subtle.exportKey("jwk", alice.privateKey));
+  assert.ok(secret !== null);
   const keyring = {
     userId: ALICE,
-    identity: alice,
+    secrets: { dh: secret, sig: null },
     peers: [
       { peer: BOB, keyId: bob.keyId, publicJwk: bob.publicJwk, seenAt: 10 },
       { peer: "1003", keyId: carol.keyId, publicJwk: carol.publicJwk, seenAt: 20 },
@@ -127,7 +130,7 @@ test("the keyring backup needs 600 000 iterations, restores peers and trust and 
   const text = JSON.stringify(file);
   assert.ok(!text.includes(alice.publicJwk.x) && !text.includes(bob.publicJwk.x));
   const read = readBackupFile(text);
-  assert.ok(read !== null && read.v === 2);
+  assert.ok(read !== null && read.v === 3);
   const restored = await importKeyring(read as BackupFile, "une phrase assez longue", ALICE);
   assert.equal(restored.identity.keyId, alice.keyId);
   assert.deepEqual(restored.peers, keyring.peers);

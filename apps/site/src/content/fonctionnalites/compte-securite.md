@@ -42,19 +42,21 @@ Une conversation secrète est une conversation privée à deux dont le texte et 
 
 | Élément | Ce que fait rcord |
 | --- | --- |
-| Clé d’identité | Paire P-256 créée sur l’appareil ; la clé privée reste dans le navigateur |
-| Chiffrement | ECDH puis AES-256-GCM |
+| Clé d’identité | Une clé d’échange et une clé de signature P-256, créées sur l’appareil, enveloppées par votre phrase de récupération puis gardées non extractibles |
+| Appareils | Une clé par appareil, publiée dans une liste signée ; 5 appareils au plus, chacun avec son empreinte |
+| Chiffrement | X3DH puis Double Ratchet entre chaque paire d’appareils, AES-256-GCM : chaque message a sa propre clé (confidentialité persistante) |
 | Fichiers | Clé et IV propres à chaque fichier ; le serveur stocke un blob sans nom, sans type et sans miniature |
 | Vérification | Un code de sécurité identique sur les deux appareils, à comparer hors de rcord |
 | Clé qui change | Alerte persistante, et envoi bloqué jusqu’à votre confirmation |
+| Appareil ajouté ou retiré | Alerte « Nouvel appareil pour … », gardée jusqu’à « J’ai pris connaissance » |
 | Sauvegarde | Fichier chiffré par votre phrase de passe (PBKDF2-SHA256 à 600 000 itérations, AES-256-GCM), jamais envoyé au serveur |
 
 Le serveur refuse tout texte clair dans une conversation secrète, et sa base ne contient ni le texte ni une entrée de recherche.
 
 > [!WARNING] Ce que l’E2EE de rcord ne fait pas
 > - Il ne couvre ni les salons de serveur, ni les groupes, ni la voix, ni la vidéo.
-> - Il n’a pas de confidentialité persistante : une seule clé par conversation, sans renouvellement. Une clé privée volée déchiffre l’historique.
-> - La clé privée est extractible du navigateur.
+> - Un appareil ajouté ne lit pas les messages envoyés avant son ajout, sauf l’historique antérieur à la confidentialité persistante, lisible avec la clé restaurée.
+> - Le texte déchiffré reste sur l’appareil pour réafficher l’historique, jusqu’à la suppression du message ou l’effacement des données du navigateur.
 > - Une phrase de passe perdue rend la sauvegarde inutilisable.
 
 ## Ce que voit l’administrateur de l’instance
