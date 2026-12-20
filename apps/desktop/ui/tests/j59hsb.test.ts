@@ -8,7 +8,6 @@ import { configureSoundEngine, playSound, preloadSounds, setPluginSoundOverrides
 import type { EngineBuffer, EngineEnv, EngineParam, EngineSource, SoundOverride } from "../src/lib/audio/soundEngine.ts";
 import { SOUND_MANIFEST } from "../src/lib/audio/soundManifest.ts";
 import { KNOWN_PERMISSIONS, buildArchive, verifyArchive } from "../src/lib/mods/modFormat.ts";
-import { PERMISSION_INFO, acceptPending, addedPermissions, freshGrant, homonymOf, planUpdate } from "../src/lib/plugins/permissions.ts";
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -20,6 +19,7 @@ registerHooks({
 });
 
 const bridge = await import("../src/lib/plugins/bridge.ts");
+const { PERMISSION_INFO, acceptPending, addedPermissions, freshGrant, homonymOf, planUpdate } = await import("../src/lib/plugins/permissions.ts");
 const tree = await import("../src/lib/plugins/uiTree.ts");
 const install = await import("../src/lib/plugins/install.ts");
 
@@ -399,6 +399,35 @@ test("a plugin whose name only looks like the name of another installed plugin i
   assert.equal(homonymOf(installed, "twin", "VVave"), "vue.ref", "two v for a w");
   const consent = readFileSync(join(PLUGIN_COMPONENTS, "PluginConsentModal.svelte"), "utf8");
   assert.match(consent, /Un autre plugin installé porte déjà ce nom, ou un nom qui s'y confond à l'écran, sous l'identifiant/);
+});
+
+test("a plugin name that the manifest validator accepts is still flagged when a blank, an invisible code point or a letter of another script makes it look like an installed name", async () => {
+  const installed = [
+    { id: "ping.ref", name: "Ping" },
+    { id: "cloud.ref", name: "Cloud" },
+    { id: "dark.ref", name: "Dark Mode" },
+  ];
+  const from = (...codes: number[]): string => String.fromCodePoint(...codes);
+  const code = new TextEncoder().encode("rcord.version;");
+  const cases: readonly (readonly [string, string, string])[] = [
+    [`Pi${from(0x2065)}ng`, "ping.ref", "an unassigned invisible code point U+2065"],
+    [`Pi${from(0xfff0)}ng`, "ping.ref", "an unassigned invisible code point U+FFF0"],
+    [`Pi${from(0xe0080)}ng`, "ping.ref", "an unassigned invisible code point U+E0080"],
+    [`Pi${from(0x2028)}ng`, "ping.ref", "a line separator"],
+    [`Pi${from(0x2029)}ng`, "ping.ref", "a paragraph separator"],
+    [`Dark${from(0x3164)}Mode`, "dark.ref", "a Hangul filler drawn as a blank"],
+    [`Dark${from(0x2800)}Mode`, "dark.ref", "a blank Braille pattern"],
+    [`${from(0xa4d1)}ing`, "ping.ref", "a Lisu letter"],
+    [`${from(0x13e2)}ing`, "ping.ref", "a Cherokee letter"],
+    [`Cl${from(0x2c9f)}ud`, "cloud.ref", "a Coptic letter"],
+  ];
+  for (const [name, twin, label] of cases) {
+    const archive = await buildArchive({ id: "audit.twin", name, version: "1.0.0", author: "Essai", description: "Sonde", class: "plugin", permissions: [], main: "probe.js" }, [{ path: "probe.js", bytes: code }]);
+    const verdict = await verifyArchive(archive, DEPS);
+    assert.ok(verdict.ok, `${label} passes the manifest validator`);
+    assert.equal(homonymOf(installed, "audit.twin", verdict.mod.manifest.name), twin, label);
+  }
+  assert.equal(homonymOf(installed, "audit.twin", "Pong"), null);
 });
 
 test("both permission windows and the plugins tab show the plugin identifier beside its name", () => {
