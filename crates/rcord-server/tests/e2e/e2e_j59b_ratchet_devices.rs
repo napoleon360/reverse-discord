@@ -1059,3 +1059,76 @@ async fn secret_messages_need_a_listed_sending_device_once_the_account_has_a_dev
     );
     server.finish().await;
 }
+
+fn dm_ids_of(event: &Value) -> Vec<Snowflake> {
+    event["dm_ids"]
+        .as_array()
+        .expect("dm ids")
+        .iter()
+        .filter_map(|id| id.snowflake())
+        .collect()
+}
+
+#[tokio::test]
+async fn each_secret_partner_learns_only_the_secret_conversations_it_shares() {
+    let server = start("partners").await;
+    let alice = server.register("alice").await;
+    let bob = server.register("bob").await;
+    let carol = server.register("carol").await;
+    server.share_guild(&alice, &[&bob, &carol]).await;
+    let alice_keys = identity(13);
+    server.publish_identity(&alice, &alice_keys).await;
+    server.publish_identity(&bob, &identity(23)).await;
+    server.publish_identity(&carol, &identity(43)).await;
+    let with_bob = server.open_secret(&alice, &bob).await;
+    let with_carol = server.open_secret(&alice, &carol).await;
+    let mut alice_ws = server.connect(&alice).await;
+    let mut bob_ws = server.connect(&bob).await;
+    let mut carol_ws = server.connect(&carol).await;
+
+    let phone = device(34);
+    let (status, stored) = server
+        .list(&alice, signed_list(&alice, &alice_keys, 1, &[&phone]))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    let from_alice = |data: &Value| data["user_id"].snowflake() == Some(alice.id);
+    let told_bob = dispatch_where(&mut bob_ws, "E2EE_DEVICES_UPDATE", from_alice).await;
+    assert_eq!(
+        dm_ids_of(&told_bob),
+        vec![with_bob],
+        "bob does not learn the conversation alice has with carol: {told_bob}"
+    );
+    let told_carol = dispatch_where(&mut carol_ws, "E2EE_DEVICES_UPDATE", from_alice).await;
+    assert_eq!(dm_ids_of(&told_carol), vec![with_carol], "{told_carol}");
+    let told_alice = dispatch_where(&mut alice_ws, "E2EE_DEVICES_UPDATE", from_alice).await;
+    assert_eq!(
+        dm_ids_of(&told_alice),
+        vec![with_bob, with_carol],
+        "{told_alice}"
+    );
+
+    let (status, sudo) = server
+        .post("/auth/sudo", &alice, json!({ "password": PASSWORD }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{sudo}");
+    server.publish_identity(&alice, &identity(113)).await;
+    let rotated_bob = dispatch_where(&mut bob_ws, "E2EE_KEY_UPDATE", from_alice).await;
+    assert_eq!(
+        dm_ids_of(&rotated_bob),
+        vec![with_bob],
+        "a key change is announced the same way: {rotated_bob}"
+    );
+    let rotated_carol = dispatch_where(&mut carol_ws, "E2EE_KEY_UPDATE", from_alice).await;
+    assert_eq!(
+        dm_ids_of(&rotated_carol),
+        vec![with_carol],
+        "{rotated_carol}"
+    );
+    let rotated_alice = dispatch_where(&mut alice_ws, "E2EE_KEY_UPDATE", from_alice).await;
+    assert_eq!(
+        dm_ids_of(&rotated_alice),
+        vec![with_bob, with_carol],
+        "{rotated_alice}"
+    );
+    server.finish().await;
+}

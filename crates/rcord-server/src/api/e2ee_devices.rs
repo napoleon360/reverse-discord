@@ -155,20 +155,17 @@ fn announce_devices(
     version: u64,
     partners: &[(ChannelId, UserId)],
 ) {
-    let mut recipients: Vec<UserId> = vec![user_id];
-    for (_, partner) in partners {
-        if !recipients.contains(partner) {
-            recipients.push(*partner);
-        }
-    }
-    let event = E2eeDevicesUpdateEvent {
-        user_id,
-        version: Some(version),
-        dm_ids: partners.iter().map(|(dm_id, _)| *dm_id).collect(),
-    };
-    let payload = GatewayEvent::payload(&event);
-    for delivery in GatewayEvent::users(&recipients, E2EE_DEVICES_UPDATE, &payload) {
-        let _ = state.events.send(delivery);
+    for (recipient, dm_ids) in super::e2ee::shared_dm_ids(user_id, partners) {
+        let event = E2eeDevicesUpdateEvent {
+            user_id,
+            version: Some(version),
+            dm_ids,
+        };
+        let _ = state.events.send(GatewayEvent::user(
+            recipient,
+            E2EE_DEVICES_UPDATE,
+            GatewayEvent::payload(&event),
+        ));
     }
 }
 

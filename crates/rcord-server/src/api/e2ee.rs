@@ -84,21 +84,38 @@ pub async fn own_key(
     Ok(Json(current_key(&state, user.id).await?))
 }
 
-fn announce_key(state: &AppState, user_id: UserId, key_id: &str, partners: &[(ChannelId, UserId)]) {
-    let mut recipients: Vec<UserId> = vec![user_id];
-    for (_, partner) in partners {
-        if !recipients.contains(partner) {
-            recipients.push(*partner);
+pub(crate) fn shared_dm_ids(
+    user_id: UserId,
+    partners: &[(ChannelId, UserId)],
+) -> Vec<(UserId, Vec<ChannelId>)> {
+    let mut grouped: Vec<(UserId, Vec<ChannelId>)> = vec![(user_id, Vec::new())];
+    for (dm_id, partner) in partners {
+        for recipient in [user_id, *partner] {
+            match grouped.iter_mut().find(|(known, _)| *known == recipient) {
+                Some((_, dm_ids)) => {
+                    if !dm_ids.contains(dm_id) {
+                        dm_ids.push(*dm_id);
+                    }
+                }
+                None => grouped.push((recipient, vec![*dm_id])),
+            }
         }
     }
-    let event = E2eeKeyUpdateEvent {
-        user_id,
-        key_id: Some(key_id.to_string()),
-        dm_ids: partners.iter().map(|(dm_id, _)| *dm_id).collect(),
-    };
-    let payload = GatewayEvent::payload(&event);
-    for delivery in GatewayEvent::users(&recipients, E2EE_KEY_UPDATE, &payload) {
-        let _ = state.events.send(delivery);
+    grouped
+}
+
+fn announce_key(state: &AppState, user_id: UserId, key_id: &str, partners: &[(ChannelId, UserId)]) {
+    for (recipient, dm_ids) in shared_dm_ids(user_id, partners) {
+        let event = E2eeKeyUpdateEvent {
+            user_id,
+            key_id: Some(key_id.to_string()),
+            dm_ids,
+        };
+        let _ = state.events.send(GatewayEvent::user(
+            recipient,
+            E2EE_KEY_UPDATE,
+            GatewayEvent::payload(&event),
+        ));
     }
 }
 
