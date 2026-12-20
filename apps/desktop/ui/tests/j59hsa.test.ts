@@ -531,6 +531,33 @@ test("a theme @font-face may not redefine a family rcord itself uses, and every 
   assert.deepEqual([...named].filter((family) => !APP_FONT_FAMILIES.has(family)), []);
 });
 
+test("a theme @font-face that spells a family of rcord with a letter the browser folds to ASCII is dropped too", async () => {
+  const { APP_FONT_FAMILIES, familyOf } = await import("../src/lib/safeMode.ts");
+  const folded: string[] = [];
+  for (let point = 0x80; point <= 0x10ffff; point += 1) {
+    if (point >= 0xd800 && point <= 0xdfff) {
+      continue;
+    }
+    const char = String.fromCodePoint(point);
+    if (/^[a-z]$/iu.test(char)) {
+      folded.push(char);
+      assert.match(familyOf(char), /^[a-z]$/, `U+${point.toString(16)}`);
+    }
+  }
+  const longS = String.fromCodePoint(0x17f);
+  const kelvin = String.fromCodePoint(0x212a);
+  assert.ok(folded.includes(longS) && folded.includes(kelvin), folded.join(""));
+  assert.ok(APP_FONT_FAMILIES.has(familyOf(`"Ca${longS}cadia Code"`)));
+  const own = new CSSFontFaceRule('"Ma police"');
+  const sheet = await fenceFake([
+    new CSSFontFaceRule(`"${longS}egoe UI Variable Text"`),
+    new CSSFontFaceRule(`"Ca${longS}cadia Code"`),
+    new CSSFontFaceRule(`"Boo${kelvin} Antiqua"`),
+    own,
+  ]);
+  assert.deepEqual(sheet.cssRules, [own]);
+});
+
 test("theme keyframes are renamed, with the theme's own animation references, so they never replace rcord's", async () => {
   const { THEME_KEYFRAMES_PREFIX, themeAnimationName } = await import("../src/lib/safeMode.ts");
   assert.equal(themeAnimationName("spin"), JSON.stringify(`${THEME_KEYFRAMES_PREFIX}spin`));

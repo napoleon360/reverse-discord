@@ -271,6 +271,7 @@ export function familyOf(value: string): string {
     .trim()
     .replace(/^["']|["']$/g, "")
     .replace(/\s+/g, " ")
+    .toUpperCase()
     .toLowerCase();
 }
 
