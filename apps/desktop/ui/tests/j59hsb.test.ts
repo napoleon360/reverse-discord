@@ -276,11 +276,26 @@ test("a plugin name, author or description carrying a direction control is refus
 test("the consent window draws the plugin name in its own isolated frame, so guillemets in a name cannot pose as the words of rcord", () => {
   const source = readFileSync(join(PLUGIN_COMPONENTS, "PluginConsentModal.svelte"), "utf8");
   const heading = source.slice(source.indexOf('<h2 class="ui-dialog-title"'), source.indexOf("</h2>") + "</h2>".length);
-  assert.match(heading, /\{titleLead\} « <bdi class="plugin-name" data-testid="plugin-consent-name">\{mod\.manifest\.name\}<\/bdi> »\{titleTail\}<\/h2>$/);
+  assert.match(heading, /\{titleLead\} « <bdi class="plugin-text" data-testid="plugin-consent-name">\{mod\.manifest\.name\}<\/bdi> »\{titleTail\}<\/h2>$/);
   assert.equal((source.match(/mod\.manifest\.name/g) ?? []).length, 2, "the name is never written into a sentence of rcord, only in its frame and in the label of the code");
-  const chip = source.slice(source.indexOf(".plugin-name {"), source.indexOf("}", source.indexOf(".plugin-name {")));
+  const chip = source.slice(source.indexOf(".plugin-text {"), source.indexOf("}", source.indexOf(".plugin-text {")));
   assert.match(chip, /border: 1px solid var\(--rcord-border-subtle\);/);
   assert.match(chip, /background-color: var\(--rcord-surface-inset\);/);
+});
+
+test("the consent window frames the author and labels the description as written by the plugin, so neither can pass for a line of rcord", () => {
+  const source = readFileSync(join(PLUGIN_COMPONENTS, "PluginConsentModal.svelte"), "utf8");
+  const summary = source.slice(source.indexOf('id="plugin-consent-summary"'), source.indexOf("</p>", source.indexOf('id="plugin-consent-summary"')));
+  assert.match(summary, /· par <bdi class="plugin-text" data-testid="plugin-consent-author">\{mod\.manifest\.author\}<\/bdi>\s*$/);
+  assert.equal((source.match(/mod\.manifest\.author/g) ?? []).length, 1, "the author is only shown inside its frame");
+  const about = source.slice(source.indexOf('<section class="about"'), source.indexOf("</section>", source.indexOf('<section class="about"')));
+  assert.match(about, /aria-labelledby="plugin-consent-about"/);
+  assert.match(about, /<h3 id="plugin-consent-about">Description fournie par le plugin<\/h3>/);
+  assert.match(about, /<p class="description" data-testid="plugin-consent-description"><bdi>\{mod\.manifest\.description\}<\/bdi><\/p>/);
+  assert.equal((source.match(/\{mod\.manifest\.description\}/g) ?? []).length, 1, "the description is only shown under its label");
+  const box = source.slice(source.indexOf("  .description {"), source.indexOf("}", source.indexOf("  .description {")));
+  assert.match(box, /border: 1px solid var\(--rcord-border-subtle\);/);
+  assert.doesNotMatch(box, /text-strong/, "the words of the plugin are not drawn in the strong voice of rcord");
 });
 
 test("a plugin command typed in an end-to-end encrypted conversation is refused before any plugin hears of it", async () => {
