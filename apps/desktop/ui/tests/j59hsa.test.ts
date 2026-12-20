@@ -187,6 +187,23 @@ test("every accepted container is sniffed from its real bytes and a disguised fi
   assert.equal(soundExtension("mp4"), "m4a");
 });
 
+test("a hostile WebM header, a __proto__ sound key, a deep manifest and deeply nested CSS get the server validator's refusal", async () => {
+  const expected: Record<string, ModErrorCode> = {
+    "webm-doctype-past-header": "audio-format",
+    "webm-duration-past-info": "audio-format",
+    "webm-track-type-past-track": "audio-format",
+    "manifest-proto-sound": "sound-unknown",
+    "manifest-deep-json": "manifest-invalid",
+    "css-deep-nesting": "css-syntax",
+  };
+  for (const [name, code] of Object.entries(expected)) {
+    const verdict = await verifyArchive(archiveOf(name), DEPS);
+    assert.equal(verdict.ok ? null : verdict.code, code, name);
+  }
+  assert.equal(sanitizeUserCss("(".repeat(200_000)).issues[0]?.kind, "syntax");
+  assert.equal(sanitizeUserCss("@media screen {".repeat(10_000)).issues[0]?.kind, "syntax");
+});
+
 test("an exported pack and an exported theme reimport byte for byte with the same verdict", async () => {
   const ogg = fixture("ping.ogg");
   const pack = await buildArchive(
@@ -296,6 +313,21 @@ test("protected zones and the reserved z-index range are refused by the sanitize
   assert.match(source("src/components/DmConversation.svelte"), /data-rcord-protected=\{secret \? "secret" : undefined\}/);
 });
 
+test("every theme selector is fenced out of the protected zones, pseudo-elements included, without raising its specificity", async () => {
+  const { ZONE_FENCE, fenceSelector } = await import("../src/lib/safeMode.ts");
+  assert.ok(ZONE_FENCE.startsWith(":where(:not([data-rcord-protected], [data-rcord-protected] *"));
+  assert.equal(fenceSelector(".auth form"), `.auth form${ZONE_FENCE}`);
+  assert.equal(fenceSelector(".auth::before"), `.auth${ZONE_FENCE}::before`);
+  assert.equal(fenceSelector(".a, .b > c:hover"), `.a${ZONE_FENCE}, .b > c:hover${ZONE_FENCE}`);
+  assert.equal(fenceSelector("a > ::after"), `a > *${ZONE_FENCE}::after`);
+  assert.equal(fenceSelector("::selection"), `*${ZONE_FENCE}::selection`);
+  assert.equal(fenceSelector("button:after"), `button${ZONE_FENCE}:after`);
+  assert.equal(fenceSelector(":is(.a, .b)::part(x)"), `:is(.a, .b)${ZONE_FENCE}::part(x)`);
+  assert.equal(fenceSelector('input[value="a,b::c"]'), `input[value="a,b::c"]${ZONE_FENCE}`);
+  assert.equal(fenceSelector("a\\:b::after"), `a\\:b${ZONE_FENCE}::after`);
+  assert.match(source("src/lib/safeMode.ts"), /fenceRules\(next\.cssRules\);\r?\n\s+sheet = next;/);
+});
+
 test("the limiter keeps a full-scale square wave and its inter-sample peaks under -1 dBTP", () => {
   const rate = 48000;
   const square = new Float32Array(rate / 2);
@@ -323,6 +355,24 @@ test("the limiter keeps a full-scale square wave and its inter-sample peaks unde
   const report = limitChannels([quiet], rate);
   assert.equal(report.reductionDb, 0);
   assert.deepEqual(quiet, copy, "a quiet sound passes through untouched");
+});
+
+test("a pack sound goes through its gain then the limiter before it plays, and the limiter report is kept", async () => {
+  const { packState, shaper } = await import("../src/lib/mods/soundPacks.ts");
+  const { get } = await import("svelte/store");
+  const rate = 48000;
+  const channel = new Float32Array(rate / 4);
+  for (let index = 0; index < channel.length; index += 1) {
+    channel[index] = 0.9 * Math.sin((2 * Math.PI * 997 * index) / rate);
+  }
+  const buffer = { duration: channel.length / rate, sampleRate: rate, numberOfChannels: 1, getChannelData: () => channel };
+  shaper("chat.message", "pack-loud", 12)(buffer);
+  assert.ok(truePeak([channel]) <= CEILING + 1e-6, `${truePeak([channel])}`);
+  const report = get(packState).reports["chat.message"];
+  assert.equal(report.packId, "pack-loud");
+  assert.equal(report.gainDb, 12);
+  assert.ok(report.peakBefore > 3, `${report.peakBefore}`);
+  assert.ok(report.reductionDb > 9, `${report.reductionDb}`);
 });
 
 test("loudness normalization brings a loud and a quiet sound toward -20 dBFS within its bounds", () => {
@@ -640,6 +690,14 @@ test("safe mode is reachable by ?safemode=1, the shortcut, the guard button, Ava
   assert.match(safe, /import\("\.\/mods\/safeBanner"\)/);
   assert.match(safe, /detail: \{ on: true, source \} \}\)\);\n  showSafeBanner\(true\);/);
   assert.match(safe, /source: "settings" \} \}\)\);\n  showSafeBanner\(false\);/);
+});
+
+test("the sound packs tab links back to Voix & Vidéo › Sons, which links to the packs", () => {
+  assert.match(source("src/components/mods/SoundPacksPanel.svelte"), /data-testid="sound-packs-native-settings" onclick=\{onsounds\}/);
+  assert.match(source("src/components/settings/CustomCssSettings.svelte"), /onsounds=\{ongo === undefined \? undefined : \(\) => ongo\("voice", "sounds"\)\}/);
+  assert.match(source("src/components/AccountSettings.svelte"), /<loaded\.default ongo=\{\(next: "voice", anchor: string\) => goTo\(next, anchor\)\} \/>/);
+  assert.match(source("src/components/settings/SoundSettings.svelte"), /ongo\("custom-css", "sound-packs"\)/);
+  assert.match(source("src/components/VoiceSettings.svelte"), /id="settings-anchor-sounds"/);
 });
 
 test("all new modding code loads lazily and never enters the startup chunk", () => {

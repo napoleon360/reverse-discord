@@ -72,6 +72,10 @@
   ];
   const EDIT_APPLY_MS = 200;
 
+  type Props = { ongo?: (section: "voice", anchor: string) => void };
+
+  let { ongo }: Props = $props();
+
   let editingId = $state<string | null>(null);
   let editorText = $state("");
   let editorError = $state<string | null>(null);
@@ -677,7 +681,13 @@
     {#await loadPacksPanel()}
       <p class="ui-hint" role="status">Chargement des packs de sons…</p>
     {:then loaded}
-      <loaded.default safe={$studio.safeMode} importing={modChecking} onimport={(file: File) => void checkMod(file)} onedit={(draft: PackDraft | null) => editPack(draft)} />
+      <loaded.default
+        safe={$studio.safeMode}
+        importing={modChecking}
+        onimport={(file: File) => void checkMod(file)}
+        onedit={(draft: PackDraft | null) => editPack(draft)}
+        onsounds={ongo === undefined ? undefined : () => ongo("voice", "sounds")}
+      />
     {:catch}
       <p class="ui-alert warning" role="status" data-testid="lazy-offline">Packs de sons indisponibles hors ligne : reconnectez-vous puis réessayez.</p>
     {/await}

@@ -1,6 +1,7 @@
 use crate::RESERVED_Z_INDEX;
 
 pub const CSS_BUDGET_BYTES: usize = 256 * 1024;
+pub const CSS_NESTING_MAX: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -1204,14 +1205,34 @@ fn rule_issue(item: &Item, depth: usize) -> Option<&'static str> {
     }
 }
 
+fn too_deep(tokens: &[Token]) -> bool {
+    let mut depth = 0usize;
+    for token in tokens {
+        match token.kind {
+            Kind::OpenParen | Kind::Function | Kind::OpenSquare | Kind::OpenCurly => {
+                depth += 1;
+                if depth > CSS_NESTING_MAX {
+                    return true;
+                }
+            }
+            Kind::CloseParen | Kind::CloseSquare | Kind::CloseCurly => {
+                depth = depth.saturating_sub(1);
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 pub fn css_issue(source: &str) -> Option<&'static str> {
     if source.len() > CSS_BUDGET_BYTES {
         return Some("budget");
     }
-    let mut parser = Parser {
-        tokens: tokenize(source),
-        index: 0,
-    };
+    let tokens = tokenize(source);
+    if too_deep(&tokens) {
+        return Some("syntax");
+    }
+    let mut parser = Parser { tokens, index: 0 };
     for item in parser.stylesheet() {
         if matches!(item, Item::Declaration { .. }) {
             continue;

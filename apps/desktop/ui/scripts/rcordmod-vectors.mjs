@@ -408,6 +408,65 @@ await add(
   ),
 );
 
+const ebmlHeader = [0x1a, 0x45, 0xdf, 0xa3, 0x87, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d];
+const ebmlOverrun = [0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
+const ebmlInfo = [0x15, 0x49, 0xa9, 0x66, 0x82, 0x44, 0x89];
+const ebmlTracks = [0x16, 0x54, 0xae, 0x6b, 0x84, 0xae, 0x82, 0x83, 0x01];
+await add(
+  "webm-doctype-past-header",
+  { code: "audio-format" },
+  await soundpack({ "chat.message": "sounds/a.webm" }, [
+    { path: "sounds/a.webm", bytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x83, 0x42, 0x82, ...ebmlOverrun, 0, 0, 0, 0, 0]) },
+  ]),
+);
+await add(
+  "webm-duration-past-info",
+  { code: "audio-format" },
+  await soundpack({ "chat.message": "sounds/a.webm" }, [
+    { path: "sounds/a.webm", bytes: new Uint8Array([...ebmlHeader, 0x18, 0x53, 0x80, 0x67, 0x80 | (ebmlInfo.length + 8), ...ebmlInfo, ...ebmlOverrun]) },
+  ]),
+);
+await add(
+  "webm-track-type-past-track",
+  { code: "audio-format" },
+  await soundpack({ "chat.message": "sounds/a.webm" }, [
+    { path: "sounds/a.webm", bytes: new Uint8Array([...ebmlHeader, 0x18, 0x53, 0x80, 0x67, 0x80 | (ebmlTracks.length + 7), ...ebmlTracks, ...ebmlOverrun.slice(1)]) },
+  ]),
+);
+const deepCss = text(`.a { width: ${"calc(".repeat(5000)}1px${")".repeat(5000)}; }\n`);
+await add(
+  "css-deep-nesting",
+  { code: "css-syntax" },
+  await rawManifest(
+    { format: 1, ...base, id: "rcord.test.theme", class: "theme", permissions: [], styles: ["theme.css"], files: await listed([{ path: "theme.css", bytes: deepCss }]) },
+    [{ path: "theme.css", bytes: deepCss }],
+  ),
+);
+let deepFiles = [];
+for (let level = 0; level < 40; level += 1) {
+  deepFiles = [deepFiles];
+}
+await add(
+  "manifest-deep-json",
+  { code: "manifest-invalid" },
+  await rawManifest({ format: 1, ...base, class: "nope", permissions: [], files: deepFiles }, [{ path: "ping.wav", bytes: ping }]),
+);
+const protoFiles = JSON.stringify(await listed([{ path: "ping.wav", bytes: ping }]));
+await add(
+  "manifest-proto-sound",
+  { code: "sound-unknown" },
+  await format.writeArchive([
+    {
+      path: "manifest.json",
+      bytes: text(
+        `{"format":1,"id":"${base.id}","name":"${base.name}","version":"${base.version}","author":"${base.author}","class":"soundpack","permissions":[],"files":${protoFiles},"sounds":{"__proto__":"ping.wav","chat.message":"ping.wav"}}`,
+      ),
+      compress: true,
+    },
+    { path: "ping.wav", bytes: ping, compress: false },
+  ]),
+);
+
 const cssSources = [
   ":root { --rcord-brand: #8b5cf6; }",
   "* { display: none !important; }",
@@ -467,6 +526,11 @@ const cssSources = [
   "a\\:hover { color: red }",
   "@charset \"utf-8\"; .a { color: red }",
   "@supports (display: grid) { .a { background: url(https://evil.example/x.png) } }",
+  `.a { width: ${"calc(".repeat(63)}1px${")".repeat(63)}; }`,
+  `.a { width: ${"calc(".repeat(64)}1px${")".repeat(64)}; }`,
+  "(".repeat(5000),
+  "[".repeat(5000),
+  "@media screen {".repeat(2000),
 ];
 const css = cssSources.map((source) => ({ source, kind: theme.sanitizeUserCss(source).issues[0]?.kind ?? null }));
 

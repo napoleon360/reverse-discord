@@ -28,9 +28,10 @@
     importing: boolean;
     onimport: (file: File) => void;
     onedit: (draft: PackDraft | null, packId: string) => void;
+    onsounds?: () => void;
   };
 
-  let { safe, importing, onimport, onedit }: Props = $props();
+  let { safe, importing, onimport, onedit, onsounds }: Props = $props();
 
   let openId = $state<string | null>(null);
   let confirmId = $state<string | null>(null);
@@ -136,6 +137,11 @@
       {importing ? "Vérification…" : "Importer un pack .rcordmod"}
       <input type="file" accept=".rcordmod,application/zip" disabled={importing} data-testid="sound-pack-import" onchange={pick} />
     </label>
+    {#if onsounds !== undefined}
+      <button type="button" class="button-secondary" data-testid="sound-packs-native-settings" onclick={onsounds}>
+        Régler les sons de rcord
+      </button>
+    {/if}
     <span class="ui-hint num" data-testid="sound-pack-count">
       {$packState.packs.length} pack{$packState.packs.length > 1 ? "s" : ""} sur {PACKS_MAX}, {activeCount} actif{activeCount > 1 ? "s" : ""}
     </span>

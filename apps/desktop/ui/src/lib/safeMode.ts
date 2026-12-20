@@ -14,6 +14,8 @@ export const RESERVED_Z_INDEX = 2_000_000_000;
 
 const ZONE_SELECTOR = "[data-rcord-protected]";
 const PROTECTED_TEXT = /rcord-protected|rcord-safe-guard/i;
+export const ZONE_FENCE = ":where(:not([data-rcord-protected], [data-rcord-protected] *))";
+const LEGACY_PSEUDO = /^:(?:before|after|first-line|first-letter)(?![\w-])/i;
 
 const NOTICE_MS = 9000;
 const ROOT_GUARD: ReadonlyArray<[string, string]> = [
@@ -168,6 +170,63 @@ export function verifySheet(candidate: CSSStyleSheet): boolean {
     }
   }
   return true;
+}
+
+function fencePart(part: string, cut: number): string {
+  if (cut < 0) {
+    return `${part.trim()}${ZONE_FENCE}`;
+  }
+  const head = part.slice(0, cut);
+  const bare = head.trim();
+  const subject = bare === "" || /[>+~]$/.test(bare) || /\s$/.test(head) ? `${bare} *`.trim() : bare;
+  return `${subject}${ZONE_FENCE}${part.slice(cut).trim()}`;
+}
+
+export function fenceSelector(selector: string): string {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote = "";
+  let start = 0;
+  let cut = -1;
+  for (let index = 0; index < selector.length; index += 1) {
+    const char = selector[index];
+    if (char === "\\") {
+      index += 1;
+      continue;
+    }
+    if (quote !== "") {
+      if (char === quote) {
+        quote = "";
+      }
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === "(" || char === "[") {
+      depth += 1;
+    } else if (char === ")" || char === "]") {
+      depth = Math.max(0, depth - 1);
+    } else if (depth === 0 && char === ",") {
+      parts.push(fencePart(selector.slice(start, index), cut));
+      start = index + 1;
+      cut = -1;
+    } else if (depth === 0 && char === ":" && cut < 0 && (selector[index + 1] === ":" || LEGACY_PSEUDO.test(selector.slice(index)))) {
+      cut = index - start;
+    }
+  }
+  parts.push(fencePart(selector.slice(start), cut));
+  return parts.join(", ");
+}
+
+function fenceRules(list: CSSRuleList): void {
+  for (const rule of rulesOf(list)) {
+    if (rule instanceof CSSStyleRule) {
+      rule.selectorText = fenceSelector(rule.selectorText);
+      if (!rule.selectorText.includes("data-rcord-protected")) {
+        rule.style.cssText = "";
+      }
+    }
+  }
 }
 
 function guardRoot(on: boolean): void {
@@ -428,6 +487,7 @@ export function applyCompiledCss(css: string): boolean {
     syncGuard();
     return false;
   }
+  fenceRules(next.cssRules);
   sheet = next;
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, next];
   guardRoot(true);

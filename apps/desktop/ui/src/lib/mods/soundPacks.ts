@@ -224,7 +224,7 @@ function channelsOf(buffer: EngineBuffer): Float32Array[] {
   return channels;
 }
 
-function shaper(soundId: string, packId: string, gainDb: number): (buffer: EngineBuffer) => void {
+export function shaper(soundId: string, packId: string, gainDb: number): (buffer: EngineBuffer) => void {
   return (buffer) => {
     const channels = channelsOf(buffer);
     if (channels.length === 0) {

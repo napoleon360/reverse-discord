@@ -492,7 +492,7 @@
     {#await loadCustomCss()}
       {@render loading()}
     {:then loaded}
-      <loaded.default />
+      <loaded.default ongo={(next: "voice", anchor: string) => goTo(next, anchor)} />
     {:catch}
       {@render failed()}
     {/await}

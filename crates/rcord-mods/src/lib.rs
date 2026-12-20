@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub use audio::{probe_audio, AudioContainer, AudioProbe};
-pub use css::{css_issue, CSS_BUDGET_BYTES};
+pub use css::{css_issue, CSS_BUDGET_BYTES, CSS_NESTING_MAX};
 
 pub const MOD_FORMAT: f64 = 1.0;
 pub const ARCHIVE_MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -31,6 +31,7 @@ pub const NAME_MAX: usize = 64;
 pub const DESCRIPTION_MAX: usize = 280;
 pub const STYLES_MAX: usize = 16;
 pub const PERMISSIONS_MAX: usize = 16;
+pub const JSON_DEPTH_MAX: usize = 32;
 pub const RESERVED_Z_INDEX: f64 = 2_000_000_000.0;
 pub const MOD_CLASSES: [&str; 3] = ["theme", "soundpack", "plugin"];
 pub const KNOWN_PERMISSIONS: [&str; 7] = [
@@ -429,8 +430,23 @@ const MANIFEST_KEYS: [&str; 13] = [
     "main",
 ];
 
+fn too_deep(value: &Value, depth: usize) -> bool {
+    match value {
+        Value::Array(items) => {
+            depth > JSON_DEPTH_MAX || items.iter().any(|item| too_deep(item, depth + 1))
+        }
+        Value::Object(map) => {
+            depth > JSON_DEPTH_MAX || map.values().any(|item| too_deep(item, depth + 1))
+        }
+        _ => false,
+    }
+}
+
 pub fn parse_manifest(text: &str) -> Result<Manifest, Refusal> {
     let raw: Value = serde_json::from_str(text).map_err(|_| invalid("JSON illisible"))?;
+    if too_deep(&raw, 0) {
+        return Err(invalid("JSON illisible"));
+    }
     let record = raw.as_object().ok_or_else(|| invalid("objet attendu"))?;
     if let Some(key) = record
         .keys()

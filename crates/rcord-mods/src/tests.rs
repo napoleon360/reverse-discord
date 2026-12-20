@@ -141,6 +141,26 @@ fn fake_audio_and_overlong_sounds_are_refused() {
 }
 
 #[test]
+fn hostile_webm_headers_and_deep_css_are_refused_without_panicking() {
+    assert_eq!(refused("webm-doctype-past-header"), "audio-format");
+    assert_eq!(refused("webm-duration-past-info"), "audio-format");
+    assert_eq!(refused("webm-track-type-past-track"), "audio-format");
+    assert_eq!(refused("css-deep-nesting"), "css-syntax");
+    assert_eq!(css_issue(&"(".repeat(200_000)), Some("syntax"));
+    assert_eq!(css_issue(&"@media screen {".repeat(10_000)), Some("syntax"));
+}
+
+#[test]
+fn a_proto_sound_key_is_refused_like_any_unknown_sound() {
+    assert_eq!(refused("manifest-proto-sound"), "sound-unknown");
+}
+
+#[test]
+fn a_manifest_nested_too_deep_is_refused_before_its_class() {
+    assert_eq!(refused("manifest-deep-json"), "manifest-invalid");
+}
+
+#[test]
 fn css_import_scripts_and_sensitive_selectors_are_refused() {
     assert_eq!(refused("css-import"), "css-import");
     assert_eq!(refused("css-javascript"), "css-script");

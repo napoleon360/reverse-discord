@@ -19,6 +19,7 @@ export const NAME_MAX = 64;
 export const DESCRIPTION_MAX = 280;
 export const STYLES_MAX = 16;
 export const PERMISSIONS_MAX = 16;
+export const JSON_DEPTH_MAX = 32;
 export const MOD_CLASSES = ["theme", "soundpack", "plugin"] as const;
 export const KNOWN_PERMISSIONS: readonly string[] = [
   "commands",
@@ -710,7 +711,7 @@ function loneSurrogate(value: unknown, depth: number): boolean {
   if (typeof value !== "object" || value === null) {
     return false;
   }
-  if (depth > 32) {
+  if (depth > JSON_DEPTH_MAX) {
     return true;
   }
   return Object.entries(value).some(([key, item]) => loneSurrogate(key, depth + 1) || loneSurrogate(item, depth + 1));
@@ -805,7 +806,7 @@ export function parseManifest(text: string): ModManifest {
     seen.add(path.toLowerCase());
     listed.push({ path, sha256: sha, size });
   }
-  const sounds: Record<string, string> = {};
+  const sounds: Record<string, string> = Object.create(null) as Record<string, string>;
   if (record.sounds !== undefined) {
     if (typeof record.sounds !== "object" || record.sounds === null || Array.isArray(record.sounds)) {
       refuse("manifest-invalid", "sons");
@@ -1040,6 +1041,9 @@ function element(bytes: Uint8Array, at: number, limit: number): Ebml {
   }
   const size = vint(bytes, at + id.length, false);
   const start = at + id.length + size.length;
+  if (start > limit) {
+    refuse("audio-format", "élément EBML hors du fichier");
+  }
   const end = size.unknown ? limit : start + size.value;
   if (end > limit) {
     refuse("audio-format", "élément EBML hors du fichier");

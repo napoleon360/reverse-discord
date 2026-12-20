@@ -7,6 +7,7 @@ export const FONT_NAME_MAX = 64;
 export const RADIUS_MIN = 0;
 export const RADIUS_MAX = 20;
 export const RESERVED_Z_INDEX = 2_000_000_000;
+export const CSS_NESTING_MAX = 64;
 export const PROTECTED_ATTRIBUTE = "data-rcord-protected";
 
 export type CssIssueKind =
@@ -1187,6 +1188,21 @@ function ruleOut(item: StyleRule | AtRule, state: Sanitizer, depth: number): str
   return `${head} {\n${body.map((line) => `  ${line}`).join("\n")}\n}`;
 }
 
+function tooDeep(tokens: Token[]): Token | null {
+  let depth = 0;
+  for (const token of tokens) {
+    if (token.kind === "open-paren" || token.kind === "function" || token.kind === "open-square" || token.kind === "open-curly") {
+      depth += 1;
+      if (depth > CSS_NESTING_MAX) {
+        return token;
+      }
+    } else if ((token.kind === "close-paren" || token.kind === "close-square" || token.kind === "close-curly") && depth > 0) {
+      depth -= 1;
+    }
+  }
+  return null;
+}
+
 export function sanitizeUserCss(source: string, budget = CSS_BUDGET_BYTES): SanitizedCss {
   const bytes = cssBytes(source);
   const state: Sanitizer = { issues: [], rules: 0, source: source.split(/\r\n?|\n/) };
@@ -1194,7 +1210,13 @@ export function sanitizeUserCss(source: string, budget = CSS_BUDGET_BYTES): Sani
     report(state, "budget", 1, `${bytes} octets`);
     return { css: "", issues: state.issues, bytes, rules: 0 };
   }
-  const items = new Parser(tokenize(source)).stylesheet();
+  const tokens = tokenize(source);
+  const deep = tooDeep(tokens);
+  if (deep !== null) {
+    report(state, "syntax", deep.line, excerptOf(deep.line, state));
+    return { css: "", issues: state.issues, bytes, rules: 0 };
+  }
+  const items = new Parser(tokens).stylesheet();
   const out: string[] = [];
   for (const item of items) {
     if (item.kind === "declaration") {

@@ -234,6 +234,9 @@ fn element(bytes: &[u8], at: usize, limit: usize) -> Result<Ebml, Refusal> {
     }
     let size = vint(bytes, at + id.length, false)?;
     let start = at + id.length + size.length;
+    if start > limit {
+        return Err(format_error("élément EBML hors du fichier"));
+    }
     let end = if size.unknown {
         limit as f64
     } else {
