@@ -14,7 +14,50 @@ export const RESERVED_Z_INDEX = 2_000_000_000;
 
 const ZONE_SELECTOR = "[data-rcord-protected]";
 const PROTECTED_TEXT = /rcord-protected|rcord-safe-guard/i;
-export const ZONE_FENCE = ":where(:not([data-rcord-protected], [data-rcord-protected] *))";
+export const ZONE_ANCESTOR = "data-rcord-protected-ancestor";
+export const ZONE_FENCE = `:where(:not([data-rcord-protected], [data-rcord-protected] *, [${ZONE_ANCESTOR}]))`;
+export const THEME_KEYFRAMES_PREFIX = "rcord-theme-";
+export const APP_FONT_FAMILIES: ReadonlySet<string> = new Set([
+  "-apple-system",
+  "arial",
+  "arial narrow",
+  "bahnschrift semicondensed",
+  "book antiqua",
+  "cascadia code",
+  "cascadia mono",
+  "consolas",
+  "cursive",
+  "emoji",
+  "fangsong",
+  "fantasy",
+  "georgia",
+  "helvetica neue",
+  "inter",
+  "iowan old style",
+  "jetbrains mono",
+  "liberation mono",
+  "math",
+  "monospace",
+  "nunito",
+  "palatino",
+  "palatino linotype",
+  "roboto",
+  "roboto condensed",
+  "sans-serif",
+  "segoe ui",
+  "segoe ui variable display",
+  "segoe ui variable text",
+  "serif",
+  "sf pro rounded",
+  "sfmono-regular",
+  "system-ui",
+  "times new roman",
+  "ui-monospace",
+  "ui-rounded",
+  "ui-sans-serif",
+  "ui-serif",
+  "varela round",
+]);
 const LEGACY_PSEUDO = /^:(?:before|after|first-line|first-letter)(?![\w-])/i;
 
 const NOTICE_MS = 9000;
@@ -78,6 +121,7 @@ let guardNotice: HTMLParagraphElement | null = null;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 let suspended: CSSStyleSheet | null = null;
 let zoneObserver: MutationObserver | null = null;
+let zoneAncestors = new Set<Element>();
 let zoneTimer: ReturnType<typeof setTimeout> | null = null;
 let zoneTick: ReturnType<typeof setInterval> | null = null;
 let lastScan = 0;
@@ -117,7 +161,7 @@ function localUrl(raw: string, font: boolean): boolean {
   return font && /^data:(font\/|application\/(x-)?font-)/.test(value);
 }
 
-function rulesOf(list: CSSRuleList): CSSRule[] {
+function rulesOf(list: ArrayLike<CSSRule>): CSSRule[] {
   const all: CSSRule[] = [];
   for (const rule of Array.from(list)) {
     all.push(rule);
@@ -218,15 +262,118 @@ export function fenceSelector(selector: string): string {
   return parts.join(", ");
 }
 
-function fenceRules(list: CSSRuleList): void {
-  for (const rule of rulesOf(list)) {
-    if (rule instanceof CSSStyleRule) {
-      rule.selectorText = fenceSelector(rule.selectorText);
-      if (!rule.selectorText.includes("data-rcord-protected")) {
-        rule.style.cssText = "";
-      }
+export function familyOf(value: string): string {
+  return value
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+export function scopedDeclarations(rule: CSSRule): boolean {
+  for (let parent = rule.parentRule; parent !== null; parent = parent.parentRule) {
+    const kind = parent.constructor.name;
+    if (kind === "CSSStyleRule") {
+      return false;
+    }
+    if (kind === "CSSScopeRule") {
+      return true;
     }
   }
+  return true;
+}
+
+export function themeAnimationName(name: string): string {
+  const bare = name.trim();
+  if (bare === "" || bare.toLowerCase() === "none") {
+    return bare;
+  }
+  const plain = /^["'].*["']$/.test(bare) ? bare.slice(1, -1) : bare;
+  return JSON.stringify(`${THEME_KEYFRAMES_PREFIX}${plain}`);
+}
+
+function renameAnimations(style: CSSStyleDeclaration): void {
+  const names = style.getPropertyValue("animation-name");
+  if (names.trim() === "") {
+    return;
+  }
+  const renamed = names.split(",").map(themeAnimationName).join(", ");
+  style.setProperty("animation-name", renamed, style.getPropertyPriority("animation-name"));
+}
+
+function removeRule(rule: CSSRule): void {
+  const owner = (rule.parentRule ?? rule.parentStyleSheet) as { cssRules: ArrayLike<CSSRule>; deleteRule: (index: number) => void } | null;
+  if (owner === null) {
+    return;
+  }
+  const index = Array.from(owner.cssRules).indexOf(rule);
+  if (index >= 0) {
+    owner.deleteRule(index);
+  }
+}
+
+export function fenceRules(list: ArrayLike<CSSRule>): void {
+  const dropped: CSSRule[] = [];
+  for (const rule of rulesOf(list)) {
+    const kind = rule.constructor.name;
+    if (kind === "CSSStyleRule") {
+      const styled = rule as CSSStyleRule;
+      styled.selectorText = fenceSelector(styled.selectorText);
+      if (!styled.selectorText.includes("data-rcord-protected")) {
+        styled.style.cssText = "";
+      }
+      renameAnimations(styled.style);
+    } else if (kind === "CSSNestedDeclarations") {
+      const nested = rule as CSSRule & { style: CSSStyleDeclaration };
+      if (scopedDeclarations(rule)) {
+        nested.style.cssText = "";
+      } else {
+        renameAnimations(nested.style);
+      }
+    } else if (kind === "CSSKeyframesRule") {
+      const frames = rule as CSSKeyframesRule;
+      frames.name = `${THEME_KEYFRAMES_PREFIX}${frames.name}`;
+    } else if (kind === "CSSPropertyRule") {
+      dropped.push(rule);
+    } else if (kind === "CSSFontFaceRule" && APP_FONT_FAMILIES.has(familyOf((rule as CSSFontFaceRule).style.getPropertyValue("font-family")))) {
+      dropped.push(rule);
+    }
+  }
+  for (const rule of dropped) {
+    removeRule(rule);
+  }
+}
+
+type ZoneNode = { parentElement: ZoneNode | null; setAttribute: (name: string, value: string) => void; removeAttribute: (name: string) => void };
+
+export function markZoneAncestors(zones: Iterable<ZoneNode>, marked: ReadonlySet<ZoneNode>): Set<ZoneNode> {
+  const next = new Set<ZoneNode>();
+  for (const zone of zones) {
+    for (let node = zone.parentElement; node !== null && !next.has(node); node = node.parentElement) {
+      next.add(node);
+    }
+  }
+  for (const node of next) {
+    if (!marked.has(node)) {
+      node.setAttribute(ZONE_ANCESTOR, "");
+    }
+  }
+  for (const node of marked) {
+    if (!next.has(node)) {
+      node.removeAttribute(ZONE_ANCESTOR);
+    }
+  }
+  return next;
+}
+
+function syncZoneAncestors(on: boolean): void {
+  const zones = on ? Array.from(document.querySelectorAll<HTMLElement>(ZONE_SELECTOR)) : [];
+  zoneAncestors = markZoneAncestors(zones, zoneAncestors) as Set<Element>;
+}
+
+function onZoneMutation(): void {
+  syncZoneAncestors(true);
+  checkProtectedZones();
 }
 
 function guardRoot(on: boolean): void {
@@ -439,6 +586,7 @@ function watchZones(on: boolean): void {
   if (!on) {
     zoneObserver?.disconnect();
     zoneObserver = null;
+    syncZoneAncestors(false);
     if (zoneTimer !== null) {
       clearTimeout(zoneTimer);
       zoneTimer = null;
@@ -456,8 +604,9 @@ function watchZones(on: boolean): void {
   if (zoneObserver !== null) {
     return;
   }
-  zoneObserver = new MutationObserver(checkProtectedZones);
-  zoneObserver.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "open", "hidden"] });
+  zoneObserver = new MutationObserver(onZoneMutation);
+  zoneObserver.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "open", "hidden", "data-rcord-protected"] });
+  syncZoneAncestors(true);
   zoneTick = setInterval(onTick, TICK_MS);
   window.addEventListener("resize", checkProtectedZones);
   document.addEventListener("focusin", checkProtectedZones, true);

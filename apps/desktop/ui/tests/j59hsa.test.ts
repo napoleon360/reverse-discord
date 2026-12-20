@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -326,6 +326,224 @@ test("every theme selector is fenced out of the protected zones, pseudo-elements
   assert.equal(fenceSelector('input[value="a,b::c"]'), `input[value="a,b::c"]${ZONE_FENCE}`);
   assert.equal(fenceSelector("a\\:b::after"), `a\\:b${ZONE_FENCE}::after`);
   assert.match(source("src/lib/safeMode.ts"), /fenceRules\(next\.cssRules\);\r?\n\s+sheet = next;/);
+});
+
+type FakeEntry = { value: string; priority: string };
+
+class FakeStyle {
+  entries = new Map<string, FakeEntry>();
+  constructor(declarations: Record<string, string> = {}) {
+    for (const [name, value] of Object.entries(declarations)) {
+      const important = value.endsWith("!important");
+      this.entries.set(name, { value: value.replace(/\s*!important$/, ""), priority: important ? "important" : "" });
+    }
+  }
+  get cssText(): string {
+    return Array.from(this.entries, ([name, entry]) => `${name}: ${entry.value}${entry.priority === "" ? "" : " !important"};`).join(" ");
+  }
+  set cssText(text: string) {
+    if (text === "") {
+      this.entries.clear();
+    }
+  }
+  getPropertyValue(name: string): string {
+    return this.entries.get(name)?.value ?? "";
+  }
+  getPropertyPriority(name: string): string {
+    return this.entries.get(name)?.priority ?? "";
+  }
+  setProperty(name: string, value: string, priority = ""): void {
+    this.entries.set(name, { value, priority });
+  }
+}
+
+type FakeParent = { cssRules: FakeRule[]; deleteRule: (index: number) => void };
+
+class FakeRule {
+  parentRule: FakeRule | null = null;
+  parentStyleSheet: FakeParent | null = null;
+  cssRules: FakeRule[] | undefined = undefined;
+  style = new FakeStyle();
+  deleteRule(index: number): void {
+    this.cssRules?.splice(index, 1);
+  }
+  adopt(children: FakeRule[]): this {
+    this.cssRules = children;
+    for (const child of children) {
+      child.parentRule = this;
+    }
+    return this;
+  }
+}
+
+class CSSStyleRule extends FakeRule {
+  selectorText: string;
+  constructor(selector: string, declarations: Record<string, string> = {}) {
+    super();
+    this.selectorText = selector;
+    this.style = new FakeStyle(declarations);
+    this.cssRules = [];
+  }
+}
+
+class CSSNestedDeclarations extends FakeRule {
+  constructor(declarations: Record<string, string>) {
+    super();
+    this.style = new FakeStyle(declarations);
+  }
+}
+
+class CSSScopeRule extends FakeRule {}
+class CSSMediaRule extends FakeRule {}
+class CSSPropertyRule extends FakeRule {
+  name: string;
+  constructor(name: string) {
+    super();
+    this.name = name;
+  }
+}
+class CSSFontFaceRule extends FakeRule {
+  constructor(family: string) {
+    super();
+    this.style = new FakeStyle({ "font-family": family, src: 'local("Arial")' });
+  }
+}
+class CSSKeyframesRule extends FakeRule {
+  name: string;
+  constructor(name: string) {
+    super();
+    this.name = name;
+  }
+}
+
+function fakeSheet(rules: FakeRule[]): FakeParent {
+  const sheet: FakeParent = {
+    cssRules: rules,
+    deleteRule(index: number) {
+      rules.splice(index, 1);
+    },
+  };
+  for (const rule of rules) {
+    rule.parentStyleSheet = sheet;
+  }
+  return sheet;
+}
+
+async function fenceFake(rules: FakeRule[]): Promise<FakeParent> {
+  const { fenceRules } = await import("../src/lib/safeMode.ts");
+  const sheet = fakeSheet(rules);
+  fenceRules(sheet.cssRules as unknown as CSSRule[]);
+  return sheet;
+}
+
+test("a theme rule never matches an ancestor of a protected zone, so nothing it sets is inherited inside", async () => {
+  const { ZONE_ANCESTOR, ZONE_FENCE, fenceSelector, markZoneAncestors } = await import("../src/lib/safeMode.ts");
+  assert.equal(ZONE_ANCESTOR, "data-rcord-protected-ancestor");
+  assert.match(ZONE_FENCE, /:not\(\[data-rcord-protected\], \[data-rcord-protected\] \*, \[data-rcord-protected-ancestor\]\)/);
+  type Node = { name: string; parentElement: Node | null; marks: Set<string>; setAttribute: (name: string) => void; removeAttribute: (name: string) => void };
+  const node = (name: string, parentElement: Node | null): Node => {
+    const marks = new Set<string>();
+    return { name, parentElement, marks, setAttribute: (attr) => void marks.add(attr), removeAttribute: (attr) => void marks.delete(attr) };
+  };
+  const html = node("html", null);
+  const body = node("body", html);
+  const app = node("app", body);
+  const login = node("login", app);
+  const aside = node("aside", app);
+  const marked = markZoneAncestors([login], new Set());
+  assert.deepEqual([html, body, app].map((item) => item.marks.has(ZONE_ANCESTOR)), [true, true, true]);
+  assert.equal(login.marks.size + aside.marks.size, 0);
+  const secret = node("secret", aside);
+  const both = markZoneAncestors([secret], marked);
+  assert.deepEqual([html, body, app, aside].map((item) => item.marks.has(ZONE_ANCESTOR)), [true, true, true, true]);
+  markZoneAncestors([], both);
+  assert.deepEqual([html, body, app, aside].map((item) => item.marks.size), [0, 0, 0, 0]);
+  assert.match(source("src/lib/safeMode.ts"), /new MutationObserver\(onZoneMutation\)/);
+  assert.match(source("src/lib/safeMode.ts"), /attributeFilter: \[[^\]]*"data-rcord-protected"\]/);
+  assert.equal(fenceSelector(":root"), `:root${ZONE_FENCE}`);
+  assert.equal(fenceSelector("body"), `body${ZONE_FENCE}`);
+  const sheet = await fenceFake([new CSSStyleRule(":root", { "--rcord-font-size-md": "0px !important" }), new CSSStyleRule("body", { "letter-spacing": "-1em" })]);
+  assert.deepEqual(
+    sheet.cssRules.map((rule) => (rule as CSSStyleRule).selectorText),
+    [`:root${ZONE_FENCE}`, `body${ZONE_FENCE}`],
+  );
+  assert.equal(sheet.cssRules[0].style.getPropertyValue("--rcord-font-size-md"), "0px");
+});
+
+test("declarations written straight under @scope are emptied, those nested in a style rule keep their fenced parent", async () => {
+  const { scopedDeclarations } = await import("../src/lib/safeMode.ts");
+  const scoped = new CSSNestedDeclarations({ color: "transparent !important" });
+  const scope = new CSSScopeRule().adopt([scoped]);
+  const insideStyle = new CSSNestedDeclarations({ color: "red" });
+  const host = new CSSStyleRule(".p").adopt([new CSSStyleRule("& .q"), insideStyle]);
+  const deepScoped = new CSSNestedDeclarations({ color: "transparent" });
+  const outer = new CSSStyleRule("body").adopt([new CSSMediaRule().adopt([new CSSScopeRule().adopt([deepScoped])])]);
+  assert.equal(scopedDeclarations(scoped as unknown as CSSRule), true);
+  assert.equal(scopedDeclarations(insideStyle as unknown as CSSRule), false);
+  assert.equal(scopedDeclarations(deepScoped as unknown as CSSRule), true);
+  await fenceFake([scope, host, outer]);
+  assert.equal(scoped.style.cssText, "");
+  assert.equal(deepScoped.style.cssText, "");
+  assert.equal(insideStyle.style.getPropertyValue("color"), "red");
+});
+
+test("a theme @property is dropped, since a registration can swap the value of any variable read inside a zone", async () => {
+  const kept = new CSSStyleRule(".a", { color: "red" });
+  const media = new CSSMediaRule().adopt([new CSSPropertyRule("--rcord-text-muted")]);
+  const sheet = await fenceFake([new CSSPropertyRule("--rcord-font-size-md"), kept, new CSSPropertyRule("--theme-angle"), media]);
+  assert.deepEqual(
+    sheet.cssRules.map((rule) => rule.constructor.name),
+    ["CSSStyleRule", "CSSMediaRule"],
+  );
+  assert.equal(media.cssRules?.length, 0);
+});
+
+test("a theme @font-face may not redefine a family rcord itself uses, and every family named by rcord's styles is listed", async () => {
+  const { APP_FONT_FAMILIES, familyOf } = await import("../src/lib/safeMode.ts");
+  assert.equal(familyOf(' "Segoe  UI" '), "segoe ui");
+  assert.equal(familyOf("'Inter'"), "inter");
+  const own = new CSSFontFaceRule('"Ma police"');
+  const media = new CSSMediaRule().adopt([new CSSFontFaceRule("'Segoe UI Variable Text'")]);
+  const sheet = await fenceFake([new CSSFontFaceRule('"Inter"'), own, new CSSFontFaceRule("Consolas"), media]);
+  assert.deepEqual(sheet.cssRules, [own, media]);
+  assert.equal(media.cssRules?.length, 0);
+  const named = new Set<string>();
+  const files = readdirSync(join(UI, "src"), { recursive: true, encoding: "utf8" }).filter((file) => /\.(css|svelte|ts)$/.test(file));
+  for (const file of files) {
+    const text = readFileSync(join(UI, "src", file), "utf8");
+    const lists: string[] = [];
+    for (const match of text.matchAll(/(?:font-family|--[\w-]*font-(?:sans|mono)[\w-]*)\s*:\s*([^;{}]+)/g)) {
+      lists.push(match[1]);
+    }
+    for (const match of text.matchAll(/\bfont\s*:\s*[^;{}]*?\d[\d.]*(?:px|rem|em|%)(?:\/[\d.]+\w*)?\s+([^;{}]+)/g)) {
+      lists.push(match[1]);
+    }
+    for (const list of lists) {
+      for (const part of list.replace(/var\(--[\w-]+,?/g, "").replace(/[()`$]/g, "").split(",")) {
+        const family = familyOf(part);
+        if (family !== "" && !["inherit", "initial", "unset", "revert"].includes(family) && /^[\w\s"'-]+$/.test(family)) {
+          named.add(family);
+        }
+      }
+    }
+  }
+  assert.ok(named.has("inter") && named.has("cascadia code") && named.has("iowan old style"), [...named].join(", "));
+  assert.deepEqual([...named].filter((family) => !APP_FONT_FAMILIES.has(family)), []);
+});
+
+test("theme keyframes are renamed, with the theme's own animation references, so they never replace rcord's", async () => {
+  const { THEME_KEYFRAMES_PREFIX, themeAnimationName } = await import("../src/lib/safeMode.ts");
+  assert.equal(themeAnimationName("spin"), JSON.stringify(`${THEME_KEYFRAMES_PREFIX}spin`));
+  assert.equal(themeAnimationName(' "deux mots" '), JSON.stringify(`${THEME_KEYFRAMES_PREFIX}deux mots`));
+  assert.equal(themeAnimationName("none"), "none");
+  const frames = new CSSKeyframesRule("svelte-1x2y3z-rise");
+  const user = new CSSStyleRule(".k", { "animation-name": "svelte-1x2y3z-rise, none !important" });
+  const nested = new CSSNestedDeclarations({ "animation-name": "spin" });
+  await fenceFake([frames, user, new CSSStyleRule(".n").adopt([new CSSStyleRule("& b"), nested])]);
+  assert.equal(frames.name, `${THEME_KEYFRAMES_PREFIX}svelte-1x2y3z-rise`);
+  assert.equal(user.style.getPropertyValue("animation-name"), `${JSON.stringify(`${THEME_KEYFRAMES_PREFIX}svelte-1x2y3z-rise`)}, none`);
+  assert.equal(user.style.getPropertyPriority("animation-name"), "important");
+  assert.equal(nested.style.getPropertyValue("animation-name"), JSON.stringify(`${THEME_KEYFRAMES_PREFIX}spin`));
 });
 
 test("the limiter keeps a full-scale square wave and its inter-sample peaks under -1 dBTP", () => {
