@@ -23,7 +23,7 @@ Fiche de référence des sept correctifs de J58-fix-a (conversations secrètes, 
 | 1.7 | Pièces jointes | une pièce jointe chiffrée est toujours téléchargée pour être déchiffrée et affichée (le serveur connaît déjà son identifiant) | adapté à rcord : exception notée |
 | 1.8 | Réactions, avatars, autocollants | toujours affichés : ces données viennent du serveur, pas du texte déchiffré | adapté à rcord : exception notée |
 | 1.9 | Saisie d’emoji dans le compositeur | l’autocomplétion `:nom` affiche les images des emojis de vos propres serveurs pendant la frappe | adapté à rcord, **à valider** : liste connue du serveur, mais la requête suit le préfixe tapé |
-| 1.10 | Bloc de code | dans le client web, le premier bloc de code affiché depuis le chargement de la page charge le module commun `CodeBlock` (même fichier pour tous, une fois par page ; rien dans `rcord.exe`, dont l’interface est locale) | adapté à rcord, **à valider** : requête sans contenu, mais son instant peut suivre l’arrivée d’un message |
+| 1.10 | Bloc de code | depuis l’audit 1 J59b, une conversation secrète charge le module commun `CodeBlock` à son ouverture (`loadCodeBlockView`) ; un bloc de code déchiffré n’utilise que cette vue déjà chargée, sinon il s’affiche en texte brut, sans aucune requête | adapté à rcord : le chargement suit l’ouverture de la conversation, jamais l’arrivée d’un message |
 | 1.11 | États et thèmes | conversation normale inchangée ; vue secrète vérifiée en Chrome (390×844 compris, six thèmes, aucune requête liée au contenu) | identique pour la conversation normale |
 
 ## 2. Mentions échappées
