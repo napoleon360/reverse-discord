@@ -29,6 +29,7 @@ pub mod ids;
 pub mod inbox;
 pub mod instance_ai;
 pub mod interaction;
+pub mod marketplace;
 pub mod moderation;
 pub mod notices;
 pub mod onboarding;

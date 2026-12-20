@@ -255,8 +255,8 @@ async fn migration_0011_replays_on_a_populated_0010_database() {
         .fetch_one(pool)
         .await
         .expect("applied version");
-    assert_eq!(version, 67);
-    assert_eq!(crate::pool::latest_migration(), 67);
+    assert_eq!(version, 68);
+    assert_eq!(crate::pool::latest_migration(), 68);
     assert_eq!(used_storage(pool, MEMBER).await, 1_750);
     assert_eq!(used_storage(pool, OWNER).await, 0);
     let flags = instance::account(pool, MEMBER)
@@ -309,7 +309,7 @@ async fn migration_0011_replays_on_a_populated_0010_database() {
     let name = backups[0]
         .file_name()
         .map(|n| n.to_string_lossy().into_owned());
-    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0010-to-0067-")));
+    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0010-to-0068-")));
     let saved = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(SqliteConnectOptions::from_str(&url_of(&backups[0])).expect("backup options"))
@@ -898,12 +898,12 @@ async fn deleting_an_account_keeps_messages_under_a_tombstone() {
     let deleted = instance::delete_account(&pool, MEMBER, "deleted:2", "Utilisateur supprimé", 5)
         .await
         .expect("member deletion");
-    let AccountDeletion::Deleted(DeletedAccount {
-        guild_ids, stored, ..
-    }) = deleted
-    else {
+    let AccountDeletion::Deleted(deleted) = deleted else {
         panic!("deletion expected");
     };
+    let DeletedAccount {
+        guild_ids, stored, ..
+    } = *deleted;
     assert_eq!(guild_ids, [GUILD]);
     assert_eq!(stored, ["1200"]);
     assert!(!guilds::is_member(&pool, GUILD, MEMBER)

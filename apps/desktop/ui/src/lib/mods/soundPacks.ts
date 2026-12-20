@@ -3,6 +3,7 @@ import { SOUND_MANIFEST } from "../audio/soundManifest";
 import type { SoundId } from "../audio/soundManifest";
 import { previewBytes, setSoundOverrides, stopPreviews } from "../audio/soundEngine";
 import type { EngineBuffer, SoundOverride } from "../audio/soundEngine";
+import { blockedFor, currentRegistry, revokedHash } from "./marketRegistry";
 import { MODS_REVISION_KEY, PACKS_FLAG_KEY } from "./packLink";
 import { SAFE_MODE_KEY } from "../cssBoot";
 import { sanitizeUserCss } from "../customTheme";
@@ -368,6 +369,9 @@ export async function checkModBytes(bytes: Uint8Array, plugins = false): Promise
     return { ok: false, message: `${MOD_ERROR_TEXT[verdict.code]} (${verdict.detail})` };
   }
   const mod = verdict.mod;
+  if (revokedHash(mod.sha256)) {
+    return { ok: false, message: "Ce mod a été révoqué par l'administration de l'instance : son installation est bloquée." };
+  }
   if ((mod.manifest.class === "plugin") !== plugins) {
     return {
       ok: false,
@@ -428,6 +432,9 @@ export async function installSoundPack(
   if (!outcome.ok) {
     return outcome;
   }
+  if (outcome.replaced !== null && blockedFor(currentRegistry(), "soundpack", outcome.replaced.id) !== null) {
+    return { ok: false, error: "Un pack révoqué par l'administration porte le même identifiant sur cet appareil : supprimez-le avant d'installer celui-ci." };
+  }
   try {
     await withStores([PACKS, SOUNDS], "readwrite", (stores) => {
       stores[PACKS].put(pack);
@@ -467,17 +474,29 @@ async function packFiles(pack: PackMeta): Promise<{ sounds: Record<string, strin
   return { sounds, files };
 }
 
+export async function packArchive(pack: PackMeta, version: string | null = null): Promise<Uint8Array> {
+  const { sounds, files } = await packFiles(pack);
+  return buildArchive(
+    {
+      id: pack.modId,
+      name: pack.name,
+      version: version ?? pack.version,
+      author: pack.author,
+      description: pack.description,
+      class: "soundpack",
+      sounds,
+    },
+    files,
+  );
+}
+
 export async function exportPack(id: string): Promise<string | null> {
   const pack = get(state).packs.find((entry) => entry.id === id);
   if (pack === undefined) {
     return "Pack introuvable.";
   }
   try {
-    const { sounds, files } = await packFiles(pack);
-    const archive = await buildArchive(
-      { id: pack.modId, name: pack.name, version: pack.version, author: pack.author, description: pack.description, class: "soundpack", sounds },
-      files,
-    );
+    const archive = await packArchive(pack);
     saveBlob(new Blob([archive as Uint8Array<ArrayBuffer>], { type: "application/zip" }), modFileName(pack.name));
     return null;
   } catch {
@@ -491,6 +510,24 @@ export async function previewPackSound(packId: string, soundId: string, gainDb: 
     return false;
   }
   return (await previewBytes(bytes, level, shaper(soundId, packId, gainDb))) !== null;
+}
+
+export async function checkPublishable(bytes: Uint8Array): Promise<ModCheck> {
+  const verdict = await verifyArchive(bytes, { css: cssKinds, soundIds: SOUND_ID_SET });
+  if (!verdict.ok) {
+    return { ok: false, message: `${MOD_ERROR_TEXT[verdict.code]} (${verdict.detail})` };
+  }
+  return checkModBytes(bytes, verdict.mod.manifest.class === "plugin");
+}
+
+export async function previewRemoteSound(bytes: ArrayBuffer, level: number): Promise<boolean> {
+  const limit = (buffer: EngineBuffer): void => {
+    const channels = channelsOf(buffer);
+    if (channels.length > 0) {
+      limitChannels(channels, buffer.sampleRate ?? 48000);
+    }
+  };
+  return (await previewBytes(bytes, level, limit)) !== null;
 }
 
 export async function previewDraftSound(sound: DraftSound, level: number, normalize: boolean): Promise<boolean> {

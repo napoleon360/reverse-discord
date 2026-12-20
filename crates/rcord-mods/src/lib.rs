@@ -722,6 +722,20 @@ pub fn check_sound(bytes: &[u8], ids: &[String], label: &str) -> Result<AudioPro
     Ok(probe)
 }
 
+pub fn read_member(bytes: &[u8], path: &str) -> Result<Vec<u8>, Refusal> {
+    let entries = zip::read_entries(bytes)?;
+    let entry = entries
+        .iter()
+        .find(|entry| !entry.directory && entry.name == path)
+        .ok_or_else(|| {
+            Refusal::new(
+                ModError::FileMissing,
+                path.chars().take(PATH_MAX_BYTES).collect::<String>(),
+            )
+        })?;
+    zip::content_of(bytes, entry)
+}
+
 pub fn verify_archive(bytes: &[u8]) -> Result<VerifiedMod, Refusal> {
     let entries = zip::read_entries(bytes)?;
     let files: Vec<&zip::Entry> = entries.iter().filter(|entry| !entry.directory).collect();

@@ -30,6 +30,7 @@ pub const BACKUP_DIR: &str = "backups";
 pub const AVATAR_DIR: &str = "avatars";
 pub const SOUND_DIR: &str = "sounds";
 pub const EMOJI_DIR: &str = "emojis";
+pub const MARKETPLACE_DIR: &str = "marketplace";
 pub const EMBED_THUMB_DIR: &str = "embed_thumbs";
 pub const EMBED_RETENTION_SECS: i64 = 7 * 86_400;
 pub const AVATAR_ROUTE: &str = "/api/v1/avatars/";
@@ -45,6 +46,7 @@ const ATTACHMENT_PREFIX: &str = "attachments/";
 const AVATAR_PREFIX: &str = "avatars/";
 const SOUND_PREFIX: &str = "sounds/";
 const EMOJI_PREFIX: &str = "emojis/";
+const MARKETPLACE_PREFIX: &str = "marketplace/";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Manifest {
@@ -79,6 +81,10 @@ pub fn emoji_dir(config: &Config) -> PathBuf {
     config.data_dir.join(EMOJI_DIR)
 }
 
+pub fn marketplace_dir(config: &Config) -> PathBuf {
+    config.data_dir.join(MARKETPLACE_DIR)
+}
+
 pub fn embed_thumb_dir(config: &Config) -> PathBuf {
     config.data_dir.join(EMBED_THUMB_DIR)
 }
@@ -89,6 +95,7 @@ pub struct FileDirs {
     pub avatars: PathBuf,
     pub sounds: PathBuf,
     pub emojis: PathBuf,
+    pub marketplace: PathBuf,
 }
 
 impl FileDirs {
@@ -98,15 +105,17 @@ impl FileDirs {
             avatars: avatar_dir(config),
             sounds: sound_dir(config),
             emojis: emoji_dir(config),
+            marketplace: marketplace_dir(config),
         }
     }
 
-    fn entries(&self) -> [(&'static str, &Path); 4] {
+    fn entries(&self) -> [(&'static str, &Path); 5] {
         [
             (ATTACHMENT_PREFIX, &self.attachments),
             (AVATAR_PREFIX, &self.avatars),
             (SOUND_PREFIX, &self.sounds),
             (EMOJI_PREFIX, &self.emojis),
+            (MARKETPLACE_PREFIX, &self.marketplace),
         ]
     }
 }
@@ -766,11 +775,12 @@ mod tests {
             avatars: root.join("avatars"),
             sounds: root.join("sounds"),
             emojis: root.join("emojis"),
+            marketplace: root.join("marketplace"),
         }
     }
 
     #[test]
-    fn archives_round_trip_attachments_avatars_sounds_and_emojis() {
+    fn archives_round_trip_attachments_avatars_sounds_emojis_and_marketplace_mods() {
         let root = workspace("archive");
         let dirs = dirs_under(&root);
         let (files, avatars, sounds) = (&dirs.attachments, &dirs.avatars, &dirs.sounds);
@@ -785,15 +795,22 @@ mod tests {
         std::fs::write(files.join("102_upload"), b"partial").expect("partial");
         std::fs::write(files.join("note.txt"), b"skipped").expect("unsafe");
         std::fs::write(avatars.join("9_abcdef"), b"png").expect("avatar");
+        std::fs::write(dirs.marketplace.join("12-34_rcordmod"), b"PK-mod").expect("mod");
+        std::fs::write(dirs.marketplace.join("12-35_rcordmod.part"), b"PK-half").expect("part");
         let archive = root.join("files.tar");
-        assert_eq!(write_archive(&archive, &dirs).expect("archive"), 6);
+        assert_eq!(write_archive(&archive, &dirs).expect("archive"), 7);
         let bytes = std::fs::read(&archive).expect("archive bytes");
         assert_eq!(bytes.len() % BLOCK, 0);
         assert_eq!(&bytes[257..263], b"ustar\0");
         let restored = dirs_under(&root.join("restored"));
         let (out_files, out_avatars, out_sounds) =
             (&restored.attachments, &restored.avatars, &restored.sounds);
-        assert_eq!(extract_archive(&archive, &restored).expect("extract"), 6);
+        assert_eq!(extract_archive(&archive, &restored).expect("extract"), 7);
+        assert_eq!(
+            std::fs::read(restored.marketplace.join("12-34_rcordmod")).expect("mod"),
+            b"PK-mod"
+        );
+        assert!(!restored.marketplace.join("12-35_rcordmod.part").exists());
         assert_eq!(
             std::fs::read(restored.emojis.join("55_gif")).expect("emoji"),
             b"GIF89a"

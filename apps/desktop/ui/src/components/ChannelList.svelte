@@ -544,7 +544,7 @@
             oncontextmenu={(event) => openContextMenu(event, { kind: "channel", channelId: category.id })}
           >
             {@render grip(category)}
-            <h3 class="ui-label">{section.category.name}</h3>
+            <h2 class="ui-label">{section.category.name}</h2>
             {@render adder(section.category)}
             {@render gear(section.category)}
           </div>
@@ -560,7 +560,7 @@
             ondragover={(event) => drag?.over(event, null, null)}
             ondrop={(event) => void drag?.drop(event, null, null)}
           >
-            <h3 class="ui-label">Salons</h3>
+            <h2 class="ui-label">Salons</h2>
             {@render adder(null)}
           </div>
         {/if}
@@ -927,7 +927,7 @@
   .row.drop-into {
     background-color: var(--bg-accent-soft);
   }
-  .row.category h3 {
+  .row.category h2 {
     flex: 1;
     min-width: 0;
     overflow: hidden;

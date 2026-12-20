@@ -1,0 +1,176 @@
+import { get, writable } from "svelte/store";
+import type { Id } from "../api";
+import type { MarketClass, MarketMod, ModUpdate } from "./marketplace";
+
+export type InstalledEntry = {
+  modId: Id;
+  manifestId: string;
+  kind: MarketClass;
+  localId: string;
+  versionId: Id;
+  version: string;
+  sha256: string;
+  name: string;
+  installedAt: number;
+};
+
+export type BlockEntry = { modId: Id; name: string; reason: string; revokedAt: number };
+
+export type MarketRegistry = {
+  installed: Record<Id, InstalledEntry>;
+  blocked: Record<string, BlockEntry>;
+  revokedHashes: string[];
+  updates: Record<Id, ModUpdate>;
+  withdrawn: Id[];
+  elsewhere: MarketMod[];
+  checkedAt: number | null;
+};
+
+export const MARKET_REGISTRY_KEY = "rcord.market.v1";
+
+type Stored = { installed: Record<Id, InstalledEntry>; blocked: Record<string, BlockEntry>; revokedHashes: string[] };
+
+const REVOKED_HASHES_MAX = 2000;
+const SHA = /^[0-9a-f]{64}$/;
+
+function record<T>(value: unknown): Record<string, T> {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, T>) : {};
+}
+
+export function parseStored(raw: string | null): Stored {
+  if (raw === null) {
+    return { installed: {}, blocked: {}, revokedHashes: [] };
+  }
+  try {
+    const parsed = JSON.parse(raw) as Partial<Record<keyof Stored, unknown>> | null;
+    const hashes = Array.isArray(parsed?.revokedHashes) ? parsed.revokedHashes.filter((hash): hash is string => typeof hash === "string" && SHA.test(hash)) : [];
+    return {
+      installed: record<InstalledEntry>(parsed?.installed),
+      blocked: record<BlockEntry>(parsed?.blocked),
+      revokedHashes: hashes.slice(-REVOKED_HASHES_MAX),
+    };
+  } catch {
+    return { installed: {}, blocked: {}, revokedHashes: [] };
+  }
+}
+
+function readStored(): Stored {
+  try {
+    return parseStored(localStorage.getItem(MARKET_REGISTRY_KEY));
+  } catch {
+    return parseStored(null);
+  }
+}
+
+const initial = readStored();
+
+export const marketRegistry = writable<MarketRegistry>({
+  installed: initial.installed,
+  blocked: initial.blocked,
+  revokedHashes: initial.revokedHashes,
+  updates: {},
+  withdrawn: [],
+  elsewhere: [],
+  checkedAt: null,
+});
+
+function persist(next: MarketRegistry): void {
+  try {
+    if (Object.keys(next.installed).length === 0 && Object.keys(next.blocked).length === 0 && next.revokedHashes.length === 0) {
+      localStorage.removeItem(MARKET_REGISTRY_KEY);
+    } else {
+      localStorage.setItem(
+        MARKET_REGISTRY_KEY,
+        JSON.stringify({ installed: next.installed, blocked: next.blocked, revokedHashes: next.revokedHashes }),
+      );
+    }
+  } catch {
+    return;
+  }
+}
+
+export function currentRegistry(): MarketRegistry {
+  return get(marketRegistry);
+}
+
+function change(update: (current: MarketRegistry) => MarketRegistry): void {
+  const next = update(get(marketRegistry));
+  marketRegistry.set(next);
+  persist(next);
+}
+
+export function blockKey(kind: MarketClass, localId: string): string {
+  return `${kind}:${localId}`;
+}
+
+export function blockedFor(registry: MarketRegistry, kind: MarketClass, localId: string): BlockEntry | null {
+  return registry.blocked[blockKey(kind, localId)] ?? null;
+}
+
+export function installedFor(registry: MarketRegistry, modId: Id): InstalledEntry | null {
+  return registry.installed[modId] ?? null;
+}
+
+export function recordInstalled(entry: InstalledEntry): void {
+  change((current) => {
+    const updates = { ...current.updates };
+    delete updates[entry.modId];
+    return {
+      ...current,
+      installed: { ...current.installed, [entry.modId]: entry },
+      updates,
+      elsewhere: current.elsewhere.filter((item) => item.id !== entry.modId),
+    };
+  });
+}
+
+export function block(kind: MarketClass, localId: string, entry: BlockEntry): void {
+  change((current) => ({ ...current, blocked: { ...current.blocked, [blockKey(kind, localId)]: entry } }));
+}
+
+export function forgetLocal(kind: MarketClass, localId: string): Id | null {
+  const current = get(marketRegistry);
+  const entry = Object.values(current.installed).find((item) => item.kind === kind && item.localId === localId) ?? null;
+  change((value) => {
+    const blocked = { ...value.blocked };
+    delete blocked[blockKey(kind, localId)];
+    const installed = { ...value.installed };
+    const updates = { ...value.updates };
+    if (entry !== null) {
+      delete installed[entry.modId];
+      delete updates[entry.modId];
+    }
+    return { ...value, blocked, installed, updates, withdrawn: value.withdrawn.filter((id) => id !== entry?.modId) };
+  });
+  return entry?.modId ?? null;
+}
+
+export function forgetLocalInstall(kind: MarketClass, localId: string): void {
+  const modId = forgetLocal(kind, localId);
+  if (modId !== null) {
+    void import("./marketplace").then((market) => market.forgetInstall(modId)).catch(() => undefined);
+  }
+}
+
+export function storeSync(updates: readonly ModUpdate[], withdrawn: readonly Id[], elsewhere: readonly MarketMod[], now: number): void {
+  change((current) => ({
+    ...current,
+    updates: Object.fromEntries(updates.filter((update) => current.installed[update.id] !== undefined).map((update) => [update.id, update])),
+    withdrawn: withdrawn.filter((id) => current.installed[id] !== undefined),
+    elsewhere: [...elsewhere],
+    checkedAt: now,
+  }));
+}
+
+export function rememberRevoked(hashes: readonly string[]): void {
+  const fresh = [...new Set(hashes.filter((hash) => SHA.test(hash)))];
+  change((current) => {
+    const known = new Set(current.revokedHashes);
+    const added = fresh.filter((hash) => !known.has(hash));
+    return added.length === 0 ? current : { ...current, revokedHashes: [...current.revokedHashes, ...added].slice(-REVOKED_HASHES_MAX) };
+  });
+}
+
+export function revokedHash(sha256: string): boolean {
+  return get(marketRegistry).revokedHashes.includes(sha256);
+}

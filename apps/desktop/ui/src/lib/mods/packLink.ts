@@ -36,6 +36,9 @@ export function reloadPacks(): Promise<void> {
 export function linkPacks(): Promise<void> {
   if (!watching) {
     watching = true;
+    if (packsInstalled()) {
+      void import("./marketGuard").then((guard) => guard.armMarketGuard()).catch(() => undefined);
+    }
     window.addEventListener(SAFE_MODE_EVENT, () => void reloadPacks());
     window.addEventListener("storage", (event) => {
       if (event.key === null || [PACKS_FLAG_KEY, MODS_REVISION_KEY, SAFE_MODE_KEY].includes(event.key)) {

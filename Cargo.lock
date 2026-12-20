@@ -4791,6 +4791,7 @@ dependencies = [
  "rcord-client-core",
  "rcord-common",
  "rcord-db",
+ "rcord-mods",
  "rcord-proto",
  "rcord-voice",
  "reqwest 0.12.28",

@@ -145,7 +145,7 @@ pub async fn delete_account(
     )
     .await?;
     let deleted = match outcome {
-        AccountDeletion::Deleted(deleted) => deleted,
+        AccountDeletion::Deleted(deleted) => *deleted,
         AccountDeletion::OwnsGuilds => {
             return Err(AppError::BadRequest(
                 "transfer or delete the servers you own before deleting your account".into(),
@@ -181,6 +181,7 @@ pub async fn delete_account(
     super::online_alerts::announce_all(&state, &deleted.online_alert_owners).await;
     local_fs::remove_all(&state.config.attachment_dir, &deleted.stored).await;
     profile_media::discard_all(&state, &deleted.media_paths).await;
+    super::marketplace::discard(&state, &deleted.marketplace_files).await;
     Ok("ok")
 }
 

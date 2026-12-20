@@ -670,6 +670,7 @@
       {/await}
     {/if}
   {:else}
+    <h1 class="sr-only">{mobileTitle}</h1>
     <header class="mobile-bar">
       <button
         type="button"

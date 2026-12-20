@@ -107,6 +107,42 @@ fn zip_slip_paths_are_refused() {
 }
 
 #[test]
+fn members_are_read_only_by_their_exact_listed_path() {
+    let archive = archive_of("theme-with-preview");
+    let verified = verify_archive(&archive).expect("thème valide");
+    let manifest = read_member(&archive, "manifest.json").expect("manifeste");
+    assert_eq!(
+        parse_manifest(std::str::from_utf8(&manifest).expect("UTF-8")).expect("manifeste valide"),
+        verified.manifest
+    );
+    for file in &verified.manifest.files {
+        let content = read_member(&archive, &file.path).expect("fichier listé");
+        assert_eq!(content.len() as u64, file.size, "{}", file.path);
+        assert_eq!(sha256_hex(&content), file.sha256, "{}", file.path);
+    }
+    for absent in [
+        "../manifest.json",
+        "styles",
+        "/manifest.json",
+        "MANIFEST.JSON",
+        "",
+    ] {
+        assert_eq!(
+            read_member(&archive, absent).map(|_| ()).unwrap_err().error,
+            ModError::FileMissing,
+            "{absent}"
+        );
+    }
+    assert_eq!(
+        read_member(&archive_of("zip-bomb-ratio"), "manifest.json")
+            .map(|_| ())
+            .unwrap_err()
+            .error,
+        ModError::Ratio
+    );
+}
+
+#[test]
 fn symlinks_nested_archives_and_duplicates_are_refused() {
     assert_eq!(refused("symlink"), "symlink");
     assert_eq!(refused("nested-by-name"), "nested-archive");

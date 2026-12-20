@@ -5,6 +5,7 @@
   import { previewGain } from "../../lib/audio/soundPrefs";
   import { formatBytes } from "../../lib/format";
   import { DESCRIPTION_MAX, NAME_MAX, UNPACKED_MAX_BYTES, modSlug } from "../../lib/mods/modFormat";
+  import { offerPublication } from "../../lib/mods/modsTab";
   import { SOUND_GROUPS, packVersionBump, soundIdFromFileName } from "../../lib/mods/packStack";
   import {
     SOUND_IDS,
@@ -32,7 +33,7 @@
 
   let draft = $state<PackDraft>(blank(""));
   let ready = $state(false);
-  let busy = $state<"save" | "export" | null>(null);
+  let busy = $state<"save" | "export" | "publish" | null>(null);
   let rowBusy = $state<string | null>(null);
   let error = $state<string | null>(null);
   let notice = $state<{ lead: string; name: string; tail: string } | null>(null);
@@ -272,6 +273,32 @@
     }
   }
 
+  async function publishDraft(): Promise<void> {
+    if (blocking !== null || busy !== null) {
+      return;
+    }
+    busy = "publish";
+    error = null;
+    try {
+      const built = await build();
+      if (built !== null) {
+        patch({ modId: built.ready.modId });
+        const ready = built.ready;
+        offerPublication({
+          kind: "soundpack",
+          name: ready.name,
+          manifestId: ready.modId,
+          version: ready.version,
+          build: (version) => draftArchive({ ...ready, version }),
+        });
+      }
+    } catch {
+      error = "Publication impossible : un son du brouillon est illisible.";
+    } finally {
+      busy = null;
+    }
+  }
+
   async function reset(): Promise<void> {
     confirmReset = false;
     draft = blank($app.user?.username ?? "");
@@ -435,6 +462,10 @@
     <button type="button" class="button-secondary" data-testid="pack-creator-export" disabled={blocking !== null || busy !== null} onclick={() => void exportDraft()}>
       <Icon name="download" size={14} />
       {busy === "export" ? "Export…" : "Exporter en .rcordmod"}
+    </button>
+    <button type="button" class="button-secondary" data-testid="pack-creator-publish" disabled={blocking !== null || busy !== null} onclick={() => void publishDraft()}>
+      <Icon name="upload" size={14} />
+      {busy === "publish" ? "Préparation…" : "Publier sur le Marketplace"}
     </button>
     {#if confirmReset}
       <button type="button" class="button-danger" data-testid="pack-creator-reset-confirm" onclick={() => void reset()}>Effacer le brouillon</button>

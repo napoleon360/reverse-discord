@@ -8,6 +8,7 @@ import {
   SAFE_MODE_PARAM,
   WALLPAPER_FLAG_KEY,
 } from "./cssBoot";
+import { MARKET_REGISTRY_KEY } from "./mods/marketRegistry";
 
 export { COMPILED_CSS_KEY, SAFE_MODE_EVENT, SAFE_MODE_KEY, WALLPAPER_FLAG_KEY };
 export const GUARD_TAG = "rcord-safe-guard";
@@ -129,6 +130,7 @@ let zoneTimer: ReturnType<typeof setTimeout> | null = null;
 let zoneTick: ReturnType<typeof setInterval> | null = null;
 let lastScan = 0;
 let probe: { source: CSSStyleSheet; sheet: CSSStyleSheet } | null = null;
+let marketArmed = false;
 const SCAN_GAP_MS = 250;
 const TICK_MS = 1000;
 
@@ -621,7 +623,25 @@ export function protectedZonesSuspended(): boolean {
   return suspended !== null;
 }
 
+function armMarket(): void {
+  if (marketArmed) {
+    return;
+  }
+  marketArmed = true;
+  try {
+    if (localStorage.getItem(MARKET_REGISTRY_KEY) === null) {
+      return;
+    }
+  } catch {
+    return;
+  }
+  void import("./mods/marketGuard").then((guard) => guard.armMarketGuard()).catch(() => undefined);
+}
+
 export function applyCompiledCss(css: string): boolean {
+  if (css !== "") {
+    armMarket();
+  }
   themeCss = css;
   if (applySheet()) {
     return true;

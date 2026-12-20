@@ -41,6 +41,7 @@ pub enum Scope {
     },
     Closed(GuildId),
     Presence(UserId),
+    Everyone,
 }
 
 #[derive(Debug)]
@@ -124,6 +125,10 @@ impl GatewayEvent {
             Scope::Left { user_id, guild_id },
             GatewayFrame::dispatch(0, event, data),
         )
+    }
+
+    pub fn everyone(event: &str, data: serde_json::Value) -> Self {
+        Self::new(Scope::Everyone, GatewayFrame::dispatch(0, event, data))
     }
 
     pub fn closed(guild_id: GuildId, event: &str, data: serde_json::Value) -> Self {
@@ -290,6 +295,7 @@ impl Audience {
             }
             Scope::Closed(guild_id) => Some(self.evict(guild_id)),
             Scope::Presence(_) => Some(false),
+            Scope::Everyone => Some(true),
         }
     }
 
@@ -504,6 +510,19 @@ mod tests {
         assert_eq!(audience.targeted(rejoined), Some(true));
         assert_eq!(audience.guilds, [kept, left]);
         assert!(!audience.denied.contains_key(&left));
+    }
+
+    #[test]
+    fn an_instance_wide_event_reaches_every_session_without_touching_their_guilds() {
+        let mut member = Audience::new(UserId::from_u64(1), vec![GuildId::from_u64(9)]);
+        let mut loner = Audience::new(UserId::from_u64(2), Vec::new());
+        assert_eq!(member.targeted(Scope::Everyone), Some(true));
+        assert_eq!(loner.targeted(Scope::Everyone), Some(true));
+        assert_eq!(member.guilds, [GuildId::from_u64(9)]);
+        assert!(loner.guilds.is_empty());
+        let event = GatewayEvent::everyone("MOD_REVOKED", serde_json::json!({ "id": "5" }));
+        assert_eq!(event.scope, Scope::Everyone);
+        assert_eq!(event.frame.t.as_deref(), Some("MOD_REVOKED"));
     }
 
     #[test]

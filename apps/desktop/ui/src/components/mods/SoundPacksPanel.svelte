@@ -5,6 +5,7 @@
   import { previewGain } from "../../lib/audio/soundPrefs";
   import { formatBytes } from "../../lib/format";
   import { CEILING_DBTP, dbOf } from "../../lib/mods/limiter";
+  import { blockedFor, forgetLocalInstall, marketRegistry } from "../../lib/mods/marketRegistry";
   import { PACKS_MAX, orderedPacks, shadowedSounds } from "../../lib/mods/packStack";
   import type { PackMeta, StackEntry } from "../../lib/mods/packStack";
   import {
@@ -75,6 +76,15 @@
     } finally {
       busyId = null;
     }
+  }
+
+  function toggle(pack: PackMeta, on: boolean): void {
+    const block = blockedFor($marketRegistry, "soundpack", pack.id);
+    if (on && block !== null) {
+      actionError = `Ce pack a été révoqué par l'administration de l'instance et reste désactivé. Motif : ${block.reason}`;
+      return;
+    }
+    void act(pack.id, () => togglePack(pack.id, on));
   }
 
   function pick(event: Event): void {
@@ -175,13 +185,16 @@
               checked={entry.enabled}
               disabled={busyId !== null}
               testid="sound-pack-toggle"
-              onchange={(on) => void act(pack.id, () => togglePack(pack.id, on))}
+              onchange={(on) => toggle(pack, on)}
             />
             <span class="grow">
-              <strong class="name">{pack.name}</strong>
+              <bdi class="name" data-testid="sound-pack-name">{pack.name}</bdi>
               <span class="ui-hint num">
-                v{pack.version} · {pack.author} · {pack.sounds.length} son{pack.sounds.length > 1 ? "s" : ""} · {formatBytes(pack.bytes)}
+                v{pack.version} · par <bdi class="mod-text" data-testid="sound-pack-author">{pack.author}</bdi> · {pack.sounds.length} son{pack.sounds.length > 1 ? "s" : ""} · {formatBytes(pack.bytes)}
               </span>
+              {#if blockedFor($marketRegistry, "soundpack", pack.id) !== null}
+                <span class="ui-badge danger" data-testid="sound-pack-revoked">Révoqué par l'administration</span>
+              {/if}
             </span>
             <button type="button" class="icon-text" aria-label={`Monter ${pack.name}`} disabled={index === 0 || busyId !== null} data-testid="sound-pack-up" onclick={() => void act(pack.id, () => movePack(pack.id, -1))}><Icon name="arrow-up" size={16} /></button>
             <button type="button" class="icon-text" aria-label={`Descendre ${pack.name}`} disabled={index === rows.length - 1 || busyId !== null} data-testid="sound-pack-down" onclick={() => void act(pack.id, () => movePack(pack.id, 1))}><Icon name="arrow-down" size={16} /></button>
@@ -198,7 +211,10 @@
           {#if openId === pack.id}
             <div class="detail" data-testid="sound-pack-detail">
               {#if pack.description !== ""}
-                <p class="description">{pack.description}</p>
+                <section class="about" aria-labelledby={`sound-pack-about-${pack.id}`}>
+                  <h4 id={`sound-pack-about-${pack.id}`}>Description fournie par le mod</h4>
+                  <p class="description" data-testid="sound-pack-description"><bdi>{pack.description}</bdi></p>
+                </section>
               {/if}
               <RcordSwitch
                 label="Égaliser le volume des sons"
@@ -266,7 +282,7 @@
               Exporter
             </button>
             {#if confirmId === pack.id}
-              <button type="button" class="button-danger ui-compact" data-testid="sound-pack-remove-confirm" disabled={busyId !== null} onclick={() => void act(pack.id, async () => { confirmId = null; await removePack(pack.id); })}>
+              <button type="button" class="button-danger ui-compact" data-testid="sound-pack-remove-confirm" disabled={busyId !== null} onclick={() => void act(pack.id, async () => { confirmId = null; await removePack(pack.id); forgetLocalInstall("soundpack", pack.id); })}>
                 Confirmer la suppression
               </button>
               <button type="button" class="button-ghost ui-compact" onclick={() => (confirmId = null)}>Annuler</button>
@@ -384,10 +400,28 @@
     border-radius: var(--rcord-radius-md);
     background-color: var(--rcord-surface-inset);
   }
-  .description {
+  .about {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .about h4 {
     margin: 0;
     color: var(--rcord-text-strong);
+    font-size: var(--rcord-font-size-sm);
+    font-weight: var(--rcord-font-weight-semibold);
+  }
+  .description {
+    margin: 0;
+    padding: 6px 10px;
+    border: 1px solid var(--rcord-border-subtle);
+    border-radius: var(--rcord-radius-md);
+    background-color: var(--rcord-surface-raised);
+    color: var(--rcord-text-normal);
     overflow-wrap: anywhere;
+  }
+  .grow .ui-badge {
+    align-self: flex-start;
   }
   .sound {
     display: flex;

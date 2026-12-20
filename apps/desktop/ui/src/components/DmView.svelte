@@ -393,7 +393,7 @@
     </button>
 
     <div class="section-title">
-      <h3>Messages privés</h3>
+      <h2>Messages privés</h2>
       <button
         type="button"
         class="icon"
@@ -861,7 +861,8 @@
     gap: 4px;
     padding: 8px 8px 0;
   }
-  h3 {
+  h3,
+  .section-title h2 {
     flex: 1;
     min-width: 0;
     margin: 0;

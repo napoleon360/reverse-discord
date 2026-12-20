@@ -179,6 +179,17 @@ function apply(themes: UserTheme[], guided: GuidedTheme): { applied: boolean; is
   return { applied, issues: compiled.issues };
 }
 
+export const TRIAL_THEME_ID = "market-trial";
+
+export function previewTheme(css: string | null): boolean {
+  const current = get(state);
+  const trial: UserTheme[] = css === null ? [] : [{ id: TRIAL_THEME_ID, name: "Essai", enabled: true, css, updatedAt: 0 }];
+  if (current.safeMode) {
+    return false;
+  }
+  return applyCompiledCss(compileThemes(guidedCss(current.guided, accentVars(current.guided)), [...current.themes, ...trial]).css);
+}
+
 export async function loadStudio(): Promise<void> {
   const guided = readGuided();
   let themes: UserTheme[] = [];

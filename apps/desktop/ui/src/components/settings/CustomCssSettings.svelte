@@ -21,7 +21,8 @@
   } from "../../lib/customTheme";
   import type { CssIssue, Density, GuidedTheme, UserTheme } from "../../lib/customTheme";
   import { reloadPacks } from "../../lib/mods/packLink";
-  import { MODS_TABS, modsTab } from "../../lib/mods/modsTab";
+  import { MODS_TABS, modsTab, offerPublication } from "../../lib/mods/modsTab";
+  import { blockedFor, forgetLocalInstall, marketRegistry } from "../../lib/mods/marketRegistry";
   import type { ModsTab } from "../../lib/mods/modsTab";
   import type { VerifiedMod } from "../../lib/mods/modFormat";
   import type { PackDraft, SoundAnalysis } from "../../lib/mods/soundPacks";
@@ -98,6 +99,8 @@
   const loadPluginsPanel = () => import("../plugins/PluginsPanel.svelte");
   const loadCreator = () => import("../mods/SoundPackCreator.svelte");
   const loadConsent = () => import("../mods/ModConsentModal.svelte");
+  const loadMarket = () => import("../mods/MarketplacePanel.svelte");
+  const loadCreations = () => import("../mods/MyCreations.svelte");
 
   const themes = $derived($studio.themes);
   const guided = $derived($studio.guided);
@@ -169,25 +172,31 @@
   }
 
   async function installTheme(mod: VerifiedMod): Promise<string | null> {
-    const { replacedTheme, themeFromMod } = await import("../../lib/mods/themeMods");
-    const previous = replacedTheme(themes, mod.manifest.id);
-    const base = previous === null ? themes : removeTheme(themes, previous.id);
-    const outcome = addTheme(base, themeFromMod(mod, previous?.id ?? newThemeId(), Date.now()));
-    if (!outcome.ok) {
-      return outcome.error;
-    }
-    const placed = previous === null ? outcome.themes : moveInto(outcome.themes, themes.findIndex((theme) => theme.id === previous.id));
-    await saveThemes(placed);
-    return null;
+    const { installThemeMod } = await import("../../lib/mods/themeMods");
+    const outcome = await installThemeMod(mod);
+    return outcome.ok ? null : outcome.error;
   }
 
-  function moveInto(list: UserTheme[], index: number): UserTheme[] {
-    const next = [...list];
-    const moved = next.pop();
-    if (moved !== undefined) {
-      next.splice(Math.max(0, index), 0, moved);
+  function toggleUserTheme(theme: UserTheme, on: boolean): void {
+    const block = blockedFor($marketRegistry, "theme", theme.id);
+    if (on && block !== null) {
+      importError = `Ce thème a été révoqué par l'administration de l'instance et reste désactivé. Motif : ${block.reason}`;
+      return;
     }
-    return next;
+    importError = null;
+    void saveThemes(toggleTheme(themes, theme.id, on));
+  }
+
+  async function publishTheme(theme: UserTheme): Promise<void> {
+    importError = null;
+    const { themeArchive, themeModId } = await import("../../lib/mods/themeMods");
+    offerPublication({
+      kind: "theme",
+      name: theme.name,
+      manifestId: themeModId(theme),
+      version: theme.origin?.version ?? "1.0.0",
+      build: (version) => themeArchive(theme, $app.user?.username ?? "", version),
+    });
   }
 
   async function confirmMod(): Promise<void> {
@@ -275,6 +284,7 @@
   onMount(() => {
     void loadStudio();
     window.addEventListener(SAFE_MODE_EVENT, onSafeMode);
+    void import("../../lib/mods/marketGuard").then((guard) => guard.armMarketGuard()).catch(() => undefined);
   });
 
   onDestroy(() => {
@@ -390,6 +400,7 @@
       editingId = null;
     }
     void saveThemes(removeTheme(themes, theme.id));
+    forgetLocalInstall("theme", theme.id);
   }
 
   async function pickWallpaper(event: Event): Promise<void> {
@@ -610,7 +621,7 @@
               label={`Activer ${theme.name}`}
               checked={theme.enabled}
               testid="css-theme-toggle"
-              onchange={(on) => void saveThemes(toggleTheme(themes, theme.id, on))}
+              onchange={(on) => toggleUserTheme(theme, on)}
             />
             <span class="grow">
               <input
@@ -622,6 +633,9 @@
                 onchange={(event) => void saveThemes(renameTheme(themes, theme.id, (event.currentTarget as HTMLInputElement).value))}
               />
               <span class="ui-hint">{Math.ceil(cssBytes(theme.css) / 1024)} Ko</span>
+              {#if blockedFor($marketRegistry, "theme", theme.id) !== null}
+                <span class="ui-badge danger" data-testid="css-theme-revoked">Révoqué</span>
+              {/if}
             </span>
             <button type="button" class="icon-text" aria-label="Monter" disabled={index === 0} onclick={() => void saveThemes(moveTheme(themes, theme.id, -1))}><Icon name="arrow-up" size={16} /></button>
             <button type="button" class="icon-text" aria-label="Descendre" disabled={index === themes.length - 1} onclick={() => void saveThemes(moveTheme(themes, theme.id, 1))}><Icon name="arrow-down" size={16} /></button>
@@ -632,6 +646,9 @@
             <button type="button" class="button-ghost ui-compact" data-testid="theme-mod-export" disabled={exportingId !== null} onclick={() => void exportThemeMod(theme)}>
               {exportingId === theme.id ? "Export…" : "Exporter .rcordmod"}
             </button>
+            <button type="button" class="button-ghost ui-compact" data-testid="theme-publish" onclick={() => void publishTheme(theme)}>
+              Publier sur le Marketplace
+            </button>
             <button type="button" class="button-ghost ui-compact danger" onclick={() => remove(theme)}>Supprimer</button>
           </li>
         {/each}
@@ -640,7 +657,7 @@
     {#if editing !== null}
       <div class="editor">
         <label class="ui-form-label">
-          Édition en direct : {editing.name}
+          <span>Édition en direct : « <bdi class="mod-text" data-testid="css-editing-name">{editing.name}</bdi> »</span>
           <textarea
             class="code"
             spellcheck="false"
@@ -680,6 +697,22 @@
       contenir que du CSS et un aperçu.
     </p>
   </fieldset>
+  {:else if $modsTab === "market"}
+    {#await loadMarket()}
+      <p class="ui-hint" role="status">Chargement du Marketplace…</p>
+    {:then loaded}
+      <loaded.default safe={$studio.safeMode} />
+    {:catch}
+      <p class="ui-alert warning" role="status" data-testid="lazy-offline">Marketplace indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+    {/await}
+  {:else if $modsTab === "creations"}
+    {#await loadCreations()}
+      <p class="ui-hint" role="status">Chargement de vos créations…</p>
+    {:then loaded}
+      <loaded.default safe={$studio.safeMode} />
+    {:catch}
+      <p class="ui-alert warning" role="status" data-testid="lazy-offline">Vos créations sont indisponibles hors ligne : reconnectez-vous puis réessayez.</p>
+    {/await}
   {:else if $modsTab === "plugins"}
     {#await loadPluginsPanel()}
       <p class="ui-hint" role="status">Chargement des plugins…</p>

@@ -789,6 +789,7 @@ export function bootPlugins(): void {
     return;
   }
   booted = true;
+  void import("../mods/marketGuard").then((guard) => guard.armMarketGuard()).catch(() => undefined);
   setActionSink(dispatchAction);
   window.addEventListener("message", onMessage);
   window.addEventListener(SAFE_MODE_EVENT, onSafeMode);

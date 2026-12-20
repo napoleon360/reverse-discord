@@ -262,6 +262,7 @@ pub fn cors_layer(policy: &Arc<HttpPolicy>) -> CorsLayer {
             CONTENT_DISPOSITION,
             RETRY_AFTER,
             HeaderName::from_static("x-rcord-captured-at"),
+            HeaderName::from_static(rcord_proto::marketplace::SHA256_HEADER),
         ])
         .max_age(PREFLIGHT_MAX_AGE)
 }

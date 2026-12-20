@@ -39,6 +39,7 @@ fn event_guild(event: &GatewayEvent) -> Option<GuildId> {
         | Scope::Joined { guild_id, .. }
         | Scope::Left { guild_id, .. } => Some(guild_id),
         Scope::User(_) | Scope::Presence(_) => dispatcher::payload_guild_id(&event.frame),
+        Scope::Everyone => None,
     }
 }
 
@@ -125,6 +126,7 @@ pub struct AppState {
     pub online_alerts: Arc<crate::online_alerts::AlertBook>,
     pub reviews: Arc<crate::chess_review::ReviewService>,
     pub summary_strikes: Arc<crate::summaries::Strikes>,
+    pub marketplace: Arc<crate::api::marketplace::Marketplace>,
 }
 
 impl AppState {
@@ -207,6 +209,7 @@ impl AppState {
             online_alerts: Arc::new(crate::online_alerts::AlertBook::default()),
             reviews: Arc::new(crate::chess_review::ReviewService::default()),
             summary_strikes: Arc::new(crate::summaries::Strikes::default()),
+            marketplace: Arc::new(crate::api::marketplace::Marketplace::default()),
         }
     }
 

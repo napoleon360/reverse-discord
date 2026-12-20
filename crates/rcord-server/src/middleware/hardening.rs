@@ -95,6 +95,9 @@ fn bearer(req: &Request) -> Option<String> {
         .map(str::to_string)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuditDetail(pub String);
+
 pub async fn audit_admin_routes(
     State(state): State<AppState>,
     req: Request,
@@ -151,6 +154,10 @@ pub async fn audit_admin_routes(
         None => None,
     };
     let address = client.map(|ip| ip.to_string());
+    let detail = response
+        .extensions()
+        .get::<AuditDetail>()
+        .map(|AuditDetail(detail)| detail.clone());
     let entry = security_log::NewEntry {
         created_at: AppState::now_secs() as i64,
         user_id,
@@ -160,7 +167,7 @@ pub async fn audit_admin_routes(
         route: &route,
         status: status.as_u16(),
         outcome,
-        detail: None,
+        detail: detail.as_deref(),
     };
     if let Err(error) = security_log::record(&state.db.pool, &entry).await {
         tracing::warn!(%error, "administration audit entry not recorded");

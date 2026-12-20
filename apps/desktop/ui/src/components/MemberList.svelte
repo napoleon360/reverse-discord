@@ -98,9 +98,9 @@
 </script>
 
 <section class="members" aria-label="Membres du serveur">
-  <h3 class="ui-label">Membres — {$app.members.length}</h3>
+  <h2 class="ui-label">Membres — {$app.members.length}</h2>
   {#each groups as group (group.key)}
-    <h4 class="ui-label" style:color={group.color ?? undefined}>{group.title} — {group.members.length}</h4>
+    <h3 class="ui-label" style:color={group.color ?? undefined}>{group.title} — {group.members.length}</h3>
     <ul>
       {#each group.members as member (member.id)}
         {@const status = presence(member)}
@@ -228,11 +228,11 @@
   .members {
     padding: 16px 8px 12px;
   }
-  h3 {
+  h2 {
     margin: 0 0 4px;
     padding: 0 8px;
   }
-  h4 {
+  h3 {
     margin: 16px 0 4px;
     padding: 0 8px;
   }

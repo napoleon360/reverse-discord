@@ -42,6 +42,7 @@ pub mod instance_ai;
 pub mod interactions;
 pub mod invites;
 pub mod keybinds;
+pub mod marketplace;
 pub(crate) mod mention_scan;
 mod mentions;
 pub mod messages;

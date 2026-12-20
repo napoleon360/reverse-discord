@@ -1231,7 +1231,7 @@ export function sanitizeUserCss(source: string, budget = CSS_BUDGET_BYTES): Sani
   return { css, issues: state.issues, bytes, rules: state.rules };
 }
 
-export type ThemeOrigin = { modId: string; version: string; author: string; description: string };
+export type ThemeOrigin = { modId: string; version: string; author: string; description: string; sha256?: string };
 
 export type UserTheme = { id: string; name: string; enabled: boolean; css: string; updatedAt: number; origin?: ThemeOrigin };
 

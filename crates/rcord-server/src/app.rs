@@ -84,6 +84,8 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     state.scheduled_messages_max = crate::api::scheduled::max_from_env()?;
     state.max_upload_bytes = crate::api::upload_sessions::ceiling_from_env()?;
     state.super_reactions_per_hour = crate::api::reactions::per_hour_from_env()?;
+    state.marketplace = Arc::new(crate::api::marketplace::Marketplace::from_env()?);
+    crate::api::marketplace::prepare(&state).await?;
     state.reviews = Arc::new(crate::chess_review::ReviewService::new(
         crate::chess_review::ReviewSettings::from_env()?,
     ));
@@ -333,6 +335,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::search::routes())
         .merge(api::security::routes())
         .merge(api::sounds::routes())
+        .merge(api::marketplace::routes())
         .merge(api::emojis::routes())
         .merge(api::profiles::routes())
         .merge(api::tags::routes())

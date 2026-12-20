@@ -331,6 +331,62 @@ pub struct DataExport {
     pub scheduled_messages: Vec<ExportedScheduledMessage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chess_exercises: Vec<ExportedChessExercise>,
+    #[serde(default, skip_serializing_if = "ExportedMarketplace::is_empty")]
+    pub marketplace: ExportedMarketplace,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedMarketplace {
+    #[serde(default)]
+    pub mods: Vec<ExportedMod>,
+    #[serde(default)]
+    pub ratings: Vec<ExportedModRating>,
+    #[serde(default)]
+    pub reports: Vec<ExportedModReport>,
+    #[serde(default)]
+    pub installs: Vec<ExportedModInstall>,
+}
+
+impl ExportedMarketplace {
+    pub fn is_empty(&self) -> bool {
+        self.mods.is_empty()
+            && self.ratings.is_empty()
+            && self.reports.is_empty()
+            && self.installs.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedMod {
+    pub id: crate::ids::Snowflake,
+    pub manifest_id: String,
+    pub name: String,
+    pub class: String,
+    pub status: String,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedModRating {
+    pub mod_id: crate::ids::Snowflake,
+    pub stars: u8,
+    pub review: String,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedModReport {
+    pub mod_id: crate::ids::Snowflake,
+    pub reason: String,
+    pub status: String,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedModInstall {
+    pub mod_id: crate::ids::Snowflake,
+    pub version_id: crate::ids::Snowflake,
+    pub installed_at: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

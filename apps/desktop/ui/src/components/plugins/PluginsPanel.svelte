@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { formatBytes } from "../../lib/format";
+  import { blockedFor, currentRegistry, forgetLocalInstall, marketRegistry } from "../../lib/mods/marketRegistry";
+  import { REVOKED_TWIN } from "../../lib/mods/themeMods";
   import type { VerifiedMod } from "../../lib/mods/modFormat";
   import { bundleFiles } from "../../lib/plugins/install";
   import type { Picked } from "../../lib/plugins/install";
@@ -107,6 +109,10 @@
     const capacity = capacityIssue(plugins, { id: mod.manifest.id, size: mod.bytes });
     if (capacity !== null) {
       error = capacity;
+      return;
+    }
+    if (existing !== null && blockedFor(currentRegistry(), "plugin", existing.id) !== null) {
+      error = REVOKED_TWIN;
       return;
     }
     if (existing === null) {
@@ -337,7 +343,9 @@
                 Examiner les nouvelles permissions
               </button>
             {/if}
-            {#if plugin.status === "quarantined"}
+            {#if plugin.status === "quarantined" && blockedFor($marketRegistry, "plugin", plugin.id) !== null}
+              <span class="ui-badge danger" data-testid="plugin-revoked">Révoqué par l'administration : quarantaine définitive</span>
+            {:else if plugin.status === "quarantined"}
               <button type="button" class="button-secondary ui-compact" data-testid="plugin-release" disabled={busyId !== null || safe} onclick={() => release(plugin)}>
                 <Icon name="refresh" size={14} />
                 Lever la quarantaine
@@ -370,6 +378,7 @@
                   void act(plugin.id, async () => {
                     confirmId = null;
                     await deletePlugin(plugin.id);
+                    forgetLocalInstall("plugin", plugin.id);
                   })}
               >
                 Confirmer la suppression

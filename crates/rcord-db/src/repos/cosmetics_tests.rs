@@ -120,9 +120,9 @@ async fn migration_0016_keeps_nicknames_preferences_and_seeds_the_server_cap() {
     let pool = &db.pool;
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        67
+        68
     );
-    assert_eq!(crate::pool::latest_migration(), 67);
+    assert_eq!(crate::pool::latest_migration(), 68);
     let cheffe = profiles::get(pool, HQ, ALICE)
         .await
         .expect("profile")
@@ -430,9 +430,10 @@ async fn member_profiles_and_profile_media_are_tracked_for_the_purge() {
     let deleted = instance::delete_account(pool, BOB, "deleted:2", "Utilisateur supprimé", 9)
         .await
         .expect("deletion");
-    let AccountDeletion::Deleted(DeletedAccount { media_paths, .. }) = deleted else {
+    let AccountDeletion::Deleted(deleted) = deleted else {
         panic!("deletion expected");
     };
+    let DeletedAccount { media_paths, .. } = *deleted;
     assert_eq!(media_paths, ["/api/v1/avatars/a_2_bb"]);
     assert!(!instance::avatar_paths(pool)
         .await

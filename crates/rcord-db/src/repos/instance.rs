@@ -113,11 +113,12 @@ pub struct DeletedAccount {
     pub online_alert_owners: Vec<UserId>,
     pub stale_summaries: Vec<(GuildId, ChannelId)>,
     pub renamed_notices: Vec<(MessageId, ChannelId)>,
+    pub marketplace_files: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccountDeletion {
-    Deleted(DeletedAccount),
+    Deleted(Box<DeletedAccount>),
     OwnsGuilds,
     Unknown,
 }
@@ -905,6 +906,7 @@ pub async fn delete_account(
     .collect();
     super::preferences::erase(&mut tx, user_id).await?;
     super::full_profile::erase(&mut tx, user_id).await?;
+    let marketplace_files = super::marketplace::erase(&mut tx, user_id).await?;
     let pending = sqlx::query_as::<_, (String, Option<String>)>(
         "DELETE FROM attachments
          WHERE uploader_id = ? AND message_id IS NULL AND dm_message_id IS NULL
@@ -947,7 +949,7 @@ pub async fn delete_account(
     tx.commit().await?;
     let mut stored = flatten_names(pending);
     stored.extend(flatten_names(notes));
-    Ok(AccountDeletion::Deleted(DeletedAccount {
+    Ok(AccountDeletion::Deleted(Box::new(DeletedAccount {
         guild_ids,
         contacts,
         stored,
@@ -956,7 +958,8 @@ pub async fn delete_account(
         online_alert_owners,
         stale_summaries,
         renamed_notices,
-    }))
+        marketplace_files,
+    })))
 }
 
 pub async fn referenced_files(pool: &SqlitePool) -> sqlx::Result<HashSet<String>> {

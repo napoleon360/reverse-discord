@@ -1051,6 +1051,15 @@
         {/await}
       </section>
 
+      <section aria-labelledby="admin-marketplace-title">
+        <h3 id="admin-marketplace-title">Marketplace des mods</h3>
+        {#await import("./admin/MarketplaceReview.svelte") then loaded}
+          <loaded.default />
+        {:catch}
+          <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Modération du Marketplace indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+        {/await}
+      </section>
+
       <section aria-labelledby="admin-decorations-title">
         <h3 id="admin-decorations-title">Décorations d'avatar importées</h3>
         {#await import("./admin/CustomDecorations.svelte") then loaded}
@@ -1123,7 +1132,7 @@
 
       <section aria-labelledby="admin-users-title">
         <h3 id="admin-users-title">Comptes</h3>
-        <form class="inline" role="search" onsubmit={submitSearch}>
+        <form class="inline" role="search" aria-label="Rechercher un compte" onsubmit={submitSearch}>
           <label class="ui-form-label">
             Rechercher un compte
             <input

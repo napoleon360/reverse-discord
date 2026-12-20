@@ -11,6 +11,7 @@ export type EnvGroup =
 	| 'messages'
 	| 'nex'
 	| 'jeux'
+	| 'mods'
 	| 'scripts'
 	| 'journal';
 
@@ -37,6 +38,7 @@ export const ENV_GROUPS: Record<EnvGroup, string> = {
 	messages: 'Messages et réactions',
 	nex: 'Bot officiel Nex',
 	jeux: 'Mini-jeux',
+	mods: 'Modding et Marketplace',
 	scripts: 'Scripts d’installation',
 	journal: 'Journal'
 };
@@ -732,6 +734,41 @@ export const ENV_VARS: EnvVar[] = [
 		fallback: '120',
 		rule: 'Temps de calcul maximal par demi-coup d’un bilan « Rapide », de 20 à 2 000 ms ; « Approfondi » le multiplie par 4, 2 000 ms au plus. Hors bornes : le serveur ne démarre pas.',
 		guide: '/guides/stockfish'
+	},
+	{
+		name: 'RCORD_MARKETPLACE_ENABLED',
+		service: 'rcord-server',
+		group: 'mods',
+		fallback: 'true',
+		rule: 'Ouvre le Marketplace communautaire de l’instance (`true` ou `false`, une autre valeur arrête le démarrage). À `false`, le catalogue, la publication, les avis et les téléchargements répondent 403 (code `40154`) ; la liste des révocations reste servie à chaque client, pour qu’un mod révoqué soit encore coupé partout.'
+	},
+	{
+		name: 'RCORD_MARKETPLACE_ALLOW_JS_PLUGINS',
+		service: 'rcord-server',
+		group: 'mods',
+		fallback: 'true',
+		rule: 'Accepte les plugins JavaScript isolés sur le Marketplace (`true` ou `false`). À `false`, un plugin est refusé à la publication et au téléchargement (403, code `40154`) ; thèmes et packs de sons restent ouverts. Un plugin attend toujours la relecture d’un administrateur, quelle que soit cette variable.'
+	},
+	{
+		name: 'RCORD_MARKETPLACE_REQUIRE_APPROVAL',
+		service: 'rcord-server',
+		group: 'mods',
+		fallback: 'false',
+		rule: 'À `true`, les thèmes et packs de sons attendent eux aussi la relecture d’un administrateur avant d’être publiés. À `false`, ils sont publiés dès que la vérification automatique de l’archive les accepte.'
+	},
+	{
+		name: 'RCORD_MARKETPLACE_MAX_MODS_PER_USER',
+		service: 'rcord-server',
+		group: 'mods',
+		fallback: '20',
+		rule: 'Nombre de mods qu’un compte peut avoir sur le Marketplace, de 1 à 500 ; au-delà, 403 (code `40155`). Hors bornes : le serveur ne démarre pas.'
+	},
+	{
+		name: 'RCORD_MARKETPLACE_PUBLISH_PER_DAY',
+		service: 'rcord-server',
+		group: 'mods',
+		fallback: '10',
+		rule: 'Envois de mods ou de versions par compte et par 24 heures glissantes, de 1 à 200 ; au-delà, 403 (code `40155`). S’y ajoute un plafond fixe de 5 envois par heure, compté même pour une archive refusée. Hors bornes : le serveur ne démarre pas.'
 	},
 	{
 		name: 'RCORD_URL',

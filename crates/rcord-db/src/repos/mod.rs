@@ -40,6 +40,7 @@ pub mod invites;
 pub mod keybinds;
 pub mod link_previews;
 pub mod lockouts;
+pub mod marketplace;
 pub mod mentions;
 pub mod message_apps;
 pub mod messages;
