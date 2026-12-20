@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -295,4 +295,28 @@ test("a mod withdrawn by its author stays revocable in the administration, flagg
   assert.match(review, /\{#if mod\.withdrawn !== true\}\s*<button type="button" class="button-ghost ui-compact" data-testid="admin-market-feature"/);
   assert.match(review, /\{#if revoking !== mod\.id\}\s*<button type="button" class="button-ghost ui-compact danger" data-testid="admin-market-revoke"/);
   assert.match(source("src/lib/mods/marketplace.ts"), /updated_at: number;\s*withdrawn\?: boolean;\s*\};/);
+});
+
+test("a sentence that frames a mod name is one flex item, so the name never drifts away from its words", () => {
+  const files: string[] = [];
+  const walk = (directory: string): void => {
+    for (const entry of readdirSync(join(UI, directory), { withFileTypes: true })) {
+      const path = `${directory}/${entry.name}`;
+      if (entry.isDirectory()) {
+        walk(path);
+      } else if (entry.name.endsWith(".svelte")) {
+        files.push(path);
+      }
+    }
+  };
+  walk("src/components");
+  const alerts = files.flatMap((path) =>
+    [...source(path).matchAll(/<(p|div) class="ui-alert[^"]*"[^>]*>([\s\S]*?)<\/\1>/g)]
+      .filter((match) => match[2].includes('class="mod-text"'))
+      .map((match) => ({ path, body: match[2].trim() })),
+  );
+  assert.ok(alerts.length >= 6, `${alerts.length} alertes qui encadrent un nom`);
+  for (const alert of alerts) {
+    assert.match(alert.body, /^<span>[^<]*<bdi class="mod-text"[^>]*>[^<]*<\/bdi>[^<]*<\/span>$/, `${alert.path} : ${alert.body.slice(0, 120)}`);
+  }
 });

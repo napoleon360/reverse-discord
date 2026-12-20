@@ -323,7 +323,7 @@
   {/if}
   {#if notice !== null}
     <p class="ui-alert success" role="status" data-testid="creations-notice">
-      {notice.lead}<bdi class="mod-text">{notice.name}</bdi>{notice.tail}
+      <span>{notice.lead}<bdi class="mod-text">{notice.name}</bdi>{notice.tail}</span>
     </p>
   {/if}
   {#if error !== null}

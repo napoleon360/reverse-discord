@@ -242,7 +242,7 @@
     </div>
     {#if saved !== null}
       <p class="ui-alert success" role="status" data-testid="admin-market-saved">
-        {saved.lead}<bdi class="mod-text">{saved.name}</bdi>{saved.tail}
+        <span>{saved.lead}<bdi class="mod-text">{saved.name}</bdi>{saved.tail}</span>
       </p>
     {/if}
     {#if error !== null}

@@ -452,7 +452,7 @@
   {/if}
   {#if notice}
     <p class="ui-alert success" role="status" data-testid="pack-creator-notice">
-      {notice.lead}<bdi class="mod-text" data-testid="pack-creator-notice-name">{notice.name}</bdi>{notice.tail}
+      <span>{notice.lead}<bdi class="mod-text" data-testid="pack-creator-notice-name">{notice.name}</bdi>{notice.tail}</span>
     </p>
   {/if}
   <div class="ui-actions">

@@ -474,7 +474,7 @@
   </div>
   {#if modNotice}
     <p class="ui-alert success" role="status" data-testid="mod-notice">
-      {modNotice.lead}<bdi class="mod-text" data-testid="mod-notice-name">{modNotice.name}</bdi>{modNotice.tail}
+      <span>{modNotice.lead}<bdi class="mod-text" data-testid="mod-notice-name">{modNotice.name}</bdi>{modNotice.tail}</span>
     </p>
   {/if}
   {#if modError}

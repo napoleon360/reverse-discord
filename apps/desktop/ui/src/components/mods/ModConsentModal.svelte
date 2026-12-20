@@ -120,7 +120,7 @@
       {/if}
       {#if replacing !== null}
         <p class="ui-alert warning" role="status" data-testid="mod-consent-replace">
-          Ce mod remplace « <bdi class="mod-text" data-testid="mod-consent-replaced">{replacing}</bdi> », déjà installé avec le même identifiant.
+          <span>Ce mod remplace « <bdi class="mod-text" data-testid="mod-consent-replaced">{replacing}</bdi> », déjà installé avec le même identifiant.</span>
         </p>
       {/if}
       <p class="ui-hint">
