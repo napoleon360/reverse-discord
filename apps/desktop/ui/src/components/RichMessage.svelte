@@ -17,6 +17,7 @@
   import { activityLinkOnly, messageLoads } from "../lib/activityState";
   import { inviteCodeOf, inviteCodesIn } from "../lib/invites";
   import { messageLinkTarget } from "../lib/messageLinks";
+  import { codeBlockView } from "../lib/codeBlockView";
   import { PLAIN_CONTEXT, parseMessage, plainExcerpt, veiledBlocks } from "../lib/markdown";
   import type { BlockNode, InlineNode, MarkdownContext } from "../lib/markdown";
   import { openInviteLanding } from "../lib/store";
@@ -579,7 +580,17 @@
 
 {#snippet blockList(blocks: BlockNode[])}
   {#each blocks as block}
-    {#if block.kind === "codeblock"}
+    {#if block.kind === "codeblock" && secret}
+      {@const View = $codeBlockView}
+      {#if View === null}
+        <div class="codeblock">
+          <div class="code-head"><span class="code-language">{block.language ?? "texte"}</span></div>
+          <pre><code>{block.text}</code></pre>
+        </div>
+      {:else}
+        <View language={block.language} text={block.text} />
+      {/if}
+    {:else if block.kind === "codeblock"}
       {#await import("./CodeBlock.svelte")}
         <div class="codeblock">
           <div class="code-head"><span class="code-language">{block.language ?? "texte"}</span></div>

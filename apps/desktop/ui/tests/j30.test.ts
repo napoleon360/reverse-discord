@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   KEY_ID_CHARS,
+  LEGACY_RECOVERY_ITERATIONS,
   SAFETY_EMOJIS,
   associatedData,
   decodeBase64url,
@@ -187,7 +188,7 @@ test("an older recovery file still restores a working identity only with the rig
   const { alice, bob, bobKey } = await pair();
   assert.notEqual(passphraseIssue("court"), null);
   assert.equal(passphraseIssue("une phrase assez longue"), null);
-  const file = await legacyRecovery(alice, "le chene et le roseau", 1000);
+  const file = await legacyRecovery(alice, "le chene et le roseau", LEGACY_RECOVERY_ITERATIONS);
   const text = JSON.stringify(file);
   assert.ok(!text.includes(alice.publicJwk.x));
   const read = readRecoveryFile(text);
@@ -204,6 +205,8 @@ test("an older recovery file still restores a working identity only with the rig
   assert.equal(readRecoveryFile("pas du json"), null);
   assert.equal(readRecoveryFile(JSON.stringify({ ...file, kind: "autre" })), null);
   assert.equal(readRecoveryFile(JSON.stringify({ ...file, iterations: -4 })), null);
+  assert.equal(readRecoveryFile(JSON.stringify({ ...file, iterations: LEGACY_RECOVERY_ITERATIONS - 1 })), null, "an older file below the 310 000 iterations rcord wrote is refused");
+  assert.equal(readRecoveryFile(JSON.stringify({ ...file, iterations: 1000 })), null);
 });
 
 function watchState(overrides: Partial<WatchState> = {}): WatchState {

@@ -312,6 +312,23 @@ test("devices publish signed lists and prekeys, and replenish one-time prekeys b
   assert.equal(untouched.highest_one_time_prekey_id, 51, "no upload while the stock is above ten");
 });
 
+test("the private half of a one-time prekey is erased once the first message on it opens", async () => {
+  const server = new FakeServer();
+  const clock = { now: 1_000 * DAY_MS };
+  const alice = await person("2001");
+  const bob = await person("2002");
+  const a = await seat(server, alice, clock);
+  const b = await seat(server, bob, clock);
+  const before = (await b.store.prekeys("2002")).filter((item) => item.kind === "opk").map((item) => item.id);
+  const message = await post(server, a, bob, "premier contact");
+  const left = (server.devices.get("2002")?.get(b.device.id)?.opks ?? []).map((opk) => opk.id);
+  const claimed = before.filter((id) => !left.includes(id));
+  assert.equal(claimed.length, 1, "one one-time prekey leaves the server stock");
+  assert.equal(await read(server, b, message, alice), "premier contact");
+  const after = (await b.store.prekeys("2002")).filter((item) => item.kind === "opk").map((item) => item.id);
+  assert.deepEqual(after, before.filter((id) => id !== claimed[0]), "only the consumed private half is erased");
+});
+
 test("the signed prekey rotates after seven days and the previous one is kept for late messages", async () => {
   const server = new FakeServer();
   const clock = { now: 1_000 * DAY_MS };

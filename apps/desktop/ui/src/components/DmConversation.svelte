@@ -3,6 +3,7 @@
   import { activityLauncher, composerPlace } from "../lib/activityState";
   import type { DmChannel, DmMessage, Id, PollDraft, SendOptions, UploadTarget } from "../lib/api";
   import { openContextMenu, uiIntent } from "../lib/contextMenu";
+  import { loadCodeBlockView } from "../lib/codeBlockView";
   import { headerFit } from "../lib/headerFit";
   import { usableEmojis } from "../lib/emoji";
   import { accentColor, compareIds, displayName, formatTime } from "../lib/format";
@@ -176,6 +177,12 @@
     void import("../lib/secretDm").then((loaded) => {
       secretModule = loaded;
     });
+  });
+
+  $effect(() => {
+    if (secret) {
+      void loadCodeBlockView();
+    }
   });
 
   $effect(() => {

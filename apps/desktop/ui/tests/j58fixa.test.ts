@@ -559,6 +559,40 @@ test("every card, preview and inline image of a message goes through the sealed 
   assert.match(store, /if \("encrypted" in message && message\.encrypted\) \{\n {4}return "🔒 Message chiffré";/, "local notifications and excerpts never read the decrypted text");
 });
 
+test("a secret conversation loads the code block view when it opens, never because of a decrypted code block", () => {
+  const rich = component("../src/components/RichMessage.svelte");
+  const sealed = rich.indexOf('{#if block.kind === "codeblock" && secret}');
+  const open = rich.indexOf('{:else if block.kind === "codeblock"}');
+  assert.ok(sealed > 0 && open > sealed, "the secret branch comes first");
+  const branch = rich.slice(sealed, open);
+  assert.match(branch, /\{@const View = \$codeBlockView\}/, "a secret code block only uses a view already loaded");
+  assert.doesNotMatch(branch, /import\(/, "a secret code block never starts a download");
+  const lazy = [...rich.matchAll(/import\("(\.[^"]+)"\)/g)].map((found) => found[1]).sort();
+  assert.deepEqual(
+    lazy,
+    [
+      "../lib/linkNav",
+      "../lib/superColor",
+      "./ActivityInviteCard.svelte",
+      "./CodeBlock.svelte",
+      "./EmbedList.svelte",
+      "./EphemeralTag.svelte",
+      "./InviteCard.svelte",
+      "./MessageAttachments.svelte",
+      "./MessageEditor.svelte",
+      "./MessageToolbar.svelte",
+      "./PollView.svelte",
+      "./activities/GameResultCard.svelte",
+      "./activities/review/ReviewShareCard.svelte",
+    ],
+    "a new lazy module of a message is reviewed for secret conversations",
+  );
+  const dm = component("../src/components/DmConversation.svelte");
+  assert.match(dm, /\$effect\(\(\) => \{\n\s*if \(secret\) \{\n\s*void loadCodeBlockView\(\);/, "the conversation loads the view as it opens");
+  const loader = component("../src/lib/codeBlockView.ts");
+  assert.match(loader, /pending \?\?= import\("\.\.\/components\/CodeBlock\.svelte"\)/);
+});
+
 test("a quoted secret reply shows the lock excerpt as plain text and loads nothing", () => {
   const conversation = component("../src/components/DmConversation.svelte");
   assert.match(conversation, /content: messageExcerpt\(\$app, target\),/, "the quoted message goes through messageExcerpt, which answers « 🔒 Message chiffré » for a secret message");

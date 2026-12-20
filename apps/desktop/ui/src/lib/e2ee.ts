@@ -185,6 +185,7 @@ export const NONCE_BYTES = 12;
 export const KEY_ID_CHARS = 16;
 export const SAFETY_ITERATIONS = 5200;
 export const BACKUP_ITERATIONS = 600_000;
+export const LEGACY_RECOVERY_ITERATIONS = 310_000;
 export const RECOVERY_MIN_PASSPHRASE = 10;
 export const PLAINTEXT_MAX_CHARS = 4000;
 export const SECRET_FILES_MAX = 10;
@@ -718,7 +719,7 @@ export function readRecoveryFile(text: string): RecoveryFile | null {
     file.kdf !== "PBKDF2-SHA256" ||
     typeof iterations !== "number" ||
     !Number.isInteger(iterations) ||
-    iterations < 1 ||
+    iterations < LEGACY_RECOVERY_ITERATIONS ||
     iterations > 10_000_000 ||
     typeof file.key_id !== "string" ||
     typeof file.salt !== "string" ||
