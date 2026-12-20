@@ -59,7 +59,7 @@ Il couvre les **conversations secrètes**, à deux : texte et fichiers sont chif
 > [!WARNING] Limites du chiffrement de bout en bout
 > - Il ne couvre ni les salons de serveur, ni les groupes, ni la voix, ni la vidéo.
 > - Les messages écrits avant la confidentialité persistante (constat SEC-044, corrigé depuis J59b) restent lisibles par la clé d’identité.
-> - Le texte déchiffré ne déclenche plus d’aperçu, de carte d’invitation ni d’image d’emoji, mais le premier bloc de code affiché charge encore un module commun du client web (SEC-048, atténué, ouvert).
+> - Le texte déchiffré ne déclenche aucune requête : ni aperçu, ni carte d’invitation, ni image d’emoji, ni module chargé à la demande (SEC-048, corrigé depuis J59b).
 
 Usage et sauvegarde des clés : [Sécurité du compte et E2EE](/fonctionnalites/compte-securite).
 
@@ -76,7 +76,7 @@ Aucune faille critique : pas de prise de contrôle de compte sans prérequis, pa
 | Moyenne | 16 | 16 |
 | Faible | 29 | voir ci-dessous |
 | Informationnelle | 19 | voir ci-dessous |
-| **Total** | **66** | **49** |
+| **Total** | **66** | **50** |
 
 Les deux constats de sévérité haute, corrigés et verrouillés par des tests :
 
@@ -85,11 +85,10 @@ Les deux constats de sévérité haute, corrigés et verrouillés par des tests 
 
 ### Constats encore ouverts
 
-SEC-024 (lien de départ de connexion transmissible) et SEC-055 (jetons OAuth non liés à leur colonne) sont corrigés depuis J57. SEC-044 (clé E2EE extractible, sans confidentialité persistante) est corrigé depuis J59b. Dix-sept constats faibles ou informationnels restent ouverts : SEC-032, 036, 040, 048, 050, 051, 053, 054, 056 à 062, 064 et 065. Les plus utiles à connaître :
+SEC-024 (lien de départ de connexion transmissible) et SEC-055 (jetons OAuth non liés à leur colonne) sont corrigés depuis J57. SEC-044 (clé E2EE extractible, sans confidentialité persistante) et SEC-048 (requêtes déclenchées par le texte déchiffré d’une conversation secrète) sont corrigés depuis J59b. Seize constats faibles ou informationnels restent ouverts : SEC-032, 036, 040, 050, 051, 053, 054, 056 à 062, 064 et 065. Les plus utiles à connaître :
 
 | Constat | Ce que cela veut dire pour vous |
 | --- | --- |
-| SEC-048 | Le texte déchiffré d’une conversation secrète peut déclencher des requêtes vers le serveur. |
 | SEC-050 | Un thème CSS importé peut dessiner une fausse invite. N’importez que des thèmes que vous avez lus. |
 
 > [!NOTE] Limite de la méthode
