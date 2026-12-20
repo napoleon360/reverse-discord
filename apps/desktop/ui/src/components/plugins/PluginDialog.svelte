@@ -82,7 +82,7 @@
       <span class="ui-dialog-mark" aria-hidden="true"><Icon name={mode === "code" ? "eye" : mode === "permissions" ? "key" : "notebook"} size={20} /></span>
       <div class="ui-dialog-titles">
         <h2 class="ui-dialog-title" id="plugin-dialog-title">{titleLead} « <bdi class="plugin-text" data-testid="plugin-dialog-name">{plugin.name}</bdi> »</h2>
-        <p class="ui-dialog-subtitle">Version {plugin.version} · par <bdi class="plugin-text" data-testid="plugin-dialog-author">{plugin.author}</bdi></p>
+        <p class="ui-dialog-subtitle"><code class="plugin-id" data-testid="plugin-dialog-id">{plugin.id}</code> · version {plugin.version} · par <bdi class="plugin-text" data-testid="plugin-dialog-author">{plugin.author}</bdi></p>
       </div>
     </div>
     <div class="ui-dialog-body">
@@ -174,6 +174,10 @@
     border: 1px solid var(--rcord-border-subtle);
     border-radius: var(--rcord-radius-xs);
     background-color: var(--rcord-surface-inset);
+    overflow-wrap: anywhere;
+  }
+  .plugin-id {
+    font-family: var(--rcord-font-mono);
     overflow-wrap: anywhere;
   }
   .sheet {

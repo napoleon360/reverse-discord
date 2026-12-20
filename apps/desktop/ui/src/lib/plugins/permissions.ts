@@ -111,3 +111,33 @@ export function acceptPending(state: GrantState): GrantState {
     reason: state.status === "quarantined" ? state.reason : null,
   };
 }
+
+const LOOKALIKES: ReadonlyMap<string, string> = new Map(Object.entries({
+  "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0443": "y", "\u0445": "x", "\u0456": "i", "\u0458": "j",
+  "\u0455": "s", "\u0501": "d", "\u04bb": "h", "\u04cf": "l", "\u051b": "q", "\u051d": "w", "\u04af": "y", "\u043a": "k", "\u0410": "A",
+  "\u0412": "B", "\u0415": "E", "\u041a": "K", "\u041c": "M", "\u041d": "H", "\u041e": "O", "\u0420": "P", "\u0421": "C", "\u0422": "T",
+  "\u0425": "X", "\u0423": "Y", "\u0406": "l", "\u0408": "J", "\u0405": "S", "\u04c0": "l", "\u0391": "A", "\u0392": "B", "\u0395": "E",
+  "\u0396": "Z", "\u0397": "H", "\u0399": "l", "\u039a": "K", "\u039c": "M", "\u039d": "N", "\u039f": "O", "\u03a1": "P", "\u03a4": "T",
+  "\u03a5": "Y", "\u03a7": "X", "\u03bf": "o", "\u03b1": "a", "\u03bd": "v", "\u03b9": "i", "\u03ba": "k", "\u03c1": "p", "\u03c5": "u",
+  "\u03c7": "x", "\u03f2": "c", "\u03f3": "j", "\u0585": "o", "\u0578": "n", "\u057d": "u", "\u0570": "h", "\u0566": "q", "\u0581": "g",
+  "\u0131": "i", "\u0269": "i", "\u0261": "g", "\u01c0": "l", "\u0251": "a", "I": "l", "|": "l", "1": "l", "0": "o"
+}));
+
+function skeleton(text: string): string {
+  const latin = Array.from(text, (char) => LOOKALIKES.get(char) ?? char).join("");
+  return latin.toLocaleLowerCase("fr").replace(/rn/g, "m").replace(/vv/g, "w").replace(/\s+/g, " ").trim();
+}
+
+function nameKeys(name: string): [string, string] {
+  const bare = name.normalize("NFKD").replace(/[\p{M}\p{Cf}]/gu, "");
+  return [skeleton(bare.toLocaleLowerCase("fr")), skeleton(bare)];
+}
+
+export function homonymOf(installed: readonly { id: string; name: string }[], id: string, name: string): string | null {
+  const [folded, shaped] = nameKeys(name);
+  const twin = installed.find((plugin) => {
+    const [otherFolded, otherShaped] = nameKeys(plugin.name);
+    return plugin.id !== id && (otherFolded === folded || otherShaped === shaped);
+  });
+  return twin?.id ?? null;
+}

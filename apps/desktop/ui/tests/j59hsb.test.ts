@@ -8,7 +8,7 @@ import { configureSoundEngine, playSound, preloadSounds, setPluginSoundOverrides
 import type { EngineBuffer, EngineEnv, EngineParam, EngineSource, SoundOverride } from "../src/lib/audio/soundEngine.ts";
 import { SOUND_MANIFEST } from "../src/lib/audio/soundManifest.ts";
 import { KNOWN_PERMISSIONS, buildArchive, verifyArchive } from "../src/lib/mods/modFormat.ts";
-import { PERMISSION_INFO, acceptPending, addedPermissions, freshGrant, planUpdate } from "../src/lib/plugins/permissions.ts";
+import { PERMISSION_INFO, acceptPending, addedPermissions, freshGrant, homonymOf, planUpdate } from "../src/lib/plugins/permissions.ts";
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -308,6 +308,146 @@ test("the dialog that grants a plugin its permissions frames its name and author
   const chip = source.slice(source.indexOf(".plugin-text {"), source.indexOf("}", source.indexOf(".plugin-text {")));
   assert.match(chip, /border: 1px solid var\(--rcord-border-subtle\);/);
   assert.match(chip, /background-color: var\(--rcord-surface-inset\);/);
+});
+
+test("a plugin name, author or description carrying a direction mark is refused like the other direction controls", async () => {
+  const code = new TextEncoder().encode("rcord.version;");
+  const manifest = { id: "audit.marks", name: "Ping", version: "1.0.0", author: "Essai", description: "Sonde", class: "plugin", permissions: [], main: "probe.js" };
+  const verdict = async (patch: Record<string, string>) => verifyArchive(await buildArchive({ ...manifest, ...patch }, [{ path: "probe.js", bytes: code }]), DEPS);
+  for (const point of [0x61c, 0x200e, 0x200f]) {
+    for (const field of ["name", "author", "description"]) {
+      const result = await verdict({ [field]: `Ping ${String.fromCodePoint(point)}» 989` });
+      assert.equal(result.ok ? null : result.code, "manifest-invalid", `${field} with U+${point.toString(16)}`);
+    }
+  }
+  assert.ok((await verdict({})).ok, "the same manifest without a direction mark is accepted");
+});
+
+test("the quarantine alert shows the plugin name in its own frame beside its identifier, so a name cannot pose as rcord in the alert that asks you to relaunch it", () => {
+  const runtime = readFileSync(join(UI, "src", "lib", "plugins", "runtime.ts"), "utf8");
+  const start = runtime.indexOf("async function quarantine(");
+  const alert = runtime.slice(start, runtime.indexOf("}, 15_000);", start));
+  assert.match(alert, /title: "Plugin mis en quarantaine",/);
+  assert.match(alert, /plugin: \{ name: host\.meta\.name, id: host\.meta\.id \},/);
+  assert.doesNotMatch(alert, /\$\{[^}]*\.name\}/, "the name is never written into the title or the body of the alert");
+  const stack = readFileSync(join(UI, "src", "components", "ToastStack.svelte"), "utf8");
+  assert.match(stack, /<bdi class="plugin-text" data-testid="toast-plugin-name">\{toast\.plugin\.name\}<\/bdi>/);
+  assert.match(stack, /<code class="plugin-id">\{toast\.plugin\.id\}<\/code>/);
+  assert.equal((stack.match(/toast\.plugin\.name/g) ?? []).length, 1, "the name is only drawn inside its frame");
+  const chip = stack.slice(stack.indexOf(".plugin-text {"), stack.indexOf("}", stack.indexOf(".plugin-text {")));
+  assert.match(chip, /border: 1px solid var\(--rcord-border-subtle\);/);
+});
+
+test("a plugin notification is signed by its framed name and its identifier, never by a sentence of rcord with the name inside", () => {
+  const runtime = readFileSync(join(UI, "src", "lib", "plugins", "runtime.ts"), "utf8");
+  const call = runtime.slice(runtime.indexOf('case "notify.toast":'), runtime.indexOf('case "sounds.override":'));
+  assert.match(call, /pushToast\(\{ title: "Notification d'un plugin", body: call\.params\.text, tone: "info", action: null, plugin: \{ name: host\.meta\.name, id: host\.meta\.id \} \}, 6_000\);/);
+  assert.doesNotMatch(call, /\$\{/, "no plugin text is written into the title");
+});
+
+test("a command conflict and the sandbox frame name a plugin by its identifier, and the runtime never writes a plugin name into a sentence", () => {
+  const runtime = readFileSync(join(UI, "src", "lib", "plugins", "runtime.ts"), "utf8");
+  assert.match(runtime, /return fail\(`\/\$\{call\.params\.name\} est déjà fournie par le plugin d'identifiant \$\{taken\.pluginId\}`\);/);
+  assert.match(runtime, /frame\.setAttribute\("title", `Plugin isolé \$\{meta\.id\}`\);/);
+  const written = (runtime.match(/\$\{[^}]*(?:\.name|pluginName)\}/g) ?? []).filter((found) => found !== "${call.params.name}");
+  assert.deepEqual(written, [], "only a command name, made of lowercase letters, digits and hyphens, is written into a sentence");
+});
+
+test("the plugins tab frames the plugin name in every notice, and each row shows the identifier and frames the author", () => {
+  const panel = readFileSync(join(PLUGIN_COMPONENTS, "PluginsPanel.svelte"), "utf8");
+  assert.doesNotMatch(panel, /`[^`]*\$\{[^}]*manifest\.name\}[^`]*`/, "no notice writes the name into a sentence");
+  assert.equal((panel.match(/name: (?:pending\.)?mod\.manifest\.name, tail: /g) ?? []).length, 5, "the five notices carry the name apart from their text");
+  assert.match(panel, /\{notice\.lead\}<bdi class="plugin-text" data-testid="plugins-notice-name">\{notice\.name\}<\/bdi>\{notice\.tail\}/);
+  assert.match(panel, /<strong class="name">\{plugin\.name\}<\/strong>\s*<code class="plugin-id" data-testid="plugin-id">\{plugin\.id\}<\/code>/);
+  assert.match(panel, /v\{plugin\.version\} · par <bdi class="plugin-text" data-testid="plugin-author">\{plugin\.author\}<\/bdi> · \{formatBytes\(plugin\.size\)\}/);
+  assert.equal((panel.match(/\{plugin\.author\}/g) ?? []).length, 1, "the author is only shown inside its frame");
+  const chip = panel.slice(panel.indexOf(".plugin-text {"), panel.indexOf("}", panel.indexOf(".plugin-text {")));
+  assert.match(chip, /border: 1px solid var\(--rcord-border-subtle\);/);
+});
+
+test("a plugin that bears the name of another installed plugin is flagged with the other identifier, whatever the case, width or invisible characters", () => {
+  const installed = [
+    { id: "ping.ref", name: "Ping" },
+    { id: "autre", name: "Autre" },
+  ];
+  assert.equal(homonymOf(installed, "ping.twin", "Ping"), "ping.ref");
+  assert.equal(homonymOf(installed, "ping.twin", "  PING "), "ping.ref", "case and spaces");
+  assert.equal(homonymOf(installed, "ping.twin", String.fromCodePoint(0xff30, 0xff49, 0xff4e, 0xff47)), "ping.ref", "full-width letters");
+  assert.equal(homonymOf(installed, "ping.twin", `Pi${String.fromCodePoint(0x200b)}ng`), "ping.ref", "an invisible character");
+  assert.equal(homonymOf(installed, "ping.ref", "Ping"), null, "an update of the same plugin");
+  assert.equal(homonymOf(installed, "ping.twin", "Pong"), null);
+  assert.equal(homonymOf(installed, "ping.twin", "Pling"), null);
+});
+
+test("a plugin whose name only looks like the name of another installed plugin is flagged the same way, letter by letter", () => {
+  const installed = [
+    { id: "ping.ref", name: "Ping" },
+    { id: "cloud.ref", name: "Cloud" },
+    { id: "modem.ref", name: "Modem" },
+    { id: "vue.ref", name: "Wave" },
+  ];
+  const from = (...codes: number[]): string => String.fromCodePoint(...codes);
+  assert.equal(homonymOf(installed, "twin", `${from(0x420)}${from(0x456)}ng`), "ping.ref", "Cyrillic letters");
+  assert.equal(homonymOf(installed, "twin", `${from(0x3a1)}${from(0x3b9)}ng`), "ping.ref", "Greek letters");
+  assert.equal(homonymOf(installed, "twin", `Pin${from(0x581)}`), "ping.ref", "an Armenian letter");
+  assert.equal(homonymOf(installed, "twin", `Pi${from(0x300)}ng`), "ping.ref", "an accent");
+  assert.equal(homonymOf(installed, "twin", from(0x1d40f, 0x1d422, 0x1d427, 0x1d420)), "ping.ref", "mathematical letters");
+  assert.equal(homonymOf(installed, "twin", "CIoud"), "cloud.ref", "a capital I for an l");
+  assert.equal(homonymOf(installed, "twin", "C1oud"), "cloud.ref", "a one for an l");
+  assert.equal(homonymOf(installed, "twin", "Cl0ud"), "cloud.ref", "a zero for an o");
+  assert.equal(homonymOf(installed, "twin", "Modern"), "modem.ref", "r and n for an m");
+  assert.equal(homonymOf(installed, "twin", "VVave"), "vue.ref", "two v for a w");
+  const consent = readFileSync(join(PLUGIN_COMPONENTS, "PluginConsentModal.svelte"), "utf8");
+  assert.match(consent, /Un autre plugin installé porte déjà ce nom, ou un nom qui s'y confond à l'écran, sous l'identifiant/);
+});
+
+test("both permission windows and the plugins tab show the plugin identifier beside its name", () => {
+  const consent = readFileSync(join(PLUGIN_COMPONENTS, "PluginConsentModal.svelte"), "utf8");
+  assert.match(consent, /\{#if homonym !== null\}\s*<p class="ui-alert warning" role="note" data-testid="plugin-consent-homonym">/);
+  assert.match(consent, /sous l'identifiant <code class="plugin-id">\{homonym\}<\/code>/);
+  assert.match(consent, /<dt>Identifiant<\/dt>\s*<dd><code class="plugin-id" data-testid="plugin-consent-id">\{mod\.manifest\.id\}<\/code><\/dd>/);
+  const panel = readFileSync(join(PLUGIN_COMPONENTS, "PluginsPanel.svelte"), "utf8");
+  assert.match(panel, /const homonym = homonymOf\(plugins, mod\.manifest\.id, mod\.manifest\.name\);/);
+  assert.match(panel, /homonym=\{pending\.homonym\}/);
+  assert.match(panel, /homonym: homonymOf\(plugins, plugin\.id, check\.mod\.manifest\.name\)/);
+  const dialog = readFileSync(join(PLUGIN_COMPONENTS, "PluginDialog.svelte"), "utf8");
+  assert.match(dialog, /<p class="ui-dialog-subtitle"><code class="plugin-id" data-testid="plugin-dialog-id">\{plugin\.id\}<\/code> · version/);
+});
+
+test("plugin panels, plugin replies and the slash menu frame the plugin name, and the safe-mode banner shows the plugin identifier", () => {
+  const slot = readFileSync(join(PLUGIN_COMPONENTS, "PluginSlot.svelte"), "utf8");
+  assert.match(slot, /<span class="by">plugin <bdi class="plugin-text" data-testid="plugin-panel-owner">\{panel\.pluginName\}<\/bdi><\/span>/);
+  assert.match(slot, /<span class="who">Visible uniquement par vous · plugin <bdi class="plugin-text" data-testid="plugin-reply-owner">\{reply\.pluginName\}<\/bdi> · \/\{reply\.command\}<\/span>/);
+  const slash = readFileSync(join(UI, "src", "components", "SlashMenu.svelte"), "utf8");
+  assert.match(slash, /<span class="origin">Plugin <bdi class="plugin-text" data-testid="slash-plugin-name">\{entry\.command\.pluginName\}<\/bdi><\/span>/);
+  assert.equal((slash.match(/pluginName/g) ?? []).length, 1, "the slash menu shows the plugin name only inside its frame");
+  const banner = readFileSync(join(UI, "src", "components", "mods", "SafeModeBanner.svelte"), "utf8");
+  assert.match(banner, /\{#if mod\.kind === "plugin"\}\s*<code class="plugin-id" data-testid="safe-mode-banner-plugin-id">\{mod\.id\}<\/code>/);
+});
+
+test("the theme and sound pack consent window frames the mod name and author and labels its description, so none of them can pass for a line of rcord", () => {
+  const source = readFileSync(join(UI, "src", "components", "mods", "ModConsentModal.svelte"), "utf8");
+  assert.match(source, /<h2 class="ui-dialog-title" id="mod-consent-title">Installer « <bdi class="mod-text" data-testid="mod-consent-name">\{mod\.manifest\.name\}<\/bdi> » \?<\/h2>/);
+  assert.match(source, /· par <bdi class="mod-text" data-testid="mod-consent-author">\{mod\.manifest\.author\}<\/bdi>\s*<\/p>/);
+  assert.match(source, /<h3 id="mod-consent-about">Description fournie par le mod<\/h3>\s*<p class="description" data-testid="mod-consent-description"><bdi>\{mod\.manifest\.description\}<\/bdi><\/p>/);
+  assert.equal((source.match(/(?<!\$)\{mod\.manifest\.(?:name|author|description)\}/g) ?? []).length, 3, "each text of the manifest is drawn once as text, inside its frame");
+  const chip = source.slice(source.indexOf(".mod-text {"), source.indexOf("}", source.indexOf(".mod-text {")));
+  assert.match(chip, /border: 1px solid var\(--rcord-border-subtle\);/);
+});
+
+test("mod notices and the shadowed sound badge frame the mod name, and a theme export error no longer writes the theme name into a sentence", () => {
+  const settings = readFileSync(join(UI, "src", "components", "settings", "CustomCssSettings.svelte"), "utf8");
+  const sentences = [...settings.matchAll(/(\w+=\{)?`[^`]*\$\{[^}]*(?:manifest\.name|theme\.name)\}[^`]*`/g)].filter((found) => found[1] === undefined).map((found) => found[0]);
+  assert.deepEqual(sentences, [], "no notice or error writes a mod name into a sentence");
+  assert.equal((settings.match(/modNotice = \{ lead: "[^"]*", name: mod\.manifest\.name, tail: /g) ?? []).length, 2);
+  assert.match(settings, /\{modNotice\.lead\}<bdi class="mod-text" data-testid="mod-notice-name">\{modNotice\.name\}<\/bdi>\{modNotice\.tail\}/);
+  assert.match(settings, /function packSaved\(notice: \{ lead: string; name: string; tail: string \}\): void \{\s*modNotice = notice;/);
+  const creator = readFileSync(join(UI, "src", "components", "mods", "SoundPackCreator.svelte"), "utf8");
+  assert.doesNotMatch(creator, /`[^`]*\$\{built\.ready\.name\}[^`]*`/);
+  assert.equal((creator.match(/\{ lead: "« ", name: built\.ready\.name, tail: /g) ?? []).length, 3, "the pack creator hands over the name apart from the sentence");
+  assert.match(creator, /\{notice\.lead\}<bdi class="mod-text" data-testid="pack-creator-notice-name">\{notice\.name\}<\/bdi>\{notice\.tail\}/);
+  const packs = readFileSync(join(UI, "src", "components", "mods", "SoundPacksPanel.svelte"), "utf8");
+  assert.match(packs, /Masqué par « <bdi class="mod-text" data-testid="sound-pack-shadowed-by">\{shadowed\.get\(sound\.id\)\}<\/bdi> »/);
 });
 
 test("a plugin command typed in an end-to-end encrypted conversation is refused before any plugin hears of it", async () => {

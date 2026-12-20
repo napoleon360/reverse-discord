@@ -23,7 +23,7 @@
   import Icon from "../Icon.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
 
-  type Props = { initial: PackDraft | null; onsaved: (message: string) => void };
+  type Props = { initial: PackDraft | null; onsaved: (notice: { lead: string; name: string; tail: string }) => void };
 
   let { initial, onsaved }: Props = $props();
 
@@ -35,7 +35,7 @@
   let busy = $state<"save" | "export" | null>(null);
   let rowBusy = $state<string | null>(null);
   let error = $state<string | null>(null);
-  let notice = $state<string | null>(null);
+  let notice = $state<{ lead: string; name: string; tail: string } | null>(null);
   let rowErrors = $state<Record<string, string>>({});
   let normalizePreview = $state(true);
   let confirmReset = $state(false);
@@ -240,11 +240,11 @@
         saveTimer = null;
       }
       await saveDraft(null).catch(() => undefined);
-      const message = outcome.replaced !== null
-        ? `« ${built.ready.name} » mis à jour en version ${built.ready.version} et activé.`
-        : `« ${built.ready.name} » enregistré et activé en tête de liste.`;
+      const saved = outcome.replaced !== null
+        ? { lead: "« ", name: built.ready.name, tail: ` » mis à jour en version ${built.ready.version} et activé.` }
+        : { lead: "« ", name: built.ready.name, tail: " » enregistré et activé en tête de liste." };
       draft = blank(built.ready.author);
-      onsaved(message);
+      onsaved(saved);
     } catch {
       error = "Enregistrement impossible : l'espace de stockage du navigateur est peut-être plein.";
     } finally {
@@ -263,7 +263,7 @@
       if (built !== null) {
         patch({ modId: built.ready.modId });
         downloadArchive(built.archive, built.ready.name);
-        notice = `« ${built.ready.name} » exporté : le fichier .rcordmod s'importe sur n'importe quel rcord.`;
+        notice = { lead: "« ", name: built.ready.name, tail: " » exporté : le fichier .rcordmod s'importe sur n'importe quel rcord." };
       }
     } catch {
       error = "Export impossible : un son du brouillon est illisible.";
@@ -424,7 +424,9 @@
     <p class="ui-alert danger" role="alert" data-testid="pack-creator-error">{error}</p>
   {/if}
   {#if notice}
-    <p class="ui-alert success" role="status" data-testid="pack-creator-notice">{notice}</p>
+    <p class="ui-alert success" role="status" data-testid="pack-creator-notice">
+      {notice.lead}<bdi class="mod-text" data-testid="pack-creator-notice-name">{notice.name}</bdi>{notice.tail}
+    </p>
   {/if}
   <div class="ui-actions">
     <button type="button" class="button-primary" data-testid="pack-creator-save" disabled={blocking !== null || busy !== null} onclick={() => void save()}>
@@ -446,6 +448,13 @@
 </fieldset>
 
 <style>
+  .mod-text {
+    padding: 0 4px;
+    border: 1px solid var(--rcord-border-subtle);
+    border-radius: var(--rcord-radius-xs);
+    background-color: var(--rcord-surface-inset);
+    overflow-wrap: anywhere;
+  }
   fieldset:disabled {
     opacity: 0.6;
   }

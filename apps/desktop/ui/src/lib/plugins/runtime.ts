@@ -257,8 +257,9 @@ async function quarantine(host: Host, violation: Violation): Promise<void> {
   journal(host.meta.id, "watchdog", "violation", reason);
   setHealth(host.meta.id, { watch: "stopped" });
   pushToast({
-    title: `Plugin « ${host.meta.name} » mis en quarantaine`,
+    title: "Plugin mis en quarantaine",
     body: `${reason} Il reste désactivé, même après un redémarrage, jusqu'à ce que vous le relanciez.`,
+    plugin: { name: host.meta.name, id: host.meta.id },
     tone: "event",
     action: { label: "Gérer les plugins", testid: "plugin-quarantine-manage", run: openPluginSettings },
   }, 15_000);
@@ -412,7 +413,7 @@ function perform(host: Host, id: number, call: Call): void {
     case "commands.register": {
       const taken = get(pluginCommands).find((command) => command.name === call.params.name);
       if (taken !== undefined && taken.pluginId !== host.meta.id) {
-        return fail(`/${call.params.name} est déjà fournie par le plugin « ${taken.pluginName} »`);
+        return fail(`/${call.params.name} est déjà fournie par le plugin d'identifiant ${taken.pluginId}`);
       }
       if (taken === undefined && host.commands.size >= COMMANDS_MAX) {
         return fail(`${COMMANDS_MAX} commandes au plus par plugin`);
@@ -473,7 +474,7 @@ function perform(host: Host, id: number, call: Call): void {
       if (protectedZoneShown()) {
         return fail("une zone protégée de rcord est affichée : notification refusée");
       }
-      pushToast({ title: `Plugin « ${host.meta.name} »`, body: call.params.text, tone: "info", action: null }, 6_000);
+      pushToast({ title: "Notification d'un plugin", body: call.params.text, tone: "info", action: null, plugin: { name: host.meta.name, id: host.meta.id } }, 6_000);
       return done();
     case "sounds.override": {
       const problem = overrideSound(host, call.params.sound, call.params.file);
@@ -607,7 +608,7 @@ async function startHost(meta: PluginMeta): Promise<void> {
   frame.setAttribute("sandbox", SANDBOX_ATTRIBUTE);
   frame.setAttribute("allow", FRAME_PERMISSIONS);
   frame.setAttribute("referrerpolicy", "no-referrer");
-  frame.setAttribute("title", `Plugin isolé : ${meta.name}`);
+  frame.setAttribute("title", `Plugin isolé ${meta.id}`);
   frame.setAttribute("tabindex", "-1");
   frame.dataset.pluginId = meta.id;
   frame.dataset.testid = "plugin-sandbox-frame";

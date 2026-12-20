@@ -128,6 +128,9 @@
             <li data-testid="safe-mode-banner-mod" data-mod-kind={mod.kind}>
               <span class="kind">{KIND_TEXT[mod.kind]}</span>
               <span class="name">{mod.name}</span>
+              {#if mod.kind === "plugin"}
+                <code class="plugin-id" data-testid="safe-mode-banner-plugin-id">{mod.id}</code>
+              {/if}
               {#if confirmKey === mod.key}
                 <button type="button" class="button-danger ui-compact" disabled={busy} data-testid="safe-mode-banner-remove-confirm" onclick={() => void remove(mod)}>Confirmer</button>
                 <button type="button" class="button-ghost ui-compact" onclick={() => (confirmKey = null)}>Annuler</button>
@@ -229,6 +232,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .plugin-id {
+    flex: none;
+    max-width: 45%;
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-xs);
+    overflow-wrap: anywhere;
   }
   .actions {
     display: flex;

@@ -224,7 +224,7 @@
                         {/if}
                       </span>
                       {#if shadowed.has(sound.id)}
-                        <span class="badge" data-testid="sound-pack-shadowed">Masqué par « {shadowed.get(sound.id)} »</span>
+                        <span class="badge" data-testid="sound-pack-shadowed">Masqué par « <bdi class="mod-text" data-testid="sound-pack-shadowed-by">{shadowed.get(sound.id)}</bdi> »</span>
                       {/if}
                     </span>
                     <button
@@ -394,6 +394,13 @@
     align-items: center;
     gap: var(--rcord-space-2);
     min-width: 0;
+  }
+  .mod-text {
+    padding: 0 4px;
+    border: 1px solid var(--rcord-border-subtle);
+    border-radius: var(--rcord-radius-xs);
+    background-color: var(--rcord-surface-inset);
+    overflow-wrap: anywhere;
   }
   .badge {
     align-self: flex-start;

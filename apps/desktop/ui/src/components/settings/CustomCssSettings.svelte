@@ -88,7 +88,7 @@
   let modBusy = $state(false);
   let modChecking = $state(false);
   let modError = $state<string | null>(null);
-  let modNotice = $state<string | null>(null);
+  let modNotice = $state<{ lead: string; name: string; tail: string } | null>(null);
   let consentError = $state<string | null>(null);
   let creatorDraft = $state<PackDraft | null>(null);
   let creatorKey = $state(0);
@@ -205,7 +205,7 @@
           return;
         }
         modsTab.set("appearance");
-        modNotice = `Thème « ${mod.manifest.name} » installé et activé.`;
+        modNotice = { lead: "Thème « ", name: mod.manifest.name, tail: " » installé et activé." };
       } else {
         const { installSoundPack } = await import("../../lib/mods/soundPacks");
         const outcome = await installSoundPack(mod, analysis, "import");
@@ -214,7 +214,7 @@
           return;
         }
         modsTab.set("sounds");
-        modNotice = `Pack de sons « ${mod.manifest.name} » installé et activé en tête de liste.`;
+        modNotice = { lead: "Pack de sons « ", name: mod.manifest.name, tail: " » installé et activé en tête de liste." };
       }
       pending = null;
     } catch {
@@ -244,12 +244,12 @@
       const archive = await themeArchive(theme, $app.user?.username ?? "");
       const check = await packs.checkModBytes(archive);
       if (!check.ok) {
-        importError = `${theme.name} ne peut pas être exporté en .rcordmod : ${check.message}`;
+        importError = `Ce thème ne peut pas être exporté en .rcordmod : ${check.message}`;
         return;
       }
       packs.downloadArchive(archive, theme.name);
     } catch {
-      importError = `${theme.name} : l'export en .rcordmod a échoué.`;
+      importError = "L'export de ce thème en .rcordmod a échoué.";
     } finally {
       exportingId = null;
     }
@@ -265,8 +265,8 @@
     requestAnimationFrame(() => document.getElementById("settings-anchor-pack-creator")?.scrollIntoView({ block: "start" }));
   }
 
-  function packSaved(message: string): void {
-    modNotice = message;
+  function packSaved(notice: { lead: string; name: string; tail: string }): void {
+    modNotice = notice;
     creatorDraft = null;
     creatorKey += 1;
     document.getElementById("settings-anchor-sound-packs")?.scrollIntoView({ block: "start" });
@@ -462,7 +462,9 @@
     {/each}
   </div>
   {#if modNotice}
-    <p class="ui-alert success" role="status" data-testid="mod-notice">{modNotice}</p>
+    <p class="ui-alert success" role="status" data-testid="mod-notice">
+      {modNotice.lead}<bdi class="mod-text" data-testid="mod-notice-name">{modNotice.name}</bdi>{modNotice.tail}
+    </p>
   {/if}
   {#if modError}
     <p class="ui-alert warning" role="alert" data-testid="mod-error">{modError}</p>
@@ -729,6 +731,13 @@
 </div>
 
 <style>
+  .mod-text {
+    padding: 0 4px;
+    border: 1px solid var(--rcord-border-subtle);
+    border-radius: var(--rcord-radius-xs);
+    background-color: var(--rcord-surface-inset);
+    overflow-wrap: anywhere;
+  }
   .pane {
     display: flex;
     flex-direction: column;

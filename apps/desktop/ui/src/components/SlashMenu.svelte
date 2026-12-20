@@ -239,7 +239,7 @@
               <span class="line"><strong>/{entry.command.name}</strong></span>
               <span class="description">{entry.command.description}</span>
             </span>
-            <span class="origin">Plugin {entry.command.pluginName}</span>
+            <span class="origin">Plugin <bdi class="plugin-text" data-testid="slash-plugin-name">{entry.command.pluginName}</bdi></span>
           {:else if entry.kind === "app"}
             <span class="icon" aria-hidden="true">
               {#if entry.command.application_icon_url}
@@ -377,6 +377,13 @@
     flex: none;
     color: var(--text-faint);
     font-size: 0.75rem;
+  }
+  .plugin-text {
+    padding: 0 4px;
+    border: 1px solid var(--rcord-border-subtle);
+    border-radius: var(--rcord-radius-xs);
+    background-color: var(--rcord-surface-inset);
+    color: var(--text-muted);
   }
   .pill {
     display: inline-flex;

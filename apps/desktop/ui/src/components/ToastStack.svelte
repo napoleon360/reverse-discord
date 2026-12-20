@@ -25,6 +25,12 @@
       </span>
       <div class="text">
         <strong>{toast.title}</strong>
+        {#if toast.plugin !== undefined}
+          <span class="source" data-testid="toast-plugin">
+            <bdi class="plugin-text" data-testid="toast-plugin-name">{toast.plugin.name}</bdi>
+            <code class="plugin-id">{toast.plugin.id}</code>
+          </span>
+        {/if}
         <p>{toast.body}</p>
         {#if toast.action !== null}
           {@const action = toast.action}
@@ -97,6 +103,27 @@
     margin: 0;
     color: var(--text-muted);
     font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+  }
+  .source {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    font-size: 0.8125rem;
+  }
+  .plugin-text {
+    padding: 0 4px;
+    border: 1px solid var(--rcord-border-subtle);
+    border-radius: var(--rcord-radius-xs);
+    background-color: var(--rcord-surface-inset);
+    color: var(--text-normal);
+    overflow-wrap: anywhere;
+  }
+  .plugin-id {
+    color: var(--text-muted);
+    font-size: 0.75rem;
     overflow-wrap: anywhere;
   }
   .close {

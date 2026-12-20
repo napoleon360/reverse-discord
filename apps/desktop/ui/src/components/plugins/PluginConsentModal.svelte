@@ -12,13 +12,14 @@
     mod: VerifiedMod;
     mode: Mode;
     added: readonly string[];
+    homonym: string | null;
     busy: boolean;
     error: string | null;
     onconfirm: () => void;
     oncancel: () => void;
   };
 
-  let { mod, mode, added, busy, error, onconfirm, oncancel }: Props = $props();
+  let { mod, mode, added, homonym, busy, error, onconfirm, oncancel }: Props = $props();
 
   let cancelButton = $state<HTMLButtonElement | null>(null);
   let showCode = $state(false);
@@ -65,6 +66,15 @@
       </div>
     </div>
     <div class="ui-dialog-body">
+      {#if homonym !== null}
+        <p class="ui-alert warning" role="note" data-testid="plugin-consent-homonym">
+          <Icon name="alert" size={16} />
+          <span>
+            Un autre plugin installé porte déjà ce nom, ou un nom qui s'y confond à l'écran, sous l'identifiant <code class="plugin-id">{homonym}</code>. Ce fichier n'est pas
+            une mise à jour de cet autre plugin : vérifiez son identifiant ci-dessous avant de continuer.
+          </span>
+        </p>
+      {/if}
       {#if mod.manifest.description !== ""}
         <section class="about" aria-labelledby="plugin-consent-about">
           <h3 id="plugin-consent-about">Description fournie par le plugin</h3>
@@ -103,6 +113,10 @@
         {/if}
       </section>
       <dl class="facts">
+        <div>
+          <dt>Identifiant</dt>
+          <dd><code class="plugin-id" data-testid="plugin-consent-id">{mod.manifest.id}</code></dd>
+        </div>
         <div>
           <dt>Taille</dt>
           <dd class="num">{formatBytes(mod.bytes)} · script de {lines} ligne{lines > 1 ? "s" : ""}</dd>
@@ -251,6 +265,10 @@
   .hash {
     font-family: var(--rcord-font-mono);
     font-size: var(--rcord-font-size-xs);
+  }
+  .plugin-id {
+    font-family: var(--rcord-font-mono);
+    overflow-wrap: anywhere;
   }
   .num {
     font-variant-numeric: tabular-nums;

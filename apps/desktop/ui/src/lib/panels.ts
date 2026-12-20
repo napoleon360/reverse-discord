@@ -70,6 +70,7 @@ export type Toast = {
   body: string;
   tone: "info" | "event";
   action: ToastAction | null;
+  plugin?: { name: string; id: string };
 };
 
 export const toasts = writable<Toast[]>([]);

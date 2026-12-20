@@ -4,7 +4,7 @@
   import type { VerifiedMod } from "../../lib/mods/modFormat";
   import { bundleFiles } from "../../lib/plugins/install";
   import type { Picked } from "../../lib/plugins/install";
-  import { LEVEL_TEXT, acceptPending, addedPermissions, freshGrant, permissionInfo, planUpdate } from "../../lib/plugins/permissions";
+  import { LEVEL_TEXT, acceptPending, addedPermissions, freshGrant, homonymOf, permissionInfo, planUpdate } from "../../lib/plugins/permissions";
   import { capacityIssue, deletePlugin, loadPlugins, patchPlugin, pluginsState, readArchive, savePlugin, setStatus } from "../../lib/plugins/pluginStore";
   import type { PluginMeta, PluginSource } from "../../lib/plugins/pluginStore";
   import { bootPlugins, forgetCrashes, retryPlugin, syncPlugins } from "../../lib/plugins/runtime";
@@ -15,7 +15,9 @@
 
   type Props = { safe: boolean };
 
-  type Pending = { mod: VerifiedMod; archive: Uint8Array; source: PluginSource; mode: "install" | "update" | "consent"; added: string[] };
+  type Pending = { mod: VerifiedMod; archive: Uint8Array; source: PluginSource; mode: "install" | "update" | "consent"; added: string[]; homonym: string | null };
+
+  type Notice = { lead: string; name: string; tail: string };
 
   type DialogState = { id: string; mode: "code" | "permissions" | "journal"; code: string | null };
 
@@ -25,7 +27,7 @@
   let busyId = $state<string | null>(null);
   let confirmId = $state<string | null>(null);
   let error = $state<string | null>(null);
-  let notice = $state<string | null>(null);
+  let notice = $state<Notice | null>(null);
   let pending = $state<Pending | null>(null);
   let consentBusy = $state(false);
   let consentError = $state<string | null>(null);
@@ -101,6 +103,7 @@
   async function prepare(mod: VerifiedMod, archive: Uint8Array, source: PluginSource): Promise<void> {
     await loadPlugins(true);
     const existing = plugins.find((plugin) => plugin.id === mod.manifest.id) ?? null;
+    const homonym = homonymOf(plugins, mod.manifest.id, mod.manifest.name);
     const capacity = capacityIssue(plugins, { id: mod.manifest.id, size: mod.bytes });
     if (capacity !== null) {
       error = capacity;
@@ -108,20 +111,20 @@
     }
     if (existing === null) {
       consentError = null;
-      pending = { mod, archive, source, mode: "install", added: [] };
+      pending = { mod, archive, source, mode: "install", added: [], homonym };
       return;
     }
     const added = addedPermissions(existing.permissions, mod.manifest.permissions);
     if (added.length === 0) {
       consentError = null;
-      pending = { mod, archive, source, mode: "update", added: [] };
+      pending = { mod, archive, source, mode: "update", added: [], homonym };
       return;
     }
     const plan = planUpdate(existing, mod.manifest.permissions);
     await savePlugin(metaOf(mod, source, existing, plan), archive);
     await syncPlugins(true);
     consentError = null;
-    pending = { mod, archive, source, mode: "consent", added };
+    pending = { mod, archive, source, mode: "consent", added, homonym };
   }
 
   function metaOf(mod: VerifiedMod, source: PluginSource, existing: PluginMeta | null, grants: ReturnType<typeof freshGrant>): PluginMeta {
@@ -151,14 +154,17 @@
       const existing = plugins.find((plugin) => plugin.id === mod.manifest.id) ?? null;
       if (mode === "install" || existing === null) {
         await savePlugin(metaOf(mod, source, null, freshGrant(mod.manifest.permissions)), archive);
-        notice = `Plugin « ${mod.manifest.name} » installé et activé dans son bac à sable.`;
+        notice = { lead: "Plugin « ", name: mod.manifest.name, tail: " » installé et activé dans son bac à sable." };
       } else if (mode === "update") {
         await savePlugin(metaOf(mod, source, existing, planUpdate(existing, mod.manifest.permissions)), archive);
-        notice = `Plugin « ${mod.manifest.name} » mis à jour en version ${mod.manifest.version}.`;
+        notice = { lead: "Plugin « ", name: mod.manifest.name, tail: ` » mis à jour en version ${mod.manifest.version}.` };
       } else {
         const next = acceptPending(existing);
         await patchPlugin(existing.id, { granted: next.granted, pending: next.pending, status: next.status, reason: next.reason });
-        notice = next.status === "active" ? `Nouvelles permissions accordées : « ${mod.manifest.name} » est réactivé.` : `Nouvelles permissions accordées à « ${mod.manifest.name} », toujours en quarantaine.`;
+        notice =
+          next.status === "active"
+            ? { lead: "Nouvelles permissions accordées : « ", name: mod.manifest.name, tail: " » est réactivé." }
+            : { lead: "Nouvelles permissions accordées à « ", name: mod.manifest.name, tail: " », toujours en quarantaine." };
       }
       pending = null;
       await syncPlugins(true);
@@ -171,7 +177,7 @@
 
   function cancel(): void {
     if (pending?.mode === "consent") {
-      notice = `« ${pending.mod.manifest.name} » reste en pause tant que vous n'acceptez pas ses nouvelles permissions.`;
+      notice = { lead: "« ", name: pending.mod.manifest.name, tail: " » reste en pause tant que vous n'acceptez pas ses nouvelles permissions." };
     }
     pending = null;
   }
@@ -233,7 +239,7 @@
       return;
     }
     consentError = null;
-    pending = { mod: check.mod, archive, source: plugin.source, mode: "consent", added: plugin.pending };
+    pending = { mod: check.mod, archive, source: plugin.source, mode: "consent", added: plugin.pending, homonym: homonymOf(plugins, plugin.id, check.mod.manifest.name) };
   }
 </script>
 
@@ -270,7 +276,9 @@
     </p>
   {/if}
   {#if notice}
-    <p class="ui-alert success" role="status" data-testid="plugins-notice">{notice}</p>
+    <p class="ui-alert success" role="status" data-testid="plugins-notice">
+      {notice.lead}<bdi class="plugin-text" data-testid="plugins-notice-name">{notice.name}</bdi>{notice.tail}
+    </p>
   {/if}
   {#if error}
     <p class="ui-alert danger" role="alert" data-testid="plugins-error">{error}</p>
@@ -297,7 +305,8 @@
             />
             <span class="grow">
               <strong class="name">{plugin.name}</strong>
-              <span class="ui-hint num">v{plugin.version} · {plugin.author} · {formatBytes(plugin.size)}</span>
+              <code class="plugin-id" data-testid="plugin-id">{plugin.id}</code>
+              <span class="ui-hint num">v{plugin.version} · par <bdi class="plugin-text" data-testid="plugin-author">{plugin.author}</bdi> · {formatBytes(plugin.size)}</span>
             </span>
             <span class={`ui-badge ${STATUS_TONE[plugin.status]}`} data-testid="plugin-status">{STATUS_TEXT[plugin.status]}</span>
           </div>
@@ -385,6 +394,7 @@
       mod={pending.mod}
       mode={pending.mode}
       added={pending.added}
+      homonym={pending.homonym}
       busy={consentBusy}
       error={consentError}
       onconfirm={() => void confirm()}
@@ -458,6 +468,20 @@
     color: var(--rcord-text-strong);
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .plugin-id {
+    align-self: flex-start;
+    max-width: 100%;
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-xs);
+    overflow-wrap: anywhere;
+  }
+  .plugin-text {
+    padding: 0 4px;
+    border: 1px solid var(--rcord-border-subtle);
+    border-radius: var(--rcord-radius-xs);
+    background-color: var(--rcord-surface-inset);
+    overflow-wrap: anywhere;
   }
   .detail {
     display: flex;

@@ -365,7 +365,7 @@ await add(
   { code: "manifest-invalid" },
   await format.buildArchive({ ...base, name: "\u{1F50A}".repeat(65), class: "soundpack", sounds: { "chat.message": "ping.wav" } }, [{ path: "ping.wav", bytes: ping }]),
 );
-for (const point of [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]) {
+for (const point of [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x61c, 0x200e, 0x200f]) {
   await add(
     `name-direction-${point.toString(16)}`,
     { code: "manifest-invalid" },

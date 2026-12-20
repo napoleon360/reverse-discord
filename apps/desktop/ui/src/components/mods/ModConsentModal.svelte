@@ -73,15 +73,18 @@
     <div class="ui-dialog-head">
       <span class="ui-dialog-mark" aria-hidden="true"><Icon name={theme ? "layout" : "volume"} size={20} /></span>
       <div class="ui-dialog-titles">
-        <h2 class="ui-dialog-title" id="mod-consent-title">Installer « {mod.manifest.name} » ?</h2>
+        <h2 class="ui-dialog-title" id="mod-consent-title">Installer « <bdi class="mod-text" data-testid="mod-consent-name">{mod.manifest.name}</bdi> » ?</h2>
         <p class="ui-dialog-subtitle" id="mod-consent-summary">
-          {kind} · version {mod.manifest.version} · par {mod.manifest.author}
+          {kind} · version {mod.manifest.version} · par <bdi class="mod-text" data-testid="mod-consent-author">{mod.manifest.author}</bdi>
         </p>
       </div>
     </div>
     <div class="ui-dialog-body">
       {#if mod.manifest.description !== ""}
-        <p class="description">{mod.manifest.description}</p>
+        <section class="about" aria-labelledby="mod-consent-about">
+          <h3 id="mod-consent-about">Description fournie par le mod</h3>
+          <p class="description" data-testid="mod-consent-description"><bdi>{mod.manifest.description}</bdi></p>
+        </section>
       {/if}
       {#if previewUrl !== null}
         <img class="preview" src={previewUrl} alt={`Aperçu du thème ${mod.manifest.name}`} />
@@ -142,9 +145,36 @@
   .consent {
     width: min(480px, 100%);
   }
-  .description {
+  .consent .ui-dialog-title,
+  .consent .ui-dialog-subtitle {
+    white-space: normal;
+  }
+  .mod-text {
+    padding: 0 4px;
+    border: 1px solid var(--rcord-border-subtle);
+    border-radius: var(--rcord-radius-xs);
+    background-color: var(--rcord-surface-inset);
+    overflow-wrap: anywhere;
+  }
+  .about {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .about h3 {
     margin: 0;
     color: var(--rcord-text-strong);
+    font-size: var(--rcord-font-size-sm);
+    font-weight: var(--rcord-font-weight-semibold);
+  }
+  .description {
+    margin: 0;
+    padding: 6px 10px;
+    border: 1px solid var(--rcord-border-subtle);
+    border-radius: var(--rcord-radius-md);
+    background-color: var(--rcord-surface-inset);
+    color: var(--rcord-text-normal);
+    font-size: var(--rcord-font-size-sm);
     overflow-wrap: anywhere;
   }
   .preview {

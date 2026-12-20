@@ -382,7 +382,7 @@ fn clean_text(value: Option<&Value>, max: usize, required: bool) -> Result<Strin
             || c == '\u{7f}'
             || c == '<'
             || c == '>'
-            || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
     });
     if bad || trimmed.chars().count() > max || (required && trimmed.is_empty()) {
         return Err(invalid("texte invalide"));

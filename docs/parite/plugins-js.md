@@ -39,7 +39,7 @@ Fiche écrite avant l’intégration et relue ligne à ligne après. Discord n�
 | # | Référence | rcord | Marque |
 | --- | --- | --- | --- |
 | 3.1 | Discord : aucune protection contre un client modifié qui fige l’interface | battement toutes les 500 ms ; plugin détruit s’il ne répond plus pendant 2 s, plante deux fois de suite, dépasse 30 appels par seconde (une réponse au battement sans battement en attente compte comme un appel) ou envoie plus de 64 Ko | adapté à rcord : fonction propre aux plugins |
-| 3.2 | — | quarantaine gardée après redémarrage, notification « Plugin « X » mis en quarantaine » avec « Gérer les plugins », bouton « Lever la quarantaine » | adapté à rcord : fonction propre aux plugins |
+| 3.2 | — | quarantaine gardée après redémarrage, notification « Plugin mis en quarantaine » signée du nom du plugin dans un cadre isolé et de son identifiant, avec « Gérer les plugins », bouton « Lever la quarantaine » | adapté à rcord : fonction propre aux plugins |
 | 3.3 | — | onglet caché ou fenêtre principale ralentie : le battement se suspend au lieu d’accuser le plugin | adapté à rcord : évite les faux positifs |
 
 ## 4. Ce qu’un plugin peut faire
@@ -51,7 +51,7 @@ Fiche écrite avant l’intégration et relue ligne à ligne après. Discord n�
 | 4.3 | Commande inconnue de Discord : message envoyé tel quel | `/mod-…` sans plugin actif : refusée avec un message, rien n’est envoyé | adapté à rcord : évite de publier par erreur une commande destinée au plugin |
 | 4.4 | Activité : abonnements aux événements de voix et d’activité | `events:voice` (connecté, micro, casque), `events:presence`, `events:activity`, `events:ui` (thème, visibilité) ; jamais l’audio ni le contenu des messages | identique, borné |
 | 4.5 | Discord : pas de bouton tiers dans l’interface | `ui:toolbar-button` (barre d’en-tête), `ui:sidebar-panel` (bas de la liste des salons et des MP), `ui:status-badge` (barre utilisateur) : arbres JSON déclaratifs (texte, titre, badge, bouton, interrupteur, progression, liste, séparateur, icônes d’une liste blanche), rendus par Svelte sans `{@html}`, nom du plugin affiché | adapté à rcord : fonction propre aux plugins |
-| 4.6 | Discord : notifications des applications par message | `notifications:toast` : texte brut, 3 par 10 s, titre « Plugin « X » », refusé quand une zone protégée est affichée | adapté à rcord : empêche l’hameçonnage par-dessus une saisie sensible |
+| 4.6 | Discord : notifications des applications par message | `notifications:toast` : texte brut, 3 par 10 s, titre « Notification d’un plugin » puis nom du plugin dans un cadre isolé et identifiant, refusé quand une zone protégée est affichée | adapté à rcord : empêche l’hameçonnage par-dessus une saisie sensible |
 | 4.7 | Packs de sons et thèmes (J59-HS-a) | `sounds:override` (sons embarqués seulement, limiteur), `theme:css` (assainisseur, garde des zones protégées, plafond commun de 256 Ko) | identique à J59-HS-a |
 | 4.8 | Client modifié : accès complet aux messages, jetons et réglages | aucun appel pour lire ou envoyer un message, lire une clé, toucher un réglage de sécurité ou recouvrir une zone protégée | adapté à rcord : objectif du jalon |
 

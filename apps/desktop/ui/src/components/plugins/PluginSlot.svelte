@@ -52,7 +52,7 @@
     <section class="plugin-panel" aria-label={`${panel.title}, panneau du plugin ${panel.pluginName}`} data-testid="plugin-sidebar-panel" data-plugin-id={panel.pluginId}>
       <header class="panel-head">
         <h2 class="panel-title">{panel.title}</h2>
-        <span class="by">plugin {panel.pluginName}</span>
+        <span class="by">plugin <bdi class="plugin-text" data-testid="plugin-panel-owner">{panel.pluginName}</bdi></span>
       </header>
       <div class="panel-body">
         <PluginTree nodes={panel.tree} pluginId={panel.pluginId} surface="panel" />
@@ -64,7 +64,7 @@
     <section class="plugin-reply" aria-label={`Réponse du plugin ${reply.pluginName}`} data-testid="plugin-reply" data-plugin-id={reply.pluginId}>
       <header class="reply-head">
         <Icon name="eye-off" size={12} />
-        <span class="who">Visible uniquement par vous · plugin {reply.pluginName} · /{reply.command}</span>
+        <span class="who">Visible uniquement par vous · plugin <bdi class="plugin-text" data-testid="plugin-reply-owner">{reply.pluginName}</bdi> · /{reply.command}</span>
         <button type="button" class="button-quiet ui-compact" data-testid="plugin-reply-dismiss" onclick={() => dismissReply(reply.key)}>Ignorer</button>
       </header>
       {#if reply.text !== null}
@@ -172,6 +172,12 @@
     font-size: var(--rcord-font-size-xs);
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .plugin-text {
+    padding: 0 4px;
+    border: 1px solid var(--rcord-border-subtle);
+    border-radius: var(--rcord-radius-xs);
+    background-color: var(--rcord-surface-raised);
   }
   .panel-body,
   .reply-tree {
