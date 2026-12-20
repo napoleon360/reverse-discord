@@ -352,13 +352,18 @@
                   {#if mod.featured}
                     <span class="ui-badge accent">Sélection</span>
                   {/if}
+                  {#if mod.withdrawn === true && mod.status !== "revoked"}
+                    <span class="ui-badge warning" data-testid="admin-market-withdrawn">Retiré par son auteur</span>
+                  {/if}
                 </div>
                 {#if mod.status !== "revoked"}
                   <div class="ui-actions">
-                    <button type="button" class="button-ghost ui-compact" data-testid="admin-market-feature" disabled={busy !== null} onclick={() => void feature(mod)}>
-                      <Icon name="star" size={14} />
-                      {mod.featured ? "Retirer de la sélection" : "Mettre en avant"}
-                    </button>
+                    {#if mod.withdrawn !== true}
+                      <button type="button" class="button-ghost ui-compact" data-testid="admin-market-feature" disabled={busy !== null} onclick={() => void feature(mod)}>
+                        <Icon name="star" size={14} />
+                        {mod.featured ? "Retirer de la sélection" : "Mettre en avant"}
+                      </button>
+                    {/if}
                     {#if revoking !== mod.id}
                       <button type="button" class="button-ghost ui-compact danger" data-testid="admin-market-revoke" disabled={busy !== null} onclick={() => (revoking = mod.id)}>
                         <Icon name="ban" size={14} />

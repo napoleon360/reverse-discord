@@ -157,10 +157,10 @@ async fn migration_0067_adds_devices_and_prekeys_on_a_0066_database() {
         .await
         .expect("migration 0067 on a 0066 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 68);
+    assert_eq!(crate::pool::latest_migration(), 69);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        68
+        69
     );
     let kept = e2ee_keys::get(pool, ALICE)
         .await

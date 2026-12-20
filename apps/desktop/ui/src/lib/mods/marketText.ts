@@ -169,6 +169,9 @@ function conflictText(message: string): string {
   if (message.includes("not waiting")) {
     return "Cette version n'est plus en attente de revue.";
   }
+  if (message.includes("withdrawn")) {
+    return "Vous avez retiré ce mod du Marketplace : son identifiant reste réservé pour que l'administration puisse encore le révoquer. Changez l'identifiant du manifeste pour publier à nouveau.";
+  }
   return "Conflit avec une publication existante.";
 }
 

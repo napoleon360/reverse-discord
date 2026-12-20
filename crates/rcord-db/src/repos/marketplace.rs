@@ -14,7 +14,7 @@ const SUMMARY_SELECT: &str = "SELECT m.id, m.slug, m.manifest_id, m.name, m.summ
         m.latest_version AS version, m.latest_version_id AS version_id,
         v.sha256 AS sha256, v.size AS size, v.permissions AS permissions,
         m.status, m.verified, m.featured, m.installs, m.rating_average, m.rating_count,
-        m.created_at, m.updated_at, m.description, m.revoked_reason
+        m.created_at, m.updated_at, m.description, m.revoked_reason, m.withdrawn_at
      FROM marketplace_mods m
      JOIN users u ON u.id = m.author_id
      LEFT JOIN marketplace_mod_versions v ON v.id = m.latest_version_id";
@@ -23,7 +23,8 @@ const VERSION_SELECT: &str = "SELECT id, mod_id, version, manifest, permissions,
         storage_path, release_notes, summary, sounds, status, review_reason, reviewed_at, created_at
      FROM marketplace_mod_versions";
 
-const PUBLIC: &str = "m.status = 'approved' AND m.latest_version_id IS NOT NULL";
+const PUBLIC: &str =
+    "m.status = 'approved' AND m.latest_version_id IS NOT NULL AND m.withdrawn_at IS NULL";
 
 #[derive(sqlx::FromRow)]
 struct SummaryRow {
@@ -51,6 +52,7 @@ struct SummaryRow {
     updated_at: i64,
     description: String,
     revoked_reason: Option<String>,
+    withdrawn_at: Option<i64>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -137,6 +139,7 @@ pub enum Publication {
     ClassChanged,
     NotNewer,
     TooManyVersions,
+    Withdrawn,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -244,6 +247,7 @@ fn record(row: SummaryRow) -> ModRecord {
             rating_count: row.rating_count,
             created_at: row.created_at,
             updated_at: row.updated_at,
+            withdrawn: row.withdrawn_at.is_some(),
         },
     }
 }
@@ -495,19 +499,21 @@ pub async fn add_version(
     quotas: Quotas,
 ) -> sqlx::Result<Publication> {
     let mut tx = begin_immediate(pool).await?;
-    let current = sqlx::query_as::<_, (String, String)>(
-        "SELECT status, class FROM marketplace_mods WHERE id = ? AND author_id = ?",
+    let current = sqlx::query_as::<_, (String, String, Option<i64>)>(
+        "SELECT status, class, withdrawn_at FROM marketplace_mods WHERE id = ? AND author_id = ?",
     )
     .bind(id(mod_id))
     .bind(id(author))
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((status, stored_class)) = current else {
+    let Some((status, stored_class, withdrawn_at)) = current else {
         tx.rollback().await?;
         return Ok(Publication::NotFound);
     };
     let refusal = if status == ModStatus::Revoked.as_str() {
         Some(Publication::Revoked)
+    } else if withdrawn_at.is_some() {
+        Some(Publication::Withdrawn)
     } else if stored_class != class.as_str() {
         Some(Publication::ClassChanged)
     } else {
@@ -542,7 +548,7 @@ pub async fn add_version(
     if version.approved {
         sqlx::query(
             "UPDATE marketplace_mods
-             SET latest_version_id = ?, latest_version = ?, status = 'approved',
+             SET latest_version_id = ?, latest_version = ?, status = 'approved', verified = 0,
                  name = ?, summary = COALESCE(NULLIF(?, ''), summary), description = ?, updated_at = ?
              WHERE id = ?",
         )
@@ -582,7 +588,7 @@ pub async fn approve(
     let row = sqlx::query_as::<_, (i64, String, String, String, String, String)>(
         "SELECT v.mod_id, v.status, v.version, v.manifest, v.summary, m.status
          FROM marketplace_mod_versions v JOIN marketplace_mods m ON m.id = v.mod_id
-         WHERE v.id = ?",
+         WHERE v.id = ? AND m.withdrawn_at IS NULL",
     )
     .bind(id(version_id))
     .fetch_optional(&mut *tx)
@@ -658,7 +664,7 @@ pub async fn reject(
     let mut tx = begin_immediate(pool).await?;
     let row = sqlx::query_as::<_, (i64, String, String)>(
         "SELECT v.mod_id, v.status, m.status FROM marketplace_mod_versions v
-         JOIN marketplace_mods m ON m.id = v.mod_id WHERE v.id = ?",
+         JOIN marketplace_mods m ON m.id = v.mod_id WHERE v.id = ? AND m.withdrawn_at IS NULL",
     )
     .bind(id(version_id))
     .fetch_optional(&mut *tx)
@@ -797,29 +803,55 @@ pub async fn delete_by_author(
     pool: &SqlitePool,
     mod_id: Snowflake,
     author: UserId,
+    now: i64,
 ) -> sqlx::Result<Option<Vec<String>>> {
     let mut tx = begin_immediate(pool).await?;
-    let owned = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM marketplace_mods WHERE id = ? AND author_id = ?",
+    let owned = sqlx::query_scalar::<_, Option<i64>>(
+        "SELECT latest_version_id FROM marketplace_mods
+         WHERE id = ? AND author_id = ? AND withdrawn_at IS NULL",
     )
     .bind(id(mod_id))
     .bind(id(author))
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await?;
-    if owned == 0 {
+    let Some(latest) = owned else {
         tx.rollback().await?;
         return Ok(None);
-    }
-    let paths = sqlx::query_scalar::<_, String>(
-        "DELETE FROM marketplace_mod_versions WHERE mod_id = ? RETURNING storage_path",
-    )
-    .bind(id(mod_id))
-    .fetch_all(&mut *tx)
-    .await?;
-    sqlx::query("DELETE FROM marketplace_mods WHERE id = ?")
+    };
+    let paths = if latest.is_some() {
+        sqlx::query(
+            "UPDATE marketplace_mods
+             SET withdrawn_at = ?, featured = 0, rating_average = 0, rating_count = 0, updated_at = ?
+             WHERE id = ?",
+        )
+        .bind(now)
+        .bind(now)
         .bind(id(mod_id))
         .execute(&mut *tx)
         .await?;
+        sqlx::query("DELETE FROM marketplace_mod_ratings WHERE mod_id = ?")
+            .bind(id(mod_id))
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query_scalar::<_, String>(
+            "SELECT storage_path FROM marketplace_mod_versions WHERE mod_id = ?",
+        )
+        .bind(id(mod_id))
+        .fetch_all(&mut *tx)
+        .await?
+    } else {
+        let paths = sqlx::query_scalar::<_, String>(
+            "DELETE FROM marketplace_mod_versions WHERE mod_id = ? RETURNING storage_path",
+        )
+        .bind(id(mod_id))
+        .fetch_all(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM marketplace_mods WHERE id = ?")
+            .bind(id(mod_id))
+            .execute(&mut *tx)
+            .await?;
+        paths
+    };
     tx.commit().await?;
     Ok(Some(paths))
 }
@@ -827,11 +859,13 @@ pub async fn delete_by_author(
 pub async fn erase(
     connection: &mut SqliteConnection,
     user_id: UserId,
+    now: i64,
 ) -> sqlx::Result<Vec<String>> {
     let author = id(user_id);
     let mut paths = sqlx::query_scalar::<_, String>(
         "DELETE FROM marketplace_mod_versions
-         WHERE mod_id IN (SELECT id FROM marketplace_mods WHERE author_id = ? AND status <> 'revoked')
+         WHERE mod_id IN (SELECT id FROM marketplace_mods
+                          WHERE author_id = ? AND status <> 'revoked' AND latest_version_id IS NULL)
          RETURNING storage_path",
     )
     .bind(author)
@@ -840,14 +874,28 @@ pub async fn erase(
     paths.extend(
         sqlx::query_scalar::<_, String>(
             "SELECT storage_path FROM marketplace_mod_versions
-             WHERE mod_id IN (SELECT id FROM marketplace_mods WHERE author_id = ? AND status = 'revoked')",
+             WHERE mod_id IN (SELECT id FROM marketplace_mods
+                              WHERE author_id = ? AND (status = 'revoked' OR latest_version_id IS NOT NULL))",
         )
         .bind(author)
         .fetch_all(&mut *connection)
         .await?,
     );
+    sqlx::query(
+        "UPDATE marketplace_mods
+         SET withdrawn_at = COALESCE(withdrawn_at, ?), featured = 0, rating_average = 0, rating_count = 0
+         WHERE author_id = ? AND status <> 'revoked' AND latest_version_id IS NOT NULL",
+    )
+    .bind(now)
+    .bind(author)
+    .execute(&mut *connection)
+    .await?;
     for statement in [
-        "DELETE FROM marketplace_mods WHERE author_id = ?1 AND status <> 'revoked'",
+        "DELETE FROM marketplace_mod_ratings
+         WHERE mod_id IN (SELECT id FROM marketplace_mods
+                          WHERE author_id = ?1 AND status <> 'revoked' AND withdrawn_at IS NOT NULL)",
+        "DELETE FROM marketplace_mods
+         WHERE author_id = ?1 AND status <> 'revoked' AND latest_version_id IS NULL",
         "UPDATE marketplace_mods SET summary = '', description = '' WHERE author_id = ?1",
         "DELETE FROM marketplace_mod_reports WHERE reporter_id = ?1",
         "UPDATE marketplace_mod_reports SET resolver_id = NULL WHERE resolver_id = ?1",
@@ -886,7 +934,7 @@ pub async fn servable_storage_paths(pool: &SqlitePool) -> sqlx::Result<Vec<Strin
     sqlx::query_scalar::<_, String>(
         "SELECT v.storage_path FROM marketplace_mod_versions v
          JOIN marketplace_mods m ON m.id = v.mod_id
-         WHERE m.status <> 'revoked'",
+         WHERE m.status <> 'revoked' AND m.withdrawn_at IS NULL",
     )
     .fetch_all(pool)
     .await
@@ -1245,57 +1293,78 @@ type RevokedRow = (
     String,
 );
 
+const REVOKED_SELECT: &str = "SELECT m.id, m.manifest_id, m.class, m.name, m.revoked_reason,
+        m.revoked_at, m.updated_at, m.author_id, m.latest_version_id,
+        (SELECT json_group_array(v.sha256) FROM marketplace_mod_versions v WHERE v.mod_id = m.id)
+     FROM marketplace_mods m
+     WHERE m.status = 'revoked' AND (m.latest_version_id IS NOT NULL OR m.author_id = ?1)";
+
+fn revocation_of(row: RevokedRow) -> Revocation {
+    let (
+        mod_id,
+        manifest_id,
+        class,
+        name,
+        reason,
+        revoked_at,
+        updated_at,
+        author_id,
+        latest,
+        hashes,
+    ) = row;
+    Revocation {
+        id: snowflake(mod_id),
+        fresh: false,
+        public: latest.is_some(),
+        manifest_id,
+        class: ModClass::parse(&class).unwrap_or(ModClass::Theme),
+        name,
+        reason: reason.unwrap_or_default(),
+        revoked_at: revoked_at.unwrap_or(updated_at),
+        sha256: serde_json::from_str(&hashes).unwrap_or_default(),
+        author_id: snowflake(author_id),
+    }
+}
+
 pub async fn revoked_list(
     pool: &SqlitePool,
     viewer: UserId,
     limit: u32,
 ) -> sqlx::Result<Vec<Revocation>> {
-    let rows = sqlx::query_as::<_, RevokedRow>(
-        "SELECT m.id, m.manifest_id, m.class, m.name, m.revoked_reason, m.revoked_at, m.updated_at,
-                m.author_id, m.latest_version_id,
-                (SELECT json_group_array(v.sha256) FROM marketplace_mod_versions v WHERE v.mod_id = m.id)
-         FROM marketplace_mods m
-         WHERE m.status = 'revoked' AND (m.latest_version_id IS NOT NULL OR m.author_id = ?)
-         ORDER BY COALESCE(m.revoked_at, m.updated_at) DESC, m.id DESC
-         LIMIT ?",
-    )
+    let rows = sqlx::query_as::<_, RevokedRow>(&format!(
+        "{REVOKED_SELECT} ORDER BY COALESCE(m.revoked_at, m.updated_at) DESC, m.id DESC LIMIT ?2"
+    ))
     .bind(id(viewer))
     .bind(i64::from(limit))
     .fetch_all(pool)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(
-            |(
-                mod_id,
-                manifest_id,
-                class,
-                name,
-                reason,
-                revoked_at,
-                updated_at,
-                author_id,
-                latest,
-                hashes,
-            )| Revocation {
-                id: snowflake(mod_id),
-                fresh: false,
-                public: latest.is_some(),
-                manifest_id,
-                class: ModClass::parse(&class).unwrap_or(ModClass::Theme),
-                name,
-                reason: reason.unwrap_or_default(),
-                revoked_at: revoked_at.unwrap_or(updated_at),
-                sha256: serde_json::from_str(&hashes).unwrap_or_default(),
-                author_id: snowflake(author_id),
-            },
-        )
-        .collect())
+    Ok(rows.into_iter().map(revocation_of).collect())
+}
+
+pub async fn revocations_of(
+    pool: &SqlitePool,
+    viewer: UserId,
+    ids: &[Snowflake],
+) -> sqlx::Result<Vec<Revocation>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let wanted: Vec<i64> = ids.iter().map(|value| id(*value)).collect();
+    let rows = sqlx::query_as::<_, RevokedRow>(&format!(
+        "{REVOKED_SELECT} AND m.id IN (SELECT value FROM json_each(?2)) ORDER BY m.id"
+    ))
+    .bind(id(viewer))
+    .bind(serde_json::to_string(&wanted).unwrap_or_else(|_| "[]".into()))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(revocation_of).collect())
 }
 
 pub async fn pending(pool: &SqlitePool) -> sqlx::Result<Vec<(ModRecord, VersionRecord)>> {
     let versions = sqlx::query_as::<_, VersionRow>(&format!(
-        "{VERSION_SELECT} WHERE status = 'pending_review' ORDER BY created_at ASC, id ASC LIMIT 100"
+        "{VERSION_SELECT} WHERE status = 'pending_review'
+         AND mod_id NOT IN (SELECT id FROM marketplace_mods WHERE withdrawn_at IS NOT NULL)
+         ORDER BY created_at ASC, id ASC LIMIT 100"
     ))
     .fetch_all(pool)
     .await?;
@@ -1323,7 +1392,8 @@ pub async fn published(pool: &SqlitePool) -> sqlx::Result<Vec<ModRecord>> {
 
 pub async fn mine(pool: &SqlitePool, author: UserId) -> sqlx::Result<Vec<ModRecord>> {
     Ok(sqlx::query_as::<_, SummaryRow>(&format!(
-        "{SUMMARY_SELECT} WHERE m.author_id = ? ORDER BY m.created_at DESC, m.id DESC"
+        "{SUMMARY_SELECT} WHERE m.author_id = ? AND m.withdrawn_at IS NULL
+         ORDER BY m.created_at DESC, m.id DESC"
     ))
     .bind(id(author))
     .fetch_all(pool)
@@ -1335,8 +1405,10 @@ pub async fn mine(pool: &SqlitePool, author: UserId) -> sqlx::Result<Vec<ModReco
 
 pub async fn exported(pool: &SqlitePool, user: UserId) -> sqlx::Result<ExportedMarketplace> {
     let mods = sqlx::query_as::<_, (i64, String, String, String, String, i64)>(
-        "SELECT id, manifest_id, name, class, status, created_at FROM marketplace_mods
-         WHERE author_id = ? ORDER BY created_at",
+        "SELECT id, manifest_id, name, class,
+                CASE WHEN status = 'approved' AND withdrawn_at IS NOT NULL THEN 'withdrawn' ELSE status END,
+                created_at
+         FROM marketplace_mods WHERE author_id = ? ORDER BY created_at",
     )
     .bind(id(user))
     .fetch_all(pool)

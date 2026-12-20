@@ -39,6 +39,7 @@ export type MarketMod = {
   rating_count: number;
   created_at: number;
   updated_at: number;
+  withdrawn?: boolean;
 };
 
 export type MarketVersion = {

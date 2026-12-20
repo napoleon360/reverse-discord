@@ -39,7 +39,7 @@ Chaque ligne porte une marque :
 
 | # | Référence Discord | rcord | Marque |
 | --- | --- | --- | --- |
-| 2.1 | Fiche : description, images, liens | fiche : nom, auteur encadré, résumé, aperçu fourni par l'auteur, « Description fournie par l'auteur », versions | identique |
+| 2.1 | Fiche : description, images, liens | fiche : nom, auteur encadré, résumé, aperçu fourni par l'auteur, « Description fournie par l'auteur », versions ; aucun lien externe | adapté à rcord : la fiche n'ouvre aucun site choisi par l'auteur, pour qu'un mod ne serve pas de relais vers une page d'hameçonnage ni de pisteur hors de l'instance |
 | 2.2 | Écran d'autorisation listant les accès | permissions en français avec leur niveau ; un thème ou un pack déclare « Aucune » | identique |
 | 2.3 | Aucun code visible | plugin : « Inspecter le code » affiche le script en texte brut avant l'installation | adapté à rcord : le code tiers tourne sur l'appareil, il doit être lisible |
 | 2.4 | Aucun aperçu sonore | pack de sons : « Écouter » chaque son, lu par le limiteur de rcord au volume des réglages | adapté à rcord : propre aux packs de sons |
@@ -54,7 +54,7 @@ Chaque ligne porte une marque :
 | 3.2 | Nouvelle portée = nouvelle autorisation | une mise à jour de plugin qui ajoute une permission met le plugin en pause jusqu'à l'accord | identique |
 | 3.3 | Mise à jour automatique côté développeur | « Mettre à jour en x.y.z » sur la fiche et « Mise à jour disponible » dans « Vos mods installés » | adapté à rcord : l'utilisateur décide, rien n'est mis à jour sans lui |
 | 3.4 | Retirer l'autorisation | « Désinstaller » en deux temps ; la suppression locale d'un thème, d'un pack ou d'un plugin libère aussi l'installation côté serveur | identique |
-| 3.5 | Applications liées au compte | « Installés sur vos autres appareils » : mods de votre compte absents de cet appareil | identique |
+| 3.5 | Applications liées au compte | « Installés sur vos autres appareils » : mods de votre compte absents de cet appareil | adapté à rcord : un mod vit sur chaque appareil et non sur le compte, la liste montre donc seulement ce qui manque à cet appareil-ci |
 | 3.6 | Mode sans échec | aucune installation tant que le mode sans échec est actif | adapté à rcord : propre au modding |
 
 ## 4. Avis et signalement
@@ -62,7 +62,7 @@ Chaque ligne porte une marque :
 | # | Référence Discord | rcord | Marque |
 | --- | --- | --- | --- |
 | 4.1 | Pas de notes dans l'annuaire | note de 1 à 5 étoiles et commentaire de 500 caractères ; « Modifier » et « Retirer mon avis » ; avis réservés aux comptes qui ont installé le mod et interdits à l'auteur | adapté à rcord : aide au choix entre membres d'une instance |
-| 4.2 | « Report App » depuis la fiche | « Signaler » : fenêtre avec motif obligatoire (500 caractères), un signalement par compte et par mod, 10 par heure ; « Déjà signalé » ensuite | identique |
+| 4.2 | « Report App » depuis la fiche | « Signaler » : fenêtre avec motif obligatoire (500 caractères), un signalement ouvert par compte et par mod, 10 par heure ; « Déjà signalé » tant qu’il est ouvert, puis « Signaler » de nouveau une fois traité, ce qui le rouvre avec le nouveau motif | identique |
 | 4.3 | Traitement par Discord | Administration › Marketplace des mods › Signalements : « Marquer comme traité » ou « Classer sans suite » | adapté à rcord : traité par l'administration de l'instance |
 
 ## 5. Publication
@@ -72,8 +72,8 @@ Chaque ligne porte une marque :
 | 5.1 | Portail développeur et vérification de l'équipe | onglet « Mes créations » : choix d'un thème ou d'un pack de l'appareil avec sa version, ou envoi d'un `.rcordmod` ; bouton « Publier sur le Marketplace » sur chaque thème et dans le créateur de packs | adapté à rcord : publication par les membres de l'instance |
 | 5.2 | Revue par Discord avant l'annuaire | thèmes et packs publiés après la validation automatique du serveur, ou mis en file si `RCORD_MARKETPLACE_REQUIRE_APPROVAL=true` ; plugin toujours relu | identique pour les plugins |
 | 5.3 | État de la découverte et messages d'erreur | statuts « En attente de revue », « Publié », « Refusé » avec le motif, « Révoqué » avec le motif ; signalements en cours | identique |
-| 5.4 | Retrait par le développeur | « Retirer du Marketplace » en deux temps ; impossible pour un mod révoqué, qui reste listé pour que la révocation atteigne tous les appareils | identique |
-| 5.5 | Quotas | 20 mods par compte et 10 envois par jour par défaut ; 5 envois par heure | adapté à rcord : réglable par variable d'environnement |
+| 5.4 | Retrait par le développeur | « Retirer du Marketplace » en deux temps ; impossible pour un mod révoqué, qui reste listé pour que la révocation atteigne tous les appareils ; un mod qui a été public quitte le catalogue et la liste de son auteur, ses archives sont effacées, mais il reste dans Administration › Mods publiés (« Retiré par son auteur ») et peut encore être révoqué, comme celui d'un compte supprimé | adapté à rcord : le mod reste installé sur des appareils, l'administration doit garder la main pour le couper |
+| 5.5 | Quotas | 20 mods par compte et 10 envois par jour par défaut ; 5 envois par heure ; un mod retiré qui a été public reste compté | adapté à rcord : réglable par variable d'environnement |
 
 ## 6. Coupure d'urgence
 
@@ -81,7 +81,7 @@ Chaque ligne porte une marque :
 | --- | --- | --- | --- |
 | 6.1 | Discord retire une application de l'annuaire | « Révoquer » (sudo, motif obligatoire) : statut « revoked », téléchargements coupés, événement `MOD_REVOKED` à tous les clients connectés | identique, plus étendu |
 | 6.2 | Une application retirée garde ses autorisations existantes | les clients désactivent le mod et le mettent en quarantaine, avec une notification qui cite le motif. Un plugin révoqué ne peut plus sortir de quarantaine, et un thème ou un pack révoqué ne peut plus être réactivé. Le contrôle de démarrage rattrape les appareils hors ligne. | adapté à rcord : le code tiers tourne sur l'appareil, la coupure doit l'atteindre |
-| 6.3 | Aucun équivalent | réimport par fichier d'une archive révoquée refusé (empreinte mémorisée sur l'appareil) | adapté à rcord |
+| 6.3 | Aucun équivalent | réimport par fichier d'une archive révoquée refusé (empreinte mémorisée sur l'appareil) | adapté à rcord : un mod est un fichier local que l'on peut réimporter, alors qu'une application Discord vit sur les serveurs de Discord ; l'empreinte gardée sur l'appareil est le seul moyen de refuser la copie révoquée |
 
 ## 7. Accessibilité, mobile et autres fonctions
 
@@ -89,7 +89,7 @@ Chaque ligne porte une marque :
 | --- | --- | --- | --- |
 | 7.1 | Annuaire utilisable au clavier | onglets aux flèches, cartes et boutons focalisables, fenêtres modales avec piège du focus, Échap et retour du focus | identique |
 | 7.2 | Mobile | une colonne sous 768 px, filtres empilés, actions pleine largeur | identique |
-| 7.3 | Notifications | toast « Mod révoqué par l'administration » avec le nom encadré | adapté à rcord |
+| 7.3 | Notifications | toast « Mod révoqué par l'administration » avec le nom encadré | adapté à rcord : le mod tournait sur l'appareil, la personne doit savoir pourquoi il s'est arrêté ; Discord ne prévient pas quand une application quitte l'annuaire |
 | 7.4 | Recherche globale | entrées « Marketplace des mods » et « Publier sur le Marketplace » dans la recherche des paramètres | identique |
 | 7.5 | Export RGPD | l'export de données contient vos mods, avis, signalements et installations | adapté à rcord : obligation d'auto-hébergeur |
 | 7.6 | Robots | aucun accès au Marketplace par jeton de robot ; `MOD_REVOKED` n'est jamais remis aux robots | adapté à rcord : fonction d'utilisateur |

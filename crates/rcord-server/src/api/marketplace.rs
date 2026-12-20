@@ -295,6 +295,12 @@ fn conflict(message: &str) -> AppError {
     AppError::Proto(ProtoError::new(MOD_CONFLICT_CODE, message))
 }
 
+fn withdrawn_conflict() -> AppError {
+    conflict(
+        "this mod was withdrawn by its author and its id stays reserved for the administration",
+    )
+}
+
 fn quota(message: String) -> AppError {
     AppError::Refused(ProtoError::new(MOD_QUOTA_CODE, message))
 }
@@ -332,6 +338,7 @@ fn optional_text(raw: &str, max: usize, multiline: bool, field: &str) -> AppResu
 fn public(state: &AppState, record: &ModRecord) -> bool {
     record.summary.status == ModStatus::Approved
         && record.summary.version_id.is_some()
+        && !record.summary.withdrawn
         && (record.summary.class != ModClass::Plugin || state.marketplace.allow_js)
 }
 
@@ -339,7 +346,7 @@ async fn visible(state: &AppState, user: UserId, raw_id: u64) -> AppResult<ModRe
     let record = repo::get(&state.db.pool, Snowflake::from_u64(raw_id))
         .await?
         .ok_or(AppError::NotFound)?;
-    if record.author_id == user || public(state, &record) {
+    if !record.summary.withdrawn && (record.author_id == user || public(state, &record)) {
         Ok(record)
     } else {
         Err(AppError::NotFound)
@@ -503,6 +510,7 @@ fn publication_error(outcome: Publication, state: &AppState) -> AppError {
         Publication::TooManyVersions => {
             quota("this mod already holds the maximum number of versions".into())
         }
+        Publication::Withdrawn => withdrawn_conflict(),
     }
 }
 
@@ -540,12 +548,18 @@ async fn submit(
                 .await?
                 .filter(|record| record.author_id == user.id)
                 .ok_or(AppError::NotFound)?;
+            if record.summary.withdrawn {
+                return Err(withdrawn_conflict());
+            }
             if record.summary.manifest_id != manifest.id {
                 return Err(conflict("the archive id differs from the id of this mod"));
             }
             Some(record)
         }
         None => match repo::by_manifest(&state.db.pool, &manifest.id).await? {
+            Some(record) if record.author_id == user.id && record.summary.withdrawn => {
+                return Err(withdrawn_conflict())
+            }
             Some(record) if record.author_id == user.id => Some(record),
             Some(_) => {
                 return Err(conflict(
@@ -788,7 +802,7 @@ pub async fn withdraw(
     let mod_id = Snowflake::from_u64(mod_id);
     let record = repo::get(&state.db.pool, mod_id)
         .await?
-        .filter(|record| record.author_id == user.id)
+        .filter(|record| record.author_id == user.id && !record.summary.withdrawn)
         .ok_or(AppError::NotFound)?;
     if record.summary.status == ModStatus::Revoked {
         return Err(AppError::Refused(ProtoError::new(
@@ -796,7 +810,7 @@ pub async fn withdraw(
             "a revoked mod stays listed so that its revocation reaches every device",
         )));
     }
-    let paths = repo::delete_by_author(&state.db.pool, mod_id, user.id)
+    let paths = repo::delete_by_author(&state.db.pool, mod_id, user.id, now())
         .await?
         .ok_or(AppError::NotFound)?;
     discard(&state, &paths).await;
@@ -1294,13 +1308,25 @@ pub async fn sync(
             "sync takes at most {SYNC_MODS_MAX} mods with a lowercase SHA-256"
         )));
     }
-    let revoked: Vec<RevokedMod> = repo::revoked_list(&state.db.pool, user.id, REVOKED_LISTED)
+    let mut revoked: Vec<RevokedMod> = repo::revoked_list(&state.db.pool, user.id, REVOKED_LISTED)
         .await?
         .into_iter()
         .map(revoked_entry)
         .collect();
     let requested: Vec<Snowflake> = body.mods.iter().map(|entry| entry.id).collect();
     let found = repo::by_ids(&state.db.pool, &requested).await?;
+    let unlisted: Vec<Snowflake> = found
+        .iter()
+        .filter(|record| record.summary.status == ModStatus::Revoked)
+        .map(|record| record.summary.id)
+        .filter(|mod_id| !revoked.iter().any(|item| item.id == *mod_id))
+        .collect();
+    revoked.extend(
+        repo::revocations_of(&state.db.pool, user.id, &unlisted)
+            .await?
+            .into_iter()
+            .map(revoked_entry),
+    );
     let mut updates = Vec::new();
     let mut withdrawn = Vec::new();
     for entry in &body.mods {

@@ -201,6 +201,8 @@ pub struct ModSummary {
     pub rating_count: i64,
     pub created_at: i64,
     pub updated_at: i64,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub withdrawn: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

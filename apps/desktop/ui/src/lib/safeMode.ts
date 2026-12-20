@@ -8,7 +8,6 @@ import {
   SAFE_MODE_PARAM,
   WALLPAPER_FLAG_KEY,
 } from "./cssBoot";
-import { MARKET_REGISTRY_KEY } from "./mods/marketRegistry";
 
 export { COMPILED_CSS_KEY, SAFE_MODE_EVENT, SAFE_MODE_KEY, WALLPAPER_FLAG_KEY };
 export const GUARD_TAG = "rcord-safe-guard";
@@ -628,13 +627,6 @@ function armMarket(): void {
     return;
   }
   marketArmed = true;
-  try {
-    if (localStorage.getItem(MARKET_REGISTRY_KEY) === null) {
-      return;
-    }
-  } catch {
-    return;
-  }
   void import("./mods/marketGuard").then((guard) => guard.armMarketGuard()).catch(() => undefined);
 }
 

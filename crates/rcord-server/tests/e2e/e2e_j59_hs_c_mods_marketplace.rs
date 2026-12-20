@@ -1729,3 +1729,285 @@ async fn account_deletion_erases_marketplace_data_but_keeps_revocations() {
     assert_eq!(left, 0);
     server.finish().await;
 }
+
+async fn install_by(server: &Server, account: &Account, published: &Value) {
+    let mod_id = published["id"].as_str().expect("mod id");
+    let (status, body) = server
+        .post(
+            &format!("/marketplace/mods/{mod_id}/install"),
+            account,
+            json!({ "version_id": published["version_id"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+}
+
+async fn sync_one(server: &Server, account: &Account, mod_id: Snowflake, sha256: &str) -> Value {
+    let (status, synced) = server
+        .post(
+            "/marketplace/sync",
+            account,
+            json!({ "mods": [{ "id": mod_id.to_string(), "sha256": sha256 }] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{synced}");
+    synced
+}
+
+fn plain_ids(list: &Value) -> Vec<Snowflake> {
+    list.as_array()
+        .map(|items| items.iter().filter_map(JsonId::snowflake).collect())
+        .unwrap_or_default()
+}
+
+async fn admin_entry(server: &Server, admin: &Account, mod_id: Snowflake) -> Option<Value> {
+    let (status, listed) = server.get("/admin/marketplace/mods", admin).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    listed
+        .as_array()
+        .expect("administration list")
+        .iter()
+        .find(|item| item["id"] == mod_id.to_string())
+        .cloned()
+}
+
+#[tokio::test]
+async fn a_public_mod_withdrawn_by_its_author_or_left_by_a_deleted_account_stays_revocable() {
+    let server = start("withdrawn").await;
+    let admin = server.admin("vigie59c").await;
+    let alice = server.register("fuyante59c").await;
+    let bob = server.register("installe59c").await;
+    let dora = server.register("partie59c").await;
+    let theme = server
+        .publish(&alice, "Un thème trompeur", &vector("theme-with-preview"))
+        .await;
+    let theme_id = theme["id"].snowflake().expect("theme id");
+    let theme_sha = vector_sha("theme-with-preview");
+    install_by(&server, &bob, &theme).await;
+    let (status, _) = server
+        .post(
+            &format!("/marketplace/mods/{theme_id}/report"),
+            &bob,
+            json!({ "reason": "Le thème cache le bouton de déconnexion" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, mine) = server.get("/marketplace/mine", &alice).await;
+    assert_eq!(mine[0]["open_reports"], 1, "{mine}");
+
+    let (status, body) = server
+        .delete(&format!("/marketplace/mods/{theme_id}"), &alice)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(
+        server.stored_files().is_empty(),
+        "{:?}",
+        server.stored_files()
+    );
+    let page = server.catalog("", &bob).await;
+    assert!(!ids_of(&page["mods"]).contains(&theme_id), "{page}");
+    for account in [&bob, &alice] {
+        let (status, _) = server
+            .get(&format!("/marketplace/mods/{theme_id}"), account)
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let download = server
+        .fetch(&format!("/marketplace/mods/{theme_id}/download"), &bob)
+        .await;
+    assert_eq!(download.status, StatusCode::NOT_FOUND);
+    let (_, mine) = server.get("/marketplace/mine", &alice).await;
+    assert_eq!(mine, json!([]), "a withdrawn mod leaves the author's list");
+    let (_, export) = server.get("/users/@me/export", &alice).await;
+    assert_eq!(
+        export["marketplace"]["mods"][0]["status"], "withdrawn",
+        "the author's export says the server keeps a withdrawn mod: {}",
+        export["marketplace"]
+    );
+    let (status, again) = server
+        .delete(&format!("/marketplace/mods/{theme_id}"), &alice)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{again}");
+    let (status, again) = server
+        .upload(
+            "/marketplace/mods",
+            &alice,
+            "Le même, revenu",
+            "",
+            &vector("theme-with-preview"),
+        )
+        .await;
+    assert_eq!(
+        (status, code_of(&again)),
+        (StatusCode::BAD_REQUEST, CONFLICT),
+        "{again}"
+    );
+    let (status, again) = server
+        .upload(
+            &format!("/marketplace/mods/{theme_id}/versions"),
+            &alice,
+            "",
+            "",
+            &theme_archive(
+                "rcord.test.theme",
+                "9.0.0",
+                ":root { --rcord-brand: #333; }\n",
+            ),
+        )
+        .await;
+    assert!(
+        status == StatusCode::BAD_REQUEST || status == StatusCode::NOT_FOUND,
+        "{status} {again}"
+    );
+    let synced = sync_one(&server, &bob, theme_id, &theme_sha).await;
+    assert_eq!(plain_ids(&synced["withdrawn"]), [theme_id], "{synced}");
+    assert!(ids_of(&synced["elsewhere"]).is_empty(), "{synced}");
+
+    let kept = admin_entry(&server, &admin, theme_id)
+        .await
+        .expect("the administration keeps a withdrawn public mod");
+    assert_eq!(kept["withdrawn"], true, "{kept}");
+    assert_eq!(kept["status"], "approved", "{kept}");
+    let (status, reports) = server.get("/admin/marketplace/reports", &admin).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        reports
+            .as_array()
+            .expect("reports")
+            .iter()
+            .any(|report| report["mod"]["id"] == theme_id.to_string()),
+        "{reports}"
+    );
+    let (status, _) = server
+        .put(
+            &format!("/admin/marketplace/mods/{theme_id}/featured"),
+            &admin,
+            json!({ "featured": true }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let mut bob_socket = server.connect(&bob).await;
+    let (status, revoked) = server
+        .post(
+            &format!("/admin/marketplace/mods/{theme_id}/revoke"),
+            &admin,
+            json!({ "reason": "Thème d'hameçonnage" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{revoked}");
+    let event = dispatch_where(&mut bob_socket, "MOD_REVOKED", |data| {
+        data["id"] == theme_id.to_string()
+    })
+    .await;
+    assert_eq!(event["sha256"], json!([theme_sha]));
+    let synced = sync_one(&server, &bob, theme_id, &theme_sha).await;
+    assert_eq!(ids_of(&synced["revoked"]), [theme_id], "{synced}");
+    assert!(plain_ids(&synced["withdrawn"]).is_empty(), "{synced}");
+
+    let pack = server
+        .publish(&dora, "Un pack qui part", &vector("soundpack-wav"))
+        .await;
+    let pack_id = pack["id"].snowflake().expect("pack id");
+    let pack_sha = vector_sha("soundpack-wav");
+    install_by(&server, &bob, &pack).await;
+    let (status, body) = server
+        .call(
+            Method::DELETE,
+            "/users/@me",
+            &dora,
+            Some(json!({ "password": PASSWORD })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        server.stored_files().is_empty(),
+        "{:?}",
+        server.stored_files()
+    );
+    let page = server.catalog("", &bob).await;
+    assert!(!ids_of(&page["mods"]).contains(&pack_id), "{page}");
+    let orphan = admin_entry(&server, &admin, pack_id)
+        .await
+        .expect("the administration keeps the public mod of a deleted account");
+    assert_eq!(orphan["withdrawn"], true, "{orphan}");
+    assert_eq!(orphan["summary"], "", "{orphan}");
+    let (status, revoked) = server
+        .post(
+            &format!("/admin/marketplace/mods/{pack_id}/revoke"),
+            &admin,
+            json!({ "reason": "Sons trompeurs" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{revoked}");
+    let event = dispatch_where(&mut bob_socket, "MOD_REVOKED", |data| {
+        data["id"] == pack_id.to_string()
+    })
+    .await;
+    assert_eq!(event["sha256"], json!([pack_sha]));
+    let synced = sync_one(&server, &bob, pack_id, &pack_sha).await;
+    assert!(ids_of(&synced["revoked"]).contains(&pack_id), "{synced}");
+    assert!(
+        rcord_db::repos::marketplace::servable_storage_paths(&server.pool)
+            .await
+            .expect("servable archives")
+            .is_empty(),
+        "a withdrawn mod has no archive left to serve"
+    );
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn a_revocation_older_than_the_listed_ones_still_reaches_the_device_that_holds_the_mod() {
+    let server = start("old-revocation").await;
+    let admin = server.admin("archiviste59c").await;
+    let alice = server.register("ancienne59c").await;
+    let bob = server.register("fidele59c").await;
+    let pack = server
+        .publish(&alice, "Un vieux pack", &vector("soundpack-wav"))
+        .await;
+    let pack_id = pack["id"].snowflake().expect("pack id");
+    install_by(&server, &bob, &pack).await;
+    let (status, _) = server
+        .post(
+            &format!("/admin/marketplace/mods/{pack_id}/revoke"),
+            &admin,
+            json!({ "reason": "Ancienne révocation" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let later = i64::try_from(rcord_server::state::AppState::now_secs()).expect("now") + 3_600;
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+         INSERT INTO marketplace_mods
+             (id, slug, manifest_id, author_id, name, summary, description, class,
+              latest_version_id, latest_version, status, revoked_reason, revoked_at,
+              created_at, updated_at)
+         SELECT 9000000 + i, 'rcord.filler.' || i, 'rcord.filler.' || i, ?1, 'Rempli', '', '',
+                'theme', 8000000 + i, '1.0.0', 'revoked', 'Plus récent', ?2, ?2, ?2
+         FROM n",
+    )
+    .bind(alice.id.as_u64() as i64)
+    .bind(later)
+    .execute(&server.pool)
+    .await
+    .expect("newer revocations");
+    let synced = sync_one(&server, &bob, pack_id, &vector_sha("soundpack-wav")).await;
+    let revoked = ids_of(&synced["revoked"]);
+    assert!(revoked.contains(&pack_id), "{} listed", revoked.len());
+    assert!(
+        plain_ids(&synced["withdrawn"]).is_empty(),
+        "{}",
+        synced["withdrawn"]
+    );
+    let entry = synced["revoked"]
+        .as_array()
+        .expect("revoked")
+        .iter()
+        .find(|item| item["id"] == pack_id.to_string())
+        .expect("old revocation")
+        .clone();
+    assert_eq!(entry["sha256"], json!([vector_sha("soundpack-wav")]));
+    assert_eq!(entry["reason"], "Ancienne révocation");
+    server.finish().await;
+}

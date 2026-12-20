@@ -906,7 +906,7 @@ pub async fn delete_account(
     .collect();
     super::preferences::erase(&mut tx, user_id).await?;
     super::full_profile::erase(&mut tx, user_id).await?;
-    let marketplace_files = super::marketplace::erase(&mut tx, user_id).await?;
+    let marketplace_files = super::marketplace::erase(&mut tx, user_id, now).await?;
     let pending = sqlx::query_as::<_, (String, Option<String>)>(
         "DELETE FROM attachments
          WHERE uploader_id = ? AND message_id IS NULL AND dm_message_id IS NULL

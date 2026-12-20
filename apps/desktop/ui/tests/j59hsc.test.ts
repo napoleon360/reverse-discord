@@ -125,6 +125,7 @@ test("server refusals become French sentences and unknown failures keep the call
   assert.match(text.errorText(400, 40156, "a new version keeps the class of the mod") ?? "", /type du mod/);
   assert.match(text.errorText(400, 40156, "the archive id differs from the id of this mod") ?? "", /ne correspond pas/);
   assert.match(text.errorText(400, 40156, "this version is not waiting for review") ?? "", /plus en attente/);
+  assert.match(text.errorText(400, 40156, "this mod was withdrawn by its author and its id stays reserved for the administration") ?? "", /identifiant reste réservé/);
   assert.match(text.errorText(403, 40157, "revoked") ?? "", /révoqué/);
   assert.match(text.errorText(400, 40158, "text") ?? "", /caractères/);
   assert.match(text.errorText(429, 40029, "rate limited") ?? "", /patientez/);
@@ -243,7 +244,7 @@ test("the kill switch is armed by every module that runs a mod at startup and qu
   assert.match(source("src/lib/mods/packLink.ts"), /if \(packsInstalled\(\)\) \{\n      void import\("\.\/marketGuard"\)/);
   const safe = source("src/lib/safeMode.ts");
   assert.match(safe, /if \(css !== ""\) \{\n    armMarket\(\);/);
-  assert.match(safe, /localStorage\.getItem\(MARKET_REGISTRY_KEY\) === null/);
+  assert.doesNotMatch(safe, /MARKET_REGISTRY_KEY/, "a theme imported from a file is checked even on a device that never opened the Marketplace");
   const guard = source("src/lib/mods/marketGuard.ts");
   assert.match(guard, /if \(event === MOD_REVOKED\)/);
   assert.match(guard, /\} else if \(event === "READY"\) \{\n    void syncNow\(\);/);
@@ -286,4 +287,12 @@ test("an archive is installed only after the client re-checks its digest, its ma
   const api = source("src/lib/mods/marketplace.ts");
   assert.match(api, /return verifiedBytes\(response, expectedSha, true\);/);
   assert.match(api, /return verifiedBytes\(response, file\.sha256, false\);/);
+});
+
+test("a mod withdrawn by its author stays revocable in the administration, flagged and never featured", () => {
+  const review = source("src/components/admin/MarketplaceReview.svelte");
+  assert.match(review, /\{#if mod\.withdrawn === true && mod\.status !== "revoked"\}\s*<span class="ui-badge warning" data-testid="admin-market-withdrawn">Retiré par son auteur<\/span>/);
+  assert.match(review, /\{#if mod\.withdrawn !== true\}\s*<button type="button" class="button-ghost ui-compact" data-testid="admin-market-feature"/);
+  assert.match(review, /\{#if revoking !== mod\.id\}\s*<button type="button" class="button-ghost ui-compact danger" data-testid="admin-market-revoke"/);
+  assert.match(source("src/lib/mods/marketplace.ts"), /updated_at: number;\s*withdrawn\?: boolean;\s*\};/);
 });
