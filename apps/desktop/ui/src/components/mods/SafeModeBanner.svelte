@@ -100,13 +100,13 @@
     </button>
   {:else}
     <section class="panel" aria-labelledby="safe-banner-title">
-      <header class="head">
+      <div class="head">
         <Icon name="shield" size={18} />
         <h2 id="safe-banner-title">Mode sans échec</h2>
         <button type="button" class="button-ghost icon" aria-label="Réduire le bandeau du mode sans échec" aria-expanded="true" data-testid="safe-mode-banner-collapse" onclick={() => setCollapsed(true)}>
           <Icon name="chevron-up" size={16} />
         </button>
-      </header>
+      </div>
       <p class="text">
         Thèmes, CSS personnalisé, image de fond et packs de sons sont coupés. Si l'un d'eux a rendu rcord illisible ou
         bruyant, supprimez-le ici, puis quittez le mode sans échec.

@@ -1015,7 +1015,7 @@ Contrôles examinés dans le code sans faille exploitable trouvée (référence 
 
 ## 4. Modding : modèle de menace (J59-HS-a, 20 décembre 2026)
 
-Un mod `.rcordmod` est un fichier venu d’un inconnu, installé d’un clic. J59-HS-a n’accepte que des mods déclaratifs (thèmes CSS et packs de sons) ; aucun mod n’est envoyé au serveur ni exécuté. Les plugins JavaScript (classe `plugin`) sont refusés à l’installation jusqu’à J59-HS-b, qui devra étendre ce modèle.
+Un mod `.rcordmod` est un fichier venu d’un inconnu, installé d’un clic. J59-HS-a n’accepte que des mods déclaratifs (thèmes CSS et packs de sons) ; aucun mod n’est envoyé au serveur ni exécuté. Les plugins JavaScript (classe `plugin`) sont refusés à l’installation ; leur arrivée devra étendre ce modèle.
 
 **Actifs protégés** : identifiants et mots de passe, confirmation sudo, passkeys, code QR de connexion, texte des conversations secrètes, décision de consentement, accès au mode sans échec ; disponibilité du client ; oreilles de l’utilisateur.
 

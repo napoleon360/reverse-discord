@@ -70,7 +70,7 @@
     data-mod-class={mod.manifest.class}
     use:focusTrap
   >
-    <header class="ui-dialog-head">
+    <div class="ui-dialog-head">
       <span class="ui-dialog-mark" aria-hidden="true"><Icon name={theme ? "layout" : "volume"} size={20} /></span>
       <div class="ui-dialog-titles">
         <h2 class="ui-dialog-title" id="mod-consent-title">Installer « {mod.manifest.name} » ?</h2>
@@ -78,7 +78,7 @@
           {kind} · version {mod.manifest.version} · par {mod.manifest.author}
         </p>
       </div>
-    </header>
+    </div>
     <div class="ui-dialog-body">
       {#if mod.manifest.description !== ""}
         <p class="description">{mod.manifest.description}</p>

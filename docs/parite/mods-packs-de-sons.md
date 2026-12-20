@@ -28,7 +28,7 @@ Fiche écrite avant l’intégration et relue ligne à ligne après. Discord n�
 | # | Référence | rcord | Marque |
 | --- | --- | --- | --- |
 | 2.1 | Discord : thèmes de couleur Nitro, sans import | thèmes CSS de J54 importés et exportés en `.rcordmod` (classe `theme`), « Exporter .css » gardé | adapté à rcord : pas de Nitro, partage de thèmes entre personnes |
-| 2.2 | Discord : client modifié contraire aux conditions | mods déclaratifs seulement, aucun JavaScript exécuté (classe `plugin` refusée jusqu’à J59-HS-b) | adapté à rcord : modding prévu et borné |
+| 2.2 | Discord : client modifié contraire aux conditions | mods déclaratifs seulement, aucun JavaScript exécuté (classe `plugin` reconnue mais refusée à l’installation) | adapté à rcord : modding prévu et borné |
 
 ## 3. Sécurité et mode sans échec
 
