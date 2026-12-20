@@ -455,6 +455,13 @@
                 </li>
               {/each}
             </ul>
+            {#if confirmId === mod.id && mod.status !== "revoked"}
+              <p class="ui-hint" role="status" data-testid="creations-withdraw-hint">
+                {mod.version_id !== null
+                  ? "Les appareils qui l'ont installé le garderont. Ce mod restera compté dans votre quota et son identifiant restera réservé, pour que l'administration puisse encore le révoquer."
+                  : "Ce mod n'a jamais été public : il sera effacé avec ses versions et libérera sa place dans votre quota."}
+              </p>
+            {/if}
             <div class="ui-actions">
               {#if mod.status === "approved"}
                 <button type="button" class="button-ghost ui-compact" data-testid="creations-show" onclick={() => show(mod)}>Voir sur le Marketplace</button>

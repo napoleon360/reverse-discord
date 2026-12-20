@@ -644,11 +644,6 @@ pub async fn approve(
         .bind(mod_id)
         .execute(&mut *tx)
         .await?;
-    } else {
-        sqlx::query("UPDATE marketplace_mods SET verified = 1, status = 'approved' WHERE id = ?")
-            .bind(mod_id)
-            .execute(&mut *tx)
-            .await?;
     }
     tx.commit().await?;
     Ok(Decision::Done(snowflake(mod_id)))
@@ -808,7 +803,7 @@ pub async fn delete_by_author(
     let mut tx = begin_immediate(pool).await?;
     let owned = sqlx::query_scalar::<_, Option<i64>>(
         "SELECT latest_version_id FROM marketplace_mods
-         WHERE id = ? AND author_id = ? AND withdrawn_at IS NULL",
+         WHERE id = ? AND author_id = ? AND withdrawn_at IS NULL AND status <> 'revoked'",
     )
     .bind(id(mod_id))
     .bind(id(author))

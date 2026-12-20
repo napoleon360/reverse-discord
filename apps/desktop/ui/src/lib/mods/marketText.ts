@@ -175,6 +175,19 @@ function conflictText(message: string): string {
   return "Conflit avec une publication existante.";
 }
 
+function quotaText(message: string): string {
+  if (message.includes("the limit of this instance")) {
+    return "Vous avez atteint le nombre de mods permis par compte sur cette instance. Les mods publics que vous avez retirés restent comptés, même s'ils ne figurent plus dans « Mes créations ».";
+  }
+  if (message.includes("maximum number of versions")) {
+    return "Ce mod a atteint le nombre de versions permis sur cette instance.";
+  }
+  if (message.includes("in the last 24 hours")) {
+    return "Vous avez atteint le nombre d'envois permis en 24 heures : réessayez plus tard.";
+  }
+  return "Votre quota de publication est atteint pour le moment.";
+}
+
 export function errorText(status: number, code: number | null, message: string): string | null {
   switch (code) {
     case ARCHIVE_REFUSED_CODE:
@@ -182,7 +195,7 @@ export function errorText(status: number, code: number | null, message: string):
     case CLOSED_CODE:
       return "Le Marketplace ou les plugins JavaScript sont désactivés sur cette instance.";
     case QUOTA_CODE:
-      return "Votre quota de publication est atteint pour le moment.";
+      return quotaText(message);
     case CONFLICT_CODE:
       return conflictText(message);
     case REVOKED_CODE:

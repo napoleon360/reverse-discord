@@ -1,4 +1,6 @@
-use super::marketplace::{self as repo, CatalogFilter, NewMod, NewVersion, Publication, Quotas};
+use super::marketplace::{
+    self as repo, CatalogFilter, Decision, NewMod, NewVersion, Publication, Quotas,
+};
 use crate::Db;
 use rcord_proto::ids::{Snowflake, UserId};
 use rcord_proto::marketplace::{CatalogSort, ModClass, ModStatus};
@@ -433,4 +435,126 @@ async fn an_unreviewed_version_that_becomes_the_latest_drops_the_verified_badge(
     let record = repo::get(pool, mod_id).await.expect("read").expect("mod");
     assert_eq!(record.summary.version.as_deref(), Some("1.1.0"));
     assert!(!record.summary.verified);
+}
+
+#[tokio::test]
+async fn an_older_version_approved_after_an_unreviewed_latest_leaves_the_badge_off() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    published(pool, 500, "rcord.melange", "500-501_rcordmod", false).await;
+    let mod_id = Snowflake::from_u64(500);
+    assert_eq!(
+        repo::add_version(
+            pool,
+            mod_id,
+            ALICE,
+            ModClass::Theme,
+            &version(502, "1.1.0", SHA_C, "500-502_rcordmod", true),
+            quotas()
+        )
+        .await
+        .expect("auto-approved version"),
+        Publication::Created
+    );
+    assert_eq!(
+        repo::approve(pool, Snowflake::from_u64(501), BOB, "", NOW + 1)
+            .await
+            .expect("approve the older one"),
+        Decision::Done(mod_id)
+    );
+    let record = repo::get(pool, mod_id).await.expect("read").expect("mod");
+    assert_eq!(record.summary.version.as_deref(), Some("1.1.0"));
+    assert_eq!(record.summary.status, ModStatus::Approved);
+    assert!(
+        !record.summary.verified,
+        "the badge says the latest version was reviewed, an older approval does not review it"
+    );
+}
+
+#[tokio::test]
+async fn a_withdrawn_mod_leaves_the_review_queue_and_its_pending_version_cannot_be_decided() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    published(pool, 600, "rcord.attente", "600-601_rcordmod", true).await;
+    let mod_id = Snowflake::from_u64(600);
+    let waiting = Snowflake::from_u64(602);
+    assert_eq!(
+        repo::add_version(
+            pool,
+            mod_id,
+            ALICE,
+            ModClass::Theme,
+            &version(602, "2.0.0", SHA_C, "600-602_rcordmod", false),
+            quotas()
+        )
+        .await
+        .expect("version in review"),
+        Publication::Created
+    );
+    let queued = |entries: Vec<(repo::ModRecord, repo::VersionRecord)>| {
+        entries
+            .into_iter()
+            .map(|(_, version)| version.version.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(queued(repo::pending(pool).await.expect("queue")), [waiting]);
+    repo::delete_by_author(pool, mod_id, ALICE, NOW + 1)
+        .await
+        .expect("withdraw")
+        .expect("owned");
+    assert!(queued(repo::pending(pool).await.expect("queue")).is_empty());
+    assert_eq!(
+        repo::approve(pool, waiting, BOB, "", NOW + 2)
+            .await
+            .expect("approve"),
+        Decision::Missing
+    );
+    assert_eq!(
+        repo::reject(pool, waiting, BOB, "Trop tard", NOW + 3)
+            .await
+            .expect("reject"),
+        Decision::Missing
+    );
+    let record = repo::get(pool, mod_id).await.expect("read").expect("kept");
+    assert!(record.summary.withdrawn);
+    assert_eq!(record.summary.version.as_deref(), Some("1.0.0"));
+    assert!(!record.summary.verified);
+}
+
+#[tokio::test]
+async fn a_revoked_mod_is_never_withdrawn_even_when_the_revocation_lands_first() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    published(pool, 700, "rcord.cache", "700-701_rcordmod", false).await;
+    published(pool, 800, "rcord.vitrine", "800-801_rcordmod", true).await;
+    for raw in [700, 800] {
+        let mod_id = Snowflake::from_u64(raw);
+        repo::revoke(pool, mod_id, BOB, "Hameçonnage", NOW + 1)
+            .await
+            .expect("revoke")
+            .expect("revocable");
+        assert_eq!(
+            repo::delete_by_author(pool, mod_id, ALICE, NOW + 2)
+                .await
+                .expect("withdraw"),
+            None
+        );
+        let record = repo::get(pool, mod_id)
+            .await
+            .expect("read")
+            .expect("a revoked mod stays listed");
+        assert_eq!(record.summary.status, ModStatus::Revoked);
+        assert!(!record.summary.withdrawn);
+    }
+    assert_eq!(
+        repo::revocations_of(
+            pool,
+            ALICE,
+            &[Snowflake::from_u64(700), Snowflake::from_u64(800)]
+        )
+        .await
+        .expect("revocations")
+        .len(),
+        2
+    );
 }

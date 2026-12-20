@@ -320,3 +320,22 @@ test("a sentence that frames a mod name is one flex item, so the name never drif
     assert.match(alert.body, /^<span>[^<]*<bdi class="mod-text"[^>]*>[^<]*<\/bdi>[^<]*<\/span>$/, `${alert.path} : ${alert.body.slice(0, 120)}`);
   }
 });
+
+test("a quota refusal names the limit reached and says that a withdrawn public mod still counts", () => {
+  const server = readFileSync(join(ROOT, "crates/rcord-server/src/api/marketplace.rs"), "utf8");
+  for (const fragment of ["mods, the limit of this instance", "the maximum number of versions", "publications in the last 24 hours"]) {
+    assert.ok(server.includes(fragment), `message du serveur : ${fragment}`);
+  }
+  assert.match(text.errorText(403, 40155, "you already publish 20 mods, the limit of this instance") ?? "", /nombre de mods permis par compte[^]*retirés restent comptés[^]*« Mes créations »/);
+  assert.match(text.errorText(403, 40155, "this mod already holds the maximum number of versions") ?? "", /nombre de versions permis/);
+  assert.match(text.errorText(403, 40155, "you already sent 10 publications in the last 24 hours") ?? "", /24 heures/);
+  assert.match(text.errorText(403, 40155, "quota") ?? "", /pour le moment/);
+});
+
+test("the withdrawal confirmation says what becomes of a once public mod and of a never public one", () => {
+  const creations = source("src/components/mods/MyCreations.svelte");
+  assert.match(
+    creations,
+    /\{#if confirmId === mod\.id && mod\.status !== "revoked"\}\s*<p class="ui-hint" role="status" data-testid="creations-withdraw-hint">\s*\{mod\.version_id !== null\s*\? "[^"]*restera compté dans votre quota et son identifiant restera réservé[^"]*"\s*: "[^"]*jamais été public[^"]*libérera sa place[^"]*"\}\s*<\/p>\s*\{\/if\}\s*<div class="ui-actions">/,
+  );
+});
