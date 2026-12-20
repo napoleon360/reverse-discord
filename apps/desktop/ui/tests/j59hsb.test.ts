@@ -298,6 +298,18 @@ test("the consent window frames the author and labels the description as written
   assert.doesNotMatch(box, /text-strong/, "the words of the plugin are not drawn in the strong voice of rcord");
 });
 
+test("the dialog that grants a plugin its permissions frames its name and author, so neither can pass for a line of rcord next to the Accepter button", () => {
+  const source = readFileSync(join(PLUGIN_COMPONENTS, "PluginDialog.svelte"), "utf8");
+  const head = source.slice(source.indexOf('<h2 class="ui-dialog-title"'), source.indexOf("</p>", source.indexOf('<h2 class="ui-dialog-title"')));
+  assert.match(head, /\{titleLead\} « <bdi class="plugin-text" data-testid="plugin-dialog-name">\{plugin\.name\}<\/bdi> »<\/h2>/);
+  assert.match(head, /· par <bdi class="plugin-text" data-testid="plugin-dialog-author">\{plugin\.author\}<\/bdi>$/);
+  assert.equal((source.match(/plugin\.name/g) ?? []).length, 2, "the name is only shown in its frame and in the label of the code");
+  assert.equal((source.match(/plugin\.author/g) ?? []).length, 1, "the author is only shown in its frame");
+  const chip = source.slice(source.indexOf(".plugin-text {"), source.indexOf("}", source.indexOf(".plugin-text {")));
+  assert.match(chip, /border: 1px solid var\(--rcord-border-subtle\);/);
+  assert.match(chip, /background-color: var\(--rcord-surface-inset\);/);
+});
+
 test("a plugin command typed in an end-to-end encrypted conversation is refused before any plugin hears of it", async () => {
   const { app } = await import("../src/lib/store.ts");
   const native = await import("../src/lib/nativeRun.ts");

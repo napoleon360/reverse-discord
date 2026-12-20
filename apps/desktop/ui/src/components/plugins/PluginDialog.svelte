@@ -28,9 +28,7 @@
 
   const entries = $derived([...($pluginJournal[plugin.id] ?? [])].reverse());
   const clock = $derived(new Intl.DateTimeFormat(localeTag(displayNow().locale), { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
-  const title = $derived(
-    mode === "code" ? `Code source de « ${plugin.name} »` : mode === "permissions" ? `Permissions de « ${plugin.name} »` : `Journal de « ${plugin.name} »`,
-  );
+  const titleLead = $derived(mode === "code" ? "Code source de" : mode === "permissions" ? "Permissions de" : "Journal de");
 
   onMount(() => {
     void tick().then(() => closeButton?.focus());
@@ -83,8 +81,8 @@
     <div class="ui-dialog-head">
       <span class="ui-dialog-mark" aria-hidden="true"><Icon name={mode === "code" ? "eye" : mode === "permissions" ? "key" : "notebook"} size={20} /></span>
       <div class="ui-dialog-titles">
-        <h2 class="ui-dialog-title" id="plugin-dialog-title">{title}</h2>
-        <p class="ui-dialog-subtitle">Version {plugin.version} · par {plugin.author}</p>
+        <h2 class="ui-dialog-title" id="plugin-dialog-title">{titleLead} « <bdi class="plugin-text" data-testid="plugin-dialog-name">{plugin.name}</bdi> »</h2>
+        <p class="ui-dialog-subtitle">Version {plugin.version} · par <bdi class="plugin-text" data-testid="plugin-dialog-author">{plugin.author}</bdi></p>
       </div>
     </div>
     <div class="ui-dialog-body">
@@ -167,6 +165,17 @@
 </div>
 
 <style>
+  .sheet .ui-dialog-title,
+  .sheet .ui-dialog-subtitle {
+    white-space: normal;
+  }
+  .plugin-text {
+    padding: 0 4px;
+    border: 1px solid var(--rcord-border-subtle);
+    border-radius: var(--rcord-radius-xs);
+    background-color: var(--rcord-surface-inset);
+    overflow-wrap: anywhere;
+  }
   .sheet {
     width: min(640px, 100%);
   }
