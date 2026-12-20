@@ -31,14 +31,14 @@ Fiche écrite avant l’intégration et relue ligne à ligne après. Discord n�
 | 2.2 | Activité : CSP limitée au domaine de l’Activité | document servi par `GET /plugin-sandbox` (web) ou le schéma `rcord-sandbox` (bureau) avec sa propre CSP : `default-src 'none'`, `connect-src 'none'`, script par empreinte, `worker-src blob:`, `frame-ancestors` limité à rcord | identique, plus strict : aucun réseau du tout |
 | 2.3 | Activité : réseau par le mandataire Discord | aucun réseau : `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `sendBeacon`, `WebTransport` neutralisés et figés avant le code du plugin | adapté à rcord : un plugin n’a besoin d’aucun serveur ; pas de mandataire à exploiter |
 | 2.4 | Activité : « WebRTC is not supported » | `RTCPeerConnection`, `webkitRTCPeerConnection`, `RTCDataChannel` neutralisés, `connect-src 'none'` | identique |
-| 2.5 | Activité : stockage propre à son domaine | `indexedDB`, `localStorage`, cookies et `caches` lèvent `SecurityError` (origine opaque) ; mémoire locale par l’appel `storage.*` (64 Ko, clé `mod_kv:<id>`) | adapté à rcord : stockage borné et visible dans le journal |
+| 2.5 | Activité : stockage propre à son domaine | `indexedDB`, `localStorage`, `sessionStorage` et les cookies lèvent `SecurityError` (origine opaque) ; `caches` est retiré par l’amorce (absent, aucun accès) ; mémoire locale par l’appel `storage.*` (64 Ko, clé `mod_kv:<id>`) | adapté à rcord : stockage borné et visible dans le journal |
 | 2.6 | Activité : SDK figé, messages par `postMessage` | objet `rcord` gelé ; chaque message vérifie la fenêtre émettrice, l’origine `null`, un jeton de 256 bits, un schéma strict, la permission, le débit et la taille | identique |
 
 ## 3. Chien de garde
 
 | # | Référence | rcord | Marque |
 | --- | --- | --- | --- |
-| 3.1 | Discord : aucune protection contre un client modifié qui fige l’interface | battement toutes les 500 ms ; plugin détruit s’il ne répond plus pendant 2 s, plante deux fois de suite, dépasse 30 appels par seconde ou envoie plus de 64 Ko | adapté à rcord : fonction propre aux plugins |
+| 3.1 | Discord : aucune protection contre un client modifié qui fige l’interface | battement toutes les 500 ms ; plugin détruit s’il ne répond plus pendant 2 s, plante deux fois de suite, dépasse 30 appels par seconde (une réponse au battement sans battement en attente compte comme un appel) ou envoie plus de 64 Ko | adapté à rcord : fonction propre aux plugins |
 | 3.2 | — | quarantaine gardée après redémarrage, notification « Plugin « X » mis en quarantaine » avec « Gérer les plugins », bouton « Lever la quarantaine » | adapté à rcord : fonction propre aux plugins |
 | 3.3 | — | onglet caché ou fenêtre principale ralentie : le battement se suspend au lieu d’accuser le plugin | adapté à rcord : évite les faux positifs |
 
