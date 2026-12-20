@@ -377,9 +377,13 @@ fn clean_text(value: Option<&Value>, max: usize, required: bool) -> Result<Strin
         _ => return Err(invalid("texte attendu")),
     };
     let trimmed = text.trim_matches(js_space);
-    let bad = trimmed
-        .chars()
-        .any(|c| (c as u32) <= 0x1f || c == '\u{7f}' || c == '<' || c == '>');
+    let bad = trimmed.chars().any(|c| {
+        (c as u32) <= 0x1f
+            || c == '\u{7f}'
+            || c == '<'
+            || c == '>'
+            || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    });
     if bad || trimmed.chars().count() > max || (required && trimmed.is_empty()) {
         return Err(invalid("texte invalide"));
     }

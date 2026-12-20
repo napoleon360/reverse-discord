@@ -24,13 +24,8 @@
   let showCode = $state(false);
 
   const lines = $derived(mod.code === null ? 0 : mod.code.split("\n").length);
-  const title = $derived(
-    mode === "install"
-      ? `Installer le plugin « ${mod.manifest.name} » ?`
-      : mode === "update"
-        ? `Mettre à jour « ${mod.manifest.name} » ?`
-        : `Nouvelles permissions pour « ${mod.manifest.name} »`,
-  );
+  const titleLead = $derived(mode === "install" ? "Installer le plugin" : mode === "update" ? "Mettre à jour" : "Nouvelles permissions pour");
+  const titleTail = $derived(mode === "consent" ? "" : " ?");
   const confirmLabel = $derived(mode === "install" ? "Installer et activer" : mode === "update" ? "Mettre à jour" : "Accepter et réactiver");
 
   onMount(() => {
@@ -63,7 +58,7 @@
     <div class="ui-dialog-head">
       <span class="ui-dialog-mark" aria-hidden="true"><Icon name="shield" size={20} /></span>
       <div class="ui-dialog-titles">
-        <h2 class="ui-dialog-title" id="plugin-consent-title">{title}</h2>
+        <h2 class="ui-dialog-title" id="plugin-consent-title">{titleLead} « <bdi class="plugin-name" data-testid="plugin-consent-name">{mod.manifest.name}</bdi> »{titleTail}</h2>
         <p class="ui-dialog-subtitle" id="plugin-consent-summary">
           Plugin JavaScript · version {mod.manifest.version} · par {mod.manifest.author}
         </p>
@@ -139,6 +134,16 @@
 <style>
   .consent {
     width: min(560px, 100%);
+  }
+  .consent .ui-dialog-title {
+    white-space: normal;
+  }
+  .plugin-name {
+    padding: 0 4px;
+    border: 1px solid var(--rcord-border-subtle);
+    border-radius: var(--rcord-radius-xs);
+    background-color: var(--rcord-surface-inset);
+    overflow-wrap: anywhere;
   }
   .description {
     margin: 0;

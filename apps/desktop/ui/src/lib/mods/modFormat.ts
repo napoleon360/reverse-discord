@@ -688,7 +688,7 @@ function cleanText(value: unknown, max: number, required: boolean): string {
     refuse("manifest-invalid", "texte attendu");
   }
   const trimmed = value.trim();
-  if (/[\u0000-\u001f\u007f<>]/.test(trimmed) || [...trimmed].length > max || (required && trimmed === "")) {
+  if (/[\u0000-\u001f\u007f<>\u202a-\u202e\u2066-\u2069]/.test(trimmed) || [...trimmed].length > max || (required && trimmed === "")) {
     refuse("manifest-invalid", "texte invalide");
   }
   return trimmed;

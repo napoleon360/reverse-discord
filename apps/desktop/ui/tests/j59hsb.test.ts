@@ -7,7 +7,7 @@ import { sanitizeUserCss } from "../src/lib/customTheme.ts";
 import { configureSoundEngine, playSound, preloadSounds, setPluginSoundOverrides, setSoundOverrides, soundSource, unlockAudio } from "../src/lib/audio/soundEngine.ts";
 import type { EngineBuffer, EngineEnv, EngineParam, EngineSource, SoundOverride } from "../src/lib/audio/soundEngine.ts";
 import { SOUND_MANIFEST } from "../src/lib/audio/soundManifest.ts";
-import { KNOWN_PERMISSIONS, verifyArchive } from "../src/lib/mods/modFormat.ts";
+import { KNOWN_PERMISSIONS, buildArchive, verifyArchive } from "../src/lib/mods/modFormat.ts";
 import { PERMISSION_INFO, acceptPending, addedPermissions, freshGrant, planUpdate } from "../src/lib/plugins/permissions.ts";
 
 registerHooks({
@@ -214,6 +214,73 @@ test("forged heartbeat answers and repeated ready frames are metered like calls,
   const beforeMeter = dispatch.slice(0, dispatch.indexOf("if (!host.calls.allow(now)) {"));
   assert.match(beforeMeter, /const admission = admit\(inbound, host\.beat, host\.ready, now\);/);
   assert.doesNotMatch(beforeMeter, /inbound\.kind/, "only the admission decides what skips the call meter");
+});
+
+test("every frame a plugin can make is metered, stops it or is dropped unread, and only a pending heartbeat answer or the first ready skips the meter", () => {
+  const read = (kind: string, payload: string) => bridge.readFrame(frame(kind, payload), TOKEN, "null", true);
+  assert.deepEqual(read("s", "70000"), { ok: false, violation: "size" }, "an oversized message stops the plugin");
+  assert.deepEqual(read("t", ""), { ok: false, violation: "type" }, "a message that is not text stops the plugin");
+  assert.deepEqual(read("c", "boom"), { ok: true, frame: { kind: "c", payload: "boom" } }, "a crash report goes to the crash book");
+  for (const kind of ["x", "i", "p", "M"]) {
+    assert.deepEqual(read(kind, '{"ready":1}'), { ok: false, violation: null }, `unknown kind ${kind}`);
+  }
+  assert.deepEqual(bridge.readFrame(TOKEN, TOKEN, "null", true), { ok: false, violation: null }, "a token without a kind");
+  assert.deepEqual(bridge.readFrame(frame("m", '{"ready":1}', "b".repeat(64)), TOKEN, "null", true), { ok: false, violation: null }, "another token");
+  assert.deepEqual(bridge.readFrame({ toString: () => frame("m", "{}") }, TOKEN, "null", true), { ok: false, violation: null }, "not a string");
+  const beat = new bridge.Heartbeat(0);
+  const pending = beat.ping(0);
+  const metered: Array<[string, string, readonly string[]]> = [
+    ["unreadable JSON", "{", ALL],
+    ["a JSON string", '"ready"', ALL],
+    ["an array", "[1]", ALL],
+    ["null", "null", ALL],
+    ["a number", "1", ALL],
+    ["a ready with another value", '{"ready":2}', ALL],
+    ["a ready with an extra key", '{"ready":1,"x":1}', ALL],
+    ["a fractional pong", '{"pong":1.5}', ALL],
+    ["a pong written as text", '{"pong":"1"}', ALL],
+    ["a pong with an extra key", '{"pong":1,"x":1}', ALL],
+    ["a call without id", '{"method":"storage.keys","params":null}', ALL],
+    ["a call with an extra key", '{"id":1,"method":"storage.keys","params":null,"x":1}', ALL],
+    ["an unknown method", '{"id":2,"method":"net.fetch","params":null}', ALL],
+    ["a prototype key as method", '{"id":3,"method":"__proto__","params":null}', ALL],
+    ["a method without its permission", '{"id":4,"method":"notify.toast","params":{"text":"x"}}', []],
+    ["bad parameters", '{"id":5,"method":"storage.get","params":{"key":""}}', ALL],
+    ["a valid call", '{"id":6,"method":"storage.keys","params":null}', ALL],
+  ];
+  for (const [what, payload, granted] of metered) {
+    const checked = read("m", payload);
+    assert.ok(checked.ok, what);
+    const inbound = bridge.readInbound(checked.ok ? checked.frame.payload : "", granted);
+    assert.equal(bridge.admit(inbound, beat, true, 10), "metered", what);
+    assert.equal(bridge.admit(inbound, beat, false, 10), "metered", `${what}, before the plugin is ready`);
+  }
+  assert.equal(bridge.admit(bridge.readInbound(JSON.stringify({ pong: pending }), ALL), beat, true, 20), "pong", "the pending answer still skips the meter");
+});
+
+test("a plugin name, author or description carrying a direction control is refused, so it cannot move the words of rcord around it", async () => {
+  const code = new TextEncoder().encode("rcord.version;");
+  const manifest = { id: "audit.direction", name: "Ping", version: "1.0.0", author: "Essai", description: "Sonde", class: "plugin", permissions: [], main: "probe.js" };
+  const verdict = async (patch: Record<string, string>) => verifyArchive(await buildArchive({ ...manifest, ...patch }, [{ path: "probe.js", bytes: code }]), DEPS);
+  for (const point of [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]) {
+    for (const field of ["name", "author", "description"]) {
+      const result = await verdict({ [field]: `Ping ${String.fromCodePoint(point)}gniP` });
+      assert.equal(result.ok ? null : result.code, "manifest-invalid", `${field} with U+${point.toString(16)}`);
+    }
+  }
+  assert.ok((await verdict({})).ok, "the same manifest without a direction control is accepted");
+  assert.ok((await verdict({ name: String.fromCodePoint(0x5e4, 0x5d9, 0x5e0, 0x5d2) })).ok, "a name written in a right-to-left script stays accepted");
+  assert.ok((await verdict({ name: "Mon plugin « doux »" })).ok, "guillemets stay accepted");
+});
+
+test("the consent window draws the plugin name in its own isolated frame, so guillemets in a name cannot pose as the words of rcord", () => {
+  const source = readFileSync(join(PLUGIN_COMPONENTS, "PluginConsentModal.svelte"), "utf8");
+  const heading = source.slice(source.indexOf('<h2 class="ui-dialog-title"'), source.indexOf("</h2>") + "</h2>".length);
+  assert.match(heading, /\{titleLead\} « <bdi class="plugin-name" data-testid="plugin-consent-name">\{mod\.manifest\.name\}<\/bdi> »\{titleTail\}<\/h2>$/);
+  assert.equal((source.match(/mod\.manifest\.name/g) ?? []).length, 2, "the name is never written into a sentence of rcord, only in its frame and in the label of the code");
+  const chip = source.slice(source.indexOf(".plugin-name {"), source.indexOf("}", source.indexOf(".plugin-name {")));
+  assert.match(chip, /border: 1px solid var\(--rcord-border-subtle\);/);
+  assert.match(chip, /background-color: var\(--rcord-surface-inset\);/);
 });
 
 test("a plugin command typed in an end-to-end encrypted conversation is refused before any plugin hears of it", async () => {

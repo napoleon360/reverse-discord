@@ -365,6 +365,28 @@ await add(
   { code: "manifest-invalid" },
   await format.buildArchive({ ...base, name: "\u{1F50A}".repeat(65), class: "soundpack", sounds: { "chat.message": "ping.wav" } }, [{ path: "ping.wav", bytes: ping }]),
 );
+for (const point of [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]) {
+  await add(
+    `name-direction-${point.toString(16)}`,
+    { code: "manifest-invalid" },
+    await format.buildArchive({ ...base, name: `Ping ${String.fromCodePoint(point)}gniP`, class: "soundpack", sounds: { "chat.message": "ping.wav" } }, [{ path: "ping.wav", bytes: ping }]),
+  );
+}
+await add(
+  "author-direction-override",
+  { code: "manifest-invalid" },
+  await format.buildArchive({ ...base, author: `rcord ${String.fromCodePoint(0x202e)}dexif`, class: "soundpack", sounds: { "chat.message": "ping.wav" } }, [{ path: "ping.wav", bytes: ping }]),
+);
+await add(
+  "description-direction-isolate",
+  { code: "manifest-invalid" },
+  await format.buildArchive({ ...base, description: `Vecteur ${String.fromCodePoint(0x2067)}partagé`, class: "soundpack", sounds: { "chat.message": "ping.wav" } }, [{ path: "ping.wav", bytes: ping }]),
+);
+await add(
+  "name-right-to-left-script",
+  { ok: true },
+  await format.buildArchive({ ...base, name: String.fromCodePoint(0x5d7, 0x5d1, 0x5d9, 0x5dc, 0x5ea, 0x20, 0x5e6, 0x5dc, 0x5d9, 0x5dc, 0x5d9, 0x5dd), class: "soundpack", sounds: { "chat.message": "ping.wav" } }, [{ path: "ping.wav", bytes: ping }]),
+);
 await add("manifest-not-json", { code: "manifest-invalid" }, await format.writeArchive([{ path: "manifest.json", bytes: text("{ nope"), compress: false }]));
 await add(
   "manifest-unknown-key",
