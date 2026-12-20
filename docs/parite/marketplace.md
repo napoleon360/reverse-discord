@@ -30,7 +30,7 @@ Chaque ligne porte une marque :
 | 1.3 | Catégories et étiquettes | filtre de type : thèmes, packs de sons, plugins JavaScript | adapté à rcord : trois classes de mods au lieu d'étiquettes libres |
 | 1.4 | Collections mises en avant | « Sélection de l'instance » : 8 mods choisis par l'administration, en tête du catalogue | identique (initiative, section 8) |
 | 1.5 | Tri | « Les plus installés », « Les plus récents », « Les mieux notés » | adapté à rcord : Discord ne propose pas de tri explicite |
-| 1.6 | Badge des applications vérifiées | badge « Vérifié » après relecture par l'administration ; badges « Déclaratif » et « JavaScript isolé » | adapté à rcord : la vérification porte sur le code du mod, pas sur l'identité du développeur |
+| 1.6 | Badge des applications vérifiées | badge « Vérifié » quand la dernière version a été relue par l'administration ; badges « Déclaratif » et « JavaScript isolé » | adapté à rcord : la vérification porte sur le code du mod, pas sur l'identité du développeur |
 | 1.7 | Filtre des applications vérifiées | interrupteur « Vérifiés seulement » | adapté à rcord : absent de l'annuaire |
 | 1.8 | Pagination | 24 mods par page et bouton « Afficher plus de mods » (48 par requête et décalage de 10 000 au plus) | identique |
 | 1.9 | États vide, chargement et erreur | chargement, catalogue vide, recherche sans résultat avec « Effacer les filtres », erreur avec « Réessayer », bandeau hors ligne, Marketplace désactivé par l'instance | identique |
@@ -72,8 +72,8 @@ Chaque ligne porte une marque :
 | 5.1 | Portail développeur et vérification de l'équipe | onglet « Mes créations » : choix d'un thème ou d'un pack de l'appareil avec sa version, ou envoi d'un `.rcordmod` ; bouton « Publier sur le Marketplace » sur chaque thème et dans le créateur de packs | adapté à rcord : publication par les membres de l'instance |
 | 5.2 | Revue par Discord avant l'annuaire | thèmes et packs publiés après la validation automatique du serveur, ou mis en file si `RCORD_MARKETPLACE_REQUIRE_APPROVAL=true` ; plugin toujours relu | identique pour les plugins |
 | 5.3 | État de la découverte et messages d'erreur | statuts « En attente de revue », « Publié », « Refusé » avec le motif, « Révoqué » avec le motif ; signalements en cours | identique |
-| 5.4 | Retrait par le développeur | « Retirer du Marketplace » en deux temps ; impossible pour un mod révoqué, qui reste listé pour que la révocation atteigne tous les appareils ; un mod qui a été public quitte le catalogue et la liste de son auteur, ses archives sont effacées, mais il reste dans Administration › Mods publiés (« Retiré par son auteur ») et peut encore être révoqué, comme celui d'un compte supprimé | adapté à rcord : le mod reste installé sur des appareils, l'administration doit garder la main pour le couper |
-| 5.5 | Quotas | 20 mods par compte et 10 envois par jour par défaut ; 5 envois par heure ; un mod retiré qui a été public reste compté | adapté à rcord : réglable par variable d'environnement |
+| 5.4 | Retrait par le développeur | « Retirer du Marketplace » en deux temps ; impossible pour un mod révoqué, qui reste listé pour que la révocation atteigne tous les appareils ; un mod qui a été public quitte le catalogue et la liste de son auteur, ses archives sont effacées, mais il reste dans Administration › Mods publiés (« Retiré par son auteur ») et peut encore être révoqué, comme celui d'un compte supprimé ; la confirmation le dit avant le clic | adapté à rcord : le mod reste installé sur des appareils, l'administration doit garder la main pour le couper |
+| 5.5 | Quotas | 20 mods par compte et 10 envois par jour par défaut ; 5 envois par heure ; un mod retiré qui a été public reste compté, et le refus de quota le dit | adapté à rcord : réglable par variable d'environnement |
 
 ## 6. Coupure d'urgence
 
