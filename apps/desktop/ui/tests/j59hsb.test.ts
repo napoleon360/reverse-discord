@@ -188,6 +188,47 @@ test("two crashes in a row quarantine a plugin, a crash after a stable minute re
   assert.equal(bridge.crashVerdict(first.book, 100_000 + bridge.STABLE_AFTER_MS + 1).quarantine, false);
 });
 
+test("forged heartbeat answers and repeated ready frames are metered like calls, so a flood of them is quarantined", () => {
+  const beat = new bridge.Heartbeat(0);
+  const pong = (n: number) => bridge.readInbound(JSON.stringify({ pong: n }), ALL);
+  const ready = bridge.readInbound(JSON.stringify({ ready: 1 }), ALL);
+  assert.equal(bridge.admit(ready, beat, false, 0), "ready");
+  assert.equal(bridge.admit(ready, beat, true, 0), "metered", "a second ready");
+  const first = beat.ping(500);
+  const second = beat.ping(1_000);
+  assert.equal(bridge.admit(pong(first), beat, true, 1_010), "pong");
+  assert.equal(bridge.admit(pong(first), beat, true, 1_011), "metered", "the same answer twice");
+  assert.equal(bridge.admit(pong(0), beat, true, 1_012), "metered", "an answer to no ping");
+  assert.equal(bridge.admit(pong(second + 1), beat, true, 1_013), "metered", "an answer to a ping never sent");
+  assert.equal(bridge.admit(pong(second), beat, true, 1_014), "pong", "a late answer to a ping still pending");
+  const meter = new bridge.Meter(bridge.CALLS_PER_SECOND_MAX, bridge.CALL_WINDOW_MS);
+  let allowed = 0;
+  for (let index = 0; index < 100; index += 1) {
+    if (bridge.admit(pong(1), beat, true, 2_000) === "metered" && meter.allow(2_000)) {
+      allowed += 1;
+    }
+  }
+  assert.equal(allowed, bridge.CALLS_PER_SECOND_MAX, "the 31st forged answer trips the call meter");
+  const runtime = readFileSync(join(UI, "src", "lib", "plugins", "runtime.ts"), "utf8");
+  const dispatch = runtime.slice(runtime.indexOf("function onMessage("), runtime.indexOf("function markReady("));
+  const beforeMeter = dispatch.slice(0, dispatch.indexOf("if (!host.calls.allow(now)) {"));
+  assert.match(beforeMeter, /const admission = admit\(inbound, host\.beat, host\.ready, now\);/);
+  assert.doesNotMatch(beforeMeter, /inbound\.kind/, "only the admission decides what skips the call meter");
+});
+
+test("a plugin command typed in an end-to-end encrypted conversation is refused before any plugin hears of it", async () => {
+  const { app } = await import("../src/lib/store.ts");
+  const native = await import("../src/lib/nativeRun.ts");
+  app.update((state) => ({ ...state, dms: [{ id: "900", is_encrypted: true }, { id: "901", is_encrypted: false }] as never }));
+  const secret = await native.runNative({ channelId: null, dmId: "900" }, "/ping-mod mot de passe 1234");
+  assert.equal(secret.kind, "error");
+  assert.match(secret.kind === "error" ? secret.message : "", /^\/ping-mod est une commande de plugin : elle est coupée dans une conversation chiffrée de bout en bout\. Rien n'a été envoyé\.$/);
+  const plain = await native.runNative({ channelId: null, dmId: "901" }, "/ping-mod bonjour");
+  assert.equal(plain.kind, "error");
+  assert.doesNotMatch(plain.kind === "error" ? plain.message : "", /chiffrée/, "an ordinary conversation reaches the plugin runtime");
+  assert.equal(native.routeCommand("/ping-mod", null), "native");
+});
+
 test("plugin commands use their own name space and never collide with native commands", () => {
   assert.deepEqual(bridge.commandOf("/ping-mod   hello there "), { name: "ping-mod", args: "hello there" });
   assert.deepEqual(bridge.commandOf("/MOD-DICE 2d6"), { name: "mod-dice", args: "2d6" });

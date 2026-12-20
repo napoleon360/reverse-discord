@@ -34,6 +34,7 @@ import {
   TOASTS_MAX,
   TOAST_WINDOW_MS,
   VIOLATION_TEXT,
+  admit,
   crashVerdict,
   exactBytes,
   kvBytes,
@@ -523,30 +524,33 @@ function onMessage(event: MessageEvent): void {
     return;
   }
   const inbound = readInbound(checked.frame.payload, host.meta.granted);
-  if (inbound.kind === "pong") {
-    host.beat.pong(inbound.n, Date.now());
+  const now = Date.now();
+  const admission = admit(inbound, host.beat, host.ready, now);
+  if (admission === "pong") {
     const health = get(pluginHealth)[host.meta.id];
-    if (health === undefined || health.answeredAt === null || Date.now() - health.answeredAt > HEALTH_REFRESH_MS) {
-      setHealth(host.meta.id, { answeredAt: Date.now() });
+    if (health === undefined || health.answeredAt === null || now - health.answeredAt > HEALTH_REFRESH_MS) {
+      setHealth(host.meta.id, { answeredAt: now });
     }
     return;
   }
-  if (inbound.kind === "ready") {
-    if (!host.ready) {
-      markReady(host);
-    }
+  if (admission === "ready") {
+    markReady(host);
     return;
   }
-  if (!host.calls.allow(Date.now())) {
+  if (!host.calls.allow(now)) {
     void quarantine(host, "rate");
     return;
   }
   setHealth(host.meta.id, { calls: (get(pluginHealth)[host.meta.id]?.calls ?? 0) + 1 });
+  if (inbound.kind === "call") {
+    perform(host, inbound.id, inbound);
+    return;
+  }
   if (inbound.kind === "refused") {
     refuse(host, inbound.id, inbound.code === "unknown-method" ? "inconnue" : "appel", inbound.code, inbound.message);
     return;
   }
-  perform(host, inbound.id, inbound);
+  refuse(host, null, "battement", "schema", inbound.kind === "pong" ? "réponse au battement sans battement en attente" : "annonce de démarrage répétée");
 }
 
 function markReady(host: Host): void {

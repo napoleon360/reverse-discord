@@ -343,6 +343,7 @@ export type Beat = { sent: number; n: number };
 
 export class Heartbeat {
   private next = 1;
+  private answered = 0;
   private oldest: Beat | null = null;
   private answeredAt: number;
   private lastTick: number;
@@ -361,11 +362,16 @@ export class Heartbeat {
     return n;
   }
 
-  pong(n: number, now: number): void {
-    if (this.oldest !== null && n >= this.oldest.n && n < this.next) {
+  pong(n: number, now: number): boolean {
+    if (n <= this.answered || n >= this.next) {
+      return false;
+    }
+    this.answered = n;
+    if (this.oldest !== null && n >= this.oldest.n) {
       this.oldest = null;
       this.answeredAt = now;
     }
+    return true;
   }
 
   resume(now: number): void {
@@ -387,6 +393,18 @@ export class Heartbeat {
   lastAnswer(): number {
     return this.answeredAt;
   }
+}
+
+export type Admission = "pong" | "ready" | "metered";
+
+export function admit(inbound: Inbound, beat: Heartbeat, ready: boolean, now: number): Admission {
+  if (inbound.kind === "pong" && beat.pong(inbound.n, now)) {
+    return "pong";
+  }
+  if (inbound.kind === "ready" && !ready) {
+    return "ready";
+  }
+  return "metered";
 }
 
 export type CrashBook = { count: number; at: number };
