@@ -454,6 +454,57 @@ test("a removed device loses its sessions and its later messages, and finds out 
   assert.equal(await read(server, b, back, alice), "de retour", "the device added back writes again");
 });
 
+test("attachment keys travel inside the v3 content and open the file on the other devices", async () => {
+  const server = new FakeServer();
+  const clock = { now: 1_000 * DAY_MS };
+  const alice = await person("2001");
+  const bob = await person("2002");
+  const phone = await seat(server, alice, clock);
+  const tablet = await seat(server, alice, clock);
+  const b = await seat(server, bob, clock);
+  const plain = new TextEncoder().encode("contenu du fichier secret").buffer;
+  const sealedFile = await kit.sealFile(plain, DM, "note.txt", "text/plain");
+  const file = { id: "77", ...sealedFile.meta };
+  const outcome = await sealV3(phone.engine, {
+    dmId: DM,
+    text: "voici la pièce jointe",
+    files: [file],
+    senderKeyId: alice.identityKeyId,
+    own: phone.device,
+    participants: [
+      { userId: alice.userId, list: await listOf(server, phone, alice), signing: alice.signing.publicJwk },
+      { userId: bob.userId, list: await listOf(server, phone, bob), signing: bob.signing.publicJwk },
+    ],
+  });
+  assert.equal(outcome.status, "sealed");
+  if (outcome.status !== "sealed") {
+    throw new Error("blocked");
+  }
+  assert.ok(!JSON.stringify(outcome.sealed).includes(file.key), "the file key never appears outside the sealed content");
+  const sealed = readSealedV3(JSON.parse(JSON.stringify(outcome.sealed)));
+  assert.ok(sealed !== null);
+  nextMessage += 1n;
+  const message = { id: String(nextMessage << 22n), sealed };
+  for (const reader of [tablet, b]) {
+    const opened = await openV3(reader.engine, {
+      dmId: DM,
+      messageId: message.id,
+      authorId: alice.userId,
+      sealed: message.sealed,
+      own: reader.device,
+      authorList: await listOf(server, reader, alice),
+      expiresAt: null,
+    });
+    assert.equal(opened.status, "ok");
+    if (opened.status !== "ok") {
+      throw new Error("not opened");
+    }
+    assert.deepEqual(opened.files, [{ ...file, spoiler: false }]);
+    const bytes = await kit.openFile(sealedFile.bytes.buffer, opened.files[0], DM);
+    assert.equal(new TextDecoder().decode(bytes), "contenu du fichier secret");
+  }
+});
+
 test("a device list never goes back to an older version once seen", async () => {
   const server = new FakeServer();
   const clock = { now: 1_000 * DAY_MS };
