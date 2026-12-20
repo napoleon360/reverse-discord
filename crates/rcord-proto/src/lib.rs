@@ -34,6 +34,7 @@ pub mod notices;
 pub mod onboarding;
 mod patch;
 pub mod permissions;
+pub mod plugins;
 pub mod poll;
 pub mod preferences;
 pub mod presence;

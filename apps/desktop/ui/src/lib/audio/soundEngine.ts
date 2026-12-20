@@ -151,6 +151,8 @@ const lastPlayed = new Map<SoundId, number>();
 const voices: Voice[] = [];
 const loops = new Map<SoundId, Loop>();
 let overrides = new Map<SoundId, SoundOverride>();
+let packLayer = new Map<SoundId, SoundOverride>();
+let pluginLayer = new Map<SoundId, SoundOverride>();
 const packFailed = new Set<SoundId>();
 const generations = new Map<SoundId, number>();
 
@@ -177,6 +179,8 @@ export function configureSoundEngine(next: Partial<EngineEnv>): void {
   failedAt.clear();
   lastPlayed.clear();
   overrides = new Map();
+  packLayer = new Map();
+  pluginLayer = new Map();
   packFailed.clear();
   generations.clear();
 }
@@ -197,6 +201,17 @@ export function setSoundOverrides(next: ReadonlyMap<SoundId, SoundOverride>): vo
   if (next.size === 0) {
     silence("pack.preview");
   }
+  packLayer = new Map(next);
+  applyLayers();
+}
+
+export function setPluginSoundOverrides(next: ReadonlyMap<SoundId, SoundOverride>): void {
+  pluginLayer = new Map(next);
+  applyLayers();
+}
+
+function applyLayers(): void {
+  const next = new Map<SoundId, SoundOverride>([...packLayer, ...pluginLayer]);
   const ids = new Set<SoundId>([...overrides.keys(), ...next.keys()]);
   for (const id of ids) {
     const before = overrides.get(id);

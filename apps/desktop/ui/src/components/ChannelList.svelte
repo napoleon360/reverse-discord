@@ -713,6 +713,7 @@
   {:else}
     <p class="empty lone">Créez ou rejoignez un serveur pour commencer.</p>
   {/if}
+  <div data-plugin-slot="sidebar"></div>
 </nav>
 
 <style>

@@ -215,6 +215,15 @@ fn invalid_manifests_and_permissions_are_refused() {
     assert_eq!(refused("manifest-unknown-key"), "manifest-invalid");
     assert_eq!(refused("permission-unknown"), "permission-unknown");
     assert_eq!(refused("permission-on-declarative"), "permission-forbidden");
+    assert_eq!(refused("permission-retired"), "permission-unknown");
+    assert_eq!(
+        refused("plugin-sound-without-permission"),
+        "manifest-invalid"
+    );
+    assert_eq!(
+        refused("plugin-style-without-permission"),
+        "manifest-invalid"
+    );
     assert_eq!(refused("class-unknown"), "class-unknown");
     assert_eq!(refused("hash-mismatch"), "hash-mismatch");
     assert_eq!(refused("file-unlisted"), "file-unlisted");
@@ -236,8 +245,18 @@ fn valid_mods_of_each_class_pass() {
     let plugin = verify_archive(&archive_of("plugin-structure")).expect("plugin valide");
     assert_eq!(
         plugin.manifest.permissions,
-        vec!["notifications".to_owned()]
+        vec!["notifications:toast".to_owned()]
     );
+    let sounding = verify_archive(&archive_of("plugin-with-sound")).expect("plugin sonore valide");
+    assert_eq!(sounding.sounds.len(), 1);
+    assert_eq!(
+        sounding.manifest.permissions,
+        vec!["sounds:override".to_owned(), "commands:register".to_owned()]
+    );
+    assert_eq!(KNOWN_PERMISSIONS.len(), 12);
+    assert!(KNOWN_PERMISSIONS
+        .iter()
+        .all(|permission| permission.contains(':') && !permission.contains("messages")));
 }
 
 #[test]

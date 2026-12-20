@@ -34,14 +34,19 @@ pub const PERMISSIONS_MAX: usize = 16;
 pub const JSON_DEPTH_MAX: usize = 32;
 pub const RESERVED_Z_INDEX: f64 = 2_000_000_000.0;
 pub const MOD_CLASSES: [&str; 3] = ["theme", "soundpack", "plugin"];
-pub const KNOWN_PERMISSIONS: [&str; 7] = [
-    "commands",
-    "messages.read",
-    "messages.send",
-    "notifications",
-    "sounds",
-    "storage",
-    "styles",
+pub const KNOWN_PERMISSIONS: [&str; 12] = [
+    "sounds:override",
+    "theme:css",
+    "ui:toolbar-button",
+    "ui:sidebar-panel",
+    "ui:status-badge",
+    "commands:register",
+    "events:voice",
+    "events:presence",
+    "events:activity",
+    "events:ui",
+    "storage:local",
+    "notifications:toast",
 ];
 pub const SOUND_EXTENSIONS: [&str; 7] = ["ogg", "opus", "webm", "m4a", "mp4", "mp3", "wav"];
 pub const PREVIEW_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
@@ -616,6 +621,19 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, Refusal> {
         }
         "plugin" if main.is_none() || preview.is_some() => {
             return Err(invalid("un plugin déclare son script principal"))
+        }
+        "plugin"
+            if !sounds.is_empty()
+                && !permissions.iter().any(|entry| entry == "sounds:override") =>
+        {
+            return Err(invalid(
+                "des sons embarqués demandent la permission sounds:override",
+            ))
+        }
+        "plugin" if !styles.is_empty() && !permissions.iter().any(|entry| entry == "theme:css") => {
+            return Err(invalid(
+                "des feuilles de style demandent la permission theme:css",
+            ))
         }
         _ => {}
     }

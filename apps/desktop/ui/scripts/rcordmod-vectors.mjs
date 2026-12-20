@@ -221,11 +221,36 @@ await add(
       version: "0.1.0",
       author: "rcord",
       class: "plugin",
-      permissions: ["notifications"],
+      permissions: ["notifications:toast"],
       main: "main.js",
       files: await listed([{ path: "main.js", bytes: text("export default {};\n") }]),
     },
     [{ path: "main.js", bytes: text("export default {};\n") }],
+  ),
+);
+await add(
+  "plugin-with-sound",
+  { ok: true },
+  await rawManifest(
+    {
+      format: 1,
+      id: "rcord.test.plugin",
+      name: "Plugin",
+      version: "0.1.0",
+      author: "rcord",
+      class: "plugin",
+      permissions: ["sounds:override", "commands:register"],
+      main: "main.js",
+      sounds: { "chat.message": "ping.wav" },
+      files: await listed([
+        { path: "main.js", bytes: text("rcord.sounds.reset(\"chat.message\");\n") },
+        { path: "ping.wav", bytes: ping },
+      ]),
+    },
+    [
+      { path: "main.js", bytes: text("rcord.sounds.reset(\"chat.message\");\n") },
+      { path: "ping.wav", bytes: ping },
+    ],
   ),
 );
 
@@ -361,8 +386,62 @@ await add(
   "permission-on-declarative",
   { code: "permission-forbidden" },
   await rawManifest(
-    { format: 1, ...base, class: "soundpack", permissions: ["sounds"], sounds: { "chat.message": "ping.wav" }, files: await listed([{ path: "ping.wav", bytes: ping }]) },
+    { format: 1, ...base, class: "soundpack", permissions: ["sounds:override"], sounds: { "chat.message": "ping.wav" }, files: await listed([{ path: "ping.wav", bytes: ping }]) },
     [{ path: "ping.wav", bytes: ping }],
+  ),
+);
+await add(
+  "permission-retired",
+  { code: "permission-unknown" },
+  await rawManifest(
+    { format: 1, ...base, id: "rcord.test.plugin", class: "plugin", permissions: ["messages.read"], main: "main.js", files: await listed([{ path: "main.js", bytes: text("1;\n") }]) },
+    [{ path: "main.js", bytes: text("1;\n") }],
+  ),
+);
+await add(
+  "plugin-sound-without-permission",
+  { code: "manifest-invalid" },
+  await rawManifest(
+    {
+      format: 1,
+      ...base,
+      id: "rcord.test.plugin",
+      class: "plugin",
+      permissions: ["commands:register"],
+      main: "main.js",
+      sounds: { "chat.message": "ping.wav" },
+      files: await listed([
+        { path: "main.js", bytes: text("1;\n") },
+        { path: "ping.wav", bytes: ping },
+      ]),
+    },
+    [
+      { path: "main.js", bytes: text("1;\n") },
+      { path: "ping.wav", bytes: ping },
+    ],
+  ),
+);
+await add(
+  "plugin-style-without-permission",
+  { code: "manifest-invalid" },
+  await rawManifest(
+    {
+      format: 1,
+      ...base,
+      id: "rcord.test.plugin",
+      class: "plugin",
+      permissions: [],
+      main: "main.js",
+      styles: ["theme.css"],
+      files: await listed([
+        { path: "main.js", bytes: text("1;\n") },
+        { path: "theme.css", bytes: text(".a { color: red; }\n") },
+      ]),
+    },
+    [
+      { path: "main.js", bytes: text("1;\n") },
+      { path: "theme.css", bytes: text(".a { color: red; }\n") },
+    ],
   ),
 );
 await add(

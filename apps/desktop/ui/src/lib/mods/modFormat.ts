@@ -22,13 +22,18 @@ export const PERMISSIONS_MAX = 16;
 export const JSON_DEPTH_MAX = 32;
 export const MOD_CLASSES = ["theme", "soundpack", "plugin"] as const;
 export const KNOWN_PERMISSIONS: readonly string[] = [
-  "commands",
-  "messages.read",
-  "messages.send",
-  "notifications",
-  "sounds",
-  "storage",
-  "styles",
+  "sounds:override",
+  "theme:css",
+  "ui:toolbar-button",
+  "ui:sidebar-panel",
+  "ui:status-badge",
+  "commands:register",
+  "events:voice",
+  "events:presence",
+  "events:activity",
+  "events:ui",
+  "storage:local",
+  "notifications:toast",
 ];
 export const SOUND_EXTENSIONS: readonly string[] = ["ogg", "opus", "webm", "m4a", "mp4", "mp3", "wav"];
 export const PREVIEW_EXTENSIONS: readonly string[] = ["png", "jpg", "jpeg", "webp"];
@@ -102,6 +107,7 @@ export type VerifiedMod = {
   sounds: VerifiedSound[];
   styles: { path: string; css: string }[];
   preview: { path: string; type: string; bytes: Uint8Array } | null;
+  code: string | null;
 };
 
 export type ModVerdict = { ok: true; mod: VerifiedMod } | { ok: false; code: ModErrorCode; detail: string };
@@ -844,6 +850,12 @@ export function parseManifest(text: string): ModManifest {
   if (modClass === "plugin" && (main === null || preview !== null)) {
     refuse("manifest-invalid", "un plugin déclare son script principal");
   }
+  if (modClass === "plugin" && soundCount > 0 && !granted.includes("sounds:override")) {
+    refuse("manifest-invalid", "des sons embarqués demandent la permission sounds:override");
+  }
+  if (modClass === "plugin" && styles.length > 0 && !granted.includes("theme:css")) {
+    refuse("manifest-invalid", "des feuilles de style demandent la permission theme:css");
+  }
   const known = new Set(listed.map((file) => file.path));
   const used = new Set<string>([...Object.values(sounds), ...styles]);
   for (const extra of [preview, main]) {
@@ -1442,6 +1454,7 @@ async function verifyOrThrow(bytes: Uint8Array, deps: VerifyDeps): Promise<Verif
     }
     preview = { path: manifest.preview, type, bytes: data };
   }
+  let code: string | null = null;
   if (manifest.main !== null) {
     if (extensionOf(manifest.main) !== "js") {
       refuse("type-forbidden", manifest.main);
@@ -1450,10 +1463,10 @@ async function verifyOrThrow(bytes: Uint8Array, deps: VerifyDeps): Promise<Verif
     if (data.length > CODE_MAX_BYTES) {
       refuse("file-size", manifest.main);
     }
-    utf8(data);
+    code = utf8(data);
   }
   const unpacked = files.reduce((sum, entry) => sum + entry.size, 0);
-  return { manifest, sha256: await sha256Hex(bytes), bytes: bytes.length, unpacked, sounds, styles, preview };
+  return { manifest, sha256: await sha256Hex(bytes), bytes: bytes.length, unpacked, sounds, styles, preview, code };
 }
 
 export async function verifyArchive(bytes: Uint8Array, deps: VerifyDeps): Promise<ModVerdict> {
@@ -1555,6 +1568,8 @@ export type ModDraft = {
   sounds?: Record<string, string>;
   styles?: string[];
   preview?: string | null;
+  permissions?: string[];
+  main?: string;
 };
 
 export async function buildArchive(draft: ModDraft, files: readonly { path: string; bytes: Uint8Array }[]): Promise<Uint8Array> {
@@ -1570,9 +1585,12 @@ export async function buildArchive(draft: ModDraft, files: readonly { path: stri
     author: draft.author,
     description: draft.description,
     class: draft.class,
-    permissions: [],
+    permissions: draft.permissions ?? [],
     files: listed,
   };
+  if (draft.main !== undefined) {
+    manifest.main = draft.main;
+  }
   if (draft.sounds !== undefined) {
     manifest.sounds = draft.sounds;
   }

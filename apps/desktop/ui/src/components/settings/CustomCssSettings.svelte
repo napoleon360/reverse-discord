@@ -95,6 +95,7 @@
   let exportingId = $state<string | null>(null);
 
   const loadPacksPanel = () => import("../mods/SoundPacksPanel.svelte");
+  const loadPluginsPanel = () => import("../plugins/PluginsPanel.svelte");
   const loadCreator = () => import("../mods/SoundPackCreator.svelte");
   const loadConsent = () => import("../mods/ModConsentModal.svelte");
 
@@ -410,12 +411,12 @@
       <strong>{$studio.safeMode ? "Mode sans échec actif" : "Personnalisation 100 % locale"}</strong>
       <span>
         {#if $studio.safeMode}
-          Thèmes, CSS personnalisé, personnalisation guidée, image de fond et packs de sons sont désactivés. Vous pouvez
-          corriger ou supprimer un mod ci-dessous sans qu'il s'applique, puis réactiver. rcord n'installe pas encore de
-          plugins : il n'y a rien d'autre à couper.
+          Thèmes, CSS personnalisé, personnalisation guidée, image de fond, packs de sons et plugins JavaScript sont
+          désactivés. Vous pouvez corriger ou supprimer un mod ci-dessous sans qu'il s'applique, puis réactiver.
         {:else}
-          Rien de ce qui est réglé ici n'est envoyé au serveur ni visible par les autres. Aucun JavaScript n'est jamais
-          exécuté. En cas d'écran illisible : Ctrl+Maj+F12, le bouton « Mode sans échec » en bas à gauche ou l'adresse
+          Rien de ce qui est réglé ici n'est envoyé au serveur ni visible par les autres. Thèmes et packs de sons
+          n'exécutent aucun code ; un plugin JavaScript ne tourne qu'après votre accord, isolé, sans réseau ni accès à vos
+          messages. En cas d'écran illisible : Ctrl+Maj+F12, le bouton « Mode sans échec » en bas à gauche ou l'adresse
           ?safemode=1.
         {/if}
       </span>
@@ -677,6 +678,14 @@
       contenir que du CSS et un aperçu.
     </p>
   </fieldset>
+  {:else if $modsTab === "plugins"}
+    {#await loadPluginsPanel()}
+      <p class="ui-hint" role="status">Chargement des plugins…</p>
+    {:then loaded}
+      <loaded.default safe={$studio.safeMode} />
+    {:catch}
+      <p class="ui-alert warning" role="status" data-testid="lazy-offline">Plugins indisponibles hors ligne : reconnectez-vous puis réessayez.</p>
+    {/await}
   {:else}
     {#await loadPacksPanel()}
       <p class="ui-hint" role="status">Chargement des packs de sons…</p>

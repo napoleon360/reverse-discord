@@ -6,9 +6,11 @@ license.workspace = true
 description = "Shared protocol types for rcord (server + client). No dependency on other workspace crates."
 
 [dependencies]
+base64 = "0.22"
 bitflags.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 unicode-normalization.workspace = true
 unicode-segmentation.workspace = true

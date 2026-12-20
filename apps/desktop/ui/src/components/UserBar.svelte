@@ -275,6 +275,7 @@
       </span>
       <span class="sr-only">, statut et préférences</span>
     </button>
+    <span class="plugin-slot" data-plugin-slot="badge"></span>
     <div class="split" class:warn={$app.voice.muted} class:server-cut={$app.voice.serverMuted}>
       <button
         type="button"
@@ -350,6 +351,9 @@
 </section>
 
 <style>
+  .plugin-slot {
+    display: contents;
+  }
   .settings {
     display: flex;
     flex-direction: column;

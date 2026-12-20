@@ -19,8 +19,11 @@ import {
   parsePassword,
   parseStatus,
   plainText,
+  routeCommand as baseRoute,
 } from "./natives";
-import type { DiagnosticsInput } from "./natives";
+import type { DiagnosticsInput, NativeBinding, NativeRoute } from "./natives";
+import { SAFE_MODE_KEY } from "./cssBoot";
+import { commandOf } from "./plugins/bridge";
 import { DESKTOP } from "./platform";
 import { app, setPresenceStatus } from "./store";
 import { gatewayLatency, richOf } from "./sharedActions";
@@ -28,7 +31,11 @@ import { instanceStatus } from "./systemApi";
 import { formatTimestamp } from "./timestamps";
 import { pushToast } from "./toasts";
 
-export { keptBinding, routeCommand } from "./natives";
+export { keptBinding } from "./natives";
+
+export function routeCommand(content: string, binding: NativeBinding | null): NativeRoute {
+  return binding?.kind !== "app" && commandOf(content) !== null ? "native" : baseRoute(content, binding);
+}
 
 export type NativeContext = { channelId: Id | null; dmId: Id | null };
 
@@ -202,7 +209,36 @@ export async function openDiagnostics(privateConversation: boolean): Promise<voi
   nativeDialog.set({ kind: "diagnostics", fields: diagnosticsFields(input), report: diagnosticsReport(input), private: privateConversation });
 }
 
+function safeModeOn(): boolean {
+  try {
+    return localStorage.getItem(SAFE_MODE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+async function pluginCommand(context: NativeContext, name: string, args: string): Promise<NativeOutcome> {
+  if (secretHere(context)) {
+    return { kind: "error", message: `/${name} est une commande de plugin : elle est coupée dans une conversation chiffrée de bout en bout. Rien n'a été envoyé.` };
+  }
+  if (safeModeOn()) {
+    return { kind: "error", message: `Mode sans échec : les plugins sont arrêtés, /${name} n'a rien fait et rien n'a été envoyé.` };
+  }
+  try {
+    const plugins = await import("./plugins/runtime");
+    plugins.bootPlugins();
+    const outcome = plugins.invokeCommand(name, args, context.channelId ?? context.dmId ?? "");
+    return outcome.ok ? { kind: "handled" } : { kind: "error", message: outcome.message };
+  } catch {
+    return { kind: "error", message: "Plugins indisponibles hors ligne : rien n'a été envoyé." };
+  }
+}
+
 export async function runNative(context: NativeContext, content: string): Promise<NativeOutcome> {
+  const local = commandOf(content);
+  if (local !== null) {
+    return pluginCommand(context, local.name, local.args);
+  }
   const parsed = parseNative(content);
   if (parsed === null) {
     return { kind: "none" };

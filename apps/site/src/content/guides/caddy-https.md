@@ -48,8 +48,8 @@ https://{{host}} {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "no-referrer"
-		X-Frame-Options "DENY"
-		Permissions-Policy "accelerometer=(), browsing-topics=(), camera=(self), display-capture=(self), geolocation=(), gyroscope=(), hid=(), idle-detection=(), magnetometer=(), microphone=(self), midi=(), payment=(), serial=(), usb=(), xr-spatial-tracking=()"
+		?X-Frame-Options "DENY"
+		?Permissions-Policy "accelerometer=(), browsing-topics=(), camera=(self), display-capture=(self), geolocation=(), gyroscope=(), hid=(), idle-detection=(), magnetometer=(), microphone=(self), midi=(), payment=(), serial=(), usb=(), xr-spatial-tracking=()"
 		Cross-Origin-Opener-Policy "same-origin"
 		-Server
 	}
@@ -57,7 +57,7 @@ https://{{host}} {
 	handle @metrics {
 		respond 404
 	}
-	@backend path /api/* /gateway /health
+	@backend path /api/* /gateway /health /plugin-sandbox
 	handle @backend {
 		reverse_proxy 127.0.0.1:8080 {
 			header_up x-rcord-proxy-secret <RCORD_PROXY_SECRET>
@@ -77,7 +77,7 @@ https://{{host}} {
 	header @soundm4a >Content-Type "audio/mp4"
 	handle {
 		root * /opt/rcord/ui
-		header ?Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.youtube-nocookie.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		header ?Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.youtube-nocookie.com 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 		@invite path /invite/*
 		rewrite @invite /index.html
 		@asset {

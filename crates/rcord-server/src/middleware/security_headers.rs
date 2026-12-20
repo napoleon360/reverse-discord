@@ -544,8 +544,8 @@ mod tests {
         assert_eq!(
             policy,
             base.replace(
-                "frame-src https://www.youtube-nocookie.com;",
-                "frame-src https://www.youtube-nocookie.com https://games.example.org https://quiz.example.net;"
+                "frame-src https://www.youtube-nocookie.com 'self';",
+                "frame-src https://www.youtube-nocookie.com 'self' https://games.example.org https://quiz.example.net;"
             )
         );
         assert_eq!(policy.matches("frame-src").count(), 1);

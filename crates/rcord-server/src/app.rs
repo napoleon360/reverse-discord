@@ -7,13 +7,17 @@ use crate::metrics;
 use crate::middleware;
 use crate::state::AppState;
 use axum::extract::{Path as RoutePath, Request, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE};
+use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, X_FRAME_OPTIONS};
 use axum::http::{HeaderValue, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use rcord_db::Db;
+use rcord_proto::plugins::{
+    sandbox_document, sandbox_policy, SANDBOX_CACHE_CONTROL, SANDBOX_PERMISSIONS_POLICY,
+    SANDBOX_ROUTE, SANDBOX_WEB_ANCESTORS,
+};
 use rcord_proto::relay::RELAY_PATH;
 use rcord_proto::rest::InvitePreview;
 use std::future::IntoFuture;
@@ -387,7 +391,7 @@ fn api_routes() -> Router<AppState> {
         )
 }
 
-pub const UI_CONTENT_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.youtube-nocookie.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+pub const UI_CONTENT_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.youtube-nocookie.com 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 pub const UI_SOUND_ROUTE: &str = "/assets/sounds/{file}";
 pub const UI_SOUND_CACHE: &str = "public, max-age=86400";
 pub const UI_SOUND_TYPES: [(&str, &str); 2] = [("webm", "audio/webm"), ("m4a", "audio/mp4")];
@@ -480,6 +484,36 @@ pub fn invite_meta(preview: Option<&InvitePreview>) -> String {
         escape_attribute(&title),
         escape_attribute(&description)
     )
+}
+
+pub fn plugin_sandbox_response() -> Response {
+    let Ok(policy) = HeaderValue::from_str(&sandbox_policy(SANDBOX_WEB_ANCESTORS)) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    (
+        [
+            (
+                CONTENT_TYPE,
+                HeaderValue::from_static("text/html; charset=utf-8"),
+            ),
+            (
+                CACHE_CONTROL,
+                HeaderValue::from_static(SANDBOX_CACHE_CONTROL),
+            ),
+            (CONTENT_SECURITY_POLICY, policy),
+            (X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")),
+            (
+                middleware::security_headers::PERMISSIONS_POLICY_HEADER.clone(),
+                HeaderValue::from_static(SANDBOX_PERMISSIONS_POLICY),
+            ),
+        ],
+        sandbox_document(),
+    )
+        .into_response()
+}
+
+async fn plugin_sandbox() -> Response {
+    plugin_sandbox_response()
 }
 
 async fn ui_index(index: &Path, head: &str) -> Response {
@@ -600,6 +634,7 @@ pub fn router(state: AppState) -> Router {
     let http = Arc::clone(&state.http);
     let mut routes = Router::new()
         .route("/health", get(health))
+        .route(SANDBOX_ROUTE, get(plugin_sandbox))
         .route("/metrics", get(metrics::handler))
         .route("/gateway", get(gateway::ws_handler))
         .nest(
@@ -759,8 +794,10 @@ mod tests {
         };
         assert_eq!(
             directive("frame-src"),
-            [rcord_proto::embed::YOUTUBE_EMBED_ORIGIN]
+            [rcord_proto::embed::YOUTUBE_EMBED_ORIGIN, "'self'"]
         );
+        assert!(!UI_CONTENT_POLICY.contains("unsafe"));
+        assert_eq!(directive("worker-src"), ["'self'"]);
         assert_eq!(UI_CONTENT_POLICY.matches("https:").count(), 1);
         assert!(!UI_CONTENT_POLICY.contains("http:"));
         assert!(UI_CONTENT_POLICY.contains("img-src 'self' data: blob:;"));
@@ -775,6 +812,11 @@ mod tests {
             crate::middleware::security_headers::PERMISSIONS_POLICY
         )));
         assert!(caddyfile.contains("Cross-Origin-Opener-Policy \"same-origin\""));
+        assert!(caddyfile.contains(&format!(
+            "@backend path /api/* /gateway /health {SANDBOX_ROUTE}\n"
+        )));
+        assert!(caddyfile.contains("\t?X-Frame-Options \"DENY\"\n"));
+        assert!(caddyfile.contains("\t?Permissions-Policy \""));
         assert!(caddyfile.contains("protocols tls1.3"));
         assert!(caddyfile.contains("Strict-Transport-Security \"max-age=31536000\""));
         assert!(caddyfile.contains("redir https://{host}{uri} 308"));

@@ -149,6 +149,7 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | POST | `/admin/backup`, `/admin/purge` | oui | administrateur de l’instance |
 | GET | `/metrics` | jeton | `Authorization: Bearer` avec `RCORD_METRICS_TOKEN` ou le jeton de session d’un administrateur de l’instance, boucle locale comprise depuis J15 |
 | GET | `/health` | non | |
+| GET | `/plugin-sandbox` | non | document fixe du bac à sable des plugins JavaScript (J59-HS-b) : mêmes octets pour tous, aucune donnée de compte ; CSP `default-src 'none'` … `frame-ancestors 'self'; sandbox allow-scripts`, `X-Frame-Options: SAMEORIGIN`, `Permissions-Policy` qui refuse tout, `Cache-Control: no-cache` ; `POST` répond 405 (test e2e) ; soumise, comme les autres routes hors `/health`, au seau à jetons par adresse IP et à la règle HTTPS hors boucle locale |
 
 Mots de passe : Argon2id. Jetons de session : 32 octets aléatoires en hexadécimal, rendus une seule fois au client ; la base n’en garde que l’empreinte SHA-256 (`sessions.token_hash`, depuis la migration `0012`).
 

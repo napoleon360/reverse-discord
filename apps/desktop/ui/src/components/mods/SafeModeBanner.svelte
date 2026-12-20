@@ -6,13 +6,16 @@
   import { modsTab } from "../../lib/mods/modsTab";
   import { loadPacks, packState, removePack } from "../../lib/mods/soundPacks";
   import { reloadPacks } from "../../lib/mods/packLink";
+  import { deletePlugin, loadPlugins, pluginsState } from "../../lib/plugins/pluginStore";
   import { app } from "../../lib/store";
   import { loadStudio, resumeCustomCss, saveThemes, studio } from "../../lib/themeStudio";
   import Icon from "../Icon.svelte";
 
   const COLLAPSED_KEY = "rcord.safeBanner.collapsed";
 
-  type Mod = { key: string; kind: "theme" | "pack"; id: string; name: string };
+  type Mod = { key: string; kind: "theme" | "pack" | "plugin"; id: string; name: string };
+
+  const KIND_TEXT: Readonly<Record<Mod["kind"], string>> = { theme: "Thème", pack: "Pack de sons", plugin: "Plugin" };
 
   let choice = $state(readCollapsed());
   let confirmKey = $state<string | null>(null);
@@ -24,6 +27,9 @@
     ...orderedPacks($packState.stack, $packState.packs)
       .filter((row) => row.entry.enabled)
       .map((row) => ({ key: `pack:${row.pack.id}`, kind: "pack" as const, id: row.pack.id, name: row.pack.name })),
+    ...$pluginsState.plugins
+      .filter((plugin) => plugin.status === "active")
+      .map((plugin) => ({ key: `plugin:${plugin.id}`, kind: "plugin" as const, id: plugin.id, name: plugin.name })),
   ]);
 
   const collapsed = $derived(choice ?? mods.length === 0);
@@ -31,6 +37,7 @@
   onMount(() => {
     void loadStudio().catch(() => undefined);
     void loadPacks(true);
+    void loadPlugins(true);
   });
 
   function readCollapsed(): boolean | null {
@@ -60,6 +67,8 @@
     try {
       if (mod.kind === "theme") {
         await saveThemes(removeTheme($studio.themes, mod.id));
+      } else if (mod.kind === "plugin") {
+        await deletePlugin(mod.id);
       } else {
         await removePack(mod.id);
       }
@@ -108,8 +117,8 @@
         </button>
       </div>
       <p class="text">
-        Thèmes, CSS personnalisé, image de fond et packs de sons sont coupés. Si l'un d'eux a rendu rcord illisible ou
-        bruyant, supprimez-le ici, puis quittez le mode sans échec.
+        Thèmes, CSS personnalisé, image de fond, packs de sons et plugins sont coupés. Si l'un d'eux a rendu rcord
+        illisible, bruyant ou lent, supprimez-le ici, puis quittez le mode sans échec.
       </p>
       {#if mods.length === 0}
         <p class="text muted" data-testid="safe-mode-banner-empty">Aucun mod n'était actif.</p>
@@ -117,7 +126,7 @@
         <ul class="mods" aria-label="Mods actifs avant le mode sans échec">
           {#each mods as mod (mod.key)}
             <li data-testid="safe-mode-banner-mod" data-mod-kind={mod.kind}>
-              <span class="kind">{mod.kind === "theme" ? "Thème" : "Pack de sons"}</span>
+              <span class="kind">{KIND_TEXT[mod.kind]}</span>
               <span class="name">{mod.name}</span>
               {#if confirmKey === mod.key}
                 <button type="button" class="button-danger ui-compact" disabled={busy} data-testid="safe-mode-banner-remove-confirm" onclick={() => void remove(mod)}>Confirmer</button>

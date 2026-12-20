@@ -183,10 +183,14 @@
   >
     <Icon name={channelMuted ? "bell-off" : "bell"} size={18} />
   </button>
+  <span class="plugin-slot" data-plugin-slot="toolbar"></span>
   <InboxButton />
 </header>
 
 <style>
+  .plugin-slot {
+    display: contents;
+  }
   .chat-header {
     position: relative;
     z-index: 3;

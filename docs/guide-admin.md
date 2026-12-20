@@ -258,13 +258,13 @@ Le service lance `tailscale cert --cert-file /etc/caddy/tls/rcord.crt --key-file
 - deux variantes TLS en extraits (`tls_acme`, `tls_tailscale`), choisies par `install-pi.sh` d’après `RCORD_TLS_MODE`, TLS 1.3 seulement dans les deux cas ;
 - un bloc `http://<nom>` qui redirige tout vers `https://` (308) ;
 - certificat Let’s Encrypt automatique (mode `acme`) ou fichiers de `tailscale cert` (mode `tailscale`), HTTP/3, compression zstd et gzip ;
-- en-têtes : HSTS (`max-age=31536000`), `nosniff`, `no-referrer`, `X-Frame-Options: DENY`, sans en-tête `Server` ;
+- en-têtes : HSTS (`max-age=31536000`), `nosniff`, `no-referrer`, sans en-tête `Server` ; `X-Frame-Options: DENY` et `Permissions-Policy` ne sont posés que si la réponse n’en a pas déjà (`?`), pour que `/plugin-sandbox` garde `SAMEORIGIN` et sa propre liste ;
 - `/metrics` et `/metrics/*` répondent 404 ;
-- `/api/*`, `/gateway` et `/health` vont à `127.0.0.1:8080` ;
+- `/api/*`, `/gateway`, `/health` et, depuis J59-HS-b, `/plugin-sandbox` (document du bac à sable des plugins JavaScript, avec sa propre CSP fermée) vont à `127.0.0.1:8080` ;
 - depuis J59a, le corps d’un morceau d’envoi fragmenté (`PUT /api/v1/uploads/sessions/{id}/chunks/{index}`) est borné à 6 Mo par `request_body` (le serveur refuse lui-même au-delà de 5 Mio et 64 Kio) ; Caddy ne fixe par défaut aucun délai de lecture du corps ni d’écriture (seulement 1 minute pour les en-têtes et 5 minutes d’inactivité), si bien qu’un morceau lent n’est pas coupé par le mandataire, et `reverse_proxy` transmet le corps en flux sans le mettre en mémoire (relu, non exécuté : Caddy n’a pas été lancé sur ce poste) ;
-- le reste sert l’interface (`/opt/rcord/ui`, ou `RCORD_UI_DIR`) avec sa CSP, identique à celle que `rcord-server` pose quand il sert l’interface lui-même (un test le vérifie) : `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.youtube-nocookie.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`.
+- le reste sert l’interface (`/opt/rcord/ui`, ou `RCORD_UI_DIR`) avec sa CSP, identique à celle que `rcord-server` pose quand il sert l’interface lui-même (un test le vérifie) : `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.youtube-nocookie.com 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`.
 
-Depuis J15, `img-src` n’admet plus `https:` : l’interface ne charge plus aucune image d’un autre site (une image tierce révélerait l’adresse IP des membres à ce site). Depuis J18, les aperçus de liens ont une miniature, mais elle est téléchargée et ré-encodée par le serveur puis servie par lui (`/api/v1/embeds/thumb/…`) : `img-src` reste `'self' data: blob:`. Seul `frame-src https://www.youtube-nocookie.com` s’ajoute, pour le lecteur vidéo qu’un membre lance lui-même d’un clic. Les avatars, bannières et icônes ne s’envoient qu’en fichiers. L’API pose elle-même sa CSP et ses en-têtes, et HSTS derrière un proxy de confiance en HTTPS.
+Depuis J15, `img-src` n’admet plus `https:` : l’interface ne charge plus aucune image d’un autre site (une image tierce révélerait l’adresse IP des membres à ce site). Depuis J18, les aperçus de liens ont une miniature, mais elle est téléchargée et ré-encodée par le serveur puis servie par lui (`/api/v1/embeds/thumb/…`) : `img-src` reste `'self' data: blob:`. Seul `frame-src https://www.youtube-nocookie.com` s’ajoute, pour le lecteur vidéo qu’un membre lance lui-même d’un clic, puis `'self'` depuis J59-HS-b, pour le seul document `/plugin-sandbox` des plugins JavaScript isolés (CSP `default-src 'none'`, `connect-src 'none'`, `sandbox allow-scripts`, `frame-ancestors 'self'`). Les avatars, bannières et icônes ne s’envoient qu’en fichiers. L’API pose elle-même sa CSP et ses en-têtes, et HSTS derrière un proxy de confiance en HTTPS.
 
 ### 6.5 systemd
 
@@ -710,7 +710,7 @@ Après une mise à jour depuis une version antérieure : copiez le nouveau `Cadd
 curl -sI https://votre-instance.example/ | grep -i content-security-policy
 ```
 
-La ligne doit lister `frame-src https://www.youtube-nocookie.com` suivi des origines approuvées.
+La ligne doit lister `frame-src https://www.youtube-nocookie.com 'self'` suivi des origines approuvées. Depuis J59-HS-b, `curl -sI https://votre-instance.example/plugin-sandbox` doit répondre 200 avec une CSP qui commence par `default-src 'none'` et finit par `sandbox allow-scripts` ; une réponse 404 ou la CSP de l’interface signifie que l’ancien `Caddyfile` est encore chargé, et aucun plugin JavaScript ne démarre (état « En attente » dans l’onglet des plugins).
 
 ### Mini-jeux en solo, bots d’échecs et Stockfish (J53b)
 

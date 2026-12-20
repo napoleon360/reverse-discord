@@ -185,7 +185,7 @@ Activer l’activité ou changer son adresse remet `activity_approval` à `pendi
 
 ### CSP
 
-- Web : `rcord-server` sert l’interface avec `frame-src https://www.youtube-nocookie.com` suivi des origines `https://` exactes des applications approuvées (32 au plus), recalculées à chaque approbation, révocation, changement d’adresse ou suppression d’application. Une page déjà ouverte garde l’ancienne politique : le client le détecte (`securitypolicyviolation`) et propose de recharger rcord.
+- Web : `rcord-server` sert l’interface avec `frame-src https://www.youtube-nocookie.com 'self'` (le `'self'` sert au seul bac à sable des plugins JavaScript, J59-HS-b) suivi des origines `https://` exactes des applications approuvées (32 au plus), recalculées à chaque approbation, révocation, changement d’adresse ou suppression d’application. Une page déjà ouverte garde l’ancienne politique : le client le détecte (`securitypolicyviolation`) et propose de recharger rcord.
 - Bureau (`rcord.exe`) : CSP figée à la compilation, sans origine tierce. Les applications embarquées sont réservées au client web ; les activités natives marchent partout.
 
 ### Montage

@@ -362,14 +362,19 @@ export async function checkModFile(file: File): Promise<ModCheck> {
   return checkModBytes(bytes);
 }
 
-export async function checkModBytes(bytes: Uint8Array): Promise<ModCheck> {
+export async function checkModBytes(bytes: Uint8Array, plugins = false): Promise<ModCheck> {
   const verdict = await verifyArchive(bytes, { css: cssKinds, soundIds: SOUND_ID_SET });
   if (!verdict.ok) {
     return { ok: false, message: `${MOD_ERROR_TEXT[verdict.code]} (${verdict.detail})` };
   }
   const mod = verdict.mod;
-  if (mod.manifest.class === "plugin") {
-    return { ok: false, message: "Ce fichier est un plugin JavaScript : rcord n'installe pas encore de plugins. Seuls les thèmes et les packs de sons sont acceptés." };
+  if ((mod.manifest.class === "plugin") !== plugins) {
+    return {
+      ok: false,
+      message: plugins
+        ? "Ce fichier est un thème ou un pack de sons : importez-le depuis l'onglet « Apparence et thèmes CSS » ou « Packs de sons »."
+        : "Ce fichier est un plugin JavaScript : importez-le depuis l'onglet « Plugins JavaScript (isolés) », qui affiche ses permissions avant de l'activer.",
+    };
   }
   const analysis = new Map<string, SoundAnalysis>();
   for (const sound of mod.sounds) {

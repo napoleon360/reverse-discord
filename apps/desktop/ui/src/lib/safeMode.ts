@@ -2,6 +2,7 @@ import {
   COMPILED_CSS_KEY,
   COMPILED_VERSION,
   COMPILED_VERSION_KEY,
+  PLUGINS_FLAG_KEY,
   SAFE_MODE_EVENT,
   SAFE_MODE_KEY,
   SAFE_MODE_PARAM,
@@ -115,6 +116,8 @@ button:hover .label,button:focus-visible .label{display:inline}
 .notice[hidden]{display:none}`;
 
 let sheet: CSSStyleSheet | null = null;
+let themeCss = "";
+let pluginCss = "";
 let guard: HTMLElement | null = null;
 let guardButton: HTMLButtonElement | null = null;
 let guardNotice: HTMLParagraphElement | null = null;
@@ -619,6 +622,47 @@ export function protectedZonesSuspended(): boolean {
 }
 
 export function applyCompiledCss(css: string): boolean {
+  themeCss = css;
+  if (applySheet()) {
+    return true;
+  }
+  if (pluginCss === "") {
+    return false;
+  }
+  pluginCss = "";
+  return applySheet();
+}
+
+export function themeCssBytes(): number {
+  return new TextEncoder().encode(themeCss).length;
+}
+
+export function pluginCssValid(css: string): boolean {
+  if (css.trim() === "") {
+    return true;
+  }
+  const candidate = new CSSStyleSheet();
+  try {
+    candidate.replaceSync(css);
+  } catch {
+    return false;
+  }
+  return verifySheet(candidate);
+}
+
+export function setPluginCss(css: string): boolean {
+  const previous = pluginCss;
+  pluginCss = css;
+  if (applySheet()) {
+    return true;
+  }
+  pluginCss = previous;
+  applySheet();
+  return false;
+}
+
+function applySheet(): boolean {
+  const css = [themeCss, pluginCss].filter((part) => part.trim() !== "").join("\n");
   detach();
   if (css.trim() === "" || safeModeOn()) {
     guardRoot(false);
@@ -687,8 +731,8 @@ function mountGuard(): void {
   label.className = "label";
   label.textContent = "Mode sans échec";
   button.append(mark, label);
-  button.setAttribute("aria-label", "Mode sans échec : désactiver thèmes, CSS personnalisé et packs de sons (Ctrl+Maj+F12)");
-  button.title = "Désactiver thèmes, CSS personnalisé et packs de sons (Ctrl+Maj+F12)";
+  button.setAttribute("aria-label", "Mode sans échec : désactiver thèmes, CSS personnalisé, packs de sons et plugins (Ctrl+Maj+F12)");
+  button.title = "Désactiver thèmes, CSS personnalisé, packs de sons et plugins (Ctrl+Maj+F12)";
   button.setAttribute("aria-keyshortcuts", "Control+Shift+F12");
   button.addEventListener("click", () => enterSafeMode("button"));
   wrap.append(notice, button);
@@ -759,7 +803,7 @@ export function enterSafeMode(source: "shortcut" | "button" | "settings"): void 
   detach();
   clearWallpaperStyle();
   guardRoot(false);
-  showNotice("Mode sans échec : thèmes, CSS personnalisé et packs de sons sont désactivés. Gérez-les dans Paramètres → Personnalisation CSS & Modding local.");
+  showNotice("Mode sans échec : thèmes, CSS personnalisé, packs de sons et plugins sont désactivés. Gérez-les dans Paramètres → Personnalisation CSS & Modding local.");
   window.dispatchEvent(new CustomEvent(SAFE_MODE_EVENT, { detail: { on: true, source } }));
   showSafeBanner(true);
 }
@@ -768,6 +812,9 @@ export function leaveSafeMode(): void {
   write(SAFE_MODE_KEY, null);
   window.dispatchEvent(new CustomEvent(SAFE_MODE_EVENT, { detail: { on: false, source: "settings" } }));
   showSafeBanner(false);
+  if (read(PLUGINS_FLAG_KEY) === "1") {
+    void import("./plugins/runtime").then((plugins) => plugins.bootPlugins()).catch(() => undefined);
+  }
 }
 
 export function storeCompiledCss(css: string, wallpaper: boolean): void {

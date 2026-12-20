@@ -1,0 +1,346 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { join } from "node:path";
+import { test } from "node:test";
+import { sanitizeUserCss } from "../src/lib/customTheme.ts";
+import { configureSoundEngine, playSound, preloadSounds, setPluginSoundOverrides, setSoundOverrides, soundSource, unlockAudio } from "../src/lib/audio/soundEngine.ts";
+import type { EngineBuffer, EngineEnv, EngineParam, EngineSource, SoundOverride } from "../src/lib/audio/soundEngine.ts";
+import { SOUND_MANIFEST } from "../src/lib/audio/soundManifest.ts";
+import { KNOWN_PERMISSIONS, verifyArchive } from "../src/lib/mods/modFormat.ts";
+import { PERMISSION_INFO, acceptPending, addedPermissions, freshGrant, planUpdate } from "../src/lib/plugins/permissions.ts";
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier.startsWith(".") && !/\.[a-z]+$/.test(specifier) && context.parentURL?.includes("/src/lib/")) {
+      return nextResolve(`${specifier}.ts`, context);
+    }
+    return nextResolve(specifier, context);
+  },
+});
+
+const bridge = await import("../src/lib/plugins/bridge.ts");
+const tree = await import("../src/lib/plugins/uiTree.ts");
+const install = await import("../src/lib/plugins/install.ts");
+
+const UI = join(import.meta.dirname, "..");
+const ROOT = join(UI, "..", "..", "..");
+const PLUGIN_COMPONENTS = join(UI, "src", "components", "plugins");
+const DEPS = { css: (css: string) => sanitizeUserCss(css).issues.map((issue) => issue.kind), soundIds: new Set<string>(Object.keys(SOUND_MANIFEST)) };
+const TOKEN = "a".repeat(64);
+const ALL = [...KNOWN_PERMISSIONS];
+
+function frame(kind: string, payload: string, token = TOKEN): string {
+  return `${token}${kind}${payload}`;
+}
+
+function call(method: string, params: unknown, id = 1): string {
+  return JSON.stringify({ id, method, params });
+}
+
+test("a bridge token is 256 random bits written as 64 hex digits and compared in constant shape", () => {
+  const token = bridge.newToken((bytes) => bytes.fill(0xab));
+  assert.equal(token, "ab".repeat(32));
+  assert.equal(bridge.TOKEN_BYTES * 8, 256);
+  assert.equal(bridge.tokensMatch(token, token), true);
+  assert.equal(bridge.tokensMatch(token, `${token.slice(0, -1)}c`), false);
+  assert.equal(bridge.tokensMatch(token, token.slice(0, 10)), false);
+});
+
+test("a frame is read only from the plugin iframe, with the opaque origin, the token and a string payload", () => {
+  const good = frame("m", '{"ready":1}');
+  assert.deepEqual(bridge.readFrame(good, TOKEN, "null", true), { ok: true, frame: { kind: "m", payload: '{"ready":1}' } });
+  assert.deepEqual(bridge.readFrame(good, TOKEN, "null", false), { ok: false, violation: null }, "a message from another window is ignored");
+  assert.deepEqual(bridge.readFrame(good, TOKEN, "http://127.0.0.1", true), { ok: false, violation: null }, "a non opaque origin is ignored");
+  assert.deepEqual(bridge.readFrame(frame("m", "{}", "b".repeat(64)), TOKEN, "null", true), { ok: false, violation: null }, "a forged token is ignored");
+  assert.deepEqual(bridge.readFrame({ token: TOKEN }, TOKEN, "null", true), { ok: false, violation: null }, "a structured object never reaches the parser");
+  assert.deepEqual(bridge.readFrame(frame("x", "{}"), TOKEN, "null", true), { ok: false, violation: null });
+});
+
+test("an oversized or non textual message reported by the sandbox is a watchdog violation", () => {
+  assert.deepEqual(bridge.readFrame(frame("s", ""), TOKEN, "null", true), { ok: false, violation: "size" });
+  assert.deepEqual(bridge.readFrame(frame("t", ""), TOKEN, "null", true), { ok: false, violation: "type" });
+  const ascii = "x".repeat(bridge.MESSAGE_MAX_BYTES + 1);
+  assert.deepEqual(bridge.readFrame(frame("m", ascii), TOKEN, "null", true), { ok: false, violation: "size" });
+  const wide = "é".repeat(bridge.MESSAGE_MAX_BYTES / 2 + 1);
+  assert.ok(wide.length < bridge.MESSAGE_MAX_BYTES);
+  assert.deepEqual(bridge.readFrame(frame("m", wide), TOKEN, "null", true), { ok: false, violation: "size" }, "the limit counts UTF-8 bytes, not characters");
+  const exact = "x".repeat(bridge.MESSAGE_MAX_BYTES);
+  assert.equal(bridge.readFrame(frame("m", exact), TOKEN, "null", true).ok, true);
+  const crash = bridge.readFrame(frame("c", "e".repeat(500)), TOKEN, "null", true);
+  assert.ok(crash.ok && crash.frame.kind === "c" && crash.frame.payload.length === 200);
+});
+
+test("inbound calls follow a strict schema and every method needs its own permission", () => {
+  assert.deepEqual(bridge.readInbound('{"ready":1}', []), { kind: "ready" });
+  assert.deepEqual(bridge.readInbound('{"pong":7}', []), { kind: "pong", n: 7 });
+  for (const payload of ["nope", "[]", '{"id":0,"method":"storage.keys","params":null}', '{"id":1.5,"method":"storage.keys","params":null}', '{"id":1,"method":"storage.keys","params":null,"extra":1}']) {
+    const result = bridge.readInbound(payload, ALL);
+    assert.equal(result.kind, "refused", payload);
+    assert.equal(result.kind === "refused" && result.code, "schema", payload);
+  }
+  const unknown = bridge.readInbound(call("messages.send", { content: "hi" }), ALL);
+  assert.ok(unknown.kind === "refused" && unknown.code === "unknown-method");
+  for (const [method, permission] of Object.entries(bridge.METHOD_PERMISSIONS)) {
+    const denied = bridge.readInbound(call(method, null), ALL.filter((entry) => entry !== permission));
+    assert.ok(denied.kind === "refused" && denied.code === "permission", `${method} without ${permission}`);
+    assert.ok(KNOWN_PERMISSIONS.includes(permission), permission);
+  }
+  for (const permission of Object.values(bridge.EVENT_PERMISSIONS)) {
+    assert.ok(KNOWN_PERMISSIONS.includes(permission), permission);
+  }
+});
+
+test("no bridge method reaches the network, messages, keys or security settings", () => {
+  const methods = Object.keys(bridge.METHOD_PERMISSIONS);
+  assert.equal(methods.length, 18);
+  for (const method of methods) {
+    assert.doesNotMatch(method, /fetch|http|message|send|token|session|secur|password|e2ee|crypt|setting|eval|html/i, method);
+  }
+  for (const forbidden of ["messages.send", "settings.set", "keys.read", "net.fetch", "ui.setHtml"]) {
+    const result = bridge.readInbound(call(forbidden, {}), ALL);
+    assert.ok(result.kind === "refused" && result.code === "unknown-method", forbidden);
+  }
+});
+
+test("hostile parameters are refused before anything is drawn or stored", () => {
+  const refused = (method: string, params: unknown): void => {
+    const result = bridge.readInbound(call(method, params), ALL);
+    assert.ok(result.kind === "refused" && result.code === "schema", `${method} ${JSON.stringify(params).slice(0, 80)}`);
+  };
+  refused("ui.setToolbarButton", { label: "x", icon: "javascript:alert(1)", actionId: "a" });
+  refused("ui.setToolbarButton", { label: "x", icon: "bell", actionId: "a", html: "<b>" });
+  refused("ui.setPanel", { title: "t", tree: [{ type: "iframe", src: "https://evil.example" }] });
+  refused("ui.setPanel", { title: "t", tree: [{ type: "list", items: [{ type: "list", items: [{ type: "list", items: [{ type: "list", items: [] }] }] }] }] });
+  refused("ui.setPanel", { title: "t", tree: Array.from({ length: tree.TREE_NODES_MAX + 1 }, () => ({ type: "divider" })) });
+  refused("commands.register", { name: "ping", description: "" });
+  refused("commands.register", { name: "mod-", description: "" });
+  refused("commands.register", { name: "PING-MOD", description: "" });
+  refused("commands.register", { name: "help", description: "" });
+  refused("commands.reply", { invocation: "0123456789abcdef" });
+  refused("storage.set", { key: "a b", value: "x" });
+  refused("storage.set", { key: "a", value: 3 });
+  refused("sounds.override", { sound: "chat.message", file: "https://evil.example/a.ogg" });
+  refused("theme.setCss", { css: "a".repeat(bridge.CSS_MAX_BYTES + 1) });
+  refused("notify.toast", { text: 42 });
+  const ok = bridge.readInbound(call("commands.register", { name: "ping-mod", description: "Répond pong" }), ALL);
+  assert.ok(ok.kind === "call" && ok.method === "commands.register" && ok.params.name === "ping-mod");
+  assert.ok(bridge.readInbound(call("commands.register", { name: "mod-dice", description: "Lance un dé" }), ALL).kind === "call");
+});
+
+test("markup sent by a plugin stays plain text and invisible characters are stripped", () => {
+  const payload = '<img src=x onerror=alert(1)>';
+  const toast = bridge.readInbound(call("notify.toast", { text: `${payload}\u202E\u200B` }), ALL);
+  assert.ok(toast.kind === "call" && toast.method === "notify.toast");
+  assert.equal(toast.params.text, payload);
+  const panel = bridge.readInbound(call("ui.setPanel", { title: payload, tree: [{ type: "text", text: payload }, { type: "badge", text: "<script>", tone: "danger" }] }), ALL);
+  assert.ok(panel.kind === "call" && panel.method === "ui.setPanel");
+  assert.equal(panel.params.title, payload.slice(0, tree.TITLE_MAX));
+  assert.equal(tree.treeText(panel.params.tree), `${payload} <script>`);
+  for (const file of readdirSync(PLUGIN_COMPONENTS)) {
+    const source = readFileSync(join(PLUGIN_COMPONENTS, file), "utf8");
+    assert.doesNotMatch(source, /\{@html|innerHTML|outerHTML|insertAdjacentHTML/, file);
+  }
+});
+
+test("the call meter allows 30 calls per second and the toast meter 3 per 10 seconds", () => {
+  const calls = new bridge.Meter(bridge.CALLS_PER_SECOND_MAX, bridge.CALL_WINDOW_MS);
+  for (let index = 0; index < 30; index += 1) {
+    assert.equal(calls.allow(1_000), true);
+  }
+  assert.equal(calls.allow(1_500), false);
+  assert.equal(calls.allow(2_000), true);
+  const toasts = new bridge.Meter(bridge.TOASTS_MAX, bridge.TOAST_WINDOW_MS);
+  assert.deepEqual([0, 1, 2, 3].map((n) => toasts.allow(n * 1_000)), [true, true, true, false]);
+  assert.equal(toasts.allow(10_000), true);
+});
+
+test("the heartbeat flags a plugin silent for more than two seconds, but not a busy host or a hidden window", () => {
+  const beat = new bridge.Heartbeat(0);
+  let now = 0;
+  const step = (answer: boolean, visible = true): boolean => {
+    now += bridge.HEARTBEAT_MS;
+    const blocked = beat.blocked(now, visible);
+    const n = beat.ping(now);
+    if (answer) {
+      beat.pong(n, now + 5);
+    }
+    return blocked;
+  };
+  for (let index = 0; index < 10; index += 1) {
+    assert.equal(step(true), false);
+  }
+  const silent = [false, false, false, false, false, true].map(() => step(false));
+  assert.equal(silent.indexOf(true), 5, "blocked between 2 and 2.5 seconds after the first unanswered ping");
+  const lagged = new bridge.Heartbeat(0);
+  lagged.ping(0);
+  assert.equal(lagged.blocked(3_000, true), false, "a frozen host tab does not blame the plugin");
+  const hidden = new bridge.Heartbeat(0);
+  hidden.ping(0);
+  assert.equal(hidden.blocked(500, false), false);
+  assert.equal(hidden.blocked(3_000, true), false);
+});
+
+test("two crashes in a row quarantine a plugin, a crash after a stable minute restarts it", () => {
+  const first = bridge.crashVerdict({ count: 0, at: 0 }, 100_000);
+  assert.equal(first.quarantine, false);
+  assert.equal(bridge.crashVerdict(first.book, 110_000).quarantine, true);
+  assert.equal(bridge.crashVerdict(first.book, 100_000 + bridge.STABLE_AFTER_MS + 1).quarantine, false);
+});
+
+test("plugin commands use their own name space and never collide with native commands", () => {
+  assert.deepEqual(bridge.commandOf("/ping-mod   hello there "), { name: "ping-mod", args: "hello there" });
+  assert.deepEqual(bridge.commandOf("/MOD-DICE 2d6"), { name: "mod-dice", args: "2d6" });
+  for (const text of ["/ping", "/help", "/mod", "/mod-", "/-mod", "ping-mod", "/shrug-mod-x!", "/ping_mod"]) {
+    assert.equal(bridge.commandOf(text), null, text);
+  }
+});
+
+test("the sandbox address follows the shell: same origin route on the web, dedicated scheme in the desktop app", () => {
+  assert.equal(bridge.sandboxUrl({ protocol: "https:", hostname: "chat.example.org", origin: "https://chat.example.org" }), "https://chat.example.org/plugin-sandbox");
+  assert.equal(bridge.sandboxUrl({ protocol: "http:", hostname: "tauri.localhost", origin: "http://tauri.localhost" }), "http://rcord-sandbox.localhost/");
+  assert.equal(bridge.sandboxUrl({ protocol: "tauri:", hostname: "localhost", origin: "tauri://localhost" }), "rcord-sandbox://localhost/");
+  const proto = readFileSync(join(ROOT, "crates", "rcord-proto", "src", "plugins.rs"), "utf8");
+  assert.match(proto, new RegExp(`SANDBOX_ROUTE: &str = "${bridge.SANDBOX_ROUTE}"`));
+  assert.match(proto, /"http:\/\/rcord-sandbox\.localhost",\s+"rcord-sandbox:\/\/localhost"/);
+  const conf = readFileSync(join(ROOT, "apps", "desktop", "src-tauri", "tauri.conf.json"), "utf8");
+  assert.match(conf, /frame-src https:\/\/www\.youtube-nocookie\.com http:\/\/rcord-sandbox\.localhost rcord-sandbox:\/\/localhost;/);
+});
+
+test("the plugin iframe gets scripts only and no device permission", () => {
+  assert.equal(bridge.SANDBOX_ATTRIBUTE, "allow-scripts");
+  for (const policy of bridge.FRAME_PERMISSIONS.split(";")) {
+    assert.match(policy.trim(), /^[a-z-]+ 'none'$/);
+  }
+  const runtime = readFileSync(join(UI, "src", "lib", "plugins", "runtime.ts"), "utf8");
+  assert.match(runtime, /frame\.setAttribute\("sandbox", SANDBOX_ATTRIBUTE\)/);
+  assert.doesNotMatch(runtime, /allow-same-origin|srcdoc|contentDocument|\beval\(|new Function/);
+  const boot = readFileSync(join(ROOT, "crates", "rcord-proto", "src", "plugin_sandbox.js"), "utf8");
+  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "WebSocket", "EventSource", "fetch", "XMLHttpRequest", "BroadcastChannel", "Worker", "SharedWorker", "WebAssembly", "Notification", "sendBeacon"]) {
+    assert.ok(boot.includes(`"${name}"`), name);
+  }
+});
+
+test("every permission has a French description and a safety level, and the list matches the archive format", () => {
+  assert.deepEqual(Object.keys(PERMISSION_INFO).sort(), [...KNOWN_PERMISSIONS].sort());
+  for (const [permission, info] of Object.entries(PERMISSION_INFO)) {
+    assert.ok(info.title.length > 3 && info.detail.length > 10, permission);
+    assert.ok(info.level === "declarative" || info.level === "code", permission);
+  }
+  assert.equal(PERMISSION_INFO["storage:local"].level, "code");
+  assert.equal(PERMISSION_INFO["ui:toolbar-button"].level, "declarative");
+});
+
+test("an update that asks for a new permission pauses the plugin until the user agrees", () => {
+  const installed = freshGrant(["ui:toolbar-button", "commands:register"]);
+  assert.equal(installed.status, "active");
+  assert.deepEqual(installed.granted, ["ui:toolbar-button", "commands:register"]);
+  const same = planUpdate(installed, ["commands:register"]);
+  assert.equal(same.status, "active");
+  assert.deepEqual(same.granted, ["commands:register"], "a dropped permission is no longer granted");
+  assert.deepEqual(addedPermissions(installed.permissions, ["commands:register", "storage:local"]), ["storage:local"]);
+  const grown = planUpdate(installed, ["ui:toolbar-button", "commands:register", "storage:local"]);
+  assert.equal(grown.status, "paused");
+  assert.deepEqual(grown.pending, ["storage:local"]);
+  assert.ok(!grown.granted.includes("storage:local"));
+  const accepted = acceptPending(grown);
+  assert.equal(accepted.status, "active");
+  assert.deepEqual(accepted.pending, []);
+  assert.ok(accepted.granted.includes("storage:local"));
+  const quarantined = planUpdate({ ...installed, status: "quarantined", reason: "bloqué" }, ["ui:toolbar-button", "events:ui"]);
+  assert.equal(quarantined.status, "quarantined", "an update never lifts a quarantine on its own");
+  assert.equal(acceptPending(quarantined).status, "quarantined");
+});
+
+test("a script and its manifest become a canonical plugin archive, other mixes are refused", async () => {
+  const code = new TextEncoder().encode('rcord.commands.register("ping-mod", "Ping", (call) => call.reply("pong"));\n');
+  const manifest = new TextEncoder().encode(JSON.stringify({ id: "ping-plugin", name: "Ping", version: "1.0.0", author: "Test", description: "Répond pong", class: "plugin", permissions: ["commands:register"] }));
+  const bundle = await install.bundleFiles([{ name: "ping.js", bytes: code }, { name: "manifest.json", bytes: manifest }]);
+  assert.ok(bundle.ok && bundle.source === "js");
+  const verdict = await verifyArchive(bundle.archive, DEPS);
+  assert.ok(verdict.ok, verdict.ok ? "" : verdict.code);
+  assert.equal(verdict.mod.manifest.class, "plugin");
+  assert.equal(verdict.mod.code, new TextDecoder().decode(code));
+  assert.deepEqual(verdict.mod.manifest.permissions, ["commands:register"]);
+  const theme = new TextEncoder().encode(JSON.stringify({ id: "t", name: "T", version: "1.0.0", author: "a", class: "theme" }));
+  assert.equal((await install.bundleFiles([{ name: "a.js", bytes: code }, { name: "manifest.json", bytes: theme }])).ok, false);
+  const sounds = new TextEncoder().encode(JSON.stringify({ id: "s", name: "S", version: "1.0.0", author: "a", class: "plugin", sounds: {} }));
+  assert.equal((await install.bundleFiles([{ name: "a.js", bytes: code }, { name: "manifest.json", bytes: sounds }])).ok, false);
+  const other = new TextEncoder().encode(JSON.stringify({ id: "p", name: "P", version: "1.0.0", author: "a", class: "plugin", main: "other.js" }));
+  assert.equal((await install.bundleFiles([{ name: "a.js", bytes: code }, { name: "manifest.json", bytes: other }])).ok, false);
+  assert.equal((await install.bundleFiles([{ name: "a.js", bytes: code }])).ok, false);
+  assert.equal((await install.bundleFiles([{ name: "a.js", bytes: code }, { name: "manifest.json", bytes: manifest }, { name: "b.js", bytes: code }])).ok, false);
+  const unknown = new TextEncoder().encode(JSON.stringify({ id: "probe-plugin", name: "Sonde", version: "1.0.0", author: "Test", description: "", class: "plugin", permissions: ["messages:read"] }));
+  const built = await install.bundleFiles([{ name: "a.js", bytes: code }, { name: "manifest.json", bytes: unknown }]);
+  assert.ok(built.ok);
+  const refused = await verifyArchive(built.archive, DEPS);
+  assert.equal(refused.ok ? "ok" : refused.code, "permission-unknown");
+});
+
+type Fake = { started: string[] };
+
+function param(): EngineParam {
+  return { value: 1, setValueAtTime: () => undefined, linearRampToValueAtTime: () => undefined, cancelScheduledValues: () => undefined } as unknown as EngineParam;
+}
+
+function fakeEngine(): Fake {
+  const state: Fake = { started: [] };
+  const audio = {
+    state: "running",
+    currentTime: 0,
+    destination: {},
+    resume: async () => undefined,
+    createGain: () => ({ gain: param(), connect: () => undefined, disconnect: () => undefined }),
+    createBiquadFilter: () => ({ type: "lowpass" as BiquadFilterType, frequency: param(), connect: () => undefined, disconnect: () => undefined }),
+    createBufferSource: (): EngineSource => {
+      const node: EngineSource = {
+        buffer: null,
+        onended: null,
+        connect: () => undefined,
+        disconnect: () => undefined,
+        start: () => {
+          state.started.push((node.buffer as EngineBuffer & { url: string }).url);
+        },
+        stop: () => undefined,
+      };
+      return node;
+    },
+    decodeAudioData: async (data: ArrayBuffer): Promise<EngineBuffer> => ({ duration: 0.4, url: new TextDecoder().decode(data) }) as EngineBuffer,
+  };
+  const env: EngineEnv = {
+    createContext: () => audio as never,
+    fetchBytes: async (url: string) => new TextEncoder().encode(url).buffer as ArrayBuffer,
+    canPlayWebm: () => true,
+    now: () => 9_000_000,
+    setTimer: () => 0,
+    clearTimer: () => undefined,
+    listen: () => () => undefined,
+  };
+  configureSoundEngine(env);
+  return state;
+}
+
+function override(name: string, packId: string): SoundOverride {
+  return { packId, bytes: new TextEncoder().encode(`pack:${name}`).buffer as ArrayBuffer, shape: () => undefined };
+}
+
+async function settle(): Promise<void> {
+  for (let round = 0; round < 8; round += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+test("a plugin sound sits above sound packs and goes away with the plugin", async () => {
+  const engine = fakeEngine();
+  unlockAudio();
+  setSoundOverrides(new Map([["chat.message", override("pack", "p1")], ["voice.mute", override("pack-mute", "p1")]]));
+  setPluginSoundOverrides(new Map([["chat.message", override("plugin", "plugin:ping:ding.ogg")]]));
+  preloadSounds(["chat.message", "voice.mute"]);
+  await settle();
+  assert.equal(playSound("chat.message", 0.5), true);
+  assert.equal(playSound("voice.mute", 0.5), true);
+  assert.deepEqual(engine.started, ["pack:plugin", "pack:pack-mute"]);
+  setPluginSoundOverrides(new Map());
+  setSoundOverrides(new Map());
+  assert.equal(soundSource("chat.message"), "native");
+});

@@ -9,6 +9,7 @@ mod passkeys;
 mod pip;
 #[cfg(test)]
 mod release_tests;
+mod sandbox;
 mod shortcuts;
 mod streaming;
 mod tray;
@@ -120,6 +121,9 @@ pub fn run() {
                 .with_handler(shortcuts::dispatch)
                 .build(),
         )
+        .register_uri_scheme_protocol(rcord_proto::plugins::SANDBOX_SCHEME, |_, request| {
+            sandbox::respond(&request)
+        })
         .manage(shortcuts::Shortcuts::default())
         .manage(capture::NativeCapture::default())
         .manage(activity::ActivityWatcher::default())

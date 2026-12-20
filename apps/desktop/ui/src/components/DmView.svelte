@@ -585,6 +585,7 @@
         <li class="muted empty">Aucune conversation pour l'instant.</li>
       {/each}
     </ul>
+    <div class="plugin-slot" data-plugin-slot="sidebar"></div>
   </nav>
 
   <section class="main">
@@ -640,6 +641,7 @@
             </button>
           {/each}
         </div>
+        <span class="plugin-slot" data-plugin-slot="toolbar"></span>
         <InboxButton />
       </header>
 
@@ -778,6 +780,9 @@
 </div>
 
 <style>
+  .plugin-slot {
+    display: contents;
+  }
   .home {
     display: grid;
     grid-template-columns: var(--sidebar-width) minmax(0, 1fr);

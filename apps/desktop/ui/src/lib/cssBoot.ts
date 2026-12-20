@@ -5,6 +5,7 @@ export const SAFE_MODE_KEY = "rcord.customCss.safe";
 export const SAFE_MODE_PARAM = "safemode";
 export const WALLPAPER_FLAG_KEY = "rcord.customCss.wallpaper";
 export const SAFE_MODE_EVENT = "rcord:safe-mode";
+export const PLUGINS_FLAG_KEY = "rcord.plugins.on";
 
 function read(key: string): string | null {
   try {
@@ -42,6 +43,9 @@ export function bootCustomCss(): Promise<void> | null {
   if (read(SAFE_MODE_KEY) === "1") {
     void import("./safeMode").then((safe) => safe.showSafeBanner(true)).catch(() => undefined);
     return null;
+  }
+  if (read(PLUGINS_FLAG_KEY) === "1") {
+    void import("./plugins/runtime").then((plugins) => plugins.bootPlugins()).catch(() => undefined);
   }
   if (read(WALLPAPER_FLAG_KEY) === "1") {
     void import("./themeStudio").then((studio) => studio.restoreWallpaper()).catch(() => undefined);

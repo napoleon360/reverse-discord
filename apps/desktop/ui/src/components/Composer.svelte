@@ -1154,6 +1154,7 @@
     {/await}
   {/if}
 
+  <div class="plugin-slot" data-plugin-slot="replies" data-conversation={nativeContext().channelId ?? nativeContext().dmId ?? ""}></div>
   {#if notice}
     <p class="notice" role="alert" data-testid="composer-notice">{notice}</p>
   {/if}
@@ -1560,6 +1561,9 @@
 </form>
 
 <style>
+  .plugin-slot {
+    display: contents;
+  }
   .composer {
     position: relative;
     display: flex;

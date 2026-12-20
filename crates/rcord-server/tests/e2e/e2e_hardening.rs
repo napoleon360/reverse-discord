@@ -3,6 +3,10 @@ use crate::common;
 use futures_util::{SinkExt, StreamExt};
 use rcord_db::Db;
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
+use rcord_proto::plugins::{
+    sandbox_document, sandbox_policy, SANDBOX_PERMISSIONS_POLICY, SANDBOX_ROUTE,
+    SANDBOX_WEB_ANCESTORS,
+};
 use rcord_server::app::UI_CONTENT_POLICY;
 use rcord_server::auth::totp::{base32_decode, code_for_step, step_of};
 use rcord_server::auth::vault::{TotpVault, SEALED_PREFIX};
@@ -674,6 +678,85 @@ async fn the_served_interface_ships_its_manifest_worker_and_icons() {
         .starts_with("text/html"));
     assert!(String::from_utf8_lossy(&body).contains("rcord-api"));
     server.cleanup().await;
+    let _ = std::fs::remove_dir_all(&interface);
+}
+
+#[tokio::test]
+async fn the_plugin_sandbox_is_served_with_its_own_closed_policy_beside_the_interface() {
+    let interface = scratch("sandbox");
+    std::fs::create_dir_all(&interface).expect("interface directory");
+    std::fs::write(
+        interface.join("index.html"),
+        "<!doctype html><html><head></head><body></body></html>",
+    )
+    .expect("index");
+    for ui_dir in [None, Some(interface.clone())] {
+        let served = ui_dir.is_some();
+        let server = spawn_server(
+            "sandbox",
+            "",
+            HttpPolicy {
+                ui_dir,
+                ..HttpPolicy::default()
+            },
+        )
+        .await;
+        let response = server
+            .client
+            .get(format!("{}{SANDBOX_ROUTE}", server.http))
+            .send()
+            .await
+            .expect("sandbox request");
+        assert_eq!(response.status(), StatusCode::OK, "{served}");
+        let headers = response.headers().clone();
+        assert_eq!(
+            headers[CONTENT_SECURITY_POLICY],
+            sandbox_policy(SANDBOX_WEB_ANCESTORS).as_str()
+        );
+        assert_eq!(headers.get_all(CONTENT_SECURITY_POLICY).iter().count(), 1);
+        assert_eq!(headers["x-frame-options"], "SAMEORIGIN");
+        assert_eq!(headers["permissions-policy"], SANDBOX_PERMISSIONS_POLICY);
+        assert_eq!(headers[CONTENT_TYPE], "text/html; charset=utf-8");
+        assert_eq!(headers[CACHE_CONTROL], "no-cache");
+        assert_eq!(headers["x-content-type-options"], "nosniff");
+        assert!(headers.get("set-cookie").is_none());
+        let body = response.text().await.expect("sandbox body");
+        assert_eq!(body, sandbox_document());
+        let refused = server
+            .client
+            .post(format!("{}{SANDBOX_ROUTE}", server.http))
+            .send()
+            .await
+            .expect("sandbox post");
+        assert_eq!(refused.status(), StatusCode::METHOD_NOT_ALLOWED);
+        let nested = server
+            .client
+            .get(format!("{}{SANDBOX_ROUTE}/other", server.http))
+            .send()
+            .await
+            .expect("nested request");
+        assert_ne!(
+            nested
+                .headers()
+                .get(CONTENT_SECURITY_POLICY)
+                .map(|value| value.as_bytes()),
+            Some(sandbox_policy(SANDBOX_WEB_ANCESTORS).as_bytes())
+        );
+        if served {
+            let page = server
+                .client
+                .get(format!("{}/", server.http))
+                .send()
+                .await
+                .expect("interface request");
+            assert_eq!(page.headers()[CONTENT_SECURITY_POLICY], UI_CONTENT_POLICY);
+            assert!(
+                UI_CONTENT_POLICY.contains("frame-src https://www.youtube-nocookie.com 'self';")
+            );
+            assert_eq!(page.headers()["x-frame-options"], "DENY");
+        }
+        server.cleanup().await;
+    }
     let _ = std::fs::remove_dir_all(&interface);
 }
 

@@ -17,6 +17,8 @@
   import { NATIVE_ORIGIN, findNative, keptBinding, nativeSuggestions } from "../lib/natives";
   import type { NativeBinding, NativeCommand } from "../lib/natives";
   import { commandLists, commandsFor, pendingInteractions, suggestChoices } from "../lib/slashCommands";
+  import { pluginCommands } from "../lib/plugins/surfaces";
+  import type { PluginCommand } from "../lib/plugins/surfaces";
   import Icon from "./Icon.svelte";
 
   type Props = {
@@ -30,6 +32,7 @@
   type Entry =
     | { kind: "app"; key: string; command: AvailableCommand }
     | { kind: "native"; key: string; command: NativeCommand }
+    | { kind: "plugin"; key: string; command: PluginCommand }
     | { kind: "branch"; key: string; command: AvailableCommand; option: CommandOption }
     | { kind: "choice"; key: string; focused: FocusedOption; choice: CommandChoice };
 
@@ -95,7 +98,14 @@
       key: `native:${command.name}`,
       command,
     }));
-    const names = [...own, ...apps];
+    const typedName = /^\/([A-Za-z0-9-]{0,32})$/.exec(content)?.[1]?.toLowerCase();
+    const local: Entry[] =
+      typedName === undefined
+        ? []
+        : $pluginCommands
+            .filter((command) => command.name.startsWith(typedName))
+            .map((command) => ({ kind: "plugin", key: `plugin:${command.name}`, command }));
+    const names = [...own, ...local, ...apps];
     if (names.length > 0 || typed === null) {
       return names.slice(0, MENU_LIMIT);
     }
@@ -146,6 +156,8 @@
     selected = 0;
     if (entry.kind === "native") {
       onpick(`/${entry.command.name} `, { kind: "native", name: entry.command.name });
+    } else if (entry.kind === "plugin") {
+      onpick(`/${entry.command.name} `, null);
     } else if (entry.kind === "branch") {
       onpick(branchInsert(content, entry.option), { kind: "app", name: entry.command.name, commandId: entry.command.id });
     } else if (entry.kind === "choice") {
@@ -193,7 +205,9 @@
             ? `slash-command-${entry.command.name}`
             : entry.kind === "native"
               ? `slash-native-${entry.command.name}`
-              : entry.kind === "branch"
+              : entry.kind === "plugin"
+                ? `slash-plugin-${entry.command.name}`
+                : entry.kind === "branch"
                 ? `slash-branch-${entry.option.name}`
                 : `slash-choice-${String(entry.choice.value)}`}
           onmousedown={(event) => event.preventDefault()}
@@ -219,6 +233,13 @@
               <span class="line"><strong>{entry.choice.name}</strong></span>
               <span class="description">{entry.focused.option.name} : {String(entry.choice.value)}</span>
             </span>
+          {:else if entry.kind === "plugin"}
+            <span class="icon native" aria-hidden="true"><Icon name="grid" size={16} /></span>
+            <span class="main">
+              <span class="line"><strong>/{entry.command.name}</strong></span>
+              <span class="description">{entry.command.description}</span>
+            </span>
+            <span class="origin">Plugin {entry.command.pluginName}</span>
           {:else if entry.kind === "app"}
             <span class="icon" aria-hidden="true">
               {#if entry.command.application_icon_url}

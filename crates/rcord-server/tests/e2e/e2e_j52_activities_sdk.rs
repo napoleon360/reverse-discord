@@ -40,6 +40,7 @@ const OP_ACTIVITY_ACTION: u64 = 15;
 const OP_ACTIVITY_STATE_PATCH: u64 = 16;
 const WHITEBOARD: &str = "rcord:whiteboard";
 const YOUTUBE: &str = "https://www.youtube-nocookie.com";
+const SANDBOX: &str = "'self'";
 const GAMES_URL: &str = "https://games.example.org/play/";
 const GAMES_ORIGIN: &str = "https://games.example.org";
 const QUIZ_URL: &str = "https://quiz.example.net/";
@@ -1824,13 +1825,17 @@ async fn the_web_content_policy_frames_only_the_origins_an_administrator_approve
     assert_eq!(status, StatusCode::OK, "{approved}");
     for page in pages {
         let policy = server.page_policy(page).await;
-        assert_eq!(frame_sources(&policy), [YOUTUBE, GAMES_ORIGIN], "{page}");
+        assert_eq!(
+            frame_sources(&policy),
+            [YOUTUBE, SANDBOX, GAMES_ORIGIN],
+            "{page}"
+        );
         assert!(!policy.contains(QUIZ_ORIGIN), "unapproved origin in {page}");
         assert_eq!(
             policy,
             UI_CONTENT_POLICY.replace(
-                &format!("frame-src {YOUTUBE};"),
-                &format!("frame-src {YOUTUBE} {GAMES_ORIGIN};")
+                &format!("frame-src {YOUTUBE} {SANDBOX};"),
+                &format!("frame-src {YOUTUBE} {SANDBOX} {GAMES_ORIGIN};")
             ),
             "{page}"
         );
@@ -1864,14 +1869,18 @@ async fn the_web_content_policy_frames_only_the_origins_an_administrator_approve
     assert_eq!(status, StatusCode::OK, "{both}");
     assert_eq!(
         frame_sources(&server.page_policy("/").await),
-        [YOUTUBE, GAMES_ORIGIN, QUIZ_ORIGIN]
+        [YOUTUBE, SANDBOX, GAMES_ORIGIN, QUIZ_ORIGIN]
     );
 
     let (status, revoked) = server.review(&admin, games, false).await;
     assert_eq!(status, StatusCode::OK, "{revoked}");
     for page in pages {
         let policy = server.page_policy(page).await;
-        assert_eq!(frame_sources(&policy), [YOUTUBE, QUIZ_ORIGIN], "{page}");
+        assert_eq!(
+            frame_sources(&policy),
+            [YOUTUBE, SANDBOX, QUIZ_ORIGIN],
+            "{page}"
+        );
         assert!(!policy.contains(GAMES_ORIGIN), "revoked origin in {page}");
     }
     let (status, refused) = server
@@ -1895,7 +1904,7 @@ async fn the_web_content_policy_frames_only_the_origins_an_administrator_approve
     assert_eq!(status, StatusCode::OK, "{resumed}");
     assert_eq!(
         frame_sources(&server.page_policy("/").await),
-        [YOUTUBE, QUIZ_ORIGIN]
+        [YOUTUBE, SANDBOX, QUIZ_ORIGIN]
     );
     let (status, disabled) = server
         .patch(

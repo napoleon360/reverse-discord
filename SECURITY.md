@@ -120,6 +120,19 @@ Référence du protocole : `docs/protocol/rest-api.md`, partie « Conversations 
 - Limite assumée : les pré-clés à usage unique ne sont pas signées. Un voleur de jeton de session peut en publier de fausses et rendre illisibles les premiers messages envoyés à cet appareil, sans pouvoir les déchiffrer (il lui manque les clés privées de l’appareil).
 - Limite assumée : un script injecté dans l’origine peut se servir des clés non extractibles tant qu’il s’exécute, sans pouvoir les exporter.
 
+## Plugins JavaScript isolés (J59-HS-b)
+
+Un plugin est du code tiers que l’utilisateur installe sur son appareil ; il est traité comme hostile. Modèle de menace et preuves : `docs/audit-securite.md`, section 5.
+
+- Jamais dans la fenêtre de rcord : une iframe `sandbox="allow-scripts"` par plugin (ni `allow-same-origin`, ni navigation du haut, ni fenêtres, formulaires, modales, téléchargements ou verrouillage du pointeur), `allow` qui refuse toutes les fonctions sensibles, `referrerpolicy="no-referrer"`. Le code tourne dans un Worker créé dans cette iframe, pour qu’une boucle infinie ne fige pas l’interface.
+- Document servi par `GET /plugin-sandbox` (web) ou le schéma `rcord-sandbox` (bureau), avec sa propre CSP : `default-src 'none'`, script par empreinte SHA-256, `worker-src blob:`, `connect-src 'none'`, `img-src`, `media-src`, `style-src`, `font-src`, `frame-src`, `object-src`, `form-action` et `base-uri` à `'none'`, `frame-ancestors` limité à rcord, `sandbox allow-scripts`. La CSP de l’interface ne gagne que `frame-src 'self'` (bureau : les deux origines fixes du schéma) ; ni `unsafe-inline` ni `unsafe-eval`.
+- Amorce durcie avant le code du plugin : `RTCPeerConnection`, `webkitRTCPeerConnection`, `RTCDataChannel`, `WebSocket`, `WebSocketStream`, `WebTransport`, `EventSource`, `fetch`, `XMLHttpRequest`, `BroadcastChannel`, `Worker`, `SharedWorker`, `WebAssembly`, `Notification`, `importScripts`, `caches`, `navigator.sendBeacon` et voisins remplacés par `undefined` non configurable, sur l’objet global et ses prototypes ; l’amorce refuse de démarrer si l’origine n’est pas opaque ou si IndexedDB ne lève pas `SecurityError`. `postMessage` est retiré du Worker : le plugin ne parle que par l’objet `rcord` gelé.
+- Pont : fenêtre émettrice, origine `null`, jeton de 256 bits tiré à chaque démarrage, schéma strict par méthode, permission accordée, 30 appels par seconde, 64 Ko par message. Aucune méthode ne lit ni n’envoie de message, ne touche une clé, une session ou un réglage de sécurité ; les surfaces sont des arbres JSON déclaratifs rendus par Svelte sans `{@html}`, toujours signés du nom du plugin.
+- Chien de garde : battement toutes les 500 ms ; iframe détruite et plugin mis en quarantaine (gardée après redémarrage) s’il ne répond plus pendant 2 s, plante deux fois de suite, dépasse 30 appels par seconde ou envoie plus de 64 Ko.
+- Consentement protégé (`data-rcord-protected`) avec permissions en français, niveau, empreinte et code lisible ; une mise à jour qui ajoute une permission suspend le plugin jusqu’à un nouvel accord. Mode sans échec : aucun plugin ne démarre.
+- Limite assumée : un plugin accordé `theme:css` passe par l’assainisseur et la clôture des zones protégées comme un thème ; il peut gêner la lecture hors des zones, comme un thème. Un plugin voit ce que ses permissions d’événements décrivent (état vocal, statut, activités, thème), jamais un message, un son ou une clé.
+- Limite assumée : le Worker partage le processus de rendu de l’onglet ; une page de Chrome qui manque de mémoire peut tomber avec lui. Le chien de garde ne borne pas la mémoire d’un plugin.
+
 ## Limites connues
 
 - Si la réponse d’un rafraîchissement se perd (coupure réseau au mauvais moment), le client présente de nouveau l’ancien jeton : le serveur y voit un vol, ferme la session et envoie une alerte. L’utilisateur se reconnecte ; c’est le prix d’une détection sans délai de grâce.
