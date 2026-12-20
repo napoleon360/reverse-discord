@@ -4176,6 +4176,7 @@ Site web `apps/site` (10 décembre 2026), rien n’ayant été publié ni essay�
    - `rcord.exe` (IndexedDB et Web Locks de WebView2), Firefox et Safari (signatures ECDSA, IndexedDB) ;
    - au bout de 7 jours d’usage, rotation de la pré-clé signée ; après plus de 20 nouvelles sessions, réapprovisionnement des pré-clés ;
    - non fait : carte d’invitation au clic et cache local d’emojis dans une conversation secrète (vue J58-fix-a plus stricte gardée) ; vérification appareil par appareil.
+   - SEC-048 reste ouvert : dans le client web, le premier bloc de code affiché charge le module commun `CodeBlock` (requête sans contenu, dont l’instant peut suivre l’arrivée d’un message déchiffré).
    - valider les seize choix J59b de la section 8.
 1. J59a : CI verte (run `50526878965` sur `e8a5337` ; audit 1 : run `50537088130` sur `251526f` ; audit 2 : run `50542589086` sur `b6fe60a`). Essais réels, rien n’ayant tourné hors de Chrome sans interface sous Windows :
    - audit : cocher Spoiler sur un gros envoi, changer de salon puis revenir, et F5 puis rechoisir le fichier, dans `rcord.exe` et Firefox ; le fichier part voilé ;
