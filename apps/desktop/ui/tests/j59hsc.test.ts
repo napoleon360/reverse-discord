@@ -244,7 +244,7 @@ test("the kill switch is armed by every module that runs a mod at startup and qu
   assert.match(source("src/lib/mods/packLink.ts"), /if \(packsInstalled\(\)\) \{\n      void import\("\.\/marketGuard"\)/);
   const safe = source("src/lib/safeMode.ts");
   assert.match(safe, /if \(css !== ""\) \{\n    armMarket\(\);/);
-  assert.doesNotMatch(safe, /MARKET_REGISTRY_KEY/, "a theme imported from a file is checked even on a device that never opened the Marketplace");
+  assert.match(safe, /function armMarket\(\): void \{\n  if \(marketArmed\) \{\n    return;\n  \}\n  marketArmed = true;\n  void import\("\.\/mods\/marketGuard"\)\.then\(\(guard\) => guard\.armMarketGuard\(\)\)\.catch\(\(\) => undefined\);\n\}/, "a theme imported from a file is checked even on a device that never opened the Marketplace");
   const guard = source("src/lib/mods/marketGuard.ts");
   assert.match(guard, /if \(event === MOD_REVOKED\)/);
   assert.match(guard, /\} else if \(event === "READY"\) \{\n    void syncNow\(\);/);
