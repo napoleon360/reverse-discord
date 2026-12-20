@@ -34,7 +34,7 @@ Fiche écrite avant l’intégration et relue ligne à ligne après. Discord n�
 
 | # | Référence | rcord | Marque |
 | --- | --- | --- | --- |
-| 3.1 | Discord : aucun contenu tiers dans l’interface | zones protégées `data-rcord-protected` (connexion, sudo, passkeys, code QR, conversations secrètes, consentement, bandeau) que le CSS ne peut ni viser, ni masquer, ni recouvrir ; depuis l’audit 1, toute règle de thème est en plus tenue hors de ces zones et de leurs descendants (`fenceSelector`), un sélecteur de classe interne compris | adapté à rcord : un thème tiers ne doit jamais imiter un écran de connexion |
+| 3.1 | Discord : aucun contenu tiers dans l’interface | zones protégées `data-rcord-protected` (connexion, sudo, passkeys, code QR, conversations secrètes, consentement, bandeau) que le CSS ne peut ni viser, ni masquer, ni recouvrir ; depuis l’audit 1, toute règle de thème est en plus tenue hors de ces zones et de leurs descendants (`fenceSelector`), un sélecteur de classe interne compris ; depuis l’audit 2, aussi hors de leurs ancêtres tant qu’elles sont affichées, avec les déclarations directes de `@scope`, les `@property`, les `@font-face` des familles de rcord et les `@keyframes` du thème neutralisées | adapté à rcord : un thème tiers ne doit jamais imiter un écran de connexion |
 | 3.2 | Discord : redémarrer, réinstaller | `?safemode=1`, Ctrl+Maj+F12, bouton de garde, « Redémarrer en mode sans échec » dans Avancé et l’écran de modding | adapté à rcord |
 | 3.3 | Discord : aucune | bandeau protégé du mode sans échec : liste des thèmes et packs actifs, suppression en deux temps, « Gérer les mods », « Quitter le mode sans échec » | adapté à rcord |
 
