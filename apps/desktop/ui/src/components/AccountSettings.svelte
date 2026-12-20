@@ -18,6 +18,7 @@
   import SecuritySettings from "./SecuritySettings.svelte";
   import ServerSettings from "./ServerSettings.svelte";
   import SettingsShell from "./SettingsShell.svelte";
+  import { modsTab, tabForAnchor } from "../lib/mods/modsTab";
   import RcordSwitch from "./RcordSwitch.svelte";
 
   type Props = {
@@ -125,6 +126,10 @@
 
   function goTo(next: string, anchor: string | null): void {
     section = sectionFor(next, CONTEXT);
+    const tab = section === "custom-css" ? tabForAnchor(anchor) : null;
+    if (tab !== null) {
+      modsTab.set(tab);
+    }
     if (anchor !== null) {
       requestAnimationFrame(() => reveal(anchor, ANCHOR_ATTEMPTS));
     }
@@ -504,7 +509,7 @@
       {#await loadVoice()}
         {@render loading()}
       {:then loaded}
-        <loaded.default />
+        <loaded.default ongo={(next: "custom-css", anchor: string) => goTo(next, anchor)} />
       {:catch}
         {@render failed()}
       {/await}

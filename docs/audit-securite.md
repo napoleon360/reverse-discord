@@ -1012,3 +1012,26 @@ Contrôles examinés dans le code sans faille exploitable trouvée (référence 
   - WebAuthn vérifié en Rust (ES256, EdDSA, RS256 de 2 048 bits au moins ; `none` et `packed`), RP ID et origines tirés de `RCORD_PUBLIC_URL`, UP et UV exigés, défi de 5 min lié à l’utilisateur et à la session, compteur de clonage ; `login/finish` et `qr/approve` appliquent les refus de `/auth/login` ;
   - dans `rcord.exe`, `webauthn.dll` ne reçoit qu’un RP ID qui couvre l’hôte du serveur connecté et une origine du même hôte en HTTPS (`passkey_bridge.rs`, testé) ;
   - QR Code : `qr_token` et `poll_secret` de 256 bits gardés en empreinte, `poll_secret` jamais dans le QR Code, session créée à l’approbation, gardée en mémoire 60 s et rendue une seule fois, révoquée si personne ne la relève ; avertissement contre l’hameçonnage et alerte de sécurité.
+
+## 4. Modding : modèle de menace (J59-HS-a, 20 décembre 2026)
+
+Un mod `.rcordmod` est un fichier venu d’un inconnu, installé d’un clic. J59-HS-a n’accepte que des mods déclaratifs (thèmes CSS et packs de sons) ; aucun mod n’est envoyé au serveur ni exécuté. Les plugins JavaScript (classe `plugin`) sont refusés à l’installation jusqu’à J59-HS-b, qui devra étendre ce modèle.
+
+**Actifs protégés** : identifiants et mots de passe, confirmation sudo, passkeys, code QR de connexion, texte des conversations secrètes, décision de consentement, accès au mode sans échec ; disponibilité du client ; oreilles de l’utilisateur.
+
+**Attaquants** : auteur d’un mod piégé partagé sur un forum ; archive fabriquée pour faire diverger le client et le serveur ou épuiser la mémoire.
+
+| Menace | Garde | Preuve |
+| --- | --- | --- |
+| Zip Slip, chemins absolus, barres obliques inverses, liens symboliques, archives imbriquées, doublons à la casse près | refus par `path_issue`, attributs externes, extensions et octets magiques (`crates/rcord-mods/src/lib.rs`, `src/lib/mods/modFormat.ts`) | `zip_slip_paths_are_refused`, `symlinks_nested_archives_and_duplicates_are_refused`, test « Zip Slip, symlinks, nested archives and zip bombs are refused with a French reason » |
+| Bombe de décompression, ZIP64, flux deflate tronqué ou suivi d’octets cachés, entrées non contiguës | 100 entrées, ratio 20:1 par entrée et global, 15 Mo décompressés, sous-ensemble ZIP strict, inflate strict des deux côtés (`inflate_strict`, `inflateStrict`) | `zip_bombs_and_unsupported_archives_are_refused`, vecteurs `deflate-trailing-data`, test « the strict inflater … » |
+| Divergence client et serveur (un fichier accepté d’un côté, refusé de l’autre) | même verdict sur 46 archives et 58 feuilles partagées (`docs/protocol/rcordmod-vectors.json`, régénérées par `scripts/rcordmod-vectors.mjs`) | `shared_vectors_match_the_client_verdicts`, `shared_css_vectors_match_the_client_sanitizer`, test « every shared .rcordmod vector gets the same verdict from the client validator » |
+| Fichier déguisé en son (HTML, image, exécutable) ou son trop long | conteneur lu dans les octets (Ogg Opus et Vorbis, WebM, MP4/M4A, MP3/ID3, WAV), durée lue puis décodage réel dans le client, 1 Mo et 10 s (2 Mo et 15 s pour `call.incoming`) | `fake_audio_and_overlong_sounds_are_refused`, scénario Chrome (PNG et son de 11 s refusés) |
+| Faux écran de connexion, sudo ou consentement par un thème | attribut `data-rcord-protected` ; tout sélecteur, propriété ou valeur qui le nomme est refusé ; `z-index` au-delà de 2 000 000 000 réservé (`RESERVED_Z_INDEX`, jeton `--rcord-protected-z` inaltérable) | `protected_zones_and_reserved_z_index_are_refused`, test « protected zones and the reserved z-index range … » |
+| Masquage ou recouvrement d’une zone protégée sans la nommer (`.auth { opacity: 0 }`, calque fixe, calque `pointer-events: none`, zone rendue inerte, masquage différé par animation ou au focus) | garde d’exécution de `src/lib/safeMode.ts` : comparaison avec et sans la feuille, cinq points testés, feuille sondée sans `pointer-events`, animations, nouvelle vérification chaque seconde et à chaque focus ; la feuille est suspendue | scénario Chrome : six cas rouges suspendus, un thème inoffensif conservé |
+| Son assourdissant | limiteur −1 dBTP (crête vraie ×4) avant les volumes, égalisation de sonie optionnelle | test « the limiter keeps a full-scale square wave … », crête mesurée 0,8904 dans Chrome |
+| Mod qui rend le client inutilisable | mode sans échec par `?safemode=1`, Ctrl+Maj+F12, bouton de garde, Avancé et l’écran de modding ; bandeau protégé pour supprimer le mod | test « safe mode is reachable by ?safemode=1 … », scénario Chrome |
+| Installation à l’insu de l’utilisateur | consentement protégé : classe, auteur, permissions, tailles, empreinte SHA-256, remplacement annoncé ; aucune installation sans clic | scénario Chrome |
+| Exécution de code | aucune : classes `theme` et `soundpack` seulement, permissions interdites hors `plugin`, CSP inchangée (`media-src 'self' blob:`) | `invalid_manifests_and_permissions_are_refused` |
+
+**Risques résiduels** : un thème peut encore gêner la lecture hors des zones protégées (contraste, tailles) : le mode sans échec y répond ; la garde d’exécution vérifie une fois par seconde, si bien qu’un masquage de moins d’une seconde reste possible ; le serveur ne décode pas l’audio (validation par en-têtes seulement), ce qui suffit tant qu’aucune route n’accepte de mod.

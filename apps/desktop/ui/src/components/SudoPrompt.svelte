@@ -90,7 +90,7 @@
 
 <svelte:window onkeydowncapture={onKey} />
 
-<div class="ui-overlay sudo-layer">
+<div class="ui-overlay sudo-layer" data-rcord-protected="sudo">
   <button type="button" class="ui-backdrop" aria-label="Annuler" tabindex="-1" onclick={cancel}></button>
   <div
     class="ui-dialog sudo"

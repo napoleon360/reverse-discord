@@ -1,8 +1,19 @@
-import { COMPILED_CSS_KEY, SAFE_MODE_KEY, WALLPAPER_FLAG_KEY } from "./cssBoot";
+import {
+  COMPILED_CSS_KEY,
+  COMPILED_VERSION,
+  COMPILED_VERSION_KEY,
+  SAFE_MODE_EVENT,
+  SAFE_MODE_KEY,
+  SAFE_MODE_PARAM,
+  WALLPAPER_FLAG_KEY,
+} from "./cssBoot";
 
-export { COMPILED_CSS_KEY, SAFE_MODE_KEY, WALLPAPER_FLAG_KEY };
-export const SAFE_MODE_EVENT = "rcord:safe-mode";
+export { COMPILED_CSS_KEY, SAFE_MODE_EVENT, SAFE_MODE_KEY, WALLPAPER_FLAG_KEY };
 export const GUARD_TAG = "rcord-safe-guard";
+export const RESERVED_Z_INDEX = 2_000_000_000;
+
+const ZONE_SELECTOR = "[data-rcord-protected]";
+const PROTECTED_TEXT = /rcord-protected|rcord-safe-guard/i;
 
 const NOTICE_MS = 9000;
 const ROOT_GUARD: ReadonlyArray<[string, string]> = [
@@ -63,6 +74,14 @@ let guard: HTMLElement | null = null;
 let guardButton: HTMLButtonElement | null = null;
 let guardNotice: HTMLParagraphElement | null = null;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+let suspended: CSSStyleSheet | null = null;
+let zoneObserver: MutationObserver | null = null;
+let zoneTimer: ReturnType<typeof setTimeout> | null = null;
+let zoneTick: ReturnType<typeof setInterval> | null = null;
+let lastScan = 0;
+let probe: { source: CSSStyleSheet; sheet: CSSStyleSheet } | null = null;
+const SCAN_GAP_MS = 250;
+const TICK_MS = 1000;
 
 function read(key: string): string | null {
   try {
@@ -107,8 +126,26 @@ function rulesOf(list: CSSRuleList): CSSRule[] {
   return all;
 }
 
+function reservedStyle(style: CSSStyleDeclaration): boolean {
+  for (let index = 0; index < style.length; index += 1) {
+    const name = style.item(index);
+    if (name !== "z-index" && !name.startsWith("--")) {
+      continue;
+    }
+    for (const match of style.getPropertyValue(name).matchAll(/-?\d+(\.\d+)?(e\d+)?/gi)) {
+      if (Math.abs(Number(match[0])) >= RESERVED_Z_INDEX) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function verifySheet(candidate: CSSStyleSheet): boolean {
   for (const rule of rulesOf(candidate.cssRules)) {
+    if (rule instanceof CSSStyleRule && (PROTECTED_TEXT.test(rule.selectorText) || reservedStyle(rule.style))) {
+      return false;
+    }
     if (rule instanceof CSSImportRule || rule.cssText.trimStart().toLowerCase().startsWith("@import")) {
       return false;
     }
@@ -149,6 +186,228 @@ function detach(): void {
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter((entry) => entry !== sheet);
     sheet = null;
   }
+  suspended = null;
+  watchZones(false);
+}
+
+type ZoneLook = { visible: boolean; area: number; hits: number; opacity: number; ink: number; blocked: boolean; animated: boolean };
+
+const SAMPLES: ReadonlyArray<[number, number]> = [
+  [0.5, 0.5],
+  [0.2, 0.2],
+  [0.8, 0.2],
+  [0.2, 0.8],
+  [0.8, 0.8],
+];
+
+function alphaOf(color: string): number {
+  const match = /rgba?\(([^)]*)\)/.exec(color);
+  if (match === null) {
+    return color === "transparent" ? 0 : 1;
+  }
+  const parts = match[1].split(/[\s,/]+/).filter((part) => part !== "");
+  const alpha = parts[3];
+  if (alpha === undefined) {
+    return 1;
+  }
+  return alpha.endsWith("%") ? Number(alpha.slice(0, -1)) / 100 : Number(alpha);
+}
+
+function hiddenFilter(filter: string): boolean {
+  if (filter === "none" || filter === "") {
+    return false;
+  }
+  for (const match of filter.matchAll(/(blur|opacity|brightness|contrast)\(([^)]*)\)/g)) {
+    const amount = Number.parseFloat(match[2]);
+    if (match[1] === "blur" ? amount > 2 : amount < (match[2].endsWith("%") ? 50 : 0.5)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hitsOf(zone: HTMLElement): number {
+  const rect = zone.getBoundingClientRect();
+  const left = Math.max(rect.left, 0);
+  const top = Math.max(rect.top, 0);
+  const right = Math.min(rect.right, window.innerWidth);
+  const bottom = Math.min(rect.bottom, window.innerHeight);
+  if (right <= left || bottom <= top) {
+    return 0;
+  }
+  let hits = 0;
+  for (const [x, y] of SAMPLES) {
+    const target = document.elementFromPoint(left + (right - left) * x, top + (bottom - top) * y);
+    if (target !== null && (zone.contains(target) || target.closest(ZONE_SELECTOR) !== null || target.tagName.toLowerCase() === GUARD_TAG)) {
+      hits += 1;
+    }
+  }
+  return hits;
+}
+
+function lookAt(zone: HTMLElement): ZoneLook {
+  const rect = zone.getBoundingClientRect();
+  const own = getComputedStyle(zone);
+  let opacity = 1;
+  let animated = false;
+  let visible = rect.width > 0 && rect.height > 0 && own.visibility === "visible" && own.contentVisibility !== "hidden";
+  for (let node: Element | null = zone; node !== null && visible; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    opacity *= Number(style.opacity);
+    animated ||= style.animationName !== "none" && style.animationName !== "";
+    if (style.clipPath !== "none" || (style.mask !== "" && style.mask !== "none") || hiddenFilter(style.filter)) {
+      visible = false;
+    }
+  }
+  const width = Math.max(0, Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0));
+  const height = Math.max(0, Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0));
+  return {
+    visible,
+    area: width * height,
+    hits: hitsOf(zone),
+    opacity,
+    ink: alphaOf(own.color),
+    blocked: own.pointerEvents === "none",
+    animated,
+  };
+}
+
+function compromised(before: ZoneLook, after: ZoneLook, reach: number): boolean {
+  if (!before.visible) {
+    return false;
+  }
+  return (
+    !after.visible ||
+    after.area < before.area * 0.5 ||
+    reach < before.hits ||
+    after.opacity < before.opacity * 0.9 ||
+    (before.ink >= 0.5 && after.ink < 0.5) ||
+    (after.blocked && !before.blocked) ||
+    (after.animated && !before.animated)
+  );
+}
+
+function stripPointerEvents(list: CSSRuleList): void {
+  for (const rule of rulesOf(list)) {
+    if (rule instanceof CSSStyleRule) {
+      rule.style.removeProperty("pointer-events");
+    }
+  }
+}
+
+function probeOf(current: CSSStyleSheet): CSSStyleSheet | null {
+  if (probe !== null && probe.source === current) {
+    return probe.sheet;
+  }
+  const next = new CSSStyleSheet();
+  try {
+    next.replaceSync(Array.from(current.cssRules, (rule) => rule.cssText).join("\n"));
+    stripPointerEvents(next.cssRules);
+  } catch {
+    return null;
+  }
+  probe = { source: current, sheet: next };
+  return next;
+}
+
+function swap(from: CSSStyleSheet | null, to: CSSStyleSheet | null): void {
+  const kept = document.adoptedStyleSheets.filter((entry) => entry !== from);
+  document.adoptedStyleSheets = to === null ? kept : [...kept, to];
+}
+
+function suspend(): void {
+  if (sheet === null) {
+    return;
+  }
+  suspended = sheet;
+  document.adoptedStyleSheets = document.adoptedStyleSheets.filter((entry) => entry !== sheet);
+  guardRoot(false);
+  showNotice("CSS personnalisé suspendu : il masquait ou recouvrait une zone protégée de rcord. Il revient quand vous quittez cet écran.");
+}
+
+function resume(): void {
+  if (suspended === null || sheet !== suspended) {
+    suspended = null;
+    return;
+  }
+  const back = suspended;
+  suspended = null;
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, back];
+  guardRoot(true);
+}
+
+function scanZones(): void {
+  zoneTimer = null;
+  lastScan = performance.now();
+  const zones = Array.from(document.querySelectorAll<HTMLElement>(ZONE_SELECTOR));
+  if (suspended !== null) {
+    if (zones.length === 0) {
+      resume();
+    }
+    return;
+  }
+  const current = sheet;
+  if (current === null || zones.length === 0) {
+    return;
+  }
+  const themed = zones.map(lookAt);
+  const reachSheet = probeOf(current);
+  swap(current, reachSheet);
+  const reach = zones.map(hitsOf);
+  swap(reachSheet, null);
+  const plain = zones.map(lookAt);
+  swap(null, current);
+  if (plain.some((before, index) => compromised(before, themed[index], reach[index]))) {
+    suspend();
+  }
+}
+
+export function checkProtectedZones(): void {
+  if (zoneTimer !== null) {
+    return;
+  }
+  const wait = Math.max(0, SCAN_GAP_MS - (performance.now() - lastScan));
+  zoneTimer = setTimeout(() => requestAnimationFrame(scanZones), wait);
+}
+
+function onTick(): void {
+  if (document.visibilityState === "visible" && document.querySelector(ZONE_SELECTOR) !== null) {
+    checkProtectedZones();
+  }
+}
+
+function watchZones(on: boolean): void {
+  if (!on) {
+    zoneObserver?.disconnect();
+    zoneObserver = null;
+    if (zoneTimer !== null) {
+      clearTimeout(zoneTimer);
+      zoneTimer = null;
+    }
+    if (zoneTick !== null) {
+      clearInterval(zoneTick);
+      zoneTick = null;
+    }
+    probe = null;
+    window.removeEventListener("resize", checkProtectedZones);
+    document.removeEventListener("focusin", checkProtectedZones, true);
+    document.removeEventListener("input", checkProtectedZones, true);
+    return;
+  }
+  if (zoneObserver !== null) {
+    return;
+  }
+  zoneObserver = new MutationObserver(checkProtectedZones);
+  zoneObserver.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "open", "hidden"] });
+  zoneTick = setInterval(onTick, TICK_MS);
+  window.addEventListener("resize", checkProtectedZones);
+  document.addEventListener("focusin", checkProtectedZones, true);
+  document.addEventListener("input", checkProtectedZones, true);
+  checkProtectedZones();
+}
+
+export function protectedZonesSuspended(): boolean {
+  return suspended !== null;
 }
 
 export function applyCompiledCss(css: string): boolean {
@@ -173,6 +432,7 @@ export function applyCompiledCss(css: string): boolean {
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, next];
   guardRoot(true);
   syncGuard();
+  watchZones(true);
   return true;
 }
 
@@ -218,8 +478,8 @@ function mountGuard(): void {
   label.className = "label";
   label.textContent = "Mode sans échec";
   button.append(mark, label);
-  button.setAttribute("aria-label", "Mode sans échec : désactiver tout le CSS personnalisé (Ctrl+Maj+F12)");
-  button.title = "Désactiver tout le CSS personnalisé (Ctrl+Maj+F12)";
+  button.setAttribute("aria-label", "Mode sans échec : désactiver thèmes, CSS personnalisé et packs de sons (Ctrl+Maj+F12)");
+  button.title = "Désactiver thèmes, CSS personnalisé et packs de sons (Ctrl+Maj+F12)";
   button.setAttribute("aria-keyshortcuts", "Control+Shift+F12");
   button.addEventListener("click", () => enterSafeMode("button"));
   wrap.append(notice, button);
@@ -281,23 +541,41 @@ export function clearWallpaperStyle(): void {
   root.style.removeProperty("--rcord-wallpaper");
 }
 
+export function showSafeBanner(on: boolean): void {
+  void import("./mods/safeBanner").then((banner) => banner.syncSafeBanner(on)).catch(() => undefined);
+}
+
 export function enterSafeMode(source: "shortcut" | "button" | "settings"): void {
   write(SAFE_MODE_KEY, "1");
   detach();
   clearWallpaperStyle();
   guardRoot(false);
-  showNotice("Mode sans échec : tout le CSS personnalisé est désactivé. Réactivez-le dans Paramètres → Personnalisation CSS.");
+  showNotice("Mode sans échec : thèmes, CSS personnalisé et packs de sons sont désactivés. Gérez-les dans Paramètres → Personnalisation CSS & Modding local.");
   window.dispatchEvent(new CustomEvent(SAFE_MODE_EVENT, { detail: { on: true, source } }));
+  showSafeBanner(true);
 }
 
 export function leaveSafeMode(): void {
   write(SAFE_MODE_KEY, null);
   window.dispatchEvent(new CustomEvent(SAFE_MODE_EVENT, { detail: { on: false, source: "settings" } }));
+  showSafeBanner(false);
 }
 
 export function storeCompiledCss(css: string, wallpaper: boolean): void {
   write(COMPILED_CSS_KEY, css === "" ? null : css);
+  write(COMPILED_VERSION_KEY, css === "" ? null : COMPILED_VERSION);
   write(WALLPAPER_FLAG_KEY, wallpaper ? "1" : null);
+}
+
+export function safeModeUrl(href: string): string {
+  const url = new URL(href);
+  url.searchParams.set(SAFE_MODE_PARAM, "1");
+  return url.toString();
+}
+
+export function restartInSafeMode(): void {
+  write(SAFE_MODE_KEY, "1");
+  window.location.assign(safeModeUrl(window.location.href));
 }
 
 export function refreshGuard(): void {

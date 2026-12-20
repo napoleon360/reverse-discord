@@ -1,0 +1,14 @@
+[package]
+name = "rcord-mods"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure Rust validator of the .rcordmod archive format shared with the rcord client."
+
+[dependencies]
+miniz_oxide = "0.9"
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+base64 = "0.22"

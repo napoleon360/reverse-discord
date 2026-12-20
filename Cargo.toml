@@ -8,6 +8,7 @@ members = [
     "crates/rcord-voice",
     "crates/rcord-client-core",
     "crates/rcord-cli",
+    "crates/rcord-mods",
     "tools/loadtest",
     "apps/desktop/src-tauri",
 ]
@@ -25,6 +26,7 @@ rcord-proto = { path = "crates/rcord-proto" }
 rcord-common = { path = "crates/rcord-common" }
 rcord-db = { path = "crates/rcord-db" }
 rcord-client-core = { path = "crates/rcord-client-core" }
+rcord-mods = { path = "crates/rcord-mods" }
 
 aes-gcm = "0.11"
 anyhow = "1"

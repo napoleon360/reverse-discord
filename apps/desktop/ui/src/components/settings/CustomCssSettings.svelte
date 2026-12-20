@@ -20,7 +20,13 @@
     totalBytes,
   } from "../../lib/customTheme";
   import type { CssIssue, Density, GuidedTheme, UserTheme } from "../../lib/customTheme";
-  import { SAFE_MODE_EVENT, enterSafeMode } from "../../lib/safeMode";
+  import { reloadPacks } from "../../lib/mods/packLink";
+  import { MODS_TABS, modsTab } from "../../lib/mods/modsTab";
+  import type { ModsTab } from "../../lib/mods/modsTab";
+  import type { VerifiedMod } from "../../lib/mods/modFormat";
+  import type { PackDraft, SoundAnalysis } from "../../lib/mods/soundPacks";
+  import { SAFE_MODE_EVENT, enterSafeMode, restartInSafeMode } from "../../lib/safeMode";
+  import { app } from "../../lib/store";
   import {
     dropWallpaper,
     exportTheme,
@@ -74,6 +80,19 @@
   let wallpaperError = $state<string | null>(null);
   let wallpaperBusy = $state(false);
   let applyTimer: ReturnType<typeof setTimeout> | null = null;
+  let pending = $state<{ mod: VerifiedMod; analysis: Map<string, SoundAnalysis>; replacing: string | null } | null>(null);
+  let modBusy = $state(false);
+  let modChecking = $state(false);
+  let modError = $state<string | null>(null);
+  let modNotice = $state<string | null>(null);
+  let consentError = $state<string | null>(null);
+  let creatorDraft = $state<PackDraft | null>(null);
+  let creatorKey = $state(0);
+  let exportingId = $state<string | null>(null);
+
+  const loadPacksPanel = () => import("../mods/SoundPacksPanel.svelte");
+  const loadCreator = () => import("../mods/SoundPackCreator.svelte");
+  const loadConsent = () => import("../mods/ModConsentModal.svelte");
 
   const themes = $derived($studio.themes);
   const guided = $derived($studio.guided);
@@ -85,6 +104,167 @@
   function onSafeMode(event: Event): void {
     const detail = (event as CustomEvent<{ on: boolean }>).detail;
     markSafeMode(detail.on);
+  }
+
+  function selectTab(next: ModsTab): void {
+    modsTab.set(next);
+    modError = null;
+  }
+
+  function onTabKey(event: KeyboardEvent): void {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") {
+      return;
+    }
+    event.preventDefault();
+    const index = MODS_TABS.findIndex((tab) => tab.id === $modsTab);
+    const next = MODS_TABS[(index + (event.key === "ArrowRight" ? 1 : MODS_TABS.length - 1)) % MODS_TABS.length];
+    selectTab(next.id);
+    document.getElementById(`mods-tab-${next.id}`)?.focus();
+  }
+
+  async function resumeAll(): Promise<void> {
+    await resumeCustomCss();
+    await reloadPacks();
+  }
+
+  async function checkMod(file: File): Promise<void> {
+    if (modChecking || modBusy) {
+      return;
+    }
+    modError = null;
+    modNotice = null;
+    if (!/\.rcordmod$/i.test(file.name)) {
+      modError = `${file.name} : seuls les fichiers .rcordmod sont acceptés ici.`;
+      return;
+    }
+    modChecking = true;
+    try {
+      const packs = await import("../../lib/mods/soundPacks");
+      const check = await packs.checkModFile(file);
+      if (!check.ok) {
+        modError = `${file.name} refusé : ${check.message}`;
+        return;
+      }
+      let replacing: string | null = null;
+      if (check.mod.manifest.class === "theme") {
+        const { replacedTheme } = await import("../../lib/mods/themeMods");
+        replacing = replacedTheme(themes, check.mod.manifest.id)?.name ?? null;
+      } else {
+        await packs.loadPacks();
+        const { get } = await import("svelte/store");
+        replacing = get(packs.packState).packs.find((pack) => pack.modId === check.mod.manifest.id)?.name ?? null;
+      }
+      consentError = null;
+      pending = { mod: check.mod, analysis: check.analysis, replacing };
+    } catch {
+      modError = "La vérification du mod a échoué : rechargez la page puis réessayez.";
+    } finally {
+      modChecking = false;
+    }
+  }
+
+  async function installTheme(mod: VerifiedMod): Promise<string | null> {
+    const { replacedTheme, themeFromMod } = await import("../../lib/mods/themeMods");
+    const previous = replacedTheme(themes, mod.manifest.id);
+    const base = previous === null ? themes : removeTheme(themes, previous.id);
+    const outcome = addTheme(base, themeFromMod(mod, previous?.id ?? newThemeId(), Date.now()));
+    if (!outcome.ok) {
+      return outcome.error;
+    }
+    const placed = previous === null ? outcome.themes : moveInto(outcome.themes, themes.findIndex((theme) => theme.id === previous.id));
+    await saveThemes(placed);
+    return null;
+  }
+
+  function moveInto(list: UserTheme[], index: number): UserTheme[] {
+    const next = [...list];
+    const moved = next.pop();
+    if (moved !== undefined) {
+      next.splice(Math.max(0, index), 0, moved);
+    }
+    return next;
+  }
+
+  async function confirmMod(): Promise<void> {
+    if (pending === null || modBusy) {
+      return;
+    }
+    modBusy = true;
+    consentError = null;
+    const { mod, analysis } = pending;
+    try {
+      if (mod.manifest.class === "theme") {
+        const failure = await installTheme(mod);
+        if (failure !== null) {
+          consentError = failure;
+          return;
+        }
+        modsTab.set("appearance");
+        modNotice = `Thème « ${mod.manifest.name} » installé et activé.`;
+      } else {
+        const { installSoundPack } = await import("../../lib/mods/soundPacks");
+        const outcome = await installSoundPack(mod, analysis, "import");
+        if (!outcome.ok) {
+          consentError = outcome.error;
+          return;
+        }
+        modsTab.set("sounds");
+        modNotice = `Pack de sons « ${mod.manifest.name} » installé et activé en tête de liste.`;
+      }
+      pending = null;
+    } catch {
+      consentError = "L'installation a échoué : l'espace de stockage du navigateur est peut-être plein.";
+    } finally {
+      modBusy = false;
+    }
+  }
+
+  function pickMod(event: Event): void {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0] ?? null;
+    input.value = "";
+    if (file !== null) {
+      void checkMod(file);
+    }
+  }
+
+  async function exportThemeMod(theme: UserTheme): Promise<void> {
+    if (exportingId !== null) {
+      return;
+    }
+    exportingId = theme.id;
+    importError = null;
+    try {
+      const [{ themeArchive }, packs] = await Promise.all([import("../../lib/mods/themeMods"), import("../../lib/mods/soundPacks")]);
+      const archive = await themeArchive(theme, $app.user?.username ?? "");
+      const check = await packs.checkModBytes(archive);
+      if (!check.ok) {
+        importError = `${theme.name} ne peut pas être exporté en .rcordmod : ${check.message}`;
+        return;
+      }
+      packs.downloadArchive(archive, theme.name);
+    } catch {
+      importError = `${theme.name} : l'export en .rcordmod a échoué.`;
+    } finally {
+      exportingId = null;
+    }
+  }
+
+  function editPack(draft: PackDraft | null): void {
+    if (draft === null) {
+      modError = "Ce pack ne peut pas être modifié : un de ses sons est illisible dans la base locale.";
+      return;
+    }
+    creatorDraft = draft;
+    creatorKey += 1;
+    requestAnimationFrame(() => document.getElementById("settings-anchor-pack-creator")?.scrollIntoView({ block: "start" }));
+  }
+
+  function packSaved(message: string): void {
+    modNotice = message;
+    creatorDraft = null;
+    creatorKey += 1;
+    document.getElementById("settings-anchor-sound-packs")?.scrollIntoView({ block: "start" });
   }
 
   onMount(() => {
@@ -226,23 +406,30 @@
       <strong>{$studio.safeMode ? "Mode sans échec actif" : "Personnalisation 100 % locale"}</strong>
       <span>
         {#if $studio.safeMode}
-          Tout le CSS personnalisé, la personnalisation guidée et l'image de fond sont désactivés. Vous pouvez corriger
-          ou supprimer un thème ci-dessous sans qu'il s'applique, puis réactiver.
+          Thèmes, CSS personnalisé, personnalisation guidée, image de fond et packs de sons sont désactivés. Vous pouvez
+          corriger ou supprimer un mod ci-dessous sans qu'il s'applique, puis réactiver. rcord n'installe pas encore de
+          plugins : il n'y a rien d'autre à couper.
         {:else}
           Rien de ce qui est réglé ici n'est envoyé au serveur ni visible par les autres. Aucun JavaScript n'est jamais
-          exécuté. En cas d'écran illisible : Ctrl+Maj+F12 ou le bouton « Mode sans échec » en bas à gauche.
+          exécuté. En cas d'écran illisible : Ctrl+Maj+F12, le bouton « Mode sans échec » en bas à gauche ou l'adresse
+          ?safemode=1.
         {/if}
       </span>
     </div>
-    {#if $studio.safeMode}
-      <button type="button" class="button-primary" data-testid="safe-mode-resume" onclick={() => void resumeCustomCss()}>
-        Réactiver le CSS personnalisé
+    <div class="safety-actions">
+      {#if $studio.safeMode}
+        <button type="button" class="button-primary" data-testid="safe-mode-resume" onclick={() => void resumeAll()}>
+          Réactiver la personnalisation
+        </button>
+      {:else}
+        <button type="button" class="button-secondary" data-testid="safe-mode-enter" onclick={() => enterSafeMode("settings")}>
+          Mode sans échec
+        </button>
+      {/if}
+      <button type="button" class="button-ghost" data-testid="safe-mode-restart" onclick={restartInSafeMode}>
+        Redémarrer en mode sans échec
       </button>
-    {:else}
-      <button type="button" class="button-secondary" data-testid="safe-mode-enter" onclick={() => enterSafeMode("settings")}>
-        Mode sans échec
-      </button>
-    {/if}
+    </div>
   </section>
   {#if $studio.loaded && !$studio.safeMode && !$studio.applied && (themes.some((theme) => theme.enabled) || guidedActive(guided))}
     <p class="ui-alert danger" role="alert" data-testid="css-rejected">
@@ -251,6 +438,33 @@
     </p>
   {/if}
 
+  <div class="ui-tabs" role="tablist" aria-label="Personnalisation et modding" data-testid="mods-tabs">
+    {#each MODS_TABS as tab (tab.id)}
+      <button
+        type="button"
+        class="ui-tab"
+        role="tab"
+        id={`mods-tab-${tab.id}`}
+        aria-selected={$modsTab === tab.id}
+        aria-controls="mods-panel"
+        tabindex={$modsTab === tab.id ? 0 : -1}
+        data-testid={`mods-tab-${tab.id}`}
+        onclick={() => selectTab(tab.id)}
+        onkeydown={onTabKey}
+      >
+        {tab.label}
+      </button>
+    {/each}
+  </div>
+  {#if modNotice}
+    <p class="ui-alert success" role="status" data-testid="mod-notice">{modNotice}</p>
+  {/if}
+  {#if modError}
+    <p class="ui-alert warning" role="alert" data-testid="mod-error">{modError}</p>
+  {/if}
+
+  <div class="tab-panel" id="mods-panel" role="tabpanel" aria-labelledby={`mods-tab-${$modsTab}`}>
+  {#if $modsTab === "appearance"}
   <fieldset class="ui-section" id="settings-anchor-guided">
     <legend>Personnalisation guidée</legend>
     <div class="colors">
@@ -364,6 +578,10 @@
         Importer des fichiers .css
         <input type="file" accept=".css,text/css" multiple data-testid="css-import-input" onchange={(event) => void importFiles(event)} />
       </label>
+      <label class="button-secondary file" class:busy={modChecking}>
+        {modChecking ? "Vérification…" : "Importer un thème .rcordmod"}
+        <input type="file" accept=".rcordmod,application/zip" disabled={modChecking} data-testid="theme-mod-import" onchange={pickMod} />
+      </label>
       <button type="button" class="button-secondary" data-testid="css-new-theme" onclick={() => void createTheme()}>
         Nouveau thème
       </button>
@@ -403,7 +621,10 @@
             <button type="button" class="button-ghost ui-compact" data-testid="css-theme-edit" onclick={() => (theme.id === editingId ? closeEditor() : openEditor(theme))}>
               {theme.id === editingId ? "Fermer" : "Éditer"}
             </button>
-            <button type="button" class="button-ghost ui-compact" onclick={() => exportTheme(theme, themeFileName(theme.name))}>Exporter</button>
+            <button type="button" class="button-ghost ui-compact" onclick={() => exportTheme(theme, themeFileName(theme.name))}>Exporter .css</button>
+            <button type="button" class="button-ghost ui-compact" data-testid="theme-mod-export" disabled={exportingId !== null} onclick={() => void exportThemeMod(theme)}>
+              {exportingId === theme.id ? "Export…" : "Exporter .rcordmod"}
+            </button>
             <button type="button" class="button-ghost ui-compact danger" onclick={() => remove(theme)}>Supprimer</button>
           </li>
         {/each}
@@ -446,9 +667,46 @@
       Les thèmes surchargent les jetons --rcord-* (par exemple --rcord-bg-primary, --rcord-brand, --rcord-radius-md)
       ou n'importe quel sélecteur. Sont bloqués : @import, url() hors images intégrées data: et fragments #, les
       schémas javascript: et vbscript:, expression(), behavior, -moz-binding, les @font-face externes et les sélecteurs
-      visant des mots de passe, jetons ou codes. Plafond : 256 Ko pour tous les thèmes réunis.
+      visant des mots de passe, jetons ou codes, ainsi que toute règle qui vise une zone protégée (connexion, sudo,
+      passkeys, code QR, conversation secrète) ou un z-index de la plage réservée à rcord (2 000 000 000 et plus).
+      Plafond : 256 Ko pour tous les thèmes réunis. Un thème .rcordmod passe par les mêmes contrôles et ne peut
+      contenir que du CSS et un aperçu.
     </p>
   </fieldset>
+  {:else}
+    {#await loadPacksPanel()}
+      <p class="ui-hint" role="status">Chargement des packs de sons…</p>
+    {:then loaded}
+      <loaded.default safe={$studio.safeMode} importing={modChecking} onimport={(file: File) => void checkMod(file)} onedit={(draft: PackDraft | null) => editPack(draft)} />
+    {:catch}
+      <p class="ui-alert warning" role="status" data-testid="lazy-offline">Packs de sons indisponibles hors ligne : reconnectez-vous puis réessayez.</p>
+    {/await}
+    {#await loadCreator()}
+      <p class="ui-hint" role="status">Chargement du créateur de packs…</p>
+    {:then loaded}
+      {#key creatorKey}
+        <loaded.default initial={creatorDraft} onsaved={packSaved} />
+      {/key}
+    {:catch}
+      <p class="ui-alert warning" role="status">Créateur de packs indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+    {/await}
+  {/if}
+  </div>
+  {#if pending !== null}
+    {#await loadConsent() then loaded}
+      <loaded.default
+        mod={pending.mod}
+        analysis={pending.analysis}
+        replacing={pending.replacing}
+        busy={modBusy}
+        error={consentError}
+        onconfirm={() => void confirmMod()}
+        oncancel={() => (pending = null)}
+      />
+    {:catch}
+      <p class="ui-alert warning" role="alert">Fenêtre de confirmation indisponible hors ligne : l'installation est annulée.</p>
+    {/await}
+  {/if}
 </div>
 
 <style>
@@ -466,6 +724,28 @@
     border: 1px solid var(--rcord-border-muted);
     border-radius: var(--rcord-radius-lg);
     background-color: var(--rcord-surface-inset);
+  }
+  .safety-actions {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .tab-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    min-width: 0;
+  }
+  .file.busy {
+    opacity: var(--rcord-state-disabled-opacity);
+  }
+  @media (max-width: 767px) {
+    .safety {
+      flex-direction: column;
+      align-items: stretch;
+    }
   }
   .safety.on {
     border-color: var(--rcord-warning);

@@ -6,6 +6,8 @@ export const THEME_NAME_MAX = 64;
 export const FONT_NAME_MAX = 64;
 export const RADIUS_MIN = 0;
 export const RADIUS_MAX = 20;
+export const RESERVED_Z_INDEX = 2_000_000_000;
+export const PROTECTED_ATTRIBUTE = "data-rcord-protected";
 
 export type CssIssueKind =
   | "import"
@@ -17,6 +19,7 @@ export type CssIssueKind =
   | "binding"
   | "font-face"
   | "sensitive-selector"
+  | "protected"
   | "at-rule"
   | "syntax"
   | "budget";
@@ -72,6 +75,7 @@ const MESSAGES: Readonly<Record<CssIssueKind, string>> = {
   binding: "La propriété -moz-binding est interdite.",
   "font-face": "@font-face externe bloqué : seules les polices installées (local()) sont admises.",
   "sensitive-selector": "Sélecteur visant un attribut sensible (mot de passe, jeton, code) bloqué.",
+  protected: "Règle visant une zone protégée (connexion, sudo, conversation secrète, mode sans échec) ou la plage de z-index réservée bloquée.",
   "at-rule": "Règle @ non autorisée dans un thème.",
   syntax: "Syntaxe invalide : bloc ignoré.",
   budget: "Le CSS personnalisé dépasse le plafond de 256 Ko.",
@@ -718,6 +722,82 @@ function attributeIssue(inside: Token[], negated: boolean): boolean {
   return attributeSensitive(name, operator, value, negated);
 }
 
+const MATH_FUNCTIONS = new Set([
+  "calc",
+  "min",
+  "max",
+  "clamp",
+  "round",
+  "mod",
+  "rem",
+  "abs",
+  "sign",
+  "pow",
+  "sqrt",
+  "hypot",
+  "log",
+  "exp",
+  "sin",
+  "cos",
+  "tan",
+  "asin",
+  "acos",
+  "atan",
+  "atan2",
+  "-webkit-calc",
+  "-moz-calc",
+]);
+
+function protectedName(value: string): boolean {
+  const lowered = value.toLowerCase();
+  return lowered.includes("rcord-protected") || lowered.includes("rcord-safe-guard");
+}
+
+function protectedSelector(prelude: Token[]): boolean {
+  return prelude.some((token) => (token.kind === "ident" || token.kind === "hash" || token.kind === "string") && protectedName(token.value));
+}
+
+function protectedDeclaration(name: string, tokens: Token[]): boolean {
+  return protectedName(name) || tokens.some((token) => (token.kind === "ident" || token.kind === "function") && protectedName(token.value));
+}
+
+function numberOf(token: Token): number | null {
+  if (token.kind !== "number" && token.kind !== "dimension" && token.kind !== "percentage") {
+    return null;
+  }
+  const value = Number(token.value);
+  return Number.isFinite(value) ? Math.abs(value) : Number.POSITIVE_INFINITY;
+}
+
+function reservedValue(name: string, tokens: Token[]): boolean {
+  const lowered = name.toLowerCase();
+  const custom = lowered.startsWith("--");
+  if (!custom && lowered !== "z-index") {
+    return false;
+  }
+  if (tokens.some((token) => (numberOf(token) ?? 0) >= RESERVED_Z_INDEX)) {
+    return true;
+  }
+  const functions = tokens.filter((token) => token.kind === "function").map((token) => token.value.toLowerCase());
+  if (!custom) {
+    return functions.some((fn) => fn !== "var");
+  }
+  if (!functions.some((fn) => MATH_FUNCTIONS.has(fn))) {
+    return false;
+  }
+  if (functions.some((fn) => fn === "pow" || fn === "exp" || fn === "hypot")) {
+    return true;
+  }
+  let product = 1;
+  for (const token of tokens) {
+    const value = numberOf(token);
+    if (value !== null && value > 1) {
+      product *= value;
+    }
+  }
+  return product >= RESERVED_Z_INDEX;
+}
+
 function selectorIssue(prelude: Token[]): boolean {
   const stack: string[] = [];
   for (let index = 0; index < prelude.length; index += 1) {
@@ -984,6 +1064,10 @@ function declarationOut(item: Declaration, state: Sanitizer, context: "image" | 
     report(state, "binding", item.line, excerptOf(item.line, state));
     return null;
   }
+  if (protectedDeclaration(name, item.value) || reservedValue(name, item.value)) {
+    report(state, "protected", item.line, excerptOf(item.line, state));
+    return null;
+  }
   const issue = valueIssue(item.value, context, name.startsWith("--"));
   if (issue !== null) {
     report(state, context === "font" && issue !== "script-scheme" ? "font-face" : issue, item.line, excerptOf(item.line, state));
@@ -1023,6 +1107,10 @@ function ruleOut(item: StyleRule | AtRule, state: Sanitizer, depth: number): str
       report(state, "syntax", item.line, excerptOf(item.line, state));
       return null;
     }
+    if (protectedSelector(prelude)) {
+      report(state, "protected", item.line, excerptOf(item.line, state));
+      return null;
+    }
     if (selectorIssue(prelude)) {
       report(state, "sensitive-selector", item.line, excerptOf(item.line, state));
       return null;
@@ -1051,6 +1139,10 @@ function ruleOut(item: StyleRule | AtRule, state: Sanitizer, depth: number): str
   const prelude = trimSpace(item.prelude);
   if (!balanced(prelude)) {
     report(state, "syntax", item.line, excerptOf(item.line, state));
+    return null;
+  }
+  if (protectedSelector(prelude)) {
+    report(state, "protected", item.line, excerptOf(item.line, state));
     return null;
   }
   if (selectorIssue(prelude)) {
@@ -1117,7 +1209,9 @@ export function sanitizeUserCss(source: string, budget = CSS_BUDGET_BYTES): Sani
   return { css, issues: state.issues, bytes, rules: state.rules };
 }
 
-export type UserTheme = { id: string; name: string; enabled: boolean; css: string; updatedAt: number };
+export type ThemeOrigin = { modId: string; version: string; author: string; description: string };
+
+export type UserTheme = { id: string; name: string; enabled: boolean; css: string; updatedAt: number; origin?: ThemeOrigin };
 
 export type ThemeOutcome = { ok: true; themes: UserTheme[] } | { ok: false; error: string };
 

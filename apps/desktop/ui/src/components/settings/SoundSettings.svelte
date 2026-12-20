@@ -8,6 +8,13 @@
   import Icon from "../Icon.svelte";
   import RcordSlider from "../RcordSlider.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
+  import { onMount } from "svelte";
+  import { packsInstalled } from "../../lib/mods/packLink";
+  import type { Winner } from "../../lib/mods/packStack";
+
+  type Props = { ongo?: (section: "custom-css", anchor: string) => void };
+
+  let { ongo }: Props = $props();
 
   const SAMPLES: Readonly<Record<SoundCategory, SoundId>> = {
     calls: "voice.join_self",
@@ -19,6 +26,33 @@
   const prefs = $derived($app.soundfx);
   let testing = $state<string | null>(null);
   let failed = $state<SoundId | null>(null);
+  let winners = $state<ReadonlyMap<string, Winner>>(new Map());
+  let safe = $state(false);
+
+  onMount(() => {
+    if (!packsInstalled()) {
+      return;
+    }
+    let stop: (() => void) | null = null;
+    let closed = false;
+    void import("../../lib/mods/soundPacks")
+      .then(async (packs) => {
+        const { resolveWinners } = await import("../../lib/mods/packStack");
+        await packs.loadPacks();
+        if (closed) {
+          return;
+        }
+        stop = packs.packState.subscribe((value) => {
+          safe = packs.modsSafe();
+          winners = resolveWinners(value.stack, value.packs, false);
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      closed = true;
+      stop?.();
+    };
+  });
 
   async function test(id: SoundId, key: string): Promise<void> {
     testing = key;
@@ -44,6 +78,25 @@
 </script>
 
 <div class="sound-settings" data-testid="sound-settings">
+  <section class="packs-link" aria-labelledby="sound-packs-link-title" data-testid="sound-packs-link">
+    <div class="grow">
+      <h4 id="sound-packs-link-title" class="group-title">Packs de sons</h4>
+      <span class="ui-hint" data-testid="sound-packs-summary">
+        {#if winners.size === 0}
+          Tous les sons sont ceux de rcord. Un pack .rcordmod, importé ou créé par vous, peut en remplacer.
+        {:else if safe}
+          {winners.size} son{winners.size > 1 ? "s" : ""} remplacé{winners.size > 1 ? "s" : ""} par vos packs, en pause pendant le mode sans échec.
+        {:else}
+          {winners.size} son{winners.size > 1 ? "s" : ""} remplacé{winners.size > 1 ? "s" : ""} par vos packs : ils sont marqués ci-dessous.
+        {/if}
+      </span>
+    </div>
+    {#if ongo !== undefined}
+      <button type="button" class="button-secondary ui-compact" data-testid="sound-packs-manage" onclick={() => ongo("custom-css", "sound-packs")}>
+        Gérer les packs de sons
+      </button>
+    {/if}
+  </section>
   <div data-setting="Volume principal des sons">
     <RcordSlider
       label="Volume principal des sons"
@@ -100,6 +153,7 @@
                 <div class="switch" data-setting={SOUND_LABELS[id]}>
                   <RcordSwitch
                     label={SOUND_LABELS[id]}
+                    hint={winners.has(id) ? `Remplacé par le pack « ${winners.get(id)?.packName} »${safe ? " (en pause)" : ""}` : undefined}
                     checked={!prefs.off.includes(id)}
                     disabled={!prefs.categories[category].enabled}
                     testid={`sound-toggle-${id}`}
@@ -166,6 +220,18 @@
     display: flex;
     flex-direction: column;
     gap: 16px;
+    min-width: 0;
+  }
+  .packs-link {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .packs-link .grow {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
     min-width: 0;
   }
   .category {

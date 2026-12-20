@@ -4638,10 +4638,12 @@ name = "rcord-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "clap",
  "rcord-client-core",
  "rcord-common",
  "rcord-db",
+ "rcord-mods",
  "rcord-proto",
  "rcord-server",
  "serde",
@@ -4736,6 +4738,16 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.26.2",
  "tracing",
+]
+
+[[package]]
+name = "rcord-mods"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "miniz_oxide 0.9.1",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

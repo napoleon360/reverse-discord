@@ -35,6 +35,10 @@
   import RcordSlider from "./RcordSlider.svelte";
   import RcordSwitch from "./RcordSwitch.svelte";
   import SoundSettings from "./settings/SoundSettings.svelte";
+
+  type Props = { ongo?: (section: "custom-css", anchor: string) => void };
+
+  let { ongo }: Props = $props();
   import { normalizePrefs, setNormalizeAll } from "../lib/voiceExtras";
 
   type ProfileChoice = { id: InputProfile; label: string; hint: string };
@@ -643,7 +647,7 @@
     testid="voice-entrance-sounds"
     onchange={(next) => setAudioPrefs({ entranceSounds: next })}
   />
-  <SoundSettings />
+  <SoundSettings {ongo} />
 </section>
 
 <style>

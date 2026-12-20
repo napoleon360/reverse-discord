@@ -3,6 +3,7 @@
   import { display, setDisplay } from "../../lib/displayPrefs";
   import { DESKTOP } from "../../lib/platform";
   import { LEGACY_CAPTURE_KEY, readLegacyCapture } from "../../lib/screenPicker";
+  import { restartInSafeMode } from "../../lib/safeMode";
   import { app } from "../../lib/store";
   import { describeDevice } from "../../lib/useragent";
   import RcordSwitch from "../RcordSwitch.svelte";
@@ -200,6 +201,18 @@
     {#if notice}
       <p class="ui-alert success" role="status" data-testid="advanced-notice">{notice}</p>
     {/if}
+  </fieldset>
+  <fieldset class="ui-section" id="settings-anchor-safe-restart">
+    <legend>Mode sans échec</legend>
+    <p class="ui-hint">
+      Recharge rcord sans thème, CSS personnalisé, image de fond ni pack de sons, pour retrouver une interface lisible
+      et corriger ou supprimer le mod en cause. Rien n'est effacé. Même effet que l'adresse ?safemode=1 ou Ctrl+Maj+F12.
+    </p>
+    <div class="ui-actions">
+      <button type="button" class="button-secondary" data-testid="advanced-safe-restart" onclick={restartInSafeMode}>
+        Redémarrer en mode sans échec
+      </button>
+    </div>
   </fieldset>
 </div>
 

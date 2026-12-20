@@ -2,6 +2,8 @@ import type { SoundId } from "./soundManifest";
 
 type Engine = typeof import("./soundEngine");
 
+const PACKS_WAIT_MS = 1500;
+
 let engine: Engine | null = null;
 let loading: Promise<Engine | null> | null = null;
 let calm = false;
@@ -9,8 +11,14 @@ let unlockWanted = false;
 const pendingLoops = new Map<SoundId, () => number>();
 
 function loadEngine(): Promise<Engine | null> {
-  loading ??= import("./soundEngine").then(
-    (loaded) => {
+  loading ??= Promise.all([
+    import("./soundEngine"),
+    import("../mods/packLink").then(
+      (link) => Promise.race([link.linkPacks(), new Promise<void>((resolve) => setTimeout(resolve, PACKS_WAIT_MS))]),
+      () => undefined,
+    ),
+  ]).then(
+    ([loaded]) => {
       engine = loaded;
       loaded.setCalmSounds(calm);
       if (unlockWanted) {

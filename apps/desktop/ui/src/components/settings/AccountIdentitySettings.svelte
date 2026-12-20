@@ -340,7 +340,7 @@
   </fieldset>
 </form>
 
-<form id="settings-anchor-passkeys" onsubmit={addPasskey}>
+<form id="settings-anchor-passkeys" onsubmit={addPasskey} data-rcord-protected="passkeys">
   <fieldset class="ui-section" disabled={passkeyBusy}>
     <legend>Passkeys</legend>
     <p class="ui-hint">

@@ -830,7 +830,7 @@
   {/await}
 {/if}
 
-<div class="body">
+<div class="body" data-rcord-protected={secret ? "secret" : undefined}>
   <div class="conversation">
     {#if unread || firstNewId !== null}
       <div class="unread-bar" role="status">

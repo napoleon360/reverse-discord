@@ -165,7 +165,7 @@
   }
 </script>
 
-<section class="ui-section first" id="settings-anchor-qr-login" aria-labelledby="qr-approval-title">
+<section class="ui-section first" id="settings-anchor-qr-login" aria-labelledby="qr-approval-title" data-rcord-protected="qr-code">
   <h3 class="ui-section-title" id="qr-approval-title">Connecter un appareil par QR Code</h3>
   <p class="ui-hint">
     Sur l'autre appareil, choisissez « Se connecter avec un QR Code » sur l'écran de connexion, puis scannez le code

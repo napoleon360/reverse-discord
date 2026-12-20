@@ -201,7 +201,13 @@ export const SETTINGS_TREE: readonly TreeEntry[] = [
       { label: "Image de fond", anchor: "wallpaper" },
       { label: "Importer un thème CSS", anchor: "themes" },
       { label: "Éditeur CSS", anchor: "themes" },
+      { label: "Importer ou exporter un thème .rcordmod", anchor: "themes" },
+      { label: "Packs de sons", anchor: "sound-packs" },
+      { label: "Importer un pack de sons .rcordmod", anchor: "sound-packs" },
+      { label: "Ordre des packs de sons", anchor: "sound-packs" },
+      { label: "Créer un pack de sons", anchor: "pack-creator" },
       { label: "Mode sans échec", anchor: "safe-mode" },
+      { label: "Redémarrer en mode sans échec", anchor: "safe-mode" },
     ],
   },
   {
@@ -328,6 +334,7 @@ export const SETTINGS_TREE: readonly TreeEntry[] = [
       { label: "Copier l'identifiant" },
       { label: "Diagnostic du client" },
       { label: "Réinitialiser le cache local" },
+      { label: "Redémarrer en mode sans échec", anchor: "safe-restart" },
     ],
   },
   {

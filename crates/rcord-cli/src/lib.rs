@@ -127,6 +127,9 @@ pub enum Commands {
         #[command(subcommand)]
         action: AccountCommand,
     },
+    VerifyMod {
+        path: std::path::PathBuf,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -1225,6 +1228,52 @@ pub async fn execute(cli: Cli, config: Option<Config>, out: &mut dyn Write) -> a
         }
         Commands::Moderation { action } => moderate(&mut api, action, out).await?,
         Commands::Account { action } => manage_account(&mut api, action, out).await?,
+        Commands::VerifyMod { path } => verify_mod(&path, out)?,
+    }
+    Ok(())
+}
+
+pub fn verify_mod(path: &std::path::Path, out: &mut dyn Write) -> anyhow::Result<()> {
+    let metadata = std::fs::metadata(path)?;
+    if metadata.len() > rcord_mods::ARCHIVE_MAX_BYTES as u64 {
+        anyhow::bail!(
+            "refusé : archive-size ({} octets, {} au plus)",
+            metadata.len(),
+            rcord_mods::ARCHIVE_MAX_BYTES
+        );
+    }
+    let bytes = std::fs::read(path)?;
+    let verified = rcord_mods::verify_archive(&bytes)
+        .map_err(|refusal| anyhow::anyhow!("refusé : {refusal}"))?;
+    let manifest = &verified.manifest;
+    writeln!(
+        out,
+        "valide : {} {} ({})",
+        manifest.id, manifest.version, manifest.class
+    )?;
+    writeln!(out, "nom : {}", manifest.name)?;
+    writeln!(out, "auteur : {}", manifest.author)?;
+    writeln!(out, "sha256 : {}", verified.sha256)?;
+    writeln!(
+        out,
+        "taille : {} octets, {} décompressés",
+        verified.bytes, verified.unpacked
+    )?;
+    for sound in &verified.sounds {
+        writeln!(
+            out,
+            "son : {} <- {} ({}, {:.2} s)",
+            sound.id,
+            sound.path,
+            sound.probe.container.label(),
+            sound.probe.duration
+        )?;
+    }
+    for style in &verified.styles {
+        writeln!(out, "style : {style}")?;
+    }
+    if !manifest.permissions.is_empty() {
+        writeln!(out, "permissions : {}", manifest.permissions.join(", "))?;
     }
     Ok(())
 }
@@ -1232,6 +1281,39 @@ pub async fn execute(cli: Cli, config: Option<Config>, out: &mut dyn Write) -> a
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verify_mod_reports_a_valid_pack_and_refuses_a_zip_slip() {
+        use base64::Engine;
+        let vectors: serde_json::Value =
+            serde_json::from_str(include_str!("../../../docs/protocol/rcordmod-vectors.json"))
+                .expect("vecteurs");
+        let archive = |name: &str| -> Vec<u8> {
+            let case = vectors["cases"]
+                .as_array()
+                .expect("cas")
+                .iter()
+                .find(|case| case["name"] == name)
+                .expect("cas présent");
+            base64::engine::general_purpose::STANDARD
+                .decode(case["archive"].as_str().expect("archive"))
+                .expect("base64")
+        };
+        let folder = std::env::temp_dir().join(format!("rcord-verify-mod-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("dossier");
+        let good = folder.join("pack.rcordmod");
+        let bad = folder.join("slip.rcordmod");
+        std::fs::write(&good, archive("soundpack-wav")).expect("écriture");
+        std::fs::write(&bad, archive("zip-slip-parent")).expect("écriture");
+        let mut out = Vec::new();
+        verify_mod(&good, &mut out).expect("pack valide");
+        let text = String::from_utf8(out).expect("utf-8");
+        assert!(text.starts_with("valide : rcord.test.pack 1.0.0 (soundpack)"));
+        assert!(text.contains("son : chat.message <- sounds/ping.wav (wav, 0.25 s)"));
+        let refusal = verify_mod(&bad, &mut Vec::new()).expect_err("zip slip refusé");
+        assert!(refusal.to_string().starts_with("refusé : path-invalid"));
+        std::fs::remove_dir_all(&folder).expect("nettoyage");
+    }
 
     #[test]
     fn derives_the_gateway_url_from_the_rest_url() {

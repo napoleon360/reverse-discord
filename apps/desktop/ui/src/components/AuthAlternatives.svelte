@@ -189,7 +189,7 @@
 </script>
 
 {#if passkeyReady || qrReady || emailReady}
-  <div class="alternatives" data-testid="auth-alternatives">
+  <div class="alternatives" data-testid="auth-alternatives" data-rcord-protected="passkeys">
     {#if passkeyReady || qrReady}
       <p class="divider"><span>ou</span></p>
     {/if}

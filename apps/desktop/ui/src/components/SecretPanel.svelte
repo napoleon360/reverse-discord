@@ -148,7 +148,7 @@
   {/if}
 {/snippet}
 
-<section class="secret ui-glass" aria-label="Conversation secrète" data-testid="secret-panel">
+<section class="secret ui-glass" aria-label="Conversation secrète" data-testid="secret-panel" data-rcord-protected="secret">
   <div class="banner">
     <span class="lock" aria-hidden="true"><Icon name="lock" size={16} /></span>
     <span class="headline">

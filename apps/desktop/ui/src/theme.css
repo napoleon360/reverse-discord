@@ -510,6 +510,7 @@
   --z-popover: 40;
   --z-modal: 100;
   --z-toast: 200;
+  --rcord-protected-z: 2000000000;
   --rail-width: var(--rcord-rail-width);
   --sidebar-width: var(--rcord-sidebar-width);
   --members-width: var(--rcord-members-width);
@@ -1209,6 +1210,10 @@ textarea {
   justify-content: center;
   box-sizing: border-box;
   padding: 16px;
+}
+
+.ui-overlay[data-rcord-protected] {
+  z-index: calc(var(--rcord-protected-z) + 100);
 }
 
 .ui-backdrop {

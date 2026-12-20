@@ -15,7 +15,16 @@ export type EngineGain = EngineNode & { gain: EngineParam };
 
 export type EngineFilter = EngineNode & { type: BiquadFilterType; frequency: EngineParam };
 
-export type EngineBuffer = { duration: number };
+export type EngineBuffer = {
+  duration: number;
+  sampleRate?: number;
+  numberOfChannels?: number;
+  getChannelData?: (channel: number) => Float32Array;
+};
+
+export type SoundOverride = { packId: string; bytes: ArrayBuffer; shape: (buffer: EngineBuffer) => void };
+
+export type PreviewId = SoundId | "pack.preview";
 
 export type EngineSource = EngineNode & {
   buffer: EngineBuffer | null;
@@ -45,7 +54,7 @@ export type EngineEnv = {
   listen: (run: () => void) => () => void;
 };
 
-type Voice = { id: SoundId; source: EngineSource; gain: EngineGain; started: number };
+type Voice = { id: PreviewId; source: EngineSource; gain: EngineGain; started: number };
 
 type Loop = { timer: unknown; gain: () => number; voice: Voice | null };
 
@@ -141,6 +150,9 @@ const failedAt = new Map<SoundId, number>();
 const lastPlayed = new Map<SoundId, number>();
 const voices: Voice[] = [];
 const loops = new Map<SoundId, Loop>();
+let overrides = new Map<SoundId, SoundOverride>();
+const packFailed = new Set<SoundId>();
+const generations = new Map<SoundId, number>();
 
 export function configureSoundEngine(next: Partial<EngineEnv>): void {
   for (const voice of voices.splice(0)) {
@@ -164,6 +176,48 @@ export function configureSoundEngine(next: Partial<EngineEnv>): void {
   decoding.clear();
   failedAt.clear();
   lastPlayed.clear();
+  overrides = new Map();
+  packFailed.clear();
+  generations.clear();
+}
+
+function silence(id: PreviewId): void {
+  const audio = running();
+  for (const voice of voices.filter((entry) => entry.id === id)) {
+    if (audio !== null) {
+      fade(audio, voice);
+      detach(voice);
+    } else {
+      release(voice);
+    }
+  }
+}
+
+export function setSoundOverrides(next: ReadonlyMap<SoundId, SoundOverride>): void {
+  if (next.size === 0) {
+    silence("pack.preview");
+  }
+  const ids = new Set<SoundId>([...overrides.keys(), ...next.keys()]);
+  for (const id of ids) {
+    const before = overrides.get(id);
+    const after = next.get(id);
+    if (before?.packId === after?.packId && before?.bytes === after?.bytes && before?.shape === after?.shape) {
+      continue;
+    }
+    generations.set(id, (generations.get(id) ?? 0) + 1);
+    decoded.delete(id);
+    raw.delete(id);
+    fetching.delete(id);
+    decoding.delete(id);
+    failedAt.delete(id);
+    packFailed.delete(id);
+    silence(id);
+  }
+  overrides = new Map(next);
+}
+
+export function soundSource(id: SoundId): "pack" | "native" {
+  return overrides.has(id) && !packFailed.has(id) ? "pack" : "native";
 }
 
 export function soundFormat(): SoundFormat {
@@ -241,7 +295,34 @@ function fetchRaw(id: SoundId): Promise<ArrayBuffer | null> {
   return request;
 }
 
-async function decodeWith(audio: EngineContext, id: SoundId, retried: boolean): Promise<EngineBuffer | null> {
+function current(id: SoundId, generation: number): boolean {
+  return (generations.get(id) ?? 0) === generation;
+}
+
+async function decodeOverride(audio: EngineContext, id: SoundId, override: SoundOverride, generation: number): Promise<EngineBuffer | null> {
+  try {
+    const buffer = await audio.decodeAudioData(override.bytes.slice(0));
+    override.shape(buffer);
+    if (current(id, generation)) {
+      remember(decoded, id, buffer, CACHE_LIMIT);
+    }
+    return buffer;
+  } catch {
+    if (current(id, generation)) {
+      packFailed.add(id);
+    }
+    return null;
+  }
+}
+
+async function decodeWith(audio: EngineContext, id: SoundId, retried: boolean, generation: number): Promise<EngineBuffer | null> {
+  const override = overrides.get(id);
+  if (override !== undefined && !packFailed.has(id)) {
+    const shaped = await decodeOverride(audio, id, override, generation);
+    if (shaped !== null) {
+      return shaped;
+    }
+  }
   const bytes = await fetchRaw(id);
   if (bytes === null) {
     return null;
@@ -249,14 +330,16 @@ async function decodeWith(audio: EngineContext, id: SoundId, retried: boolean): 
   try {
     const buffer = await audio.decodeAudioData(bytes.slice(0));
     raw.delete(id);
-    remember(decoded, id, buffer, CACHE_LIMIT);
+    if (current(id, generation)) {
+      remember(decoded, id, buffer, CACHE_LIMIT);
+    }
     return buffer;
   } catch {
     raw.delete(id);
     if (!retried && soundFormat() === "webm") {
       format = "m4a";
       raw.clear();
-      return decodeWith(audio, id, true);
+      return decodeWith(audio, id, true, generation);
     }
     failedAt.set(id, env.now());
     return null;
@@ -271,13 +354,20 @@ function load(id: SoundId): Promise<EngineBuffer | null> {
   }
   const audio = context;
   if (audio === null) {
-    return fetchRaw(id).then(() => null);
+    return overrides.has(id) ? Promise.resolve(null) : fetchRaw(id).then(() => null);
   }
   const pending = decoding.get(id);
   if (pending !== undefined) {
     return pending;
   }
-  const work = decodeWith(audio, id, false).finally(() => decoding.delete(id));
+  const generation = generations.get(id) ?? 0;
+  const work: Promise<EngineBuffer | null> = decodeWith(audio, id, false, generation)
+    .then((buffer) => (current(id, generation) ? buffer : null))
+    .finally(() => {
+      if (decoding.get(id) === work) {
+        decoding.delete(id);
+      }
+    });
   decoding.set(id, work);
   return work;
 }
@@ -307,7 +397,7 @@ function fade(audio: EngineContext, voice: Voice): void {
   }
 }
 
-function makeRoom(audio: EngineContext, id: SoundId): void {
+function makeRoom(audio: EngineContext, id: PreviewId): void {
   const same = voices.filter((voice) => voice.id === id);
   if (same.length >= MAX_PER_SOUND && same[0] !== undefined) {
     fade(audio, same[0]);
@@ -320,7 +410,7 @@ function makeRoom(audio: EngineContext, id: SoundId): void {
   }
 }
 
-function start(audio: EngineContext, id: SoundId, buffer: EngineBuffer, level: number): Voice {
+function start(audio: EngineContext, id: PreviewId, buffer: EngineBuffer, level: number): Voice {
   makeRoom(audio, id);
   const source = audio.createBufferSource();
   source.buffer = buffer;
@@ -440,6 +530,34 @@ export async function previewSound(id: SoundId, level: number): Promise<boolean>
   return true;
 }
 
+export async function previewBytes(
+  bytes: ArrayBuffer,
+  level: number,
+  shape: (buffer: EngineBuffer) => void,
+): Promise<number | null> {
+  const audio = await wake();
+  if (audio === null || !(level > 0)) {
+    return null;
+  }
+  let buffer: EngineBuffer;
+  try {
+    buffer = await audio.decodeAudioData(bytes.slice(0));
+  } catch {
+    return null;
+  }
+  shape(buffer);
+  const live = running();
+  if (live === null) {
+    return null;
+  }
+  start(live, "pack.preview", buffer, level);
+  return buffer.duration;
+}
+
+export function stopPreviews(): void {
+  silence("pack.preview");
+}
+
 function loopPeriod(id: SoundId): number {
   const buffer = decoded.get(id);
   if (buffer === undefined) {
@@ -499,13 +617,5 @@ export function stopLoop(id: SoundId): void {
   }
   loops.delete(id);
   env.clearTimer(loop.timer);
-  const audio = running();
-  for (const voice of voices.filter((entry) => entry.id === id)) {
-    if (audio !== null) {
-      fade(audio, voice);
-      detach(voice);
-    } else {
-      release(voice);
-    }
-  }
+  silence(id);
 }

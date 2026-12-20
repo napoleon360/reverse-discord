@@ -353,7 +353,7 @@
   onoffline={() => networkChanged(false)}
 />
 
-<div class="auth" data-testid="auth-screen">
+<div class="auth" data-testid="auth-screen" data-rcord-protected="login">
   <div class="frame">
     <aside class="identity" aria-label="Serveur rcord" data-testid="auth-identity">
       <div class="brand">
