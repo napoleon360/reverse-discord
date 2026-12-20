@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { test } from "node:test";
+import { get } from "svelte/store";
 import * as current from "../src/lib/markdown.ts";
 import * as before from "./fixtures/markdownBefore.ts";
 import type { MarkdownContext, MentionLabel, TokenLabels } from "../src/lib/markdown.ts";
@@ -591,6 +593,25 @@ test("a secret conversation loads the code block view when it opens, never becau
   assert.match(dm, /\$effect\(\(\) => \{\n\s*if \(secret\) \{\n\s*void loadCodeBlockView\(\);/, "the conversation loads the view as it opens");
   const loader = component("../src/lib/codeBlockView.ts");
   assert.match(loader, /pending \?\?= import\("\.\.\/components\/CodeBlock\.svelte"\)/);
+});
+
+test("the code block view loaded by a secret conversation reaches every secret code block", async () => {
+  registerHooks({
+    load(url, context, nextLoad) {
+      if (url.endsWith("/src/components/CodeBlock.svelte")) {
+        return { format: "module", source: "export default function CodeBlock() {}", shortCircuit: true };
+      }
+      return nextLoad(url, context);
+    },
+  });
+  const { codeBlockView, loadCodeBlockView } = await import("../src/lib/codeBlockView.ts");
+  assert.equal(get(codeBlockView), null, "no view before a secret conversation opens");
+  await Promise.all([loadCodeBlockView(), loadCodeBlockView()]);
+  const view = get(codeBlockView);
+  assert.equal(typeof view, "function", "the loaded view is handed to the secret code blocks");
+  assert.equal(view?.name, "CodeBlock");
+  await loadCodeBlockView();
+  assert.equal(get(codeBlockView), view, "opening another secret conversation keeps the same view");
 });
 
 test("a quoted secret reply shows the lock excerpt as plain text and loads nothing", () => {
