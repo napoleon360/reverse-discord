@@ -314,6 +314,17 @@ impl Net {
         out
     }
 
+    fn frame(&mut self, reporters: &[u64]) {
+        let group_id = self.room.group_id().expect("a group");
+        let epoch = self.room.epoch().expect("an epoch");
+        for reporter in reporters {
+            let out = self
+                .room
+                .report(&self.ds, *reporter, &group_id, epoch, self.now);
+            self.emit(out);
+        }
+    }
+
     fn assert_converged(&self, expected: &[u64]) {
         let mut members: Vec<u64> = expected.to_vec();
         members.sort_unstable();
@@ -2285,4 +2296,133 @@ fn two_hostile_senior_members_cannot_hold_newcomers_out_while_an_honest_one_can_
     net.assert_converged(&[1, 2, 3, 5, 6]);
     assert_eq!(net.reports.len(), 4);
     assert_eq!(net.committers.last(), Some(&3));
+}
+
+#[test]
+fn two_accomplices_who_report_honest_commits_exclude_at_most_two_honest_members() {
+    let mut net = Net::new();
+    for user in 1..=3 {
+        net.enter(user);
+        net.settle();
+    }
+    net.assert_converged(&[1, 2, 3]);
+    net.hostile.insert(1, Garble::Welcome);
+    net.hostile.insert(2, Garble::Welcome);
+    net.enter(4);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 4]);
+    assert_eq!(net.committers.last(), Some(&3));
+    net.frame(&[1, 2]);
+    net.settle();
+    assert_eq!(net.room.excluded(), vec![3]);
+    net.leave(4);
+    net.settle();
+    net.enter(5);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 5]);
+    assert_eq!(net.room.excluded(), vec![1, 2, 3]);
+    assert_eq!(
+        net.committers.last(),
+        Some(&5),
+        "the newcomer refounds a group that excluded members hold alone"
+    );
+    net.frame(&[1, 2]);
+    net.settle();
+    assert_eq!(net.room.excluded(), vec![1, 2, 3, 5]);
+    net.enter(6);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 5, 6]);
+    assert_eq!(net.committers.last(), Some(&6));
+    net.frame(&[1, 2]);
+    net.settle();
+    assert_eq!(
+        net.room.excluded(),
+        vec![1, 2, 3, 5],
+        "two accounts that spent their accusations exclude nobody else"
+    );
+    let reports = net.reports.len();
+    net.republish(3);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 5, 6]);
+    assert_eq!(
+        net.committers.last(),
+        Some(&6),
+        "an excluded member back with a new session is admitted by an honest one"
+    );
+    net.enter(7);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 5, 6, 7]);
+    assert_eq!(net.committers.last(), Some(&6));
+    assert_eq!(net.reports.len(), reports);
+}
+
+#[test]
+fn a_member_back_while_every_participant_is_excluded_is_admitted_by_one_it_has_not_accused() {
+    let mut net = Net::new();
+    for user in 1..=3 {
+        net.enter(user);
+        net.settle();
+    }
+    net.hostile.insert(1, Garble::Welcome);
+    net.hostile.insert(2, Garble::Welcome);
+    net.enter(4);
+    net.settle();
+    assert_eq!(net.committers.last(), Some(&3));
+    net.frame(&[1, 2]);
+    net.settle();
+    net.republish(3);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 4]);
+    assert_eq!(net.committers.last(), Some(&4));
+    net.frame(&[1, 2]);
+    net.settle();
+    assert_eq!(net.room.excluded(), vec![1, 2, 3, 4]);
+    let reports = net.reports.len();
+    for (back, admitting) in [(3, 4), (4, 3)] {
+        net.republish(back);
+        assert_eq!(
+            net.room.committer(),
+            Some(admitting),
+            "when every participant is excluded, a member the returning one has not accused commits first"
+        );
+        net.settle();
+        net.assert_converged(&[1, 2, 3, 4]);
+    }
+    assert_eq!(net.reports.len(), reports);
+}
+
+#[test]
+fn a_reporter_spends_its_two_counted_accusations_only_on_members_not_yet_excluded() {
+    let mut net = Net::new();
+    for user in 1..=7 {
+        net.enter(user);
+        net.settle();
+    }
+    net.assert_converged(&[1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(net.committers.last(), Some(&1));
+    net.frame(&[2]);
+    net.settle();
+    net.republish(7);
+    net.settle();
+    assert_eq!(net.committers.last(), Some(&1));
+    net.frame(&[2, 3, 4]);
+    net.settle();
+    assert_eq!(net.room.excluded(), vec![1]);
+    net.republish(7);
+    net.settle();
+    assert_eq!(net.committers.last(), Some(&2));
+    net.frame(&[4, 5]);
+    net.settle();
+    assert_eq!(net.room.excluded(), vec![1, 2]);
+    net.republish(7);
+    net.settle();
+    assert_eq!(net.committers.last(), Some(&3));
+    net.frame(&[2, 4]);
+    net.settle();
+    assert_eq!(
+        net.room.excluded(),
+        vec![1, 2, 3],
+        "a repeated accusation and one against an excluded member spend no credit"
+    );
+    net.assert_converged(&[1, 2, 3, 4, 5, 6, 7]);
 }

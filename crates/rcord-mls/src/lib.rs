@@ -30,6 +30,7 @@ pub const KEY_PACKAGE_CLOCK_MARGIN: Duration = Duration::from_secs(30 * 60);
 pub const REPORT_WINDOW: Duration = Duration::from_secs(60);
 pub const REPORT_HISTORY: usize = 32;
 pub const EXCLUSION_REPORTERS: usize = 2;
+pub const REPORTER_ACCUSATIONS: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Fault {

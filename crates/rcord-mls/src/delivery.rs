@@ -19,7 +19,7 @@ use openmls_traits::OpenMlsProvider as _;
 use crate::{
     key_package, message, protocol, serialize, server_credential, user_of, Fault, CIPHERSUITE,
     COMMIT_TIMEOUT, EXCLUSION_REPORTERS, GROUP_MEMBERS_MAX, KEY_PACKAGE_CLOCK_MARGIN,
-    KEY_PACKAGE_MIN_REMAINING, REPORT_HISTORY, REPORT_WINDOW,
+    KEY_PACKAGE_MIN_REMAINING, REPORTER_ACCUSATIONS, REPORT_HISTORY, REPORT_WINDOW,
 };
 
 pub struct Delivery {
@@ -209,6 +209,7 @@ pub struct Room {
     delivered: VecDeque<Delivered>,
     accusations: BTreeMap<u64, BTreeSet<u64>>,
     accusers: BTreeMap<u64, BTreeSet<u64>>,
+    credited: BTreeMap<u64, usize>,
     excluded: BTreeSet<u64>,
 }
 
@@ -241,6 +242,7 @@ impl Room {
             delivered: VecDeque::new(),
             accusations: BTreeMap::new(),
             accusers: BTreeMap::new(),
+            credited: BTreeMap::new(),
             excluded: BTreeSet::new(),
         }
     }
@@ -669,6 +671,15 @@ impl Room {
             .entry(reporter)
             .or_default()
             .insert(accused);
+        let spent = self.credited.get(&reporter).copied().unwrap_or(0);
+        let known = self
+            .accusers
+            .get(&accused)
+            .is_some_and(|accusers| accusers.contains(&reporter));
+        if self.excluded.contains(&accused) || known || spent >= REPORTER_ACCUSATIONS {
+            return;
+        }
+        self.credited.insert(reporter, spent + 1);
         let accusers = self.accusers.entry(accused).or_default();
         accusers.insert(reporter);
         if accusers.len() >= EXCLUSION_REPORTERS {
@@ -676,25 +687,32 @@ impl Room {
         }
     }
 
-    fn allowed(&self, member: u64, added: &[(u64, Vec<u8>)]) -> bool {
+    fn accused_by(&self, member: u64, added: &[(u64, Vec<u8>)]) -> bool {
+        added.iter().any(|(joiner, _)| {
+            self.accusations
+                .get(joiner)
+                .is_some_and(|accused| accused.contains(&member))
+        })
+    }
+
+    fn eligible(&self, member: u64) -> bool {
         !self.excluded.contains(&member)
-            && !added.iter().any(|(joiner, _)| {
-                self.accusations
-                    .get(joiner)
-                    .is_some_and(|accused| accused.contains(&member))
-            })
+            || self
+                .participants
+                .keys()
+                .all(|user| self.excluded.contains(user))
+    }
+
+    fn allowed(&self, member: u64, added: &[(u64, Vec<u8>)]) -> bool {
+        self.eligible(member) && !self.accused_by(member, added)
     }
 
     fn designees(&self, added: &[(u64, Vec<u8>)]) -> Vec<(u64, Vec<u8>)> {
-        let fallback = self
-            .participants
-            .keys()
-            .all(|user| self.excluded.contains(user));
         let (mut chosen, kept): (Vec<_>, Vec<_>) = self
             .current_members()
             .into_iter()
-            .filter(|(member, _)| fallback || !self.excluded.contains(member))
-            .partition(|(member, _)| self.allowed(*member, added));
+            .filter(|(member, _)| self.eligible(*member))
+            .partition(|(member, _)| !self.accused_by(*member, added));
         chosen.extend(kept);
         chosen
     }
