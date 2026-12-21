@@ -2133,6 +2133,84 @@ fn an_earlier_designee_accused_while_its_batch_waits_is_relieved_and_then_refuse
 }
 
 #[test]
+fn an_earlier_designee_excluded_while_its_batch_waits_is_relieved_and_then_refused() {
+    let mut net = Net::new();
+    for user in 1..=4 {
+        net.enter(user);
+        net.settle();
+    }
+    net.assert_converged(&[1, 2, 3, 4]);
+    assert_eq!(net.committers.last(), Some(&1));
+    let group_id = net.room.group_id().expect("group");
+    let epoch = net.room.epoch().expect("epoch");
+    net.hold(1);
+    net.hold(2);
+    net.enter(5);
+    net.settle();
+    assert_eq!(net.room.committer(), Some(1));
+    let first = net.room.report(&net.ds, 3, &group_id, epoch, net.now);
+    net.emit(first);
+    assert_eq!(
+        net.room.committer(),
+        Some(1),
+        "one report from a member outside the batch keeps the designee"
+    );
+    let second = net.room.report(&net.ds, 4, &group_id, epoch, net.now);
+    assert!(
+        second
+            .iter()
+            .any(|outgoing| matches!(outgoing.event, Event::Proposals { committer: 2, .. })),
+        "{second:?}"
+    );
+    net.emit(second);
+    assert_eq!(net.room.excluded(), vec![1]);
+    assert_eq!(net.room.committer(), Some(2));
+    net.release(1);
+    net.settle();
+    assert_eq!(
+        net.room.epoch(),
+        Some(epoch),
+        "the excluded designee's commit is refused"
+    );
+    net.release(2);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 4, 5]);
+    assert_eq!(net.room.epoch(), Some(epoch + 1));
+    assert_eq!(net.committers.last(), Some(&2));
+}
+
+#[test]
+fn an_excluded_member_founds_only_when_no_other_participant_can() {
+    let mut net = poisoned_commit(0b01);
+    net.settle();
+    net.advance(COMMIT_TIMEOUT);
+    net.settle();
+    net.republish(1);
+    net.settle();
+    net.assert_converged(&[1, 2]);
+    net.leave(2);
+    net.settle();
+    net.assert_converged(&[1]);
+    net.hold(3);
+    net.enter(3);
+    net.settle();
+    assert_eq!(net.room.founder(), Some(3));
+    net.enter(4);
+    net.settle();
+    assert!(net.room.has(1), "the excluded member published again");
+    net.leave(3);
+    assert_eq!(
+        net.room.founder(),
+        Some(4),
+        "the newer participant founds before the excluded one"
+    );
+    net.settle();
+    net.assert_converged(&[1, 4]);
+    assert_eq!(net.committers.last(), Some(&4));
+    assert_eq!(net.room.excluded(), vec![1]);
+}
+
+#[test]
 fn a_reporter_who_leaves_takes_its_accusation_with_it() {
     let mut net = Net::new();
     for user in 1..=3 {
