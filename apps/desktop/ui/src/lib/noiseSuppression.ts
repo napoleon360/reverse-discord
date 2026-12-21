@@ -102,7 +102,7 @@ function openContext(engine: LocalEngine): AudioContext {
   return new AudioContext({ latencyHint: "interactive" });
 }
 
-function startRnnoise(
+export function startRnnoise(
   noiseTracker: NoiseTracker,
   filter: AudioWorkletNode,
   context: AudioContext,

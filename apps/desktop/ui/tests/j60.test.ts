@@ -34,6 +34,7 @@ import {
   microphoneConstraints,
   noiseModeOf,
   noiseModePatch,
+  startRnnoise,
   wasmSupported,
 } from "../src/lib/noiseSuppression.ts";
 import { OS_DUCKING_DEFAULT, readOsDucking, shouldDuck } from "../src/lib/osDucking.ts";
@@ -335,6 +336,8 @@ test("camera modes cover blur, colour, a personal image and six locally drawn pr
 });
 
 test("the segmentation budget hands over to the motion mask after three seconds over one frame", () => {
+  assert.equal(OVER_BUDGET_MS, 3000);
+  assert.equal(Math.round(1000 / FRAME_BUDGET_MS), 15);
   const watch = new BudgetWatch();
   assert.equal(describeLoad(watch.load()), "Charge : mesure en cours…");
   assert.equal(watch.record(20, 0), "ok");
@@ -402,4 +405,71 @@ test("other applications are lowered only on desktop prefs and only for people i
   assert.equal(shouldDuck({ ...prefs, enabled: false }, { ...base, speaking: { "2": true } }), false);
   assert.equal(shouldDuck({ ...prefs, amount: 0 }, { ...base, speaking: { "2": true } }), false);
   assert.equal(shouldDuck(prefs, { ...base, connected: false, speaking: { "2": true } }), false);
+});
+
+test("the AI mode really hands over to the spectral filter when the module is refused, missing or fails in the worklet", async () => {
+  type Port = { onmessage: ((event: MessageEvent) => void) | null; posted: unknown[]; postMessage: (message: unknown) => void };
+  const makePort = (): Port => {
+    const port: Port = { onmessage: null, posted: [], postMessage: (message) => port.posted.push(message) };
+    return port;
+  };
+  const settleAll = async (tracker: NoiseTracker, port: Port): Promise<void> => {
+    for (let waited = 0; tracker.current().phase === "loading" && port.posted.length === 0 && waited < 200; waited += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  const bytes = readFileSync(WASM);
+  const realFetch = globalThis.fetch;
+  const realCompile = WebAssembly.compile;
+  const run = async (
+    answer: () => Promise<Response>,
+    rate = RATE,
+  ): Promise<{ tracker: NoiseTracker; port: Port; id: number }> => {
+    globalThis.fetch = (async () => answer()) as typeof fetch;
+    const tracker = new NoiseTracker();
+    const port = makePort();
+    const id = startRnnoise(
+      tracker,
+      { port } as unknown as AudioWorkletNode,
+      { sampleRate: rate } as unknown as AudioContext,
+      () => true,
+    );
+    await settleAll(tracker, port);
+    return { tracker, port, id };
+  };
+  try {
+    const missing = await run(async () => new Response(null, { status: 404 }));
+    assert.equal(missing.tracker.current().phase, "fallback");
+    assert.equal(missing.tracker.current().engine, "spectral");
+    assert.equal(missing.tracker.current().notice, AI_FALLBACK);
+    assert.equal(missing.port.posted.length, 0);
+
+    WebAssembly.compile = (async () => {
+      throw new WebAssembly.CompileError("Refused to compile or instantiate WebAssembly module because 'wasm-unsafe-eval' is not an allowed source");
+    }) as typeof WebAssembly.compile;
+    const refused = await run(async () => new Response(bytes, { status: 200 }));
+    assert.equal(refused.tracker.current().phase, "fallback");
+    assert.equal(refused.tracker.current().notice, AI_FALLBACK);
+    assert.equal(refused.port.posted.length, 0);
+    WebAssembly.compile = realCompile;
+
+    const odd = await run(async () => new Response(bytes, { status: 200 }), 44_100);
+    assert.equal(odd.tracker.current().phase, "fallback");
+    assert.equal(odd.tracker.current().latencyMs, 11.6);
+
+    const loaded = await run(async () => new Response(bytes, { status: 200 }));
+    assert.equal(loaded.tracker.current().phase, "loading");
+    const sent = loaded.port.posted[0] as { type: string; module: WebAssembly.Module };
+    assert.equal(sent.type, "module");
+    assert.ok(sent.module instanceof WebAssembly.Module);
+    loaded.port.onmessage?.({ data: { type: "ready", latency: RNNOISE_LATENCY / RATE } } as MessageEvent);
+    assert.equal(loaded.tracker.current().phase, "active");
+    assert.equal(loaded.tracker.current().latencyMs, 19.3);
+    loaded.port.onmessage?.({ data: { type: "fallback", reason: "instance" } } as MessageEvent);
+    assert.equal(loaded.tracker.current().phase, "fallback");
+    assert.equal(loaded.tracker.current().engine, "spectral");
+  } finally {
+    globalThis.fetch = realFetch;
+    WebAssembly.compile = realCompile;
+  }
 });

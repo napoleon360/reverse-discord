@@ -42,6 +42,7 @@ pub struct VoiceChannelStatusEvent {
 pub enum VoiceStatusIssue {
     TooLong,
     LineBreak,
+    Unprintable,
 }
 
 impl VoiceStatusIssue {
@@ -51,6 +52,9 @@ impl VoiceStatusIssue {
                 format!("status must contain at most {VOICE_STATUS_MAX_CHARS} characters")
             }
             Self::LineBreak => "status must fit on a single line".to_string(),
+            Self::Unprintable => {
+                "status cannot contain control or text direction characters".to_string()
+            }
         }
     }
 }
@@ -59,6 +63,12 @@ pub fn validated_voice_status(raw: &str) -> Result<String, VoiceStatusIssue> {
     let status = raw.trim();
     if status.chars().any(|c| c == '\n' || c == '\r') {
         return Err(VoiceStatusIssue::LineBreak);
+    }
+    if status
+        .chars()
+        .any(|c| c.is_control() || crate::marketplace::direction_mark(c))
+    {
+        return Err(VoiceStatusIssue::Unprintable);
     }
     if status.chars().count() > VOICE_STATUS_MAX_CHARS {
         return Err(VoiceStatusIssue::TooLong);
@@ -190,6 +200,33 @@ mod tests {
             Err(VoiceStatusIssue::LineBreak)
         );
         assert!(VoiceStatusIssue::TooLong.reason().contains("64"));
+    }
+
+    #[test]
+    fn voice_status_refuses_control_and_direction_characters_but_keeps_emoji() {
+        for hidden in [
+            "Chill\u{0}",
+            "En\tgame",
+            "Mu\u{85}sique",
+            "\u{202E}emag nE",
+            "Chill\u{2067}",
+            "Chill\u{200F}",
+            "Chill\u{7F}",
+        ] {
+            assert_eq!(
+                validated_voice_status(hidden),
+                Err(VoiceStatusIssue::Unprintable),
+                "{hidden:?}"
+            );
+        }
+        for kept in [
+            "🎮 En game",
+            "❤\u{FE0F} Chill",
+            "👨\u{200D}👩\u{200D}👧 Famille",
+        ] {
+            assert_eq!(validated_voice_status(kept), Ok(kept.to_string()));
+        }
+        assert!(VoiceStatusIssue::Unprintable.reason().contains("control"));
     }
 
     #[test]

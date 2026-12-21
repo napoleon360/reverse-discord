@@ -1,11 +1,11 @@
-use crate::attenuation::{Attenuator, Processes, Session, SessionManager, JOURNAL_FILE};
+use crate::attenuation::{Attenuator, Processes, Session, SessionManager, JOURNAL_FILE, RAMP_TICK};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Mutex;
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use windows::core::{Interface, PWSTR};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
@@ -29,8 +29,6 @@ use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 
 use super::MAIN_WINDOW;
 
-const RAMP_TICK: Duration = Duration::from_millis(40);
-const HOLD_TICK: Duration = Duration::from_millis(400);
 const FORM_FACTORS: [&str; 11] = [
     "remote-network",
     "speakers",
@@ -264,14 +262,7 @@ fn run(path: Option<PathBuf>, commands: std::sync::mpsc::Receiver<Command>) {
     }
     let mut last = Instant::now();
     loop {
-        let wait = if attenuator.ramping() {
-            Some(RAMP_TICK)
-        } else if attenuator.idle() {
-            None
-        } else {
-            Some(HOLD_TICK)
-        };
-        let received = match wait {
+        let received = match attenuator.next_wait() {
             Some(timeout) => commands.recv_timeout(timeout),
             None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };

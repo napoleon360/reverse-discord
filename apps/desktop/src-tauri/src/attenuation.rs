@@ -7,6 +7,9 @@ pub const JOURNAL_FILE: &str = "attenuation.json";
 pub const RAMP_DOWN: Duration = Duration::from_millis(180);
 pub const RAMP_UP: Duration = Duration::from_millis(700);
 pub const WATCHDOG: Duration = Duration::from_secs(4);
+pub const RAMP_TICK: Duration = Duration::from_millis(40);
+pub const HOLD_TICK: Duration = Duration::from_millis(400);
+pub const ORPHAN_TICK: Duration = Duration::from_secs(5);
 pub const USER_TOLERANCE: f32 = 0.02;
 const SETTLED: f32 = 0.001;
 const MAX_DEPTH: usize = 16;
@@ -186,6 +189,18 @@ impl<M: SessionManager> Attenuator<M> {
         (self.factor - self.target).abs() > SETTLED
     }
 
+    pub fn next_wait(&self) -> Option<Duration> {
+        if self.ramping() {
+            Some(RAMP_TICK)
+        } else if !self.idle() {
+            Some(HOLD_TICK)
+        } else if self.journal.sessions.is_empty() {
+            None
+        } else {
+            Some(ORPHAN_TICK)
+        }
+    }
+
     fn persist(&self) -> Result<(), String> {
         let Some(path) = self.path.as_deref() else {
             return Ok(());
@@ -214,10 +229,13 @@ impl<M: SessionManager> Attenuator<M> {
         let mut restored = 0;
         for (key, saved) in std::mem::take(&mut self.journal.sessions) {
             if let Some(session) = sessions.iter().find(|session| session.key == key) {
-                if (!strict || near(session.volume, saved.applied))
-                    && self.manager.set_volume(&key, saved.original).is_ok()
-                {
+                if strict && !near(session.volume, saved.applied) {
+                    continue;
+                }
+                if self.manager.set_volume(&key, saved.original).is_ok() {
                     restored += 1;
+                } else {
+                    kept.insert(key, saved);
                 }
                 continue;
             }
@@ -336,6 +354,7 @@ impl<M: SessionManager> Attenuator<M> {
                 return Err(error);
             }
         }
+        let staged = self.journal.clone();
         let mut changed = false;
         let mut pending = Vec::new();
         for session in sessions {
@@ -357,17 +376,32 @@ impl<M: SessionManager> Attenuator<M> {
                         ..saved
                     },
                 );
-                pending.push((session.key, wanted));
+                pending.push((session.key, saved.applied, wanted));
                 changed = true;
             }
         }
         if changed {
-            self.persist()?;
+            if let Err(error) = self.persist() {
+                self.journal = staged;
+                return Err(error);
+            }
         }
-        for (key, wanted) in pending {
-            self.manager.set_volume(&key, wanted)?;
+        let mut failure = None;
+        for (key, previous, wanted) in pending {
+            if let Err(error) = self.manager.set_volume(&key, wanted) {
+                if let Some(saved) = self.journal.sessions.get_mut(&key) {
+                    saved.applied = previous;
+                }
+                failure.get_or_insert(error);
+            }
         }
-        Ok(())
+        match failure {
+            Some(error) => {
+                let _ = self.persist();
+                Err(error)
+            }
+            None => Ok(()),
+        }
     }
 
     pub fn restore(&mut self) -> usize {

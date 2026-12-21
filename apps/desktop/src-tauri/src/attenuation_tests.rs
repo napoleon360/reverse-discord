@@ -10,6 +10,7 @@ struct FakeSessions {
     processes: Vec<(u32, u32, &'static str)>,
     writes: Vec<(String, f32)>,
     broken: bool,
+    refused: Option<String>,
 }
 
 impl FakeSessions {
@@ -22,6 +23,7 @@ impl FakeSessions {
             processes: processes.to_vec(),
             writes: Vec::new(),
             broken: false,
+            refused: None,
         }
     }
 
@@ -56,6 +58,9 @@ impl SessionManager for FakeSessions {
     }
 
     fn set_volume(&mut self, key: &str, volume: f32) -> Result<(), String> {
+        if self.refused.as_deref() == Some(key) {
+            return Err("the audio session refused the change".to_string());
+        }
         let entry = self
             .volumes
             .get_mut(key)
@@ -289,6 +294,13 @@ fn process_cycles_do_not_hang_the_exclusion_walk() {
     assert!(processes.excluded(12, OWN));
     processes.insert(13, 1, "RCORD.EXE");
     assert!(processes.excluded(13, OWN));
+    processes.insert(14, 15, "msedgewebview2.exe");
+    processes.insert(15, 16, "msedgewebview2.exe");
+    processes.insert(16, 1, "rcord.exe");
+    assert!(processes.excluded(14, OWN));
+    processes.insert(17, 18, "msedgewebview2.exe");
+    processes.insert(18, 1, "Teams.exe");
+    assert!(!processes.excluded(17, OWN));
 }
 
 #[test]
@@ -338,6 +350,85 @@ fn an_application_closed_while_lowered_is_restored_when_it_comes_back_later() {
     assert_eq!(restarted.recover(), 1);
     assert!(close(restarted.manager().volume("game#3"), 0.8));
     assert!(close(restarted.manager().volume("game-other"), 0.4));
+    assert!(!path.exists());
+    let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
+}
+
+#[test]
+fn a_refused_volume_change_never_leaves_a_session_lowered() {
+    let path = scratch("refused");
+    let mut attenuator = Attenuator::new(household(), OWN, Some(path.clone()));
+    let start = Instant::now();
+    attenuator.update(true, 0.5, start);
+    let now = settle(&mut attenuator, start, 1);
+    attenuator.manager.refused = Some("edge-browser".to_string());
+    assert!(attenuator.tick(now + TICK, TICK).is_err());
+    attenuator.manager.refused = None;
+    let now = settle(&mut attenuator, now + TICK, 10);
+    assert!(close(attenuator.manager().volume("game"), 0.4));
+    assert!(close(attenuator.manager().volume("music"), 0.25));
+    assert!(close(attenuator.manager().volume("edge-browser"), 0.35));
+    attenuator.update(false, 0.5, now);
+    attenuator.manager.refused = Some("game".to_string());
+    assert_eq!(attenuator.restore(), 2);
+    assert!(attenuator.journal().sessions.contains_key("game"));
+    assert!(!attenuator.idle());
+    attenuator.manager.refused = None;
+    settle(&mut attenuator, now, 3);
+    assert!(close(attenuator.manager().volume("game"), 0.8));
+    assert!(close(attenuator.manager().volume("music"), 0.5));
+    assert!(close(attenuator.manager().volume("edge-browser"), 0.7));
+    assert!(attenuator.idle());
+    assert!(!path.exists());
+    let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
+}
+
+#[test]
+fn a_journal_that_cannot_be_written_never_leaves_a_session_lowered() {
+    let path = scratch("unwritable");
+    let mut attenuator = Attenuator::new(household(), OWN, Some(path.clone()));
+    let start = Instant::now();
+    attenuator.update(true, 0.5, start);
+    let now = settle(&mut attenuator, start, 1);
+    let lowered = attenuator.manager().volume("game");
+    let staging = path.with_extension("json.tmp");
+    std::fs::create_dir_all(&staging).expect("blocking folder");
+    assert!(attenuator.tick(now + TICK, TICK).is_err());
+    assert!(close(attenuator.manager().volume("game"), lowered));
+    std::fs::remove_dir_all(&staging).expect("blocking folder removed");
+    let now = settle(&mut attenuator, now + TICK, 10);
+    assert!(close(attenuator.manager().volume("game"), 0.4));
+    assert!(close(attenuator.manager().volume("music"), 0.25));
+    attenuator.update(false, 0.5, now);
+    settle(&mut attenuator, now, 30);
+    assert!(close(attenuator.manager().volume("game"), 0.8));
+    assert!(close(attenuator.manager().volume("music"), 0.5));
+    assert!(close(attenuator.manager().volume("edge-browser"), 0.7));
+    assert!(!path.exists());
+    let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
+}
+
+#[test]
+fn an_application_reopened_between_calls_is_restored_without_waiting_for_the_next_call() {
+    let path = scratch("orphan-poll");
+    let mut attenuator = Attenuator::new(household(), OWN, Some(path.clone()));
+    let start = Instant::now();
+    attenuator.update(true, 0.5, start);
+    let now = settle(&mut attenuator, start, 10);
+    attenuator.manager.volumes.remove("game");
+    attenuator.update(false, 0.5, now);
+    let now = settle(&mut attenuator, now, 30);
+    assert!(attenuator.idle());
+    assert_eq!(attenuator.next_wait(), Some(ORPHAN_TICK));
+    attenuator
+        .manager
+        .volumes
+        .insert("game#4".to_string(), (104, 0.4));
+    attenuator
+        .tick(now + ORPHAN_TICK, ORPHAN_TICK)
+        .expect("orphan step");
+    assert!(close(attenuator.manager().volume("game#4"), 0.8));
+    assert_eq!(attenuator.next_wait(), None);
     assert!(!path.exists());
     let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
 }
