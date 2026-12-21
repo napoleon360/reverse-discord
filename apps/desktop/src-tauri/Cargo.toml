@@ -56,6 +56,7 @@ windows = { version = "0.62", optional = true, features = [
     "Media",
     "Media_Control",
     "Security_Authorization_AppCapabilityAccess",
+    "Win32_Devices_FunctionDiscovery",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Dwm",
@@ -77,6 +78,7 @@ windows = { version = "0.62", optional = true, features = [
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows-core = { version = "0.62", optional = true }

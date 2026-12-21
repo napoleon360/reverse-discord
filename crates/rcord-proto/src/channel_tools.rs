@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub type FollowId = Snowflake;
 
-pub const VOICE_STATUS_MAX_CHARS: usize = 80;
+pub const VOICE_STATUS_MAX_CHARS: usize = 64;
 pub const VOICE_CHANNEL_STATUS_UPDATE: &str = "VOICE_CHANNEL_STATUS_UPDATE";
 pub const USER_GUILD_SETTINGS_UPDATE: &str = "USER_GUILD_SETTINGS_UPDATE";
 pub const MESSAGE_CROSSPOSTED: &str = "MESSAGE_CROSSPOSTED";
@@ -189,7 +189,7 @@ mod tests {
             validated_voice_status("Chill\nmusique"),
             Err(VoiceStatusIssue::LineBreak)
         );
-        assert!(VoiceStatusIssue::TooLong.reason().contains("80"));
+        assert!(VoiceStatusIssue::TooLong.reason().contains("64"));
     }
 
     #[test]

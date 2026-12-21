@@ -44,7 +44,7 @@ test("the voice status belongs to seated speakers, managers and temporary owners
   assert.equal(mayEditVoiceStatus({ ...base, manages: true, stage: true }), false);
   assert.equal(voiceStatusIssue("  En ranked "), null);
   assert.equal(voiceStatusIssue("é".repeat(VOICE_STATUS_MAX)), null);
-  assert.match(voiceStatusIssue("a".repeat(VOICE_STATUS_MAX + 1)) ?? "", /80/);
+  assert.match(voiceStatusIssue("a".repeat(VOICE_STATUS_MAX + 1)) ?? "", /64/);
   assert.match(voiceStatusIssue("Chill\nmusique") ?? "", /ligne/);
 });
 

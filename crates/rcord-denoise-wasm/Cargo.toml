@@ -1,0 +1,15 @@
+[package]
+name = "rcord-denoise-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "RNNoise speech denoiser (nnnoiseless) built for wasm32-unknown-unknown and loaded by the rcord audio worklet."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+nnnoiseless = { version = "0.5.2", default-features = false }
+
+[dev-dependencies]
+sha2.workspace = true

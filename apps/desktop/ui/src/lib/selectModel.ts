@@ -1,4 +1,11 @@
-export type SelectOption<T> = { value: T; label: string; disabled?: boolean; hint?: string; emoji?: string };
+export type SelectOption<T> = {
+  value: T;
+  label: string;
+  disabled?: boolean;
+  hint?: string;
+  emoji?: string;
+  paths?: readonly string[];
+};
 
 export type SelectAction =
   | "open"

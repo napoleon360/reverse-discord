@@ -1,15 +1,20 @@
 import type { AudioPrefs, CameraEffect } from "./audioPrefs";
+import { PRESET_HEIGHT, PRESET_WIDTH, isPreset, paintPreset } from "./cameraBackdrops";
+import type { Painter2D } from "./cameraBackdrops";
 import {
-  BACKDROP_KEY,
   BACKDROP_MAX_CHARS,
   MASK_HEIGHT,
   MASK_WIDTH,
+  MaskSmoother,
   MotionMask,
   coverRect,
   lumaOf,
   maskAlpha,
-  readBackdrop,
 } from "./cameraMask";
+import { SEGMENT_FAILED, SEGMENT_SLOW, claimCamera, releaseCamera, reportCamera } from "./cameraStatus";
+import { loadPersonalBackdrop } from "./backdropStore";
+import { Segmenter } from "./segmentation";
+import type { SegmentMask } from "./segmentation";
 import { holdRelease } from "./webrtc";
 
 export type EffectSettings = { effect: CameraEffect; color: string; image: string | null };
@@ -27,9 +32,10 @@ type Insertable = { MediaStreamTrackProcessor?: ProcessorCtor; MediaStreamTrackG
 const DEFAULT_WIDTH = 1280;
 const DEFAULT_HEIGHT = 720;
 const FRAME_RATE = 30;
-const BLUR_SCALE = 4;
-const BLUR_RADIUS = "blur(5px)";
+const BLUR_LIGHT = { scale: 4, radius: "blur(5px)" };
+const BLUR_STRONG = { scale: 8, radius: "blur(9px)" };
 const BLUR_OVERSCAN = 8;
+const EDGE_FEATHER = "blur(2px)";
 const BACKDROP_WIDTH = 640;
 const BACKDROP_HEIGHT = 360;
 
@@ -55,12 +61,25 @@ async function loadBackdrop(source: string | null): Promise<ImageBitmap | null> 
   if (source === null || typeof createImageBitmap !== "function") {
     return null;
   }
+  const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(source);
+  if (match === null) {
+    return null;
+  }
   try {
-    const blob = await (await fetch(source)).blob();
-    return await createImageBitmap(blob);
+    const bytes = Uint8Array.from(atob(match[2]), (character) => character.charCodeAt(0));
+    return await createImageBitmap(new Blob([bytes], { type: match[1] }));
   } catch {
     return null;
   }
+}
+
+function presetSurface(effect: CameraEffect): Surface | null {
+  if (!isPreset(effect)) {
+    return null;
+  }
+  const target = surface(PRESET_WIDTH, PRESET_HEIGHT);
+  paintPreset(painter(target) as unknown as Painter2D, effect, PRESET_WIDTH, PRESET_HEIGHT);
+  return target;
 }
 
 class Compositor {
@@ -72,13 +91,23 @@ class Compositor {
   private readonly blurSurface: Surface;
   private readonly blurred: Painter;
   private readonly probe: Painter;
-  private readonly maskSurface: Surface;
-  private readonly masker: Painter;
-  private readonly maskImage: ImageData;
+  private readonly motionSurface: Surface;
+  private readonly motionPainter: Painter;
+  private readonly motionImage: ImageData;
+  private segmentSurface: Surface | null = null;
+  private segmentPainter: Painter | null = null;
+  private segmentImage: ImageData | null = null;
   private readonly luma = new Float32Array(MASK_WIDTH * MASK_HEIGHT);
   private readonly motion = new MotionMask();
+  private readonly smoother = new MaskSmoother();
   private readonly settings: EffectSettings;
   private readonly backdrop: ImageBitmap | null;
+  private readonly preset: Surface | null;
+  private readonly blur: { scale: number; radius: string };
+  private segmenter: Segmenter | null = null;
+  private hasMask = false;
+  private readonly status: number;
+  private stopped = false;
 
   constructor(target: Surface, settings: EffectSettings, backdrop: ImageBitmap | null) {
     this.settings = settings;
@@ -88,35 +117,91 @@ class Compositor {
     this.out = painter(target);
     this.frontSurface = surface(this.width, this.height);
     this.front = painter(this.frontSurface);
+    this.blur = settings.effect === "blur-strong" ? BLUR_STRONG : BLUR_LIGHT;
     this.blurSurface = surface(
-      Math.max(1, Math.round(this.width / BLUR_SCALE)),
-      Math.max(1, Math.round(this.height / BLUR_SCALE)),
+      Math.max(1, Math.round(this.width / this.blur.scale)),
+      Math.max(1, Math.round(this.height / this.blur.scale)),
     );
     this.blurred = painter(this.blurSurface);
     this.probe = painter(surface(MASK_WIDTH, MASK_HEIGHT), true);
-    this.maskSurface = surface(MASK_WIDTH, MASK_HEIGHT);
-    this.masker = painter(this.maskSurface);
-    this.maskImage = this.masker.createImageData(MASK_WIDTH, MASK_HEIGHT);
+    this.motionSurface = surface(MASK_WIDTH, MASK_HEIGHT);
+    this.motionPainter = painter(this.motionSurface);
+    this.motionImage = this.motionPainter.createImageData(MASK_WIDTH, MASK_HEIGHT);
+    this.preset = presetSurface(settings.effect);
+    this.status = claimCamera(() => this.startSegmenter());
+    this.startSegmenter();
   }
 
-  paint(source: CanvasImageSource): void {
-    const { width, height } = this;
+  private startSegmenter(): void {
+    if (this.stopped) {
+      return;
+    }
+    this.segmenter?.close();
+    this.smoother.reset();
+    this.hasMask = false;
+    reportCamera(this.status, { mode: "loading", notice: null, canRetry: false, load: null });
+    let opened: Segmenter;
+    try {
+      opened = new Segmenter({
+        onReady: () => reportCamera(this.status, { mode: "segment" }),
+        onFailed: () => this.toMotion(SEGMENT_FAILED),
+        onMask: (mask, verdict, load) => {
+          if (verdict === "fallback") {
+            this.toMotion(SEGMENT_SLOW);
+            return;
+          }
+          this.takeMask(mask);
+          reportCamera(this.status, { load });
+        },
+      });
+    } catch {
+      this.toMotion(SEGMENT_FAILED);
+      return;
+    }
+    this.segmenter = opened;
+  }
+
+  private toMotion(notice: string): void {
+    this.segmenter?.close();
+    this.segmenter = null;
+    this.hasMask = false;
+    if (!this.stopped) {
+      reportCamera(this.status, { mode: "motion", notice, canRetry: true });
+    }
+  }
+
+  private takeMask(mask: SegmentMask): void {
+    const values = this.smoother.update(mask.values, mask.width, mask.height);
+    if (this.segmentImage === null || this.segmentImage.width !== mask.width || this.segmentImage.height !== mask.height) {
+      this.segmentSurface = surface(mask.width, mask.height);
+      this.segmentPainter = painter(this.segmentSurface);
+      this.segmentImage = this.segmentPainter.createImageData(mask.width, mask.height);
+    }
+    maskAlpha(values, this.segmentImage.data);
+    this.segmentPainter?.putImageData(this.segmentImage, 0, 0);
+    this.hasMask = true;
+  }
+
+  private maskSource(source: CanvasImageSource): Surface {
+    if (this.segmenter !== null && this.segmenter.offer(source, performance.now()) === "fallback") {
+      this.toMotion(SEGMENT_SLOW);
+    }
+    if (this.hasMask && this.segmentSurface !== null) {
+      return this.segmentSurface;
+    }
     this.probe.drawImage(source, 0, 0, MASK_WIDTH, MASK_HEIGHT);
     const pixels = this.probe.getImageData(0, 0, MASK_WIDTH, MASK_HEIGHT).data;
-    maskAlpha(this.motion.update(lumaOf(pixels, this.luma)), this.maskImage.data);
-    this.masker.putImageData(this.maskImage, 0, 0);
+    maskAlpha(this.motion.update(lumaOf(pixels, this.luma)), this.motionImage.data);
+    this.motionPainter.putImageData(this.motionImage, 0, 0);
+    return this.motionSurface;
+  }
 
-    this.front.globalCompositeOperation = "source-over";
-    this.front.clearRect(0, 0, width, height);
-    this.front.drawImage(source, 0, 0, width, height);
-    this.front.globalCompositeOperation = "destination-in";
-    this.front.imageSmoothingEnabled = true;
-    this.front.drawImage(this.maskSurface, 0, 0, width, height);
-
-    this.out.globalCompositeOperation = "source-over";
-    if (this.settings.effect === "blur") {
+  private background(source: CanvasImageSource): void {
+    const { width, height } = this;
+    const effect = this.settings.effect;
+    if (effect === "blur" || effect === "blur-strong") {
       const small = this.blurSurface;
-      this.blurred.filter = BLUR_RADIUS;
+      this.blurred.filter = this.blur.radius;
       this.blurred.drawImage(
         source,
         -BLUR_OVERSCAN,
@@ -126,14 +211,40 @@ class Compositor {
       );
       this.out.imageSmoothingEnabled = true;
       this.out.drawImage(small, 0, 0, width, height);
-    } else if (this.settings.effect === "image" && this.backdrop !== null) {
-      const box = coverRect(this.backdrop.width, this.backdrop.height, width, height);
-      this.out.drawImage(this.backdrop, box.x, box.y, box.width, box.height);
-    } else {
-      this.out.fillStyle = this.settings.color;
-      this.out.fillRect(0, 0, width, height);
+      return;
     }
+    const picture = effect === "image" ? this.backdrop : this.preset;
+    if (picture !== null) {
+      const box = coverRect(picture.width, picture.height, width, height);
+      this.out.drawImage(picture, box.x, box.y, box.width, box.height);
+      return;
+    }
+    this.out.fillStyle = this.settings.color;
+    this.out.fillRect(0, 0, width, height);
+  }
+
+  paint(source: CanvasImageSource): void {
+    const { width, height } = this;
+    const mask = this.maskSource(source);
+    this.front.globalCompositeOperation = "source-over";
+    this.front.filter = "none";
+    this.front.clearRect(0, 0, width, height);
+    this.front.drawImage(source, 0, 0, width, height);
+    this.front.globalCompositeOperation = "destination-in";
+    this.front.imageSmoothingEnabled = true;
+    this.front.filter = EDGE_FEATHER;
+    this.front.drawImage(mask, 0, 0, width, height);
+    this.front.filter = "none";
+    this.out.globalCompositeOperation = "source-over";
+    this.background(source);
     this.out.drawImage(this.frontSurface, 0, 0);
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.segmenter?.close();
+    this.segmenter = null;
+    releaseCamera(this.status);
   }
 }
 
@@ -216,6 +327,7 @@ function throughInsertable(raw: MediaStream, settings: EffectSettings, backdrop:
   void pump().catch(() => undefined);
   return finish(raw, new MediaStream([generator]), () => {
     stopped = true;
+    compositor.stop();
     void reader.cancel().catch(() => undefined);
     void writer.close().catch(() => undefined);
   });
@@ -250,6 +362,7 @@ async function throughCanvas(raw: MediaStream, settings: EffectSettings, backdro
   tick();
   return finish(raw, canvas.captureStream(FRAME_RATE), () => {
     stopped = true;
+    compositor.stop();
     if (timer !== null) {
       clearTimeout(timer);
     }
@@ -263,30 +376,6 @@ export async function applyCameraEffect(raw: MediaStream, settings: EffectSettin
   }
   const backdrop = settings.effect === "image" ? await loadBackdrop(settings.image) : null;
   return throughInsertable(raw, settings, backdrop) ?? (await throughCanvas(raw, settings, backdrop));
-}
-
-export function storedBackdrop(): string | null {
-  try {
-    return readBackdrop(localStorage.getItem(BACKDROP_KEY));
-  } catch {
-    return null;
-  }
-}
-
-export function saveBackdrop(dataUrl: string | null): boolean {
-  try {
-    if (dataUrl === null) {
-      localStorage.removeItem(BACKDROP_KEY);
-      return true;
-    }
-    if (readBackdrop(dataUrl) === null) {
-      return false;
-    }
-    localStorage.setItem(BACKDROP_KEY, dataUrl);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export async function backdropFromFile(file: File): Promise<string | null> {
@@ -317,6 +406,7 @@ export async function backdropFromFile(file: File): Promise<string | null> {
   }
 }
 
-export function decorate(raw: MediaStream, prefs: Pick<AudioPrefs, "cameraEffect" | "cameraColor">): Promise<MediaStream> {
-  return applyCameraEffect(raw, { effect: prefs.cameraEffect, color: prefs.cameraColor, image: storedBackdrop() });
+export async function decorate(raw: MediaStream, prefs: Pick<AudioPrefs, "cameraEffect" | "cameraColor">): Promise<MediaStream> {
+  const image = prefs.cameraEffect === "image" ? await loadPersonalBackdrop() : null;
+  return applyCameraEffect(raw, { effect: prefs.cameraEffect, color: prefs.cameraColor, image });
 }

@@ -5,11 +5,23 @@ export type Processing = {
   noiseSuppression: boolean;
   autoGainControl: boolean;
   advancedNoise: boolean;
+  aiNoise: boolean;
 };
 
-export type NoiseEngine = "standard" | "advanced";
+export type NoiseEngine = "standard" | "advanced" | "rnnoise";
 
-export type CameraEffect = "none" | "blur" | "color" | "image";
+export type CameraEffect =
+  | "none"
+  | "blur"
+  | "blur-strong"
+  | "color"
+  | "image"
+  | "office"
+  | "studio"
+  | "gradient"
+  | "library"
+  | "lounge"
+  | "dawn";
 
 export type AudioPrefs = {
   inputProfile: InputProfile | null;
@@ -47,8 +59,20 @@ export const AUDIO_VOLUME_MAX = 200;
 export const SOUNDBOARD_VOLUME_MAX = 100;
 export const STANDARD_VAD_THRESHOLD = 0.02;
 export const INPUT_PROFILES: readonly InputProfile[] = ["isolation", "studio", "custom"];
-export const NOISE_ENGINES: readonly NoiseEngine[] = ["standard", "advanced"];
-export const CAMERA_EFFECTS: readonly CameraEffect[] = ["none", "blur", "color", "image"];
+export const NOISE_ENGINES: readonly NoiseEngine[] = ["standard", "advanced", "rnnoise"];
+export const CAMERA_EFFECTS: readonly CameraEffect[] = [
+  "none",
+  "blur",
+  "blur-strong",
+  "color",
+  "image",
+  "office",
+  "studio",
+  "gradient",
+  "library",
+  "lounge",
+  "dawn",
+];
 export const DEFAULT_CAMERA_COLOR = "#1e2a3a";
 
 export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
@@ -74,6 +98,7 @@ const RAW_PROCESSING: Processing = {
   noiseSuppression: false,
   autoGainControl: false,
   advancedNoise: false,
+  aiNoise: false,
 };
 const SHARE_PROFILE = /^(720|1080|1440)p(30|60)$/;
 const HEX_COLOR = /^#[0-9a-f]{6}$/;
@@ -115,8 +140,15 @@ function cameraColor(value: unknown): string {
   return HEX_COLOR.test(lowered) ? lowered : DEFAULT_CAMERA_COLOR;
 }
 
-export function noiseProcessing(enabled: boolean, engine: NoiseEngine): Pick<Processing, "noiseSuppression" | "advancedNoise"> {
-  return { noiseSuppression: enabled && engine === "standard", advancedNoise: enabled && engine === "advanced" };
+export function noiseProcessing(
+  enabled: boolean,
+  engine: NoiseEngine,
+): Pick<Processing, "noiseSuppression" | "advancedNoise" | "aiNoise"> {
+  return {
+    noiseSuppression: enabled && engine === "standard",
+    advancedNoise: enabled && engine === "advanced",
+    aiNoise: enabled && engine === "rnnoise",
+  };
 }
 
 export function normalizeAudioPrefs(value: unknown): AudioPrefs {
@@ -208,7 +240,8 @@ export function sameProcessing(left: Processing, right: Processing): boolean {
     left.echoCancellation === right.echoCancellation &&
     left.noiseSuppression === right.noiseSuppression &&
     left.autoGainControl === right.autoGainControl &&
-    left.advancedNoise === right.advancedNoise
+    left.advancedNoise === right.advancedNoise &&
+    left.aiNoise === right.aiNoise
   );
 }
 

@@ -232,16 +232,129 @@ export class SpectralDenoiser {
   }
 }
 
+export const RNNOISE_FRAME = 480;
+export const RNNOISE_RATE = 48_000;
+export const RNNOISE_QUANTUM = 128;
+export const RNNOISE_PRIMING = 448;
+export const RNNOISE_LATENCY = RNNOISE_PRIMING + RNNOISE_FRAME;
+const RNNOISE_RING = 4096;
+const VOICE_REPORT_FRAMES = 10;
+
+export class RnnoiseChain {
+  constructor(exports) {
+    this.api = exports;
+    this.handle = exports.rcord_denoise_create();
+    if (!this.handle) {
+      throw new Error("rnnoise state refused");
+    }
+    this.pending = new Float32Array(RNNOISE_FRAME);
+    this.pendingCount = 0;
+    this.ring = new Float32Array(RNNOISE_RING);
+    this.ringStart = 0;
+    this.ringLength = RNNOISE_PRIMING;
+    this.voice = 0;
+    this.frames = 0;
+    this.underruns = 0;
+    this.inputView = null;
+    this.outputView = null;
+  }
+
+  views() {
+    const buffer = this.api.memory.buffer;
+    if (this.inputView === null || this.inputView.buffer !== buffer) {
+      this.inputView = new Float32Array(buffer, this.api.rcord_denoise_input(this.handle), RNNOISE_FRAME);
+      this.outputView = new Float32Array(buffer, this.api.rcord_denoise_output(this.handle), RNNOISE_FRAME);
+    }
+  }
+
+  frame() {
+    this.views();
+    this.inputView.set(this.pending);
+    const voice = this.api.rcord_denoise_process(this.handle);
+    this.views();
+    this.voice = voice >= 0 ? voice : 0;
+    this.frames += 1;
+    for (let index = 0; index < RNNOISE_FRAME; index += 1) {
+      if (this.ringLength === RNNOISE_RING) {
+        this.ringStart = (this.ringStart + 1) % RNNOISE_RING;
+        this.ringLength -= 1;
+      }
+      this.ring[(this.ringStart + this.ringLength) % RNNOISE_RING] = this.outputView[index];
+      this.ringLength += 1;
+    }
+  }
+
+  process(input, output) {
+    for (let index = 0; index < input.length; index += 1) {
+      this.pending[this.pendingCount] = input[index];
+      this.pendingCount += 1;
+      if (this.pendingCount === RNNOISE_FRAME) {
+        this.pendingCount = 0;
+        this.frame();
+      }
+    }
+    for (let index = 0; index < output.length; index += 1) {
+      if (this.ringLength === 0) {
+        output[index] = 0;
+        this.underruns += 1;
+        continue;
+      }
+      output[index] = this.ring[this.ringStart];
+      this.ringStart = (this.ringStart + 1) % RNNOISE_RING;
+      this.ringLength -= 1;
+    }
+  }
+
+  release() {
+    if (this.handle) {
+      this.api.rcord_denoise_free(this.handle);
+      this.handle = 0;
+    }
+  }
+}
+
+export function rnnoiseFrom(module, rate) {
+  if (rate !== RNNOISE_RATE) {
+    return { chain: null, reason: "rate" };
+  }
+  try {
+    const instance = new WebAssembly.Instance(module, {});
+    return { chain: new RnnoiseChain(instance.exports), reason: null };
+  } catch {
+    return { chain: null, reason: "instance" };
+  }
+}
+
 const Processor = typeof AudioWorkletProcessor === "function" ? AudioWorkletProcessor : class {};
 
 class DenoiseProcessor extends Processor {
   constructor() {
     super();
     this.denoiser = new SpectralDenoiser(sampleRate);
+    this.rnnoise = null;
+    this.reported = 0;
     this.silence = new Float32Array(128);
     this.port.onmessage = (event) => {
-      if (typeof event.data === "object" && event.data !== null && typeof event.data.enabled === "boolean") {
-        this.denoiser.enabled = event.data.enabled;
+      const data = event.data;
+      if (typeof data !== "object" || data === null) {
+        return;
+      }
+      if (typeof data.enabled === "boolean") {
+        this.denoiser.enabled = data.enabled;
+      }
+      if (data.type === "module" && data.module instanceof WebAssembly.Module) {
+        const { chain, reason } = rnnoiseFrom(data.module, sampleRate);
+        if (chain === null) {
+          this.port.postMessage({ type: "fallback", reason });
+          return;
+        }
+        this.rnnoise?.release();
+        this.rnnoise = chain;
+        this.port.postMessage({ type: "ready", latency: RNNOISE_LATENCY / sampleRate });
+      }
+      if (data.type === "spectral") {
+        this.rnnoise?.release();
+        this.rnnoise = null;
       }
     };
   }
@@ -252,7 +365,15 @@ class DenoiseProcessor extends Processor {
       return true;
     }
     const input = inputs[0] && inputs[0][0] ? inputs[0][0] : this.silence.subarray(0, output.length);
-    this.denoiser.process(input, output);
+    if (this.rnnoise === null) {
+      this.denoiser.process(input, output);
+    } else {
+      this.rnnoise.process(input, output);
+      if (this.rnnoise.frames - this.reported >= VOICE_REPORT_FRAMES) {
+        this.reported = this.rnnoise.frames;
+        this.port.postMessage({ type: "voice", value: this.rnnoise.voice });
+      }
+    }
     for (let channel = 1; channel < outputs[0].length; channel += 1) {
       outputs[0][channel].set(output);
     }

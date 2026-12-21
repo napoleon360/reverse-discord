@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
+  import { derived } from "svelte/store";
   import type { Id } from "../lib/api";
   import { onDispatch, screenPicker } from "../lib/panels";
   import { activityLauncher, channelActivities } from "../lib/activityState";
@@ -29,6 +30,7 @@
 
   const loadDetails = () => import("./VoiceDetails.svelte");
   const loadAudio = () => import("./VoiceAudioMenu.svelte");
+  const loadCamera = () => import("./VoiceCameraMenu.svelte");
   const loadShare = () => import("./VoiceShareMenu.svelte");
   const loadActivities = () => import("./VoiceActivities.svelte");
   const loadSounds = () => import("./Soundboard.svelte");
@@ -39,6 +41,7 @@
 
   let active = $state<PopoverState>("none");
   let soundsOpen = $state(false);
+  let cameraOpen = $state(false);
   let switching = $state(false);
   let everReady = $state(false);
   let history = $state<PingSample[]>([]);
@@ -46,6 +49,7 @@
   let dock = $state<HTMLElement | null>(null);
   let connectionTrigger = $state<HTMLButtonElement | null>(null);
   let audioTrigger = $state<HTMLButtonElement | null>(null);
+  let cameraTrigger = $state<HTMLButtonElement | null>(null);
   let screenTrigger = $state<HTMLButtonElement | null>(null);
   let activitiesTrigger = $state<HTMLButtonElement | null>(null);
   let soundboardTrigger = $state<HTMLButtonElement | null>(null);
@@ -109,7 +113,7 @@
   );
   const whispering = $derived(connected && $app.whisper.targets.length > 0);
   const broadcasting = $derived($app.screenSharing || $app.cameraOn);
-  const audioLit = $derived(input.processing.noiseSuppression || input.processing.advancedNoise || prioritized);
+  const audioLit = $derived(input.processing.noiseSuppression || input.processing.advancedNoise || input.processing.aiNoise || prioritized);
   const audioAlert = $derived(
     $app.voice.serverMuted || $app.voice.serverDeafened || (connected && !$app.voice.microphone),
   );
@@ -137,6 +141,8 @@
         return connectionTrigger;
       case "audio":
         return audioTrigger;
+      case "camera":
+        return cameraTrigger;
       case "screen":
         return screenTrigger;
       case "activities":
@@ -154,6 +160,8 @@
         return "Connexion vocale";
       case "audio":
         return "Audio et voix";
+      case "camera":
+        return "Arrière-plan de la caméra";
       case "screen":
         return $app.screenSharing ? "Partage d'écran" : "Vos diffusions";
       case "activities":
@@ -256,6 +264,35 @@
         history = pushPing(history, sample.rttMs, Date.now());
       }
     });
+  });
+
+  $effect(() => {
+    if (!DESKTOP || !connected) {
+      return;
+    }
+    let stop: (() => void) | null = null;
+    let cancelled = false;
+    void Promise.all([import("../lib/osDucking"), import("@tauri-apps/api/core")])
+      .then(([ducking, core]) => {
+        if (cancelled) {
+          return;
+        }
+        const source = derived(app, (state) => ({
+          connected: state.voice.connected,
+          channelId: state.voice.channelId,
+          self: state.user?.id ?? null,
+          sending: state.voice.sending,
+          deafened: state.voice.deafened || state.voice.serverDeafened,
+          speaking: state.speaking,
+          states: state.voiceStates,
+        }));
+        stop = ducking.holdOsDucking(source, (command, args) => core.invoke(command, args));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
   });
 
   onMount(() =>
@@ -374,6 +411,20 @@
       <button
         type="button"
         class="icon-button"
+        class:tonal={!cameraOpen}
+        class:live={cameraOpen}
+        title="Arrière-plan de la caméra"
+        data-testid="camera-menu-toggle"
+        aria-expanded={cameraOpen}
+        disabled={!connected}
+        onclick={() => (cameraOpen = !cameraOpen)}
+      >
+        <Icon name="image" size={18} />
+        <span class="sr-only">Arrière-plan de la caméra</span>
+      </button>
+      <button
+        type="button"
+        class="icon-button"
         class:tonal={!soundsOpen}
         class:live={soundsOpen}
         title="Soundboard"
@@ -422,6 +473,16 @@
         <span class="sr-only">{call === null ? "Quitter" : "Quitter l'appel"}</span>
       </button>
     </div>
+    {#if cameraOpen && connected}
+      <div class="inline-menu" role="group" aria-label="Arrière-plan de la caméra" data-testid="camera-menu-inline">
+        {#await loadCamera() then loaded}
+          {@const VoiceCameraMenu = loaded.default}
+          <VoiceCameraMenu {onvoicesettings} />
+        {:catch}
+          <span class="sr-only">Module indisponible hors ligne.</span>
+        {/await}
+      </div>
+    {/if}
     {#if soundsOpen && connected}
       {#await loadSounds() then loaded}
         {@const Soundboard = loaded.default}
@@ -516,19 +577,37 @@
     </div>
 
     <div class="grid" role="group" aria-label="Actions de l'appel" data-testid="voice-pills">
-      <button
-        type="button"
-        class="tile"
-        class:on={$app.cameraOn}
-        title={$app.cameraOn ? "Couper la caméra" : (streamBlocker ?? "Activer la caméra")}
-        data-testid="camera-toggle"
-        aria-pressed={$app.cameraOn}
-        disabled={!connected || ((!allowed || !videoReady) && !$app.cameraOn) || switching}
-        onclick={() => void toggleCamera()}
-      >
-        <Icon name="camera" size={18} duo={$app.cameraOn} />
-        <span class="sr-only">{$app.cameraOn ? "Couper la caméra" : "Activer la caméra"}</span>
-      </button>
+      <div class="split">
+        <button
+          type="button"
+          class="tile"
+          class:on={$app.cameraOn}
+          title={$app.cameraOn ? "Couper la caméra" : (streamBlocker ?? "Activer la caméra")}
+          data-testid="camera-toggle"
+          aria-pressed={$app.cameraOn}
+          disabled={!connected || ((!allowed || !videoReady) && !$app.cameraOn) || switching}
+          onclick={() => void toggleCamera()}
+        >
+          <Icon name="camera" size={18} duo={$app.cameraOn} />
+          <span class="sr-only">{$app.cameraOn ? "Couper la caméra" : "Activer la caméra"}</span>
+        </button>
+        <button
+          type="button"
+          class="tile chevron"
+          class:open={active === "camera"}
+          title="Arrière-plan de la caméra"
+          data-testid="camera-menu-toggle"
+          aria-haspopup="dialog"
+          aria-expanded={active === "camera"}
+          aria-controls={popoverId("camera")}
+          disabled={!connected}
+          bind:this={cameraTrigger}
+          onclick={() => toggle("camera")}
+        >
+          <Icon name="chevron-down" size={14} />
+          <span class="sr-only">Arrière-plan de la caméra</span>
+        </button>
+      </div>
       <button
         type="button"
         class="tile"
@@ -617,6 +696,18 @@
             channelId={voiceChannelId}
             {mayPrioritize}
             {prioritized}
+            onvoicesettings={() => {
+              active = "none";
+              onvoicesettings?.();
+            }}
+          />
+        {:catch}
+          <span class="sr-only">Module indisponible hors ligne.</span>
+        {/await}
+      {:else if shown === "camera"}
+        {#await loadCamera() then loaded}
+          {@const VoiceCameraMenu = loaded.default}
+          <VoiceCameraMenu
             onvoicesettings={() => {
               active = "none";
               onvoicesettings?.();
@@ -826,6 +917,33 @@
     width: 100%;
     background-color: var(--rcord-state-hover);
     color: var(--rcord-text-normal);
+  }
+  .inline-menu {
+    display: grid;
+    gap: 8px;
+    padding: 8px;
+  }
+  .split {
+    display: flex;
+    gap: 2px;
+    min-width: 0;
+  }
+  .split .tile:first-child {
+    flex: 1 1 auto;
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  .split .chevron {
+    flex: 0 0 20px;
+    width: 20px;
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+  }
+  @media (max-width: 767px) {
+    .split .chevron {
+      flex-basis: 44px;
+      width: 44px;
+    }
   }
   .tile:hover:not(:disabled),
   .tile.open {

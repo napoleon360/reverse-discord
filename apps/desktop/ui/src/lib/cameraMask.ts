@@ -10,10 +10,50 @@ export const BACKGROUND_RATE = 0.03;
 
 export const EFFECT_LABELS: Readonly<Record<CameraEffect, string>> = {
   none: "Aucun",
-  blur: "Flouter l'arrière-plan",
+  blur: "Flou léger",
+  "blur-strong": "Flou fort",
   color: "Couleur unie",
-  image: "Image",
+  image: "Image personnelle",
+  office: "Bureau",
+  studio: "Studio sombre",
+  gradient: "Dégradé doux",
+  library: "Bibliothèque floutée",
+  lounge: "Salon lumineux",
+  dawn: "Aube",
 };
+
+export const MASK_EASE = 0.55;
+export const MASK_LOW = 0.25;
+export const MASK_HIGH = 0.75;
+
+export class MaskSmoother {
+  private values: Float32Array | null = null;
+  private width = 0;
+  private height = 0;
+
+  update(next: Float32Array, width: number, height: number): Float32Array {
+    if (this.values === null || this.width !== width || this.height !== height || this.values.length !== next.length) {
+      this.values = Float32Array.from(next, (value) => smoothstep(MASK_LOW, MASK_HIGH, value));
+      this.width = width;
+      this.height = height;
+      return this.values;
+    }
+    const values = this.values;
+    for (let index = 0; index < next.length; index += 1) {
+      const target = smoothstep(MASK_LOW, MASK_HIGH, next[index]);
+      values[index] += MASK_EASE * (target - values[index]);
+    }
+    return values;
+  }
+
+  get size(): { width: number; height: number } {
+    return { width: this.width, height: this.height };
+  }
+
+  reset(): void {
+    this.values = null;
+  }
+}
 
 const BACKDROP_PREFIX = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/;
 

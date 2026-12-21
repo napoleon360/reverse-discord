@@ -1,5 +1,6 @@
 mod activity;
 mod app_icon;
+mod attenuation;
 mod capture;
 mod closing;
 mod keymap;
@@ -18,7 +19,7 @@ mod window;
 use crate::deeplink;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
 use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
@@ -163,11 +164,15 @@ pub fn run() {
             pip::return_from_pip,
             pip::drag_stream_pip,
             passkeys::webauthn_register,
-            passkeys::webauthn_authenticate
+            passkeys::webauthn_authenticate,
+            attenuation::set_attenuation,
+            attenuation::release_attenuation,
+            attenuation::audio_form_factors
         ])
         .setup(move |app| {
             app.manage(overlay::Overlay::load(app.handle()));
             app.manage(closing::Closing::load(app.handle()));
+            app.manage(attenuation::Attenuation::start(app.handle()));
             let config = app
                 .config()
                 .app
@@ -228,7 +233,13 @@ pub fn run() {
         })
         .build(context);
     match built {
-        Ok(app) => app.run(|_, _| {}),
+        Ok(app) => app.run(|app, event| {
+            if let RunEvent::Exit = event {
+                if let Some(attenuation) = app.try_state::<attenuation::Attenuation>() {
+                    attenuation.shutdown();
+                }
+            }
+        }),
         Err(error) => {
             eprintln!("rcord: {error}");
             std::process::exit(1);

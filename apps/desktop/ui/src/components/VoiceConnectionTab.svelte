@@ -10,6 +10,7 @@
   import type { EncryptionStatus, StatsRates } from "../lib/voiceStats";
   import type { PeerStatus, QualityLevel, VoiceTransport } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
+  import NoiseStatusLine from "./NoiseStatusLine.svelte";
 
   type Props = {
     history: PingSample[];
@@ -185,6 +186,10 @@
     </dd>
   </div>
 </dl>
+
+{#if $app.voice.connected}
+  <NoiseStatusLine testid="voice-noise" />
+{/if}
 
 <section class="stats" aria-label="Débits et codecs" data-testid="voice-stats" data-color={color}>
   <p class="mode">

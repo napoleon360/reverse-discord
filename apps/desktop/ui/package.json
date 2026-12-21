@@ -19,6 +19,7 @@
     "vite": "^6.0.0"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "0.10.21",
     "@tauri-apps/api": "2.12.5"
   }
 }

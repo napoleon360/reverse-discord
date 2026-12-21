@@ -52,6 +52,7 @@ mod e2e_j58c_social_summaries;
 mod e2e_j59_hs_c_mods_marketplace;
 mod e2e_j59a_chunked_uploads;
 mod e2e_j59b_ratchet_devices;
+mod e2e_j60_voice_status;
 mod e2e_messaging;
 mod e2e_moderation_admin;
 mod e2e_moderation_forums_voice_admin;

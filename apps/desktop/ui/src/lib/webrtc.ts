@@ -374,11 +374,16 @@ async function openRawMicrophone(deviceId: string | null, constraints: MicConstr
   }
 }
 
+export function openUnfilteredMicrophone(deviceId: string | null): Promise<MediaStream | null> {
+  return openRawMicrophone(deviceId, { echoCancellation: false, noiseSuppression: false, autoGainControl: false });
+}
+
 async function openMicrophone(deviceId: string | null, processing: Processing): Promise<MediaStream | null> {
-  const local = processing.advancedNoise && typeof AudioWorkletNode === "function";
+  const wanted = processing.advancedNoise || processing.aiNoise;
+  const local = wanted && typeof AudioWorkletNode === "function";
   const raw = await openRawMicrophone(deviceId, {
     echoCancellation: processing.echoCancellation,
-    noiseSuppression: processing.noiseSuppression || (processing.advancedNoise && !local),
+    noiseSuppression: processing.noiseSuppression || (wanted && !local),
     autoGainControl: processing.autoGainControl,
   });
   if (raw === null || !local) {
@@ -386,7 +391,7 @@ async function openMicrophone(deviceId: string | null, processing: Processing): 
   }
   try {
     const { denoiseMicrophone } = await import("./noiseSuppression");
-    const denoised = await denoiseMicrophone(raw);
+    const denoised = await denoiseMicrophone(raw, processing.aiNoise ? "rnnoise" : "advanced");
     if (denoised !== null) {
       releases.set(denoised.stream, denoised.release);
       return denoised.stream;

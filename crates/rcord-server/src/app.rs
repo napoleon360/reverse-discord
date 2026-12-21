@@ -394,7 +394,7 @@ fn api_routes() -> Router<AppState> {
         )
 }
 
-pub const UI_CONTENT_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.youtube-nocookie.com 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+pub const UI_CONTENT_POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src https://www.youtube-nocookie.com 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 pub const UI_SOUND_ROUTE: &str = "/assets/sounds/{file}";
 pub const UI_SOUND_CACHE: &str = "public, max-age=86400";
 pub const UI_SOUND_TYPES: [(&str, &str); 2] = [("webm", "audio/webm"), ("m4a", "audio/mp4")];
@@ -799,14 +799,23 @@ mod tests {
             directive("frame-src"),
             [rcord_proto::embed::YOUTUBE_EMBED_ORIGIN, "'self'"]
         );
-        assert!(!UI_CONTENT_POLICY.contains("unsafe"));
+        for loose in [
+            "'unsafe-inline'",
+            "'unsafe-eval'",
+            "'unsafe-hashes'",
+            "'strict-dynamic'",
+        ] {
+            assert!(!UI_CONTENT_POLICY.contains(loose), "{loose}");
+        }
+        assert_eq!(UI_CONTENT_POLICY.matches("unsafe").count(), 1);
+        assert_eq!(UI_CONTENT_POLICY.matches("'wasm-unsafe-eval'").count(), 1);
         assert_eq!(directive("worker-src"), ["'self'"]);
         assert_eq!(UI_CONTENT_POLICY.matches("https:").count(), 1);
         assert!(!UI_CONTENT_POLICY.contains("http:"));
         assert!(UI_CONTENT_POLICY.contains("img-src 'self' data: blob:;"));
         assert_eq!(directive("img-src"), ["'self'", "data:", "blob:"]);
         assert_eq!(directive("connect-src"), ["'self'"]);
-        assert_eq!(directive("script-src"), ["'self'"]);
+        assert_eq!(directive("script-src"), ["'self'", "'wasm-unsafe-eval'"]);
         assert_eq!(directive("default-src"), ["'self'"]);
         let caddyfile = include_str!("../../../deploy/caddy/Caddyfile");
         assert!(caddyfile.contains(&format!("Content-Security-Policy \"{UI_CONTENT_POLICY}\"")));

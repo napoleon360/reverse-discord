@@ -4,3 +4,5 @@ deploy/** text eol=lf
 bots/nex-rcord/deploy/** text eol=lf
 bots/nex-rcord/.env.example text eol=lf
 bots/nex-rcord/nex_rcord/locales/*.json text eol=lf
+*.wasm binary
+*.tflite binary

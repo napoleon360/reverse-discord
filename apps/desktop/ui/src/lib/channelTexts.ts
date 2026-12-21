@@ -1,4 +1,4 @@
-export const VOICE_STATUS_MAX = 80;
+export const VOICE_STATUS_MAX = 64;
 export const SCREENING_RULES_MAX = 16;
 export const SCREENING_RULE_MAX = 300;
 export const SCREENING_DESCRIPTION_MAX = 300;
@@ -41,6 +41,8 @@ export function topicSegments(topic: string): TopicSegment[] {
     return merged;
   }, []);
 }
+
+export const VOICE_STATUS_SUGGESTIONS: readonly string[] = ["🎮 En game", "😌 Chill", "📚 Études", "🎵 Musique"];
 
 export function voiceStatusIssue(raw: string): string | null {
   const value = raw.trim();

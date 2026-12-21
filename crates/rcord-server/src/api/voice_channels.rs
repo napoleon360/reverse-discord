@@ -88,6 +88,21 @@ pub async fn set_status(
         STATUS_LIMIT,
         STATUS_WINDOW,
     )?;
+    if !status.is_empty() {
+        super::automod::screen(
+            &state,
+            super::automod::Screening {
+                channel: &channel,
+                author: user.id,
+                granted,
+                content: &status,
+                mentions: 0,
+                posted: false,
+                spoiler: false,
+            },
+        )
+        .await?;
+    }
     if channels::set_voice_status(&state.db.pool, channel.id, &status).await? {
         announce_status(&state, &channel, &status, Some(user.id));
     }
@@ -222,6 +237,26 @@ pub(crate) fn vacated(state: &AppState, emptied: Vec<(ChannelId, GuildId)>) {
             }
         }
     });
+}
+
+pub async fn sweep_stale_statuses(state: &AppState) -> AppResult<usize> {
+    let mut cleared = 0;
+    for (channel_id, guild_id) in channels::with_voice_status(&state.db.pool).await? {
+        if state.voice.occupancy(channel_id) > 0 {
+            continue;
+        }
+        let Some(channel) = channels::get(&state.db.pool, channel_id)
+            .await?
+            .filter(|channel| channel.guild_id == guild_id && !channel.is_temporary())
+        else {
+            continue;
+        };
+        if channels::set_voice_status(&state.db.pool, channel.id, "").await? {
+            announce_status(state, &channel, "", None);
+            cleared += 1;
+        }
+    }
+    Ok(cleared)
 }
 
 pub async fn sweep_temporary(state: &AppState, now: i64) -> AppResult<usize> {

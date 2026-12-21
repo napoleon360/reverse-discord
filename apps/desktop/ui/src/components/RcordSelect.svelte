@@ -296,6 +296,14 @@
   onDestroy(() => listen(false));
 </script>
 
+{#snippet glyph(paths: readonly string[])}
+  <svg class="option-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    {#each paths as path, index (index)}
+      <path d={path} />
+    {/each}
+  </svg>
+{/snippet}
+
 <div class="rcord-select" class:block class:compact class:open bind:this={wrapper}>
   <button
     bind:this={button}
@@ -317,7 +325,9 @@
     onblur={onBlur}
   >
     <span class="current" class:placeholder={selected === null}
-      >{#if selected?.emoji}<span class="option-emoji" aria-hidden="true">{selected.emoji}</span>{/if}{selected?.label ??
+      >{#if selected?.paths}{@render glyph(selected.paths)}{:else if selected?.emoji}<span class="option-emoji" aria-hidden="true"
+            >{selected.emoji}</span
+          >{/if}{selected?.label ??
         placeholder}</span
     >
     <span class="chevron" aria-hidden="true"><Icon name="chevron-down" size={16} /></span>
@@ -363,7 +373,9 @@
           }
         }}
       >
-        {#if option.emoji}
+        {#if option.paths}
+          {@render glyph(option.paths)}
+        {:else if option.emoji}
           <span class="option-emoji" aria-hidden="true">{option.emoji}</span>
         {/if}
         <span class="option-text">
@@ -510,6 +522,20 @@
     flex: none;
     font-size: 1.125em;
     line-height: 1;
+  }
+  .option-glyph {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .current .option-glyph {
+    margin-right: var(--rcord-space-2);
+    vertical-align: -3px;
   }
   .current .option-emoji {
     margin-right: var(--rcord-space-2);

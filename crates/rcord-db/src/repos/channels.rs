@@ -340,6 +340,23 @@ pub async fn set_voice_status(
     Ok(updated.rows_affected() == 1)
 }
 
+pub async fn with_voice_status(pool: &SqlitePool) -> sqlx::Result<Vec<(ChannelId, GuildId)>> {
+    let rows: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT id, guild_id FROM channels WHERE kind = 'voice' AND voice_status <> '' ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, guild)| {
+            (
+                ChannelId::from_u64(id as u64),
+                GuildId::from_u64(guild as u64),
+            )
+        })
+        .collect())
+}
+
 fn map_channel(row: ChannelRow) -> Option<Channel> {
     let (
         id,

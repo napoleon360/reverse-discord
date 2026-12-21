@@ -1,7 +1,7 @@
 import type { AudioPrefsPatch, InputProfile } from "./audioPrefs";
 import type { PeerStatus, QualityLevel, VoiceMode, VoiceTransport } from "./webrtc";
 
-export type VoicePopover = "none" | "connection" | "audio" | "screen" | "activities" | "soundboard";
+export type VoicePopover = "none" | "connection" | "audio" | "camera" | "screen" | "activities" | "soundboard";
 
 export type OpenPopover = Exclude<VoicePopover, "none">;
 
@@ -63,12 +63,13 @@ export const PING_STEP_MS = 25;
 export const POPOVER_WIDTHS: Readonly<Record<OpenPopover, number>> = {
   connection: 340,
   audio: 288,
+  camera: 288,
   screen: 340,
   activities: 320,
   soundboard: 384,
 };
 
-export const COMPACT_POPOVERS: readonly OpenPopover[] = ["audio"];
+export const COMPACT_POPOVERS: readonly OpenPopover[] = ["audio", "camera"];
 
 export function nextPopover(current: VoicePopover, wanted: VoicePopover): VoicePopover {
   return wanted === current ? "none" : wanted;

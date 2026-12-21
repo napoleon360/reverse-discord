@@ -149,6 +149,11 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
                     Ok(archived) => debug!(archived, "idle forum posts archived"),
                     Err(error) => warn!(%error, "idle forum posts could not be archived"),
                 }
+                match crate::api::voice_channels::sweep_stale_statuses(&state).await {
+                    Ok(0) => {}
+                    Ok(cleared) => debug!(cleared, "statuses of empty voice channels cleared"),
+                    Err(error) => warn!(%error, "voice channel statuses could not be swept"),
+                }
                 match crate::api::voice_channels::sweep_temporary(&state, now_secs()).await {
                     Ok(0) => {}
                     Ok(removed) => debug!(removed, "empty temporary voice channels removed"),

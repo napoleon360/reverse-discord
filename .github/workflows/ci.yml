@@ -103,6 +103,12 @@ jobs:
           npx vite build
           node scripts/check-bundle.mjs
           node --test tests/startupBundle.test.ts
+      - name: Vendored noise filter and segmentation model (fingerprints, RNNoise against the spectral filter)
+        working-directory: apps/desktop/ui
+        run: |
+          (cd src/lib/audio && sha256sum -c rcord-denoise.wasm.sha256)
+          (cd src/lib/camera && sha256sum -c selfie_segmenter_landscape.tflite.sha256)
+          node --test tests/j60.test.ts
 
   deny:
     runs-on: ubuntu-latest

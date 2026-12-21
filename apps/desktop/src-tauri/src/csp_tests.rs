@@ -46,7 +46,10 @@ fn the_window_reaches_servers_over_tls_or_on_this_machine_only() {
     for needed in ["https:", "wss:", "ws://127.0.0.1:*", "http://127.0.0.1:*"] {
         assert!(connect.iter().any(|source| source == needed), "{needed}");
     }
-    assert_eq!(directive(&policy, "script-src"), ["'self'"]);
+    assert_eq!(
+        directive(&policy, "script-src"),
+        ["'self'", "'wasm-unsafe-eval'"]
+    );
     assert_eq!(directive(&policy, "object-src"), ["'none'"]);
 }
 
@@ -59,8 +62,10 @@ fn the_window_frames_the_privacy_enhanced_video_player_and_the_plugin_sandbox_on
         [rcord_proto::embed::YOUTUBE_EMBED_ORIGIN, web, custom]
     );
     assert!(!policy.contains("unsafe-inline"));
-    assert!(!policy.contains("unsafe-eval"));
-    assert!(!policy.contains("wasm-unsafe-eval"));
+    assert!(!policy.contains("'unsafe-eval'"));
+    assert!(!policy.contains("unsafe-hashes"));
+    assert_eq!(policy.matches("unsafe").count(), 1);
+    assert_eq!(policy.matches("'wasm-unsafe-eval'").count(), 1);
     assert_eq!(directive(&policy, "style-src"), ["'self'"]);
     assert_eq!(directive(&policy, "default-src"), ["'self'"]);
     assert_eq!(policy.matches("youtube").count(), 1);

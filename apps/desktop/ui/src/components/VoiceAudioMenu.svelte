@@ -32,7 +32,7 @@
   let { channelId, mayPrioritize, prioritized, onvoicesettings }: Props = $props();
 
   const input = $derived(voiceInput($app));
-  const noise = $derived(input.processing.noiseSuppression || input.processing.advancedNoise);
+  const noise = $derived(input.processing.noiseSuppression || input.processing.advancedNoise || input.processing.aiNoise);
   const pttKey = $derived(keyLabel($app.settings.ui.ptt_key));
   const pttHeld = $derived($app.voice.pttHeld);
   const sending = $derived($app.voice.sending);

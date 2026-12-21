@@ -3,6 +3,8 @@
   import { CAMERA_EFFECTS, SOUNDBOARD_VOLUME_MAX, chosenProfile, gainOf } from "../lib/audioPrefs";
   import type { CameraEffect, InputProfile } from "../lib/audioPrefs";
   import { EFFECT_LABELS } from "../lib/cameraMask";
+  import { EFFECT_GROUPS } from "../lib/cameraBackdrops";
+  import { clearPersonalBackdrop, loadPersonalBackdrop, savePersonalBackdrop } from "../lib/backdropStore";
   import {
     NOISE_FALLBACK,
     NOISE_HINTS,
@@ -29,6 +31,11 @@
   import { captureCamera, listCameras, profileFrameRate, stopStream } from "../lib/webrtc";
   import type { AudioDevice, MicrophoneTest, ShareProfile } from "../lib/webrtc";
   import AudioDevices from "./AudioDevices.svelte";
+  import CameraStatusLine from "./CameraStatusLine.svelte";
+  import MicCompare from "./MicCompare.svelte";
+  import NoiseStatusLine from "./NoiseStatusLine.svelte";
+  import OsDuckingSettings from "./OsDuckingSettings.svelte";
+  import { DESKTOP } from "../lib/platform";
   import Icon from "./Icon.svelte";
   import LevelMeter from "./LevelMeter.svelte";
   import RcordSelect from "./RcordSelect.svelte";
@@ -78,6 +85,7 @@
   let previewVideo = $state<HTMLVideoElement | undefined>(undefined);
   let previewEffect = $state<CameraEffect>("none");
   let backdropIssue = $state<string | null>(null);
+  let personalBackdrop = $state<string | null>(null);
   let meterEpoch = 0;
   const localNoise = workletSupported();
 
@@ -94,7 +102,7 @@
   const manual = $derived(profile === "custom" && !ui.ptt_enabled && !audio.autoSensitivity);
   const wantedKey = $derived(
     testing || manual
-      ? `${$app.audioInputId ?? ""}|${Number(input.processing.echoCancellation)}${Number(input.processing.noiseSuppression)}${Number(input.processing.autoGainControl)}${Number(input.processing.advancedNoise)}`
+      ? `${$app.audioInputId ?? ""}|${Number(input.processing.echoCancellation)}${Number(input.processing.noiseSuppression)}${Number(input.processing.autoGainControl)}${Number(input.processing.advancedNoise)}${Number(input.processing.aiNoise)}`
       : null,
   );
 
@@ -167,7 +175,7 @@
   }
 
   function pickNoise(mode: NoiseMode): void {
-    const patch = noiseModePatch(profile, input.processing.noiseSuppression || input.processing.advancedNoise, mode);
+    const patch = noiseModePatch(profile, input.processing.noiseSuppression || input.processing.advancedNoise || input.processing.aiNoise, mode);
     if (Object.keys(patch).length > 0) {
       setAudioPrefs(patch);
     }
@@ -288,14 +296,23 @@
     }
     const effects = await import("../lib/cameraEffects");
     const encoded = await effects.backdropFromFile(file);
-    if (encoded === null || !effects.saveBackdrop(encoded)) {
+    if (encoded === null || !(await savePersonalBackdrop(encoded))) {
       backdropIssue = "Cette image n'a pas pu être utilisée : choisissez un JPEG, PNG ou WebP plus léger.";
       return;
     }
     backdropIssue = null;
+    personalBackdrop = encoded;
     if (audio.cameraEffect !== "image") {
       setAudioPrefs({ cameraEffect: "image" });
     }
+    if (preview !== null) {
+      void startPreview();
+    }
+  }
+
+  async function forgetBackdrop(): Promise<void> {
+    await clearPersonalBackdrop();
+    personalBackdrop = null;
     if (preview !== null) {
       void startPreview();
     }
@@ -339,6 +356,7 @@
 
   onMount(() => {
     void listCameras().then((listed) => (cameras = listed));
+    void loadPersonalBackdrop().then((found) => (personalBackdrop = found));
   });
 
   onDestroy(() => {
@@ -371,6 +389,9 @@
     </button>
     <LevelMeter value={testing ? level : 0} label="Niveau du microphone" testid="mic-level" />
   </div>
+  {#if testing && (noiseMode === "ai" || noiseMode === "advanced")}
+    <NoiseStatusLine meter testid="mic-noise" />
+  {/if}
   <div class="switch">
     <RcordSwitch label="M'entendre pendant le test" checked={loopback} testid="mic-loopback" onchange={(on) => (loopback = on)} />
   </div>
@@ -423,8 +444,15 @@
       </label>
     {/each}
   </fieldset>
-  {#if noiseMode === "advanced" && !localNoise}
+  {#if (noiseMode === "advanced" || noiseMode === "ai") && !localNoise}
     <p class="ui-alert" role="status" data-testid="noise-fallback">{NOISE_FALLBACK}</p>
+  {/if}
+  {#if localNoise}
+    <MicCompare
+      deviceId={$app.audioInputId}
+      outputId={$app.audioOutputId}
+      engine={noiseMode === "advanced" ? "advanced" : "rnnoise"}
+    />
   {/if}
 
   {#if profile === "custom"}
@@ -511,6 +539,10 @@
   {/if}
 </section>
 
+{#if DESKTOP}
+  <OsDuckingSettings />
+{/if}
+
 <section class="block" id="settings-anchor-camera" aria-labelledby="voice-heading-camera" data-testid="voice-section-camera">
   <h3 id="voice-heading-camera">Caméra</h3>
   <div class="camera">
@@ -546,7 +578,9 @@
         <RcordSelect
           testid="camera-effect"
           value={audio.cameraEffect}
-          options={CAMERA_EFFECTS.map((entry) => ({ value: entry, label: EFFECT_LABELS[entry] }))}
+          options={EFFECT_GROUPS.flatMap((group) =>
+            group.effects.map((entry) => ({ value: entry, label: EFFECT_LABELS[entry] })),
+          )}
           onchange={pickEffect}
         />
       </label>
@@ -556,24 +590,34 @@
           <input type="color" value={audio.cameraColor} data-testid="camera-color" onchange={pickColor} />
         </label>
       {:else if audio.cameraEffect === "image"}
-        <label class="button-secondary ui-compact backdrop">
-          Choisir une image
-          <input
-            type="file"
-            class="sr-only"
-            accept="image/jpeg,image/png,image/webp"
-            data-testid="camera-backdrop"
-            onchange={(event) => void pickBackdrop(event)}
-          />
-        </label>
+        <div class="ui-actions">
+          <label class="button-secondary ui-compact backdrop">
+            {personalBackdrop === null ? "Choisir une image" : "Changer d'image"}
+            <input
+              type="file"
+              class="sr-only"
+              accept="image/jpeg,image/png,image/webp"
+              data-testid="camera-backdrop"
+              onchange={(event) => void pickBackdrop(event)}
+            />
+          </label>
+          {#if personalBackdrop !== null}
+            <button type="button" class="button-quiet ui-compact" data-testid="camera-backdrop-clear" onclick={() => void forgetBackdrop()}>
+              Retirer l'image
+            </button>
+          {/if}
+        </div>
+        {#if personalBackdrop === null}
+          <p class="ui-hint" data-testid="camera-backdrop-empty">Aucune image choisie : un fond uni la remplace.</p>
+        {/if}
       {/if}
       {#if backdropIssue}
         <p class="ui-alert danger" role="alert">{backdropIssue}</p>
       {/if}
       {#if audio.cameraEffect !== "none"}
         <p class="ui-hint" data-testid="camera-effect-hint">
-          Calculé sur cet appareil avant l'envoi : un masque centré sur le visage, élargi aux zones qui bougent. Sans
-          modèle de détection, un fond qui bouge peut rester net et une personne immobile hors du centre peut être floutée.
+          Calculé sur cet appareil avant l'envoi : un modèle local détecte la personne quinze fois par seconde. Votre
+          image reste sur cet appareil et n'est jamais envoyée ; seul le flux vidéo déjà composé part dans l'appel.
         </p>
       {/if}
       <div class="ui-actions">
@@ -595,6 +639,9 @@
       </div>
       {#if previewError}
         <p class="ui-alert danger" role="alert">{previewError}</p>
+      {/if}
+      {#if preview !== null && previewEffect !== "none"}
+        <CameraStatusLine testid="camera-status" />
       {/if}
     </div>
   </div>

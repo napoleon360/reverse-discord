@@ -84,7 +84,13 @@ test("without a stored choice the profile keeps what the account already did", (
     gate: true,
     auto: false,
     threshold: STANDARD_VAD_THRESHOLD,
-    processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, advancedNoise: false },
+    processing: {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+      advancedNoise: false,
+      aiNoise: false,
+    },
   });
   const held = inputMode(DEFAULT_AUDIO_PREFS, { ptt_enabled: true, vad_threshold: 0.02 });
   assert.equal(held.profile, "custom");
@@ -103,6 +109,7 @@ test("each input profile sets the processing, the gate and push-to-talk", () => 
     noiseSuppression: false,
     autoGainControl: false,
     advancedNoise: false,
+    aiNoise: false,
   });
   const isolation = inputMode({ ...DEFAULT_AUDIO_PREFS, inputProfile: "isolation" }, tuned);
   assert.equal(isolation.pushToTalk, false);
@@ -126,6 +133,7 @@ test("each input profile sets the processing, the gate and push-to-talk", () => 
     noiseSuppression: false,
     autoGainControl: false,
     advancedNoise: false,
+    aiNoise: false,
   });
   assert.equal(sameProcessing(custom.processing, isolation.processing), false);
 });

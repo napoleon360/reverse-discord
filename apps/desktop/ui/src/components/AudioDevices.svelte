@@ -7,6 +7,10 @@
   import { refreshAudioDevices } from "../lib/deferredActions";
   import { chooseAudioInput, chooseAudioOutput } from "../lib/accountActions";
   import { canChooseOutput } from "../lib/webrtc";
+  import type { AudioDevice } from "../lib/webrtc";
+  import { DEVICE_KIND_LABELS, DEVICE_KIND_PATHS, classifyInput, classifyOutput, factorFor, readFormFactor } from "../lib/deviceKinds";
+  import type { DeviceKind, FactorEntry } from "../lib/deviceKinds";
+  import { DESKTOP } from "../lib/platform";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
 
@@ -27,6 +31,40 @@
   const profile = $derived(chosenProfile($app.audio, $app.settings.ui));
   const canRoute = canChooseOutput();
 
+  let factors = $state<FactorEntry[]>([]);
+
+  function deviceOption(device: AudioDevice, flow: "capture" | "render"): {
+    value: string;
+    label: string;
+    hint: string;
+    paths: readonly string[];
+  } {
+    const factor = factorFor(device.label, flow, factors);
+    const kind: DeviceKind = flow === "capture" ? classifyInput(device.label, factor) : classifyOutput(device.label, factor);
+    return { value: device.id, label: device.label, hint: DEVICE_KIND_LABELS[kind], paths: DEVICE_KIND_PATHS[kind] };
+  }
+
+  async function loadFactors(): Promise<void> {
+    if (!DESKTOP) {
+      return;
+    }
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const listed = await invoke<unknown>("audio_form_factors");
+      if (Array.isArray(listed)) {
+        factors = listed.flatMap((entry: unknown) => {
+          const item = entry as { name?: unknown; flow?: unknown; factor?: unknown } | null;
+          if (item === null || typeof item.name !== "string" || (item.flow !== "render" && item.flow !== "capture")) {
+            return [];
+          }
+          return [{ name: item.name.slice(0, 200), flow: item.flow, factor: readFormFactor(item.factor) }];
+        });
+      }
+    } catch {
+      factors = [];
+    }
+  }
+
   function pickInput(value: string): void {
     void chooseAudioInput(value === "" ? null : value);
   }
@@ -42,6 +80,7 @@
 
   onMount(() => {
     void refreshAudioDevices();
+    void loadFactors();
   });
 </script>
 
@@ -69,8 +108,8 @@
           testid="audio-input"
           value={$app.audioInputId ?? ""}
           options={[
-            { value: "", label: "Micro par défaut" },
-            ...$app.audioDevices.inputs.map((device) => ({ value: device.id, label: device.label })),
+            { value: "", label: "Micro par défaut", paths: DEVICE_KIND_PATHS["generic-mic"] },
+            ...$app.audioDevices.inputs.map((device) => deviceOption(device, "capture")),
           ]}
           onchange={pickInput}
         />
@@ -84,8 +123,8 @@
           value={$app.audioOutputId ?? ""}
           disabled={!canRoute}
           options={[
-            { value: "", label: "Sortie par défaut" },
-            ...$app.audioDevices.outputs.map((device) => ({ value: device.id, label: device.label })),
+            { value: "", label: "Sortie par défaut", paths: DEVICE_KIND_PATHS["generic-output"] },
+            ...$app.audioDevices.outputs.map((device) => deviceOption(device, "render")),
           ]}
           onchange={pickOutput}
         />
