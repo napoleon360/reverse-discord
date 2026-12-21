@@ -2,8 +2,8 @@ use crate::bandwidth::START_KBPS;
 use crate::rtp_router::RtpRouter;
 use crate::signaling::{SessionKey, TokenValidator};
 use crate::simulcast::{
-    budget_ceiling, choose_layer, quality_ceiling_kbps, Layer, LayerPlan, LayerSelector, LayerSet,
-    LinkSignals,
+    budget_ceiling, choose_layer, quality_ceiling_kbps, water_level, Layer, LayerPlan,
+    LayerSelector, LayerSet, LinkSignals,
 };
 use crate::stats::{RoomStats, StreamStats};
 use crate::twcc::Downlink;
@@ -747,6 +747,7 @@ pub struct Engine {
     next_feed: u64,
     limits: SfuLimits,
     codec_notices: Vec<SfuCodecNotice>,
+    budget_at: Option<Instant>,
 }
 
 fn error(reason: &str) -> SfuReply {
@@ -785,6 +786,7 @@ impl Engine {
             next_feed: 1,
             limits: SfuLimits::default(),
             codec_notices: Vec::new(),
+            budget_at: None,
         }
     }
 
@@ -1710,8 +1712,10 @@ impl Engine {
     }
 
     fn share_budget(&mut self) {
+        let now = self.clock;
+        self.budget_at = Some(now);
         let budget = self.limits.egress_kbps.map(|total| {
-            let published: Vec<(ChannelId, UserId, VideoSource)> = self
+            let sending: Vec<(ChannelId, UserId, VideoSource, u32)> = self
                 .participants
                 .values()
                 .flat_map(|publisher| {
@@ -1722,33 +1726,36 @@ impl Engine {
                             publication.track.is_video()
                                 && publisher.flags.allows(publication.source)
                         })
-                        .map(|publication| {
-                            (publisher.channel_id, publisher.user_id, publication.source)
+                        .filter_map(move |publication| {
+                            let top = publication.available(now).layers().max()?;
+                            Some((
+                                publisher.channel_id,
+                                publisher.user_id,
+                                publication.source,
+                                publication.rates()[top.index()],
+                            ))
                         })
                 })
                 .collect();
-            let viewers = self
+            let mut demands: Vec<u32> = self
                 .participants
                 .values()
-                .map(|participant| {
-                    participant
-                        .outbound
-                        .iter()
-                        .filter(|outbound| {
-                            outbound.source.is_some_and(|source| {
-                                outbound.is_video()
-                                    && published.contains(&(
-                                        participant.channel_id,
-                                        outbound.user_id,
-                                        source,
-                                    ))
+                .flat_map(|participant| {
+                    let sending = &sending;
+                    participant.outbound.iter().filter_map(move |outbound| {
+                        let source = outbound.source.filter(|_| outbound.is_video())?;
+                        sending
+                            .iter()
+                            .find(|(channel_id, user_id, published, _)| {
+                                *channel_id == participant.channel_id
+                                    && *user_id == outbound.user_id
+                                    && *published == source
                             })
-                        })
-                        .count()
+                            .map(|(_, _, _, kbps)| (*kbps).min(outbound.ceiling_kbps))
+                    })
                 })
-                .sum::<usize>()
-                .max(1);
-            total / u32::try_from(viewers).unwrap_or(u32::MAX).max(1)
+                .collect();
+            water_level(total, &mut demands)
         });
         for participant in self.participants.values_mut() {
             participant.budget_kbps = budget;
@@ -1832,6 +1839,13 @@ impl Engine {
             self.settle(slot, now, out);
         }
         self.flush(now, out);
+        if self.limits.egress_kbps.is_some()
+            && self
+                .budget_at
+                .is_none_or(|at| now.saturating_duration_since(at) >= RATE_WINDOW)
+        {
+            self.share_budget();
+        }
         self.prune(now)
     }
 
@@ -4266,18 +4280,42 @@ mod tests {
         harness.watch(2, user(1), VideoSource::Camera, StreamQuality::High);
         harness.engine.set_limits(SfuLimits {
             layer_kbps: None,
-            egress_kbps: Some(9_000),
+            egress_kbps: Some(1_000),
         });
+        for round in 0..40u32 {
+            harness.show(0, VideoSource::Screen, &layers(&heavy(round % 15 == 0)));
+        }
+        let high = publishing_of(&harness, 1).layer_kbps[2];
+        assert!(high > 500 && high < 1_000, "{high}");
         let status = harness.engine.status();
-        assert_eq!(status[1].budget_kbps, Some(9_000));
+        assert_eq!(status[1].budget_kbps, Some(1_000));
         harness.watch(2, user(1), VideoSource::Screen, StreamQuality::Auto);
         let status = harness.engine.status();
-        assert_eq!(status[1].budget_kbps, Some(4_500));
-        assert_eq!(status[2].budget_kbps, Some(4_500));
+        assert_eq!(status[1].budget_kbps, Some(500));
+        assert_eq!(status[2].budget_kbps, Some(500));
+    }
+
+    fn stream_rounds(harness: &mut Harness, count: u32, carol: Option<bool>) {
+        for round in 0..count {
+            let key = round % 15 == 0;
+            harness.show(0, VideoSource::Screen, &layers(&heavy(key)));
+            match carol {
+                Some(true) => {
+                    harness.show(2, VideoSource::Screen, &layers(&heavy(key)));
+                    harness.show(2, VideoSource::Camera, &layers(&heavy(key)));
+                }
+                Some(false) => {
+                    let trickle = heavy(key);
+                    harness.show(2, VideoSource::Screen, &layers(&trickle)[..1]);
+                    harness.show(2, VideoSource::Camera, &layers(&trickle)[..1]);
+                }
+                None => {}
+            }
+        }
     }
 
     #[test]
-    fn videos_declared_but_switched_off_leave_the_egress_share_alone() {
+    fn accomplices_lighting_videos_they_barely_send_leave_the_egress_level_alone() {
         let mut harness = room(4);
         harness.set_flags(0, SHARING);
         harness
@@ -4285,31 +4323,53 @@ mod tests {
             .expect("alice publishes three layers");
         harness
             .publish(2, VideoSource::Screen, &SIMULCAST)
-            .expect("carol declares a screen without going live");
+            .expect("carol declares a screen");
         harness
             .publish(2, VideoSource::Camera, &SIMULCAST)
-            .expect("carol declares a camera without turning it on");
+            .expect("carol declares a camera");
         harness.watch(1, user(1), VideoSource::Screen, StreamQuality::Auto);
         harness.watch(1, user(3), VideoSource::Camera, StreamQuality::High);
         harness.watch(3, user(3), VideoSource::Screen, StreamQuality::High);
         harness.watch(3, user(3), VideoSource::Camera, StreamQuality::High);
         harness.engine.set_limits(SfuLimits {
             layer_kbps: None,
-            egress_kbps: Some(9_000),
+            egress_kbps: Some(600),
         });
+        let level = |harness: &Harness| harness.engine.status()[1].budget_kbps;
+        stream_rounds(&mut harness, 40, None);
+        assert_eq!(level(&harness), Some(600));
+
+        let live = MediaFlags {
+            stream: true,
+            video: true,
+            ..MediaFlags::default()
+        };
+        harness.set_flags(2, live.clone());
+        stream_rounds(&mut harness, 40, None);
         assert_eq!(
-            harness.engine.status()[1].budget_kbps,
-            Some(9_000),
-            "a video its owner has not turned on is never relayed, so it takes no share"
+            level(&harness),
+            Some(600),
+            "videos switched on but never sent take nothing from the level"
         );
-        harness.set_flags(2, SHARING);
-        assert_eq!(harness.engine.status()[1].budget_kbps, Some(4_500));
-        harness.set_flags(2, FILMING);
-        assert_eq!(harness.engine.status()[1].budget_kbps, Some(3_000));
+
+        stream_rounds(&mut harness, 40, Some(false));
+        assert_eq!(
+            level(&harness),
+            Some(600),
+            "a trickle on the low layer only takes what it sends"
+        );
+
+        stream_rounds(&mut harness, 40, Some(true));
+        assert!(
+            level(&harness).is_some_and(|kbps| kbps < 600),
+            "videos really sent share the level: {:?}",
+            level(&harness)
+        );
+
         harness.set_flags(2, MediaFlags::default());
         assert_eq!(
-            harness.engine.status()[1].budget_kbps,
-            Some(9_000),
+            level(&harness),
+            Some(600),
             "a video switched off gives its share back at once"
         );
     }

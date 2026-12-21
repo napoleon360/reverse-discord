@@ -148,6 +148,21 @@ pub fn quality_ceiling_kbps(quality: StreamQuality, plan: &LayerPlan) -> u32 {
     }
 }
 
+pub fn water_level(total_kbps: u32, demands: &mut [u32]) -> u32 {
+    demands.sort_unstable();
+    let mut left = u64::from(total_kbps);
+    let mut waiting = u64::try_from(demands.len()).unwrap_or(u64::MAX);
+    for demand in demands.iter() {
+        let even = left / waiting.max(1);
+        if u64::from(*demand) > even {
+            return u32::try_from(even).unwrap_or(total_kbps);
+        }
+        left = left.saturating_sub(u64::from(*demand));
+        waiting = waiting.saturating_sub(1);
+    }
+    total_kbps
+}
+
 pub fn budget_ceiling(budget_kbps: Option<u32>, rates: [u32; 3]) -> Layer {
     let Some(budget) = budget_kbps else {
         return Layer::High;
@@ -413,6 +428,20 @@ mod tests {
         );
         let mut capped = LayerSelector::default();
         assert_eq!(capped.select(rich, &plan, Layer::Mid, start), Layer::Mid);
+    }
+
+    #[test]
+    fn the_egress_level_gives_what_light_videos_leave_to_the_heavy_ones() {
+        assert_eq!(water_level(1_000, &mut []), 1_000);
+        assert_eq!(water_level(1_000, &mut [800, 800]), 500);
+        assert_eq!(water_level(1_000, &mut [800, 50, 50, 800]), 450);
+        assert_eq!(water_level(1_000, &mut [100, 200, 300]), 1_000);
+        assert_eq!(water_level(1_000, &mut [0, 0, 0, 0, 0, 0, 900]), 1_000);
+        assert_eq!(water_level(600, &mut [2_000, 2_000, 2_000]), 200);
+        assert_eq!(
+            water_level(u32::MAX, &mut [u32::MAX, u32::MAX]),
+            u32::MAX / 2
+        );
     }
 
     #[test]
