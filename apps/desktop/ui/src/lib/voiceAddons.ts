@@ -36,6 +36,7 @@ function syncReplay(state: AppState): void {
 
 export function attachVoice(connection: VoiceConnection): void {
   current = connection;
+  void import("./voiceMls").then((mls) => mls.startMls());
   const prefs = get(normalizePrefs);
   setNormalization(connection, prefs.all, prefs.users);
   if (wired) {

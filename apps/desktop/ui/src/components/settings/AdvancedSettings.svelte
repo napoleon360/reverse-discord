@@ -142,7 +142,7 @@
     <legend>Mode développeur</legend>
     <RcordSwitch
       label="Mode développeur"
-      hint="Ajoute « Copier l'identifiant » aux menus du clic droit des membres, salons, messages et serveurs."
+      hint="Ajoute « Copier l'identifiant » aux menus du clic droit des membres, salons, messages et serveurs, et l'état du groupe MLS à l'onglet Connexion du salon vocal."
       checked={$display.developer}
       testid="developer-mode"
       onchange={(on) => setDisplay({ developer: on })}

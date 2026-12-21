@@ -109,6 +109,11 @@ jobs:
           (cd src/lib/audio && sha256sum -c rcord-denoise.wasm.sha256)
           (cd src/lib/camera && sha256sum -c selfie_segmenter_landscape.tflite.sha256)
           node --test tests/j60.test.ts
+      - name: Voice MLS module (fingerprints, client driver against the committed WASM)
+        working-directory: apps/desktop/ui
+        run: |
+          (cd src/lib/mls && sha256sum -c rcord-mls.sha256)
+          node --test tests/j62a.test.ts
 
   deny:
     runs-on: ubuntu-latest

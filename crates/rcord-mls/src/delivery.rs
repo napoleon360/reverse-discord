@@ -1,0 +1,903 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
+
+use openmls::ciphersuite::hash_ref::ProposalRef;
+use openmls::prelude::tls_codec::Deserialize as _;
+use openmls::prelude::{
+    ExternalProposal, ExternalSender, GroupId, KeyPackage, LeafNodeIndex, Member, MlsMessageBodyIn,
+    ProcessedMessageContent, ProposalOrRefType, ProposalStore, PublicGroup, RatchetTreeIn, Sender,
+    SenderExtensionIndex,
+};
+use openmls_basic_credential::SignatureKeyPair;
+use openmls_rust_crypto::OpenMlsRustCrypto;
+use openmls_traits::random::OpenMlsRand as _;
+use openmls_traits::OpenMlsProvider as _;
+
+use crate::{
+    key_package, message, protocol, serialize, server_credential, user_of, Fault, CIPHERSUITE,
+    COMMIT_TIMEOUT, GROUP_MEMBERS_MAX,
+};
+
+pub struct Delivery {
+    signer: SignatureKeyPair,
+    salt: u64,
+}
+
+impl Delivery {
+    pub fn new() -> Result<Self, Fault> {
+        let signer =
+            SignatureKeyPair::new(CIPHERSUITE.signature_algorithm()).map_err(|_| Fault::Library)?;
+        let salt = OpenMlsRustCrypto::default()
+            .rand()
+            .random_array::<8>()
+            .map_err(|_| Fault::Library)?;
+        Ok(Self {
+            signer,
+            salt: u64::from_be_bytes(salt),
+        })
+    }
+
+    pub fn signature_key(&self) -> &[u8] {
+        self.signer.public()
+    }
+
+    fn sender(&self) -> ExternalSender {
+        ExternalSender::new(self.signer.public().to_vec().into(), server_credential())
+    }
+}
+
+#[cfg(test)]
+impl Delivery {
+    pub(crate) fn forge_add(&self, group_id: &[u8], epoch: u64, package: &[u8]) -> Vec<u8> {
+        let provider = OpenMlsRustCrypto::default();
+        let package = key_package(&provider, package).expect("key package");
+        let proposal = ExternalProposal::new_add::<OpenMlsRustCrypto>(
+            package,
+            GroupId::from_slice(group_id),
+            openmls::prelude::GroupEpoch::from(epoch),
+            &self.signer,
+            SenderExtensionIndex::new(0),
+        )
+        .expect("external add");
+        serialize(&proposal).expect("proposal bytes")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Submission {
+    KeyPackage,
+    Commit,
+    GroupInfo,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    Unsupported,
+    Unavailable,
+    Invalid,
+    RateLimited,
+    NotInVoice,
+    GroupFull,
+    NoGroup,
+    StaleEpoch,
+    NotDesignated,
+    NotFounder,
+    UnexpectedProposals,
+    WelcomeMismatch,
+}
+
+impl Reason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unsupported => "unsupported",
+            Self::Unavailable => "unavailable",
+            Self::Invalid => "invalid",
+            Self::RateLimited => "rate_limited",
+            Self::NotInVoice => "not_in_voice",
+            Self::GroupFull => "group_full",
+            Self::NoGroup => "no_group",
+            Self::StaleEpoch => "stale_epoch",
+            Self::NotDesignated => "not_designated",
+            Self::NotFounder => "not_founder",
+            Self::UnexpectedProposals => "unexpected_proposals",
+            Self::WelcomeMismatch => "welcome_mismatch",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    ExternalSender {
+        signature_key: Vec<u8>,
+    },
+    Create {
+        group_id: Vec<u8>,
+    },
+    Proposals {
+        group_id: Vec<u8>,
+        epoch: u64,
+        proposals: Vec<Vec<u8>>,
+        committer: u64,
+    },
+    Commit {
+        group_id: Vec<u8>,
+        epoch: u64,
+        commit: Vec<u8>,
+    },
+    Welcome {
+        group_id: Vec<u8>,
+        epoch: u64,
+        welcome: Vec<u8>,
+    },
+    Rejected {
+        submission: Submission,
+        reason: Reason,
+        expected_epoch: Option<u64>,
+    },
+    Reset,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outgoing {
+    pub user: u64,
+    pub to: Option<Vec<u8>>,
+    pub event: Event,
+}
+
+struct Participant {
+    order: Instant,
+    package: KeyPackage,
+    key: Vec<u8>,
+    reference: Vec<u8>,
+}
+
+struct Founding {
+    founder: u64,
+    key: Vec<u8>,
+    group_id: Vec<u8>,
+    deadline: Instant,
+    tried: Vec<Vec<u8>>,
+}
+
+struct Batch {
+    epoch: u64,
+    messages: Vec<Vec<u8>>,
+    references: Vec<ProposalRef>,
+    added: Vec<(u64, Vec<u8>)>,
+    committer: (u64, Vec<u8>),
+    designated: Vec<(u64, Vec<u8>)>,
+    deadline: Instant,
+}
+
+struct Active {
+    provider: OpenMlsRustCrypto,
+    group: PublicGroup,
+    batch: Option<Batch>,
+}
+
+enum Phase {
+    Idle,
+    Founding(Founding),
+    Active(Box<Active>),
+}
+
+pub struct Room {
+    channel: u64,
+    generation: u64,
+    provider: OpenMlsRustCrypto,
+    participants: BTreeMap<u64, Participant>,
+    phase: Phase,
+}
+
+fn rejection(
+    user: u64,
+    to: Option<Vec<u8>>,
+    submission: Submission,
+    reason: Reason,
+    expected_epoch: Option<u64>,
+) -> Vec<Outgoing> {
+    vec![Outgoing {
+        user,
+        to,
+        event: Event::Rejected {
+            submission,
+            reason,
+            expected_epoch,
+        },
+    }]
+}
+
+impl Room {
+    pub fn new(channel: u64) -> Self {
+        Self {
+            channel,
+            generation: 0,
+            provider: OpenMlsRustCrypto::default(),
+            participants: BTreeMap::new(),
+            phase: Phase::Idle,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.participants.is_empty()
+    }
+
+    pub fn has(&self, user: u64) -> bool {
+        self.participants.contains_key(&user)
+    }
+
+    pub fn epoch(&self) -> Option<u64> {
+        match &self.phase {
+            Phase::Active(active) => Some(active.group.group_context().epoch().as_u64()),
+            _ => None,
+        }
+    }
+
+    pub fn group_id(&self) -> Option<Vec<u8>> {
+        match &self.phase {
+            Phase::Active(active) => Some(active.group.group_id().as_slice().to_vec()),
+            Phase::Founding(founding) => Some(founding.group_id.clone()),
+            Phase::Idle => None,
+        }
+    }
+
+    pub fn members(&self) -> Vec<u64> {
+        let mut members: Vec<u64> = match &self.phase {
+            Phase::Active(active) => active
+                .group
+                .members()
+                .filter_map(|member| user_of(&member.credential))
+                .collect(),
+            _ => Vec::new(),
+        };
+        members.sort_unstable();
+        members
+    }
+
+    pub fn founder(&self) -> Option<u64> {
+        match &self.phase {
+            Phase::Founding(founding) => Some(founding.founder),
+            _ => None,
+        }
+    }
+
+    pub fn committer(&self) -> Option<u64> {
+        match &self.phase {
+            Phase::Active(active) => active.batch.as_ref().map(|batch| batch.committer.0),
+            _ => None,
+        }
+    }
+
+    pub fn publish(
+        &mut self,
+        ds: &Delivery,
+        user: u64,
+        order: Instant,
+        bytes: &[u8],
+        now: Instant,
+    ) -> Vec<Outgoing> {
+        let epoch = self.epoch();
+        let Some(package) = key_package(&self.provider, bytes) else {
+            return rejection(user, None, Submission::KeyPackage, Reason::Invalid, epoch);
+        };
+        let key = package.leaf_node().signature_key().as_slice().to_vec();
+        if user_of(package.leaf_node().credential()) != Some(user) {
+            return rejection(
+                user,
+                Some(key),
+                Submission::KeyPackage,
+                Reason::Invalid,
+                epoch,
+            );
+        }
+        let current = self.participants.get(&user).map(|known| known.key.clone());
+        let taken = self
+            .participants
+            .iter()
+            .any(|(other, known)| *other != user && known.key == key);
+        let reused = current.as_ref() != Some(&key) && self.in_tree(&key);
+        if taken || reused {
+            return rejection(
+                user,
+                Some(key),
+                Submission::KeyPackage,
+                Reason::Invalid,
+                epoch,
+            );
+        }
+        if current.is_none() && self.participants.len() >= GROUP_MEMBERS_MAX {
+            return rejection(
+                user,
+                Some(key),
+                Submission::KeyPackage,
+                Reason::GroupFull,
+                epoch,
+            );
+        }
+        let Ok(reference) = package.hash_ref(self.provider.crypto()) else {
+            return rejection(
+                user,
+                Some(key),
+                Submission::KeyPackage,
+                Reason::Invalid,
+                epoch,
+            );
+        };
+        let mut out = vec![Outgoing {
+            user,
+            to: Some(key.clone()),
+            event: Event::ExternalSender {
+                signature_key: ds.signature_key().to_vec(),
+            },
+        }];
+        if current.as_ref() == Some(&key) {
+            return out;
+        }
+        self.participants.insert(
+            user,
+            Participant {
+                order,
+                package,
+                key,
+                reference: reference.as_slice().to_vec(),
+            },
+        );
+        out.extend(self.refresh(ds, now));
+        out
+    }
+
+    pub fn found(
+        &mut self,
+        ds: &Delivery,
+        user: u64,
+        group_id: &[u8],
+        group_info: &[u8],
+        ratchet_tree: &[u8],
+        now: Instant,
+    ) -> Vec<Outgoing> {
+        let to = self.participants.get(&user).map(|known| known.key.clone());
+        let expected = match &self.phase {
+            Phase::Founding(founding)
+                if founding.founder == user
+                    && founding.group_id == group_id
+                    && to.as_ref() == Some(&founding.key) =>
+            {
+                founding.key.clone()
+            }
+            Phase::Idle => {
+                return rejection(user, to, Submission::GroupInfo, Reason::NoGroup, None)
+            }
+            _ => {
+                let epoch = self.epoch();
+                return rejection(user, to, Submission::GroupInfo, Reason::NotFounder, epoch);
+            }
+        };
+        match open_group(ds, user, &expected, group_id, group_info, ratchet_tree) {
+            Some(active) => {
+                self.phase = Phase::Active(Box::new(active));
+                self.refresh(ds, now)
+            }
+            None => rejection(user, to, Submission::GroupInfo, Reason::Invalid, None),
+        }
+    }
+
+    pub fn commit(
+        &mut self,
+        ds: &Delivery,
+        user: u64,
+        epoch: u64,
+        commit: &[u8],
+        welcome: Option<&[u8]>,
+        now: Instant,
+    ) -> Vec<Outgoing> {
+        let key = self.participants.get(&user).map(|known| known.key.clone());
+        let recipients = self.current_members();
+        let Phase::Active(active) = &mut self.phase else {
+            return rejection(user, key, Submission::Commit, Reason::NoGroup, None);
+        };
+        let current = active.group.group_context().epoch().as_u64();
+        if epoch != current {
+            return rejection(
+                user,
+                key,
+                Submission::Commit,
+                Reason::StaleEpoch,
+                Some(current),
+            );
+        }
+        let Some(batch) = active.batch.take() else {
+            return rejection(
+                user,
+                key,
+                Submission::Commit,
+                Reason::NoGroup,
+                Some(current),
+            );
+        };
+        let designated = key.as_ref().is_some_and(|sender_key| {
+            batch
+                .designated
+                .iter()
+                .any(|(member, member_key)| *member == user && member_key == sender_key)
+        });
+        let verdict = match (&key, batch.epoch == current, designated) {
+            (_, false, _) => Err(Reason::StaleEpoch),
+            (Some(sender_key), true, true) => {
+                verify_commit(active, &batch, user, sender_key, commit, welcome)
+            }
+            _ => Err(Reason::NotDesignated),
+        };
+        let merged = verdict.and_then(|staged| {
+            active
+                .group
+                .merge_commit(active.provider.storage(), staged)
+                .map_err(|_| Reason::Invalid)
+        });
+        if let Err(reason) = merged {
+            active.batch = Some(batch);
+            return rejection(user, key, Submission::Commit, reason, Some(current));
+        }
+        let added = batch.added;
+        let group_id = active.group.group_id().as_slice().to_vec();
+        let advanced = current + 1;
+        let mut out: Vec<Outgoing> = recipients
+            .into_iter()
+            .map(|(member, member_key)| Outgoing {
+                user: member,
+                to: Some(member_key),
+                event: Event::Commit {
+                    group_id: group_id.clone(),
+                    epoch: advanced,
+                    commit: commit.to_vec(),
+                },
+            })
+            .collect();
+        if let Some(welcome) = welcome {
+            for (joined, reference) in added {
+                let Some(participant) = self.participants.get(&joined) else {
+                    continue;
+                };
+                if participant.reference != reference {
+                    continue;
+                }
+                out.push(Outgoing {
+                    user: joined,
+                    to: Some(participant.key.clone()),
+                    event: Event::Welcome {
+                        group_id: group_id.clone(),
+                        epoch: advanced,
+                        welcome: welcome.to_vec(),
+                    },
+                });
+            }
+        }
+        out.extend(self.refresh(ds, now));
+        out
+    }
+
+    pub fn sync(
+        &mut self,
+        ds: &Delivery,
+        present: &[(u64, Instant)],
+        now: Instant,
+    ) -> Vec<Outgoing> {
+        self.participants
+            .retain(|user, _| present.iter().any(|(there, _)| there == user));
+        for (user, order) in present {
+            if let Some(participant) = self.participants.get_mut(user) {
+                participant.order = *order;
+            }
+        }
+        self.refresh(ds, now)
+    }
+
+    pub fn tick(&mut self, ds: &Delivery, now: Instant) -> Vec<Outgoing> {
+        match &mut self.phase {
+            Phase::Founding(founding) if now >= founding.deadline => {
+                let mut tried = std::mem::take(&mut founding.tried);
+                tried.push(founding.key.clone());
+                self.start_founding(ds, tried, now)
+            }
+            Phase::Active(active)
+                if active
+                    .batch
+                    .as_ref()
+                    .is_some_and(|batch| now >= batch.deadline) =>
+            {
+                self.designate_next(ds, now)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn in_tree(&self, key: &[u8]) -> bool {
+        match &self.phase {
+            Phase::Active(active) => active
+                .group
+                .members()
+                .any(|member| member.signature_key == key),
+            _ => false,
+        }
+    }
+
+    fn ordered(&self) -> Vec<(u64, Vec<u8>)> {
+        let mut ordered: Vec<(&u64, &Participant)> = self.participants.iter().collect();
+        ordered.sort_by_key(|(user, participant)| (participant.order, **user));
+        ordered
+            .into_iter()
+            .map(|(user, participant)| (*user, participant.key.clone()))
+            .collect()
+    }
+
+    fn current_members(&self) -> Vec<(u64, Vec<u8>)> {
+        let Phase::Active(active) = &self.phase else {
+            return Vec::new();
+        };
+        let leaves: Vec<Member> = active.group.members().collect();
+        self.ordered()
+            .into_iter()
+            .filter(|(_, key)| leaves.iter().any(|leaf| leaf.signature_key == *key))
+            .collect()
+    }
+
+    fn refresh(&mut self, ds: &Delivery, now: Instant) -> Vec<Outgoing> {
+        match &self.phase {
+            Phase::Idle => self.start_founding(ds, Vec::new(), now),
+            Phase::Founding(founding) => {
+                let holding = self
+                    .participants
+                    .get(&founding.founder)
+                    .is_some_and(|participant| participant.key == founding.key);
+                if holding {
+                    return Vec::new();
+                }
+                let mut tried = founding.tried.clone();
+                tried.push(founding.key.clone());
+                self.start_founding(ds, tried, now)
+            }
+            Phase::Active(active) => match &active.batch {
+                Some(batch) => {
+                    let members = self.current_members();
+                    if members.contains(&batch.committer) {
+                        Vec::new()
+                    } else {
+                        self.designate_next(ds, now)
+                    }
+                }
+                None => self.next_batch(ds, now),
+            },
+        }
+    }
+
+    fn start_founding(
+        &mut self,
+        ds: &Delivery,
+        tried: Vec<Vec<u8>>,
+        now: Instant,
+    ) -> Vec<Outgoing> {
+        let candidates = self.ordered();
+        let fresh = candidates
+            .iter()
+            .find(|(_, key)| !tried.contains(key))
+            .cloned();
+        let (pick, tried) = match fresh {
+            Some(pick) => (pick, tried),
+            None => match candidates.first() {
+                Some(first) => (first.clone(), Vec::new()),
+                None => {
+                    self.phase = Phase::Idle;
+                    return Vec::new();
+                }
+            },
+        };
+        self.generation = self.generation.wrapping_add(1);
+        let mut group_id = self.channel.to_be_bytes().to_vec();
+        group_id.extend_from_slice(&ds.salt.wrapping_add(self.generation).to_be_bytes());
+        let (founder, key) = pick;
+        self.phase = Phase::Founding(Founding {
+            founder,
+            key: key.clone(),
+            group_id: group_id.clone(),
+            deadline: now + COMMIT_TIMEOUT,
+            tried,
+        });
+        vec![Outgoing {
+            user: founder,
+            to: Some(key),
+            event: Event::Create { group_id },
+        }]
+    }
+
+    fn abandon(&mut self, ds: &Delivery, now: Instant) -> Vec<Outgoing> {
+        let previous = std::mem::replace(&mut self.phase, Phase::Idle);
+        let mut out = Vec::new();
+        if let Phase::Active(active) = previous {
+            let leaves: Vec<Vec<u8>> = active
+                .group
+                .members()
+                .map(|member| member.signature_key)
+                .collect();
+            let stale: Vec<u64> = self
+                .participants
+                .iter()
+                .filter(|(_, participant)| leaves.contains(&participant.key))
+                .map(|(user, _)| *user)
+                .collect();
+            for user in stale {
+                if let Some(participant) = self.participants.remove(&user) {
+                    out.push(Outgoing {
+                        user,
+                        to: Some(participant.key),
+                        event: Event::Reset,
+                    });
+                }
+            }
+        }
+        out.extend(self.start_founding(ds, Vec::new(), now));
+        out
+    }
+
+    fn designate_next(&mut self, ds: &Delivery, now: Instant) -> Vec<Outgoing> {
+        let members = self.current_members();
+        let Phase::Active(active) = &mut self.phase else {
+            return Vec::new();
+        };
+        let Some(batch) = active.batch.as_mut() else {
+            return Vec::new();
+        };
+        let Some(next) = members
+            .iter()
+            .find(|member| !batch.designated.contains(member))
+            .cloned()
+        else {
+            return self.abandon(ds, now);
+        };
+        batch.committer = next.clone();
+        batch.designated.push(next);
+        batch.deadline = now + COMMIT_TIMEOUT;
+        announce(active, &members)
+    }
+
+    fn next_batch(&mut self, ds: &Delivery, now: Instant) -> Vec<Outgoing> {
+        let ordered = self.ordered();
+        let members = self.current_members();
+        let leaves: Vec<Member> = match &self.phase {
+            Phase::Active(active) => active.group.members().collect(),
+            _ => return Vec::new(),
+        };
+        let removed: Vec<LeafNodeIndex> = leaves
+            .iter()
+            .filter(|leaf| !members.iter().any(|(_, key)| *key == leaf.signature_key))
+            .map(|leaf| leaf.index)
+            .collect();
+        let joining: Vec<u64> = ordered
+            .iter()
+            .filter(|(_, key)| !leaves.iter().any(|leaf| leaf.signature_key == *key))
+            .map(|(user, _)| *user)
+            .collect();
+        if removed.is_empty() && joining.is_empty() {
+            return Vec::new();
+        }
+        let Some(committer) = members.first().cloned() else {
+            return self.abandon(ds, now);
+        };
+        let packages: Vec<(u64, KeyPackage, Vec<u8>)> = joining
+            .iter()
+            .filter_map(|user| {
+                self.participants.get(user).map(|participant| {
+                    (
+                        *user,
+                        participant.package.clone(),
+                        participant.reference.clone(),
+                    )
+                })
+            })
+            .collect();
+        let Phase::Active(active) = &mut self.phase else {
+            return Vec::new();
+        };
+        match propose(ds, active, &removed, &packages) {
+            Some((messages, references)) => {
+                let epoch = active.group.group_context().epoch().as_u64();
+                active.batch = Some(Batch {
+                    epoch,
+                    messages,
+                    references,
+                    added: packages
+                        .into_iter()
+                        .map(|(user, _, reference)| (user, reference))
+                        .collect(),
+                    committer: committer.clone(),
+                    designated: vec![committer],
+                    deadline: now + COMMIT_TIMEOUT,
+                });
+                announce(active, &members)
+            }
+            None => self.abandon(ds, now),
+        }
+    }
+}
+
+fn announce(active: &Active, members: &[(u64, Vec<u8>)]) -> Vec<Outgoing> {
+    let Some(batch) = &active.batch else {
+        return Vec::new();
+    };
+    let group_id = active.group.group_id().as_slice().to_vec();
+    members
+        .iter()
+        .map(|(user, key)| Outgoing {
+            user: *user,
+            to: Some(key.clone()),
+            event: Event::Proposals {
+                group_id: group_id.clone(),
+                epoch: batch.epoch,
+                proposals: batch.messages.clone(),
+                committer: batch.committer.0,
+            },
+        })
+        .collect()
+}
+
+fn propose(
+    ds: &Delivery,
+    active: &mut Active,
+    removed: &[LeafNodeIndex],
+    packages: &[(u64, KeyPackage, Vec<u8>)],
+) -> Option<(Vec<Vec<u8>>, Vec<ProposalRef>)> {
+    let group_id: GroupId = active.group.group_id().clone();
+    let epoch = active.group.group_context().epoch();
+    let index = SenderExtensionIndex::new(0);
+    let mut outgoing = Vec::with_capacity(removed.len() + packages.len());
+    for leaf in removed {
+        let proposal = ExternalProposal::new_remove::<OpenMlsRustCrypto>(
+            *leaf,
+            group_id.clone(),
+            epoch,
+            &ds.signer,
+            index,
+        )
+        .ok()?;
+        outgoing.push(serialize(&proposal)?);
+    }
+    for (_, package, _) in packages {
+        let proposal = ExternalProposal::new_add::<OpenMlsRustCrypto>(
+            package.clone(),
+            group_id.clone(),
+            epoch,
+            &ds.signer,
+            index,
+        )
+        .ok()?;
+        outgoing.push(serialize(&proposal)?);
+    }
+    let mut references = Vec::with_capacity(outgoing.len());
+    for bytes in &outgoing {
+        let processed = active
+            .group
+            .process_message(active.provider.crypto(), protocol(bytes)?)
+            .ok()?;
+        let ProcessedMessageContent::ProposalMessage(queued) = processed.into_content() else {
+            return None;
+        };
+        references.push(queued.proposal_reference_ref().clone());
+        active
+            .group
+            .add_proposal(active.provider.storage(), *queued)
+            .ok()?;
+    }
+    Some((outgoing, references))
+}
+
+fn open_group(
+    ds: &Delivery,
+    user: u64,
+    expected_key: &[u8],
+    group_id: &[u8],
+    group_info: &[u8],
+    ratchet_tree: &[u8],
+) -> Option<Active> {
+    let MlsMessageBodyIn::GroupInfo(info) = message(group_info)?.extract() else {
+        return None;
+    };
+    if info.ciphersuite() != CIPHERSUITE {
+        return None;
+    }
+    let tree = RatchetTreeIn::tls_deserialize_exact(ratchet_tree).ok()?;
+    let provider = OpenMlsRustCrypto::default();
+    let (group, _) = PublicGroup::from_external(
+        provider.crypto(),
+        provider.storage(),
+        tree,
+        info,
+        ProposalStore::new(),
+    )
+    .ok()?;
+    let members: Vec<Member> = group.members().collect();
+    let valid = group.group_id().as_slice() == group_id
+        && group.group_context().epoch().as_u64() == 0
+        && group.ciphersuite() == CIPHERSUITE
+        && members.len() == 1
+        && members.iter().all(|member| {
+            user_of(&member.credential) == Some(user) && member.signature_key == expected_key
+        })
+        && group.group_context().extensions().external_senders() == Some(&vec![ds.sender()]);
+    valid.then_some(Active {
+        provider,
+        group,
+        batch: None,
+    })
+}
+
+fn verify_commit(
+    active: &mut Active,
+    batch: &Batch,
+    user: u64,
+    sender_key: &[u8],
+    commit: &[u8],
+    welcome: Option<&[u8]>,
+) -> Result<openmls::prelude::StagedCommit, Reason> {
+    let incoming = protocol(commit).ok_or(Reason::Invalid)?;
+    let processed = active
+        .group
+        .process_message(active.provider.crypto(), incoming)
+        .map_err(|_| Reason::Invalid)?;
+    let Sender::Member(leaf) = processed.sender() else {
+        return Err(Reason::NotDesignated);
+    };
+    let owner = active.group.leaf(*leaf).ok_or(Reason::Invalid)?;
+    if owner.signature_key().as_slice() != sender_key || user_of(owner.credential()) != Some(user) {
+        return Err(Reason::NotDesignated);
+    }
+    let ProcessedMessageContent::StagedCommitMessage(staged) = processed.into_content() else {
+        return Err(Reason::Invalid);
+    };
+    if let Some(path) = staged.update_path_leaf_node() {
+        if path.signature_key().as_slice() != sender_key || user_of(path.credential()) != Some(user)
+        {
+            return Err(Reason::Invalid);
+        }
+    }
+    let covered: Vec<&ProposalRef> = staged
+        .queued_proposals()
+        .filter(|queued| queued.proposal_or_ref_type() == ProposalOrRefType::Reference)
+        .map(|queued| queued.proposal_reference_ref())
+        .collect();
+    let exact = covered.len() == staged.queued_proposals().count()
+        && covered.len() == batch.references.len()
+        && batch
+            .references
+            .iter()
+            .all(|reference| covered.contains(&reference));
+    if !exact {
+        return Err(Reason::UnexpectedProposals);
+    }
+    let invited: BTreeSet<&[u8]> = batch
+        .added
+        .iter()
+        .map(|(_, reference)| reference.as_slice())
+        .collect();
+    match welcome {
+        None if invited.is_empty() => {}
+        Some(bytes) if !invited.is_empty() => {
+            let MlsMessageBodyIn::Welcome(welcome) =
+                message(bytes).ok_or(Reason::WelcomeMismatch)?.extract()
+            else {
+                return Err(Reason::WelcomeMismatch);
+            };
+            let addressed: Vec<Vec<u8>> = welcome
+                .secrets()
+                .iter()
+                .map(|secret| secret.new_member().as_slice().to_vec())
+                .collect();
+            let distinct: BTreeSet<&[u8]> = addressed.iter().map(Vec::as_slice).collect();
+            if welcome.ciphersuite() != CIPHERSUITE
+                || distinct.len() != addressed.len()
+                || distinct != invited
+            {
+                return Err(Reason::WelcomeMismatch);
+            }
+        }
+        _ => return Err(Reason::WelcomeMismatch),
+    }
+    Ok(*staged)
+}

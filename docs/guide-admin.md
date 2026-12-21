@@ -20,7 +20,7 @@ Le serveur ne lit aucun fichier `.env` : les variables viennent de l’environne
 
 ## 2. Prérequis
 
-- Rust stable (le fichier `rust-toolchain.toml` choisit `stable` avec `rustfmt` et `clippy` ; version minimale déclarée 1.89). Aucune bibliothèque système n’est liée : SQLite est embarqué, DTLS et SRTP sont en Rust ; seul `aws-lc-sys` (tiré par `rcgen` pour le certificat DTLS) se compile en C. Sous Windows, MSVC seul a suffi ; la compilation pour le Pi n’a jamais été tentée.
+- Rust stable (le fichier `rust-toolchain.toml` choisit `stable` avec `rustfmt` et `clippy` ; version minimale déclarée 1.91 depuis J62a, exigée par `openmls` 0.9). Aucune bibliothèque système n’est liée : SQLite est embarqué, DTLS et SRTP sont en Rust ; seul `aws-lc-sys` (tiré par `rcgen` pour le certificat DTLS) se compile en C. Sous Windows, MSVC seul a suffi ; la compilation pour le Pi n’a jamais été tentée.
 - Node.js et npm pour construire l’interface (`apps/desktop/ui`).
 - Pour le Pi : Raspberry Pi OS Lite 64 bits (Debian 12 ou plus), Ethernet, nom de domaine public, redirection des ports 443 (TCP et UDP) et du port média UDP (50000 par défaut) vers le Pi ; sur le PC, l’outil `cross` pour la compilation croisée.
 

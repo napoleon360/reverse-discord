@@ -341,6 +341,8 @@ Quand aucun de ces chemins ne passe (tunnel HTTP, pare-feu ou réseau qui bloque
 - L’annulation d’écho n’a pas été vérifiée sur le son relayé : utilisez un casque.
 - Après une coupure du relais SFU, l’interface ne quitte plus le salon si le relais WebSocket est prêt ; sinon elle le rejoint seule (trois tentatives au plus).
 
+Depuis J62a, chaque salon vocal et chaque appel privé tient un groupe MLS entre ses participants : à chaque connexion vocale, l’interface charge un module de chiffrement et s’accorde avec les autres participants sur une clé de groupe que le serveur ne connaît pas, renouvelée à chaque arrivée et à chaque départ. Le son et l’image ne sont pas encore chiffrés par cette clé : rien ne change pour vous, et aucun badge de chiffrement de bout en bout n’est affiché. En mode développeur (« Paramètres utilisateur », « Avancé »), l’onglet « Connexion » du dock vocal montre l’état du groupe (« synchronisé », « en attente d’accueil… », « resynchronisation… » ou « indisponible » avec sa raison), l’époque, le nombre de membres et le début de l’authentificateur, le même chez tous les participants d’une même époque. Les salons de conférence n’ont pas encore de groupe.
+
 ### Participants et réglages
 
 - Volume par personne : cliquez sur un participant sous le salon (« Voir le profil ») pour ouvrir sa carte, « Volume de l’utilisateur », de 0 à 200 %. Au-delà de 100 %, le réglage n’a jamais été vérifié à l’oreille.
@@ -423,7 +425,7 @@ Les paramètres utilisateur sont rangés en quatre groupes, avec une recherche i
 
 Toutes les listes déroulantes sont propres à rcord : Flèches, Début, Fin, Page préc./suiv., Entrée ou Espace pour choisir, Échap pour refermer sans quitter la fenêtre, et les premières lettres d’une option pour y sauter.
 
-« Avancé » active le mode développeur, qui ajoute « Copier l’identifiant » au clic droit des membres, salons, messages et serveurs (il est masqué par défaut depuis J25), affiche un diagnostic du client et vide le cache local.
+« Avancé » active le mode développeur, qui ajoute « Copier l’identifiant » au clic droit des membres, salons, messages et serveurs (il est masqué par défaut depuis J25) et, depuis J62a, l’état du groupe MLS à l’onglet « Connexion » du dock vocal, affiche un diagnostic du client et vide le cache local.
 
 ### Mode Streamer (J25)
 

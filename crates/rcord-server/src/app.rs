@@ -131,6 +131,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
         }
     };
     tokio::spawn(gateway::voice_state::sweep_orphans(state.clone()));
+    tokio::spawn(gateway::voice_mls::run(state.clone()));
     tokio::spawn(maintenance::run_periodic(state.clone()));
     tokio::spawn(crate::timers::run(state.clone()));
     tokio::spawn(crate::summaries::run(state.clone()));

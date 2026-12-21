@@ -174,6 +174,7 @@
   .sidebar-inner {
     display: flex;
     flex-direction: column;
+    align-self: flex-start;
     gap: 2px;
     box-sizing: border-box;
     width: 240px;

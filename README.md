@@ -6,7 +6,7 @@
 
 Conçue pour tourner sur un **Raspberry Pi 4**, accessible depuis un simple navigateur ou une application de bureau Windows.
 
-![Rust](https://img.shields.io/badge/Rust-1.89%2B-orange?logo=rust)
+![Rust](https://img.shields.io/badge/Rust-1.91%2B-orange?logo=rust)
 ![Axum](https://img.shields.io/badge/API-Axum%200.8-blue)
 ![SQLite](https://img.shields.io/badge/BDD-SQLite%20WAL-003B57?logo=sqlite)
 ![WebRTC](https://img.shields.io/badge/M%C3%A9dia-WebRTC%20%28str0m%29-333)
@@ -232,7 +232,7 @@ reverse-discord/
 
 | Domaine | Technologies |
 | --- | --- |
-| Serveur | Rust 2021 (≥ 1.89), Tokio, Axum 0.8, Tower, SQLx 0.8 (SQLite), Tracing |
+| Serveur | Rust 2021 (≥ 1.91), Tokio, Axum 0.8, Tower, SQLx 0.8 (SQLite), Tracing |
 | Média | str0m 0.25 (WebRTC, ICE-lite, DTLS-SRTP), Opus, simulcast, TWCC |
 | Cryptographie | Argon2, AES-GCM, HKDF/HMAC-SHA256, Ed25519, P-256, WebAuthn |
 | Interface | Svelte 5, TypeScript, Vite 6 |
@@ -247,7 +247,7 @@ reverse-discord/
 
 ### Prérequis
 
-- [Rust](https://rustup.rs/) stable (1.89 ou plus récent ; `rust-toolchain.toml` installe `rustfmt` et `clippy`).
+- [Rust](https://rustup.rs/) stable (1.91 ou plus récent ; `rust-toolchain.toml` installe `rustfmt` et `clippy`).
 - [Node.js](https://nodejs.org/) 20 ou plus (22 recommandé) pour l'interface et les SDK.
 - Python 3.11 ou plus pour Nex (facultatif), ainsi que `ffmpeg` pour la musique.
 - Facultatif : [Stockfish](https://stockfishchess.org/) pour les bots d'échecs de haut niveau.

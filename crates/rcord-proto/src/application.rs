@@ -191,6 +191,13 @@ pub fn event_gate(event: &str) -> EventGate {
         | "VOICE_INVITE_CREATE"
         | "VOICE_STREAM_REQUEST"
         | crate::voice::VOICE_CODEC_UPDATE
+        | crate::voice_mls::VOICE_MLS_EXTERNAL_SENDER
+        | crate::voice_mls::VOICE_MLS_CREATE
+        | crate::voice_mls::VOICE_MLS_PROPOSALS
+        | crate::voice_mls::VOICE_MLS_COMMIT
+        | crate::voice_mls::VOICE_MLS_WELCOME
+        | crate::voice_mls::VOICE_MLS_REJECTED
+        | crate::voice_mls::VOICE_MLS_RESET
         | crate::activity::ACTIVITY_SESSION_CREATE
         | crate::activity::ACTIVITY_SESSION_UPDATE
         | crate::activity::ACTIVITY_SESSION_DELETE
@@ -1031,6 +1038,13 @@ mod tests {
         "VOICE_SIGNAL",
         "VOICE_SOUNDBOARD",
         crate::voice::VOICE_CODEC_UPDATE,
+        crate::voice_mls::VOICE_MLS_EXTERNAL_SENDER,
+        crate::voice_mls::VOICE_MLS_CREATE,
+        crate::voice_mls::VOICE_MLS_PROPOSALS,
+        crate::voice_mls::VOICE_MLS_COMMIT,
+        crate::voice_mls::VOICE_MLS_WELCOME,
+        crate::voice_mls::VOICE_MLS_REJECTED,
+        crate::voice_mls::VOICE_MLS_RESET,
         "WATCH_STATE_UPDATE",
         "WHITEBOARD_OP",
         "WHITEBOARD_PRESENCE",

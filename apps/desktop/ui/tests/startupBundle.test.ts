@@ -115,6 +115,11 @@ test("screens moved out of the startup chunk stay on demand", () => {
     "lib/sharePresets.ts",
     "lib/streamQualityPref.ts",
     "components/VoiceStreamStats.svelte",
+    "lib/voiceMls.ts",
+    "lib/voiceMlsDriver.ts",
+    "lib/voiceMlsStatus.ts",
+    "lib/mls/rcord_mls_wasm.js",
+    "components/VoiceMlsStatus.svelte",
   ]) {
     assert.ok(existsSync(at(path)), path);
     assert.ok(!reached.has(at(path)), `${path} est importé au démarrage par ${chain(reached, at(path))}`);

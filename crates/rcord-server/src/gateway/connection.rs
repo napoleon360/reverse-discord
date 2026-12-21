@@ -788,6 +788,9 @@ async fn on_frame(
         Opcode::WHITEBOARD_OP,
         Opcode::ACTIVITY_ACTION,
         Opcode::ACTIVITY_STATE_PATCH,
+        Opcode::VOICE_MLS_KEY_PACKAGE,
+        Opcode::VOICE_MLS_COMMIT,
+        Opcode::VOICE_MLS_GROUP_INFO,
     ];
     if bot && frame.op == Opcode::VOICE_STATE_UPDATE {
         if let Some(user_id) = authenticated {
@@ -897,6 +900,18 @@ async fn on_frame(
         }
         (Opcode::ACTIVITY_STATE_PATCH, Some(user_id)) => {
             activities::relay_patch(state, user_id, frame.d);
+            Flow::Continue
+        }
+        (Opcode::VOICE_MLS_KEY_PACKAGE, Some(user_id)) => {
+            super::voice_mls::key_package(state, user_id, frame.d);
+            Flow::Continue
+        }
+        (Opcode::VOICE_MLS_COMMIT, Some(user_id)) => {
+            super::voice_mls::commit(state, user_id, frame.d);
+            Flow::Continue
+        }
+        (Opcode::VOICE_MLS_GROUP_INFO, Some(user_id)) => {
+            super::voice_mls::group_info(state, user_id, frame.d);
             Flow::Continue
         }
         _ => Flow::Continue,

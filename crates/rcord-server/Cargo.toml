@@ -26,6 +26,7 @@ rand.workspace = true
 rcord-common.workspace = true
 rcord-db.workspace = true
 rcord-mods.workspace = true
+rcord-mls = { path = "../rcord-mls" }
 rcord-proto.workspace = true
 rsa = { version = "0.10", default-features = false, features = ["std", "pkcs1v15"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

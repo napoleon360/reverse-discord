@@ -4,7 +4,7 @@ Section 4 de `ETAT_PROJET.md`, déplacée mot pour mot le 17 novembre 2026 et te
 
 ## 4. Carte du code
 
-Workspace Rust 2021, MSRV déclaré 1.89 depuis J3 (exigé par `str0m`), neuf packages :
+Workspace Rust 2021, MSRV déclaré 1.89 depuis J3 (exigé par `str0m`), 1.91 depuis J62a (exigé par `openmls` 0.9), packages :
 
 | Package | Emplacement | Rôle |
 | --- | --- | --- |
@@ -15,6 +15,8 @@ Workspace Rust 2021, MSRV déclaré 1.89 depuis J3 (exigé par `str0m`), neuf pa
 | `rcord-voice` | `crates/rcord-voice` | SFU WebRTC (`str0m`) audio et vidéo simulcast sur un port UDP, canal de contrôle TCP, commande `status`. Dev-dépendance de `rcord-server` pour ses tests de bout en bout. |
 | `rcord-client-core` | `crates/rcord-client-core` | Client REST et gateway Rust, briques audio et vidéo. |
 | `rcord-cli` | `crates/rcord-cli` | CLI de test ; depuis J5, commandes d’exploitation `admin` (`promote`, `demote`, `backup`, `restore`, `purge`) qui ouvrent directement la base (dépend de `rcord-server` et `rcord-db`) ; depuis J7, bibliothèque `rcord_cli` (`Cli`, `execute`) appelée par `main.rs` et par `e2e_ux_preferences` (dépendance de développement de `rcord-server`, cycle de développement admis par Cargo), groupes `mod` et `account`, `admin settings`. |
+| `rcord-mls` | `crates/rcord-mls` | Accord de clés de groupe MLS de la voix (J62a) : `Session` d’un membre (`client.rs`), salle du serveur service de livraison et expéditeur externe (`Room`, `Delivery` de `delivery.rs`). `openmls` 0.9 avec `openmls_rust_crypto`. |
+| `rcord-mls-wasm` | `crates/rcord-mls-wasm` | Liaison `wasm-bindgen` de `rcord-mls` pour l’interface (`VoiceMls`, `Reply`), construite par `tools/scripts/build-mls-wasm.sh` vers `apps/desktop/ui/src/lib/mls/`. |
 | `rcord-desktop` | `apps/desktop/src-tauri` | Pont en ligne de commande sans feature ; application Tauri 2 Windows avec `--features desktop-gui` (`src/desktop/`). |
 | `rcord-loadtest` | `tools/loadtest` | Générateur de charge et sondes de latence (J8) : gateway, REST, recherche sur un corpus inséré dans la base, salons vocaux par le SFU avec des clients `str0m`. Dépend de `rcord-common`, `rcord-db`, `rcord-proto`, `rcord-voice` (chemin) et `reqwest` ; plus de `rcord-client-core`. |
 

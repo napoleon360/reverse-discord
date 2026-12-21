@@ -9,6 +9,7 @@ pub mod dispatcher;
 pub mod presence;
 pub mod relay;
 pub mod resume;
+pub mod voice_mls;
 pub mod voice_state;
 pub mod watch;
 pub mod whiteboard;

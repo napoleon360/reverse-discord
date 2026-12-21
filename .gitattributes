@@ -6,3 +6,5 @@ bots/nex-rcord/.env.example text eol=lf
 bots/nex-rcord/nex_rcord/locales/*.json text eol=lf
 *.wasm binary
 *.tflite binary
+apps/desktop/ui/src/lib/mls/** text eol=lf
+apps/desktop/ui/src/lib/mls/*.wasm binary

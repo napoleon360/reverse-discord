@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { display } from "../lib/displayPrefs";
   import { voiceTools } from "../lib/panels";
   import { app } from "../lib/store";
   import { exportDiagnostics } from "../lib/voiceDiagnostics";
@@ -11,6 +12,7 @@
   import type { PeerStatus, QualityLevel, VoiceTransport } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
   import NoiseStatusLine from "./NoiseStatusLine.svelte";
+  import VoiceMlsStatus from "./VoiceMlsStatus.svelte";
 
   type Props = {
     history: PingSample[];
@@ -233,6 +235,10 @@
     </p>
   {/if}
 </section>
+
+{#if $display.developer && $app.voice.connected}
+  <VoiceMlsStatus />
+{/if}
 
 <p class="help" data-testid="voice-help">
   <Icon name="info" size={14} />

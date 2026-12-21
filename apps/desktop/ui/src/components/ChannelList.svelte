@@ -1136,6 +1136,15 @@
     .gear {
       opacity: 1;
     }
+    .row .grip:not(:focus-visible):not([aria-pressed="true"]) {
+      position: absolute;
+      left: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .row:has(.gear[data-testid="channel-edit"]) .timer[data-testid="voice-timer"] {
+      display: none;
+    }
     .channel {
       min-height: 44px;
     }

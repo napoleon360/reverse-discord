@@ -58,6 +58,7 @@ pub mod thread;
 pub mod transport;
 pub mod uploads;
 pub mod voice;
+pub mod voice_mls;
 pub mod voice_pro;
 pub mod watch;
 pub mod webhook;

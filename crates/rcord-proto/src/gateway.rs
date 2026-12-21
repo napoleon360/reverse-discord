@@ -63,6 +63,9 @@ impl Opcode {
     pub const WHITEBOARD_OP: Self = Self(14);
     pub const ACTIVITY_ACTION: Self = Self(15);
     pub const ACTIVITY_STATE_PATCH: Self = Self(16);
+    pub const VOICE_MLS_KEY_PACKAGE: Self = Self(17);
+    pub const VOICE_MLS_COMMIT: Self = Self(18);
+    pub const VOICE_MLS_GROUP_INFO: Self = Self(19);
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -1109,6 +1109,15 @@ impl VoiceRegistry {
         table.states.get(&seat).copied()
     }
 
+    pub fn mls_roster(&self, channel_id: ChannelId) -> Vec<(UserId, Instant)> {
+        self.table()
+            .members(channel_id)
+            .into_iter()
+            .filter(|(_, state)| !state.bot && !state.on_stage())
+            .map(|(user_id, state)| (user_id, state.joined_at))
+            .collect()
+    }
+
     pub fn members_of(&self, channel_id: ChannelId) -> Vec<UserId> {
         self.table()
             .members(channel_id)
@@ -2619,6 +2628,34 @@ mod tests {
             rcord_proto::rest::ChannelType::Voice,
             Permissions::ADMINISTRATOR
         ));
+    }
+
+    #[test]
+    fn the_mls_roster_lists_humans_in_arrival_order_without_bots_or_stage_seats() {
+        let registry = VoiceRegistry::default();
+        let robot = Admission {
+            moderation: FREE,
+            bot: true,
+            ..Admission::default()
+        };
+        join(&registry, 3, LOBBY);
+        registry
+            .join(user(70), room(LOBBY), robot, VoiceMode::Sfu, None, None)
+            .expect("bot seat");
+        join(&registry, 1, LOBBY);
+        let listener = Admission {
+            moderation: FREE,
+            stage_role: Some(StageRole::Listener),
+            ..Admission::default()
+        };
+        registry
+            .join(user(5), room(STAGE), listener, VoiceMode::Sfu, None, None)
+            .expect("stage seat");
+        let mut roster = registry.mls_roster(LOBBY);
+        roster.sort_by_key(|(member, order)| (*order, *member));
+        let members: Vec<UserId> = roster.iter().map(|(member, _)| *member).collect();
+        assert_eq!(members, [user(3), user(1)]);
+        assert!(registry.mls_roster(STAGE).is_empty());
     }
 
     #[test]

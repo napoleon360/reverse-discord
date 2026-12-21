@@ -10,6 +10,8 @@ members = [
     "crates/rcord-cli",
     "crates/rcord-mods",
     "crates/rcord-denoise-wasm",
+    "crates/rcord-mls",
+    "crates/rcord-mls-wasm",
     "tools/loadtest",
     "apps/desktop/src-tauri",
 ]
@@ -20,7 +22,7 @@ edition = "2021"
 license = "MIT"
 authors = ["rcord"]
 repository = "https://github.com/SushAos/reverse-discord"
-rust-version = "1.89"
+rust-version = "1.91"
 
 [workspace.dependencies]
 rcord-proto = { path = "crates/rcord-proto" }
@@ -82,6 +84,14 @@ opt-level = 3
 lto = true
 panic = "abort"
 debug = false
+
+[profile.wasm-mls]
+inherits = "release"
+opt-level = "z"
+lto = true
+panic = "abort"
+debug = false
+strip = "none"
 
 [profile.release-pi]
 inherits = "release"
