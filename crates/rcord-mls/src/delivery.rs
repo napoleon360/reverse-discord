@@ -207,10 +207,9 @@ pub struct Room {
     participants: BTreeMap<u64, Participant>,
     phase: Phase,
     delivered: VecDeque<Delivered>,
-    accusations: BTreeMap<u64, u64>,
+    accusations: BTreeMap<u64, BTreeSet<u64>>,
     accusers: BTreeMap<u64, BTreeSet<u64>>,
     excluded: BTreeSet<u64>,
-    discredited: BTreeSet<u64>,
 }
 
 fn rejection(
@@ -243,7 +242,6 @@ impl Room {
             accusations: BTreeMap::new(),
             accusers: BTreeMap::new(),
             excluded: BTreeSet::new(),
-            discredited: BTreeSet::new(),
         }
     }
 
@@ -582,9 +580,6 @@ impl Room {
             return rejection(user, to, Submission::Failure, Reason::Invalid, None);
         }
         let accused = entry.committer;
-        if self.discredited.contains(&user) {
-            return Vec::new();
-        }
         self.accuse(user, accused);
         self.redesignate(ds, now)
     }
@@ -670,19 +665,10 @@ impl Room {
     }
 
     fn accuse(&mut self, reporter: u64, accused: u64) {
-        if let Some(previous) = self.accusations.get(&reporter).copied() {
-            let alone = self
-                .accusers
-                .get(&previous)
-                .is_some_and(|accusers| accusers.len() == 1);
-            if previous != accused && alone && !self.excluded.contains(&previous) {
-                self.accusers.remove(&previous);
-                self.accusations.remove(&reporter);
-                self.discredited.insert(reporter);
-                return;
-            }
-        }
-        self.accusations.insert(reporter, accused);
+        self.accusations
+            .entry(reporter)
+            .or_default()
+            .insert(accused);
         let accusers = self.accusers.entry(accused).or_default();
         accusers.insert(reporter);
         if accusers.len() >= EXCLUSION_REPORTERS {
@@ -692,9 +678,11 @@ impl Room {
 
     fn allowed(&self, member: u64, added: &[(u64, Vec<u8>)]) -> bool {
         !self.excluded.contains(&member)
-            && !added
-                .iter()
-                .any(|(joiner, _)| self.accusations.get(joiner) == Some(&member))
+            && !added.iter().any(|(joiner, _)| {
+                self.accusations
+                    .get(joiner)
+                    .is_some_and(|accused| accused.contains(&member))
+            })
     }
 
     fn designees(&self, added: &[(u64, Vec<u8>)]) -> Vec<(u64, Vec<u8>)> {

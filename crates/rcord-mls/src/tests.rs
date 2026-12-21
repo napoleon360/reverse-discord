@@ -1463,8 +1463,17 @@ fn a_lone_false_reporter_never_gets_an_honest_designee_excluded() {
     net.assert_converged(&[1, 2, 3, 4]);
     assert_eq!(
         net.committers.last(),
+        Some(&4),
+        "a lone reporter only steers its own admission to a member it has not accused"
+    );
+    assert!(net.room.excluded().is_empty());
+    net.accuse(3);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 4]);
+    assert_eq!(
+        net.committers.last(),
         Some(&1),
-        "a reporter who also accuses the replacement no longer counts"
+        "once a lone reporter has accused every member, seniority decides again"
     );
     for _ in 0..3 {
         net.accuse(3);
@@ -2231,4 +2240,49 @@ fn a_reporter_who_leaves_takes_its_accusation_with_it() {
         Some(&1),
         "the most senior member commits the returning reporter again"
     );
+}
+
+#[test]
+fn two_hostile_senior_members_cannot_hold_newcomers_out_while_an_honest_one_can_commit() {
+    let mut net = Net::new();
+    for user in 1..=3 {
+        net.enter(user);
+        net.settle();
+    }
+    net.assert_converged(&[1, 2, 3]);
+    let epoch = net.room.epoch().expect("epoch");
+    net.hostile.insert(1, Garble::Welcome);
+    net.hostile.insert(2, Garble::Welcome);
+    net.enter(4);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 4]);
+    assert_eq!(net.reports, vec![(4, epoch + 1), (4, epoch + 2)]);
+    assert_eq!(
+        net.committers.last(),
+        Some(&3),
+        "the newcomer is admitted by the member it has not accused"
+    );
+    assert!(
+        net.room.excluded().is_empty(),
+        "one reporter excludes nobody"
+    );
+    net.leave(4);
+    net.settle();
+    net.assert_converged(&[1, 2, 3]);
+    net.enter(5);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 5]);
+    assert_eq!(net.reports.len(), 4, "{:?}", net.reports);
+    assert!(net.reports[2..].iter().all(|(user, _)| *user == 5));
+    assert_eq!(
+        net.room.excluded(),
+        vec![1, 2],
+        "a second newcomer confirms the accusations of one who left"
+    );
+    assert_eq!(net.committers.last(), Some(&3));
+    net.enter(6);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 5, 6]);
+    assert_eq!(net.reports.len(), 4);
+    assert_eq!(net.committers.last(), Some(&3));
 }
