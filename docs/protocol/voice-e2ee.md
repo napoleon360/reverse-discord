@@ -61,8 +61,8 @@ Motifs de refus (`reason`) : `unsupported` (salon de scène), `invalid` (message
 ### Arrivée
 
 1. Après `POST /api/v1/voice/join`, le client charge le module WebAssembly MLS (à la demande, jamais au démarrage de l’interface), tire sa clé de session vocale et publie un paquet de clés (opcode 17).
-2. Le serveur vérifie la signature, la suite, la durée de validité, que l’identité du paquet est l’utilisateur authentifié et que la clé de signature n’est pas déjà dans l’arbre, puis répond `VOICE_MLS_EXTERNAL_SENDER`.
-3. Sans groupe, le serveur désigne le fondateur et lui envoie `VOICE_MLS_CREATE`. Le fondateur crée le groupe avec ce `group_id`, l’extension `external_senders` et sa propre feuille, puis renvoie GroupInfo et arbre (opcode 19). Le serveur vérifie `group_id`, époque 0, suite, une seule feuille à l’identité du fondateur et l’expéditeur externe, puis ouvre son `PublicGroup`. Un fondateur muet pendant 5 s, ou parti, est remplacé par le suivant, avec un `group_id` neuf.
+2. Le serveur vérifie la signature, la suite, la durée de validité, que l’identité du paquet est l’utilisateur authentifié et que la clé de signature n’est pas déjà dans l’arbre, puis répond `VOICE_MLS_EXTERNAL_SENDER`. Il refuse aussi `invalid` tout paquet que les membres ne pourraient pas engager : capacités de la feuille sans la suite 0x0001, sans la version MLS 1.0 ou sans le type de justificatif `basic`, extension de feuille ou de paquet, validité qui finit dans moins de 30 jours (`KEY_PACKAGE_MIN_REMAINING`), clé de chiffrement ou clé d’initialisation déjà portée par une feuille de l’arbre ou par le paquet d’un autre participant.
+3. Sans groupe, le serveur désigne le fondateur et lui envoie `VOICE_MLS_CREATE`. Le fondateur crée le groupe avec ce `group_id`, l’extension `external_senders` et sa propre feuille, puis renvoie GroupInfo et arbre (opcode 19). Le serveur vérifie `group_id`, époque 0, suite, une seule feuille à l’identité du fondateur, aucune extension de contexte autre que l’expéditeur externe et une feuille qui répond aux mêmes règles qu’un paquet de clés, puis ouvre son `PublicGroup`. Un fondateur muet pendant 5 s, ou parti, est remplacé par le suivant, avec un `group_id` neuf.
 4. Avec un groupe, l’arrivant entre dans le lot suivant par une proposition `Add` du serveur.
 
 ### Lots et désignation
@@ -70,7 +70,7 @@ Motifs de refus (`reason`) : `unsupported` (salon de scène), `invalid` (message
 - Le serveur compare l’arbre au salon : toute feuille dont le propriétaire est parti, ou dont la clé de signature n’est plus la clé de session courante de son propriétaire, doit partir (`Remove`) ; tout participant dont le paquet courant n’est pas dans l’arbre doit entrer (`Add`).
 - Il émet ces propositions en un lot par époque, signées par la clé d’instance, dans cet ordre : retraits par feuille croissante, ajouts par ancienneté de présence. Le lot est immuable : un changement survenu après son envoi attend l’époque suivante.
 - Il désigne l’engageur : le membre présent depuis le plus longtemps (heure d’entrée dans le salon, puis identifiant) parmi ceux dont la feuille reste dans l’arbre. Le lot part à tous les membres de l’époque avec `committer`.
-- Sans Commit accepté dans les 5 s, le suivant dans l’ordre est désigné et le lot est renvoyé avec le nouveau `committer`. Un désigné qui quitte le salon est remplacé aussitôt. Quand chaque membre a été désigné une fois sans résultat, le groupe est abandonné : `VOICE_MLS_RESET` aux membres, puis nouvelle fondation.
+- Sans Commit accepté dans les 5 s, le suivant dans l’ordre est désigné et le lot est renvoyé avec le nouveau `committer`. Un désigné qui quitte le salon est remplacé aussitôt. Quand chaque membre a été désigné une fois sans résultat, le groupe est abandonné : `VOICE_MLS_RESET` aux membres, puis nouvelle fondation. Si chaque désigné a republié un paquet (donc refusé le lot) et que le lot ajoutait quelqu’un, les paquets ajoutés par ce lot sont d’abord écartés (`invalid`) : leurs auteurs republient 15 s plus tard.
 
 ### Commit
 
@@ -110,7 +110,7 @@ Motifs de refus (`reason`) : `unsupported` (salon de scène), `invalid` (message
 
 - Une proposition vient de l’expéditeur externe d’index 0 (signature vérifiée par `openmls`), n’est qu’un `Add` ou un `Remove`, et porte l’époque courante.
 - Un `Add` ne vise qu’un participant que le client voit dans le même salon vocal, et jamais une identité qui garderait une autre feuille dans l’arbre après le lot (pas d’identité en double).
-- Un Commit reçu ne porte que les propositions du lot reçu, par référence ; un Welcome n’est accepté que si le groupe a la bonne suite, l’expéditeur externe annoncé et des identités sans doublon.
+- Un Commit reçu ne porte que les propositions du lot reçu, par référence ; un Welcome n’est accepté que si le groupe a la bonne suite, l’expéditeur externe annoncé et des identités sans doublon. La durée de validité des feuilles déjà dans l’arbre n’est pas contrôlée à l’entrée par Welcome (`skip_lifetime_validation` d’`openmls`) : une feuille entrée par paquet de clés garde la validité de ce paquet tant que son membre n’a pas engagé, et un membre resté plus longtemps que cette validité bloquerait sinon chaque arrivant ; la validité des paquets ajoutés reste contrôlée par le serveur, l’engageur et chaque membre.
 - Un refus local fait jeter la session et republier un paquet neuf.
 - Le client ne publie pas plus de 5 paquets de clés par 60 s (le serveur en accepte 6) : au-delà, il attend la fin de la fenêtre. Un refus `rate_limited`, `invalid` ou `unavailable` d’un paquet de clés est retenté 15 s plus tard ; `unsupported`, `group_full` et `not_in_voice` arrêtent le client jusqu’à la prochaine connexion vocale.
 - Un refus `stale_epoch`, `not_designated` ou `rate_limited` d’un Commit fait jeter le Commit en attente sans quitter l’époque ; tout autre refus fait republier un paquet neuf.
@@ -133,6 +133,7 @@ Le test `e2e_j62a_voice_mls::no_message_seen_by_the_server_carries_an_epoch_secr
 - Le serveur reste maître de la liste des participants : il pourrait ajouter un fantôme visible dans le salon. La parade est la comparaison des codes de confidentialité, pas encore livrée.
 - La clé d’instance change à chaque redémarrage du serveur ; les groupes, qui vivent en mémoire comme les états vocaux, sont refondés après un redémarrage.
 - Un client hors groupe (robot, ancien client, module refusé) ne bloque rien en J62a : le média n’est pas chiffré et aucune politique par salon n’existe encore.
+- Un engageur désigné hostile peut envoyer un Welcome ou des secrets de chemin chiffrés illisibles : le serveur ne voit pas ces chiffrés et accepte le Commit, l’arrivant ou les membres touchés républient un paquet, et le même membre, toujours le plus ancien, reste désigné en premier au lot suivant. Le groupe ne se stabilise pas tant qu’il reste dans le salon ; seule son exclusion du salon y met fin.
 
 ## 9. Interface
 

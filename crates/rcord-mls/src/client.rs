@@ -208,7 +208,9 @@ impl Session {
         }
         let external = self.external.clone().ok_or(Fault::Resync)?;
         let staged =
-            match StagedWelcome::new_from_welcome(&self.provider, &join_config(), welcome, None) {
+            match StagedWelcome::build_from_welcome(&self.provider, &join_config(), welcome)
+                .and_then(|join| join.skip_lifetime_validation().build())
+            {
                 Ok(staged) => staged,
                 Err(WelcomeError::NoMatchingKeyPackage) => return Err(Fault::Ignored),
                 Err(_) => return Err(Fault::Resync),

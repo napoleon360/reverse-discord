@@ -842,3 +842,493 @@ fn a_welcome_into_a_group_with_another_external_sender_is_refused() {
     assert_eq!(victim.welcome(&welcome), Err(Fault::Resync));
     assert_eq!(victim.epoch(), None);
 }
+
+struct Forger {
+    user: u64,
+    provider: openmls_rust_crypto::OpenMlsRustCrypto,
+    signer: openmls_basic_credential::SignatureKeyPair,
+}
+
+impl Forger {
+    fn new(user: u64) -> Self {
+        use openmls_traits::OpenMlsProvider as _;
+        let provider = openmls_rust_crypto::OpenMlsRustCrypto::default();
+        let signer = openmls_basic_credential::SignatureKeyPair::new(
+            crate::CIPHERSUITE.signature_algorithm(),
+        )
+        .expect("signer");
+        signer.store(provider.storage()).expect("stored signer");
+        Self {
+            user,
+            provider,
+            signer,
+        }
+    }
+
+    fn credential(&self) -> openmls::prelude::CredentialWithKey {
+        openmls::prelude::CredentialWithKey {
+            credential: openmls::prelude::BasicCredential::new(
+                crate::identity_of(self.user).to_vec(),
+            )
+            .into(),
+            signature_key: self.signer.public().into(),
+        }
+    }
+
+    fn package(
+        &self,
+        shape: impl FnOnce(openmls::prelude::KeyPackageBuilder) -> openmls::prelude::KeyPackageBuilder,
+    ) -> Vec<u8> {
+        let bundle = shape(openmls::prelude::KeyPackage::builder())
+            .build(
+                crate::CIPHERSUITE,
+                &self.provider,
+                &self.signer,
+                self.credential(),
+            )
+            .expect("forged key package");
+        crate::serialize(&openmls::prelude::MlsMessageOut::from(
+            bundle.key_package().clone(),
+        ))
+        .expect("key package bytes")
+    }
+
+    fn sign(&self, label: &str, content: &[u8]) -> Vec<u8> {
+        use openmls_traits::signatures::Signer as _;
+        let label = format!("MLS 1.0 {label}");
+        let mut payload = varint(label.len());
+        payload.extend_from_slice(label.as_bytes());
+        payload.extend(varint(content.len()));
+        payload.extend_from_slice(content);
+        self.signer.sign(&payload).expect("signature")
+    }
+
+    fn with_keys(&self, init: Option<&[u8]>, encryption: Option<&[u8]>) -> Vec<u8> {
+        let bytes = self.package(|builder| builder);
+        let leaf_len = crate::key_package(&self.provider, &bytes)
+            .and_then(|package| crate::serialize(package.leaf_node()))
+            .expect("leaf bytes")
+            .len();
+        let leaf_at = 41;
+        let signed = |end: usize| {
+            assert_eq!(
+                &bytes[end - 66..end - 64],
+                &[0x40, 0x40],
+                "signature length"
+            );
+            end - 66
+        };
+        assert_eq!(bytes[8], 0x20, "init key length");
+        let mut content = bytes[leaf_at..signed(leaf_at + leaf_len)].to_vec();
+        assert_eq!(content[0], 0x20, "encryption key length");
+        if let Some(key) = encryption {
+            content[1..33].copy_from_slice(key);
+        }
+        let mut leaf = content.clone();
+        leaf.extend([0x40, 0x40]);
+        leaf.extend(self.sign("LeafNodeTBS", &content));
+        let mut tbs = bytes[4..9].to_vec();
+        match init {
+            Some(key) => tbs.extend_from_slice(key),
+            None => tbs.extend_from_slice(&bytes[9..41]),
+        }
+        tbs.extend(leaf);
+        tbs.extend_from_slice(&bytes[leaf_at + leaf_len..signed(bytes.len())]);
+        let mut forged = bytes[..4].to_vec();
+        forged.extend_from_slice(&tbs);
+        forged.extend([0x40, 0x40]);
+        forged.extend(self.sign("KeyPackageTBS", &tbs));
+        assert!(
+            crate::key_package(&self.provider, &forged).is_some(),
+            "the forged package still carries valid signatures"
+        );
+        forged
+    }
+}
+
+fn varint(length: usize) -> Vec<u8> {
+    if length < 0x40 {
+        vec![length as u8]
+    } else {
+        vec![0x40 | (length >> 8) as u8, (length & 0xff) as u8]
+    }
+}
+
+fn init_key_of(package: &[u8]) -> Vec<u8> {
+    assert_eq!(package[8], 0x20);
+    package[9..41].to_vec()
+}
+
+fn first_leaf_key(tree: &[u8]) -> Vec<u8> {
+    let skip = match tree[0] >> 6 {
+        0 => 1,
+        1 => 2,
+        _ => 4,
+    };
+    assert_eq!(
+        &tree[skip..skip + 3],
+        &[0x01, 0x01, 0x20],
+        "present leaf node"
+    );
+    tree[skip + 3..skip + 35].to_vec()
+}
+
+fn refused_as_invalid(out: &[Outgoing]) -> bool {
+    matches!(
+        out,
+        [Outgoing {
+            event: Event::Rejected {
+                submission: Submission::KeyPackage,
+                reason: Reason::Invalid,
+                ..
+            },
+            ..
+        }]
+    )
+}
+
+fn refused_at_publication(
+    shape: impl FnOnce(openmls::prelude::KeyPackageBuilder) -> openmls::prelude::KeyPackageBuilder,
+) {
+    let mut net = Net::new();
+    for user in 1..=3 {
+        net.enter(user);
+        net.settle();
+    }
+    net.assert_converged(&[1, 2, 3]);
+    let epoch = net.room.epoch();
+    let group = net.room.group_id();
+    net.now += Duration::from_millis(1);
+    net.present.push((4, net.now));
+    let forger = Forger::new(4);
+    let forged = forger.package(shape);
+    let out = net.room.publish(&net.ds, 4, net.now, &forged, net.now);
+    assert!(
+        refused_as_invalid(&out),
+        "{} events instead of one refusal",
+        out.len()
+    );
+    assert!(!net.room.has(4));
+    let honest = forger.package(|builder| builder);
+    let accepted = net.room.publish(&net.ds, 4, net.now, &honest, net.now);
+    assert!(matches!(accepted[0].event, Event::ExternalSender { .. }));
+    assert!(net.room.has(4));
+    assert_eq!(net.room.epoch(), epoch);
+    assert_eq!(net.room.group_id(), group);
+    assert_eq!(net.resets, 0);
+}
+
+#[test]
+fn a_key_package_without_the_group_ciphersuite_is_refused() {
+    use openmls::prelude::{Capabilities, Ciphersuite};
+    refused_at_publication(|builder| {
+        builder.leaf_node_capabilities(Capabilities::new(
+            None,
+            Some(&[Ciphersuite::MLS_128_DHKEMP256_AES128GCM_SHA256_P256]),
+            None,
+            None,
+            None,
+        ))
+    });
+}
+
+#[test]
+fn a_key_package_without_protocol_version_one_is_refused() {
+    use openmls::prelude::{Capabilities, ProtocolVersion};
+    refused_at_publication(|builder| {
+        builder.leaf_node_capabilities(Capabilities::new(
+            Some(&[ProtocolVersion::Other(2)]),
+            None,
+            None,
+            None,
+            None,
+        ))
+    });
+}
+
+#[test]
+fn a_key_package_without_the_basic_credential_is_refused() {
+    use openmls::prelude::{Capabilities, CredentialType};
+    refused_at_publication(|builder| {
+        builder.leaf_node_capabilities(Capabilities::new(
+            None,
+            None,
+            None,
+            None,
+            Some(&[CredentialType::X509]),
+        ))
+    });
+}
+
+#[test]
+fn a_key_package_expiring_within_thirty_days_is_refused() {
+    use openmls::prelude::Lifetime;
+    refused_at_publication(|builder| builder.key_package_lifetime(Lifetime::new(3_600)));
+}
+
+#[test]
+fn a_key_package_carrying_a_leaf_extension_is_refused() {
+    use openmls::prelude::{
+        ApplicationIdExtension, Capabilities, Extension, ExtensionType, Extensions,
+    };
+    refused_at_publication(|builder| {
+        builder
+            .leaf_node_capabilities(Capabilities::new(
+                None,
+                None,
+                Some(&[ExtensionType::ApplicationId]),
+                None,
+                None,
+            ))
+            .leaf_node_extensions(
+                Extensions::single(Extension::ApplicationId(ApplicationIdExtension::new(
+                    b"rcord",
+                )))
+                .expect("leaf extensions"),
+            )
+    });
+}
+
+#[test]
+fn key_packages_reusing_a_member_or_pending_key_are_refused() {
+    let mut net = Net::new();
+    net.enter(1);
+    net.settle();
+    assert_eq!(net.room.epoch(), Some(0));
+    let tree = net.wire.last().cloned().expect("founding tree");
+    let founder_leaf = first_leaf_key(&tree);
+    net.hold(1);
+    net.enter(4);
+    net.settle();
+    net.enter(3);
+    net.settle();
+    let pending = net.clients[&3].key_package().to_vec();
+    let pending_init = init_key_of(&pending);
+    let pending_leaf = pending[42..74].to_vec();
+    net.now += Duration::from_millis(1);
+    net.present.push((2, net.now));
+    let forger = Forger::new(2);
+    let forged = [
+        forger.with_keys(None, Some(&founder_leaf)),
+        forger.with_keys(Some(&founder_leaf), None),
+        forger.with_keys(Some(&pending_init), None),
+        forger.with_keys(None, Some(&pending_init)),
+        forger.with_keys(Some(&pending_leaf), None),
+    ];
+    for package in forged {
+        let out = net.room.publish(&net.ds, 2, net.now, &package, net.now);
+        assert!(refused_as_invalid(&out), "{} events", out.len());
+        assert!(!net.room.has(2));
+    }
+    let honest = forger.with_keys(None, None);
+    let out = net.room.publish(&net.ds, 2, net.now, &honest, net.now);
+    assert!(matches!(out[0].event, Event::ExternalSender { .. }));
+    net.emit(out);
+    net.release(1);
+    net.settle();
+    assert_eq!(net.room.members(), vec![1, 2, 3, 4]);
+    assert_eq!(net.resets, 0);
+}
+#[test]
+fn a_key_package_carrying_a_package_extension_is_refused() {
+    use openmls::prelude::{Capabilities, ExtensionType};
+    refused_at_publication(|builder| {
+        builder
+            .leaf_node_capabilities(Capabilities::new(
+                None,
+                None,
+                Some(&[ExtensionType::LastResort]),
+                None,
+                None,
+            ))
+            .mark_as_last_resort()
+    });
+}
+
+fn founder_refused(
+    config: impl FnOnce(openmls::prelude::ExternalSender) -> openmls::prelude::MlsGroupCreateConfig,
+) {
+    use openmls::prelude::{ExternalSender, GroupId, MlsGroup};
+    let net = Net::new();
+    let mut room = Room::new(CHANNEL);
+    let forger = Forger::new(1);
+    let package = forger.package(|builder| builder);
+    let out = room.publish(&net.ds, 1, net.now, &package, net.now);
+    let Some(Event::Create { group_id }) = out.iter().map(|outgoing| outgoing.event.clone()).nth(1)
+    else {
+        panic!("the founder is asked to create the group: {out:?}");
+    };
+    let sender = ExternalSender::new(
+        net.ds.signature_key().to_vec().into(),
+        crate::server_credential(),
+    );
+    let group = MlsGroup::new_with_group_id(
+        &forger.provider,
+        &forger.signer,
+        &config(sender),
+        GroupId::from_slice(&group_id),
+        forger.credential(),
+    )
+    .expect("forged group");
+    let info = group
+        .export_group_info(
+            openmls_traits::OpenMlsProvider::crypto(&forger.provider),
+            &forger.signer,
+            false,
+        )
+        .expect("group info");
+    let founded = room.found(
+        &net.ds,
+        1,
+        &group_id,
+        &crate::serialize(&info).expect("info bytes"),
+        &crate::serialize(&group.export_ratchet_tree()).expect("tree bytes"),
+        net.now,
+    );
+    assert!(
+        matches!(
+            founded[..],
+            [Outgoing {
+                event: Event::Rejected {
+                    submission: Submission::GroupInfo,
+                    reason: Reason::Invalid,
+                    ..
+                },
+                ..
+            }]
+        ),
+        "{founded:?}"
+    );
+    assert_eq!(room.epoch(), None);
+}
+
+#[test]
+fn a_founder_group_requiring_capabilities_nobody_else_has_is_refused() {
+    use openmls::prelude::{
+        Capabilities, Extension, ExtensionType, Extensions, MlsGroupCreateConfig,
+        RequiredCapabilitiesExtension,
+    };
+    let private = ExtensionType::Unknown(0xff00);
+    founder_refused(|sender| {
+        MlsGroupCreateConfig::builder()
+            .ciphersuite(crate::CIPHERSUITE)
+            .use_ratchet_tree_extension(true)
+            .capabilities(Capabilities::new(None, None, Some(&[private]), None, None))
+            .with_group_context_extensions(
+                Extensions::from_vec(vec![
+                    Extension::ExternalSenders(vec![sender]),
+                    Extension::RequiredCapabilities(RequiredCapabilitiesExtension::new(
+                        &[private],
+                        &[],
+                        &[],
+                    )),
+                ])
+                .expect("group extensions"),
+            )
+            .build()
+    });
+}
+
+#[test]
+fn a_founder_leaf_expiring_within_thirty_days_is_refused() {
+    use openmls::prelude::{Extension, Extensions, Lifetime, MlsGroupCreateConfig};
+    founder_refused(|sender| {
+        MlsGroupCreateConfig::builder()
+            .ciphersuite(crate::CIPHERSUITE)
+            .use_ratchet_tree_extension(true)
+            .lifetime(Lifetime::new(3_600))
+            .with_group_context_extensions(
+                Extensions::single(Extension::ExternalSenders(vec![sender]))
+                    .expect("group extensions"),
+            )
+            .build()
+    });
+}
+
+#[test]
+fn a_batch_no_designee_could_commit_evicts_its_newcomers() {
+    let mut net = Net::new();
+    for user in 1..=3 {
+        net.enter(user);
+        net.settle();
+    }
+    for user in 1..=3 {
+        net.hold(user);
+    }
+    net.enter(4);
+    net.settle();
+    assert_eq!(net.room.committer(), Some(1));
+    net.republish(1);
+    assert_eq!(net.room.committer(), Some(2));
+    net.republish(2);
+    assert_eq!(net.room.committer(), Some(3));
+    net.republish(3);
+    net.settle();
+    assert!(
+        net.rejections
+            .contains(&(4, Submission::KeyPackage, Reason::Invalid, None)),
+        "{:?}",
+        net.rejections
+    );
+    assert!(!net.room.has(4));
+    for user in 1..=3 {
+        net.release(user);
+    }
+    net.settle();
+    net.assert_converged(&[1, 2, 3]);
+}
+
+#[test]
+fn a_newcomer_joins_a_tree_holding_an_expired_member_leaf() {
+    use openmls::prelude::{
+        Extension, Extensions, ExternalSender, GroupId, Lifetime, MlsGroup, MlsGroupCreateConfig,
+    };
+    let net = Net::new();
+    let founder = Forger::new(1);
+    let fleeting = Forger::new(2);
+    let sender = ExternalSender::new(
+        net.ds.signature_key().to_vec().into(),
+        crate::server_credential(),
+    );
+    let config = MlsGroupCreateConfig::builder()
+        .ciphersuite(crate::CIPHERSUITE)
+        .use_ratchet_tree_extension(true)
+        .with_group_context_extensions(
+            Extensions::single(Extension::ExternalSenders(vec![sender])).expect("group extensions"),
+        )
+        .build();
+    let mut group = MlsGroup::new_with_group_id(
+        &founder.provider,
+        &founder.signer,
+        &config,
+        GroupId::from_slice(&[7; crate::GROUP_ID_BYTES]),
+        founder.credential(),
+    )
+    .expect("group");
+    let short = fleeting.package(|builder| builder.key_package_lifetime(Lifetime::new(5)));
+    let short = crate::key_package(&founder.provider, &short).expect("short package");
+    group
+        .add_members(&founder.provider, &founder.signer, &[short])
+        .expect("short member added");
+    group
+        .merge_pending_commit(&founder.provider)
+        .expect("short member merged");
+    std::thread::sleep(Duration::from_millis(6_100));
+    let mut newcomer = Session::new(3).expect("newcomer");
+    newcomer
+        .accept_external_sender(net.ds.signature_key(), crate::SERVER_IDENTITY)
+        .expect("external sender");
+    let package =
+        crate::key_package(&founder.provider, newcomer.key_package()).expect("newcomer package");
+    let (_, welcome, _) = group
+        .add_members(&founder.provider, &founder.signer, &[package])
+        .expect("newcomer added");
+    group
+        .merge_pending_commit(&founder.provider)
+        .expect("newcomer merged");
+    newcomer
+        .welcome(&crate::serialize(&welcome).expect("welcome bytes"))
+        .expect("the newcomer joins despite the expired leaf of user 2");
+    assert_eq!(newcomer.epoch(), Some(2));
+    assert_eq!(newcomer.members(), vec![1, 2, 3]);
+}

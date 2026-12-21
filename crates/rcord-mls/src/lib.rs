@@ -23,6 +23,7 @@ pub const SERVER_IDENTITY: &[u8] = b"rcord-voice-ds";
 pub const GROUP_MEMBERS_MAX: usize = 64;
 pub const GROUP_ID_BYTES: usize = 16;
 pub const COMMIT_TIMEOUT: Duration = Duration::from_secs(5);
+pub const KEY_PACKAGE_MIN_REMAINING: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Fault {

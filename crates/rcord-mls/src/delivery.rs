@@ -1,13 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use openmls::ciphersuite::hash_ref::ProposalRef;
-use openmls::prelude::tls_codec::Deserialize as _;
+use openmls::prelude::tls_codec::{Deserialize as _, VLBytes};
 use openmls::prelude::{
-    ExternalProposal, ExternalSender, GroupId, KeyPackage, LeafNodeIndex, Member, MlsMessageBodyIn,
-    ProcessedMessageContent, ProposalOrRefType, ProposalStore, PublicGroup, RatchetTreeIn, Sender,
-    SenderExtensionIndex,
+    CredentialType, ExtensionType, ExternalProposal, ExternalSender, GroupId, KeyPackage, LeafNode,
+    LeafNodeIndex, Member, MlsMessageBodyIn, ProcessedMessageContent, ProposalOrRefType,
+    ProposalStore, ProtocolVersion, PublicGroup, RatchetTreeIn, Sender, SenderExtensionIndex,
+    VerifiableCiphersuite,
 };
+use openmls::treesync::LeafNodeSource;
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::OpenMlsRustCrypto;
 use openmls_traits::random::OpenMlsRand as _;
@@ -15,7 +17,7 @@ use openmls_traits::OpenMlsProvider as _;
 
 use crate::{
     key_package, message, protocol, serialize, server_credential, user_of, Fault, CIPHERSUITE,
-    COMMIT_TIMEOUT, GROUP_MEMBERS_MAX,
+    COMMIT_TIMEOUT, GROUP_MEMBERS_MAX, KEY_PACKAGE_MIN_REMAINING,
 };
 
 pub struct Delivery {
@@ -290,6 +292,15 @@ impl Room {
                 epoch,
             );
         }
+        if !committable(&package) || self.keys_in_use(user, &package) {
+            return rejection(
+                user,
+                Some(key),
+                Submission::KeyPackage,
+                Reason::Invalid,
+                epoch,
+            );
+        }
         let current = self.participants.get(&user).map(|known| known.key.clone());
         let taken = self
             .participants
@@ -510,6 +521,49 @@ impl Room {
         }
     }
 
+    fn keys_in_use(&self, user: u64, package: &KeyPackage) -> bool {
+        let Some(fresh) = keys_of(package) else {
+            return true;
+        };
+        let leaves: Vec<Vec<u8>> = match &self.phase {
+            Phase::Active(active) => active
+                .group
+                .members()
+                .map(|member| member.encryption_key)
+                .collect(),
+            _ => Vec::new(),
+        };
+        let pending = self
+            .participants
+            .iter()
+            .filter(|(other, _)| **other != user)
+            .flat_map(|(_, participant)| keys_of(&participant.package).unwrap_or_default());
+        leaves
+            .into_iter()
+            .chain(pending)
+            .any(|used| fresh.contains(&used))
+    }
+
+    fn evict(&mut self, added: &[(u64, Vec<u8>)]) -> Vec<Outgoing> {
+        let mut out = Vec::new();
+        for (user, reference) in added {
+            let same = self
+                .participants
+                .get(user)
+                .is_some_and(|participant| participant.reference == *reference);
+            if let Some(participant) = same.then(|| self.participants.remove(user)).flatten() {
+                out.extend(rejection(
+                    *user,
+                    Some(participant.key),
+                    Submission::KeyPackage,
+                    Reason::Invalid,
+                    None,
+                ));
+            }
+        }
+        out
+    }
+
     fn in_tree(&self, key: &[u8]) -> bool {
         match &self.phase {
             Phase::Active(active) => active
@@ -650,7 +704,19 @@ impl Room {
             .find(|member| !batch.designated.contains(member))
             .cloned()
         else {
-            return self.abandon(ds, now);
+            let refused = batch.designated.iter().all(|(user, key)| {
+                self.participants
+                    .get(user)
+                    .is_some_and(|participant| participant.key != *key)
+            });
+            let poisoned = if refused {
+                batch.added.clone()
+            } else {
+                Vec::new()
+            };
+            let mut out = self.evict(&poisoned);
+            out.extend(self.abandon(ds, now));
+            return out;
         };
         batch.committer = next.clone();
         batch.designated.push(next);
@@ -813,19 +879,61 @@ fn open_group(
     )
     .ok()?;
     let members: Vec<Member> = group.members().collect();
+    let extensions = group.group_context().extensions();
     let valid = group.group_id().as_slice() == group_id
         && group.group_context().epoch().as_u64() == 0
         && group.ciphersuite() == CIPHERSUITE
         && members.len() == 1
         && members.iter().all(|member| {
-            user_of(&member.credential) == Some(user) && member.signature_key == expected_key
+            user_of(&member.credential) == Some(user)
+                && member.signature_key == expected_key
+                && group.leaf(member.index).is_some_and(fit)
         })
-        && group.group_context().extensions().external_senders() == Some(&vec![ds.sender()]);
+        && extensions
+            .iter()
+            .all(|extension| extension.extension_type() == ExtensionType::ExternalSenders)
+        && extensions.external_senders() == Some(&vec![ds.sender()]);
     valid.then_some(Active {
         provider,
         group,
         batch: None,
     })
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(u64::MAX, |elapsed| elapsed.as_secs())
+}
+
+fn fit(leaf: &LeafNode) -> bool {
+    let capabilities = leaf.capabilities();
+    let lasting = match leaf.leaf_node_source() {
+        LeafNodeSource::KeyPackage(lifetime) => {
+            lifetime.not_after() >= unix_now().saturating_add(KEY_PACKAGE_MIN_REMAINING.as_secs())
+        }
+        LeafNodeSource::Update | LeafNodeSource::Commit(_) => true,
+    };
+    lasting
+        && capabilities.versions().contains(&ProtocolVersion::Mls10)
+        && capabilities
+            .ciphersuites()
+            .contains(&VerifiableCiphersuite::from(CIPHERSUITE))
+        && capabilities.credentials().contains(&CredentialType::Basic)
+        && leaf.extensions().iter().next().is_none()
+}
+
+fn keys_of(package: &KeyPackage) -> Option<[Vec<u8>; 2]> {
+    let encoded = serialize(package.leaf_node().encryption_key())?;
+    let encryption = VLBytes::tls_deserialize_exact(&encoded).ok()?;
+    Some([
+        encryption.as_slice().to_vec(),
+        package.hpke_init_key().as_slice().to_vec(),
+    ])
+}
+
+fn committable(package: &KeyPackage) -> bool {
+    fit(package.leaf_node()) && package.extensions().iter().next().is_none()
 }
 
 fn verify_commit(
