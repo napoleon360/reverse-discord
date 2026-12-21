@@ -12,6 +12,8 @@ struct FakeSessions {
     broken: bool,
     refused: Option<String>,
     refusals: u32,
+    journal: Option<PathBuf>,
+    blind: Vec<String>,
 }
 
 impl FakeSessions {
@@ -26,6 +28,8 @@ impl FakeSessions {
             broken: false,
             refused: None,
             refusals: 0,
+            journal: None,
+            blind: Vec::new(),
         }
     }
 
@@ -63,6 +67,15 @@ impl SessionManager for FakeSessions {
         if self.refused.as_deref() == Some(key) {
             self.refusals += 1;
             return Err("the audio session refused the change".to_string());
+        }
+        if let Some(path) = &self.journal {
+            let on_disk = Journal::load(path);
+            let covered = on_disk.sessions.get(key).is_some_and(|saved| {
+                volume >= saved.original - 0.001 || (saved.applied - volume).abs() < 0.001
+            });
+            if !covered {
+                self.blind.push(key.to_string());
+            }
         }
         let entry = self
             .volumes
@@ -163,6 +176,33 @@ fn originals_reach_the_disk_before_the_first_lowering() {
         journal.sessions["game"].applied,
         attenuator.manager().volume("game")
     ));
+    let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
+}
+
+#[test]
+fn every_lowering_step_reaches_the_disk_before_the_volume_changes() {
+    let path = scratch("write-ahead");
+    let mut sessions = household();
+    sessions.journal = Some(path.clone());
+    let mut attenuator = Attenuator::new(sessions, OWN, Some(path.clone()));
+    let start = Instant::now();
+    attenuator.update(true, 0.5, start);
+    let now = settle(&mut attenuator, start, 10);
+    assert!(close(attenuator.manager().volume("game"), 0.4));
+    assert!(attenuator.manager().writes.len() >= 6);
+    assert!(
+        attenuator.manager().blind.is_empty(),
+        "{:?}",
+        attenuator.manager().blind
+    );
+    attenuator.update(false, 0.5, now);
+    settle(&mut attenuator, now, 30);
+    assert!(close(attenuator.manager().volume("game"), 0.8));
+    assert!(
+        attenuator.manager().blind.is_empty(),
+        "{:?}",
+        attenuator.manager().blind
+    );
     let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
 }
 
