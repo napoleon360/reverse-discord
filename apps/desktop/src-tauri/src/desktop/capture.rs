@@ -1,6 +1,7 @@
 mod audio;
 mod frame;
 mod gdi;
+mod hdr;
 mod link;
 mod server;
 mod shared;

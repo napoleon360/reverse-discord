@@ -55,7 +55,7 @@ Sources consultées avant le code, fiche marquée à la fin du jalon. Chaque lig
 | # | Référence | rcord | Marque |
 | --- | --- | --- | --- |
 | 20 | 4K à 60 i/s | capture native jusqu’à 4096 px de côté ; conversion BGRA vers I420 mesurée à 5,6 ms par image 4K et mise à l’échelle 4K vers 1440p ramenée de 24,6 à 11,7 ms (résultat identique, testé) ; chaîne complète 4K60 jusqu’au spectateur non essayée | adapté à rcord : bornes mesurées, essai réel à faire |
-| 21 | HDR | capture en BGRA 8 bits ; conversion d’un écran HDR vers SDR BT.709 non faite | non fait : demande un écran HDR pour être validée sans risquer la capture SDR ; reporté en section 11 |
+| 21 | HDR | capture native d’un écran HDR en demi-flottants scRGB, ramenée au blanc SDR de Windows puis compressée vers SDR BT.709 par l’EETF de BT.2390 (`desktop/capture/hdr.rs`) ; 9,3 ms par image 4K sur un cœur ; un écran SDR garde la capture 8 bits | adapté à rcord : courbe appliquée canal par canal ; blanc SDR à 229 sur 255 pour un écran 200 / 1 000 nits ; non essayé sur un vrai écran HDR (section 11) |
 
 ## États
 

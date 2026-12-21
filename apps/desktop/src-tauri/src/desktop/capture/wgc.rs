@@ -1,4 +1,5 @@
 use super::frame::{Picture, Size};
+use super::hdr::{HdrDisplay, ToneCurve, SCRGB_WHITE_NITS};
 use super::sources::Source;
 use super::timing::Signal;
 use std::sync::{Arc, OnceLock};
@@ -12,16 +13,25 @@ use windows::Graphics::Capture::{
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
-use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Devices::Display::{
+    DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
+    DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+    DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
+    DISPLAYCONFIG_SDR_WHITE_LEVEL, DISPLAYCONFIG_SOURCE_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
+};
+use windows::Win32::Foundation::{ERROR_SUCCESS, HMODULE};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D,
     D3D11_BOX, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE,
     D3D11_MAP_READ, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM,
+    DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
+};
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, IDXGIAdapter, IDXGIDevice, IDXGIFactory1,
+    CreateDXGIFactory1, IDXGIAdapter, IDXGIDevice, IDXGIFactory1, IDXGIOutput6,
 };
 use windows::Win32::Graphics::Gdi::{
     MonitorFromRect, MonitorFromWindow, HMONITOR, MONITOR_DEFAULTTONEAREST,
@@ -34,7 +44,15 @@ use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemIntero
 use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
 
 const POOL_BUFFERS: i32 = 2;
-const PIXEL_FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+const SDR_PIXELS: (DirectXPixelFormat, DXGI_FORMAT) = (
+    DirectXPixelFormat::B8G8R8A8UIntNormalized,
+    DXGI_FORMAT_B8G8R8A8_UNORM,
+);
+const HDR_PIXELS: (DirectXPixelFormat, DXGI_FORMAT) = (
+    DirectXPixelFormat::R16G16B16A16Float,
+    DXGI_FORMAT_R16G16B16A16_FLOAT,
+);
+const SDR_WHITE_LEVEL_UNIT: f32 = 1000.0;
 
 pub struct Apartment(bool);
 
@@ -94,6 +112,98 @@ fn adapter_for(monitor: HMONITOR) -> Option<IDXGIAdapter> {
             if unsafe { found.GetDesc() }.is_ok_and(|description| description.Monitor == monitor) {
                 return adapter.cast().ok();
             }
+        }
+    }
+    None
+}
+
+fn device_name(name: &[u16; 32]) -> &[u16] {
+    let end = name
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(name.len());
+    &name[..end]
+}
+
+fn sdr_white_nits(gdi_name: &[u16; 32]) -> Option<f32> {
+    let mut path_count = 0u32;
+    let mut mode_count = 0u32;
+    let sized = unsafe {
+        GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count)
+    };
+    if sized != ERROR_SUCCESS {
+        return None;
+    }
+    let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
+    let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+    let queried = unsafe {
+        QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &mut path_count,
+            paths.as_mut_ptr(),
+            &mut mode_count,
+            modes.as_mut_ptr(),
+            None,
+        )
+    };
+    if queried != ERROR_SUCCESS {
+        return None;
+    }
+    paths.truncate(path_count as usize);
+    for path in &paths {
+        let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+            header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+                adapterId: path.sourceInfo.adapterId,
+                id: path.sourceInfo.id,
+            },
+            viewGdiDeviceName: [0; 32],
+        };
+        if unsafe { DisplayConfigGetDeviceInfo(&mut source.header) } != 0
+            || device_name(&source.viewGdiDeviceName) != device_name(gdi_name)
+        {
+            continue;
+        }
+        let mut white = DISPLAYCONFIG_SDR_WHITE_LEVEL {
+            header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,
+                size: size_of::<DISPLAYCONFIG_SDR_WHITE_LEVEL>() as u32,
+                adapterId: path.targetInfo.adapterId,
+                id: path.targetInfo.id,
+            },
+            SDRWhiteLevel: 0,
+        };
+        if unsafe { DisplayConfigGetDeviceInfo(&mut white.header) } != 0 {
+            return None;
+        }
+        return Some(white.SDRWhiteLevel as f32 / SDR_WHITE_LEVEL_UNIT * SCRGB_WHITE_NITS);
+    }
+    None
+}
+
+fn hdr_display(monitor: HMONITOR) -> Option<HdrDisplay> {
+    let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.ok()?;
+    for index in 0.. {
+        let adapter = unsafe { factory.EnumAdapters1(index) }.ok()?;
+        for output in 0.. {
+            let Ok(found) = (unsafe { adapter.EnumOutputs(output) }) else {
+                break;
+            };
+            let Ok(described) = found
+                .cast::<IDXGIOutput6>()
+                .and_then(|advanced| unsafe { advanced.GetDesc1() })
+            else {
+                continue;
+            };
+            if described.Monitor != monitor {
+                continue;
+            }
+            if described.ColorSpace != DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 {
+                return None;
+            }
+            let white = sdr_white_nits(&described.DeviceName).unwrap_or(SCRGB_WHITE_NITS);
+            return Some(HdrDisplay::new(white, described.MaxLuminance));
         }
     }
     None
@@ -178,6 +288,7 @@ pub struct WgcCapture {
     pool_size: SizeInt32,
     staging: Option<(ID3D11Texture2D, Size)>,
     fresh: bool,
+    tone: Option<(ToneCurve, Vec<u8>)>,
 }
 
 impl WgcCapture {
@@ -187,6 +298,13 @@ impl WgcCapture {
         }
         let item = capture_item(source)?;
         let (device, context) = device_on(monitor_of(source))?;
+        let tone =
+            hdr_display(monitor_of(source)).map(|display| (ToneCurve::new(display), Vec::new()));
+        let (pixel_format, _) = if tone.is_some() {
+            HDR_PIXELS
+        } else {
+            SDR_PIXELS
+        };
         let dxgi: IDXGIDevice = device.cast().map_err(text)?;
         let rt_device: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }
             .and_then(|inspectable| inspectable.cast())
@@ -194,7 +312,7 @@ impl WgcCapture {
         let pool_size = item.Size().map_err(text)?;
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
             &rt_device,
-            PIXEL_FORMAT,
+            pixel_format,
             POOL_BUFFERS,
             pool_size,
         )
@@ -224,6 +342,7 @@ impl WgcCapture {
             pool_size,
             staging: None,
             fresh: false,
+            tone,
         })
     }
 
@@ -247,6 +366,14 @@ impl WgcCapture {
         self.fresh = false;
     }
 
+    fn pixels(&self) -> (DirectXPixelFormat, DXGI_FORMAT) {
+        if self.tone.is_some() {
+            HDR_PIXELS
+        } else {
+            SDR_PIXELS
+        }
+    }
+
     fn staging_for(&mut self, size: Size) -> Result<ID3D11Texture2D, String> {
         if let Some((texture, current)) = &self.staging {
             if *current == size {
@@ -258,7 +385,7 @@ impl WgcCapture {
             Height: size.height,
             MipLevels: 1,
             ArraySize: 1,
-            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            Format: self.pixels().1,
             SampleDesc: DXGI_SAMPLE_DESC {
                 Count: 1,
                 Quality: 0,
@@ -328,7 +455,7 @@ impl WgcCapture {
             content.Width != self.pool_size.Width || content.Height != self.pool_size.Height;
         if resized && content.Width > 0 && content.Height > 0 {
             self.pool
-                .Recreate(&self.rt_device, PIXEL_FORMAT, POOL_BUFFERS, content)
+                .Recreate(&self.rt_device, self.pixels().0, POOL_BUFFERS, content)
                 .map_err(text)?;
             self.pool_size = content;
         }
@@ -336,7 +463,7 @@ impl WgcCapture {
     }
 
     pub fn read<T>(
-        &self,
+        &mut self,
         use_pixels: impl FnOnce(Picture<'_>) -> T,
     ) -> Result<(T, Duration), String> {
         let (texture, size) = self.staging.as_ref().ok_or("nothing captured yet")?;
@@ -347,17 +474,28 @@ impl WgcCapture {
                 .Map(texture, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
                 .map_err(text)?;
         }
-        let waited = started.elapsed();
         let stride = mapped.RowPitch as usize;
-        let length = stride * (size.height as usize - 1) + size.width as usize * 4;
+        let texel = if self.tone.is_some() { 8 } else { 4 };
+        let length = stride * (size.height as usize - 1) + size.width as usize * texel;
         let pixels = unsafe { std::slice::from_raw_parts(mapped.pData.cast::<u8>(), length) };
-        let result = use_pixels(Picture {
-            pixels,
-            size: *size,
-            stride,
-        });
-        unsafe { self.context.Unmap(texture, 0) };
-        Ok((result, waited))
+        match self.tone.as_mut() {
+            Some((curve, converted)) => {
+                let picture = curve.convert(pixels, *size, stride, converted);
+                unsafe { self.context.Unmap(texture, 0) };
+                let waited = started.elapsed();
+                Ok((use_pixels(picture), waited))
+            }
+            None => {
+                let waited = started.elapsed();
+                let result = use_pixels(Picture {
+                    pixels,
+                    size: *size,
+                    stride,
+                });
+                unsafe { self.context.Unmap(texture, 0) };
+                Ok((result, waited))
+            }
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 use super::frame::{
     encode_video, fit, i420_len, Converter, Picture, Size, HEADER_LEN, I420_FORMAT, VIDEO_KIND,
 };
+use super::hdr::{half_to_f32, tone_map, HdrDisplay, ToneCurve, SCRGB_WHITE_NITS};
 use super::link::{
     Link, Outgoing, SlotMemory, AUDIO_BACKLOG, CREDIT_WINDOW, SHARED_SLOTS, SPARES_KEPT,
 };
@@ -882,4 +883,103 @@ fn scaling_matches_a_plain_bilinear_reference_with_padded_rows() {
         );
         assert_eq!(scaled, expected, "{target:?}");
     }
+}
+
+fn plain_srgb(linear: f64) -> u8 {
+    let encoded = if linear <= 0.003_130_8 {
+        12.92 * linear
+    } else {
+        1.055 * linear.powf(1.0 / 2.4) - 0.055
+    };
+    (encoded * 255.0).round() as u8
+}
+
+fn scrgb(nits: f32) -> f32 {
+    nits / SCRGB_WHITE_NITS
+}
+
+#[test]
+fn half_floats_decode_like_ieee_binary16() {
+    assert_eq!(half_to_f32(0x0000), 0.0);
+    assert_eq!(half_to_f32(0x3c00), 1.0);
+    assert_eq!(half_to_f32(0xc000), -2.0);
+    assert_eq!(half_to_f32(0x4100), 2.5);
+    assert_eq!(half_to_f32(0x7bff), 65_504.0);
+    assert_eq!(half_to_f32(0x0001), 1.0 / 16_777_216.0);
+    assert_eq!(half_to_f32(0x7c00), f32::INFINITY);
+    assert!(half_to_f32(0x7e00).is_nan());
+}
+
+#[test]
+fn hdr_tone_mapping_keeps_shadows_exact_and_rolls_highlights_off_up_to_the_peak() {
+    let display = HdrDisplay::new(200.0, 1000.0);
+    assert_eq!(tone_map(0.0, display), 0);
+    assert_eq!(tone_map(-0.5, display), 0);
+    assert_eq!(tone_map(f32::NAN, display), 0);
+    assert_eq!(tone_map(scrgb(40.0), display), plain_srgb(0.2));
+    assert_eq!(tone_map(scrgb(10.0), display), plain_srgb(0.05));
+    assert_eq!(tone_map(scrgb(1000.0), display), 255);
+    assert_eq!(tone_map(scrgb(4000.0), display), 255);
+    let white = tone_map(scrgb(200.0), display);
+    let bright = tone_map(scrgb(400.0), display);
+    let brighter = tone_map(scrgb(550.0), display);
+    assert!(
+        white < bright && bright < brighter && brighter < 255,
+        "{white} {bright} {brighter}"
+    );
+    assert_eq!(white, 229);
+    let mut previous = 0;
+    for step in 0..=2_000u16 {
+        let mapped = tone_map(scrgb(f32::from(step)), display);
+        assert!(mapped >= previous, "{step} nits");
+        previous = mapped;
+    }
+}
+
+#[test]
+fn an_hdr_display_without_headroom_maps_its_sdr_white_to_full_white() {
+    let display = HdrDisplay::new(200.0, 150.0);
+    assert_eq!(display.peak_nits, 200.0);
+    assert_eq!(tone_map(scrgb(200.0), display), 255);
+    assert_eq!(tone_map(scrgb(100.0), display), plain_srgb(0.5));
+    assert_eq!(tone_map(scrgb(600.0), display), 255);
+    let unknown = HdrDisplay::new(f32::NAN, f32::INFINITY);
+    assert_eq!(unknown, HdrDisplay::new(SCRGB_WHITE_NITS, SCRGB_WHITE_NITS));
+    assert_eq!(tone_map(1.0, unknown), 255);
+}
+
+#[test]
+fn half_float_pictures_become_bgra_rows_through_the_tone_curve() {
+    let display = HdrDisplay::new(200.0, 1000.0);
+    let curve = ToneCurve::new(display);
+    let stride = 32;
+    let mut pixels = vec![0xee; stride + 3 * 8];
+    let texels: [[u16; 4]; 6] = [
+        [0x4100, 0x0000, 0x0000, 0x3c00],
+        [0x0000, 0x4100, 0x0000, 0x3c00],
+        [0x0000, 0x0000, 0x4100, 0x3c00],
+        [0x3800, 0x3800, 0x3800, 0x3c00],
+        [0xbc00, 0x0000, 0x7c00, 0x3c00],
+        [0x0000, 0x0000, 0x0000, 0x0000],
+    ];
+    for (index, texel) in texels.iter().enumerate() {
+        let start = (index / 3) * stride + (index % 3) * 8;
+        for (channel, value) in texel.iter().enumerate() {
+            pixels[start + channel * 2..start + channel * 2 + 2]
+                .copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    let mut out = Vec::new();
+    let picture = curve.convert(&pixels, size(3, 2), stride, &mut out);
+    assert_eq!(picture.stride, 12);
+    assert_eq!(picture.size, size(3, 2));
+    let white = tone_map(2.5, display);
+    let half = tone_map(0.5, display);
+    assert_eq!(
+        picture.pixels,
+        [
+            0, 0, white, 255, 0, white, 0, 255, white, 0, 0, 255, half, half, half, 255, 255, 0, 0,
+            255, 0, 0, 0, 255,
+        ]
+    );
 }
