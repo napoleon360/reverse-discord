@@ -11,6 +11,7 @@ struct FakeSessions {
     writes: Vec<(String, f32)>,
     broken: bool,
     refused: Option<String>,
+    refusals: u32,
 }
 
 impl FakeSessions {
@@ -24,6 +25,7 @@ impl FakeSessions {
             writes: Vec::new(),
             broken: false,
             refused: None,
+            refusals: 0,
         }
     }
 
@@ -59,6 +61,7 @@ impl SessionManager for FakeSessions {
 
     fn set_volume(&mut self, key: &str, volume: f32) -> Result<(), String> {
         if self.refused.as_deref() == Some(key) {
+            self.refusals += 1;
             return Err("the audio session refused the change".to_string());
         }
         let entry = self
@@ -430,5 +433,122 @@ fn an_application_reopened_between_calls_is_restored_without_waiting_for_the_nex
     assert!(close(attenuator.manager().volume("game#4"), 0.8));
     assert_eq!(attenuator.next_wait(), None);
     assert!(!path.exists());
+    let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
+}
+
+#[test]
+fn an_orphan_that_never_comes_back_is_polled_ever_less_often_without_rewriting_the_journal() {
+    let path = scratch("orphan-cost");
+    let mut attenuator = Attenuator::new(household(), OWN, Some(path.clone()));
+    let start = Instant::now();
+    attenuator.update(true, 0.5, start);
+    let now = settle(&mut attenuator, start, 10);
+    attenuator.manager.volumes.remove("game");
+    attenuator.update(false, 0.5, now);
+    let mut now = settle(&mut attenuator, now, 30);
+    assert_eq!(attenuator.next_wait(), Some(ORPHAN_TICK));
+    std::fs::remove_file(&path).expect("journal on disk");
+    for _ in 0..3 {
+        now += ORPHAN_TICK;
+        attenuator.tick(now, RAMP_TICK).expect("orphan poll");
+        assert_eq!(attenuator.next_wait(), Some(ORPHAN_TICK));
+    }
+    now += ORPHAN_WINDOW;
+    attenuator.tick(now, RAMP_TICK).expect("orphan poll");
+    assert_eq!(attenuator.next_wait(), Some(ORPHAN_SLOW_TICK));
+    assert!(!path.exists());
+    assert!(attenuator.journal().sessions["game"].orphan);
+    attenuator
+        .manager
+        .volumes
+        .insert("game#5".to_string(), (105, 0.4));
+    now += ORPHAN_SLOW_TICK;
+    attenuator.tick(now, RAMP_TICK).expect("orphan poll");
+    assert!(close(attenuator.manager().volume("game#5"), 0.8));
+    assert_eq!(attenuator.next_wait(), None);
+    let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
+}
+
+#[test]
+fn a_session_that_keeps_refusing_is_retried_without_rewriting_the_journal_every_tick() {
+    let path = scratch("refusing");
+    let mut sessions = household();
+    sessions.refused = Some("game".to_string());
+    let mut attenuator = Attenuator::new(sessions, OWN, Some(path.clone()));
+    let start = Instant::now();
+    attenuator.update(true, 0.5, start);
+    let mut now = start;
+    for _ in 0..10 {
+        now += TICK;
+        assert!(attenuator.tick(now, TICK).is_err());
+    }
+    assert!(close(attenuator.manager().volume("music"), 0.25));
+    assert!(close(attenuator.manager().volume("game"), 0.8));
+    assert_eq!(attenuator.manager().refusals, 10);
+    std::fs::remove_file(&path).expect("journal on disk");
+    let tried = attenuator.manager().refusals;
+    for step in 1..=5 {
+        let at = now + TICK * step;
+        attenuator.update(true, 0.5, at);
+        assert!(attenuator.tick(at, TICK).is_err());
+    }
+    assert_eq!(attenuator.manager().refusals, tried + 5);
+    assert!(!path.exists());
+    attenuator.manager.refused = None;
+    let now = settle(&mut attenuator, now + TICK * 6, 1);
+    assert!(close(attenuator.manager().volume("game"), 0.4));
+    assert!(close(Journal::load(&path).sessions["game"].applied, 0.4));
+    attenuator.update(false, 0.5, now);
+    settle(&mut attenuator, now, 30);
+    assert!(close(attenuator.manager().volume("game"), 0.8));
+    assert!(!path.exists());
+    let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
+}
+
+#[test]
+fn a_journal_unreadable_at_start_is_kept_and_used_once_it_can_be_read() {
+    let path = scratch("unreadable");
+    let mut sessions = household();
+    sessions.volumes.insert("game".to_string(), (100, 0.4));
+    std::fs::create_dir_all(&path).expect("journal path held by a folder");
+    let mut attenuator = Attenuator::new(sessions, OWN, Some(path.clone()));
+    assert_eq!(attenuator.recover(), 0);
+    let start = Instant::now();
+    attenuator.update(true, 0.5, start);
+    assert!(attenuator.tick(start + TICK, TICK).is_err());
+    assert!(close(attenuator.manager().volume("game"), 0.4));
+    assert!(close(attenuator.manager().volume("music"), 0.5));
+    std::fs::remove_dir_all(&path).expect("folder removed");
+    std::fs::write(
+        &path,
+        "{\"sessions\":{\"game\":{\"original\":0.8,\"applied\":0.4,\"group\":\"game\"}}}",
+    )
+    .expect("journal of the previous run");
+    let now = settle(&mut attenuator, start + TICK, 10);
+    assert!(close(Journal::load(&path).sessions["game"].original, 0.8));
+    attenuator.update(false, 0.5, now);
+    settle(&mut attenuator, now, 30);
+    assert!(close(attenuator.manager().volume("game"), 0.8));
+    assert!(close(attenuator.manager().volume("music"), 0.5));
+    assert!(!path.exists());
+    let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
+}
+
+#[test]
+fn one_damaged_journal_entry_does_not_cost_the_others() {
+    let journal = Journal::from_json(
+        "{\"sessions\":{\"game\":{\"original\":0.8,\"applied\":0.4},\"music\":{\"original\":\"loud\",\"applied\":0.2}}}",
+    );
+    assert_eq!(journal.sessions.len(), 1);
+    assert!(close(journal.sessions["game"].original, 0.8));
+    let path = scratch("damaged");
+    std::fs::create_dir_all(path.parent().expect("journal folder")).expect("journal folder");
+    let mut bytes =
+        b"{\"sessions\":{\"game\":{\"original\":0.8,\"applied\":0.4,\"group\":\"g".to_vec();
+    bytes.push(0xFF);
+    bytes.extend_from_slice(b"\"}}}");
+    std::fs::write(&path, bytes).expect("damaged journal");
+    let read = Journal::read(&path).expect("readable bytes");
+    assert!(close(read.sessions["game"].original, 0.8));
     let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
 }

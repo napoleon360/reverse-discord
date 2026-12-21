@@ -7,6 +7,7 @@ import { EFFECT_GROUPS, PRESET_EFFECTS, isPreset, paintPreset, seeded } from "..
 import type { Painter2D } from "../src/lib/cameraBackdrops.ts";
 import { BudgetWatch, FRAME_BUDGET_MS, OVER_BUDGET_MS, describeLoad } from "../src/lib/cameraBudget.ts";
 import { EFFECT_LABELS, MaskSmoother } from "../src/lib/cameraMask.ts";
+import { voiceStatusIssue } from "../src/lib/channelTexts.ts";
 import {
   DEVICE_KIND_LABELS,
   DEVICE_KIND_PATHS,
@@ -471,5 +472,21 @@ test("the AI mode really hands over to the spectral filter when the module is re
   } finally {
     globalThis.fetch = realFetch;
     WebAssembly.compile = realCompile;
+  }
+});
+
+test("the voice status editor explains in French why hidden, control or direction characters are refused", () => {
+  const hidden = "Le statut ne peut pas contenir de caractère de contrôle ni de marque de sens d'écriture";
+  for (const status of ["Chill\u0000", "En\tgame", "Mu\u0085sique", "\u202Eemag nE", "Chill\u2067", "Chill\u200F", "Chill\u007F"]) {
+    assert.equal(voiceStatusIssue(status), hidden, JSON.stringify(status));
+  }
+  for (const status of ["En\u2028game", "Chill\u2029musique"]) {
+    assert.equal(voiceStatusIssue(status), "Le statut tient sur une seule ligne", JSON.stringify(status));
+  }
+  for (const status of ["\u200B", " \u2060\u200B ", "\u3164", "\uFE0F"]) {
+    assert.equal(voiceStatusIssue(status), "Le statut doit contenir au moins un caractère visible", JSON.stringify(status));
+  }
+  for (const status of ["🎮 En game", "❤\uFE0F Chill", "👨\u200D👩\u200D👧 Famille", "\u200BChill", "", "\uFEFF"]) {
+    assert.equal(voiceStatusIssue(status), null, JSON.stringify(status));
   }
 });

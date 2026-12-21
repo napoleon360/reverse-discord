@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -10,6 +11,8 @@ pub const WATCHDOG: Duration = Duration::from_secs(4);
 pub const RAMP_TICK: Duration = Duration::from_millis(40);
 pub const HOLD_TICK: Duration = Duration::from_millis(400);
 pub const ORPHAN_TICK: Duration = Duration::from_secs(5);
+pub const ORPHAN_SLOW_TICK: Duration = Duration::from_secs(60);
+pub const ORPHAN_WINDOW: Duration = Duration::from_secs(300);
 pub const USER_TOLERANCE: f32 = 0.02;
 const SETTLED: f32 = 0.001;
 const MAX_DEPTH: usize = 16;
@@ -105,11 +108,20 @@ fn unit(value: f32) -> f32 {
 
 impl Journal {
     pub fn from_json(text: &str) -> Self {
-        let parsed: Journal = serde_json::from_str(text).unwrap_or_default();
+        let entries: BTreeMap<String, serde_json::Value> =
+            serde_json::from_str::<serde_json::Value>(text)
+                .ok()
+                .and_then(|mut document| document.get_mut("sessions").map(serde_json::Value::take))
+                .and_then(|sessions| serde_json::from_value(sessions).ok())
+                .unwrap_or_default();
         Journal {
-            sessions: parsed
-                .sessions
+            sessions: entries
                 .into_iter()
+                .filter_map(|(key, value)| {
+                    serde_json::from_value::<Saved>(value)
+                        .ok()
+                        .map(|saved| (key, saved))
+                })
                 .filter(|(key, saved)| {
                     !key.is_empty() && key.len() <= MAX_KEY && saved.group.len() <= MAX_KEY
                 })
@@ -129,10 +141,12 @@ impl Journal {
         }
     }
 
-    pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path)
-            .map(|text| Self::from_json(&text))
-            .unwrap_or_default()
+    pub fn read(path: &Path) -> std::io::Result<Self> {
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(Self::from_json(&String::from_utf8_lossy(&bytes))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -141,7 +155,10 @@ impl Journal {
         }
         let text = serde_json::to_string(self).map_err(std::io::Error::other)?;
         let staging = path.with_extension("json.tmp");
-        std::fs::write(&staging, text)?;
+        let mut file = std::fs::File::create(&staging)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
         std::fs::rename(&staging, path)
     }
 
@@ -158,31 +175,39 @@ pub struct Attenuator<M: SessionManager> {
     own: u32,
     path: Option<PathBuf>,
     journal: Journal,
+    written: Journal,
+    unread: bool,
     released: BTreeSet<String>,
+    refused: BTreeSet<String>,
     factor: f32,
     target: f32,
     heartbeat: Option<Instant>,
+    quiet_since: Instant,
+    retry: Duration,
 }
 
 impl<M: SessionManager> Attenuator<M> {
     pub fn new(manager: M, own: u32, path: Option<PathBuf>) -> Self {
-        let journal = path.as_deref().map(Journal::load).unwrap_or_default();
+        let (journal, unread) = match path.as_deref().map(Journal::read) {
+            Some(Err(_)) => (Journal::default(), true),
+            Some(Ok(journal)) => (journal, false),
+            None => (Journal::default(), false),
+        };
         Self {
             manager,
             own,
             path,
+            written: journal.clone(),
             journal,
+            unread,
             released: BTreeSet::new(),
+            refused: BTreeSet::new(),
             factor: 1.0,
             target: 1.0,
             heartbeat: None,
+            quiet_since: Instant::now(),
+            retry: ORPHAN_TICK,
         }
-    }
-
-    pub fn idle(&self) -> bool {
-        self.target >= 1.0
-            && self.factor >= 1.0
-            && self.journal.sessions.values().all(|saved| saved.orphan)
     }
 
     pub fn ramping(&self) -> bool {
@@ -192,24 +217,42 @@ impl<M: SessionManager> Attenuator<M> {
     pub fn next_wait(&self) -> Option<Duration> {
         if self.ramping() {
             Some(RAMP_TICK)
-        } else if !self.idle() {
+        } else if self.target < 1.0 || self.factor < 1.0 {
             Some(HOLD_TICK)
         } else if self.journal.sessions.is_empty() {
             None
         } else {
-            Some(ORPHAN_TICK)
+            Some(self.retry)
         }
     }
 
-    fn persist(&self) -> Result<(), String> {
+    fn persist(&mut self) -> Result<(), String> {
         let Some(path) = self.path.as_deref() else {
             return Ok(());
         };
-        if self.journal.sessions.is_empty() {
-            Journal::forget(path).map_err(|error| error.to_string())
-        } else {
-            self.journal.save(path).map_err(|error| error.to_string())
+        if self.journal == self.written {
+            return Ok(());
         }
+        if self.journal.sessions.is_empty() {
+            Journal::forget(path).map_err(|error| error.to_string())?;
+        } else {
+            self.journal.save(path).map_err(|error| error.to_string())?;
+        }
+        self.written = self.journal.clone();
+        Ok(())
+    }
+
+    fn reread(&mut self) -> Result<(), String> {
+        if !self.unread {
+            return Ok(());
+        }
+        if let Some(path) = self.path.as_deref() {
+            let journal = Journal::read(path).map_err(|error| error.to_string())?;
+            self.written = journal.clone();
+            self.journal = journal;
+        }
+        self.unread = false;
+        Ok(())
     }
 
     pub fn recover(&mut self) -> usize {
@@ -217,7 +260,7 @@ impl<M: SessionManager> Attenuator<M> {
     }
 
     fn settle(&mut self, strict: bool) -> usize {
-        if self.journal.sessions.is_empty() {
+        if self.reread().is_err() || self.journal.sessions.is_empty() {
             return 0;
         }
         let Ok((sessions, _)) = self.manager.sessions() else {
@@ -268,6 +311,8 @@ impl<M: SessionManager> Attenuator<M> {
 
     pub fn update(&mut self, engaged: bool, amount: f32, now: Instant) {
         self.heartbeat = Some(now);
+        self.quiet_since = now;
+        self.retry = ORPHAN_TICK;
         self.target = if engaged { 1.0 - unit(amount) } else { 1.0 };
     }
 
@@ -295,13 +340,23 @@ impl<M: SessionManager> Attenuator<M> {
         }
         self.advance(elapsed);
         if self.target >= 1.0 && self.factor >= 1.0 {
+            let before = self.journal.clone();
             self.restore();
+            if self.journal != before {
+                self.quiet_since = now;
+            }
+            self.retry = if now.saturating_duration_since(self.quiet_since) < ORPHAN_WINDOW {
+                ORPHAN_TICK
+            } else {
+                ORPHAN_SLOW_TICK
+            };
             return Ok(());
         }
         self.apply()
     }
 
     fn apply(&mut self) -> Result<(), String> {
+        self.reread()?;
         let (sessions, processes) = self.manager.sessions()?;
         let fresh: Vec<Session> = sessions
             .iter()
@@ -357,6 +412,7 @@ impl<M: SessionManager> Attenuator<M> {
         let staged = self.journal.clone();
         let mut changed = false;
         let mut pending = Vec::new();
+        let mut retries = Vec::new();
         for session in sessions {
             let Some(saved) = self.journal.sessions.get(&session.key).cloned() else {
                 continue;
@@ -369,6 +425,10 @@ impl<M: SessionManager> Attenuator<M> {
             }
             let wanted = unit(saved.original * self.factor);
             if (wanted - saved.applied).abs() > SETTLED {
+                if self.refused.contains(&session.key) {
+                    retries.push((session.key, wanted));
+                    continue;
+                }
                 self.journal.sessions.insert(
                     session.key.clone(),
                     Saved {
@@ -392,15 +452,27 @@ impl<M: SessionManager> Attenuator<M> {
                 if let Some(saved) = self.journal.sessions.get_mut(&key) {
                     saved.applied = previous;
                 }
+                self.refused.insert(key);
                 failure.get_or_insert(error);
             }
         }
-        match failure {
-            Some(error) => {
-                let _ = self.persist();
-                Err(error)
+        for (key, wanted) in retries {
+            match self.manager.set_volume(&key, wanted) {
+                Ok(()) => {
+                    if let Some(saved) = self.journal.sessions.get_mut(&key) {
+                        saved.applied = wanted;
+                    }
+                    self.refused.remove(&key);
+                }
+                Err(error) => {
+                    failure.get_or_insert(error);
+                }
             }
-            None => Ok(()),
+        }
+        let persisted = self.persist();
+        match failure {
+            Some(error) => Err(error),
+            None => persisted,
         }
     }
 
@@ -408,12 +480,26 @@ impl<M: SessionManager> Attenuator<M> {
         self.target = 1.0;
         self.factor = 1.0;
         self.released.clear();
+        self.refused.clear();
         self.settle(true)
     }
 }
 
 #[cfg(test)]
+impl Journal {
+    pub fn load(path: &Path) -> Self {
+        Self::read(path).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
 impl<M: SessionManager> Attenuator<M> {
+    pub fn idle(&self) -> bool {
+        self.target >= 1.0
+            && self.factor >= 1.0
+            && self.journal.sessions.values().all(|saved| saved.orphan)
+    }
+
     pub fn manager(&self) -> &M {
         &self.manager
     }

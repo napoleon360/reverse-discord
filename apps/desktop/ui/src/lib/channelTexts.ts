@@ -44,10 +44,20 @@ export function topicSegments(topic: string): TopicSegment[] {
 
 export const VOICE_STATUS_SUGGESTIONS: readonly string[] = ["🎮 En game", "😌 Chill", "📚 Études", "🎵 Musique"];
 
+const STATUS_HIDDEN = /[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
+const STATUS_BLANK =
+  /^[\s\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\u{1D173}-\u{1D17A}\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]+$/u;
+
 export function voiceStatusIssue(raw: string): string | null {
   const value = raw.trim();
-  if (/[\r\n]/.test(value)) {
+  if (/[\r\n\u2028\u2029]/.test(value)) {
     return "Le statut tient sur une seule ligne";
+  }
+  if (STATUS_HIDDEN.test(value)) {
+    return "Le statut ne peut pas contenir de caractère de contrôle ni de marque de sens d'écriture";
+  }
+  if (STATUS_BLANK.test(value)) {
+    return "Le statut doit contenir au moins un caractère visible";
   }
   return [...value].length > VOICE_STATUS_MAX ? `${VOICE_STATUS_MAX} caractères au plus` : null;
 }

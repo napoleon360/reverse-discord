@@ -55,7 +55,7 @@
       failure = problem;
       return;
     }
-    const saved = await saveVoiceStatus(channel.id, value);
+    const saved = await saveVoiceStatus(channel.id, value.trim());
     if (saved.ok) {
       editing = false;
       failure = null;

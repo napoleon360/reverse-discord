@@ -452,7 +452,13 @@ async fn speakers_in_the_room_and_channel_managers_may_set_it_others_may_not() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{long}");
     let (status, longest) = server.set_status(&dave, &room, &"é".repeat(64)).await;
     assert_eq!(status, StatusCode::OK, "{longest}");
-    for hidden in ["\u{202E}emag nE", "Chill\u{0}", "En\tgame"] {
+    for hidden in [
+        "\u{202E}emag nE",
+        "Chill\u{0}",
+        "En\tgame",
+        "En\u{2028}game",
+        "\u{200B}\u{2060}",
+    ] {
         let (status, refused) = server.set_status(&dave, &room, hidden).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
     }

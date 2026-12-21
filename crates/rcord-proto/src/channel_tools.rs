@@ -43,6 +43,7 @@ pub enum VoiceStatusIssue {
     TooLong,
     LineBreak,
     Unprintable,
+    Invisible,
 }
 
 impl VoiceStatusIssue {
@@ -55,13 +56,17 @@ impl VoiceStatusIssue {
             Self::Unprintable => {
                 "status cannot contain control or text direction characters".to_string()
             }
+            Self::Invisible => "status must contain at least one visible character".to_string(),
         }
     }
 }
 
 pub fn validated_voice_status(raw: &str) -> Result<String, VoiceStatusIssue> {
     let status = raw.trim();
-    if status.chars().any(|c| c == '\n' || c == '\r') {
+    if status
+        .chars()
+        .any(|c| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
+    {
         return Err(VoiceStatusIssue::LineBreak);
     }
     if status
@@ -69,6 +74,13 @@ pub fn validated_voice_status(raw: &str) -> Result<String, VoiceStatusIssue> {
         .any(|c| c.is_control() || crate::marketplace::direction_mark(c))
     {
         return Err(VoiceStatusIssue::Unprintable);
+    }
+    if !status.is_empty()
+        && status
+            .chars()
+            .all(|c| c.is_whitespace() || crate::canonical::is_format_character(c))
+    {
+        return Err(VoiceStatusIssue::Invisible);
     }
     if status.chars().count() > VOICE_STATUS_MAX_CHARS {
         return Err(VoiceStatusIssue::TooLong);
@@ -227,6 +239,36 @@ mod tests {
             assert_eq!(validated_voice_status(kept), Ok(kept.to_string()));
         }
         assert!(VoiceStatusIssue::Unprintable.reason().contains("control"));
+    }
+
+    #[test]
+    fn voice_status_keeps_one_visible_line() {
+        for split in ["En\u{2028}game", "Chill\u{2029}musique"] {
+            assert_eq!(
+                validated_voice_status(split),
+                Err(VoiceStatusIssue::LineBreak),
+                "{split:?}"
+            );
+        }
+        for blank in [
+            "\u{200B}",
+            " \u{2060}\u{200B} ",
+            "\u{3164}",
+            "\u{FE0F}",
+            "\u{FEFF}",
+        ] {
+            assert_eq!(
+                validated_voice_status(blank),
+                Err(VoiceStatusIssue::Invisible),
+                "{blank:?}"
+            );
+        }
+        assert_eq!(validated_voice_status("   "), Ok(String::new()));
+        assert_eq!(
+            validated_voice_status("\u{200B}Chill"),
+            Ok("\u{200B}Chill".to_string())
+        );
+        assert!(VoiceStatusIssue::Invisible.reason().contains("visible"));
     }
 
     #[test]
