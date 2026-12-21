@@ -186,7 +186,6 @@ struct Delivered {
     epoch: u64,
     committer: u64,
     recipients: BTreeSet<u64>,
-    reported: BTreeSet<u64>,
     at: Instant,
 }
 
@@ -552,7 +551,6 @@ impl Room {
             epoch: advanced,
             committer: user,
             recipients: reached,
-            reported: BTreeSet::new(),
             at: now,
         });
         while self.delivered.len() > REPORT_HISTORY {
@@ -575,16 +573,16 @@ impl Room {
             .retain(|entry| now.saturating_duration_since(entry.at) <= REPORT_WINDOW);
         let Some(entry) = self
             .delivered
-            .iter_mut()
+            .iter()
             .find(|entry| entry.group_id == group_id && entry.epoch == epoch)
         else {
             return rejection(user, to, Submission::Failure, Reason::Invalid, None);
         };
-        if entry.committer == user || !entry.recipients.contains(&user) {
+        if !entry.recipients.contains(&user) {
             return rejection(user, to, Submission::Failure, Reason::Invalid, None);
         }
         let accused = entry.committer;
-        if !entry.reported.insert(user) || self.discredited.contains(&user) {
+        if self.discredited.contains(&user) {
             return Vec::new();
         }
         self.accuse(user, accused);

@@ -287,7 +287,10 @@ struct Peer {
     resyncs: usize,
     secrets: Vec<Vec<u8>>,
     hostile: bool,
+    hostile_welcome: bool,
     forged: Vec<(Vec<u8>, Vec<u8>)>,
+    garbled: usize,
+    published: usize,
     reports: usize,
     committers: Vec<u64>,
 }
@@ -306,7 +309,10 @@ impl Peer {
             resyncs: 0,
             secrets: Vec::new(),
             hostile: false,
+            hostile_welcome: false,
             forged: Vec::new(),
+            garbled: 0,
+            published: 0,
             reports: 0,
             committers: Vec::new(),
         }
@@ -325,6 +331,7 @@ impl Peer {
         let session = Session::new(self.account.id.as_u64()).expect("session");
         let package = session.key_package().to_vec();
         self.session = Some(session);
+        self.published += 1;
         self.wire.push(package.clone());
         self.send(OP_KEY_PACKAGE, json!({ "key_package": encode(&package) }))
             .await;
@@ -430,8 +437,15 @@ impl Peer {
                                 "commit": encode(&sent),
                             });
                             if let Some(welcome) = &submitted.welcome {
+                                let mut welcome = welcome.clone();
+                                if self.hostile_welcome {
+                                    if let Some(last) = welcome.last_mut() {
+                                        *last ^= 0x01;
+                                    }
+                                    self.garbled += 1;
+                                }
                                 self.wire.push(welcome.clone());
-                                body["welcome"] = json!(encode(welcome));
+                                body["welcome"] = json!(encode(&welcome));
                             }
                             reply = Some((OP_COMMIT, body));
                         }
@@ -919,7 +933,7 @@ async fn bot_sessions_are_kept_out_of_voice_groups() {
         ))
         .await
         .expect("commit frame");
-    for _ in 1..rcord_server::gateway::voice_mls::HANDSHAKE_LIMIT {
+    for _ in 0..rcord_server::gateway::voice_mls::HANDSHAKE_LIMIT {
         socket
             .send(text(json!({
                 "op": OP_FAILURE,
@@ -1175,5 +1189,57 @@ async fn failure_reports_are_checked_and_a_lone_one_excludes_nobody() {
     assert_eq!(b.committers.last(), Some(&alice.id.as_u64()));
     assert!(server.state.voice_mls.excluded_of(guild.lobby).is_empty());
     assert_eq!(a.resyncs + b.resyncs + c.resyncs, 0);
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_hostile_member_alone_with_a_newcomer_is_held_back_by_the_key_package_limit() {
+    let server = spawn_server("pair").await;
+    let alice = server.register("alice_pair62").await;
+    let bob = server.register("bob_pair62").await;
+    let guild = server.guild(&alice, &[&bob]).await;
+    let mut a = Peer::new(&server, &alice, guild.lobby).await;
+    let mut b = Peer::new(&server, &bob, guild.lobby).await;
+    let pair = expected(&[&alice, &bob]);
+    a.roster = pair.clone();
+    b.roster = pair.clone();
+    server.join(&alice, &guild, guild.lobby).await;
+    a.publish().await;
+    settle(&server, guild.lobby, &mut [&mut a], &expected(&[&alice])).await;
+
+    a.hostile_welcome = true;
+    server.join(&bob, &guild, guild.lobby).await;
+    b.publish().await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline {
+        a.drain().await;
+        b.drain().await;
+    }
+    let limit = rcord_server::gateway::voice_mls::KEY_PACKAGE_LIMIT as usize;
+    assert!(
+        b.rejections
+            .iter()
+            .any(|refused| refused["op"] == OP_KEY_PACKAGE && refused["reason"] == "rate_limited"),
+        "{:?}",
+        b.rejections
+    );
+    assert!(a.garbled >= 2 && a.garbled <= limit, "{}", a.garbled);
+    assert_eq!(b.reports, a.garbled);
+    assert!(b.epoch().is_none());
+    assert!(server.state.voice_mls.excluded_of(guild.lobby).is_empty());
+
+    let garbled = a.garbled;
+    let published = b.published;
+    let quiet = tokio::time::Instant::now() + Duration::from_secs(2);
+    while tokio::time::Instant::now() < quiet {
+        a.drain().await;
+        b.drain().await;
+    }
+    assert_eq!(
+        a.garbled, garbled,
+        "the loop stops at the key package limit"
+    );
+    assert_eq!(b.published, published);
+    assert_eq!(a.resyncs, 0);
     server.cleanup().await;
 }

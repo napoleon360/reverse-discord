@@ -1950,6 +1950,19 @@ fn a_commit_whose_update_path_holds_an_unusable_key_is_refused_and_its_author_ex
         net.settle();
         net.assert_converged(&[1, 2, 3]);
         assert_eq!(net.committers.last(), Some(&2));
+        let group = net.room.group_id();
+        net.leave(2);
+        net.settle();
+        net.leave(3);
+        net.settle();
+        net.assert_converged(&[1]);
+        assert_eq!(
+            net.room.group_id(),
+            group,
+            "an excluded member left alone still commits instead of refounding"
+        );
+        assert_eq!(net.committers.last(), Some(&1));
+        assert_eq!(net.room.excluded(), vec![1]);
     }
 }
 
@@ -1960,7 +1973,7 @@ fn a_key_package_valid_from_within_the_clock_margin_is_refused_and_one_from_befo
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock after the epoch")
         .as_secs();
-    let margin = crate::KEY_PACKAGE_CLOCK_MARGIN.as_secs();
+    let margin = 30 * 60;
     let not_after = now + 60 * 24 * 60 * 60;
     refused_at_publication(|builder| {
         builder.key_package_lifetime(Lifetime::init(now - margin + 60, not_after))
@@ -2030,4 +2043,104 @@ fn only_commit_failures_the_committer_caused_are_reported() {
     for error in &local_faults {
         assert_eq!(crate::client::blame(error), Fault::Resync, "{error:?}");
     }
+}
+
+#[test]
+fn a_welcome_whose_group_differs_from_the_accepted_commit_is_reported() {
+    let mut net = Net::new();
+    for user in 1..=2 {
+        net.enter(user);
+        net.settle();
+    }
+    net.hold(3);
+    net.enter(3);
+    net.settle();
+    let Some((welcome, tag)) =
+        net.parked
+            .iter()
+            .find_map(|(outgoing, _)| match (&outgoing.event, outgoing.user) {
+                (
+                    Event::Welcome {
+                        welcome,
+                        confirmation_tag,
+                        ..
+                    },
+                    3,
+                ) => Some((welcome.clone(), confirmation_tag.clone())),
+                _ => None,
+            })
+    else {
+        panic!("welcome parked for the newcomer");
+    };
+    let signature_key = net.ds.signature_key().to_vec();
+    let newcomer = net.clients.get_mut(&3).expect("newcomer");
+    newcomer
+        .accept_external_sender(&signature_key, SERVER_IDENTITY)
+        .expect("external sender");
+    assert_eq!(
+        newcomer.welcome(&welcome, &flip_last(&tag)),
+        Err(Fault::Corrupt)
+    );
+    assert_eq!(newcomer.epoch(), None);
+}
+
+#[test]
+fn an_earlier_designee_accused_while_its_batch_waits_is_relieved_and_then_refused() {
+    let mut net = Net::new();
+    for user in 1..=4 {
+        net.enter(user);
+        net.settle();
+    }
+    net.assert_converged(&[1, 2, 3, 4]);
+    assert_eq!(net.committers.last(), Some(&1));
+    let group_id = net.room.group_id().expect("group");
+    let epoch = net.room.epoch().expect("epoch");
+    net.hold(1);
+    net.hold(2);
+    net.republish(4);
+    net.settle();
+    assert_eq!(net.room.committer(), Some(1));
+    let out = net.room.report(&net.ds, 4, &group_id, epoch, net.now);
+    assert!(
+        out.iter()
+            .any(|outgoing| matches!(outgoing.event, Event::Proposals { committer: 2, .. })),
+        "{out:?}"
+    );
+    net.emit(out);
+    assert_eq!(net.room.committer(), Some(2));
+    net.release(1);
+    net.settle();
+    assert_eq!(
+        net.room.epoch(),
+        Some(epoch),
+        "the relieved designee's commit is refused"
+    );
+    net.release(2);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 4]);
+    assert_eq!(net.room.epoch(), Some(epoch + 1));
+    assert!(net.room.excluded().is_empty());
+}
+
+#[test]
+fn a_reporter_who_leaves_takes_its_accusation_with_it() {
+    let mut net = Net::new();
+    for user in 1..=3 {
+        net.enter(user);
+        net.settle();
+    }
+    net.accuse(3);
+    net.settle();
+    net.assert_converged(&[1, 2, 3]);
+    assert_eq!(net.committers.last(), Some(&2));
+    net.leave(3);
+    net.settle();
+    net.enter(3);
+    net.settle();
+    net.assert_converged(&[1, 2, 3]);
+    assert_eq!(
+        net.committers.last(),
+        Some(&1),
+        "the most senior member commits the returning reporter again"
+    );
 }
