@@ -263,8 +263,8 @@ export class AdviceTracker {
     if (this.starved >= ADVICE_AFTER) {
       const text =
         watching === 1
-          ? "Votre spectateur ne reçoit pas la qualité haute : sa connexion ne la tient pas, vous l'envoyez pour rien."
-          : `Aucun de vos ${watching} spectateurs ne reçoit la qualité haute : leur connexion ne la tient pas, vous l'envoyez pour rien.`;
+          ? "Votre spectateur ne reçoit pas la qualité haute (connexion trop juste ou qualité réduite à sa demande) : vous l'envoyez pour rien."
+          : `Aucun de vos ${watching} spectateurs ne reçoit la qualité haute (connexion trop juste ou qualité réduite à leur demande) : vous l'envoyez pour rien.`;
       return {
         kind: "audience",
         text,
@@ -278,6 +278,10 @@ export class AdviceTracker {
     this.starved = 0;
     this.strained = 0;
   }
+}
+
+export function instanceCapped(bitrate: number, layerCapKbps: number | null): number {
+  return layerCapKbps === null || layerCapKbps <= 0 ? bitrate : Math.min(bitrate, layerCapKbps * 1000);
 }
 
 export function recordUplink(current: number | null, availableKbps: number | null, bandwidthLimited: boolean): number | null {

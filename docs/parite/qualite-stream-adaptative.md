@@ -30,7 +30,7 @@ Sources consultées avant le code, fiche marquée à la fin du jalon. Chaque lig
 | 8 | Estimation de bande passante WebRTC | estimation TWCC de `str0m` par spectateur, plus perte (‰) et attente (RTT au-delà du minimum) : montée prudente (3 s de lien sain, attente doublée après chaque recul, jusqu’à 8 fois), descente rapide (500 ms de congestion) | identique dans l’esprit ; règles propres à rcord |
 | 9 | Pas de choix de qualité par spectateur | choix manuel prioritaire sur l’automatique, borné par les plafonds de l’instance | adapté à rcord (initiative de parité, voir 4) |
 | 10 | Changement d’image sans saut (non décrit) | bascule de couche seulement sur une image clé, demandée par PLI puis FIR après 3 demandes sans réponse | adapté à rcord |
-| 11 | Plafonds côté service (non décrits) | `RCORD_VOICE_LAYER_MAX_KBPS` (par couche) et `RCORD_VOICE_EGRESS_MAX_KBPS` (sortie totale partagée entre les vidéos regardées) | adapté à rcord : auto-hébergement sur Raspberry Pi |
+| 11 | Plafonds côté service (non décrits) | `RCORD_VOICE_LAYER_MAX_KBPS` (par couche, que le client respecte en bornant ses encodages) et `RCORD_VOICE_EGRESS_MAX_KBPS` (sortie totale partagée entre les vidéos regardées et réellement publiées) | adapté à rcord : auto-hébergement sur Raspberry Pi |
 
 ## Codecs
 
@@ -38,7 +38,7 @@ Sources consultées avant le code, fiche marquée à la fin du jalon. Chaque lig
 | --- | --- | --- | --- |
 | 12 | VP8 et H.264 partout, HEVC et AV1 selon la plateforme | le SFU sait accorder AV1, VP9, H.265, H.264 et VP8 dans cet ordre ; le client annonce en réception tout ce que `RTCRtpReceiver.getCapabilities` liste, mais n’envoie qu’en H.264 ou VP8 (`SIMULCAST_SEND`) : mesuré dans Chrome à travers `rcord-voice`, VP9 et AV1 n’envoient que leur couche basse (360p, 5 i/s, limitée par la bande passante) quand H.264 et VP8 envoient les trois ; un encodeur que `mediaCapabilities` dit saccadé n’est pas proposé ; VP8 reste le plancher | adapté à rcord : H.264 et VP8 comme Discord ; AV1, VP9 et H.265 à l’émission non faits (section 11) |
 | 13 | Codec que l’émetteur et tous les spectateurs décodent | `agreed_codec` du SFU : premier codec de la liste que l’émetteur encode et que chaque spectateur décode | identique |
-| 14 | Renégocié quand quelqu’un arrive ou part | `VOICE_CODEC_UPDATE` à l’émetteur, qui change ses préférences et renégocie ; les spectateurs suivent sur la prochaine image clé ; le meilleur codec revient au départ du dernier spectateur incapable | identique |
+| 14 | Renégocié quand quelqu’un arrive ou part | `VOICE_CODEC_UPDATE` à l’émetteur, qui change ses préférences et renégocie ; les spectateurs suivent sur la prochaine image clé ; le meilleur codec revient au départ du dernier spectateur incapable, une fois par 30 s au plus et par vidéo (retour retenu envoyé dans les 15 s qui suivent) | adapté à rcord : un spectateur qui alterne regarder et ne plus regarder ne fait pas renégocier l’émetteur sans fin |
 | 15 | H.265 seulement là où il existe | le SFU ne choisit H.265 que si l’émetteur et tous les spectateurs l’annoncent ; le client web ne l’annonce pas à l’émission (voir 12) | adapté à rcord |
 | 16 | — | liste de codecs fixée pour toute la session vocale : une nouvelle offre ne la change pas | adapté à rcord : un client ne peut pas faire alterner le codec des autres |
 

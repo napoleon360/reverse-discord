@@ -163,6 +163,12 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
                 if stale > 0 {
                     debug!(stale, "stale stream previews dropped");
                 }
+                if state.sfu.configured() {
+                    let pending = state.clone();
+                    tokio::spawn(async move {
+                        crate::api::voice::flush_codec_notices(&pending, None).await;
+                    });
+                }
                 match rcord_db::repos::connections::purge_expired(&state.db.pool, now_secs()).await {
                     Ok(0) => {}
                     Ok(removed) => debug!(removed, "expired connection flows and domain challenges removed"),

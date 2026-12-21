@@ -5,7 +5,7 @@ import { PROFILES } from "../src/lib/sharePresets.ts";
 import type { ShareProfile } from "../src/lib/sharePresets.ts";
 import { readCodecUpdates, readLimits, readSfuStats } from "../src/lib/sfuStats.ts";
 import { PREVIEW_FIRST_DELAY_MS, PREVIEW_SPACING_MS, firstPreviewDelay } from "../src/lib/voicePro.ts";
-import { lighterProfile, presetVerdict, probeEncoders, recordUplink, uploadKbps } from "../src/lib/sharePresets.ts";
+import { instanceCapped, lighterProfile, presetVerdict, probeEncoders, recordUplink, uploadKbps } from "../src/lib/sharePresets.ts";
 import type { PresetLimits } from "../src/lib/sharePresets.ts";
 import { SHARE_PROFILES, assembleShareProfile, pickerDefaults } from "../src/lib/shareProfile.ts";
 import { ADVICE_AFTER, AdviceTracker, highLayerActive, profileLabel } from "../src/lib/sharePresets.ts";
@@ -267,12 +267,15 @@ test("the streamer is warned when nobody receives the high layer or the encoder 
   assert.equal(warned?.kind, "audience");
   assert.equal(warned?.lighter, "1080p60");
   assert.match(warned?.text ?? "", /Aucun de vos 2 spectateurs/);
+  assert.match(warned?.text ?? "", /qualité réduite à leur demande/, "a viewer who picked a lower quality is not blamed on the network");
   assert.equal(tracker.observe({ ...starving, audience: [1, 0, 1] }), null, "one viewer on the high layer clears the warning");
   const lone = new AdviceTracker();
   for (let round = 0; round < ADVICE_AFTER; round += 1) {
     lone.observe({ ...starving, audience: [0, 1, 0] });
   }
-  assert.match(lone.observe({ ...starving, audience: [0, 1, 0] })?.text ?? "", /Votre spectateur ne reçoit pas/);
+  const single = lone.observe({ ...starving, audience: [0, 1, 0] })?.text ?? "";
+  assert.match(single, /Votre spectateur ne reçoit pas/);
+  assert.match(single, /qualité réduite à sa demande/);
   const quiet = new AdviceTracker();
   for (let round = 0; round < 5; round += 1) {
     assert.equal(quiet.observe({ ...starving, audience: [0, 0, 0] }), null, "no viewer, no warning");
@@ -316,4 +319,15 @@ test("a share restarted right after a preview upload waits for the server spacin
   assert.equal(firstPreviewDelay(44_000, 50_000), PREVIEW_SPACING_MS - 6_000);
   assert.equal(firstPreviewDelay(10_000, 50_000), PREVIEW_FIRST_DELAY_MS);
   assert.equal(firstPreviewDelay(49_000, 50_000), 9_000);
+});
+
+test("every encoding stays under the per-layer ceiling the instance announces, so the relay never drops the high layer", () => {
+  assert.equal(instanceCapped(20_000_000, null), 20_000_000);
+  assert.equal(instanceCapped(20_000_000, 8_000), 8_000_000);
+  assert.equal(instanceCapped(300_000, 8_000), 300_000);
+  assert.equal(instanceCapped(500_000, 0), 500_000);
+  assert.equal(instanceCapped(500_000, 100), 100_000);
+  const rtc = source("../src/lib/webrtc.ts");
+  assert.match(rtc, /return instanceCapped\(scaledBitrate\(bitrate, videoSaver\), layerCapKbps\);/);
+  assert.equal(rtc.match(/layerCapKbps = answer\.limits\.layer_kbps;/g)?.length, 2);
 });

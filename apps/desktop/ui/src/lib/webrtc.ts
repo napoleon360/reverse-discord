@@ -28,7 +28,7 @@ import { whisperReaches } from "./whisper";
 import { scaledBitrate } from "./videoSaver";
 import { gradeQuality } from "./voiceQuality";
 import type { QualityGrade } from "./voiceQuality";
-import { PROFILES, recordUplink } from "./sharePresets";
+import { PROFILES, instanceCapped, recordUplink } from "./sharePresets";
 import type { ShareProfile } from "./sharePresets";
 import {
   CODEC_PREFERENCE,
@@ -642,8 +642,10 @@ export function saveVideoData(on: boolean): void {
   videoSaver = on;
 }
 
+let layerCapKbps: number | null = null;
+
 function capped(bitrate: number): number {
-  return scaledBitrate(bitrate, videoSaver);
+  return instanceCapped(scaledBitrate(bitrate, videoSaver), layerCapKbps);
 }
 
 function simulcastEncodings(profile: ShareProfile): RTCRtpEncodingParameters[] {
@@ -1066,6 +1068,7 @@ async function syncOnce(voice: VoiceConnection, link: SfuLink): Promise<void> {
   if (link.session !== null && !added) {
     const answer = await link.negotiate({ session: link.session, subscriptions: subscriptions(link) });
     link.session = answer.session;
+    layerCapKbps = answer.limits.layer_kbps;
     for (const update of answer.codecs) {
       adoptOn(voice, link, update.source, update.codec);
     }
@@ -1090,6 +1093,7 @@ async function syncOnce(voice: VoiceConnection, link: SfuLink): Promise<void> {
   const answer = await link.negotiate(request);
   link.token = null;
   link.session = answer.session;
+  layerCapKbps = answer.limits.layer_kbps;
   for (const update of answer.codecs) {
     adoptOn(voice, link, update.source, update.codec);
   }

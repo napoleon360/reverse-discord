@@ -41,6 +41,7 @@ pub const RATE_WINDOW: Duration = Duration::from_secs(1);
 pub const CAP_TOLERANCE_PERCENT: u64 = 120;
 pub const CAP_WINDOWS: u8 = 2;
 pub const FIR_AFTER: u8 = 3;
+pub const CODEC_UPGRADE_SPACING: Duration = Duration::from_secs(30);
 
 const OPUS_CLOCK_RATE: u32 = 48_000;
 const OPUS_FRAME_TICKS: u64 = 960;
@@ -94,6 +95,13 @@ pub fn agreed_codec<'a>(
             publisher.sends(*codec) && viewers.clone().all(|viewer| viewer.receives(*codec))
         })
         .unwrap_or(VideoCodec::Vp8)
+}
+
+fn preference_rank(codec: VideoCodec) -> usize {
+    VideoCodec::PREFERENCE
+        .iter()
+        .position(|known| *known == codec)
+        .unwrap_or(VideoCodec::PREFERENCE.len())
 }
 
 fn subscribed_track(subscription: &SfuSubscription) -> TrackKind {
@@ -208,6 +216,7 @@ struct Publication {
     feeds: [Feed; 3],
     codec: Option<VideoCodec>,
     agreed: Option<VideoCodec>,
+    upgraded_at: Option<Instant>,
 }
 
 impl Publication {
@@ -220,6 +229,7 @@ impl Publication {
             feeds: [Feed::default(); 3],
             codec: None,
             agreed: None,
+            upgraded_at: None,
         }
     }
 
@@ -1173,10 +1183,16 @@ impl Engine {
             } => SfuReply::Participant {
                 status: self.inspect(user_id, channel_id).map(Box::new),
             },
-            SfuCommand::Codecs => SfuReply::Codecs {
-                notices: self.take_codec_notices(),
-                limits: self.limits,
-            },
+            SfuCommand::Codecs => {
+                let channels: Vec<ChannelId> = self.rooms.keys().copied().collect();
+                for channel_id in channels {
+                    self.agree_codecs(channel_id, now);
+                }
+                SfuReply::Codecs {
+                    notices: self.take_codec_notices(),
+                    limits: self.limits,
+                }
+            }
         }
     }
 
@@ -1604,7 +1620,7 @@ impl Engine {
                 listeners.clone()
             };
         }
-        self.agree_codecs(channel_id);
+        self.agree_codecs(channel_id, self.clock);
         self.share_budget();
         let plans: Vec<(UserId, VideoSource, LayerPlan)> = members
             .iter()
@@ -1638,7 +1654,7 @@ impl Engine {
         }
     }
 
-    fn agree_codecs(&mut self, channel_id: ChannelId) {
+    fn agree_codecs(&mut self, channel_id: ChannelId, now: Instant) {
         let mut decisions: Vec<(Slot, usize, VideoCodec)> = Vec::new();
         for (slot, publisher) in self.participants.iter().filter(|(_, participant)| {
             participant.channel_id == channel_id && participant.announced
@@ -1655,7 +1671,13 @@ impl Engine {
                             .any(|outbound| outbound.watches(publisher.user_id, publication.source))
                 });
                 let codec = agreed_codec(&publisher.codecs, viewers.map(|viewer| &viewer.codecs));
-                if publication.agreed != Some(codec) {
+                let upgrade = publication
+                    .agreed
+                    .is_some_and(|current| preference_rank(codec) < preference_rank(current));
+                let spaced = publication
+                    .upgraded_at
+                    .is_none_or(|at| now.saturating_duration_since(at) >= CODEC_UPGRADE_SPACING);
+                if publication.agreed != Some(codec) && (!upgrade || spaced) {
                     decisions.push((*slot, index, codec));
                 }
             }
@@ -1668,6 +1690,12 @@ impl Engine {
             let Some(publication) = publisher.publications.get_mut(index) else {
                 continue;
             };
+            if publication
+                .agreed
+                .is_some_and(|current| preference_rank(codec) < preference_rank(current))
+            {
+                publication.upgraded_at = Some(now);
+            }
             publication.agreed = Some(codec);
             let source = publication.source;
             self.codec_notices
@@ -1683,6 +1711,19 @@ impl Engine {
 
     fn share_budget(&mut self) {
         let budget = self.limits.egress_kbps.map(|total| {
+            let published: Vec<(ChannelId, UserId, VideoSource)> = self
+                .participants
+                .values()
+                .flat_map(|publisher| {
+                    publisher
+                        .publications
+                        .iter()
+                        .filter(|publication| publication.track.is_video())
+                        .map(|publication| {
+                            (publisher.channel_id, publisher.user_id, publication.source)
+                        })
+                })
+                .collect();
             let viewers = self
                 .participants
                 .values()
@@ -1690,7 +1731,16 @@ impl Engine {
                     participant
                         .outbound
                         .iter()
-                        .filter(|outbound| outbound.is_video())
+                        .filter(|outbound| {
+                            outbound.source.is_some_and(|source| {
+                                outbound.is_video()
+                                    && published.contains(&(
+                                        participant.channel_id,
+                                        outbound.user_id,
+                                        source,
+                                    ))
+                            })
+                        })
                         .count()
                 })
                 .sum::<usize>()
@@ -3976,9 +4026,16 @@ mod tests {
             send: vec![VideoCodec::Vp8],
             receive: vec![VideoCodec::Vp8],
         });
-        harness.renegotiate(1).expect("bob offers again");
+        harness.set_flags(1, SHARING);
+        harness
+            .publish(1, VideoSource::Camera, &SIMULCAST)
+            .expect("bob offers again with a narrower list");
         assert!(
-            harness.engine.take_codec_notices().is_empty(),
+            harness
+                .engine
+                .take_codec_notices()
+                .iter()
+                .all(|notice| notice.user_id != user(1)),
             "a codec list is fixed for the whole session, so a viewer cannot make the stream flap"
         );
 
@@ -4028,6 +4085,106 @@ mod tests {
             agreed_codec(&SfuCodecs::default(), std::iter::empty()),
             VideoCodec::Vp8
         );
+    }
+
+    #[test]
+    fn a_viewer_toggling_its_watch_cannot_make_the_stream_codec_alternate_faster_than_the_spacing()
+    {
+        let mut harness = Harness::new(SECRET, Instant::now(), WALL_MS);
+        harness
+            .join_with(user(1), LOBBY, Some(all_codecs()))
+            .expect("alice joins");
+        harness
+            .join_with(
+                user(2),
+                LOBBY,
+                Some(SfuCodecs {
+                    send: vec![VideoCodec::Vp8],
+                    receive: vec![VideoCodec::Vp8],
+                }),
+            )
+            .expect("bob joins");
+        for index in 0..harness.len() {
+            harness.renegotiate(index).expect("subscribes to everyone");
+        }
+        assert!(harness.connect(Duration::from_secs(10)));
+        harness.set_flags(0, SHARING);
+        harness
+            .publish(0, VideoSource::Screen, &SIMULCAST)
+            .expect("alice publishes");
+        let notice = |codec| SfuCodecNotice {
+            user_id: user(1),
+            channel_id: LOBBY,
+            source: VideoSource::Screen,
+            codec,
+        };
+        assert_eq!(
+            harness.engine.take_codec_notices(),
+            [notice(VideoCodec::Av1)]
+        );
+        harness.watch(1, user(1), VideoSource::Screen, StreamQuality::Auto);
+        assert_eq!(
+            harness.engine.take_codec_notices(),
+            [notice(VideoCodec::Vp8)]
+        );
+        harness.unwatch(1, user(1), VideoSource::Screen);
+        assert_eq!(
+            harness.engine.take_codec_notices(),
+            [notice(VideoCodec::Av1)],
+            "the first departure brings the best codec back at once"
+        );
+        harness.watch(1, user(1), VideoSource::Screen, StreamQuality::Auto);
+        assert_eq!(
+            harness.engine.take_codec_notices(),
+            [notice(VideoCodec::Vp8)],
+            "a viewer who cannot decode the stream is always served at once"
+        );
+        harness.unwatch(1, user(1), VideoSource::Screen);
+        assert!(
+            harness.engine.take_codec_notices().is_empty(),
+            "a second upgrade waits for the spacing"
+        );
+        assert_eq!(
+            harness.execute(SfuCommand::Codecs),
+            SfuReply::Codecs {
+                notices: Vec::new(),
+                limits: SfuLimits::default(),
+            }
+        );
+        for _ in 0..CODEC_UPGRADE_SPACING.as_secs() {
+            harness.advance(Duration::from_secs(1));
+        }
+        assert_eq!(
+            harness.execute(SfuCommand::Codecs),
+            SfuReply::Codecs {
+                notices: vec![notice(VideoCodec::Av1)],
+                limits: SfuLimits::default(),
+            }
+        );
+    }
+
+    #[test]
+    fn subscriptions_to_videos_nobody_publishes_leave_the_egress_share_alone() {
+        let mut harness = room(3);
+        harness.set_flags(0, SHARING);
+        harness
+            .publish(0, VideoSource::Screen, &SIMULCAST)
+            .expect("alice publishes three layers");
+        harness.watch(1, user(1), VideoSource::Screen, StreamQuality::Auto);
+        for absent in 7..=9 {
+            harness.watch(2, user(absent), VideoSource::Camera, StreamQuality::High);
+        }
+        harness.watch(2, user(1), VideoSource::Camera, StreamQuality::High);
+        harness.engine.set_limits(SfuLimits {
+            layer_kbps: None,
+            egress_kbps: Some(9_000),
+        });
+        let status = harness.engine.status();
+        assert_eq!(status[1].budget_kbps, Some(9_000));
+        harness.watch(2, user(1), VideoSource::Screen, StreamQuality::Auto);
+        let status = harness.engine.status();
+        assert_eq!(status[1].budget_kbps, Some(4_500));
+        assert_eq!(status[2].budget_kbps, Some(4_500));
     }
 
     #[test]

@@ -1,7 +1,9 @@
 use super::frame::{
     encode_video, fit, i420_len, Converter, Picture, Size, HEADER_LEN, I420_FORMAT, VIDEO_KIND,
 };
-use super::hdr::{half_to_f32, tone_map, HdrDisplay, ToneCurve, SCRGB_WHITE_NITS};
+use super::hdr::{
+    half_to_f32, tone_map, HdrDisplay, ToneCurve, SCRGB_WHITE_NITS, SDR_WHITE_MAX_NITS,
+};
 use super::link::{
     Link, Outgoing, SlotMemory, AUDIO_BACKLOG, CREDIT_WINDOW, SHARED_SLOTS, SPARES_KEPT,
 };
@@ -946,6 +948,20 @@ fn an_hdr_display_without_headroom_maps_its_sdr_white_to_full_white() {
     let unknown = HdrDisplay::new(f32::NAN, f32::INFINITY);
     assert_eq!(unknown, HdrDisplay::new(SCRGB_WHITE_NITS, SCRGB_WHITE_NITS));
     assert_eq!(tone_map(1.0, unknown), 255);
+}
+
+#[test]
+fn an_aberrant_sdr_white_level_stays_within_the_windows_brightness_range() {
+    let blinding = HdrDisplay::new(4.0e9, 0.0);
+    assert_eq!(blinding.sdr_white_nits, SDR_WHITE_MAX_NITS);
+    assert_eq!(tone_map(scrgb(SDR_WHITE_MAX_NITS), blinding), 255);
+    assert_eq!(
+        tone_map(scrgb(SDR_WHITE_MAX_NITS / 2.0), blinding),
+        plain_srgb(0.5)
+    );
+    let dim = HdrDisplay::new(0.5, 1000.0);
+    assert_eq!(dim.sdr_white_nits, SCRGB_WHITE_NITS);
+    assert_eq!(dim.peak_nits, 1000.0);
 }
 
 #[test]

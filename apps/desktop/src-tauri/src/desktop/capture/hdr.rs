@@ -1,6 +1,7 @@
 use super::frame::{Picture, Size};
 
 pub const SCRGB_WHITE_NITS: f32 = 80.0;
+pub const SDR_WHITE_MAX_NITS: f32 = 480.0;
 const PQ_PEAK_NITS: f64 = 10_000.0;
 const PQ_M1: f64 = 2610.0 / 16384.0;
 const PQ_M2: f64 = 2523.0 / 4096.0 * 128.0;
@@ -19,7 +20,7 @@ pub struct HdrDisplay {
 impl HdrDisplay {
     pub fn new(sdr_white_nits: f32, peak_nits: f32) -> HdrDisplay {
         let sdr_white_nits = if sdr_white_nits.is_finite() && sdr_white_nits > 0.0 {
-            sdr_white_nits
+            sdr_white_nits.clamp(SCRGB_WHITE_NITS, SDR_WHITE_MAX_NITS)
         } else {
             SCRGB_WHITE_NITS
         };
