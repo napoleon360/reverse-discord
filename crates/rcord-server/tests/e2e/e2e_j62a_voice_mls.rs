@@ -28,6 +28,7 @@ const OP_HEARTBEAT_ACK: u64 = 11;
 const OP_KEY_PACKAGE: u64 = 17;
 const OP_COMMIT: u64 = 18;
 const OP_GROUP_INFO: u64 = 19;
+const OP_FAILURE: u64 = 20;
 const PASSWORD: &str = "j62a groupe mls vocal";
 const LABEL: &str = "rcord j62a";
 const BLOB_LIMIT: usize = 1 << 20;
@@ -285,6 +286,10 @@ struct Peer {
     rejections: Vec<Value>,
     resyncs: usize,
     secrets: Vec<Vec<u8>>,
+    hostile: bool,
+    forged: Vec<(Vec<u8>, Vec<u8>)>,
+    reports: usize,
+    committers: Vec<u64>,
 }
 
 impl Peer {
@@ -300,6 +305,10 @@ impl Peer {
             rejections: Vec::new(),
             resyncs: 0,
             secrets: Vec::new(),
+            hostile: false,
+            forged: Vec::new(),
+            reports: 0,
+            committers: Vec::new(),
         }
     }
 
@@ -395,6 +404,9 @@ impl Peer {
                     .collect();
                 self.wire.extend(proposals.iter().cloned());
                 let committer = id_of(&data["committer"]).as_u64();
+                if self.committers.last() != Some(&committer) {
+                    self.committers.push(committer);
+                }
                 session
                     .proposals(
                         &blob(&data["group_id"]),
@@ -405,10 +417,17 @@ impl Peer {
                     )
                     .map(|submitted| {
                         if let Some(submitted) = submitted {
-                            self.wire.push(submitted.commit.clone());
+                            let mut sent = submitted.commit.clone();
+                            if self.hostile {
+                                if let Some(last) = sent.last_mut() {
+                                    *last ^= 0x01;
+                                }
+                                self.forged.push((sent.clone(), submitted.commit.clone()));
+                            }
+                            self.wire.push(sent.clone());
                             let mut body = json!({
                                 "epoch": submitted.epoch,
-                                "commit": encode(&submitted.commit),
+                                "commit": encode(&sent),
                             });
                             if let Some(welcome) = &submitted.welcome {
                                 self.wire.push(welcome.clone());
@@ -421,18 +440,23 @@ impl Peer {
             "VOICE_MLS_COMMIT" => {
                 let commit = blob(&data["commit"]);
                 self.wire.push(commit.clone());
+                let own = self
+                    .forged
+                    .iter()
+                    .find(|(sent, _)| *sent == commit)
+                    .map(|(_, original)| original.clone());
                 session
                     .commit(
                         &blob(&data["group_id"]),
                         data["epoch"].as_u64().expect("epoch"),
-                        &commit,
+                        own.as_deref().unwrap_or(&commit),
                     )
                     .map(|_| ())
             }
             "VOICE_MLS_WELCOME" => {
                 let welcome = blob(&data["welcome"]);
                 self.wire.push(welcome.clone());
-                session.welcome(&welcome)
+                session.welcome(&welcome, &blob(&data["confirmation_tag"]))
             }
             "VOICE_MLS_REJECTED" => session.rejected(),
             "VOICE_MLS_RESET" => Err(Fault::Resync),
@@ -440,8 +464,16 @@ impl Peer {
         };
         match outcome {
             Ok(()) | Err(Fault::Ignored) => {}
-            Err(_) => {
+            Err(fault) => {
                 self.resyncs += 1;
+                if fault == Fault::Corrupt {
+                    self.reports += 1;
+                    self.send(
+                        OP_FAILURE,
+                        json!({ "group_id": data["group_id"], "epoch": data["epoch"] }),
+                    )
+                    .await;
+                }
                 self.publish().await;
                 return;
             }
@@ -887,6 +919,15 @@ async fn bot_sessions_are_kept_out_of_voice_groups() {
         ))
         .await
         .expect("commit frame");
+    for _ in 1..rcord_server::gateway::voice_mls::HANDSHAKE_LIMIT {
+        socket
+            .send(text(json!({
+                "op": OP_FAILURE,
+                "d": { "group_id": encode(&[0_u8; 16]), "epoch": 1 },
+            })))
+            .await
+            .expect("failure frame");
+    }
     socket
         .send(text(json!({ "op": OP_HEARTBEAT, "d": null })))
         .await
@@ -913,6 +954,226 @@ async fn bot_sessions_are_kept_out_of_voice_groups() {
             .is_ok(),
         "the bot frames never reached the MLS handlers"
     );
+    assert!(
+        server
+            .state
+            .throttle(
+                &format!("voice-mls-handshake:{bot_id}"),
+                rcord_server::gateway::voice_mls::HANDSHAKE_LIMIT,
+                rcord_server::gateway::voice_mls::HANDSHAKE_WINDOW,
+            )
+            .is_ok(),
+        "the bot commit and failure frames never reached the MLS handlers"
+    );
     assert_eq!(server.state.voice_mls.room_count(), 0);
+    server.cleanup().await;
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock after the epoch")
+        .as_secs()
+}
+
+#[tokio::test]
+async fn key_packages_the_group_could_not_use_are_refused_through_the_gateway() {
+    use rcord_mls::forge::openmls::prelude::Lifetime;
+    use rcord_mls::forge::{low_order_point, Forger};
+    let server = spawn_server("forged").await;
+    let alice = server.register("alice_forged62").await;
+    let bob = server.register("bob_forged62").await;
+    let carol = server.register("carol_forged62").await;
+    let guild = server.guild(&alice, &[&bob, &carol]).await;
+    let mut a = Peer::new(&server, &alice, guild.lobby).await;
+    let mut b = Peer::new(&server, &bob, guild.lobby).await;
+    let mut c = Peer::new(&server, &carol, guild.lobby).await;
+    let roster = expected(&[&alice, &bob, &carol]);
+    for peer in [&mut a, &mut b, &mut c] {
+        peer.roster = roster.clone();
+    }
+    server.join(&alice, &guild, guild.lobby).await;
+    server.join(&bob, &guild, guild.lobby).await;
+    a.publish().await;
+    b.publish().await;
+    let pair = expected(&[&alice, &bob]);
+    settle(&server, guild.lobby, &mut [&mut a, &mut b], &pair).await;
+    let epoch = server.state.voice_mls.epoch_of(guild.lobby);
+
+    server.join(&carol, &guild, guild.lobby).await;
+    let forger = Forger::new(carol.id.as_u64());
+    let now = unix_now();
+    let margin = rcord_mls::KEY_PACKAGE_CLOCK_MARGIN.as_secs();
+    let month = rcord_mls::KEY_PACKAGE_MIN_REMAINING.as_secs();
+    let forged = [
+        forger.with_keys(None, Some(&low_order_point())),
+        forger.with_keys(Some(&[0_u8; 32]), None),
+        forger.package(|builder| {
+            builder.key_package_lifetime(Lifetime::init(now - 3_600, now + month - 3_600))
+        }),
+        forger.package(|builder| {
+            builder.key_package_lifetime(Lifetime::init(now - margin + 60, now + 2 * month))
+        }),
+    ];
+    for package in &forged {
+        c.send(OP_KEY_PACKAGE, json!({ "key_package": encode(package) }))
+            .await;
+        let refused = rejection(&mut c).await;
+        assert_eq!(refused["op"], OP_KEY_PACKAGE);
+        assert_eq!(refused["reason"], "invalid");
+    }
+    a.drain().await;
+    b.drain().await;
+    assert_eq!(server.state.voice_mls.epoch_of(guild.lobby), epoch);
+    assert_eq!(server.state.voice_mls.members_of(guild.lobby).len(), 2);
+    assert_eq!(a.resyncs + b.resyncs, 0);
+
+    c.publish().await;
+    settle(&server, guild.lobby, &mut [&mut a, &mut b, &mut c], &roster).await;
+    assert_eq!(a.resyncs + b.resyncs + c.resyncs, 0);
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_designee_whose_commits_nobody_can_process_is_excluded_through_the_gateway() {
+    let server = spawn_server("hostile").await;
+    let alice = server.register("alice_hostile62").await;
+    let bob = server.register("bob_hostile62").await;
+    let carol = server.register("carol_hostile62").await;
+    let dave = server.register("dave_hostile62").await;
+    let erin = server.register("erin_hostile62").await;
+    let guild = server.guild(&alice, &[&bob, &carol, &dave, &erin]).await;
+    let mut a = Peer::new(&server, &alice, guild.lobby).await;
+    let mut b = Peer::new(&server, &bob, guild.lobby).await;
+    let mut c = Peer::new(&server, &carol, guild.lobby).await;
+    let mut d = Peer::new(&server, &dave, guild.lobby).await;
+    let mut e = Peer::new(&server, &erin, guild.lobby).await;
+    let everyone = expected(&[&alice, &bob, &carol, &dave, &erin]);
+    for peer in [&mut a, &mut b, &mut c, &mut d, &mut e] {
+        peer.roster = everyone.clone();
+    }
+    for (account, peer) in [(&alice, &mut a), (&bob, &mut b), (&carol, &mut c)] {
+        server.join(account, &guild, guild.lobby).await;
+        peer.publish().await;
+    }
+    let three = expected(&[&alice, &bob, &carol]);
+    settle(&server, guild.lobby, &mut [&mut a, &mut b, &mut c], &three).await;
+    assert!(server.state.voice_mls.excluded_of(guild.lobby).is_empty());
+
+    a.hostile = true;
+    server.join(&dave, &guild, guild.lobby).await;
+    d.publish().await;
+    let four = expected(&[&alice, &bob, &carol, &dave]);
+    settle(
+        &server,
+        guild.lobby,
+        &mut [&mut a, &mut b, &mut c, &mut d],
+        &four,
+    )
+    .await;
+    assert!(
+        !a.forged.is_empty(),
+        "the oldest member committed the batch"
+    );
+    assert_eq!(b.reports + c.reports, 2);
+    assert_eq!(
+        server.state.voice_mls.excluded_of(guild.lobby),
+        vec![alice.id]
+    );
+    let excluded_at = d.committers.len();
+
+    server.join(&erin, &guild, guild.lobby).await;
+    e.publish().await;
+    settle(
+        &server,
+        guild.lobby,
+        &mut [&mut a, &mut b, &mut c, &mut d, &mut e],
+        &everyone,
+    )
+    .await;
+    assert!(
+        !d.committers[excluded_at..].contains(&alice.id.as_u64()),
+        "{:?}",
+        d.committers
+    );
+    assert_eq!(a.forged.len(), 1);
+    assert_eq!(b.reports + c.reports + d.reports + e.reports, 2);
+    assert_eq!(a.resyncs, 0);
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn failure_reports_are_checked_and_a_lone_one_excludes_nobody() {
+    let server = spawn_server("reports").await;
+    let alice = server.register("alice_reports62").await;
+    let bob = server.register("bob_reports62").await;
+    let carol = server.register("carol_reports62").await;
+    let guild = server.guild(&alice, &[&bob, &carol]).await;
+    let mut a = Peer::new(&server, &alice, guild.lobby).await;
+    let mut b = Peer::new(&server, &bob, guild.lobby).await;
+    let mut c = Peer::new(&server, &carol, guild.lobby).await;
+    let roster = expected(&[&alice, &bob, &carol]);
+    for peer in [&mut a, &mut b, &mut c] {
+        peer.roster = roster.clone();
+    }
+
+    b.send(
+        OP_FAILURE,
+        json!({ "group_id": encode(&[0_u8; 16]), "epoch": 1 }),
+    )
+    .await;
+    let outside = rejection(&mut b).await;
+    assert_eq!(outside["op"], OP_FAILURE);
+    assert_eq!(outside["reason"], "not_in_voice");
+
+    server.join(&alice, &guild, guild.lobby).await;
+    server.join(&bob, &guild, guild.lobby).await;
+    a.publish().await;
+    b.publish().await;
+    let pair = expected(&[&alice, &bob]);
+    settle(&server, guild.lobby, &mut [&mut a, &mut b], &pair).await;
+    let epoch = server.state.voice_mls.epoch_of(guild.lobby).expect("epoch");
+    let group_id = encode(
+        &a.session
+            .as_ref()
+            .and_then(Session::group_id)
+            .expect("group id"),
+    );
+
+    for body in [
+        json!({ "group_id": encode(&[0_u8; 15]), "epoch": epoch }),
+        json!({ "group_id": group_id, "epoch": epoch, "commit": "AAAA" }),
+        json!({ "group_id": group_id }),
+        json!({ "group_id": encode(&[7_u8; 16]), "epoch": epoch }),
+        json!({ "group_id": group_id, "epoch": epoch + 1 }),
+    ] {
+        b.send(OP_FAILURE, body.clone()).await;
+        let refused = rejection(&mut b).await;
+        assert_eq!(refused["op"], OP_FAILURE, "{body}");
+        assert_eq!(refused["reason"], "invalid", "{body}");
+    }
+    a.send(OP_FAILURE, json!({ "group_id": group_id, "epoch": epoch }))
+        .await;
+    let own = rejection(&mut a).await;
+    assert_eq!(
+        own["reason"], "invalid",
+        "the committer cannot report itself"
+    );
+
+    b.send(OP_FAILURE, json!({ "group_id": group_id, "epoch": epoch }))
+        .await;
+    b.send(OP_FAILURE, json!({ "group_id": group_id, "epoch": epoch }))
+        .await;
+    let quiet = mls_events_within(&mut b.socket, QUIET).await;
+    assert!(quiet.is_empty(), "{quiet:?}");
+    assert!(server.state.voice_mls.excluded_of(guild.lobby).is_empty());
+    assert_eq!(server.state.voice_mls.epoch_of(guild.lobby), Some(epoch));
+
+    server.join(&carol, &guild, guild.lobby).await;
+    c.publish().await;
+    settle(&server, guild.lobby, &mut [&mut a, &mut b, &mut c], &roster).await;
+    assert_eq!(b.committers.last(), Some(&alice.id.as_u64()));
+    assert!(server.state.voice_mls.excluded_of(guild.lobby).is_empty());
+    assert_eq!(a.resyncs + b.resyncs + c.resyncs, 0);
     server.cleanup().await;
 }

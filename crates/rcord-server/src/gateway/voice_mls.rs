@@ -6,10 +6,10 @@ use rcord_mls::{Delivery, Event, Outgoing, Reason, Room, Submission};
 use rcord_proto::ids::{ChannelId, UserId};
 use rcord_proto::voice_mls::{
     encode, VoiceMlsCommit, VoiceMlsCommitRequest, VoiceMlsCreate, VoiceMlsExternalSender,
-    VoiceMlsGroupInfoRequest, VoiceMlsKeyPackageRequest, VoiceMlsProposals, VoiceMlsRejected,
-    VoiceMlsReset, VoiceMlsWelcome, MLS_CIPHERSUITE, MLS_SERVER_IDENTITY, VOICE_MLS_COMMIT,
-    VOICE_MLS_CREATE, VOICE_MLS_EXTERNAL_SENDER, VOICE_MLS_PROPOSALS, VOICE_MLS_REJECTED,
-    VOICE_MLS_RESET, VOICE_MLS_WELCOME,
+    VoiceMlsFailureRequest, VoiceMlsGroupInfoRequest, VoiceMlsKeyPackageRequest, VoiceMlsProposals,
+    VoiceMlsRejected, VoiceMlsReset, VoiceMlsWelcome, MLS_CIPHERSUITE, MLS_SERVER_IDENTITY,
+    VOICE_MLS_COMMIT, VOICE_MLS_CREATE, VOICE_MLS_EXTERNAL_SENDER, VOICE_MLS_PROPOSALS,
+    VOICE_MLS_REJECTED, VOICE_MLS_RESET, VOICE_MLS_WELCOME,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -64,6 +64,13 @@ impl VoiceMlsHub {
             .map(|room| room.members().into_iter().map(UserId::from_u64).collect())
             .unwrap_or_default()
     }
+
+    pub fn excluded_of(&self, channel_id: ChannelId) -> Vec<UserId> {
+        self.rooms()
+            .get(&channel_id)
+            .map(|room| room.excluded().into_iter().map(UserId::from_u64).collect())
+            .unwrap_or_default()
+    }
 }
 
 struct Seat {
@@ -114,7 +121,7 @@ fn admit(
 ) -> Option<Seat> {
     let bucket = match submission {
         Submission::KeyPackage => "voice-mls-key-package",
-        Submission::Commit | Submission::GroupInfo => "voice-mls-handshake",
+        Submission::Commit | Submission::GroupInfo | Submission::Failure => "voice-mls-handshake",
     };
     if state
         .throttle(&format!("{bucket}:{user_id}"), limit, window)
@@ -253,6 +260,43 @@ pub fn group_info(state: &AppState, user_id: UserId, data: Option<serde_json::Va
     }
 }
 
+pub fn failure(state: &AppState, user_id: UserId, data: Option<serde_json::Value>) {
+    let Some(seat) = admit(
+        state,
+        user_id,
+        Submission::Failure,
+        HANDSHAKE_LIMIT,
+        HANDSHAKE_WINDOW,
+    ) else {
+        return;
+    };
+    let request = parse::<VoiceMlsFailureRequest>(data);
+    let Some((epoch, group_id)) =
+        request.and_then(|request| request.decoded().map(|group_id| (request.epoch, group_id)))
+    else {
+        refuse(state, user_id, Submission::Failure, Reason::Invalid);
+        return;
+    };
+    let Some(delivery) = state.voice_mls.delivery() else {
+        refuse(state, user_id, Submission::Failure, Reason::Unavailable);
+        return;
+    };
+    let now = Instant::now();
+    let present = roster(state, seat.channel_id);
+    let outgoing = {
+        let mut rooms = state.voice_mls.rooms();
+        rooms.get_mut(&seat.channel_id).map(|room| {
+            let mut outgoing = room.sync(delivery, &present, now);
+            outgoing.extend(room.report(delivery, user_id.as_u64(), &group_id, epoch, now));
+            outgoing
+        })
+    };
+    match outgoing {
+        Some(outgoing) => deliver(state, seat.channel_id, outgoing),
+        None => refuse(state, user_id, Submission::Failure, Reason::NoGroup),
+    }
+}
+
 fn roster(state: &AppState, channel_id: ChannelId) -> Vec<(u64, Instant)> {
     state
         .voice
@@ -296,6 +340,7 @@ fn op_of(submission: Submission) -> u8 {
         Submission::KeyPackage => rcord_proto::gateway::Opcode::VOICE_MLS_KEY_PACKAGE.0,
         Submission::Commit => rcord_proto::gateway::Opcode::VOICE_MLS_COMMIT.0,
         Submission::GroupInfo => rcord_proto::gateway::Opcode::VOICE_MLS_GROUP_INFO.0,
+        Submission::Failure => rcord_proto::gateway::Opcode::VOICE_MLS_FAILURE.0,
     }
 }
 
@@ -368,6 +413,7 @@ fn deliver(state: &AppState, channel_id: ChannelId, outgoing: Vec<Outgoing>) {
                 group_id,
                 epoch,
                 welcome,
+                confirmation_tag,
             } => (
                 VOICE_MLS_WELCOME,
                 payload(VoiceMlsWelcome {
@@ -376,6 +422,7 @@ fn deliver(state: &AppState, channel_id: ChannelId, outgoing: Vec<Outgoing>) {
                     group_id: encode(&group_id),
                     epoch,
                     welcome: encode(&welcome),
+                    confirmation_tag: encode(&confirmation_tag),
                 }),
             ),
             Event::Rejected {

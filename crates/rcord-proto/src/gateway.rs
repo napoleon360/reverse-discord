@@ -66,6 +66,7 @@ impl Opcode {
     pub const VOICE_MLS_KEY_PACKAGE: Self = Self(17);
     pub const VOICE_MLS_COMMIT: Self = Self(18);
     pub const VOICE_MLS_GROUP_INFO: Self = Self(19);
+    pub const VOICE_MLS_FAILURE: Self = Self(20);
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

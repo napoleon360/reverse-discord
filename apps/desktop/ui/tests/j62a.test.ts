@@ -10,6 +10,7 @@ import {
   MLS_NOTICES,
   MlsDriver,
   OP_COMMIT,
+  OP_FAILURE,
   OP_GROUP_INFO,
   OP_KEY_PACKAGE,
   RETRY_MS,
@@ -192,6 +193,51 @@ test("proposals the client cannot check and an unknown commit make it start over
   assert.equal(harness.keyPackages().length, 2, "a session still waiting for its welcome ignores commits");
   driver.receive("VOICE_MLS_PROPOSALS", { channel_id: CHANNEL, to: fresh, epoch: "1" });
   assert.equal(harness.keyPackages().length, 3, "a malformed batch is treated as a desync");
+  driver.stop();
+});
+
+test("a welcome the session cannot open is reported before starting over and a refused report changes nothing", () => {
+  const harness = new Harness();
+  const { driver, key } = started(harness);
+  driver.receive("VOICE_MLS_EXTERNAL_SENDER", {
+    channel_id: CHANNEL,
+    to: key,
+    signature_key: serverKey(),
+    identity: "rcord-voice-ds",
+    ciphersuite: 1,
+  });
+  driver.receive("VOICE_MLS_WELCOME", { channel_id: CHANNEL, to: key, group_id: GROUP_ID, epoch: 3, welcome: "AAAA" });
+  assert.equal(harness.keyPackages().length, 2, "a welcome without its confirmation tag forces a fresh session");
+  assert.equal(harness.sent.filter((entry) => entry.op === OP_FAILURE).length, 0);
+  const fresh = currentKey(driver);
+  driver.receive("VOICE_MLS_EXTERNAL_SENDER", {
+    channel_id: CHANNEL,
+    to: fresh,
+    signature_key: serverKey(),
+    identity: "rcord-voice-ds",
+    ciphersuite: 1,
+  });
+  driver.receive("VOICE_MLS_WELCOME", {
+    channel_id: CHANNEL,
+    to: fresh,
+    group_id: GROUP_ID,
+    epoch: 3,
+    welcome: "AAAA",
+    confirmation_tag: "AAAA",
+  });
+  const report = harness.sent.findIndex((entry) => entry.op === OP_FAILURE);
+  assert.ok(report >= 0, "the corrupt welcome is reported");
+  assert.deepEqual(harness.sent[report].data, { group_id: GROUP_ID, epoch: 3 });
+  assert.equal(harness.sent.at(-1)?.op, OP_KEY_PACKAGE);
+  assert.ok(report < harness.sent.length - 1, "the report leaves before the new key package");
+  assert.equal(harness.keyPackages().length, 3);
+  const after = currentKey(driver);
+  driver.receive("VOICE_MLS_REJECTED", { channel_id: CHANNEL, op: OP_FAILURE, reason: "rate_limited" });
+  driver.receive("VOICE_MLS_REJECTED", { channel_id: CHANNEL, to: after, op: OP_FAILURE, reason: "invalid" });
+  assert.equal(harness.keyPackages().length, 3);
+  assert.equal(currentKey(driver), after);
+  assert.equal(driver.view().phase, "waiting");
+  assert.equal(harness.pending().length, 0);
   driver.stop();
 });
 

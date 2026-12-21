@@ -1,13 +1,28 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
+use crate::forge::{init_key_of, Forger};
 use crate::{
     Applied, Delivery, Event, Fault, Outgoing, Reason, Room, Session, Submission, COMMIT_TIMEOUT,
-    GROUP_MEMBERS_MAX, SERVER_IDENTITY,
+    GROUP_MEMBERS_MAX, REPORT_WINDOW, SERVER_IDENTITY,
 };
 
 const CHANNEL: u64 = 0x0123_4567_89ab_cdef;
 const LABEL: &str = "rcord voice test";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Garble {
+    Welcome,
+    Commit,
+}
+
+fn flip_last(bytes: &[u8]) -> Vec<u8> {
+    let mut altered = bytes.to_vec();
+    if let Some(last) = altered.last_mut() {
+        *last ^= 0x01;
+    }
+    altered
+}
 
 struct Net {
     ds: Delivery,
@@ -23,7 +38,12 @@ struct Net {
     commits: Vec<(u64, Vec<u8>)>,
     batches: Vec<(Vec<u8>, u64, Vec<Vec<u8>>)>,
     welcomes: Vec<Vec<u8>>,
+    tags: Vec<Vec<u8>>,
     resets: usize,
+    hostile: BTreeMap<u64, Garble>,
+    forged: Vec<(Vec<u8>, Vec<u8>)>,
+    reports: Vec<(u64, u64)>,
+    committers: Vec<u64>,
 }
 
 impl Net {
@@ -42,7 +62,12 @@ impl Net {
             commits: Vec::new(),
             batches: Vec::new(),
             welcomes: Vec::new(),
+            tags: Vec::new(),
             resets: 0,
+            hostile: BTreeMap::new(),
+            forged: Vec::new(),
+            reports: Vec::new(),
+            committers: Vec::new(),
         }
     }
 
@@ -125,11 +150,31 @@ impl Net {
 
     fn handle(&mut self, outgoing: Outgoing, roster: &[u64]) {
         let user = outgoing.user;
+        let reportable = match &outgoing.event {
+            Event::Commit {
+                group_id, epoch, ..
+            }
+            | Event::Welcome {
+                group_id, epoch, ..
+            } => Some((group_id.clone(), *epoch)),
+            _ => None,
+        };
+        if let Event::Proposals { committer, .. } = &outgoing.event {
+            if self.committers.last() != Some(committer) {
+                self.committers.push(*committer);
+            }
+        }
         if let Event::Commit { epoch, commit, .. } = &outgoing.event {
             self.commits.push((*epoch, commit.clone()));
         }
-        if let Event::Welcome { welcome, .. } = &outgoing.event {
+        if let Event::Welcome {
+            welcome,
+            confirmation_tag,
+            ..
+        } = &outgoing.event
+        {
             self.welcomes.push(welcome.clone());
+            self.tags.push(confirmation_tag.clone());
         }
         if let Event::Proposals {
             group_id,
@@ -187,7 +232,19 @@ impl Net {
             } => {
                 self.wire.extend(proposals.iter().cloned());
                 match session.proposals(&group_id, epoch, &proposals, committer, roster) {
-                    Ok(Some(submitted)) => {
+                    Ok(Some(mut submitted)) => {
+                        match self.hostile.get(&user) {
+                            Some(Garble::Welcome) => {
+                                submitted.welcome = submitted.welcome.as_deref().map(flip_last);
+                            }
+                            Some(Garble::Commit) => {
+                                let altered = flip_last(&submitted.commit);
+                                self.forged
+                                    .push((altered.clone(), submitted.commit.clone()));
+                                submitted.commit = altered;
+                            }
+                            None => {}
+                        }
                         self.wire.push(submitted.commit.clone());
                         if let Some(welcome) = &submitted.welcome {
                             self.wire.push(welcome.clone());
@@ -211,18 +268,50 @@ impl Net {
                 group_id,
                 epoch,
                 commit,
-            } => session.commit(&group_id, epoch, &commit).map(|_| ()),
-            Event::Welcome { welcome, .. } => session.welcome(&welcome),
+            } => {
+                let own = self
+                    .forged
+                    .iter()
+                    .find(|(altered, _)| *altered == commit)
+                    .filter(|_| self.hostile.contains_key(&user))
+                    .map(|(_, original)| original.clone());
+                session
+                    .commit(&group_id, epoch, own.as_deref().unwrap_or(&commit))
+                    .map(|_| ())
+            }
+            Event::Welcome {
+                welcome,
+                confirmation_tag,
+                ..
+            } => session.welcome(&welcome, &confirmation_tag),
             Event::Rejected { .. } => session.rejected(),
             Event::Reset => Err(Fault::Resync),
         };
         match result {
             Ok(()) | Err(Fault::Ignored) => {}
+            Err(Fault::Corrupt) => {
+                self.resets += 1;
+                if let Some((group_id, epoch)) = reportable {
+                    self.reports.push((user, epoch));
+                    let out = self.room.report(&self.ds, user, &group_id, epoch, self.now);
+                    self.emit(out);
+                }
+                self.republish(user);
+            }
             Err(Fault::Resync) | Err(Fault::Library) => {
                 self.resets += 1;
                 self.republish(user);
             }
         }
+    }
+
+    fn accuse(&mut self, user: u64) -> Vec<Outgoing> {
+        let group_id = self.room.group_id().expect("a group");
+        let epoch = self.room.epoch().expect("an epoch");
+        let out = self.room.report(&self.ds, user, &group_id, epoch, self.now);
+        self.emit(out.clone());
+        self.republish(user);
+        out
     }
 
     fn assert_converged(&self, expected: &[u64]) {
@@ -839,124 +928,9 @@ fn a_welcome_into_a_group_with_another_external_sender_is_refused() {
         .last()
         .cloned()
         .expect("welcome for the victim");
-    assert_eq!(victim.welcome(&welcome), Err(Fault::Resync));
+    let tag = rogue.tags.last().cloned().expect("tag for the victim");
+    assert_eq!(victim.welcome(&welcome, &tag), Err(Fault::Resync));
     assert_eq!(victim.epoch(), None);
-}
-
-struct Forger {
-    user: u64,
-    provider: openmls_rust_crypto::OpenMlsRustCrypto,
-    signer: openmls_basic_credential::SignatureKeyPair,
-}
-
-impl Forger {
-    fn new(user: u64) -> Self {
-        use openmls_traits::OpenMlsProvider as _;
-        let provider = openmls_rust_crypto::OpenMlsRustCrypto::default();
-        let signer = openmls_basic_credential::SignatureKeyPair::new(
-            crate::CIPHERSUITE.signature_algorithm(),
-        )
-        .expect("signer");
-        signer.store(provider.storage()).expect("stored signer");
-        Self {
-            user,
-            provider,
-            signer,
-        }
-    }
-
-    fn credential(&self) -> openmls::prelude::CredentialWithKey {
-        openmls::prelude::CredentialWithKey {
-            credential: openmls::prelude::BasicCredential::new(
-                crate::identity_of(self.user).to_vec(),
-            )
-            .into(),
-            signature_key: self.signer.public().into(),
-        }
-    }
-
-    fn package(
-        &self,
-        shape: impl FnOnce(openmls::prelude::KeyPackageBuilder) -> openmls::prelude::KeyPackageBuilder,
-    ) -> Vec<u8> {
-        let bundle = shape(openmls::prelude::KeyPackage::builder())
-            .build(
-                crate::CIPHERSUITE,
-                &self.provider,
-                &self.signer,
-                self.credential(),
-            )
-            .expect("forged key package");
-        crate::serialize(&openmls::prelude::MlsMessageOut::from(
-            bundle.key_package().clone(),
-        ))
-        .expect("key package bytes")
-    }
-
-    fn sign(&self, label: &str, content: &[u8]) -> Vec<u8> {
-        use openmls_traits::signatures::Signer as _;
-        let label = format!("MLS 1.0 {label}");
-        let mut payload = varint(label.len());
-        payload.extend_from_slice(label.as_bytes());
-        payload.extend(varint(content.len()));
-        payload.extend_from_slice(content);
-        self.signer.sign(&payload).expect("signature")
-    }
-
-    fn with_keys(&self, init: Option<&[u8]>, encryption: Option<&[u8]>) -> Vec<u8> {
-        let bytes = self.package(|builder| builder);
-        let leaf_len = crate::key_package(&self.provider, &bytes)
-            .and_then(|package| crate::serialize(package.leaf_node()))
-            .expect("leaf bytes")
-            .len();
-        let leaf_at = 41;
-        let signed = |end: usize| {
-            assert_eq!(
-                &bytes[end - 66..end - 64],
-                &[0x40, 0x40],
-                "signature length"
-            );
-            end - 66
-        };
-        assert_eq!(bytes[8], 0x20, "init key length");
-        let mut content = bytes[leaf_at..signed(leaf_at + leaf_len)].to_vec();
-        assert_eq!(content[0], 0x20, "encryption key length");
-        if let Some(key) = encryption {
-            content[1..33].copy_from_slice(key);
-        }
-        let mut leaf = content.clone();
-        leaf.extend([0x40, 0x40]);
-        leaf.extend(self.sign("LeafNodeTBS", &content));
-        let mut tbs = bytes[4..9].to_vec();
-        match init {
-            Some(key) => tbs.extend_from_slice(key),
-            None => tbs.extend_from_slice(&bytes[9..41]),
-        }
-        tbs.extend(leaf);
-        tbs.extend_from_slice(&bytes[leaf_at + leaf_len..signed(bytes.len())]);
-        let mut forged = bytes[..4].to_vec();
-        forged.extend_from_slice(&tbs);
-        forged.extend([0x40, 0x40]);
-        forged.extend(self.sign("KeyPackageTBS", &tbs));
-        assert!(
-            crate::key_package(&self.provider, &forged).is_some(),
-            "the forged package still carries valid signatures"
-        );
-        forged
-    }
-}
-
-fn varint(length: usize) -> Vec<u8> {
-    if length < 0x40 {
-        vec![length as u8]
-    } else {
-        vec![0x40 | (length >> 8) as u8, (length & 0xff) as u8]
-    }
-}
-
-fn init_key_of(package: &[u8]) -> Vec<u8> {
-    assert_eq!(package[8], 0x20);
-    package[9..41].to_vec()
 }
 
 fn first_leaf_key(tree: &[u8]) -> Vec<u8> {
@@ -1326,8 +1300,9 @@ fn a_newcomer_joins_a_tree_holding_an_expired_member_leaf() {
     group
         .merge_pending_commit(&founder.provider)
         .expect("newcomer merged");
+    let tag = crate::serialize(group.confirmation_tag()).expect("tag bytes");
     newcomer
-        .welcome(&crate::serialize(&welcome).expect("welcome bytes"))
+        .welcome(&crate::serialize(&welcome).expect("welcome bytes"), &tag)
         .expect("the newcomer joins despite the expired leaf of user 2");
     assert_eq!(newcomer.epoch(), Some(2));
     assert_eq!(newcomer.members(), vec![1, 2, 3]);
@@ -1377,4 +1352,682 @@ fn key_packages_with_an_unusable_hpke_key_are_refused() {
     net.settle();
     assert_eq!(net.room.members(), vec![1, 3, 4]);
     assert_eq!(net.resets, 0);
+}
+
+fn committed_since(net: &Net, from: usize) -> Vec<u64> {
+    net.committers[from..].to_vec()
+}
+
+#[test]
+fn a_designee_whose_welcomes_two_newcomers_cannot_open_is_never_designated_again() {
+    let mut net = Net::new();
+    for user in [1, 2, 4] {
+        net.enter(user);
+        net.settle();
+    }
+    net.assert_converged(&[1, 2, 4]);
+    net.hostile.insert(1, Garble::Welcome);
+    net.enter(3);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 4]);
+    assert_eq!(net.reports.len(), 1, "{:?}", net.reports);
+    assert_eq!(net.reports[0].0, 3);
+    assert_eq!(net.committers.last(), Some(&2), "{:?}", net.committers);
+    assert!(net.room.excluded().is_empty());
+    net.leave(4);
+    net.settle();
+    net.assert_converged(&[1, 2, 3]);
+    assert_eq!(
+        net.committers.last(),
+        Some(&1),
+        "a single report never bars the most senior member from other batches"
+    );
+    net.enter(5);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 5]);
+    assert_eq!(net.reports.len(), 2, "{:?}", net.reports);
+    assert_eq!(net.room.excluded(), vec![1]);
+    let excluded_at = net.committers.len();
+    net.enter(6);
+    net.settle();
+    net.leave(2);
+    net.settle();
+    net.enter(7);
+    net.settle();
+    net.assert_converged(&[1, 3, 5, 6, 7]);
+    assert!(
+        !committed_since(&net, excluded_at).contains(&1),
+        "{:?}",
+        net.committers
+    );
+    assert_eq!(net.reports.len(), 2);
+    assert_eq!(net.resets, 2);
+}
+
+#[test]
+fn a_commit_no_member_can_process_gets_its_author_excluded_at_once() {
+    let mut net = Net::new();
+    for user in 1..=3 {
+        net.enter(user);
+        net.settle();
+    }
+    net.hostile.insert(1, Garble::Commit);
+    net.enter(4);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 4]);
+    let mut reporters: Vec<u64> = net.reports.iter().map(|(user, _)| *user).collect();
+    reporters.sort_unstable();
+    assert_eq!(reporters, vec![2, 3]);
+    assert_eq!(net.room.excluded(), vec![1]);
+    let excluded_at = net.committers.len();
+    net.enter(5);
+    net.settle();
+    net.leave(2);
+    net.settle();
+    net.assert_converged(&[1, 3, 4, 5]);
+    assert!(
+        !committed_since(&net, excluded_at).contains(&1),
+        "{:?}",
+        net.committers
+    );
+    assert_eq!(net.reports.len(), 2);
+}
+
+#[test]
+fn a_lone_false_reporter_never_gets_an_honest_designee_excluded() {
+    let mut net = Net::new();
+    for user in 1..=3 {
+        net.enter(user);
+        net.settle();
+    }
+    net.assert_converged(&[1, 2, 3]);
+    assert!(net.accuse(3).is_empty());
+    net.settle();
+    net.assert_converged(&[1, 2, 3]);
+    assert_eq!(net.committers.last(), Some(&2));
+    net.enter(4);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 4]);
+    assert_eq!(
+        net.committers.last(),
+        Some(&1),
+        "the honest designee is designated again"
+    );
+    net.accuse(3);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 4]);
+    assert_eq!(net.committers.last(), Some(&2));
+    assert!(net.room.excluded().is_empty());
+    net.accuse(3);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 4]);
+    assert_eq!(
+        net.committers.last(),
+        Some(&1),
+        "a reporter who also accuses the replacement no longer counts"
+    );
+    for _ in 0..3 {
+        net.accuse(3);
+        net.settle();
+        net.assert_converged(&[1, 2, 3, 4]);
+        assert_eq!(net.committers.last(), Some(&1));
+    }
+    assert!(net.room.excluded().is_empty());
+    net.leave(3);
+    net.settle();
+    net.enter(5);
+    net.settle();
+    net.assert_converged(&[1, 2, 4, 5]);
+    assert_eq!(net.committers.last(), Some(&1));
+    assert!(net.room.excluded().is_empty());
+}
+
+#[test]
+fn failure_reports_count_once_and_only_from_recipients_within_the_window() {
+    let mut net = Net::new();
+    for user in 1..=3 {
+        net.enter(user);
+        net.settle();
+    }
+    let group_id = net.room.group_id().expect("group");
+    let refused = |out: &[Outgoing]| {
+        matches!(
+            out,
+            [Outgoing {
+                event: Event::Rejected {
+                    submission: Submission::Failure,
+                    reason: Reason::Invalid,
+                    ..
+                },
+                ..
+            }]
+        )
+    };
+    let own = net.room.report(&net.ds, 1, &group_id, 2, net.now);
+    assert!(refused(&own), "{own:?}");
+    let unknown = net.room.report(&net.ds, 2, &group_id, 99, net.now);
+    assert!(refused(&unknown), "{unknown:?}");
+    let other_group = net.room.report(&net.ds, 2, &[9; 16], 2, net.now);
+    assert!(refused(&other_group), "{other_group:?}");
+    net.enter(4);
+    net.settle();
+    let stranger = net.room.report(&net.ds, 4, &group_id, 2, net.now);
+    assert!(refused(&stranger), "{stranger:?}");
+    assert!(net
+        .room
+        .report(&net.ds, 2, &group_id, 3, net.now)
+        .is_empty());
+    assert!(net
+        .room
+        .report(&net.ds, 2, &group_id, 3, net.now)
+        .is_empty());
+    assert!(net.room.excluded().is_empty(), "one reporter counts once");
+    net.advance(REPORT_WINDOW + Duration::from_secs(1));
+    let late = net.room.report(&net.ds, 3, &group_id, 3, net.now);
+    assert!(refused(&late), "{late:?}");
+    assert!(net.room.excluded().is_empty());
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 4]);
+}
+
+struct Skewed {
+    inner: openmls_rust_crypto::RustCrypto,
+    mask: std::sync::atomic::AtomicU32,
+    calls: std::sync::atomic::AtomicU32,
+}
+
+impl openmls_traits::crypto::OpenMlsCrypto for Skewed {
+    fn supports(
+        &self,
+        ciphersuite: openmls_traits::types::Ciphersuite,
+    ) -> Result<(), openmls_traits::types::CryptoError> {
+        self.inner.supports(ciphersuite)
+    }
+
+    fn supported_ciphersuites(&self) -> Vec<openmls_traits::types::Ciphersuite> {
+        self.inner.supported_ciphersuites()
+    }
+
+    fn hkdf_extract(
+        &self,
+        hash_type: openmls_traits::types::HashType,
+        salt: &[u8],
+        ikm: &[u8],
+    ) -> Result<openmls::prelude::tls_codec::SecretVLBytes, openmls_traits::types::CryptoError>
+    {
+        self.inner.hkdf_extract(hash_type, salt, ikm)
+    }
+
+    fn hmac(
+        &self,
+        hash_type: openmls_traits::types::HashType,
+        key: &[u8],
+        message: &[u8],
+    ) -> Result<openmls::prelude::tls_codec::SecretVLBytes, openmls_traits::types::CryptoError>
+    {
+        self.inner.hmac(hash_type, key, message)
+    }
+
+    fn hkdf_expand(
+        &self,
+        hash_type: openmls_traits::types::HashType,
+        prk: &[u8],
+        info: &[u8],
+        okm_len: usize,
+    ) -> Result<openmls::prelude::tls_codec::SecretVLBytes, openmls_traits::types::CryptoError>
+    {
+        self.inner.hkdf_expand(hash_type, prk, info, okm_len)
+    }
+
+    fn hash(
+        &self,
+        hash_type: openmls_traits::types::HashType,
+        data: &[u8],
+    ) -> Result<Vec<u8>, openmls_traits::types::CryptoError> {
+        self.inner.hash(hash_type, data)
+    }
+
+    fn aead_encrypt(
+        &self,
+        alg: openmls_traits::types::AeadType,
+        key: &[u8],
+        data: &[u8],
+        nonce: &[u8],
+        aad: &[u8],
+    ) -> Result<Vec<u8>, openmls_traits::types::CryptoError> {
+        self.inner.aead_encrypt(alg, key, data, nonce, aad)
+    }
+
+    fn aead_decrypt(
+        &self,
+        alg: openmls_traits::types::AeadType,
+        key: &[u8],
+        ct_tag: &[u8],
+        nonce: &[u8],
+        aad: &[u8],
+    ) -> Result<Vec<u8>, openmls_traits::types::CryptoError> {
+        self.inner.aead_decrypt(alg, key, ct_tag, nonce, aad)
+    }
+
+    fn signature_key_gen(
+        &self,
+        alg: openmls_traits::types::SignatureScheme,
+    ) -> Result<(Vec<u8>, Vec<u8>), openmls_traits::types::CryptoError> {
+        self.inner.signature_key_gen(alg)
+    }
+
+    fn verify_signature(
+        &self,
+        alg: openmls_traits::types::SignatureScheme,
+        data: &[u8],
+        pk: &[u8],
+        signature: &[u8],
+    ) -> Result<(), openmls_traits::types::CryptoError> {
+        self.inner.verify_signature(alg, data, pk, signature)
+    }
+
+    fn sign(
+        &self,
+        alg: openmls_traits::types::SignatureScheme,
+        data: &[u8],
+        key: &[u8],
+    ) -> Result<Vec<u8>, openmls_traits::types::CryptoError> {
+        self.inner.sign(alg, data, key)
+    }
+
+    fn hpke_seal(
+        &self,
+        config: openmls_traits::types::HpkeConfig,
+        pk_r: &[u8],
+        info: &[u8],
+        aad: &[u8],
+        ptxt: &[u8],
+    ) -> Result<openmls_traits::types::HpkeCiphertext, openmls_traits::types::CryptoError> {
+        self.inner.hpke_seal(config, pk_r, info, aad, ptxt)
+    }
+
+    fn hpke_open(
+        &self,
+        config: openmls_traits::types::HpkeConfig,
+        input: &openmls_traits::types::HpkeCiphertext,
+        sk_r: &[u8],
+        info: &[u8],
+        aad: &[u8],
+    ) -> Result<Vec<u8>, openmls_traits::types::CryptoError> {
+        self.inner.hpke_open(config, input, sk_r, info, aad)
+    }
+
+    fn hpke_setup_sender_and_export(
+        &self,
+        config: openmls_traits::types::HpkeConfig,
+        pk_r: &[u8],
+        info: &[u8],
+        exporter_context: &[u8],
+        exporter_length: usize,
+    ) -> Result<
+        (
+            openmls_traits::types::KemOutput,
+            openmls_traits::types::ExporterSecret,
+        ),
+        openmls_traits::types::CryptoError,
+    > {
+        self.inner.hpke_setup_sender_and_export(
+            config,
+            pk_r,
+            info,
+            exporter_context,
+            exporter_length,
+        )
+    }
+
+    fn hpke_setup_receiver_and_export(
+        &self,
+        config: openmls_traits::types::HpkeConfig,
+        enc: &[u8],
+        sk_r: &[u8],
+        info: &[u8],
+        exporter_context: &[u8],
+        exporter_length: usize,
+    ) -> Result<openmls_traits::types::ExporterSecret, openmls_traits::types::CryptoError> {
+        self.inner.hpke_setup_receiver_and_export(
+            config,
+            enc,
+            sk_r,
+            info,
+            exporter_context,
+            exporter_length,
+        )
+    }
+
+    fn derive_hpke_keypair(
+        &self,
+        config: openmls_traits::types::HpkeConfig,
+        ikm: &[u8],
+    ) -> Result<openmls_traits::types::HpkeKeyPair, openmls_traits::types::CryptoError> {
+        let mut pair = self.inner.derive_hpke_keypair(config, ikm)?;
+        let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mask = self.mask.load(std::sync::atomic::Ordering::SeqCst);
+        if call < 32 && mask & (1 << call) != 0 {
+            pair.public = if call.is_multiple_of(2) {
+                crate::forge::low_order_point().to_vec()
+            } else {
+                vec![0; 32]
+            };
+        }
+        Ok(pair)
+    }
+}
+
+struct Poisoned {
+    user: u64,
+    crypto: Skewed,
+    storage: openmls_rust_crypto::MemoryStorage,
+    signer: openmls_basic_credential::SignatureKeyPair,
+}
+
+impl openmls_traits::OpenMlsProvider for Poisoned {
+    type CryptoProvider = Skewed;
+    type RandProvider = openmls_rust_crypto::RustCrypto;
+    type StorageProvider = openmls_rust_crypto::MemoryStorage;
+
+    fn storage(&self) -> &Self::StorageProvider {
+        &self.storage
+    }
+
+    fn crypto(&self) -> &Self::CryptoProvider {
+        &self.crypto
+    }
+
+    fn rand(&self) -> &Self::RandProvider {
+        &self.crypto.inner
+    }
+}
+
+impl Poisoned {
+    fn new(user: u64) -> Self {
+        let signer = openmls_basic_credential::SignatureKeyPair::new(
+            crate::CIPHERSUITE.signature_algorithm(),
+        )
+        .expect("signer");
+        let provider = Self {
+            user,
+            crypto: Skewed {
+                inner: openmls_rust_crypto::RustCrypto::default(),
+                mask: std::sync::atomic::AtomicU32::new(0),
+                calls: std::sync::atomic::AtomicU32::new(0),
+            },
+            storage: openmls_rust_crypto::MemoryStorage::default(),
+            signer,
+        };
+        provider
+            .signer
+            .store(openmls_traits::OpenMlsProvider::storage(&provider))
+            .expect("stored signer");
+        provider
+    }
+
+    fn poison(&self, mask: u32) {
+        self.crypto
+            .calls
+            .store(0, std::sync::atomic::Ordering::SeqCst);
+        self.crypto
+            .mask
+            .store(mask, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn credential(&self) -> openmls::prelude::CredentialWithKey {
+        openmls::prelude::CredentialWithKey {
+            credential: openmls::prelude::BasicCredential::new(
+                crate::identity_of(self.user).to_vec(),
+            )
+            .into(),
+            signature_key: self.signer.public().into(),
+        }
+    }
+
+    fn package(&self) -> Vec<u8> {
+        let bundle = openmls::prelude::KeyPackage::builder()
+            .build(crate::CIPHERSUITE, self, &self.signer, self.credential())
+            .expect("key package");
+        crate::serialize(&openmls::prelude::MlsMessageOut::from(
+            bundle.key_package().clone(),
+        ))
+        .expect("key package bytes")
+    }
+
+    fn found(
+        &self,
+        ds: &Delivery,
+        group_id: &[u8],
+    ) -> (openmls::prelude::MlsGroup, Vec<u8>, Vec<u8>) {
+        use openmls::prelude::{
+            Extension, Extensions, ExternalSender, GroupId, MlsGroup, MlsGroupCreateConfig,
+        };
+        let sender = ExternalSender::new(
+            ds.signature_key().to_vec().into(),
+            crate::server_credential(),
+        );
+        let config = MlsGroupCreateConfig::builder()
+            .ciphersuite(crate::CIPHERSUITE)
+            .wire_format_policy(crate::wire_policy())
+            .use_ratchet_tree_extension(true)
+            .with_group_context_extensions(
+                Extensions::single(Extension::ExternalSenders(vec![sender]))
+                    .expect("group extensions"),
+            )
+            .build();
+        let group = MlsGroup::new_with_group_id(
+            self,
+            &self.signer,
+            &config,
+            GroupId::from_slice(group_id),
+            self.credential(),
+        )
+        .expect("group");
+        let info = group
+            .export_group_info(&self.crypto, &self.signer, false)
+            .expect("group info");
+        let info = crate::serialize(&info).expect("info bytes");
+        let tree = crate::serialize(&group.export_ratchet_tree()).expect("tree bytes");
+        (group, info, tree)
+    }
+}
+
+fn create_event(out: &[Outgoing], user: u64) -> Vec<u8> {
+    out.iter()
+        .find_map(|outgoing| match &outgoing.event {
+            Event::Create { group_id } if outgoing.user == user => Some(group_id.clone()),
+            _ => None,
+        })
+        .expect("the founder is asked to create the group")
+}
+
+#[test]
+fn a_founder_leaf_with_an_unusable_encryption_key_is_refused() {
+    let net = Net::new();
+    let mut room = Room::new(CHANNEL);
+    let founder = Poisoned::new(1);
+    let out = room.publish(&net.ds, 1, net.now, &founder.package(), net.now);
+    let group_id = create_event(&out, 1);
+    founder.poison(u32::MAX);
+    let (_, info, tree) = founder.found(&net.ds, &group_id);
+    let refused = room.found(&net.ds, 1, &group_id, &info, &tree, net.now);
+    assert!(
+        matches!(
+            refused[..],
+            [Outgoing {
+                event: Event::Rejected {
+                    submission: Submission::GroupInfo,
+                    reason: Reason::Invalid,
+                    ..
+                },
+                ..
+            }]
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(room.epoch(), None);
+}
+
+fn poisoned_commit(mask: u32) -> Net {
+    use openmls::prelude::ProcessedMessageContent;
+    let mut net = Net::new();
+    let founder = Poisoned::new(1);
+    net.now += Duration::from_millis(1);
+    net.present.push((1, net.now));
+    let out = net
+        .room
+        .publish(&net.ds, 1, net.now, &founder.package(), net.now);
+    let group_id = create_event(&out, 1);
+    let (mut group, info, tree) = founder.found(&net.ds, &group_id);
+    let founded = net.room.found(&net.ds, 1, &group_id, &info, &tree, net.now);
+    assert!(founded.is_empty(), "{founded:?}");
+    net.enter(2);
+    let proposals = net
+        .queue
+        .iter()
+        .find_map(|(outgoing, _)| match &outgoing.event {
+            Event::Proposals { proposals, .. } if outgoing.user == 1 => Some(proposals.clone()),
+            _ => None,
+        })
+        .expect("a batch for the founder");
+    for bytes in &proposals {
+        let processed = group
+            .process_message(&founder, crate::protocol(bytes).expect("proposal"))
+            .expect("processed proposal");
+        let ProcessedMessageContent::ProposalMessage(proposal) = processed.into_content() else {
+            panic!("a proposal");
+        };
+        group
+            .store_pending_proposal(&founder.storage, *proposal)
+            .expect("stored proposal");
+    }
+    founder.poison(mask);
+    let (commit, welcome, _) = group
+        .commit_builder()
+        .consume_proposal_store(true)
+        .force_self_update(true)
+        .load_psks(&founder.storage)
+        .expect("psks")
+        .build(
+            &founder.crypto.inner,
+            &founder.crypto,
+            &founder.signer,
+            |_| true,
+        )
+        .expect("built commit")
+        .stage_commit(&founder)
+        .expect("staged commit")
+        .into_messages();
+    let commit = crate::serialize(&commit).expect("commit bytes");
+    let welcome = welcome.map(|welcome| crate::serialize(&welcome).expect("welcome bytes"));
+    let verdict = net
+        .room
+        .commit(&net.ds, 1, 0, &commit, welcome.as_deref(), net.now);
+    let accepted = verdict
+        .iter()
+        .any(|outgoing| matches!(outgoing.event, Event::Commit { .. }));
+    assert_eq!(accepted, mask == 0, "mask {mask:#b}: {verdict:?}");
+    net.emit(verdict);
+    net
+}
+
+#[test]
+fn a_commit_whose_update_path_holds_an_unusable_key_is_refused_and_its_author_excluded() {
+    poisoned_commit(0);
+    for mask in [0b01, 0b10, 0b11] {
+        let mut net = poisoned_commit(mask);
+        assert_eq!(net.room.epoch(), Some(0), "mask {mask:#b}");
+        assert_eq!(net.room.excluded(), vec![1], "mask {mask:#b}");
+        net.settle();
+        net.advance(COMMIT_TIMEOUT);
+        net.settle();
+        net.republish(1);
+        net.settle();
+        net.assert_converged(&[1, 2]);
+        assert_eq!(net.committers, vec![1, 2], "mask {mask:#b}");
+        net.enter(3);
+        net.settle();
+        net.assert_converged(&[1, 2, 3]);
+        assert_eq!(net.committers.last(), Some(&2));
+    }
+}
+
+#[test]
+fn a_key_package_valid_from_within_the_clock_margin_is_refused_and_one_from_before_is_kept() {
+    use openmls::prelude::Lifetime;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock after the epoch")
+        .as_secs();
+    let margin = crate::KEY_PACKAGE_CLOCK_MARGIN.as_secs();
+    let not_after = now + 60 * 24 * 60 * 60;
+    refused_at_publication(|builder| {
+        builder.key_package_lifetime(Lifetime::init(now - margin + 60, not_after))
+    });
+    let mut net = Net::new();
+    net.enter(1);
+    net.settle();
+    net.now += Duration::from_millis(1);
+    net.present.push((2, net.now));
+    let forger = Forger::new(2);
+    let kept = forger.package(|builder| {
+        builder.key_package_lifetime(Lifetime::init(now - margin - 60, not_after))
+    });
+    let out = net.room.publish(&net.ds, 2, net.now, &kept, net.now);
+    assert!(
+        matches!(out[0].event, Event::ExternalSender { .. }),
+        "{out:?}"
+    );
+    assert!(net.room.has(2));
+    assert!(
+        Lifetime::init(now - margin - 60, not_after)
+            .validate_with_time(std::time::UNIX_EPOCH + Duration::from_secs(now - margin + 1))
+            .is_ok(),
+        "a member whose clock lags the server by the margin accepts the kept package"
+    );
+}
+
+#[test]
+fn only_commit_failures_the_committer_caused_are_reported() {
+    use openmls::prelude::{
+        ApplyUpdatePathError, ProcessMessageError, ProposalValidationError, StageCommitError,
+        ValidationError,
+    };
+    use openmls::treesync::errors::{LeafNodeValidationError, LifetimeError};
+    let lifetime = |error: LifetimeError| {
+        ProcessMessageError::<()>::InvalidCommit(StageCommitError::ProposalValidationError(
+            ProposalValidationError::LeafNodeValidation(LeafNodeValidationError::Lifetime(error)),
+        ))
+    };
+    let committer_faults = [
+        ProcessMessageError::<()>::ValidationError(ValidationError::InvalidMembershipTag),
+        ProcessMessageError::InvalidCommit(StageCommitError::ConfirmationTagMismatch),
+        ProcessMessageError::InvalidCommit(StageCommitError::UpdatePathError(
+            ApplyUpdatePathError::UnableToDecrypt,
+        )),
+        ProcessMessageError::InvalidCommit(StageCommitError::UpdatePathError(
+            ApplyUpdatePathError::PathMismatch,
+        )),
+    ];
+    for error in &committer_faults {
+        assert_eq!(crate::client::blame(error), Fault::Corrupt, "{error:?}");
+    }
+    let local_faults = [
+        lifetime(LifetimeError::NotValidYet {
+            not_before: 2,
+            now: 1,
+        }),
+        lifetime(LifetimeError::Expired {
+            not_after: 1,
+            now: 2,
+        }),
+        ProcessMessageError::InvalidCommit(StageCommitError::EpochMismatch),
+        ProcessMessageError::InvalidCommit(StageCommitError::MissingDecryptionKey),
+        ProcessMessageError::ValidationError(ValidationError::WrongEpoch),
+        ProcessMessageError::ValidationError(ValidationError::InvalidSignature),
+    ];
+    for error in &local_faults {
+        assert_eq!(crate::client::blame(error), Fault::Resync, "{error:?}");
+    }
 }

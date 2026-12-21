@@ -791,6 +791,7 @@ async fn on_frame(
         Opcode::VOICE_MLS_KEY_PACKAGE,
         Opcode::VOICE_MLS_COMMIT,
         Opcode::VOICE_MLS_GROUP_INFO,
+        Opcode::VOICE_MLS_FAILURE,
     ];
     if bot && frame.op == Opcode::VOICE_STATE_UPDATE {
         if let Some(user_id) = authenticated {
@@ -912,6 +913,10 @@ async fn on_frame(
         }
         (Opcode::VOICE_MLS_GROUP_INFO, Some(user_id)) => {
             super::voice_mls::group_info(state, user_id, frame.d);
+            Flow::Continue
+        }
+        (Opcode::VOICE_MLS_FAILURE, Some(user_id)) => {
+            super::voice_mls::failure(state, user_id, frame.d);
             Flow::Continue
         }
         _ => Flow::Continue,

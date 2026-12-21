@@ -1,5 +1,7 @@
 mod client;
 mod delivery;
+#[cfg(any(test, feature = "forge"))]
+pub mod forge;
 
 #[cfg(test)]
 mod tests;
@@ -24,7 +26,10 @@ pub const GROUP_MEMBERS_MAX: usize = 64;
 pub const GROUP_ID_BYTES: usize = 16;
 pub const COMMIT_TIMEOUT: Duration = Duration::from_secs(5);
 pub const KEY_PACKAGE_MIN_REMAINING: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-pub const KEY_PACKAGE_CLOCK_MARGIN: Duration = Duration::from_secs(5 * 60);
+pub const KEY_PACKAGE_CLOCK_MARGIN: Duration = Duration::from_secs(30 * 60);
+pub const REPORT_WINDOW: Duration = Duration::from_secs(60);
+pub const REPORT_HISTORY: usize = 32;
+pub const EXCLUSION_REPORTERS: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Fault {
@@ -34,6 +39,8 @@ pub enum Fault {
     Resync,
     #[error("the cryptographic library failed")]
     Library,
+    #[error("the commit or welcome cannot be processed and is reported to the server")]
+    Corrupt,
 }
 
 pub fn identity_of(user: u64) -> [u8; 8] {

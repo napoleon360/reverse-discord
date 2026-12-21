@@ -94,6 +94,20 @@ pub struct DecodedGroupInfo {
     pub ratchet_tree: Vec<u8>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VoiceMlsFailureRequest {
+    pub group_id: String,
+    pub epoch: u64,
+}
+
+impl VoiceMlsFailureRequest {
+    pub fn decoded(&self) -> Option<Vec<u8>> {
+        decode_bounded(&self.group_id, MLS_GROUP_ID_BYTES)
+            .filter(|group_id| group_id.len() == MLS_GROUP_ID_BYTES)
+    }
+}
+
 impl VoiceMlsGroupInfoRequest {
     pub fn decoded(&self) -> Option<DecodedGroupInfo> {
         let group_id = decode_bounded(&self.group_id, MLS_GROUP_ID_BYTES)?;
@@ -150,6 +164,7 @@ pub struct VoiceMlsWelcome {
     pub group_id: String,
     pub epoch: u64,
     pub welcome: String,
+    pub confirmation_tag: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -222,6 +237,37 @@ mod tests {
         })
         .expect("json");
         assert!(wire.get("welcome").is_none());
+    }
+
+    #[test]
+    fn failure_reports_carry_a_whole_group_id_and_nothing_else() {
+        let parse = |value: serde_json::Value| {
+            serde_json::from_value::<VoiceMlsFailureRequest>(value)
+                .ok()
+                .and_then(|request| request.decoded())
+        };
+        let group_id = encode(&[5_u8; MLS_GROUP_ID_BYTES]);
+        assert_eq!(
+            parse(serde_json::json!({ "group_id": group_id, "epoch": 4 })),
+            Some(vec![5_u8; MLS_GROUP_ID_BYTES])
+        );
+        assert_eq!(
+            parse(serde_json::json!({ "group_id": encode(&[5_u8; 15]), "epoch": 4 })),
+            None
+        );
+        assert_eq!(
+            parse(serde_json::json!({ "group_id": encode(&[5_u8; 17]), "epoch": 4 })),
+            None
+        );
+        assert_eq!(
+            parse(serde_json::json!({ "group_id": group_id, "epoch": 4, "commit": "AAAA" })),
+            None
+        );
+        assert_eq!(parse(serde_json::json!({ "group_id": group_id })), None);
+        assert_eq!(
+            parse(serde_json::json!({ "group_id": group_id, "epoch": -1 })),
+            None
+        );
     }
 
     #[test]

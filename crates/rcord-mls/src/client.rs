@@ -1,10 +1,11 @@
 use std::collections::BTreeSet;
 
 use openmls::prelude::{
-    BasicCredential, CredentialWithKey, Extension, Extensions, ExternalSender, GroupId, KeyPackage,
-    LeafNodeIndex, MlsGroup, MlsGroupCreateConfig, MlsMessageBodyIn, MlsMessageOut,
-    ProcessedMessageContent, Proposal, ProposalOrRefType, QueuedProposal, Sender,
-    SenderExtensionIndex, StagedWelcome, WelcomeError,
+    ApplyUpdatePathError, BasicCredential, CredentialWithKey, Extension, Extensions,
+    ExternalSender, GroupId, KeyPackage, LeafNodeIndex, MlsGroup, MlsGroupCreateConfig,
+    MlsMessageBodyIn, MlsMessageOut, ProcessMessageError, ProcessedMessageContent, Proposal,
+    ProposalOrRefType, QueuedProposal, Sender, SenderExtensionIndex, StageCommitError,
+    StagedWelcome, ValidationError, WelcomeError,
 };
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::OpenMlsRustCrypto;
@@ -198,26 +199,29 @@ impl Session {
         Ok(founded)
     }
 
-    pub fn welcome(&mut self, bytes: &[u8]) -> Result<(), Fault> {
-        let MlsMessageBodyIn::Welcome(welcome) = message(bytes).ok_or(Fault::Resync)?.extract()
+    pub fn welcome(&mut self, bytes: &[u8], confirmation_tag: &[u8]) -> Result<(), Fault> {
+        let external = self.external.clone().ok_or(Fault::Resync)?;
+        let MlsMessageBodyIn::Welcome(welcome) = message(bytes).ok_or(Fault::Corrupt)?.extract()
         else {
-            return Err(Fault::Resync);
+            return Err(Fault::Corrupt);
         };
         if welcome.ciphersuite() != CIPHERSUITE {
-            return Err(Fault::Resync);
+            return Err(Fault::Corrupt);
         }
-        let external = self.external.clone().ok_or(Fault::Resync)?;
         let staged =
             match StagedWelcome::build_from_welcome(&self.provider, &join_config(), welcome)
                 .and_then(|join| join.skip_lifetime_validation().build())
             {
                 Ok(staged) => staged,
                 Err(WelcomeError::NoMatchingKeyPackage) => return Err(Fault::Ignored),
-                Err(_) => return Err(Fault::Resync),
+                Err(_) => return Err(Fault::Corrupt),
             };
         let group = staged
             .into_group(&self.provider)
-            .map_err(|_| Fault::Resync)?;
+            .map_err(|_| Fault::Corrupt)?;
+        if serialize(group.confirmation_tag()).as_deref() != Some(confirmation_tag) {
+            return Err(Fault::Corrupt);
+        }
         if group.extensions().external_senders() != Some(&vec![external]) {
             return Err(Fault::Resync);
         }
@@ -315,7 +319,7 @@ impl Session {
         let incoming = protocol(bytes).ok_or(Fault::Resync)?;
         let processed = group
             .process_message(&self.provider, incoming)
-            .map_err(|_| Fault::Resync)?;
+            .map_err(|error| blame(&error))?;
         if !matches!(processed.sender(), Sender::Member(_)) {
             return Err(Fault::Resync);
         }
@@ -412,5 +416,18 @@ impl Session {
                 .map_err(|_| Fault::Library)?;
         }
         Ok(())
+    }
+}
+
+pub(crate) fn blame<E>(error: &ProcessMessageError<E>) -> Fault {
+    match error {
+        ProcessMessageError::ValidationError(ValidationError::InvalidMembershipTag)
+        | ProcessMessageError::InvalidCommit(
+            StageCommitError::ConfirmationTagMismatch
+            | StageCommitError::UpdatePathError(
+                ApplyUpdatePathError::UnableToDecrypt | ApplyUpdatePathError::PathMismatch,
+            ),
+        ) => Fault::Corrupt,
+        _ => Fault::Resync,
     }
 }

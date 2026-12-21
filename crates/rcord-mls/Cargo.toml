@@ -6,6 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 description = "MLS group key agreement for rcord voice rooms: the client session and the delivery service that orders proposals and commits."
 
+[features]
+forge = []
+
 [dependencies]
 openmls = "0.9.2"
 openmls_basic_credential = "0.6.0"

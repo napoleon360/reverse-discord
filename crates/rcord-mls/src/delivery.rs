@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use openmls::ciphersuite::hash_ref::ProposalRef;
@@ -9,7 +9,7 @@ use openmls::prelude::{
     ProposalStore, ProtocolVersion, PublicGroup, RatchetTreeIn, Sender, SenderExtensionIndex,
     VerifiableCiphersuite,
 };
-use openmls::treesync::LeafNodeSource;
+use openmls::treesync::{LeafNodeSource, Node};
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::OpenMlsRustCrypto;
 use openmls_traits::crypto::OpenMlsCrypto as _;
@@ -18,7 +18,8 @@ use openmls_traits::OpenMlsProvider as _;
 
 use crate::{
     key_package, message, protocol, serialize, server_credential, user_of, Fault, CIPHERSUITE,
-    COMMIT_TIMEOUT, GROUP_MEMBERS_MAX, KEY_PACKAGE_CLOCK_MARGIN, KEY_PACKAGE_MIN_REMAINING,
+    COMMIT_TIMEOUT, EXCLUSION_REPORTERS, GROUP_MEMBERS_MAX, KEY_PACKAGE_CLOCK_MARGIN,
+    KEY_PACKAGE_MIN_REMAINING, REPORT_HISTORY, REPORT_WINDOW,
 };
 
 pub struct Delivery {
@@ -71,6 +72,7 @@ pub enum Submission {
     KeyPackage,
     Commit,
     GroupInfo,
+    Failure,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,6 +133,7 @@ pub enum Event {
         group_id: Vec<u8>,
         epoch: u64,
         welcome: Vec<u8>,
+        confirmation_tag: Vec<u8>,
     },
     Rejected {
         submission: Submission,
@@ -178,6 +181,20 @@ struct Active {
     batch: Option<Batch>,
 }
 
+struct Delivered {
+    group_id: Vec<u8>,
+    epoch: u64,
+    committer: u64,
+    recipients: BTreeSet<u64>,
+    reported: BTreeSet<u64>,
+    at: Instant,
+}
+
+enum Staged {
+    Accepted(Box<Active>),
+    Unusable,
+}
+
 enum Phase {
     Idle,
     Founding(Founding),
@@ -190,6 +207,11 @@ pub struct Room {
     provider: OpenMlsRustCrypto,
     participants: BTreeMap<u64, Participant>,
     phase: Phase,
+    delivered: VecDeque<Delivered>,
+    accusations: BTreeMap<u64, u64>,
+    accusers: BTreeMap<u64, BTreeSet<u64>>,
+    excluded: BTreeSet<u64>,
+    discredited: BTreeSet<u64>,
 }
 
 fn rejection(
@@ -218,6 +240,11 @@ impl Room {
             provider: OpenMlsRustCrypto::default(),
             participants: BTreeMap::new(),
             phase: Phase::Idle,
+            delivered: VecDeque::new(),
+            accusations: BTreeMap::new(),
+            accusers: BTreeMap::new(),
+            excluded: BTreeSet::new(),
+            discredited: BTreeSet::new(),
         }
     }
 
@@ -269,6 +296,10 @@ impl Room {
             Phase::Active(active) => active.batch.as_ref().map(|batch| batch.committer.0),
             _ => None,
         }
+    }
+
+    pub fn excluded(&self) -> Vec<u64> {
+        self.excluded.iter().copied().collect()
     }
 
     pub fn publish(
@@ -407,6 +438,12 @@ impl Room {
     ) -> Vec<Outgoing> {
         let key = self.participants.get(&user).map(|known| known.key.clone());
         let recipients = self.current_members();
+        let barred = match &self.phase {
+            Phase::Active(active) => active.batch.as_ref().is_some_and(|batch| {
+                batch.committer.0 != user && !self.allowed(user, &batch.added)
+            }),
+            _ => false,
+        };
         let Phase::Active(active) = &mut self.phase else {
             return rejection(user, key, Submission::Commit, Reason::NoGroup, None);
         };
@@ -429,32 +466,54 @@ impl Room {
                 Some(current),
             );
         };
-        let designated = key.as_ref().is_some_and(|sender_key| {
-            batch
-                .designated
-                .iter()
-                .any(|(member, member_key)| *member == user && member_key == sender_key)
-        });
+        let designated = !barred
+            && key.as_ref().is_some_and(|sender_key| {
+                batch
+                    .designated
+                    .iter()
+                    .any(|(member, member_key)| *member == user && member_key == sender_key)
+            });
         let verdict = match (&key, batch.epoch == current, designated) {
             (_, false, _) => Err(Reason::StaleEpoch),
             (Some(sender_key), true, true) => {
-                verify_commit(active, &batch, user, sender_key, commit, welcome)
+                stage(active, &batch, user, sender_key, commit, welcome)
             }
             _ => Err(Reason::NotDesignated),
         };
-        let merged = verdict.and_then(|staged| {
-            active
-                .group
-                .merge_commit(active.provider.storage(), staged)
-                .map_err(|_| Reason::Invalid)
-        });
-        if let Err(reason) = merged {
-            active.batch = Some(batch);
-            return rejection(user, key, Submission::Commit, reason, Some(current));
-        }
+        let trial = match verdict {
+            Ok(Staged::Accepted(trial)) => trial,
+            Ok(Staged::Unusable) => {
+                active.batch = Some(batch);
+                self.excluded.insert(user);
+                let mut out = rejection(
+                    user,
+                    key,
+                    Submission::Commit,
+                    Reason::Invalid,
+                    Some(current),
+                );
+                out.extend(self.redesignate(ds, now));
+                return out;
+            }
+            Err(reason) => {
+                active.batch = Some(batch);
+                return rejection(user, key, Submission::Commit, reason, Some(current));
+            }
+        };
+        let Active {
+            provider, group, ..
+        } = *trial;
+        active.provider = provider;
+        active.group = group;
+        let confirmation_tag = serialize(active.group.confirmation_tag()).unwrap_or_default();
         let added = batch.added;
         let group_id = active.group.group_id().as_slice().to_vec();
         let advanced = current + 1;
+        let mut reached: BTreeSet<u64> = recipients
+            .iter()
+            .map(|(member, _)| *member)
+            .filter(|member| *member != user)
+            .collect();
         let mut out: Vec<Outgoing> = recipients
             .into_iter()
             .map(|(member, member_key)| Outgoing {
@@ -475,6 +534,7 @@ impl Room {
                 if participant.reference != reference {
                     continue;
                 }
+                reached.insert(joined);
                 out.push(Outgoing {
                     user: joined,
                     to: Some(participant.key.clone()),
@@ -482,12 +542,53 @@ impl Room {
                         group_id: group_id.clone(),
                         epoch: advanced,
                         welcome: welcome.to_vec(),
+                        confirmation_tag: confirmation_tag.clone(),
                     },
                 });
             }
         }
+        self.delivered.push_back(Delivered {
+            group_id,
+            epoch: advanced,
+            committer: user,
+            recipients: reached,
+            reported: BTreeSet::new(),
+            at: now,
+        });
+        while self.delivered.len() > REPORT_HISTORY {
+            self.delivered.pop_front();
+        }
         out.extend(self.refresh(ds, now));
         out
+    }
+
+    pub fn report(
+        &mut self,
+        ds: &Delivery,
+        user: u64,
+        group_id: &[u8],
+        epoch: u64,
+        now: Instant,
+    ) -> Vec<Outgoing> {
+        let to = self.participants.get(&user).map(|known| known.key.clone());
+        self.delivered
+            .retain(|entry| now.saturating_duration_since(entry.at) <= REPORT_WINDOW);
+        let Some(entry) = self
+            .delivered
+            .iter_mut()
+            .find(|entry| entry.group_id == group_id && entry.epoch == epoch)
+        else {
+            return rejection(user, to, Submission::Failure, Reason::Invalid, None);
+        };
+        if entry.committer == user || !entry.recipients.contains(&user) {
+            return rejection(user, to, Submission::Failure, Reason::Invalid, None);
+        }
+        let accused = entry.committer;
+        if !entry.reported.insert(user) || self.discredited.contains(&user) {
+            return Vec::new();
+        }
+        self.accuse(user, accused);
+        self.redesignate(ds, now)
     }
 
     pub fn sync(
@@ -498,6 +599,8 @@ impl Room {
     ) -> Vec<Outgoing> {
         self.participants
             .retain(|user, _| present.iter().any(|(there, _)| there == user));
+        self.accusations
+            .retain(|reporter, _| present.iter().any(|(there, _)| there == reporter));
         for (user, order) in present {
             if let Some(participant) = self.participants.get_mut(user) {
                 participant.order = *order;
@@ -568,6 +671,65 @@ impl Room {
         out
     }
 
+    fn accuse(&mut self, reporter: u64, accused: u64) {
+        if let Some(previous) = self.accusations.get(&reporter).copied() {
+            let alone = self
+                .accusers
+                .get(&previous)
+                .is_some_and(|accusers| accusers.len() == 1);
+            if previous != accused && alone && !self.excluded.contains(&previous) {
+                self.accusers.remove(&previous);
+                self.accusations.remove(&reporter);
+                self.discredited.insert(reporter);
+                return;
+            }
+        }
+        self.accusations.insert(reporter, accused);
+        let accusers = self.accusers.entry(accused).or_default();
+        accusers.insert(reporter);
+        if accusers.len() >= EXCLUSION_REPORTERS {
+            self.excluded.insert(accused);
+        }
+    }
+
+    fn allowed(&self, member: u64, added: &[(u64, Vec<u8>)]) -> bool {
+        !self.excluded.contains(&member)
+            && !added
+                .iter()
+                .any(|(joiner, _)| self.accusations.get(joiner) == Some(&member))
+    }
+
+    fn designees(&self, added: &[(u64, Vec<u8>)]) -> Vec<(u64, Vec<u8>)> {
+        let fallback = self
+            .participants
+            .keys()
+            .all(|user| self.excluded.contains(user));
+        let (mut chosen, kept): (Vec<_>, Vec<_>) = self
+            .current_members()
+            .into_iter()
+            .filter(|(member, _)| fallback || !self.excluded.contains(member))
+            .partition(|(member, _)| self.allowed(*member, added));
+        chosen.extend(kept);
+        chosen
+    }
+
+    fn redesignate(&mut self, ds: &Delivery, now: Instant) -> Vec<Outgoing> {
+        let open = match &self.phase {
+            Phase::Active(active) => active.batch.as_ref().is_some_and(|batch| {
+                !self.allowed(batch.committer.0, &batch.added)
+                    && self.designees(&batch.added).iter().any(|member| {
+                        self.allowed(member.0, &batch.added) && !batch.designated.contains(member)
+                    })
+            }),
+            _ => false,
+        };
+        if open {
+            self.designate_next(ds, now)
+        } else {
+            Vec::new()
+        }
+    }
+
     fn in_tree(&self, key: &[u8]) -> bool {
         match &self.phase {
             Phase::Active(active) => active
@@ -633,7 +795,8 @@ impl Room {
         tried: Vec<Vec<u8>>,
         now: Instant,
     ) -> Vec<Outgoing> {
-        let candidates = self.ordered();
+        let mut candidates = self.ordered();
+        candidates.sort_by_key(|(user, _)| self.excluded.contains(user));
         let fresh = candidates
             .iter()
             .find(|(_, key)| !tried.contains(key))
@@ -697,13 +860,22 @@ impl Room {
 
     fn designate_next(&mut self, ds: &Delivery, now: Instant) -> Vec<Outgoing> {
         let members = self.current_members();
+        let added = match &self.phase {
+            Phase::Active(active) => active
+                .batch
+                .as_ref()
+                .map(|batch| batch.added.clone())
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let candidates = self.designees(&added);
         let Phase::Active(active) = &mut self.phase else {
             return Vec::new();
         };
         let Some(batch) = active.batch.as_mut() else {
             return Vec::new();
         };
-        let Some(next) = members
+        let Some(next) = candidates
             .iter()
             .find(|member| !batch.designated.contains(member))
             .cloned()
@@ -748,9 +920,6 @@ impl Room {
         if removed.is_empty() && joining.is_empty() {
             return Vec::new();
         }
-        let Some(committer) = members.first().cloned() else {
-            return self.abandon(ds, now);
-        };
         let packages: Vec<(u64, KeyPackage, Vec<u8>)> = joining
             .iter()
             .filter_map(|user| {
@@ -763,6 +932,13 @@ impl Room {
                 })
             })
             .collect();
+        let added: Vec<(u64, Vec<u8>)> = packages
+            .iter()
+            .map(|(user, _, reference)| (*user, reference.clone()))
+            .collect();
+        let Some(committer) = self.designees(&added).first().cloned() else {
+            return self.abandon(ds, now);
+        };
         let Phase::Active(active) = &mut self.phase else {
             return Vec::new();
         };
@@ -773,10 +949,7 @@ impl Room {
                     epoch,
                     messages,
                     references,
-                    added: packages
-                        .into_iter()
-                        .map(|(user, _, reference)| (user, reference))
-                        .collect(),
+                    added,
                     committer: committer.clone(),
                     designated: vec![committer],
                     deadline: now + COMMIT_TIMEOUT,
@@ -892,6 +1065,7 @@ fn open_group(
             user_of(&member.credential) == Some(user)
                 && member.signature_key == expected_key
                 && group.leaf(member.index).is_some_and(fit)
+                && seals(&provider, &member.encryption_key)
         })
         && extensions
             .iter()
@@ -942,14 +1116,66 @@ fn committable(package: &KeyPackage) -> bool {
     fit(package.leaf_node()) && package.extensions().iter().next().is_none()
 }
 
+fn seals(provider: &OpenMlsRustCrypto, key: &[u8]) -> bool {
+    provider
+        .crypto()
+        .hpke_seal(CIPHERSUITE.hpke_config(), key, &[], &[], &[])
+        .is_ok()
+}
+
 fn sealable(provider: &OpenMlsRustCrypto, package: &KeyPackage) -> bool {
-    keys_of(package).is_some_and(|keys| {
-        keys.iter().all(|key| {
-            provider
-                .crypto()
-                .hpke_seal(CIPHERSUITE.hpke_config(), key, &[], &[], &[])
-                .is_ok()
+    keys_of(package).is_some_and(|keys| keys.iter().all(|key| seals(provider, key)))
+}
+
+fn tree_keys(group: &PublicGroup) -> BTreeSet<Vec<u8>> {
+    group
+        .export_ratchet_tree()
+        .nodes()
+        .filter_map(|node| match node {
+            Node::LeafNode(leaf) => serialize(leaf.encryption_key()),
+            Node::ParentNode(parent) => serialize(&**parent),
         })
+        .filter_map(|bytes| VLBytes::tls_deserialize(&mut bytes.as_slice()).ok())
+        .map(|key| key.as_slice().to_vec())
+        .collect()
+}
+
+fn replica(active: &Active) -> Option<Active> {
+    let provider = OpenMlsRustCrypto::default();
+    let values = active.provider.storage().values.read().ok()?.clone();
+    *provider.storage().values.write().ok()? = values;
+    let group = PublicGroup::load(provider.storage(), active.group.group_id())
+        .ok()
+        .flatten()?;
+    Some(Active {
+        provider,
+        group,
+        batch: None,
+    })
+}
+
+fn stage(
+    active: &Active,
+    batch: &Batch,
+    user: u64,
+    sender_key: &[u8],
+    commit: &[u8],
+    welcome: Option<&[u8]>,
+) -> Result<Staged, Reason> {
+    let mut trial = replica(active).ok_or(Reason::Invalid)?;
+    let staged = verify_commit(&mut trial, batch, user, sender_key, commit, welcome)?;
+    trial
+        .group
+        .merge_commit(trial.provider.storage(), staged)
+        .map_err(|_| Reason::Invalid)?;
+    let before = tree_keys(&active.group);
+    let usable = tree_keys(&trial.group)
+        .difference(&before)
+        .all(|key| seals(&trial.provider, key));
+    Ok(if usable {
+        Staged::Accepted(Box::new(trial))
+    } else {
+        Staged::Unusable
     })
 }
 

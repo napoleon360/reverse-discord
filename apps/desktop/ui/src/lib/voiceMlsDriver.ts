@@ -1,6 +1,7 @@
 export const OP_KEY_PACKAGE = 17;
 export const OP_COMMIT = 18;
 export const OP_GROUP_INFO = 19;
+export const OP_FAILURE = 20;
 export const KEY_PACKAGE_BUDGET = 5;
 export const KEY_PACKAGE_WINDOW_MS = 60_000;
 export const RETRY_MS = 15_000;
@@ -43,7 +44,7 @@ export type MlsEngine = {
   members(): string[];
   external_sender(signatureKey: string, identity: string): MlsReply;
   create(groupId: string): MlsReply;
-  welcome(welcome: string): MlsReply;
+  welcome(welcome: string, confirmationTag: string): MlsReply;
   proposals(groupId: string, epoch: bigint, proposals: string[], committer: string, roster: string[]): MlsReply;
   commit(groupId: string, epoch: bigint, commit: string): MlsReply;
   rejected(): MlsReply;
@@ -182,7 +183,8 @@ export class MlsDriver {
       this.found(engine, text(payload.group_id));
     } else if (event === "VOICE_MLS_WELCOME") {
       const welcome = text(payload.welcome);
-      this.settled(welcome === null ? null : this.settle(engine.welcome(welcome)));
+      const tag = text(payload.confirmation_tag);
+      this.settled(welcome === null || tag === null ? null : this.settle(engine.welcome(welcome, tag)), payload);
     } else if (event === "VOICE_MLS_PROPOSALS") {
       this.answer(engine, payload);
     } else if (event === "VOICE_MLS_COMMIT") {
@@ -193,7 +195,7 @@ export class MlsDriver {
         groupId === null || epoch === null || commit === null
           ? null
           : this.settle(engine.commit(groupId, BigInt(epoch), commit));
-      this.settled(verdict);
+      this.settled(verdict, payload);
     } else if (event === "VOICE_MLS_REJECTED") {
       this.refused(payload);
     } else if (event === "VOICE_MLS_RESET") {
@@ -250,9 +252,14 @@ export class MlsDriver {
     this.emit();
   }
 
-  private settled(verdict: string | null): void {
+  private settled(verdict: string | null, payload: Record<string, unknown>): void {
     if (verdict === "ignored") {
       return;
+    }
+    const groupId = text(payload.group_id);
+    const epoch = count(payload.epoch);
+    if (verdict === "corrupt" && groupId !== null && epoch !== null) {
+      this.send(OP_FAILURE, { group_id: groupId, epoch });
     }
     if (verdict !== "ok") {
       this.resync();
@@ -265,6 +272,9 @@ export class MlsDriver {
   private refused(payload: Record<string, unknown>): void {
     const op = count(payload.op);
     const reason = text(payload.reason);
+    if (op === OP_FAILURE) {
+      return;
+    }
     if (op === OP_KEY_PACKAGE) {
       if (reason === "unsupported") {
         this.fail(MLS_NOTICES.stage);

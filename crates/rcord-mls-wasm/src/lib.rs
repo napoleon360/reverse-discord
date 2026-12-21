@@ -57,6 +57,7 @@ impl Reply {
     fn from_fault(fault: Fault) -> Self {
         Self::with_verdict(match fault {
             Fault::Ignored => "ignored",
+            Fault::Corrupt => "corrupt",
             Fault::Resync | Fault::Library => "resync",
         })
     }
@@ -153,8 +154,10 @@ impl VoiceMls {
         }
     }
 
-    pub fn welcome(&mut self, welcome: &str) -> Reply {
-        Reply::settled(decode(welcome).and_then(|bytes| self.session.welcome(&bytes)))
+    pub fn welcome(&mut self, welcome: &str, confirmation_tag: &str) -> Reply {
+        Reply::settled(decode(welcome).and_then(|bytes| {
+            decode(confirmation_tag).and_then(|tag| self.session.welcome(&bytes, &tag))
+        }))
     }
 
     pub fn proposals(
