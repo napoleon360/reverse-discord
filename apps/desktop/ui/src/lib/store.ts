@@ -3961,7 +3961,7 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
       onLinkStatus: (status) => setLinkStatus(epoch, status),
       onTransport: (report) => setTransport(epoch, report),
       onSending: (sending) => setSending(epoch, sending),
-      negotiate: (request) => api.negotiateSfu(request),
+      negotiate: media.negotiateSfu,
       probeToken: () => api.probeToken(),
       onSfuFailure: (failure) => recoverVoice(epoch, failure),
       onPlaybackBlocked: (blocked) => {
@@ -5416,6 +5416,10 @@ function applyDispatch(event: string, data: unknown): void {
     applyVoiceSpeaking(payload);
   } else if (event === "VOICE_WHISPER_UPDATE") {
     applyWhisper(payload);
+  } else if (event === "VOICE_CODEC_UPDATE") {
+    if (voiceConnection !== null && rtc !== null) {
+      rtc.adoptCodec(voiceConnection, payload);
+    }
   } else if (event === "VOICE_SOUNDBOARD") {
     applySoundboard(payload);
   } else if (event === "CALL_RINGING" || event === "CALL_UPDATE") {
@@ -7528,7 +7532,7 @@ export function watchStream(userId: Id, source: api.VideoSource): boolean {
   if (dropped !== undefined) {
     forgetStream(dropped.userId, dropped.source);
   }
-  const quality = existing?.quality ?? "auto";
+  const quality = existing?.quality ?? media.preferredQuality(current.user?.id ?? null);
   const stream = media.watchVideo(connection, userId, source, quality);
   if (stream === null) {
     app.update((state) => ({

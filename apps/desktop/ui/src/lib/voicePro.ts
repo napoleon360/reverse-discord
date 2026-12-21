@@ -15,8 +15,16 @@ export type VoiceInvite = {
 export const PREVIEW_MAX_BYTES = 25 * 1024;
 export const PREVIEW_PERIOD_MS = 15_000;
 export const PREVIEW_FIRST_DELAY_MS = 2_500;
+export const PREVIEW_SPACING_MS = 10_000;
 export const PREVIEW_MAX_WIDTH = 320;
 export const PREVIEW_MAX_HEIGHT = 180;
+
+export function firstPreviewDelay(lastUploadAt: number | null, now: number): number {
+  if (lastUploadAt === null) {
+    return PREVIEW_FIRST_DELAY_MS;
+  }
+  return Math.max(PREVIEW_FIRST_DELAY_MS, lastUploadAt + PREVIEW_SPACING_MS - now);
+}
 export const PREVIEW_QUALITIES: readonly number[] = [0.7, 0.55, 0.4, 0.28];
 export const PREVIEW_TYPES: readonly string[] = ["image/webp", "image/jpeg"];
 export const INVITES_SHOWN_MAX = 3;

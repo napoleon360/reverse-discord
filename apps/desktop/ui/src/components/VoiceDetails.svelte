@@ -9,6 +9,7 @@
   import { app } from "../lib/store";
   import Icon from "./Icon.svelte";
   import VoiceConnectionTab from "./VoiceConnectionTab.svelte";
+  import VoiceStreamStats from "./VoiceStreamStats.svelte";
   import VoicePrivacyTab from "./VoicePrivacyTab.svelte";
   import VoiceParticipants from "./VoiceParticipants.svelte";
 
@@ -162,6 +163,7 @@
       {sampled}
       {encryption}
     />
+    <VoiceStreamStats />
     {#if inviteChannel !== null}
       <div class="invite">
         <button

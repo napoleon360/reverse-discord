@@ -351,7 +351,8 @@
   }
 
   function shareLabel(entry: ShareProfile): string {
-    return `${entry.slice(0, entry.indexOf("p"))}p · ${profileFrameRate(entry)} i/s`;
+    const height = entry.slice(0, entry.indexOf("p"));
+    return `${height === "2160" ? "4K" : `${height}p`} · ${profileFrameRate(entry)} i/s`;
   }
 
   onMount(() => {

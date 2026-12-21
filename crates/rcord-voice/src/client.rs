@@ -1,8 +1,8 @@
 use crate::engine::{Engine, MediaFlags};
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::voice::{
-    SfuCommand, SfuPublication, SfuReply, SfuSubscription, StreamQuality, VideoSource,
-    VoiceTokenClaims,
+    SfuCodecs, SfuCommand, SfuPublication, SfuReply, SfuSubscription, StreamQuality, VideoCodec,
+    VideoSource, VoiceTokenClaims,
 };
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
@@ -86,19 +86,62 @@ pub struct SfuClient {
     video_last: HashMap<(UserId, VideoSource), Vec<u8>>,
     video_arrivals: Vec<(UserId, VideoSource, u64)>,
     keyframe_requests: HashMap<(VideoSource, Option<Rid>), u64>,
+    full_requests: HashMap<VideoSource, u64>,
     connected: bool,
     next_timeout: Instant,
     rtp_time: u64,
+    codecs: Option<SfuCodecs>,
+    send_codec: VideoCodec,
+}
+
+fn str0m_codec(codec: VideoCodec) -> Codec {
+    match codec {
+        VideoCodec::Av1 => Codec::Av1,
+        VideoCodec::Vp9 => Codec::Vp9,
+        VideoCodec::H265 => Codec::H265,
+        VideoCodec::H264 => Codec::H264,
+        VideoCodec::Vp8 => Codec::Vp8,
+    }
 }
 
 impl SfuClient {
     pub fn new(user_id: UserId, local: SocketAddr, now: Instant) -> Self {
+        Self::build(user_id, local, now, None)
+    }
+
+    pub fn with_codecs(
+        user_id: UserId,
+        local: SocketAddr,
+        now: Instant,
+        codecs: SfuCodecs,
+    ) -> Self {
+        Self::build(user_id, local, now, Some(codecs))
+    }
+
+    fn build(user_id: UserId, local: SocketAddr, now: Instant, codecs: Option<SfuCodecs>) -> Self {
+        let wanted = |codec: VideoCodec| {
+            codecs.as_ref().map_or(codec == VideoCodec::Vp8, |codecs| {
+                codecs.sends(codec) || codecs.receives(codec)
+            })
+        };
         let mut rtc = Rtc::builder()
             .clear_codecs()
             .enable_opus(true, false)
-            .enable_vp8(true)
+            .enable_av1(wanted(VideoCodec::Av1))
+            .enable_vp9(wanted(VideoCodec::Vp9))
+            .enable_h265(wanted(VideoCodec::H265))
+            .enable_h264(wanted(VideoCodec::H264))
+            .enable_vp8(wanted(VideoCodec::Vp8))
             .set_reordering_size_audio(0)
             .build(now);
+        let send_codec = codecs
+            .as_ref()
+            .and_then(|codecs| {
+                VideoCodec::PREFERENCE
+                    .into_iter()
+                    .find(|codec| codecs.sends(*codec))
+            })
+            .unwrap_or(VideoCodec::Vp8);
         if let Ok(candidate) = Candidate::host(local, "udp") {
             rtc.add_local_candidate(candidate);
         }
@@ -126,10 +169,29 @@ impl SfuClient {
             video_last: HashMap::new(),
             video_arrivals: Vec::new(),
             keyframe_requests: HashMap::new(),
+            full_requests: HashMap::new(),
             connected: false,
             next_timeout: now,
             rtp_time: 0,
+            codecs,
+            send_codec,
         }
+    }
+
+    pub fn codecs(&self) -> Option<SfuCodecs> {
+        self.codecs.clone()
+    }
+
+    pub fn announce(&mut self, codecs: SfuCodecs) {
+        self.codecs = Some(codecs);
+    }
+
+    pub fn send_codec(&self) -> VideoCodec {
+        self.send_codec
+    }
+
+    pub fn set_send_codec(&mut self, codec: VideoCodec) {
+        self.send_codec = codec;
     }
 
     pub fn user_id(&self) -> UserId {
@@ -188,6 +250,10 @@ impl SfuClient {
             .filter(|(from, kind, _)| *from == user_id && *kind == source)
             .map(|(_, _, time)| *time)
             .collect()
+    }
+
+    pub fn full_intra_requests(&self, source: VideoSource) -> u64 {
+        self.full_requests.get(&source).copied().unwrap_or(0)
     }
 
     pub fn keyframe_requests(&self, source: VideoSource, rid: Option<&str>) -> u64 {
@@ -532,7 +598,7 @@ impl SfuClient {
             };
             let Some(pt) = writer
                 .payload_params()
-                .find(|params| params.spec().codec == Codec::Vp8)
+                .find(|params| params.spec().codec == str0m_codec(self.send_codec))
                 .map(|params| params.pt())
             else {
                 return written;
@@ -625,6 +691,9 @@ impl SfuClient {
                             .keyframe_requests
                             .entry((source, request.rid))
                             .or_insert(0) += 1;
+                        if request.kind == KeyframeRequestKind::Fir {
+                            *self.full_requests.entry(source).or_insert(0) += 1;
+                        }
                     }
                 }
                 Ok(Output::Event(_)) => {}
@@ -668,6 +737,7 @@ pub struct Harness {
     next_ssrc: u32,
     engine_busy: Duration,
     dropping: Option<(SocketAddr, u32)>,
+    lossy: Vec<(SocketAddr, u32, u32)>,
     feeds: Vec<(ChannelId, UserId)>,
 }
 
@@ -684,6 +754,7 @@ impl Harness {
             next_ssrc: 1,
             engine_busy: Duration::ZERO,
             dropping: None,
+            lossy: Vec::new(),
             feeds: Vec::new(),
         }
     }
@@ -734,6 +805,10 @@ impl Harness {
         &self.members[index].client
     }
 
+    pub fn client_mut(&mut self, index: usize) -> &mut SfuClient {
+        &mut self.members[index].client
+    }
+
     pub fn session(&self, index: usize) -> Option<&str> {
         self.members[index].session.as_deref()
     }
@@ -756,6 +831,14 @@ impl Harness {
         )
     }
 
+    pub fn degrade_towards(&mut self, index: usize, every: u32) {
+        let local = self.members[index].client.local;
+        self.lossy.retain(|(target, _, _)| *target != local);
+        if every > 0 {
+            self.lossy.push((local, every, 0));
+        }
+    }
+
     pub fn drop_once_towards(&mut self, index: usize, skipped: u32) {
         let local = self.members[index].client.local;
         self.dropping = Some((local, skipped));
@@ -776,11 +859,24 @@ impl Harness {
     }
 
     pub fn add(&mut self, user_id: UserId, channel_id: ChannelId) -> usize {
+        self.add_with(user_id, channel_id, None)
+    }
+
+    pub fn add_with(
+        &mut self,
+        user_id: UserId,
+        channel_id: ChannelId,
+        codecs: Option<SfuCodecs>,
+    ) -> usize {
         let index = self.members.len();
         let octet = u8::try_from(index % 250).unwrap_or(0);
         let local = SocketAddr::from(([10, 0, 1, octet], 40_000));
+        let client = match codecs {
+            Some(codecs) => SfuClient::with_codecs(user_id, local, self.now, codecs),
+            None => SfuClient::new(user_id, local, self.now),
+        };
         self.members.push(Member {
-            client: SfuClient::new(user_id, local, self.now),
+            client,
             channel_id,
             session: None,
             flags: MediaFlags::default(),
@@ -845,6 +941,7 @@ impl Harness {
             video: flags.video,
             whisper_targets: flags.whisper_targets,
             silenced: flags.silenced,
+            codecs: self.members[index].client.codecs(),
         });
         if let SfuReply::Answer { session, sdp } = &reply {
             if self.members[index].client.accept(sdp) {
@@ -855,7 +952,20 @@ impl Harness {
     }
 
     pub fn join(&mut self, user_id: UserId, channel_id: ChannelId) -> Result<usize, String> {
-        let index = self.add(user_id, channel_id);
+        self.join_with(user_id, channel_id, None)
+    }
+
+    pub fn set_send_codec(&mut self, index: usize, codec: VideoCodec) {
+        self.members[index].client.set_send_codec(codec);
+    }
+
+    pub fn join_with(
+        &mut self,
+        user_id: UserId,
+        channel_id: ChannelId,
+        codecs: Option<SfuCodecs>,
+    ) -> Result<usize, String> {
+        let index = self.add_with(user_id, channel_id, codecs);
         let ssrc = self.next_ssrc;
         self.next_ssrc += 1;
         let token = self.token(user_id, channel_id, ssrc);
@@ -1007,6 +1117,22 @@ impl Harness {
             && datagram
                 .get(1)
                 .is_some_and(|kind| !(RTCP_KINDS).contains(&(kind & 0x7F)));
+        let rtp = datagram.first().is_some_and(|first| first >> 6 == 2)
+            && datagram
+                .get(1)
+                .is_some_and(|kind| !(RTCP_KINDS).contains(&(kind & 0x7F)));
+        if rtp {
+            if let Some((_, every, seen)) = self
+                .lossy
+                .iter_mut()
+                .find(|(target, _, _)| *target == destination)
+            {
+                *seen = seen.wrapping_add(1);
+                if *seen % *every == 0 {
+                    return true;
+                }
+            }
+        }
         let Some((target, skipped)) = self.dropping.as_mut() else {
             return false;
         };

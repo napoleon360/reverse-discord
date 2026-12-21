@@ -811,3 +811,75 @@ fn a_minimized_window_is_replaced_by_its_icon_on_the_backdrop() {
     });
     assert!(drawn);
 }
+
+fn reference_taps(source: u32, target: u32) -> Vec<(usize, usize, u32)> {
+    let last = u64::from(source - 1);
+    (0..u64::from(target))
+        .map(|index| {
+            let centre = ((2 * index + 1) * u64::from(source) * 256) / (2 * u64::from(target));
+            let position = centre.saturating_sub(128);
+            let first = (position / 256).min(last);
+            (
+                first as usize,
+                (first + 1).min(last) as usize,
+                (position % 256) as u32,
+            )
+        })
+        .collect()
+}
+
+fn reference_scale(pixels: &[u8], source: Size, stride: usize, target: Size) -> Vec<u8> {
+    let columns = reference_taps(source.width, target.width);
+    let rows = reference_taps(source.height, target.height);
+    let mut out = Vec::with_capacity(target.width as usize * target.height as usize * 4);
+    for (upper, lower, vertical) in &rows {
+        for (left, right, horizontal) in &columns {
+            let at = |row: usize, column: usize, channel: usize| {
+                u32::from(pixels[row * stride + column * 4 + channel])
+            };
+            for channel in 0..3 {
+                let top = at(*upper, *left, channel) * (256 - horizontal)
+                    + at(*upper, *right, channel) * horizontal;
+                let bottom = at(*lower, *left, channel) * (256 - horizontal)
+                    + at(*lower, *right, channel) * horizontal;
+                let mixed = top * (256 - vertical) + bottom * vertical;
+                out.push(((mixed + 32768) >> 16) as u8);
+            }
+            out.push(255);
+        }
+    }
+    out
+}
+
+#[test]
+fn scaling_matches_a_plain_bilinear_reference_with_padded_rows() {
+    let source = size(37, 23);
+    let stride = 37 * 4 + 12;
+    let pixels: Vec<u8> = (0..stride * 23)
+        .map(|index| ((index * 2_654_435_761usize) >> 13) as u8)
+        .collect();
+    let mut converter = Converter::default();
+    for target in [size(20, 14), size(30, 18), size(50, 30), size(2, 2)] {
+        let mut scaled = Vec::new();
+        converter.encode(
+            Picture {
+                pixels: &pixels,
+                size: source,
+                stride,
+            },
+            target,
+            9,
+            &mut scaled,
+        );
+        let reference = reference_scale(&pixels, source, stride, target);
+        let mut expected = Vec::new();
+        encode_video(
+            &reference,
+            target,
+            target.width as usize * 4,
+            9,
+            &mut expected,
+        );
+        assert_eq!(scaled, expected, "{target:?}");
+    }
+}

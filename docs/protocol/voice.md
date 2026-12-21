@@ -203,7 +203,7 @@ Quand l’appel a eu une réponse, la fin du délai de 45 secondes ne fait qu’
 
 ### Profils de qualité
 
-`StreamQuality` compte six valeurs : `auto`, `720p30`, `1080p30`, `720p60`, `1080p60`, `1440p60`. Ces profils sont ouverts à tout membre qui a `STREAM` (et d’office dans un appel privé) ; aucune permission nouvelle.
+`StreamQuality` compte six valeurs : `auto`, `720p30`, `1080p30`, `720p60`, `1080p60`, `1440p60` (douze depuis J61a, voir plus bas). Ces profils sont ouverts à tout membre qui a `STREAM` (et d’office dans un appel privé) ; aucune permission nouvelle.
 
 | Profil d’émission | Couche `low` | Couche `mid` | Couche `high` |
 | --- | --- | --- | --- |
@@ -212,12 +212,15 @@ Quand l’appel a eu une réponse, la fin du délai de 45 secondes ne fait qu’
 | `720p60` | ÷2, 500 kbit/s, 30 i/s | 720p, 4 Mbit/s, 60 i/s | inactive |
 | `1080p60` | ÷3, 500 kbit/s, 30 i/s | ÷1,5, 3 Mbit/s, 60 i/s | 1080p, 8 Mbit/s, 60 i/s |
 | `1440p60` | ÷4, 500 kbit/s, 30 i/s | ÷2, 3 Mbit/s, 60 i/s | 1440p, 12 Mbit/s, 60 i/s |
+| `1440p30` (J61a) | ÷4, 400 kbit/s, 30 i/s | ÷2, 2,5 Mbit/s, 30 i/s | 1440p, 8 Mbit/s, 30 i/s |
+| `2160p30` (J61a) | ÷6, 600 kbit/s, 30 i/s | ÷3, 3 Mbit/s, 30 i/s | 2160p, 14 Mbit/s, 30 i/s |
+| `2160p60` (J61a) | ÷6, 800 kbit/s, 30 i/s | ÷3, 4,5 Mbit/s, 60 i/s | 2160p, 20 Mbit/s, 60 i/s |
 
 L’émetteur déclare son profil dans `publications` (`{ "mid", "source", "profile"? }`) ; un changement de profil en cours de partage renégocie pour le transmettre. Le SFU en tire, pour chaque publication, les débits des couches et les seuils de la qualité automatique (`LayerPlan` de `simulcast.rs`) : 1 200 et 4 000 kbit/s pour `1080p30` et sans profil (comportement d’avant J11), 2 000 et 6 000 pour `720p60`, 1 500 et 5 400 pour `1080p60`, 1 500 et 8 000 pour `1440p60`. Côté spectateur, `quality` plafonne la couche : `720p30` et `720p60` donnent `mid`, `1080p30`, `1080p60` et `1440p60` donnent `high` (dans la limite des couches émises) ; l’interface propose « Auto », « 720p » et « Pleine qualité ». Le débit visé par l’estimation de bande passante d’un spectateur suit la couche plafond du profil regardé (12 Mbit/s au plus en `auto` sur un `1440p60`).
 
 ### Qualité automatique stable
 
-`simulcast::select_layer(estimation, couche courante, plan)` applique une hystérésis de 15 % : monter d’une couche demande 115 % du seuil, la garder 85 %. `LayerSelector`, tenu par chaque abonnement vidéo, n’adopte une couche différente qu’après 3 secondes de proposition continue (dans les deux sens) ; la première sélection, un changement de `quality` ou de flux, et la disparition de la couche courante (choix borné par les couches réellement reçues) s’appliquent tout de suite. Quand l’émetteur suivi change de session SFU, l’abonnement repart sur une image clé.
+Depuis J61a, cette règle n’est plus que la première sélection : voir « Simulcast adaptatif par spectateur (J61a) ». `simulcast::select_layer(estimation, couche courante, plan)` applique une hystérésis de 15 % : monter d’une couche demande 115 % du seuil, la garder 85 %. `LayerSelector`, tenu par chaque abonnement vidéo, n’adopte une couche différente qu’après 3 secondes de proposition continue (dans les deux sens) ; la première sélection, un changement de `quality` ou de flux, et la disparition de la couche courante (choix borné par les couches réellement reçues) s’appliquent tout de suite. Quand l’émetteur suivi change de session SFU, l’abonnement repart sur une image clé.
 
 ### Son de l’écran
 
@@ -505,3 +508,35 @@ Depuis J50a, un robot occupe un salon vocal **par serveur** (voir ci-dessous).
 - Usage : le client ajoute `{ urls, username, credential }` à `iceServers` de chaque `RTCPeerConnection`, en mode `sfu` (le navigateur joint alors le candidat hôte du SFU à travers l’adresse relayée ; ICE-lite accepte ces requêtes STUN comme les autres) comme en mode `p2p`.
 - Repli : sans TURN, ou quand TURN échoue, le relais WebSocket de `rcord-server` prend le relais comme avant ; le délai de grâce avant de déclarer WebRTC injoignable passe de 4 à 8 s quand TURN est configuré (allocation TCP ou TLS plus lente). L’onglet « Connexion » du dock affiche « via TURN (UDP|TCP|TLS) » quand la paire choisie utilise un candidat relayé.
 - Sécurité : le média reste chiffré DTLS-SRTP entre le navigateur et son pair (ou le SFU) ; coturn ne voit que des paquets chiffrés. `denied-peer-ip` sur les plages privées, avec `allowed-peer-ip` pour l’adresse du SFU, l’empêche de servir de pont vers le réseau local (`docs/guide-admin.md`, section 17).
+
+## Simulcast adaptatif par spectateur, codecs et plafonds (J61a)
+
+### Couches et choix du spectateur
+
+Chaque partage et chaque caméra publiés en SFU arrivent en trois couches `rid` (`low` 360p, `mid` 720p, `high` à la résolution du profil, inactive pour les profils 720p) ; le SFU n’en transcode aucune et en relaie une seule par spectateur. Plans des débits et des seuils (`LayerPlan` de `simulcast.rs`) : `1440p30` 400, 2 500 et 8 000 kbit/s, seuils 1 200 et 5 400 ; `2160p30` 600, 3 000 et 14 000, seuils 1 500 et 9 500 ; `2160p60` 800, 4 500 et 20 000, seuils 2 200 et 13 500 ; les autres profils gardent ceux de J11.
+
+`StreamQuality` gagne `1440p30`, `2160p30`, `2160p60` (profils d’émission) et `high`, `medium`, `data_saver` (choix du spectateur, `VIEWER_CHOICES` avec `auto`). Un abonnement porte toujours `quality` ; `requested_layer` en tire la couche voulue : `data_saver` donne `low`, `medium`, `720p30` et `720p60` donnent `mid`, `high` et les profils 1080p et plus donnent `high`, `auto` laisse le SFU choisir. Un choix manuel l’emporte sur l’estimation, dans la limite des couches reçues et des plafonds de l’instance.
+
+### Choix automatique (`LayerSelector`)
+
+Chaque abonnement tient des signaux de lien (`LinkSignals`) : l’estimation de débit descendant de `str0m` (`EgressBitrateEstimate`), la perte en pour mille et l’attente, soit le RTT courant moins le plus petit RTT vu par la session (`PeerStats`). Le lien est encombré dès 100 ‰ de perte ou 150 ms d’attente, sain sous 20 ‰ et 75 ms.
+
+- Première sélection : `select_layer` sur l’estimation, bornée par le plafond.
+- Descente rapide : après 500 ms d’encombrement continu, une couche de moins ; l’attente avant de remonter double (jusqu’à 8 fois 3 s).
+- Montée prudente : après 3 s de lien sain (multipliées par l’attente), une couche de plus, sans attendre l’estimation : celle de `str0m` suit le débit déjà envoyé et ne monterait jamais seule ; l’attente revient de moitié vers 1 toutes les 30 s sans recul.
+- Plafond : la couche de la qualité choisie, la part du plafond de sortie et le plafond par couche.
+- Bascule : le SFU attend une image clé de la couche visée avant de changer ; il la demande par PLI, puis par FIR après 3 PLI restés sans image clé.
+
+### Codecs
+
+Le client annonce `codecs: { send: [...], receive: [...] }` dans sa première offre (`POST /voice/sfu`), chaque liste sans doublon, ordonnée parmi `av1`, `vp9`, `h265`, `h264`, `vp8` (8 entrées au plus ; une liste invalide, ou une liste sans `sdp`, répond 400). La liste reste fixée pour toute la session : une offre suivante ne la change pas. Sans liste (ancien client), le SFU suppose `h264` et `vp8`.
+
+Le client web n’annonce à l’émission que H.264 et VP8 (`SIMULCAST_SEND` de `videoCodecs.ts`) : dans Chrome, à travers `rcord-voice`, VP9 et AV1 n’envoient que leur couche basse, H.264 et VP8 les trois (mesuré au scénario de J61a). Il annonce en réception tout ce que le navigateur décode. Pour chaque vidéo publiée, `agreed_codec` prend le premier codec de l’ordre `av1`, `vp9`, `h265`, `h264`, `vp8` que l’émetteur encode et que chaque spectateur abonné décode (`vp8` à défaut). Quand ce codec change (arrivée d’un spectateur incapable, départ du dernier), l’émetteur reçoit l’événement `VOICE_CODEC_UPDATE` `{ channel_id, source, codec }` (passerelle, jamais envoyé aux robots), met ce codec en tête de ses préférences et renégocie ; la réponse à `POST /voice/sfu` porte aussi `codecs` (les mises à jour de l’appelant) et `limits`. Les spectateurs restent sur l’ancien codec jusqu’à la première image clé du nouveau.
+
+### Plafonds de l’instance
+
+`RCORD_VOICE_LAYER_MAX_KBPS` (100 à 50 000) et `RCORD_VOICE_EGRESS_MAX_KBPS` (500 à 10 000 000), lus par `rcord-voice` au démarrage ; vides ou `0`, pas de plafond, toute autre valeur arrête le SFU. Le débit de chaque couche est mesuré par fenêtre d’une seconde ; une couche au-dessus de 120 % du plafond pendant deux fenêtres est écartée, la couche basse restant toujours relayée. Le plafond de sortie est partagé à parts égales entre les vidéos regardées (`budget_kbps` de chaque participant).
+
+### Statistiques : `GET /api/v1/voice/sfu/stats`
+
+Réservé à l’appelant connecté en SFU à un salon : 404 hors d’un salon, hors SFU ou sans session ; 45 requêtes par minute (429 au-delà) ; 503 si le SFU ne répond pas. Réponse : `SfuParticipantStatus` de l’appelant seul (`downlink_kbps`, `loss_permille`, `budget_kbps`, `watching` avec `quality`, `layer` et `codec` de chaque partage regardé, `publishing` avec `codec`, `layers`, `layer_kbps`, `audience` par couche et `capped`). Aucune donnée d’un autre participant n’y figure, hormis l’identifiant de ceux qu’il regarde. L’onglet Connexion du dock vocal l’interroge toutes les 2 s.

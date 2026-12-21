@@ -34,8 +34,10 @@ test("every resolution and frame rate assembles into a share profile the SFU kno
     "720p/60": "720p60",
     "1080p/30": "1080p30",
     "1080p/60": "1080p60",
-    "1440p/30": "1440p60",
+    "1440p/30": "1440p30",
     "1440p/60": "1440p60",
+    "2160p/30": "2160p30",
+    "2160p/60": "2160p60",
   };
   for (const resolution of PICKER_RESOLUTIONS) {
     for (const fps of PICKER_FPS) {

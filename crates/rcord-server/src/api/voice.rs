@@ -6,6 +6,7 @@ use super::roles::require_channel_permission;
 use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::calls;
+use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
 use crate::gateway::voice_state::{self, VoiceState};
 use crate::metrics;
@@ -22,10 +23,10 @@ use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{Channel, ChannelType};
 use rcord_proto::voice::{
-    SfuCommand, SfuOfferRequest, SfuOfferResponse, SfuProbeToken, SfuPublication, SfuReply,
-    TrackKind, VoiceJoinRequest, VoiceMode, VoiceModeration, VoiceServerUpdate, VoiceStreamRequest,
-    VoiceTarget, VoiceTokenClaims, SFU_MID_MAX_BYTES, SFU_PUBLICATIONS_MAX, SFU_SDP_MAX_BYTES,
-    SFU_SUBSCRIPTIONS_MAX,
+    SfuCommand, SfuLimits, SfuOfferRequest, SfuOfferResponse, SfuParticipantStatus, SfuProbeToken,
+    SfuPublication, SfuReply, TrackKind, VoiceCodecUpdate, VoiceJoinRequest, VoiceMode,
+    VoiceModeration, VoiceServerUpdate, VoiceStreamRequest, VoiceTarget, VoiceTokenClaims,
+    SFU_MID_MAX_BYTES, SFU_PUBLICATIONS_MAX, SFU_SDP_MAX_BYTES, SFU_SUBSCRIPTIONS_MAX,
 };
 use rcord_proto::Permissions;
 use std::time::Duration;
@@ -42,6 +43,8 @@ const WHISPER_LIMIT: u32 = 120;
 const WHISPER_WINDOW: Duration = Duration::from_secs(60);
 const PROBE_LIMIT: u32 = 6;
 const PROBE_WINDOW: Duration = Duration::from_secs(60);
+const STATS_LIMIT: u32 = 45;
+const STATS_WINDOW: Duration = Duration::from_secs(60);
 
 pub async fn join(
     State(state): State<AppState>,
@@ -479,7 +482,85 @@ fn validated_offer(body: &SfuOfferRequest) -> AppResult<()> {
     if body.token.is_none() && body.session.is_none() {
         return Err(AppError::BadRequest("token or session is required".into()));
     }
+    if body
+        .codecs
+        .as_ref()
+        .is_some_and(|codecs| !codecs.is_valid())
+    {
+        return Err(AppError::BadRequest(format!(
+            "codecs lists at most {} distinct video codecs in each direction",
+            rcord_proto::voice::VIDEO_CODECS_MAX
+        )));
+    }
+    if body.sdp.is_none() && body.codecs.is_some() {
+        return Err(AppError::BadRequest(
+            "codecs are declared with an sdp offer".into(),
+        ));
+    }
     Ok(())
+}
+
+pub(crate) async fn flush_codec_notices(
+    state: &AppState,
+    caller: Option<UserId>,
+) -> (SfuLimits, Vec<VoiceCodecUpdate>) {
+    let Ok(SfuReply::Codecs { notices, limits }) = state.sfu.request(&SfuCommand::Codecs).await
+    else {
+        return (SfuLimits::default(), Vec::new());
+    };
+    let mut own = Vec::new();
+    for notice in notices {
+        let still_there = state
+            .voice
+            .get(notice.user_id)
+            .is_some_and(|current| current.channel_id == notice.channel_id);
+        if !still_there {
+            continue;
+        }
+        let update = VoiceCodecUpdate {
+            channel_id: notice.channel_id,
+            source: notice.source,
+            codec: notice.codec,
+        };
+        if Some(notice.user_id) == caller {
+            own.push(update);
+        }
+        let _ = state.events.send(GatewayEvent::user(
+            notice.user_id,
+            rcord_proto::voice::VOICE_CODEC_UPDATE,
+            serde_json::to_value(update).unwrap_or_default(),
+        ));
+    }
+    (limits, own)
+}
+
+pub async fn sfu_stats(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<SfuParticipantStatus>> {
+    let current = state.voice.get(user.id).ok_or(AppError::NotFound)?;
+    if state.voice.mode_of(current.channel_id) != Some(VoiceMode::Sfu) {
+        return Err(AppError::NotFound);
+    }
+    state.throttle(
+        &format!("voice-sfu-stats:{}", user.id),
+        STATS_LIMIT,
+        STATS_WINDOW,
+    )?;
+    match state
+        .sfu
+        .request(&SfuCommand::Inspect {
+            user_id: user.id,
+            channel_id: current.channel_id,
+        })
+        .await
+    {
+        Ok(SfuReply::Participant {
+            status: Some(status),
+        }) => Ok(Json(*status)),
+        Ok(SfuReply::Participant { status: None }) => Err(AppError::NotFound),
+        Ok(_) | Err(_) => Err(AppError::Unavailable),
+    }
 }
 
 pub async fn sfu_offer(
@@ -529,6 +610,7 @@ pub async fn sfu_offer(
             video: current.self_video,
             whisper_targets: state.voice.whisper_of(user.id).to_vec(),
             silenced: current.server_mute,
+            codecs: body.codecs,
         },
         (None, Some(session)) => SfuCommand::Subscribe {
             user_id: user.id,
@@ -551,12 +633,23 @@ pub async fn sfu_offer(
             if let Some(latest) = state.voice.get(user.id) {
                 voice_state::sync_sfu(&state, user.id, &latest);
             }
+            let (limits, codecs) = flush_codec_notices(&state, Some(user.id)).await;
             Ok(Json(SfuOfferResponse {
                 session,
                 sdp: Some(sdp),
+                limits,
+                codecs,
             }))
         }
-        Ok(SfuReply::Done { applied: true }) => Ok(Json(SfuOfferResponse { session, sdp: None })),
+        Ok(SfuReply::Done { applied: true }) => {
+            let (limits, codecs) = flush_codec_notices(&state, Some(user.id)).await;
+            Ok(Json(SfuOfferResponse {
+                session,
+                sdp: None,
+                limits,
+                codecs,
+            }))
+        }
         Ok(SfuReply::Done { applied: false }) => Err(AppError::BadRequest(
             "the SFU refused the subscriptions: invalid_session".into(),
         )),
@@ -850,6 +943,7 @@ mod tests {
             sdp: Some(sdp.into()),
             subscriptions,
             publications: Vec::new(),
+            codecs: None,
         }
     }
 
@@ -995,6 +1089,7 @@ mod tests {
             sdp: Some("v=0".into()),
             subscriptions: Vec::new(),
             publications: Vec::new(),
+            codecs: None,
         };
         assert!(validated_offer(&anonymous).is_err());
         let resubscribe = SfuOfferRequest {
@@ -1003,8 +1098,30 @@ mod tests {
             sdp: None,
             subscriptions: vec![subscription("3")],
             publications: Vec::new(),
+            codecs: None,
         };
         assert!(validated_offer(&resubscribe).is_ok());
+        let late_codecs = SfuOfferRequest {
+            codecs: Some(rcord_proto::voice::SfuCodecs::legacy()),
+            ..resubscribe.clone()
+        };
+        assert!(validated_offer(&late_codecs).is_err());
+        let announced = SfuOfferRequest {
+            codecs: Some(rcord_proto::voice::SfuCodecs {
+                send: rcord_proto::voice::VideoCodec::PREFERENCE.to_vec(),
+                receive: rcord_proto::voice::VideoCodec::PREFERENCE.to_vec(),
+            }),
+            ..offer("v=0", Vec::new())
+        };
+        assert!(validated_offer(&announced).is_ok());
+        let doubled_codec = SfuOfferRequest {
+            codecs: Some(rcord_proto::voice::SfuCodecs {
+                send: vec![rcord_proto::voice::VideoCodec::Vp8; 2],
+                receive: Vec::new(),
+            }),
+            ..offer("v=0", Vec::new())
+        };
+        assert!(validated_offer(&doubled_codec).is_err());
         let sessionless = SfuOfferRequest {
             session: None,
             ..resubscribe

@@ -195,6 +195,7 @@ pub fn router() -> Router<AppState> {
         .route("/voice/join", post(voice::join))
         .route("/voice/leave", post(voice::leave))
         .route("/voice/sfu", post(voice::sfu_offer))
+        .route("/voice/sfu/stats", get(voice::sfu_stats))
         .route("/voice/token", post(voice::probe_token))
         .route("/voice/state", patch(voice::stream))
         .route(

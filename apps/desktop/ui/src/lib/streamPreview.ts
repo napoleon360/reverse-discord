@@ -1,7 +1,7 @@
 import type { Id } from "./api";
 import { getBaseUrl, getToken, idSegment } from "./api";
 import {
-  PREVIEW_FIRST_DELAY_MS,
+  firstPreviewDelay,
   PREVIEW_PERIOD_MS,
   PREVIEW_QUALITIES,
   PREVIEW_TYPES,
@@ -10,6 +10,8 @@ import {
 } from "./voicePro";
 
 export type LoadedPreview = { url: string; capturedAt: number | null };
+
+let lastUploadAt: number | null = null;
 
 function headers(extra: Record<string, string> = {}): Record<string, string> {
   const token = getToken();
@@ -86,7 +88,11 @@ export function startPreviewPublisher(stream: MediaStream): () => void {
       return;
     }
     const blob = await snapshot(video).catch(() => null);
-    if (blob !== null && !stopped && refused(await upload(blob))) {
+    const status = blob !== null && !stopped ? await upload(blob) : 0;
+    if (status === 200) {
+      lastUploadAt = Date.now();
+    }
+    if (refused(status)) {
       stop();
       return;
     }
@@ -94,7 +100,7 @@ export function startPreviewPublisher(stream: MediaStream): () => void {
       timer = setTimeout(() => void tick(), PREVIEW_PERIOD_MS);
     }
   };
-  timer = setTimeout(() => void tick(), PREVIEW_FIRST_DELAY_MS);
+  timer = setTimeout(() => void tick(), firstPreviewDelay(lastUploadAt, Date.now()));
   return stop;
 }
 

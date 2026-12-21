@@ -109,6 +109,12 @@ test("screens moved out of the startup chunk stay on demand", () => {
     "lib/transferWorker.ts",
     "components/TransfersPanel.svelte",
     "components/ComposerUploads.svelte",
+    "lib/sfuApi.ts",
+    "lib/sfuStats.ts",
+    "lib/videoCodecs.ts",
+    "lib/sharePresets.ts",
+    "lib/streamQualityPref.ts",
+    "components/VoiceStreamStats.svelte",
   ]) {
     assert.ok(existsSync(at(path)), path);
     assert.ok(!reached.has(at(path)), `${path} est importé au démarrage par ${chain(reached, at(path))}`);

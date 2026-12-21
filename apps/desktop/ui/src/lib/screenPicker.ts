@@ -53,7 +53,7 @@ export function readLegacyCapture(stored: string | null): boolean {
   return stored === "1";
 }
 
-export const PICKER_RESOLUTIONS: readonly PickerResolution[] = ["720p", "1080p", "1440p"];
+export const PICKER_RESOLUTIONS: readonly PickerResolution[] = ["720p", "1080p", "1440p", "2160p"];
 
 export const PICKER_FPS: readonly PickerFps[] = [30, 60];
 

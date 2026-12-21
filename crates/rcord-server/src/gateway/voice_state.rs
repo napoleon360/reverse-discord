@@ -1662,6 +1662,12 @@ pub fn drop_sfu_session(state: &AppState, user_id: UserId, channel_id: ChannelId
         user_id,
         channel_id: Some(channel_id),
     });
+    if state.voice.mode_of(channel_id) == Some(VoiceMode::Sfu) {
+        let state = state.clone();
+        tokio::spawn(async move {
+            crate::api::voice::flush_codec_notices(&state, None).await;
+        });
+    }
 }
 
 fn depart(state: &AppState, user_id: UserId, previous: &VoiceState, announce: bool) {

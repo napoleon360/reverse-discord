@@ -190,6 +190,7 @@ pub fn event_gate(event: &str) -> EventGate {
         | "USER_KEYBINDS_UPDATE"
         | "VOICE_INVITE_CREATE"
         | "VOICE_STREAM_REQUEST"
+        | crate::voice::VOICE_CODEC_UPDATE
         | crate::activity::ACTIVITY_SESSION_CREATE
         | crate::activity::ACTIVITY_SESSION_UPDATE
         | crate::activity::ACTIVITY_SESSION_DELETE
@@ -1029,6 +1030,7 @@ mod tests {
         "VOICE_SPEAKING",
         "VOICE_SIGNAL",
         "VOICE_SOUNDBOARD",
+        crate::voice::VOICE_CODEC_UPDATE,
         "WATCH_STATE_UPDATE",
         "WHITEBOARD_OP",
         "WHITEBOARD_PRESENCE",
@@ -1094,6 +1096,7 @@ mod tests {
             crate::voice_pro::USER_KEYBINDS_UPDATE,
             crate::voice_pro::VOICE_INVITE_CREATE,
             crate::voice_pro::VOICE_STREAM_REQUEST,
+            crate::voice::VOICE_CODEC_UPDATE,
             crate::bot_voice::VOICE_SERVER_UPDATE,
             crate::bot_voice::VOICE_STATE_REFUSED,
             crate::interaction::INTERACTION_MODAL_CREATE,

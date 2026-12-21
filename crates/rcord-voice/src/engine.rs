@@ -2,16 +2,18 @@ use crate::bandwidth::START_KBPS;
 use crate::rtp_router::RtpRouter;
 use crate::signaling::{SessionKey, TokenValidator};
 use crate::simulcast::{
-    choose_layer, quality_ceiling_kbps, Layer, LayerPlan, LayerSelector, LayerSet,
+    budget_ceiling, choose_layer, quality_ceiling_kbps, Layer, LayerPlan, LayerSelector, LayerSet,
+    LinkSignals,
 };
 use crate::stats::{RoomStats, StreamStats};
 use crate::twcc::Downlink;
 use rcord_proto::bot_voice::BOT_VOICE_PACKET_MAX_BYTES;
 use rcord_proto::ids::{ChannelId, UserId};
 use rcord_proto::voice::{
-    SfuCommand, SfuParticipantStatus, SfuPublication, SfuPublishStatus, SfuReply, SfuRoomStatus,
-    SfuSubscription, SfuWatchStatus, StreamQuality, TrackKind, VideoSource, SFU_MID_MAX_BYTES,
-    SFU_PUBLICATIONS_MAX, SFU_SDP_MAX_BYTES, SFU_SUBSCRIPTIONS_MAX,
+    SfuCodecNotice, SfuCodecs, SfuCommand, SfuLimits, SfuParticipantStatus, SfuPublication,
+    SfuPublishStatus, SfuReply, SfuRoomStatus, SfuSubscription, SfuWatchStatus, StreamQuality,
+    TrackKind, VideoCodec, VideoSource, SFU_MID_MAX_BYTES, SFU_PUBLICATIONS_MAX, SFU_SDP_MAX_BYTES,
+    SFU_SUBSCRIPTIONS_MAX,
 };
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -35,6 +37,10 @@ pub const FEED_TIMEOUT: Duration = Duration::from_secs(2);
 pub const KEYFRAME_INTERVAL: Duration = Duration::from_millis(500);
 pub const INJECTOR_IDLE: Duration = Duration::from_secs(60);
 pub const INJECTOR_FRAMES_PER_SECOND: u32 = 60;
+pub const RATE_WINDOW: Duration = Duration::from_secs(1);
+pub const CAP_TOLERANCE_PERCENT: u64 = 120;
+pub const CAP_WINDOWS: u8 = 2;
+pub const FIR_AFTER: u8 = 3;
 
 const OPUS_CLOCK_RATE: u32 = 48_000;
 const OPUS_FRAME_TICKS: u64 = 960;
@@ -64,6 +70,30 @@ struct Outbound {
     publisher: Option<Slot>,
     ceiling_kbps: u32,
     frames: u64,
+    codec: Option<VideoCodec>,
+}
+
+pub fn video_codec(codec: Codec) -> Option<VideoCodec> {
+    match codec {
+        Codec::Av1 => Some(VideoCodec::Av1),
+        Codec::Vp9 => Some(VideoCodec::Vp9),
+        Codec::H265 => Some(VideoCodec::H265),
+        Codec::H264 => Some(VideoCodec::H264),
+        Codec::Vp8 => Some(VideoCodec::Vp8),
+        _ => None,
+    }
+}
+
+pub fn agreed_codec<'a>(
+    publisher: &SfuCodecs,
+    viewers: impl Iterator<Item = &'a SfuCodecs> + Clone,
+) -> VideoCodec {
+    VideoCodec::PREFERENCE
+        .into_iter()
+        .find(|codec| {
+            publisher.sends(*codec) && viewers.clone().all(|viewer| viewer.receives(*codec))
+        })
+        .unwrap_or(VideoCodec::Vp8)
 }
 
 fn subscribed_track(subscription: &SfuSubscription) -> TrackKind {
@@ -90,6 +120,7 @@ impl Outbound {
             publisher: None,
             ceiling_kbps: quality_ceiling_kbps(subscription.quality, &LayerPlan::DEFAULT),
             frames: 0,
+            codec: None,
         }
     }
 
@@ -136,6 +167,37 @@ struct Feed {
     seen_at: Option<Instant>,
     paused: bool,
     asked_at: Option<Instant>,
+    unanswered: u8,
+    window_start: Option<Instant>,
+    window_bytes: u64,
+    kbps: Option<u32>,
+    over: u8,
+    capped: bool,
+}
+
+impl Feed {
+    fn count(&mut self, bytes: usize, now: Instant, cap_kbps: Option<u32>) {
+        let start = *self.window_start.get_or_insert(now);
+        self.window_bytes = self
+            .window_bytes
+            .saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
+        let elapsed = now.saturating_duration_since(start);
+        if elapsed < RATE_WINDOW {
+            return;
+        }
+        let millis = u64::try_from(elapsed.as_millis())
+            .unwrap_or(u64::MAX)
+            .max(1);
+        let kbps = self.window_bytes.saturating_mul(8) / millis;
+        let kbps = u32::try_from(kbps).unwrap_or(u32::MAX);
+        self.kbps = Some(kbps);
+        self.window_start = Some(now);
+        self.window_bytes = 0;
+        let over = cap_kbps
+            .is_some_and(|cap| u64::from(kbps) * 100 > u64::from(cap) * CAP_TOLERANCE_PERCENT);
+        self.over = if over { self.over.saturating_add(1) } else { 0 };
+        self.capped = self.over >= CAP_WINDOWS;
+    }
 }
 
 struct Publication {
@@ -144,6 +206,8 @@ struct Publication {
     track: TrackKind,
     profile: Option<StreamQuality>,
     feeds: [Feed; 3],
+    codec: Option<VideoCodec>,
+    agreed: Option<VideoCodec>,
 }
 
 impl Publication {
@@ -152,9 +216,22 @@ impl Publication {
             mid,
             source: declared.source,
             track: declared.track,
-            profile: declared.profile.filter(|quality| !quality.is_auto()),
+            profile: declared.profile.filter(|quality| quality.is_profile()),
             feeds: [Feed::default(); 3],
+            codec: None,
+            agreed: None,
         }
+    }
+
+    fn rates(&self) -> [u32; 3] {
+        let plan = self.plan();
+        let mut rates = plan.kbps;
+        for layer in Layer::ALL {
+            if let Some(kbps) = self.feeds[layer.index()].kbps {
+                rates[layer.index()] = kbps.max(1);
+            }
+        }
+        rates
     }
 
     fn plan(&self) -> LayerPlan {
@@ -169,14 +246,36 @@ impl Publication {
         self.source == VideoSource::Screen && self.track == TrackKind::Audio
     }
 
-    fn observe(&mut self, rid: Option<Rid>, now: Instant) {
-        let feed = &mut self.feeds[Layer::from_rid(rid.as_deref()).index()];
-        feed.rid = rid;
+    fn observe(
+        &mut self,
+        data: &MediaData,
+        now: Instant,
+        cap_kbps: Option<u32>,
+    ) -> Option<VideoCodec> {
+        let feed = &mut self.feeds[Layer::from_rid(data.rid.as_deref()).index()];
+        feed.rid = data.rid;
         feed.seen_at = Some(now);
         feed.paused = false;
+        if data.is_keyframe() {
+            feed.unanswered = 0;
+        }
+        if !self.track.is_video() {
+            return None;
+        }
+        feed.count(data.data.len(), now, cap_kbps);
+        let codec = video_codec(data.params.spec().codec);
+        let changed = codec.is_some() && self.codec.is_some() && codec != self.codec;
+        if codec.is_some() {
+            self.codec = codec;
+        }
+        if changed {
+            codec
+        } else {
+            None
+        }
     }
 
-    fn available(&self, now: Instant) -> LayerSet {
+    fn live(&self, now: Instant) -> LayerSet {
         Layer::ALL
             .into_iter()
             .filter(|layer| {
@@ -187,6 +286,21 @@ impl Publication {
                         .is_some_and(|at| now.saturating_duration_since(at) <= FEED_TIMEOUT)
             })
             .fold(LayerSet::EMPTY, LayerSet::with)
+    }
+
+    fn available(&self, now: Instant) -> LayerSet {
+        let live = self.live(now);
+        let lowest = live.layers().min();
+        live.layers()
+            .filter(|layer| !self.feeds[layer.index()].capped || Some(*layer) == lowest)
+            .fold(LayerSet::EMPTY, LayerSet::with)
+    }
+
+    fn capped(&self) -> Vec<Layer> {
+        Layer::ALL
+            .into_iter()
+            .filter(|layer| self.feeds[layer.index()].capped)
+            .collect()
     }
 }
 
@@ -226,6 +340,11 @@ struct Participant {
     uplink: StreamStats,
     last_seq: Option<u16>,
     downlink: Downlink,
+    signals: LinkSignals,
+    min_rtt_ms: Option<u32>,
+    codecs: SfuCodecs,
+    announced: bool,
+    budget_kbps: Option<u32>,
     bandwidth_plan: (u32, u32),
     frames_in: u64,
     frames_out: u64,
@@ -267,15 +386,30 @@ impl Participant {
             publishing: self
                 .publications
                 .iter()
-                .map(|publication| SfuPublishStatus {
-                    source: publication.source,
-                    layers: if publication.track.is_video() {
-                        publication.available(now).layers().collect()
-                    } else {
-                        Vec::new()
-                    },
-                    track: publication.track,
-                    profile: publication.profile,
+                .map(|publication| {
+                    let video = publication.track.is_video();
+                    SfuPublishStatus {
+                        source: publication.source,
+                        layers: if video {
+                            publication.available(now).layers().collect()
+                        } else {
+                            Vec::new()
+                        },
+                        track: publication.track,
+                        profile: publication.profile,
+                        codec: publication.codec,
+                        layer_kbps: if video {
+                            publication.rates().to_vec()
+                        } else {
+                            Vec::new()
+                        },
+                        audience: Vec::new(),
+                        capped: if video {
+                            publication.capped()
+                        } else {
+                            Vec::new()
+                        },
+                    }
                 })
                 .collect(),
             watching: self
@@ -290,12 +424,15 @@ impl Participant {
                         target: outbound.target,
                         frames: outbound.frames,
                         track: outbound.track,
+                        codec: outbound.codec,
                     })
                 })
                 .collect(),
             screen_audio_frames_in: self.screen_audio_frames_in,
             screen_audio_frames_out: self.screen_audio_frames_out,
             injected: false,
+            loss_permille: self.connected.then_some(self.signals.loss_permille),
+            budget_kbps: self.budget_kbps,
         }
     }
 
@@ -334,6 +471,7 @@ impl Participant {
                         kept.target = None;
                         kept.publisher = None;
                         kept.frames = 0;
+                        kept.codec = None;
                         kept.selector.reset();
                     }
                     if kept.quality != subscription.quality {
@@ -407,7 +545,7 @@ impl Participant {
             match previous {
                 Some(position) => {
                     let mut kept = self.publications.swap_remove(position);
-                    kept.profile = publication.profile.filter(|quality| !quality.is_auto());
+                    kept.profile = publication.profile.filter(|quality| quality.is_profile());
                     next.push(kept);
                 }
                 None => next.push(Publication::new(mid, publication)),
@@ -462,6 +600,17 @@ impl Participant {
         let lost = (fraction * f64::from(total)).round() as u32;
         self.downlink
             .on_receiver_report(lost, total, self.rtt_ms, now_ms);
+        if let Some(rtt) = self.rtt_ms {
+            self.min_rtt_ms = Some(self.min_rtt_ms.map_or(rtt, |known| known.min(rtt)));
+        }
+        self.signals = LinkSignals {
+            estimate_kbps: self.downlink.estimate_kbps(),
+            loss_permille: (fraction * 1000.0).round() as u32,
+            queue_ms: match (self.rtt_ms, self.min_rtt_ms) {
+                (Some(rtt), Some(floor)) => rtt.saturating_sub(floor),
+                _ => 0,
+            },
+        };
     }
 }
 
@@ -536,6 +685,8 @@ impl Injector {
             screen_audio_frames_in: 0,
             screen_audio_frames_out: 0,
             injected: true,
+            loss_permille: None,
+            budget_kbps: None,
         }
     }
 }
@@ -560,6 +711,7 @@ pub struct OfferArgs {
     pub subscriptions: Vec<SfuSubscription>,
     pub publications: Vec<SfuPublication>,
     pub flags: MediaFlags,
+    pub codecs: Option<SfuCodecs>,
 }
 
 pub struct Engine {
@@ -583,6 +735,8 @@ pub struct Engine {
     injectors: HashMap<u64, Injector>,
     injector_of: HashMap<(UserId, ChannelId), u64>,
     next_feed: u64,
+    limits: SfuLimits,
+    codec_notices: Vec<SfuCodecNotice>,
 }
 
 fn error(reason: &str) -> SfuReply {
@@ -619,6 +773,60 @@ impl Engine {
             injectors: HashMap::new(),
             injector_of: HashMap::new(),
             next_feed: 1,
+            limits: SfuLimits::default(),
+            codec_notices: Vec::new(),
+        }
+    }
+
+    pub fn set_limits(&mut self, limits: SfuLimits) {
+        self.limits = SfuLimits {
+            layer_kbps: limits.layer_kbps.filter(|kbps| *kbps > 0),
+            egress_kbps: limits.egress_kbps.filter(|kbps| *kbps > 0),
+        };
+        let channels: Vec<ChannelId> = self.rooms.keys().copied().collect();
+        for channel_id in channels {
+            self.recompute(channel_id);
+        }
+    }
+
+    pub fn limits(&self) -> SfuLimits {
+        self.limits
+    }
+
+    pub fn take_codec_notices(&mut self) -> Vec<SfuCodecNotice> {
+        std::mem::take(&mut self.codec_notices)
+    }
+
+    pub fn inspect(&self, user_id: UserId, channel_id: ChannelId) -> Option<SfuParticipantStatus> {
+        let slot = self.by_user.get(&user_id)?;
+        let participant = self.participants.get(slot)?;
+        if participant.channel_id != channel_id {
+            return None;
+        }
+        let mut status = participant.status(self.clock);
+        self.fill_audience(&mut status);
+        Some(status)
+    }
+
+    fn fill_audience(&self, status: &mut SfuParticipantStatus) {
+        for publishing in status
+            .publishing
+            .iter_mut()
+            .filter(|publishing| publishing.track.is_video())
+        {
+            let mut audience = vec![0u32; 3];
+            for viewer in self.participants.values() {
+                for outbound in viewer
+                    .outbound
+                    .iter()
+                    .filter(|outbound| outbound.watches(status.user_id, publishing.source))
+                {
+                    if let Some(layer) = outbound.layer {
+                        audience[layer.index()] = audience[layer.index()].saturating_add(1);
+                    }
+                }
+            }
+            publishing.audience = audience;
         }
     }
 
@@ -812,6 +1020,9 @@ impl Engine {
             .map(|participant| participant.status(self.clock))
             .chain(self.injectors.values().map(Injector::status))
             .collect();
+        for status in &mut listed {
+            self.fill_audience(status);
+        }
         listed.sort_unstable_by_key(|status| status.user_id);
         listed
     }
@@ -879,6 +1090,7 @@ impl Engine {
                 video,
                 whisper_targets,
                 silenced,
+                codecs,
             } => self.offer(
                 OfferArgs {
                     user_id,
@@ -896,6 +1108,7 @@ impl Engine {
                         whisper_targets,
                         silenced,
                     },
+                    codecs,
                 },
                 now,
                 wall_ms,
@@ -954,6 +1167,16 @@ impl Engine {
                 participants: self.status(),
                 rooms: self.rooms_status(),
             },
+            SfuCommand::Inspect {
+                user_id,
+                channel_id,
+            } => SfuReply::Participant {
+                status: self.inspect(user_id, channel_id).map(Box::new),
+            },
+            SfuCommand::Codecs => SfuReply::Codecs {
+                notices: self.take_codec_notices(),
+                limits: self.limits,
+            },
         }
     }
 
@@ -972,6 +1195,13 @@ impl Engine {
         }
         if args.publications.len() > SFU_PUBLICATIONS_MAX {
             return error("too_many_publications");
+        }
+        if args
+            .codecs
+            .as_ref()
+            .is_some_and(|codecs| !codecs.is_valid())
+        {
+            return error("too_many_codecs");
         }
         let Ok(offer) = SdpOffer::from_sdp_string(&args.sdp) else {
             return error("invalid_sdp");
@@ -1024,8 +1254,11 @@ impl Engine {
             .set_ice_lite(true)
             .clear_codecs()
             .enable_opus(true, false)
-            .enable_vp8(true)
+            .enable_av1(true)
+            .enable_vp9(true)
+            .enable_h265(true)
             .enable_h264(true)
+            .enable_vp8(true)
             .enable_bwe(Some(Bitrate::kbps(u64::from(START_KBPS))))
             .set_reordering_size_audio(0)
             .set_stats_interval(Some(STATS_INTERVAL))
@@ -1059,6 +1292,14 @@ impl Engine {
             uplink: StreamStats::default(),
             last_seq: None,
             downlink: Downlink::default(),
+            signals: LinkSignals {
+                estimate_kbps: START_KBPS,
+                ..LinkSignals::default()
+            },
+            min_rtt_ms: None,
+            codecs: args.codecs.clone().unwrap_or_else(SfuCodecs::legacy),
+            announced: args.codecs.is_some(),
+            budget_kbps: None,
             bandwidth_plan: (0, 0),
             frames_in: 0,
             frames_out: 0,
@@ -1116,6 +1357,10 @@ impl Engine {
         participant.subscribe(&args.subscriptions);
         participant.publish(&args.publications);
         participant.flags = args.flags.clone();
+        if let (Some(codecs), false) = (&args.codecs, participant.announced) {
+            participant.codecs = codecs.clone();
+            participant.announced = true;
+        }
         let reply = SfuReply::Answer {
             session: participant.session.as_str().to_owned(),
             sdp: answer.to_sdp_string(),
@@ -1359,6 +1604,8 @@ impl Engine {
                 listeners.clone()
             };
         }
+        self.agree_codecs(channel_id);
+        self.share_budget();
         let plans: Vec<(UserId, VideoSource, LayerPlan)> = members
             .iter()
             .filter_map(|(slot, _, _)| self.participants.get(slot))
@@ -1388,6 +1635,70 @@ impl Engine {
                 outbound.ceiling_kbps = quality_ceiling_kbps(outbound.quality, &plan);
             }
             viewer.plan_bandwidth();
+        }
+    }
+
+    fn agree_codecs(&mut self, channel_id: ChannelId) {
+        let mut decisions: Vec<(Slot, usize, VideoCodec)> = Vec::new();
+        for (slot, publisher) in self.participants.iter().filter(|(_, participant)| {
+            participant.channel_id == channel_id && participant.announced
+        }) {
+            for (index, publication) in publisher.publications.iter().enumerate() {
+                if !publication.track.is_video() {
+                    continue;
+                }
+                let viewers = self.participants.values().filter(|viewer| {
+                    viewer.channel_id == channel_id
+                        && viewer
+                            .outbound
+                            .iter()
+                            .any(|outbound| outbound.watches(publisher.user_id, publication.source))
+                });
+                let codec = agreed_codec(&publisher.codecs, viewers.map(|viewer| &viewer.codecs));
+                if publication.agreed != Some(codec) {
+                    decisions.push((*slot, index, codec));
+                }
+            }
+        }
+        for (slot, index, codec) in decisions {
+            let Some(publisher) = self.participants.get_mut(&slot) else {
+                continue;
+            };
+            let user_id = publisher.user_id;
+            let Some(publication) = publisher.publications.get_mut(index) else {
+                continue;
+            };
+            publication.agreed = Some(codec);
+            let source = publication.source;
+            self.codec_notices
+                .retain(|notice| !(notice.user_id == user_id && notice.source == source));
+            self.codec_notices.push(SfuCodecNotice {
+                user_id,
+                channel_id,
+                source,
+                codec,
+            });
+        }
+    }
+
+    fn share_budget(&mut self) {
+        let budget = self.limits.egress_kbps.map(|total| {
+            let viewers = self
+                .participants
+                .values()
+                .map(|participant| {
+                    participant
+                        .outbound
+                        .iter()
+                        .filter(|outbound| outbound.is_video())
+                        .count()
+                })
+                .sum::<usize>()
+                .max(1);
+            total / u32::try_from(viewers).unwrap_or(u32::MAX).max(1)
+        });
+        for participant in self.participants.values_mut() {
+            participant.budget_kbps = budget;
         }
     }
 
@@ -1576,10 +1887,18 @@ impl Engine {
                     .iter_mut()
                     .find(|publication| publication.mid == data.mid);
                 if let Some(publication) = published {
-                    publication.observe(data.rid, now);
-                    let allowed = participant.flags.allows(publication.source)
-                        && (publication.track.is_video() || !participant.flags.silenced);
-                    if publication.track.is_video() {
+                    let switched = publication.observe(&data, now, self.limits.layer_kbps);
+                    let (source, track) = (publication.source, publication.track);
+                    let allowed = participant.flags.allows(source)
+                        && (track.is_video() || !participant.flags.silenced);
+                    let user_id = participant.user_id;
+                    if switched.is_some() {
+                        self.restart_viewers(user_id, source);
+                    }
+                    let Some(participant) = self.participants.get_mut(&slot) else {
+                        return;
+                    };
+                    if track.is_video() {
                         participant.video_frames_in += 1;
                     } else {
                         participant.screen_audio_frames_in += 1;
@@ -1636,6 +1955,7 @@ impl Engine {
                 participant
                     .downlink
                     .on_congestion_estimate(can_probe.then_some(kbps));
+                participant.signals.estimate_kbps = participant.downlink.estimate_kbps();
             }
             Event::PeerStats(stats) => participant.on_peer_stats(&stats, now_ms),
             Event::MediaEgressStats(stats) => {
@@ -1673,6 +1993,19 @@ impl Engine {
         }
     }
 
+    fn restart_viewers(&mut self, user_id: UserId, source: VideoSource) {
+        for viewer in self.participants.values_mut() {
+            for outbound in viewer
+                .outbound
+                .iter_mut()
+                .filter(|outbound| outbound.watches(user_id, source))
+            {
+                outbound.layer = None;
+                outbound.codec = None;
+            }
+        }
+    }
+
     fn greet_viewer(&mut self, viewer: Slot, now: Instant, out: &mut dyn FnMut(SocketAddr, &[u8])) {
         let Some(participant) = self.participants.get(&viewer) else {
             return;
@@ -1695,22 +2028,28 @@ impl Engine {
                     .enumerate()
                     .find(|(_, publication)| publication.carries_video(source))
                     .map(|(index, publication)| {
-                        (index, publication.available(now), publication.plan())
+                        (
+                            index,
+                            publication.available(now),
+                            publication.plan(),
+                            publication.rates(),
+                        )
                     })
             });
-            let Some((index, available, plan)) = found else {
+            let Some((index, available, plan, rates)) = found else {
                 continue;
             };
             let Some(participant) = self.participants.get_mut(&viewer) else {
                 return;
             };
-            let estimate = participant.downlink.estimate_kbps();
+            let signals = participant.signals;
+            let ceiling = budget_ceiling(participant.budget_kbps, rates);
             let Some(outbound) = participant.outbound.get_mut(position) else {
                 continue;
             };
             let wanted = outbound
                 .selector
-                .wanted(outbound.quality, estimate, &plan, now);
+                .wanted(outbound.quality, signals, &plan, ceiling, now);
             if let Some(target) = choose_layer(wanted, available) {
                 self.ask_keyframes(publisher, index, LayerSet::EMPTY.with(target), now, out);
             }
@@ -1780,11 +2119,14 @@ impl Engine {
             let Some(mut writer) = participant.rtc.writer(mid) else {
                 continue;
             };
-            if writer
-                .request_keyframe(feed.rid, KeyframeRequestKind::Pli)
-                .is_ok()
-            {
+            let kind = if feed.unanswered >= FIR_AFTER {
+                KeyframeRequestKind::Fir
+            } else {
+                KeyframeRequestKind::Pli
+            };
+            if writer.request_keyframe(feed.rid, kind).is_ok() {
                 feed.asked_at = Some(now);
+                feed.unanswered = feed.unanswered.saturating_add(1);
                 asked += 1;
             }
         }
@@ -1964,6 +2306,8 @@ impl Engine {
         let video_source = publication.source;
         let available = publication.available(now);
         let plan = publication.plan();
+        let rates = publication.rates();
+        let codec = publication.codec;
         self.scratch.clear();
         match self.video_routes[video_source.index()].recipients(key, source) {
             Some(recipients) => self.scratch.extend_from_slice(recipients),
@@ -1982,7 +2326,8 @@ impl Engine {
             if !participant.connected {
                 continue;
             }
-            let estimate = participant.downlink.estimate_kbps();
+            let signals = participant.signals;
+            let ceiling = budget_ceiling(participant.budget_kbps, rates);
             let Some(outbound) = participant
                 .outbound
                 .iter_mut()
@@ -1995,9 +2340,10 @@ impl Engine {
                 outbound.layer = None;
                 outbound.target = None;
             }
-            let requested = outbound
-                .selector
-                .wanted(outbound.quality, estimate, &plan, now);
+            let requested =
+                outbound
+                    .selector
+                    .wanted(outbound.quality, signals, &plan, ceiling, now);
             outbound.target = choose_layer(requested, available);
             let Some(target) = outbound.target else {
                 continue;
@@ -2030,6 +2376,7 @@ impl Engine {
                 continue;
             }
             outbound.frames += 1;
+            outbound.codec = codec;
             participant.video_frames_out += 1;
             forwarded += 1;
             self.settle(recipient, now, out);
@@ -2498,6 +2845,7 @@ mod tests {
             video: false,
             whisper_targets: Vec::new(),
             silenced: false,
+            codecs: None,
         });
         assert_eq!(invalid_sdp, error("invalid_sdp"));
         let crowded = harness.execute(SfuCommand::Offer {
@@ -2517,6 +2865,7 @@ mod tests {
             video: true,
             whisper_targets: Vec::new(),
             silenced: false,
+            codecs: None,
         });
         assert_eq!(crowded, error("too_many_publications"));
         let unknown = harness.execute(SfuCommand::Offer {
@@ -2533,6 +2882,7 @@ mod tests {
             video: false,
             whisper_targets: Vec::new(),
             silenced: false,
+            codecs: None,
         });
         assert!(matches!(unknown, SfuReply::Error { .. }));
         assert_eq!(harness.engine.participant_count(), 1);
@@ -3297,5 +3647,412 @@ mod tests {
         for pair in timeline.windows(2) {
             assert_eq!(pair[1].wrapping_sub(pair[0]), VIDEO_FRAME_TICKS);
         }
+    }
+
+    fn sized(frame: Vec<u8>, size: usize) -> Vec<u8> {
+        let tag = frame.get(1).copied().unwrap_or(b'?');
+        let mut frame = frame;
+        frame.resize(size, tag);
+        frame
+    }
+
+    fn heavy(key: bool) -> [Vec<u8>; 3] {
+        let make = if key { keyframe } else { delta };
+        [
+            sized(make(b'L'), 200),
+            sized(make(b'M'), 1_000),
+            sized(make(b'H'), 3_200),
+        ]
+    }
+
+    fn av1_keyframe(tag: u8) -> Vec<u8> {
+        let mut frame = vec![0x0A, 0x01, 0x00, 0x32, 0x40];
+        frame.extend(std::iter::repeat_n(tag, 0x40));
+        frame
+    }
+
+    fn av1_delta(tag: u8) -> Vec<u8> {
+        let mut frame = vec![0x32, 0x20];
+        frame.extend(std::iter::repeat_n(tag, 0x20));
+        frame
+    }
+
+    fn tail_tag(harness: &Harness, viewer: usize, from: u64, source: VideoSource) -> Option<u8> {
+        harness
+            .client(viewer)
+            .last_video_from(user(from), source)
+            .and_then(|frame| frame.last().copied())
+    }
+
+    fn publishing_of(harness: &Harness, id: u64) -> SfuPublishStatus {
+        harness
+            .engine
+            .status()
+            .into_iter()
+            .find(|status| status.user_id == user(id))
+            .and_then(|status| status.publishing.into_iter().next())
+            .expect("a publication")
+    }
+
+    fn all_codecs() -> SfuCodecs {
+        SfuCodecs {
+            send: VideoCodec::PREFERENCE.to_vec(),
+            receive: VideoCodec::PREFERENCE.to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_clean_viewer_climbs_to_high_while_a_lossy_viewer_stays_on_the_low_layer() {
+        let mut harness = room(3);
+        harness.set_flags(0, SHARING);
+        harness
+            .publish(0, VideoSource::Screen, &SIMULCAST)
+            .expect("alice publishes three layers");
+        harness.show(0, VideoSource::Screen, &layers(&keyframes()));
+        harness.degrade_towards(2, 3);
+        harness.watch(1, user(1), VideoSource::Screen, StreamQuality::Auto);
+        harness.watch(2, user(1), VideoSource::Screen, StreamQuality::Auto);
+        let mut bob_path = Vec::new();
+        let mut carol_path = Vec::new();
+        for round in 0..420u32 {
+            let frames = if round % 15 == 0 {
+                keyframes()
+            } else {
+                deltas()
+            };
+            harness.show(0, VideoSource::Screen, &layers(&frames));
+            if round % 10 == 0 {
+                bob_path.push(watch_status(&harness, 2)[0].layer);
+                carol_path.push(watch_status(&harness, 3)[0].layer);
+            }
+        }
+        assert_eq!(
+            watch_status(&harness, 2)[0].layer,
+            Some(Layer::High),
+            "{bob_path:?}"
+        );
+        assert_eq!(
+            watch_status(&harness, 3)[0].layer,
+            Some(Layer::Low),
+            "{carol_path:?}"
+        );
+        assert!(bob_path.contains(&Some(Layer::Mid)), "{bob_path:?}");
+        let first_high = bob_path
+            .iter()
+            .position(|layer| *layer == Some(Layer::High))
+            .expect("bob reaches the high layer");
+        assert!(
+            bob_path[first_high..]
+                .iter()
+                .all(|layer| *layer == Some(Layer::High)),
+            "{bob_path:?}"
+        );
+        assert!(
+            carol_path.iter().all(|layer| *layer != Some(Layer::High)),
+            "{carol_path:?}"
+        );
+        assert_eq!(last_tag(&harness, 1, 1, VideoSource::Screen), Some(b'H'));
+        assert_eq!(last_tag(&harness, 2, 1, VideoSource::Screen), Some(b'L'));
+        let status = harness.engine.status();
+        assert!(
+            status[2].loss_permille.unwrap_or_default() >= crate::simulcast::HEALTHY_LOSS_PERMILLE,
+            "{status:?}"
+        );
+        assert!(status[1].loss_permille.unwrap_or(1_000) < crate::simulcast::HEALTHY_LOSS_PERMILLE);
+        assert!(
+            harness
+                .client(0)
+                .keyframe_requests(VideoSource::Screen, Some("high"))
+                >= 1
+        );
+        assert_eq!(publishing_of(&harness, 1).audience, [1, 0, 1]);
+        let timeline = harness
+            .client(1)
+            .video_timeline_of(user(1), VideoSource::Screen);
+        for pair in timeline.windows(2) {
+            assert_eq!(pair[1].wrapping_sub(pair[0]), VIDEO_FRAME_TICKS);
+        }
+        let inspected = harness
+            .engine
+            .inspect(user(2), LOBBY)
+            .expect("bob is in the lobby");
+        assert_eq!(inspected.watching[0].codec, Some(VideoCodec::Vp8));
+        assert!(harness.engine.inspect(user(2), STAGE).is_none());
+        assert!(harness.engine.inspect(user(9), LOBBY).is_none());
+    }
+
+    #[test]
+    fn a_manual_choice_wins_over_the_link_and_data_saver_keeps_the_low_layer() {
+        let mut harness = room(3);
+        harness.set_flags(0, SHARING);
+        harness
+            .publish(0, VideoSource::Screen, &SIMULCAST)
+            .expect("alice publishes three layers");
+        harness.show(0, VideoSource::Screen, &layers(&keyframes()));
+        harness.degrade_towards(2, 3);
+        harness.watch(1, user(1), VideoSource::Screen, StreamQuality::DataSaver);
+        harness.watch(2, user(1), VideoSource::Screen, StreamQuality::High);
+        for round in 0..120u32 {
+            let frames = if round % 15 == 0 {
+                keyframes()
+            } else {
+                deltas()
+            };
+            harness.show(0, VideoSource::Screen, &layers(&frames));
+        }
+        assert_eq!(watch_status(&harness, 2)[0].layer, Some(Layer::Low));
+        assert_eq!(watch_status(&harness, 3)[0].layer, Some(Layer::High));
+        assert_eq!(watch_status(&harness, 3)[0].quality, StreamQuality::High);
+        assert_eq!(last_tag(&harness, 1, 1, VideoSource::Screen), Some(b'L'));
+        assert_eq!(last_tag(&harness, 2, 1, VideoSource::Screen), Some(b'H'));
+        harness.watch(2, user(1), VideoSource::Screen, StreamQuality::Medium);
+        for round in 0..30u32 {
+            let frames = if round % 15 == 0 {
+                keyframes()
+            } else {
+                deltas()
+            };
+            harness.show(0, VideoSource::Screen, &layers(&frames));
+        }
+        assert_eq!(watch_status(&harness, 3)[0].layer, Some(Layer::Mid));
+        assert_eq!(last_tag(&harness, 2, 1, VideoSource::Screen), Some(b'M'));
+        harness.set_flags(0, MediaFlags::default());
+        harness.advance(Duration::from_secs(1));
+        let before = harness
+            .client(1)
+            .video_frames_from(user(1), VideoSource::Screen);
+        for _ in 0..20 {
+            harness.show(0, VideoSource::Screen, &layers(&keyframes()));
+        }
+        assert_eq!(
+            harness
+                .client(1)
+                .video_frames_from(user(1), VideoSource::Screen),
+            before,
+            "a stream without the STREAM flag is never relayed, whatever the viewer chose"
+        );
+    }
+
+    #[test]
+    fn unanswered_keyframe_requests_escalate_from_pli_to_fir() {
+        let mut harness = room(2);
+        harness.set_flags(0, SHARING);
+        harness
+            .publish(0, VideoSource::Screen, &SIMULCAST)
+            .expect("alice publishes three layers");
+        harness.show(0, VideoSource::Screen, &layers(&deltas()));
+        harness.watch(1, user(1), VideoSource::Screen, StreamQuality::High);
+        for _ in 0..200 {
+            harness.show(0, VideoSource::Screen, &layers(&deltas()));
+            if harness.client(0).full_intra_requests(VideoSource::Screen) > 0 {
+                break;
+            }
+        }
+        let plis = harness
+            .client(0)
+            .keyframe_requests(VideoSource::Screen, Some("high"));
+        assert!(plis > u64::from(FIR_AFTER), "{plis}");
+        assert!(harness.client(0).full_intra_requests(VideoSource::Screen) >= 1);
+        assert_eq!(last_tag(&harness, 1, 1, VideoSource::Screen), None);
+        harness.show(0, VideoSource::Screen, &layers(&keyframes()));
+        assert_eq!(last_tag(&harness, 1, 1, VideoSource::Screen), Some(b'H'));
+        let firs = harness.client(0).full_intra_requests(VideoSource::Screen);
+        harness.advance(KEYFRAME_INTERVAL * 2);
+        harness.watch(1, user(1), VideoSource::Screen, StreamQuality::Medium);
+        harness.show(0, VideoSource::Screen, &layers(&deltas()));
+        assert_eq!(
+            harness.client(0).full_intra_requests(VideoSource::Screen),
+            firs,
+            "a fresh switch starts again with a PLI"
+        );
+    }
+
+    #[test]
+    fn instance_caps_bound_each_layer_and_share_the_egress_budget() {
+        let mut harness = room(3);
+        harness.set_flags(0, SHARING);
+        harness
+            .publish(0, VideoSource::Screen, &SIMULCAST)
+            .expect("alice publishes three layers");
+        harness.show(0, VideoSource::Screen, &layers(&heavy(true)));
+        harness.watch(1, user(1), VideoSource::Screen, StreamQuality::High);
+        harness.watch(2, user(1), VideoSource::Screen, StreamQuality::High);
+        for round in 0..60u32 {
+            harness.show(0, VideoSource::Screen, &layers(&heavy(round % 15 == 0)));
+        }
+        assert_eq!(watch_status(&harness, 2)[0].layer, Some(Layer::High));
+        let rates = publishing_of(&harness, 1).layer_kbps;
+        assert!(rates[2] > 500 && rates[1] < 500, "{rates:?}");
+
+        harness.engine.set_limits(SfuLimits {
+            layer_kbps: None,
+            egress_kbps: Some(1_000),
+        });
+        for round in 0..20u32 {
+            harness.show(0, VideoSource::Screen, &layers(&heavy(round % 5 == 0)));
+        }
+        let status = harness.engine.status();
+        assert_eq!(status[1].budget_kbps, Some(500));
+        assert_eq!(watch_status(&harness, 2)[0].layer, Some(Layer::Mid));
+        assert_eq!(watch_status(&harness, 3)[0].layer, Some(Layer::Mid));
+        assert_eq!(last_tag(&harness, 1, 1, VideoSource::Screen), Some(b'M'));
+
+        harness.engine.set_limits(SfuLimits {
+            layer_kbps: Some(500),
+            egress_kbps: None,
+        });
+        for round in 0..80u32 {
+            harness.show(0, VideoSource::Screen, &layers(&heavy(round % 5 == 0)));
+        }
+        assert_eq!(publishing_of(&harness, 1).capped, [Layer::High]);
+        assert_eq!(publishing_of(&harness, 1).layers, [Layer::Low, Layer::Mid]);
+        assert_eq!(watch_status(&harness, 2)[0].layer, Some(Layer::Mid));
+        assert_eq!(harness.engine.status()[1].budget_kbps, None);
+        assert_eq!(
+            harness.execute(SfuCommand::Codecs),
+            SfuReply::Codecs {
+                notices: Vec::new(),
+                limits: SfuLimits {
+                    layer_kbps: Some(500),
+                    egress_kbps: None,
+                },
+            }
+        );
+        harness.engine.set_limits(SfuLimits {
+            layer_kbps: Some(0),
+            egress_kbps: Some(0),
+        });
+        assert_eq!(harness.engine.limits(), SfuLimits::default());
+    }
+
+    #[test]
+    fn the_publisher_learns_the_best_codec_every_viewer_decodes_and_viewers_follow_on_a_keyframe() {
+        let mut harness = Harness::new(SECRET, Instant::now(), WALL_MS);
+        harness
+            .join_with(user(1), LOBBY, Some(all_codecs()))
+            .expect("alice joins");
+        harness
+            .join_with(
+                user(2),
+                LOBBY,
+                Some(SfuCodecs {
+                    send: vec![VideoCodec::Vp8],
+                    receive: vec![VideoCodec::Av1, VideoCodec::Vp9, VideoCodec::Vp8],
+                }),
+            )
+            .expect("bob joins");
+        harness.join(user(3), LOBBY).expect("carol joins");
+        for index in 0..harness.len() {
+            harness.renegotiate(index).expect("subscribes to everyone");
+        }
+        assert!(harness.connect(Duration::from_secs(10)));
+        assert_eq!(harness.client(0).send_codec(), VideoCodec::Av1);
+        harness.set_flags(0, SHARING);
+        harness
+            .publish(0, VideoSource::Screen, &SIMULCAST)
+            .expect("alice publishes");
+        let notice = |codec| SfuCodecNotice {
+            user_id: user(1),
+            channel_id: LOBBY,
+            source: VideoSource::Screen,
+            codec,
+        };
+        assert_eq!(
+            harness.engine.take_codec_notices(),
+            [notice(VideoCodec::Av1)]
+        );
+        harness.watch(1, user(1), VideoSource::Screen, StreamQuality::High);
+        assert!(harness.engine.take_codec_notices().is_empty());
+        let av1 = |key: bool| {
+            let make = if key { av1_keyframe } else { av1_delta };
+            [make(b'L'), make(b'M'), make(b'H')]
+        };
+        harness.show(0, VideoSource::Screen, &layers(&av1(true)));
+        harness.show(0, VideoSource::Screen, &layers(&av1(false)));
+        assert_eq!(tail_tag(&harness, 1, 1, VideoSource::Screen), Some(b'H'));
+        assert_eq!(watch_status(&harness, 2)[0].codec, Some(VideoCodec::Av1));
+        assert_eq!(publishing_of(&harness, 1).codec, Some(VideoCodec::Av1));
+        harness.client_mut(1).announce(SfuCodecs {
+            send: vec![VideoCodec::Vp8],
+            receive: vec![VideoCodec::Vp8],
+        });
+        harness.renegotiate(1).expect("bob offers again");
+        assert!(
+            harness.engine.take_codec_notices().is_empty(),
+            "a codec list is fixed for the whole session, so a viewer cannot make the stream flap"
+        );
+
+        harness.watch(2, user(1), VideoSource::Screen, StreamQuality::High);
+        assert_eq!(
+            harness.engine.take_codec_notices(),
+            [notice(VideoCodec::Vp8)]
+        );
+        harness.show(0, VideoSource::Screen, &layers(&av1(false)));
+        assert_eq!(
+            harness
+                .client(2)
+                .video_frames_from(user(1), VideoSource::Screen),
+            0,
+            "carol cannot decode AV1 and gets nothing until the publisher switches"
+        );
+        harness.set_send_codec(0, VideoCodec::Vp8);
+        harness.show(0, VideoSource::Screen, &layers(&deltas()));
+        assert_eq!(watch_status(&harness, 2)[0].layer, None);
+        harness.show(0, VideoSource::Screen, &layers(&keyframes()));
+        harness.show(0, VideoSource::Screen, &layers(&deltas()));
+        assert_eq!(last_tag(&harness, 1, 1, VideoSource::Screen), Some(b'H'));
+        assert_eq!(last_tag(&harness, 2, 1, VideoSource::Screen), Some(b'H'));
+        assert_eq!(watch_status(&harness, 2)[0].codec, Some(VideoCodec::Vp8));
+        assert_eq!(watch_status(&harness, 3)[0].codec, Some(VideoCodec::Vp8));
+
+        harness.unwatch(2, user(1), VideoSource::Screen);
+        assert_eq!(
+            harness.engine.take_codec_notices(),
+            [notice(VideoCodec::Av1)]
+        );
+        assert_eq!(
+            agreed_codec(
+                &SfuCodecs {
+                    send: vec![VideoCodec::H265, VideoCodec::H264],
+                    receive: Vec::new(),
+                },
+                [SfuCodecs {
+                    send: Vec::new(),
+                    receive: vec![VideoCodec::H264],
+                }]
+                .iter(),
+            ),
+            VideoCodec::H264
+        );
+        assert_eq!(
+            agreed_codec(&SfuCodecs::default(), std::iter::empty()),
+            VideoCodec::Vp8
+        );
+    }
+
+    #[test]
+    fn an_offer_with_too_many_codecs_is_refused() {
+        let mut harness = Harness::new(SECRET, Instant::now(), WALL_MS);
+        let mut sink = |_: SocketAddr, _: &[u8]| {};
+        let reply = harness.engine.offer(
+            OfferArgs {
+                user_id: user(1),
+                channel_id: LOBBY,
+                token: Some(harness.token(user(1), LOBBY, 1)),
+                session: None,
+                sdp: "v=0".into(),
+                subscriptions: Vec::new(),
+                publications: Vec::new(),
+                flags: MediaFlags::default(),
+                codecs: Some(SfuCodecs {
+                    send: vec![VideoCodec::Vp8; rcord_proto::voice::VIDEO_CODECS_MAX + 1],
+                    receive: Vec::new(),
+                }),
+            },
+            harness.now(),
+            WALL_MS,
+            &mut sink,
+        );
+        assert_eq!(reply, error("too_many_codecs"));
     }
 }

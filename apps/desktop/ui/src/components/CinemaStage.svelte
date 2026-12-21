@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import type { Id, StreamQuality } from "../lib/api";
+  import type { Id } from "../lib/api";
   import { CINEMA_IDLE_MS, IdleTimer, pointerMoved, qualityBadge, streamTitle } from "../lib/cinema";
   import type { Point } from "../lib/cinema";
   import { displayName } from "../lib/format";
@@ -13,6 +13,7 @@
   import type { PipControls, PipTarget } from "../lib/streamPip";
   import { expandStage, minimizeStage } from "../lib/voiceDock";
   import { relayedVideo, stageLayout } from "../lib/stageActions";
+  import { VIEWER_QUALITIES, VIEWER_QUALITY_HINTS, VIEWER_QUALITY_LABELS, rememberQuality, shownQuality, viewerQuality } from "../lib/streamQualityPref";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
   import StageParticipants from "./StageParticipants.svelte";
@@ -25,15 +26,6 @@
 
   let { channelId, call }: Props = $props();
 
-  const QUALITIES: StreamQuality[] = ["auto", "720p60", "1440p60"];
-  const QUALITY_LABELS: Record<StreamQuality, string> = {
-    auto: "Auto",
-    "720p30": "720p",
-    "720p60": "720p",
-    "1080p30": "Pleine qualité",
-    "1080p60": "Pleine qualité",
-    "1440p60": "Pleine qualité",
-  };
   const RELAY_NOTE = "Ce flux passe par le serveur : une seule qualité est disponible";
   const POINTER_FOCUS_MS = 600;
 
@@ -106,8 +98,10 @@
     setStreamVolumeOf(focusedUser, next);
   }
 
-  function pickQuality(entry: WatchedStream, value: StreamQuality): void {
-    setStreamQuality(entry.userId, entry.source, QUALITIES.includes(value) ? value : "auto");
+  function pickQuality(entry: WatchedStream, value: string): void {
+    const chosen = viewerQuality(value) ?? "auto";
+    setStreamQuality(entry.userId, entry.source, chosen);
+    rememberQuality($app.user?.id ?? null, chosen);
   }
 
   async function toggleFullscreen(): Promise<void> {
@@ -410,15 +404,15 @@
         </div>
         <span class="divider" aria-hidden="true"></span>
       {/if}
-      <span class="quality-pick" title={relayed ? RELAY_NOTE : "Qualité de réception"}>
+      <span class="quality-pick" title={relayed ? RELAY_NOTE : VIEWER_QUALITY_HINTS[shownQuality(entry.quality)]}>
         <RcordSelect
           testid="stream-quality"
           label="Qualité de réception"
           compact
           block={false}
           disabled={relayed}
-          value={entry.quality}
-          options={QUALITIES.map((quality) => ({ value: quality, label: QUALITY_LABELS[quality] }))}
+          value={shownQuality(entry.quality)}
+          options={VIEWER_QUALITIES.map((quality) => ({ value: quality, label: VIEWER_QUALITY_LABELS[quality] }))}
           onchange={(value) => pickQuality(entry, value)}
         />
       </span>
@@ -604,6 +598,7 @@
     display: flex;
     align-items: center;
     gap: 4px;
+    width: max-content;
     max-width: calc(100% - 24px);
     padding: 6px 8px;
     border: 1px solid var(--rcord-stage-pill-border);
@@ -683,7 +678,8 @@
   }
   .quality-pick {
     display: inline-flex;
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 4.5rem;
     max-width: 9rem;
   }
   .leave {
@@ -715,7 +711,8 @@
   }
   @container cinema (max-width: 560px) {
     .leave-label,
-    .quality-pick {
+    .volume input,
+    .divider {
       display: none;
     }
   }

@@ -239,16 +239,13 @@ fn taps(source: u32, target: u32) -> Vec<Tap> {
         .collect()
 }
 
-fn blend(first: u8, second: u8, weight: u32) -> u32 {
-    u32::from(first) * (WEIGHT_ONE - weight) + u32::from(second) * weight
-}
-
 #[derive(Default)]
 pub struct Converter {
     plan: Option<(Size, Size)>,
     columns: Vec<Tap>,
     rows: Vec<Tap>,
     scratch: Vec<u8>,
+    blended: Vec<u16>,
 }
 
 impl Converter {
@@ -260,20 +257,37 @@ impl Converter {
         self.rows = taps(source.height, target.height);
         self.scratch.clear();
         self.scratch.resize(target.width as usize * 8, 0);
+        self.blended.clear();
+        self.blended.resize(source.width as usize * 4, 0);
         self.plan = Some((source, target));
     }
 
-    fn resample_row(columns: &[Tap], picture: Picture<'_>, row: Tap, out: &mut [u8]) {
-        let upper = &picture.pixels[row.first * picture.stride..];
-        let lower = &picture.pixels[row.second * picture.stride..];
-        let vertical = row.weight;
+    fn resample_row(
+        columns: &[Tap],
+        picture: Picture<'_>,
+        row: Tap,
+        blended: &mut [u16],
+        out: &mut [u8],
+    ) {
+        let span = blended.len();
+        let upper = &picture.pixels[row.first * picture.stride..row.first * picture.stride + span];
+        let lower =
+            &picture.pixels[row.second * picture.stride..row.second * picture.stride + span];
+        let keep = WEIGHT_ONE as u16 - row.weight as u16;
+        let take = row.weight as u16;
+        for ((mixed, high), low) in blended.iter_mut().zip(upper).zip(lower) {
+            *mixed = u16::from(*high) * keep + u16::from(*low) * take;
+        }
+        let texels = blended.as_chunks::<4>().0;
         for (pixel, column) in out.as_chunks_mut::<4>().0.iter_mut().zip(columns) {
-            let left = column.first * 4;
-            let right = column.second * 4;
+            let (Some(left), Some(right)) = (texels.get(column.first), texels.get(column.second))
+            else {
+                continue;
+            };
+            let keep = WEIGHT_ONE - column.weight;
             for channel in 0..3 {
-                let top = blend(upper[left + channel], upper[right + channel], column.weight);
-                let bottom = blend(lower[left + channel], lower[right + channel], column.weight);
-                let mixed = top * (WEIGHT_ONE - vertical) + bottom * vertical;
+                let mixed =
+                    u32::from(left[channel]) * keep + u32::from(right[channel]) * column.weight;
                 pixel[channel] = ((mixed + WEIGHT_ONE * WEIGHT_ONE / 2) >> 16) as u8;
             }
         }
@@ -313,8 +327,20 @@ impl Converter {
         let mut planes = frame_buffer(out, target, timestamp_us);
         for pair in 0..target.height as usize / 2 {
             let (top, bottom) = self.scratch.split_at_mut(row_bytes);
-            Self::resample_row(&self.columns, picture, self.rows[2 * pair], top);
-            Self::resample_row(&self.columns, picture, self.rows[2 * pair + 1], bottom);
+            Self::resample_row(
+                &self.columns,
+                picture,
+                self.rows[2 * pair],
+                &mut self.blended,
+                top,
+            );
+            Self::resample_row(
+                &self.columns,
+                picture,
+                self.rows[2 * pair + 1],
+                &mut self.blended,
+                bottom,
+            );
             let (luma_top, luma_bottom, blue, red) = planes.rows(pair);
             convert_pair(top, bottom, luma_top, luma_bottom, blue, red);
         }

@@ -498,7 +498,19 @@ export type VoiceServer = {
 
 export type VideoSource = "screen" | "camera";
 
-export type StreamQuality = "auto" | "720p30" | "1080p30" | "720p60" | "1080p60" | "1440p60";
+export type StreamQuality =
+  | "auto"
+  | "high"
+  | "medium"
+  | "data_saver"
+  | "720p30"
+  | "1080p30"
+  | "720p60"
+  | "1080p60"
+  | "1440p30"
+  | "1440p60"
+  | "2160p30"
+  | "2160p60";
 
 export type TrackKind = "video" | "audio";
 
@@ -540,7 +552,13 @@ export type SoundboardEvent = {
   duration_ms: number;
 };
 
-export type SfuAnswer = { session: string; sdp: string | null };
+export type VideoCodecName = "av1" | "vp9" | "h265" | "h264" | "vp8";
+
+export type CodecUpdate = { channel_id: Id; source: VideoSource; codec: VideoCodecName };
+
+export type SfuLimits = { layer_kbps: number | null; egress_kbps: number | null };
+
+export type SfuAnswer = { session: string; sdp: string | null; codecs: CodecUpdate[]; limits: SfuLimits };
 
 export type SfuNegotiation = {
   token?: string | null;
@@ -548,6 +566,7 @@ export type SfuNegotiation = {
   sdp?: string | null;
   subscriptions: SfuSubscription[];
   publications?: SfuPublication[];
+  codecs?: { send: VideoCodecName[]; receive: VideoCodecName[] };
 };
 
 export type VoiceStreamPatch = {
@@ -1405,51 +1424,6 @@ export function leaveVoice(): Promise<void> {
 
 export function probeToken(): Promise<ProbeToken> {
   return request<ProbeToken>("POST", "/voice/token", {});
-}
-
-export async function negotiateSfu(body: SfuNegotiation): Promise<SfuAnswer> {
-  const subscriptions = body.subscriptions.map((subscription) => {
-    if (subscription.source === undefined) {
-      return { mid: subscription.mid, user_id: idSegment(subscription.user_id) };
-    }
-    if (subscription.track === "audio") {
-      return {
-        mid: subscription.mid,
-        user_id: idSegment(subscription.user_id),
-        source: subscription.source,
-        track: "audio",
-      };
-    }
-    return {
-      mid: subscription.mid,
-      user_id: idSegment(subscription.user_id),
-      source: subscription.source,
-      quality: subscription.quality ?? "auto",
-    };
-  });
-  const payload: Record<string, unknown> = {
-    token: body.token ?? null,
-    session: body.session ?? null,
-    sdp: body.sdp ?? null,
-    subscriptions,
-  };
-  if (body.sdp && body.publications !== undefined) {
-    payload.publications = body.publications.map((publication) => {
-      const listed: Record<string, string> = { mid: publication.mid, source: publication.source };
-      if (publication.track === "audio") {
-        listed.track = "audio";
-      }
-      if (publication.profile !== undefined && publication.profile !== "auto") {
-        listed.profile = publication.profile;
-      }
-      return listed;
-    });
-  }
-  const answer = await request<SfuAnswer>("POST", "/voice/sfu", payload);
-  if (typeof answer.session !== "string") {
-    throw new Error("Réponse du relais vocal illisible");
-  }
-  return { session: answer.session, sdp: typeof answer.sdp === "string" ? answer.sdp : null };
 }
 
 export function setVoiceStream(patch: VoiceStreamPatch): Promise<unknown> {

@@ -319,7 +319,7 @@
                   type="button"
                   class="tap"
                   title="Regarder l'écran partagé en grand"
-                  aria-label={`En direct : regarder en grand l'écran de ${participant.name}`}
+                  aria-label={`LIVE, en direct : regarder en grand l'écran de ${participant.name}`}
                   data-testid="badge-live"
                   onclick={() => showStream(participant.id, "screen")}
                   onpointerenter={(event) => showPreview(participant, event)}
@@ -334,7 +334,7 @@
                   type="button"
                   class="tap"
                   title="Partage son écran en direct : survolez pour l'aperçu"
-                  aria-label={`En direct : aperçu de l'écran de ${participant.name}`}
+                  aria-label={`LIVE, en direct : aperçu de l'écran de ${participant.name}`}
                   aria-expanded={previewing?.id === participant.id}
                   data-testid="badge-live"
                   onclick={(event) => togglePreview(participant, event)}

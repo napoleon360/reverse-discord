@@ -2,7 +2,9 @@ use crate::engine::Engine;
 use rcord_common::config::env_or;
 use rcord_common::time::unix_now_ms;
 use rcord_proto::bot_voice::BOT_VOICE_PACKET_MAX_BYTES;
-use rcord_proto::voice::{SfuCommand, SfuEnvelope, SfuFeedOpen, SfuReply, SFU_CONTROL_MAX_BYTES};
+use rcord_proto::voice::{
+    SfuCommand, SfuEnvelope, SfuFeedOpen, SfuLimits, SfuReply, SFU_CONTROL_MAX_BYTES,
+};
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket as StdUdpSocket};
 use std::sync::Arc;
@@ -53,6 +55,41 @@ pub struct SfuConfig {
     pub control_bind: SocketAddr,
     pub candidate: SocketAddr,
     pub secret: String,
+    pub limits: SfuLimits,
+}
+
+pub const LAYER_CAP_KBPS: std::ops::RangeInclusive<u32> = 100..=50_000;
+pub const EGRESS_CAP_KBPS: std::ops::RangeInclusive<u32> = 500..=10_000_000;
+
+fn cap(
+    name: &str,
+    value: Option<&str>,
+    range: std::ops::RangeInclusive<u32>,
+) -> anyhow::Result<Option<u32>> {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let kbps: u32 = value
+        .parse()
+        .map_err(|_| anyhow::anyhow!("{name} must be a whole number of kbit/s"))?;
+    if kbps == 0 {
+        return Ok(None);
+    }
+    if !range.contains(&kbps) {
+        anyhow::bail!(
+            "{name} must be 0 (no cap) or between {} and {} kbit/s",
+            range.start(),
+            range.end()
+        );
+    }
+    Ok(Some(kbps))
+}
+
+pub fn parse_limits(layer: Option<&str>, egress: Option<&str>) -> anyhow::Result<SfuLimits> {
+    Ok(SfuLimits {
+        layer_kbps: cap("RCORD_VOICE_LAYER_MAX_KBPS", layer, LAYER_CAP_KBPS)?,
+        egress_kbps: cap("RCORD_VOICE_EGRESS_MAX_KBPS", egress, EGRESS_CAP_KBPS)?,
+    })
 }
 
 impl SfuConfig {
@@ -79,6 +116,10 @@ impl SfuConfig {
             control_bind,
             candidate,
             secret: env_or("RCORD_VOICE_TOKEN_SECRET", ""),
+            limits: parse_limits(
+                std::env::var("RCORD_VOICE_LAYER_MAX_KBPS").ok().as_deref(),
+                std::env::var("RCORD_VOICE_EGRESS_MAX_KBPS").ok().as_deref(),
+            )?,
         })
     }
 
@@ -133,9 +174,12 @@ pub async fn run(config: SfuConfig) -> anyhow::Result<()> {
         media = %config.bind,
         control = %config.control_bind,
         candidate = %config.candidate,
+        layer_max_kbps = ?config.limits.layer_kbps,
+        egress_max_kbps = ?config.limits.egress_kbps,
         "SFU bound"
     );
-    let engine = Engine::new(config.secret.clone(), config.candidate);
+    let mut engine = Engine::new(config.secret.clone(), config.candidate);
+    engine.set_limits(config.limits);
     serve(socket, listener, engine, config.secret).await
 }
 
@@ -478,12 +522,48 @@ mod tests {
     }
 
     #[test]
+    fn bitrate_caps_are_read_strictly_from_the_environment_values() {
+        assert_eq!(parse_limits(None, None).ok(), Some(SfuLimits::default()));
+        assert_eq!(
+            parse_limits(Some(" 8000 "), Some("40000")).ok(),
+            Some(SfuLimits {
+                layer_kbps: Some(8_000),
+                egress_kbps: Some(40_000),
+            })
+        );
+        assert_eq!(
+            parse_limits(Some("0"), Some("")).ok(),
+            Some(SfuLimits::default())
+        );
+        for (layer, egress) in [
+            (Some("8 Mbit"), None),
+            (Some("-5"), None),
+            (Some("99"), None),
+            (Some("50001"), None),
+            (None, Some("499")),
+            (None, Some("10000001")),
+            (None, Some("4e4")),
+        ] {
+            let refused = parse_limits(layer, egress)
+                .err()
+                .map(|error| error.to_string());
+            assert!(
+                refused
+                    .as_deref()
+                    .is_some_and(|message| message.contains("RCORD_VOICE_")),
+                "{layer:?} {egress:?} {refused:?}"
+            );
+        }
+    }
+
+    #[test]
     fn the_status_command_reaches_the_control_channel_on_the_loopback() {
         let config = |control_bind: &str| SfuConfig {
             bind: loopback(50_000),
             control_bind: control_bind.parse().expect("control address"),
             candidate: loopback(50_000),
             secret: SECRET.into(),
+            limits: SfuLimits::default(),
         };
         assert_eq!(config("0.0.0.0:50001").control_target(), loopback(50_001));
         assert_eq!(
@@ -582,6 +662,7 @@ mod tests {
                 video: false,
                 whisper_targets: Vec::new(),
                 silenced: false,
+                codecs: None,
             },
             Duration::from_secs(5),
         )

@@ -245,40 +245,172 @@ pub enum StreamQuality {
     Hd1080p60,
     #[serde(rename = "1440p60")]
     Qhd1440p60,
+    #[serde(rename = "1440p30")]
+    Qhd1440,
+    #[serde(rename = "2160p30")]
+    Uhd2160,
+    #[serde(rename = "2160p60")]
+    Uhd2160p60,
+    #[serde(rename = "high")]
+    High,
+    #[serde(rename = "medium")]
+    Medium,
+    #[serde(rename = "data_saver")]
+    DataSaver,
 }
 
 impl StreamQuality {
-    pub const PROFILES: [StreamQuality; 5] = [
+    pub const PROFILES: [StreamQuality; 8] = [
         StreamQuality::Hd720,
         StreamQuality::Hd1080,
         StreamQuality::Hd720p60,
         StreamQuality::Hd1080p60,
         StreamQuality::Qhd1440p60,
+        StreamQuality::Qhd1440,
+        StreamQuality::Uhd2160,
+        StreamQuality::Uhd2160p60,
+    ];
+
+    pub const VIEWER_CHOICES: [StreamQuality; 4] = [
+        StreamQuality::Auto,
+        StreamQuality::High,
+        StreamQuality::Medium,
+        StreamQuality::DataSaver,
     ];
 
     pub fn is_auto(&self) -> bool {
         *self == StreamQuality::Auto
     }
 
+    pub fn is_profile(self) -> bool {
+        self.height().is_some()
+    }
+
     pub fn height(self) -> Option<u32> {
         match self {
-            StreamQuality::Auto => None,
+            StreamQuality::Auto
+            | StreamQuality::High
+            | StreamQuality::Medium
+            | StreamQuality::DataSaver => None,
             StreamQuality::Hd720 | StreamQuality::Hd720p60 => Some(720),
             StreamQuality::Hd1080 | StreamQuality::Hd1080p60 => Some(1080),
-            StreamQuality::Qhd1440p60 => Some(1440),
+            StreamQuality::Qhd1440 | StreamQuality::Qhd1440p60 => Some(1440),
+            StreamQuality::Uhd2160 | StreamQuality::Uhd2160p60 => Some(2160),
         }
     }
 
     pub fn frame_rate(self) -> Option<u32> {
         match self {
-            StreamQuality::Auto => None,
-            StreamQuality::Hd720 | StreamQuality::Hd1080 => Some(30),
-            StreamQuality::Hd720p60 | StreamQuality::Hd1080p60 | StreamQuality::Qhd1440p60 => {
-                Some(60)
-            }
+            StreamQuality::Auto
+            | StreamQuality::High
+            | StreamQuality::Medium
+            | StreamQuality::DataSaver => None,
+            StreamQuality::Hd720
+            | StreamQuality::Hd1080
+            | StreamQuality::Qhd1440
+            | StreamQuality::Uhd2160 => Some(30),
+            StreamQuality::Hd720p60
+            | StreamQuality::Hd1080p60
+            | StreamQuality::Qhd1440p60
+            | StreamQuality::Uhd2160p60 => Some(60),
         }
     }
 }
+
+pub const VIDEO_CODECS_MAX: usize = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VideoCodec {
+    Av1,
+    Vp9,
+    H265,
+    H264,
+    Vp8,
+}
+
+impl VideoCodec {
+    pub const PREFERENCE: [VideoCodec; 5] = [
+        VideoCodec::Av1,
+        VideoCodec::Vp9,
+        VideoCodec::H265,
+        VideoCodec::H264,
+        VideoCodec::Vp8,
+    ];
+
+    pub const LEGACY: [VideoCodec; 2] = [VideoCodec::Vp8, VideoCodec::H264];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            VideoCodec::Av1 => "av1",
+            VideoCodec::Vp9 => "vp9",
+            VideoCodec::H265 => "h265",
+            VideoCodec::H264 => "h264",
+            VideoCodec::Vp8 => "vp8",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SfuCodecs {
+    #[serde(default)]
+    pub send: Vec<VideoCodec>,
+    #[serde(default)]
+    pub receive: Vec<VideoCodec>,
+}
+
+impl SfuCodecs {
+    pub fn legacy() -> Self {
+        Self {
+            send: VideoCodec::LEGACY.to_vec(),
+            receive: VideoCodec::LEGACY.to_vec(),
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        let distinct = |codecs: &[VideoCodec]| {
+            codecs.len() <= VIDEO_CODECS_MAX
+                && codecs
+                    .iter()
+                    .enumerate()
+                    .all(|(index, codec)| !codecs[..index].contains(codec))
+        };
+        distinct(&self.send) && distinct(&self.receive)
+    }
+
+    pub fn sends(&self, codec: VideoCodec) -> bool {
+        self.send.contains(&codec)
+    }
+
+    pub fn receives(&self, codec: VideoCodec) -> bool {
+        self.receive.contains(&codec)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SfuCodecNotice {
+    pub user_id: UserId,
+    pub channel_id: ChannelId,
+    pub source: VideoSource,
+    pub codec: VideoCodec,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SfuLimits {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer_kbps: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egress_kbps: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceCodecUpdate {
+    pub channel_id: ChannelId,
+    pub source: VideoSource,
+    pub codec: VideoCodec,
+}
+
+pub const VOICE_CODEC_UPDATE: &str = "VOICE_CODEC_UPDATE";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -399,7 +531,7 @@ impl SfuPublication {
             mid: mid.into(),
             source,
             track: TrackKind::Video,
-            profile: profile.filter(|quality| !quality.is_auto()),
+            profile: profile.filter(|quality| quality.is_profile()),
         }
     }
 
@@ -429,6 +561,8 @@ pub struct SfuOfferRequest {
     pub subscriptions: Vec<SfuSubscription>,
     #[serde(default)]
     pub publications: Vec<SfuPublication>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codecs: Option<SfuCodecs>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -467,6 +601,10 @@ pub struct SfuOfferResponse {
     pub session: String,
     #[serde(default)]
     pub sdp: Option<String>,
+    #[serde(default)]
+    pub limits: SfuLimits,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub codecs: Vec<VoiceCodecUpdate>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -522,6 +660,8 @@ pub enum SfuCommand {
         whisper_targets: Vec<UserId>,
         #[serde(default, skip_serializing_if = "crate::embed::is_false")]
         silenced: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        codecs: Option<SfuCodecs>,
     },
     Subscribe {
         user_id: UserId,
@@ -549,6 +689,11 @@ pub enum SfuCommand {
         channel_id: Option<ChannelId>,
     },
     Status,
+    Inspect {
+        user_id: UserId,
+        channel_id: ChannelId,
+    },
+    Codecs,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -588,6 +733,10 @@ pub struct SfuParticipantStatus {
     pub screen_audio_frames_out: u64,
     #[serde(default, skip_serializing_if = "crate::embed::is_false")]
     pub injected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loss_permille: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_kbps: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -605,6 +754,14 @@ pub struct SfuPublishStatus {
     pub track: TrackKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<StreamQuality>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codec: Option<VideoCodec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layer_kbps: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audience: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capped: Vec<SimulcastLayer>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -619,6 +776,8 @@ pub struct SfuWatchStatus {
     pub frames: u64,
     #[serde(default, skip_serializing_if = "TrackKind::is_video")]
     pub track: TrackKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codec: Option<VideoCodec>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -635,6 +794,16 @@ pub enum SfuReply {
         participants: Vec<SfuParticipantStatus>,
         #[serde(default)]
         rooms: Vec<SfuRoomStatus>,
+    },
+    Participant {
+        #[serde(default)]
+        status: Option<Box<SfuParticipantStatus>>,
+    },
+    Codecs {
+        #[serde(default)]
+        notices: Vec<SfuCodecNotice>,
+        #[serde(default)]
+        limits: SfuLimits,
     },
     Error {
         reason: String,
@@ -1264,7 +1433,11 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             names,
-            ["720p30", "1080p30", "720p60", "1080p60", "1440p60"].map(serde_json::Value::from)
+            [
+                "720p30", "1080p30", "720p60", "1080p60", "1440p60", "1440p30", "2160p30",
+                "2160p60"
+            ]
+            .map(serde_json::Value::from)
         );
         for quality in StreamQuality::PROFILES {
             let wire = serde_json::to_value(quality).expect("quality json");
@@ -1278,7 +1451,55 @@ mod tests {
         assert_eq!(StreamQuality::Qhd1440p60.height(), Some(1440));
         assert_eq!(StreamQuality::Hd720p60.height(), Some(720));
         assert_eq!(StreamQuality::Auto.height(), None);
-        assert!(serde_json::from_value::<StreamQuality>(serde_json::json!("2160p60")).is_err());
+        assert!(serde_json::from_value::<StreamQuality>(serde_json::json!("4320p60")).is_err());
+        assert_eq!(StreamQuality::Uhd2160p60.height(), Some(2160));
+        assert_eq!(StreamQuality::Qhd1440.frame_rate(), Some(30));
+        for choice in StreamQuality::VIEWER_CHOICES {
+            assert!(!choice.is_profile());
+            assert_eq!(choice.frame_rate(), None);
+        }
+        assert_eq!(
+            serde_json::to_value(StreamQuality::VIEWER_CHOICES).expect("choices json"),
+            serde_json::json!(["auto", "high", "medium", "data_saver"])
+        );
+        assert_eq!(
+            SfuPublication::video("1", VideoSource::Screen, Some(StreamQuality::DataSaver)).profile,
+            None
+        );
+        assert_eq!(
+            serde_json::to_value(VideoCodec::PREFERENCE).expect("codecs json"),
+            serde_json::json!(["av1", "vp9", "h265", "h264", "vp8"])
+        );
+        for codec in VideoCodec::PREFERENCE {
+            assert_eq!(serde_json::to_value(codec).expect("codec"), codec.as_str());
+        }
+        let codecs: SfuCodecs = serde_json::from_value(
+            serde_json::json!({ "send": ["vp9", "vp8"], "receive": ["av1", "vp9", "h264", "vp8"] }),
+        )
+        .expect("codec support parses");
+        assert!(
+            codecs.is_valid() && codecs.sends(VideoCodec::Vp9) && !codecs.sends(VideoCodec::Av1)
+        );
+        assert!(codecs.receives(VideoCodec::Av1));
+        assert!(
+            serde_json::from_value::<SfuCodecs>(serde_json::json!({ "send": ["mpeg2"] })).is_err()
+        );
+        let crowded = SfuCodecs {
+            send: vec![VideoCodec::Vp8; VIDEO_CODECS_MAX + 1],
+            receive: Vec::new(),
+        };
+        assert!(!crowded.is_valid());
+        let doubled = SfuCodecs {
+            send: vec![VideoCodec::Vp9, VideoCodec::Vp8, VideoCodec::Vp9],
+            receive: Vec::new(),
+        };
+        assert!(!doubled.is_valid());
+        assert!(SfuCodecs::legacy().is_valid());
+        assert!(SfuCodecs::legacy().receives(VideoCodec::H264));
+        let response: SfuOfferResponse =
+            serde_json::from_value(serde_json::json!({ "session": "s", "sdp": null }))
+                .expect("legacy response");
+        assert_eq!(response.limits, SfuLimits::default());
 
         let heard = SfuSubscription::screen_audio("7", UserId::from_u64(3));
         let wire = serde_json::to_value(&heard).expect("screen audio json");

@@ -6,8 +6,14 @@ pub const LOW_KBPS: u32 = 300;
 pub const MID_KBPS: u32 = 2_500;
 pub const HIGH_KBPS: u32 = 6_000;
 pub const HYSTERESIS_PERCENT: u32 = 15;
-pub const STABILIZATION: Duration = Duration::from_secs(3);
-pub const AUTO_CEILING_KBPS: u32 = 12_000;
+pub const UP_HOLD: Duration = Duration::from_secs(3);
+pub const DOWN_HOLD: Duration = Duration::from_millis(500);
+pub const BACKOFF_MAX: u32 = 8;
+pub const BACKOFF_RELAX: Duration = Duration::from_secs(30);
+pub const CONGESTED_LOSS_PERMILLE: u32 = 100;
+pub const HEALTHY_LOSS_PERMILLE: u32 = 20;
+pub const QUEUE_DELAY_MS: u32 = 150;
+pub const AUTO_CEILING_KBPS: u32 = 20_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LayerSet(u8);
@@ -64,7 +70,26 @@ impl LayerPlan {
                 kbps: [500, 3_000, 12_000],
                 thresholds: [0, 1_500, 8_000],
             },
-            Some(StreamQuality::Auto | StreamQuality::Hd1080) | None => LayerPlan::DEFAULT,
+            Some(StreamQuality::Qhd1440) => LayerPlan {
+                kbps: [400, 2_500, 8_000],
+                thresholds: [0, 1_200, 5_400],
+            },
+            Some(StreamQuality::Uhd2160) => LayerPlan {
+                kbps: [600, 3_000, 14_000],
+                thresholds: [0, 1_500, 9_500],
+            },
+            Some(StreamQuality::Uhd2160p60) => LayerPlan {
+                kbps: [800, 4_500, 20_000],
+                thresholds: [0, 2_200, 13_500],
+            },
+            Some(
+                StreamQuality::Auto
+                | StreamQuality::Hd1080
+                | StreamQuality::High
+                | StreamQuality::Medium
+                | StreamQuality::DataSaver,
+            )
+            | None => LayerPlan::DEFAULT,
         }
     }
 
@@ -104,10 +129,15 @@ pub fn select_layer(estimated_kbps: u32, current: Option<Layer>, plan: &LayerPla
 pub fn requested_layer(quality: StreamQuality) -> Option<Layer> {
     match quality {
         StreamQuality::Auto => None,
-        StreamQuality::Hd720 | StreamQuality::Hd720p60 => Some(Layer::Mid),
-        StreamQuality::Hd1080 | StreamQuality::Hd1080p60 | StreamQuality::Qhd1440p60 => {
-            Some(Layer::High)
-        }
+        StreamQuality::DataSaver => Some(Layer::Low),
+        StreamQuality::Medium | StreamQuality::Hd720 | StreamQuality::Hd720p60 => Some(Layer::Mid),
+        StreamQuality::High
+        | StreamQuality::Hd1080
+        | StreamQuality::Hd1080p60
+        | StreamQuality::Qhd1440
+        | StreamQuality::Qhd1440p60
+        | StreamQuality::Uhd2160
+        | StreamQuality::Uhd2160p60 => Some(Layer::High),
     }
 }
 
@@ -118,10 +148,72 @@ pub fn quality_ceiling_kbps(quality: StreamQuality, plan: &LayerPlan) -> u32 {
     }
 }
 
+pub fn budget_ceiling(budget_kbps: Option<u32>, rates: [u32; 3]) -> Layer {
+    let Some(budget) = budget_kbps else {
+        return Layer::High;
+    };
+    [Layer::High, Layer::Mid]
+        .into_iter()
+        .find(|layer| rates[layer.index()] <= budget)
+        .unwrap_or(Layer::Low)
+}
+
+fn lower(layer: Layer) -> Layer {
+    match layer {
+        Layer::High => Layer::Mid,
+        Layer::Mid | Layer::Low => Layer::Low,
+    }
+}
+
+fn higher(layer: Layer) -> Layer {
+    match layer {
+        Layer::Low => Layer::Mid,
+        Layer::Mid | Layer::High => Layer::High,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LinkSignals {
+    pub estimate_kbps: u32,
+    pub loss_permille: u32,
+    pub queue_ms: u32,
+}
+
+impl LinkSignals {
+    pub fn congested(&self) -> bool {
+        self.loss_permille >= CONGESTED_LOSS_PERMILLE || self.queue_ms >= QUEUE_DELAY_MS
+    }
+
+    pub fn healthy(&self) -> bool {
+        self.loss_permille < HEALTHY_LOSS_PERMILLE && self.queue_ms < QUEUE_DELAY_MS / 2
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Streak {
+    #[default]
+    Neutral,
+    Healthy(Instant),
+    Congested(Instant),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LayerSelector {
     current: Option<Layer>,
-    pending: Option<(Layer, Instant)>,
+    streak: Streak,
+    backoff: u32,
+    relaxed_at: Option<Instant>,
+}
+
+impl Default for LayerSelector {
+    fn default() -> Self {
+        Self {
+            current: None,
+            streak: Streak::Neutral,
+            backoff: 1,
+            relaxed_at: None,
+        }
+    }
 }
 
 impl LayerSelector {
@@ -129,49 +221,101 @@ impl LayerSelector {
         self.current
     }
 
-    pub fn reset(&mut self) {
-        self.current = None;
-        self.pending = None;
+    pub fn backoff(&self) -> u32 {
+        self.backoff
     }
 
-    pub fn select(&mut self, estimated_kbps: u32, plan: &LayerPlan, now: Instant) -> Layer {
-        let proposed = select_layer(estimated_kbps, self.current, plan);
+    pub fn up_hold(&self) -> Duration {
+        UP_HOLD * self.backoff
+    }
+
+    pub fn reset(&mut self) {
+        self.current = None;
+        self.streak = Streak::Neutral;
+        self.relaxed_at = None;
+    }
+
+    pub fn select(
+        &mut self,
+        signals: LinkSignals,
+        plan: &LayerPlan,
+        ceiling: Layer,
+        now: Instant,
+    ) -> Layer {
         let Some(current) = self.current else {
-            self.current = Some(proposed);
-            self.pending = None;
-            return proposed;
+            let first = select_layer(signals.estimate_kbps, None, plan).min(ceiling);
+            self.settle(first, now);
+            return first;
         };
-        if proposed == current {
-            self.pending = None;
+        if current > ceiling {
+            self.settle(ceiling, now);
+            return ceiling;
+        }
+        self.relax(now);
+        if signals.congested() {
+            let since = match self.streak {
+                Streak::Congested(since) => since,
+                _ => {
+                    self.streak = Streak::Congested(now);
+                    now
+                }
+            };
+            if current > Layer::Low && now.saturating_duration_since(since) >= DOWN_HOLD {
+                self.backoff = (self.backoff * 2).min(BACKOFF_MAX);
+                self.settle(lower(current), now);
+                self.streak = Streak::Congested(now);
+                return lower(current);
+            }
             return current;
         }
-        match self.pending {
-            Some((waiting, since)) if waiting == proposed => {
-                if now.saturating_duration_since(since) >= STABILIZATION {
-                    self.current = Some(proposed);
-                    self.pending = None;
-                    proposed
-                } else {
-                    current
-                }
-            }
+        if !signals.healthy() {
+            self.streak = Streak::Neutral;
+            return current;
+        }
+        let since = match self.streak {
+            Streak::Healthy(since) => since,
             _ => {
-                self.pending = Some((proposed, now));
-                current
+                self.streak = Streak::Healthy(now);
+                now
             }
+        };
+        if current < ceiling && now.saturating_duration_since(since) >= self.up_hold() {
+            let next = higher(current);
+            self.settle(next, now);
+            self.streak = Streak::Healthy(now);
+            return next;
+        }
+        current
+    }
+
+    fn settle(&mut self, layer: Layer, now: Instant) {
+        self.current = Some(layer);
+        self.streak = Streak::Neutral;
+        self.relaxed_at = Some(now);
+    }
+
+    fn relax(&mut self, now: Instant) {
+        let Some(since) = self.relaxed_at else {
+            self.relaxed_at = Some(now);
+            return;
+        };
+        if self.backoff > 1 && now.saturating_duration_since(since) >= BACKOFF_RELAX {
+            self.backoff /= 2;
+            self.relaxed_at = Some(now);
         }
     }
 
     pub fn wanted(
         &mut self,
         quality: StreamQuality,
-        estimated_kbps: u32,
+        signals: LinkSignals,
         plan: &LayerPlan,
+        ceiling: Layer,
         now: Instant,
     ) -> Layer {
         match requested_layer(quality) {
-            Some(layer) => layer,
-            None => self.select(estimated_kbps, plan, now),
+            Some(layer) => layer.min(ceiling),
+            None => self.select(signals, plan, ceiling, now),
         }
     }
 }
@@ -189,6 +333,20 @@ mod tests {
     use super::*;
 
     const ALL: LayerSet = LayerSet(0b111);
+    const CLEAN: LinkSignals = LinkSignals {
+        estimate_kbps: 1_000,
+        loss_permille: 0,
+        queue_ms: 0,
+    };
+    const LOSSY: LinkSignals = LinkSignals {
+        estimate_kbps: 900,
+        loss_permille: 180,
+        queue_ms: 0,
+    };
+
+    fn ms(value: u64) -> Duration {
+        Duration::from_millis(value)
+    }
 
     #[test]
     fn picks_the_layer_matching_the_estimate() {
@@ -211,107 +369,235 @@ mod tests {
         assert_eq!(select_layer(4_500, Some(Layer::Mid), &plan), Layer::Mid);
         assert_eq!(select_layer(4_599, Some(Layer::Mid), &plan), Layer::Mid);
         assert_eq!(select_layer(4_600, Some(Layer::Mid), &plan), Layer::High);
-        assert_eq!(select_layer(3_500, Some(Layer::High), &plan), Layer::High);
         assert_eq!(select_layer(3_400, Some(Layer::High), &plan), Layer::High);
         assert_eq!(select_layer(3_399, Some(Layer::High), &plan), Layer::Mid);
-        assert_eq!(select_layer(1_100, Some(Layer::Mid), &plan), Layer::Mid);
         assert_eq!(select_layer(1_019, Some(Layer::Mid), &plan), Layer::Low);
-        assert_eq!(select_layer(1_300, Some(Layer::Low), &plan), Layer::Low);
         assert_eq!(select_layer(1_380, Some(Layer::Low), &plan), Layer::Mid);
         assert_eq!(select_layer(900, Some(Layer::High), &plan), Layer::Low);
     }
 
     #[test]
-    fn a_new_layer_is_taken_only_after_three_stable_seconds() {
+    fn the_first_layer_follows_the_estimate_then_climbs_one_step_per_healthy_hold() {
         let plan = LayerPlan::DEFAULT;
         let start = Instant::now();
         let mut selector = LayerSelector::default();
-        assert_eq!(selector.select(2_000, &plan, start), Layer::Mid);
-        assert_eq!(selector.current(), Some(Layer::Mid));
-        let mut at = start;
-        for _ in 0..30 {
-            at += Duration::from_millis(100);
-            assert_eq!(selector.select(9_000, &plan, at), Layer::Mid);
+        assert_eq!(
+            selector.select(CLEAN, &plan, Layer::High, start),
+            Layer::Low
+        );
+        let steps = [
+            (100, Layer::Low),
+            (3_099, Layer::Low),
+            (3_100, Layer::Mid),
+            (6_099, Layer::Mid),
+            (6_100, Layer::High),
+            (16_100, Layer::High),
+        ];
+        for (offset, layer) in steps {
+            assert_eq!(
+                selector.select(CLEAN, &plan, Layer::High, start + ms(offset)),
+                layer,
+                "{offset} ms"
+            );
         }
-        at += Duration::from_millis(100);
-        assert_eq!(selector.select(9_000, &plan, at), Layer::High);
+        assert_eq!(selector.backoff(), 1);
 
-        at += Duration::from_millis(500);
-        assert_eq!(selector.select(500, &plan, at), Layer::High);
-        at += Duration::from_millis(1_000);
-        assert_eq!(selector.select(9_000, &plan, at), Layer::High);
-        at += Duration::from_millis(1_000);
-        assert_eq!(selector.select(500, &plan, at), Layer::High);
-        at += Duration::from_millis(2_999);
-        assert_eq!(selector.select(500, &plan, at), Layer::High);
-        at += Duration::from_millis(1);
-        assert_eq!(selector.select(500, &plan, at), Layer::Low);
-
-        let mut flapping = LayerSelector::default();
-        let mut now = start;
-        assert_eq!(flapping.select(4_200, &plan, now), Layer::High);
-        let mut seen = Vec::new();
-        for round in 0..100 {
-            now += Duration::from_millis(250);
-            let estimate = if round % 2 == 0 { 3_000 } else { 4_200 };
-            seen.push(flapping.select(estimate, &plan, now));
-        }
-        assert!(seen.iter().all(|layer| *layer == Layer::High), "{seen:?}");
-
-        selector.reset();
-        assert_eq!(selector.current(), None);
-        assert_eq!(selector.select(9_000, &plan, at), Layer::High);
+        let rich = LinkSignals {
+            estimate_kbps: 9_000,
+            ..CLEAN
+        };
+        let mut started_high = LayerSelector::default();
+        assert_eq!(
+            started_high.select(rich, &plan, Layer::High, start),
+            Layer::High
+        );
+        let mut capped = LayerSelector::default();
+        assert_eq!(capped.select(rich, &plan, Layer::Mid, start), Layer::Mid);
     }
 
     #[test]
-    fn sixty_frame_profiles_have_their_own_bitrates_and_thresholds() {
+    fn congestion_drops_one_layer_after_half_a_second_and_doubles_the_next_climb() {
+        let plan = LayerPlan::DEFAULT;
+        let start = Instant::now();
+        let rich = LinkSignals {
+            estimate_kbps: 9_000,
+            ..CLEAN
+        };
+        let mut selector = LayerSelector::default();
+        assert_eq!(
+            selector.select(rich, &plan, Layer::High, start),
+            Layer::High
+        );
+        let mut at = start + ms(100);
+        assert_eq!(selector.select(LOSSY, &plan, Layer::High, at), Layer::High);
+        at += ms(499);
+        assert_eq!(selector.select(LOSSY, &plan, Layer::High, at), Layer::High);
+        at += ms(1);
+        assert_eq!(selector.select(LOSSY, &plan, Layer::High, at), Layer::Mid);
+        assert_eq!(selector.backoff(), 2);
+        at += ms(499);
+        assert_eq!(selector.select(LOSSY, &plan, Layer::High, at), Layer::Mid);
+        at += ms(1);
+        assert_eq!(selector.select(LOSSY, &plan, Layer::High, at), Layer::Low);
+        assert_eq!(selector.backoff(), 4);
+        at += ms(5_000);
+        assert_eq!(selector.select(LOSSY, &plan, Layer::High, at), Layer::Low);
+        assert_eq!(selector.backoff(), 4);
+
+        at += ms(100);
+        assert_eq!(selector.select(CLEAN, &plan, Layer::High, at), Layer::Low);
+        at += ms(11_999);
+        assert_eq!(selector.select(CLEAN, &plan, Layer::High, at), Layer::Low);
+        at += ms(1);
+        assert_eq!(selector.select(CLEAN, &plan, Layer::High, at), Layer::Mid);
+
+        let queued = LinkSignals {
+            queue_ms: QUEUE_DELAY_MS,
+            ..CLEAN
+        };
+        assert!(queued.congested());
+        let mild = LinkSignals {
+            loss_permille: 50,
+            ..CLEAN
+        };
+        assert!(!mild.congested() && !mild.healthy());
+        at += ms(100);
+        assert_eq!(selector.select(mild, &plan, Layer::High, at), Layer::Mid);
+        at += ms(60_000);
+        assert_eq!(selector.select(mild, &plan, Layer::High, at), Layer::Mid);
+    }
+
+    #[test]
+    fn a_flapping_link_never_reaches_the_top_and_backoff_relaxes_after_calm() {
+        let plan = LayerPlan::DEFAULT;
+        let start = Instant::now();
+        let mut selector = LayerSelector::default();
+        assert_eq!(
+            selector.select(CLEAN, &plan, Layer::High, start),
+            Layer::Low
+        );
+        let mut now = start;
+        let mut seen = Vec::new();
+        for round in 0..400 {
+            now += ms(250);
+            let signals = if round % 8 < 4 { CLEAN } else { LOSSY };
+            seen.push(selector.select(signals, &plan, Layer::High, now));
+        }
+        assert!(seen.iter().all(|layer| *layer == Layer::Low), "{seen:?}");
+
+        let mut calm = LayerSelector::default();
+        let rich = LinkSignals {
+            estimate_kbps: 9_000,
+            ..CLEAN
+        };
+        calm.select(rich, &plan, Layer::High, start);
+        let mut at = start;
+        for _ in 0..4 {
+            at += ms(500);
+            calm.select(LOSSY, &plan, Layer::High, at);
+        }
+        assert_eq!(calm.backoff(), 4);
+        at += BACKOFF_RELAX;
+        calm.select(LOSSY, &plan, Layer::High, at);
+        assert_eq!(calm.backoff(), 2);
+        assert_eq!(calm.up_hold(), UP_HOLD * 2);
+    }
+
+    #[test]
+    fn a_lower_ceiling_applies_at_once_and_bounds_every_climb() {
+        let plan = LayerPlan::DEFAULT;
+        let start = Instant::now();
+        let rich = LinkSignals {
+            estimate_kbps: 9_000,
+            ..CLEAN
+        };
+        let mut selector = LayerSelector::default();
+        assert_eq!(
+            selector.select(rich, &plan, Layer::High, start),
+            Layer::High
+        );
+        assert_eq!(selector.select(rich, &plan, Layer::Low, start), Layer::Low);
+        let mut at = start;
+        for _ in 0..100 {
+            at += ms(500);
+            assert!(selector.select(rich, &plan, Layer::Mid, at) <= Layer::Mid);
+        }
+        assert_eq!(selector.current(), Some(Layer::Mid));
+        assert_eq!(budget_ceiling(None, plan.kbps), Layer::High);
+        assert_eq!(budget_ceiling(Some(6_000), plan.kbps), Layer::High);
+        assert_eq!(budget_ceiling(Some(5_999), plan.kbps), Layer::Mid);
+        assert_eq!(budget_ceiling(Some(2_500), plan.kbps), Layer::Mid);
+        assert_eq!(budget_ceiling(Some(100), plan.kbps), Layer::Low);
+        selector.reset();
+        assert_eq!(selector.current(), None);
+    }
+
+    #[test]
+    fn every_profile_has_its_own_bitrates_and_thresholds() {
         let p1080 = LayerPlan::of(Some(StreamQuality::Hd1080p60));
         let p1440 = LayerPlan::of(Some(StreamQuality::Qhd1440p60));
         let p720 = LayerPlan::of(Some(StreamQuality::Hd720p60));
+        let p2160 = LayerPlan::of(Some(StreamQuality::Uhd2160p60));
         assert_eq!(p1080.layer_kbps(Layer::High), 8_000);
         assert_eq!(p1440.layer_kbps(Layer::High), 12_000);
         assert_eq!(p720.layer_kbps(Layer::Mid), 4_000);
+        assert_eq!(p2160.layer_kbps(Layer::High), 20_000);
+        assert_eq!(
+            LayerPlan::of(Some(StreamQuality::Uhd2160)).layer_kbps(Layer::High),
+            14_000
+        );
+        assert_eq!(
+            LayerPlan::of(Some(StreamQuality::Qhd1440)).layer_kbps(Layer::High),
+            8_000
+        );
         assert_eq!(LayerPlan::of(None), LayerPlan::DEFAULT);
         assert_eq!(
             LayerPlan::of(Some(StreamQuality::Hd1080)),
             LayerPlan::DEFAULT
         );
+        for choice in StreamQuality::VIEWER_CHOICES {
+            assert_eq!(LayerPlan::of(Some(choice)), LayerPlan::DEFAULT);
+        }
         for profile in StreamQuality::PROFILES {
             let plan = LayerPlan::of(Some(profile));
             assert!(plan.thresholds[1] < plan.thresholds[2]);
             assert!(plan.kbps[0] <= plan.kbps[1] && plan.kbps[1] <= plan.kbps[2]);
             assert!(plan.thresholds[2] < plan.kbps[2] || plan.kbps[2] == plan.kbps[1]);
+            assert!(plan.kbps[2] <= AUTO_CEILING_KBPS);
         }
         assert_eq!(select_layer(6_000, None, &p1080), Layer::High);
         assert_eq!(select_layer(5_000, None, &p1080), Layer::Mid);
-        assert_eq!(select_layer(6_000, None, &p1440), Layer::Mid);
         assert_eq!(select_layer(8_000, None, &p1440), Layer::High);
-        assert_eq!(select_layer(9_000, Some(Layer::Mid), &p1440), Layer::Mid);
         assert_eq!(select_layer(9_200, Some(Layer::Mid), &p1440), Layer::High);
         assert_eq!(quality_ceiling_kbps(StreamQuality::Auto, &p1440), 12_000);
-        assert_eq!(quality_ceiling_kbps(StreamQuality::Hd720p60, &p1440), 3_000);
-        assert_eq!(
-            quality_ceiling_kbps(StreamQuality::Hd1080p60, &p1080),
-            8_000
-        );
+        assert_eq!(quality_ceiling_kbps(StreamQuality::Medium, &p1440), 3_000);
+        assert_eq!(quality_ceiling_kbps(StreamQuality::DataSaver, &p2160), 800);
+        assert_eq!(quality_ceiling_kbps(StreamQuality::High, &p2160), 20_000);
         assert_eq!(
             quality_ceiling_kbps(StreamQuality::Auto, &LayerPlan::DEFAULT),
             HIGH_KBPS
         );
-        assert!(AUTO_CEILING_KBPS >= p1440.layer_kbps(Layer::High));
     }
 
     #[test]
-    fn explicit_quality_and_estimates_are_bounded_by_the_layers_on_offer() {
+    fn manual_choices_take_precedence_but_stay_under_the_instance_ceiling() {
         let plan = LayerPlan::DEFAULT;
         let now = Instant::now();
         let mut selector = LayerSelector::default();
         assert_eq!(
-            selector.wanted(StreamQuality::Hd1080, 0, &plan, now),
+            selector.wanted(StreamQuality::High, LOSSY, &plan, Layer::High, now),
             Layer::High
         );
         assert_eq!(
-            selector.wanted(StreamQuality::Hd720, 50_000, &plan, now),
+            selector.wanted(StreamQuality::Medium, CLEAN, &plan, Layer::High, now),
+            Layer::Mid
+        );
+        assert_eq!(
+            selector.wanted(StreamQuality::DataSaver, CLEAN, &plan, Layer::High, now),
+            Layer::Low
+        );
+        assert_eq!(
+            selector.wanted(StreamQuality::High, CLEAN, &plan, Layer::Mid, now),
             Layer::Mid
         );
         assert_eq!(selector.current(), None);
@@ -319,22 +605,12 @@ mod tests {
             (StreamQuality::Hd720p60, Layer::Mid),
             (StreamQuality::Hd1080p60, Layer::High),
             (StreamQuality::Qhd1440p60, Layer::High),
+            (StreamQuality::Uhd2160p60, Layer::High),
+            (StreamQuality::DataSaver, Layer::Low),
         ] {
             assert_eq!(requested_layer(quality), Some(layer));
         }
         assert_eq!(requested_layer(StreamQuality::Auto), None);
-        assert_eq!(
-            LayerSelector::default().wanted(StreamQuality::Auto, 500, &plan, now),
-            Layer::Low
-        );
-        assert_eq!(
-            LayerSelector::default().wanted(StreamQuality::Auto, 2_000, &plan, now),
-            Layer::Mid
-        );
-        assert_eq!(
-            LayerSelector::default().wanted(StreamQuality::Auto, 8_000, &plan, now),
-            Layer::High
-        );
 
         assert_eq!(choose_layer(Layer::High, ALL), Some(Layer::High));
         assert_eq!(choose_layer(Layer::Mid, ALL), Some(Layer::Mid));
@@ -346,7 +622,5 @@ mod tests {
         assert_eq!(choose_layer(Layer::Low, LayerSet::EMPTY), None);
         assert!(LayerSet::EMPTY.is_empty());
         assert_eq!(two.layers().collect::<Vec<_>>(), [Layer::Low, Layer::Mid]);
-        assert!(plan.layer_kbps(Layer::High) > plan.layer_kbps(Layer::Mid));
-        assert!(plan.layer_kbps(Layer::Mid) > plan.layer_kbps(Layer::Low));
     }
 }

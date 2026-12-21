@@ -12,11 +12,15 @@
     pickerCards,
     sameSource,
   } from "../lib/screenPicker";
-  import { assembleShareProfile, pickerDefaults } from "../lib/shareProfile";
+  import { SHARE_PROFILES, assembleShareProfile, pickerDefaults } from "../lib/shareProfile";
+  import { presetVerdict, probeEncoders } from "../lib/sharePresets";
+  import type { PresetLimits, PresetVerdict } from "../lib/sharePresets";
+  import type { ShareProfile } from "../lib/sharePresets";
+  import { SIMULCAST_SEND } from "../lib/videoCodecs";
   import type { CaptureSources, PickerFps, PickerResolution, PickerTab, SourceRef } from "../lib/screenPicker";
   import { MINIMAL_RETRY_TEXT, WINDOWS_AUDIO_TIPS, isAudioFailure } from "../lib/shareAudio";
   import type { ShareSurface } from "../lib/shareAudio";
-  import { app } from "../lib/store";
+  import { app, rtc } from "../lib/store";
   import { holdShareFailures, startNativeScreenShare, startScreenShare, takeShareFailure } from "../lib/lateActions";
   import Icon from "./Icon.svelte";
 
@@ -38,12 +42,70 @@
   let retrying = $state<string | null>(null);
   let starting = $state(false);
   let primaryButton = $state<HTMLButtonElement | null>(null);
+  let smooth = $state<Partial<Record<ShareProfile, boolean>>>({});
 
   const native = $derived(mode === "native");
   const cards = $derived(pickerCards(sources, tab));
   const choice = $derived(assembleShareProfile(resolution, fps, audio));
   const counts = $derived({ applications: sources.windows.length, screens: sources.screens.length });
-  const canStart = $derived(!starting && (!native || selection !== null));
+  const sourceSize = $derived.by((): { width: number; height: number } | null => {
+    if (!native) {
+      const ratio = typeof window === "undefined" ? 1 : window.devicePixelRatio || 1;
+      return typeof screen === "undefined" ? null : { width: Math.round(screen.width * ratio), height: Math.round(screen.height * ratio) };
+    }
+    if (selection === null) {
+      return null;
+    }
+    const picked = selection;
+    const found = picked.kind === "screen" ? sources.screens.find((entry) => entry.id === picked.id) : sources.windows.find((entry) => entry.id === picked.id);
+    return found === undefined ? null : { width: found.width, height: found.height };
+  });
+  const limits = $derived<PresetLimits>({
+    sourceWidth: sourceSize?.width ?? null,
+    sourceHeight: sourceSize?.height ?? null,
+    smooth,
+    uplinkKbps: rtc?.measuredUplinkKbps() ?? null,
+  });
+  const verdictOf = (entry: PickerResolution, rate: PickerFps): PresetVerdict =>
+    presetVerdict(assembleShareProfile(entry, rate, audio).profile, limits);
+  const blocked = $derived(
+    PICKER_RESOLUTIONS.flatMap((entry) => PICKER_FPS.map((rate) => ({ entry, rate, verdict: verdictOf(entry, rate) }))).find(
+      (option) => !option.verdict.allowed,
+    ) ?? null,
+  );
+  const canStart = $derived(!starting && (!native || selection !== null) && verdictOf(resolution, fps).allowed);
+
+  function resolutionAllowed(entry: PickerResolution): boolean {
+    return PICKER_FPS.some((rate) => verdictOf(entry, rate).allowed);
+  }
+
+  function resolutionLabel(entry: PickerResolution): string {
+    return entry === "2160p" ? "4K" : entry;
+  }
+
+  function blockedReason(entry: PickerResolution, rate: PickerFps | null): string | undefined {
+    const verdicts = rate === null ? PICKER_FPS.map((candidate) => verdictOf(entry, candidate)) : [verdictOf(entry, rate)];
+    if (verdicts.some((verdict) => verdict.allowed)) {
+      return undefined;
+    }
+    const first = verdicts[0];
+    return first.allowed ? undefined : first.reason;
+  }
+
+  $effect(() => {
+    if (verdictOf(resolution, fps).allowed) {
+      return;
+    }
+    if (verdictOf(resolution, 30).allowed) {
+      fps = 30;
+      return;
+    }
+    const fallback = [...PICKER_RESOLUTIONS].reverse().find((entry) => verdictOf(entry, fps).allowed || verdictOf(entry, 30).allowed);
+    if (fallback !== undefined) {
+      resolution = fallback;
+      fps = verdictOf(fallback, fps).allowed ? fps : 30;
+    }
+  });
 
   async function refresh(first: boolean): Promise<void> {
     if (!native || loading) {
@@ -136,6 +198,9 @@
   onMount(() => {
     const release = holdShareFailures();
     void refresh(true);
+    void probeEncoders(SHARE_PROFILES, SIMULCAST_SEND).then((verdicts) => {
+      smooth = verdicts;
+    });
     return release;
   });
 </script>
@@ -303,6 +368,12 @@
       {@render shareFailure()}
     {/if}
 
+    {#if blocked !== null && !blocked.verdict.allowed}
+      <p class="limits" data-testid="screen-picker-limits">
+        {resolutionLabel(blocked.entry)} à {blocked.rate} i/s indisponible : {blocked.verdict.reason}
+      </p>
+    {/if}
+
     <footer class="ui-dialog-foot settings">
       <div class="group" role="radiogroup" aria-label="Résolution">
         <span class="label">Résolution</span>
@@ -312,10 +383,12 @@
               type="button"
               role="radio"
               aria-checked={resolution === entry}
+              disabled={!resolutionAllowed(entry)}
+              title={blockedReason(entry, null)}
               data-testid={`screen-picker-resolution-${entry}`}
               onclick={() => (resolution = entry)}
             >
-              {entry}
+              {resolutionLabel(entry)}
             </button>
           {/each}
         </div>
@@ -328,6 +401,8 @@
               type="button"
               role="radio"
               aria-checked={fps === entry}
+              disabled={!verdictOf(resolution, entry).allowed}
+              title={blockedReason(resolution, entry)}
               data-testid={`screen-picker-fps-${entry}`}
               onclick={() => (fps = entry)}
             >
@@ -556,6 +631,21 @@
   .segments button[aria-checked="true"] {
     background-color: var(--accent);
     color: var(--text-on-accent);
+  }
+  .segments button:disabled {
+    color: var(--text-faint, var(--text-muted));
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+  .segments button:focus-visible {
+    outline: 2px solid var(--rcord-focus-ring);
+    outline-offset: 1px;
+  }
+  .limits {
+    margin: 0;
+    padding: 0 16px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
   }
   .switch {
     display: inline-flex;

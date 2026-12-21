@@ -147,7 +147,9 @@ mod tests {
 
     #[test]
     fn video_layer_decisions_on_the_routing_path_do_not_allocate() {
-        use crate::simulcast::{choose_layer, Layer, LayerPlan, LayerSelector, LayerSet};
+        use crate::simulcast::{
+            budget_ceiling, choose_layer, Layer, LayerPlan, LayerSelector, LayerSet, LinkSignals,
+        };
         use rcord_proto::voice::StreamQuality;
         use std::time::{Duration, Instant};
 
@@ -159,8 +161,9 @@ mod tests {
             .with(Layer::High);
         let qualities = [
             StreamQuality::Auto,
-            StreamQuality::Hd720,
-            StreamQuality::Hd1080,
+            StreamQuality::High,
+            StreamQuality::Medium,
+            StreamQuality::DataSaver,
         ];
         let plan = LayerPlan::DEFAULT;
         let start = Instant::now();
@@ -173,9 +176,15 @@ mod tests {
             };
             let now = start + Duration::from_millis(u64::from(round) * 20);
             for recipient in recipients {
-                let quality = qualities[((round + recipient) % 3) as usize];
+                let quality = qualities[((round + recipient) % 4) as usize];
                 let selector = &mut selectors[*recipient as usize];
-                let wanted = selector.wanted(quality, round * 8, &plan, now);
+                let signals = LinkSignals {
+                    estimate_kbps: round * 8,
+                    loss_permille: (round % 7) * 30,
+                    queue_ms: 0,
+                };
+                let ceiling = budget_ceiling(Some(round * 10), plan.kbps);
+                let wanted = selector.wanted(quality, signals, &plan, ceiling, now);
                 if let Some(layer) = choose_layer(wanted, offered) {
                     chosen[layer.index()] += 1;
                 }
