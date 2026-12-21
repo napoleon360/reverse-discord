@@ -12,12 +12,13 @@ use openmls::prelude::{
 use openmls::treesync::LeafNodeSource;
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::OpenMlsRustCrypto;
+use openmls_traits::crypto::OpenMlsCrypto as _;
 use openmls_traits::random::OpenMlsRand as _;
 use openmls_traits::OpenMlsProvider as _;
 
 use crate::{
     key_package, message, protocol, serialize, server_credential, user_of, Fault, CIPHERSUITE,
-    COMMIT_TIMEOUT, GROUP_MEMBERS_MAX, KEY_PACKAGE_MIN_REMAINING,
+    COMMIT_TIMEOUT, GROUP_MEMBERS_MAX, KEY_PACKAGE_CLOCK_MARGIN, KEY_PACKAGE_MIN_REMAINING,
 };
 
 pub struct Delivery {
@@ -292,7 +293,10 @@ impl Room {
                 epoch,
             );
         }
-        if !committable(&package) || self.keys_in_use(user, &package) {
+        if !committable(&package)
+            || self.keys_in_use(user, &package)
+            || !sealable(&self.provider, &package)
+        {
             return rejection(
                 user,
                 Some(key),
@@ -911,6 +915,8 @@ fn fit(leaf: &LeafNode) -> bool {
     let lasting = match leaf.leaf_node_source() {
         LeafNodeSource::KeyPackage(lifetime) => {
             lifetime.not_after() >= unix_now().saturating_add(KEY_PACKAGE_MIN_REMAINING.as_secs())
+                && lifetime.not_before()
+                    <= unix_now().saturating_sub(KEY_PACKAGE_CLOCK_MARGIN.as_secs())
         }
         LeafNodeSource::Update | LeafNodeSource::Commit(_) => true,
     };
@@ -934,6 +940,17 @@ fn keys_of(package: &KeyPackage) -> Option<[Vec<u8>; 2]> {
 
 fn committable(package: &KeyPackage) -> bool {
     fit(package.leaf_node()) && package.extensions().iter().next().is_none()
+}
+
+fn sealable(provider: &OpenMlsRustCrypto, package: &KeyPackage) -> bool {
+    keys_of(package).is_some_and(|keys| {
+        keys.iter().all(|key| {
+            provider
+                .crypto()
+                .hpke_seal(CIPHERSUITE.hpke_config(), key, &[], &[], &[])
+                .is_ok()
+        })
+    })
 }
 
 fn verify_commit(

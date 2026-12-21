@@ -1332,3 +1332,49 @@ fn a_newcomer_joins_a_tree_holding_an_expired_member_leaf() {
     assert_eq!(newcomer.epoch(), Some(2));
     assert_eq!(newcomer.members(), vec![1, 2, 3]);
 }
+
+#[test]
+fn a_key_package_valid_only_from_now_is_refused() {
+    use openmls::prelude::Lifetime;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock after the epoch")
+        .as_secs();
+    refused_at_publication(|builder| {
+        builder.key_package_lifetime(Lifetime::init(now - 1, now + 60 * 24 * 60 * 60))
+    });
+}
+
+#[test]
+fn key_packages_with_an_unusable_hpke_key_are_refused() {
+    let mut net = Net::new();
+    for user in 1..=3 {
+        net.enter(user);
+        net.settle();
+    }
+    net.assert_converged(&[1, 2, 3]);
+    net.now += Duration::from_millis(1);
+    net.present.push((4, net.now));
+    let forger = Forger::new(4);
+    let mut low_order = [0u8; 32];
+    low_order[0] = 1;
+    for point in [[0u8; 32], low_order] {
+        for forged in [
+            forger.with_keys(Some(&point), None),
+            forger.with_keys(None, Some(&point)),
+        ] {
+            let out = net.room.publish(&net.ds, 4, net.now, &forged, net.now);
+            assert!(refused_as_invalid(&out), "{} events", out.len());
+            assert!(!net.room.has(4));
+        }
+    }
+    let honest = forger.with_keys(None, None);
+    let out = net.room.publish(&net.ds, 4, net.now, &honest, net.now);
+    assert!(matches!(out[0].event, Event::ExternalSender { .. }));
+    net.emit(out);
+    net.settle();
+    net.leave(2);
+    net.settle();
+    assert_eq!(net.room.members(), vec![1, 3, 4]);
+    assert_eq!(net.resets, 0);
+}
