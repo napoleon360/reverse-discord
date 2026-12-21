@@ -30,7 +30,7 @@ Sources consultées avant le code, fiche marquée à la fin du jalon. Chaque lig
 | 8 | Estimation de bande passante WebRTC | estimation TWCC de `str0m` par spectateur, plus perte (‰) et attente (RTT au-delà du minimum) : montée prudente (3 s de lien sain, attente doublée après chaque recul, jusqu’à 8 fois), descente rapide (500 ms de congestion) | identique dans l’esprit ; règles propres à rcord |
 | 9 | Pas de choix de qualité par spectateur | choix manuel prioritaire sur l’automatique, borné par les plafonds de l’instance | adapté à rcord (initiative de parité, voir 4) |
 | 10 | Changement d’image sans saut (non décrit) | bascule de couche seulement sur une image clé, demandée par PLI puis FIR après 3 demandes sans réponse | adapté à rcord |
-| 11 | Plafonds côté service (non décrits) | `RCORD_VOICE_LAYER_MAX_KBPS` (par couche, que le client respecte en bornant ses encodages) et `RCORD_VOICE_EGRESS_MAX_KBPS` (sortie totale partagée entre les vidéos regardées et réellement publiées) | adapté à rcord : auto-hébergement sur Raspberry Pi |
+| 11 | Plafonds côté service (non décrits) | `RCORD_VOICE_LAYER_MAX_KBPS` (par couche, que le client respecte en bornant ses encodages) et `RCORD_VOICE_EGRESS_MAX_KBPS` (sortie totale partagée entre les vidéos regardées, publiées et allumées) | adapté à rcord : auto-hébergement sur Raspberry Pi |
 
 ## Codecs
 

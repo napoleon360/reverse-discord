@@ -42,6 +42,7 @@ struct TestServer {
     http: String,
     gateway: String,
     client: Client,
+    state: AppState,
 }
 
 struct Account {
@@ -97,7 +98,7 @@ async fn spawn_server(voice_control_addr: SocketAddr) -> TestServer {
     let state = AppState::new(db, config);
     let worker = crate::common::next_worker();
     *state.ids.lock().await = SnowflakeGenerator::new(worker);
-    let app = rcord_server::app::router(state);
+    let app = rcord_server::app::router(state.clone());
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("ephemeral port");
@@ -110,6 +111,7 @@ async fn spawn_server(voice_control_addr: SocketAddr) -> TestServer {
         http: format!("http://{addr}"),
         gateway: format!("ws://{addr}/gateway"),
         client: Client::new(),
+        state,
     }
 }
 
@@ -787,6 +789,73 @@ async fn the_stream_codec_is_the_best_every_viewer_decodes_and_comes_back_when_t
     assert_eq!(status, StatusCode::OK);
     let upgraded = next_dispatch(&mut alice_gateway, "VOICE_CODEC_UPDATE").await;
     assert_eq!(upgraded["d"]["codec"], "av1");
+}
+
+#[tokio::test]
+async fn a_codec_change_decided_outside_any_request_reaches_the_streamer_through_the_server_sweep()
+{
+    let control = spawn_sfu(SfuLimits::default()).await;
+    let server = spawn_server(control).await;
+    let alice = server.register("alice").await;
+    let carol = server.register("carol").await;
+    let guild_id = server.create_guild(&alice, &[&carol]).await;
+    let channel_id = server.voice_channel(&alice, guild_id).await;
+    let mut alice_gateway = connect_as(&server, &alice).await;
+    let mut alice_peer = Peer::bind_with(alice.id, Some(every_codec())).await;
+    let mut carol_peer = Peer::bind(carol.id).await;
+    enter(&server, &alice, &mut alice_peer, guild_id, channel_id).await;
+    enter(&server, &carol, &mut carol_peer, guild_id, channel_id).await;
+    assert!(
+        settle(&mut [&mut alice_peer, &mut carol_peer], |peers| peers
+            .iter()
+            .all(|peer| peer.client.connected()))
+        .await
+    );
+    let (status, body) = server
+        .stream_state(&alice, json!({ "self_stream": true }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    alice_peer.client.publish(VideoSource::Screen, &SIMULCAST);
+    let (status, answer) = negotiate(&server, &alice, &mut alice_peer, None, &[carol.id]).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let pushed = next_dispatch(&mut alice_gateway, "VOICE_CODEC_UPDATE").await;
+    assert_eq!(pushed["d"]["codec"], "av1");
+    watch(
+        &server,
+        &carol,
+        &mut carol_peer,
+        &[alice.id],
+        alice.id,
+        VideoSource::Screen,
+        StreamQuality::Auto,
+    )
+    .await;
+    let fallback = next_dispatch(&mut alice_gateway, "VOICE_CODEC_UPDATE").await;
+    assert_eq!(fallback["d"]["codec"], "h264");
+
+    let reply = rcord_voice::sfu::request(
+        control,
+        SECRET,
+        &SfuCommand::Disconnect {
+            user_id: carol.id,
+            channel_id: Some(channel_id),
+        },
+        Duration::from_secs(5),
+    )
+    .await
+    .expect("the relay drops carol on its own");
+    assert_eq!(reply, SfuReply::Done { applied: true });
+    tokio::spawn(rcord_server::timers::run_every(
+        server.state.clone(),
+        Duration::from_millis(200),
+        Duration::from_secs(60),
+    ));
+    let upgraded = next_dispatch(&mut alice_gateway, "VOICE_CODEC_UPDATE").await;
+    assert_eq!(
+        upgraded["d"],
+        json!({ "channel_id": channel_id.to_string(), "source": "screen", "codec": "av1" }),
+        "no request of alice or carol carried this change: only the sweep can deliver it"
+    );
 }
 
 #[tokio::test]

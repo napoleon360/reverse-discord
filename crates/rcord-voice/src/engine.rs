@@ -1718,7 +1718,10 @@ impl Engine {
                     publisher
                         .publications
                         .iter()
-                        .filter(|publication| publication.track.is_video())
+                        .filter(|publication| {
+                            publication.track.is_video()
+                                && publisher.flags.allows(publication.source)
+                        })
                         .map(|publication| {
                             (publisher.channel_id, publisher.user_id, publication.source)
                         })
@@ -4164,6 +4167,92 @@ mod tests {
     }
 
     #[test]
+    fn coordinated_viewers_and_reconnections_raise_the_codec_at_most_once_per_spacing() {
+        let mut harness = Harness::new(SECRET, Instant::now(), WALL_MS);
+        harness
+            .join_with(user(1), LOBBY, Some(all_codecs()))
+            .expect("alice joins");
+        let only = |receive: Vec<VideoCodec>| SfuCodecs {
+            send: vec![VideoCodec::Vp8],
+            receive,
+        };
+        harness
+            .join_with(
+                user(2),
+                LOBBY,
+                Some(only(vec![VideoCodec::Vp9, VideoCodec::Vp8])),
+            )
+            .expect("bob joins");
+        harness
+            .join_with(
+                user(3),
+                LOBBY,
+                Some(only(vec![VideoCodec::H264, VideoCodec::Vp8])),
+            )
+            .expect("carol joins");
+        harness
+            .join_with(user(4), LOBBY, Some(only(vec![VideoCodec::Vp8])))
+            .expect("dave joins");
+        for index in 0..harness.len() {
+            harness.renegotiate(index).expect("subscribes to everyone");
+        }
+        assert!(harness.connect(Duration::from_secs(10)));
+        harness.set_flags(0, SHARING);
+        harness
+            .publish(0, VideoSource::Screen, &SIMULCAST)
+            .expect("alice publishes");
+        let first: Vec<VideoCodec> = harness
+            .engine
+            .take_codec_notices()
+            .iter()
+            .map(|notice| notice.codec)
+            .collect();
+        assert_eq!(first, [VideoCodec::Av1]);
+        let mut current = VideoCodec::Av1;
+        let mut upgrades = 0usize;
+        let mut changes = 0usize;
+        let mut viewers = [1usize, 2, 3];
+        for round in 0..24usize {
+            let index = viewers[round % 3];
+            if round % 2 == 0 {
+                harness.watch(index, user(1), VideoSource::Screen, StreamQuality::Auto);
+            } else {
+                harness.unwatch(index, user(1), VideoSource::Screen);
+            }
+            if round % 8 == 7 {
+                harness.leave(viewers[2]);
+                viewers[2] = harness
+                    .join_with(user(4), LOBBY, Some(only(vec![VideoCodec::Vp8])))
+                    .expect("dave comes back with a new session");
+                harness.watch(
+                    viewers[2],
+                    user(1),
+                    VideoSource::Screen,
+                    StreamQuality::High,
+                );
+            }
+            for notice in harness.engine.take_codec_notices() {
+                assert_eq!(notice.user_id, user(1));
+                if preference_rank(notice.codec) < preference_rank(current) {
+                    upgrades += 1;
+                }
+                current = notice.codec;
+                changes += 1;
+            }
+            harness.advance(Duration::from_secs(1));
+        }
+        assert!(changes > 0, "the viewers did move the codec");
+        assert!(
+            upgrades <= 1,
+            "{upgrades} upgrades within less than {CODEC_UPGRADE_SPACING:?}"
+        );
+        assert!(
+            changes <= 2 * (VideoCodec::PREFERENCE.len() - 1) + 1,
+            "{changes} codec changes: each one costs the streamer a renegotiation"
+        );
+    }
+
+    #[test]
     fn subscriptions_to_videos_nobody_publishes_leave_the_egress_share_alone() {
         let mut harness = room(3);
         harness.set_flags(0, SHARING);
@@ -4185,6 +4274,44 @@ mod tests {
         let status = harness.engine.status();
         assert_eq!(status[1].budget_kbps, Some(4_500));
         assert_eq!(status[2].budget_kbps, Some(4_500));
+    }
+
+    #[test]
+    fn videos_declared_but_switched_off_leave_the_egress_share_alone() {
+        let mut harness = room(4);
+        harness.set_flags(0, SHARING);
+        harness
+            .publish(0, VideoSource::Screen, &SIMULCAST)
+            .expect("alice publishes three layers");
+        harness
+            .publish(2, VideoSource::Screen, &SIMULCAST)
+            .expect("carol declares a screen without going live");
+        harness
+            .publish(2, VideoSource::Camera, &SIMULCAST)
+            .expect("carol declares a camera without turning it on");
+        harness.watch(1, user(1), VideoSource::Screen, StreamQuality::Auto);
+        harness.watch(1, user(3), VideoSource::Camera, StreamQuality::High);
+        harness.watch(3, user(3), VideoSource::Screen, StreamQuality::High);
+        harness.watch(3, user(3), VideoSource::Camera, StreamQuality::High);
+        harness.engine.set_limits(SfuLimits {
+            layer_kbps: None,
+            egress_kbps: Some(9_000),
+        });
+        assert_eq!(
+            harness.engine.status()[1].budget_kbps,
+            Some(9_000),
+            "a video its owner has not turned on is never relayed, so it takes no share"
+        );
+        harness.set_flags(2, SHARING);
+        assert_eq!(harness.engine.status()[1].budget_kbps, Some(4_500));
+        harness.set_flags(2, FILMING);
+        assert_eq!(harness.engine.status()[1].budget_kbps, Some(3_000));
+        harness.set_flags(2, MediaFlags::default());
+        assert_eq!(
+            harness.engine.status()[1].budget_kbps,
+            Some(9_000),
+            "a video switched off gives its share back at once"
+        );
     }
 
     #[test]
