@@ -4616,7 +4616,7 @@ mod tests {
     }
 
     #[test]
-    fn a_viewer_asks_for_the_measured_rate_of_the_layer_it_is_sent() {
+    fn a_data_saver_viewer_asks_for_the_measured_rate_of_the_low_layer_it_is_sent() {
         let mut harness = capped_room(3, 1_000);
         harness.watch(1, user(1), VideoSource::Screen, StreamQuality::DataSaver);
         harness.watch(2, user(1), VideoSource::Screen, StreamQuality::Auto);
