@@ -1963,6 +1963,16 @@ fn a_commit_whose_update_path_holds_an_unusable_key_is_refused_and_its_author_ex
         );
         assert_eq!(net.committers.last(), Some(&1));
         assert_eq!(net.room.excluded(), vec![1]);
+        net.enter(4);
+        net.settle();
+        net.assert_converged(&[1, 4]);
+        assert_ne!(
+            net.room.group_id(),
+            group,
+            "a newcomer refounds rather than being added by the excluded member"
+        );
+        assert_eq!(net.committers.last(), Some(&4), "mask {mask:#b}");
+        assert_eq!(net.room.excluded(), vec![1]);
     }
 }
 
