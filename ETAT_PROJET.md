@@ -2199,7 +2199,7 @@ Audit 3 J62a (21 décembre 2026) :
 Relecture ciblée J62a (21 décembre 2026) :
 
 - **Corrigé** (sécurité) : deux comptes complices, en signalant à tort chaque Commit d’un membre honnête dont ils étaient destinataires, écartaient tous les membres honnêtes ; chaque arrivée refondait le groupe, et un membre honnête qui revenait restait dehors sans fin, le plus ancien écarté étant désigné en dernier recours. Chaque compte ne compte plus que pour deux mises en cause (section 8, choix 1 de la relecture).
-- Reste : des comptes complices écartent de la désignation au plus autant de membres honnêtes qu’ils sont de comptes (raisonnement : deux mises en cause comptées par compte, deux par écartement ; mesuré pour deux comptes) ; quand ils sont au moins aussi nombreux que les membres honnêtes présents, un arrivant reste dehors jusqu’à l’arrivée d’un compte qu’ils n’ont pas écarté, qui refonde le groupe. Les mises en cause comptées sont bornées à deux par compte venu dans le salon ; une salle vit tant qu’un participant y reste, donc un compte garé dans le salon garde ces états en mémoire.
+- Reste : des comptes complices écartent de la désignation au plus autant de membres honnêtes qu’ils sont de comptes (raisonnement : deux mises en cause comptées par compte, deux par écartement ; mesuré pour deux comptes) ; quand l’arbre ne compte plus, hors écartés, que les complices, un arrivant reste dehors, dans la boucle bornée à 6 paquets de clés par minute, jusqu’à ce qu’un second compte visé les écarte, puis un arrivant non écarté refonde le groupe (raisonnement, non mesuré pour deux complices non écartés). Les mises en cause comptées sont bornées à deux par compte venu dans le salon ; une salle vit tant qu’un participant y reste, donc un compte garé dans le salon garde ces états en mémoire.
 
 Relecture ciblée J61a (21 décembre 2026) :
 
@@ -5156,7 +5156,7 @@ Les passes de J1 à J9, de la passe de finition et du relais média, et celles d
 
 - Bloquant corrigé (sécurité) : deux comptes complices qui signalaient à tort chaque Commit d’un membre honnête les écartaient tous ; chaque arrivée refondait le groupe et un membre honnête qui revenait restait dehors sans fin (sonde sur `e016976`). Deux mises en cause comptées par compte, et orientation par l’arrivant même quand tous les participants sont écartés (section 8, choix 1 et 2 de la relecture, à valider).
 - Tests ajoutés : `two_accomplices_who_report_honest_commits_exclude_at_most_two_honest_members`, `a_member_back_while_every_participant_is_excluded_is_admitted_by_one_it_has_not_accused`, `a_reporter_spends_its_two_counted_accusations_only_on_members_not_yet_excluded` ; module WASM reconstruit, nouvelle empreinte.
-- Affirmations fausses corrigées : 2, « jusqu’à ce qu’un second arrivant les mette en cause et les écarte » (section 9, audit 3, et `docs/protocol/voice-e2ee.md`, section 8) et « ne tiennent plus un arrivant hors du groupe quand un autre membre peut engager » (section 11, audit 3).
+- Affirmation fausse corrigée : « jusqu’à ce qu’un second arrivant les mette en cause et les écarte » (section 9, audit 3, et `docs/protocol/voice-e2ee.md`, section 8) : les deux comptes écartent aussi, par de faux signalements, chaque membre honnête qui engage.
 - Avis RustSec : les raisons de `deny.toml` pour RUSTSEC-2026-0387 et RUSTSEC-2026-0620 restent exactes (chemins Commit, Welcome et GroupInfo suivis pour la première).
 - Contrôles : section 10 ; CI : voir le relevé.
 - À essayer à la main : section 11.
