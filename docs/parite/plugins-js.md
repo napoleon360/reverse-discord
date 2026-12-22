@@ -41,6 +41,7 @@ Fiche écrite avant l’intégration et relue ligne à ligne après. Discord n�
 | 3.1 | Discord : aucune protection contre un client modifié qui fige l’interface | battement toutes les 500 ms ; plugin détruit s’il ne répond plus pendant 2 s, plante deux fois de suite, dépasse 30 appels par seconde (une réponse au battement sans battement en attente compte comme un appel) ou envoie plus de 64 Ko | adapté à rcord : fonction propre aux plugins |
 | 3.2 | — | quarantaine gardée après redémarrage, notification « Plugin mis en quarantaine » signée du nom du plugin dans un cadre isolé et de son identifiant, avec « Gérer les plugins », bouton « Lever la quarantaine » | adapté à rcord : fonction propre aux plugins |
 | 3.3 | — | onglet caché ou fenêtre principale ralentie : le battement se suspend au lieu d’accuser le plugin | adapté à rcord : évite les faux positifs |
+| 3.4 | — | page tombée pendant que des plugins tournaient : aucun ne repart au rechargement, tous passent en quarantaine avec leur motif, l’alerte les nomme et conseille de les relancer un par un ; un rechargement, une fermeture, un navigateur tué ou restauré, un onglet mis en sommeil ou dupliqué n’en accuse aucun | adapté à rcord : fonction propre aux plugins |
 
 ## 4. Ce qu’un plugin peut faire
 

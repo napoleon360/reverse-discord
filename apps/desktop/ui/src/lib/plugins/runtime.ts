@@ -46,7 +46,8 @@ import {
   readInbound,
 } from "./bridge";
 import type { Call, CrashBook, Violation } from "./bridge";
-import { loadPlugins, readArchive, readKey, setStatus, storedPlugins, writeKey, PLUGINS_REVISION_KEY } from "./pluginStore";
+import { crashReason, markPlugin, pluginsBeforeCrash, settleCrash } from "./pageCrash";
+import { loadPlugins, pluginsState, readArchive, readKey, setStatus, storedPlugins, writeKey, PLUGINS_REVISION_KEY } from "./pluginStore";
 import type { PluginMeta } from "./pluginStore";
 import {
   JOURNAL_MAX,
@@ -65,6 +66,7 @@ import type { ActionSurface, Health, JournalEntry, Owned, Watch } from "./surfac
 const INVOCATION_TTL_MS = 5 * 60_000;
 const HEALTH_REFRESH_MS = 1_000;
 const HOSTS_ID = "rcord-plugin-hosts";
+const CRASH_NAMES_MAX = 3;
 
 type Invocation = { conversation: string; command: string; at: number };
 
@@ -86,6 +88,7 @@ type Host = {
 
 const hosts = new Map<string, Host>();
 const crashes = new Map<string, CrashBook>();
+const barred = new Set<string>();
 const lastEvents = new Map<string, string>();
 const slots = new Map<HTMLElement, ReturnType<typeof mount>>();
 let booted = false;
@@ -95,6 +98,7 @@ let slotObserver: MutationObserver | null = null;
 let slotFrame = 0;
 let syncing: Promise<void> | null = null;
 let resyncWanted = false;
+let crashHandled = false;
 
 function safeMode(): boolean {
   return readKey(SAFE_MODE_KEY) === "1";
@@ -224,11 +228,14 @@ function clearSurfaces(pluginId: string): void {
   pluginReplies.update((list) => withoutPlugin(list, pluginId));
 }
 
-function destroy(host: Host): void {
+function destroy(host: Host, marked = false): void {
   if (hosts.get(host.meta.id) !== host) {
     return;
   }
   hosts.delete(host.meta.id);
+  if (!marked) {
+    markPlugin(host.meta.id, null);
+  }
   if (host.loadTimer !== null) {
     clearTimeout(host.loadTimer);
   }
@@ -256,7 +263,7 @@ async function quarantine(host: Host, violation: Violation): Promise<void> {
     return;
   }
   const reason = `rcord l'a arrêté : ${VIOLATION_TEXT[violation]}.`;
-  destroy(host);
+  destroy(host, true);
   journal(host.meta.id, "watchdog", "violation", reason);
   setHealth(host.meta.id, { watch: "stopped" });
   pushToast({
@@ -270,7 +277,49 @@ async function quarantine(host: Host, violation: Violation): Promise<void> {
     await setStatus(host.meta.id, "quarantined", reason);
   } catch {
     return;
+  } finally {
+    markPlugin(host.meta.id, null);
   }
+}
+
+async function quarantineAfterCrash(): Promise<void> {
+  const before = await pluginsBeforeCrash();
+  if (get(pluginsState).error !== null) {
+    return;
+  }
+  const suspects = storedPlugins().filter((meta) => meta.status === "active" && before[meta.id] === meta.sha256);
+  const reason = crashReason(suspects.length);
+  for (const meta of suspects) {
+    barred.add(meta.id);
+    journal(meta.id, "watchdog", "violation", reason);
+    await setStatus(meta.id, "quarantined", reason).then(
+      () => barred.delete(meta.id),
+      () => undefined,
+    );
+  }
+  crashHandled = true;
+  settleCrash();
+  if (suspects.length > 0) {
+    announceCrash(suspects, suspects.every((meta) => !barred.has(meta.id)));
+  }
+}
+
+function announceCrash(suspects: PluginMeta[], saved: boolean): void {
+  const alone = suspects.length === 1;
+  const shown = suspects.slice(0, CRASH_NAMES_MAX);
+  const more = suspects.length - shown.length;
+  const listed = (values: string[]): string => values.join(", ") + (more > 0 ? ` et ${more} de plus` : "");
+  const lasting = `même après un redémarrage, jusqu'à ce que vous ${alone ? "le relanciez" : "les relanciez. Relancez-les un par un pour trouver celui qui fait planter la page"}`;
+  const until = saved ? lasting : "mais seulement jusqu'au prochain rechargement, car cet appareil n'a pas pu enregistrer la quarantaine";
+  pushToast({
+    title: alone ? "Plugin mis en quarantaine" : "Plugins mis en quarantaine",
+    body: alone
+      ? `${crashReason(1)} Il reste désactivé, ${until}.`
+      : `La page a planté pendant que ces ${suspects.length} plugins tournaient. Rien ne dit lequel est en cause, rcord les a donc tous arrêtés. Ils restent désactivés, ${until}.`,
+    plugin: { name: listed(shown.map((meta) => meta.name)), id: listed(shown.map((meta) => meta.id)) },
+    tone: "event",
+    action: { label: "Gérer les plugins", testid: "plugin-quarantine-manage", run: openPluginSettings },
+  }, 15_000);
 }
 
 function crashed(host: Host, detail: string): void {
@@ -587,6 +636,10 @@ async function startHost(meta: PluginMeta): Promise<void> {
   if (hosts.has(meta.id) || userId === null || safeMode() || meta.status !== "active") {
     return;
   }
+  if (!crashHandled || barred.has(meta.id)) {
+    setHealth(meta.id, { watch: "stopped" });
+    return;
+  }
   const revoked = heldRevoked("plugin", meta.id, meta.name, meta.sha256);
   if (revoked !== null) {
     setHealth(meta.id, { watch: "stopped" });
@@ -655,6 +708,7 @@ async function startHost(meta: PluginMeta): Promise<void> {
     }
   }, LOAD_LIMIT_MS);
   hosts.set(meta.id, host);
+  markPlugin(meta.id, meta.sha256);
   frame.src = sandboxUrl(window.location);
   hostsBox().append(frame);
 }
@@ -684,6 +738,9 @@ export function syncPlugins(force = false): Promise<void> {
   }
   syncing = (async () => {
     await loadPlugins(force);
+    if (!crashHandled) {
+      await quarantineAfterCrash();
+    }
     const plugins = storedPlugins();
     const wanted = new Map(plugins.filter((meta) => meta.status === "active" && userId !== null && !safeMode()).map((meta) => [meta.id, meta]));
     for (const [id, host] of [...hosts]) {
@@ -694,6 +751,7 @@ export function syncPlugins(force = false): Promise<void> {
     }
     for (const meta of plugins) {
       if (!wanted.has(meta.id)) {
+        barred.delete(meta.id);
         const health = get(pluginHealth)[meta.id];
         if (health === undefined || health.watch !== "stopped") {
           setHealth(meta.id, { watch: "stopped" });
@@ -717,6 +775,7 @@ export function syncPlugins(force = false): Promise<void> {
 
 export function forgetCrashes(id: string): void {
   crashes.delete(id);
+  barred.delete(id);
 }
 
 export function retryPlugin(id: string): Promise<void> {

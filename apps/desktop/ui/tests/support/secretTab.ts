@@ -26,8 +26,9 @@ export class FakeLocks {
 
   readonly names = new Set<string>();
 
-  forTab(life: TabLife): { request: <T>(name: string, task: () => Promise<T>) => Promise<T> } {
+  forTab(life: TabLife): { request: <T>(name: string, task: () => Promise<T>) => Promise<T>; query: () => Promise<{ held: { name: string }[] }> } {
     return {
+      query: async () => ({ held: [...this.queues].filter(([, queue]) => queue.length > 0).map(([name]) => ({ name })) }),
       request: (name, task) =>
         new Promise((resolve, reject) => {
           if (life.closed) {

@@ -1,13 +1,13 @@
 export class FakeStorage {
   readonly values = new Map<string, string>();
-  refuse = false;
+  refuse: boolean | ((key: string) => boolean) = false;
 
   getItem(key: string): string | null {
     return this.values.get(key) ?? null;
   }
 
   setItem(key: string, value: string): void {
-    if (this.refuse) {
+    if (typeof this.refuse === "function" ? this.refuse(key) : this.refuse) {
       throw new DOMException("quota exceeded", "QuotaExceededError");
     }
     this.values.set(key, String(value));
@@ -52,14 +52,20 @@ export class FakeElement extends EventTarget {
   shadow: FakeElement | null = null;
   textContent = "";
   className = "";
+  id = "";
   hidden = false;
   type = "";
   src = "";
   adoptedStyleSheets: unknown[] = [];
+  contentWindow: { posted: string[]; postMessage: (data: string) => void } | null = null;
 
   constructor(tag: string) {
     super();
     this.tag = tag;
+    if (tag === "iframe") {
+      const posted: string[] = [];
+      this.contentWindow = { posted, postMessage: (data) => void posted.push(data) };
+    }
   }
 
   setAttribute(name: string, value: string): void {
@@ -114,6 +120,19 @@ export class FakeElement extends EventTarget {
     return null;
   }
 
+  byId(id: string): FakeElement | null {
+    if (this.id === id) {
+      return this;
+    }
+    for (const node of this.children) {
+      const found = node.byId(id);
+      if (found !== null) {
+        return found;
+      }
+    }
+    return null;
+  }
+
   querySelector(): null {
     return null;
   }
@@ -143,8 +162,8 @@ class FakeObserver {
 }
 
 export type FakePage = {
-  window: EventTarget & { location: URL & { reload: () => void }; reloads: number };
-  document: EventTarget & { documentElement: FakeElement; body: FakeElement; adoptedStyleSheets: FakeSheet[] };
+  window: EventTarget & { location: URL & { reload: () => void }; reloads: number; name: string };
+  document: EventTarget & { documentElement: FakeElement; body: FakeElement; adoptedStyleSheets: FakeSheet[]; visibilityState: string; wasDiscarded?: boolean };
   local: FakeStorage;
   session: FakeStorage;
 };
@@ -157,7 +176,7 @@ export function installPage(origin = "https://rcord.test/"): FakePage {
   const local = new FakeStorage();
   const session = new FakeStorage();
   const location = Object.assign(new URL(origin), { reload: () => undefined }) as URL & { reload: () => void };
-  const window = Object.assign(new EventTarget(), { location, reloads: 0 }) as FakePage["window"];
+  const window = Object.assign(new EventTarget(), { location, reloads: 0, name: "" }) as FakePage["window"];
   location.reload = () => {
     window.reloads += 1;
   };
@@ -171,6 +190,7 @@ export function installPage(origin = "https://rcord.test/"): FakePage {
     visibilityState: "visible",
     createElement: (tag: string) => new FakeElement(tag),
     createElementNS: (_: string, tag: string) => new FakeElement(tag),
+    getElementById: (id: string) => documentElement.byId(id),
     querySelector: () => null,
     querySelectorAll: () => [],
   }) as unknown as FakePage["document"];

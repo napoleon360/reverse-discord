@@ -265,7 +265,7 @@
     Un plugin est du code JavaScript tiers. rcord l'exécute dans un bac à sable à origine opaque, sans réseau, sans accès à
     vos messages, clés, mots de passe ou sessions, et seulement avec les permissions que vous lui accordez. Un chien de garde
     l'arrête et le met en quarantaine s'il bloque plus de 2 secondes, plante deux fois de suite, dépasse 30 appels par
-    seconde ou envoie un message de plus de 64 Ko.
+    seconde, envoie un message de plus de 64 Ko ou tourne au moment où la page plante.
   </p>
   <div class="ui-actions">
     <label class="button-primary file" class:disabled={checking || safe}>
