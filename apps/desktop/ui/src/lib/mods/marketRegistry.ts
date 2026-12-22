@@ -1,5 +1,6 @@
 import { get, writable } from "svelte/store";
 import type { Id } from "../api";
+import { COMPILED_VERSION_KEY } from "../cssBoot";
 import type { MarketClass, MarketMod, ModUpdate } from "./marketplace";
 
 export type InstalledEntry = {
@@ -27,11 +28,16 @@ export type MarketRegistry = {
 };
 
 export const MARKET_REGISTRY_KEY = "rcord.market.v1";
+export const UNKNOWN_REASON = "motif non conservé sur cet appareil";
 
 type Stored = { installed: Record<Id, InstalledEntry>; blocked: Record<string, BlockEntry>; revokedHashes: string[] };
 
 const REVOKED_HASHES_MAX = 2000;
 const SHA = /^[0-9a-f]{64}$/;
+
+export function validSha(value: unknown): value is string {
+  return typeof value === "string" && SHA.test(value);
+}
 
 function record<T>(value: unknown): Record<string, T> {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, T>) : {};
@@ -43,7 +49,7 @@ export function parseStored(raw: string | null): Stored {
   }
   try {
     const parsed = JSON.parse(raw) as Partial<Record<keyof Stored, unknown>> | null;
-    const hashes = Array.isArray(parsed?.revokedHashes) ? parsed.revokedHashes.filter((hash): hash is string => typeof hash === "string" && SHA.test(hash)) : [];
+    const hashes = Array.isArray(parsed?.revokedHashes) ? parsed.revokedHashes.filter(validSha) : [];
     return {
       installed: record<InstalledEntry>(parsed?.installed),
       blocked: record<BlockEntry>(parsed?.blocked),
@@ -54,15 +60,16 @@ export function parseStored(raw: string | null): Stored {
   }
 }
 
-function readStored(): Stored {
+function rawStored(): string | null | undefined {
   try {
-    return parseStored(localStorage.getItem(MARKET_REGISTRY_KEY));
+    return localStorage.getItem(MARKET_REGISTRY_KEY);
   } catch {
-    return parseStored(null);
+    return undefined;
   }
 }
 
-const initial = readStored();
+let seen = rawStored() ?? null;
+const initial = parseStored(seen);
 
 export const marketRegistry = writable<MarketRegistry>({
   installed: initial.installed,
@@ -75,18 +82,36 @@ export const marketRegistry = writable<MarketRegistry>({
 });
 
 function persist(next: MarketRegistry): void {
+  const empty = Object.keys(next.installed).length === 0 && Object.keys(next.blocked).length === 0 && next.revokedHashes.length === 0;
+  const raw = empty ? null : JSON.stringify({ installed: next.installed, blocked: next.blocked, revokedHashes: next.revokedHashes });
   try {
-    if (Object.keys(next.installed).length === 0 && Object.keys(next.blocked).length === 0 && next.revokedHashes.length === 0) {
+    if (raw === null) {
       localStorage.removeItem(MARKET_REGISTRY_KEY);
     } else {
-      localStorage.setItem(
-        MARKET_REGISTRY_KEY,
-        JSON.stringify({ installed: next.installed, blocked: next.blocked, revokedHashes: next.revokedHashes }),
-      );
+      localStorage.setItem(MARKET_REGISTRY_KEY, raw);
     }
+    seen = raw;
   } catch {
     return;
   }
+}
+
+function latest(): MarketRegistry {
+  const current = get(marketRegistry);
+  const raw = rawStored();
+  if (raw === undefined || raw === seen) {
+    return current;
+  }
+  seen = raw;
+  return { ...current, ...parseStored(raw) };
+}
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("storage", (event) => {
+    if (event.key === null || event.key === MARKET_REGISTRY_KEY) {
+      marketRegistry.set(latest());
+    }
+  });
 }
 
 export function currentRegistry(): MarketRegistry {
@@ -94,7 +119,7 @@ export function currentRegistry(): MarketRegistry {
 }
 
 function change(update: (current: MarketRegistry) => MarketRegistry): void {
-  const next = update(get(marketRegistry));
+  const next = update(latest());
   marketRegistry.set(next);
   persist(next);
 }
@@ -162,15 +187,37 @@ export function storeSync(updates: readonly ModUpdate[], withdrawn: readonly Id[
   }));
 }
 
+function recompileThemes(): void {
+  try {
+    localStorage.removeItem(COMPILED_VERSION_KEY);
+  } catch {
+    return;
+  }
+}
+
 export function rememberRevoked(hashes: readonly string[]): void {
-  const fresh = [...new Set(hashes.filter((hash) => SHA.test(hash)))];
+  const fresh = [...new Set(hashes.filter(validSha))];
   change((current) => {
     const known = new Set(current.revokedHashes);
     const added = fresh.filter((hash) => !known.has(hash));
-    return added.length === 0 ? current : { ...current, revokedHashes: [...current.revokedHashes, ...added].slice(-REVOKED_HASHES_MAX) };
+    if (added.length === 0) {
+      return current;
+    }
+    recompileThemes();
+    return { ...current, revokedHashes: [...current.revokedHashes, ...added].slice(-REVOKED_HASHES_MAX) };
   });
 }
 
 export function revokedHash(sha256: string): boolean {
   return get(marketRegistry).revokedHashes.includes(sha256);
+}
+
+export function heldRevoked(kind: MarketClass, localId: string, name: string, sha256: string | null): BlockEntry | null {
+  const held = blockedFor(get(marketRegistry), kind, localId);
+  if (held !== null || sha256 === null || !revokedHash(sha256)) {
+    return held;
+  }
+  const entry: BlockEntry = { modId: "", name, reason: UNKNOWN_REASON, revokedAt: 0 };
+  block(kind, localId, entry);
+  return entry;
 }

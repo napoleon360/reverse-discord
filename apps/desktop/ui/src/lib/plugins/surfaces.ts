@@ -16,7 +16,7 @@ export type PluginReply = {
   at: number;
 };
 
-export type Watch = "starting" | "running" | "waiting" | "stopped";
+export type Watch = "starting" | "running" | "waiting" | "unchecked" | "stopped";
 
 export type Health = { watch: Watch; since: number; answeredAt: number | null; calls: number; refused: number; restarts: number };
 

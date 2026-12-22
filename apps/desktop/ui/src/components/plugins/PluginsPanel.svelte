@@ -61,6 +61,8 @@
         return "Démarrage dans son bac à sable…";
       case "waiting":
         return "En attente : le bac à sable n'a pas répondu (hors ligne ?)";
+      case "unchecked":
+        return "En attente : rcord vérifie d'abord que l'administration ne l'a pas révoqué";
       default:
         return "Arrêté";
     }

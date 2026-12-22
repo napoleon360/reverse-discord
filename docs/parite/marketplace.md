@@ -80,7 +80,7 @@ Chaque ligne porte une marque :
 | # | Référence Discord | rcord | Marque |
 | --- | --- | --- | --- |
 | 6.1 | Discord retire une application de l'annuaire | « Révoquer » (sudo, motif obligatoire) : statut « revoked », téléchargements coupés, événement `MOD_REVOKED` à tous les clients connectés | identique, plus étendu |
-| 6.2 | Une application retirée garde ses autorisations existantes | les clients désactivent le mod et le mettent en quarantaine, avec une notification qui cite le motif. Un plugin révoqué ne peut plus sortir de quarantaine, et un thème ou un pack révoqué ne peut plus être réactivé. Le contrôle de démarrage rattrape les appareils hors ligne. | adapté à rcord : le code tiers tourne sur l'appareil, la coupure doit l'atteindre |
+| 6.2 | Une application retirée garde ses autorisations existantes | les clients désactivent le mod et le mettent en quarantaine, avec une notification qui cite le motif. Un plugin révoqué ne peut plus sortir de quarantaine, et un thème ou un pack révoqué ne peut plus être réactivé. Le contrôle de démarrage rattrape les appareils hors ligne. S'il échoue, rcord le dit, réessaie seul et par « Réessayer », et ne démarre aucun plugin JavaScript avant qu'il ait abouti ; thèmes et packs de sons restent actifs. | adapté à rcord : le code tiers tourne sur l'appareil, la coupure doit l'atteindre |
 | 6.3 | Aucun équivalent | réimport par fichier d'une archive révoquée refusé (empreinte mémorisée sur l'appareil) | adapté à rcord : un mod est un fichier local que l'on peut réimporter, alors qu'une application Discord vit sur les serveurs de Discord ; l'empreinte gardée sur l'appareil est le seul moyen de refuser la copie révoquée |
 
 ## 7. Accessibilité, mobile et autres fonctions

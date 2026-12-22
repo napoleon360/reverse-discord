@@ -240,21 +240,18 @@ test("nothing of the marketplace is pulled at startup and every screen loads on 
 });
 
 test("the kill switch is armed by every module that runs a mod at startup and quarantines what it reaches", () => {
-  assert.match(source("src/lib/plugins/runtime.ts"), /booted = true;\n  void import\("\.\.\/mods\/marketGuard"\)\.then\(\(guard\) => guard\.armMarketGuard\(\)\)/);
-  assert.match(source("src/lib/mods/packLink.ts"), /if \(packsInstalled\(\)\) \{\n      void import\("\.\/marketGuard"\)/);
-  const safe = source("src/lib/safeMode.ts");
-  assert.match(safe, /if \(css !== ""\) \{\n    armMarket\(\);/);
-  assert.match(safe, /function armMarket\(\): void \{\n  if \(marketArmed\) \{\n    return;\n  \}\n  marketArmed = true;\n  void import\("\.\/mods\/marketGuard"\)\.then\(\(guard\) => guard\.armMarketGuard\(\)\)\.catch\(\(\) => undefined\);\n\}/, "a theme imported from a file is checked even on a device that never opened the Marketplace");
+  assert.match(source("src/lib/plugins/runtime.ts"), /\n  watchMods\("plugin"\);\n\}/);
+  assert.match(source("src/lib/mods/soundPacks.ts"), /if \(winners\.size > 0\) \{\n    watchMods\("soundpack"\);/);
+  assert.match(source("src/lib/safeMode.ts"), /if \(css !== "" && read\(THEME_MODS_KEY\) !== NO_THEME_MOD\) \{\n    watchMods\("theme"\);/, "a theme imported from a file is checked even on a device that never opened the Marketplace");
+  const watch = source("src/lib/mods/guardWatch.ts");
+  assert.match(watch, /if \(event === MOD_REVOKED\)/);
+  assert.match(watch, /\} else if \(event === "READY"\) \{\n      endGrace\(\);\n      void loop\.wake\(\);/);
+  assert.match(watch, /const wait = syncDelay\(lastSync, now, urgent \|\| !started\);/, "the first check of a page load is spaced like a forced one, never skipped");
+  assert.match(watch, /const pause = Math\.max\([^\n]*, SYNC_BACKOFF_MS\);/, "a rate limit is waited out at least as long as before");
   const guard = source("src/lib/mods/marketGuard.ts");
-  assert.match(guard, /if \(event === MOD_REVOKED\)/);
-  assert.match(guard, /\} else if \(event === "READY"\) \{\n    void syncNow\(\);/);
-  assert.match(guard, /const urgent = force \|\| !started;\n  const wait = syncDelay\(lastSync, Date\.now\(\), urgent\);/, "the first check of a page load is spaced like a forced one, never skipped");
-  assert.match(guard, /failure\.status === 429\) \{\n        stamp\(Date\.now\(\) \+ SYNC_BACKOFF_MS\);/);
-  assert.match(guard, /deferred = setTimeout\(\(\) => \{\n      deferred = null;\n      void syncNow\(urgent\);/, "a spaced check is deferred, not dropped");
-  assert.match(guard, /if \(deferred !== null && \(deferredUrgent \|\| !urgent\)\) \{/, "an urgent check replaces a slower deferred one");
   assert.match(guard, /store\.setStatus\(item\.localId, "quarantined", revocationReason\(reason\)\)/);
   assert.match(guard, /packs\.togglePack\(item\.localId, false\)/);
-  assert.match(guard, /custom\.toggleTheme\(get\(studio\.studio\)\.themes, item\.localId, false\)/);
+  assert.match(guard, /custom\.toggleTheme\(await studio\.storedThemes\(\), item\.localId, false\)/);
   assert.match(guard, /plugin: \{ name: item\.name, id: revoked\.manifest_id \}/);
   assert.match(source("src/lib/mods/soundPacks.ts"), /if \(revokedHash\(mod\.sha256\)\) \{/);
   assert.match(source("src/components/plugins/PluginsPanel.svelte"), /plugin\.status === "quarantined" && blockedFor\(\$marketRegistry, "plugin", plugin\.id\) !== null/);

@@ -99,10 +99,64 @@ export function revocationMatches(item: LocalItem, revoked: RevokedMod, installe
   return installed.some((entry) => entry.modId === revoked.id && entry.kind === item.kind && entry.localId === item.localId);
 }
 
+export function revocationReason(reason: string): string {
+  return `Révoqué par l'administration de l'instance : ${reason}`;
+}
+
+export const MOD_REVOKED = "MOD_REVOKED";
+const CLASSES: ReadonlySet<string> = new Set(["theme", "soundpack", "plugin"]);
+
+export function readRevoked(value: unknown): RevokedMod | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.id !== "string" || typeof raw.class !== "string" || !CLASSES.has(raw.class) || !Array.isArray(raw.sha256)) {
+    return null;
+  }
+  const text = (field: unknown): string => (typeof field === "string" ? field : "");
+  return {
+    id: raw.id,
+    manifest_id: text(raw.manifest_id),
+    class: raw.class as MarketClass,
+    name: text(raw.name),
+    reason: text(raw.reason),
+    revoked_at: typeof raw.revoked_at === "number" ? raw.revoked_at : 0,
+    sha256: raw.sha256.filter((hash): hash is string => typeof hash === "string"),
+  };
+}
+
 export const SYNC_SPACING_MS = 60_000;
 export const FORCED_SYNC_SPACING_MS = 20_000;
 export const SYNC_BACKOFF_MS = 120_000;
 export const SYNC_STAMP_KEY = "rcord.market.lastSync";
+export const CHECKS_KEY = "rcord.market.checks";
+export const CHECK_FRESH_MS = 180_000;
+const CHECKS_KEPT = 8;
+
+function checksOf(raw: string | null): [string, number][] {
+  if (raw === null) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? Object.entries(parsed).filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function checkedLately(raw: string | null, identity: string, now: number): boolean {
+  const at = checksOf(raw).find(([who]) => who === identity)?.[1] ?? 0;
+  return at > 0 && at <= now && now - at <= CHECK_FRESH_MS;
+}
+
+export function withCheck(raw: string | null, identity: string, now: number): string {
+  const others = checksOf(raw).filter(([who]) => who !== identity);
+  return JSON.stringify(Object.fromEntries([...others, [identity, now] as [string, number]].slice(-CHECKS_KEPT)));
+}
 
 export function syncDelay(lastSync: number, now: number, force: boolean): number {
   return Math.max(0, lastSync + (force ? FORCED_SYNC_SPACING_MS : SYNC_SPACING_MS) - now);

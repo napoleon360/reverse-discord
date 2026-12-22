@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import type { Id } from "../../lib/api";
-  import { armMarketGuard } from "../../lib/mods/marketGuard";
+  import { checkMods, watchMods } from "../../lib/mods/guardWatch";
   import { CLASS_LABEL, MARKET_VIEW_KEY, fetchCatalog, installsText, marketError, marketPolicy, starsText } from "../../lib/mods/marketplace";
   import type { CatalogQuery, MarketClass, MarketMod, MarketPolicy, MarketSort } from "../../lib/mods/marketplace";
   import { installedFor, marketRegistry } from "../../lib/mods/marketRegistry";
@@ -219,7 +219,8 @@
     });
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
-    void armMarketGuard(true);
+    watchMods("settings");
+    void checkMods();
     void loadPolicy();
   });
 

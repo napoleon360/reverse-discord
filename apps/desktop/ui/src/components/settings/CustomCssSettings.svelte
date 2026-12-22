@@ -20,6 +20,9 @@
     totalBytes,
   } from "../../lib/customTheme";
   import type { CssIssue, Density, GuidedTheme, UserTheme } from "../../lib/customTheme";
+  import { NOTICE_AFTER } from "../../lib/mods/guardLoop";
+  import { effectText, nextText, troubleText } from "../../lib/mods/guardNotice";
+  import { checkMods, guardView, holdNotice, watchMods } from "../../lib/mods/guardWatch";
   import { reloadPacks } from "../../lib/mods/packLink";
   import { MODS_TABS, modsTab, offerPublication } from "../../lib/mods/modsTab";
   import { blockedFor, forgetLocalInstall, marketRegistry } from "../../lib/mods/marketRegistry";
@@ -284,10 +287,12 @@
   onMount(() => {
     void loadStudio();
     window.addEventListener(SAFE_MODE_EVENT, onSafeMode);
-    void import("../../lib/mods/marketGuard").then((guard) => guard.armMarketGuard()).catch(() => undefined);
+    watchMods("settings");
+    holdNotice(true);
   });
 
   onDestroy(() => {
+    holdNotice(false);
     window.removeEventListener(SAFE_MODE_EVENT, onSafeMode);
     if (applyTimer !== null) {
       clearTimeout(applyTimer);
@@ -447,6 +452,21 @@
       </button>
     </div>
   </section>
+  {#if $guardView.trouble !== null && $guardView.failures >= NOTICE_AFTER}
+    <div class="ui-alert warning" data-testid="mods-check-failed" data-trouble={$guardView.trouble}>
+      <span class="grow">
+        <span role="status">{troubleText($guardView.trouble)} {effectText(true, true)}</span>
+        <span data-testid="mods-check-next">{$guardView.phase === "checking" ? "Nouvel essai en cours…" : nextText($guardView.nextAt)}</span>
+      </span>
+      {#if $guardView.trouble === "version"}
+        <button type="button" class="button-secondary ui-compact" data-testid="mods-check-reload" onclick={() => window.location.reload()}>Recharger la page</button>
+      {:else}
+        <button type="button" class="button-secondary ui-compact" data-testid="mods-check-retry" disabled={$guardView.phase === "checking"} onclick={() => void checkMods()}>
+          {$guardView.phase === "checking" ? "Vérification…" : "Réessayer"}
+        </button>
+      {/if}
+    </div>
+  {/if}
   {#if $studio.loaded && !$studio.safeMode && !$studio.applied && (themes.some((theme) => theme.enabled) || guidedActive(guided))}
     <p class="ui-alert danger" role="alert" data-testid="css-rejected">
       Le navigateur a refusé le CSS compilé lors de la vérification finale : il n'est pas appliqué. Retirez la dernière

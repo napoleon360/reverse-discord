@@ -1,6 +1,6 @@
 export const COMPILED_CSS_KEY = "rcord.customCss.compiled";
 export const COMPILED_VERSION_KEY = "rcord.customCss.version";
-export const COMPILED_VERSION = "2";
+export const COMPILED_VERSION = "3";
 export const SAFE_MODE_KEY = "rcord.customCss.safe";
 export const SAFE_MODE_PARAM = "safemode";
 export const WALLPAPER_FLAG_KEY = "rcord.customCss.wallpaper";

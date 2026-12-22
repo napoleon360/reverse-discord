@@ -11,6 +11,7 @@ import {
 } from "./customTheme";
 import type { GuidedTheme, UserTheme } from "./customTheme";
 import { saveBlob } from "./download";
+import { heldRevoked } from "./mods/marketRegistry";
 import {
   applyCompiledCss,
   clearWallpaperStyle,
@@ -172,9 +173,14 @@ export async function restoreWallpaper(): Promise<void> {
   refreshGuard();
 }
 
+function allowed(themes: readonly UserTheme[]): UserTheme[] {
+  return themes.filter((theme) => heldRevoked("theme", theme.id, theme.name, theme.origin?.sha256 ?? null) === null);
+}
+
 function apply(themes: UserTheme[], guided: GuidedTheme): { applied: boolean; issues: number } {
-  const compiled = compileThemes(guidedCss(guided, accentVars(guided)), themes);
-  storeCompiledCss(compiled.css, guided.wallpaper);
+  const usable = allowed(themes);
+  const compiled = compileThemes(guidedCss(guided, accentVars(guided)), usable);
+  storeCompiledCss(compiled.css, guided.wallpaper, usable.some((theme) => theme.enabled && theme.origin !== undefined));
   const applied = applyCompiledCss(compiled.css);
   return { applied, issues: compiled.issues };
 }
@@ -187,14 +193,18 @@ export function previewTheme(css: string | null): boolean {
   if (current.safeMode) {
     return false;
   }
-  return applyCompiledCss(compileThemes(guidedCss(current.guided, accentVars(current.guided)), [...current.themes, ...trial]).css);
+  return applyCompiledCss(compileThemes(guidedCss(current.guided, accentVars(current.guided)), [...allowed(current.themes), ...trial]).css);
+}
+
+export async function storedThemes(): Promise<UserTheme[]> {
+  return (await readItem<ThemesRecord>(THEMES_ID))?.themes ?? [];
 }
 
 export async function loadStudio(): Promise<void> {
   const guided = readGuided();
   let themes: UserTheme[] = [];
   try {
-    themes = (await readItem<ThemesRecord>(THEMES_ID))?.themes ?? [];
+    themes = await storedThemes();
   } catch {
     themes = [];
   }

@@ -3,7 +3,8 @@ import { SOUND_MANIFEST } from "../audio/soundManifest";
 import type { SoundId } from "../audio/soundManifest";
 import { previewBytes, setSoundOverrides, stopPreviews } from "../audio/soundEngine";
 import type { EngineBuffer, SoundOverride } from "../audio/soundEngine";
-import { blockedFor, currentRegistry, revokedHash } from "./marketRegistry";
+import { watchMods } from "./guardWatch";
+import { blockedFor, currentRegistry, heldRevoked, revokedHash } from "./marketRegistry";
 import { MODS_REVISION_KEY, PACKS_FLAG_KEY } from "./packLink";
 import { SAFE_MODE_KEY } from "../cssBoot";
 import { sanitizeUserCss } from "../customTheme";
@@ -247,7 +248,11 @@ export async function refreshPackOverrides(): Promise<void> {
     }
     return;
   }
-  const winners = resolveWinners(current.stack, current.packs, modsSafe());
+  const usable = current.packs.filter((pack) => heldRevoked("soundpack", pack.id, pack.name, pack.sha256) === null);
+  const winners = resolveWinners(current.stack, usable, modsSafe());
+  if (winners.size > 0) {
+    watchMods("soundpack");
+  }
   const next = new Map<SoundId, SoundOverride>();
   for (const winner of winners.values()) {
     const cacheKey = `${winner.packId}/${winner.soundId}/${winner.gainDb}`;

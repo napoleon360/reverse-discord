@@ -9,7 +9,10 @@ import type { SoundId } from "../audio/soundManifest";
 import { uiIntent } from "../contextMenu";
 import { CSS_BUDGET_BYTES, sanitizeUserCss } from "../customTheme";
 import { SAFE_MODE_EVENT, SAFE_MODE_KEY } from "../cssBoot";
+import { guardView, modsVerified, watchMods } from "../mods/guardWatch";
 import { limitChannels } from "../mods/limiter";
+import { heldRevoked } from "../mods/marketRegistry";
+import { revocationReason } from "../mods/marketText";
 import { MOD_ERROR_TEXT, soundLimits, verifyArchive } from "../mods/modFormat";
 import type { VerifiedMod, VerifiedSound } from "../mods/modFormat";
 import { modsTab } from "../mods/modsTab";
@@ -584,6 +587,16 @@ async function startHost(meta: PluginMeta): Promise<void> {
   if (hosts.has(meta.id) || userId === null || safeMode() || meta.status !== "active") {
     return;
   }
+  const revoked = heldRevoked("plugin", meta.id, meta.name, meta.sha256);
+  if (revoked !== null) {
+    setHealth(meta.id, { watch: "stopped" });
+    await setStatus(meta.id, "quarantined", revocationReason(revoked.reason)).catch(() => null);
+    return;
+  }
+  if (!modsVerified()) {
+    setHealth(meta.id, { watch: "unchecked" });
+    return;
+  }
   setHealth(meta.id, { watch: "starting" });
   let mod: VerifiedMod | null = null;
   try {
@@ -789,7 +802,6 @@ export function bootPlugins(): void {
     return;
   }
   booted = true;
-  void import("../mods/marketGuard").then((guard) => guard.armMarketGuard()).catch(() => undefined);
   setActionSink(dispatchAction);
   window.addEventListener("message", onMessage);
   window.addEventListener(SAFE_MODE_EVENT, onSafeMode);
@@ -812,4 +824,12 @@ export function bootPlugins(): void {
       broadcastEvents(null);
     }
   });
+  let verified = false;
+  guardView.subscribe((view) => {
+    if (view.verified && !verified) {
+      void syncPlugins(true);
+    }
+    verified = view.verified;
+  });
+  watchMods("plugin");
 }

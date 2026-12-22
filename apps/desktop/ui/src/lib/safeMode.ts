@@ -8,10 +8,14 @@ import {
   SAFE_MODE_PARAM,
   WALLPAPER_FLAG_KEY,
 } from "./cssBoot";
+import { watchMods } from "./mods/guardWatch";
+import { pinHost } from "./pinnedHost";
 
 export { COMPILED_CSS_KEY, SAFE_MODE_EVENT, SAFE_MODE_KEY, WALLPAPER_FLAG_KEY };
 export const GUARD_TAG = "rcord-safe-guard";
 export const RESERVED_Z_INDEX = 2_000_000_000;
+export const THEME_MODS_KEY = "rcord.customCss.mods";
+export const NO_THEME_MOD = "0";
 
 const ZONE_SELECTOR = "[data-rcord-protected]";
 const PROTECTED_TEXT = /rcord-protected|rcord-safe-guard/i;
@@ -76,35 +80,6 @@ const ROOT_GUARD: ReadonlyArray<[string, string]> = [
   ["clip-path", "none"],
   ["mask", "none"],
 ];
-const HOST_STYLE: ReadonlyArray<[string, string]> = [
-  ["all", "initial"],
-  ["position", "fixed"],
-  ["inset", "auto auto 6px 6px"],
-  ["z-index", "2147483647"],
-  ["display", "block"],
-  ["visibility", "visible"],
-  ["opacity", "1"],
-  ["width", "auto"],
-  ["height", "auto"],
-  ["margin", "0"],
-  ["padding", "0"],
-  ["border", "0"],
-  ["background", "transparent"],
-  ["overflow", "visible"],
-  ["pointer-events", "auto"],
-  ["transform", "none"],
-  ["scale", "none"],
-  ["translate", "none"],
-  ["rotate", "none"],
-  ["filter", "none"],
-  ["clip-path", "none"],
-  ["mask", "none"],
-  ["zoom", "1"],
-  ["content-visibility", "visible"],
-  ["transition", "none"],
-  ["animation", "none"],
-  ["contain", "none"],
-];
 const GUARD_CSS = `:host{all:initial}
 .wrap{display:flex;flex-direction:column;align-items:flex-start;gap:6px;font:600 12px/1.3 "Segoe UI",system-ui,sans-serif;color:#f3f4f6}
 button{all:initial;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;min-width:24px;height:24px;padding:0 5px;border:1px solid rgba(255,255,255,.35);border-radius:999px;background:#111318;color:#f3f4f6;font:600 12px/1.3 "Segoe UI",system-ui,sans-serif;cursor:pointer;opacity:.45;box-shadow:0 4px 14px rgba(0,0,0,.45)}
@@ -129,7 +104,6 @@ let zoneTimer: ReturnType<typeof setTimeout> | null = null;
 let zoneTick: ReturnType<typeof setInterval> | null = null;
 let lastScan = 0;
 let probe: { source: CSSStyleSheet; sheet: CSSStyleSheet } | null = null;
-let marketArmed = false;
 const SCAN_GAP_MS = 250;
 const TICK_MS = 1000;
 
@@ -623,17 +597,9 @@ export function protectedZonesSuspended(): boolean {
   return suspended !== null;
 }
 
-function armMarket(): void {
-  if (marketArmed) {
-    return;
-  }
-  marketArmed = true;
-  void import("./mods/marketGuard").then((guard) => guard.armMarketGuard()).catch(() => undefined);
-}
-
 export function applyCompiledCss(css: string): boolean {
-  if (css !== "") {
-    armMarket();
+  if (css !== "" && read(THEME_MODS_KEY) !== NO_THEME_MOD) {
+    watchMods("theme");
   }
   themeCss = css;
   if (applySheet()) {
@@ -704,12 +670,6 @@ function applySheet(): boolean {
 
 export function customCssApplied(): boolean {
   return sheet !== null || document.documentElement.hasAttribute("data-rcord-wallpaper");
-}
-
-function pinHost(host: HTMLElement): void {
-  for (const [property, value] of HOST_STYLE) {
-    host.style.setProperty(property, value, "important");
-  }
 }
 
 function mountGuard(): void {
@@ -830,7 +790,8 @@ export function leaveSafeMode(): void {
   }
 }
 
-export function storeCompiledCss(css: string, wallpaper: boolean): void {
+export function storeCompiledCss(css: string, wallpaper: boolean, mods: boolean): void {
+  write(THEME_MODS_KEY, css !== "" && !mods ? NO_THEME_MOD : null);
   write(COMPILED_CSS_KEY, css === "" ? null : css);
   write(COMPILED_VERSION_KEY, css === "" ? null : COMPILED_VERSION);
   write(WALLPAPER_FLAG_KEY, wallpaper ? "1" : null);
