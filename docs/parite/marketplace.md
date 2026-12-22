@@ -44,7 +44,7 @@ Chaque ligne porte une marque :
 | 2.3 | Aucun code visible | plugin : « Inspecter le code » affiche le script en texte brut avant l'installation | adapté à rcord : le code tiers tourne sur l'appareil, il doit être lisible |
 | 2.4 | Aucun aperçu sonore | pack de sons : « Écouter » chaque son, lu par le limiteur de rcord au volume des réglages | adapté à rcord : propre aux packs de sons |
 | 2.5 | Aucune empreinte | chaque version affiche sa taille et son empreinte SHA-256 complète | adapté à rcord : intégrité vérifiable sur une instance auto-hébergée |
-| 2.6 | Aucun essai avant l'ajout | thème : « Essayer sur l'interface », puis « Garder ce thème » ou « Annuler l'essai (Échap) ». Rien n'est enregistré, F5 annule. | adapté à rcord (initiative, section 8) |
+| 2.6 | Aucun essai avant l'ajout | thème : « Essayer sur l'interface », puis « Garder ce thème » ou « Annuler l'essai (Échap) ». Rien n'est enregistré, F5 annule ; l'essai finit aussi quand on quitte la fiche ou que le thème est révoqué. | adapté à rcord (initiative, section 8) |
 
 ## 3. Installer, mettre à jour, désinstaller
 
@@ -80,7 +80,7 @@ Chaque ligne porte une marque :
 | # | Référence Discord | rcord | Marque |
 | --- | --- | --- | --- |
 | 6.1 | Discord retire une application de l'annuaire | « Révoquer » (sudo, motif obligatoire) : statut « revoked », téléchargements coupés, événement `MOD_REVOKED` à tous les clients connectés | identique, plus étendu |
-| 6.2 | Une application retirée garde ses autorisations existantes | les clients désactivent le mod et le mettent en quarantaine, avec une notification qui cite le motif. Un plugin révoqué ne peut plus sortir de quarantaine, et un thème ou un pack révoqué ne peut plus être réactivé. Le contrôle de démarrage rattrape les appareils hors ligne. S'il échoue, rcord le dit, réessaie seul et par « Réessayer », et ne démarre aucun plugin JavaScript avant qu'il ait abouti ; thèmes et packs de sons restent actifs. | adapté à rcord : le code tiers tourne sur l'appareil, la coupure doit l'atteindre |
+| 6.2 | Une application retirée garde ses autorisations existantes | les clients désactivent le mod et le mettent en quarantaine, avec une notification qui cite le motif. Un plugin révoqué ne peut plus sortir de quarantaine, et un thème ou un pack révoqué ne peut plus être réactivé. Le mod s'arrête dès que l'appareil connaît sa révocation, même si rien ne peut y être enregistré. Le contrôle de démarrage rattrape les appareils hors ligne. S'il échoue, rcord le dit, réessaie seul et par « Réessayer », et ne démarre aucun plugin JavaScript avant qu'il ait abouti ; thèmes et packs de sons restent actifs. | adapté à rcord : le code tiers tourne sur l'appareil, la coupure doit l'atteindre |
 | 6.3 | Aucun équivalent | réimport par fichier d'une archive révoquée refusé, et copie déjà importée par fichier arrêtée, quel que soit l'âge de la révocation (l'appareil relit la liste entière des empreintes, sans dire quels fichiers il possède) | adapté à rcord : un mod est un fichier local que l'on peut réimporter, alors qu'une application Discord vit sur les serveurs de Discord ; l'empreinte gardée sur l'appareil est le seul moyen de refuser la copie révoquée |
 
 ## 7. Accessibilité, mobile et autres fonctions
