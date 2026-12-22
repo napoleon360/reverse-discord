@@ -45,6 +45,14 @@ class Engine(unittest.TestCase):
         for text in ("conseil", "annuler", "bonjour à tous", "concert"):
             self.assertIsNone(check_content(words, text, None), text)
 
+    def test_a_banned_word_cut_by_a_sign_that_rcord_does_not_draw_is_still_caught(self) -> None:
+        words = rule("words", entries=("arnaque", "vente privée"))
+        for cut in ("\x0c", "\r", "\u2028", "\u2029", "\r\x0c"):
+            for text in (f"une arn{cut}aque", f"arnaque{cut}bonjour", f"vente{cut}privée", f"vente pri{cut}vée"):
+                self.assertIsNotNone(check_content(words, text, None), ascii(text))
+        for text in ("arn aque", "arn\taque", "arn\naque", "arn\r\naque", "bonjour\rà tous"):
+            self.assertIsNone(check_content(words, text, None), ascii(text))
+
     def test_counting_rules_trigger_at_their_threshold(self) -> None:
         mentions = rule("mentions")
         self.assertIsNotNone(check_content(mentions, "<@1> <@2> <@3> <@&4> @everyone", None))

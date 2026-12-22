@@ -96,6 +96,7 @@ _INVITE = re.compile(r"(?:\bhttps?://(?P<host>[A-Za-z0-9.-]+(?::\d{1,5})?)/invit
 _DISCORD_INVITE = re.compile(r"\b(?:discord(?:app)?\.com/invite|discord\.gg)/[A-Za-z0-9-]+", re.IGNORECASE)
 _DOMAIN = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$")
 _SPACES = re.compile(r"\s+")
+_UNDRAWN = str.maketrans("", "", "\x0c\r\u2028\u2029")
 
 
 def _strip_marks(text: str) -> str:
@@ -180,7 +181,14 @@ def tokenize(text: str) -> Tokens:
 
 
 def match_words(text: str, patterns: Sequence[WordPattern]) -> WordPattern | None:
-    tokens = tokenize(text)
+    found = _match_tokens(tokenize(text), patterns)
+    drawn = text.translate(_UNDRAWN)
+    if found is not None or drawn == text:
+        return found
+    return _match_tokens(tokenize(drawn), patterns)
+
+
+def _match_tokens(tokens: Tokens, patterns: Sequence[WordPattern]) -> WordPattern | None:
     for pattern in patterns:
         size = len(pattern.tokens)
         if size == 1:
