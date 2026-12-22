@@ -11,7 +11,7 @@ export type Report = { fields: number; displays: number; secretFields: number; s
 
 type Tree = { readonly type: string; readonly start: number; readonly end: number; readonly [key: string]: unknown };
 type Choice = { value: string | null; needs: string[] };
-type Place = { elements: Tree[]; conditions: ReadonlySet<string>; snippet: string | null; scope: Scope };
+type Place = { elements: Tree[]; conditions: ReadonlySet<string>; snippet: string | null; scope: Scope; before: Tree | null; lead: Tree | null };
 type Scope = ReadonlyMap<string, Tree>;
 
 const SOURCES = new URL("../../src/", import.meta.url);
@@ -22,8 +22,8 @@ const SHOWN_ATTRIBUTE = /^(?:value|title|alt|placeholder|href|src|srcdoc|poster|
 const SECRET_WORD = /^(?:tokens?|jetons?|secrets?|passwords?|passwd|passphrases?|passcodes?|otp|totp|recovery|backup|credentials?|authenticator|fingerprints?|mnemonic|digits|qr)$/;
 const KEY_WORD = /^(?:api|private|restore|recovery|backup|secret|signing|encryption|access)$/;
 const OTHER_HEAD = /^(?:errors?|results?|notice|issue|problem|strength|checks|state|status|score|lock|uploader|kind|label|count|length|size|min|max|busy|at)$/;
-const FIELD_WORDS = /mots? de passe|phrase (?:secrète|de (?:passe|récupération|restauration))|codes? (?:de (?:secours|récupération|connexion|sécurité|vérification)|à usage unique|à .{0,16}chiffres|2fa|unique)|clés? (?:de (?:restauration|récupération|sauvegarde|chiffrement|signature)|secrètes?|privées?|d['’]api)|jetons?|passphrase|passw|passcode|\btoken\b|secret|\bt?otp\b|one.?time|recovery|credential|api.?key|\bpin\b/i;
-const CAPTION = /mots? de passe|phrase (?:secrète|de (?:passe|récupération|restauration))|codes? (?:de (?:secours|récupération|connexion|sécurité|session)|à usage unique)|clés? (?:de (?:restauration|récupération|configuration|sauvegarde|chiffrement|signature)|secrètes?|privées?|d['’]api)|jetons?|empreinte|authentificateur|ne ser(?:a|ont) plus (?:jamais )?(?:affich|montr)|\btoken\b|\bsecret\b/i;
+const FIELD_WORDS = /mots? de passe|phrase (?:secrète|de (?:passe|récupération|restauration))|codes? (?:de (?:secours|récupération|connexion|sécurité|vérification|confirmation)|d['’](?:activation|appairage|association)|à usage unique|à .{0,16}chiffres|2fa|unique|reçus?)|clés? (?:de (?:restauration|récupération|sauvegarde|chiffrement|signature|diffusion|flux|licence)|secrètes?|privées?|d['’](?:accès|activation|api))|jetons?|passphrase|passw|passcode|\btoken\b|secret|\bt?otp\b|one.?time|recovery|credential|api.?key|\bpin\b/i;
+const CAPTION = /mots? de passe|phrase (?:secrète|de (?:passe|récupération|restauration))|codes? (?:de (?:secours|récupération|connexion|sécurité|session|confirmation|vérification)|d['’](?:activation|appairage|association)|à usage unique|pin)|clés? (?:de (?:restauration|récupération|configuration|sauvegarde|chiffrement|signature|diffusion|flux|licence)|secrètes?|privées?|d['’](?:accès|activation|api))|(?:adresse|lien) privée?|jetons?|empreinte|authentificateur|ne ser(?:a|ont) plus (?:jamais )?(?:affich|montr)|ne (?:l[ae]s? |l['’])?(?:communiquez|donnez|montrez|partagez|transmettez)|gardez-l(?:a|e|es)\b|(?:entrez|recopiez|saisissez|tapez) (?:ce|cette|votre) (?:clé|code|phrase)|\btoken\b|\bsecret\b/i;
 const SECRET_PROPERTY = /^(?:.*_)?(?:token|secret|password|passphrase|backup_codes|recovery_codes?|credential|authenticator|api_?key|private_?key)$/i;
 const CARRYING_PROPERTY = /^(?:.*_)?(?:url|uri|link|href|value|code|codes|key|text|data|token|secret)$/i;
 const CAPTION_TAGS = new Set(["dt", "span", "label", "p", "h2", "h3", "h4", "strong", "small", "th"]);
@@ -166,7 +166,7 @@ class ComponentSweep {
     this.root = parse(source, { modern: true, filename: file }) as unknown as Tree;
     const scripts = [tree(this.root.module), tree(this.root.instance)].map((script) => tree(script?.content));
     this.types = declaredTypes(scripts.map((script) => (script === null ? "" : source.slice(script.start, script.end))).join("\n"));
-    this.visit(this.root.fragment, { elements: [], conditions: new Set(), snippet: null, scope: this.scopeOf(scripts) });
+    this.visit(this.root.fragment, { elements: [], conditions: new Set(), snippet: null, scope: this.scopeOf(scripts), before: null, lead: null });
   }
 
   private scopeOf(scripts: Array<Tree | null>): Scope {
@@ -283,6 +283,7 @@ class ComponentSweep {
     switch (node.type) {
       case "Fragment": {
         const scope = new Map(place.scope);
+        let before = place.before;
         for (const entry of trees(node.nodes)) {
           if (entry.type === "ConstTag") {
             const [made] = trees(tree(entry.declaration)?.declarations);
@@ -291,7 +292,10 @@ class ComponentSweep {
               scope.set(named(tree(made?.id)), init);
             }
           }
-          this.visit(entry, { ...place, scope });
+          this.visit(entry, { ...place, scope, before });
+          if (entry.type === "RegularElement") {
+            before = entry;
+          }
         }
         return;
       }
@@ -338,7 +342,7 @@ class ComponentSweep {
         this.visit(node.fragment, place);
         return;
       case "SnippetBlock":
-        this.visit(node.body, { ...place, snippet: named(tree(node.expression)) });
+        this.visit(node.body, { ...place, snippet: named(tree(node.expression)), before: null });
         return;
       default:
         if (Array.isArray(node.attributes)) {
@@ -348,7 +352,7 @@ class ComponentSweep {
   }
 
   private element(node: Tree, place: Place): void {
-    const inside: Place = { ...place, elements: [...place.elements, node] };
+    const inside: Place = { ...place, elements: [...place.elements, node], before: null, lead: place.before };
     const component = node.type === "Component" || node.type === "SvelteComponent" || node.type === "SvelteSelf";
     const masked = this.settled(node, "data-rcord-sensitive", inside) === "personal" && ["code", "output", "svg", "pre"].includes(named(node));
     for (const attribute of trees(node.attributes)) {
@@ -357,6 +361,9 @@ class ComponentSweep {
       }
       if (attribute.name === "contenteditable" || (attribute.type === "BindDirective" && WRITTEN_BINDINGS.has(String(attribute.name)))) {
         this.refuse(attribute, "text typed or written outside a field is never read by the sweep");
+      }
+      if (attribute.type === "UseDirective" || attribute.type === "AttachTag") {
+        this.show(tree(attribute.expression), inside, false, false);
       }
       if (attribute.type !== "Attribute" || attribute.value === true || !(component ? !/^on/.test(String(attribute.name)) : SHOWN_ATTRIBUTE.test(String(attribute.name)))) {
         continue;
@@ -405,13 +412,12 @@ class ComponentSweep {
     const elements = place.elements.filter((entry) => entry.type === "RegularElement");
     const last = elements[elements.length - 1] ?? null;
     const parent = elements[elements.length - 2] ?? null;
-    const siblings = trees(tree(parent?.fragment)?.nodes).filter((entry) => entry.type === "RegularElement");
-    const before = last === null ? undefined : siblings[siblings.indexOf(last) - 1];
+    const announces = last !== null && ["alert", "status"].includes(this.attributeText(last, "role"));
     return [
       this.plainText(last, false),
       ...(last === null ? [] : [this.attributeText(last, "aria-label"), this.attributeText(last, "title")]),
       this.plainText(parent, false),
-      before !== undefined && CAPTION_TAGS.has(named(before)) ? this.plainText(before, true) : "",
+      CAPTION_TAGS.has(named(place.lead)) && !announces ? this.plainText(place.lead, true) : "",
     ].join(" ");
   }
 

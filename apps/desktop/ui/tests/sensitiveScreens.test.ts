@@ -17,6 +17,8 @@ const COMPONENTS = sourceFiles(".svelte");
 const CARRIERS = secretTypes(sourceFiles(".ts").map((entry) => entry.source));
 
 const NOT_SECRET: readonly Exemption[] = [
+  ["components/AccountLinkDialog.svelte", "problem", "what is wrong with the new password"],
+  ["components/BotModalDialog.svelte", "minutes", "how long a form stays open"],
   ["components/CodeBlock.svelte", "token.text", "a word of the source code being coloured"],
   ["components/SearchBar.svelte", "token.kind", "a word of the search being typed"],
   ["components/SearchBar.svelte", "token.label", "a word of the search being typed"],
@@ -33,6 +35,22 @@ const NOT_SECRET: readonly Exemption[] = [
   ["components/settings/DeveloperPortal.svelte", "selected.name", "the name of an application"],
   ["components/settings/DeveloperSettings.svelte", "endpoint.value", "public addresses and the user id, masked for streamers only"],
 ];
+
+const COPIED: Record<string, string> = {
+  "components/ChannelList.svelte": "the id of a server",
+  "components/CodeBlock.svelte": "the source code of a message",
+  "components/InviteModal.svelte": "an invitation, meant to be sent",
+  "components/MemberPopout.svelte": "the id of a person",
+  "components/ProfileConnections.svelte": "the public name of a linked account",
+  "components/ScheduledDrawer.svelte": "a message one has written",
+  "components/activities/ChessBoard.svelte": "the moves or the position of a game",
+  "components/activities/GameResultCard.svelte": "the moves of a game",
+  "components/activities/TriviaLobby.svelte": "the model of a quiz file",
+  "components/settings/AdvancedSettings.svelte": "a description of the device, without its account",
+  "components/settings/DeveloperSettings.svelte": "public addresses and the user id",
+  "lib/games/chessReviewView.ts": "the moves or the position of a game",
+  "lib/menus.ts": "ids, links and the text of a message",
+};
 
 const LABELS: Record<string, readonly string[]> = {
   "components/AccountLinkDialog.svelte": ['{link.kind === "reset" ? "password-reset" : undefined}'],
@@ -72,6 +90,12 @@ const FORGOTTEN: ReadonlyArray<readonly [what: string, forgotten: string, correc
   ["backup codes", "<ol>{#each codes as code}<li>{code}</li>{/each}</ol><p>Codes de secours : {codes.join(\" \")}</p>", `<div ${LABEL}="codes"><ol>{#each codes as code}<li>{code}</li>{/each}</ol><p>Codes de secours : {codes.join(" ")}</p></div>`],
   ["a key under a neutral name", "{#if pending !== null}<p>{pending.uri}</p>{/if}", `{#if pending !== null}<p ${LABEL}="key">{pending.uri}</p>{/if}`],
   ["a key kept in an attribute", "<p title={pending?.secret}>Clé</p>", `<p ${LABEL}="key" title={pending?.secret}>Clé</p>`],
+  ["a key drawn by a script", "<canvas use:draw={pending?.uri}></canvas>", `<canvas ${LABEL}="key" use:draw={pending?.uri}></canvas>`],
+  ["a stream key under a neutral name", "<p>Clé de diffusion</p><code>{page}</code>", `<div ${LABEL}="stream"><p>Clé de diffusion</p><code>{page}</code></div>`],
+  ["a pairing code under a neutral name", "<p>Code d'appairage : <b>{page}</b></p>", `<p ${LABEL}="pairing">Code d'appairage : <b>{page}</b></p>`],
+  ["a code to type on another device", "{#if open}<p>Saisissez ce code sur votre téléphone</p><output>{page}</output>{/if}", `{#if open}<div ${LABEL}="code"><p>Saisissez ce code sur votre téléphone</p><output>{page}</output></div>{/if}`],
+  ["a value nobody else should see", "<p>Ne la communiquez à personne : <b>{page}</b></p>", `<p ${LABEL}="value">Ne la communiquez à personne : <b>{page}</b></p>`],
+  ["a code received by mail", "<label>Code reçu par e-mail <input bind:value={page} /></label>", '<label>Code reçu par e-mail <input autocomplete="one-time-code" bind:value={page} /></label>'],
   ["a value announced as shown only once", "<p>Copiez-la : elle ne sera plus jamais affichée. <b>{page}</b></p>", `<p ${LABEL}="once">Copiez-la : elle ne sera plus jamais affichée. <b>{page}</b></p>`],
   ["a secret given to another component", "<Panel codes={pending?.secret} />", `<div ${LABEL}="key"><Panel codes={pending?.secret} /></div>`],
   ["a label given to a component instead of an element", `<Panel ${LABEL}="key"><p>{pending?.secret}</p></Panel>`, `<Panel><p ${LABEL}="key">{pending?.secret}</p></Panel>`],
@@ -186,6 +210,11 @@ test("no script of the interface builds a field or writes markup, which the swee
 test("the list of labelled screens is complete, and a label neither comes nor goes unnoticed", () => {
   const found = COMPONENTS.map(({ file, source }) => [file, [...source.matchAll(/\bdata-rcord-protected=("[^"]*"|\{[^}]*\})/g)].map(([, value]) => value).sort()] as const);
   assert.deepEqual(Object.fromEntries(found.filter(([, labels]) => labels.length > 0)), LABELS);
+});
+
+test("whatever a button copies comes from a labelled screen or is known not to be a secret", () => {
+  const copying = [...COMPONENTS, ...sourceFiles(".ts")].filter(({ source }) => /\bwriteText\(/.test(source)).map(({ file }) => file);
+  assert.deepEqual(copying.filter((file) => !(file in LABELS)).sort(), Object.keys(COPIED).sort());
 });
 
 test("each secret shown without a field sits on a screen whose label alone stops the themes", async () => {
