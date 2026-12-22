@@ -29,7 +29,7 @@
   import type { ModsTab } from "../../lib/mods/modsTab";
   import type { VerifiedMod } from "../../lib/mods/modFormat";
   import type { PackDraft, SoundAnalysis } from "../../lib/mods/soundPacks";
-  import { SAFE_MODE_EVENT, enterSafeMode, restartInSafeMode } from "../../lib/safeMode";
+  import { SAFE_MODE_EVENT, enterSafeMode, restartInSafeMode, secretBehind } from "../../lib/safeMode";
   import { app } from "../../lib/store";
   import {
     dropWallpaper,
@@ -111,6 +111,7 @@
   const usedPercent = $derived(Math.min(100, Math.round((used / CSS_BUDGET_BYTES) * 100)));
   const editing = $derived(themes.find((theme) => theme.id === editingId) ?? null);
   const editorIssues = $derived<CssIssue[]>(editingId === null ? [] : sanitizeUserCss(editorText).issues);
+  const behind = secretBehind();
 
   function onSafeMode(event: Event): void {
     const detail = (event as CustomEvent<{ on: boolean }>).detail;
@@ -433,7 +434,9 @@
         {:else}
           Rien de ce qui est réglé ici n'est envoyé au serveur ni visible par les autres. Thèmes et packs de sons
           n'exécutent aucun code ; un plugin JavaScript ne tourne qu'après votre accord, isolé, sans réseau ni accès à vos
-          messages. En cas d'écran illisible : Ctrl+Maj+F12, le bouton « Mode sans échec » en bas à gauche ou l'adresse
+          messages. Votre personnalisation est en pause tant qu'un écran protégé est ouvert : connexion, conversation
+          secrète, code de vérification, confirmation de votre identité, passkeys, QR Code de connexion, accord donné à
+          un mod. En cas d'écran illisible : Ctrl+Maj+F12, le bouton « Mode sans échec » en bas à gauche ou l'adresse
           ?safemode=1.
         {/if}
       </span>
@@ -472,6 +475,13 @@
     <p class="ui-alert danger" role="alert" data-testid="css-rejected">
       Le navigateur a refusé le CSS compilé lors de la vérification finale : il n'est pas appliqué. Retirez la dernière
       modification ou désactivez un thème.
+    </p>
+  {/if}
+
+  {#if behind && !$studio.safeMode}
+    <p class="ui-alert" data-testid="theme-paused">
+      Une conversation secrète est ouverte derrière les paramètres : vos thèmes et votre personnalisation sont en pause.
+      Quittez-la pour les voir s'appliquer ; vos réglages sont enregistrés normalement.
     </p>
   {/if}
 

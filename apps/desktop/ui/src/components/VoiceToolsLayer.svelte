@@ -240,7 +240,7 @@
   });
 </script>
 
-<div class="ui-overlay" use:escapeLayer={onclose}>
+<div class="ui-overlay" data-rcord-protected={view.kind === "verify" ? "verification" : undefined} use:escapeLayer={onclose}>
   <button type="button" class="ui-backdrop" aria-label="Fermer" onclick={onclose}></button>
   <div
     class="ui-dialog panel"

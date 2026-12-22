@@ -9,17 +9,20 @@ import {
   WALLPAPER_FLAG_KEY,
 } from "./cssBoot";
 import { watchMods } from "./mods/guardWatch";
-import { pinHost } from "./pinnedHost";
+import { ZONE_ANCESTOR, pinHost } from "./pinnedHost";
 
-export { COMPILED_CSS_KEY, SAFE_MODE_EVENT, SAFE_MODE_KEY, WALLPAPER_FLAG_KEY };
+export { COMPILED_CSS_KEY, SAFE_MODE_EVENT, SAFE_MODE_KEY, WALLPAPER_FLAG_KEY, ZONE_ANCESTOR };
 export const GUARD_TAG = "rcord-safe-guard";
 export const RESERVED_Z_INDEX = 2_000_000_000;
 export const THEME_MODS_KEY = "rcord.customCss.mods";
 export const NO_THEME_MOD = "0";
 
 const ZONE_SELECTOR = "[data-rcord-protected]";
+const TRIAL_SELECTOR = '[data-rcord-protected="market-trial"]';
+const SCREEN_SELECTOR = `${ZONE_SELECTOR}:not(${TRIAL_SELECTOR})`;
+const LOGIN_SELECTOR = '[data-rcord-protected="login"]';
+const SECRET_SELECTOR = '[data-rcord-protected="secret"]';
 const PROTECTED_TEXT = /rcord-protected|rcord-safe-guard/i;
-export const ZONE_ANCESTOR = "data-rcord-protected-ancestor";
 export const ZONE_FENCE = `:where(:not([data-rcord-protected], [data-rcord-protected] *, [${ZONE_ANCESTOR}]))`;
 export const THEME_KEYFRAMES_PREFIX = "rcord-theme-";
 export const APP_FONT_FAMILIES: ReadonlySet<string> = new Set([
@@ -66,6 +69,7 @@ export const APP_FONT_FAMILIES: ReadonlySet<string> = new Set([
 const LEGACY_PSEUDO = /^:(?:before|after|first-line|first-letter)(?![\w-])/i;
 
 const NOTICE_MS = 9000;
+const PAUSE_TEXT = "Thème et CSS personnalisé en pause : cet écran protégé garde l'apparence de rcord. Ils reviennent quand vous le quittez.";
 const ROOT_GUARD: ReadonlyArray<[string, string]> = [
   ["display", "block"],
   ["visibility", "visible"],
@@ -98,6 +102,7 @@ let guardButton: HTMLButtonElement | null = null;
 let guardNotice: HTMLParagraphElement | null = null;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 let suspended: CSSStyleSheet | null = null;
+let pauseTold = false;
 let zoneObserver: MutationObserver | null = null;
 let zoneAncestors = new Set<Element>();
 let zoneTimer: ReturnType<typeof setTimeout> | null = null;
@@ -352,6 +357,7 @@ function syncZoneAncestors(on: boolean): void {
 
 function onZoneMutation(): void {
   syncZoneAncestors(true);
+  syncSheet();
   checkProtectedZones();
 }
 
@@ -367,12 +373,13 @@ function guardRoot(on: boolean): void {
 }
 
 function detach(): void {
-  if (sheet !== null) {
-    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((entry) => entry !== sheet);
-    sheet = null;
-  }
+  const removed = sheet;
+  sheet = null;
   suspended = null;
   watchZones(false);
+  if (removed !== null) {
+    swap(removed, null);
+  }
 }
 
 type ZoneLook = { visible: boolean; area: number; hits: number; opacity: number; ink: number; blocked: boolean; animated: boolean };
@@ -495,9 +502,36 @@ function probeOf(current: CSSStyleSheet): CSSStyleSheet | null {
   return next;
 }
 
+function endTransitions(): void {
+  for (const motion of document.getAnimations?.() ?? []) {
+    if (motion instanceof CSSTransition) {
+      motion.cancel();
+    }
+  }
+}
+
 function swap(from: CSSStyleSheet | null, to: CSSStyleSheet | null): void {
   const kept = document.adoptedStyleSheets.filter((entry) => entry !== from);
   document.adoptedStyleSheets = to === null ? kept : [...kept, to];
+  endTransitions();
+}
+
+function sheetWorn(): boolean {
+  return sheet !== null && document.adoptedStyleSheets.includes(sheet);
+}
+
+function syncSheet(): void {
+  const paused = document.querySelector(SCREEN_SELECTOR) !== null;
+  const wanted = sheet !== null && suspended === null && !paused;
+  if (wanted === sheetWorn()) {
+    return;
+  }
+  guardRoot(wanted);
+  swap(sheet, wanted ? sheet : null);
+  if (paused && !pauseTold && document.querySelector(LOGIN_SELECTOR) === null) {
+    pauseTold = true;
+    showNotice(PAUSE_TEXT);
+  }
 }
 
 function suspend(): void {
@@ -505,26 +539,19 @@ function suspend(): void {
     return;
   }
   suspended = sheet;
-  document.adoptedStyleSheets = document.adoptedStyleSheets.filter((entry) => entry !== sheet);
-  guardRoot(false);
+  syncSheet();
   showNotice("CSS personnalisé suspendu : il masquait ou recouvrait une zone protégée de rcord. Il revient quand vous quittez cet écran.");
 }
 
 function resume(): void {
-  if (suspended === null || sheet !== suspended) {
-    suspended = null;
-    return;
-  }
-  const back = suspended;
   suspended = null;
-  document.adoptedStyleSheets = [...document.adoptedStyleSheets, back];
-  guardRoot(true);
+  syncSheet();
 }
 
 function scanZones(): void {
   zoneTimer = null;
   lastScan = performance.now();
-  const zones = Array.from(document.querySelectorAll<HTMLElement>(ZONE_SELECTOR));
+  const zones = Array.from(document.querySelectorAll<HTMLElement>(TRIAL_SELECTOR));
   if (suspended !== null) {
     if (zones.length === 0) {
       resume();
@@ -532,7 +559,7 @@ function scanZones(): void {
     return;
   }
   const current = sheet;
-  if (current === null || zones.length === 0) {
+  if (current === null || !sheetWorn() || zones.length === 0) {
     return;
   }
   const themed = zones.map(lookAt);
@@ -556,7 +583,7 @@ export function checkProtectedZones(): void {
 }
 
 function onTick(): void {
-  if (document.visibilityState === "visible" && document.querySelector(ZONE_SELECTOR) !== null) {
+  if (document.visibilityState === "visible" && document.querySelector(TRIAL_SELECTOR) !== null) {
     checkProtectedZones();
   }
 }
@@ -593,8 +620,8 @@ function watchZones(on: boolean): void {
   checkProtectedZones();
 }
 
-export function protectedZonesSuspended(): boolean {
-  return suspended !== null;
+export function secretBehind(): boolean {
+  return document.querySelector(SECRET_SELECTOR) !== null;
 }
 
 export function applyCompiledCss(css: string): boolean {
@@ -661,10 +688,9 @@ function applySheet(): boolean {
   }
   fenceRules(next.cssRules);
   sheet = next;
-  document.adoptedStyleSheets = [...document.adoptedStyleSheets, next];
-  guardRoot(true);
-  syncGuard();
   watchZones(true);
+  syncSheet();
+  syncGuard();
   return true;
 }
 
@@ -679,6 +705,7 @@ function mountGuard(): void {
   const host = document.createElement(GUARD_TAG);
   host.setAttribute("data-testid", "safe-mode-guard");
   pinHost(host);
+  host.style.setProperty("pointer-events", "none", "important");
   const shadow = host.attachShadow({ mode: "closed" });
   const styles = new CSSStyleSheet();
   styles.replaceSync(GUARD_CSS);

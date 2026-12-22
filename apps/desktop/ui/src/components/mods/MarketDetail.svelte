@@ -40,6 +40,7 @@
   import type { PluginMeta } from "../../lib/plugins/pluginStore";
   import { syncPlugins } from "../../lib/plugins/runtime";
   import { app } from "../../lib/store";
+  import { secretBehind } from "../../lib/safeMode";
   import { loadStudio, previewTheme, saveThemes, studio } from "../../lib/themeStudio";
   import { focusTrap } from "../../lib/a11y";
   import Icon from "../Icon.svelte";
@@ -693,7 +694,7 @@
 
     {#if trial !== null}
       <div class="trial ui-glass" role="region" aria-label="Essai du thème" data-rcord-protected="market-trial" data-testid="market-trial">
-        <span class="trial-text">Essai de « <bdi class="mod-text">{trial.mod.manifest.name}</bdi> » : rien n'est enregistré tant que vous ne le gardez pas.</span>
+        <span class="trial-text">Essai de « <bdi class="mod-text">{trial.mod.manifest.name}</bdi> » : {secretBehind() ? "une conversation secrète est ouverte derrière les paramètres, quittez-la pour voir le thème." : "rien n'est enregistré tant que vous ne le gardez pas."}</span>
         <div class="ui-actions">
           <button type="button" class="button-primary ui-compact" data-testid="market-trial-keep" onclick={() => endTrial(true)}>Garder ce thème</button>
           <button type="button" class="button-secondary ui-compact" data-testid="market-trial-cancel" onclick={() => endTrial(false)}>Annuler l'essai (Échap)</button>

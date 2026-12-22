@@ -1,3 +1,5 @@
+export const ZONE_ANCESTOR = "data-rcord-protected-ancestor";
+
 const HOST_STYLE: ReadonlyArray<[string, string]> = [
   ["all", "initial"],
   ["position", "fixed"],
@@ -29,6 +31,7 @@ const HOST_STYLE: ReadonlyArray<[string, string]> = [
 ];
 
 export function pinHost(host: HTMLElement): void {
+  host.setAttribute(ZONE_ANCESTOR, "");
   for (const [property, value] of HOST_STYLE) {
     host.style.setProperty(property, value, "important");
   }
