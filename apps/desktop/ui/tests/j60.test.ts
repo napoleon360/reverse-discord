@@ -483,10 +483,10 @@ test("the voice status editor explains in French why hidden, control or directio
   for (const status of ["En\u2028game", "Chill\u2029musique"]) {
     assert.equal(voiceStatusIssue(status), "Le statut tient sur une seule ligne", JSON.stringify(status));
   }
-  for (const status of ["\u200B", " \u2060\u200B ", "\u3164", "\uFE0F"]) {
+  for (const status of ["\u200B", " \u2060\u200B ", "\u3164", "\uFE0F", "\u2800 \u2800", "\u2065", "\uFFF0\uFFFB", "\u{E0080}\u{E01F0}"]) {
     assert.equal(voiceStatusIssue(status), "Le statut doit contenir au moins un caractère visible", JSON.stringify(status));
   }
-  for (const status of ["🎮 En game", "❤\uFE0F Chill", "👨\u200D👩\u200D👧 Famille", "\u200BChill", "", "\uFEFF"]) {
+  for (const status of ["🎮 En game", "❤\uFE0F Chill", "👨\u200D👩\u200D👧 Famille", "\u200BChill", "\u2800\u28FF", "", "\uFEFF"]) {
     assert.equal(voiceStatusIssue(status), null, JSON.stringify(status));
   }
 });

@@ -458,6 +458,8 @@ async fn speakers_in_the_room_and_channel_managers_may_set_it_others_may_not() {
         "En\tgame",
         "En\u{2028}game",
         "\u{200B}\u{2060}",
+        "\u{2800}",
+        "\u{FFF0}",
     ] {
         let (status, refused) = server.set_status(&dave, &room, hidden).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");

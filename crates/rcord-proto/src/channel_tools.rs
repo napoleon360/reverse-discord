@@ -76,9 +76,9 @@ pub fn validated_voice_status(raw: &str) -> Result<String, VoiceStatusIssue> {
         return Err(VoiceStatusIssue::Unprintable);
     }
     if !status.is_empty()
-        && status
-            .chars()
-            .all(|c| c.is_whitespace() || crate::canonical::is_format_character(c))
+        && status.chars().all(|c| {
+            c.is_whitespace() || c == '\u{2800}' || crate::canonical::is_format_character(c)
+        })
     {
         return Err(VoiceStatusIssue::Invisible);
     }
@@ -256,6 +256,10 @@ mod tests {
             "\u{3164}",
             "\u{FE0F}",
             "\u{FEFF}",
+            "\u{2800} \u{2800}",
+            "\u{2065}",
+            "\u{FFF0}\u{FFFB}",
+            "\u{E0080}\u{E01F0}",
         ] {
             assert_eq!(
                 validated_voice_status(blank),
@@ -267,6 +271,10 @@ mod tests {
         assert_eq!(
             validated_voice_status("\u{200B}Chill"),
             Ok("\u{200B}Chill".to_string())
+        );
+        assert_eq!(
+            validated_voice_status("\u{2800}\u{28FF}"),
+            Ok("\u{2800}\u{28FF}".to_string())
         );
         assert!(VoiceStatusIssue::Invisible.reason().contains("visible"));
     }

@@ -731,6 +731,9 @@ mod tests {
             "\u{FF41}\u{FF52}\u{FF4E}\u{FF41}\u{FF51}\u{FF55}\u{FF45}",
             "ARN\u{00C0}QUE",
             "arn\u{00AD}aque",
+            "arn\u{2065}aque",
+            "arn\u{FFF0}aque",
+            "arn\u{E0080}aque",
             "\u{0430}rn\u{0430}qu\u{0435}",
         ] {
             assert_eq!(

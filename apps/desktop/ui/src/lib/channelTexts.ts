@@ -45,8 +45,7 @@ export function topicSegments(topic: string): TopicSegment[] {
 export const VOICE_STATUS_SUGGESTIONS: readonly string[] = ["🎮 En game", "😌 Chill", "📚 Études", "🎵 Musique"];
 
 const STATUS_HIDDEN = /[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
-const STATUS_BLANK =
-  /^[\s\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\u{1D173}-\u{1D17A}\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]+$/u;
+const STATUS_BLANK = /^[\s\u2800\uFFF9-\uFFFB\p{Default_Ignorable_Code_Point}]+$/u;
 
 export function voiceStatusIssue(raw: string): string | null {
   const value = raw.trim();

@@ -13,15 +13,15 @@ pub fn is_format_character(c: char) -> bool {
             | '\u{180B}'..='\u{180F}'
             | '\u{200B}'..='\u{200F}'
             | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206F}'
+            | '\u{2060}'..='\u{206F}'
             | '\u{3164}'
             | '\u{FE00}'..='\u{FE0F}'
             | '\u{FEFF}'
             | '\u{FFA0}'
+            | '\u{FFF0}'..='\u{FFFB}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
             | '\u{1D173}'..='\u{1D17A}'
-            | '\u{E0000}'..='\u{E007F}'
-            | '\u{E0100}'..='\u{E01EF}'
+            | '\u{E0000}'..='\u{E0FFF}'
     )
 }
 
@@ -89,6 +89,10 @@ mod tests {
         );
         assert_eq!(screened_text("ARN\u{00AD}AQUE"), "arnaque");
         assert_eq!(screened_text("a\u{FE0F}b\u{E0041}c"), "abc");
+        assert_eq!(
+            screened_text("arn\u{2065}a\u{FFF0}q\u{1BCA0}u\u{E0080}e\u{E0FFF}"),
+            "arnaque"
+        );
         assert_eq!(screened_text("Bonjour à tous"), "bonjour à tous");
     }
 
