@@ -228,6 +228,39 @@ test("reloading the page trusts a check made moments ago, never an old one, and 
   });
 });
 
+test("a server that asks to slow down never holds back the plugins of a device checked moments ago, only those of an older check", async () => {
+  await scene(async (page) => {
+    const first = await new Tab(page).open();
+    first.listen();
+    first.signIn();
+    first.watch.watchMods("plugin");
+    await settle();
+    assert.deepEqual([first.view().verified, first.syncs().length], [true, 1]);
+    await pass(30_000);
+    const second = await new Tab(page).open();
+    second.listen();
+    second.reply = { status: 429, body: { code: 40029, message: "slow", retry_after: 1 } };
+    second.signIn();
+    second.watch.watchMods("plugin");
+    await settle();
+    assert.deepEqual([second.view().verified, second.view().phase, second.syncs().length], [true, "checked", 1], "the check made 30 seconds ago still counts");
+    await pass(119_000);
+    assert.equal(second.syncs().length, 1, "the server is left alone for the whole pause");
+    await pass(60_000);
+    assert.deepEqual([second.syncs().length, second.view().verified], [2, true], "the check is tried again after the pause, less than three minutes after the last good one");
+    await pass(180_000);
+    assert.deepEqual([second.view().verified, second.view().trouble], [false, "busy"], "a refusal that lasts ends as a failure");
+    page.session.removeItem("rcord.market.lastSync");
+    const third = await new Tab(page).open();
+    third.listen();
+    third.reply = { status: 429, body: { code: 40029, message: "slow", retry_after: 1 } };
+    third.signIn();
+    third.watch.watchMods("plugin");
+    await settle();
+    assert.deepEqual([third.view().verified, third.view().trouble], [false, "busy"], "an old check is worth nothing");
+  });
+});
+
 test("a revocation received while the check cannot load is applied from what the device already knows", async () => {
   await scene(async (page, stored) => {
     const tab = await new Tab(page).open();

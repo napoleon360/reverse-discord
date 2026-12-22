@@ -108,9 +108,9 @@ async function troubleOf(failure: unknown): Promise<GuardTrouble> {
 }
 
 async function attempt(urgent: boolean): Promise<GuardVerdict> {
+  const who = identity() ?? "";
   try {
     const guard = await import("./marketGuard");
-    const who = identity() ?? "";
     const now = Date.now();
     const wait = syncDelay(lastSync, now, urgent || !started);
     if (wait > 0) {
@@ -130,8 +130,9 @@ async function attempt(urgent: boolean): Promise<GuardVerdict> {
       return { kind: "failed", trouble };
     }
     const pause = Math.max((failure instanceof ApiError ? (failure.retryAfter ?? 0) : 0) * 1_000, SYNC_BACKOFF_MS);
-    stamp(Date.now() + pause - FORCED_SYNC_SPACING_MS);
-    return { kind: "failed", trouble, ms: pause };
+    const now = Date.now();
+    stamp(now + pause - FORCED_SYNC_SPACING_MS);
+    return checkedLately(read(local, CHECKS_KEY), who, now) ? { kind: "done", againMs: pause } : { kind: "failed", trouble, ms: pause };
   }
 }
 
