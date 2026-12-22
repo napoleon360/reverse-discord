@@ -20,6 +20,7 @@ registerHooks({
 
 const bridge = await import("../src/lib/plugins/bridge.ts");
 const { PERMISSION_INFO, acceptPending, addedPermissions, freshGrant, homonymOf, planUpdate } = await import("../src/lib/plugins/permissions.ts");
+const { LOOKALIKES } = await import("../src/lib/plugins/lookalikes.ts");
 const tree = await import("../src/lib/plugins/uiTree.ts");
 const install = await import("../src/lib/plugins/install.ts");
 
@@ -428,6 +429,48 @@ test("a plugin name that the manifest validator accepts is still flagged when a 
     assert.equal(homonymOf(installed, "audit.twin", verdict.mod.manifest.name), twin, label);
   }
   assert.equal(homonymOf(installed, "audit.twin", "Pong"), null);
+});
+
+test("a plugin name drawn like an installed one through its punctuation, another alphabet, the writing direction or a long blank is flagged", async () => {
+  const from = (...codes: number[]): string => String.fromCodePoint(...codes);
+  const code = new TextEncoder().encode("rcord.version;");
+  const cases: readonly (readonly [string, string, string])[] = [
+    ["Anti-Spam", `Anti${from(0x2010)}Spam`, "a hyphen U+2010, drawn exactly like the ASCII one"],
+    ["Anti-Spam", `Anti${from(0x2011)}Spam`, "a non breaking hyphen"],
+    ["Anti-Spam", `Anti${from(0x2212)}Spam`, "a minus sign"],
+    ["L'horloge", `L${from(0xa78c)}horloge`, "a saltillo, drawn exactly like the ASCII apostrophe"],
+    ["L'horloge", `L${from(0x2019)}horloge`, "a curly apostrophe"],
+    ["Alerte !", `Alerte ${from(0x1c3)}`, "a click letter, drawn exactly like an exclamation mark"],
+    ["Radio : 1", `Radio ${from(0xa789)} 1`, "a colon letter, drawn exactly like a colon"],
+    ["Web", `We${from(0x185)}`, "a tone letter for a b"],
+    [from(0x41f, 0x43e, 0x433, 0x43e, 0x434, 0x430), from(0x3a0, 0x43e, 0x433, 0x43e, 0x434, 0x430), "a Greek pi in a Russian name"],
+    [`${from(0x110)}akovo`, `${from(0xd0)}akovo`, "an eth for a barred d"],
+    ["Filter", "FlLTER", "another case, with an l for the I"],
+    ["Cloud", `C${from(0x5e1, 0x5d5)}ud`, "two Hebrew letters, drawn from right to left"],
+    ["Cloud", `C${from(0x647, 0x200c, 0x627)}ud`, "two Arabic letters kept apart, drawn from right to left"],
+    ["Solo", `${from(0x5e1)}Sol`, "a first letter that turns the whole name around"],
+    ["Ping", `Ping${from(0x3164).repeat(40)}x`, "a long blank that pushes the end of the name out of sight"],
+    ["Ping", `${from(0x2800).repeat(3)}Ping${from(0xa0, 0x2003, 0xa0, 0x2003)}x`, "wide blanks on both sides"],
+  ];
+  for (const [name, twin, label] of cases) {
+    const archive = await buildArchive({ id: "audit.twin", name: twin, version: "1.0.0", author: "Essai", description: "Sonde", class: "plugin", permissions: [], main: "probe.js" }, [{ path: "probe.js", bytes: code }]);
+    const verdict = await verifyArchive(archive, DEPS);
+    assert.ok(verdict.ok, `${label} passes the manifest validator`);
+    assert.equal(homonymOf([{ id: "ref", name }], "audit.twin", verdict.mod.manifest.name), "ref", label);
+    assert.equal(homonymOf([{ id: "ref", name: verdict.mod.manifest.name }], "audit.twin", name), "ref", `${label}, the other way round`);
+  }
+});
+
+test("every character of the Unicode table of lookalikes is flagged against what it imitates", () => {
+  const missed = [...LOOKALIKES].filter(([form, letters]) => homonymOf([{ id: "ref", name: `Mod ${letters} x` }], "twin", `Mod ${form} x`) === null);
+  assert.deepEqual(missed, []);
+  assert.ok(LOOKALIKES.size > 3000, String(LOOKALIKES.size));
+});
+
+test("names that nobody would take for one another are not flagged", () => {
+  const names = ["Ping", "Pong", "Pling", "Ping  2", "Ping 3", "Ping Pro", "C++", "C#", "Cloud", "Clock", "Dock", "Modem", "Model", "Radio 1", "Radio 2", "Anti-Spam", "Anti-Raid", "Alerte !", "Alerte ?", "Sons", "Son", "Horloge", "L'horloge", "Statut", "Statuts", "Solo", "Duo"];
+  const flagged = names.flatMap((name, at) => names.slice(at + 1).filter((other) => homonymOf([{ id: "ref", name }], "twin", other) !== null).map((other) => `${name} / ${other}`));
+  assert.deepEqual(flagged, []);
 });
 
 test("both permission windows and the plugins tab show the plugin identifier beside its name", () => {

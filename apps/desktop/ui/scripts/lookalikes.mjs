@@ -15,43 +15,57 @@ const EXTRA = [
   ["к", "k"],
   ["κ", "k"],
   ["χ", "x"],
+  ["ƅ", "b"],
+  ["ꓼ", ";"],
 ];
-const INKLESS = /[\p{M}\p{C}\p{Z}\p{White_Space}\p{Default_Ignorable_Code_Point}⠀]/gu;
-const bare = (text) => text.normalize("NFKD").replace(INKLESS, "");
-const final = (text) => text.toLowerCase().replace(/rn/g, "m").replace(/vv/g, "w");
+const INKLESS = /[\p{M}\p{C}\p{Z}\p{White_Space}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 
-const full = new Map(EXTRA);
+const bare = (text) => text.normalize("NFKD").replace(INKLESS, "");
+const listed = new Map();
 for (const line of readFileSync(source, "utf8").split("\n")) {
   const entry = /^([0-9A-F]+) ;\t([0-9A-F ]+) ;\tMA\t/.exec(line);
-  if (entry === null) {
-    continue;
+  if (entry !== null) {
+    const form = String.fromCodePoint(Number.parseInt(entry[1], 16));
+    const letters = entry[2].split(" ").map((hex) => String.fromCodePoint(Number.parseInt(hex, 16))).join("");
+    listed.set(form, bare(letters) || letters);
   }
-  const form = String.fromCodePoint(Number.parseInt(entry[1], 16));
-  const letters = entry[2].split(" ").map((hex) => String.fromCodePoint(Number.parseInt(hex, 16))).join("");
-  if (!/^[A-Za-z0-9]+$/.test(letters) || (/^[A-Za-z0-9]$/.test(form) && letters.length !== 1) || full.has(form)) {
-    continue;
-  }
-  full.set(form, letters);
 }
 
-const groups = new Map();
-for (const [form, letters] of full) {
-  const plain = bare(form);
-  const resolved = [...plain].length === 1 && plain !== form && full.has(plain) && final(full.get(plain)) === final(letters);
-  if (final(plain) === final(letters) || resolved) {
-    continue;
+const table = new Map(listed);
+for (const [form, letters] of EXTRA) {
+  const model = listed.get(form) ?? form;
+  for (const twin of [model, ...[...listed].filter(([, like]) => like === model).map(([like]) => like)]) {
+    table.set(twin, letters);
   }
-  groups.set(letters, [...(groups.get(letters) ?? []), form]);
 }
 
-const escape = (char) => {
-  const point = char.codePointAt(0);
-  return point < 0x80 ? char : point > 0xffff ? `\\u{${point.toString(16)}}` : `\\u${point.toString(16).padStart(4, "0")}`;
-};
+const glyphs = (text) => Array.from(text, (char) => table.get(char) ?? char).join("");
+const skeleton = (text) => glyphs(bare(glyphs(text))).toLowerCase().replace(/i/g, "l").replace(/rn/g, "m").replace(/vv/g, "w");
+
+for (const [form, letters] of [...table]) {
+  table.delete(form);
+  if (skeleton(form) !== skeleton(letters)) {
+    table.set(form, letters);
+  }
+}
+const lost = [...listed].filter(([form, letters]) => skeleton(form) !== skeleton(letters));
+if (lost.length > 0) {
+  console.error(`${lost.length} formes d'Unicode ne sont plus ramenées à leur modèle : ${lost.map(([form]) => form.codePointAt(0).toString(16)).join(" ")}`);
+  process.exit(1);
+}
+
+const groups = Map.groupBy(table, ([, letters]) => letters);
+const escape = (text) =>
+  Array.from(text, (char) => {
+    const point = char.codePointAt(0);
+    if (char === '"' || char === "\\") {
+      return `\\${char}`;
+    }
+    return point < 0x7f ? char : point > 0xffff ? `\\u{${point.toString(16)}}` : `\\u${point.toString(16).padStart(4, "0")}`;
+  }).join("");
 const rows = [...groups]
   .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  .map(([letters, forms]) => `  ["${letters}", "${forms.sort((a, b) => a.codePointAt(0) - b.codePointAt(0)).map(escape).join("")}"],`);
-const count = [...groups.values()].reduce((sum, forms) => sum + forms.length, 0);
+  .map(([letters, forms]) => `  ["${escape(letters)}", "${escape(forms.map(([form]) => form).sort((a, b) => a.codePointAt(0) - b.codePointAt(0)).join(""))}"],`);
 
 writeFileSync(
   target,
@@ -64,4 +78,4 @@ writeFileSync(
     "",
   ].join("\n"),
 );
-console.log(`${count} formes écrites dans src/lib/plugins/lookalikes.ts`);
+console.log(`${table.size} formes écrites dans src/lib/plugins/lookalikes.ts, pour ${listed.size} formes d'Unicode`);

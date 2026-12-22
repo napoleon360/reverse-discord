@@ -114,7 +114,12 @@ export function acceptPending(state: GrantState): GrantState {
   };
 }
 
-const INKLESS = /[\p{M}\p{C}\p{Z}\p{White_Space}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+const BLANK = "\\p{C}\\p{Z}\\p{White_Space}\\p{Default_Ignorable_Code_Point}\\u2800";
+const INKLESS = new RegExp(`[\\p{M}${BLANK}]`, "gu");
+const WIDE_GAP = new RegExp(`(?:(?! )[${BLANK}] *){2,}`, "u");
+const LEFTWARD = "\\u0590-\\u08ff\\ufb1d-\\ufdff\\ufe70-\\ufefc\\u{10800}-\\u{10fff}\\u{1e800}-\\u{1efff}";
+const RUNS = new RegExp(`[${LEFTWARD}](?:[^${LEFTWARD}\\p{L}]*[${LEFTWARD}])*|[^${LEFTWARD}]+`, "gu");
+const TURNED = new RegExp(`^[${LEFTWARD}]`, "u");
 
 function glyphs(text: string): string {
   return Array.from(text, (char) => LOOKALIKES.get(char) ?? char).join("");
@@ -125,18 +130,20 @@ function bare(text: string): string {
 }
 
 function skeleton(text: string): string {
-  return glyphs(bare(glyphs(text))).toLocaleLowerCase("fr").replace(/rn/g, "m").replace(/vv/g, "w");
+  return glyphs(bare(glyphs(text))).toLocaleLowerCase("fr").replace(/i/g, "l").replace(/rn/g, "m").replace(/vv/g, "w");
 }
 
-function nameKeys(name: string): [string, string] {
-  return [skeleton(name.toLocaleLowerCase("fr")), skeleton(name)];
+function drawnOrders(name: string): string[] {
+  const runs = (bare(name).match(RUNS) ?? []).map((run) => (TURNED.test(run) ? (run.match(/\p{N}+|./gsu) ?? []).reverse().join("") : run));
+  return [runs.join(""), runs.reverse().join("")];
+}
+
+function nameKeys(name: string): string[] {
+  const head = name.split(WIDE_GAP).find((part) => bare(part) !== "") ?? name;
+  return [name, head, ...drawnOrders(name)].flatMap((shape) => [skeleton(shape.toLocaleLowerCase("fr")), skeleton(shape)]);
 }
 
 export function homonymOf(installed: readonly { id: string; name: string }[], id: string, name: string): string | null {
-  const [folded, shaped] = nameKeys(name);
-  const twin = installed.find((plugin) => {
-    const [otherFolded, otherShaped] = nameKeys(plugin.name);
-    return plugin.id !== id && (otherFolded === folded || otherShaped === shaped);
-  });
-  return twin?.id ?? null;
+  const keys = nameKeys(name);
+  return installed.find((plugin) => plugin.id !== id && nameKeys(plugin.name).some((key) => keys.includes(key)))?.id ?? null;
 }
