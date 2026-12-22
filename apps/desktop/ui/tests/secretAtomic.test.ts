@@ -301,9 +301,13 @@ test("a device removed then added again drops the sessions of the old one, keeps
   await removeDevice(other.engine, at.alice.signing, at.alice.identityKeyId, old);
   await assert.rejects(at.from.setUp(), /retiré de votre liste/);
   assert.equal(at.a.rows("sessions").length, 1, "nothing is erased before the user asks for it");
+  const halves = (): string[] => at.a.rows("prekeys").map((row) => JSON.stringify(row.pair));
+  const known = new Set(halves());
+  assert.ok(known.size > 1, "each half can be told apart");
   const again = await at.from.setUp(true);
   assert.notEqual(again.id, old);
   assert.deepEqual(at.a.rows("sessions"), []);
+  assert.deepEqual(halves().filter((half) => known.has(half)), [], "the private halves of the old device are erased");
   assert.deepEqual(Object.values(at.a.texts()).sort(), ["avant", "réponse"]);
   const after = await at.from.send(at.bob, "après");
   assert.equal(await at.to.open(after), "après");
