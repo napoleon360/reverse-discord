@@ -403,6 +403,81 @@ test("two tabs that change the guided look in turn keep both changes, and a rese
   });
 });
 
+async function afterReload(page: FakePage): Promise<string> {
+  page.document.adoptedStyleSheets = [];
+  const tab = await new Tab(page).open();
+  tab.listen();
+  await (await tab.load<CssBoot>("cssBoot")).bootCustomCss();
+  await settle();
+  return worn(page);
+}
+
+const CROSSED: ReadonlyArray<readonly [what: string, first: (studio: Studio, custom: Custom) => unknown, second: (studio: Studio, tab: Tab) => unknown, kept: readonly RegExp[], gone: readonly RegExp[]]> = [
+  ["a theme removed", (studio) => studio.deleteTheme("libre"), (studio) => studio.patchGuided({ radius: 2 }), [/--piege/, /2px/], [/--libre/]],
+  ["a theme switched off", (studio, custom) => studio.changeThemes((themes) => custom.toggleTheme(themes, "libre", false)), (studio) => studio.patchGuided({ radius: 2 }), [/--piege/, /2px/], [/--libre/]],
+  ["a theme added", (studio, custom) => studio.changeThemes((themes) => custom.addTheme(themes, theme("ajout", "Ajout", null) as never)), (studio) => studio.patchGuided({ radius: 2 }), [/--libre/, /--ajout/, /2px/], []],
+  ["a guided setting, while the other tab ends a trial", (studio) => studio.patchGuided({ radius: 2 }), (studio) => studio.endTrial(), [/--libre/, /2px/], [/--neuf/]],
+  ["a guided setting, while the other tab learns a revocation", (studio) => studio.patchGuided({ radius: 2 }), (_, tab) => tab.registry.rememberRevoked([THEME_SHA]), [/--libre/, /2px/], [/--piege/]],
+];
+
+test("what one tab changes in the look is still there after a reload, whatever another tab does without having read it", async () => {
+  for (const [what, first, second, kept, gone] of CROSSED) {
+    await scene(async (page) => {
+      const [left, right] = [await signedIn(page), await signedIn(page)];
+      const [one, other] = [await left.load<Studio>("themeStudio"), await right.load<Studio>("themeStudio")];
+      await one.loadStudio();
+      await other.loadStudio();
+      assert.equal(other.startTrial(modOf("theme")), "worn");
+      await first(one, await moduleOf<Custom>("customTheme", left.id));
+      await settle();
+      await second(other, right);
+      await settle();
+      const seen = await afterReload(page);
+      kept.forEach((mark) => assert.match(seen, mark, what));
+      gone.forEach((mark) => assert.doesNotMatch(seen, mark, what));
+      assert.equal(await afterReload(page), seen, "the next start wears the same look");
+    });
+  }
+});
+
+test("the first theme added in one tab is worn after a reload, even when the other tab, which knows of none, clears its own look", async () => {
+  await scene(async (page, disk) => {
+    disk.seed("rcord-studio", 1, { items: { keyPath: "id", rows: [] } });
+    const [left, right] = [await signedIn(page), await signedIn(page)];
+    const [one, other] = [await left.load<Studio>("themeStudio"), await right.load<Studio>("themeStudio")];
+    const custom = await moduleOf<Custom>("customTheme", left.id);
+    await one.loadStudio();
+    await other.loadStudio();
+    other.patchGuided({ radius: 2 });
+    await one.changeThemes((themes) => custom.addTheme(themes, theme("ajout", "Ajout", null) as never));
+    other.resetGuided();
+    const seen = await afterReload(page);
+    assert.match(seen, /--ajout/);
+    assert.doesNotMatch(seen, /2px/);
+  });
+});
+
+test("an active plugin added in one tab still starts after a reload when the other tab, which does not know it, removes, pauses or adds one", async () => {
+  const paused = (id: string) => ({ ...plugin(id, PLUGIN_SHA), status: "paused" }) as unknown as PluginMeta;
+  const acts: ReadonlyArray<readonly [what: string, act: (store: PluginStore) => Promise<unknown>, left: readonly string[]]> = [
+    ["removes", (store) => store.deletePlugin("test.un"), ["test.deux"]],
+    ["pauses", (store) => store.patchPlugin("test.un", { status: "paused" }), ["test.deux", "test.un"]],
+    ["adds", (store) => store.savePlugin(paused("test.trois"), new Uint8Array(4)), ["test.deux", "test.trois", "test.un"]],
+  ];
+  for (const [what, act, left] of acts) {
+    await scene(async (page, disk) => {
+      disk.seed("rcord-plugins", 1, { plugins: { keyPath: "id", rows: [paused("test.un") as unknown as Record<string, unknown>] }, archives: { keyPath: "id", rows: [] } });
+      const [one, other] = [await (await signedIn(page)).load<PluginStore>("plugins/pluginStore"), await (await signedIn(page)).load<PluginStore>("plugins/pluginStore")];
+      await one.loadPlugins(true);
+      await other.loadPlugins(true);
+      await one.savePlugin(plugin("test.deux", PLUGIN_SHA) as unknown as PluginMeta, new Uint8Array(4));
+      await act(other);
+      assert.equal(page.local.getItem(other.PLUGINS_FLAG_KEY), "1", what);
+      assert.deepEqual(other.storedPlugins().map((entry) => entry.id), left, what);
+    });
+  }
+});
+
 test("a guided setting that cannot be saved is said, stays worn and is kept by the next change, a theme change included", async () => {
   await scene(async (page) => {
     const tab = await signedIn(page);
@@ -442,6 +517,8 @@ test("two tabs that change their sound packs in turn keep both changes", async (
     await other.togglePack("carillon", false);
     assert.equal(stackOn(disk), "Neuf:on carillon:off");
     assert.deepEqual(get(other.packState).packs.map((entry) => entry.name).sort(), ["Neuf", "carillon"], "the second tab now shows both");
+    assert.equal((await one.installSoundPack(modOf("soundpack", "autre"), new Map(), "import")).ok, true);
+    assert.match(stackOn(disk), / carillon:off$/, "a pack added from an older list does not switch the other one on again");
   });
 });
 

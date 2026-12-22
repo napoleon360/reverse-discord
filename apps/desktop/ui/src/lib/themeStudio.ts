@@ -45,6 +45,7 @@ const STORE = "items";
 const THEMES_ID = "themes";
 const WALLPAPER_ID = "wallpaper";
 const TRIAL_THEME_ID = "market-trial";
+const REVISION_KEY = "rcord.customCss.revision";
 const FALLBACK_SURFACE = [29, 33, 42] as const;
 
 type WallpaperRecord = { id: string; blob: Blob; name: string; type: string };
@@ -67,6 +68,7 @@ export const studio: Readable<StudioState> = { subscribe: state.subscribe };
 let wallpaperUrl: string | null = null;
 let worn: WornMod[] = [];
 let changes = 0;
+let revision: string | null = null;
 let guidedUnsaved = false;
 
 function openDb(): Promise<IDBDatabase> {
@@ -95,22 +97,41 @@ async function readItem<T>(id: string): Promise<T | null> {
   }
 }
 
-async function rewriteThemes(change: ThemeChange): Promise<ThemeOutcome> {
+function storedRevision(): string | null {
+  try {
+    return localStorage.getItem(REVISION_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function markRevision(): string | null {
+  try {
+    localStorage.setItem(REVISION_KEY, newThemeId());
+  } catch {
+    return storedRevision();
+  }
+  return storedRevision();
+}
+
+async function rewriteThemes(change: ThemeChange): Promise<{ outcome: ThemeOutcome; mark: string | null }> {
   const db = await openDb();
   try {
-    return await new Promise<ThemeOutcome>((resolve, reject) => {
+    return await new Promise((resolve, reject) => {
       const transaction = db.transaction(STORE, "readwrite");
       const items = transaction.objectStore(STORE);
       const request = items.get(THEMES_ID);
       let outcome: ThemeOutcome = { ok: true, themes: [] };
+      let mark: string | null = null;
       request.onsuccess = () => {
         const changed = change((request.result as ThemesRecord | undefined)?.themes ?? []);
         outcome = Array.isArray(changed) ? { ok: true, themes: changed } : changed;
         if (outcome.ok) {
           items.put({ id: THEMES_ID, themes: outcome.themes });
+          mark = markRevision();
         }
       };
-      transaction.oncomplete = () => resolve(outcome);
+      transaction.oncomplete = () => resolve({ outcome, mark });
       transaction.onerror = () => reject(transaction.error ?? new Error("Écriture impossible"));
       transaction.onabort = () => reject(transaction.error ?? new Error("Écriture interrompue"));
     });
@@ -223,14 +244,14 @@ function trialTheme(mod: VerifiedMod): UserTheme {
 }
 
 function wear(change: Partial<StudioState> = {}): boolean {
-  const next = { ...get(state), ...change };
+  const next = { ...get(state), guided: currentGuided(), ...change };
   const guidedText = guidedCss(next.guided, accentVars(next.guided));
   const usable = allowed(next.themes);
   const mods = usable.filter((theme) => theme.enabled && theme.origin !== undefined);
   const trial = next.trial === null || revokedHash(next.trial.sha256) || safeModeOn() ? null : next.trial;
   const compiled = compileThemes(guidedText, usable);
   if (next.loaded) {
-    storeCompiledCss(compiled.css, next.guided.wallpaper, mods.length > 0);
+    storeCompiledCss(compiled.css, next.guided.wallpaper, mods.length > 0, storedRevision() === revision);
   }
   worn = [
     ...mods.map((theme) => ({ id: theme.id, sha256: theme.origin?.sha256 ?? null })),
@@ -267,15 +288,20 @@ export async function storedThemes(): Promise<UserTheme[]> {
 
 export async function loadStudio(): Promise<void> {
   const before = changes;
-  const stored = await storedThemes().catch(() => null);
+  const at = storedRevision();
+  const read = await storedThemes().catch(() => null);
   const record = await wallpaperRecord();
+  const stored = changes === before ? read : null;
+  if (stored !== null) {
+    revision = at;
+  }
   const guided = currentGuided();
   const current = get(state);
   wear({
-    themes: stored === null || changes !== before ? current.themes : stored,
+    themes: stored ?? current.themes,
     guided,
     wallpaperName: record?.name ?? null,
-    loaded: stored !== null || current.loaded,
+    loaded: read !== null || current.loaded,
   });
   if (guided.wallpaper) {
     setWallpaperStyle(record?.blob ?? null);
@@ -284,12 +310,13 @@ export async function loadStudio(): Promise<void> {
 }
 
 export async function changeThemes(change: ThemeChange): Promise<string | null> {
-  const outcome = await rewriteThemes(change);
+  const { outcome, mark } = await rewriteThemes(change);
   if (!outcome.ok) {
     return outcome.error;
   }
   changes += 1;
-  wear({ themes: outcome.themes, guided: currentGuided(), loaded: true });
+  revision = mark;
+  wear({ themes: outcome.themes, loaded: true });
   return null;
 }
 

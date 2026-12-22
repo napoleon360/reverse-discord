@@ -127,6 +127,11 @@ export function loadPlugins(force = false): Promise<void> {
   return loading;
 }
 
+async function shelfIn(store: IDBObjectStore, id: string): Promise<{ held: PluginMeta | undefined; others: PluginMeta[] }> {
+  const plugins = await requestOf<PluginMeta[]>(store.getAll());
+  return { held: plugins.find((plugin) => plugin.id === id), others: plugins.filter((plugin) => plugin.id !== id) };
+}
+
 function publish(plugins: PluginMeta[]): void {
   const sorted = ordered(plugins);
   writeKey(PLUGINS_FLAG_KEY, sorted.some((plugin) => plugin.status === "active") ? "1" : null);
@@ -153,30 +158,30 @@ export function capacityIssue(plugins: readonly PluginMeta[], incoming: { id: st
 }
 
 export async function savePlugin(meta: PluginMeta, archive: Uint8Array | null, replan?: (held: PluginMeta) => GrantState): Promise<void> {
-  const saved = await withStores("readwrite", async (plugins, archives) => {
-    const held = replan === undefined ? undefined : await requestOf<PluginMeta | undefined>(plugins.get(meta.id));
+  const kept = await withStores("readwrite", async (plugins, archives) => {
+    const { held, others } = await shelfIn(plugins, meta.id);
     const next: PluginMeta = replan === undefined || held === undefined ? meta : { ...meta, ...replan(held), installedAt: held.installedAt };
     plugins.put(next);
     if (archive !== null) {
       archives.put({ id: meta.id, bytes: archive.slice().buffer });
     }
-    return next;
+    return [...others, next];
   });
-  publish([...get(state).plugins.filter((plugin) => plugin.id !== meta.id), saved]);
+  publish(kept);
 }
 
 export async function patchPlugin(id: string, change: GrantChange | ((held: PluginMeta) => GrantChange)): Promise<PluginMeta | null> {
   await loadPlugins();
-  const next = await withStores("readwrite", async (plugins) => {
-    const held = await requestOf<PluginMeta | undefined>(plugins.get(id));
+  const { next, others } = await withStores("readwrite", async (plugins) => {
+    const { held, others } = await shelfIn(plugins, id);
     if (held === undefined) {
-      return null;
+      return { next: null, others };
     }
-    const patched: PluginMeta = { ...held, ...(typeof change === "function" ? change(held) : change), updatedAt: Date.now() };
-    plugins.put(patched);
-    return patched;
+    const next: PluginMeta = { ...held, ...(typeof change === "function" ? change(held) : change), updatedAt: Date.now() };
+    plugins.put(next);
+    return { next, others };
   });
-  publish([...get(state).plugins.filter((plugin) => plugin.id !== id), ...(next === null ? [] : [next])]);
+  publish(next === null ? others : [...others, next]);
   return next;
 }
 
@@ -185,12 +190,14 @@ export async function setStatus(id: string, status: PluginStatus, reason: string
 }
 
 export async function deletePlugin(id: string): Promise<void> {
-  await withStores("readwrite", (plugins, archives) => {
+  const kept = await withStores("readwrite", async (plugins, archives) => {
+    const { others } = await shelfIn(plugins, id);
     plugins.delete(id);
     archives.delete(id);
+    return others;
   });
   writeKey(`${KV_PREFIX}${id}`, null);
-  publish(get(state).plugins.filter((plugin) => plugin.id !== id));
+  publish(kept);
 }
 
 export function storedPlugins(): PluginMeta[] {

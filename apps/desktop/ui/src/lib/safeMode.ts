@@ -861,10 +861,12 @@ export function leaveSafeMode(): void {
   }
 }
 
-export function storeCompiledCss(css: string, wallpaper: boolean, mods: boolean): void {
-  write(THEME_MODS_KEY, css !== "" && !mods ? NO_THEME_MOD : null);
-  write(COMPILED_CSS_KEY, css === "" ? null : css);
-  write(COMPILED_VERSION_KEY, css === "" ? null : COMPILED_VERSION);
+export function storeCompiledCss(css: string, wallpaper: boolean, mods: boolean, current: boolean): void {
+  if (current || css !== "") {
+    write(THEME_MODS_KEY, current && css !== "" && !mods ? NO_THEME_MOD : null);
+    write(COMPILED_CSS_KEY, css === "" ? null : css);
+  }
+  write(COMPILED_VERSION_KEY, current && css !== "" ? COMPILED_VERSION : null);
   write(WALLPAPER_FLAG_KEY, wallpaper ? "1" : null);
 }
 
