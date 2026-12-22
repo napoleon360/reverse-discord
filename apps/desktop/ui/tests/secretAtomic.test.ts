@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { decodeBase64url, encodeBase64url } from "../src/lib/e2ee.ts";
+import { removeDevice } from "../src/lib/secretEngine.ts";
 import { FakeDisk } from "./support/indexedDb.ts";
 import { DAY_MS, FakeServer, person } from "./support/secretServer.ts";
 import type { Clock, Person } from "./support/secretServer.ts";
@@ -289,6 +290,27 @@ test("a device being set up can be interrupted anywhere and still ends up usable
   assert.ok(tried >= 40, `every read, write and commit is interrupted once (${tried})`);
 });
 
+test("a device removed then added again drops the sessions of the old one, keeps its texts and still writes and reads", async () => {
+  const at = await world();
+  const before = await at.from.send(at.bob, "avant");
+  assert.equal(await at.to.open(before), "avant");
+  assert.equal(await at.from.open(await at.to.send(at.alice, "réponse")), "réponse");
+  const old = at.a.rows("devices")[0].id as string;
+  const other = await new Browser(at.server, at.alice, at.clock).tab();
+  await other.setUp();
+  await removeDevice(other.engine, at.alice.signing, at.alice.identityKeyId, old);
+  await assert.rejects(at.from.setUp(), /retiré de votre liste/);
+  assert.equal(at.a.rows("sessions").length, 1, "nothing is erased before the user asks for it");
+  const again = await at.from.setUp(true);
+  assert.notEqual(again.id, old);
+  assert.deepEqual(at.a.rows("sessions"), []);
+  assert.deepEqual(Object.values(at.a.texts()).sort(), ["avant", "réponse"]);
+  const after = await at.from.send(at.bob, "après");
+  assert.equal(await at.to.open(after), "après");
+  assert.equal(await other.open(after), "après");
+  assert.equal(await at.from.open(await at.to.send(at.alice, "reçu")), "reçu");
+});
+
 test("two tabs that receive the same message both show it, and the conversation goes on from either", async () => {
   for (const other of ["current", "previous"] as Code[]) {
     const at = await world();
@@ -509,6 +531,15 @@ test("an ephemeral text whose answer never came is purged, an ordinary one is ke
   assert.deepEqual(Object.values(at.a.texts()), ["durable"]);
   assert.equal(await at.from.open(lasting), "durable");
   assert.equal(await at.from.open(brief), "<absent>");
+});
+
+test("an ephemeral text whose outcome is unknown still goes at its own time, not a month later", async () => {
+  const at = await world();
+  await at.from.doubt(await at.from.seal(at.bob, "éphémère", 60));
+  assert.deepEqual(Object.values(at.a.texts()), ["éphémère"]);
+  const nowSecs = Math.floor(at.clock.now / 1000);
+  assert.equal(await at.from.engine.store.purgeOpened("2001", nowSecs + 3_600), 1);
+  assert.deepEqual(Object.values(at.a.texts()), []);
 });
 
 test("a send whose outcome is unknown keeps its text for a month, a refused one keeps nothing", async () => {

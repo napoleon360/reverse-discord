@@ -79,6 +79,25 @@ test("a verdict earned by one account never counts for the next one, and a silen
   assert.equal(loop.verified(), false);
 });
 
+test("a device checked for one account is not checked for the next one, even before its own check starts", async () => {
+  let who: string | null = "a";
+  const loop = new GuardLoop({
+    attempt: async () => ({ kind: "done" }),
+    identity: () => who,
+    now: () => 0,
+    later: () => () => undefined,
+    publish: () => undefined,
+  });
+  await loop.wake();
+  assert.equal(loop.verified(), true);
+  for (const next of [null, "b"]) {
+    who = next;
+    assert.equal(loop.verified(), false, String(next));
+  }
+  await loop.wake();
+  assert.equal(loop.verified(), true, "its own check counts");
+});
+
 test("when the check cannot be loaded the user is told, plugins wait, themes stay, and the retry repairs everything alone", async () => {
   await scene(async (page) => {
     blockModule("marketGuard", true);

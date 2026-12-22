@@ -2059,6 +2059,9 @@ async fn every_revocation_reaches_a_device_that_never_says_which_files_it_holds(
     assert_eq!(unique.len(), walked.len(), "nothing is given twice");
     assert!(hashes.contains(&json!(vector_sha("soundpack-wav"))));
     assert_eq!(cursor.as_deref(), Some(head.as_str()));
+    let greedy = revocations_page(&server, &bob, "?limit=4000000").await;
+    assert_eq!(ids_of(&greedy["revoked"]), walked[..100]);
+    assert_eq!(greedy["more"], true);
 
     let done = revocations_page(&server, &bob, &format!("?after={head}")).await;
     assert_eq!(
