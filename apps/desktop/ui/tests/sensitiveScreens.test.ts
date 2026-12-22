@@ -52,6 +52,44 @@ const COPIED: Record<string, string> = {
   "lib/menus.ts": "ids, links and the text of a message",
 };
 
+const MEASURE = /\b(?:getBoundingClientRect|getClientRects|getComputedStyle)\(|\.(?:client|offset|scroll)(?:Width|Height)\b|\.offset(?:Top|Left)\b/;
+const GESTURE = "measured again at each gesture";
+const FOLLOWED = "measured again by a ResizeObserver";
+const REVEALED = "used at once to bring a line into view";
+const PLACED = "the place of a card, read when it opens";
+
+const MEASURED: Record<string, string> = {
+  "components/ChannelHeader.svelte": FOLLOWED,
+  "components/DmConversation.svelte": FOLLOWED,
+  "components/MediaGalleryView.svelte": GESTURE,
+  "components/MessageList.svelte": FOLLOWED,
+  "components/ServerList.svelte": GESTURE,
+  "components/StreamPreviewCard.svelte": PLACED,
+  "components/ThreadPanel.svelte": REVEALED,
+  "components/VoiceConnectionTab.svelte": GESTURE,
+  "components/VoiceNotePlayer.svelte": GESTURE,
+  "components/WhiteboardStage.svelte": GESTURE,
+  "components/activities/ChessBoard.svelte": GESTURE,
+  "components/activities/PetitBacLobby.svelte": GESTURE,
+  "components/activities/SketchCanvas.svelte": GESTURE,
+  "components/activities/SketchRoom.svelte": REVEALED,
+  "components/activities/review/EvalCurve.svelte": GESTURE,
+  "components/activities/review/ReviewBoard.svelte": GESTURE,
+  "components/activities/review/ReviewMoves.svelte": REVEALED,
+  "lib/a11y.ts": "asked again for each key",
+  "lib/appearance.ts": "computed again with each change of theme",
+  "lib/channelDrag.ts": GESTURE,
+  "lib/contextMenu.ts": PLACED,
+  "lib/formatGeometry.ts": "read for the format bar, which measures again",
+  "lib/popout.ts": PLACED,
+  "lib/scrollFocus.ts": FOLLOWED,
+  "lib/store.ts": PLACED,
+  "lib/tagCard.ts": PLACED,
+  "lib/themeStudio.ts": "a colour of the theme itself, which leaves with it",
+  "lib/tooltip.ts": PLACED,
+  "overlay/main.ts": "a window of its own, which wears no theme",
+};
+
 const LABELS: Record<string, readonly string[]> = {
   "components/AccountLinkDialog.svelte": ['{link.kind === "reset" ? "password-reset" : undefined}'],
   "components/AccountSettings.svelte": ["{screen}"],
@@ -215,6 +253,12 @@ test("the list of labelled screens is complete, and a label neither comes nor go
 test("whatever a button copies comes from a labelled screen or is known not to be a secret", () => {
   const copying = [...COMPONENTS, ...sourceFiles(".ts")].filter(({ source }) => /\bwriteText\(/.test(source)).map(({ file }) => file);
   assert.deepEqual(copying.filter((file) => !(file in LABELS)).sort(), Object.keys(COPIED).sort());
+});
+
+test("a script that measures the page measures it again when a theme leaves, or is known to keep nothing a secret needs", () => {
+  const measuring = [...COMPONENTS, ...sourceFiles(".ts")].filter(({ source }) => MEASURE.test(source));
+  const deaf = measuring.filter(({ source }) => !source.includes('addEventListener("resize"')).map(({ file }) => file);
+  assert.deepEqual(deaf.sort(), Object.keys(MEASURED).sort());
 });
 
 test("each secret shown without a field sits on a screen whose label alone stops the themes", async () => {

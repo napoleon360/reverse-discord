@@ -10,6 +10,7 @@ type GuardNotice = typeof import("../src/lib/mods/guardNotice.ts");
 type Appearance = typeof import("../src/lib/appearance.ts");
 type Accent = typeof import("../src/lib/accent.ts");
 type HeaderFit = typeof import("../src/lib/headerFit.ts");
+type ContextMenu = typeof import("../src/lib/contextMenu.ts");
 type Sheet = { css: string };
 
 const SCREENS = ["login", "sudo", "passkeys", "qr-code", "secret", "verification", "mod-consent", "plugin-consent", "plugin-dialog", "safe-mode-banner", "an-other-one"];
@@ -413,12 +414,35 @@ test("each time a theme leaves or returns the page measures itself again, with t
     assert.deepEqual(measured.splice(0), [], "nothing moved, nothing to measure");
     screen.hide("sudo");
     assert.deepEqual(measured.splice(0), [`${THEME}.more{}`], "and with it once it is back");
+    screen.safe.applyCompiledCss(THEME);
+    assert.deepEqual(measured.splice(0), [THEME], "a theme that replaces another is announced once, never the moment between them");
     screen.show(TRIAL);
     mock.timers.tick(5_000);
     assert.deepEqual(measured.splice(0), [], "the checks of the trial banner announce nothing");
     screen.hide(TRIAL);
     screen.safe.enterSafeMode("button");
     assert.deepEqual(measured.splice(0), [""], "safe mode takes the theme off too");
+  });
+});
+
+test("a menu stays open while a theme changes under it, and closes when the window really changes size", async () => {
+  await onScreen(async (screen) => {
+    const { closeOnResize, contextMenu } = await moduleOf<ContextMenu>("contextMenu", screen.id);
+    const { get } = await import("svelte/store");
+    const view = { x: 1, y: 1, label: "Actions", scope: "dm" as const, build: () => [] };
+    let announced = 0;
+    screen.page.window.addEventListener("resize", (event) => {
+      announced += 1;
+      closeOnResize(event);
+    });
+    contextMenu.set(view);
+    screen.safe.applyCompiledCss(THEME);
+    screen.safe.applyCompiledCss(`${THEME}.more{}`);
+    screen.safe.applyCompiledCss("");
+    assert.equal(announced, 3);
+    assert.equal(get(contextMenu), view);
+    closeOnResize({ isTrusted: true } as Event);
+    assert.equal(get(contextMenu), null);
   });
 });
 

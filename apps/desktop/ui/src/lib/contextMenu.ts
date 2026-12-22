@@ -85,6 +85,12 @@ export function closeContextMenu(): void {
   contextMenu.set(null);
 }
 
+export function closeOnResize(event: Event): void {
+  if (event.isTrusted) {
+    closeContextMenu();
+  }
+}
+
 export function openContextMenu(event: MouseEvent, target: MenuTarget): void {
   const origin = event.target;
   const holder = event.currentTarget;

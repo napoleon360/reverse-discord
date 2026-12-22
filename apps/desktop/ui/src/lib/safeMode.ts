@@ -96,6 +96,7 @@ button:hover .label,button:focus-visible .label{display:inline}
 .notice[hidden]{display:none}`;
 
 let sheet: CSSStyleSheet | null = null;
+let measuredUnder: CSSStyleSheet | null = null;
 let themeCss = "";
 let pluginCss = "";
 let guard: HTMLElement | null = null;
@@ -381,7 +382,6 @@ function detach(): void {
   watchZones(false);
   if (removed !== null) {
     swap(removed, null);
-    remeasure();
   }
 }
 
@@ -520,6 +520,11 @@ function swap(from: CSSStyleSheet | null, to: CSSStyleSheet | null): void {
 }
 
 function remeasure(): void {
+  const worn = sheetWorn() ? sheet : null;
+  if (worn === measuredUnder) {
+    return;
+  }
+  measuredUnder = worn;
   refreshAccent();
   window.dispatchEvent(new Event("resize"));
 }
@@ -700,6 +705,12 @@ export function setPluginCss(css: string): boolean {
 }
 
 function applySheet(): boolean {
+  const applied = replaceSheet();
+  remeasure();
+  return applied;
+}
+
+function replaceSheet(): boolean {
   const css = [themeCss, pluginCss].filter((part) => part.trim() !== "").join("\n");
   detach();
   if (css.trim() === "" || safeModeOn()) {
@@ -833,6 +844,7 @@ export function showSafeBanner(on: boolean): void {
 export function enterSafeMode(source: "shortcut" | "button" | "settings"): void {
   write(SAFE_MODE_KEY, "1");
   detach();
+  remeasure();
   clearWallpaperStyle();
   guardRoot(false);
   showNotice("Mode sans échec : thèmes, CSS personnalisé, packs de sons et plugins sont désactivés. Gérez-les dans Paramètres → Personnalisation CSS & Modding local.");

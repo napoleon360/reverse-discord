@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { closeContextMenu, menuRefresh } from "../lib/contextMenu";
+  import { closeContextMenu, closeOnResize, menuRefresh } from "../lib/contextMenu";
   import type { MenuAction, MenuBranch, MenuItem, MenuSlider, MenuView } from "../lib/contextMenu";
   import { escapeLayer } from "../lib/escapeStack";
   import { placeMenu, placeSubmenu, stepIndex } from "../lib/menuLayout";
@@ -234,13 +234,13 @@
       observer.observe(panel);
     }
     document.addEventListener("pointerdown", onPointer, true);
-    window.addEventListener("resize", closeContextMenu);
+    window.addEventListener("resize", closeOnResize);
     window.addEventListener("blur", closeContextMenu);
     return () => {
       holdBranch();
       observer.disconnect();
       document.removeEventListener("pointerdown", onPointer, true);
-      window.removeEventListener("resize", closeContextMenu);
+      window.removeEventListener("resize", closeOnResize);
       window.removeEventListener("blur", closeContextMenu);
     };
   });
