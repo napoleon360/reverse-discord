@@ -6,7 +6,7 @@ use super::e2ee_devices::{
 use super::e2ee_keys::{self, PublishOutcome};
 use crate::Db;
 use rcord_proto::e2ee::EncryptedPayload;
-use rcord_proto::e2ee_devices::DeviceKeyEntry;
+use rcord_proto::e2ee_devices::{DeviceKeyEntry, E2EE_PREKEY_ID_MAX};
 use rcord_proto::ids::{ChannelId, MessageId, UserId};
 use rcord_proto::social::DmMessage;
 use sqlx::migrate::Migrator;
@@ -96,12 +96,26 @@ fn device(id: &str, added_at: i64) -> StoredDevice {
     }
 }
 
-fn one_time(ids: std::ops::RangeInclusive<u32>) -> Vec<NewOneTimePrekey<'static>> {
-    ids.map(|prekey_id| NewOneTimePrekey {
-        prekey_id,
-        public_key_jwk: KEY_B,
-    })
-    .collect()
+fn one_time(ids: impl IntoIterator<Item = u32>) -> Vec<NewOneTimePrekey<'static>> {
+    ids.into_iter()
+        .map(|prekey_id| NewOneTimePrekey {
+            prekey_id,
+            public_key_jwk: KEY_B,
+        })
+        .collect()
+}
+
+async fn drained(pool: &SqlitePool, user: UserId, device_id: &str) -> Vec<u32> {
+    let mut handed = Vec::new();
+    loop {
+        let (bundles, _) = e2ee_devices::claim_bundles(pool, user, &[device_id.to_string()])
+            .await
+            .expect("claim");
+        match &bundles[0].one_time {
+            Some(prekey) => handed.push(prekey.prekey_id),
+            None => return handed,
+        }
+    }
 }
 
 async fn listed(pool: &SqlitePool, user: UserId, devices: &[StoredDevice]) {
@@ -214,6 +228,7 @@ async fn device_lists_only_move_forward_and_removed_devices_lose_their_prekeys()
         LAPTOP,
         Some(&signed_prekey(1)),
         &one_time(1..=3),
+        None,
         NOW,
     )
     .await
@@ -272,7 +287,7 @@ async fn prekeys_are_refused_for_unlisted_devices_reused_ids_and_a_full_stock() 
     let pool = &db.pool;
     listed(pool, ALICE, &[device(PHONE, 1)]).await;
     assert_eq!(
-        e2ee_devices::publish_prekeys(pool, ALICE, LAPTOP, Some(&signed_prekey(1)), &[], NOW)
+        e2ee_devices::publish_prekeys(pool, ALICE, LAPTOP, Some(&signed_prekey(1)), &[], None, NOW)
             .await
             .expect("unlisted"),
         Err(PrekeyRefusal::NotListed)
@@ -283,6 +298,7 @@ async fn prekeys_are_refused_for_unlisted_devices_reused_ids_and_a_full_stock() 
         PHONE,
         Some(&signed_prekey(4)),
         &one_time(1..=50),
+        None,
         NOW,
     )
     .await
@@ -293,7 +309,7 @@ async fn prekeys_are_refused_for_unlisted_devices_reused_ids_and_a_full_stock() 
     assert_eq!(stock.one_time_prekeys, 50);
     assert_eq!(stock.one_time_high, 50);
     assert_eq!(
-        e2ee_devices::publish_prekeys(pool, ALICE, PHONE, None, &one_time(40..=45), NOW)
+        e2ee_devices::publish_prekeys(pool, ALICE, PHONE, None, &one_time(40..=45), None, NOW)
             .await
             .expect("reuse"),
         Err(PrekeyRefusal::IdTaken)
@@ -314,27 +330,35 @@ async fn prekeys_are_refused_for_unlisted_devices_reused_ids_and_a_full_stock() 
                     public_key_jwk: KEY_B
                 }
             ],
+            None,
             NOW
         )
         .await
         .expect("descending"),
         Err(PrekeyRefusal::IdTaken)
     );
-    e2ee_devices::publish_prekeys(pool, ALICE, PHONE, None, &one_time(51..=100), NOW)
+    e2ee_devices::publish_prekeys(pool, ALICE, PHONE, None, &one_time(51..=100), None, NOW)
         .await
         .expect("second")
         .expect("stored");
     assert_eq!(
-        e2ee_devices::publish_prekeys(pool, ALICE, PHONE, None, &one_time(101..=101), NOW)
+        e2ee_devices::publish_prekeys(pool, ALICE, PHONE, None, &one_time(101..=101), None, NOW)
             .await
             .expect("full"),
         Err(PrekeyRefusal::StockFull)
     );
-    let rotated =
-        e2ee_devices::publish_prekeys(pool, ALICE, PHONE, Some(&signed_prekey(5)), &[], NOW + 9)
-            .await
-            .expect("rotation")
-            .expect("rotated");
+    let rotated = e2ee_devices::publish_prekeys(
+        pool,
+        ALICE,
+        PHONE,
+        Some(&signed_prekey(5)),
+        &[],
+        None,
+        NOW + 9,
+    )
+    .await
+    .expect("rotation")
+    .expect("rotated");
     assert_eq!(rotated.signed_prekey_id, Some(5));
     assert_eq!(rotated.signed_prekey_created_at, Some(NOW + 9));
     assert_eq!(rotated.one_time_prekeys, 100);
@@ -363,6 +387,7 @@ async fn claims_hand_out_each_one_time_prekey_once_then_the_signed_prekey_alone(
         PHONE,
         Some(&signed_prekey(9)),
         &one_time(1..=3),
+        None,
         NOW,
     )
     .await
@@ -400,10 +425,117 @@ async fn claims_hand_out_each_one_time_prekey_once_then_the_signed_prekey_alone(
             ),
         }
     }
+    seen.sort_unstable();
     assert_eq!(seen, vec![1, 2, 3]);
     assert_eq!(
         count(pool, "SELECT COUNT(*) FROM e2ee_one_time_prekeys").await,
         0
+    );
+}
+
+#[tokio::test]
+async fn claims_draw_the_stock_in_an_order_that_does_not_follow_the_ids() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    listed(pool, BOB, &[device(PHONE, 1), device(LAPTOP, 2)]).await;
+    let mut orders = Vec::new();
+    for device_id in [PHONE, LAPTOP] {
+        e2ee_devices::publish_prekeys(
+            pool,
+            BOB,
+            device_id,
+            Some(&signed_prekey(1)),
+            &one_time(1..=30),
+            None,
+            NOW,
+        )
+        .await
+        .expect("prekeys")
+        .expect("stored");
+        let handed = drained(pool, BOB, device_id).await;
+        let mut sorted = handed.clone();
+        sorted.sort_unstable();
+        assert_eq!(
+            sorted,
+            (1..=30).collect::<Vec<u32>>(),
+            "every id leaves the stock exactly once"
+        );
+        assert_ne!(handed, sorted, "the ids come out in the order they went in");
+        orders.push(handed);
+    }
+    assert_ne!(
+        orders[0], orders[1],
+        "two devices with the same ids hand them out in the same order"
+    );
+}
+
+#[tokio::test]
+async fn free_ids_need_the_current_mark_and_a_repeated_request_never_publishes_twice() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    listed(pool, ALICE, &[device(PHONE, 1)]).await;
+    let publish = |ids: Vec<u32>, after: Option<u32>| async move {
+        e2ee_devices::publish_prekeys(
+            pool,
+            ALICE,
+            PHONE,
+            Some(&signed_prekey(1)),
+            &one_time(ids),
+            after,
+            NOW,
+        )
+        .await
+        .expect("publish")
+        .map(|stock| (stock.one_time_prekeys, stock.one_time_high))
+    };
+    let taken = Err(PrekeyRefusal::IdTaken);
+    assert_eq!(
+        publish((1..=30).collect(), None).await,
+        Ok((30, 30)),
+        "a client that knows nothing of the mark still publishes in ascending order"
+    );
+    assert_eq!(publish(vec![900, 4_000, 77], None).await, taken);
+    assert_eq!(publish(vec![900, 4_000, 77], Some(29)).await, taken);
+    assert_eq!(publish(vec![900, 4_000, 77], Some(31)).await, taken);
+    assert_eq!(publish(vec![900, 4_000, 900], Some(30)).await, taken);
+    assert_eq!(publish(vec![900, 12], Some(30)).await, taken);
+    assert_eq!(
+        publish(vec![900, 4_000, 77], Some(30)).await,
+        Ok((33, 4_000)),
+        "the refused requests stored nothing"
+    );
+    let mut handed = drained(pool, ALICE, PHONE).await;
+    handed.sort_unstable();
+    assert_eq!(
+        handed,
+        (1..=30).chain([77, 900, 4_000]).collect::<Vec<u32>>()
+    );
+    assert_eq!(
+        publish(vec![900, 4_000, 77], Some(30)).await,
+        taken,
+        "the same request sent again would hand out the same prekeys twice"
+    );
+    assert_eq!(
+        publish(vec![5, 3], Some(4_000)).await,
+        Ok((2, 4_001)),
+        "the mark moves even when every id is below it"
+    );
+    assert_eq!(publish(vec![5, 3], Some(4_000)).await, taken);
+    assert_eq!(publish(vec![4_001], None).await, taken);
+    assert_eq!(
+        publish(vec![4_002, 4_003], None).await,
+        Ok((4, 4_003)),
+        "an older client goes on above the mark"
+    );
+    assert_eq!(publish(Vec::new(), Some(1)).await, Ok((4, 4_003)));
+    assert_eq!(
+        publish(vec![E2EE_PREKEY_ID_MAX], Some(4_003)).await,
+        Ok((5, E2EE_PREKEY_ID_MAX))
+    );
+    assert_eq!(
+        publish(vec![6], Some(E2EE_PREKEY_ID_MAX)).await,
+        taken,
+        "a mark that cannot move any more accepts nothing"
     );
 }
 
@@ -472,6 +604,7 @@ async fn a_new_identity_or_signing_key_wipes_the_device_list_and_forget_removes_
         PHONE,
         Some(&signed_prekey(1)),
         &one_time(1..=2),
+        None,
         NOW,
     )
     .await

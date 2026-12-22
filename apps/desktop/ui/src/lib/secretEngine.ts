@@ -39,11 +39,13 @@ export type ServerStock = {
   signed_prekey_created_at: number | null;
   one_time_prekeys: number;
   highest_one_time_prekey_id: number;
+  unordered_ids?: boolean;
 };
 
 export type PrekeyUpload = {
   signed_prekey?: { id: number; public_key_jwk: PublicJwk; signature: string };
   one_time_prekeys?: { id: number; public_key_jwk: PublicJwk }[];
+  after?: number;
 };
 
 export interface V3Store {
@@ -249,6 +251,16 @@ export function maintainPrekeys(engine: Engine, device: OwnDeviceRecord, signing
   return engine.lock(() => refillPrekeys(engine, device, signing));
 }
 
+function newPrekeyIds(kit: typeof Kit, stock: ServerStock | null, local: StoredPrekey[], wanted: number): number[] {
+  const held = local.filter((entry) => entry.kind === "opk").map((entry) => entry.id);
+  const highest = stock?.highest_one_time_prekey_id ?? 0;
+  if (stock?.unordered_ids === true) {
+    return highest < kit.PREKEY_ID_MAX ? kit.randomPrekeyIds(wanted, held) : [];
+  }
+  const first = Math.max(highest, ...held) + 1;
+  return Array.from({ length: Math.min(wanted, kit.PREKEY_ID_MAX - first + 1) }, (_, index) => first + index);
+}
+
 async function refillPrekeys(engine: Engine, device: OwnDeviceRecord, signing: SigningIdentity): Promise<ServerStock> {
   const { kit } = engine;
   const now = engine.now();
@@ -271,18 +283,17 @@ async function refillPrekeys(engine: Engine, device: OwnDeviceRecord, signing: S
   }
   const remaining = stock?.one_time_prekeys ?? 0;
   if (remaining < kit.PREKEYS_LOW) {
-    const localHigh = Math.max(0, ...local.filter((entry) => entry.kind === "opk").map((entry) => entry.id));
-    let next = Math.max(stock?.highest_one_time_prekey_id ?? 0, localHigh) + 1;
-    const wanted = Math.min(kit.PREKEYS_TARGET - remaining, kit.PREKEY_ID_MAX - next + 1);
     const uploads: { id: number; public_key_jwk: PublicJwk }[] = [];
-    for (let index = 0; index < wanted; index += 1) {
+    for (const id of newPrekeyIds(kit, stock, local, kit.PREKEYS_TARGET - remaining)) {
       const pair = await kit.generateDhPair(false);
-      uploads.push({ id: next, public_key_jwk: pair.publicJwk });
-      created.push({ kind: "opk", id: next, pair, createdAt: now });
-      next += 1;
+      uploads.push({ id, public_key_jwk: pair.publicJwk });
+      created.push({ kind: "opk", id, pair, createdAt: now });
     }
     if (uploads.length > 0) {
       body.one_time_prekeys = uploads;
+      if (stock?.unordered_ids === true) {
+        body.after = stock.highest_one_time_prekey_id;
+      }
     }
   }
   if (created.length > 0) {

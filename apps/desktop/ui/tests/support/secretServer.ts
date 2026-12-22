@@ -1,4 +1,4 @@
-import { createIdentityKeys, decodeBase64url } from "../../src/lib/e2ee.ts";
+import { PREKEY_ID_MAX, createIdentityKeys, decodeBase64url } from "../../src/lib/e2ee.ts";
 import type { DeviceList, PrekeyBundle, PublicJwk, SignedDeviceList, SigningIdentity } from "../../src/lib/e2ee.ts";
 import type { PrekeyUpload, ServerList, ServerStock, V3Api } from "../../src/lib/secretEngine.ts";
 
@@ -42,6 +42,11 @@ export class FakeServer {
   devices = new Map<string, Map<string, DeviceStock>>();
   keys = new Map<string, PublishedKey>();
   claims = 0;
+  readonly ascending: boolean;
+
+  constructor(ascending = false) {
+    this.ascending = ascending;
+  }
 
   api(userId: string): V3Api {
     return {
@@ -82,6 +87,7 @@ export class FakeServer {
       signed_prekey_created_at: entry.spk?.created_at ?? null,
       one_time_prekeys: entry.opks.length,
       highest_one_time_prekey_id: entry.high,
+      ...(this.ascending ? {} : { unordered_ids: true }),
     };
   }
 
@@ -90,19 +96,34 @@ export class FakeServer {
     if (entry === undefined) {
       throw new Error("device not listed");
     }
-    let high = entry.high;
-    for (const opk of body.one_time_prekeys ?? []) {
-      if (opk.id <= high) {
-        throw new Error("prekey id taken");
-      }
-      high = opk.id;
+    const uploads = body.one_time_prekeys ?? [];
+    if (uploads.length > 50 || entry.opks.length + uploads.length > 100) {
+      throw new Error("stock full");
+    }
+    const high = this.highAfter(entry, uploads.map((opk) => opk.id), body.after);
+    if (high === null) {
+      throw new Error("prekey id taken");
     }
     if (body.signed_prekey !== undefined) {
       entry.spk = { ...body.signed_prekey, created_at: 1 };
     }
-    entry.opks.push(...(body.one_time_prekeys ?? []));
+    entry.opks.push(...uploads);
     entry.high = high;
     return this.stock(userId, deviceId) as ServerStock;
+  }
+
+  private highAfter(entry: DeviceStock, ids: number[], after: number | undefined): number | null {
+    if (ids.some((id) => !Number.isInteger(id) || id < 1 || id > PREKEY_ID_MAX)) {
+      return null;
+    }
+    if (this.ascending || after === undefined || ids.length === 0) {
+      return ids.reduce<number | null>((last, id) => (last !== null && id > last ? id : null), entry.high);
+    }
+    const held = [...entry.opks.map((opk) => opk.id), ...ids];
+    if (after !== entry.high || entry.high >= PREKEY_ID_MAX || new Set(held).size !== held.length) {
+      return null;
+    }
+    return Math.max(entry.high + 1, ...ids);
   }
 
   claim(userId: string, deviceIds: string[]): { bundles: PrekeyBundle[]; missing: string[] } {
@@ -115,7 +136,7 @@ export class FakeServer {
         missing.push(deviceId);
         continue;
       }
-      const opk = entry.opks.shift() ?? null;
+      const opk = entry.opks.splice(this.ascending ? 0 : (this.claims * 11) % Math.max(1, entry.opks.length), 1)[0] ?? null;
       bundles.push({
         device_id: deviceId,
         device_key: entry.key,

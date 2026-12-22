@@ -110,6 +110,8 @@ pub struct PublishPrekeysRequest {
     pub signed_prekey: Option<SignedPrekeyUpload>,
     #[serde(default)]
     pub one_time_prekeys: Vec<OneTimePrekeyUpload>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +121,8 @@ pub struct PrekeyStock {
     pub signed_prekey_created_at: Option<i64>,
     pub one_time_prekeys: u32,
     pub highest_one_time_prekey_id: u32,
+    #[serde(default)]
+    pub unordered_ids: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

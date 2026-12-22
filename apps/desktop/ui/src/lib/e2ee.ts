@@ -200,6 +200,7 @@ export const DEVICE_KEYS_MAX = 2 * DEVICES_MAX;
 export const PREKEYS_TARGET = 30;
 export const PREKEYS_LOW = 10;
 export const PREKEY_ID_MAX = 2_147_483_647;
+export const RANDOM_PREKEY_IDS = 1_073_741_824;
 export const SPK_ROTATION_MS = 7 * 24 * 3_600_000;
 export const SPK_GRACE_MS = 14 * 24 * 3_600_000;
 export const MAX_SKIP = 1_000;
@@ -1490,6 +1491,20 @@ export async function signPrekey(
 
 function validPrekeyId(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= PREKEY_ID_MAX;
+}
+
+export function randomPrekeyIds(count: number, taken: Iterable<number>): number[] {
+  const used = new Set([0, ...taken]);
+  const ids: number[] = [];
+  const draw = new Uint32Array(1);
+  while (ids.length < count) {
+    const id = globalThis.crypto.getRandomValues(draw)[0] % RANDOM_PREKEY_IDS;
+    if (!used.has(id)) {
+      used.add(id);
+      ids.push(id);
+    }
+  }
+  return ids;
 }
 
 export async function verifyBundle(

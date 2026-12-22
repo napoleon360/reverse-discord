@@ -840,7 +840,14 @@ async fn one_time_prekeys_are_claimed_once_under_concurrency_then_the_signed_pre
     );
     let (status, next) = server.claim(&alice, &bob, &[&tablet]).await;
     assert_eq!(status, StatusCode::OK, "{next}");
-    assert_eq!(next["bundles"][0]["one_time_prekey"]["id"], 16);
+    assert!(
+        (16..=45).contains(
+            &next["bundles"][0]["one_time_prekey"]["id"]
+                .as_u64()
+                .expect("one-time prekey")
+        ),
+        "{next}"
+    );
     let (status, ninth_plus) = server.claim(&alice, &bob, &[&tablet]).await;
     assert_eq!(status, StatusCode::OK, "{ninth_plus}");
     let (status, limited) = server.claim(&alice, &bob, &[&tablet]).await;
@@ -881,6 +888,94 @@ async fn one_time_prekeys_are_claimed_once_under_concurrency_then_the_signed_pre
             .count("SELECT COUNT(*) FROM e2ee_signed_prekeys")
             .await,
         0
+    );
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn a_device_publishes_ids_in_any_order_once_and_an_older_client_goes_on_after_it() {
+    let server = start("prekey-ids").await;
+    let alice = server.register("alice").await;
+    let bob = server.register("bob").await;
+    server.share_guild(&alice, &[&bob]).await;
+    let bob_keys = identity(131);
+    server.publish_identity(&alice, &identity(132)).await;
+    server.publish_identity(&bob, &bob_keys).await;
+    server.open_secret(&alice, &bob).await;
+    let phone = device(133);
+    let (status, listed) = server
+        .list(&bob, signed_list(&bob, &bob_keys, 1, &[&phone]))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let path = format!("/users/@me/e2ee-devices/{}/prekeys", phone.id);
+    let (status, empty) = server.get(&path, &bob).await;
+    assert_eq!(status, StatusCode::OK, "{empty}");
+    assert_eq!(empty["unordered_ids"], true);
+    assert_eq!(empty["highest_one_time_prekey_id"], 0);
+
+    let ids = [804_221_377u32, 17, 1_002_459_113, 5_210_004];
+    let scattered = |after: Value| {
+        json!({
+            "signed_prekey": signed_prekey(&bob, &bob_keys, &phone, 1, 134),
+            "one_time_prekeys": ids.iter().flat_map(|id| one_time(*id..=*id)).collect::<Vec<Value>>(),
+            "after": after,
+        })
+    };
+    for (after, wanted) in [
+        (Value::Null, "without a mark the ids must go up"),
+        (json!(3), "a mark that is not the one of the server"),
+    ] {
+        let (status, refused) = server.prekeys(&bob, &phone, scattered(after)).await;
+        assert_eq!(
+            (status, refused["code"].as_i64()),
+            (StatusCode::BAD_REQUEST, Some(DEVICE_CODE)),
+            "{wanted}: {refused}"
+        );
+    }
+    for after in [json!(-1), json!("0"), json!(4_294_967_296u64)] {
+        let (status, refused) = server.prekeys(&bob, &phone, scattered(after)).await;
+        assert!(status.is_client_error(), "{status} {refused}");
+    }
+    let (status, stock) = server.prekeys(&bob, &phone, scattered(json!(0))).await;
+    assert_eq!(status, StatusCode::OK, "{stock}");
+    assert_eq!(stock["one_time_prekeys"], 4);
+    assert_eq!(stock["highest_one_time_prekey_id"], 1_002_459_113);
+
+    let mut handed = HashSet::new();
+    for _ in 0..4 {
+        let (status, answer) = server.claim(&alice, &bob, &[&phone]).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(handed.insert(
+            answer["bundles"][0]["one_time_prekey"]["id"]
+                .as_u64()
+                .expect("one-time prekey") as u32
+        ));
+    }
+    assert_eq!(handed, HashSet::from(ids));
+    let (status, repeated) = server.prekeys(&bob, &phone, scattered(json!(0))).await;
+    assert_eq!(
+        (status, repeated["code"].as_i64()),
+        (StatusCode::BAD_REQUEST, Some(DEVICE_CODE)),
+        "a request received twice does not put used prekeys back: {repeated}"
+    );
+    let (status, older) = server
+        .prekeys(
+            &bob,
+            &phone,
+            json!({ "one_time_prekeys": one_time(1_002_459_114..=1_002_459_143) }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{older}");
+    assert_eq!(older["one_time_prekeys"], 30);
+    let (status, answer) = server.claim(&alice, &bob, &[&phone]).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(
+        (1_002_459_114..=1_002_459_143).contains(
+            &answer["bundles"][0]["one_time_prekey"]["id"]
+                .as_u64()
+                .expect("one-time prekey")
+        ),
+        "{answer}"
     );
     server.finish().await;
 }

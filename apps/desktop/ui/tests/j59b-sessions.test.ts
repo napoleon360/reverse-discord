@@ -190,7 +190,7 @@ async function read(
 }
 
 test("devices publish signed lists and prekeys, and replenish one-time prekeys below ten", async () => {
-  const server = new FakeServer();
+  const server = new FakeServer(true);
   const clock = { now: 1_000 * DAY_MS };
   const alice = await person("2001");
   const phone = await seat(server, alice, clock);

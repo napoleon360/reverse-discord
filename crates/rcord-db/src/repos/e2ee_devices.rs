@@ -1,5 +1,7 @@
+use rcord_proto::e2ee_devices::E2EE_PREKEY_ID_MAX;
 use rcord_proto::ids::UserId;
 use sqlx::SqlitePool;
+use std::collections::HashSet;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredDeviceList {
@@ -239,12 +241,50 @@ pub async fn stock(
     Ok(stock)
 }
 
+async fn stocked_ids(
+    tx: &mut sqlx::Transaction<'static, sqlx::Sqlite>,
+    user_id: UserId,
+    device_id: &str,
+) -> sqlx::Result<HashSet<u32>> {
+    let rows = sqlx::query_as::<_, (i64,)>(
+        "SELECT prekey_id FROM e2ee_one_time_prekeys WHERE user_id = ? AND device_id = ?",
+    )
+    .bind(raw(user_id))
+    .bind(device_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows.into_iter().map(|(id,)| id as u32).collect())
+}
+
+fn high_after_ordered(high: u32, one_time: &[NewOneTimePrekey<'_>]) -> Option<u32> {
+    one_time.iter().try_fold(high, |last, prekey| {
+        (prekey.prekey_id > last).then_some(prekey.prekey_id)
+    })
+}
+
+fn high_after_unordered(
+    high: u32,
+    known: u32,
+    mut stocked: HashSet<u32>,
+    one_time: &[NewOneTimePrekey<'_>],
+) -> Option<u32> {
+    if known != high || high >= E2EE_PREKEY_ID_MAX {
+        return None;
+    }
+    one_time.iter().try_fold(high + 1, |top, prekey| {
+        stocked
+            .insert(prekey.prekey_id)
+            .then_some(top.max(prekey.prekey_id))
+    })
+}
+
 pub async fn publish_prekeys(
     pool: &SqlitePool,
     user_id: UserId,
     device_id: &str,
     signed: Option<&NewSignedPrekey<'_>>,
     one_time: &[NewOneTimePrekey<'_>],
+    after: Option<u32>,
     now: i64,
 ) -> sqlx::Result<Result<Stock, PrekeyRefusal>> {
     let mut tx = super::begin_immediate(pool).await?;
@@ -256,14 +296,17 @@ pub async fn publish_prekeys(
         tx.rollback().await?;
         return Ok(Err(PrekeyRefusal::StockFull));
     }
-    let mut high = before.one_time_high;
-    for prekey in one_time {
-        if prekey.prekey_id <= high {
-            tx.rollback().await?;
-            return Ok(Err(PrekeyRefusal::IdTaken));
+    let accepted = match after {
+        Some(known) if !one_time.is_empty() => {
+            let stocked = stocked_ids(&mut tx, user_id, device_id).await?;
+            high_after_unordered(before.one_time_high, known, stocked, one_time)
         }
-        high = prekey.prekey_id;
-    }
+        _ => high_after_ordered(before.one_time_high, one_time),
+    };
+    let Some(high) = accepted else {
+        tx.rollback().await?;
+        return Ok(Err(PrekeyRefusal::IdTaken));
+    };
     if let Some(prekey) = signed {
         sqlx::query(
             "INSERT INTO e2ee_signed_prekeys (user_id, device_id, prekey_id, public_key_jwk, signature, created_at)
@@ -329,16 +372,23 @@ pub async fn claim_bundles(
             continue;
         };
         let taken = sqlx::query_as::<_, (i64, String)>(
-            "DELETE FROM e2ee_one_time_prekeys
-             WHERE user_id = ?1 AND device_id = ?2 AND prekey_id = (
-                 SELECT MIN(prekey_id) FROM e2ee_one_time_prekeys WHERE user_id = ?1 AND device_id = ?2
-             )
-             RETURNING prekey_id, public_key_jwk",
+            "SELECT prekey_id, public_key_jwk FROM e2ee_one_time_prekeys
+             WHERE user_id = ? AND device_id = ? ORDER BY RANDOM() LIMIT 1",
         )
         .bind(raw(user_id))
         .bind(device_id)
         .fetch_optional(&mut *tx)
         .await?;
+        if let Some((prekey_id, _)) = &taken {
+            sqlx::query(
+                "DELETE FROM e2ee_one_time_prekeys WHERE user_id = ? AND device_id = ? AND prekey_id = ?",
+            )
+            .bind(raw(user_id))
+            .bind(device_id)
+            .bind(prekey_id)
+            .execute(&mut *tx)
+            .await?;
+        }
         let (remaining,) = sqlx::query_as::<_, (i64,)>(
             "SELECT COUNT(*) FROM e2ee_one_time_prekeys WHERE user_id = ? AND device_id = ?",
         )

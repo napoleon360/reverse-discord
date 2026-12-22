@@ -108,6 +108,7 @@ fn presented_stock(device_id: &str, stock: Stock) -> PrekeyStock {
         signed_prekey_created_at: stock.signed_prekey_created_at,
         one_time_prekeys: stock.one_time_prekeys,
         highest_one_time_prekey_id: stock.one_time_high,
+        unordered_ids: true,
     }
 }
 
@@ -324,6 +325,7 @@ pub async fn publish_prekeys(
         &device_id,
         signed_row.as_ref(),
         &one_time_rows,
+        body.after,
         crate::api::messages::now_secs(),
     )
     .await?
