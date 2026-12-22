@@ -632,22 +632,32 @@ function markReady(host: Host): void {
   ensureTicker();
 }
 
-async function startHost(meta: PluginMeta): Promise<void> {
-  if (hosts.has(meta.id) || userId === null || safeMode() || meta.status !== "active") {
-    return;
+function startRefusal(meta: PluginMeta): Promise<unknown> | null {
+  if (hosts.has(meta.id)) {
+    return Promise.resolve();
   }
-  if (!crashHandled || barred.has(meta.id)) {
+  const stored = storedPlugins().find((plugin) => plugin.id === meta.id);
+  const current = stored?.status === "active" && signature(stored) === signature(meta);
+  if (!current || userId === null || safeMode() || !crashHandled || barred.has(meta.id)) {
     setHealth(meta.id, { watch: "stopped" });
-    return;
+    return Promise.resolve();
   }
   const revoked = heldRevoked("plugin", meta.id, meta.name, meta.sha256);
   if (revoked !== null) {
     setHealth(meta.id, { watch: "stopped" });
-    await setStatus(meta.id, "quarantined", revocationReason(revoked.reason)).catch(() => null);
-    return;
+    return setStatus(meta.id, "quarantined", revocationReason(revoked.reason)).catch(() => null);
   }
   if (!modsVerified()) {
     setHealth(meta.id, { watch: "unchecked" });
+    return Promise.resolve();
+  }
+  return null;
+}
+
+async function startHost(meta: PluginMeta): Promise<void> {
+  const early = startRefusal(meta);
+  if (early !== null) {
+    await early;
     return;
   }
   setHealth(meta.id, { watch: "starting" });
@@ -662,12 +672,14 @@ async function startHost(meta: PluginMeta): Promise<void> {
   } catch {
     mod = null;
   }
+  const late = startRefusal(meta);
+  if (late !== null) {
+    await late;
+    return;
+  }
   if (mod === null || mod.code === null) {
     setHealth(meta.id, { watch: "stopped" });
     await setStatus(meta.id, "paused", "Archive locale endommagée ou modifiée : réimportez le plugin.").catch(() => null);
-    return;
-  }
-  if (hosts.has(meta.id) || userId === null || safeMode()) {
     return;
   }
   const frame = document.createElement("iframe");
