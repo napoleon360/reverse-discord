@@ -29,6 +29,7 @@ export function headerFit(node: HTMLElement, key: string): ActionReturn<string> 
   const changes = new MutationObserver(schedule);
   resizes.observe(node);
   changes.observe(node, { childList: true, subtree: true, characterData: true });
+  window.addEventListener("resize", schedule);
   fit();
   return {
     update(next: string) {
@@ -40,6 +41,7 @@ export function headerFit(node: HTMLElement, key: string): ActionReturn<string> 
     destroy() {
       resizes.disconnect();
       changes.disconnect();
+      window.removeEventListener("resize", schedule);
     },
   };
 }

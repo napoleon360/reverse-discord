@@ -7,6 +7,9 @@ import { moduleOf } from "./support/modules.ts";
 
 type SafeMode = typeof import("../src/lib/safeMode.ts");
 type GuardNotice = typeof import("../src/lib/mods/guardNotice.ts");
+type Appearance = typeof import("../src/lib/appearance.ts");
+type Accent = typeof import("../src/lib/accent.ts");
+type HeaderFit = typeof import("../src/lib/headerFit.ts");
 type Sheet = { css: string };
 
 const SCREENS = ["login", "sudo", "passkeys", "qr-code", "secret", "verification", "mod-consent", "plugin-consent", "plugin-dialog", "safe-mode-banner", "an-other-one"];
@@ -392,6 +395,77 @@ test("the transitions a theme started end with it, and the return of the theme s
       assert.equal(screen.flushes.at(-1)?.sheets, sheets, `${label}: transitions are listed once the sheet has changed, so those it causes end too`);
       assert.ok(sheets === 0 || screen.flushes.at(-1)?.opacity === "1", `${label}: the root is pinned before the theme is first computed`);
     }
+  });
+});
+
+test("each time a theme leaves or returns the page measures itself again, with the look it has just taken", async () => {
+  await onScreen((screen) => {
+    const measured: string[] = [];
+    screen.page.window.addEventListener("resize", () => measured.push(screen.worn()));
+    screen.safe.applyCompiledCss(THEME);
+    assert.deepEqual(measured.splice(0), [THEME]);
+    screen.show("voice-code");
+    assert.deepEqual(measured.splice(0), [""], "without the theme, before the page is painted again");
+    screen.show("sudo");
+    screen.hide("voice-code");
+    screen.safe.applyCompiledCss(`${THEME}.more{}`);
+    mock.timers.tick(5_000);
+    assert.deepEqual(measured.splice(0), [], "nothing moved, nothing to measure");
+    screen.hide("sudo");
+    assert.deepEqual(measured.splice(0), [`${THEME}.more{}`], "and with it once it is back");
+    screen.show(TRIAL);
+    mock.timers.tick(5_000);
+    assert.deepEqual(measured.splice(0), [], "the checks of the trial banner announce nothing");
+    screen.hide(TRIAL);
+    screen.safe.enterSafeMode("button");
+    assert.deepEqual(measured.splice(0), [""], "safe mode takes the theme off too");
+  });
+});
+
+test("the accent a person chose is matched to the theme while it is worn and to rcord on a protected screen", async () => {
+  await onScreen(async (screen) => {
+    const { setAppearance } = await moduleOf<Appearance>("appearance", screen.id);
+    const { accentTokens } = await moduleOf<Accent>("accent", screen.id);
+    const [mine, theirs] = ["#1d212a", "#ffffff"];
+    const computed = globalThis.getComputedStyle as unknown as () => object;
+    Object.defineProperty(globalThis, "getComputedStyle", {
+      configurable: true,
+      writable: true,
+      value: () => ({ ...computed(), getPropertyValue: (name: string) => (name === "--rcord-surface-main" ? (screen.worn() === "" ? mine : theirs) : "") }),
+    });
+    const link = (): string => screen.page.document.documentElement.style.getPropertyValue("--rcord-text-link");
+    const matched = (surface: readonly [number, number, number]): string => accentTokens(0x2f6fed, surface)["--rcord-text-link"];
+    assert.notEqual(matched([29, 33, 42]), matched([255, 255, 255]));
+    screen.safe.applyCompiledCss(THEME);
+    setAppearance({ accent: 0x2f6fed });
+    assert.equal(link(), matched([255, 255, 255]));
+    screen.show("sudo");
+    assert.equal(link(), matched([29, 33, 42]), "a theme leaves none of its colours on a protected screen");
+    screen.hide("sudo");
+    assert.equal(link(), matched([255, 255, 255]));
+  });
+});
+
+test("a header that a theme had squeezed takes its full form again once the theme has left", async () => {
+  await onScreen(async (screen) => {
+    const { headerFit } = await moduleOf<HeaderFit>("headerFit", screen.id);
+    const names = new Set<string>();
+    const classList = { add: (name: string) => names.add(name), remove: (name: string) => names.delete(name), toggle: (name: string, on: boolean) => (on ? names.add(name) : names.delete(name)) };
+    const header = Object.defineProperties({ classList }, { clientWidth: { get: () => 800 }, scrollWidth: { get: () => (screen.worn() === "" ? 700 : 2_400) } });
+    Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, writable: true, value: class { observe(): void { return; } disconnect(): void { return; } } });
+    screen.safe.applyCompiledCss(THEME);
+    const action = headerFit(header as never, "secret");
+    assert.deepEqual([...names], ["narrow"]);
+    screen.show("secret");
+    await Promise.resolve();
+    assert.deepEqual([...names], []);
+    screen.hide("secret");
+    await Promise.resolve();
+    assert.deepEqual([...names], ["narrow"]);
+    action.destroy?.();
+    screen.show("secret");
+    await Promise.resolve();
+    assert.deepEqual([...names], ["narrow"], "a header that is gone listens no more");
   });
 });
 

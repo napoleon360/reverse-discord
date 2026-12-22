@@ -85,6 +85,12 @@ function applyAccent(root: HTMLElement, accent: number | null): void {
   }
 }
 
+export function refreshAccent(): void {
+  if (current.accent !== null) {
+    applyAccent(document.documentElement, current.accent);
+  }
+}
+
 export function applyAppearance(theme: Theme, fontScale: FontScale, accent: number | null): void {
   const root = document.documentElement;
   const scale = String(fontScale);

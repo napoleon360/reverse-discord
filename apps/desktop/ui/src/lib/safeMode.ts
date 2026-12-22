@@ -8,6 +8,7 @@ import {
   SAFE_MODE_PARAM,
   WALLPAPER_FLAG_KEY,
 } from "./cssBoot";
+import { refreshAccent } from "./appearance";
 import { watchMods } from "./mods/guardWatch";
 import { ZONE_ANCESTOR, pinHost } from "./pinnedHost";
 import { SHOWN_ZONE, TRIAL_SELECTOR, ZONE_SELECTOR, sensitiveScreenShown } from "./protectedScreen";
@@ -371,12 +372,13 @@ function guardRoot(on: boolean): void {
 }
 
 function detach(): void {
-  const removed = sheet;
+  const removed = sheetWorn() ? sheet : null;
   sheet = null;
   suspended = null;
   watchZones(false);
   if (removed !== null) {
     swap(removed, null);
+    remeasure();
   }
 }
 
@@ -514,6 +516,11 @@ function swap(from: CSSStyleSheet | null, to: CSSStyleSheet | null): void {
   endTransitions();
 }
 
+function remeasure(): void {
+  refreshAccent();
+  window.dispatchEvent(new Event("resize"));
+}
+
 function sheetWorn(): boolean {
   return sheet !== null && document.adoptedStyleSheets.includes(sheet);
 }
@@ -526,6 +533,7 @@ function syncSheet(): void {
   }
   guardRoot(wanted);
   swap(sheet, wanted ? sheet : null);
+  remeasure();
   if (paused && !pauseTold && document.querySelector(LOGIN_SELECTOR) === null) {
     pauseTold = true;
     showNotice(PAUSE_TEXT);
