@@ -165,7 +165,8 @@ export async function settle(): Promise<void> {
 }
 
 export async function until(done: () => boolean): Promise<void> {
-  for (let turn = 0; turn < 5_000 && !done(); turn += 1) {
+  const limit = performance.now() + 2_000;
+  while (!done() && performance.now() < limit) {
     await new Promise((next) => setImmediate(next));
   }
 }

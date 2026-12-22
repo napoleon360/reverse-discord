@@ -9,36 +9,46 @@ import type { Device, PluginPage } from "./support/pluginPage.ts";
 const CLOCK = "test.horloge";
 const REVOKED = "Révoqué par l'administration de l'instance : Vole les jetons";
 
-async function whileReading(begin: () => void, meanwhile: () => Promise<void> | void, released: () => Promise<void>): Promise<void> {
+async function readToTheEnd(reads: Promise<ArrayBuffer>[]): Promise<void> {
+  for (let read = 0; read < reads.length; ) {
+    read = reads.length;
+    await Promise.all(reads);
+    await settle();
+  }
+}
+
+async function whileReading(begin: () => void, meanwhile: () => Promise<void> | void, released: (read: Promise<void>) => Promise<void>): Promise<void> {
   const digest = crypto.subtle.digest.bind(crypto.subtle);
   let release: () => void = () => undefined;
   const gate = new Promise<void>((done) => {
     release = done;
   });
-  let waiting = 0;
-  const held = mock.method(crypto.subtle, "digest", async (...args: Parameters<typeof digest>) => {
-    waiting += 1;
-    await gate;
-    return digest(...args);
+  const reads: Promise<ArrayBuffer>[] = [];
+  const held = mock.method(crypto.subtle, "digest", (...args: Parameters<typeof digest>) => {
+    const read = gate.then(() => digest(...args));
+    reads.push(read);
+    return read;
   });
   try {
     begin();
     await settle();
-    assert.equal(waiting, 1, "the archive is still being read");
+    assert.equal(reads.length, 1, "the archive is still being read");
     await meanwhile();
     await settle();
     release();
-    await released();
+    await released(readToTheEnd(reads));
   } finally {
     release();
     held.mock.restore();
   }
 }
 
-async function neverFramed(page: PluginPage, what: string): Promise<void> {
-  for (let turn = 0; turn < 300; turn += 1) {
+async function neverFramed(page: PluginPage, what: string, read: Promise<void> = Promise.resolve()): Promise<void> {
+  let reading = true;
+  void read.then(() => (reading = false));
+  for (let left = 300; left > 0; left -= reading ? 0 : 1) {
     await new Promise((next) => setImmediate(next));
-    assert.deepEqual(page.frames(), [], `${what}, turn ${turn}`);
+    assert.deepEqual(page.frames(), [], what);
   }
 }
 
@@ -99,7 +109,7 @@ test("a plugin that restarts after an error never comes back once it is revoked,
       await whileReading(
         () => page.frame(CLOCK).say("cboum"),
         () => act(page, sha256),
-        () => neverFramed(page, ending),
+        (read) => neverFramed(page, ending, read),
       );
       assert.deepEqual(device.status()[CLOCK], status, ending);
       assert.equal(await shownAs(page), "stopped", ending);
@@ -114,7 +124,7 @@ test("a revocation that arrives while a plugin is being read stops it before its
     await whileReading(
       () => void page.runtime.syncPlugins(true),
       () => page.modules.panels.relayDispatch("MOD_REVOKED", revokedEvent("plugin", digestOf(device))),
-      () => neverFramed(page, "revoked"),
+      (read) => neverFramed(page, "revoked", read),
     );
     assert.deepEqual(device.status()[CLOCK], ["quarantined", REVOKED]);
     assert.equal(await shownAs(page), "stopped");
@@ -143,7 +153,7 @@ test("a plugin being read when another account signs in waits for that account's
         await settle();
         page.modules.signIn("8");
       },
-      () => neverFramed(page, "unchecked account"),
+      (read) => neverFramed(page, "unchecked account", read),
     );
     assert.equal(page.modules.watch.modsVerified(), false);
     assert.equal(await shownAs(page), "unchecked");
@@ -164,7 +174,7 @@ test("a plugin updated while its previous version restarts runs once, in the new
         await save();
         void page.runtime.syncPlugins(true);
       },
-      settle,
+      (read) => read,
     );
     await until(() => page.frames().length > 0);
     await settle();
