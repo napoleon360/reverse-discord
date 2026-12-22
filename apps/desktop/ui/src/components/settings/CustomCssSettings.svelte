@@ -434,10 +434,10 @@
         {:else}
           Rien de ce qui est réglé ici n'est envoyé au serveur ni visible par les autres. Thèmes et packs de sons
           n'exécutent aucun code ; un plugin JavaScript ne tourne qu'après votre accord, isolé, sans réseau ni accès à vos
-          messages. Votre personnalisation est en pause tant qu'un écran protégé est ouvert : connexion, conversation
-          secrète, code de vérification, confirmation de votre identité, passkeys, QR Code de connexion, accord donné à
-          un mod. En cas d'écran illisible : Ctrl+Maj+F12, le bouton « Mode sans échec » en bas à gauche ou l'adresse
-          ?safemode=1.
+          messages. Votre personnalisation est en pause tant qu'un écran sensible est affiché : saisie d'un mot de passe
+          ou d'un code (connexion, « Mon compte », Panneau Admin), secret montré à l'écran (conversation secrète, clés,
+          codes, jeton d'un robot), accord donné à un mod. En cas d'écran illisible : Ctrl+Maj+F12, le bouton « Mode sans
+          échec » en bas à gauche ou l'adresse ?safemode=1.
         {/if}
       </span>
     </div>
