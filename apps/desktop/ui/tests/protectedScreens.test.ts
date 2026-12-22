@@ -452,9 +452,14 @@ test("a header that a theme had squeezed takes its full form again once the them
     const names = new Set<string>();
     const classList = { add: (name: string) => names.add(name), remove: (name: string) => names.delete(name), toggle: (name: string, on: boolean) => (on ? names.add(name) : names.delete(name)) };
     const header = Object.defineProperties({ classList }, { clientWidth: { get: () => 800 }, scrollWidth: { get: () => (screen.worn() === "" ? 700 : 2_400) } });
-    Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, writable: true, value: class { observe(): void { return; } disconnect(): void { return; } } });
+    const define = (name: string, value: unknown): void => void Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+    const Still = class { observe(): void { return; } disconnect(): void { return; } };
+    define("ResizeObserver", Still);
     screen.safe.applyCompiledCss(THEME);
+    const Watching = globalThis.MutationObserver;
+    define("MutationObserver", Still);
     const action = headerFit(header as never, "secret");
+    define("MutationObserver", Watching);
     assert.deepEqual([...names], ["narrow"]);
     screen.show("secret");
     await Promise.resolve();

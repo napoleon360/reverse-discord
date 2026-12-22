@@ -132,14 +132,15 @@ test("of two revoked themes, one that cannot be switched off on the device never
     const tab = await signedIn(page);
     const studio = await tab.load<Studio>("themeStudio");
     await studio.loadStudio();
-    disk.refusePut = () => true;
+    let room = 0;
+    disk.refusePut = () => (room += 1) === 1;
     tab.reply = { status: 200, body: { ...EMPTY, revoked: [{ ...revokedEvent("theme", THEME_SHA), id: "42" }, { ...revokedEvent("theme", FREE_SHA), id: "43", reason: "Suit les gens" }] } };
     await checked(tab);
     const { blocked } = get(tab.registry.marketRegistry);
     assert.deepEqual([blocked["theme:piege"]?.reason, blocked["theme:libre"]?.reason], ["Vole les jetons", "Suit les gens"]);
     assert.equal(get(tab.panels.toasts).length, 2, "each one is announced");
     assert.doesNotMatch(worn(page), /--piege|--libre/);
-    assert.equal(themesOn(disk), "libre:on piege:on");
+    assert.equal(themesOn(disk), "libre:off piege:on", "the one the device refused to save did not hold the other back");
     disk.refusePut = null;
     await checked(tab);
     assert.equal(themesOn(disk), "libre:off piege:off", "both are switched off once the device can save again");
