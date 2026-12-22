@@ -47,7 +47,10 @@ pub fn canonical_username(raw: &str) -> String {
 }
 
 pub fn screened_text(raw: &str) -> String {
-    let visible: String = raw.chars().filter(|c| !is_format_character(*c)).collect();
+    let visible: String = raw
+        .chars()
+        .filter(|c| !is_format_character(*c) && (c.is_whitespace() || !c.is_control()))
+        .collect();
     folded_case(&visible)
 }
 
@@ -93,6 +96,8 @@ mod tests {
             screened_text("arn\u{2065}a\u{FFF0}q\u{1BCA0}u\u{E0080}e\u{E0FFF}"),
             "arnaque"
         );
+        assert_eq!(screened_text("a\u{0}r\u{1D}n\u{7F}a\u{9F}que"), "arnaque");
+        assert_eq!(screened_text("a\tb\r\nc\u{85}d"), "a\tb\r\nc\u{85}d");
         assert_eq!(screened_text("Bonjour à tous"), "bonjour à tous");
     }
 

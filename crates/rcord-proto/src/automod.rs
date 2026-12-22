@@ -489,6 +489,15 @@ fn words(content: &str) -> Vec<String> {
 }
 
 pub fn keyword_hit(keywords: &[String], content: &str) -> Option<String> {
+    keyword_in(keywords, content).or_else(|| {
+        let drawn = content.replace(['\u{2028}', '\u{2029}'], "");
+        (drawn.len() < content.len())
+            .then(|| keyword_in(keywords, &drawn))
+            .flatten()
+    })
+}
+
+fn keyword_in(keywords: &[String], content: &str) -> Option<String> {
     let lowered = normalized(content);
     let tokens = words(&lowered);
     let joined = format!(" {} ", tokens.join(" "));
@@ -734,6 +743,10 @@ mod tests {
             "arn\u{2065}aque",
             "arn\u{FFF0}aque",
             "arn\u{E0080}aque",
+            "arn\u{0}aque",
+            "arn\u{1D}aque",
+            "arn\u{2028}aque",
+            "arn\u{2029}a\u{0}que",
             "\u{0430}rn\u{0430}qu\u{0435}",
         ] {
             assert_eq!(
@@ -749,6 +762,12 @@ mod tests {
         );
         assert_eq!(keyword_hit(&keywords, "arnaques"), None);
         assert_eq!(keyword_hit(&keywords, "\u{043A}\u{043E}\u{0442}"), None);
+        assert_eq!(
+            keyword_hit(&keywords, "une arnaque\u{2028}gratuite").as_deref(),
+            Some("arnaque"),
+            "a line separator still ends a word"
+        );
+        assert_eq!(keyword_hit(&keywords, "arn\naque, arn aque"), None);
     }
 
     #[test]
