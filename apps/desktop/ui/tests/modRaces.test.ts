@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { get } from "svelte/store";
 import type { VerifiedMod } from "../src/lib/mods/modFormat.ts";
+import type { PluginMeta } from "../src/lib/plugins/pluginStore.ts";
 import { storageEvent } from "./support/dom.ts";
 import type { FakePage } from "./support/dom.ts";
 import type { FakeDisk } from "./support/indexedDb.ts";
@@ -15,6 +16,7 @@ type ThemeMods = typeof import("../src/lib/mods/themeMods.ts");
 type Custom = typeof import("../src/lib/customTheme.ts");
 type MarketText = typeof import("../src/lib/mods/marketText.ts");
 type SafeMode = typeof import("../src/lib/safeMode.ts");
+type Permissions = typeof import("../src/lib/plugins/permissions.ts");
 
 const CLOCK = "test.horloge";
 const NEW_SHA = "e".repeat(64);
@@ -489,6 +491,54 @@ test("a permission changed while a plugin is put in quarantine loses neither, an
   });
 });
 
+test("a plugin update and an accepted permission start from what is stored, so neither brings back what another tab has just taken away", async () => {
+  await scene(async (page, disk) => {
+    const [left, right] = [await signedIn(page), await signedIn(page)];
+    const [one, other] = [await left.load<PluginStore>("plugins/pluginStore"), await right.load<PluginStore>("plugins/pluginStore")];
+    const { acceptPending, planUpdate, switchGrant } = await moduleOf<Permissions>("plugins/permissions", left.id);
+    const [css, panel, toast] = ["theme:css", "ui:panel", "notifications:toast"];
+    const before = { ...plugin(CLOCK, PLUGIN_SHA), permissions: [css, panel, toast], granted: [css, panel], pending: [toast], status: "paused" };
+    const held = (): unknown[] => disk.rows("rcord-plugins", "plugins").map((row) => [row.version, row.granted, row.pending, row.status]);
+    const actions: [string, (known: PluginMeta) => Promise<unknown>, unknown[]][] = [
+      ["update", (known) => one.savePlugin({ ...known, version: "9.0.0", ...planUpdate(known, known.permissions) }, new Uint8Array(1), (stored) => planUpdate(stored, known.permissions)), ["9.0.0", [panel], [toast], "quarantined"]],
+      ["accepted permission", () => one.patchPlugin(CLOCK, (stored) => acceptPending(stored, [toast])), [before.version, [panel, toast], [], "quarantined"]],
+      ["switch", () => one.patchPlugin(CLOCK, (stored) => ({ granted: switchGrant(stored, panel, false) })), [before.version, [], [toast], "quarantined"]],
+    ];
+    for (const [name, act, expected] of actions) {
+      for (let step = 0; step < STEPS; step += 1) {
+        disk.seed("rcord-plugins", 1, { plugins: { keyPath: "id", rows: [before] }, archives: { keyPath: "id", rows: [] } });
+        await one.loadPlugins(true);
+        const [known] = one.storedPlugins();
+        const elsewhere = other.patchPlugin(CLOCK, (stored) => ({ granted: switchGrant(stored, css, false), status: "quarantined", reason: "Essai" }));
+        await turns(step);
+        await Promise.all([elsewhere, act(known)]);
+        assert.deepEqual(held(), [expected], `${name}, ${step} turns after the other tab`);
+      }
+    }
+  });
+});
+
+test("accepting new permissions covers only the ones the page shows, and a switch never grants what the plugin no longer asks for", async () => {
+  await scene(async (page) => {
+    const tab = await signedIn(page);
+    const { acceptPending, switchGrant } = await moduleOf<Permissions>("plugins/permissions", tab.id);
+    const stored = { permissions: ["a", "b", "c"], granted: ["a"], pending: ["b", "c"], status: "paused" as const, reason: "Nouvelle permission à accepter." };
+    assert.deepEqual(acceptPending(stored, ["b"]), { ...stored, granted: ["a", "b"], pending: ["c"] });
+    assert.deepEqual(acceptPending(stored, ["b", "c", "d"]), { ...stored, granted: ["a", "b", "c"], pending: [], status: "active", reason: null });
+    assert.deepEqual([switchGrant(stored, "b", true), switchGrant(stored, "d", true), switchGrant(stored, "a", false)], [["a", "b"], ["a"], []]);
+  });
+});
+
+test("the mod pages plan every plugin update and every permission from the stored record", () => {
+  const sources = readdirSync(COMPONENTS, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".svelte")).map((file) => readFileSync(new URL(file.replaceAll("\\", "/"), COMPONENTS), "utf8"));
+  const lines = sources.flatMap((source) => source.split("\n"));
+  const updates = lines.filter((line) => line.includes("savePlugin(") && line.includes("planUpdate("));
+  const plans = lines.filter((line) => /(?:acceptPending|switchGrant)\(/.test(line));
+  assert.deepEqual([updates.length, plans.length], [4, 4]);
+  assert.deepEqual(updates.filter((line) => !line.includes("(held) => planUpdate(held, ")), []);
+  assert.deepEqual(plans.filter((line) => !/\(held\) => (?:acceptPending\(held, |\(\{ granted: switchGrant\(held, )/.test(line)), []);
+});
+
 test("a plugin stopped for misbehaving does not come back when its quarantine cannot be saved, and rcord says until when", async () => {
   await onDevice([CLOCK], async (device) => {
     const page = await device.newTab().visit({ navigation: "navigate" });
@@ -562,6 +612,39 @@ test("a theme whose deletion cannot be saved keeps its revocation and its instal
     await studio.deleteTheme("piege");
     await settle();
     assert.deepEqual([themesOn(disk), known(), told()], ["libre:on", [false, false], 1]);
+  });
+});
+
+test("a change that the browser refuses at the last moment always ends with an error, never with a page that waits", async () => {
+  await scene(async (page, disk) => {
+    const tab = await signedIn(page);
+    const studio = await tab.load<Studio>("themeStudio");
+    const packs = await tab.load<Packs>("mods/soundPacks");
+    const store = await tab.load<PluginStore>("plugins/pluginStore");
+    disk.seed("rcord-plugins", 1, { plugins: { keyPath: "id", rows: [plugin(CLOCK, PLUGIN_SHA)] }, archives: { keyPath: "id", rows: [] } });
+    await Promise.all([studio.loadStudio(), packs.loadPacks(), store.loadPlugins(true)]);
+    const [worn] = get(packs.packState).packs;
+    const [clock] = store.storedPlugins();
+    const image = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])], "fond.png", { type: "image/png" });
+    const changes: Record<string, () => Promise<unknown>> = {
+      "background image": () => studio.storeWallpaper(image),
+      "background image removed": () => studio.dropWallpaper(),
+      theme: () => studio.changeThemes((themes) => [...themes].reverse()),
+      "theme deleted": () => studio.deleteTheme("piege"),
+      pack: () => packs.togglePack(worn.id, false),
+      "pack deleted": () => packs.removePack(worn.id),
+      plugin: () => store.savePlugin(clock, new Uint8Array(1)),
+      permission: () => store.patchPlugin(CLOCK, { granted: [] }),
+      "plugin deleted": () => store.deletePlugin(CLOCK),
+    };
+    disk.refuseCommit = () => true;
+    for (const [name, change] of Object.entries(changes)) {
+      const ended = change().then(
+        () => "saved",
+        () => "refused",
+      );
+      assert.equal(await Promise.race([ended, turns(60).then(() => "waiting")]), "refused", name);
+    }
   });
 });
 

@@ -104,14 +104,18 @@ export function planUpdate(previous: GrantState, declared: readonly string[]): G
   return { permissions: [...declared], granted, pending: [], status: previous.status, reason: previous.reason };
 }
 
-export function acceptPending(state: GrantState): GrantState {
-  return {
-    ...state,
-    granted: [...new Set([...state.granted, ...state.pending])].filter((permission) => state.permissions.includes(permission)),
-    pending: [],
-    status: state.status === "quarantined" ? "quarantined" : "active",
-    reason: state.status === "quarantined" ? state.reason : null,
-  };
+export function acceptPending(state: GrantState, shown: readonly string[]): GrantState {
+  const granted = keptGrants([...new Set([...state.granted, ...keptGrants(state.pending, shown)])], state.permissions);
+  const pending = addedPermissions(shown, state.pending);
+  if (pending.length > 0 || state.status === "quarantined") {
+    return { ...state, granted, pending };
+  }
+  return { ...state, granted, pending, status: "active", reason: null };
+}
+
+export function switchGrant(state: GrantState, permission: string, on: boolean): string[] {
+  const others = state.granted.filter((entry) => entry !== permission);
+  return on ? keptGrants([...others, permission], state.permissions) : others;
 }
 
 const BLANK = "\\p{C}\\p{Z}\\p{White_Space}\\p{Default_Ignorable_Code_Point}\\u2800";

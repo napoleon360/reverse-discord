@@ -7,6 +7,7 @@ export { PLUGINS_FLAG_KEY };
 export const PLUGINS_REVISION_KEY = "rcord.plugins.revision";
 export const PLUGINS_MAX = 16;
 export const PLUGINS_BYTES_MAX = 64 * 1024 * 1024;
+export const PLUGIN_GONE = "Ce plugin n'est plus installé.";
 
 export type PluginSource = "rcordmod" | "js";
 
@@ -24,6 +25,8 @@ export type PluginMeta = GrantState & {
 };
 
 export type PluginsState = { loaded: boolean; error: string | null; plugins: PluginMeta[] };
+
+export type GrantChange = Partial<Pick<PluginMeta, "granted" | "pending" | "status" | "reason">>;
 
 const DB_NAME = "rcord-plugins";
 const DB_VERSION = 1;
@@ -92,6 +95,7 @@ async function withStores<T>(mode: IDBTransactionMode, run: (plugins: IDBObjectS
       transaction.onerror = () => reject(transaction.error ?? new Error(OFFLINE_STORE));
       transaction.onabort = () => reject(transaction.error ?? new Error(OFFLINE_STORE));
     });
+    done.catch(() => undefined);
     const result = await run(transaction.objectStore(PLUGINS), transaction.objectStore(ARCHIVES));
     await done;
     return result;
@@ -148,24 +152,27 @@ export function capacityIssue(plugins: readonly PluginMeta[], incoming: { id: st
   return null;
 }
 
-export async function savePlugin(meta: PluginMeta, archive: Uint8Array | null): Promise<void> {
-  await withStores("readwrite", (plugins, archives) => {
-    plugins.put(meta);
+export async function savePlugin(meta: PluginMeta, archive: Uint8Array | null, replan?: (held: PluginMeta) => GrantState): Promise<void> {
+  const saved = await withStores("readwrite", async (plugins, archives) => {
+    const held = replan === undefined ? undefined : await requestOf<PluginMeta | undefined>(plugins.get(meta.id));
+    const next: PluginMeta = replan === undefined || held === undefined ? meta : { ...meta, ...replan(held), installedAt: held.installedAt };
+    plugins.put(next);
     if (archive !== null) {
       archives.put({ id: meta.id, bytes: archive.slice().buffer });
     }
+    return next;
   });
-  publish([...get(state).plugins.filter((plugin) => plugin.id !== meta.id), meta]);
+  publish([...get(state).plugins.filter((plugin) => plugin.id !== meta.id), saved]);
 }
 
-export async function patchPlugin(id: string, patch: Partial<Pick<PluginMeta, "granted" | "pending" | "status" | "reason">>): Promise<PluginMeta | null> {
+export async function patchPlugin(id: string, change: GrantChange | ((held: PluginMeta) => GrantChange)): Promise<PluginMeta | null> {
   await loadPlugins();
   const next = await withStores("readwrite", async (plugins) => {
     const held = await requestOf<PluginMeta | undefined>(plugins.get(id));
     if (held === undefined) {
       return null;
     }
-    const patched: PluginMeta = { ...held, ...patch, updatedAt: Date.now() };
+    const patched: PluginMeta = { ...held, ...(typeof change === "function" ? change(held) : change), updatedAt: Date.now() };
     plugins.put(patched);
     return patched;
   });

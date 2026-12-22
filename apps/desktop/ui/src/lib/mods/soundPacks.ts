@@ -161,6 +161,7 @@ async function withStores<T>(
       transaction.onerror = () => reject(transaction.error ?? new Error("Écriture impossible"));
       transaction.onabort = () => reject(transaction.error ?? new Error("Écriture interrompue"));
     });
+    done.catch(() => undefined);
     const result = await run(stores);
     await done;
     return result;

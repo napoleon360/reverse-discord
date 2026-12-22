@@ -8,8 +8,8 @@
   import type { VerifiedMod } from "../../lib/mods/modFormat";
   import { bundleFiles } from "../../lib/plugins/install";
   import type { Picked } from "../../lib/plugins/install";
-  import { LEVEL_TEXT, acceptPending, addedPermissions, freshGrant, homonymOf, permissionInfo, planUpdate } from "../../lib/plugins/permissions";
-  import { capacityIssue, deletePlugin, loadPlugins, patchPlugin, pluginsState, readArchive, savePlugin, setStatus } from "../../lib/plugins/pluginStore";
+  import { LEVEL_TEXT, PAUSED_FOR_CONSENT, acceptPending, addedPermissions, freshGrant, homonymOf, permissionInfo, planUpdate } from "../../lib/plugins/permissions";
+  import { PLUGIN_GONE, capacityIssue, deletePlugin, loadPlugins, patchPlugin, pluginsState, readArchive, savePlugin, setStatus } from "../../lib/plugins/pluginStore";
   import type { PluginMeta, PluginSource } from "../../lib/plugins/pluginStore";
   import { bootPlugins, forgetCrashes, retryPlugin, syncPlugins } from "../../lib/plugins/runtime";
   import { pluginHealth } from "../../lib/plugins/surfaces";
@@ -41,6 +41,7 @@
   const activeCount = $derived(plugins.filter((plugin) => plugin.status === "active").length);
   const dialogPlugin = $derived(dialog === null ? null : (plugins.find((plugin) => plugin.id === dialog?.id) ?? null));
 
+  const UNSAVED = "Enregistrement impossible : l'espace de stockage du navigateur est peut-être plein.";
   const STATUS_TEXT: Readonly<Record<PluginMeta["status"], string>> = { active: "Actif", paused: "En pause", quarantined: "Quarantaine" };
   const STATUS_TONE: Readonly<Record<PluginMeta["status"], string>> = { active: "success", paused: "warning", quarantined: "danger" };
 
@@ -98,7 +99,9 @@
         error = `Plugin refusé : ${check.message}`;
         return;
       }
-      await prepare(check.mod, bundle.archive, bundle.source, !fresh);
+      await prepare(check.mod, bundle.archive, bundle.source, !fresh).catch(() => {
+        error = UNSAVED;
+      });
     } catch {
       error = "Le fichier n'a pas pu être lu.";
     } finally {
@@ -132,7 +135,7 @@
       return;
     }
     const plan = planUpdate(existing, mod.manifest.permissions);
-    await savePlugin(metaOf(mod, source, existing, plan), archive);
+    await savePlugin(metaOf(mod, source, existing, plan), archive, (held) => planUpdate(held, mod.manifest.permissions));
     await syncPlugins(true);
     consentError = null;
     pending = { mod, archive, source, mode: "consent", added, homonym, unverified };
@@ -172,15 +175,18 @@
         await savePlugin(metaOf(mod, source, null, freshGrant(mod.manifest.permissions)), archive);
         notice = { lead: "Plugin « ", name: mod.manifest.name, tail: " » installé et activé dans son bac à sable." };
       } else if (mode === "update") {
-        await savePlugin(metaOf(mod, source, existing, planUpdate(existing, mod.manifest.permissions)), archive);
+        await savePlugin(metaOf(mod, source, existing, planUpdate(existing, mod.manifest.permissions)), archive, (held) => planUpdate(held, mod.manifest.permissions));
         notice = { lead: "Plugin « ", name: mod.manifest.name, tail: ` » mis à jour en version ${mod.manifest.version}.` };
       } else {
-        const next = acceptPending(existing);
-        await patchPlugin(existing.id, { granted: next.granted, pending: next.pending, status: next.status, reason: next.reason });
+        const next = await patchPlugin(existing.id, (held) => acceptPending(held, mod.manifest.permissions));
+        if (next === null) {
+          consentError = PLUGIN_GONE;
+          return;
+        }
         notice =
           next.status === "active"
             ? { lead: "Nouvelles permissions accordées : « ", name: mod.manifest.name, tail: " » est réactivé." }
-            : { lead: "Nouvelles permissions accordées à « ", name: mod.manifest.name, tail: " », toujours en quarantaine." };
+            : { lead: "Nouvelles permissions accordées à « ", name: mod.manifest.name, tail: next.status === "paused" ? " », toujours en pause : une autre permission attend votre accord." : " », toujours en quarantaine." };
       }
       pending = null;
       await syncPlugins(true);
@@ -189,7 +195,7 @@
         error = REVOKED_COPY;
       }
     } catch {
-      consentError = "Enregistrement impossible : l'espace de stockage du navigateur est peut-être plein.";
+      consentError = UNSAVED;
     } finally {
       consentBusy = false;
     }
@@ -224,7 +230,7 @@
 
   function release(plugin: PluginMeta): void {
     forgetCrashes(plugin.id);
-    void act(plugin.id, () => setStatus(plugin.id, plugin.pending.length > 0 ? "paused" : "active", plugin.pending.length > 0 ? "Nouvelle permission à accepter." : null));
+    void act(plugin.id, () => patchPlugin(plugin.id, (held) => (held.pending.length > 0 ? { status: "paused", reason: PAUSED_FOR_CONSENT } : { status: "active", reason: null })));
   }
 
   async function open(plugin: PluginMeta, mode: DialogState["mode"]): Promise<void> {

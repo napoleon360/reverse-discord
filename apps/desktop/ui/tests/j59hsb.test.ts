@@ -590,13 +590,13 @@ test("an update that asks for a new permission pauses the plugin until the user 
   assert.equal(grown.status, "paused");
   assert.deepEqual(grown.pending, ["storage:local"]);
   assert.ok(!grown.granted.includes("storage:local"));
-  const accepted = acceptPending(grown);
+  const accepted = acceptPending(grown, grown.pending);
   assert.equal(accepted.status, "active");
   assert.deepEqual(accepted.pending, []);
   assert.ok(accepted.granted.includes("storage:local"));
   const quarantined = planUpdate({ ...installed, status: "quarantined", reason: "bloqué" }, ["ui:toolbar-button", "events:ui"]);
   assert.equal(quarantined.status, "quarantined", "an update never lifts a quarantine on its own");
-  assert.equal(acceptPending(quarantined).status, "quarantined");
+  assert.equal(acceptPending(quarantined, quarantined.pending).status, "quarantined");
 });
 
 test("a script and its manifest become a canonical plugin archive, other mixes are refused", async () => {

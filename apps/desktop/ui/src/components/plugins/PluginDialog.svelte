@@ -3,8 +3,8 @@
   import { focusTrap } from "../../lib/a11y";
   import { displayNow } from "../../lib/displayPrefs";
   import { localeTag } from "../../lib/format";
-  import { LEVEL_TEXT, acceptPending, permissionInfo } from "../../lib/plugins/permissions";
-  import { patchPlugin } from "../../lib/plugins/pluginStore";
+  import { LEVEL_TEXT, acceptPending, permissionInfo, switchGrant } from "../../lib/plugins/permissions";
+  import { PLUGIN_GONE, patchPlugin } from "../../lib/plugins/pluginStore";
   import type { PluginMeta } from "../../lib/plugins/pluginStore";
   import { pluginJournal } from "../../lib/plugins/surfaces";
   import Icon from "../Icon.svelte";
@@ -42,12 +42,12 @@
     }
   }
 
-  async function save(patch: Parameters<typeof patchPlugin>[1]): Promise<void> {
+  async function save(change: Parameters<typeof patchPlugin>[1]): Promise<void> {
     busy = true;
     error = null;
     try {
-      if ((await patchPlugin(plugin.id, patch)) === null) {
-        error = "Ce plugin n'est plus installé.";
+      if ((await patchPlugin(plugin.id, change)) === null) {
+        error = PLUGIN_GONE;
         return;
       }
       onchanged();
@@ -59,13 +59,12 @@
   }
 
   function grant(permission: string, on: boolean): void {
-    const granted = on ? [...new Set([...plugin.granted, permission])] : plugin.granted.filter((entry) => entry !== permission);
-    void save({ granted });
+    void save((held) => ({ granted: switchGrant(held, permission, on) }));
   }
 
   function accept(): void {
-    const next = acceptPending(plugin);
-    void save({ granted: next.granted, pending: next.pending, status: next.status, reason: next.reason });
+    const shown = plugin.pending;
+    void save((held) => acceptPending(held, shown));
   }
 
   function clearJournal(): void {

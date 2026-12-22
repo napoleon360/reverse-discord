@@ -311,7 +311,11 @@
   }
 
   async function forgetBackdrop(): Promise<void> {
-    await clearPersonalBackdrop();
+    if (!(await clearPersonalBackdrop())) {
+      backdropIssue = "Cette image n'a pas pu être effacée de cet appareil : réessayez dans un instant.";
+      return;
+    }
+    backdropIssue = null;
     personalBackdrop = null;
     if (preview !== null) {
       void startPreview();

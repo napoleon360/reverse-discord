@@ -36,7 +36,7 @@
   import { REVOKED_TWIN, installThemeMod, replacedTheme, trialStand } from "../../lib/mods/themeMods";
   import { LEVEL_TEXT, acceptPending, addedPermissions, freshGrant, homonymOf, permissionInfo, planUpdate } from "../../lib/plugins/permissions";
   import type { GrantState } from "../../lib/plugins/permissions";
-  import { capacityIssue, deletePlugin, loadPlugins, patchPlugin, savePlugin, storedPlugins } from "../../lib/plugins/pluginStore";
+  import { PLUGIN_GONE, capacityIssue, deletePlugin, loadPlugins, patchPlugin, savePlugin, storedPlugins } from "../../lib/plugins/pluginStore";
   import type { PluginMeta } from "../../lib/plugins/pluginStore";
   import { bootPlugins, syncPlugins } from "../../lib/plugins/runtime";
   import { app } from "../../lib/store";
@@ -268,7 +268,7 @@
       pluginOffer = { mod, archive, mode: "update", added: [], homonym };
       return;
     }
-    await savePlugin(pluginMeta(mod, existing, planUpdate(existing, mod.manifest.permissions)), archive);
+    await savePlugin(pluginMeta(mod, existing, planUpdate(existing, mod.manifest.permissions)), archive, (held) => planUpdate(held, mod.manifest.permissions));
     await syncPlugins(true);
     consentError = null;
     pluginOffer = { mod, archive, mode: "consent", added, homonym };
@@ -375,10 +375,10 @@
       if (mode === "install" || existing === null) {
         await savePlugin(pluginMeta(mod, null, freshGrant(mod.manifest.permissions)), archive);
       } else if (mode === "update") {
-        await savePlugin(pluginMeta(mod, existing, planUpdate(existing, mod.manifest.permissions)), archive);
-      } else {
-        const next = acceptPending(existing);
-        await patchPlugin(existing.id, { granted: next.granted, pending: next.pending, status: next.status, reason: next.reason });
+        await savePlugin(pluginMeta(mod, existing, planUpdate(existing, mod.manifest.permissions)), archive, (held) => planUpdate(held, mod.manifest.permissions));
+      } else if ((await patchPlugin(existing.id, (held) => acceptPending(held, mod.manifest.permissions))) === null) {
+        consentError = PLUGIN_GONE;
+        return;
       }
       bootPlugins();
       await syncPlugins(true);

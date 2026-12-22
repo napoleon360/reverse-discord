@@ -19,6 +19,7 @@ Chaque ligne porte une marque :
   - retrait pour contenu interdit ou violation des règles développeurs.
 - [Fiches d'application de l'annuaire](https://support-dev.discord.com/hc/en-us/articles/6378525413143-App-Directory-App-profile-pages) : contenu de la fiche produit.
 - [Utiliser les applications](https://support.discord.com/hc/en-us/articles/21334461140375-Using-Apps-on-Discord) : écran d'autorisation qui liste les accès, retrait par Paramètres › Applications autorisées › Retirer l'autorisation.
+- [OAuth2](https://docs.discord.com/developers/topics/oauth2) : l'écran d'autorisation ne peut être sauté que si la personne a déjà accordé « the requested scopes » ; une portée nouvelle le ramène donc.
 - [Signaler une application à Discord](https://discord.com/safety/reporting-applications-to-discord) : « Report App » depuis le menu ⋯ de la fiche ou depuis Applications autorisées ; motif de violation des règles.
 
 ## 1. Catalogue
@@ -51,7 +52,7 @@ Chaque ligne porte une marque :
 | # | Référence Discord | rcord | Marque |
 | --- | --- | --- | --- |
 | 3.1 | « Ajouter l'application » puis autorisation | « Installer » enchaîne plusieurs étapes : téléchargement, double contrôle SHA-256 (en-tête et octets), revalidation complète par rcord, comparaison de l'identifiant et de la classe avec la fiche, puis la fenêtre de consentement de J59-HS-a ou de J59-HS-b | identique, durci |
-| 3.2 | Nouvelle portée = nouvelle autorisation | une mise à jour de plugin qui ajoute une permission met le plugin en pause jusqu'à l'accord | identique |
+| 3.2 | Nouvelle portée = nouvelle autorisation | une mise à jour de plugin qui ajoute une permission met le plugin en pause jusqu'à l'accord | adapté à rcord : accord demandé pour toute permission nouvelle, comme pour une portée nouvelle ; en plus, le plugin est en pause jusqu'à la réponse |
 | 3.3 | Mise à jour automatique côté développeur | « Mettre à jour en x.y.z » sur la fiche et « Mise à jour disponible » dans « Vos mods installés » | adapté à rcord : l'utilisateur décide, rien n'est mis à jour sans lui |
 | 3.4 | Retirer l'autorisation | « Désinstaller » en deux temps ; la suppression locale d'un thème, d'un pack ou d'un plugin libère aussi l'installation côté serveur | identique |
 | 3.5 | Applications liées au compte | « Installés sur vos autres appareils » : mods de votre compte absents de cet appareil | adapté à rcord : un mod vit sur chaque appareil et non sur le compte, la liste montre donc seulement ce qui manque à cet appareil-ci |

@@ -126,7 +126,7 @@ async function writeItem(value: WallpaperRecord): Promise<void> {
       const transaction = db.transaction(STORE, "readwrite");
       transaction.objectStore(STORE).put(value);
       transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error ?? new Error("Écriture impossible"));
+      transaction.onabort = () => reject(transaction.error ?? new Error("Écriture interrompue"));
     });
   } finally {
     db.close();
@@ -140,7 +140,7 @@ async function deleteItem(id: string): Promise<void> {
       const transaction = db.transaction(STORE, "readwrite");
       transaction.objectStore(STORE).delete(id);
       transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error ?? new Error("Suppression impossible"));
+      transaction.onabort = () => reject(transaction.error ?? new Error("Suppression interrompue"));
     });
   } finally {
     db.close();

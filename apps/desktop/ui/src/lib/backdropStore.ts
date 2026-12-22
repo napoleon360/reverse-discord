@@ -40,7 +40,13 @@ async function withStore<T>(mode: IDBTransactionMode, act: (store: IDBObjectStor
     return null;
   }
   try {
-    return await request(act(database.transaction(STORE, mode).objectStore(STORE)));
+    const transaction = database.transaction(STORE, mode);
+    const ended = new Promise<void>((resolve, reject) => {
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error ?? new Error("indexeddb"));
+    });
+    const [result] = await Promise.all([request(act(transaction.objectStore(STORE))), ended]);
+    return result;
   } catch {
     return null;
   } finally {
