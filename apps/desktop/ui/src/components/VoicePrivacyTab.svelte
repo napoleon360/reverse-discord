@@ -107,7 +107,7 @@
   <p class="help">{encryption.detail}</p>
 </section>
 
-<section class="block" aria-labelledby="privacy-prints-title">
+<section class="block" aria-labelledby="privacy-prints-title" data-rcord-protected="voice-code">
   <h3 id="privacy-prints-title">Empreintes de vérification</h3>
   {#if prints.length === 0}
     <p class="help" data-testid="privacy-prints-empty">

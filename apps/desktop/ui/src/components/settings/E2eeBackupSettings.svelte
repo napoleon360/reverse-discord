@@ -217,7 +217,7 @@
   }
 </script>
 
-<div class="pane" data-testid="settings-panel-encryption">
+<div class="pane" data-testid="settings-panel-encryption" data-rcord-protected="encryption">
   <fieldset class="ui-section">
     <legend>Clé de cet appareil</legend>
     <p class="status" data-testid="e2ee-backup-status" data-status={status}>
