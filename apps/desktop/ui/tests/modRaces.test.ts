@@ -501,6 +501,30 @@ test("the trial of a theme never outlives the page that offers it, whenever that
   });
 });
 
+test("a theme whose deletion cannot be saved keeps its revocation and its installation, which leave once it is deleted", async () => {
+  await scene(async (page, disk) => {
+    const tab = await signedIn(page);
+    const studio = await tab.load<Studio>("themeStudio");
+    tab.registry.recordInstalled({ modId: "42", manifestId: "test.piege", kind: "theme", localId: "piege", versionId: "1", version: "1.0.0", sha256: THEME_SHA, name: "Piège", installedAt: 1 });
+    tab.panels.relayDispatch("MOD_REVOKED", { ...revokedEvent("theme", THEME_SHA), sha256: [] });
+    await settle();
+    const known = (): boolean[] => {
+      const registry = tab.registry.currentRegistry();
+      return [tab.registry.blockedFor(registry, "theme", "piege") !== null, tab.registry.installedFor(registry, "42") !== null];
+    };
+    const told = (): number => tab.calls.filter((call) => call.path === "/marketplace/mods/42/install").length;
+    assert.deepEqual([themesOn(disk), known(), told()], ["libre:on piege:off", [true, true], 0]);
+    disk.refusePut = () => true;
+    await assert.rejects(studio.deleteTheme("piege"));
+    await settle();
+    assert.deepEqual([themesOn(disk), known(), told()], ["libre:on piege:off", [true, true], 0]);
+    disk.refusePut = null;
+    await studio.deleteTheme("piege");
+    await settle();
+    assert.deepEqual([themesOn(disk), known(), told()], ["libre:on", [false, false], 1]);
+  });
+});
+
 test("a theme revoked between its download and its trial is never tried", async () => {
   await scene(async (page, disk) => {
     const tab = await signedIn(page);

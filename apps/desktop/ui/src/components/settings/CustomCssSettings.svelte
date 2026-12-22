@@ -10,7 +10,6 @@
     cssBytes,
     guidedActive,
     moveTheme,
-    removeTheme,
     renameTheme,
     replaceThemeCss,
     sanitizeUserCss,
@@ -25,7 +24,7 @@
   import { checkBeforeImport, checkMods, guardView, holdNotice, watchMods } from "../../lib/mods/guardWatch";
   import { reloadPacks } from "../../lib/mods/packLink";
   import { MODS_TABS, modsTab, offerPublication } from "../../lib/mods/modsTab";
-  import { blockedFor, forgetLocalInstall, marketRegistry } from "../../lib/mods/marketRegistry";
+  import { blockedFor, marketRegistry } from "../../lib/mods/marketRegistry";
   import type { ModsTab } from "../../lib/mods/modsTab";
   import type { VerifiedMod } from "../../lib/mods/modFormat";
   import type { PackDraft, SoundAnalysis } from "../../lib/mods/soundPacks";
@@ -33,6 +32,7 @@
   import { app } from "../../lib/store";
   import {
     changeThemes,
+    deleteTheme,
     dropWallpaper,
     exportTheme,
     loadStudio,
@@ -415,12 +415,14 @@
     editingId = null;
   }
 
-  function remove(theme: UserTheme): void {
+  async function remove(theme: UserTheme): Promise<void> {
     if (editingId === theme.id) {
       editingId = null;
     }
-    void edit((list) => removeTheme(list, theme.id));
-    forgetLocalInstall("theme", theme.id);
+    importError = await deleteTheme(theme.id).then(
+      () => null,
+      () => SAVE_FAILED,
+    );
   }
 
   async function pickWallpaper(event: Event): Promise<void> {
@@ -431,8 +433,15 @@
       return;
     }
     wallpaperBusy = true;
-    wallpaperError = await storeWallpaper(file);
+    wallpaperError = await storeWallpaper(file).catch(() => SAVE_FAILED);
     wallpaperBusy = false;
+  }
+
+  async function removeWallpaper(): Promise<void> {
+    wallpaperError = await dropWallpaper().then(
+      () => null,
+      () => SAVE_FAILED,
+    );
   }
 </script>
 
@@ -615,7 +624,7 @@
       </label>
       {#if $studio.wallpaperName !== null}
         <span class="ui-hint" data-testid="wallpaper-name">{$studio.wallpaperName}</span>
-        <button type="button" class="button-ghost" data-testid="wallpaper-remove" onclick={() => void dropWallpaper()}>Retirer</button>
+        <button type="button" class="button-ghost" data-testid="wallpaper-remove" onclick={() => void removeWallpaper()}>Retirer</button>
       {/if}
     </div>
     <p class="ui-hint">
@@ -695,7 +704,7 @@
             <button type="button" class="button-ghost ui-compact" data-testid="theme-publish" onclick={() => void publishTheme(theme)}>
               Publier sur le Marketplace
             </button>
-            <button type="button" class="button-ghost ui-compact danger" onclick={() => remove(theme)}>Supprimer</button>
+            <button type="button" class="button-ghost ui-compact danger" onclick={() => void remove(theme)}>Supprimer</button>
           </li>
         {/each}
       </ul>

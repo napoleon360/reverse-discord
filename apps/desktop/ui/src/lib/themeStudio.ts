@@ -6,12 +6,13 @@ import {
   guidedActive,
   guidedCss,
   normalizeGuided,
+  removeTheme,
   sniffWallpaper,
   wallpaperIssue,
 } from "./customTheme";
 import type { GuidedTheme, ThemeOutcome, UserTheme } from "./customTheme";
 import { saveBlob } from "./download";
-import { heldRevoked, revokedHash, wearsRevoked } from "./mods/marketRegistry";
+import { forgetLocalInstall, heldRevoked, revokedHash, wearsRevoked } from "./mods/marketRegistry";
 import type { WornMod } from "./mods/marketRegistry";
 import type { VerifiedMod } from "./mods/modFormat";
 import {
@@ -282,6 +283,11 @@ export async function changeThemes(change: ThemeChange): Promise<string | null> 
   changes += 1;
   wear({ themes: outcome.themes, guided: readGuided(), loaded: true });
   return null;
+}
+
+export async function deleteTheme(id: string): Promise<void> {
+  await changeThemes((themes) => removeTheme(themes, id));
+  forgetLocalInstall("theme", id);
 }
 
 export async function dropRevoked(): Promise<void> {

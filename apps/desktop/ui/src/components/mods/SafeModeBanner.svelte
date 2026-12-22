@@ -1,14 +1,14 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { uiIntent } from "../../lib/contextMenu";
-  import { removeTheme } from "../../lib/customTheme";
   import { orderedPacks } from "../../lib/mods/packStack";
+  import { forgetLocalInstall } from "../../lib/mods/marketRegistry";
   import { modsTab } from "../../lib/mods/modsTab";
   import { loadPacks, packState, removePack } from "../../lib/mods/soundPacks";
   import { reloadPacks } from "../../lib/mods/packLink";
   import { deletePlugin, loadPlugins, pluginsState } from "../../lib/plugins/pluginStore";
   import { app } from "../../lib/store";
-  import { changeThemes, loadStudio, resumeCustomCss, studio } from "../../lib/themeStudio";
+  import { deleteTheme, loadStudio, resumeCustomCss, studio } from "../../lib/themeStudio";
   import Icon from "../Icon.svelte";
 
   const COLLAPSED_KEY = "rcord.safeBanner.collapsed";
@@ -66,11 +66,13 @@
     error = null;
     try {
       if (mod.kind === "theme") {
-        await changeThemes((themes) => removeTheme(themes, mod.id));
+        await deleteTheme(mod.id);
       } else if (mod.kind === "plugin") {
         await deletePlugin(mod.id);
+        forgetLocalInstall("plugin", mod.id);
       } else {
         await removePack(mod.id);
+        forgetLocalInstall("soundpack", mod.id);
       }
       confirmKey = null;
     } catch {
