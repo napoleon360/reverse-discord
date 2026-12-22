@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { before, test } from "node:test";
 import { sensitiveScreenShown } from "../src/lib/protectedScreen.ts";
 import { installPage } from "./support/dom.ts";
@@ -233,13 +234,31 @@ test("among the settings, only the account, the devices and the encryption keep 
 });
 
 test("on a phone, the list of settings keeps the theme and the page behind it does not count", async () => {
+  const seen = (page: MarkupNode) => [page.one("account-panel").getAttribute("data-pane"), page.one("settings-sidebar").getAttribute("hidden") !== null, themeStops(page)];
+  const opened = { path: "AccountSettings", props: { onclose: nothing, initialTab: "encryption" } };
+  assert.deepEqual(seen(await render(opened)), ["page", false, true], "a wide window shows the list next to the page");
   onPhone(true);
   try {
-    const list = await render({ path: "AccountSettings", props: { onclose: nothing } });
-    assert.deepEqual([list.one("account-panel").getAttribute("data-pane"), themeStops(list)], ["list", false]);
-    const opened = await render({ path: "AccountSettings", props: { onclose: nothing, initialTab: "encryption" } });
-    assert.deepEqual([opened.one("account-panel").getAttribute("data-pane"), themeStops(opened)], ["page", true]);
+    assert.deepEqual(seen(await render({ path: "AccountSettings", props: { onclose: nothing } })), ["list", false, false]);
+    assert.deepEqual(seen(await render(opened)), ["page", true, true]);
   } finally {
     onPhone(false);
   }
+});
+
+test("what is marked hidden is never drawn, whatever display its own class asks for", () => {
+  const sheets = [readFileSync(new URL("../src/theme.css", import.meta.url), "utf8"), ...COMPONENTS.map((entry) => entry.source)];
+  const forced = sheets.flatMap((source) => [...source.matchAll(/([^{}]+)\{[^{}]*display:\s*([\w-]+)\s*!important/g)].map((rule) => `${rule[1].trim()} { ${rule[2]} }`));
+  assert.deepEqual(forced, ["[hidden] { none }"]);
+});
+
+test("on a labelled screen, no word takes the colour of a filled danger button, too dark to be read on a panel", () => {
+  const dim = COMPONENTS.filter(({ file, source }) => file in LABELS && /[\s;{]color:\s*var\(--(?:rcord-)?danger\b/.test(source));
+  assert.deepEqual(dim.map(({ file }) => file), []);
+});
+
+test("an empty private conversation can be reached with the keyboard when its text overflows", () => {
+  const conversation = COMPONENTS.find(({ file }) => file === "components/DmConversation.svelte")?.source ?? "";
+  assert.match(conversation, /const empty = \$derived\(\$app\.dmMessages\.length === 0\);/);
+  assert.match(conversation, /const list = viewport;\s+if \(list === null \|\| !empty\) \{\s+return;\s+\}\s+list\.tabIndex = 0;\s+return \(\) => list\.removeAttribute\("tabindex"\);/);
 });

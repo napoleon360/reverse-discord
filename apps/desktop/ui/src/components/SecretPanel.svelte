@@ -496,7 +496,7 @@
     min-width: 220px;
   }
   .danger {
-    color: var(--rcord-danger, #ef4444);
+    color: var(--rcord-text-danger);
   }
   .notice {
     margin: 0;

@@ -231,6 +231,7 @@
   });
 
   let viewport = $state<HTMLDivElement | null>(null);
+  const empty = $derived($app.dmMessages.length === 0);
   let loadingOlder = $state(false);
   let loadingNewer = $state(false);
   let atBottom = $state(false);
@@ -366,6 +367,15 @@
       changes.disconnect();
       growth.disconnect();
     };
+  });
+
+  $effect(() => {
+    const list = viewport;
+    if (list === null || !empty) {
+      return;
+    }
+    list.tabIndex = 0;
+    return () => list.removeAttribute("tabindex");
   });
 
   async function loadOlder(): Promise<void> {
