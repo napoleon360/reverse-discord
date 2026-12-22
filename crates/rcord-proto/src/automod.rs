@@ -490,7 +490,7 @@ fn words(content: &str) -> Vec<String> {
 
 pub fn keyword_hit(keywords: &[String], content: &str) -> Option<String> {
     keyword_in(keywords, content).or_else(|| {
-        let drawn = content.replace(['\u{2028}', '\u{2029}'], "");
+        let drawn = content.replace(['\u{C}', '\r', '\u{2028}', '\u{2029}'], "");
         (drawn.len() < content.len())
             .then(|| keyword_in(keywords, &drawn))
             .flatten()
@@ -747,6 +747,8 @@ mod tests {
             "arn\u{1D}aque",
             "arn\u{2028}aque",
             "arn\u{2029}a\u{0}que",
+            "arn\u{C}aque",
+            "arn\raque",
             "\u{0430}rn\u{0430}qu\u{0435}",
         ] {
             assert_eq!(
@@ -768,6 +770,7 @@ mod tests {
             "a line separator still ends a word"
         );
         assert_eq!(keyword_hit(&keywords, "arn\naque, arn aque"), None);
+        assert_eq!(keyword_hit(&keywords, "arn\r\naque, arn\taque"), None);
     }
 
     #[test]

@@ -1717,6 +1717,17 @@ async fn automod_reads_forwarded_text_and_thread_names() {
         40034,
         "the forwarded text is screened: {body}"
     );
+    for split in ["arn\u{C}aque", "arn\raque"] {
+        let (status, body) = server
+            .post(
+                &format!("/channels/{target}/messages"),
+                &bob,
+                json!({ "content": split }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{split:?}: {body}");
+        assert_eq!(code_of(&body), 40034, "{split:?}: {body}");
+    }
     let clean = server.say(&bob, target, "bonjour à tous").await;
     let (status, body) = server
         .post(
