@@ -16,7 +16,7 @@ import { revocationReason } from "../mods/marketText";
 import { MOD_ERROR_TEXT, soundLimits, verifyArchive } from "../mods/modFormat";
 import type { VerifiedMod, VerifiedSound } from "../mods/modFormat";
 import { modsTab } from "../mods/modsTab";
-import { pluginCssValid, setPluginCss, themeCssBytes } from "../safeMode";
+import { SHOWN_ZONE, pluginCssValid, sensitiveScreenShown, setPluginCss, themeCssBytes } from "../safeMode";
 import { richOf } from "../sharedActions";
 import { app } from "../store";
 import { pushToast } from "../toasts";
@@ -413,12 +413,7 @@ function applyPluginCss(host: Host, css: string): string | null {
 }
 
 function protectedZoneShown(): boolean {
-  for (const zone of document.querySelectorAll("[data-rcord-protected]")) {
-    if (zone.getClientRects().length > 0) {
-      return true;
-    }
-  }
-  return false;
+  return sensitiveScreenShown() || document.querySelector(SHOWN_ZONE) !== null;
 }
 
 function kvRead(host: Host): Record<string, string> {

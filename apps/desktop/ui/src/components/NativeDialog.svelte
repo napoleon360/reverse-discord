@@ -67,7 +67,7 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="ui-overlay">
+<div class="ui-overlay" data-rcord-protected={dialog.kind === "password" ? "generated-password" : undefined}>
   <button type="button" class="ui-backdrop" aria-label={`Fermer : ${title}`} onclick={onclose}></button>
   <div
     class="ui-dialog panel"

@@ -20,10 +20,13 @@
 
   let { title, label, testid, section, wide = false, landing = true, onclose, sidebar, children }: Props = $props();
 
+  const PHONE_QUERY = "(max-width: 767px)";
+
   let body = $state<HTMLDivElement | null>(null);
   let back = $state<HTMLButtonElement | null>(null);
   let navigation = $state<HTMLElement | null>(null);
   let pane = $state<"list" | "page">(untrack(() => (landing ? "list" : "page")));
+  let phone = $state(typeof matchMedia === "function" && matchMedia(PHONE_QUERY).matches);
   let lastSection = untrack(() => section);
 
   function showPage(): void {
@@ -58,6 +61,16 @@
   }
 
   $effect(() => {
+    const query = matchMedia(PHONE_QUERY);
+    const follow = (): void => {
+      phone = query.matches;
+    };
+    follow();
+    query.addEventListener("change", follow);
+    return () => query.removeEventListener("change", follow);
+  });
+
+  $effect(() => {
     if (section !== lastSection) {
       lastSection = section;
       pane = "page";
@@ -87,11 +100,10 @@
   data-testid={testid}
   data-section={section}
   data-pane={pane}
-  class:on-list={pane === "list"}
   style:--column={wide ? "960px" : "740px"}
   use:focusTrap
 >
-  <nav class="sidebar" aria-label={`Sections : ${label}`} data-testid="settings-sidebar" bind:this={navigation} use:watchPicks>
+  <nav class="sidebar" hidden={phone && pane === "page"} aria-label={`Sections : ${label}`} data-testid="settings-sidebar" bind:this={navigation} use:watchPicks>
     <div class="list-head">
       <h2>{label}</h2>
       <button
@@ -108,7 +120,7 @@
       {@render sidebar()}
     </div>
   </nav>
-  <div class="content">
+  <div class="content" hidden={phone && pane === "list"}>
     <header class="topbar" data-testid="settings-topbar">
       <div class="topbar-inner">
         <button
@@ -300,10 +312,6 @@
     .sidebar {
       flex-direction: column;
       justify-content: flex-start;
-    }
-    .shell:not(.on-list) .sidebar,
-    .shell.on-list .content {
-      display: none;
     }
     .list-head {
       display: flex;

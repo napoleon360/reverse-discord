@@ -193,6 +193,7 @@ export function installPage(origin = "https://rcord.test/"): FakePage {
     getElementById: (id: string) => documentElement.byId(id),
     querySelector: () => null,
     querySelectorAll: () => [],
+    getElementsByTagName: () => [],
   }) as unknown as FakePage["document"];
   define("window", window);
   define("document", document);

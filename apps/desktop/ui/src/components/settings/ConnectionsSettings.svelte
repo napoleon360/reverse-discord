@@ -455,7 +455,7 @@
           <input
             id={`${uid}-code`}
             class="ui-field claim-field"
-            autocomplete="off"
+            autocomplete="one-time-code"
             autocapitalize="characters"
             spellcheck="false"
             maxlength={40}

@@ -9,6 +9,7 @@
 
 <section
   class="mls"
+  data-rcord-protected="voice-mls"
   aria-label="Groupe MLS du salon vocal"
   data-testid="voice-mls"
   data-phase={view.phase}

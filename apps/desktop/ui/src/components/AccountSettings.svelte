@@ -216,8 +216,8 @@
   <p class="ui-alert danger" role="alert">{labels.failed}</p>
 {/snippet}
 
-{#snippet loading()}
-  <p class="ui-hint">{labels.loading}</p>
+{#snippet loading(screen?: string)}
+  <p class="ui-hint" data-rcord-protected={screen}>{labels.loading}</p>
 {/snippet}
 
 <SettingsShell title={title} label={labels.title} testid="account-panel" section={shown} landing={initialTab === "account"} {onclose}>
@@ -448,7 +448,7 @@
   {:else if shown === "devices"}
     <div class="pane" data-testid="settings-panel-devices">
       {#await loadQrApproval()}
-        {@render loading()}
+        {@render loading("qr-code")}
       {:then loaded}
         <loaded.default />
       {:catch}
@@ -458,7 +458,7 @@
     </div>
   {:else if shown === "encryption"}
     {#await loadEncryption()}
-      {@render loading()}
+      {@render loading("encryption")}
     {:then loaded}
       <loaded.default />
     {:catch}

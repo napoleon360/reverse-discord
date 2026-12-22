@@ -32,6 +32,7 @@ export class Device {
   readonly disk = new FakeDisk();
   readonly local = new FakeStorage();
   browser: Browser = "chrome";
+  granted: readonly string[] = [];
   locks: FakeLocks | null = new FakeLocks();
 
   async install(...ids: string[]): Promise<this> {
@@ -39,8 +40,8 @@ export class Device {
     const archives: Record<string, unknown>[] = [];
     for (const [index, id] of ids.entries()) {
       const name = `${id.slice(id.indexOf(".") + 1, id.indexOf(".") + 2).toUpperCase()}${id.slice(id.indexOf(".") + 2)}`;
-      const { bytes, sha256 } = await archiveOf(id, name, "1.0.0");
-      plugins.push({ id, name, version: "1.0.0", author: "Test", description: "", sha256, size: bytes.byteLength, source: "rcordmod", installedAt: index + 1, updatedAt: 1, permissions: [], granted: [], pending: [], status: "active", reason: null });
+      const { bytes, sha256 } = await archiveOf(id, name, "1.0.0", this.granted);
+      plugins.push({ id, name, version: "1.0.0", author: "Test", description: "", sha256, size: bytes.byteLength, source: "rcordmod", installedAt: index + 1, updatedAt: 1, permissions: this.granted, granted: this.granted, pending: [], status: "active", reason: null });
       archives.push({ id, bytes });
     }
     this.disk.seed("rcord-plugins", 1, { plugins: { keyPath: "id", rows: plugins }, archives: { keyPath: "id", rows: archives } });
@@ -56,9 +57,9 @@ export class Device {
   }
 }
 
-export async function archiveOf(id: string, name: string, version: string): Promise<{ bytes: ArrayBuffer; sha256: string }> {
+export async function archiveOf(id: string, name: string, version: string, permissions: readonly string[] = []): Promise<{ bytes: ArrayBuffer; sha256: string }> {
   const code = new TextEncoder().encode("rcord.version;");
-  const archive = await buildArchive({ id, name, version, author: "Test", description: "Essai", class: "plugin", permissions: [], main: "main.js" }, [{ path: "main.js", bytes: code }]);
+  const archive = await buildArchive({ id, name, version, author: "Test", description: "Essai", class: "plugin", permissions: [...permissions], main: "main.js" }, [{ path: "main.js", bytes: code }]);
   return { bytes: archive.slice().buffer as ArrayBuffer, sha256: await sha256Hex(archive) };
 }
 
@@ -202,12 +203,14 @@ export class PluginPage {
   }
 }
 
-export async function onDevice(ids: string[], run: (device: Device) => Promise<void>, browser: Browser = "chrome"): Promise<void> {
+export async function onDevice(ids: string[], run: (device: Device) => Promise<void>, browser: Browser = "chrome", granted: readonly string[] = []): Promise<void> {
   const performanceBefore = performance;
   mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: START });
   try {
-    const device = await new Device().install(...ids);
+    const device = new Device();
+    device.granted = granted;
     device.browser = browser;
+    await device.install(...ids);
     await run(device);
   } finally {
     define("performance", performanceBefore);

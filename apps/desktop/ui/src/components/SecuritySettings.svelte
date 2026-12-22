@@ -371,7 +371,7 @@
     {/if}
 
     {#if backupCodes !== null}
-      <div class="backup" data-testid="totp-backup">
+      <div class="backup" data-rcord-protected="backup-codes" data-testid="totp-backup">
         {#if backupOrigin === "renewed"}
           <p class="ui-alert success" role="status" data-testid="totp-backup-renewed">
             Nouveaux codes de secours générés : les anciens ne fonctionnent plus.
@@ -429,7 +429,7 @@
             Scannez ce QR code avec votre application d'authentification, ou saisissez la clé à la
             main, puis indiquez le code à {TOTP_DIGITS} chiffres affiché.
           </p>
-          <div class="enroll">
+          <div class="enroll" data-rcord-protected="totp-key">
             {#if qr}
               <svg
                 class="qr"

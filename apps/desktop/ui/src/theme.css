@@ -682,6 +682,10 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--rcord-scrollbar-thumb) transparent;

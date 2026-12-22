@@ -286,8 +286,8 @@ test("protected zones and the reserved z-index range are refused by the sanitize
   for (const css of ["* { display: none !important; }", "dialog { opacity: 0 }", ".x { z-index: 1999999999 }", ".x { z-index: var(--z-modal) }"]) {
     assert.equal(sanitizeUserCss(css).issues.length, 0, css);
   }
+  assert.match(source("src/lib/protectedScreen.ts"), /const ZONE_SELECTOR = "\[data-rcord-protected\]";/);
   const safe = source("src/lib/safeMode.ts");
-  assert.match(safe, /const ZONE_SELECTOR = "\[data-rcord-protected\]";/);
   assert.match(safe, /function compromised\(before: ZoneLook, after: ZoneLook, reach: number\): boolean \{/, "a sheet that passes the sanitizer but hides or covers a zone is caught at runtime");
   assert.match(safe, /removeProperty\("pointer-events"\)/, "a click-through overlay is measured with the sheet's pointer-events removed");
   assert.match(safe, /reach < before\.hits/, "losing any of the five sampled points of a zone suspends the sheet");

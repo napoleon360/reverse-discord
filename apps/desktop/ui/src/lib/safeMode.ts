@@ -10,20 +10,18 @@ import {
 } from "./cssBoot";
 import { watchMods } from "./mods/guardWatch";
 import { ZONE_ANCESTOR, pinHost } from "./pinnedHost";
+import { SHOWN_ZONE, TRIAL_SELECTOR, ZONE_SELECTOR, sensitiveScreenShown } from "./protectedScreen";
 
-export { COMPILED_CSS_KEY, SAFE_MODE_EVENT, SAFE_MODE_KEY, WALLPAPER_FLAG_KEY, ZONE_ANCESTOR };
+export { COMPILED_CSS_KEY, SAFE_MODE_EVENT, SAFE_MODE_KEY, SHOWN_ZONE, WALLPAPER_FLAG_KEY, ZONE_ANCESTOR, sensitiveScreenShown };
 export const GUARD_TAG = "rcord-safe-guard";
 export const RESERVED_Z_INDEX = 2_000_000_000;
 export const THEME_MODS_KEY = "rcord.customCss.mods";
 export const NO_THEME_MOD = "0";
 
-const ZONE_SELECTOR = "[data-rcord-protected]";
-const TRIAL_SELECTOR = '[data-rcord-protected="market-trial"]';
-const SCREEN_SELECTOR = `${ZONE_SELECTOR}:not(${TRIAL_SELECTOR})`;
 const LOGIN_SELECTOR = '[data-rcord-protected="login"]';
 const SECRET_SELECTOR = '[data-rcord-protected="secret"]';
 const PROTECTED_TEXT = /rcord-protected|rcord-safe-guard/i;
-export const ZONE_FENCE = `:where(:not([data-rcord-protected], [data-rcord-protected] *, [${ZONE_ANCESTOR}]))`;
+export const ZONE_FENCE = `:where(:not([data-rcord-protected], [data-rcord-protected] *, [${ZONE_ANCESTOR}]):not([hidden], [hidden] *))`;
 export const THEME_KEYFRAMES_PREFIX = "rcord-theme-";
 export const APP_FONT_FAMILIES: ReadonlySet<string> = new Set([
   "-apple-system",
@@ -351,7 +349,7 @@ export function markZoneAncestors(zones: Iterable<ZoneNode>, marked: ReadonlySet
 }
 
 function syncZoneAncestors(on: boolean): void {
-  const zones = on ? Array.from(document.querySelectorAll<HTMLElement>(ZONE_SELECTOR)) : [];
+  const zones = on ? Array.from(document.querySelectorAll<HTMLElement>(SHOWN_ZONE)) : [];
   zoneAncestors = markZoneAncestors(zones, zoneAncestors) as Set<Element>;
 }
 
@@ -521,7 +519,7 @@ function sheetWorn(): boolean {
 }
 
 function syncSheet(): void {
-  const paused = document.querySelector(SCREEN_SELECTOR) !== null;
+  const paused = sensitiveScreenShown();
   const wanted = sheet !== null && suspended === null && !paused;
   if (wanted === sheetWorn()) {
     return;
@@ -611,7 +609,7 @@ function watchZones(on: boolean): void {
     return;
   }
   zoneObserver = new MutationObserver(onZoneMutation);
-  zoneObserver.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "open", "hidden", "data-rcord-protected"] });
+  zoneObserver.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "open", "hidden", "type", "autocomplete", "data-rcord-protected"] });
   syncZoneAncestors(true);
   zoneTick = setInterval(onTick, TICK_MS);
   window.addEventListener("resize", checkProtectedZones);

@@ -85,7 +85,7 @@
 
 <svelte:window onkeydowncapture={onKey} />
 
-<div class="ui-overlay link-layer">
+<div class="ui-overlay link-layer" data-rcord-protected={link.kind === "reset" ? "password-reset" : undefined}>
   <button type="button" class="ui-backdrop" aria-label="Fermer" tabindex="-1" onclick={onclose}></button>
   <div
     class="ui-dialog link"

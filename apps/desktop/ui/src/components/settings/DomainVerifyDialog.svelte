@@ -150,7 +150,7 @@
           </button>
         </form>
       {:else}
-        <div class="steps" data-testid="domain-challenge">
+        <div class="steps" data-rcord-protected="domain-token" data-testid="domain-challenge">
           <p class="text">
             Publiez <strong>une</strong> des deux preuves ci-dessous pour <strong>{challenge.domain}</strong>, puis
             cliquez sur Vérifier. Gardez-la en place : l'actualisation la relira.

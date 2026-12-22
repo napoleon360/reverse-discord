@@ -1130,7 +1130,7 @@
         </ul>
       </section>
 
-      <section aria-labelledby="admin-users-title">
+      <section aria-labelledby="admin-users-title" data-rcord-protected="admin-accounts">
         <h3 id="admin-users-title">Comptes</h3>
         <form class="inline" role="search" aria-label="Rechercher un compte" onsubmit={submitSearch}>
           <label class="ui-form-label">

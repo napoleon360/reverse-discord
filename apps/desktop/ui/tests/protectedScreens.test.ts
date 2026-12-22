@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { FakeElement, installPage } from "./support/dom.ts";
 import type { FakePage } from "./support/dom.ts";
+import { selectorTest } from "./support/markup.ts";
 import { moduleOf } from "./support/modules.ts";
 
 type SafeMode = typeof import("../src/lib/safeMode.ts");
@@ -26,13 +27,26 @@ class FakeKeyframes {
   }
 }
 
-class Zone extends FakeElement {
+class Placed extends FakeElement {
   readonly parentElement: FakeElement;
 
-  constructor(name: string, parent: FakeElement) {
-    super("section");
+  constructor(tag: string, parent: FakeElement, attributes: Record<string, string>) {
+    super(tag);
     this.parentElement = parent;
-    this.setAttribute("data-rcord-protected", name);
+    this.parent = parent;
+    for (const [name, value] of Object.entries(attributes)) {
+      this.setAttribute(name, value);
+    }
+  }
+
+  matches(selector: string): boolean {
+    return selectorTest(selector)(this);
+  }
+}
+
+class Zone extends Placed {
+  constructor(name: string, parent: FakeElement) {
+    super("section", parent, { "data-rcord-protected": name });
   }
 
   get name(): string {
@@ -48,12 +62,6 @@ class Zone extends FakeElement {
   }
 }
 
-function matches(selector: string, zone: Zone): boolean {
-  const parts = /^\[data-rcord-protected(?:="([^"]+)")?\](?::not\(\[data-rcord-protected="([^"]+)"\]\))?$/.exec(selector);
-  assert.ok(parts, `unknown selector ${selector}`);
-  return (parts[1] === undefined || parts[1] === zone.name) && parts[2] !== zone.name;
-}
-
 let pages = 0;
 
 class Screen {
@@ -63,9 +71,10 @@ class Screen {
   readonly id: string;
   running: (FakeTransition | FakeKeyframes)[] = [];
   zones: Zone[] = [];
+  fields: Placed[] = [];
   target: unknown = null;
   safe!: SafeMode;
-  private observers = new Set<() => void>();
+  private observers = new Map<() => void, readonly string[]>();
 
   constructor(page: FakePage) {
     pages += 1;
@@ -83,8 +92,8 @@ class Screen {
         constructor(run: () => void) {
           this.run = run;
         }
-        observe(): void {
-          observers.add(this.run);
+        observe(_: unknown, options: { attributeFilter?: string[] }): void {
+          observers.set(this.run, options.attributeFilter ?? []);
         }
         disconnect(): void {
           observers.delete(this.run);
@@ -95,8 +104,9 @@ class Screen {
     Object.assign(page.window, { innerWidth: 100, innerHeight: 100 });
     Object.assign(page.document.documentElement, { parentElement: null });
     Object.assign(page.document, {
-      querySelector: (selector: string) => this.zones.find((zone) => matches(selector, zone)) ?? null,
-      querySelectorAll: (selector: string) => this.zones.filter((zone) => matches(selector, zone)),
+      querySelector: (selector: string) => this.placed().find((node) => node.matches(selector)) ?? null,
+      querySelectorAll: (selector: string) => this.placed().filter((node) => node.matches(selector)),
+      getElementsByTagName: (tag: string) => this.placed().filter((node) => node.tag === tag),
       elementFromPoint: () => this.target ?? this.zones[0] ?? null,
       getAnimations: () => {
         this.flushes.push({ sheets: this.sheets().length, opacity: page.document.documentElement.style.getPropertyValue("opacity") });
@@ -134,10 +144,41 @@ class Screen {
     return motion;
   }
 
-  mutate(): void {
-    for (const run of [...this.observers]) {
-      run();
+  placed(): Placed[] {
+    return [...this.zones, ...this.fields];
+  }
+
+  mutate(attribute?: string): void {
+    for (const [run, watched] of [...this.observers]) {
+      if (attribute === undefined || watched.includes(attribute)) {
+        run();
+      }
     }
+  }
+
+  change(node: FakeElement, attribute: string, value: string | null): void {
+    if (value === null) {
+      node.removeAttribute(attribute);
+    } else {
+      node.setAttribute(attribute, value);
+    }
+    this.mutate(attribute);
+  }
+
+  pane(hidden: boolean): Placed {
+    return new Placed("div", this.page.document.documentElement, hidden ? { hidden: "" } : {});
+  }
+
+  field(tag: string, attributes: Record<string, string>, parent: FakeElement = this.page.document.documentElement): Placed {
+    const field = new Placed(tag, parent, attributes);
+    this.fields.push(field);
+    this.mutate();
+    return field;
+  }
+
+  close(field: Placed): void {
+    this.fields = this.fields.filter((node) => node !== field);
+    this.mutate();
   }
 
   show(...names: string[]): void {
@@ -184,6 +225,118 @@ test("no theme rule applies while a protected screen is shown, from the moment i
       assert.deepEqual([screen.worn(), screen.guarded()], [THEME, true], `${name}: the theme is back once it is closed`);
     });
   }
+});
+
+test("a field that takes a secret stops the theme by itself, for as long as it is shown, and any other field does not", async () => {
+  const secrets: [string, Record<string, string>][] = [
+    ["input", { type: "password" }],
+    ["input", { type: "text", autocomplete: "current-password" }],
+    ["input", { type: "text", autocomplete: "new-password" }],
+    ["input", { autocomplete: "one-time-code", inputmode: "numeric" }],
+    ["input", { type: "text", autocomplete: "section-totp ONE-TIME-CODE" }],
+    ["textarea", { autocomplete: "current-password" }],
+  ];
+  const others: [string, Record<string, string>][] = [
+    ["input", {}],
+    ["input", { type: "text", autocomplete: "username" }],
+    ["input", { type: "search", autocomplete: "off" }],
+    ["textarea", {}],
+  ];
+  for (const [index, [tag, attributes]] of [...secrets, ...others].entries()) {
+    await onScreen((screen) => {
+      const what = `${tag} ${JSON.stringify(attributes)}`;
+      screen.safe.applyCompiledCss(THEME);
+      const field = screen.field(tag, attributes);
+      assert.deepEqual([screen.worn(), screen.guarded()], index < secrets.length ? ["", false] : [THEME, true], what);
+      mock.timers.tick(5_000);
+      assert.equal(screen.worn(), index < secrets.length ? "" : THEME, what);
+      screen.close(field);
+      assert.deepEqual([screen.worn(), screen.guarded()], [THEME, true], what);
+    });
+  }
+});
+
+test("a password shown in clear keeps the theme away, and a field that becomes secret stops it at once", async () => {
+  await onScreen((screen) => {
+    screen.safe.applyCompiledCss(THEME);
+    const field = screen.field("input", { type: "password", autocomplete: "current-password" });
+    for (const type of ["text", "password", "text"]) {
+      screen.change(field, "type", type);
+      assert.equal(screen.worn(), "", `the password can be read: type ${type}`);
+    }
+    screen.change(field, "autocomplete", "username");
+    assert.equal(screen.worn(), THEME, "the page is told when the purpose of a field changes");
+    screen.change(field, "type", "password");
+    assert.equal(screen.worn(), "", "and when its type does");
+    screen.change(field, "type", "text");
+    screen.change(field, "autocomplete", "one-time-code");
+    assert.equal(screen.worn(), "");
+  });
+});
+
+test("a secret field or a labelled screen that is in the page but hidden leaves the theme alone, until it is shown", async () => {
+  await onScreen((screen) => {
+    screen.safe.applyCompiledCss(THEME);
+    const pane = screen.pane(true);
+    const field = screen.field("input", { type: "password", autocomplete: "current-password" }, pane);
+    assert.equal(screen.worn(), THEME, "the pane of another tab");
+    screen.change(pane, "hidden", null);
+    assert.equal(screen.worn(), "", "its tab is opened");
+    screen.change(pane, "hidden", "");
+    assert.equal(screen.worn(), THEME, "its tab is left");
+    screen.change(field, "hidden", "");
+    screen.change(pane, "hidden", null);
+    assert.equal(screen.worn(), THEME, "the pane is shown, the field itself is hidden");
+    screen.close(field);
+    screen.show("totp-key");
+    assert.equal(screen.worn(), "");
+    screen.change(screen.zones[0], "hidden", "");
+    assert.equal(screen.worn(), THEME);
+  });
+});
+
+test("a theme neither reaches a hidden pane nor shows it, and a hidden screen puts no element of the page out of its reach", async () => {
+  await onScreen((screen) => {
+    const { ZONE_ANCESTOR, fenceSelector } = screen.safe;
+    const root = screen.page.document.documentElement;
+    const reached = (selector: string, node: Placed): boolean => node.matches(fenceSelector(selector));
+    const pane = screen.pane(true);
+    const field = screen.field("input", { type: "password" }, pane);
+    assert.deepEqual([reached("div", pane), reached("input", field), reached("input", screen.field("input", {}))], [false, false, true]);
+    screen.safe.applyCompiledCss(THEME);
+    screen.show(TRIAL);
+    assert.equal(root.hasAttribute(ZONE_ANCESTOR), true);
+    screen.change(screen.zones[0], "hidden", "");
+    assert.equal(root.hasAttribute(ZONE_ANCESTOR), false);
+  });
+});
+
+test("of a secret field and a labelled screen open together, closing one never brings the theme back", async () => {
+  await onScreen((screen) => {
+    screen.safe.applyCompiledCss(THEME);
+    const field = screen.field("input", { type: "password" });
+    screen.show("sudo");
+    screen.hide("sudo");
+    assert.equal(screen.worn(), "", "the password is still being typed under the closed dialog");
+    screen.show("backup-codes");
+    screen.close(field);
+    assert.equal(screen.worn(), "", "the codes are still shown");
+    screen.hide("backup-codes");
+    assert.equal(screen.worn(), THEME);
+  });
+});
+
+test("the trial of a Marketplace theme waits while a password is typed, and shows the theme again afterwards", async () => {
+  await onScreen((screen) => {
+    screen.show(TRIAL);
+    screen.safe.applyCompiledCss(THEME);
+    const field = screen.field("input", { type: "password" });
+    assert.equal(screen.worn(), "");
+    mock.timers.tick(3_000);
+    assert.equal(screen.worn(), "");
+    screen.close(field);
+    assert.equal(screen.worn(), THEME);
+  });
 });
 
 test("with several protected screens the theme waits for the last one, and the banner of a Marketplace trial is no reason to wait", async () => {

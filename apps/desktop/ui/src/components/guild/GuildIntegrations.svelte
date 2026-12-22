@@ -166,7 +166,7 @@
         </button>
       </form>
       {#if revealed !== null}
-        <div class="reveal" data-testid="webhook-reveal">
+        <div class="reveal" data-rcord-protected="webhook-url" data-testid="webhook-reveal">
           <p class="ui-hint">Copiez cette adresse maintenant : son jeton secret ne sera plus jamais affiché.</p>
           <code data-testid="webhook-url" data-rcord-sensitive="personal">{revealed.url}</code>
           <button type="button" class="button-ghost ui-compact" onclick={() => void copyRevealed()} data-testid="webhook-copy">

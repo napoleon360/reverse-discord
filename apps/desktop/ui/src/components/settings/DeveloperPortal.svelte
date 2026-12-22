@@ -395,7 +395,7 @@
               <span class="ui-badge accent">APP</span> · <code>@{selected.bot.username}</code>
             </p>
             {#if token !== null && token.applicationId === selected.id}
-              <div class="reveal" data-testid="portal-token">
+              <div class="reveal" data-rcord-protected="bot-token" data-testid="portal-token">
                 <p class="ui-hint">
                   Voici le jeton du robot. Copiez-le maintenant : il ne sera plus jamais affiché (seule son empreinte
                   est gardée par le serveur).
