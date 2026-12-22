@@ -56,7 +56,7 @@ async function localItems(kind: MarketClass): Promise<LocalItem[]> {
 async function disable(item: LocalItem, reason: string): Promise<void> {
   if (item.kind === "theme") {
     const [studio, custom] = await Promise.all([import("../themeStudio"), import("../customTheme")]);
-    await studio.saveThemes(custom.toggleTheme(await studio.storedThemes(), item.localId, false));
+    await studio.changeThemes((themes) => custom.toggleTheme(themes, item.localId, false));
   } else if (item.kind === "soundpack") {
     const packs = await import("./soundPacks");
     await packs.togglePack(item.localId, false);
@@ -81,14 +81,15 @@ export function closeStoredView(ids: readonly string[]): void {
 async function enforceKind(kind: MarketClass, revocations: readonly RevokedMod[]): Promise<number> {
   const installed = Object.values(get(marketRegistry).installed);
   const items = await localItems(kind);
+  const held: { item: LocalItem; reason: string }[] = [];
   let disabled = 0;
   for (const revoked of revocations) {
     for (const item of items.filter((candidate) => revocationMatches(candidate, revoked, installed))) {
       const known = (blockedFor(get(marketRegistry), item.kind, item.localId)?.modId ?? "") !== "";
-      if (item.active || !known) {
-        await disable(item, revoked.reason);
-      }
       block(item.kind, item.localId, { modId: revoked.id, name: revoked.name, reason: revoked.reason, revokedAt: revoked.revoked_at });
+      if (item.active || !known) {
+        held.push({ item, reason: revoked.reason });
+      }
       if (!known) {
         disabled += 1;
         pushToast(
@@ -103,6 +104,13 @@ async function enforceKind(kind: MarketClass, revocations: readonly RevokedMod[]
         );
       }
     }
+  }
+  const failures: unknown[] = [];
+  for (const { item, reason } of held) {
+    await disable(item, reason).catch((failure: unknown) => failures.push(failure));
+  }
+  if (failures.length > 0) {
+    throw failures[0];
   }
   return disabled;
 }

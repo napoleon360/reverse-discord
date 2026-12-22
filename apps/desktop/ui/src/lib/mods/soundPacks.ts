@@ -4,7 +4,8 @@ import type { SoundId } from "../audio/soundManifest";
 import { previewBytes, setSoundOverrides, stopPreviews } from "../audio/soundEngine";
 import type { EngineBuffer, SoundOverride } from "../audio/soundEngine";
 import { watchMods } from "./guardWatch";
-import { blockedFor, currentRegistry, heldRevoked, revokedHash } from "./marketRegistry";
+import { blockedFor, currentRegistry, heldRevoked, marketRegistry, revokedHash, wearsRevoked } from "./marketRegistry";
+import type { WornMod } from "./marketRegistry";
 import { REVOKED_COPY } from "./marketText";
 import { MODS_REVISION_KEY, PACKS_FLAG_KEY } from "./packLink";
 import { SAFE_MODE_KEY } from "../cssBoot";
@@ -95,6 +96,7 @@ export const packState: Readable<PackState> = { subscribe: state.subscribe };
 let loadedRevision: string | null = null;
 let loadingPromise: Promise<void> | null = null;
 let sequence = 0;
+let playing: WornMod[] = [];
 const overrideCache = new Map<string, SoundOverride>();
 
 function stored(key: string): string | null {
@@ -178,12 +180,16 @@ function soundKey(packId: string, soundId: string): string {
   return `${packId}/${soundId}`;
 }
 
-async function readAll(): Promise<{ packs: PackMeta[]; stack: StackEntry[] }> {
-  return withStores([PACKS, STATE], "readonly", async (stores) => {
-    const packs = await requestOf<PackMeta[]>(stores[PACKS].getAll());
-    const record = await requestOf<{ entries?: unknown } | undefined>(stores[STATE].get(STACK_ID));
-    return { packs, stack: readStack(record?.entries, packs) };
-  });
+type Shelf = { packs: PackMeta[]; stack: StackEntry[] };
+
+async function shelfIn(stores: Record<string, IDBObjectStore>): Promise<Shelf> {
+  const packs = await requestOf<PackMeta[]>(stores[PACKS].getAll());
+  const record = await requestOf<{ entries?: unknown } | undefined>(stores[STATE].get(STACK_ID));
+  return { packs, stack: readStack(record?.entries, packs) };
+}
+
+async function readAll(): Promise<Shelf> {
+  return withStores([PACKS, STATE], "readonly", shelfIn);
 }
 
 async function readSoundBytes(packId: string, soundId: string): Promise<ArrayBuffer | null> {
@@ -244,6 +250,7 @@ export async function refreshPackOverrides(): Promise<void> {
   await loadPacks();
   const current = get(state);
   if (current.error !== null) {
+    playing = [];
     if (mine === sequence) {
       setSoundOverrides(new Map());
     }
@@ -251,6 +258,8 @@ export async function refreshPackOverrides(): Promise<void> {
   }
   const usable = current.packs.filter((pack) => heldRevoked("soundpack", pack.id, pack.name, pack.sha256) === null);
   const winners = resolveWinners(current.stack, usable, modsSafe());
+  const chosen = new Set([...winners.values()].map((winner) => winner.packId));
+  playing = usable.filter((pack) => chosen.has(pack.id));
   if (winners.size > 0) {
     watchMods("soundpack");
   }
@@ -275,45 +284,63 @@ export async function refreshPackOverrides(): Promise<void> {
     }
   }
   if (mine === sequence) {
-    setSoundOverrides(next);
+    setSoundOverrides(modsSafe() ? new Map() : next);
   }
 }
 
-async function commit(stack: StackEntry[]): Promise<void> {
-  await withStores([STATE], "readwrite", (stores) => {
-    stores[STATE].put({ id: STACK_ID, entries: stack });
-  });
-  const packs = get(state).packs;
+marketRegistry.subscribe(() => {
+  if (wearsRevoked("soundpack", playing)) {
+    void refreshPackOverrides();
+  }
+});
+
+async function publish({ packs, stack }: Shelf): Promise<void> {
   store(PACKS_FLAG_KEY, packsActive(stack, packs) ? "1" : null);
   const revision = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   store(MODS_REVISION_KEY, revision);
   loadedRevision = revision;
-  state.update((value) => ({ ...value, stack }));
+  state.update((value) => ({ ...value, packs, stack }));
   await refreshPackOverrides();
 }
 
+async function changeStack(change: (stack: StackEntry[]) => StackEntry[]): Promise<void> {
+  const shelf = await withStores([PACKS, STATE], "readwrite", async (stores) => {
+    const held = await shelfIn(stores);
+    const stack = change(held.stack);
+    stores[STATE].put({ id: STACK_ID, entries: stack });
+    return { packs: held.packs, stack };
+  });
+  await publish(shelf);
+}
+
+function dropSounds(stores: Record<string, IDBObjectStore>, pack: PackMeta): void {
+  stores[PACKS].delete(pack.id);
+  for (const sound of pack.sounds) {
+    stores[SOUNDS].delete(soundKey(pack.id, sound.id));
+  }
+}
+
 export async function togglePack(id: string, enabled: boolean): Promise<void> {
-  await commit(toggleInStack(get(state).stack, id, enabled));
+  await changeStack((stack) => toggleInStack(stack, id, enabled));
 }
 
 export async function setNormalize(id: string, normalize: boolean): Promise<void> {
-  await commit(normalizeInStack(get(state).stack, id, normalize));
+  await changeStack((stack) => normalizeInStack(stack, id, normalize));
 }
 
 export async function movePack(id: string, delta: number): Promise<void> {
-  await commit(moveInStack(get(state).stack, id, delta));
+  await changeStack((stack) => moveInStack(stack, id, delta));
 }
 
 export async function removePack(id: string): Promise<void> {
-  const pack = get(state).packs.find((entry) => entry.id === id);
-  await withStores([PACKS, SOUNDS], "readwrite", (stores) => {
-    stores[PACKS].delete(id);
-    for (const sound of pack?.sounds ?? []) {
-      stores[SOUNDS].delete(soundKey(id, sound.id));
-    }
+  const shelf = await withStores([PACKS, SOUNDS, STATE], "readwrite", async (stores) => {
+    const { packs, stack } = await shelfIn(stores);
+    packs.filter((pack) => pack.id === id).forEach((pack) => dropSounds(stores, pack));
+    const left = removeFromStack(stack, id);
+    stores[STATE].put({ id: STACK_ID, entries: left });
+    return { packs: packs.filter((pack) => pack.id !== id), stack: left };
   });
-  state.update((value) => ({ ...value, packs: value.packs.filter((entry) => entry.id !== id) }));
-  await commit(removeFromStack(get(state).stack, id));
+  await publish(shelf);
 }
 
 export function newPackId(): string {
@@ -409,8 +436,6 @@ export async function installSoundPack(
   if (revokedHash(mod.sha256)) {
     return { ok: false, error: REVOKED_COPY };
   }
-  await loadPacks();
-  const current = get(state);
   const id = newPackId();
   const sounds: PackSoundMeta[] = mod.sounds.map((sound) => {
     const measured = analysis.get(sound.path);
@@ -437,35 +462,30 @@ export async function installSoundPack(
     bytes: mod.sounds.reduce((sum, sound) => sum + sound.bytes.length, 0),
     sounds,
   };
-  const outcome = addToStack(current.stack, current.packs, pack);
-  if (!outcome.ok) {
-    return outcome;
+  const written = await withStores([PACKS, SOUNDS, STATE], "readwrite", async (stores) => {
+    const { packs, stack } = await shelfIn(stores);
+    const outcome = addToStack(stack, packs, pack);
+    if (!outcome.ok) {
+      return outcome;
+    }
+    if (outcome.replaced !== null && blockedFor(currentRegistry(), "soundpack", outcome.replaced.id) !== null) {
+      return { ok: false as const, error: "Un pack révoqué par l'administration porte le même identifiant sur cet appareil : supprimez-le avant d'installer celui-ci." };
+    }
+    if (outcome.replaced !== null) {
+      dropSounds(stores, outcome.replaced);
+    }
+    stores[PACKS].put(pack);
+    for (const sound of mod.sounds) {
+      stores[SOUNDS].put({ key: soundKey(id, sound.id), bytes: sound.bytes.slice().buffer });
+    }
+    stores[STATE].put({ id: STACK_ID, entries: outcome.stack });
+    return { ...outcome, packs: [...packs.filter((entry) => entry.id !== outcome.replaced?.id), pack] };
+  }).catch(() => ({ ok: false as const, error: "Enregistrement impossible : l'espace de stockage du navigateur est peut-être plein." }));
+  if (!written.ok) {
+    return written;
   }
-  if (outcome.replaced !== null && blockedFor(currentRegistry(), "soundpack", outcome.replaced.id) !== null) {
-    return { ok: false, error: "Un pack révoqué par l'administration porte le même identifiant sur cet appareil : supprimez-le avant d'installer celui-ci." };
-  }
-  try {
-    await withStores([PACKS, SOUNDS], "readwrite", (stores) => {
-      stores[PACKS].put(pack);
-      for (const sound of mod.sounds) {
-        stores[SOUNDS].put({ key: soundKey(id, sound.id), bytes: sound.bytes.slice().buffer });
-      }
-      if (outcome.replaced !== null) {
-        stores[PACKS].delete(outcome.replaced.id);
-        for (const old of outcome.replaced.sounds) {
-          stores[SOUNDS].delete(soundKey(outcome.replaced.id, old.id));
-        }
-      }
-    });
-  } catch {
-    return { ok: false, error: "Enregistrement impossible : l'espace de stockage du navigateur est peut-être plein." };
-  }
-  state.update((value) => ({
-    ...value,
-    packs: [...value.packs.filter((entry) => entry.id !== outcome.replaced?.id), pack],
-  }));
-  await commit(outcome.stack);
-  return { ok: true, replaced: outcome.replaced };
+  await publish(written);
+  return revokedHash(mod.sha256) ? { ok: false, error: REVOKED_COPY } : { ok: true, replaced: written.replaced };
 }
 
 async function packFiles(pack: PackMeta): Promise<{ sounds: Record<string, string>; files: { path: string; bytes: Uint8Array }[] }> {

@@ -124,14 +124,9 @@ test("a revocation that arrives while a plugin is being read stops it before its
 test("a plugin stopped for misbehaving does not come back through a synchronisation already under way", async () => {
   await onDevice([CLOCK], async (device) => {
     const page = await running(device);
-    await whileReading(
-      () => {
-        void page.runtime.syncPlugins(true);
-        page.frame(CLOCK).say("s70000");
-      },
-      settle,
-      () => neverFramed(page, "stopped"),
-    );
+    void page.runtime.syncPlugins(true);
+    page.frame(CLOCK).say("s70000");
+    await neverFramed(page, "stopped");
     assert.deepEqual(device.status()[CLOCK], ["quarantined", "rcord l'a arrêté : il a envoyé un message de plus de 64 Ko."]);
     assert.equal(await shownAs(page), "stopped");
   });

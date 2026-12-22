@@ -50,18 +50,8 @@ export function bootCustomCss(): Promise<void> | null {
   if (read(WALLPAPER_FLAG_KEY) === "1") {
     void import("./themeStudio").then((studio) => studio.restoreWallpaper()).catch(() => undefined);
   }
-  const compiled = read(COMPILED_CSS_KEY);
-  if (compiled === null) {
+  if (read(COMPILED_CSS_KEY) === null) {
     return null;
   }
-  if (read(COMPILED_VERSION_KEY) !== COMPILED_VERSION) {
-    return import("./themeStudio")
-      .then((studio) => studio.loadStudio())
-      .catch(() => undefined);
-  }
-  return import("./safeMode")
-    .then((safe) => {
-      safe.applyCompiledCss(compiled);
-    })
-    .catch(() => undefined);
+  return import("./safeMode").then((safe) => safe.wearStoredCss()).catch(() => undefined);
 }

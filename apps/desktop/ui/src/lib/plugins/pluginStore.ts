@@ -160,12 +160,16 @@ export async function savePlugin(meta: PluginMeta, archive: Uint8Array | null): 
 
 export async function patchPlugin(id: string, patch: Partial<Pick<PluginMeta, "granted" | "pending" | "status" | "reason">>): Promise<PluginMeta | null> {
   await loadPlugins();
-  const current = get(state).plugins.find((plugin) => plugin.id === id);
-  if (current === undefined) {
-    return null;
-  }
-  const next: PluginMeta = { ...current, ...patch, updatedAt: Date.now() };
-  await savePlugin(next, null);
+  const next = await withStores("readwrite", async (plugins) => {
+    const held = await requestOf<PluginMeta | undefined>(plugins.get(id));
+    if (held === undefined) {
+      return null;
+    }
+    const patched: PluginMeta = { ...held, ...patch, updatedAt: Date.now() };
+    plugins.put(patched);
+    return patched;
+  });
+  publish([...get(state).plugins.filter((plugin) => plugin.id !== id), ...(next === null ? [] : [next])]);
   return next;
 }
 

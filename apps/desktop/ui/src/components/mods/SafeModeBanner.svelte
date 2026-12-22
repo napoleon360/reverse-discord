@@ -8,7 +8,7 @@
   import { reloadPacks } from "../../lib/mods/packLink";
   import { deletePlugin, loadPlugins, pluginsState } from "../../lib/plugins/pluginStore";
   import { app } from "../../lib/store";
-  import { loadStudio, resumeCustomCss, saveThemes, studio } from "../../lib/themeStudio";
+  import { changeThemes, loadStudio, resumeCustomCss, studio } from "../../lib/themeStudio";
   import Icon from "../Icon.svelte";
 
   const COLLAPSED_KEY = "rcord.safeBanner.collapsed";
@@ -66,7 +66,7 @@
     error = null;
     try {
       if (mod.kind === "theme") {
-        await saveThemes(removeTheme($studio.themes, mod.id));
+        await changeThemes((themes) => removeTheme(themes, mod.id));
       } else if (mod.kind === "plugin") {
         await deletePlugin(mod.id);
       } else {

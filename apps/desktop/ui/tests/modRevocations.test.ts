@@ -388,8 +388,11 @@ test("activating a copy whose revocation is old is refused, and storage that ref
     assert.equal(stored.rows("rcord-plugins", "plugins")[0].status, "quarantined", "the plugin does not restart");
     await studio.loadStudio();
     const custom = await moduleOf<typeof import("../src/lib/customTheme.ts")>("customTheme", tab.id);
-    await studio.saveThemes(custom.toggleTheme(await studio.storedThemes(), "piege", true));
-    assert.doesNotMatch(get(studio.studio).compiled ?? "", /--piege/);
+    await studio.changeThemes((themes) => custom.toggleTheme(themes, "piege", true));
+    assert.equal(get(studio.studio).themes.find((entry) => entry.id === "piege")?.enabled, true, "the switch itself is saved");
+    const worn = page.document.adoptedStyleSheets.map((sheet) => sheet.css).join("\n");
+    assert.match(worn, /--libre/);
+    assert.doesNotMatch(worn, /--piege/, "the revoked theme is not worn");
     page.session.removeItem("rcord.market.lastSync");
     const again = await openTab(page, instance);
     again.watch.watchMods("settings");

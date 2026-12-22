@@ -17,6 +17,8 @@ export type InstalledEntry = {
 
 export type BlockEntry = { modId: Id; name: string; reason: string; revokedAt: number };
 
+export type WornMod = { id: string; sha256: string | null };
+
 export type MarketRegistry = {
   installed: Record<Id, InstalledEntry>;
   blocked: Record<string, BlockEntry>;
@@ -237,6 +239,11 @@ export function passRevocations(who: string, cursor: string): void {
 
 export function revokedHash(sha256: string): boolean {
   return get(marketRegistry).revokedHashes.includes(sha256);
+}
+
+export function wearsRevoked(kind: MarketClass, worn: readonly WornMod[]): boolean {
+  const registry = get(marketRegistry);
+  return worn.some((mod) => blockedFor(registry, kind, mod.id) !== null || (mod.sha256 !== null && registry.revokedHashes.includes(mod.sha256)));
 }
 
 export function heldRevoked(kind: MarketClass, localId: string, name: string, sha256: string | null): BlockEntry | null {

@@ -9,9 +9,11 @@ import {
   sniffWallpaper,
   wallpaperIssue,
 } from "./customTheme";
-import type { GuidedTheme, UserTheme } from "./customTheme";
+import type { GuidedTheme, ThemeOutcome, UserTheme } from "./customTheme";
 import { saveBlob } from "./download";
-import { heldRevoked } from "./mods/marketRegistry";
+import { heldRevoked, revokedHash, wearsRevoked } from "./mods/marketRegistry";
+import type { WornMod } from "./mods/marketRegistry";
+import type { VerifiedMod } from "./mods/modFormat";
 import {
   applyCompiledCss,
   clearWallpaperStyle,
@@ -24,6 +26,7 @@ import {
 export type StudioState = {
   themes: UserTheme[];
   guided: GuidedTheme;
+  trial: VerifiedMod | null;
   wallpaperName: string | null;
   applied: boolean;
   safeMode: boolean;
@@ -38,14 +41,17 @@ const DB_VERSION = 1;
 const STORE = "items";
 const THEMES_ID = "themes";
 const WALLPAPER_ID = "wallpaper";
+const TRIAL_THEME_ID = "market-trial";
 const FALLBACK_SURFACE = [29, 33, 42] as const;
 
 type WallpaperRecord = { id: string; blob: Blob; name: string; type: string };
 type ThemesRecord = { id: string; themes: UserTheme[] };
+type ThemeChange = (themes: UserTheme[]) => UserTheme[] | ThemeOutcome;
 
 const state = writable<StudioState>({
   themes: [],
   guided: DEFAULT_GUIDED,
+  trial: null,
   wallpaperName: null,
   applied: false,
   safeMode: false,
@@ -56,6 +62,8 @@ const state = writable<StudioState>({
 export const studio: Readable<StudioState> = { subscribe: state.subscribe };
 
 let wallpaperUrl: string | null = null;
+let worn: WornMod[] = [];
+let changes = 0;
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -83,7 +91,31 @@ async function readItem<T>(id: string): Promise<T | null> {
   }
 }
 
-async function writeItem(value: ThemesRecord | WallpaperRecord): Promise<void> {
+async function rewriteThemes(change: ThemeChange): Promise<ThemeOutcome> {
+  const db = await openDb();
+  try {
+    return await new Promise<ThemeOutcome>((resolve, reject) => {
+      const transaction = db.transaction(STORE, "readwrite");
+      const items = transaction.objectStore(STORE);
+      const request = items.get(THEMES_ID);
+      let outcome: ThemeOutcome = { ok: true, themes: [] };
+      request.onsuccess = () => {
+        const changed = change((request.result as ThemesRecord | undefined)?.themes ?? []);
+        outcome = Array.isArray(changed) ? { ok: true, themes: changed } : changed;
+        if (outcome.ok) {
+          items.put({ id: THEMES_ID, themes: outcome.themes });
+        }
+      };
+      transaction.oncomplete = () => resolve(outcome);
+      transaction.onerror = () => reject(transaction.error ?? new Error("Écriture impossible"));
+      transaction.onabort = () => reject(transaction.error ?? new Error("Écriture interrompue"));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function writeItem(value: WallpaperRecord): Promise<void> {
   const db = await openDb();
   try {
     await new Promise<void>((resolve, reject) => {
@@ -177,23 +209,47 @@ function allowed(themes: readonly UserTheme[]): UserTheme[] {
   return themes.filter((theme) => heldRevoked("theme", theme.id, theme.name, theme.origin?.sha256 ?? null) === null);
 }
 
-function apply(themes: UserTheme[], guided: GuidedTheme): { applied: boolean; issues: number } {
-  const usable = allowed(themes);
-  const compiled = compileThemes(guidedCss(guided, accentVars(guided)), usable);
-  storeCompiledCss(compiled.css, guided.wallpaper, usable.some((theme) => theme.enabled && theme.origin !== undefined));
-  const applied = applyCompiledCss(compiled.css);
-  return { applied, issues: compiled.issues };
+function trialTheme(mod: VerifiedMod): UserTheme {
+  return { id: TRIAL_THEME_ID, name: "Essai", enabled: true, css: mod.styles.map((style) => style.css).join("\n"), updatedAt: 0 };
 }
 
-export const TRIAL_THEME_ID = "market-trial";
-
-export function previewTheme(css: string | null): boolean {
-  const current = get(state);
-  const trial: UserTheme[] = css === null ? [] : [{ id: TRIAL_THEME_ID, name: "Essai", enabled: true, css, updatedAt: 0 }];
-  if (current.safeMode) {
-    return false;
+function wear(change: Partial<StudioState> = {}): boolean {
+  const next = { ...get(state), ...change };
+  const guidedText = guidedCss(next.guided, accentVars(next.guided));
+  const usable = allowed(next.themes);
+  const mods = usable.filter((theme) => theme.enabled && theme.origin !== undefined);
+  const trial = next.trial === null || revokedHash(next.trial.sha256) || safeModeOn() ? null : next.trial;
+  const compiled = compileThemes(guidedText, usable);
+  if (next.loaded) {
+    storeCompiledCss(compiled.css, next.guided.wallpaper, mods.length > 0);
   }
-  return applyCompiledCss(compileThemes(guidedCss(current.guided, accentVars(current.guided)), [...allowed(current.themes), ...trial]).css);
+  worn = [
+    ...mods.map((theme) => ({ id: theme.id, sha256: theme.origin?.sha256 ?? null })),
+    ...(trial === null ? [] : [{ id: TRIAL_THEME_ID, sha256: trial.sha256 }]),
+  ];
+  const applied = applyCompiledCss(trial === null ? compiled.css : compileThemes(guidedText, [...usable, trialTheme(trial)]).css);
+  state.set({ ...next, trial, applied, issues: compiled.issues, safeMode: safeModeOn() });
+  return applied;
+}
+
+export function startTrial(mod: VerifiedMod): "worn" | "revoked" | "refused" {
+  if (revokedHash(mod.sha256)) {
+    return "revoked";
+  }
+  if (safeModeOn()) {
+    return "refused";
+  }
+  if (wear({ trial: mod })) {
+    return "worn";
+  }
+  wear({ trial: null });
+  return "refused";
+}
+
+export function endTrial(): void {
+  if (get(state).trial !== null) {
+    wear({ trial: null });
+  }
 }
 
 export async function storedThemes(): Promise<UserTheme[]> {
@@ -201,42 +257,45 @@ export async function storedThemes(): Promise<UserTheme[]> {
 }
 
 export async function loadStudio(): Promise<void> {
-  const guided = readGuided();
-  let themes: UserTheme[] = [];
-  try {
-    themes = await storedThemes();
-  } catch {
-    themes = [];
-  }
+  const before = changes;
+  const stored = await storedThemes().catch(() => null);
   const record = await wallpaperRecord();
-  const outcome = apply(themes, guided);
+  const guided = readGuided();
+  const current = get(state);
+  wear({
+    themes: stored === null || changes !== before ? current.themes : stored,
+    guided,
+    wallpaperName: record?.name ?? null,
+    loaded: stored !== null || current.loaded,
+  });
   if (guided.wallpaper) {
     setWallpaperStyle(record?.blob ?? null);
   }
   refreshGuard();
-  state.set({
-    themes,
-    guided,
-    wallpaperName: record?.name ?? null,
-    applied: outcome.applied,
-    safeMode: safeModeOn(),
-    issues: outcome.issues,
-    loaded: true,
-  });
 }
 
-export async function saveThemes(themes: UserTheme[]): Promise<void> {
-  await writeItem({ id: THEMES_ID, themes });
-  const current = readGuided();
-  const outcome = apply(themes, current);
-  state.update((value) => ({ ...value, themes, applied: outcome.applied, issues: outcome.issues, safeMode: safeModeOn() }));
+export async function changeThemes(change: ThemeChange): Promise<string | null> {
+  const outcome = await rewriteThemes(change);
+  if (!outcome.ok) {
+    return outcome.error;
+  }
+  changes += 1;
+  wear({ themes: outcome.themes, guided: readGuided(), loaded: true });
+  return null;
+}
+
+export async function dropRevoked(): Promise<void> {
+  if (!get(state).loaded) {
+    await loadStudio();
+  } else if (wearsRevoked("theme", worn)) {
+    wear();
+  }
 }
 
 export function saveGuided(guided: GuidedTheme): void {
   const normalized = normalizeGuided(guided);
   writeGuided(normalized);
-  const outcome = apply(get(state).themes, normalized);
-  state.update((value) => ({ ...value, guided: normalized, applied: outcome.applied, issues: outcome.issues }));
+  wear({ guided: normalized });
 }
 
 export async function storeWallpaper(file: File): Promise<string | null> {
@@ -276,7 +335,7 @@ export function markSafeMode(on: boolean): void {
     URL.revokeObjectURL(wallpaperUrl);
     wallpaperUrl = null;
   }
-  state.update((value) => ({ ...value, safeMode: on, applied: on ? false : value.applied }));
+  state.update((value) => ({ ...value, safeMode: on, applied: on ? false : value.applied, trial: on ? null : value.trial }));
 }
 
 export function exportTheme(theme: UserTheme, fileName: string): void {

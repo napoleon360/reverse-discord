@@ -10,6 +10,8 @@ import {
 } from "./cssBoot";
 import { refreshAccent } from "./appearance";
 import { watchMods } from "./mods/guardWatch";
+import { blockKey, marketRegistry } from "./mods/marketRegistry";
+import type { MarketRegistry } from "./mods/marketRegistry";
 import { ZONE_ANCESTOR, pinHost } from "./pinnedHost";
 import { SHOWN_ZONE, TRIAL_SELECTOR, ZONE_SELECTOR, sensitiveScreenShown } from "./protectedScreen";
 
@@ -108,6 +110,7 @@ let zoneTimer: ReturnType<typeof setTimeout> | null = null;
 let zoneTick: ReturnType<typeof setInterval> | null = null;
 let lastScan = 0;
 let probe: { source: CSSStyleSheet; sheet: CSSStyleSheet } | null = null;
+let refusals: ReadonlySet<string> | null = null;
 const SCAN_GAP_MS = 250;
 const TICK_MS = 1000;
 
@@ -644,6 +647,29 @@ export function applyCompiledCss(css: string): boolean {
   pluginCss = "";
   return applySheet();
 }
+
+export async function wearStoredCss(): Promise<void> {
+  if (read(COMPILED_VERSION_KEY) === COMPILED_VERSION) {
+    applyCompiledCss(read(COMPILED_CSS_KEY) ?? "");
+    return;
+  }
+  const studio = await import("./themeStudio");
+  await studio.loadStudio();
+}
+
+function refusedThemes({ revokedHashes, blocked }: MarketRegistry): string[] {
+  return [...revokedHashes, ...Object.keys(blocked).filter((key) => key.startsWith(blockKey("theme", "")))];
+}
+
+marketRegistry.subscribe((registry) => {
+  const known = refusals;
+  refusals = new Set(refusedThemes(registry));
+  if (themeCss !== "" && known !== null && [...refusals].some((entry) => !known.has(entry))) {
+    void import("./themeStudio")
+      .then((studio) => studio.dropRevoked())
+      .catch(() => read(THEME_MODS_KEY) === NO_THEME_MOD || applyCompiledCss(""));
+  }
+});
 
 export function themeCssBytes(): number {
   return new TextEncoder().encode(themeCss).length;

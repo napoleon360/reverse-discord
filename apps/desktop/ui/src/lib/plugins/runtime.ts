@@ -11,7 +11,7 @@ import { CSS_BUDGET_BYTES, sanitizeUserCss } from "../customTheme";
 import { SAFE_MODE_EVENT, SAFE_MODE_KEY } from "../cssBoot";
 import { guardView, modsVerified, watchMods } from "../mods/guardWatch";
 import { limitChannels } from "../mods/limiter";
-import { heldRevoked } from "../mods/marketRegistry";
+import { heldRevoked, marketRegistry, wearsRevoked } from "../mods/marketRegistry";
 import { revocationReason } from "../mods/marketText";
 import { MOD_ERROR_TEXT, soundLimits, verifyArchive } from "../mods/modFormat";
 import type { VerifiedMod, VerifiedSound } from "../mods/modFormat";
@@ -67,6 +67,7 @@ const INVOCATION_TTL_MS = 5 * 60_000;
 const HEALTH_REFRESH_MS = 1_000;
 const HOSTS_ID = "rcord-plugin-hosts";
 const CRASH_NAMES_MAX = 3;
+const UNSAVED_QUARANTINE = "mais seulement jusqu'au prochain rechargement, car cet appareil n'a pas pu enregistrer la quarantaine";
 
 type Invocation = { conversation: string; command: string; at: number };
 
@@ -264,22 +265,24 @@ async function quarantine(host: Host, violation: Violation): Promise<void> {
   }
   const reason = `rcord l'a arrêté : ${VIOLATION_TEXT[violation]}.`;
   destroy(host, true);
+  barred.add(host.meta.id);
   journal(host.meta.id, "watchdog", "violation", reason);
   setHealth(host.meta.id, { watch: "stopped" });
+  const saved = await setStatus(host.meta.id, "quarantined", reason).then(
+    () => true,
+    () => false,
+  );
+  if (saved) {
+    barred.delete(host.meta.id);
+  }
+  markPlugin(host.meta.id, null);
   pushToast({
     title: "Plugin mis en quarantaine",
-    body: `${reason} Il reste désactivé, même après un redémarrage, jusqu'à ce que vous le relanciez.`,
+    body: `${reason} Il reste désactivé, ${saved ? "même après un redémarrage, jusqu'à ce que vous le relanciez" : UNSAVED_QUARANTINE}.`,
     plugin: { name: host.meta.name, id: host.meta.id },
     tone: "event",
     action: { label: "Gérer les plugins", testid: "plugin-quarantine-manage", run: openPluginSettings },
   }, 15_000);
-  try {
-    await setStatus(host.meta.id, "quarantined", reason);
-  } catch {
-    return;
-  } finally {
-    markPlugin(host.meta.id, null);
-  }
 }
 
 async function quarantineAfterCrash(): Promise<void> {
@@ -310,7 +313,7 @@ function announceCrash(suspects: PluginMeta[], saved: boolean): void {
   const more = suspects.length - shown.length;
   const listed = (values: string[]): string => values.join(", ") + (more > 0 ? ` et ${more} de plus` : "");
   const lasting = `même après un redémarrage, jusqu'à ce que vous ${alone ? "le relanciez" : "les relanciez. Relancez-les un par un pour trouver celui qui fait planter la page"}`;
-  const until = saved ? lasting : "mais seulement jusqu'au prochain rechargement, car cet appareil n'a pas pu enregistrer la quarantaine";
+  const until = saved ? lasting : UNSAVED_QUARANTINE;
   pushToast({
     title: alone ? "Plugin mis en quarantaine" : "Plugins mis en quarantaine",
     body: alone
@@ -758,7 +761,9 @@ export function syncPlugins(force = false): Promise<void> {
     }
     for (const meta of plugins) {
       if (!wanted.has(meta.id)) {
-        barred.delete(meta.id);
+        if (meta.status !== "active") {
+          barred.delete(meta.id);
+        }
         const health = get(pluginHealth)[meta.id];
         if (health === undefined || health.watch !== "stopped") {
           setHealth(meta.id, { watch: "stopped" });
@@ -896,6 +901,11 @@ export function bootPlugins(): void {
       void syncPlugins(true);
     }
     verified = view.verified;
+  });
+  marketRegistry.subscribe(() => {
+    for (const host of [...hosts.values()].filter((entry) => wearsRevoked("plugin", [entry.meta]))) {
+      stopHost(host.meta.id);
+    }
   });
   watchMods("plugin");
 }

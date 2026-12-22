@@ -251,7 +251,7 @@ test("the kill switch is armed by every module that runs a mod at startup and qu
   const guard = source("src/lib/mods/marketGuard.ts");
   assert.match(guard, /store\.setStatus\(item\.localId, "quarantined", revocationReason\(reason\)\)/);
   assert.match(guard, /packs\.togglePack\(item\.localId, false\)/);
-  assert.match(guard, /custom\.toggleTheme\(await studio\.storedThemes\(\), item\.localId, false\)/);
+  assert.match(guard, /changeThemes\(\(themes\) => custom\.toggleTheme\(themes, item\.localId, false\)\)/);
   assert.match(guard, /plugin: \{ name: item\.name, id: revoked\.manifest_id \}/);
   assert.match(source("src/lib/mods/soundPacks.ts"), /if \(revokedHash\(mod\.sha256\)\) \{/);
   assert.match(source("src/components/plugins/PluginsPanel.svelte"), /plugin\.status === "quarantined" && blockedFor\(\$marketRegistry, "plugin", plugin\.id\) !== null/);
@@ -269,7 +269,7 @@ test("third-party names stay framed or isolated wherever rcord writes a sentence
   assert.match(detail, /par\n\s+<bdi class="mod-text" data-testid="market-detail-author">\{detail\.author\.username\}<\/bdi>/);
   assert.match(detail, /<h5 id="market-about">Description fournie par l'auteur<\/h5>/);
   assert.match(detail, /Signaler « <bdi class="mod-text">\{detail\.name\}<\/bdi> »/);
-  assert.match(detail, /Essai de « <bdi class="mod-text">\{trial\.mod\.manifest\.name\}<\/bdi> »/);
+  assert.match(detail, /Essai de « <bdi class="mod-text">\{trial\.manifest\.name\}<\/bdi> »/);
   const panel = source("src/components/mods/MarketplacePanel.svelte");
   assert.match(panel, /par <bdi class="mod-text">\{mod\.author\.username\}<\/bdi>/);
   for (const path of ["src/components/mods/MyCreations.svelte", "src/components/admin/MarketplaceReview.svelte", "src/components/mods/MarketDetail.svelte"]) {

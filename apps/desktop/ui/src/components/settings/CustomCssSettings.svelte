@@ -32,6 +32,7 @@
   import { SAFE_MODE_EVENT, enterSafeMode, restartInSafeMode, secretBehind } from "../../lib/safeMode";
   import { app } from "../../lib/store";
   import {
+    changeThemes,
     dropWallpaper,
     exportTheme,
     loadStudio,
@@ -39,7 +40,6 @@
     newThemeId,
     resumeCustomCss,
     saveGuided,
-    saveThemes,
     storeWallpaper,
     studio,
   } from "../../lib/themeStudio";
@@ -75,6 +75,7 @@
     { value: "spacious", label: "Aérée" },
   ];
   const EDIT_APPLY_MS = 200;
+  const SAVE_FAILED = "Enregistrement impossible : l'espace de stockage du navigateur est peut-être plein.";
 
   type Props = { ongo?: (section: "voice", anchor: string) => void };
 
@@ -182,14 +183,21 @@
     return outcome.ok ? null : outcome.error;
   }
 
+  function saveChange(change: Parameters<typeof changeThemes>[0]): Promise<string | null> {
+    return changeThemes(change).catch(() => SAVE_FAILED);
+  }
+
+  async function edit(change: Parameters<typeof changeThemes>[0]): Promise<void> {
+    importError = await saveChange(change);
+  }
+
   function toggleUserTheme(theme: UserTheme, on: boolean): void {
     const block = blockedFor($marketRegistry, "theme", theme.id);
     if (on && block !== null) {
       importError = `Ce thème a été révoqué par l'administration de l'instance et reste désactivé. Motif : ${block.reason}`;
       return;
     }
-    importError = null;
-    void saveThemes(toggleTheme(themes, theme.id, on));
+    void edit((list) => toggleTheme(list, theme.id, on));
   }
 
   async function publishTheme(theme: UserTheme): Promise<void> {
@@ -316,8 +324,7 @@
     input.value = "";
     importError = null;
     importNotice = null;
-    let next = [...themes];
-    let blocked = 0;
+    const read: { name: string; theme: UserTheme }[] = [];
     for (const file of files) {
       if (!/\.css$/i.test(file.name)) {
         importError = `${file.name} : seuls les fichiers .css sont acceptés.`;
@@ -327,18 +334,28 @@
         importError = `${file.name} dépasse le plafond de 256 Ko.`;
         continue;
       }
-      const css = await file.text();
-      const outcome = addTheme(next, { id: newThemeId(), name: themeName(file.name), enabled: true, css, updatedAt: Date.now() });
-      if (!outcome.ok) {
-        importError = `${file.name} : ${outcome.error}`;
-        continue;
-      }
-      blocked += sanitizeUserCss(css).issues.length;
-      next = outcome.themes;
+      read.push({ name: file.name, theme: { id: newThemeId(), name: themeName(file.name), enabled: true, css: await file.text(), updatedAt: Date.now() } });
     }
-    const added = next.length - themes.length;
-    if (added > 0) {
-      await saveThemes(next);
+    if (read.length === 0) {
+      return;
+    }
+    let added = 0;
+    let blocked = 0;
+    const failure = await saveChange((list) =>
+      read.reduce((kept, { name, theme }) => {
+        const outcome = addTheme(kept, theme);
+        if (!outcome.ok) {
+          importError = `${name} : ${outcome.error}`;
+          return kept;
+        }
+        added += 1;
+        blocked += sanitizeUserCss(theme.css).issues.length;
+        return outcome.themes;
+      }, list),
+    );
+    if (failure !== null) {
+      importError = failure;
+    } else if (added > 0) {
       importNotice = `${added} thème${added > 1 ? "s" : ""} importé${added > 1 ? "s" : ""}${
         blocked > 0 ? ` : ${blocked} règle${blocked > 1 ? "s" : ""} bloquée${blocked > 1 ? "s" : ""} par la sécurité` : ""
       }.`;
@@ -346,20 +363,17 @@
   }
 
   async function createTheme(): Promise<void> {
-    const outcome = addTheme(themes, {
+    const created: UserTheme = {
       id: newThemeId(),
       name: `Mon thème ${themes.length + 1}`,
       enabled: true,
       css: ":root {\n  --rcord-brand: #8b5cf6;\n}\n",
       updatedAt: Date.now(),
-    });
-    if (!outcome.ok) {
-      importError = outcome.error;
-      return;
+    };
+    await edit((list) => addTheme(list, created));
+    if (importError === null) {
+      openEditor(created);
     }
-    await saveThemes(outcome.themes);
-    const created = outcome.themes[outcome.themes.length - 1];
-    openEditor(created);
   }
 
   function openEditor(theme: UserTheme): void {
@@ -381,13 +395,12 @@
     if (current === undefined || current.css === editorText) {
       return;
     }
-    const outcome = replaceThemeCss(themes, editingId, editorText, Date.now());
-    if (outcome.ok) {
-      editorError = null;
-      void saveThemes(outcome.themes);
-    } else {
-      editorError = outcome.error;
-    }
+    const [id, css] = [editingId, editorText];
+    void saveChange((list) => replaceThemeCss(list, id, css, Date.now())).then((refusal) => {
+      if (editingId === id) {
+        editorError = refusal;
+      }
+    });
   }
 
   function onEdit(): void {
@@ -406,7 +419,7 @@
     if (editingId === theme.id) {
       editingId = null;
     }
-    void saveThemes(removeTheme(themes, theme.id));
+    void edit((list) => removeTheme(list, theme.id));
     forgetLocalInstall("theme", theme.id);
   }
 
@@ -661,15 +674,18 @@
                 value={theme.name}
                 maxlength="64"
                 aria-label="Nom du thème"
-                onchange={(event) => void saveThemes(renameTheme(themes, theme.id, (event.currentTarget as HTMLInputElement).value))}
+                onchange={(event) => {
+                  const name = (event.currentTarget as HTMLInputElement).value;
+                  void edit((list) => renameTheme(list, theme.id, name));
+                }}
               />
               <span class="ui-hint">{Math.ceil(cssBytes(theme.css) / 1024)} Ko</span>
               {#if blockedFor($marketRegistry, "theme", theme.id) !== null}
                 <span class="ui-badge danger" data-testid="css-theme-revoked">Révoqué</span>
               {/if}
             </span>
-            <button type="button" class="icon-text" aria-label="Monter" disabled={index === 0} onclick={() => void saveThemes(moveTheme(themes, theme.id, -1))}><Icon name="arrow-up" size={16} /></button>
-            <button type="button" class="icon-text" aria-label="Descendre" disabled={index === themes.length - 1} onclick={() => void saveThemes(moveTheme(themes, theme.id, 1))}><Icon name="arrow-down" size={16} /></button>
+            <button type="button" class="icon-text" aria-label="Monter" disabled={index === 0} onclick={() => void edit((list) => moveTheme(list, theme.id, -1))}><Icon name="arrow-up" size={16} /></button>
+            <button type="button" class="icon-text" aria-label="Descendre" disabled={index === themes.length - 1} onclick={() => void edit((list) => moveTheme(list, theme.id, 1))}><Icon name="arrow-down" size={16} /></button>
             <button type="button" class="button-ghost ui-compact" data-testid="css-theme-edit" onclick={() => (theme.id === editingId ? closeEditor() : openEditor(theme))}>
               {theme.id === editingId ? "Fermer" : "Éditer"}
             </button>

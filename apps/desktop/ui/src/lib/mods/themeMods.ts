@@ -1,7 +1,6 @@
-import { get } from "svelte/store";
 import { addTheme, removeTheme } from "../customTheme";
 import type { UserTheme } from "../customTheme";
-import { newThemeId, saveThemes, studio } from "../themeStudio";
+import { changeThemes, endTrial, loadStudio, newThemeId, startTrial } from "../themeStudio";
 import { blockedFor, currentRegistry, revokedHash } from "./marketRegistry";
 import { REVOKED_COPY } from "./marketText";
 import { buildArchive, modSlug } from "./modFormat";
@@ -66,18 +65,40 @@ export async function installThemeMod(mod: VerifiedMod): Promise<{ ok: true; id:
   if (revokedHash(mod.sha256)) {
     return { ok: false, error: REVOKED_COPY };
   }
-  const themes = get(studio).themes;
-  const previous = replacedTheme(themes, mod.manifest.id);
-  if (previous !== null && blockedFor(currentRegistry(), "theme", previous.id) !== null) {
-    return { ok: false, error: REVOKED_TWIN };
+  let id = newThemeId();
+  const refusal = await changeThemes((themes) => {
+    const previous = replacedTheme(themes, mod.manifest.id);
+    if (previous === null) {
+      return addTheme(themes, themeFromMod(mod, id, Date.now()));
+    }
+    if (blockedFor(currentRegistry(), "theme", previous.id) !== null) {
+      return { ok: false, error: REVOKED_TWIN };
+    }
+    id = previous.id;
+    const outcome = addTheme(removeTheme(themes, id), themeFromMod(mod, id, Date.now()));
+    return outcome.ok ? placedAt(outcome.themes, themes.indexOf(previous)) : outcome;
+  });
+  if (refusal !== null) {
+    return { ok: false, error: refusal };
   }
-  const base = previous === null ? themes : removeTheme(themes, previous.id);
-  const id = previous?.id ?? newThemeId();
-  const outcome = addTheme(base, themeFromMod(mod, id, Date.now()));
-  if (!outcome.ok) {
-    return outcome;
-  }
-  const placed = previous === null ? outcome.themes : placedAt(outcome.themes, themes.findIndex((theme) => theme.id === previous.id));
-  await saveThemes(placed);
-  return { ok: true, id };
+  return revokedHash(mod.sha256) ? { ok: false, error: REVOKED_COPY } : { ok: true, id };
+}
+
+export type TrialStart = ReturnType<typeof startTrial> | "left";
+
+export function trialStand(): { begin: (fetch: () => Promise<VerifiedMod | null>) => Promise<TrialStart>; leave: () => void } {
+  let open = true;
+  return {
+    begin: async (fetch) => {
+      const mod = await fetch();
+      if (open && mod !== null) {
+        await loadStudio();
+      }
+      return open && mod !== null ? startTrial(mod) : "left";
+    },
+    leave: () => {
+      open = false;
+      endTrial();
+    },
+  };
 }

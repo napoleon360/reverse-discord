@@ -184,6 +184,10 @@
       }
       pending = null;
       await syncPlugins(true);
+      if (revokedHash(mod.sha256)) {
+        notice = null;
+        error = REVOKED_COPY;
+      }
     } catch {
       consentError = "Enregistrement impossible : l'espace de stockage du navigateur est peut-être plein.";
     } finally {

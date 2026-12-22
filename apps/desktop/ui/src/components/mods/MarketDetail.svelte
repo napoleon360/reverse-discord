@@ -33,7 +33,7 @@
   import type { VerifiedMod } from "../../lib/mods/modFormat";
   import { checkModBytes, installSoundPack, loadPacks, packState, previewRemoteSound, removePack } from "../../lib/mods/soundPacks";
   import type { SoundAnalysis } from "../../lib/mods/soundPacks";
-  import { REVOKED_TWIN, installThemeMod, replacedTheme } from "../../lib/mods/themeMods";
+  import { REVOKED_TWIN, installThemeMod, replacedTheme, trialStand } from "../../lib/mods/themeMods";
   import { LEVEL_TEXT, acceptPending, addedPermissions, freshGrant, homonymOf, permissionInfo, planUpdate } from "../../lib/plugins/permissions";
   import type { GrantState } from "../../lib/plugins/permissions";
   import { capacityIssue, deletePlugin, loadPlugins, patchPlugin, savePlugin, storedPlugins } from "../../lib/plugins/pluginStore";
@@ -41,7 +41,7 @@
   import { syncPlugins } from "../../lib/plugins/runtime";
   import { app } from "../../lib/store";
   import { secretBehind } from "../../lib/safeMode";
-  import { loadStudio, previewTheme, saveThemes, studio } from "../../lib/themeStudio";
+  import { changeThemes, endTrial, loadStudio, studio } from "../../lib/themeStudio";
   import { focusTrap } from "../../lib/a11y";
   import Icon from "../Icon.svelte";
 
@@ -74,7 +74,6 @@
   let codeError = $state<string | null>(null);
   let preview = $state<string | null>(null);
   let listening = $state<string | null>(null);
-  let trial = $state<{ mod: VerifiedMod; analysis: Map<string, SoundAnalysis> } | null>(null);
   let confirmRemove = $state(false);
   let stars = $state(0);
   let review = $state("");
@@ -86,6 +85,7 @@
   let reportField = $state<HTMLTextAreaElement | null>(null);
   let reportOpener: HTMLElement | null = null;
   const sounds = new Map<string, ArrayBuffer>();
+  const stand = trialStand();
 
   const loadConsent = () => import("./ModConsentModal.svelte");
   const loadPluginConsent = () => import("../plugins/PluginConsentModal.svelte");
@@ -95,6 +95,8 @@
   const installed = $derived(detail === null ? null : installedFor($marketRegistry, detail.id));
   const updatable = $derived(installed !== null && detail !== null && detail.sha256 !== null && installed.sha256 !== detail.sha256);
   const blocked = $derived(installed === null ? null : blockedFor($marketRegistry, installed.kind, installed.localId));
+  const trial = $derived($studio.trial);
+  const revoked = $derived(detail !== null && detail.sha256 !== null && $marketRegistry.revokedHashes.includes(detail.sha256));
   const reviewIssue = $derived(textIssue(review, REVIEW_MAX, false, true));
   const reportIssue = $derived(textIssue(reportReason, REASON_MAX, true, true));
   const codeFile = $derived(detail?.code_path == null ? null : (detail.files.find((file) => file.path === detail?.code_path) ?? null));
@@ -379,6 +381,10 @@
         await patchPlugin(existing.id, { granted: next.granted, pending: next.pending, status: next.status, reason: next.reason });
       }
       await syncPlugins(true);
+      if (revokedHash(mod.sha256)) {
+        consentError = REVOKED_COPY;
+        return;
+      }
       await remember(mod.manifest.id, mod);
       pluginOffer = null;
       notice = {
@@ -410,8 +416,7 @@
     const entry = installed;
     try {
       if (entry.kind === "theme") {
-        await loadStudio();
-        await saveThemes(removeTheme(get(studio).themes, entry.localId));
+        await changeThemes((themes) => removeTheme(themes, entry.localId));
       } else if (entry.kind === "soundpack") {
         await loadPacks();
         await removePack(entry.localId);
@@ -439,17 +444,9 @@
     busy = "try";
     error = null;
     try {
-      const fetched = await fetchVerified();
-      if (fetched === null) {
-        return;
-      }
-      await loadStudio();
-      if (!previewTheme(fetched.mod.styles.map((style) => style.css).join("\n"))) {
-        previewTheme(null);
+      if ((await stand.begin(async () => (await fetchVerified())?.mod ?? null)) === "refused") {
         error = "Ce thème ne peut pas être essayé : le navigateur a refusé son CSS.";
-        return;
       }
-      trial = { mod: fetched.mod, analysis: fetched.analysis };
     } catch (failure) {
       fail(failure, "L'essai du thème a échoué.");
     } finally {
@@ -457,14 +454,10 @@
     }
   }
 
-  function endTrial(keep: boolean): void {
-    const tried = trial;
-    previewTheme(null);
-    trial = null;
-    if (keep && tried !== null) {
-      consentError = null;
-      void offerDeclarative(tried.mod, tried.analysis);
-    }
+  function keepTrial(tried: VerifiedMod): void {
+    endTrial();
+    consentError = null;
+    void offerDeclarative(tried, new Map());
   }
 
   async function rate(): Promise<void> {
@@ -563,7 +556,7 @@
     } else if (trial !== null && declarative === null) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      endTrial(false);
+      endTrial();
     }
   }
 
@@ -572,9 +565,7 @@
   });
 
   onDestroy(() => {
-    if (trial !== null) {
-      previewTheme(null);
-    }
+    stand.leave();
     if (preview !== null) {
       URL.revokeObjectURL(preview);
     }
@@ -640,25 +631,27 @@
       <p class="ui-alert danger" role="alert" data-testid="market-detail-blocked">
         Ce mod a été révoqué par l'administration : il reste désactivé sur cet appareil. Motif : {blocked.reason}
       </p>
+    {:else if revoked}
+      <p class="ui-alert danger" role="alert" data-testid="market-detail-revoked">{REVOKED_COPY}</p>
     {/if}
 
     <div class="ui-actions actions">
       {#if safe}
         <p class="ui-hint" data-testid="market-safe">Mode sans échec : l'installation reprendra après la réactivation de la personnalisation.</p>
       {:else if installed === null}
-        <button type="button" class="button-primary" data-testid="market-install" disabled={busy !== null || detail.version_id === null} onclick={() => void install()}>
+        <button type="button" class="button-primary" data-testid="market-install" disabled={busy !== null || detail.version_id === null || revoked} onclick={() => void install()}>
           <Icon name="download" size={14} />
           {busy === "install" ? "Vérification…" : "Installer"}
         </button>
         {#if detail.class === "theme"}
-          <button type="button" class="button-secondary" data-testid="market-try" disabled={busy !== null || trial !== null} onclick={() => void tryTheme()}>
+          <button type="button" class="button-secondary" data-testid="market-try" disabled={busy !== null || trial !== null || revoked} onclick={() => void tryTheme()}>
             <Icon name="eye" size={14} />
             {busy === "try" ? "Préparation…" : "Essayer sur l'interface"}
           </button>
         {/if}
       {:else}
         {#if updatable}
-          <button type="button" class="button-primary" data-testid="market-update" disabled={busy !== null || blocked !== null} onclick={() => void install()}>
+          <button type="button" class="button-primary" data-testid="market-update" disabled={busy !== null || blocked !== null || revoked} onclick={() => void install()}>
             <Icon name="refresh" size={14} />
             {busy === "install" ? "Vérification…" : `Mettre à jour en ${detail.version}`}
           </button>
@@ -694,10 +687,10 @@
 
     {#if trial !== null}
       <div class="trial ui-glass" role="region" aria-label="Essai du thème" data-rcord-protected="market-trial" data-testid="market-trial">
-        <span class="trial-text">Essai de « <bdi class="mod-text">{trial.mod.manifest.name}</bdi> » : {secretBehind() ? "une conversation secrète est ouverte derrière les paramètres, quittez-la pour voir le thème." : "rien n'est enregistré tant que vous ne le gardez pas."}</span>
+        <span class="trial-text">Essai de « <bdi class="mod-text">{trial.manifest.name}</bdi> » : {secretBehind() ? "une conversation secrète est ouverte derrière les paramètres, quittez-la pour voir le thème." : "rien n'est enregistré tant que vous ne le gardez pas."}</span>
         <div class="ui-actions">
-          <button type="button" class="button-primary ui-compact" data-testid="market-trial-keep" onclick={() => endTrial(true)}>Garder ce thème</button>
-          <button type="button" class="button-secondary ui-compact" data-testid="market-trial-cancel" onclick={() => endTrial(false)}>Annuler l'essai (Échap)</button>
+          <button type="button" class="button-primary ui-compact" data-testid="market-trial-keep" onclick={() => keepTrial(trial)}>Garder ce thème</button>
+          <button type="button" class="button-secondary ui-compact" data-testid="market-trial-cancel" onclick={endTrial}>Annuler l'essai (Échap)</button>
         </div>
       </div>
     {/if}
