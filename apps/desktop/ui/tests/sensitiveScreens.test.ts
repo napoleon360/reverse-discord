@@ -1,0 +1,245 @@
+import assert from "node:assert/strict";
+import { before, test } from "node:test";
+import { sensitiveScreenShown } from "../src/lib/protectedScreen.ts";
+import { installPage } from "./support/dom.ts";
+import { lineageOf, onDocument, parseMarkup } from "./support/markup.ts";
+import type { MarkupNode } from "./support/markup.ts";
+import { renderComponent, sharedModule } from "./support/render.ts";
+import { secretTypes, sourceFiles, sweep } from "./support/secretSweep.ts";
+import type { Exemption } from "./support/secretSweep.ts";
+
+type Store = typeof import("../src/lib/store.ts");
+type Screen = { path: string; props?: Record<string, unknown>; state?: Record<string, unknown>; testid: string };
+
+const LABEL = "data-rcord-protected";
+const COMPONENTS = sourceFiles(".svelte");
+const CARRIERS = secretTypes(sourceFiles(".ts").map((entry) => entry.source));
+
+const NOT_SECRET: readonly Exemption[] = [
+  ["components/CodeBlock.svelte", "token.text", "a word of the source code being coloured"],
+  ["components/SearchBar.svelte", "token.kind", "a word of the search being typed"],
+  ["components/SearchBar.svelte", "token.label", "a word of the search being typed"],
+  ["components/SearchBar.svelte", "`Retirer le filtre ${token.kind}: ${token.label}`", "a word of the search being typed"],
+  ["components/DmConversation.svelte", "secretLock", "the reason why nothing can be sent"],
+  ["components/activities/Connect4Board.svelte", "names[board.strikes[0] > 0 ? 0 : 1]", "the piece of a game"],
+  ["components/activities/GarticRoom.svelte", "play.ready", "a number of players"],
+  ["components/activities/GarticRoom.svelte", "play.total", "a number of players"],
+  ["components/activities/PokerRoom.svelte", "board.handsPlayed", "a number of hands"],
+  ["components/activities/PokerRoom.svelte", "chips(board.total)", "the chips of a game"],
+  ["components/guild/GuildAutomations.svelte", "variable.token", "the name of a template variable"],
+  ["components/settings/ConnectionsSettings.svelte", "providerInfo(codeFor).label", "the name of a provider, in the label of a field the rule sees"],
+  ["components/settings/ConnectionsSettings.svelte", "target.name", "the public name of a linked account"],
+  ["components/settings/DeveloperPortal.svelte", "selected.name", "the name of an application"],
+  ["components/settings/DeveloperSettings.svelte", "endpoint.value", "public addresses and the user id, masked for streamers only"],
+];
+
+const LABELS: Record<string, readonly string[]> = {
+  "components/AccountLinkDialog.svelte": ['{link.kind === "reset" ? "password-reset" : undefined}'],
+  "components/AccountSettings.svelte": ["{screen}"],
+  "components/AdminPanel.svelte": ['"admin-accounts"'],
+  "components/AuthAlternatives.svelte": ['"passkeys"'],
+  "components/DmConversation.svelte": ['{secret ? "secret" : undefined}'],
+  "components/LoginScreen.svelte": ['"login"'],
+  "components/NativeDialog.svelte": ['{dialog.kind === "password" ? "generated-password" : undefined}'],
+  "components/SecretPanel.svelte": ['"secret"'],
+  "components/SecuritySettings.svelte": ['"backup-codes"', '"totp-key"'],
+  "components/SudoPrompt.svelte": ['"sudo"'],
+  "components/VoiceMlsStatus.svelte": ['"voice-mls"'],
+  "components/VoicePrivacyTab.svelte": ['"voice-code"'],
+  "components/VoiceToolsLayer.svelte": ['{view.kind === "verify" ? "verification" : undefined}'],
+  "components/guild/GuildIntegrations.svelte": ['"webhook-url"'],
+  "components/mods/MarketDetail.svelte": ['"market-trial"'],
+  "components/mods/ModConsentModal.svelte": ['"mod-consent"'],
+  "components/mods/SafeModeBanner.svelte": ['"safe-mode-banner"'],
+  "components/plugins/PluginConsentModal.svelte": ['"plugin-consent"'],
+  "components/plugins/PluginDialog.svelte": ['"plugin-dialog"'],
+  "components/settings/AccountIdentitySettings.svelte": ['"passkeys"'],
+  "components/settings/DeveloperPortal.svelte": ['"bot-token"'],
+  "components/settings/DomainVerifyDialog.svelte": ['"domain-token"'],
+  "components/settings/E2eeBackupSettings.svelte": ['"encryption"'],
+  "components/settings/QrApprovalSettings.svelte": ['"qr-code"'],
+};
+
+const SETUP = '<script lang="ts">\n  import type { TotpSetup } from "../lib/api";\n  let pending = $state<TotpSetup | null>(null);\n  let codes = $state<string[]>([]);\n  let word = $state("");\n  let open = $state(false);\n  let page = $state("");\n</script>\n';
+
+const FORGOTTEN: ReadonlyArray<readonly [what: string, forgotten: string, corrected: string]> = [
+  ["a password that a button shows", '<input type={open ? "text" : "password"} autocomplete="off" bind:value={word} />', '<input type={open ? "text" : "password"} autocomplete="current-password" bind:value={word} />'],
+  ["a one-time code", "<label>Code de connexion <input autocomplete=\"off\" bind:value={word} /></label>", "<label>Code de connexion <input autocomplete=\"one-time-code\" bind:value={word} /></label>"],
+  ["a code named by a label placed elsewhere", '<label for="c">Code à 6 chiffres</label><p><input id="c" bind:value={word} /></p>', '<label for="c">Code à 6 chiffres</label><p><input id="c" autocomplete="one-time-code" bind:value={word} /></p>'],
+  ["a recovery phrase in a large field", '<textarea aria-label="Phrase de récupération" bind:value={word}></textarea>', `<section ${LABEL}="phrase"><textarea aria-label="Phrase de récupération" bind:value={word}></textarea></section>`],
+  ["a restoration key", '<input type="text" placeholder="Clé de restauration" bind:value={word} />', '<input type="password" placeholder="Clé de restauration" bind:value={word} />'],
+  ["backup codes", "<ol>{#each codes as code}<li>{code}</li>{/each}</ol><p>Codes de secours : {codes.join(\" \")}</p>", `<div ${LABEL}="codes"><ol>{#each codes as code}<li>{code}</li>{/each}</ol><p>Codes de secours : {codes.join(" ")}</p></div>`],
+  ["a key under a neutral name", "{#if pending !== null}<p>{pending.uri}</p>{/if}", `{#if pending !== null}<p ${LABEL}="key">{pending.uri}</p>{/if}`],
+  ["a key kept in an attribute", "<p title={pending?.secret}>Clé</p>", `<p ${LABEL}="key" title={pending?.secret}>Clé</p>`],
+  ["a value announced as shown only once", "<p>Copiez-la : elle ne sera plus jamais affichée. <b>{page}</b></p>", `<p ${LABEL}="once">Copiez-la : elle ne sera plus jamais affichée. <b>{page}</b></p>`],
+  ["a secret given to another component", "<Panel codes={pending?.secret} />", `<div ${LABEL}="key"><Panel codes={pending?.secret} /></div>`],
+  ["a label given to a component instead of an element", `<Panel ${LABEL}="key"><p>{pending?.secret}</p></Panel>`, `<Panel><p ${LABEL}="key">{pending?.secret}</p></Panel>`],
+  ["a label that depends on something else", `<div ${LABEL}={open ? "key" : undefined}>{#if pending !== null}<p>{pending.secret}</p>{/if}</div>`, `<div ${LABEL}={open ? "key" : undefined}>{#if open && pending !== null}<p>{pending.secret}</p>{/if}</div>`],
+  ["a snippet shown twice, once outside the label", `{#snippet key()}<p>{pending?.secret}</p>{/snippet}<div ${LABEL}="key">{@render key()}</div>{@render key()}`, `{#snippet key()}<p>{pending?.secret}</p>{/snippet}<div ${LABEL}="key">{@render key()}</div>`],
+];
+
+const UNREADABLE: ReadonlyArray<readonly [what: string, source: string]> = [
+  ["raw HTML", "<p>{@html page}</p>"],
+  ["spread attributes", "<input {...{ type: page }} />"],
+  ["an element chosen while running", "<svelte:element this={page} />"],
+  ["a computed type", "<input type={page} bind:value={word} />"],
+  ["an editable block", '<div contenteditable="true"></div>'],
+  ["written text", "<p bind:textContent={page} contenteditable></p>"],
+];
+
+const USER = { id: "1", username: "nora", display_name: "Nora", avatar_url: null };
+const ACCOUNT = { totp_enabled: false, backup_codes_outdated: false, email: null, pending_email: null, storage_used_bytes: 0, storage_quota_bytes: 100, max_file_bytes: 10, passkey_count: 0 };
+const TOTP = { secret: "JBSWY3DPEHPK3PXP", uri: "otpauth://totp/rcord:nora?secret=JBSWY3DPEHPK3PXP&issuer=rcord" };
+const ROBOT = { id: "5", name: "Robot", description: "", intents: 0, icon_url: null, created_at: 1, guild_count: 1, bot: { id: "6", username: "robot", display_name: "Robot" } };
+const nothing = (): void => undefined;
+
+const SHOWN_SECRETS: ReadonlyArray<Screen & { says: string }> = [
+  { path: "SecuritySettings", props: { part: "totp" }, state: { pending: TOTP }, testid: "totp-secret", says: "JBSW Y3DP EHPK 3PXP" },
+  { path: "SecuritySettings", props: { part: "totp" }, state: { pending: TOTP }, testid: "totp-qr", says: "" },
+  { path: "SecuritySettings", props: { part: "totp" }, state: { backupCodes: ["abcd-efgh-ijkl-mnop"] }, testid: "totp-backup-code", says: "abcd-efgh-ijkl-mnop" },
+  { path: "settings/DeveloperPortal", state: { applications: [ROBOT], selectedId: "5", tab: "bot", loading: false, token: { applicationId: "5", value: "robot-token" } }, testid: "portal-token-value", says: "robot-token" },
+  { path: "guild/GuildIntegrations", props: { guildId: "7" }, state: { loaded: true, revealed: { id: "9", url: "https://rcord.test/hooks/9/token" } }, testid: "webhook-url", says: "https://rcord.test/hooks/9/token" },
+  { path: "VoiceMlsStatus", testid: "voice-mls-authenticator", says: "a1b2" },
+  { path: "NativeDialog", props: { onclose: nothing, dialog: { kind: "password", secret: "made-here", length: 9, symbols: false } }, testid: "native-password-value", says: "made-here" },
+  { path: "settings/DomainVerifyDialog", props: { onclose: nothing, onverified: nothing }, state: { challenge: { domain: "exemple.fr", record_name: "_rcord.exemple.fr", record_value: "rcord-verify=token", well_known_url: "https://exemple.fr/rcord.txt", expires_at: 9 } }, testid: "domain-record-value", says: "rcord-verify=token" },
+  { path: "settings/E2eeBackupSettings", state: { status: "ready", keyId: "0123456789abcdef0123456789abcdef" }, testid: "e2ee-backup-key", says: "0123" },
+  { path: "SecretPanel", props: { channel: { id: "900", is_encrypted: true, recipients: [USER] }, title: "Nora" }, state: { open: true, code: { digits: "12345 67890", groups: ["12345", "67890"], emojis: ["🌊"] } }, testid: "secret-safety-digits", says: "12345 67890" },
+  { path: "AuthAlternatives", props: { server: "" }, state: { panel: "qr", challenge: { challenge_id: "3", qr_token: "t", qr_uri: "rcord://qr-login/3/t", poll_secret: "p", expires_at: 9 } }, testid: "login-qr-code", says: "" },
+  { path: "settings/QrApprovalSettings", state: { pending: { challenge_id: "3", requester: { ip_addr: null, user_agent: null, browser: "Firefox" }, expires_at: 9 } }, testid: "qr-request-browser", says: "Firefox" },
+  { path: "settings/AccountIdentitySettings", state: { passkeysLoaded: true, passkeys: [{ id: "2", label: "Portable", created_at: 1, last_used_at: null }] }, testid: "passkey-label", says: "Portable" },
+  { path: "settings/AccountIdentitySettings", state: { passkeysLoaded: true }, testid: "passkeys-empty", says: "Aucune passkey" },
+  { path: "settings/AccountIdentitySettings", state: { passkeyError: "Injoignable" }, testid: "passkeys-error", says: "Injoignable" },
+];
+
+const TYPED_SECRETS: readonly Screen[] = [
+  ...["password-current", "password-new", "delete-password"].map((testid) => ({ path: "AccountSettings", props: { onclose: nothing }, testid })),
+  { path: "SecuritySettings", props: { part: "totp" }, testid: "totp-password" },
+  { path: "SecuritySettings", props: { part: "totp" }, state: { pending: TOTP }, testid: "totp-code" },
+  { path: "LoginScreen", testid: "login-password" },
+  { path: "LoginScreen", state: { revealed: true }, testid: "login-password" },
+  { path: "LoginScreen", state: { revealed: true, mode: "register" }, testid: "login-password" },
+  { path: "SudoPrompt", props: { settle: nothing }, testid: "sudo-secret" },
+  { path: "SudoPrompt", props: { settle: nothing }, state: { useCode: true }, testid: "sudo-secret" },
+  { path: "settings/ConnectionsSettings", state: { loaded: true, codeFor: "github" }, testid: "connection-claim-code" },
+  { path: "settings/E2eeBackupSettings", testid: "e2ee-restore-passphrase" },
+];
+
+let app: Store["app"];
+
+before(async () => {
+  installPage();
+  const define = (name: string, value: unknown): void => void Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  define("navigator", { onLine: true, userAgent: "", language: "fr", languages: ["fr"], platform: "" });
+  onPhone(false);
+  ({ app } = await sharedModule<Store>("lib/store"));
+  signIn({});
+  const { mlsView } = await sharedModule<typeof import("../src/lib/voiceMlsStatus.ts")>("lib/voiceMlsStatus");
+  mlsView.set({ phase: "synced", channelId: "1", epoch: 3, members: 2, authenticator: "a1b2c3d4e5f60718293a4b5c6d7e8f90", detail: null });
+});
+
+function onPhone(phone: boolean): void {
+  const query = { matches: phone, addEventListener: nothing, removeEventListener: nothing };
+  Object.defineProperty(globalThis, "matchMedia", { configurable: true, writable: true, value: (text: string) => (text === "(max-width: 767px)" ? query : { ...query, matches: false }) });
+}
+
+function signIn(account: Record<string, unknown>): void {
+  app.update((state) => ({ ...state, user: USER, account: { ...ACCOUNT, ...account }, activeGuildId: "7", guilds: [{ id: "7", owner_id: "1", name: "Atelier" }], instance: { qr_login_enabled: true } }) as never);
+}
+
+async function render({ path, props = {}, state = {} }: Omit<Screen, "testid">): Promise<MarkupNode> {
+  return parseMarkup(await renderComponent(path, props, state));
+}
+
+function themeStops(root: MarkupNode): boolean {
+  return onDocument(root, sensitiveScreenShown);
+}
+
+function judged(source: string): string[] {
+  return sweep([{ file: "components/Trial.svelte", source: `${SETUP}${source}` }], CARRIERS).findings.map((finding) => finding.why);
+}
+
+test("no component takes or shows a secret where the rule that stops the themes would not see it", () => {
+  const report = sweep(COMPONENTS, CARRIERS, NOT_SECRET);
+  assert.deepEqual(report.findings, []);
+  assert.deepEqual(NOT_SECRET.filter((entry) => !report.spent.has(entry)), [], "an exemption that serves no more is removed");
+  assert.ok(report.secretFields > 0 && report.secretDisplays > NOT_SECRET.length, "the sweep still recognises the known screens");
+});
+
+test("a sensitive screen that forgets the rule is refused, and accepted once it follows it", () => {
+  for (const [what, forgotten, corrected] of FORGOTTEN) {
+    assert.notDeepEqual(judged(forgotten), [], what);
+    assert.deepEqual(judged(corrected), [], what);
+  }
+  for (const [what, source] of UNREADABLE) {
+    assert.notDeepEqual(judged(source), [], what);
+  }
+});
+
+test("no script of the interface builds a field or writes markup, which the sweep would not read", () => {
+  const written = /\.(?:inner|outer)HTML\b|insertAdjacentHTML|document\.write|DOMParser|createContextualFragment|setHTML|createElement(?:NS)?\((?:[^)]*,\s*)?["'`](?:input|textarea)["'`]/;
+  for (const { file, source } of [...COMPONENTS, ...sourceFiles(".ts")]) {
+    assert.doesNotMatch(source, written, file);
+  }
+});
+
+test("the list of labelled screens is complete, and a label neither comes nor goes unnoticed", () => {
+  const found = COMPONENTS.map(({ file, source }) => [file, [...source.matchAll(/\bdata-rcord-protected=("[^"]*"|\{[^}]*\})/g)].map(([, value]) => value).sort()] as const);
+  assert.deepEqual(Object.fromEntries(found.filter(([, labels]) => labels.length > 0)), LABELS);
+});
+
+test("each secret shown without a field sits on a screen whose label alone stops the themes", async () => {
+  for (const { says, testid, ...screen } of SHOWN_SECRETS) {
+    const root = await render(screen);
+    const node = root.all(`[data-testid="${testid}"]`)[0];
+    assert.ok(node?.words().startsWith(says), `${testid}: ${node?.words()}`);
+    assert.equal(themeStops(lineageOf(node)), true, testid);
+    assert.equal(themeStops(lineageOf(node, [LABEL])), false, `${testid}: nothing but the label protects it`);
+  }
+});
+
+test("each secret field stops the themes by itself, without a label, even while the password can be read", async () => {
+  for (const { testid, ...screen } of TYPED_SECRETS) {
+    const node = (await render(screen)).one(testid);
+    assert.equal(themeStops(lineageOf(node, [LABEL])), true, `${testid} ${JSON.stringify(screen.state ?? {})}`);
+    assert.equal(themeStops(lineageOf(node, [LABEL, "type", "autocomplete"])), false, testid);
+  }
+  assert.equal((await render({ path: "LoginScreen", state: { revealed: true } })).one("login-password").getAttribute("type"), "text");
+  signIn({ totp_enabled: true });
+  for (const testid of ["totp-disable-password", "totp-disable-code", "totp-renew-password", "totp-renew-code"]) {
+    const node = (await render({ path: "SecuritySettings", props: { part: "totp" } })).one(testid);
+    assert.equal(themeStops(lineageOf(node, [LABEL])), true, testid);
+  }
+  const users = [{ user: USER, is_instance_admin: false, is_disabled: false, deleted: false, storage_used_bytes: 0, storage_quota_bytes: null, guilds_owned: 0, active_sessions: 1, created_at: 1 }];
+  const admin = await render({ path: "AdminPanel", props: { onclose: nothing, onsecurity: nothing }, state: { users } });
+  assert.equal(themeStops(lineageOf(admin.one("admin-user-password-1"), [LABEL])), true);
+  assert.equal(themeStops(lineageOf(admin.one("admin-user-search"))), true, "the list keeps one appearance while it loads and when no account matches");
+  signIn({});
+});
+
+test("among the settings, only the account, the devices and the encryption keep the appearance of rcord", async () => {
+  const { SETTINGS_TREE } = await sharedModule<typeof import("../src/lib/settingsTree.ts")>("lib/settingsTree");
+  const stopped: string[] = [];
+  for (const { id } of SETTINGS_TREE) {
+    const root = await render({ path: "AccountSettings", props: { onclose: nothing, initialTab: id } });
+    if (root.one("account-panel").getAttribute("data-section") === id && themeStops(root)) {
+      stopped.push(id);
+    }
+    assert.equal(root.all('[type="password"]').length > 0, true, `${id}: the fields of the account stay in the page, hidden`);
+  }
+  assert.deepEqual(stopped, ["account", "devices", "encryption"]);
+  const account = await render({ path: "AccountSettings", props: { onclose: nothing } });
+  assert.equal(account.all(`[${LABEL}]`).length, 0, "the passkeys are still loading, or could not be loaded");
+  assert.equal(themeStops(account), true);
+});
+
+test("on a phone, the list of settings keeps the theme and the page behind it does not count", async () => {
+  onPhone(true);
+  try {
+    const list = await render({ path: "AccountSettings", props: { onclose: nothing } });
+    assert.deepEqual([list.one("account-panel").getAttribute("data-pane"), themeStops(list)], ["list", false]);
+    const opened = await render({ path: "AccountSettings", props: { onclose: nothing, initialTab: "encryption" } });
+    assert.deepEqual([opened.one("account-panel").getAttribute("data-pane"), themeStops(opened)], ["page", true]);
+  } finally {
+    onPhone(false);
+  }
+});
