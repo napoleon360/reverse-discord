@@ -36,6 +36,8 @@ export type StudioState = {
 };
 
 export const GUIDED_KEY = "rcord.customCss.guided";
+export const GUIDED_UNSAVED =
+  "Réglage appliqué, mais pas enregistré : l'espace de stockage du navigateur est peut-être plein. Il sera perdu au prochain chargement de la page.";
 
 const DB_NAME = "rcord-studio";
 const DB_VERSION = 1;
@@ -65,6 +67,7 @@ export const studio: Readable<StudioState> = { subscribe: state.subscribe };
 let wallpaperUrl: string | null = null;
 let worn: WornMod[] = [];
 let changes = 0;
+let guidedUnsaved = false;
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -160,9 +163,14 @@ function writeGuided(guided: GuidedTheme): void {
     } else {
       localStorage.removeItem(GUIDED_KEY);
     }
+    guidedUnsaved = false;
   } catch {
-    return;
+    guidedUnsaved = true;
   }
+}
+
+function currentGuided(): GuidedTheme {
+  return guidedUnsaved ? get(state).guided : readGuided();
 }
 
 function accentVars(guided: GuidedTheme): Record<string, string> | null {
@@ -261,7 +269,7 @@ export async function loadStudio(): Promise<void> {
   const before = changes;
   const stored = await storedThemes().catch(() => null);
   const record = await wallpaperRecord();
-  const guided = readGuided();
+  const guided = currentGuided();
   const current = get(state);
   wear({
     themes: stored === null || changes !== before ? current.themes : stored,
@@ -281,7 +289,7 @@ export async function changeThemes(change: ThemeChange): Promise<string | null> 
     return outcome.error;
   }
   changes += 1;
-  wear({ themes: outcome.themes, guided: readGuided(), loaded: true });
+  wear({ themes: outcome.themes, guided: currentGuided(), loaded: true });
   return null;
 }
 
@@ -298,10 +306,15 @@ export async function dropRevoked(): Promise<void> {
   }
 }
 
-export function saveGuided(guided: GuidedTheme): void {
-  const normalized = normalizeGuided(guided);
-  writeGuided(normalized);
-  wear({ guided: normalized });
+export function patchGuided(patch: Partial<GuidedTheme>): boolean {
+  const guided = normalizeGuided({ ...currentGuided(), ...patch });
+  writeGuided(guided);
+  wear({ guided });
+  return !guidedUnsaved;
+}
+
+export function resetGuided(): boolean {
+  return patchGuided({ ...DEFAULT_GUIDED, wallpaper: currentGuided().wallpaper });
 }
 
 export async function storeWallpaper(file: File): Promise<string | null> {
@@ -317,16 +330,16 @@ export async function storeWallpaper(file: File): Promise<string | null> {
   const blob = new Blob([await file.arrayBuffer()], { type: sniffed });
   await writeItem({ id: WALLPAPER_ID, blob, name: file.name.slice(0, 80), type: sniffed });
   state.update((value) => ({ ...value, wallpaperName: file.name.slice(0, 80) }));
-  saveGuided({ ...get(state).guided, wallpaper: true });
+  const saved = patchGuided({ wallpaper: true });
   setWallpaperStyle(blob);
   refreshGuard();
-  return null;
+  return saved ? null : GUIDED_UNSAVED;
 }
 
 export async function dropWallpaper(): Promise<void> {
   await deleteItem(WALLPAPER_ID);
   state.update((value) => ({ ...value, wallpaperName: null }));
-  saveGuided({ ...get(state).guided, wallpaper: false });
+  patchGuided({ wallpaper: false });
   setWallpaperStyle(null);
   refreshGuard();
 }

@@ -2,7 +2,6 @@
   import { onDestroy, onMount } from "svelte";
   import {
     CSS_BUDGET_BYTES,
-    DEFAULT_GUIDED,
     RADIUS_MAX,
     RADIUS_MIN,
     WALLPAPER_MAX_BYTES,
@@ -31,15 +30,17 @@
   import { SAFE_MODE_EVENT, enterSafeMode, restartInSafeMode, secretBehind } from "../../lib/safeMode";
   import { app } from "../../lib/store";
   import {
+    GUIDED_UNSAVED,
     changeThemes,
     deleteTheme,
     dropWallpaper,
     exportTheme,
+    patchGuided as keepGuided,
     loadStudio,
     markSafeMode,
     newThemeId,
+    resetGuided,
     resumeCustomCss,
-    saveGuided,
     storeWallpaper,
     studio,
   } from "../../lib/themeStudio";
@@ -86,6 +87,7 @@
   let editorError = $state<string | null>(null);
   let importNotice = $state<string | null>(null);
   let importError = $state<string | null>(null);
+  let guidedError = $state<string | null>(null);
   let wallpaperError = $state<string | null>(null);
   let wallpaperBusy = $state(false);
   let applyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -200,6 +202,14 @@
     void edit((list) => toggleTheme(list, theme.id, on));
   }
 
+  async function rename(theme: UserTheme, field: HTMLInputElement): Promise<void> {
+    const name = field.value;
+    await edit((list) => renameTheme(list, theme.id, name));
+    if (field.value === name) {
+      field.value = themes.find((entry) => entry.id === theme.id)?.name ?? name;
+    }
+  }
+
   async function publishTheme(theme: UserTheme): Promise<void> {
     importError = null;
     const { themeArchive, themeModId } = await import("../../lib/mods/themeMods");
@@ -311,7 +321,7 @@
   });
 
   function patchGuided(patch: Partial<GuidedTheme>): void {
-    saveGuided({ ...guided, ...patch });
+    guidedError = keepGuided(patch) ? null : GUIDED_UNSAVED;
   }
 
   function colorValue(key: ColorKey, fallback: string): string {
@@ -609,10 +619,13 @@
       onchange={(value) => patchGuided({ cardBlur: value })}
     />
     <div class="ui-actions">
-      <button type="button" class="button-ghost" data-testid="guided-reset" onclick={() => saveGuided({ ...DEFAULT_GUIDED, wallpaper: guided.wallpaper })}>
+      <button type="button" class="button-ghost" data-testid="guided-reset" onclick={() => (guidedError = resetGuided() ? null : GUIDED_UNSAVED)}>
         Réinitialiser la personnalisation guidée
       </button>
     </div>
+    {#if guidedError}
+      <p class="ui-alert warning" role="status" data-testid="guided-error">{guidedError}</p>
+    {/if}
   </fieldset>
 
   <fieldset class="ui-section" id="settings-anchor-wallpaper" disabled={wallpaperBusy}>
@@ -682,10 +695,7 @@
                 value={theme.name}
                 maxlength="64"
                 aria-label="Nom du thème"
-                onchange={(event) => {
-                  const name = (event.currentTarget as HTMLInputElement).value;
-                  void edit((list) => renameTheme(list, theme.id, name));
-                }}
+                onchange={(event) => void rename(theme, event.currentTarget as HTMLInputElement)}
               />
               <span class="ui-hint">{Math.ceil(cssBytes(theme.css) / 1024)} Ko</span>
               {#if blockedFor($marketRegistry, "theme", theme.id) !== null}

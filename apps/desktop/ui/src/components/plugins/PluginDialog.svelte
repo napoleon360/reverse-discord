@@ -120,10 +120,9 @@
                 <RcordSwitch
                   label={info.title}
                   hint={`${LEVEL_TEXT[info.level]} · ${info.detail}`}
-                  checked={plugin.granted.includes(permission)}
+                  bind:checked={() => plugin.granted.includes(permission), (on) => grant(permission, on)}
                   disabled={busy || plugin.pending.includes(permission)}
                   testid={`plugin-grant-${permission}`}
-                  onchange={(on) => grant(permission, on)}
                 />
               </li>
             {/each}

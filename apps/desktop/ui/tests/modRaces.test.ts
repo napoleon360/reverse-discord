@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { get } from "svelte/store";
 import type { VerifiedMod } from "../src/lib/mods/modFormat.ts";
@@ -21,6 +22,8 @@ const REGISTRY = "rcord.market.v1";
 const COMPILED = "rcord.customCss.compiled";
 const SAFE = "rcord.customCss.safe";
 const STEPS = 16;
+const COMPONENTS = new URL("../src/components/", import.meta.url);
+const PAGE_SWITCHES = ["market-verified-only", "pack-creator-normalize"];
 
 function worn(page: FakePage): string {
   return page.document.adoptedStyleSheets.map((sheet) => sheet.css).join("\n");
@@ -383,6 +386,43 @@ test("two tabs that change their themes in turn keep both changes", async () => 
   });
 });
 
+test("two tabs that change the guided look in turn keep both changes, and a reset keeps the wallpaper chosen in the other tab", async () => {
+  await scene(async (page) => {
+    const [left, right] = [await signedIn(page), await signedIn(page)];
+    const [one, other] = [await left.load<Studio>("themeStudio"), await right.load<Studio>("themeStudio")];
+    await one.loadStudio();
+    await other.loadStudio();
+    const stored = () => JSON.parse(page.local.getItem(one.GUIDED_KEY) ?? "{}");
+    assert.deepEqual([one.patchGuided({ density: "compact", wallpaper: true }), other.patchGuided({ radius: 2 })], [true, true]);
+    assert.deepEqual([stored().density, stored().radius, stored().wallpaper], ["compact", 2, true]);
+    assert.deepEqual([get(other.studio).guided.density, get(other.studio).guided.radius], ["compact", 2], "the second tab now wears both");
+    assert.equal(one.resetGuided(), true);
+    assert.deepEqual([stored().density, stored().radius, stored().wallpaper], ["default", null, true]);
+  });
+});
+
+test("a guided setting that cannot be saved is said, stays worn and is kept by the next change, a theme change included", async () => {
+  await scene(async (page) => {
+    const tab = await signedIn(page);
+    const studio = await tab.load<Studio>("themeStudio");
+    const custom = await moduleOf<Custom>("customTheme", tab.id);
+    await studio.loadStudio();
+    const seen = () => [get(studio.studio).guided.density, get(studio.studio).guided.radius];
+    page.local.refuse = true;
+    assert.equal(studio.patchGuided({ density: "compact" }), false);
+    assert.equal(await studio.changeThemes((themes) => custom.toggleTheme(themes, "libre", false)), null);
+    assert.deepEqual(seen(), ["compact", null]);
+    assert.equal(studio.patchGuided({ radius: 2 }), false);
+    assert.deepEqual(seen(), ["compact", 2]);
+    assert.match(worn(page), /2px/);
+    assert.equal(page.local.getItem(studio.GUIDED_KEY), null);
+    page.local.refuse = false;
+    assert.equal(studio.patchGuided({ cardOpacity: 80 }), true);
+    const { density, radius, cardOpacity } = JSON.parse(page.local.getItem(studio.GUIDED_KEY) ?? "{}");
+    assert.deepEqual([density, radius, cardOpacity], ["compact", 2, 80]);
+  });
+});
+
 function stackOn(disk: FakeDisk): string {
   const names = new Map(disk.rows("rcord-mods", "packs").map((row) => [row.id, row.name]));
   const [record] = disk.rows("rcord-mods", "state");
@@ -598,7 +638,7 @@ test("a trial is never saved, lasts through a change to another theme and does n
     const custom = await moduleOf<Custom>("customTheme", tab.id);
     assert.equal(await mods.trialStand().begin(async () => modOf("theme")), "worn");
     await studio.changeThemes((themes) => custom.toggleTheme(themes, "piege", false));
-    studio.saveGuided({ ...get(studio.studio).guided, density: "compact" });
+    studio.patchGuided({ density: "compact" });
     assert.match(worn(page), /--libre[^]*--neuf/);
     assert.equal(get(studio.studio).trial?.manifest.name, "Neuf");
     assert.doesNotMatch(page.local.getItem(COMPILED) ?? "", /--neuf/);
@@ -628,4 +668,12 @@ test("the plugin of an interrupted installation is quarantined before it ever ru
     assert.equal(disk.rows("rcord-plugins", "plugins")[0].status, "quarantined");
     assert.equal(page.document.documentElement.byId("rcord-plugin-hosts")?.children.length ?? 0, 0);
   });
+});
+
+test("every switch of the mod pages shows what is stored, so a refused change never looks made", () => {
+  const files = [...["mods/", "plugins/"].flatMap((folder) => readdirSync(new URL(folder, COMPONENTS)).map((name) => folder + name)), "settings/CustomCssSettings.svelte"];
+  const switches = files.flatMap((file) => readFileSync(new URL(file, COMPONENTS), "utf8").match(/<RcordSwitch\b[^]*?\/>/g) ?? []);
+  const own = switches.filter((markup) => !/\bbind:checked=\{\(\) =>/.test(markup)).map((markup) => /\btestid=\{?["`]([\w-]+)/.exec(markup)?.[1] ?? markup);
+  assert.equal(switches.length, 7);
+  assert.deepEqual(own, PAGE_SWITCHES);
 });
