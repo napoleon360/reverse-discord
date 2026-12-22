@@ -12,7 +12,7 @@ export type Ending = {
   reportsDiscards: boolean;
 };
 
-type Run = { window: string; id: string; seen: boolean; plugins: Record<string, string> };
+type Run = { window: string; id: string; seen: boolean; plugins: Record<string, string>; crashed?: boolean };
 
 export function pageCrashed(ending: Ending): boolean {
   const reopened = ending.navigation === "reload" || ending.navigation === "navigate";
@@ -40,20 +40,23 @@ function readRun(): Run | null {
   }
 }
 
-function writeRun(): void {
-  if (!settled) {
-    return;
-  }
+function keepRun(run: Run | null): void {
   try {
-    if (current === null || leaving || running.size === 0) {
+    if (run === null) {
       sessionStorage.removeItem(RUN_KEY);
     } else {
-      const run: Run = { ...current, seen: document.visibilityState === "visible", plugins: Object.fromEntries(running) };
       sessionStorage.setItem(RUN_KEY, JSON.stringify(run));
     }
   } catch {
     return;
   }
+}
+
+function writeRun(): void {
+  if (!settled) {
+    return;
+  }
+  keepRun(current === null || leaving || running.size === 0 ? null : { ...current, seen: document.visibilityState === "visible", plugins: Object.fromEntries(running) });
 }
 
 function reportsDiscards(): boolean {
@@ -130,14 +133,18 @@ async function claim(): Promise<Record<string, string>> {
   const [entry] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
   const crashed =
     past !== null &&
-    pageCrashed({
-      sameWindow: past.window !== "" && past.window === window.name,
-      alive: (held ?? []).some((lock) => lock.name === `${LOCK_PREFIX}${past.id}`),
-      navigation: entry?.type ?? "",
-      discarded: (document as Document & { wasDiscarded?: boolean }).wasDiscarded === true,
-      seen: past.seen,
-      reportsDiscards: reportsDiscards(),
-    });
+    (past.crashed === true ||
+      pageCrashed({
+        sameWindow: past.window !== "" && past.window === window.name,
+        alive: (held ?? []).some((lock) => lock.name === `${LOCK_PREFIX}${past.id}`),
+        navigation: entry?.type ?? "",
+        discarded: (document as Document & { wasDiscarded?: boolean }).wasDiscarded === true,
+        seen: past.seen,
+        reportsDiscards: reportsDiscards(),
+      }));
+  if (crashed) {
+    keepRun({ ...past, crashed });
+  }
   const id = crypto.randomUUID();
   const name = await occupy(locks, id);
   current = name === "" ? null : { window: name, id };

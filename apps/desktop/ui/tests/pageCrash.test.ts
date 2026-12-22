@@ -339,6 +339,37 @@ test("a local base that cannot be read yet never makes rcord forget the crash", 
   });
 });
 
+test("a crash that could not be recorded yet is still known after a reload, another crash or a hidden page, and is told once", async () => {
+  const endings: [string, string, (page: PluginPage) => void][] = [
+    ["reloaded", "", (page) => page.leave()],
+    ["crashed again", "", (page) => page.crash()],
+    ["hidden, shown, then reloaded", "", (page) => (page.hide(true), page.hide(false), page.leave())],
+    ["in a window named by another page", "portail", (page) => (page.hide(true), page.leave())],
+  ];
+  for (const [ending, name, end] of endings) {
+    await onDevice([CLOCK], async (device) => {
+      const tab = device.newTab();
+      tab.name = name;
+      (await tab.visit({ navigation: "navigate" })).crash();
+      device.disk.refuseOpen = (database) => database === "rcord-plugins";
+      for (let turn = 0; turn < 2; turn += 1) {
+        const page = await tab.visit({ navigation: "reload" }, false);
+        assert.deepEqual([page.frames(), page.shown, device.status()[CLOCK]], [[], [], ["active", null]], ending);
+        end(page);
+      }
+      device.disk.refuseOpen = null;
+      const back = await tab.visit({ navigation: "reload" });
+      assert.deepEqual([back.frames(), back.shown.length, back.mark(), device.status()[CLOCK]], [[], 1, null, ["quarantined", ONE]], ending);
+      back.leave();
+      const after = await tab.visit({ navigation: "reload" });
+      assert.deepEqual([after.frames(), after.shown, after.mark()], [[], [], null], ending);
+      await relaunch(after, CLOCK);
+      after.leave();
+      untouched(await tab.visit({ navigation: "reload" }), `${ending}, then started again`);
+    });
+  }
+});
+
 test("a quarantine that cannot be recorded still holds for this page, says so, and never locks the plugin out", async () => {
   await onDevice([CLOCK], async (device) => {
     const tab = device.newTab();
