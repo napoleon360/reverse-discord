@@ -2207,7 +2207,7 @@ Réparations R1 (22 décembre 2026) :
 - Avis du contrôle des mods (J59-HS-c), lu dans le code : dans une page qui n’a jamais pu charger `marketGuard`, un thème ou un pack révoqué en direct reste porté jusqu’au démarrage suivant, alors que l’avis dit « sauf ceux déjà connus comme révoqués » ; un plugin, lui, ne démarre pas sans ce module.
 - Statut vocal (J60), limites : U+1CBB et U+1CBC, non attribués et sans dessin, restent acceptés seuls ; l’éditeur refuse U+0085 seul que le serveur lit comme un statut vide, et l’inverse pour U+FEFF, sans effet visible.
 - Migrations SQL, antérieur à R1 : leurs fins de ligne ne sont pas fixées (69 fichiers : 43 en CRLF et 26 en LF dans la copie de travail de ce poste, 69 en CRLF dans une extraction neuve sous Windows, 69 en LF dans le dépôt), et SQLx compare l’empreinte de leurs octets. Un serveur construit depuis une autre extraction refuse donc une base créée ici : « migration 7 was previously applied but has been modified » (mesuré). À régler avant de déplacer une base vers une autre machine ou de cloner à neuf.
-- Preuves : la CI ne lance pas `npm test` en entier (job `ui` : `j32`, `j46`, `j50b`, `startupBundle`, `j60` et `j62a`) ; les tests d’interface ajoutés par R1, sauf ceux de `j60.test.ts`, ne tournent donc qu’en local.
+- Preuves : la CI ne lance pas `npm test` en entier (job `sdk` : `j32`, `j46` et `j50b` ; job `ui` : `startupBundle`, `j60` et `j62a`) ; les tests d’interface ajoutés par R1, sauf ceux de `j60.test.ts`, ne tournent donc qu’en local.
 - Test instable, antérieur à R1 : `e2e_j61a_adaptive_simulcast::a_clean_viewer_climbs_to_high_while_a_lossy_one_stays_low_and_manual_choices_win` a échoué au premier essai du run `50976470303`, vert à la relance, sans lien avec le commit.
 
 J62a (21 décembre 2026) :
@@ -3393,11 +3393,11 @@ Contrôles de l’audit 1 R1, le 22 décembre 2026, sur l’arbre de `93b2e50` (
 | `cargo fmt --all -- --check` ; `cargo clippy --workspace --all-targets -j 4 -- -D warnings` | 0 ; 0 | `Cargo.toml`, `Cargo.lock` et `apps/desktop/src-tauri` inchangés |
 | `cargo test -p rcord-proto --lib` ; e2e `e2e_j59_hs_c_mods_marketplace::`, `e2e_j60_voice_status::`, `e2e_moderation_forums_voice_admin::`, `e2e_automations::` | 274 ; 26 sur 26 | |
 | `npx tsc --noEmit` ; `npx svelte-check --fail-on-warnings` ; `npm test` | 0 ; 0 erreur, 0 avertissement (747 fichiers) ; 945 sur 945 | 4 tests ajoutés |
-| Preuves rouges de l’audit | 51 rouges sur 51 | rejouées sur l’arbre committé ; 28 mutations de l’exécution rejouées aussi, toutes rouges |
+| Preuves rouges de l’audit | 54 rouges sur 54 | rejouées sur l’arbre committé ; 28 mutations de l’exécution rejouées aussi, toutes rouges |
 | Chrome, page figée après chaque écriture d’un message secret reçu, puis navigateur tué | nouvelle interface : 0 message perdu sur 5 | interface d’avant R1 : 2 perdus sur 5 |
 | Chrome, interface actuelle contre le serveur d’avant R1, puis serveur mis à jour, puis retour | 13 OK | numéros de pré-clés toujours au-dessus du repère |
 | Chrome, contrôle des révocations absent du serveur, interface remplacée, réseau coupé | 21 OK | sombre et clair, 1440×900 et 390×844, axe 0, CSP 0 |
-| Chrome, chute de page puis base des plugins illisible | 9 OK, alerte 11 OK | avant `d7c40d4` : 2 échecs, le plugin repartait |
+| Chrome, chute de page puis base des plugins illisible | 9 OK, alerte 19 OK | avant `d7c40d4` : 2 échecs, le plugin repartait |
 | Chrome, « Mon compte » sous un thème hostile, partie « Passkeys » retenue puis en échec | 3 échecs | **encore ouvert** (section 9) : huit codes de secours remplacés par de faux codes |
 | Chrome, ouverture d’un lien et ajout d’un robot sous un thème hostile | 2 échecs | écrans non protégés, à décider (section 8) |
 | Chrome, essai d’un thème hostile du Marketplace | 8 OK | bandeau intact, révocation en direct pendant l’essai comprise |
