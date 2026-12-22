@@ -1,13 +1,14 @@
 import { get } from "svelte/store";
 import { ApiError, isId } from "../api";
 import { pushToast } from "../toasts";
-import { syncMods } from "./marketplace";
+import { fetchRevocations, syncMods } from "./marketplace";
 import type { MarketClass, RevokedMod, SyncReply } from "./marketplace";
-import { block, blockedFor, marketRegistry, rememberRevoked, storeSync, validSha } from "./marketRegistry";
+import { block, blockedFor, marketRegistry, passRevocations, rememberRevoked, revocationCursor, storeSync, validSha } from "./marketRegistry";
 import { MARKET_VIEW_KEY, revocationMatches, revocationReason, withoutOpen } from "./marketText";
 import type { LocalItem } from "./marketText";
 
 export const REVOKED_TOAST_MS = 30_000;
+export const PAGES_PER_PASS = 30;
 
 const NO_MARKETPLACE: SyncReply = { revoked: [], updates: [], withdrawn: [], elsewhere: [] };
 
@@ -127,7 +128,32 @@ export async function enforce(revocations: readonly RevokedMod[]): Promise<numbe
   return disabled;
 }
 
-export async function syncRevocations(): Promise<void> {
+async function walk(who: string, head: string | undefined, still: () => boolean, apply: (page: readonly RevokedMod[]) => Promise<boolean>): Promise<boolean> {
+  let cursor = revocationCursor(who);
+  if (head === undefined || head === cursor) {
+    return still();
+  }
+  for (let page = 0; page < PAGES_PER_PASS; page += 1) {
+    const reply = await fetchRevocations(cursor);
+    const applied = await apply(reply.revoked);
+    if (!still()) {
+      return false;
+    }
+    if (reply.cursor === null || (reply.more && reply.cursor === cursor)) {
+      throw new Error("revocation walk");
+    }
+    cursor = reply.cursor;
+    if (applied) {
+      passRevocations(who, cursor);
+    }
+    if (!reply.more) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function syncRevocations(who: string, still: () => boolean): Promise<boolean> {
   const installed = Object.values(get(marketRegistry).installed).filter((entry) => isId(entry.modId) && validSha(entry.sha256));
   const reply = await syncMods(installed.map((entry) => ({ id: entry.modId, sha256: entry.sha256 }))).catch((failure: unknown) => {
     if (failure instanceof ApiError && failure.status === 404) {
@@ -135,6 +161,18 @@ export async function syncRevocations(): Promise<void> {
     }
     throw failure;
   });
-  await enforce(reply.revoked);
-  storeSync(reply.updates, reply.withdrawn, reply.elsewhere, Date.now());
+  const failures: unknown[] = [];
+  const apply = async (page: readonly RevokedMod[]): Promise<boolean> => {
+    await enforce(page).catch((failure: unknown) => failures.push(failure));
+    return failures.length === 0;
+  };
+  await apply(reply.revoked);
+  const whole = await walk(who, reply.revocations_head, still, apply);
+  if (failures.length > 0) {
+    throw failures[0];
+  }
+  if (still()) {
+    storeSync(reply.updates, reply.withdrawn, reply.elsewhere, Date.now());
+  }
+  return whole;
 }

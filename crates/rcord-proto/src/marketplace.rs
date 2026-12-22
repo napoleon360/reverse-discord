@@ -22,6 +22,8 @@ pub const CATALOG_OFFSET_MAX: u32 = 10_000;
 pub const RATINGS_PAGE: u32 = 20;
 pub const VERSIONS_PER_MOD_MAX: i64 = 20;
 pub const SYNC_MODS_MAX: usize = 64;
+pub const REVOCATIONS_PAGE_MAX: u32 = 100;
+pub const REVOCATION_CURSOR_MAX_BYTES: usize = 40;
 pub const FEATURED_MAX: u32 = 8;
 pub const MODS_PER_USER_DEFAULT: u32 = 20;
 pub const PUBLISH_PER_DAY_DEFAULT: u32 = 10;
@@ -354,6 +356,60 @@ pub struct SyncReply {
     pub updates: Vec<ModUpdate>,
     pub withdrawn: Vec<Snowflake>,
     pub elsewhere: Vec<ModSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revocations_head: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RevocationCursor {
+    pub at: i64,
+    pub id: Snowflake,
+}
+
+impl RevocationCursor {
+    pub fn parse(raw: &str) -> Option<Self> {
+        if raw.len() > REVOCATION_CURSOR_MAX_BYTES {
+            return None;
+        }
+        let (at, id) = raw.split_once('-')?;
+        if !at.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        Some(Self {
+            at: at.parse().ok()?,
+            id: Snowflake::parse_decimal(id)?,
+        })
+    }
+}
+
+impl std::fmt::Display for RevocationCursor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}-{}", self.at, self.id.as_u64())
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RevocationsQuery {
+    #[serde(default)]
+    pub after: Option<String>,
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+impl RevocationsQuery {
+    pub fn bounded_limit(&self) -> u32 {
+        self.limit
+            .unwrap_or(REVOCATIONS_PAGE_MAX)
+            .clamp(1, REVOCATIONS_PAGE_MAX)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevocationsPage {
+    pub revoked: Vec<RevokedMod>,
+    pub cursor: Option<String>,
+    pub more: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -21,6 +21,7 @@ export type MarketRegistry = {
   installed: Record<Id, InstalledEntry>;
   blocked: Record<string, BlockEntry>;
   revokedHashes: string[];
+  cursors: Record<string, string>;
   updates: Record<Id, ModUpdate>;
   withdrawn: Id[];
   elsewhere: MarketMod[];
@@ -30,9 +31,15 @@ export type MarketRegistry = {
 export const MARKET_REGISTRY_KEY = "rcord.market.v1";
 export const UNKNOWN_REASON = "motif non conservé sur cet appareil";
 
-type Stored = { installed: Record<Id, InstalledEntry>; blocked: Record<string, BlockEntry>; revokedHashes: string[] };
+type Stored = {
+  installed: Record<Id, InstalledEntry>;
+  blocked: Record<string, BlockEntry>;
+  revokedHashes: string[];
+  cursors: Record<string, string>;
+};
 
-const REVOKED_HASHES_MAX = 2000;
+const CURSORS_KEPT = 8;
+const CURSOR = /^[0-9A-Za-z._-]{1,64}$/;
 const SHA = /^[0-9a-f]{64}$/;
 
 export function validSha(value: unknown): value is string {
@@ -43,9 +50,13 @@ function record<T>(value: unknown): Record<string, T> {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, T>) : {};
 }
 
+function cursorsOf(value: unknown): Record<string, string> {
+  return Object.fromEntries(Object.entries(record<unknown>(value)).filter((entry): entry is [string, string] => typeof entry[1] === "string" && CURSOR.test(entry[1])));
+}
+
 export function parseStored(raw: string | null): Stored {
   if (raw === null) {
-    return { installed: {}, blocked: {}, revokedHashes: [] };
+    return { installed: {}, blocked: {}, revokedHashes: [], cursors: {} };
   }
   try {
     const parsed = JSON.parse(raw) as Partial<Record<keyof Stored, unknown>> | null;
@@ -53,10 +64,11 @@ export function parseStored(raw: string | null): Stored {
     return {
       installed: record<InstalledEntry>(parsed?.installed),
       blocked: record<BlockEntry>(parsed?.blocked),
-      revokedHashes: hashes.slice(-REVOKED_HASHES_MAX),
+      revokedHashes: hashes,
+      cursors: cursorsOf(parsed?.cursors),
     };
   } catch {
-    return { installed: {}, blocked: {}, revokedHashes: [] };
+    return { installed: {}, blocked: {}, revokedHashes: [], cursors: {} };
   }
 }
 
@@ -75,6 +87,7 @@ export const marketRegistry = writable<MarketRegistry>({
   installed: initial.installed,
   blocked: initial.blocked,
   revokedHashes: initial.revokedHashes,
+  cursors: initial.cursors,
   updates: {},
   withdrawn: [],
   elsewhere: [],
@@ -82,8 +95,8 @@ export const marketRegistry = writable<MarketRegistry>({
 });
 
 function persist(next: MarketRegistry): void {
-  const empty = Object.keys(next.installed).length === 0 && Object.keys(next.blocked).length === 0 && next.revokedHashes.length === 0;
-  const raw = empty ? null : JSON.stringify({ installed: next.installed, blocked: next.blocked, revokedHashes: next.revokedHashes });
+  const stored: Stored = { installed: next.installed, blocked: next.blocked, revokedHashes: next.revokedHashes, cursors: next.cursors };
+  const raw = Object.values(stored).every((part) => Object.keys(part).length === 0) ? null : JSON.stringify(stored);
   try {
     if (raw === null) {
       localStorage.removeItem(MARKET_REGISTRY_KEY);
@@ -204,7 +217,21 @@ export function rememberRevoked(hashes: readonly string[]): void {
       return current;
     }
     recompileThemes();
-    return { ...current, revokedHashes: [...current.revokedHashes, ...added].slice(-REVOKED_HASHES_MAX) };
+    return { ...current, revokedHashes: [...current.revokedHashes, ...added] };
+  });
+}
+
+export function revocationCursor(who: string): string | null {
+  return latest().cursors[who] ?? null;
+}
+
+export function passRevocations(who: string, cursor: string): void {
+  if (!CURSOR.test(cursor)) {
+    return;
+  }
+  change((current) => {
+    const others = Object.entries(current.cursors).filter(([name]) => name !== who);
+    return { ...current, cursors: Object.fromEntries([...others.slice(1 - CURSORS_KEPT), [who, cursor]]) };
   });
 }
 

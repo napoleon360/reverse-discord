@@ -84,7 +84,9 @@ export type RevokedMod = { id: Id; manifest_id: string; class: MarketClass; name
 
 export type ModUpdate = { id: Id; version_id: Id; version: string; sha256: string; permissions: string[] };
 
-export type SyncReply = { revoked: RevokedMod[]; updates: ModUpdate[]; withdrawn: Id[]; elsewhere: MarketMod[] };
+export type SyncReply = { revoked: RevokedMod[]; updates: ModUpdate[]; withdrawn: Id[]; elsewhere: MarketMod[]; revocations_head?: string };
+
+export type RevocationsPage = { revoked: RevokedMod[]; cursor: string | null; more: boolean };
 
 export type ReviewEntry = { mod: MarketMod; version: MarketVersion; description: string };
 
@@ -169,6 +171,10 @@ export function withdrawMod(id: Id): Promise<void> {
 
 export function syncMods(mods: readonly { id: Id; sha256: string }[]): Promise<SyncReply> {
   return request<SyncReply>("POST", "/marketplace/sync", { mods: mods.slice(0, 64) });
+}
+
+export function fetchRevocations(after: string | null): Promise<RevocationsPage> {
+  return request<RevocationsPage>("GET", `/marketplace/revocations${after === null ? "" : `?after=${encodeURIComponent(after)}`}`);
 }
 
 export function reviewQueue(): Promise<ReviewEntry[]> {

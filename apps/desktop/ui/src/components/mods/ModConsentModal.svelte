@@ -12,13 +12,14 @@
     mod: VerifiedMod;
     analysis: Map<string, SoundAnalysis>;
     replacing: string | null;
+    unverified?: boolean;
     busy: boolean;
     error: string | null;
     onconfirm: () => void;
     oncancel: () => void;
   };
 
-  let { mod, analysis, replacing, busy, error, onconfirm, oncancel }: Props = $props();
+  let { mod, analysis, replacing, unverified = false, busy, error, onconfirm, oncancel }: Props = $props();
 
   let cancelButton = $state<HTMLButtonElement | null>(null);
   let previewUrl = $state<string | null>(null);
@@ -117,6 +118,11 @@
             <li><span class="label">{sound.label}</span><span class="num">{sound.seconds} s</span></li>
           {/each}
         </ul>
+      {/if}
+      {#if unverified}
+        <p class="ui-alert warning" role="note" data-testid="mod-consent-unverified">
+          <span>rcord n'a pas pu demander à l'instance si ce mod est révoqué. Il le vérifiera dès que possible et désactivera le mod s'il l'est.</span>
+        </p>
       {/if}
       {#if replacing !== null}
         <p class="ui-alert warning" role="status" data-testid="mod-consent-replace">

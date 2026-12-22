@@ -197,7 +197,7 @@ test("the local registry keeps installs, blocks and revoked hashes across a relo
   assert.deepEqual(registry.currentRegistry().withdrawn, []);
   assert.equal(registry.blockedFor(registry.currentRegistry(), "soundpack", "pack-1"), null);
   assert.ok(memory.has(registry.MARKET_REGISTRY_KEY), "revoked hashes outlive the uninstall");
-  assert.deepEqual(registry.parseStored("{corrompu"), { installed: {}, blocked: {}, revokedHashes: [] });
+  assert.deepEqual(registry.parseStored("{corrompu"), { installed: {}, blocked: {}, revokedHashes: [], cursors: {} });
   assert.deepEqual(registry.parseStored(JSON.stringify({ revokedHashes: [SHA_A, 3, "x"] })).revokedHashes, [SHA_A]);
 });
 

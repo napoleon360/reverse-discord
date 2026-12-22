@@ -2,7 +2,8 @@ import { get } from "svelte/store";
 import { addTheme, removeTheme } from "../customTheme";
 import type { UserTheme } from "../customTheme";
 import { newThemeId, saveThemes, studio } from "../themeStudio";
-import { blockedFor, currentRegistry } from "./marketRegistry";
+import { blockedFor, currentRegistry, revokedHash } from "./marketRegistry";
+import { REVOKED_COPY } from "./marketText";
 import { buildArchive, modSlug } from "./modFormat";
 import type { VerifiedMod } from "./modFormat";
 
@@ -62,6 +63,9 @@ function placedAt(list: UserTheme[], index: number): UserTheme[] {
 }
 
 export async function installThemeMod(mod: VerifiedMod): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  if (revokedHash(mod.sha256)) {
+    return { ok: false, error: REVOKED_COPY };
+  }
   const themes = get(studio).themes;
   const previous = replacedTheme(themes, mod.manifest.id);
   if (previous !== null && blockedFor(currentRegistry(), "theme", previous.id) !== null) {

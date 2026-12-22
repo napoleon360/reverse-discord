@@ -22,7 +22,7 @@
   import type { CssIssue, Density, GuidedTheme, UserTheme } from "../../lib/customTheme";
   import { NOTICE_AFTER } from "../../lib/mods/guardLoop";
   import { effectText, nextText, troubleText } from "../../lib/mods/guardNotice";
-  import { checkMods, guardView, holdNotice, watchMods } from "../../lib/mods/guardWatch";
+  import { checkBeforeImport, checkMods, guardView, holdNotice, watchMods } from "../../lib/mods/guardWatch";
   import { reloadPacks } from "../../lib/mods/packLink";
   import { MODS_TABS, modsTab, offerPublication } from "../../lib/mods/modsTab";
   import { blockedFor, forgetLocalInstall, marketRegistry } from "../../lib/mods/marketRegistry";
@@ -88,7 +88,7 @@
   let wallpaperError = $state<string | null>(null);
   let wallpaperBusy = $state(false);
   let applyTimer: ReturnType<typeof setTimeout> | null = null;
-  let pending = $state<{ mod: VerifiedMod; analysis: Map<string, SoundAnalysis>; replacing: string | null } | null>(null);
+  let pending = $state<{ mod: VerifiedMod; analysis: Map<string, SoundAnalysis>; replacing: string | null; unverified: boolean } | null>(null);
   let modBusy = $state(false);
   let modChecking = $state(false);
   let modError = $state<string | null>(null);
@@ -151,6 +151,7 @@
     modChecking = true;
     try {
       const packs = await import("../../lib/mods/soundPacks");
+      const fresh = await checkBeforeImport();
       const check = await packs.checkModFile(file);
       if (!check.ok) {
         modError = `${file.name} refusé : ${check.message}`;
@@ -166,7 +167,7 @@
         replacing = get(packs.packState).packs.find((pack) => pack.modId === check.mod.manifest.id)?.name ?? null;
       }
       consentError = null;
-      pending = { mod: check.mod, analysis: check.analysis, replacing };
+      pending = { mod: check.mod, analysis: check.analysis, replacing, unverified: !fresh };
     } catch {
       modError = "La vérification du mod a échoué : rechargez la page puis réessayez.";
     } finally {
@@ -772,6 +773,7 @@
         mod={pending.mod}
         analysis={pending.analysis}
         replacing={pending.replacing}
+        unverified={pending.unverified && !$guardView.verified}
         busy={modBusy}
         error={consentError}
         onconfirm={() => void confirmMod()}

@@ -2,7 +2,7 @@ use super::begin_immediate;
 use rcord_proto::ids::{Snowflake, UserId};
 use rcord_proto::marketplace::{
     CatalogSort, ModAuthor, ModClass, ModRating, ModStatus, ModSummary, ModVersion, ReportStatus,
-    VERSIONS_PER_MOD_MAX,
+    RevocationCursor, VERSIONS_PER_MOD_MAX,
 };
 use rcord_proto::security::{
     ExportedMarketplace, ExportedMod, ExportedModInstall, ExportedModRating, ExportedModReport,
@@ -720,13 +720,19 @@ pub async fn revoke(
     };
     let fresh = status != ModStatus::Revoked.as_str();
     if fresh {
+        let last = sqlx::query_scalar::<_, Option<i64>>(
+            "SELECT MAX(COALESCE(revoked_at, updated_at)) FROM marketplace_mods
+             WHERE status = 'revoked'",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
         sqlx::query(
             "UPDATE marketplace_mods
              SET status = 'revoked', featured = 0, revoked_reason = ?, revoked_at = ?, updated_at = ?
              WHERE id = ?",
         )
         .bind(reason)
-        .bind(now)
+        .bind(last.map_or(now, |last| now.max(last.saturating_add(1))))
         .bind(now)
         .bind(id(mod_id))
         .execute(&mut *tx)
@@ -1330,6 +1336,47 @@ pub async fn revoked_list(
         "{REVOKED_SELECT} ORDER BY COALESCE(m.revoked_at, m.updated_at) DESC, m.id DESC LIMIT ?2"
     ))
     .bind(id(viewer))
+    .bind(i64::from(limit))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(revocation_of).collect())
+}
+
+pub async fn holds_revocation(
+    pool: &SqlitePool,
+    viewer: UserId,
+    cursor: RevocationCursor,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM marketplace_mods m
+         WHERE m.id = ?2 AND m.status = 'revoked' AND COALESCE(m.revoked_at, m.updated_at) = ?3
+           AND (m.latest_version_id IS NOT NULL OR m.author_id = ?1))",
+    )
+    .bind(id(viewer))
+    .bind(id(cursor.id))
+    .bind(cursor.at)
+    .fetch_one(pool)
+    .await
+}
+
+pub async fn revocations_after(
+    pool: &SqlitePool,
+    viewer: UserId,
+    after: Option<RevocationCursor>,
+    limit: u32,
+) -> sqlx::Result<Vec<Revocation>> {
+    let (at, last) = after.map_or((i64::MIN, 0), |cursor| (cursor.at, id(cursor.id)));
+    let rows = sqlx::query_as::<_, RevokedRow>(&format!(
+        "{REVOKED_SELECT} AND m.id IN (
+             SELECT r.id FROM marketplace_mods r
+             WHERE r.status = 'revoked' AND (r.latest_version_id IS NOT NULL OR r.author_id = ?1)
+               AND (COALESCE(r.revoked_at, r.updated_at), r.id) > (?2, ?3)
+             ORDER BY COALESCE(r.revoked_at, r.updated_at), r.id LIMIT ?4)
+         ORDER BY COALESCE(m.revoked_at, m.updated_at), m.id"
+    ))
+    .bind(id(viewer))
+    .bind(at)
+    .bind(last)
     .bind(i64::from(limit))
     .fetch_all(pool)
     .await?;

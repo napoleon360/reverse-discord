@@ -5,6 +5,7 @@ import { previewBytes, setSoundOverrides, stopPreviews } from "../audio/soundEng
 import type { EngineBuffer, SoundOverride } from "../audio/soundEngine";
 import { watchMods } from "./guardWatch";
 import { blockedFor, currentRegistry, heldRevoked, revokedHash } from "./marketRegistry";
+import { REVOKED_COPY } from "./marketText";
 import { MODS_REVISION_KEY, PACKS_FLAG_KEY } from "./packLink";
 import { SAFE_MODE_KEY } from "../cssBoot";
 import { sanitizeUserCss } from "../customTheme";
@@ -375,7 +376,7 @@ export async function checkModBytes(bytes: Uint8Array, plugins = false): Promise
   }
   const mod = verdict.mod;
   if (revokedHash(mod.sha256)) {
-    return { ok: false, message: "Ce mod a été révoqué par l'administration de l'instance : son installation est bloquée." };
+    return { ok: false, message: REVOKED_COPY };
   }
   if ((mod.manifest.class === "plugin") !== plugins) {
     return {
@@ -405,6 +406,9 @@ export async function installSoundPack(
   analysis: Map<string, SoundAnalysis>,
   source: "import" | "creator",
 ): Promise<{ ok: true; replaced: PackMeta | null } | { ok: false; error: string }> {
+  if (revokedHash(mod.sha256)) {
+    return { ok: false, error: REVOKED_COPY };
+  }
   await loadPacks();
   const current = get(state);
   const id = newPackId();

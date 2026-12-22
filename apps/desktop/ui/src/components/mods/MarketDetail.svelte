@@ -28,7 +28,8 @@
     unrateMod,
   } from "../../lib/mods/marketplace";
   import type { MarketDetail, MarketFile, MarketMod, MarketPolicy, MarketRating } from "../../lib/mods/marketplace";
-  import { blockedFor, currentRegistry, forgetLocal, installedFor, marketRegistry, recordInstalled } from "../../lib/mods/marketRegistry";
+  import { blockedFor, currentRegistry, forgetLocal, installedFor, marketRegistry, recordInstalled, revokedHash } from "../../lib/mods/marketRegistry";
+  import { REVOKED_COPY } from "../../lib/mods/marketText";
   import type { VerifiedMod } from "../../lib/mods/modFormat";
   import { checkModBytes, installSoundPack, loadPacks, packState, previewRemoteSound, removePack } from "../../lib/mods/soundPacks";
   import type { SoundAnalysis } from "../../lib/mods/soundPacks";
@@ -360,6 +361,11 @@
     consentBusy = true;
     consentError = null;
     const { mod, archive, mode } = pluginOffer;
+    if (revokedHash(mod.sha256)) {
+      consentError = REVOKED_COPY;
+      consentBusy = false;
+      return;
+    }
     try {
       await loadPlugins(true);
       const existing = storedPlugins().find((plugin) => plugin.id === mod.manifest.id) ?? null;

@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { formatBytes } from "../../lib/format";
-  import { blockedFor, currentRegistry, forgetLocalInstall, marketRegistry } from "../../lib/mods/marketRegistry";
+  import { checkBeforeImport, guardView } from "../../lib/mods/guardWatch";
+  import { blockedFor, currentRegistry, forgetLocalInstall, marketRegistry, revokedHash } from "../../lib/mods/marketRegistry";
+  import { REVOKED_COPY } from "../../lib/mods/marketText";
   import { REVOKED_TWIN } from "../../lib/mods/themeMods";
   import type { VerifiedMod } from "../../lib/mods/modFormat";
   import { bundleFiles } from "../../lib/plugins/install";
@@ -17,7 +19,7 @@
 
   type Props = { safe: boolean };
 
-  type Pending = { mod: VerifiedMod; archive: Uint8Array; source: PluginSource; mode: "install" | "update" | "consent"; added: string[]; homonym: string | null };
+  type Pending = { mod: VerifiedMod; archive: Uint8Array; source: PluginSource; mode: "install" | "update" | "consent"; added: string[]; homonym: string | null; unverified: boolean };
 
   type Notice = { lead: string; name: string; tail: string };
 
@@ -90,12 +92,13 @@
         return;
       }
       const { checkModBytes } = await import("../../lib/mods/soundPacks");
+      const fresh = await checkBeforeImport();
       const check = await checkModBytes(bundle.archive, true);
       if (!check.ok) {
         error = `Plugin refusé : ${check.message}`;
         return;
       }
-      await prepare(check.mod, bundle.archive, bundle.source);
+      await prepare(check.mod, bundle.archive, bundle.source, !fresh);
     } catch {
       error = "Le fichier n'a pas pu être lu.";
     } finally {
@@ -104,7 +107,7 @@
     }
   }
 
-  async function prepare(mod: VerifiedMod, archive: Uint8Array, source: PluginSource): Promise<void> {
+  async function prepare(mod: VerifiedMod, archive: Uint8Array, source: PluginSource, unverified: boolean): Promise<void> {
     await loadPlugins(true);
     const existing = plugins.find((plugin) => plugin.id === mod.manifest.id) ?? null;
     const homonym = homonymOf(plugins, mod.manifest.id, mod.manifest.name);
@@ -119,20 +122,20 @@
     }
     if (existing === null) {
       consentError = null;
-      pending = { mod, archive, source, mode: "install", added: [], homonym };
+      pending = { mod, archive, source, mode: "install", added: [], homonym, unverified };
       return;
     }
     const added = addedPermissions(existing.permissions, mod.manifest.permissions);
     if (added.length === 0) {
       consentError = null;
-      pending = { mod, archive, source, mode: "update", added: [], homonym };
+      pending = { mod, archive, source, mode: "update", added: [], homonym, unverified };
       return;
     }
     const plan = planUpdate(existing, mod.manifest.permissions);
     await savePlugin(metaOf(mod, source, existing, plan), archive);
     await syncPlugins(true);
     consentError = null;
-    pending = { mod, archive, source, mode: "consent", added, homonym };
+    pending = { mod, archive, source, mode: "consent", added, homonym, unverified };
   }
 
   function metaOf(mod: VerifiedMod, source: PluginSource, existing: PluginMeta | null, grants: ReturnType<typeof freshGrant>): PluginMeta {
@@ -158,6 +161,11 @@
     consentBusy = true;
     consentError = null;
     const { mod, archive, source, mode } = pending;
+    if (revokedHash(mod.sha256)) {
+      consentError = REVOKED_COPY;
+      consentBusy = false;
+      return;
+    }
     try {
       const existing = plugins.find((plugin) => plugin.id === mod.manifest.id) ?? null;
       if (mode === "install" || existing === null) {
@@ -247,7 +255,7 @@
       return;
     }
     consentError = null;
-    pending = { mod: check.mod, archive, source: plugin.source, mode: "consent", added: plugin.pending, homonym: homonymOf(plugins, plugin.id, check.mod.manifest.name) };
+    pending = { mod: check.mod, archive, source: plugin.source, mode: "consent", added: plugin.pending, homonym: homonymOf(plugins, plugin.id, check.mod.manifest.name), unverified: false };
   }
 </script>
 
@@ -406,6 +414,7 @@
       mode={pending.mode}
       added={pending.added}
       homonym={pending.homonym}
+      unverified={pending.unverified && !$guardView.verified}
       busy={consentBusy}
       error={consentError}
       onconfirm={() => void confirm()}

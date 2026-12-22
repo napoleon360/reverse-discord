@@ -5,7 +5,7 @@ use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
 use rcord_server::api::marketplace::Marketplace;
 use rcord_server::config::{Config, DEFAULT_GATEWAY_EVENT_BUFFER, DEFAULT_GATEWAY_HEARTBEAT_MS};
 use rcord_server::state::AppState;
-use reqwest::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
+use reqwest::header::{CONTENT_DISPOSITION, CONTENT_TYPE, RETRY_AFTER};
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -1582,6 +1582,9 @@ async fn instance_switches_close_the_marketplace_or_its_plugins_and_bound_public
         .post("/marketplace/sync", &alice, json!({ "mods": [] }))
         .await;
     assert_eq!(status, StatusCode::OK, "revocations still reach devices");
+    let (status, page) = closed.get("/marketplace/revocations", &alice).await;
+    assert_eq!(status, StatusCode::OK, "every page of them too");
+    assert_eq!(page["revoked"], json!([]));
     closed.finish().await;
 
     let scripted = start_with(
@@ -1957,6 +1960,272 @@ async fn a_public_mod_withdrawn_by_its_author_or_left_by_a_deleted_account_stays
     server.finish().await;
 }
 
+async fn newer_revocations(server: &Server, author: &Account, count: i64) {
+    let later = i64::try_from(rcord_server::state::AppState::now_secs()).expect("now") + 3_600;
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?3)
+         INSERT INTO marketplace_mods
+             (id, slug, manifest_id, author_id, name, summary, description, class,
+              latest_version_id, latest_version, status, revoked_reason, revoked_at,
+              created_at, updated_at)
+         SELECT 9000000 + i, 'rcord.filler.' || i, 'rcord.filler.' || i, ?1, 'Rempli', '', '',
+                'theme', 8000000 + i, '1.0.0', 'revoked', 'Plus récent', ?2 + i / 7, ?2, ?2
+         FROM n",
+    )
+    .bind(author.id.as_u64() as i64)
+    .bind(later)
+    .bind(count)
+    .execute(&server.pool)
+    .await
+    .expect("newer revocations");
+}
+
+async fn revoke_as(server: &Server, admin: &Account, published: &Value, reason: &str) {
+    let mod_id = published["id"].snowflake().expect("mod id");
+    let (status, body) = server
+        .post(
+            &format!("/admin/marketplace/mods/{mod_id}/revoke"),
+            admin,
+            json!({ "reason": reason }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+async fn revocations_page(server: &Server, account: &Account, query: &str) -> Value {
+    let (status, page) = server
+        .get(&format!("/marketplace/revocations{query}"), account)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    page
+}
+
+#[tokio::test]
+async fn every_revocation_reaches_a_device_that_never_says_which_files_it_holds() {
+    let server = start("revocation-pages").await;
+    let admin = server.admin("pagesadmin59c").await;
+    let alice = server.register("pagesauteur59c").await;
+    let bob = server.register("pagesfichier59c").await;
+    let carol = server.register("pagesrecente59c").await;
+    let pack = server
+        .publish(&alice, "Un vieux pack", &vector("soundpack-wav"))
+        .await;
+    let pack_id = pack["id"].snowflake().expect("pack id");
+    revoke_as(&server, &admin, &pack, "Ancienne révocation").await;
+    newer_revocations(&server, &alice, 620).await;
+
+    let (status, synced) = server
+        .post("/marketplace/sync", &bob, json!({ "mods": [] }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{synced}");
+    assert_eq!(ids_of(&synced["revoked"]).len(), 500);
+    assert!(
+        !ids_of(&synced["revoked"]).contains(&pack_id),
+        "the old revocation is out of the list"
+    );
+    let head = synced["revocations_head"]
+        .as_str()
+        .expect("head")
+        .to_string();
+
+    let mut walked: Vec<Snowflake> = Vec::new();
+    let mut hashes = Vec::new();
+    let mut cursor: Option<String> = None;
+    let mut pages = 0;
+    loop {
+        let query = cursor
+            .as_ref()
+            .map_or(String::new(), |after| format!("?after={after}"));
+        let page = revocations_page(&server, &bob, &query).await;
+        let ids = ids_of(&page["revoked"]);
+        assert!(!ids.is_empty() && ids.len() <= 100, "{} listed", ids.len());
+        for entry in page["revoked"].as_array().expect("entries") {
+            hashes.extend(entry["sha256"].as_array().expect("hashes").iter().cloned());
+        }
+        walked.extend(ids);
+        cursor = Some(page["cursor"].as_str().expect("cursor").to_string());
+        pages += 1;
+        if page["more"] == false {
+            break;
+        }
+        assert!(pages < 20, "the walk ends");
+    }
+    assert_eq!(pages, 7);
+    assert_eq!(walked.len(), 621);
+    assert_eq!(walked[0], pack_id, "oldest first");
+    let mut unique = walked.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), walked.len(), "nothing is given twice");
+    assert!(hashes.contains(&json!(vector_sha("soundpack-wav"))));
+    assert_eq!(cursor.as_deref(), Some(head.as_str()));
+
+    let done = revocations_page(&server, &bob, &format!("?after={head}")).await;
+    assert_eq!(
+        done,
+        json!({ "revoked": [], "cursor": head, "more": false })
+    );
+
+    let theme = server
+        .publish(
+            &carol,
+            "Un thème récent",
+            &theme_archive("rcord.recent", "1.0.0", ":root{--x:1}"),
+        )
+        .await;
+    revoke_as(&server, &admin, &theme, "Nouvelle révocation").await;
+    let next = revocations_page(&server, &bob, &format!("?after={head}")).await;
+    assert_eq!(
+        ids_of(&next["revoked"]),
+        [theme["id"].snowflake().expect("theme id")],
+        "a revocation made after entries dated in the future still comes last"
+    );
+    assert_eq!(next["more"], false);
+    let (_, synced) = server
+        .post("/marketplace/sync", &bob, json!({ "mods": [] }))
+        .await;
+    assert_eq!(synced["revocations_head"], next["cursor"]);
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn the_revocation_pages_are_bounded_private_and_restart_after_an_older_backup() {
+    let server = start("revocation-bounds").await;
+    let admin = server.admin("bornesadmin59c").await;
+    let alice = server.register("bornesauteur59c").await;
+    let bob = server.register("bornesfichier59c").await;
+    let refused = server
+        .client
+        .get(server.url("/marketplace/revocations"))
+        .send()
+        .await
+        .expect("request");
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        revocations_page(&server, &bob, "").await,
+        json!({ "revoked": [], "cursor": null, "more": false })
+    );
+    let (_, synced) = server
+        .post("/marketplace/sync", &bob, json!({ "mods": [] }))
+        .await;
+    assert!(synced.get("revocations_head").is_none(), "{synced}");
+
+    let first = server
+        .publish(
+            &alice,
+            "Premier",
+            &theme_archive("rcord.premier", "1.0.0", ":root{--x:1}"),
+        )
+        .await;
+    let second = server
+        .publish(
+            &alice,
+            "Second",
+            &theme_archive("rcord.second", "1.0.0", ":root{--x:2}"),
+        )
+        .await;
+    let hidden = server
+        .publish(
+            &alice,
+            "Jamais relu",
+            &plugin_archive("rcord.cache", "1.0.0", "rcord.ready(() => 1);"),
+        )
+        .await;
+    for published in [&first, &second, &hidden] {
+        revoke_as(&server, &admin, published, "Motif").await;
+    }
+    let all = revocations_page(&server, &bob, "").await;
+    assert_eq!(
+        ids_of(&all["revoked"]),
+        [&first, &second].map(|item| item["id"].snowflake().expect("id"))
+    );
+    assert!(
+        !all.to_string().contains("rcord.cache"),
+        "a mod that was never public stays unknown to the others"
+    );
+    let own = revocations_page(&server, &alice, "").await;
+    assert_eq!(ids_of(&own["revoked"]).len(), 3);
+    let hidden_cursor = own["cursor"].as_str().expect("cursor");
+    assert_eq!(
+        revocations_page(&server, &bob, &format!("?after={hidden_cursor}")).await,
+        all,
+        "a position the account cannot see answers like an unknown one"
+    );
+
+    for (query, expected) in [("?limit=0", 1), ("?limit=1", 1), ("?limit=4000000", 2)] {
+        let page = revocations_page(&server, &bob, query).await;
+        assert_eq!(ids_of(&page["revoked"]).len(), expected, "{query}");
+        assert_eq!(page["more"], expected == 1, "{query}");
+    }
+    for bad in [
+        "after=abc",
+        "after=",
+        "after=-5",
+        "after=5-",
+        "after=%2B1-2",
+        "after=1-2-3",
+        "after=1-99999999999999999999999",
+        "after=99999999999999999999-1",
+        "after=11111111111111111111111111111111111111111-1",
+        "limit=-1",
+        "files=abc",
+    ] {
+        let (status, body) = server
+            .get(&format!("/marketplace/revocations?{bad}"), &bob)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
+    }
+
+    let cursor = all["cursor"].as_str().expect("cursor").to_string();
+    sqlx::query("UPDATE marketplace_mods SET revoked_at = revoked_at - 100000 WHERE id = ?")
+        .bind(second["id"].snowflake().expect("id").as_u64() as i64)
+        .execute(&server.pool)
+        .await
+        .expect("older backup");
+    let replayed = revocations_page(&server, &bob, &format!("?after={cursor}")).await;
+    assert_eq!(
+        ids_of(&replayed["revoked"]).len(),
+        2,
+        "a position that no longer exists restarts the walk"
+    );
+
+    let mut accepted = 0;
+    let refusal = loop {
+        let response = server
+            .client
+            .get(server.url("/marketplace/revocations"))
+            .header("Authorization", format!("Bearer {}", bob.token))
+            .send()
+            .await
+            .expect("request");
+        if response.status() == StatusCode::OK {
+            accepted += 1;
+        } else if response.headers().contains_key(RETRY_AFTER) {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        } else {
+            break response.status();
+        }
+        assert!(accepted <= 120, "{accepted} accepted");
+    };
+    assert_eq!(refusal, StatusCode::TOO_MANY_REQUESTS);
+    assert!(accepted > 90, "{accepted} accepted");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (status, _) = server
+        .post("/marketplace/sync", &bob, json!({ "mods": [] }))
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the check at startup keeps its own bucket"
+    );
+    assert_eq!(
+        ids_of(&revocations_page(&server, &alice, "").await["revoked"]).len(),
+        3,
+        "the bucket is per account"
+    );
+    server.finish().await;
+}
+
 #[tokio::test]
 async fn a_revocation_older_than_the_listed_ones_still_reaches_the_device_that_holds_the_mod() {
     let server = start("old-revocation").await;
@@ -1976,22 +2245,7 @@ async fn a_revocation_older_than_the_listed_ones_still_reaches_the_device_that_h
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    let later = i64::try_from(rcord_server::state::AppState::now_secs()).expect("now") + 3_600;
-    sqlx::query(
-        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
-         INSERT INTO marketplace_mods
-             (id, slug, manifest_id, author_id, name, summary, description, class,
-              latest_version_id, latest_version, status, revoked_reason, revoked_at,
-              created_at, updated_at)
-         SELECT 9000000 + i, 'rcord.filler.' || i, 'rcord.filler.' || i, ?1, 'Rempli', '', '',
-                'theme', 8000000 + i, '1.0.0', 'revoked', 'Plus récent', ?2, ?2, ?2
-         FROM n",
-    )
-    .bind(alice.id.as_u64() as i64)
-    .bind(later)
-    .execute(&server.pool)
-    .await
-    .expect("newer revocations");
+    newer_revocations(&server, &alice, 500).await;
     let synced = sync_one(&server, &bob, pack_id, &vector_sha("soundpack-wav")).await;
     let revoked = ids_of(&synced["revoked"]);
     assert!(revoked.contains(&pack_id), "{} listed", revoked.len());

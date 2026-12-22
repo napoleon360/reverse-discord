@@ -13,13 +13,14 @@
     mode: Mode;
     added: readonly string[];
     homonym: string | null;
+    unverified?: boolean;
     busy: boolean;
     error: string | null;
     onconfirm: () => void;
     oncancel: () => void;
   };
 
-  let { mod, mode, added, homonym, busy, error, onconfirm, oncancel }: Props = $props();
+  let { mod, mode, added, homonym, unverified = false, busy, error, onconfirm, oncancel }: Props = $props();
 
   let cancelButton = $state<HTMLButtonElement | null>(null);
   let showCode = $state(false);
@@ -73,6 +74,12 @@
             Un autre plugin installé porte déjà ce nom, ou un nom qui s'y confond à l'écran, sous l'identifiant <code class="plugin-id">{homonym}</code>. Ce fichier n'est pas
             une mise à jour de cet autre plugin : vérifiez son identifiant ci-dessous avant de continuer.
           </span>
+        </p>
+      {/if}
+      {#if unverified}
+        <p class="ui-alert warning" role="note" data-testid="plugin-consent-unverified">
+          <Icon name="alert" size={16} />
+          <span>rcord n'a pas pu demander à l'instance si ce plugin est révoqué : il ne démarrera qu'après cette vérification.</span>
         </p>
       {/if}
       {#if mod.manifest.description !== ""}

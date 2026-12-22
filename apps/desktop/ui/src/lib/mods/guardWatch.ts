@@ -24,6 +24,7 @@ import {
 export type ModSource = "theme" | "soundpack" | "plugin" | "settings";
 
 const READY_GRACE_MS = 5_000;
+export const IMPORT_WAIT_MS = 8_000;
 
 const view = writable<GuardView>(IDLE_VIEW);
 const sources = new Set<ModSource>();
@@ -117,7 +118,9 @@ async function attempt(urgent: boolean): Promise<GuardVerdict> {
     }
     started = true;
     stamp(now);
-    await guard.syncRevocations();
+    if (!(await guard.syncRevocations(who, () => identity() === who))) {
+      return { kind: "wait", ms: syncDelay(lastSync, Date.now(), true) };
+    }
     write(local, CHECKS_KEY, withCheck(read(local, CHECKS_KEY), who, Date.now()));
     return { kind: "done" };
   } catch (failure) {
@@ -258,5 +261,17 @@ export function checkMods(): Promise<void> {
 }
 
 export function modsVerified(): boolean {
+  return loop.verified();
+}
+
+export async function checkBeforeImport(): Promise<boolean> {
+  watchMods("settings");
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, IMPORT_WAIT_MS);
+    void loop.wake(true).then(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
   return loop.verified();
 }

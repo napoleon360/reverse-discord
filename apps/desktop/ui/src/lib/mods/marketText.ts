@@ -99,6 +99,8 @@ export function revocationMatches(item: LocalItem, revoked: RevokedMod, installe
   return installed.some((entry) => entry.modId === revoked.id && entry.kind === item.kind && entry.localId === item.localId);
 }
 
+export const REVOKED_COPY = "Ce mod a été révoqué par l'administration de l'instance : son installation est bloquée.";
+
 export function revocationReason(reason: string): string {
   return `Révoqué par l'administration de l'instance : ${reason}`;
 }

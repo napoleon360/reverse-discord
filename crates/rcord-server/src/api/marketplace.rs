@@ -26,13 +26,14 @@ use rcord_proto::marketplace::{
     clean_text, valid_sha256, AdminModReport, CatalogPage, CatalogQuery, DecisionRequest,
     FeatureRequest, InstallRequest, MarketplaceStatus, ModClass, ModDetail, ModFile, ModFileKind,
     ModRevokedEvent, ModSound, ModStatus, ModSummary, ModUpdate, MyMod, RatingRequest,
-    ReportRequest, ReportStatus, ResolveReportRequest, ReviewEntry, ReviewSource, RevokedMod,
-    SourceFile, SyncReply, SyncRequest, ALLOW_JS_VAR, CATALOG_PAGE_MAX, DECISION_REASON_MAX_CHARS,
-    ENABLED_VAR, FEATURED_MAX, MARKETPLACE_CLOSED_CODE, MODS_PER_USER_DEFAULT, MODS_PER_USER_VAR,
-    MOD_ARCHIVE_REFUSED_CODE, MOD_CONFLICT_CODE, MOD_QUOTA_CODE, MOD_REVOKED, MOD_REVOKED_CODE,
-    MOD_TEXT_CODE, PUBLISH_PER_DAY_DEFAULT, PUBLISH_PER_DAY_VAR, RATINGS_PAGE,
-    RELEASE_NOTES_MAX_CHARS, REPORT_REASON_MAX_CHARS, REQUIRE_APPROVAL_VAR, REVIEW_MAX_CHARS,
-    SHA256_HEADER, SOURCE_TEXT_MAX_BYTES, SUMMARY_MAX_CHARS, SYNC_MODS_MAX,
+    ReportRequest, ReportStatus, ResolveReportRequest, ReviewEntry, ReviewSource, RevocationCursor,
+    RevocationsPage, RevocationsQuery, RevokedMod, SourceFile, SyncReply, SyncRequest,
+    ALLOW_JS_VAR, CATALOG_PAGE_MAX, DECISION_REASON_MAX_CHARS, ENABLED_VAR, FEATURED_MAX,
+    MARKETPLACE_CLOSED_CODE, MODS_PER_USER_DEFAULT, MODS_PER_USER_VAR, MOD_ARCHIVE_REFUSED_CODE,
+    MOD_CONFLICT_CODE, MOD_QUOTA_CODE, MOD_REVOKED, MOD_REVOKED_CODE, MOD_TEXT_CODE,
+    PUBLISH_PER_DAY_DEFAULT, PUBLISH_PER_DAY_VAR, RATINGS_PAGE, RELEASE_NOTES_MAX_CHARS,
+    REPORT_REASON_MAX_CHARS, REQUIRE_APPROVAL_VAR, REVIEW_MAX_CHARS, SHA256_HEADER,
+    SOURCE_TEXT_MAX_BYTES, SUMMARY_MAX_CHARS, SYNC_MODS_MAX,
 };
 use rcord_proto::ProtoError;
 use sha2::{Digest, Sha256};
@@ -57,6 +58,8 @@ const REPORT_LIMIT: u32 = 10;
 const REPORT_WINDOW: Duration = Duration::from_secs(3600);
 const SYNC_LIMIT: u32 = 60;
 const SYNC_WINDOW: Duration = Duration::from_secs(600);
+const REVOCATIONS_LIMIT: u32 = 120;
+const REVOCATIONS_WINDOW: Duration = Duration::from_secs(600);
 const INSTALL_LIMIT: u32 = 60;
 const INSTALL_WINDOW: Duration = Duration::from_secs(600);
 const DELETE_LIMIT: u32 = 20;
@@ -172,6 +175,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/marketplace/mine", get(mine))
         .route("/marketplace/sync", post(sync))
+        .route("/marketplace/revocations", get(revocations))
         .route("/marketplace/mods/{mod_id}", get(detail).delete(withdraw))
         .route(
             "/marketplace/mods/{mod_id}/versions",
@@ -1292,6 +1296,58 @@ fn revoked_entry(revocation: Revocation) -> RevokedMod {
     }
 }
 
+fn revocation_cursor(revoked: &RevokedMod) -> String {
+    RevocationCursor {
+        at: revoked.revoked_at,
+        id: revoked.id,
+    }
+    .to_string()
+}
+
+pub async fn revocations(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<RevocationsQuery>,
+) -> AppResult<Json<RevocationsPage>> {
+    state.throttle(
+        &format!("marketplace-revocations:{}", user.id),
+        REVOCATIONS_LIMIT,
+        REVOCATIONS_WINDOW,
+    )?;
+    let asked = query
+        .after
+        .as_deref()
+        .map(|raw| {
+            RevocationCursor::parse(raw)
+                .ok_or_else(|| AppError::BadRequest("the revocation cursor is unreadable".into()))
+        })
+        .transpose()?;
+    let after = match asked {
+        Some(cursor) if repo::holds_revocation(&state.db.pool, user.id, cursor).await? => {
+            Some(cursor)
+        }
+        _ => None,
+    };
+    let limit = query.bounded_limit();
+    let mut revoked: Vec<RevokedMod> =
+        repo::revocations_after(&state.db.pool, user.id, after, limit + 1)
+            .await?
+            .into_iter()
+            .map(revoked_entry)
+            .collect();
+    let more = revoked.len() > limit as usize;
+    revoked.truncate(limit as usize);
+    let cursor = revoked
+        .last()
+        .map(revocation_cursor)
+        .or_else(|| after.map(|cursor| cursor.to_string()));
+    Ok(Json(RevocationsPage {
+        revoked,
+        cursor,
+        more,
+    }))
+}
+
 pub async fn sync(
     State(state): State<AppState>,
     user: AuthUser,
@@ -1313,6 +1369,7 @@ pub async fn sync(
         .into_iter()
         .map(revoked_entry)
         .collect();
+    let revocations_head = revoked.first().map(revocation_cursor);
     let requested: Vec<Snowflake> = body.mods.iter().map(|entry| entry.id).collect();
     let found = repo::by_ids(&state.db.pool, &requested).await?;
     let unlisted: Vec<Snowflake> = found
@@ -1372,6 +1429,7 @@ pub async fn sync(
         updates,
         withdrawn,
         elsewhere,
+        revocations_head,
     }))
 }
 

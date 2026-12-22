@@ -3,7 +3,7 @@ use super::marketplace::{
 };
 use crate::Db;
 use rcord_proto::ids::{Snowflake, UserId};
-use rcord_proto::marketplace::{CatalogSort, ModClass, ModStatus};
+use rcord_proto::marketplace::{CatalogSort, ModClass, ModStatus, RevocationCursor};
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
@@ -519,6 +519,126 @@ async fn a_withdrawn_mod_leaves_the_review_queue_and_its_pending_version_cannot_
     assert!(record.summary.withdrawn);
     assert_eq!(record.summary.version.as_deref(), Some("1.0.0"));
     assert!(!record.summary.verified);
+}
+
+async fn walked(pool: &SqlitePool, viewer: UserId, limit: u32) -> Vec<RevocationCursor> {
+    let mut seen: Vec<RevocationCursor> = Vec::new();
+    loop {
+        let page = repo::revocations_after(pool, viewer, seen.last().copied(), limit)
+            .await
+            .expect("page");
+        assert!(page.len() <= limit as usize, "{} rows", page.len());
+        if page.is_empty() {
+            return seen;
+        }
+        seen.extend(page.iter().map(|item| RevocationCursor {
+            at: item.revoked_at,
+            id: item.id,
+        }));
+    }
+}
+
+#[tokio::test]
+async fn the_revocation_walk_gives_each_entry_once_whatever_the_dates_left_by_older_servers() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    sqlx::raw_sql(
+        "INSERT INTO marketplace_mods (id, slug, manifest_id, author_id, name, summary, description,
+             class, latest_version_id, latest_version, status, revoked_reason, revoked_at, created_at, updated_at)
+         VALUES
+             (90, 'a.un', 'a.un', 1, 'Un', '', '', 'theme', 901, '1.0.0', 'revoked', 'x', 100, 5, 100),
+             (30, 'a.deux', 'a.deux', 1, 'Deux', '', '', 'theme', 301, '1.0.0', 'revoked', 'x', 100, 5, 100),
+             (60, 'a.trois', 'a.trois', 1, 'Trois', '', '', 'plugin', 601, '1.0.0', 'revoked', 'x', 100, 5, 100),
+             (10, 'a.sansdate', 'a.sansdate', 1, 'Sans date', '', '', 'theme', 101, '1.0.0', 'revoked', NULL, NULL, 5, 250),
+             (20, 'a.prive', 'a.prive', 1, 'Jamais public', '', '', 'theme', NULL, NULL, 'revoked', 'x', 170, 5, 170),
+             (40, 'a.vivant', 'a.vivant', 1, 'Vivant', '', '', 'theme', 401, '1.0.0', 'approved', NULL, NULL, 5, 180);
+         INSERT INTO marketplace_mod_versions (id, mod_id, version, manifest, permissions, sha256, size,
+             storage_path, release_notes, status, created_at)
+         VALUES
+             (301, 30, '1.0.0', '{}', '[]', 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc', 10, '30-301_rcordmod', '', 'revoked', 5),
+             (302, 30, '1.1.0', '{}', '[]', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 10, '30-302_rcordmod', '', 'revoked', 6);",
+    )
+    .execute(pool)
+    .await
+    .expect("revocations of an older server");
+    for limit in [1, 2, 3, 100] {
+        let ids: Vec<u64> = walked(pool, BOB, limit)
+            .await
+            .iter()
+            .map(|cursor| cursor.id.as_u64())
+            .collect();
+        assert_eq!(ids, [30, 60, 90, 10], "pages of {limit}");
+        let own: Vec<u64> = walked(pool, ALICE, limit)
+            .await
+            .iter()
+            .map(|cursor| cursor.id.as_u64())
+            .collect();
+        assert_eq!(own, [30, 60, 90, 20, 10], "author, pages of {limit}");
+    }
+    let first = repo::revocations_after(pool, BOB, None, 1)
+        .await
+        .expect("first page");
+    let mut hashes = first[0].sha256.clone();
+    hashes.sort();
+    assert_eq!(hashes, [SHA_B, SHA_C], "every version of the mod");
+    let held = |at: i64, id: u64| {
+        repo::holds_revocation(
+            pool,
+            BOB,
+            RevocationCursor {
+                at,
+                id: Snowflake::from_u64(id),
+            },
+        )
+    };
+    assert!(held(100, 60).await.expect("held"));
+    assert!(held(250, 10).await.expect("held without its own date"));
+    for (at, id) in [(101, 60), (100, 61), (180, 40), (170, 20)] {
+        assert!(!held(at, id).await.expect("not held"), "{at}-{id}");
+    }
+}
+
+#[tokio::test]
+async fn a_revocation_always_lands_after_the_earlier_ones_even_when_the_clock_goes_back() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    for (mod_id, manifest_id) in [
+        (900_u64, "rcord.a"),
+        (700, "rcord.b"),
+        (800, "rcord.c"),
+        (600, "rcord.d"),
+    ] {
+        published(
+            pool,
+            mod_id,
+            manifest_id,
+            &format!("{mod_id}-{}_rcordmod", mod_id + 1),
+            true,
+        )
+        .await;
+    }
+    for (mod_id, clock) in [(900, NOW), (700, NOW), (800, NOW - 3_600), (600, NOW + 50)] {
+        repo::revoke(pool, Snowflake::from_u64(mod_id), BOB, "Motif", clock)
+            .await
+            .expect("revoke")
+            .expect("revocable");
+    }
+    let walk = walked(pool, BOB, 2).await;
+    let ids: Vec<u64> = walk.iter().map(|cursor| cursor.id.as_u64()).collect();
+    assert_eq!(ids, [900, 700, 800, 600]);
+    assert!(walk.windows(2).all(|pair| pair[0].at < pair[1].at));
+    assert_eq!(
+        walk[3].at,
+        NOW + 50,
+        "the real date is kept when it is later"
+    );
+    let again = repo::revoke(pool, Snowflake::from_u64(900), BOB, "Autre", NOW + 99)
+        .await
+        .expect("revoke")
+        .expect("known");
+    assert!(!again.fresh);
+    assert_eq!(again.revoked_at, NOW);
+    assert_eq!(walked(pool, BOB, 2).await, walk);
 }
 
 #[tokio::test]
