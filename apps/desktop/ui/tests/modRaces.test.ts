@@ -179,6 +179,35 @@ test("a theme worn since the start leaves when it is revoked, whatever part of r
   });
 });
 
+test("a sound pack and a running plugin stop at once when they are revoked, even while the module that applies revocations cannot load", async () => {
+  await scene(async (page) => {
+    blockModule("marketGuard", true);
+    try {
+      const tab = await signedIn(page);
+      const engine = await tab.load<Engine>("audio/soundEngine");
+      await (await tab.load<Packs>("mods/soundPacks")).refreshPackOverrides();
+      assert.equal(engine.soundSource("chat.message"), "pack");
+      tab.panels.relayDispatch("MOD_REVOKED", revokedEvent("soundpack", PACK_SHA));
+      await settle();
+      assert.equal(engine.soundSource("chat.message"), "native");
+    } finally {
+      blockModule("marketGuard", false);
+    }
+  });
+  await onDevice([CLOCK], async (device) => {
+    const page = await device.newTab().visit({ navigation: "navigate" });
+    assert.deepEqual(page.frames(), [CLOCK]);
+    blockModule("marketGuard", true);
+    try {
+      page.modules.panels.relayDispatch("MOD_REVOKED", revokedEvent("plugin", device.disk.rows("rcord-plugins", "plugins")[0].sha256 as string));
+      await settle();
+      assert.deepEqual(page.frames(), []);
+    } finally {
+      blockModule("marketGuard", false);
+    }
+  });
+});
+
 test("a revocation never strips someone who wears only their own themes, even when the studio cannot load", async () => {
   await scene(async (page, disk) => {
     disk.seed("rcord-studio", 1, { items: { keyPath: "id", rows: [{ id: "themes", themes: [theme("maison", "Maison", null)] }] } });
