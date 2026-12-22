@@ -38,7 +38,7 @@
   import type { GrantState } from "../../lib/plugins/permissions";
   import { capacityIssue, deletePlugin, loadPlugins, patchPlugin, savePlugin, storedPlugins } from "../../lib/plugins/pluginStore";
   import type { PluginMeta } from "../../lib/plugins/pluginStore";
-  import { syncPlugins } from "../../lib/plugins/runtime";
+  import { bootPlugins, syncPlugins } from "../../lib/plugins/runtime";
   import { app } from "../../lib/store";
   import { secretBehind } from "../../lib/safeMode";
   import { changeThemes, endTrial, loadStudio, studio } from "../../lib/themeStudio";
@@ -380,6 +380,7 @@
         const next = acceptPending(existing);
         await patchPlugin(existing.id, { granted: next.granted, pending: next.pending, status: next.status, reason: next.reason });
       }
+      bootPlugins();
       await syncPlugins(true);
       if (revokedHash(mod.sha256)) {
         consentError = REVOKED_COPY;

@@ -318,10 +318,9 @@
             <RcordSwitch
               bare
               label={`Activer ${plugin.name}`}
-              checked={plugin.status === "active"}
+              bind:checked={() => plugin.status === "active", (on) => toggle(plugin, on)}
               disabled={busyId !== null || plugin.status === "quarantined" || plugin.pending.length > 0}
               testid="plugin-toggle"
-              onchange={(on) => toggle(plugin, on)}
             />
             <span class="grow">
               <strong class="name">{plugin.name}</strong>

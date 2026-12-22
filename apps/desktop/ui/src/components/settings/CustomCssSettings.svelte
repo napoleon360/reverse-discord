@@ -663,9 +663,8 @@
             <RcordSwitch
               bare
               label={`Activer ${theme.name}`}
-              checked={theme.enabled}
+              bind:checked={() => theme.enabled, (on) => toggleUserTheme(theme, on)}
               testid="css-theme-toggle"
-              onchange={(on) => toggleUserTheme(theme, on)}
             />
             <span class="grow">
               <input
@@ -740,8 +739,8 @@
       schémas javascript: et vbscript:, expression(), behavior, -moz-binding, les @font-face externes et les sélecteurs
       visant des mots de passe, jetons ou codes, ainsi que toute règle qui vise une zone protégée (connexion, sudo,
       passkeys, code QR, conversation secrète) ou un z-index de la plage réservée à rcord (2 000 000 000 et plus).
-      Plafond : 256 Ko pour tous les thèmes réunis. Un thème .rcordmod passe par les mêmes contrôles et ne peut
-      contenir que du CSS et un aperçu.
+      L'accrochage du défilement (scroll-snap-type) reste sans effet. Plafond : 256 Ko pour tous les thèmes réunis.
+      Un thème .rcordmod passe par les mêmes contrôles et ne peut contenir que du CSS et un aperçu.
     </p>
   </fieldset>
   {:else if $modsTab === "market"}
@@ -934,6 +933,12 @@
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+  .theme {
+    flex-wrap: wrap;
+  }
+  .theme .grow {
+    flex-basis: calc(100% - 10.5rem);
   }
   .theme.editing {
     border-color: var(--rcord-brand);

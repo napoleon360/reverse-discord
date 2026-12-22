@@ -182,10 +182,9 @@
             <RcordSwitch
               bare
               label={`Activer ${pack.name}`}
-              checked={entry.enabled}
+              bind:checked={() => entry.enabled, (on) => toggle(pack, on)}
               disabled={busyId !== null}
               testid="sound-pack-toggle"
-              onchange={(on) => toggle(pack, on)}
             />
             <span class="grow">
               <bdi class="name" data-testid="sound-pack-name">{pack.name}</bdi>
@@ -219,10 +218,9 @@
               <RcordSwitch
                 label="Égaliser le volume des sons"
                 hint="Ramène chaque son vers −20 dBFS de sonie mesurée à l'import, pour qu'un pack ne crie pas plus fort que les sons d'origine."
-                checked={entry.normalize}
+                bind:checked={() => entry.normalize, (on) => void act(pack.id, () => setNormalize(pack.id, on))}
                 disabled={busyId !== null}
                 testid="sound-pack-normalize"
-                onchange={(on) => void act(pack.id, () => setNormalize(pack.id, on))}
               />
               <ul class="sounds" aria-label={`Sons remplacés par ${pack.name}`}>
                 {#each pack.sounds as sound (sound.id)}
