@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as kit from "../src/lib/e2ee.ts";
-import { createIdentityKeys, decodeBase64url, encodeBase64url, generateDhPair, readSealedV3 } from "../src/lib/e2ee.ts";
-import type { DeviceList, PrekeyBundle, PublicJwk, RatchetSession, SealedV3, SignedDeviceList, SigningIdentity } from "../src/lib/e2ee.ts";
+import { decodeBase64url, encodeBase64url, generateDhPair, readSealedV3 } from "../src/lib/e2ee.ts";
+import type { DeviceList, RatchetSession, SealedV3 } from "../src/lib/e2ee.ts";
 import {
   DeviceLimitError,
   DeviceRevokedError,
@@ -24,109 +24,15 @@ import type {
   ListFloor,
   OpenedRecord,
   OwnDeviceRecord,
-  PrekeyUpload,
   ServerList,
-  ServerStock,
   StoredPrekey,
-  V3Api,
   V3Store,
 } from "../src/lib/secretEngine.ts";
 import { adoptedTrust, deviceAlert, deviceChanges, identityChanged, secretSendBlock } from "../src/lib/secretGate.ts";
+import { DAY_MS, DM, FakeServer, person } from "./support/secretServer.ts";
+import type { Clock, Person } from "./support/secretServer.ts";
 
-const DM = "7000";
-const DAY_MS = 24 * 3_600_000;
-
-type Spk = { id: number; public_key_jwk: PublicJwk; signature: string; created_at: number };
-type DeviceStock = { key: PublicJwk; spk: Spk | null; opks: { id: number; public_key_jwk: PublicJwk }[]; high: number };
-
-class FakeServer {
-  lists = new Map<string, ServerList>();
-  devices = new Map<string, Map<string, DeviceStock>>();
-  claims = 0;
-
-  api(userId: string): V3Api {
-    return {
-      ownList: async () => this.lists.get(userId) ?? null,
-      peerList: async (peer) => this.lists.get(peer) ?? null,
-      publishList: async (signed: SignedDeviceList) => this.publish(userId, signed),
-      stock: async (deviceId) => this.stock(userId, deviceId),
-      publishPrekeys: async (deviceId, body) => this.upload(userId, deviceId, body),
-      claim: async (peer, deviceIds) => this.claim(peer, deviceIds),
-    };
-  }
-
-  publish(userId: string, signed: SignedDeviceList): ServerList {
-    const decoded = JSON.parse(new TextDecoder().decode(decodeBase64url(signed.payload) ?? new Uint8Array())) as DeviceList;
-    const previous = this.lists.get(userId);
-    if (previous !== undefined && decoded.version <= previous.version) {
-      throw new Error("list rollback");
-    }
-    const stored: ServerList = { user_id: userId, version: decoded.version, payload: signed.payload, signature: signed.signature, updated_at: 1 };
-    this.lists.set(userId, stored);
-    const known = this.devices.get(userId) ?? new Map<string, DeviceStock>();
-    const kept = new Map<string, DeviceStock>();
-    for (const entry of decoded.devices) {
-      kept.set(entry.id, known.get(entry.id) ?? { key: entry.key, spk: null, opks: [], high: 0 });
-    }
-    this.devices.set(userId, kept);
-    return stored;
-  }
-
-  stock(userId: string, deviceId: string): ServerStock | null {
-    const entry = this.devices.get(userId)?.get(deviceId);
-    if (entry === undefined) {
-      return null;
-    }
-    return {
-      device_id: deviceId,
-      signed_prekey_id: entry.spk?.id ?? null,
-      signed_prekey_created_at: entry.spk?.created_at ?? null,
-      one_time_prekeys: entry.opks.length,
-      highest_one_time_prekey_id: entry.high,
-    };
-  }
-
-  upload(userId: string, deviceId: string, body: PrekeyUpload): ServerStock {
-    const entry = this.devices.get(userId)?.get(deviceId);
-    if (entry === undefined) {
-      throw new Error("device not listed");
-    }
-    if (body.signed_prekey !== undefined) {
-      entry.spk = { ...body.signed_prekey, created_at: 1 };
-    }
-    for (const opk of body.one_time_prekeys ?? []) {
-      if (opk.id <= entry.high) {
-        throw new Error("prekey id taken");
-      }
-      entry.opks.push(opk);
-      entry.high = opk.id;
-    }
-    return this.stock(userId, deviceId) as ServerStock;
-  }
-
-  claim(userId: string, deviceIds: string[]): { bundles: PrekeyBundle[]; missing: string[] } {
-    this.claims += 1;
-    const bundles: PrekeyBundle[] = [];
-    const missing: string[] = [];
-    for (const deviceId of deviceIds) {
-      const entry = this.devices.get(userId)?.get(deviceId);
-      if (entry === undefined || entry.spk === null) {
-        missing.push(deviceId);
-        continue;
-      }
-      const opk = entry.opks.shift() ?? null;
-      bundles.push({
-        device_id: deviceId,
-        device_key: entry.key,
-        signed_prekey: { id: entry.spk.id, public_key_jwk: entry.spk.public_key_jwk, signature: entry.spk.signature },
-        one_time_prekey: opk,
-      });
-    }
-    return { bundles, missing };
-  }
-}
-
-function memoryStore(): V3Store & { openedKeys(): string[] } {
+function memoryStore(): V3Store & { openedKeys(): string[]; floor(userId: string, peer: string): ListFloor | null } {
   const devices = new Map<string, OwnDeviceRecord>();
   const prekeys = new Map<string, StoredPrekey[]>();
   const sessions = new Map<string, RatchetSession[]>();
@@ -143,47 +49,26 @@ function memoryStore(): V3Store & { openedKeys(): string[] } {
     async saveDevice(record) {
       devices.set(record.userId, record);
     },
-    async reset(userId) {
-      devices.delete(userId);
-      prekeys.delete(userId);
+    async replaceDevice(record) {
+      prekeys.delete(record.userId);
       for (const key of [...sessions.keys()]) {
-        if (key.startsWith(`${userId}|`)) {
+        if (key.startsWith(`${record.userId}|`)) {
           sessions.delete(key);
         }
       }
+      devices.set(record.userId, record);
     },
     async prekeys(userId) {
       return [...(prekeys.get(userId) ?? [])];
     },
-    async savePrekeys(userId, list) {
-      const known = (prekeys.get(userId) ?? []).filter((entry) => !list.some((added) => added.kind === entry.kind && added.id === entry.id));
-      prekeys.set(userId, [...known, ...list]);
-    },
-    async dropPrekey(userId, kind, id) {
-      prekeys.set(userId, (prekeys.get(userId) ?? []).filter((entry) => !(entry.kind === kind && entry.id === id)));
-    },
     async sessions(userId, peerUser, peerDevice) {
       return [...(sessions.get(`${userId}|${peerUser}|${peerDevice}`) ?? [])];
-    },
-    async saveSessions(userId, peerUser, peerDevice, list) {
-      const key = `${userId}|${peerUser}|${peerDevice}`;
-      if (list.length === 0) {
-        sessions.delete(key);
-      } else {
-        sessions.set(key, [...list]);
-      }
     },
     async sessionDevices(userId, peerUser) {
       return [...sessions.keys()].filter((key) => key.startsWith(`${userId}|${peerUser}|`)).map((key) => key.split("|")[2]);
     },
     async opened(userId, key) {
       return opened.get(`${userId}|${key}`) ?? null;
-    },
-    async saveOpened(userId, key, record) {
-      opened.set(`${userId}|${key}`, record);
-    },
-    async forgetOpened(userId, key) {
-      opened.delete(`${userId}|${key}`);
     },
     async purgeOpened(userId, nowSecs) {
       let dropped = 0;
@@ -198,14 +83,37 @@ function memoryStore(): V3Store & { openedKeys(): string[] } {
     async replay(userId, digest) {
       return replays.get(`${userId}|${digest}`) ?? null;
     },
-    async saveReplay(userId, digest, messageId) {
-      replays.set(`${userId}|${digest}`, messageId);
-    },
-    async floor(userId, peer) {
+    floor(userId, peer) {
       return floors.get(`${userId}|${peer}`) ?? null;
     },
-    async saveFloor(userId, peer, floor) {
-      floors.set(`${userId}|${peer}`, floor);
+    async raiseFloor(userId, peer, floor) {
+      const known = floors.get(`${userId}|${peer}`);
+      if (known === undefined || floor.version > known.version) {
+        floors.set(`${userId}|${peer}`, floor);
+      }
+      return known === undefined || floor.version >= known.version;
+    },
+    async commit(userId, change) {
+      for (const { peerUser, peerDevice, kept } of change.sessions ?? []) {
+        const key = `${userId}|${peerUser}|${peerDevice}`;
+        if (kept.length === 0) {
+          sessions.delete(key);
+        } else {
+          sessions.set(key, [...kept]);
+        }
+      }
+      const erased = change.erasedPrekeys ?? [];
+      const left = (prekeys.get(userId) ?? []).filter((entry) => !erased.some((gone) => gone.kind === entry.kind && gone.id === entry.id));
+      prekeys.set(userId, [...left, ...(change.newPrekeys ?? [])]);
+      if (change.replay !== undefined) {
+        replays.set(`${userId}|${change.replay.digest}`, change.replay.messageId);
+      }
+      for (const { key, record } of change.opened ?? []) {
+        opened.set(`${userId}|${key}`, record);
+      }
+      for (const key of change.forgotten ?? []) {
+        opened.delete(`${userId}|${key}`);
+      }
     },
   };
 }
@@ -219,16 +127,7 @@ function serialLock(): <T>(task: () => Promise<T>) => Promise<T> {
   };
 }
 
-type Clock = { now: number };
-
-type Person = { userId: string; identityKeyId: string; signing: SigningIdentity };
-
 type Seat = { person: Person; engine: Engine; device: OwnDeviceRecord; store: ReturnType<typeof memoryStore> };
-
-async function person(userId: string): Promise<Person> {
-  const keys = await createIdentityKeys(userId, null);
-  return { userId, identityKeyId: keys.identity.keyId, signing: keys.signing };
-}
 
 async function seat(server: FakeServer, owner: Person, clock: Clock): Promise<Seat> {
   const store = memoryStore();
@@ -258,6 +157,7 @@ async function post(server: FakeServer, from: Seat, peer: Person, text: string):
       { userId: from.person.userId, list: mine, signing: from.person.signing.publicJwk },
       { userId: peer.userId, list: theirs, signing: peer.signing.publicJwk },
     ],
+    ttlSecs: null,
   });
   assert.equal(outcome.status, "sealed");
   if (outcome.status !== "sealed") {
@@ -338,7 +238,7 @@ test("the signed prekey rotates after seven days and the previous one is kept fo
   const laptop = await seat(server, bob, clock);
   const first = server.stock("2001", phone.device.id)?.signed_prekey_id;
   for (const opk of server.devices.get("2001")?.get(phone.device.id)?.opks ?? []) {
-    await phone.store.dropPrekey("2001", "opk", opk.id);
+    await phone.store.commit("2001", { erasedPrekeys: [{ kind: "opk", id: opk.id }] });
   }
   server.devices.get("2001")!.get(phone.device.id)!.opks = [];
   const early = await post(server, laptop, alice, "avant la rotation");
@@ -492,6 +392,7 @@ test("attachment keys travel inside the v3 content and open the file on the othe
       { userId: alice.userId, list: await listOf(server, phone, alice), signing: alice.signing.publicJwk },
       { userId: bob.userId, list: await listOf(server, phone, bob), signing: bob.signing.publicJwk },
     ],
+    ttlSecs: null,
   });
   assert.equal(outcome.status, "sealed");
   if (outcome.status !== "sealed") {
@@ -559,8 +460,8 @@ test("a device list never goes back to an older version once seen", async () => 
     null,
     "going back to the first signing key does not reopen its older lists",
   );
-  assert.equal((await b.store.floor("2002", floorSlot("2001", alice.signing.keyId)))?.version, newer.version);
-  assert.equal((await b.store.floor("2002", floorSlot("2001", other.signing.keyId)))?.version, 9);
+  assert.equal(b.store.floor("2002", floorSlot("2001", alice.signing.keyId))?.version, newer.version);
+  assert.equal(b.store.floor("2002", floorSlot("2001", other.signing.keyId))?.version, 9);
 });
 
 test("decrypted text kept for reloads is erased with its message, on expiry and after a failed send", async () => {
@@ -618,6 +519,7 @@ test("a device without any bundle blocks the send instead of falling back to v2"
       { userId: "2001", list: await listOf(server, a, alice), signing: alice.signing.publicJwk },
       { userId: "2002", list: await listOf(server, a, bob), signing: bob.signing.publicJwk },
     ],
+    ttlSecs: null,
   });
   assert.deepEqual(outcome, { status: "blocked", userId: "2002", deviceId: b.device.id });
   const forged = server.devices.get("2002")!.get(b.device.id)!;
@@ -633,6 +535,7 @@ test("a device without any bundle blocks the send instead of falling back to v2"
       { userId: "2001", list: await listOf(server, a, alice), signing: alice.signing.publicJwk },
       { userId: "2002", list: await listOf(server, a, bob), signing: bob.signing.publicJwk },
     ],
+    ttlSecs: null,
   });
   assert.equal(refused.status, "blocked", "a signed prekey with a bad signature is not used");
 });

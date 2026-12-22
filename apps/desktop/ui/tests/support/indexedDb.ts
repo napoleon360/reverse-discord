@@ -3,8 +3,11 @@ type Path = string | string[];
 type Row = Record<string, unknown>;
 type Shape = { keyPath: string; indexes: Map<string, Path>; rows: Map<string, Row> };
 type Handler = (() => void) | null;
+type Contents = Map<string, { version: number; stores: Map<string, Shape> }>;
 
 export type DiskCommit = { database: string; stores: string[]; writes: number; durability: string };
+
+export type TabLife = { closed: boolean };
 
 function encoded(key: unknown): string {
   return JSON.stringify(key);
@@ -22,27 +25,83 @@ function afterMicrotasks(run: () => void): void {
   queueMicrotask(() => process.nextTick(run));
 }
 
+function copied(contents: Contents): Contents {
+  return new Map(
+    [...contents].map(([name, database]) => [
+      name,
+      {
+        version: database.version,
+        stores: new Map([...database.stores].map(([store, shape]) => [store, { ...shape, rows: new Map(shape.rows) }])),
+      },
+    ]),
+  );
+}
+
 export class FakeDisk {
-  readonly databases = new Map<string, { version: number; stores: Map<string, Shape> }>();
+  databases: Contents = new Map();
   readonly commits: DiskCommit[] = [];
   refusePut: ((store: string, row: Row) => boolean) | null = null;
   refuseCommit: ((stores: readonly string[]) => boolean) | null = null;
   refuseOpen: ((database: string) => boolean) | null = null;
   generation = 0;
+  steps = 0;
   private cutAt: number | null = null;
+  private stopAt: number | null = null;
+  private onStop: (() => void) | null = null;
+  private flushed: Contents = new Map();
 
   cutAfter(commits: number): void {
     this.cutAt = this.commits.length + commits;
     this.settleCut();
   }
 
+  stopBefore(step: number, onStop: () => void = () => this.powerOff()): void {
+    this.stopAt = this.steps + step;
+    this.onStop = onStop;
+  }
+
+  resume(): void {
+    this.stopAt = null;
+    this.onStop = null;
+  }
+
+  stepped(): void {
+    if (this.stopAt !== null && this.steps >= this.stopAt) {
+      const stop = this.onStop;
+      this.resume();
+      stop?.();
+      return;
+    }
+    this.steps += 1;
+  }
+
   powerOff(): void {
     this.generation += 1;
     this.cutAt = null;
+    this.resume();
+  }
+
+  copy(): FakeDisk {
+    const made = new FakeDisk();
+    made.databases = copied(this.databases);
+    made.flush();
+    return made;
+  }
+
+  flush(): void {
+    this.flushed = copied(this.databases);
+  }
+
+  losePower(): void {
+    this.databases = copied(this.flushed);
+    this.powerOff();
   }
 
   committed(entry: DiskCommit): void {
     this.commits.push(entry);
+    if (entry.durability === "strict") {
+      this.flush();
+    }
     this.settleCut();
   }
 
@@ -162,6 +221,10 @@ class FakeTransaction {
       if (this.done || !this.database.alive()) {
         return;
       }
+      this.database.disk.stepped();
+      if (!this.database.alive()) {
+        return;
+      }
       let failed = false;
       try {
         next.request.result = next.run();
@@ -188,6 +251,12 @@ class FakeTransaction {
   private commit(): void {
     setImmediate(() => {
       if (this.done || !this.database.alive()) {
+        return;
+      }
+      if (this.writes > 0) {
+        this.database.disk.stepped();
+      }
+      if (!this.database.alive()) {
         return;
       }
       if (this.writes > 0 && this.database.disk.refuseCommit?.(this.names) === true) {
@@ -284,13 +353,25 @@ class FakeStore {
   }
 
   put(value: Row): FakeRequest {
+    return this.keep(value, true);
+  }
+
+  add(value: Row): FakeRequest {
+    return this.keep(value, false);
+  }
+
+  private keep(value: Row, replace: boolean): FakeRequest {
     const row = structuredClone(value);
     return this.transaction.place(() => {
       if (this.transaction.database.disk.refusePut?.(this.name, row) === true) {
         throw refusal("QuotaExceededError", "quota exceeded");
       }
       const key = row[this.shape.keyPath];
-      this.transaction.writable(this.name).set(encoded(key), row);
+      const rows = this.transaction.writable(this.name);
+      if (!replace && rows.has(encoded(key))) {
+        throw refusal("ConstraintError", "the key already exists");
+      }
+      rows.set(encoded(key), row);
       return key;
     });
   }
@@ -307,18 +388,20 @@ class FakeDatabase {
   onversionchange: Handler = null;
   readonly disk: FakeDisk;
   readonly name: string;
+  readonly life: TabLife;
   private readonly generation: number;
   private readonly open: FakeTransaction[];
 
-  constructor(disk: FakeDisk, name: string, generation: number, open: FakeTransaction[]) {
+  constructor(disk: FakeDisk, name: string, generation: number, open: FakeTransaction[], life: TabLife) {
     this.disk = disk;
     this.name = name;
     this.generation = generation;
     this.open = open;
+    this.life = life;
   }
 
   alive(): boolean {
-    return this.disk.generation === this.generation;
+    return this.disk.generation === this.generation && !this.life.closed;
   }
 
   shape(name: string): Shape {
@@ -345,7 +428,9 @@ class FakeDatabase {
       this.shape(name);
     }
     const transaction = new FakeTransaction(this, scope, mode, options.durability ?? "default");
-    this.open.push(transaction);
+    if (this.alive()) {
+      this.open.push(transaction);
+    }
     return transaction;
   }
 
@@ -385,13 +470,22 @@ function queueOf(disk: FakeDisk, name: string, generation: number): FakeTransact
   return queue;
 }
 
-export function fakeIndexedDb(disk: FakeDisk): { open: (name: string, version?: number) => FakeRequest } {
+export function closeTab(disk: FakeDisk, life: TabLife): void {
+  life.closed = true;
+  for (const queue of queues.get(disk)?.values() ?? []) {
+    const left = queue.filter((transaction) => transaction.database.life !== life);
+    queue.splice(0, queue.length, ...left);
+    left[0]?.database.pump();
+  }
+}
+
+export function fakeIndexedDb(disk: FakeDisk, life: TabLife = { closed: false }): { open: (name: string, version?: number) => FakeRequest } {
   const generation = disk.generation;
   return {
     open(name, version = 1) {
       const request = new FakeRequest();
       setImmediate(() => {
-        if (disk.generation !== generation) {
+        if (disk.generation !== generation || life.closed) {
           return;
         }
         if (disk.refuseOpen?.(name) === true) {
@@ -405,7 +499,7 @@ export function fakeIndexedDb(disk: FakeDisk): { open: (name: string, version?: 
           request.onerror?.();
           return;
         }
-        request.result = new FakeDatabase(disk, name, generation, queueOf(disk, name, generation));
+        request.result = new FakeDatabase(disk, name, generation, queueOf(disk, name, generation), life);
         if (known === undefined || known.version < version) {
           disk.databases.set(name, { version, stores: known?.stores ?? new Map() });
           request.onupgradeneeded?.();
@@ -417,6 +511,6 @@ export function fakeIndexedDb(disk: FakeDisk): { open: (name: string, version?: 
   };
 }
 
-export function mountIndexedDb(disk: FakeDisk): void {
-  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: fakeIndexedDb(disk) });
+export function mountIndexedDb(disk: FakeDisk, life?: TabLife): void {
+  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: fakeIndexedDb(disk, life) });
 }

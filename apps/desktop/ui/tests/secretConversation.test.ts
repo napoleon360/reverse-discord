@@ -1,0 +1,281 @@
+import assert from "node:assert/strict";
+import { mock, test } from "node:test";
+import { get } from "svelte/store";
+import { FakeDisk, mountIndexedDb } from "./support/indexedDb.ts";
+import { until } from "./support/modTab.ts";
+import { moduleOf } from "./support/modules.ts";
+import { SecretApp, received } from "./support/secretApp.ts";
+import { FakeServer, person, publishedKey } from "./support/secretServer.ts";
+import type { Clock, Person } from "./support/secretServer.ts";
+import { Browser, mismatched } from "./support/secretTab.ts";
+import type { SecretTab } from "./support/secretTab.ts";
+
+const START = 1_800_000_000_000;
+
+type Scene = { server: FakeServer; clock: Clock; alice: Person; from: SecretTab; bob: SecretApp };
+
+async function scene(run: (at: Scene) => Promise<void>): Promise<void> {
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: START });
+  try {
+    const server = new FakeServer();
+    const clock = { now: START };
+    const alice = await person("2001");
+    server.keys.set("2001", publishedKey(alice));
+    const from = await new Browser(server, alice, clock).tab();
+    await from.setUp();
+    const bob = await new SecretApp(server, "2002", "2001").open();
+    assert.equal(await bob.secret.provisionIdentity(), "ready");
+    await run({ server, clock, alice, from, bob });
+  } finally {
+    mock.timers.reset();
+  }
+}
+
+function kept(app: SecretApp): unknown[] {
+  return app.disk.rows("rcord-e2ee-v3", "opened").map((row) => (row.value as { text: string }).text);
+}
+
+test("a message this device cannot record says why, retries by itself and opens once there is room", async () => {
+  await scene(async ({ from, bob }) => {
+    const message = received(await from.send(bob.owner(), "gardé"));
+    const next = received(await from.send(bob.owner(), "suivant"));
+    bob.front();
+    bob.disk.refuseCommit = (stores) => stores.includes("opened");
+    await bob.secret.decryptMessages(bob.channel, [message]);
+    assert.equal(bob.shown(message), bob.secret.UNSAVED);
+    assert.match(bob.secret.UNSAVED, /Libérez de l'espace de stockage/);
+    assert.deepEqual(kept(bob), []);
+    const tried = bob.disk.steps;
+    await bob.secret.decryptMessages(bob.channel, [message]);
+    assert.equal(bob.disk.steps, tried, "a new event does not start another attempt at once");
+    mock.timers.tick(5_000);
+    await until(() => bob.disk.steps > tried + 6);
+    assert.equal(bob.shown(message), bob.secret.UNSAVED, "still refused, still explained");
+    bob.disk.refuseCommit = null;
+    mock.timers.tick(9_999);
+    assert.deepEqual(kept(bob), [], "the second attempt waits longer");
+    mock.timers.tick(1);
+    await until(() => bob.shown(message) === "gardé");
+    assert.equal(bob.shown(message), "gardé");
+    await bob.secret.decryptMessages(bob.channel, [message, next]);
+    assert.equal(bob.shown(next), "suivant");
+    assert.deepEqual(kept(bob).sort(), ["gardé", "suivant"]);
+  });
+});
+
+test("a message that arrives while the server does not answer opens as soon as the connection is back", async () => {
+  await scene(async ({ from, bob }) => {
+    const message = received(await from.send(bob.owner(), "pendant la coupure"));
+    bob.front();
+    bob.trouble = () => "unreachable";
+    await bob.secret.decryptMessages(bob.channel, [message]);
+    assert.equal(bob.shown(message), bob.secret.WAITING, "the message waits, it is not declared unreadable");
+    bob.event("RESUMED");
+    await until(() => false);
+    assert.equal(bob.shown(message), bob.secret.WAITING);
+    bob.trouble = () => null;
+    bob.event("RESUMED");
+    await until(() => bob.shown(message) === "pendant la coupure");
+    assert.equal(bob.shown(message), "pendant la coupure");
+  });
+});
+
+test("a device the server would not check at startup keeps its history and opens the rest by itself", async () => {
+  await scene(async ({ server, from, bob }) => {
+    const read = received(await from.send(bob.owner(), "déjà lu"));
+    bob.front();
+    await bob.secret.decryptMessages(bob.channel, [read]);
+    const fresh = received(await from.send(bob.owner(), "arrivé pendant la panne"));
+    for (const [path, trouble] of [["/e2ee-devices", 429], ["/e2ee-devices", "unreachable"], ["/e2ee-devices", 503]] as [string, 429 | 503 | "unreachable"][]) {
+      const back = await new SecretApp(server, "2002", "2001", bob.disk.copy()).open();
+      back.trouble = (_, asked) => (asked.includes(path) ? trouble : null);
+      await back.secret.decryptMessages(back.channel, [read, fresh]);
+      assert.equal(get(back.secret.secretState).status, "error");
+      assert.equal(back.shown(read), "déjà lu", "the history stays readable while the server does not answer");
+      assert.equal(back.shown(fresh), back.secret.WAITING, `never said to be encrypted for another device (${trouble})`);
+      back.trouble = () => null;
+      mock.timers.tick(5_000);
+      await until(() => back.shown(fresh) === "arrivé pendant la panne");
+      assert.equal(back.shown(fresh), "arrivé pendant la panne");
+      assert.equal(get(back.secret.secretState).status, "ready", "and the conversation can be written in again");
+    }
+  });
+});
+
+test("messages wait when the account keys cannot be read at startup, then open after the reconnection", async () => {
+  await scene(async ({ server, from, bob }) => {
+    const message = received(await from.send(bob.owner(), "au démarrage"));
+    const back = await new SecretApp(server, "2002", "2001", bob.disk.copy()).open();
+    const asked: string[] = [];
+    back.trouble = (_, path) => {
+      asked.push(path);
+      return "unreachable";
+    };
+    await back.secret.decryptMessages(back.channel, [message]);
+    assert.equal(back.shown(message), back.secret.WAITING);
+    const tried = asked.length;
+    for (let index = 0; index < 20; index += 1) {
+      await back.secret.decryptMessages(back.channel, [message]);
+    }
+    assert.equal(asked.length, tried, "a page that redraws does not ask the server again");
+    back.trouble = () => null;
+    back.event("READY");
+    await until(() => back.shown(message) === "au démarrage");
+    assert.equal(back.shown(message), "au démarrage");
+  });
+});
+
+test("a device that could not be created yet does not judge the messages it receives", async () => {
+  await scene(async ({ server, from, bob }) => {
+    const message = received(await from.send(bob.owner(), "pour l'autre appareil"));
+    const back = await new SecretApp(server, "2002", "2001", bob.disk.copy()).open();
+    back.disk.databases.get("rcord-e2ee-v3")?.stores.get("devices")?.rows.clear();
+    back.trouble = (_, path) => (path.includes("/e2ee-devices") ? 503 : null);
+    await back.secret.decryptMessages(back.channel, [message]);
+    assert.equal(back.shown(message), back.secret.WAITING);
+    back.trouble = () => null;
+    mock.timers.tick(5_000);
+    await until(() => ![undefined, back.secret.WAITING].includes(back.shown(message) ?? undefined));
+    assert.match(back.shown(message) ?? "", /pas été chiffré pour cet appareil|antérieurs à cet appareil/, "only said once the device is really set up");
+  });
+});
+
+test("a conversation blocked by a failed check can be written in again after the reconnection", async () => {
+  await scene(async ({ server, bob }) => {
+    const back = await new SecretApp(server, "2002", "2001", bob.disk.copy()).open();
+    back.trouble = () => 503;
+    assert.equal(await back.secret.prepareIdentity(), "error");
+    back.trouble = () => null;
+    back.event("RESUMED");
+    await until(() => get(back.secret.secretState).status !== "error");
+    assert.equal(get(back.secret.secretState).status, "ready");
+    assert.equal(await back.secret.sendSecretMessage(back.channel, "de retour"), true);
+    back.trouble = () => 503;
+    back.secret.secretState.update((state) => ({ ...state, status: "error" }));
+    assert.match(String(await back.secret.sendSecretMessage(back.channel, "encore en panne")), /indisponible sur cet appareil/);
+    back.trouble = () => null;
+    assert.equal(await back.secret.sendSecretMessage(back.channel, "sans recharger"), true, "a new try checks the device again");
+  });
+});
+
+test("a device list this device cannot record is explained and retried like a message", async () => {
+  await scene(async ({ from, bob }) => {
+    const message = received(await from.send(bob.owner(), "nouvel appareil"));
+    bob.front();
+    bob.disk.refuseCommit = (stores) => stores.includes("floors");
+    await bob.secret.decryptMessages(bob.channel, [message]);
+    assert.equal(bob.shown(message), bob.secret.UNSAVED);
+    bob.disk.refuseCommit = null;
+    mock.timers.tick(5_000);
+    await until(() => bob.shown(message) === "nouvel appareil");
+    assert.equal(bob.shown(message), "nouvel appareil");
+  });
+});
+
+test("a message deleted while it waits for room is never opened", async () => {
+  await scene(async ({ from, bob }) => {
+    const message = received(await from.send(bob.owner(), "à oublier"));
+    bob.front();
+    bob.disk.refuseCommit = (stores) => stores.includes("opened");
+    await bob.secret.decryptMessages(bob.channel, [message]);
+    bob.disk.refuseCommit = null;
+    bob.event("DM_MESSAGE_DELETE", { id: message.id });
+    bob.event("READY");
+    mock.timers.tick(600_000);
+    await until(() => false);
+    assert.equal(bob.shown(message), undefined);
+    assert.deepEqual(kept(bob), []);
+  });
+});
+
+test("a send whose answer is lost keeps its text for when the message comes back", async () => {
+  await scene(async ({ bob }) => {
+    bob.front();
+    bob.trouble = (method, path) => (method === "POST" && path.startsWith("/dms/") ? "lost reply" : null);
+    assert.equal(await bob.secret.sendSecretMessage(bob.channel, "peut-être parti"), bob.secret.SENT_UNSURE);
+    bob.trouble = () => null;
+    assert.equal(bob.delivered.length, 1);
+    await bob.secret.decryptMessages(bob.channel, bob.delivered);
+    assert.equal(bob.shown(bob.delivered[0]), "peut-être parti");
+    assert.deepEqual(kept(bob), ["peut-être parti"], "one copy, under the message it belongs to");
+  });
+});
+
+test("a send the server refuses leaves no text behind, and a stored one is kept once", async () => {
+  await scene(async ({ bob }) => {
+    bob.front();
+    for (const [status, texts] of [[403, []], [502, ["essai 502"]]] as [number, string[]][]) {
+      bob.trouble = (method, path) => (method === "POST" && path.startsWith("/dms/") ? status : null);
+      assert.equal(typeof (await bob.secret.sendSecretMessage(bob.channel, `essai ${status}`)), "string");
+      await until(() => kept(bob).length === texts.length);
+      assert.deepEqual(kept(bob), texts);
+    }
+    bob.trouble = () => null;
+    assert.equal(await bob.secret.sendSecretMessage(bob.channel, "arrivé"), true);
+    assert.deepEqual(kept(bob).sort(), ["arrivé", "essai 502"]);
+    assert.equal(bob.shown(bob.delivered[0]), "arrivé");
+  });
+});
+
+test("several low stock events in a row never publish a key whose private half is lost", async () => {
+  await scene(async ({ server, clock, bob }) => {
+    bob.front();
+    const deviceId = get(bob.secret.secretState).deviceId ?? "";
+    const stock = server.devices.get("2002")?.get(deviceId);
+    stock?.opks.splice(0, 21);
+    const uploads: number[] = [];
+    bob.trouble = (method, path) => {
+      if (method === "PUT" && path.endsWith("/prekeys")) {
+        uploads.push(stock?.opks.length ?? 0);
+      }
+      return null;
+    };
+    for (let index = 0; index < 4; index += 1) {
+      bob.event("E2EE_PREKEYS_LOW", { device_id: deviceId, remaining: 9 - index });
+    }
+    await until(() => uploads.length > 0 && stock?.opks.length === 30 && bob.disk.commits.length > 0);
+    await until(() => false);
+    assert.deepEqual(uploads, [9], "one refill answers every event");
+    const browser = new Browser(server, bob.owner(), clock, bob.disk);
+    assert.equal(mismatched(browser), 0);
+  });
+});
+
+test("an identity the device cannot keep is never published", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: START });
+  try {
+    const server = new FakeServer();
+    const bob = await new SecretApp(server, "2002", "2001").open();
+    bob.disk.refuseCommit = (stores) => stores.includes("identities");
+    assert.equal(await bob.secret.createIdentity(null), "error");
+    assert.match(get(bob.secret.secretState).error ?? "", /espace de stockage de cet appareil est plein/);
+    assert.equal(server.keys.size, 0, "no public key without its private half");
+    bob.disk.refuseCommit = null;
+    assert.equal(await bob.secret.createIdentity(null), "ready");
+    assert.equal(server.keys.size, 1);
+    assert.equal(bob.disk.commits.find((entry) => entry.stores.includes("identities"))?.durability, "strict");
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("restoring a backup writes each list whole or not at all, and never lowers a newer decision", async () => {
+  const disk = new FakeDisk();
+  mountIndexedDb(disk);
+  const vault = await moduleOf<typeof import("../src/lib/e2eeVault.ts")>("e2eeVault", "vault");
+  const keys = await Promise.all(["3001", "3002", "3003"].map((id) => person(id)));
+  const peers = keys.map((entry, index) => ({ peer: entry.userId, keyId: entry.identityKeyId, publicJwk: entry.identityJwk, seenAt: index + 1 }));
+  const trust = keys.map((entry) => ({ peer: entry.userId, keyId: entry.identityKeyId, verified: true, decidedAt: 100 }));
+  disk.refusePut = (_, row) => row.peer === "3003";
+  await assert.rejects(vault.importPeerKeys("2002", peers), /plein/);
+  await assert.rejects(vault.importTrust("2002", trust), /plein/);
+  await assert.rejects(vault.trustPeerKey("2002", "3003", { keyId: "k", verified: true }), /plein/);
+  assert.deepEqual([disk.rows("rcord-e2ee", "peers"), disk.rows("rcord-e2ee-trust", "trust")], [[], []]);
+  disk.refusePut = null;
+  await vault.trustPeerKey("2002", "3001", { keyId: "plus récente", verified: false });
+  await vault.importPeerKeys("2002", peers);
+  assert.equal(await vault.importTrust("2002", trust), 2, "the newer local decision is kept");
+  assert.equal((await vault.peerTrust("2002", "3001"))?.keyId, "plus récente");
+  assert.equal((await vault.peerTrust("2002", "3002"))?.verified, true);
+  assert.equal((await vault.allPeerKeys("2002")).length, 3);
+});

@@ -1,4 +1,5 @@
 import type { RatchetSession } from "./e2ee";
+import { settle, storageRefused, writeTogether } from "./idbWrite";
 import type { ListFloor, OpenedRecord, OwnDeviceRecord, StoredPrekey, V3Store } from "./secretEngine";
 
 type PrekeyRow = StoredPrekey & { key: string; owner: string };
@@ -43,7 +44,7 @@ function database(): Promise<IDBDatabase> {
         request.result.onversionchange = () => request.result.close();
         resolve(request.result);
       };
-      request.onerror = () => reject(request.error ?? new Error("IndexedDB indisponible"));
+      request.onerror = () => reject(storageRefused(request.error));
     });
     opening.catch(() => {
       opening = null;
@@ -52,43 +53,9 @@ function database(): Promise<IDBDatabase> {
   return opening;
 }
 
-function settle<T>(request: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error("IndexedDB a refusé l'opération"));
-  });
-}
-
-function finished(transaction: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error ?? new Error("IndexedDB a refusé l'opération"));
-    transaction.onabort = () => reject(transaction.error ?? new Error("IndexedDB a annulé l'opération"));
-  });
-}
-
 async function read<T>(name: string, key: IDBValidKey): Promise<T | undefined> {
   const db = await database();
   return (await settle(db.transaction(name).objectStore(name).get(key))) as T | undefined;
-}
-
-async function write(name: string, value: unknown): Promise<void> {
-  const db = await database();
-  const transaction = db.transaction(name, "readwrite");
-  transaction.objectStore(name).put(value);
-  await finished(transaction);
-}
-
-async function remove(name: string, key: IDBValidKey): Promise<void> {
-  const db = await database();
-  const transaction = db.transaction(name, "readwrite");
-  transaction.objectStore(name).delete(key);
-  await finished(transaction);
-}
-
-async function ownedKeys(name: string, owner: string): Promise<IDBValidKey[]> {
-  const db = await database();
-  return settle(db.transaction(name).objectStore(name).index("owner").getAllKeys(owner));
 }
 
 export const browserStore: V3Store = {
@@ -96,51 +63,28 @@ export const browserStore: V3Store = {
     return (await read<OwnDeviceRecord>(DEVICES, userId)) ?? null;
   },
   async saveDevice(record) {
-    await write(DEVICES, record);
+    await writeTogether(await database(), [DEVICES], "strict", (transaction) => {
+      transaction.objectStore(DEVICES).put(record);
+    });
   },
-  async reset(userId) {
-    const prekeys = await ownedKeys(PREKEYS, userId);
-    const sessions = await ownedKeys(SESSIONS, userId);
-    const db = await database();
-    const transaction = db.transaction([DEVICES, PREKEYS, SESSIONS], "readwrite");
-    transaction.objectStore(DEVICES).delete(userId);
-    for (const key of prekeys) {
-      transaction.objectStore(PREKEYS).delete(key);
-    }
-    for (const key of sessions) {
-      transaction.objectStore(SESSIONS).delete(key);
-    }
-    await finished(transaction);
+  async replaceDevice(record) {
+    await writeTogether(await database(), [DEVICES, PREKEYS, SESSIONS], "strict", async (transaction) => {
+      for (const name of [PREKEYS, SESSIONS]) {
+        const store = transaction.objectStore(name);
+        for (const key of await settle(store.index("owner").getAllKeys(record.userId))) {
+          store.delete(key);
+        }
+      }
+      transaction.objectStore(DEVICES).put(record);
+    });
   },
   async prekeys(userId) {
     const db = await database();
     const rows = (await settle(db.transaction(PREKEYS).objectStore(PREKEYS).index("owner").getAll(userId))) as PrekeyRow[];
     return rows.map((row) => ({ kind: row.kind, id: row.id, pair: row.pair, createdAt: row.createdAt }));
   },
-  async savePrekeys(userId, prekeys) {
-    const db = await database();
-    const transaction = db.transaction(PREKEYS, "readwrite");
-    const store = transaction.objectStore(PREKEYS);
-    for (const prekey of prekeys) {
-      const row: PrekeyRow = { ...prekey, key: `${userId}:${prekey.kind}:${prekey.id}`, owner: userId };
-      store.put(row);
-    }
-    await finished(transaction);
-  },
-  async dropPrekey(userId, kind, id) {
-    await remove(PREKEYS, `${userId}:${kind}:${id}`);
-  },
   async sessions(userId, peerUser, peerDevice) {
     return (await read<SessionRow>(SESSIONS, `${userId}:${peerUser}:${peerDevice}`))?.sessions ?? [];
-  },
-  async saveSessions(userId, peerUser, peerDevice, sessions) {
-    const key = `${userId}:${peerUser}:${peerDevice}`;
-    if (sessions.length === 0) {
-      await remove(SESSIONS, key);
-      return;
-    }
-    const row: SessionRow = { key, owner: userId, peer: peerUser, device: peerDevice, sessions };
-    await write(SESSIONS, row);
   },
   async sessionDevices(userId, peerUser) {
     const db = await database();
@@ -150,40 +94,65 @@ export const browserStore: V3Store = {
   async opened(userId, key) {
     return (await read<KeyedRow<OpenedRecord>>(OPENED, `${userId}:${key}`))?.value ?? null;
   },
-  async saveOpened(userId, key, record) {
-    const row: KeyedRow<OpenedRecord> = { key: `${userId}:${key}`, owner: userId, value: record };
-    await write(OPENED, row);
-  },
-  async forgetOpened(userId, key) {
-    await remove(OPENED, `${userId}:${key}`);
-  },
   async purgeOpened(userId, nowSecs) {
-    const db = await database();
-    const rows = (await settle(db.transaction(OPENED).objectStore(OPENED).index("owner").getAll(userId))) as KeyedRow<OpenedRecord>[];
-    const stale = rows.filter((row) => row.value.expiresAt !== null && row.value.expiresAt <= nowSecs);
-    if (stale.length === 0) {
-      return 0;
-    }
-    const transaction = db.transaction(OPENED, "readwrite");
-    for (const row of stale) {
-      transaction.objectStore(OPENED).delete(row.key);
-    }
-    await finished(transaction);
-    return stale.length;
+    return writeTogether(await database(), [OPENED], "default", async (transaction) => {
+      const store = transaction.objectStore(OPENED);
+      const rows = (await settle(store.index("owner").getAll(userId))) as KeyedRow<OpenedRecord>[];
+      const stale = rows.filter((row) => row.value.expiresAt !== null && row.value.expiresAt <= nowSecs);
+      for (const row of stale) {
+        store.delete(row.key);
+      }
+      return stale.length;
+    });
   },
   async replay(userId, digest) {
     return (await read<KeyedRow<string>>(REPLAYS, `${userId}:${digest}`))?.value ?? null;
   },
-  async saveReplay(userId, digest, messageId) {
-    const row: KeyedRow<string> = { key: `${userId}:${digest}`, owner: userId, value: messageId };
-    await write(REPLAYS, row);
+  async raiseFloor(userId, peer, floor) {
+    return writeTogether(await database(), [FLOORS], "default", async (transaction) => {
+      const store = transaction.objectStore(FLOORS);
+      const key = `${userId}:${peer}`;
+      const known = ((await settle(store.get(key))) as KeyedRow<ListFloor> | undefined)?.value.version ?? null;
+      if (known === null || floor.version > known) {
+        const row: KeyedRow<ListFloor> = { key, owner: userId, value: floor };
+        store.put(row);
+      }
+      return known === null || floor.version >= known;
+    });
   },
-  async floor(userId, peer) {
-    return (await read<KeyedRow<ListFloor>>(FLOORS, `${userId}:${peer}`))?.value ?? null;
-  },
-  async saveFloor(userId, peer, floor) {
-    const row: KeyedRow<ListFloor> = { key: `${userId}:${peer}`, owner: userId, value: floor };
-    await write(FLOORS, row);
+  async commit(userId, change, flushed = false) {
+    await writeTogether(await database(), [SESSIONS, PREKEYS, REPLAYS, OPENED], flushed ? "strict" : "default", (transaction) => {
+      const sessions = transaction.objectStore(SESSIONS);
+      for (const { peerUser, peerDevice, kept } of change.sessions ?? []) {
+        const key = `${userId}:${peerUser}:${peerDevice}`;
+        if (kept.length === 0) {
+          sessions.delete(key);
+        } else {
+          const row: SessionRow = { key, owner: userId, peer: peerUser, device: peerDevice, sessions: kept };
+          sessions.put(row);
+        }
+      }
+      const prekeys = transaction.objectStore(PREKEYS);
+      for (const prekey of change.newPrekeys ?? []) {
+        const row: PrekeyRow = { ...prekey, key: `${userId}:${prekey.kind}:${prekey.id}`, owner: userId };
+        prekeys.add(row);
+      }
+      for (const { kind, id } of change.erasedPrekeys ?? []) {
+        prekeys.delete(`${userId}:${kind}:${id}`);
+      }
+      if (change.replay !== undefined) {
+        const row: KeyedRow<string> = { key: `${userId}:${change.replay.digest}`, owner: userId, value: change.replay.messageId };
+        transaction.objectStore(REPLAYS).put(row);
+      }
+      const opened = transaction.objectStore(OPENED);
+      for (const { key, record } of change.opened ?? []) {
+        const row: KeyedRow<OpenedRecord> = { key: `${userId}:${key}`, owner: userId, value: record };
+        opened.put(row);
+      }
+      for (const key of change.forgotten ?? []) {
+        opened.delete(`${userId}:${key}`);
+      }
+    });
   },
 };
 

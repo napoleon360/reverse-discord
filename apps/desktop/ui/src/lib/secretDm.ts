@@ -1,5 +1,5 @@
 import { get, writable } from "svelte/store";
-import { ApiError, UPLOAD_MAX_BYTES, absoluteUrl, request, uploadFile } from "./api";
+import { ApiError, UPLOAD_MAX_BYTES, UnreachableError, absoluteUrl, request, uploadFile } from "./api";
 import type { Attachment, DmChannel, DmMessage, Id, SealedPayload, SendOptions, UploadHandle } from "./api";
 import { saveBlob } from "./download";
 import { SEALED_BROKEN, SealedReader, sealedLength } from "./chunkCrypto";
@@ -20,7 +20,6 @@ import {
   importRecovery,
   inlineMedia,
   keyIdOf,
-  mergeTrust,
   openFile,
   openText,
   privateJwkOf,
@@ -51,7 +50,7 @@ import type {
 import {
   allPeerKeys,
   allTrust,
-  importPeerKey,
+  importPeerKeys,
   importTrust,
   loadKeys,
   peerKeys,
@@ -64,6 +63,7 @@ import type { LocalKeys } from "./e2eeVault";
 import {
   DeviceLimitError,
   DeviceRevokedError,
+  doubtSent,
   dropSent,
   forgetMessages,
   maintainPrekeys,
@@ -134,6 +134,12 @@ type BlobEntry = { url: string; inline: string | null; count: number };
 
 export const UNREADABLE = "🔒 Message illisible : clé inconnue ou contenu altéré.";
 export const DECRYPTING = "🔒 Déchiffrement…";
+export const UNSAVED = "🔒 Message reçu, mais cet appareil n'a pas pu l'enregistrer. Libérez de l'espace de stockage : rcord réessaie tout seul.";
+export const WAITING = "🔒 Message en attente : les clés n'ont pas pu être vérifiées. rcord réessaie tout seul.";
+export const SENT_UNSURE = "Connexion perdue pendant l'envoi : le message est peut-être parti. Regardez s'il apparaît dans la conversation avant de le renvoyer.";
+
+const RETRY_FIRST_MS = 5_000;
+const RETRY_MAX_MS = 300_000;
 
 export const secretState = writable<SecretState>({
   status: "loading",
@@ -163,6 +169,12 @@ const peerLists = new Map<Id, Promise<DeviceList | null>>();
 const safetyCodes = new Map<string, Promise<SafetyCode>>();
 const attempted = new Set<Id>();
 const failedV3 = new Set<Id>();
+const postponed = new Set<Id>();
+const deleted = new Set<Id>();
+const unreachable = new Set<Id>();
+let displayed: { channel: DmChannel; messages: DmMessage[] } | null = null;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let retryDelay = RETRY_FIRST_MS;
 const sealedUploads = new Map<Id, Omit<SecretFile, "id">>();
 const blobs = new Map<string, Promise<BlobEntry>>();
 
@@ -258,6 +270,10 @@ function resetCaches(): void {
   safetyCodes.clear();
   attempted.clear();
   failedV3.clear();
+  postponed.clear();
+  deleted.clear();
+  unreachable.clear();
+  retryDelay = RETRY_FIRST_MS;
   sealedUploads.clear();
   revokeBlobs();
   plaintexts.set({});
@@ -305,6 +321,7 @@ async function activate(user: Id, local: LocalKeys, readd = false): Promise<Vaul
       patchState({ status: "devices-full", ...keyState(local), deviceId: null, error: failure.message });
       return "devices-full";
     }
+    device ??= await browserStore.device(user).catch(() => null);
     throw failure;
   }
 }
@@ -335,6 +352,7 @@ async function examine(): Promise<VaultStatus> {
     keys = null;
     device = null;
     owner = user;
+    displayed = null;
     resetCaches();
   }
   const local = await loadKeys(user);
@@ -540,18 +558,8 @@ export async function restoreBackup(file: File, passphrase: string): Promise<Res
       return { error: outcome, peers: 0, trusted: 0 };
     }
     const keyring = await importKeyring(parsed, passphrase, user);
-    for (const peer of keyring.peers) {
-      await importPeerKey(user, peer);
-    }
-    let trusted = 0;
-    const known = new Map((await allTrust(user).catch(() => [])).map((entry) => [entry.peer, entry]));
-    for (const entry of keyring.trust) {
-      const merged = mergeTrust(known.get(entry.peer) ?? null, entry);
-      if (merged === entry) {
-        await importTrust(user, entry);
-        trusted += 1;
-      }
-    }
+    await importPeerKeys(user, keyring.peers);
+    const trusted = await importTrust(user, keyring.trust);
     const local: LocalKeys = {
       identity: keyring.identity,
       signing: keyring.signing,
@@ -702,7 +710,16 @@ function markPeer(peer: Id, announced: Id[], changed: boolean, verified: boolean
 function currentPeerKey(peer: Id): Promise<PeerKey | null> {
   let pending = currentPeerKeys.get(peer);
   if (pending === undefined) {
-    const fetched = fetchPeerKey(peer).catch(() => null);
+    const fetched = fetchPeerKey(peer).then(
+      (known) => {
+        unreachable.delete(peer);
+        return known;
+      },
+      () => {
+        unreachable.add(peer);
+        return null;
+      },
+    );
     currentPeerKeys.set(peer, fetched);
     void fetched.then((known) => {
       if (known === null && currentPeerKeys.get(peer) === fetched) {
@@ -811,7 +828,7 @@ async function candidatePeerKeys(peer: Id): Promise<{ keyId: string; publicJwk: 
 }
 
 async function ready(): Promise<LocalKeys> {
-  if (keys === null || owner !== selfId()) {
+  if (keys === null || owner !== selfId() || get(secretState).status === "error") {
     await prepareIdentity();
   }
   if (keys === null) {
@@ -867,7 +884,33 @@ async function authorList(author: Id, self: Id, local: LocalKeys): Promise<Devic
     return local.signing === null ? null : ownList(engineFor(self), local.signing);
   }
   const target = await currentPeerKey(author);
+  if (target === null && unreachable.has(author)) {
+    throw new UnreachableError(null);
+  }
   return target === null ? null : peerDeviceList(author, target);
+}
+
+function retryPostponed(): void {
+  if (retryTimer !== null) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+  for (const id of postponed) {
+    attempted.delete(id);
+  }
+  postponed.clear();
+  if (displayed !== null) {
+    void decryptMessages(displayed.channel, displayed.messages);
+  }
+}
+
+function planRetry(): void {
+  if (postponed.size === 0) {
+    retryDelay = RETRY_FIRST_MS;
+  } else if (retryTimer === null) {
+    retryTimer = setTimeout(retryPostponed, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS);
+  }
 }
 
 function compareIds(left: DmMessage, right: DmMessage): number {
@@ -880,30 +923,39 @@ export async function decryptMessages(channel: DmChannel, messages: DmMessage[])
   if (channel.is_encrypted !== true) {
     return;
   }
+  displayed = { channel, messages };
   const pending = messages
-    .filter((message) => message.dm_id === channel.id && message.encrypted && !attempted.has(message.id))
+    .filter((message) => message.dm_id === channel.id && message.encrypted && !attempted.has(message.id) && !deleted.has(message.id))
     .filter((message, index, all) => all.findIndex((other) => other.id === message.id) === index)
     .sort(compareIds);
-  if (pending.length === 0) {
-    return;
-  }
-  let local: LocalKeys;
-  try {
-    local = await ready();
-  } catch {
-    return;
-  }
   const self = selfId();
-  if (self === null) {
+  if (pending.length === 0 || self === null) {
     return;
   }
+  const local = await ready().catch(() => null);
+  const unchecked = get(secretState).status === "error";
+  if (selfId() !== self || (local === null && !unchecked)) {
+    return;
+  }
+  displayed ??= { channel, messages };
   for (const message of pending) {
     attempted.add(message.id);
   }
   const opened: Record<Id, string | null> = {};
+  const postpone = (id: Id, text: string): void => {
+    postponed.add(id);
+    opened[id] = text;
+  };
   const files: Record<Id, SecretFile[]> = {};
-  const lists = new Map<Id, Promise<DeviceList | null>>();
+  const lists = new Map<Id, Promise<DeviceList | null | "unreachable" | "unsaved">>();
   for (const message of pending) {
+    if (deleted.has(message.id)) {
+      continue;
+    }
+    if (local === null) {
+      postpone(message.id, WAITING);
+      continue;
+    }
     const sealed = message.encrypted ?? null;
     const v3 = sealed !== null && sealed.v === 3 ? readSealedV3(sealed) : null;
     if (sealed !== null && sealed.v === 3) {
@@ -911,24 +963,32 @@ export async function decryptMessages(channel: DmChannel, messages: DmMessage[])
         opened[message.id] = v3Placeholder("unreadable");
         continue;
       }
-      if (device === null) {
-        opened[message.id] = v3Placeholder("elsewhere");
+      const own = device;
+      if (own === null) {
+        if (unchecked) {
+          postpone(message.id, WAITING);
+        } else {
+          opened[message.id] = v3Placeholder("elsewhere");
+        }
         continue;
       }
       let list = lists.get(message.author_id);
       if (list === undefined) {
-        list = authorList(message.author_id, self, local).catch(() => null);
+        list = authorList(message.author_id, self, local).catch((failure: unknown) =>
+          failure instanceof UnreachableError || failure instanceof ApiError ? ("unreachable" as const) : ("unsaved" as const),
+        );
         lists.set(message.author_id, list);
       }
+      const known = await list;
       const outcome = await openV3(engineFor(self), {
         dmId: channel.id,
         messageId: message.id,
         authorId: message.author_id,
         sealed: v3,
-        own: device,
-        authorList: await list,
+        own,
+        authorList: typeof known === "string" ? null : known,
         expiresAt: message.expires_at ?? null,
-      }).catch(() => ({ status: "failed" as const }));
+      }).catch(() => ({ status: "unsaved" as const }));
       if (outcome.status === "ok") {
         opened[message.id] = outcome.text;
         if (outcome.files.length > 0) {
@@ -937,10 +997,14 @@ export async function decryptMessages(channel: DmChannel, messages: DmMessage[])
         failedV3.delete(message.id);
         continue;
       }
+      if (outcome.status === "unsaved" || (outcome.status === "failed" && typeof known === "string")) {
+        postpone(message.id, outcome.status === "unsaved" || known === "unsaved" ? UNSAVED : WAITING);
+        continue;
+      }
       if (outcome.status === "failed") {
         failedV3.add(message.id);
       }
-      opened[message.id] = v3Placeholder(describeV3(outcome.status, message.id, device.addedAt));
+      opened[message.id] = v3Placeholder(describeV3(outcome.status, message.id, own.addedAt));
       continue;
     }
     const read = sealed !== null ? await openOne(local.identity, channel, message, sealed) : null;
@@ -953,6 +1017,7 @@ export async function decryptMessages(channel: DmChannel, messages: DmMessage[])
   if (Object.keys(files).length > 0) {
     secretFiles.update((known) => ({ ...known, ...files }));
   }
+  planRetry();
 }
 
 function retryFailed(): void {
@@ -1093,6 +1158,7 @@ export async function sendSecretMessage(
         { userId: self, list: mine, signing: local.signing.publicJwk },
         { userId: peer, list: peerList, signing: target.signingJwk },
       ],
+      ttlSecs: options.ttlSecs ?? null,
     });
     if (outcome.status === "blocked") {
       return blockedDevice(outcome.userId, outcome.deviceId, self, name);
@@ -1122,6 +1188,10 @@ export async function sendSecretMessage(
     return true;
   } catch (failure) {
     if (sealedSend !== null) {
+      if (!(failure instanceof ApiError) || failure.status >= 500) {
+        void doubtSent(sealedSend.engine, sealedSend.digest).catch(() => undefined);
+        return SENT_UNSURE;
+      }
       void dropSent(sealedSend.engine, sealedSend.digest).catch(() => undefined);
     }
     if (failure instanceof ApiError && failure.code === 40038) {
@@ -1287,10 +1357,8 @@ export function forgetSecretUpload(attachmentId: Id): void {
 }
 
 async function prepared(): Promise<VaultStatus> {
-  if (keys !== null && owner === selfId()) {
-    return get(secretState).status;
-  }
-  return prepareIdentity();
+  const { status } = get(secretState);
+  return keys !== null && owner === selfId() && status !== "error" ? status : prepareIdentity();
 }
 
 export async function inspectPeer(channel: DmChannel): Promise<void> {
@@ -1435,6 +1503,10 @@ function forgetOpened(ids: Id[]): void {
   if (ids.length === 0 || user === null) {
     return;
   }
+  for (const id of ids) {
+    deleted.add(id);
+    postponed.delete(id);
+  }
   void forgetMessages(engineFor(user), ids).catch(() => undefined);
   plaintexts.update((known) => {
     const next = { ...known };
@@ -1453,6 +1525,15 @@ function forgetOpened(ids: Id[]): void {
 }
 
 onDispatch((event, payload) => {
+  if (event === "READY" || event === "RESUMED") {
+    retryDelay = RETRY_FIRST_MS;
+    if (postponed.size > 0) {
+      retryPostponed();
+    } else if (get(secretState).status === "error") {
+      void prepareIdentity();
+    }
+    return;
+  }
   if (event === "DM_MESSAGE_DELETE") {
     forgetOpened(typeof payload.id === "string" ? [payload.id] : []);
     return;

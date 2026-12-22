@@ -452,7 +452,7 @@
     color: var(--rcord-text-warning, #f59e0b);
   }
   .error {
-    color: var(--rcord-danger, #ef4444);
+    color: var(--rcord-text-danger, #fb7185);
   }
   .safety {
     display: flex;

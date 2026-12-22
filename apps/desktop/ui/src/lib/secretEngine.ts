@@ -22,6 +22,15 @@ export type OpenedRecord = { status: "ok" | "replayed"; text: string; files: Sec
 
 export type ListFloor = { version: number; signingKeyId: string };
 
+export type StateChange = {
+  sessions?: { peerUser: string; peerDevice: string; kept: RatchetSession[] }[];
+  newPrekeys?: StoredPrekey[];
+  erasedPrekeys?: { kind: "spk" | "opk"; id: number }[];
+  replay?: { digest: string; messageId: string };
+  opened?: { key: string; record: OpenedRecord }[];
+  forgotten?: string[];
+};
+
 export type ServerList = { user_id: string; version: number; payload: string; signature: string; updated_at: number };
 
 export type ServerStock = {
@@ -40,21 +49,15 @@ export type PrekeyUpload = {
 export interface V3Store {
   device(userId: string): Promise<OwnDeviceRecord | null>;
   saveDevice(record: OwnDeviceRecord): Promise<void>;
-  reset(userId: string): Promise<void>;
+  replaceDevice(record: OwnDeviceRecord): Promise<void>;
   prekeys(userId: string): Promise<StoredPrekey[]>;
-  savePrekeys(userId: string, prekeys: StoredPrekey[]): Promise<void>;
-  dropPrekey(userId: string, kind: "spk" | "opk", id: number): Promise<void>;
   sessions(userId: string, peerUser: string, peerDevice: string): Promise<RatchetSession[]>;
-  saveSessions(userId: string, peerUser: string, peerDevice: string, sessions: RatchetSession[]): Promise<void>;
   sessionDevices(userId: string, peerUser: string): Promise<string[]>;
   opened(userId: string, key: string): Promise<OpenedRecord | null>;
-  saveOpened(userId: string, key: string, record: OpenedRecord): Promise<void>;
-  forgetOpened(userId: string, key: string): Promise<void>;
   purgeOpened(userId: string, nowSecs: number): Promise<number>;
   replay(userId: string, digest: string): Promise<string | null>;
-  saveReplay(userId: string, digest: string, messageId: string): Promise<void>;
-  floor(userId: string, peer: string): Promise<ListFloor | null>;
-  saveFloor(userId: string, peer: string, floor: ListFloor): Promise<void>;
+  raiseFloor(userId: string, peer: string, floor: ListFloor): Promise<boolean>;
+  commit(userId: string, change: StateChange, flushed?: boolean): Promise<void>;
 }
 
 export interface V3Api {
@@ -87,6 +90,9 @@ export type OpenOutcome =
   | { status: "absent" }
   | { status: "failed" };
 
+const SENT_MARGIN_SECS = 600;
+const DOUBT_KEPT_SECS = 30 * 24 * 3_600;
+
 export class DeviceLimitError extends Error {}
 
 export class DeviceRevokedError extends Error {}
@@ -116,23 +122,19 @@ export async function verifiedList(
   if (list === null) {
     return null;
   }
-  const slot = floorSlot(peer, list.signing_key_id);
-  const floor = await engine.store.floor(engine.userId, slot);
-  if (floor !== null && list.version < floor.version) {
-    return null;
-  }
-  if (floor === null || list.version > floor.version) {
-    await engine.store.saveFloor(engine.userId, slot, { version: list.version, signingKeyId: list.signing_key_id });
-  }
-  return list;
+  const current = await engine.store.raiseFloor(engine.userId, floorSlot(peer, list.signing_key_id), {
+    version: list.version,
+    signingKeyId: list.signing_key_id,
+  });
+  return current ? list : null;
 }
 
 export async function pruneSessions(engine: Engine, peer: string, list: DeviceList): Promise<void> {
   await engine.lock(async () => {
-    for (const deviceId of await engine.store.sessionDevices(engine.userId, peer)) {
-      if (!list.devices.some((entry) => entry.id === deviceId)) {
-        await engine.store.saveSessions(engine.userId, peer, deviceId, []);
-      }
+    const known = await engine.store.sessionDevices(engine.userId, peer);
+    const gone = known.filter((deviceId) => !list.devices.some((entry) => entry.id === deviceId));
+    if (gone.length > 0) {
+      await engine.store.commit(engine.userId, { sessions: gone.map((peerDevice) => ({ peerUser: peer, peerDevice, kept: [] })) });
     }
   });
 }
@@ -155,7 +157,7 @@ async function publishedList(
     devices,
   };
   await engine.api.publishList(await engine.kit.signDeviceList(list, signing.privateKey));
-  await engine.store.saveFloor(engine.userId, floorSlot(engine.userId, signing.keyId), { version: list.version, signingKeyId: signing.keyId });
+  await engine.store.raiseFloor(engine.userId, floorSlot(engine.userId, signing.keyId), { version: list.version, signingKeyId: signing.keyId });
   return list;
 }
 
@@ -184,7 +186,6 @@ export async function setUpDevice(
     }
     let device = stored;
     if (device === null || device.identityKeyId !== identityKeyId || dropped) {
-      await engine.store.reset(engine.userId);
       const pair = await engine.kit.generateDhPair(false);
       device = {
         userId: engine.userId,
@@ -194,7 +195,7 @@ export async function setUpDevice(
         identityKeyId,
         listed: false,
       };
-      await engine.store.saveDevice(device);
+      await engine.store.replaceDevice(device);
     }
     const mine = device;
     let list = current;
@@ -220,7 +221,7 @@ export async function setUpDevice(
       device = { ...device, listed: true };
       await engine.store.saveDevice(device);
     }
-    await maintainPrekeys(engine, device, signing);
+    await refillPrekeys(engine, device, signing);
     return { device, list };
   });
 }
@@ -244,7 +245,11 @@ export async function removeDevice(
   });
 }
 
-export async function maintainPrekeys(engine: Engine, device: OwnDeviceRecord, signing: SigningIdentity): Promise<ServerStock> {
+export function maintainPrekeys(engine: Engine, device: OwnDeviceRecord, signing: SigningIdentity): Promise<ServerStock> {
+  return engine.lock(() => refillPrekeys(engine, device, signing));
+}
+
+async function refillPrekeys(engine: Engine, device: OwnDeviceRecord, signing: SigningIdentity): Promise<ServerStock> {
   const { kit } = engine;
   const now = engine.now();
   const local = await engine.store.prekeys(engine.userId);
@@ -281,20 +286,19 @@ export async function maintainPrekeys(engine: Engine, device: OwnDeviceRecord, s
     }
   }
   if (created.length > 0) {
-    await engine.store.savePrekeys(engine.userId, created);
+    await engine.store.commit(engine.userId, { newPrekeys: created }, true);
     stock = await engine.api.publishPrekeys(device.id, body);
   }
   const keep = new Set<number>();
   const signedAll = [...created.filter((entry) => entry.kind === "spk"), ...signedLocal];
   for (const [index, entry] of signedAll.entries()) {
-    if (index === 0 || now - entry.createdAt < kit.SPK_GRACE_MS) {
+    if (index === 0 || now - signedAll[index - 1].createdAt < kit.SPK_GRACE_MS) {
       keep.add(entry.id);
     }
   }
-  for (const entry of signedLocal) {
-    if (!keep.has(entry.id)) {
-      await engine.store.dropPrekey(engine.userId, "spk", entry.id);
-    }
+  const worn = signedLocal.filter((entry) => !keep.has(entry.id));
+  if (worn.length > 0) {
+    await engine.store.commit(engine.userId, { erasedPrekeys: worn });
   }
   if (stock === null) {
     throw new Error("Pré-clés introuvables.");
@@ -338,7 +342,15 @@ async function targetsFor(
 
 export async function sealV3(
   engine: Engine,
-  input: { dmId: string; text: string; files: SecretFile[]; senderKeyId: string; own: OwnDeviceRecord; participants: Participant[] },
+  input: {
+    dmId: string;
+    text: string;
+    files: SecretFile[];
+    senderKeyId: string;
+    own: OwnDeviceRecord;
+    participants: Participant[];
+    ttlSecs: number | null;
+  },
 ): Promise<SealOutcome> {
   return engine.lock(async () => {
     const { kit } = engine;
@@ -356,6 +368,7 @@ export async function sealV3(
       keys: () => kit.generateDhPair(false),
       now: engine.now(),
     });
+    const sessions: StateChange["sessions"] = [];
     for (const target of prepared.targets) {
       const session = outcome.sessions.get(target.deviceId);
       if (session === undefined) {
@@ -363,7 +376,7 @@ export async function sealV3(
       }
       const known = await engine.store.sessions(engine.userId, target.userId, target.deviceId);
       const rest = known.filter((entry) => entry.baseKey !== session.baseKey);
-      await engine.store.saveSessions(engine.userId, target.userId, target.deviceId, [session, ...rest].slice(0, kit.SESSIONS_KEPT));
+      sessions.push({ peerUser: target.userId, peerDevice: target.deviceId, kept: [session, ...rest].slice(0, kit.SESSIONS_KEPT) });
     }
     const nonce = kit.decodeBase64url(outcome.sealed.nonce);
     const ciphertext = kit.decodeBase64url(outcome.sealed.ciphertext);
@@ -371,13 +384,14 @@ export async function sealV3(
       throw new Error("Chiffrement impossible.");
     }
     const digest = hexOf(await kit.contentDigest(nonce, ciphertext));
-    await engine.store.saveOpened(engine.userId, `d:${digest}`, {
+    const record: OpenedRecord = {
       status: "ok",
       text: input.text,
       files: input.files,
       sentAt: content.sent_at,
-      expiresAt: null,
-    });
+      expiresAt: input.ttlSecs === null ? null : Math.ceil(content.sent_at / 1000) + input.ttlSecs + SENT_MARGIN_SECS,
+    };
+    await engine.store.commit(engine.userId, { sessions, opened: [{ key: `d:${digest}`, record }] }, true);
     return { status: "sealed", sealed: outcome.sealed, digest };
   });
 }
@@ -387,22 +401,28 @@ export async function recordSent(engine: Engine, digest: string, messageId: stri
     const key = `d:${digest}`;
     const sent = await engine.store.opened(engine.userId, key);
     if (sent !== null) {
-      await engine.store.saveOpened(engine.userId, `m:${messageId}`, { ...sent, expiresAt });
-      await engine.store.forgetOpened(engine.userId, key);
+      await engine.store.commit(engine.userId, { opened: [{ key: `m:${messageId}`, record: { ...sent, expiresAt } }], forgotten: [key] });
     }
   });
 }
 
 export async function dropSent(engine: Engine, digest: string): Promise<void> {
-  await engine.lock(() => engine.store.forgetOpened(engine.userId, `d:${digest}`));
+  await engine.lock(() => engine.store.commit(engine.userId, { forgotten: [`d:${digest}`] }));
+}
+
+export async function doubtSent(engine: Engine, digest: string): Promise<void> {
+  await engine.lock(async () => {
+    const key = `d:${digest}`;
+    const sent = await engine.store.opened(engine.userId, key);
+    if (sent !== null && sent.expiresAt === null) {
+      const expiresAt = Math.ceil(engine.now() / 1000) + DOUBT_KEPT_SECS;
+      await engine.store.commit(engine.userId, { opened: [{ key, record: { ...sent, expiresAt } }] });
+    }
+  });
 }
 
 export async function forgetMessages(engine: Engine, ids: string[]): Promise<void> {
-  await engine.lock(async () => {
-    for (const id of ids) {
-      await engine.store.forgetOpened(engine.userId, `m:${id}`);
-    }
-  });
+  await engine.lock(() => engine.store.commit(engine.userId, { forgotten: ids.map((id) => `m:${id}`) }));
 }
 
 export async function openV3(
@@ -433,8 +453,8 @@ export async function openV3(
       const sentKey = `d:${hexOf(await kit.contentDigest(nonce, ciphertext))}`;
       const sent = await store.opened(engine.userId, sentKey);
       if (sent !== null && sent.status === "ok") {
-        await store.saveOpened(engine.userId, messageKey, { ...sent, expiresAt: input.expiresAt });
-        await store.forgetOpened(engine.userId, sentKey);
+        const record: OpenedRecord = { ...sent, expiresAt: input.expiresAt };
+        await store.commit(engine.userId, { opened: [{ key: messageKey, record }], forgotten: [sentKey] }).catch(() => undefined);
         return { status: "ok", text: sent.text, files: sent.files, sentAt: sent.sentAt };
       }
       return { status: "absent" };
@@ -446,7 +466,8 @@ export async function openV3(
     const replayKey = await kit.entryDigest(input.sealed.sender_device_id, entry);
     const seen = await store.replay(engine.userId, replayKey);
     if (seen !== null && seen !== input.messageId) {
-      await store.saveOpened(engine.userId, messageKey, { status: "replayed", text: "", files: [], sentAt: 0, expiresAt: input.expiresAt });
+      const refused: OpenedRecord = { status: "replayed", text: "", files: [], sentAt: 0, expiresAt: input.expiresAt };
+      await store.commit(engine.userId, { opened: [{ key: messageKey, record: refused }] }).catch(() => undefined);
       return { status: "replayed" };
     }
     const sender = input.authorList?.devices.find((device) => device.id === input.sealed.sender_device_id) ?? null;
@@ -470,11 +491,6 @@ export async function openV3(
     if (opened.status !== "ok") {
       return { status: opened.status === "absent" ? "absent" : "failed" };
     }
-    await store.saveSessions(engine.userId, input.authorId, sender.id, opened.sessions);
-    if (opened.usedOpk !== 0) {
-      await store.dropPrekey(engine.userId, "opk", opened.usedOpk);
-    }
-    await store.saveReplay(engine.userId, replayKey, input.messageId);
     const record: OpenedRecord = {
       status: "ok",
       text: opened.content.text,
@@ -482,7 +498,12 @@ export async function openV3(
       sentAt: opened.content.sent_at,
       expiresAt: input.expiresAt,
     };
-    await store.saveOpened(engine.userId, messageKey, record);
+    await store.commit(engine.userId, {
+      sessions: [{ peerUser: input.authorId, peerDevice: sender.id, kept: opened.sessions }],
+      erasedPrekeys: opened.usedOpk === 0 ? [] : [{ kind: "opk", id: opened.usedOpk }],
+      replay: { digest: replayKey, messageId: input.messageId },
+      opened: [{ key: messageKey, record }],
+    });
     return { status: "ok", text: record.text, files: record.files, sentAt: record.sentAt };
   });
 }

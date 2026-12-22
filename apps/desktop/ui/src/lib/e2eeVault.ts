@@ -1,4 +1,6 @@
+import { mergeTrust } from "./e2ee";
 import type { BackupPeer, BackupTrust, Identity, PublicJwk, SigningIdentity, WrappedIdentity } from "./e2ee";
+import { settle, storageRefused, writeTogether } from "./idbWrite";
 import type { PeerTrust } from "./secretGate";
 
 type StoredIdentity = {
@@ -59,7 +61,7 @@ function trustDatabase(): Promise<IDBDatabase> {
         request.result.onversionchange = () => request.result.close();
         resolve(request.result);
       };
-      request.onerror = () => reject(request.error ?? new Error("IndexedDB indisponible"));
+      request.onerror = () => reject(storageRefused(request.error));
     });
     trustOpening.catch(() => {
       trustOpening = null;
@@ -83,20 +85,13 @@ function database(): Promise<IDBDatabase> {
         }
       };
       request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error ?? new Error("IndexedDB indisponible"));
+      request.onerror = () => reject(storageRefused(request.error));
     });
     opening.catch(() => {
       opening = null;
     });
   }
   return opening;
-}
-
-function settle<T>(request: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error("IndexedDB a refusé l'opération"));
-  });
 }
 
 export async function loadKeys(userId: string): Promise<LocalKeys | null> {
@@ -125,7 +120,9 @@ export async function saveKeys(userId: string, keys: LocalKeys): Promise<void> {
     signing: keys.signing,
     wrapped: keys.wrapped,
   };
-  await settle(db.transaction(IDENTITIES, "readwrite").objectStore(IDENTITIES).put(record));
+  await writeTogether(db, [IDENTITIES], "strict", (transaction) => {
+    transaction.objectStore(IDENTITIES).put(record);
+  });
 }
 
 export async function peerKeys(owner: string, peer: string): Promise<KnownPeerKey[]> {
@@ -139,7 +136,6 @@ export async function peerKeys(owner: string, peer: string): Promise<KnownPeerKe
 
 export async function rememberPeerKey(owner: string, peer: string, known: KnownPeerKey): Promise<void> {
   const db = await database();
-  const store = db.transaction(PEERS, "readwrite").objectStore(PEERS);
   const record: StoredPeer = {
     key: `${owner}:${peer}:${known.keyId}`,
     owner,
@@ -148,12 +144,14 @@ export async function rememberPeerKey(owner: string, peer: string, known: KnownP
     publicJwk: known.publicJwk,
     seenAt: Date.now(),
   };
-  await settle(store.put(record));
-  const all = (await settle(store.index("pair").getAll([owner, peer]))) as StoredPeer[];
-  const stale = all.sort((left, right) => right.seenAt - left.seenAt).slice(PEER_KEYS_KEPT);
-  for (const entry of stale) {
-    await settle(store.delete(entry.key));
-  }
+  await writeTogether(db, [PEERS], "default", async (transaction) => {
+    const store = transaction.objectStore(PEERS);
+    store.put(record);
+    const all = (await settle(store.index("pair").getAll([owner, peer]))) as StoredPeer[];
+    for (const entry of all.sort((left, right) => right.seenAt - left.seenAt).slice(PEER_KEYS_KEPT)) {
+      store.delete(entry.key);
+    }
+  });
 }
 
 export async function peerTrust(owner: string, peer: string): Promise<PeerTrust | null> {
@@ -183,7 +181,9 @@ export async function trustPeerKey(owner: string, peer: string, trust: PeerTrust
     signingKeyId: trust.signingKeyId ?? null,
     ...(trust.devices === undefined ? {} : { devices: trust.devices }),
   };
-  await settle(db.transaction(TRUST, "readwrite").objectStore(TRUST).put(record));
+  await writeTogether(db, [TRUST], "default", (transaction) => {
+    transaction.objectStore(TRUST).put(record);
+  });
 }
 
 export async function allPeerKeys(owner: string): Promise<BackupPeer[]> {
@@ -194,49 +194,64 @@ export async function allPeerKeys(owner: string): Promise<BackupPeer[]> {
     .map((entry) => ({ peer: entry.peer, keyId: entry.keyId, publicJwk: entry.publicJwk, seenAt: entry.seenAt }));
 }
 
-export async function allTrust(owner: string): Promise<BackupTrust[]> {
-  const db = await trustDatabase();
-  const stored = (await settle(db.transaction(TRUST).objectStore(TRUST).getAll())) as StoredTrust[];
-  return stored
-    .filter((entry) => entry.owner === owner)
-    .map((entry) => ({
-      peer: entry.peer,
-      keyId: entry.keyId,
-      verified: entry.verified,
-      decidedAt: entry.decidedAt,
-      ...(entry.signingKeyId === undefined || entry.signingKeyId === null ? {} : { signingKeyId: entry.signingKeyId }),
-      ...(entry.devices === undefined ? {} : { devices: entry.devices }),
-    }));
-}
-
-export async function importPeerKey(owner: string, entry: BackupPeer): Promise<void> {
-  const db = await database();
-  const record: StoredPeer = {
-    key: `${owner}:${entry.peer}:${entry.keyId}`,
-    owner,
-    peer: entry.peer,
-    keyId: entry.keyId,
-    publicJwk: entry.publicJwk,
-    seenAt: entry.seenAt,
-  };
-  const store = db.transaction(PEERS, "readwrite").objectStore(PEERS);
-  const existing = (await settle(store.get(record.key))) as StoredPeer | undefined;
-  if (existing === undefined || existing.seenAt < record.seenAt) {
-    await settle(store.put(record));
-  }
-}
-
-export async function importTrust(owner: string, entry: BackupTrust): Promise<void> {
-  const db = await trustDatabase();
-  const record: StoredTrust = {
-    pair: `${owner}:${entry.peer}`,
-    owner,
+function exportedTrust(entry: StoredTrust): BackupTrust {
+  return {
     peer: entry.peer,
     keyId: entry.keyId,
     verified: entry.verified,
     decidedAt: entry.decidedAt,
-    signingKeyId: entry.signingKeyId ?? null,
+    ...(entry.signingKeyId === undefined || entry.signingKeyId === null ? {} : { signingKeyId: entry.signingKeyId }),
     ...(entry.devices === undefined ? {} : { devices: entry.devices }),
   };
-  await settle(db.transaction(TRUST, "readwrite").objectStore(TRUST).put(record));
+}
+
+export async function allTrust(owner: string): Promise<BackupTrust[]> {
+  const db = await trustDatabase();
+  const stored = (await settle(db.transaction(TRUST).objectStore(TRUST).getAll())) as StoredTrust[];
+  return stored.filter((entry) => entry.owner === owner).map(exportedTrust);
+}
+
+export async function importPeerKeys(owner: string, entries: BackupPeer[]): Promise<void> {
+  await writeTogether(await database(), [PEERS], "default", async (transaction) => {
+    const store = transaction.objectStore(PEERS);
+    for (const entry of entries) {
+      const record: StoredPeer = {
+        key: `${owner}:${entry.peer}:${entry.keyId}`,
+        owner,
+        peer: entry.peer,
+        keyId: entry.keyId,
+        publicJwk: entry.publicJwk,
+        seenAt: entry.seenAt,
+      };
+      const existing = (await settle(store.get(record.key))) as StoredPeer | undefined;
+      if (existing === undefined || existing.seenAt < record.seenAt) {
+        store.put(record);
+      }
+    }
+  });
+}
+
+export async function importTrust(owner: string, entries: BackupTrust[]): Promise<number> {
+  return writeTogether(await trustDatabase(), [TRUST], "default", async (transaction) => {
+    const store = transaction.objectStore(TRUST);
+    let taken = 0;
+    for (const entry of entries) {
+      const record: StoredTrust = {
+        pair: `${owner}:${entry.peer}`,
+        owner,
+        peer: entry.peer,
+        keyId: entry.keyId,
+        verified: entry.verified,
+        decidedAt: entry.decidedAt,
+        signingKeyId: entry.signingKeyId ?? null,
+        ...(entry.devices === undefined ? {} : { devices: entry.devices }),
+      };
+      const existing = (await settle(store.get(record.pair))) as StoredTrust | undefined;
+      if (mergeTrust(existing === undefined ? null : exportedTrust(existing), entry) === entry) {
+        store.put(record);
+        taken += 1;
+      }
+    }
+    return taken;
+  });
 }
