@@ -252,6 +252,12 @@ test("what is marked hidden is never drawn, whatever display its own class asks 
   assert.deepEqual(forced, ["[hidden] { none }"]);
 });
 
+test("no theme can scroll a page by itself: the refusal is in a layer without a name, which no theme can open again", () => {
+  const sheet = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
+  const layers = [...sheet.matchAll(/@layer\s*([\w-]*)\s*\{\s*([^{}]*?)\s*\{([^{}]*)\}/g)].map(([, name, target, body]) => [name, target, ...body.split(";").map((line) => line.trim()).filter((line) => line !== "")]);
+  assert.deepEqual(layers, [["", "*", "scroll-snap-type: none !important", "scroll-initial-target: none !important"]]);
+});
+
 test("on a labelled screen, no word takes the colour of a filled danger button, too dark to be read on a panel", () => {
   const dim = COMPONENTS.filter(({ file, source }) => file in LABELS && /[\s;{]color:\s*var\(--(?:rcord-)?danger\b/.test(source));
   assert.deepEqual(dim.map(({ file }) => file), []);

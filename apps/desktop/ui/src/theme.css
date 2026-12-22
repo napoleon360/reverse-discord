@@ -686,6 +686,13 @@ body {
   display: none !important;
 }
 
+@layer {
+  * {
+    scroll-snap-type: none !important;
+    scroll-initial-target: none !important;
+  }
+}
+
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--rcord-scrollbar-thumb) transparent;
