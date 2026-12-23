@@ -3,6 +3,7 @@
   import { get } from "svelte/store";
   import { keybinds } from "../lib/keybinds";
   import { matchesCombo } from "../lib/comboMatch";
+  import { closeWhenMissing } from "../lib/lateScreen";
   import { inboxPanel, toggleInbox } from "../lib/panels";
   import { app, toggleDeafen, toggleMute } from "../lib/store";
   import { markOpenConversationRead } from "../lib/sharedActions";
@@ -55,18 +56,14 @@
     leaveNativeFullscreen();
     helpOpen = false;
     paletteOpen = true;
-    void import("./CommandPalette.svelte").catch(() => {
-      paletteOpen = false;
-    });
+    void closeWhenMissing(import("./CommandPalette.svelte"), "La palette", () => (paletteOpen = false));
   }
 
   function openHelp(): void {
     leaveNativeFullscreen();
     paletteOpen = false;
     helpOpen = true;
-    void import("./ShortcutHelp.svelte").catch(() => {
-      helpOpen = false;
-    });
+    void closeWhenMissing(import("./ShortcutHelp.svelte"), "L'aide des raccourcis", () => (helpOpen = false));
   }
 
   function onKey(event: KeyboardEvent): void {

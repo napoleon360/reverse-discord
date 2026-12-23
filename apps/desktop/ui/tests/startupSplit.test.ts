@@ -119,3 +119,15 @@ test("the official bot is still followed from the startup chunk and the instance
   const notes = await answering({ current_version: "0.1.0", entries: [] }, () => system.fetchChangelog("0.0.9"));
   assert.deepEqual(notes.calls.map(({ method, path }) => `${method} ${path}`), ["GET /api/v1/system/changelog"]);
 });
+
+test("the palette or the shortcut help that cannot be loaded closes, says so and can be asked again", async () => {
+  const { closeWhenMissing } = await sharedModule<typeof import("../src/lib/lateScreen.ts")>("lib/lateScreen");
+  let closed = 0;
+  const close = (): void => void (closed += 1);
+  app.update((state) => ({ ...state, error: null }));
+  await closeWhenMissing(Promise.resolve({}), "La palette", close);
+  assert.deepEqual([closed, get(app).error], [0, null]);
+  await closeWhenMissing(Promise.reject(new TypeError("Failed to fetch dynamically imported module")), "L'aide des raccourcis", close);
+  assert.deepEqual([closed, get(app).error], [1, "L'aide des raccourcis n'a pas pu être chargée : vérifiez la connexion au serveur, puis réessayez."]);
+  app.update((state) => ({ ...state, error: null }));
+});

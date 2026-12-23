@@ -126,6 +126,7 @@ test("screens moved out of the startup chunk stay on demand", () => {
     "lib/icons.ts",
     "lib/keyCombos.ts",
     "lib/comboMatch.ts",
+    "lib/lateScreen.ts",
     "lib/roleColors.ts",
     "lib/audio/soundPrefsEdit.ts",
     "lib/systemApi.ts",
