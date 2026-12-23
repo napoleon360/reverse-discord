@@ -330,7 +330,7 @@ async fn join(
         )
         .ok_or_else(crowded)?;
     if let Some(previous) = joined.previous {
-        voice_state::moved(state, bot_user_id, &previous, target);
+        voice_state::moved(state, bot_user_id, &previous, target, None);
     }
     if let Some(seat) = state
         .voice

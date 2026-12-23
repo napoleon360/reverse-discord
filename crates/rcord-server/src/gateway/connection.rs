@@ -282,6 +282,7 @@ async fn announce(state: &AppState, user_id: UserId, seat: SessionId) {
 async fn pump(
     state: AppState,
     session_id: String,
+    (user_id, device): (UserId, SessionId),
     mut audience: Audience,
     mut events: broadcast::Receiver<GatewayEvent>,
     filter: Option<BotFilter>,
@@ -317,6 +318,9 @@ async fn pump(
                     }
                     event.frame
                 };
+                if voice_state::left_for_its_own_seat(&state, user_id, device, &frame) {
+                    continue;
+                }
                 if let Some(filter) = filter {
                     let intents = state.bots.intents(filter.application_id) & filter.requested;
                     if !bots::deliverable(&mut frame, intents, filter.bot_user_id) {
@@ -418,6 +422,7 @@ async fn identify(
     tokio::spawn(pump(
         state.clone(),
         session_id.clone(),
+        (user_id, seat),
         Audience::new(user_id, guild_ids),
         events,
         filter,

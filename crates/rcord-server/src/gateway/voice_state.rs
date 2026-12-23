@@ -9,8 +9,8 @@ use rcord_db::repos::voice::Moderation;
 use rcord_proto::bot_voice::{BOT_VOICE_PER_CHANNEL, BOT_VOICE_PER_INSTANCE};
 use rcord_proto::calls::{CallParticipant, DmCall};
 use rcord_proto::gateway::{
-    VoiceModeEvent, VoiceStateEvent, VoiceWhisperEvent, VOICE_MODE_UPDATE, VOICE_STATE_UPDATE,
-    VOICE_WHISPER_UPDATE,
+    GatewayFrame, VoiceModeEvent, VoiceStateEvent, VoiceWhisperEvent, VOICE_MODE_UPDATE,
+    VOICE_STATE_UPDATE, VOICE_WHISPER_UPDATE,
 };
 use rcord_proto::ids::{ChannelId, GuildId, SessionId, UserId};
 use rcord_proto::social::{VoiceSpeakingEvent, VOICE_SPEAKING};
@@ -1162,6 +1162,14 @@ impl VoiceRegistry {
         table.states.get(&seat).copied()
     }
 
+    pub fn seats(&self) -> Vec<(UserId, VoiceState)> {
+        self.table()
+            .states
+            .iter()
+            .map(|(seat, state)| (seat.user_id, *state))
+            .collect()
+    }
+
     pub fn people(&self) -> Vec<UserId> {
         self.table()
             .states
@@ -1662,6 +1670,23 @@ pub fn announce_departure(state: &AppState, user_id: UserId, previous: &VoiceSta
     );
 }
 
+pub fn left_for_its_own_seat(
+    state: &AppState,
+    user_id: UserId,
+    device: SessionId,
+    frame: &GatewayFrame,
+) -> bool {
+    let departure = frame.t.as_deref() == Some(VOICE_STATE_UPDATE)
+        && frame.d.as_ref().is_some_and(|update| {
+            update["channel_id"].is_null() && update["user_id"] == user_id.to_string()
+        });
+    departure
+        && state
+            .voice
+            .get(user_id)
+            .is_some_and(|current| current.held_by(device))
+}
+
 pub fn mode_event(scope: &VoiceState, mode: VoiceMode) -> VoiceModeEvent {
     VoiceModeEvent {
         guild_id: scope.guild_id,
@@ -1671,17 +1696,23 @@ pub fn mode_event(scope: &VoiceState, mode: VoiceMode) -> VoiceModeEvent {
     }
 }
 
-pub fn moved(state: &AppState, user_id: UserId, previous: &VoiceState, target: VoiceTarget) {
+pub fn moved(
+    state: &AppState,
+    user_id: UserId,
+    previous: &VoiceState,
+    target: VoiceTarget,
+    device: Option<SessionId>,
+) {
     if let Some(prolonged) = state.voice.occupying(user_id, previous.occupation) {
         sync_sfu(state, user_id, &prolonged);
         return;
     }
     end_occupation(state, user_id, previous);
+    if previous.session != device || !previous.reaches_audience_of(target) {
+        announce_departure(state, user_id, previous);
+    }
     if previous.channel_id == target.channel_id() {
         return;
-    }
-    if !previous.reaches_audience_of(target) {
-        announce_departure(state, user_id, previous);
     }
     if let Some(dm_id) = previous.dm_id() {
         calls::settle(state, dm_id);
@@ -1992,6 +2023,9 @@ pub async fn sweep_orphans(state: AppState) {
         }
         for user_id in state.voice.people() {
             drop_revoked(&state, user_id).await;
+        }
+        for (user_id, seat) in state.voice.seats() {
+            crate::api::voice::review_seat(&state, user_id, &seat).await;
         }
         let silent = state.voice.idle_bots(
             Instant::now(),

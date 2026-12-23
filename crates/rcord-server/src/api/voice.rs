@@ -87,23 +87,35 @@ pub(crate) async fn require_seat_rights(
     })
 }
 
+async fn settle_rights(state: &AppState, user_id: UserId, seat: &VoiceState) -> AppResult<()> {
+    loop {
+        let rights = require_seat_rights(state, user_id, seat).await?;
+        if !voice_state::apply_rights(state, user_id, seat, &rights) {
+            return Ok(());
+        }
+    }
+}
+
 pub(crate) async fn confirm_seat(
     state: &AppState,
     user_id: UserId,
     seat: &VoiceState,
 ) -> AppResult<()> {
-    loop {
-        match require_seat_rights(state, user_id, seat).await {
-            Ok(rights) => {
-                if !voice_state::apply_rights(state, user_id, seat, &rights) {
-                    return Ok(());
-                }
-            }
-            Err(error) => {
-                voice_state::vacate(state, user_id, seat);
-                return Err(error);
-            }
+    let settled = settle_rights(state, user_id, seat).await;
+    if settled.is_err() {
+        voice_state::vacate(state, user_id, seat);
+    }
+    settled
+}
+
+pub(crate) async fn review_seat(state: &AppState, user_id: UserId, seat: &VoiceState) -> bool {
+    match settle_rights(state, user_id, seat).await {
+        Ok(()) => false,
+        Err(error) if error.is_failure() => {
+            tracing::warn!(%error, user = %user_id, "the rights of a voice seat could not be read again");
+            false
         }
+        Err(_) => voice_state::vacate(state, user_id, seat),
     }
 }
 
@@ -232,7 +244,7 @@ pub async fn join(
         return Err(AppError::VoiceChannelFull);
     };
     if let Some(previous) = joined.previous {
-        voice_state::moved(&state, user.id, &previous, target);
+        voice_state::moved(&state, user.id, &previous, target, Some(user.session_id));
     }
     if let Some(seat) = state
         .voice

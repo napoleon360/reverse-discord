@@ -2,6 +2,7 @@ use super::client_ip::{rate_network, ClientIp};
 use super::request_log::redacted_path;
 use crate::auth::session::clean_user_agent;
 use crate::config::HttpPolicy;
+use crate::error::AppError;
 use crate::middleware::security_headers::origin_admitted;
 use crate::state::AppState;
 use axum::body::{to_bytes, Body};
@@ -19,6 +20,7 @@ use rcord_proto::hardening::{
 use rcord_proto::ProtoError;
 use std::sync::Arc;
 use std::time::Duration;
+use tracing::Instrument;
 
 pub const JSON_INSPECTION_LIMIT: usize = 8 * 1024 * 1024;
 const DENIED_LOG_LIMIT: u32 = 30;
@@ -85,6 +87,17 @@ pub async fn require_allowed_origin(
         return refusal(StatusCode::FORBIDDEN, ORIGIN_REFUSED_CODE, ORIGIN_REFUSED);
     }
     next.run(req).await
+}
+
+pub async fn finish_mutations(req: Request, next: Next) -> Response {
+    if !mutating(req.method()) {
+        return next.run(req).await;
+    }
+    let work = next.run(req).instrument(tracing::Span::current());
+    match tokio::spawn(work).await {
+        Ok(response) => response,
+        Err(error) => AppError::Anyhow(error.into()).into_response(),
+    }
 }
 
 fn bearer(req: &Request) -> Option<String> {
@@ -173,4 +186,78 @@ pub async fn audit_admin_routes(
         tracing::warn!(%error, "administration audit entry not recorded");
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::routing::post;
+    use axum::Router;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::Semaphore;
+    use tower::ServiceExt;
+
+    fn request(method: Method) -> Request {
+        Request::builder()
+            .method(method)
+            .uri("/")
+            .body(Body::empty())
+            .expect("request")
+    }
+
+    #[tokio::test]
+    async fn a_started_mutation_goes_to_its_end_even_when_its_request_is_cut() {
+        for (method, finished) in [
+            (Method::POST, 1),
+            (Method::PUT, 1),
+            (Method::PATCH, 1),
+            (Method::DELETE, 1),
+            (Method::GET, 0),
+        ] {
+            let gate = Arc::new(Semaphore::new(0));
+            let started = Arc::new(AtomicUsize::new(0));
+            let ended = Arc::new(AtomicUsize::new(0));
+            let (held, begun, done) = (gate.clone(), started.clone(), ended.clone());
+            let work = move || async move {
+                begun.fetch_add(1, Ordering::SeqCst);
+                let _pass = held.acquire().await;
+                done.fetch_add(1, Ordering::SeqCst);
+            };
+            let app = Router::new()
+                .route(
+                    "/",
+                    post(work.clone())
+                        .put(work.clone())
+                        .patch(work.clone())
+                        .delete(work.clone())
+                        .get(work),
+                )
+                .layer(axum::middleware::from_fn(finish_mutations));
+            let cut = tokio::time::timeout(
+                Duration::from_millis(50),
+                app.oneshot(request(method.clone())),
+            )
+            .await;
+            assert!(cut.is_err(), "{method}");
+            assert_eq!(started.load(Ordering::SeqCst), 1, "{method}");
+            gate.add_permits(1);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(ended.load(Ordering::SeqCst), finished, "{method}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_mutation_that_panics_answers_an_internal_error() {
+        async fn broken() -> StatusCode {
+            StatusCode::from_bytes(b"broken").expect("a status")
+        }
+        let app = Router::new()
+            .route("/", post(broken))
+            .layer(axum::middleware::from_fn(finish_mutations));
+        let response = app
+            .oneshot(request(Method::POST))
+            .await
+            .expect("a response");
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
 }

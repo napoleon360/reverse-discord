@@ -1059,3 +1059,97 @@ async fn a_member_removed_from_a_group_hears_nothing_more_of_its_call() {
     assert_eq!(status, StatusCode::OK, "{joined}");
     assert!(!listed(), "an entry that began earlier brings nobody back");
 }
+
+impl Scene {
+    async fn entry_cut_once_seated(&self, room: Room, meanwhile: impl Future<Output = ()>) {
+        let account = &self.guest;
+        let address = self.http.trim_start_matches("http://");
+        let body = room.target().to_string();
+        let request = format!(
+            "POST /api/v1/voice/join HTTP/1.1\r\nhost: {address}\r\n\
+             authorization: Bearer {}\r\ncontent-type: application/json\r\n\
+             content-length: {}\r\n\r\n{body}",
+            account.token,
+            body.len()
+        );
+        let mut wire = TcpStream::connect(address).await.expect("connection");
+        self.control.held.send_replace(true);
+        wire.write_all(request.as_bytes()).await.expect("request");
+        self.held_by_the_relay().await;
+        meanwhile.await;
+        let pool = &self.state.db.pool;
+        let mut kept = Vec::new();
+        for _ in 0..pool.options().get_max_connections() {
+            kept.push(pool.acquire().await.expect("a database connection"));
+        }
+        self.control.held.send_replace(false);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let mut following = Box::pin(pool.acquire());
+        assert!(poll!(&mut following).is_pending());
+        kept.pop();
+        let last = following.await.expect("the connection given back");
+        let deadline = Instant::now() + PATIENCE;
+        while self.seat(account) != Some(room.channel()) {
+            assert!(Instant::now() < deadline, "the entry took no seat");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        drop(wire);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(self.seat(account), Some(room.channel()));
+        drop(last);
+    }
+
+    async fn unseated(&self, account: &Account) -> bool {
+        let deadline = Instant::now() + LINGER;
+        while self.seat(account).is_some() && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        self.seat(account).is_none()
+    }
+}
+
+#[tokio::test]
+async fn an_entry_whose_request_is_cut_still_ends_with_the_right_lost_meanwhile() {
+    let guild = guild_scene().await;
+    guild
+        .scene
+        .entry_cut_once_seated(guild.room, guild.deny(Permissions::CONNECT))
+        .await;
+    assert!(guild.scene.unseated(&guild.scene.guest).await);
+    let scene = Scene::open().await;
+    let direct = scene.dm(&[&scene.guest]).await;
+    let block = async {
+        scene
+            .done(
+                Method::PUT,
+                &format!("/friends/{}/block", scene.guest.id),
+                &scene.owner,
+                json!({}),
+            )
+            .await;
+    };
+    scene.entry_cut_once_seated(Room::Dm(direct), block).await;
+    assert!(scene.unseated(&scene.guest).await);
+}
+
+#[tokio::test]
+async fn an_entry_whose_request_is_cut_is_still_announced_to_the_room() {
+    let guild = guild_scene().await;
+    let scene = &guild.scene;
+    let mut events = scene.state.events.subscribe();
+    scene.entry_cut_once_seated(guild.room, async {}).await;
+    let announced = tokio::time::timeout(LINGER, async {
+        loop {
+            let event = events.recv().await.expect("the event bus");
+            let frame = serde_json::to_value(&event.frame).expect("a frame");
+            if frame["t"] == "VOICE_STATE_UPDATE"
+                && frame["d"]["user_id"].snowflake() == Some(scene.guest.id)
+            {
+                return frame["d"]["channel_id"].snowflake();
+            }
+        }
+    })
+    .await
+    .expect("the entry is announced");
+    assert_eq!(announced, Some(guild.room.channel()));
+}

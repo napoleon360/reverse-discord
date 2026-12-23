@@ -656,6 +656,9 @@ pub fn router(state: AppState) -> Router {
                 .layer(axum::middleware::from_fn_with_state(
                     state.clone(),
                     middleware::hardening::audit_admin_routes,
+                ))
+                .layer(axum::middleware::from_fn(
+                    middleware::hardening::finish_mutations,
                 )),
         )
         .layer(axum::middleware::from_fn_with_state(

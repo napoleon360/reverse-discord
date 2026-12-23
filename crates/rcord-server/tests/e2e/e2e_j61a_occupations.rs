@@ -1,5 +1,5 @@
 use futures_util::{SinkExt, StreamExt};
-use rcord_db::repos::{roles, sessions, voice};
+use rcord_db::repos::{automod, guilds, moderation, roles, sessions, voice};
 use rcord_db::Db;
 use rcord_proto::ids::{SessionId, Snowflake, SnowflakeGenerator};
 use rcord_proto::relay::{RelayDownlink, RelayKind, RelayUplink};
@@ -851,6 +851,65 @@ async fn peer_signals_pass_only_from_the_device_that_holds_the_seat() {
 }
 
 #[tokio::test]
+async fn a_seat_taken_by_another_device_is_announced_as_a_departure_before_the_arrival() {
+    let scene = Scene::with_relay(false).await;
+    let elsewhere = scene
+        .api
+        .voice_channel(&scene.owner, scene.room.guild_id, "Ailleurs")
+        .await;
+    let phone = scene.phone().await;
+    let mut heard = scene.api.gateway(&scene.owner).await;
+    let mut computer = scene.api.gateway(&scene.guest).await;
+    let mut handset = scene.api.gateway(&phone).await;
+    let told = async |gateway: &mut Gateway| {
+        let update = gateway
+            .dispatch("VOICE_STATE_UPDATE", PATIENCE)
+            .await
+            .expect("a voice update");
+        assert_eq!(update["user_id"].snowflake(), Some(scene.guest.id));
+        update["channel_id"].snowflake()
+    };
+    for account in [&scene.owner, &scene.guest] {
+        assert_eq!(scene.api.join(account, scene.room).await["mode"], "p2p");
+    }
+    for gateway in [&mut heard, &mut computer, &mut handset] {
+        gateway
+            .dispatch("VOICE_STATE_UPDATE", PATIENCE)
+            .await
+            .expect("the entry of the owner");
+        assert_eq!(told(gateway).await, Some(scene.room.channel_id));
+    }
+    for (device, room) in [
+        (&phone, scene.room),
+        (&scene.guest, scene.room),
+        (&phone, elsewhere),
+    ] {
+        scene.api.join(device, room).await;
+        let (seated, former) = if device.token == phone.token {
+            (&mut handset, &mut computer)
+        } else {
+            (&mut computer, &mut handset)
+        };
+        for gateway in [&mut heard, former] {
+            assert_eq!(told(gateway).await, None, "the former link must close");
+            assert_eq!(told(gateway).await, Some(room.channel_id));
+        }
+        assert_eq!(
+            told(seated).await,
+            Some(room.channel_id),
+            "the device now seated is never told to leave"
+        );
+    }
+    scene.api.join(&phone, scene.room).await;
+    scene.api.join(&phone, scene.room).await;
+    for gateway in [&mut heard, &mut computer, &mut handset] {
+        for _ in 0..2 {
+            assert_eq!(told(gateway).await, Some(scene.room.channel_id));
+        }
+    }
+}
+
+#[tokio::test]
 async fn losing_speak_during_an_entry_mutes_the_seat_and_its_session() {
     let scene = Scene::open().await;
     scene.wire.hold(Some("STATUS"));
@@ -1008,6 +1067,161 @@ async fn a_seat_whose_revocation_was_never_announced_ends_at_the_next_sweep() {
     );
     assert!(scene.loses(&scene.guest, peer.key()).await);
     sweep.abort();
+}
+
+impl Scene {
+    async fn swept(&self, mut settled: impl AsyncFnMut() -> bool) -> bool {
+        let sweep = tokio::spawn(voice_state::sweep_orphans(self.state.clone()));
+        let done = within(PROMPT, async || settled().await).await;
+        sweep.abort();
+        done
+    }
+
+    async fn swept_out(&self, account: &Account) -> bool {
+        self.swept(async || self.state.voice.get(account.id).is_none())
+            .await
+    }
+}
+
+#[tokio::test]
+async fn a_link_without_a_seat_whose_revocation_was_never_announced_ends_at_the_next_sweep() {
+    let scene = Scene::open().await;
+    scene.api.join(&scene.guest, scene.room).await;
+    let computer = scene.device(&scene.guest);
+    let mut link = scene.api.link(&scene.guest).await;
+    link.ready().await;
+    let phone = scene.phone().await;
+    scene.api.join(&phone, scene.room).await;
+    assert!(
+        sessions::revoke_by_id(&scene.state.db.pool, scene.guest.id, computer)
+            .await
+            .expect("revocation")
+    );
+    assert_eq!(scene.linked(&scene.guest), 1);
+    assert!(scene.swept(async || scene.linked(&scene.guest) == 0).await);
+    assert!(link.closes_within(PROMPT).await);
+    assert!(scene.state.voice.get(phone.id).is_some());
+}
+
+#[tokio::test]
+async fn a_right_lost_without_any_announcement_ends_the_seat_at_the_next_sweep() {
+    let scene = Scene::open().await;
+    let pool = &scene.state.db.pool;
+    let guild_id = scene.room.guild_id;
+    let guest = scene.guest.id;
+    let now = i64::try_from(now_secs()).expect("a date");
+    for loss in ["connect", "sight", "timeout", "lockdown", "membership"] {
+        let peer = scene.api.enter(&scene.guest, scene.room, &[]).await;
+        match loss {
+            "connect" | "sight" => {
+                let denied = if loss == "connect" {
+                    Permissions::CONNECT
+                } else {
+                    Permissions::VIEW_CHANNEL
+                };
+                scene.deny_quietly(scene.room, &scene.guest, denied).await;
+            }
+            "timeout" => {
+                assert!(
+                    moderation::set_timeout(pool, guild_id, guest, Some(now + 600))
+                        .await
+                        .expect("timeout")
+                );
+            }
+            "lockdown" => {
+                let lockdown = automod::Lockdown {
+                    rule_id: None,
+                    started_at: now,
+                    since: now - 3_600,
+                    until: now + 600,
+                    joins: 1,
+                    pause_invites: false,
+                    hold_newcomers: true,
+                };
+                assert!(automod::start_lockdown(pool, guild_id, &lockdown, now)
+                    .await
+                    .expect("lockdown"));
+            }
+            _ => assert!(guilds::remove_member(pool, guild_id, guest)
+                .await
+                .expect("departure")),
+        }
+        assert!(scene.state.voice.get(guest).is_some(), "{loss}");
+        assert!(scene.swept_out(&scene.guest).await, "{loss}");
+        assert!(scene.loses(&scene.guest, peer.key()).await, "{loss}");
+        match loss {
+            "connect" | "sight" => {
+                roles::delete_overwrite(pool, scene.room.channel_id, guest)
+                    .await
+                    .expect("overwrite removed");
+            }
+            "timeout" => {
+                moderation::set_timeout(pool, guild_id, guest, None)
+                    .await
+                    .expect("timeout lifted");
+            }
+            "lockdown" => {
+                automod::lift_lockdown(pool, guild_id, now)
+                    .await
+                    .expect("lockdown lifted");
+            }
+            _ => {}
+        }
+    }
+    assert!(scene.state.voice.get(scene.owner.id).is_none());
+}
+
+#[tokio::test]
+async fn a_bot_that_lost_speak_without_any_announcement_leaves_at_the_next_sweep() {
+    let scene = Scene::open().await;
+    let bot = scene.bot().await;
+    let mut gateway = scene.api.gateway(&bot.account).await;
+    let mut link = scene.seat_bot(&bot, &mut gateway).await;
+    play(&mut link, 5).await;
+    scene
+        .deny_quietly(scene.room, &bot.account, Permissions::SPEAK)
+        .await;
+    assert!(scene.swept_out(&bot.account).await);
+    assert!(link.closes_within(PROMPT).await);
+}
+
+#[tokio::test]
+async fn a_sweep_applies_a_lost_speech_and_spares_the_members_it_cannot_read() {
+    let scene = Scene::open().await;
+    let peer = scene.api.enter(&scene.guest, scene.room, &[]).await;
+    let before = scene.state.voice.get(scene.guest.id).expect("a seat");
+    scene
+        .deny_quietly(scene.room, &scene.guest, Permissions::SPEAK)
+        .await;
+    assert!(
+        scene
+            .swept(async || {
+                status_of(scene.relay.control, scene.guest.id)
+                    .await
+                    .is_some_and(|status| status.mute)
+            })
+            .await
+    );
+    let after = scene.state.voice.get(scene.guest.id).expect("a seat");
+    assert_eq!(after.occupation, before.occupation);
+    assert!(after.speak_denied);
+    scene
+        .deny_quietly(scene.room, &scene.guest, Permissions::CONNECT)
+        .await;
+    let rename = async |from: &str, to: &str| {
+        sqlx::query(&format!("ALTER TABLE {from} RENAME TO {to}"))
+            .execute(&scene.state.db.pool)
+            .await
+            .expect("a renamed table");
+    };
+    rename("channel_overwrites", "channel_overwrites_away").await;
+    assert!(!scene.swept_out(&scene.guest).await);
+    assert_eq!(
+        scene.session_of(&scene.guest).await.as_deref(),
+        Some(peer.key())
+    );
+    rename("channel_overwrites_away", "channel_overwrites").await;
+    assert!(scene.swept_out(&scene.guest).await);
 }
 
 #[tokio::test]

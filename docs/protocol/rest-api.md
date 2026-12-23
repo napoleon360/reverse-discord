@@ -1004,7 +1004,7 @@ Migration `0027_j28_notes_spoilers_event_reminders.sql` : colonne `spoiler` (0 o
 - `Application` : `id`, `owner_id`, `name`, `description`, `icon_url` (avatar du robot), `bot` (`User`), `intents` (masque), `created_at`, `command_count`, `guild_count`.
 - `GET`, `PATCH { name?, description? }`, `DELETE /applications/{id}` : propriétaire seulement (404 sinon). La suppression retire le robot de tous ses serveurs (`GUILD_MEMBER_REMOVE`, rôles dédiés supprimés), met son compte en tombeau et coupe ses sessions gateway. Supprimer son compte supprime ses applications.
 - `POST /applications/{id}/avatar` (fichier image, mêmes règles que `POST /users/@me/avatar`), `DELETE /applications/{id}/avatar`.
-- `POST /applications/{id}/bot/reset-token` : nouveau jeton `{ application_id, token }` ; l’ancien cesse aussitôt de fonctionner et les sessions gateway du robot reçoivent `Invalid Session`.
+- `POST /applications/{id}/bot/reset-token` : nouveau jeton `{ application_id, token }` ; l’ancien cesse aussitôt de fonctionner, les sessions gateway du robot reçoivent `Invalid Session` et il quitte les salons vocaux où il jouait.
 - `PUT` (ou `PATCH`) `/applications/{id}/intents` `{ intents }` : masque des intents (voir `gateway.md`), appliqué sans reconnexion aux sessions ouvertes.
 
 ### Installation `/bot-invite`

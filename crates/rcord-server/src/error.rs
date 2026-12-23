@@ -60,6 +60,16 @@ pub enum AppError {
     Anyhow(#[from] anyhow::Error),
 }
 
+impl AppError {
+    pub fn is_failure(&self) -> bool {
+        match self {
+            AppError::Sqlx(error) => !matches!(error, sqlx::Error::RowNotFound),
+            AppError::Anyhow(_) | AppError::Unavailable | AppError::Busy => true,
+            _ => false,
+        }
+    }
+}
+
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         if let AppError::Locked(retry_after) = self {
