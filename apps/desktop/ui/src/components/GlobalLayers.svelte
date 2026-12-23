@@ -21,7 +21,7 @@
   import { closeProfile } from "../lib/lateActions";
   import { nativeDialog } from "../lib/nativeDialog";
   import { closeTagCard, tagCard } from "../lib/tagCard";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
 
   const homeMode = $derived($app.mode === "home");
   const signedOut = $derived($app.user === null);

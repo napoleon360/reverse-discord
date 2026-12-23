@@ -4,7 +4,7 @@
   import type { Toast } from "../lib/panels";
   import { liveTransfers } from "../lib/store";
   import { dismissToast } from "../lib/toasts";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
 
   function act(toast: Toast): void {
     toast.action?.run();

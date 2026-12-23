@@ -153,13 +153,15 @@ test("what protects a person at startup stays in the startup chunk", () => {
   }
 });
 
-test("the login, sudo and safe mode screens never wait for the on-demand icons", () => {
+test("the login, sudo, safe mode and notice layers never wait for the on-demand icons", () => {
   for (const path of [
     "components/LoginScreen.svelte",
     "components/AuthAlternatives.svelte",
     "components/AccountLinkDialog.svelte",
     "components/SudoPrompt.svelte",
     "components/mods/SafeModeBanner.svelte",
+    "components/GlobalLayers.svelte",
+    "components/ToastStack.svelte",
     "lib/safeMode.ts",
     "lib/mods/guardWatch.ts",
   ]) {
