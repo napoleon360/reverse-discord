@@ -305,11 +305,12 @@
               Aperçu :
               <span class="preview-role" style:--role-color={roleColor(draft.color) ?? undefined}>
                 <span class="preview-pip" aria-hidden="true" data-testid="role-preview-pip"></span>
-                <span class="preview-name" data-testid="role-preview-name">{draft.name.trim() || "Nom du rôle"}</span>
+                <span class="preview-name" dir="auto" data-testid="role-preview-name">{draft.name.trim() || "Nom du rôle"}</span>
               </span>
               <small>
-                Dans les messages et la liste, le nom d'un membre prend la couleur de son rôle coloré le plus haut, sans
-                correction : trop claire ou trop sombre, elle se lit mal selon le thème de chacun.
+                Dans les messages, les mentions et la liste, le nom d'un membre prend la couleur de son rôle coloré le plus
+                haut, sauf sur une plaque de nom. Cette couleur n'est pas corrigée : trop claire ou trop sombre, elle se lit
+                mal selon le thème de chacun.
               </small>
             </div>
           </fieldset>

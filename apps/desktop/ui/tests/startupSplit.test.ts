@@ -113,6 +113,9 @@ test("the preview of a role shows its exact colour beside a name that stays read
     assert.equal(styled(rules, selector).opacity, undefined, selector);
   }
   assert.equal(styled(rules, ".preview-name").color, undefined, "the name has the colour of its pill");
+  for (const theme of THEMES) {
+    assert.notEqual(colorIn(theme, "var(--role-default)"), colorIn(theme, pill["background-color"]), `${theme}: a role without a colour keeps a visible dot`);
+  }
   for (const color of [0, ...ROLE_SWATCHES, 0x000001, 0x123456, 0x808080, 0xffffff]) {
     const draft = { name: "Modération", color, hoist: false, mentionable: false, position: 1, permissions: 0 };
     const html = plain(await renderComponent("RoleManager", { embedded: true }, { selectedId: "new", draft }));
@@ -121,6 +124,34 @@ test("the preview of a role shows its exact colour beside a name that stays read
     assert.equal(shown?.[1], "Modération", hex);
     const styles = [...(shown?.[0] ?? "").matchAll(/style="([^"]*)"/g)].map((match) => match[1].replace(/;$/, ""));
     assert.deepEqual(styles, color === 0 ? [] : [`--role-color: ${hex}`], "the colour goes to the dot and the border, never to the letters");
+  }
+});
+
+test("a long name cut in the preview of a role keeps its beginning, in both writing directions", async () => {
+  const draft = { name: "مشرفو المجتمع", color: 0, hoist: false, mentionable: false, position: 1, permissions: 0 };
+  const html = plain(await renderComponent("RoleManager", { embedded: true }, { selectedId: "new", draft }));
+  assert.match(html, /<span class="preview-name[^>]* dir="auto"[^>]*>مشرفو المجتمع</);
+  assert.equal(styled(rulesOf("RoleManager"), ".preview-name")["text-overflow"], "ellipsis");
+});
+
+test("the role editor says where a name takes the colour of a role, and the list of members does what it says", async () => {
+  const before = get(app);
+  const role = { id: "5", name: "Couleur", color: 0x3498db, hoist: false, mentionable: false, position: 2, permissions: 0 };
+  const low = { ...role, id: "4", name: "Bas", color: 0xe74c3c, position: 1 };
+  const bare = { ...role, id: "6", name: "Sans couleur", color: 0, position: 3 };
+  const listed = async (nameplate?: string): Promise<string> => {
+    app.update((state) => ({ ...state, roles: [bare, role, low], members: [{ id: "2", username: "bob", cosmetics: { nameplate } }], memberRoles: { "2": ["4", "5", "6"] }, presences: { "2": "online" } }) as never);
+    return /<span class="name [^>]*data-testid="member-name-2"[^>]*>/.exec(plain(await renderComponent("MemberList", {})))?.[0] ?? "";
+  };
+  try {
+    const said = words(await renderComponent("RoleManager", { embedded: true }, { selectedId: "new" }));
+    assert.match(said, /le nom d'un membre prend la couleur de son rôle coloré le plus haut, sauf sur une plaque de nom\./);
+    assert.match(await listed(), /style="color: #3498db;?"/, "the highest role that has a colour");
+    const plated = await listed("cosmos");
+    assert.notEqual(plated, "");
+    assert.doesNotMatch(plated, /style="color/, "a nameplate keeps its own colour of text");
+  } finally {
+    app.set(before);
   }
 });
 
