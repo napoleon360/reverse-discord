@@ -394,6 +394,31 @@ async fn a_gateway_closed_for_want_of_a_reading_keeps_the_place_until_the_return
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bot_whose_gateway_closes_for_want_of_a_reading_comes_back_to_its_place() {
+    let scene = hurried(false).await;
+    let bot = scene.bot().await;
+    let mut played = scene.api.gateway(&bot.account).await;
+    let mut organ = scene.seat_bot(&bot, &mut played).await;
+    tokio::time::sleep(SHORT).await;
+    scene.hide("users").await;
+    let signal = GatewayEvent::user(bot.account.id, "SESSIONS_REVOKED", json!({}));
+    scene.state.events.send(signal).expect("a listener");
+    assert!(played.closes_within(OUTAGE).await);
+    assert!(organ.closes_within(PROMPT).await);
+    tokio::time::sleep(PROMPT / 2).await;
+    assert!(scene.keeps(&bot.account));
+    assert!(scene.state.voice.get(bot.account.id).is_none());
+    scene.show("users").await;
+    assert!(within(OUTAGE, async || scene.state.voice.held().is_empty()).await);
+    assert!(scene.state.voice.holds_any());
+    let mut again = scene.api.gateway(&bot.account).await;
+    let _organ = scene.seat_bot(&bot, &mut again).await;
+    let seat = scene.state.voice.get(bot.account.id).expect("a seat");
+    assert_eq!(seat.channel_id, scene.room.channel_id);
+    assert!(!scene.state.voice.holds_any());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_outage_is_written_once_at_the_suspension_and_once_at_the_return() {
     let scene = hurried(false).await;
     let mut crowd = Vec::new();

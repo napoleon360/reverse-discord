@@ -3745,6 +3745,26 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_place_has_no_share_in_the_encrypted_group() {
+        let registry = VoiceRegistry::default();
+        let sharing = || {
+            let mut members: Vec<UserId> = registry
+                .mls_roster(LOBBY)
+                .into_iter()
+                .map(|(user_id, _)| user_id)
+                .collect();
+            members.sort_unstable();
+            members
+        };
+        join(&registry, 1, LOBBY);
+        join(&registry, 2, LOBBY);
+        registry.suspend_person(user(1));
+        assert_eq!(sharing(), [user(2)]);
+        join(&registry, 1, LOBBY);
+        assert_eq!(sharing(), [user(1), user(2)]);
+    }
+
+    #[test]
     fn a_call_lasts_as_long_as_somebody_keeps_a_place_in_it() {
         let registry = VoiceRegistry::default();
         call_in(&registry, 1, GROUP, &[1, 2, 3]);
