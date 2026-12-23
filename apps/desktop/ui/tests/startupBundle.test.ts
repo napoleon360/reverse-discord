@@ -120,6 +120,8 @@ test("screens moved out of the startup chunk stay on demand", () => {
     "lib/voiceMlsStatus.ts",
     "lib/mls/rcord_mls_wasm.js",
     "components/VoiceMlsStatus.svelte",
+    "components/OsDuckingSettings.svelte",
+    "lib/osDucking.ts",
   ]) {
     assert.ok(existsSync(at(path)), path);
     assert.ok(!reached.has(at(path)), `${path} est importé au démarrage par ${chain(reached, at(path))}`);

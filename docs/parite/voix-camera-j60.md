@@ -23,6 +23,8 @@ Sources consultées avant le code, fiche rédigée et marquée à la fin du jalo
 
 ## Atténuation des autres applications
 
+Fonction désactivée par défaut et marquée « Expérimental » dans les réglages, à cause du défaut connu de la ligne 12.
+
 | # | Référence | rcord | Marque |
 | --- | --- | --- | --- |
 | 8 | Curseur d’atténuation de 0 à 100 % | curseur « Niveau d'atténuation » de 0 à 100 % par pas de 5 % | identique |

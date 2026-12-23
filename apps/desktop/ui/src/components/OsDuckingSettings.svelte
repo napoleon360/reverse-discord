@@ -12,11 +12,14 @@
   aria-labelledby="voice-heading-attenuation"
   data-testid="voice-section-attenuation"
 >
-  <h3 id="voice-heading-attenuation">Atténuation des autres applications</h3>
+  <h3 id="voice-heading-attenuation">
+    Atténuation des autres applications
+    <span class="ui-badge warning" data-testid="attenuation-experimental">Expérimental</span>
+  </h3>
   <div class="switch">
     <RcordSwitch
       label="Baisser les autres applications quand quelqu'un parle"
-      hint="Le jeu, la musique ou le navigateur baissent doucement pendant que l'on vous parle, puis remontent. rcord et son moteur d'affichage ne sont jamais touchés, et les volumes d'origine reviennent à la fin de l'appel."
+      hint="Le jeu, la musique ou le navigateur baissent doucement pendant que l'on vous parle, puis remontent. rcord et son moteur d'affichage ne sont pas visés."
       checked={prefs.enabled}
       testid="attenuation-enabled"
       onchange={(on) => setOsDucking({ enabled: on })}
@@ -42,9 +45,10 @@
     format={(value) => `${value} %`}
     onchange={(value) => setOsDucking({ amount: value })}
   />
-  <p class="ui-hint">
-    Un volume que vous changez vous-même pendant l'atténuation est gardé tel quel. Après un arrêt brutal, les volumes
-    sont remis au prochain démarrage de rcord.
+  <p class="ui-hint" data-testid="attenuation-limits">
+    Cette fonction est expérimentale : une application peut garder un volume baissé, même après l'appel. Vous pouvez le
+    remettre dans le mélangeur de volume de Windows. Un volume que vous changez vous-même pendant l'atténuation est gardé
+    tel quel.
   </p>
 </section>
 
@@ -59,6 +63,10 @@
     scroll-margin-top: 16px;
   }
   h3 {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
     margin: 0;
     color: var(--text-strong);
     font-size: 1.125rem;

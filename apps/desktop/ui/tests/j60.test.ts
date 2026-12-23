@@ -38,7 +38,8 @@ import {
   startRnnoise,
   wasmSupported,
 } from "../src/lib/noiseSuppression.ts";
-import { OS_DUCKING_DEFAULT, readOsDucking, shouldDuck } from "../src/lib/osDucking.ts";
+import { OS_DUCKING_DEFAULT, readOsDucking, setOsDucking, shouldDuck } from "../src/lib/osDucking.ts";
+import { renderComponent } from "./support/render.ts";
 
 const RATE = 48_000;
 const WASM = new URL("../src/lib/audio/rcord-denoise.wasm", import.meta.url);
@@ -406,6 +407,30 @@ test("other applications are lowered only on desktop prefs and only for people i
   assert.equal(shouldDuck({ ...prefs, enabled: false }, { ...base, speaking: { "2": true } }), false);
   assert.equal(shouldDuck({ ...prefs, amount: 0 }, { ...base, speaking: { "2": true } }), false);
   assert.equal(shouldDuck(prefs, { ...base, connected: false, speaking: { "2": true } }), false);
+});
+
+test("lowering other applications is off by default and its section says that it is experimental", async () => {
+  const shown = async (): Promise<string> => (await renderComponent("OsDuckingSettings", {})).replace(/<!--.*?-->/gs, "");
+  const switchOf = (html: string, testid: string): string => new RegExp(`<button[^>]*data-testid="${testid}"[^>]*>`).exec(html)?.[0] ?? "";
+  assert.deepEqual(OS_DUCKING_DEFAULT, { enabled: false, whenSelf: false, amount: 50 });
+  const html = await shown();
+  assert.match(switchOf(html, "attenuation-enabled"), /role="switch"/);
+  assert.match(switchOf(html, "attenuation-enabled"), /aria-checked="false"/);
+  assert.match(switchOf(html, "attenuation-self"), /aria-checked="false"[^>]*disabled/);
+  const heading = /<section[^>]*aria-labelledby="([^"]+)"/.exec(html)?.[1] ?? "";
+  const title = new RegExp(`<h3 id="${heading}"[^>]*>([\\s\\S]*?)</h3>`).exec(html)?.[1] ?? "";
+  assert.equal(title.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim(), "Atténuation des autres applications Expérimental");
+  assert.doesNotMatch(title, /aria-hidden|hidden=/);
+  const words = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  assert.match(words, /une application peut garder un volume baissé/);
+  assert.match(words, /le remettre dans le mélangeur de volume de Windows/);
+  assert.doesNotMatch(words, /volumes d'origine reviennent|sont remis au prochain démarrage|jamais/);
+  setOsDucking({ enabled: true });
+  try {
+    assert.match(switchOf(await shown(), "attenuation-enabled"), /aria-checked="true"/, "the default is read from the setting, not written in the page");
+  } finally {
+    setOsDucking(OS_DUCKING_DEFAULT);
+  }
 });
 
 test("the AI mode really hands over to the spectral filter when the module is refused, missing or fails in the worklet", async () => {
