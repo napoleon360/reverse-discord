@@ -1,6 +1,7 @@
 <script lang="ts">
   import { focusTrap } from "../lib/a11y";
-  import { comboLabel, keybinds } from "../lib/keybinds";
+  import { keybinds } from "../lib/keybinds";
+  import { comboLabel } from "../lib/keyCombos";
   import { keyLabel } from "../lib/pushToTalk";
   import { app } from "../lib/store";
   import Icon from "./Icon.svelte";

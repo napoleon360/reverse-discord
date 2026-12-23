@@ -15,7 +15,9 @@ import {
 import { assembleShareProfile, pickerDefaults } from "../src/lib/shareProfile.ts";
 import type { CaptureSources } from "../src/lib/screenPicker.ts";
 import { MEMBER_LIST_KEY, readMemberListHidden, storeMemberListHidden } from "../src/lib/layoutPrefs.ts";
-import { ROLE_COLOR_DEFAULT, ROLE_SWATCHES, pickedRoleColor, roleColorHex } from "../src/lib/permissions.ts";
+import { sharedModule } from "./support/render.ts";
+
+const { ROLE_COLOR_DEFAULT, ROLE_SWATCHES, pickedRoleColor, roleColorHex } = await sharedModule<typeof import("../src/lib/roleColors.ts")>("lib/roleColors");
 
 const SOURCES: CaptureSources = {
   screens: [

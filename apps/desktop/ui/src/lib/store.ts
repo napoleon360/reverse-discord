@@ -215,7 +215,6 @@ import {
 import {
   LEGACY_GAMES_MUTED_KEY,
   SOUND_PREFS_KEY,
-  patchSoundPrefs,
   previewGain,
   readSoundPrefs,
   situationGain,

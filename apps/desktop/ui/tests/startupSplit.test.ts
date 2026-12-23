@@ -1,25 +1,46 @@
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
+import { get } from "svelte/store";
 import { installPage } from "./support/dom.ts";
+import type { FakePage } from "./support/dom.ts";
 import { renderComponent, sharedModule } from "./support/render.ts";
 
 type Store = typeof import("../src/lib/store.ts");
+type Call = { method: string; path: string; body: unknown };
 
 const nothing = (): void => undefined;
+
+let page: FakePage;
+let app: Store["app"];
 
 const paths = (html: string): string[] => [...html.matchAll(/<path\b[^>]*\bd="([^"]*)"/g)].map((match) => match[1]);
 const drawn = (html: string): { name: string; outlines: string[] }[] =>
   [...html.matchAll(/<svg\b[^>]*\bdata-icon="([^"]*)"[^>]*>([\s\S]*?)<\/svg>/g)].map((match) => ({ name: match[1], outlines: paths(match[2]) }));
 const plain = (html: string): string => html.replace(/<!--.*?-->/gs, "").replace(/\bs\d+(-\d+)*-cut\b/g, "cut");
+const words = (html: string): string => plain(html).replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
 
 before(async () => {
-  installPage();
+  page = installPage();
   const define = (name: string, value: unknown): void => void Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   define("navigator", { onLine: true, userAgent: "", language: "fr", languages: ["fr"], platform: "" });
   define("matchMedia", () => ({ matches: false, addEventListener: nothing, removeEventListener: nothing }));
-  const { app } = await sharedModule<Store>("lib/store");
+  ({ app } = await sharedModule<Store>("lib/store"));
   app.update((state) => ({ ...state, user: { id: "1", username: "alice" }, activeGuildId: "7", guilds: [{ id: "7", owner_id: "1", name: "Atelier" }] }) as never);
 });
+
+async function answering<T>(answer: unknown, run: () => Promise<T>): Promise<{ result: T; calls: Call[] }> {
+  const calls: Call[] = [];
+  const kept = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+    calls.push({ method: init?.method ?? "GET", path: new URL(String(input), "https://rcord.test/").pathname, body: init?.body === undefined || init.body === null ? null : JSON.parse(String(init.body)) });
+    return new Response(JSON.stringify(answer), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    return { result: await run(), calls };
+  } finally {
+    globalThis.fetch = kept;
+  }
+}
 
 test("every icon keeps its drawing, whether it comes with the startup chunk or with a screen opened on demand", async () => {
   const { ICONS } = await sharedModule<typeof import("../src/lib/icons.ts")>("lib/icons");
@@ -50,4 +71,50 @@ test("the settings draw icons that left the startup chunk, the login and the sud
       assert.ok(icon.outlines.length > 0, `${path}: ${icon.name}`);
     }
   }
+});
+
+test("the shortcut help and the shortcut settings name the keys with the module that left the startup chunk", async () => {
+  const help = await renderComponent("ShortcutHelp", { embedded: true });
+  const rows = [...help.matchAll(/<div class="row[^>]*>([\s\S]*?)<\/div>/g)].map((row) => words(row[1]));
+  assert.ok(rows.includes("Ctrl+K Ouvrir la palette : aller à un salon, un serveur ou un message privé"), rows.slice(0, 3).join(" | "));
+  const settings = await renderComponent("settings/KeybindSettings", {});
+  assert.match(plain(settings), /data-testid="keybind-safe-mode">Ctrl \+ Maj \+ F12</);
+  const { comboFromEvent, matchesCombo } = await sharedModule<typeof import("../src/lib/keyCombos.ts")>("lib/keyCombos");
+  const { DEFAULT_KEYBINDS, formatCombo } = await sharedModule<typeof import("../src/lib/keybinds.ts")>("lib/keybinds");
+  const pressed = { key: "k", code: "KeyK", ctrlKey: true, altKey: false, shiftKey: false, metaKey: false };
+  assert.equal(matchesCombo(pressed, DEFAULT_KEYBINDS.local.palette), true);
+  assert.equal(matchesCombo({ ...pressed, shiftKey: true }, DEFAULT_KEYBINDS.local.palette), false);
+  assert.equal(formatCombo(comboFromEvent(pressed, "local")!), DEFAULT_KEYBINDS.local.palette);
+});
+
+test("the role editor offers its swatches and keeps the chosen colour", async () => {
+  const draft = { name: "Modération", color: 0x2ecc71, hoist: false, mentionable: false, position: 1, permissions: 0 };
+  const html = plain(await renderComponent("RoleManager", { embedded: true }, { selectedId: "new", draft }));
+  const swatches = [...html.matchAll(/<button\b[^>]*data-testid="role-color-swatch"[^>]*>/g)].map((match) => match[0]);
+  assert.equal(swatches.length, 20);
+  assert.deepEqual(swatches.filter((button) => button.includes('aria-pressed="true"')).map((button) => /title="([^"]*)"/.exec(button)?.[1]), ["#2ECC71"]);
+  assert.match(html, /<input type="color" value="#2ecc71"/);
+});
+
+test("a sound setting changed from its page is applied and kept for the next start", async () => {
+  const { setSoundFx } = await sharedModule<typeof import("../src/lib/sharedActions.ts")>("lib/sharedActions");
+  const { SOUND_PREFS_KEY, readSoundPrefs } = await sharedModule<typeof import("../src/lib/audio/soundPrefs.ts")>("lib/audio/soundPrefs");
+  setSoundFx({ master: 40, sounds: { "voice.mute": false }, categories: { games: { volume: 10 } } });
+  const live = get(app).soundfx;
+  assert.equal(live.master, 40);
+  assert.deepEqual(live.off, ["voice.mute"]);
+  assert.deepEqual(live.categories.games, { volume: 10, enabled: true });
+  assert.deepEqual(readSoundPrefs(page.local.getItem(SOUND_PREFS_KEY), null, null), live);
+});
+
+test("the official bot is still followed from the startup chunk and the instance calls work from their own module", async () => {
+  const { refreshOfficialBot } = await sharedModule<typeof import("../src/lib/officialBot.ts")>("lib/officialBot");
+  const bot = await answering({ user: { id: "9", username: "nex" }, online: true }, refreshOfficialBot);
+  assert.deepEqual(bot.calls.map(({ method, path }) => `${method} ${path}`), ["GET /api/v1/official-bot"]);
+  assert.deepEqual([bot.result.loaded, bot.result.user?.id, bot.result.online, bot.result.failed], [true, "9", true, false]);
+  const system = await sharedModule<typeof import("../src/lib/systemApi.ts")>("lib/systemApi");
+  const sent = await answering({ id: "3" }, () => system.publishAnnouncement({ title: "Pause", body: "Ce soir", severity: "maintenance", target_user_id: "12" }));
+  assert.deepEqual(sent.calls, [{ method: "POST", path: "/api/v1/admin/system-announcements", body: { title: "Pause", body: "Ce soir", severity: "maintenance", target_user_id: "12" } }]);
+  const notes = await answering({ current_version: "0.1.0", entries: [] }, () => system.fetchChangelog("0.0.9"));
+  assert.deepEqual(notes.calls.map(({ method, path }) => `${method} ${path}`), ["GET /api/v1/system/changelog"]);
 });

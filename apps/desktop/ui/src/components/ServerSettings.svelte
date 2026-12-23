@@ -3,7 +3,8 @@
   import { serverAddressIssue } from "../lib/api";
   import type { OverlayPrefs } from "../lib/desktopBridge";
   import { desktopShortcuts } from "../lib/desktopState";
-  import { comboLabel, keybinds } from "../lib/keybinds";
+  import { keybinds } from "../lib/keybinds";
+  import { comboLabel } from "../lib/keyCombos";
   import { DESKTOP } from "../lib/platform";
   import { keyLabel } from "../lib/pushToTalk";
   import { app, voiceInput } from "../lib/store";

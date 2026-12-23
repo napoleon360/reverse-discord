@@ -14,7 +14,6 @@ import {
   isNight,
   migrateSoundPrefs,
   normalizeSoundPrefs,
-  patchSoundPrefs,
   previewGain,
   readSoundPrefs,
   situationGain,
@@ -49,6 +48,9 @@ import {
   unlockAudio,
 } from "../src/lib/audio/soundEngine.ts";
 import type { EngineBuffer, EngineContext, EngineEnv, EngineParam, EngineSource } from "../src/lib/audio/soundEngine.ts";
+import { sharedModule } from "./support/render.ts";
+
+const { patchSoundPrefs } = await sharedModule<typeof import("../src/lib/audio/soundPrefsEdit.ts")>("lib/audio/soundPrefsEdit");
 
 const UI = join(import.meta.dirname, "..");
 const SOUNDS = join(UI, "public", "assets", "sounds");

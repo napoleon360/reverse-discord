@@ -8,7 +8,8 @@ import { ADMINISTRATOR, ALL_PERMISSIONS, BAN_MEMBERS, DEAFEN_MEMBERS, KICK_MEMBE
 import type { ShareProfile } from "./webrtc";
 import { assembleShareProfile, pickerDefaults } from "./shareProfile";
 import { toggledTarget } from "./whisper";
-import { SOUND_PREFS_KEY, patchSoundPrefs } from "./audio/soundPrefs";
+import { SOUND_PREFS_KEY } from "./audio/soundPrefs";
+import { patchSoundPrefs } from "./audio/soundPrefsEdit";
 import type { SoundPrefsPatch } from "./audio/soundPrefs";
 import { CODE_FAILURES, LOCAL_SETS_KEY, LOCAL_SET_MAX, VOLUMES_KEY, app, callOthers, clampPercent, describe, dropChannel, dropDmMessage, emptyDmConversation, gateway, guildPermissions, idleVoice, isCloseFriend, isEveryoneRole, isUnread, loadDmPins, loadGuilds, markChannelRead, markDmRead, markRead, mergeReadState, nativeShare, notificationSetting, notificationTarget, openDm, patchDmMessage, playFx, explainSuperRefusal, readReactions, readReadState, remember, replaceUser, resetVoice, rtc, run, screenCapture, sendAck, sessionExpired, setSoundboard, stopWatching, updatePoll, updateSettings, upsertRelationship, voiceConnection, voiceTarget, whisperWanted } from "./store";
 import { findDmMessage } from "./messageActions";

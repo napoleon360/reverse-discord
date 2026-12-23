@@ -1,5 +1,5 @@
 import { idSegment, request } from "./api";
-import type { HealthReport, Id, SystemCard, User } from "./api";
+import type { HealthReport, Id, SystemCard } from "./api";
 import type { SummaryTuning } from "./socialText";
 
 export type AnnouncementSeverity = "info" | "maintenance" | "security";
@@ -23,8 +23,6 @@ export type AnnouncementDraft = {
 };
 
 export type InstanceStatus = { version: string; uptime_secs: number; ask_enabled: boolean };
-
-export type OfficialBotStatus = { user: User | null; online: boolean };
 
 export type InstanceAiSettings = { enabled: boolean; endpoint: string | null; model: string | null } & SummaryTuning;
 
@@ -52,10 +50,6 @@ export function publishAnnouncement(draft: AnnouncementDraft): Promise<SystemAnn
 
 export function instanceStatus(): Promise<InstanceStatus> {
   return request<InstanceStatus>("GET", "/instance/status");
-}
-
-export function officialBotStatus(): Promise<OfficialBotStatus> {
-  return request<OfficialBotStatus>("GET", "/official-bot");
 }
 
 export function instanceAiSettings(): Promise<InstanceAiSettings> {

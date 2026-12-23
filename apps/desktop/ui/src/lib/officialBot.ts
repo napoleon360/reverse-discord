@@ -1,6 +1,8 @@
 import { get, writable } from "svelte/store";
+import { request } from "./api";
 import type { Id, User } from "./api";
-import { officialBotStatus } from "./systemApi";
+
+type OfficialBotStatus = { user: User | null; online: boolean };
 
 export type OfficialBotState = { loaded: boolean; user: User | null; online: boolean; failed: boolean };
 
@@ -15,6 +17,10 @@ let owner: Id | null = null;
 let ticket = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let tries = 0;
+
+function officialBotStatus(): Promise<OfficialBotStatus> {
+  return request<OfficialBotStatus>("GET", "/official-bot");
+}
 
 function stopTimer(): void {
   if (timer !== null) {

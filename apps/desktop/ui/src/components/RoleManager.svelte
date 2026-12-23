@@ -4,14 +4,12 @@
   import { displayName } from "../lib/format";
   import {
     MANAGE_GUILD,
-    ROLE_SWATCHES,
     colorToHex,
     grants,
-    pickedRoleColor,
     roleColor,
-    roleColorHex,
     withFlag,
   } from "../lib/permissions";
+  import { ROLE_SWATCHES, pickedRoleColor, roleColorHex } from "../lib/roleColors";
   import { PERMISSION_FLAGS } from "../lib/permissionFlags";
   import { app, guildPermissions, isEveryoneRole } from "../lib/store";
   import { setMemberRole } from "../lib/lateActions";

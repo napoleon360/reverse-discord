@@ -6,12 +6,11 @@
     LOCAL_ACTIONS,
     SAFE_MODE_COMBO,
     bindingIssue,
-    comboFromEvent,
-    comboLabel,
     formatCombo,
     keybinds,
     saveKeybinds,
   } from "../../lib/keybinds";
+  import { comboFromEvent, comboLabel } from "../../lib/keyCombos";
   import { GLOBAL_LABELS, LOCAL_LABELS, conflicts, withBinding } from "../../lib/keybindEdit";
   import type { GlobalAction, LocalAction } from "../../lib/keybinds";
   import { DESKTOP } from "../../lib/platform";

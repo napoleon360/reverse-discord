@@ -124,6 +124,10 @@ test("screens moved out of the startup chunk stay on demand", () => {
     "lib/osDucking.ts",
     "components/Icon.svelte",
     "lib/icons.ts",
+    "lib/keyCombos.ts",
+    "lib/roleColors.ts",
+    "lib/audio/soundPrefsEdit.ts",
+    "lib/systemApi.ts",
   ]) {
     assert.ok(existsSync(at(path)), path);
     assert.ok(!reached.has(at(path)), `${path} est importé au démarrage par ${chain(reached, at(path))}`);
