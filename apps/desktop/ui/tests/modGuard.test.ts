@@ -330,6 +330,45 @@ test("a revocation received while the check cannot load is applied from what the
   });
 });
 
+test("a revoked plugin is put in quarantine even when the plugin engine cannot be loaded, and only the others start once it is back", async () => {
+  await scene(async (page, stored) => {
+    stored.seed("rcord-plugins", 1, {
+      plugins: { keyPath: "id", rows: [plugin("test.horloge", PLUGIN_SHA), plugin("test.libre", FREE_SHA)] },
+      archives: { keyPath: "id", rows: [] },
+    });
+    const state = (): unknown[] => stored.rows("rcord-plugins", "plugins").map((row) => [row.id, row.status]);
+    page.local.setItem("rcord.plugins.on", "1");
+    blockModule("runtime", true);
+    const tab = await new Tab(page).open();
+    tab.listen();
+    tab.reply = { status: 200, body: { ...EMPTY, revoked: [revokedEvent("plugin", PLUGIN_SHA), revokedEvent("theme", THEME_SHA)] } };
+    await (await tab.load<CssBoot>("cssBoot")).bootCustomCss();
+    await (await tab.load<Studio>("themeStudio")).loadStudio();
+    tab.signIn();
+    tab.panels.relayDispatch("READY", {});
+    await settle();
+    await until(() => tab.view().phase === "failed");
+    assert.deepEqual([tab.view().phase, tab.view().trouble, tab.view().verified], ["failed", "module", false], "the engine that is missing is told");
+    assert.deepEqual(state(), [["test.horloge", "quarantined"], ["test.libre", "active"]], "the quarantine does not wait for the engine");
+    assert.notEqual(tab.registry.blockedFor(tab.registry.currentRegistry(), "plugin", "test.horloge"), null);
+    assert.equal(page.document.documentElement.byId("rcord-plugin-hosts"), null, "no plugin runs without the engine");
+    assert.doesNotMatch(page.local.getItem("rcord.customCss.compiled") ?? "", /--piege/, "the revoked theme leaves all the same");
+
+    blockModule("runtime", false);
+    const next = await new Tab(page).open();
+    next.listen();
+    const runtime = await next.load<Runtime>("plugins/runtime");
+    const surfaces = await next.load<Surfaces>("plugins/surfaces");
+    runtime.bootPlugins();
+    next.signIn();
+    next.panels.relayDispatch("READY", {});
+    await until(() => next.view().verified && get(surfaces.pluginHealth)["test.libre"] !== undefined);
+    await settle();
+    assert.equal(get(surfaces.pluginHealth)["test.horloge"]?.watch, "stopped");
+    assert.deepEqual(state()[0], ["test.horloge", "quarantined"]);
+  });
+});
+
 test("the check itself disables what the server lists and says it once, even when the copy was already held back", async () => {
   await scene(async (page, stored) => {
     const tab = await new Tab(page).open();

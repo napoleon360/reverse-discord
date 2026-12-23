@@ -61,8 +61,9 @@ async function disable(item: LocalItem, reason: string): Promise<void> {
     const packs = await import("./soundPacks");
     await packs.togglePack(item.localId, false);
   } else {
-    const [store, runtime] = await Promise.all([import("../plugins/pluginStore"), import("../plugins/runtime")]);
+    const store = await import("../plugins/pluginStore");
     await store.setStatus(item.localId, "quarantined", revocationReason(reason));
+    const runtime = await import("../plugins/runtime");
     await runtime.syncPlugins(true);
   }
 }

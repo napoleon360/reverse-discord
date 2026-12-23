@@ -189,6 +189,7 @@ export async function scene(run: (page: FakePage, stored: FakeDisk) => Promise<v
     await run(page, stored);
   } finally {
     blockModule("marketGuard", false);
+    blockModule("runtime", false);
     mock.timers.reset();
   }
 }
