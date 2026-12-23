@@ -3,7 +3,7 @@
   import { badgeLabel } from "../lib/signature";
   import { scheduledMessages } from "../lib/scheduledState";
   import { app, inboxBadge } from "../lib/store";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
 
   const count = $derived(inboxBadge($app) + $scheduledMessages.filter((entry) => entry.status === "failed").length);
 </script>

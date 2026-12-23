@@ -4,7 +4,7 @@
   import { avatarPicture, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
   import { app, guildBadge, scopeMuted, selectGuild } from "../lib/store";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
 
   type Props = {
     guild: Guild;

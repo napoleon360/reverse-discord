@@ -12,7 +12,7 @@
   import { profileFrozen } from "../lib/profileMotion";
   import { app, hearsSpeech, isEveryoneRole, memberColor, openProfile, rolesOf, timeoutEnd } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
   import OfficialBadge from "./OfficialBadge.svelte";
   import TagPill from "./TagPill.svelte";
 

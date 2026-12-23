@@ -6,7 +6,7 @@
   import { threadPanel, topicsPanel, whiteboardPanel } from "../lib/panels";
   import { app } from "../lib/store";
   import { summarizedChannel } from "../lib/summaryRules";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
   import InboxButton from "./InboxButton.svelte";
 
   type Props = {

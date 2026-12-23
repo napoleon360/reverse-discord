@@ -3,7 +3,7 @@
   import { sameConversation } from "../lib/outbox";
   import type { OutboxItem } from "../lib/outbox";
   import { app, cancelOutboxItem, retryOutboxItem } from "../lib/store";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
 
   type Props = { kind: "channel" | "dm"; conversationId: Id };
 

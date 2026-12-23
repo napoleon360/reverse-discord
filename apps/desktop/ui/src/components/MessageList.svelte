@@ -19,7 +19,7 @@
     showLatestMessages,
   } from "../lib/store";
   import GuildMessage from "./GuildMessage.svelte";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
   import PendingMessages from "./PendingMessages.svelte";
 
   const BOTTOM_SLACK = 48;

@@ -50,9 +50,9 @@ function entryModule(): string {
   return resolve(UI_ROOT, scripts[0]);
 }
 
-function startupModules(): Map<string, string> {
+function modulesFrom(entry: string): Map<string, string> {
   const reached = new Map<string, string>();
-  const pending: [string, string][] = [[entryModule(), "index.html"]];
+  const pending: [string, string][] = [[entry, "index.html"]];
   while (pending.length > 0) {
     const [file, parent] = pending.pop()!;
     if (reached.has(file)) {
@@ -76,7 +76,7 @@ function chain(reached: Map<string, string>, file: string): string {
   return steps.join(" → ");
 }
 
-const reached = startupModules();
+const reached = modulesFrom(entryModule());
 const at = (path: string): string => resolve(SRC, path);
 
 test("the startup walker follows static imports from main.ts through Svelte scripts", () => {
@@ -122,6 +122,8 @@ test("screens moved out of the startup chunk stay on demand", () => {
     "components/VoiceMlsStatus.svelte",
     "components/OsDuckingSettings.svelte",
     "lib/osDucking.ts",
+    "components/Icon.svelte",
+    "lib/icons.ts",
   ]) {
     assert.ok(existsSync(at(path)), path);
     assert.ok(!reached.has(at(path)), `${path} est importé au démarrage par ${chain(reached, at(path))}`);
@@ -138,6 +140,28 @@ test("what must work offline stays in the startup chunk", () => {
     "lib/outbox.ts",
   ]) {
     assert.ok(reached.has(at(path)), `${path} doit rester au démarrage`);
+  }
+});
+
+test("what protects a person at startup stays in the startup chunk", () => {
+  for (const path of ["lib/cssBoot.ts", "lib/sudoGate.ts", "lib/startIcons.ts", "components/StartIcon.svelte"]) {
+    assert.ok(reached.has(at(path)), `${path} doit rester au démarrage`);
+  }
+});
+
+test("the login, sudo and safe mode screens never wait for the on-demand icons", () => {
+  for (const path of [
+    "components/LoginScreen.svelte",
+    "components/AuthAlternatives.svelte",
+    "components/AccountLinkDialog.svelte",
+    "components/SudoPrompt.svelte",
+    "components/mods/SafeModeBanner.svelte",
+    "lib/safeMode.ts",
+    "lib/mods/guardWatch.ts",
+  ]) {
+    const needed = modulesFrom(at(path));
+    assert.ok(needed.size > 1, path);
+    assert.ok(!needed.has(at("lib/icons.ts")), `${path} attend les icônes à la demande par ${chain(needed, at("lib/icons.ts"))}`);
   }
 });
 

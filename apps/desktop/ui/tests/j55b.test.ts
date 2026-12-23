@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { BADGE_SIZES, PIP_Y, pipCentres, rankedArt, roleArt } from "../src/lib/badgeArt.ts";
 import { GAME_ICONS, gameIconOf } from "../src/lib/gameIcons.ts";
-import { ICONS, SLASH } from "../src/lib/icons.ts";
 import {
   BADGE_HINTS,
   BADGE_LABELS,
@@ -17,6 +16,9 @@ import {
   shownBadges,
 } from "../src/lib/profileView.ts";
 import type { ProfileBadge, RankedBadge } from "../src/lib/profileView.ts";
+import { sharedModule } from "./support/render.ts";
+
+const { ICONS, SLASH } = await sharedModule<typeof import("../src/lib/icons.ts")>("lib/icons");
 
 const SRC = join(import.meta.dirname, "..", "src");
 
@@ -153,7 +155,7 @@ test("every cut state ends with the shared slash, drawn once, and actions keep t
   }
   assert.ok(!(ICONS["screen-off"] as readonly string[]).includes(SLASH));
   assert.ok(!(ICONS["phone-off"] as readonly string[]).includes(SLASH));
-  const icon = source("components/Icon.svelte");
+  const icon = source("components/StartIcon.svelte");
   assert.match(icon, /<mask id=\{gap\}/);
   assert.match(icon, /stroke-width: calc\(var\(--rcord-icon-stroke\) \* 2\.7\)/);
   assert.match(icon, /\.duo \.closed/);

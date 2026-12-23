@@ -4,7 +4,7 @@
   import { getBaseUrl, request } from "../lib/api";
   import { app } from "../lib/store";
   import { failureText } from "../lib/sharedActions";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
 
   type Props = { settle: (confirmed: boolean) => void };
 

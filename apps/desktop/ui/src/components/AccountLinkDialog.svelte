@@ -7,7 +7,7 @@
   import { focusTrap } from "../lib/a11y";
   import { describe, app } from "../lib/store";
   import { loadAccount } from "../lib/lateActions";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
 
   type Props = { link: AccountLink; onclose: () => void };
 

@@ -9,7 +9,7 @@
   import { deletePlugin, loadPlugins, pluginsState } from "../../lib/plugins/pluginStore";
   import { app } from "../../lib/store";
   import { deleteTheme, loadStudio, resumeCustomCss, studio } from "../../lib/themeStudio";
-  import Icon from "../Icon.svelte";
+  import Icon from "../StartIcon.svelte";
 
   const COLLAPSED_KEY = "rcord.safeBanner.collapsed";
 

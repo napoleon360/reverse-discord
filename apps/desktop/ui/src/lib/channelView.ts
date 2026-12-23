@@ -1,4 +1,4 @@
-import type { IconName } from "./icons";
+import type { StartIconName } from "./startIcons";
 
 export type ChannelShape = {
   kind: string;
@@ -9,7 +9,7 @@ export type ChannelShape = {
 
 const VIEW_BIT = 1;
 
-export function channelGlyph(channel: ChannelShape): IconName {
+export function channelGlyph(channel: ChannelShape): StartIconName {
   if (channel.stage === true) {
     return "radio";
   }

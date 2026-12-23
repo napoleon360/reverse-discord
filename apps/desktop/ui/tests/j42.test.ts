@@ -28,7 +28,9 @@ import {
   readDiscoverableApps,
 } from "../src/lib/discover.ts";
 import type { DiscoverableApp, DiscoverableGuild } from "../src/lib/discover.ts";
-import { ICONS } from "../src/lib/icons.ts";
+import { sharedModule } from "./support/render.ts";
+
+const { ICONS } = await sharedModule<typeof import("../src/lib/icons.ts")>("lib/icons");
 
 const source = (path: string): string =>
   readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");

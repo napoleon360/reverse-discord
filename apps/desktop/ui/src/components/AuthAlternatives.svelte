@@ -14,7 +14,7 @@
   import { qrMatrix, qrPath } from "../lib/qrcode";
   import type { QrPath } from "../lib/qrcode";
   import { app, describe } from "../lib/store";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
 
   type Props = { server: string; disabled?: boolean };
   type Panel = "none" | "qr" | "forgot";

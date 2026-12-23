@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
 
   type Props = { compact?: boolean; tight?: boolean; kind?: "system" | "bot" };
 

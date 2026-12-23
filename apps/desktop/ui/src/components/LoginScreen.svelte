@@ -22,7 +22,7 @@
   import { accountSwitcher } from "../lib/profileModal";
   import { app, clearError, loadInstance } from "../lib/store";
   import { dismissMfaChallenge, signIn } from "../lib/accountActions";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
 
   type Props = { onprivacy?: (serverUrl: string) => void };
 

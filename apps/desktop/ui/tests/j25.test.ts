@@ -60,7 +60,9 @@ import { conflicts, withBinding } from "../src/lib/keybindEdit.ts";
 import type { KeyLike } from "../src/lib/keybinds.ts";
 import { groupedEntries, guildGroups, sectionFor, visibleEntries } from "../src/lib/settingsTree.ts";
 import { GAMES_MAX, addGame, normalizeActivity, removeGame } from "../src/lib/activityPrefs.ts";
-import { ICONS } from "../src/lib/icons.ts";
+import { sharedModule } from "./support/render.ts";
+
+const { ICONS } = await sharedModule<typeof import("../src/lib/icons.ts")>("lib/icons");
 
 function blocked(source: string): string[] {
   return sanitizeUserCss(source).issues.map((issue) => issue.kind);

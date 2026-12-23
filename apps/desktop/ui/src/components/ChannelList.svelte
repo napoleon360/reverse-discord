@@ -30,7 +30,7 @@
     sortChannels,
   } from "../lib/store";
   import { joinVoiceChannel, voiceJoining } from "../lib/voiceDock";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
 
   type Props = {
     onsettings?: (section: "overview" | "profile") => void;

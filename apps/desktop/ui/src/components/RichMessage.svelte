@@ -22,7 +22,7 @@
   import type { BlockNode, InlineNode, MarkdownContext } from "../lib/markdown";
   import { openInviteLanding } from "../lib/store";
   import { formatTimestamp, fullTimestamp, isoTimestamp } from "../lib/timestamps";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
   import OfficialBadge from "./OfficialBadge.svelte";
   import TagPill from "./TagPill.svelte";
 

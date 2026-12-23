@@ -31,7 +31,7 @@
     timeoutEnd,
     toggleReaction,
   } from "../lib/store";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
   import RichMessage from "./RichMessage.svelte";
 
   type Reactors = { count: number; names: string[] };

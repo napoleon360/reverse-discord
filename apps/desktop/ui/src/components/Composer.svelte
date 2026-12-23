@@ -20,7 +20,7 @@
   import { scheduledMessages, waitingIn } from "../lib/scheduledState";
   import type { RecordedNote } from "../lib/voiceRecorder";
   import type { NativeBinding } from "../lib/natives";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
 
   type Props = {
     placeholder: string;

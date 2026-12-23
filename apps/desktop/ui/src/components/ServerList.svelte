@@ -2,7 +2,7 @@
   import type { Id } from "../lib/api";
   import { railEntries } from "../lib/guildFolders";
   import { app, showDiscover, showHome, totalDmUnread, updateSettings } from "../lib/store";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
   import RailGuild from "./RailGuild.svelte";
 
   type Item = { kind: "guild"; id: Id } | { kind: "folder"; id: number };

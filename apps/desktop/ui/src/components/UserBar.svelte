@@ -18,7 +18,7 @@
     toggleMute,
   } from "../lib/store";
   import type { PresenceStatus } from "../lib/store";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
 
   type Props = {
     onaccount?: () => void;

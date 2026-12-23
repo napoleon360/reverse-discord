@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app } from "../lib/store";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
 
   const disconnected = $derived(
     $app.user !== null && $app.gatewayEverOnline && $app.gatewayStatus !== "online",

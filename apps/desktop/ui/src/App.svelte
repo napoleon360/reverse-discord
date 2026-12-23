@@ -58,7 +58,7 @@
   import ChannelList from "./components/ChannelList.svelte";
   import ConnectionBanner from "./components/ConnectionBanner.svelte";
   import GuildMessage from "./components/GuildMessage.svelte";
-  import Icon from "./components/Icon.svelte";
+  import Icon from "./components/StartIcon.svelte";
   import MemberList from "./components/MemberList.svelte";
   import MessageInput from "./components/MessageInput.svelte";
   import MessageList from "./components/MessageList.svelte";
