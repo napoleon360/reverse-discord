@@ -6,7 +6,7 @@
   import type { TourAction } from "../lib/welcomeTour";
   import { completeOnboarding } from "../lib/accountActions";
   import { openDirectMessage } from "../lib/sharedActions";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
 
   let index = $state(0);
   let closed = $state(false);

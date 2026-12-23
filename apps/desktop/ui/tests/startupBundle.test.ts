@@ -175,6 +175,13 @@ test("the login, sudo, safe mode, revocation and notice layers never wait for th
   }
 });
 
+test("what opens together with a channel draws with the startup icons, so no extra file is awaited", () => {
+  for (const path of ["components/RcordSelect.svelte", "components/OnboardingTour.svelte", "components/Shortcuts.svelte", "lib/activities.ts"]) {
+    const needed = modulesFrom(at(path));
+    assert.ok(!needed.has(at("lib/icons.ts")), `${path} attend les icônes à la demande par ${chain(needed, at("lib/icons.ts"))}`);
+  }
+});
+
 test("moved screens are warmed up after sign-in so they open offline", () => {
   const app = readFileSync(at("App.svelte"), "utf8");
   const warm = app.slice(app.indexOf("const pending: Promise<unknown>[] = ["), app.indexOf("WARM_DELAY_MS);"));

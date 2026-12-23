@@ -17,7 +17,7 @@
   } from "../lib/selectModel";
   import type { SelectOption, SelectPlacement } from "../lib/selectModel";
   import { portal } from "../lib/portal";
-  import Icon from "./Icon.svelte";
+  import Icon from "./StartIcon.svelte";
 
   type Props = {
     value: T;
