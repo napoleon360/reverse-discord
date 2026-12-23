@@ -47,8 +47,8 @@
   />
   <p class="ui-hint" data-testid="attenuation-limits">
     Cette fonction est expérimentale : une application peut garder un volume baissé, même après l'appel. Vous pouvez le
-    remettre dans le mélangeur de volume de Windows. Un volume que vous changez vous-même pendant l'atténuation est gardé
-    tel quel.
+    remettre dans le mélangeur de volume de Windows. Un volume que vous changez nettement vous-même pendant l'atténuation
+    est gardé tel quel ; un écart de 2 % au plus passe inaperçu et n'est pas gardé.
   </p>
 </section>
 

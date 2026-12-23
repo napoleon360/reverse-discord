@@ -40,6 +40,8 @@ import {
 } from "../src/lib/noiseSuppression.ts";
 import { OS_DUCKING_DEFAULT, readOsDucking, setOsDucking, shouldDuck } from "../src/lib/osDucking.ts";
 import { renderComponent } from "./support/render.ts";
+import { THEMES, colorIn, rulesOf, styled } from "./support/themes.ts";
+import { contrastOf } from "../src/lib/cosmeticIds.ts";
 
 const RATE = 48_000;
 const WASM = new URL("../src/lib/audio/rcord-denoise.wasm", import.meta.url);
@@ -424,6 +426,8 @@ test("lowering other applications is off by default and its section says that it
   const words = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
   assert.match(words, /une application peut garder un volume baissé/);
   assert.match(words, /le remettre dans le mélangeur de volume de Windows/);
+  const tolerance = /USER_TOLERANCE: f32 = 0\.(\d\d);/.exec(readFileSync(new URL("../../src-tauri/src/attenuation.rs", import.meta.url), "utf8"))?.[1];
+  assert.match(words, new RegExp(`un écart de ${Number(tolerance)} % au plus passe inaperçu`), "the page names the tolerance of the program");
   assert.doesNotMatch(words, /volumes d'origine reviennent|sont remis au prochain démarrage|jamais/);
   setOsDucking({ enabled: true });
   try {
@@ -516,10 +520,25 @@ test("the voice status editor explains in French why hidden, control or directio
   }
 });
 
-test("a slider that is switched off is announced as disabled with its label and its value", async () => {
-  const slider = async (disabled: boolean): Promise<string> =>
-    /<div class="slider[^>]*>/.exec(await renderComponent("RcordSlider", { value: 50, min: 0, max: 100, label: "Niveau", disabled }))?.[0] ?? "";
-  assert.match(await slider(true), /aria-disabled="true"/);
-  assert.match(await slider(false), /^<div class="slider/);
-  assert.doesNotMatch(await slider(false), /aria-disabled/);
+test("a slider that is switched off is announced by its own control, and its label and value stay readable in the six themes", async () => {
+  const slider = async (disabled: boolean): Promise<string> => renderComponent("RcordSlider", { value: 50, min: 0, max: 100, label: "Niveau", disabled, format: (value: number) => `${value} %` });
+  const control = (html: string): string => /<input[^>]*type="range"[^>]*>/.exec(html)?.[0] ?? "";
+  const off = await slider(true);
+  assert.match(control(off), /\sdisabled(?=[\s=>/])/);
+  assert.match(control(off), /aria-label="Niveau"/);
+  assert.match(control(off), /aria-valuetext="50 %"/);
+  assert.doesNotMatch(control(await slider(false)), /\sdisabled(?=[\s=>/])/);
+  assert.doesNotMatch(off, /aria-disabled/, "a box without a role has no state to announce, and axe would stop reading its text");
+  const rules = rulesOf("RcordSlider");
+  for (const selector of [".slider", ".slider.disabled", ".head", ".label", ".value", ".slider.disabled .label", ".slider.disabled .value"]) {
+    assert.equal(styled(rules, selector).opacity, undefined, `${selector} is not faded`);
+  }
+  for (const theme of THEMES) {
+    for (const surface of ["var(--rcord-surface-main)", "var(--rcord-surface-raised)", "var(--rcord-surface-inset)"]) {
+      for (const text of [styled(rules, ".slider.disabled .label").color, styled(rules, ".value").color]) {
+        const seen = contrastOf(colorIn(theme, text), colorIn(theme, surface));
+        assert.ok(seen >= 4.5, `${theme} ${text} on ${surface}: ${seen.toFixed(2)}`);
+      }
+    }
+  }
 });

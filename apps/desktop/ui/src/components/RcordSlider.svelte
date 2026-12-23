@@ -34,7 +34,7 @@
   }
 </script>
 
-<div class="slider" class:disabled aria-disabled={disabled ? "true" : undefined}>
+<div class="slider" class:disabled>
   <div class="head">
     <span class="label">{label}</span>
     <output class="value" data-testid={testid === undefined ? undefined : `${testid}-value`}>{format(value)}</output>
@@ -73,8 +73,8 @@
     gap: var(--rcord-space-2);
     min-width: 0;
   }
-  .slider.disabled {
-    opacity: var(--rcord-state-disabled-opacity);
+  .slider.disabled .label {
+    color: var(--rcord-text-muted);
   }
   .head {
     display: flex;
