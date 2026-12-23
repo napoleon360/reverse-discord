@@ -630,9 +630,17 @@ pub async fn sfu_offer(
     };
     match state.sfu.request(&command).await {
         Ok(SfuReply::Answer { session, sdp }) => {
-            if let Some(latest) = state.voice.get(user.id) {
-                voice_state::sync_sfu(&state, user.id, &latest);
-            }
+            let Some(latest) = state
+                .voice
+                .get(user.id)
+                .filter(|latest| latest.channel_id == current.channel_id)
+            else {
+                voice_state::drop_sfu_session(&state, user.id, current.channel_id);
+                return Err(AppError::BadRequest(
+                    "the voice channel was left before the SFU answered".into(),
+                ));
+            };
+            voice_state::sync_sfu(&state, user.id, &latest);
             let (limits, codecs) = flush_codec_notices(&state, Some(user.id)).await;
             Ok(Json(SfuOfferResponse {
                 session,

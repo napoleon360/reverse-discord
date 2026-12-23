@@ -13,8 +13,11 @@ use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::sync::{watch as gate, Notify};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 
@@ -1003,4 +1006,174 @@ async fn dm_calls_carry_screens_and_cameras_through_the_sfu() {
     assert_eq!(bob_status.channel_id, dm_id);
     assert!(alice_status.stream && !alice_status.video);
     assert!(bob_status.video && !bob_status.stream);
+}
+
+struct HeldControl {
+    address: SocketAddr,
+    held: gate::Sender<bool>,
+    waiting: Arc<Notify>,
+}
+
+async fn forward_control(
+    mut server: TcpStream,
+    sfu: SocketAddr,
+    mut held: gate::Receiver<bool>,
+    waiting: Arc<Notify>,
+) -> std::io::Result<()> {
+    let mut request = Vec::new();
+    BufReader::new(&mut server)
+        .read_until(b'\n', &mut request)
+        .await?;
+    let mut upstream = TcpStream::connect(sfu).await?;
+    upstream.write_all(&request).await?;
+    let mut reply = Vec::new();
+    BufReader::new(&mut upstream)
+        .read_until(b'\n', &mut reply)
+        .await?;
+    if *held.borrow() {
+        waiting.notify_one();
+        let _ = held.wait_for(|held| !held).await;
+    }
+    server.write_all(&reply).await
+}
+
+async fn hold_control(sfu: SocketAddr) -> HeldControl {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("held control socket");
+    let address = listener.local_addr().expect("held control address");
+    let (held, watched) = gate::channel(false);
+    let waiting = Arc::new(Notify::new());
+    let arrived = waiting.clone();
+    tokio::spawn(async move {
+        while let Ok((server, _)) = listener.accept().await {
+            tokio::spawn(forward_control(
+                server,
+                sfu,
+                watched.clone(),
+                arrived.clone(),
+            ));
+        }
+    });
+    HeldControl {
+        address,
+        held,
+        waiting,
+    }
+}
+
+async fn leaves_the_sfu(control: SocketAddr, user_id: Snowflake) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let present = sfu_status(control)
+            .await
+            .iter()
+            .any(|status| status.user_id == user_id);
+        if !present || Instant::now() >= deadline {
+            return !present;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn an_answer_that_comes_after_its_member_left_the_call_opens_no_session() {
+    let sfu = spawn_sfu().await;
+    let control = hold_control(sfu).await;
+    let server = spawn_server(Some(control.address), LONG_RING).await;
+    let alice = server.register("alice_late_answer").await;
+    let bob = server.register("bob_late_answer").await;
+    let carol = server.register("carol_late_answer").await;
+    server.befriend(&alice, &bob).await;
+    server.befriend(&alice, &carol).await;
+    let dm_id = server.open_dm(&alice, &[&bob]).await;
+    let group_id = server.open_dm(&alice, &[&bob, &carol]).await;
+    let mut a = Peer::bind(alice.id).await;
+    enter_call(&server, &alice, &mut a, dm_id).await;
+
+    for elsewhere in [None, Some(group_id)] {
+        let (status, joined) = server.join_dm(&bob, dm_id).await;
+        assert_eq!(status, StatusCode::OK, "{joined}");
+        let token = joined["token"].as_str().expect("voice token").to_owned();
+        let mut b = Peer::bind(bob.id).await;
+        control.held.send_replace(true);
+        let sources = [alice.id];
+        let ((status, answer), ()) = tokio::join!(
+            negotiate(&server, &bob, &mut b, Some(&token), &sources),
+            async {
+                tokio::time::timeout(FRAME_TIMEOUT, control.waiting.notified())
+                    .await
+                    .expect("the SFU answered the offer");
+                let mut leaving = std::pin::pin!(async {
+                    match elsewhere {
+                        Some(other) => {
+                            let (status, joined) = server.join_dm(&bob, other).await;
+                            assert_eq!(status, StatusCode::OK, "{joined}");
+                        }
+                        None => server.leave(&bob).await,
+                    }
+                });
+                let left = tokio::time::timeout(QUIET, &mut leaving).await.is_ok();
+                control.held.send_replace(false);
+                if !left {
+                    leaving.await;
+                }
+            }
+        );
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{elsewhere:?}: {answer}");
+        assert!(answer["sdp"].is_null(), "{elsewhere:?}: {answer}");
+        assert!(leaves_the_sfu(sfu, bob.id).await, "{elsewhere:?}");
+        assert!(sfu_status(sfu)
+            .await
+            .iter()
+            .any(|status| status.user_id == alice.id));
+    }
+
+    enter_call(&server, &bob, &mut Peer::bind(bob.id).await, dm_id).await;
+    assert!(sfu_status(sfu)
+        .await
+        .iter()
+        .any(|status| status.user_id == bob.id));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn members_who_leave_while_they_negotiate_never_stay_in_the_sfu() {
+    let control = spawn_sfu().await;
+    let server = spawn_server(Some(control), LONG_RING).await;
+    let alice = server.register("alice_leaving").await;
+    let mut others = Vec::new();
+    for name in ["bob_leaving", "carol_leaving", "dave_leaving"] {
+        let other = server.register(name).await;
+        server.befriend(&alice, &other).await;
+        others.push(other);
+    }
+    let dm_id = server
+        .open_dm(&alice, &others.iter().collect::<Vec<_>>())
+        .await;
+    let mut a = Peer::bind(alice.id).await;
+    enter_call(&server, &alice, &mut a, dm_id).await;
+    let sources = [alice.id];
+    for round in 0..15u64 {
+        for (rank, member) in (0u64..).zip(&others) {
+            let (status, joined) = server.join_dm(member, dm_id).await;
+            assert_eq!(status, StatusCode::OK, "{joined}");
+            let token = joined["token"].as_str().expect("voice token").to_owned();
+            let mut peer = Peer::bind(member.id).await;
+            let pause = Duration::from_micros((round * 3 + rank) * 20);
+            tokio::join!(
+                negotiate(&server, member, &mut peer, Some(&token), &sources),
+                async {
+                    let started = Instant::now();
+                    while started.elapsed() < pause {
+                        tokio::task::yield_now().await;
+                    }
+                    server.leave(member).await;
+                }
+            );
+            assert!(
+                leaves_the_sfu(control, member.id).await,
+                "round {round}, {pause:?} between the offer and the departure"
+            );
+        }
+    }
 }
