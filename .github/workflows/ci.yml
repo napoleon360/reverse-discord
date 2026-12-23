@@ -102,7 +102,7 @@ jobs:
           npm ci
           npx vite build
           node scripts/check-bundle.mjs
-          node --test tests/startupBundle.test.ts tests/startupSplit.test.ts
+          node --test tests/startupBundle.test.ts tests/startupSplit.test.ts tests/modGuard.test.ts
       - name: Vendored noise filter and segmentation model (fingerprints, RNNoise against the spectral filter)
         working-directory: apps/desktop/ui
         run: |

@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { parse } from "svelte/compiler";
+import { channelGlyph } from "../src/lib/channelView.ts";
+import { START_ICONS } from "../src/lib/startIcons.ts";
 
 const UI_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = resolve(UI_ROOT, "src");
@@ -182,6 +185,56 @@ test("what opens together with a channel brings neither the on-demand icons nor 
     const needed = modulesFrom(at(path));
     for (const late of ["lib/icons.ts", "lib/keyCombos.ts"]) {
       assert.ok(!needed.has(at(late)), `${path} attend ${late} par ${chain(needed, at(late))}`);
+    }
+  }
+});
+
+type Leaf = { type: string; value?: unknown; consequent?: Leaf; alternate?: Leaf; expression?: Leaf; callee?: { name?: string }; data?: string };
+type Attribute = { type: string; name?: string; value?: true | Leaf | Leaf[] };
+type Drawn = { name: string; attributes: Attribute[] };
+
+function componentsIn(node: unknown, wanted: string): Drawn[] {
+  if (node === null || typeof node !== "object") {
+    return [];
+  }
+  const own = (node as { type?: string }).type === "Component" && (node as Drawn).name === wanted ? [node as Drawn] : [];
+  return [...own, ...Object.values(node).flatMap((child: unknown) => componentsIn(child, wanted))];
+}
+
+function namesOf(leaf: Leaf): string[] {
+  if (leaf.type === "ConditionalExpression") {
+    return [...namesOf(leaf.consequent!), ...namesOf(leaf.alternate!)];
+  }
+  if (leaf.type === "ExpressionTag") {
+    return namesOf(leaf.expression!);
+  }
+  if (leaf.type === "Text") {
+    return [leaf.data!];
+  }
+  return leaf.type === "Literal" ? [String(leaf.value)] : [`calcul : ${leaf.callee?.name ?? leaf.type}`];
+}
+
+test("every icon that a startup screen asks for is in the startup list, so none of them can fail to draw", () => {
+  const screens = readdirSync(resolve(SRC), { recursive: true, encoding: "utf8" })
+    .filter((path) => path.endsWith(".svelte") && !path.endsWith("StartIcon.svelte") && resolve(SRC, path) !== at("components/Icon.svelte"))
+    .filter((path) => staticImports(resolve(SRC, path)).includes(at("components/StartIcon.svelte")));
+  assert.ok(screens.includes("App.svelte") && screens.length > 20, screens.join(" "));
+  for (const screen of screens) {
+    const text = readFileSync(resolve(SRC, screen), "utf8");
+    const local = /import (\w+) from "[^"]*\/StartIcon\.svelte"/.exec(text)?.[1] ?? "";
+    const drawn = componentsIn(parse(text, { modern: true }).fragment, local);
+    assert.ok(drawn.length > 0, `${screen} importe StartIcon sans s'en servir`);
+    for (const icon of drawn) {
+      const value = icon.attributes.find((attribute) => attribute.name === "name")?.value;
+      assert.ok(value !== undefined && value !== true, `${screen} : icône sans nom`);
+      for (const name of [value].flat().flatMap(namesOf)) {
+        assert.ok(Object.hasOwn(START_ICONS, name) || name === "calcul : channelGlyph", `${screen} demande « ${name} », absente de lib/startIcons.ts`);
+      }
+    }
+  }
+  for (const kind of ["text", "voice", "category", "forum", "stage", "media", "inconnu"]) {
+    for (const shape of [{ kind }, { kind, stage: true }, { kind, is_announcement: true }, { kind, is_temp_voice_generator: true }]) {
+      assert.ok(Object.hasOwn(START_ICONS, channelGlyph(shape)), JSON.stringify(shape));
     }
   }
 });
