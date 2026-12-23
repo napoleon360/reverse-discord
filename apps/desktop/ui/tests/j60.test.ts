@@ -532,7 +532,7 @@ test("a slider that is switched off is announced by its own control, and its lab
   const rules = rulesOf("RcordSlider");
   assert.deepEqual(rules.filter((rule) => rule.declarations.opacity !== undefined).map((rule) => rule.selector), [], "nothing fades the label nor the value");
   assert.match(control(off), /class="rcord-range[ "]/);
-  assert.match(readFileSync(new URL("../src/theme.css", import.meta.url), "utf8"), /\n\.rcord-range:disabled \{\n {2}opacity: var\(--rcord-state-disabled-opacity\);/, "the rail and the thumb show to the eye that it is off");
+  assert.match(readFileSync(new URL("../src/theme.css", import.meta.url), "utf8"), /\n\.rcord-range:disabled \{\r?\n {2}opacity: var\(--rcord-state-disabled-opacity\);/, "the rail and the thumb show to the eye that it is off");
   for (const theme of THEMES) {
     for (const surface of ["var(--rcord-surface-main)", "var(--rcord-surface-raised)", "var(--rcord-surface-inset)"]) {
       for (const text of [styled(rules, ".slider.disabled .label").color, styled(rules, ".value").color]) {
