@@ -5,8 +5,23 @@ import { storageEvent } from "./support/dom.ts";
 import { EMPTY, FREE_SHA, PACK_SHA, PLUGIN_SHA, START, THEME_SHA, Tab, pass, plugin, revokedEvent, scene, settle, theme, until } from "./support/modTab.ts";
 import type { CssBoot, Engine, Packs, PluginStore, Runtime, Studio, Surfaces } from "./support/modTab.ts";
 import { blockModule, importsOf } from "./support/modules.ts";
+import { PluginPage, onDevice } from "./support/pluginPage.ts";
+import type { Device } from "./support/pluginPage.ts";
 import { ATTEMPT_LIMIT_MS, GuardLoop, NOTICE_AFTER, RETRY_MS, retryDelay } from "../src/lib/mods/guardLoop.ts";
 import type { GuardVerdict, GuardView } from "../src/lib/mods/guardLoop.ts";
+
+const CLOCK = "test.horloge";
+
+async function withoutEngine(device: Device): Promise<PluginPage> {
+  const page = new PluginPage(device.newTab(), { navigation: "navigate" });
+  page.modules = await new Tab(page.page).open();
+  page.modules.listen();
+  page.modules.watch.watchMods("settings");
+  page.modules.signIn();
+  page.modules.panels.relayDispatch("READY", {});
+  await settle();
+  return page;
+}
 
 test("a failed check is tried again at growing intervals, and one success clears the failure count", async () => {
   const verdicts: GuardVerdict[] = [];
@@ -367,6 +382,57 @@ test("a revoked plugin is put in quarantine even when the plugin engine cannot b
     assert.equal(get(surfaces.pluginHealth)["test.horloge"]?.watch, "stopped");
     assert.deepEqual(state()[0], ["test.horloge", "quarantined"]);
   });
+});
+
+test("a plugin that runs in one tab stops when another tab, where the plugin engine cannot be loaded, learns that it is revoked", async () => {
+  for (const heard of ["rcord.market.v1", "rcord.plugins.revision"]) {
+    await onDevice([CLOCK], async (device) => {
+      const running = await device.newTab().visit({ navigation: "navigate" });
+      const other = await withoutEngine(device);
+      blockModule("runtime", true);
+      try {
+        other.modules.panels.relayDispatch("MOD_REVOKED", revokedEvent("plugin", device.disk.rows("rcord-plugins", "plugins")[0].sha256 as string));
+        await settle();
+        assert.equal(other.modules.view().trouble, "module");
+        assert.deepEqual([running.frames(), device.status()[CLOCK][0]], [[CLOCK], "quarantined"]);
+        running.front();
+        running.page.window.dispatchEvent(storageEvent(heard));
+        await settle();
+        assert.deepEqual(running.frames(), [], heard);
+      } finally {
+        blockModule("runtime", false);
+      }
+    });
+  }
+});
+
+test("a plugin engine that fails and then loads in the same tab never starts a revoked plugin, whether its quarantine could be saved or not", async () => {
+  for (const full of [false, true]) {
+    await onDevice([CLOCK], async (device) => {
+      const page = await withoutEngine(device);
+      const revoked = revokedEvent("plugin", device.disk.rows("rcord-plugins", "plugins")[0].sha256 as string);
+      blockModule("runtime", true);
+      try {
+        device.disk.refusePut = () => full;
+        page.modules.reply = { status: 200, body: { ...EMPTY, revoked: [revoked] } };
+        page.modules.panels.relayDispatch("MOD_REVOKED", revoked);
+        await settle();
+        await pass(30_000);
+        assert.deepEqual([page.modules.view().verified, device.status()[CLOCK][0]], full ? [false, "active"] : [true, "quarantined"], "the check is not passed as long as the quarantine is not saved");
+      } finally {
+        blockModule("runtime", false);
+      }
+      const runtime = await page.modules.load<Runtime>("plugins/runtime");
+      const surfaces = await page.modules.load<Surfaces>("plugins/surfaces");
+      runtime.bootPlugins();
+      await runtime.syncPlugins(true);
+      await settle();
+      assert.deepEqual([page.frames(), get(surfaces.pluginHealth)[CLOCK]?.watch], [[], "stopped"]);
+      device.disk.refusePut = null;
+      await pass(120_000);
+      assert.deepEqual([page.frames(), page.modules.view().verified, device.status()[CLOCK][0]], [[], true, "quarantined"], "the quarantine is saved as soon as it can be");
+    });
+  }
 });
 
 test("the check itself disables what the server lists and says it once, even when the copy was already held back", async () => {

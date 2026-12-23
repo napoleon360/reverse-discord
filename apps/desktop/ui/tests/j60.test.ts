@@ -530,9 +530,9 @@ test("a slider that is switched off is announced by its own control, and its lab
   assert.doesNotMatch(control(await slider(false)), /\sdisabled(?=[\s=>/])/);
   assert.doesNotMatch(off, /aria-disabled/, "a box without a role has no state to announce, and axe would stop reading its text");
   const rules = rulesOf("RcordSlider");
-  for (const selector of [".slider", ".slider.disabled", ".head", ".label", ".value", ".slider.disabled .label", ".slider.disabled .value"]) {
-    assert.equal(styled(rules, selector).opacity, undefined, `${selector} is not faded`);
-  }
+  assert.deepEqual(rules.filter((rule) => rule.declarations.opacity !== undefined).map((rule) => rule.selector), [], "nothing fades the label nor the value");
+  assert.match(control(off), /class="rcord-range[ "]/);
+  assert.match(readFileSync(new URL("../src/theme.css", import.meta.url), "utf8"), /\n\.rcord-range:disabled \{\n {2}opacity: var\(--rcord-state-disabled-opacity\);/, "the rail and the thumb show to the eye that it is off");
   for (const theme of THEMES) {
     for (const surface of ["var(--rcord-surface-main)", "var(--rcord-surface-raised)", "var(--rcord-surface-inset)"]) {
       for (const text of [styled(rules, ".slider.disabled .label").color, styled(rules, ".value").color]) {
