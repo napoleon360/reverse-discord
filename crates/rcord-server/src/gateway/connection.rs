@@ -691,7 +691,12 @@ fn signal_within_limits(signal: &VoiceSignal) -> bool {
     }
 }
 
-fn relay_voice_signal(state: &AppState, user_id: UserId, data: Option<serde_json::Value>) {
+fn relay_voice_signal(
+    state: &AppState,
+    user_id: UserId,
+    device: SessionId,
+    data: Option<serde_json::Value>,
+) {
     let Some(request) =
         data.and_then(|value| serde_json::from_value::<VoiceSignalRequest>(value).ok())
     else {
@@ -705,7 +710,7 @@ fn relay_voice_signal(state: &AppState, user_id: UserId, data: Option<serde_json
     else {
         return;
     };
-    if own.channel_id != peer.channel_id || own.on_stage() {
+    if own.channel_id != peer.channel_id || own.on_stage() || !own.held_by(device) {
         return;
     }
     let key = format!("signal:{user_id}");
@@ -884,7 +889,9 @@ async fn on_frame(
             Flow::Continue
         }
         (Opcode::VOICE_SIGNAL, Some(user_id)) => {
-            relay_voice_signal(state, user_id, frame.d);
+            if let Some(device) = session.as_ref().map(|active| active.seat) {
+                relay_voice_signal(state, user_id, device, frame.d);
+            }
             Flow::Continue
         }
         (Opcode::VOICE_SPEAKING, Some(user_id)) => {

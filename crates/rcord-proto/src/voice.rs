@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
 pub const SFU_CONTROL_MAX_BYTES: usize = 256 * 1024;
+pub const SFU_SESSIONS_LISTED_MAX: usize = 2_000;
 pub const SFU_CONTROL_SKEW_SECS: u64 = 30;
 pub const SFU_SDP_MAX_BYTES: usize = 96 * 1024;
 pub const SFU_SUBSCRIPTIONS_MAX: usize = 64;
@@ -696,6 +697,14 @@ pub enum SfuCommand {
         channel_id: ChannelId,
     },
     Codecs,
+    Sessions,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SfuSession {
+    pub user_id: UserId,
+    pub channel_id: ChannelId,
+    pub session: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -806,6 +815,9 @@ pub enum SfuReply {
         notices: Vec<SfuCodecNotice>,
         #[serde(default)]
         limits: SfuLimits,
+    },
+    Sessions {
+        sessions: Vec<SfuSession>,
     },
     Error {
         reason: String,
@@ -1425,6 +1437,39 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "whisper_targets": [] }))
                 .expect("whisper reset");
         assert_eq!(back.whisper_targets, Some(Vec::new()));
+    }
+
+    #[test]
+    fn a_full_list_of_open_sessions_fits_one_control_reply() {
+        assert_eq!(
+            serde_json::to_value(SfuCommand::Sessions).expect("command json"),
+            serde_json::json!({ "op": "SESSIONS" })
+        );
+        let open = SfuSession {
+            user_id: UserId::from_u64(i64::MAX as u64),
+            channel_id: ChannelId::from_u64(i64::MAX as u64),
+            session: "0123456789abcdef0123456789abcdef".into(),
+        };
+        let reply = SfuReply::Sessions {
+            sessions: vec![open.clone(); SFU_SESSIONS_LISTED_MAX],
+        };
+        let secret = "0123456789abcdef0123456789abcdef";
+        let request = SfuEnvelope::seal_request(secret, 1_000, &SfuCommand::Sessions);
+        let sealed = SfuEnvelope::seal_reply(secret, &request, 1_000, &reply);
+        let encoded = serde_json::to_vec(&sealed).expect("reply json");
+        assert!(encoded.len() < SFU_CONTROL_MAX_BYTES, "{}", encoded.len());
+        assert_eq!(
+            sealed.open_reply::<SfuReply>(secret, &request, 1_000),
+            Some(reply)
+        );
+        assert_eq!(
+            serde_json::to_value(&open).expect("session json"),
+            serde_json::json!({
+                "user_id": i64::MAX.to_string(),
+                "channel_id": i64::MAX.to_string(),
+                "session": "0123456789abcdef0123456789abcdef",
+            })
+        );
     }
 
     #[test]

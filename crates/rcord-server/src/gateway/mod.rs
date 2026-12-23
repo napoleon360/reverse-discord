@@ -8,6 +8,7 @@ pub mod connection;
 pub mod dispatcher;
 pub mod presence;
 pub mod relay;
+pub mod relay_census;
 pub mod resume;
 pub mod voice_mls;
 pub mod voice_state;

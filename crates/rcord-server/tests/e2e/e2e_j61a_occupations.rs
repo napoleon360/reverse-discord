@@ -1,0 +1,1683 @@
+use futures_util::{SinkExt, StreamExt};
+use rcord_db::repos::{roles, sessions, voice};
+use rcord_db::Db;
+use rcord_proto::ids::{SessionId, Snowflake, SnowflakeGenerator};
+use rcord_proto::relay::{RelayDownlink, RelayKind, RelayUplink};
+use rcord_proto::social::{ChannelOverwrite, OverwriteTarget};
+use rcord_proto::voice::{
+    SfuCommand, SfuEnvelope, SfuParticipantStatus, SfuReply, SfuSession, VoiceMode,
+};
+use rcord_proto::Permissions;
+use rcord_server::config::{Config, DEFAULT_GATEWAY_EVENT_BUFFER, DEFAULT_GATEWAY_HEARTBEAT_MS};
+use rcord_server::gateway::relay_census::{Census, CENSUS_INTERVAL};
+use rcord_server::gateway::{bot_voice, voice_state};
+use rcord_server::state::AppState;
+use rcord_voice::client::SfuClient;
+use rcord_voice::engine::Engine;
+use reqwest::{Client, Method, StatusCode};
+use serde_json::{json, Value};
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::sync::{watch as gate, Notify};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+const SECRET: &str = "0123456789abcdef0123456789abcdef";
+const PASSWORD: &str = "correct horse battery";
+const PATIENCE: Duration = Duration::from_secs(10);
+const PROMPT: Duration = Duration::from_secs(2);
+const OPUS_20MS: [u8; 6] = [0xF8, 0xFF, 0xFE, 0x10, 0x20, 0x30];
+const OP_IDENTIFY: u64 = 2;
+const OP_VOICE_SIGNAL: u64 = 12;
+const INTENT_GUILDS: u64 = 1;
+const INTENT_GUILD_VOICE_STATES: u64 = 1 << 7;
+
+trait JsonId {
+    fn snowflake(&self) -> Option<Snowflake>;
+}
+
+impl JsonId for Value {
+    fn snowflake(&self) -> Option<Snowflake> {
+        self.as_str().and_then(Snowflake::parse_decimal)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Line {
+    Open,
+    Cut,
+    Legacy,
+}
+
+struct Wire {
+    address: SocketAddr,
+    line: gate::Sender<Line>,
+    held: gate::Sender<Option<&'static str>>,
+    stuck: Arc<Notify>,
+}
+
+impl Wire {
+    fn set(&self, line: Line) {
+        self.line.send_replace(line);
+    }
+
+    fn hold(&self, op: Option<&'static str>) {
+        self.held.send_replace(op);
+    }
+
+    async fn is_stuck(&self) {
+        tokio::time::timeout(PATIENCE, self.stuck.notified())
+            .await
+            .expect("the held request reached the wire");
+    }
+}
+
+fn op_of(request: &SfuEnvelope) -> String {
+    serde_json::from_str::<Value>(&request.body)
+        .ok()
+        .and_then(|body| body["op"].as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or_default()
+}
+
+async fn carry(
+    server: TcpStream,
+    sfu: SocketAddr,
+    line: Line,
+    mut held: gate::Receiver<Option<&'static str>>,
+    stuck: Arc<Notify>,
+) -> std::io::Result<()> {
+    let mut server = BufReader::new(server);
+    let mut request = Vec::new();
+    server.read_until(b'\n', &mut request).await?;
+    let envelope: SfuEnvelope = serde_json::from_slice(&request)?;
+    let op = op_of(&envelope);
+    if line == Line::Cut {
+        return Ok(());
+    }
+    if held.borrow().is_some_and(|name| name == op) {
+        stuck.notify_one();
+        let _ = held
+            .wait_for(|name| name.is_none_or(|name| name != op))
+            .await;
+    }
+    if line == Line::Legacy && op == "SESSIONS" {
+        let refusal = SfuReply::Error {
+            reason: "unauthorized".into(),
+        };
+        let sealed = SfuEnvelope::seal_reply(SECRET, &envelope, now_secs(), &refusal);
+        let mut encoded = serde_json::to_vec(&sealed)?;
+        encoded.push(b'\n');
+        return server.write_all(&encoded).await;
+    }
+    let mut upstream = TcpStream::connect(sfu).await?;
+    upstream.write_all(&request).await?;
+    tokio::io::copy_bidirectional(&mut server, &mut upstream).await?;
+    Ok(())
+}
+
+async fn wire_to(sfu: SocketAddr) -> Wire {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("wire socket");
+    let address = listener.local_addr().expect("wire address");
+    let (line, lines) = gate::channel(Line::Open);
+    let (held, holds) = gate::channel(None);
+    let stuck = Arc::new(Notify::new());
+    let arrived = stuck.clone();
+    tokio::spawn(async move {
+        while let Ok((server, _)) = listener.accept().await {
+            let line = *lines.borrow();
+            tokio::spawn(carry(server, sfu, line, holds.clone(), arrived.clone()));
+        }
+    });
+    Wire {
+        address,
+        line,
+        held,
+        stuck,
+    }
+}
+
+struct Relay {
+    control: SocketAddr,
+    task: tokio::task::JoinHandle<anyhow::Result<()>>,
+}
+
+async fn relay_on(control: &str) -> Relay {
+    let media = UdpSocket::bind("127.0.0.1:0").await.expect("media socket");
+    let candidate = media.local_addr().expect("media address");
+    let listener = TcpListener::bind(control).await.expect("control socket");
+    let control = listener.local_addr().expect("control address");
+    let task = tokio::spawn(rcord_voice::sfu::serve(
+        media,
+        listener,
+        Engine::new(SECRET, candidate),
+        SECRET.to_owned(),
+    ));
+    Relay { control, task }
+}
+
+async fn open_sessions(control: SocketAddr) -> Vec<SfuSession> {
+    match rcord_voice::sfu::request(control, SECRET, &SfuCommand::Sessions, PATIENCE)
+        .await
+        .expect("sfu sessions")
+    {
+        SfuReply::Sessions { sessions } => sessions,
+        other => panic!(
+            "expected the open sessions, got {other:?}: rebuild rcord-voice (cargo build -p rcord-voice)"
+        ),
+    }
+}
+
+async fn session_of(control: SocketAddr, user_id: Snowflake) -> Option<String> {
+    open_sessions(control)
+        .await
+        .into_iter()
+        .find(|open| open.user_id == user_id)
+        .map(|open| open.session)
+}
+
+async fn status_of(control: SocketAddr, user_id: Snowflake) -> Option<SfuParticipantStatus> {
+    match rcord_voice::sfu::request(control, SECRET, &SfuCommand::Status, PATIENCE)
+        .await
+        .expect("sfu status")
+    {
+        SfuReply::Status { participants, .. } => participants
+            .into_iter()
+            .find(|status| status.user_id == user_id),
+        other => panic!("expected a status, got {other:?}"),
+    }
+}
+
+async fn within(limit: Duration, mut check: impl AsyncFnMut() -> bool) -> bool {
+    let deadline = Instant::now() + limit;
+    loop {
+        if check().await {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+struct Account {
+    token: String,
+    id: Snowflake,
+}
+
+#[derive(Clone, Copy)]
+struct Room {
+    guild_id: Snowflake,
+    channel_id: Snowflake,
+}
+
+impl Room {
+    fn target(self) -> Value {
+        json!({ "guild_id": self.guild_id, "channel_id": self.channel_id })
+    }
+}
+
+struct Api {
+    client: Client,
+    http: String,
+}
+
+impl Api {
+    fn at(address: SocketAddr) -> Self {
+        Self {
+            client: Client::new(),
+            http: format!("http://{address}"),
+        }
+    }
+
+    fn ws(&self, path: &str) -> String {
+        format!("{}{path}", self.http.replacen("http", "ws", 1))
+    }
+
+    async fn authenticate(&self, action: &str, username: &str) -> Account {
+        let response = self
+            .client
+            .post(format!("{}/api/v1/auth/{action}", self.http))
+            .json(&json!({ "username": username, "password": PASSWORD }))
+            .send()
+            .await
+            .expect("authentication request");
+        assert_eq!(response.status(), StatusCode::OK, "{action} {username}");
+        let body: Value = response.json().await.expect("authentication body");
+        Account {
+            token: body["token"].as_str().expect("token").to_owned(),
+            id: body["user"]["id"].snowflake().expect("user id"),
+        }
+    }
+
+    async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        account: &Account,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        let response = self
+            .client
+            .request(method, format!("{}/api/v1{path}", self.http))
+            .bearer_auth(&account.token)
+            .json(&body)
+            .send()
+            .await
+            .expect("api request");
+        let status = response.status();
+        let text = response.text().await.expect("api body");
+        (
+            status,
+            serde_json::from_str(&text).unwrap_or(Value::String(text)),
+        )
+    }
+
+    async fn done(&self, method: Method, path: &str, account: &Account, body: Value) -> Value {
+        let (status, answer) = self.call(method, path, account, body).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {answer}");
+        answer
+    }
+
+    async fn voice_channel(&self, owner: &Account, guild_id: Snowflake, name: &str) -> Room {
+        let channel = self
+            .done(
+                Method::POST,
+                &format!("/guilds/{guild_id}/channels"),
+                owner,
+                json!({ "name": name, "kind": "voice" }),
+            )
+            .await;
+        Room {
+            guild_id,
+            channel_id: channel["id"].snowflake().expect("channel id"),
+        }
+    }
+
+    async fn room(&self, owner: &Account, guests: &[&Account]) -> Room {
+        let guild = self
+            .done(
+                Method::POST,
+                "/guilds",
+                owner,
+                json!({ "name": "Salle de voix" }),
+            )
+            .await;
+        let guild_id = guild["id"].snowflake().expect("guild id");
+        let invite = self
+            .done(
+                Method::POST,
+                &format!("/guilds/{guild_id}/invites"),
+                owner,
+                json!({}),
+            )
+            .await;
+        let code = invite["code"].as_str().expect("invite code");
+        for guest in guests {
+            self.done(Method::POST, &format!("/invites/{code}"), guest, json!({}))
+                .await;
+        }
+        self.voice_channel(owner, guild_id, "Atelier").await
+    }
+
+    async fn join(&self, account: &Account, room: Room) -> Value {
+        self.done(Method::POST, "/voice/join", account, room.target())
+            .await
+    }
+
+    async fn offer(
+        &self,
+        account: &Account,
+        peer: &mut Peer,
+        token: Option<&str>,
+        sources: &[Snowflake],
+    ) -> (StatusCode, Value) {
+        let (sdp, subscriptions) = peer.client.offer(sources).expect("an offer to send");
+        let body = json!({
+            "token": token,
+            "session": if token.is_some() { None } else { peer.session.clone() },
+            "sdp": sdp,
+            "subscriptions": subscriptions,
+        });
+        let (status, answer) = self.call(Method::POST, "/voice/sfu", account, body).await;
+        if status == StatusCode::OK {
+            assert!(peer
+                .client
+                .accept(answer["sdp"].as_str().expect("answer sdp")));
+            peer.session = answer["session"].as_str().map(str::to_owned);
+        }
+        (status, answer)
+    }
+
+    async fn enter(&self, account: &Account, room: Room, sources: &[Snowflake]) -> Peer {
+        let joined = self.join(account, room).await;
+        assert_eq!(joined["mode"], "sfu", "{joined}");
+        let mut peer = Peer::bind(account.id).await;
+        let (status, answer) = self
+            .offer(account, &mut peer, joined["token"].as_str(), sources)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        peer
+    }
+
+    async fn subscribe(&self, account: &Account, session: &str) -> (StatusCode, Value) {
+        self.call(
+            Method::POST,
+            "/voice/sfu",
+            account,
+            json!({ "session": session, "subscriptions": [] }),
+        )
+        .await
+    }
+
+    async fn link(&self, account: &Account) -> Link {
+        let (mut socket, _) = tokio_tungstenite::connect_async(self.ws("/api/v1/voice/relay"))
+            .await
+            .expect("relay upgrade");
+        let hello = json!({ "op": "hello", "token": account.token, "webrtc": false });
+        socket
+            .send(Message::Text(hello.to_string().into()))
+            .await
+            .expect("hello");
+        Link { socket }
+    }
+
+    async fn gateway(&self, account: &Account) -> Gateway {
+        let (socket, _) = crate::common::connect_async(&self.ws("/gateway"))
+            .await
+            .expect("gateway upgrade");
+        let mut gateway = Gateway { socket };
+        gateway
+            .send(OP_IDENTIFY, json!({ "token": account.token }))
+            .await;
+        gateway
+            .dispatch("READY", PATIENCE)
+            .await
+            .expect("a gateway session");
+        gateway
+    }
+}
+
+struct Peer {
+    client: SfuClient,
+    socket: UdpSocket,
+    session: Option<String>,
+}
+
+impl Peer {
+    async fn bind(user_id: Snowflake) -> Self {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.expect("client socket");
+        let local = socket.local_addr().expect("client address");
+        Self {
+            client: SfuClient::new(user_id, local, Instant::now()),
+            socket,
+            session: None,
+        }
+    }
+
+    fn key(&self) -> &str {
+        self.session.as_deref().expect("a session key")
+    }
+
+    fn service(&mut self) {
+        let mut buffer = [0u8; 2048];
+        loop {
+            let now = Instant::now();
+            if self.client.next_timeout() <= now {
+                self.client.timeout(now);
+            }
+            let socket = &self.socket;
+            self.client.drain(&mut |destination, payload| {
+                let _ = socket.try_send_to(payload, destination);
+            });
+            match self.socket.try_recv_from(&mut buffer) {
+                Ok((length, source)) => {
+                    self.client
+                        .handle(Instant::now(), source, &buffer[..length]);
+                }
+                Err(_) => return,
+            }
+        }
+    }
+}
+
+async fn talk(speaker: &mut Peer, others: &mut [&mut Peer], period: Duration) {
+    let started = Instant::now();
+    let mut spoken = started;
+    while started.elapsed() < period {
+        if spoken <= Instant::now() {
+            speaker.client.send_frame(Instant::now(), &OPUS_20MS);
+            spoken += Duration::from_millis(20);
+        }
+        speaker.service();
+        for other in others.iter_mut() {
+            other.service();
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+async fn talk_until(
+    speaker: &mut Peer,
+    others: &mut [&mut Peer],
+    done: impl Fn(&Peer, &[&mut Peer]) -> bool,
+) -> bool {
+    let deadline = Instant::now() + PATIENCE;
+    while Instant::now() < deadline {
+        talk(speaker, others, Duration::from_millis(40)).await;
+        if done(speaker, others) {
+            return true;
+        }
+    }
+    false
+}
+
+struct Link {
+    socket: Socket,
+}
+
+impl Link {
+    async fn next(&mut self, wait: Duration) -> Option<Message> {
+        match tokio::time::timeout(wait, self.socket.next()).await {
+            Ok(Some(Ok(Message::Close(_)))) | Ok(Some(Err(_))) | Ok(None) => {
+                Some(Message::Close(None))
+            }
+            Ok(Some(Ok(message))) => Some(message),
+            Err(_) => None,
+        }
+    }
+
+    async fn first(&mut self) -> Value {
+        loop {
+            match self.next(PATIENCE).await.expect("a first message") {
+                Message::Text(text) => {
+                    let value: Value = serde_json::from_str(&text).expect("relay json");
+                    if value["op"] == "ready" || value["op"] == "error" {
+                        return value;
+                    }
+                }
+                Message::Close(_) => panic!("the link closed before its first message"),
+                _ => {}
+            }
+        }
+    }
+
+    async fn ready(&mut self) {
+        let first = self.first().await;
+        assert_eq!(first["op"], "ready", "{first}");
+    }
+
+    async fn speak(&mut self, stamp: u64) {
+        let frame = RelayUplink {
+            kind: RelayKind::Audio,
+            flags: 0,
+            timestamp_us: stamp,
+            payload: &OPUS_20MS,
+        }
+        .encode();
+        self.socket
+            .send(Message::Binary(frame.into()))
+            .await
+            .expect("media frame");
+    }
+
+    async fn hears(&mut self, wait: Duration) -> Option<Snowflake> {
+        let deadline = Instant::now() + wait;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.next(left).await? {
+                Message::Binary(bytes) => {
+                    return RelayDownlink::parse(&bytes).map(|heard| heard.sender)
+                }
+                Message::Close(_) => return None,
+                _ => {}
+            }
+        }
+    }
+
+    async fn closes_within(&mut self, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.next(left).await {
+                Some(Message::Close(_)) => return true,
+                Some(_) => {}
+                None => return false,
+            }
+        }
+    }
+}
+
+struct Gateway {
+    socket: crate::common::GatewaySocket,
+}
+
+impl Gateway {
+    async fn send(&mut self, op: u64, data: Value) {
+        self.socket
+            .send(Message::Text(
+                json!({ "op": op, "d": data }).to_string().into(),
+            ))
+            .await
+            .expect("gateway send");
+    }
+
+    async fn dispatch(&mut self, event: &str, wait: Duration) -> Option<Value> {
+        let deadline = Instant::now() + wait;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let message = tokio::time::timeout(left, self.socket.next())
+                .await
+                .ok()??
+                .ok()?;
+            if let Message::Text(text) = message {
+                let frame: Value = serde_json::from_str(&text).expect("gateway json");
+                if frame["t"] == event {
+                    return Some(frame["d"].clone());
+                }
+            }
+        }
+    }
+}
+
+struct Scene {
+    api: Api,
+    state: AppState,
+    relay: Relay,
+    wire: Wire,
+    owner: Account,
+    guest: Account,
+    room: Room,
+}
+
+fn config_for(control: Option<SocketAddr>) -> Config {
+    let data_dir = std::env::temp_dir().join("rcord-e2e-j61a-occupations-unused");
+    Config {
+        http_bind: SocketAddr::from(([127, 0, 0, 1], 0)),
+        database_url: "sqlite::memory:".into(),
+        attachment_dir: data_dir.join("attachments"),
+        data_dir,
+        public_host: "127.0.0.1".into(),
+        voice_public_port: 50_000,
+        session_ttl_secs: 3_600,
+        max_ws_connections: 16,
+        voice_token_secret: SECRET.into(),
+        voice_token_ttl_secs: 120,
+        voice_control_addr: control.map(|control| control.to_string()),
+        stun_servers: Vec::new(),
+        gateway_heartbeat_ms: DEFAULT_GATEWAY_HEARTBEAT_MS,
+        gateway_event_buffer: DEFAULT_GATEWAY_EVENT_BUFFER,
+        attachment_url_secret: rcord_server::config::random_secret(),
+        attachment_url_ttl_secs: rcord_server::config::DEFAULT_ATTACHMENT_URL_TTL_SECS,
+    }
+}
+
+async fn serve(config: Config) -> (Api, AppState) {
+    let db = Db::connect(&config.database_url)
+        .await
+        .expect("in-memory database");
+    let state = AppState::new(db, config);
+    *state.ids.lock().await = SnowflakeGenerator::new(crate::common::next_worker());
+    let app = rcord_server::app::router(state.clone());
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("ephemeral port");
+    let address = listener.local_addr().expect("local address");
+    tokio::spawn(async move {
+        let service = app.into_make_service_with_connect_info::<SocketAddr>();
+        let _ = axum::serve(listener, service).await;
+    });
+    (Api::at(address), state)
+}
+
+impl Scene {
+    async fn open() -> Self {
+        Self::with_relay(true).await
+    }
+
+    async fn with_relay(relayed: bool) -> Self {
+        let relay = relay_on("127.0.0.1:0").await;
+        let wire = wire_to(relay.control).await;
+        let (api, state) = serve(config_for(relayed.then_some(wire.address))).await;
+        let owner = api.authenticate("register", "alice_host").await;
+        let guest = api.authenticate("register", "bob_guest").await;
+        let room = api.room(&owner, &[&guest]).await;
+        Self {
+            api,
+            state,
+            relay,
+            wire,
+            owner,
+            guest,
+            room,
+        }
+    }
+
+    async fn phone(&self) -> Account {
+        self.api.authenticate("login", "bob_guest").await
+    }
+
+    async fn session_of(&self, account: &Account) -> Option<String> {
+        session_of(self.relay.control, account.id).await
+    }
+
+    async fn loses(&self, account: &Account, key: &str) -> bool {
+        within(PROMPT, async || {
+            self.session_of(account).await.as_deref() != Some(key)
+        })
+        .await
+    }
+
+    async fn deny_quietly(&self, room: Room, account: &Account, denied: Permissions) {
+        roles::upsert_overwrite(
+            &self.state.db.pool,
+            &ChannelOverwrite {
+                channel_id: room.channel_id,
+                target_id: account.id,
+                target_kind: OverwriteTarget::Member,
+                allow: Permissions::empty(),
+                deny: denied,
+            },
+        )
+        .await
+        .expect("overwrite");
+    }
+
+    async fn deny(&self, account: &Account, denied: Permissions) {
+        self.api
+            .done(
+                Method::PUT,
+                &format!(
+                    "/channels/{}/overwrites/{}",
+                    self.room.channel_id, account.id
+                ),
+                &self.owner,
+                json!({ "target_kind": "member", "allow": 0, "deny": denied.bits() }),
+            )
+            .await;
+    }
+
+    async fn moves(&self, account: &Account, room: Room) {
+        self.api
+            .done(
+                Method::PATCH,
+                &format!("/guilds/{}/voice-states/{}", room.guild_id, account.id),
+                &self.owner,
+                json!({ "channel_id": room.channel_id }),
+            )
+            .await;
+    }
+
+    fn device(&self, account: &Account) -> SessionId {
+        self.state
+            .voice
+            .get(account.id)
+            .and_then(|seat| seat.session)
+            .expect("a seat held by a device")
+    }
+
+    fn linked(&self, account: &Account) -> usize {
+        self.state.relay.links_of(account.id).len()
+    }
+
+    async fn leave(&self, account: &Account) {
+        self.api
+            .done(Method::POST, "/voice/leave", account, json!({}))
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn a_session_opened_before_a_new_entry_is_closed_and_its_key_refused() {
+    let scene = Scene::open().await;
+    let first = scene.api.enter(&scene.guest, scene.room, &[]).await;
+    let (status, _) = scene.api.subscribe(&scene.guest, first.key()).await;
+    assert_eq!(status, StatusCode::OK);
+    scene.leave(&scene.guest).await;
+    scene.api.join(&scene.guest, scene.room).await;
+    assert!(scene.loses(&scene.guest, first.key()).await);
+    let (status, refused) = scene.api.subscribe(&scene.guest, first.key()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    let mut stale = first;
+    let (status, refused) = scene
+        .api
+        .offer(&scene.guest, &mut stale, None, &[scene.owner.id])
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(scene.session_of(&scene.guest).await, None);
+}
+
+#[tokio::test]
+async fn entering_again_from_the_same_device_keeps_its_session_with_the_speech_of_the_moment() {
+    let scene = Scene::open().await;
+    let peer = scene.api.enter(&scene.guest, scene.room, &[]).await;
+    let before = scene.state.voice.get(scene.guest.id).expect("a seat");
+    let relayed = status_of(scene.relay.control, scene.guest.id).await;
+    assert!(relayed.is_some_and(|status| !status.mute));
+    scene
+        .deny_quietly(scene.room, &scene.guest, Permissions::SPEAK)
+        .await;
+    scene.api.join(&scene.guest, scene.room).await;
+    let after = scene.state.voice.get(scene.guest.id).expect("a seat");
+    assert_eq!(after.occupation, before.occupation);
+    assert!(after.speak_denied);
+    let (status, answer) = scene.api.subscribe(&scene.guest, peer.key()).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(
+        within(PROMPT, async || {
+            status_of(scene.relay.control, scene.guest.id)
+                .await
+                .is_some_and(|status| status.mute)
+        })
+        .await
+    );
+}
+
+#[tokio::test]
+async fn a_key_kept_from_an_earlier_entry_never_reopens_a_door_even_when_its_closing_was_lost() {
+    let scene = Scene::open().await;
+    let first = scene.api.enter(&scene.guest, scene.room, &[]).await;
+    scene.wire.set(Line::Cut);
+    scene.leave(&scene.guest).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    scene.wire.set(Line::Open);
+    scene
+        .state
+        .sfu
+        .request(&SfuCommand::Status)
+        .await
+        .expect("the wire is back");
+    scene.api.join(&scene.guest, scene.room).await;
+    assert_eq!(
+        scene.session_of(&scene.guest).await.as_deref(),
+        Some(first.key()),
+        "the closing was lost"
+    );
+    let (status, refused) = scene.api.subscribe(&scene.guest, first.key()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    let mut census = Census::default();
+    let start = Instant::now();
+    assert_eq!(census.pass(&scene.state, start).await, 0);
+    assert_eq!(
+        census.pass(&scene.state, start + CENSUS_INTERVAL).await,
+        1,
+        "a new seat in the same room does not cover the old session"
+    );
+    assert!(scene.loses(&scene.guest, first.key()).await);
+    assert!(scene.state.voice.get(scene.guest.id).is_some());
+}
+
+#[tokio::test]
+async fn peer_signals_pass_only_from_the_device_that_holds_the_seat() {
+    let scene = Scene::with_relay(false).await;
+    let phone = scene.phone().await;
+    let mut heard = scene.api.gateway(&scene.owner).await;
+    let mut computer = scene.api.gateway(&scene.guest).await;
+    let mut mobile = scene.api.gateway(&phone).await;
+    for account in [&scene.owner, &scene.guest] {
+        assert_eq!(scene.api.join(account, scene.room).await["mode"], "p2p");
+    }
+    let signal =
+        |sdp: &str| json!({ "user_id": scene.owner.id, "kind": "offer", "sdp": sdp.to_owned() });
+    mobile.send(OP_VOICE_SIGNAL, signal("without a seat")).await;
+    assert_eq!(
+        heard
+            .dispatch("VOICE_SIGNAL", Duration::from_millis(500))
+            .await,
+        None
+    );
+    computer
+        .send(OP_VOICE_SIGNAL, signal("from the seat"))
+        .await;
+    let received = heard
+        .dispatch("VOICE_SIGNAL", PATIENCE)
+        .await
+        .expect("the signal of the seat");
+    assert_eq!(received["sdp"], "from the seat");
+}
+
+#[tokio::test]
+async fn losing_speak_during_an_entry_mutes_the_seat_and_its_session() {
+    let scene = Scene::open().await;
+    scene.wire.hold(Some("STATUS"));
+    let (joined, ()) = tokio::join!(scene.api.join(&scene.guest, scene.room), async {
+        scene.wire.is_stuck().await;
+        scene.deny(&scene.guest, Permissions::SPEAK).await;
+        scene.wire.hold(None);
+    });
+    let seat = scene.state.voice.get(scene.guest.id).expect("a seat");
+    assert!(seat.speak_denied, "the lost right applies to the new seat");
+    let mut peer = Peer::bind(scene.guest.id).await;
+    let (status, answer) = scene
+        .api
+        .offer(&scene.guest, &mut peer, joined["token"].as_str(), &[])
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let relayed = status_of(scene.relay.control, scene.guest.id)
+        .await
+        .expect("a relayed participant");
+    assert!(relayed.mute);
+}
+
+#[tokio::test]
+async fn a_moved_member_gets_the_speech_and_the_sanctions_of_the_moment() {
+    let scene = Scene::open().await;
+    let elsewhere = scene
+        .api
+        .voice_channel(&scene.owner, scene.room.guild_id, "Ailleurs")
+        .await;
+    scene.api.join(&scene.guest, scene.room).await;
+    scene
+        .deny_quietly(elsewhere, &scene.guest, Permissions::SPEAK)
+        .await;
+    voice::set_moderation(
+        &scene.state.db.pool,
+        scene.room.guild_id,
+        scene.guest.id,
+        None,
+        Some(true),
+    )
+    .await
+    .expect("sanction");
+    let before = scene.state.voice.get(scene.guest.id).expect("a seat");
+    assert!(!before.speak_denied && !before.server_deaf);
+    scene.moves(&scene.guest, elsewhere).await;
+    let after = scene.state.voice.get(scene.guest.id).expect("a seat");
+    assert_eq!(after.channel_id, elsewhere.channel_id);
+    assert_ne!(after.occupation, before.occupation);
+    assert!(after.speak_denied && after.server_deaf);
+}
+
+#[tokio::test]
+async fn the_relay_link_reads_the_rights_again_at_its_door() {
+    let scene = Scene::open().await;
+    scene.api.join(&scene.guest, scene.room).await;
+    let mut allowed = scene.api.link(&scene.guest).await;
+    allowed.ready().await;
+    scene
+        .deny_quietly(scene.room, &scene.guest, Permissions::CONNECT)
+        .await;
+    let mut refused = scene.api.link(&scene.guest).await;
+    let first = refused.first().await;
+    assert_eq!(first["op"], "error", "{first}");
+    assert_eq!(scene.linked(&scene.guest), 0);
+    assert!(allowed.closes_within(PROMPT).await);
+}
+
+#[tokio::test]
+async fn a_device_without_a_seat_keeps_its_link_until_the_moment_it_is_revoked() {
+    let scene = Scene::open().await;
+    scene.api.join(&scene.owner, scene.room).await;
+    let mut speaker = scene.api.link(&scene.owner).await;
+    speaker.ready().await;
+    scene.api.join(&scene.guest, scene.room).await;
+    let computer = scene.device(&scene.guest);
+    let mut link = scene.api.link(&scene.guest).await;
+    link.ready().await;
+    let phone = scene.phone().await;
+    scene.api.join(&phone, scene.room).await;
+    assert_ne!(scene.device(&phone), computer);
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    speaker.speak(1).await;
+    assert_eq!(link.hears(PATIENCE).await, Some(scene.owner.id));
+    let revoked_at = Instant::now();
+    scene
+        .api
+        .done(
+            Method::DELETE,
+            &format!("/auth/sessions/{computer}"),
+            &phone,
+            json!({}),
+        )
+        .await;
+    assert!(link.closes_within(PROMPT).await);
+    println!(
+        "revoked link closed after {} ms",
+        revoked_at.elapsed().as_millis()
+    );
+    assert_eq!(scene.linked(&scene.guest), 0);
+    let seat = scene.state.voice.get(phone.id).expect("the phone stays");
+    assert_eq!(seat.channel_id, scene.room.channel_id);
+}
+
+#[tokio::test]
+async fn every_way_out_closes_the_relay_link_before_the_request_ends() {
+    let scene = Scene::open().await;
+    let elsewhere = scene
+        .api
+        .voice_channel(&scene.owner, scene.room.guild_id, "Ailleurs")
+        .await;
+    for exit in ["leaves", "is moved", "is disconnected"] {
+        scene.api.join(&scene.guest, scene.room).await;
+        let mut link = scene.api.link(&scene.guest).await;
+        link.ready().await;
+        assert_eq!(scene.linked(&scene.guest), 1, "{exit}");
+        match exit {
+            "leaves" => scene.leave(&scene.guest).await,
+            "is moved" => scene.moves(&scene.guest, elsewhere).await,
+            _ => {
+                scene
+                    .api
+                    .done(
+                        Method::PATCH,
+                        &format!(
+                            "/guilds/{}/voice-states/{}",
+                            scene.room.guild_id, scene.guest.id
+                        ),
+                        &scene.owner,
+                        json!({ "disconnect": true }),
+                    )
+                    .await;
+            }
+        }
+        assert_eq!(scene.linked(&scene.guest), 0, "{exit}");
+        assert!(link.closes_within(PROMPT).await, "{exit}");
+    }
+}
+
+#[tokio::test]
+async fn a_seat_whose_revocation_was_never_announced_ends_at_the_next_sweep() {
+    let scene = Scene::open().await;
+    let peer = scene.api.enter(&scene.guest, scene.room, &[]).await;
+    let device = scene.device(&scene.guest);
+    assert!(
+        sessions::revoke_by_id(&scene.state.db.pool, scene.guest.id, device)
+            .await
+            .expect("revocation")
+    );
+    let sweep = tokio::spawn(voice_state::sweep_orphans(scene.state.clone()));
+    assert!(
+        within(PROMPT, async || {
+            scene.state.voice.get(scene.guest.id).is_none()
+        })
+        .await
+    );
+    assert!(scene.loses(&scene.guest, peer.key()).await);
+    sweep.abort();
+}
+
+#[tokio::test]
+async fn a_lost_closing_is_made_up_for_by_the_second_pass() {
+    let scene = Scene::open().await;
+    let staying = scene.api.enter(&scene.owner, scene.room, &[]).await;
+    let leaving = scene.api.enter(&scene.guest, scene.room, &[]).await;
+    let mut census = Census::default();
+    let start = Instant::now();
+    assert_eq!(census.pass(&scene.state, start).await, 0);
+    scene.wire.set(Line::Cut);
+    scene.leave(&scene.guest).await;
+    assert_eq!(census.pass(&scene.state, start).await, 0);
+    scene.wire.set(Line::Open);
+    assert_eq!(
+        scene.session_of(&scene.guest).await.as_deref(),
+        Some(leaving.key()),
+        "the closing was lost"
+    );
+    assert_eq!(census.pass(&scene.state, start).await, 0);
+    assert_eq!(
+        scene.session_of(&scene.guest).await.as_deref(),
+        Some(leaving.key())
+    );
+    assert_eq!(
+        census.pass(&scene.state, start + CENSUS_INTERVAL).await,
+        1,
+        "the second pass closes it"
+    );
+    assert!(scene.loses(&scene.guest, leaving.key()).await);
+    assert_eq!(
+        census
+            .pass(&scene.state, start + CENSUS_INTERVAL * 10)
+            .await,
+        0
+    );
+    assert_eq!(
+        scene.session_of(&scene.owner).await.as_deref(),
+        Some(staying.key()),
+        "the member who stayed is never closed"
+    );
+}
+
+#[tokio::test]
+async fn a_member_back_in_the_same_room_between_two_passes_is_never_closed() {
+    for line in [Line::Open, Line::Legacy] {
+        let scene = Scene::open().await;
+        let mut census = Census::default();
+        let start = Instant::now();
+        let old = scene.api.enter(&scene.guest, scene.room, &[]).await;
+        scene.wire.set(Line::Cut);
+        scene.leave(&scene.guest).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        scene.wire.set(line);
+        assert_eq!(census.pass(&scene.state, start).await, 0);
+        let new = scene.api.enter(&scene.guest, scene.room, &[]).await;
+        assert_ne!(old.key(), new.key());
+        for round in 1..=3 {
+            assert_eq!(
+                census
+                    .pass(&scene.state, start + CENSUS_INTERVAL * round)
+                    .await,
+                0,
+                "{line:?}"
+            );
+        }
+        assert_eq!(
+            scene.session_of(&scene.guest).await.as_deref(),
+            Some(new.key()),
+            "{line:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_pass_during_an_offer_never_closes_the_session_being_opened() {
+    let scene = Scene::open().await;
+    let mut census = Census::default();
+    let start = Instant::now();
+    let joined = scene.api.join(&scene.guest, scene.room).await;
+    let mut peer = Peer::bind(scene.guest.id).await;
+    scene.wire.hold(Some("OFFER"));
+    let ((status, answer), early) = tokio::join!(
+        scene
+            .api
+            .offer(&scene.guest, &mut peer, joined["token"].as_str(), &[]),
+        async {
+            scene.wire.is_stuck().await;
+            let pass = census.pass(&scene.state, start);
+            tokio::pin!(pass);
+            assert!(futures_util::poll!(&mut pass).is_pending());
+            scene.wire.hold(None);
+            pass.await
+        }
+    );
+    assert_eq!((status, early), (StatusCode::OK, 0), "{answer}");
+    for round in 1..=3 {
+        assert_eq!(
+            census
+                .pass(&scene.state, start + CENSUS_INTERVAL * round)
+                .await,
+            0
+        );
+    }
+    assert_eq!(
+        scene.session_of(&scene.guest).await.as_deref(),
+        Some(peer.key())
+    );
+}
+
+#[tokio::test]
+async fn a_relay_restarted_alone_makes_the_census_close_nothing() {
+    let scene = Scene::open().await;
+    let mut census = Census::default();
+    let start = Instant::now();
+    scene.api.enter(&scene.guest, scene.room, &[]).await;
+    scene.relay.task.abort();
+    let control = scene.relay.control.to_string();
+    assert!(
+        within(PATIENCE, async || {
+            TcpStream::connect(scene.relay.control).await.is_err()
+        })
+        .await
+    );
+    assert_eq!(census.pass(&scene.state, start).await, 0);
+    let _relay = relay_on(&control).await;
+    assert_eq!(
+        census.pass(&scene.state, start + CENSUS_INTERVAL).await,
+        0,
+        "nothing is open"
+    );
+    let again = scene.api.enter(&scene.guest, scene.room, &[]).await;
+    for round in 2..=4 {
+        assert_eq!(
+            census
+                .pass(&scene.state, start + CENSUS_INTERVAL * round)
+                .await,
+            0
+        );
+    }
+    assert_eq!(
+        scene.session_of(&scene.guest).await.as_deref(),
+        Some(again.key())
+    );
+}
+
+#[tokio::test]
+async fn an_older_relay_is_compared_by_person_and_channel() {
+    let scene = Scene::open().await;
+    let mut census = Census::default();
+    let start = Instant::now();
+    scene.wire.set(Line::Legacy);
+    let staying = scene.api.enter(&scene.owner, scene.room, &[]).await;
+    let leaving = scene.api.enter(&scene.guest, scene.room, &[]).await;
+    assert_eq!(census.pass(&scene.state, start).await, 0);
+    scene.wire.set(Line::Cut);
+    scene.leave(&scene.guest).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    scene.wire.set(Line::Legacy);
+    assert_eq!(census.pass(&scene.state, start).await, 0);
+    assert_eq!(
+        scene.session_of(&scene.guest).await.as_deref(),
+        Some(leaving.key())
+    );
+    assert_eq!(census.pass(&scene.state, start + CENSUS_INTERVAL).await, 1);
+    assert!(scene.loses(&scene.guest, leaving.key()).await);
+    for round in 2..=4 {
+        assert_eq!(
+            census
+                .pass(&scene.state, start + CENSUS_INTERVAL * round)
+                .await,
+            0
+        );
+    }
+    assert_eq!(
+        scene.session_of(&scene.owner).await.as_deref(),
+        Some(staying.key())
+    );
+}
+
+struct Bot {
+    account: Account,
+    application_id: Snowflake,
+}
+
+impl Scene {
+    async fn bot(&self) -> Bot {
+        let created = self
+            .api
+            .done(
+                Method::POST,
+                "/applications",
+                &self.owner,
+                json!({ "name": "Orgue", "description": "Robot musical" }),
+            )
+            .await;
+        let application_id = created["application"]["id"]
+            .snowflake()
+            .expect("application id");
+        self.api
+            .done(
+                Method::PUT,
+                &format!("/applications/{application_id}/intents"),
+                &self.owner,
+                json!({ "intents": INTENT_GUILDS | INTENT_GUILD_VOICE_STATES }),
+            )
+            .await;
+        let speaking = Permissions::VIEW_CHANNEL | Permissions::CONNECT | Permissions::SPEAK;
+        self.api
+            .done(
+                Method::POST,
+                &format!("/applications/{application_id}/install"),
+                &self.owner,
+                json!({ "guild_id": self.room.guild_id, "permissions": speaking.bits() }),
+            )
+            .await;
+        Bot {
+            application_id,
+            account: Account {
+                token: format!("Bot {}", created["token"].as_str().expect("bot token")),
+                id: created["application"]["bot"]["id"]
+                    .snowflake()
+                    .expect("bot user id"),
+            },
+        }
+    }
+
+    async fn seat_bot(&self, bot: &Bot, gateway: &mut Gateway) -> Link {
+        bot_voice::update(&self.state, bot.account.id, Some(self.room.target())).await;
+        let update = gateway
+            .dispatch("VOICE_SERVER_UPDATE", PATIENCE)
+            .await
+            .expect("a voice ticket");
+        let (mut socket, _) = tokio_tungstenite::connect_async(self.api.ws("/api/v1/voice/bot"))
+            .await
+            .expect("bot voice upgrade");
+        let hello =
+            json!({ "op": "hello", "token": bot.account.token, "ticket": update["ticket"] });
+        socket
+            .send(Message::Text(hello.to_string().into()))
+            .await
+            .expect("hello");
+        let mut link = Link { socket };
+        link.ready().await;
+        link
+    }
+
+    async fn injected(&self, bot: &Bot) -> Option<u64> {
+        status_of(self.relay.control, bot.account.id)
+            .await
+            .filter(|status| status.injected)
+            .map(|status| status.frames_in)
+    }
+}
+
+async fn play(link: &mut Link, frames: usize) {
+    for _ in 0..frames {
+        let _ = link
+            .socket
+            .send(Message::Binary(OPUS_20MS.to_vec().into()))
+            .await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_late_closing_never_silences_the_bot_that_came_back() {
+    let scene = Scene::open().await;
+    let bot = scene.bot().await;
+    let mut gateway = scene.api.gateway(&bot.account).await;
+    let mut first = scene.seat_bot(&bot, &mut gateway).await;
+    play(&mut first, 5).await;
+    assert!(scene.injected(&bot).await.is_some_and(|frames| frames > 0));
+    scene.wire.hold(Some("DISCONNECT"));
+    voice_state::leave(&scene.state, bot.account.id);
+    play(&mut first, 3).await;
+    assert!(first.closes_within(PATIENCE).await);
+    assert!(within(PROMPT, async || scene.injected(&bot).await.is_none()).await);
+    let mut second = scene.seat_bot(&bot, &mut gateway).await;
+    play(&mut second, 5).await;
+    let before = scene.injected(&bot).await.expect("a feed for the new seat");
+    scene.wire.hold(None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    play(&mut second, 5).await;
+    assert!(scene
+        .injected(&bot)
+        .await
+        .is_some_and(|frames| frames > before));
+}
+
+#[tokio::test]
+async fn the_link_of_a_bot_ends_with_the_seat_it_was_opened_for() {
+    let scene = Scene::open().await;
+    let bot = scene.bot().await;
+    let mut gateway = scene.api.gateway(&bot.account).await;
+    let mut first = scene.seat_bot(&bot, &mut gateway).await;
+    play(&mut first, 5).await;
+    voice_state::leave(&scene.state, bot.account.id);
+    bot_voice::update(&scene.state, bot.account.id, Some(scene.room.target())).await;
+    assert!(scene.state.voice.get(bot.account.id).is_some());
+    play(&mut first, 3).await;
+    assert!(first.closes_within(Duration::from_secs(1)).await);
+    assert!(within(PROMPT, async || scene.injected(&bot).await.is_none()).await);
+}
+
+#[tokio::test]
+async fn a_silent_bot_leaves_the_relay_with_its_seat() {
+    let scene = Scene::open().await;
+    let bot = scene.bot().await;
+    let mut gateway = scene.api.gateway(&bot.account).await;
+    let mut link = scene.seat_bot(&bot, &mut gateway).await;
+    play(&mut link, 5).await;
+    assert!(scene.injected(&bot).await.is_some());
+    voice_state::leave(&scene.state, bot.account.id);
+    assert!(link.closes_within(Duration::from_secs(1)).await);
+    assert!(within(PROMPT, async || scene.injected(&bot).await.is_none()).await);
+}
+
+#[tokio::test]
+async fn a_new_bot_token_ends_the_seat_and_the_link_opened_with_the_old_one() {
+    let scene = Scene::open().await;
+    let bot = scene.bot().await;
+    let mut gateway = scene.api.gateway(&bot.account).await;
+    let mut link = scene.seat_bot(&bot, &mut gateway).await;
+    play(&mut link, 5).await;
+    scene
+        .api
+        .done(
+            Method::POST,
+            &format!("/applications/{}/bot/reset-token", bot.application_id),
+            &scene.owner,
+            json!({}),
+        )
+        .await;
+    assert!(scene.state.voice.get(bot.account.id).is_none());
+    assert!(link.closes_within(PROMPT).await);
+    assert!(within(PROMPT, async || scene.injected(&bot).await.is_none()).await);
+}
+
+#[tokio::test]
+async fn a_bot_moved_while_it_plays_gets_a_ticket_for_the_other_room() {
+    let scene = Scene::open().await;
+    let bot = scene.bot().await;
+    let elsewhere = scene
+        .api
+        .voice_channel(&scene.owner, scene.room.guild_id, "Ailleurs")
+        .await;
+    let mut gateway = scene.api.gateway(&bot.account).await;
+    let mut link = scene.seat_bot(&bot, &mut gateway).await;
+    play(&mut link, 5).await;
+    scene.moves(&bot.account, elsewhere).await;
+    play(&mut link, 5).await;
+    assert!(link.closes_within(Duration::from_secs(1)).await);
+    let update = gateway
+        .dispatch("VOICE_SERVER_UPDATE", PATIENCE)
+        .await
+        .expect("a ticket for the other room");
+    assert_eq!(update["channel_id"].snowflake(), Some(elsewhere.channel_id));
+    assert!(within(PROMPT, async || scene.injected(&bot).await.is_none()).await);
+}
+
+#[tokio::test]
+async fn neither_the_seat_number_nor_the_session_key_leaves_the_owner_of_the_seat() {
+    let (logs, _capture) = crate::e2e_security::capture_logs().await;
+    let scene = Scene::open().await;
+    let bot = scene.bot().await;
+    let mut witness = scene.api.gateway(&scene.owner).await;
+    let mut robot = scene.api.gateway(&bot.account).await;
+    let peer = scene.api.enter(&scene.guest, scene.room, &[]).await;
+    let mut seen = Vec::new();
+    for gateway in [&mut witness, &mut robot] {
+        while let Some(update) = gateway
+            .dispatch("VOICE_STATE_UPDATE", Duration::from_millis(500))
+            .await
+        {
+            seen.push(update);
+        }
+    }
+    assert!(!seen.is_empty(), "the entry was announced");
+    seen.push(scene.api.join(&scene.owner, scene.room).await);
+    for path in ["/voice/sfu/stats", "/voice/codec-notices"] {
+        let (_, answer) = scene
+            .api
+            .call(Method::GET, path, &scene.guest, json!({}))
+            .await;
+        seen.push(answer);
+    }
+    scene.leave(&scene.guest).await;
+    let shown = serde_json::to_string(&seen).expect("payloads");
+    assert!(!shown.contains(peer.key()));
+    assert!(!shown.contains("occupation"));
+    let journal = logs.text();
+    assert!(journal.contains("voice participant opened a WebRTC session"));
+    assert!(!journal.contains(peer.key()));
+    assert!(!journal.contains("Occupation("));
+}
+
+struct Program {
+    child: Child,
+    log: PathBuf,
+}
+
+impl Program {
+    fn journal(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap_or_default()
+    }
+
+    fn alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|listener| listener.local_addr())
+        .expect("free port")
+        .port()
+}
+
+fn server_program() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_rcord-server"))
+}
+
+fn relay_program() -> PathBuf {
+    let path =
+        server_program().with_file_name(format!("rcord-voice{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        path.is_file(),
+        "{} is missing: build it with cargo build -p rcord-voice",
+        path.display()
+    );
+    path
+}
+
+struct Installation {
+    root: PathBuf,
+    server: PathBuf,
+    http: SocketAddr,
+    control: SocketAddr,
+    started: usize,
+}
+
+impl Installation {
+    fn at(label: &str, server: PathBuf) -> Self {
+        let root = std::env::temp_dir().join(format!("rcord-j61a-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("scratch directory");
+        Self {
+            root,
+            server,
+            http: SocketAddr::from(([127, 0, 0, 1], free_port())),
+            control: SocketAddr::from(([127, 0, 0, 1], free_port())),
+            started: 0,
+        }
+    }
+
+    fn launch(&mut self, program: &Path, variables: &[(&str, String)]) -> Program {
+        self.started += 1;
+        let log = self.root.join(format!("program-{}.log", self.started));
+        let output = std::fs::File::create(&log).expect("program log");
+        let errors = output.try_clone().expect("program log");
+        let child = Command::new(program)
+            .current_dir(&self.root)
+            .envs(variables.iter().map(|(name, value)| (*name, value)))
+            .env("RCORD_VOICE_TOKEN_SECRET", SECRET)
+            .env("RCORD_PUBLIC_HOST", "127.0.0.1")
+            .env("RUST_LOG", "info")
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::null())
+            .stdout(output)
+            .stderr(errors)
+            .spawn()
+            .expect("the program starts");
+        Program { child, log }
+    }
+
+    async fn relay(&mut self, program: &Path) -> Program {
+        let media = format!("127.0.0.1:{}", free_port());
+        let mut relay = self.launch(
+            program,
+            &[
+                ("RCORD_VOICE_BIND", media),
+                ("RCORD_VOICE_CONTROL_BIND", self.control.to_string()),
+            ],
+        );
+        let control = self.control;
+        let ready = within(PATIENCE, async || TcpStream::connect(control).await.is_ok()).await;
+        assert!(ready && relay.alive(), "{}", relay.journal());
+        relay
+    }
+
+    async fn serve(&mut self) -> Program {
+        let database = format!(
+            "sqlite://{}?mode=rwc",
+            self.root
+                .join("rcord.db")
+                .to_string_lossy()
+                .replace('\\', "/")
+        );
+        let program = self.server.clone();
+        let mut server = self.launch(
+            &program,
+            &[
+                ("DATABASE_URL", database),
+                ("RCORD_DATA_DIR", self.root.to_string_lossy().into_owned()),
+                ("RCORD_HTTP_BIND", self.http.to_string()),
+                ("RCORD_VOICE_CONTROL_ADDR", self.control.to_string()),
+                ("RCORD_OFFICIAL_BOT_PROVISION", "0".into()),
+                ("RCORD_OFFICIAL_BOT_AUTOSTART", "0".into()),
+            ],
+        );
+        let client = Client::new();
+        let health = format!("http://{}/health", self.http);
+        let deadline = Instant::now() + Duration::from_secs(90);
+        while !client
+            .get(&health)
+            .send()
+            .await
+            .is_ok_and(|response| response.status().is_success())
+        {
+            assert!(server.alive(), "{}", server.journal());
+            assert!(Instant::now() < deadline, "{}", server.journal());
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        server
+    }
+}
+
+impl Drop for Installation {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[tokio::test]
+async fn a_server_restarted_alone_closes_the_old_link_and_spares_those_who_come_back() {
+    let mut site = Installation::at("restart", server_program());
+    let relay = site.relay(&relay_program()).await;
+    let server = site.serve().await;
+    let api = Api::at(site.http);
+    let control = site.control;
+    let owner = api.authenticate("register", "alice_host").await;
+    let guest = api.authenticate("register", "bob_guest").await;
+    let stray = api.authenticate("register", "carol_third").await;
+    let room = api.room(&owner, &[&guest, &stray]).await;
+    let everyone = [owner.id, guest.id, stray.id];
+    let others = |own: Snowflake| -> Vec<Snowflake> {
+        everyone.iter().copied().filter(|id| *id != own).collect()
+    };
+    let mut speaker = api.enter(&owner, room, &others(owner.id)).await;
+    let mut listener = api.enter(&guest, room, &others(guest.id)).await;
+    let mut ghost = api.enter(&stray, room, &others(stray.id)).await;
+    let ghost_key = ghost.key().to_owned();
+    let listener_key = listener.key().to_owned();
+    assert!(
+        talk_until(
+            &mut speaker,
+            &mut [&mut listener, &mut ghost],
+            |_, peers| {
+                peers
+                    .iter()
+                    .all(|peer| peer.client.connected() && peer.client.frames_from(owner.id) >= 25)
+            }
+        )
+        .await,
+        "every link is established and carries sound"
+    );
+
+    drop(server);
+    let heard = ghost.client.frames_from(owner.id);
+    talk(
+        &mut speaker,
+        &mut [&mut listener, &mut ghost],
+        Duration::from_secs(1),
+    )
+    .await;
+    assert!(
+        ghost.client.frames_from(owner.id) > heard + 25,
+        "the relay goes on without its server"
+    );
+
+    let mut server = site.serve().await;
+    let restarted = Instant::now();
+    let mut returned = api.enter(&owner, room, &others(owner.id)).await;
+    let late = CENSUS_INTERVAL - Duration::from_secs(8);
+    let mut guest_returned = false;
+    let mut closed_after = None;
+    let mut polled = Instant::now();
+    let mut heard_at_closing = 0;
+    let mut spoken = Instant::now();
+    let watched = CENSUS_INTERVAL * 2 + Duration::from_secs(5);
+    while restarted.elapsed() < watched {
+        if !guest_returned && restarted.elapsed() >= late {
+            assert_eq!(
+                session_of(control, guest.id).await.as_deref(),
+                Some(listener_key.as_str()),
+                "a member who is still coming back keeps the sound"
+            );
+            listener = api.enter(&guest, room, &others(guest.id)).await;
+            guest_returned = true;
+        }
+        if spoken <= Instant::now() {
+            returned.client.send_frame(Instant::now(), &OPUS_20MS);
+            spoken += Duration::from_millis(20);
+        }
+        for peer in [&mut returned, &mut listener, &mut ghost] {
+            peer.service();
+        }
+        if polled.elapsed() >= Duration::from_millis(250) {
+            polled = Instant::now();
+            let open = open_sessions(control).await;
+            let holds = |key: &str| open.iter().any(|session| session.session == key);
+            assert!(holds(returned.key()), "the first to return is never cut");
+            assert!(holds(listener.key()), "the second to return is never cut");
+            if closed_after.is_none() && !holds(&ghost_key) {
+                closed_after = Some(restarted.elapsed());
+                ghost.service();
+                heard_at_closing = ghost.client.frames_from(owner.id);
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    let closed_after = closed_after.unwrap_or_else(|| {
+        panic!(
+            "the link of the member who never came back is still open after {watched:?}: {}",
+            server.journal()
+        )
+    });
+    println!(
+        "the old link closed {} ms after the server answered again",
+        closed_after.as_millis()
+    );
+    assert!(closed_after <= CENSUS_INTERVAL * 2);
+    assert_eq!(
+        ghost.client.frames_from(owner.id),
+        heard_at_closing,
+        "the member who never came back hears nothing more"
+    );
+    let heard = listener.client.frames_from(owner.id);
+    assert!(
+        talk_until(&mut returned, &mut [&mut listener], |_, peers| {
+            peers[0].client.frames_from(owner.id) > heard + 25
+        })
+        .await,
+        "those who came back still hear each other"
+    );
+    assert!(server.alive());
+    drop(relay);
+}
+
+#[tokio::test]
+async fn a_room_without_the_relay_opens_no_session_on_it() {
+    let scene = Scene::with_relay(false).await;
+    let joined = scene.api.join(&scene.guest, scene.room).await;
+    assert_eq!(
+        scene.state.voice.mode_of(scene.room.channel_id),
+        Some(VoiceMode::P2p)
+    );
+    let mut peer = Peer::bind(scene.guest.id).await;
+    let (status, refused) = scene
+        .api
+        .offer(&scene.guest, &mut peer, joined["token"].as_str(), &[])
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(open_sessions(scene.relay.control).await.is_empty());
+}

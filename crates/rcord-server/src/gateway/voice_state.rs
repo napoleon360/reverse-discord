@@ -15,19 +15,26 @@ use rcord_proto::gateway::{
 use rcord_proto::ids::{ChannelId, GuildId, SessionId, UserId};
 use rcord_proto::social::{VoiceSpeakingEvent, VOICE_SPEAKING};
 use rcord_proto::stage::StageRole;
-use rcord_proto::voice::{SfuCommand, VoiceMode, VoiceTarget, WHISPER_TARGETS_MAX};
+use rcord_proto::voice::{
+    constant_time_eq, SfuCommand, VoiceMode, VoiceTarget, WHISPER_TARGETS_MAX,
+};
 use rcord_proto::watch::{WatchCommand, WatchState};
 use rcord_proto::Permissions;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 const ORPHAN_GRACE: Duration = Duration::from_secs(60);
 const ORPHAN_SWEEP: Duration = Duration::from_secs(30);
+const RELAY_SESSIONS_KEPT: usize = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Occupation(u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VoiceState {
+    pub occupation: Occupation,
     pub guild_id: Option<GuildId>,
     pub channel_id: ChannelId,
     pub self_mute: bool,
@@ -45,6 +52,12 @@ pub struct VoiceState {
     pub bot: bool,
     pub speak_denied: bool,
     pub session: Option<SessionId>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SeatRights {
+    pub speak_denied: Option<bool>,
+    pub moderation: Moderation,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -321,6 +334,8 @@ struct Table {
     watch_changes: Vec<(ChannelId, Option<GuildId>)>,
     vacated: Vec<(ChannelId, GuildId)>,
     epochs: u64,
+    occupations: u64,
+    relayed: HashMap<Occupation, VecDeque<String>>,
 }
 
 pub struct WatchOutcome {
@@ -414,7 +429,22 @@ impl Table {
             .unwrap_or(now)
     }
 
+    fn next_occupation(&mut self) -> Occupation {
+        self.occupations += 1;
+        Occupation(self.occupations)
+    }
+
+    fn occupied_by(&self, user_id: UserId, occupation: Occupation) -> Option<&VoiceState> {
+        self.states
+            .iter()
+            .find(|(seat, state)| seat.user_id == user_id && state.occupation == occupation)
+            .map(|(_, state)| state)
+    }
+
     fn lapse(&mut self, user_id: UserId, scope: VoiceState) {
+        if self.occupied_by(user_id, scope.occupation).is_none() {
+            self.relayed.remove(&scope.occupation);
+        }
         if let Some(targets) = self.whispers.remove(&user_id) {
             self.lapsed.push(LapsedWhisper {
                 user_id,
@@ -620,9 +650,16 @@ impl VoiceRegistry {
         }
         let mode = *table.modes.entry(channel_id).or_insert(preferred);
         let occupied_since = table.occupied_since(channel_id, unix_now_ms());
+        let prolonged = table
+            .states
+            .get(&slot)
+            .filter(|held| held.channel_id == channel_id && held.session == admission.session)
+            .map(|held| held.occupation);
+        let occupation = prolonged.unwrap_or_else(|| table.next_occupation());
         let previous = table.states.insert(
             slot,
             VoiceState {
+                occupation,
                 guild_id: target.guild_id(),
                 channel_id,
                 self_mute: false,
@@ -761,6 +798,16 @@ impl VoiceRegistry {
             .into_iter()
             .filter_map(|seat| Self::vacate(&mut table, seat))
             .collect()
+    }
+
+    pub fn leave_occupation(&self, user_id: UserId, occupation: Occupation) -> Option<VoiceState> {
+        let mut table = self.table();
+        let seat = table
+            .states
+            .iter()
+            .find(|(seat, state)| seat.user_id == user_id && state.occupation == occupation)
+            .map(|(seat, _)| *seat)?;
+        Self::vacate(&mut table, seat)
     }
 
     pub fn leave_seat(&self, user_id: UserId, guild_id: GuildId) -> Option<VoiceState> {
@@ -981,7 +1028,9 @@ impl VoiceRegistry {
             table.modes.insert(channel_id, inherited);
         }
         let occupied_since = table.occupied_since(channel_id, unix_now_ms());
+        let occupation = table.next_occupation();
         let state = table.states.get_mut(&seat)?;
+        state.occupation = occupation;
         state.channel_id = channel_id;
         state.joined_at = Instant::now();
         state.occupied_since = occupied_since;
@@ -1111,6 +1160,56 @@ impl VoiceRegistry {
         let table = self.table();
         let seat = table.seat_in(user_id, guild_id)?;
         table.states.get(&seat).copied()
+    }
+
+    pub fn people(&self) -> Vec<UserId> {
+        self.table()
+            .states
+            .iter()
+            .filter(|(_, state)| !state.bot)
+            .map(|(seat, _)| seat.user_id)
+            .collect()
+    }
+
+    pub fn sits_in(&self, user_id: UserId, channel_id: ChannelId) -> bool {
+        self.table().seat_at(user_id, channel_id).is_some()
+    }
+
+    pub fn occupying(&self, user_id: UserId, occupation: Occupation) -> Option<VoiceState> {
+        self.table().occupied_by(user_id, occupation).copied()
+    }
+
+    pub fn adopt_relay_session(
+        &self,
+        user_id: UserId,
+        occupation: Occupation,
+        session: &str,
+    ) -> Option<VoiceState> {
+        let mut table = self.table();
+        let current = *table.occupied_by(user_id, occupation)?;
+        let kept = table.relayed.entry(occupation).or_default();
+        if !kept.iter().any(|known| known == session) {
+            if kept.len() >= RELAY_SESSIONS_KEPT {
+                kept.pop_front();
+            }
+            kept.push_back(session.to_owned());
+        }
+        Some(current)
+    }
+
+    pub fn holds_relay_session(&self, occupation: Occupation, session: &str) -> bool {
+        self.table().relayed.get(&occupation).is_some_and(|kept| {
+            kept.iter()
+                .any(|known| constant_time_eq(known.as_bytes(), session.as_bytes()))
+        })
+    }
+
+    pub fn relay_sessions(&self) -> HashSet<String> {
+        self.table()
+            .relayed
+            .values()
+            .flat_map(|kept| kept.iter().cloned())
+            .collect()
     }
 
     pub fn mls_roster(&self, channel_id: ChannelId) -> Vec<(UserId, Instant)> {
@@ -1573,13 +1672,17 @@ pub fn mode_event(scope: &VoiceState, mode: VoiceMode) -> VoiceModeEvent {
 }
 
 pub fn moved(state: &AppState, user_id: UserId, previous: &VoiceState, target: VoiceTarget) {
+    if let Some(prolonged) = state.voice.occupying(user_id, previous.occupation) {
+        sync_sfu(state, user_id, &prolonged);
+        return;
+    }
+    end_occupation(state, user_id, previous);
     if previous.channel_id == target.channel_id() {
         return;
     }
     if !previous.reaches_audience_of(target) {
         announce_departure(state, user_id, previous);
     }
-    drop_sfu_session(state, user_id, previous.channel_id);
     if let Some(dm_id) = previous.dm_id() {
         calls::settle(state, dm_id);
     }
@@ -1609,53 +1712,48 @@ pub fn apply_suppression(state: &AppState, user_id: UserId, channel_id: ChannelI
     }
 }
 
-pub async fn refresh_suppression(state: &AppState, user_id: UserId) {
-    let Some(current) = state.voice.get(user_id) else {
-        return;
+pub fn apply_rights(
+    state: &AppState,
+    user_id: UserId,
+    seat: &VoiceState,
+    rights: &SeatRights,
+) -> bool {
+    let suppressed = rights
+        .speak_denied
+        .and_then(|denied| state.voice.set_suppressed(user_id, seat.channel_id, denied));
+    let moderated = seat
+        .guild_id
+        .and_then(|guild_id| state.voice.moderate(user_id, guild_id, rights.moderation))
+        .filter(|(_, changed)| *changed)
+        .map(|(updated, _)| updated);
+    let Some(updated) = moderated.or(suppressed) else {
+        return false;
     };
-    let Some(guild_id) = current.guild_id else {
-        return;
-    };
-    if current.bot {
-        return;
-    }
-    let kind = match rcord_db::repos::channels::get(&state.db.pool, current.channel_id).await {
-        Ok(Some(channel)) => channel.kind,
-        _ => return,
-    };
-    let granted =
-        match roles::channel_permissions(&state.db.pool, guild_id, current.channel_id, user_id)
-            .await
-        {
-            Ok(Some(granted)) => granted,
-            _ => return,
-        };
-    apply_suppression(
-        state,
-        user_id,
-        current.channel_id,
-        speech_denied(kind, granted),
-    );
+    announce(state, user_id, &updated);
+    sync_sfu(state, user_id, &updated);
+    true
+}
+
+async fn revoked(state: &AppState, session: SessionId, user_id: UserId) -> bool {
+    matches!(
+        rcord_db::repos::sessions::alive(&state.db.pool, session, user_id).await,
+        Ok(false)
+    )
 }
 
 pub async fn drop_revoked(state: &AppState, user_id: UserId) -> bool {
-    let Some(current) = state.voice.get(user_id) else {
-        return false;
-    };
-    let Some(session) = current.session else {
-        return false;
-    };
-    let alive = rcord_db::repos::sessions::alive(&state.db.pool, session, user_id)
-        .await
-        .unwrap_or(true);
-    if alive {
-        return false;
+    let mut freed = false;
+    if let Some(seat) = state.voice.get(user_id) {
+        if let Some(session) = seat.session {
+            freed = revoked(state, session, user_id).await && vacate(state, user_id, &seat);
+        }
     }
-    let latest = state
-        .voice
-        .get(user_id)
-        .is_some_and(|latest| latest.session == Some(session));
-    latest && leave(state, user_id)
+    for link in state.relay.links_of(user_id) {
+        if revoked(state, link.session, user_id).await {
+            state.relay.leave(link.channel_id, user_id, link.connection);
+        }
+    }
+    freed
 }
 
 pub fn sync_sfu(state: &AppState, user_id: UserId, current: &VoiceState) {
@@ -1718,7 +1816,18 @@ fn end_sfu_session(
     }
 }
 
+pub fn end_occupation(state: &AppState, user_id: UserId, previous: &VoiceState) {
+    if previous.bot {
+        return;
+    }
+    drop_sfu_session(state, user_id, previous.channel_id);
+    state.relay.release(user_id, |channel_id| {
+        state.voice.sits_in(user_id, channel_id)
+    });
+}
+
 fn depart(state: &AppState, user_id: UserId, previous: &VoiceState, announce: bool) {
+    end_occupation(state, user_id, previous);
     if announce {
         announce_departure(state, user_id, previous);
     } else {
@@ -1730,8 +1839,6 @@ fn depart(state: &AppState, user_id: UserId, previous: &VoiceState, announce: bo
     if announce && previous.on_stage() {
         crate::api::stage::announce_later(state, previous.channel_id);
     }
-
-    drop_sfu_session(state, user_id, previous.channel_id);
     if let Some(dm_id) = previous.dm_id() {
         calls::settle(state, dm_id);
     }
@@ -1739,8 +1846,8 @@ fn depart(state: &AppState, user_id: UserId, previous: &VoiceState, announce: bo
 
 pub fn dismiss(state: &AppState, evicted: &Evicted) {
     for (user_id, previous) in evicted {
+        end_occupation(state, *user_id, previous);
         announce_departure(state, *user_id, previous);
-        drop_sfu_session(state, *user_id, previous.channel_id);
     }
 }
 
@@ -1763,18 +1870,13 @@ pub fn leave_guild_member(state: &AppState, guild_id: GuildId, user_id: UserId) 
 }
 
 pub fn vacate(state: &AppState, user_id: UserId, seat: &VoiceState) -> bool {
-    let current = match seat.guild_id {
-        Some(guild_id) => state.voice.get_in(user_id, guild_id),
-        None => state.voice.get(user_id),
-    };
-    let unchanged = current.is_some_and(|current| {
-        current.channel_id == seat.channel_id && current.joined_at == seat.joined_at
-    });
-    unchanged
-        && match seat.guild_id {
-            Some(guild_id) => leave_guild_member(state, guild_id, user_id),
-            None => leave(state, user_id),
+    match state.voice.leave_occupation(user_id, seat.occupation) {
+        Some(previous) => {
+            depart(state, user_id, &previous, true);
+            true
         }
+        None => false,
+    }
 }
 
 pub fn close_channel(state: &AppState, channel_id: ChannelId) -> usize {
@@ -1888,6 +1990,9 @@ pub async fn sweep_orphans(state: AppState) {
         for user_id in orphaned {
             leave(&state, user_id);
         }
+        for user_id in state.voice.people() {
+            drop_revoked(&state, user_id).await;
+        }
         let silent = state.voice.idle_bots(
             Instant::now(),
             Duration::from_secs(rcord_proto::bot_voice::BOT_VOICE_TICKET_TTL_SECS),
@@ -1996,6 +2101,111 @@ mod tests {
         let moved = join(&registry, 2, STAGE);
         assert_eq!(moved.previous.map(|state| state.channel_id), Some(LOBBY));
         assert_eq!(moved.participants, [user(9)]);
+    }
+
+    #[test]
+    fn a_relay_session_belongs_to_one_occupation_and_ends_with_it() {
+        let registry = VoiceRegistry::default();
+        let seat = |id: u64| registry.get(user(id)).expect("a seat").occupation;
+        join(&registry, 1, LOBBY);
+        join(&registry, 2, LOBBY);
+        let first = seat(1);
+        assert_ne!(first, seat(2));
+        assert!(registry
+            .adopt_relay_session(user(1), first, "one")
+            .is_some());
+        assert!(registry
+            .adopt_relay_session(user(1), first, "one")
+            .is_some());
+        assert!(registry
+            .adopt_relay_session(user(2), first, "stolen")
+            .is_none());
+        assert!(registry.holds_relay_session(first, "one"));
+        assert!(!registry.holds_relay_session(first, "on"));
+        assert!(!registry.holds_relay_session(seat(2), "one"));
+
+        join(&registry, 1, LOBBY);
+        assert_eq!(seat(1), first, "the same device in the same room");
+        assert!(registry.holds_relay_session(first, "one"));
+
+        let other_device = Admission {
+            session: Some(SessionId::from_u64(77)),
+            ..FREE.into()
+        };
+        registry
+            .join(
+                user(1),
+                room(LOBBY),
+                other_device,
+                VoiceMode::Sfu,
+                None,
+                None,
+            )
+            .expect("the other device enters");
+        let second = seat(1);
+        assert_ne!(first, second);
+        assert!(registry.occupying(user(1), first).is_none());
+        assert!(!registry.holds_relay_session(first, "one"));
+        assert!(!registry.holds_relay_session(second, "one"));
+        assert!(registry
+            .adopt_relay_session(user(1), first, "late")
+            .is_none());
+        assert!(registry.relay_sessions().is_empty());
+
+        assert!(registry
+            .adopt_relay_session(user(1), second, "two")
+            .is_some());
+        registry.move_in(user(1), GUILD, STAGE).expect("a move");
+        assert_ne!(seat(1), second);
+        assert!(registry.relay_sessions().is_empty());
+        assert!(registry.leave_occupation(user(1), second).is_none());
+        let third = seat(1);
+        assert!(registry
+            .adopt_relay_session(user(1), third, "three")
+            .is_some());
+        assert_eq!(
+            registry.relay_sessions(),
+            HashSet::from(["three".to_owned()])
+        );
+        assert!(registry.leave_occupation(user(1), third).is_some());
+        assert!(registry.relay_sessions().is_empty());
+        assert!(!registry.sits_in(user(1), STAGE));
+        assert!(registry.sits_in(user(2), LOBBY));
+    }
+
+    #[test]
+    fn every_eviction_forgets_the_relay_sessions_of_the_seats_it_ends() {
+        let registry = VoiceRegistry::default();
+        for (id, channel_id) in [(1, LOBBY), (2, STAGE)] {
+            join(&registry, id, channel_id);
+            let seat = registry.get(user(id)).expect("a seat").occupation;
+            registry
+                .adopt_relay_session(user(id), seat, &format!("key-{id}"))
+                .expect("adopted");
+        }
+        assert_eq!(registry.relay_sessions().len(), 2);
+        registry.leave_channel(LOBBY);
+        assert_eq!(
+            registry.relay_sessions(),
+            HashSet::from(["key-2".to_owned()])
+        );
+        registry.leave_guild(GUILD);
+        assert!(registry.relay_sessions().is_empty());
+    }
+
+    #[test]
+    fn an_occupation_keeps_only_its_latest_relay_sessions() {
+        let registry = VoiceRegistry::default();
+        join(&registry, 1, LOBBY);
+        let seat = registry.get(user(1)).expect("a seat").occupation;
+        for index in 0..=RELAY_SESSIONS_KEPT {
+            registry
+                .adopt_relay_session(user(1), seat, &index.to_string())
+                .expect("adopted");
+        }
+        assert_eq!(registry.relay_sessions().len(), RELAY_SESSIONS_KEPT);
+        assert!(!registry.holds_relay_session(seat, "0"));
+        assert!(registry.holds_relay_session(seat, &RELAY_SESSIONS_KEPT.to_string()));
     }
 
     #[test]
@@ -2567,6 +2777,7 @@ mod tests {
     #[test]
     fn events_reach_the_guild_or_the_call_recipients() {
         let state = VoiceState {
+            occupation: Occupation(1),
             guild_id: Some(GUILD),
             channel_id: LOBBY,
             self_mute: true,

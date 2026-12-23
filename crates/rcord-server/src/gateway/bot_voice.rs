@@ -3,7 +3,7 @@ use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
 use crate::gateway::relay::{MemberFlags, Outbound, Sender};
-use crate::gateway::voice_state::{self, Admission, VoiceFlags, VoiceState};
+use crate::gateway::voice_state::{self, Admission, Occupation, VoiceFlags, VoiceState};
 use crate::sfu_link::SfuFeed;
 use crate::state::AppState;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -593,6 +593,7 @@ fn listeners(state: &AppState, channel_id: ChannelId) -> usize {
 
 struct Session {
     bot_user_id: UserId,
+    occupation: Occupation,
     channel_id: ChannelId,
     guild_id: GuildId,
     relay: u64,
@@ -604,6 +605,13 @@ struct Session {
 }
 
 impl Session {
+    fn seated(&self, state: &AppState) -> bool {
+        state
+            .voice
+            .occupying(self.bot_user_id, self.occupation)
+            .is_some()
+    }
+
     async fn route(&mut self, state: &AppState, current: &VoiceState, payload: &[u8], stamp: u64) {
         let sfu = state.voice.mode_of(self.channel_id) == Some(VoiceMode::Sfu);
         if !sfu {
@@ -625,6 +633,10 @@ impl Session {
                     self.feed_retry = Instant::now() + FEED_RETRY;
                 }
             }
+        }
+        if !self.seated(state) {
+            self.feed = None;
+            return;
         }
         if let Some(feed) = self.feed.as_mut() {
             if !feed.send(payload).await {
@@ -697,8 +709,9 @@ async fn verdict(state: &AppState, session: &Session, connection: u64) -> Verdic
         return Verdict::Close;
     }
     match state.voice.get_in(session.bot_user_id, session.guild_id) {
-        Some(current) if current.channel_id == session.channel_id => {}
-        Some(moved) => return Verdict::Move(moved),
+        Some(current) if current.occupation == session.occupation => {}
+        Some(moved) if moved.channel_id != session.channel_id => return Verdict::Move(moved),
+        Some(_) => return Verdict::Close,
         None => return Verdict::Close,
     }
     if !presence::is_connected(session.bot_user_id) {
@@ -759,8 +772,10 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
         frames_per_second: BOT_VOICE_FRAMES_PER_SECOND,
     };
     let now = Instant::now();
+    let occupation = current.occupation;
     let mut session = Session {
         bot_user_id,
+        occupation,
         channel_id,
         guild_id,
         relay,
@@ -794,9 +809,10 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
                             let Some(current) = state
                                 .voice
                                 .get_in(bot_user_id, guild_id)
-                                .filter(|current| current.channel_id == channel_id)
+                                .filter(|current| current.occupation == occupation)
                             else {
-                                break;
+                                recheck.reset_immediately();
+                                continue;
                             };
                             if !pacer.admit(bytes.len(), now) || !admissible_bot_packet(&bytes) {
                                 if !admissible_bot_packet(&bytes) {
@@ -828,6 +844,9 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
                     }
                 }
                 _ = tick.tick() => {
+                    if !session.seated(&state) {
+                        recheck.reset_immediately();
+                    }
                     let hold = Duration::from_millis(BOT_VOICE_SPEAKING_HOLD_MS);
                     if session.speaking && session.last_frame.is_none_or(|last| last.elapsed() > hold) {
                         session.hush(&state);

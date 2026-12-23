@@ -76,8 +76,16 @@ pub struct Sender<'a> {
     pub whisper: &'a [UserId],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RelayLink {
+    pub channel_id: ChannelId,
+    pub connection: u64,
+    pub session: SessionId,
+}
+
 struct Member {
     connection: u64,
+    session: Option<SessionId>,
     outbound: mpsc::Sender<Outbound>,
     control: mpsc::Sender<Outbound>,
     listens: bool,
@@ -194,6 +202,21 @@ impl Room {
         }
     }
 
+    fn expel(&mut self, user_id: UserId) {
+        self.members.remove(&user_id);
+        for member in self.members.values_mut() {
+            member.unreachable.remove(&user_id);
+            let lingering: Vec<RelayStream> = member
+                .watching
+                .iter()
+                .filter(|stream| stream.user_id == user_id)
+                .copied()
+                .collect();
+            member.stalled.extend(lingering);
+        }
+        self.announce();
+    }
+
     fn ask_keyframe(&mut self, sender: UserId, source: VideoSource) {
         let Some(member) = self.members.get_mut(&sender) else {
             return;
@@ -266,6 +289,7 @@ impl RelayHub {
             user_id,
             Member {
                 connection,
+                session: None,
                 outbound,
                 control,
                 listens,
@@ -299,22 +323,46 @@ impl RelayHub {
         {
             return;
         }
-        room.members.remove(&user_id);
+        room.expel(user_id);
         if room.members.is_empty() {
             rooms.remove(&channel_id);
-            return;
         }
-        for member in room.members.values_mut() {
-            member.unreachable.remove(&user_id);
-            let lingering: Vec<RelayStream> = member
-                .watching
-                .iter()
-                .filter(|stream| stream.user_id == user_id)
-                .copied()
-                .collect();
-            member.stalled.extend(lingering);
-        }
-        room.announce();
+    }
+
+    pub fn identify(
+        &self,
+        channel_id: ChannelId,
+        user_id: UserId,
+        connection: u64,
+        session: SessionId,
+    ) -> bool {
+        self.with_member(channel_id, user_id, connection, |member| {
+            member.session = Some(session);
+            false
+        })
+    }
+
+    pub fn links_of(&self, user_id: UserId) -> Vec<RelayLink> {
+        self.rooms()
+            .iter()
+            .filter_map(|(channel_id, room)| {
+                let member = room.members.get(&user_id)?;
+                Some(RelayLink {
+                    channel_id: *channel_id,
+                    connection: member.connection,
+                    session: member.session?,
+                })
+            })
+            .collect()
+    }
+
+    pub fn release(&self, user_id: UserId, seated: impl Fn(ChannelId) -> bool) {
+        self.rooms().retain(|channel_id, room| {
+            if room.members.contains_key(&user_id) && !seated(*channel_id) {
+                room.expel(user_id);
+            }
+            !room.members.is_empty()
+        });
     }
 
     fn with_member(
@@ -745,13 +793,6 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
         refuse(&mut socket, "not in a voice channel").await;
         return;
     };
-    if crate::api::voice::require_call_access(&state, &current, user_id)
-        .await
-        .is_err()
-    {
-        refuse(&mut socket, "forbidden").await;
-        return;
-    }
     let channel_id = current.channel_id;
     let relay_session = greeting.session;
     let (outbound, mut queue) = mpsc::channel(OUTBOUND_QUEUE);
@@ -763,6 +804,21 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
         MemberFlags::of(&current),
         state.voice.whisper_of(user_id),
     );
+    state
+        .relay
+        .identify(channel_id, user_id, connection, relay_session);
+    let place = VoiceState {
+        session: Some(relay_session),
+        ..current
+    };
+    let admitted = crate::api::voice::require_seat_rights(&state, user_id, &place)
+        .await
+        .is_ok();
+    if !admitted || !state.voice.sits_in(user_id, channel_id) {
+        state.relay.leave(channel_id, user_id, connection);
+        refuse(&mut socket, "forbidden").await;
+        return;
+    }
     if !greeting.webrtc || !greeting.unreachable.is_empty() {
         state.relay.set_status(
             channel_id,
@@ -1381,6 +1437,53 @@ mod tests {
         drain(&mut again);
         hub.leave(ROOM, ALICE, alice.connection);
         assert_eq!(hub.member_count(ROOM), 0);
+    }
+
+    #[test]
+    fn a_link_is_released_only_where_its_account_no_longer_sits() {
+        const ELSEWHERE: ChannelId = ChannelId::from_u64(77);
+        let hub = RelayHub::default();
+        let quiet = MemberFlags::default();
+        let session = SessionId::from_u64(5);
+        let mut alice = seat(&hub, ALICE, quiet);
+        let mut bob = seat(&hub, BOB, quiet);
+        let (outbound, mut second) = mpsc::channel(8);
+        let elsewhere = hub.join(
+            ELSEWHERE,
+            BOB,
+            (outbound.clone(), outbound),
+            quiet,
+            Arc::from(Vec::new()),
+        );
+        assert!(
+            hub.links_of(BOB).is_empty(),
+            "an unnamed link is not listed"
+        );
+        hub.identify(ROOM, BOB, bob.connection, session);
+        hub.identify(ROOM, BOB, bob.connection + 100, SessionId::from_u64(6));
+        assert_eq!(
+            hub.links_of(BOB),
+            [RelayLink {
+                channel_id: ROOM,
+                connection: bob.connection,
+                session,
+            }]
+        );
+        drain(&mut alice);
+        hub.release(BOB, |channel_id| channel_id == ROOM);
+        assert_eq!(hub.member_count(ROOM), 2);
+        assert_eq!(hub.member_count(ELSEWHERE), 0);
+        assert!(std::iter::from_fn(|| second.try_recv().ok()).count() > 0);
+        assert!(second.is_closed());
+        assert!(!hub.set_status(ELSEWHERE, BOB, elsewhere, false, Vec::new()));
+        hub.release(BOB, |_| false);
+        assert_eq!(hub.member_count(ROOM), 1);
+        drain(&mut bob);
+        assert!(bob.queue.is_closed());
+        let (controls, _) = drain(&mut alice);
+        assert_eq!(last_peers(&controls), Some((vec![ALICE], Vec::new())));
+        hub.release(ALICE, |_| true);
+        assert_eq!(hub.member_count(ROOM), 1);
     }
 
     fn screen_audio(stamp: u64) -> Vec<u8> {

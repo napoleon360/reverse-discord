@@ -9,7 +9,7 @@ use crate::gateway::bot_voice;
 use crate::gateway::calls;
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
-use crate::gateway::voice_state::{self, VoiceState};
+use crate::gateway::voice_state::{self, SeatRights, VoiceState};
 use crate::metrics;
 use crate::sfu_link::SfuError;
 use crate::state::AppState;
@@ -47,11 +47,11 @@ const PROBE_WINDOW: Duration = Duration::from_secs(60);
 const STATS_LIMIT: u32 = 45;
 const STATS_WINDOW: Duration = Duration::from_secs(60);
 
-async fn require_seat_rights(
+pub(crate) async fn require_seat_rights(
     state: &AppState,
     user_id: UserId,
     seat: &VoiceState,
-) -> AppResult<()> {
+) -> AppResult<SeatRights> {
     let pool = &state.db.pool;
     if let Some(session) = seat.session {
         if !sessions::alive(pool, session, user_id).await? {
@@ -63,18 +63,28 @@ async fn require_seat_rights(
         state
             .voice
             .retain_recipients(call.id, &dms::recipient_ids(&call));
-        return Ok(());
+        return Ok(SeatRights::default());
     };
     let channel = channels::get(pool, seat.channel_id)
         .await?
         .filter(|channel| channel.guild_id == guild_id)
         .ok_or(AppError::NotFound)?;
-    if seat.bot {
+    require_participation(state, guild_id, user_id).await?;
+    let moderation = voice::moderation(pool, guild_id, user_id)
+        .await?
+        .unwrap_or_default();
+    let speak_denied = if seat.bot {
         bot_voice::may_speak(state, guild_id, channel.id, user_id).await?;
+        None
     } else {
-        require_channel_permission(state, &channel, user_id, Permissions::CONNECT).await?;
-    }
-    require_participation(state, guild_id, user_id).await
+        let granted =
+            require_channel_permission(state, &channel, user_id, Permissions::CONNECT).await?;
+        Some(voice_state::speech_denied(channel.kind, granted))
+    };
+    Ok(SeatRights {
+        speak_denied,
+        moderation,
+    })
 }
 
 pub(crate) async fn confirm_seat(
@@ -82,11 +92,19 @@ pub(crate) async fn confirm_seat(
     user_id: UserId,
     seat: &VoiceState,
 ) -> AppResult<()> {
-    let confirmed = require_seat_rights(state, user_id, seat).await;
-    if confirmed.is_err() {
-        voice_state::vacate(state, user_id, seat);
+    loop {
+        match require_seat_rights(state, user_id, seat).await {
+            Ok(rights) => {
+                if !voice_state::apply_rights(state, user_id, seat, &rights) {
+                    return Ok(());
+                }
+            }
+            Err(error) => {
+                voice_state::vacate(state, user_id, seat);
+                return Err(error);
+            }
+        }
     }
-    confirmed
 }
 
 fn held_seat(state: &AppState, user: &AuthUser) -> Option<VoiceState> {
@@ -214,9 +232,6 @@ pub async fn join(
         return Err(AppError::VoiceChannelFull);
     };
     if let Some(previous) = joined.previous {
-        if previous.channel_id == target.channel_id() && !previous.held_by(user.session_id) {
-            voice_state::drop_sfu_session(&state, user.id, previous.channel_id);
-        }
         voice_state::moved(&state, user.id, &previous, target);
     }
     if let Some(seat) = state
@@ -626,6 +641,10 @@ pub async fn sfu_stats(
     }
 }
 
+fn left_before_the_answer() -> AppError {
+    AppError::BadRequest("the voice channel was left before the SFU answered".into())
+}
+
 pub async fn sfu_offer(
     State(state): State<AppState>,
     user: AuthUser,
@@ -653,6 +672,13 @@ pub async fn sfu_offer(
         }
     }
     state.throttle(&format!("voice-sfu:{}", user.id), OFFER_LIMIT, OFFER_WINDOW)?;
+    if let Some(session) = body.session.as_deref() {
+        if !state.voice.holds_relay_session(current.occupation, session) {
+            return Err(AppError::BadRequest(
+                "the SFU refused the offer: invalid_session".into(),
+            ));
+        }
+    }
     let subscriptions: Vec<_> = body
         .subscriptions
         .into_iter()
@@ -694,12 +720,12 @@ pub async fn sfu_offer(
     match state.sfu.request(&command).await {
         Ok(SfuReply::Answer { session, sdp }) => {
             let Some(latest) =
-                held_seat(&state, &user).filter(|latest| latest.channel_id == current.channel_id)
+                state
+                    .voice
+                    .adopt_relay_session(user.id, current.occupation, &session)
             else {
                 voice_state::refuse_sfu_session(&state, user.id, current.channel_id, session);
-                return Err(AppError::BadRequest(
-                    "the voice channel was left before the SFU answered".into(),
-                ));
+                return Err(left_before_the_answer());
             };
             voice_state::sync_sfu(&state, user.id, &latest);
             let (limits, codecs) = flush_codec_notices(&state, Some(user.id)).await;
@@ -709,6 +735,11 @@ pub async fn sfu_offer(
                 limits,
                 codecs,
             }))
+        }
+        Ok(SfuReply::Done { applied: true })
+            if state.voice.occupying(user.id, current.occupation).is_none() =>
+        {
+            Err(left_before_the_answer())
         }
         Ok(SfuReply::Done { applied: true }) => {
             let (limits, codecs) = flush_codec_notices(&state, Some(user.id)).await;
@@ -949,13 +980,12 @@ pub async fn moderate(
     } else if let Some(destination) = destination {
         if let Some((before, after)) = state.voice.move_in(target, guild_id, destination) {
             if before.channel_id != after.channel_id {
-                voice_state::drop_sfu_session(&state, target, before.channel_id);
+                voice_state::end_occupation(&state, target, &before);
                 voice_state::announce_state(&state, target, &after);
                 voice_state::greet_whispers(&state, target);
                 if let Err(error) = confirm_seat(&state, target, &after).await {
                     tracing::debug!(%error, user = %target, channel = %after.channel_id, "a moved member lost the right to stay");
                 }
-                voice_state::refresh_suppression(&state, target).await;
             } else if !announced {
                 voice_state::announce_state(&state, target, &after);
                 voice_state::sync_sfu(&state, target, &after);

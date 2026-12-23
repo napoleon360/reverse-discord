@@ -370,6 +370,7 @@ pub async fn reset_token(
     applications::replace_token(&state.db.pool, record.id, &sessions::token_hash(&token)).await?;
     state.interactions.forget_application(record.id);
     state.bot_voice.revoke(record.bot_user_id);
+    crate::gateway::voice_state::leave(&state, record.bot_user_id);
     announce_revocation(&state, record.bot_user_id);
     Ok(Json(BotTokenReset {
         application_id: record.id,

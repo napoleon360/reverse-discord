@@ -11,9 +11,9 @@ use rcord_proto::bot_voice::BOT_VOICE_PACKET_MAX_BYTES;
 use rcord_proto::ids::{ChannelId, UserId};
 use rcord_proto::voice::{
     SfuCodecNotice, SfuCodecs, SfuCommand, SfuLimits, SfuParticipantStatus, SfuPublication,
-    SfuPublishStatus, SfuReply, SfuRoomStatus, SfuSubscription, SfuWatchStatus, StreamQuality,
-    TrackKind, VideoCodec, VideoSource, SFU_MID_MAX_BYTES, SFU_PUBLICATIONS_MAX, SFU_SDP_MAX_BYTES,
-    SFU_SUBSCRIPTIONS_MAX,
+    SfuPublishStatus, SfuReply, SfuRoomStatus, SfuSession, SfuSubscription, SfuWatchStatus,
+    StreamQuality, TrackKind, VideoCodec, VideoSource, SFU_MID_MAX_BYTES, SFU_PUBLICATIONS_MAX,
+    SFU_SDP_MAX_BYTES, SFU_SESSIONS_LISTED_MAX, SFU_SUBSCRIPTIONS_MAX,
 };
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -1075,6 +1075,23 @@ impl Engine {
         listed
     }
 
+    pub fn sessions(&self) -> Vec<SfuSession> {
+        let mut open: Vec<(Slot, &Participant)> = self
+            .participants
+            .iter()
+            .map(|(slot, participant)| (*slot, participant))
+            .collect();
+        open.sort_unstable_by_key(|(slot, _)| *slot);
+        open.into_iter()
+            .take(SFU_SESSIONS_LISTED_MAX)
+            .map(|(_, participant)| SfuSession {
+                user_id: participant.user_id,
+                channel_id: participant.channel_id,
+                session: participant.session.as_str().to_owned(),
+            })
+            .collect()
+    }
+
     pub fn rooms_status(&self) -> Vec<SfuRoomStatus> {
         let mut channels: Vec<ChannelId> = self.rooms.keys().copied().collect();
         channels.sort_unstable();
@@ -1218,6 +1235,9 @@ impl Engine {
             SfuCommand::Status => SfuReply::Status {
                 participants: self.status(),
                 rooms: self.rooms_status(),
+            },
+            SfuCommand::Sessions => SfuReply::Sessions {
+                sessions: self.sessions(),
             },
             SfuCommand::Inspect {
                 user_id,
@@ -2915,6 +2935,40 @@ mod tests {
             SfuReply::Done { applied: true }
         );
         assert_eq!(harness.engine.room_size(LOBBY), 1);
+    }
+
+    #[test]
+    fn the_open_sessions_are_listed_with_their_owner_their_room_and_their_key() {
+        let mut harness = room(2);
+        let staged = harness.join(user(3), STAGE).expect("joins the other room");
+        let listed = |harness: &mut Harness| match harness.execute(SfuCommand::Sessions) {
+            SfuReply::Sessions { sessions } => sessions,
+            other => panic!("expected the open sessions, got {other:?}"),
+        };
+        let open = |harness: &Harness, index: usize, id: u64, channel_id| SfuSession {
+            user_id: user(id),
+            channel_id,
+            session: harness.session(index).expect("a session").to_owned(),
+        };
+        let first = open(&harness, 0, 1, LOBBY);
+        let second = open(&harness, 1, 2, LOBBY);
+        let third = open(&harness, staged, 3, STAGE);
+        assert_eq!(
+            listed(&mut harness),
+            [first.clone(), second.clone(), third.clone()]
+        );
+        let again = harness.join(user(1), LOBBY).expect("a new session");
+        let replaced = open(&harness, again, 1, LOBBY);
+        assert_ne!(first.session, replaced.session);
+        assert_eq!(
+            harness.execute(SfuCommand::Disconnect {
+                user_id: user(2),
+                channel_id: Some(LOBBY),
+                session: Some(second.session),
+            }),
+            SfuReply::Done { applied: true }
+        );
+        assert_eq!(listed(&mut harness), [third, replaced]);
     }
 
     #[test]

@@ -54,6 +54,7 @@ mod e2e_j59a_chunked_uploads;
 mod e2e_j59b_ratchet_devices;
 mod e2e_j60_voice_status;
 mod e2e_j61a_adaptive_simulcast;
+mod e2e_j61a_occupations;
 mod e2e_j61a_relay_departures;
 mod e2e_j62a_voice_mls;
 mod e2e_messaging;
