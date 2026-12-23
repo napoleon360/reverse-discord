@@ -60,6 +60,7 @@ pub struct SfuConfig {
 
 pub const LAYER_CAP_KBPS: std::ops::RangeInclusive<u32> = 100..=50_000;
 pub const EGRESS_CAP_KBPS: std::ops::RangeInclusive<u32> = 500..=10_000_000;
+pub const EGRESS_CAP_WARNING: &str = "RCORD_VOICE_EGRESS_MAX_KBPS is set: sharing the outgoing video rate between viewers is experimental and not recommended, because it has known defects: the quality some viewers receive can drop for no visible reason. Leave it empty or set it to 0 to turn this sharing off";
 
 fn cap(
     name: &str,
@@ -169,6 +170,9 @@ pub async fn run(config: SfuConfig) -> anyhow::Result<()> {
     let listener = TcpListener::bind(config.control_bind).await?;
     if config.secret.is_empty() {
         warn!("RCORD_VOICE_TOKEN_SECRET is not set: every control request and voice offer is rejected");
+    }
+    if config.limits.egress_kbps.is_some() {
+        warn!("{EGRESS_CAP_WARNING}");
     }
     info!(
         media = %config.bind,

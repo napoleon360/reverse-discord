@@ -828,6 +828,9 @@ impl Engine {
             layer_kbps: limits.layer_kbps.filter(|kbps| *kbps > 0),
             egress_kbps: limits.egress_kbps.filter(|kbps| *kbps > 0),
         };
+        if self.limits.egress_kbps.is_none() {
+            self.forget_budget();
+        }
         let channels: Vec<ChannelId> = self.rooms.keys().copied().collect();
         for channel_id in channels {
             self.recompute(channel_id);
@@ -1744,7 +1747,20 @@ impl Engine {
         }
     }
 
+    fn forget_budget(&mut self) {
+        self.budget_at = None;
+        for participant in self.participants.values_mut() {
+            participant.budget_kbps = None;
+            for outbound in &mut participant.outbound {
+                outbound.counted = false;
+            }
+        }
+    }
+
     fn share_budget(&mut self) {
+        let Some(total) = self.limits.egress_kbps else {
+            return;
+        };
         let now = self.clock;
         self.budget_at = Some(now);
         for outbound in self
@@ -1754,38 +1770,35 @@ impl Engine {
         {
             outbound.counted = outbound.relayed(now);
         }
-        let budget = self.limits.egress_kbps.map(|total| {
-            let participants = &self.participants;
-            let by_user = &self.by_user;
-            let mut demands: Vec<u32> = participants
-                .values()
-                .flat_map(|viewer| {
-                    viewer.outbound.iter().filter_map(move |outbound| {
-                        let source = outbound
-                            .source
-                            .filter(|_| outbound.is_video() && outbound.counted)?;
-                        let publisher = participants.get(by_user.get(&outbound.user_id)?)?;
-                        if publisher.channel_id != viewer.channel_id
-                            || !publisher.flags.allows(source)
-                        {
-                            return None;
-                        }
-                        let publication = publisher
-                            .publications
-                            .iter()
-                            .find(|publication| publication.carries_video(source))?;
-                        let layer = choose_layer(
-                            requested_layer(outbound.quality).unwrap_or(Layer::High),
-                            publication.available(now),
-                        )?;
-                        Some(publication.feeds[layer.index()].sent_kbps(now))
-                    })
+        let participants = &self.participants;
+        let by_user = &self.by_user;
+        let mut demands: Vec<u32> = participants
+            .values()
+            .flat_map(|viewer| {
+                viewer.outbound.iter().filter_map(move |outbound| {
+                    let source = outbound
+                        .source
+                        .filter(|_| outbound.is_video() && outbound.counted)?;
+                    let publisher = participants.get(by_user.get(&outbound.user_id)?)?;
+                    if publisher.channel_id != viewer.channel_id || !publisher.flags.allows(source)
+                    {
+                        return None;
+                    }
+                    let publication = publisher
+                        .publications
+                        .iter()
+                        .find(|publication| publication.carries_video(source))?;
+                    let layer = choose_layer(
+                        requested_layer(outbound.quality).unwrap_or(Layer::High),
+                        publication.available(now),
+                    )?;
+                    Some(publication.feeds[layer.index()].sent_kbps(now))
                 })
-                .collect();
-            water_level(total, &mut demands)
-        });
+            })
+            .collect();
+        let budget = water_level(total, &mut demands);
         for participant in self.participants.values_mut() {
-            participant.budget_kbps = budget;
+            participant.budget_kbps = Some(budget);
         }
     }
 
@@ -4361,7 +4374,7 @@ mod tests {
     }
 
     #[test]
-    fn accomplices_lighting_videos_they_barely_send_leave_the_egress_level_alone() {
+    fn videos_barely_sent_leave_the_egress_level_alone() {
         let mut harness = room(4);
         harness.set_flags(0, SHARING);
         harness
@@ -4428,17 +4441,47 @@ mod tests {
             .and_then(|status| status.budget_kbps)
     }
 
-    fn capped_room(size: u64, egress_kbps: u32) -> Harness {
+    fn sharing_room(size: u64) -> Harness {
         let mut harness = room(size);
         harness.set_flags(0, SHARING);
         harness
             .publish(0, VideoSource::Screen, &SIMULCAST)
             .expect("alice publishes three layers");
+        harness
+    }
+
+    fn capped_room(size: u64, egress_kbps: u32) -> Harness {
+        let mut harness = sharing_room(size);
         harness.engine.set_limits(SfuLimits {
             layer_kbps: None,
             egress_kbps: Some(egress_kbps),
         });
         harness
+    }
+
+    fn offer_without_connecting(harness: &mut Harness, id: u8) {
+        let local = SocketAddr::from(([10, 0, 9, id], 40_000));
+        let mut ghost = SfuClient::new(user(u64::from(id)), local, harness.now());
+        ghost.watch(user(1), VideoSource::Screen, StreamQuality::High);
+        let (sdp, subscriptions) = ghost.offer(&[user(1)]).expect("an offer");
+        let token = harness.token(user(u64::from(id)), LOBBY, 100 + u32::from(id));
+        let reply = harness.execute(SfuCommand::Offer {
+            user_id: user(u64::from(id)),
+            channel_id: LOBBY,
+            token: Some(token),
+            session: None,
+            sdp,
+            subscriptions,
+            publications: Vec::new(),
+            mute: false,
+            deaf: false,
+            stream: false,
+            video: false,
+            whisper_targets: Vec::new(),
+            silenced: false,
+            codecs: None,
+        });
+        assert!(matches!(reply, SfuReply::Answer { .. }), "{reply:?}");
     }
 
     #[test]
@@ -4450,28 +4493,7 @@ mod tests {
         }
         assert_eq!(egress_level(&harness), Some(1_000));
         for id in 10..14u8 {
-            let local = SocketAddr::from(([10, 0, 9, id], 40_000));
-            let mut ghost = SfuClient::new(user(u64::from(id)), local, harness.now());
-            ghost.watch(user(1), VideoSource::Screen, StreamQuality::High);
-            let (sdp, subscriptions) = ghost.offer(&[user(1)]).expect("an offer");
-            let token = harness.token(user(u64::from(id)), LOBBY, 100 + u32::from(id));
-            let reply = harness.execute(SfuCommand::Offer {
-                user_id: user(u64::from(id)),
-                channel_id: LOBBY,
-                token: Some(token),
-                session: None,
-                sdp,
-                subscriptions,
-                publications: Vec::new(),
-                mute: false,
-                deaf: false,
-                stream: false,
-                video: false,
-                whisper_targets: Vec::new(),
-                silenced: false,
-                codecs: None,
-            });
-            assert!(matches!(reply, SfuReply::Answer { .. }), "{reply:?}");
+            offer_without_connecting(&mut harness, id);
         }
         for round in 0..40u32 {
             harness.show(0, VideoSource::Screen, &layers(&heavy(round % 15 == 0)));
@@ -4641,6 +4663,393 @@ mod tests {
             level.is_some_and(|kbps| kbps > 540 && kbps < 660),
             "{level:?} for {rates:?}: the data saver viewer counts the low layer it is sent, neither the nominal {LOW_KBPS} kbit/s nor the high layer"
         );
+    }
+
+    const ON_HIGH: (Option<Layer>, Option<Layer>) = (Some(Layer::High), Some(Layer::High));
+    const CLIMB_DEADLINE: Duration = Duration::from_secs(12);
+    const SETTLED: Duration = Duration::from_secs(10);
+
+    fn bob_receives(harness: &Harness) -> (Option<Layer>, Option<Layer>) {
+        let watch = &watch_status(harness, 2)[0];
+        (watch.layer, watch.target)
+    }
+
+    fn shares_nothing(harness: &Harness) -> bool {
+        harness.engine.budget_at.is_none()
+            && harness.engine.participants.values().all(|participant| {
+                participant.budget_kbps.is_none()
+                    && participant
+                        .outbound
+                        .iter()
+                        .all(|outbound| !outbound.counted)
+            })
+    }
+
+    fn bob_settles_on_high(harness: &mut Harness, mut others: impl FnMut(&mut Harness, bool)) {
+        harness.watch(1, user(1), VideoSource::Screen, StreamQuality::Auto);
+        let started = harness.now();
+        let mut reached = None;
+        for round in 0u32.. {
+            let key = round % 15 == 0;
+            harness.show(0, VideoSource::Screen, &layers(&heavy(key)));
+            others(harness, key);
+            let elapsed = harness.now().saturating_duration_since(started);
+            match reached {
+                None if bob_receives(harness) == ON_HIGH => reached = Some(elapsed),
+                None => assert!(
+                    elapsed < CLIMB_DEADLINE,
+                    "bob never climbs to high: {:?}",
+                    bob_receives(harness)
+                ),
+                Some(at) if elapsed >= at + SETTLED => return,
+                Some(_) => {}
+            }
+        }
+    }
+
+    fn bob_stays_on_high(
+        harness: &mut Harness,
+        rounds: u32,
+        mut others: impl FnMut(&mut Harness, bool),
+    ) {
+        let before = harness
+            .client(1)
+            .video_frames_from(user(1), VideoSource::Screen);
+        for round in 0..rounds {
+            let key = round % 15 == 0;
+            harness.show(0, VideoSource::Screen, &layers(&heavy(key)));
+            others(harness, key);
+            assert_eq!(bob_receives(harness), ON_HIGH, "round {round} of {rounds}");
+        }
+        let received = harness
+            .client(1)
+            .video_frames_from(user(1), VideoSource::Screen)
+            - before;
+        assert!(
+            received >= u64::from(rounds) * 9 / 10,
+            "{received} images received out of {rounds}"
+        );
+        assert_eq!(last_tag(harness, 1, 1, VideoSource::Screen), Some(b'H'));
+    }
+
+    #[test]
+    fn an_absent_empty_or_zero_egress_cap_computes_no_level_and_counts_no_subscription() {
+        let mut harness = capped_room(3, 1_000);
+        harness.watch(1, user(1), VideoSource::Screen, StreamQuality::High);
+        for value in [None, Some(""), Some("  "), Some("0")] {
+            harness.engine.set_limits(SfuLimits {
+                layer_kbps: None,
+                egress_kbps: Some(1_000),
+            });
+            for round in 0..40u32 {
+                harness.show(0, VideoSource::Screen, &layers(&heavy(round % 15 == 0)));
+            }
+            assert_eq!(egress_level(&harness), Some(1_000));
+            assert!(!shares_nothing(&harness));
+
+            let limits = crate::sfu::parse_limits(None, value).expect("no cap is a valid choice");
+            harness.engine.set_limits(limits);
+            assert!(
+                shares_nothing(&harness),
+                "{value:?}: the last level is dropped"
+            );
+            harness.watch(2, user(1), VideoSource::Screen, StreamQuality::High);
+            assert!(
+                shares_nothing(&harness),
+                "{value:?}: a change of the room computes nothing"
+            );
+            let before = watched(&harness, 1, VideoSource::Screen)[2];
+            harness.show(0, VideoSource::Screen, &layers(&heavy(true)));
+            assert_eq!(watched(&harness, 1, VideoSource::Screen)[2], before + 1);
+            assert_eq!(
+                last_tag(&harness, 2, 1, VideoSource::Screen),
+                Some(b'H'),
+                "{value:?}: a new viewer gets the layer it asks for from the first image"
+            );
+            for round in 1..40u32 {
+                harness.show(0, VideoSource::Screen, &layers(&heavy(round % 15 == 0)));
+                assert!(shares_nothing(&harness), "{value:?}: round {round}");
+            }
+            for viewer in [2, 3] {
+                assert_eq!(watch_status(&harness, viewer)[0].layer, Some(Layer::High));
+            }
+            harness.unwatch(2, user(1), VideoSource::Screen);
+        }
+    }
+
+    #[test]
+    fn without_an_egress_cap_a_viewer_gets_its_layer_back_as_soon_as_a_long_pause_ends() {
+        for quality in [StreamQuality::Auto, StreamQuality::High] {
+            let mut harness = sharing_room(2);
+            bob_settles_on_high(&mut harness, |_, _| {});
+            harness.watch(1, user(1), VideoSource::Screen, quality);
+            bob_stays_on_high(&mut harness, 30, |_, _| {});
+            let before = watch_status(&harness, 2)[0].frames;
+            let paused = harness.now();
+            for _ in 0..30 {
+                harness.advance(Duration::from_millis(100));
+            }
+            assert!(harness.now().saturating_duration_since(paused) > FEED_TIMEOUT);
+            assert_eq!(watch_status(&harness, 2)[0].frames, before);
+            assert!(publishing_of(&harness, 1).layers.is_empty());
+
+            harness.show(0, VideoSource::Screen, &layers(&heavy(true)));
+            assert_eq!(
+                bob_receives(&harness),
+                ON_HIGH,
+                "{quality:?}: the first image after the pause brings the layer back"
+            );
+            bob_stays_on_high(&mut harness, 120, |_, _| {});
+            assert!(shares_nothing(&harness));
+        }
+    }
+
+    #[test]
+    fn without_an_egress_cap_the_layer_of_a_viewer_ignores_what_other_members_share_and_watch() {
+        for channel in [LOBBY, STAGE] {
+            let mut harness = Harness::new(SECRET, Instant::now(), WALL_MS);
+            for (id, place) in [
+                (1, LOBBY),
+                (2, LOBBY),
+                (3, channel),
+                (4, channel),
+                (5, channel),
+            ] {
+                harness.join(user(id), place).expect("joins");
+            }
+            for index in 0..harness.len() {
+                harness.renegotiate(index).expect("subscribes to everyone");
+            }
+            assert!(harness.connect(Duration::from_secs(10)));
+            for index in [0usize, 2, 3, 4] {
+                harness.set_flags(index, SHARING);
+                harness
+                    .publish(index, VideoSource::Screen, &SIMULCAST)
+                    .expect("a screen in three layers");
+            }
+            let others = |harness: &mut Harness, key: bool| {
+                for index in 2..5 {
+                    harness.show(index, VideoSource::Screen, &layers(&heavy(key)));
+                }
+            };
+            bob_settles_on_high(&mut harness, others);
+            for (viewer, watched) in [(2, 4), (2, 5), (3, 3), (3, 5), (4, 3), (4, 4)] {
+                harness.watch(
+                    viewer,
+                    user(watched),
+                    VideoSource::Screen,
+                    StreamQuality::High,
+                );
+            }
+            bob_stays_on_high(&mut harness, 120, others);
+            for viewer in 3..=5 {
+                let watching = watch_status(&harness, viewer);
+                assert_eq!(watching.len(), 2);
+                assert!(
+                    watching.iter().all(|watch| watch.frames > 0),
+                    "{watching:?}"
+                );
+            }
+            assert!(shares_nothing(&harness));
+        }
+    }
+
+    #[test]
+    fn without_an_egress_cap_the_layer_of_a_viewer_ignores_the_offers_of_absent_members() {
+        let mut harness = sharing_room(2);
+        bob_settles_on_high(&mut harness, |_, _| {});
+        for id in 10..18u8 {
+            offer_without_connecting(&mut harness, id);
+        }
+        bob_stays_on_high(&mut harness, 200, |_, _| {});
+        let absent: Vec<SfuParticipantStatus> = harness
+            .engine
+            .status()
+            .into_iter()
+            .filter(|status| !status.connected)
+            .collect();
+        assert_eq!(absent.len(), 8);
+        assert!(absent
+            .iter()
+            .all(|status| status.watching.len() == 1 && status.watching[0].frames == 0));
+        assert!(shares_nothing(&harness));
+    }
+
+    #[test]
+    fn without_an_egress_cap_the_layer_of_a_viewer_ignores_the_other_streams_of_the_room() {
+        let mut harness = sharing_room(5);
+        harness.set_flags(2, SHARING);
+        harness
+            .publish(2, VideoSource::Screen, &SIMULCAST)
+            .expect("carol publishes three layers");
+        let carol = |shown: usize| {
+            move |harness: &mut Harness, key: bool| {
+                let [low, mid, _] = heavy(key);
+                let [_, _, high] = heavy(false);
+                let frames = [low, mid, high];
+                harness.show(2, VideoSource::Screen, &layers(&frames)[..shown]);
+            }
+        };
+        bob_settles_on_high(&mut harness, carol(2));
+        for viewer in [3, 4] {
+            harness.watch(viewer, user(3), VideoSource::Screen, StreamQuality::High);
+        }
+        bob_stays_on_high(&mut harness, 30, carol(2));
+        bob_stays_on_high(&mut harness, 200, carol(3));
+        for viewer in [4, 5] {
+            let watch = &watch_status(&harness, viewer)[0];
+            assert!(watch.frames > 0, "{watch:?}");
+            assert_eq!(watch.target, Some(Layer::High));
+            assert_ne!(watch.layer, Some(Layer::High), "{watch:?}");
+        }
+        assert!(shares_nothing(&harness));
+    }
+
+    #[test]
+    fn without_an_egress_cap_the_layer_of_a_viewer_ignores_the_links_of_the_other_viewers() {
+        let mut harness = sharing_room(4);
+        bob_settles_on_high(&mut harness, |_, _| {});
+        for (viewer, quality) in [(2, StreamQuality::Auto), (3, StreamQuality::High)] {
+            harness.degrade_towards(viewer, 2);
+            harness.watch(viewer, user(1), VideoSource::Screen, quality);
+        }
+        let mut worst = 0;
+        bob_stays_on_high(&mut harness, 300, |harness, _| {
+            for status in &harness.engine.status()[2..] {
+                worst = worst.max(status.loss_permille.unwrap_or_default());
+            }
+        });
+        assert!(
+            worst >= crate::simulcast::CONGESTED_LOSS_PERMILLE,
+            "{worst}"
+        );
+        assert_eq!(watch_status(&harness, 3)[0].layer, Some(Layer::Low));
+        assert_eq!(watch_status(&harness, 4)[0].layer, Some(Layer::High));
+        assert!(
+            harness.engine.status()[1]
+                .loss_permille
+                .is_some_and(|loss| loss < crate::simulcast::HEALTHY_LOSS_PERMILLE),
+            "the link of bob is clean"
+        );
+        assert!(shares_nothing(&harness));
+    }
+
+    fn h264(key: bool) -> [Vec<u8>; 3] {
+        [(b'L', 200), (b'M', 1_000), (b'H', 3_200)].map(|(tag, size)| {
+            let mut frame = Vec::new();
+            if key {
+                frame.extend_from_slice(&[0, 0, 0, 1, 0x67, 0x42, 0xe0, 0x1f, 0x11]);
+                frame.extend_from_slice(&[0, 0, 0, 1, 0x68, 0xce, 0x11, 0x22]);
+                frame.extend_from_slice(&[0, 0, 0, 1, 0x65]);
+            } else {
+                frame.extend_from_slice(&[0, 0, 0, 1, 0x41]);
+            }
+            frame.resize(size, tag);
+            frame
+        })
+    }
+
+    #[test]
+    fn without_an_egress_cap_the_layer_of_a_viewer_ignores_the_codecs_of_the_other_viewers() {
+        const SWEEP_ROUNDS: u32 = 450;
+        const UPGRADES_APART: Duration = Duration::from_secs(30);
+        let mut harness = Harness::new(SECRET, Instant::now(), WALL_MS);
+        let both = SfuCodecs {
+            send: vec![VideoCodec::H264, VideoCodec::Vp8],
+            receive: vec![VideoCodec::H264, VideoCodec::Vp8],
+        };
+        let only_vp8 = SfuCodecs {
+            send: vec![VideoCodec::Vp8],
+            receive: vec![VideoCodec::Vp8],
+        };
+        for (id, codecs) in [(1, both.clone()), (2, both), (3, only_vp8)] {
+            harness
+                .join_with(user(id), LOBBY, Some(codecs))
+                .expect("joins");
+        }
+        for index in 0..harness.len() {
+            harness.renegotiate(index).expect("subscribes to everyone");
+        }
+        assert!(harness.connect(Duration::from_secs(10)));
+        harness.set_flags(0, SHARING);
+        harness
+            .publish(0, VideoSource::Screen, &SIMULCAST)
+            .expect("alice publishes three layers");
+        harness.watch(1, user(1), VideoSource::Screen, StreamQuality::Auto);
+        harness.engine.take_codec_notices();
+
+        let mut current = VideoCodec::H264;
+        let mut reached = None;
+        let mut upgrades: Vec<Instant> = Vec::new();
+        let mut changes = 0usize;
+        let mut received = 0u64;
+        let mut round = 0u32;
+        while reached.is_none_or(|at| round < at + 1_300) {
+            if let Some(at) = reached {
+                let phase = (round - at) % 60;
+                if phase == 0 {
+                    harness.watch(2, user(1), VideoSource::Screen, StreamQuality::Auto);
+                } else if phase == 30 {
+                    harness.unwatch(2, user(1), VideoSource::Screen);
+                }
+            }
+            if round.is_multiple_of(SWEEP_ROUNDS) {
+                let swept = harness.execute(SfuCommand::Codecs);
+                assert!(matches!(&swept, SfuReply::Codecs { .. }), "{swept:?}");
+                if let SfuReply::Codecs { notices, .. } = swept {
+                    harness.engine.codec_notices.extend(notices);
+                }
+            }
+            let mut key = round.is_multiple_of(15);
+            for notice in harness.engine.take_codec_notices() {
+                assert_eq!(notice.user_id, user(1));
+                assert_ne!(notice.codec, current);
+                if notice.codec == VideoCodec::H264 {
+                    upgrades.push(harness.now());
+                }
+                current = notice.codec;
+                harness.set_send_codec(0, current);
+                changes += 1;
+                key = true;
+            }
+            let frames = if current == VideoCodec::H264 {
+                h264(key)
+            } else {
+                heavy(key)
+            };
+            harness.show(0, VideoSource::Screen, &layers(&frames));
+            match reached {
+                Some(at) => assert_eq!(
+                    bob_receives(&harness),
+                    ON_HIGH,
+                    "round {} after {changes} codec changes",
+                    round - at
+                ),
+                None if bob_receives(&harness) == ON_HIGH => {
+                    reached = Some(round + 1);
+                    received = harness
+                        .client(1)
+                        .video_frames_from(user(1), VideoSource::Screen);
+                }
+                None => assert!(round < 400, "bob never climbs to high"),
+            }
+            round += 1;
+        }
+        let received = harness
+            .client(1)
+            .video_frames_from(user(1), VideoSource::Screen)
+            - received;
+        assert!(received >= 1_300 * 9 / 10, "{received} images received");
+        assert_eq!(tail_tag(&harness, 1, 1, VideoSource::Screen), Some(b'H'));
+        assert!(shares_nothing(&harness));
+        assert!(changes >= 4, "{changes}: the stream really changed codec");
+        assert!(upgrades.len() >= 2, "{upgrades:?}");
+        for pair in upgrades.windows(2) {
+            assert!(
+                pair[1].saturating_duration_since(pair[0]) >= UPGRADES_APART,
+                "{upgrades:?}"
+            );
+        }
     }
 
     #[test]
