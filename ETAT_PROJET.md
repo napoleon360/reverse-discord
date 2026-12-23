@@ -3455,7 +3455,7 @@ Contrôles de l’audit 2 R3, le 23 décembre 2026, sur l’arbre de `91a8822` (
 | Preuves rouges | 17 sur 17 ; les 52 de l’audit 1 rejouées, 52 rouges | mutations remises ; celles de l’audit 1 sur `4d99fc3` |
 | Curseurs éteints : sons, mini-jeux, atténuation ; six thèmes à 1 440×900, sombre et clair à 390×844 | 40 sur 40 | libellé et valeur éteints entre 8,14 et 9,78:1 ; piste et bouton à 0,45 d’opacité ; axe 0, console 0, CSP 0 |
 | Aperçu d’un rôle : neuf noms (vide, 100 caractères, droite à gauche, renversement, invisibles), pastilles au clavier ; sombre et clair, 1 440×900 et 390×844 | 56 sur 56 | pastilles de 44 px à 390 px, choisies au clavier sans décalage ; axe 0, console 0, CSP 0 |
-| Couleurs lues par `tests/support/themes.ts` contre celles de Chrome, six thèmes | 12 sur 12 | huit jetons par thème |
+| Couleurs lues par `tests/support/themes.ts` contre celles de Chrome, six thèmes | 6 sur 6 | huit jetons par thème ; console 0, CSP 0 |
 | Révocation d’un plugin, un et deux onglets simulés (sondes `node`) | 11 cas, sur `4d99fc3` et avec l’ordre d’avant `8556855` | `8556855` n’ouvre aucun cas |
 
 Contrôles de l’audit 1 R3, le 23 décembre 2026, sur l’arbre de `745c028` ; Chrome sans interface sur une instance locale isolée :
