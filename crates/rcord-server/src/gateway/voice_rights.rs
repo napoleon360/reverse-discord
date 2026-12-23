@@ -1,10 +1,12 @@
 use crate::api::moderation::{check_restriction, restriction_in};
 use crate::api::{dms, stage as stage_api};
 use crate::error::{AppError, AppResult};
+use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::voice_state::{
-    self, ClaimId, Expulsion, Joined, Occupation, Relocated, Renewal, SeatRights, Settled,
-    VoiceState,
+    self, ClaimId, Evicted, Expulsion, Joined, Occupation, Patience, Relocated, Renewal,
+    SeatRights, Settled, VoiceState,
 };
+use crate::gateway::{bot_voice, presence};
 use crate::state::AppState;
 use futures_util::{stream, StreamExt};
 use rcord_common::time::unix_now_ms;
@@ -15,7 +17,9 @@ use rcord_proto::bot_voice::{
 use rcord_proto::ids::{ChannelId, GuildId, SessionId, UserId, RCORD_EPOCH_MS};
 use rcord_proto::rest::{Channel, ChannelType};
 use rcord_proto::stage::StageRole;
-use rcord_proto::voice::{VoiceMode, VoiceTarget};
+use rcord_proto::voice::{
+    VoiceMode, VoiceRight, VoiceRightsEvent, VoiceRightsStatus, VoiceTarget, VOICE_RIGHTS_UPDATE,
+};
 use rcord_proto::{Permissions, ProtoError};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -39,6 +43,12 @@ const REREADS: usize = 16;
 const WASTE_LIMIT: Duration = Duration::from_secs(10);
 const CHASE_FIRST: Duration = Duration::from_millis(250);
 const CHASE_SLOWEST: Duration = Duration::from_secs(10);
+const PATIENCE: Duration = Duration::from_secs(90);
+const PATIENCE_FAILURES: u32 = 3;
+const SPACINGS: u32 = 9;
+const RETURN_WINDOW: Duration = Duration::from_secs(60);
+const RETURNS_AT_ONCE: usize = 8;
+const RETURN_PAUSE: Duration = Duration::from_millis(200);
 const CUTS_KEPT: Duration = Duration::from_secs(3_600);
 const CUTS_PER_PERSON: usize = 64;
 
@@ -135,7 +145,17 @@ pub struct Tally {
     pub unread: usize,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Outage {
+    since: Option<Instant>,
+    failures: u32,
+    failed_at: Option<Instant>,
+    told: bool,
+}
+
 pub struct RightsDesk {
+    patience: Duration,
+    outage: Mutex<Outage>,
     doors: Arc<Semaphore>,
     renewals: Arc<Semaphore>,
     fences: Mutex<HashMap<UserId, Vec<Fence>>>,
@@ -145,7 +165,15 @@ pub struct RightsDesk {
 
 impl Default for RightsDesk {
     fn default() -> Self {
+        Self::patient(PATIENCE)
+    }
+}
+
+impl RightsDesk {
+    pub fn patient(patience: Duration) -> Self {
         Self {
+            patience,
+            outage: Mutex::default(),
             doors: Arc::new(Semaphore::new(TURNS)),
             renewals: Arc::new(Semaphore::new(TURNS)),
             fences: Mutex::default(),
@@ -153,9 +181,49 @@ impl Default for RightsDesk {
             landed: AtomicU64::new(0),
         }
     }
-}
 
-impl RightsDesk {
+    pub fn patience(&self) -> Patience {
+        Patience {
+            limit: self.patience,
+            spacing: self.patience / SPACINGS,
+            failures: PATIENCE_FAILURES,
+        }
+    }
+
+    fn outage(&self) -> MutexGuard<'_, Outage> {
+        self.outage.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn land(&self) {
+        self.landed.fetch_add(1, Ordering::Relaxed);
+        *self.outage() = Outage::default();
+    }
+
+    fn miss(&self, now: Instant) {
+        let spacing = self.patience().spacing;
+        let mut outage = self.outage();
+        outage.since.get_or_insert(now);
+        let spaced = outage
+            .failed_at
+            .is_none_or(|last| now.saturating_duration_since(last) >= spacing);
+        if spaced {
+            outage.failures = outage.failures.saturating_add(1);
+            outage.failed_at = Some(now);
+        }
+    }
+
+    fn out_of_reach(&self) -> bool {
+        self.outage().failures >= PATIENCE_FAILURES
+    }
+
+    fn readable(&self) -> bool {
+        self.outage().since.is_none()
+    }
+
+    pub fn tell_outage_once(&self) -> bool {
+        !std::mem::replace(&mut self.outage().told, true)
+    }
+
     fn fences(&self) -> MutexGuard<'_, HashMap<UserId, Vec<Fence>>> {
         self.fences.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -241,11 +309,16 @@ where
     match tokio::time::timeout(READ_LIMIT, reading).await {
         Ok(Ok(found)) => {
             if found.as_ref().err().is_none_or(|error| !error.is_failure()) {
-                state.rights.landed.fetch_add(1, Ordering::Relaxed);
+                state.rights.land();
+            } else {
+                state.rights.miss(Instant::now());
             }
             found
         }
-        Ok(Err(_)) | Err(_) => Err(AppError::VoiceRightsUnreadable),
+        Ok(Err(_)) | Err(_) => {
+            state.rights.miss(Instant::now());
+            Err(AppError::VoiceRightsUnreadable)
+        }
     }
 }
 
@@ -402,7 +475,64 @@ pub async fn ringing(
     }
 }
 
+pub fn tell(
+    state: &AppState,
+    user_id: UserId,
+    seat: &VoiceState,
+    status: VoiceRightsStatus,
+    lost: &[VoiceRight],
+) {
+    if seat.bot {
+        return;
+    }
+    let event = VoiceRightsEvent {
+        guild_id: seat.guild_id,
+        channel_id: seat.channel_id,
+        dm_id: seat.dm_id(),
+        status,
+        lost: lost.to_vec(),
+    };
+    let _ = state.events.send(GatewayEvent::user(
+        user_id,
+        VOICE_RIGHTS_UPDATE,
+        GatewayEvent::payload(&event),
+    ));
+}
+
+fn lost_between(before: &VoiceState, after: &VoiceState) -> Vec<VoiceRight> {
+    let mut lost = Vec::new();
+    if !before.speak_denied && after.speak_denied {
+        lost.push(VoiceRight::Speak);
+    }
+    if before.broadcasting() && !after.may_stream {
+        lost.push(VoiceRight::Stream);
+    }
+    if before.priority_speaking && !after.may_prioritize {
+        lost.push(VoiceRight::Priority);
+    }
+    if before.stage_role == Some(StageRole::Speaker) && after.stage_listener() {
+        lost.push(VoiceRight::Stage);
+    }
+    lost
+}
+
 pub async fn confirm(state: &AppState, door: Door, user_id: UserId, seat: &VoiceState) -> Standing {
+    let standing = settle_rights(state, door, user_id, seat).await;
+    if matches!(&standing, Standing::Ended(error) if !matches!(error, AppError::BadRequest(_))) {
+        tracing::info!(
+            seats = 1,
+            "voice seats ended: the right to be there was withdrawn"
+        );
+    }
+    standing
+}
+
+async fn settle_rights(
+    state: &AppState,
+    door: Door,
+    user_id: UserId,
+    seat: &VoiceState,
+) -> Standing {
     let occupation = seat.occupation;
     for _ in 0..REREADS {
         let Some(began) = state.voice.begin_review(user_id, occupation) else {
@@ -416,6 +546,10 @@ pub async fn confirm(state: &AppState, door: Door, user_id: UserId, seat: &Voice
                         let (before, after) = *change;
                         voice_state::announce(state, user_id, &after);
                         voice_state::sync_sfu(state, user_id, &after);
+                        let lost = lost_between(&before, &after);
+                        if !lost.is_empty() {
+                            tell(state, user_id, &after, VoiceRightsStatus::Reduced, &lost);
+                        }
                         if before.stage_role != after.stage_role {
                             stage_api::announce_later(state, after.channel_id);
                         }
@@ -427,13 +561,25 @@ pub async fn confirm(state: &AppState, door: Door, user_id: UserId, seat: &Voice
             }
             Reading::Refused(error) => match state.voice.expel(user_id, occupation, began) {
                 Expulsion::Left(previous) => {
+                    tell(
+                        state,
+                        user_id,
+                        &previous,
+                        VoiceRightsStatus::Ended,
+                        &[VoiceRight::Connect],
+                    );
                     voice_state::depart(state, user_id, &previous, true);
                     return Standing::Ended(error);
                 }
                 Expulsion::Gone => return Standing::Ended(error),
                 Expulsion::Stale => {}
             },
-            Reading::Unreadable => break,
+            Reading::Unreadable => {
+                let spacing = state.rights.patience().spacing;
+                let now = Instant::now();
+                state.voice.miss(user_id, occupation, now, spacing);
+                break;
+            }
         }
     }
     state.voice.postpone(user_id, occupation);
@@ -452,7 +598,7 @@ pub async fn review(state: &AppState, seats: Vec<(UserId, VoiceState)>) -> Tally
                 return Standing::Unread;
             }
             let started = Instant::now();
-            let standing = confirm(state, Door::Renewal, user_id, &seat).await;
+            let standing = settle_rights(state, Door::Renewal, user_id, &seat).await;
             if matches!(standing, Standing::Unread) {
                 let spent = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                 wasted.fetch_add(spent, Ordering::Relaxed);
@@ -466,11 +612,163 @@ pub async fn review(state: &AppState, seats: Vec<(UserId, VoiceState)>) -> Tally
     for outcome in outcomes {
         match outcome {
             Standing::Kept(_) => tally.read += 1,
+            Standing::Ended(AppError::BadRequest(_)) => {}
             Standing::Ended(_) => tally.ended += 1,
             Standing::Unread => tally.unread += 1,
         }
     }
+    if tally.ended > 0 {
+        tracing::info!(
+            seats = tally.ended,
+            "voice seats ended: the right to be there was withdrawn"
+        );
+    }
     tally
+}
+
+fn suspended(state: &AppState, seats: &Evicted) {
+    for (user_id, seat) in seats {
+        tell(state, *user_id, seat, VoiceRightsStatus::Suspended, &[]);
+        voice_state::depart(state, *user_id, seat, true);
+    }
+}
+
+pub fn suspend_device(state: &AppState, user_id: UserId, device: SessionId) -> bool {
+    let seated = state
+        .voice
+        .get(user_id)
+        .is_some_and(|seat| !seat.bot && seat.held_by(device));
+    if seated {
+        suspend_person(state, user_id);
+    }
+    seated
+}
+
+pub fn suspend_person(state: &AppState, user_id: UserId) {
+    let seats = state.voice.suspend_person(user_id);
+    if !seats.is_empty() {
+        suspended(state, &seats);
+        chase(state);
+    }
+}
+
+#[derive(Default)]
+struct Returns {
+    invited: usize,
+    ended: usize,
+    unread: bool,
+}
+
+async fn invite_back(state: &AppState, user_id: UserId, seat: &VoiceState) {
+    if !state.voice.invite(user_id, seat.occupation, Instant::now()) {
+        return;
+    }
+    if seat.bot {
+        if presence::is_connected(user_id) {
+            bot_voice::bring_back(state, user_id, seat).await;
+        }
+        return;
+    }
+    tell(state, user_id, seat, VoiceRightsStatus::Ready, &[]);
+}
+
+async fn bring_back(state: &AppState) -> Returns {
+    let mut returns = Returns::default();
+    for group in state.voice.held().chunks(RETURNS_AT_ONCE) {
+        let readings = futures_util::future::join_all(
+            group
+                .iter()
+                .map(|(user_id, seat)| read(state, Door::Renewal, *user_id, Place::of(seat))),
+        )
+        .await;
+        for ((user_id, seat), reading) in group.iter().zip(readings) {
+            match reading {
+                Reading::Granted(_) => {
+                    invite_back(state, *user_id, seat).await;
+                    returns.invited += 1;
+                }
+                Reading::Refused(_) => {
+                    if state.voice.give_up(*user_id, seat.occupation) {
+                        returns.ended += 1;
+                    }
+                }
+                Reading::Unreadable => returns.unread = true,
+            }
+        }
+        voice_state::settle_vacated(state);
+        if returns.unread {
+            break;
+        }
+        tokio::time::sleep(RETURN_PAUSE).await;
+    }
+    returns
+}
+
+struct Chase {
+    started: Instant,
+    pause: Duration,
+    suspended: usize,
+    invited: usize,
+    ended: usize,
+}
+
+impl Chase {
+    fn log_return(&mut self, state: &AppState) {
+        if self.suspended == 0 || !state.rights.readable() {
+            return;
+        }
+        tracing::info!(
+            suspended = self.suspended,
+            invited = self.invited,
+            ended = self.ended,
+            seconds = self.started.elapsed().as_secs(),
+            "voice rights can be read again: the suspended places may come back"
+        );
+        self.suspended = 0;
+        self.invited = 0;
+        self.ended = 0;
+    }
+
+    async fn round(&mut self, state: &AppState) {
+        let tally = review(state, state.voice.due()).await;
+        let outage = state.rights.out_of_reach();
+        let overdue = state
+            .voice
+            .suspend_overdue(Instant::now(), state.rights.patience(), outage);
+        suspended(state, &overdue);
+        let untold = state.voice.count_untold();
+        let first = self.suspended == 0;
+        self.suspended += untold;
+        if untold > 0 && first {
+            tracing::warn!(
+                seats = untold,
+                late = state.voice.due().len(),
+                seconds = self.started.elapsed().as_secs(),
+                "voice suspended: the rights could not be read for too long, the places are kept"
+            );
+        }
+        let returns = bring_back(state).await;
+        self.invited += returns.invited;
+        self.ended += returns.ended;
+        if !returns.unread {
+            self.log_return(state);
+        }
+        state
+            .voice
+            .forget_late_returns(Instant::now(), RETURN_WINDOW);
+        voice_state::settle_vacated(state);
+        let moved = tally.read + tally.ended + returns.invited + returns.ended > 0;
+        let slowest = state
+            .rights
+            .patience()
+            .spacing
+            .clamp(CHASE_FIRST, CHASE_SLOWEST);
+        self.pause = if moved {
+            CHASE_FIRST
+        } else {
+            (self.pause * 2).min(slowest)
+        };
+    }
 }
 
 fn chase(state: &AppState) {
@@ -479,32 +777,32 @@ fn chase(state: &AppState) {
     }
     let state = state.clone();
     tokio::spawn(async move {
-        let started = Instant::now();
-        let mut pause = CHASE_FIRST;
+        let mut chase = Chase {
+            started: Instant::now(),
+            pause: CHASE_FIRST,
+            suspended: 0,
+            invited: 0,
+            ended: 0,
+        };
         tracing::warn!(
             seats = state.voice.due().len(),
             "voice rights cannot be read: the seats keep what was confirmed and are read again"
         );
+        let idle = |state: &AppState| state.voice.due().is_empty() && !state.voice.holds_any();
         loop {
-            tokio::time::sleep(pause).await;
-            let due = state.voice.due();
-            if due.is_empty() {
+            tokio::time::sleep(chase.pause).await;
+            if idle(&state) {
                 state.rights.chasing.store(false, Ordering::Release);
-                if state.voice.due().is_empty() || state.rights.chasing.swap(true, Ordering::AcqRel)
-                {
+                if idle(&state) || state.rights.chasing.swap(true, Ordering::AcqRel) {
                     break;
                 }
                 continue;
             }
-            let tally = review(&state, due).await;
-            pause = if tally.read + tally.ended > 0 {
-                CHASE_FIRST
-            } else {
-                (pause * 2).min(CHASE_SLOWEST)
-            };
+            chase.round(&state).await;
         }
+        chase.log_return(&state);
         tracing::info!(
-            seconds = started.elapsed().as_secs(),
+            seconds = chase.started.elapsed().as_secs(),
             "every voice seat was read again"
         );
     });
@@ -596,7 +894,7 @@ pub async fn enter(
                 return Err(seated_again(state, user_id, channel_id, error).await);
             }
         };
-        if rights.stage.is_some() && !reopened && state.voice.members_of(channel_id).is_empty() {
+        if rights.stage.is_some() && !reopened && !state.voice.kept(channel_id) {
             reopened = true;
             if stage_api::reopen(state, channel_id).await.map_err(shown)? {
                 continue;

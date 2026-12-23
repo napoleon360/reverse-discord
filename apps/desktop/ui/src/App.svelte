@@ -124,6 +124,11 @@
   const voiceActive = $derived(
     $app.voice.connected || $app.voice.mode !== null || $voiceJoining !== null,
   );
+  const voicePaused = $derived($app.voice.suspended === true);
+  const loadPause = () => import("./components/VoicePause.svelte");
+  const pauseText = $derived(
+    voicePaused ? "Vocal suspendu : votre place est gardée, vous reviendrez automatiquement." : "",
+  );
   const voiceListed = $derived(
     !homeMode && $app.channels.some((entry) => entry.id === $app.voice.channelId),
   );
@@ -135,7 +140,7 @@
       incomingCall === null ? undefined : $app.dms.find((entry) => entry.id === incomingCall.dmId);
     return conversation === undefined ? "Conversation privée" : dmTitle($app, conversation);
   });
-  const miniShown = $derived(stageView($app, $stageFocus) === "mini");
+  const miniShown = $derived(!voicePaused && stageView($app, $stageFocus) === "mini");
   const dockSpace = $derived(mobile || signedOut ? "0px" : `${dockHeight + DOCK_GAP}px`);
   const inviteLogin = $derived(signedOut && $inviteLanding?.stage === "login");
   const layersWanted = $derived(
@@ -625,8 +630,18 @@
   {/if}
 {/snippet}
 
+{#snippet pause(banner: boolean)}
+  {#await loadPause() then loaded}
+    <loaded.default {banner} />
+  {:catch}
+    <p class="ui-hint" data-testid="voice-pause">{pauseText}</p>
+  {/await}
+{/snippet}
+
 {#snippet dock()}
-  {#if voiceActive}
+  {#if voicePaused}
+    {@render pause(false)}
+  {:else if voiceActive}
     {#if miniShown && !mobile}
       {#await loadMini() then loaded}
         <loaded.default />
@@ -671,6 +686,7 @@
     {/if}
   {:else}
     <h1 class="sr-only">{mobileTitle}</h1>
+    <p class="sr-only" role="status" data-testid="voice-pause-status">{pauseText}</p>
     <header class="mobile-bar">
       <button
         type="button"
@@ -699,12 +715,17 @@
       </button>
     </header>
 
-    {#if mobile && !membersOpen && $app.error}
-      <p class="mobile-error" role="alert" data-testid="app-error-banner">
-        <span>{$app.error}</span>
-        <button type="button" onclick={clearError}>Fermer</button>
-      </p>
-    {/if}
+    <div class="mobile-notes">
+      {#if mobile && voicePaused && !navOpen}
+        <div class="mobile-pause">{@render pause(true)}</div>
+      {/if}
+      {#if mobile && !membersOpen && $app.error}
+        <p class="mobile-error" role="alert" data-testid="app-error-banner">
+          <span>{$app.error}</span>
+          <button type="button" onclick={clearError}>Fermer</button>
+        </p>
+      {/if}
+    </div>
 
     <div
       class="nav"
@@ -1065,7 +1086,7 @@
     display: block;
   }
   .mobile-bar,
-  .mobile-error,
+  .mobile-notes,
   .scrim {
     display: none;
   }
@@ -1327,7 +1348,6 @@
     }
     .mobile-error {
       display: flex;
-      grid-row: 2;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
@@ -1336,6 +1356,14 @@
       background: var(--bg-danger-soft);
       color: var(--text-strong);
       font-size: 0.8125rem;
+    }
+    .mobile-notes {
+      display: block;
+      grid-row: 2;
+      min-width: 0;
+    }
+    .mobile-pause {
+      padding: 8px 12px;
     }
     .mobile-error button {
       flex: none;

@@ -9,7 +9,7 @@
   import { enableStreamSound, setStreamQuality, setStreamVolumeOf, streamStats } from "../lib/voiceActions";
   import type { WatchedStream } from "../lib/store";
   import { mainKey, toggledVolume } from "../lib/stageGrid";
-  import { closePip, openPip, pipKey, pipSupported, refreshPip } from "../lib/streamPip";
+  import { closePip, openPip, pausePip, pipKey, pipSupported, refreshPip } from "../lib/streamPip";
   import type { PipControls, PipTarget } from "../lib/streamPip";
   import { expandStage, minimizeStage } from "../lib/voiceDock";
   import { relayedVideo, stageLayout } from "../lib/stageActions";
@@ -279,6 +279,10 @@
       return;
     }
     const entry = entries.get(current);
+    if (entry !== undefined && $app.voice.suspended === true) {
+      pausePip();
+      return;
+    }
     if (entry === undefined || entry.stream === null) {
       closePip();
       return;
@@ -481,7 +485,20 @@
 >
   <div class="screen">
     <VoiceStage {videos} onfullscreen={() => void toggleFullscreen()} overlay={bars} />
+    {#if $app.voice.suspended === true && !fullscreen}
+      <p class="awaited" data-testid="cinema-suspended">
+        <strong>{call ? "Appel suspendu" : "Vocal suspendu"}</strong>
+        <span>L'image reviendra automatiquement.</span>
+      </p>
+    {/if}
   </div>
+  {#if fullscreen && $app.voice.suspended === true}
+    {#await import("./VoicePause.svelte") then loaded}
+      <div class="pause"><loaded.default banner /></div>
+    {:catch}
+      <span class="sr-only">Module indisponible hors ligne.</span>
+    {/await}
+  {/if}
   <StageParticipants {channelId} />
   {#if call}
     <div class="call-controls">
@@ -491,6 +508,27 @@
 </div>
 
 <style>
+  .pause {
+    position: absolute;
+    top: 16px;
+    left: 50%;
+    z-index: 2;
+    width: min(420px, calc(100% - 32px));
+    transform: translateX(-50%);
+  }
+  .awaited {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    margin: 0;
+    padding: 16px;
+    text-align: center;
+    pointer-events: none;
+  }
   .cinema-root {
     --stage-cap: min(52vh, calc(100vh - 24rem));
     position: relative;

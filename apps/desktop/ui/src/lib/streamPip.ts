@@ -28,6 +28,7 @@ type Popup = {
 
 const PIP_ADDRESS = "about:blank#rcord-stream-pip";
 const PIP_NAME = "rcord-stream-pip";
+export const PIP_PAUSED = "Vocal suspendu, retour automatique";
 const READY_MS = 6000;
 const WATCH_MS = 500;
 const SVG = "http://www.w3.org/2000/svg";
@@ -257,6 +258,15 @@ export function refreshPip(target: PipTarget, controls: PipControls): void {
   if (popup !== null && !popup.window.closed) {
     show(popup, target, controls);
   }
+}
+
+export function pausePip(): void {
+  if (popup === null || popup.window.closed) {
+    return;
+  }
+  popup.video.srcObject = null;
+  popup.title.textContent = PIP_PAUSED;
+  popup.window.document.title = `${PIP_PAUSED} · rcord`;
 }
 
 export function closePip(): void {

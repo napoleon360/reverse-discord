@@ -258,6 +258,7 @@
   const firstNewId = $derived($app.dmManualUnreadId ?? fresh[0]?.id ?? null);
   let away = $state(false);
   const activeCall = $derived($app.calls[channel.id] ?? null);
+  const paused = $derived($app.voice.suspended === true && $app.voice.channelId === channel.id);
   const inCall = $derived(inDmCall($app, channel.id));
   const joining = $derived($voiceJoining === channel.id);
   const callBusy = $derived($voiceJoining !== null);
@@ -814,7 +815,7 @@
 
 {#if inCall}
   <StreamViewer call={channel.id} />
-{:else if activeCall !== null}
+{:else if activeCall !== null && !paused}
   <CallBanner call={activeCall} {title} />
 {:else if notice !== null}
   <p class="call-notice" role="status" data-testid="call-notice">

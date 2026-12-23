@@ -16,7 +16,8 @@ use rcord_proto::ids::{ChannelId, GuildId, SessionId, UserId};
 use rcord_proto::social::{VoiceSpeakingEvent, VOICE_SPEAKING};
 use rcord_proto::stage::StageRole;
 use rcord_proto::voice::{
-    constant_time_eq, SfuCommand, VoiceMode, VoiceTarget, WHISPER_TARGETS_MAX,
+    constant_time_eq, SfuCommand, VoiceMode, VoiceRight, VoiceRightsStatus, VoiceTarget,
+    WHISPER_TARGETS_MAX,
 };
 use rcord_proto::watch::{WatchCommand, WatchState};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -264,12 +265,50 @@ struct Claim {
     floor: u64,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Review {
     floor: u64,
     read: u64,
     tried: u64,
     due: bool,
+    vouched: Instant,
+    failures: u32,
+    failed_at: Option<Instant>,
+}
+
+impl Default for Review {
+    fn default() -> Self {
+        Self {
+            floor: 0,
+            read: 0,
+            tried: 0,
+            due: false,
+            vouched: Instant::now(),
+            failures: 0,
+            failed_at: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Held {
+    state: VoiceState,
+    invited: Option<Instant>,
+    told: bool,
+}
+
+pub struct Released {
+    pub user_id: UserId,
+    pub state: VoiceState,
+    pub settles_call: bool,
+    pub withdrawn: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Patience {
+    pub limit: Duration,
+    pub spacing: Duration,
+    pub failures: u32,
 }
 
 pub enum Settled {
@@ -407,6 +446,8 @@ struct Table {
     relayed: HashMap<Occupation, VecDeque<String>>,
     claims: HashMap<ClaimId, Claim>,
     reviews: HashMap<Occupation, Review>,
+    held: HashMap<Seat, Held>,
+    released: Vec<Released>,
     clock: u64,
 }
 
@@ -469,20 +510,36 @@ impl Table {
             .any(|state| state.channel_id == channel_id)
     }
 
+    fn held_in(&self, channel_id: ChannelId) -> usize {
+        self.held
+            .values()
+            .filter(|held| held.state.channel_id == channel_id)
+            .count()
+    }
+
+    fn kept(&self, channel_id: ChannelId) -> bool {
+        self.occupied(channel_id) || self.held_in(channel_id) > 0
+    }
+
     fn full_for(&self, user_id: UserId, channel_id: ChannelId, limit: usize) -> bool {
-        let seated = self.seat_at(user_id, channel_id).is_some();
+        let seated = self.seat_at(user_id, channel_id).is_some()
+            || self
+                .held
+                .iter()
+                .any(|(seat, held)| seat.user_id == user_id && held.state.channel_id == channel_id);
         let present = self
             .states
             .values()
             .filter(|state| state.channel_id == channel_id)
             .count();
-        !seated && present >= limit
+        !seated && present + self.held_in(channel_id) >= limit
     }
 
     fn bots_crowd(&self, seat: Seat, channel_id: ChannelId, cap: usize) -> bool {
         let others = || {
             self.states
                 .iter()
+                .chain(self.held.iter().map(|(other, held)| (other, &held.state)))
                 .filter(|(other, state)| **other != seat && state.bot)
         };
         others()
@@ -495,10 +552,45 @@ impl Table {
     fn occupied_since(&self, channel_id: ChannelId, now: u64) -> u64 {
         self.states
             .values()
+            .chain(self.held.values().map(|held| &held.state))
             .filter(|state| state.channel_id == channel_id)
             .map(|state| state.occupied_since)
             .min()
             .unwrap_or(now)
+    }
+
+    fn release(&mut self, settles_call: bool, gone: impl Fn(&Seat, &VoiceState) -> bool) {
+        let mut doomed: Vec<(Seat, VoiceState)> = self
+            .held
+            .iter()
+            .filter(|(seat, held)| gone(seat, &held.state))
+            .map(|(seat, held)| (*seat, held.state))
+            .collect();
+        doomed.sort_unstable_by_key(|(seat, _)| *seat);
+        for (seat, state) in doomed {
+            self.held.remove(&seat);
+            self.forget_if_empty(state.channel_id, state.guild_id);
+            self.released.push(Released {
+                user_id: seat.user_id,
+                state,
+                settles_call,
+                withdrawn: false,
+            });
+        }
+    }
+
+    fn hold(&mut self, seat: Seat) -> Option<VoiceState> {
+        let state = self.states.remove(&seat)?;
+        self.held.insert(
+            seat,
+            Held {
+                state,
+                invited: None,
+                told: false,
+            },
+        );
+        self.lapse(seat.user_id, state);
+        Some(state)
     }
 
     fn next_occupation(&mut self) -> Occupation {
@@ -630,7 +722,7 @@ impl Table {
     }
 
     fn forget_if_empty(&mut self, channel_id: ChannelId, guild_id: Option<GuildId>) {
-        if !self.occupied(channel_id) {
+        if !self.kept(channel_id) {
             self.modes.remove(&channel_id);
             self.calls.remove(&channel_id);
             self.watches.remove(&channel_id);
@@ -671,7 +763,8 @@ impl Table {
     }
 
     fn unanswered(&self, dm_id: ChannelId) -> bool {
-        self.calls.get(&dm_id).is_some_and(|call| !call.answered) && self.members(dm_id).len() <= 1
+        self.calls.get(&dm_id).is_some_and(|call| !call.answered)
+            && self.members(dm_id).len() + self.held_in(dm_id) <= 1
     }
 
     fn end_call(&mut self, dm_id: ChannelId) -> Evicted {
@@ -680,6 +773,7 @@ impl Table {
             self.states.remove(&Seat::person(*user_id));
             self.lapse(*user_id, *state);
         }
+        self.release(false, |_, state| state.channel_id == dm_id);
         self.modes.remove(&dm_id);
         self.calls.remove(&dm_id);
         self.watches.remove(&dm_id);
@@ -796,7 +890,7 @@ impl VoiceRegistry {
         };
         let channel_id = withdrawn.target.channel_id();
         if let Some(guild_id) = withdrawn.target.guild_id() {
-            if !table.occupied(channel_id) {
+            if !table.kept(channel_id) {
                 table.vacated.push((channel_id, guild_id));
             }
         }
@@ -852,7 +946,7 @@ impl VoiceRegistry {
             .map(|(other, _)| other.user_id)
             .collect();
         participants.sort_unstable();
-        if !table.occupied(channel_id) {
+        if !table.kept(channel_id) {
             table.modes.insert(channel_id, preferred);
         }
         let mode = *table.modes.entry(channel_id).or_insert(preferred);
@@ -886,8 +980,19 @@ impl VoiceRegistry {
             may_prioritize: false,
             may_present: false,
         };
+        let back = table
+            .held
+            .get(&slot)
+            .filter(|held| held.state.channel_id == channel_id);
+        if back.is_some() && arrived.stage_listener() {
+            arrived.request_to_speak_at = back.and_then(|held| held.state.request_to_speak_at);
+        }
+        if back.is_some() {
+            table.held.remove(&slot);
+        }
         arrived.confirm(rights);
         let previous = table.states.insert(slot, arrived);
+        table.release(true, |seat, _| *seat == slot);
         if let Some(previous) = previous {
             table.lapse(user_id, previous);
             if previous.channel_id != channel_id {
@@ -973,6 +1078,9 @@ impl VoiceRegistry {
         if !overtaken {
             review.read = began;
             review.due = false;
+            review.vouched = Instant::now();
+            review.failures = 0;
+            review.failed_at = None;
         }
         let Some(state) = table.states.get_mut(&seat) else {
             return Renewal::Gone;
@@ -1012,6 +1120,156 @@ impl VoiceRegistry {
         }
     }
 
+    pub fn miss(&self, user_id: UserId, occupation: Occupation, now: Instant, spacing: Duration) {
+        let mut table = self.table();
+        if table.seat_holding(user_id, occupation).is_none() {
+            return;
+        }
+        let review = table.reviews.entry(occupation).or_default();
+        review.due = true;
+        let spaced = review
+            .failed_at
+            .is_none_or(|last| now.saturating_duration_since(last) >= spacing);
+        if spaced {
+            review.failures = review.failures.saturating_add(1);
+            review.failed_at = Some(now);
+        }
+    }
+
+    pub fn suspend_overdue(&self, now: Instant, patience: Patience, outage: bool) -> Evicted {
+        let mut table = self.table();
+        let mut overdue: Vec<Seat> = table
+            .states
+            .iter()
+            .filter(|(_, state)| {
+                table.reviews.get(&state.occupation).is_some_and(|review| {
+                    review.due
+                        && now.saturating_duration_since(review.vouched) >= patience.limit
+                        && (outage || review.failures >= patience.failures)
+                })
+            })
+            .map(|(seat, _)| *seat)
+            .collect();
+        overdue.sort_unstable();
+        overdue
+            .into_iter()
+            .filter_map(|seat| Some((seat.user_id, table.hold(seat)?)))
+            .collect()
+    }
+
+    pub fn suspend_person(&self, user_id: UserId) -> Evicted {
+        let mut table = self.table();
+        table
+            .claims
+            .retain(|_, claim| claim.seat.user_id != user_id);
+        let mut seats: Vec<Seat> = table
+            .states
+            .keys()
+            .filter(|seat| seat.user_id == user_id)
+            .copied()
+            .collect();
+        seats.sort_unstable();
+        seats
+            .into_iter()
+            .filter_map(|seat| Some((user_id, table.hold(seat)?)))
+            .collect()
+    }
+
+    pub fn held(&self) -> Evicted {
+        self.listed_held(|held| held.invited.is_none())
+    }
+
+    pub fn holds_any(&self) -> bool {
+        !self.table().held.is_empty()
+    }
+
+    fn listed_held(&self, wanted: impl Fn(&Held) -> bool) -> Evicted {
+        let table = self.table();
+        let mut listed: Vec<(Seat, VoiceState)> = table
+            .held
+            .iter()
+            .filter(|(_, held)| wanted(held))
+            .map(|(seat, held)| (*seat, held.state))
+            .collect();
+        listed.sort_unstable_by_key(|(seat, _)| *seat);
+        listed
+            .into_iter()
+            .map(|(seat, state)| (seat.user_id, state))
+            .collect()
+    }
+
+    pub fn held_for(&self, user_id: UserId, device: SessionId, guild: Option<GuildId>) -> bool {
+        self.table().held.iter().any(|(seat, held)| {
+            seat.user_id == user_id
+                && (held.state.held_by(device) || held.state.bot && held.state.guild_id == guild)
+        })
+    }
+
+    pub fn count_untold(&self) -> usize {
+        self.table()
+            .held
+            .values_mut()
+            .map(|held| usize::from(!std::mem::replace(&mut held.told, true)))
+            .sum()
+    }
+
+    pub fn invite(&self, user_id: UserId, occupation: Occupation, now: Instant) -> bool {
+        let mut table = self.table();
+        let found = table
+            .held
+            .iter_mut()
+            .find(|(seat, held)| seat.user_id == user_id && held.state.occupation == occupation);
+        match found {
+            Some((_, held)) => {
+                held.invited = Some(now);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn give_up(&self, user_id: UserId, occupation: Occupation) -> bool {
+        let mut table = self.table();
+        let before = table.released.len();
+        table.release(true, |seat, state| {
+            seat.user_id == user_id && state.occupation == occupation
+        });
+        for released in &mut table.released[before..] {
+            released.withdrawn = true;
+        }
+        table.released.len() > before
+    }
+
+    pub fn give_up_revoked(&self, user_id: UserId, cut: impl Fn(SessionId) -> bool) {
+        self.table().release(true, |seat, state| {
+            seat.user_id == user_id && state.session.is_some_and(&cut)
+        });
+    }
+
+    pub fn forget_late_returns(&self, now: Instant, window: Duration) {
+        let mut table = self.table();
+        let late: HashSet<Seat> = table
+            .held
+            .iter()
+            .filter(|(_, held)| {
+                held.invited
+                    .is_some_and(|at| now.saturating_duration_since(at) >= window)
+            })
+            .map(|(seat, _)| *seat)
+            .collect();
+        if !late.is_empty() {
+            table.release(true, |seat, _| late.contains(seat));
+        }
+    }
+
+    pub fn take_released(&self) -> Vec<Released> {
+        std::mem::take(&mut self.table().released)
+    }
+
+    pub fn kept(&self, channel_id: ChannelId) -> bool {
+        self.table().kept(channel_id)
+    }
+
     pub fn due(&self) -> Vec<(UserId, VoiceState)> {
         self.table().by_last_attempt(|review| review.due)
     }
@@ -1040,7 +1298,7 @@ impl VoiceRegistry {
 
     pub fn expected(&self, channel_id: ChannelId) -> bool {
         let table = self.table();
-        table.occupied(channel_id)
+        table.kept(channel_id)
             || table
                 .claims
                 .values()
@@ -1140,6 +1398,7 @@ impl VoiceRegistry {
         table
             .claims
             .retain(|_, claim| claim.seat.user_id != user_id);
+        table.release(true, |seat, _| seat.user_id == user_id);
         let mut seats: Vec<Seat> = table
             .states
             .keys()
@@ -1164,6 +1423,9 @@ impl VoiceRegistry {
         table.claims.retain(|_, claim| {
             claim.seat.user_id != user_id || claim.target.guild_id() != Some(guild_id)
         });
+        table.release(true, |seat, state| {
+            seat.user_id == user_id && state.in_guild(guild_id)
+        });
         let seat = table.seat_in(user_id, guild_id)?;
         Self::vacate(&mut table, seat)
     }
@@ -1173,6 +1435,7 @@ impl VoiceRegistry {
         table
             .claims
             .retain(|_, claim| !closes(claim.target.guild_id(), claim.target.channel_id()));
+        table.release(true, |_, state| closes(state.guild_id, state.channel_id));
         let mut doomed: Vec<(Seat, VoiceState)> = table
             .states
             .iter()
@@ -1949,6 +2212,23 @@ pub async fn apply_whisper(
 }
 
 pub(crate) fn settle_vacated(state: &AppState) {
+    for released in state.voice.take_released() {
+        let lost: &[VoiceRight] = if released.withdrawn {
+            &[VoiceRight::Connect]
+        } else {
+            &[]
+        };
+        voice_rights::tell(
+            state,
+            released.user_id,
+            &released.state,
+            VoiceRightsStatus::Ended,
+            lost,
+        );
+        if let Some(dm_id) = released.state.dm_id().filter(|_| released.settles_call) {
+            calls::settle(state, dm_id);
+        }
+    }
     crate::api::voice_channels::vacated(state, state.voice.take_vacated());
 }
 
@@ -1995,11 +2275,16 @@ pub fn left_for_its_own_seat(
         && frame.d.as_ref().is_some_and(|update| {
             update["channel_id"].is_null() && update["user_id"] == user_id.to_string()
         });
+    let guild = frame
+        .d
+        .as_ref()
+        .and_then(|update| update["guild_id"].as_str()?.parse().ok());
     departure
-        && state
+        && (state
             .voice
             .get(user_id)
             .is_some_and(|current| current.held_by(device))
+            || state.voice.held_for(user_id, device, guild))
 }
 
 pub fn mode_event(scope: &VoiceState, mode: VoiceMode) -> VoiceModeEvent {
@@ -2049,6 +2334,10 @@ fn sfu_state(state: &AppState, user_id: UserId, current: &VoiceState) -> SfuComm
 
 pub fn drop_revoked(state: &AppState, user_id: UserId) -> bool {
     state.voice.doubt_person(user_id);
+    state
+        .voice
+        .give_up_revoked(user_id, |session| state.rights.is_cut(user_id, session));
+    settle_vacated(state);
     let mut freed = false;
     if let Some(seat) = state.voice.get(user_id) {
         let revoked = seat
@@ -2163,6 +2452,7 @@ pub fn dismiss(state: &AppState, evicted: &Evicted) {
 
 pub fn leave(state: &AppState, user_id: UserId) -> bool {
     let left = state.voice.leave_all(user_id);
+    settle_vacated(state);
     for previous in &left {
         depart(state, user_id, previous, true);
     }
@@ -2170,7 +2460,9 @@ pub fn leave(state: &AppState, user_id: UserId) -> bool {
 }
 
 pub fn leave_guild_member(state: &AppState, guild_id: GuildId, user_id: UserId) -> bool {
-    match state.voice.leave_seat(user_id, guild_id) {
+    let left = state.voice.leave_seat(user_id, guild_id);
+    settle_vacated(state);
+    match left {
         Some(previous) => {
             depart(state, user_id, &previous, true);
             true
@@ -2191,6 +2483,7 @@ pub fn vacate(state: &AppState, user_id: UserId, seat: &VoiceState) -> bool {
 
 pub fn close_channel(state: &AppState, channel_id: ChannelId) -> usize {
     let evicted = state.voice.leave_channel(channel_id);
+    settle_vacated(state);
     for (user_id, previous) in &evicted {
         depart(state, *user_id, previous, true);
     }
@@ -2199,6 +2492,7 @@ pub fn close_channel(state: &AppState, channel_id: ChannelId) -> usize {
 
 pub fn close_guild(state: &AppState, guild_id: GuildId) -> usize {
     let evicted = state.voice.leave_guild(guild_id);
+    settle_vacated(state);
     for (user_id, previous) in &evicted {
         depart(state, *user_id, previous, false);
     }
@@ -3356,6 +3650,133 @@ mod tests {
         assert!(registry.due().is_empty());
         registry.doubt_guild(GUILD);
         assert_eq!(registry.due().len(), 3);
+    }
+
+    const PATIENT: Patience = Patience {
+        limit: Duration::from_secs(90),
+        spacing: Duration::from_secs(10),
+        failures: 3,
+    };
+
+    impl VoiceRegistry {
+        fn fails(&self, id: u64, now: Instant) {
+            let occupation = self.get(user(id)).expect("a seat").occupation;
+            self.miss(user(id), occupation, now, PATIENT.spacing);
+        }
+
+        fn held_back(&self, now: Instant) -> Vec<UserId> {
+            ids(&self.suspend_overdue(now, PATIENT, false))
+        }
+    }
+
+    #[test]
+    fn a_seat_is_suspended_only_after_the_delay_and_three_failures_apart() {
+        let registry = VoiceRegistry::default();
+        join(&registry, 1, LOBBY);
+        join(&registry, 2, LOBBY);
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        registry.fails(1, after(1));
+        assert!(registry.held_back(after(3_600)).is_empty(), "one failure");
+        for _ in 0..50 {
+            registry.fails(1, after(5));
+        }
+        assert!(registry.held_back(after(3_600)).is_empty(), "one burst");
+        registry.fails(1, after(12));
+        registry.fails(1, after(23));
+        assert!(registry.held_back(after(80)).is_empty(), "too soon");
+        assert!(registry
+            .suspend_overdue(after(80), PATIENT, true)
+            .is_empty());
+        assert_eq!(registry.held_back(after(92)), [user(1)]);
+        assert!(registry.get(user(1)).is_none());
+        assert_eq!(ids(&registry.held()), [user(1)]);
+        assert!(registry.get(user(2)).is_some());
+        assert_eq!(registry.count_untold(), 1);
+        assert_eq!(registry.count_untold(), 0);
+    }
+
+    #[test]
+    fn a_successful_reading_starts_the_delay_again() {
+        let registry = VoiceRegistry::default();
+        join(&registry, 1, LOBBY);
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        for seconds in [1, 12, 23] {
+            registry.fails(1, after(seconds));
+        }
+        assert!(matches!(
+            registry.confirmed(user(1), &SeatRights::default()),
+            Renewal::Kept(_) | Renewal::Changed(_)
+        ));
+        assert!(registry.held_back(after(3_600)).is_empty());
+        registry.fails(1, after(24));
+        assert!(registry.held_back(after(3_600)).is_empty());
+    }
+
+    #[test]
+    fn a_kept_place_counts_in_the_room_and_goes_with_its_person() {
+        let registry = VoiceRegistry::default();
+        join(&registry, 1, LOBBY);
+        assert_eq!(ids(&registry.suspend_person(user(1))), [user(1)]);
+        assert!(registry.kept(LOBBY));
+        assert!(registry.get(user(1)).is_none());
+        assert!(registry.take_vacated().is_empty());
+        let limited = |id| {
+            registry.join(
+                user(id),
+                room(LOBBY),
+                FREE.into(),
+                VoiceMode::P2p,
+                None,
+                Some(1),
+            )
+        };
+        assert!(limited(2).is_none());
+        let back = limited(1).expect("the kept place");
+        assert_eq!(back.mode, VoiceMode::Sfu);
+        assert!(!registry.holds_any());
+        assert!(registry.take_released().is_empty());
+        registry.suspend_person(user(1));
+        assert!(registry.leave(user(1)).is_none());
+        assert!(!registry.holds_any());
+        assert_eq!(registry.take_released().len(), 1);
+        assert_eq!(registry.take_vacated(), [(LOBBY, GUILD)]);
+    }
+
+    #[test]
+    fn a_call_lasts_as_long_as_somebody_keeps_a_place_in_it() {
+        let registry = VoiceRegistry::default();
+        call_in(&registry, 1, GROUP, &[1, 2, 3]);
+        call_in(&registry, 2, GROUP, &[1, 2, 3]);
+        registry.suspend_person(user(1));
+        registry.leave(user(2));
+        assert!(registry.call(GROUP).is_some());
+        assert_eq!(registry.mode_of(GROUP), Some(VoiceMode::Sfu));
+        assert!(call_in(&registry, 1, GROUP, &[1, 2, 3]).ring.is_none());
+        registry.suspend_person(user(1));
+        registry.leave(user(1));
+        assert!(registry.call(GROUP).is_none());
+        assert_eq!(registry.mode_of(GROUP), None);
+    }
+
+    #[test]
+    fn an_invitation_that_nobody_answers_frees_the_place() {
+        let registry = VoiceRegistry::default();
+        let window = Duration::from_secs(60);
+        join(&registry, 1, LOBBY);
+        registry.suspend_person(user(1));
+        let start = Instant::now();
+        let (_, seat) = registry.held()[0];
+        registry.forget_late_returns(start + window * 9, window);
+        assert!(registry.holds_any(), "never invited");
+        assert!(registry.invite(user(1), seat.occupation, start));
+        assert!(registry.held().is_empty());
+        registry.forget_late_returns(start + window / 2, window);
+        assert!(registry.holds_any());
+        registry.forget_late_returns(start + window, window);
+        assert!(!registry.holds_any());
+        assert!(!registry.invite(user(1), seat.occupation, start));
     }
 
     #[test]

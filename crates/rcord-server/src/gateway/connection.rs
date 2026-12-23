@@ -3,6 +3,7 @@ use crate::gateway::admission::{self, AccountTicket, FrameBucket, LobbyTicket};
 use crate::gateway::bots::{self, Admission, SessionSlot};
 use crate::gateway::dispatcher::{Audience, GatewayEvent};
 use crate::gateway::voice_rights::{self, Door, Pulse, Standing};
+use crate::gateway::voice_state::Patience;
 use crate::gateway::{activities, activity_log, presence, resume, voice_state, whiteboard};
 use crate::state::AppState;
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
@@ -25,6 +26,7 @@ use rcord_proto::moderation::SESSIONS_REVOKED;
 use rcord_proto::presence::{CustomStatus, StatusUpdateRequest};
 use rcord_proto::rest::{Channel, Guild};
 use rcord_proto::social::{VoiceSpeakingEvent, VoiceSpeakingRequest, VOICE_SPEAKING};
+use rcord_proto::voice::VOICE_RIGHTS_UPDATE;
 use std::collections::HashSet;
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
@@ -37,12 +39,10 @@ const HUMAN_FRAME_WINDOW: Duration = Duration::from_secs(10);
 const LOBBY_FRAME_LIMIT: u32 = 8;
 const FLOOD_REASON: &str = "too many gateway frames, slow down";
 const SESSION_RECHECK: Duration = Duration::from_secs(60);
-const UNREAD_RETRY: Duration = Duration::from_secs(10);
-const UNREAD_LIMIT: Duration = Duration::from_secs(90);
-const UNREAD_FAILURES: u32 = 3;
 const IDENTITY_LIMIT: Duration = Duration::from_secs(5);
 const SWEEP_INTERVAL: Duration = Duration::from_secs(15);
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+const PARTING_LIMIT: Duration = Duration::from_secs(2);
 const HEARTBEAT_TIMEOUT_REASON: &str = "heartbeat timeout";
 const STREAM_INTERRUPTED_REASON: &str = "event stream interrupted, resume or identify again";
 const PRESENCE_LIMIT: u32 = 5;
@@ -108,9 +108,10 @@ impl Vouched {
         }
     }
 
-    fn missed(&mut self, now: Instant) -> bool {
+    fn missed(&mut self, now: Instant, patience: Patience) -> bool {
         self.failures = self.failures.saturating_add(1);
-        self.failures < UNREAD_FAILURES || now.saturating_duration_since(self.since) < UNREAD_LIMIT
+        self.failures < patience.failures
+            || now.saturating_duration_since(self.since) < patience.limit
     }
 }
 
@@ -303,9 +304,17 @@ async fn vouch(state: &AppState, session: &mut Option<Session>) -> Result<Durati
             resume::close(&active.id);
             Err(Closing::Rejected)
         }
-        Pulse::Unreadable if active.vouched.missed(Instant::now()) => Ok(UNREAD_RETRY),
+        Pulse::Unreadable
+            if active
+                .vouched
+                .missed(Instant::now(), state.rights.patience()) =>
+        {
+            Ok(state.rights.patience().spacing)
+        }
         Pulse::Unreadable => {
-            warn!(user_id = %active.user_id, "a gateway session could not be read for too long, it is closed until the database answers");
+            if state.rights.tell_outage_once() {
+                warn!("gateway sessions could not be read for too long, they are closed until the database answers");
+            }
             Err(Closing::Refused(
                 admission::CLOSE_TRY_AGAIN_LATER,
                 admission::UNREADABLE_REASON.into(),
@@ -1009,6 +1018,26 @@ async fn on_frame(
     }
 }
 
+async fn part_from_voice(state: &AppState, sink: &mut Sink, active: &mut Session) {
+    if !voice_rights::suspend_device(state, active.user_id, active.seat) {
+        return;
+    }
+    let parting = async {
+        while let Some(frame) = active.inbox.recv().await {
+            if frame.t.as_deref() == Some(SESSIONS_REVOKED) {
+                continue;
+            }
+            let told = frame.t.as_deref() == Some(VOICE_RIGHTS_UPDATE);
+            if !deliver(sink, text(&frame)).await || told {
+                break;
+            }
+        }
+    };
+    if tokio::time::timeout(PARTING_LIMIT, parting).await.is_err() {
+        debug!("a suspended place could not be told before the gateway closed");
+    }
+}
+
 async fn next_outbound(session: &mut Option<Session>) -> Option<GatewayFrame> {
     match session {
         Some(active) => active.inbox.recv().await,
@@ -1098,8 +1127,13 @@ pub async fn handle(socket: WebSocket, state: AppState, ticket: LobbyTicket) {
         }
     };
 
+    let unread =
+        matches!(&closing, Closing::Refused(_, reason) if reason == admission::UNREADABLE_REASON);
     if closing == Closing::HeartbeatTimeout {
         crate::metrics::gateway_heartbeat_timeout();
+    }
+    if let Some(active) = session.as_mut().filter(|_| unread) {
+        part_from_voice(&state, &mut sink, active).await;
     }
     for message in farewell(closing) {
         if !deliver(&mut sink, message).await {
@@ -1127,7 +1161,11 @@ pub async fn handle(socket: WebSocket, state: AppState, ticket: LobbyTicket) {
         }
         if !presence::is_connected(active.user_id) {
             activities::disconnected(&state, active.user_id);
-            voice_state::leave(&state, active.user_id);
+            if unread {
+                voice_rights::suspend_person(&state, active.user_id);
+            } else {
+                voice_state::leave(&state, active.user_id);
+            }
             whiteboard::forget(&state, active.user_id);
         }
     }
@@ -1163,17 +1201,20 @@ mod tests {
 
     #[test]
     fn a_session_is_let_go_only_after_a_minute_and_a_half_and_three_failed_readings() {
+        let patience = voice_rights::RightsDesk::default().patience();
+        assert_eq!(patience.limit, Duration::from_secs(90));
+        assert_eq!(patience.failures, 3);
         let mut slow = Vouched::now();
-        let late = slow.since + UNREAD_LIMIT * 10;
-        assert!(slow.missed(late), "one very late reading");
-        assert!(slow.missed(late));
-        assert!(!slow.missed(late));
+        let late = slow.since + patience.limit * 10;
+        assert!(slow.missed(late, patience), "one very late reading");
+        assert!(slow.missed(late, patience));
+        assert!(!slow.missed(late, patience));
         let mut quick = Vouched::now();
-        let soon = quick.since + UNREAD_LIMIT / 2;
-        for _ in 0..UNREAD_FAILURES * 2 {
-            assert!(quick.missed(soon), "failures without delay");
+        let soon = quick.since + patience.limit / 2;
+        for _ in 0..patience.failures * 2 {
+            assert!(quick.missed(soon, patience), "failures without delay");
         }
-        assert!(!quick.missed(quick.since + UNREAD_LIMIT));
+        assert!(!quick.missed(quick.since + patience.limit, patience));
     }
 
     #[test]

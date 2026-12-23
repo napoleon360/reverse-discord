@@ -21,7 +21,7 @@
       transition:fly={{ y: 16, duration: 160 }}
     >
       <span class="mark" aria-hidden="true">
-        <Icon name={toast.tone === "event" ? "bell" : "check"} size={16} />
+        <Icon name={toast.tone === "event" ? "bell" : toast.tone === "warning" ? "alert" : "check"} size={16} />
       </span>
       <div class="text">
         <strong>{toast.title}</strong>

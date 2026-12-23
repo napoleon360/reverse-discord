@@ -13,7 +13,7 @@
   );
 </script>
 
-<div class="connection" role="status">
+<div class="connection" class:low={$app.voice.suspended === true} role="status">
   {#if disconnected}
     <div class="banner" data-testid="reconnect-banner">
       <span class="mark" class:busy={$app.gatewayStatus === "connecting"} aria-hidden="true">
@@ -73,6 +73,15 @@
     gap: 2px;
     min-width: 0;
     margin: 0;
+  }
+  @media (max-width: 767px) {
+    .connection.low {
+      top: auto;
+      right: 16px;
+      bottom: 80px;
+      left: 16px;
+      transform: none;
+    }
   }
   @keyframes turn {
     to {

@@ -411,6 +411,39 @@ pub struct VoiceCodecUpdate {
     pub codec: VideoCodec,
 }
 
+pub const VOICE_RIGHTS_UPDATE: &str = "VOICE_RIGHTS_UPDATE";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceRightsStatus {
+    Suspended,
+    Ready,
+    Reduced,
+    Ended,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceRight {
+    Connect,
+    Speak,
+    Stream,
+    Priority,
+    Stage,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceRightsEvent {
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+    pub channel_id: ChannelId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_id: Option<ChannelId>,
+    pub status: VoiceRightsStatus,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lost: Vec<VoiceRight>,
+}
+
 pub const VOICE_CODEC_UPDATE: &str = "VOICE_CODEC_UPDATE";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]

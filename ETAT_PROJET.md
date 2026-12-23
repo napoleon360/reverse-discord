@@ -1949,6 +1949,11 @@ Prises pendant la confirmation unique des droits du vocal de J61a (23 décembre 
 3. Un modérateur ne peut plus déplacer un membre vers un salon où ce membre n’a pas « Se connecter » ; Discord l’accepte (`docs/parite/droits-du-vocal.md`).
 4. Quatre connexions à la base, en lecture seule, sont réservées aux droits du vocal, en plus des huit du groupe commun : une base très demandée ne retarde plus les entrées. Deux lectures au plus se font en même temps pour les entrées, deux pour les relectures.
 5. Un refus pour base illisible compte dans la limite de demandes d’entrée du compte, comme toute autre demande.
+6. Une place vocale dont les droits ne peuvent plus être lus est suspendue après 90 s **et** trois lectures en échec espacées de 10 s. En dessous, une sauvegarde ou une grosse écriture ne coupe personne ; au-dessus, un droit retiré pendant une panne resterait trop longtemps sans effet (115 s environ au plus).
+7. Pendant la suspension, la place compte dans la limite du salon et les autres voient un départ, puis une arrivée au retour, avec les sons habituels. Une place dont le client ne revient pas dans la minute qui suit le retour de la base est rendue.
+8. Une partie ou une séance « Regarder ensemble » en cours dans le vocal n’est pas rendue au retour : elle suit la règle des départs.
+9. Une personne qui perd un droit dans le vocal (place, partage, parole, voix prioritaire, rôle d’intervenant) en est prévenue par un avis de 15 s, panne ou non.
+10. Pendant une reprise du vocal, une erreur du serveur (500 et plus), un trop-plein de demandes (429) ou une coupure du réseau gardent l’avis « Vocal suspendu » et font réessayer tout seul, même quand la cause n’est pas la lecture des droits.
 
 Prises pendant l’audit des chemins vocaux de J61a (23 décembre 2026), sans question posée, **à valider** :
 
@@ -2257,14 +2262,17 @@ Prises pendant le jalon J58-HS-b (14 décembre 2026), sans question posée, **à
 Droits du vocal J61a (23 décembre 2026) :
 
 - SO-062 : défaut de sécurité connu (gravité basse), hors du vocal, antérieur à J61a, non corrigé, suivi hors dépôt.
-- Tant que la base est illisible, une place confirmée est gardée avec ses droits confirmés : un droit retiré ailleurs que par une révocation d’appareil, une déconnexion, une expulsion du vocal ou une rétrogradation n’a d’effet qu’au retour de la base. La connexion gateway, elle, se ferme après 90 s et trois échecs, ce qui libère la place.
+- Quand la base est illisible, un droit retiré ailleurs que par une révocation d’appareil, une déconnexion, une expulsion du vocal ou une rétrogradation n’a d’effet qu’à la suspension de la place, 115 s environ au plus après la dernière lecture réussie, ou au retour de la base s’il vient avant.
+- Base entièrement illisible : une demande d’entrée échoue dès la vérification du jeton, avec l’erreur 500 commune à toute l’API, et non avec le code `50005`. Personne n’entre ; l’interface affiche l’erreur du serveur et garde l’avis « Vocal suspendu ».
+- Le journal compte la durée depuis la première lecture en échec, pas depuis la dernière réussie, et la ligne de suspension ne compte que les premières places suspendues ; la ligne de retour les compte toutes.
+- Un client d’avant cette version (onglet jamais rechargé, application pas encore à jour) ignore `VOICE_RIGHTS_UPDATE` : il n’affiche pas la suspension. Il revient de lui-même dans la plupart des cas, mais un membre qui regardait un partage peut rester sans son jusqu’à ce qu’il recharge la page ou rejoigne le vocal (mesuré, section 10).
 - Un droit retiré à un robot sans annonce (écriture directe dans la base) agit au balayage suivant, 30 s au plus, au lieu de 2 s. Un retrait par une route du serveur reste immédiat.
 - La base occupée est simulée sur un disque rapide (sauvegarde de 0,2 s). La lenteur d’une carte SD de Raspberry Pi est imitée par une attente de 40 ms à chaque requête ; elle n’a pas été mesurée sur un vrai Pi.
 
 Contre-audit des chemins vocaux J61a (23 décembre 2026) :
 
 - SO-060 et SO-061 : corrigés par la confirmation unique des droits vocaux (`fix(j61a): read every voice right in one place before a seat exists`).
-- Une personne sortie du vocal par la relecture de ses droits n’en voit pas la raison dans l’interface, et le serveur ne l’écrit pas dans son journal.
+- Une personne sortie du vocal par la relecture de ses droits en voit maintenant la raison dans l’interface, et le serveur l’écrit dans son journal (`VOICE_RIGHTS_UPDATE`).
 
 Audit des chemins vocaux J61a (23 décembre 2026), antérieurs à J61a sauf mention, sans portée de sécurité :
 

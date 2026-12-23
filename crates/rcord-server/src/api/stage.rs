@@ -16,6 +16,7 @@ use rcord_proto::stage::{
     ordered_requests, validated_stage_topic, StageRequest, StageRole, StageState,
     UpdateStageRequest, STAGE_STATE_UPDATE, STAGE_TOPIC_MAX_CHARS,
 };
+use rcord_proto::voice::{VoiceRight, VoiceRightsStatus};
 use rcord_proto::{Permissions, ProtoError};
 use std::time::Duration;
 
@@ -251,6 +252,10 @@ async fn demote(
     stage::revoke_speaker(&state.db.pool, channel.id, target).await?;
     if let Some(updated) = state.voice.send_to_audience(target, channel.id) {
         publish(&state, target, &updated);
+        if target != user.id {
+            let lost = [VoiceRight::Stage];
+            voice_rights::tell(&state, target, &updated, VoiceRightsStatus::Reduced, &lost);
+        }
     }
     if let Some(seat) = state.voice.seat_in_channel(target, channel.id) {
         voice_rights::confirm(&state, Door::Renewal, target, &seat).await;

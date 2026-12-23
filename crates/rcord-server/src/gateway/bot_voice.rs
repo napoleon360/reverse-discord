@@ -301,6 +301,14 @@ async fn join(
     Ok(current)
 }
 
+pub async fn bring_back(state: &AppState, bot_user_id: UserId, seat: &VoiceState) {
+    let flags = seat.flags();
+    match join(state, bot_user_id, seat.guild_id, seat.channel_id, flags).await {
+        Ok(current) => send_ticket(state, bot_user_id, &current),
+        Err(error) => debug!(%error, "a suspended bot could not be seated again"),
+    }
+}
+
 pub async fn update(state: &AppState, bot_user_id: UserId, data: Option<serde_json::Value>) {
     let Some(request) =
         data.and_then(|value| serde_json::from_value::<VoiceStateUpdate>(value).ok())

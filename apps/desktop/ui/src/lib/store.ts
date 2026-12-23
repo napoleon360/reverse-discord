@@ -197,6 +197,8 @@ import { SHARE_PROFILES, assembleShareProfile, pickerDefaults } from "./sharePro
 import { ShareFailureRoute } from "./shareFailures";
 import type { ShareSurface } from "./shareAudio";
 import { holdDecision, STREAM_HOLD_MS } from "./streamHold";
+import { returnsLater, voiceReturnDelay } from "./voiceReturn";
+import type { VoiceNotice } from "./voiceReturn";
 import { evictedForWatch } from "./stageGrid";
 import { changedVolumeUsers, readUserVolumes, sameVolumes, volumesAtReady } from "./volumeSync";
 import { setStreamerPrefs, setStreamerSignal, streamer, streamerPrefs, streamerQuiet } from "./streamerMode";
@@ -250,6 +252,7 @@ export type VoiceState = {
   relayPeers: Id[];
   videoReady: boolean;
   sending: boolean;
+  suspended?: boolean;
 };
 
 export type SoundBadge = { name: string; emoji: string | null; until: number };
@@ -1148,6 +1151,8 @@ let relayModule: Promise<RelayModule | null> | null = null;
 export let voiceTarget: { guildId: Id | null; channelId: Id } | null = null;
 export let voiceEpoch = 0;
 let voiceStale = false;
+let voiceReturn: ReturnType<typeof setTimeout> | null = null;
+let comingBack = false;
 let pendingSignals: Array<[Id, VoiceSignal]> | null = null;
 export let speakingMonitor: SpeakingMonitor | null = null;
 export function setSpeakingMonitor(next: SpeakingMonitor | null): void {
@@ -3497,6 +3502,12 @@ function applyVoiceState(payload: Record<string, unknown>): void {
       void endCamera(false);
     }
   }
+  if (userId === user?.id && get(app).voice.suspended === true) {
+    if (presence !== null && !comingBack) {
+      endVoice("elsewhere");
+    }
+    return;
+  }
   if (voiceConnection === null || voiceTarget === null || rtc === null) {
     return;
   }
@@ -3850,12 +3861,110 @@ export async function joinDmCall(dmId: Id, video: boolean): Promise<boolean> {
 }
 
 function restoreVoice(): void {
-  const { guildId, channelId, muted, deafened } = get(app).voice;
-  if (!voiceStale || channelId === null) {
+  const { channelId, suspended } = get(app).voice;
+  if ((!voiceStale && suspended !== true) || channelId === null) {
     return;
   }
   voiceStale = false;
-  void run(() => enterVoice(guildId, channelId, { muted, deafened, restoring: true }));
+  void comeBack();
+}
+
+function tellVoice(notice: VoiceNotice, lost: string[] = [], detail = ""): void {
+  void import("./voiceNotices")
+    .then((loaded) => loaded.showVoiceNotice(notice, lost, detail))
+    .catch(() => app.update((state) => ({ ...state, error: detail || "Votre place dans le vocal a changé" })));
+}
+
+function endVoice(notice: VoiceNotice, lost: string[] = [], detail = ""): void {
+  resetVoice();
+  app.update((state) => ({ ...state, voice: idleVoice() }));
+  playFx("voice.disconnected");
+  tellVoice(notice, lost, detail);
+}
+
+function suspendVoice(): void {
+  const target = voiceTarget;
+  if (target === null) {
+    return;
+  }
+  voiceEpoch += 1;
+  voiceStale = false;
+  pendingSignals = null;
+  rejoining = screenCapture !== null || cameraCapture !== null;
+  closeVoice();
+  closeRelay();
+  app.update((state) => ({
+    ...state,
+    watching: state.watching.map((entry) => ({ ...entry, stream: null })),
+    voice: {
+      ...idleVoice(),
+      muted: state.voice.muted,
+      deafened: state.voice.deafened,
+      guildId: target.guildId,
+      channelId: target.channelId,
+      suspended: true,
+    },
+  }));
+  scheduleReturn();
+}
+
+function scheduleReturn(): void {
+  if (voiceReturn !== null) {
+    clearTimeout(voiceReturn);
+  }
+  voiceReturn = setTimeout(() => {
+    voiceReturn = null;
+    const { voice, gatewayStatus } = get(app);
+    if (voice.suspended !== true) {
+      return;
+    }
+    if (gatewayStatus === "online") {
+      void comeBack();
+    } else {
+      scheduleReturn();
+    }
+  }, voiceReturnDelay(Math.random()));
+}
+
+async function comeBack(): Promise<void> {
+  const { guildId, channelId, muted, deafened, suspended } = get(app).voice;
+  if (channelId === null || comingBack) {
+    return;
+  }
+  comingBack = true;
+  try {
+    await enterVoice(guildId, channelId, { muted, deafened, restoring: true });
+    if (suspended === true && get(app).voice.connected) {
+      tellVoice("back");
+    }
+  } catch (failure) {
+    if (sessionExpired(failure) || voiceTarget?.channelId !== channelId) {
+      return;
+    }
+    if (returnsLater(failure)) {
+      suspendVoice();
+    } else {
+      endVoice("refused", [], describe(failure));
+    }
+  } finally {
+    comingBack = false;
+  }
+}
+
+function applyVoiceRights(payload: Record<string, unknown>): void {
+  if (voiceTarget === null || text(payload.channel_id) !== voiceTarget.channelId) {
+    return;
+  }
+  const lost = Array.isArray(payload.lost) ? payload.lost.filter((right) => typeof right === "string") : [];
+  if (payload.status === "suspended") {
+    suspendVoice();
+  } else if (payload.status === "ready") {
+    void comeBack();
+  } else if (payload.status === "ended") {
+    endVoice("ended", lost);
+  } else if (payload.status === "reduced") {
+    tellVoice("reduced", lost);
+  }
 }
 
 function volumeGains(volumes: Record<Id, number>): Record<Id, number> {
@@ -4108,6 +4217,10 @@ async function restoreVideo(media: RtcModule, connection: VoiceConnection, profi
   for (const entry of watching) {
     const presence = voiceStates[entry.userId];
     if (presence === undefined || !broadcasts(presence, entry.source)) {
+      if (comingBack) {
+        kept.push({ ...entry, stream: null });
+        holdStream(entry);
+      }
       continue;
     }
     kept.push({ ...entry, stream: media.watchVideo(connection, entry.userId, entry.source, entry.quality) });
@@ -5416,6 +5529,8 @@ function applyDispatch(event: string, data: unknown): void {
     applyVoiceSpeaking(payload);
   } else if (event === "VOICE_WHISPER_UPDATE") {
     applyWhisper(payload);
+  } else if (event === "VOICE_RIGHTS_UPDATE") {
+    applyVoiceRights(payload);
   } else if (event === "VOICE_CODEC_UPDATE") {
     if (voiceConnection !== null && rtc !== null) {
       rtc.adoptCodec(voiceConnection, payload);
@@ -7281,6 +7396,9 @@ function holdStream(entry: WatchedStream): void {
 function pruneWatching(userId: Id, presence: VoicePresence | null): void {
   const now = Date.now();
   const gone: string[] = [];
+  if (get(app).voice.suspended === true) {
+    return;
+  }
   for (const entry of get(app).watching) {
     if (entry.userId !== userId) {
       continue;

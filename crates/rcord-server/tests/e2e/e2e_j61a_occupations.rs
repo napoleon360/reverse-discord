@@ -10,6 +10,7 @@ use rcord_proto::voice::{
 use rcord_proto::Permissions;
 use rcord_server::config::{Config, DEFAULT_GATEWAY_EVENT_BUFFER, DEFAULT_GATEWAY_HEARTBEAT_MS};
 use rcord_server::gateway::relay_census::{Census, CENSUS_INTERVAL};
+use rcord_server::gateway::voice_rights::RightsDesk;
 use rcord_server::gateway::voice_state::Occupation;
 use rcord_server::gateway::{bot_voice, voice_state};
 use rcord_server::state::AppState;
@@ -33,6 +34,7 @@ mod busy_database;
 mod confirmations;
 mod outages;
 mod rights_matrix;
+mod suspension;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -633,11 +635,14 @@ fn config_for(control: Option<SocketAddr>) -> Config {
     }
 }
 
-async fn serve(config: Config) -> (Api, AppState) {
+async fn serve(config: Config, patience: Option<Duration>) -> (Api, AppState) {
     let db = Db::connect(&config.database_url)
         .await
         .expect("in-memory database");
-    let state = AppState::new(db, config);
+    let mut state = AppState::new(db, config);
+    if let Some(patience) = patience {
+        state.rights = Arc::new(RightsDesk::patient(patience));
+    }
     *state.ids.lock().await = SnowflakeGenerator::new(crate::common::next_worker());
     let app = rcord_server::app::router(state.clone());
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -661,13 +666,21 @@ impl Scene {
     }
 
     async fn stored_in(relayed: bool, database: Option<String>) -> Self {
+        Self::with_patience(relayed, database, None).await
+    }
+
+    async fn with_patience(
+        relayed: bool,
+        database: Option<String>,
+        patience: Option<Duration>,
+    ) -> Self {
         let relay = relay_on("127.0.0.1:0").await;
         let wire = wire_to(relay.control).await;
         let mut config = config_for(relayed.then_some(wire.address));
         if let Some(database) = database {
             config.database_url = database;
         }
-        let (api, state) = serve(config).await;
+        let (api, state) = serve(config, patience).await;
         let owner = api.authenticate("register", "alice_host").await;
         let guest = api.authenticate("register", "bob_guest").await;
         let room = api.room(&owner, &[&guest]).await;

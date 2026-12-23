@@ -95,7 +95,7 @@ Le serveur ne voit ni les secrets de chemin chiffrés ni le contenu des Welcomes
 
 ### Départ
 
-- Départ, déconnexion, expulsion, déplacement, fin d’appel, perte de `CONNECT` ou de `VIEW_CHANNEL`, session révoquée : la feuille du partant est retirée au lot suivant. Le serveur compare chaque salle MLS aux états vocaux à chaque message MLS reçu et, sinon, une fois par seconde : un départ entre dans un lot au plus tard une seconde après avoir été enregistré. Un retrait force toujours une nouvelle époque, même quand il ne reste qu’un membre, qui engage alors seul son lot.
+- Départ, déconnexion, expulsion, déplacement, suspension de la place (droits illisibles, `voice.md`), fin d’appel, perte de `CONNECT` ou de `VIEW_CHANNEL`, session révoquée : la feuille du partant est retirée au lot suivant. Le serveur compare chaque salle MLS aux états vocaux à chaque message MLS reçu et, sinon, une fois par seconde : un départ entre dans un lot au plus tard une seconde après avoir été enregistré. Un retrait force toujours une nouvelle époque, même quand il ne reste qu’un membre, qui engage alors seul son lot.
 - Quand plus aucun membre du groupe n’est présent, le groupe est abandonné et le salon refondé par le plus ancien participant qui a publié un paquet ; quand le salon se vide, sa salle MLS disparaît.
 - Le même utilisateur qui revient (F5, nouvelle connexion vocale, reprise après coupure, déplacement puis retour) publie une nouvelle clé de session : son ancienne feuille part et sa nouvelle entre, dans le même lot quand c’est possible.
 

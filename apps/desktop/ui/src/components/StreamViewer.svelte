@@ -158,6 +158,7 @@
   <section
     class="viewer cinema"
     class:call={inCall}
+    class:paused={$app.voice.suspended === true}
     data-testid={inCall ? "call-stage" : "stream-viewer"}
     data-view="cinema"
     aria-label={inCall ? "Appel en cours" : "Scène de diffusion"}
@@ -721,6 +722,9 @@
     }
     .viewer {
       margin: 6px 8px 0;
+    }
+    .viewer.cinema.paused:not(:has(:global(.fullscreen))) {
+      display: none;
     }
   }
 </style>

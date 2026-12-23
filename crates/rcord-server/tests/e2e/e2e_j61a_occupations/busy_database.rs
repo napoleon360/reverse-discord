@@ -8,10 +8,24 @@ use rcord_server::maintenance;
 const CROWD: u64 = 40;
 const FIRST_OF_THE_CROWD: u64 = 9_100_000;
 const STORM: Duration = Duration::from_secs(34);
+const SHORT_STORM: Duration = Duration::from_secs(20);
+const MISSED: Duration = Duration::from_millis(5_500);
+const RESERVED: usize = 4;
 const BETWEEN_ENTRIES: Duration = Duration::from_millis(3_500);
 
 impl Scene {
-    async fn sits(&self, number: u64) -> Snowflake {
+    async fn misses_a_reading(&self) {
+        let mut taken = Vec::new();
+        for _ in 0..RESERVED {
+            taken.push(self.state.db.rights.acquire().await.expect("a connection"));
+        }
+        tokio::time::sleep(MISSED).await;
+        assert!(!self.state.voice.due().is_empty());
+        drop(taken);
+        assert!(within(SHORT_STORM, async || self.state.voice.due().is_empty()).await);
+    }
+
+    pub(super) async fn sits(&self, number: u64) -> Snowflake {
         let pool = &self.state.db.pool;
         let id = Snowflake::from_u64(FIRST_OF_THE_CROWD + number);
         let name = format!("place_{number}");
@@ -56,7 +70,7 @@ impl Scene {
     }
 }
 
-async fn slowed(pool: sqlx::SqlitePool) {
+pub(super) async fn slowed(pool: sqlx::SqlitePool) {
     while let Ok(held) = pool.acquire().await {
         tokio::time::sleep(SLOW_READ).await;
         drop(held);
@@ -65,12 +79,26 @@ async fn slowed(pool: sqlx::SqlitePool) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_backup_a_write_longer_than_a_sweep_and_slow_readings_cut_nobody() {
-    let root = std::env::temp_dir().join(format!("rcord-j61a-storm-{}", std::process::id()));
+    storm(STORM, None).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_same_storm_four_times_longer_than_the_delay_suspends_nobody() {
+    storm(SHORT_STORM, Some(SHORT_STORM / 4)).await;
+}
+
+async fn storm(length: Duration, patience: Option<Duration>) {
+    let name = format!(
+        "rcord-j61a-storm-{}-{}",
+        length.as_secs(),
+        std::process::id()
+    );
+    let root = std::env::temp_dir().join(name);
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("scratch directory");
     let file = root.join("rcord.db").to_string_lossy().replace('\\', "/");
     let database = format!("sqlite://{file}?mode=rwc");
-    let scene = Scene::stored_in(true, Some(database.clone())).await;
+    let scene = Scene::with_patience(true, Some(database.clone()), patience).await;
     let pool = scene.state.db.pool.clone();
     let carol = scene.api.authenticate("register", "carol_guest").await;
     let dave = scene.api.authenticate("register", "dave_guest").await;
@@ -136,7 +164,7 @@ async fn a_backup_a_write_longer_than_a_sweep_and_slow_readings_cut_nobody() {
         tokio::spawn(async move {
             let mut longest = Duration::ZERO;
             let mut count = 0u32;
-            let until = Instant::now() + STORM;
+            let until = Instant::now() + length;
             while Instant::now() < until {
                 let started = Instant::now();
                 maintenance::backup(&copied.pool, &config)
@@ -156,10 +184,18 @@ async fn a_backup_a_write_longer_than_a_sweep_and_slow_readings_cut_nobody() {
             load.push(tokio::spawn(slowed(busy.clone())));
         }
     }
+    if patience.is_some() {
+        let state = scene.state.clone();
+        load.push(tokio::spawn(async move {
+            loop {
+                voice_rights::review(&state, state.voice.seats()).await;
+            }
+        }));
+    }
     let sweep = tokio::spawn(voice_state::sweep_orphans(scene.state.clone()));
     let entries = async {
         let mut slowest = Duration::ZERO;
-        let until = Instant::now() + STORM;
+        let until = Instant::now() + length;
         while Instant::now() < until {
             let started = Instant::now();
             assert_eq!(
@@ -177,7 +213,7 @@ async fn a_backup_a_write_longer_than_a_sweep_and_slow_readings_cut_nobody() {
         slowest
     };
     let writing = async {
-        let until = Instant::now() + STORM;
+        let until = Instant::now() + length;
         while Instant::now() < until {
             sqlx::query(
                 "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60)
@@ -201,6 +237,10 @@ async fn a_backup_a_write_longer_than_a_sweep_and_slow_readings_cut_nobody() {
         .expect("a right taken by the same write");
     };
     let (slowest, ()) = tokio::join!(entries, writing);
+    if patience.is_some() {
+        scene.misses_a_reading().await;
+    }
+    assert!(!scene.state.voice.holds_any());
     assert_eq!(occupations(), before);
     let (copies, longest) = backups.await.expect("the backups");
     assert!(copies > 1);
@@ -222,7 +262,7 @@ async fn a_backup_a_write_longer_than_a_sweep_and_slow_readings_cut_nobody() {
     scene.state.events.send(last).expect("a listener");
     assert_eq!(departures.await.expect("the events"), 1);
     println!(
-        "{CROWD} seats, {STORM:?} of writing, {copies} backups (longest {longest:?}), \
+        "{CROWD} seats, {length:?} of writing, {copies} backups (longest {longest:?}), \
          slowest entry {slowest:?}, {CROWD} seats read again in {reread:?}"
     );
     for id in crowd {

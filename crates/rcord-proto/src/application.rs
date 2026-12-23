@@ -191,6 +191,7 @@ pub fn event_gate(event: &str) -> EventGate {
         | "VOICE_INVITE_CREATE"
         | "VOICE_STREAM_REQUEST"
         | crate::voice::VOICE_CODEC_UPDATE
+        | crate::voice::VOICE_RIGHTS_UPDATE
         | crate::voice_mls::VOICE_MLS_EXTERNAL_SENDER
         | crate::voice_mls::VOICE_MLS_CREATE
         | crate::voice_mls::VOICE_MLS_PROPOSALS
@@ -1038,6 +1039,7 @@ mod tests {
         "VOICE_SIGNAL",
         "VOICE_SOUNDBOARD",
         crate::voice::VOICE_CODEC_UPDATE,
+        crate::voice::VOICE_RIGHTS_UPDATE,
         crate::voice_mls::VOICE_MLS_EXTERNAL_SENDER,
         crate::voice_mls::VOICE_MLS_CREATE,
         crate::voice_mls::VOICE_MLS_PROPOSALS,
@@ -1111,6 +1113,7 @@ mod tests {
             crate::voice_pro::VOICE_INVITE_CREATE,
             crate::voice_pro::VOICE_STREAM_REQUEST,
             crate::voice::VOICE_CODEC_UPDATE,
+            crate::voice::VOICE_RIGHTS_UPDATE,
             crate::bot_voice::VOICE_SERVER_UPDATE,
             crate::bot_voice::VOICE_STATE_REFUSED,
             crate::interaction::INTERACTION_MODAL_CREATE,
