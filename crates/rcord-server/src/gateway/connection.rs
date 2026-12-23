@@ -725,8 +725,9 @@ async fn update_voice_state(state: &AppState, user_id: UserId, data: Option<serd
             self_video: wanted.self_video && shown.self_video,
             ..wanted
         };
-        if let Some(updated) = state.voice.update(user_id, channel_id, already) {
-            voice_state::sync_sfu(state, user_id, &updated);
+        let cut = state.voice.update(user_id, channel_id, already);
+        if let Some(updated) = &cut {
+            voice_state::sync_sfu(state, user_id, updated);
         }
         let confirmed = voice_rights::confirm(state, Door::Entry, user_id, &current).await;
         let allowed = matches!(confirmed, Standing::Kept(seat) if seat.may_stream);
@@ -736,6 +737,9 @@ async fn update_voice_state(state: &AppState, user_id: UserId, data: Option<serd
                 self_video: wanted.self_video && allowed || already.self_video,
                 ..seat.flags()
             };
+            if cut.is_some() && seat.flags() == granted {
+                voice_state::announce(state, user_id, &seat);
+            }
             voice_state::apply_flags(state, user_id, channel_id, granted);
         }
     } else {
