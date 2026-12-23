@@ -174,6 +174,7 @@ class VoiceConnection:
         auto_reconnect: bool = True,
         max_reconnects: int = 3,
         move_grace: float = 1.5,
+        unread_retry: float = 10.0,
     ) -> None:
         self.guild_id = guild_id
         self.channel_id = channel_id
@@ -186,6 +187,7 @@ class VoiceConnection:
         self._auto_reconnect = auto_reconnect
         self._max_reconnects = max_reconnects
         self._move_grace = move_grace
+        self._unread_retry = unread_retry
         self._session: VoiceSession | None = None
         self._removed = False
         self._gateway_lost = False
@@ -338,6 +340,12 @@ class VoiceConnection:
         if code == ErrorCodes.RATE_LIMITED:
             self.status = "reconnecting"
             self._schedule(3.0, lambda: self._spawn(self._rejoin()))
+            return
+        if code == ErrorCodes.VOICE_RIGHTS_UNREADABLE:
+            self.status = "reconnecting"
+            if self._attempts:
+                self._attempts.pop()
+            self._schedule(self._unread_retry, lambda: self._spawn(self._rejoin()))
             return
         self._finish("refused", code, refusal["message"])
 

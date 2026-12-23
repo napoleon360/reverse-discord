@@ -5,6 +5,7 @@ use super::roles::{announce_member_state, create_application_role, drop_applicat
 use crate::auth::{generate_token, AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::voice_rights::Cut;
 use crate::state::AppState;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::routing::{get, post, put};
@@ -298,7 +299,7 @@ async fn retire(state: &AppState, record: &ApplicationRecord) -> AppResult<()> {
     state.interactions.forget_application(record.id);
     super::activity_apps::retire(state, record.id).await;
     crate::gateway::voice_state::leave(state, removal.bot_user_id);
-    announce_revocation(state, removal.bot_user_id);
+    announce_revocation(state, removal.bot_user_id, Cut::Everything);
     Ok(())
 }
 
@@ -371,7 +372,7 @@ pub async fn reset_token(
     state.interactions.forget_application(record.id);
     state.bot_voice.revoke(record.bot_user_id);
     crate::gateway::voice_state::leave(&state, record.bot_user_id);
-    announce_revocation(&state, record.bot_user_id);
+    announce_revocation(&state, record.bot_user_id, Cut::Everything);
     Ok(Json(BotTokenReset {
         application_id: record.id,
         token,

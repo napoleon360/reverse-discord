@@ -4,6 +4,7 @@ use super::users::announce_profile;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::voice_rights::Cut;
 use crate::gateway::{activity_log, voice_state};
 use crate::state::AppState;
 use crate::storage::local_fs;
@@ -57,16 +58,14 @@ pub fn routes() -> Router<AppState> {
         .route("/instance", get(instance_info))
 }
 
-pub(crate) fn announce_revocation(state: &AppState, user_id: UserId) {
+pub(crate) fn announce_revocation(state: &AppState, user_id: UserId, cut: Cut) {
+    state.rights.cut(user_id, cut);
     let _ = state.events.send(GatewayEvent::user(
         user_id,
         SESSIONS_REVOKED,
         serde_json::json!({}),
     ));
-    let state = state.clone();
-    tokio::spawn(async move {
-        crate::gateway::voice_state::drop_revoked(&state, user_id).await;
-    });
+    crate::gateway::voice_state::drop_revoked(state, user_id);
 }
 
 pub(super) fn bearer(headers: &HeaderMap) -> AppResult<&str> {
@@ -111,7 +110,7 @@ pub async fn change_password(
         return Err(AppError::NotFound);
     }
     let revoked_sessions = sessions::revoke_others(&state.db.pool, user.id, &token).await?;
-    announce_revocation(&state, user.id);
+    announce_revocation(&state, user.id, Cut::Others(user.session_id));
     let device_token = super::auth::renew_devices(&state, user.id).await?;
     crate::system::notify(
         &state,
@@ -159,7 +158,7 @@ pub async fn delete_account(
     activity_log::forget_user(user.id);
     crate::gateway::activities::forget(&state, user.id);
     state.activity_apps.forget_user(user.id);
-    announce_revocation(&state, user.id);
+    announce_revocation(&state, user.id, Cut::Everything);
     super::applications::remove_owned(&state, user.id).await;
     if let Some(anonymous) = users::find_by_id(&state.db.pool, user.id).await? {
         let payload = GatewayEvent::payload(&anonymous);

@@ -1,7 +1,8 @@
 # Journal des versions de rcord-bot (Python)
 
-## Non publié (jalons J51a-1, J51a-ui, J51d-1, J51d-2 et J56)
+## Non publié (jalons J51a-1, J51a-ui, J51d-1, J51d-2, J56 et J61a)
 
+- Voix (J61a) : `ErrorCodes.VOICE_RIGHTS_UNREADABLE` (`50005`) : le serveur n’a pas pu lire les droits vocaux, rien n’est refusé. Une `VoiceConnection` déjà établie redemande sa place toutes les 10 secondes (`unread_retry`) sans compter ces essais ; à la première entrée, elle se termine avec ce code et l’appelant peut recommencer.
 - Identité (J56) : `Permissions.USE_SOUNDBOARD` (`1 << 23`, accordé par défaut et ajustable par salon) ; `UserCosmetics.profile_frame`, `display_name_style` (`DisplayNameStyle`, police parmi `NameFont`), `custom_decoration` (`CustomDecoration`) et `tag` (`ActiveTag`, tag de serveur porté).
 - `ErrorCodes.RECAP_ENCRYPTED` (`40069`) et son explication sont retirés (J51d-2) : le serveur ne renvoie plus ce code depuis le retrait du résumé de l’ancien compagnon.
 - Bot officiel (J51d-1) : contexte des commandes, `InteractionContext` (`"guild"` ou `"bot_dm"`), `SlashCommandBuilder(..., contexts=[...])` et `set_contexts(...)`, refus local d’une liste vide, d’un doublon, d’un contexte inconnu ou de `bot_dm` sur un menu contextuel. Seul le bot officiel de l’instance peut déclarer `bot_dm` (le serveur répond `40048` aux autres).

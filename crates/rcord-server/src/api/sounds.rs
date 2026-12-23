@@ -2,7 +2,6 @@ use super::audit::Audit;
 use super::guilds::{require_member, require_permission};
 use super::moderation::require_participation;
 use super::uploads::{invalid_multipart, io_failure};
-use super::voice::require_call_access;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
@@ -326,7 +325,6 @@ pub async fn play(
     let current = state.voice.get(user.id).ok_or_else(|| {
         AppError::BadRequest("join a voice channel before playing a sound".into())
     })?;
-    require_call_access(&state, &current, user.id).await?;
     if current.muted() || current.deafened() {
         return Err(AppError::Forbidden);
     }

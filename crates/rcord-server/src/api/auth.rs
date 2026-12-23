@@ -2,6 +2,7 @@ use crate::auth::password::{hash_password, verify_password};
 use crate::auth::session::SessionContext;
 use crate::auth::{generate_token, AuthUser};
 use crate::error::{AppError, AppResult};
+use crate::gateway::voice_rights::Cut;
 use crate::state::AppState;
 use axum::extract::State;
 use axum::http::header::{AUTHORIZATION, COOKIE, SET_COOKIE};
@@ -540,7 +541,7 @@ pub async fn logout(
         sessions::revoke(&state.db.pool, token).await?;
     }
     rcord_db::repos::push::forget_session(&state.db.pool, user.session_id).await?;
-    super::account::announce_revocation(&state, user.id);
+    super::account::announce_revocation(&state, user.id, Cut::Session(user.session_id));
     Ok((cleared_cookies(true, Some(user.id)), "ok"))
 }
 
@@ -626,8 +627,8 @@ pub(super) async fn issue_session(
     .await?;
     sessions::insert_refresh(&state.db.pool, &refresh_token, id, user.id, now, expires_at).await?;
     let capped = sessions::enforce_cap(&state.db.pool, user.id, MAX_ACTIVE_SESSIONS, now).await?;
-    if capped > 0 {
-        super::account::announce_revocation(state, user.id);
+    for session in capped {
+        super::account::announce_revocation(state, user.id, Cut::Session(session));
     }
     Ok((
         id,
@@ -725,10 +726,12 @@ async fn renewed(
             ))
         }
         sessions::RefreshOutcome::Replayed {
-            user_id, revoked, ..
+            session_id,
+            user_id,
+            revoked,
         } => {
             if revoked {
-                theft_detected(state, user_id, context);
+                theft_detected(state, user_id, session_id, context);
             }
             Err(refresh_refused())
         }
@@ -736,10 +739,10 @@ async fn renewed(
     }
 }
 
-fn theft_detected(state: &AppState, user_id: UserId, context: &SessionContext) {
+fn theft_detected(state: &AppState, user_id: UserId, session: SessionId, context: &SessionContext) {
     tracing::warn!(%user_id, "a consumed refresh token was replayed: the session family is revoked");
     crate::gateway::voice_state::leave(state, user_id);
-    super::account::announce_revocation(state, user_id);
+    super::account::announce_revocation(state, user_id, Cut::Session(session));
     crate::system::notify(
         state,
         user_id,

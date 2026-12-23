@@ -1,3 +1,4 @@
+use crate::gateway::voice_rights::{self, Door, Place, Pulse, Reading};
 use crate::gateway::voice_state::VoiceState;
 use crate::state::AppState;
 use axum::body::Bytes;
@@ -15,6 +16,7 @@ use rcord_proto::relay::{
     RELAY_MESSAGE_MAX_BYTES, RELAY_UNREACHABLE_MAX, RELAY_VIDEO_MAX_BYTES, RELAY_WATCH_MAX,
 };
 use rcord_proto::voice::VideoSource;
+use rcord_proto::VOICE_RIGHTS_UNREADABLE;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -708,7 +710,10 @@ impl AudioBudget {
     }
 }
 
-async fn greeted(socket: &mut WebSocket, state: &AppState) -> Option<Greeting> {
+async fn greeted(
+    socket: &mut WebSocket,
+    state: &AppState,
+) -> Option<Result<Greeting, &'static str>> {
     let first = tokio::time::timeout(Duration::from_millis(RELAY_HELLO_TIMEOUT_MS), socket.recv())
         .await
         .ok()??
@@ -727,16 +732,18 @@ async fn greeted(socket: &mut WebSocket, state: &AppState) -> Option<Greeting> {
     else {
         return None;
     };
-    let session = sessions::authenticate(&state.db.pool, &token)
-        .await
-        .ok()??;
+    let session = match sessions::authenticate(&state.db.pool, &token).await {
+        Ok(Some(session)) => session,
+        Ok(None) => return Some(Err("unauthorized")),
+        Err(_) => return Some(Err(VOICE_RIGHTS_UNREADABLE)),
+    };
     crate::auth::record_activity(state, session.session_id, session.last_seen_at).await;
-    Some(Greeting {
+    Some(Ok(Greeting {
         user_id: session.user_id,
         session: session.session_id,
         webrtc: webrtc.unwrap_or(true),
         unreachable,
-    })
+    }))
 }
 
 fn control(
@@ -779,9 +786,13 @@ fn control(
 }
 
 async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission::LobbyTicket) {
-    let Some(greeting) = greeted(&mut socket, &state).await else {
-        refuse(&mut socket, "unauthorized").await;
-        return;
+    let greeting = match greeted(&mut socket, &state).await {
+        Some(Ok(greeting)) => greeting,
+        refused => {
+            let reason = refused.and_then(Result::err).unwrap_or("unauthorized");
+            refuse(&mut socket, reason).await;
+            return;
+        }
     };
     let Ok(_permit) = state.relay_connections.clone().try_acquire_owned() else {
         refuse(&mut socket, super::admission::SERVER_FULL_REASON).await;
@@ -807,16 +818,18 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
     state
         .relay
         .identify(channel_id, user_id, connection, relay_session);
-    let place = VoiceState {
+    let place = Place {
         session: Some(relay_session),
-        ..current
+        ..Place::of(&current)
     };
-    let admitted = crate::api::voice::require_seat_rights(&state, user_id, &place)
-        .await
-        .is_ok();
-    if !admitted || !state.voice.sits_in(user_id, channel_id) {
+    let refusal = match voice_rights::read(&state, Door::Entry, user_id, place).await {
+        Reading::Granted(_) if state.voice.sits_in(user_id, channel_id) => None,
+        Reading::Granted(_) | Reading::Refused(_) => Some("forbidden"),
+        Reading::Unreadable => Some(VOICE_RIGHTS_UNREADABLE),
+    };
+    if let Some(reason) = refusal {
         state.relay.leave(channel_id, user_id, connection);
-        refuse(&mut socket, "forbidden").await;
+        refuse(&mut socket, reason).await;
         return;
     }
     if !greeting.webrtc || !greeting.unreachable.is_empty() {
@@ -938,10 +951,7 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
                 }
             }
             _ = recheck.tick() => {
-                let alive = sessions::alive(&state.db.pool, relay_session, user_id)
-                    .await
-                    .unwrap_or(true);
-                if !alive {
+                if voice_rights::session(&state, user_id, relay_session).await == Pulse::Revoked {
                     break;
                 }
             }

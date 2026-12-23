@@ -198,6 +198,7 @@ export interface VoiceConnectionOptions {
   autoReconnect?: boolean;
   maxReconnects?: number;
   moveGraceMs?: number;
+  unreadRetryMs?: number;
 }
 
 type VoiceEvents = {
@@ -223,6 +224,7 @@ export class VoiceConnection {
   #autoReconnect: boolean;
   #maxReconnects: number;
   #moveGraceMs: number;
+  #unreadRetryMs: number;
   #timeoutMs: number;
   #removed = false;
   #gatewayLost = false;
@@ -249,6 +251,7 @@ export class VoiceConnection {
     this.#autoReconnect = options.autoReconnect !== false;
     this.#maxReconnects = options.maxReconnects ?? 3;
     this.#moveGraceMs = options.moveGraceMs ?? 1_500;
+    this.#unreadRetryMs = options.unreadRetryMs ?? 10_000;
     this.#timeoutMs = options.timeoutMs ?? 10_000;
   }
 
@@ -431,6 +434,15 @@ export class VoiceConnection {
         this.#grace = null;
         this.#rejoin();
       }, 3_000);
+      return;
+    }
+    if (refusal.code === ErrorCodes.VOICE_RIGHTS_UNREADABLE) {
+      this.#status = "reconnecting";
+      this.#attempts.pop();
+      this.#grace = setTimeout(() => {
+        this.#grace = null;
+        this.#rejoin();
+      }, this.#unreadRetryMs);
       return;
     }
     this.#finish("refused", refusal.code, refusal.message);

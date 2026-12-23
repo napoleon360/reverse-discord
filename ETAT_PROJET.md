@@ -1942,6 +1942,14 @@ Prise pendant l’audit 3 J62a (21 décembre 2026), sans question posée, **à v
 
 1. Chaque signaleur garde toutes ses mises en cause tant qu’il reste dans le salon, au lieu de la dernière, et aucun signaleur ne perd son crédit. Pour un lot qui l’ajoute, un membre qu’il n’a pas mis en cause est désigné d’abord ; s’il les a tous mis en cause, l’ancienneté décide. Avec la perte de crédit de l’audit 2 (choix 2), deux membres hostiles, les plus anciens, tenaient chaque arrivant seul hors du groupe même quand un troisième membre honnête pouvait engager, et la perte de crédit effaçait la mise en cause qui aurait permis de les écarter. Un signaleur isolé n’écarte toujours personne (seuil de 2 inchangé) : il ne fait que choisir, parmi les membres, celui qui l’admet. Une mise en cause compte pour l’écartement même après le départ de son signaleur, comme avant.
 
+Prises pendant la confirmation unique des droits du vocal de J61a (23 décembre 2026), sans question posée, **à valider** :
+
+1. Une connexion gateway dont la session ne peut pas être relue reste ouverte jusqu’à 90 s **et** trois lectures en échec, puis se ferme (1013) et se rouvre seule. Conséquence : un appareil révoqué sans passer par le serveur (écriture directe dans la base) peut encore recevoir les événements de son compte pendant ce délai si la base est illisible au même moment. Une révocation faite par une route du serveur reste immédiate partout.
+2. Quand les droits ne peuvent pas être lus, un déplacement par un modérateur est refusé (503, code `50005`, réessayable) et le membre reste où il est.
+3. Un modérateur ne peut plus déplacer un membre vers un salon où ce membre n’a pas « Se connecter » ; Discord l’accepte (`docs/parite/droits-du-vocal.md`).
+4. Quatre connexions à la base, en lecture seule, sont réservées aux droits du vocal, en plus des huit du groupe commun : une base très demandée ne retarde plus les entrées. Deux lectures au plus se font en même temps pour les entrées, deux pour les relectures.
+5. Un refus pour base illisible compte dans la limite de demandes d’entrée du compte, comme toute autre demande.
+
 Prises pendant l’audit des chemins vocaux de J61a (23 décembre 2026), sans question posée, **à valider** :
 
 1. Une place prise par un autre appareil du même compte est annoncée comme un départ puis une arrivée, même dans le même salon : les autres entendent les deux sons, un robot reçoit les deux événements, et l’appareil remplacé quitte la voix.
@@ -2246,13 +2254,17 @@ Prises pendant le jalon J58-HS-b (14 décembre 2026), sans question posée, **à
 
 ## 9. Défauts et limites connus
 
+Droits du vocal J61a (23 décembre 2026) :
+
+- SO-062 : défaut de sécurité connu (gravité basse), hors du vocal, antérieur à J61a, non corrigé, suivi hors dépôt.
+- Tant que la base est illisible, une place confirmée est gardée avec ses droits confirmés : un droit retiré ailleurs que par une révocation d’appareil, une déconnexion, une expulsion du vocal ou une rétrogradation n’a d’effet qu’au retour de la base. La connexion gateway, elle, se ferme après 90 s et trois échecs, ce qui libère la place.
+- Un droit retiré à un robot sans annonce (écriture directe dans la base) agit au balayage suivant, 30 s au plus, au lieu de 2 s. Un retrait par une route du serveur reste immédiat.
+- La base occupée est simulée sur un disque rapide (sauvegarde de 0,2 s). La lenteur d’une carte SD de Raspberry Pi est imitée par une attente de 40 ms à chaque requête ; elle n’a pas été mesurée sur un vrai Pi.
+
 Contre-audit des chemins vocaux J61a (23 décembre 2026) :
 
-- SO-060 : défaut de sécurité connu (gravité moyenne), non corrigé, suivi hors dépôt.
-- SO-061 : défaut de sécurité connu (gravité basse), non corrigé, suivi hors dépôt.
-- Une seule lecture ratée de la base sort du vocal un membre qui y a droit dans trois cas : la revérification de sa connexion gateway (`still_valid`, `connection.rs`), sa nouvelle entrée ou son déplacement (`confirm_seat`, `api/voice.rs`), l’ouverture du lien audio d’un robot (`bot_voice.rs`). Une lecture lente ne sort personne, et le balayage non plus.
+- SO-060 et SO-061 : corrigés par la confirmation unique des droits vocaux (`fix(j61a): read every voice right in one place before a seat exists`).
 - Une personne sortie du vocal par la relecture de ses droits n’en voit pas la raison dans l’interface, et le serveur ne l’écrit pas dans son journal.
-- Établi par lecture, non essayé : si un passage de `sweep_orphans` dure plus de 30 s, les suivants s’enchaînent sans pause.
 
 Audit des chemins vocaux J61a (23 décembre 2026), antérieurs à J61a sauf mention, sans portée de sécurité :
 
@@ -2271,7 +2283,6 @@ Relecture ciblée J61a, option 2 (23 décembre 2026) :
 
 - Interface, antérieur à J61a, établi par lecture, non essayé dans un navigateur : un membre déplacé ou déconnecté par un modérateur pendant sa toute première négociation rejoint seul, une fois, le salon qu’il visait (`recoverVoice`, `store.ts`). Correction possible : comparer d’abord à l’état vocal reçu du serveur.
 - Interface, antérieur à J61a : l’appareil dont un autre du même compte prend la place quitte la voix (corrigé par `95eb7b6`, essayé dans Chrome sans interface dans les deux modes), mais rien ne lui dit que le compte est connecté ailleurs.
-- Une erreur de la base pendant la seconde vérification d’une entrée fait sortir le membre, qui reçoit une erreur 500 et peut rejoindre.
 
 Audit J61a, option 2 (23 décembre 2026) :
 

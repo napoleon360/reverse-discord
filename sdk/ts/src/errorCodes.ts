@@ -134,6 +134,7 @@ export const ErrorCodes = {
   INTERNAL: 50000,
   UNAVAILABLE: 50003,
   HASHING_BUSY: 50004,
+  VOICE_RIGHTS_UNREADABLE: 50005,
 } as const;
 
 export type ErrorCodeName = keyof typeof ErrorCodes;
@@ -274,6 +275,7 @@ export const ERROR_EXPLANATIONS: Readonly<Record<number, string>> = {
   50000: "the server failed: see its logs",
   50003: "the service is unavailable: retry later",
   50004: "authentication is busy: retry in a few seconds",
+  50005: "the voice rights could not be read, nothing was refused: retry in a few seconds",
 };
 
 const NAMES = new Map<number, ErrorCodeName>((Object.entries(ErrorCodes) as Array<[ErrorCodeName, number]>).map(([name, code]) => [code, name]));

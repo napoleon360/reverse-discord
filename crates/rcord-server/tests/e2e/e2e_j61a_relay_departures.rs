@@ -977,10 +977,15 @@ async fn a_member_moved_while_losing_connect_keeps_no_seat_in_the_destination() 
         .expect("the writers resume");
     voice_state::reconcile(&scene.state, guild.guild_id).await;
     assert_eq!(scene.seat(&scene.guest), Some(guild.room.channel()));
+    let held = scene.state.voice.get(scene.guest.id).expect("a seat");
     let answered = moving.await.map(|Json(described)| described);
-    assert!(answered.is_ok(), "{:?}", answered.err());
-    assert_eq!(scene.seat(&scene.guest), None);
-    assert!(scene.leaves_the_relay(&scene.guest).await);
+    assert!(matches!(answered, Err(AppError::Forbidden)), "{answered:?}");
+    let kept = scene.state.voice.get(scene.guest.id).expect("a seat");
+    assert_eq!(
+        (kept.occupation, kept.channel_id),
+        (held.occupation, guild.room.channel())
+    );
+    assert!(!scene.leaves_the_relay(&scene.guest).await);
 }
 
 #[tokio::test]
@@ -1099,12 +1104,50 @@ impl Scene {
         drop(last);
     }
 
-    async fn unseated(&self, account: &Account) -> bool {
-        let deadline = Instant::now() + LINGER;
-        while self.seat(account).is_some() && Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+    async fn entry_cut_while_read(&self, room: Room, meanwhile: impl Future<Output = ()>) {
+        let account = &self.guest;
+        let address = self.http.trim_start_matches("http://");
+        let body = room.target().to_string();
+        let request = format!(
+            "POST /api/v1/voice/join HTTP/1.1\r\nhost: {address}\r\n\
+             authorization: Bearer {}\r\ncontent-type: application/json\r\n\
+             content-length: {}\r\n\r\n{body}",
+            account.token,
+            body.len()
+        );
+        let mut events = self.state.events.subscribe();
+        let mut wire = TcpStream::connect(address).await.expect("connection");
+        self.control.held.send_replace(true);
+        wire.write_all(request.as_bytes()).await.expect("request");
+        self.held_by_the_relay().await;
+        meanwhile.await;
+        let pool = &self.state.db.rights;
+        let mut kept = Vec::new();
+        for _ in 0..pool.options().get_max_connections() {
+            kept.push(pool.acquire().await.expect("a database connection"));
         }
-        self.seat(account).is_none()
+        self.control.held.send_replace(false);
+        let waiting = || self.state.voice.expected(room.channel());
+        let deadline = Instant::now() + PATIENCE;
+        while !waiting() {
+            assert!(Instant::now() < deadline, "the entry asked for no seat");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(self.seat(account), None, "a seat before its rights");
+        drop(wire);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(waiting(), "the entry stopped with its request");
+        drop(kept);
+        let deadline = Instant::now() + LINGER;
+        while waiting() {
+            assert!(Instant::now() < deadline, "the entry never ended");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(self.seat(account), None);
+        while let Ok(event) = events.try_recv() {
+            let frame = serde_json::to_value(&event.frame).expect("a frame");
+            assert_ne!(frame["t"], "VOICE_STATE_UPDATE", "{frame}");
+        }
     }
 }
 
@@ -1113,9 +1156,8 @@ async fn an_entry_whose_request_is_cut_still_ends_with_the_right_lost_meanwhile(
     let guild = guild_scene().await;
     guild
         .scene
-        .entry_cut_once_seated(guild.room, guild.deny(Permissions::CONNECT))
+        .entry_cut_while_read(guild.room, guild.deny(Permissions::CONNECT))
         .await;
-    assert!(guild.scene.unseated(&guild.scene.guest).await);
     let scene = Scene::open().await;
     let direct = scene.dm(&[&scene.guest]).await;
     let block = async {
@@ -1128,8 +1170,7 @@ async fn an_entry_whose_request_is_cut_still_ends_with_the_right_lost_meanwhile(
             )
             .await;
     };
-    scene.entry_cut_once_seated(Room::Dm(direct), block).await;
-    assert!(scene.unseated(&scene.guest).await);
+    scene.entry_cut_while_read(Room::Dm(direct), block).await;
 }
 
 #[tokio::test]

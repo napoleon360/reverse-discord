@@ -2,6 +2,7 @@ use super::roles::require_channel_permission;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::voice_rights::{self, Door, Standing};
 use crate::gateway::voice_state::{self, VoiceState};
 use crate::state::AppState;
 use axum::extract::{Path, State};
@@ -65,7 +66,11 @@ fn seated(state: &AppState, channel: &Channel, user_id: UserId) -> AppResult<Voi
         .voice
         .get(user_id)
         .filter(|current| current.channel_id == channel.id && current.on_stage())
-        .ok_or_else(|| AppError::BadRequest("this member is not on the stage".into()))
+        .ok_or_else(not_on_stage)
+}
+
+fn not_on_stage() -> AppError {
+    AppError::BadRequest("this member is not on the stage".into())
 }
 
 fn require_moderator(granted: Permissions) -> AppResult<()> {
@@ -76,21 +81,12 @@ fn require_moderator(granted: Permissions) -> AppResult<()> {
     }
 }
 
-pub(crate) async fn arriving_role(
-    state: &AppState,
-    channel_id: ChannelId,
-    user_id: UserId,
-    moderator: bool,
-) -> AppResult<StageRole> {
+pub(crate) async fn reopen(state: &AppState, channel_id: ChannelId) -> AppResult<bool> {
     let pool = &state.db.pool;
-    if state.voice.members_of(channel_id).is_empty() {
-        stage::clear_speakers(pool, channel_id).await?;
+    if !stage::has_speakers(pool, channel_id).await? {
+        return Ok(false);
     }
-    if moderator || stage::is_speaker(pool, channel_id, user_id).await? {
-        Ok(StageRole::Speaker)
-    } else {
-        Ok(StageRole::Listener)
-    }
+    Ok(stage::clear_speakers(pool, channel_id).await? > 0)
 }
 
 pub(crate) async fn current(state: &AppState, channel: &Channel) -> AppResult<StageState> {
@@ -224,6 +220,13 @@ async fn promote(
     throttle(&state, user.id)?;
     let now = i64::try_from(unix_now_secs()).unwrap_or(i64::MAX);
     stage::grant_speaker(&state.db.pool, channel.id, target, Some(user.id), now).await?;
+    state.voice.doubt_member(target, channel.id);
+    let seat = seated(&state, &channel, target)?;
+    match voice_rights::confirm(&state, Door::Entry, target, &seat).await {
+        Standing::Kept(_) => {}
+        Standing::Ended(_) => return Err(not_on_stage()),
+        Standing::Unread => return Err(AppError::VoiceRightsUnreadable),
+    }
     if let Some(updated) = state
         .voice
         .set_stage_role(target, channel.id, StageRole::Speaker)
@@ -246,11 +249,11 @@ async fn demote(
     seated(&state, &channel, target)?;
     throttle(&state, user.id)?;
     stage::revoke_speaker(&state.db.pool, channel.id, target).await?;
-    if let Some(updated) = state
-        .voice
-        .set_stage_role(target, channel.id, StageRole::Listener)
-    {
+    if let Some(updated) = state.voice.send_to_audience(target, channel.id) {
         publish(&state, target, &updated);
+    }
+    if let Some(seat) = state.voice.seat_in_channel(target, channel.id) {
+        voice_rights::confirm(&state, Door::Renewal, target, &seat).await;
     }
     Ok(Json(announce(&state, &channel).await?))
 }

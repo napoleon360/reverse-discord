@@ -1,6 +1,8 @@
+use crate::error::AppResult;
 use crate::gateway::admission::{self, AccountTicket, FrameBucket, LobbyTicket};
 use crate::gateway::bots::{self, Admission, SessionSlot};
 use crate::gateway::dispatcher::{Audience, GatewayEvent};
+use crate::gateway::voice_rights::{self, Door, Pulse, Standing};
 use crate::gateway::{activities, activity_log, presence, resume, voice_state, whiteboard};
 use crate::state::AppState;
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
@@ -35,6 +37,10 @@ const HUMAN_FRAME_WINDOW: Duration = Duration::from_secs(10);
 const LOBBY_FRAME_LIMIT: u32 = 8;
 const FLOOD_REASON: &str = "too many gateway frames, slow down";
 const SESSION_RECHECK: Duration = Duration::from_secs(60);
+const UNREAD_RETRY: Duration = Duration::from_secs(10);
+const UNREAD_LIMIT: Duration = Duration::from_secs(90);
+const UNREAD_FAILURES: u32 = 3;
+const IDENTITY_LIMIT: Duration = Duration::from_secs(5);
 const SWEEP_INTERVAL: Duration = Duration::from_secs(15);
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const HEARTBEAT_TIMEOUT_REASON: &str = "heartbeat timeout";
@@ -84,7 +90,28 @@ struct Session {
     epoch: u64,
     inbox: mpsc::Receiver<GatewayFrame>,
     bot: Option<BotSession>,
+    vouched: Vouched,
     _admitted: Admitted,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Vouched {
+    since: Instant,
+    failures: u32,
+}
+
+impl Vouched {
+    fn now() -> Self {
+        Self {
+            since: Instant::now(),
+            failures: 0,
+        }
+    }
+
+    fn missed(&mut self, now: Instant) -> bool {
+        self.failures = self.failures.saturating_add(1);
+        self.failures < UNREAD_FAILURES || now.saturating_duration_since(self.since) < UNREAD_LIMIT
+    }
 }
 
 struct Principal {
@@ -95,6 +122,7 @@ struct Principal {
 
 enum Refusal {
     Unauthorized,
+    Unreadable,
     Backoff(Duration),
     Crowded,
     AccountFull,
@@ -109,6 +137,7 @@ struct Snapshot {
 
 enum ResumeError {
     Unauthorized,
+    Unreadable,
     Expired,
     Crowded,
     Full(Refusal),
@@ -199,9 +228,17 @@ fn admit(state: &AppState, user_id: UserId, bot: bool) -> Result<Admitted, Refus
     })
 }
 
+fn unreadable() -> Flow {
+    Flow::Close(
+        admission::CLOSE_TRY_AGAIN_LATER,
+        admission::UNREADABLE_REASON.into(),
+    )
+}
+
 fn refusal_flow(refusal: Refusal) -> Flow {
     match refusal {
         Refusal::Unauthorized => Flow::Reject,
+        Refusal::Unreadable => unreadable(),
         Refusal::Backoff(wait) => Flow::Close(CLOSE_RECONNECT_BACKOFF, backoff_reason(wait)),
         Refusal::Crowded => Flow::Close(CLOSE_TOO_MANY_SESSIONS, BOT_CROWDED_REASON.into()),
         Refusal::AccountFull => Flow::Close(
@@ -215,46 +252,66 @@ fn refusal_flow(refusal: Refusal) -> Flow {
     }
 }
 
-async fn resolve(state: &AppState, token: &str) -> Option<Principal> {
+async fn resolve(state: &AppState, token: &str) -> AppResult<Option<Principal>> {
     if let Some(secret) = bot_token_of(token) {
-        let bot = crate::auth::authenticate_bot(state, secret).await.ok()??;
-        return Some(Principal {
+        let Some(bot) = crate::auth::authenticate_bot(state, secret).await? else {
+            return Ok(None);
+        };
+        return Ok(Some(Principal {
             user_id: bot.bot_user_id,
             seat: state.next_id().await,
             bot: Some(bot),
-        });
+        }));
     }
-    let session = sessions::authenticate(&state.db.pool, token).await.ok()??;
+    let Some(session) = sessions::authenticate(&state.db.pool, token).await? else {
+        return Ok(None);
+    };
     crate::auth::record_activity(state, session.session_id, session.last_seen_at).await;
-    Some(Principal {
+    Ok(Some(Principal {
         user_id: session.user_id,
         seat: session.session_id,
         bot: None,
-    })
+    }))
 }
 
-async fn authenticate(state: &AppState, token: &str) -> Option<UserId> {
-    if let Some(secret) = bot_token_of(token) {
-        return crate::auth::authenticate_bot(state, secret)
-            .await
-            .ok()
-            .flatten()
-            .map(|bot| bot.bot_user_id);
+async fn pulse_of(state: &AppState, active: &Session) -> Pulse {
+    if active.bot.is_none() {
+        return voice_rights::session(state, active.user_id, active.seat).await;
     }
-    sessions::authenticate(&state.db.pool, token)
-        .await
-        .ok()
-        .flatten()
-        .map(|session| session.user_id)
+    let Some(secret) = bot_token_of(&active.token) else {
+        return Pulse::Revoked;
+    };
+    let identity = crate::auth::authenticate_bot(state, secret);
+    match tokio::time::timeout(IDENTITY_LIMIT, identity).await {
+        Ok(Ok(Some(bot))) if bot.bot_user_id == active.user_id => Pulse::Alive,
+        Ok(Ok(_)) => Pulse::Revoked,
+        Ok(Err(_)) | Err(_) if state.rights.is_cut(active.user_id, active.seat) => Pulse::Revoked,
+        Ok(Err(_)) | Err(_) => Pulse::Unreadable,
+    }
 }
 
-async fn still_valid(state: &AppState, active: &Session) -> bool {
-    if active.bot.is_some() {
-        return authenticate(state, &active.token).await == Some(active.user_id);
+async fn vouch(state: &AppState, session: &mut Option<Session>) -> Result<Duration, Closing> {
+    let Some(active) = session else {
+        return Err(Closing::Rejected);
+    };
+    match pulse_of(state, active).await {
+        Pulse::Alive => {
+            active.vouched = Vouched::now();
+            Ok(SESSION_RECHECK)
+        }
+        Pulse::Revoked => {
+            resume::close(&active.id);
+            Err(Closing::Rejected)
+        }
+        Pulse::Unreadable if active.vouched.missed(Instant::now()) => Ok(UNREAD_RETRY),
+        Pulse::Unreadable => {
+            warn!(user_id = %active.user_id, "a gateway session could not be read for too long, it is closed until the database answers");
+            Err(Closing::Refused(
+                admission::CLOSE_TRY_AGAIN_LATER,
+                admission::UNREADABLE_REASON.into(),
+            ))
+        }
     }
-    sessions::alive(&state.db.pool, active.seat, active.user_id)
-        .await
-        .unwrap_or(false)
 }
 
 async fn chosen_status(state: &AppState, user_id: UserId) -> PresenceStatus {
@@ -366,6 +423,7 @@ async fn identify(
         .ok_or(Refusal::Unauthorized)?;
     let principal = resolve(state, &identify.token)
         .await
+        .map_err(|_| Refusal::Unreadable)?
         .ok_or(Refusal::Unauthorized)?;
     let (user_id, seat) = (principal.user_id, principal.seat);
     let admitted = admit(state, user_id, principal.bot.is_some())?;
@@ -389,12 +447,11 @@ async fn identify(
     };
     let user = users::find_by_id(&state.db.pool, user_id)
         .await
-        .ok()
-        .flatten()
+        .map_err(|_| Refusal::Unreadable)?
         .ok_or(Refusal::Unauthorized)?;
     let snapshot = load_snapshot(state, user_id)
         .await
-        .ok_or(Refusal::Unauthorized)?;
+        .ok_or(Refusal::Unreadable)?;
     let session_id = uuid::Uuid::new_v4().to_string();
     let events = state.events.subscribe();
     let link = resume::open(&session_id, user_id);
@@ -435,6 +492,7 @@ async fn identify(
         epoch: link.epoch,
         inbox: link.inbox,
         bot,
+        vouched: Vouched::now(),
         _admitted: admitted,
     };
     Ok((session, announced))
@@ -557,6 +615,7 @@ async fn resume_session(
         .ok_or(ResumeError::Unauthorized)?;
     let principal = resolve(state, &request.token)
         .await
+        .map_err(|_| ResumeError::Unreadable)?
         .ok_or(ResumeError::Unauthorized)?;
     let (user_id, seat) = (principal.user_id, principal.seat);
     let admitted = admit(state, user_id, principal.bot.is_some()).map_err(ResumeError::Full)?;
@@ -584,6 +643,7 @@ async fn resume_session(
         epoch: link.epoch,
         inbox: link.inbox,
         bot,
+        vouched: Vouched::now(),
         _admitted: admitted,
     };
     Ok((session, link.missed, link.fresh))
@@ -652,26 +712,35 @@ async fn update_voice_state(state: &AppState, user_id: UserId, data: Option<serd
     else {
         return;
     };
-    if crate::api::voice::require_call_access(state, &current, user_id)
-        .await
-        .is_err()
-    {
-        return;
-    }
-    let mut flags = voice_state::VoiceFlags {
+    let shown = current.flags();
+    let wanted = voice_state::VoiceFlags {
         self_mute: request.self_mute,
         self_deaf: request.self_deaf,
         self_stream: request.self_stream,
         self_video: request.self_video,
     };
-    if flags.enables_video_over(&current.flags()) {
-        let allowed = voice_state::may_stream(state, current.guild_id, channel_id, user_id).await;
-        if !matches!(allowed, Ok(true)) {
-            flags.self_stream &= current.self_stream;
-            flags.self_video &= current.self_video;
+    if wanted.enables_video_over(&shown) {
+        let already = voice_state::VoiceFlags {
+            self_stream: wanted.self_stream && shown.self_stream,
+            self_video: wanted.self_video && shown.self_video,
+            ..wanted
+        };
+        if let Some(updated) = state.voice.update(user_id, channel_id, already) {
+            voice_state::sync_sfu(state, user_id, &updated);
         }
+        let confirmed = voice_rights::confirm(state, Door::Entry, user_id, &current).await;
+        let allowed = matches!(confirmed, Standing::Kept(seat) if seat.may_stream);
+        if let Some(seat) = state.voice.occupying(user_id, current.occupation) {
+            let granted = voice_state::VoiceFlags {
+                self_stream: wanted.self_stream && allowed || already.self_stream,
+                self_video: wanted.self_video && allowed || already.self_video,
+                ..seat.flags()
+            };
+            voice_state::apply_flags(state, user_id, channel_id, granted);
+        }
+    } else {
+        voice_state::apply_flags(state, user_id, channel_id, wanted);
     }
-    voice_state::apply_flags(state, user_id, channel_id, flags);
     if let Some(targets) = request.whisper_targets.as_deref() {
         if let Err(refusal) = voice_state::apply_whisper(state, user_id, channel_id, targets).await
         {
@@ -843,7 +912,7 @@ async fn on_frame(
                 if fresh {
                     let Some(ready) = fresh_ready(state, &resumed).await else {
                         resume::close(&session_id);
-                        return Flow::Reject;
+                        return unreadable();
                     };
                     if !deliver(sink, text(&ready)).await {
                         return Flow::Disconnect;
@@ -877,6 +946,7 @@ async fn on_frame(
                 }
             }
             Err(ResumeError::Unauthorized) => Flow::Reject,
+            Err(ResumeError::Unreadable) => unreadable(),
             Err(ResumeError::Crowded) => {
                 Flow::Close(CLOSE_TOO_MANY_SESSIONS, BOT_CROWDED_REASON.into())
             }
@@ -961,19 +1031,10 @@ pub async fn handle(socket: WebSocket, state: AppState, ticket: LobbyTicket) {
 
     let closing = loop {
         tokio::select! {
-            _ = &mut deadline => {
-                let valid = match &session {
-                    Some(active) => still_valid(&state, active).await,
-                    None => false,
-                };
-                if !valid {
-                    if let Some(active) = &session {
-                        resume::close(&active.id);
-                    }
-                    break Closing::Rejected;
-                }
-                deadline.as_mut().reset(Instant::now() + SESSION_RECHECK);
-            }
+            _ = &mut deadline => match vouch(&state, &mut session).await {
+                Ok(wait) => deadline.as_mut().reset(Instant::now() + wait),
+                Err(refused) => break refused,
+            },
             _ = &mut pulse => break Closing::HeartbeatTimeout,
             incoming = stream.next() => {
                 let Some(Ok(msg)) = incoming else { break Closing::Peer };
@@ -1019,15 +1080,9 @@ pub async fn handle(socket: WebSocket, state: AppState, ticket: LobbyTicket) {
             outbound = next_outbound(&mut session) => {
                 let Some(frame) = outbound else { break Closing::StreamInterrupted };
                 if frame.t.as_deref() == Some(SESSIONS_REVOKED) {
-                    let valid = match &session {
-                        Some(active) => still_valid(&state, active).await,
-                        None => false,
-                    };
-                    if !valid {
-                        if let Some(active) = &session {
-                            resume::close(&active.id);
-                        }
-                        break Closing::Rejected;
+                    match vouch(&state, &mut session).await {
+                        Ok(wait) => deadline.as_mut().reset(Instant::now() + wait),
+                        Err(refused) => break refused,
                     }
                     continue;
                 }
@@ -1100,6 +1155,21 @@ mod tests {
         assert_eq!(heartbeat_window(45_000), Duration::from_secs(90));
         assert_eq!(heartbeat_window(150), Duration::from_millis(300));
         assert_eq!(heartbeat_window(u64::MAX), Duration::from_millis(u64::MAX));
+    }
+
+    #[test]
+    fn a_session_is_let_go_only_after_a_minute_and_a_half_and_three_failed_readings() {
+        let mut slow = Vouched::now();
+        let late = slow.since + UNREAD_LIMIT * 10;
+        assert!(slow.missed(late), "one very late reading");
+        assert!(slow.missed(late));
+        assert!(!slow.missed(late));
+        let mut quick = Vouched::now();
+        let soon = quick.since + UNREAD_LIMIT / 2;
+        for _ in 0..UNREAD_FAILURES * 2 {
+            assert!(quick.missed(soon), "failures without delay");
+        }
+        assert!(!quick.missed(quick.since + UNREAD_LIMIT));
     }
 
     #[test]

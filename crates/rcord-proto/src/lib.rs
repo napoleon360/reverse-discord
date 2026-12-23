@@ -65,7 +65,7 @@ pub mod webhook;
 pub mod whiteboard;
 pub mod wordplay;
 
-pub use error::ProtoError;
+pub use error::{ProtoError, VOICE_RIGHTS_UNREADABLE, VOICE_RIGHTS_UNREADABLE_CODE};
 pub use ids::Snowflake;
 pub use permissions::Permissions;
 pub use social::{

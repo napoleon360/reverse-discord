@@ -2,6 +2,7 @@ use super::admin::{throttle, InstanceAdmin};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::voice_rights::Cut;
 use crate::state::AppState;
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
@@ -119,7 +120,7 @@ async fn revoke_notice_session(
     )
     .await?;
     if revoked {
-        super::account::announce_revocation(&state, user.id);
+        super::account::announce_revocation(&state, user.id, Cut::Session(card.session_id));
         info!(user_id = %user.id, session_id = %card.session_id, "session revoked from a login alert");
     }
     let signed_out = card.session_id == user.session_id;

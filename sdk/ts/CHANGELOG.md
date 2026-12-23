@@ -1,7 +1,8 @@
 # Journal des versions de rcord-bot (TypeScript)
 
-## Non publié (jalons J51a-1, J51a-ui, J51d-2 et J56)
+## Non publié (jalons J51a-1, J51a-ui, J51d-2, J56 et J61a)
 
+- Voix (J61a) : `ErrorCodes.VOICE_RIGHTS_UNREADABLE` (`50005`) : le serveur n’a pas pu lire les droits vocaux, rien n’est refusé. Une `VoiceConnection` déjà établie redemande sa place toutes les 10 secondes (`unreadRetryMs`) sans compter ces essais ; à la première entrée, elle se termine avec ce code et l’appelant peut recommencer.
 - Identité (J56) : `Permissions.USE_SOUNDBOARD` (`1 << 23`, accordé par défaut et ajustable par salon) ; `UserCosmetics.profile_frame`, `display_name_style` (`DisplayNameStyle`, police parmi `NameFont`, couleurs `#RRGGBB` lues en entiers), `custom_decoration` (`CustomDecoration`, décoration PNG ou GIF de l’instance) et `tag` (`ActiveTag`, tag de serveur porté).
 - `ErrorCodes.RECAP_ENCRYPTED` (`40069`) et son explication sont retirés (J51d-2) : le serveur ne renvoie plus ce code depuis le retrait du résumé de l’ancien compagnon.
 - Menus (J51a-ui) : `SelectOption.emoji` (32 caractères au plus) ; au plus `max_values` options `default` ; `EntitySelectBuilder.setChannelTypes(...)` (menu de salons seulement) et `setDefaultValues(...)` (identifiants distincts, `max_values` au plus) ; `EntitySelectComponent.channel_types` et `default_values`.

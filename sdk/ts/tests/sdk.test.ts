@@ -526,6 +526,32 @@ test("a voice connection reconnects after a drop, follows a move and stops on te
   assert.equal(bounded.status, "disconnected");
 });
 
+test("a voice connection asks again while the server cannot read its rights and never gives up for that", async () => {
+  const states: Array<[string | null, boolean]> = [];
+  const sessions: Array<{ drop: () => void; sent: number }> = [];
+  const unread = { guild_id: "1", channel_id: "10", code: 50005, message: "voice rights could not be read" };
+  const options = { moveGraceMs: 5, unreadRetryMs: 5, maxReconnects: 1 };
+  const connection = new VoiceConnection("1", "10", voiceDriver(states, sessions, { up: true }), options);
+  connection.request();
+  await connection.accept(ticket("10"));
+  sessions[0]?.drop();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  for (let round = 0; round < 4; round += 1) {
+    const asked = states.length;
+    connection.refuse(unread);
+    assert.equal(connection.status, "reconnecting");
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(states.length, asked + 1);
+  }
+  await connection.accept(ticket("10"));
+  assert.equal(connection.ready, true);
+  connection.disconnect();
+  const first = new VoiceConnection("1", "10", voiceDriver(states, sessions, { up: true }), options);
+  first.request();
+  first.refuse(unread);
+  assert.equal(first.status, "disconnected");
+});
+
 const FFMPEG = spawnSync("ffmpeg", ["-version"], { stdio: "ignore", windowsHide: true }).status === 0;
 
 test("ffmpeg turns generated PCM and any audio file into 20 ms Opus packets", { skip: FFMPEG ? false : "ffmpeg is not installed" }, async () => {

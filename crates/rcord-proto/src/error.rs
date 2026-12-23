@@ -8,6 +8,9 @@ pub const PAYLOAD_TOO_LARGE_CODE: i32 = 40013;
 pub const RATE_LIMITED_CODE: i32 = 40029;
 pub const INTERNAL_CODE: i32 = 50000;
 pub const UNAVAILABLE_CODE: i32 = 50003;
+pub const VOICE_RIGHTS_UNREADABLE_CODE: i32 = 50005;
+pub const VOICE_RIGHTS_UNREADABLE: &str =
+    "the voice rights cannot be read right now, nothing was refused: retry in a few seconds";
 
 #[derive(Debug, Clone, thiserror::Error, Serialize, Deserialize)]
 #[error("{code}: {message}")]

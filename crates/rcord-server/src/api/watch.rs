@@ -26,20 +26,18 @@ fn refused(refusal: WatchRefusal) -> AppError {
     }
 }
 
-async fn in_voice(state: &AppState, user_id: UserId) -> AppResult<VoiceState> {
-    let current = state
+fn in_voice(state: &AppState, user_id: UserId) -> AppResult<VoiceState> {
+    state
         .voice
         .get(user_id)
-        .ok_or_else(|| AppError::BadRequest(WATCH_IN_VOICE.into()))?;
-    crate::api::voice::require_call_access(state, &current, user_id).await?;
-    Ok(current)
+        .ok_or_else(|| AppError::BadRequest(WATCH_IN_VOICE.into()))
 }
 
 pub async fn show(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> AppResult<Json<WatchStateEvent>> {
-    let current = in_voice(&state, user.id).await?;
+    let current = in_voice(&state, user.id)?;
     Ok(Json(watch::event(
         current.channel_id,
         current.guild_id,
@@ -53,7 +51,7 @@ pub async fn command(
     Json(command): Json<WatchCommand>,
 ) -> AppResult<Json<WatchStateEvent>> {
     state.throttle(&format!("watch:{}", user.id), COMMAND_LIMIT, COMMAND_WINDOW)?;
-    in_voice(&state, user.id).await?;
+    in_voice(&state, user.id)?;
     let outcome = state
         .voice
         .command_watch(user.id, &command, unix_now_ms())

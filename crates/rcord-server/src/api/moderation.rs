@@ -31,6 +31,7 @@ use rcord_proto::profile::GuildMemberProfile;
 use rcord_proto::rest::Guild;
 use rcord_proto::Permissions;
 use serde::de::DeserializeOwned;
+use sqlx::SqlitePool;
 use std::time::Duration;
 
 const MODERATION_LIMIT: u32 = 30;
@@ -138,10 +139,19 @@ pub(crate) async fn restriction(
     user_id: UserId,
     granted: Permissions,
 ) -> AppResult<Option<Restriction>> {
+    restriction_in(&state.db.pool, guild_id, user_id, granted).await
+}
+
+pub(crate) async fn restriction_in(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    user_id: UserId,
+    granted: Permissions,
+) -> AppResult<Option<Restriction>> {
     if granted.contains(Permissions::ADMINISTRATOR) {
         return Ok(None);
     }
-    let found = moderation::participation(&state.db.pool, guild_id, user_id).await?;
+    let found = moderation::participation(pool, guild_id, user_id).await?;
     Ok(restriction_of(found, now()))
 }
 

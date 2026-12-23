@@ -10,6 +10,8 @@ pub const HUMAN_GATEWAY_SOCKETS_MAX: usize = 16;
 pub const CLOSE_TRY_AGAIN_LATER: u16 = 1013;
 pub const SERVER_FULL_REASON: &str =
     "the server holds its maximum number of live connections, retry later";
+pub const UNREADABLE_REASON: &str =
+    "the session cannot be read right now, nothing was refused: reconnect in a few seconds";
 pub const ACCOUNT_FULL_REASON: &str =
     "this account already holds its maximum number of gateway connections";
 

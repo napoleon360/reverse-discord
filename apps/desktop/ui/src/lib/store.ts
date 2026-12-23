@@ -654,6 +654,7 @@ export const CODE_FAILURES: Readonly<Record<number, string>> = {
   40128: "Passkey refusée : elle a peut-être été copiée",
   40129: "Ce QR Code a expiré ou a déjà servi",
   40130: "Adresse e-mail invalide",
+  50005: "Vos droits vocaux n'ont pas pu être vérifiés, rien ne vous est refusé : réessayez dans quelques secondes",
 };
 
 function scheduleRefresh(expiresAt: number | null | undefined): void {

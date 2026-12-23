@@ -18,6 +18,7 @@ use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::calls;
 use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::voice_rights;
 use crate::gateway::voice_state::CallSeat;
 use crate::state::AppState;
 use crate::storage::local_fs;
@@ -66,6 +67,7 @@ use rcord_proto::summaries::{
 };
 use rcord_proto::super_reactions::ReactionQuery;
 use rcord_proto::{ProtoError, Snowflake};
+use sqlx::SqlitePool;
 use std::time::Duration;
 
 const GROUP_MAX_RECIPIENTS: usize = GROUP_DM_MAX_MEMBERS - 1;
@@ -120,13 +122,18 @@ pub(super) async fn recipient_channel(
     dm_id: u64,
     user_id: UserId,
 ) -> AppResult<DmChannel> {
-    let dm_id = ChannelId::from_u64(dm_id);
-    if !dms::is_recipient(&state.db.pool, dm_id, user_id).await? {
+    recipient_channel_in(&state.db.pool, ChannelId::from_u64(dm_id), user_id).await
+}
+
+async fn recipient_channel_in(
+    pool: &SqlitePool,
+    dm_id: ChannelId,
+    user_id: UserId,
+) -> AppResult<DmChannel> {
+    if !dms::is_recipient(pool, dm_id, user_id).await? {
         return Err(AppError::NotFound);
     }
-    dms::get(&state.db.pool, dm_id)
-        .await?
-        .ok_or(AppError::NotFound)
+    dms::get(pool, dm_id).await?.ok_or(AppError::NotFound)
 }
 
 pub(super) async fn writable_channel(
@@ -280,12 +287,12 @@ pub(super) async fn announce_embeds(
     Ok(())
 }
 
-async fn blocked_dm(state: &AppState, channel: &DmChannel, user_id: UserId) -> AppResult<bool> {
+async fn blocked_dm(pool: &SqlitePool, channel: &DmChannel, user_id: UserId) -> AppResult<bool> {
     if channel.is_group {
         return Ok(false);
     }
     for other in other_recipients(channel, user_id) {
-        if friends::blocked_between(&state.db.pool, user_id, other).await? {
+        if friends::blocked_between(pool, user_id, other).await? {
             return Ok(true);
         }
     }
@@ -297,18 +304,18 @@ pub(super) async fn refuse_blocked(
     channel: &DmChannel,
     user_id: UserId,
 ) -> AppResult<()> {
-    if blocked_dm(state, channel, user_id).await? {
+    if blocked_dm(&state.db.pool, channel, user_id).await? {
         return Err(AppError::Forbidden);
     }
     Ok(())
 }
 
-pub(crate) async fn call_channel(
-    state: &AppState,
+async fn call_channel(
+    pool: &SqlitePool,
     dm_id: ChannelId,
     user_id: UserId,
 ) -> AppResult<DmChannel> {
-    let channel = recipient_channel(state, dm_id.as_u64(), user_id).await?;
+    let channel = recipient_channel_in(pool, dm_id, user_id).await?;
     crate::system::refuse_system_dm(&channel)?;
     if channel.saved_notes {
         return Err(AppError::BadRequest(SAVED_NOTES_NO_CALLS.into()));
@@ -316,18 +323,20 @@ pub(crate) async fn call_channel(
     if channel.is_encrypted {
         return Err(AppError::BadRequest(E2EE_NO_CALLS.into()));
     }
-    refuse_blocked(state, &channel, user_id).await?;
+    if blocked_dm(pool, &channel, user_id).await? {
+        return Err(AppError::Forbidden);
+    }
     Ok(channel)
 }
 
 async fn ringable(
-    state: &AppState,
+    pool: &SqlitePool,
     channel: &DmChannel,
     user_id: UserId,
 ) -> AppResult<Vec<UserId>> {
     let mut ring = Vec::new();
     for other in other_recipients(channel, user_id) {
-        if !friends::blocked_between(&state.db.pool, user_id, other).await? {
+        if !friends::blocked_between(pool, user_id, other).await? {
             ring.push(other);
         }
     }
@@ -335,12 +344,17 @@ async fn ringable(
 }
 
 pub(crate) async fn call_seat(
-    state: &AppState,
+    pool: &SqlitePool,
     dm_id: ChannelId,
     user_id: UserId,
+    rings: bool,
 ) -> AppResult<CallSeat> {
-    let channel = call_channel(state, dm_id, user_id).await?;
-    let ring = ringable(state, &channel, user_id).await?;
+    let channel = call_channel(pool, dm_id, user_id).await?;
+    let ring = if rings {
+        ringable(pool, &channel, user_id).await?
+    } else {
+        Vec::new()
+    };
     Ok(CallSeat {
         recipients: recipient_ids(&channel),
         group: channel.is_group,
@@ -1048,9 +1062,8 @@ pub async fn ring_call(
     Path(dm_id): Path<u64>,
 ) -> AppResult<Json<DmCall>> {
     let dm_id = ChannelId::from_u64(dm_id);
-    let channel = call_channel(&state, dm_id, user.id).await?;
+    let ring = voice_rights::ringing(&state, user.id, dm_id).await?;
     state.throttle(&format!("call-ring:{}", user.id), RING_LIMIT, RING_WINDOW)?;
-    let ring = ringable(&state, &channel, user.id).await?;
     let epoch = state
         .voice
         .ring(dm_id, user.id, ring)
@@ -1820,7 +1833,7 @@ pub async fn typing(
     Path(dm_id): Path<u64>,
 ) -> AppResult<&'static str> {
     let channel = writable_channel(&state, dm_id, user.id).await?;
-    if blocked_dm(&state, &channel, user.id).await? {
+    if blocked_dm(&state.db.pool, &channel, user.id).await? {
         return Ok("ok");
     }
     state.throttle(&format!("typing:{}", user.id), TYPING_LIMIT, TYPING_WINDOW)?;

@@ -80,6 +80,15 @@ pub async fn is_speaker(
     Ok(found.is_some())
 }
 
+pub async fn has_speakers(pool: &SqlitePool, channel_id: ChannelId) -> sqlx::Result<bool> {
+    let found: Option<i64> =
+        sqlx::query_scalar("SELECT 1 FROM stage_speakers WHERE channel_id = ? LIMIT 1")
+            .bind(channel_id.as_u64() as i64)
+            .fetch_optional(pool)
+            .await?;
+    Ok(found.is_some())
+}
+
 pub async fn clear_speakers(pool: &SqlitePool, channel_id: ChannelId) -> sqlx::Result<u64> {
     Ok(
         sqlx::query("DELETE FROM stage_speakers WHERE channel_id = ?")

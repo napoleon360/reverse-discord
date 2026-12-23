@@ -81,6 +81,7 @@ pub fn decline(state: &AppState, dm_id: ChannelId, user_id: UserId) -> Option<Dm
 }
 
 pub fn resync(state: &AppState, dm_id: ChannelId, recipients: &[UserId], departed: Option<UserId>) {
+    state.voice.doubt_call(dm_id);
     if let Some(user_id) = departed {
         let inside = state
             .voice

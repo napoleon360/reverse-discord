@@ -3,6 +3,7 @@ use super::auth::{hash_blocking, password_rules};
 use super::guilds::dissolve;
 use crate::auth::{generate_token, AuthUser};
 use crate::error::{AppError, AppResult};
+use crate::gateway::voice_rights::Cut;
 use crate::gateway::{presence, voice_state};
 use crate::maintenance;
 use crate::state::AppState;
@@ -385,13 +386,13 @@ async fn cut_off(state: &AppState, user_id: UserId) -> AppResult<u64> {
     voice_state::leave(state, user_id);
     crate::gateway::activities::forget(state, user_id);
     state.activity_apps.forget_user(user_id);
-    announce_revocation(state, user_id);
+    announce_revocation(state, user_id, Cut::Everything);
     for owned in rcord_db::repos::applications::list_for_owner(&state.db.pool, user_id).await? {
         state.interactions.forget_application(owned.id);
         super::activity_apps::retire(state, owned.id).await;
         state.bot_voice.revoke(owned.bot_user_id);
         voice_state::leave(state, owned.bot_user_id);
-        announce_revocation(state, owned.bot_user_id);
+        announce_revocation(state, owned.bot_user_id, Cut::Everything);
     }
     Ok(revoked)
 }

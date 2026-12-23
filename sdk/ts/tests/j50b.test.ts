@@ -178,6 +178,9 @@ test("every server refusal becomes a typed error with its code, its name and an 
   assert.ok(apiError(403, 40114, "x") instanceof OverwriteRoleAboveError);
   assert.ok(apiError(404, 40004, "unknown resource") instanceof NotFoundError);
   assert.ok(apiError(503, 50003, "down") instanceof ServerError);
+  const unread = apiError(503, 50005, "x");
+  assert.ok(unread instanceof ServerError);
+  assert.equal(unread.codeName, "VOICE_RIGHTS_UNREADABLE");
   const unknown = apiError(418, 49999, "teapot");
   assert.equal(unknown.constructor, RcordApiError);
   assert.equal(unknown.message, "teapot [49999]");

@@ -2,6 +2,7 @@ use super::account::announce_revocation;
 use super::auth::{account_login_key, confirm_fresh, hash_blocking, password_rules};
 use crate::auth::{generate_token, AuthUser};
 use crate::error::{AppError, AppResult};
+use crate::gateway::voice_rights::Cut;
 use crate::gateway::voice_state;
 use crate::mail::Mail;
 use crate::state::AppState;
@@ -244,7 +245,7 @@ pub(super) fn sever(state: &AppState, user_id: UserId) {
     voice_state::leave(state, user_id);
     crate::gateway::activities::forget(state, user_id);
     state.activity_apps.forget_user(user_id);
-    announce_revocation(state, user_id);
+    announce_revocation(state, user_id, Cut::Everything);
 }
 
 pub async fn confirm_reset(

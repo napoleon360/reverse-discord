@@ -182,7 +182,7 @@ pub(super) async fn spawn_temporary(
 }
 
 pub(super) async fn remove_temporary(state: &AppState, channel: &Channel) -> AppResult<bool> {
-    if !channel.is_temporary() || state.voice.occupancy(channel.id) > 0 {
+    if !channel.is_temporary() || state.voice.expected(channel.id) {
         return Ok(false);
     }
     let Some(stored) = channels::delete(&state.db.pool, channel.id).await? else {
@@ -203,7 +203,7 @@ pub(super) async fn remove_temporary(state: &AppState, channel: &Channel) -> App
 }
 
 async fn settle(state: &AppState, channel_id: ChannelId, guild_id: GuildId) -> AppResult<()> {
-    if state.voice.occupancy(channel_id) > 0 {
+    if state.voice.expected(channel_id) {
         return Ok(());
     }
     let Some(channel) = channels::get(&state.db.pool, channel_id)
@@ -242,7 +242,7 @@ pub(crate) fn vacated(state: &AppState, emptied: Vec<(ChannelId, GuildId)>) {
 pub async fn sweep_stale_statuses(state: &AppState) -> AppResult<usize> {
     let mut cleared = 0;
     for (channel_id, guild_id) in channels::with_voice_status(&state.db.pool).await? {
-        if state.voice.occupancy(channel_id) > 0 {
+        if state.voice.expected(channel_id) {
             continue;
         }
         let Some(channel) = channels::get(&state.db.pool, channel_id)
@@ -265,7 +265,7 @@ pub async fn sweep_temporary(state: &AppState, now: i64) -> AppResult<usize> {
         temp_voice::created_before(&state.db.pool, now.saturating_sub(TEMP_VOICE_GRACE_SECS))
             .await?
     {
-        if state.voice.occupancy(record.channel_id) > 0 {
+        if state.voice.expected(record.channel_id) {
             continue;
         }
         if let Some(channel) = channels::get(&state.db.pool, record.channel_id).await? {

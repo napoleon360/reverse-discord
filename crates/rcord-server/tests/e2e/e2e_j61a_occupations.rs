@@ -29,6 +29,11 @@ use tokio::sync::{watch as gate, Notify};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
+mod busy_database;
+mod confirmations;
+mod outages;
+mod rights_matrix;
+
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const SECRET: &str = "0123456789abcdef0123456789abcdef";

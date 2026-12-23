@@ -3,7 +3,6 @@ use super::roles::require_channel_permission;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
-use crate::gateway::voice_state;
 use crate::state::AppState;
 use axum::extract::State;
 use axum::routing::post;
@@ -84,10 +83,7 @@ pub async fn ask_to_stream(
         require_participation(&state, guild_id, user.id).await?;
     }
     let listener = seat.stage_role == Some(StageRole::Listener);
-    if listener
-        || !may_be_asked(&state, user.id, target).await?
-        || !voice_state::may_stream(&state, current.guild_id, current.channel_id, target).await?
-    {
+    if listener || !may_be_asked(&state, user.id, target).await? || !seat.may_stream {
         return Err(stream_refused());
     }
     state.throttle(

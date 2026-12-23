@@ -4,6 +4,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use rcord_proto::error::{
     BAD_REQUEST_CODE, INTERNAL_CODE, PAYLOAD_TOO_LARGE_CODE, UNAVAILABLE_CODE,
+    VOICE_RIGHTS_UNREADABLE, VOICE_RIGHTS_UNREADABLE_CODE,
 };
 use rcord_proto::hardening::{
     HASHING_BUSY, HASHING_BUSY_CODE, INVALID_CREDENTIALS, INVALID_CREDENTIALS_CODE, LOGIN_LOCKED,
@@ -48,6 +49,8 @@ pub enum AppError {
     TimedOut(i64),
     #[error("service unavailable")]
     Unavailable,
+    #[error("voice rights unreadable")]
+    VoiceRightsUnreadable,
     #[error("authentication busy")]
     Busy,
     #[error("invalid credentials")]
@@ -64,7 +67,10 @@ impl AppError {
     pub fn is_failure(&self) -> bool {
         match self {
             AppError::Sqlx(error) => !matches!(error, sqlx::Error::RowNotFound),
-            AppError::Anyhow(_) | AppError::Unavailable | AppError::Busy => true,
+            AppError::Anyhow(_)
+            | AppError::Unavailable
+            | AppError::VoiceRightsUnreadable
+            | AppError::Busy => true,
             _ => false,
         }
     }
@@ -84,10 +90,17 @@ impl IntoResponse for AppError {
                 .insert(RETRY_AFTER, HeaderValue::from(wait));
             return response;
         }
-        if let AppError::Busy = self {
+        let retryable = match &self {
+            AppError::Busy => Some((HASHING_BUSY_CODE, HASHING_BUSY)),
+            AppError::VoiceRightsUnreadable => {
+                Some((VOICE_RIGHTS_UNREADABLE_CODE, VOICE_RIGHTS_UNREADABLE))
+            }
+            _ => None,
+        };
+        if let Some((code, message)) = retryable {
             let mut response = (
                 StatusCode::SERVICE_UNAVAILABLE,
-                Json(ProtoError::new(HASHING_BUSY_CODE, HASHING_BUSY)),
+                Json(ProtoError::new(code, message)),
             )
                 .into_response();
             response
@@ -202,6 +215,20 @@ mod tests {
             .expect("body");
         let error: ProtoError = serde_json::from_slice(&body).expect("error");
         assert_eq!(error.code, VOICE_CHANNEL_FULL_CODE);
+    }
+
+    #[tokio::test]
+    async fn rights_that_cannot_be_read_are_a_503_to_retry_and_never_a_refusal() {
+        let failure = AppError::VoiceRightsUnreadable;
+        assert!(failure.is_failure());
+        let response = failure.into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(response.headers().contains_key(RETRY_AFTER));
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .expect("body");
+        let error: ProtoError = serde_json::from_slice(&body).expect("error");
+        assert_eq!(error.code, VOICE_RIGHTS_UNREADABLE_CODE);
     }
 
     #[tokio::test]

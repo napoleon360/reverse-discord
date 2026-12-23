@@ -197,7 +197,8 @@ async fn access_tokens_expire_alone_and_the_oldest_sessions_go_beyond_the_cap() 
     assert_eq!(
         sessions::enforce_cap(pool, ALICE, 3, 1_000)
             .await
-            .expect("cap"),
+            .expect("cap")
+            .len(),
         2
     );
     let kept: Vec<u64> = sessions::active(pool, ALICE)

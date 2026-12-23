@@ -137,6 +137,7 @@ class ErrorCodes:
     INTERNAL = 50000
     UNAVAILABLE = 50003
     HASHING_BUSY = 50004
+    VOICE_RIGHTS_UNREADABLE = 50005
 
 
 ERROR_EXPLANATIONS: dict[int, str] = {
@@ -275,6 +276,7 @@ ERROR_EXPLANATIONS: dict[int, str] = {
     50000: "the server failed: see its logs",
     50003: "the service is unavailable: retry later",
     50004: "authentication is busy: retry in a few seconds",
+    50005: "the voice rights could not be read, nothing was refused: retry in a few seconds",
 }
 
 _NAMES: dict[int, str] = {value: name for name, value in vars(ErrorCodes).items() if isinstance(value, int) and name.isupper()}

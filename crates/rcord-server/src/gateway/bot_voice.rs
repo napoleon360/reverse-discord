@@ -1,9 +1,9 @@
-use crate::api::moderation::require_participation;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
 use crate::gateway::relay::{MemberFlags, Outbound, Sender};
-use crate::gateway::voice_state::{self, Admission, Occupation, VoiceFlags, VoiceState};
+use crate::gateway::voice_rights::{self, bot_refusal, bots_crowded, Door, Standing};
+use crate::gateway::voice_state::{self, Occupation, VoiceFlags, VoiceState};
 use crate::sfu_link::SfuFeed;
 use crate::state::AppState;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -12,25 +12,25 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
 use rand::RngCore;
-use rcord_db::repos::{channels, roles, sessions, voice as voice_repo};
+use rcord_db::repos::sessions;
 use rcord_proto::application::bot_token_of;
 use rcord_proto::bot_voice::{
     admissible_bot_packet, BotVoiceClientMessage, BotVoiceServerMessage, BotVoiceServerUpdate,
     VoiceStateRefused, BOT_VOICE_ABUSE_DROPS, BOT_VOICE_ABUSE_WINDOW_SECS, BOT_VOICE_BURST,
-    BOT_VOICE_BYTES_PER_SECOND, BOT_VOICE_CONTROL_MAX_BYTES, BOT_VOICE_CROWDED,
-    BOT_VOICE_CROWDED_CODE, BOT_VOICE_FRAMES_PER_SECOND, BOT_VOICE_FRAME_MS,
-    BOT_VOICE_HELLO_TIMEOUT_MS, BOT_VOICE_PACKET_MAX_BYTES, BOT_VOICE_PACKET_US, BOT_VOICE_PATH,
-    BOT_VOICE_RECHECK_MS, BOT_VOICE_REFUSED, BOT_VOICE_REFUSED_CODE, BOT_VOICE_SPEAKING_HOLD_MS,
-    BOT_VOICE_TICKET_BYTES, BOT_VOICE_TICKET_TTL_SECS, VOICE_SERVER_UPDATE, VOICE_STATE_REFUSED,
+    BOT_VOICE_BYTES_PER_SECOND, BOT_VOICE_CONTROL_MAX_BYTES, BOT_VOICE_FRAMES_PER_SECOND,
+    BOT_VOICE_FRAME_MS, BOT_VOICE_HELLO_TIMEOUT_MS, BOT_VOICE_PACKET_MAX_BYTES,
+    BOT_VOICE_PACKET_US, BOT_VOICE_PATH, BOT_VOICE_RECHECK_MS, BOT_VOICE_REFUSED,
+    BOT_VOICE_REFUSED_CODE, BOT_VOICE_SPEAKING_HOLD_MS, BOT_VOICE_TICKET_BYTES,
+    BOT_VOICE_TICKET_TTL_SECS, VOICE_SERVER_UPDATE, VOICE_STATE_REFUSED,
 };
 use rcord_proto::gateway::VoiceStateUpdate;
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::moderation::{TIMED_OUT, TIMED_OUT_CODE};
 use rcord_proto::relay::{RelayKind, RelayUplink};
-use rcord_proto::rest::{ChannelType, VOICE_CHANNEL_FULL, VOICE_CHANNEL_FULL_CODE};
+use rcord_proto::rest::{VOICE_CHANNEL_FULL, VOICE_CHANNEL_FULL_CODE};
 use rcord_proto::social::{VoiceSpeakingEvent, VOICE_SPEAKING};
 use rcord_proto::voice::{constant_time_eq, SfuFeedOpen, VoiceMode, VoiceTarget};
-use rcord_proto::{Permissions, ProtoError};
+use rcord_proto::{ProtoError, VOICE_RIGHTS_UNREADABLE, VOICE_RIGHTS_UNREADABLE_CODE};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -54,6 +54,7 @@ struct Ticket {
     digest: String,
     channel_id: ChannelId,
     expires: Instant,
+    excused: bool,
 }
 
 type BotSeat = (UserId, GuildId);
@@ -108,9 +109,23 @@ impl BotVoiceHub {
                 digest: sessions::token_hash(&ticket),
                 channel_id,
                 expires: now + Duration::from_secs(BOT_VOICE_TICKET_TTL_SECS),
+                excused: false,
             },
         );
         ticket
+    }
+
+    pub fn excuse(&self, bot_user_id: UserId, guild_id: GuildId) {
+        if let Some(ticket) = lock(&self.tickets).get_mut(&(bot_user_id, guild_id)) {
+            ticket.excused = true;
+        }
+    }
+
+    pub fn is_expected(&self, bot_user_id: UserId, guild_id: GuildId, now: Instant) -> bool {
+        self.is_live(bot_user_id, guild_id)
+            || lock(&self.tickets)
+                .get(&(bot_user_id, guild_id))
+                .is_some_and(|ticket| ticket.excused && now < ticket.expires)
     }
 
     pub fn redeem(
@@ -168,16 +183,11 @@ impl BotVoiceHub {
     }
 }
 
-fn refused() -> AppError {
-    AppError::Refused(ProtoError::new(BOT_VOICE_REFUSED_CODE, BOT_VOICE_REFUSED))
-}
-
-fn crowded() -> AppError {
-    AppError::Proto(ProtoError::new(BOT_VOICE_CROWDED_CODE, BOT_VOICE_CROWDED))
-}
-
 fn refusal_of(error: AppError) -> (i32, String) {
     match error {
+        error if error.is_failure() => {
+            (VOICE_RIGHTS_UNREADABLE_CODE, VOICE_RIGHTS_UNREADABLE.into())
+        }
         AppError::Proto(error) | AppError::Refused(error) => (error.code, error.message),
         AppError::VoiceChannelFull => (VOICE_CHANNEL_FULL_CODE, VOICE_CHANNEL_FULL.into()),
         AppError::TimedOut(until) => (TIMED_OUT_CODE, format!("{TIMED_OUT} until {until}")),
@@ -238,22 +248,6 @@ fn send_ticket(state: &AppState, bot_user_id: UserId, current: &VoiceState) {
     ));
 }
 
-pub async fn may_speak(
-    state: &AppState,
-    guild_id: GuildId,
-    channel_id: ChannelId,
-    bot_user_id: UserId,
-) -> AppResult<Permissions> {
-    let granted = roles::channel_permissions(&state.db.pool, guild_id, channel_id, bot_user_id)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    if granted.contains(Permissions::VIEW_CHANNEL | Permissions::CONNECT | Permissions::SPEAK) {
-        Ok(granted)
-    } else {
-        Err(refused())
-    }
-}
-
 async fn owner_crowded(state: &AppState, bot_user_id: UserId) -> AppResult<bool> {
     let pool = &state.db.pool;
     let Some(application) = rcord_db::repos::applications::by_bot_user(pool, bot_user_id).await?
@@ -276,68 +270,27 @@ async fn join(
     channel_id: ChannelId,
     flags: VoiceFlags,
 ) -> AppResult<VoiceState> {
-    let guild_id = guild_id.ok_or_else(refused)?;
-    let channel = channels::get(&state.db.pool, channel_id)
-        .await?
-        .filter(|channel| channel.guild_id == guild_id)
-        .ok_or(AppError::NotFound)?;
-    if channel.kind != ChannelType::Voice || channel.is_temp_voice_generator {
-        return Err(refused());
-    }
-    let granted = may_speak(state, guild_id, channel_id, bot_user_id).await?;
-    require_participation(state, guild_id, bot_user_id).await?;
+    let guild_id = guild_id.ok_or_else(bot_refusal)?;
     state.throttle(
         &format!("bot-voice-join:{bot_user_id}"),
         JOIN_LIMIT,
         JOIN_WINDOW,
     )?;
-    let capacity = if channel.user_limit > 0 && !granted.grants(Permissions::MOVE_MEMBERS) {
-        usize::try_from(channel.user_limit).ok()
-    } else {
-        None
-    };
-    if capacity.is_some_and(|limit| state.voice.is_full(bot_user_id, channel_id, limit)) {
-        return Err(AppError::VoiceChannelFull);
-    }
     if owner_crowded(state, bot_user_id).await? {
-        return Err(crowded());
+        return Err(bots_crowded());
     }
     let preferred = if state.sfu.reachable().await {
         VoiceMode::Sfu
     } else {
         VoiceMode::P2p
     };
-    let moderation = voice_repo::moderation(&state.db.pool, guild_id, bot_user_id)
-        .await?
-        .unwrap_or_default();
     let target = VoiceTarget::Guild {
         guild_id,
         channel_id,
     };
-    let joined = state
-        .voice
-        .join(
-            bot_user_id,
-            target,
-            Admission {
-                moderation,
-                bot: true,
-                ..Admission::default()
-            },
-            preferred,
-            None,
-            capacity,
-        )
-        .ok_or_else(crowded)?;
+    let joined = voice_rights::enter(state, bot_user_id, target, (None, true), preferred).await?;
     if let Some(previous) = joined.previous {
         voice_state::moved(state, bot_user_id, &previous, target, None);
-    }
-    if let Some(seat) = state
-        .voice
-        .get_in(bot_user_id, guild_id)
-        .filter(|seat| seat.channel_id == channel_id)
-    {
-        crate::api::voice::confirm_seat(state, bot_user_id, &seat).await?;
     }
     let current = state
         .voice
@@ -352,7 +305,7 @@ pub async fn update(state: &AppState, bot_user_id: UserId, data: Option<serde_js
     let Some(request) =
         data.and_then(|value| serde_json::from_value::<VoiceStateUpdate>(value).ok())
     else {
-        tell_refusal(state, bot_user_id, None, None, refused());
+        tell_refusal(state, bot_user_id, None, None, bot_refusal());
         return;
     };
     if state
@@ -373,7 +326,7 @@ pub async fn update(state: &AppState, bot_user_id: UserId, data: Option<serde_js
         return;
     }
     if request.dm_id.is_some() {
-        tell_refusal(state, bot_user_id, None, request.dm_id, refused());
+        tell_refusal(state, bot_user_id, None, request.dm_id, bot_refusal());
         return;
     }
     let Some(channel_id) = request.channel_id else {
@@ -544,7 +497,13 @@ async fn refuse(socket: &mut WebSocket, message: &str) {
     let _ = socket.send(Message::Close(None)).await;
 }
 
-async fn greeted(socket: &mut WebSocket, state: &AppState) -> Option<(UserId, GuildId, ChannelId)> {
+enum Greeting {
+    Known(UserId, GuildId, ChannelId),
+    Unknown,
+    Unreadable,
+}
+
+async fn hello(socket: &mut WebSocket) -> Option<(String, String)> {
     let first = tokio::time::timeout(
         Duration::from_millis(BOT_VOICE_HELLO_TIMEOUT_MS),
         socket.recv(),
@@ -556,13 +515,24 @@ async fn greeted(socket: &mut WebSocket, state: &AppState) -> Option<(UserId, Gu
         return None;
     };
     let BotVoiceClientMessage::Hello { token, ticket } = serde_json::from_str(&text).ok()?;
-    let secret = bot_token_of(&token)?;
-    let bot = crate::auth::authenticate_bot(state, secret).await.ok()??;
-    let (guild_id, channel_id) =
-        state
-            .bot_voice
-            .redeem(bot.bot_user_id, &ticket, Instant::now())?;
-    Some((bot.bot_user_id, guild_id, channel_id))
+    Some((bot_token_of(&token)?.to_string(), ticket))
+}
+
+async fn greeted(socket: &mut WebSocket, state: &AppState) -> Greeting {
+    let Some((secret, ticket)) = hello(socket).await else {
+        return Greeting::Unknown;
+    };
+    let bot = match crate::auth::authenticate_bot(state, &secret).await {
+        Ok(Some(bot)) => bot,
+        Ok(None) => return Greeting::Unknown,
+        Err(_) => return Greeting::Unreadable,
+    };
+    state
+        .bot_voice
+        .redeem(bot.bot_user_id, &ticket, Instant::now())
+        .map_or(Greeting::Unknown, |(guild_id, channel_id)| {
+            Greeting::Known(bot.bot_user_id, guild_id, channel_id)
+        })
 }
 
 fn publish_speaking(state: &AppState, bot_user_id: UserId, current: &VoiceState, speaking: bool) {
@@ -701,7 +671,7 @@ enum Verdict {
     Close,
 }
 
-async fn verdict(state: &AppState, session: &Session, connection: u64) -> Verdict {
+fn verdict(state: &AppState, session: &Session, connection: u64) -> Verdict {
     if !state
         .bot_voice
         .holds(session.bot_user_id, session.guild_id, connection)
@@ -717,24 +687,20 @@ async fn verdict(state: &AppState, session: &Session, connection: u64) -> Verdic
     if !presence::is_connected(session.bot_user_id) {
         return Verdict::Leave;
     }
-    match may_speak(
-        state,
-        session.guild_id,
-        session.channel_id,
-        session.bot_user_id,
-    )
-    .await
-    {
-        Ok(_) => Verdict::Stay,
-        Err(AppError::Sqlx(_)) => Verdict::Stay,
-        Err(_) => Verdict::Leave,
-    }
+    Verdict::Stay
 }
 
 async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission::LobbyTicket) {
-    let Some((bot_user_id, guild_id, channel_id)) = greeted(&mut socket, &state).await else {
-        refuse(&mut socket, "unauthorized").await;
-        return;
+    let (bot_user_id, guild_id, channel_id) = match greeted(&mut socket, &state).await {
+        Greeting::Known(bot_user_id, guild_id, channel_id) => (bot_user_id, guild_id, channel_id),
+        Greeting::Unknown => {
+            refuse(&mut socket, "unauthorized").await;
+            return;
+        }
+        Greeting::Unreadable => {
+            refuse(&mut socket, VOICE_RIGHTS_UNREADABLE).await;
+            return;
+        }
     };
     let Ok(_permit) = state.bot_voice_connections.clone().try_acquire_owned() else {
         refuse(&mut socket, super::admission::SERVER_FULL_REASON).await;
@@ -749,14 +715,19 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
         refuse(&mut socket, "not in a voice channel").await;
         return;
     };
-    if may_speak(&state, guild_id, channel_id, bot_user_id)
-        .await
-        .is_err()
-    {
-        voice_state::leave_guild_member(&state, guild_id, bot_user_id);
-        refuse(&mut socket, "missing permission to speak").await;
-        return;
-    }
+    let current = match voice_rights::confirm(&state, Door::Entry, bot_user_id, &current).await {
+        Standing::Kept(current) => current,
+        Standing::Ended(_) => {
+            refuse(&mut socket, "missing permission to speak").await;
+            return;
+        }
+        Standing::Unread => {
+            send_ticket(&state, bot_user_id, &current);
+            state.bot_voice.excuse(bot_user_id, guild_id);
+            refuse(&mut socket, VOICE_RIGHTS_UNREADABLE).await;
+            return;
+        }
+    };
     let connection = state.bot_voice.attach(bot_user_id, guild_id);
     let (outbound, mut queue) = mpsc::channel(OUTBOUND_QUEUE);
     let relay =
@@ -860,7 +831,7 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
                     }
                 }
                 _ = recheck.tick() => {
-                    match verdict(&state, &session, connection).await {
+                    match verdict(&state, &session, connection) {
                         Verdict::Stay => {}
                         Verdict::Close => break,
                         Verdict::Leave => {

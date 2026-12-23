@@ -3,6 +3,7 @@ use super::auth::confirm_fresh;
 use crate::auth::totp;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
+use crate::gateway::voice_rights::Cut;
 use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
@@ -202,7 +203,8 @@ pub async fn revoke_session(
     if !revoked {
         return Err(AppError::NotFound);
     }
-    announce_revocation(&state, user.id);
+    let session = SessionId::from_u64(session_id);
+    announce_revocation(&state, user.id, Cut::Session(session));
     Ok(Json(RevokedSessions {
         revoked_sessions: 1,
         device_token: None,
@@ -222,7 +224,7 @@ pub async fn revoke_other_sessions(
     let token = bearer(&headers)?;
     let revoked_sessions = sessions::revoke_others(&state.db.pool, user.id, token).await?;
     if revoked_sessions > 0 {
-        announce_revocation(&state, user.id);
+        announce_revocation(&state, user.id, Cut::Others(user.session_id));
     }
     Ok(Json(RevokedSessions {
         revoked_sessions,
@@ -280,7 +282,7 @@ pub async fn enable_totp(
     }
     let revoked_sessions = sessions::revoke_others(&state.db.pool, user.id, &token).await?;
     if revoked_sessions > 0 {
-        announce_revocation(&state, user.id);
+        announce_revocation(&state, user.id, Cut::Others(user.session_id));
     }
     crate::system::notify(&state, user.id, crate::system::Notice::TotpEnabled);
     let device_token = super::auth::renew_devices(&state, user.id).await?;
@@ -316,7 +318,7 @@ pub async fn disable_totp(
     security::disable(&state.db.pool, user.id).await?;
     let token = bearer(&headers)?;
     if sessions::revoke_others(&state.db.pool, user.id, token).await? > 0 {
-        announce_revocation(&state, user.id);
+        announce_revocation(&state, user.id, Cut::Others(user.session_id));
     }
     crate::system::notify(&state, user.id, crate::system::Notice::TotpDisabled);
     let device_token = super::auth::renew_devices(&state, user.id).await?;

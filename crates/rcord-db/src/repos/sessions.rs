@@ -296,18 +296,22 @@ pub async fn enforce_cap(
     user_id: UserId,
     kept: usize,
     now: i64,
-) -> sqlx::Result<u64> {
-    let revoked = sqlx::query(
+) -> sqlx::Result<Vec<SessionId>> {
+    let revoked = sqlx::query_scalar::<_, i64>(
         "UPDATE sessions SET revoked = 1 WHERE id IN (
              SELECT id FROM sessions WHERE user_id = ? AND revoked = 0 AND expires_at > ?
-             ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET ?)",
+             ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET ?)
+         RETURNING id",
     )
     .bind(user_id.as_u64() as i64)
     .bind(now)
     .bind(i64::try_from(kept).unwrap_or(i64::MAX))
-    .execute(pool)
+    .fetch_all(pool)
     .await?;
-    Ok(revoked.rows_affected())
+    Ok(revoked
+        .into_iter()
+        .map(|id| SessionId::from_u64(id as u64))
+        .collect())
 }
 
 pub async fn active(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<ActiveSession>> {

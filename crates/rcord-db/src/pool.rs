@@ -9,6 +9,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub const BACKUP_DIR: &str = "backups";
 pub const MMAP_VAR: &str = "RCORD_DB_MMAP_MB";
 pub const DEFAULT_MMAP_MB: u64 = 128;
+pub const RIGHTS_CONNECTIONS: u32 = 4;
+const RIGHTS_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
 const MMAP_MAX_MB: u64 = 16_384;
 const MEBIBYTE: u64 = 1_048_576;
 
@@ -37,6 +39,7 @@ static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 #[derive(Clone)]
 pub struct Db {
     pub pool: SqlitePool,
+    pub rights: SqlitePool,
 }
 
 pub fn latest_migration() -> i64 {
@@ -128,6 +131,10 @@ impl Db {
             .pragma("mmap_size", mmap_bytes.to_string());
         let database = options.get_filename().to_path_buf();
         let persistent = !in_memory(url, &database);
+        let reader = options
+            .clone()
+            .create_if_missing(false)
+            .pragma("query_only", "ON");
 
         let pool = SqlitePoolOptions::new()
             .max_connections(8)
@@ -146,7 +153,13 @@ impl Db {
                 "accounts whose canonical username collides with another one were left without a canonical form; rename them so the twin check covers them"
             );
         }
-        Ok(Self { pool })
+        let rights = SqlitePoolOptions::new()
+            .max_connections(RIGHTS_CONNECTIONS)
+            .acquire_timeout(RIGHTS_ACQUIRE_TIMEOUT)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_lazy_with(reader);
+        Ok(Self { pool, rights })
     }
 
     pub fn database_path(url: &str) -> anyhow::Result<Option<PathBuf>> {
@@ -200,6 +213,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_connections_kept_for_the_rights_see_the_same_memory_and_never_write() {
+        let db = Db::connect("sqlite::memory:").await.expect("database");
+        sqlx::query("CREATE TABLE witness (id INTEGER PRIMARY KEY)")
+            .execute(&db.pool)
+            .await
+            .expect("witness");
+        sqlx::query("INSERT INTO witness (id) VALUES (7)")
+            .execute(&db.pool)
+            .await
+            .expect("a row");
+        let mut held = Vec::new();
+        for _ in 0..8 {
+            held.push(db.pool.acquire().await.expect("a busy pool"));
+        }
+        let (found,) = sqlx::query_as::<_, (i64,)>("SELECT id FROM witness")
+            .fetch_one(&db.rights)
+            .await
+            .expect("a reading while every other connection is taken");
+        assert_eq!(found, 7);
+        assert!(sqlx::query("DELETE FROM witness")
+            .execute(&db.rights)
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
     async fn the_mapping_applies_to_every_connection_and_idle_ones_shrink() {
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -242,6 +281,17 @@ mod tests {
             .await
             .expect("still usable");
         assert_eq!(users, 0);
+        let (counted,) = sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM users")
+            .fetch_one(&db.rights)
+            .await
+            .expect("the same database");
+        assert_eq!(counted, 0);
+        assert!(sqlx::query("DELETE FROM users")
+            .execute(&db.rights)
+            .await
+            .is_err());
+        assert!((1..=RIGHTS_CONNECTIONS).contains(&db.rights.size()));
+        db.rights.close().await;
         db.pool.close().await;
         for _ in 0..50 {
             if std::fs::remove_dir_all(&directory).is_ok() || !directory.exists() {

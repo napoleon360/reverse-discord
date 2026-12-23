@@ -55,7 +55,7 @@ from rcord_bot import (
     slash_group,
     validate_commands,
 )
-from rcord_bot.models import InteractionPayload, User, VoiceServerUpdate
+from rcord_bot.models import InteractionPayload, User, VoiceServerUpdate, VoiceStateRefused
 
 MELODY = Path(__file__).resolve().parents[1] / "examples" / "assets" / "melody.opus"
 JSON_HEADERS = {"content-type": "application/json"}
@@ -521,6 +521,30 @@ class VoiceStateTest(unittest.IsolatedAsyncioTestCase):
         sessions[-1].drop()
         await asyncio.sleep(0.04)
         self.assertEqual(bounded.status, "disconnected")
+
+    async def test_a_connection_asks_again_while_its_rights_cannot_be_read_and_never_gives_up_for_that(self) -> None:
+        states: list[tuple[str | None, bool]] = []
+        sessions: list[FakeSession] = []
+        unread: VoiceStateRefused = {"guild_id": "1", "channel_id": "10", "code": 50005, "message": "voice rights could not be read"}
+        driver = self.driver(states, sessions, {"up": True})
+        connection = VoiceConnection("1", "10", driver, move_grace=0.005, unread_retry=0.005, max_reconnects=1)
+        await connection.request()
+        await connection.accept(ticket("10"))
+        sessions[0].drop()
+        await asyncio.sleep(0.05)
+        for _ in range(4):
+            asked = len(states)
+            connection.refuse(unread)
+            self.assertEqual(connection.status, "reconnecting")
+            await asyncio.sleep(0.05)
+            self.assertEqual(len(states), asked + 1)
+        await connection.accept(ticket("10"))
+        self.assertTrue(connection.ready)
+        await connection.disconnect()
+        first = VoiceConnection("1", "10", driver)
+        await first.request()
+        first.refuse(unread)
+        self.assertEqual(first.status, "disconnected")
 
 
 if __name__ == "__main__":
