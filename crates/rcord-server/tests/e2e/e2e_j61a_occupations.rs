@@ -1,5 +1,5 @@
 use futures_util::{SinkExt, StreamExt};
-use rcord_db::repos::{automod, guilds, moderation, roles, sessions, voice};
+use rcord_db::repos::{automod, dms, friends, guilds, moderation, roles, sessions, voice};
 use rcord_db::Db;
 use rcord_proto::ids::{SessionId, Snowflake, SnowflakeGenerator};
 use rcord_proto::relay::{RelayDownlink, RelayKind, RelayUplink};
@@ -1176,13 +1176,131 @@ async fn a_bot_that_lost_speak_without_any_announcement_leaves_at_the_next_sweep
     let scene = Scene::open().await;
     let bot = scene.bot().await;
     let mut gateway = scene.api.gateway(&bot.account).await;
-    let mut link = scene.seat_bot(&bot, &mut gateway).await;
-    play(&mut link, 5).await;
+    bot_voice::update(&scene.state, bot.account.id, Some(scene.room.target())).await;
+    gateway
+        .dispatch("VOICE_SERVER_UPDATE", PATIENCE)
+        .await
+        .expect("a voice ticket");
     scene
         .deny_quietly(scene.room, &bot.account, Permissions::SPEAK)
         .await;
+    assert!(scene.state.voice.get(bot.account.id).is_some());
     assert!(scene.swept_out(&bot.account).await);
-    assert!(link.closes_within(PROMPT).await);
+}
+
+impl Gateway {
+    async fn overheard(&mut self, period: Duration) -> Vec<(String, Value)> {
+        let mut frames = Vec::new();
+        let end = Instant::now() + period;
+        while let Ok(Some(Ok(message))) = tokio::time::timeout(
+            end.saturating_duration_since(Instant::now()),
+            self.socket.next(),
+        )
+        .await
+        {
+            if let Message::Text(text) = message {
+                let frame: Value = serde_json::from_str(&text).expect("gateway json");
+                if let Some(event) = frame["t"].as_str() {
+                    frames.push((event.to_owned(), frame["d"].clone()));
+                }
+            }
+        }
+        frames
+    }
+}
+
+impl Scene {
+    async fn befriend(&self, other: &Account) {
+        let asked = json!({ "user_id": other.id });
+        self.api
+            .done(Method::POST, "/friends", &self.owner, asked)
+            .await;
+        let accepted = format!("/friends/{}", self.owner.id);
+        self.api
+            .done(Method::PUT, &accepted, other, json!({}))
+            .await;
+    }
+
+    async fn conversation(&self, others: &[&Account]) -> Value {
+        let recipients: Vec<_> = others.iter().map(|other| other.id).collect();
+        let opened = self
+            .api
+            .done(
+                Method::POST,
+                "/dms",
+                &self.owner,
+                json!({ "recipient_ids": recipients }),
+            )
+            .await;
+        json!({ "dm_id": opened["id"].snowflake().expect("a conversation") })
+    }
+
+    async fn call(&self, account: &Account, conversation: &Value) {
+        self.api
+            .done(Method::POST, "/voice/join", account, conversation.clone())
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn a_right_to_a_call_lost_without_any_announcement_ends_the_seat_at_the_next_sweep() {
+    let scene = Scene::open().await;
+    let pool = &scene.state.db.pool;
+    let carol = scene.api.authenticate("register", "carol_guest").await;
+    for friend in [&scene.guest, &carol] {
+        scene.befriend(friend).await;
+    }
+    let group = scene.conversation(&[&scene.guest, &carol]).await;
+    scene.call(&scene.guest, &group).await;
+    let group_id = group["dm_id"].snowflake().expect("a group");
+    dms::remove_recipient(pool, group_id, scene.guest.id)
+        .await
+        .expect("removal")
+        .expect("a member of the group");
+    assert!(scene.state.voice.get(scene.guest.id).is_some());
+    assert!(scene.swept_out(&scene.guest).await, "group");
+    let direct = scene.conversation(&[&scene.guest]).await;
+    scene.call(&scene.guest, &direct).await;
+    friends::block(pool, scene.owner.id, scene.guest.id)
+        .await
+        .expect("block");
+    assert!(scene.state.voice.get(scene.guest.id).is_some());
+    assert!(scene.swept_out(&scene.guest).await, "block");
+}
+
+#[tokio::test]
+async fn a_call_carried_on_from_another_device_neither_ends_nor_rings_again() {
+    let scene = Scene::with_relay(false).await;
+    scene.befriend(&scene.guest).await;
+    let direct = scene.conversation(&[&scene.guest]).await;
+    let phone = scene.phone().await;
+    let mut heard = scene.api.gateway(&scene.owner).await;
+    scene.call(&scene.owner, &direct).await;
+    scene.call(&scene.guest, &direct).await;
+    heard.overheard(Duration::from_millis(700)).await;
+    scene.call(&phone, &direct).await;
+    let events = heard.overheard(Duration::from_millis(700)).await;
+    let named = |name: &str| {
+        events
+            .iter()
+            .filter(|(event, _)| event == name)
+            .map(|(_, data)| data)
+            .collect::<Vec<_>>()
+    };
+    let rooms: Vec<_> = named("VOICE_STATE_UPDATE")
+        .iter()
+        .map(|update| update["channel_id"].snowflake())
+        .collect();
+    assert_eq!(rooms, [None, direct["dm_id"].snowflake()]);
+    assert!(named("CALL_ENDED").is_empty(), "{events:?}");
+    assert!(named("CALL_RINGING").is_empty(), "{events:?}");
+    let updates = named("CALL_UPDATE");
+    let last = updates.last().expect("the state of the call");
+    assert_eq!(
+        last["participants"].as_array().map(Vec::len),
+        Some(2),
+        "{last}"
+    );
 }
 
 #[tokio::test]

@@ -194,6 +194,7 @@ mod tests {
     use axum::routing::post;
     use axum::Router;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::AsyncWriteExt;
     use tokio::sync::Semaphore;
     use tower::ServiceExt;
 
@@ -244,6 +245,42 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
             assert_eq!(ended.load(Ordering::SeqCst), finished, "{method}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_body_cut_halfway_ends_its_mutation() {
+        let (ended, mut outcome) = tokio::sync::mpsc::unbounded_channel();
+        let app = Router::new()
+            .route(
+                "/",
+                post(move |body: Body| async move {
+                    let _ = ended.send(to_bytes(body, usize::MAX).await.is_ok());
+                }),
+            )
+            .layer(axum::middleware::from_fn(finish_mutations));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listener");
+        let address = listener.local_addr().expect("address");
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        let mut client = tokio::net::TcpStream::connect(address)
+            .await
+            .expect("client");
+        client
+            .write_all(b"POST / HTTP/1.1\r\nhost: rcord\r\ncontent-length: 1000\r\n\r\nhalf")
+            .await
+            .expect("half a request");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), outcome.recv())
+                .await
+                .is_err()
+        );
+        drop(client);
+        let read = tokio::time::timeout(Duration::from_secs(5), outcome.recv())
+            .await
+            .expect("the mutation ends");
+        assert_eq!(read, Some(false));
+        server.abort();
     }
 
     #[tokio::test]
