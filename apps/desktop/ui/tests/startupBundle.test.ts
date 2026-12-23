@@ -125,6 +125,7 @@ test("screens moved out of the startup chunk stay on demand", () => {
     "components/Icon.svelte",
     "lib/icons.ts",
     "lib/keyCombos.ts",
+    "lib/comboMatch.ts",
     "lib/roleColors.ts",
     "lib/audio/soundPrefsEdit.ts",
     "lib/systemApi.ts",
@@ -175,10 +176,12 @@ test("the login, sudo, safe mode, revocation and notice layers never wait for th
   }
 });
 
-test("what opens together with a channel draws with the startup icons, so no extra file is awaited", () => {
+test("what opens together with a channel brings neither the on-demand icons nor the shortcut labels, so no extra file is awaited", () => {
   for (const path of ["components/RcordSelect.svelte", "components/OnboardingTour.svelte", "components/Shortcuts.svelte", "lib/activities.ts"]) {
     const needed = modulesFrom(at(path));
-    assert.ok(!needed.has(at("lib/icons.ts")), `${path} attend les icônes à la demande par ${chain(needed, at("lib/icons.ts"))}`);
+    for (const late of ["lib/icons.ts", "lib/keyCombos.ts"]) {
+      assert.ok(!needed.has(at(late)), `${path} attend ${late} par ${chain(needed, at(late))}`);
+    }
   }
 });
 

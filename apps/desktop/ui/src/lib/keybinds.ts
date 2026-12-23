@@ -59,7 +59,13 @@ export const DEFAULT_KEYBINDS: Keybinds = {
 };
 
 export const MODIFIER_KEYS = new Set(["Control", "Shift", "Alt", "Meta", "AltGraph", "OS", "Hyper", "Super"]);
+const KEY_ALIASES: Readonly<Record<string, string>> = { Slash: "/", NumpadDivide: "/" };
 const RESERVED = new Set(["Escape", "Tab", "Enter", " ", "Space", "Backspace"]);
+
+export function typedKey(event: KeyLike): string {
+  const key = KEY_ALIASES[event.code] ?? event.key;
+  return [...key].length === 1 ? key.toUpperCase() : key;
+}
 
 export function parseCombo(text: string | null): Combo | null {
   if (text === null) {

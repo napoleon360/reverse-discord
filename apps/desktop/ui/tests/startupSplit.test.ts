@@ -79,7 +79,8 @@ test("the shortcut help and the shortcut settings name the keys with the module 
   assert.ok(rows.includes("Ctrl+K Ouvrir la palette : aller à un salon, un serveur ou un message privé"), rows.slice(0, 3).join(" | "));
   const settings = await renderComponent("settings/KeybindSettings", {});
   assert.match(plain(settings), /data-testid="keybind-safe-mode">Ctrl \+ Maj \+ F12</);
-  const { comboFromEvent, matchesCombo } = await sharedModule<typeof import("../src/lib/keyCombos.ts")>("lib/keyCombos");
+  const { comboFromEvent } = await sharedModule<typeof import("../src/lib/keyCombos.ts")>("lib/keyCombos");
+  const { matchesCombo } = await sharedModule<typeof import("../src/lib/comboMatch.ts")>("lib/comboMatch");
   const { DEFAULT_KEYBINDS, formatCombo } = await sharedModule<typeof import("../src/lib/keybinds.ts")>("lib/keybinds");
   const pressed = { key: "k", code: "KeyK", ctrlKey: true, altKey: false, shiftKey: false, metaKey: false };
   assert.equal(matchesCombo(pressed, DEFAULT_KEYBINDS.local.palette), true);

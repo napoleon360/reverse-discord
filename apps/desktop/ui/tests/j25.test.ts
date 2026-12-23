@@ -61,7 +61,8 @@ import { GAMES_MAX, addGame, normalizeActivity, removeGame } from "../src/lib/ac
 import { sharedModule } from "./support/render.ts";
 
 const { ICONS } = await sharedModule<typeof import("../src/lib/icons.ts")>("lib/icons");
-const { comboFromEvent, matchesCombo } = await sharedModule<typeof import("../src/lib/keyCombos.ts")>("lib/keyCombos");
+const { comboFromEvent } = await sharedModule<typeof import("../src/lib/keyCombos.ts")>("lib/keyCombos");
+const { matchesCombo } = await sharedModule<typeof import("../src/lib/comboMatch.ts")>("lib/comboMatch");
 
 function blocked(source: string): string[] {
   return sanitizeUserCss(source).issues.map((issue) => issue.kind);

@@ -2,7 +2,7 @@
   import { trapDepth } from "../lib/a11y";
   import { get } from "svelte/store";
   import { keybinds } from "../lib/keybinds";
-  import { matchesCombo } from "../lib/keyCombos";
+  import { matchesCombo } from "../lib/comboMatch";
   import { inboxPanel, toggleInbox } from "../lib/panels";
   import { app, toggleDeafen, toggleMute } from "../lib/store";
   import { markOpenConversationRead } from "../lib/sharedActions";
