@@ -570,7 +570,7 @@ Les vulnérabilités sont classées de la plus grave à la moins grave. Les chem
 - **Scénario d'exploitation** : rester connecté en simple membre ; chaque mise à jour d'une scène privée (`PATCH` du sujet, demande de parole, passage sur scène) et chaque son joué dans un salon vocal privé arrivent en direct.
 - **Impact réel** : fuite du sujet des conférences privées et de l'activité de la table de sons ; limite restante : SO-021 (défaut de sécurité connu, non corrigé, suivi hors dépôt).
 - **Piste de correction structurelle** : émettre `STAGE_STATE_UPDATE` en `GatewayEvent::channel` (ou une vue sans sujet pour la guilde, comme `announce_update` le fait pour les salons) et `VOICE_SOUNDBOARD` en portée salon. Risque de régression : l'indicateur « scène en direct » de la liste des salons pour les membres qui voient le salon.
-- **Statut** : confirmé par lecture du code ; limite documentée : partielle (états vocaux seulement).
+- **Statut** : confirmé par lecture du code ; limite documentée : partielle.
 
 ### SEC-027 — Webhooks créés avec la permission du serveur dans des salons invisibles ou en lecture seule
 
