@@ -1106,6 +1106,7 @@ impl Harness {
         let command = SfuCommand::Disconnect {
             user_id: member.client.user_id,
             channel_id: Some(member.channel_id),
+            session: None,
         };
         member.channel_id = ChannelId::from_u64(0);
         self.execute(command)

@@ -332,6 +332,13 @@ async fn join(
     if let Some(previous) = joined.previous {
         voice_state::moved(state, bot_user_id, &previous, target);
     }
+    if let Some(seat) = state
+        .voice
+        .get_in(bot_user_id, guild_id)
+        .filter(|seat| seat.channel_id == channel_id)
+    {
+        crate::api::voice::confirm_seat(state, bot_user_id, &seat).await?;
+    }
     let current = state
         .voice
         .update(bot_user_id, channel_id, flags)

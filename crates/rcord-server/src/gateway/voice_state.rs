@@ -94,6 +94,10 @@ impl VoiceState {
         self.guild_id.is_none().then_some(self.channel_id)
     }
 
+    pub fn held_by(&self, session: SessionId) -> bool {
+        self.session == Some(session)
+    }
+
     pub fn in_guild(&self, guild_id: GuildId) -> bool {
         self.guild_id == Some(guild_id)
     }
@@ -1263,6 +1267,22 @@ impl VoiceRegistry {
         }
     }
 
+    pub fn retain_recipients(&self, dm_id: ChannelId, recipients: &[UserId]) {
+        let mut guard = self.table();
+        let table = &mut *guard;
+        if let Some(room) = table.rooms.get_mut(&dm_id) {
+            room.recipients = room
+                .recipients
+                .iter()
+                .copied()
+                .filter(|known| recipients.contains(known))
+                .collect();
+        }
+        if let Some(call) = table.calls.get_mut(&dm_id) {
+            call.ringing.retain(|rung| recipients.contains(rung));
+        }
+    }
+
     pub fn calls_for(&self, user_id: UserId) -> Vec<DmCall> {
         let table = self.table();
         let mut listed: Vec<DmCall> = table
@@ -1667,9 +1687,28 @@ pub fn apply_flags(state: &AppState, user_id: UserId, channel_id: ChannelId, fla
 }
 
 pub fn drop_sfu_session(state: &AppState, user_id: UserId, channel_id: ChannelId) {
+    end_sfu_session(state, user_id, channel_id, None);
+}
+
+pub fn refuse_sfu_session(
+    state: &AppState,
+    user_id: UserId,
+    channel_id: ChannelId,
+    session: String,
+) {
+    end_sfu_session(state, user_id, channel_id, Some(session));
+}
+
+fn end_sfu_session(
+    state: &AppState,
+    user_id: UserId,
+    channel_id: ChannelId,
+    session: Option<String>,
+) {
     state.sfu.notify(SfuCommand::Disconnect {
         user_id,
         channel_id: Some(channel_id),
+        session,
     });
     if state.voice.mode_of(channel_id) == Some(VoiceMode::Sfu) {
         let state = state.clone();
@@ -1721,6 +1760,21 @@ pub fn leave_guild_member(state: &AppState, guild_id: GuildId, user_id: UserId) 
         }
         None => false,
     }
+}
+
+pub fn vacate(state: &AppState, user_id: UserId, seat: &VoiceState) -> bool {
+    let current = match seat.guild_id {
+        Some(guild_id) => state.voice.get_in(user_id, guild_id),
+        None => state.voice.get(user_id),
+    };
+    let unchanged = current.is_some_and(|current| {
+        current.channel_id == seat.channel_id && current.joined_at == seat.joined_at
+    });
+    unchanged
+        && match seat.guild_id {
+            Some(guild_id) => leave_guild_member(state, guild_id, user_id),
+            None => leave(state, user_id),
+        }
 }
 
 pub fn close_channel(state: &AppState, channel_id: ChannelId) -> usize {

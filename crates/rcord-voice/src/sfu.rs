@@ -708,6 +708,7 @@ mod tests {
             &SfuCommand::Disconnect {
                 user_id: alice,
                 channel_id: Some(CHANNEL),
+                session: None,
             },
             Duration::from_secs(5),
         )

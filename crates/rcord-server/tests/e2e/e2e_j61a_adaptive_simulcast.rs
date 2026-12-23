@@ -839,6 +839,7 @@ async fn a_codec_change_decided_outside_any_request_reaches_the_streamer_through
         &SfuCommand::Disconnect {
             user_id: carol.id,
             channel_id: Some(channel_id),
+            session: None,
         },
         Duration::from_secs(5),
     )

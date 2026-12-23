@@ -1208,8 +1208,12 @@ impl Engine {
             SfuCommand::Disconnect {
                 user_id,
                 channel_id,
+                session,
             } => SfuReply::Done {
-                applied: self.disconnect(user_id, channel_id),
+                applied: match session {
+                    Some(session) => self.close_session(user_id, channel_id, &session),
+                    None => self.disconnect(user_id, channel_id),
+                },
             },
             SfuCommand::Status => SfuReply::Status {
                 participants: self.status(),
@@ -1508,6 +1512,22 @@ impl Engine {
         };
         let matches = self.participants.get(&slot).is_some_and(|participant| {
             channel_id.is_none_or(|channel| participant.channel_id == channel)
+        });
+        matches && self.remove(slot)
+    }
+
+    fn close_session(
+        &mut self,
+        user_id: UserId,
+        channel_id: Option<ChannelId>,
+        session: &str,
+    ) -> bool {
+        let Some(slot) = self.by_user.get(&user_id).copied() else {
+            return false;
+        };
+        let matches = self.participants.get(&slot).is_some_and(|participant| {
+            channel_id.is_none_or(|channel| participant.channel_id == channel)
+                && participant.session.matches(Some(session))
         });
         matches && self.remove(slot)
     }
@@ -2692,6 +2712,7 @@ mod tests {
             harness.execute(SfuCommand::Disconnect {
                 user_id: bot,
                 channel_id: Some(LOBBY),
+                session: None,
             }),
             SfuReply::Done { applied: true }
         ));
@@ -2853,6 +2874,7 @@ mod tests {
         let dropped = harness.execute(SfuCommand::Disconnect {
             user_id: user(2),
             channel_id: Some(LOBBY),
+            session: None,
         });
         assert_eq!(dropped, SfuReply::Done { applied: true });
         for _ in 0..4 {
@@ -2869,16 +2891,45 @@ mod tests {
     }
 
     #[test]
+    fn closing_one_session_spares_the_session_that_replaced_it() {
+        let mut harness = room(2);
+        let first = harness.session(1).expect("first session").to_owned();
+        let closing = |channel_id, session: &str| SfuCommand::Disconnect {
+            user_id: user(2),
+            channel_id: Some(channel_id),
+            session: Some(session.to_owned()),
+        };
+        let again = harness.join(user(2), LOBBY).expect("second session");
+        let second = harness.session(again).expect("second session").to_owned();
+        assert_ne!(first, second);
+        for spared in [
+            closing(LOBBY, &first),
+            closing(STAGE, &second),
+            closing(LOBBY, ""),
+        ] {
+            assert_eq!(harness.execute(spared), SfuReply::Done { applied: false });
+            assert_eq!(harness.engine.room_size(LOBBY), 2);
+        }
+        assert_eq!(
+            harness.execute(closing(LOBBY, &second)),
+            SfuReply::Done { applied: true }
+        );
+        assert_eq!(harness.engine.room_size(LOBBY), 1);
+    }
+
+    #[test]
     fn a_disconnected_participant_no_longer_hears_or_is_heard() {
         let mut harness = room(3);
         let wrong_channel = harness.execute(SfuCommand::Disconnect {
             user_id: user(2),
             channel_id: Some(STAGE),
+            session: None,
         });
         assert_eq!(wrong_channel, SfuReply::Done { applied: false });
         let dropped = harness.execute(SfuCommand::Disconnect {
             user_id: user(2),
             channel_id: Some(LOBBY),
+            session: None,
         });
         assert_eq!(dropped, SfuReply::Done { applied: true });
         assert_eq!(harness.engine.participant_count(), 2);
@@ -2890,6 +2941,7 @@ mod tests {
         let again = harness.execute(SfuCommand::Disconnect {
             user_id: user(2),
             channel_id: None,
+            session: None,
         });
         assert_eq!(again, SfuReply::Done { applied: false });
         assert!(matches!(

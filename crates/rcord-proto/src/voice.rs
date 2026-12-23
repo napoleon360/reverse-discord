@@ -687,6 +687,8 @@ pub enum SfuCommand {
         user_id: UserId,
         #[serde(default)]
         channel_id: Option<ChannelId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
     },
     Status,
     Inspect {

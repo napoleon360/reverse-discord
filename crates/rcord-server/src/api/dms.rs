@@ -95,7 +95,7 @@ fn distinct_recipients(requested: &[UserId], owner: UserId) -> Vec<UserId> {
     recipients
 }
 
-fn recipient_ids(channel: &DmChannel) -> Vec<UserId> {
+pub(super) fn recipient_ids(channel: &DmChannel) -> Vec<UserId> {
     channel.recipients.iter().map(|member| member.id).collect()
 }
 
