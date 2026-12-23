@@ -301,10 +301,17 @@
                 </small>
               </span>
             </label>
-            <p class="preview">
+            <div class="preview" data-testid="role-preview">
               Aperçu :
-              <strong style:color={roleColor(draft.color) ?? undefined}>{draft.name.trim() || "Nom du rôle"}</strong>
-            </p>
+              <span class="preview-role" style:--role-color={roleColor(draft.color) ?? undefined}>
+                <span class="preview-pip" aria-hidden="true" data-testid="role-preview-pip"></span>
+                <span class="preview-name" data-testid="role-preview-name">{draft.name.trim() || "Nom du rôle"}</span>
+              </span>
+              <small>
+                Dans les messages et la liste, le nom d'un membre prend la couleur de son rôle coloré le plus haut, sans
+                correction : trop claire ou trop sombre, elle se lit mal selon le thème de chacun.
+              </small>
+            </div>
           </fieldset>
 
           <fieldset class="ui-section permissions" disabled={!canManage || busy}>
@@ -566,9 +573,42 @@
     grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   }
   .preview {
-    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
     color: var(--text-muted);
     font-size: 0.8125rem;
+  }
+  .preview small {
+    flex-basis: 100%;
+  }
+  .preview-role {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+    padding: 2px 8px;
+    border: 1px solid var(--role-color, var(--border-strong));
+    border-radius: var(--radius-pill);
+    background-color: var(--surface-inset);
+    color: var(--text-strong);
+    font-weight: 600;
+    box-sizing: border-box;
+  }
+  .preview-pip {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background-color: var(--role-color, var(--role-default));
+  }
+  .preview-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   @media (max-width: 640px) {
   .layout {
@@ -661,6 +701,16 @@
   @media (max-width: 767px) {
     .manager {
       height: 100%;
+    }
+    .palette {
+      grid-template-columns: repeat(auto-fill, 44px);
+    }
+    .swatch-button {
+      width: 44px;
+      height: 44px;
+    }
+    .swatch-button.default {
+      height: 94px;
     }
     .role,
     .new {

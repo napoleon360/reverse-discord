@@ -4,6 +4,8 @@ import { get } from "svelte/store";
 import { installPage } from "./support/dom.ts";
 import type { FakePage } from "./support/dom.ts";
 import { renderComponent, sharedModule } from "./support/render.ts";
+import { THEMES, colorIn, rulesOf, styled } from "./support/themes.ts";
+import { contrastOf } from "../src/lib/cosmeticIds.ts";
 
 type Store = typeof import("../src/lib/store.ts");
 type Call = { method: string; path: string; body: unknown };
@@ -85,6 +87,7 @@ test("the shortcut help and the shortcut settings name the keys with the module 
   const pressed = { key: "k", code: "KeyK", ctrlKey: true, altKey: false, shiftKey: false, metaKey: false };
   assert.equal(matchesCombo(pressed, DEFAULT_KEYBINDS.local.palette), true);
   assert.equal(matchesCombo({ ...pressed, shiftKey: true }, DEFAULT_KEYBINDS.local.palette), false);
+  assert.equal(matchesCombo({ ...pressed, altKey: true }, DEFAULT_KEYBINDS.local.palette), false);
   assert.equal(formatCombo(comboFromEvent(pressed, "local")!), DEFAULT_KEYBINDS.local.palette);
 });
 
@@ -95,6 +98,30 @@ test("the role editor offers its swatches and keeps the chosen colour", async ()
   assert.equal(swatches.length, 20);
   assert.deepEqual(swatches.filter((button) => button.includes('aria-pressed="true"')).map((button) => /title="([^"]*)"/.exec(button)?.[1]), ["#2ECC71"]);
   assert.match(html, /<input type="color" value="#2ecc71"/);
+});
+
+test("the preview of a role shows its exact colour beside a name that stays readable in the six themes, whatever the colour", async () => {
+  const { ROLE_SWATCHES } = await sharedModule<typeof import("../src/lib/roleColors.ts")>("lib/roleColors");
+  const rules = rulesOf("RoleManager");
+  const pill = styled(rules, ".preview-role");
+  assert.equal(styled(rules, ".preview-pip")["background-color"], "var(--role-color, var(--role-default))");
+  for (const theme of THEMES) {
+    const seen = contrastOf(colorIn(theme, pill.color), colorIn(theme, pill["background-color"]));
+    assert.ok(seen >= 4.5, `${theme}: ${seen.toFixed(2)}`);
+  }
+  for (const selector of [".preview", ".preview-role", ".preview-name"]) {
+    assert.equal(styled(rules, selector).opacity, undefined, selector);
+  }
+  assert.equal(styled(rules, ".preview-name").color, undefined, "the name has the colour of its pill");
+  for (const color of [0, ...ROLE_SWATCHES, 0x000001, 0x123456, 0x808080, 0xffffff]) {
+    const draft = { name: "Modération", color, hoist: false, mentionable: false, position: 1, permissions: 0 };
+    const html = plain(await renderComponent("RoleManager", { embedded: true }, { selectedId: "new", draft }));
+    const shown = /<span class="preview-role[^>]*>[\s\S]*?data-testid="role-preview-name"[^>]*>([^<]*)</.exec(html);
+    const hex = `#${color.toString(16).padStart(6, "0")}`;
+    assert.equal(shown?.[1], "Modération", hex);
+    const styles = [...(shown?.[0] ?? "").matchAll(/style="([^"]*)"/g)].map((match) => match[1].replace(/;$/, ""));
+    assert.deepEqual(styles, color === 0 ? [] : [`--role-color: ${hex}`], "the colour goes to the dot and the border, never to the letters");
+  }
 });
 
 test("a sound setting changed from its page is applied and kept for the next start", async () => {
