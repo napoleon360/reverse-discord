@@ -2229,6 +2229,7 @@ Audit 1 R3 (23 décembre 2026) :
 
 - Antérieur à R3, non corrigé (accessibilité, mesuré dans les six thèmes) : le nom d’un membre prend la couleur brute de son rôle, sans correction de contraste, comme auteur d’un message, dans une mention et dans la liste des membres. Parmi les 20 couleurs proposées, passent sous 4,5:1 : 11 ou 12 pour l’auteur, 11 à 14 pour la liste, 14 à 18 pour une mention. `#3498DB` : auteur 3,15 et liste 2,78 en clair ; mention entre 2,57 et 4,08 selon le thème ; violation axe « serious » dans le salon. `readableNameColor` (`cosmeticIds.ts`) corrige déjà les noms stylés et pourrait servir ici ; choix 1 de la section 8.
 - Antérieur à R3, non corrigé (finition) : 59 menus, panneaux et couches écrivent « Module indisponible hors ligne. » pour les seuls lecteurs d’écran quand leur fichier manque (compte des textes dans le code) ; depuis R3, presque tous dépendent aussi du fichier des icônes.
+- Antérieur à R3, non corrigé (finition, lu dans le code, non essayé) : Ctrl+Maj+F12 charge `safeMode.ts` à la demande ; si ce fichier manque (panne, coupure), le raccourci ne fait rien et ne dit rien (`cssBoot.ts`). L’adresse suivie de `?safemode=1` pose le mode sans ce fichier.
 
 Réparations R3 (23 décembre 2026) :
 
