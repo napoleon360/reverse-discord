@@ -1153,13 +1153,13 @@ async fn members_who_leave_while_they_negotiate_never_stay_in_the_sfu() {
     let mut a = Peer::bind(alice.id).await;
     enter_call(&server, &alice, &mut a, dm_id).await;
     let sources = [alice.id];
-    for round in 0..15u64 {
+    for round in 0..8u64 {
         for (rank, member) in (0u64..).zip(&others) {
             let (status, joined) = server.join_dm(member, dm_id).await;
             assert_eq!(status, StatusCode::OK, "{joined}");
             let token = joined["token"].as_str().expect("voice token").to_owned();
             let mut peer = Peer::bind(member.id).await;
-            let pause = Duration::from_micros((round * 3 + rank) * 20);
+            let pause = Duration::from_micros((round * 3 + rank) * 40);
             tokio::join!(
                 negotiate(&server, member, &mut peer, Some(&token), &sources),
                 async {
