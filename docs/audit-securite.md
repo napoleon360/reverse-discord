@@ -822,6 +822,7 @@ Ces points n'offrent pas d'exploitation réaliste dans le modèle de menace (acc
 ### SEC-053 — SO-024, défaut connu et non corrigé
 
 - **Sévérité** : Informationnelle
+- **À savoir** : pour réserver votre écoute Spotify à vos amis, coupez « Afficher Spotify comme statut ».
 - **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
 
 ### SEC-054 — SO-025, défaut connu et non corrigé
@@ -884,6 +885,7 @@ Ces points n'offrent pas d'exploitation réaliste dans le modèle de menace (acc
 ### SEC-064 — SO-051, défaut connu et non corrigé
 
 - **Sévérité** : Informationnelle
+- **À savoir** : lancez `rcord-cli` depuis un compte et une machine que vous êtes seul à utiliser, et rangez l’export d’un compte dans un dossier privé.
 - **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
 
 ### SEC-065 — SO-052, défaut connu et non corrigé
