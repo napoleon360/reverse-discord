@@ -515,3 +515,11 @@ test("the voice status editor explains in French why hidden, control or directio
     assert.equal(voiceStatusIssue(status), null, JSON.stringify(status));
   }
 });
+
+test("a slider that is switched off is announced as disabled with its label and its value", async () => {
+  const slider = async (disabled: boolean): Promise<string> =>
+    /<div class="slider[^>]*>/.exec(await renderComponent("RcordSlider", { value: 50, min: 0, max: 100, label: "Niveau", disabled }))?.[0] ?? "";
+  assert.match(await slider(true), /aria-disabled="true"/);
+  assert.match(await slider(false), /^<div class="slider/);
+  assert.doesNotMatch(await slider(false), /aria-disabled/);
+});

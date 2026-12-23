@@ -34,7 +34,7 @@
   }
 </script>
 
-<div class="slider" class:disabled>
+<div class="slider" class:disabled aria-disabled={disabled ? "true" : undefined}>
   <div class="head">
     <span class="label">{label}</span>
     <output class="value" data-testid={testid === undefined ? undefined : `${testid}-value`}>{format(value)}</output>
