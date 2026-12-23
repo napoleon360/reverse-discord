@@ -88,15 +88,15 @@ Les faiblesses se concentrent sur trois familles :
 | SEC-029 | Faible | élévation de privilèges locale | Le propriétaire d'un salon temporaire reçoit des droits qu'il n'a pas |
 | SEC-030 | Faible | fuite entre niveaux du staff | Tout modérateur lit les extraits des signalements faits dans des salons qu'il ne voit pas |
 | SEC-031 | Faible | déni de service (processeur, journal) | Aucune limite de débit par trame pour les sockets humaines ou non identifiées du gateway |
-| SEC-032 | Faible | intégrité, fausse attribution | Les fichiers d'un transfert sont choisis par le client |
+| SEC-032 | Faible | non corrigé | SO-040 : défaut de sécurité connu, non corrigé, suivi hors dépôt |
 | SEC-033 | Faible | déni de service (fonctionnalité) | Les 16 places vocales de robots de l'instance sont monopolisables |
 | SEC-034 | Faible | contournement de modération | La sourdine serveur ne coupe pas le « son de l'écran » |
 | SEC-035 | Faible | contournement de quota (TOCTOU) | Quotas de stockage contrôlés sans réservation (course entre envois parallèles) |
-| SEC-036 | Faible | déni de service, amplification de bande passante | Relais GIF public, sans cache, sur un seau global unique |
+| SEC-036 | Faible | non corrigé | SO-041 : défaut de sécurité connu, non corrigé, suivi hors dépôt |
 | SEC-037 | Faible | fuite | Une alerte AutoMod recopie le contenu de salons invisibles pour l'auteur de la règle |
 | SEC-038 | Faible | BFLA | Automatisations : le salon de repli n'est pas contrôlé et rien n'est revérifié à l'exécution |
 | SEC-039 | Faible | contournement de modération | Mots-clés AutoMod sans normalisation Unicode |
-| SEC-040 | Faible | déni de service (requêtes coûteuses) | Recherche FTS5 : préfixes d'une lettre sur tout l'index de l'instance |
+| SEC-040 | Faible | non corrigé | SO-042 : défaut de sécurité connu, non corrigé, suivi hors dépôt |
 | SEC-041 | Faible | contournement de quota (course) | Plafonds d'applications et de webhooks comptés hors transaction |
 | SEC-042 | Faible | déni de service (mémoire) | Cache des réponses éphémères plafonné en nombre et non en octets |
 | SEC-043 | Faible | hameçonnage, interface trompeuse | Liens des embeds de robots, webhooks et flux ouverts sans la confirmation des liens masqués |
@@ -106,22 +106,22 @@ Les faiblesses se concentrent sur trois familles :
 | SEC-047 | Faible | injection de chemin (adjoint confus) | SDK TypeScript : un segment `..` dans un identifiant change la route appelée |
 | SEC-048 | Informationnelle | fuite de contenu E2EE vers l'hébergeur | Le texte déchiffré d'une conversation secrète déclenche des requêtes vers le serveur |
 | SEC-049 | Informationnelle | cryptographie (intégrité face au serveur) | Un message non chiffré ou rejoué s'affiche sans distinction dans une conversation secrète |
-| SEC-050 | Informationnelle | interface trompeuse | Un thème CSS importé peut dessiner une fausse invite |
-| SEC-051 | Informationnelle | secrets côté client | Jetons stockés dans `localStorage` |
+| SEC-050 | Informationnelle | non corrigé | SO-002 : défaut de sécurité connu, non corrigé, suivi hors dépôt |
+| SEC-051 | Informationnelle | non corrigé | SO-043 : défaut de sécurité connu, non corrigé, suivi hors dépôt |
 | SEC-052 | Informationnelle | authentification | Les appareils de confiance survivent au changement de mot de passe et à la 2FA |
-| SEC-053 | Informationnelle | incohérence de confidentialité | Le statut Spotify ignore le réglage « Partager l'activité sur les serveurs » |
-| SEC-054 | Informationnelle | usurpation de présence | Une activité Spotify vérifiée ne se distingue pas d'une activité déclarée |
+| SEC-053 | Informationnelle | non corrigé | SO-024 : défaut de sécurité connu, non corrigé, suivi hors dépôt |
+| SEC-054 | Informationnelle | non corrigé | SO-025 : défaut de sécurité connu, non corrigé, suivi hors dépôt |
 | SEC-055 | Informationnelle | cryptographie | Les données associées des jetons OAuth ne lient pas le chiffré à sa colonne |
-| SEC-056 | Informationnelle | révocation | Les liens signés de MP ne sont pas révoqués au retrait d'un groupe |
-| SEC-057 | Informationnelle | fuite mineure | L'export RGPD donne le nom actuel des salons quittés ou devenus invisibles |
-| SEC-058 | Informationnelle | contournement de réglage | La confidentialité des MP ne s'applique pas aux conversations déjà ouvertes (limite documentée) |
-| SEC-059 | Informationnelle | cryptographie, configuration | Canal de contrôle serveur ↔ SFU rejouable pendant ±30 s (limite documentée, hors périmètre) |
-| SEC-060 | Informationnelle | conception | L'intent `MESSAGE_CONTENT` est attribuable par le propriétaire du robot sans validation |
-| SEC-061 | Informationnelle | moindre privilège | `rcord-voice` partage l'utilisateur système et tous les secrets du serveur |
-| SEC-062 | Informationnelle | défense en profondeur | Application de bureau : pas de manifeste ACL des commandes, capture native acceptant toute fenêtre |
+| SEC-056 | Informationnelle | non corrigé | SO-044 : défaut de sécurité connu, non corrigé, suivi hors dépôt |
+| SEC-057 | Informationnelle | non corrigé | SO-045 : défaut de sécurité connu, non corrigé, suivi hors dépôt |
+| SEC-058 | Informationnelle | non corrigé | SO-046 : défaut de sécurité connu, non corrigé, suivi hors dépôt |
+| SEC-059 | Informationnelle | non corrigé | SO-047 : défaut de sécurité connu, non corrigé, suivi hors dépôt |
+| SEC-060 | Informationnelle | non corrigé | SO-048 : défaut de sécurité connu, non corrigé, suivi hors dépôt |
+| SEC-061 | Informationnelle | non corrigé | SO-049 : défaut de sécurité connu, non corrigé, suivi hors dépôt |
+| SEC-062 | Informationnelle | non corrigé | SO-050 : défaut de sécurité connu, non corrigé, suivi hors dépôt |
 | SEC-063 | Informationnelle | configuration | Durcissement du déploiement (Docker, systemd, modèle d'environnement) |
-| SEC-064 | Informationnelle | fuite locale | CLI : secrets en arguments et export écrit avec l'umask |
-| SEC-065 | Informationnelle | SSRF côté robot | SDK : `ffmpeg` sans liste blanche de protocoles |
+| SEC-064 | Informationnelle | non corrigé | SO-051 : défaut de sécurité connu, non corrigé, suivi hors dépôt |
+| SEC-065 | Informationnelle | non corrigé | SO-052 : défaut de sécurité connu, non corrigé, suivi hors dépôt |
 | SEC-066 | Informationnelle | sûreté mémoire (`unsafe`, robustesse) | Capture audio Windows : poignée d'événement fermée avant le rappel COM après un délai dépassé |
 
 **Priorités de correction recommandées :**
@@ -302,7 +302,7 @@ Les vulnérabilités sont classées de la plus grave à la moins grave. Les chem
   2. Quatre `POST /api/v1/auth/login` avec `{"username":"kevin","password":"<essai i>"}` → 401 `40061`, compteur `login:kevin` à 4.
   3. `POST /api/v1/auth/login` avec `{"username":"\u212Aevin","password":"<le sien>"}` sans `device_token` (pour rester sur la clé partagée) → 200 et remise à zéro de `login:kevin`.
   4. Recommencer : le seuil de 5 n'est jamais atteint, donc ni `40064` ni alerte « Tentatives de connexion bloquées ».
-- **Impact réel** : le verrouillage par compte ne protège plus ces comptes ; seul reste le seau par adresse (30 puis 0,1 par seconde, environ 6 900 essais utiles par jour et par adresse, une tentative sur cinq servant à la connexion de remise à zéro, contre une centaine visée par compte). Contre un mot de passe faible mais conforme, c'est une prise de contrôle (les administrateurs restent protégés par leur TOTP obligatoire). Effet de bord de la même cause : des noms homographes coexistent (`kevin` et `K` kelvin + `evin`, `аlice` cyrillique) et permettent l'usurpation dans les demandes d'ami et les mentions.
+- **Impact réel** : le verrouillage par compte ne protège plus ces comptes ; seul reste le seau par adresse (30 puis 0,1 par seconde, environ 6 900 essais utiles par jour et par adresse, une tentative sur cinq servant à la connexion de remise à zéro, contre une centaine visée par compte). Contre un mot de passe faible mais conforme, c'est une prise de contrôle (les administrateurs restent protégés par leur TOTP obligatoire). Effet de bord de la même cause, corrigé en partie : SO-029 (défaut de sécurité connu, non corrigé, suivi hors dépôt).
 - **Piste de correction structurelle** : clé de verrouillage fondée sur l'identifiant du compte quand il existe (`login:{user_id}`), clé par nom canonique (NFKC puis repli de casse complet) pour les noms inconnus ; colonne `username_canonical UNIQUE` pour refuser à l'inscription un nom dont la forme canonique est prise (ou restreindre les noms à `[a-z0-9_.-]`). Risques de régression : la migration doit détecter, sans renommer en silence, les comptes existants dont les formes canoniques entrent en collision ; ne jamais vider une clé partagée par plusieurs comptes ; la réponse doit rester identique pour un nom inconnu (pas d'énumération).
 - **Statut** : confirmé par lecture du code (pliage Unicode argumenté par les tables Unicode, non exécuté) ; limite documentée : non ; test e2e : aucun (`brute_force_locks_the_account_after_five_failures_and_answers_alike`, `crates/rcord-server/tests/e2e/e2e_security_hardening.rs:734`, ne couvre pas les jumeaux).
 
@@ -568,7 +568,7 @@ Les vulnérabilités sont classées de la plus grave à la moins grave. Les chem
 - **Localisation** : `crates/rcord-server/src/api/stage.rs:126-134` (`announce` : `STAGE_STATE_UPDATE` en portée guilde, avec le sujet, les orateurs, le public et la file des demandes), alors que la lecture REST de la scène est réservée aux membres qui voient le salon ; `crates/rcord-server/src/gateway/voice_state.rs:1146-1147` (`VOICE_SOUNDBOARD` en portée guilde).
 - **Description technique** : la règle documentée est que le sujet d'un salon n'est jamais envoyé à un membre qui ne le voit pas (`ETAT_PROJET.md:405`, appliquée au sujet des salons et au statut vocal, `ETAT_PROJET.md:797`). Le sujet d'une scène y échappe. Les noms des salons privés, eux, sont visibles de tous les membres par choix documenté (`ETAT_PROJET.md:405`) et ne sont pas retenus ici.
 - **Scénario d'exploitation** : rester connecté en simple membre ; chaque mise à jour d'une scène privée (`PATCH` du sujet, demande de parole, passage sur scène) et chaque son joué dans un salon vocal privé arrivent en direct.
-- **Impact réel** : fuite du sujet des conférences privées et de l'activité de la table de sons ; les états vocaux diffusés à toute la guilde sont, eux, une limite documentée (`ETAT_PROJET.md:1642`, `:1288`).
+- **Impact réel** : fuite du sujet des conférences privées et de l'activité de la table de sons ; limite restante : SO-021 (défaut de sécurité connu, non corrigé, suivi hors dépôt).
 - **Piste de correction structurelle** : émettre `STAGE_STATE_UPDATE` en `GatewayEvent::channel` (ou une vue sans sujet pour la guilde, comme `announce_update` le fait pour les salons) et `VOICE_SOUNDBOARD` en portée salon. Risque de régression : l'indicateur « scène en direct » de la liste des salons pour les membres qui voient le salon.
 - **Statut** : confirmé par lecture du code ; limite documentée : partielle (états vocaux seulement).
 
@@ -622,15 +622,10 @@ Les vulnérabilités sont classées de la plus grave à la moins grave. Les chem
 - **Piste de correction structurelle** : seau par connexion appliqué avant l'analyse (fermeture `4008`), calibré pour laisser passer la signalisation WebRTC légitime ; journalisation échantillonnée des trames invalides.
 - **Statut** : confirmé par lecture du code ; limite documentée : non.
 
-### SEC-032 — Les fichiers d'un transfert sont choisis par le client
+### SEC-032 — SO-040, défaut connu et non corrigé
 
-- **Sévérité** : Faible — **Catégorie** : intégrité, fausse attribution
-- **Prérequis de l'attaquant** : voir un message source qui contient au moins un fichier.
-- **Localisation** : `crates/rcord-server/src/api/forwards.rs:113-118` : seul le **nombre** de fichiers est comparé à la source.
-- **Scénario d'exploitation** : téléverser une image U, puis `POST /api/v1/channels/C/messages/M/forward` avec `{"channel_id":"T","attachment_ids":["U"]}` où M (d'Alice) contenait un fichier : le salon T affiche « Transféré — Alice » suivi de l'image de l'attaquant.
-- **Impact réel** : un fichier faussement attribué à l'auteur du message source (l'en-tête nomme toutefois le transféreur).
-- **Piste de correction structurelle** : recopier côté serveur les pièces jointes de la source et ignorer les identifiants fournis, ou comparer taille, type et empreinte.
-- **Statut** : confirmé par lecture du code ; limite documentée : partielle (`ETAT_PROJET.md:1250` : recopie par le client).
+- **Sévérité** : Faible
+- **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
 
 ### SEC-033 — Les 16 places vocales de robots de l'instance sont monopolisables
 
@@ -662,15 +657,10 @@ Les vulnérabilités sont classées de la plus grave à la moins grave. Les chem
 - **Piste de correction structurelle** : réserver la taille admise dans un compteur atomique (utilisateur et instance) avant le flux, libérée par une garde ; ou un à deux envois simultanés par compte ; `count_pending` dans la transaction d'insertion ; délai de lecture du corps sur `/uploads`.
 - **Statut** : confirmé par lecture du code ; limite documentée : non.
 
-### SEC-036 — Relais GIF public, sans cache, sur un seau global unique
+### SEC-036 — SO-041, défaut connu et non corrigé
 
-- **Sévérité** : Faible — **Catégorie** : déni de service, amplification de bande passante
-- **Prérequis de l'attaquant** : un jeton de média GIF (obtenu par n'importe quel compte via `GET /api/v1/gifs/search`), puis anonyme ; GIPHY activé.
-- **Localisation** : `crates/rcord-server/src/api/gifs.rs:192` : `state.throttle("gif-media", 240, 60 s)` avec une clé **constante** pour toute l'instance ; aucun cache serveur ; jeton sans expiration (`crates/rcord-server/src/gifs.rs:180-188`).
-- **Scénario d'exploitation** : boucler `GET /api/v1/gifs/media/<jeton d'un GIF volumineux>` 240 fois par minute depuis une adresse.
-- **Impact réel** : tous les utilisateurs reçoivent 429 sur le sélecteur GIF ; le Pi télécharge jusqu'à environ 1,9 Gio par minute chez GIPHY.
-- **Piste de correction structurelle** : clé par adresse en plus du plafond global, cache disque indexé par l'empreinte du média, expiration dans le jeton. Risque de régression : `<img>` n'envoie pas de `Bearer`, ne pas exiger l'authentification.
-- **Statut** : confirmé par lecture du code ; limite documentée : non.
+- **Sévérité** : Faible
+- **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
 
 ### SEC-037 — Une alerte AutoMod recopie le contenu de salons invisibles pour l'auteur de la règle
 
@@ -702,15 +692,10 @@ Les vulnérabilités sont classées de la plus grave à la moins grave. Les chem
 - **Piste de correction structurelle** : réutiliser le repliement des noms réservés (`crates/rcord-proto/src/system.rs:435-456`), plus NFKC et la suppression des caractères de format, sur le contenu et sur les mots-clés. Risque de régression : faux positifs sur des langues non latines.
 - **Statut** : confirmé par lecture du code ; pas de ReDoS (aucune dépendance `regex`) ; limite documentée : non.
 
-### SEC-040 — Recherche FTS5 : préfixes d'une lettre sur tout l'index de l'instance
+### SEC-040 — SO-042, défaut connu et non corrigé
 
-- **Sévérité** : Faible — **Catégorie** : déni de service (requêtes coûteuses)
-- **Prérequis de l'attaquant** : compte membre d'un serveur quelconque.
-- **Localisation** : `crates/rcord-db/src/repos/search.rs:175-190` (`match_expression` : chaque terme devient un préfixe `"terme"*`) et `:52-56` (le filtre par salon s'applique après la correspondance) ; `crates/rcord-db/migrations/0007_discord_features.sql:67` (table FTS5 sans option `prefix=`).
-- **Scénario d'exploitation** : `GET /api/v1/guilds/{g}/search?q=a%20b%20c%20d%20e%20f%20g%20h%20i%20j%20k%20l%20m%20n%20o%20p` (16 termes d'une lettre), 30 fois par 10 s : chaque requête fusionne les listes de documents de tout l'index avant le filtre, plus un décompte et un tri bm25.
-- **Impact réel** : charge SQLite partagée par toute l'instance (coût non mesuré, dépend du volume).
-- **Piste de correction structurelle** : `prefix='2 3'` et longueur minimale de préfixe, moins de termes à préfixe, plafond sur le décompte, palier de débit dédié. L'injection FTS5 est, elle, neutralisée (termes entre guillemets doublés).
-- **Statut** : mécanisme confirmé par lecture du code, coût non mesuré ; limite documentée : non.
+- **Sévérité** : Faible
+- **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
 
 ### SEC-041 — Plafonds d'applications et de webhooks comptés hors transaction
 
@@ -812,25 +797,19 @@ Ces points n'offrent pas d'exploitation réaliste dans le modèle de menace (acc
 - **Correction (réparations R1, 22 décembre 2026)** : ouvrir un message écrivait la session, la pré-clé consommée, le rejeu et le texte en quatre transactions ; un onglet tombé entre deux rendait le message illisible pour toujours (mesuré dans Chrome avec l’ancienne interface : 2 messages perdus pour 3 coupures). Toute écriture liée à un message passe maintenant par `commit` de `apps/desktop/ui/src/lib/secretStore.ts`, une seule transaction : le message est gardé en entier ou rouvert plus tard, et son rejeu reste refusé (la création ou le remplacement de l’appareil, la version la plus haute des listes vues et la purge ont chacun leur propre transaction). Un envoi, l’appareil, l’identité et les nouvelles pré-clés attendent l’écriture sur le disque (`strict`) avant toute requête : une coupure de courant ne fait ni réemployer une clé de message, ni publier une clé dont la moitié privée est perdue. Le réapprovisionnement des pré-clés tient le verrou du compte (deux signaux rapprochés perdaient 21 premiers messages sur 30), et une pré-clé signée vit 14 jours après son remplacement au lieu de 14 jours après sa création. Preuves : `tests/secretAtomic.test.ts` (coupure avant chaque lecture, écriture et validation, quota, deux onglets, base écrite par l’ancienne version), `tests/secretConversation.test.ts`.
 - **Ce que cette correction ne règle pas** : un message déjà perdu par l’ancienne version reste illisible ; dans un navigateur sans Web Locks (avant Firefox 96 ou Safari 15.4), deux onglets ne s’attendent pas ; un onglet resté sur l’ancienne interface à côté d’un onglet à jour garde ses propres défauts ; le texte d’un envoi reste sur l’appareil si l’onglet se ferme avant la réponse du serveur et que le message n’est jamais réaffiché (effacé après sa durée de vie s’il est éphémère).
 - **Numéros des pré-clés à usage unique (réparations R1, 22 décembre 2026)** : un appareil numérotait ses pré-clés 1, 2, 3… et le serveur remettait toujours la plus petite ; un correspondant qui faisait deux demandes lisait, à l’écart entre les deux numéros, le nombre exact de sessions ouvertes entre-temps par d’autres (mesuré sur l’ancien serveur : 2, 5, 1, 7 et 21 sessions, cinq réponses justes sur cinq). Le serveur tire maintenant au hasard dans le stock et l’appareil tire ses numéros au hasard (`claim_bundles` et `publish_prekeys` de `crates/rcord-db/src/repos/e2ee_devices.rs`, `newPrekeyIds` de `secretEngine.ts`). Les deux sont nécessaires : sur 6 000 tirages simulés par cas, l’écart entre deux numéros reste lié au nombre de sessions avec le seul tirage au hasard (corrélation 0,28 jusqu’à 20 sessions, 0,79 jusqu’à 100, 0,98 jusqu’à 400), et ne l’est plus avec les deux (0,005 au plus en valeur absolue). Preuves : tests `claims_draw_the_stock_in_an_order_that_does_not_follow_the_ids`, `free_ids_need_the_current_mark_and_a_repeated_request_never_publishes_twice`, `a_device_publishes_ids_in_any_order_once_and_an_older_client_goes_on_after_it`, `tests/secretPrekeys.test.ts` ; scénario Chrome qui mêle ancienne et nouvelle interface, ancien et nouveau serveur.
-- **Ce qu’un correspondant peut encore deviner** : un appareil qui n’est pas à jour garde des numéros croissants, donc l’estimation à la louche ci-dessus, et ses petits numéros le distinguent d’un appareil à jour ; un correspondant qui vide le stock (`one_time_prekey: null`) d’un appareil hors ligne apprend combien il en restait, à 10 demandes par 10 minutes ; le numéro de la pré-clé signée augmente de un à chaque renouvellement (7 jours au moins) et dit, avec la date d’ajout de l’appareil déjà présente dans la liste signée, s’il a longtemps été hors ligne. Le serveur, lui, voit toujours qui demande quoi.
+- **Ce qu’un correspondant peut encore deviner** : des indications sur l’activité d’un appareil qui n’est pas à jour ou hors ligne, jamais un message ni une clé (SO-013, défaut de sécurité connu, non corrigé, suivi hors dépôt). Le serveur, lui, voit toujours qui demande quoi.
 
-### SEC-050 — Un thème CSS importé peut dessiner une fausse invite
+### SEC-050 — SO-002, défaut connu et non corrigé
 
-- **Sévérité** : Informationnelle — **Catégorie** : interface trompeuse
-- **Prérequis** : persuader la victime d'importer elle-même un fichier `.css`.
-- **Localisation** : `apps/desktop/ui/src/lib/customTheme.ts:1098` (`sanitizeUserCss`) ; `apps/desktop/ui/src/lib/safeMode.ts:203-235`.
-- **Description** : le sanitizer est solide (tokenizer conforme, URL en liste blanche, sélecteurs sensibles bloqués, CSP sans exfiltration), mais il autorise `content:` sur `::before` et les sélecteurs génériques ; un thème peut habiller le compositeur en fausse invite « Session expirée, entrez votre mot de passe », que la victime enverrait dans un salon. Le bouton « Mode sans échec » ne peut pas être masqué durablement.
-- **Piste de correction** : avertissement explicite à l'import d'un thème et aperçu en bac à sable avant activation.
-- **Statut** : établi par lecture du code ; limite documentée : non.
+- **Sévérité** : Informationnelle
+- **À savoir** : n’installez que des thèmes dont vous connaissez la source ; le mode sans échec coupe un thème.
+- **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
 
-### SEC-051 — Jetons stockés dans `localStorage`
+### SEC-051 — SO-043, défaut connu et non corrigé
 
-- **Sévérité** : Informationnelle — **Catégorie** : secrets côté client
-- **Prérequis** : une exécution de script dans l'origine (aucune trouvée).
-- **Localisation** : `apps/desktop/ui/src/lib/store.ts:612-614` (jeton d'accès ; jeton de rafraîchissement seulement sur le bureau) ; `apps/desktop/ui/src/lib/accounts.ts:44-52` (refresh des autres comptes, bureau seulement).
-- **Impact réel** : sur le bureau, une XSS emporterait les jetons de rafraîchissement de 14 jours de tous les comptes enregistrés ; en mode servi, seul le jeton d'accès d'une heure est exposé (le refresh reste en cookie `HttpOnly`).
-- **Piste de correction** : sur le bureau, magasin sécurisé du système (Credential Manager) via une commande Tauri.
-- **Statut** : confirmé par lecture du code ; limite documentée : partielle.
+- **Sévérité** : Informationnelle
+- **À savoir** : une session ouverte sur un appareil vaut ce que vaut la protection de cet appareil ; fermez celles que vous n’utilisez plus.
+- **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
 
 ### SEC-052 — Les appareils de confiance survivent au changement de mot de passe et à la 2FA
 
@@ -840,19 +819,15 @@ Ces points n'offrent pas d'exploitation réaliste dans le modèle de menace (acc
 - **Piste de correction** : `devices::forget_user` dans ces trois routes, puis réenregistrer l'appareil courant.
 - **Statut** : confirmé par lecture du code ; limite documentée : non.
 
-### SEC-053 — Le statut Spotify ignore le réglage « Partager l'activité sur les serveurs »
+### SEC-053 — SO-024, défaut connu et non corrigé
 
-- **Sévérité** : Informationnelle — **Catégorie** : incohérence de confidentialité
-- **Localisation** : `crates/rcord-server/src/gateway/presence.rs:213-220` : l'activité liée (`linked`) est ajoutée avant le filtre `in_guilds`.
-- **Impact réel** : l'écoute Spotify est visible des membres des serveurs communs même si l'utilisateur a réservé ses activités à ses amis (le libellé de l'interrupteur Spotify l'annonce toutefois).
-- **Piste de correction** : appliquer `in_guilds` à `linked`, ou clarifier le libellé.
+- **Sévérité** : Informationnelle
+- **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
 
-### SEC-054 — Une activité Spotify vérifiée ne se distingue pas d'une activité déclarée
+### SEC-054 — SO-025, défaut connu et non corrigé
 
-- **Sévérité** : Informationnelle — **Catégorie** : usurpation de présence
-- **Localisation** : `crates/rcord-server/src/connections/activity.rs:18-28` ; `crates/rcord-proto/src/presence.rs:260-279` (aucun champ de provenance).
-- **Impact réel** : un client peut afficher `{"kind":"listening","name":"Spotify","app_icon_hint":"spotify",…}` sans connexion prouvée ; personne ne peut toutefois publier au nom d'un autre.
-- **Piste de correction** : champ `verified` posé uniquement par le serveur (`serde(skip_deserializing)`) et badge dans l'interface.
+- **Sévérité** : Informationnelle
+- **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
 
 ### SEC-055 — Les données associées des jetons OAuth ne lient pas le chiffré à sa colonne
 
@@ -862,57 +837,43 @@ Ces points n'offrent pas d'exploitation réaliste dans le modèle de menace (acc
 - **Impact réel** : sur une même ligne, jeton d'accès et jeton de rafraîchissement sont échangeables ; le déplacement vers une autre ligne reste refusé.
 - **Piste de correction** : suffixe `|access` / `|refresh` dans l'AAD et migration de rescellement.
 
-### SEC-056 — Les liens signés de MP ne sont pas révoqués au retrait d'un groupe
+### SEC-056 — SO-044, défaut connu et non corrigé
 
-- **Sévérité** : Informationnelle — **Catégorie** : révocation
-- **Localisation** : `crates/rcord-server/src/storage/signed_url.rs:64` (`UrlScope::Private` : seule l'époque globale compte) ; le retrait émet `DM_DELETE`, absent des événements qui révoquent.
-- **Impact réel** : un lien déjà en main reste valable jusqu'à deux durées de vie après le retrait (fichiers que la personne voyait déjà).
-- **Piste de correction** : une époque par conversation, incrémentée au retrait ou au départ.
+- **Sévérité** : Informationnelle
+- **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
 
-### SEC-057 — L'export RGPD donne le nom actuel des salons quittés ou devenus invisibles
+### SEC-057 — SO-045, défaut connu et non corrigé
 
-- **Sévérité** : Informationnelle — **Catégorie** : fuite mineure
-- **Localisation** : `crates/rcord-db/src/repos/export.rs:125-128` (jointure sur `channels.name` au moment de l'export).
-- **Impact réel** : le nom courant d'un salon que l'on ne voit plus ; le contenu exporté reste celui de l'utilisateur.
-- **Piste de correction** : ne renvoyer le nom que si le salon est encore visible.
+- **Sévérité** : Informationnelle
+- **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
 
-### SEC-058 — La confidentialité des MP ne s'applique pas aux conversations déjà ouvertes (limite documentée)
+### SEC-058 — SO-046, défaut connu et non corrigé
 
-- **Sévérité** : Informationnelle — **Catégorie** : contournement de réglage
-- **Localisation** : `crates/rcord-server/src/api/dms.rs:288-313` (`admit_direct`, appelé seulement à l'ouverture).
-- **Impact réel** : un ancien contact continue d'écrire après le passage en « amis seulement ». Documenté (`ETAT_PROJET.md:1485`).
-- **Piste de correction** : rappeler `admit_direct` à l'envoi dans un MP 1:1 (coupe les conversations existantes, choix produit).
+- **Sévérité** : Informationnelle
+- **À savoir** : le réglage de confidentialité des messages privés vaut pour les nouvelles conversations (`docs/guide-utilisateur.md`) ; bloquez une personne pour ne plus rien recevoir d’elle.
+- **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
 
-### SEC-059 — Canal de contrôle serveur ↔ SFU rejouable pendant ±30 s (limite documentée, hors périmètre)
+### SEC-059 — SO-047, défaut connu et non corrigé
 
-- **Sévérité** : Informationnelle — **Catégorie** : cryptographie, configuration
-- **Prérequis** : accès à la boucle locale de l'hôte ou au réseau pont Docker `172.31.250.0/24`.
-- **Localisation** : `crates/rcord-proto/src/voice.rs:692-707` (horodatage et HMAC en temps constant, sans nonce ni compteur) ; `crates/rcord-server/src/sfu_link.rs:189-201` (un `Disconnect` perdu n'est jamais réémis) ; `deploy/docker/docker-compose.yml` (`RCORD_VOICE_CONTROL_BIND: 0.0.0.0:50001`, non publié).
-- **Impact réel** : nul dans le modèle de menace ; documenté (`docs/guide-admin.md`).
-- **Piste de correction** : compteur monotone, réémission des déconnexions et réconciliation périodique registre ↔ SFU.
+- **Sévérité** : Informationnelle
+- **À savoir** : gardez le canal de contrôle du SFU sur la boucle locale ou un réseau privé (`docs/guide-admin.md`).
+- **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
 
-### SEC-060 — L'intent `MESSAGE_CONTENT` est attribuable par le propriétaire du robot sans validation
+### SEC-060 — SO-048, défaut connu et non corrigé
 
-- **Sévérité** : Informationnelle — **Catégorie** : conception
-- **Localisation** : `crates/rcord-server/src/api/applications.rs:365-379` ; le masquage (`crates/rcord-server/src/gateway/bots.rs:163-197`, `redact_for_bot`) n'est qu'un filtre volontaire.
-- **Impact réel** : aucun contrôle par l'administrateur du serveur qui installe le robot ; à documenter comme tel (pas une frontière de sécurité).
-- **Piste de correction** : afficher l'intent à l'installation et permettre au serveur de le refuser.
+- **Sévérité** : Informationnelle
+- **À savoir** : n’installez sur un serveur qu’un robot dont vous connaissez l’auteur.
+- **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
 
-### SEC-061 — `rcord-voice` partage l'utilisateur système et tous les secrets du serveur
+### SEC-061 — SO-049, défaut connu et non corrigé
 
-- **Sévérité** : Informationnelle — **Catégorie** : moindre privilège
-- **Prérequis** : exécution de code dans le SFU, qui analyse de l'UDP anonyme venu d'Internet (aucune faille de ce type trouvée : pas d'`unsafe` ni de panique sur données réseau).
-- **Localisation** : `deploy/systemd/rcord-voice.service` (`User=rcord`, `EnvironmentFile=/etc/rcord/rcord.env`) ; `deploy/docker/docker-compose.yml` (même `.env` pour les deux services).
-- **Impact réel** : le SFU ne lit que six variables mais reçoit `RCORD_TOTP_SECRET`, `RCORD_OAUTH_ENC_KEY`, `RCORD_PROXY_SECRET` et les secrets OAuth, et peut lire `/var/lib/rcord` (base) : une compromission du SFU deviendrait une compromission de l'instance.
-- **Piste de correction** : utilisateur `rcord-voice` dédié, fichier `/etc/rcord/voice.env` réduit aux variables du SFU, `InaccessiblePaths=/var/lib/rcord`, `env_file` séparé dans Docker.
+- **Sévérité** : Informationnelle
+- **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
 
-### SEC-062 — Application de bureau : pas de manifeste ACL des commandes, capture native acceptant toute fenêtre
+### SEC-062 — SO-050, défaut connu et non corrigé
 
-- **Sévérité** : Informationnelle — **Catégorie** : défense en profondeur
-- **Prérequis** : exécuter du script dans une fenêtre locale de l'application (aucun vecteur trouvé : interface locale, aucune capability `remote`, CSP `script-src 'self'`, aucun sink HTML brut).
-- **Localisation** : `apps/desktop/src-tauri/build.rs:3` (`tauri_build::build()` sans `AppManifest::commands`) ; `apps/desktop/src-tauri/src/desktop/mod.rs:125-158` (32 commandes ouvertes aussi aux fenêtres `voice-overlay` et `stream-pip`) ; `apps/desktop/src-tauri/src/desktop/capture/sources.rs:367-377` (`resolve` accepte tout HWND sans `shareable()`) ; `apps/desktop/src-tauri/src/desktop/capture/wgc.rs:212-213` (capture sans bordure).
-- **Impact réel** : aucun seul ; combiné à une injection de script, capture silencieuse de l'écran et du son.
-- **Piste de correction** : déclarer `AppManifest::commands`, permissions par fenêtre, restreindre `resolve()` aux fenêtres partageables.
+- **Sévérité** : Informationnelle
+- **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
 
 ### SEC-063 — Durcissement du déploiement (Docker, systemd, modèle d'environnement)
 
@@ -920,17 +881,16 @@ Ces points n'offrent pas d'exploitation réaliste dans le modèle de menace (acc
 - **Localisation** : `deploy/docker/Dockerfile.arm64:3` (`COPY . .` sans `.dockerignore` : `.env`, `data/`, `data_local/` et `target/` partent dans le contexte de construction) ; `deploy/docker/docker-compose.yml` (ni `cap_drop`, ni `read_only`, ni `no-new-privileges`, ni limite mémoire ; images non épinglées par empreinte) ; `deploy/systemd/rcord-server.service` (ni `MemoryMax`, ni `TasksMax`, ni `ProtectProc`) ; `deploy/rcord.env.example:18-19` (`RCORD_ADMIN_ALLOWLIST` et `RCORD_REGISTRATION_MODE` vides, donc inscriptions ouvertes par défaut, en retrait du « Déploiement durci » de `SECURITY.md`), copié tel quel par `deploy/install-pi.sh`.
 - **Piste de correction** : `.dockerignore`, options de durcissement du compose, `MemoryMax`/`TasksMax`, `invite_only` dans le modèle et avertissement d'`deploy/install-pi.sh` si la liste blanche d'administration est vide.
 
-### SEC-064 — CLI : secrets en arguments et export écrit avec l'umask
+### SEC-064 — SO-051, défaut connu et non corrigé
 
-- **Sévérité** : Informationnelle — **Catégorie** : fuite locale
-- **Localisation** : `crates/rcord-cli/src/lib.rs:47-53` (mots de passe en arguments positionnels, visibles dans la liste des processus et l'historique) ; `crates/rcord-cli/src/lib.rs:885` (`std::fs::write` de l'export de compte sans mode `0600`, en suivant les liens symboliques).
-- **Piste de correction** : lire les secrets depuis l'environnement ou l'entrée standard ; créer l'export avec `OpenOptions` en `0600` sans suivre les liens.
+- **Sévérité** : Informationnelle
+- **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
 
-### SEC-065 — SDK : `ffmpeg` sans liste blanche de protocoles
+### SEC-065 — SO-052, défaut connu et non corrigé
 
-- **Sévérité** : Informationnelle — **Catégorie** : SSRF côté robot
-- **Localisation** : `sdk/ts/src/audio.ts:381-406` et `sdk/python/rcord_bot/audio.py:304` (pas d'injection d'option, mais une URL fournie par un utilisateur permettrait à `ffmpeg` de lire `file:` ou le réseau interne du robot).
-- **Piste de correction** : `-protocol_whitelist file,pipe,https,tls,tcp` par défaut et documentation du risque.
+- **Sévérité** : Informationnelle
+- **À savoir** : un robot vérifie lui-même toute adresse donnée par un membre avant de l’ouvrir.
+- **Statut** : non corrigé ; détail et piste de correction suivis hors dépôt.
 
 ### SEC-066 — Capture audio Windows : poignée d'événement fermée avant le rappel COM après un délai dépassé
 
@@ -1036,14 +996,14 @@ Un mod `.rcordmod` est un fichier venu d’un inconnu, installé d’un clic. J5
 | Archive qui fait planter ou diverger un validateur (en-tête EBML qui déborde de son parent, clé `__proto__` dans `sounds`, manifeste imbriqué sur plus de 32 niveaux, CSS imbriqué sur des milliers de niveaux) | `element` refuse un élément EBML qui commence après la fin de son parent ; `sounds` lu dans un objet sans prototype ; profondeur JSON bornée à 32 (`JSON_DEPTH_MAX`) ; imbrication CSS bornée à 64 (`CSS_NESTING_MAX`) avant l’analyse récursive, des deux côtés | `hostile_webm_headers_and_deep_css_are_refused_without_panicking`, `a_proto_sound_key_is_refused_like_any_unknown_sound`, `a_manifest_nested_too_deep_is_refused_before_its_class`, test « a hostile WebM header, a __proto__ sound key, a deep manifest … » |
 | Masquage, recouvrement ou imitation d’un écran protégé sans le nommer (calque ou ombre qui peint de faux chiffres entre les points testés ou sans capter les clics, `::backdrop` ou pseudo-élément d’un avis de rcord placé au-dessus de tout, calque intermittent, transition très longue qui survit au retrait du thème) | depuis le 22 décembre 2026, aucune règle de thème ne s’applique tant qu’un écran protégé est affiché (hors d’un volet `hidden`) : `syncSheet` (`src/lib/safeMode.ts`) retire la feuille dans le rappel du `MutationObserver`, avant l’affichage suivant, la remet quand le dernier écran protégé part, et fait attendre un thème appliqué, modifié ou complété par un plugin entre-temps ; depuis l’audit 2 R1, chaque départ ou retour de la feuille est annoncé une fois à l’interface (`remeasure` : couleur d’accentuation recalculée, événement `resize`), parce qu’un écran ouvert sous un thème déjà porté gardait ce qu’un script y avait mesuré avant le retrait, et l’accrochage du défilement est interdit à tout thème (couche sans nom de `theme.css`) ; chaque changement de feuille annule les transitions CSS en cours (`endTransitions`) ; les avis placés au-dessus de tout (`rcord-safe-guard`, `rcord-mod-guard`) portent `data-rcord-protected-ancestor` (`pinHost`) et sortent de la portée des thèmes, `::before`, `::after` et `::backdrop` compris ; la fenêtre « Voir le code de vérification », qui montre les mêmes chiffres qu’une conversation secrète, est devenue un écran protégé (`verification`), comme les deux autres endroits qui montrent un code ou une empreinte à comparer : l’onglet « Confidentialité » d’un appel (`voice-code`) et les réglages de chiffrement, où se tape aussi la phrase de récupération (`encryption`) | `tests/protectedScreens.test.ts` (17 tests sur le vrai `safeMode.ts`) et `tests/protectedDialogs.test.ts` (composants rendus) ; Chrome 159 sur un vrai serveur, deux comptes, vrais chiffres de sécurité et vraie confirmation sudo : avant, 8 thèmes hostiles sur 14 changeaient l’écran : 6 peignaient de faux chiffres sur les vrais, dont 2 qui remplaçaient aussi le bouton « Confirmer » par un faux « Annuler », et 2 déformaient la page ; après, aucun (0 % de pixels différents sur les chiffres et sur le bouton), posé par l’éditeur, et de même pour un thème qui réunit ces attaques, installé par un fichier `.css`, un fichier `.rcordmod` ou le Marketplace ; Chrome (audit 2 R1), thème porté avant l’ouverture de l’écran : avant, la bulle d’un appel où se comparent les empreintes s’ouvrait hors de sa place, haute de 16 px au lieu de 560, les couleurs d’accentuation et l’en-tête resserré du thème restaient sur une conversation secrète, et un thème choisissait la partie visible d’une page ; après, mêmes places, tailles, couleurs et défilement que sans thème |
 | Écran sensible absent de la liste des écrans marqués (« Mon compte » quand ses passkeys ne sont pas chargées, jeton d’un robot, adresse d’un webhook, code de connexion d’un compte lié), mot de passe montré en clair, volet caché qu’un thème rend visible | depuis le 22 décembre 2026, un écran sensible est reconnu à ce qu’il contient : `sensitiveScreenShown` (`src/lib/protectedScreen.ts`), seule règle, commune aux thèmes, au CSS des plugins et au refus de leurs notifications, cherche un champ de type `password`, ou dont l’`autocomplete` vaut `current-password`, `new-password` ou `one-time-code` (le bouton qui montre le mot de passe change le type, pas l’`autocomplete`), puis une étiquette `data-rcord-protected` pour ce qui montre un secret sans champ ; ce qui porte `hidden`, ou se trouve dans un volet `hidden`, ne compte pas, reste caché quoi que dise une classe ou un thème (`[hidden] { display: none !important; }` de `theme.css`) et hors de portée des sélecteurs du thème ; un test lit tous les composants et refuse un champ secret ou un secret affiché que la règle ne verrait pas, quand son type, son nom ou sa légende le désigne, ou qu’un bouton le copie ; un autre liste les scripts qui mesurent la page sans se mesurer à nouveau au départ d’un thème | `tests/sensitiveScreens.test.ts` (14 tests : lecture de 301 composants, dont 27 champs secrets, et rendu des écrans connus), `tests/protectedScreens.test.ts`, `tests/pluginToasts.test.ts`, par `npm test` (pas dans la CI) ; Chrome 159 sur un vrai serveur : 24 thèmes hostiles posés sur 28 états d’écrans sensibles déjà ouverts (authentificateur du mode développeur compris), en sombre et en clair, à 1 440×900 et 390×844, sans aucun écart relevé (styles calculés, texte, positions, pseudo-éléments, pixels) ; un écran ouvert sous un thème déjà porté en gardait, corrigés par l’audit 2 R1 (ligne précédente) ; avant, en sombre à 1 440×900, chacun des 24 changeait huit de ces états (code de connexion d’un compte lié, jeton de vérification d’un domaine, jeton d’un robot, adresse d’un webhook, mot de passe généré, Panneau Admin, lien de réinitialisation, « Mon compte » sans ses passkeys), et un thème montrait depuis un autre onglet les trois champs de mot de passe de « Mon compte » |
-| Thème à l’essai dans le Marketplace qui masque ou recouvre le bandeau de l’essai | seul écran protégé qui coexiste avec un thème, puisqu’il sert à le montrer : garde d’exécution (comparaison avec et sans la feuille, cinq points testés, feuille sondée sans `pointer-events`, animations, nouvelle vérification chaque seconde et à chaque focus), qui suspend la feuille ; « Garder ce thème » retire le thème, puis ouvre l’accord, écran protégé | scénario Chrome : calque posé sur le bandeau avec une transition de 100 000 s, thème suspendu ; un thème sobre conservé |
+| Thème à l’essai dans le Marketplace qui masque ou recouvre le bandeau de l’essai | seul écran protégé qui coexiste avec un thème, puisqu’il sert à le montrer : garde d’exécution, qui suspend la feuille (limites : SO-003, défaut de sécurité connu, non corrigé, suivi hors dépôt) ; « Garder ce thème » retire le thème, puis ouvre l’accord, écran protégé | scénario Chrome : calque posé sur le bandeau avec une transition de 100 000 s, thème suspendu ; un thème sobre conservé |
 | Révocation, pause, suppression ou autre changement qui tombe pendant qu’un thème, un pack de sons ou un plugin est téléchargé, lu, installé, essayé ou modifié, dans cet onglet ou dans un autre | contrôle refait après chaque attente, juste avant l’effet : `startTrial` pour un essai, `installThemeMod` et `installSoundPack` avant d’annoncer « installé », lecture des sons d’un pack (révocation et mode sans échec) ; chaque changement part de l’enregistrement lu dans la même transaction IndexedDB (`changeThemes`, `changeStack`, `patchPlugin`), si bien que deux onglets, ou une révocation reçue pendant un ajout, ne s’effacent plus l’un l’autre ; l’essai finit avec la fiche qui le propose ; une quarantaine que l’appareil ne peut pas enregistrer tient jusqu’au rechargement, et l’alerte le dit | `tests/modRaces.test.ts` (26 tests) ; Chrome (audit 2 R1), avant : un thème révoqué entre sa vérification et son essai était porté sans bandeau et l’était encore 15 s plus tard, et un thème supprimé dans un onglet revenait par l’autre ; après, aucun des deux |
 | Son assourdissant | limiteur −1 dBTP (crête vraie ×4) avant les volumes, égalisation de sonie optionnelle | test « the limiter keeps a full-scale square wave … », crête mesurée 0,8904 dans Chrome |
 | Mod qui rend le client inutilisable | mode sans échec par `?safemode=1`, Ctrl+Maj+F12, bouton de garde, Avancé et l’écran de modding ; bandeau protégé pour supprimer le mod | test « safe mode is reachable by ?safemode=1 … », scénario Chrome |
 | Installation à l’insu de l’utilisateur | consentement protégé : classe, auteur, permissions, tailles, empreinte SHA-256, remplacement annoncé ; aucune installation sans clic | scénario Chrome |
 | Exécution de code | aucune pour un thème ou un pack : permissions interdites hors `plugin` ; depuis J59-HS-b, un `plugin` ne s’installe que depuis l’onglet des plugins et ne s’exécute que dans le bac à sable de la section 5 | `invalid_manifests_and_permissions_are_refused`, test « a script and its manifest become a canonical plugin archive … » |
 
-**Risques résiduels** : un thème peut encore gêner la lecture hors des écrans protégés (contraste, tailles) : le mode sans échec y répond. SO-002 à SO-006 : défauts de sécurité connus, non corrigés, suivis hors dépôt. Le test qui lit les composants ne voit pas un secret dont le nom, le type et la légende seraient tous neutres et qu’aucun bouton ne copie, ni un texte écrit par du code hors d’un composant ; les scripts qui gardent une mesure de la page sont classés à la main dans le même fichier. Aucun message, profil, page intégrée ni plugin essayé dans Chrome ne met en pause le thème de quelqu’un. Tant qu’une conversation secrète est ouverte derrière les paramètres, un thème ne s’y voit pas ; la page le dit. L’image de fond choisie par la personne reste affichée derrière un écran protégé. Le serveur ne décode pas l’audio (validation par en-têtes seulement), ce qui suffit tant qu’aucune route n’accepte de mod.
+**Risques résiduels** : un thème peut encore gêner la lecture hors des écrans protégés (contraste, tailles) : le mode sans échec y répond. SO-002 à SO-006 : défauts de sécurité connus, non corrigés, suivis hors dépôt. Le test qui lit les composants ne voit pas un secret dont le nom, le type et la légende seraient tous neutres et qu’aucun bouton ne copie, ni un texte écrit par du code hors d’un composant ; les scripts qui gardent une mesure de la page sont classés à la main dans le même fichier. Aucun message, profil, page intégrée ni plugin essayé dans Chrome ne met en pause le thème de quelqu’un. Tant qu’une conversation secrète est ouverte derrière les paramètres, un thème ne s’y voit pas ; la page le dit. L’image de fond choisie par la personne reste affichée derrière un écran protégé. SO-019 (J59-HS-a) : défaut de sécurité connu, non corrigé, suivi hors dépôt.
 
 ## 5. Plugins JavaScript isolés : modèle de menace (J59-HS-b, 20 décembre 2026)
 
@@ -1061,7 +1021,7 @@ Un mod `.rcordmod` est un fichier venu d’un inconnu, installé d’un clic. J5
 | Faux message d’une autre fenêtre ou d’un autre plugin | l’hôte exige `event.source` = l’iframe du plugin, origine `null`, jeton de 256 bits tiré à chaque démarrage et gardé hors du Worker ; `postMessage` est retiré du Worker | tests « a frame is read only from the plugin iframe … », « a bridge token is 256 random bits … » ; scénario : `postMessage` absent du Worker |
 | Appel hors permission ou hors schéma (méthode inconnue, clé en trop, icône hors liste, arbre trop profond, chemin de son en `https://`) | schéma strict par méthode, liste de permissions accordées, aucune méthode de messagerie, de clé, de session ou de réglage | tests « inbound calls follow a strict schema … », « no bridge method reaches the network, messages, keys … », « hostile parameters are refused … » ; scénario : `storage.set` sans `storage:local` refusé (`permission`) |
 | Injection HTML par une surface ou une notification (`<img src=x onerror=alert(1)>`) | arbres JSON déclaratifs rendus par Svelte, jamais `{@html}` ni `innerHTML` ; caractères invisibles et de direction retirés | test « markup sent by a plugin stays plain text … » ; scénario : titre, texte du panneau et notification affichent la balise en texte, 0 élément `img`, 0 alerte |
-| Hameçonnage : notification ou panneau qui imite rcord | chaque surface porte le nom du plugin ; là où rcord l’écrit dans une phrase, ce nom est dessiné dans un cadre isolé (`<bdi>`, bordure et fond) au lieu d’être fondu dans le texte de rcord, et dans la liste de l’onglet Plugins il est seul sur sa ligne, sans phrase autour ni cadre : notification titrée « Notification d’un plugin » puis signée du nom encadré et de l’identifiant, alerte « Plugin mis en quarantaine » signée de même, avis de l’onglet Plugins, légende des panneaux, réponses éphémères et menu `/` avec le nom encadré, conflit de commande et titre du cadre isolé qui nomment l’identifiant ; étiquettes d’accessibilité « (plugin X) » encore en texte brut (finition) ; l’identifiant est affiché dans la liste, la fenêtre de consentement, la fenêtre « Permissions de … » et le bandeau du mode sans échec, et un plugin qui porte le nom d’un autre plugin installé, ou un nom qui s’y confond à l’écran (comparaison après NFKD, casse ignorée, sans aucun caractère dépourvu d’encre : signes diacritiques, contrôles, formats, points de code non attribués, séparateurs, espaces, `Default_Ignorable_Code_Point` et U+2800 ; chaque lettre, chiffre ou signe de ponctuation, de toute écriture, ramené au modèle que lui donne `confusables.txt` d’Unicode 18.0.0 : 3 355 formes dans `src/lib/plugins/lookalikes.ts`, écrites par `scripts/lookalikes.mjs`, appliquées avant et après NFKD, qui résout les autres ; I, i, 1 et l, 0 et o, rn et m, vv et w ; suites de lettres de droite à gauche retournées dans l’ordre où l’écran les dessine ; partie du nom qui précède une longue suite de blancs ; restent sans avertissement « cl » pour « d », une lettre latine marquée d’un trait ou d’un point que la table ne rapproche pas de la lettre nue, et des signes d’écritures anciennes), ouvre sa fenêtre de consentement sur un avertissement qui donne l’identifiant de l’autre ; les thèmes et packs de sons suivent la même règle (fenêtre d’installation avec nom et auteur encadrés et description sous « Description fournie par le mod », avis d’installation et badge « Masqué par » avec le nom encadré) ; notifications 3 par 10 s, refusées quand un écran sensible est affiché (zone protégée ou champ secret) ; réponses de commande jamais affichées dans une zone protégée ; le nom, l’auteur et la description d’un manifeste sont refusés par les deux validateurs s’ils portent un caractère de direction (U+061C, U+200E, U+200F, U+202A à U+202E, U+2066 à U+2069) : sans ce refus (mesuré dans Chrome par l’audit 2), le nom fait de U+202E puis « gniP » donnait le titre affiché « Installer le plugin « ? « Ping » dans la fenêtre de consentement, et le nom « Ping », U+202E, « abc def » la notification affichée « Plugin « Ping « fed cba » : la fin de la phrase de rcord passait dans le nom et le texte du plugin en sortait ; dans la fenêtre de consentement et dans la fenêtre « Permissions de … » (qui accorde, retire ou accepte des permissions), le nom et l’auteur sont dessinés chacun dans un cadre isolé à part (`<bdi>`, bordure et fond), et dans la fenêtre de consentement la description sous l’intitulé « Description fournie par le plugin », dans un encadré en texte normal : sans ce cadre (mesuré dans Chrome par l’audit 2), le nom « Ping » ? Vérifié par rcord. « X » donnait le titre « Installer le plugin « Ping » ? Vérifié par rcord. « X » ? », l’auteur « rcord · Vérifié par rcord » la ligne « Plugin JavaScript · version 1.0.0 · par rcord · Vérifié par rcord », et la description « Vérifié par rcord : … » s’affichait en tête de fenêtre sans attribution | scénario : bouton nommé « Compteur (plugin Ping) » ; tests « a plugin name, author or description carrying a direction mark is refused like the other direction controls », « the quarantine alert shows the plugin name in its own frame beside its identifier … », « a plugin notification is signed by its framed name and its identifier … », « the plugins tab frames the plugin name in every notice … », « a plugin that bears the name of another installed plugin is flagged with the other identifier … », « a plugin whose name only looks like the name of another installed plugin is flagged the same way … », « a plugin name that the manifest validator accepts is still flagged when a blank, an invisible code point or a letter of another script makes it look like an installed name » ; relecture ciblée : avant le correctif, la comparaison de `8c27cc3` ne signalait ni « Pi » U+2065 « ng », ni « Pi » U+2028 « ng », ni U+A4D1 (lisu) « ing », ni U+13E2 (cherokee) « ing » à côté de « Ping » (sonde Node), noms que Chrome dessine à la largeur de « Ping » (41,31 px sur une page d’essai aux polices de l’interface) ; après, la fenêtre de consentement de chacun montre l’avertissement avec `ping.ref`, en sombre 1440×900 et clair 390×844, axe 0 ; « the theme and sound pack consent window frames the mod name and author … » ; tests « a plugin name, author or description carrying a direction control is refused … », « the consent window draws the plugin name in its own isolated frame … » et « the consent window frames the author and labels the description … », « the dialog that grants a plugin its permissions frames its name and author … », vecteurs partagés `name-direction-61c`, `name-direction-200e`, `name-direction-200f`, `name-direction-202a` à `name-direction-2069`, `author-direction-override`, `description-direction-isolate` et `name-right-to-left-script` (écriture de droite à gauche acceptée) |
+| Hameçonnage : notification ou panneau qui imite rcord | chaque surface porte le nom du plugin ; là où rcord l’écrit dans une phrase, ce nom est dessiné dans un cadre isolé (`<bdi>`, bordure et fond) au lieu d’être fondu dans le texte de rcord, et dans la liste de l’onglet Plugins il est seul sur sa ligne, sans phrase autour ni cadre : notification titrée « Notification d’un plugin » puis signée du nom encadré et de l’identifiant, alerte « Plugin mis en quarantaine » signée de même, avis de l’onglet Plugins, légende des panneaux, réponses éphémères et menu `/` avec le nom encadré, conflit de commande et titre du cadre isolé qui nomment l’identifiant ; un lecteur d’écran peut encore lire ce nom sans cadre (SO-017, défaut de sécurité connu, non corrigé, suivi hors dépôt) ; l’identifiant est affiché dans la liste, la fenêtre de consentement, la fenêtre « Permissions de … » et le bandeau du mode sans échec, et un plugin qui porte le nom d’un autre plugin installé, ou un nom qui s’y confond à l’écran (comparaison après NFKD, casse ignorée, sans aucun caractère dépourvu d’encre : signes diacritiques, contrôles, formats, points de code non attribués, séparateurs, espaces, `Default_Ignorable_Code_Point` et U+2800 ; chaque lettre, chiffre ou signe de ponctuation, de toute écriture, ramené au modèle que lui donne `confusables.txt` d’Unicode 18.0.0 : 3 355 formes dans `src/lib/plugins/lookalikes.ts`, écrites par `scripts/lookalikes.mjs`, appliquées avant et après NFKD, qui résout les autres ; I, i, 1 et l, 0 et o, rn et m, vv et w ; suites de lettres de droite à gauche retournées dans l’ordre où l’écran les dessine ; partie du nom qui précède une longue suite de blancs ; l’avertissement ne couvre pas tous les noms ressemblants, l’identifiant fait foi : SO-016, défaut de sécurité connu, non corrigé, suivi hors dépôt), ouvre sa fenêtre de consentement sur un avertissement qui donne l’identifiant de l’autre ; les thèmes et packs de sons suivent la même règle (fenêtre d’installation avec nom et auteur encadrés et description sous « Description fournie par le mod », avis d’installation et badge « Masqué par » avec le nom encadré) ; notifications 3 par 10 s, refusées quand un écran sensible est affiché (zone protégée ou champ secret) ; réponses de commande jamais affichées dans une zone protégée ; le nom, l’auteur et la description d’un manifeste sont refusés par les deux validateurs s’ils portent un caractère de direction (U+061C, U+200E, U+200F, U+202A à U+202E, U+2066 à U+2069) : sans ce refus (mesuré dans Chrome par l’audit 2), le nom fait de U+202E puis « gniP » donnait le titre affiché « Installer le plugin « ? « Ping » dans la fenêtre de consentement, et le nom « Ping », U+202E, « abc def » la notification affichée « Plugin « Ping « fed cba » : la fin de la phrase de rcord passait dans le nom et le texte du plugin en sortait ; dans la fenêtre de consentement et dans la fenêtre « Permissions de … » (qui accorde, retire ou accepte des permissions), le nom et l’auteur sont dessinés chacun dans un cadre isolé à part (`<bdi>`, bordure et fond), et dans la fenêtre de consentement la description sous l’intitulé « Description fournie par le plugin », dans un encadré en texte normal : sans ce cadre (mesuré dans Chrome par l’audit 2), le nom « Ping » ? Vérifié par rcord. « X » donnait le titre « Installer le plugin « Ping » ? Vérifié par rcord. « X » ? », l’auteur « rcord · Vérifié par rcord » la ligne « Plugin JavaScript · version 1.0.0 · par rcord · Vérifié par rcord », et la description « Vérifié par rcord : … » s’affichait en tête de fenêtre sans attribution | scénario : bouton nommé « Compteur (plugin Ping) » ; tests « a plugin name, author or description carrying a direction mark is refused like the other direction controls », « the quarantine alert shows the plugin name in its own frame beside its identifier … », « a plugin notification is signed by its framed name and its identifier … », « the plugins tab frames the plugin name in every notice … », « a plugin that bears the name of another installed plugin is flagged with the other identifier … », « a plugin whose name only looks like the name of another installed plugin is flagged the same way … », « a plugin name that the manifest validator accepts is still flagged when a blank, an invisible code point or a letter of another script makes it look like an installed name » ; relecture ciblée : avant le correctif, la comparaison de `8c27cc3` ne signalait ni « Pi » U+2065 « ng », ni « Pi » U+2028 « ng », ni U+A4D1 (lisu) « ing », ni U+13E2 (cherokee) « ing » à côté de « Ping » (sonde Node), noms que Chrome dessine à la largeur de « Ping » (41,31 px sur une page d’essai aux polices de l’interface) ; après, la fenêtre de consentement de chacun montre l’avertissement avec `ping.ref`, en sombre 1440×900 et clair 390×844, axe 0 ; « the theme and sound pack consent window frames the mod name and author … » ; tests « a plugin name, author or description carrying a direction control is refused … », « the consent window draws the plugin name in its own isolated frame … » et « the consent window frames the author and labels the description … », « the dialog that grants a plugin its permissions frames its name and author … », vecteurs partagés `name-direction-61c`, `name-direction-200e`, `name-direction-200f`, `name-direction-202a` à `name-direction-2069`, `author-direction-override`, `description-direction-isolate` et `name-right-to-left-script` (écriture de droite à gauche acceptée) |
 | Envoi silencieux de messages | aucune méthode d’envoi ; commandes `/mod-…` et `/…-mod` traitées sur l’appareil, réponse « Visible uniquement par vous », jamais envoyée ; une commande sans plugin est refusée, pas publiée ; coupées dans une conversation secrète | scénario : `/ping-mod`, `/mod-absent`, 0 message côté serveur |
 | Boucle infinie, plantages, rafales, messages géants | battement 500 ms, quarantaine à 2 s sans réponse, au deuxième plantage de suite, au-delà de 30 appels par seconde ou de 64 Ko ; quarantaine gardée après redémarrage ; une réponse au battement qui ne répond à aucun battement en attente, ou une annonce de démarrage répétée, compte comme un appel (`admit` de `bridge.ts`) : une rafale de faux battements, que le plugin fabrique en remplaçant `JSON.stringify` dans son Worker, ne contourne plus le plafond de 30 par seconde | tests « the heartbeat flags … », « two crashes in a row … », « the call meter … », « forged heartbeat answers and repeated ready frames are metered like calls … » ; Chrome (audit 1) : avant le correctif, une rafale de faux battements figeait l’onglet sans quarantaine (4 battements de 50 ms en 17 258 ms) ; après, quarantaine « dépassé 30 appels par seconde » et 100 battements en 5 013 ms ; scénario : `while(true)` mis en quarantaine en 2,4 s pendant que la saisie reste réactive (48 battements de 50 ms sur 2428 ms), sondes de 40 appels, de 70 Ko et de double plantage mises en quarantaine avec leur raison |
 | Plugin qui fait tomber l’onglet (mémoire) et recommence à chaque rechargement | `pageCrash.ts` : avant d’insérer l’iframe d’un plugin, la page note dans `sessionStorage` (clé `rcord.plugins.run`) son identifiant et son empreinte, avec un nom de fenêtre tiré au hasard à chaque chargement (`window.name`, un UUID sans rien qui désigne rcord) et un verrou Web Locks tenu tant qu’elle vit ; la marque part avec le plugin ; marque, nom et verrou partent dès `beforeunload` et reviennent si la page reste (30 s) ou revient du cache de navigation. Au chargement suivant, aucun plugin ne démarre avant le verdict : marque présente, même fenêtre, page rouverte par un rechargement ou une adresse, ancienne page morte, pas de mise en sommeil → chute, et tous les plugins qui tournaient passent en quarantaine ; une chute reconnue reste notée dans la marque (`crashed`) jusqu’à ce que la quarantaine soit enregistrée, même si la page est rechargée, retombe ou se cache avant. Le nom de fenêtre survit à la chute du processus de rendu mais pas à celle du navigateur, à une restauration de session, à une duplication ni à `window.open` : aucun de ces cas n’accuse un plugin | `tests/pageCrash.test.ts` (14 tests sur le vrai `runtime.ts`) ; Chrome 159 : `Page.crash` et `chrome://crash`, puis vraies chutes par manque de mémoire (tas V8 limité à 160 Mo par processus) : ancienne interface, l’onglet retombe 5,9 s et 1,5 s après le rechargement ; nouvelle, il tient ; 35 rechargements, navigateur fermé, tué, restauré avec et sans serveur, onglet gelé, mis en sommeil, dupliqué, ouvert par `window.open`, revenu du cache de navigation : aucune quarantaine ; base locale des plugins illisible au rechargement qui suit la chute, puis rétablie : le plugin repartait, il reste maintenant arrêté |
@@ -1069,7 +1029,7 @@ Un mod `.rcordmod` est un fichier venu d’un inconnu, installé d’un clic. J5
 | Plugin qui rend rcord inutilisable | mode sans échec (`?safemode=1`, Ctrl+Maj+F12, bouton) : aucun plugin ne démarre ; bandeau protégé pour le supprimer | scénario : 0 iframe, 0 bouton, plugin listé dans le bandeau, relance à la sortie |
 | Archive modifiée sur l’appareil après l’accord | empreinte SHA-256 relue et archive revérifiée à chaque démarrage ; écart : plugin en pause, « réimportez le plugin » | revue de `startHost` (`runtime.ts`) |
 
-**Risques résiduels** : le Worker partage le processus de rendu de l’onglet, si bien qu’un plugin qui épuise la mémoire peut faire tomber l’onglet une fois (le chien de garde borne le temps, pas la mémoire) ; il repart si l’onglet tombé est fermé puis rouvert ou si l’application de bureau est relancée, faute de preuve qui distingue ce cas d’un navigateur tué ; un plugin hostile peut faire arrêter avec lui les autres plugins qui tournaient ; Firefox, Safari, un téléphone et WebView2 n’ont pas été essayés ; un plugin accordé `theme:css` peut gêner la lecture hors des zones protégées comme un thème ; les événements accordés révèlent l’état vocal, le statut, les activités et le thème, jamais un message ; le bureau n’a pas été essayé dans `rcord.exe` (schéma `rcord-sandbox`, en-têtes vérifiés par test seulement).
+**Risques résiduels** : un plugin hostile peut encore faire tomber l’onglet, et arrêter avec lui les autres plugins qui tournaient ; le mode sans échec permet de le désactiver (SO-015, défaut de sécurité connu, non corrigé, suivi hors dépôt) ; Firefox, Safari, un téléphone et WebView2 n’ont pas été essayés ; un plugin accordé `theme:css` peut gêner la lecture hors des zones protégées comme un thème ; les événements accordés révèlent l’état vocal, le statut, les activités et le thème, jamais un message ; le bureau n’a pas été essayé dans `rcord.exe` (schéma `rcord-sandbox`, en-têtes vérifiés par test seulement).
 
 ## 6. Marketplace des mods : modèle de menace (J59-HS-c, 20 décembre 2026)
 
@@ -1097,4 +1057,4 @@ Un mod `.rcordmod` est un fichier venu d’un inconnu, installé d’un clic. J5
 | Usurpation de rcord par le nom ou la description d’un mod | textes bornés, sans caractère de contrôle ni de direction (400 `40158`) ; nom et auteur dessinés dans un cadre isolé là où rcord les cite | test « third-party names stay framed or isolated wherever rcord writes a sentence around them » |
 | Instance qui ne veut pas de code tiers | `RCORD_MARKETPLACE_ALLOW_JS_PLUGINS=false` refuse tout plugin (403 `40154`), `RCORD_MARKETPLACE_ENABLED=false` ferme le catalogue sans couper les révocations | `instance_switches_close_the_marketplace_or_its_plugins_and_bound_publications`, `invalid_values_stop_the_start_with_the_variable_name` |
 
-**Risques résiduels** : la revue d’un plugin vaut ce que vaut la lecture humaine de son code ; le badge Vérifié dit qu’un administrateur l’a relu, pas qu’il est sûr, et le bac à sable de J59-HS-b reste la vraie garde. Un appareil qui ne se connecte plus jamais ne reçoit pas la révocation ; tant que le contrôle échoue, un thème, un pack de sons ou un plugin déjà en marche que l’appareil ne sait pas encore révoqué reste actif, et l’avis le dit. Les empreintes révoquées sont gardées dans le stockage local du navigateur : une personne qui l’efface peut réimporter le fichier tant que l’instance ne répond pas, sous sa seule responsabilité ; au premier contrôle abouti, la liste entière est relue et le mod s’arrête. Une archive réemballée ou modifiée a une autre empreinte et n’est pas reconnue. La révocation d’un mod qui n’a jamais été public n’est annoncée qu’à son auteur : une copie que celui-ci aurait donnée par fichier n’est pas atteinte. Un thème importé par fichier avec une version intermédiaire du 20 décembre 2026 (entre J59-HS-a et J59-HS-c) ne porte pas d’empreinte et n’est pas reconnu. Un mod retiré par son auteur reste installé sur les appareils, signalé comme retiré, tant que l’administration ne le révoque pas ; un mod retiré qui n’a jamais été public n’a pu être installé que par son auteur.
+**Risques résiduels** : la revue d’un plugin vaut ce que vaut la lecture humaine de son code ; le badge Vérifié dit qu’un administrateur l’a relu, pas qu’il est sûr, et le bac à sable de J59-HS-b reste la vraie garde. Un appareil qui ne se connecte plus jamais ne reçoit pas la révocation ; tant que le contrôle échoue, un thème, un pack de sons ou un plugin déjà en marche que l’appareil ne sait pas encore révoqué reste actif, et l’avis le dit. La coupure d’urgence n’atteint que les copies qu’elle reconnaît : n’installez, surtout par fichier, qu’un mod dont vous connaissez la source (SO-018, défaut de sécurité connu, non corrigé, suivi hors dépôt). Un mod retiré par son auteur reste installé sur les appareils, signalé comme retiré, tant que l’administration ne le révoque pas ; un mod retiré qui n’a jamais été public n’a pu être installé que par son auteur.

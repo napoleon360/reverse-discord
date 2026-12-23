@@ -151,6 +151,6 @@ Provenance : [L] page officielle lue, [E] extrait d'une page officielle par mote
 | 7.1 | adapté à rcord | Voir 1.4. |
 | 7.2 | adapté à rcord | Rien chez Discord ; rcord : boutons nommés, `aria-expanded` et `aria-controls` des tiroirs, filtres `aria-pressed`, focus piégé dans les fenêtres, Échap, mouvement réduit, 0 défaut axe critique ou grave sur 6 thèmes × 3 tailles. |
 | 8.1 | non fait | Voir 1.7. |
-| 8.2 | non fait | Pour Spotify seulement : le statut ignore encore « Partager l’activité sur les serveurs » (SEC-053, ouvert, section 11). Sans objet pour les fournisseurs de J57, qui n’ont pas d’activité. |
+| 8.2 | non fait | SO-024 (SEC-053) : défaut de sécurité connu, non corrigé, suivi hors dépôt. Sans objet pour les fournisseurs de J57, qui n’ont pas d’activité. |
 | 8.3 | non fait | Voir 5.2. |
 | 8.4 | adapté à rcord | L’export des données personnelles contient les connexions, sans jeton ni clé DPoP. |
