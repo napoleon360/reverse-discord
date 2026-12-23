@@ -10,12 +10,14 @@ use rcord_proto::voice::{
 use rcord_proto::Permissions;
 use rcord_server::config::{Config, DEFAULT_GATEWAY_EVENT_BUFFER, DEFAULT_GATEWAY_HEARTBEAT_MS};
 use rcord_server::gateway::relay_census::{Census, CENSUS_INTERVAL};
+use rcord_server::gateway::voice_state::Occupation;
 use rcord_server::gateway::{bot_voice, voice_state};
 use rcord_server::state::AppState;
 use rcord_voice::client::SfuClient;
 use rcord_voice::engine::Engine;
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
+use sqlx::{Connection, SqliteConnection};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -650,9 +652,17 @@ impl Scene {
     }
 
     async fn with_relay(relayed: bool) -> Self {
+        Self::stored_in(relayed, None).await
+    }
+
+    async fn stored_in(relayed: bool, database: Option<String>) -> Self {
         let relay = relay_on("127.0.0.1:0").await;
         let wire = wire_to(relay.control).await;
-        let (api, state) = serve(config_for(relayed.then_some(wire.address))).await;
+        let mut config = config_for(relayed.then_some(wire.address));
+        if let Some(database) = database {
+            config.database_url = database;
+        }
+        let (api, state) = serve(config).await;
         let owner = api.authenticate("register", "alice_host").await;
         let guest = api.authenticate("register", "bob_guest").await;
         let room = api.room(&owner, &[&guest]).await;
@@ -1340,6 +1350,199 @@ async fn a_sweep_applies_a_lost_speech_and_spares_the_members_it_cannot_read() {
     );
     rename("channel_overwrites_away", "channel_overwrites").await;
     assert!(scene.swept_out(&scene.guest).await);
+}
+
+const READ_FOR_A_ROOM: [&str; 11] = [
+    "sessions",
+    "users",
+    "channels",
+    "guilds",
+    "guild_members",
+    "guild_member_sanctions",
+    "guild_screening_pending",
+    "guild_raid_states",
+    "roles",
+    "member_roles",
+    "channel_overwrites",
+];
+const READ_FOR_A_CALL: [&str; 4] = ["sessions", "dm_channels", "dm_recipients", "relationships"];
+const POOLED_CONNECTIONS: usize = 8;
+const SLOW_READ: Duration = Duration::from_millis(40);
+
+impl Scene {
+    fn occupation_of(&self, account: &Account) -> Option<Occupation> {
+        self.state.voice.get(account.id).map(|seat| seat.occupation)
+    }
+
+    async fn enters(&self, account: &Account, target: &Value) -> StatusCode {
+        self.api
+            .call(Method::POST, "/voice/join", account, target.clone())
+            .await
+            .0
+    }
+
+    async fn one_sweep(&self) {
+        let sweep = tokio::spawn(voice_state::sweep_orphans(self.state.clone()));
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        sweep.abort();
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_table_ends_no_seat_and_opens_none() {
+    let scene = Scene::open().await;
+    let pool = &scene.state.db.pool;
+    let carol = scene.api.authenticate("register", "carol_guest").await;
+    let dave = scene.api.authenticate("register", "dave_guest").await;
+    guilds::add_member(pool, scene.room.guild_id, carol.id)
+        .await
+        .expect("a member");
+    scene.befriend(&dave).await;
+    let direct = scene.conversation(&[&dave]).await;
+    let room = scene.room.target();
+    let peer = scene.api.enter(&scene.guest, scene.room, &[]).await;
+    scene.call(&dave, &direct).await;
+    let seats = (
+        scene.occupation_of(&scene.guest),
+        scene.occupation_of(&dave),
+    );
+    assert!(seats.0.is_some() && seats.1.is_some());
+    let rename = async |from: &str, to: &str| {
+        sqlx::query(&format!("ALTER TABLE {from} RENAME TO {to}"))
+            .execute(pool)
+            .await
+            .expect("a renamed table");
+    };
+    let doors = [
+        (&READ_FOR_A_ROOM[..], &carol, &room),
+        (&READ_FOR_A_CALL[..], &scene.owner, &direct),
+    ];
+    for (tables, newcomer, target) in doors {
+        for table in tables {
+            let away = format!("{table}_away");
+            rename(table, &away).await;
+            scene.one_sweep().await;
+            let status = scene.enters(newcomer, target).await;
+            assert!(!status.is_success(), "{table}: {status}");
+            assert!(scene.state.voice.get(newcomer.id).is_none(), "{table}");
+            if std::ptr::eq(target, &room) {
+                let mut link = scene.api.link(&scene.guest).await;
+                assert_eq!(link.first().await["op"], "error", "{table}");
+            }
+            rename(&away, table).await;
+            let kept = (
+                scene.occupation_of(&scene.guest),
+                scene.occupation_of(&dave),
+            );
+            assert_eq!(kept, seats, "{table}");
+        }
+        assert_eq!(scene.enters(newcomer, target).await, StatusCode::OK);
+        scene.leave(newcomer).await;
+    }
+    assert_eq!(
+        scene.session_of(&scene.guest).await.as_deref(),
+        Some(peer.key())
+    );
+}
+
+#[tokio::test]
+async fn a_database_busy_with_a_large_write_or_a_backup_ends_no_seat_and_opens_none() {
+    let root = std::env::temp_dir().join(format!("rcord-j61a-busy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("scratch directory");
+    let stored = |name: &str| root.join(name).to_string_lossy().replace('\\', "/");
+    let database = format!("sqlite://{}?mode=rwc", stored("rcord.db"));
+    let scene = Scene::stored_in(true, Some(database.clone())).await;
+    let pool = &scene.state.db.pool;
+    let carol = scene.api.authenticate("register", "carol_guest").await;
+    let dave = scene.api.authenticate("register", "dave_guest").await;
+    for member in [&carol, &dave] {
+        guilds::add_member(pool, scene.room.guild_id, member.id)
+            .await
+            .expect("a member");
+    }
+    scene
+        .deny_quietly(scene.room, &carol, Permissions::CONNECT)
+        .await;
+    sqlx::query("CREATE TABLE ballast (id INTEGER PRIMARY KEY, content BLOB)")
+        .execute(pool)
+        .await
+        .expect("ballast");
+    let room = scene.room.target();
+    let peer = scene.api.enter(&scene.guest, scene.room, &[]).await;
+    let seat = scene.occupation_of(&scene.guest);
+    assert!(seat.is_some());
+
+    let mut writer = SqliteConnection::connect(&database).await.expect("writer");
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut writer)
+        .await
+        .expect("a write in progress");
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4000)
+         INSERT INTO ballast (content) SELECT randomblob(4000) FROM n",
+    )
+    .execute(&mut writer)
+    .await
+    .expect("a large write");
+    scene.one_sweep().await;
+    assert_eq!(scene.enters(&dave, &room).await, StatusCode::OK);
+    assert_eq!(scene.enters(&carol, &room).await, StatusCode::FORBIDDEN);
+    assert_eq!(scene.occupation_of(&scene.guest), seat, "large write");
+    sqlx::query("COMMIT")
+        .execute(&mut writer)
+        .await
+        .expect("the end of the write");
+    scene.leave(&dave).await;
+
+    let copied = sqlx::query("VACUUM INTO ?").bind(stored("copy.db"));
+    let (copied, entered, refused, ()) = tokio::join!(
+        copied.execute(&mut writer),
+        scene.enters(&dave, &room),
+        scene.enters(&carol, &room),
+        scene.one_sweep(),
+    );
+    copied.expect("a backup");
+    writer.close().await.expect("a closed writer");
+    assert_eq!(
+        (entered, refused),
+        (StatusCode::OK, StatusCode::FORBIDDEN),
+        "backup"
+    );
+    assert_eq!(scene.occupation_of(&scene.guest), seat, "backup");
+
+    scene
+        .deny_quietly(scene.room, &dave, Permissions::CONNECT)
+        .await;
+    let load: Vec<_> = (0..POOLED_CONNECTIONS)
+        .map(|_| {
+            let pool = pool.clone();
+            tokio::spawn(async move {
+                while let Ok(held) = pool.acquire().await {
+                    tokio::time::sleep(SLOW_READ).await;
+                    drop(held);
+                }
+            })
+        })
+        .collect();
+    tokio::time::sleep(SLOW_READ / 2).await;
+    let sweep = tokio::spawn(voice_state::sweep_orphans(scene.state.clone()));
+    let refused = scene.enters(&carol, &room).await;
+    let left = within(PATIENCE, async || scene.occupation_of(&dave).is_none()).await;
+    sweep.abort();
+    for task in load {
+        task.abort();
+    }
+    assert_eq!(refused, StatusCode::FORBIDDEN, "slow reads");
+    assert!(left, "slow reads");
+    assert_eq!(scene.occupation_of(&scene.guest), seat, "slow reads");
+    assert_eq!(
+        scene.session_of(&scene.guest).await.as_deref(),
+        Some(peer.key())
+    );
+    pool.close().await;
+    drop(scene);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[tokio::test]
