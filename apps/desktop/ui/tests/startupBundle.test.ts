@@ -153,7 +153,7 @@ test("what protects a person at startup stays in the startup chunk", () => {
   }
 });
 
-test("the login, sudo, safe mode and notice layers never wait for the on-demand icons", () => {
+test("the login, sudo, safe mode, revocation and notice layers never wait for the on-demand icons", () => {
   for (const path of [
     "components/LoginScreen.svelte",
     "components/AuthAlternatives.svelte",
@@ -163,7 +163,11 @@ test("the login, sudo, safe mode and notice layers never wait for the on-demand 
     "components/GlobalLayers.svelte",
     "components/ToastStack.svelte",
     "lib/safeMode.ts",
+    "lib/themeStudio.ts",
     "lib/mods/guardWatch.ts",
+    "lib/mods/marketGuard.ts",
+    "lib/mods/marketRegistry.ts",
+    "lib/plugins/pluginStore.ts",
   ]) {
     const needed = modulesFrom(at(path));
     assert.ok(needed.size > 1, path);
