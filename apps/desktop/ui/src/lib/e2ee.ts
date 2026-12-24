@@ -419,7 +419,7 @@ export async function sealText(
   return { ciphertext: encodeBase64url(new Uint8Array(sealed)), nonce: encodeBase64url(nonce), sender_key_id: senderKeyId };
 }
 
-function fieldText(value: unknown, max: number): string | null {
+export function fieldText(value: unknown, max: number): string | null {
   return typeof value === "string" && Array.from(value).length <= max ? value : null;
 }
 

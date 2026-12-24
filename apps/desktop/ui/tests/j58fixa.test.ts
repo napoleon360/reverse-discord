@@ -69,6 +69,39 @@ test("the same count of steps still catches the former parser on its three quadr
   assert.deepEqual(superlinear(ratios), ["mixed hostile marks", "link brackets", "address brackets"]);
 });
 
+function fastest(text: string): number {
+  let best = Number.POSITIVE_INFINITY;
+  for (let round = 0; round < 2; round += 1) {
+    const started = performance.now();
+    current.parseMessage(text, current.PLAIN_CONTEXT);
+    best = Math.min(best, performance.now() - started);
+  }
+  return Math.max(best, 0.05);
+}
+
+test("no single search of the parser hides a quadratic cost from the count of steps", () => {
+  const texts: Record<string, (length: number) => string> = {
+    ...Object.fromEntries(Object.entries(HOSTILE_FAMILIES).map(([family, unit]) => [family, (length: number) => repeated(unit, length)])),
+    "line breaks before a last letter": (length) => `a${"\n".repeat(length)}b`,
+    "line breaks alone": (length) => "\n".repeat(length),
+  };
+  const slow = Object.entries(texts).flatMap(([family, text]) => {
+    let ratio = Number.POSITIVE_INFINITY;
+    for (let attempt = 0; attempt < 8 && ratio >= 64; attempt += 1) {
+      ratio = Math.min(ratio, fastest(text(32_000)) / fastest(text(2_000)));
+    }
+    return ratio >= 64 ? [`${family}: ${Math.round(ratio)}`] : [];
+  });
+  assert.deepEqual(slow, [], "sixteen times the text costs about sixteen times the time, a quadratic search about two hundred and fifty");
+});
+
+test("line breaks around a text are dropped and those inside it are kept", () => {
+  const written = (content: string): string => JSON.stringify(current.parseMessage(content, current.PLAIN_CONTEXT));
+  assert.equal(written("\n\nun mot simple\n\n\n"), written("un mot simple"));
+  assert.notEqual(written("un\n\nmot simple"), written("un mot simple"));
+  assert.deepEqual(current.parseMessage("\n\n\n", current.PLAIN_CONTEXT), current.parseMessage("", current.PLAIN_CONTEXT));
+});
+
 const LABELS: ReadonlyMap<string, MentionLabel> = new Map([
   ["1", { label: "alice", color: null }],
   ["2", { label: "modération", color: "#ff0000" }],

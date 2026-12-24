@@ -5,6 +5,7 @@ import { saveBlob } from "./download";
 import { SEALED_BROKEN, SealedReader, sealedLength } from "./chunkCrypto";
 import * as kit from "./e2ee";
 import {
+  PLAINTEXT_MAX_CHARS,
   SECRET_FILE_TAG_BYTES,
   SECRET_TYPE_MAX_CHARS,
   associatedData,
@@ -15,6 +16,7 @@ import {
   deviceFingerprint,
   envelopeData,
   exportKeyring,
+  fieldText,
   identitySafetyCode,
   importKeyring,
   importRecovery,
@@ -846,7 +848,8 @@ async function openWith(key: CryptoKey, channel: DmChannel, message: DmMessage, 
   for (const format of tries) {
     try {
       if (format === "v1") {
-        return { text: await openText(key, sealed, associatedData(channel.id, message.author_id, sealed.sender_key_id)), files: [] };
+        const text = fieldText(await openText(key, sealed, associatedData(channel.id, message.author_id, sealed.sender_key_id)), PLAINTEXT_MAX_CHARS);
+        return text === null ? null : { text, files: [] };
       }
       const envelope = readEnvelope(
         await openText(key, sealed, envelopeData(channel.id, message.author_id, sealed.sender_key_id)),

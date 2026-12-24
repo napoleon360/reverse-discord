@@ -600,8 +600,20 @@ function quotedLine(line: string): string | null {
   return line.startsWith("> ") ? line.slice(2) : null;
 }
 
+function withoutOuterBreaks(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && text[start] === "\n") {
+    start += 1;
+  }
+  while (end > start && text[end - 1] === "\n") {
+    end -= 1;
+  }
+  return text.slice(start, end);
+}
+
 function pushTextBlocks(text: string, state: ParseState, blocks: BlockNode[]): void {
-  const lines = text.replace(/^\n+|\n+$/g, "").split("\n");
+  const lines = withoutOuterBreaks(text).split("\n");
   let quote = false;
   let pending: string[] = [];
   const flush = (): void => {

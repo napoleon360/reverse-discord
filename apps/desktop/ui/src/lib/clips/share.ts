@@ -114,6 +114,13 @@ async function post(target: ClipTarget, content: string, attachmentId: Id): Prom
   }
 }
 
+function discard(target: ClipTarget, attachmentId: Id): void {
+  void api.deleteUpload(attachmentId).catch(() => undefined);
+  if (target.kind === "secret") {
+    void import("../secretDm").then((secret) => secret.forgetSecretUpload(attachmentId)).catch(() => undefined);
+  }
+}
+
 function describe(failure: unknown): Error {
   if (failure instanceof ClipRefused) {
     return failure;
@@ -140,6 +147,7 @@ export function shareClip(clip: ClipFile, target: ClipTarget, permit: Permit, on
   let refusal = permit();
   let running: Running | null = null;
   let cancelled = false;
+  let unsent: Id | null = null;
   const done = (async (): Promise<string> => {
     if (refusal !== null) {
       throw new ClipRefused(refusal);
@@ -153,6 +161,7 @@ export function shareClip(clip: ClipFile, target: ClipTarget, permit: Permit, on
     }, WATCH_MS);
     try {
       const attachmentId = await running.done;
+      unsent = attachmentId;
       refusal ??= permit();
       if (refusal !== null) {
         throw new ClipRefused(refusal);
@@ -160,9 +169,13 @@ export function shareClip(clip: ClipFile, target: ClipTarget, permit: Permit, on
       if (cancelled) {
         throw new Error("Envoi annulé.");
       }
+      unsent = null;
       await post(target, clipMessage(clip.title, clip.comment), attachmentId);
       return attachmentId;
     } catch (failure) {
+      if (unsent !== null) {
+        discard(target, unsent);
+      }
       throw refusal !== null ? new ClipRefused(refusal) : cancelled ? new Error("Envoi annulé.") : describe(failure);
     } finally {
       clearInterval(watch);

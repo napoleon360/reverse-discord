@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { get } from "svelte/store";
 import { FakeDisk, mountIndexedDb } from "./support/indexedDb.ts";
+import { PLAINTEXT_MAX_CHARS, associatedData, decodeBase64url, deriveConversationKey, encodeBase64url, generateIdentity, sealText } from "../src/lib/e2ee.ts";
 import { until } from "./support/modTab.ts";
 import { moduleOf } from "./support/modules.ts";
 import { SecretApp, received } from "./support/secretApp.ts";
@@ -144,8 +145,33 @@ test("a conversation opened while the device is still being checked shows its me
   });
 });
 
+test("a message in the first format opens up to the length every client may send, and no further", async () => {
+  await scene(async ({ server, bob }) => {
+    const writer = await generateIdentity(true);
+    const known = server.keys.get("2001");
+    assert.ok(known !== undefined);
+    server.keys.set("2001", { ...known, public_key_jwk: writer.publicJwk, key_id: writer.keyId });
+    const key = await deriveConversationKey(writer.privateKey, writer.publicJwk, bob.owner().identityJwk, bob.channel.id);
+    const aad = associatedData(bob.channel.id, "2001", writer.keyId);
+    const longest = "é".repeat(PLAINTEXT_MAX_CHARS);
+    const allowed = await sealText(key, longest, aad, writer.keyId);
+    const iv = globalThis.crypto.getRandomValues(new Uint8Array(decodeBase64url(allowed.nonce)?.length ?? 0));
+    const bytes = await globalThis.crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad }, key, new TextEncoder().encode(`${longest}é`));
+    const refused = { ciphertext: encodeBase64url(new Uint8Array(bytes)), nonce: encodeBase64url(iv), sender_key_id: writer.keyId };
+    const [short, long] = [allowed, refused].map((encrypted, index) => ({
+      id: String(BigInt(6_000_000 + index) << 22n), dm_id: bob.channel.id, author_id: "2001", content: "", edited: false, encrypted,
+    })) as unknown as Parameters<typeof bob.secret.decryptMessages>[1];
+    const back = await new SecretApp(server, "2002", "2001", bob.disk.copy()).open();
+    assert.equal(await back.secret.provisionIdentity(), "ready");
+    await back.secret.decryptMessages(back.channel, [short, long]);
+    assert.equal(back.shown(short) === longest, true, "the longest allowed text opens");
+    assert.equal(back.shown(long), null, "a longer one is shown as unreadable");
+  });
+});
+
 class QuietUpload {
   static sent = 0;
+  static aborted = 0;
   readonly upload: { onprogress: unknown } = { onprogress: null };
   status = 0;
   responseText = "";
@@ -157,6 +183,10 @@ class QuietUpload {
 
   setRequestHeader(): void {
     this.status = 0;
+  }
+
+  abort(): void {
+    QuietUpload.aborted += 1;
   }
 
   send(): void {
@@ -190,6 +220,34 @@ test("a file shared before the conversation was ever opened leaves with its key,
     const before = QuietUpload.sent;
     await assert.rejects(sharing.shareClip({ blob: file, name: "clip.webm", title: "", comment: "" }, target, () => null, () => undefined).done, /ouvrez cette conversation secrète/);
     assert.equal(QuietUpload.sent, before, "nothing is uploaded while the keys are not ready");
+  });
+});
+
+test("a clip refused or cancelled once its file is uploaded is not posted, and its file is deleted from the server", async () => {
+  await scene(async ({ server, bob }) => {
+    Object.defineProperty(globalThis, "XMLHttpRequest", { configurable: true, value: QuietUpload });
+    const back = await new SecretApp(server, "2002", "2001", bob.disk.copy()).open();
+    const asked: string[] = [];
+    back.trouble = (method, path) => {
+      if (path.startsWith("/uploads/") || path.endsWith("/messages")) {
+        asked.push(`${method} ${path}`);
+      }
+      return null;
+    };
+    const { shareClip } = await moduleOf<typeof import("../src/lib/clips/share.ts")>("clips/share", back.tab);
+    const clip = { blob: new Blob([new Uint8Array([1, 2, 3, 4])], { type: "video/webm" }), name: "clip.webm", title: "", comment: "" };
+    for (const kind of ["channel", "dm", "secret"] as const) {
+      const target = { kind, id: back.channel.id, name: "cible", place: null };
+      const before = QuietUpload.sent;
+      const permit = (): string | null => (QuietUpload.sent > before ? "Un accord vient d'être retiré." : null);
+      await assert.rejects(shareClip(clip, target, permit, () => undefined).done, /accord vient d'être retiré/);
+      assert.equal(QuietUpload.sent, before + 1);
+      const cancelled = shareClip(clip, target, () => null, () => undefined);
+      cancelled.abort();
+      await assert.rejects(cancelled.done, /Envoi annulé/);
+    }
+    assert.deepEqual([...new Set(asked)], ["DELETE /uploads/7001"]);
+    assert.equal(asked.length, 5, "a secret clip cancelled before it is sealed is never uploaded");
   });
 });
 
