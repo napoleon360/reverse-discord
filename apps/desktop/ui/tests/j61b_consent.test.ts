@@ -111,7 +111,7 @@ function signIn(id: string): void {
 beforeEach(async () => {
   holdEncoders(false);
   linked = room();
-  rig.latency = () => Promise.resolve(12);
+  rig.agreements = (known) => known;
   store.setNativeShare(null);
   change({ user: null, voice: { ...get(app).voice, connected: false, channelId: null }, watching: [], voiceStates: {}, screenSharing: false, localVideo: { screen: null, camera: null } });
   clips({ enabled: true, duration: 30, quality: "720p30", includeVoice: true, allowMine: false, auto: { enabled: false, sensitivity: "high", pause: 30 } });
@@ -464,34 +464,57 @@ test("a withdrawal is asked again at once, even after refused agreements", async
   assert.ok(consents().length >= 3 && consents().every((asked) => !asked), JSON.stringify(consents()));
 });
 
+function questions(): number {
+  return sent.filter((entry) => entry.path.endsWith("/voice/agreements")).length;
+}
+
 test("a clip that holds somebody else is exported only if the server answers, one's own needs no answer", async () => {
-  const limits: number[] = [];
-  let heardBack: number | null = null;
-  let meanwhile = (): void => undefined;
-  rig.latency = async (limit) => {
-    limits.push(limit);
-    meanwhile();
-    return heardBack;
-  };
   watching();
   await pass(3_000);
   const theirs = saved();
+  rig.agreements = () => null;
+  const silence = control.askedPermitFor(theirs, []);
+  await pass(3_000);
+  assert.match((await silence) ?? "", /serveur ne répond pas/);
+  answers.push({ status: 429 });
   assert.match((await control.askedPermitFor(theirs, [])) ?? "", /serveur ne répond pas/);
-  heardBack = 40;
+  rig.agreements = (known) => known;
   assert.equal(await control.askedPermitFor(theirs, [ALICE, BOB]), null);
-  meanwhile = () => seat(BOB, { allowClips: false });
-  assert.match((await control.askedPermitFor(theirs, [])) ?? "", /n'existe plus/, "a withdrawal that arrives with the answer counts");
-  assert.ok(limits.length === 3 && limits.every((limit) => limit > 0 && limit <= 3_000));
-  meanwhile = () => undefined;
-  heardBack = null;
+  assert.equal(questions(), 3);
   share({ mode: "application" });
   await pass(3_000);
   const mine = saved();
   assert.deepEqual([...samplesOf(mine).keys()].sort(), EVERYONE);
-  limits.length = 0;
+  sent.length = 0;
+  rig.agreements = () => null;
   assert.equal(await control.askedPermitFor(mine, [ALICE]), null);
-  assert.equal(limits.length, 0);
-  assert.match((await control.askedPermitFor(mine, [ALICE, DAN])) ?? "", /serveur ne répond pas/);
+  assert.equal(questions(), 0);
+  const waiting = control.askedPermitFor(mine, [ALICE, DAN]);
+  await pass(3_000);
+  assert.match((await waiting) ?? "", /serveur ne répond pas/);
+});
+
+test("the agreements held by the server win over the ones this device still believes", async () => {
+  watching();
+  await pass(3_000);
+  const id = saved();
+  rig.agreements = ({ voices }) => ({ voices, shares: [] });
+  assert.match((await control.askedPermitFor(id, [])) ?? "", /n'est plus d'accord/, "the owner of the picture withdrew");
+  rig.agreements = ({ voices, shares }) => ({ voices: voices.filter((userId) => userId !== DAN), shares });
+  assert.match((await control.askedPermitFor(id, [BOB, DAN])) ?? "", /n'est plus d'accord/, "a voice withdrew");
+  assert.equal(await control.askedPermitFor(id, [BOB]), null, "without that voice the clip can leave");
+  rig.agreements = (known) => ({ ...known, channelId: "71" });
+  assert.match((await control.askedPermitFor(id, [BOB])) ?? "", /n'est plus d'accord/, "the agreements of another channel");
+  rig.agreements = (known) => ({ ...known, nonce: "former-question" });
+  const former = control.askedPermitFor(id, [BOB]);
+  await pass(3_000);
+  assert.match((await former) ?? "", /serveur ne répond pas/, "the answer to another question");
+  rig.agreements = (known) => {
+    seat(BOB, { allowClips: false });
+    seat(BOB, { allowClips: true });
+    return known;
+  };
+  assert.match((await control.askedPermitFor(id, [])) ?? "", /n'existe plus/, "a withdrawal received before the answer counts even if given back");
 });
 
 test("the agreement on one's own share is off by default, follows the setting and spares a server that refuses", async () => {

@@ -1,6 +1,7 @@
 import { get } from "svelte/store";
 import { loadActivity, onActivityPrefs } from "../activityPrefs";
 import type { ClipPrefs } from "../activityPrefs";
+import { askAgreements } from "../agreements";
 import * as api from "../api";
 import type { Id } from "../api";
 import { clipCards, clipEditor, clipStatus } from "../clipState";
@@ -8,7 +9,6 @@ import type { ClipStatus } from "../clipState";
 import type { NativeShare } from "../desktopCapture";
 import type { HeardMedia } from "../handover";
 import { ScreenShareError } from "../shareAudio";
-import { gatewayLatency } from "../sharedActions";
 import { app, nativeShare } from "../store";
 import type { AppState } from "../store";
 import { pushToast } from "../toasts";
@@ -44,7 +44,6 @@ const CONFIRM_GRACE_MS = 400;
 const RETRY_FLOOR_MS = 500;
 const RETRY_MAX_MS = 30_000;
 const WITHDRAWAL_RETRY_MS = 1_000;
-const ANSWER_MS = 3_000;
 const WITHDRAWAL_MS = 5_000;
 const WITHDRAWAL_STEP_MS = 50;
 const EMPTY = "Le tampon de clips est encore vide : réessayez dans quelques secondes.";
@@ -55,6 +54,8 @@ const INTERRUPTED =
   "La connexion au vocal a été interrompue : le partage et les voix des autres ont été effacés de vos clips pas encore enregistrés.";
 const UNANSWERED =
   "Le serveur ne répond pas : rcord ne peut pas vérifier que les personnes présentes dans ce clip sont toujours d'accord. Réessayez dans un instant.";
+const WITHDRAWN =
+  "Le serveur indique qu'une personne présente dans ce clip n'est plus d'accord : il ne peut pas sortir. Réessayez dans un instant.";
 
 let prefs: ClipPrefs = loadActivity().clips;
 let connection: VoiceConnection | null = null;
@@ -526,9 +527,15 @@ export function permitFor(id: number, used: readonly Id[]): string | null {
 
 export async function askedPermitFor(id: number, used: readonly Id[]): Promise<string | null> {
   const draft = shelf.find(id);
-  const shared = draft !== null && (!draft.own || used.some((userId) => userId !== draft.owner));
-  if (shared && (await gatewayLatency(ANSWER_MS)) === null) {
-    return permitFor(id, used) ?? UNANSWERED;
+  if (draft === null || (draft.own && used.every((userId) => userId === draft.owner))) {
+    return permitFor(id, used);
   }
-  return permitFor(id, used);
+  const { channelId, own, owner } = draft;
+  const answer = await askAgreements();
+  const refusal = permitFor(id, used);
+  if (refusal !== null || answer === null) {
+    return refusal ?? UNANSWERED;
+  }
+  const agreed = answer.channelId === channelId && (own || answer.shares.has(owner)) && used.every((userId) => answer.voices.has(userId));
+  return agreed ? null : WITHDRAWN;
 }

@@ -1431,6 +1431,10 @@ export function setVoiceStream(patch: VoiceStreamPatch): Promise<unknown> {
   return request<unknown>("PATCH", "/voice/state", patch);
 }
 
+export function askVoiceAgreements(nonce: string): Promise<unknown> {
+  return request<unknown>("POST", "/voice/agreements", { nonce });
+}
+
 export function moderateVoice(guildId: Id, userId: Id, patch: VoiceModeration): Promise<unknown> {
   const body: Record<string, unknown> = { ...patch };
   if (patch.channel_id !== undefined) {

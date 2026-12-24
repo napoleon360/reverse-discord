@@ -96,8 +96,8 @@ export function toggleWhisper(userId: Id): void {
   void setWhisper(toggledTarget(whisperWanted ?? get(app).whisper.targets, userId));
 }
 
-export function gatewayLatency(timeoutMs?: number): Promise<number | null> {
-  return gateway === null ? Promise.resolve(null) : gateway.ping(timeoutMs);
+export function gatewayLatency(): Promise<number | null> {
+  return gateway === null ? Promise.resolve(null) : gateway.ping();
 }
 
 export function setPoll(messageId: Id, poll: Poll): void {

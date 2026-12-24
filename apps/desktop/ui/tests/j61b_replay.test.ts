@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { get } from "svelte/store";
-import { answers, openRig, pass, presence, room, sent, settle, stream } from "./support/clipRig.ts";
+import { answers, openRig, pass, presence, rig, room, sent, settle, stream } from "./support/clipRig.ts";
 import type { AppState, Room } from "./support/clipRig.ts";
 
 const { store } = await openRig();
@@ -110,6 +110,7 @@ beforeEach(async () => {
   await pass(500);
   syncReplay(linked as never, get(app));
   await settle();
+  rig.agreements = (known) => known;
   sent.length = 0;
   answers.length = 0;
   Upload.files = [];
@@ -203,4 +204,47 @@ test("an agreement given back during the upload does not repair it", async () =>
   };
   await assert.rejects(saveReplay("share"), /le replay n'a pas été partagé/);
   assert.deepEqual(posted(), []);
+});
+
+test("a replay with somebody else leaves only if the server still holds every agreement", async () => {
+  const refusals: [string, typeof rig.agreements][] = [
+    ["no answer", () => null],
+    ["a withdrawal this device has not received", ({ shares }) => ({ voices: [ALICE], shares })],
+    ["the agreements of another channel", (known) => ({ ...known, channelId: "71" })],
+    [
+      "a withdrawal given back before the answer",
+      (known) => {
+        seat(BOB, { allowReplay: false });
+        seat(BOB, { allowReplay: true });
+        return known;
+      },
+    ],
+  ];
+  for (const [why, answer] of refusals) {
+    for (const target of ["download", "share"] as const) {
+      await record(1_500);
+      sent.length = 0;
+      rig.agreements = answer;
+      const refused = assert.rejects(saveReplay(target), /toujours d'accord/, `${why} ${target}`);
+      await pass(3_000);
+      await refused;
+      assert.deepEqual([Upload.files.length, posted()], [0, []], `${why} ${target}`);
+      rig.agreements = (known) => known;
+    }
+  }
+  await record(1_500);
+  Upload.after = () => {
+    rig.agreements = ({ shares }) => ({ voices: [ALICE], shares });
+  };
+  await assert.rejects(saveReplay("share"), /n'a pas été partagé/);
+  assert.deepEqual(posted(), ["DELETE /uploads/7001"], "a withdrawal during the upload is asked for again before the message");
+});
+
+test("a replay of one's own voice alone asks nothing", async () => {
+  seat(BOB, { allowReplay: false });
+  await record(1_500);
+  sent.length = 0;
+  rig.agreements = () => null;
+  assert.equal((await saveReplay("share"))?.sources, 1);
+  assert.deepEqual(posted(), ["POST /dms/70/messages"]);
 });

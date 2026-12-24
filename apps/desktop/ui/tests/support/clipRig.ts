@@ -1,5 +1,6 @@
 import { registerHooks } from "node:module";
 import { mock } from "node:test";
+import { get } from "svelte/store";
 import type { HeardMedia } from "../../src/lib/handover.ts";
 import type { AppState, VoicePresence } from "../../src/lib/store.ts";
 import type { VideoChunk } from "../../src/lib/clips/ring.ts";
@@ -19,21 +20,21 @@ const WEBRTC = script(
   "export const heardVoices = (room) => room.voices; export const directVoices = heardVoices; export const watchedScreen = (room, userId) => room.screens.get(userId) ?? { video: null, sound: null }; export const setNormalization = () => undefined;",
 );
 
-const LATENCY = script("export const gatewayLatency = (limit) => globalThis.rcordRig.latency(limit);");
-
 const CAPTURE = script("export const startNativeShare = (choice, source, onended) => globalThis.rcordRig.capture(choice, source, onended); export const audioIssueText = String;");
 
 const STORE = (real: string): string =>
   script(`export * from ${JSON.stringify(real)}; export const beginBroadcast = (source, capture) => globalThis.rcordRig.broadcast(source, capture);`);
 
+type Agreements = { voices: string[]; shares: string[]; channelId?: string; nonce?: string };
+
 type Rig = {
-  latency: (limit: number) => Promise<number | null>;
+  agreements: (known: Agreements) => Agreements | null;
   capture: (choice: unknown, source: unknown, onended: () => void) => Promise<unknown>;
   broadcast: (source: string, capture: (media: unknown) => Promise<MediaStream>) => Promise<MediaStream | null>;
 };
 
 export const rig: Rig = {
-  latency: () => Promise.resolve(12),
+  agreements: (known) => known,
   capture: () => Promise.reject(new Error("no capture")),
   broadcast: () => Promise.resolve(null),
 };
@@ -310,7 +311,6 @@ export async function openRig(): Promise<{
   Object.assign(globalThis, { rcordRig: rig });
   const doubles: [string, string, string][] = [
     ["../webrtc", "/clips/control.ts", WEBRTC],
-    ["../sharedActions", "/clips/control.ts", LATENCY],
     ["./webrtc", "/voiceAddons.ts", WEBRTC],
     ["./webrtc", "/replayControl.ts", WEBRTC],
     ["./desktopCapture", "/lateActions.ts", CAPTURE],
@@ -344,7 +344,11 @@ export async function openRig(): Promise<{
   define("VideoFrame", FakeFrame);
   define("OffscreenCanvas", FakeCanvas);
   define("fetch", (url: string, init: { method: string; body?: string }) => {
-    sent.push({ method: init.method, path: new URL(url, "https://example.org").pathname, body: init.body === undefined ? null : JSON.parse(init.body) });
+    const path = new URL(url, "https://example.org").pathname;
+    sent.push({ method: init.method, path, body: init.body === undefined ? null : JSON.parse(init.body) });
+    if (path.endsWith("/voice/agreements")) {
+      queueMicrotask(() => answerAgreements((sent.at(-1)?.body as { nonce: string }).nonce));
+    }
     const answer = answers.shift() ?? { status: 200 };
     return Promise.resolve(new Response("{}", { status: answer.status, headers: { "content-type": "application/json" } }));
   });
@@ -357,6 +361,23 @@ export async function openRig(): Promise<{
     import("../../src/lib/lateActions.ts"),
     import("../../src/lib/voiceAddons.ts"),
   ]);
+  const answerAgreements = (nonce: string): void => {
+    const { voice, voiceStates } = get(store.app);
+    const agreeing = (consents: (presence: VoicePresence) => boolean): string[] =>
+      Object.entries(voiceStates).flatMap(([userId, presence]) => (presence.channelId === voice.channelId && consents(presence) ? [userId] : []));
+    const told = rig.agreements({
+      voices: agreeing((presence) => presence.allowReplay === true),
+      shares: agreeing((presence) => presence.allowClips === true),
+    });
+    if (told !== null) {
+      toasts.relayDispatch("VOICE_AGREEMENTS", {
+        channel_id: told.channelId ?? voice.channelId,
+        nonce: told.nonce ?? nonce,
+        voice_replay: told.voices,
+        stream_clips: told.shares,
+      });
+    }
+  };
   return { control, store, prefs, state, toasts, late, addons };
 }
 

@@ -1,9 +1,11 @@
 import { get } from "svelte/store";
+import { askAgreements } from "./agreements";
 import * as api from "./api";
 import type { Id } from "./api";
 import type { HeardMedia } from "./handover";
 import { app } from "./store";
 import type { AppState } from "./store";
+import { pushToast } from "./toasts";
 import { replayPrefs } from "./voiceExtras";
 import { replayWanted } from "./replayPrefs";
 import { REPLAY_SAMPLE_RATE, ReplayBuffer, encodeWav, replayFileName } from "./voiceReplay";
@@ -12,9 +14,16 @@ import type { VoiceConnection } from "./webrtc";
 
 export type ReplayTarget = "download" | "share";
 
+const REFUSALS: Readonly<Record<ReplayTarget, string>> = {
+  download:
+    "Le serveur n'a pas confirmé que les personnes entendues sont toujours d'accord : le replay n'a pas été enregistré. Réessayez dans un instant.",
+  share:
+    "Le serveur n'a pas confirmé que les personnes entendues sont toujours d'accord : le replay n'a pas été partagé. Réessayez dans un instant.",
+};
+
 export class ReplayRefused extends Error {
-  constructor() {
-    super("Un accord a été retiré ou la connexion a été interrompue pendant l'envoi : le replay n'a pas été partagé.");
+  constructor(target: ReplayTarget) {
+    super(REFUSALS[target]);
     this.name = "ReplayRefused";
   }
 }
@@ -24,6 +33,8 @@ export type ReplayOutcome = { fileName: string; seconds: number; sources: number
 type Tap = { stream: MediaStream; source: MediaStreamAudioSourceNode; node: AudioWorkletNode };
 
 type Owners = (userId: Id) => MediaStream | undefined;
+
+type Watch = { kept: boolean; stop: () => void };
 
 type LinkedChannel = { kind: "channel" | "dm"; id: Id };
 
@@ -320,30 +331,29 @@ function stillAgreed(sources: readonly Id[], spoken: Id | null): boolean {
   );
 }
 
-async function share(file: File, target: LinkedChannel, agreed: () => boolean): Promise<void> {
+async function confirmed(sources: readonly Id[]): Promise<boolean> {
+  const { user, voice } = get(app);
+  if (sources.every((userId) => userId === user?.id)) {
+    return true;
+  }
+  const answer = await askAgreements();
+  return answer !== null && answer.channelId === voice.channelId && sources.every((userId) => answer.voices.has(userId));
+}
+
+async function share(file: File, target: LinkedChannel, watch: Watch, insist: () => Promise<void>): Promise<void> {
   const handle = api.uploadFile(target.kind === "dm" ? { dmId: target.id } : { channelId: target.id }, file, () => undefined);
-  let kept = true;
-  const unwatch = app.subscribe(() => {
-    if (kept && !agreed()) {
-      kept = false;
-      handle.abort();
-    }
+  watch.stop = handle.abort;
+  const attachment = await handle.done.catch((failure: unknown) => {
+    throw watch.kept ? failure : new ReplayRefused("share");
   });
-  try {
-    const attachment = await handle.done.catch((failure: unknown) => {
-      throw kept ? failure : new ReplayRefused();
-    });
-    if (!kept) {
-      void api.deleteUpload(attachment.id).catch(() => undefined);
-      throw new ReplayRefused();
-    }
-    if (target.kind === "dm") {
-      await api.sendDmMessage(target.id, SHARE_TEXT, null, [attachment.id]);
-    } else {
-      await api.sendMessage(target.id, SHARE_TEXT, null, [attachment.id]);
-    }
-  } finally {
-    unwatch();
+  await insist().catch((refusal: unknown) => {
+    void api.deleteUpload(attachment.id).catch(() => undefined);
+    throw refusal;
+  });
+  if (target.kind === "dm") {
+    await api.sendDmMessage(target.id, SHARE_TEXT, null, [attachment.id]);
+  } else {
+    await api.sendMessage(target.id, SHARE_TEXT, null, [attachment.id]);
   }
 }
 
@@ -362,10 +372,27 @@ export async function saveReplay(target: ReplayTarget): Promise<ReplayOutcome | 
   if (target === "share" && linked === null) {
     return null;
   }
-  if (linked !== null) {
-    await share(file, linked, () => stillAgreed(mix.sources, spoken));
-  } else {
-    download(file);
+  const watch: Watch = { kept: true, stop: () => undefined };
+  const unwatch = app.subscribe(() => {
+    if (watch.kept && !stillAgreed(mix.sources, spoken)) {
+      watch.kept = false;
+      watch.stop();
+    }
+  });
+  const insist = async (): Promise<void> => {
+    if (!(await confirmed(mix.sources)) || !watch.kept) {
+      throw new ReplayRefused(target);
+    }
+  };
+  try {
+    await insist();
+    if (linked !== null) {
+      await share(file, linked, watch, insist);
+    } else {
+      download(file);
+    }
+  } finally {
+    unwatch();
   }
   return {
     fileName,
@@ -373,4 +400,13 @@ export async function saveReplay(target: ReplayTarget): Promise<ReplayOutcome | 
     sources: mix.sources.length,
     sharedIn: linked?.id ?? null,
   };
+}
+
+export async function saveReplayNow(): Promise<void> {
+  try {
+    await saveReplay("download");
+  } catch (failure) {
+    const body = failure instanceof ReplayRefused ? failure.message : "Le replay n'a pas pu être enregistré.";
+    pushToast({ title: "Aucun replay enregistré", body, tone: "warning", action: null });
+  }
 }
