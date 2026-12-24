@@ -1172,6 +1172,8 @@ export function setNativeShare(next: NativeShare | null): void {
 const streamHolds = new Map<string, { since: number; limit: number; timer: ReturnType<typeof setTimeout> }>();
 const badgeTimers = new Map<Id, ReturnType<typeof setTimeout>>();
 let cameraCapture: MediaStream | null = null;
+let cameraStart: Promise<boolean> | null = null;
+const opening = new Set<MediaStream>();
 export let previewStop: (() => void) | null = null;
 export function setPreviewStop(next: (() => void) | null): void {
   previewStop = next;
@@ -1650,6 +1652,7 @@ function closeVoice(): void {
     rtc?.leaveVoice(voiceConnection);
     voiceConnection = null;
   }
+  opening.forEach((stream) => rtc?.stopStream(stream));
 }
 
 export function loadRtc(): Promise<RtcModule> {
@@ -7484,16 +7487,37 @@ async function refreshStreamPermission(): Promise<void> {
   }
 }
 
+const SEAT_CHANGED =
+  "Votre place dans le vocal a changé pendant le démarrage : la diffusion a été arrêtée. Vous pouvez recommencer.";
+const CAPTURE_ENDED = "La capture s'est arrêtée pendant le démarrage. Vous pouvez recommencer.";
+
+async function publishCapture(media: RtcModule, source: api.VideoSource, stream: MediaStream | null, profile: ShareProfile): Promise<void> {
+  const connection = voiceConnection;
+  const track = stream?.getVideoTracks()[0] ?? null;
+  const sound = stream?.getAudioTracks()[0] ?? null;
+  if (connection === null) {
+    return;
+  }
+  if (stream === null || track !== null) {
+    await media.publishVideo(connection, source, track, profile).catch(() => false);
+  }
+  if (source === "screen" && (stream === null || sound !== null)) {
+    await media.publishScreenAudio(connection, sound).catch(() => false);
+  }
+}
+
 export async function beginBroadcast(
   source: api.VideoSource,
   capture: (media: RtcModule) => Promise<MediaStream>,
   profile: ShareProfile,
-): Promise<MediaStream | null> {
+  adopt: (stream: MediaStream) => void,
+): Promise<boolean> {
   const media = rtc;
+  const epoch = voiceEpoch;
   if (voiceConnection === null || media === null || !get(app).voice.connected) {
     shareFailureKind = null;
     noteBroadcastError("Rejoignez un salon vocal avant de diffuser");
-    return null;
+    return false;
   }
   let stream: MediaStream;
   shareFailureKind = null;
@@ -7502,22 +7526,41 @@ export async function beginBroadcast(
   } catch (failure) {
     shareFailureKind = failure instanceof Error && "kind" in failure && typeof failure.kind === "string" ? failure.kind : null;
     noteBroadcastError(shareFailure(failure));
-    return null;
+    return false;
   }
+  const kept = (): boolean => epoch === voiceEpoch && stream.getVideoTracks()[0]?.readyState !== "ended";
+  const flags = (live: boolean): api.VoiceStreamPatch => (source === "screen" ? { self_stream: live } : { self_video: live });
+  let asked = false;
+  opening.add(stream);
   try {
-    await api.setVoiceStream(source === "screen" ? { self_stream: true } : { self_video: true });
+    if (kept()) {
+      asked = true;
+      await api.setVoiceStream(flags(true));
+    }
+    if (kept()) {
+      clearBroadcastError();
+      await publishCapture(media, source, stream, profile);
+    }
+    if (kept()) {
+      adopt(stream);
+      return true;
+    }
   } catch (failure) {
     media.stopStream(stream);
     noteBroadcastError(shareFailure(failure));
-    return null;
+    return false;
+  } finally {
+    opening.delete(stream);
   }
-  clearBroadcastError();
-  const track = stream.getVideoTracks()[0] ?? null;
-  const connection = voiceConnection;
-  if (connection !== null && track !== null) {
-    await media.publishVideo(connection, source, track, profile).catch(() => false);
+  media.stopStream(stream);
+  if (voiceTarget !== null || shareFailures.holding()) {
+    noteBroadcastError(epoch === voiceEpoch ? CAPTURE_ENDED : SEAT_CHANGED);
   }
-  return stream;
+  if (asked && voiceTarget !== null) {
+    await publishCapture(media, source, null, profile);
+    await api.setVoiceStream(flags(false)).catch(() => undefined);
+  }
+  return false;
 }
 
 let broadcastError: string | null = null;
@@ -7608,14 +7651,18 @@ export async function startCamera(): Promise<boolean> {
     return true;
   }
   const cameraId = get(app).audio.cameraId;
-  const stream = await beginBroadcast(
+  cameraStart ??= beginBroadcast(
     "camera",
     (media) => media.captureCamera(cameraId).then(decorateCamera),
     "720p30",
-  );
-  if (stream === null) {
-    return false;
-  }
+    adoptCamera,
+  ).finally(() => {
+    cameraStart = null;
+  });
+  return cameraStart;
+}
+
+function adoptCamera(stream: MediaStream): void {
   cameraCapture = stream;
   for (const track of stream.getVideoTracks()) {
     track.addEventListener("ended", () => void endCamera(true), { once: true });
@@ -7625,7 +7672,6 @@ export async function startCamera(): Promise<boolean> {
     cameraOn: true,
     localVideo: { ...state.localVideo, camera: stream },
   }));
-  return true;
 }
 
 export async function endCamera(notify: boolean): Promise<void> {

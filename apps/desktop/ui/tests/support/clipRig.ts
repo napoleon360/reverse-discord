@@ -23,7 +23,9 @@ const WEBRTC = script(
 const CAPTURE = script("export const startNativeShare = (choice, source, onended) => globalThis.rcordRig.capture(choice, source, onended); export const audioIssueText = String;");
 
 const STORE = (real: string): string =>
-  script(`export * from ${JSON.stringify(real)}; export const beginBroadcast = (source, capture) => globalThis.rcordRig.broadcast(source, capture);`);
+  script(
+    `export * from ${JSON.stringify(real)}; export const beginBroadcast = async (source, capture, profile, adopt) => { const stream = await globalThis.rcordRig.broadcast(source, capture); if (stream !== null) { adopt(stream); } return stream !== null; };`,
+  );
 
 type Agreements = { voices: string[]; shares: string[]; channelId?: string; nonce?: string };
 

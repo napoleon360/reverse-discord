@@ -299,7 +299,7 @@ async function shareFromBrowser(profile: ShareProfile, options: ScreenShareOptio
     rememberShareChoice(profile, withAudio);
   }
   let notice: string | null = null;
-  const stream = await beginBroadcast(
+  return beginBroadcast(
     "screen",
     async (media) => {
       const captured = await media.captureScreen(profile, withAudio, options.fps, {
@@ -316,23 +316,20 @@ async function shareFromBrowser(profile: ShareProfile, options: ScreenShareOptio
       return captured;
     },
     profile,
+    (stream) => {
+      for (const track of stream.getVideoTracks()) {
+        track.addEventListener("ended", () => void endScreenShare(true), { once: true });
+      }
+      adoptScreenStream(stream, null, notice);
+    },
   );
-  if (stream === null) {
-    return false;
-  }
-  setScreenCapture(stream);
-  for (const track of stream.getVideoTracks()) {
-    track.addEventListener("ended", () => void endScreenShare(true), { once: true });
-  }
-  await adoptScreenStream(stream, notice);
-  return true;
 }
 
 async function shareFromDesktop(choice: ShareChoice, source: SourceRef): Promise<boolean> {
   app.update((state) => ({ ...state, shareProfile: choice.profile }));
   rememberShareChoice(choice.profile, choice.audio);
   const opened: { share: NativeShare | null; notice: string | null } = { share: null, notice: null };
-  const stream = await beginBroadcast(
+  const started = await beginBroadcast(
     "screen",
     async () => {
       const module = await import("./desktopCapture");
@@ -343,26 +340,21 @@ async function shareFromDesktop(choice: ShareChoice, source: SourceRef): Promise
       return share.stream;
     },
     choice.profile,
+    (stream) => adoptScreenStream(stream, opened.share, opened.notice),
   );
-  if (stream === null) {
+  if (!started) {
     await opened.share?.stop();
-    return false;
   }
-  setNativeShare(opened.share);
-  setScreenCapture(stream);
-  await adoptScreenStream(stream, opened.notice);
-  return true;
+  return started;
 }
 
-async function adoptScreenStream(stream: MediaStream, notice: string | null): Promise<void> {
-  const sound = stream.getAudioTracks()[0] ?? null;
-  if (sound !== null && voiceConnection !== null && rtc !== null) {
-    await rtc.publishScreenAudio(voiceConnection, sound).catch(() => false);
-  }
+function adoptScreenStream(stream: MediaStream, share: NativeShare | null, notice: string | null): void {
+  setNativeShare(share);
+  setScreenCapture(stream);
   app.update((state) => ({
     ...state,
     screenSharing: true,
-    screenAudio: sound !== null,
+    screenAudio: stream.getAudioTracks().length > 0,
     shareAudioNotice: notice,
     localVideo: { ...state.localVideo, screen: stream },
   }));
