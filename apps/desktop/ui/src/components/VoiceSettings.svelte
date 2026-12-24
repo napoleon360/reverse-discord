@@ -28,6 +28,7 @@
   import { changeShareProfile } from "../lib/sharedActions";
   import { testMicrophone } from "../lib/accountActions";
   import { SHARE_PROFILES } from "../lib/shareProfile";
+  import { captureSlot } from "../lib/captureSlot";
   import { captureCamera, listCameras, profileFrameRate, stopStream } from "../lib/webrtc";
   import type { AudioDevice, MicrophoneTest, ShareProfile } from "../lib/webrtc";
   import AudioDevices from "./AudioDevices.svelte";
@@ -87,6 +88,7 @@
   let backdropIssue = $state<string | null>(null);
   let personalBackdrop = $state<string | null>(null);
   let meterEpoch = 0;
+  const camera = captureSlot(stopStream);
   const localNoise = workletSupported();
 
   const ui = $derived($app.settings.ui);
@@ -323,8 +325,21 @@
   }
 
   function stopPreview(): void {
-    stopStream(preview);
+    camera.close();
     preview = null;
+  }
+
+  async function captureDecorated(): Promise<MediaStream> {
+    const raw = await captureCamera($app.audio.cameraId);
+    const wanted = $app.audio.cameraEffect;
+    try {
+      const shown = wanted === "none" ? raw : await (await import("../lib/cameraEffects")).decorate(raw, $app.audio);
+      previewEffect = wanted;
+      return shown;
+    } catch (failure) {
+      stopStream(raw);
+      throw failure;
+    }
   }
 
   async function startPreview(): Promise<void> {
@@ -335,10 +350,7 @@
     previewError = null;
     stopPreview();
     try {
-      const raw = await captureCamera($app.audio.cameraId);
-      const wanted = $app.audio.cameraEffect;
-      preview = wanted === "none" ? raw : await (await import("../lib/cameraEffects")).decorate(raw, $app.audio);
-      previewEffect = wanted;
+      preview = await camera.open(captureDecorated);
       cameras = await listCameras();
     } catch {
       previewError = "La caméra n'a pas pu être ouverte : vérifiez qu'elle est branchée et autorisée.";

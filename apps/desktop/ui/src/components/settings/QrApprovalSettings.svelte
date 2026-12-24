@@ -2,6 +2,7 @@
   import { onDestroy, tick } from "svelte";
   import { qrApprove, qrCancel, qrScan } from "../../lib/accountApi";
   import type { QrScan } from "../../lib/accountApi";
+  import { captureSlot } from "../../lib/captureSlot";
   import { formatDate } from "../../lib/format";
   import { describe } from "../../lib/store";
   import Icon from "../Icon.svelte";
@@ -20,7 +21,7 @@
   let clock = $state(Math.floor(Date.now() / 1000));
   let scanning = $state(false);
   let video = $state<HTMLVideoElement | null>(null);
-  let stream: MediaStream | null = null;
+  const camera = captureSlot((stream) => stream.getTracks().forEach((track) => track.stop()));
   let scanTimer: ReturnType<typeof setInterval> | null = null;
   let ticker: ReturnType<typeof setInterval> | null = null;
 
@@ -123,8 +124,7 @@
       clearInterval(scanTimer);
       scanTimer = null;
     }
-    stream?.getTracks().forEach((track) => track.stop());
-    stream = null;
+    camera.close();
     scanning = false;
   }
 
@@ -134,15 +134,24 @@
     }
     error = null;
     notice = null;
+    let stream: MediaStream | null;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+      stream = await camera.open(() =>
+        navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false }),
+      );
     } catch {
       error = "Caméra indisponible : autorisez l'accès ou collez le contenu du QR Code.";
+      return;
+    }
+    if (stream === null) {
       return;
     }
     scanning = true;
     const detector = new detectorClass({ formats: ["qr_code"] });
     await tick();
+    if (!scanning) {
+      return;
+    }
     if (video !== null) {
       video.srcObject = stream;
       void video.play().catch(() => undefined);

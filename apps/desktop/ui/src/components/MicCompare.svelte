@@ -3,6 +3,7 @@
   import { COMPARE_SECONDS, describeReduction, filterOffline, floorReduction, playSample, recordRaw } from "../lib/micCompare";
   import type { CompareSample, ComparePlayback } from "../lib/micCompare";
   import type { LocalEngine } from "../lib/noiseSuppression";
+  import { captureSlot } from "../lib/captureSlot";
   import { openUnfilteredMicrophone, stopStream } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
 
@@ -21,6 +22,7 @@
   let playback: ComparePlayback | null = null;
   let countdown: ReturnType<typeof setInterval> | null = null;
   let epoch = 0;
+  const microphone = captureSlot(stopStream);
 
   const engineLabel = $derived(engine === "rnnoise" ? "l'IA locale (RNNoise)" : "le filtre avancé");
 
@@ -44,7 +46,10 @@
     failure = null;
     summary = null;
     sample = null;
-    const stream = await openUnfilteredMicrophone(deviceId);
+    const stream = await microphone.open(() => openUnfilteredMicrophone(deviceId));
+    if (mine !== epoch) {
+      return;
+    }
     if (stream === null) {
       phase = "error";
       failure = "Le micro n'a pas pu être ouvert : vérifiez qu'il est branché et autorisé.";
@@ -55,7 +60,7 @@
     countdown = setInterval(() => (remaining = Math.max(0, remaining - 1)), 1000);
     try {
       const raw = await recordRaw(stream);
-      stopStream(stream);
+      microphone.close();
       stopCountdown();
       if (mine !== epoch) {
         return;
@@ -69,7 +74,7 @@
       summary = describeReduction(sample.floorDb);
       phase = "ready";
     } catch {
-      stopStream(stream);
+      microphone.close();
       stopCountdown();
       if (mine === epoch) {
         phase = "error";
@@ -102,6 +107,7 @@
 
   onDestroy(() => {
     epoch += 1;
+    microphone.close();
     stopCountdown();
     stopPlayback();
   });
