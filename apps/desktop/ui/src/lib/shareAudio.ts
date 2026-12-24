@@ -51,7 +51,7 @@ const ISSUES: Readonly<Record<ShareAudioIssue, string>> = {
     "Cette version de Windows ne sépare pas le son d'une application de celui des autres : il faut Windows 10 version 2004 ou plus récent. Le direct continue sans le son.",
   timeout: "Windows n'a pas ouvert la capture du son à temps. Le direct continue sans le son.",
   inseparable:
-    "rcord n'a pas pu séparer le son de l'appel de celui de cette source. Pour ne pas renvoyer les voix aux personnes qui regardent, le partage n'a pas de son. Le direct continue sans le son.",
+    "rcord n'a pas pu séparer le son de l'appel de celui de cette source : les personnes qui regardent entendraient les voix de l'appel. Le direct continue sans le son.",
   failed: "Le son de cette source n'a pas pu être capturé. Le direct continue sans le son.",
   playback: "Le son capturé n'a pas pu être préparé pour l'envoi. Le direct continue sans le son.",
 };
