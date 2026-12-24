@@ -527,6 +527,12 @@
       <span class="sr-only">Module indisponible hors ligne.</span>
     {/await}
   {/if}
+  {#if clipReady}
+    <p class="clip-live" data-testid="stage-clip-indicator">
+      <Icon name="clip" size={14} />
+      <span>Tampon de clips actif : {$clipStatus?.seconds ?? 0} dernières secondes, sur cet appareil</span>
+    </p>
+  {/if}
   <StageParticipants {channelId} />
   {#if call}
     <div class="call-controls">
@@ -587,6 +593,17 @@
   }
   .cinema-root[data-idle="true"] .screen {
     cursor: none;
+  }
+  .clip-live {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin: 0;
+    padding: 2px 12px 6px;
+    color: var(--rcord-stage-text);
+    font-size: var(--rcord-font-size-xs);
+    text-align: center;
   }
   .cinema-top {
     position: absolute;

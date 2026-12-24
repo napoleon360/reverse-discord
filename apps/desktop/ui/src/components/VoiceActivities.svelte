@@ -323,6 +323,9 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .item.on .status {
+    color: var(--rcord-text-normal);
+  }
   .status.live {
     color: var(--rcord-text-success);
     font-weight: 600;

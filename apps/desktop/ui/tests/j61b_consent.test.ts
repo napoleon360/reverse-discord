@@ -334,6 +334,35 @@ test("a whole screen that may show a camera or a refused stream pauses the clip 
   assert.ok(!marksOf(control.shelf.find(saved())?.video ?? []).has(150));
 });
 
+test("a whole screen never keeps the stream, the preview or the open clip of somebody else, even one who agrees", async () => {
+  watching();
+  await pass(4_000);
+  const theirs = saved();
+  const screen = stream(PICTURE, { surface: "monitor" });
+  const [entry] = get(app).watching;
+  seat(ALICE, { streaming: true });
+  change({ screenSharing: true, localVideo: { screen, camera: null }, watching: [] });
+  await pass(4_000);
+  assert.equal(get(state.clipStatus)?.pause, null);
+  let mark = 150;
+  for (const [show, hide] of [
+    [() => change({ watching: [entry] as never }), () => change({ watching: [] })],
+    [() => state.previewedStream.set(CAROL), () => state.previewedStream.set(null)],
+    [() => state.clipEditor.set(theirs), () => state.clipEditor.set(null)],
+  ]) {
+    screen.mark = mark;
+    show?.();
+    await pass(1_000);
+    assert.equal(get(state.clipStatus)?.pause, "others", String(mark));
+    screen.mark = PICTURE;
+    hide?.();
+    await pass(3_000);
+    assert.equal(get(state.clipStatus)?.pause, null, String(mark));
+    assert.deepEqual([...marksOf(control.shelf.find(saved())?.video ?? [])], [PICTURE], String(mark));
+    mark += 5;
+  }
+});
+
 test("a shared tab counts as apart only when the browser proves it is not rcord itself", async () => {
   let handle: object | null = { handle: "rcord" };
   const screen = stream(PICTURE, { sound: true, handle: () => handle });

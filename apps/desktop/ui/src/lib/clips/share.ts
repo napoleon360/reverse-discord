@@ -4,7 +4,7 @@ import type { Id } from "../api";
 import { forwardTargets } from "../chatActions";
 import { saveBlob } from "../download";
 import { app, dmTitle } from "../store";
-import { ClipRefused } from "./render";
+import { ClipRefused, insist } from "./render";
 import type { Permit } from "./render";
 
 export type ClipTarget = { kind: "channel" | "dm" | "secret"; id: Id; name: string; place: string | null };
@@ -177,12 +177,16 @@ export function shareClip(clip: ClipFile, target: ClipTarget, permit: Permit, on
   };
 }
 
-export async function chooseSaveSlot(name: string, native: boolean): Promise<SaveSlot | null> {
+export async function chooseSaveSlot(name: string, native: boolean, permit: Permit): Promise<SaveSlot | null> {
   const picker = (window as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
+  const direct: SaveSlot = {
+    write: async (blob) => {
+      insist(permit);
+      saveBlob(blob, name);
+    },
+  };
   if (!native || typeof picker !== "function") {
-    return {
-      write: async (blob) => saveBlob(blob, name),
-    };
+    return direct;
   }
   const gif = name.endsWith(".gif");
   try {
@@ -194,6 +198,7 @@ export async function chooseSaveSlot(name: string, native: boolean): Promise<Sav
       write: async (blob) => {
         const writable = await handle.createWritable();
         try {
+          insist(permit);
           await writable.write(blob);
           await writable.close();
         } catch (failure) {
@@ -206,6 +211,6 @@ export async function chooseSaveSlot(name: string, native: boolean): Promise<Sav
     if (failure instanceof Error && failure.name === "AbortError") {
       return null;
     }
-    return { write: async (blob) => saveBlob(blob, name) };
+    return direct;
   }
 }

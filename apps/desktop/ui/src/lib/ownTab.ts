@@ -11,8 +11,12 @@ export function markOwnTab(devices: object | undefined, origin: string): void {
   if (marked || typeof page?.setCaptureHandleConfig !== "function") {
     return;
   }
-  page.setCaptureHandleConfig({ handle: "rcord", exposeOrigin: false, permittedOrigins: [origin] });
-  marked = true;
+  try {
+    page.setCaptureHandleConfig({ handle: "rcord", exposeOrigin: false, permittedOrigins: [origin] });
+    marked = true;
+  } catch {
+    marked = false;
+  }
 }
 
 export function anotherSite(track: object): boolean {

@@ -151,6 +151,10 @@
       known = present;
       if (missing.length > 0 && !gone) {
         notice = "Un accord vient d'être retiré : le son concerné a été effacé de ce clip.";
+        bars = [];
+      }
+      if (gone) {
+        eraseThumbnails();
       }
       if (gone || blocked || wanted === "") {
         return;
@@ -159,6 +163,14 @@
       paintThumbnails();
     });
   });
+
+  function eraseThumbnails(): void {
+    bars = [];
+    for (const canvas of canvases) {
+      canvas.width = 0;
+    }
+    canvases = [];
+  }
 
   function paintThumbnails(): void {
     const draft = shelf.find(id);
@@ -295,15 +307,11 @@
     try {
       const permit = exportPermit();
       const name = clipFileName(title, card.takenAt, format);
-      const slot = await chooseSaveSlot(name, DESKTOP);
+      const slot = await chooseSaveSlot(name, DESKTOP, permit);
       if (slot === null) {
         return;
       }
       const rendered = await render(permit);
-      const blocked = permit();
-      if (blocked !== null) {
-        throw new Error(blocked);
-      }
       await slot.write(rendered.blob);
       notice = `« ${name} » a été enregistré sur cet appareil (${clock(rendered.durationMs)}).`;
     } catch (caught) {
@@ -350,6 +358,7 @@
       clearTimeout(timer);
     }
     dropPreview();
+    eraseThumbnails();
   });
 </script>
 

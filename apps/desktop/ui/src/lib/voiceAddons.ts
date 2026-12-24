@@ -59,8 +59,8 @@ function syncAddons(state: AppState): void {
 
 export function attachVoice(connection: VoiceConnection): void {
   current = connection;
-  markOwnTab(globalThis.navigator?.mediaDevices, globalThis.location?.origin ?? "");
   void import("./voiceMls").then((mls) => mls.startMls());
+  markOwnTab(globalThis.navigator?.mediaDevices, globalThis.location?.origin ?? "");
   const prefs = get(normalizePrefs);
   setNormalization(connection, prefs.all, prefs.users);
   if (wired) {

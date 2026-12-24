@@ -40,7 +40,7 @@
     if (status?.phase === "recording") {
       const whose = status.own ? "de votre partage" : `du partage de ${status.owner === null ? "ce participant" : name(status.owner)}`;
       return status.pause === "others"
-        ? "En pause : votre écran entier montre peut-être quelqu'un qui n'a pas donné son accord."
+        ? "En pause : votre écran entier montre peut-être la caméra ou le partage de quelqu'un d'autre."
         : `Les ${status.seconds} dernières secondes ${whose} sont gardées dans la mémoire de cet appareil.`;
     }
     if (status?.phase === "waiting") {

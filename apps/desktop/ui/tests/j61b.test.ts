@@ -28,7 +28,7 @@ registerHooks({
 const { DRAFTS_MAX, DraftShelf, draftBytes } = await import("../src/lib/clips/drafts.ts");
 const { FrameClock } = await import("../src/lib/clips/sound.ts");
 const { pictureOf } = await import("../src/lib/clips/codec.ts");
-const { clipFileName, clipMessage } = await import("../src/lib/clips/share.ts");
+const { chooseSaveSlot, clipFileName, clipMessage } = await import("../src/lib/clips/share.ts");
 
 const SECOND = 1_000;
 
@@ -438,4 +438,34 @@ test("the file name and the message carry only what was typed", () => {
     assert.equal(shownText(parseMessage(clipMessage(title, ""), PLAIN_CONTEXT).blocks), title, title);
   }
   assert.ok(clipMessage("x".repeat(500), "y".repeat(5_000)).length <= 100 + 4 + 1 + 500);
+});
+
+test("a clip whose agreement is withdrawn while the save dialog is open is never written", async () => {
+  const written: string[] = [];
+  let refusal: string | null = null;
+  const before = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      showSaveFilePicker: async () => ({
+        createWritable: async () => {
+          refusal = "Un accord vient d'être retiré.";
+          return { write: async () => void written.push("write"), close: async () => void written.push("close"), abort: async () => void written.push("abort") };
+        },
+      }),
+    },
+  });
+  try {
+    const slot = await chooseSaveSlot("clip.webm", true, () => refusal);
+    await assert.rejects(async () => slot?.write(new Blob(["x"])), /accord/);
+    assert.deepEqual(written, ["abort"]);
+    const direct = await chooseSaveSlot("clip.webm", false, () => refusal);
+    await assert.rejects(async () => direct?.write(new Blob(["x"])), /accord/);
+  } finally {
+    if (before === undefined) {
+      Reflect.deleteProperty(globalThis, "window");
+    } else {
+      Object.defineProperty(globalThis, "window", before);
+    }
+  }
 });

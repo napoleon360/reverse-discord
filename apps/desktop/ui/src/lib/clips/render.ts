@@ -26,7 +26,7 @@ export class ClipRefused extends Error {
   }
 }
 
-function insist(permit: Permit): void {
+export function insist(permit: Permit): void {
   const refusal = permit();
   if (refusal !== null) {
     throw new ClipRefused(refusal);

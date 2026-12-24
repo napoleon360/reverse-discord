@@ -31,3 +31,5 @@ export const clipStatus = writable<ClipStatus | null>(null);
 export const clipCards = writable<ClipCard[]>([]);
 
 export const clipEditor = writable<number | null>(null);
+
+export const previewedStream = writable<Id | null>(null);

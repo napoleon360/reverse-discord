@@ -3,7 +3,7 @@ import { loadActivity, onActivityPrefs } from "../activityPrefs";
 import type { ClipPrefs } from "../activityPrefs";
 import * as api from "../api";
 import type { Id } from "../api";
-import { clipCards, clipEditor, clipStatus } from "../clipState";
+import { clipCards, clipEditor, clipStatus, previewedStream } from "../clipState";
 import type { ClipStatus } from "../clipState";
 import type { HeardMedia } from "../handover";
 import { app, nativeShare } from "../store";
@@ -102,7 +102,12 @@ onActivityPrefs((next) => {
 
 export function currentView(): ClipView {
   const state = get(app);
-  return clipView(state, describeShare(state.localVideo.screen, nativeShare));
+  return clipView(state, describeShare(state.localVideo.screen, nativeShare), showsSomebodyElse());
+}
+
+function showsSomebodyElse(): boolean {
+  const opened = get(clipEditor);
+  return get(previewedStream) !== null || (opened !== null && shelf.find(opened)?.own === false);
 }
 
 function clean(view: ClipView, now: number): boolean {
@@ -244,6 +249,14 @@ function later(delay: number): void {
     recheck = null;
     syncClips(connection, get(app));
   }, delay);
+}
+
+for (const shown of [previewedStream, clipEditor]) {
+  shown.subscribe(() => {
+    if (account !== null) {
+      syncClips(connection, get(app));
+    }
+  });
 }
 
 function askServer(allowed: boolean): void {

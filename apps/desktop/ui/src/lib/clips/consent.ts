@@ -16,6 +16,7 @@ export type ClipView = {
   share: OwnShare | null;
   screens: readonly Id[];
   cameras: readonly Id[];
+  glimpse: boolean;
 };
 
 export type Standing = "allowed" | "waiting" | "refused";
@@ -28,6 +29,7 @@ export const NOWHERE: ClipView = {
   share: null,
   screens: [],
   cameras: [],
+  glimpse: false,
 };
 
 type ShareFacts = { source: { kind: string }; ticket: { audio: { mode: string } | null } } | null;
@@ -48,7 +50,7 @@ export function describeShare(screen: MediaStream | null, native: ShareFacts): O
   return { surface: tab ? "tab" : "open", soundApart: tab };
 }
 
-export function clipView(state: AppState, share: OwnShare | null): ClipView {
+export function clipView(state: AppState, share: OwnShare | null, glimpse = false): ClipView {
   const { voice } = state;
   const channelId = voice.channelId;
   const selfId = state.user?.id ?? null;
@@ -74,6 +76,7 @@ export function clipView(state: AppState, share: OwnShare | null): ClipView {
     share: state.screenSharing ? share : null,
     screens: watched.filter((entry) => entry.source === "screen").map((entry) => entry.userId),
     cameras: watched.filter((entry) => entry.source === "camera").map((entry) => entry.userId),
+    glimpse,
   };
 }
 
@@ -81,7 +84,7 @@ export function mayShowSomebodyElse(view: ClipView): boolean {
   if (view.share === null || view.share.surface !== "open") {
     return false;
   }
-  return view.cameras.length > 0 || view.screens.some((userId) => view.seats.get(userId)?.share !== true);
+  return view.glimpse || view.cameras.length > 0 || view.screens.length > 0;
 }
 
 export function offersOwnShare(view: ClipView, wanted: boolean): boolean {
