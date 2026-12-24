@@ -293,6 +293,8 @@ pub struct VoiceStateEvent {
     pub priority_speaking: bool,
     #[serde(default, skip_serializing_if = "crate::embed::is_false")]
     pub allow_voice_replay: bool,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub allow_stream_clips: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage_role: Option<crate::stage::StageRole>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -890,6 +892,17 @@ mod tests {
             allow_voice_replay: true,
             ..priority.clone()
         };
+        assert!(serde_json::to_value(&consenting)
+            .expect("replay json")
+            .get("allow_stream_clips")
+            .is_none());
+        let clippable = VoiceStateEvent {
+            allow_stream_clips: true,
+            ..priority.clone()
+        };
+        let clippable = serde_json::to_value(&clippable).expect("clips json");
+        assert_eq!(clippable["allow_stream_clips"], true);
+        assert!(clippable.get("allow_voice_replay").is_none());
         assert_eq!(
             serde_json::to_value(&consenting).expect("replay json")["allow_voice_replay"],
             true
@@ -913,6 +926,7 @@ mod tests {
         }))
         .expect("voice state without replay consent");
         assert!(!legacy_consent.allow_voice_replay);
+        assert!(!legacy_consent.allow_stream_clips);
         let update: VoiceStateUpdate = serde_json::from_value(json!({
             "guild_id": "1",
             "channel_id": "3",

@@ -49,6 +49,7 @@ pub struct VoiceState {
     pub occupied_since: u64,
     pub priority_speaking: bool,
     pub allow_voice_replay: bool,
+    pub allow_stream_clips: bool,
     pub stage_role: Option<StageRole>,
     pub request_to_speak_at: Option<u64>,
     pub bot: bool,
@@ -209,6 +210,7 @@ impl VoiceState {
             occupied_since: Some(self.occupied_since),
             priority_speaking: self.priority_speaking,
             allow_voice_replay: self.allow_voice_replay,
+            allow_stream_clips: self.allow_stream_clips,
             stage_role: self.stage_role,
             request_to_speak_at: self.request_to_speak_at,
             bot: self.bot,
@@ -231,6 +233,7 @@ impl VoiceState {
             occupied_since: None,
             priority_speaking: false,
             allow_voice_replay: false,
+            allow_stream_clips: false,
             stage_role: None,
             request_to_speak_at: None,
             bot: self.bot,
@@ -246,6 +249,7 @@ impl VoiceState {
             self_stream: self.self_stream,
             self_video: self.self_video,
             allow_voice_replay: self.allow_voice_replay,
+            allow_stream_clips: self.allow_stream_clips,
         }
     }
 }
@@ -1019,6 +1023,7 @@ impl VoiceRegistry {
             occupied_since,
             priority_speaking: false,
             allow_voice_replay: false,
+            allow_stream_clips: false,
             stage_role: rights.stage,
             request_to_speak_at: None,
             bot,
@@ -1676,6 +1681,21 @@ impl VoiceRegistry {
         Some(*state)
     }
 
+    pub fn set_stream_clips(
+        &self,
+        user_id: UserId,
+        channel_id: ChannelId,
+        allowed: bool,
+    ) -> Option<VoiceState> {
+        let mut table = self.table();
+        let state = table.state_at_mut(user_id, channel_id)?;
+        if state.channel_id != channel_id || state.allow_stream_clips == allowed {
+            return None;
+        }
+        state.allow_stream_clips = allowed;
+        Some(*state)
+    }
+
     pub fn set_priority(
         &self,
         user_id: UserId,
@@ -1722,6 +1742,7 @@ impl VoiceRegistry {
         state.self_video = false;
         state.priority_speaking = false;
         state.allow_voice_replay = false;
+        state.allow_stream_clips = false;
         state.stage_role = rights.stage;
         state.request_to_speak_at = None;
         state.confirm(rights);
@@ -2614,6 +2635,12 @@ pub async fn reconcile(state: &AppState, guild_id: GuildId) -> usize {
 
 pub fn apply_replay(state: &AppState, user_id: UserId, channel_id: ChannelId, allowed: bool) {
     if let Some(updated) = state.voice.set_replay(user_id, channel_id, allowed) {
+        announce(state, user_id, &updated);
+    }
+}
+
+pub fn apply_stream_clips(state: &AppState, user_id: UserId, channel_id: ChannelId, allowed: bool) {
+    if let Some(updated) = state.voice.set_stream_clips(user_id, channel_id, allowed) {
         announce(state, user_id, &updated);
     }
 }
@@ -3533,6 +3560,7 @@ mod tests {
             occupied_since: 1_700_000_000_000,
             priority_speaking: false,
             allow_voice_replay: false,
+            allow_stream_clips: false,
             stage_role: None,
             request_to_speak_at: None,
             bot: false,
@@ -4003,6 +4031,24 @@ mod tests {
         assert!(!registry.holds_any());
         assert_eq!(registry.take_released().len(), 1);
         assert_eq!(registry.take_vacated(), [(LOBBY, GUILD)]);
+    }
+
+    #[test]
+    fn a_kept_place_returns_without_its_replay_and_clip_consents() {
+        let registry = VoiceRegistry::default();
+        join(&registry, 1, LOBBY);
+        assert!(registry.set_replay(user(1), LOBBY, true).is_some());
+        let consenting = registry
+            .set_stream_clips(user(1), LOBBY, true)
+            .expect("a change");
+        assert!(consenting.allow_voice_replay && consenting.allow_stream_clips);
+        assert!(registry.set_stream_clips(user(1), LOBBY, true).is_none());
+        assert!(registry.set_stream_clips(user(1), STAGE, false).is_none());
+        registry.suspend_person(user(1));
+        assert!(registry.set_stream_clips(user(1), LOBBY, false).is_none());
+        join(&registry, 1, LOBBY);
+        let back = registry.get(user(1)).expect("a seat");
+        assert!(!back.allow_voice_replay && !back.allow_stream_clips);
     }
 
     #[test]

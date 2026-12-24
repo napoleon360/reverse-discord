@@ -108,6 +108,7 @@ pub enum KeybindAction {
     TogglePriority,
     Soundboard,
     ToggleCamera,
+    SaveClip,
 }
 
 fn enabled_by_default() -> bool {
