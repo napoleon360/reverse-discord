@@ -20,7 +20,7 @@ use self::sources::{CaptureSources, Source};
 use self::timing::{CaptureReport, Pacer, Waiter, LONGEST_WAIT};
 use self::wgc::{Apartment, WgcCapture};
 use super::lock;
-use crate::audio_issue::AudioIssue;
+use crate::audio_issue::{player_of_the_call, AudioIssue};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -119,9 +119,7 @@ fn source_size(source: &Source) -> Size {
 fn audio_scope(source: &Source, engine: Option<u32>) -> Result<AudioScope, AudioIssue> {
     match source {
         Source::Window { process, .. } => Ok(AudioScope::Process(*process)),
-        Source::Screen { .. } => engine
-            .map(AudioScope::AllButProcess)
-            .ok_or(AudioIssue::Inseparable),
+        Source::Screen { .. } => player_of_the_call(engine).map(AudioScope::AllButProcess),
     }
 }
 

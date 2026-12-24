@@ -56,6 +56,10 @@ pub fn classify(detail: &str) -> AudioIssue {
     }
 }
 
+pub fn player_of_the_call(engine: Option<u32>) -> Result<u32, AudioIssue> {
+    engine.ok_or(AudioIssue::Inseparable)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,6 +111,16 @@ mod tests {
         assert_eq!(classify("COM initialisation failed"), AudioIssue::Failed);
         assert_eq!(classify("0x8007"), AudioIssue::Failed);
         assert_eq!(classify("0xZZZZZZZZ"), AudioIssue::Failed);
+    }
+
+    #[test]
+    fn a_call_whose_player_is_unknown_cannot_be_left_out_of_the_sound() {
+        assert_eq!(player_of_the_call(Some(77)), Ok(77));
+        assert_eq!(player_of_the_call(None), Err(AudioIssue::Inseparable));
+        assert_eq!(
+            serde_json::to_string(&AudioIssue::Inseparable).expect("serialise"),
+            "\"inseparable\""
+        );
     }
 
     #[test]
