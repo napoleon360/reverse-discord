@@ -10,6 +10,7 @@ const BETWEEN_CHANGES: Duration = Duration::from_millis(100);
 const READINGS_PER_SEAT: u32 = 2;
 const STEPS_OF_A_READING: usize = 16;
 const BETWEEN_MARKS: Duration = Duration::from_millis(2);
+const MORE_LOAD: usize = 6;
 
 struct Slowed {
     scene: Scene,
@@ -46,6 +47,16 @@ impl Slowed {
                 voice_state::reconcile(&state, guild_id).await;
             }));
         }
+    }
+
+    async fn slower(&mut self) {
+        for _ in 0..MORE_LOAD {
+            let load = slowed(self.scene.state.db.rights.clone());
+            self.load.push(tokio::spawn(load));
+        }
+        let started = Instant::now();
+        voice_state::reconcile(&self.scene.state, self.scene.room.guild_id).await;
+        self.one_pass = started.elapsed();
     }
 
     fn seated(&self, id: Snowflake) -> bool {
@@ -96,6 +107,48 @@ async fn a_guild_that_keeps_changing_holds_back_neither_a_withdrawal_nor_a_retur
         "one pass {limit:?}, withdrawal elsewhere {withdrawn:?}, return {:?}",
         started.elapsed()
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_return_does_not_wait_for_every_late_reading_of_another_guild() {
+    let mut busy = Slowed::open().await;
+    let elsewhere = busy.scene.api.room(&busy.scene.guest, &[]).await;
+    let suspended = busy.scene.sits_in(elsewhere, CROWD).await;
+    busy.crowd.push(suspended);
+    busy.slower().await;
+    let limit = busy.one_pass / 2;
+    busy.scene.state.voice.doubt_guild(busy.scene.room.guild_id);
+    voice_rights::suspend_person(&busy.scene.state, suspended);
+    let started = Instant::now();
+    let invited = async || busy.scene.state.voice.held().is_empty();
+    assert!(within(limit, invited).await, "nobody was invited back");
+    println!("return in {:?}, limit {limit:?}", started.elapsed());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_late_reading_does_not_wait_for_the_seats_another_pass_is_reading() {
+    let mut busy = Slowed::open().await;
+    let elsewhere = busy.scene.api.room(&busy.scene.guest, &[]).await;
+    let mut others = Vec::new();
+    for number in 0..2 {
+        others.push(busy.scene.sits_in(elsewhere, CROWD + number).await);
+    }
+    busy.crowd.extend(&others);
+    let (denied, suspended) = (others[0], others[1]);
+    busy.slower().await;
+    let limit = busy.one_pass / 2;
+    voice_state::reconcile(&busy.scene.state, elsewhere.guild_id).await;
+    busy.changes(busy.scene.room.guild_id, CHANGES_AT_ONCE);
+    tokio::time::sleep(BETWEEN_CHANGES).await;
+    let (none, connect) = (Permissions::empty(), Permissions::CONNECT);
+    busy.scene
+        .set_quietly(elsewhere, denied, none, connect)
+        .await;
+    busy.scene.state.voice.doubt_guild(elsewhere.guild_id);
+    voice_rights::suspend_person(&busy.scene.state, suspended);
+    let started = Instant::now();
+    assert!(within(limit, async || !busy.seated(denied)).await);
+    println!("late reading in {:?}, limit {limit:?}", started.elapsed());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
