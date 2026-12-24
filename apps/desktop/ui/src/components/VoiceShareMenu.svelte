@@ -33,7 +33,7 @@
     allowClips &&
       $app.user !== null &&
       $app.voiceStates[$app.user.id]?.allowClips !== true &&
-      $app.watching.some((entry) => entry.source === "camera" || $app.voiceStates[entry.userId]?.allowClips !== true),
+      $app.watching.some((entry) => entry.stream !== null),
   );
   const videoReady = $derived($app.voice.videoReady);
   const singleLayer = $derived(relayedBroadcast($app.voice));
@@ -158,7 +158,7 @@
     <RcordSwitch
       label="Autoriser les clips de mon partage"
       hint={clipsHeld
-        ? "En attente : votre écran entier montre une caméra ou un partage dont l'auteur n'a pas donné son accord."
+        ? "En attente : votre écran entier montre peut-être la caméra ou le partage de quelqu'un d'autre."
         : "Les personnes qui regardent peuvent garder un extrait de ce partage. Vous pouvez retirer cet accord à tout moment."}
       checked={allowClips}
       testid="share-allow-clips"
