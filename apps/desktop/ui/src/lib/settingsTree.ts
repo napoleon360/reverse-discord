@@ -389,7 +389,14 @@ export const SETTINGS_TREE: readonly TreeEntry[] = [
     group: "activity",
     icon: "waveform",
     label: { fr: "Clips & Replay vocal", en: "Clips & voice replay" },
-    options: [{ label: "Durée des clips" }, { label: "Qualité" }, { label: "Replay vocal" }],
+    options: [
+      { label: "Durée des clips" },
+      { label: "Qualité" },
+      { label: "Autoriser les clips de mon partage" },
+      { label: "Auto-Clips" },
+      { label: "Clips récents" },
+      { label: "Replay vocal" },
+    ],
   },
   {
     id: "developer",

@@ -9,6 +9,7 @@ export const LOCAL_LABELS: Readonly<Record<LocalAction, string>> = {
   "toggle-deafen": "Activer ou couper la sourdine",
   "toggle-priority": "Activer ou couper la voix prioritaire",
   "save-replay": "Sauvegarder les 30 dernières secondes du Replay vocal",
+  "save-clip": "Enregistrer un clip vidéo",
 };
 
 export const GLOBAL_LABELS: Readonly<Record<GlobalAction, string>> = {

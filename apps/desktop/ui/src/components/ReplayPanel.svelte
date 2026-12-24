@@ -55,9 +55,15 @@
       <Icon name="close" size={14} />
     </button>
   </header>
+  {#if $replayPrefs.renew === true}
+    <p class="ui-alert warning" role="status" data-testid="replay-renew">
+      Cet accord couvre désormais aussi les clips vidéo, jusqu'à 60 secondes. Il a été remis à zéro : redonnez-le si vous
+      le souhaitez.
+    </p>
+  {/if}
   <RcordSwitch
     label="Activer le Replay dans ce salon"
-    hint="Tampon local de 30 secondes, seulement avec les voix des participants qui l'ont aussi activé."
+    hint="Tampon local de 30 secondes, et jusqu'à 60 secondes dans les clips vidéo, seulement avec les voix des participants qui l'ont aussi activé."
     checked={wanted}
     testid="replay-channel-toggle"
     onchange={(on) => setReplayPrefs({ channel: { id: channelId, wanted: on } })}

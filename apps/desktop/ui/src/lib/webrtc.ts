@@ -24,6 +24,8 @@ import {
   shouldRetryMinimal,
 } from "./shareAudio";
 import type { ShareSurface } from "./shareAudio";
+import { handoverSettled, newHandover, settleHandovers } from "./handover";
+import type { Handover, HeardMedia } from "./handover";
 import { whisperReaches } from "./whisper";
 import { scaledBitrate } from "./videoSaver";
 import { gradeQuality } from "./voiceQuality";
@@ -175,6 +177,7 @@ type VoicePeer = Playback & {
 type SfuSlot = Playback & {
   transceiver: RTCRtpTransceiver;
   userId: Id | null;
+  handover: Handover;
 };
 
 type ScreenOutlet = { transceiver: RTCRtpTransceiver };
@@ -192,6 +195,7 @@ type ByteSample = { bytes: number; at: number };
 type VideoSlot = {
   transceiver: RTCRtpTransceiver;
   stream: MediaStream;
+  handover: Handover;
   watch: Watch | null;
   sample: ByteSample | null;
 };
@@ -220,6 +224,7 @@ type SfuLink = {
   token: string | null;
   busy: boolean;
   dirty: boolean;
+  handovers: number;
   negotiate: (request: SfuRequest) => Promise<SfuAnswer>;
   onFailure: (failure: unknown) => void;
 };
@@ -443,6 +448,53 @@ export function remoteVoices(connection: VoiceConnection): Map<Id, MediaStream> 
     voices.set(connection.selfId, sent);
   }
   return voices;
+}
+
+function relayedFrom(connection: VoiceConnection, userId: Id): boolean {
+  return connection.report.transport === "relay" || connection.report.relayPeers.includes(userId);
+}
+
+export function heardVoices(connection: VoiceConnection): Map<Id, HeardMedia> {
+  const now = performance.now();
+  const voices = new Map<Id, HeardMedia>();
+  for (const [owner, stream] of remoteVoices(connection)) {
+    const slot = connection.sfu?.slots.find((candidate) => candidate.userId === owner);
+    const settled = owner === connection.selfId || slot === undefined || handoverSettled(slot.handover, now);
+    if (owner === connection.selfId || !relayedFrom(connection, owner)) {
+      voices.set(owner, { stream, settled });
+    }
+  }
+  for (const [owner, stream] of connection.relay?.tappedVoices() ?? []) {
+    if (relayedFrom(connection, owner)) {
+      voices.set(owner, { stream, settled: true });
+    }
+  }
+  return voices;
+}
+
+export function watchedScreen(connection: VoiceConnection, userId: Id): { video: HeardMedia | null; sound: HeardMedia | null } {
+  const viewing = connection.viewings.find((candidate) => watches(candidate, userId, "screen"));
+  if (viewing === undefined || connection.closed) {
+    return { video: null, sound: null };
+  }
+  const now = performance.now();
+  if (viewing.route === "relay") {
+    const video = connection.relay?.watched(userId, "screen") ?? null;
+    const sound = connection.relay?.tappedScreen(userId) ?? null;
+    return {
+      video: video === null ? null : { stream: video, settled: true },
+      sound: sound === null ? null : { stream: sound, settled: true },
+    };
+  }
+  const slot = connection.sfu?.videoSlots.find((candidate) => watches(candidate.watch, userId, "screen"));
+  const ear = connection.sfu?.ears.find((candidate) => candidate.userId === userId);
+  return {
+    video: slot === undefined ? null : { stream: slot.stream, settled: handoverSettled(slot.handover, now) },
+    sound:
+      ear === undefined || ear.stream === null
+        ? null
+        : { stream: ear.stream, settled: handoverSettled(ear.handover, now) },
+  };
 }
 
 function boostContext(voice: VoiceConnection): AudioContext | null {
@@ -939,7 +991,7 @@ function applyEar(voice: VoiceConnection, link: SfuLink, ear: SfuSlot): void {
 function earSlot(voice: VoiceConnection, link: SfuLink): SfuSlot {
   const transceiver = link.connection.addTransceiver("audio", { direction: "recvonly" });
   preferOpus(transceiver);
-  const ear: SfuSlot = { ...createPlayback(voice), transceiver, userId: null };
+  const ear: SfuSlot = { ...createPlayback(voice), transceiver, userId: null, handover: newHandover() };
   ear.audio.muted = true;
   link.ears.push(ear);
   return ear;
@@ -956,6 +1008,7 @@ function hearScreen(voice: VoiceConnection, link: SfuLink, userId: Id): boolean 
     added = true;
   }
   ear.userId = userId;
+  handOver(link, ear.handover);
   applyEar(voice, link, ear);
   return added;
 }
@@ -1021,6 +1074,7 @@ function videoSlot(link: SfuLink): VideoSlot {
   const slot: VideoSlot = {
     transceiver,
     stream: new MediaStream([transceiver.receiver.track]),
+    handover: newHandover(),
     watch: null,
     sample: null,
   };
@@ -1031,9 +1085,23 @@ function videoSlot(link: SfuLink): VideoSlot {
 function receiverSlot(voice: VoiceConnection, link: SfuLink): SfuSlot {
   const transceiver = link.connection.addTransceiver("audio", { direction: "recvonly" });
   preferOpus(transceiver);
-  const slot: SfuSlot = { ...createPlayback(voice), transceiver, userId: null };
+  const slot: SfuSlot = { ...createPlayback(voice), transceiver, userId: null, handover: newHandover() };
   link.slots.push(slot);
   return slot;
+}
+
+function handOver(link: SfuLink, handover: Handover): void {
+  link.handovers += 1;
+  handover.turn = link.handovers;
+  handover.settledAt = null;
+}
+
+function settleSlots(link: SfuLink, asked: number): void {
+  settleHandovers(
+    [...link.slots, ...link.ears, ...link.videoSlots].map((slot) => slot.handover),
+    asked,
+    performance.now(),
+  );
 }
 
 function reconcileSlots(voice: VoiceConnection, link: SfuLink): boolean {
@@ -1055,6 +1123,7 @@ function reconcileSlots(voice: VoiceConnection, link: SfuLink): boolean {
       added = true;
     }
     slot.userId = userId;
+    handOver(link, slot.handover);
     applyVolume(voice, userId, slot);
     if (link.probing) {
       silence(slot);
@@ -1065,10 +1134,12 @@ function reconcileSlots(voice: VoiceConnection, link: SfuLink): boolean {
 
 async function syncOnce(voice: VoiceConnection, link: SfuLink): Promise<void> {
   const added = reconcileSlots(voice, link) || link.renegotiate;
+  const asked = link.handovers;
   if (link.session !== null && !added) {
     const answer = await link.negotiate({ session: link.session, subscriptions: subscriptions(link) });
     link.session = answer.session;
     layerCapKbps = answer.limits.layer_kbps;
+    settleSlots(link, asked);
     for (const update of answer.codecs) {
       adoptOn(voice, link, update.source, update.codec);
     }
@@ -1106,6 +1177,7 @@ async function syncOnce(voice: VoiceConnection, link: SfuLink): Promise<void> {
     VOICE_SEND,
   );
   await link.connection.setRemoteDescription({ type: "answer", sdp: remote });
+  settleSlots(link, asked);
   await Promise.all([...link.outlets.map((outlet) => applyProfile(outlet)), applyScreenAudioBitrate(link)]);
 }
 
@@ -1187,6 +1259,7 @@ function buildLink(voice: VoiceConnection, token: string | null, probing: boolea
     token,
     busy: false,
     dirty: false,
+    handovers: 0,
     negotiate: options.negotiate,
     onFailure: options.onSfuFailure,
   };
@@ -1495,6 +1568,7 @@ function setRoute(voice: VoiceConnection, viewing: Viewing, route: VideoRoute | 
     }
     slot.sample = null;
     slot.watch = { userId: viewing.userId, source: viewing.source, quality: viewing.quality };
+    handOver(link, slot.handover);
     if (viewing.source === "screen" && hearScreen(voice, link, viewing.userId)) {
       link.renegotiate = true;
     }

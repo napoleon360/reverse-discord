@@ -84,7 +84,7 @@
   {/if}
   <RcordSwitch
     label="Replay des 30 dernières secondes"
-    hint="Tampon local, seulement avec les voix des participants qui l'ont aussi activé."
+    hint="Tampon local, aussi utilisé par les clips vidéo (60 secondes au plus), seulement avec les voix des participants qui l'ont aussi activé."
     checked={replay}
     testid="dock-replay"
     disabled={channelId === null}

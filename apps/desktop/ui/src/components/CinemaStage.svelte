@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import type { Id } from "../lib/api";
+  import { clipStatus } from "../lib/clipState";
   import { CINEMA_IDLE_MS, IdleTimer, pointerMoved, qualityBadge, streamTitle } from "../lib/cinema";
   import type { Point } from "../lib/cinema";
   import { displayName } from "../lib/format";
@@ -72,6 +73,14 @@
   );
   const screenAudio = $derived(focusedSource === "screen");
   const volume = $derived(focusedUser === null ? 100 : ($app.streamVolumes[focusedUser] ?? 100));
+  const clipReady = $derived($clipStatus?.phase === "recording" && $clipStatus.owner === focusedUser);
+  const clipLabel = $derived(
+    clipReady
+      ? `Enregistrer un clip des ${$clipStatus?.seconds ?? 0} dernières secondes`
+      : focusedUser !== null && $app.voiceStates[focusedUser]?.allowClips !== true
+        ? "Clips non autorisés par l'auteur de ce partage"
+        : "Aucun tampon de clips sur ce partage",
+  );
   const grid = $derived($stageLayout === "grid" && keys.length > 1);
   const chatId = $derived(!call && $app.voice.guildId !== null ? channelId : null);
 
@@ -83,6 +92,11 @@
     if (focusedUser !== null) {
       setStreamVolumeOf(focusedUser, percent);
     }
+  }
+
+  async function captureClip(): Promise<void> {
+    const clips = await import("../lib/clips/control");
+    clips.captureClip();
   }
 
   function toggleMute(): void {
@@ -420,6 +434,20 @@
           onchange={(value) => pickQuality(entry, value)}
         />
       </span>
+      {#if focusedSource === "screen" && focusedUser !== null && $clipStatus !== null}
+        <button
+          type="button"
+          class="cinema-button"
+          aria-label={clipLabel}
+          title={clipLabel}
+          data-testid="cinema-clip"
+          data-ready={clipReady}
+          disabled={!clipReady}
+          onclick={() => void captureClip()}
+        >
+          <Icon name="clip" size={18} />
+        </button>
+      {/if}
       {#if canPip}
         <button
           type="button"

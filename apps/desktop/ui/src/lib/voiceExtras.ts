@@ -1,7 +1,7 @@
 import { writable } from "svelte/store";
 import { NORMALIZE_KEY, readNormalizePrefs, toggleNormalized } from "./normalizePrefs";
 import type { NormalizePrefs } from "./normalizePrefs";
-import { REPLAY_PREFS_KEY, patchReplayPrefs, readReplayPrefs } from "./replayPrefs";
+import { REPLAY_PREFS_KEY, patchReplayPrefs, readReplayPrefs, writtenReplayPrefs } from "./replayPrefs";
 import type { ReplayPrefs } from "./replayPrefs";
 
 function stored(key: string): string | null {
@@ -27,7 +27,7 @@ export const normalizePrefs = writable<NormalizePrefs>(readNormalizePrefs(stored
 export function setReplayPrefs(patch: Parameters<typeof patchReplayPrefs>[1]): void {
   replayPrefs.update((current) => {
     const next = patchReplayPrefs(current, patch);
-    keep(REPLAY_PREFS_KEY, next);
+    keep(REPLAY_PREFS_KEY, writtenReplayPrefs(next));
     return next;
   });
 }

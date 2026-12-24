@@ -74,6 +74,20 @@ export class ReplayBuffer {
     return next;
   }
 
+  cut(source: string, start: number, length: number): Int16Array {
+    const out = new Int16Array(Math.max(0, length));
+    const track = this.tracks.get(source);
+    if (track === undefined) {
+      return out;
+    }
+    const from = Math.max(start, track.first, track.end - this.capacity);
+    const until = Math.min(start + length, track.end);
+    for (let frame = from; frame < until; frame += 1) {
+      out[frame - start] = track.data[frame % this.capacity] ?? 0;
+    }
+    return out;
+  }
+
   clear(): void {
     for (const source of [...this.tracks.keys()]) {
       this.purge(source);

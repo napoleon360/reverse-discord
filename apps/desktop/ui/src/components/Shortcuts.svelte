@@ -131,6 +131,11 @@
       void import("../lib/replayControl").then((loaded) => loaded.saveReplay("download"));
       return;
     }
+    if ($app.voice.connected && matchesCombo(event, binds["save-clip"])) {
+      event.preventDefault();
+      void import("../lib/clips/control").then((loaded) => loaded.captureClip());
+      return;
+    }
     if (
       event.key === "?" &&
       !command &&

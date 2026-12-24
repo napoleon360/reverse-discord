@@ -60,6 +60,7 @@ const PLACED = "the place of a card, read when it opens";
 
 const MEASURED: Record<string, string> = {
   "components/ChannelHeader.svelte": FOLLOWED,
+  "components/ClipTimeline.svelte": GESTURE,
   "components/DmConversation.svelte": FOLLOWED,
   "components/MediaGalleryView.svelte": GESTURE,
   "components/MessageList.svelte": FOLLOWED,

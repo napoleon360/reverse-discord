@@ -309,6 +309,9 @@ async function activate(user: Id, local: LocalKeys, readd = false): Promise<Vaul
       devices: deviceViews(ready.list, ready.device.id, undefined),
       error: null,
     });
+    if (changedDevice && displayed !== null) {
+      void decryptMessages(displayed.channel, displayed.messages);
+    }
     return "ready";
   } catch (failure) {
     if (failure instanceof DeviceRevokedError) {
@@ -1095,6 +1098,8 @@ function blockedDevice(userId: Id, deviceId: string, self: Id, name: string): st
     : `Un appareil de ${name} (empreinte ${deviceFingerprint(deviceId)}) n'a aucune pré-clé valide : demandez-lui d'ouvrir rcord sur cet appareil. Le message n'a pas été envoyé.`;
 }
 
+const LOST_FILE = "Un fichier chiffré n'est plus disponible sur cet appareil : retirez-le puis ajoutez-le de nouveau.";
+
 export async function sendSecretMessage(
   channel: DmChannel,
   content: string,
@@ -1106,9 +1111,8 @@ export async function sendSecretMessage(
   if ((text === "" && attachmentIds.length === 0) || peer === null) {
     return false;
   }
-  const missing = attachmentIds.find((id) => !sealedUploads.has(id));
-  if (missing !== undefined) {
-    return "Un fichier chiffré n'est plus disponible sur cet appareil : retirez-le puis ajoutez-le de nouveau.";
+  if (attachmentIds.some((id) => !sealedUploads.has(id))) {
+    return LOST_FILE;
   }
   const name = displayName(channel.recipients.find((user) => user.id === peer) ?? null, peer);
   let sealedSend: { engine: Engine; digest: string } | null = null;
@@ -1148,6 +1152,9 @@ export async function sendSecretMessage(
       const meta = sealedUploads.get(id);
       return meta === undefined ? [] : [{ id, ...meta }];
     });
+    if (files.length !== attachmentIds.length) {
+      return LOST_FILE;
+    }
     const outcome = await sealV3(engine, {
       dmId: channel.id,
       text,

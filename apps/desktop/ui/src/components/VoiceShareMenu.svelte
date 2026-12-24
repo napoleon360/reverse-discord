@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { loadActivity, onActivityPrefs, storeActivity } from "../lib/activityPrefs";
   import type { NativeShareStats } from "../lib/desktopCapture";
   import { screenPicker } from "../lib/panels";
   import { DESKTOP } from "../lib/platform";
@@ -11,6 +12,7 @@
   import type { LayerStats, ShareProfile } from "../lib/webrtc";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
+  import RcordSwitch from "./RcordSwitch.svelte";
 
   type Props = { blocker: string | null; onlaunch: () => void };
 
@@ -24,13 +26,27 @@
   let screenVideo = $state<HTMLVideoElement | undefined>(undefined);
   let cameraVideo = $state<HTMLVideoElement | undefined>(undefined);
   let restarting = $state(false);
+  let allowClips = $state(loadActivity().clips.allowMine);
 
   const sharing = $derived($app.screenSharing);
+  const clipsHeld = $derived(
+    allowClips &&
+      $app.user !== null &&
+      $app.voiceStates[$app.user.id]?.allowClips !== true &&
+      $app.watching.some((entry) => entry.source === "camera" || $app.voiceStates[entry.userId]?.allowClips !== true),
+  );
   const videoReady = $derived($app.voice.videoReady);
   const singleLayer = $derived(relayedBroadcast($app.voice));
   const sampling = $derived(sharing && videoReady);
   const screenStream = $derived($app.localVideo.screen);
   const cameraStream = $derived($app.localVideo.camera);
+
+  $effect(() => onActivityPrefs((next) => (allowClips = next.clips.allowMine)));
+
+  function allow(on: boolean): void {
+    const prefs = loadActivity();
+    allowClips = storeActivity({ ...prefs, clips: { ...prefs.clips, allowMine: on } }).clips.allowMine;
+  }
 
   function profileLabel(profile: ShareProfile): string {
     const height = profile.slice(0, profile.indexOf("p"));
@@ -139,6 +155,15 @@
 
 {#if sharing}
   <div class="share" data-testid="share-panel">
+    <RcordSwitch
+      label="Autoriser les clips de mon partage"
+      hint={clipsHeld
+        ? "En attente : votre écran entier montre une caméra ou un partage dont l'auteur n'a pas donné son accord."
+        : "Les personnes qui regardent peuvent garder un extrait de ce partage. Vous pouvez retirer cet accord à tout moment."}
+      checked={allowClips}
+      testid="share-allow-clips"
+      onchange={allow}
+    />
     {#if singleLayer}
       <p class="hint" data-testid="share-single-layer">{SINGLE_LAYER_HINT}</p>
     {/if}

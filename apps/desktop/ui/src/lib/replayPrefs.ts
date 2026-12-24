@@ -1,6 +1,7 @@
-export type ReplayPrefs = { enabled: boolean; channels: Record<string, boolean> };
+export type ReplayPrefs = { enabled: boolean; channels: Record<string, boolean>; renew?: true };
 
 export const REPLAY_PREFS_KEY = "rcord.replay";
+export const REPLAY_TERMS = 2;
 export const DEFAULT_REPLAY_PREFS: ReplayPrefs = { enabled: false, channels: {} };
 
 export function readReplayPrefs(stored: string | null): ReplayPrefs {
@@ -9,15 +10,23 @@ export function readReplayPrefs(stored: string | null): ReplayPrefs {
   }
   try {
     const raw = JSON.parse(stored) as Record<string, unknown>;
+    const current = raw.terms === REPLAY_TERMS;
     const channels: Record<string, boolean> = {};
+    let lapsed = raw.renew === true || (!current && raw.enabled === true);
     if (typeof raw.channels === "object" && raw.channels !== null && !Array.isArray(raw.channels)) {
       for (const [channelId, value] of Object.entries(raw.channels as Record<string, unknown>)) {
-        if (/^\d{1,20}$/.test(channelId) && typeof value === "boolean") {
+        if (!/^\d{1,20}$/.test(channelId) || typeof value !== "boolean") {
+          continue;
+        }
+        if (value && !current) {
+          lapsed = true;
+        } else {
           channels[channelId] = value;
         }
       }
     }
-    return { enabled: raw.enabled === true, channels };
+    const prefs: ReplayPrefs = { enabled: current && raw.enabled === true, channels };
+    return lapsed ? { ...prefs, renew: true } : prefs;
   } catch {
     return DEFAULT_REPLAY_PREFS;
   }
@@ -39,5 +48,11 @@ export function patchReplayPrefs(prefs: ReplayPrefs, patch: { enabled?: boolean;
       channels[patch.channel.id] = patch.channel.wanted;
     }
   }
-  return { enabled: patch.enabled ?? prefs.enabled, channels };
+  const next: ReplayPrefs = { enabled: patch.enabled ?? prefs.enabled, channels };
+  const answered = patch.enabled !== undefined || patch.channel?.wanted === true;
+  return prefs.renew === true && !answered ? { ...next, renew: true } : next;
+}
+
+export function writtenReplayPrefs(prefs: ReplayPrefs): Record<string, unknown> {
+  return { ...prefs, terms: REPLAY_TERMS };
 }

@@ -280,6 +280,7 @@ export type VoicePresence = {
   since: number | null;
   priority?: boolean;
   allowReplay?: boolean;
+  allowClips?: boolean;
   bot?: boolean;
 };
 
@@ -1787,6 +1788,7 @@ function readVoiceState(entry: unknown): { userId: Id; presence: VoicePresence |
     since: typeof since === "number" && Number.isFinite(since) && since > 0 ? since : null,
     priority: payload.priority_speaking === true,
     allowReplay: payload.allow_voice_replay === true,
+    allowClips: payload.allow_stream_clips === true,
     bot: payload.bot === true,
   };
   return { userId, presence };

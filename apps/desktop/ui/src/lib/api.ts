@@ -575,6 +575,7 @@ export type VoiceStreamPatch = {
   whisper_targets?: Id[];
   priority_speaking?: boolean;
   allow_voice_replay?: boolean;
+  allow_stream_clips?: boolean;
 };
 
 export type VoiceModeration = {

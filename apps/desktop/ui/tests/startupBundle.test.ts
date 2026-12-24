@@ -139,6 +139,17 @@ test("screens moved out of the startup chunk stay on demand", () => {
   }
 });
 
+test("everything that captures, cuts or sends a clip stays on demand, only the state it publishes starts with the application", () => {
+  const modules = readdirSync(at("lib/clips"), { encoding: "utf8" }).map((name) => `lib/clips/${name}`);
+  assert.ok(modules.length >= 12, modules.join(" "));
+  const screens = ["ClipTrimmerModal", "ClipTimeline", "ClipShare", "ClipList", "ClipPanel"].map((name) => `components/${name}.svelte`);
+  for (const path of [...modules, ...screens, "lib/ownTab.ts", "lib/voiceAddons.ts", "lib/voiceReplay.ts", "lib/webrtc.ts"]) {
+    assert.ok(existsSync(at(path)), path);
+    assert.ok(!reached.has(at(path)), `${path} est importé au démarrage par ${chain(reached, at(path))}`);
+  }
+  assert.deepEqual([...reached.keys()].filter((path) => staticImports(path).includes(at("lib/clipState.ts"))), [at("App.svelte")]);
+});
+
 test("what must work offline stays in the startup chunk", () => {
   for (const path of [
     "components/PendingMessages.svelte",

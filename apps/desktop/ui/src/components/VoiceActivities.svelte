@@ -6,6 +6,7 @@
   import { MANAGE_CHANNELS, MUTE_MEMBERS, grantsAny } from "../lib/permissions";
   import { loadStage, lowerHand, moveToAudience, promoteSpeaker, raiseHand, readStage } from "../lib/stageApi";
   import type { StageState } from "../lib/stageApi";
+  import { clipStatus } from "../lib/clipState";
   import { app, guildPermissions } from "../lib/store";
   import { openStage } from "../lib/stageActions";
   import { openWatch, watchPanelOpen } from "../lib/watchTogether";
@@ -22,10 +23,11 @@
   };
 
   const loadReplay = () => import("./ReplayPanel.svelte");
+  const loadClips = () => import("./ClipPanel.svelte");
 
   let { channelId, guildId, boardTitle, staged, replayHolders, watching, onlaunch }: Props = $props();
 
-  let view = $state<"menu" | "replay">("menu");
+  let view = $state<"menu" | "replay" | "clips">("menu");
   let stage = $state<StageState | null>(null);
   let busy = $state(false);
   let failure = $state<string | null>(null);
@@ -119,6 +121,12 @@
   {:catch}
     <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Replay indisponible hors ligne : reconnectez-vous puis réessayez.</p>
   {/await}
+{:else if view === "clips"}
+  {#await loadClips() then loaded}
+    <loaded.default onclose={() => (view = "menu")} onopen={onlaunch} />
+  {:catch}
+    <p class="ui-hint lazy-offline" role="status">Clips indisponibles hors ligne : reconnectez-vous puis réessayez.</p>
+  {/await}
 {:else}
   <ul class="items" aria-label="Activités du salon">
     <li>
@@ -165,10 +173,24 @@
       </button>
     </li>
     <li>
+      <button type="button" class="item" class:on={$clipStatus?.phase === "recording"} data-testid="clips-open" onclick={() => (view = "clips")}>
+        <span class="glyph replay"><Icon name="clip" size={18} /></span>
+        <span class="text">
+          <strong>Clips vidéo</strong>
+          {#if $clipStatus?.phase === "recording"}
+            <span class="status live" data-testid="clips-badge">Tampon actif : {$clipStatus.seconds} dernières secondes</span>
+          {:else}
+            <span class="status">Garder un moment fort d'un partage d'écran</span>
+          {/if}
+        </span>
+        <span class="chevron" aria-hidden="true"><Icon name="chevron-right" size={16} /></span>
+      </button>
+    </li>
+    <li>
       <button type="button" class="item" data-testid="replay-toggle" onclick={() => (view = "replay")}>
         <span class="glyph replay"><Icon name="replay" size={18} /></span>
         <span class="text">
-          <strong>Clip · Replay vocal 30 s</strong>
+          <strong>Replay vocal 30 s</strong>
           {#if replayHolders > 0}
             <span class="status live" data-testid="replay-badge" data-holders={replayHolders}>
               Tampon actif chez {replayHolders} participant{replayHolders > 1 ? "s" : ""}

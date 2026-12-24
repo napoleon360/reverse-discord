@@ -36,6 +36,7 @@
       (presence) => presence.channelId === $app.voice.channelId && presence.allowReplay === true,
     ).length,
   );
+  const clipsAllowed = $derived(selfId !== null && $app.voiceStates[selfId]?.allowClips === true);
   const prints = $derived(
     samples
       .filter((sample) => sample.security !== null)
@@ -145,15 +146,19 @@
 </section>
 
 <section class="block" aria-labelledby="privacy-replay-title">
-  <h3 id="privacy-replay-title">Replay vocal</h3>
+  <h3 id="privacy-replay-title">Replay vocal et clips</h3>
   <p class="replay" data-testid="privacy-replay" data-allowed={replayAllowed}>
     <Icon name={replayAllowed ? "check" : "close"} size={14} />
-    <span>{replayAllowed ? "Vous autorisez l'enregistrement de votre voix dans le Replay" : "Vous n'autorisez pas le Replay de votre voix"}</span>
+    <span>{replayAllowed ? "Vous autorisez l'enregistrement de votre voix dans le Replay et les clips" : "Vous n'autorisez ni le Replay ni les clips de votre voix"}</span>
   </p>
   <p class="help">
     {replayHolders === 0
       ? "Personne dans ce salon n'autorise le Replay."
       : `${replayHolders} participant${replayHolders > 1 ? "s autorisent" : " autorise"} le Replay dans ce salon.`}
+  </p>
+  <p class="replay" data-testid="privacy-clips" data-allowed={clipsAllowed}>
+    <Icon name={clipsAllowed ? "check" : "close"} size={14} />
+    <span>{clipsAllowed ? "Vous autorisez les clips de votre partage d'écran" : "Vous n'autorisez pas les clips de votre partage d'écran"}</span>
   </p>
 </section>
 

@@ -2,6 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { derived } from "svelte/store";
   import type { Id } from "../lib/api";
+  import { clipStatus } from "../lib/clipState";
   import { onDispatch, screenPicker } from "../lib/panels";
   import { activityLauncher, channelActivities } from "../lib/activityState";
   import { openWatch, watchEvent, watchPanelOpen } from "../lib/watchTogether";
@@ -119,6 +120,10 @@
   );
   const activityRunning = $derived(voiceChannelId !== null && ($channelActivities[voiceChannelId]?.length ?? 0) > 0);
   const activitiesLit = $derived(watching || replayHolders > 0 || $watchPanelOpen || activityRunning);
+  const clipping = $derived(connected && $clipStatus?.phase === "recording");
+  const clipTitle = $derived(
+    `Tampon de clips actif (${$clipStatus?.seconds ?? 0} dernières secondes, sur cet appareil) : enregistrer un clip`,
+  );
   const rosterId = $derived(roster && connected ? voiceChannelId : null);
   const shown = $derived<OpenPopover | null>(
     active === "none" || (active !== "connection" && !connected) ? null : active,
@@ -210,6 +215,11 @@
     } else {
       openStage();
     }
+  }
+
+  async function captureClip(): Promise<void> {
+    const clips = await import("../lib/clips/control");
+    clips.captureClip();
   }
 
   function openActivities(): void {
@@ -394,6 +404,12 @@
         </button>
       {/if}
       {@render shareButton()}
+      {#if clipping}
+        <button type="button" class="icon-button live" title={clipTitle} data-testid="clip-indicator-compact" onclick={() => void captureClip()}>
+          <Icon name="clip" size={18} />
+          <span class="sr-only">{clipTitle}</span>
+        </button>
+      {/if}
       <button
         type="button"
         class="icon-button"
@@ -541,6 +557,19 @@
         {/if}
       </div>
       <div class="tools">
+        {#if clipping}
+          <button
+            type="button"
+            class="square clipping"
+            title={clipTitle}
+            data-testid="clip-indicator"
+            onclick={() => void captureClip()}
+          >
+            <Icon name="clip" size={18} />
+            <span class="badge rec" aria-hidden="true"></span>
+            <span class="sr-only">{clipTitle}</span>
+          </button>
+        {/if}
         <button
           type="button"
           class="square"
@@ -629,7 +658,7 @@
         type="button"
         class="tile"
         class:open={active === "activities"}
-        title="Activités : Watch Together, tableau blanc, replay"
+        title="Activités : Watch Together, tableau blanc, clips et replay"
         data-testid="voice-activities-toggle"
         data-lit={activitiesLit}
         aria-haspopup="dialog"
@@ -904,6 +933,9 @@
     background-color: var(--rcord-state-hover);
     color: var(--rcord-text-strong);
   }
+  .square.clipping {
+    color: var(--rcord-text-strong);
+  }
   .square.hangup:hover:not(:disabled) {
     background-color: var(--rcord-bg-danger-tint);
     color: var(--rcord-text-danger);
@@ -977,6 +1009,9 @@
     background-color: var(--rcord-status-online);
     box-shadow: 0 0 0 2px var(--rcord-surface-raised);
     pointer-events: none;
+  }
+  .badge.rec {
+    background-color: var(--rcord-status-dnd);
   }
   .badge.alert {
     background-color: var(--rcord-status-dnd);

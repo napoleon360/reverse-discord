@@ -125,6 +125,74 @@ test("messages wait when the account keys cannot be read at startup, then open a
   });
 });
 
+test("a conversation opened while the device is still being checked shows its messages without being reopened", async () => {
+  await scene(async ({ server, from, bob }) => {
+    const message = received(await from.send(bob.owner(), "arrivé avant l'ouverture"));
+    const back = await new SecretApp(server, "2002", "2001", bob.disk.copy()).open();
+    const early: Promise<void>[] = [];
+    back.trouble = (_, path) => {
+      if (path.includes("/e2ee-devices") && early.length === 0) {
+        early.push(back.secret.decryptMessages(back.channel, [message]));
+      }
+      return null;
+    };
+    assert.equal(await back.secret.provisionIdentity(), "ready");
+    assert.equal(early.length, 1);
+    await Promise.all(early);
+    await until(() => back.shown(message) === "arrivé avant l'ouverture");
+    assert.equal(back.shown(message), "arrivé avant l'ouverture");
+  });
+});
+
+class QuietUpload {
+  static sent = 0;
+  readonly upload: { onprogress: unknown } = { onprogress: null };
+  status = 0;
+  responseText = "";
+  onload: () => void = () => undefined;
+
+  open(): void {
+    this.status = 0;
+  }
+
+  setRequestHeader(): void {
+    this.status = 0;
+  }
+
+  send(): void {
+    QuietUpload.sent += 1;
+    this.status = 200;
+    this.responseText = JSON.stringify({ id: "7001", filename: "encrypted.bin", content_type: "application/octet-stream", size_bytes: 20, encrypted: true });
+    queueMicrotask(() => this.onload());
+  }
+}
+
+test("a file shared before the conversation was ever opened leaves with its key, or does not leave", async () => {
+  await scene(async ({ server, bob }) => {
+    Object.defineProperty(globalThis, "XMLHttpRequest", { configurable: true, value: QuietUpload });
+    const file = new File([new Uint8Array([1, 2, 3, 4])], "clip.webm", { type: "video/webm" });
+    const early = await new SecretApp(server, "2002", "2001", bob.disk.copy()).open();
+    const { attachment } = await early.secret.startSecretUpload(early.channel, file, () => undefined).done;
+    const refused = await early.secret.sendSecretMessage(early.channel, "", {}, [attachment?.id ?? ""]);
+    assert.match(String(refused), /n'est plus disponible sur cet appareil/);
+    assert.equal(early.delivered.length, 0, "no message goes without the key of its file");
+
+    const back = await new SecretApp(server, "2002", "2001", bob.disk.copy()).open();
+    const { shareClip } = await moduleOf<typeof import("../src/lib/clips/share.ts")>("clips/share", back.tab);
+    const target = { kind: "secret" as const, id: back.channel.id, name: "compte2001", place: null };
+    await shareClip({ blob: file, name: "clip.webm", title: "", comment: "" }, target, () => null, () => undefined).done;
+    assert.equal(back.delivered.length, 1);
+    assert.deepEqual(get(back.secret.secretFiles)[back.delivered[0]?.id ?? ""]?.map((entry) => [entry.id, entry.name, entry.type]), [["7001", "clip.webm", "video/webm"]]);
+
+    const locked = await new SecretApp(server, "2002", "2001", bob.disk.copy()).open();
+    locked.trouble = (_, path) => (path.includes("/e2ee-devices") ? 503 : null);
+    const sharing = await moduleOf<typeof import("../src/lib/clips/share.ts")>("clips/share", locked.tab);
+    const before = QuietUpload.sent;
+    await assert.rejects(sharing.shareClip({ blob: file, name: "clip.webm", title: "", comment: "" }, target, () => null, () => undefined).done, /ouvrez cette conversation secrète/);
+    assert.equal(QuietUpload.sent, before, "nothing is uploaded while the keys are not ready");
+  });
+});
+
 test("a device that could not be created yet does not judge the messages it receives", async () => {
   await scene(async ({ server, from, bob }) => {
     const message = received(await from.send(bob.owner(), "pour l'autre appareil"));

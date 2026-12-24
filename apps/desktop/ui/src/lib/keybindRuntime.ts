@@ -78,6 +78,9 @@ export function runKeybind(bind: CustomKeybind, pressed: boolean): void {
     case "toggle-camera":
       void (get(app).cameraOn ? endCamera(true) : startCamera());
       break;
+    case "save-clip":
+      void import("./clips/control").then((loaded) => loaded.captureClip());
+      break;
     case "soundboard":
       void playBound(bind.sound);
       break;

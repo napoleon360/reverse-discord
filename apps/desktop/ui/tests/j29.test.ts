@@ -4,6 +4,7 @@ import { AGC_DEFAULTS, SILENCE_DB, agcStep, dbToGain, rmsDb } from "../src/lib/a
 import { DEFAULT_NORMALIZE, normalizedFor, readNormalizePrefs, toggleNormalized } from "../src/lib/normalizePrefs.ts";
 import {
   DEFAULT_REPLAY_PREFS,
+  REPLAY_TERMS,
   patchReplayPrefs,
   readReplayPrefs,
   replayWanted,
@@ -137,7 +138,7 @@ test("replay consent defaults to off and follows channel overrides", () => {
   assert.deepEqual(readReplayPrefs("pas du json"), DEFAULT_REPLAY_PREFS);
   assert.equal(replayWanted(DEFAULT_REPLAY_PREFS, "10"), false);
   assert.equal(replayWanted({ enabled: true, channels: {} }, null), false);
-  const read = readReplayPrefs(JSON.stringify({ enabled: true, channels: { "10": false, "x": true, "11": "oui" } }));
+  const read = readReplayPrefs(JSON.stringify({ enabled: true, channels: { "10": false, "x": true, "11": "oui" }, terms: REPLAY_TERMS }));
   assert.deepEqual(read, { enabled: true, channels: { "10": false } });
   assert.equal(replayWanted(read, "10"), false);
   assert.equal(replayWanted(read, "12"), true);

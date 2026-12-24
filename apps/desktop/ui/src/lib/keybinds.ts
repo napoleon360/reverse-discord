@@ -8,7 +8,8 @@ export type LocalAction =
   | "toggle-mute"
   | "toggle-deafen"
   | "toggle-priority"
-  | "save-replay";
+  | "save-replay"
+  | "save-clip";
 export type GlobalAction = "toggle-mute" | "toggle-deafen";
 
 export type Combo = { ctrl: boolean; alt: boolean; shift: boolean; meta: boolean; key: string };
@@ -41,6 +42,7 @@ export const LOCAL_ACTIONS: readonly LocalAction[] = [
   "toggle-deafen",
   "toggle-priority",
   "save-replay",
+  "save-clip",
 ];
 export const GLOBAL_ACTIONS: readonly GlobalAction[] = ["toggle-mute", "toggle-deafen"];
 
@@ -54,6 +56,7 @@ export const DEFAULT_KEYBINDS: Keybinds = {
     "toggle-deafen": "Ctrl+Shift+D",
     "toggle-priority": "Ctrl+Shift+P",
     "save-replay": "Ctrl+Alt+R",
+    "save-clip": "Ctrl+Alt+C",
   },
   global: { "toggle-mute": "Ctrl+Shift+M", "toggle-deafen": null },
 };

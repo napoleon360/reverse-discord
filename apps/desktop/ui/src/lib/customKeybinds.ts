@@ -4,7 +4,8 @@ export type CustomAction =
   | "push-to-talk"
   | "toggle-priority"
   | "soundboard"
-  | "toggle-camera";
+  | "toggle-camera"
+  | "save-clip";
 
 export type CustomKeybind = {
   id: string;
@@ -47,6 +48,7 @@ export const CUSTOM_ACTIONS: readonly CustomAction[] = [
   "toggle-priority",
   "soundboard",
   "toggle-camera",
+  "save-clip",
 ];
 export const CUSTOM_LABELS: Readonly<Record<CustomAction, string>> = {
   "toggle-mute": "Couper / activer le micro",
@@ -55,6 +57,7 @@ export const CUSTOM_LABELS: Readonly<Record<CustomAction, string>> = {
   "toggle-priority": "Basculer la voix prioritaire",
   soundboard: "Déclencher un son du soundboard",
   "toggle-camera": "Couper / activer la caméra",
+  "save-clip": "Enregistrer un clip",
 };
 export const MOUSE_KEYS: readonly string[] = ["Mouse3", "Mouse4", "Mouse5"];
 export const MOUSE_LABELS: Readonly<Record<string, string>> = {

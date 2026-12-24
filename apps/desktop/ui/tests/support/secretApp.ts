@@ -32,6 +32,7 @@ export class SecretApp {
   readonly channel: DmChannel;
   readonly delivered: DmMessage[] = [];
   trouble: (method: string, path: string) => Trouble = () => null;
+  tab = "";
   secret!: Secret;
   store!: Store;
   panels!: Panels;
@@ -48,6 +49,7 @@ export class SecretApp {
   async open(): Promise<this> {
     apps += 1;
     const tab = `app-${apps}`;
+    this.tab = tab;
     installPage();
     this.front();
     const api = await moduleOf<Api>("api", tab);

@@ -22,7 +22,9 @@ type CaptureGraph = {
 
 type Voice = {
   decoder: AudioDecoder | null;
+  bus: GainNode;
   gain: GainNode;
+  tap: MediaStreamAudioDestinationNode | null;
   nextTime: number;
   sources: Set<AudioBufferSourceNode>;
 };
@@ -353,6 +355,22 @@ export class RelayPlayback {
     }
   }
 
+  taps(): Map<Id, MediaStream> {
+    const tapped = new Map<Id, MediaStream>();
+    const context = this.context;
+    if (context === null || this.closed) {
+      return tapped;
+    }
+    for (const [userId, voice] of this.voices) {
+      if (voice.tap === null) {
+        voice.tap = context.createMediaStreamDestination();
+        voice.bus.connect(voice.tap);
+      }
+      tapped.set(userId, voice.tap.stream);
+    }
+    return tapped;
+  }
+
   close(): void {
     this.closed = true;
     for (const voice of this.voices.values()) {
@@ -397,9 +415,11 @@ export class RelayPlayback {
     if (context === null) {
       return null;
     }
+    const bus = context.createGain();
     const gain = context.createGain();
+    bus.connect(gain);
     gain.connect(context.destination);
-    const voice: Voice = { decoder: null, gain, nextTime: 0, sources: new Set() };
+    const voice: Voice = { decoder: null, bus, gain, tap: null, nextTime: 0, sources: new Set() };
     this.applyGain(sender, voice);
     this.voices.set(sender, voice);
     return voice;
@@ -454,7 +474,7 @@ export class RelayPlayback {
     }
     const source = context.createBufferSource();
     source.buffer = buffer;
-    source.connect(voice.gain);
+    source.connect(voice.bus);
     source.onended = () => {
       voice.sources.delete(source);
       source.disconnect();
@@ -488,6 +508,10 @@ export class RelayPlayback {
     if (decoder !== null && decoder.state !== "closed") {
       decoder.close();
     }
+    voice.bus.disconnect();
     voice.gain.disconnect();
+    for (const track of voice.tap?.stream.getTracks() ?? []) {
+      track.stop();
+    }
   }
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Id, VideoSource } from "../lib/api";
+  import { clipStatus } from "../lib/clipState";
   import { accentColor, avatarPicture, compareIds, displayName, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
   import { app, dmTitle, endCamera, endScreenShare, findUser, hearsSpeech, inDmCall, selectChannel, streamKey } from "../lib/store";
@@ -297,6 +298,11 @@
             <span class="offer-text">
               <span class="offer-title"><strong>Vous</strong> partagez votre écran</span>
               <span class="offer-note"><span>L'aperçu est dans le dock vocal</span></span>
+              {#if $clipStatus?.phase === "recording" && $clipStatus.own}
+                <span class="offer-note" data-testid="stage-clip-indicator">
+                  <span>Tampon de clips actif : {$clipStatus.seconds} dernières secondes, sur cet appareil</span>
+                </span>
+              {/if}
             </span>
             <button type="button" class="button-quiet" onclick={() => void endScreenShare(true)}>Arrêter</button>
           </li>

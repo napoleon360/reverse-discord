@@ -1,7 +1,18 @@
 export type RegisteredGame = { id: string; name: string; executable: string | null; addedAt: number };
 
-export type ClipDuration = 15 | 30 | 60 | 120;
+export type ClipDuration = 30 | 45 | 60;
 export type ClipQuality = "720p30" | "1080p30" | "1080p60";
+export type MomentSensitivity = "low" | "medium" | "high";
+export type MomentPause = 30 | 60 | 120 | 300;
+
+export type ClipPrefs = {
+  enabled: boolean;
+  duration: ClipDuration;
+  quality: ClipQuality;
+  includeVoice: boolean;
+  allowMine: boolean;
+  auto: { enabled: boolean; sensitivity: MomentSensitivity; pause: MomentPause };
+};
 
 export type MediaFilter = "spotify" | "all";
 
@@ -24,14 +35,16 @@ export type ActivityPrefs = {
   mediaFilter: MediaFilter;
   session: SessionPrefs;
   games: RegisteredGame[];
-  clips: { enabled: boolean; duration: ClipDuration; quality: ClipQuality; includeVoice: boolean };
+  clips: ClipPrefs;
 };
 
 export const ACTIVITY_KEY = "rcord.activity";
 export const GAMES_MAX = 50;
 export const GAME_NAME_MAX = 64;
-export const CLIP_DURATIONS: readonly ClipDuration[] = [15, 30, 60, 120];
+export const CLIP_DURATIONS: readonly ClipDuration[] = [30, 45, 60];
 export const CLIP_QUALITIES: readonly ClipQuality[] = ["720p30", "1080p30", "1080p60"];
+export const MOMENT_SENSITIVITIES: readonly MomentSensitivity[] = ["low", "medium", "high"];
+export const MOMENT_PAUSES: readonly MomentPause[] = [30, 60, 120, 300];
 export const MEDIA_FILTERS: readonly MediaFilter[] = ["spotify", "all"];
 export const SESSION_VOLUME_DEFAULT = 40;
 
@@ -72,7 +85,14 @@ export const DEFAULT_ACTIVITY: ActivityPrefs = {
   mediaFilter: "spotify",
   session: DEFAULT_SESSION,
   games: [],
-  clips: { enabled: false, duration: 30, quality: "1080p30", includeVoice: true },
+  clips: {
+    enabled: false,
+    duration: 30,
+    quality: "720p30",
+    includeVoice: true,
+    allowMine: false,
+    auto: { enabled: false, sensitivity: "medium", pause: 60 },
+  },
 };
 
 function record(value: unknown): Record<string, unknown> {
@@ -134,6 +154,7 @@ function normalizeSession(value: unknown): SessionPrefs {
 export function normalizeActivity(value: unknown): ActivityPrefs {
   const raw = record(value);
   const clips = record(raw.clips);
+  const auto = record(clips.auto);
   const games: RegisteredGame[] = [];
   for (const entry of Array.isArray(raw.games) ? raw.games : []) {
     const game = readGame(entry);
@@ -151,9 +172,15 @@ export function normalizeActivity(value: unknown): ActivityPrefs {
     games,
     clips: {
       enabled: clips.enabled === true,
-      duration: pick(clips.duration, CLIP_DURATIONS, DEFAULT_ACTIVITY.clips.duration),
+      duration: clips.duration === 120 ? 60 : pick(clips.duration, CLIP_DURATIONS, DEFAULT_ACTIVITY.clips.duration),
       quality: pick(clips.quality, CLIP_QUALITIES, DEFAULT_ACTIVITY.clips.quality),
       includeVoice: clips.includeVoice !== false,
+      allowMine: clips.allowMine === true,
+      auto: {
+        enabled: auto.enabled === true,
+        sensitivity: pick(auto.sensitivity, MOMENT_SENSITIVITIES, DEFAULT_ACTIVITY.clips.auto.sensitivity),
+        pause: pick(auto.pause, MOMENT_PAUSES, DEFAULT_ACTIVITY.clips.auto.pause),
+      },
     },
   };
 }

@@ -3,8 +3,11 @@
     CLIP_DURATIONS,
     CLIP_QUALITIES,
     MEDIA_FILTERS,
+    MOMENT_PAUSES,
+    MOMENT_SENSITIVITIES,
     addGame,
     loadActivity,
+    onActivityPrefs,
     presetChoices,
     removeGame,
     storeActivity,
@@ -12,8 +15,11 @@
   import type {
     ActivityPrefs,
     ClipDuration,
+    ClipPrefs,
     ClipQuality,
     MediaFilter,
+    MomentPause,
+    MomentSensitivity,
     SessionPrefs,
   } from "../../lib/activityPrefs";
   import { activityLabel } from "../../lib/richPresence";
@@ -34,6 +40,21 @@
     all: "Tous les lecteurs médias",
   };
 
+  const SENSITIVITY_LABELS: Record<MomentSensitivity, string> = {
+    low: "Faible : seulement les grands éclats",
+    medium: "Moyenne",
+    high: "Élevée : dès deux voix ensemble",
+  };
+
+  const PAUSE_LABELS: Record<MomentPause, string> = {
+    30: "30 secondes",
+    60: "1 minute",
+    120: "2 minutes",
+    300: "5 minutes",
+  };
+
+  const loadClipList = () => import("../ClipList.svelte");
+
   let { part }: Props = $props();
 
   let prefs = $state<ActivityPrefs>(loadActivity());
@@ -51,6 +72,12 @@
 
   function update(next: ActivityPrefs): void {
     prefs = storeActivity(next);
+  }
+
+  $effect(() => onActivityPrefs((next) => (prefs = next)));
+
+  function clips(patch: Partial<ClipPrefs>): void {
+    update({ ...prefs, clips: { ...prefs.clips, ...patch } });
   }
 
   function session(patch: Partial<SessionPrefs>): void {
@@ -352,12 +379,13 @@
 {:else}
   <div class="pane" data-testid="settings-panel-clips">
     <fieldset class="ui-section first">
-      <legend>Clips</legend>
+      <legend>Clips vidéo</legend>
       <RcordSwitch
-        label="Préparer l'enregistrement de clips"
+        label="Activer les clips"
+        hint="Pendant un partage d'écran, les dernières secondes sont gardées dans la mémoire de cet appareil. Rien n'est envoyé tant que vous n'envoyez pas un clip vous-même, et tout est effacé à la déconnexion."
         checked={prefs.clips.enabled}
         testid="clips-enabled"
-        onchange={(on) => update({ ...prefs, clips: { ...prefs.clips, enabled: on } })}
+        onchange={(on) => clips({ enabled: on })}
       />
       <label class="ui-form-label">
         Durée d'un clip
@@ -367,9 +395,9 @@
           value={prefs.clips.duration}
           options={CLIP_DURATIONS.map((seconds) => ({
             value: seconds as ClipDuration,
-            label: seconds < 60 ? `${seconds} secondes` : `${seconds / 60} minute${seconds >= 120 ? "s" : ""}`,
+            label: `${seconds} secondes`,
           }))}
-          onchange={(value) => update({ ...prefs, clips: { ...prefs.clips, duration: value } })}
+          onchange={(value) => clips({ duration: value })}
         />
       </label>
       <label class="ui-form-label">
@@ -379,22 +407,76 @@
           disabled={!prefs.clips.enabled}
           value={prefs.clips.quality}
           options={CLIP_QUALITIES.map((quality) => ({ value: quality as ClipQuality, label: quality.replace("p", "p · ") + " i/s" }))}
-          onchange={(value) => update({ ...prefs, clips: { ...prefs.clips, quality: value } })}
+          onchange={(value) => clips({ quality: value })}
         />
       </label>
       <RcordSwitch
-        label="Inclure la voix du salon"
+        label="Inclure les voix du salon"
+        hint="Seulement les voix des personnes qui ont activé le Replay vocal, et seulement si vous l'avez activé aussi."
         checked={prefs.clips.includeVoice}
         disabled={!prefs.clips.enabled}
         testid="clips-voice"
-        onchange={(on) => update({ ...prefs, clips: { ...prefs.clips, includeVoice: on } })}
+        onchange={(on) => clips({ includeVoice: on })}
+      />
+      <RcordSwitch
+        label="Autoriser les clips de mon partage"
+        hint="Désactivé par défaut. Les personnes qui regardent votre partage d'écran pourront en garder un extrait. Si vous retirez cet accord, votre partage disparaît aussitôt de leurs tampons et de leurs clips pas encore envoyés."
+        checked={prefs.clips.allowMine}
+        testid="clips-allow-mine"
+        onchange={(on) => clips({ allowMine: on })}
       />
     </fieldset>
     <fieldset class="ui-section">
+      <legend>Auto-Clips</legend>
+      <RcordSwitch
+        label="Repérer les moments forts"
+        hint="Cet appareil écoute le volume des voix accordées (plusieurs voix ensemble, rires, éclats) et vous propose un clip. Aucune parole n'est transcrite ni envoyée."
+        checked={prefs.clips.auto.enabled}
+        disabled={!prefs.clips.enabled}
+        testid="clips-auto"
+        onchange={(on) => clips({ auto: { ...prefs.clips.auto, enabled: on } })}
+      />
+      <label class="ui-form-label">
+        Sensibilité
+        <RcordSelect
+          testid="clips-auto-sensitivity"
+          disabled={!prefs.clips.enabled || !prefs.clips.auto.enabled}
+          value={prefs.clips.auto.sensitivity}
+          options={MOMENT_SENSITIVITIES.map((value) => ({ value, label: SENSITIVITY_LABELS[value] }))}
+          onchange={(value) => clips({ auto: { ...prefs.clips.auto, sensitivity: value } })}
+        />
+      </label>
+      <label class="ui-form-label">
+        Délai minimal entre deux propositions
+        <RcordSelect
+          testid="clips-auto-pause"
+          disabled={!prefs.clips.enabled || !prefs.clips.auto.enabled}
+          value={prefs.clips.auto.pause}
+          options={MOMENT_PAUSES.map((value) => ({ value, label: PAUSE_LABELS[value] }))}
+          onchange={(value) => clips({ auto: { ...prefs.clips.auto, pause: value } })}
+        />
+      </label>
+    </fieldset>
+    <fieldset class="ui-section">
+      <legend>Clips récents</legend>
+      {#await loadClipList() then loaded}
+        <loaded.default />
+      {:catch}
+        <p class="ui-hint" role="status">Clips récents indisponibles hors ligne.</p>
+      {/await}
+      <p class="ui-hint">Les six derniers clips au plus restent ici, jusqu'à la fermeture de rcord ou à votre déconnexion. Quand vous quittez le vocal, les voix et les partages des autres en sont effacés : enregistrez ou envoyez-les avant.</p>
+    </fieldset>
+    <fieldset class="ui-section">
       <legend>Replay vocal (30 secondes)</legend>
+      {#if $replayPrefs.renew === true}
+        <p class="ui-alert warning" role="status" data-testid="replay-renew">
+          Cet accord couvre désormais aussi les clips vidéo, jusqu'à 60 secondes. Il a été remis à zéro : redonnez-le si vous
+          le souhaitez.
+        </p>
+      {/if}
       <RcordSwitch
         label="Activer le Replay vocal dans les salons"
-        hint="Désactivé par défaut. Une fois activé, vos paroles peuvent être gardées 30 secondes dans la mémoire des participants qui l'ont aussi activé, et vous gardez les leurs. Rien ne part vers le serveur tant que personne ne sauvegarde."
+        hint="Désactivé par défaut. Une fois activé, vos paroles peuvent être gardées dans la mémoire des participants qui l'ont aussi activé, 30 secondes pour le Replay et jusqu'à 60 secondes pour leurs clips vidéo, et vous gardez les leurs. Rien ne part vers le serveur tant que personne ne partage."
         checked={$replayPrefs.enabled}
         testid="replay-enabled"
         onchange={(on) => setReplayPrefs({ enabled: on })}
@@ -417,7 +499,7 @@
     </fieldset>
     <p class="ui-hint" data-testid="clips-status">
       Le badge « Replay actif » du dock vocal prévient tout le monde dès qu'un participant garde un tampon ; retirer son
-      accord efface aussitôt sa voix de tous les tampons. Les clips vidéo arrivent avec un prochain jalon.
+      accord efface aussitôt sa voix de tous les tampons et des clips pas encore envoyés.
     </p>
   </div>
 {/if}

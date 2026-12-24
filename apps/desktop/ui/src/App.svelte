@@ -52,6 +52,7 @@
     showInviteCard,
   } from "./lib/store";
   import { stageFocus, stageOffers, stageView, voiceJoining } from "./lib/voiceDock";
+  import { clipEditor } from "./lib/clipState";
   import { nativeDialog } from "./lib/nativeDialog";
   import { followOfficialBot, forgetOfficialBot } from "./lib/officialBot";
   import ChannelHeader from "./components/ChannelHeader.svelte";
@@ -167,6 +168,7 @@
       $contextMenu !== null ||
       ($app.user !== null && $app.settings.ui.onboarding_completed === false) ||
       $nativeDialog !== null ||
+      $clipEditor !== null ||
       $app.reportTarget !== null,
   );
   const landingShown = $derived($inviteLanding !== null && !inviteLogin);

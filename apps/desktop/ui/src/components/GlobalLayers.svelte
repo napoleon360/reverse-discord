@@ -19,6 +19,7 @@
   import { scheduledPanel } from "../lib/scheduledState";
   import { app, liveTransfers } from "../lib/store";
   import { closeProfile } from "../lib/lateActions";
+  import { clipEditor } from "../lib/clipState";
   import { nativeDialog } from "../lib/nativeDialog";
   import { closeTagCard, tagCard } from "../lib/tagCard";
   import Icon from "./StartIcon.svelte";
@@ -198,6 +199,18 @@
     <loaded.default />
   {:catch}
     <span class="sr-only">Module indisponible hors ligne.</span>
+  {/await}
+{/if}
+
+{#if $clipEditor !== null && !signedOut}
+  {#await import("./ClipTrimmerModal.svelte") then loaded}
+    {#if $clipEditor !== null}
+      {#key $clipEditor}
+        <loaded.default id={$clipEditor} onclose={() => clipEditor.set(null)} />
+      {/key}
+    {/if}
+  {:catch}
+    {@render loadFailure(() => clipEditor.set(null))}
   {/await}
 {/if}
 

@@ -55,6 +55,7 @@ export type NativeShareStats = { native: NativeCaptureReport | null; page: PageC
 
 export type NativeShare = {
   stream: MediaStream;
+  source: SourceRef;
   ticket: CaptureTicket;
   audioIssue: ShareAudioIssue | null;
   retarget: (choice: ShareChoice) => Promise<boolean>;
@@ -490,6 +491,7 @@ export async function startNativeShare(
   const audioIssue = !choice.audio || audio !== null ? null : ticket.audio === null ? (ticket.audioIssue ?? "failed") : "playback";
   return {
     stream: new MediaStream(tracks),
+    source,
     ticket,
     audioIssue,
     retarget: (next) =>

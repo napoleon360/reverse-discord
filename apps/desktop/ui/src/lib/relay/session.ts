@@ -260,6 +260,14 @@ export class RelaySession {
     this.syncWatch();
   }
 
+  tappedVoices(): Map<Id, MediaStream> {
+    return this.playback.taps();
+  }
+
+  tappedScreen(userId: Id): MediaStream | null {
+    return this.screenPlayback.taps().get(userId) ?? null;
+  }
+
   watched(userId: Id, source: VideoSource): MediaStream | null {
     return this.viewings.get(streamKey(userId, source))?.receiver.stream ?? null;
   }
