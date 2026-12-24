@@ -28,7 +28,7 @@ export const SHARE_REFUSALS: Readonly<Record<ShareRefusal, string>> = {
   screen:
     "Aucun clip de ce partage : l'écran entier peut montrer la caméra ou le partage de quelqu'un d'autre. Pour avoir un clip, partagez seulement la fenêtre de votre jeu ou de votre logiciel.",
   program:
-    "Aucun clip de ce partage : ce programme peut afficher des pages web, donc rcord, ou bien rcord n'a pas pu le vérifier. Pour avoir un clip, partagez la fenêtre d'un jeu ou d'un autre logiciel.",
+    "Aucun clip de ce partage : ce programme peut afficher des pages web ou une copie de l'écran, donc rcord, ou bien rcord n'a pas pu le vérifier. Pour avoir un clip, partagez la fenêtre d'un jeu ou d'un autre logiciel.",
   sound:
     "Aucun clip de ce partage : son son n'a pas pu être séparé de celui de l'appel. Pour avoir un clip, partagez de nouveau cette fenêtre sans le son.",
 };

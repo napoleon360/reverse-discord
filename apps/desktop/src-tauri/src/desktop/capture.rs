@@ -16,6 +16,7 @@ use self::audio::{AudioFormat, AudioScope};
 use self::frame::{fit, frame_len, video_header, Converter, Picture, Size};
 use self::gdi::{grab_screen, Canvas, WindowGrabber, WindowShot};
 use self::link::{Link, SlotMemory, CREDIT_WINDOW, SHARED_SLOTS};
+use self::programs::Programs;
 use self::sources::{CaptureSources, Source};
 use self::timing::{CaptureReport, Pacer, Waiter, LONGEST_WAIT};
 use self::wgc::{Apartment, WgcCapture};
@@ -117,9 +118,17 @@ fn source_size(source: &Source) -> Size {
     }
 }
 
-fn audio_scope(source: &Source, engine: Option<u32>) -> Result<AudioScope, AudioIssue> {
+fn audio_scope(
+    source: &Source,
+    engine: Option<u32>,
+    programs: &Programs,
+    own: u32,
+) -> Result<AudioScope, AudioIssue> {
     match source {
-        Source::Window { process, .. } => Ok(AudioScope::Process(*process)),
+        Source::Window { process, .. } if programs.unrelated(*process, own) => {
+            Ok(AudioScope::Process(*process))
+        }
+        Source::Window { .. } => Err(AudioIssue::Inseparable),
         Source::Screen { .. } => player_of_the_call(engine).map(AudioScope::AllButProcess),
     }
 }
@@ -139,7 +148,9 @@ fn hidden(source: &Source) -> bool {
 
 fn gone(source: &Source) -> bool {
     match source {
-        Source::Window { hwnd, .. } => !gdi::alive(*hwnd),
+        Source::Window { hwnd, process } => {
+            !gdi::alive(*hwnd) || sources::process_of(*hwnd) != *process
+        }
         Source::Screen { .. } => false,
     }
 }
@@ -443,6 +454,7 @@ fn shared_length(source: &Source, target: Target) -> usize {
 impl Session {
     pub fn start(request: CaptureRequest, provision: Option<Provision>) -> Result<Session, String> {
         let source = sources::resolve(&request.source_kind, &request.source_id)?;
+        let programs = Programs::now();
         let size = fit(source_size(&source), request.target.bounds);
         let endpoint = server::bind()?;
         let plan = provision
@@ -472,18 +484,19 @@ impl Session {
                 shared_slots: link.shared_slots() as u32,
                 audio: None,
                 audio_issue: None,
-                isolated: sources::isolated(&source),
+                isolated: sources::isolated(&source, &programs),
             },
         };
         if request.capture_audio {
-            let opened = match audio_scope(&source, request.engine) {
-                Ok(scope) => {
-                    let (worker, opened) = audio::spawn(scope, Arc::clone(&link), epoch)?;
-                    session.workers.push(worker);
-                    opened
-                }
-                Err(issue) => Err(issue),
-            };
+            let opened =
+                match audio_scope(&source, request.engine, &programs, sources::own_process()) {
+                    Ok(scope) => {
+                        let (worker, opened) = audio::spawn(scope, Arc::clone(&link), epoch)?;
+                        session.workers.push(worker);
+                        opened
+                    }
+                    Err(issue) => Err(issue),
+                };
             match opened {
                 Ok(format) => session.ticket.audio = Some(format),
                 Err(issue) => session.ticket.audio_issue = Some(issue),

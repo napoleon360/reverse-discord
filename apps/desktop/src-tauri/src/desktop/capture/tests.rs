@@ -8,7 +8,7 @@ use super::hdr::{
 use super::link::{
     Link, Outgoing, SlotMemory, AUDIO_BACKLOG, CREDIT_WINDOW, SHARED_SLOTS, SPARES_KEPT,
 };
-use super::programs::{plain_class, Programs};
+use super::programs::{plain_class, read_programs, Programs};
 use super::server::{
     self, admits, client_frames, frame_header, presented_token, random_token, same_secret,
     ClientFrame,
@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tungstenite::{Message, WebSocket};
+use windows::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION;
 
 const STOP_BUDGET: Duration = Duration::from_secs(3);
 
@@ -789,18 +790,68 @@ fn the_sound_of_a_screen_never_includes_the_engine_that_plays_the_call() {
     let screen = Source::Screen {
         area: Default::default(),
     };
-    let window = Source::Window {
-        hwnd: Default::default(),
-        process: 4242,
-    };
-    assert_eq!(
-        audio_scope(&screen, Some(77)),
-        Ok(AudioScope::AllButProcess(77))
-    );
-    assert_eq!(audio_scope(&screen, None), Err(AudioIssue::Inseparable));
-    for engine in [None, Some(77)] {
-        assert_eq!(audio_scope(&window, engine), Ok(AudioScope::Process(4242)));
+    for programs in [desk(&[]), Programs::default()] {
+        assert_eq!(
+            audio_scope(&screen, Some(77), &programs, 20),
+            Ok(AudioScope::AllButProcess(77))
+        );
+        assert_eq!(
+            audio_scope(&screen, None, &programs, 20),
+            Err(AudioIssue::Inseparable)
+        );
     }
+}
+
+#[test]
+fn the_sound_of_a_window_is_taken_only_from_a_program_known_to_have_no_link_with_rcord() {
+    let heard = |process: u32, programs: &Programs| {
+        let window = Source::Window {
+            hwnd: Default::default(),
+            process,
+        };
+        audio_scope(&window, Some(21), programs, 20)
+    };
+    let programs = desk(&[(9, 4, 1, "session.exe"), (40, 10, 8, "firefox.exe")]);
+    for process in [30, 40, 4] {
+        let linked = process == 4;
+        let expected = if linked {
+            Err(AudioIssue::Inseparable)
+        } else {
+            Ok(AudioScope::Process(process))
+        };
+        assert_eq!(heard(process, &programs), expected, "{process}");
+    }
+    for (why, process) in [
+        ("rcord", 20),
+        ("its engine", 21),
+        ("a child of its engine", 22),
+        ("started rcord", 10),
+        ("started what started rcord", 9),
+        ("gone", 99),
+    ] {
+        assert_eq!(
+            heard(process, &programs),
+            Err(AudioIssue::Inseparable),
+            "{why}"
+        );
+    }
+    assert_eq!(
+        heard(30, &Programs::default()),
+        Err(AudioIssue::Inseparable),
+        "nothing could be read"
+    );
+}
+
+#[test]
+fn a_window_taken_over_by_another_program_ends_the_capture() {
+    let hwnd = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow() };
+    let process = sources::process_of(hwnd);
+    assert!(!super::gone(&Source::Window { hwnd, process }));
+    let another = process + 1;
+    assert!(super::gone(&Source::Window {
+        hwnd,
+        process: another
+    }));
 }
 
 fn desk(others: &[(u32, u32, i64, &str)]) -> Programs {
@@ -833,6 +884,8 @@ fn only_a_program_without_any_link_to_rcord_or_a_web_engine_is_apart() {
         ),
         ("a browser", 40, vec![(40, 10, 8, "firefox.exe")]),
         ("another rcord", 40, vec![(40, 10, 8, "rcord.exe")]),
+        ("copies the screen", 40, vec![(40, 10, 8, "obs64.exe")]),
+        ("shows another computer", 40, vec![(40, 10, 8, "mstsc.exe")]),
         (
             "holds a web engine",
             40,
@@ -939,6 +992,69 @@ fn the_list_of_programs_is_read_from_the_system_with_their_parents_and_births() 
     let _ = child.wait();
     assert!(descends && !apart);
     assert!(!programs.apart(own, own));
+}
+
+const LISTED: usize = std::mem::size_of::<SYSTEM_PROCESS_INFORMATION>();
+const NAME_AT: usize = 2 * LISTED;
+const LISTING_WORDS: usize = NAME_AT / 8 + 8;
+
+fn listing(spoil: impl Fn(&mut [SYSTEM_PROCESS_INFORMATION], usize)) -> Vec<u64> {
+    let mut words = vec![0u64; LISTING_WORDS];
+    let base = words.as_mut_ptr() as usize;
+    let name: Vec<u16> = "Jeu.EXE".encode_utf16().collect();
+    unsafe {
+        std::ptr::copy_nonoverlapping(name.as_ptr(), (base + NAME_AT) as *mut u16, name.len());
+    }
+    let entries =
+        unsafe { std::slice::from_raw_parts_mut(base as *mut SYSTEM_PROCESS_INFORMATION, 2) };
+    entries[0].NextEntryOffset = LISTED as u32;
+    for (index, entry) in entries.iter_mut().enumerate() {
+        entry.UniqueProcessId.0 = (40 + index) as *mut std::ffi::c_void;
+        entry.ImageName.Buffer.0 = (base + NAME_AT) as *mut u16;
+        entry.ImageName.Length = (name.len() * 2) as u16;
+    }
+    spoil(entries, base);
+    words
+}
+
+#[test]
+fn a_list_of_programs_that_does_not_hold_together_is_refused_without_a_crash() {
+    let whole = read_programs(&listing(|_, _| ())).expect("a readable list");
+    assert_eq!(whole.len(), 2);
+    assert_eq!(whole[&41].name, "jeu.exe");
+    type Spoil = fn(&mut [SYSTEM_PROCESS_INFORMATION], usize);
+    let spoilt: [(&str, Spoil); 8] = [
+        ("next entry past the end", |entries, _| {
+            entries[1].NextEntryOffset = 1 << 20;
+        }),
+        ("next entry out of step", |entries, _| {
+            entries[0].NextEntryOffset = LISTED as u32 + 4;
+        }),
+        ("next entry cut by the end", |entries, _| {
+            entries[1].NextEntryOffset = 64;
+        }),
+        ("name before the list", |entries, base| {
+            entries[1].ImageName.Buffer.0 = (base - 64) as *mut u16;
+        }),
+        ("name longer than the list", |entries, _| {
+            entries[1].ImageName.Length = u16::MAX - 1;
+        }),
+        ("name at an odd address", |entries, base| {
+            entries[1].ImageName.Buffer.0 = (base + NAME_AT + 1) as *mut u16;
+        }),
+        ("name at the end of the memory", |entries, _| {
+            entries[1].ImageName.Buffer.0 = (usize::MAX - 1) as *mut u16;
+        }),
+        ("a process number too large", |entries, _| {
+            entries[1].UniqueProcessId.0 = (1usize << 40) as *mut std::ffi::c_void;
+        }),
+    ];
+    for (why, spoil) in spoilt {
+        assert_eq!(read_programs(&listing(spoil)), None, "{why}");
+    }
+    for words in 0..LISTED / 8 {
+        assert_eq!(read_programs(&vec![0; words]), None, "{words} words");
+    }
 }
 
 #[test]

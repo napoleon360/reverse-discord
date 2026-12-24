@@ -43,6 +43,29 @@ const WEB_PROGRAMS: [&str; 29] = [
     "epicwebhelper.exe",
 ];
 
+const SCREEN_PROGRAMS: [&str; 20] = [
+    "obs64.exe",
+    "obs32.exe",
+    "xsplit.core.exe",
+    "mstsc.exe",
+    "msrdc.exe",
+    "msra.exe",
+    "quickassist.exe",
+    "teamviewer.exe",
+    "anydesk.exe",
+    "rustdesk.exe",
+    "parsecd.exe",
+    "moonlight.exe",
+    "vncviewer.exe",
+    "tvnviewer.exe",
+    "magnify.exe",
+    "vmware.exe",
+    "vmplayer.exe",
+    "vmconnect.exe",
+    "virtualboxvm.exe",
+    "zoom.exe",
+];
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Program {
     pub parent: u32,
@@ -95,14 +118,15 @@ fn read_name(entry: &SYSTEM_PROCESS_INFORMATION, held: std::ops::Range<usize>) -
     if start == 0 {
         return Some(String::new());
     }
-    if start < held.start || start + units * size_of::<u16>() > held.end {
+    let end = start.checked_add(units * size_of::<u16>())?;
+    if !start.is_multiple_of(size_of::<u16>()) || start < held.start || end > held.end {
         return None;
     }
     let text = unsafe { std::slice::from_raw_parts(entry.ImageName.Buffer.0, units) };
     Some(String::from_utf16_lossy(text).to_lowercase())
 }
 
-fn read_programs(words: &[u64]) -> Option<HashMap<u32, Program>> {
+pub fn read_programs(words: &[u64]) -> Option<HashMap<u32, Program>> {
     let base = words.as_ptr() as usize;
     let held = base..base + std::mem::size_of_val(words);
     let mut found = HashMap::new();
@@ -186,6 +210,13 @@ impl Programs {
         self.ancestry(process).contains(&ancestor)
     }
 
+    pub fn unrelated(&self, process: u32, own: u32) -> bool {
+        self.0.contains_key(&process)
+            && self.0.contains_key(&own)
+            && !self.descends(process, own)
+            && !self.descends(own, process)
+    }
+
     fn sure_lineage(&self, process: u32) -> bool {
         let mut child: Option<&Program> = None;
         for ancestor in self.ancestry(process) {
@@ -204,13 +235,13 @@ impl Programs {
         let Some(program) = self.0.get(&process) else {
             return false;
         };
-        self.0.contains_key(&own)
+        self.unrelated(process, own)
             && !program.name.is_empty()
             && program.name != WINDOW_HOST
+            && !SCREEN_PROGRAMS.contains(&program.name.as_str())
             && self.sure_lineage(process)
-            && !self.descends(process, own)
             && !self.0.iter().any(|(other, facts)| {
-                (*other == own || shows_web_pages(&facts.name)) && self.descends(*other, process)
+                shows_web_pages(&facts.name) && self.descends(*other, process)
             })
     }
 }

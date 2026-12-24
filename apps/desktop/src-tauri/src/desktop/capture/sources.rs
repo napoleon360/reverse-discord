@@ -369,11 +369,11 @@ fn classes_within(hwnd: HWND) -> Vec<String> {
     handles.into_iter().map(class_name).collect()
 }
 
-pub fn isolated(source: &Source) -> bool {
+pub fn isolated(source: &Source, programs: &Programs) -> bool {
     match source {
         Source::Screen { .. } => false,
         Source::Window { hwnd, process } => {
-            Programs::now().apart(*process, own_process())
+            programs.apart(*process, own_process())
                 && classes_within(*hwnd)
                     .iter()
                     .all(|class_name| plain_class(class_name))
