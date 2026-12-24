@@ -111,6 +111,10 @@ async fn revoke_notice_session(
 ) -> AppResult<Json<SystemCardAction>> {
     let card = owned_login_card(&state, &user, message_id).await?;
     let revoked = sessions::revoke_by_id(&state.db.pool, user.id, card.session_id).await?;
+    if revoked {
+        super::account::announce_revocation(&state, user.id, Cut::Session(card.session_id));
+        info!(user_id = %user.id, session_id = %card.session_id, "session revoked from a login alert");
+    }
     repo::set_login_state(
         &state.db.pool,
         MessageId::from_u64(message_id),
@@ -119,10 +123,6 @@ async fn revoke_notice_session(
         AppState::now_secs() as i64,
     )
     .await?;
-    if revoked {
-        super::account::announce_revocation(&state, user.id, Cut::Session(card.session_id));
-        info!(user_id = %user.id, session_id = %card.session_id, "session revoked from a login alert");
-    }
     let signed_out = card.session_id == user.session_id;
     Ok(Json(settled(&state, &user, message_id, signed_out).await?))
 }

@@ -35,6 +35,7 @@ mod confirmations;
 mod outages;
 mod rights_matrix;
 mod suspension;
+mod withdrawals;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -1558,6 +1559,7 @@ async fn a_database_busy_with_a_large_write_or_a_backup_ends_no_seat_and_opens_n
         scene.session_of(&scene.guest).await.as_deref(),
         Some(peer.key())
     );
+    scene.state.db.rights.close().await;
     pool.close().await;
     drop(scene);
     let _ = std::fs::remove_dir_all(&root);

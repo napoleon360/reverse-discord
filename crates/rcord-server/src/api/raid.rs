@@ -162,6 +162,9 @@ async fn observe_join(state: &AppState, guild_id: GuildId, user_id: UserId) -> A
     if !rules::start_lockdown(pool, guild_id, &lockdown, at).await? {
         return Ok(());
     }
+    if lockdown.hold_newcomers {
+        crate::gateway::voice_state::reconcile(state, guild_id).await;
+    }
     Audit::system(guild_id, AuditActionType::AutomodRaidLockdown)
         .target(rule.id)
         .changes(serde_json::json!({

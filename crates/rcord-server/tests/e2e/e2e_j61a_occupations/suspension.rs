@@ -1,3 +1,4 @@
+use super::confirmations::Brake;
 use super::*;
 use crate::e2e_security::capture_logs;
 use rcord_proto::stage::StageRole;
@@ -8,6 +9,8 @@ const SHORT: Duration = Duration::from_secs(2);
 const UNHURRIED: Duration = Duration::from_secs(6);
 const ONE_ROUND: Duration = Duration::from_millis(400);
 const OUTAGE: Duration = Duration::from_secs(8);
+const UNANSWERED: Duration = Duration::from_secs(32);
+const NEXT_INVITATION: Duration = Duration::from_secs(20);
 const RIGHTS: &str = "VOICE_RIGHTS_UPDATE";
 const PEOPLE_AT_THE_DOOR: usize = 24;
 const CROWD_IN_THE_LOG: u64 = 13;
@@ -415,6 +418,39 @@ async fn a_bot_whose_gateway_closes_for_want_of_a_reading_comes_back_to_its_plac
     let _organ = scene.seat_bot(&bot, &mut again).await;
     let seat = scene.state.voice.get(bot.account.id).expect("a seat");
     assert_eq!(seat.channel_id, scene.room.channel_id);
+    assert!(!scene.state.voice.holds_any());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_database_lost_again_before_anybody_came_back_invites_everybody_again() {
+    let scene = hurried(false).await;
+    let bot = scene.bot().await;
+    let mut played = scene.api.gateway(&bot.account).await;
+    let _organ = scene.seat_bot(&bot, &mut played).await;
+    let mut gateway = scene.api.gateway(&scene.guest).await;
+    scene.api.join(&scene.guest, scene.room).await;
+    scene.hide("channel_overwrites").await;
+    assert!(scene.suspends(&scene.guest).await);
+    assert!(within(OUTAGE, async || scene.keeps(&bot.account)).await);
+    let mut brake = Brake::on(&scene.state).await;
+    scene.show("channel_overwrites").await;
+    let started = Instant::now();
+    while !scene.state.voice.held().is_empty() {
+        assert!(started.elapsed() < NEXT_INVITATION, "nobody was invited");
+        brake.step().await;
+    }
+    scene.hide("channel_overwrites").await;
+    drop(brake);
+    gateway.told("ready").await;
+    unreadable(&scene.answers(&scene.guest, &scene.room.target()).await);
+    let told = gateway.dispatch(RIGHTS, UNANSWERED).await;
+    assert!(told.is_none(), "{told:?}");
+    scene.show("channel_overwrites").await;
+    let invited = gateway.dispatch(RIGHTS, NEXT_INVITATION).await;
+    assert_eq!(invited.expect("another invitation")["status"], "ready");
+    scene.api.join(&scene.guest, scene.room).await;
+    let seated = async || scene.state.voice.get(bot.account.id).is_some();
+    assert!(within(NEXT_INVITATION, seated).await, "the bot");
     assert!(!scene.state.voice.holds_any());
 }
 

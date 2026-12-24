@@ -39,7 +39,6 @@ const HUMAN_FRAME_WINDOW: Duration = Duration::from_secs(10);
 const LOBBY_FRAME_LIMIT: u32 = 8;
 const FLOOD_REASON: &str = "too many gateway frames, slow down";
 const SESSION_RECHECK: Duration = Duration::from_secs(60);
-const IDENTITY_LIMIT: Duration = Duration::from_secs(5);
 const SWEEP_INTERVAL: Duration = Duration::from_secs(15);
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const PARTING_LIMIT: Duration = Duration::from_secs(2);
@@ -282,13 +281,7 @@ async fn pulse_of(state: &AppState, active: &Session) -> Pulse {
     let Some(secret) = bot_token_of(&active.token) else {
         return Pulse::Revoked;
     };
-    let identity = crate::auth::authenticate_bot(state, secret);
-    match tokio::time::timeout(IDENTITY_LIMIT, identity).await {
-        Ok(Ok(Some(bot))) if bot.bot_user_id == active.user_id => Pulse::Alive,
-        Ok(Ok(_)) => Pulse::Revoked,
-        Ok(Err(_)) | Err(_) if state.rights.is_cut(active.user_id, active.seat) => Pulse::Revoked,
-        Ok(Err(_)) | Err(_) => Pulse::Unreadable,
-    }
+    voice_rights::bot(state, active.user_id, active.seat, secret).await
 }
 
 async fn vouch(state: &AppState, session: &mut Option<Session>) -> Result<Duration, Closing> {

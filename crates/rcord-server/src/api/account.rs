@@ -13,7 +13,7 @@ use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use rcord_db::repos::instance::{self, AccountDeletion};
-use rcord_db::repos::{security, sessions, users};
+use rcord_db::repos::{applications, security, sessions, users};
 use rcord_proto::admin::{
     Account, ChangePasswordRequest, DeleteAccountRequest, InstanceInfo, RevokedSessions,
     DELETED_USER_NAME,
@@ -134,6 +134,7 @@ pub async fn delete_account(
         DELETE_WINDOW,
     )?;
     confirm_fresh(&state, &user, &body.password).await?;
+    let owned = applications::list_for_owner(&state.db.pool, user.id).await?;
     let tombstone = format!("deleted:{}", user.id);
     let outcome = instance::delete_account(
         &state.db.pool,
@@ -159,7 +160,7 @@ pub async fn delete_account(
     crate::gateway::activities::forget(&state, user.id);
     state.activity_apps.forget_user(user.id);
     announce_revocation(&state, user.id, Cut::Everything);
-    super::applications::remove_owned(&state, user.id).await;
+    super::applications::remove_owned(&state, &owned).await;
     if let Some(anonymous) = users::find_by_id(&state.db.pool, user.id).await? {
         let payload = GatewayEvent::payload(&anonymous);
         for guild_id in &deleted.guild_ids {

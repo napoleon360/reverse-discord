@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { get } from "svelte/store";
@@ -13,7 +14,10 @@ registerHooks({
 });
 
 const { ApiError, UnreachableError } = await import("../src/lib/api.ts");
-const { RIGHTS_UNREADABLE, VOICE_RETURN_MS, returnsLater, voiceReturnDelay } = await import("../src/lib/voiceReturn.ts");
+const { RETURN_HOLD_MS, RIGHTS_UNREADABLE, VOICE_RETURN_MS, returnsLater, voiceReturnDelay } = await import(
+  "../src/lib/voiceReturn.ts"
+);
+const { holdDecision } = await import("../src/lib/streamHold.ts");
 const { showVoiceNotice, voiceNoticeText } = await import("../src/lib/voiceNotices.ts");
 const { toasts } = await import("../src/lib/panels.ts");
 const { dismissToast } = await import("../src/lib/toasts.ts");
@@ -60,4 +64,32 @@ test("un avis vide ne s'affiche pas et une perte porte le ton d'alerte", () => {
   for (const toast of get(toasts)) {
     dismissToast(toast.id);
   }
+});
+
+const store = readFileSync(new URL("../src/lib/store.ts", import.meta.url), "utf8");
+
+function body(name: string): string {
+  const start = store.indexOf(`function ${name}(`);
+  assert.ok(start > 0, name);
+  return store.slice(start, store.indexOf("\n}\n", start));
+}
+
+test("un vocal rouvert tout seul pendant une panne attend le retour au lieu d'abandonner", () => {
+  for (const name of ["applyVoiceState", "applyVoiceMode", "recoverVoice"]) {
+    assert.match(body(name), /reenterVoice\(/, name);
+    assert.doesNotMatch(body(name), /\benterVoice\(/, name);
+  }
+  assert.match(body("reenterVoice"), /returnsLater\(failure\)[\s\S]*suspendVoice\(\)/);
+});
+
+test("un partage regardé attend le retour de son auteur, quel que soit l'ordre des départs et des retours", () => {
+  const live = { present: true, sameChannel: true, broadcasting: true };
+  const gone = { present: false, sameChannel: false, broadcasting: false };
+  assert.ok(RETURN_HOLD_MS > voiceReturnDelay(1));
+  assert.equal(holdDecision(gone, 0, voiceReturnDelay(1), RETURN_HOLD_MS), "hold");
+  assert.equal(holdDecision(live, 0, voiceReturnDelay(1), RETURN_HOLD_MS), "resume");
+  assert.equal(holdDecision(gone, 0, RETURN_HOLD_MS, RETURN_HOLD_MS), "drop");
+  assert.match(body("suspendVoice"), /releaseHolds\(\);[\s\S]*held: false, stream: null/);
+  assert.match(body("pruneWatching"), /suspended === true \|\| comingBack\) \{\s+return;/);
+  assert.match(body("restoreVideo"), /comingBack\) \{[\s\S]*held: true, stream: null[\s\S]*holdStream\(entry, RETURN_HOLD_MS\)/);
 });

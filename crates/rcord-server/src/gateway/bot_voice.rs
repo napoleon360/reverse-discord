@@ -729,7 +729,7 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
             refuse(&mut socket, "missing permission to speak").await;
             return;
         }
-        Standing::Unread => {
+        Standing::Behind | Standing::Unread => {
             send_ticket(&state, bot_user_id, &current);
             state.bot_voice.excuse(bot_user_id, guild_id);
             refuse(&mut socket, VOICE_RIGHTS_UNREADABLE).await;

@@ -29,6 +29,7 @@ use tokio::time::MissedTickBehavior;
 const ORPHAN_GRACE: Duration = Duration::from_secs(60);
 const ORPHAN_SWEEP: Duration = Duration::from_secs(30);
 const RELAY_SESSIONS_KEPT: usize = 8;
+const INVITATIONS: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Occupation(u64);
@@ -67,6 +68,23 @@ pub struct SeatRights {
     pub stage: Option<StageRole>,
     pub limit: Option<usize>,
     pub call: Option<CallSeat>,
+}
+
+impl SeatRights {
+    fn already_held(&self, seat: &VoiceState) -> Self {
+        Self {
+            moderation: Moderation {
+                server_mute: seat.server_mute,
+                server_deaf: seat.server_deaf,
+            },
+            speak_denied: self.speak_denied || seat.speak_denied,
+            stream: self.stream && seat.may_stream,
+            priority: self.priority && seat.may_prioritize,
+            stage: self.stage.filter(|_| seat.may_present),
+            limit: self.limit,
+            call: None,
+        }
+    }
 }
 
 impl VoiceState {
@@ -294,6 +312,7 @@ impl Default for Review {
 struct Held {
     state: VoiceState,
     invited: Option<Instant>,
+    unanswered: u32,
     told: bool,
 }
 
@@ -586,6 +605,7 @@ impl Table {
             Held {
                 state,
                 invited: None,
+                unanswered: 0,
                 told: false,
             },
         );
@@ -1064,6 +1084,7 @@ impl VoiceRegistry {
         occupation: Occupation,
         began: u64,
         rights: &SeatRights,
+        last: bool,
     ) -> Renewal {
         let mut guard = self.table();
         let table = &mut *guard;
@@ -1071,13 +1092,14 @@ impl VoiceRegistry {
             return Renewal::Gone;
         };
         let review = table.reviews.entry(occupation).or_default();
-        if review.floor > began {
+        let behind = review.floor > began;
+        if behind && !last {
             return Renewal::Stale;
         }
         let overtaken = review.read > began;
         if !overtaken {
             review.read = began;
-            review.due = false;
+            review.due = behind;
             review.vouched = Instant::now();
             review.failures = 0;
             review.failed_at = None;
@@ -1089,9 +1111,13 @@ impl VoiceRegistry {
             return Renewal::Kept(*state);
         }
         let before = *state;
-        state.confirm(rights);
+        if behind {
+            state.confirm(&rights.already_held(&before));
+        } else {
+            state.confirm(rights);
+        }
         let after = *state;
-        if let (Some(dm_id), Some(call)) = (after.dm_id(), &rights.call) {
+        if let (false, Some(dm_id), Some(call)) = (behind, after.dm_id(), &rights.call) {
             table.keep_recipients(dm_id, &call.recipients);
         }
         if before.looks_like(&after) {
@@ -1101,16 +1127,29 @@ impl VoiceRegistry {
         }
     }
 
-    pub fn expel(&self, user_id: UserId, occupation: Occupation, began: u64) -> Expulsion {
+    pub fn expel(
+        &self,
+        user_id: UserId,
+        occupation: Occupation,
+        began: u64,
+        last: bool,
+    ) -> Expulsion {
         let mut table = self.table();
         let Some(seat) = table.seat_holding(user_id, occupation) else {
             return Expulsion::Gone;
         };
         let review = table.reviews.get(&occupation).copied().unwrap_or_default();
-        if review.floor.max(review.read) > began {
+        if review.read > began || review.floor > began && !last {
             return Expulsion::Stale;
         }
         Self::vacate(&mut table, seat).map_or(Expulsion::Gone, Expulsion::Left)
+    }
+
+    pub fn awaits_a_reading(&self, occupation: Occupation) -> bool {
+        self.table()
+            .reviews
+            .get(&occupation)
+            .is_some_and(|review| review.due)
     }
 
     pub fn postpone(&self, user_id: UserId, occupation: Occupation) {
@@ -1246,19 +1285,27 @@ impl VoiceRegistry {
         });
     }
 
-    pub fn forget_late_returns(&self, now: Instant, window: Duration) {
+    pub fn late_returns(&self, now: Instant, window: Duration) -> Evicted {
+        self.listed_held(|held| {
+            held.invited
+                .is_some_and(|at| now.saturating_duration_since(at) >= window)
+        })
+    }
+
+    pub fn wait_again(&self, user_id: UserId, occupation: Occupation, readable: bool) {
         let mut table = self.table();
-        let late: HashSet<Seat> = table
+        let found = table
             .held
-            .iter()
-            .filter(|(_, held)| {
-                held.invited
-                    .is_some_and(|at| now.saturating_duration_since(at) >= window)
-            })
-            .map(|(seat, _)| *seat)
-            .collect();
-        if !late.is_empty() {
-            table.release(true, |seat, _| late.contains(seat));
+            .iter_mut()
+            .find(|(seat, held)| seat.user_id == user_id && held.state.occupation == occupation);
+        let Some((seat, held)) = found else {
+            return;
+        };
+        let seat = *seat;
+        held.invited = None;
+        held.unanswered = if readable { held.unanswered + 1 } else { 0 };
+        if held.unanswered >= INVITATIONS {
+            table.release(true, |other, _| *other == seat);
         }
     }
 
@@ -2669,7 +2716,7 @@ mod tests {
         fn confirmed(&self, user_id: UserId, rights: &SeatRights) -> Renewal {
             let occupation = self.get(user_id).expect("a seat").occupation;
             let began = self.begin_review(user_id, occupation).expect("a seat");
-            self.renew(user_id, occupation, began, rights)
+            self.renew(user_id, occupation, began, rights, false)
         }
     }
 
@@ -3589,6 +3636,45 @@ mod tests {
     }
 
     #[test]
+    fn a_last_reading_older_than_a_doubt_takes_away_gives_nothing_and_stays_to_be_made_again() {
+        let registry = VoiceRegistry::default();
+        let everything = SeatRights {
+            stream: true,
+            priority: true,
+            ..SeatRights::default()
+        };
+        join(&registry, 1, LOBBY);
+        let seat = registry.get(user(1)).expect("a seat").occupation;
+        let doubted = |rights: &SeatRights| {
+            let began = registry.begin_review(user(1), seat).expect("a seat");
+            registry.doubt_person(user(1));
+            registry.renew(user(1), seat, began, rights, true)
+        };
+        let began = registry.begin_review(user(1), seat).expect("a seat");
+        registry.renew(user(1), seat, began, &SeatRights::default(), false);
+        doubted(&everything);
+        let kept = registry.get(user(1)).expect("a seat");
+        assert!(!kept.may_stream && !kept.may_prioritize, "given too early");
+        let began = registry.begin_review(user(1), seat).expect("a seat");
+        registry.renew(user(1), seat, began, &everything, false);
+        assert!(!registry.awaits_a_reading(seat));
+        doubted(&SeatRights {
+            speak_denied: true,
+            stream: false,
+            ..everything
+        });
+        let reduced = registry.get(user(1)).expect("a seat");
+        assert!(reduced.speak_denied && !reduced.may_stream && reduced.may_prioritize);
+        assert!(registry.awaits_a_reading(seat));
+        let began = registry.begin_review(user(1), seat).expect("a seat");
+        registry.doubt_person(user(1));
+        assert!(matches!(
+            registry.expel(user(1), seat, began, true),
+            Expulsion::Left(_)
+        ));
+    }
+
+    #[test]
     fn a_reading_overtaken_by_a_doubt_or_a_later_reading_neither_gives_nor_ends_a_seat() {
         let registry = VoiceRegistry::default();
         join(&registry, 1, LOBBY);
@@ -3600,30 +3686,30 @@ mod tests {
         let early = registry.begin_review(user(1), seat).expect("a seat");
         registry.doubt_person(user(1));
         assert!(matches!(
-            registry.renew(user(1), seat, early, &refused),
+            registry.renew(user(1), seat, early, &refused, false),
             Renewal::Stale
         ));
         assert!(matches!(
-            registry.expel(user(1), seat, early),
+            registry.expel(user(1), seat, early, false),
             Expulsion::Stale
         ));
         let slow = registry.begin_review(user(1), seat).expect("a seat");
         let fresh = registry.begin_review(user(1), seat).expect("a seat");
         assert!(matches!(
-            registry.renew(user(1), seat, fresh, &SeatRights::default()),
+            registry.renew(user(1), seat, fresh, &SeatRights::default(), false),
             Renewal::Kept(_)
         ));
         assert!(matches!(
-            registry.renew(user(1), seat, slow, &refused),
+            registry.renew(user(1), seat, slow, &refused, false),
             Renewal::Kept(kept) if !kept.speak_denied
         ));
         assert!(matches!(
-            registry.expel(user(1), seat, slow),
+            registry.expel(user(1), seat, slow, false),
             Expulsion::Stale
         ));
         let last = registry.begin_review(user(1), seat).expect("a seat");
         assert!(matches!(
-            registry.expel(user(1), seat, last),
+            registry.expel(user(1), seat, last, false),
             Expulsion::Left(_)
         ));
     }
@@ -3644,7 +3730,7 @@ mod tests {
         registry.postpone(user(1), first);
         assert_eq!(order(registry.due()), [user(1)]);
         assert!(matches!(
-            registry.renew(user(1), first, began, &SeatRights::default()),
+            registry.renew(user(1), first, began, &SeatRights::default(), false),
             Renewal::Kept(_)
         ));
         assert!(registry.due().is_empty());
@@ -3781,22 +3867,29 @@ mod tests {
     }
 
     #[test]
-    fn an_invitation_that_nobody_answers_frees_the_place() {
+    fn a_place_is_freed_after_two_invitations_that_nobody_answers_while_it_can_be_read() {
         let registry = VoiceRegistry::default();
         let window = Duration::from_secs(60);
         join(&registry, 1, LOBBY);
         registry.suspend_person(user(1));
         let start = Instant::now();
         let (_, seat) = registry.held()[0];
-        registry.forget_late_returns(start + window * 9, window);
-        assert!(registry.holds_any(), "never invited");
-        assert!(registry.invite(user(1), seat.occupation, start));
-        assert!(registry.held().is_empty());
-        registry.forget_late_returns(start + window / 2, window);
-        assert!(registry.holds_any());
-        registry.forget_late_returns(start + window, window);
+        let late = |after: Duration| ids(&registry.late_returns(start + after, window));
+        let invite = || registry.invite(user(1), seat.occupation, start);
+        assert!(late(window * 9).is_empty(), "never invited");
+        for readable in [true, false, false, true] {
+            assert!(invite());
+            assert!(registry.held().is_empty());
+            assert!(late(window / 2).is_empty());
+            assert_eq!(late(window), [user(1)]);
+            registry.wait_again(user(1), seat.occupation, readable);
+            assert_eq!(registry.held().len(), 1, "to invite again");
+        }
+        assert!(invite());
+        registry.wait_again(user(1), seat.occupation, true);
         assert!(!registry.holds_any());
-        assert!(!registry.invite(user(1), seat.occupation, start));
+        assert_eq!(registry.take_released().len(), 1);
+        assert!(!invite());
     }
 
     #[test]

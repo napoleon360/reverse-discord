@@ -12,6 +12,7 @@ use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
+use rcord_db::repos::applications::{self, ApplicationRecord};
 use rcord_db::repos::{devices, instance, moderation, security, security_log, sessions, users};
 use rcord_proto::admin::{
     AdminGuild, AdminOverview, AdminPasswordReset, AdminUser, AdminUserPatch, AdminUserQuery,
@@ -380,21 +381,25 @@ pub async fn list_users(
     ))
 }
 
-async fn cut_off(state: &AppState, user_id: UserId) -> AppResult<u64> {
-    let revoked = sessions::revoke_all(&state.db.pool, user_id).await?;
+async fn cut_off(
+    state: &AppState,
+    user_id: UserId,
+    applications: &[ApplicationRecord],
+) -> AppResult<u64> {
+    let revoked = sessions::revoke_all(&state.db.pool, user_id).await;
     state.access.revoke_all();
     voice_state::leave(state, user_id);
     crate::gateway::activities::forget(state, user_id);
     state.activity_apps.forget_user(user_id);
     announce_revocation(state, user_id, Cut::Everything);
-    for owned in rcord_db::repos::applications::list_for_owner(&state.db.pool, user_id).await? {
+    for owned in applications {
         state.interactions.forget_application(owned.id);
         super::activity_apps::retire(state, owned.id).await;
         state.bot_voice.revoke(owned.bot_user_id);
         voice_state::leave(state, owned.bot_user_id);
         announce_revocation(state, owned.bot_user_id, Cut::Everything);
     }
-    Ok(revoked)
+    Ok(revoked?)
 }
 
 pub async fn update_user(
@@ -426,12 +431,13 @@ pub async fn update_user(
         ));
     }
     throttle(&state, &admin)?;
+    let owned = applications::list_for_owner(&state.db.pool, target).await?;
     let before = instance::admin_user(&state.db.pool, target).await?;
     let updated = instance::update_admin_user(&state.db.pool, target, &patch)
         .await?
         .ok_or(AppError::NotFound)?;
     if patch.is_disabled == Some(true) {
-        cut_off(&state, target).await?;
+        cut_off(&state, target, &owned).await?;
     }
     for notice in moderation_notices(before.as_ref(), &updated) {
         crate::system::notify(&state, target, notice);
@@ -471,7 +477,8 @@ pub async fn revoke_sessions(
     users::find_by_id(&state.db.pool, target)
         .await?
         .ok_or(AppError::NotFound)?;
-    let revoked_sessions = cut_off(&state, target).await?;
+    let owned = applications::list_for_owner(&state.db.pool, target).await?;
+    let revoked_sessions = cut_off(&state, target, &owned).await?;
     Ok(Json(RevokedSessions {
         revoked_sessions,
         device_token: None,
@@ -492,13 +499,14 @@ pub async fn reset_password(
         .ok_or(AppError::NotFound)?;
     password_rules(&body.new_password, &profile.username)?;
     throttle(&state, &admin)?;
+    let owned = applications::list_for_owner(&state.db.pool, target).await?;
     let hash = hash_blocking(body.new_password).await?;
     if !users::set_password_hash(&state.db.pool, target, &hash).await? {
         return Err(AppError::NotFound);
     }
     security::disable(&state.db.pool, target).await?;
     devices::forget_user(&state.db.pool, target).await?;
-    let revoked_sessions = cut_off(&state, target).await?;
+    let revoked_sessions = cut_off(&state, target, &owned).await?;
     crate::system::notify(&state, target, crate::system::Notice::PasswordReset);
     Ok(Json(RevokedSessions {
         revoked_sessions,

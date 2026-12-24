@@ -347,6 +347,8 @@ pub(super) async fn dissolve(state: &AppState, guild_id: GuildId) -> AppResult<(
     let stored = guilds::delete(&state.db.pool, guild_id)
         .await?
         .ok_or(AppError::NotFound)?;
+    voice_state::close_guild(state, guild_id);
+    crate::gateway::activities::close_guild(state, guild_id);
     super::tags::announce_wearers(state, wearers, None);
     local_fs::remove_all(&crate::maintenance::sound_dir(&state.config), &clips).await;
     local_fs::remove_all(&crate::maintenance::emoji_dir(&state.config), &emoji_files).await;
@@ -357,8 +359,6 @@ pub(super) async fn dissolve(state: &AppState, guild_id: GuildId) -> AppResult<(
             .collect();
         super::profile_media::discard_all(state, &paths).await;
     }
-    voice_state::close_guild(state, guild_id);
-    crate::gateway::activities::close_guild(state, guild_id);
     let _ = state.events.send(GatewayEvent::closed(
         guild_id,
         GUILD_DELETE,

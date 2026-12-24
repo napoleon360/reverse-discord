@@ -540,8 +540,8 @@ pub async fn logout(
     if let Some(token) = bearer(&headers) {
         sessions::revoke(&state.db.pool, token).await?;
     }
-    rcord_db::repos::push::forget_session(&state.db.pool, user.session_id).await?;
     super::account::announce_revocation(&state, user.id, Cut::Session(user.session_id));
+    rcord_db::repos::push::forget_session(&state.db.pool, user.session_id).await?;
     Ok((cleared_cookies(true, Some(user.id)), "ok"))
 }
 

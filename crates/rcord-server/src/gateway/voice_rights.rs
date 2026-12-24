@@ -10,7 +10,7 @@ use crate::gateway::{bot_voice, presence};
 use crate::state::AppState;
 use futures_util::{stream, StreamExt};
 use rcord_common::time::unix_now_ms;
-use rcord_db::repos::{channels, roles, sessions, stage, voice};
+use rcord_db::repos::{applications, channels, roles, sessions, stage, voice};
 use rcord_proto::bot_voice::{
     BOT_VOICE_CROWDED, BOT_VOICE_CROWDED_CODE, BOT_VOICE_REFUSED, BOT_VOICE_REFUSED_CODE,
 };
@@ -40,13 +40,14 @@ const DOOR_PAUSES: [Duration; 3] = [
 ];
 const ONE_ATTEMPT: [Duration; 1] = [Duration::ZERO];
 const REREADS: usize = 16;
+const REREADS_LIMIT: Duration = Duration::from_secs(2);
 const WASTE_LIMIT: Duration = Duration::from_secs(10);
 const CHASE_FIRST: Duration = Duration::from_millis(250);
 const CHASE_SLOWEST: Duration = Duration::from_secs(10);
 const PATIENCE: Duration = Duration::from_secs(90);
 const PATIENCE_FAILURES: u32 = 3;
 const SPACINGS: u32 = 9;
-const RETURN_WINDOW: Duration = Duration::from_secs(60);
+const RETURN_WINDOW: Duration = Duration::from_secs(30);
 const RETURNS_AT_ONCE: usize = 8;
 const RETURN_PAUSE: Duration = Duration::from_millis(200);
 const CUTS_KEPT: Duration = Duration::from_secs(3_600);
@@ -103,6 +104,7 @@ pub enum Reading {
 
 pub enum Standing {
     Kept(VoiceState),
+    Behind,
     Ended(AppError),
     Unread,
 }
@@ -238,8 +240,10 @@ impl RightsDesk {
             !raised.is_empty()
         });
         let own = fences.entry(user_id).or_default();
-        if !matches!(cut, Cut::Session(_)) {
-            own.clear();
+        match cut {
+            Cut::Session(_) => {}
+            Cut::Others(spared) => own.retain(|fence| fence.holds_back(spared)),
+            Cut::Everything => own.clear(),
         }
         if own.len() >= CUTS_PER_PERSON {
             own.remove(0);
@@ -448,6 +452,18 @@ pub async fn session(state: &AppState, user_id: UserId, session: SessionId) -> P
     }
 }
 
+pub async fn bot(state: &AppState, user_id: UserId, session: SessionId, token: &str) -> Pulse {
+    let pool = state.db.rights.clone();
+    let token = sessions::token_hash(token);
+    let reading = async move { Ok(applications::authenticate(&pool, &token).await?) };
+    match in_turn(state, Door::Renewal, reading).await {
+        Ok(Some(bot)) if bot.bot_user_id == user_id => Pulse::Alive,
+        Ok(_) => Pulse::Revoked,
+        Err(_) if state.rights.is_cut(user_id, session) => Pulse::Revoked,
+        Err(_) => Pulse::Unreadable,
+    }
+}
+
 pub async fn channel(
     state: &AppState,
     guild_id: GuildId,
@@ -534,14 +550,25 @@ async fn settle_rights(
     seat: &VoiceState,
 ) -> Standing {
     let occupation = seat.occupation;
-    for _ in 0..REREADS {
+    let started = Instant::now();
+    let kept = |current: VoiceState| {
+        if state.voice.awaits_a_reading(occupation) {
+            chase(state);
+            Standing::Behind
+        } else {
+            Standing::Kept(current)
+        }
+    };
+    for attempt in 1..=REREADS {
         let Some(began) = state.voice.begin_review(user_id, occupation) else {
             return Standing::Ended(left_meanwhile());
         };
-        match read(state, door, user_id, Place::of(seat)).await {
+        let reading = read(state, door, user_id, Place::of(seat)).await;
+        let last = attempt == REREADS || started.elapsed() >= REREADS_LIMIT;
+        match reading {
             Reading::Granted(rights) => {
-                match state.voice.renew(user_id, occupation, began, &rights) {
-                    Renewal::Kept(current) => return Standing::Kept(current),
+                match state.voice.renew(user_id, occupation, began, &rights, last) {
+                    Renewal::Kept(current) => return kept(current),
                     Renewal::Changed(change) => {
                         let (before, after) = *change;
                         voice_state::announce(state, user_id, &after);
@@ -553,13 +580,13 @@ async fn settle_rights(
                         if before.stage_role != after.stage_role {
                             stage_api::announce_later(state, after.channel_id);
                         }
-                        return Standing::Kept(after);
+                        return kept(after);
                     }
                     Renewal::Stale => {}
                     Renewal::Gone => return Standing::Ended(left_meanwhile()),
                 }
             }
-            Reading::Refused(error) => match state.voice.expel(user_id, occupation, began) {
+            Reading::Refused(error) => match state.voice.expel(user_id, occupation, began, last) {
                 Expulsion::Left(previous) => {
                     tell(
                         state,
@@ -580,6 +607,9 @@ async fn settle_rights(
                 state.voice.miss(user_id, occupation, now, spacing);
                 break;
             }
+        }
+        if last {
+            break;
         }
     }
     state.voice.postpone(user_id, occupation);
@@ -611,7 +641,7 @@ pub async fn review(state: &AppState, seats: Vec<(UserId, VoiceState)>) -> Tally
     let mut tally = Tally::default();
     for outcome in outcomes {
         match outcome {
-            Standing::Kept(_) => tally.read += 1,
+            Standing::Kept(_) | Standing::Behind => tally.read += 1,
             Standing::Ended(AppError::BadRequest(_)) => {}
             Standing::Ended(_) => tally.ended += 1,
             Standing::Unread => tally.unread += 1,
@@ -670,6 +700,18 @@ async fn invite_back(state: &AppState, user_id: UserId, seat: &VoiceState) {
         return;
     }
     tell(state, user_id, seat, VoiceRightsStatus::Ready, &[]);
+}
+
+async fn wait_for_late_returns(state: &AppState) {
+    let mut readable = true;
+    for (user_id, seat) in state.voice.late_returns(Instant::now(), RETURN_WINDOW) {
+        if readable {
+            let reading = read(state, Door::Renewal, user_id, Place::of(&seat)).await;
+            readable = !matches!(reading, Reading::Unreadable);
+        }
+        state.voice.wait_again(user_id, seat.occupation, readable);
+    }
+    voice_state::settle_vacated(state);
 }
 
 async fn bring_back(state: &AppState) -> Returns {
@@ -747,16 +789,13 @@ impl Chase {
                 "voice suspended: the rights could not be read for too long, the places are kept"
             );
         }
+        wait_for_late_returns(state).await;
         let returns = bring_back(state).await;
         self.invited += returns.invited;
         self.ended += returns.ended;
         if !returns.unread {
             self.log_return(state);
         }
-        state
-            .voice
-            .forget_late_returns(Instant::now(), RETURN_WINDOW);
-        voice_state::settle_vacated(state);
         let moved = tally.read + tally.ended + returns.invited + returns.ended > 0;
         let slowest = state
             .rights
@@ -813,6 +852,7 @@ pub struct Pledge<'a> {
     user_id: UserId,
     claim: ClaimId,
     place: Place,
+    opened: Instant,
 }
 
 impl Drop for Pledge<'_> {
@@ -835,11 +875,15 @@ impl<'a> Pledge<'a> {
             user_id,
             claim: state.voice.claim(user_id, target, bot, session, leaving),
             place: Place::at(target, session, bot),
+            opened: Instant::now(),
         }
     }
 
     async fn read(&self) -> AppResult<(u64, Box<SeatRights>)> {
         for _ in 0..REREADS {
+            if self.opened.elapsed() >= WASTE_LIMIT {
+                break;
+            }
             let began = self
                 .state
                 .voice
@@ -984,6 +1028,21 @@ mod tests {
         assert!(desk.is_cut(ANNA, second));
         std::thread::sleep(Duration::from_millis(3));
         assert!(!desk.is_cut(ANNA, opened_now(4)));
+    }
+
+    #[test]
+    fn two_devices_that_cut_each_other_at_the_same_moment_are_both_cut() {
+        let desk = RightsDesk::default();
+        let (first, second) = (opened_now(1), opened_now(2));
+        for spared in [first, second] {
+            desk.cut(ANNA, Cut::Others(spared));
+        }
+        assert!(desk.is_cut(ANNA, first));
+        assert!(desk.is_cut(ANNA, second));
+        for _ in 0..200 {
+            desk.cut(ANNA, Cut::Others(first));
+        }
+        assert!(desk.fences()[&ANNA].len() <= CUTS_PER_PERSON);
     }
 
     #[test]

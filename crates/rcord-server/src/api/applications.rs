@@ -314,16 +314,11 @@ pub async fn remove(
     Ok("ok")
 }
 
-pub async fn remove_owned(state: &AppState, owner: UserId) {
-    let records = match applications::list_for_owner(&state.db.pool, owner).await {
-        Ok(records) => records,
-        Err(error) => {
-            tracing::warn!(%error, "applications of a deleted account could not be listed");
-            return;
-        }
-    };
-    for record in &records {
+pub async fn remove_owned(state: &AppState, records: &[ApplicationRecord]) {
+    for record in records {
         if let Err(error) = retire(state, record).await {
+            crate::gateway::voice_state::leave(state, record.bot_user_id);
+            announce_revocation(state, record.bot_user_id, Cut::Everything);
             tracing::warn!(%error, application = %record.id, "application of a deleted account could not be removed");
         }
     }

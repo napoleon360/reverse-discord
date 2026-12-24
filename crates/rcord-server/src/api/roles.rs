@@ -172,6 +172,16 @@ pub(super) async fn may_delegate_role(
     }
 }
 
+async fn follow_member_roles(
+    state: &AppState,
+    guild_id: GuildId,
+    member_id: UserId,
+) -> AppResult<()> {
+    let announced = announce_member_state(state, guild_id, member_id).await;
+    voice_state::reconcile(state, guild_id).await;
+    announced.map(drop)
+}
+
 pub(super) async fn set_member_role(
     state: &AppState,
     guild_id: GuildId,
@@ -185,8 +195,7 @@ pub(super) async fn set_member_role(
         roles::unassign(&state.db.pool, guild_id, member_id, role_id).await?
     };
     if changed {
-        announce_member_state(state, guild_id, member_id).await?;
-        voice_state::reconcile(state, guild_id).await;
+        follow_member_roles(state, guild_id, member_id).await?;
     }
     Ok(changed)
 }
@@ -587,8 +596,7 @@ pub async fn assign(
     let guild_id = GuildId::from_u64(guild_id);
     let (member_id, role) = assignable(&state, &user, guild_id, member_id, role_id, true).await?;
     if roles::assign(&state.db.pool, guild_id, member_id, role.id).await? {
-        announce_member_state(&state, guild_id, member_id).await?;
-        voice_state::reconcile(&state, guild_id).await;
+        follow_member_roles(&state, guild_id, member_id).await?;
         Audit::new(guild_id, user.id, AuditActionType::MemberRoleUpdate)
             .target(member_id)
             .changes(serde_json::json!({ "added": [role.id], "role_name": role.name }))
@@ -606,8 +614,7 @@ pub async fn unassign(
     let guild_id = GuildId::from_u64(guild_id);
     let (member_id, role) = assignable(&state, &user, guild_id, member_id, role_id, false).await?;
     if roles::unassign(&state.db.pool, guild_id, member_id, role.id).await? {
-        announce_member_state(&state, guild_id, member_id).await?;
-        voice_state::reconcile(&state, guild_id).await;
+        follow_member_roles(&state, guild_id, member_id).await?;
         Audit::new(guild_id, user.id, AuditActionType::MemberRoleUpdate)
             .target(member_id)
             .changes(serde_json::json!({ "removed": [role.id], "role_name": role.name }))

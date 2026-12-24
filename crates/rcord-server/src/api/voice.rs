@@ -214,7 +214,7 @@ async fn confirmed(state: &AppState, user_id: UserId, seat: &VoiceState) -> AppR
     match voice_rights::confirm(state, Door::Entry, user_id, seat).await {
         Confirmed::Kept(current) => Ok(current),
         Confirmed::Ended(error) => Err(error),
-        Confirmed::Unread => Err(AppError::VoiceRightsUnreadable),
+        Confirmed::Behind | Confirmed::Unread => Err(AppError::VoiceRightsUnreadable),
     }
 }
 

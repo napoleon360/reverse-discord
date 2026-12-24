@@ -268,8 +268,8 @@ pub async fn confirm_reset(
     let reset = emails::reset_password(pool, &hash, &password_hash, now)
         .await?
         .ok_or_else(invalid_link)?;
-    lockouts::clear(pool, &account_login_key(reset.user_id)).await?;
     sever(&state, reset.user_id);
+    lockouts::clear(pool, &account_login_key(reset.user_id)).await?;
     crate::system::notify(
         &state,
         reset.user_id,

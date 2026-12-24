@@ -226,7 +226,7 @@ async fn promote(
     match voice_rights::confirm(&state, Door::Entry, target, &seat).await {
         Standing::Kept(_) => {}
         Standing::Ended(_) => return Err(not_on_stage()),
-        Standing::Unread => return Err(AppError::VoiceRightsUnreadable),
+        Standing::Behind | Standing::Unread => return Err(AppError::VoiceRightsUnreadable),
     }
     if let Some(updated) = state
         .voice
