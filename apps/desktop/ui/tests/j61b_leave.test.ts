@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
-import { captures, connections, dispatch, enter, hold, openVoiceRig, published, requests, turns } from "./support/voiceRig.ts";
+import { captures, connections, dispatch, enter, hold, openVoiceRig, published, requests, server, turns } from "./support/voiceRig.ts";
 import type { Step } from "./support/voiceRig.ts";
 
 const { store, late, shared } = await openVoiceRig();
@@ -179,17 +179,60 @@ test("a camera asked twice opens once", async () => {
   await clear();
 });
 
-test("a microphone that opens after its owner left is closed", async () => {
-  for (const [exit, leave] of EXITS.filter(([name]) => ["hangs up", "loses the right to be there", "signs out"].includes(name))) {
-    await clear();
-    const point = hold("joining");
-    const entering = enter(store, HERE);
-    await point.reached;
-    await leave();
-    await turns();
-    point.release();
-    await entering;
-    await turns();
-    assert.deepEqual([connections.at(-1)?.closed, get(app).voice.connected], [true, false], exit);
+const joins = (): unknown[] => requests.filter(({ path }) => path.endsWith("/voice/join")).map(({ body }) => body?.channel_id);
+
+async function leaveWhileEntering(step: Step, leave: () => unknown): Promise<void> {
+  await clear();
+  connections.length = 0;
+  const point = hold(step);
+  const entering = enter(store, HERE);
+  await point.reached;
+  await leave();
+  await turns();
+  point.release();
+  await entering;
+  await turns();
+}
+
+test("a microphone that opens after its owner left is closed, and nobody comes back alone", async () => {
+  const removals: [string, () => unknown][] = [
+    ["hangs up", () => shared.disconnectVoice()],
+    ["loses the right to be there", () => rights("ended")],
+    ["signs out", () => store.dropSession(null)],
+    ["is removed", () => seated(null)],
+    ["joins from another device", () => (seated(null), seated(HERE))],
+  ];
+  for (const relays of [false, true]) {
+    server.relays = relays;
+    for (const step of ["answer", "joining"] as const) {
+      for (const [exit, leave] of removals) {
+        await leaveWhileEntering(step, leave);
+        const { connected, channelId } = get(app).voice;
+        assert.deepEqual([connected, channelId, store.voiceTarget], [false, null, null], `${exit}, ${step}`);
+        assert.deepEqual(connections.map((connection) => connection.closed), step === "answer" ? [] : [true], `${exit}, ${step}`);
+        assert.deepEqual(joins(), [HERE], `${exit}, ${step}`);
+      }
+    }
   }
+  server.relays = false;
+});
+
+test("a departure told before the new seat does not cancel the entry", async () => {
+  await leaveWhileEntering("seat", () => seated(null));
+  assert.deepEqual([get(app).voice.connected, get(app).voice.channelId, joins()], [true, HERE, [HERE]]);
+  await clear();
+});
+
+test("somebody moved while the microphone opens follows the move", async () => {
+  for (const relays of [false, true]) {
+    server.relays = relays;
+    for (const step of ["answer", "joining"] as const) {
+      await leaveWhileEntering(step, () => seated(ELSEWHERE));
+      assert.deepEqual([get(app).voice.connected, get(app).voice.channelId], [true, ELSEWHERE], step);
+      assert.deepEqual(joins(), [HERE, ELSEWHERE], step);
+      assert.deepEqual(connections.filter((connection) => !connection.closed).map((connection) => connection.place), [ELSEWHERE], step);
+    }
+  }
+  server.relays = false;
+  await clear();
 });

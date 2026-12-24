@@ -1149,7 +1149,9 @@ app.subscribe(syncDucking);
 
 let voiceRelay: { channelId: Id; session: RelaySession } | null = null;
 let relayModule: Promise<RelayModule | null> | null = null;
-export let voiceTarget: { guildId: Id | null; channelId: Id } | null = null;
+type Seat = { guildId: Id | null; channelId: Id };
+export let voiceTarget: Seat | null = null;
+let seatTrail: (Seat | null)[] | null = null;
 export let voiceEpoch = 0;
 let voiceStale = false;
 let voiceReturn: ReturnType<typeof setTimeout> | null = null;
@@ -1713,6 +1715,7 @@ export function resetVoice(): void {
   whisperWanted = null;
 
   voiceTarget = null;
+  seatTrail = null;
   voiceStale = false;
   pendingSignals = null;
   closeVoice();
@@ -3468,6 +3471,9 @@ function applyVoiceState(payload: Record<string, unknown>): void {
     return;
   }
   const { userId } = parsed;
+  if (userId === get(app).user?.id) {
+    seatTrail?.push(parsed.presence);
+  }
   const previous = get(app).voiceStates[userId];
   const stamped =
     parsed.presence !== null && parsed.presence.since === null
@@ -3546,17 +3552,13 @@ function applyVoiceState(payload: Record<string, unknown>): void {
     if (previous !== undefined && previous.channelId !== voiceTarget.channelId) {
       return;
     }
-    resetVoice();
-    app.update((state) => ({ ...state, voice: idleVoice() }));
-    playFx("voice.disconnected");
+    loseSeat();
     return;
   }
   if (!here && spawnedFor(presence.channelId, voiceTarget.channelId)) {
     voiceTarget = { guildId: presence.guildId, channelId: presence.channelId };
   } else if (!here) {
-    movedAt = Date.now();
-    playFx("voice.moved");
-    void run(() => reenterVoice(presence.guildId, presence.channelId));
+    followSeat(presence);
     return;
   }
   app.update((state) => ({
@@ -3575,6 +3577,33 @@ function applyVoiceState(payload: Record<string, unknown>): void {
   if (!rejoining) {
     announceStream(previous, presence);
   }
+}
+
+function loseSeat(): void {
+  resetVoice();
+  app.update((state) => ({ ...state, voice: idleVoice() }));
+  playFx("voice.disconnected");
+}
+
+function followSeat({ guildId, channelId }: Seat): void {
+  movedAt = Date.now();
+  playFx("voice.moved");
+  void run(() => reenterVoice(guildId, channelId));
+}
+
+function seatChanged(channelId: Id): boolean {
+  const trail = seatTrail ?? [];
+  const taken = trail.findIndex((seat) => seat?.channelId === channelId);
+  const since = taken < 0 ? [] : trail.slice(taken);
+  const last = since.at(-1);
+  if (since.includes(null)) {
+    loseSeat();
+  } else if (last && last.channelId !== channelId) {
+    followSeat(last);
+  } else {
+    return false;
+  }
+  return true;
 }
 
 function spawnedFor(channelId: Id, requested: Id): boolean {
@@ -3632,7 +3661,7 @@ function setTransport(epoch: number, report: TransportReport): void {
 
 function recoverVoice(epoch: number, failure: unknown): void {
   const target = voiceTarget;
-  if (epoch !== voiceEpoch || target === null) {
+  if (epoch !== voiceEpoch || target === null || seatChanged(target.channelId)) {
     return;
   }
   if (voiceConnection !== null && rtc !== null && rtc.fallBackToRelay(voiceConnection)) {
@@ -3904,6 +3933,7 @@ function suspendVoice(): void {
     return;
   }
   voiceEpoch += 1;
+  seatTrail = null;
   voiceStale = false;
   pendingSignals = null;
   rejoining = screenCapture !== null || cameraCapture !== null;
@@ -4014,9 +4044,11 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
     if (epoch !== voiceEpoch) {
       return;
     }
+    seatTrail = [];
     server = await api.joinVoice(guildId, channelId);
   } catch (failure) {
     if (epoch === voiceEpoch) {
+      seatTrail = null;
       voiceTarget = previousTarget;
       pendingSignals = previousSignals;
       rejoining = false;
@@ -4028,7 +4060,7 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
   }
   voiceTarget = { guildId, channelId: server.channel_id };
   const relayCode = await relayLoading;
-  if (epoch !== voiceEpoch) {
+  if (epoch !== voiceEpoch || seatChanged(server.channel_id)) {
     return;
   }
   closeVoice();
@@ -4110,10 +4142,11 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
     void api.leaveVoice().catch(() => undefined);
     throw failure;
   }
-  if (epoch !== voiceEpoch) {
+  if (epoch !== voiceEpoch || seatChanged(server.channel_id)) {
     media.leaveVoice(connection);
     return;
   }
+  seatTrail = null;
   voiceConnection = connection;
   void import("./voiceAddons").then((addons) => addons.attachVoice(connection));
   if (server.mode === "p2p") {

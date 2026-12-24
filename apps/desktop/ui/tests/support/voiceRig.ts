@@ -8,7 +8,7 @@ type Track = { kind: string; readyState: "live" | "ended"; stop: () => void; end
 
 export type Capture = MediaStream & { live: () => boolean; end: () => void };
 
-export type Step = "joining" | "capture" | "agreement" | "request" | "publication" | "sound";
+export type Step = "seat" | "answer" | "joining" | "capture" | "agreement" | "request" | "publication" | "sound";
 
 type Published = { place: string; source: string; live: boolean };
 
@@ -92,11 +92,17 @@ export const connections: Connection[] = [];
 let place = "";
 let seat: string | null = null;
 
+export const server = { relays: false };
+
 const media = {
   joinVoice: async (): Promise<Connection> => {
     const connection = { mode: "sfu", closed: false, place, microphone: null };
     connections.push(connection);
     await reach("joining");
+    if (seat !== connection.place && !server.relays) {
+      connection.closed = true;
+      throw new Error("the relay refuses a person without a seat");
+    }
     return connection;
   },
   leaveVoice: (connection: Connection) => void (connection.closed = true),
@@ -175,7 +181,9 @@ export function dispatch(event: string, payload: Record<string, unknown>): void 
 async function answer(method: string, path: string, body: Record<string, unknown> | null): Promise<unknown> {
   if (path.endsWith("/voice/join")) {
     place = String(body?.channel_id);
-    seat = place;
+    await reach("seat");
+    dispatch("VOICE_STATE_UPDATE", { user_id: "1", guild_id: "7", channel_id: place });
+    await reach("answer");
     return { guild_id: "7", channel_id: place, mode: "sfu", token: "t", endpoint: null, ssrc: 1, participants: [], ice_servers: [] };
   }
   if (path.endsWith("/voice/leave")) {
@@ -254,6 +262,5 @@ export async function enter(store: typeof import("../../src/lib/store.ts"), chan
   }
   app.update((state) => ({ ...state, activeGuildId: "7", voiceChannelId: channelId }));
   await store.connectVoice();
-  dispatch("VOICE_STATE_UPDATE", { user_id: "1", guild_id: "7", channel_id: channelId });
   await turns();
 }

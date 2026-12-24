@@ -51,6 +51,7 @@ Le client réagit aussi au gateway :
 
 - son propre `VOICE_STATE_UPDATE` avec un autre `channel_id` (déplacement par un modérateur) : rejoindre ce salon par `POST /voice/join` puis une offre complète ;
 - son propre `VOICE_STATE_UPDATE` avec `channel_id: null` (déconnexion par un modérateur, éviction) : raccrocher sans appeler `/voice/leave` ;
+- ces deux événements valent aussi pendant l’entrée, avant que le micro soit ouvert : le serveur annonce la place avant de répondre à `POST /voice/join`, donc un départ reçu après cette annonce ferme le micro sans refaire de `join`, et un déplacement est suivi ;
 - `VOICE_MODE_UPDATE` pour son salon avec un mode différent du sien : refaire `POST /voice/join`.
 
 ## Relais média `rcord-voice`

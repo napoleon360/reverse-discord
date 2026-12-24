@@ -75,8 +75,12 @@ function body(name: string): string {
 }
 
 test("un vocal rouvert tout seul pendant une panne attend le retour au lieu d'abandonner", () => {
-  for (const name of ["applyVoiceState", "applyVoiceMode", "recoverVoice"]) {
+  for (const name of ["followSeat", "applyVoiceMode", "recoverVoice"]) {
     assert.match(body(name), /reenterVoice\(/, name);
+    assert.doesNotMatch(body(name), /\benterVoice\(/, name);
+  }
+  for (const name of ["applyVoiceState", "seatChanged"]) {
+    assert.match(body(name), /followSeat\(/, name);
     assert.doesNotMatch(body(name), /\benterVoice\(/, name);
   }
   assert.match(body("reenterVoice"), /returnsLater\(failure\)[\s\S]*suspendVoice\(\)/);
