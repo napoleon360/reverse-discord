@@ -27,7 +27,7 @@ Sources consultées avant le code, fiche marquée à la fin du jalon. Chaque lig
 | 8 | Qualité de capture | 720p à 30 i/s, 1080p à 30 ou 60 i/s | non documenté |
 | 9 | Indication claire quand les clips sont actifs dans l’appel | témoin rouge du dock vocal, ligne « Tampon de clips actif » sur la carte de votre partage et sous le partage que vous regardez (visible en plein écran et sur téléphone), panneau qui dit ce qui est gardé et pourquoi rien ne l’est | identique |
 | 10 | Clip du partage de quelqu’un d’autre | possible seulement si l’auteur active « Autoriser les clips de mon partage », éteint par défaut, et si son partage est une fenêtre isolée | non documenté : aucune page ne décrit un tel accord |
-| 11 | Image gardée : le jeu ; caméras et écran entier non décrits | seulement une fenêtre dont `rcord.exe` a vérifié qu’elle n’a aucun lien avec rcord, un navigateur ou un moteur web connu ; jamais une caméra, un écran entier ni un partage fait dans un navigateur, et l’interface dit pourquoi | adapté à rcord : personne n’est filmé sans son accord ; limites plus bas |
+| 11 | Image gardée : le jeu ; caméras et écran entier non décrits | seulement une fenêtre dont `rcord.exe` a vérifié qu’elle n’a aucun lien avec rcord, un navigateur, un moteur web ou un logiciel connu pour recopier un écran ; jamais une caméra, un écran entier ni un partage fait dans un navigateur, et l’interface dit pourquoi | adapté à rcord : personne n’est filmé sans son accord ; limites plus bas |
 | 12 | Son du jeu | gardé avec l’image si c’est celui de la seule application partagée ; un partage dont le son peut contenir l’appel ne donne aucun clip | adapté à rcord : un son mêlé pourrait contenir une voix refusée |
 
 ## Accords
@@ -37,7 +37,7 @@ Sources consultées avant le code, fiche marquée à la fin du jalon. Chaque lig
 | 13 | Réglage de confidentialité pour la voix dans les clips des autres. Il porte deux noms selon la page : « Use my voice in others’ Clips » dans l’aide, « Allow my voice to be recorded in Clips » dans l’article. La voix des adolescents est exclue par défaut (premier nom et exclusion : extraits de la page d’aide rendus par le moteur de recherche ; second nom : article) | accord du Replay vocal, étendu aux clips et redemandé une fois ; réciproque : qui ne donne pas sa voix ne garde pas celle des autres | adapté à rcord : un seul accord pour les deux fonctions, éteint par défaut pour tout le monde, sans question d’âge |
 | 14 | Le même réglage empêche la voix de déclencher Auto Clips | seules les voix accordées sont écoutées par le détecteur | identique |
 | 15 | Retrait : ne vaut que pour les clips à venir, les clips enregistrés restent | la voix ou le partage disparaît aussi du tampon et des clips pas encore enregistrés ni envoyés ; une coupure de la connexion au vocal vaut retrait ; un accord redonné ne rend rien ; un fichier déjà enregistré ou envoyé reste | adapté à rcord : plus strict |
-| 16 | Effet d’un retrait sur le tampon en cours, d’un départ, d’un déplacement | arrêt immédiat de l’écriture ; avant d’enregistrer ou d’envoyer un clip qui contient quelqu’un d’autre, le serveur doit répondre et les accords sont relus | non documenté |
+| 16 | Effet d’un retrait sur le tampon en cours, d’un départ, d’un déplacement | arrêt immédiat de l’écriture ; avant d’enregistrer ou d’envoyer un clip qui contient quelqu’un d’autre, le serveur doit confirmer chaque accord | non documenté |
 
 ## Auto-Clips
 
@@ -68,8 +68,8 @@ Sources consultées avant le code, fiche marquée à la fin du jalon. Chaque lig
 rcord ne peut pas les voir, elles restent vraies après ce jalon :
 
 - un programme qui affiche des pages web par un moteur inconnu de rcord, ou qui en ouvre une après le départ du partage ;
-- une fenêtre qui recopie un écran : aperçu d’un logiciel de diffusion, bureau à distance, machine virtuelle, loupe ;
+- une fenêtre qui recopie un écran par un programme inconnu de rcord : aperçu d’un logiciel de diffusion, bureau à distance, machine virtuelle, loupe ;
 - un fichier déjà publié, relu dans un lecteur vidéo ;
 - la voix des autres reprise par le micro de l’utilisateur ;
 - un client modifié, ou une version de développement plus ancienne ;
-- un retrait envoyé pendant l’aller-retour de la vérification avant l’export.
+- un retrait que le serveur reçoit après avoir confirmé l’export.
