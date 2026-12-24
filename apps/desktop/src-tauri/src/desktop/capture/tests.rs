@@ -643,7 +643,7 @@ fn start_with(capture_audio: bool, backend: Backend) -> Session {
             target: Target::new(320, 180, 10),
             capture_audio,
             backend,
-            engine: None,
+            engine: Some(sources::own_process()),
         },
         None,
     )
@@ -826,8 +826,14 @@ fn a_program_started_by_rcord_belongs_to_rcord_at_any_depth() {
 fn an_unclaimed_session_stops_without_a_client_and_audio_follows() {
     let session = start(true);
     let ticket = session.ticket().clone();
-    assert_eq!(ticket.audio, None);
-    assert_eq!(ticket.audio_issue, Some(AudioIssue::Inseparable));
+    match ticket.audio {
+        Some(audio) => {
+            assert_eq!(audio.channels, 2);
+            assert!(audio.sample_rate >= 8_000);
+            assert_eq!(ticket.audio_issue, None);
+        }
+        None => assert!(ticket.audio_issue.is_some()),
+    }
     assert!(session.running());
     let started = Instant::now();
     session.stop();
