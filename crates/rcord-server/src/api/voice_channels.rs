@@ -182,7 +182,8 @@ pub(super) async fn spawn_temporary(
 }
 
 pub(super) async fn remove_temporary(state: &AppState, channel: &Channel) -> AppResult<bool> {
-    if !channel.is_temporary() || state.voice.expected(channel.id) {
+    let waits = state.voice.expected(channel.id) || state.voice.awaited(channel.id);
+    if !channel.is_temporary() || waits {
         return Ok(false);
     }
     let Some(stored) = channels::delete(&state.db.pool, channel.id).await? else {

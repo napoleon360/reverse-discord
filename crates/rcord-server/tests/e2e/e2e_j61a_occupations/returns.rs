@@ -1,5 +1,6 @@
 use super::*;
-use rcord_proto::error::VOICE_SEAT_ENDED_CODE;
+use rcord_db::repos::channels;
+use rcord_proto::error::{VOICE_RIGHTS_UNREADABLE_CODE, VOICE_SEAT_ENDED_CODE};
 use rcord_server::gateway::presence;
 
 const OP_VOICE_STATE: u64 = 4;
@@ -272,6 +273,195 @@ async fn a_device_without_the_seat_never_starts_nor_stops_the_video_of_the_one_t
     assert_eq!(video(&phone, true).await, (StatusCode::OK, true, true));
     assert_eq!(video(&scene.guest, false).await, (refused, true, true));
     assert_eq!(video(&phone, false).await, (StatusCode::OK, false, false));
+    let mut other = scene.api.gateway(&scene.guest).await;
+    let mut holder = scene.api.gateway(&phone).await;
+    let says = async |gateway: &mut Gateway, shown: bool, muted: bool| {
+        let flags = json!({
+            "guild_id": scene.room.guild_id,
+            "channel_id": scene.room.channel_id,
+            "self_mute": muted,
+            "self_deaf": false,
+            "self_stream": shown,
+            "self_video": shown,
+        });
+        gateway.send(OP_VOICE_STATE, flags).await;
+        let read = async || scene.state.voice.get(phone.id).expect("a seat");
+        assert!(within(PROMPT, async || read().await.self_mute == muted).await);
+        let seat = read().await;
+        (seat.self_video, seat.self_stream)
+    };
+    assert_eq!(says(&mut other, true, true).await, (false, false));
+    assert_eq!(video(&phone, true).await, (StatusCode::OK, true, true));
+    assert_eq!(says(&mut other, false, false).await, (true, true));
+    assert_eq!(says(&mut holder, false, true).await, (false, false));
+}
+
+#[tokio::test]
+async fn a_simple_cut_always_gives_the_seat_back_to_the_device_that_held_it() {
+    let scene = Scene::with_relay(false).await;
+    let room = scene.room;
+    let login = json!({ "username": "bob_guest", "password": PASSWORD });
+    let opened: Value = scene
+        .api
+        .client
+        .post(format!("{}/api/v1/auth/login", scene.api.http))
+        .json(&login)
+        .send()
+        .await
+        .expect("a login")
+        .json()
+        .await
+        .expect("a session");
+    let device = |session: &Value| Account {
+        token: session["token"].as_str().expect("a token").to_owned(),
+        id: scene.guest.id,
+    };
+    let computer = device(&opened);
+    let early = scene.api.gateway(&computer).await;
+    scene.api.join(&computer, room).await;
+    let late = scene.api.gateway(&computer).await;
+    scene
+        .comes_back(&computer, room, room, "before the cut was seen")
+        .await;
+    drop(early);
+    tokio::time::sleep(READING).await;
+    assert!(scene.occupation_of(&computer).is_some());
+
+    let other = scene.api.gateway(&scene.guest).await;
+    drop(late);
+    tokio::time::sleep(READING).await;
+    scene
+        .comes_back(&computer, room, room, "another device stayed connected")
+        .await;
+    scene.is_cut_off(other, &computer).await;
+    let (status, renewed) = scene
+        .api
+        .call(
+            Method::POST,
+            "/auth/refresh",
+            &computer,
+            json!({ "refresh_token": opened["refresh_token"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{renewed}");
+    let renewed = device(&renewed);
+    assert_ne!(renewed.token, computer.token);
+    scene
+        .comes_back(&renewed, room, room, "the session was renewed")
+        .await;
+
+    assert!(voice_state::cut_off(&scene.state, scene.guest.id));
+    let (left, right) = tokio::join!(scene.returns(&renewed, room), scene.returns(&renewed, room));
+    assert_eq!((left.0, right.0), (StatusCode::OK, StatusCode::OK));
+    assert!(scene.occupation_of(&renewed).is_some());
+}
+
+#[tokio::test]
+async fn a_cut_during_a_return_asks_to_try_again_and_never_ends_the_seat() {
+    let scene = Scene::with_relay(false).await;
+    scene.befriend(&scene.guest).await;
+    let direct = scene.conversation(&[&scene.guest]).await;
+    let mut back = direct.clone();
+    back["returning"] = json!(true);
+    scene.call(&scene.owner, &direct).await;
+    let gateway = scene.api.gateway(&scene.guest).await;
+    scene.call(&scene.guest, &direct).await;
+    let rights = &scene.state.db.rights;
+    let mut taken = Vec::new();
+    for _ in 0..rights.options().get_max_connections() {
+        taken.push(rights.acquire().await.expect("a connection"));
+    }
+    let returning = scene
+        .api
+        .call(Method::POST, "/voice/join", &scene.guest, back.clone());
+    tokio::pin!(returning);
+    let early = tokio::time::timeout(READING, &mut returning).await;
+    assert!(early.is_err(), "answered before the rights were read");
+    scene.is_cut_off(gateway, &scene.guest).await;
+    drop(taken);
+    let (status, answer) = returning.await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
+    assert_eq!(answer["code"], VOICE_RIGHTS_UNREADABLE_CODE, "{answer}");
+    assert_eq!(scene.enters(&scene.guest, &back).await, StatusCode::OK);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_channel_chosen_while_a_return_is_pending_is_the_one_the_person_gets() {
+    let scene = Scene::with_relay(false).await;
+    let elsewhere = scene
+        .api
+        .voice_channel(&scene.owner, scene.room.guild_id, "Ailleurs")
+        .await;
+    let rights = &scene.state.db.rights;
+    for round in 0..6 {
+        scene.api.join(&scene.guest, scene.room).await;
+        let mut taken = Vec::new();
+        for _ in 0..rights.options().get_max_connections() {
+            taken.push(rights.acquire().await.expect("a connection"));
+        }
+        let wanted = async {
+            tokio::time::sleep(READING / 4).await;
+            scene
+                .api
+                .call(
+                    Method::POST,
+                    "/voice/join",
+                    &scene.guest,
+                    elsewhere.target(),
+                )
+                .await
+        };
+        let readable = async {
+            tokio::time::sleep(READING).await;
+            drop(taken);
+        };
+        let (_, (status, answer), ()) =
+            tokio::join!(scene.returns(&scene.guest, scene.room), wanted, readable);
+        assert_eq!(status, StatusCode::OK, "round {round}: {answer}");
+        let seat = scene.state.voice.get(scene.guest.id).expect("a seat");
+        assert_eq!(seat.channel_id, elsewhere.channel_id, "round {round}");
+    }
+}
+
+#[tokio::test]
+async fn somebody_alone_in_a_room_made_on_demand_finds_it_again_after_a_cut() {
+    let scene = Scene::with_relay(false).await;
+    let guild_id = scene.room.guild_id;
+    let generator = scene
+        .api
+        .voice_channel(&scene.owner, guild_id, "Créer un salon")
+        .await;
+    scene
+        .api
+        .done(
+            Method::PATCH,
+            &format!("/channels/{}", generator.channel_id),
+            &scene.owner,
+            json!({ "is_temp_voice_generator": true }),
+        )
+        .await;
+    let gateway = scene.api.gateway(&scene.guest).await;
+    let joined = scene.api.join(&scene.guest, generator).await;
+    let channel_id = joined["channel_id"].snowflake().expect("a room");
+    assert_ne!(channel_id, generator.channel_id);
+    let own = Room {
+        guild_id,
+        channel_id,
+    };
+    let stands = async || {
+        channels::get(&scene.state.db.pool, channel_id)
+            .await
+            .expect("a reading")
+            .is_some()
+    };
+    scene.is_cut_off(gateway, &scene.guest).await;
+    tokio::time::sleep(READING).await;
+    assert!(stands().await, "the room waits for its owner");
+    scene
+        .comes_back(&scene.guest, own, own, "alone in a room of their own")
+        .await;
+    scene.leave(&scene.guest).await;
+    assert!(within(PATIENCE, async || !stands().await).await);
 }
 
 #[tokio::test]
@@ -305,4 +495,25 @@ async fn a_call_that_ended_during_a_cut_is_neither_taken_up_nor_rung_again() {
         assert_eq!(rang, rings, "{ending}: {events:?}");
         assert_eq!(scene.enters(&scene.guest, &direct).await, StatusCode::OK);
     }
+}
+
+#[tokio::test]
+async fn somebody_who_waits_alone_in_a_call_comes_back_without_ringing_who_hung_up() {
+    let scene = Scene::with_relay(false).await;
+    scene.befriend(&scene.guest).await;
+    let direct = scene.conversation(&[&scene.guest]).await;
+    let mut back = direct.clone();
+    back["returning"] = json!(true);
+    let mut listening = scene.api.gateway(&scene.owner).await;
+    let gateway = scene.api.gateway(&scene.guest).await;
+    for account in [&scene.owner, &scene.guest] {
+        scene.call(account, &direct).await;
+    }
+    scene.leave(&scene.owner).await;
+    scene.is_cut_off(gateway, &scene.guest).await;
+    listening.overheard(READING).await;
+    assert_eq!(scene.enters(&scene.guest, &back).await, StatusCode::OK);
+    let events = listening.overheard(READING).await;
+    assert!(events.iter().any(|(event, _)| event == "CALL_UPDATE"));
+    assert!(events.iter().all(|(event, _)| event != "CALL_RINGING"));
 }

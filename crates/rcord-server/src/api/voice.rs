@@ -91,13 +91,14 @@ pub async fn join(
     } else {
         VoiceMode::P2p
     };
-    if coming_back.is_none() {
-        state.voice.ask_in(user.id, user.session_id);
+    match &coming_back {
+        Some(accepted) => accepted.aim(target),
+        None => state.voice.ask_in(user.id, user.session_id, target),
     }
     let entered = voice_rights::enter(&state, user.id, target, holder, preferred).await;
-    let way_back = match &coming_back {
-        Some(accepted) => accepted.way_back(target),
-        None => Some(target),
+    let (way_back, seated_before) = match &coming_back {
+        Some(accepted) => (accepted.way_back(target), accepted.remembered()),
+        None => (Some(target), false),
     };
     drop(coming_back);
     let joined = match entered {
@@ -107,6 +108,9 @@ pub async fn join(
             return Err(match way_back {
                 None => AppError::VoiceSeatEnded,
                 Some(place) if place != target => AppError::VoiceRightsUnreadable,
+                Some(_) if seated_before && matches!(error, AppError::BadRequest(_)) => {
+                    AppError::VoiceRightsUnreadable
+                }
                 Some(_) => error,
             });
         }

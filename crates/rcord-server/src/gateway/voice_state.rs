@@ -486,6 +486,23 @@ impl Seat {
 struct Departure {
     target: VoiceTarget,
     back: Option<SessionId>,
+    at: Instant,
+    answered: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stake {
+    Open,
+    Wanted,
+    Overtaken,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Mark {
+    device: SessionId,
+    ticket: u64,
+    target: VoiceTarget,
+    stake: Stake,
 }
 
 pub struct Return<'a> {
@@ -494,11 +511,26 @@ pub struct Return<'a> {
     device: SessionId,
     ticket: u64,
     target: VoiceTarget,
+    remembered: bool,
 }
 
 impl Return<'_> {
     pub fn target(&self) -> VoiceTarget {
         self.target
+    }
+
+    pub fn remembered(&self) -> bool {
+        self.remembered
+    }
+
+    pub fn aim(&self, target: VoiceTarget) {
+        let mut table = self.registry.table();
+        let open = table.returning.get_mut(&self.user_id);
+        for mark in open.into_iter().flatten() {
+            if mark.ticket == self.ticket {
+                mark.target = target;
+            }
+        }
     }
 
     pub fn way_back(&self, asked: VoiceTarget) -> Option<VoiceTarget> {
@@ -512,7 +544,7 @@ impl Drop for Return<'_> {
     fn drop(&mut self) {
         let mut table = self.registry.table();
         if let Some(open) = table.returning.get_mut(&self.user_id) {
-            open.retain(|(_, ticket)| *ticket != self.ticket);
+            open.retain(|mark| mark.ticket != self.ticket);
             if open.is_empty() {
                 table.returning.remove(&self.user_id);
             }
@@ -524,7 +556,7 @@ impl Drop for Return<'_> {
 struct Table {
     states: HashMap<Seat, VoiceState>,
     departures: HashMap<UserId, Departure>,
-    returning: HashMap<UserId, Vec<(SessionId, u64)>>,
+    returning: HashMap<UserId, Vec<Mark>>,
     modes: HashMap<ChannelId, VoiceMode>,
     calls: HashMap<ChannelId, Call>,
     rooms: HashMap<ChannelId, Room>,
@@ -671,23 +703,55 @@ impl Table {
         }
     }
 
-    fn part(&mut self, user_id: UserId, state: &VoiceState, back: Option<SessionId>) {
+    fn answered(&self, dm_id: ChannelId) -> bool {
+        self.calls.get(&dm_id).is_some_and(|call| call.answered)
+    }
+
+    fn cut_from(&self, user_id: UserId, dm_id: ChannelId) -> bool {
+        self.departures
+            .get(&user_id)
+            .is_some_and(|left| left.back.is_some() && left.target == VoiceTarget::Dm(dm_id))
+    }
+
+    fn part(
+        &mut self,
+        user_id: UserId,
+        state: &VoiceState,
+        back: Option<SessionId>,
+        answered: bool,
+    ) {
         if state.bot {
             return;
         }
         let target = state.target();
-        self.departures.insert(user_id, Departure { target, back });
+        self.departures.insert(
+            user_id,
+            Departure {
+                target,
+                back,
+                at: Instant::now(),
+                answered,
+            },
+        );
         if back.is_none() && state.guild_id.is_none() && !self.kept(state.channel_id) {
-            self.close_way_back(state.channel_id);
+            self.close_way_back(|_, left| left == target);
         }
     }
 
-    fn close_way_back(&mut self, dm_id: ChannelId) {
-        for left in self.departures.values_mut() {
-            if left.target == VoiceTarget::Dm(dm_id) {
+    fn close_way_back(&mut self, closes: impl Fn(UserId, VoiceTarget) -> bool) {
+        for (user_id, left) in &mut self.departures {
+            if closes(*user_id, left.target) {
                 left.back = None;
             }
         }
+    }
+
+    fn awaited(&self, channel_id: ChannelId) -> bool {
+        self.departures.values().any(|left| {
+            left.back.is_some()
+                && left.target.channel_id() == channel_id
+                && left.at.elapsed() < ORPHAN_GRACE
+        })
     }
 
     fn part_from_held(
@@ -696,22 +760,47 @@ impl Table {
         cut: bool,
         gone: impl Fn(&Seat, &VoiceState) -> bool,
     ) {
-        let parted: Vec<(UserId, VoiceState)> = self
+        let parted: Vec<(UserId, VoiceState, bool)> = self
             .held
             .iter()
             .filter(|(seat, held)| gone(seat, &held.state))
-            .map(|(seat, held)| (seat.user_id, held.state))
+            .map(|(seat, held)| {
+                let answered = self.answered(held.state.channel_id);
+                (seat.user_id, held.state, answered)
+            })
             .collect();
-        for (user_id, state) in parted {
-            self.part(user_id, &state, state.session.filter(|_| cut));
-        }
         self.release(settles_call, gone);
+        for (user_id, state, answered) in parted {
+            self.part(user_id, &state, state.session.filter(|_| cut), answered);
+        }
     }
 
-    fn is_returning(&self, user_id: UserId, device: SessionId) -> bool {
+    fn stakes(&self, user_id: UserId, device: SessionId, target: VoiceTarget) -> Vec<Stake> {
         self.returning
             .get(&user_id)
-            .is_some_and(|open| open.iter().any(|(holder, _)| *holder == device))
+            .into_iter()
+            .flatten()
+            .filter(|mark| mark.device == device && mark.target == target)
+            .map(|mark| mark.stake)
+            .collect()
+    }
+
+    fn is_astray(&self, user_id: UserId, device: SessionId, target: VoiceTarget) -> bool {
+        let stakes = self.stakes(user_id, device, target);
+        if stakes.is_empty() || stakes.contains(&Stake::Wanted) {
+            return false;
+        }
+        stakes.contains(&Stake::Overtaken) || self.way_back(user_id, device, target) != Some(target)
+    }
+
+    fn resumes_call(&self, user_id: UserId, device: SessionId, target: VoiceTarget) -> bool {
+        let stakes = self.stakes(user_id, device, target);
+        !stakes.is_empty()
+            && !stakes.contains(&Stake::Wanted)
+            && self
+                .departures
+                .get(&user_id)
+                .is_some_and(|left| left.answered && left.target == target)
     }
 
     fn way_back(
@@ -937,17 +1026,23 @@ impl Table {
         for (user_id, state) in &evicted {
             self.states.remove(&Seat::person(*user_id));
             self.lapse(*user_id, *state);
-            self.part(*user_id, state, None);
+            self.part(*user_id, state, None, false);
         }
         self.part_from_held(false, false, |_, state| state.channel_id == dm_id);
-        self.close_way_back(dm_id);
+        self.close_way_back(|_, left| left == VoiceTarget::Dm(dm_id));
         self.modes.remove(&dm_id);
         self.calls.remove(&dm_id);
         self.watches.remove(&dm_id);
         evicted
     }
 
-    fn seat(&mut self, dm_id: ChannelId, user_id: UserId, seat: CallSeat) -> Option<u64> {
+    fn seat(
+        &mut self,
+        dm_id: ChannelId,
+        user_id: UserId,
+        seat: CallSeat,
+        resumes: bool,
+    ) -> Option<u64> {
         self.rooms.insert(
             dm_id,
             Room {
@@ -968,21 +1063,22 @@ impl Table {
             .map(|(member, _)| member)
             .collect();
         let epoch = self.next_epoch();
-        let ringing = seat
+        let ringing: Vec<UserId> = seat
             .ring
             .into_iter()
-            .filter(|rung| !present.contains(rung))
+            .filter(|rung| !present.contains(rung) && (!resumes || self.cut_from(*rung, dm_id)))
             .collect();
+        let silent = resumes && ringing.is_empty();
         self.calls.insert(
             dm_id,
             Call {
                 caller: user_id,
                 ringing,
-                answered: false,
+                answered: silent,
                 epoch,
             },
         );
-        Some(epoch)
+        (!silent).then_some(epoch)
     }
 
     fn hears(&self, dm_id: ChannelId, user_id: UserId) -> bool {
@@ -1096,10 +1192,9 @@ impl VoiceRegistry {
         let target = held.target;
         let channel_id = target.channel_id();
         let bot = slot.guild_id.is_some();
-        let astray = held.session.is_some_and(|device| {
-            table.is_returning(user_id, device)
-                && table.way_back(user_id, device, target) != Some(target)
-        });
+        let astray = held
+            .session
+            .is_some_and(|device| table.is_astray(user_id, device, target));
         if astray {
             return Settled::Gone;
         }
@@ -1168,6 +1263,9 @@ impl VoiceRegistry {
         arrived.confirm(rights);
         let previous = table.states.insert(slot, arrived);
         table.release(true, |seat, _| *seat == slot);
+        let resumes = held
+            .session
+            .is_some_and(|device| table.resumes_call(user_id, device, target));
         table.departures.remove(&user_id);
         if let Some(previous) = previous {
             table.lapse(user_id, previous);
@@ -1184,7 +1282,9 @@ impl VoiceRegistry {
             },
         );
         let ring = match (target, &rights.call) {
-            (VoiceTarget::Dm(dm_id), Some(seat)) => table.seat(dm_id, user_id, seat.clone()),
+            (VoiceTarget::Dm(dm_id), Some(seat)) => {
+                table.seat(dm_id, user_id, seat.clone(), resumes)
+            }
             _ => None,
         };
         Settled::Seated(Joined {
@@ -1443,7 +1543,7 @@ impl VoiceRegistry {
     }
 
     pub fn give_up_revoked(&self, user_id: UserId, cut: impl Fn(SessionId) -> bool) {
-        self.table().release(true, |seat, state| {
+        self.table().part_from_held(true, false, |seat, state| {
             seat.user_id == user_id && state.session.is_some_and(&cut)
         });
     }
@@ -1468,7 +1568,7 @@ impl VoiceRegistry {
         held.invited = None;
         held.unanswered = if readable { held.unanswered + 1 } else { 0 };
         if held.unanswered >= INVITATIONS {
-            table.release(true, |other, _| *other == seat);
+            table.part_from_held(true, true, |other, _| *other == seat);
         }
     }
 
@@ -1512,6 +1612,10 @@ impl VoiceRegistry {
         self.table().raise_floor(false, |_, guild, channel| {
             guild.is_none() && channel == dm_id
         });
+    }
+
+    pub fn awaited(&self, channel_id: ChannelId) -> bool {
+        self.table().awaited(channel_id)
     }
 
     pub fn expected(&self, channel_id: ChannelId) -> bool {
@@ -1602,15 +1706,25 @@ impl VoiceRegistry {
 
     fn vacate(table: &mut Table, seat: Seat, cut: bool) -> Option<VoiceState> {
         let previous = table.states.remove(&seat)?;
+        let answered = table.answered(previous.channel_id);
         table.lapse(seat.user_id, previous);
         table.forget_if_empty(previous.channel_id, previous.guild_id);
-        table.part(seat.user_id, &previous, previous.session.filter(|_| cut));
+        let back = previous.session.filter(|_| cut);
+        table.part(seat.user_id, &previous, back, answered);
         Some(previous)
     }
 
-    pub fn ask_in(&self, user_id: UserId, device: SessionId) {
-        if let Some(open) = self.table().returning.get_mut(&user_id) {
-            open.retain(|(holder, _)| *holder != device);
+    pub fn ask_in(&self, user_id: UserId, device: SessionId, target: VoiceTarget) {
+        let mut table = self.table();
+        let open = table.returning.get_mut(&user_id);
+        for mark in open.into_iter().flatten() {
+            if mark.device == device {
+                mark.stake = if mark.target == target {
+                    Stake::Wanted
+                } else {
+                    Stake::Overtaken
+                };
+            }
         }
     }
 
@@ -1622,18 +1736,24 @@ impl VoiceRegistry {
     ) -> Option<Return<'_>> {
         let mut table = self.table();
         let target = table.way_back(user_id, device, asked)?;
+        let person = Seat::person(user_id);
+        let remembered = table.states.contains_key(&person)
+            || table.held.contains_key(&person)
+            || table.departures.contains_key(&user_id);
         let ticket = table.tick();
-        table
-            .returning
-            .entry(user_id)
-            .or_default()
-            .push((device, ticket));
+        table.returning.entry(user_id).or_default().push(Mark {
+            device,
+            ticket,
+            target,
+            stake: Stake::Open,
+        });
         Some(Return {
             registry: self,
             user_id,
             device,
             ticket,
             target,
+            remembered,
         })
     }
 
@@ -1654,6 +1774,9 @@ impl VoiceRegistry {
         table
             .claims
             .retain(|_, claim| claim.seat.user_id != user_id);
+        if !cut {
+            table.close_way_back(|member, _| member == user_id);
+        }
         table.part_from_held(true, cut, |seat, _| seat.user_id == user_id);
         let mut seats: Vec<Seat> = table
             .states
@@ -1679,6 +1802,7 @@ impl VoiceRegistry {
         table.claims.retain(|_, claim| {
             claim.seat.user_id != user_id || claim.target.guild_id() != Some(guild_id)
         });
+        table.close_way_back(|member, left| member == user_id && left.guild_id() == Some(guild_id));
         table.part_from_held(true, false, |seat, state| {
             seat.user_id == user_id && state.in_guild(guild_id)
         });
@@ -1705,7 +1829,7 @@ impl VoiceRegistry {
             table.states.remove(seat);
             table.lapse(seat.user_id, *state);
             table.forget_if_empty(state.channel_id, state.guild_id);
-            table.part(seat.user_id, state, None);
+            table.part(seat.user_id, state, None, false);
         }
         doomed
             .into_iter()
@@ -4364,6 +4488,193 @@ mod tests {
             end(&registry);
             assert_eq!(way_back(&registry, COMPUTER), None);
         }
+    }
+
+    const COMPUTER: SessionId = SessionId::from_u64(71);
+    const PHONE: SessionId = SessionId::from_u64(72);
+
+    fn seated_by(registry: &VoiceRegistry, id: u64, device: SessionId, target: VoiceTarget) {
+        let admission = Admission {
+            session: Some(device),
+            ..Admission::default()
+        };
+        let call = target.guild_id().is_none().then(|| seat(&[1, 2], id));
+        registry
+            .join(user(id), target, admission, VoiceMode::P2p, call, None)
+            .expect("an entry asked by the person");
+    }
+
+    fn way_back(registry: &VoiceRegistry, device: SessionId) -> Option<VoiceTarget> {
+        registry
+            .ask_back(user(1), device, room(STAGE))
+            .map(|coming_back| coming_back.target())
+    }
+
+    #[test]
+    fn a_kept_place_that_ends_never_brings_back_the_device_it_was_taken_from() {
+        let taken = || {
+            let registry = VoiceRegistry::default();
+            seated_by(&registry, 1, PHONE, room(LOBBY));
+            seated_by(&registry, 1, COMPUTER, room(LOBBY));
+            registry.suspend_person(user(1));
+            registry
+        };
+        let revoked = taken();
+        revoked.give_up_revoked(user(1), |device| device == COMPUTER);
+        assert!(!revoked.holds_any());
+        assert_eq!(way_back(&revoked, PHONE), None);
+        assert_eq!(way_back(&revoked, COMPUTER), None);
+        let unanswered = taken();
+        let (_, kept) = unanswered.held()[0];
+        for _ in 0..INVITATIONS {
+            unanswered.wait_again(user(1), kept.occupation, true);
+        }
+        assert!(!unanswered.holds_any());
+        assert_eq!(way_back(&unanswered, PHONE), None);
+        assert_eq!(way_back(&unanswered, COMPUTER), Some(room(LOBBY)));
+    }
+
+    #[test]
+    fn an_end_decided_while_the_person_is_out_of_reach_closes_the_way_back() {
+        type Ending = fn(&VoiceRegistry);
+        let endings: [(Ending, bool); 4] = [
+            (|registry| assert!(registry.leave(user(1)).is_none()), false),
+            (
+                |registry| assert!(registry.leave_seat(user(1), GUILD).is_none()),
+                false,
+            ),
+            (
+                |registry| {
+                    let elsewhere = GuildId::from_u64(2);
+                    assert!(registry.leave_seat(user(1), elsewhere).is_none());
+                },
+                true,
+            ),
+            (
+                |registry| assert!(registry.cut_off(user(1)).is_empty()),
+                true,
+            ),
+        ];
+        for (index, (end, kept)) in endings.into_iter().enumerate() {
+            let registry = VoiceRegistry::default();
+            seated_by(&registry, 1, COMPUTER, room(LOBBY));
+            registry.cut_off(user(1));
+            end(&registry);
+            let expected = kept.then_some(room(LOBBY));
+            assert_eq!(way_back(&registry, COMPUTER), expected, "ending {index}");
+        }
+    }
+
+    #[test]
+    fn a_call_left_from_a_kept_place_is_over_for_the_one_who_was_cut_off() {
+        for cut_first in [true, false] {
+            let registry = VoiceRegistry::default();
+            for id in [1, 2] {
+                seated_by(&registry, id, COMPUTER, VoiceTarget::Dm(DIRECT));
+            }
+            registry.suspend_person(user(2));
+            if cut_first {
+                registry.cut_off(user(1));
+            }
+            registry.leave(user(2));
+            if !cut_first {
+                registry.cut_off(user(1));
+            }
+            let still_open = (!cut_first).then_some(VoiceTarget::Dm(DIRECT));
+            assert_eq!(way_back(&registry, COMPUTER), still_open);
+        }
+    }
+
+    #[test]
+    fn an_entry_asked_by_the_person_overtakes_a_return_of_the_same_device() {
+        let late = |wanted: ChannelId, meanwhile: &dyn Fn(&VoiceRegistry)| {
+            let registry = VoiceRegistry::default();
+            seated_by(&registry, 1, COMPUTER, room(LOBBY));
+            registry.cut_off(user(1));
+            let coming_back = registry
+                .ask_back(user(1), COMPUTER, room(LOBBY))
+                .expect("the device cut off");
+            assert!(coming_back.remembered());
+            registry.ask_in(user(1), COMPUTER, room(wanted));
+            meanwhile(&registry);
+            let claim = registry.claim(user(1), room(LOBBY), false, Some(COMPUTER), None);
+            let began = registry.begin_claim(claim).expect("a claim");
+            registry.settle(claim, began, &SeatRights::default(), VoiceMode::P2p);
+            drop(coming_back);
+            assert!(registry.table().returning.is_empty());
+            registry
+                .get(user(1))
+                .map(|seat| (seat.channel_id, seat.session))
+        };
+        assert_eq!(late(STAGE, &|_| {}), None);
+        assert_eq!(
+            late(STAGE, &|registry| seated_by(
+                registry,
+                1,
+                COMPUTER,
+                room(STAGE)
+            )),
+            Some((STAGE, Some(COMPUTER)))
+        );
+        let again = late(LOBBY, &|registry| {
+            seated_by(registry, 1, PHONE, room(LOBBY));
+        });
+        assert_eq!(again, Some((LOBBY, Some(COMPUTER))));
+    }
+
+    #[test]
+    fn a_return_never_rings_the_ones_who_hung_up() {
+        type Ending = fn(&VoiceRegistry);
+        let direct = VoiceTarget::Dm(DIRECT);
+        let hangs_up: Ending = |registry| assert!(registry.leave(user(2)).is_some());
+        let is_cut_off: Ending = |registry| assert!(!registry.cut_off(user(2)).is_empty());
+        for suspended in [false, true] {
+            for (other, asked_again, rung) in [
+                (Some(hangs_up), false, vec![]),
+                (Some(hangs_up), true, vec![user(2)]),
+                (Some(is_cut_off), false, vec![user(2)]),
+                (None, false, vec![user(2)]),
+            ] {
+                let registry = VoiceRegistry::default();
+                seated_by(&registry, 1, COMPUTER, direct);
+                if let Some(ends) = other {
+                    seated_by(&registry, 2, COMPUTER, direct);
+                    ends(&registry);
+                }
+                if suspended {
+                    registry.suspend_person(user(1));
+                }
+                registry.cut_off(user(1));
+                assert!(registry.call(DIRECT).is_none());
+                let coming_back = registry
+                    .ask_back(user(1), COMPUTER, direct)
+                    .expect("the device cut off");
+                if asked_again {
+                    registry.ask_in(user(1), COMPUTER, direct);
+                }
+                seated_by(&registry, 1, COMPUTER, direct);
+                drop(coming_back);
+                assert_eq!(registry.call(DIRECT).expect("a call").ringing, rung);
+                assert_eq!(registry.table().unanswered(DIRECT), !rung.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn a_room_left_by_a_cut_is_awaited_until_its_grace_is_over() {
+        let registry = VoiceRegistry::default();
+        seated_by(&registry, 1, COMPUTER, room(LOBBY));
+        registry.cut_off(user(1));
+        assert!(registry.awaited(LOBBY) && !registry.awaited(STAGE));
+        assert!(!registry.expected(LOBBY));
+        if let Some(left) = registry.table().departures.get_mut(&user(1)) {
+            left.at -= ORPHAN_GRACE;
+        }
+        assert!(!registry.awaited(LOBBY));
+        assert_eq!(way_back(&registry, COMPUTER), Some(room(LOBBY)));
+        seated_by(&registry, 1, COMPUTER, room(LOBBY));
+        registry.leave(user(1));
+        assert!(!registry.awaited(LOBBY));
     }
 
     #[test]

@@ -689,7 +689,12 @@ async fn update_presence(
     }
 }
 
-async fn update_voice_state(state: &AppState, user_id: UserId, data: Option<serde_json::Value>) {
+async fn update_voice_state(
+    state: &AppState,
+    user_id: UserId,
+    device: SessionId,
+    data: Option<serde_json::Value>,
+) {
     let Some(request) =
         data.and_then(|value| serde_json::from_value::<VoiceStateUpdate>(value).ok())
     else {
@@ -718,8 +723,16 @@ async fn update_voice_state(state: &AppState, user_id: UserId, data: Option<serd
     let wanted = voice_state::VoiceFlags {
         self_mute: request.self_mute,
         self_deaf: request.self_deaf,
-        self_stream: request.self_stream,
-        self_video: request.self_video,
+        ..shown
+    };
+    let wanted = if current.held_by(device) {
+        voice_state::VoiceFlags {
+            self_stream: request.self_stream,
+            self_video: request.self_video,
+            ..wanted
+        }
+    } else {
+        wanted
     };
     if wanted.enables_video_over(&shown) {
         let already = voice_state::VoiceFlags {
@@ -966,7 +979,9 @@ async fn on_frame(
             Flow::Continue
         }
         (Opcode::VOICE_STATE_UPDATE, Some(user_id)) => {
-            update_voice_state(state, user_id, frame.d).await;
+            if let Some(device) = session.as_ref().map(|active| active.seat) {
+                update_voice_state(state, user_id, device, frame.d).await;
+            }
             Flow::Continue
         }
         (Opcode::VOICE_SIGNAL, Some(user_id)) => {
