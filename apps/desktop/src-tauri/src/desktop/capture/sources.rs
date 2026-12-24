@@ -1,5 +1,5 @@
 use super::gdi::{height_of, screen_thumbnail, visible_bounds, width_of, window_thumbnail};
-use super::programs::Programs;
+use super::programs::{plain_class, Programs};
 use serde::Serialize;
 use std::ffi::c_void;
 use windows::core::BOOL;
@@ -16,7 +16,7 @@ use windows::Win32::UI::HiDpi::{
     SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetWindow, GetWindowLongW, GetWindowPlacement,
+    EnumChildWindows, EnumWindows, GetClassNameW, GetWindow, GetWindowLongW, GetWindowPlacement,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
     IsWindowVisible, GWL_EXSTYLE, GW_OWNER, WINDOWPLACEMENT, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW,
@@ -353,6 +353,30 @@ impl Source {
         match self {
             Source::Screen { .. } => "screen",
             Source::Window { .. } => "window",
+        }
+    }
+}
+
+fn classes_within(hwnd: HWND) -> Vec<String> {
+    let mut handles = vec![hwnd];
+    unsafe {
+        let _ = EnumChildWindows(
+            Some(hwnd),
+            Some(collect_window),
+            LPARAM(&mut handles as *mut Vec<HWND> as isize),
+        );
+    }
+    handles.into_iter().map(class_name).collect()
+}
+
+pub fn isolated(source: &Source) -> bool {
+    match source {
+        Source::Screen { .. } => false,
+        Source::Window { hwnd, process } => {
+            Programs::now().apart(*process, own_process())
+                && classes_within(*hwnd)
+                    .iter()
+                    .all(|class_name| plain_class(class_name))
         }
     }
 }

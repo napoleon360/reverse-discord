@@ -1,9 +1,10 @@
 <script lang="ts">
   import { loadActivity, onActivityPrefs, storeActivity } from "../lib/activityPrefs";
+  import { SHARE_REFUSALS, describeShare } from "../lib/clips/consent";
   import type { NativeShareStats } from "../lib/desktopCapture";
   import { screenPicker } from "../lib/panels";
   import { DESKTOP } from "../lib/platform";
-  import { app, endScreenShare } from "../lib/store";
+  import { app, endScreenShare, nativeShare } from "../lib/store";
   import { broadcastStats, nativeCaptureStats } from "../lib/voiceActions";
   import { changeShareProfile } from "../lib/sharedActions";
   import { relayedBroadcast } from "../lib/stageActions";
@@ -29,12 +30,7 @@
   let allowClips = $state(loadActivity().clips.allowMine);
 
   const sharing = $derived($app.screenSharing);
-  const clipsHeld = $derived(
-    allowClips &&
-      $app.user !== null &&
-      $app.voiceStates[$app.user.id]?.allowClips !== true &&
-      $app.watching.some((entry) => entry.stream !== null),
-  );
+  const clipRefusal = $derived(describeShare($app.localVideo.screen, nativeShare)?.refusal ?? null);
   const videoReady = $derived($app.voice.videoReady);
   const singleLayer = $derived(relayedBroadcast($app.voice));
   const sampling = $derived(sharing && videoReady);
@@ -157,9 +153,9 @@
   <div class="share" data-testid="share-panel">
     <RcordSwitch
       label="Autoriser les clips de mon partage"
-      hint={clipsHeld
-        ? "En attente : votre écran entier montre peut-être la caméra ou le partage de quelqu'un d'autre."
-        : "Les personnes qui regardent peuvent garder un extrait de ce partage. Vous pouvez retirer cet accord à tout moment."}
+      hint={clipRefusal === null
+        ? "Les personnes qui regardent peuvent garder un extrait de ce partage. Vous pouvez retirer cet accord à tout moment."
+        : SHARE_REFUSALS[clipRefusal]}
       checked={allowClips}
       testid="share-allow-clips"
       onchange={allow}

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { get } from "svelte/store";
-import { answers, encoders, holdEncoders, marksOf, openRig, pass, presence, room, sent, settle, stream } from "./support/clipRig.ts";
+import { answers, encoders, holdEncoders, marksOf, openRig, pass, presence, rig, room, sent, settle, stream } from "./support/clipRig.ts";
 import type { AppState, Room } from "./support/clipRig.ts";
 
 const { control, store, prefs, state, toasts } = await openRig();
 const { app } = store;
-const { describeShare } = await import("../src/lib/clips/consent.ts");
+const { SHARE_REFUSALS, describeShare } = await import("../src/lib/clips/consent.ts");
 
 const ALICE = "1";
 const BOB = "2";
@@ -18,6 +18,7 @@ const BOB_VOICE = 42;
 const CAROL_VOICE = 63;
 const DAN_VOICE = 84;
 const SOUND = 105;
+const EVERYONE = [ALICE, BOB, DAN];
 
 let linked: Room = room();
 
@@ -81,6 +82,28 @@ function watchedVideo(): ReturnType<typeof stream> {
   return linked.screens.get(BOB)?.video?.stream as ReturnType<typeof stream>;
 }
 
+type Shared = { kind?: string; isolated?: unknown; mode?: string | null; sound?: boolean; native?: boolean; surface?: string; other?: boolean };
+
+function native(screen: ReturnType<typeof stream>, shared: Shared): never {
+  const { kind, isolated, mode, other } = { kind: "window", isolated: true, mode: null, other: false, ...shared };
+  return { stream: other ? stream(1) : screen, source: { kind, id: "1" }, ticket: { isolated, audio: mode === null ? null : { mode, sample_rate: 48_000, channels: 2 } }, stop: async () => undefined } as never;
+}
+
+function share(shared: Shared = {}): ReturnType<typeof stream> {
+  const screen = stream(PICTURE, { sound: shared.sound ?? (shared.mode ?? null) !== null, ...(shared.surface === undefined ? {} : { surface: shared.surface }) });
+  store.setNativeShare(shared.native === false ? null : native(screen, shared));
+  seat(ALICE, { streaming: true });
+  change({ screenSharing: true, localVideo: { screen, camera: null } });
+  return screen;
+}
+
+function consents(): boolean[] {
+  return sent.flatMap((entry) => {
+    const asked = (entry.body as { allow_stream_clips?: boolean } | null)?.allow_stream_clips;
+    return asked === undefined ? [] : [asked];
+  });
+}
+
 function signIn(id: string): void {
   change({ user: { id, username: `compte${id}` } as never });
 }
@@ -88,6 +111,8 @@ function signIn(id: string): void {
 beforeEach(async () => {
   holdEncoders(false);
   linked = room();
+  rig.latency = () => Promise.resolve(12);
+  store.setNativeShare(null);
   change({ user: null, voice: { ...get(app).voice, connected: false, channelId: null }, watching: [], voiceStates: {}, screenSharing: false, localVideo: { screen: null, camera: null } });
   clips({ enabled: true, duration: 30, quality: "720p30", includeVoice: true, allowMine: false, auto: { enabled: false, sensitivity: "high", pause: 30 } });
   signIn(ALICE);
@@ -174,10 +199,10 @@ test("a clip already saved loses the picture or the voice whose owner withdraws 
   const draft = control.shelf.find(id);
   const danVoice = draft?.voices.find((voice) => voice.userId === DAN)?.pcm;
   const chunks = draft?.video ?? [];
-  assert.equal(control.permitFor(id, [ALICE, BOB, DAN], false), null);
+  assert.equal(control.permitFor(id, [ALICE, BOB, DAN]), null);
   seat(DAN, { allowReplay: false });
-  assert.match(control.permitFor(id, [ALICE, BOB, DAN], false) ?? "", /accord vient d'être retiré/);
-  assert.equal(control.permitFor(id, [ALICE, BOB], false), null);
+  assert.match(control.permitFor(id, [ALICE, BOB, DAN]) ?? "", /accord vient d'être retiré/);
+  assert.equal(control.permitFor(id, [ALICE, BOB]), null);
   assert.ok(!samplesOf(id).has(DAN));
   assert.ok(danVoice !== undefined && danVoice.every((value) => value === 0), "the erased voice is overwritten in memory");
   seat(DAN, { allowReplay: true });
@@ -185,7 +210,7 @@ test("a clip already saved loses the picture or the voice whose owner withdraws 
   seat(BOB, { allowClips: false });
   assert.equal(kept(id), false);
   assert.deepEqual([...marksOf(chunks)], [0]);
-  assert.match(control.permitFor(id, [ALICE], false) ?? "", /n'existe plus/);
+  assert.match(control.permitFor(id, [ALICE]) ?? "", /n'existe plus/);
   assert.deepEqual(get(state.clipCards), []);
 });
 
@@ -219,37 +244,61 @@ test("a speaker who leaves takes their voice away from the buffer and from the c
   assert.ok(!samplesOf(saved()).has(DAN));
 });
 
-test("a suspended place or a lost gateway stops the buffer, blocks the export and never resumes with old seconds", async () => {
+test("a suspended place, a lost gateway or a lost call erases what belongs to others and never resumes with old seconds", async () => {
   const cuts: [string, () => void, () => void][] = [
     ["suspended", () => change({ voice: { ...get(app).voice, suspended: true } }), () => change({ voice: { ...get(app).voice, suspended: false } })],
+    ["suspended without a connection", () => change({ voice: { ...get(app).voice, connected: false, suspended: true } }), () => change({ voice: { ...get(app).voice, connected: true, suspended: false } })],
     ["gateway lost", () => change({ gatewayStatus: "reconnecting" as never }), () => change({ gatewayStatus: "online" })],
+    ["own seat unknown", () => seat(ALICE, null), () => seat(ALICE, { allowReplay: true })],
   ];
   for (const [why, cut, back] of cuts) {
     watching();
     watchedVideo().mark = PICTURE;
     await pass(3_000);
     const id = saved();
+    const chunks = control.shelf.find(id)?.video ?? [];
+    toasts.toasts.set([]);
     cut();
-    assert.match(control.permitFor(id, [ALICE, BOB], false) ?? "", /interrompue/, why);
+    assert.equal(kept(id), false, why);
+    assert.deepEqual([...marksOf(chunks)], [0], why);
+    assert.match(control.permitFor(id, []) ?? "", /interrompue/, why);
+    assert.match(get(toasts.toasts)[0]?.body ?? "", /interrompue : le partage et les voix des autres ont été effacés/, why);
     refused();
     watchedVideo().mark = 77;
     await pass(2_000);
     refused();
     back();
     await pass(2_000);
-    assert.equal(control.permitFor(id, [ALICE, BOB], false), null, why);
+    assert.equal(kept(id), false, why);
     assert.deepEqual([...marksOf(control.shelf.find(saved())?.video ?? [])], [77], why);
     assert.ok((control.shelf.list[0]?.duration ?? 0) < 2_200, why);
   }
 });
 
-test("an agreement withdrawn while the gateway was away is applied before any export", async () => {
+test("a cut takes the voices of others out of the clips of one's own share, which stay with one's own voice and sound", async () => {
+  share({ mode: "application" });
+  await pass(3_000);
+  const id = saved();
+  assert.deepEqual([...samplesOf(id).keys()].sort(), EVERYONE);
+  const voices = control.shelf.find(id)?.voices.filter((voice) => voice.userId !== ALICE).map((voice) => voice.pcm) ?? [];
+  change({ gatewayStatus: "reconnecting" as never });
+  change({ gatewayStatus: "online" });
+  assert.deepEqual([...samplesOf(id).keys()], [ALICE]);
+  assert.ok(voices.length === 2 && voices.every((pcm) => pcm.every((value) => value === 0)));
+  assert.equal(sounding(id), true);
+  assert.equal(control.permitFor(id, [ALICE]), null);
+  assert.match(control.permitFor(id, [ALICE, BOB]) ?? "", /accord vient d'être retiré/);
+});
+
+test("agreements read again after a cut give back nothing of what was kept before it", async () => {
   watching();
   await pass(3_000);
   const id = saved();
   change({ gatewayStatus: "reconnecting" as never });
-  change({ gatewayStatus: "online", voiceStates: { ...get(app).voiceStates, [BOB]: presence({ streaming: true, allowReplay: true }) } });
+  change({ gatewayStatus: "online", voiceStates: { ...get(app).voiceStates } });
+  assert.equal(get(app).voiceStates[BOB]?.allowClips, true);
   assert.equal(kept(id), false);
+  assert.match(refused(), /tampon de clips/);
 });
 
 test("leaving the call or changing channel drops what belonged to others", async () => {
@@ -278,23 +327,19 @@ test("whispers stay out of the clip, received or sent", async () => {
   assert.deepEqual([...samplesOf(saved()).keys()], [BOB]);
 });
 
-test("the sound of a stream is kept only while everybody in the channel agrees, and falls with the first who does not", async () => {
-  const media = { stream: stream(SOUND, { sound: true }), settled: true };
+test("the sound of an agreed stream comes with its picture and leaves with it", async () => {
   watching();
-  linked.screens.set(BOB, { video: linked.screens.get(BOB)?.video ?? null, sound: media });
-  await pass(3_000);
-  assert.equal(sounding(saved()), false);
-  assert.equal(get(state.clipStatus)?.soundLeftOut, true);
-  seat(CAROL, { allowReplay: true });
+  linked.screens.set(BOB, { video: linked.screens.get(BOB)?.video ?? null, sound: { stream: stream(SOUND, { sound: true }), settled: true } });
   await pass(3_000);
   const id = saved();
-  assert.deepEqual([...(control.shelf.find(id)?.sound?.witnesses ?? [])].sort(), [ALICE, BOB, CAROL, DAN]);
-  assert.equal(control.permitFor(id, [], true), null);
-  seat(CAROL, { allowReplay: false });
-  assert.equal(sounding(id), false);
-  assert.match(control.permitFor(id, [], true) ?? "", /son du partage n'est plus/);
-  await pass(500);
-  assert.equal(sounding(saved()), false);
+  const pcm = control.shelf.find(id)?.sound?.left;
+  assert.equal(sounding(id), true);
+  assert.equal(get(state.clipStatus)?.sound, true);
+  seat(BOB, { allowClips: false });
+  assert.equal(kept(id), false);
+  assert.ok(pcm !== undefined && pcm.every((value) => value === 0));
+  await pass(1_000);
+  refused();
 });
 
 test("the sound of a stream handed over in the same slot is not read before it settles", async () => {
@@ -302,7 +347,6 @@ test("the sound of a stream handed over in the same slot is not read before it s
   const hear = (settled: boolean): void => {
     linked.screens.set(BOB, { video: linked.screens.get(BOB)?.video ?? null, sound: { stream: sound, settled } });
   };
-  seat(CAROL, { allowReplay: true });
   watching();
   hear(false);
   await pass(3_000);
@@ -312,102 +356,149 @@ test("the sound of a stream handed over in the same slot is not read before it s
   assert.equal(sounding(saved()), true);
 });
 
-test("one's own share is clipped, its isolated sound too, and stays after leaving with one's own voice only", async () => {
-  const screen = stream(PICTURE, { sound: true });
-  seat(ALICE, { streaming: true });
-  change({ screenSharing: true, localVideo: { screen, camera: null } });
+test("one's own share is clipped when it is proven apart, its sound too, and stays after leaving with one's own voice only", async () => {
+  share({ mode: "application" });
   await pass(4_000);
   const id = saved();
-  assert.deepEqual([...samplesOf(id).keys()].sort(), [ALICE, BOB, DAN]);
-  assert.deepEqual(control.shelf.find(id)?.sound?.witnesses, []);
+  assert.deepEqual([...samplesOf(id).keys()].sort(), EVERYONE);
+  assert.equal(sounding(id), true);
+  assert.equal(get(state.clipStatus)?.refusal, null);
   change({ voice: { ...get(app).voice, connected: false, channelId: null }, screenSharing: false, localVideo: { screen: null, camera: null } });
   assert.deepEqual([...samplesOf(id).keys()], [ALICE]);
-  assert.equal(control.permitFor(id, [ALICE], true), null);
+  assert.equal(control.permitFor(id, [ALICE]), null);
 });
 
-test("a whole screen that may show a camera or a refused stream pauses the clip and withdraws the agreement given to viewers", async () => {
-  const screen = stream(PICTURE, { surface: "monitor" });
+test("a share that is not proven apart gives no buffer, no clip and no agreement, and says why", async () => {
+  const refusals: [string, Shared, keyof typeof SHARE_REFUSALS][] = [
+    ["a whole screen", { kind: "screen", isolated: false }, "screen"],
+    ["a whole screen with the sound of the computer", { kind: "screen", isolated: true, mode: "system_without_rcord" }, "screen"],
+    ["a window of rcord, of its engine or of a browser", { isolated: false }, "program"],
+    ["a window with the sound of its own program, but not apart", { isolated: false, mode: "application" }, "program"],
+    ["a window without a verdict", { isolated: undefined }, "program"],
+    ["a ticket that belongs to another capture", { other: true }, "program"],
+    ["a sound mixed with the call", { mode: "system_without_rcord" }, "sound"],
+    ["the sound of the whole computer", { mode: "system" }, "sound"],
+    ["a sound nobody describes", { sound: true }, "sound"],
+    ["a tab in a browser", { native: false, surface: "browser" }, "browser"],
+    ["a window in a browser", { native: false, surface: "window" }, "browser"],
+    ["a screen in a browser", { native: false, surface: "monitor" }, "browser"],
+  ];
   clips({ allowMine: true });
-  seat(ALICE, { streaming: true });
-  change({ screenSharing: true, localVideo: { screen, camera: null } });
-  await pass(3_000);
-  assert.deepEqual(sent.at(-1)?.body, { allow_stream_clips: true });
-  seat(ALICE, { allowClips: true });
-  screen.mark = 150;
-  change({ watching: [{ userId: CAROL, source: "camera", quality: "auto", stream: stream(9), held: false }] as never });
-  await pass(1_000);
-  assert.deepEqual(sent.at(-1)?.body, { allow_stream_clips: false });
-  assert.equal(get(state.clipStatus)?.pause, "others");
-  assert.deepEqual([...marksOf(control.shelf.find(saved())?.video ?? [])], [PICTURE]);
-  seat(ALICE, { allowClips: false });
-  screen.mark = 170;
-  change({ watching: [] });
-  await pass(1_000);
-  assert.deepEqual(sent.at(-1)?.body, { allow_stream_clips: false }, "the agreement waits for the margin");
-  await pass(3_000);
-  assert.deepEqual(sent.at(-1)?.body, { allow_stream_clips: true });
-  assert.ok(!marksOf(control.shelf.find(saved())?.video ?? []).has(150));
-});
-
-test("a whole screen never keeps the stream, the preview or the open clip of somebody else, even one who agrees", async () => {
-  watching();
-  await pass(4_000);
-  const theirs = saved();
-  const screen = stream(PICTURE, { surface: "monitor" });
-  const [entry] = get(app).watching;
-  seat(ALICE, { streaming: true });
-  change({ screenSharing: true, localVideo: { screen, camera: null }, watching: [] });
-  await pass(4_000);
-  assert.equal(get(state.clipStatus)?.pause, null);
-  let mark = 150;
-  for (const [show, hide] of [
-    [() => change({ watching: [entry] as never }), () => change({ watching: [] })],
-    [() => state.previewedStream.set(CAROL), () => state.previewedStream.set(null)],
-    [() => state.clipEditor.set(theirs), () => state.clipEditor.set(null)],
-  ]) {
-    screen.mark = mark;
-    show?.();
-    await pass(1_000);
-    assert.equal(get(state.clipStatus)?.pause, "others", String(mark));
-    screen.mark = PICTURE;
-    hide?.();
+  for (const [why, shared, reason] of refusals) {
+    const before = encoders.length;
+    sent.length = 0;
+    share(shared);
     await pass(3_000);
-    assert.equal(get(state.clipStatus)?.pause, null, String(mark));
-    assert.deepEqual([...marksOf(control.shelf.find(saved())?.video ?? [])], [PICTURE], String(mark));
-    mark += 5;
+    assert.equal(encoders.length, before, why);
+    assert.deepEqual(consents(), [], why);
+    assert.equal(get(state.clipStatus)?.phase, "idle", why);
+    assert.equal(get(state.clipStatus)?.refusal, reason, why);
+    assert.equal(refused(), SHARE_REFUSALS[reason], why);
   }
 });
 
-test("a shared tab counts as apart only when the browser proves it is not rcord itself", async () => {
-  let handle: object | null = { handle: "rcord" };
-  const screen = stream(PICTURE, { sound: true, handle: () => handle });
-  seat(ALICE, { streaming: true });
-  change({ screenSharing: true, localVideo: { screen, camera: null } });
+test("no other kind of source, verdict or sound becomes recordable without being named here", () => {
+  const accepted: string[] = [];
+  for (const kind of ["window", "screen", "region", "camera", "tab", "", undefined]) {
+    for (const isolated of [true, false, undefined, null, 1, "true"]) {
+      for (const mode of [null, "application", "system_without_rcord", "system", "mixed", "", undefined]) {
+        for (const sound of [true, false]) {
+          for (const surface of ["browser", "window", "monitor", "region", undefined]) {
+            const screen = stream(PICTURE, { sound, ...(surface === undefined ? {} : { surface }) });
+            const facts = { stream: screen, source: { kind }, ticket: { isolated, audio: mode === null ? null : { mode } } } as never;
+            assert.equal(describeShare(screen, null)?.refusal, "browser");
+            if (describeShare(screen, facts)?.refusal === null) {
+              accepted.push(JSON.stringify([kind, isolated, mode, mode === null && sound]));
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual([...new Set(accepted)].sort(), ['["window",true,"application",false]', '["window",true,null,false]']);
+});
+
+test("a stream watched while sharing something that cannot be clipped is still clipped, on its own", async () => {
+  watching();
+  const mine = share({ kind: "screen", isolated: false });
+  mine.mark = 150;
   await pass(3_000);
-  assert.equal(get(state.clipStatus)?.sound, false, "the sound of rcord itself carries a refused voice");
-  change({ watching: [{ userId: CAROL, source: "camera", quality: "auto", stream: stream(9), held: false }] as never });
-  await pass(1_000);
-  assert.equal(get(state.clipStatus)?.pause, "others");
-  change({ watching: [] });
-  handle = null;
+  const status = get(state.clipStatus);
+  assert.deepEqual([status?.phase, status?.own, status?.owner, status?.refusal], ["recording", false, BOB, "screen"]);
+  assert.deepEqual([...marksOf(control.shelf.find(saved())?.video ?? [])], [PICTURE]);
+});
+
+test("the agreement given to viewers waits for a confirmed share and leaves with it", async () => {
+  clips({ allowMine: true });
+  await pass(2_000);
+  assert.deepEqual(consents(), [], "nothing is shared yet");
+  const screen = stream(PICTURE);
+  store.setNativeShare(native(screen, {}));
+  change({ screenSharing: true, localVideo: { screen, camera: null } });
+  await pass(2_000);
+  assert.deepEqual(consents(), [], "the server has not confirmed the share");
+  seat(ALICE, { streaming: true });
+  await pass(300);
+  assert.deepEqual(consents(), [true]);
+  seat(ALICE, { allowClips: true });
+  await pass(3_000);
+  assert.deepEqual(consents(), [true]);
+  store.setNativeShare(null);
+  change({ screenSharing: false, localVideo: { screen: null, camera: null } });
+  await pass(300);
+  assert.deepEqual(consents(), [true, false]);
+});
+
+test("a withdrawal is asked again at once, even after refused agreements", async () => {
+  answers.push({ status: 500 }, { status: 500 }, { status: 500 }, { status: 500 }, { status: 500 }, { status: 500 });
+  clips({ allowMine: true });
+  share();
+  await pass(20_000);
+  assert.ok(consents().every((asked) => asked) && answers.length <= 1, String(answers.length));
+  answers.length = 0;
+  answers.push({ status: 429 }, { status: 429 });
+  sent.length = 0;
+  seat(ALICE, { allowClips: true });
+  clips({ allowMine: false });
   await pass(4_000);
-  assert.equal(get(state.clipStatus)?.sound, true);
-  const apart = saved();
-  screen.mark = 150;
-  handle = { handle: "rcord" };
-  change({ watching: [{ userId: CAROL, source: "camera", quality: "auto", stream: stream(9), held: false }] as never });
-  assert.equal(control.saveClip().ok, false, "nothing kept before the switch to rcord is saved after it");
-  await pass(1_000);
-  assert.equal(control.saveClip().ok, false);
-  assert.ok(!marksOf(control.shelf.find(apart)?.video ?? []).has(150));
-  const silent = { getVideoTracks: () => [{ readyState: "live", getSettings: () => ({ displaySurface: "browser" }) }] } as unknown as MediaStream;
-  assert.deepEqual(describeShare(silent, null), { surface: "open", soundApart: false }, "a browser that cannot tell is not trusted");
+  assert.ok(consents().length >= 3 && consents().every((asked) => !asked), JSON.stringify(consents()));
+});
+
+test("a clip that holds somebody else is exported only if the server answers, one's own needs no answer", async () => {
+  const limits: number[] = [];
+  let heardBack: number | null = null;
+  let meanwhile = (): void => undefined;
+  rig.latency = async (limit) => {
+    limits.push(limit);
+    meanwhile();
+    return heardBack;
+  };
+  watching();
+  await pass(3_000);
+  const theirs = saved();
+  assert.match((await control.askedPermitFor(theirs, [])) ?? "", /serveur ne répond pas/);
+  heardBack = 40;
+  assert.equal(await control.askedPermitFor(theirs, [ALICE, BOB]), null);
+  meanwhile = () => seat(BOB, { allowClips: false });
+  assert.match((await control.askedPermitFor(theirs, [])) ?? "", /n'existe plus/, "a withdrawal that arrives with the answer counts");
+  assert.ok(limits.length === 3 && limits.every((limit) => limit > 0 && limit <= 3_000));
+  meanwhile = () => undefined;
+  heardBack = null;
+  share({ mode: "application" });
+  await pass(3_000);
+  const mine = saved();
+  assert.deepEqual([...samplesOf(mine).keys()].sort(), EVERYONE);
+  limits.length = 0;
+  assert.equal(await control.askedPermitFor(mine, [ALICE]), null);
+  assert.equal(limits.length, 0);
+  assert.match((await control.askedPermitFor(mine, [ALICE, DAN])) ?? "", /serveur ne répond pas/);
 });
 
 test("the agreement on one's own share is off by default, follows the setting and spares a server that refuses", async () => {
   await pass(3_000);
   assert.equal(sent.length, 0);
   answers.push({ status: 500 }, { status: 500 }, { status: 500 });
+  share();
   clips({ allowMine: true });
   await pass(10_000);
   const asked = sent.filter((entry) => entry.path.endsWith("/voice/state"));

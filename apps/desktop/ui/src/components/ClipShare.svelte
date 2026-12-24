@@ -1,13 +1,13 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import type { Permit } from "../lib/clips/render";
+  import type { AskedPermit, Permit } from "../lib/clips/render";
   import { clipTargets, shareClip } from "../lib/clips/share";
   import type { ClipFile, ClipTarget } from "../lib/clips/share";
   import { app } from "../lib/store";
   import Icon from "./Icon.svelte";
 
   type Props = {
-    prepare: () => Promise<{ file: ClipFile; permit: Permit }>;
+    prepare: () => Promise<{ file: ClipFile; permit: Permit; ask: AskedPermit }>;
     refusal: string | null;
     busy: boolean;
     onback: () => void;
@@ -73,12 +73,12 @@
     progress = 0;
     stage = "preparing";
     try {
-      const { file, permit } = await prepare();
+      const { file, permit, ask } = await prepare();
       if (cancelled) {
         throw new Error("Envoi annulé.");
       }
       stage = "sending";
-      const running = shareClip(file, target, permit, (fraction) => (progress = fraction));
+      const running = shareClip(file, target, permit, ask, (fraction) => (progress = fraction));
       abort = running.abort;
       await running.done;
       sentTo = target.name;

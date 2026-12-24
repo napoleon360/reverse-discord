@@ -382,7 +382,7 @@
       <legend>Clips vidéo</legend>
       <RcordSwitch
         label="Activer les clips"
-        hint="Pendant un partage d'écran, les dernières secondes sont gardées dans la mémoire de cet appareil. Rien n'est envoyé tant que vous n'envoyez pas un clip vous-même, et tout est effacé à la déconnexion."
+        hint="Les dernières secondes de la fenêtre que vous partagez depuis rcord pour Windows, ou du partage que vous regardez si son auteur l'autorise, sont gardées dans la mémoire de cet appareil. Un écran entier ou un partage de navigateur, qui peut montrer quelqu'un d'autre, n'est jamais gardé. Rien n'est envoyé tant que vous n'envoyez pas un clip vous-même, et tout est effacé à la déconnexion."
         checked={prefs.clips.enabled}
         testid="clips-enabled"
         onchange={(on) => clips({ enabled: on })}
@@ -420,7 +420,7 @@
       />
       <RcordSwitch
         label="Autoriser les clips de mon partage"
-        hint="Désactivé par défaut. Les personnes qui regardent votre partage d'écran pourront en garder un extrait. Si vous retirez cet accord, votre partage disparaît aussitôt de leurs tampons et de leurs clips pas encore envoyés."
+        hint="Désactivé par défaut. Les personnes qui regardent pourront garder un extrait de la fenêtre de jeu ou de logiciel que vous partagez depuis rcord pour Windows. Un écran entier ou un partage de navigateur, qui peut montrer quelqu'un d'autre, n'est jamais concerné. Si vous retirez cet accord, votre partage disparaît aussitôt de leurs tampons et de leurs clips pas encore envoyés."
         checked={prefs.clips.allowMine}
         testid="clips-allow-mine"
         onchange={(on) => clips({ allowMine: on })}

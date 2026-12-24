@@ -93,6 +93,7 @@ pub struct CaptureTicket {
     pub shared_slots: u32,
     pub audio: Option<AudioFormat>,
     pub audio_issue: Option<AudioIssue>,
+    pub isolated: bool,
 }
 
 pub struct Session {
@@ -471,6 +472,7 @@ impl Session {
                 shared_slots: link.shared_slots() as u32,
                 audio: None,
                 audio_issue: None,
+                isolated: sources::isolated(&source),
             },
         };
         if request.capture_audio {

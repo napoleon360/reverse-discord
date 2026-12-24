@@ -1,5 +1,6 @@
 import { writable } from "svelte/store";
 import type { Id } from "./api";
+import type { ShareRefusal } from "./clips/consent";
 
 export type ClipPhase = "idle" | "waiting" | "recording" | "unsupported";
 
@@ -11,8 +12,7 @@ export type ClipStatus = {
   since: number;
   voices: Id[];
   sound: boolean;
-  soundLeftOut: boolean;
-  pause: "others" | null;
+  refusal: ShareRefusal | null;
 };
 
 export type ClipCard = {
@@ -31,5 +31,3 @@ export const clipStatus = writable<ClipStatus | null>(null);
 export const clipCards = writable<ClipCard[]>([]);
 
 export const clipEditor = writable<number | null>(null);
-
-export const previewedStream = writable<Id | null>(null);

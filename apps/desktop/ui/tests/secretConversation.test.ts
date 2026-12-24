@@ -210,7 +210,7 @@ test("a file shared before the conversation was ever opened leaves with its key,
     const back = await new SecretApp(server, "2002", "2001", bob.disk.copy()).open();
     const { shareClip } = await moduleOf<typeof import("../src/lib/clips/share.ts")>("clips/share", back.tab);
     const target = { kind: "secret" as const, id: back.channel.id, name: "compte2001", place: null };
-    await shareClip({ blob: file, name: "clip.webm", title: "", comment: "" }, target, () => null, () => undefined).done;
+    await shareClip({ blob: file, name: "clip.webm", title: "", comment: "" }, target, () => null, async () => null, () => undefined).done;
     assert.equal(back.delivered.length, 1);
     assert.deepEqual(get(back.secret.secretFiles)[back.delivered[0]?.id ?? ""]?.map((entry) => [entry.id, entry.name, entry.type]), [["7001", "clip.webm", "video/webm"]]);
 
@@ -218,7 +218,7 @@ test("a file shared before the conversation was ever opened leaves with its key,
     locked.trouble = (_, path) => (path.includes("/e2ee-devices") ? 503 : null);
     const sharing = await moduleOf<typeof import("../src/lib/clips/share.ts")>("clips/share", locked.tab);
     const before = QuietUpload.sent;
-    await assert.rejects(sharing.shareClip({ blob: file, name: "clip.webm", title: "", comment: "" }, target, () => null, () => undefined).done, /ouvrez cette conversation secrète/);
+    await assert.rejects(sharing.shareClip({ blob: file, name: "clip.webm", title: "", comment: "" }, target, () => null, async () => null, () => undefined).done, /ouvrez cette conversation secrète/);
     assert.equal(QuietUpload.sent, before, "nothing is uploaded while the keys are not ready");
   });
 });
@@ -240,14 +240,32 @@ test("a clip refused or cancelled once its file is uploaded is not posted, and i
       const target = { kind, id: back.channel.id, name: "cible", place: null };
       const before = QuietUpload.sent;
       const permit = (): string | null => (QuietUpload.sent > before ? "Un accord vient d'être retiré." : null);
-      await assert.rejects(shareClip(clip, target, permit, () => undefined).done, /accord vient d'être retiré/);
+      await assert.rejects(shareClip(clip, target, permit, async () => permit(), () => undefined).done, /accord vient d'être retiré/);
       assert.equal(QuietUpload.sent, before + 1);
-      const cancelled = shareClip(clip, target, () => null, () => undefined);
-      cancelled.abort();
+      let questions = 0;
+      const cancelled = shareClip(
+        clip,
+        target,
+        () => null,
+        async () => {
+          questions += 1;
+          if (questions === 2) {
+            cancelled.abort();
+          }
+          return null;
+        },
+        () => undefined,
+      );
       await assert.rejects(cancelled.done, /Envoi annulé/);
+      assert.equal(QuietUpload.sent, before + 2);
+      const early = shareClip(clip, target, () => null, async () => null, () => undefined);
+      early.abort();
+      await assert.rejects(early.done, /Envoi annulé/);
+      await assert.rejects(shareClip(clip, target, () => null, async () => "Le serveur ne répond pas.", () => undefined).done, /ne répond pas/);
+      assert.equal(QuietUpload.sent, before + 2, "nothing is uploaded once cancelled, or while the server is silent");
     }
     assert.deepEqual([...new Set(asked)], ["DELETE /uploads/7001"]);
-    assert.equal(asked.length, 5, "a secret clip cancelled before it is sealed is never uploaded");
+    assert.equal(asked.length, 6);
   });
 });
 

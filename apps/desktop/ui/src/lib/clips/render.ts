@@ -17,6 +17,8 @@ export type Gains = Readonly<Record<string, number>>;
 
 export type Permit = () => string | null;
 
+export type AskedPermit = () => Promise<string | null>;
+
 export type RenderedClip = { blob: Blob; durationMs: number; voices: Id[]; sound: boolean };
 
 export class ClipRefused extends Error {
@@ -28,6 +30,13 @@ export class ClipRefused extends Error {
 
 export function insist(permit: Permit): void {
   const refusal = permit();
+  if (refusal !== null) {
+    throw new ClipRefused(refusal);
+  }
+}
+
+export async function insistAsked(ask: AskedPermit): Promise<void> {
+  const refusal = await ask();
   if (refusal !== null) {
     throw new ClipRefused(refusal);
   }
@@ -46,7 +55,7 @@ export function mixDraft(draft: ClipDraft, gains: Gains, range: Range): Mixed | 
     .filter((voice) => (gains[voice.userId] ?? 1) > 0)
     .map((voice) => ({ pcm: { left: voice.pcm, right: voice.pcm }, gain: gains[voice.userId] ?? 1 }));
   if (draft.sound !== null && usesSound(draft, gains)) {
-    tracks.push({ pcm: draft.sound.pcm, gain: gains[SOUND_KEY] ?? 1 });
+    tracks.push({ pcm: draft.sound, gain: gains[SOUND_KEY] ?? 1 });
   }
   return tracks.length === 0 ? null : mixTracks(tracks, samplesOf(range.start), samplesOf(range.end - range.start));
 }

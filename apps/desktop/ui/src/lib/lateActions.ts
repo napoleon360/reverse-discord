@@ -257,6 +257,11 @@ function rememberShareChoice(profile: ShareProfile, audio: boolean): void {
   }
 }
 
+async function clearForShare(stream: MediaStream, share: NativeShare | null): Promise<void> {
+  const { releaseShare } = await import("./voiceAddons");
+  await releaseShare(stream, share);
+}
+
 export async function startScreenShare(profile: ShareProfile, options: ScreenShareOptions = {}): Promise<boolean> {
   if (get(app).screenSharing) {
     return true;
@@ -275,6 +280,10 @@ export async function startScreenShare(profile: ShareProfile, options: ScreenSha
         onRetry: options.onRetry,
       });
       notice = media.missingAudio(withAudio, captured) ? media.audioIssueText("no_track") : null;
+      await clearForShare(captured, null).catch((failure: unknown) => {
+        media.stopStream(captured);
+        throw failure;
+      });
       return captured;
     },
     profile,
@@ -304,6 +313,7 @@ export async function startNativeScreenShare(choice: ShareChoice, source: Source
       const share = await module.startNativeShare(choice, source, () => void endScreenShare(true));
       opened.share = share;
       opened.notice = share.audioIssue === null ? null : module.audioIssueText(share.audioIssue);
+      await clearForShare(share.stream, share);
       return share.stream;
     },
     choice.profile,

@@ -8,7 +8,7 @@ use super::hdr::{
 use super::link::{
     Link, Outgoing, SlotMemory, AUDIO_BACKLOG, CREDIT_WINDOW, SHARED_SLOTS, SPARES_KEPT,
 };
-use super::programs::Programs;
+use super::programs::{plain_class, Programs};
 use super::server::{
     self, admits, client_frames, frame_header, presented_token, random_token, same_secret,
     ClientFrame,
@@ -803,18 +803,147 @@ fn the_sound_of_a_screen_never_includes_the_engine_that_plays_the_call() {
     }
 }
 
+fn desk(others: &[(u32, u32, i64, &str)]) -> Programs {
+    let mut entries = vec![
+        (4, 0, 1, "system"),
+        (10, 9, 2, "explorer.exe"),
+        (20, 10, 5, "rcord.exe"),
+        (21, 20, 6, "msedgewebview2.exe"),
+        (22, 21, 7, "msedgewebview2.exe"),
+        (30, 10, 5, "jeu.exe"),
+    ];
+    entries.extend_from_slice(others);
+    Programs::of(&entries)
+}
+
+#[test]
+fn only_a_program_without_any_link_to_rcord_or_a_web_engine_is_apart() {
+    assert!(desk(&[]).apart(30, 20));
+    assert!(desk(&[(40, 4, 6, "service.exe"), (41, 40, 7, "jeu2.exe")]).apart(41, 20));
+    assert!(desk(&[(40, 30, 7, "jeu-son.exe")]).apart(30, 20));
+    for (why, process, others) in [
+        ("rcord itself", 20, vec![]),
+        ("the engine of rcord", 22, vec![]),
+        ("started rcord", 10, vec![]),
+        ("started by rcord", 40, vec![(40, 20, 8, "jeu2.exe")]),
+        (
+            "started by a child of rcord",
+            41,
+            vec![(40, 20, 8, "a.exe"), (41, 40, 9, "b.exe")],
+        ),
+        ("a browser", 40, vec![(40, 10, 8, "firefox.exe")]),
+        ("another rcord", 40, vec![(40, 10, 8, "rcord.exe")]),
+        (
+            "holds a web engine",
+            40,
+            vec![(40, 10, 8, "outil.exe"), (41, 40, 9, "msedgewebview2.exe")],
+        ),
+        (
+            "holds one further down",
+            40,
+            vec![
+                (40, 10, 8, "outil.exe"),
+                (41, 40, 9, "a.exe"),
+                (42, 41, 10, "qtwebengineprocess.exe"),
+            ],
+        ),
+        (
+            "started a browser",
+            40,
+            vec![(40, 10, 8, "lanceur.exe"), (41, 40, 9, "chrome.exe")],
+        ),
+        (
+            "started another rcord",
+            40,
+            vec![(40, 10, 8, "lanceur.exe"), (41, 40, 9, "rcord.exe")],
+        ),
+        (
+            "only hosts the window",
+            40,
+            vec![(40, 4, 8, "applicationframehost.exe")],
+        ),
+        ("without a name", 40, vec![(40, 10, 8, "")]),
+        ("without a birth", 40, vec![(40, 10, 0, "jeu2.exe")]),
+        (
+            "a parent without a birth",
+            41,
+            vec![(40, 10, 0, "a.exe"), (41, 40, 9, "jeu2.exe")],
+        ),
+        (
+            "a parent born after it",
+            41,
+            vec![(40, 10, 9, "a.exe"), (41, 40, 8, "jeu2.exe")],
+        ),
+        (
+            "a reused ancestor further up",
+            42,
+            vec![
+                (40, 10, 9, "a.exe"),
+                (41, 40, 8, "b.exe"),
+                (42, 41, 10, "jeu2.exe"),
+            ],
+        ),
+        (
+            "a circle",
+            40,
+            vec![(40, 41, 8, "a.exe"), (41, 40, 8, "b.exe")],
+        ),
+        ("gone", 99, vec![]),
+    ] {
+        assert!(!desk(&others).apart(process, 20), "{why}");
+    }
+    assert!(!desk(&[]).apart(30, 77), "rcord is missing from the list");
+    assert!(!Programs::default().apart(30, 20), "nothing could be read");
+}
+
+#[test]
+fn the_window_of_a_web_engine_is_known_by_its_class() {
+    for class_name in ["UnityWndClass", "Notepad", "SDL_app", "Qt663QWindowIcon"] {
+        assert!(plain_class(class_name), "{class_name}");
+    }
+    for class_name in [
+        "Chrome_WidgetWin_0",
+        "Chrome_WidgetWin_1",
+        "Chrome_RenderWidgetHostHWND",
+        "MozillaWindowClass",
+        "MozillaCompositorWindowClass",
+        "CefBrowserWindow",
+        "",
+    ] {
+        assert!(!plain_class(class_name), "{class_name}");
+    }
+}
+
+#[test]
+fn a_whole_screen_is_never_isolated() {
+    let session = start(false);
+    let ticket = serde_json::to_value(session.ticket()).expect("a ticket for the page");
+    session.stop();
+    assert_eq!(ticket["source_kind"], "screen");
+    assert_eq!(ticket["isolated"], false);
+}
+
+#[test]
+fn the_list_of_programs_is_read_from_the_system_with_their_parents_and_births() {
+    let mut child = std::process::Command::new("cmd.exe")
+        .args(["/d", "/c", "set /p answer="])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .expect("a child program");
+    let own = sources::own_process();
+    let programs = Programs::now();
+    let descends = programs.descends(child.id(), own);
+    let apart = programs.apart(child.id(), own);
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(descends && !apart);
+    assert!(!programs.apart(own, own));
+}
+
 #[test]
 fn a_program_started_by_rcord_belongs_to_rcord_at_any_depth() {
-    let programs = Programs::of(&[
-        (4, 0, "System"),
-        (10, 4, "explorer.exe"),
-        (20, 10, "rcord.exe"),
-        (21, 20, "msedgewebview2.exe"),
-        (22, 21, "msedgewebview2.exe"),
-        (30, 10, "jeu.exe"),
-        (40, 41, "a.exe"),
-        (41, 40, "b.exe"),
-    ]);
+    let programs = desk(&[(40, 41, 8, "a.exe"), (41, 40, 9, "b.exe")]);
     for (process, expected) in [(20, true), (21, true), (22, true), (30, false), (10, false)] {
         assert_eq!(programs.descends(process, 20), expected, "{process}");
     }

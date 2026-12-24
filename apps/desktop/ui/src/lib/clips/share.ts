@@ -4,8 +4,8 @@ import type { Id } from "../api";
 import { forwardTargets } from "../chatActions";
 import { saveBlob } from "../download";
 import { app, dmTitle } from "../store";
-import { ClipRefused, insist } from "./render";
-import type { Permit } from "./render";
+import { ClipRefused, insist, insistAsked } from "./render";
+import type { AskedPermit, Permit } from "./render";
 
 export type ClipTarget = { kind: "channel" | "dm" | "secret"; id: Id; name: string; place: string | null };
 
@@ -142,15 +142,16 @@ function describe(failure: unknown): Error {
   return failure instanceof Error && failure.message !== "" ? failure : new Error("Le clip n'a pas pu être envoyé.");
 }
 
-export function shareClip(clip: ClipFile, target: ClipTarget, permit: Permit, onProgress: (fraction: number) => void): Running {
+export function shareClip(clip: ClipFile, target: ClipTarget, permit: Permit, ask: AskedPermit, onProgress: (fraction: number) => void): Running {
   const file = new File([clip.blob], clip.name, { type: clip.blob.type });
-  let refusal = permit();
+  let refusal: string | null = null;
   let running: Running | null = null;
   let cancelled = false;
   let unsent: Id | null = null;
   const done = (async (): Promise<string> => {
-    if (refusal !== null) {
-      throw new ClipRefused(refusal);
+    await insistAsked(ask);
+    if (cancelled) {
+      throw new Error("Envoi annulé.");
     }
     running = begin(target, file, onProgress);
     const watch = setInterval(() => {
@@ -162,7 +163,7 @@ export function shareClip(clip: ClipFile, target: ClipTarget, permit: Permit, on
     try {
       const attachmentId = await running.done;
       unsent = attachmentId;
-      refusal ??= permit();
+      refusal ??= await ask();
       if (refusal !== null) {
         throw new ClipRefused(refusal);
       }
@@ -190,11 +191,11 @@ export function shareClip(clip: ClipFile, target: ClipTarget, permit: Permit, on
   };
 }
 
-export async function chooseSaveSlot(name: string, native: boolean, permit: Permit): Promise<SaveSlot | null> {
+export async function chooseSaveSlot(name: string, native: boolean, permit: Permit, ask: AskedPermit): Promise<SaveSlot | null> {
   const picker = (window as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
   const direct: SaveSlot = {
     write: async (blob) => {
-      insist(permit);
+      await insistAsked(ask);
       saveBlob(blob, name);
     },
   };
@@ -209,10 +210,12 @@ export async function chooseSaveSlot(name: string, native: boolean, permit: Perm
     });
     return {
       write: async (blob) => {
+        await insistAsked(ask);
         const writable = await handle.createWritable();
         try {
           insist(permit);
           await writable.write(blob);
+          await insistAsked(ask);
           await writable.close();
         } catch (failure) {
           await writable.abort().catch(() => undefined);

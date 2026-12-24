@@ -1,0 +1,174 @@
+import assert from "node:assert/strict";
+import { beforeEach, test } from "node:test";
+import { get } from "svelte/store";
+import { answers, openRig, pass, presence, rig, room, sent, settle, stream } from "./support/clipRig.ts";
+import type { AppState, Room } from "./support/clipRig.ts";
+
+const { store, prefs, late, addons } = await openRig();
+const { app } = store;
+
+const ALICE = "1";
+const BOB = "2";
+const CAROL = "3";
+const PICTURE = 200;
+
+let linked: Room = room();
+
+function change(patch: Partial<AppState>): void {
+  app.update((current) => ({ ...current, ...patch }));
+}
+
+function seat(userId: string, patch: Parameters<typeof presence>[0]): void {
+  const { voiceStates } = get(app);
+  change({ voiceStates: { ...voiceStates, [userId]: presence({ ...voiceStates[userId], ...patch }) } });
+}
+
+function consents(): boolean[] {
+  return sent.flatMap((entry) => {
+    const asked = (entry.body as { allow_stream_clips?: boolean } | null)?.allow_stream_clips;
+    return asked === undefined ? [] : [asked];
+  });
+}
+
+function native(screen: ReturnType<typeof stream>, kind: string, isolated: boolean): object {
+  return { stream: screen, source: { kind, id: "1" }, ticket: { isolated, audio: null } };
+}
+
+function clips(patch: Partial<ReturnType<typeof prefs.loadActivity>["clips"]>): void {
+  const current = prefs.loadActivity();
+  prefs.storeActivity({ ...current, clips: { ...current.clips, ...patch } });
+}
+
+beforeEach(async () => {
+  linked = room();
+  store.setNativeShare(null);
+  store.setScreenCapture(null);
+  clips({ enabled: false, allowMine: false });
+  change({
+    user: { id: ALICE, username: "alice" } as never,
+    gatewayStatus: "online",
+    screenSharing: false,
+    localVideo: { screen: null, camera: null },
+    voice: { ...get(app).voice, connected: true, suspended: false, guildId: null, channelId: "70" },
+    voiceStates: { [ALICE]: presence(), [BOB]: presence(), [CAROL]: presence() },
+  });
+  addons.attachVoice(linked as never);
+  await pass(40_000);
+  sent.length = 0;
+  answers.length = 0;
+});
+
+type Choice = Parameters<typeof late.startNativeScreenShare>[0];
+
+const CHOICE = { profile: "720p30", fps: 30, width: 1_280, height: 720, audio: false } as unknown as Choice;
+
+type Begun = { steps: string[]; screen: ReturnType<typeof stream>; done: Promise<boolean> };
+
+async function begin(kind: "window" | "screen" | "webview", isolated: boolean): Promise<Begun> {
+  const steps: string[] = [];
+  const screen = stream(PICTURE);
+  rig.capture = async () => {
+    steps.push("captured");
+    return { ...native(screen, kind, isolated), audioIssue: null, stop: async () => void steps.push("stopped") };
+  };
+  rig.broadcast = async (_, capture) => {
+    try {
+      const ready = await capture({
+        captureScreen: async () => {
+          steps.push("captured");
+          return screen;
+        },
+        missingAudio: () => false,
+        stopStream: () => steps.push("stopped"),
+      });
+      steps.push("published");
+      return ready;
+    } catch (failure) {
+      steps.push((failure as Error).message);
+      return null;
+    }
+  };
+  const done = kind === "webview" ? late.startScreenShare("720p30" as never) : late.startNativeScreenShare(CHOICE, { kind, id: "1" } as never);
+  for (let turn = 0; turn < 20; turn += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+    await settle();
+  }
+  return { steps, screen, done };
+}
+
+async function shareApart(): Promise<void> {
+  clips({ allowMine: true });
+  const first = await begin("window", true);
+  assert.equal(await first.done, true);
+  assert.deepEqual(first.steps, ["captured", "published"]);
+  seat(ALICE, { streaming: true });
+  await pass(300);
+  assert.deepEqual(consents(), [true]);
+  seat(ALICE, { allowClips: true });
+}
+
+test("going from a window apart to a source that is not publishes nothing before the agreement is seen withdrawn", async () => {
+  for (const [kind, isolated] of [["screen", false], ["window", false], ["webview", false]] as const) {
+    sent.length = 0;
+    await shareApart();
+    const during = await begin(kind, isolated);
+    assert.deepEqual([during.steps, await during.done], [[], true], "a running share never changes its source");
+    answers.push({ status: 500 });
+    await store.endScreenShare(true);
+    assert.equal(get(app).voiceStates[ALICE]?.allowClips, true, "the end of the share did not reach the server");
+    const next = await begin(kind, isolated);
+    await pass(1_000);
+    assert.deepEqual(next.steps, ["captured"], `${kind}: the server accepted, the withdrawal is not seen yet`);
+    assert.equal(consents().at(-1), false);
+    seat(ALICE, { allowClips: false });
+    await pass(200);
+    assert.deepEqual(next.steps, ["captured", "published"], kind);
+    assert.equal(await next.done, true);
+    await pass(3_000);
+    assert.equal(consents().at(-1), false);
+    await store.endScreenShare(true);
+    seat(ALICE, { streaming: false });
+    await pass(1_000);
+  }
+});
+
+test("a whole screen does not start while the agreement of the former share cannot be withdrawn", async () => {
+  await shareApart();
+  await store.endScreenShare(true);
+  answers.length = 0;
+  answers.push(...Array.from({ length: 40 }, () => ({ status: 503 })));
+  const next = await begin("screen", false);
+  await pass(8_000);
+  assert.deepEqual(next.steps.slice(0, 1), ["captured"]);
+  assert.match(next.steps[1] ?? "", /n'a pas confirmé la fin de votre accord/);
+  assert.equal(next.steps[2], "stopped");
+  assert.equal(await next.done, false);
+  assert.equal(get(app).screenSharing, false);
+});
+
+test("a fallback capture is stopped when the agreement of the former share cannot be withdrawn", async () => {
+  await shareApart();
+  await store.endScreenShare(true);
+  answers.length = 0;
+  answers.push(...Array.from({ length: 40 }, () => ({ status: 503 })));
+  const next = await begin("webview", false);
+  await pass(8_000);
+  assert.deepEqual(next.steps.slice(0, 2), ["captured", "stopped"]);
+  assert.match(next.steps[2] ?? "", /n'a pas confirmé la fin de votre accord/);
+  assert.equal(await next.done, false);
+});
+
+test("only a plain yes from the desktop application makes a source apart", async () => {
+  const { readTicket } = await import("../src/lib/desktopCapture.ts");
+  const ticket = (isolated?: unknown): boolean => readTicket({ port: 1, token: "x", ...(isolated === undefined ? {} : { isolated }) }).isolated;
+  assert.deepEqual([true, false, undefined, null, 1, "true", {}].map(ticket), [true, false, false, false, false, false, false]);
+});
+
+test("another window apart starts without waiting", async () => {
+  await shareApart();
+  await store.endScreenShare(true);
+  const next = await begin("window", true);
+  assert.deepEqual(next.steps, ["captured", "published"]);
+  assert.equal(await next.done, true);
+  await store.endScreenShare(true);
+});

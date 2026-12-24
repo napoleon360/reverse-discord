@@ -21,6 +21,7 @@ export type CaptureTicket = {
   sharedSlots: number;
   audio: NativeAudio | null;
   audioIssue: ShareAudioIssue | null;
+  isolated: boolean;
 };
 
 export type StageReport = { count: number; mean_ms: number; max_ms: number };
@@ -195,7 +196,7 @@ function pageStats(meters: PageMeters): PageCaptureStats {
   };
 }
 
-function readTicket(value: unknown): CaptureTicket {
+export function readTicket(value: unknown): CaptureTicket {
   const record = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
   const count = (entry: unknown): number => (typeof entry === "number" && Number.isFinite(entry) ? entry : 0);
   const audio = typeof record.audio === "object" && record.audio !== null ? (record.audio as Record<string, unknown>) : null;
@@ -214,6 +215,7 @@ function readTicket(value: unknown): CaptureTicket {
         ? null
         : { sample_rate: count(audio.sample_rate), channels: count(audio.channels), mode },
     audioIssue: parseAudioIssue(record.audio_issue),
+    isolated: record.isolated === true,
   };
   if (ticket.port <= 0 || ticket.token === "") {
     throw new Error("La capture native n'a pas pu démarrer");

@@ -3,28 +3,21 @@ import { loadActivity, onActivityPrefs } from "../activityPrefs";
 import type { ClipPrefs } from "../activityPrefs";
 import * as api from "../api";
 import type { Id } from "../api";
-import { clipCards, clipEditor, clipStatus, previewedStream } from "../clipState";
+import { clipCards, clipEditor, clipStatus } from "../clipState";
 import type { ClipStatus } from "../clipState";
+import type { NativeShare } from "../desktopCapture";
 import type { HeardMedia } from "../handover";
+import { ScreenShareError } from "../shareAudio";
+import { gatewayLatency } from "../sharedActions";
 import { app, nativeShare } from "../store";
 import type { AppState } from "../store";
 import { pushToast } from "../toasts";
 import { heardVoices, watchedScreen } from "../webrtc";
 import type { VoiceConnection } from "../webrtc";
 import { clipsSupported } from "./codec";
-import {
-  capturesPicture,
-  capturesSound,
-  capturesVoice,
-  clipView,
-  describeShare,
-  mayShowSomebodyElse,
-  mixedStanding,
-  offersOwnShare,
-  soundWitnesses,
-} from "./consent";
-import type { ClipView, Surface } from "./consent";
-import { DraftShelf, exportable, reviewDraft } from "./drafts";
+import { SHARE_REFUSALS, capturesPicture, capturesVoice, clipView, describeShare, keepsPicture, keepsVoice } from "./consent";
+import type { ClipView } from "./consent";
+import { DraftShelf } from "./drafts";
 import type { ClipDraft, ClipVoice } from "./drafts";
 import { audible } from "./mix";
 import { MOMENT_TAIL_MS, MOMENT_TEXTS, MomentDetector, loudness } from "./moments";
@@ -38,26 +31,30 @@ type Session = {
   own: boolean;
   channelId: Id;
   stream: MediaStream;
-  surface: Surface | null;
   seconds: number;
   since: number;
   picture: PictureRecorder;
   sound: SoundRecorder | null;
-  witnesses: Set<Id>;
-  soundLeftOut: boolean;
 };
 
 export type SaveOutcome = { ok: true; id: number } | { ok: false; reason: string };
 
-export const EXPOSURE_MARGIN_MS = 2_000;
 const RESYNC_MS = 1_000;
 const CONFIRM_GRACE_MS = 400;
 const RETRY_FLOOR_MS = 500;
 const RETRY_MAX_MS = 30_000;
+const WITHDRAWAL_RETRY_MS = 1_000;
+const ANSWER_MS = 3_000;
+const WITHDRAWAL_MS = 5_000;
+const WITHDRAWAL_STEP_MS = 50;
 const EMPTY = "Le tampon de clips est encore vide : réessayez dans quelques secondes.";
 const NOTHING =
-  "Aucun tampon de clips ne tourne : partagez votre écran, ou regardez un partage dont l'auteur autorise les clips.";
+  "Aucun tampon de clips ne tourne : partagez la fenêtre d'un jeu ou d'un logiciel depuis rcord pour Windows, ou regardez un partage dont l'auteur autorise les clips.";
 const DISABLED = "Les clips sont désactivés : activez-les dans Paramètres → Clips et Replay.";
+const INTERRUPTED =
+  "La connexion au vocal a été interrompue : le partage et les voix des autres ont été effacés de vos clips pas encore enregistrés.";
+const UNANSWERED =
+  "Le serveur ne répond pas : rcord ne peut pas vérifier que les personnes présentes dans ce clip sont toujours d'accord. Réessayez dans un instant.";
 
 let prefs: ClipPrefs = loadActivity().clips;
 let connection: VoiceConnection | null = null;
@@ -65,8 +62,9 @@ let account: Id | null = null;
 let session: Session | null = null;
 let detector: MomentDetector | null = null;
 let supported: boolean | null = null;
-let exposedAt = -Infinity;
 let asking = false;
+let granted = false;
+let askedAt = -Infinity;
 let quietUntil = 0;
 let failures = 0;
 let recheck: ReturnType<typeof setTimeout> | null = null;
@@ -102,19 +100,7 @@ onActivityPrefs((next) => {
 
 export function currentView(): ClipView {
   const state = get(app);
-  return clipView(state, describeShare(state.localVideo.screen, nativeShare), showsSomebodyElse());
-}
-
-function showsSomebodyElse(): boolean {
-  const opened = get(clipEditor);
-  return get(previewedStream) !== null || (opened !== null && shelf.find(opened)?.own === false);
-}
-
-function clean(view: ClipView, now: number): boolean {
-  if (mayShowSomebodyElse(view)) {
-    exposedAt = now;
-  }
-  return now - exposedAt >= EXPOSURE_MARGIN_MS;
+  return clipView(state, describeShare(state.localVideo.screen, nativeShare));
 }
 
 function liveConnection(): VoiceConnection | null {
@@ -145,17 +131,11 @@ function pictureAllowed(running: Session): boolean {
   return (
     session === running &&
     view.channelId === running.channelId &&
-    sameSurface(running, view) &&
     capturesPicture(view, running.owner) &&
     media !== null &&
     media.settled &&
-    media.stream === running.stream &&
-    (!running.own || clean(view, performance.now()))
+    media.stream === running.stream
   );
-}
-
-function sameSurface(running: Session, view: ClipView): boolean {
-  return !running.own || view.share?.surface === running.surface;
 }
 
 function hushed(state: AppState): Set<Id> {
@@ -178,18 +158,8 @@ function voiceSource(running: Session, userId: Id): MediaStream | null {
 }
 
 function soundSource(running: Session): MediaStream | null {
-  const view = currentView();
-  if (session !== running || view.channelId !== running.channelId || !sameSurface(running, view) || !capturesSound(view, running.owner)) {
-    return null;
-  }
-  const media = soundOfOwner(running.owner, running.own);
-  if (media === null || !media.settled) {
-    return null;
-  }
-  for (const witness of soundWitnesses(view, running.owner)) {
-    running.witnesses.add(witness);
-  }
-  return media.stream;
+  const media = pictureAllowed(running) ? soundOfOwner(running.owner, running.own) : null;
+  return media !== null && media.settled ? media.stream : null;
 }
 
 function heard(running: Session, userId: Id, samples: Float32Array): void {
@@ -228,7 +198,6 @@ function stop(): void {
   if (running !== null) {
     running.picture.close();
     running.sound?.close();
-    running.witnesses.clear();
   }
   if (tail !== null) {
     clearTimeout(tail);
@@ -251,24 +220,18 @@ function later(delay: number): void {
   }, delay);
 }
 
-for (const shown of [previewedStream, clipEditor]) {
-  shown.subscribe(() => {
-    if (account !== null) {
-      syncClips(connection, get(app));
-    }
-  });
-}
-
 function askServer(allowed: boolean): void {
   if (asking) {
     return;
   }
-  const wait = quietUntil - performance.now();
-  if (wait > 0) {
-    later(wait);
+  const delay = (allowed ? quietUntil : Math.min(quietUntil, askedAt + WITHDRAWAL_RETRY_MS)) - performance.now();
+  if (delay > 0) {
+    later(delay);
     return;
   }
   asking = true;
+  askedAt = performance.now();
+  granted = granted || allowed;
   void api
     .setVoiceStream({ allow_stream_clips: allowed })
     .then(
@@ -283,27 +246,69 @@ function askServer(allowed: boolean): void {
     )
     .finally(() => {
       asking = false;
-      later(Math.max(0, quietUntil - performance.now()));
+      later(Math.max(0, Math.min(quietUntil - performance.now(), WITHDRAWAL_RETRY_MS)));
     });
 }
 
-function settleConsent(view: ClipView, spotless: boolean): void {
+function settleConsent(view: ClipView): void {
   if (!view.live || view.selfId === null) {
     failures = 0;
     quietUntil = 0;
     return;
   }
-  const wanted = offersOwnShare(view, prefs.allowMine) && (view.share === null || view.share.surface !== "open" || spotless);
+  const wanted = prefs.allowMine && capturesPicture(view, view.selfId);
   if (view.seats.get(view.selfId)?.share !== wanted) {
     askServer(wanted);
   }
 }
 
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function consentShown(): boolean {
+  const state = get(app);
+  return state.user !== null && state.voiceStates[state.user.id]?.allowClips === true;
+}
+
+async function withdrawConsent(): Promise<boolean> {
+  const limit = performance.now() + WITHDRAWAL_MS;
+  while (asking && performance.now() < limit) {
+    await wait(WITHDRAWAL_STEP_MS);
+  }
+  if (asking) {
+    return false;
+  }
+  asking = true;
+  const accepted = await Promise.race([
+    api.setVoiceStream({ allow_stream_clips: false }).then(
+      () => true,
+      () => false,
+    ),
+    wait(limit - performance.now()).then(() => false),
+  ]);
+  asking = false;
+  while (accepted && consentShown() && performance.now() < limit) {
+    await wait(WITHDRAWAL_STEP_MS);
+  }
+  return accepted && !consentShown();
+}
+
+export async function releaseShare(stream: MediaStream, share: NativeShare | null): Promise<void> {
+  if (describeShare(stream, share)?.refusal === null || (!granted && !consentShown())) {
+    return;
+  }
+  if (!(await withdrawConsent())) {
+    throw new ScreenShareError("clips");
+  }
+  granted = false;
+}
+
 function chooseOwner(view: ClipView, state: AppState): { owner: Id; own: boolean } | null {
-  if (!prefs.enabled || !view.live || view.selfId === null) {
+  if (!prefs.enabled || view.selfId === null) {
     return null;
   }
-  if (view.share !== null && view.seats.get(view.selfId)?.streaming === true) {
+  if (capturesPicture(view, view.selfId)) {
     return { owner: view.selfId, own: true };
   }
   const allowed = view.screens.filter((userId) => capturesPicture(view, userId));
@@ -325,13 +330,10 @@ function open(owner: Id, own: boolean, channelId: Id, media: HeardMedia): void {
     own,
     channelId,
     stream: media.stream,
-    surface: own ? (currentView().share?.surface ?? null) : null,
     seconds,
     since: Date.now(),
     picture,
     sound: null,
-    witnesses: new Set(),
-    soundLeftOut: false,
   };
   const started = running;
   session = started;
@@ -363,10 +365,6 @@ function feed(running: Session, view: ClipView): void {
       detector?.forget(userId);
     }
   }
-  if (recorder.holdsSound() && mixedStanding(view, running.witnesses, running.channelId) === "refused") {
-    recorder.forgetSound();
-    running.witnesses.clear();
-  }
   const linked = liveConnection();
   const voices = new Map<Id, HeardMedia>();
   if (linked !== null && prefs.includeVoice) {
@@ -376,10 +374,7 @@ function feed(running: Session, view: ClipView): void {
       }
     }
   }
-  const sound = soundOfOwner(running.owner, running.own);
-  const audibleSound = sound !== null && capturesSound(view, running.owner);
-  running.soundLeftOut = sound !== null && !audibleSound;
-  recorder.sync(voices, audibleSound ? sound : null);
+  recorder.sync(voices, soundOfOwner(running.owner, running.own));
 }
 
 export function syncClips(linked: VoiceConnection | null, state: AppState): void {
@@ -392,10 +387,10 @@ export function syncClips(linked: VoiceConnection | null, state: AppState): void
     account = selfId;
   }
   const view = currentView();
-  const now = performance.now();
-  const spotless = clean(view, now);
-  shelf.review(view);
-  settleConsent(view, spotless);
+  if (shelf.review(view) && !view.live && view.channelId !== null) {
+    pushToast({ title: "Clips mis à jour", body: INTERRUPTED, tone: "warning", action: null });
+  }
+  settleConsent(view);
   const chosen = chooseOwner(view, state);
   const media = chosen === null ? null : pictureOfOwner(chosen.owner, chosen.own);
   if (
@@ -405,7 +400,6 @@ export function syncClips(linked: VoiceConnection | null, state: AppState): void
       session.owner !== chosen.owner ||
       session.channelId !== view.channelId ||
       session.stream !== media.stream ||
-      !sameSurface(session, view) ||
       session.picture.failed)
   ) {
     stop();
@@ -437,8 +431,7 @@ export function syncClips(linked: VoiceConnection | null, state: AppState): void
     since: running?.since ?? 0,
     voices: running?.sound?.heldVoices().sort() ?? [],
     sound: running?.sound?.holdsSound() ?? false,
-    soundLeftOut: running?.soundLeftOut ?? false,
-    pause: running !== null && running.own && !spotless ? "others" : null,
+    refusal: view.share?.refusal ?? null,
   });
 }
 
@@ -463,13 +456,13 @@ function takeVoices(running: Session, view: ClipView, from: number, duration: nu
     .filter((voice) => audible(voice.pcm));
 }
 
-function takeSound(running: Session, view: ClipView, from: number, duration: number): ClipDraft["sound"] {
+function takeSound(running: Session, from: number, duration: number): ClipDraft["sound"] {
   const recorder = running.sound;
-  if (recorder === null || !recorder.holdsSound() || mixedStanding(view, running.witnesses, running.channelId) !== "allowed") {
+  if (recorder === null || !recorder.holdsSound()) {
     return null;
   }
   const pcm = recorder.cutSound(from, duration);
-  return audible(pcm.left) || audible(pcm.right) ? { pcm, witnesses: [...running.witnesses] } : null;
+  return audible(pcm.left) || audible(pcm.right) ? pcm : null;
 }
 
 export function saveClip(moment: MomentKind | null = null): SaveOutcome {
@@ -478,11 +471,9 @@ export function saveClip(moment: MomentKind | null = null): SaveOutcome {
   }
   const running = session;
   const view = currentView();
-  if (running === null || !view.live || view.channelId !== running.channelId || !sameSurface(running, view)) {
-    return { ok: false, reason: NOTHING };
-  }
-  if (!running.own && !capturesPicture(view, running.owner)) {
-    return { ok: false, reason: NOTHING };
+  if (running === null || !pictureAllowed(running)) {
+    const refusal = view.share?.refusal ?? null;
+    return { ok: false, reason: refusal === null ? NOTHING : SHARE_REFUSALS[refusal] };
   }
   const now = performance.now();
   const video = running.picture.cut(now - running.seconds * 1_000);
@@ -504,7 +495,7 @@ export function saveClip(moment: MomentKind | null = null): SaveOutcome {
     duration,
     video: video.map((chunk) => ({ ...chunk, at: chunk.at - from })),
     voices: takeVoices(running, view, from, duration),
-    sound: takeSound(running, view, from, duration),
+    sound: takeSound(running, from, duration),
     moment,
   });
   return { ok: true, id: draft.id };
@@ -520,20 +511,24 @@ export function captureClip(): SaveOutcome {
   return saved;
 }
 
-export function permitFor(id: number, used: readonly Id[], withSound: boolean): string | null {
+export function permitFor(id: number, used: readonly Id[]): string | null {
   const draft = shelf.find(id);
-  if (draft === null) {
-    return "Ce clip n'existe plus : son auteur a retiré son accord, a quitté le vocal, ou vous l'avez supprimé.";
+  const view = currentView();
+  if (draft === null || !keepsPicture(view, draft.owner, draft.channelId)) {
+    return "Ce clip n'existe plus : son auteur a retiré son accord ou quitté le vocal, la connexion a été interrompue, ou vous l'avez supprimé.";
   }
-  const review = reviewDraft(draft, currentView());
-  if (review.picture === "refused" || used.some((userId) => review.voices.get(userId) !== "allowed" && review.voices.get(userId) !== "waiting")) {
+  const held = draft.voices.map((voice) => voice.userId);
+  if (used.some((userId) => !held.includes(userId) || !keepsVoice(view, userId, draft.channelId))) {
     return "Un accord vient d'être retiré : le clip a été mis à jour, vérifiez-le puis recommencez.";
   }
-  if (withSound && review.sound !== "allowed" && review.sound !== "waiting") {
-    return "Un accord vient d'être retiré : le son du partage n'est plus dans ce clip. Vérifiez-le puis recommencez.";
-  }
-  if (!exportable(review)) {
-    return "Connexion au vocal interrompue : les accords seront vérifiés à son retour, puis vous pourrez exporter ce clip.";
-  }
   return null;
+}
+
+export async function askedPermitFor(id: number, used: readonly Id[]): Promise<string | null> {
+  const draft = shelf.find(id);
+  const shared = draft !== null && (!draft.own || used.some((userId) => userId !== draft.owner));
+  if (shared && (await gatewayLatency(ANSWER_MS)) === null) {
+    return permitFor(id, used) ?? UNANSWERED;
+  }
+  return permitFor(id, used);
 }

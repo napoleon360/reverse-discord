@@ -3,6 +3,7 @@
   import type { ClipPrefs } from "../lib/activityPrefs";
   import type { Id } from "../lib/api";
   import { clipStatus } from "../lib/clipState";
+  import { SHARE_REFUSALS } from "../lib/clips/consent";
   import { displayName } from "../lib/format";
   import { app, findUser } from "../lib/store";
   import ClipList from "./ClipList.svelte";
@@ -39,17 +40,18 @@
     }
     if (status?.phase === "recording") {
       const whose = status.own ? "de votre partage" : `du partage de ${status.owner === null ? "ce participant" : name(status.owner)}`;
-      return status.pause === "others"
-        ? "En pause : votre écran entier montre peut-être la caméra ou le partage de quelqu'un d'autre."
-        : `Les ${status.seconds} dernières secondes ${whose} sont gardées dans la mémoire de cet appareil.`;
+      return `Les ${status.seconds} dernières secondes ${whose} sont gardées dans la mémoire de cet appareil.`;
     }
     if (status?.phase === "waiting") {
       return "Le tampon démarre…";
     }
+    if (status !== null && status.refusal !== null) {
+      return SHARE_REFUSALS[status.refusal];
+    }
     const refusing = watched.find((userId) => $app.voiceStates[userId]?.allowClips !== true);
     return refusing === undefined
-      ? "Le tampon démarrera avec votre partage d'écran, ou avec un partage dont l'auteur autorise les clips."
-      : `${name(refusing)} n'autorise pas les clips de son partage.`;
+      ? "Le tampon démarrera quand vous partagerez la fenêtre d'un jeu ou d'un logiciel depuis rcord pour Windows, ou quand vous regarderez un partage dont l'auteur autorise les clips."
+      : `${name(refusing)} n'autorise pas les clips de ce partage, ou ce partage n'en permet pas (écran entier ou navigateur).`;
   });
   const voices = $derived.by((): string => {
     if (status === null || !recording) {
@@ -87,10 +89,8 @@
   <p class="ui-hint" role="status" data-testid="clip-state" data-phase={status?.phase ?? "off"}>{summary}</p>
   {#if recording}
     <p class="ui-hint" data-testid="clip-voices">{voices}</p>
-    {#if status?.soundLeftOut === true}
-      <p class="ui-hint" data-testid="clip-sound-left-out">
-        Le son du partage n'est pas gardé : il peut contenir la voix d'une personne qui n'a pas donné son accord.
-      </p>
+    {#if status !== null && status.refusal !== null}
+      <p class="ui-hint" data-testid="clip-own-refusal">Votre propre partage : {SHARE_REFUSALS[status.refusal]}</p>
     {/if}
   {/if}
   <button type="button" class="button-primary" data-testid="clip-capture" disabled={!recording} onclick={() => void capture()}>

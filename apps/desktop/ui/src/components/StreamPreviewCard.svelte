@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from "svelte";
   import type { Id } from "../lib/api";
-  import { previewedStream } from "../lib/clipState";
   import { portal } from "../lib/portal";
   import { loadStreamPreview } from "../lib/streamPreview";
   import { PREVIEW_MAX_HEIGHT, PREVIEW_MAX_WIDTH, PREVIEW_PERIOD_MS, previewAge } from "../lib/voicePro";
@@ -54,7 +53,6 @@
   }
 
   onMount(() => {
-    previewedStream.set(target.userId);
     place();
     void refresh();
     timer = setInterval(() => void refresh(), PREVIEW_PERIOD_MS);
@@ -62,7 +60,6 @@
 
   onDestroy(() => {
     closed = true;
-    previewedStream.update((shown) => (shown === target.userId ? null : shown));
     if (timer !== null) {
       clearInterval(timer);
     }

@@ -440,27 +440,50 @@ test("the file name and the message carry only what was typed", () => {
   assert.ok(clipMessage("x".repeat(500), "y".repeat(5_000)).length <= 100 + 4 + 1 + 500);
 });
 
-test("a clip whose agreement is withdrawn while the save dialog is open is never written", async () => {
+test("a clip whose agreement is withdrawn while its file is being written is never kept", async () => {
   const written: string[] = [];
   let refusal: string | null = null;
+  let silent = false;
+  let withdrawn: "open" | "write" | null = null;
+  const at = (step: "open" | "write"): void => {
+    written.push(step);
+    if (withdrawn === step) {
+      refusal = "Un accord vient d'être retiré.";
+    }
+  };
+  const ask = async (): Promise<string | null> => (silent ? "Le serveur ne répond pas." : refusal);
   const before = Object.getOwnPropertyDescriptor(globalThis, "window");
   Object.defineProperty(globalThis, "window", {
     configurable: true,
     value: {
       showSaveFilePicker: async () => ({
         createWritable: async () => {
-          refusal = "Un accord vient d'être retiré.";
-          return { write: async () => void written.push("write"), close: async () => void written.push("close"), abort: async () => void written.push("abort") };
+          at("open");
+          return { write: async () => at("write"), close: async () => void written.push("close"), abort: async () => void written.push("abort") };
         },
       }),
     },
   });
+  const save = async (native = true): Promise<string[]> => {
+    written.length = 0;
+    refusal = null;
+    const slot = await chooseSaveSlot("clip.webm", native, () => refusal, ask);
+    await slot?.write(new Blob(["x"]));
+    return [...written];
+  };
   try {
-    const slot = await chooseSaveSlot("clip.webm", true, () => refusal);
-    await assert.rejects(async () => slot?.write(new Blob(["x"])), /accord/);
-    assert.deepEqual(written, ["abort"]);
-    const direct = await chooseSaveSlot("clip.webm", false, () => refusal);
-    await assert.rejects(async () => direct?.write(new Blob(["x"])), /accord/);
+    assert.deepEqual(await save(), ["open", "write", "close"]);
+    withdrawn = "open";
+    await assert.rejects(save(), /accord/);
+    assert.deepEqual(written, ["open", "abort"]);
+    withdrawn = "write";
+    await assert.rejects(save(), /accord/);
+    assert.deepEqual(written, ["open", "write", "abort"], "the file is thrown away instead of being closed");
+    withdrawn = null;
+    silent = true;
+    await assert.rejects(save(), /ne répond pas/);
+    assert.deepEqual(written, []);
+    await assert.rejects(save(false), /ne répond pas/);
   } finally {
     if (before === undefined) {
       Reflect.deleteProperty(globalThis, "window");

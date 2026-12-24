@@ -2,7 +2,7 @@ export type ShareSurface = "any" | "monitor" | "window" | "browser";
 
 export type CaptureAttempt = "advanced" | "minimal";
 
-export type ShareFailureKind = "audio" | "audio_blocked" | "denied" | "source" | "activation" | "other";
+export type ShareFailureKind = "audio" | "audio_blocked" | "denied" | "source" | "activation" | "other" | "clips";
 
 export type ShareAudioIssue = "no_track" | "refused" | "busy" | "unsupported" | "timeout" | "inseparable" | "failed" | "playback";
 
@@ -30,6 +30,8 @@ const FAILURES: Readonly<Record<ShareFailureKind, string>> = {
   denied: "Partage annulé ou refusé par le navigateur.",
   source: "Le navigateur ou le système n'a pas pu capturer cette source : choisissez-en une autre.",
   activation: "Le navigateur demande un nouveau clic pour ouvrir le sélecteur de partage.",
+  clips:
+    "Le serveur n'a pas confirmé la fin de votre accord pour les clips, et ce partage peut montrer d'autres personnes : il n'a pas démarré. Réessayez dans un instant.",
   other: "Le partage d'écran n'a pas pu démarrer.",
 };
 

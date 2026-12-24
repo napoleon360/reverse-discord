@@ -13,11 +13,30 @@ export type FakeStream = MediaStream & { mark: Mark; stopped: boolean };
 
 type Room = { closed: boolean; voices: Map<string, HeardMedia>; screens: Map<string, { video: HeardMedia | null; sound: HeardMedia | null }> };
 
-const WEBRTC =
-  "data:text/javascript," +
-  encodeURIComponent(
-    "export const heardVoices = (room) => room.voices; export const watchedScreen = (room, userId) => room.screens.get(userId) ?? { video: null, sound: null };",
-  );
+const script = (source: string): string => `data:text/javascript,${encodeURIComponent(source)}`;
+
+const WEBRTC = script(
+  "export const heardVoices = (room) => room.voices; export const directVoices = heardVoices; export const watchedScreen = (room, userId) => room.screens.get(userId) ?? { video: null, sound: null }; export const setNormalization = () => undefined;",
+);
+
+const LATENCY = script("export const gatewayLatency = (limit) => globalThis.rcordRig.latency(limit);");
+
+const CAPTURE = script("export const startNativeShare = (choice, source, onended) => globalThis.rcordRig.capture(choice, source, onended); export const audioIssueText = String;");
+
+const STORE = (real: string): string =>
+  script(`export * from ${JSON.stringify(real)}; export const beginBroadcast = (source, capture) => globalThis.rcordRig.broadcast(source, capture);`);
+
+type Rig = {
+  latency: (limit: number) => Promise<number | null>;
+  capture: (choice: unknown, source: unknown, onended: () => void) => Promise<unknown>;
+  broadcast: (source: string, capture: (media: unknown) => Promise<MediaStream>) => Promise<MediaStream | null>;
+};
+
+export const rig: Rig = {
+  latency: () => Promise.resolve(12),
+  capture: () => Promise.reject(new Error("no capture")),
+  broadcast: () => Promise.resolve(null),
+};
 
 let clock = 1_000_000;
 const nodes = new Set<FakeWorklet>();
@@ -220,9 +239,9 @@ export function holdEncoders(held: boolean): void {
   }
 }
 
-export function stream(mark: Mark, options: { sound?: boolean; surface?: string; handle?: () => object | null } = {}): FakeStream {
+export function stream(mark: Mark, options: { sound?: boolean; surface?: string } = {}): FakeStream {
   const made = { mark, stopped: false } as FakeStream;
-  const track = { readyState: "live", stream: made, getSettings: () => ({ displaySurface: options.surface ?? "browser" }), getCaptureHandle: options.handle ?? (() => null) };
+  const track = { readyState: "live", stream: made, getSettings: () => ({ displaySurface: options.surface ?? "browser" }), getCaptureHandle: () => null, addEventListener: () => undefined };
   return Object.assign(made, {
     getVideoTracks: () => [track],
     getAudioTracks: () => (options.sound === true ? [{}] : []),
@@ -285,11 +304,23 @@ export async function openRig(): Promise<{
   prefs: typeof import("../../src/lib/activityPrefs.ts");
   state: typeof import("../../src/lib/clipState.ts");
   toasts: typeof import("../../src/lib/panels.ts");
+  late: typeof import("../../src/lib/lateActions.ts");
+  addons: typeof import("../../src/lib/voiceAddons.ts");
 }> {
+  Object.assign(globalThis, { rcordRig: rig });
+  const doubles: [string, string, string][] = [
+    ["../webrtc", "/clips/control.ts", WEBRTC],
+    ["../sharedActions", "/clips/control.ts", LATENCY],
+    ["./webrtc", "/voiceAddons.ts", WEBRTC],
+    ["./webrtc", "/replayControl.ts", WEBRTC],
+    ["./desktopCapture", "/lateActions.ts", CAPTURE],
+    ["./store", "/lateActions.ts", STORE(new URL("../../src/lib/store.ts", import.meta.url).href)],
+  ];
   registerHooks({
     resolve(specifier, context, next) {
-      if (specifier === "../webrtc" && context.parentURL?.endsWith("/clips/control.ts") === true) {
-        return { url: WEBRTC, shortCircuit: true };
+      const double = doubles.find(([wanted, parent]) => specifier === wanted && context.parentURL?.endsWith(parent) === true);
+      if (double !== undefined) {
+        return { url: double[2], format: "module", shortCircuit: true };
       }
       if (specifier.startsWith(".") && !/\.[a-z]+$/.test(specifier) && context.parentURL?.includes("/src/lib/") === true) {
         return next(`${specifier}.ts`, context);
@@ -317,16 +348,16 @@ export async function openRig(): Promise<{
     const answer = answers.shift() ?? { status: 200 };
     return Promise.resolve(new Response("{}", { status: answer.status, headers: { "content-type": "application/json" } }));
   });
-  const { markOwnTab } = await import("../../src/lib/ownTab.ts");
-  markOwnTab({ setCaptureHandleConfig: () => undefined }, "https://rcord.test");
-  const [control, store, prefs, state, toasts] = await Promise.all([
+  const [control, store, prefs, state, toasts, late, addons] = await Promise.all([
     import("../../src/lib/clips/control.ts"),
     import("../../src/lib/store.ts"),
     import("../../src/lib/activityPrefs.ts"),
     import("../../src/lib/clipState.ts"),
     import("../../src/lib/panels.ts"),
+    import("../../src/lib/lateActions.ts"),
+    import("../../src/lib/voiceAddons.ts"),
   ]);
-  return { control, store, prefs, state, toasts };
+  return { control, store, prefs, state, toasts, late, addons };
 }
 
 export type { AppState, Room };

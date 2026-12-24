@@ -1,10 +1,9 @@
 import type { Id } from "../api";
-import { anotherSite } from "../ownTab";
 import type { AppState } from "../store";
 
-export type Surface = "tab" | "window" | "open";
+export type ShareRefusal = "browser" | "screen" | "program" | "sound";
 
-export type OwnShare = { surface: Surface; soundApart: boolean };
+export type OwnShare = { refusal: ShareRefusal | null };
 
 export type Seat = { streaming: boolean; voice: boolean; share: boolean };
 
@@ -15,47 +14,48 @@ export type ClipView = {
   seats: ReadonlyMap<Id, Seat>;
   share: OwnShare | null;
   screens: readonly Id[];
-  cameras: readonly Id[];
-  glimpse: boolean;
 };
 
-export type Standing = "allowed" | "waiting" | "refused";
+type NativeFacts = {
+  stream: object;
+  source: { kind: string };
+  ticket: { isolated: boolean; audio: { mode: string } | null };
+} | null;
 
-export const NOWHERE: ClipView = {
-  selfId: null,
-  channelId: null,
-  live: false,
-  seats: new Map(),
-  share: null,
-  screens: [],
-  cameras: [],
-  glimpse: false,
+export const SHARE_REFUSALS: Readonly<Record<ShareRefusal, string>> = {
+  browser:
+    "Aucun clip de ce partage : un navigateur ne dit pas à rcord ce que montre l'onglet ou la fenêtre partagée, qui peut afficher la caméra ou le partage de quelqu'un d'autre. Pour avoir un clip, partagez la fenêtre d'un jeu ou d'un logiciel depuis rcord pour Windows.",
+  screen:
+    "Aucun clip de ce partage : l'écran entier peut montrer la caméra ou le partage de quelqu'un d'autre. Pour avoir un clip, partagez seulement la fenêtre de votre jeu ou de votre logiciel.",
+  program:
+    "Aucun clip de ce partage : ce programme peut afficher des pages web, donc rcord, ou bien rcord n'a pas pu le vérifier. Pour avoir un clip, partagez la fenêtre d'un jeu ou d'un autre logiciel.",
+  sound:
+    "Aucun clip de ce partage : son son n'a pas pu être séparé de celui de l'appel. Pour avoir un clip, partagez de nouveau cette fenêtre sans le son.",
 };
 
-type ShareFacts = { source: { kind: string }; ticket: { audio: { mode: string } | null } } | null;
-
-export function describeShare(screen: MediaStream | null, native: ShareFacts): OwnShare | null {
-  const track = screen?.getVideoTracks()[0];
-  if (track === undefined || track.readyState !== "live") {
+export function describeShare(screen: MediaStream | null, native: NativeFacts): OwnShare | null {
+  if (screen === null || screen.getVideoTracks()[0]?.readyState !== "live") {
     return null;
   }
-  if (native !== null) {
-    const mode = native.ticket.audio?.mode ?? null;
-    return {
-      surface: native.source.kind === "window" ? "window" : "open",
-      soundApart: mode === "application" || mode === "system_without_rcord",
-    };
+  if (native === null) {
+    return { refusal: "browser" };
   }
-  const tab = (track.getSettings() as { displaySurface?: unknown }).displaySurface === "browser" && anotherSite(track);
-  return { surface: tab ? "tab" : "open", soundApart: tab };
+  if (native.source.kind === "screen") {
+    return { refusal: "screen" };
+  }
+  if (native.stream !== screen || native.source.kind !== "window" || native.ticket.isolated !== true) {
+    return { refusal: "program" };
+  }
+  const silent = native.ticket.audio === null && screen.getAudioTracks().length === 0;
+  return { refusal: silent || native.ticket.audio?.mode === "application" ? null : "sound" };
 }
 
-export function clipView(state: AppState, share: OwnShare | null, glimpse = false): ClipView {
+export function clipView(state: AppState, share: OwnShare | null): ClipView {
   const { voice } = state;
   const channelId = voice.channelId;
   const selfId = state.user?.id ?? null;
   if (selfId === null || channelId === null || (!voice.connected && voice.suspended !== true)) {
-    return { ...NOWHERE, selfId };
+    return { selfId, channelId: null, live: false, seats: new Map(), share: null, screens: [] };
   }
   const seats = new Map<Id, Seat>();
   for (const [userId, presence] of Object.entries(state.voiceStates)) {
@@ -67,94 +67,47 @@ export function clipView(state: AppState, share: OwnShare | null, glimpse = fals
       });
     }
   }
-  const watched = state.watching.filter((entry) => !entry.held && entry.stream !== null);
   return {
     selfId,
     channelId,
     live: voice.connected && voice.suspended !== true && state.gatewayStatus === "online" && seats.has(selfId),
     seats,
     share: state.screenSharing ? share : null,
-    screens: watched.filter((entry) => entry.source === "screen").map((entry) => entry.userId),
-    cameras: watched.filter((entry) => entry.source === "camera").map((entry) => entry.userId),
-    glimpse,
+    screens: state.watching
+      .filter((entry) => entry.source === "screen" && !entry.held && entry.stream !== null)
+      .map((entry) => entry.userId),
   };
 }
 
-export function mayShowSomebodyElse(view: ClipView): boolean {
-  if (view.share === null || view.share.surface !== "open") {
-    return false;
-  }
-  return view.glimpse || view.cameras.length > 0 || view.screens.length > 0;
+function known(view: ClipView, channelId: Id | null): boolean {
+  return view.live && view.channelId !== null && view.channelId === channelId;
 }
 
-export function offersOwnShare(view: ClipView, wanted: boolean): boolean {
-  return wanted && view.live && !mayShowSomebodyElse(view);
-}
-
-export function pictureStanding(view: ClipView, owner: Id, channelId: Id | null): Standing {
-  if (view.selfId === null) {
-    return "refused";
-  }
-  if (owner === view.selfId) {
-    return "allowed";
-  }
-  if (view.channelId === null || view.channelId !== channelId) {
-    return "refused";
-  }
-  if (!view.live) {
-    return "waiting";
+export function keepsPicture(view: ClipView, owner: Id, channelId: Id | null): boolean {
+  if (view.selfId === null || owner === view.selfId) {
+    return view.selfId !== null;
   }
   const seat = view.seats.get(owner);
-  return seat !== undefined && seat.streaming && seat.share ? "allowed" : "refused";
+  return known(view, channelId) && seat?.streaming === true && seat.share;
 }
 
-export function voiceStanding(view: ClipView, owner: Id, channelId: Id | null): Standing {
-  if (view.selfId === null) {
-    return "refused";
+export function keepsVoice(view: ClipView, owner: Id, channelId: Id | null): boolean {
+  if (view.selfId === null || !known(view, channelId)) {
+    return view.selfId !== null && owner === view.selfId;
   }
-  if (view.channelId === null || view.channelId !== channelId) {
-    return owner === view.selfId ? "allowed" : "refused";
-  }
-  if (!view.live) {
-    return owner === view.selfId ? "allowed" : "waiting";
-  }
-  const allowed = view.seats.get(owner)?.voice === true && view.seats.get(view.selfId)?.voice === true;
-  return allowed ? "allowed" : "refused";
-}
-
-export function mixedStanding(view: ClipView, witnesses: Iterable<Id>, channelId: Id | null): Standing {
-  let waiting = false;
-  for (const witness of witnesses) {
-    const standing = voiceStanding(view, witness, channelId);
-    if (standing === "refused") {
-      return "refused";
-    }
-    waiting = waiting || standing === "waiting";
-  }
-  return waiting ? "waiting" : "allowed";
+  return view.seats.get(owner)?.voice === true && view.seats.get(view.selfId)?.voice === true;
 }
 
 export function capturesPicture(view: ClipView, owner: Id): boolean {
-  if (!view.live || view.selfId === null || view.seats.get(owner)?.streaming !== true) {
+  if (!view.live || view.seats.get(owner)?.streaming !== true) {
     return false;
   }
   if (owner === view.selfId) {
-    return view.share !== null && !mayShowSomebodyElse(view);
+    return view.share !== null && view.share.refusal === null;
   }
-  return view.screens.includes(owner) && pictureStanding(view, owner, view.channelId) === "allowed";
+  return view.screens.includes(owner) && keepsPicture(view, owner, view.channelId);
 }
 
 export function capturesVoice(view: ClipView, owner: Id): boolean {
-  return view.live && voiceStanding(view, owner, view.channelId) === "allowed";
-}
-
-export function soundWitnesses(view: ClipView, owner: Id): Id[] {
-  if (owner === view.selfId && view.share?.soundApart === true) {
-    return [];
-  }
-  return [...view.seats.keys()];
-}
-
-export function capturesSound(view: ClipView, owner: Id): boolean {
-  return capturesPicture(view, owner) && soundWitnesses(view, owner).every((witness) => capturesVoice(view, witness));
+  return view.live && keepsVoice(view, owner, view.channelId);
 }

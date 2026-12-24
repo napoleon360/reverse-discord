@@ -1,7 +1,7 @@
 import { get } from "svelte/store";
 import { loadActivity, onActivityPrefs } from "./activityPrefs";
 import type { ClipPrefs } from "./activityPrefs";
-import { markOwnTab } from "./ownTab";
+import type { NativeShare } from "./desktopCapture";
 import { app } from "./store";
 import type { AppState } from "./store";
 import { normalizePrefs, replayPrefs } from "./voiceExtras";
@@ -39,17 +39,30 @@ function syncReplay(state: AppState): void {
   void replayModule.then((loaded) => loaded.syncReplay(live(), get(app)));
 }
 
+function loadClips(): Promise<typeof import("./clips/control")> {
+  clipModule ??= import("./clips/control").catch((failure: unknown) => {
+    clipModule = null;
+    throw failure;
+  });
+  return clipModule;
+}
+
 function syncClips(state: AppState): void {
   if (clipModule === null && (!state.voice.connected || (!clips.enabled && !clips.allowMine))) {
     return;
   }
-  clipModule ??= import("./clips/control");
-  void clipModule.then(
+  void loadClips().then(
     (loaded) => loaded.syncClips(live(), get(app)),
-    () => {
-      clipModule = null;
-    },
+    () => undefined,
   );
+}
+
+export async function releaseShare(stream: MediaStream, share: NativeShare | null): Promise<void> {
+  const { user, voiceStates } = get(app);
+  if (clipModule === null && (user === null || voiceStates[user.id]?.allowClips !== true)) {
+    return;
+  }
+  await (await loadClips()).releaseShare(stream, share);
 }
 
 function syncAddons(state: AppState): void {
@@ -60,7 +73,6 @@ function syncAddons(state: AppState): void {
 export function attachVoice(connection: VoiceConnection): void {
   current = connection;
   void import("./voiceMls").then((mls) => mls.startMls());
-  markOwnTab(globalThis.navigator?.mediaDevices, globalThis.location?.origin ?? "");
   const prefs = get(normalizePrefs);
   setNormalization(connection, prefs.all, prefs.users);
   if (wired) {

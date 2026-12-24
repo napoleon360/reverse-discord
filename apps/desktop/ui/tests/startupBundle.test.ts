@@ -143,7 +143,7 @@ test("everything that captures, cuts or sends a clip stays on demand, only the s
   const modules = readdirSync(at("lib/clips"), { encoding: "utf8" }).map((name) => `lib/clips/${name}`);
   assert.ok(modules.length >= 12, modules.join(" "));
   const screens = ["ClipTrimmerModal", "ClipTimeline", "ClipShare", "ClipList", "ClipPanel"].map((name) => `components/${name}.svelte`);
-  for (const path of [...modules, ...screens, "lib/ownTab.ts", "lib/voiceAddons.ts", "lib/voiceReplay.ts", "lib/webrtc.ts"]) {
+  for (const path of [...modules, ...screens, "lib/voiceAddons.ts", "lib/voiceReplay.ts", "lib/webrtc.ts"]) {
     assert.ok(existsSync(at(path)), path);
     assert.ok(!reached.has(at(path)), `${path} est importé au démarrage par ${chain(reached, at(path))}`);
   }

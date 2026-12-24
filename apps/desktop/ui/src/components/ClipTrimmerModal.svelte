@@ -3,11 +3,11 @@
   import { focusTrap } from "../lib/a11y";
   import type { Id } from "../lib/api";
   import { clipCards } from "../lib/clipState";
-  import { permitFor, shelf } from "../lib/clips/control";
+  import { askedPermitFor, permitFor, shelf } from "../lib/clips/control";
   import { GIF_MAX_MS } from "../lib/clips/gif";
   import { levels } from "../lib/clips/mix";
-  import { SOUND_KEY, drawThumbnails, mixDraft, renderClip, renderGif, usedVoices, usesSound } from "../lib/clips/render";
-  import type { Gains, Permit, RenderedClip } from "../lib/clips/render";
+  import { SOUND_KEY, drawThumbnails, mixDraft, renderClip, renderGif, usedVoices } from "../lib/clips/render";
+  import type { AskedPermit, Gains, Permit, RenderedClip } from "../lib/clips/render";
   import { COMMENT_MAX, TITLE_MAX, chooseSaveSlot, clipFileName } from "../lib/clips/share";
   import type { ClipFile } from "../lib/clips/share";
   import { clock, moveHandle } from "../lib/clips/timeline";
@@ -29,7 +29,7 @@
   const REBUILD_MS = 150;
   const STEP_MS = 100;
   const LEAP_MS = 1_000;
-  const GONE = "Ce clip n'est plus disponible : son auteur a retiré son accord ou quitté le vocal, ou bien vous avez vous-même changé de salon.";
+  const GONE = "Ce clip n'est plus disponible : son auteur a retiré son accord ou quitté le vocal, la connexion a été interrompue, ou bien vous avez vous-même changé de salon.";
 
   let { id, onclose }: Props = $props();
 
@@ -79,11 +79,14 @@
     return userId === $app.user?.id ? "Votre voix" : `Voix de ${$app.memberProfiles[userId]?.nick ?? displayName(findUser($app, userId), userId)}`;
   }
 
-  function permitOf(chosen: Gains): Permit {
+  function usedBy(chosen: Gains): Id[] {
     const draft = shelf.find(id);
-    const used = draft === null ? [] : usedVoices(draft, chosen);
-    const sound = draft !== null && usesSound(draft, chosen);
-    return () => permitFor(id, used, sound);
+    return draft === null ? [] : usedVoices(draft, chosen);
+  }
+
+  function permitOf(chosen: Gains): Permit {
+    const used = usedBy(chosen);
+    return () => permitFor(id, used);
   }
 
   function permitNow(): string | null {
@@ -150,7 +153,7 @@
       const missing = known?.filter((source) => !present.includes(source)) ?? [];
       known = present;
       if (missing.length > 0 && !gone) {
-        notice = "Un accord vient d'être retiré : le son concerné a été effacé de ce clip.";
+        notice = "Une voix vient d'être effacée de ce clip : son accord a été retiré, ou la connexion a été interrompue.";
         bars = [];
       }
       if (gone) {
@@ -285,15 +288,16 @@
     return format === "gif" ? renderGif(draft, wanted, permit) : renderClip(draft, wanted, { ...gains }, true, permit);
   }
 
-  function exportPermit(): Permit {
-    return format === "gif" ? permitOf(Object.fromEntries(sources.map((source) => [source, 0]))) : permitOf({ ...gains });
+  function exportPermits(): { permit: Permit; ask: AskedPermit } {
+    const used = usedBy(format === "gif" ? Object.fromEntries(sources.map((source) => [source, 0])) : { ...gains });
+    return { permit: () => permitFor(id, used), ask: () => askedPermitFor(id, used) };
   }
 
-  async function prepare(): Promise<{ file: ClipFile; permit: Permit }> {
-    const permit = exportPermit();
+  async function prepare(): Promise<{ file: ClipFile; permit: Permit; ask: AskedPermit }> {
+    const { permit, ask } = exportPermits();
     const rendered = await render(permit);
     const name = clipFileName(title, card?.takenAt ?? Date.now(), format);
-    return { file: { blob: rendered.blob, name, title, comment }, permit };
+    return { file: { blob: rendered.blob, name, title, comment }, permit, ask };
   }
 
   async function save(): Promise<void> {
@@ -305,9 +309,9 @@
     notice = null;
     pause();
     try {
-      const permit = exportPermit();
+      const { permit, ask } = exportPermits();
       const name = clipFileName(title, card.takenAt, format);
-      const slot = await chooseSaveSlot(name, DESKTOP, permit);
+      const slot = await chooseSaveSlot(name, DESKTOP, permit, ask);
       if (slot === null) {
         return;
       }
