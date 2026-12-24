@@ -109,7 +109,7 @@ Le gateway porte l’état vocal de chaque membre et, en mode pair-à-pair seule
 
 12. Replay vocal (J29) : `PATCH /api/v1/voice/state` avec `allow_voice_replay` ; `VOICE_STATE_UPDATE`, les `voice_states` de `READY` et de `GUILD_CREATE` et les participants de `CALL_UPDATE` portent alors `allow_voice_replay: true` (absent sinon). L’opcode 4 ne le lit pas : couper son micro ne retire pas son accord. Le drapeau retombe à la sortie, à une nouvelle jonction et au déplacement. Chaque client purge aussitôt de son tampon local la voix d’un participant dont le drapeau tombe.
 
-13. Clips vidéo (J61b) : `PATCH /api/v1/voice/state` avec `allow_stream_clips` ; les mêmes événements portent alors `allow_stream_clips: true` (absent sinon), avec les mêmes règles que le Replay vocal : l’opcode 4 ne le lit pas, et le drapeau retombe à la sortie, à une nouvelle jonction, au déplacement et au retour d’une place suspendue. Chaque client arrête aussitôt son tampon et efface ses clips pas encore envoyés du partage dont le drapeau tombe.
+13. Clips vidéo (J61b) : `PATCH /api/v1/voice/state` avec `allow_stream_clips` ; les mêmes événements portent alors `allow_stream_clips: true` (absent sinon), avec les mêmes règles que le Replay vocal : l’opcode 4 ne le lit pas, et le drapeau retombe à la sortie, à une nouvelle jonction, au déplacement et au retour d’une place suspendue, et aussi à l’arrêt du partage. Un retrait répété est annoncé de nouveau. Chaque client arrête aussitôt son tampon et efface ses clips pas encore envoyés du partage dont le drapeau tombe.
 
 Le maillage pair-à-pair convient aux petits salons : chaque participant ouvre une connexion vers chacun des autres.
 

@@ -1570,6 +1570,7 @@ impl VoiceRegistry {
         }
         state.self_mute = flags.self_mute;
         state.self_deaf = flags.self_deaf;
+        state.allow_stream_clips &= flags.self_stream || !state.self_stream;
         state.self_stream = flags.self_stream;
         state.self_video = flags.self_video;
         state.trim();
@@ -2633,16 +2634,43 @@ pub async fn reconcile(state: &AppState, guild_id: GuildId) -> usize {
     evicted
 }
 
-pub fn apply_replay(state: &AppState, user_id: UserId, channel_id: ChannelId, allowed: bool) {
-    if let Some(updated) = state.voice.set_replay(user_id, channel_id, allowed) {
-        announce(state, user_id, &updated);
+fn announce_consent(
+    state: &AppState,
+    user_id: UserId,
+    channel_id: ChannelId,
+    changed: Option<VoiceState>,
+    repeats: bool,
+) {
+    let told = changed.or_else(|| {
+        repeats
+            .then(|| state.voice.seat_in_channel(user_id, channel_id))
+            .flatten()
+    });
+    if let Some(current) = told {
+        announce(state, user_id, &current);
     }
 }
 
-pub fn apply_stream_clips(state: &AppState, user_id: UserId, channel_id: ChannelId, allowed: bool) {
-    if let Some(updated) = state.voice.set_stream_clips(user_id, channel_id, allowed) {
-        announce(state, user_id, &updated);
-    }
+pub fn apply_replay(
+    state: &AppState,
+    user_id: UserId,
+    channel_id: ChannelId,
+    allowed: bool,
+    repeats: bool,
+) {
+    let changed = state.voice.set_replay(user_id, channel_id, allowed);
+    announce_consent(state, user_id, channel_id, changed, repeats);
+}
+
+pub fn apply_stream_clips(
+    state: &AppState,
+    user_id: UserId,
+    channel_id: ChannelId,
+    allowed: bool,
+    repeats: bool,
+) {
+    let changed = state.voice.set_stream_clips(user_id, channel_id, allowed);
+    announce_consent(state, user_id, channel_id, changed, repeats);
 }
 
 pub fn apply_priority(state: &AppState, user_id: UserId, channel_id: ChannelId, speaking: bool) {
@@ -4049,6 +4077,33 @@ mod tests {
         join(&registry, 1, LOBBY);
         let back = registry.get(user(1)).expect("a seat");
         assert!(!back.allow_voice_replay && !back.allow_stream_clips);
+    }
+
+    #[test]
+    fn the_clip_consent_falls_with_the_end_of_the_share_and_only_then() {
+        let registry = VoiceRegistry::default();
+        join(&registry, 1, LOBBY);
+        let set = |flags: VoiceFlags| {
+            registry
+                .update(user(1), LOBBY, flags)
+                .expect("a change")
+                .allow_stream_clips
+        };
+        let quiet = VoiceFlags::default();
+        let sharing = VoiceFlags {
+            self_stream: true,
+            ..quiet
+        };
+        assert!(registry
+            .set_stream_clips(user(1), LOBBY, true)
+            .is_some_and(|state| state.allow_stream_clips));
+        assert!(set(sharing));
+        assert!(set(VoiceFlags {
+            self_mute: true,
+            ..sharing
+        }));
+        assert!(!set(quiet));
+        assert!(!set(sharing));
     }
 
     #[test]

@@ -259,6 +259,31 @@ pub async fn probe_token(
     }))
 }
 
+fn withdraw_consents(
+    state: &AppState,
+    user_id: UserId,
+    channel_id: ChannelId,
+    body: &VoiceStreamRequest,
+) {
+    let withdraws = |consent: Option<bool>| consent == Some(false);
+    if !withdraws(body.allow_voice_replay) && !withdraws(body.allow_stream_clips) {
+        return;
+    }
+    let repeats = state
+        .throttle(
+            &format!("voice-withdrawal:{user_id}"),
+            WHISPER_LIMIT,
+            WHISPER_WINDOW,
+        )
+        .is_ok();
+    if withdraws(body.allow_voice_replay) {
+        voice_state::apply_replay(state, user_id, channel_id, false, repeats);
+    }
+    if withdraws(body.allow_stream_clips) {
+        voice_state::apply_stream_clips(state, user_id, channel_id, false, repeats);
+    }
+}
+
 pub async fn stream(
     State(state): State<AppState>,
     user: AuthUser,
@@ -273,6 +298,7 @@ pub async fn stream(
     let mut current = state.voice.get(user.id).ok_or_else(|| {
         AppError::BadRequest("join a voice channel before changing the voice state".into())
     })?;
+    withdraw_consents(&state, user.id, current.channel_id, &body);
     let publishes = body.priority_speaking == Some(true)
         || body.self_stream == Some(true)
         || body.self_video == Some(true)
@@ -322,21 +348,21 @@ pub async fn stream(
     if let Some(speaking) = body.priority_speaking {
         voice_state::apply_priority(&state, user.id, current.channel_id, speaking);
     }
-    if let Some(allowed) = body.allow_voice_replay {
+    if body.allow_voice_replay == Some(true) {
         state.throttle(
             &format!("voice-replay:{}", user.id),
             WHISPER_LIMIT,
             WHISPER_WINDOW,
         )?;
-        voice_state::apply_replay(&state, user.id, current.channel_id, allowed);
+        voice_state::apply_replay(&state, user.id, current.channel_id, true, false);
     }
-    if let Some(allowed) = body.allow_stream_clips {
+    if body.allow_stream_clips == Some(true) {
         state.throttle(
             &format!("voice-clips:{}", user.id),
             WHISPER_LIMIT,
             WHISPER_WINDOW,
         )?;
-        voice_state::apply_stream_clips(&state, user.id, current.channel_id, allowed);
+        voice_state::apply_stream_clips(&state, user.id, current.channel_id, true, false);
     }
     if let Some(targets) = body.whisper_targets.as_deref() {
         state.throttle(

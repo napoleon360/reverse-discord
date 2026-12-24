@@ -18,6 +18,7 @@ const PASSWORD: &str = "j61b correct horse battery";
 const FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 const QUIET: Duration = Duration::from_millis(400);
 const CHANGES_PER_MINUTE: usize = 120;
+const REFILL: Duration = Duration::from_secs(1);
 const UPDATE: &str = "VOICE_STATE_UPDATE";
 const FLAG: &str = "allow_stream_clips";
 
@@ -458,7 +459,7 @@ async fn a_private_call_carries_the_clip_consent_and_its_withdrawal() {
 }
 
 #[tokio::test]
-async fn a_storm_of_consent_changes_is_refused_and_leaves_the_last_accepted_answer() {
+async fn a_storm_of_agreements_is_refused_but_a_withdrawal_never_is() {
     let server = spawn_server().await;
     let alice = server.authenticate("register", "alice").await;
     let bob = server.authenticate("register", "bob").await;
@@ -469,18 +470,94 @@ async fn a_storm_of_consent_changes_is_refused_and_leaves_the_last_accepted_answ
     assert!(!allowed(&state_of(&mut heard, &alice).await));
     let mut refused = None;
     for turn in 0..=CHANGES_PER_MINUTE {
-        let wanted = turn % 2 == 0;
-        let (status, answer) = server.allows(&alice, json!(wanted)).await;
+        if turn % 50 == 49 || turn == CHANGES_PER_MINUTE {
+            tokio::time::sleep(REFILL).await;
+        }
+        let (status, answer) = server.allows(&alice, json!(true)).await;
         if status != StatusCode::OK {
-            refused = Some((status, answer));
+            refused = Some((turn, status, answer));
             break;
         }
-        assert_eq!(allowed(&answer), wanted, "{answer}");
-        assert_eq!(allowed(&state_of(&mut heard, &alice).await), wanted);
     }
-    let (status, answer) = refused.expect("a refusal before the end of the storm");
+    let (turn, status, answer) = refused.expect("a refusal at the end of the storm");
+    assert_eq!(turn, CHANGES_PER_MINUTE);
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{answer}");
+    assert!(allowed(&state_of(&mut heard, &alice).await));
     assert!(hears_nothing_more_of(&mut heard, &alice).await);
+    let (status, withdrawn) = server.allows(&alice, json!(false)).await;
+    assert_eq!(status, StatusCode::OK, "{withdrawn}");
+    assert!(!allowed(&withdrawn));
+    assert!(!allowed(&state_of(&mut heard, &alice).await));
+}
+
+#[tokio::test]
+async fn a_repeated_withdrawal_is_announced_again_within_a_limit() {
+    let server = spawn_server().await;
+    let alice = server.authenticate("register", "alice").await;
+    let bob = server.authenticate("register", "bob").await;
+    let guild_id = server.guild(&alice, &[&bob]).await;
+    let lounge = server.voice_channel(&alice, guild_id, "Salon").await;
+    let (mut heard, _) = server.connect(&bob).await;
+    server.join(&alice, guild_id, lounge).await;
+    assert!(!allowed(&state_of(&mut heard, &alice).await));
+    for consent in [FLAG, "allow_voice_replay"] {
+        let repeats = json!({ consent: false });
+        server
+            .done(Method::PATCH, "/voice/state", &alice, repeats)
+            .await;
+        assert!(!allowed(&state_of(&mut heard, &alice).await), "{consent}");
+    }
+    for turn in 0..CHANGES_PER_MINUTE {
+        if turn % 50 == 49 {
+            tokio::time::sleep(REFILL).await;
+        }
+        let (status, answer) = server.allows(&alice, json!(false)).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    let mut announced = 0;
+    while !hears_nothing_more_of(&mut heard, &alice).await {
+        announced += 1;
+    }
+    assert!(announced < CHANGES_PER_MINUTE, "{announced}");
+    server.allows(&alice, json!(true)).await;
+    assert!(allowed(&state_of(&mut heard, &alice).await));
+    let (status, withdrawn) = server.allows(&alice, json!(false)).await;
+    assert_eq!(status, StatusCode::OK, "{withdrawn}");
+    assert!(!allowed(&state_of(&mut heard, &alice).await));
+}
+
+#[tokio::test]
+async fn the_clip_consent_falls_with_the_end_of_the_share() {
+    let server = spawn_server().await;
+    let alice = server.authenticate("register", "alice").await;
+    let bob = server.authenticate("register", "bob").await;
+    let guild_id = server.guild(&alice, &[&bob]).await;
+    let lounge = server.voice_channel(&alice, guild_id, "Salon").await;
+    let (mut heard, _) = server.connect(&bob).await;
+    server.join(&alice, guild_id, lounge).await;
+    let share = |on: bool| {
+        server.done(
+            Method::PATCH,
+            "/voice/state",
+            &alice,
+            json!({ "self_stream": on }),
+        )
+    };
+    share(true).await;
+    server.allows(&alice, json!(true)).await;
+    dispatch_where(&mut heard, UPDATE, |data| {
+        data["self_stream"] == true && allowed(data)
+    })
+    .await;
+    share(false).await;
+    let stopped = state_of(&mut heard, &alice).await;
+    assert!(
+        stopped["self_stream"] != true && !allowed(&stopped),
+        "{stopped}"
+    );
+    share(true).await;
+    let again = state_of(&mut heard, &alice).await;
+    assert!(again["self_stream"] == true && !allowed(&again), "{again}");
 }
 
 #[tokio::test]
