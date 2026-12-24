@@ -440,14 +440,10 @@ async fn a_private_call_carries_the_clip_consent_and_its_withdrawal() {
         .await;
     let dm_id = dm["id"].snowflake().expect("dm id");
     let (mut bob_ws, _) = server.connect(&bob).await;
-    server
-        .done(
-            Method::POST,
-            "/voice/join",
-            &alice,
-            json!({ "dm_id": dm_id }),
-        )
-        .await;
+    for person in [&alice, &bob] {
+        let call = json!({ "dm_id": dm_id });
+        server.done(Method::POST, "/voice/join", person, call).await;
+    }
     for wanted in [true, false] {
         let (status, answer) = server.allows(&alice, json!(wanted)).await;
         assert_eq!(status, StatusCode::OK, "{answer}");
@@ -460,6 +456,14 @@ async fn a_private_call_carries_the_clip_consent_and_its_withdrawal() {
             })
         })
         .await;
+        let (status, refused) = server.asks(&bob, "call").await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{refused}");
+        let told = dispatch_where(&mut bob_ws, AGREEMENTS, |_| true).await;
+        for place in ["dm_id", "channel_id"] {
+            assert_eq!(told[place].snowflake(), Some(dm_id), "{told}");
+        }
+        let agreeing: Vec<_> = wanted.then_some(Some(alice.id)).into_iter().collect();
+        assert_eq!(people(&told, "stream_clips"), agreeing, "{told}");
     }
 }
 
