@@ -24,9 +24,9 @@ Sources consultées avant le code, fiche marquée à la fin du jalon. Chaque lig
 | --- | --- | --- | --- |
 | 7 | Les dernières secondes du jeu et des voix restent en mémoire locale (60 s pour Auto Clips) | 30, 45 ou 60 s, en mémoire, 64 Mio d’image au plus | adapté à rcord : durée réglable, mémoire bornée |
 | 8 | Qualité de capture | 720p à 30 i/s, 1080p à 30 ou 60 i/s | non documenté |
-| 9 | Indication claire quand les clips sont actifs dans l’appel | témoin rouge du dock vocal, ligne « Tampon de clips actif » sur la carte de votre partage, panneau qui dit ce qui est gardé et pourquoi rien ne l’est | identique |
+| 9 | Indication claire quand les clips sont actifs dans l’appel | témoin rouge du dock vocal, ligne « Tampon de clips actif » sur la carte de votre partage et sous le partage que vous regardez (visible en plein écran et sur téléphone), panneau qui dit ce qui est gardé et pourquoi rien ne l’est | identique |
 | 10 | Clip du partage de quelqu’un d’autre | possible seulement si l’auteur active « Autoriser les clips de mon partage », éteint par défaut | non documenté : aucune page ne décrit un tel accord |
-| 11 | Caméras | jamais gardées ; l’écran entier se met en pause si la caméra ou le partage de quelqu’un d’autre peut y apparaître | adapté à rcord : personne n’est filmé sans son accord |
+| 11 | Caméras | jamais gardées ; l’écran entier se met en pause si la caméra ou le partage de quelqu’un d’autre peut y apparaître, aperçu d’un direct et clip ouvert compris | adapté à rcord : personne n’est filmé sans son accord |
 | 12 | Son du jeu | gardé s’il est isolé (onglet, application, système sans rcord) ou si tout le salon a accordé sa voix ; sinon le clip le dit | adapté à rcord : un son mêlé pourrait contenir une voix refusée |
 
 ## Accords
