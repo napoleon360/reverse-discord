@@ -1,7 +1,8 @@
 # Journal des versions de rcord-bot (Python)
 
-## Non publié (jalons J51a-1, J51a-ui, J51d-1, J51d-2, J56 et J61a)
+## Non publié (jalons J51a-1, J51a-ui, J51d-1, J51d-2, J56, J61a et J61b)
 
+- Voix (J61b) : `ErrorCodes.VOICE_SEAT_ENDED` (`40159`) : réponse de `POST /voice/join` à un client qui revient de lui-même (`returning: true`) alors que sa place a pris fin ou qu’un autre appareil l’a prise. Les robots entrent par le gateway et ne reçoivent pas ce code.
 - Voix (J61a) : `ErrorCodes.VOICE_RIGHTS_UNREADABLE` (`50005`) : le serveur n’a pas pu lire les droits vocaux, rien n’est refusé. Une `VoiceConnection` déjà établie redemande sa place toutes les 10 secondes (`unread_retry`) sans compter ces essais ; à la première entrée, elle se termine avec ce code et l’appelant peut recommencer.
 - Voix (J61a) : quand les droits du robot ne peuvent plus être lus pendant 90 secondes, sa place est suspendue et son lien audio fermé ; au retour, le serveur le rassied et lui envoie de lui-même un `VOICE_SERVER_UPDATE`, que la `VoiceConnection` accepte comme une réponse à sa propre demande.
 - Identité (J56) : `Permissions.USE_SOUNDBOARD` (`1 << 23`, accordé par défaut et ajustable par salon) ; `UserCosmetics.profile_frame`, `display_name_style` (`DisplayNameStyle`, police parmi `NameFont`), `custom_decoration` (`CustomDecoration`) et `tag` (`ActiveTag`, tag de serveur porté).
