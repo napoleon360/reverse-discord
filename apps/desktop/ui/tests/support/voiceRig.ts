@@ -85,24 +85,26 @@ function stopped(stream: MediaStream | null): void {
   stream?.getTracks().forEach((entry) => entry.stop());
 }
 
-type Connection = { mode: string; closed: boolean; place: string; microphone: null };
+type Connection = { mode: string; closed: boolean; place: string; microphone: null; fail: (failure: Error) => void };
 
 export const connections: Connection[] = [];
 
 let place = "";
 let seat: string | null = null;
+let wayBack: string | null = null;
 
-export const server = { relays: false };
+export const server: { relays: boolean; spawns: string | null } = { relays: false, spawns: null };
 
 const media = {
-  joinVoice: async (): Promise<Connection> => {
-    const connection = { mode: "sfu", closed: false, place, microphone: null };
+  joinVoice: async (options: { onSfuFailure: Connection["fail"]; onLinkStatus: (status: string) => void }): Promise<Connection> => {
+    const connection = { mode: "sfu", closed: false, place, microphone: null, fail: options.onSfuFailure };
     connections.push(connection);
     await reach("joining");
     if (seat !== connection.place && !server.relays) {
       connection.closed = true;
       throw new Error("the relay refuses a person without a seat");
     }
+    options.onLinkStatus("connected");
     return connection;
   },
   leaveVoice: (connection: Connection) => void (connection.closed = true),
@@ -169,29 +171,57 @@ class Socket {
   }
 }
 
+export function decide(channelId: string | null): void {
+  seat = channelId;
+  wayBack = channelId;
+}
+
+export async function reconnect(meanwhile: () => void = () => undefined): Promise<void> {
+  const cut = Socket.last;
+  cut?.onclose?.({ code: 1_006 });
+  for (let second = 0; second < 60 && Socket.last === cut; second += 1) {
+    mock.timers.tick(1_000);
+    await turns(3);
+  }
+  meanwhile();
+  dispatch("RESUMED", {});
+  await turns();
+}
+
 export function dispatch(event: string, payload: Record<string, unknown>): void {
   if (event === "VOICE_STATE_UPDATE" && payload.user_id === "1") {
-    seat = payload.channel_id === null ? null : String(payload.channel_id);
-  } else if (event === "VOICE_RIGHTS_UPDATE" && payload.status !== "ready") {
+    decide(payload.channel_id === null ? null : String(payload.channel_id));
+  } else if (event === "VOICE_RIGHTS_UPDATE" && payload.status === "ended") {
+    decide(null);
+  } else if (event === "VOICE_RIGHTS_UPDATE" && payload.status === "suspended") {
     seat = null;
   }
   Socket.last?.onmessage?.({ data: JSON.stringify({ op: 0, t: event, s: null, d: payload }) });
 }
 
+type Refusal = { refused: number; code: number; message: string };
+
+const refusal = (refused: number, code: number, message: string): Refusal => ({ refused, code, message });
+
+const isRefusal = (told: unknown): told is Refusal => typeof told === "object" && told !== null && "refused" in told;
+
 async function answer(method: string, path: string, body: Record<string, unknown> | null): Promise<unknown> {
   if (path.endsWith("/voice/join")) {
-    place = String(body?.channel_id);
+    if (body?.returning === true && wayBack === null) {
+      return refusal(409, 40159, "this voice seat was ended");
+    }
+    place = body?.returning === true && wayBack !== null ? wayBack : (server.spawns ?? String(body?.channel_id));
     await reach("seat");
     dispatch("VOICE_STATE_UPDATE", { user_id: "1", guild_id: "7", channel_id: place });
     await reach("answer");
     return { guild_id: "7", channel_id: place, mode: "sfu", token: "t", endpoint: null, ssrc: 1, participants: [], ice_servers: [] };
   }
   if (path.endsWith("/voice/leave")) {
-    seat = null;
+    decide(null);
   }
   if (path.endsWith("/voice/state")) {
     if (seat === null) {
-      return null;
+      return refusal(400, 0, "join a voice channel first");
     }
     if (body?.self_stream === true || body?.self_video === true) {
       await reach("request");
@@ -237,8 +267,8 @@ export async function openVoiceRig(): Promise<{
     const entry: Request = { method, path: pathname, body, status: 0 };
     requests.push(entry);
     const told = await answer(method, pathname, body);
-    entry.status = told === null ? 400 : 200;
-    return new Response(JSON.stringify(told ?? { code: 0, message: "join a voice channel first" }), {
+    entry.status = isRefusal(told) ? told.refused : 200;
+    return new Response(JSON.stringify(told), {
       status: entry.status,
       headers: { "content-type": "application/json" },
     });

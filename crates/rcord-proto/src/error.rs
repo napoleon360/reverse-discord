@@ -6,6 +6,9 @@ pub const FORBIDDEN_CODE: i32 = 40003;
 pub const NOT_FOUND_CODE: i32 = 40004;
 pub const PAYLOAD_TOO_LARGE_CODE: i32 = 40013;
 pub const RATE_LIMITED_CODE: i32 = 40029;
+pub const VOICE_SEAT_ENDED_CODE: i32 = 40159;
+pub const VOICE_SEAT_ENDED: &str =
+    "this voice seat was ended or taken by another device: only a new entry opens another one";
 pub const INTERNAL_CODE: i32 = 50000;
 pub const UNAVAILABLE_CODE: i32 = 50003;
 pub const VOICE_RIGHTS_UNREADABLE_CODE: i32 = 50005;

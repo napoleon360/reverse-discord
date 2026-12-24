@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
-import { captures, connections, dispatch, enter, hold, openVoiceRig, published, requests, server, turns } from "./support/voiceRig.ts";
+import { captures, connections, decide, dispatch, enter, hold, openVoiceRig, published, reconnect, requests, server, turns } from "./support/voiceRig.ts";
 import type { Step } from "./support/voiceRig.ts";
 
 const { store, late, shared } = await openVoiceRig();
 const { app } = store;
+const { toasts } = await import("../src/lib/panels.ts");
 
 const HERE = "70";
 const NEXT = "80";
@@ -234,5 +235,141 @@ test("somebody moved while the microphone opens follows the move", async () => {
     }
   }
   server.relays = false;
+  await clear();
+});
+
+const entries = (): [unknown, boolean, number][] =>
+  requests.filter(({ path }) => path.endsWith("/voice/join")).map(({ body, status }) => [body?.channel_id, body?.returning === true, status]);
+
+const LOST: [string, () => unknown][] = [
+  ["the link fails before the removal is told", () => (decide(null), connections.at(-1)?.fail(new Error("the relay forgot this link")))],
+  ["the gateway is cut during the removal", () => reconnect(() => seated(null))],
+  ["the gateway is cut and the removal is never told", () => (decide(null), reconnect())],
+];
+
+test("a place ended by the server is never taken back by the application, whichever news arrives first", async () => {
+  for (const [name, lose] of LOST) {
+    for (const [way, , start] of WAYS) {
+      const label = `${name}, ${way}`;
+      await clear();
+      connections.length = 0;
+      toasts.set([]);
+      await enter(store, HERE);
+      assert.equal(await start(), true, label);
+      await lose();
+      await turns();
+      assert.deepEqual(entries(), [[HERE, false, 200], [HERE, true, 409]], label);
+      const { connected, channelId } = get(app).voice;
+      assert.deepEqual([connected, channelId, store.voiceTarget], [false, null, null], label);
+      assert.deepEqual(connections.map((connection) => connection.closed), [true], label);
+      assert.deepEqual([captures.some((capture) => capture.live()), shows()], [false, false], label);
+      assert.equal(requests.some(({ path }) => path.endsWith("/voice/leave")), false, `${label}: the place may be held by another device`);
+      assert.match(get(toasts).at(-1)?.body ?? "", /a pris fin, ou un autre de vos appareils/, label);
+      seated(null);
+      await turns();
+      assert.equal(entries().length, 2, label);
+      await enter(store, HERE);
+      assert.equal(get(app).voice.connected, true, `${label}: asked by the person`);
+    }
+  }
+  await clear();
+});
+
+test("a cut alone brings back the place, where the server says it is", async () => {
+  for (const [name, place, cut] of [
+    ["gateway", HERE, () => reconnect()],
+    ["link", HERE, () => connections.at(-1)?.fail(new Error("the relay restarted"))],
+    ["gateway, moved meanwhile", ELSEWHERE, () => (decide(ELSEWHERE), reconnect())],
+    ["link, moved meanwhile", ELSEWHERE, () => (decide(ELSEWHERE), connections.at(-1)?.fail(new Error("moved")))],
+  ] as [string, string, () => unknown][]) {
+    await clear();
+    connections.length = 0;
+    await enter(store, HERE);
+    await cut();
+    await turns();
+    const [first, ...others] = entries();
+    assert.deepEqual(first, [HERE, false, 200], name);
+    assert.ok(others.length > 0 && others.every(([, returning, status]) => returning && status === 200), name);
+    assert.deepEqual([get(app).voice.connected, get(app).voice.channelId, store.voiceTarget?.channelId], [true, place, place], name);
+    assert.deepEqual(connections.filter((connection) => !connection.closed).map((connection) => connection.place), [place], name);
+  }
+  await clear();
+});
+
+test("news that take no place away never close a voice channel that opens", async () => {
+  const NEWS: [string, () => unknown][] = [
+    ["a hundred changes of microphone", () => Array.from({ length: 100 }, () => seated(HERE))],
+    ["moved, then moved back", () => (seated(ELSEWHERE), seated(HERE))],
+    ["somebody else leaves", () => dispatch("VOICE_STATE_UPDATE", { user_id: "2", guild_id: "7", channel_id: null })],
+  ];
+  for (const step of ["answer", "joining"] as const) {
+    for (const [name, tell] of NEWS) {
+      await leaveWhileEntering(step, tell);
+      const open = connections.filter((connection) => !connection.closed).map((connection) => connection.place);
+      assert.deepEqual([get(app).voice.connected, get(app).voice.channelId, open, joins()], [true, HERE, [HERE], [HERE]], `${name}, ${step}`);
+    }
+  }
+  await clear();
+});
+
+test("a channel created on arrival is kept, from outside a voice channel as from another one", async () => {
+  const GENERATOR = "60";
+  const channels = [
+    { id: GENERATOR, guild_id: "7", kind: "voice", is_temp_voice_generator: true },
+    { id: ELSEWHERE, guild_id: "7", kind: "voice", temp_voice_owner_id: "1" },
+  ];
+  app.update((state) => ({ ...state, channels: channels as unknown as typeof state.channels }));
+  for (const from of [null, HERE]) {
+    await clear();
+    connections.length = 0;
+    if (from !== null) {
+      await enter(store, from);
+    }
+    server.spawns = ELSEWHERE;
+    await enter(store, GENERATOR);
+    seated(ELSEWHERE);
+    await turns();
+    server.spawns = null;
+    const open = connections.filter((connection) => !connection.closed).map((connection) => connection.place);
+    assert.deepEqual([get(app).voice.connected, get(app).voice.channelId, open], [true, ELSEWHERE, [ELSEWHERE]], String(from));
+    assert.deepEqual(joins(), from === null ? [GENERATOR] : [from, GENERATOR], String(from));
+  }
+  app.update((state) => ({ ...state, channels: [] }));
+  await clear();
+});
+
+test("a share or a camera asked while the link opens again is published on the new link, or given up out loud", async () => {
+  for (const [way, , start] of WAYS) {
+    for (const step of ["seat", "answer", "joining"] as const) {
+      for (const pause of [false, true]) {
+        const label = `${way}, ${step}, ${pause ? "chosen after" : "chosen before"} the link`;
+        await clear();
+        connections.length = 0;
+        await enter(store, HERE);
+        const link = hold(step);
+        connections.at(-1)?.fail(new Error("the relay restarted"));
+        await link.reached;
+        const choice = pause ? hold("capture") : null;
+        const done = start();
+        await (choice === null ? turns() : Promise.race([choice.reached, done]));
+        link.release();
+        await turns();
+        choice?.release();
+        const started = await done;
+        await turns();
+        assert.equal(get(app).voice.connected, true, label);
+        const last = new Map(published.map((entry) => [entry.source, entry]));
+        const source = way === "camera" ? "camera" : "screen";
+        if (started) {
+          assert.deepEqual(last.get(source), { place: HERE, source, live: true }, label);
+          assert.equal(captures.filter((capture) => capture.live()).length, 1, label);
+        } else {
+          assert.match(get(app).error ?? "", /Vous pouvez recommencer|avant de diffuser/, label);
+          assert.deepEqual([shows(), captures.some((capture) => capture.live()), last.get(source)?.live ?? false], [false, false, false], label);
+          assert.equal(await start(), true, `${label}: asked again`);
+        }
+      }
+    }
+  }
   await clear();
 });

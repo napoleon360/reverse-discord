@@ -117,6 +117,8 @@ pub struct VoiceJoinRequest {
     pub channel_id: Option<ChannelId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dm_id: Option<ChannelId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub returning: bool,
 }
 
 impl VoiceJoinRequest {
@@ -124,7 +126,7 @@ impl VoiceJoinRequest {
         Self {
             guild_id: Some(guild_id),
             channel_id: Some(channel_id),
-            dm_id: None,
+            ..Self::default()
         }
     }
 
@@ -1285,6 +1287,20 @@ mod tests {
         );
         assert_eq!(VoiceTarget::Dm(dm).guild_id(), None);
         assert_eq!(VoiceTarget::Dm(dm).channel_id(), dm);
+    }
+
+    #[test]
+    fn a_join_request_is_an_entry_asked_by_the_person_unless_it_says_otherwise() {
+        let parse = |value: serde_json::Value| {
+            serde_json::from_value::<VoiceJoinRequest>(value).expect("a join request")
+        };
+        assert!(!parse(serde_json::json!({ "guild_id": "3", "channel_id": "4" })).returning);
+        let back = parse(serde_json::json!({ "dm_id": "5", "returning": true }));
+        assert!(back.returning);
+        assert_eq!(
+            serde_json::to_value(back).expect("a return"),
+            serde_json::json!({ "dm_id": "5", "returning": true })
+        );
     }
 
     #[test]

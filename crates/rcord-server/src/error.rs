@@ -4,7 +4,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use rcord_proto::error::{
     BAD_REQUEST_CODE, INTERNAL_CODE, PAYLOAD_TOO_LARGE_CODE, UNAVAILABLE_CODE,
-    VOICE_RIGHTS_UNREADABLE, VOICE_RIGHTS_UNREADABLE_CODE,
+    VOICE_RIGHTS_UNREADABLE, VOICE_RIGHTS_UNREADABLE_CODE, VOICE_SEAT_ENDED, VOICE_SEAT_ENDED_CODE,
 };
 use rcord_proto::hardening::{
     HASHING_BUSY, HASHING_BUSY_CODE, INVALID_CREDENTIALS, INVALID_CREDENTIALS_CODE, LOGIN_LOCKED,
@@ -45,6 +45,8 @@ pub enum AppError {
     Slowmode(u64),
     #[error("voice channel is full")]
     VoiceChannelFull,
+    #[error("voice seat ended")]
+    VoiceSeatEnded,
     #[error("timed out until {0}")]
     TimedOut(i64),
     #[error("service unavailable")]
@@ -134,6 +136,10 @@ impl IntoResponse for AppError {
             AppError::VoiceChannelFull => (
                 StatusCode::FORBIDDEN,
                 ProtoError::new(VOICE_CHANNEL_FULL_CODE, VOICE_CHANNEL_FULL),
+            ),
+            AppError::VoiceSeatEnded => (
+                StatusCode::CONFLICT,
+                ProtoError::new(VOICE_SEAT_ENDED_CODE, VOICE_SEAT_ENDED),
             ),
             AppError::TimedOut(until) => (
                 StatusCode::FORBIDDEN,

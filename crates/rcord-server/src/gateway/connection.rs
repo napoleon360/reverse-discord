@@ -1157,7 +1157,7 @@ pub async fn handle(socket: WebSocket, state: AppState, ticket: LobbyTicket) {
             if unread {
                 voice_rights::suspend_person(&state, active.user_id);
             } else {
-                voice_state::leave(&state, active.user_id);
+                voice_state::cut_off(&state, active.user_id);
             }
             whiteboard::forget(&state, active.user_id);
         }

@@ -1398,12 +1398,12 @@ function readTurn(value: unknown): TurnServer | null {
     : null;
 }
 
-export async function joinVoice(guildId: Id | null, channelId: Id): Promise<VoiceServer> {
+export async function joinVoice(guildId: Id | null, channelId: Id, returning = false): Promise<VoiceServer> {
   const target =
     guildId === null
       ? { dm_id: idSegment(channelId) }
       : { guild_id: idSegment(guildId), channel_id: idSegment(channelId) };
-  const server = await request<VoiceServer>("POST", "/voice/join", target);
+  const server = await request<VoiceServer>("POST", "/voice/join", returning ? { ...target, returning } : target);
   const participants: unknown[] = Array.isArray(server.participants) ? server.participants : [];
   const iceServers: unknown[] = Array.isArray(server.ice_servers) ? server.ice_servers : [];
   return {

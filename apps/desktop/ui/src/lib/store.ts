@@ -658,6 +658,7 @@ export const CODE_FAILURES: Readonly<Record<number, string>> = {
   40128: "Passkey refusée : elle a peut-être été copiée",
   40129: "Ce QR Code a expiré ou a déjà servi",
   40130: "Adresse e-mail invalide",
+  40159: "Votre place dans ce vocal a pris fin, ou un autre de vos appareils l'a prise : rejoignez le vocal pour y revenir",
   50005: "Vos droits vocaux n'ont pas pu être vérifiés, rien ne vous est refusé : réessayez dans quelques secondes",
 };
 
@@ -1156,7 +1157,7 @@ export let voiceEpoch = 0;
 let voiceStale = false;
 let voiceReturn: ReturnType<typeof setTimeout> | null = null;
 let comingBack = false;
-let pendingSignals: Array<[Id, VoiceSignal]> | null = null;
+let pendingSignals: Array<[Id, VoiceSignal, Id]> | null = null;
 export let speakingMonitor: SpeakingMonitor | null = null;
 export function setSpeakingMonitor(next: SpeakingMonitor | null): void {
   speakingMonitor = next;
@@ -3687,13 +3688,17 @@ async function reenterVoice(guildId: Id | null, channelId: Id): Promise<void> {
   const { muted, deafened } = get(app).voice;
   const epoch = voiceEpoch + 1;
   try {
-    await enterVoice(guildId, channelId, { muted, deafened });
+    await enterVoice(guildId, channelId, { muted, deafened, restoring: true });
   } catch (failure) {
-    if (epoch !== voiceEpoch || !returnsLater(failure)) {
+    if (epoch !== voiceEpoch) {
       throw failure;
     }
-    voiceTarget = { guildId, channelId };
-    suspendVoice();
+    if (returnsLater(failure)) {
+      voiceTarget = { guildId, channelId };
+      suspendVoice();
+    } else if (!sessionExpired(failure)) {
+      endVoice("refused", [], describe(failure));
+    }
   }
 }
 
@@ -3720,12 +3725,12 @@ function applyVoiceSignal(payload: Record<string, unknown>): void {
   const userId = text(payload.user_id);
   const signal = readSignal(payload);
   const channelId = text(payload.channel_id);
-  if (userId === null || signal === null || channelId !== voiceTarget?.channelId) {
+  if (userId === null || signal === null || channelId === null) {
     return;
   }
   if (pendingSignals !== null) {
-    pendingSignals.push([userId, signal]);
-  } else if (voiceConnection !== null && rtc !== null) {
+    pendingSignals.push([userId, signal, channelId]);
+  } else if (channelId === voiceTarget?.channelId && voiceConnection !== null && rtc !== null) {
     void rtc.handleVoiceSignal(voiceConnection, userId, signal);
   }
 }
@@ -4045,7 +4050,7 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
       return;
     }
     seatTrail = [];
-    server = await api.joinVoice(guildId, channelId);
+    server = await api.joinVoice(guildId, channelId, restoring);
   } catch (failure) {
     if (epoch === voiceEpoch) {
       seatTrail = null;
@@ -4058,7 +4063,7 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
   if (epoch !== voiceEpoch) {
     return;
   }
-  voiceTarget = { guildId, channelId: server.channel_id };
+  voiceTarget = { guildId: server.guild_id, channelId: server.channel_id };
   const relayCode = await relayLoading;
   if (epoch !== voiceEpoch || seatChanged(server.channel_id)) {
     return;
@@ -4192,8 +4197,10 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
   speakingMonitor = media.watchSpeaking(connection.microphone, reportOwnSpeech, speechThreshold);
   const queued = pendingSignals ?? [];
   pendingSignals = null;
-  for (const [userId, signal] of queued) {
-    void media.handleVoiceSignal(connection, userId, signal);
+  for (const [userId, signal, room] of queued) {
+    if (room === server.channel_id) {
+      void media.handleVoiceSignal(connection, userId, signal);
+    }
   }
   const { voiceStates, screenSharing } = get(app);
   for (const userId of media.voicePeerIds(connection)) {

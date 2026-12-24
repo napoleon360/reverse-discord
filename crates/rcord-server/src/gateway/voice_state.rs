@@ -130,6 +130,16 @@ impl VoiceState {
         self.self_stream || self.self_video
     }
 
+    pub fn target(&self) -> VoiceTarget {
+        match self.guild_id {
+            Some(guild_id) => VoiceTarget::Guild {
+                guild_id,
+                channel_id: self.channel_id,
+            },
+            None => VoiceTarget::Dm(self.channel_id),
+        }
+    }
+
     pub fn dm_id(&self) -> Option<ChannelId> {
         self.guild_id.is_none().then_some(self.channel_id)
     }
@@ -472,9 +482,49 @@ impl Seat {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Departure {
+    target: VoiceTarget,
+    back: Option<SessionId>,
+}
+
+pub struct Return<'a> {
+    registry: &'a VoiceRegistry,
+    user_id: UserId,
+    device: SessionId,
+    ticket: u64,
+    target: VoiceTarget,
+}
+
+impl Return<'_> {
+    pub fn target(&self) -> VoiceTarget {
+        self.target
+    }
+
+    pub fn way_back(&self, asked: VoiceTarget) -> Option<VoiceTarget> {
+        self.registry
+            .table()
+            .way_back(self.user_id, self.device, asked)
+    }
+}
+
+impl Drop for Return<'_> {
+    fn drop(&mut self) {
+        let mut table = self.registry.table();
+        if let Some(open) = table.returning.get_mut(&self.user_id) {
+            open.retain(|(_, ticket)| *ticket != self.ticket);
+            if open.is_empty() {
+                table.returning.remove(&self.user_id);
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct Table {
     states: HashMap<Seat, VoiceState>,
+    departures: HashMap<UserId, Departure>,
+    returning: HashMap<UserId, Vec<(SessionId, u64)>>,
     modes: HashMap<ChannelId, VoiceMode>,
     calls: HashMap<ChannelId, Call>,
     rooms: HashMap<ChannelId, Room>,
@@ -618,6 +668,69 @@ impl Table {
                 settles_call,
                 withdrawn: false,
             });
+        }
+    }
+
+    fn part(&mut self, user_id: UserId, state: &VoiceState, back: Option<SessionId>) {
+        if state.bot {
+            return;
+        }
+        let target = state.target();
+        self.departures.insert(user_id, Departure { target, back });
+        if back.is_none() && state.guild_id.is_none() && !self.kept(state.channel_id) {
+            self.close_way_back(state.channel_id);
+        }
+    }
+
+    fn close_way_back(&mut self, dm_id: ChannelId) {
+        for left in self.departures.values_mut() {
+            if left.target == VoiceTarget::Dm(dm_id) {
+                left.back = None;
+            }
+        }
+    }
+
+    fn part_from_held(
+        &mut self,
+        settles_call: bool,
+        cut: bool,
+        gone: impl Fn(&Seat, &VoiceState) -> bool,
+    ) {
+        let parted: Vec<(UserId, VoiceState)> = self
+            .held
+            .iter()
+            .filter(|(seat, held)| gone(seat, &held.state))
+            .map(|(seat, held)| (seat.user_id, held.state))
+            .collect();
+        for (user_id, state) in parted {
+            self.part(user_id, &state, state.session.filter(|_| cut));
+        }
+        self.release(settles_call, gone);
+    }
+
+    fn is_returning(&self, user_id: UserId, device: SessionId) -> bool {
+        self.returning
+            .get(&user_id)
+            .is_some_and(|open| open.iter().any(|(holder, _)| *holder == device))
+    }
+
+    fn way_back(
+        &self,
+        user_id: UserId,
+        device: SessionId,
+        asked: VoiceTarget,
+    ) -> Option<VoiceTarget> {
+        let person = Seat::person(user_id);
+        let seated = self
+            .states
+            .get(&person)
+            .or_else(|| self.held.get(&person).map(|held| &held.state));
+        if let Some(seat) = seated {
+            return seat.held_by(device).then(|| seat.target());
+        }
+        match self.departures.get(&user_id) {
+            Some(left) => (left.back == Some(device)).then_some(left.target),
+            None => Some(asked),
         }
     }
 
@@ -824,8 +937,10 @@ impl Table {
         for (user_id, state) in &evicted {
             self.states.remove(&Seat::person(*user_id));
             self.lapse(*user_id, *state);
+            self.part(*user_id, state, None);
         }
-        self.release(false, |_, state| state.channel_id == dm_id);
+        self.part_from_held(false, false, |_, state| state.channel_id == dm_id);
+        self.close_way_back(dm_id);
         self.modes.remove(&dm_id);
         self.calls.remove(&dm_id);
         self.watches.remove(&dm_id);
@@ -981,6 +1096,13 @@ impl VoiceRegistry {
         let target = held.target;
         let channel_id = target.channel_id();
         let bot = slot.guild_id.is_some();
+        let astray = held.session.is_some_and(|device| {
+            table.is_returning(user_id, device)
+                && table.way_back(user_id, device, target) != Some(target)
+        });
+        if astray {
+            return Settled::Gone;
+        }
         let full = rights
             .limit
             .is_some_and(|limit| table.full_for(user_id, channel_id, limit));
@@ -1046,6 +1168,7 @@ impl VoiceRegistry {
         arrived.confirm(rights);
         let previous = table.states.insert(slot, arrived);
         table.release(true, |seat, _| *seat == slot);
+        table.departures.remove(&user_id);
         if let Some(previous) = previous {
             table.lapse(user_id, previous);
             if previous.channel_id != channel_id {
@@ -1175,7 +1298,7 @@ impl VoiceRegistry {
         if review.read > began || review.floor > began && !last {
             return Expulsion::Stale;
         }
-        Self::vacate(&mut table, seat).map_or(Expulsion::Gone, Expulsion::Left)
+        Self::vacate(&mut table, seat, false).map_or(Expulsion::Gone, Expulsion::Left)
     }
 
     pub fn takes_away(&self, user_id: UserId, occupation: Occupation, rights: &SeatRights) -> bool {
@@ -1310,7 +1433,7 @@ impl VoiceRegistry {
     pub fn give_up(&self, user_id: UserId, occupation: Occupation) -> bool {
         let mut table = self.table();
         let before = table.released.len();
-        table.release(true, |seat, state| {
+        table.part_from_held(true, false, |seat, state| {
             seat.user_id == user_id && state.occupation == occupation
         });
         for released in &mut table.released[before..] {
@@ -1477,11 +1600,43 @@ impl VoiceRegistry {
         idle
     }
 
-    fn vacate(table: &mut Table, seat: Seat) -> Option<VoiceState> {
+    fn vacate(table: &mut Table, seat: Seat, cut: bool) -> Option<VoiceState> {
         let previous = table.states.remove(&seat)?;
         table.lapse(seat.user_id, previous);
         table.forget_if_empty(previous.channel_id, previous.guild_id);
+        table.part(seat.user_id, &previous, previous.session.filter(|_| cut));
         Some(previous)
+    }
+
+    pub fn ask_in(&self, user_id: UserId, device: SessionId) {
+        let mut table = self.table();
+        table.departures.remove(&user_id);
+        if let Some(open) = table.returning.get_mut(&user_id) {
+            open.retain(|(holder, _)| *holder != device);
+        }
+    }
+
+    pub fn ask_back(
+        &self,
+        user_id: UserId,
+        device: SessionId,
+        asked: VoiceTarget,
+    ) -> Option<Return<'_>> {
+        let mut table = self.table();
+        let target = table.way_back(user_id, device, asked)?;
+        let ticket = table.tick();
+        table
+            .returning
+            .entry(user_id)
+            .or_default()
+            .push((device, ticket));
+        Some(Return {
+            registry: self,
+            user_id,
+            device,
+            ticket,
+            target,
+        })
     }
 
     pub fn leave(&self, user_id: UserId) -> Option<VoiceState> {
@@ -1489,11 +1644,19 @@ impl VoiceRegistry {
     }
 
     pub fn leave_all(&self, user_id: UserId) -> Vec<VoiceState> {
+        self.quit(user_id, false)
+    }
+
+    pub fn cut_off(&self, user_id: UserId) -> Vec<VoiceState> {
+        self.quit(user_id, true)
+    }
+
+    fn quit(&self, user_id: UserId, cut: bool) -> Vec<VoiceState> {
         let mut table = self.table();
         table
             .claims
             .retain(|_, claim| claim.seat.user_id != user_id);
-        table.release(true, |seat, _| seat.user_id == user_id);
+        table.part_from_held(true, cut, |seat, _| seat.user_id == user_id);
         let mut seats: Vec<Seat> = table
             .states
             .keys()
@@ -1503,14 +1666,14 @@ impl VoiceRegistry {
         seats.sort_unstable();
         seats
             .into_iter()
-            .filter_map(|seat| Self::vacate(&mut table, seat))
+            .filter_map(|seat| Self::vacate(&mut table, seat, cut))
             .collect()
     }
 
     pub fn leave_occupation(&self, user_id: UserId, occupation: Occupation) -> Option<VoiceState> {
         let mut table = self.table();
         let seat = table.seat_holding(user_id, occupation)?;
-        Self::vacate(&mut table, seat)
+        Self::vacate(&mut table, seat, false)
     }
 
     pub fn leave_seat(&self, user_id: UserId, guild_id: GuildId) -> Option<VoiceState> {
@@ -1518,11 +1681,11 @@ impl VoiceRegistry {
         table.claims.retain(|_, claim| {
             claim.seat.user_id != user_id || claim.target.guild_id() != Some(guild_id)
         });
-        table.release(true, |seat, state| {
+        table.part_from_held(true, false, |seat, state| {
             seat.user_id == user_id && state.in_guild(guild_id)
         });
         let seat = table.seat_in(user_id, guild_id)?;
-        Self::vacate(&mut table, seat)
+        Self::vacate(&mut table, seat, false)
     }
 
     fn evict(&self, closes: impl Fn(Option<GuildId>, ChannelId) -> bool) -> Evicted {
@@ -1530,7 +1693,9 @@ impl VoiceRegistry {
         table
             .claims
             .retain(|_, claim| !closes(claim.target.guild_id(), claim.target.channel_id()));
-        table.release(true, |_, state| closes(state.guild_id, state.channel_id));
+        table.part_from_held(true, false, |_, state| {
+            closes(state.guild_id, state.channel_id)
+        });
         let mut doomed: Vec<(Seat, VoiceState)> = table
             .states
             .iter()
@@ -1542,6 +1707,7 @@ impl VoiceRegistry {
             table.states.remove(seat);
             table.lapse(seat.user_id, *state);
             table.forget_if_empty(state.channel_id, state.guild_id);
+            table.part(seat.user_id, state, None);
         }
         doomed
             .into_iter()
@@ -2579,8 +2745,17 @@ pub fn dismiss(state: &AppState, evicted: &Evicted) {
 
 pub fn leave(state: &AppState, user_id: UserId) -> bool {
     let left = state.voice.leave_all(user_id);
+    all_left(state, user_id, &left)
+}
+
+pub fn cut_off(state: &AppState, user_id: UserId) -> bool {
+    let left = state.voice.cut_off(user_id);
+    all_left(state, user_id, &left)
+}
+
+fn all_left(state: &AppState, user_id: UserId, left: &[VoiceState]) -> bool {
     settle_vacated(state);
-    for previous in &left {
+    for previous in left {
         depart(state, user_id, previous, true);
     }
     !left.is_empty()
@@ -2720,7 +2895,7 @@ pub async fn sweep_orphans(state: AppState) {
             .voice
             .orphans(Instant::now(), ORPHAN_GRACE, presence::is_connected);
         for user_id in orphaned {
-            leave(&state, user_id);
+            cut_off(&state, user_id);
         }
         voice_rights::review(&state, state.voice.seats()).await;
         drop_stray_links(&state).await;
@@ -4091,6 +4266,106 @@ mod tests {
         assert!(!registry.holds_any());
         assert_eq!(registry.take_released().len(), 1);
         assert_eq!(registry.take_vacated(), [(LOBBY, GUILD)]);
+    }
+
+    #[test]
+    fn a_return_reads_the_seat_again_when_it_settles() {
+        const COMPUTER: SessionId = SessionId::from_u64(71);
+        const PHONE: SessionId = SessionId::from_u64(72);
+        let seated_by = |registry: &VoiceRegistry, device| {
+            let admission = Admission {
+                session: Some(device),
+                ..Admission::default()
+            };
+            registry
+                .join(user(1), room(LOBBY), admission, VoiceMode::P2p, None, None)
+                .expect("an entry asked by the person");
+        };
+        let late = |meanwhile: &dyn Fn(&VoiceRegistry)| {
+            let registry = VoiceRegistry::default();
+            seated_by(&registry, COMPUTER);
+            registry.cut_off(user(1));
+            assert!(registry.ask_back(user(1), PHONE, room(LOBBY)).is_none());
+            let coming_back = registry
+                .ask_back(user(1), COMPUTER, room(STAGE))
+                .expect("the device cut off");
+            let target = coming_back.target();
+            assert_eq!(target, room(LOBBY));
+            let claim = registry.claim(user(1), target, false, Some(COMPUTER), None);
+            meanwhile(&registry);
+            let settled = registry
+                .begin_claim(claim)
+                .map(|began| registry.settle(claim, began, &SeatRights::default(), VoiceMode::P2p));
+            let seated = matches!(settled, Some(Settled::Seated(_)));
+            let way_back = coming_back.way_back(target);
+            assert!(!registry.table().returning.is_empty());
+            drop(coming_back);
+            let holder = registry.get(user(1)).and_then(|seat| seat.session);
+            assert!(registry.table().returning.is_empty());
+            (seated, way_back, holder)
+        };
+        assert_eq!(late(&|_| {}), (true, Some(room(LOBBY)), Some(COMPUTER)));
+        assert_eq!(
+            late(&|registry| seated_by(registry, PHONE)),
+            (false, None, Some(PHONE))
+        );
+        assert_eq!(
+            late(&|registry| {
+                seated_by(registry, PHONE);
+                registry.leave(user(1));
+            }),
+            (false, None, None)
+        );
+        assert_eq!(
+            late(&|registry| {
+                seated_by(registry, COMPUTER);
+                registry.move_to(user(1), STAGE).expect("a move");
+            }),
+            (false, Some(room(STAGE)), Some(COMPUTER))
+        );
+    }
+
+    #[test]
+    fn a_kept_place_is_given_back_only_to_the_device_that_held_it() {
+        const COMPUTER: SessionId = SessionId::from_u64(71);
+        const PHONE: SessionId = SessionId::from_u64(72);
+        let suspended = || {
+            let registry = VoiceRegistry::default();
+            let admission = Admission {
+                session: Some(COMPUTER),
+                ..Admission::default()
+            };
+            registry.join(user(1), room(LOBBY), admission, VoiceMode::P2p, None, None);
+            registry.suspend_person(user(1));
+            registry
+        };
+        let way_back = |registry: &VoiceRegistry, device| {
+            registry
+                .ask_back(user(1), device, room(STAGE))
+                .map(|coming_back| coming_back.target())
+        };
+        let registry = suspended();
+        assert_eq!(way_back(&registry, COMPUTER), Some(room(LOBBY)));
+        assert_eq!(way_back(&registry, PHONE), None);
+        registry.cut_off(user(1));
+        assert_eq!(way_back(&registry, COMPUTER), Some(room(LOBBY)));
+        assert_eq!(way_back(&registry, PHONE), None);
+        type Ending = fn(&VoiceRegistry);
+        let endings: [Ending; 5] = [
+            |registry| {
+                let (_, kept) = registry.held()[0];
+                assert!(registry.give_up(user(1), kept.occupation));
+            },
+            |registry| assert!(registry.leave(user(1)).is_none()),
+            |registry| assert!(registry.leave_seat(user(1), GUILD).is_none()),
+            |registry| assert!(registry.leave_channel(LOBBY).is_empty()),
+            |registry| assert!(registry.leave_guild(GUILD).is_empty()),
+        ];
+        for end in endings {
+            let registry = suspended();
+            end(&registry);
+            assert_eq!(way_back(&registry, COMPUTER), None);
+        }
     }
 
     #[test]

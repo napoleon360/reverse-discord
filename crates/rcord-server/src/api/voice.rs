@@ -62,6 +62,16 @@ pub async fn join(
         AppError::BadRequest("name guild_id and channel_id, or dm_id alone".into())
     })?;
     state.throttle(&format!("voice:{}", user.id), JOIN_LIMIT, JOIN_WINDOW)?;
+    let coming_back = if body.returning {
+        let accepted = state
+            .voice
+            .ask_back(user.id, user.session_id, target)
+            .ok_or(AppError::VoiceSeatEnded)?;
+        target = accepted.target();
+        Some(accepted)
+    } else {
+        None
+    };
     let holder = (Some(user.session_id), false);
     let spawned = match target {
         VoiceTarget::Guild {
@@ -81,12 +91,24 @@ pub async fn join(
     } else {
         VoiceMode::P2p
     };
+    if coming_back.is_none() {
+        state.voice.ask_in(user.id, user.session_id);
+    }
     let entered = voice_rights::enter(&state, user.id, target, holder, preferred).await;
+    let way_back = match &coming_back {
+        Some(accepted) => accepted.way_back(target),
+        None => Some(target),
+    };
+    drop(coming_back);
     let joined = match entered {
         Ok(joined) => joined,
         Err(error) => {
             discard_spawned(&state, spawned.as_ref()).await;
-            return Err(error);
+            return Err(match way_back {
+                None => AppError::VoiceSeatEnded,
+                Some(place) if place != target => AppError::VoiceRightsUnreadable,
+                Some(_) => error,
+            });
         }
     };
     metrics::voice_join_total();
@@ -323,6 +345,12 @@ pub async fn stream(
         AppError::BadRequest("join a voice channel before changing the voice state".into())
     })?;
     withdraw_consents(&state, user.id, current.channel_id, &body);
+    if body.changes_video() && !current.held_by(user.session_id) {
+        return Err(AppError::BadRequest(
+            "another device holds this voice seat: only that device starts or stops its video"
+                .into(),
+        ));
+    }
     let publishes = body.priority_speaking == Some(true)
         || body.self_stream == Some(true)
         || body.self_video == Some(true)
