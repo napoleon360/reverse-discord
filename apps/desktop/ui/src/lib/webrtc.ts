@@ -436,16 +436,18 @@ export function setNormalization(connection: VoiceConnection, all: boolean, user
   }
 }
 
-export function remoteVoices(connection: VoiceConnection): Map<Id, MediaStream> {
-  const voices = new Map<Id, MediaStream>();
+export function directVoices(connection: VoiceConnection): Map<Id, HeardMedia> {
+  const now = performance.now();
+  const voices = new Map<Id, HeardMedia>();
   for (const [owner, playback] of playbacks(connection)) {
     if (owner !== null && playback.stream !== null && playback.stream.getAudioTracks().length > 0) {
-      voices.set(owner, playback.stream);
+      const slot = connection.sfu?.slots.find((candidate) => candidate.userId === owner);
+      voices.set(owner, { stream: playback.stream, settled: slot === undefined || handoverSettled(slot.handover, now) });
     }
   }
   const sent = connection.outgoing.stream;
   if (sent !== null && sent.getAudioTracks().length > 0) {
-    voices.set(connection.selfId, sent);
+    voices.set(connection.selfId, { stream: sent, settled: true });
   }
   return voices;
 }
@@ -455,13 +457,10 @@ function relayedFrom(connection: VoiceConnection, userId: Id): boolean {
 }
 
 export function heardVoices(connection: VoiceConnection): Map<Id, HeardMedia> {
-  const now = performance.now();
   const voices = new Map<Id, HeardMedia>();
-  for (const [owner, stream] of remoteVoices(connection)) {
-    const slot = connection.sfu?.slots.find((candidate) => candidate.userId === owner);
-    const settled = owner === connection.selfId || slot === undefined || handoverSettled(slot.handover, now);
+  for (const [owner, media] of directVoices(connection)) {
     if (owner === connection.selfId || !relayedFrom(connection, owner)) {
-      voices.set(owner, { stream, settled });
+      voices.set(owner, media);
     }
   }
   for (const [owner, stream] of connection.relay?.tappedVoices() ?? []) {

@@ -1,15 +1,23 @@
 import { get } from "svelte/store";
 import * as api from "./api";
 import type { Id } from "./api";
+import type { HeardMedia } from "./handover";
 import { app } from "./store";
 import type { AppState } from "./store";
 import { replayPrefs } from "./voiceExtras";
 import { replayWanted } from "./replayPrefs";
 import { REPLAY_SAMPLE_RATE, ReplayBuffer, encodeWav, replayFileName } from "./voiceReplay";
-import { remoteVoices } from "./webrtc";
+import { directVoices } from "./webrtc";
 import type { VoiceConnection } from "./webrtc";
 
 export type ReplayTarget = "download" | "share";
+
+export class ReplayRefused extends Error {
+  constructor() {
+    super("Un accord a été retiré ou la connexion a été interrompue pendant l'envoi : le replay n'a pas été partagé.");
+    this.name = "ReplayRefused";
+  }
+}
 
 export type ReplayOutcome = { fileName: string; seconds: number; sources: number; sharedIn: Id | null };
 
@@ -24,6 +32,7 @@ const RESYNC_MS = 1000;
 const CONFIRM_GRACE_MS = 400;
 const RETRY_FLOOR_MS = 500;
 const RETRY_MAX_MS = 30_000;
+const WITHDRAWAL_RETRY_MS = 1_000;
 const SHARE_TEXT = "Replay vocal des 30 dernières secondes";
 
 class Recorder {
@@ -56,7 +65,7 @@ class Recorder {
     return new Recorder(context, sink);
   }
 
-  sync(wanted: Map<Id, MediaStream>, owners: Owners, hushed: Set<Id>): void {
+  sync(wanted: Map<Id, HeardMedia>, owners: Owners, hushed: Set<Id>): void {
     if (this.closed) {
       return;
     }
@@ -66,13 +75,13 @@ class Recorder {
       const next = wanted.get(userId);
       if (next === undefined) {
         this.drop(userId);
-      } else if (next !== tap.stream) {
+      } else if (next.stream !== tap.stream || !next.settled) {
         this.untap(userId);
       }
     }
-    for (const [userId, stream] of wanted) {
-      if (!this.taps.has(userId)) {
-        this.tap(userId, stream);
+    for (const [userId, media] of wanted) {
+      if (media.settled && !this.taps.has(userId)) {
+        this.tap(userId, media.stream);
       }
     }
     void this.context.resume().catch(() => undefined);
@@ -129,6 +138,7 @@ class Recorder {
 let recorder: Recorder | null = null;
 let opening: Promise<Recorder | null> | null = null;
 let asking = false;
+let askedAt = -Infinity;
 let quietUntil = 0;
 let failures = 0;
 let recheck: ReturnType<typeof setTimeout> | null = null;
@@ -170,12 +180,13 @@ function askServer(allowed: boolean): void {
   if (asking) {
     return;
   }
-  const wait = quietUntil - performance.now();
-  if (wait > 0) {
-    later(wait);
+  const delay = (allowed ? quietUntil : Math.min(quietUntil, askedAt + WITHDRAWAL_RETRY_MS)) - performance.now();
+  if (delay > 0) {
+    later(delay);
     return;
   }
   asking = true;
+  askedAt = performance.now();
   void api
     .setVoiceStream({ allow_voice_replay: allowed })
     .then(
@@ -190,7 +201,7 @@ function askServer(allowed: boolean): void {
     )
     .finally(() => {
       asking = false;
-      later(Math.max(0, quietUntil - performance.now()));
+      later(Math.max(0, Math.min(quietUntil - performance.now(), WITHDRAWAL_RETRY_MS)));
     });
 }
 
@@ -207,8 +218,11 @@ function feed(connection: VoiceConnection, state: AppState, channelId: Id, selfI
     return;
   }
   const allowed = consenting(state, channelId, selfId);
-  const streams = new Map([...remoteVoices(connection)].filter(([userId]) => allowed.has(userId)));
-  const owners: Owners = (userId) => (allowed.has(userId) ? remoteVoices(connection).get(userId) : undefined);
+  const streams = new Map([...directVoices(connection)].filter(([userId]) => allowed.has(userId)));
+  const owners: Owners = (userId) => {
+    const media = allowed.has(userId) ? directVoices(connection).get(userId) : undefined;
+    return media?.settled === true ? media.stream : undefined;
+  };
   recorder.sync(streams, owners, hushedVoices(state, selfId));
 }
 
@@ -294,13 +308,42 @@ function download(file: File): void {
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
-async function share(file: File, target: LinkedChannel): Promise<void> {
+function stillAgreed(sources: readonly Id[], spoken: Id | null): boolean {
+  const { user, voice, voiceStates, gatewayStatus } = get(app);
+  const channelId = voice.connected ? voice.channelId : null;
+  return (
+    user !== null &&
+    channelId !== null &&
+    channelId === spoken &&
+    gatewayStatus === "online" &&
+    [...sources, user.id].every((userId) => voiceStates[userId]?.channelId === channelId && voiceStates[userId]?.allowReplay === true)
+  );
+}
+
+async function share(file: File, target: LinkedChannel, agreed: () => boolean): Promise<void> {
   const handle = api.uploadFile(target.kind === "dm" ? { dmId: target.id } : { channelId: target.id }, file, () => undefined);
-  const attachment = await handle.done;
-  if (target.kind === "dm") {
-    await api.sendDmMessage(target.id, SHARE_TEXT, null, [attachment.id]);
-  } else {
-    await api.sendMessage(target.id, SHARE_TEXT, null, [attachment.id]);
+  let kept = true;
+  const unwatch = app.subscribe(() => {
+    if (kept && !agreed()) {
+      kept = false;
+      handle.abort();
+    }
+  });
+  try {
+    const attachment = await handle.done.catch((failure: unknown) => {
+      throw kept ? failure : new ReplayRefused();
+    });
+    if (!kept) {
+      void api.deleteUpload(attachment.id).catch(() => undefined);
+      throw new ReplayRefused();
+    }
+    if (target.kind === "dm") {
+      await api.sendDmMessage(target.id, SHARE_TEXT, null, [attachment.id]);
+    } else {
+      await api.sendMessage(target.id, SHARE_TEXT, null, [attachment.id]);
+    }
+  } finally {
+    unwatch();
   }
 }
 
@@ -314,12 +357,13 @@ export async function saveReplay(target: ReplayTarget): Promise<ReplayOutcome | 
   }
   const fileName = replayFileName(new Date());
   const file = new File([encodeWav(mix.samples, mix.sampleRate)], fileName, { type: "audio/wav" });
+  const spoken = get(app).voice.channelId;
   const linked = target === "share" ? linkedChannel(get(app)) : null;
   if (target === "share" && linked === null) {
     return null;
   }
   if (linked !== null) {
-    await share(file, linked);
+    await share(file, linked, () => stillAgreed(mix.sources, spoken));
   } else {
     download(file);
   }

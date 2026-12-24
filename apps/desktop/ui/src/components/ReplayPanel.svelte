@@ -39,8 +39,8 @@
             ? "Aucun salon texte où partager le replay"
             : "Le tampon est encore vide"
           : `${saved.fileName} · ${Math.round(saved.seconds)} s · ${saved.sources} voix${saved.sharedIn === null ? "" : " · partagé"}`;
-    } catch {
-      notice = "Le replay n'a pas pu être enregistré";
+    } catch (failure) {
+      notice = failure instanceof Error && failure.name === "ReplayRefused" ? failure.message : "Le replay n'a pas pu être enregistré";
     } finally {
       busy = false;
     }
