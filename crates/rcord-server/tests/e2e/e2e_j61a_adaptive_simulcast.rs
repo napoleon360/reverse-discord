@@ -551,6 +551,29 @@ async fn stream_until(
     seen
 }
 
+async fn stream_until_status(
+    control: SocketAddr,
+    peers: &mut [&mut Peer],
+    within: Duration,
+    until: impl Fn(&[SfuParticipantStatus]) -> bool,
+) -> Vec<SfuParticipantStatus> {
+    let deadline = Instant::now() + within;
+    let mut round = 0usize;
+    loop {
+        let statuses = sfu_status(control).await;
+        if until(&statuses) || Instant::now() >= deadline {
+            return statuses;
+        }
+        let frames = if round.is_multiple_of(30) {
+            simulcast(keyframe)
+        } else {
+            simulcast(delta)
+        };
+        broadcast(peers, 0, VideoSource::Screen, &frames, 1).await;
+        round += 1;
+    }
+}
+
 #[tokio::test]
 async fn a_clean_viewer_climbs_to_high_while_a_lossy_one_stays_low_and_manual_choices_win() {
     let control = spawn_sfu(SfuLimits::default()).await;
@@ -614,7 +637,22 @@ async fn a_clean_viewer_climbs_to_high_while_a_lossy_one_stays_low_and_manual_ch
         })
         .await
     );
-    let statuses = sfu_status(control).await;
+    let statuses = stream_until_status(
+        control,
+        &mut [&mut alice_peer, &mut bob_peer, &mut carol_peer],
+        Duration::from_secs(25),
+        |statuses| {
+            let publishing = &status_of(statuses, alice.id).publishing;
+            status_of(statuses, carol.id)
+                .loss_permille
+                .unwrap_or_default()
+                >= 20
+                && publishing
+                    .first()
+                    .is_some_and(|layers| layers.audience == [1, 0, 1])
+        },
+    )
+    .await;
     let lossy = status_of(&statuses, carol.id);
     assert!(lossy.loss_permille.unwrap_or_default() >= 20, "{lossy:?}");
     let alice_status = status_of(&statuses, alice.id);
