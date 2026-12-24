@@ -445,6 +445,32 @@ pub struct VoiceRightsEvent {
 }
 
 pub const VOICE_CODEC_UPDATE: &str = "VOICE_CODEC_UPDATE";
+pub const VOICE_AGREEMENTS: &str = "VOICE_AGREEMENTS";
+pub const AGREEMENTS_NONCE_MAX_BYTES: usize = 64;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceAgreementsRequest {
+    pub nonce: String,
+}
+
+impl VoiceAgreementsRequest {
+    pub fn is_valid(&self) -> bool {
+        (1..=AGREEMENTS_NONCE_MAX_BYTES).contains(&self.nonce.len())
+            && self.nonce.chars().all(|c| c.is_ascii_graphic())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceAgreementsEvent {
+    #[serde(default)]
+    pub guild_id: Option<GuildId>,
+    pub channel_id: ChannelId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm_id: Option<ChannelId>,
+    pub nonce: String,
+    pub voice_replay: Vec<UserId>,
+    pub stream_clips: Vec<UserId>,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

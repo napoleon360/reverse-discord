@@ -16,8 +16,8 @@ use rcord_proto::ids::{ChannelId, GuildId, SessionId, UserId};
 use rcord_proto::social::{VoiceSpeakingEvent, VOICE_SPEAKING};
 use rcord_proto::stage::StageRole;
 use rcord_proto::voice::{
-    constant_time_eq, SfuCommand, VoiceMode, VoiceRight, VoiceRightsStatus, VoiceTarget,
-    WHISPER_TARGETS_MAX,
+    constant_time_eq, SfuCommand, VoiceAgreementsEvent, VoiceMode, VoiceRight, VoiceRightsStatus,
+    VoiceTarget, VOICE_AGREEMENTS, WHISPER_TARGETS_MAX,
 };
 use rcord_proto::watch::{WatchCommand, WatchState};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -1937,6 +1937,21 @@ impl VoiceRegistry {
             .collect()
     }
 
+    pub fn agreements_in(&self, channel_id: ChannelId) -> (Vec<UserId>, Vec<UserId>) {
+        let present = self.table().members(channel_id);
+        let agreeing = |consents: fn(&VoiceState) -> bool| {
+            present
+                .iter()
+                .filter(|(_, state)| consents(state))
+                .map(|(member, _)| *member)
+                .collect()
+        };
+        (
+            agreeing(|state| state.allow_voice_replay),
+            agreeing(|state| state.allow_stream_clips),
+        )
+    }
+
     pub fn watch_of(&self, channel_id: ChannelId) -> Option<WatchState> {
         self.table()
             .watches
@@ -2671,6 +2686,23 @@ pub fn apply_stream_clips(
 ) {
     let changed = state.voice.set_stream_clips(user_id, channel_id, allowed);
     announce_consent(state, user_id, channel_id, changed, repeats);
+}
+
+pub fn tell_agreements(state: &AppState, user_id: UserId, seat: &VoiceState, nonce: String) {
+    let (voice_replay, stream_clips) = state.voice.agreements_in(seat.channel_id);
+    let event = VoiceAgreementsEvent {
+        guild_id: seat.guild_id,
+        channel_id: seat.channel_id,
+        dm_id: seat.dm_id(),
+        nonce,
+        voice_replay,
+        stream_clips,
+    };
+    let _ = state.events.send(GatewayEvent::user(
+        user_id,
+        VOICE_AGREEMENTS,
+        GatewayEvent::payload(&event),
+    ));
 }
 
 pub fn apply_priority(state: &AppState, user_id: UserId, channel_id: ChannelId, speaking: bool) {

@@ -11,6 +11,7 @@ use crate::metrics;
 use crate::sfu_link::SfuError;
 use crate::state::AppState;
 use axum::extract::{Path, State};
+use axum::http::StatusCode;
 use axum::Json;
 use rand::RngCore;
 use rcord_common::time::unix_now_secs;
@@ -22,9 +23,10 @@ use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{Channel, ChannelType};
 use rcord_proto::voice::{
     SfuCommand, SfuLimits, SfuOfferRequest, SfuOfferResponse, SfuParticipantStatus, SfuProbeToken,
-    SfuPublication, SfuReply, TrackKind, VoiceCodecUpdate, VoiceJoinRequest, VoiceMode,
-    VoiceModeration, VoiceServerUpdate, VoiceStreamRequest, VoiceTarget, VoiceTokenClaims,
-    SFU_MID_MAX_BYTES, SFU_PUBLICATIONS_MAX, SFU_SDP_MAX_BYTES, SFU_SUBSCRIPTIONS_MAX,
+    SfuPublication, SfuReply, TrackKind, VoiceAgreementsRequest, VoiceCodecUpdate,
+    VoiceJoinRequest, VoiceMode, VoiceModeration, VoiceServerUpdate, VoiceStreamRequest,
+    VoiceTarget, VoiceTokenClaims, AGREEMENTS_NONCE_MAX_BYTES, SFU_MID_MAX_BYTES,
+    SFU_PUBLICATIONS_MAX, SFU_SDP_MAX_BYTES, SFU_SUBSCRIPTIONS_MAX,
 };
 use rcord_proto::Permissions;
 use std::time::Duration;
@@ -257,6 +259,28 @@ pub async fn probe_token(
         token: claims.encode_signed(secret),
         ssrc,
     }))
+}
+
+pub async fn agreements(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<VoiceAgreementsRequest>,
+) -> AppResult<StatusCode> {
+    if !body.is_valid() {
+        return Err(AppError::BadRequest(format!(
+            "nonce must contain between 1 and {AGREEMENTS_NONCE_MAX_BYTES} printable ASCII characters"
+        )));
+    }
+    let current = held_seat(&state, &user).ok_or_else(|| {
+        AppError::BadRequest("join a voice channel before asking for its agreements".into())
+    })?;
+    state.throttle(
+        &format!("voice-agreements:{}", user.id),
+        WHISPER_LIMIT,
+        WHISPER_WINDOW,
+    )?;
+    voice_state::tell_agreements(&state, user.id, &current, body.nonce);
+    Ok(StatusCode::ACCEPTED)
 }
 
 fn withdraw_consents(

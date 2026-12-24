@@ -198,6 +198,7 @@ pub fn router() -> Router<AppState> {
         .route("/voice/sfu/stats", get(voice::sfu_stats))
         .route("/voice/token", post(voice::probe_token))
         .route("/voice/state", patch(voice::stream))
+        .route("/voice/agreements", post(voice::agreements))
         .route(
             "/guilds/{guild_id}/voice-states/{user_id}",
             patch(voice::moderate),

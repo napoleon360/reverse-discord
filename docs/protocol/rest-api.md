@@ -113,6 +113,7 @@ Préfixe `/api/v1`. JSON. Authentification : `Authorization: Bearer <token>` (se
 | POST/DELETE | `/guilds/{id}/members/@me/avatar` | oui | membre |
 | POST/DELETE | `/users/@me/banner` | oui | soi |
 | PATCH | `/voice/state` | oui | être dans un salon vocal ; `STREAM` dans ce salon pour activer l’écran ou la caméra ; cibles de chuchotement présentes dans ce salon (J24) |
+| POST | `/voice/agreements` | oui | tenir, sur cet appareil, une place dans un salon vocal (J61b) |
 | GET (WebSocket) | `/voice/relay` | jeton dans le premier message | être dans un salon vocal ; repli média décrit dans `voice.md` |
 | PATCH | `/guilds/{id}/voice-states/{user_id}` | oui | `MUTE_MEMBERS`, `DEAFEN_MEMBERS` ou `MOVE_MEMBERS` selon l’action, et un rôle plus haut que la cible |
 | DELETE | `/guilds/{id}/members/{user_id}` | oui | `KICK_MEMBERS`, hiérarchie |
@@ -629,6 +630,7 @@ Les actions ci-dessous ont en plus un compteur par fenêtre fixe, en mémoire :
 | `POST /voice/sfu` | 60 par minute | utilisateur |
 | `GET /voice/sfu/stats` | 45 par minute (J61a) | utilisateur |
 | `PATCH /voice/state` | 30 par minute pour les drapeaux vidéo, 120 par minute pour `whisper_targets` (J24) | utilisateur |
+| `POST /voice/agreements` | 120 par minute (J61b) | utilisateur |
 | `POST /voice/token` | 6 par minute | utilisateur |
 | `POST /voice/soundboard` | 8 par 20 secondes | utilisateur |
 | `POST /voice/stream-request` | 6 par minute, et 1 par minute pour un même destinataire (J43) | utilisateur |
@@ -942,6 +944,7 @@ Migration `0027_j28_notes_spoilers_event_reminders.sql` : colonne `spoiler` (0 o
 - `ui.user_volumes` dans `GET` et `PATCH /users/@me/settings` (et l’alias `/users/@me/preferences`) : objet `{ "<user_id>": <pourcentage> }`, entiers de 0 à 200, 500 entrées au plus ; une entrée à 100 est retirée (valeur par défaut) ; omis quand il est vide. Un `PATCH` remplace l’objet entier ; 400 si une valeur dépasse 200 ou s’il y a plus de 500 entrées, 422 si une clé n’est pas un identifiant. Gardé dans `user_ui_preferences.user_volumes_json` (migration `0028`), poussé aux autres sessions par `USER_SETTINGS_UPDATE`, compris dans l’export. Le client garde aussi sa copie (`localStorage` `rcord.userVolumes`) ; au `READY`, le serveur l’emporte, sauf à la toute première synchronisation d’un compte dont le serveur n’a rien : la copie locale est alors envoyée, une seule fois, et seulement si elle appartient à ce compte. Un glisser du curseur n’envoie qu’un `PATCH`, 800 ms après le dernier mouvement.
 - `PATCH /voice/state` accepte `allow_voice_replay` (booléen, 120 accords par minute, seau propre `voice-replay` ; un retrait n’y compte pas, seule la limite générale des requêtes s’applique) ; 400 hors d’un salon vocal ou avec un corps vide, 422 pour une valeur non booléenne. La réponse et `VOICE_STATE_UPDATE` portent `allow_voice_replay: true` tant que le drapeau est posé. Détails dans `voice.md` (« Replay vocal de 30 secondes »).
 - `PATCH /voice/state` accepte `allow_stream_clips` (J61b ; booléen, 120 accords par minute, seau propre `voice-clips` ; un retrait n’y compte pas, seule la limite générale des requêtes s’applique), avec les mêmes réponses que `allow_voice_replay`. Détails dans `voice.md` (« Clips vidéo d’un partage »).
+- `POST /voice/agreements` (J61b) : `{ "nonce" }`, 1 à 64 caractères ASCII imprimables. 202 sans corps ; la réponse arrive par le gateway (`VOICE_AGREEMENTS`). 400 pour un `nonce` invalide, hors d’un salon vocal, ou si la place est tenue par un autre appareil du compte ; 429 au-delà de 120 par minute.
 
 ## Watch Together, tableau blanc et conversations secrètes (J30)
 
