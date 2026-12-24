@@ -15,12 +15,16 @@ import { withOpusParams } from "./sdp";
 import {
   PROCESSING_OFF,
   ScreenShareError,
+  audioIssueText,
+  captureIssue,
   classifyShareFailure,
   displayMediaOptions,
   failureLine,
   failureName,
+  keepSoundApart,
   playbackBlocked,
   retriedFailureKind,
+  separatesTheCall,
   shouldRetryMinimal,
 } from "./shareAudio";
 import type { ShareSurface } from "./shareAudio";
@@ -2396,7 +2400,7 @@ export function leaveVoice(connection: VoiceConnection): void {
   }
 }
 
-export { audioIssueText, isShareError, missingAudio, parseAudioIssue } from "./shareAudio";
+export { audioIssueText, isShareError, parseAudioIssue } from "./shareAudio";
 
 function shareError(failure: unknown, withAudio: boolean): unknown {
   const name = failureName(failure);
@@ -2408,7 +2412,7 @@ function retriedShareError(first: unknown, second: unknown, withAudio: boolean):
   return name === "" ? second : new ScreenShareError(retriedFailureKind(failureName(first), name, withAudio));
 }
 
-export type CaptureOptions = { surface?: ShareSurface; onRetry?: () => void };
+export type CaptureOptions = { surface?: ShareSurface; onRetry?: () => void; onSilence?: (text: string | null) => void };
 
 export async function captureScreen(
   profile: ShareProfile,
@@ -2422,8 +2426,9 @@ export async function captureScreen(
   }
   const video = { ...captureConstraints(profile, fps) } as Record<string, unknown>;
   const surface = options.surface ?? "any";
+  const separates = separatesTheCall(devices);
   const ask = (attempt: "advanced" | "minimal"): Promise<MediaStream> =>
-    devices.getDisplayMedia(displayMediaOptions(video, withAudio, attempt, surface) as DisplayMediaStreamOptions);
+    devices.getDisplayMedia(displayMediaOptions(video, withAudio, attempt, surface, separates) as DisplayMediaStreamOptions);
   let stream: MediaStream;
   try {
     stream = await ask("advanced");
@@ -2442,7 +2447,11 @@ export async function captureScreen(
   }
   for (const track of stream.getVideoTracks()) {
     track.contentHint = contentHintFor("screen", fps);
+    track.addEventListener("configurationchange", () => keepSoundApart(stream));
   }
+  keepSoundApart(stream);
+  const issue = captureIssue(withAudio, stream, separates);
+  options.onSilence?.(issue === null ? null : audioIssueText(issue));
   for (const track of stream.getAudioTracks()) {
     track.contentHint = "music";
     await track.applyConstraints(PROCESSING_OFF).catch(() => undefined);

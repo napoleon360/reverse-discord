@@ -242,6 +242,10 @@ export function closeProfile(): void {
   app.update((state) => (state.profileCard === null ? state : { ...state, profileCard: null }));
 }
 
+const SHARE_STARTING = "Un partage est déjà en train de démarrer : attendez un instant, puis recommencez.";
+
+let shareStarting = false;
+
 export function holdShareFailures(): () => void {
   return shareFailures.hold();
 }
@@ -262,10 +266,33 @@ async function clearForShare(stream: MediaStream, share: NativeShare | null): Pr
   await releaseShare(stream, share);
 }
 
-export async function startScreenShare(profile: ShareProfile, options: ScreenShareOptions = {}): Promise<boolean> {
+async function startAlone(start: () => Promise<boolean>): Promise<boolean> {
   if (get(app).screenSharing) {
     return true;
   }
+  if (shareStarting) {
+    if (shareFailures.route({ text: SHARE_STARTING, kind: null }) === "banner") {
+      app.update((state) => ({ ...state, error: SHARE_STARTING }));
+    }
+    return false;
+  }
+  shareStarting = true;
+  try {
+    return await start();
+  } finally {
+    shareStarting = false;
+  }
+}
+
+export function startScreenShare(profile: ShareProfile, options: ScreenShareOptions = {}): Promise<boolean> {
+  return startAlone(() => shareFromBrowser(profile, options));
+}
+
+export function startNativeScreenShare(choice: ShareChoice, source: SourceRef): Promise<boolean> {
+  return startAlone(() => shareFromDesktop(choice, source));
+}
+
+async function shareFromBrowser(profile: ShareProfile, options: ScreenShareOptions): Promise<boolean> {
   app.update((state) => ({ ...state, shareProfile: profile }));
   const withAudio = options.audio ?? get(app).audio.shareAudio;
   if (remembersShareChoice(options)) {
@@ -278,8 +305,10 @@ export async function startScreenShare(profile: ShareProfile, options: ScreenSha
       const captured = await media.captureScreen(profile, withAudio, options.fps, {
         surface: options.surface ?? "any",
         onRetry: options.onRetry,
+        onSilence: (text) => {
+          notice = text;
+        },
       });
-      notice = media.missingAudio(withAudio, captured) ? media.audioIssueText("no_track") : null;
       await clearForShare(captured, null).catch((failure: unknown) => {
         media.stopStream(captured);
         throw failure;
@@ -299,10 +328,7 @@ export async function startScreenShare(profile: ShareProfile, options: ScreenSha
   return true;
 }
 
-export async function startNativeScreenShare(choice: ShareChoice, source: SourceRef): Promise<boolean> {
-  if (get(app).screenSharing) {
-    return true;
-  }
+async function shareFromDesktop(choice: ShareChoice, source: SourceRef): Promise<boolean> {
   app.update((state) => ({ ...state, shareProfile: choice.profile }));
   rememberShareChoice(choice.profile, choice.audio);
   const opened: { share: NativeShare | null; notice: string | null } = { share: null, notice: null };

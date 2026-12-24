@@ -52,14 +52,14 @@ test("the Windows tips name the 48 kHz stereo output, exclusive mode, spatial so
   assert.equal(WINDOWS_AUDIO_TIPS.length, 3);
 });
 
-test("getDisplayMedia asks for sound with a bare boolean and can target a window", () => {
-  const advanced = displayMediaOptions(VIDEO, true, "advanced", "window");
-  assert.equal(advanced.audio, true);
+test("getDisplayMedia asks for sound without any processing constraint and can target a window", () => {
+  const advanced = displayMediaOptions(VIDEO, true, "advanced", "window", true);
+  assert.deepEqual(advanced.audio, { restrictOwnAudio: true });
   assert.deepEqual(advanced.video, { ...VIDEO, displaySurface: "window" });
   assert.equal(advanced.systemAudio, "include");
   assert.equal(advanced.windowAudio, "window");
-  const minimal = displayMediaOptions(VIDEO, true, "minimal", "window");
-  assert.deepEqual(minimal, { video: { ...VIDEO, displaySurface: "window" }, audio: true });
+  const minimal = displayMediaOptions(VIDEO, true, "minimal", "window", true);
+  assert.deepEqual(minimal, { video: { ...VIDEO, displaySurface: "window" }, audio: { restrictOwnAudio: true }, selfBrowserSurface: "exclude" });
   const rtc = source("../src/lib/webrtc.ts");
   assert.equal(/audio:\s*\{/.test(rtc.slice(rtc.indexOf("export async function captureScreen"))), false);
 });

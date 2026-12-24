@@ -12,6 +12,12 @@ export const PROCESSING_OFF: Readonly<Record<string, boolean>> = {
   autoGainControl: false,
 };
 
+const WITHOUT_THE_CALL: Readonly<Record<string, boolean>> = { restrictOwnAudio: true };
+
+type SharedStream = Pick<MediaStream, "getAudioTracks" | "getVideoTracks" | "removeTrack">;
+
+const silenced = new WeakSet<SharedStream>();
+
 export const SHARE_ERROR_NAME = "ScreenShareError";
 
 const RETRYABLE = new Set(["OverconstrainedError", "TypeError"]);
@@ -45,7 +51,7 @@ const ISSUES: Readonly<Record<ShareAudioIssue, string>> = {
     "Cette version de Windows ne sépare pas le son d'une application de celui des autres : il faut Windows 10 version 2004 ou plus récent. Le direct continue sans le son.",
   timeout: "Windows n'a pas ouvert la capture du son à temps. Le direct continue sans le son.",
   inseparable:
-    "rcord n'a pas pu séparer le son de l'appel de celui de votre ordinateur. Pour ne pas renvoyer les voix aux personnes qui regardent, le partage n'a pas de son. Le direct continue sans le son.",
+    "rcord n'a pas pu séparer le son de l'appel de celui de cette source. Pour ne pas renvoyer les voix aux personnes qui regardent, le partage n'a pas de son. Le direct continue sans le son.",
   failed: "Le son de cette source n'a pas pu être capturé. Le direct continue sans le son.",
   playback: "Le son capturé n'a pas pu être préparé pour l'envoi. Le direct continue sans le son.",
 };
@@ -74,20 +80,51 @@ export function displayMediaOptions(
   withAudio: boolean,
   attempt: CaptureAttempt,
   surface: ShareSurface,
+  separates: boolean,
 ): Record<string, unknown> {
   const shaped = surface === "any" ? { ...video } : { ...video, displaySurface: surface };
+  const audio = withAudio ? { ...WITHOUT_THE_CALL } : false;
   if (attempt === "minimal") {
-    return { video: shaped, audio: withAudio };
+    return { video: shaped, audio, selfBrowserSurface: "exclude" };
   }
   return {
     video: shaped,
-    audio: withAudio,
-    systemAudio: withAudio ? "include" : "exclude",
-    windowAudio: withAudio ? "window" : "exclude",
+    audio,
+    systemAudio: withAudio && separates ? "include" : "exclude",
+    windowAudio: withAudio && separates ? "window" : "exclude",
     selfBrowserSurface: "exclude",
     surfaceSwitching: "include",
     monitorTypeSurfaces: "include",
   };
+}
+
+export function separatesTheCall(devices: { getSupportedConstraints?: () => object }): boolean {
+  const supported = devices.getSupportedConstraints?.() as { restrictOwnAudio?: unknown } | undefined;
+  return supported?.restrictOwnAudio === true;
+}
+
+function surfaceOf(stream: SharedStream): unknown {
+  return stream.getVideoTracks()[0]?.getSettings().displaySurface;
+}
+
+export function keepSoundApart(stream: SharedStream): void {
+  if (surfaceOf(stream) === "browser") {
+    return;
+  }
+  for (const track of [...stream.getAudioTracks()]) {
+    if ((track.getSettings() as { restrictOwnAudio?: unknown }).restrictOwnAudio !== true) {
+      stream.removeTrack(track);
+      track.stop();
+      silenced.add(stream);
+    }
+  }
+}
+
+export function captureIssue(requested: boolean, stream: SharedStream, separates: boolean): ShareAudioIssue | null {
+  if (!missingAudio(requested, stream)) {
+    return null;
+  }
+  return silenced.has(stream) || (!separates && surfaceOf(stream) !== "browser") ? "inseparable" : "no_track";
 }
 
 export function failureName(failure: unknown): string {

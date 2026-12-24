@@ -22,8 +22,8 @@ const source = (path: string): string => readFileSync(new URL(path, import.meta.
 const VIDEO = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60, max: 60 } };
 
 test("the first capture asks for the shared window's own sound without any microphone constraint", () => {
-  const options = displayMediaOptions(VIDEO, true, "advanced", "any");
-  assert.equal(options.audio, true);
+  const options = displayMediaOptions(VIDEO, true, "advanced", "any", true);
+  assert.deepEqual(options.audio, { restrictOwnAudio: true });
   assert.equal(options.systemAudio, "include");
   assert.equal(options.windowAudio, "window");
   assert.equal(options.selfBrowserSurface, "exclude");
@@ -36,21 +36,22 @@ test("the first capture asks for the shared window's own sound without any micro
 });
 
 test("a share without sound excludes every audio surface", () => {
-  const options = displayMediaOptions(VIDEO, false, "advanced", "any");
+  const options = displayMediaOptions(VIDEO, false, "advanced", "any", true);
   assert.equal(options.audio, false);
   assert.equal(options.systemAudio, "exclude");
   assert.equal(options.windowAudio, "exclude");
 });
 
-test("the minimal retry keeps only audio: true and the video constraints", () => {
-  assert.deepEqual(displayMediaOptions(VIDEO, true, "minimal", "any"), { video: VIDEO, audio: true });
-  assert.deepEqual(displayMediaOptions(VIDEO, false, "minimal", "any"), { video: VIDEO, audio: false });
+test("the minimal retry keeps only the sound without the call, the video constraints and never rcord's own tab", () => {
+  const audio = { restrictOwnAudio: true };
+  assert.deepEqual(displayMediaOptions(VIDEO, true, "minimal", "any", true), { video: VIDEO, audio, selfBrowserSurface: "exclude" });
+  assert.deepEqual(displayMediaOptions(VIDEO, false, "minimal", "any", true), { video: VIDEO, audio: false, selfBrowserSurface: "exclude" });
 });
 
 test("a one-click retry hints the picker towards the whole screen or a tab", () => {
-  const screen = displayMediaOptions(VIDEO, true, "advanced", "monitor");
+  const screen = displayMediaOptions(VIDEO, true, "advanced", "monitor", true);
   assert.equal((screen.video as Record<string, unknown>).displaySurface, "monitor");
-  const tab = displayMediaOptions(VIDEO, true, "minimal", "browser");
+  const tab = displayMediaOptions(VIDEO, true, "minimal", "browser", true);
   assert.equal((tab.video as Record<string, unknown>).displaySurface, "browser");
   assert.equal("displaySurface" in VIDEO, false);
 });
@@ -116,7 +117,7 @@ test("processing is switched off after the capture, never passed to getDisplayMe
   assert.deepEqual(PROCESSING_OFF, { echoCancellation: false, noiseSuppression: false, autoGainControl: false });
   const rtc = source("../src/lib/webrtc.ts");
   assert.match(rtc, /track\.applyConstraints\(PROCESSING_OFF\)/);
-  assert.match(rtc, /displayMediaOptions\(video, withAudio, attempt, surface\)/);
+  assert.match(rtc, /displayMediaOptions\(video, withAudio, attempt, surface, separates\)/);
   assert.equal(/getDisplayMedia\(\{/.test(rtc), false);
 });
 

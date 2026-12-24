@@ -78,7 +78,6 @@ async function begin(kind: "window" | "screen" | "webview", isolated: boolean): 
           steps.push("captured");
           return screen;
         },
-        missingAudio: () => false,
         stopStream: () => steps.push("stopped"),
       });
       steps.push("published");
@@ -171,4 +170,126 @@ test("another window apart starts without waiting", async () => {
   assert.deepEqual(next.steps, ["captured", "published"]);
   assert.equal(await next.done, true);
   await store.endScreenShare(true);
+});
+
+test("two shares never start together, whichever comes first", async () => {
+  await shareApart();
+  answers.push({ status: 500 });
+  await store.endScreenShare(true);
+  const waiting = await begin("screen", false);
+  const meanwhile = await begin("window", true);
+  assert.deepEqual(meanwhile.steps, [], "nothing is captured while the first one waits for its withdrawal");
+  assert.equal(await meanwhile.done, false);
+  assert.match(get(app).error ?? "", /partage est déjà en train de démarrer/);
+  seat(ALICE, { allowClips: false });
+  await pass(200);
+  assert.deepEqual(waiting.steps, ["captured", "published"]);
+  assert.equal(await waiting.done, true);
+  await store.endScreenShare(true);
+  seat(ALICE, { streaming: false });
+  await pass(1_000);
+
+  let publish = (): void => undefined;
+  rig.broadcast = async (_, capture) => {
+    const ready = await capture({});
+    await new Promise<void>((resolve) => (publish = resolve));
+    return ready;
+  };
+  const apart = stream(PICTURE);
+  rig.capture = async () => ({ ...native(apart, "window", true), audioIssue: null, stop: async () => undefined });
+  const slow = late.startNativeScreenShare(CHOICE, { kind: "window", id: "1" } as never);
+  await settle();
+  const whole = await begin("screen", false);
+  assert.deepEqual(whole.steps, [], "a whole screen does not slip in while a window apart is being published");
+  assert.equal(await whole.done, false);
+  publish();
+  assert.equal(await slow, true);
+  assert.equal(get(app).localVideo.screen, apart);
+  await store.endScreenShare(true);
+  const after = await begin("screen", false);
+  await pass(1_000);
+  assert.equal(after.steps[0], "captured", "a finished start leaves the place");
+  seat(ALICE, { allowClips: false });
+  await pass(200);
+  assert.equal(await after.done, true);
+  await store.endScreenShare(true);
+});
+
+type Offered = { surface?: string; restricted?: boolean; sound?: boolean; knows?: boolean };
+
+type Captured = { asked: Record<string, unknown>; sounds: number; stopped: boolean; notice: string | null | undefined; become: (surface: string) => void };
+
+async function captured({ surface, restricted, sound = true, knows = true }: Offered): Promise<Captured> {
+  const { captureScreen } = await import("../src/lib/webrtc.ts");
+  const picture = new EventTarget();
+  const video = Object.assign(picture, { getSettings: () => ({ displaySurface: surface }), contentHint: "" });
+  const track = {
+    stopped: false,
+    contentHint: "",
+    getSettings: () => (restricted === undefined ? {} : { restrictOwnAudio: restricted }),
+    applyConstraints: async () => undefined,
+    stop: () => void (track.stopped = true),
+  };
+  const sounds = sound ? [track] : [];
+  let asked: Record<string, unknown> = {};
+  const media = { getVideoTracks: () => [video], getAudioTracks: () => sounds, removeTrack: () => void sounds.pop() };
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      mediaDevices: {
+        getSupportedConstraints: () => (knows ? { restrictOwnAudio: true } : {}),
+        getDisplayMedia: async (options: Record<string, unknown>) => {
+          asked = options;
+          return media;
+        },
+      },
+    },
+  });
+  let notice: string | null | undefined;
+  await captureScreen("720p30" as never, true, 30, { onSilence: (text) => void (notice = text) });
+  return {
+    asked,
+    sounds: sounds.length,
+    get stopped() {
+      return track.stopped;
+    },
+    notice,
+    become: (next) => {
+      surface = next;
+      picture.dispatchEvent(new Event("configurationchange"));
+    },
+  };
+}
+
+test("a browser share keeps its sound only when the browser says that the call is left out of it", async () => {
+  for (const surface of ["monitor", "window", undefined]) {
+    const clean = await captured({ surface, restricted: true });
+    assert.deepEqual([clean.sounds, clean.stopped, clean.notice], [1, false, null], String(surface));
+    assert.deepEqual([clean.asked.audio, clean.asked.systemAudio, clean.asked.windowAudio], [{ restrictOwnAudio: true }, "include", "window"]);
+    for (const restricted of [false, undefined]) {
+      const mixed = await captured({ surface, restricted });
+      assert.deepEqual([mixed.sounds, mixed.stopped], [0, true], `${surface} ${restricted}`);
+      assert.match(mixed.notice ?? "", /séparer le son de l'appel/);
+    }
+  }
+});
+
+test("a browser that cannot leave the call out offers the sound of another tab only", async () => {
+  const tab = await captured({ surface: "browser", knows: false });
+  assert.deepEqual([tab.asked.systemAudio, tab.asked.windowAudio, tab.asked.selfBrowserSurface], ["exclude", "exclude", "exclude"]);
+  assert.deepEqual([tab.sounds, tab.notice], [1, null]);
+  const screen = await captured({ surface: "monitor", knows: false, sound: false });
+  assert.match(screen.notice ?? "", /séparer le son de l'appel/, "the reason is not a box left unchecked");
+  const unchecked = await captured({ surface: "monitor", sound: false });
+  assert.match(unchecked.notice ?? "", /Aucune piste audio reçue/);
+});
+
+test("a tab that becomes a whole screen during the share loses a sound that may carry the call", async () => {
+  const mixed = await captured({ surface: "browser", restricted: false });
+  assert.equal(mixed.stopped, false);
+  mixed.become("monitor");
+  assert.equal(mixed.stopped, true);
+  const clean = await captured({ surface: "browser", restricted: true });
+  clean.become("monitor");
+  assert.equal(clean.stopped, false);
 });

@@ -352,7 +352,8 @@
         </p>
         {#if audio}
           <p class="hint" data-testid="screen-picker-audio-hint">
-            Pour partager le son, cochez la case audio du sélecteur. Si la capture du son échoue pour une source,
+            Pour partager le son, cochez la case audio du sélecteur. Le son d'une fenêtre ou d'un écran n'est gardé que
+            si votre navigateur sait en retirer celui de l'appel. Si la capture du son échoue pour une source,
             essayez-en une autre : une fenêtre, un onglet ou l'écran entier.
           </p>
         {/if}
