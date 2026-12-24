@@ -102,7 +102,7 @@ test("an empty audio list is flagged only when sound was requested", () => {
 });
 
 test("the desktop capture reasons map to their own explanation", () => {
-  for (const issue of ["refused", "busy", "unsupported", "timeout", "failed", "playback"] as const) {
+  for (const issue of ["refused", "busy", "unsupported", "timeout", "inseparable", "failed", "playback"] as const) {
     assert.equal(parseAudioIssue(issue), issue);
     const text = audioIssueText(issue);
     assert.equal(text.length > 20, true);

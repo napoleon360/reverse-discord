@@ -7,25 +7,21 @@ use std::sync::mpsc::{sync_channel, RecvTimeoutError};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use windows::core::{implement, Interface, Ref, GUID, HRESULT};
+use windows::core::{implement, Interface, Ref, HRESULT};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation,
+    ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation,
     IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
-    IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator,
-    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK, AUDIOCLIENT_ACTIVATION_PARAMS,
-    AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
-    AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, PROCESS_LOOPBACK_MODE,
-    PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+    IAudioCaptureClient, IAudioClient, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
+    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+    AUDCLNT_STREAMFLAGS_LOOPBACK, AUDIOCLIENT_ACTIVATION_PARAMS, AUDIOCLIENT_ACTIVATION_PARAMS_0,
+    AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
+    PROCESS_LOOPBACK_MODE, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
     PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
-    WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
+    WAVEFORMATEX,
 };
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
-use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, BLOB, CLSCTX_ALL,
-    COINIT_MULTITHREADED,
-};
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, BLOB, COINIT_MULTITHREADED};
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
 use windows::Win32::System::Variant::VT_BLOB;
 
@@ -37,9 +33,6 @@ const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 const WAIT_MS: u32 = 20;
 const FORMAT_PCM: u16 = 1;
 const FORMAT_FLOAT: u16 = 3;
-const FORMAT_EXTENSIBLE: u16 = 0xFFFE;
-const SUBTYPE_PCM: GUID = GUID::from_u128(0x0000_0001_0000_0010_8000_00aa_0038_9b71);
-const SUBTYPE_FLOAT: GUID = GUID::from_u128(0x0000_0003_0000_0010_8000_00aa_0038_9b71);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioScope {
@@ -52,7 +45,6 @@ pub enum AudioScope {
 pub enum AudioMode {
     Application,
     SystemWithoutRcord,
-    System,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -66,7 +58,6 @@ pub struct AudioFormat {
 enum Encoding {
     Float32,
     Int16,
-    Int32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,7 +123,6 @@ fn wave_format(encoding: Encoding, channels: u16, sample_rate: u32) -> WAVEFORMA
     let (tag, bits) = match encoding {
         Encoding::Float32 => (FORMAT_FLOAT, 32u16),
         Encoding::Int16 => (FORMAT_PCM, 16u16),
-        Encoding::Int32 => (FORMAT_PCM, 32u16),
     };
     let block = channels * bits / 8;
     WAVEFORMATEX {
@@ -144,35 +134,6 @@ fn wave_format(encoding: Encoding, channels: u16, sample_rate: u32) -> WAVEFORMA
         wBitsPerSample: bits,
         cbSize: 0,
     }
-}
-
-fn layout_of(format: *const WAVEFORMATEX) -> Option<Layout> {
-    let base = unsafe { std::ptr::read_unaligned(format) };
-    let (tag, bits) = if base.wFormatTag == FORMAT_EXTENSIBLE && base.cbSize >= 22 {
-        let extended = unsafe { std::ptr::read_unaligned(format.cast::<WAVEFORMATEXTENSIBLE>()) };
-        let sub = extended.SubFormat;
-        let tag = if sub == SUBTYPE_FLOAT {
-            FORMAT_FLOAT
-        } else if sub == SUBTYPE_PCM {
-            FORMAT_PCM
-        } else {
-            0
-        };
-        (tag, base.wBitsPerSample)
-    } else {
-        (base.wFormatTag, base.wBitsPerSample)
-    };
-    let encoding = match (tag, bits) {
-        (FORMAT_FLOAT, 32) => Encoding::Float32,
-        (FORMAT_PCM, 16) => Encoding::Int16,
-        (FORMAT_PCM, 32) => Encoding::Int32,
-        _ => return None,
-    };
-    (base.nChannels > 0 && base.nSamplesPerSec > 0).then_some(Layout {
-        encoding,
-        channels: base.nChannels,
-        sample_rate: base.nSamplesPerSec,
-    })
 }
 
 fn process_client(scope: AudioScope) -> Result<IAudioClient, String> {
@@ -245,12 +206,10 @@ fn start_client(
     format: &WAVEFORMATEX,
     layout: Layout,
     mode: AudioMode,
-    convert: bool,
 ) -> Result<Stream, String> {
-    let mut flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
-    if convert {
-        flags |= AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
-    }
+    let flags = AUDCLNT_STREAMFLAGS_LOOPBACK
+        | AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+        | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
     unsafe {
         client
             .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, BUFFER_HNS, 0, format, None)
@@ -272,7 +231,7 @@ fn start_client(
     }
 }
 
-fn open_process(scope: AudioScope) -> Result<Stream, String> {
+fn open(scope: AudioScope) -> Result<Stream, String> {
     let mode = match scope {
         AudioScope::Process(_) => AudioMode::Application,
         AudioScope::AllButProcess(_) => AudioMode::SystemWithoutRcord,
@@ -286,7 +245,7 @@ fn open_process(scope: AudioScope) -> Result<Stream, String> {
             channels: OUTPUT_CHANNELS,
             sample_rate: PROCESS_RATE,
         };
-        match start_client(client, &format, layout, mode, true) {
+        match start_client(client, &format, layout, mode) {
             Ok(stream) => return Ok(stream),
             Err(error) => last = error,
         }
@@ -294,40 +253,10 @@ fn open_process(scope: AudioScope) -> Result<Stream, String> {
     Err(last)
 }
 
-fn open_system() -> Result<Stream, String> {
-    unsafe {
-        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
-            .map_err(|error| error.to_string())?;
-        let device = devices
-            .GetDefaultAudioEndpoint(eRender, eConsole)
-            .map_err(|error| error.to_string())?;
-        let client: IAudioClient = device
-            .Activate(CLSCTX_ALL, None)
-            .map_err(|error| error.to_string())?;
-        let mix = client.GetMixFormat().map_err(|error| error.to_string())?;
-        let layout = layout_of(mix);
-        let started = match layout {
-            Some(layout) => start_client(client, &*mix, layout, AudioMode::System, false),
-            None => Err("unsupported mix format".to_string()),
-        };
-        CoTaskMemFree(Some(mix.cast_const().cast()));
-        started
-    }
-}
-
-fn open(scope: AudioScope) -> Result<Stream, String> {
-    match open_process(scope) {
-        Ok(stream) => Ok(stream),
-        Err(process_error) => {
-            open_system().map_err(|system_error| format!("{process_error}; {system_error}"))
-        }
-    }
-}
-
 fn stereo(data: *const u8, frames: usize, layout: Layout, out: &mut Vec<f32>) {
     let channels = usize::from(layout.channels);
     let width = match layout.encoding {
-        Encoding::Float32 | Encoding::Int32 => 4,
+        Encoding::Float32 => 4,
         Encoding::Int16 => 2,
     };
     let bytes = unsafe { std::slice::from_raw_parts(data, frames * channels * width) };
@@ -338,10 +267,6 @@ fn stereo(data: *const u8, frames: usize, layout: Layout, out: &mut Vec<f32>) {
                 f32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
             }
             Encoding::Int16 => f32::from(i16::from_le_bytes([bytes[at], bytes[at + 1]])) / 32_768.0,
-            Encoding::Int32 => {
-                i32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as f32
-                    / 2_147_483_648.0
-            }
         }
     };
     out.clear();

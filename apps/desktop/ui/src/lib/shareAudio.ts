@@ -4,7 +4,7 @@ export type CaptureAttempt = "advanced" | "minimal";
 
 export type ShareFailureKind = "audio" | "audio_blocked" | "denied" | "source" | "activation" | "other";
 
-export type ShareAudioIssue = "no_track" | "refused" | "busy" | "unsupported" | "timeout" | "failed" | "playback";
+export type ShareAudioIssue = "no_track" | "refused" | "busy" | "unsupported" | "timeout" | "inseparable" | "failed" | "playback";
 
 export const PROCESSING_OFF: Readonly<Record<string, boolean>> = {
   echoCancellation: false,
@@ -20,7 +20,7 @@ const CANCELLED = new Set(["NotAllowedError", "AbortError"]);
 
 const LOGGED_MESSAGE_MAX = 200;
 
-const AUDIO_ISSUES: readonly ShareAudioIssue[] = ["no_track", "refused", "busy", "unsupported", "timeout", "failed", "playback"];
+const AUDIO_ISSUES: readonly ShareAudioIssue[] = ["no_track", "refused", "busy", "unsupported", "timeout", "inseparable", "failed", "playback"];
 
 const FAILURES: Readonly<Record<ShareFailureKind, string>> = {
   audio:
@@ -40,8 +40,10 @@ const ISSUES: Readonly<Record<ShareAudioIssue, string>> = {
     "Windows a refusé la capture du son de cette application (elle tourne peut-être en administrateur). Le direct continue sans le son.",
   busy: "La sortie audio est réservée en mode exclusif par une autre application : le son ne peut pas être capturé. Le direct continue sans le son.",
   unsupported:
-    "Cette version de Windows ne capture pas le son d'une seule application (Windows 10 version 2004 ou plus récent). Le direct continue sans le son.",
+    "Cette version de Windows ne sépare pas le son d'une application de celui des autres : il faut Windows 10 version 2004 ou plus récent. Le direct continue sans le son.",
   timeout: "Windows n'a pas ouvert la capture du son à temps. Le direct continue sans le son.",
+  inseparable:
+    "rcord n'a pas pu séparer le son de l'appel de celui de votre ordinateur. Pour ne pas renvoyer les voix aux personnes qui regardent, le partage n'a pas de son. Le direct continue sans le son.",
   failed: "Le son de cette source n'a pas pu être capturé. Le direct continue sans le son.",
   playback: "Le son capturé n'a pas pu être préparé pour l'envoi. Le direct continue sans le son.",
 };

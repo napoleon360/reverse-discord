@@ -7,6 +7,7 @@ pub enum AudioIssue {
     Busy,
     Unsupported,
     Timeout,
+    Inseparable,
     Failed,
 }
 

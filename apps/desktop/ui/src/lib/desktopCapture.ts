@@ -6,7 +6,7 @@ import type { ShareAudioIssue } from "./shareAudio";
 
 export { audioIssueText } from "./shareAudio";
 
-export type NativeAudioMode = "application" | "system_without_rcord" | "system";
+export type NativeAudioMode = "application" | "system_without_rcord";
 
 export type NativeAudio = { sample_rate: number; channels: number; mode: NativeAudioMode };
 
@@ -99,6 +99,7 @@ type PageMeters = {
   last: number | null;
 };
 
+const NATIVE_AUDIO_MODES: readonly NativeAudioMode[] = ["application", "system_without_rcord"];
 const HEADER_BYTES = 16;
 const VIDEO_KIND = 1;
 const AUDIO_KIND = 2;
@@ -198,7 +199,7 @@ function readTicket(value: unknown): CaptureTicket {
   const record = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
   const count = (entry: unknown): number => (typeof entry === "number" && Number.isFinite(entry) ? entry : 0);
   const audio = typeof record.audio === "object" && record.audio !== null ? (record.audio as Record<string, unknown>) : null;
-  const mode = audio?.mode;
+  const mode = NATIVE_AUDIO_MODES.find((known) => known === audio?.mode);
   const ticket: CaptureTicket = {
     port: count(record.port),
     token: typeof record.token === "string" ? record.token : "",
@@ -209,13 +210,9 @@ function readTicket(value: unknown): CaptureTicket {
     credits: Math.max(1, count(record.credits)),
     sharedSlots: count(record.shared_slots),
     audio:
-      audio === null || count(audio.sample_rate) <= 0
+      audio === null || mode === undefined || count(audio.sample_rate) <= 0
         ? null
-        : {
-            sample_rate: count(audio.sample_rate),
-            channels: count(audio.channels),
-            mode: mode === "application" || mode === "system_without_rcord" ? mode : "system",
-          },
+        : { sample_rate: count(audio.sample_rate), channels: count(audio.channels), mode },
     audioIssue: parseAudioIssue(record.audio_issue),
   };
   if (ticket.port <= 0 || ticket.token === "") {

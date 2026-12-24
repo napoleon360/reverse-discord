@@ -1,4 +1,5 @@
 use super::gdi::{height_of, screen_thumbnail, visible_bounds, width_of, window_thumbnail};
+use super::programs::Programs;
 use serde::Serialize;
 use std::ffi::c_void;
 use windows::core::BOOL;
@@ -298,10 +299,11 @@ pub fn window_id(hwnd: HWND) -> String {
 
 pub fn shareable_windows() -> Vec<(HWND, WindowFacts)> {
     let own = own_process();
+    let programs = Programs::now();
     top_level_windows()
         .into_iter()
         .map(|hwnd| (hwnd, facts_of(hwnd)))
-        .filter(|(_, facts)| shareable(facts, own))
+        .filter(|(_, facts)| shareable(facts, own) && !programs.descends(facts.process_id, own))
         .collect()
 }
 
@@ -370,7 +372,7 @@ pub fn resolve(kind: &str, id: &str) -> Result<Source, String> {
                 return Err(format!("window {id} is gone"));
             }
             let process = process_of(hwnd);
-            if process == own_process() {
+            if Programs::now().descends(process, own_process()) {
                 return Err("rcord cannot share its own window".into());
             }
             Ok(Source::Window { hwnd, process })

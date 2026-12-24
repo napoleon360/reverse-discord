@@ -3,6 +3,7 @@ mod frame;
 mod gdi;
 mod hdr;
 mod link;
+mod programs;
 mod server;
 mod shared;
 mod sources;
@@ -68,6 +69,7 @@ pub struct CaptureRequest {
     pub target: Target,
     pub capture_audio: bool,
     pub backend: Backend,
+    pub engine: Option<u32>,
 }
 
 pub struct SharedPlan {
@@ -114,10 +116,12 @@ fn source_size(source: &Source) -> Size {
     }
 }
 
-fn audio_scope(source: &Source) -> AudioScope {
+fn audio_scope(source: &Source, engine: Option<u32>) -> Result<AudioScope, AudioIssue> {
     match source {
-        Source::Window { process, .. } => AudioScope::Process(*process),
-        Source::Screen { .. } => AudioScope::AllButProcess(sources::own_process()),
+        Source::Window { process, .. } => Ok(AudioScope::Process(*process)),
+        Source::Screen { .. } => engine
+            .map(AudioScope::AllButProcess)
+            .ok_or(AudioIssue::Inseparable),
     }
 }
 
@@ -472,8 +476,14 @@ impl Session {
             },
         };
         if request.capture_audio {
-            let (worker, opened) = audio::spawn(audio_scope(&source), Arc::clone(&link), epoch)?;
-            session.workers.push(worker);
+            let opened = match audio_scope(&source, request.engine) {
+                Ok(scope) => {
+                    let (worker, opened) = audio::spawn(scope, Arc::clone(&link), epoch)?;
+                    session.workers.push(worker);
+                    opened
+                }
+                Err(issue) => Err(issue),
+            };
             match opened {
                 Ok(format) => session.ticket.audio = Some(format),
                 Err(issue) => session.ticket.audio_issue = Some(issue),
@@ -611,6 +621,8 @@ pub async fn start_native_capture(
         let report = blocking(move || previous.stop()).await?;
         capture.remember(report);
     }
+    let handle = app.clone();
+    let engine = blocking(move || shared::engine_process(&handle)).await?;
     let request = CaptureRequest {
         source_kind,
         source_id,
@@ -621,6 +633,7 @@ pub async fn start_native_capture(
         } else {
             Backend::Automatic
         },
+        engine,
     };
     let provision: Provision =
         Box::new(move |length, tag| shared::provision(&app, SHARED_SLOTS, length, tag));

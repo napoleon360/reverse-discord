@@ -91,6 +91,24 @@ fn post(
     Ok(memory)
 }
 
+fn browser_process(webview: &PlatformWebview) -> Option<u32> {
+    let mut process = 0u32;
+    let core = unsafe { webview.controller().CoreWebView2() }.ok()?;
+    unsafe { core.BrowserProcessId(&mut process) }.ok()?;
+    (process != 0).then_some(process)
+}
+
+pub fn engine_process(app: &AppHandle) -> Option<u32> {
+    let window = app.get_webview_window(MAIN_WINDOW)?;
+    let (sender, receiver) = mpsc::channel();
+    window
+        .with_webview(move |webview| {
+            let _ = sender.send(browser_process(&webview));
+        })
+        .ok()?;
+    receiver.recv_timeout(PROVISION_TIMEOUT).ok().flatten()
+}
+
 fn release(app: &AppHandle, tag: u16) {
     let _ = app.run_on_main_thread(move || {
         POSTED.with(|posted| {

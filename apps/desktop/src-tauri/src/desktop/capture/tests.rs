@@ -1,3 +1,4 @@
+use super::audio::AudioScope;
 use super::frame::{
     encode_video, fit, i420_len, Converter, Picture, Size, HEADER_LEN, I420_FORMAT, VIDEO_KIND,
 };
@@ -7,13 +8,15 @@ use super::hdr::{
 use super::link::{
     Link, Outgoing, SlotMemory, AUDIO_BACKLOG, CREDIT_WINDOW, SHARED_SLOTS, SPARES_KEPT,
 };
+use super::programs::Programs;
 use super::server::{
     self, admits, client_frames, frame_header, presented_token, random_token, same_secret,
     ClientFrame,
 };
-use super::sources::{self, shareable, WindowFacts};
+use super::sources::{self, shareable, Source, WindowFacts};
 use super::timing::Pacer;
-use super::{Backend, CaptureRequest, Provision, Session, SharedPlan, Target};
+use super::{audio_scope, Backend, CaptureRequest, Provision, Session, SharedPlan, Target};
+use crate::audio_issue::AudioIssue;
 use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -640,6 +643,7 @@ fn start_with(capture_audio: bool, backend: Backend) -> Session {
             target: Target::new(320, 180, 10),
             capture_audio,
             backend,
+            engine: None,
         },
         None,
     )
@@ -713,6 +717,7 @@ fn a_session_with_shared_slots_sends_headers_and_writes_frames_into_the_slots() 
             target: Target::new(320, 180, 10),
             capture_audio: false,
             backend: Backend::Automatic,
+            engine: None,
         },
         Some(provision),
     )
@@ -780,17 +785,49 @@ fn closing_the_socket_stops_the_capture() {
 }
 
 #[test]
+fn the_sound_of_a_screen_never_includes_the_engine_that_plays_the_call() {
+    let screen = Source::Screen {
+        area: Default::default(),
+    };
+    let window = Source::Window {
+        hwnd: Default::default(),
+        process: 4242,
+    };
+    assert_eq!(
+        audio_scope(&screen, Some(77)),
+        Ok(AudioScope::AllButProcess(77))
+    );
+    assert_eq!(audio_scope(&screen, None), Err(AudioIssue::Inseparable));
+    for engine in [None, Some(77)] {
+        assert_eq!(audio_scope(&window, engine), Ok(AudioScope::Process(4242)));
+    }
+}
+
+#[test]
+fn a_program_started_by_rcord_belongs_to_rcord_at_any_depth() {
+    let programs = Programs::of(&[
+        (4, 0, "System"),
+        (10, 4, "explorer.exe"),
+        (20, 10, "rcord.exe"),
+        (21, 20, "msedgewebview2.exe"),
+        (22, 21, "msedgewebview2.exe"),
+        (30, 10, "jeu.exe"),
+        (40, 41, "a.exe"),
+        (41, 40, "b.exe"),
+    ]);
+    for (process, expected) in [(20, true), (21, true), (22, true), (30, false), (10, false)] {
+        assert_eq!(programs.descends(process, 20), expected, "{process}");
+    }
+    assert!(!programs.descends(40, 20));
+    assert!(Programs::default().descends(20, 20));
+}
+
+#[test]
 fn an_unclaimed_session_stops_without_a_client_and_audio_follows() {
     let session = start(true);
     let ticket = session.ticket().clone();
-    match ticket.audio {
-        Some(audio) => {
-            assert_eq!(audio.channels, 2);
-            assert!(audio.sample_rate >= 8_000);
-            assert_eq!(ticket.audio_issue, None);
-        }
-        None => assert!(ticket.audio_issue.is_some()),
-    }
+    assert_eq!(ticket.audio, None);
+    assert_eq!(ticket.audio_issue, Some(AudioIssue::Inseparable));
     assert!(session.running());
     let started = Instant::now();
     session.stop();
