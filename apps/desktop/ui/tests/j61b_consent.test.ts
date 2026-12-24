@@ -297,6 +297,21 @@ test("the sound of a stream is kept only while everybody in the channel agrees, 
   assert.equal(sounding(saved()), false);
 });
 
+test("the sound of a stream handed over in the same slot is not read before it settles", async () => {
+  const sound = stream(SOUND, { sound: true });
+  const hear = (settled: boolean): void => {
+    linked.screens.set(BOB, { video: linked.screens.get(BOB)?.video ?? null, sound: { stream: sound, settled } });
+  };
+  seat(CAROL, { allowReplay: true });
+  watching();
+  hear(false);
+  await pass(3_000);
+  assert.equal(sounding(saved()), false);
+  hear(true);
+  await pass(3_000);
+  assert.equal(sounding(saved()), true);
+});
+
 test("one's own share is clipped, its isolated sound too, and stays after leaving with one's own voice only", async () => {
   const screen = stream(PICTURE, { sound: true });
   seat(ALICE, { streaming: true });
