@@ -426,6 +426,23 @@ Aucun changement entre clients et SFU. Gateway et API : opcode 3 étendu (`custo
 - Tampon : un anneau `Int16` de 30 s à 48 kHz par voix (`ReplayBuffer`), alimenté par un `AudioWorklet` sur la piste attribuée de chaque participant (jamais le mélange, jamais une piste sans propriétaire, jamais le son d’un écran), dans un `AudioContext` à 48 kHz. Chaque bloc est vérifié : propriétaire de la piste inchangé, participant pas en train de chuchoter vers moi, moi pas en train de chuchoter.
 - Purge immédiate de la voix d’un participant qui retire son accord, quitte le salon ou dont la piste change de propriétaire ; purge totale à son propre retrait, à la sortie du salon et à la perte du gateway. Les blocs en vol d’une voix purgée sont rejetés (époque par voix).
 - Badge « Replay actif » dans le dock dès qu’un participant du salon a le drapeau. « Sauvegarder les 30 dernières secondes » (`Ctrl+Alt+R` par défaut, modifiable) produit un WAV PCM 16 bits mono à 48 kHz (`replay-AAAA-MM-JJ-HHMMSS.wav`), téléchargé ; « Partager dans le salon texte » l’envoie avec le texte « Replay vocal des 30 dernières secondes » dans la conversation de l’appel privé, ou dans le salon texte ouvert du serveur vocal, à défaut le premier salon texte de ce serveur. Les voix relayées par le serveur ne sont pas enregistrées.
+- Depuis J61b, le même accord couvre les clips vidéo, qui gardent jusqu’à 60 s de voix. Le texte du réglage le dit, et un accord donné avant ce changement est redemandé une fois (`terms: 2` dans `rcord.replay`) : sans nouvelle réponse, il vaut non.
+
+### Clips vidéo d’un partage (J61b)
+
+- Consentement au partage : drapeau `allow_stream_clips` de l’état vocal, faux par défaut, posé par `PATCH /api/v1/voice/state` (`{ "allow_stream_clips": true }`), jamais par l’opcode 4. Il se comporte comme `allow_voice_replay` : `VOICE_STATE_UPDATE`, `READY.voice_states`, `GUILD_CREATE.voice_states` et les participants de `CALL_UPDATE` le portent (omis quand faux), il retombe à la sortie, à une nouvelle jonction, à un déplacement et au retour d’une place suspendue. Le client le pose selon le réglage local « Autoriser les clips de mon partage » (`localStorage` `rcord.activity`, `clips.allowMine`).
+- Le serveur transmet l’accord, il ne voit aucun clip : rien n’est ajouté au SFU ni au relais. Le client lit l’image et les voix après leur déchiffrement, aux mêmes endroits que le lecteur (piste du partage regardé, piste attribuée à chaque voix). L’accord est une règle de l’application : un client modifié pourrait toujours filmer son propre écran.
+- Tampon : les 30, 45 ou 60 dernières secondes du partage de l’utilisateur, ou du partage qu’il regarde si son auteur l’autorise, en VP8 (720p ou 1080p) dans un anneau de 64 Mio au plus ; un anneau de son par voix (10 au plus). Il ne vit que dans la mémoire de l’appareil. Les caméras ne sont jamais gardées.
+- Voix : même règle réciproque que le Replay. Seules les voix dont le drapeau `allow_voice_replay` est vrai entrent dans le tampon, et seulement si celui de l’utilisateur est confirmé. Une personne qui chuchote n’est pas gardée.
+- Son du partage : gardé quand il est isolé (onglet d’un autre site, application, ou système sans rcord), ou quand toutes les personnes du salon ont accordé leur voix ; sinon le clip n’a pas ce son et l’interface le dit.
+- Onglet partagé : il ne compte comme isolé que si le navigateur prouve que ce n’est pas rcord (`setCaptureHandleConfig` posé en rejoignant le vocal, `getCaptureHandle` lu sur la piste). Un navigateur qui ne sait pas le dire est traité comme un écran entier. Un changement d’onglet vers rcord vide le tampon.
+- Écran entier : tant que l’écran partagé peut montrer la caméra ou le partage de quelqu’un d’autre sans accord, le tampon se met en pause, et ne reprend que 2 s après.
+- L’accord est vérifié à chaque écriture dans le tampon et de nouveau à l’export, à l’enregistrement et pendant l’envoi. Un retrait, un départ, un déplacement, une suspension, un changement d’appareil, un arrêt du partage ou la perte du gateway arrête l’écriture ; un retrait efface aussi la voix ou le partage de la personne des clips pas encore envoyés, et quitter le vocal efface de ces clips les voix et le partage des autres. Une piste du SFU qui change de propriétaire n’est relue qu’après 1,5 s.
+- Clips gardés : 6 au plus et 220 Mio au plus, en mémoire, effacés à la déconnexion, au changement de compte, à la fermeture et au rechargement de la page.
+- Fichier : WebM (VP8 et Opus à 48 kHz, stéréo), coupé sans réencodage à partir de l’image clé qui suit, le début seul étant réencodé pour une coupe exacte ; les parties coupées ne sont jamais dans le fichier. Boucle GIF muette de 6 s au plus (12 i/s, 480 px de large) en option.
+- Envoi : seulement par l’action « Envoyer le clip », vers un salon où l’utilisateur peut joindre des fichiers ou une conversation privée, par la même route d’envoi que les pièces jointes ; dans une conversation secrète, le fichier est chiffré avant de partir.
+- Auto-Clips (désactivés par défaut) : détection sur l’appareil, par le seul volume des voix accordées (plusieurs voix ensemble, rires, montée soudaine). Un moment repéré devient un clip en mémoire et un avis « Moment fort capturé — Éditer ? » ; délai minimal réglable entre deux propositions.
+- Raccourci « Enregistrer un clip » : `Ctrl+Alt+C` par défaut, action `save-clip` des raccourcis personnalisés, qui peut être globale dans `rcord.exe`.
 
 ## Watch Together (J30)
 
@@ -433,6 +450,12 @@ Aucun changement entre clients et SFU. Gateway et API : opcode 3 étendu (`custo
 - Chaque client lit la vidéo dans son propre lecteur `https://www.youtube-nocookie.com/embed/<id>?enablejsapi=1&origin=<page>&controls=0&autoplay=1&start=<s>` (attributs `allow`, `sandbox` et `referrerpolicy` de J18), piloté par `postMessage` : poignée de main `{"event":"listening"}` répétée jusqu’à `onReady` ou `initialDelivery`, puis `infoDelivery` (`currentTime`, `playerState`, `duration`, `videoData.title`) et les commandes `playVideo`, `pauseVideo`, `seekTo [s, true]`, `setVolume [v]`, `mute`, `unMute`. Aucun script tiers n’est chargé et la CSP n’a pas changé. Un voile transparent couvre le lecteur : la lecture ne se commande que par le panneau.
 - Synchronisation : toutes les 500 ms, le client compare la position de son lecteur à `position_secs + (now - updated_at_ms)` où `now` est l’horloge du serveur estimée par l’aller-retour REST le plus court (jamais l’horloge locale) ; au-delà de 1,5 s d’écart, `seekTo` sur la position réelle, puis 1,2 s de répit. Rien n’est recalé pendant la mise en mémoire tampon. Un lecteur qui reste à l’arrêt 4 s pendant la lecture du salon est coupé (lecture muette permise par les navigateurs) et un bouton propose de rétablir le son.
 - Volume local de 0 à 100 % par appareil (`localStorage` `rcord.watch.volume`), jamais transmis. Le contrôleur signale la durée et le titre à la première lecture, et tout participant la fin de la vidéo (`ended`), comptée une seule fois.
+
+## Changements du jalon J61b
+
+1. `VoiceStreamRequest` gagne `allow_stream_clips` (`is_empty` en tient compte) ; `VoiceStateEvent` et `CallParticipant` gagnent `allow_stream_clips` (omis quand faux).
+2. `KeybindAction` gagne `save-clip`.
+3. Aucun changement du protocole de contrôle du SFU ni du relais, aucune nouvelle route.
 
 ## Changements du jalon J30
 
