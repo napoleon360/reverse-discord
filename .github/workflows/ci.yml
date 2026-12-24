@@ -103,6 +103,15 @@ jobs:
           npx vite build
           node scripts/check-bundle.mjs
           node --test tests/startupBundle.test.ts tests/startupSplit.test.ts tests/modGuard.test.ts
+      - name: Desktop UI strict types
+        working-directory: apps/desktop/ui
+        run: npx tsc --noEmit
+      - name: Desktop UI components (types, accessibility warnings refused)
+        working-directory: apps/desktop/ui
+        run: npx svelte-check --tsconfig ./tsconfig.json --fail-on-warnings
+      - name: Desktop UI unit tests (whole suite)
+        working-directory: apps/desktop/ui
+        run: npm test
       - name: Vendored noise filter and segmentation model (fingerprints, RNNoise against the spectral filter)
         working-directory: apps/desktop/ui
         run: |
