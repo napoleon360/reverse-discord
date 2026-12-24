@@ -315,6 +315,28 @@ test("a cut alone brings back the place, where the server says it is", async () 
   await clear();
 });
 
+test("a return answered after an entry asked by the person leaves that entry alone", async () => {
+  for (const wanted of [HERE, NEXT]) {
+    await clear();
+    connections.length = 0;
+    await enter(store, HERE);
+    rights("suspended");
+    const interrupted = Promise.withResolvers<void>();
+    server.interrupts = interrupted.promise;
+    rights("ready");
+    await turns();
+    await enter(store, wanted);
+    interrupted.resolve();
+    server.interrupts = null;
+    await turns();
+    assert.deepEqual(entries(), [[HERE, false, 200], [HERE, true, 503], [wanted, false, 200]], wanted);
+    const { connected, channelId, suspended } = get(app).voice;
+    assert.deepEqual([connected, channelId, suspended === true], [true, wanted, false], wanted);
+    assert.deepEqual(connections.filter((connection) => !connection.closed).map((connection) => connection.place), [wanted], wanted);
+  }
+  await clear();
+});
+
 test("news that take no place away never close a voice channel that opens", async () => {
   const NEWS: [string, () => unknown][] = [
     ["a hundred changes of microphone", () => Array.from({ length: 100 }, () => seated(HERE))],

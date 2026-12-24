@@ -3984,13 +3984,14 @@ async function comeBack(): Promise<void> {
     return;
   }
   comingBack = true;
+  const epoch = voiceEpoch + 1;
   try {
     await enterVoice(guildId, channelId, { muted, deafened, restoring: true });
     if (suspended === true && get(app).voice.connected) {
       tellVoice("back");
     }
   } catch (failure) {
-    if (sessionExpired(failure) || voiceTarget?.channelId !== channelId) {
+    if (sessionExpired(failure) || epoch !== voiceEpoch) {
       return;
     }
     if (returnsLater(failure)) {

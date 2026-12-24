@@ -93,7 +93,7 @@ let place = "";
 let seat: string | null = null;
 let wayBack: string | null = null;
 
-export const server: { relays: boolean; spawns: string | null; closes: string | null } = { relays: false, spawns: null, closes: null };
+export const server: { relays: boolean; spawns: string | null; closes: string | null; interrupts: Promise<void> | null } = { relays: false, spawns: null, closes: null, interrupts: null };
 
 const media = {
   joinVoice: async (options: { onSfuFailure: Connection["fail"]; onLinkStatus: (status: string) => void }): Promise<Connection> => {
@@ -207,6 +207,10 @@ const isRefusal = (told: unknown): told is Refusal => typeof told === "object" &
 
 async function answer(method: string, path: string, body: Record<string, unknown> | null): Promise<unknown> {
   if (path.endsWith("/voice/join")) {
+    if (body?.returning === true && server.interrupts !== null) {
+      await server.interrupts;
+      return refusal(503, 50005, "voice rights cannot be read");
+    }
     if (body?.returning === true && wayBack === null) {
       return refusal(409, 40159, "this voice seat was ended");
     }
