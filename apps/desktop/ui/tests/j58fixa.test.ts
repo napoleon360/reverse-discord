@@ -13,6 +13,7 @@ import { literalText } from "../src/lib/formatMarks.ts";
 import { chatText } from "../src/lib/natives.ts";
 import { DEFAULT_STREAMER } from "../src/lib/streamerMode.ts";
 import { readStreamerSync, streamerSync, syncedPrefs } from "../src/lib/streamerSync.ts";
+import { meterOf } from "./support/parserWork.ts";
 
 const HOSTILE_FAMILIES: Record<string, string> = {
   "unclosed bold": "**a ",
@@ -37,30 +38,35 @@ function repeated(unit: string, length: number): string {
   return unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
 }
 
-function cost(text: string): number {
-  current.parseMessage(text, current.PLAIN_CONTEXT);
-  let best = Number.POSITIVE_INFINITY;
-  for (let round = 0; round < 7; round += 1) {
-    const started = performance.now();
-    current.parseMessage(text, current.PLAIN_CONTEXT);
-    best = Math.min(best, performance.now() - started);
+const LINEAR_LIMIT = 5;
+
+async function growth(address: string, small: number, large: number): Promise<{ family: string; ratio: number }[]> {
+  const meter = await meterOf<typeof current>(new URL(address, import.meta.url));
+  try {
+    return Object.entries(HOSTILE_FAMILIES).map(([family, unit]) => {
+      const work = (length: number): number => {
+        const text = repeated(unit, length);
+        return meter.steps((markdown) => void markdown.parseMessage(text, markdown.PLAIN_CONTEXT));
+      };
+      return { family, ratio: Math.round((work(large) / work(small)) * 10) / 10 };
+    });
+  } finally {
+    meter.close();
   }
-  return Math.max(best, 0.05);
 }
 
-test("hostile markdown grows linearly from 16 000 to 64 000 characters", () => {
-  const ratios = Object.entries(HOSTILE_FAMILIES).map(([family, unit]) => {
-    let ratio = Number.POSITIVE_INFINITY;
-    for (let attempt = 0; attempt < 3 && ratio >= 8; attempt += 1) {
-      ratio = Math.min(ratio, cost(repeated(unit, 64_000)) / cost(repeated(unit, 16_000)));
-    }
-    return { family, ratio: Math.round(ratio * 10) / 10 };
-  });
-  assert.deepEqual(
-    ratios.filter((entry) => entry.ratio >= 8),
-    [],
-    ratios.map((entry) => `${entry.family}: ${entry.ratio}`).join(", "),
-  );
+const superlinear = (ratios: { family: string; ratio: number }[]): string[] =>
+  ratios.filter((entry) => entry.ratio >= LINEAR_LIMIT).map((entry) => entry.family);
+
+test("hostile markdown grows linearly from 16 000 to 64 000 characters", async () => {
+  const ratios = await growth("../src/lib/markdown.ts", 16_000, 64_000);
+  assert.deepEqual(superlinear(ratios), [], ratios.map((entry) => `${entry.family}: ${entry.ratio}`).join(", "));
+  assert.ok(ratios.every((entry) => entry.ratio > 3), "four times the text costs about four times the work");
+});
+
+test("the same count of steps still catches the former parser on its three quadratic families", async () => {
+  const ratios = await growth("./fixtures/markdownBefore.ts", 2_000, 8_000);
+  assert.deepEqual(superlinear(ratios), ["mixed hostile marks", "link brackets", "address brackets"]);
 });
 
 const LABELS: ReadonlyMap<string, MentionLabel> = new Map([
