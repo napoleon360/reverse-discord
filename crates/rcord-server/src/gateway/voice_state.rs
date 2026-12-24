@@ -85,6 +85,23 @@ impl SeatRights {
             call: None,
         }
     }
+
+    pub fn or(&self, other: &Self) -> Self {
+        let speaks = |rights: &Self| rights.stage == Some(StageRole::Speaker);
+        Self {
+            moderation: self.moderation,
+            speak_denied: self.speak_denied && other.speak_denied,
+            stream: self.stream || other.stream,
+            priority: self.priority || other.priority,
+            stage: if speaks(other) {
+                other.stage
+            } else {
+                self.stage
+            },
+            limit: self.limit,
+            call: self.call.clone(),
+        }
+    }
 }
 
 impl VoiceState {
@@ -288,6 +305,7 @@ struct Review {
     floor: u64,
     read: u64,
     tried: u64,
+    deferred: u64,
     due: bool,
     vouched: Instant,
     failures: u32,
@@ -300,6 +318,7 @@ impl Default for Review {
             floor: 0,
             read: 0,
             tried: 0,
+            deferred: 0,
             due: false,
             vouched: Instant::now(),
             failures: 0,
@@ -627,7 +646,7 @@ impl Table {
         &mut self,
         due: bool,
         concerns: impl Fn(UserId, Option<GuildId>, ChannelId) -> bool,
-    ) {
+    ) -> u64 {
         let floor = self.tick();
         for (seat, state) in &self.states {
             if concerns(seat.user_id, state.guild_id, state.channel_id) {
@@ -642,6 +661,15 @@ impl Table {
                 claim.floor = floor;
             }
         }
+        floor
+    }
+
+    fn defer(&mut self, occupation: Occupation) -> &mut Review {
+        let deferred = self.tick();
+        let review = self.reviews.entry(occupation).or_default();
+        review.due = true;
+        review.deferred = deferred;
+        review
     }
 
     fn seat_holding(&self, user_id: UserId, occupation: Occupation) -> Option<Seat> {
@@ -1145,6 +1173,14 @@ impl VoiceRegistry {
         Self::vacate(&mut table, seat).map_or(Expulsion::Gone, Expulsion::Left)
     }
 
+    pub fn takes_away(&self, user_id: UserId, occupation: Occupation, rights: &SeatRights) -> bool {
+        self.occupying(user_id, occupation).is_some_and(|seat| {
+            let mut left = seat;
+            left.confirm(&rights.already_held(&seat));
+            left != seat
+        })
+    }
+
     pub fn awaits_a_reading(&self, occupation: Occupation) -> bool {
         self.table()
             .reviews
@@ -1155,7 +1191,7 @@ impl VoiceRegistry {
     pub fn postpone(&self, user_id: UserId, occupation: Occupation) {
         let mut table = self.table();
         if table.seat_holding(user_id, occupation).is_some() {
-            table.reviews.entry(occupation).or_default().due = true;
+            table.defer(occupation);
         }
     }
 
@@ -1164,8 +1200,7 @@ impl VoiceRegistry {
         if table.seat_holding(user_id, occupation).is_none() {
             return;
         }
-        let review = table.reviews.entry(occupation).or_default();
-        review.due = true;
+        let review = table.defer(occupation);
         let spaced = review
             .failed_at
             .is_none_or(|last| now.saturating_duration_since(last) >= spacing);
@@ -1321,9 +1356,17 @@ impl VoiceRegistry {
         self.table().by_last_attempt(|review| review.due)
     }
 
-    pub fn doubt_guild(&self, guild_id: GuildId) {
+    pub fn unread_since(&self, guild_id: GuildId, mark: u64) -> Vec<(UserId, VoiceState)> {
+        let mut unread = self
+            .table()
+            .by_last_attempt(|review| review.read < mark && review.deferred < mark);
+        unread.retain(|(_, seat)| seat.in_guild(guild_id));
+        unread
+    }
+
+    pub fn doubt_guild(&self, guild_id: GuildId) -> u64 {
         self.table()
-            .raise_floor(true, |_, guild, _| guild == Some(guild_id));
+            .raise_floor(true, |_, guild, _| guild == Some(guild_id))
     }
 
     pub fn doubt_member(&self, user_id: UserId, channel_id: ChannelId) {
@@ -2560,8 +2603,8 @@ pub fn fall_back_to_peers(state: &AppState, current: &VoiceState) -> bool {
 }
 
 pub async fn reconcile(state: &AppState, guild_id: GuildId) -> usize {
-    state.voice.doubt_guild(guild_id);
-    let evicted = voice_rights::review(state, state.voice.in_guild(guild_id))
+    let mark = state.voice.doubt_guild(guild_id);
+    let evicted = voice_rights::review_guild(state, guild_id, mark)
         .await
         .ended;
     crate::gateway::whiteboard::reconcile(state, guild_id).await;
@@ -3712,6 +3755,138 @@ mod tests {
             registry.expel(user(1), seat, last, false),
             Expulsion::Left(_)
         ));
+    }
+
+    #[test]
+    fn a_pass_reads_only_the_seats_not_read_since_the_mark_it_answers() {
+        let registry = VoiceRegistry::default();
+        for id in 1..=3 {
+            join(&registry, id, LOBBY);
+        }
+        let seat = |id: u64| registry.get(user(id)).expect("a seat").occupation;
+        let left = |mark| ids(&registry.unread_since(GUILD, mark));
+        let first = registry.doubt_guild(GUILD);
+        assert_eq!(left(first).len(), 3);
+        let began = registry.begin_review(user(1), seat(1)).expect("a seat");
+        assert_eq!(left(first).len(), 3, "a reading under way is not an answer");
+        registry.renew(user(1), seat(1), began, &SeatRights::default(), false);
+        assert_eq!(left(first), [user(2), user(3)]);
+        registry.postpone(user(2), seat(2));
+        assert_eq!(left(first), [user(3)]);
+        let began = registry.begin_review(user(3), seat(3)).expect("a seat");
+        let second = registry.doubt_guild(GUILD);
+        registry.renew(user(3), seat(3), began, &SeatRights::default(), true);
+        assert!(left(first).is_empty());
+        let mut again = left(second);
+        again.sort_unstable();
+        assert_eq!(again, [user(1), user(2), user(3)]);
+        assert!(registry
+            .unread_since(GuildId::from_u64(77), second)
+            .is_empty());
+    }
+
+    #[test]
+    fn a_sanction_decided_during_a_reading_outlives_that_reading() {
+        let registry = VoiceRegistry::default();
+        join(&registry, 1, LOBBY);
+        let seat = registry.get(user(1)).expect("a seat").occupation;
+        let began = registry.begin_review(user(1), seat).expect("a seat");
+        let sanction = Moderation {
+            server_mute: true,
+            server_deaf: true,
+        };
+        registry
+            .moderate(user(1), GUILD, sanction)
+            .expect("a sanctioned seat");
+        registry.renew(user(1), seat, began, &SeatRights::default(), true);
+        let kept = registry.get(user(1)).expect("a seat");
+        assert!(kept.server_mute && kept.server_deaf);
+        assert!(registry.awaits_a_reading(seat));
+    }
+
+    #[test]
+    fn an_overtaken_reading_puts_a_suspension_off_once_and_no_longer() {
+        let registry = VoiceRegistry::default();
+        join(&registry, 1, LOBBY);
+        let seat = registry.get(user(1)).expect("a seat").occupation;
+        let patience = Patience {
+            limit: Duration::from_secs(90),
+            spacing: Duration::from_secs(10),
+            failures: 3,
+        };
+        let began = registry.begin_review(user(1), seat).expect("a seat");
+        registry.doubt_guild(GUILD);
+        registry.renew(user(1), seat, began, &SeatRights::default(), true);
+        assert!(registry.awaits_a_reading(seat));
+        let read = Instant::now();
+        for failure in 1..=3 {
+            let now = read + patience.spacing * failure;
+            registry.miss(user(1), seat, now, patience.spacing);
+        }
+        let early = read + patience.limit - patience.spacing;
+        assert!(registry.suspend_overdue(early, patience, false).is_empty());
+        let late = read + patience.limit;
+        assert_eq!(registry.suspend_overdue(late, patience, false).len(), 1);
+    }
+
+    #[test]
+    fn an_overtaken_reading_that_sees_a_loss_does_not_put_the_suspension_off() {
+        let registry = VoiceRegistry::default();
+        join(&registry, 1, LOBBY);
+        let seat = registry.get(user(1)).expect("a seat").occupation;
+        let patience = Patience {
+            limit: Duration::from_secs(90),
+            spacing: Duration::from_secs(10),
+            failures: 3,
+        };
+        let read = Instant::now();
+        let mute = SeatRights {
+            speak_denied: true,
+            ..SeatRights::default()
+        };
+        for failure in 1..=3 {
+            let began = registry.begin_review(user(1), seat).expect("a seat");
+            registry.doubt_guild(GUILD);
+            assert!(matches!(
+                registry.renew(user(1), seat, began, &mute, false),
+                Renewal::Stale
+            ));
+            assert!(matches!(
+                registry.expel(user(1), seat, began, false),
+                Expulsion::Stale
+            ));
+            let now = read + patience.spacing * failure;
+            registry.miss(user(1), seat, now, patience.spacing);
+        }
+        let bound = read + patience.limit;
+        assert_eq!(registry.suspend_overdue(bound, patience, false).len(), 1);
+    }
+
+    #[test]
+    fn a_loss_seen_by_only_one_of_two_overtaken_readings_is_not_applied() {
+        let all = SeatRights {
+            stream: true,
+            priority: true,
+            stage: Some(StageRole::Speaker),
+            ..SeatRights::default()
+        };
+        let nothing = SeatRights {
+            speak_denied: true,
+            stage: Some(StageRole::Listener),
+            ..SeatRights::default()
+        };
+        for seen in [all.or(&nothing), nothing.or(&all)] {
+            assert!(!seen.speak_denied && seen.stream && seen.priority);
+            assert_eq!(seen.stage, Some(StageRole::Speaker));
+        }
+        let lost = nothing.or(&nothing);
+        assert!(lost.speak_denied && !lost.stream && !lost.priority);
+        assert_eq!(lost.stage, Some(StageRole::Listener));
+        let registry = VoiceRegistry::default();
+        join(&registry, 1, LOBBY);
+        let seat = registry.get(user(1)).expect("a seat").occupation;
+        assert!(registry.takes_away(user(1), seat, &nothing));
+        assert!(!registry.takes_away(user(1), seat, &all));
     }
 
     #[test]

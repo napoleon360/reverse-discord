@@ -38,7 +38,7 @@ const HUMAN_FRAME_LIMIT: u32 = 1_200;
 const HUMAN_FRAME_WINDOW: Duration = Duration::from_secs(10);
 const LOBBY_FRAME_LIMIT: u32 = 8;
 const FLOOD_REASON: &str = "too many gateway frames, slow down";
-const SESSION_RECHECK: Duration = Duration::from_secs(60);
+const SESSION_RECHECK: Duration = Duration::from_secs(30);
 const SWEEP_INTERVAL: Duration = Duration::from_secs(15);
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const PARTING_LIMIT: Duration = Duration::from_secs(2);
@@ -1208,6 +1208,19 @@ mod tests {
             assert!(quick.missed(soon, patience), "failures without delay");
         }
         assert!(!quick.missed(quick.since + patience.limit, patience));
+    }
+
+    #[test]
+    fn an_outage_shorter_than_a_minute_lets_no_session_go() {
+        let patience = voice_rights::RightsDesk::default().patience();
+        let mut session = Vouched::now();
+        let lost = session.since + SESSION_RECHECK;
+        let mut now = lost;
+        while session.missed(now, patience) {
+            now += patience.spacing;
+        }
+        assert!(now - lost >= Duration::from_secs(60), "{:?}", now - lost);
+        assert!(now - session.since < patience.limit + patience.spacing);
     }
 
     #[test]

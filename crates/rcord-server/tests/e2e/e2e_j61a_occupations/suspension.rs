@@ -703,3 +703,51 @@ async fn a_right_lost_is_explained_to_its_person_and_to_nobody_else() {
         .count();
     assert_eq!(leaked, 0);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn whoever_loses_the_right_between_the_invitation_and_the_return_stays_out() {
+    let scene = hurried(false).await;
+    let deny = json!({
+        "target_kind": "member",
+        "allow": 0,
+        "deny": Permissions::CONNECT.bits(),
+    });
+    for lost in ["the room", "the guild", "the device"] {
+        let name = format!("invited_{}", lost.replace(' ', "_"));
+        let invited = scene.api.authenticate("register", &name).await;
+        guilds::add_member(&scene.state.db.pool, scene.room.guild_id, invited.id)
+            .await
+            .expect("a member");
+        let mut gateway = scene.api.gateway(&invited).await;
+        scene.api.join(&invited, scene.room).await;
+        voice_rights::suspend_person(&scene.state, invited.id);
+        gateway.told("ready").await;
+        assert!(
+            scene.state.voice.holds_any() && !scene.keeps(&invited),
+            "{lost}"
+        );
+        let (method, path, account, body) = match lost {
+            "the room" => (
+                Method::PUT,
+                format!(
+                    "/channels/{}/overwrites/{}",
+                    scene.room.channel_id, invited.id
+                ),
+                &scene.owner,
+                deny.clone(),
+            ),
+            "the guild" => (
+                Method::DELETE,
+                format!("/guilds/{}/members/{}", scene.room.guild_id, invited.id),
+                &scene.owner,
+                json!({}),
+            ),
+            _ => (Method::POST, "/auth/logout".into(), &invited, json!({})),
+        };
+        scene.stage_call(method, &path, account, body).await;
+        let refused = scene.enters(&invited, &scene.room.target()).await;
+        assert!(refused.is_client_error(), "{lost}: {refused}");
+        assert!(scene.state.voice.get(invited.id).is_none(), "{lost}");
+        voice_state::leave(&scene.state, invited.id);
+    }
+}

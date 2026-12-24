@@ -34,6 +34,7 @@ mod busy_database;
 mod confirmations;
 mod outages;
 mod rights_matrix;
+mod shared_readings;
 mod suspension;
 mod withdrawals;
 

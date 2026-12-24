@@ -5,6 +5,7 @@ use rcord_mls::{Fault, Session, SERVER_IDENTITY};
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
 use rcord_proto::voice_mls::{decode_bounded, encode};
 use rcord_server::config::{Config, HttpPolicy};
+use rcord_server::gateway::voice_rights;
 use rcord_server::state::AppState;
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
@@ -673,6 +674,71 @@ async fn three_participants_share_an_epoch_and_a_departure_opens_the_next_one() 
         );
         tokio::time::sleep(POLL).await;
     }
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_suspended_participant_misses_the_next_epoch_and_shares_another_after_the_return() {
+    let server = spawn_server("suspension").await;
+    let alice = server.register("alice_j62a").await;
+    let bob = server.register("bob_j62a").await;
+    let carol = server.register("carol_j62a").await;
+    let guild = server.guild(&alice, &[&bob, &carol]).await;
+    let roster = expected(&[&alice, &bob, &carol]);
+    let mut a = Peer::new(&server, &alice, guild.lobby).await;
+    let mut b = Peer::new(&server, &bob, guild.lobby).await;
+    let mut c = Peer::new(&server, &carol, guild.lobby).await;
+    for (peer, account) in [(&mut a, &alice), (&mut b, &bob), (&mut c, &carol)] {
+        peer.roster = roster.clone();
+        server.join(account, &guild, guild.lobby).await;
+        peer.publish().await;
+    }
+    settle(&server, guild.lobby, &mut [&mut a, &mut b, &mut c], &roster).await;
+    let before = c.epoch();
+    let secret = |peer: &Peer| {
+        peer.session
+            .as_ref()
+            .and_then(|session| session.export_secret(LABEL, 32))
+            .expect("a secret")
+    };
+    let known = secret(&c);
+    let rename = async |from: &str, to: &str| {
+        sqlx::query(&format!("ALTER TABLE {from} RENAME TO {to}"))
+            .execute(&server.state.db.pool)
+            .await
+            .expect("a renamed table");
+    };
+
+    rename("guild_member_sanctions", "sanctions_away").await;
+    voice_rights::suspend_person(&server.state, carol.id);
+    let remaining = expected(&[&alice, &bob]);
+    settle(&server, guild.lobby, &mut [&mut a, &mut b], &remaining).await;
+    c.drain().await;
+    assert_eq!((c.epoch(), secret(&c)), (before, known.clone()));
+    assert!(a.epoch() > before);
+    assert_ne!(secret(&a), known);
+    c.publish().await;
+    let refused = rejection(&mut c).await;
+    assert_eq!(refused["reason"], "not_in_voice", "{refused}");
+    let (status, answer) = server
+        .post(
+            "/voice/join",
+            &carol,
+            json!({ "guild_id": guild.id.to_string(), "channel_id": guild.lobby.to_string() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
+    settle(&server, guild.lobby, &mut [&mut a, &mut b], &remaining).await;
+    assert_ne!(secret(&a), known);
+    let during = a.epoch();
+    assert!(during > before);
+
+    rename("sanctions_away", "guild_member_sanctions").await;
+    server.join(&carol, &guild, guild.lobby).await;
+    c.publish().await;
+    settle(&server, guild.lobby, &mut [&mut a, &mut b, &mut c], &roster).await;
+    assert!(a.epoch() > during);
+    assert_eq!(secret(&a), secret(&c));
     server.cleanup().await;
 }
 

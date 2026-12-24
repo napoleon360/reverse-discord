@@ -382,13 +382,13 @@ fn one_place_reads_the_rights_and_gives_or_ends_a_seat_after_reading() {
         assert_eq!(users, ["voice_rights.rs"], "{only_there}");
     }
     let doors = [
-        "voice_state.rs",
-        "bot_voice.rs",
-        "relay.rs",
-        "calls.rs",
-        "connection.rs",
+        ("voice_state.rs", 0),
+        ("bot_voice.rs", 1),
+        ("relay.rs", 1),
+        ("calls.rs", 0),
+        ("connection.rs", 2),
     ];
-    for door in doors {
+    for (door, greetings) in doors {
         let (_, door_code) = code
             .iter()
             .find(|(name, _)| name == door)
@@ -400,5 +400,10 @@ fn one_place_reads_the_rights_and_gives_or_ends_a_seat_after_reading() {
         ] {
             assert!(!door_code.contains(reading), "{door}: {reading}");
         }
+        let identities = ["::authenticate(", "::authenticate_bot("]
+            .iter()
+            .map(|reading| door_code.matches(reading).count())
+            .sum::<usize>();
+        assert_eq!(identities, greetings, "{door}: who they are, read twice");
     }
 }

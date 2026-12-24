@@ -26,6 +26,10 @@ impl Scene {
     }
 
     pub(super) async fn sits(&self, number: u64) -> Snowflake {
+        self.sits_in(self.room, number).await
+    }
+
+    pub(super) async fn sits_in(&self, room: Room, number: u64) -> Snowflake {
         let pool = &self.state.db.pool;
         let id = Snowflake::from_u64(FIRST_OF_THE_CROWD + number);
         let name = format!("place_{number}");
@@ -39,7 +43,7 @@ impl Scene {
         .execute(pool)
         .await
         .expect("an account");
-        guilds::add_member(pool, self.room.guild_id, id)
+        guilds::add_member(pool, room.guild_id, id)
             .await
             .expect("a member");
         let now = i64::try_from(now_secs()).expect("a date");
@@ -60,8 +64,8 @@ impl Scene {
         .expect("a session");
         presence::connect(id, id, PresenceStatus::Online, None);
         let target = VoiceTarget::Guild {
-            guild_id: self.room.guild_id,
-            channel_id: self.room.channel_id,
+            guild_id: room.guild_id,
+            channel_id: room.channel_id,
         };
         voice_rights::enter(&self.state, id, target, (Some(id), false), VoiceMode::P2p)
             .await

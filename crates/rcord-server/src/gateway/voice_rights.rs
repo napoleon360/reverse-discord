@@ -26,9 +26,9 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
-use tokio::sync::Semaphore;
+use tokio::sync::{Mutex as Turnstile, Semaphore};
 
 const TURNS: usize = 2;
 const TURN_LIMIT: Duration = Duration::from_secs(5);
@@ -41,9 +41,11 @@ const DOOR_PAUSES: [Duration; 3] = [
 const ONE_ATTEMPT: [Duration; 1] = [Duration::ZERO];
 const REREADS: usize = 16;
 const REREADS_LIMIT: Duration = Duration::from_secs(2);
+const RENEWAL_READINGS: usize = 2;
 const WASTE_LIMIT: Duration = Duration::from_secs(10);
 const CHASE_FIRST: Duration = Duration::from_millis(250);
 const CHASE_SLOWEST: Duration = Duration::from_secs(10);
+const CHASE_ROUND: Duration = Duration::from_secs(2);
 const PATIENCE: Duration = Duration::from_secs(90);
 const PATIENCE_FAILURES: u32 = 3;
 const SPACINGS: u32 = 9;
@@ -64,6 +66,13 @@ impl Door {
         match self {
             Self::Entry => &DOOR_PAUSES,
             Self::Renewal => &ONE_ATTEMPT,
+        }
+    }
+
+    fn readings(self) -> usize {
+        match self {
+            Self::Entry => REREADS,
+            Self::Renewal => RENEWAL_READINGS,
         }
     }
 }
@@ -160,6 +169,7 @@ pub struct RightsDesk {
     outage: Mutex<Outage>,
     doors: Arc<Semaphore>,
     renewals: Arc<Semaphore>,
+    passes: Mutex<HashMap<GuildId, Weak<Turnstile<()>>>>,
     fences: Mutex<HashMap<UserId, Vec<Fence>>>,
     chasing: AtomicBool,
     landed: AtomicU64,
@@ -178,6 +188,7 @@ impl RightsDesk {
             outage: Mutex::default(),
             doors: Arc::new(Semaphore::new(TURNS)),
             renewals: Arc::new(Semaphore::new(TURNS)),
+            passes: Mutex::default(),
             fences: Mutex::default(),
             chasing: AtomicBool::new(false),
             landed: AtomicU64::new(0),
@@ -190,6 +201,27 @@ impl RightsDesk {
             spacing: self.patience / SPACINGS,
             failures: PATIENCE_FAILURES,
         }
+    }
+
+    fn passes(&self) -> MutexGuard<'_, HashMap<GuildId, Weak<Turnstile<()>>>> {
+        self.passes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn pass_of(&self, guild_id: GuildId) -> Arc<Turnstile<()>> {
+        let mut passes = self.passes();
+        passes.retain(|_, pass| pass.strong_count() > 0);
+        if let Some(pass) = passes.get(&guild_id).and_then(Weak::upgrade) {
+            return pass;
+        }
+        let pass = Arc::new(Turnstile::new(()));
+        passes.insert(guild_id, Arc::downgrade(&pass));
+        pass
+    }
+
+    fn is_passing(&self, guild_id: GuildId) -> bool {
+        self.passes()
+            .get(&guild_id)
+            .is_some_and(|pass| pass.strong_count() > 0)
     }
 
     fn outage(&self) -> MutexGuard<'_, Outage> {
@@ -543,81 +575,132 @@ pub async fn confirm(state: &AppState, door: Door, user_id: UserId, seat: &Voice
     standing
 }
 
+fn standing_of(state: &AppState, current: VoiceState) -> Standing {
+    if state.voice.awaits_a_reading(current.occupation) {
+        chase(state);
+        Standing::Behind
+    } else {
+        Standing::Kept(current)
+    }
+}
+
+fn reduce(state: &AppState, user_id: UserId, before: &VoiceState, after: &VoiceState) {
+    voice_state::announce(state, user_id, after);
+    voice_state::sync_sfu(state, user_id, after);
+    let lost = lost_between(before, after);
+    if !lost.is_empty() {
+        tell(state, user_id, after, VoiceRightsStatus::Reduced, &lost);
+    }
+    if before.stage_role != after.stage_role {
+        stage_api::announce_later(state, after.channel_id);
+    }
+}
+
+fn apply(
+    state: &AppState,
+    (user_id, occupation): (UserId, Occupation),
+    (began, last): (u64, bool),
+    found: Option<&SeatRights>,
+    refusal: AppError,
+) -> Result<Standing, AppError> {
+    let Some(rights) = found else {
+        return match state.voice.expel(user_id, occupation, began, last) {
+            Expulsion::Left(previous) => {
+                let lost = [VoiceRight::Connect];
+                tell(state, user_id, &previous, VoiceRightsStatus::Ended, &lost);
+                voice_state::depart(state, user_id, &previous, true);
+                Ok(Standing::Ended(refusal))
+            }
+            Expulsion::Gone => Ok(Standing::Ended(refusal)),
+            Expulsion::Stale => Err(refusal),
+        };
+    };
+    match state.voice.renew(user_id, occupation, began, rights, last) {
+        Renewal::Kept(current) => Ok(standing_of(state, current)),
+        Renewal::Changed(change) => {
+            let (before, after) = *change;
+            reduce(state, user_id, &before, &after);
+            Ok(standing_of(state, after))
+        }
+        Renewal::Gone => Ok(Standing::Ended(left_meanwhile())),
+        Renewal::Stale => Err(refusal),
+    }
+}
+
+fn seen_by_either(
+    latest: Option<Box<SeatRights>>,
+    earlier: Option<Box<SeatRights>>,
+) -> Option<Box<SeatRights>> {
+    match (latest, earlier) {
+        (Some(latest), Some(earlier)) => Some(Box::new(latest.or(&earlier))),
+        (latest, earlier) => latest.or(earlier),
+    }
+}
+
 async fn settle_rights(
     state: &AppState,
     door: Door,
     user_id: UserId,
     seat: &VoiceState,
 ) -> Standing {
-    let occupation = seat.occupation;
+    let who = (user_id, seat.occupation);
     let started = Instant::now();
-    let kept = |current: VoiceState| {
-        if state.voice.awaits_a_reading(occupation) {
-            chase(state);
-            Standing::Behind
-        } else {
-            Standing::Kept(current)
-        }
-    };
-    for attempt in 1..=REREADS {
-        let Some(began) = state.voice.begin_review(user_id, occupation) else {
+    let mut overtaken: Option<Option<Box<SeatRights>>> = None;
+    for attempt in 1..=door.readings() {
+        let Some(began) = state.voice.begin_review(user_id, seat.occupation) else {
             return Standing::Ended(left_meanwhile());
         };
-        let reading = read(state, door, user_id, Place::of(seat)).await;
-        let last = attempt == REREADS || started.elapsed() >= REREADS_LIMIT;
-        match reading {
-            Reading::Granted(rights) => {
-                match state.voice.renew(user_id, occupation, began, &rights, last) {
-                    Renewal::Kept(current) => return kept(current),
-                    Renewal::Changed(change) => {
-                        let (before, after) = *change;
-                        voice_state::announce(state, user_id, &after);
-                        voice_state::sync_sfu(state, user_id, &after);
-                        let lost = lost_between(&before, &after);
-                        if !lost.is_empty() {
-                            tell(state, user_id, &after, VoiceRightsStatus::Reduced, &lost);
-                        }
-                        if before.stage_role != after.stage_role {
-                            stage_api::announce_later(state, after.channel_id);
-                        }
-                        return kept(after);
-                    }
-                    Renewal::Stale => {}
-                    Renewal::Gone => return Standing::Ended(left_meanwhile()),
-                }
-            }
-            Reading::Refused(error) => match state.voice.expel(user_id, occupation, began, last) {
-                Expulsion::Left(previous) => {
-                    tell(
-                        state,
-                        user_id,
-                        &previous,
-                        VoiceRightsStatus::Ended,
-                        &[VoiceRight::Connect],
-                    );
-                    voice_state::depart(state, user_id, &previous, true);
-                    return Standing::Ended(error);
-                }
-                Expulsion::Gone => return Standing::Ended(error),
-                Expulsion::Stale => {}
-            },
+        let (found, refusal) = match read(state, door, user_id, Place::of(seat)).await {
+            Reading::Granted(rights) => (Some(rights), left_meanwhile()),
+            Reading::Refused(error) => (None, error),
             Reading::Unreadable => {
                 let spacing = state.rights.patience().spacing;
-                let now = Instant::now();
-                state.voice.miss(user_id, occupation, now, spacing);
+                state
+                    .voice
+                    .miss(user_id, seat.occupation, Instant::now(), spacing);
                 break;
             }
-        }
-        if last {
-            break;
+        };
+        let harmless = door == Door::Renewal
+            && found
+                .as_deref()
+                .is_some_and(|rights| !state.voice.takes_away(user_id, seat.occupation, rights));
+        let refusal = match apply(state, who, (began, harmless), found.as_deref(), refusal) {
+            Ok(standing) => return standing,
+            Err(refusal) => refusal,
+        };
+        let spent = attempt == door.readings() || started.elapsed() >= REREADS_LIMIT;
+        match overtaken.take() {
+            Some(earlier) if spent => {
+                let seen = seen_by_either(found, earlier);
+                if let Ok(standing) = apply(state, who, (began, true), seen.as_deref(), refusal) {
+                    return standing;
+                }
+                break;
+            }
+            _ => overtaken = Some(found),
         }
     }
-    state.voice.postpone(user_id, occupation);
+    state.voice.postpone(user_id, seat.occupation);
     chase(state);
     Standing::Unread
 }
 
+pub async fn review_guild(state: &AppState, guild_id: GuildId, mark: u64) -> Tally {
+    let pass = state.rights.pass_of(guild_id);
+    let _alone = pass.lock().await;
+    review(state, state.voice.unread_since(guild_id, mark)).await
+}
+
 pub async fn review(state: &AppState, seats: Vec<(UserId, VoiceState)>) -> Tally {
+    review_until(state, seats, None).await
+}
+
+async fn review_until(
+    state: &AppState,
+    seats: Vec<(UserId, VoiceState)>,
+    until: Option<Instant>,
+) -> Tally {
     let wasted = AtomicU64::new(0);
     let limit = u64::try_from(WASTE_LIMIT.as_millis()).unwrap_or(u64::MAX);
     let wasted = &wasted;
@@ -628,6 +711,9 @@ pub async fn review(state: &AppState, seats: Vec<(UserId, VoiceState)>) -> Tally
                 return Standing::Unread;
             }
             let started = Instant::now();
+            if until.is_some_and(|until| started >= until) {
+                return Standing::Unread;
+            }
             let standing = settle_rights(state, Door::Renewal, user_id, &seat).await;
             if matches!(standing, Standing::Unread) {
                 let spent = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -749,6 +835,7 @@ async fn bring_back(state: &AppState) -> Returns {
 struct Chase {
     started: Instant,
     pause: Duration,
+    told: bool,
     suspended: usize,
     invited: usize,
     ended: usize,
@@ -771,8 +858,24 @@ impl Chase {
         self.ended = 0;
     }
 
+    fn log_outage(&mut self, state: &AppState) {
+        if self.told || state.rights.readable() {
+            return;
+        }
+        self.told = true;
+        tracing::warn!(
+            seats = state.voice.due().len(),
+            "voice rights cannot be read: the seats keep what was confirmed and are read again"
+        );
+    }
+
     async fn round(&mut self, state: &AppState) {
-        let tally = review(state, state.voice.due()).await;
+        let mut due = state.voice.due();
+        let waiting = due.len();
+        due.retain(|(_, seat)| !seat.guild_id.is_some_and(|id| state.rights.is_passing(id)));
+        let until = Instant::now() + CHASE_ROUND;
+        let tally = review_until(state, due, Some(until)).await;
+        self.log_outage(state);
         let outage = state.rights.out_of_reach();
         let overdue = state
             .voice
@@ -797,12 +900,13 @@ impl Chase {
             self.log_return(state);
         }
         let moved = tally.read + tally.ended + returns.invited + returns.ended > 0;
+        let left_aside = waiting > tally.read + tally.ended + tally.unread;
         let slowest = state
             .rights
             .patience()
             .spacing
             .clamp(CHASE_FIRST, CHASE_SLOWEST);
-        self.pause = if moved {
+        self.pause = if moved || left_aside {
             CHASE_FIRST
         } else {
             (self.pause * 2).min(slowest)
@@ -819,14 +923,12 @@ fn chase(state: &AppState) {
         let mut chase = Chase {
             started: Instant::now(),
             pause: CHASE_FIRST,
+            told: false,
             suspended: 0,
             invited: 0,
             ended: 0,
         };
-        tracing::warn!(
-            seats = state.voice.due().len(),
-            "voice rights cannot be read: the seats keep what was confirmed and are read again"
-        );
+        chase.log_outage(&state);
         let idle = |state: &AppState| state.voice.due().is_empty() && !state.voice.holds_any();
         loop {
             tokio::time::sleep(chase.pause).await;
@@ -840,10 +942,12 @@ fn chase(state: &AppState) {
             chase.round(&state).await;
         }
         chase.log_return(&state);
-        tracing::info!(
-            seconds = chase.started.elapsed().as_secs(),
-            "every voice seat was read again"
-        );
+        if chase.told {
+            tracing::info!(
+                seconds = chase.started.elapsed().as_secs(),
+                "every voice seat was read again"
+            );
+        }
     });
 }
 
@@ -1010,6 +1114,34 @@ mod tests {
 
     fn opened_now(sequence: u64) -> SessionId {
         SessionId::from_u64(((unix_now_ms() - RCORD_EPOCH_MS) << 22) | sequence)
+    }
+
+    #[test]
+    fn only_what_two_overtaken_readings_both_saw_lost_is_taken_away() {
+        let silent = SeatRights {
+            speak_denied: true,
+            stream: true,
+            ..SeatRights::default()
+        };
+        let hidden = SeatRights::default();
+        let seen = |latest: &SeatRights, earlier: &SeatRights| {
+            seen_by_either(
+                Some(Box::new(latest.clone())),
+                Some(Box::new(earlier.clone())),
+            )
+            .map(|rights| (rights.speak_denied, rights.stream))
+        };
+        assert_eq!(seen(&silent, &hidden), Some((false, true)));
+        assert_eq!(seen(&hidden, &silent), Some((false, true)));
+        assert_eq!(seen(&silent, &silent), Some((true, true)));
+        for (latest, earlier) in [(true, false), (false, true)] {
+            let one = seen_by_either(
+                latest.then(|| Box::new(silent.clone())),
+                earlier.then(|| Box::new(silent.clone())),
+            );
+            assert!(one.is_some_and(|rights| rights.speak_denied));
+        }
+        assert!(seen_by_either(None, None).is_none());
     }
 
     #[test]
