@@ -275,6 +275,25 @@ test("a place ended by the server is never taken back by the application, whiche
   await clear();
 });
 
+test("an entry refused elsewhere never leads back to a place that was ended", async () => {
+  for (const [name, lose] of LOST.slice(1)) {
+    await clear();
+    connections.length = 0;
+    await enter(store, HERE);
+    server.closes = NEXT;
+    const link = connections.at(-1);
+    decide(null);
+    await enter(store, NEXT);
+    server.closes = null;
+    assert.deepEqual([store.voiceTarget?.channelId, link?.closed], [HERE, false], name);
+    await lose();
+    await turns();
+    assert.deepEqual(entries(), [[HERE, false, 200], [NEXT, false, 403], [HERE, true, 409]], name);
+    assert.deepEqual([get(app).voice.connected, store.voiceTarget, link?.closed], [false, null, true], name);
+  }
+  await clear();
+});
+
 test("a cut alone brings back the place, where the server says it is", async () => {
   for (const [name, place, cut] of [
     ["gateway", HERE, () => reconnect()],

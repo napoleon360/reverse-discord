@@ -93,7 +93,7 @@ let place = "";
 let seat: string | null = null;
 let wayBack: string | null = null;
 
-export const server: { relays: boolean; spawns: string | null } = { relays: false, spawns: null };
+export const server: { relays: boolean; spawns: string | null; closes: string | null } = { relays: false, spawns: null, closes: null };
 
 const media = {
   joinVoice: async (options: { onSfuFailure: Connection["fail"]; onLinkStatus: (status: string) => void }): Promise<Connection> => {
@@ -209,6 +209,9 @@ async function answer(method: string, path: string, body: Record<string, unknown
   if (path.endsWith("/voice/join")) {
     if (body?.returning === true && wayBack === null) {
       return refusal(409, 40159, "this voice seat was ended");
+    }
+    if (body?.channel_id === server.closes) {
+      return refusal(403, 50013, "missing permissions");
     }
     place = body?.returning === true && wayBack !== null ? wayBack : (server.spawns ?? String(body?.channel_id));
     await reach("seat");

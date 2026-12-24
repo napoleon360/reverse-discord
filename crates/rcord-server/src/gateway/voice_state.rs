@@ -1609,9 +1609,7 @@ impl VoiceRegistry {
     }
 
     pub fn ask_in(&self, user_id: UserId, device: SessionId) {
-        let mut table = self.table();
-        table.departures.remove(&user_id);
-        if let Some(open) = table.returning.get_mut(&user_id) {
+        if let Some(open) = self.table().returning.get_mut(&user_id) {
             open.retain(|(holder, _)| *holder != device);
         }
     }
