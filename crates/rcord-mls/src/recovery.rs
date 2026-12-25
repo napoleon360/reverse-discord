@@ -21,6 +21,7 @@ const PACKAGE_WINDOW: u64 = 60_000;
 const RETRY: u64 = 15_000;
 const PACKAGE_RATE: (u32, u64) = (6, 60_000);
 const HANDSHAKE_RATE: (u32, u64) = (20, 10_000);
+pub(crate) const GROUP_VALUES: usize = 5;
 
 pub(crate) struct Dice(pub(crate) u64);
 
@@ -316,6 +317,7 @@ impl World {
         assert!(kept.ranks <= here && kept.failed <= here, "{kept:?}");
         assert!(kept.refused <= here + gone, "{kept:?}");
         assert!(kept.delivered <= REPORT_HISTORY, "{kept:?}");
+        assert!(kept.stored <= GROUP_VALUES, "{kept:?}");
     }
 
     fn tick(&mut self) {

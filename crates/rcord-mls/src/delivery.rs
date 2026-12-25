@@ -25,20 +25,16 @@ use crate::{
 
 pub struct Delivery {
     signer: SignatureKeyPair,
-    salt: u64,
+    provider: OpenMlsRustCrypto,
 }
 
 impl Delivery {
     pub fn new() -> Result<Self, Fault> {
         let signer =
             SignatureKeyPair::new(CIPHERSUITE.signature_algorithm()).map_err(|_| Fault::Library)?;
-        let salt = OpenMlsRustCrypto::default()
-            .rand()
-            .random_array::<8>()
-            .map_err(|_| Fault::Library)?;
         Ok(Self {
             signer,
-            salt: u64::from_be_bytes(salt),
+            provider: OpenMlsRustCrypto::default(),
         })
     }
 
@@ -48,6 +44,11 @@ impl Delivery {
 
     fn sender(&self) -> ExternalSender {
         ExternalSender::new(self.signer.public().to_vec().into(), server_credential())
+    }
+
+    fn group_id(&self, channel: u64) -> Option<Vec<u8>> {
+        let drawn = self.provider.rand().random_array::<8>().ok()?;
+        Some([channel.to_be_bytes(), drawn].concat())
     }
 }
 
@@ -59,6 +60,7 @@ pub(crate) struct Kept {
     pub(crate) failed: usize,
     pub(crate) refused: usize,
     pub(crate) delivered: usize,
+    pub(crate) stored: usize,
 }
 
 #[cfg(test)]
@@ -72,7 +74,20 @@ impl Room {
             failed: self.failed.len(),
             refused: self.refused.len(),
             delivered: self.delivered.len(),
+            stored: self.stored(),
         }
+    }
+
+    fn stored(&self) -> usize {
+        let Phase::Active(active) = &self.phase else {
+            return 0;
+        };
+        let values = active.provider.storage().values.read().expect("store");
+        let waiting = active
+            .batch
+            .as_ref()
+            .map_or(0, |batch| batch.messages.len());
+        values.len() - waiting
     }
 }
 
@@ -228,7 +243,6 @@ enum Phase {
 
 pub struct Room {
     channel: u64,
-    generation: u64,
     provider: OpenMlsRustCrypto,
     participants: BTreeMap<u64, Participant>,
     phase: Phase,
@@ -262,7 +276,6 @@ impl Room {
     pub fn new(channel: u64) -> Self {
         Self {
             channel,
-            generation: 0,
             provider: OpenMlsRustCrypto::default(),
             participants: BTreeMap::new(),
             phase: Phase::Idle,
@@ -898,13 +911,11 @@ impl Room {
     }
 
     fn start_founding(&mut self, ds: &Delivery, now: Instant) -> Vec<Outgoing> {
-        let Some((founder, key)) = self.queue(&[]).into_iter().next() else {
+        let first = self.queue(&[]).into_iter().next();
+        let (Some((founder, key)), Some(group_id)) = (first, ds.group_id(self.channel)) else {
             self.phase = Phase::Idle;
             return Vec::new();
         };
-        self.generation = self.generation.wrapping_add(1);
-        let mut group_id = self.channel.to_be_bytes().to_vec();
-        group_id.extend_from_slice(&ds.salt.wrapping_add(self.generation).to_be_bytes());
         self.phase = Phase::Founding(Founding {
             founder,
             key: key.clone(),
@@ -1237,6 +1248,7 @@ fn stage(
 ) -> Result<Staged, Reason> {
     let mut trial = replica(active).ok_or(Reason::Invalid)?;
     let staged = verify_commit(&mut trial, batch, user, sender_key, commit, welcome)?;
+    trial.provider = OpenMlsRustCrypto::default();
     trial
         .group
         .merge_commit(trial.provider.storage(), staged)

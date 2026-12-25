@@ -9,6 +9,7 @@ use openmls::prelude::{
 };
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::OpenMlsRustCrypto;
+use openmls_traits::storage::StorageProvider as _;
 use openmls_traits::OpenMlsProvider as _;
 
 use crate::{
@@ -314,6 +315,12 @@ impl Session {
             return Err(Fault::Resync);
         }
         let group = self.group.as_mut().ok_or(Fault::Resync)?;
+        for queued in group.pending_proposals() {
+            self.provider
+                .storage()
+                .remove_proposal(group.group_id(), queued.proposal_reference_ref())
+                .map_err(|_| Fault::Library)?;
+        }
         if let Some(pending) = self.pending.take() {
             if pending.commit == bytes {
                 group
@@ -432,6 +439,13 @@ impl Session {
                 .map_err(|_| Fault::Library)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+impl Session {
+    pub(crate) fn stored(&self) -> usize {
+        self.provider.storage().values.read().expect("store").len()
     }
 }
 

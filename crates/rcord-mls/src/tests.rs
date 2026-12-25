@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use crate::client::validity;
 use crate::forge::{init_key_of, Forger};
-use crate::recovery::usual;
+use crate::recovery::{usual, GROUP_VALUES};
 use crate::{
     Applied, Delivery, Event, Fault, Outgoing, Reason, Room, Session, Submission, COMMIT_TIMEOUT,
     FOUNDING_RETRY, GROUP_MEMBERS_MAX, KEY_PACKAGE_CLOCK_TOLERANCE, KEY_PACKAGE_MAX_VALIDITY,
@@ -2713,8 +2713,54 @@ fn what_a_room_keeps_stays_bounded_while_accounts_come_and_go() {
         assert!(kept.ranks <= 2 && kept.failed <= 2, "{kept:?}");
         assert!(kept.refused <= 2, "{kept:?}");
         assert!(kept.delivered <= REPORT_HISTORY, "{kept:?}");
+        assert!(kept.stored <= GROUP_VALUES, "{kept:?}");
     }
     net.assert_converged(&[1, 2]);
+}
+
+#[test]
+fn a_group_keeps_no_proposal_of_its_past_epochs() {
+    let mut net = Net::new();
+    for user in 1..=3 {
+        net.enter(user);
+        net.settle();
+    }
+    let mut members = BTreeMap::new();
+    for _ in 0..30 {
+        net.republish(3);
+        let kept = net.room.kept();
+        assert!(kept.stored <= GROUP_VALUES, "{kept:?}");
+        net.settle();
+        let kept = net.room.kept();
+        assert!(kept.stored <= GROUP_VALUES, "{kept:?}");
+        for user in [1, 2] {
+            let stored = net.clients[&user].stored();
+            let first = *members.entry(user).or_insert(stored);
+            assert_eq!(stored, first, "member {user}");
+        }
+    }
+    assert_eq!(net.room.epoch(), Some(32));
+    net.assert_converged(&[1, 2, 3]);
+}
+
+#[test]
+fn no_two_groups_of_a_channel_share_an_identifier() {
+    let mut net = Net::new();
+    let mut seen = BTreeSet::new();
+    for _ in 0..3 {
+        net.room = Room::new(CHANNEL);
+        net.enter(1);
+        net.settle();
+        assert!(seen.insert(net.room.group_id().expect("group")));
+        net.republish(1);
+        net.settle();
+        assert!(seen.insert(net.room.group_id().expect("group")));
+        net.leave(1);
+        net.settle();
+        assert!(net.room.is_empty());
+    }
+    let channel = CHANNEL.to_be_bytes();
+    assert!(seen.iter().all(|id| id.len() == 16 && id[..8] == channel));
 }
 
 #[test]
