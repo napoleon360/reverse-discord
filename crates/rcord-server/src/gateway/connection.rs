@@ -1007,19 +1007,47 @@ async fn on_frame(
             Flow::Continue
         }
         (Opcode::VOICE_MLS_KEY_PACKAGE, Some(user_id)) => {
-            super::voice_mls::key_package(state, user_id, frame.d);
+            if let Some(active) = session.as_ref() {
+                let sender = super::voice_mls::Sender {
+                    user_id,
+                    device: active.seat,
+                    connection: &active.id,
+                };
+                super::voice_mls::key_package(state, sender, frame.d);
+            }
             Flow::Continue
         }
         (Opcode::VOICE_MLS_COMMIT, Some(user_id)) => {
-            super::voice_mls::commit(state, user_id, frame.d);
+            if let Some(active) = session.as_ref() {
+                let sender = super::voice_mls::Sender {
+                    user_id,
+                    device: active.seat,
+                    connection: &active.id,
+                };
+                super::voice_mls::commit(state, sender, frame.d);
+            }
             Flow::Continue
         }
         (Opcode::VOICE_MLS_GROUP_INFO, Some(user_id)) => {
-            super::voice_mls::group_info(state, user_id, frame.d);
+            if let Some(active) = session.as_ref() {
+                let sender = super::voice_mls::Sender {
+                    user_id,
+                    device: active.seat,
+                    connection: &active.id,
+                };
+                super::voice_mls::group_info(state, sender, frame.d);
+            }
             Flow::Continue
         }
         (Opcode::VOICE_MLS_FAILURE, Some(user_id)) => {
-            super::voice_mls::failure(state, user_id, frame.d);
+            if let Some(active) = session.as_ref() {
+                let sender = super::voice_mls::Sender {
+                    user_id,
+                    device: active.seat,
+                    connection: &active.id,
+                };
+                super::voice_mls::failure(state, sender, frame.d);
+            }
             Flow::Continue
         }
         _ => Flow::Continue,
