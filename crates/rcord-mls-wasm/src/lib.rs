@@ -154,10 +154,23 @@ impl VoiceMls {
         }
     }
 
-    pub fn welcome(&mut self, welcome: &str, confirmation_tag: &str) -> Reply {
-        Reply::settled(decode(welcome).and_then(|bytes| {
-            decode(confirmation_tag).and_then(|tag| self.session.welcome(&bytes, &tag))
+    pub fn welcome(
+        &mut self,
+        group_id: &str,
+        epoch: u64,
+        welcome: &str,
+        confirmation_tag: &str,
+    ) -> Reply {
+        Reply::settled(decode(group_id).and_then(|id| {
+            decode(welcome).and_then(|bytes| {
+                decode(confirmation_tag)
+                    .and_then(|tag| self.session.welcome(&id, epoch, &bytes, &tag))
+            })
         }))
+    }
+
+    pub fn admission(&self) -> Option<u64> {
+        self.session.admission()
     }
 
     pub fn proposals(

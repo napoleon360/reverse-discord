@@ -18,9 +18,10 @@ use openmls_traits::OpenMlsProvider as _;
 
 use crate::accusations::Accusations;
 use crate::{
-    key_package, message, protocol, serialize, server_credential, user_of, Fault, CIPHERSUITE,
-    COMMIT_TIMEOUT, FOUNDING_RETRY, GROUP_MEMBERS_MAX, KEY_PACKAGE_CLOCK_MARGIN,
-    KEY_PACKAGE_MAX_VALIDITY, KEY_PACKAGE_MIN_REMAINING, REPORT_HISTORY, REPORT_WINDOW,
+    covers, key_package, message, parent_parts, protocol, serialize, server_credential, user_of,
+    Fault, CIPHERSUITE, COMMIT_TIMEOUT, FOUNDING_RETRY, GROUP_MEMBERS_MAX,
+    KEY_PACKAGE_CLOCK_MARGIN, KEY_PACKAGE_MAX_VALIDITY, KEY_PACKAGE_MIN_REMAINING,
+    LEAF_NODE_MAX_BYTES, REPORT_HISTORY, REPORT_WINDOW,
 };
 
 pub struct Delivery {
@@ -483,6 +484,7 @@ impl Room {
     ) -> Vec<Outgoing> {
         let key = self.participants.get(&user).map(|known| known.key.clone());
         let recipients = self.current_members();
+        let known = self.known_keys(None);
         let barred = match &self.phase {
             Phase::Active(active) => active.batch.as_ref().is_some_and(|batch| {
                 batch.committer.0 != user && !self.allowed(user, &batch.added)
@@ -521,7 +523,7 @@ impl Room {
         let verdict = match (&key, batch.epoch == current, designated) {
             (_, false, _) => Err(Reason::StaleEpoch),
             (Some(sender_key), true, true) => {
-                stage(active, &batch, user, sender_key, commit, welcome)
+                stage(active, &batch, &known, user, sender_key, commit, welcome)
             }
             _ => Err(Reason::NotDesignated),
         };
@@ -622,8 +624,19 @@ impl Room {
         now: Instant,
     ) -> Vec<Outgoing> {
         let to = self.participants.get(&user).map(|known| known.key.clone());
-        self.delivered
-            .retain(|entry| now.saturating_duration_since(entry.at) <= REPORT_WINDOW);
+        let current = match &self.phase {
+            Phase::Active(active) => Some((
+                active.group.group_id().as_slice().to_vec(),
+                active.group.group_context().epoch().as_u64(),
+            )),
+            _ => None,
+        };
+        self.delivered.retain(|entry| {
+            now.saturating_duration_since(entry.at) <= REPORT_WINDOW
+                || current.as_ref().is_some_and(|(group_id, epoch)| {
+                    entry.group_id == *group_id && entry.epoch == *epoch
+                })
+        });
         let Some(entry) = self
             .delivered
             .iter()
@@ -695,23 +708,22 @@ impl Room {
         let Some(fresh) = keys_of(package) else {
             return true;
         };
-        let leaves: Vec<Vec<u8>> = match &self.phase {
-            Phase::Active(active) => active
-                .group
-                .members()
-                .map(|member| member.encryption_key)
-                .collect(),
-            _ => Vec::new(),
+        let known = self.known_keys(Some(user));
+        fresh.iter().any(|key| known.contains(key))
+    }
+
+    fn known_keys(&self, except: Option<u64>) -> BTreeSet<Vec<u8>> {
+        let mut known = match &self.phase {
+            Phase::Active(active) => tree_keys(&active.group),
+            _ => BTreeSet::new(),
         };
-        let pending = self
-            .participants
-            .iter()
-            .filter(|(other, _)| **other != user)
-            .flat_map(|(_, participant)| keys_of(&participant.package).unwrap_or_default());
-        leaves
-            .into_iter()
-            .chain(pending)
-            .any(|used| fresh.contains(&used))
+        known.extend(
+            self.participants
+                .iter()
+                .filter(|(user, _)| Some(**user) != except)
+                .flat_map(|(_, participant)| keys_of(&participant.package).unwrap_or_default()),
+        );
+        known
     }
 
     fn evict(&mut self, added: &[(u64, Vec<u8>)]) -> Vec<Outgoing> {
@@ -1184,6 +1196,7 @@ fn fit(leaf: &LeafNode) -> bool {
             .contains(&VerifiableCiphersuite::from(CIPHERSUITE))
         && capabilities.credentials().contains(&CredentialType::Basic)
         && leaf.extensions().iter().next().is_none()
+        && serialize(leaf).is_some_and(|bytes| bytes.len() <= LEAF_NODE_MAX_BYTES)
 }
 
 fn keys_of(package: &KeyPackage) -> Option<[Vec<u8>; 2]> {
@@ -1238,25 +1251,55 @@ fn replica(active: &Active) -> Option<Active> {
     })
 }
 
+fn raised_keys(
+    group: &PublicGroup,
+    committer: LeafNodeIndex,
+    leaf: &LeafNode,
+) -> Option<Vec<Vec<u8>>> {
+    let place = 2 * committer.u32();
+    let own = serialize(leaf.encryption_key())?;
+    let mut raised = vec![VLBytes::tls_deserialize_exact(own)
+        .ok()?
+        .as_slice()
+        .to_vec()];
+    for (index, parent) in group.treesync().full_parents() {
+        if covers(2 * index.u32() + 1, place) {
+            raised.push(parent_parts(parent)?.0);
+        }
+    }
+    Some(raised)
+}
+
 fn stage(
     active: &Active,
     batch: &Batch,
+    known: &BTreeSet<Vec<u8>>,
     user: u64,
     sender_key: &[u8],
     commit: &[u8],
     welcome: Option<&[u8]>,
 ) -> Result<Staged, Reason> {
     let mut trial = replica(active).ok_or(Reason::Invalid)?;
-    let staged = verify_commit(&mut trial, batch, user, sender_key, commit, welcome)?;
+    let (staged, committer) = verify_commit(&mut trial, batch, user, sender_key, commit, welcome)?;
+    let path = staged.update_path_leaf_node().cloned();
     trial.provider = OpenMlsRustCrypto::default();
     trial
         .group
         .merge_commit(trial.provider.storage(), staged)
         .map_err(|_| Reason::Invalid)?;
     let before = tree_keys(&active.group);
-    let usable = tree_keys(&trial.group)
+    let sealed = tree_keys(&trial.group)
         .difference(&before)
         .all(|key| seals(&trial.provider, key));
+    let fresh = path.as_ref().is_none_or(|leaf| {
+        raised_keys(&trial.group, committer, leaf).is_some_and(|raised| {
+            let distinct: BTreeSet<&Vec<u8>> = raised.iter().collect();
+            fit(leaf)
+                && distinct.len() == raised.len()
+                && raised.iter().all(|key| !known.contains(key))
+        })
+    });
+    let usable = sealed && fresh;
     Ok(if usable {
         Staged::Accepted(Box::new(trial))
     } else {
@@ -1271,16 +1314,16 @@ fn verify_commit(
     sender_key: &[u8],
     commit: &[u8],
     welcome: Option<&[u8]>,
-) -> Result<openmls::prelude::StagedCommit, Reason> {
+) -> Result<(openmls::prelude::StagedCommit, LeafNodeIndex), Reason> {
     let incoming = protocol(commit).ok_or(Reason::Invalid)?;
     let processed = active
         .group
         .process_message(active.provider.crypto(), incoming)
         .map_err(|_| Reason::Invalid)?;
-    let Sender::Member(leaf) = processed.sender() else {
+    let Sender::Member(leaf) = *processed.sender() else {
         return Err(Reason::NotDesignated);
     };
-    let owner = active.group.leaf(*leaf).ok_or(Reason::Invalid)?;
+    let owner = active.group.leaf(leaf).ok_or(Reason::Invalid)?;
     if owner.signature_key().as_slice() != sender_key || user_of(owner.credential()) != Some(user) {
         return Err(Reason::NotDesignated);
     }
@@ -1335,5 +1378,5 @@ fn verify_commit(
         }
         _ => return Err(Reason::WelcomeMismatch),
     }
-    Ok(*staged)
+    Ok((*staged, leaf))
 }

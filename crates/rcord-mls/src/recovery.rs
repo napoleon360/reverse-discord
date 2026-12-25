@@ -6,8 +6,8 @@ use openmls::prelude::Lifetime;
 
 use crate::client::validity;
 use crate::{
-    Applied, Delivery, Event, Fault, Outgoing, Reason, Room, Session, Submission, Submitted,
-    REPORT_HISTORY, SERVER_IDENTITY,
+    Applied, Delivery, Event, Fault, Outgoing, Reason, Room, Session, Status, Submission,
+    Submitted, REPORT_HISTORY, SERVER_IDENTITY,
 };
 
 const CHANNEL: u64 = 77;
@@ -145,6 +145,15 @@ struct World {
     dice: Dice,
     burst: (u64, usize),
     flooded: bool,
+    bad: BTreeSet<u64>,
+    outdated: bool,
+    wrongs: Wrongs,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Wrongs {
+    pub(crate) refused: u64,
+    pub(crate) blamed: u64,
 }
 
 fn flip(bytes: &[u8]) -> Vec<u8> {
@@ -175,6 +184,9 @@ impl World {
             dice: Dice(seed.wrapping_mul(0xd134_2543_de82_ef95) | 1),
             burst: (0, 0),
             flooded: false,
+            bad: BTreeSet::new(),
+            outdated: false,
+            wrongs: Wrongs::default(),
         };
         let phase = world.dice.roll(1_000);
         world.plan(phase, Due::Tick);
@@ -279,6 +291,13 @@ impl World {
             self.refuse(user, submission, Reason::NoGroup);
             return;
         }
+        let honest = !self.bad.contains(&user);
+        if let (true, Upload::Report(group_id, epoch)) = (honest, &upload) {
+            let author = self.authors.get(&(group_id.clone(), *epoch));
+            if author.is_some_and(|author| !self.bad.contains(author)) {
+                self.wrongs.blamed += 1;
+            }
+        }
         let now = self.now();
         let room = self.room.get_or_insert_with(|| Room::new(CHANNEL));
         let mut out = room.sync(&self.ds, &self.present, now);
@@ -290,6 +309,19 @@ impl World {
             }
             Upload::Report(id, epoch) => room.report(&self.ds, user, &id, epoch, now),
         };
+        let unusable = answer.iter().any(|sent| {
+            matches!(
+                sent.event,
+                Event::Rejected {
+                    submission: Submission::Commit,
+                    reason: Reason::Invalid,
+                    ..
+                }
+            )
+        });
+        if honest && unusable {
+            self.wrongs.refused += 1;
+        }
         for sent in answer.iter().filter(|_| submission == Submission::Commit) {
             if let Event::Commit {
                 group_id, epoch, ..
@@ -449,7 +481,11 @@ impl World {
                         }
                     }
                     Err(Fault::Ignored) => {}
-                    Err(_) => self.join(user),
+                    Err(Fault::Corrupt) => {
+                        self.upload(user, Upload::Report(group_id, epoch));
+                        self.join(user);
+                    }
+                    Err(Fault::Resync | Fault::Library) => self.join(user),
                 }
             }
             Event::Commit {
@@ -478,7 +514,7 @@ impl World {
                 confirmation_tag,
             } => {
                 let read = session
-                    .welcome(&welcome, &confirmation_tag)
+                    .welcome(&group_id, epoch, &welcome, &confirmation_tag)
                     .map(|()| Applied::Advanced);
                 self.read(user, &group_id, epoch, read);
             }
@@ -536,6 +572,18 @@ impl World {
                 if let Some(session) = client.session.as_mut() {
                     session.rejected().expect("a commit taken back");
                 }
+            }
+            (Submission::Commit, Reason::Invalid) if !client.faulty => {
+                let admitted = client
+                    .session
+                    .as_ref()
+                    .filter(|session| session.status() == Status::Committing)
+                    .and_then(|session| Some((session.group_id()?, session.admission()?)))
+                    .filter(|_| !(self.outdated && user.is_multiple_of(2)));
+                if let Some((group_id, epoch)) = admitted {
+                    self.upload(user, Upload::Report(group_id, epoch));
+                }
+                self.join(user);
             }
             _ if client.faulty && client.conduct.malformed => {}
             _ => self.join(user),
@@ -625,6 +673,9 @@ impl World {
                 skew,
             } => {
                 if !self.clients.contains_key(&user) {
+                    if faulty {
+                        self.bad.insert(user);
+                    }
                     self.present.push((user, self.now()));
                     self.open(user, faulty, lag, skew, None);
                 }
@@ -1013,12 +1064,14 @@ pub(crate) struct Verdict {
     pub(crate) wait: u64,
     pub(crate) failing: u64,
     pub(crate) events: Vec<(Option<u64>, u64)>,
+    pub(crate) wrongs: Wrongs,
 }
 
 impl Verdict {
     pub(crate) fn holds(&self) -> bool {
         self.back.is_some_and(|back| back <= self.bound)
             && self.events.iter().all(|(back, _)| back.is_some())
+            && self.wrongs == Wrongs::default()
     }
 
     pub(crate) fn within_the_closer_estimate(&self) -> bool {
@@ -1031,9 +1084,17 @@ impl Verdict {
     }
 }
 
-pub(crate) fn play(seed: u64, present: u64, faulty: u64, clocks: Clocks, brevity: u64) -> Verdict {
+pub(crate) fn play_among(
+    seed: u64,
+    present: u64,
+    faulty: u64,
+    clocks: Clocks,
+    brevity: u64,
+    outdated: bool,
+) -> Verdict {
     let script = script(seed, present, faulty, clocks, brevity);
     let mut world = World::new(seed);
+    world.outdated = outdated;
     for (at, act) in script.acts {
         world.act_at(at, act);
     }
@@ -1044,6 +1105,7 @@ pub(crate) fn play(seed: u64, present: u64, faulty: u64, clocks: Clocks, brevity
         back: world.returned(script.departure, present),
         wait: 0,
         events: Vec::new(),
+        wrongs: world.wrongs,
     };
     if verdict.back.is_none() {
         return verdict;
@@ -1061,12 +1123,17 @@ pub(crate) fn play(seed: u64, present: u64, faulty: u64, clocks: Clocks, brevity
         let back = world.settle(verdict.bound);
         verdict.events.push((back, world.failing()));
     }
+    verdict.wrongs = world.wrongs;
     verdict
 }
 
 fn assert_everybody_recovers(games: &[(u64, u64, u64)], clocks: Clocks) {
+    assert_everybody_recovers_among(games, clocks, false);
+}
+
+fn assert_everybody_recovers_among(games: &[(u64, u64, u64)], clocks: Clocks, outdated: bool) {
     for (seed, present, faulty) in games.iter().copied() {
-        let verdict = play(seed, present, faulty, clocks, 4);
+        let verdict = play_among(seed, present, faulty, clocks, 4, outdated);
         if !verdict.within_the_closer_estimate() {
             println!("seed {seed} goes past the closer estimate: {verdict:?}");
         }
@@ -1139,6 +1206,11 @@ fn everybody_able_to_agree_shares_an_epoch_within_the_bound_whatever_their_clock
         &[(242, 2, 2), (498, 2, 3), (357, 3, 2), (1, 5, 1)],
         Clocks::Off,
     );
+}
+
+#[test]
+fn everybody_able_to_agree_shares_an_epoch_within_the_bound_beside_clients_that_report_less() {
+    assert_everybody_recovers_among(&[(40, 3, 3), (357, 3, 2), (2, 5, 1)], Clocks::Off, true);
 }
 
 #[test]

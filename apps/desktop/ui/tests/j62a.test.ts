@@ -423,8 +423,54 @@ test("a refusal of the commit being waited for is never left alone", () => {
     call.announce(call.seats, 1, call.newcomer("44", 1), "42");
     call.refuse(first, reason, 1);
     assert.equal(first.harness.keyPackages().length, 2, `${reason} forces a fresh session`);
+    assert.equal(first.harness.sent.filter((entry) => entry.op === OP_FAILURE).length, 0, reason);
     call.stop();
   }
+});
+
+test("a member still on the state of its welcome reports the member who let it in when its commit is refused", () => {
+  for (const reason of ["invalid", "unexpected_proposals"] as const) {
+    const call = new Call();
+    const [, second] = call.seats;
+    call.announce(call.seats, 1, call.newcomer("44", 1), "43");
+    assert.equal(second.driver.view().phase, "committing");
+    call.refuse(second, reason, 1);
+    const reports = second.harness.sent.filter((entry) => entry.op === OP_FAILURE);
+    if (reason === "invalid") {
+      assert.deepEqual(reports.map((entry) => entry.data), [{ group_id: GROUP_ID, epoch: 1 }]);
+    } else {
+      assert.equal(reports.length, 0);
+    }
+    assert.equal(second.harness.sent.at(-1)?.op, OP_KEY_PACKAGE);
+    assert.equal(second.harness.keyPackages().length, 2);
+    call.stop();
+  }
+});
+
+test("a refusal that cannot concern a commit of its own blames nobody, even on the state of a welcome", () => {
+  const call = new Call();
+  const [, second] = call.seats;
+  call.announce(call.seats, 1, call.newcomer("44", 1), "42");
+  assert.notEqual(second.driver.view().phase, "committing");
+  call.refuse(second, "invalid", 1);
+  assert.equal(second.harness.sent.filter((entry) => entry.op === OP_FAILURE).length, 0);
+  assert.equal(second.harness.sent.at(-1)?.op, OP_KEY_PACKAGE);
+  assert.equal(second.harness.keyPackages().length, 2);
+  call.stop();
+});
+
+test("a batch that cannot apply to the state of a welcome is reported and a member past it starts over quietly", () => {
+  const call = new Call();
+  const [first, second] = call.seats;
+  const twice = call.newcomer("42", 1);
+  call.announce([second], 1, twice, "42");
+  const reports = second.harness.sent.filter((entry) => entry.op === OP_FAILURE);
+  assert.deepEqual(reports.map((entry) => entry.data), [{ group_id: GROUP_ID, epoch: 1 }]);
+  assert.equal(second.harness.keyPackages().length, 2);
+  call.announce([first], 1, twice, "43");
+  assert.equal(first.harness.sent.filter((entry) => entry.op === OP_FAILURE).length, 0);
+  assert.equal(first.harness.keyPackages().length, 2);
+  call.stop();
 });
 
 test("stage channels, a full group and leaving the channel stop the client with a French notice", () => {

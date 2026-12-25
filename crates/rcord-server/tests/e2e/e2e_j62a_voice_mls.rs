@@ -477,7 +477,12 @@ impl Peer {
             "VOICE_MLS_WELCOME" => {
                 let welcome = blob(&data["welcome"]);
                 self.wire.push(welcome.clone());
-                session.welcome(&welcome, &blob(&data["confirmation_tag"]))
+                session.welcome(
+                    &blob(&data["group_id"]),
+                    data["epoch"].as_u64().expect("epoch"),
+                    &welcome,
+                    &blob(&data["confirmation_tag"]),
+                )
             }
             "VOICE_MLS_REJECTED" => session.rejected(),
             "VOICE_MLS_RESET" => Err(Fault::Resync),
@@ -527,9 +532,12 @@ impl Peer {
                 "VOICE_MLS_COMMIT" => session
                     .commit(&group_id(), epoch(), &blob(&data["commit"]))
                     .map(|_| ()),
-                "VOICE_MLS_WELCOME" => {
-                    session.welcome(&blob(&data["welcome"]), &blob(&data["confirmation_tag"]))
-                }
+                "VOICE_MLS_WELCOME" => session.welcome(
+                    &group_id(),
+                    epoch(),
+                    &blob(&data["welcome"]),
+                    &blob(&data["confirmation_tag"]),
+                ),
                 _ => Ok(()),
             };
         }
@@ -1237,6 +1245,75 @@ async fn mls_frames_are_checked_bounded_and_rate_limited() {
     assert_eq!(stale["reason"], "stale_epoch");
     assert_eq!(stale["expected_epoch"], epoch);
     assert_eq!(server.state.voice_mls.epoch_of(guild.lobby), Some(epoch));
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_device_that_does_not_hold_the_seat_takes_no_part_in_the_agreement() {
+    let server = spawn_server("devices").await;
+    let alice = server.register("alice_devices").await;
+    let (status, body) = server
+        .call(
+            Method::POST,
+            "/auth/login",
+            None,
+            Some(json!({ "username": "alice_devices", "password": PASSWORD })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let elsewhere = Account {
+        token: body["token"].as_str().expect("token").to_string(),
+        id: alice.id,
+    };
+    let guild = server.guild(&alice, &[]).await;
+    let roster = expected(&[&alice]);
+    let mut seated = Peer::new(&server, &alice, guild.lobby).await;
+    let mut other = Peer::new(&server, &elsewhere, guild.lobby).await;
+    seated.roster = roster.clone();
+    let limit = rcord_server::gateway::voice_mls::KEY_PACKAGE_LIMIT;
+    for _ in 0..=limit {
+        other.publish().await;
+    }
+    let mut reasons = Vec::new();
+    for _ in 0..=limit {
+        let refused = rejection(&mut other).await;
+        reasons.push(refused["reason"].as_str().unwrap_or_default().to_string());
+    }
+    let alone = reasons.iter().filter(|reason| *reason == "not_in_voice");
+    assert_eq!(alone.count(), usize::try_from(limit).unwrap_or(usize::MAX));
+    assert_eq!(reasons.last().map(String::as_str), Some("rate_limited"));
+    let seen = mls_events_within(&mut seated.socket, QUIET).await;
+    assert!(seen.is_empty(), "{seen:?}");
+    server.join(&alice, &guild, guild.lobby).await;
+    seated.publish().await;
+    settle(&server, guild.lobby, &mut [&mut seated], &roster).await;
+    let epoch = server.state.voice_mls.epoch_of(guild.lobby);
+    mls_events_within(&mut other.socket, QUIET).await;
+    for _ in 0..=limit {
+        other.publish().await;
+    }
+    other
+        .send(
+            OP_COMMIT,
+            json!({ "epoch": epoch.unwrap_or_default(), "commit": encode(b"commit") }),
+        )
+        .await;
+    other
+        .send(
+            OP_FAILURE,
+            json!({ "group_id": encode(&[0_u8; 16]), "epoch": epoch.unwrap_or_default() }),
+        )
+        .await;
+    for socket in [&mut other.socket, &mut seated.socket] {
+        let seen = mls_events_within(socket, QUIET).await;
+        assert!(seen.is_empty(), "{seen:?}");
+    }
+    assert_eq!(server.state.voice_mls.epoch_of(guild.lobby), epoch);
+    assert_eq!(seated.epoch(), epoch);
+    seated.publish().await;
+    settle(&server, guild.lobby, &mut [&mut seated], &roster).await;
+    assert!(seated.rejections.is_empty(), "{:?}", seated.rejections);
+    assert_eq!(seated.published, 2);
     server.cleanup().await;
 }
 

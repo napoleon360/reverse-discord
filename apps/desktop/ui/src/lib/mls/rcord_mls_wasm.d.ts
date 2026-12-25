@@ -17,11 +17,12 @@ export class VoiceMls {
   status(): string;
   group_id(): string | undefined;
   epoch(): bigint | undefined;
+  admission(): bigint | undefined;
   authenticator(): string | undefined;
   members(): string[];
   external_sender(signature_key: string, identity: string): Reply;
   create(group_id: string): Reply;
-  welcome(welcome: string, confirmation_tag: string): Reply;
+  welcome(group_id: string, epoch: bigint, welcome: string, confirmation_tag: string): Reply;
   proposals(group_id: string, epoch: bigint, proposals: string[], committer: string, roster: string[]): Reply;
   commit(group_id: string, epoch: bigint, commit: string): Reply;
   rejected(): Reply;

@@ -39,12 +39,14 @@ export type MlsEngine = {
   free(): void;
   key_package(): string;
   signature_key(): string;
+  group_id(): string | undefined;
   epoch(): bigint | undefined;
+  admission(): bigint | undefined;
   authenticator(): string | undefined;
   members(): string[];
   external_sender(signatureKey: string, identity: string): MlsReply;
   create(groupId: string): MlsReply;
-  welcome(welcome: string, confirmationTag: string): MlsReply;
+  welcome(groupId: string, epoch: bigint, welcome: string, confirmationTag: string): MlsReply;
   proposals(groupId: string, epoch: bigint, proposals: string[], committer: string, roster: string[]): MlsReply;
   commit(groupId: string, epoch: bigint, commit: string): MlsReply;
   rejected(): MlsReply;
@@ -182,9 +184,15 @@ export class MlsDriver {
     } else if (event === "VOICE_MLS_CREATE") {
       this.found(engine, text(payload.group_id));
     } else if (event === "VOICE_MLS_WELCOME") {
+      const groupId = text(payload.group_id);
+      const epoch = count(payload.epoch);
       const welcome = text(payload.welcome);
       const tag = text(payload.confirmation_tag);
-      this.settled(welcome === null || tag === null ? null : this.settle(engine.welcome(welcome, tag)), payload);
+      const verdict =
+        groupId === null || epoch === null || welcome === null || tag === null
+          ? null
+          : this.settle(engine.welcome(groupId, BigInt(epoch), welcome, tag));
+      this.settled(verdict, payload);
     } else if (event === "VOICE_MLS_PROPOSALS") {
       this.answer(engine, payload);
     } else if (event === "VOICE_MLS_COMMIT") {
@@ -240,6 +248,9 @@ export class MlsDriver {
     reply.free();
     if (verdict === "ignored") {
       return;
+    }
+    if (verdict === "corrupt") {
+      this.send(OP_FAILURE, { group_id: groupId, epoch });
     }
     if (verdict !== "ok") {
       this.resync();
@@ -297,6 +308,13 @@ export class MlsDriver {
       this.phase = this.engine?.epoch() === undefined ? "waiting" : "synced";
       this.emit();
       return;
+    }
+    if (op === OP_COMMIT && reason === "invalid" && this.phase === "committing") {
+      const groupId = this.engine?.group_id();
+      const admission = this.engine?.admission();
+      if (groupId !== undefined && admission !== undefined) {
+        this.send(OP_FAILURE, { group_id: groupId, epoch: Number(admission) });
+      }
     }
     this.resync();
   }

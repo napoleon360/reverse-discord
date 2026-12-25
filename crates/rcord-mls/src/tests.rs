@@ -5,10 +5,12 @@ use crate::client::validity;
 use crate::forge::{init_key_of, Forger};
 use crate::recovery::{usual, GROUP_VALUES};
 use crate::{
-    Applied, Delivery, Event, Fault, Outgoing, Reason, Room, Session, Submission, COMMIT_TIMEOUT,
-    FOUNDING_RETRY, GROUP_MEMBERS_MAX, KEY_PACKAGE_CLOCK_TOLERANCE, KEY_PACKAGE_MAX_VALIDITY,
-    REPORT_HISTORY, REPORT_WINDOW, SERVER_IDENTITY,
+    Applied, Delivery, Event, Fault, Outgoing, Reason, Room, Session, Status, Submission,
+    COMMIT_TIMEOUT, FOUNDING_RETRY, GROUP_MEMBERS_MAX, KEY_PACKAGE_CLOCK_TOLERANCE,
+    KEY_PACKAGE_MAX_VALIDITY, REPORT_HISTORY, REPORT_WINDOW, SERVER_IDENTITY,
 };
+
+mod random;
 
 const CHANNEL: u64 = 0x0123_4567_89ab_cdef;
 const LABEL: &str = "rcord voice test";
@@ -50,6 +52,11 @@ struct Net {
     relayed: Vec<Event>,
     epochs: BTreeMap<Vec<u8>, (u64, Vec<u64>)>,
     skews: BTreeMap<u64, i64>,
+    authors: BTreeMap<(Vec<u8>, u64), u64>,
+    accused: Vec<(u64, u64)>,
+    silent: Vec<(u64, u64)>,
+    packages: BTreeMap<u64, u32>,
+    muted: BTreeSet<u64>,
 }
 
 impl Net {
@@ -77,6 +84,11 @@ impl Net {
             relayed: Vec::new(),
             epochs: BTreeMap::new(),
             skews: BTreeMap::new(),
+            authors: BTreeMap::new(),
+            accused: Vec::new(),
+            silent: Vec::new(),
+            packages: BTreeMap::new(),
+            muted: BTreeSet::new(),
         }
     }
 
@@ -112,6 +124,7 @@ impl Net {
         .expect("session");
         let package = session.key_package().to_vec();
         self.clients.insert(user, session);
+        *self.packages.entry(user).or_default() += 1;
         self.wire.push(package.clone());
         let order = self.order_of(user);
         let out = self.room.publish(&self.ds, user, order, &package, self.now);
@@ -162,13 +175,37 @@ impl Net {
         }
     }
 
+    fn note(&mut self, out: &[Outgoing], author: u64) {
+        for sent in out {
+            if let Event::Commit {
+                group_id, epoch, ..
+            } = &sent.event
+            {
+                self.authors.insert((group_id.clone(), *epoch), author);
+            }
+        }
+    }
+
+    fn blame(&mut self, user: u64, group_id: &[u8], epoch: u64) {
+        if let Some(author) = self.authors.get(&(group_id.to_vec(), epoch)) {
+            self.accused.push((user, *author));
+        }
+    }
+
     fn handle(&mut self, outgoing: Outgoing, roster: &[u64]) {
         let user = outgoing.user;
+        let reading = matches!(
+            outgoing.event,
+            Event::Commit { .. } | Event::Welcome { .. } | Event::Proposals { .. }
+        );
         let reportable = match &outgoing.event {
             Event::Commit {
                 group_id, epoch, ..
             }
             | Event::Welcome {
+                group_id, epoch, ..
+            }
+            | Event::Proposals {
                 group_id, epoch, ..
             } => Some((group_id.clone(), *epoch)),
             _ => None,
@@ -246,6 +283,7 @@ impl Net {
             } => {
                 self.wire.extend(proposals.iter().cloned());
                 match session.proposals(&group_id, epoch, &proposals, committer, roster) {
+                    Ok(Some(_)) if self.muted.contains(&user) => Ok(()),
                     Ok(Some(mut submitted)) => {
                         match self.hostile.get(&user) {
                             Some(Garble::Welcome) => {
@@ -271,6 +309,7 @@ impl Net {
                             submitted.welcome.as_deref(),
                             self.now,
                         );
+                        self.note(&out, user);
                         self.emit(out);
                         Ok(())
                     }
@@ -294,10 +333,26 @@ impl Net {
                     .map(|_| ())
             }
             Event::Welcome {
+                group_id,
+                epoch,
                 welcome,
                 confirmation_tag,
+            } => session.welcome(&group_id, epoch, &welcome, &confirmation_tag),
+            Event::Rejected {
+                submission: Submission::Commit,
+                reason: Reason::Invalid,
                 ..
-            } => session.welcome(&welcome, &confirmation_tag),
+            } if !self.hostile.contains_key(&user) => {
+                if let (Status::Committing, Some(group_id), Some(epoch)) =
+                    (session.status(), session.group_id(), session.admission())
+                {
+                    self.reports.push((user, epoch));
+                    self.blame(user, &group_id, epoch);
+                    let out = self.room.report(&self.ds, user, &group_id, epoch, self.now);
+                    self.emit(out);
+                }
+                Err(Fault::Resync)
+            }
             Event::Rejected { .. } => session.rejected(),
             Event::Reset => Err(Fault::Resync),
         };
@@ -314,6 +369,7 @@ impl Net {
                 self.resets += 1;
                 if let Some((group_id, epoch)) = reportable {
                     self.reports.push((user, epoch));
+                    self.blame(user, &group_id, epoch);
                     let out = self.room.report(&self.ds, user, &group_id, epoch, self.now);
                     self.emit(out);
                 }
@@ -321,6 +377,9 @@ impl Net {
             }
             Err(Fault::Resync) | Err(Fault::Library) => {
                 self.resets += 1;
+                if let Some((_, epoch)) = reportable.filter(|_| reading) {
+                    self.silent.push((user, epoch));
+                }
                 self.republish(user);
             }
         }
@@ -404,10 +463,11 @@ fn overhear(session: &mut Session, relayed: &[Event]) -> BTreeSet<Vec<u8>> {
                 commit,
             } => session.commit(&group_id, epoch, &commit).map(|_| ()),
             Event::Welcome {
+                group_id,
+                epoch,
                 welcome,
                 confirmation_tag,
-                ..
-            } => session.welcome(&welcome, &confirmation_tag),
+            } => session.welcome(&group_id, epoch, &welcome, &confirmation_tag),
             Event::Create { .. } | Event::Rejected { .. } | Event::Reset => Ok(()),
         };
         opened.extend(session.export_secret(LABEL, 32));
@@ -1099,28 +1159,40 @@ fn clients_refuse_adds_outside_the_room_foreign_senders_and_duplicate_identities
     let epoch = net.room.epoch().expect("epoch");
     let stranger = Session::new(9).expect("session");
     let outside = net.ds.forge_add(&group_id, epoch, stranger.key_package());
+    let rogue = Delivery::new().expect("rogue key");
+    let visitor = Session::new(10).expect("session");
+    let foreign = rogue.forge_add(&group_id, epoch, visitor.key_package());
+    let twin = Session::new(2).expect("session");
+    let duplicate = net.ds.forge_add(&group_id, epoch, twin.key_package());
     let first = net.clients.get_mut(&1).expect("first member");
+    assert_eq!(first.admission(), None);
     assert_eq!(
         first.proposals(&group_id, epoch, std::slice::from_ref(&outside), 2, &[1, 2]),
+        Err(Fault::Resync)
+    );
+    assert_eq!(
+        first.proposals(
+            &group_id,
+            epoch,
+            std::slice::from_ref(&duplicate),
+            2,
+            &[1, 2]
+        ),
         Err(Fault::Resync)
     );
     assert_eq!(
         first.proposals(&group_id, epoch, &[outside], 2, &[1, 2, 9]),
         Ok(None)
     );
-    let rogue = Delivery::new().expect("rogue key");
-    let visitor = Session::new(10).expect("session");
-    let foreign = rogue.forge_add(&group_id, epoch, visitor.key_package());
-    let twin = Session::new(2).expect("session");
-    let duplicate = net.ds.forge_add(&group_id, epoch, twin.key_package());
     let second = net.clients.get_mut(&2).expect("second member");
+    assert_eq!(second.admission(), Some(epoch));
     assert_eq!(
         second.proposals(&group_id, epoch, &[foreign], 1, &[1, 2, 10]),
         Err(Fault::Resync)
     );
     assert_eq!(
         second.proposals(&group_id, epoch, &[duplicate], 1, &[1, 2]),
-        Err(Fault::Resync)
+        Err(Fault::Corrupt)
     );
     assert_eq!(second.epoch(), Some(epoch));
 }
@@ -1179,7 +1251,12 @@ fn a_welcome_into_a_group_with_another_external_sender_is_refused() {
         .cloned()
         .expect("welcome for the victim");
     let tag = rogue.tags.last().cloned().expect("tag for the victim");
-    assert_eq!(victim.welcome(&welcome, &tag), Err(Fault::Resync));
+    let group_id = rogue.room.group_id().expect("rogue group");
+    let epoch = rogue.room.epoch().expect("rogue epoch");
+    assert_eq!(
+        victim.welcome(&group_id, epoch, &welcome, &tag),
+        Err(Fault::Corrupt)
+    );
     assert_eq!(victim.epoch(), None);
 }
 
@@ -1637,7 +1714,12 @@ fn a_newcomer_joins_a_tree_holding_an_expired_member_leaf() {
         .expect("newcomer merged");
     let tag = crate::serialize(group.confirmation_tag()).expect("tag bytes");
     newcomer
-        .welcome(&crate::serialize(&welcome).expect("welcome bytes"), &tag)
+        .welcome(
+            &[7; crate::GROUP_ID_BYTES],
+            2,
+            &crate::serialize(&welcome).expect("welcome bytes"),
+            &tag,
+        )
         .expect("the newcomer joins despite the expired leaf of user 2");
     assert_eq!(newcomer.epoch(), Some(2));
     assert_eq!(newcomer.members(), vec![1, 2, 3]);
@@ -1935,11 +2017,62 @@ struct Skewed {
     mask: std::sync::atomic::AtomicU32,
     calls: std::sync::atomic::AtomicU32,
     omission: std::sync::Mutex<Omission>,
+    tag: std::sync::Mutex<Option<Vec<u8>>>,
+    welcomes: std::sync::atomic::AtomicU8,
+    short_path_secrets: std::sync::atomic::AtomicBool,
+    raised: std::sync::Mutex<Vec<(u32, Vec<u8>)>>,
+    misdirected: std::sync::Mutex<Option<usize>>,
 }
 
+const INTACT: u8 = 0;
+const BARE: u8 = 1;
+const PADDED: u8 = 2;
+
 impl Skewed {
+    fn new() -> Self {
+        Self {
+            inner: openmls_rust_crypto::RustCrypto::default(),
+            mask: std::sync::atomic::AtomicU32::new(0),
+            calls: std::sync::atomic::AtomicU32::new(0),
+            omission: std::sync::Mutex::default(),
+            tag: std::sync::Mutex::default(),
+            welcomes: std::sync::atomic::AtomicU8::new(INTACT),
+            short_path_secrets: std::sync::atomic::AtomicBool::new(false),
+            raised: std::sync::Mutex::default(),
+            misdirected: std::sync::Mutex::default(),
+        }
+    }
+
     fn omission(&self) -> std::sync::MutexGuard<'_, Omission> {
         self.omission.lock().expect("omission")
+    }
+
+    fn shaped(&self, info: &[u8], secret: &[u8]) -> Vec<u8> {
+        let labelled = |label: &[u8]| position(info, label).is_some();
+        if self
+            .short_path_secrets
+            .load(std::sync::atomic::Ordering::SeqCst)
+            && labelled(b"UpdatePathNode")
+        {
+            return secret[..31].to_vec();
+        }
+        let welcomes = self.welcomes.load(std::sync::atomic::Ordering::SeqCst);
+        if welcomes == INTACT || !labelled(b"Welcome") {
+            return secret.to_vec();
+        }
+        let joiner = 1 + usize::from(secret[0]);
+        assert_eq!(secret[joiner], 1, "a path secret for the newcomer");
+        let rest = &secret[joiner + 2 + usize::from(secret[joiner + 1])..];
+        if welcomes == BARE {
+            return [&secret[..joiner], &[0], rest].concat();
+        }
+        let mut padded = crate::forge::varint(2 * (joiner - 1));
+        padded.extend_from_slice(&secret[1..joiner]);
+        padded.extend(std::iter::repeat_n(0, joiner - 1));
+        padded.push(0);
+        padded.extend_from_slice(rest);
+        assert_eq!(padded.len(), secret.len());
+        padded
     }
 }
 
@@ -1973,6 +2106,11 @@ impl openmls_traits::crypto::OpenMlsCrypto for Skewed {
     ) -> Result<openmls::prelude::tls_codec::SecretVLBytes, openmls_traits::types::CryptoError>
     {
         let message = self.omission().apply(message);
+        if message.len() == 32 {
+            if let Some(tag) = self.tag.lock().expect("tag").take() {
+                return Ok(openmls::prelude::tls_codec::SecretVLBytes::new(tag));
+            }
+        }
         self.inner.hmac(hash_type, key, &message)
     }
 
@@ -2052,7 +2190,20 @@ impl openmls_traits::crypto::OpenMlsCrypto for Skewed {
         aad: &[u8],
         ptxt: &[u8],
     ) -> Result<openmls_traits::types::HpkeCiphertext, openmls_traits::types::CryptoError> {
-        let sealed = self.inner.hpke_seal(config, pk_r, info, aad, ptxt)?;
+        let mut shaped = self.shaped(info, ptxt);
+        let mut misdirected = self.misdirected.lock().expect("misdirected");
+        if position(info, b"UpdatePathNode").is_some() {
+            match *misdirected {
+                Some(0) => {
+                    shaped.iter_mut().for_each(|byte| *byte ^= 0x5a);
+                    *misdirected = None;
+                }
+                Some(later) => *misdirected = Some(later - 1),
+                None => {}
+            }
+        }
+        drop(misdirected);
+        let sealed = self.inner.hpke_seal(config, pk_r, info, aad, &shaped)?;
         self.omission().note(pk_r, &sealed);
         Ok(sealed)
     }
@@ -2125,6 +2276,10 @@ impl openmls_traits::crypto::OpenMlsCrypto for Skewed {
                 vec![0; 32]
             };
         }
+        let mut raised = self.raised.lock().expect("raised");
+        if let Some(at) = raised.iter().position(|(turn, _)| *turn == call) {
+            pair.public = raised.remove(at).1;
+        }
         Ok(pair)
     }
 }
@@ -2162,12 +2317,7 @@ impl Poisoned {
         .expect("signer");
         let provider = Self {
             user,
-            crypto: Skewed {
-                inner: openmls_rust_crypto::RustCrypto::default(),
-                mask: std::sync::atomic::AtomicU32::new(0),
-                calls: std::sync::atomic::AtomicU32::new(0),
-                omission: std::sync::Mutex::default(),
-            },
+            crypto: Skewed::new(),
             storage: openmls_rust_crypto::MemoryStorage::default(),
             signer,
         };
@@ -2176,6 +2326,25 @@ impl Poisoned {
             .store(openmls_traits::OpenMlsProvider::storage(&provider))
             .expect("stored signer");
         provider
+    }
+
+    fn twin(&self) -> Self {
+        let signer = openmls_basic_credential::SignatureKeyPair::read(
+            &self.storage,
+            self.signer.public(),
+            self.signer.signature_scheme(),
+        )
+        .expect("the same signer");
+        let twin = Self {
+            user: self.user,
+            crypto: Skewed::new(),
+            storage: openmls_rust_crypto::MemoryStorage::default(),
+            signer,
+        };
+        twin.signer
+            .store(openmls_traits::OpenMlsProvider::storage(&twin))
+            .expect("stored signer");
+        twin
     }
 
     fn poison(&self, mask: u32) {
@@ -2249,6 +2418,40 @@ impl Poisoned {
         group: &mut openmls::prelude::MlsGroup,
         proposals: &[Vec<u8>],
     ) -> (Vec<u8>, Option<Vec<u8>>) {
+        self.engage_with(group, proposals, None)
+    }
+
+    fn admit(
+        &self,
+        group: &mut openmls::prelude::MlsGroup,
+        package: &[u8],
+    ) -> (Vec<u8>, Option<Vec<u8>>) {
+        let package =
+            crate::key_package(&openmls_rust_crypto::OpenMlsRustCrypto::default(), package)
+                .expect("the newcomer's package");
+        let (commit, welcome, _) = group
+            .commit_builder()
+            .propose_adds(vec![package])
+            .force_self_update(true)
+            .load_psks(&self.storage)
+            .expect("psks")
+            .build(&self.crypto.inner, &self.crypto, self, |_| true)
+            .expect("built commit")
+            .stage_commit(self)
+            .expect("staged commit")
+            .into_messages();
+        (
+            crate::serialize(&commit).expect("commit bytes"),
+            welcome.map(|welcome| crate::serialize(&welcome).expect("welcome bytes")),
+        )
+    }
+
+    fn engage_with(
+        &self,
+        group: &mut openmls::prelude::MlsGroup,
+        proposals: &[Vec<u8>],
+        leaf: Option<openmls::prelude::LeafNodeParameters>,
+    ) -> (Vec<u8>, Option<Vec<u8>>) {
         use openmls::prelude::ProcessedMessageContent;
         for bytes in proposals {
             let processed = group
@@ -2262,10 +2465,15 @@ impl Poisoned {
                 .store_pending_proposal(&self.storage, *proposal)
                 .expect("stored proposal");
         }
-        let (commit, welcome, _) = group
+        let builder = group
             .commit_builder()
             .consume_proposal_store(true)
-            .force_self_update(true)
+            .force_self_update(true);
+        let builder = match leaf {
+            Some(leaf) => builder.leaf_node_parameters(leaf),
+            None => builder,
+        };
+        let (commit, welcome, _) = builder
             .load_psks(&self.storage)
             .expect("psks")
             .build(&self.crypto.inner, &self.crypto, self, |_| true)
@@ -2522,6 +2730,8 @@ fn only_commit_failures_the_committer_caused_are_reported() {
     };
     let committer_faults = [
         ProcessMessageError::<()>::ValidationError(ValidationError::InvalidMembershipTag),
+        ProcessMessageError::ValidationError(ValidationError::InvalidSignature),
+        ProcessMessageError::ValidationError(ValidationError::UnknownMember),
         ProcessMessageError::InvalidCommit(StageCommitError::ConfirmationTagMismatch),
         ProcessMessageError::InvalidCommit(StageCommitError::UpdatePathError(
             ApplyUpdatePathError::UnableToDecrypt,
@@ -2547,8 +2757,19 @@ fn only_commit_failures_the_committer_caused_are_reported() {
         }),
         ProcessMessageError::InvalidCommit(StageCommitError::EpochMismatch),
         ProcessMessageError::InvalidCommit(StageCommitError::MissingDecryptionKey),
+        ProcessMessageError::InvalidCommit(StageCommitError::MissingProposal),
+        ProcessMessageError::InvalidCommit(StageCommitError::OwnKeyNotFound),
+        ProcessMessageError::InvalidCommit(StageCommitError::UpdatePathError(
+            ApplyUpdatePathError::MissingSender,
+        )),
+        ProcessMessageError::InvalidCommit(StageCommitError::UpdatePathError(
+            ApplyUpdatePathError::MissingOwnLeaf,
+        )),
+        ProcessMessageError::InvalidCommit(StageCommitError::UpdatePathError(
+            ApplyUpdatePathError::ParentHashMismatch,
+        )),
         ProcessMessageError::ValidationError(ValidationError::WrongEpoch),
-        ProcessMessageError::ValidationError(ValidationError::InvalidSignature),
+        ProcessMessageError::StorageError(()),
     ];
     for error in &local_faults {
         assert_eq!(crate::client::blame(error), Fault::Resync, "{error:?}");
@@ -2556,42 +2777,102 @@ fn only_commit_failures_the_committer_caused_are_reported() {
 }
 
 #[test]
-fn a_welcome_whose_group_differs_from_the_accepted_commit_is_reported() {
-    let mut net = Net::new();
-    for user in 1..=2 {
-        net.enter(user);
-        net.settle();
-    }
-    net.hold(3);
-    net.enter(3);
-    net.settle();
-    let Some((welcome, tag)) =
-        net.parked
-            .iter()
-            .find_map(|(outgoing, _)| match (&outgoing.event, outgoing.user) {
-                (
-                    Event::Welcome {
-                        welcome,
-                        confirmation_tag,
-                        ..
-                    },
-                    3,
-                ) => Some((welcome.clone(), confirmation_tag.clone())),
-                _ => None,
-            })
-    else {
-        panic!("welcome parked for the newcomer");
+fn only_a_disagreement_with_the_state_of_a_welcome_is_blamed_on_its_author() {
+    use crate::client::{built, faced, proposed, Cause};
+    use openmls::prelude::{
+        CommitToPendingProposalsError, CreateCommitError, ProcessMessageError,
+        ProposalValidationError, ValidationError,
     };
-    let signature_key = net.ds.signature_key().to_vec();
-    let newcomer = net.clients.get_mut(&3).expect("newcomer");
-    newcomer
-        .accept_external_sender(&signature_key, SERVER_IDENTITY)
-        .expect("external sender");
-    assert_eq!(
-        newcomer.welcome(&welcome, &flip_last(&tag)),
-        Err(Fault::Corrupt)
-    );
-    assert_eq!(newcomer.epoch(), None);
+    assert_eq!(faced(true, Cause::Divergence), Fault::Corrupt);
+    assert_eq!(faced(false, Cause::Divergence), Fault::Resync);
+    assert_eq!(faced(true, Cause::Local), Fault::Resync);
+    assert_eq!(faced(false, Cause::Local), Fault::Resync);
+    let processed =
+        |error: ValidationError| proposed(&ProcessMessageError::<()>::ValidationError(error));
+    assert_eq!(processed(ValidationError::UnknownMember), Cause::Divergence);
+    for local in [
+        ValidationError::WrongEpoch,
+        ValidationError::WrongGroupId,
+        ValidationError::InvalidSignature,
+        ValidationError::UnauthorizedExternalSender,
+    ] {
+        assert_eq!(processed(local), Cause::Local);
+    }
+    let creating = |error: CreateCommitError| {
+        built(&CommitToPendingProposalsError::<()>::CreateCommitError(
+            error,
+        ))
+    };
+    for divergence in [
+        CreateCommitError::CannotRemoveSelf,
+        CreateCommitError::ProposalValidationError(ProposalValidationError::UnknownMember),
+        CreateCommitError::ProposalValidationError(ProposalValidationError::DuplicateEncryptionKey),
+        CreateCommitError::ProposalValidationError(ProposalValidationError::DuplicateSignatureKey),
+    ] {
+        assert_eq!(creating(divergence), Cause::Divergence);
+    }
+    for local in [
+        CreateCommitError::OwnKeyNotFound,
+        CreateCommitError::MissingProposal,
+        CreateCommitError::MissingCredential,
+        CreateCommitError::InvalidLeafNodeParameters,
+    ] {
+        assert_eq!(creating(local), Cause::Local);
+    }
+}
+
+fn parked_welcome(net: &mut Net, user: u64) -> (Vec<u8>, u64, Vec<u8>, Vec<u8>) {
+    net.parked
+        .iter()
+        .find_map(|(outgoing, _)| match (&outgoing.event, outgoing.user) {
+            (
+                Event::Welcome {
+                    group_id,
+                    epoch,
+                    welcome,
+                    confirmation_tag,
+                },
+                parked,
+            ) if parked == user => Some((
+                group_id.clone(),
+                *epoch,
+                welcome.clone(),
+                confirmation_tag.clone(),
+            )),
+            _ => None,
+        })
+        .expect("welcome parked for the newcomer")
+}
+
+#[test]
+fn a_welcome_whose_group_differs_from_the_accepted_commit_is_reported() {
+    for variant in 0..3 {
+        let mut net = Net::new();
+        for user in 1..=2 {
+            net.enter(user);
+            net.settle();
+        }
+        net.hold(3);
+        net.enter(3);
+        net.settle();
+        let (mut group_id, mut epoch, welcome, mut tag) = parked_welcome(&mut net, 3);
+        match variant {
+            0 => tag = flip_last(&tag),
+            1 => group_id[15] ^= 1,
+            _ => epoch += 1,
+        }
+        let signature_key = net.ds.signature_key().to_vec();
+        let newcomer = net.clients.get_mut(&3).expect("newcomer");
+        newcomer
+            .accept_external_sender(&signature_key, SERVER_IDENTITY)
+            .expect("external sender");
+        assert_eq!(
+            newcomer.welcome(&group_id, epoch, &welcome, &tag),
+            Err(Fault::Corrupt),
+            "variant {variant}"
+        );
+        assert_eq!(newcomer.epoch(), None);
+    }
 }
 
 #[test]
@@ -3120,4 +3401,462 @@ fn members_no_longer_designated_agree_again_once_their_reporters_have_left() {
         net.assert_converged(&[others[0], others[1], 5]);
         assert_eq!(net.secret(others[0]), net.secret(5));
     }
+}
+
+fn confirmation_tag_of(commit: &[u8]) -> Vec<u8> {
+    let end = commit.len();
+    assert_eq!((commit[end - 66], commit[end - 33]), (32, 32), "two tags");
+    commit[end - 65..end - 33].to_vec()
+}
+
+fn welcome_for(out: &[Outgoing], user: u64) -> Vec<u8> {
+    out.iter()
+        .find_map(|outgoing| match &outgoing.event {
+            Event::Welcome { welcome, .. } if outgoing.user == user => Some(welcome.clone()),
+            _ => None,
+        })
+        .expect("a welcome for the newcomer")
+}
+
+fn secret_lengths(welcome: &[u8]) -> Vec<usize> {
+    let openmls::prelude::MlsMessageBodyIn::Welcome(welcome) =
+        crate::message(welcome).expect("welcome").extract()
+    else {
+        panic!("a welcome");
+    };
+    welcome
+        .secrets()
+        .iter()
+        .map(|secret| crate::serialize(secret).expect("secret bytes").len())
+        .collect()
+}
+
+fn interior_keys(group: &openmls::prelude::MlsGroup) -> Vec<Vec<u8>> {
+    group
+        .treesync()
+        .full_parents()
+        .map(|(_, parent)| crate::parent_parts(parent).expect("parent node").0)
+        .collect()
+}
+
+fn engaged_by_a_forger(
+    net: &mut Net,
+    founder: &Poisoned,
+    group: &mut openmls::prelude::MlsGroup,
+    newcomer: u64,
+) -> Vec<Outgoing> {
+    let epoch = group.epoch().as_u64();
+    net.enter(newcomer);
+    let (commit, welcome) = founder.engage(group, &batch_queued_for(net, 1));
+    group.merge_pending_commit(founder).expect("merged commit");
+    let now = net.now;
+    net.room
+        .commit(&net.ds, 1, epoch, &commit, welcome.as_deref(), now)
+}
+
+fn admitted_by_a_twin(
+    net: &mut Net,
+    founder: &Poisoned,
+    group: &mut openmls::prelude::MlsGroup,
+    newcomer: u64,
+    same_group: bool,
+) -> Vec<Outgoing> {
+    let twin = founder.twin();
+    let mut parallel_id = net.room.group_id().expect("group");
+    if !same_group {
+        parallel_id[15] ^= 1;
+    }
+    let (mut parallel, _, _) = twin.found(&net.ds, &parallel_id);
+    while same_group && parallel.epoch() < group.epoch() {
+        twin.engage(&mut parallel, &[]);
+        parallel
+            .merge_pending_commit(&twin)
+            .expect("parallel epoch");
+    }
+    let epoch = group.epoch().as_u64();
+    net.enter(newcomer);
+    let package = net.wire.last().cloned().expect("the newcomer's package");
+    let batch = batch_queued_for(net, 1);
+    let (parallel_commit, parallel_welcome) = if same_group {
+        twin.engage(&mut parallel, &batch)
+    } else {
+        twin.admit(&mut parallel, &package)
+    };
+    founder
+        .crypto
+        .tag
+        .lock()
+        .expect("tag")
+        .replace(confirmation_tag_of(&parallel_commit));
+    let (commit, _) = founder.engage(group, &batch);
+    assert!(founder.crypto.tag.lock().expect("tag").is_none());
+    group.merge_pending_commit(founder).expect("merged commit");
+    let out = net.room.commit(
+        &net.ds,
+        1,
+        epoch,
+        &commit,
+        parallel_welcome.as_deref(),
+        net.now,
+    );
+    assert_eq!(net.room.epoch(), Some(epoch + 1), "{out:?}");
+    out
+}
+
+#[test]
+fn a_newcomer_let_into_a_group_under_another_name_reports_its_admitter() {
+    let mut net = Net::new();
+    let (founder, mut group) = founded_by_a_forger(&mut net);
+    let out = admitted_by_a_twin(&mut net, &founder, &mut group, 2, false);
+    net.emit(out);
+    net.settle();
+    assert_eq!(net.reports, vec![(2, 1)]);
+    assert!(!net
+        .rejections
+        .iter()
+        .any(|(user, submission, ..)| *user == 2 && *submission == Submission::Failure));
+}
+
+#[test]
+fn a_newcomer_let_into_a_parallel_group_reports_its_admitter_once_its_own_commit_is_refused() {
+    let mut net = Net::new();
+    let (founder, mut group) = founded_by_a_forger(&mut net);
+    let out = admitted_by_a_twin(&mut net, &founder, &mut group, 2, true);
+    net.emit(out);
+    net.settle();
+    assert!(net.reports.is_empty());
+    assert_eq!(net.clients[&2].epoch(), Some(1));
+    assert_eq!(net.clients[&2].admission(), Some(1));
+    assert_ne!(
+        net.clients[&2].authenticator(),
+        Some(group.epoch_authenticator().as_slice().to_vec())
+    );
+    net.advance(REPORT_WINDOW + Duration::from_secs(1));
+    net.enter(3);
+    net.settle();
+    net.advance(COMMIT_TIMEOUT);
+    net.settle();
+    assert_eq!(net.reports, vec![(2, 1)]);
+    assert!(!net
+        .rejections
+        .iter()
+        .any(|(user, submission, ..)| *user == 2 && *submission == Submission::Failure));
+    net.advance(COMMIT_TIMEOUT);
+    net.settle();
+    net.assert_converged(&[2, 3]);
+    assert_eq!(net.secret(2), net.secret(3));
+}
+
+#[test]
+fn a_newcomer_let_into_a_parallel_group_reports_its_admitter_when_a_batch_does_not_fit_it() {
+    let mut net = Net::new();
+    let (founder, mut group) = founded_by_a_forger(&mut net);
+    let out = engaged_by_a_forger(&mut net, &founder, &mut group, 2);
+    net.emit(out);
+    net.settle();
+    let out = admitted_by_a_twin(&mut net, &founder, &mut group, 3, true);
+    net.emit(out);
+    net.settle();
+    assert_eq!(net.reports, vec![(2, 2), (3, 2)]);
+    assert!(!net
+        .rejections
+        .iter()
+        .any(|(_, submission, ..)| *submission == Submission::Failure));
+    for _ in 0..12 {
+        net.advance(COMMIT_TIMEOUT);
+        net.settle();
+    }
+    net.assert_converged(&[2, 3]);
+    assert_eq!(net.secret(2), net.secret(3));
+}
+
+#[test]
+fn a_newcomer_handed_no_path_secret_reports_its_admitter() {
+    let mut lengths = Vec::new();
+    for welcomes in [INTACT, BARE, PADDED] {
+        let mut net = Net::new();
+        let (founder, mut group) = founded_by_a_forger(&mut net);
+        founder
+            .crypto
+            .welcomes
+            .store(welcomes, std::sync::atomic::Ordering::SeqCst);
+        let out = engaged_by_a_forger(&mut net, &founder, &mut group, 2);
+        assert_eq!(net.room.epoch(), Some(1), "{out:?}");
+        lengths.push(secret_lengths(&welcome_for(&out, 2)));
+        net.emit(out);
+        net.settle();
+        let expected = if welcomes == INTACT {
+            Vec::new()
+        } else {
+            vec![(2, 1)]
+        };
+        assert_eq!(net.reports, expected, "welcome {welcomes}");
+    }
+    assert_eq!(lengths[INTACT as usize], vec![152]);
+    assert_eq!(lengths[BARE as usize], vec![118]);
+    assert_eq!(lengths[PADDED as usize], vec![152]);
+}
+
+#[test]
+fn a_member_given_a_path_secret_too_short_to_use_reports_its_author() {
+    let mut net = Net::new();
+    let (founder, mut group) = founded_by_a_forger(&mut net);
+    for newcomer in [2, 3] {
+        founder
+            .crypto
+            .short_path_secrets
+            .store(newcomer == 3, std::sync::atomic::Ordering::SeqCst);
+        let out = engaged_by_a_forger(&mut net, &founder, &mut group, newcomer);
+        net.emit(out);
+        net.settle();
+    }
+    assert_eq!(net.reports, vec![(2, 2)]);
+    assert_eq!(net.clients[&2].epoch(), net.room.epoch());
+    assert_eq!(net.secret(2), net.secret(3));
+}
+
+fn refused_package(out: &[Outgoing]) -> bool {
+    matches!(
+        out,
+        [Outgoing {
+            event: Event::Rejected {
+                submission: Submission::KeyPackage,
+                reason: Reason::Invalid,
+                ..
+            },
+            ..
+        }]
+    )
+}
+
+#[test]
+fn a_key_package_whose_key_already_sits_inside_the_tree_is_refused() {
+    let mut net = Net::new();
+    let (founder, mut group) = founded_by_a_forger(&mut net);
+    for newcomer in [2, 3] {
+        let out = engaged_by_a_forger(&mut net, &founder, &mut group, newcomer);
+        net.emit(out);
+        net.settle();
+    }
+    let taken = interior_keys(&group);
+    assert!(!taken.is_empty());
+    for key in taken {
+        net.now += Duration::from_millis(1);
+        let forger = Forger::new(9);
+        for package in [
+            forger.with_keys(None, Some(&key)),
+            forger.with_keys(Some(&key), None),
+        ] {
+            let out = net.room.publish(&net.ds, 9, net.now, &package, net.now);
+            assert!(refused_package(&out), "{out:?}");
+        }
+    }
+}
+
+#[test]
+fn a_commit_that_raises_a_key_the_room_already_knows_is_refused() {
+    for (turn, waiting) in [(0, false), (1, false), (0, true), (1, true)] {
+        let mut net = Net::new();
+        let (founder, mut group) = founded_by_a_forger(&mut net);
+        let out = engaged_by_a_forger(&mut net, &founder, &mut group, 2);
+        net.emit(out);
+        net.settle();
+        net.enter(3);
+        let known = if waiting {
+            let fresh = Session::new(9).expect("session");
+            let key = crate::key_package(
+                &openmls_rust_crypto::OpenMlsRustCrypto::default(),
+                fresh.key_package(),
+            )
+            .expect("package")
+            .leaf_node()
+            .encryption_key()
+            .clone();
+            let key = crate::serialize(&key).expect("key bytes")[1..].to_vec();
+            net.now += Duration::from_millis(1);
+            net.present.push((9, net.now));
+            let out = net
+                .room
+                .publish(&net.ds, 9, net.now, fresh.key_package(), net.now);
+            assert!(!refused_package(&out), "{out:?}");
+            key
+        } else {
+            interior_keys(&group).remove(0)
+        };
+        founder
+            .crypto
+            .raised
+            .lock()
+            .expect("raised")
+            .push((turn, known));
+        founder.poison(0);
+        let (commit, welcome) = founder.engage(&mut group, &batch_queued_for(&net, 1));
+        assert!(founder.crypto.raised.lock().expect("raised").is_empty());
+        let out = net
+            .room
+            .commit(&net.ds, 1, 1, &commit, welcome.as_deref(), net.now);
+        assert_eq!(
+            net.room.epoch(),
+            Some(1),
+            "turn {turn}, waiting {waiting}: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn a_commit_whose_leaf_carries_more_than_a_member_leaf_is_refused() {
+    use openmls::prelude::{
+        Capabilities, Extension, ExtensionType, Extensions, LeafNodeParameters, UnknownExtension,
+    };
+    let large: Vec<ExtensionType> = (0..300)
+        .map(|at| ExtensionType::Unknown(0xf000 + at))
+        .collect();
+    let marked = Capabilities::new(
+        None,
+        None,
+        Some(&[ExtensionType::Unknown(0xff00)]),
+        None,
+        None,
+    );
+    let shapes = [
+        None,
+        Some(
+            LeafNodeParameters::builder()
+                .with_capabilities(marked)
+                .with_extensions(
+                    Extensions::single(Extension::Unknown(0xff00, UnknownExtension(vec![7; 16])))
+                        .expect("leaf extensions"),
+                )
+                .build(),
+        ),
+        Some(
+            LeafNodeParameters::builder()
+                .with_capabilities(Capabilities::new(None, None, Some(&large), None, None))
+                .build(),
+        ),
+    ];
+    for shape in shapes {
+        let honest = shape.is_none();
+        let mut net = Net::new();
+        let (founder, mut group) = founded_by_a_forger(&mut net);
+        net.enter(2);
+        let (commit, welcome) = founder.engage_with(&mut group, &batch_queued_for(&net, 1), shape);
+        let out = net
+            .room
+            .commit(&net.ds, 1, 0, &commit, welcome.as_deref(), net.now);
+        let accepted = out
+            .iter()
+            .any(|outgoing| matches!(outgoing.event, Event::Commit { .. }));
+        let refused = out.iter().any(|outgoing| {
+            matches!(
+                outgoing.event,
+                Event::Rejected {
+                    submission: Submission::Commit,
+                    reason: Reason::Invalid,
+                    ..
+                }
+            )
+        });
+        assert_eq!((accepted, refused), (honest, !honest), "{out:?}");
+    }
+}
+
+#[test]
+fn a_member_leaf_stays_well_inside_the_bound_the_room_sets_on_leaves() {
+    let session = Session::new(u64::MAX).expect("session");
+    let package = crate::key_package(
+        &openmls_rust_crypto::OpenMlsRustCrypto::default(),
+        session.key_package(),
+    )
+    .expect("package");
+    let length = crate::serialize(package.leaf_node())
+        .expect("leaf bytes")
+        .len();
+    let after_a_commit = length + 17;
+    assert!(
+        after_a_commit + 48 <= crate::LEAF_NODE_MAX_BYTES,
+        "{length} bytes"
+    );
+}
+
+#[test]
+fn a_welcome_for_every_newcomer_to_a_tree_of_the_largest_leaves_fits_its_frame() {
+    use openmls::prelude::{Capabilities, ExtensionType};
+    let shaped = |forger: &Forger, listed: u16| {
+        let types: Vec<ExtensionType> = (0..listed)
+            .map(|at| ExtensionType::Unknown(0xf000 + at))
+            .collect();
+        forger.package(|builder| {
+            builder.leaf_node_capabilities(Capabilities::new(None, None, Some(&types), None, None))
+        })
+    };
+    let leaf_of = |bytes: &[u8]| {
+        crate::key_package(&openmls_rust_crypto::OpenMlsRustCrypto::default(), bytes)
+            .and_then(|package| crate::serialize(package.leaf_node()))
+            .expect("leaf bytes")
+            .len()
+    };
+    let probe = Forger::new(2);
+    let listed = (0..256)
+        .take_while(|listed| leaf_of(&shaped(&probe, *listed)) <= crate::LEAF_NODE_MAX_BYTES)
+        .last()
+        .expect("room for a listed extension type");
+    let mut net = Net::new();
+    net.enter(1);
+    net.enter(2);
+    net.settle();
+    net.republish(2);
+    net.leave(2);
+    for user in 3..=GROUP_MEMBERS_MAX as u64 + 1 {
+        let package = shaped(&Forger::new(user), listed);
+        assert!(leaf_of(&package) + 3 > crate::LEAF_NODE_MAX_BYTES);
+        net.now += Duration::from_millis(1);
+        net.present.push((user, net.now));
+        let out = net.room.publish(&net.ds, user, net.now, &package, net.now);
+        assert!(
+            matches!(out[0].event, Event::ExternalSender { .. }),
+            "{:?}",
+            out[0].event
+        );
+        net.emit(out);
+    }
+    net.settle();
+    assert_eq!(net.room.epoch(), Some(3));
+    assert_eq!(net.room.members().len(), GROUP_MEMBERS_MAX);
+    let welcome = net.welcomes.iter().map(Vec::len).max().expect("welcome");
+    let commit = net
+        .commits
+        .iter()
+        .map(|(_, commit)| commit.len())
+        .max()
+        .expect("commit");
+    assert!(
+        welcome <= rcord_proto::voice_mls::MLS_WELCOME_MAX_BYTES,
+        "{welcome} bytes"
+    );
+    assert!(
+        commit <= rcord_proto::voice_mls::MLS_COMMIT_MAX_BYTES,
+        "{commit} bytes"
+    );
+}
+
+#[test]
+fn an_honest_commit_stands_beside_a_package_that_borrows_the_signature_key_of_its_author() {
+    let mut net = Net::new();
+    for user in 1..=4 {
+        net.enter(user);
+        net.settle();
+    }
+    let borrowed = net.clients[&1].signature_key().to_vec();
+    let package = Forger::new(4).with_keys(None, Some(&borrowed));
+    let order = net.present[3].1;
+    let out = net.room.publish(&net.ds, 4, order, &package, net.now);
+    net.emit(out);
+    net.settle();
+    let epoch = net.room.epoch();
+    net.republish(3);
+    net.settle();
+    assert!(net.room.epoch() > epoch);
+    assert_eq!(net.committers.last(), Some(&1));
+    assert_eq!(net.secret(1), net.secret(3));
 }

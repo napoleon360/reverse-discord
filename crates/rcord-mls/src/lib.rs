@@ -11,10 +11,10 @@ mod tests;
 
 use std::time::Duration;
 
-use openmls::prelude::tls_codec::Deserialize as _;
+use openmls::prelude::tls_codec::{Deserialize as _, VLBytes};
 use openmls::prelude::{
     BasicCredential, Ciphersuite, Credential, CredentialType, KeyPackage, MlsMessageBodyIn,
-    MlsMessageIn, ProtocolMessage, ProtocolVersion, PURE_PLAINTEXT_WIRE_FORMAT_POLICY,
+    MlsMessageIn, ParentNode, ProtocolMessage, ProtocolVersion, PURE_PLAINTEXT_WIRE_FORMAT_POLICY,
 };
 use openmls::prelude::{MlsGroupJoinConfig, WireFormatPolicy};
 use openmls_rust_crypto::OpenMlsRustCrypto;
@@ -38,6 +38,7 @@ pub const REPORT_WINDOW: Duration = Duration::from_secs(60);
 pub const REPORT_HISTORY: usize = 32;
 pub const DEMOTION_REPORTERS: usize = 2;
 pub const REPORTER_ACCUSATIONS: usize = 2;
+pub const LEAF_NODE_MAX_BYTES: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Fault {
@@ -102,4 +103,17 @@ pub(crate) fn key_package(provider: &OpenMlsRustCrypto, bytes: &[u8]) -> Option<
 
 pub(crate) fn serialize(value: &impl openmls::prelude::tls_codec::Serialize) -> Option<Vec<u8>> {
     value.tls_serialize_detached().ok()
+}
+
+pub(crate) fn covers(node: u32, other: u32) -> bool {
+    node.abs_diff(other) < 1 << node.trailing_ones()
+}
+
+pub(crate) fn parent_parts(parent: &ParentNode) -> Option<(Vec<u8>, Vec<u32>)> {
+    let bytes = serialize(parent)?;
+    let mut rest = bytes.as_slice();
+    let key = VLBytes::tls_deserialize(&mut rest).ok()?;
+    VLBytes::tls_deserialize(&mut rest).ok()?;
+    let unmerged = Vec::<u32>::tls_deserialize(&mut rest).ok()?;
+    rest.is_empty().then(|| (key.as_slice().to_vec(), unmerged))
 }

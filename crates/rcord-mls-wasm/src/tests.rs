@@ -93,7 +93,10 @@ fn the_binding_founds_a_group_and_keeps_secrets_inside() {
 #[test]
 fn a_welcome_the_session_cannot_open_is_reported_as_corrupt() {
     let mut session = VoiceMls::open("42").expect("session");
-    assert_eq!(session.welcome("AAAA", "AAAA").verdict(), "resync");
+    assert_eq!(
+        session.welcome("AAAA", 1, "AAAA", "AAAA").verdict(),
+        "resync"
+    );
     let server = rcord_mls::Delivery::new().expect("delivery");
     let key = base64::Engine::encode(
         &base64::engine::general_purpose::STANDARD,
@@ -103,7 +106,14 @@ fn a_welcome_the_session_cannot_open_is_reported_as_corrupt() {
         session.external_sender(&key, "rcord-voice-ds").verdict(),
         "ok"
     );
-    assert_eq!(session.welcome("AAAA", "AAAA").verdict(), "corrupt");
-    assert_eq!(session.welcome("not base64!", "AAAA").verdict(), "resync");
+    assert_eq!(
+        session.welcome("AAAA", 1, "AAAA", "AAAA").verdict(),
+        "corrupt"
+    );
+    assert_eq!(
+        session.welcome("AAAA", 1, "not base64!", "AAAA").verdict(),
+        "resync"
+    );
+    assert_eq!(session.admission(), None);
     assert_eq!(session.status(), "waiting");
 }
