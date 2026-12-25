@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
-import { captures, connections, decide, dispatch, enter, hold, openVoiceRig, published, reconnect, requests, server, turns } from "./support/voiceRig.ts";
+import { captures, connections, decide, dispatch, enter, hold, openVoiceRig, published, reconnect, requests, server, sounds, turns } from "./support/voiceRig.ts";
 import type { Step } from "./support/voiceRig.ts";
 
 const { store, late, shared } = await openVoiceRig();
@@ -411,6 +411,53 @@ test("a share or a camera asked while the link opens again is published on the n
         }
       }
     }
+  }
+  await clear();
+});
+
+const DIRECT = "60";
+
+const callWith = (...members: string[]): Record<string, unknown> => ({ dm_id: DIRECT, caller_id: "1", ringing: [], participants: members.map((user_id) => ({ user_id })) });
+
+const inCall = (userId: string, channelId: string | null): void => dispatch("VOICE_STATE_UPDATE", { user_id: userId, guild_id: null, dm_id: DIRECT, channel_id: channelId });
+
+async function callFrom(...others: string[]): Promise<void> {
+  await clear();
+  await enter(store, HERE);
+  assert.equal(await store.joinDmCall(DIRECT, false), true);
+  for (const userId of others) {
+    inCall(userId, DIRECT);
+  }
+  dispatch("CALL_UPDATE", callWith("1", ...others));
+  await turns();
+  requests.length = 0;
+  sounds.length = 0;
+}
+
+test("hanging up a call tells the server whoever is still there, with one sound", async () => {
+  for (const others of [[], ["2"], ["2", "3"]]) {
+    await callFrom(...others);
+    shared.disconnectVoice();
+    inCall("1", null);
+    dispatch(others.length === 0 ? "CALL_ENDED" : "CALL_UPDATE", others.length === 0 ? { dm_id: DIRECT, reason: "left" } : callWith(...others));
+    await turns();
+    const left = requests.filter(({ path }) => path.includes("/voice/")).map(({ path }) => path.replace(/^.*\/api\/v1/, ""));
+    assert.deepEqual(left, ["/voice/leave"], `${others.length} other`);
+    assert.deepEqual(sounds, [others.length === 0 ? "voice.leave_self" : "call.ended"], `${others.length} other`);
+    assert.equal(get(app).voice.connected, false);
+    assert.deepEqual(get(app).calls[DIRECT]?.participants.map(({ userId }) => userId), others.length === 0 ? undefined : others);
+  }
+});
+
+test("the ones who stay in a call hear and see the one who hangs up leave", async () => {
+  for (const others of [["2"], ["2", "3"]]) {
+    await callFrom(...others);
+    inCall("2", null);
+    dispatch("CALL_UPDATE", callWith("1", ...others.slice(1)));
+    await turns();
+    assert.deepEqual(sounds, ["voice.leave_other"], `${others.length} other`);
+    assert.deepEqual(get(app).calls[DIRECT]?.participants.map(({ userId }) => userId), ["1", ...others.slice(1)]);
+    assert.equal(get(app).voice.connected, true);
   }
   await clear();
 });

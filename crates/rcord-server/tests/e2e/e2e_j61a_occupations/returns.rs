@@ -39,7 +39,7 @@ impl Scene {
         assert_eq!(seat.channel_id, to.channel_id, "{why}");
     }
 
-    async fn is_cut_off(&self, gateway: Gateway, account: &Account) {
+    pub(super) async fn is_cut_off(&self, gateway: Gateway, account: &Account) {
         drop(gateway);
         assert!(
             within(PATIENCE, async || {

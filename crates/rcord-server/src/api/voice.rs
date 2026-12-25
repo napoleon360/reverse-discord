@@ -863,21 +863,25 @@ pub async fn moderate(
         ));
     }
     let current = state.voice.get_in(target, guild_id);
-    if (disconnect || body.channel_id.is_some()) && current.is_none() {
+    if body.channel_id.is_some() && current.is_none() {
         return Err(not_connected());
     }
+    let expected = match current {
+        None if disconnect => state.voice.expected_in(target, guild_id),
+        seated => seated,
+    };
     let required = required_for(&body);
     let granted = granted_in(
         &state,
         guild_id,
-        current.map(|state| state.channel_id),
+        expected.map(|state| state.channel_id),
         actor.id,
     )
     .await?;
     if !granted.grants(required) {
         return Err(AppError::Forbidden);
     }
-    let hosting = match current {
+    let hosting = match expected {
         Some(seat) if disconnect && body.server_mute.is_none() && body.server_deaf.is_none() => {
             hosts_room(
                 &state,
@@ -922,6 +926,12 @@ pub async fn moderate(
         MODERATION_LIMIT,
         MODERATION_WINDOW,
     )?;
+    if disconnect
+        && expected.is_none()
+        && !voice_state::leave_guild_member(&state, guild_id, target)
+    {
+        return Err(not_connected());
+    }
     let sanctioned = body.server_mute.is_some() || body.server_deaf.is_some();
     if let (true, Some(seat), Some(channel_id)) = (sanctioned, current, destination) {
         let room = VoiceTarget::Guild {
@@ -970,7 +980,7 @@ pub async fn moderate(
     }
     if disconnect {
         voice_state::leave_guild_member(&state, guild_id, target);
-        let changes = serde_json::json!({ "channel_id": current.map(|state| state.channel_id) });
+        let changes = serde_json::json!({ "channel_id": expected.map(|state| state.channel_id) });
         audit(AuditActionType::MemberDisconnect, changes)
             .record(&state)
             .await;

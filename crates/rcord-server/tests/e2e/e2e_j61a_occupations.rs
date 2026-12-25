@@ -32,6 +32,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 mod busy_database;
 mod confirmations;
+mod endings;
 mod outages;
 mod returns;
 mod rights_matrix;

@@ -369,10 +369,8 @@ export function disconnectVoice(): void {
     }
     return { ...state, speaking, voice: idleVoice() };
   });
-  if (hangUp) {
-    playFx("call.ended");
-  } else if (joined) {
-    playFx("voice.leave_self");
+  if (joined) {
+    playFx(hangUp ? "call.ended" : "voice.leave_self");
     void api.leaveVoice().catch(() => undefined);
   }
 }

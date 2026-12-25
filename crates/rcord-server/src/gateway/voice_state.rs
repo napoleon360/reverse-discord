@@ -499,7 +499,7 @@ enum End {
 }
 
 mod places {
-    use super::{Held, Seat, VoiceState, ORPHAN_GRACE};
+    use super::{Held, Room, Seat, VoiceState, ORPHAN_GRACE};
     use rcord_proto::ids::{ChannelId, SessionId, UserId};
     use rcord_proto::voice::VoiceTarget;
     use std::collections::HashMap;
@@ -575,6 +575,15 @@ mod places {
             self.tickets.insert(user_id, None);
         }
 
+        pub fn know(&mut self, user_id: UserId) {
+            self.tickets.entry(user_id).or_default();
+        }
+
+        pub fn turn_down(&mut self, user_id: UserId, dm_id: ChannelId) {
+            self.know(user_id);
+            self.tear(|member, place| member == user_id && place.dm_id() == Some(dm_id));
+        }
+
         fn tear(&mut self, gone: impl Fn(UserId, &VoiceState) -> bool) {
             for (user_id, ticket) in &mut self.tickets {
                 ticket.take_if(|ticket| gone(*user_id, &ticket.place));
@@ -587,10 +596,18 @@ mod places {
             places.any(|place| place.channel_id == channel_id)
         }
 
-        fn close_calls<'a>(&mut self, left: impl Iterator<Item = &'a VoiceState>) {
+        fn close_calls<'a>(
+            &mut self,
+            left: impl Iterator<Item = &'a VoiceState>,
+            rooms: &HashMap<ChannelId, Room>,
+        ) {
             for dm_id in left.filter_map(VoiceState::dm_id) {
                 if !self.kept(dm_id) {
                     self.tear(|_, place| place.dm_id() == Some(dm_id));
+                    let called = rooms.get(&dm_id).into_iter();
+                    for user_id in called.flat_map(|room| room.recipients.iter()) {
+                        self.know(*user_id);
+                    }
                 }
             }
         }
@@ -599,11 +616,12 @@ mod places {
             &mut self,
             seat: Seat,
             place: VoiceState,
+            rooms: &HashMap<ChannelId, Room>,
         ) -> (Option<VoiceState>, Option<VoiceState>) {
             self.spend(seat.user_id);
             let held = self.held.remove(&seat).map(|held| held.state);
             let seated = self.seated.insert(seat, place);
-            self.close_calls(seated.iter().chain(&held));
+            self.close_calls(seated.iter().chain(&held), rooms);
             (seated, held)
         }
 
@@ -623,6 +641,7 @@ mod places {
             &mut self,
             cut: bool,
             answered: impl Fn(ChannelId) -> bool,
+            rooms: &HashMap<ChannelId, Room>,
             gone: impl Fn(UserId, &VoiceState) -> bool,
         ) -> (Ended, Ended) {
             if !cut {
@@ -641,7 +660,7 @@ mod places {
             held.sort_unstable_by_key(|(seat, _)| *seat);
             let ended = seated.iter().chain(&held);
             if !cut {
-                self.close_calls(ended.map(|(_, place)| place));
+                self.close_calls(ended.map(|(_, place)| place), rooms);
                 return (seated, held);
             }
             for (seat, place) in ended.filter(|(_, place)| place.session.is_some()) {
@@ -800,7 +819,9 @@ impl Table {
     fn end(&mut self, end: End, gone: impl Fn(UserId, &VoiceState) -> bool) -> Evicted {
         let calls = &self.calls;
         let answered = |dm_id| calls.get(&dm_id).is_some_and(|call| call.answered);
-        let (seated, held) = self.states.end(end == End::Cut, answered, gone);
+        let (seated, held) = self
+            .states
+            .end(end == End::Cut, answered, &self.rooms, gone);
         for (seat, state) in &seated {
             self.lapse(seat.user_id, *state);
             self.forget_if_empty(state);
@@ -812,6 +833,12 @@ impl Table {
             .into_iter()
             .map(|(seat, state)| (seat.user_id, state))
             .collect()
+    }
+
+    fn evict(&mut self, end: End, gone: impl Fn(UserId, VoiceTarget) -> bool) -> Evicted {
+        self.claims
+            .retain(|_, claim| !gone(claim.seat.user_id, claim.target));
+        self.end(end, |member, place| gone(member, place.target()))
     }
 
     fn end_occupation(
@@ -1265,7 +1292,7 @@ impl VoiceRegistry {
                 .states
                 .ticket(user_id)
                 .is_some_and(|ticket| ticket.answered && ticket.place.target() == target);
-        let (previous, kept) = table.states.sit(slot, arrived);
+        let (previous, kept) = table.states.sit(slot, arrived, &table.rooms);
         if let Some(kept) = kept.filter(|state| state.channel_id != channel_id) {
             table.release(user_id, kept, End::Over);
         }
@@ -1618,6 +1645,15 @@ impl VoiceRegistry {
         self.table().states.awaited(channel_id, now)
     }
 
+    pub fn expected_in(&self, user_id: UserId, guild_id: GuildId) -> Option<VoiceState> {
+        let table = self.table();
+        let held = table.states.held().iter();
+        held.filter(|(seat, _)| seat.user_id == user_id)
+            .map(|(_, held)| held.state)
+            .chain(table.states.ticket(user_id).map(|ticket| ticket.place))
+            .find(|place| place.in_guild(guild_id))
+    }
+
     pub fn expected(&self, channel_id: ChannelId) -> bool {
         let table = self.table();
         table.kept(channel_id)
@@ -1728,16 +1764,25 @@ impl VoiceRegistry {
     }
 
     pub fn leave_all(&self, user_id: UserId) -> Vec<VoiceState> {
-        self.table().states.spend(user_id);
-        self.quit(user_id, End::Over)
+        self.quit(user_id, End::Over, |_| true)
     }
 
     pub fn cut_off(&self, user_id: UserId) -> Vec<VoiceState> {
-        self.quit(user_id, End::Cut)
+        self.quit(user_id, End::Cut, |_| true)
     }
 
-    fn quit(&self, user_id: UserId, end: End) -> Vec<VoiceState> {
-        self.evict(end, |member, _| member == user_id)
+    fn quit(
+        &self,
+        user_id: UserId,
+        end: End,
+        left: impl Fn(VoiceTarget) -> bool,
+    ) -> Vec<VoiceState> {
+        let mut table = self.table();
+        if end != End::Cut {
+            table.states.know(user_id);
+        }
+        table
+            .evict(end, |member, target| member == user_id && left(target))
             .into_iter()
             .map(|(_, state)| state)
             .collect()
@@ -1748,27 +1793,27 @@ impl VoiceRegistry {
     }
 
     pub fn leave_seat(&self, user_id: UserId, guild_id: GuildId) -> Option<VoiceState> {
-        self.evict(End::Over, |member, target| {
-            member == user_id && target.guild_id() == Some(guild_id)
+        self.quit(user_id, End::Over, |target| {
+            target.guild_id() == Some(guild_id)
         })
         .pop()
-        .map(|(_, state)| state)
     }
 
-    fn evict(&self, end: End, gone: impl Fn(UserId, VoiceTarget) -> bool) -> Evicted {
-        let mut table = self.table();
-        table
-            .claims
-            .retain(|_, claim| !gone(claim.seat.user_id, claim.target));
-        table.end(end, |member, place| gone(member, place.target()))
+    pub fn leave_call(&self, user_id: UserId, dm_id: ChannelId) -> Option<VoiceState> {
+        self.quit(user_id, End::Over, |target| {
+            target == VoiceTarget::Dm(dm_id)
+        })
+        .pop()
     }
 
     pub fn leave_channel(&self, channel_id: ChannelId) -> Evicted {
-        self.evict(End::Over, |_, target| target.channel_id() == channel_id)
+        self.table()
+            .evict(End::Over, |_, target| target.channel_id() == channel_id)
     }
 
     pub fn leave_guild(&self, guild_id: GuildId) -> Evicted {
-        self.evict(End::Over, |_, target| target.guild_id() == Some(guild_id))
+        self.table()
+            .evict(End::Over, |_, target| target.guild_id() == Some(guild_id))
     }
 
     pub fn update(
@@ -2346,6 +2391,7 @@ impl VoiceRegistry {
 
     pub fn decline(&self, dm_id: ChannelId, user_id: UserId) -> Declined {
         let mut table = self.table();
+        table.states.turn_down(user_id, dm_id);
         let Some(call) = table.calls.get_mut(&dm_id) else {
             return Declined::Idle;
         };
@@ -2815,14 +2861,12 @@ fn all_left(state: &AppState, user_id: UserId, left: &[VoiceState]) -> bool {
 
 pub fn leave_guild_member(state: &AppState, guild_id: GuildId, user_id: UserId) -> bool {
     let left = state.voice.leave_seat(user_id, guild_id);
-    settle_vacated(state);
-    match left {
-        Some(previous) => {
-            depart(state, user_id, &previous, true);
-            true
-        }
-        None => false,
-    }
+    all_left(state, user_id, left.as_slice())
+}
+
+pub fn leave_call(state: &AppState, dm_id: ChannelId, user_id: UserId) -> bool {
+    let left = state.voice.leave_call(user_id, dm_id);
+    all_left(state, user_id, left.as_slice())
 }
 
 pub fn vacate(state: &AppState, user_id: UserId, seat: &VoiceState) -> bool {
@@ -4408,6 +4452,62 @@ mod tests {
         }
     }
 
+    #[test]
+    fn declining_a_call_closes_the_way_back_to_that_call_and_takes_no_place_away() {
+        let cut_from = |target| {
+            let registry = VoiceRegistry::default();
+            seated_by(&registry, 1, COMPUTER, target);
+            assert_eq!(registry.cut_off(user(1)).len(), 1);
+            registry
+        };
+        let direct = VoiceTarget::Dm(DIRECT);
+        let from_the_call = cut_from(direct);
+        assert_eq!(way_back(&from_the_call, COMPUTER), Some(direct));
+        from_the_call.decline(DIRECT, user(1));
+        assert_eq!(way_back(&from_the_call, COMPUTER), None);
+        let from_elsewhere = cut_from(room(LOBBY));
+        from_elsewhere.decline(DIRECT, user(1));
+        assert_eq!(way_back(&from_elsewhere, COMPUTER), Some(room(LOBBY)));
+        let after_a_restart = VoiceRegistry::default();
+        assert_eq!(way_back(&after_a_restart, COMPUTER), Some(room(STAGE)));
+        after_a_restart.decline(DIRECT, user(1));
+        assert_eq!(way_back(&after_a_restart, COMPUTER), None);
+        for present in [direct, room(LOBBY)] {
+            let registry = VoiceRegistry::default();
+            seated_by(&registry, 1, COMPUTER, present);
+            seated_by(&registry, 2, PHONE, direct);
+            registry.decline(DIRECT, user(1));
+            assert_eq!(way_back(&registry, COMPUTER), Some(present));
+            assert!(registry.get(user(1)).is_some());
+        }
+    }
+
+    #[test]
+    fn an_absent_member_is_expected_in_one_server_until_an_end_is_decided_there() {
+        type Absence = fn(&VoiceRegistry);
+        let absences: [Absence; 2] = [
+            |registry| assert_eq!(ids(&registry.suspend_person(user(1))), [user(1)]),
+            |registry| assert_eq!(registry.cut_off(user(1)).len(), 1),
+        ];
+        for goes in absences {
+            let registry = VoiceRegistry::default();
+            let expected = |guild_id| {
+                let place = registry.expected_in(user(1), guild_id);
+                place.map(|place| place.target())
+            };
+            seated_by(&registry, 1, COMPUTER, room(LOBBY));
+            assert_eq!(expected(GUILD), None);
+            goes(&registry);
+            let elsewhere = GuildId::from_u64(GUILD.as_u64() + 1);
+            assert_eq!(expected(elsewhere), None);
+            registry.leave_seat(user(1), elsewhere);
+            assert_eq!(expected(GUILD), Some(room(LOBBY)));
+            registry.leave_seat(user(1), GUILD);
+            assert_eq!(expected(GUILD), None);
+            assert_eq!(way_back(&registry, COMPUTER), None);
+        }
+    }
+
     const COMPUTER: SessionId = SessionId::from_u64(71);
     const PHONE: SessionId = SessionId::from_u64(72);
 
@@ -5021,6 +5121,7 @@ mod tests {
 
         const PEOPLE: usize = 3;
         const DEVICES: usize = 2;
+        const CALLERS: usize = 2;
         const CALL: usize = 3;
         const SEEDS: u64 = 8_000;
         const STEPS: usize = 60;
@@ -5038,6 +5139,7 @@ mod tests {
             HangUp(usize),
             PutOut(usize, usize),
             LeaveGuild(usize, usize),
+            LeaveGroup(usize),
             LoseRights(usize),
             Move(usize, usize),
             Suspend(usize),
@@ -5065,9 +5167,9 @@ mod tests {
             fn op(&mut self) -> Op {
                 let who = self.below(PEOPLE);
                 let device = self.below(DEVICES);
-                let room = self.below(if who == 2 { CALL } else { CALL + 1 });
+                let room = self.below(if who < CALLERS { CALL + 1 } else { CALL });
                 let any = self.below(8);
-                match self.below(34) {
+                match self.below(35) {
                     0..=4 => Op::Enter(who, device, room),
                     5..=8 => Op::ComeBack(who, device, room),
                     9..=10 => Op::AskIn(who, device, room),
@@ -5086,6 +5188,7 @@ mod tests {
                     30 => Op::IgnoreInvitations(who),
                     31 => Op::RefuseKept(who),
                     32 => Op::Revoke(who, device),
+                    33 => Op::LeaveGroup(who),
                     _ => match any {
                         0..=1 => Op::DeleteRoom(self.below(CALL)),
                         2 => Op::DeleteGuild(self.below(2)),
@@ -5140,6 +5243,13 @@ mod tests {
                     |last: &Last| matches!(last, Last::Seated(_, CALL) | Last::Kept(_, CALL));
                 if left && !matches!(next, Last::Cut(..)) && !self.last.iter().any(is_there) {
                     self.over(|_, _, room| room == CALL);
+                    (0..CALLERS).for_each(|caller| self.is_named(caller));
+                }
+            }
+
+            fn is_named(&mut self, who: usize) {
+                if self.last[who] == Last::Unknown {
+                    self.last[who] = Last::Over;
                 }
             }
 
@@ -5245,6 +5355,12 @@ mod tests {
                             |other, room| other == who && Self::guild(room) == Some(guild);
                         self.drop_asked(concerns);
                         self.over(|other, _, room| concerns(other, room));
+                        self.is_named(who);
+                    }
+                    Op::LeaveGroup(who) => {
+                        self.drop_asked(|other, room| other == who && room == CALL);
+                        self.over(|other, _, room| other == who && room == CALL);
+                        self.is_named(who);
                     }
                     Op::LoseRights(who) => {
                         if matches!(self.last[who], Last::Seated(..)) {
@@ -5407,6 +5523,9 @@ mod tests {
                     Op::PutOut(who, guild) | Op::LeaveGuild(who, guild) => {
                         self.registry
                             .leave_seat(Self::person(who), Self::GUILDS[guild]);
+                    }
+                    Op::LeaveGroup(who) => {
+                        self.registry.leave_call(Self::person(who), DIRECT);
                     }
                     Op::LoseRights(who) => {
                         if let Some(seat) = self.seat(who) {

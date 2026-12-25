@@ -24,6 +24,7 @@ const DOUBLES: [string, string, string][] = [
   ["./webrtc", "/store.ts", MEDIA],
   ["./relay/session", "/store.ts", script("export class RelaySession { wake() {} close() {} }")],
   ["./voiceAddons", "/store.ts", script("export const attachVoice = () => undefined;")],
+  ["./audio/soundLoader", "/store.ts", script("export const playSound = (id) => globalThis.rcordVoice.sounds.push(id) > 0; export const installAudioUnlock = () => undefined, previewSound = async () => true, setCalmSounds = () => undefined, startLoop = () => undefined, stopLoop = () => undefined;")],
   ["./voiceAddons", "/lateActions.ts", script('export const releaseShare = () => globalThis.rcordVoice.reach("agreement");')],
   ["./streamPreview", "/lateActions.ts", script("export const startPreviewPublisher = () => () => undefined;")],
   ["./desktopCapture", "/lateActions.ts", script("export const startNativeShare = (choice, source, onended) => globalThis.rcordVoice.native(onended); export const audioIssueText = String;")],
@@ -32,6 +33,7 @@ const DOUBLES: [string, string, string][] = [
 export const published: Published[] = [];
 export const captures: Capture[] = [];
 export const requests: Request[] = [];
+export const sounds: string[] = [];
 
 const held = new Map<Step, { reached: () => void; release: Promise<void> }>();
 
@@ -217,11 +219,13 @@ async function answer(method: string, path: string, body: Record<string, unknown
     if (body?.channel_id === server.closes) {
       return refusal(403, 50013, "missing permissions");
     }
-    place = body?.returning === true && wayBack !== null ? wayBack : (server.spawns ?? String(body?.channel_id));
+    const direct = body?.dm_id;
+    const guild = direct === undefined ? "7" : null;
+    place = body?.returning === true && wayBack !== null ? wayBack : (server.spawns ?? String(direct ?? body?.channel_id));
     await reach("seat");
-    dispatch("VOICE_STATE_UPDATE", { user_id: "1", guild_id: "7", channel_id: place });
+    dispatch("VOICE_STATE_UPDATE", { user_id: "1", guild_id: guild, dm_id: direct, channel_id: place });
     await reach("answer");
-    return { guild_id: "7", channel_id: place, mode: "sfu", token: "t", endpoint: null, ssrc: 1, participants: [], ice_servers: [] };
+    return { guild_id: guild, channel_id: place, mode: "sfu", token: "t", endpoint: null, ssrc: 1, participants: [], ice_servers: [] };
   }
   if (path.endsWith("/voice/leave")) {
     decide(null);
@@ -248,7 +252,7 @@ export async function openVoiceRig(): Promise<{
   late: typeof import("../../src/lib/lateActions.ts");
   shared: typeof import("../../src/lib/sharedActions.ts");
 }> {
-  Object.assign(globalThis, { rcordVoice: { media, native, reach } });
+  Object.assign(globalThis, { rcordVoice: { media, native, reach, sounds } });
   registerHooks({
     resolve(specifier, context, next) {
       const double = DOUBLES.find(([wanted, parent]) => specifier === wanted && context.parentURL?.endsWith(parent) === true);

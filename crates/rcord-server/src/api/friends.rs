@@ -240,6 +240,9 @@ pub async fn block(
                 .iter()
                 .any(|recipient| recipient.id == target.id);
         if shared {
+            for member in [user.id, target.id] {
+                crate::gateway::voice_state::leave_call(&state, direct.id, member);
+            }
             crate::gateway::whiteboard::evict(&state, direct.id, user.id);
             crate::gateway::whiteboard::evict(&state, direct.id, target.id);
             crate::gateway::activities::evict(&state, direct.id, user.id);
