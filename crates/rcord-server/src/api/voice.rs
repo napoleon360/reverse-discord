@@ -53,6 +53,16 @@ fn held_seat(state: &AppState, user: &AuthUser) -> Option<VoiceState> {
         .filter(|seat| seat.held_by(user.session_id))
 }
 
+fn not_back(state: &AppState, user: &AuthUser, target: VoiceTarget, error: AppError) -> AppError {
+    match state.voice.ask_back(user.id, user.session_id, target) {
+        None => AppError::VoiceSeatEnded,
+        Some(place) if place != target || matches!(error, AppError::BadRequest(_)) => {
+            AppError::VoiceRightsUnreadable
+        }
+        Some(_) => error,
+    }
+}
+
 pub async fn join(
     State(state): State<AppState>,
     user: AuthUser,
@@ -62,16 +72,14 @@ pub async fn join(
         AppError::BadRequest("name guild_id and channel_id, or dm_id alone".into())
     })?;
     state.throttle(&format!("voice:{}", user.id), JOIN_LIMIT, JOIN_WINDOW)?;
-    let coming_back = if body.returning {
-        let accepted = state
+    if body.returning {
+        target = state
             .voice
             .ask_back(user.id, user.session_id, target)
             .ok_or(AppError::VoiceSeatEnded)?;
-        target = accepted.target();
-        Some(accepted)
     } else {
-        None
-    };
+        state.voice.ask_in(user.id);
+    }
     let holder = (Some(user.session_id), false);
     let spawned = match target {
         VoiceTarget::Guild {
@@ -91,27 +99,20 @@ pub async fn join(
     } else {
         VoiceMode::P2p
     };
-    match &coming_back {
-        Some(accepted) => accepted.aim(target),
-        None => state.voice.ask_in(user.id, user.session_id, target),
-    }
-    let entered = voice_rights::enter(&state, user.id, target, holder, preferred).await;
-    let (way_back, seated_before) = match &coming_back {
-        Some(accepted) => (accepted.way_back(target), accepted.remembered()),
-        None => (Some(target), false),
+    let entry = voice_rights::enter(&state, user.id, target, holder, preferred);
+    let entered = if body.returning {
+        voice_state::coming_back(entry).await
+    } else {
+        entry.await
     };
-    drop(coming_back);
     let joined = match entered {
         Ok(joined) => joined,
         Err(error) => {
             discard_spawned(&state, spawned.as_ref()).await;
-            return Err(match way_back {
-                None => AppError::VoiceSeatEnded,
-                Some(place) if place != target => AppError::VoiceRightsUnreadable,
-                Some(_) if seated_before && matches!(error, AppError::BadRequest(_)) => {
-                    AppError::VoiceRightsUnreadable
-                }
-                Some(_) => error,
+            return Err(if body.returning {
+                not_back(&state, &user, target, error)
+            } else {
+                error
             });
         }
     };

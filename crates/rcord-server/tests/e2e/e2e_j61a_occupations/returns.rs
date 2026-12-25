@@ -108,6 +108,27 @@ async fn an_entry_refused_elsewhere_does_not_give_back_the_seat_that_was_ended()
 }
 
 #[tokio::test]
+async fn an_entry_chosen_after_a_cut_takes_the_place_of_the_return_even_when_it_is_refused() {
+    let scene = Scene::with_relay(false).await;
+    let closed = scene
+        .api
+        .voice_channel(&scene.owner, scene.room.guild_id, "Ailleurs")
+        .await;
+    scene
+        .deny_quietly(closed, &scene.guest, Permissions::CONNECT)
+        .await;
+    let gateway = scene.api.gateway(&scene.guest).await;
+    scene.api.join(&scene.guest, scene.room).await;
+    scene.is_cut_off(gateway, &scene.guest).await;
+    let refused = scene.enters(&scene.guest, &closed.target()).await;
+    assert_eq!(refused, StatusCode::FORBIDDEN);
+    scene
+        .is_kept_out(&scene.guest, scene.room, "chose elsewhere")
+        .await;
+    scene.api.join(&scene.guest, scene.room).await;
+}
+
+#[tokio::test]
 async fn a_member_who_left_by_choice_never_comes_back_without_asking() {
     let scene = Scene::with_relay(false).await;
     scene.api.join(&scene.guest, scene.room).await;

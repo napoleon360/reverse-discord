@@ -21,7 +21,7 @@ use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{Channel, ChannelType, CHANNEL_POSITION_MAX, GUILD_CHANNELS_MAX};
 use rcord_proto::Permissions;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::warn;
 
 const STATUS_LIMIT: u32 = 20;
@@ -182,7 +182,7 @@ pub(super) async fn spawn_temporary(
 }
 
 pub(super) async fn remove_temporary(state: &AppState, channel: &Channel) -> AppResult<bool> {
-    let waits = state.voice.expected(channel.id) || state.voice.awaited(channel.id);
+    let waits = state.voice.expected(channel.id) || state.voice.awaited(channel.id, Instant::now());
     if !channel.is_temporary() || waits {
         return Ok(false);
     }
