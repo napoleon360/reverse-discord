@@ -242,14 +242,9 @@
     try {
       const blob = await stage.exportPng();
       const file = new File([blob], `tableau-blanc-${new Date().toISOString().slice(0, 10)}.png`, { type: "image/png" });
-      const handle = api.uploadFile(destination.kind === "dm" ? { dmId: destination.id } : { channelId: destination.id }, file, () => undefined);
-      const attachment = await handle.done;
-      const caption = `🖌️ Tableau blanc de ${target.title}`;
-      if (destination.kind === "dm") {
-        await api.sendDmMessage(destination.id, caption, null, [attachment.id]);
-      } else {
-        await api.sendMessage(destination.id, caption, null, [attachment.id]);
-      }
+      const { deliver, dmPlace } = await import("../lib/delivery");
+      const place = destination.kind === "dm" ? dmPlace(destination.id) : { kind: destination.kind, id: destination.id };
+      await deliver(place, file, `🖌️ Tableau blanc de ${target.title}`);
       notice = destination.kind === "dm" ? "Tableau exporté dans la conversation." : `Tableau exporté dans #${destination.name}.`;
     } catch (failure) {
       notice = failure instanceof Error ? failure.message : "Export impossible.";

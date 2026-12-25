@@ -1,5 +1,5 @@
 import { get, writable } from "svelte/store";
-import { ApiError, UPLOAD_ABORTED, getBaseUrl, getToken, idSegment, refreshSession, request, toApiError } from "./api";
+import { ApiError, SEALED_FILE_NAME, UPLOAD_ABORTED, getBaseUrl, getToken, idSegment, plainPlace, refreshSession, request, toApiError } from "./api";
 import type { Attachment, Id, UploadTarget } from "./api";
 import { SEALED_RECORD_BYTES, newSealPlan, sealedLength } from "./chunkCrypto";
 import type { SealPlan } from "./chunkCrypto";
@@ -320,10 +320,17 @@ function chunkBounds(session: SessionView, index: number): [number, number] {
   return [start, Math.min(session.total_size, start + session.chunk_size)];
 }
 
-function putChunk(key: number, run: Run, index: number, body: Blob | ArrayBuffer, retried = false): Promise<void> {
+async function putChunk(key: number, run: Run, index: number, body: Blob | ArrayBuffer, retried = false): Promise<void> {
   const session = run.session;
   if (session === null) {
-    return Promise.reject(new Error("Envoi introuvable"));
+    throw new Error("Envoi introuvable");
+  }
+  const target = entryOf(key)?.target;
+  if (run.plan === null && target !== undefined && "dmId" in target) {
+    await plainPlace(target.dmId);
+  }
+  if (run.paused || run.cancelled) {
+    throw new Paused();
   }
   return new Promise<void>((resolve, reject) => {
     const transfer = new XMLHttpRequest();
@@ -611,7 +618,7 @@ async function drive(key: number): Promise<void> {
       run.digest = digest.hex;
       const target = entry.target;
       const session = await request<SessionView>("POST", "/uploads/sessions", {
-        filename: file.name === "" ? "fichier" : file.name,
+        filename: run.plan !== null ? SEALED_FILE_NAME : file.name === "" ? "fichier" : file.name,
         total_size: digest.length,
         chunk_size: CHUNK_BYTES,
         sha256: digest.hex,

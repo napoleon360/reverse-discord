@@ -32,6 +32,7 @@
       : ($app.dmMessages.find((entry) => entry.id === target.messageId) ?? null),
   );
   const chosen = $derived(parseLocalInput(when));
+  const secret = $derived(target.kind === "dm" && $app.dms.some((dm) => dm.id === target.dmId && dm.is_encrypted === true));
 
   async function save(remindAt: number | null): Promise<void> {
     if (busy) {
@@ -44,7 +45,7 @@
     }
     busy = true;
     failure = null;
-    const outcome = await attempt(() => createReminder(target, remindAt, note));
+    const outcome = await attempt(() => createReminder(target, remindAt, secret ? null : note));
     busy = false;
     if (outcome.ok) {
       onclose();
@@ -120,16 +121,22 @@
       {#if chosen !== null}
         <p class="ui-hint">Rappel {whenLabel(chosen, Date.now())}.</p>
       {/if}
-      <label class="ui-form-label" for="reminder-note">Note (facultative)</label>
-      <textarea
-        id="reminder-note"
-        class="ui-field"
-        rows="2"
-        maxlength={REMINDER_NOTE_MAX}
-        bind:value={note}
-        placeholder="Pourquoi y revenir ?"
-        data-testid="reminder-note"
-      ></textarea>
+      {#if secret}
+        <p class="ui-hint" data-testid="reminder-secret">
+          Pas de note dans une conversation secrète : elle serait lisible par votre serveur. Le rappel garde seulement la date et le message visé.
+        </p>
+      {:else}
+        <label class="ui-form-label" for="reminder-note">Note (facultative)</label>
+        <textarea
+          id="reminder-note"
+          class="ui-field"
+          rows="2"
+          maxlength={REMINDER_NOTE_MAX}
+          bind:value={note}
+          placeholder="Pourquoi y revenir ?"
+          data-testid="reminder-note"
+        ></textarea>
+      {/if}
       {#if failure !== null}
         <p class="ui-alert" role="alert" data-testid="reminder-error">{failure}</p>
       {/if}

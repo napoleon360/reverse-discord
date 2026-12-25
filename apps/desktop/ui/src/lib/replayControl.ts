@@ -2,6 +2,8 @@ import { get } from "svelte/store";
 import { askAgreements } from "./agreements";
 import * as api from "./api";
 import type { Id } from "./api";
+import { begin, discard, dmPlace, post, refusalOf } from "./delivery";
+import type { Place } from "./delivery";
 import type { HeardMedia } from "./handover";
 import { app } from "./store";
 import type { AppState } from "./store";
@@ -22,8 +24,8 @@ const REFUSALS: Readonly<Record<ReplayTarget, string>> = {
 };
 
 export class ReplayRefused extends Error {
-  constructor(target: ReplayTarget) {
-    super(REFUSALS[target]);
+  constructor(target: ReplayTarget, reason: string = REFUSALS[target]) {
+    super(reason);
     this.name = "ReplayRefused";
   }
 }
@@ -35,8 +37,6 @@ type Tap = { stream: MediaStream; source: MediaStreamAudioSourceNode; node: Audi
 type Owners = (userId: Id) => MediaStream | undefined;
 
 type Watch = { kept: boolean; stop: () => void };
-
-type LinkedChannel = { kind: "channel" | "dm"; id: Id };
 
 const WORKLET_NAME = "rcord-replay-tap";
 const RESYNC_MS = 1000;
@@ -291,13 +291,13 @@ export function syncReplay(connection: VoiceConnection | null, state: AppState):
   opening = attempt;
 }
 
-function linkedChannel(state: AppState): LinkedChannel | null {
+function linkedChannel(state: AppState): Place | null {
   const { voice } = state;
   if (!voice.connected || voice.channelId === null) {
     return null;
   }
   if (voice.guildId === null) {
-    return { kind: "dm", id: voice.channelId };
+    return dmPlace(voice.channelId);
   }
   const texts = state.channels
     .filter((channel) => channel.guild_id === voice.guildId && channel.kind === "text")
@@ -340,20 +340,26 @@ async function confirmed(sources: readonly Id[]): Promise<boolean> {
   return answer !== null && answer.channelId === voice.channelId && sources.every((userId) => answer.voices.has(userId));
 }
 
-async function share(file: File, target: LinkedChannel, watch: Watch, insist: () => Promise<void>): Promise<void> {
-  const handle = api.uploadFile(target.kind === "dm" ? { dmId: target.id } : { channelId: target.id }, file, () => undefined);
-  watch.stop = handle.abort;
-  const attachment = await handle.done.catch((failure: unknown) => {
-    throw watch.kept ? failure : new ReplayRefused("share");
+function refused(failure: unknown): unknown {
+  const reason = refusalOf(failure);
+  return reason === null ? failure : new ReplayRefused("share", reason);
+}
+
+async function share(file: File, place: Place, watch: Watch, insist: () => Promise<void>): Promise<void> {
+  const running = begin(place, file);
+  watch.stop = running.abort;
+  const attachmentId = await running.done.catch((failure: unknown) => {
+    throw watch.kept ? refused(failure) : new ReplayRefused("share");
   });
-  await insist().catch((refusal: unknown) => {
-    void api.deleteUpload(attachment.id).catch(() => undefined);
-    throw refusal;
-  });
-  if (target.kind === "dm") {
-    await api.sendDmMessage(target.id, SHARE_TEXT, null, [attachment.id]);
-  } else {
-    await api.sendMessage(target.id, SHARE_TEXT, null, [attachment.id]);
+  try {
+    await insist();
+    await post(place, SHARE_TEXT, attachmentId);
+  } catch (failure) {
+    const told = refused(failure);
+    if (told instanceof ReplayRefused) {
+      discard(place, attachmentId);
+    }
+    throw told;
   }
 }
 

@@ -103,6 +103,7 @@ beforeEach(async () => {
   setReplayPrefs({ enabled: true });
   change({
     user: { id: ALICE, username: "alice" } as never,
+    dms: [{ id: "70", is_group: false, recipients: [] }] as never,
     gatewayStatus: "online",
     voice: { ...get(app).voice, connected: true, suspended: false, guildId: null, channelId: "70" },
     voiceStates: { [ALICE]: presence({ allowReplay: true }), [BOB]: presence({ allowReplay: true }), [DAN]: presence() },

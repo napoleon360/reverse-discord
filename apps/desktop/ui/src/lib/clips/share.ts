@@ -2,16 +2,16 @@ import { get } from "svelte/store";
 import * as api from "../api";
 import type { Id } from "../api";
 import { forwardTargets } from "../chatActions";
+import { begin, discard, post } from "../delivery";
+import type { Place, Running } from "../delivery";
 import { saveBlob } from "../download";
 import { app, dmTitle } from "../store";
 import { ClipRefused, insist, insistAsked } from "./render";
 import type { AskedPermit, Permit } from "./render";
 
-export type ClipTarget = { kind: "channel" | "dm" | "secret"; id: Id; name: string; place: string | null };
+export type ClipTarget = Place & { name: string; place: string | null };
 
 export type ClipFile = { blob: Blob; name: string; title: string; comment: string };
-
-type Running = { done: Promise<string>; abort: () => void };
 
 type SavePicker = (options: {
   suggestedName: string;
@@ -61,64 +61,6 @@ export async function clipTargets(): Promise<ClipTarget[]> {
     .filter((dm) => dm.is_encrypted === true)
     .map((dm): ClipTarget => ({ kind: "secret", id: dm.id, name: dmTitle(state, dm), place: "Conversation secrète, clip chiffré" }));
   return [...open, ...secret];
-}
-
-function begin(target: ClipTarget, file: File, onProgress: (fraction: number) => void): Running {
-  if (target.kind !== "secret") {
-    const handle = api.uploadFile(target.kind === "dm" ? { dmId: target.id } : { channelId: target.id }, file, onProgress);
-    return { done: handle.done.then((attachment) => attachment.id), abort: handle.abort };
-  }
-  let stopped = false;
-  let halt: () => void = () => {
-    stopped = true;
-  };
-  const done = import("../secretDm").then(async (secret) => {
-    const channel = get(app).dms.find((dm) => dm.id === target.id && dm.is_encrypted === true);
-    if (channel === undefined || stopped) {
-      throw new Error("Cette conversation secrète n'est plus disponible.");
-    }
-    if ((await secret.provisionIdentity()) !== "ready") {
-      throw new Error("Votre clé de chiffrement n'est pas prête : ouvrez cette conversation secrète, puis renvoyez le clip.");
-    }
-    if (stopped) {
-      throw new Error("Envoi annulé.");
-    }
-    const task = secret.startSecretUpload(channel, file, onProgress);
-    halt = task.abort;
-    const outcome = await task.done;
-    if (outcome.attachment === null) {
-      throw new Error(outcome.error ?? "Envoi impossible");
-    }
-    return outcome.attachment.id;
-  });
-  return { done, abort: () => halt() };
-}
-
-async function post(target: ClipTarget, content: string, attachmentId: Id): Promise<void> {
-  if (target.kind === "channel") {
-    await api.sendMessage(target.id, content, null, [attachmentId]);
-    return;
-  }
-  if (target.kind === "dm") {
-    await api.sendDmMessage(target.id, content, null, [attachmentId]);
-    return;
-  }
-  const channel = get(app).dms.find((dm) => dm.id === target.id && dm.is_encrypted === true);
-  if (channel === undefined) {
-    throw new Error("Cette conversation secrète n'est plus disponible.");
-  }
-  const { sendSecretMessage } = await import("../secretDm");
-  const sent = await sendSecretMessage(channel, content, {}, [attachmentId]);
-  if (sent !== true) {
-    throw new Error(typeof sent === "string" ? sent.replace("(panneau ci-dessus)", "depuis cette conversation").replace("le panneau ci-dessus", "cette conversation secrète") : "Le clip n'a pas pu être envoyé.");
-  }
-}
-
-function discard(target: ClipTarget, attachmentId: Id): void {
-  void api.deleteUpload(attachmentId).catch(() => undefined);
-  if (target.kind === "secret") {
-    void import("../secretDm").then((secret) => secret.forgetSecretUpload(attachmentId)).catch(() => undefined);
-  }
 }
 
 function describe(failure: unknown): Error {

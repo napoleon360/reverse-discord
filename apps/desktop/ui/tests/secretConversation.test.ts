@@ -234,10 +234,12 @@ test("a clip refused or cancelled once its file is uploaded is not posted, and i
       }
       return null;
     };
+    const ordinary = { ...back.channel, id: "7100", is_encrypted: undefined };
+    back.store.app.update((state) => ({ ...state, dms: [back.channel, ordinary] }));
     const { shareClip } = await moduleOf<typeof import("../src/lib/clips/share.ts")>("clips/share", back.tab);
     const clip = { blob: new Blob([new Uint8Array([1, 2, 3, 4])], { type: "video/webm" }), name: "clip.webm", title: "", comment: "" };
     for (const kind of ["channel", "dm", "secret"] as const) {
-      const target = { kind, id: back.channel.id, name: "cible", place: null };
+      const target = { kind, id: kind === "dm" ? ordinary.id : back.channel.id, name: "cible", place: null };
       const before = QuietUpload.sent;
       const permit = (): string | null => (QuietUpload.sent > before ? "Un accord vient d'être retiré." : null);
       await assert.rejects(shareClip(clip, target, permit, async () => permit(), () => undefined).done, /accord vient d'être retiré/);

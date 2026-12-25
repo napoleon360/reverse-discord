@@ -1,5 +1,5 @@
 import { get, writable } from "svelte/store";
-import { ApiError, UPLOAD_MAX_BYTES, UnreachableError, absoluteUrl, request, uploadFile } from "./api";
+import { ApiError, SEALED_FILE_NAME, UPLOAD_MAX_BYTES, UnreachableError, absoluteUrl, request, uploadFile } from "./api";
 import type { Attachment, DmChannel, DmMessage, Id, SealedPayload, SendOptions, UploadHandle } from "./api";
 import { saveBlob } from "./download";
 import { SEALED_BROKEN, SealedReader, sealedLength } from "./chunkCrypto";
@@ -1078,7 +1078,7 @@ export function startSecretUpload(channel: DmChannel, file: File, onProgress: (f
       if (aborted) {
         return { attachment: null, error: "Envoi annulé" };
       }
-      handle = uploadFile({ dmId: channel.id }, new File([sealed.bytes], "encrypted.bin"), onProgress, null, false, true);
+      handle = uploadFile({ dmId: channel.id }, new File([sealed.bytes], SEALED_FILE_NAME), onProgress, null, false, true);
       const uploaded: Attachment = await handle.done;
       sealedUploads.set(uploaded.id, sealed.meta);
       return { attachment: uploaded, error: null };

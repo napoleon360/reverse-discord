@@ -203,8 +203,8 @@ export async function openDirectMessage(userId: Id): Promise<boolean> {
   }
 }
 
-export function sendGatewayOp(op: number, data: unknown): boolean {
-  return gateway?.sendOp(op, data) === true;
+export function sendGatewayOp(op: number, data: { channel_id?: Id; [field: string]: unknown }): boolean {
+  return (data.channel_id === undefined || api.hooks.secret?.(data.channel_id) !== true) && gateway?.sendOp(op, data) === true;
 }
 
 export function showSaved(): void {

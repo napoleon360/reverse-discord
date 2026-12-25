@@ -40,7 +40,10 @@
             : "Le tampon est encore vide"
           : `${saved.fileName} · ${Math.round(saved.seconds)} s · ${saved.sources} voix${saved.sharedIn === null ? "" : " · partagé"}`;
     } catch (failure) {
-      notice = failure instanceof Error && failure.name === "ReplayRefused" ? failure.message : "Le replay n'a pas pu être enregistré";
+      notice =
+        failure instanceof Error && failure.name === "ReplayRefused"
+          ? failure.message
+          : `Le replay n'a pas pu être ${target === "share" ? "partagé" : "enregistré"}`;
     } finally {
       busy = false;
     }

@@ -424,6 +424,7 @@ const inCall = (userId: string, channelId: string | null): void => dispatch("VOI
 async function callFrom(...others: string[]): Promise<void> {
   await clear();
   await enter(store, HERE);
+  app.update((state) => ({ ...state, dms: [{ id: DIRECT, is_group: true, recipients: [] }] }) as unknown as typeof state);
   assert.equal(await store.joinDmCall(DIRECT, false), true);
   for (const userId of others) {
     inCall(userId, DIRECT);

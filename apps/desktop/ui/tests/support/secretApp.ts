@@ -32,6 +32,7 @@ export class SecretApp {
   readonly channel: DmChannel;
   readonly delivered: DmMessage[] = [];
   trouble: (method: string, path: string) => Trouble = () => null;
+  answer: (method: string, path: string, body: Record<string, unknown>) => unknown = () => undefined;
   tab = "";
   secret!: Secret;
   store!: Store;
@@ -96,7 +97,8 @@ export class SecretApp {
       return new Response(JSON.stringify({ code: 0, message: "refused" }), { status: trouble, headers: { "content-type": "application/json" } });
     }
     const body = typeof init.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
-    const answer = await this.route(method, path, body);
+    const own = this.answer(method, path, body);
+    const answer = own === undefined ? await this.route(method, path, body) : own;
     if (trouble === "lost reply") {
       throw new TypeError("Failed to fetch");
     }

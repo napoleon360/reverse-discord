@@ -700,6 +700,10 @@ api.configure({
     },
     stored: () => ({ token: recall(TOKEN_KEY), refresh: recall(REFRESH_KEY), expires: storedExpiry() }),
     sudo: askSudo,
+    secret: (dmId) => {
+      const known = get(app).dms.find((dm) => dm.id === dmId);
+      return secretPlaces.has(dmId) || (known && known.is_encrypted === true);
+    },
   },
 });
 export const VOLUMES_KEY = "rcord.userVolumes";
@@ -1114,6 +1118,18 @@ function syncSoundLoops(state: AppState): void {
   );
 }
 
+const secretPlaces = new Set<Id>();
+let listedDms: DmChannel[] = [];
+app.subscribe(({ dms }) => {
+  if (dms !== listedDms) {
+    listedDms = dms;
+    for (const dm of dms) {
+      if (dm.is_encrypted) {
+        secretPlaces.add(dm.id);
+      }
+    }
+  }
+});
 app.subscribe(syncSoundLoops);
 app.subscribe((state) => setStreamerSignal("screenSharing", state.screenSharing));
 let calmBySystem = false;

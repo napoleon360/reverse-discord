@@ -930,6 +930,8 @@ export class UnreachableError extends TypeError {
   }
 }
 
+export class PlaintextRefused extends Error {}
+
 const LOCAL_BASE_URL = "http://127.0.0.1:8080";
 
 function servedBySameOrigin(): boolean {
@@ -955,6 +957,9 @@ export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
 export const HTTPS_REQUIRED_CODE = 40030;
 export const ATTACHMENTS_PER_MESSAGE = 10;
 export const UPLOAD_ABORTED = 499;
+export const SEALED_FILE_NAME = "encrypted.bin";
+const LIVE_PLACES = /^\/voice\/join$|^\/dms\/\d+\/(whiteboard|activities)$/;
+const MARKS = /^(reply_to|(?!sticker)\w+_ids?)$/;
 export const BULK_DELETE_MIN = 2;
 export const BULK_DELETE_MAX = 100;
 const DECIMAL_ID = /^\d{1,20}$/;
@@ -969,6 +974,7 @@ type Hooks = {
   refreshed?: (renewal: Renewal) => void;
   stored?: () => { token: string | null; refresh: string | null; expires: number | null };
   sudo?: () => Promise<boolean>;
+  secret?: (dmId: Id) => boolean | undefined;
 };
 export let hooks: Hooks = {};
 
@@ -1138,7 +1144,60 @@ export async function request<T>(
   }
 }
 
+async function askPlace(dmId: Id): Promise<void> {
+  let secret = hooks.secret?.(dmId);
+  if (secret === undefined) {
+    const found = await request<Partial<DmChannel> | undefined>("GET", `/dms/${dmId}`).catch((failure: unknown) => {
+      if (failure instanceof ApiError && failure.status === 404) {
+        return undefined;
+      }
+      throw failure;
+    });
+    secret = hooks.secret?.(dmId) ?? (found?.id === dmId ? found.is_encrypted === true : undefined);
+  }
+  if (secret !== false) {
+    throw new PlaintextRefused(
+      secret
+        ? "Conversation secrète : ce contenu serait parti en clair, rien n'a été envoyé."
+        : "Cette conversation n'a pas pu être vérifiée : rien n'a été envoyé.",
+    );
+  }
+}
+
+export function plainPlace(dmId: Id): Promise<void> | null {
+  return hooks.secret?.(dmId) === false ? null : askPlace(idSegment(dmId));
+}
+
+function readable(body: Record<string, unknown>): boolean {
+  return Object.entries(body).some(
+    ([key, value]) =>
+      Boolean(value) &&
+      value !== true &&
+      typeof value !== "number" &&
+      key !== "encrypted" &&
+      !MARKS.test(key) &&
+      !(body.encrypted && (key === "sha256" || value === SEALED_FILE_NAME)),
+  );
+}
+
+function plainRoute(method: string, path: string, body: unknown): Promise<void> | null {
+  if (method === "GET" || method === "DELETE") {
+    return null;
+  }
+  const fields = (body ?? {}) as Record<string, unknown>;
+  const places = [/^\/dms\/(\d+)\//.exec(path)?.[1], fields.dm_id].filter((id): id is Id => typeof id === "string");
+  if (places.length === 0 || !(LIVE_PLACES.test(path) || readable(fields))) {
+    return null;
+  }
+  const checks = places.map(plainPlace).filter((check) => check !== null);
+  return checks.length === 0 ? null : Promise.all(checks).then(() => undefined);
+}
+
 async function send<T>(method: string, path: string, body: unknown, authenticated: boolean): Promise<T> {
+  const check = plainRoute(method, path, body);
+  if (check !== null) {
+    await check;
+  }
   const headers: Record<string, string> = {};
   if (body !== undefined) {
     headers["content-type"] = "application/json";
@@ -1315,8 +1374,9 @@ export function uploadFile(
     form.append("duration_ms", String(Math.max(1, Math.round(voice.durationMs))));
     form.append("waveform", voice.waveform);
   }
-  form.append("file", file, file.name);
+  form.append("file", file, encrypted ? SEALED_FILE_NAME : file.name);
   const transfer = new XMLHttpRequest();
+  let stopped = false;
   const done = new Promise<Attachment>((resolve, reject) => {
     transfer.open("POST", `${baseUrl}/api/v1/uploads`);
     if (token) {
@@ -1341,12 +1401,22 @@ export function uploadFile(
     transfer.onerror = () => {
       reject(new ApiError(0, null, "Envoi interrompu : serveur injoignable"));
     };
-    transfer.onabort = () => {
-      reject(new ApiError(UPLOAD_ABORTED, null, "Envoi annulé"));
-    };
-    transfer.send(form);
+    const abandoned = (): void => reject(new ApiError(UPLOAD_ABORTED, null, "Envoi annulé"));
+    transfer.onabort = abandoned;
+    const check = encrypted || "channelId" in target ? null : plainPlace(target.dmId);
+    if (check === null) {
+      transfer.send(form);
+      return;
+    }
+    check.then(() => (stopped ? abandoned() : transfer.send(form))).catch(reject);
   });
-  return { done, abort: () => transfer.abort() };
+  return {
+    done,
+    abort: () => {
+      stopped = true;
+      transfer.abort();
+    },
+  };
 }
 
 export function setUploadSpoiler(attachmentId: Id, spoiler: boolean): Promise<Attachment> {
