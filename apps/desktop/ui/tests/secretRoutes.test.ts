@@ -127,6 +127,18 @@ test("a sealed file says neither its name nor its type, whatever its size", asyn
   });
 });
 
+test("a sealed message that also carries something readable does not leave", async () => {
+  await scene(async (parts) => {
+    const post = (body: Record<string, unknown>): Promise<unknown> => parts.api.request("POST", `/dms/${SECRET}/messages`, { content: "", encrypted: { sealed: "AAAA" }, ...body });
+    for (const readable of [{ content: TEXT }, { poll: { question: TEXT } }, { sticker_ids: ["33"] }]) {
+      await assert.rejects(post(readable), /secrète/);
+      assert.deepEqual(written(), []);
+    }
+    await post({ reply_to: "9001", attachment_ids: ["7001"] });
+    assert.deepEqual([written(), clear()], [[`POST /dms/${SECRET}/messages`], []]);
+  });
+});
+
 test("what a secret conversation still tells the server goes through", async () => {
   await scene(async (parts) => {
     await parts.reminders.createReminder({ kind: "dm", dmId: SECRET, messageId: "9001" }, 1_900_000_000);
