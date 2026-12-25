@@ -44,6 +44,8 @@ struct Net {
     forged: Vec<(Vec<u8>, Vec<u8>)>,
     reports: Vec<(u64, u64)>,
     committers: Vec<u64>,
+    relayed: Vec<Event>,
+    epochs: BTreeMap<Vec<u8>, (u64, Vec<u64>)>,
 }
 
 impl Net {
@@ -68,6 +70,8 @@ impl Net {
             forged: Vec::new(),
             reports: Vec::new(),
             committers: Vec::new(),
+            relayed: Vec::new(),
+            epochs: BTreeMap::new(),
         }
     }
 
@@ -140,6 +144,7 @@ impl Net {
         while let Some((outgoing, roster)) = self.queue.pop_front() {
             steps += 1;
             assert!(steps < 10_000, "the exchange never settles");
+            self.relayed.push(outgoing.event.clone());
             if self.held.contains(&outgoing.user) {
                 self.parked.push_back((outgoing, roster));
                 continue;
@@ -287,6 +292,13 @@ impl Net {
             Event::Rejected { .. } => session.rejected(),
             Event::Reset => Err(Fault::Resync),
         };
+        let session = self.clients.get(&user).expect("the client who answered");
+        if let Some(secret) = session.export_secret(LABEL, 32) {
+            let epoch = session.epoch().expect("the epoch of a secret");
+            self.epochs
+                .entry(secret)
+                .or_insert_with(|| (epoch, session.members()));
+        }
         match result {
             Ok(()) | Err(Fault::Ignored) => {}
             Err(Fault::Corrupt) => {
@@ -349,6 +361,39 @@ impl Net {
             .export_secret(LABEL, 32)
             .expect("exported secret")
     }
+}
+
+fn overhear(session: &mut Session, relayed: &[Event]) -> BTreeSet<Vec<u8>> {
+    let anybody: Vec<u64> = (0..64).collect();
+    let mut opened: BTreeSet<Vec<u8>> = session.export_secret(LABEL, 32).into_iter().collect();
+    for event in relayed {
+        let _ = match event.clone() {
+            Event::ExternalSender { signature_key } => {
+                session.accept_external_sender(&signature_key, SERVER_IDENTITY)
+            }
+            Event::Proposals {
+                group_id,
+                epoch,
+                proposals,
+                ..
+            } => session
+                .proposals(&group_id, epoch, &proposals, u64::MAX, &anybody)
+                .map(|_| ()),
+            Event::Commit {
+                group_id,
+                epoch,
+                commit,
+            } => session.commit(&group_id, epoch, &commit).map(|_| ()),
+            Event::Welcome {
+                welcome,
+                confirmation_tag,
+                ..
+            } => session.welcome(&welcome, &confirmation_tag),
+            Event::Create { .. } | Event::Rejected { .. } | Event::Reset => Ok(()),
+        };
+        opened.extend(session.export_secret(LABEL, 32));
+    }
+    opened
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
@@ -497,6 +542,181 @@ fn a_removed_member_cannot_derive_the_next_secret() {
     assert_eq!(removed.export_secret(LABEL, 32), Some(shared.clone()));
     assert_ne!(net.secret(1), shared);
     assert_ne!(net.secret(4), shared);
+}
+
+#[test]
+fn every_message_relayed_by_a_member_opens_no_epoch_to_somebody_outside_it() {
+    let mut net = Net::new();
+    for user in 1..=3 {
+        net.enter(user);
+        net.settle();
+    }
+    let mut stranger = Session::new(9).expect("a session never admitted");
+    let mut other_device = Session::new(3).expect("a second device never seated");
+    let left_at = net.room.epoch().expect("an epoch");
+    let mut gone = net.leave(3).expect("the session of somebody who left");
+    net.settle();
+    net.enter(4);
+    net.settle();
+    let ousted_at = net.room.epoch().expect("an epoch");
+    let mut ousted = net.leave(4).expect("the session of somebody put out");
+    net.settle();
+    net.enter(5);
+    net.hold(5);
+    net.settle();
+    let arrived_at = net.room.epoch().expect("an epoch");
+    net.republish(2);
+    net.settle();
+    net.enter(3);
+    net.settle();
+    net.enter(6);
+    net.settle();
+    net.leave(6);
+    net.settle();
+    let last = net.room.epoch().expect("an epoch");
+    let mut late = net
+        .clients
+        .remove(&5)
+        .expect("the member who only listened");
+
+    let opened = |session: &mut Session| -> Vec<u64> {
+        let mut opened: Vec<u64> = overhear(session, &net.relayed)
+            .iter()
+            .map(|secret| net.epochs.get(secret).expect("a known epoch").0)
+            .collect();
+        opened.sort_unstable();
+        opened
+    };
+    assert_eq!(opened(&mut stranger), Vec::<u64>::new());
+    assert_eq!(opened(&mut other_device), Vec::<u64>::new());
+    assert_eq!(opened(&mut gone), vec![left_at]);
+    assert_eq!(opened(&mut ousted), vec![ousted_at]);
+    assert_eq!(
+        opened(&mut late),
+        (arrived_at..=last).collect::<Vec<u64>>(),
+        "the relayed messages do open the epochs of a member"
+    );
+    assert_eq!(last, arrived_at + 4);
+    let epochs: BTreeSet<u64> = net.epochs.values().map(|(epoch, _)| *epoch).collect();
+    assert_eq!(epochs, (0..=last).collect(), "one secret for every epoch");
+    assert_eq!(net.epochs.len(), epochs.len(), "one secret per epoch");
+}
+
+#[test]
+fn whoever_opens_an_epoch_is_listed_by_every_member_of_it() {
+    let mut net = Net::new();
+    for user in 1..=3 {
+        net.enter(user);
+        net.settle();
+    }
+    net.hold(1);
+    net.enter(4);
+    net.settle();
+    let mut gone = net.leave(3).expect("the session of somebody who left");
+    net.settle();
+    let roster = net.roster();
+    assert!(!roster.contains(&3));
+    assert!(
+        net.clients[&2].members().contains(&3),
+        "a member still sees who the key was shared with"
+    );
+    net.release(1);
+    net.settle();
+    let opened = overhear(&mut gone, &net.relayed);
+    assert!(
+        !opened.contains(&net.secret(1)),
+        "somebody who left opens the last epoch"
+    );
+    net.assert_converged(&[1, 2, 4]);
+    for secret in &opened {
+        let (epoch, members) = net.epochs.get(secret).expect("a known epoch");
+        assert!(members.contains(&3), "epoch {epoch} lists {members:?}");
+        assert!(members.iter().any(|member| !roster.contains(member)));
+    }
+    let (_, members) = net.epochs.get(&net.secret(2)).expect("the last epoch");
+    assert!(members.iter().all(|member| roster.contains(member)));
+}
+
+#[test]
+fn somebody_never_admitted_cannot_commit_itself_into_the_group() {
+    use openmls::prelude::tls_codec::DeserializeBytes as _;
+    use openmls::prelude::{MlsGroup, MlsMessageBodyIn, RatchetTreeIn};
+    use openmls_traits::OpenMlsProvider as _;
+    let mut net = Net::new();
+    net.enter(1);
+    net.settle();
+    let group_id = net.room.group_id().expect("group");
+    let founded = net.wire.len();
+    let (info, tree) = (net.wire[founded - 2].clone(), net.wire[founded - 1].clone());
+    let stranger = Forger::new(9);
+    let MlsMessageBodyIn::GroupInfo(info) = crate::message(&info).expect("a message").extract()
+    else {
+        panic!("the founder publishes a group info");
+    };
+    let tree = RatchetTreeIn::tls_deserialize_exact_bytes(&tree).expect("the tree");
+    let (entered, bundle) = MlsGroup::external_commit_builder()
+        .with_ratchet_tree(tree)
+        .build_group(&stranger.provider, info, stranger.credential())
+        .expect("a group built from the leaked group info")
+        .load_psks(stranger.provider.storage())
+        .expect("no shared key")
+        .build(
+            stranger.provider.rand(),
+            stranger.provider.crypto(),
+            &stranger.signer,
+            |_| true,
+        )
+        .expect("a commit of somebody never admitted")
+        .finalize(&stranger.provider)
+        .expect("a commit ready to send");
+    let (commit, _, _) = bundle.into_contents();
+    assert_eq!(entered.epoch().as_u64(), 1);
+    let commit = crate::serialize(&commit).expect("commit bytes");
+    let refused = |out: &[Outgoing], expected: Reason| {
+        assert!(
+            out.iter().any(|sent| matches!(
+                sent.event,
+                Event::Rejected { submission: Submission::Commit, reason, .. } if reason == expected
+            )),
+            "{out:?}"
+        );
+        assert!(!out
+            .iter()
+            .any(|sent| matches!(sent.event, Event::Commit { .. } | Event::Welcome { .. })));
+    };
+    let secret = net.secret(1);
+    let out = net.room.commit(&net.ds, 9, 0, &commit, None, net.now);
+    refused(&out, Reason::NoGroup);
+
+    net.hold(1);
+    net.enter(2);
+    net.settle();
+    let out = net.room.commit(&net.ds, 9, 0, &commit, None, net.now);
+    refused(&out, Reason::NotDesignated);
+    let (_, epoch, proposals) = net
+        .parked
+        .iter()
+        .find_map(|(sent, _)| match &sent.event {
+            Event::Proposals {
+                group_id,
+                epoch,
+                proposals,
+                ..
+            } => Some((group_id.clone(), *epoch, proposals.clone())),
+            _ => None,
+        })
+        .expect("a batch for the only member");
+    let member = net.clients.get_mut(&1).expect("the member");
+    assert_eq!(
+        member.proposals(&group_id, epoch, &proposals, 2, &[1, 2]),
+        Ok(None)
+    );
+    assert!(member.commit(&group_id, 1, &commit).is_err());
+    assert_eq!(member.export_secret(LABEL, 32), Some(secret));
+    let out = net.room.commit(&net.ds, 1, 0, &commit, None, net.now);
+    refused(&out, Reason::NotDesignated);
+    assert_eq!(net.room.epoch(), Some(0));
+    assert_eq!(net.room.members(), vec![1]);
 }
 
 #[test]
@@ -2425,4 +2645,39 @@ fn a_reporter_spends_its_two_counted_accusations_only_on_members_not_yet_exclude
         "a repeated accusation and one against an excluded member spend no credit"
     );
     net.assert_converged(&[1, 2, 3, 4, 5, 6, 7]);
+}
+
+#[test]
+fn members_no_longer_designated_agree_again_once_their_reporters_have_left() {
+    for reporters in [[1, 2], [1, 3], [1, 4], [2, 3], [2, 4], [3, 4]] {
+        let mut net = Net::new();
+        for user in 1..=4 {
+            net.enter(user);
+            net.settle();
+        }
+        let others: Vec<u64> = (1..=4).filter(|user| !reporters.contains(user)).collect();
+        for user in reporters.into_iter().cycle().take(6) {
+            net.leave(user);
+            net.enter(user);
+            net.settle();
+            if net
+                .committers
+                .last()
+                .is_some_and(|last| others.contains(last))
+            {
+                net.frame(&reporters);
+                net.settle();
+            }
+        }
+        assert_eq!(net.room.excluded(), others);
+        for user in reporters {
+            net.leave(user);
+        }
+        net.settle();
+        net.assert_converged(&others);
+        net.enter(5);
+        net.settle();
+        net.assert_converged(&[others[0], others[1], 5]);
+        assert_eq!(net.secret(others[0]), net.secret(5));
+    }
 }

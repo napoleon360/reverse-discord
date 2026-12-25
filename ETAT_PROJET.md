@@ -2400,7 +2400,7 @@ Audit 1 J62a (21 décembre 2026) :
 
 Audit 2 J62a (21 décembre 2026) :
 
-- Engageur hostile borné (section 8, choix 1 à 5). La disponibilité de l’accord de clés n’est pas garantie face à des participants malveillants ; la confidentialité n’est pas en cause. SO-011 (J62a) : défaut de sécurité connu, non corrigé, suivi hors dépôt.
+- Engageur hostile (section 8, choix 1 à 5). La disponibilité de l’accord de clés n’est pas garantie face à des participants malveillants ; la confidentialité n’est pas en cause. SO-011 (J62a) : défaut de sécurité connu, non corrigé, suivi hors dépôt.
 - Un membre dont l’horloge retarde de plus de 30 min sur celle du serveur refuse la proposition `Add` d’un paquet admis et republie, sans signaler.
 - Le module reconstruit pèse 1 482 996 octets.
 - Finition reportée (plus d’une heure) : l’empreinte du module MLS est vérifiée par la CI et par `the_committed_module_and_glue_match_their_recorded_fingerprints`, pas au chargement ; même raison que pour RNNoise (J60, plus bas).
@@ -5158,7 +5158,7 @@ Site web `apps/site` (10 décembre 2026), rien n’ayant été publié ni essay�
    - derrière le vrai Caddy, pendant un déploiement : page restée ouverte dont `marketGuard` a changé de nom de fichier ;
    - un vrai téléphone : avis du contrôle des mods et avis « en pause », page tombée faute de mémoire (Android et iPhone) ;
    - un lecteur d’écran (NVDA, Narrateur) sur ces deux avis.
-1. Relecture ciblée J62a (21 décembre 2026) : l’effet de faux signalements est borné (limite : SO-011) ; valider les deux choix de la relecture (section 8) ; **non essayé** hors des tests : le scénario de SO-011, suivi hors dépôt, entre plusieurs machines.
+1. Relecture ciblée J62a (21 décembre 2026) : le nombre de membres écartés par de faux signalements est borné (limite : SO-011) ; valider les deux choix de la relecture (section 8) ; **non essayé** hors des tests : le scénario de SO-011, suivi hors dépôt, entre plusieurs machines.
 1. Audit 3 J62a (incomplet, repris par la relecture ciblée ci-dessus) : deux membres hostiles, les plus anciens, ne tiennent plus un arrivant hors du groupe quand un autre membre peut engager (chaque signaleur garde toutes ses mises en cause) ; valider le choix de l’audit 3 (section 8) ; **non essayé** hors des tests : deux clients modifiés qui rendent leur Welcome illisible, un troisième membre et un arrivant, entre plusieurs machines.
 1. Audit 2 J62a : engageur désigné hostile borné (signalements, écartement à deux signaleurs, essai des clés du chemin et de la feuille du fondateur), bloquant de l’audit 1 corrigé ; valider les six choix de l’audit 2 (section 8) ; **non essayé** hors des tests : un client modifié qui rend son Welcome illisible, entre deux machines.
 1. J62a : CI verte (run `50824673853`). Accord de clés MLS de la voix livré, rien n’ayant tourné hors de Chrome sans tête et des tests ; **non essayé** :

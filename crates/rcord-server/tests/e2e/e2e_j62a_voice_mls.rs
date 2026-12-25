@@ -499,6 +499,36 @@ impl Peer {
         }
     }
 
+    fn overhear(&mut self, other: &Peer) {
+        let session = self.session.as_mut().expect("a session");
+        for text in &other.texts {
+            let frame: Value = serde_json::from_str(text).expect("a gateway frame");
+            let data = &frame["d"];
+            let group_id = || blob(&data["group_id"]);
+            let epoch = || data["epoch"].as_u64().expect("epoch");
+            let _ = match frame["t"].as_str().unwrap_or_default() {
+                "VOICE_MLS_PROPOSALS" => {
+                    let proposals: Vec<Vec<u8>> = data["proposals"]
+                        .as_array()
+                        .expect("proposals")
+                        .iter()
+                        .map(blob)
+                        .collect();
+                    session
+                        .proposals(&group_id(), epoch(), &proposals, 0, &self.roster)
+                        .map(|_| ())
+                }
+                "VOICE_MLS_COMMIT" => session
+                    .commit(&group_id(), epoch(), &blob(&data["commit"]))
+                    .map(|_| ()),
+                "VOICE_MLS_WELCOME" => {
+                    session.welcome(&blob(&data["welcome"]), &blob(&data["confirmation_tag"]))
+                }
+                _ => Ok(()),
+            };
+        }
+    }
+
     fn epoch(&self) -> Option<u64> {
         self.session.as_ref().and_then(Session::epoch)
     }
@@ -740,6 +770,154 @@ async fn a_suspended_participant_misses_the_next_epoch_and_shares_another_after_
     assert!(a.epoch() > during);
     assert_eq!(secret(&a), secret(&c));
     server.cleanup().await;
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Exit {
+    Leave,
+    Cut,
+    Kick,
+    Ban,
+    Move,
+}
+
+impl TestServer {
+    async fn send_away(
+        &self,
+        exit: Exit,
+        owner: &Account,
+        guild: &Guild,
+        elsewhere: Snowflake,
+        peer: Peer,
+    ) -> Option<Peer> {
+        let gone = peer.account.id;
+        let (method, path, body) = match exit {
+            Exit::Leave => {
+                self.leave(&peer.account).await;
+                return Some(peer);
+            }
+            Exit::Cut => return None,
+            Exit::Kick => (Method::DELETE, format!("members/{gone}"), json!({})),
+            Exit::Ban => (Method::PUT, format!("bans/{gone}"), json!({})),
+            Exit::Move => (
+                Method::PATCH,
+                format!("voice-states/{gone}"),
+                json!({ "channel_id": elsewhere.to_string() }),
+            ),
+        };
+        let path = format!("/guilds/{}/{path}", guild.id);
+        let (status, answer) = self
+            .call(method, &path, Some(&owner.token), Some(body))
+            .await;
+        assert!(status.is_success(), "{exit:?} {status} {answer}");
+        Some(peer)
+    }
+}
+
+async fn agree_again_after(exit: Exit) {
+    let server = spawn_server(&format!("exit-{exit:?}")).await;
+    let first = server.register("first_silent62").await;
+    let second = server.register("second_silent62").await;
+    let carol = server.register("carol_exit62").await;
+    let dave = server.register("dave_exit62").await;
+    let erin = server.register("erin_exit62").await;
+    let guild = server.guild(&carol, &[&first, &second, &dave, &erin]).await;
+    let (status, elsewhere) = server
+        .post(
+            &format!("/guilds/{}/channels", guild.id),
+            &carol,
+            json!({ "name": "Ailleurs", "kind": "voice" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{elsewhere}");
+    let elsewhere = id_of(&elsewhere["id"]);
+    let everyone = expected(&[&first, &second, &carol, &dave, &erin]);
+    let mut peers = Vec::new();
+    for account in [&first, &second, &carol, &dave, &erin] {
+        let mut peer = Peer::new(&server, account, guild.lobby).await;
+        peer.roster = everyone.clone();
+        peers.push(peer);
+    }
+    let [mut f, mut s, mut c, mut d, mut e]: [Peer; 5] =
+        peers.try_into().ok().expect("five participants");
+    for peer in [&mut f, &mut s, &mut c, &mut d] {
+        let account = peer.account.clone();
+        server.join(&account, &guild, guild.lobby).await;
+        peer.publish().await;
+    }
+    let four = expected(&[&first, &second, &carol, &dave]);
+    settle(
+        &server,
+        guild.lobby,
+        &mut [&mut f, &mut s, &mut c, &mut d],
+        &four,
+    )
+    .await;
+    let secret = |peer: &Peer| {
+        peer.session
+            .as_ref()
+            .and_then(|session| session.export_secret(LABEL, 32))
+    };
+    let known = secret(&f);
+    assert!(known.is_some());
+    let before = f.epoch();
+
+    server.join(&erin, &guild, guild.lobby).await;
+    e.publish().await;
+    let deadline = tokio::time::Instant::now() + FRAME_TIMEOUT;
+    while c.committers.last() != Some(&first.id.as_u64()) {
+        c.drain().await;
+        assert!(tokio::time::Instant::now() < deadline, "no batch announced");
+    }
+    assert_eq!(server.state.voice_mls.epoch_of(guild.lobby), before);
+
+    let f = server.send_away(exit, &carol, &guild, elsewhere, f).await;
+    let one_left = expected(&[&second, &carol, &dave, &erin]);
+    settle(
+        &server,
+        guild.lobby,
+        &mut [&mut c, &mut d, &mut e],
+        &one_left,
+    )
+    .await;
+    assert_ne!(secret(&c), known);
+    let s = server.send_away(exit, &carol, &guild, elsewhere, s).await;
+    let honest = expected(&[&carol, &dave, &erin]);
+    settle(&server, guild.lobby, &mut [&mut c, &mut d, &mut e], &honest).await;
+    assert_ne!(secret(&c), known);
+    for mut gone in [f, s].into_iter().flatten() {
+        assert_eq!((gone.epoch(), secret(&gone)), (before, known.clone()));
+        gone.overhear(&c);
+        assert!(gone.epoch() < c.epoch(), "{exit:?} {:?}", gone.epoch());
+        assert_ne!(secret(&gone), secret(&c), "{exit:?}");
+    }
+    assert_eq!(c.resyncs + d.resyncs + e.resyncs, 0, "{exit:?}");
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn the_others_agree_again_when_the_silent_ones_leave() {
+    Box::pin(agree_again_after(Exit::Leave)).await;
+}
+
+#[tokio::test]
+async fn the_others_agree_again_when_the_silent_ones_are_cut_off() {
+    Box::pin(agree_again_after(Exit::Cut)).await;
+}
+
+#[tokio::test]
+async fn the_others_agree_again_when_the_silent_ones_are_kicked() {
+    Box::pin(agree_again_after(Exit::Kick)).await;
+}
+
+#[tokio::test]
+async fn the_others_agree_again_when_the_silent_ones_are_banned() {
+    Box::pin(agree_again_after(Exit::Ban)).await;
+}
+
+#[tokio::test]
+async fn the_others_agree_again_when_the_silent_ones_are_moved() {
+    Box::pin(agree_again_after(Exit::Move)).await;
 }
 
 #[tokio::test]
