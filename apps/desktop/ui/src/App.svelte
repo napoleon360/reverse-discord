@@ -1411,7 +1411,7 @@
       transform: translateX(100%);
     }
     .nav.open,
-    .side.open {
+    .shell .side.open {
       visibility: visible;
       transform: none;
       box-shadow: 0 0 24px var(--shadow-high);
