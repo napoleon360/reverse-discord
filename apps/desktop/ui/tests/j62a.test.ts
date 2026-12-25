@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { initSync, VoiceMls } from "../src/lib/mls/rcord_mls_wasm.js";
@@ -26,8 +26,37 @@ const GROUP_ID = "AAECAwQFBgcICQoLDA0ODw==";
 initSync({ module: readFileSync(new URL("rcord_mls_wasm_bg.wasm", MLS_DIR)) });
 
 function serverKey(): string {
-  const { publicKey } = generateKeyPairSync("ed25519");
-  return publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
+  return new Relay().key;
+}
+
+function vector(bytes: Uint8Array): Buffer {
+  const { length } = bytes;
+  const head = length < 64 ? [length] : [0x40 | (length >> 8), length & 0xff];
+  return Buffer.concat([Buffer.from(head), bytes]);
+}
+
+class Relay {
+  private readonly pair = generateKeyPairSync("ed25519");
+
+  get key(): string {
+    return this.pair.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
+  }
+
+  admission(epoch: number, keyPackage: string): string {
+    const at = Buffer.alloc(8);
+    at.writeBigUInt64BE(BigInt(epoch));
+    const framed = Buffer.concat([
+      Buffer.from([0, 1, 0, 1]),
+      vector(Buffer.from(GROUP_ID, "base64")),
+      at,
+      Buffer.from([2, 0, 0, 0, 0]),
+      vector(Buffer.alloc(0)),
+      Buffer.from([2, 0, 1]),
+      Buffer.from(keyPackage, "base64").subarray(4),
+    ]);
+    const signed = Buffer.concat([vector(Buffer.from("MLS 1.0 FramedContentTBS")), vector(framed)]);
+    return Buffer.concat([framed, vector(sign(null, signed, this.pair.privateKey))]).toString("base64");
+  }
 }
 
 type Sent = { op: number; data: Record<string, unknown> };
@@ -41,9 +70,16 @@ class Harness {
   online = true;
   people: string[] = ["42"];
   opened = 0;
+  takenBack = 0;
   open: (userId: string) => MlsEngine | undefined = (userId) => {
     this.opened += 1;
-    return VoiceMls.open(userId);
+    const engine = VoiceMls.open(userId);
+    assert.ok(engine !== undefined);
+    const rejected = (): MlsReply => {
+      this.takenBack += 1;
+      return VoiceMls.prototype.rejected.call(engine);
+    };
+    return Object.assign(engine, { rejected });
   };
 
   link(): MlsLink {
@@ -110,6 +146,85 @@ function founded(harness: Harness): { driver: MlsDriver; key: string } {
   });
   driver.receive("VOICE_MLS_CREATE", { channel_id: CHANNEL, to: key, group_id: GROUP_ID });
   return { driver, key };
+}
+
+type Commit = { epoch: number; commit: string; welcome: string };
+type Seat = { harness: Harness; driver: MlsDriver; key: string };
+
+class Call {
+  readonly relay = new Relay();
+  readonly seats: Seat[] = [];
+
+  constructor() {
+    this.seats = ["42", "43"].map((userId) => {
+      const harness = new Harness();
+      harness.people = ["42", "43", "44", "45"];
+      const driver = new MlsDriver(harness.link(), CHANNEL, userId);
+      driver.start();
+      const seat = { harness, driver, key: currentKey(driver) };
+      this.tell(seat, "VOICE_MLS_EXTERNAL_SENDER", { signature_key: this.relay.key, identity: "rcord-voice-ds" });
+      return seat;
+    });
+    const [first, second] = this.seats;
+    this.tell(first, "VOICE_MLS_CREATE", { group_id: GROUP_ID });
+    const keyPackage = second.harness.keyPackages()[0].data.key_package as string;
+    this.announce([first], 0, this.relay.admission(0, keyPackage), "42");
+    this.accept([first], this.submitted(first), second);
+    this.assertShared(1);
+  }
+
+  tell(seat: Seat, event: string, payload: Record<string, unknown>): void {
+    seat.driver.receive(event, { channel_id: CHANNEL, to: seat.key, ...payload });
+  }
+
+  newcomer(userId: string, epoch: number): string {
+    const engine = VoiceMls.open(userId);
+    assert.ok(engine !== undefined);
+    return this.relay.admission(epoch, engine.key_package());
+  }
+
+  announce(seats: Seat[], epoch: number, admission: string, committer: string): void {
+    for (const seat of seats) {
+      this.tell(seat, "VOICE_MLS_PROPOSALS", { group_id: GROUP_ID, epoch, proposals: [admission], committer });
+    }
+  }
+
+  submitted(seat: Seat): Commit {
+    const last = seat.harness.sent.filter((entry) => entry.op === OP_COMMIT).at(-1);
+    assert.ok(last !== undefined);
+    return last.data as Commit;
+  }
+
+  accept(seats: Seat[], { epoch, commit, welcome }: Commit, joining?: Seat): void {
+    for (const seat of seats) {
+      this.tell(seat, "VOICE_MLS_COMMIT", { group_id: GROUP_ID, epoch: epoch + 1, commit });
+    }
+    if (joining !== undefined) {
+      const tag = Buffer.from(commit, "base64").subarray(-66, -33).toString("base64");
+      const opened = { group_id: GROUP_ID, epoch: epoch + 1, welcome, confirmation_tag: tag };
+      this.tell(joining, "VOICE_MLS_WELCOME", opened);
+    }
+  }
+
+  refuse(seat: Seat, reason: string, expected?: number): void {
+    const refusal = { op: OP_COMMIT, reason, expected_epoch: expected };
+    this.tell(seat, "VOICE_MLS_REJECTED", reason === "rate_limited" ? { ...refusal, to: undefined } : refusal);
+  }
+
+  assertShared(epoch: number): void {
+    const [first, second] = this.seats.map(({ driver }) => driver.view());
+    assert.equal(first.epoch, epoch);
+    assert.equal(second.epoch, epoch);
+    assert.equal(first.phase, "synced");
+    assert.match(first.authenticator ?? "", /^[0-9a-f]{64}$/);
+    assert.equal(first.authenticator, second.authenticator);
+  }
+
+  stop(): void {
+    for (const { driver } of this.seats) {
+      driver.stop();
+    }
+  }
 }
 
 test("the committed module matches its recorded fingerprints and loads with its glue", () => {
@@ -257,6 +372,59 @@ test("a refused commit restores the pending state and keeps the epoch", () => {
   driver.receive("VOICE_MLS_REJECTED", { channel_id: CHANNEL, to: key, op: OP_GROUP_INFO, reason: "not_founder" });
   assert.equal(harness.keyPackages().length, 2, "a group the server refused is dropped");
   driver.stop();
+});
+
+test("a late refusal of an earlier commit leaves the one being waited for alone", () => {
+  const call = new Call();
+  const [first, second] = call.seats;
+  const fourth = call.newcomer("44", 1);
+  call.announce(call.seats, 1, fourth, "42");
+  assert.equal(first.driver.view().phase, "committing");
+  call.announce(call.seats, 1, fourth, "43");
+  call.accept(call.seats, call.submitted(second));
+  call.assertShared(2);
+  call.announce(call.seats, 2, call.newcomer("45", 2), "42");
+  assert.equal(call.submitted(first).epoch, 2);
+  assert.equal(first.driver.view().phase, "committing");
+  call.refuse(first, "stale_epoch", 2);
+  assert.equal(first.driver.view().phase, "committing");
+  assert.equal(first.harness.takenBack, 0);
+  call.accept(call.seats, call.submitted(first));
+  call.assertShared(3);
+  assert.equal(first.harness.keyPackages().length, 1);
+  call.stop();
+});
+
+test("a refusal of the commit being waited for is never left alone", () => {
+  for (const [reason, expected] of [
+    ["stale_epoch", 2],
+    ["stale_epoch", 0],
+    ["stale_epoch", undefined],
+    ["not_designated", 1],
+    ["rate_limited", undefined],
+  ] as const) {
+    const call = new Call();
+    const [first, second] = call.seats;
+    const newcomer = call.newcomer("44", 1);
+    call.announce(call.seats, 1, newcomer, "42");
+    assert.equal(first.driver.view().phase, "committing");
+    call.refuse(first, reason, expected);
+    assert.equal(first.harness.takenBack, 1, `${reason} ${expected}`);
+    assert.equal(first.driver.view().phase, "synced");
+    call.announce(call.seats, 1, newcomer, "43");
+    call.accept(call.seats, call.submitted(second));
+    call.assertShared(2);
+    assert.equal(first.harness.keyPackages().length, 1);
+    call.stop();
+  }
+  for (const reason of ["invalid", "no_group", "unexpected_proposals", "welcome_mismatch"]) {
+    const call = new Call();
+    const [first] = call.seats;
+    call.announce(call.seats, 1, call.newcomer("44", 1), "42");
+    call.refuse(first, reason, 1);
+    assert.equal(first.harness.keyPackages().length, 2, `${reason} forces a fresh session`);
+    call.stop();
+  }
 });
 
 test("stage channels, a full group and leaving the channel stop the client with a French notice", () => {

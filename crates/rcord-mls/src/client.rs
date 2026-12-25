@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use openmls::prelude::{
     ApplyUpdatePathError, BasicCredential, CredentialWithKey, Extension, Extensions,
-    ExternalSender, GroupId, KeyPackage, LeafNodeIndex, MlsGroup, MlsGroupCreateConfig,
+    ExternalSender, GroupId, KeyPackage, LeafNodeIndex, Lifetime, MlsGroup, MlsGroupCreateConfig,
     MlsMessageBodyIn, MlsMessageOut, ProcessMessageError, ProcessedMessageContent, Proposal,
     ProposalOrRefType, QueuedProposal, Sender, SenderExtensionIndex, StageCommitError,
     StagedWelcome, ValidationError, WelcomeError,
@@ -13,8 +13,16 @@ use openmls_traits::OpenMlsProvider as _;
 
 use crate::{
     identity_of, join_config, message, protocol, serialize, server_credential, user_of,
-    wire_policy, Fault, CIPHERSUITE, GROUP_ID_BYTES, SERVER_IDENTITY,
+    wire_policy, Fault, CIPHERSUITE, GROUP_ID_BYTES, KEY_PACKAGE_CLOCK_TOLERANCE, SERVER_IDENTITY,
 };
+
+pub(crate) fn validity(usual: Lifetime) -> Lifetime {
+    let tolerance = KEY_PACKAGE_CLOCK_TOLERANCE.as_secs();
+    Lifetime::init(
+        usual.not_before().saturating_sub(tolerance),
+        usual.not_after().saturating_add(tolerance),
+    )
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -52,6 +60,7 @@ pub struct Session {
     provider: OpenMlsRustCrypto,
     signer: SignatureKeyPair,
     credential: CredentialWithKey,
+    validity: Lifetime,
     key_package: Vec<u8>,
     external: Option<ExternalSender>,
     group: Option<MlsGroup>,
@@ -61,6 +70,10 @@ pub struct Session {
 
 impl Session {
     pub fn new(user: u64) -> Result<Self, Fault> {
+        Self::with_validity(user, validity(Lifetime::default()))
+    }
+
+    pub(crate) fn with_validity(user: u64, validity: Lifetime) -> Result<Self, Fault> {
         let provider = OpenMlsRustCrypto::default();
         let signer =
             SignatureKeyPair::new(CIPHERSUITE.signature_algorithm()).map_err(|_| Fault::Library)?;
@@ -72,6 +85,7 @@ impl Session {
             signature_key: signer.public().into(),
         };
         let bundle = KeyPackage::builder()
+            .key_package_lifetime(validity)
             .build(CIPHERSUITE, &provider, &signer, credential.clone())
             .map_err(|_| Fault::Library)?;
         let key_package =
@@ -81,6 +95,7 @@ impl Session {
             provider,
             signer,
             credential,
+            validity,
             key_package,
             external: None,
             group: None,
@@ -173,6 +188,7 @@ impl Session {
         let extensions = Extensions::single(Extension::ExternalSenders(vec![external]))
             .map_err(|_| Fault::Library)?;
         let config = MlsGroupCreateConfig::builder()
+            .lifetime(self.validity)
             .ciphersuite(CIPHERSUITE)
             .wire_format_policy(wire_policy())
             .use_ratchet_tree_extension(true)
@@ -425,7 +441,9 @@ pub(crate) fn blame<E>(error: &ProcessMessageError<E>) -> Fault {
         | ProcessMessageError::InvalidCommit(
             StageCommitError::ConfirmationTagMismatch
             | StageCommitError::UpdatePathError(
-                ApplyUpdatePathError::UnableToDecrypt | ApplyUpdatePathError::PathMismatch,
+                ApplyUpdatePathError::UnableToDecrypt
+                | ApplyUpdatePathError::PathMismatch
+                | ApplyUpdatePathError::MissingCiphertext,
             ),
         ) => Fault::Corrupt,
         _ => Fault::Resync,

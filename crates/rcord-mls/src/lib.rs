@@ -1,8 +1,11 @@
+mod accusations;
 mod client;
 mod delivery;
 #[cfg(any(test, feature = "forge"))]
 pub mod forge;
 
+#[cfg(test)]
+mod recovery;
 #[cfg(test)]
 mod tests;
 
@@ -27,9 +30,13 @@ pub const GROUP_ID_BYTES: usize = 16;
 pub const COMMIT_TIMEOUT: Duration = Duration::from_secs(5);
 pub const KEY_PACKAGE_MIN_REMAINING: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 pub const KEY_PACKAGE_CLOCK_MARGIN: Duration = Duration::from_secs(30 * 60);
+pub const KEY_PACKAGE_CLOCK_TOLERANCE: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+pub const KEY_PACKAGE_MAX_VALIDITY: Duration =
+    Duration::from_secs((84 * 24 + 1) * 60 * 60 + 2 * KEY_PACKAGE_CLOCK_TOLERANCE.as_secs());
+pub const FOUNDING_RETRY: Duration = Duration::from_secs(60);
 pub const REPORT_WINDOW: Duration = Duration::from_secs(60);
 pub const REPORT_HISTORY: usize = 32;
-pub const EXCLUSION_REPORTERS: usize = 2;
+pub const DEMOTION_REPORTERS: usize = 2;
 pub const REPORTER_ACCUSATIONS: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

@@ -65,10 +65,10 @@ impl VoiceMlsHub {
             .unwrap_or_default()
     }
 
-    pub fn excluded_of(&self, channel_id: ChannelId) -> Vec<UserId> {
+    pub fn demoted_of(&self, channel_id: ChannelId) -> Vec<UserId> {
         self.rooms()
             .get(&channel_id)
-            .map(|room| room.excluded().into_iter().map(UserId::from_u64).collect())
+            .map(|room| room.demoted().into_iter().map(UserId::from_u64).collect())
             .unwrap_or_default()
     }
 }

@@ -1,10 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
+use crate::client::validity;
 use crate::forge::{init_key_of, Forger};
+use crate::recovery::usual;
 use crate::{
     Applied, Delivery, Event, Fault, Outgoing, Reason, Room, Session, Submission, COMMIT_TIMEOUT,
-    GROUP_MEMBERS_MAX, REPORT_WINDOW, SERVER_IDENTITY,
+    FOUNDING_RETRY, GROUP_MEMBERS_MAX, KEY_PACKAGE_CLOCK_TOLERANCE, KEY_PACKAGE_MAX_VALIDITY,
+    REPORT_HISTORY, REPORT_WINDOW, SERVER_IDENTITY,
 };
 
 const CHANNEL: u64 = 0x0123_4567_89ab_cdef;
@@ -46,6 +49,7 @@ struct Net {
     committers: Vec<u64>,
     relayed: Vec<Event>,
     epochs: BTreeMap<Vec<u8>, (u64, Vec<u64>)>,
+    skews: BTreeMap<u64, i64>,
 }
 
 impl Net {
@@ -72,6 +76,7 @@ impl Net {
             committers: Vec::new(),
             relayed: Vec::new(),
             epochs: BTreeMap::new(),
+            skews: BTreeMap::new(),
         }
     }
 
@@ -100,7 +105,11 @@ impl Net {
     }
 
     fn republish(&mut self, user: u64) {
-        let session = Session::new(user).expect("session");
+        let session = match self.skews.get(&user) {
+            Some(skew) => Session::with_validity(user, validity(usual(*skew))),
+            None => Session::new(user),
+        }
+        .expect("session");
         let package = session.key_package().to_vec();
         self.clients.insert(user, session);
         self.wire.push(package.clone());
@@ -318,12 +327,22 @@ impl Net {
     }
 
     fn accuse(&mut self, user: u64) -> Vec<Outgoing> {
-        let group_id = self.room.group_id().expect("a group");
         let epoch = self.room.epoch().expect("an epoch");
+        self.accuse_author_of(user, epoch)
+    }
+
+    fn accuse_author_of(&mut self, user: u64, epoch: u64) -> Vec<Outgoing> {
+        let group_id = self.room.group_id().expect("a group");
         let out = self.room.report(&self.ds, user, &group_id, epoch, self.now);
         self.emit(out.clone());
         self.republish(user);
         out
+    }
+
+    fn committer_of_a_batch_for(&mut self, user: u64) -> u64 {
+        self.republish(user);
+        self.settle();
+        *self.committers.last().expect("a designated member")
     }
 
     fn frame(&mut self, reporters: &[u64]) {
@@ -1192,6 +1211,14 @@ fn refused_as_invalid(out: &[Outgoing]) -> bool {
     )
 }
 
+fn is_published(package: &[u8]) -> bool {
+    let net = Net::new();
+    let mut room = Room::new(CHANNEL);
+    let out = room.publish(&net.ds, 4, net.now, package, net.now);
+    assert!(refused_as_invalid(&out) || room.has(4));
+    room.has(4)
+}
+
 fn refused_at_publication(
     shape: impl FnOnce(openmls::prelude::KeyPackageBuilder) -> openmls::prelude::KeyPackageBuilder,
 ) {
@@ -1269,6 +1296,29 @@ fn a_key_package_without_the_basic_credential_is_refused() {
 fn a_key_package_expiring_within_thirty_days_is_refused() {
     use openmls::prelude::Lifetime;
     refused_at_publication(|builder| builder.key_package_lifetime(Lifetime::new(3_600)));
+}
+
+fn longest_validity(extra: u64) -> openmls::prelude::Lifetime {
+    let from = usual(0).not_before() - KEY_PACKAGE_CLOCK_TOLERANCE.as_secs();
+    openmls::prelude::Lifetime::init(from, from + KEY_PACKAGE_MAX_VALIDITY.as_secs() + extra)
+}
+
+#[test]
+fn a_key_package_valid_for_longer_than_a_client_s_is_refused() {
+    use openmls::prelude::Lifetime;
+    refused_at_publication(|builder| builder.key_package_lifetime(longest_validity(1)));
+    refused_at_publication(|builder| builder.key_package_lifetime(Lifetime::init(0, u64::MAX)));
+    let before_the_tolerance = usual(0);
+    for kept in [
+        longest_validity(0),
+        validity(Lifetime::default()),
+        before_the_tolerance,
+    ] {
+        let package = Forger::new(4).package(|builder| builder.key_package_lifetime(kept));
+        assert!(is_published(&package), "{kept:?}");
+    }
+    let session = Session::new(4).expect("session");
+    assert!(is_published(session.key_package()));
 }
 
 #[test]
@@ -1350,9 +1400,9 @@ fn a_key_package_carrying_a_package_extension_is_refused() {
     });
 }
 
-fn founder_refused(
+fn founded_with(
     config: impl FnOnce(openmls::prelude::ExternalSender) -> openmls::prelude::MlsGroupCreateConfig,
-) {
+) -> (Option<u64>, Vec<Outgoing>) {
     use openmls::prelude::{ExternalSender, GroupId, MlsGroup};
     let net = Net::new();
     let mut room = Room::new(CHANNEL);
@@ -1390,6 +1440,13 @@ fn founder_refused(
         &crate::serialize(&group.export_ratchet_tree()).expect("tree bytes"),
         net.now,
     );
+    (room.epoch(), founded)
+}
+
+fn founder_refused(
+    config: impl FnOnce(openmls::prelude::ExternalSender) -> openmls::prelude::MlsGroupCreateConfig,
+) {
+    let (epoch, founded) = founded_with(config);
     assert!(
         matches!(
             founded[..],
@@ -1404,7 +1461,22 @@ fn founder_refused(
         ),
         "{founded:?}"
     );
-    assert_eq!(room.epoch(), None);
+    assert_eq!(epoch, None);
+}
+
+fn founding_for(
+    validity: openmls::prelude::Lifetime,
+    sender: openmls::prelude::ExternalSender,
+) -> openmls::prelude::MlsGroupCreateConfig {
+    use openmls::prelude::{Extension, Extensions, MlsGroupCreateConfig};
+    MlsGroupCreateConfig::builder()
+        .ciphersuite(crate::CIPHERSUITE)
+        .use_ratchet_tree_extension(true)
+        .lifetime(validity)
+        .with_group_context_extensions(
+            Extensions::single(Extension::ExternalSenders(vec![sender])).expect("group extensions"),
+        )
+        .build()
 }
 
 #[test]
@@ -1436,51 +1508,83 @@ fn a_founder_group_requiring_capabilities_nobody_else_has_is_refused() {
 
 #[test]
 fn a_founder_leaf_expiring_within_thirty_days_is_refused() {
-    use openmls::prelude::{Extension, Extensions, Lifetime, MlsGroupCreateConfig};
-    founder_refused(|sender| {
-        MlsGroupCreateConfig::builder()
-            .ciphersuite(crate::CIPHERSUITE)
-            .use_ratchet_tree_extension(true)
-            .lifetime(Lifetime::new(3_600))
-            .with_group_context_extensions(
-                Extensions::single(Extension::ExternalSenders(vec![sender]))
-                    .expect("group extensions"),
-            )
-            .build()
-    });
+    use openmls::prelude::Lifetime;
+    founder_refused(|sender| founding_for(Lifetime::new(3_600), sender));
 }
 
 #[test]
-fn a_batch_no_designee_could_commit_evicts_its_newcomers() {
-    let mut net = Net::new();
-    for user in 1..=3 {
-        net.enter(user);
+fn a_founder_leaf_valid_for_longer_than_a_client_s_is_refused() {
+    use openmls::prelude::Lifetime;
+    founder_refused(|sender| founding_for(longest_validity(1), sender));
+    founder_refused(|sender| founding_for(Lifetime::init(0, u64::MAX), sender));
+    for kept in [longest_validity(0), validity(Lifetime::default()), usual(0)] {
+        let (epoch, founded) = founded_with(|sender| founding_for(kept, sender));
+        assert_eq!(epoch, Some(0), "{founded:?}");
+    }
+}
+
+#[test]
+fn a_newcomer_every_designee_refuses_founds_once_and_is_evicted_when_it_does_not() {
+    for founds in [true, false] {
+        let mut net = Net::new();
+        for user in 1..=3 {
+            net.enter(user);
+            net.settle();
+        }
+        for user in 1..=3 {
+            net.hold(user);
+        }
+        if !founds {
+            net.hold(4);
+        }
+        net.enter(4);
         net.settle();
+        for (user, next) in [(1, Some(2)), (2, Some(3)), (3, None)] {
+            assert_eq!(net.room.committer(), Some(user));
+            net.republish(user);
+            assert_eq!(net.room.committer(), next);
+        }
+        for user in [2, 3] {
+            assert_eq!(net.room.founder(), Some(user));
+            net.republish(user);
+        }
+        assert_eq!(net.room.founder(), Some(4));
+        net.settle();
+        if !founds {
+            net.advance(COMMIT_TIMEOUT);
+            assert!(!net.room.has(4));
+        }
+        for user in 1..=3 {
+            net.release(user);
+        }
+        net.settle();
+        if founds {
+            net.assert_converged(&[1, 2, 3, 4]);
+            assert!(!net
+                .rejections
+                .contains(&(4, Submission::KeyPackage, Reason::Invalid, None)));
+            continue;
+        }
+        net.assert_converged(&[1, 2, 3]);
+        for user in 1..=3 {
+            net.hold(user);
+        }
+        net.republish(4);
+        net.settle();
+        while let Some(user) = net.room.committer() {
+            net.republish(user);
+        }
+        assert!(
+            !net.room.has(4),
+            "a newcomer that did not found is evicted at once the next time"
+        );
+        assert_ne!(net.room.founder(), Some(4));
+        for user in 1..=3 {
+            net.release(user);
+        }
+        net.settle();
+        net.assert_converged(&[1, 2, 3]);
     }
-    for user in 1..=3 {
-        net.hold(user);
-    }
-    net.enter(4);
-    net.settle();
-    assert_eq!(net.room.committer(), Some(1));
-    net.republish(1);
-    assert_eq!(net.room.committer(), Some(2));
-    net.republish(2);
-    assert_eq!(net.room.committer(), Some(3));
-    net.republish(3);
-    net.settle();
-    assert!(
-        net.rejections
-            .contains(&(4, Submission::KeyPackage, Reason::Invalid, None)),
-        "{:?}",
-        net.rejections
-    );
-    assert!(!net.room.has(4));
-    for user in 1..=3 {
-        net.release(user);
-    }
-    net.settle();
-    net.assert_converged(&[1, 2, 3]);
 }
 
 #[test]
@@ -1590,7 +1694,7 @@ fn committed_since(net: &Net, from: usize) -> Vec<u64> {
 }
 
 #[test]
-fn a_designee_whose_welcomes_two_newcomers_cannot_open_is_never_designated_again() {
+fn a_designee_whose_welcomes_two_newcomers_cannot_open_commits_no_other_batch() {
     let mut net = Net::new();
     for user in [1, 2, 4] {
         net.enter(user);
@@ -1604,7 +1708,6 @@ fn a_designee_whose_welcomes_two_newcomers_cannot_open_is_never_designated_again
     assert_eq!(net.reports.len(), 1, "{:?}", net.reports);
     assert_eq!(net.reports[0].0, 3);
     assert_eq!(net.committers.last(), Some(&2), "{:?}", net.committers);
-    assert!(net.room.excluded().is_empty());
     net.leave(4);
     net.settle();
     net.assert_converged(&[1, 2, 3]);
@@ -1617,8 +1720,7 @@ fn a_designee_whose_welcomes_two_newcomers_cannot_open_is_never_designated_again
     net.settle();
     net.assert_converged(&[1, 2, 3, 5]);
     assert_eq!(net.reports.len(), 2, "{:?}", net.reports);
-    assert_eq!(net.room.excluded(), vec![1]);
-    let excluded_at = net.committers.len();
+    let since = net.committers.len();
     net.enter(6);
     net.settle();
     net.leave(2);
@@ -1627,7 +1729,7 @@ fn a_designee_whose_welcomes_two_newcomers_cannot_open_is_never_designated_again
     net.settle();
     net.assert_converged(&[1, 3, 5, 6, 7]);
     assert!(
-        !committed_since(&net, excluded_at).contains(&1),
+        !committed_since(&net, since).contains(&1),
         "{:?}",
         net.committers
     );
@@ -1636,7 +1738,7 @@ fn a_designee_whose_welcomes_two_newcomers_cannot_open_is_never_designated_again
 }
 
 #[test]
-fn a_commit_no_member_can_process_gets_its_author_excluded_at_once() {
+fn a_commit_no_member_can_process_costs_its_author_the_next_batches_at_once() {
     let mut net = Net::new();
     for user in 1..=3 {
         net.enter(user);
@@ -1649,15 +1751,14 @@ fn a_commit_no_member_can_process_gets_its_author_excluded_at_once() {
     let mut reporters: Vec<u64> = net.reports.iter().map(|(user, _)| *user).collect();
     reporters.sort_unstable();
     assert_eq!(reporters, vec![2, 3]);
-    assert_eq!(net.room.excluded(), vec![1]);
-    let excluded_at = net.committers.len();
+    let since = net.committers.len();
     net.enter(5);
     net.settle();
     net.leave(2);
     net.settle();
     net.assert_converged(&[1, 3, 4, 5]);
     assert!(
-        !committed_since(&net, excluded_at).contains(&1),
+        !committed_since(&net, since).contains(&1),
         "{:?}",
         net.committers
     );
@@ -1665,7 +1766,7 @@ fn a_commit_no_member_can_process_gets_its_author_excluded_at_once() {
 }
 
 #[test]
-fn a_lone_false_reporter_never_gets_an_honest_designee_excluded() {
+fn a_lone_false_reporter_never_costs_an_honest_designee_the_batches_of_others() {
     let mut net = Net::new();
     for user in 1..=3 {
         net.enter(user);
@@ -1688,8 +1789,9 @@ fn a_lone_false_reporter_never_gets_an_honest_designee_excluded() {
     net.settle();
     net.assert_converged(&[1, 2, 3, 4]);
     assert_eq!(net.committers.last(), Some(&2));
-    assert!(net.room.excluded().is_empty());
-    net.accuse(3);
+    let opened_by_2 = net.room.epoch().expect("an epoch");
+    assert_eq!(net.committer_of_a_batch_for(4), 1);
+    net.accuse_author_of(3, opened_by_2);
     net.settle();
     net.assert_converged(&[1, 2, 3, 4]);
     assert_eq!(
@@ -1697,8 +1799,9 @@ fn a_lone_false_reporter_never_gets_an_honest_designee_excluded() {
         Some(&4),
         "a lone reporter only steers its own admission to a member it has not accused"
     );
-    assert!(net.room.excluded().is_empty());
-    net.accuse(3);
+    let opened_by_4 = net.room.epoch().expect("an epoch");
+    assert_eq!(net.committer_of_a_batch_for(2), 1);
+    net.accuse_author_of(3, opened_by_4);
     net.settle();
     net.assert_converged(&[1, 2, 3, 4]);
     assert_eq!(
@@ -1712,14 +1815,12 @@ fn a_lone_false_reporter_never_gets_an_honest_designee_excluded() {
         net.assert_converged(&[1, 2, 3, 4]);
         assert_eq!(net.committers.last(), Some(&1));
     }
-    assert!(net.room.excluded().is_empty());
     net.leave(3);
     net.settle();
     net.enter(5);
     net.settle();
     net.assert_converged(&[1, 2, 4, 5]);
     assert_eq!(net.committers.last(), Some(&1));
-    assert!(net.room.excluded().is_empty());
 }
 
 #[test]
@@ -1761,19 +1862,85 @@ fn failure_reports_count_once_and_only_from_recipients_within_the_window() {
         .room
         .report(&net.ds, 2, &group_id, 3, net.now)
         .is_empty());
-    assert!(net.room.excluded().is_empty(), "one reporter counts once");
+    assert_eq!(
+        net.committer_of_a_batch_for(4),
+        1,
+        "one reporter counts once"
+    );
     net.advance(REPORT_WINDOW + Duration::from_secs(1));
     let late = net.room.report(&net.ds, 3, &group_id, 3, net.now);
     assert!(refused(&late), "{late:?}");
-    assert!(net.room.excluded().is_empty());
-    net.settle();
+    assert_eq!(net.committer_of_a_batch_for(4), 1);
     net.assert_converged(&[1, 2, 3, 4]);
+}
+
+#[derive(Default)]
+struct Omission {
+    key: Option<Vec<u8>>,
+    sealed: Option<Vec<u8>>,
+    swap: Option<(Vec<u8>, Vec<u8>)>,
+}
+
+impl Omission {
+    fn note(&mut self, key: &[u8], sealed: &openmls_traits::types::HpkeCiphertext) {
+        if self.key.as_deref() == Some(key) && self.sealed.is_none() {
+            let mut bytes = Vec::new();
+            for part in [sealed.kem_output.as_slice(), sealed.ciphertext.as_slice()] {
+                bytes.extend(crate::forge::varint(part.len()));
+                bytes.extend_from_slice(part);
+            }
+            self.sealed = Some(bytes);
+        }
+    }
+
+    fn find(&mut self, payload: &[u8]) {
+        let Some(sealed) = self.sealed.as_ref().filter(|_| self.swap.is_none()) else {
+            return;
+        };
+        let Some(at) = position(payload, sealed) else {
+            return;
+        };
+        let (path, end) = (at - 37, at + sealed.len());
+        assert_eq!(read_length(&payload[at - 2..]), sealed.len());
+        let mut without = crate::forge::varint(read_length(&payload[path..]) - sealed.len() - 1);
+        without.extend_from_slice(&payload[path + 2..at - 2]);
+        without.push(0);
+        self.swap = Some((payload[path..end].to_vec(), without));
+    }
+
+    fn apply(&self, data: &[u8]) -> Vec<u8> {
+        let Some((from, to)) = &self.swap else {
+            return data.to_vec();
+        };
+        match position(data, from) {
+            Some(at) => [&data[..at], to.as_slice(), &data[at + from.len()..]].concat(),
+            None => data.to_vec(),
+        }
+    }
+}
+
+fn position(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+fn read_length(bytes: &[u8]) -> usize {
+    assert_eq!(bytes[0] >> 6, 1, "a length on two bytes");
+    (usize::from(bytes[0] & 0x3f) << 8) | usize::from(bytes[1])
 }
 
 struct Skewed {
     inner: openmls_rust_crypto::RustCrypto,
     mask: std::sync::atomic::AtomicU32,
     calls: std::sync::atomic::AtomicU32,
+    omission: std::sync::Mutex<Omission>,
+}
+
+impl Skewed {
+    fn omission(&self) -> std::sync::MutexGuard<'_, Omission> {
+        self.omission.lock().expect("omission")
+    }
 }
 
 impl openmls_traits::crypto::OpenMlsCrypto for Skewed {
@@ -1805,7 +1972,8 @@ impl openmls_traits::crypto::OpenMlsCrypto for Skewed {
         message: &[u8],
     ) -> Result<openmls::prelude::tls_codec::SecretVLBytes, openmls_traits::types::CryptoError>
     {
-        self.inner.hmac(hash_type, key, message)
+        let message = self.omission().apply(message);
+        self.inner.hmac(hash_type, key, &message)
     }
 
     fn hkdf_expand(
@@ -1824,7 +1992,8 @@ impl openmls_traits::crypto::OpenMlsCrypto for Skewed {
         hash_type: openmls_traits::types::HashType,
         data: &[u8],
     ) -> Result<Vec<u8>, openmls_traits::types::CryptoError> {
-        self.inner.hash(hash_type, data)
+        let data = self.omission().apply(data);
+        self.inner.hash(hash_type, &data)
     }
 
     fn aead_encrypt(
@@ -1883,7 +2052,9 @@ impl openmls_traits::crypto::OpenMlsCrypto for Skewed {
         aad: &[u8],
         ptxt: &[u8],
     ) -> Result<openmls_traits::types::HpkeCiphertext, openmls_traits::types::CryptoError> {
-        self.inner.hpke_seal(config, pk_r, info, aad, ptxt)
+        let sealed = self.inner.hpke_seal(config, pk_r, info, aad, ptxt)?;
+        self.omission().note(pk_r, &sealed);
+        Ok(sealed)
     }
 
     fn hpke_open(
@@ -1995,6 +2166,7 @@ impl Poisoned {
                 inner: openmls_rust_crypto::RustCrypto::default(),
                 mask: std::sync::atomic::AtomicU32::new(0),
                 calls: std::sync::atomic::AtomicU32::new(0),
+                omission: std::sync::Mutex::default(),
             },
             storage: openmls_rust_crypto::MemoryStorage::default(),
             signer,
@@ -2071,6 +2243,62 @@ impl Poisoned {
         let tree = crate::serialize(&group.export_ratchet_tree()).expect("tree bytes");
         (group, info, tree)
     }
+
+    fn engage(
+        &self,
+        group: &mut openmls::prelude::MlsGroup,
+        proposals: &[Vec<u8>],
+    ) -> (Vec<u8>, Option<Vec<u8>>) {
+        use openmls::prelude::ProcessedMessageContent;
+        for bytes in proposals {
+            let processed = group
+                .process_message(self, crate::protocol(bytes).expect("proposal"))
+                .expect("processed proposal");
+            let ProcessedMessageContent::ProposalMessage(proposal) = processed.into_content()
+            else {
+                panic!("a proposal");
+            };
+            group
+                .store_pending_proposal(&self.storage, *proposal)
+                .expect("stored proposal");
+        }
+        let (commit, welcome, _) = group
+            .commit_builder()
+            .consume_proposal_store(true)
+            .force_self_update(true)
+            .load_psks(&self.storage)
+            .expect("psks")
+            .build(&self.crypto.inner, &self.crypto, self, |_| true)
+            .expect("built commit")
+            .stage_commit(self)
+            .expect("staged commit")
+            .into_messages();
+        let commit = crate::serialize(&commit).expect("commit bytes");
+        (
+            self.crypto.omission().apply(&commit),
+            welcome.map(|welcome| crate::serialize(&welcome).expect("welcome bytes")),
+        )
+    }
+}
+
+impl openmls_traits::signatures::Signer for Poisoned {
+    fn sign(&self, payload: &[u8]) -> Result<Vec<u8>, openmls_traits::signatures::SignerError> {
+        let mut omission = self.crypto.omission();
+        omission.find(payload);
+        let altered = omission.apply(payload);
+        if altered == payload {
+            return self.signer.sign(payload);
+        }
+        let content = 1 + usize::from(payload[0]);
+        let mut framed = altered[..content].to_vec();
+        framed.extend(crate::forge::varint(altered.len() - content - 2));
+        framed.extend_from_slice(&altered[content + 2..]);
+        self.signer.sign(&framed)
+    }
+
+    fn signature_scheme(&self) -> openmls_traits::types::SignatureScheme {
+        self.signer.signature_scheme()
+    }
 }
 
 fn create_event(out: &[Outgoing], user: u64) -> Vec<u8> {
@@ -2109,9 +2337,7 @@ fn a_founder_leaf_with_an_unusable_encryption_key_is_refused() {
     assert_eq!(room.epoch(), None);
 }
 
-fn poisoned_commit(mask: u32) -> Net {
-    use openmls::prelude::ProcessedMessageContent;
-    let mut net = Net::new();
+fn founded_by_a_forger(net: &mut Net) -> (Poisoned, openmls::prelude::MlsGroup) {
     let founder = Poisoned::new(1);
     net.now += Duration::from_millis(1);
     net.present.push((1, net.now));
@@ -2119,48 +2345,28 @@ fn poisoned_commit(mask: u32) -> Net {
         .room
         .publish(&net.ds, 1, net.now, &founder.package(), net.now);
     let group_id = create_event(&out, 1);
-    let (mut group, info, tree) = founder.found(&net.ds, &group_id);
+    let (group, info, tree) = founder.found(&net.ds, &group_id);
     let founded = net.room.found(&net.ds, 1, &group_id, &info, &tree, net.now);
     assert!(founded.is_empty(), "{founded:?}");
-    net.enter(2);
-    let proposals = net
-        .queue
+    (founder, group)
+}
+
+fn batch_queued_for(net: &Net, user: u64) -> Vec<Vec<u8>> {
+    net.queue
         .iter()
         .find_map(|(outgoing, _)| match &outgoing.event {
-            Event::Proposals { proposals, .. } if outgoing.user == 1 => Some(proposals.clone()),
+            Event::Proposals { proposals, .. } if outgoing.user == user => Some(proposals.clone()),
             _ => None,
         })
-        .expect("a batch for the founder");
-    for bytes in &proposals {
-        let processed = group
-            .process_message(&founder, crate::protocol(bytes).expect("proposal"))
-            .expect("processed proposal");
-        let ProcessedMessageContent::ProposalMessage(proposal) = processed.into_content() else {
-            panic!("a proposal");
-        };
-        group
-            .store_pending_proposal(&founder.storage, *proposal)
-            .expect("stored proposal");
-    }
+        .expect("a batch for this member")
+}
+
+fn poisoned_commit(mask: u32) -> Net {
+    let mut net = Net::new();
+    let (founder, mut group) = founded_by_a_forger(&mut net);
+    net.enter(2);
     founder.poison(mask);
-    let (commit, welcome, _) = group
-        .commit_builder()
-        .consume_proposal_store(true)
-        .force_self_update(true)
-        .load_psks(&founder.storage)
-        .expect("psks")
-        .build(
-            &founder.crypto.inner,
-            &founder.crypto,
-            &founder.signer,
-            |_| true,
-        )
-        .expect("built commit")
-        .stage_commit(&founder)
-        .expect("staged commit")
-        .into_messages();
-    let commit = crate::serialize(&commit).expect("commit bytes");
-    let welcome = welcome.map(|welcome| crate::serialize(&welcome).expect("welcome bytes"));
+    let (commit, welcome) = founder.engage(&mut group, &batch_queued_for(&net, 1));
     let verdict = net
         .room
         .commit(&net.ds, 1, 0, &commit, welcome.as_deref(), net.now);
@@ -2173,14 +2379,44 @@ fn poisoned_commit(mask: u32) -> Net {
 }
 
 #[test]
-fn a_commit_whose_update_path_holds_an_unusable_key_is_refused_and_its_author_excluded() {
+fn a_member_a_commit_leaves_without_its_secret_reports_its_author() {
+    let mut net = Net::new();
+    let (founder, mut group) = founded_by_a_forger(&mut net);
+    for (epoch, newcomer) in [(0, 2), (1, 3)] {
+        net.enter(newcomer);
+        if newcomer == 3 {
+            let key = net.clients[&2].signature_key().to_vec();
+            let member = group.members().find(|member| member.signature_key == key);
+            founder.crypto.omission().key = member.map(|member| member.encryption_key);
+        }
+        let (commit, welcome) = founder.engage(&mut group, &batch_queued_for(&net, 1));
+        group.merge_pending_commit(&founder).expect("merged commit");
+        let out = net
+            .room
+            .commit(&net.ds, 1, epoch, &commit, welcome.as_deref(), net.now);
+        assert_eq!(net.room.epoch(), Some(epoch + 1), "{out:?}");
+        net.emit(out);
+        net.settle();
+    }
+    assert!(founder.crypto.omission().swap.is_some());
+    assert_eq!(net.reports, vec![(2, 2)]);
+    assert_eq!(
+        net.committers.last(),
+        Some(&3),
+        "the member left out is admitted again by one it has not accused"
+    );
+    assert_eq!(net.room.members(), vec![1, 2, 3]);
+    assert_eq!(net.clients[&2].epoch(), net.room.epoch());
+    assert_eq!(net.secret(2), net.secret(3));
+}
+
+#[test]
+fn a_commit_whose_update_path_holds_an_unusable_key_is_refused_and_another_founds() {
     poisoned_commit(0);
     for mask in [0b01, 0b10, 0b11] {
         let mut net = poisoned_commit(mask);
-        assert_eq!(net.room.epoch(), Some(0), "mask {mask:#b}");
-        assert_eq!(net.room.excluded(), vec![1], "mask {mask:#b}");
-        net.settle();
-        net.advance(COMMIT_TIMEOUT);
+        assert_eq!(net.room.epoch(), None, "mask {mask:#b}");
+        assert_eq!(net.room.founder(), Some(2), "mask {mask:#b}");
         net.settle();
         net.republish(1);
         net.settle();
@@ -2196,23 +2432,15 @@ fn a_commit_whose_update_path_holds_an_unusable_key_is_refused_and_its_author_ex
         net.leave(3);
         net.settle();
         net.assert_converged(&[1]);
-        assert_eq!(
-            net.room.group_id(),
-            group,
-            "an excluded member left alone still commits instead of refounding"
-        );
-        assert_eq!(net.committers.last(), Some(&1));
-        assert_eq!(net.room.excluded(), vec![1]);
         net.enter(4);
         net.settle();
         net.assert_converged(&[1, 4]);
-        assert_ne!(
+        assert_eq!(net.committers.last(), Some(&1));
+        assert_eq!(
             net.room.group_id(),
             group,
-            "a newcomer refounds rather than being added by the excluded member"
+            "a failure is forgotten once a Commit has been accepted"
         );
-        assert_eq!(net.committers.last(), Some(&4), "mask {mask:#b}");
-        assert_eq!(net.room.excluded(), vec![1]);
     }
 }
 
@@ -2252,6 +2480,35 @@ fn a_key_package_valid_from_within_the_clock_margin_is_refused_and_one_from_befo
 }
 
 #[test]
+fn people_whose_clocks_are_two_hours_apart_share_an_epoch() {
+    for (user, skew) in [(1, -7_200), (1, 7_200), (2, -7_200), (2, 7_200)] {
+        let mut net = Net::new();
+        net.skews.insert(user, skew);
+        for newcomer in [1, 2] {
+            net.enter(newcomer);
+            net.settle();
+        }
+        net.assert_converged(&[1, 2]);
+        assert_eq!(net.secret(1), net.secret(2));
+        assert_eq!((net.resets, net.rejections.len()), (0, 0));
+    }
+}
+
+#[test]
+fn a_member_adds_somebody_whose_clock_is_two_hours_ahead_of_its_own() {
+    let mut net = Net::new();
+    net.enter(1);
+    net.settle();
+    let (group_id, epoch) = (net.room.group_id(), net.room.epoch());
+    let (group_id, epoch) = (group_id.expect("a group"), epoch.expect("an epoch"));
+    let newcomer = Session::with_validity(2, validity(usual(7_200))).expect("session");
+    let add = net.ds.forge_add(&group_id, epoch, newcomer.key_package());
+    let member = net.clients.get_mut(&1).expect("the member");
+    let submitted = member.proposals(&group_id, epoch, &[add], 1, &[1, 2]);
+    assert!(matches!(submitted, Ok(Some(_))));
+}
+
+#[test]
 fn only_commit_failures_the_committer_caused_are_reported() {
     use openmls::prelude::{
         ApplyUpdatePathError, ProcessMessageError, ProposalValidationError, StageCommitError,
@@ -2271,6 +2528,9 @@ fn only_commit_failures_the_committer_caused_are_reported() {
         )),
         ProcessMessageError::InvalidCommit(StageCommitError::UpdatePathError(
             ApplyUpdatePathError::PathMismatch,
+        )),
+        ProcessMessageError::InvalidCommit(StageCommitError::UpdatePathError(
+            ApplyUpdatePathError::MissingCiphertext,
         )),
     ];
     for error in &committer_faults {
@@ -2369,11 +2629,18 @@ fn an_earlier_designee_accused_while_its_batch_waits_is_relieved_and_then_refuse
     net.settle();
     net.assert_converged(&[1, 2, 3, 4]);
     assert_eq!(net.room.epoch(), Some(epoch + 1));
-    assert!(net.room.excluded().is_empty());
+    net.enter(5);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 4, 5]);
+    assert_eq!(
+        net.committers.last(),
+        Some(&1),
+        "one accusation costs the batch of its reporter, not the next ones"
+    );
 }
 
 #[test]
-fn an_earlier_designee_excluded_while_its_batch_waits_is_relieved_and_then_refused() {
+fn an_earlier_designee_two_members_accuse_while_its_batch_waits_is_relieved_and_then_refused() {
     let mut net = Net::new();
     for user in 1..=4 {
         net.enter(user);
@@ -2403,55 +2670,188 @@ fn an_earlier_designee_excluded_while_its_batch_waits_is_relieved_and_then_refus
         "{second:?}"
     );
     net.emit(second);
-    assert_eq!(net.room.excluded(), vec![1]);
     assert_eq!(net.room.committer(), Some(2));
     net.release(1);
     net.settle();
     assert_eq!(
         net.room.epoch(),
         Some(epoch),
-        "the excluded designee's commit is refused"
+        "the relieved designee's commit is refused"
     );
     net.release(2);
     net.settle();
     net.assert_converged(&[1, 2, 3, 4, 5]);
     assert_eq!(net.room.epoch(), Some(epoch + 1));
     assert_eq!(net.committers.last(), Some(&2));
+    net.enter(6);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 4, 5, 6]);
+    assert_eq!(
+        net.committers.last(),
+        Some(&2),
+        "two accusations cost the next batches too"
+    );
 }
 
 #[test]
-fn an_excluded_member_founds_only_when_no_other_participant_can() {
+fn what_a_room_keeps_stays_bounded_while_accounts_come_and_go() {
+    let mut net = Net::new();
+    for user in 1..=2 {
+        net.enter(user);
+        net.settle();
+    }
+    for passer in 100..120 {
+        net.enter(passer);
+        net.settle();
+        net.frame(&[passer]);
+        net.settle();
+        assert!(net.room.kept().accusations > 0);
+        net.leave(passer);
+        net.settle();
+        let kept = net.room.kept();
+        assert!(kept.accusations <= 6, "{kept:?}");
+        assert!(kept.ranks <= 2 && kept.failed <= 2, "{kept:?}");
+        assert!(kept.refused <= 2, "{kept:?}");
+        assert!(kept.delivered <= REPORT_HISTORY, "{kept:?}");
+    }
+    net.assert_converged(&[1, 2]);
+}
+
+#[test]
+fn a_room_nobody_manages_to_found_keeps_nothing_of_those_who_left() {
+    let mut net = Net::new();
+    net.hold(1);
+    net.enter(1);
+    for passer in 100..110 {
+        net.hold(passer);
+        net.enter(passer);
+        net.advance(COMMIT_TIMEOUT);
+        assert_eq!(net.room.founder(), Some(passer));
+        net.advance(COMMIT_TIMEOUT);
+        assert_eq!(net.room.founder(), Some(1));
+        net.leave(passer);
+        let kept = net.room.kept();
+        assert!(kept.failed <= 1 && kept.ranks <= 1, "{kept:?}");
+        assert_eq!(
+            kept.refused + kept.accusations + kept.delivered,
+            0,
+            "{kept:?}"
+        );
+    }
+}
+
+#[test]
+fn a_newcomer_everybody_refused_is_forgotten_a_minute_after_it_left() {
+    let mut net = Net::new();
+    for user in 1..=2 {
+        net.enter(user);
+        net.settle();
+    }
+    for passer in 100..103 {
+        for user in [1, 2, passer] {
+            net.hold(user);
+        }
+        net.enter(passer);
+        net.settle();
+        while let Some(user) = net.room.committer() {
+            net.republish(user);
+        }
+        let founder = net.room.founder().expect("a founder");
+        assert_ne!(founder, passer);
+        net.republish(founder);
+        assert_eq!(net.room.founder(), Some(passer));
+        net.advance(COMMIT_TIMEOUT);
+        assert!(!net.room.has(passer));
+        net.leave(passer);
+        for user in [1, 2] {
+            net.release(user);
+        }
+        net.settle();
+        net.assert_converged(&[1, 2]);
+    }
+    assert_eq!(net.room.kept().refused, 3);
+    net.advance(FOUNDING_RETRY);
+    let present = net.present.clone();
+    net.room.sync(&net.ds, &present, net.now);
+    assert_eq!(net.room.kept().refused, 0);
+}
+
+#[test]
+fn a_member_that_failed_founds_only_when_no_other_participant_can() {
     let mut net = poisoned_commit(0b01);
+    net.hold(2);
+    net.settle();
+    assert_eq!(net.room.founder(), Some(2));
+    net.republish(1);
+    net.enter(3);
+    net.hold(3);
     net.settle();
     net.advance(COMMIT_TIMEOUT);
     net.settle();
-    net.republish(1);
-    net.settle();
-    net.assert_converged(&[1, 2]);
-    net.leave(2);
-    net.settle();
-    net.assert_converged(&[1]);
-    net.hold(3);
-    net.enter(3);
-    net.settle();
     assert_eq!(net.room.founder(), Some(3));
-    net.enter(4);
+    net.advance(COMMIT_TIMEOUT);
+    assert_eq!(net.room.founder(), Some(1));
     net.settle();
-    assert!(net.room.has(1), "the excluded member published again");
-    net.leave(3);
-    assert_eq!(
-        net.room.founder(),
-        Some(4),
-        "the newer participant founds before the excluded one"
-    );
+    net.release(2);
+    net.release(3);
     net.settle();
-    net.assert_converged(&[1, 4]);
-    assert_eq!(net.committers.last(), Some(&4));
-    assert_eq!(net.room.excluded(), vec![1]);
+    net.assert_converged(&[1, 2, 3]);
 }
 
 #[test]
-fn a_reporter_who_leaves_takes_its_accusation_with_it() {
+fn a_member_that_stops_answering_delays_a_single_batch() {
+    let mut net = Net::new();
+    for user in 1..=2 {
+        net.enter(user);
+        net.settle();
+    }
+    net.hold(1);
+    net.enter(3);
+    net.settle();
+    assert_eq!(net.room.committer(), Some(1));
+    net.advance(COMMIT_TIMEOUT);
+    net.settle();
+    for user in 4..=6 {
+        net.enter(user);
+        net.settle();
+        assert_eq!(net.room.committer(), None);
+        assert_eq!(net.committers.last(), Some(&2));
+    }
+    net.release(1);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 4, 5, 6]);
+}
+
+#[test]
+fn a_member_that_failed_comes_before_later_arrivals_once_a_commit_is_accepted() {
+    let mut net = Net::new();
+    for user in 1..=2 {
+        net.enter(user);
+        net.settle();
+    }
+    net.hold(1);
+    net.enter(3);
+    net.settle();
+    assert_eq!(net.room.committer(), Some(1));
+    net.advance(COMMIT_TIMEOUT);
+    assert_eq!(net.room.committer(), Some(2));
+    net.settle();
+    net.release(1);
+    net.settle();
+    net.enter(4);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 4]);
+    net.leave(2);
+    net.settle();
+    net.assert_converged(&[1, 3, 4]);
+    net.leave(3);
+    net.settle();
+    net.assert_converged(&[1, 4]);
+    assert_eq!(net.committers.last(), Some(&1));
+}
+
+#[test]
+fn an_accusation_alone_weighs_only_on_the_batches_of_its_reporter() {
     let mut net = Net::new();
     for user in 1..=3 {
         net.enter(user);
@@ -2463,14 +2863,17 @@ fn a_reporter_who_leaves_takes_its_accusation_with_it() {
     assert_eq!(net.committers.last(), Some(&2));
     net.leave(3);
     net.settle();
+    net.enter(4);
+    net.settle();
+    assert_eq!(net.committers.last(), Some(&1));
     net.enter(3);
     net.settle();
-    net.assert_converged(&[1, 2, 3]);
-    assert_eq!(
-        net.committers.last(),
-        Some(&1),
-        "the most senior member commits the returning reporter again"
-    );
+    net.assert_converged(&[1, 2, 3, 4]);
+    assert_eq!(net.committers.last(), Some(&2));
+    net.enter(5);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 4, 5]);
+    assert_eq!(net.committers.last(), Some(&1));
 }
 
 #[test]
@@ -2493,23 +2896,19 @@ fn two_hostile_senior_members_cannot_hold_newcomers_out_while_an_honest_one_can_
         Some(&3),
         "the newcomer is admitted by the member it has not accused"
     );
-    assert!(
-        net.room.excluded().is_empty(),
-        "one reporter excludes nobody"
-    );
     net.leave(4);
     net.settle();
     net.assert_converged(&[1, 2, 3]);
+    assert_eq!(
+        net.committers.last(),
+        Some(&1),
+        "one reporter costs a member no other batch"
+    );
     net.enter(5);
     net.settle();
     net.assert_converged(&[1, 2, 3, 5]);
     assert_eq!(net.reports.len(), 4, "{:?}", net.reports);
     assert!(net.reports[2..].iter().all(|(user, _)| *user == 5));
-    assert_eq!(
-        net.room.excluded(),
-        vec![1, 2],
-        "a second newcomer confirms the accusations of one who left"
-    );
     assert_eq!(net.committers.last(), Some(&3));
     net.enter(6);
     net.settle();
@@ -2519,7 +2918,7 @@ fn two_hostile_senior_members_cannot_hold_newcomers_out_while_an_honest_one_can_
 }
 
 #[test]
-fn two_accomplices_who_report_honest_commits_exclude_at_most_two_honest_members() {
+fn two_accomplices_who_report_honest_commits_set_back_at_most_two_honest_members() {
     let mut net = Net::new();
     for user in 1..=3 {
         net.enter(user);
@@ -2534,41 +2933,33 @@ fn two_accomplices_who_report_honest_commits_exclude_at_most_two_honest_members(
     assert_eq!(net.committers.last(), Some(&3));
     net.frame(&[1, 2]);
     net.settle();
-    assert_eq!(net.room.excluded(), vec![3]);
     net.leave(4);
     net.settle();
     net.enter(5);
     net.settle();
     net.assert_converged(&[1, 2, 3, 5]);
-    assert_eq!(net.room.excluded(), vec![1, 2, 3]);
     assert_eq!(
         net.committers.last(),
         Some(&5),
-        "the newcomer refounds a group that excluded members hold alone"
+        "the newcomer founds again a group nobody else may commit to for it"
     );
     net.frame(&[1, 2]);
     net.settle();
-    assert_eq!(net.room.excluded(), vec![1, 2, 3, 5]);
     net.enter(6);
     net.settle();
     net.assert_converged(&[1, 2, 3, 5, 6]);
     assert_eq!(net.committers.last(), Some(&6));
-    net.frame(&[1, 2]);
-    net.settle();
-    assert_eq!(
-        net.room.excluded(),
-        vec![1, 2, 3, 5],
-        "two accounts that spent their accusations exclude nobody else"
-    );
     let reports = net.reports.len();
-    net.republish(3);
-    net.settle();
-    net.assert_converged(&[1, 2, 3, 5, 6]);
-    assert_eq!(
-        net.committers.last(),
-        Some(&6),
-        "an excluded member back with a new session is admitted by an honest one"
-    );
+    for _ in 0..3 {
+        net.frame(&[1, 2]);
+        net.settle();
+        assert_eq!(
+            net.committer_of_a_batch_for(3),
+            6,
+            "two accounts that spent their accusations set nobody else back"
+        );
+        net.assert_converged(&[1, 2, 3, 5, 6]);
+    }
     net.enter(7);
     net.settle();
     net.assert_converged(&[1, 2, 3, 5, 6, 7]);
@@ -2577,7 +2968,7 @@ fn two_accomplices_who_report_honest_commits_exclude_at_most_two_honest_members(
 }
 
 #[test]
-fn a_member_back_while_every_participant_is_excluded_is_admitted_by_one_it_has_not_accused() {
+fn a_member_back_while_every_participant_is_accused_is_admitted_by_one_it_has_not_accused() {
     let mut net = Net::new();
     for user in 1..=3 {
         net.enter(user);
@@ -2596,23 +2987,30 @@ fn a_member_back_while_every_participant_is_excluded_is_admitted_by_one_it_has_n
     assert_eq!(net.committers.last(), Some(&4));
     net.frame(&[1, 2]);
     net.settle();
-    assert_eq!(net.room.excluded(), vec![1, 2, 3, 4]);
     let reports = net.reports.len();
     for (back, admitting) in [(3, 4), (4, 3)] {
         net.republish(back);
         assert_eq!(
             net.room.committer(),
             Some(admitting),
-            "when every participant is excluded, a member the returning one has not accused commits first"
+            "when every participant is accused by two, a member the returning one has not accused commits first"
         );
         net.settle();
         net.assert_converged(&[1, 2, 3, 4]);
     }
     assert_eq!(net.reports.len(), reports);
+    net.enter(5);
+    net.settle();
+    net.assert_converged(&[1, 2, 3, 4, 5]);
+    assert_eq!(
+        net.committers.last(),
+        Some(&5),
+        "somebody nobody has accused founds again a group whose every member two have accused"
+    );
 }
 
 #[test]
-fn a_reporter_spends_its_two_counted_accusations_only_on_members_not_yet_excluded() {
+fn a_reporter_spends_its_two_counted_accusations_only_on_members_two_have_not_yet_accused() {
     let mut net = Net::new();
     for user in 1..=7 {
         net.enter(user);
@@ -2622,27 +3020,19 @@ fn a_reporter_spends_its_two_counted_accusations_only_on_members_not_yet_exclude
     assert_eq!(net.committers.last(), Some(&1));
     net.frame(&[2]);
     net.settle();
-    net.republish(7);
-    net.settle();
-    assert_eq!(net.committers.last(), Some(&1));
+    assert_eq!(net.committer_of_a_batch_for(7), 1);
     net.frame(&[2, 3, 4]);
     net.settle();
-    assert_eq!(net.room.excluded(), vec![1]);
-    net.republish(7);
-    net.settle();
-    assert_eq!(net.committers.last(), Some(&2));
+    assert_eq!(net.committer_of_a_batch_for(7), 2);
     net.frame(&[4, 5]);
     net.settle();
-    assert_eq!(net.room.excluded(), vec![1, 2]);
-    net.republish(7);
-    net.settle();
-    assert_eq!(net.committers.last(), Some(&3));
+    assert_eq!(net.committer_of_a_batch_for(7), 3);
     net.frame(&[2, 4]);
     net.settle();
     assert_eq!(
-        net.room.excluded(),
-        vec![1, 2, 3],
-        "a repeated accusation and one against an excluded member spend no credit"
+        net.committer_of_a_batch_for(7),
+        4,
+        "a repeated accusation and one against a member two have accused spend no credit"
     );
     net.assert_converged(&[1, 2, 3, 4, 5, 6, 7]);
 }
@@ -2669,7 +3059,11 @@ fn members_no_longer_designated_agree_again_once_their_reporters_have_left() {
                 net.settle();
             }
         }
-        assert_eq!(net.room.excluded(), others);
+        assert_eq!(
+            net.committer_of_a_batch_for(reporters[1]),
+            reporters[0],
+            "the members two have accused commit to no batch"
+        );
         for user in reporters {
             net.leave(user);
         }

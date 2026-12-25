@@ -19,6 +19,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 const FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 const SETTLE_LIMIT: Duration = Duration::from_secs(30);
+const BOUND_FOR_THREE: Duration = Duration::from_secs(121);
 const POLL: Duration = Duration::from_millis(40);
 const QUIET: Duration = Duration::from_millis(600);
 const OP_DISPATCH: u64 = 0;
@@ -86,6 +87,13 @@ fn config_in(root: &Path) -> Config {
 }
 
 async fn spawn_server(label: &str) -> TestServer {
+    let server = spawn_server_without_a_timer(label).await;
+    let ticking = server.state.clone();
+    tokio::spawn(async move { rcord_server::gateway::voice_mls::run(ticking).await });
+    server
+}
+
+async fn spawn_server_without_a_timer(label: &str) -> TestServer {
     let worker = crate::common::next_worker();
     let files = scratch(label);
     std::fs::create_dir_all(files.join("attachments")).expect("attachment directory");
@@ -105,8 +113,6 @@ async fn spawn_server(label: &str) -> TestServer {
         let service = app.into_make_service_with_connect_info::<SocketAddr>();
         let _ = axum::serve(listener, service).await;
     });
-    let ticking = state.clone();
-    tokio::spawn(async move { rcord_server::gateway::voice_mls::run(ticking).await });
     TestServer {
         http: format!("http://{addr}"),
         gateway: format!("ws://{addr}/gateway"),
@@ -578,7 +584,17 @@ fn converged(
 }
 
 async fn settle(server: &TestServer, channel: Snowflake, peers: &mut [&mut Peer], members: &[u64]) {
-    let deadline = tokio::time::Instant::now() + SETTLE_LIMIT;
+    settle_within(server, channel, peers, members, SETTLE_LIMIT).await;
+}
+
+async fn settle_within(
+    server: &TestServer,
+    channel: Snowflake,
+    peers: &mut [&mut Peer],
+    members: &[u64],
+    limit: Duration,
+) {
+    let deadline = tokio::time::Instant::now() + limit;
     loop {
         for peer in peers.iter_mut() {
             peer.drain().await;
@@ -918,6 +934,142 @@ async fn the_others_agree_again_when_the_silent_ones_are_banned() {
 #[tokio::test]
 async fn the_others_agree_again_when_the_silent_ones_are_moved() {
     Box::pin(agree_again_after(Exit::Move)).await;
+}
+
+#[tokio::test]
+async fn the_others_agree_again_beside_a_silent_one_once_those_who_misreported_have_left() {
+    let server = spawn_server("misreports").await;
+    let alice = server.register("alice_misreports62").await;
+    let bob = server.register("bob_misreports62").await;
+    let carol = server.register("carol_misreports62").await;
+    let dave = server.register("dave_misreports62").await;
+    let erin = server.register("erin_misreports62").await;
+    let guild = server.guild(&alice, &[&bob, &carol, &dave, &erin]).await;
+    let everyone = expected(&[&alice, &bob, &carol, &dave, &erin]);
+    let mut peers = Vec::new();
+    for account in [&alice, &bob, &carol, &dave, &erin] {
+        let mut peer = Peer::new(&server, account, guild.lobby).await;
+        peer.roster = everyone.clone();
+        server.join(account, &guild, guild.lobby).await;
+        peer.publish().await;
+        peers.push(peer);
+    }
+    let mut every: Vec<&mut Peer> = peers.iter_mut().collect();
+    settle(&server, guild.lobby, &mut every, &everyone).await;
+
+    for (returning, author) in [(2, &alice), (3, &bob)] {
+        peers[returning].publish().await;
+        let mut every: Vec<&mut Peer> = peers.iter_mut().collect();
+        settle(&server, guild.lobby, &mut every, &everyone).await;
+        assert_eq!(peers[4].committers.last(), Some(&author.id.as_u64()));
+        for reporter in [2, 3] {
+            let session = peers[reporter].session.as_ref().expect("a session");
+            let group_id = session.group_id().expect("a group");
+            let body = json!({ "group_id": encode(&group_id), "epoch": session.epoch() });
+            peers[reporter].send(OP_FAILURE, body).await;
+        }
+        let deadline = tokio::time::Instant::now() + FRAME_TIMEOUT;
+        while !server
+            .state
+            .voice_mls
+            .demoted_of(guild.lobby)
+            .contains(&author.id)
+        {
+            assert!(tokio::time::Instant::now() < deadline, "reports unheard");
+            tokio::time::sleep(POLL).await;
+        }
+    }
+
+    let [mut a, mut b, _c, _d, mut e]: [Peer; 5] = peers.try_into().ok().expect("five peers");
+    let before = a.epoch();
+    e.publish().await;
+    let deadline = tokio::time::Instant::now() + FRAME_TIMEOUT;
+    while a.committers.last() == Some(&bob.id.as_u64()) {
+        a.drain().await;
+        assert!(tokio::time::Instant::now() < deadline, "no batch announced");
+    }
+    assert_eq!(server.state.voice_mls.epoch_of(guild.lobby), before);
+    server.leave(&carol).await;
+    server.leave(&dave).await;
+    let three = expected(&[&alice, &bob, &erin]);
+    settle_within(
+        &server,
+        guild.lobby,
+        &mut [&mut a, &mut b],
+        &three,
+        BOUND_FOR_THREE,
+    )
+    .await;
+    assert!(a.epoch() > before);
+
+    server.leave(&erin).await;
+    let pair = expected(&[&alice, &bob]);
+    settle(&server, guild.lobby, &mut [&mut a, &mut b], &pair).await;
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_departure_counts_before_any_message_is_read() {
+    let server = spawn_server_without_a_timer("contract").await;
+    let alice = server.register("alice_contract62").await;
+    let mut accounts = vec![alice.clone()];
+    for name in ["bob", "carol", "dave", "erin", "frank", "grace"] {
+        accounts.push(server.register(&format!("{name}_contract62")).await);
+    }
+    let guests: Vec<&Account> = accounts[1..].iter().collect();
+    let guild = server.guild(&alice, &guests).await;
+    let mut there: Vec<u64> = expected(&accounts.iter().collect::<Vec<_>>());
+    let mut peers = Vec::new();
+    for account in &accounts {
+        let mut peer = Peer::new(&server, account, guild.lobby).await;
+        peer.roster = there.clone();
+        server.join(account, &guild, guild.lobby).await;
+        peer.publish().await;
+        peers.push(peer);
+    }
+    let mut every: Vec<&mut Peer> = peers.iter_mut().collect();
+    settle(&server, guild.lobby, &mut every, &there).await;
+
+    let messages = [
+        Some((OP_KEY_PACKAGE, json!({ "key_package": "AAAA" }))),
+        Some((
+            OP_COMMIT,
+            json!({ "epoch": 99, "commit": encode(b"commit") }),
+        )),
+        Some((
+            OP_GROUP_INFO,
+            json!({
+                "group_id": encode(&[0_u8; 16]),
+                "group_info": encode(b"info"),
+                "ratchet_tree": encode(b"tree"),
+            }),
+        )),
+        Some((
+            OP_FAILURE,
+            json!({ "group_id": encode(&[7_u8; 16]), "epoch": 1 }),
+        )),
+        None,
+    ];
+    for message in messages {
+        let gone = peers.pop().expect("somebody to leave");
+        let before = server.state.voice_mls.epoch_of(guild.lobby);
+        server.leave(&gone.account).await;
+        there.retain(|user| *user != gone.account.id.as_u64());
+        let quiet = mls_events_within(&mut peers[0].socket, QUIET).await;
+        assert!(quiet.is_empty(), "{quiet:?}");
+        assert_eq!(server.state.voice_mls.epoch_of(guild.lobby), before);
+        match message {
+            Some((op, body)) => peers[1].send(op, body).await,
+            None => rcord_server::gateway::voice_mls::reconcile(
+                &server.state,
+                std::time::Instant::now(),
+            ),
+        }
+        let mut every: Vec<&mut Peer> = peers.iter_mut().collect();
+        settle(&server, guild.lobby, &mut every, &there).await;
+        assert!(server.state.voice_mls.epoch_of(guild.lobby) > before);
+    }
+    server.cleanup().await;
 }
 
 #[tokio::test]
@@ -1263,6 +1415,7 @@ async fn key_packages_the_group_could_not_use_are_refused_through_the_gateway() 
     let now = unix_now();
     let margin = rcord_mls::KEY_PACKAGE_CLOCK_MARGIN.as_secs();
     let month = rcord_mls::KEY_PACKAGE_MIN_REMAINING.as_secs();
+    let longest = rcord_mls::KEY_PACKAGE_MAX_VALIDITY.as_secs();
     let forged = [
         forger.with_keys(None, Some(&low_order_point())),
         forger.with_keys(Some(&[0_u8; 32]), None),
@@ -1271,6 +1424,9 @@ async fn key_packages_the_group_could_not_use_are_refused_through_the_gateway() 
         }),
         forger.package(|builder| {
             builder.key_package_lifetime(Lifetime::init(now - margin + 60, now + 2 * month))
+        }),
+        forger.package(|builder| {
+            builder.key_package_lifetime(Lifetime::init(now - 3_600, now - 3_599 + longest))
         }),
     ];
     for package in &forged {
@@ -1293,7 +1449,7 @@ async fn key_packages_the_group_could_not_use_are_refused_through_the_gateway() 
 }
 
 #[tokio::test]
-async fn a_designee_whose_commits_nobody_can_process_is_excluded_through_the_gateway() {
+async fn a_designee_whose_commits_nobody_can_process_loses_its_turn_through_the_gateway() {
     let server = spawn_server("hostile").await;
     let alice = server.register("alice_hostile62").await;
     let bob = server.register("bob_hostile62").await;
@@ -1316,7 +1472,6 @@ async fn a_designee_whose_commits_nobody_can_process_is_excluded_through_the_gat
     }
     let three = expected(&[&alice, &bob, &carol]);
     settle(&server, guild.lobby, &mut [&mut a, &mut b, &mut c], &three).await;
-    assert!(server.state.voice_mls.excluded_of(guild.lobby).is_empty());
 
     a.hostile = true;
     server.join(&dave, &guild, guild.lobby).await;
@@ -1334,11 +1489,7 @@ async fn a_designee_whose_commits_nobody_can_process_is_excluded_through_the_gat
         "the oldest member committed the batch"
     );
     assert_eq!(b.reports + c.reports, 2);
-    assert_eq!(
-        server.state.voice_mls.excluded_of(guild.lobby),
-        vec![alice.id]
-    );
-    let excluded_at = d.committers.len();
+    let since = d.committers.len();
 
     server.join(&erin, &guild, guild.lobby).await;
     e.publish().await;
@@ -1350,7 +1501,7 @@ async fn a_designee_whose_commits_nobody_can_process_is_excluded_through_the_gat
     )
     .await;
     assert!(
-        !d.committers[excluded_at..].contains(&alice.id.as_u64()),
+        !d.committers[since..].contains(&alice.id.as_u64()),
         "{:?}",
         d.committers
     );
@@ -1361,7 +1512,7 @@ async fn a_designee_whose_commits_nobody_can_process_is_excluded_through_the_gat
 }
 
 #[tokio::test]
-async fn failure_reports_are_checked_and_a_lone_one_excludes_nobody() {
+async fn failure_reports_are_checked_and_a_lone_one_takes_no_turn_away() {
     let server = spawn_server("reports").await;
     let alice = server.register("alice_reports62").await;
     let bob = server.register("bob_reports62").await;
@@ -1424,14 +1575,12 @@ async fn failure_reports_are_checked_and_a_lone_one_excludes_nobody() {
         .await;
     let quiet = mls_events_within(&mut b.socket, QUIET).await;
     assert!(quiet.is_empty(), "{quiet:?}");
-    assert!(server.state.voice_mls.excluded_of(guild.lobby).is_empty());
     assert_eq!(server.state.voice_mls.epoch_of(guild.lobby), Some(epoch));
 
     server.join(&carol, &guild, guild.lobby).await;
     c.publish().await;
     settle(&server, guild.lobby, &mut [&mut a, &mut b, &mut c], &roster).await;
     assert_eq!(b.committers.last(), Some(&alice.id.as_u64()));
-    assert!(server.state.voice_mls.excluded_of(guild.lobby).is_empty());
     assert_eq!(a.resyncs + b.resyncs + c.resyncs, 0);
     server.cleanup().await;
 }
@@ -1470,7 +1619,7 @@ async fn a_hostile_member_alone_with_a_newcomer_is_held_back_by_the_key_package_
     assert!(a.garbled >= 2 && a.garbled <= limit, "{}", a.garbled);
     assert_eq!(b.reports, a.garbled);
     assert!(b.epoch().is_none());
-    assert!(server.state.voice_mls.excluded_of(guild.lobby).is_empty());
+    assert!(server.state.voice_mls.demoted_of(guild.lobby).is_empty());
 
     let garbled = a.garbled;
     let published = b.published;

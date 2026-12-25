@@ -16,10 +16,11 @@ use openmls_traits::crypto::OpenMlsCrypto as _;
 use openmls_traits::random::OpenMlsRand as _;
 use openmls_traits::OpenMlsProvider as _;
 
+use crate::accusations::Accusations;
 use crate::{
     key_package, message, protocol, serialize, server_credential, user_of, Fault, CIPHERSUITE,
-    COMMIT_TIMEOUT, EXCLUSION_REPORTERS, GROUP_MEMBERS_MAX, KEY_PACKAGE_CLOCK_MARGIN,
-    KEY_PACKAGE_MIN_REMAINING, REPORTER_ACCUSATIONS, REPORT_HISTORY, REPORT_WINDOW,
+    COMMIT_TIMEOUT, FOUNDING_RETRY, GROUP_MEMBERS_MAX, KEY_PACKAGE_CLOCK_MARGIN,
+    KEY_PACKAGE_MAX_VALIDITY, KEY_PACKAGE_MIN_REMAINING, REPORT_HISTORY, REPORT_WINDOW,
 };
 
 pub struct Delivery {
@@ -47,6 +48,31 @@ impl Delivery {
 
     fn sender(&self) -> ExternalSender {
         ExternalSender::new(self.signer.public().to_vec().into(), server_credential())
+    }
+}
+
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Kept {
+    pub(crate) accusations: usize,
+    pub(crate) ranks: usize,
+    pub(crate) failed: usize,
+    pub(crate) refused: usize,
+    pub(crate) delivered: usize,
+}
+
+#[cfg(test)]
+impl Room {
+    pub(crate) fn kept(&self) -> Kept {
+        self.accusations
+            .assert_matches_a_full_recount(|user| self.participants.contains_key(&user));
+        Kept {
+            accusations: self.accusations.pairs().len(),
+            ranks: self.ranks.len(),
+            failed: self.failed.len(),
+            refused: self.refused.len(),
+            delivered: self.delivered.len(),
+        }
     }
 }
 
@@ -162,7 +188,6 @@ struct Founding {
     key: Vec<u8>,
     group_id: Vec<u8>,
     deadline: Instant,
-    tried: Vec<Vec<u8>>,
 }
 
 struct Batch {
@@ -178,6 +203,7 @@ struct Batch {
 struct Active {
     provider: OpenMlsRustCrypto,
     group: PublicGroup,
+    author: u64,
     batch: Option<Batch>,
 }
 
@@ -207,10 +233,11 @@ pub struct Room {
     participants: BTreeMap<u64, Participant>,
     phase: Phase,
     delivered: VecDeque<Delivered>,
-    accusations: BTreeMap<u64, BTreeSet<u64>>,
-    accusers: BTreeMap<u64, BTreeSet<u64>>,
-    credited: BTreeMap<u64, usize>,
-    excluded: BTreeSet<u64>,
+    accusations: Accusations,
+    ranks: BTreeMap<u64, u64>,
+    setbacks: u64,
+    failed: BTreeSet<u64>,
+    refused: BTreeMap<u64, Option<Instant>>,
 }
 
 fn rejection(
@@ -240,10 +267,11 @@ impl Room {
             participants: BTreeMap::new(),
             phase: Phase::Idle,
             delivered: VecDeque::new(),
-            accusations: BTreeMap::new(),
-            accusers: BTreeMap::new(),
-            credited: BTreeMap::new(),
-            excluded: BTreeSet::new(),
+            accusations: Accusations::default(),
+            ranks: BTreeMap::new(),
+            setbacks: 0,
+            failed: BTreeSet::new(),
+            refused: BTreeMap::new(),
         }
     }
 
@@ -297,8 +325,8 @@ impl Room {
         }
     }
 
-    pub fn excluded(&self) -> Vec<u64> {
-        self.excluded.iter().copied().collect()
+    pub fn demoted(&self) -> Vec<u64> {
+        self.accusations.all_demoted().into_iter().collect()
     }
 
     pub fn publish(
@@ -340,7 +368,7 @@ impl Room {
             .participants
             .iter()
             .any(|(other, known)| *other != user && known.key == key);
-        let reused = current.as_ref() != Some(&key) && self.in_tree(&key);
+        let reused = current.as_ref() != Some(&key) && self.leaves().contains(&key);
         if taken || reused {
             return rejection(
                 user,
@@ -378,6 +406,7 @@ impl Room {
         if current.as_ref() == Some(&key) {
             return out;
         }
+        self.ranks.entry(user).or_insert(self.setbacks);
         self.participants.insert(
             user,
             Participant {
@@ -387,6 +416,9 @@ impl Room {
                 reference: reference.as_slice().to_vec(),
             },
         );
+        if current.is_none() {
+            self.reseat();
+        }
         out.extend(self.refresh(ds, now));
         out
     }
@@ -419,6 +451,7 @@ impl Room {
         };
         match open_group(ds, user, &expected, group_id, group_info, ratchet_tree) {
             Some(active) => {
+                self.refused.remove(&user);
                 self.phase = Phase::Active(Box::new(active));
                 self.refresh(ds, now)
             }
@@ -482,8 +515,9 @@ impl Room {
         let trial = match verdict {
             Ok(Staged::Accepted(trial)) => trial,
             Ok(Staged::Unusable) => {
+                let serving = batch.committer.0 == user;
                 active.batch = Some(batch);
-                self.excluded.insert(user);
+                self.fail(user);
                 let mut out = rejection(
                     user,
                     key,
@@ -491,7 +525,9 @@ impl Room {
                     Reason::Invalid,
                     Some(current),
                 );
-                out.extend(self.redesignate(ds, now));
+                if serving {
+                    out.extend(self.designate_next(ds, now));
+                }
                 return out;
             }
             Err(reason) => {
@@ -504,6 +540,10 @@ impl Room {
         } = *trial;
         active.provider = provider;
         active.group = group;
+        active.author = user;
+        self.failed.clear();
+        self.refused
+            .retain(|other, missed| missed.is_some() && *other != user);
         let confirmation_tag = serialize(active.group.confirmation_tag()).unwrap_or_default();
         let added = batch.added;
         let group_id = active.group.group_id().as_slice().to_vec();
@@ -582,8 +622,12 @@ impl Room {
             return rejection(user, to, Submission::Failure, Reason::Invalid, None);
         }
         let accused = entry.committer;
-        self.accuse(user, accused);
-        self.redesignate(ds, now)
+        let seated = self.participants.contains_key(&user);
+        self.accusations.add(user, accused, seated);
+        if self.accusations.contested(accused) {
+            self.set_back(accused);
+        }
+        self.refresh(ds, now)
     }
 
     pub fn sync(
@@ -592,10 +636,16 @@ impl Room {
         present: &[(u64, Instant)],
         now: Instant,
     ) -> Vec<Outgoing> {
-        self.participants
-            .retain(|user, _| present.iter().any(|(there, _)| there == user));
-        self.accusations
-            .retain(|reporter, _| present.iter().any(|(there, _)| there == reporter));
+        let here: BTreeSet<u64> = present.iter().map(|(user, _)| *user).collect();
+        let seats = self.participants.len();
+        self.participants.retain(|user, _| here.contains(user));
+        self.ranks.retain(|user, _| here.contains(user));
+        self.failed.retain(|user| here.contains(user));
+        self.refused
+            .retain(|user, missed| here.contains(user) || missed.is_some_and(|at| recent(at, now)));
+        if self.accusations.keep(&here) || self.participants.len() != seats {
+            self.reseat();
+        }
         for (user, order) in present {
             if let Some(participant) = self.participants.get_mut(user) {
                 participant.order = *order;
@@ -605,20 +655,25 @@ impl Room {
     }
 
     pub fn tick(&mut self, ds: &Delivery, now: Instant) -> Vec<Outgoing> {
-        match &mut self.phase {
+        match &self.phase {
             Phase::Founding(founding) if now >= founding.deadline => {
-                let mut tried = std::mem::take(&mut founding.tried);
-                tried.push(founding.key.clone());
-                self.start_founding(ds, tried, now)
+                let founder = founding.founder;
+                let hopeless = self
+                    .miss_founding(founder, now)
+                    .then(|| self.participants.get(&founder))
+                    .flatten()
+                    .map(|participant| (founder, participant.reference.clone()));
+                let mut out = self.evict(hopeless.as_slice());
+                out.extend(self.start_founding(ds, now));
+                out
             }
-            Phase::Active(active)
-                if active
-                    .batch
-                    .as_ref()
-                    .is_some_and(|batch| now >= batch.deadline) =>
-            {
-                self.designate_next(ds, now)
-            }
+            Phase::Active(active) => match &active.batch {
+                Some(batch) if now >= batch.deadline => {
+                    self.fail(batch.committer.0);
+                    self.designate_next(ds, now)
+                }
+                _ => Vec::new(),
+            },
             _ => Vec::new(),
         }
     }
@@ -663,84 +718,126 @@ impl Room {
                 ));
             }
         }
+        if !out.is_empty() {
+            self.reseat();
+        }
         out
     }
 
-    fn accuse(&mut self, reporter: u64, accused: u64) {
+    fn reseat(&mut self) {
+        let participants = &self.participants;
         self.accusations
-            .entry(reporter)
-            .or_default()
-            .insert(accused);
-        let spent = self.credited.get(&reporter).copied().unwrap_or(0);
-        let known = self
-            .accusers
-            .get(&accused)
-            .is_some_and(|accusers| accusers.contains(&reporter));
-        if self.excluded.contains(&accused) || known || spent >= REPORTER_ACCUSATIONS {
-            return;
+            .seat(|user| participants.contains_key(&user));
+    }
+
+    fn set_back(&mut self, user: u64) {
+        self.setbacks += 1;
+        self.ranks.insert(user, self.setbacks);
+    }
+
+    fn fail(&mut self, user: u64) {
+        self.set_back(user);
+        self.failed.insert(user);
+    }
+
+    fn miss_founding(&mut self, founder: u64, now: Instant) -> bool {
+        self.fail(founder);
+        match self.refused.get_mut(&founder) {
+            Some(missed) => {
+                *missed = Some(now);
+                true
+            }
+            None => false,
         }
-        self.credited.insert(reporter, spent + 1);
-        let accusers = self.accusers.entry(accused).or_default();
-        accusers.insert(reporter);
-        if accusers.len() >= EXCLUSION_REPORTERS {
-            self.excluded.insert(accused);
+    }
+
+    fn behind(&self) -> BTreeSet<u64> {
+        let demoted = self.accusations.all_demoted();
+        if self.participants.keys().all(|user| demoted.contains(user)) {
+            return BTreeSet::new();
         }
+        demoted
     }
 
-    fn accused_by(&self, member: u64, added: &[(u64, Vec<u8>)]) -> bool {
-        added.iter().any(|(joiner, _)| {
-            self.accusations
-                .get(joiner)
-                .is_some_and(|accused| accused.contains(&member))
-        })
+    fn blamed(&self, behind: &BTreeSet<u64>, user: u64, added: &[(u64, Vec<u8>)]) -> bool {
+        behind.contains(&user)
+            || added
+                .iter()
+                .any(|(joiner, _)| self.accusations.made(*joiner, user))
     }
 
-    fn eligible(&self, member: u64) -> bool {
-        !self.excluded.contains(&member)
-            || self
-                .participants
-                .keys()
-                .all(|user| self.excluded.contains(user))
+    fn allowed(&self, user: u64, added: &[(u64, Vec<u8>)]) -> bool {
+        !self.blamed(&self.behind(), user, added)
     }
 
-    fn allowed(&self, member: u64, added: &[(u64, Vec<u8>)]) -> bool {
-        self.eligible(member) && !self.accused_by(member, added)
+    fn queue(&self, added: &[(u64, Vec<u8>)]) -> Vec<(u64, Vec<u8>)> {
+        let behind = self.behind();
+        let mut queue = self.ordered();
+        queue.sort_by_cached_key(|(user, _)| {
+            let failed = self.failed.contains(user);
+            let blamed = !failed && self.blamed(&behind, *user, added);
+            (failed, blamed, self.ranks.get(user).copied())
+        });
+        queue
     }
 
-    fn designees(&self, added: &[(u64, Vec<u8>)]) -> Vec<(u64, Vec<u8>)> {
-        let (mut chosen, kept): (Vec<_>, Vec<_>) = self
-            .current_members()
+    fn successor(
+        &self,
+        added: &[(u64, Vec<u8>)],
+        designated: &[(u64, Vec<u8>)],
+    ) -> Option<(u64, Vec<u8>)> {
+        let leaves = self.leaves();
+        let awaited = self.participants.iter().any(|(user, participant)| {
+            !self.accusations.demoted(*user)
+                && !self.failed.contains(user)
+                && !leaves.contains(&participant.key)
+        });
+        self.queue(added)
             .into_iter()
-            .filter(|(member, _)| self.eligible(*member))
-            .partition(|(member, _)| !self.accused_by(*member, added));
-        chosen.extend(kept);
-        chosen
+            .filter(|(_, key)| leaves.contains(key))
+            .find(|member| !designated.contains(member))
+            .filter(|(user, _)| !awaited || !self.accusations.demoted(*user))
     }
 
-    fn redesignate(&mut self, ds: &Delivery, now: Instant) -> Vec<Outgoing> {
-        let open = match &self.phase {
-            Phase::Active(active) => active.batch.as_ref().is_some_and(|batch| {
-                !self.allowed(batch.committer.0, &batch.added)
-                    && self.designees(&batch.added).iter().any(|member| {
-                        self.allowed(member.0, &batch.added) && !batch.designated.contains(member)
-                    })
-            }),
-            _ => false,
-        };
-        if open {
-            self.designate_next(ds, now)
-        } else {
-            Vec::new()
+    fn serving(&self, user: u64, key: &[u8]) -> bool {
+        self.participants
+            .get(&user)
+            .is_some_and(|participant| participant.key == key)
+    }
+
+    fn poisoned(
+        &mut self,
+        added: &[(u64, Vec<u8>)],
+        designated: &[(u64, Vec<u8>)],
+        now: Instant,
+    ) -> Vec<(u64, Vec<u8>)> {
+        let refused = designated.iter().all(|(user, key)| {
+            self.participants
+                .get(user)
+                .is_some_and(|participant| participant.key != *key)
+        });
+        if !refused {
+            return Vec::new();
         }
+        added
+            .iter()
+            .filter(|(user, _)| {
+                let missed = self.refused.entry(*user).or_default();
+                *missed = missed.filter(|at| recent(*at, now));
+                missed.is_some()
+            })
+            .cloned()
+            .collect()
     }
 
-    fn in_tree(&self, key: &[u8]) -> bool {
+    fn leaves(&self) -> BTreeSet<Vec<u8>> {
         match &self.phase {
             Phase::Active(active) => active
                 .group
                 .members()
-                .any(|member| member.signature_key == key),
-            _ => false,
+                .map(|member| member.signature_key)
+                .collect(),
+            _ => BTreeSet::new(),
         }
     }
 
@@ -754,77 +851,65 @@ impl Room {
     }
 
     fn current_members(&self) -> Vec<(u64, Vec<u8>)> {
-        let Phase::Active(active) = &self.phase else {
-            return Vec::new();
-        };
-        let leaves: Vec<Member> = active.group.members().collect();
+        let leaves = self.leaves();
         self.ordered()
             .into_iter()
-            .filter(|(_, key)| leaves.iter().any(|leaf| leaf.signature_key == *key))
+            .filter(|(_, key)| leaves.contains(key))
             .collect()
     }
 
     fn refresh(&mut self, ds: &Delivery, now: Instant) -> Vec<Outgoing> {
         match &self.phase {
-            Phase::Idle => self.start_founding(ds, Vec::new(), now),
+            Phase::Idle => self.start_founding(ds, now),
             Phase::Founding(founding) => {
-                let holding = self
-                    .participants
-                    .get(&founding.founder)
-                    .is_some_and(|participant| participant.key == founding.key);
-                if holding {
-                    return Vec::new();
+                let founder = founding.founder;
+                match self.participants.get(&founder) {
+                    Some(participant) if participant.key == founding.key => return Vec::new(),
+                    Some(_) => {
+                        self.miss_founding(founder, now);
+                    }
+                    None => {}
                 }
-                let mut tried = founding.tried.clone();
-                tried.push(founding.key.clone());
-                self.start_founding(ds, tried, now)
+                self.start_founding(ds, now)
             }
             Phase::Active(active) => match &active.batch {
                 Some(batch) => {
-                    let members = self.current_members();
-                    if members.contains(&batch.committer) {
-                        Vec::new()
-                    } else {
-                        self.designate_next(ds, now)
+                    let (committer, key) = &batch.committer;
+                    let relieved = !self.allowed(*committer, &batch.added)
+                        && self
+                            .successor(&batch.added, &batch.designated)
+                            .is_some_and(|(user, _)| self.allowed(user, &batch.added));
+                    if self.serving(*committer, key) && !relieved {
+                        return Vec::new();
                     }
+                    let refusing = active.author == *committer
+                        && self
+                            .participants
+                            .get(committer)
+                            .is_some_and(|participant| participant.key != *key);
+                    if refusing {
+                        self.fail(*committer);
+                    }
+                    self.designate_next(ds, now)
                 }
                 None => self.next_batch(ds, now),
             },
         }
     }
 
-    fn start_founding(
-        &mut self,
-        ds: &Delivery,
-        tried: Vec<Vec<u8>>,
-        now: Instant,
-    ) -> Vec<Outgoing> {
-        let mut candidates = self.ordered();
-        candidates.sort_by_key(|(user, _)| self.excluded.contains(user));
-        let fresh = candidates
-            .iter()
-            .find(|(_, key)| !tried.contains(key))
-            .cloned();
-        let (pick, tried) = match fresh {
-            Some(pick) => (pick, tried),
-            None => match candidates.first() {
-                Some(first) => (first.clone(), Vec::new()),
-                None => {
-                    self.phase = Phase::Idle;
-                    return Vec::new();
-                }
-            },
+    fn start_founding(&mut self, ds: &Delivery, now: Instant) -> Vec<Outgoing> {
+        let Some((founder, key)) = self.queue(&[]).into_iter().next() else {
+            self.phase = Phase::Idle;
+            return Vec::new();
         };
         self.generation = self.generation.wrapping_add(1);
         let mut group_id = self.channel.to_be_bytes().to_vec();
         group_id.extend_from_slice(&ds.salt.wrapping_add(self.generation).to_be_bytes());
-        let (founder, key) = pick;
         self.phase = Phase::Founding(Founding {
             founder,
             key: key.clone(),
             group_id: group_id.clone(),
             deadline: now + COMMIT_TIMEOUT,
-            tried,
         });
         vec![Outgoing {
             user: founder,
@@ -834,69 +919,45 @@ impl Room {
     }
 
     fn abandon(&mut self, ds: &Delivery, now: Instant) -> Vec<Outgoing> {
-        let previous = std::mem::replace(&mut self.phase, Phase::Idle);
+        let leaves = self.leaves();
+        self.phase = Phase::Idle;
         let mut out = Vec::new();
-        if let Phase::Active(active) = previous {
-            let leaves: Vec<Vec<u8>> = active
-                .group
-                .members()
-                .map(|member| member.signature_key)
-                .collect();
-            let stale: Vec<u64> = self
-                .participants
-                .iter()
-                .filter(|(_, participant)| leaves.contains(&participant.key))
-                .map(|(user, _)| *user)
-                .collect();
-            for user in stale {
-                if let Some(participant) = self.participants.remove(&user) {
-                    out.push(Outgoing {
-                        user,
-                        to: Some(participant.key),
-                        event: Event::Reset,
-                    });
-                }
+        self.participants.retain(|user, participant| {
+            let stale = leaves.contains(&participant.key);
+            if stale {
+                out.push(Outgoing {
+                    user: *user,
+                    to: Some(participant.key.clone()),
+                    event: Event::Reset,
+                });
             }
-        }
-        out.extend(self.start_founding(ds, Vec::new(), now));
+            !stale
+        });
+        self.reseat();
+        out.extend(self.start_founding(ds, now));
         out
     }
 
     fn designate_next(&mut self, ds: &Delivery, now: Instant) -> Vec<Outgoing> {
-        let members = self.current_members();
-        let added = match &self.phase {
-            Phase::Active(active) => active
-                .batch
-                .as_ref()
-                .map(|batch| batch.added.clone())
-                .unwrap_or_default(),
-            _ => Vec::new(),
+        let (added, designated) = match &self.phase {
+            Phase::Active(active) => match &active.batch {
+                Some(batch) => (batch.added.clone(), batch.designated.clone()),
+                None => return Vec::new(),
+            },
+            _ => return Vec::new(),
         };
-        let candidates = self.designees(&added);
+        let Some(next) = self.successor(&added, &designated) else {
+            let poisoned = self.poisoned(&added, &designated, now);
+            let mut out = self.evict(&poisoned);
+            out.extend(self.abandon(ds, now));
+            return out;
+        };
+        let members = self.current_members();
         let Phase::Active(active) = &mut self.phase else {
             return Vec::new();
         };
         let Some(batch) = active.batch.as_mut() else {
             return Vec::new();
-        };
-        let Some(next) = candidates
-            .iter()
-            .find(|member| !batch.designated.contains(member))
-            .cloned()
-        else {
-            let refused = batch.designated.iter().all(|(user, key)| {
-                self.participants
-                    .get(user)
-                    .is_some_and(|participant| participant.key != *key)
-            });
-            let poisoned = if refused {
-                batch.added.clone()
-            } else {
-                Vec::new()
-            };
-            let mut out = self.evict(&poisoned);
-            out.extend(self.abandon(ds, now));
-            return out;
         };
         batch.committer = next.clone();
         batch.designated.push(next);
@@ -940,7 +1001,7 @@ impl Room {
             .iter()
             .map(|(user, _, reference)| (*user, reference.clone()))
             .collect();
-        let Some(committer) = self.designees(&added).first().cloned() else {
+        let Some(committer) = self.successor(&added, &[]) else {
             return self.abandon(ds, now);
         };
         let Phase::Active(active) = &mut self.phase else {
@@ -1078,8 +1139,13 @@ fn open_group(
     valid.then_some(Active {
         provider,
         group,
+        author: user,
         batch: None,
     })
+}
+
+fn recent(at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(at) < FOUNDING_RETRY
 }
 
 fn unix_now() -> u64 {
@@ -1095,6 +1161,8 @@ fn fit(leaf: &LeafNode) -> bool {
             lifetime.not_after() >= unix_now().saturating_add(KEY_PACKAGE_MIN_REMAINING.as_secs())
                 && lifetime.not_before()
                     <= unix_now().saturating_sub(KEY_PACKAGE_CLOCK_MARGIN.as_secs())
+                && lifetime.not_after().saturating_sub(lifetime.not_before())
+                    <= KEY_PACKAGE_MAX_VALIDITY.as_secs()
         }
         LeafNodeSource::Update | LeafNodeSource::Commit(_) => true,
     };
@@ -1154,6 +1222,7 @@ fn replica(active: &Active) -> Option<Active> {
     Some(Active {
         provider,
         group,
+        author: active.author,
         batch: None,
     })
 }

@@ -287,6 +287,9 @@ export class MlsDriver {
       }
       return;
     }
+    if (op === OP_COMMIT && reason === "stale_epoch" && this.reached(count(payload.expected_epoch))) {
+      return;
+    }
     if (op === OP_COMMIT && (reason === "stale_epoch" || reason === "not_designated" || reason === "rate_limited")) {
       if (this.engine !== null) {
         this.settle(this.engine.rejected());
@@ -296,6 +299,11 @@ export class MlsDriver {
       return;
     }
     this.resync();
+  }
+
+  private reached(epoch: number | null): boolean {
+    const current = this.engine?.epoch();
+    return current !== undefined && Number(current) === epoch;
   }
 
   private settle(reply: MlsReply): string {
