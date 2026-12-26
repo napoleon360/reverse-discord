@@ -426,6 +426,7 @@ async fn a_member_whose_rights_cannot_be_read_stays_in_the_room_they_sit_in() {
             drop(brake);
             let (status, _) = answer.await.expect("answer");
             scene.show("channel_overwrites").await;
+            read_again(&scene.state).await;
             let seat = scene.state.voice.get(scene.guest.id);
             assert_eq!(
                 seat.map(|seat| seat.guild_id),
