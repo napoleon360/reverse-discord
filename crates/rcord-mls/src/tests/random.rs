@@ -173,15 +173,18 @@ impl Forging {
             .crypto
             .short_path_secrets
             .store(false, Ordering::SeqCst);
-        self.group
-            .merge_pending_commit(&self.provider)
-            .expect("merged commit");
         self.elected = false;
         let out = net
             .room
             .commit(&net.ds, FORGER, epoch, &commit, welcome.as_deref(), net.now);
         net.note(&out, FORGER);
+        let accepted = out
+            .iter()
+            .any(|sent| matches!(sent.event, Event::Commit { .. }));
         net.emit(out);
+        if !accepted || self.group.merge_pending_commit(&self.provider).is_err() {
+            self.deaf = true;
+        }
     }
 
     fn mislead(
