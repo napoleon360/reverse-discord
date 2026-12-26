@@ -827,6 +827,7 @@ pub async fn delete_account(
         "DELETE FROM user_backup_codes WHERE user_id = ?1",
         "DELETE FROM login_devices WHERE user_id = ?1",
         "DELETE FROM relationships WHERE user_id = ?1 OR target_id = ?1",
+        "DELETE FROM user_ignores WHERE user_id = ?1 OR target_user_id = ?1",
         "DELETE FROM channel_overwrites WHERE target_kind = 'member' AND target_id = ?1",
         "DELETE FROM guild_members WHERE user_id = ?1",
         "DELETE FROM guild_member_sanctions WHERE user_id = ?1",

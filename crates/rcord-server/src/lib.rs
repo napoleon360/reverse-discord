@@ -9,6 +9,7 @@ pub mod changelog;
 pub mod chess_review;
 pub mod config;
 pub mod connections;
+pub mod discretion;
 pub mod error;
 pub mod feeds;
 pub mod gateway;

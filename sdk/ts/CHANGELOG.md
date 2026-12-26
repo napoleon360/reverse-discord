@@ -1,7 +1,8 @@
 # Journal des versions de rcord-bot (TypeScript)
 
-## Non publié (jalons J51a-1, J51a-ui, J51d-2, J56, J61a et J61b)
+## Non publié (jalons J51a-1, J51a-ui, J51d-2, J56, J61a, J61b et J63a)
 
+- Demandes de messages (J63a) : `ErrorCodes.MESSAGE_REQUEST_LIMIT` (`40160`) : le message privé d’un robot peut arriver dans les demandes de la personne, trois messages au plus avant qu’elle réponde ou accepte. `ErrorCodes.MESSAGE_REQUEST_WAITING` (`40161`) concerne la personne qui reçoit la demande.
 - Voix (J61b) : `ErrorCodes.VOICE_SEAT_ENDED` (`40159`) : réponse de `POST /voice/join` à un client qui revient de lui-même (`returning: true`) alors que sa place a pris fin ou qu’un autre appareil l’a prise. Les robots entrent par le gateway et ne reçoivent pas ce code.
 - Voix (J61a) : `ErrorCodes.VOICE_RIGHTS_UNREADABLE` (`50005`) : le serveur n’a pas pu lire les droits vocaux, rien n’est refusé. Une `VoiceConnection` déjà établie redemande sa place toutes les 10 secondes (`unreadRetryMs`) sans compter ces essais ; à la première entrée, elle se termine avec ce code et l’appelant peut recommencer.
 - Voix (J61a) : quand les droits du robot ne peuvent plus être lus pendant 90 secondes, sa place est suspendue et son lien audio fermé ; au retour, le serveur le rassied et lui envoie de lui-même un `VOICE_SERVER_UPDATE`, que la `VoiceConnection` accepte comme une réponse à sa propre demande.

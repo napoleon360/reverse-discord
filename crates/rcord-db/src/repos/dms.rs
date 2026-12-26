@@ -1,3 +1,5 @@
+use super::ignores::heard;
+use super::message_requests::{self, Charge};
 use super::reactions::Board;
 use super::reactions::MAX_PINS;
 use super::users::map_user;
@@ -34,6 +36,20 @@ pub enum AddOutcome {
     AlreadyPresent,
     Full,
     NotGroup,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shelf {
+    Everything,
+    Reachable,
+    Open,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Posting {
+    Stored { settled: Vec<ChannelId> },
+    ForeignAttachment,
+    AwaitingAcceptance,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -216,15 +232,17 @@ async fn open_pair(
         tx.rollback().await?;
         return Ok((ChannelId::from_u64(id as u64), false));
     }
+    let held = message_requests::opening_status(&mut tx, user_id, target_id).await?;
     sqlx::query("INSERT INTO dm_channels (id, is_group, is_encrypted) VALUES (?, 0, ?)")
         .bind(new_id.as_u64() as i64)
         .bind(i32::from(encrypted))
         .execute(&mut *tx)
         .await?;
-    for member in [user_id, target_id] {
-        sqlx::query("INSERT INTO dm_recipients (dm_id, user_id) VALUES (?, ?)")
+    for (member, status) in [(user_id, None), (target_id, held)] {
+        sqlx::query("INSERT INTO dm_recipients (dm_id, user_id, request_status) VALUES (?, ?, ?)")
             .bind(new_id.as_u64() as i64)
             .bind(member.as_u64() as i64)
+            .bind(status)
             .execute(&mut *tx)
             .await?;
     }
@@ -364,14 +382,21 @@ pub async fn get(pool: &SqlitePool, dm_id: ChannelId) -> sqlx::Result<Option<DmC
 }
 
 pub async fn list_for_user(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<DmChannel>> {
-    listed_for_user(pool, user_id, false).await
+    listed_for_user(pool, user_id, Shelf::Everything).await
+}
+
+pub async fn list_reachable_for_user(
+    pool: &SqlitePool,
+    user_id: UserId,
+) -> sqlx::Result<Vec<DmChannel>> {
+    listed_for_user(pool, user_id, Shelf::Reachable).await
 }
 
 pub async fn list_open_for_user(
     pool: &SqlitePool,
     user_id: UserId,
 ) -> sqlx::Result<Vec<DmChannel>> {
-    listed_for_user(pool, user_id, true).await
+    listed_for_user(pool, user_id, Shelf::Open).await
 }
 
 pub async fn group_count(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<u32> {
@@ -409,18 +434,32 @@ pub async fn reopen(pool: &SqlitePool, user_id: UserId, dm_id: ChannelId) -> sql
 }
 
 pub async fn reopen_for_everyone(pool: &SqlitePool, dm_id: ChannelId) -> sqlx::Result<u64> {
-    let removed = sqlx::query("DELETE FROM dm_closures WHERE dm_id = ?")
-        .bind(dm_id.as_u64() as i64)
-        .execute(pool)
-        .await?;
+    let removed = sqlx::query(
+        "DELETE FROM dm_closures
+         WHERE dm_id = ?1
+           AND NOT EXISTS (
+               SELECT 1 FROM user_ignores i
+               JOIN dm_recipients r ON r.dm_id = ?1 AND r.user_id = i.target_user_id
+               JOIN dm_channels d ON d.id = ?1 AND d.is_group = 0
+               WHERE i.user_id = dm_closures.user_id
+           )",
+    )
+    .bind(dm_id.as_u64() as i64)
+    .execute(pool)
+    .await?;
     Ok(removed.rows_affected())
 }
 
 async fn listed_for_user(
     pool: &SqlitePool,
     user_id: UserId,
-    open_only: bool,
+    shelf: Shelf,
 ) -> sqlx::Result<Vec<DmChannel>> {
+    let newest = format!(
+        "(SELECT MAX(m.id) FROM dm_messages m
+          WHERE m.dm_id = d.id AND m.group_event IS NULL AND {})",
+        heard("?1", "m.author_id")
+    );
     let channels = sqlx::query_as::<_, DmRow>(&format!(
         "SELECT {DM_COLUMNS}
          FROM dm_channels d
@@ -429,15 +468,16 @@ async fn listed_for_user(
            AND (?3 = 0 OR NOT EXISTS (
                SELECT 1 FROM dm_closures k
                WHERE k.user_id = ?1 AND k.dm_id = d.id
-                 AND k.closed_through >= COALESCE((SELECT MAX(m.id) FROM dm_messages m WHERE m.dm_id = d.id AND m.group_event IS NULL), 0)
+                 AND k.closed_through >= COALESCE({newest}, 0)
            ))
-         ORDER BY d.saved_notes DESC,
-                  COALESCE((SELECT MAX(m.id) FROM dm_messages m WHERE m.dm_id = d.id AND m.group_event IS NULL), d.id) DESC
+           AND (?4 = 0 OR r.request_status IS NULL)
+         ORDER BY d.saved_notes DESC, COALESCE({newest}, d.id) DESC
          LIMIT ?2"
     ))
     .bind(user_id.as_u64() as i64)
     .bind(LIST_LIMIT)
-    .bind(i64::from(open_only))
+    .bind(i64::from(shelf == Shelf::Open))
+    .bind(i64::from(shelf != Shelf::Everything))
     .fetch_all(pool)
     .await?;
     let recipients = sqlx::query_as::<_, RecipientRow>(
@@ -711,8 +751,25 @@ pub async fn create_rich_message(
     draft: &NewDmMessage<'_>,
     app: Option<&rcord_proto::interaction::AppMessage>,
 ) -> sqlx::Result<bool> {
+    Ok(matches!(
+        post_message(pool, draft, app).await?,
+        Posting::Stored { .. }
+    ))
+}
+
+pub async fn post_message(
+    pool: &SqlitePool,
+    draft: &NewDmMessage<'_>,
+    app: Option<&rcord_proto::interaction::AppMessage>,
+) -> sqlx::Result<Posting> {
     let message = draft.message;
     let mut tx = begin_immediate(pool).await?;
+    let settled =
+        message_requests::settle_by_answer(&mut tx, message.dm_id, message.author_id).await?;
+    if message_requests::charge(&mut tx, message.dm_id, message.author_id).await? == Charge::Full {
+        tx.rollback().await?;
+        return Ok(Posting::AwaitingAcceptance);
+    }
     sqlx::query(
         "INSERT INTO dm_messages (id, dm_id, author_id, content, reply_to_id, mention_everyone, silent, expires_at, ciphertext, nonce, sender_key_id, system_notice_kind, e2ee_envelope)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -746,7 +803,7 @@ pub async fn create_rich_message(
     .await?;
     if !linked {
         tx.rollback().await?;
-        return Ok(false);
+        return Ok(Posting::ForeignAttachment);
     }
     if let Some(app) = app {
         super::dm_apps::save(&mut *tx, message.id, app).await?;
@@ -754,7 +811,7 @@ pub async fn create_rich_message(
     read_states::advance_dm_author(&mut tx, message.dm_id, message.author_id, message.id).await?;
     read_states::bump_dm_unread(&mut tx, message.dm_id, message.author_id).await?;
     tx.commit().await?;
-    Ok(true)
+    Ok(Posting::Stored { settled })
 }
 
 pub async fn messages_by_ids(pool: &SqlitePool, ids: &[MessageId]) -> sqlx::Result<Vec<DmMessage>> {
@@ -947,7 +1004,7 @@ pub async fn list_pinned(pool: &SqlitePool, dm_id: ChannelId) -> sqlx::Result<Ve
 
 pub async fn conversation_ids(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<ChannelId>> {
     let rows = sqlx::query_as::<_, (i64,)>(
-        "SELECT dm_id FROM dm_recipients WHERE user_id = ? ORDER BY dm_id",
+        "SELECT dm_id FROM dm_recipients WHERE user_id = ? AND request_status IS NULL ORDER BY dm_id",
     )
     .bind(user_id.as_u64() as i64)
     .fetch_all(pool)

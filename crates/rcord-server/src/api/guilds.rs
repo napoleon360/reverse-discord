@@ -248,10 +248,14 @@ pub(super) async fn announce_membership(
             .await?
             .into_iter()
             .collect();
+    let mut presences = presence::snapshot(user_id, &members, &friend_set, presence::now_secs());
+    crate::discretion::Discretion::load(&state.db.pool, user_id)
+        .await?
+        .quiet_presences(&mut presences);
     let payload = GuildCreateEvent {
         guild: guild.clone(),
         channels: super::channels::visible_to(state, guild.id, user_id, channels).await?,
-        presences: presence::snapshot(user_id, &members, &friend_set, presence::now_secs()),
+        presences,
         voice_states: state.voice.snapshot(&[guild.id]),
         emojis: emojis::list_for_guild(&state.db.pool, guild.id).await?,
         screening_pending: rcord_db::repos::screening::is_pending(
@@ -501,7 +505,12 @@ pub async fn member_activities(
         return Err(AppError::Forbidden);
     }
     require_member(&state, guild_id, target).await?;
-    let shown = presence::view(target, Viewer::Member, presence::now_secs());
+    let shown = crate::discretion::Discretion::load(&state.db.pool, caller.id)
+        .await?
+        .quiet_view(
+            target,
+            presence::view(target, Viewer::Member, presence::now_secs()),
+        );
     Ok(Json(MemberActivities {
         activities: shown.activities,
     }))

@@ -110,6 +110,7 @@ async fn spawn_server(label: &str, voice_token_secret: &str, policy: HttpPolicy)
         .await
         .expect("in-memory database");
     let mut state = AppState::new(db, config);
+    crate::common::admit_guild_members(&state.db.pool).await;
     let mut policy = policy;
     policy.trusted_proxies = policy
         .trusted_proxies

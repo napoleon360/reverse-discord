@@ -1,4 +1,4 @@
-use super::messages::{erase, hydrate, post, revise_from_app};
+use super::messages::{erase, hydrate_shared, post, revise_from_app};
 use super::moderation::require_participation;
 use super::roles::{channel_access, ChannelAccess};
 use super::{app_media, dms as dm_api, messages as message_api};
@@ -1206,7 +1206,7 @@ async fn message_command_target(
         command_of(state, guild_id, viewer, command_id, CommandType::Message).await?;
     let found = message_api::channel_message(state, &access.channel, target_id.as_u64()).await?;
     let mut shown = vec![found];
-    hydrate(state, &mut shown, viewer).await?;
+    hydrate_shared(state, &mut shown, viewer).await?;
     let message = shown.remove(0);
     let mut resolved = ResolvedData::default();
     if let Some(author) = users::find_by_id(&state.db.pool, message.author_id).await? {
@@ -1351,7 +1351,7 @@ async fn stored_clicked(
                 })
                 .ok_or(AppError::NotFound)?;
             let mut shown = vec![stored];
-            dm_api::hydrate(state, &mut shown, viewer).await?;
+            dm_api::hydrate_shared(state, &mut shown, viewer).await?;
             Ok(bot_message_of(shown.remove(0)))
         }
     }
@@ -1403,7 +1403,7 @@ async fn component_target(
     let mut shown = vec![message];
     let stored = shown[0].app.as_ref().is_some_and(|app| !app.ephemeral);
     if stored && matches!(place, Place::Guild(_)) {
-        hydrate(state, &mut shown, viewer).await?;
+        hydrate_shared(state, &mut shown, viewer).await?;
     }
     let message = shown.remove(0);
     Ok(Target {

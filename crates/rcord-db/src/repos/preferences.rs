@@ -97,7 +97,23 @@ fn map_ui(row: UiRow) -> UiPreferences {
         friend_online_alerts: true,
         missed_digest: true,
         streamer_mode: None,
+        message_requests_offer: false,
         updated_at: (updated_at > 0).then_some(updated_at),
+    }
+}
+
+fn stored_dm_privacy(level: &str, requests: bool) -> DmPrivacy {
+    match DmPrivacy::parse(level) {
+        Some(DmPrivacy::GuildMembers) if requests => DmPrivacy::Requests,
+        Some(level) => level,
+        None => DmPrivacy::default(),
+    }
+}
+
+fn dm_privacy_columns(level: DmPrivacy) -> (&'static str, bool) {
+    match level {
+        DmPrivacy::Requests => (DmPrivacy::GuildMembers.as_str(), true),
+        other => (other.as_str(), false),
     }
 }
 
@@ -105,15 +121,15 @@ pub async fn privacy(
     pool: &SqlitePool,
     user_id: UserId,
 ) -> sqlx::Result<(DmPrivacy, FriendRequestPrivacy)> {
-    let row = sqlx::query_as::<_, (String, String)>(
-        "SELECT dm_privacy, friend_request_privacy FROM user_ui_preferences WHERE user_id = ?",
+    let row = sqlx::query_as::<_, (String, String, i64)>(
+        "SELECT dm_privacy, friend_request_privacy, dm_requests FROM user_ui_preferences WHERE user_id = ?",
     )
     .bind(user_id.as_u64() as i64)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map_or_else(Default::default, |(dm, friend)| {
+    Ok(row.map_or_else(Default::default, |(dm, friend, requests)| {
         (
-            DmPrivacy::parse(&dm).unwrap_or_default(),
+            stored_dm_privacy(&dm, requests != 0),
             FriendRequestPrivacy::parse(&friend).unwrap_or_default(),
         )
     }))
@@ -158,16 +174,18 @@ pub async fn ui(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<UiPreference
             i64,
             i64,
             Option<String>,
+            i64,
+            i64,
         ),
     >(
         "SELECT avatar_motion, app_icon, typing_indicator, friend_online_alerts, missed_digest,
-                streamer_mode
+                streamer_mode, dm_requests, dm_requests_offer
          FROM user_ui_preferences WHERE user_id = ?",
     )
     .bind(user_id.as_u64() as i64)
     .fetch_optional(pool)
     .await?
-    .unwrap_or((None, None, None, 1, 1, None));
+    .unwrap_or((None, None, None, 1, 1, None, 1, 0));
     preferences.avatar_motion = looks.0.as_deref().and_then(AvatarMotion::parse);
     preferences.app_icon = looks.1.as_deref().and_then(AppIcon::parse);
     preferences.typing_indicator = looks.2.as_deref().and_then(TypingIndicator::parse);
@@ -177,6 +195,8 @@ pub async fn ui(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<UiPreference
         .5
         .as_deref()
         .and_then(|raw| serde_json::from_str::<StreamerMode>(raw).ok());
+    preferences.dm_privacy = stored_dm_privacy(preferences.dm_privacy.as_str(), looks.6 != 0);
+    preferences.message_requests_offer = looks.7 != 0;
     if !preferences.guild_folders.is_empty() {
         let joined: HashSet<GuildId> =
             sqlx::query_as::<_, (i64,)>("SELECT guild_id FROM guild_members WHERE user_id = ?")
@@ -240,14 +260,16 @@ pub async fn update(
     let id = user_id.as_u64() as i64;
     let mut tx = begin_immediate(pool).await?;
     if let Some(ui) = update.ui {
+        let (dm_privacy, dm_requests) = dm_privacy_columns(ui.dm_privacy);
         sqlx::query(
             "INSERT INTO user_ui_preferences
                  (user_id, theme, font_scale, ptt_enabled, ptt_key, ptt_release_ms, vad_threshold, accent_color,
                   dm_privacy, friend_request_privacy, dnd_allow_close_friends,
                   receive_system_announcements, onboarding_completed, data_saver_mode, guild_folders_json,
                   user_volumes_json, avatar_motion, app_icon, typing_indicator,
-                  friend_online_alerts, missed_digest, streamer_mode, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  friend_online_alerts, missed_digest, streamer_mode, dm_requests,
+                  dm_requests_offer, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (user_id) DO UPDATE SET
                  theme = excluded.theme,
                  font_scale = excluded.font_scale,
@@ -270,6 +292,8 @@ pub async fn update(
                  friend_online_alerts = excluded.friend_online_alerts,
                  missed_digest = excluded.missed_digest,
                  streamer_mode = excluded.streamer_mode,
+                 dm_requests = excluded.dm_requests,
+                 dm_requests_offer = excluded.dm_requests_offer,
                  updated_at = excluded.updated_at",
         )
         .bind(id)
@@ -280,7 +304,7 @@ pub async fn update(
         .bind(i64::from(ui.ptt_release_ms))
         .bind(ui.vad_threshold)
         .bind(ui.accent_color.map(i64::from))
-        .bind(ui.dm_privacy.as_str())
+        .bind(dm_privacy)
         .bind(ui.friend_request_privacy.as_str())
         .bind(i64::from(ui.dnd_allow_close_friends))
         .bind(i64::from(ui.receive_system_announcements))
@@ -297,6 +321,8 @@ pub async fn update(
             ui.streamer_mode
                 .and_then(|mode| serde_json::to_string(&mode).ok()),
         )
+        .bind(i64::from(dm_requests))
+        .bind(i64::from(ui.message_requests_offer))
         .bind(update.now)
         .execute(&mut *tx)
         .await?;

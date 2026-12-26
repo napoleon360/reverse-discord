@@ -93,6 +93,7 @@ async fn spawn_server(label: &str, configure: impl FnOnce(&mut AppState)) -> Tes
         .await
         .expect("in-memory database");
     let mut state = AppState::new(db, config);
+    crate::common::admit_guild_members(&state.db.pool).await;
     state.http = Arc::new(HttpPolicy::default());
     state.embeds = Arc::new(EmbedService::new(Network::pinned([(
         "links.example",

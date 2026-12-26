@@ -6,7 +6,7 @@ use rcord_proto::ids::{ChannelId, MessageId, SessionId, UserId};
 use rcord_proto::notices::{
     HealthReportSettings, LoginAlertState, SystemCard, HEALTH_REPORT_DEFAULT_INTERVAL_DAYS,
 };
-use rcord_proto::preferences::UiPreferences;
+use rcord_proto::preferences::{DmPrivacy, UiPreferences};
 use rcord_proto::system::SystemNoticeKind;
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -114,10 +114,10 @@ async fn migration_0034_spares_existing_accounts_the_tour_and_keeps_their_sync_s
     let directory = scratch("migration");
     let db = migrated_from_0033(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 70);
+    assert_eq!(crate::pool::latest_migration(), 71);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        70
+        71
     );
     let alice = preferences::ui(pool, ALICE).await.expect("alice");
     assert!(alice.onboarding_completed);
@@ -129,6 +129,8 @@ async fn migration_0034_spares_existing_accounts_the_tour_and_keeps_their_sync_s
     assert_eq!(
         UiPreferences {
             onboarding_completed: true,
+            dm_privacy: DmPrivacy::GuildMembers,
+            message_requests_offer: true,
             ..UiPreferences::default()
         },
         bob

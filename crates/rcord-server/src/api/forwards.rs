@@ -276,7 +276,7 @@ pub async fn targets(
     )?;
     let pool = &state.db.pool;
     let mut listed: Vec<ForwardTarget> = Vec::new();
-    for channel in dms::list_for_user(pool, user.id).await? {
+    for channel in dms::list_reachable_for_user(pool, user.id).await? {
         if channel.is_encrypted || channel.is_system_dm {
             continue;
         }

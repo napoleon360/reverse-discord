@@ -313,6 +313,8 @@ pub struct DataExport {
     pub close_friends: Vec<ExportedCloseFriend>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub online_alerts: Vec<ExportedCloseFriend>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored_users: Vec<ExportedCloseFriend>,
     #[serde(default)]
     pub gif_favorites: Vec<ExportedGifFavorite>,
     #[serde(default)]

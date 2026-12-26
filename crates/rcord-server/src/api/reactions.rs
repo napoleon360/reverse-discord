@@ -152,6 +152,7 @@ pub(super) async fn reactors(
     state: &AppState,
     board: Board,
     message_id: MessageId,
+    viewer: UserId,
     emoji: String,
     burst: bool,
 ) -> AppResult<Json<ReactionUsers>> {
@@ -159,6 +160,7 @@ pub(super) async fn reactors(
         &state.db.pool,
         board,
         message_id,
+        viewer,
         &emoji,
         burst,
         REACTION_USERS_MAX as i64,
@@ -331,6 +333,7 @@ async fn everyone(
                 &state.db.pool,
                 board,
                 message_id,
+                viewer,
                 &summary.emoji,
                 burst,
                 REACTION_USERS_MAX as i64,
@@ -431,7 +434,15 @@ pub async fn users(
     throttle_reactions(&state, user.id)?;
     let access = channel_access(&state, channel_id, user.id).await?;
     let message = channel_message(&state, &access.channel, message_id).await?;
-    reactors(&state, Board::Channel, message.id, emoji, query.burst).await
+    reactors(
+        &state,
+        Board::Channel,
+        message.id,
+        user.id,
+        emoji,
+        query.burst,
+    )
+    .await
 }
 
 pub(super) fn quota_view(

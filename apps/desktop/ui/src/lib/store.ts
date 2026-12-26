@@ -310,7 +310,7 @@ export type CallNotice = { dmId: Id; reason: CallEndReason };
 
 export type VoiceModerationRights = { mute: boolean; deafen: boolean; move: boolean };
 
-export type LocalSet = "ignored" | "soundboardMuted" | "videoBlocked";
+export type LocalSet = "soundboardMuted" | "videoBlocked";
 
 export type LocalSets = Record<LocalSet, Id[]>;
 
@@ -339,7 +339,7 @@ export type DmSearchState = {
   dmId: Id | null;
 };
 
-export type HomeView = "friends" | "saved";
+export type HomeView = "friends" | "saved" | "requests";
 
 export type ProfileCard = {
   userId: Id;
@@ -556,6 +556,8 @@ export type AppState = {
   bookmarkKeys: BookmarkKey[];
   closeFriends: Id[];
   onlineAlerts: Id[];
+  ignoredUsers: Id[];
+  messageRequests: api.MessageRequest[];
   reminders: api.Reminder[];
   remindersSeenAt: number;
   homeView: HomeView;
@@ -628,6 +630,8 @@ export const CODE_FAILURES: Readonly<Record<number, string>> = {
   40143: "L'IA de l'instance n'est pas configurée : les résumés sont indisponibles",
   40144: "Cette partie ne peut pas être analysée",
   40145: "File d'analyse pleine : réessayez dans quelques minutes",
+  40160: "Trois messages au plus avant que cette personne accepte la conversation ou réponde",
+  40161: "Acceptez d'abord cette demande de message, ou répondez-y",
   40056: "Nom réservé à rcord : choisissez-en un autre",
   40057: "Le Panneau Admin exige la double authentification",
   40058: "Confirmation par mot de passe ou code requise",
@@ -708,7 +712,7 @@ api.configure({
 });
 export const VOLUMES_KEY = "rcord.userVolumes";
 export const LOCAL_SETS_KEY = "rcord.localSets";
-const LOCAL_SET_NAMES: readonly LocalSet[] = ["ignored", "soundboardMuted", "videoBlocked"];
+const LOCAL_SET_NAMES: readonly LocalSet[] = ["soundboardMuted", "videoBlocked"];
 export const LOCAL_SET_MAX = 500;
 const CLIP_TAIL_MS = 400;
 export const STREAM_VOLUMES_KEY = "rcord.streamVolumes";
@@ -886,7 +890,7 @@ export function clampPercent(value: number): number {
 }
 
 function recallLocalSets(): LocalSets {
-  const sets: LocalSets = { ignored: [], soundboardMuted: [], videoBlocked: [] };
+  const sets: LocalSets = { soundboardMuted: [], videoBlocked: [] };
   try {
     const parsed: unknown = JSON.parse(recall(LOCAL_SETS_KEY) ?? "{}");
     const raw = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
@@ -904,6 +908,18 @@ function recallLocalSets(): LocalSets {
 
 export function inLocalSet(state: AppState, set: LocalSet, userId: Id): boolean {
   return state.localSets[set].includes(userId);
+}
+
+export function ignores(state: AppState, userId: Id): boolean {
+  return state.ignoredUsers.includes(userId);
+}
+
+export function openRequests(state: AppState): api.MessageRequest[] {
+  return state.messageRequests.filter(
+    ({ sender }) =>
+      !ignores(state, sender.id) &&
+      !state.relationships.some((entry) => entry.user.id === sender.id && entry.kind === "blocked"),
+  );
 }
 
 function recallVolumes(key: string = VOLUMES_KEY, ceiling: number = VOLUME_PERCENT_MAX): Record<Id, number> {
@@ -994,6 +1010,8 @@ function initialState(): AppState {
     bookmarkKeys: [],
     closeFriends: [],
     onlineAlerts: [],
+    ignoredUsers: [],
+    messageRequests: [],
     reminders: [],
     remindersSeenAt: 0,
     homeView: "friends",
@@ -1529,6 +1547,9 @@ export function messageExcerpt(
 ): string {
   if ("encrypted" in message && message.encrypted) {
     return "🔒 Message chiffré";
+  }
+  if (ignores(state, message.author_id)) {
+    return "Message masqué";
   }
   if ("spoiler" in message && message.spoiler === true) {
     return "Spoiler";
@@ -2610,7 +2631,7 @@ function indexReadStates(listed: ReadState[]): Record<Id, ReadMark> {
   return indexed;
 }
 
-async function loadReadStates(): Promise<void> {
+export async function loadReadStates(): Promise<void> {
   const listed = await api.listReadStates();
   const parsed: ReadState[] = [];
   for (const entry of entries(listed)) {
@@ -2771,7 +2792,7 @@ export function isCloseFriend(state: AppState, userId: Id): boolean {
 
 function notificationAlert(context: NotifyContext, authorId: Id): NotifyDecision {
   const state = get(app);
-  if (inLocalSet(state, "ignored", authorId)) {
+  if (ignores(state, authorId)) {
     return "silent";
   }
   return notificationDecision(
@@ -3436,6 +3457,7 @@ function applyReady(payload: Record<string, unknown>): void {
       bookmarkKeys,
       closeFriends,
       onlineAlerts,
+      ignoredUsers: readIds(payload.ignored_user_ids),
       reminders,
       remindersSeenAt,
       hiddenMutedGuilds: readIds(payload.hidden_muted_guilds),
@@ -3446,6 +3468,12 @@ function applyReady(payload: Record<string, unknown>): void {
     pendingPresence = null;
   }
   void import("./channelLive").then((live) => live.attachChannelLive());
+  if (get(app).messageRequests.length + entries(payload.message_request_ids).length > 0) {
+    void import("./messageRequests").then((kit) => kit.refreshRequests()).catch(() => undefined);
+  }
+  if (recall(LOCAL_SETS_KEY)?.includes('"ignored":["') === true) {
+    void import("./ignores").then((kit) => kit.adoptLocalIgnores()).catch(() => undefined);
+  }
   resendActivities();
   const settings = readSettings(payload.settings);
   if (settings === null) {
@@ -4703,6 +4731,7 @@ function applyDmMessage(payload: Record<string, unknown>): void {
   }
   const before = get(app);
   const mine = message.author_id === before.user?.id;
+  const quiet = !mine && ignores(before, message.author_id);
   const active = before.activeDmId === channel.id;
   const attentive =
     active && before.mode === "home" && !before.dmNewerAvailable && isAttentive("dm", channel.id);
@@ -4713,18 +4742,19 @@ function applyDmMessage(payload: Record<string, unknown>): void {
     const mark: ReadMark = {
       ...previous,
       guildId: null,
-      lastMessageId: latestId(previous.lastMessageId, message.id),
+      lastMessageId: quiet && !attentive ? previous.lastMessageId : latestId(previous.lastMessageId, message.id),
     };
     if (mine || attentive) {
       mark.lastReadId = latestId(mark.lastReadId, message.id);
       mark.unreadCount = 0;
-    } else if (fresh) {
+    } else if (fresh && !quiet) {
       mark.unreadCount += 1;
     }
     const startsUnread =
       active &&
       !mine &&
       !attentive &&
+      !quiet &&
       fresh &&
       state.dmUnreadMarkerId === null &&
       previous.unreadCount === 0;
@@ -4732,7 +4762,7 @@ function applyDmMessage(payload: Record<string, unknown>): void {
     const append = active && !known && !state.dmNewerAvailable;
     return {
       ...state,
-      dms: [channel, ...state.dms.filter((existing) => existing.id !== channel.id)],
+      dms: quiet ? state.dms : [channel, ...state.dms.filter((existing) => existing.id !== channel.id)],
       dmMessages: append ? [...state.dmMessages, message] : state.dmMessages,
       dmUnreadMarkerId: startsUnread
         ? (previous.lastMessageId ?? "0")
@@ -4887,12 +4917,13 @@ function applyMessageCreate(payload: Record<string, unknown>): void {
   const previous = before.readStates[channelId] ?? emptyMark(guildId);
   const fresh =
     previous.lastMessageId === null || compareIds(message.id, previous.lastMessageId) > 0;
-  const mentioned = mine ? false : mentionsViewer(before, message, guildId);
+  const quiet = !mine && ignores(before, message.author_id);
+  const mentioned = mine || quiet ? false : mentionsViewer(before, message, guildId);
   app.update((state) => {
     const mark: ReadMark = {
       ...previous,
       guildId: previous.guildId ?? guildId,
-      lastMessageId: latestId(previous.lastMessageId, message.id),
+      lastMessageId: quiet && !attentive ? previous.lastMessageId : latestId(previous.lastMessageId, message.id),
     };
     if (mine || attentive) {
       mark.lastReadId = latestId(mark.lastReadId, message.id);
@@ -4904,6 +4935,7 @@ function applyMessageCreate(payload: Record<string, unknown>): void {
       active &&
       !mine &&
       !attentive &&
+      !quiet &&
       fresh &&
       state.unreadMarkerId === null &&
       !isUnread(previous);
@@ -5633,6 +5665,10 @@ function applyDispatch(event: string, data: unknown): void {
   } else if (event === "CLOSE_FRIENDS_UPDATE") {
     const closeFriends = readCloseFriends(payload.close_friends);
     app.update((state) => ({ ...state, closeFriends }));
+  } else if (event === "USER_IGNORES_UPDATE") {
+    adoptIgnores(payload.ignored_user_ids);
+  } else if (event === "MESSAGE_REQUEST_UPDATE") {
+    void import("./messageRequests").then((kit) => kit.followRequest(payload)).catch(() => undefined);
   } else if (event === "ONLINE_ALERTS_UPDATE") {
     const onlineAlerts = readCloseFriends(payload.online_alerts);
     app.update((state) => ({ ...state, onlineAlerts }));
@@ -7117,6 +7153,10 @@ export function closeSearch(): void {
 }
 
 export async function openDm(channel: DmChannel): Promise<void> {
+  if (get(app).messageRequests.some((entry) => entry.dm_id === channel.id)) {
+    app.update((state) => ({ ...state, mode: "home", homeView: "requests", profileCard: null, ...emptyDmConversation(null) }));
+    return;
+  }
   app.update((state) => {
     const known = state.dms.some((existing) => existing.id === channel.id);
     const mark = state.readStates[channel.id];
@@ -7286,6 +7326,22 @@ export function testNotificationSound(): Promise<boolean> {
 
 function readIds(value: unknown): Id[] {
   return Array.from(new Set(entries(value).filter(api.isId)));
+}
+
+export function adoptIgnores(value: unknown): void {
+  const ignoredUsers = readIds(value);
+  app.update((state) => {
+    const rich = { ...state.rich };
+    for (const id of ignoredUsers) {
+      if (rich[id] !== undefined) {
+        rich[id] = { ...rich[id], activities: [] };
+      }
+    }
+    return { ...state, ignoredUsers, rich };
+  });
+  scheduleReadStateRefresh();
+  void loadSocial().catch(() => undefined);
+  void import("./messageRequests").then((kit) => kit.refreshRequests()).catch(() => undefined);
 }
 
 export function readCloseFriends(value: unknown): Id[] {

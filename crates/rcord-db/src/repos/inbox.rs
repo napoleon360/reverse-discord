@@ -44,11 +44,14 @@ const CHANNEL_FIELDS: &str = "m.id, m.channel_id, m.author_id, m.content, m.edit
 const CHANNEL_LIVE: &str =
     "m.deleted = 0 AND m.thread_id IS NULL AND m.author_id <> ?1 AND m.id < ?2
      AND (?4 IS NULL OR c.guild_id = ?4)
-     AND EXISTS (SELECT 1 FROM guild_members g WHERE g.guild_id = c.guild_id AND g.user_id = ?1)";
+     AND EXISTS (SELECT 1 FROM guild_members g WHERE g.guild_id = c.guild_id AND g.user_id = ?1)
+     AND NOT EXISTS (SELECT 1 FROM user_ignores ig WHERE ig.user_id = ?1 AND ig.target_user_id = m.author_id)";
 const DM_FIELDS: &str = "m.id, m.dm_id, m.author_id, m.content, m.edited, m.reply_to_id, m.pinned,
      m.mention_everyone, m.embeds_suppressed, m.silent, m.expires_at";
 const DM_LIVE: &str = "m.deleted = 0 AND m.author_id <> ?1 AND m.id < ?2
-     AND EXISTS (SELECT 1 FROM dm_recipients r WHERE r.dm_id = m.dm_id AND r.user_id = ?1)";
+     AND EXISTS (SELECT 1 FROM dm_recipients r
+                 WHERE r.dm_id = m.dm_id AND r.user_id = ?1 AND r.request_status IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM user_ignores ig WHERE ig.user_id = ?1 AND ig.target_user_id = m.author_id)";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChannelMention {

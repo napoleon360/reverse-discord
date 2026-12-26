@@ -78,7 +78,7 @@ export type ThreadInfo = {
   created_at: number;
 };
 
-export type DmPrivacy = "everyone" | "guild_members" | "friends_only";
+export type DmPrivacy = "everyone" | "requests" | "guild_members" | "friends_only";
 
 export type FriendRequestPrivacy = "everyone" | "guild_members" | "none";
 
@@ -871,6 +871,7 @@ export type UiSettings = {
   vad_threshold: number;
   accent_color?: number | null;
   dm_privacy?: DmPrivacy;
+  message_requests_offer?: boolean;
   friend_request_privacy?: FriendRequestPrivacy;
   dnd_allow_close_friends?: boolean;
   receive_system_announcements?: boolean;
@@ -1525,6 +1526,19 @@ export function listRelationships(): Promise<Relationship[]> {
 
 export function listDms(): Promise<DmChannel[]> {
   return request<DmChannel[]>("GET", "/dms");
+}
+
+export type MessageRequest = {
+  dm_id: Id;
+  sender: User;
+  is_encrypted: boolean;
+  message_count: number;
+  last_message_id: Id;
+  excerpt: string;
+};
+
+export function changeIgnore(userId: Id, on: boolean): Promise<unknown> {
+  return request<unknown>(on ? "PUT" : "DELETE", `/users/@me/ignores/${idSegment(userId)}`);
 }
 
 export function getDm(dmId: Id): Promise<unknown> {

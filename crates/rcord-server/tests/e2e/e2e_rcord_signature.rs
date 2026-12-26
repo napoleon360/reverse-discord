@@ -94,6 +94,7 @@ async fn spawn_server(label: &str) -> TestServer {
         .await
         .expect("in-memory database");
     let mut state = AppState::new(db, config);
+    crate::common::admit_guild_members(&state.db.pool).await;
     state.http = Arc::new(HttpPolicy::default());
     *state.ids.lock().await = SnowflakeGenerator::new(worker);
     let app = rcord_server::app::router(state.clone());

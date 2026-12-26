@@ -356,3 +356,11 @@ Les commandes proposées dans un MP se relisent avec `GET /dms/{id}/commands` ; 
 - Le client compare l’identifiant du mod, l’identifiant du manifeste et les empreintes avec ses mods installés, désactive ce qui correspond (thème éteint, pack désactivé, plugin en quarantaine définitive), le marque « Révoqué » et affiche une notification qui cite le motif. Les empreintes restent sur l’appareil (2 000 au plus) pour refuser le réimport du même fichier.
 - Un appareil hors ligne au moment de la révocation la rattrape à sa connexion suivante : `READY` déclenche `POST /marketplace/sync`, une fois par minute au plus, quand l’appareil fait tourner un mod (plugin démarré, pack de sons lié, thème installé depuis le Marketplace) ou ouvre l’écran de modding.
 - Jamais envoyé aux robots, quels que soient leurs intents.
+
+## Ignorer une personne et demandes de messages (J63a)
+
+- `READY` porte `ignored_user_ids` (les personnes ignorées par l’appelant) et `message_request_ids` (les conversations en attente ou ignorées de l’appelant). Une liste vide est absente, et les deux le sont toujours pour un robot.
+- `USER_IGNORES_UPDATE` (`{ ignored_user_ids }`, la liste complète) part vers les seules connexions de la personne qui ignore, après chaque changement.
+- `MESSAGE_REQUEST_UPDATE` (`{ dm_ids, status, request? }`) part vers les seules connexions de la personne qui reçoit. `status` vaut `pending`, `accepted` ou `ignored` ; `request` (même forme que `GET /users/@me/message-requests`) accompagne une demande qui a au moins un message. L’événement part aussi à l’ouverture de la conversation, sans `request`.
+- Les événements sont filtrés par connexion, dans `crates/rcord-server/src/discretion.rs`, avant l’enregistrement pour `RESUME` : la personne qui ignore ne reçoit plus la frappe, les réactions, les invitations vocales ni les alertes de connexion de la personne ignorée ; ses présences arrivent sans activité, et un appel lancé par elle arrive par `CALL_UPDATE`, sans sonnerie ; la personne qui reçoit une demande ne reçoit aucun événement de la conversation en attente, hors `MESSAGE_REQUEST_UPDATE`.
+- L’auteur d’une demande et une personne ignorée reçoivent les mêmes événements qu’avant J63a. Aucun de ces deux événements n’est envoyé aux robots, quels que soient leurs intents.

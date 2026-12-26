@@ -1,3 +1,4 @@
+use super::ignores::heard;
 use super::messages::{map_message, MessageRow, MESSAGE_COLUMNS};
 use super::users::{map_user, UserRow};
 use super::{begin_immediate, id_list};
@@ -337,11 +338,36 @@ pub async fn set_guild_burst_limit(
     Ok(changed > 0)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lens {
+    Everyone,
+    Personal,
+}
+
+impl Lens {
+    fn condition(self, viewer: &str, author: &str) -> String {
+        match self {
+            Self::Everyone => "1 = 1".to_string(),
+            Self::Personal => heard(viewer, author),
+        }
+    }
+}
+
 pub async fn summaries(
     pool: &SqlitePool,
     board: Board,
     message_ids: &[MessageId],
     viewer: UserId,
+) -> sqlx::Result<HashMap<MessageId, Vec<ReactionSummary>>> {
+    summaries_through(pool, board, message_ids, viewer, Lens::Personal).await
+}
+
+async fn summaries_through(
+    pool: &SqlitePool,
+    board: Board,
+    message_ids: &[MessageId],
+    viewer: UserId,
+    lens: Lens,
 ) -> sqlx::Result<HashMap<MessageId, Vec<ReactionSummary>>> {
     let mut grouped: HashMap<MessageId, Vec<ReactionSummary>> = HashMap::new();
     if message_ids.is_empty() {
@@ -352,9 +378,10 @@ pub async fn summaries(
         "SELECT r.message_id, r.emoji, SUM(r.burst = 0), SUM(r.burst = 1),
                 MAX(r.user_id = ?1 AND r.burst = 0), MAX(r.user_id = ?1 AND r.burst = 1)
          FROM {table} r
-         WHERE r.message_id IN (SELECT value FROM json_each(?2))
+         WHERE r.message_id IN (SELECT value FROM json_each(?2)) AND {visible}
          GROUP BY r.message_id, r.emoji
-         ORDER BY r.message_id, MIN(r.rowid)"
+         ORDER BY r.message_id, MIN(r.rowid)",
+        visible = lens.condition("?1", "r.user_id"),
     ))
     .bind(viewer.as_u64() as i64)
     .bind(id_list(message_ids))
@@ -384,8 +411,25 @@ pub async fn attach(
     messages: &mut [Message],
     viewer: UserId,
 ) -> sqlx::Result<()> {
+    attach_through(pool, messages, viewer, Lens::Personal).await
+}
+
+pub async fn attach_shared(
+    pool: &SqlitePool,
+    messages: &mut [Message],
+    viewer: UserId,
+) -> sqlx::Result<()> {
+    attach_through(pool, messages, viewer, Lens::Everyone).await
+}
+
+async fn attach_through(
+    pool: &SqlitePool,
+    messages: &mut [Message],
+    viewer: UserId,
+    lens: Lens,
+) -> sqlx::Result<()> {
     let ids: Vec<MessageId> = messages.iter().map(|message| message.id).collect();
-    let mut grouped = summaries(pool, Board::Channel, &ids, viewer).await?;
+    let mut grouped = summaries_through(pool, Board::Channel, &ids, viewer, lens).await?;
     for message in messages {
         message.reactions = grouped.remove(&message.id).unwrap_or_default();
     }
@@ -397,8 +441,25 @@ pub async fn attach_dm(
     messages: &mut [DmMessage],
     viewer: UserId,
 ) -> sqlx::Result<()> {
+    attach_dm_through(pool, messages, viewer, Lens::Personal).await
+}
+
+pub async fn attach_dm_shared(
+    pool: &SqlitePool,
+    messages: &mut [DmMessage],
+    viewer: UserId,
+) -> sqlx::Result<()> {
+    attach_dm_through(pool, messages, viewer, Lens::Everyone).await
+}
+
+async fn attach_dm_through(
+    pool: &SqlitePool,
+    messages: &mut [DmMessage],
+    viewer: UserId,
+    lens: Lens,
+) -> sqlx::Result<()> {
     let ids: Vec<MessageId> = messages.iter().map(|message| message.id).collect();
-    let mut grouped = summaries(pool, Board::Dm, &ids, viewer).await?;
+    let mut grouped = summaries_through(pool, Board::Dm, &ids, viewer, lens).await?;
     for message in messages {
         message.reactions = grouped.remove(&message.id).unwrap_or_default();
     }
@@ -409,30 +470,36 @@ pub async fn users(
     pool: &SqlitePool,
     board: Board,
     message_id: MessageId,
+    viewer: UserId,
     emoji: &str,
     burst: bool,
     limit: i64,
 ) -> sqlx::Result<(u32, Vec<User>)> {
     let table = board.reactions();
     let (count,) = sqlx::query_as::<_, (i64,)>(&format!(
-        "SELECT COUNT(*) FROM {table} WHERE message_id = ? AND emoji = ? AND burst = ?"
+        "SELECT COUNT(*) FROM {table} r
+         WHERE r.message_id = ? AND r.emoji = ? AND r.burst = ? AND {}",
+        heard("?", "r.user_id")
     ))
     .bind(message_id.as_u64() as i64)
     .bind(emoji)
     .bind(burst)
+    .bind(viewer.as_u64() as i64)
     .fetch_one(pool)
     .await?;
     let rows = sqlx::query_as::<_, UserRow>(&format!(
         "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot + 2 * u.is_official, u.is_system
          FROM {table} r
          JOIN users u ON u.id = r.user_id
-         WHERE r.message_id = ? AND r.emoji = ? AND r.burst = ?
+         WHERE r.message_id = ? AND r.emoji = ? AND r.burst = ? AND {}
          ORDER BY r.rowid
-         LIMIT ?"
+         LIMIT ?",
+        heard("?", "r.user_id")
     ))
     .bind(message_id.as_u64() as i64)
     .bind(emoji)
     .bind(burst)
+    .bind(viewer.as_u64() as i64)
     .bind(limit)
     .fetch_all(pool)
     .await?;

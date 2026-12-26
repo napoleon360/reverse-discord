@@ -124,6 +124,7 @@ async fn write_all(
         notes,
         close_friends,
         online_alerts,
+        ignored_users,
         gif_favorites,
         reminders,
         keybinds,
@@ -169,6 +170,9 @@ async fn write_all(
     out.field("close_friends", &close_friends)?;
     if !online_alerts.is_empty() {
         out.field("online_alerts", &online_alerts)?;
+    }
+    if !ignored_users.is_empty() {
+        out.field("ignored_users", &ignored_users)?;
     }
     out.field("gif_favorites", &gif_favorites)?;
     out.field("reminders", &reminders)?;

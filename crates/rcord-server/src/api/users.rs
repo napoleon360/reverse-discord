@@ -1,4 +1,5 @@
 use crate::auth::{AuthUser, Caller};
+use crate::discretion::Discretion;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence::{self, Viewer};
@@ -174,8 +175,12 @@ pub async fn get(
         } else {
             Viewer::Member
         };
-        Some(presence::view(target, relation, presence::now_secs()))
-            .filter(|view| *view != rcord_proto::presence::PresenceView::offline())
+        let discretion = Discretion::load(pool, viewer.id).await?;
+        Some(discretion.quiet_view(
+            target,
+            presence::view(target, relation, presence::now_secs()),
+        ))
+        .filter(|view| *view != rcord_proto::presence::PresenceView::offline())
     } else {
         None
     };

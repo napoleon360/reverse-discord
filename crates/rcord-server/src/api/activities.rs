@@ -11,7 +11,7 @@ use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
-use rcord_db::repos::{activity_results, dms, friends, roles, users};
+use rcord_db::repos::{activity_results, dms, friends, message_requests, roles, users};
 use rcord_proto::activity::GameError;
 use rcord_proto::activity::{
     activity_link, game_result_link, native_catalog, ActiveActivities, ActivityCard,
@@ -128,6 +128,7 @@ async fn dm_standing(state: &AppState, dm_id: u64, user_id: UserId) -> AppResult
         return Err(AppError::BadRequest(SECRET_HAS_NO_ACTIVITY.into()));
     }
     super::dms::refuse_blocked(state, &channel, user_id).await?;
+    super::message_requests::refuse_held(state, channel.id, user_id).await?;
     let audience = dms::recipient_ids(&state.db.pool, channel.id).await?;
     Ok(Standing {
         place: Place {
@@ -165,9 +166,14 @@ pub(crate) async fn sees(
             .ok()
             .flatten()
             .is_some_and(|granted| granted.contains(Permissions::VIEW_CHANNEL)),
-        None => dms::is_recipient(pool, channel_id, user_id)
-            .await
-            .unwrap_or(false),
+        None => {
+            dms::is_recipient(pool, channel_id, user_id)
+                .await
+                .unwrap_or(false)
+                && !message_requests::is_held(pool, user_id, channel_id)
+                    .await
+                    .unwrap_or(true)
+        }
     }
 }
 

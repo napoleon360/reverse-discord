@@ -124,10 +124,10 @@ async fn migration_0061_rebuilds_both_reaction_tables_and_keeps_rows_and_order()
         .await
         .expect("migration 0061 on a 0060 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 70);
+    assert_eq!(crate::pool::latest_migration(), 71);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        70
+        71
     );
     assert_eq!(
         count(
@@ -160,7 +160,7 @@ async fn migration_0061_rebuilds_both_reaction_tables_and_keeps_rows_and_order()
     assert_eq!(kept[0].count_details.burst, 0);
     assert!(kept[1].me);
     assert!(!kept[1].me_burst);
-    let (total, users) = reactions::users(pool, Board::Channel, FIRST, "🔥", false, 10)
+    let (total, users) = reactions::users(pool, Board::Channel, FIRST, ALICE, "🔥", false, 10)
         .await
         .expect("reactors");
     assert_eq!(total, 2);
@@ -180,7 +180,7 @@ async fn migration_0061_rebuilds_both_reaction_tables_and_keeps_rows_and_order()
     assert!(
         backups
             .iter()
-            .any(|name| name.starts_with("pre-migration-0060-to-0070-")),
+            .any(|name| name.starts_with("pre-migration-0060-to-0071-")),
         "{backups:?}"
     );
     for refused in [
@@ -257,12 +257,13 @@ async fn a_normal_and_a_super_reaction_of_one_emoji_coexist_and_count_apart() {
         .expect("summaries");
     assert!(seen_by_carol[&FIRST][0].me);
     assert!(!seen_by_carol[&FIRST][0].me_burst);
-    let (burst_total, burst_users) = reactions::users(pool, Board::Channel, FIRST, "🔥", true, 10)
-        .await
-        .expect("super reactors");
+    let (burst_total, burst_users) =
+        reactions::users(pool, Board::Channel, FIRST, ALICE, "🔥", true, 10)
+            .await
+            .expect("super reactors");
     assert_eq!(burst_total, 1);
     assert_eq!(burst_users[0].id, BOB);
-    let (normal_total, _) = reactions::users(pool, Board::Channel, FIRST, "🔥", false, 10)
+    let (normal_total, _) = reactions::users(pool, Board::Channel, FIRST, ALICE, "🔥", false, 10)
         .await
         .expect("reactors");
     assert_eq!(normal_total, 2);

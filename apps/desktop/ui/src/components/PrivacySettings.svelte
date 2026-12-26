@@ -11,6 +11,11 @@
       help: "N'importe quel compte de l'instance peut ouvrir une conversation avec vous.",
     },
     {
+      value: "requests",
+      label: "Demandes de messages pour les non-amis (recommandé)",
+      help: "Un membre de vos serveurs qui n'est pas votre ami attend votre accord dans « Demandes de messages », sans le savoir.",
+    },
+    {
       value: "guild_members",
       label: "Membres de mes serveurs et amis",
       help: "Vos amis et les personnes qui partagent un serveur avec vous.",
@@ -39,7 +44,7 @@
     },
   ];
 
-  const dmPrivacy = $derived<DmPrivacy>($app.settings.ui.dm_privacy ?? "guild_members");
+  const dmPrivacy = $derived<DmPrivacy>($app.settings.ui.dm_privacy ?? "requests");
   const friendPrivacy = $derived<FriendRequestPrivacy>(
     $app.settings.ui.friend_request_privacy ?? "everyone",
   );

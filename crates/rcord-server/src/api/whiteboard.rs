@@ -70,6 +70,7 @@ async fn dm_place(state: &AppState, dm_id: u64, user_id: UserId) -> AppResult<Pl
         return Err(AppError::BadRequest(SECRET_HAS_NO_BOARD.into()));
     }
     super::dms::refuse_blocked(state, &channel, user_id).await?;
+    super::message_requests::refuse_held(state, channel.id, user_id).await?;
     let watching = state
         .activities
         .spectating(WHITEBOARD_ACTIVITY, channel.id, user_id);

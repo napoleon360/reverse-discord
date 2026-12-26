@@ -733,7 +733,7 @@ async fn privacy_settings_gate_new_conversations_and_friend_requests() {
     let dave = server.register("dave").await;
     server.guild(&alice, "Commun", &[&bob]).await;
     let (mut alice_ws, ready) = connect_as(&server, &alice).await;
-    assert_eq!(ready["settings"]["ui"]["dm_privacy"], "guild_members");
+    assert_eq!(ready["settings"]["ui"]["dm_privacy"], "requests");
     assert_eq!(
         ready["settings"]["ui"]["friend_request_privacy"],
         "everyone"

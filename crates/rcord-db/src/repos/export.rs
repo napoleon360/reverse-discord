@@ -421,6 +421,7 @@ pub async fn head(
         notes: notes::exported(pool, user_id).await?,
         close_friends: close_friends::exported(pool, user_id).await?,
         online_alerts: super::online_alerts::exported(pool, user_id).await?,
+        ignored_users: super::ignores::exported(pool, user_id).await?,
         gif_favorites: super::chat::gif_favorites(pool, user_id)
             .await?
             .into_iter()

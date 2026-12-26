@@ -26,6 +26,7 @@ pub mod gateway;
 pub mod hardening;
 pub mod identity;
 pub mod ids;
+pub mod ignores;
 pub mod inbox;
 pub mod instance_ai;
 pub mod interaction;

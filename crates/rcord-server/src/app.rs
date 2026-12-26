@@ -328,6 +328,8 @@ fn api_routes() -> Router<AppState> {
         .merge(api::friends::routes())
         .merge(api::close_friends::routes())
         .merge(api::online_alerts::routes())
+        .merge(api::ignores::routes())
+        .merge(api::message_requests::routes())
         .merge(api::summaries::routes())
         .merge(api::chess_review::routes())
         .merge(api::chess_exercises::routes())

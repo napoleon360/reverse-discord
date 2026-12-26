@@ -243,6 +243,10 @@ pub struct ReadyEvent {
     pub hidden_muted_guilds: Vec<GuildId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub screening_pending: Vec<GuildId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored_user_ids: Vec<UserId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub message_request_ids: Vec<ChannelId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -137,6 +137,7 @@ class LiveSdk03Test(unittest.IsolatedAsyncioTestCase):
         await server.ok("PUT", f"/guilds/{gid}/members/{haut.id}/roles/{founders_role_id}", owner.auth, {})
         await server.ok("PUT", f"/friends/{bot_id}/block", carol.auth, {})
         await server.ok("PATCH", "/users/@me/settings", dave.auth, {"ui": {"dm_privacy": "friends_only"}})
+        await server.ok("PATCH", "/users/@me/settings", alice.auth, {"ui": {"dm_privacy": "guild_members"}})
         skew = [0.0]
         voice_sockets: list[WebSocket] = []
 

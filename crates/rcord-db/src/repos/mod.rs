@@ -34,6 +34,7 @@ pub mod full_profile;
 pub mod gif_library;
 pub mod guild_events;
 pub mod guilds;
+pub mod ignores;
 pub mod inbox;
 pub mod instance;
 pub mod invites;
@@ -43,6 +44,7 @@ pub mod lockouts;
 pub mod marketplace;
 pub mod mentions;
 pub mod message_apps;
+pub mod message_requests;
 pub mod messages;
 pub mod moderation;
 pub mod notes;
@@ -187,6 +189,8 @@ mod j59b_tests;
 mod j59hsc_tests;
 #[cfg(test)]
 mod j61a_tests;
+#[cfg(test)]
+mod j63a_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

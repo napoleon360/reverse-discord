@@ -31,10 +31,10 @@ import { normalizePrefs, toggleUserNormalized } from "./voiceExtras";
 import { displayName } from "./format";
 import { developerIdentifier, displayNow } from "./displayPrefs";
 import type { IdentifierTarget } from "./displayPrefs";
-import { VOLUME_PERCENT_MAX, app, channelMentions, channelUnread, editableContent, findUser, guildBadge, guildPermissions, inLocalSet, isCloseFriend, joinDmCall, leaveGuild, markChannelRead, moderateVoice, notificationSetting, openOverwriteEditor, openProfile, openReport, run, savedKey, scopeMuted, selectChannel, selectGuild, setReplyTarget, timeoutEnd, toggleReaction, updateSettings } from "./store";
+import { VOLUME_PERCENT_MAX, app, channelMentions, channelUnread, editableContent, findUser, guildBadge, guildPermissions, ignores, inLocalSet, isCloseFriend, joinDmCall, leaveGuild, markChannelRead, moderateVoice, notificationSetting, openOverwriteEditor, openProfile, openReport, run, savedKey, scopeMuted, selectChannel, selectGuild, setReplyTarget, timeoutEnd, toggleReaction, updateSettings } from "./store";
 import { removeMessage, togglePin } from "./messageActions";
 import { attempt, inheritedNotificationLevel, muteNotifications, setMemberRole } from "./lateActions";
-import { blockFriend, delegableRoles, markConversationRead, mayRename, memberModerationRights, openDirectMessage, refreshGuilds, removeChannel, removeDirectMessage, removeFriend, setCloseFriend, setLocalSet, setNotificationLevel, setSuppressEveryone, setDmReplyTarget, setUserVolume, toggleDmPin, toggleWhisper, toggleDmReaction, unmuteNotifications, voiceModerationRights } from "./sharedActions";
+import { blockFriend, delegableRoles, markConversationRead, mayRename, memberModerationRights, openDirectMessage, refreshGuilds, removeChannel, removeDirectMessage, removeFriend, setCloseFriend, setIgnored, setLocalSet, setNotificationLevel, setSuppressEveryone, setDmReplyTarget, setUserVolume, toggleDmPin, toggleWhisper, toggleDmReaction, unmuteNotifications, voiceModerationRights } from "./sharedActions";
 import { secretDm } from "./dmActions";
 import { banMember, kickMember, timeoutMember } from "./moderation";
 import type { AppState } from "./store";
@@ -170,6 +170,22 @@ function nameOf(userId: Id): string {
 
 function blocks(userId: Id): boolean {
   return get(app).relationships.some((entry) => entry.user.id === userId && entry.kind === "blocked");
+}
+
+function ignoreItem(userId: Id): MenuItem {
+  return {
+    kind: "check",
+    id: "ignore",
+    label: "Ignorer",
+    hint: "Masque ses messages, mentions et alertes, sans l'avertir. « Bloquer » l'empêche aussi de vous écrire.",
+    checked: ignores(get(app), userId),
+    run: (checked) =>
+      void setIgnored(userId, checked).then((done) => {
+        if (done) {
+          confirmed(checked ? "Membre ignoré" : "Membre de nouveau visible", nameOf(userId));
+        }
+      }),
+  };
 }
 
 function blockItem(userId: Id): MenuItem {
@@ -391,7 +407,7 @@ function memberItems(userId: Id): MenuItem[] {
         run: (checked) => void import("./onlineAlerts").then((alerts) => alerts.setOnlineAlert(userId, checked)),
       });
     }
-    items.push(separator("block"), blockItem(userId));
+    items.push(separator("block"), ignoreItem(userId), blockItem(userId));
   } else if (inGuild) {
     items.push(
       action("nickname", "Changer le pseudo", "pencil", () =>
@@ -1264,20 +1280,7 @@ function voiceMemberItems(userId: Id, channelId: Id): MenuItem[] {
         ),
       );
     }
-    items.push(
-      {
-        kind: "check",
-        id: "ignore",
-        label: "Ignorer",
-        hint: "Masque ses messages et ses mentions, sans le bloquer",
-        checked: inLocalSet(state, "ignored", userId),
-        run: (checked) => {
-          setLocalSet("ignored", userId, checked);
-          confirmed(checked ? "Membre ignoré" : "Membre de nouveau visible", nameOf(userId));
-        },
-      },
-      blockItem(userId),
-    );
+    items.push(ignoreItem(userId), blockItem(userId));
   }
   if (inGuild && guildId !== null && presence !== undefined) {
     const rights = voiceModerationRights(state, userId);
@@ -1419,7 +1422,7 @@ function dmItems(dmId: Id): MenuItem[] {
   if (partner !== null) {
     items.push(action("dm-close", "Fermer la MP", "close", () => void closeDm(dmId)));
     if (!official) {
-      items.push(blockItem(partner.id));
+      items.push(ignoreItem(partner.id), blockItem(partner.id));
     }
   } else if (channel.is_group) {
     items.push(

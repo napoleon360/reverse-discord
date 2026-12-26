@@ -2,7 +2,7 @@ use super::mention_scan::{self, Spot, SpotKind};
 use crate::error::AppResult;
 use crate::gateway::presence;
 use crate::state::AppState;
-use rcord_db::repos::{mentions, roles};
+use rcord_db::repos::{ignores, mentions, roles};
 use rcord_proto::ids::{RoleId, UserId};
 use rcord_proto::rest::{Channel, Role, User};
 use rcord_proto::social::DmChannel;
@@ -367,6 +367,8 @@ pub(super) async fn notified(
     targets.sort_unstable();
     targets.dedup();
     targets.retain(|target| *target != author_id);
+    let deaf = ignores::deaf_among(pool, &targets, author_id).await?;
+    targets.retain(|target| !deaf.contains(target));
     Ok(roles::channel_viewers(pool, channel.guild_id, channel.id, &targets).await?)
 }
 

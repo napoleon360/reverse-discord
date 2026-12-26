@@ -95,6 +95,7 @@ async fn spawn_with(prepare: impl FnOnce(&mut AppState)) -> TestServer {
         .expect("in-memory database");
     let pool = db.pool.clone();
     let mut state = AppState::new(db, config);
+    crate::common::admit_guild_members(&state.db.pool).await;
     state.totp_vault = std::sync::Arc::new(rcord_server::auth::vault::TotpVault::from_sources(&[
         TOTP_KEY,
     ]));

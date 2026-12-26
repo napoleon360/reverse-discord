@@ -126,6 +126,7 @@ async fn spawn_server(name: &str, voice_control_addr: Option<SocketAddr>) -> Tes
         .await
         .expect("in-memory database");
     let state = AppState::new(db, config);
+    crate::common::admit_guild_members(&state.db.pool).await;
     *state.ids.lock().await = SnowflakeGenerator::new(worker);
     let app = rcord_server::app::router(state.clone());
     let listener = TcpListener::bind("127.0.0.1:0")

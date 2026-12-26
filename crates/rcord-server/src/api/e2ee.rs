@@ -250,7 +250,9 @@ pub async fn open_secret(
         return Err(missing_key());
     }
     let new_id = state.next_id().await;
-    let (dm_id, _) = dms::open_secret(&state.db.pool, new_id, user.id, body.recipient_id).await?;
+    let (dm_id, created) =
+        dms::open_secret(&state.db.pool, new_id, user.id, body.recipient_id).await?;
+    super::message_requests::opened(&state, user.id, dm_id, created).await?;
     let channel = dms::get(&state.db.pool, dm_id)
         .await?
         .ok_or(AppError::NotFound)?;

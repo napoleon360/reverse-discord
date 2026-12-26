@@ -101,6 +101,7 @@ pub(crate) async fn spawn_server(engines: Option<BotService>) -> TestServer {
         .await
         .expect("in-memory database");
     let mut state = AppState::new(db, config);
+    crate::common::admit_guild_members(&state.db.pool).await;
     if let Some(engines) = engines {
         state.engines = Arc::new(engines);
         state.activities.set_engines(state.engines.engines());

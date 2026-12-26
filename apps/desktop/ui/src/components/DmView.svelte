@@ -7,7 +7,7 @@
   import { officialBot, officialOnline } from "../lib/officialBot";
   import { openFullProfile } from "../lib/profileModal";
   import { presenceLine } from "../lib/richPresence";
-  import { app, isCloseFriend, scopeMuted, selectDm, showFriends } from "../lib/store";
+  import { app, isCloseFriend, openRequests, scopeMuted, selectDm, showFriends } from "../lib/store";
   import { acceptFriendRequest, blockFriend, openDirectMessage, removeFriend, showSaved, toggleCloseFriend } from "../lib/sharedActions";
   import { createGroupDm, dmUnreadCount, sendFriendRequest } from "../lib/dmActions";
   import { inactiveGroupsOpen } from "../lib/panels";
@@ -31,7 +31,7 @@
     { id: "online", label: "En ligne" },
     { id: "all", label: "Tous" },
     { id: "pending", label: "En attente" },
-    { id: "blocked", label: "Bloqués" },
+    { id: "blocked", label: "Ignorés et bloqués" },
     { id: "add", label: "Ajouter un ami" },
   ];
   const PRESENCE_LABELS: Record<PresenceStatus, string> = {
@@ -91,6 +91,8 @@
   }
   const notesActive = $derived(activeDm !== null && activeDm.saved_notes === true);
   const savedView = $derived(activeDm === null && $app.homeView === "saved");
+  const requestsView = $derived(activeDm === null && $app.homeView === "requests");
+  const requestCount = $derived(openRequests($app).length);
   const globalSearch = $derived($app.dmSearch.open && $app.dmSearch.dmId === null);
 
   let searchQuery = $state("");
@@ -362,8 +364,8 @@
     <button
       type="button"
       class="entry friends-entry"
-      class:active={activeDm === null && !savedView}
-      aria-current={activeDm === null && !savedView ? "page" : undefined}
+      class:active={activeDm === null && !savedView && !requestsView}
+      aria-current={activeDm === null && !savedView && !requestsView ? "page" : undefined}
       onclick={() => {
         showFriends();
         onnavigate?.();
@@ -390,6 +392,25 @@
     >
       <span class="glyph" aria-hidden="true"><Icon name="bookmark" size={18} /></span>
       <span class="entry-text"><strong>Signets</strong></span>
+    </button>
+    <button
+      type="button"
+      class="entry friends-entry"
+      class:active={requestsView}
+      aria-current={requestsView ? "page" : undefined}
+      data-testid="open-message-requests"
+      onclick={() => {
+        showSaved("requests");
+        onnavigate?.();
+      }}
+    >
+      <span class="glyph" aria-hidden="true"><Icon name="inbox" size={18} /></span>
+      <span class="entry-text"><strong>Demandes de messages</strong></span>
+      {#if requestCount > 0}
+        <span class="count-chip" data-testid="message-requests-badge">
+          {requestCount}<span class="sr-only"> en attente</span>
+        </span>
+      {/if}
     </button>
 
     <div class="section-title">
@@ -602,6 +623,12 @@
       {:catch}
         <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Messages enregistrés indisponible hors ligne : reconnectez-vous puis réessayez.</p>
       {/await}
+    {:else if requestsView}
+      {#await import("./MessageRequests.svelte") then loaded}
+        <loaded.default />
+      {:catch}
+        <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Demandes de messages indisponibles hors ligne : reconnectez-vous puis réessayez.</p>
+      {/await}
     {:else}
       <header class="tabs ui-glass">
         <h2><Icon name="users" size={20} /><span>Amis</span></h2>
@@ -635,8 +662,8 @@
               {#if entry.id === "pending" && incoming.length > 0}
                 <span class="badge">{incoming.length}</span>
               {/if}
-              {#if entry.id === "blocked" && blocked.length > 0}
-                <span class="count-chip" aria-label={`${blocked.length} bloqué${blocked.length > 1 ? "s" : ""}`}>{blocked.length}</span>
+              {#if entry.id === "blocked" && blocked.length + $app.ignoredUsers.length > 0}
+                <span class="count-chip">{blocked.length + $app.ignoredUsers.length}</span>
               {/if}
             </button>
           {/each}
@@ -657,6 +684,13 @@
       {:else}
       <div class="friends-body">
       <div class="panel" role="tabpanel">
+        {#if $app.settings.ui.message_requests_offer === true}
+          {#await import("./RequestsOffer.svelte") then loaded}
+            <loaded.default />
+          {:catch}
+            <span class="sr-only">Module indisponible hors ligne.</span>
+          {/await}
+        {/if}
         {#if tab === "online"}
           <h3>En ligne — {onlineFriends.length}</h3>
           <ul class="people">
@@ -697,6 +731,11 @@
               <li class="muted empty">Vous n'avez bloqué personne.</li>
             {/each}
           </ul>
+          {#await import("./IgnoredList.svelte") then loaded}
+            <loaded.default />
+          {:catch}
+            <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Liste des personnes ignorées indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+          {/await}
         {:else if tab === "pending"}
           <h3>Demandes reçues — {incoming.length}</h3>
           <ul class="people">

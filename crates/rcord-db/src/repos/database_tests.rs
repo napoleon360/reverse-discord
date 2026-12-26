@@ -3,8 +3,8 @@ use super::dms::NewDmMessage;
 use super::messages::NewMessage;
 use super::reactions::{AddOutcome, Board, PinOutcome};
 use super::{
-    attachments, channels, dms, guilds, invites, mentions, messages, reactions, read_states, roles,
-    users, voice,
+    attachments, channels, dms, friends, guilds, invites, mentions, messages, reactions,
+    read_states, roles, users, voice,
 };
 use crate::Db;
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
@@ -39,7 +39,9 @@ const EVERYONE_MIGRATION: &str = include_str!("../../migrations/0008_everyone_ro
 const LATER_COLUMNS: &str = "ALTER TABLE roles ADD COLUMN mentionable INTEGER NOT NULL DEFAULT 1;
      ALTER TABLE messages ADD COLUMN thread_id INTEGER;
      ALTER TABLE users ADD COLUMN username_canonical TEXT;
-     ALTER TABLE dm_messages ADD COLUMN group_event TEXT;";
+     ALTER TABLE dm_messages ADD COLUMN group_event TEXT;
+     ALTER TABLE dm_recipients ADD COLUMN request_status TEXT;
+     CREATE TABLE user_ignores (user_id INTEGER, target_user_id INTEGER);";
 const MESSAGING_MIGRATION: &str = include_str!("../../migrations/0009_j2_messaging.sql");
 
 type LegacyAttachmentRow = (
@@ -1288,6 +1290,12 @@ async fn history_windows_page_before_after_and_around_a_message() {
 #[tokio::test]
 async fn direct_messages_have_replies_reactions_pins_files_and_unread_counts() {
     let pool = seeded().await;
+    friends::request(&pool, OWNER, MEMBER)
+        .await
+        .expect("friend request");
+    assert!(friends::accept(&pool, MEMBER, OWNER)
+        .await
+        .expect("friendship"));
     assert_eq!(
         dms::open_direct(&pool, DIRECT, OWNER, MEMBER)
             .await
@@ -1421,14 +1429,16 @@ async fn direct_messages_have_replies_reactions_pins_files_and_unread_counts() {
             .expect("channel summaries")
             .is_empty()
     );
-    let (total, reactors) = reactions::users(&pool, Board::Dm, first.id, THUMBS_UP, false, 10)
-        .await
-        .expect("reactors");
+    let (total, reactors) =
+        reactions::users(&pool, Board::Dm, first.id, MEMBER, THUMBS_UP, false, 10)
+            .await
+            .expect("reactors");
     assert_eq!(total, 2);
     assert_eq!(reactors, [bob.clone(), alice.clone()]);
-    let (total, limited) = reactions::users(&pool, Board::Dm, first.id, THUMBS_UP, false, 1)
-        .await
-        .expect("limited reactors");
+    let (total, limited) =
+        reactions::users(&pool, Board::Dm, first.id, MEMBER, THUMBS_UP, false, 1)
+            .await
+            .expect("limited reactors");
     assert_eq!(total, 2);
     assert_eq!(limited, [bob]);
     assert!(

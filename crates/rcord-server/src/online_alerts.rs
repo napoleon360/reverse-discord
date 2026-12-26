@@ -1,7 +1,7 @@
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
 use crate::state::AppState;
-use rcord_db::repos::{online_alerts, preferences, users};
+use rcord_db::repos::{ignores, online_alerts, preferences, users};
 use rcord_proto::gateway::PresenceStatus;
 use rcord_proto::ids::UserId;
 use rcord_proto::push::{friend_alert_allowed, PushPayload};
@@ -126,7 +126,11 @@ async fn notify_watchers(state: &AppState, friend_id: UserId) -> anyhow::Result<
         .clone()
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| friend.username.clone());
-    for watcher in watchers {
+    let deaf = ignores::deaf_among(pool, &watchers, friend_id).await?;
+    for watcher in watchers
+        .into_iter()
+        .filter(|watcher| !deaf.contains(watcher))
+    {
         if presence::visible(friend_id) == PresenceStatus::Offline {
             return Ok(());
         }

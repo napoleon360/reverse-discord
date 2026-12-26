@@ -244,6 +244,7 @@ async fn spawn_server(label: &str) -> TestServer {
     let db = Db::connect(&config.database_url).await.expect("database");
     let (remote, address) = spawn_remote().await;
     let mut state = AppState::new(db, config);
+    crate::common::admit_guild_members(&state.db.pool).await;
     state.outbound = Arc::new(Outbound::new(Network::pinned([
         ("feeds.example.test", address),
         ("github.com", address),

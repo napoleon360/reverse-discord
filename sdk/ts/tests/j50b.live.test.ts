@@ -441,6 +441,7 @@ async function sdkFlow(t: TestContext, harness: Harness): Promise<void> {
   await grant(harness, owner, guild.id, haut, foundersRoleId);
   await harness.ok("PUT", `/friends/${app.botId}/block`, carol.auth, {});
   await harness.ok("PATCH", "/users/@me/settings", dave.auth, { ui: { dm_privacy: "friends_only" } });
+  await harness.ok("PATCH", "/users/@me/settings", alice.auth, { ui: { dm_privacy: "guild_members" } });
   let skew = 0;
   let requests = 0;
   const voiceSockets: WebSocket[] = [];

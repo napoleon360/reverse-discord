@@ -2,8 +2,9 @@
   import type { DmMessage, SearchSort } from "../lib/api";
   import { closeDmSearch, dmSearchMore, resortDmSearch } from "../lib/dmSearch";
   import { accentColor, displayName } from "../lib/format";
-  import { app, dmTitle, findUser, mentionContext, revealDmMessage } from "../lib/store";
+  import { app, dmTitle, findUser, ignores, mentionContext, revealDmMessage } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import IgnoredMessage from "./IgnoredMessage.svelte";
   import RichMessage from "./RichMessage.svelte";
 
   const search = $derived($app.dmSearch);
@@ -67,18 +68,7 @@
   <ul class="hits">
     {#each search.hits as hit (hit.message.id)}
       {@const author = findUser($app, hit.message.author_id)}
-      <li>
-        <div class="meta">
-          <span class="origin"><Icon name="at" size={12} />{origin(hit.message)}</span>
-          <button
-            type="button"
-            class="jump"
-            data-testid="dm-search-jump"
-            onclick={() => void revealDmMessage(hit.message.dm_id, hit.message.id)}
-          >
-            Aller au message
-          </button>
-        </div>
+      {#snippet found()}
         <RichMessage
           id={hit.message.id}
           content={hit.message.content}
@@ -93,6 +83,24 @@
           embedsSuppressed={hit.message.embeds_suppressed === true}
           linkPreviews={$app.showEmbeds}
         />
+      {/snippet}
+      <li>
+        <div class="meta">
+          <span class="origin"><Icon name="at" size={12} />{origin(hit.message)}</span>
+          <button
+            type="button"
+            class="jump"
+            data-testid="dm-search-jump"
+            onclick={() => void revealDmMessage(hit.message.dm_id, hit.message.id)}
+          >
+            Aller au message
+          </button>
+        </div>
+        {#if ignores($app, hit.message.author_id)}
+          <IgnoredMessage>{@render found()}</IgnoredMessage>
+        {:else}
+          {@render found()}
+        {/if}
       </li>
     {:else}
       {#if !search.loading}

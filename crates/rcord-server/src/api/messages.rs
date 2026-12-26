@@ -172,6 +172,16 @@ pub(super) async fn hydrate(
     hydrate_links(state, listed, viewer).await.map(|_| ())
 }
 
+pub(super) async fn hydrate_shared(
+    state: &AppState,
+    listed: &mut [Message],
+    viewer: UserId,
+) -> AppResult<()> {
+    hydrate_links(state, listed, viewer).await?;
+    reactions::attach_shared(&state.db.pool, listed, viewer).await?;
+    Ok(())
+}
+
 async fn hydrate_links(
     state: &AppState,
     listed: &mut [Message],

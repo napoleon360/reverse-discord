@@ -251,6 +251,7 @@ pub(crate) async fn spawn_server_with(label: &str, push: Option<SocketAddr>) -> 
         .await
         .expect("in-memory database");
     let mut state = AppState::new(db, config);
+    crate::common::admit_guild_members(&state.db.pool).await;
     state.ai = Arc::new(AiClient::new(AiLimits {
         request_timeout: Duration::from_secs(1),
         ..AiLimits::default()

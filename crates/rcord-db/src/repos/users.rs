@@ -423,6 +423,22 @@ pub async fn find_by_id(pool: &SqlitePool, id: UserId) -> sqlx::Result<Option<Us
     Ok(row.map(map_user))
 }
 
+pub async fn by_ids(pool: &SqlitePool, ids: &[UserId]) -> sqlx::Result<Vec<User>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query_as::<_, UserRow>(
+        "SELECT id, username, display_name, avatar_path, banner_path, bio, custom_status, is_bot + 2 * is_official, is_system
+         FROM users WHERE id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(super::id_list(ids))
+    .fetch_all(pool)
+    .await?;
+    let mut found: Vec<User> = rows.into_iter().map(map_user).collect();
+    dress_all(pool, found.iter_mut()).await?;
+    Ok(found)
+}
+
 pub async fn password_hash(pool: &SqlitePool, id: UserId) -> sqlx::Result<Option<String>> {
     let row = sqlx::query_as::<_, (String,)>(
         "SELECT password_hash FROM users WHERE id = ? AND deleted_at IS NULL",

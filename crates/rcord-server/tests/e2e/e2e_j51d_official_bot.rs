@@ -110,6 +110,7 @@ async fn spawn_server(name: &str) -> TestServer {
         .await
         .expect("file database");
     let state = AppState::new(db, config.clone());
+    crate::common::admit_guild_members(&state.db.pool).await;
     let worker = crate::common::next_worker();
     *state.ids.lock().await = SnowflakeGenerator::new(worker);
     let app = rcord_server::app::router(state.clone());

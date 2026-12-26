@@ -28,12 +28,12 @@ use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
-use rcord_db::repos::dms::{AddOutcome as SeatOutcome, NewDmMessage};
+use rcord_db::repos::dms::{AddOutcome as SeatOutcome, NewDmMessage, Posting};
 use rcord_db::repos::reactions::{self, AddOutcome, Board, PinOutcome};
 use rcord_db::repos::search::{Narrowing, Paging};
 use rcord_db::repos::{
-    attachments, dms, friends, guilds, mentions as mention_rows, official_bot, polls, preferences,
-    search, users,
+    attachments, dms, friends, guilds, mentions as mention_rows, message_requests, official_bot,
+    polls, preferences, search, users,
 };
 use rcord_proto::application::{
     BOT_DM_BLOCKED, BOT_DM_BLOCKED_CODE, BOT_DM_CLOSED, BOT_DM_CLOSED_CODE, BOT_DM_NO_SHARED_GUILD,
@@ -154,6 +154,7 @@ pub(super) async fn interactive_channel(
 ) -> AppResult<DmChannel> {
     let channel = writable_channel(state, dm_id, user_id).await?;
     refuse_blocked(state, &channel, user_id).await?;
+    super::message_requests::refuse_held(state, channel.id, user_id).await?;
     Ok(channel)
 }
 
@@ -203,6 +204,31 @@ pub(super) async fn hydrate(
     viewer: UserId,
 ) -> AppResult<()> {
     hydrate_links(state, listed, viewer).await.map(|_| ())
+}
+
+pub(super) async fn hydrate_shared(
+    state: &AppState,
+    listed: &mut [DmMessage],
+    viewer: UserId,
+) -> AppResult<()> {
+    hydrate_links(state, listed, viewer).await?;
+    reactions::attach_dm_shared(&state.db.pool, listed, viewer).await?;
+    Ok(())
+}
+
+async fn store_message(
+    state: &AppState,
+    draft: &NewDmMessage<'_>,
+    app: Option<&AppMessage>,
+) -> AppResult<()> {
+    match dms::post_message(&state.db.pool, draft, app).await? {
+        Posting::Stored { settled } => {
+            super::message_requests::announce_accepted(state, draft.message.author_id, settled);
+            super::message_requests::announce_held(state, draft.message.dm_id).await
+        }
+        Posting::ForeignAttachment => Err(AppError::BadRequest(FOREIGN_ATTACHMENT.into())),
+        Posting::AwaitingAcceptance => Err(super::message_requests::limit_reached()),
+    }
 }
 
 async fn hydrate_links(
@@ -399,8 +425,14 @@ pub(super) async fn admit_direct(
 
 async fn open_direct(state: &AppState, user_id: UserId, target_id: UserId) -> AppResult<ChannelId> {
     admit_direct(state, user_id, target_id).await?;
+    open_between(state, user_id, target_id).await
+}
+
+async fn open_between(state: &AppState, opener: UserId, target_id: UserId) -> AppResult<ChannelId> {
     let new_id = state.next_id().await;
-    Ok(dms::open_direct(&state.db.pool, new_id, user_id, target_id).await?)
+    let dm_id = dms::open_direct(&state.db.pool, new_id, opener, target_id).await?;
+    super::message_requests::opened(state, opener, dm_id, dm_id == new_id).await?;
+    Ok(dm_id)
 }
 
 pub(super) fn plaintext_refused() -> AppError {
@@ -530,9 +562,7 @@ async fn send_sealed(
         message: &message,
         attachment_ids: &attachment_ids,
     };
-    if !dms::create_message(&state.db.pool, &draft).await? {
-        return Err(AppError::BadRequest(FOREIGN_ATTACHMENT.into()));
-    }
+    store_message(state, &draft, None).await?;
     if !attachment_ids.is_empty() {
         let stored = attachments::for_dm_messages(&state.db.pool, &[message.id]).await?;
         message.attachments = present_grouped(state, stored, |_| UrlScope::Private)
@@ -604,15 +634,15 @@ pub(super) async fn deliver_from_automation(
     if !admitted.admits(false, true) {
         return Ok(false);
     }
-    let new_id = state.next_id().await;
-    let dm_id = dms::open_direct(pool, new_id, author, member).await?;
+    let dm_id = open_between(state, author, member).await?;
     let message = DmMessage::plain(state.next_id().await, dm_id, author, content);
     let draft = NewDmMessage {
         message: &message,
         attachment_ids: &[],
     };
-    if !dms::create_message(pool, &draft).await? {
-        return Ok(false);
+    match store_message(state, &draft, None).await {
+        Err(AppError::Refused(_)) => return Ok(false),
+        posted => posted?,
     }
     let channel = dms::get(pool, dm_id).await?.ok_or(AppError::NotFound)?;
     let recipients = recipient_ids(&channel);
@@ -1123,8 +1153,7 @@ pub async fn create_direct(
             Duration::from_secs(BOT_DM_OPEN_WINDOW_SECS),
         )?;
         admit_bot_direct(&state, caller.id, target_id).await?;
-        let new_id = state.next_id().await;
-        dms::open_direct(&state.db.pool, new_id, caller.id, target_id).await?
+        open_between(&state, caller.id, target_id).await?
     } else {
         state.throttle(&format!("dm-open:{}", caller.id), OPEN_LIMIT, OPEN_WINDOW)?;
         open_direct(&state, caller.id, target_id).await?
@@ -1227,9 +1256,8 @@ pub async fn vote_poll(
     Json(body): Json<PollVoteRequest>,
 ) -> AppResult<Json<Poll>> {
     throttle_votes(&state, user.id)?;
-    let channel = writable_channel(&state, dm_id, user.id).await?;
+    let channel = interactive_channel(&state, dm_id, user.id).await?;
     refuse_secret(&channel)?;
-    refuse_blocked(&state, &channel, user.id).await?;
     let message = dm_message(&state, &channel, message_id).await?;
     let Ballot { poll, event } = cast(&state, message.id, user.id, &body).await?;
     announce(
@@ -1427,9 +1455,7 @@ pub(super) async fn deliver_with(
         message: &message,
         attachment_ids: &attachment_ids,
     };
-    if !dms::create_rich_message(&state.db.pool, &draft, app.as_ref()).await? {
-        return Err(AppError::BadRequest(FOREIGN_ATTACHMENT.into()));
-    }
+    store_message(&state, &draft, app.as_ref()).await?;
     message.app = app.map(Box::new);
     if !stickers.is_empty() {
         let ids: Vec<_> = stickers.iter().map(|sticker| sticker.id).collect();
@@ -1530,6 +1556,7 @@ pub async fn edit(
             DM_MESSAGE_UPDATE,
             &DmMessageUpdateEvent::new(&updated),
         );
+        super::message_requests::announce_held(&state, channel.id).await?;
         embeds::schedule(
             &state,
             EmbedTarget::Dm {
@@ -1570,7 +1597,7 @@ pub(super) async fn erase(
         },
     );
     local_fs::remove_all(&state.config.attachment_dir, &stored).await;
-    Ok(())
+    super::message_requests::announce_held(state, channel.id).await
 }
 
 pub(super) async fn rewrite_rich(
@@ -1726,7 +1753,7 @@ pub async fn reaction_users(
     throttle_reactions(&state, user.id)?;
     let channel = recipient_channel(&state, dm_id, user.id).await?;
     let message = dm_message(&state, &channel, message_id).await?;
-    reactors(&state, Board::Dm, message.id, emoji, query.burst).await
+    reactors(&state, Board::Dm, message.id, user.id, emoji, query.burst).await
 }
 
 async fn set_pinned(
@@ -1801,6 +1828,9 @@ pub async fn typing(
         return Ok("ok");
     }
     state.throttle(&format!("typing:{}", user.id), TYPING_LIMIT, TYPING_WINDOW)?;
+    if message_requests::is_held(&state.db.pool, user.id, channel.id).await? {
+        return Ok("ok");
+    }
     announce(
         &state,
         &other_recipients(&channel, user.id),

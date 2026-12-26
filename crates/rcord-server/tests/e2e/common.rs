@@ -105,6 +105,20 @@ pub fn next_worker() -> u8 {
     u8::try_from(FIRST_WORKER + slot).expect("worker ids stay below 256")
 }
 
+pub async fn admit_guild_members(pool: &sqlx::SqlitePool) {
+    sqlx::raw_sql(
+        "CREATE TRIGGER accounts_from_before_message_requests AFTER INSERT ON users
+         WHEN NEW.is_system = 0 AND NEW.is_bot = 0
+         BEGIN
+             INSERT OR IGNORE INTO user_ui_preferences (user_id, dm_requests, updated_at)
+             VALUES (NEW.id, 0, 0);
+         END",
+    )
+    .execute(pool)
+    .await
+    .expect("accounts that admit the members of their guilds");
+}
+
 pub fn current_code(secret: &str) -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)

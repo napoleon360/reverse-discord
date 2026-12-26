@@ -121,18 +121,19 @@ async fn migration_0065_adds_a_null_streamer_mode_and_keeps_preferences() {
         .await
         .expect("migration 0065 on a 0064 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 70);
+    assert_eq!(crate::pool::latest_migration(), 71);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        70
+        71
     );
+    let accounts = count(pool, "SELECT COUNT(*) FROM users").await;
     assert_eq!(
         count(
             pool,
             "SELECT COUNT(*) FROM user_ui_preferences WHERE streamer_mode IS NULL"
         )
         .await,
-        1
+        accounts
     );
     let kept = preferences::settings(pool, ALICE).await.expect("settings");
     assert_eq!(kept.ui.theme.as_str(), "light");

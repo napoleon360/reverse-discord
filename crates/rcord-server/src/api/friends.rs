@@ -10,7 +10,7 @@ use axum::extract::{Path, State};
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use rcord_db::repos::friends::{self, RequestOutcome};
-use rcord_db::repos::{guilds, preferences, users};
+use rcord_db::repos::{guilds, ignores, preferences, users};
 use rcord_proto::gateway::PresenceStatus;
 use rcord_proto::ids::UserId;
 use rcord_proto::rest::User;
@@ -108,9 +108,13 @@ pub async fn list(
             .await?
             .into_iter()
             .collect();
+    let ignored = ignores::ids(&state.db.pool, user.id).await?;
     Ok(Json(
         listed
             .into_iter()
+            .filter(|(other, kind)| {
+                *kind != RelationshipKind::PendingIn || !ignored.contains(&other.id)
+            })
             .map(|(other, kind)| {
                 let nickname = nicknames.get(&other.id).cloned();
                 Relationship {
@@ -164,6 +168,7 @@ pub async fn request(
         RequestOutcome::Accepted => {
             notify(&state, user.id, &target, Some(RelationshipKind::Friend));
             notify(&state, target.id, &me, Some(RelationshipKind::Friend));
+            super::message_requests::befriended(&state, user.id, target.id).await?;
             RelationshipKind::Friend
         }
         RequestOutcome::AlreadyPending => RelationshipKind::PendingOut,
@@ -196,6 +201,7 @@ pub async fn accept(
     let me = known_user(&state, user.id).await?;
     notify(&state, user.id, &target, Some(RelationshipKind::Friend));
     notify(&state, target.id, &me, Some(RelationshipKind::Friend));
+    super::message_requests::befriended(&state, user.id, target.id).await?;
     Ok(Json(relationship(target, RelationshipKind::Friend)))
 }
 

@@ -3,7 +3,7 @@ import type { Id } from "./api";
 import { displayName } from "./format";
 import { screenPicker } from "./panels";
 import { DESKTOP } from "./platform";
-import { app, findUser, inLocalSet } from "./store";
+import { app, findUser, ignores } from "./store";
 import { pushToast } from "./toasts";
 
 export const STREAM_REQUEST_TOAST_MS = 12_000;
@@ -34,7 +34,7 @@ export function receiveStreamRequest(payload: Record<string, unknown>): void {
     !state.voice.connected ||
     state.voice.channelId !== request.channelId ||
     state.screenSharing ||
-    inLocalSet(state, "ignored", request.fromId)
+    ignores(state, request.fromId)
   ) {
     return;
   }

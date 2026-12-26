@@ -15,7 +15,7 @@
     app,
     editableContent,
     findUser,
-    inLocalSet,
+    ignores,
     jumpToMessage,
     lookupUser,
     memberColor,
@@ -32,6 +32,7 @@
     toggleReaction,
   } from "../lib/store";
   import Icon from "./StartIcon.svelte";
+  import IgnoredMessage from "./IgnoredMessage.svelte";
   import RichMessage from "./RichMessage.svelte";
 
   type Reactors = { count: number; names: string[] };
@@ -56,8 +57,7 @@
   let { message, interactive = true, highlighted = false, onreact, onreactors, onrefresh }: Props = $props();
 
   const author = $derived(findUser($app, message.author_id));
-  const ignored = $derived(interactive && inLocalSet($app, "ignored", message.author_id));
-  let revealed = $state(false);
+  const ignored = $derived(ignores($app, message.author_id));
   const profile = $derived($app.memberProfiles[message.author_id] ?? null);
   const reactionEmojis = $derived(usableEmojis($app.emojis, $app.guilds, $app.activeGuildId));
   $effect(() => {
@@ -165,6 +165,106 @@
   {/await}
 {/snippet}
 
+{#snippet whole()}
+  <RichMessage
+    id={message.id}
+    veiled={message.spoiler === true}
+    content={message.content}
+    edited={message.edited}
+    pinned={message.pinned === true}
+    reactions={message.reactions ?? []}
+    attachments={visibleAttachments(message.attachments ?? [], message.app?.embeds)}
+    authorName={message.app?.author_name ?? profile?.nick ?? displayName(author, message.author_id)}
+    authorColor={roleColor}
+    nameLook={look}
+    tag={visible?.tag ?? null}
+    avatarUrl={message.app?.author_avatar_url ?? profile?.avatar_url ?? author?.avatar_url ?? null}
+    {decoration}
+    {badge}
+    extra={message.app === undefined ? undefined : appParts}
+    officialBot={author?.official === true}
+    {reactionEmojis}
+    accent={accentColor(message.author_id)}
+    context={mentionContext($app, message)}
+    {reply}
+    replyMissing={message.reply_to !== null && replyTarget === null}
+    {highlighted}
+    {pinged}
+    {replyPinged}
+    stickers={message.stickers ?? []}
+    forwarded={message.forwarded ?? null}
+    place={interactive ? { channelId: message.channel_id } : null}
+    {canModerate}
+    canReact={grants(granted, ADD_REACTIONS)}
+    canReply={interactive && grants(granted, SEND_MESSAGES)}
+    canPin={canModerate}
+    canEdit={interactive && own}
+    canDelete={interactive && (own || canModerate)}
+    canReport={interactive && !own && $app.activeGuildId !== null}
+    canSelect={interactive && canModerate}
+    {selecting}
+    {selected}
+    selectLocked={$selection.ids.length >= BULK_DELETE_MAX}
+    onselectstart={() => beginSelection(message.channel_id, message.id)}
+    onselecttoggle={() => toggleSelected(message.id)}
+    onreport={report}
+    onpublish={publishable ? publish : undefined}
+    onreact={onreact ?? ((emoji, burst) => void toggleReaction(message.id, emoji, burst))}
+    superGuildId={$app.activeGuildId}
+    onreply={() => setReplyTarget(message)}
+    onpin={() => void withActions((kit) => kit.togglePin(message.id), undefined)}
+    onedit={(content) => withActions((kit) => kit.reviseMessage(message.id, content), false)}
+    ondraft={() => editableContent($app, message)}
+    ondelete={() => void withActions((kit) => kit.removeMessage(message.id), false)}
+    onauthor={(event) => openProfile(message.author_id, event.clientX, event.clientY, undefined, event.currentTarget as Element | null)}
+    oncontext={interactive
+      ? (event) => openContextMenu(event, { kind: "message", messageId: message.id, dm: false })
+      : undefined}
+    onauthorcontext={interactive
+      ? (event) => openContextMenu(event, { kind: "member", userId: message.author_id })
+      : undefined}
+    onjumpreply={jumpToReply}
+    onreactors={onreactors ?? ((emoji, burst) => withActions((kit) => kit.fetchReactors(message.id, emoji, burst), null))}
+    onrefresh={onrefresh ?? (() => withActions((kit) => kit.refreshAttachments(message.id), false))}
+    onchannel={(channelId) => void openChannelLink(channelId)}
+    onmention={(userId, event) => openProfile(userId, event.clientX, event.clientY, undefined, event.target as Element | null)}
+    editSignal={interactive && $app.editRequest?.messageId === message.id ? $app.editRequest.nonce : 0}
+    oneditstart={settleEditRequest}
+    poll={message.poll ?? null}
+    embeds={message.embeds}
+    embedsSuppressed={message.embeds_suppressed === true}
+    linkPreviews={$app.showEmbeds}
+    onsuppress={interactive && (own || canModerate) ? () => void withActions((kit) => kit.hideEmbeds(message.id), false) : undefined}
+    canVote={interactive}
+    onvote={(answerIds: number[]) =>
+      import("../lib/collections").then((loaded) =>
+        loaded.castVote({ kind: "channel", channelId: message.channel_id }, message.id, answerIds),
+      )}
+    saved={savedKey($app, message.id, null) !== null}
+    savedFiles={(message.attachments ?? [])
+      .filter((file) => savedKey($app, message.id, file.id) !== null)
+      .map((file) => file.id)}
+    onsave={interactive
+      ? (attachmentId: Id | null) =>
+          void import("../lib/collections").then((loaded) =>
+            loaded.toggleSaved({ channelId: message.channel_id }, message.id, attachmentId),
+          )
+      : undefined}
+    silent={message.silent === true}
+    expiresAt={message.expires_at ?? null}
+    reminderAt={pendingReminder($app, message.id)}
+    onremind={interactive && message.thread_id === undefined
+      ? () =>
+          reminderModal.set({
+            kind: "channel",
+            guildId: $app.activeGuildId,
+            channelId: message.channel_id,
+            messageId: message.id,
+          })
+      : undefined}
+  />
+{/snippet}
+
 {#if message.automod !== undefined}
   {#await import("./AutomodAlertCard.svelte") then loaded}
     <loaded.default
@@ -176,110 +276,10 @@
   {:catch}
     <span class="sr-only">Module indisponible hors ligne.</span>
   {/await}
-{:else if ignored && !revealed}
-  <button type="button" class="ignored" data-testid="ignored-message" onclick={() => (revealed = true)}>
-    <Icon name="eye-off" size={14} />
-    <span>Message d'un membre ignoré</span>
-    <span class="reveal">Afficher</span>
-  </button>
+{:else if ignored}
+  <IgnoredMessage>{@render whole()}</IgnoredMessage>
 {:else}
-<RichMessage
-  id={message.id}
-  veiled={message.spoiler === true}
-  content={message.content}
-  edited={message.edited}
-  pinned={message.pinned === true}
-  reactions={message.reactions ?? []}
-  attachments={visibleAttachments(message.attachments ?? [], message.app?.embeds)}
-  authorName={message.app?.author_name ?? profile?.nick ?? displayName(author, message.author_id)}
-  authorColor={roleColor}
-  nameLook={look}
-  tag={visible?.tag ?? null}
-  avatarUrl={message.app?.author_avatar_url ?? profile?.avatar_url ?? author?.avatar_url ?? null}
-  {decoration}
-  {badge}
-  extra={message.app === undefined ? undefined : appParts}
-  officialBot={author?.official === true}
-  {reactionEmojis}
-  accent={accentColor(message.author_id)}
-  context={mentionContext($app, message)}
-  {reply}
-  replyMissing={message.reply_to !== null && replyTarget === null}
-  {highlighted}
-  {pinged}
-  {replyPinged}
-  stickers={message.stickers ?? []}
-  forwarded={message.forwarded ?? null}
-  place={interactive ? { channelId: message.channel_id } : null}
-  {canModerate}
-  canReact={grants(granted, ADD_REACTIONS)}
-  canReply={interactive && grants(granted, SEND_MESSAGES)}
-  canPin={canModerate}
-  canEdit={interactive && own}
-  canDelete={interactive && (own || canModerate)}
-  canReport={interactive && !own && $app.activeGuildId !== null}
-  canSelect={interactive && canModerate}
-  {selecting}
-  {selected}
-  selectLocked={$selection.ids.length >= BULK_DELETE_MAX}
-  onselectstart={() => beginSelection(message.channel_id, message.id)}
-  onselecttoggle={() => toggleSelected(message.id)}
-  onreport={report}
-  onpublish={publishable ? publish : undefined}
-  onreact={onreact ?? ((emoji, burst) => void toggleReaction(message.id, emoji, burst))}
-  superGuildId={$app.activeGuildId}
-  onreply={() => setReplyTarget(message)}
-  onpin={() => void withActions((kit) => kit.togglePin(message.id), undefined)}
-  onedit={(content) => withActions((kit) => kit.reviseMessage(message.id, content), false)}
-  ondraft={() => editableContent($app, message)}
-  ondelete={() => void withActions((kit) => kit.removeMessage(message.id), false)}
-  onauthor={(event) => openProfile(message.author_id, event.clientX, event.clientY, undefined, event.currentTarget as Element | null)}
-  oncontext={interactive
-    ? (event) => openContextMenu(event, { kind: "message", messageId: message.id, dm: false })
-    : undefined}
-  onauthorcontext={interactive
-    ? (event) => openContextMenu(event, { kind: "member", userId: message.author_id })
-    : undefined}
-  onjumpreply={jumpToReply}
-  onreactors={onreactors ?? ((emoji, burst) => withActions((kit) => kit.fetchReactors(message.id, emoji, burst), null))}
-  onrefresh={onrefresh ?? (() => withActions((kit) => kit.refreshAttachments(message.id), false))}
-  onchannel={(channelId) => void openChannelLink(channelId)}
-  onmention={(userId, event) => openProfile(userId, event.clientX, event.clientY, undefined, event.target as Element | null)}
-  editSignal={interactive && $app.editRequest?.messageId === message.id ? $app.editRequest.nonce : 0}
-  oneditstart={settleEditRequest}
-  poll={message.poll ?? null}
-  embeds={message.embeds}
-  embedsSuppressed={message.embeds_suppressed === true}
-  linkPreviews={$app.showEmbeds}
-  onsuppress={interactive && (own || canModerate) ? () => void withActions((kit) => kit.hideEmbeds(message.id), false) : undefined}
-  canVote={interactive}
-  onvote={(answerIds: number[]) =>
-    import("../lib/collections").then((loaded) =>
-      loaded.castVote({ kind: "channel", channelId: message.channel_id }, message.id, answerIds),
-    )}
-  saved={savedKey($app, message.id, null) !== null}
-  savedFiles={(message.attachments ?? [])
-    .filter((file) => savedKey($app, message.id, file.id) !== null)
-    .map((file) => file.id)}
-  onsave={interactive
-    ? (attachmentId: Id | null) =>
-        void import("../lib/collections").then((loaded) =>
-          loaded.toggleSaved({ channelId: message.channel_id }, message.id, attachmentId),
-        )
-    : undefined}
-  silent={message.silent === true}
-  expiresAt={message.expires_at ?? null}
-  reminderAt={pendingReminder($app, message.id)}
-  onremind={interactive && message.thread_id === undefined
-    ? () =>
-        reminderModal.set({
-          kind: "channel",
-          guildId: $app.activeGuildId,
-          channelId: message.channel_id,
-          messageId: message.id,
-        })
-    : undefined}
-/>
+  {@render whole()}
 {/if}
 {#if interactive && message.thread !== undefined}
   {@const thread = message.thread}
@@ -299,26 +299,6 @@
 {/if}
 
 <style>
-  .ignored {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 2px 20px 2px 72px;
-    padding: 4px 10px;
-    border: 0;
-    border-radius: var(--radius-md);
-    background-color: transparent;
-    color: var(--text-faint);
-    font-size: 0.75rem;
-    cursor: pointer;
-  }
-  .ignored:hover .reveal {
-    text-decoration: underline;
-  }
-  .reveal {
-    color: var(--text-accent);
-    font-weight: 600;
-  }
   .thread {
     display: flex;
     align-items: center;

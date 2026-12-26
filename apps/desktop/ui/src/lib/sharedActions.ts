@@ -11,12 +11,12 @@ import { toggledTarget } from "./whisper";
 import { SOUND_PREFS_KEY } from "./audio/soundPrefs";
 import { patchSoundPrefs } from "./audio/soundPrefsEdit";
 import type { SoundPrefsPatch } from "./audio/soundPrefs";
-import { CODE_FAILURES, LOCAL_SETS_KEY, LOCAL_SET_MAX, VOLUMES_KEY, app, callOthers, clampPercent, describe, dropChannel, dropDmMessage, emptyDmConversation, gateway, guildPermissions, idleVoice, isCloseFriend, isEveryoneRole, isUnread, loadDmPins, loadGuilds, markChannelRead, markDmRead, markRead, mergeReadState, nativeShare, notificationSetting, notificationTarget, openDm, patchDmMessage, playFx, explainSuperRefusal, readReactions, readReadState, remember, replaceUser, resetVoice, rtc, run, screenCapture, sendAck, sessionExpired, setSoundboard, stopWatching, updatePoll, updateSettings, upsertRelationship, voiceConnection, voiceTarget, whisperWanted } from "./store";
+import { CODE_FAILURES, LOCAL_SETS_KEY, LOCAL_SET_MAX, VOLUMES_KEY, adoptIgnores, app, callOthers, clampPercent, describe, dropChannel, dropDmMessage, emptyDmConversation, gateway, guildPermissions, idleVoice, isCloseFriend, isEveryoneRole, isUnread, loadDmPins, loadGuilds, markChannelRead, markDmRead, markRead, mergeReadState, nativeShare, notificationSetting, notificationTarget, openDm, patchDmMessage, playFx, explainSuperRefusal, readReactions, readReadState, remember, replaceUser, resetVoice, rtc, run, screenCapture, sendAck, sessionExpired, setSoundboard, stopWatching, updatePoll, updateSettings, upsertRelationship, voiceConnection, voiceTarget, whisperWanted } from "./store";
 import { findDmMessage } from "./messageActions";
 import { holdsReaction } from "./superReactions";
 import { AVATAR_MAX_BYTES, changeNotification, scheduleVolumeSync, setWhisper } from "./lateActions";
 import { adoptCloseFriends, applyOwnUser, attemptImage, releaseHush, topRolePosition } from "./deferredActions";
-import type { AppState, Attempt, ConversationKind, LocalSet, MemberModerationRights, ReadMark, VoiceModerationRights } from "./store";
+import type { AppState, Attempt, ConversationKind, HomeView, LocalSet, MemberModerationRights, ReadMark, VoiceModerationRights } from "./store";
 
 export function setLocalSet(set: LocalSet, userId: Id, on: boolean): void {
   const current = get(app).localSets;
@@ -207,13 +207,21 @@ export function sendGatewayOp(op: number, data: { channel_id?: Id; [field: strin
   return (data.channel_id === undefined || api.hooks.secret?.(data.channel_id) !== true) && gateway?.sendOp(op, data) === true;
 }
 
-export function showSaved(): void {
+export function showSaved(view: HomeView = "saved"): void {
   app.update((state) => ({
     ...state,
     mode: "home",
-    homeView: "saved",
+    homeView: view,
     ...emptyDmConversation(null),
   }));
+}
+
+export async function setIgnored(userId: Id, on: boolean): Promise<boolean> {
+  const outcome = await run(async () => {
+    adoptIgnores(await api.changeIgnore(userId, on));
+    return true;
+  });
+  return outcome === true;
 }
 
 export function setDmReplyTarget(message: DmMessage | null): void {

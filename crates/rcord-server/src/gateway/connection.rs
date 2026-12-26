@@ -1,3 +1,4 @@
+use crate::discretion::Discretion;
 use crate::error::AppResult;
 use crate::gateway::admission::{self, AccountTicket, FrameBucket, LobbyTicket};
 use crate::gateway::bots::{self, Admission, SessionSlot};
@@ -317,6 +318,7 @@ async fn pump(
     mut audience: Audience,
     mut events: broadcast::Receiver<GatewayEvent>,
     filter: Option<BotFilter>,
+    mut discretion: Option<Discretion>,
 ) {
     let mut sweep = tokio::time::interval(SWEEP_INTERVAL);
     loop {
@@ -324,6 +326,9 @@ async fn pump(
             _ = sweep.tick() => {
                 if !resume::sweep(&session_id) {
                     break;
+                }
+                if let Some(discretion) = &mut discretion {
+                    discretion.retry(&state.db.pool).await;
                 }
             }
             event = events.recv() => {
@@ -334,6 +339,9 @@ async fn pump(
                         crate::metrics::gateway_session_lagged();
                         resume::interrupt(&session_id);
                         audience.invalidate(&state.db.pool).await;
+                        if let Some(discretion) = &mut discretion {
+                            discretion.reload(&state.db.pool).await;
+                        }
                         continue;
                     }
                     Err(RecvError::Closed) => break,
@@ -351,6 +359,11 @@ async fn pump(
                 };
                 if voice_state::left_for_its_own_seat(&state, user_id, device, &frame) {
                     continue;
+                }
+                if let Some(discretion) = &mut discretion {
+                    if !discretion.admits(&state.db.pool, &mut frame).await {
+                        continue;
+                    }
                 }
                 if let Some(filter) = filter {
                     let intents = state.bots.intents(filter.application_id) & filter.requested;
@@ -428,6 +441,14 @@ async fn identify(
         .ok_or(Refusal::Unreadable)?;
     let session_id = uuid::Uuid::new_v4().to_string();
     let events = state.events.subscribe();
+    let discretion = match bot {
+        Some(_) => None,
+        None => Some(
+            Discretion::load(&state.db.pool, user_id)
+                .await
+                .map_err(|_| Refusal::Unreadable)?,
+        ),
+    };
     let link = resume::open(&session_id, user_id);
     let chosen = chosen_status(state, user_id).await;
     let custom = stored_custom(state, user_id).await;
@@ -437,7 +458,15 @@ async fn identify(
         intents: state.bots.intents(active.application_id) & requested,
         sessions: u32::try_from(active.slot.rank()).unwrap_or(u32::MAX),
     });
-    let (ready, guild_ids) = ready_event(state, user, &session_id, snapshot, application).await;
+    let (ready, guild_ids) = ready_event(
+        state,
+        user,
+        &session_id,
+        snapshot,
+        application,
+        discretion.as_ref(),
+    )
+    .await;
     if bot.is_none() {
         crate::changelog::spawn_changelog_check(state, user_id);
     }
@@ -457,6 +486,7 @@ async fn identify(
         Audience::new(user_id, guild_ids),
         events,
         filter,
+        discretion,
     ));
     let line = open_line(state, user_id, seat, &identify.token);
     let session = Session {
@@ -478,6 +508,7 @@ async fn ready_event(
     session_id: &str,
     snapshot: Snapshot,
     application: Option<ReadyApplication>,
+    discretion: Option<&Discretion>,
 ) -> (ReadyEvent, Vec<GuildId>) {
     let user_id = user.id;
     let guild_ids: Vec<GuildId> = snapshot.guilds.iter().map(|guild| guild.id).collect();
@@ -489,6 +520,11 @@ async fn ready_event(
     let own = presence::view(user_id, presence::Viewer::Owner, now);
     let mut presences = presence::snapshot(user_id, &snapshot.members, &friend_set, now);
     presences.extend(presence::friend_snapshot(&friend_ids, now));
+    let mut calls = state.voice.calls_for(user_id);
+    if let Some(discretion) = discretion {
+        discretion.quiet_presences(&mut presences);
+        calls = discretion.quiet_calls(calls);
+    }
     let read_states = crate::api::read_states::snapshot(state, user_id)
         .await
         .unwrap_or_default();
@@ -547,7 +583,7 @@ async fn ready_event(
         channels: snapshot.channels,
         read_states,
         settings,
-        calls: state.voice.calls_for(user_id),
+        calls,
         emojis,
         bookmarks,
         close_friends,
@@ -557,6 +593,10 @@ async fn ready_event(
         hidden_muted_guilds,
         screening_pending,
         online_alerts,
+        ignored_user_ids: discretion
+            .map(Discretion::ignored_user_ids)
+            .unwrap_or_default(),
+        message_request_ids: discretion.map(Discretion::held_dm_ids).unwrap_or_default(),
     };
     (ready, guild_ids)
 }
@@ -572,7 +612,23 @@ async fn fresh_ready(state: &AppState, active: &Session) -> Option<GatewayFrame>
         intents: state.bots.intents(bot.application_id),
         sessions: u32::try_from(state.bots.open_sessions(bot.application_id)).unwrap_or(u32::MAX),
     });
-    let (ready, _) = ready_event(state, user, &active.id, snapshot, application).await;
+    let discretion = match active.bot {
+        Some(_) => None,
+        None => Some(
+            Discretion::load(&state.db.pool, active.user_id)
+                .await
+                .ok()?,
+        ),
+    };
+    let (ready, _) = ready_event(
+        state,
+        user,
+        &active.id,
+        snapshot,
+        application,
+        discretion.as_ref(),
+    )
+    .await;
     Some(GatewayFrame::dispatch(
         0,
         "READY",

@@ -219,6 +219,8 @@ pub fn event_gate(event: &str) -> EventGate {
         | crate::summaries::CHANNEL_SUMMARIES_UPDATE
         | crate::summaries::FRIEND_ONLINE
         | crate::summaries::ONLINE_ALERTS_UPDATE
+        | crate::ignores::USER_IGNORES_UPDATE
+        | crate::ignores::MESSAGE_REQUEST_UPDATE
         | crate::chess_review::CHESS_REVIEW_UPDATE
         | crate::marketplace::MOD_REVOKED => EventGate::Never,
         _ => EventGate::Unclassified,
@@ -1123,6 +1125,8 @@ mod tests {
             crate::interaction::INTERACTION_DEFERRED,
             crate::full_profile::FRIEND_NICKNAME_UPDATE,
             crate::connections::USER_CONNECTIONS_UPDATE,
+            crate::ignores::USER_IGNORES_UPDATE,
+            crate::ignores::MESSAGE_REQUEST_UPDATE,
             crate::onboarding::GUILD_ONBOARDING_UPDATE,
             crate::automod::GUILD_RAID_UPDATE,
             crate::scheduled::SCHEDULED_MESSAGE_CREATE,

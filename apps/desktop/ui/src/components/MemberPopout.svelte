@@ -34,10 +34,10 @@
     openDirectMessage,
     removeFriend,
     richOf,
-    setLocalSet,
+    setIgnored,
     toggleCloseFriend,
   } from "../lib/sharedActions";
-  import { app, findUser, inLocalSet, isCloseFriend, joinDmCall, openReport, timeoutEnd } from "../lib/store";
+  import { app, findUser, ignores, isCloseFriend, joinDmCall, openReport, timeoutEnd } from "../lib/store";
   import { profileReturnFocus } from "../lib/lateActions";
   import type { PresenceStatus, ProfileCard } from "../lib/store";
   import { pushToast } from "../lib/toasts";
@@ -107,7 +107,7 @@
   const relation = $derived($app.relationships.find((entry) => entry.user.id === userId)?.kind ?? null);
   const blocked = $derived(relation === "blocked");
   const closeFriend = $derived(relation === "friend" && isCloseFriend($app, userId));
-  const ignored = $derived(inLocalSet($app, "ignored", userId));
+  const ignored = $derived(ignores($app, userId));
   const rights = $derived(memberModerationRights($app, userId));
   const silencedUntil = $derived(inGuild ? timeoutEnd($app, userId) : null);
   const canReport = $derived(inGuild && !self && !system);
@@ -305,9 +305,11 @@
     void act(() => removeFriend(userId)).then(() => void closeMenu());
   }
 
-  function ignore(): void {
-    setLocalSet("ignored", userId, !ignored);
-    pushToast({ title: ignored ? "Membre ignoré" : "Membre de nouveau visible", body: name, tone: "info", action: null });
+  async function ignore(): Promise<void> {
+    const on = !ignored;
+    if (await setIgnored(userId, on)) {
+      pushToast({ title: on ? "Membre ignoré" : "Membre de nouveau visible", body: name, tone: "info", action: null });
+    }
   }
 
   function report(): void {
@@ -523,7 +525,7 @@
         </button>
       {/if}
       {#if !self && !system}
-        <button type="button" role="menuitemcheckbox" aria-checked={ignored} class="item" data-testid="popout-menu-ignore" onclick={ignore}>
+        <button type="button" role="menuitemcheckbox" aria-checked={ignored} class="item" data-testid="popout-menu-ignore" title="Masque ses messages, mentions et alertes sans l'avertir. « Bloquer » l'empêche de vous écrire." onclick={() => void ignore()}>
           <Icon name="eye-off" size={14} />Ignorer
         </button>
         {#if blocked}

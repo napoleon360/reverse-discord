@@ -115,7 +115,7 @@ async fn migration_0057_keeps_every_existing_cosmetic_and_grants_the_soundboard(
     let directory = scratch("migration");
     let db = migrated_from_0056(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 70);
+    assert_eq!(crate::pool::latest_migration(), 71);
     let alice = users::cosmetics_of(pool, ALICE).await.expect("alice");
     assert_eq!(alice.avatar_decoration.as_deref(), Some("kitsune"));
     assert_eq!(alice.profile_effect.as_deref(), Some("fireflies"));
@@ -157,15 +157,15 @@ async fn migration_0057_keeps_every_existing_cosmetic_and_grants_the_soundboard(
         "UPDATE guilds SET tag_text = 'É1' WHERE id = 30",
         "UPDATE guilds SET tag_color = 16777216 WHERE id = 30",
         "UPDATE users SET name_font = 'comic' WHERE id = 1",
-        "INSERT INTO user_ui_preferences (user_id, app_icon, updated_at) VALUES (2, 'rainbow', 1)",
-        "INSERT INTO user_ui_preferences (user_id, typing_indicator, updated_at) VALUES (1, 'spinner', 1)",
+        "UPDATE user_ui_preferences SET app_icon = 'rainbow' WHERE user_id = 2",
+        "UPDATE user_ui_preferences SET typing_indicator = 'spinner' WHERE user_id = 1",
         "UPDATE users SET active_tag_guild_id = 999 WHERE id = 1",
     ] {
         assert!(refused(pool, statement).await, "{statement}");
     }
     assert!(!refused(
         pool,
-        "INSERT INTO user_ui_preferences (user_id, app_icon, typing_indicator, updated_at) VALUES (3, 'ember', 'wave', 1)"
+        "UPDATE user_ui_preferences SET app_icon = 'ember', typing_indicator = 'wave' WHERE user_id = 1"
     )
     .await);
     assert!(!refused(pool, "UPDATE guilds SET tag_text = 'Ab12' WHERE id = 31").await);

@@ -124,18 +124,25 @@ impl NotificationScope {
 #[serde(rename_all = "snake_case")]
 pub enum DmPrivacy {
     Everyone,
-    #[default]
     GuildMembers,
+    #[default]
+    Requests,
     FriendsOnly,
 }
 
 impl DmPrivacy {
-    pub const ALL: [Self; 3] = [Self::Everyone, Self::GuildMembers, Self::FriendsOnly];
+    pub const ALL: [Self; 4] = [
+        Self::Everyone,
+        Self::GuildMembers,
+        Self::Requests,
+        Self::FriendsOnly,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Everyone => "everyone",
             Self::GuildMembers => "guild_members",
+            Self::Requests => "requests",
             Self::FriendsOnly => "friends_only",
         }
     }
@@ -147,9 +154,13 @@ impl DmPrivacy {
     pub const fn admits(self, friend: bool, shares_guild: bool) -> bool {
         match self {
             Self::Everyone => true,
-            Self::GuildMembers => friend || shares_guild,
+            Self::GuildMembers | Self::Requests => friend || shares_guild,
             Self::FriendsOnly => friend,
         }
+    }
+
+    pub const fn holds_strangers(self) -> bool {
+        matches!(self, Self::Requests)
     }
 }
 
@@ -270,6 +281,8 @@ pub struct UiPreferences {
     pub missed_digest: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub streamer_mode: Option<StreamerMode>,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub message_requests_offer: bool,
     #[serde(default)]
     pub updated_at: Option<i64>,
 }
@@ -452,6 +465,7 @@ impl Default for UiPreferences {
             friend_online_alerts: true,
             missed_digest: true,
             streamer_mode: None,
+            message_requests_offer: false,
             updated_at: None,
         }
     }
@@ -505,6 +519,8 @@ pub struct UiPreferencesPatch {
     pub missed_digest: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub streamer_mode: Option<StreamerMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_requests_offer: Option<bool>,
 }
 
 impl UiPreferencesPatch {
@@ -530,6 +546,7 @@ impl UiPreferencesPatch {
             && self.friend_online_alerts.is_none()
             && self.missed_digest.is_none()
             && self.streamer_mode.is_none()
+            && self.message_requests_offer.is_none()
     }
 
     pub fn apply_to(&self, current: &UiPreferences) -> UiPreferences {
@@ -574,6 +591,9 @@ impl UiPreferencesPatch {
                 .unwrap_or(current.friend_online_alerts),
             missed_digest: self.missed_digest.unwrap_or(current.missed_digest),
             streamer_mode: self.streamer_mode.or(current.streamer_mode),
+            message_requests_offer: current.message_requests_offer
+                && self.message_requests_offer.unwrap_or(true)
+                && self.dm_privacy.is_none(),
             updated_at: current.updated_at,
         }
     }
@@ -658,7 +678,7 @@ mod tests {
                     "ptt_release_ms": 200,
                     "vad_threshold": 0.02,
                     "accent_color": null,
-                    "dm_privacy": "guild_members",
+                    "dm_privacy": "requests",
                     "friend_request_privacy": "everyone",
                     "dnd_allow_close_friends": true,
                     "receive_system_announcements": true,
@@ -740,6 +760,13 @@ mod tests {
         assert!(DmPrivacy::GuildMembers.admits(false, true));
         assert!(DmPrivacy::GuildMembers.admits(true, false));
         assert!(!DmPrivacy::GuildMembers.admits(false, false));
+        assert!(DmPrivacy::Requests.admits(false, true));
+        assert!(DmPrivacy::Requests.admits(true, false));
+        assert!(!DmPrivacy::Requests.admits(false, false));
+        assert_eq!(
+            DmPrivacy::ALL.map(DmPrivacy::holds_strangers),
+            [false, false, true, false]
+        );
         assert!(DmPrivacy::FriendsOnly.admits(true, false));
         assert!(!DmPrivacy::FriendsOnly.admits(false, true));
         assert!(FriendRequestPrivacy::Everyone.admits(false));
@@ -1039,5 +1066,27 @@ mod tests {
         }
         assert_eq!(Theme::parse("light"), Some(Theme::Light));
         assert_eq!(Theme::parse("sepia"), None);
+    }
+
+    #[test]
+    fn the_message_requests_offer_only_goes_away() {
+        let offered = UiPreferences {
+            message_requests_offer: true,
+            dm_privacy: DmPrivacy::GuildMembers,
+            ..UiPreferences::default()
+        };
+        let patched = |body: serde_json::Value| {
+            serde_json::from_value::<UiPreferencesPatch>(body)
+                .expect("patch")
+                .apply_to(&offered)
+        };
+        assert!(patched(json!({ "theme": "light" })).message_requests_offer);
+        assert!(!patched(json!({ "message_requests_offer": false })).message_requests_offer);
+        assert!(!patched(json!({ "dm_privacy": "requests" })).message_requests_offer);
+        let settled = UiPreferences::default();
+        let asked: UiPreferencesPatch =
+            serde_json::from_value(json!({ "message_requests_offer": true })).expect("patch");
+        assert!(!asked.is_empty());
+        assert!(!asked.apply_to(&settled).message_requests_offer);
     }
 }

@@ -127,6 +127,7 @@ async fn spawn_server(label: &str, scheduled_max: u32) -> TestServer {
         .expect("in-memory database");
     let (pushes, address) = spawn_push_service().await;
     let mut state = AppState::new(db, config);
+    crate::common::admit_guild_members(&state.db.pool).await;
     state.outbound = Arc::new(Outbound::new(Network::pinned([(
         "push.example.test",
         address,

@@ -80,6 +80,20 @@ export function failureNotice(failure: FailureInput): FailureNotice {
       action: null,
     };
   }
+  if (code === 40160) {
+    return {
+      title: "En attente d'une réponse",
+      body: `${failure.peerName ?? "Cette personne"} a reçu vos trois premiers messages. Vous pourrez continuer dès que cette personne aura accepté la conversation ou répondu.`,
+      action: null,
+    };
+  }
+  if (code === 40161) {
+    return {
+      title: "Demande en attente",
+      body: "Acceptez d'abord cette demande de message, ou répondez-y, pour appeler, réagir ou voter ici.",
+      action: null,
+    };
+  }
   if (status === 413) {
     const limit = failure.maxFileLabel;
     return {

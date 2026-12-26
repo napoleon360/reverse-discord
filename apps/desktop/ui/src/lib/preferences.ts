@@ -48,7 +48,8 @@ export const DEFAULT_UI: UiSettings = {
   ptt_release_ms: 200,
   vad_threshold: 0.02,
   accent_color: null,
-  dm_privacy: "guild_members",
+  dm_privacy: "requests",
+  message_requests_offer: false,
   friend_request_privacy: "everyone",
   dnd_allow_close_friends: true,
   receive_system_announcements: true,
@@ -114,9 +115,10 @@ function readUi(value: unknown): UiSettings {
       threshold !== null && threshold >= 0 && threshold <= 1 ? threshold : DEFAULT_UI.vad_threshold,
     accent_color: isAccent(payload.accent_color) ? payload.accent_color : null,
     dm_privacy:
-      payload.dm_privacy === "everyone" || payload.dm_privacy === "friends_only"
+      payload.dm_privacy === "everyone" || payload.dm_privacy === "friends_only" || payload.dm_privacy === "guild_members"
         ? payload.dm_privacy
-        : "guild_members",
+        : "requests",
+    message_requests_offer: payload.message_requests_offer === true,
     friend_request_privacy:
       payload.friend_request_privacy === "guild_members" || payload.friend_request_privacy === "none"
         ? payload.friend_request_privacy
@@ -248,6 +250,7 @@ export function sameSettings(left: UserSettings, right: UserSettings): boolean {
       value.vad_threshold,
       value.accent_color ?? null,
       value.dm_privacy,
+      value.message_requests_offer === true,
       value.friend_request_privacy,
       value.dnd_allow_close_friends !== false,
       value.receive_system_announcements !== false,

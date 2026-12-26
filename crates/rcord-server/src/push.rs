@@ -10,7 +10,9 @@ use p256::elliptic_curve::sec1::ToSec1Point;
 use p256::{PublicKey, SecretKey};
 use rand::RngCore;
 use rcord_db::repos::push::{self as push_repo, StoredSubscription, VapidKeys};
-use rcord_db::repos::{channels, close_friends, friends, guilds, preferences, roles, users};
+use rcord_db::repos::{
+    channels, close_friends, friends, guilds, ignores, message_requests, preferences, roles, users,
+};
 use rcord_proto::activity::ACTIVITY_LINK_PREFIX;
 use rcord_proto::e2ee::{decode_base64url, encode_base64url};
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, RoleId, UserId};
@@ -479,6 +481,13 @@ async fn decision_for(
 ) -> anyhow::Result<(NotifyDecision, Option<StreamerMode>)> {
     let pool = &state.db.pool;
     if friends::blocked_between(pool, user_id, delivery.author_id).await? {
+        return Ok((NotifyDecision::Silent, None));
+    }
+    let held = match &delivery.origin {
+        Origin::Dm { dm_id, .. } => message_requests::is_held(pool, user_id, *dm_id).await?,
+        Origin::Channel { .. } => false,
+    };
+    if held || ignores::ignores(pool, user_id, delivery.author_id).await? {
         return Ok((NotifyDecision::Silent, None));
     }
     let settings = preferences::settings(pool, user_id).await?;

@@ -328,7 +328,7 @@ fn default_settings() -> Value {
             "ptt_release_ms": 200,
             "vad_threshold": 0.02,
             "accent_color": null,
-            "dm_privacy": "guild_members",
+            "dm_privacy": "requests",
             "friend_request_privacy": "everyone",
             "dnd_allow_close_friends": true,
             "friend_online_alerts": true,

@@ -174,10 +174,10 @@ async fn migration_0062_adds_alerts_notices_and_summaries_and_keeps_rows() {
         .await
         .expect("migration 0062 on a 0061 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 70);
+    assert_eq!(crate::pool::latest_migration(), 71);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        70
+        71
     );
     assert_eq!(count(pool, "SELECT COUNT(*) FROM messages").await, 5);
     assert_eq!(
@@ -214,7 +214,7 @@ async fn migration_0062_adds_alerts_notices_and_summaries_and_keeps_rows() {
     assert!(
         backups
             .iter()
-            .any(|name| name.starts_with("pre-migration-0061-to-0070-")),
+            .any(|name| name.starts_with("pre-migration-0061-to-0071-")),
         "{backups:?}"
     );
     for refused in [

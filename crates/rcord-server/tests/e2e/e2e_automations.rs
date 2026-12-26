@@ -74,6 +74,7 @@ async fn spawn_server() -> TestServer {
         .await
         .expect("in-memory database");
     let state = AppState::new(db.clone(), config);
+    crate::common::admit_guild_members(&state.db.pool).await;
     let worker = crate::common::next_worker();
     *state.ids.lock().await = SnowflakeGenerator::new(worker);
     let app = rcord_server::app::router(state);

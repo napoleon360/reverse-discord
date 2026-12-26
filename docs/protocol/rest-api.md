@@ -769,11 +769,11 @@ Une conversation porte désormais `owner_id` (le créateur d’un groupe, `null`
 
 ### Confidentialité sociale
 
-`ui.dm_privacy` (`everyone`, `guild_members` par défaut, `friends_only`) et `ui.friend_request_privacy` (`everyone` par défaut, `guild_members`, `none`) se lisent et s’écrivent par `GET` et `PATCH /users/@me/settings`.
+`ui.dm_privacy` (`everyone`, `requests` par défaut depuis J63a, `guild_members`, `friends_only`) et `ui.friend_request_privacy` (`everyone` par défaut, `guild_members`, `none`) se lisent et s’écrivent par `GET` et `PATCH /users/@me/settings`.
 
-- `POST /dms` vers une seule personne applique le réglage de la **cible** : `everyone` admet tout compte, `guild_members` un ami ou un membre d’un serveur commun (comportement d’avant J20), `friends_only` un ami seulement ; sinon 403. Un blocage dans un sens ou dans l’autre reste un 403.
+- `POST /dms` vers une seule personne applique le réglage de la **cible** : `everyone` admet tout compte, `guild_members` un ami ou un membre d’un serveur commun (comportement d’avant J20), `requests` les mêmes personnes, mais un non-ami attend une acceptation (voir « Ignorer une personne et demandes de messages (J63a) »), `friends_only` un ami seulement ; sinon 403. Un blocage dans un sens ou dans l’autre reste un 403.
 - `POST /friends` applique le réglage de la cible à une **nouvelle** demande : `guild_members` exige un serveur commun, `none` refuse tout (403). Accepter par ce moyen une demande déjà reçue n’est jamais refusé.
-- Les valeurs par défaut reproduisent le comportement d’avant la migration.
+- La migration de J20 reproduit le comportement d’avant ; celle de J63a garde le réglage de chaque compte existant.
 
 ### Filtres de recherche
 
@@ -1998,3 +1998,26 @@ Catalogue communautaire de mods `.rcordmod` (thèmes, packs de sons, plugins Jav
   - `GET /admin/marketplace/reports?status=` et `POST /admin/marketplace/reports/{id}/resolve` `{ status: "resolved" | "dismissed" }`.
 - Les actions des personnes (publication, version, retrait, avis, signalement) sont aussi inscrites au journal de sécurité, avec l’identifiant du mod.
 - Codes ajoutés par J59-HS-c : 40153 archive refusée par le validateur, 40154 Marketplace ou plugins JavaScript fermés sur l’instance, 40155 quota de publication atteint, 40156 conflit avec une publication existante, 40157 mod révoqué, 40158 texte vide, trop long ou porteur d’un caractère de contrôle ou de direction.
+
+## Ignorer une personne et demandes de messages (J63a)
+
+Migration `0071_j63a_ignore_requests.sql` : table `user_ignores (user_id, target_user_id, created_at)`, colonnes `request_status` (`NULL`, `pending`, `ignored`) et `request_messages` de `dm_recipients`, colonnes `dm_requests` et `dm_requests_offer` de `user_ui_preferences`. Chaque compte existant garde son réglage.
+
+### Ignorer
+
+- `GET /users/@me/ignores` : `[{ user, created_at }]`, par nom d’utilisateur.
+- `PUT /users/@me/ignores/{id}` et `DELETE` sur le même chemin (60 par minute, compteur commun) : la liste complète des identifiants. Rejouées, elles répondent 200 sans rien changer. 404 si le compte n’existe pas ; 400 pour soi-même et au-delà de 1 000 personnes ; 403 `40054` pour le compte officiel de l’instance.
+- Effets, pour la seule personne qui ignore, calculés par le serveur : non-lus, mentions et boîte de réception sans l’auteur ignoré ; réactions, frappe, activités et alertes de connexion retirées ; aucun push ; une conversation fermée le reste ; une demande d’ami ou de message de cette personne n’est plus listée tant que l’ignorance dure. L’historique garde les messages : c’est le client qui les replie.
+- La personne ignorée écrit, réagit et appelle comme avant : mêmes réponses, mêmes événements. Aucune route ne lui dit qu’elle est ignorée, et un tiers voit les mêmes totaux qu’elle.
+- L’export des données (`ignored_users: [{ user_id, username, created_at }]`) ne nomme que les personnes ignorées par le titulaire, jamais celles qui l’ignorent.
+
+### Demandes de messages
+
+- Une conversation ouverte par `POST /dms` ou `POST /dms/secret` vers une personne en mode `requests` devient une demande quand l’auteur n’est ni son ami, ni le compte officiel, ni le robot officiel, et qu’aucune conversation à deux n’était déjà acceptée. La réponse faite à l’auteur ne change pas.
+- `GET /users/@me/message-requests` (la personne qui reçoit) : `[{ dm_id, sender, is_encrypted, message_count, last_message_id, excerpt }]`, la plus récente d’abord, 200 au plus, avec un extrait de 200 caractères (vide pour une conversation secrète). Une conversation ouverte sans message n’y figure pas.
+- `PUT /users/@me/message-requests/{dm_id}` accepte (réponse : la conversation) ; `DELETE` ignore la demande (60 par minute, compteur commun). 404 si rien n’attend. Une demande acceptée ou ignorée l’est pour toutes les conversations en attente du même auteur.
+- Répondre dans la conversation, écrire le premier, l’ouvrir alors que rien n’y est encore écrit ou devenir amis vaut acceptation.
+- Avant l’acceptation, l’auteur envoie trois messages au plus, conversations ordinaire et secrète confondues ; un message supprimé compte toujours. Ensuite : 403 `40160`, que la demande attende ou qu’elle ait été ignorée.
+- Avant l’acceptation, la personne qui reçoit lit l’historique par `GET /dms/{id}/messages` sans que rien ne parte vers l’auteur. Appeler, réagir, voter, dessiner et lancer une activité répondent 403 `40161` ; sa frappe n’est pas diffusée. La conversation manque à `GET /dms`, à la recherche, aux non-lus, à la boîte de réception et au push.
+- Un groupe n’a pas de demande : seul un ami peut y ajouter quelqu’un (règle d’avant J63a, plus stricte).
+- `ui.message_requests_offer` vaut `true` pour un compte existant à qui le nouveau mode peut être proposé ; `PATCH /users/@me/settings` l’éteint (`false`), et choisir un mode l’éteint aussi. Il ne se rallume pas.

@@ -1,3 +1,5 @@
+use super::ignores::heard;
+use super::message_requests::HELD;
 use super::{begin_immediate, id_list};
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, UserId};
 use rcord_proto::social::ReadState;
@@ -48,6 +50,18 @@ pub fn acknowledged(requested: Option<MessageId>, newest: i64) -> i64 {
     }
 }
 
+fn dm_state_select() -> String {
+    format!(
+        "SELECT d.dm_id,
+                (SELECT MAX(m.id) FROM dm_messages m
+                 WHERE m.dm_id = d.dm_id AND m.deleted = 0 AND m.group_event IS NULL AND {heard}),
+                r.last_read_message_id, r.unread_count
+         FROM dm_recipients d
+         LEFT JOIN dm_read_states r ON r.dm_id = d.dm_id AND r.user_id = d.user_id",
+        heard = heard("d.user_id", "m.author_id"),
+    )
+}
+
 pub async fn channels(
     pool: &SqlitePool,
     user_id: UserId,
@@ -56,16 +70,17 @@ pub async fn channels(
     if channel_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let rows = sqlx::query_as::<_, ChannelStateRow>(
+    let rows = sqlx::query_as::<_, ChannelStateRow>(&format!(
         "SELECT c.id, c.guild_id,
                 (SELECT MAX(m.id) FROM messages m
-                 WHERE m.channel_id = c.id AND m.deleted = 0 AND m.thread_id IS NULL),
+                 WHERE m.channel_id = c.id AND m.deleted = 0 AND m.thread_id IS NULL AND {heard}),
                 r.last_read_message_id, r.mention_count
          FROM channels c
-         LEFT JOIN channel_read_states r ON r.channel_id = c.id AND r.user_id = ?
-         WHERE c.kind IN ('text', 'voice') AND c.id IN (SELECT value FROM json_each(?))
+         LEFT JOIN channel_read_states r ON r.channel_id = c.id AND r.user_id = ?1
+         WHERE c.kind IN ('text', 'voice') AND c.id IN (SELECT value FROM json_each(?2))
          ORDER BY c.id",
-    )
+        heard = heard("?1", "m.author_id"),
+    ))
     .bind(user_id.as_u64() as i64)
     .bind(id_list(channel_ids))
     .fetch_all(pool)
@@ -82,15 +97,10 @@ pub async fn channel(
 }
 
 pub async fn dms(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<ReadState>> {
-    let rows = sqlx::query_as::<_, DmStateRow>(
-        "SELECT d.dm_id,
-                (SELECT MAX(m.id) FROM dm_messages m WHERE m.dm_id = d.dm_id AND m.deleted = 0 AND m.group_event IS NULL),
-                r.last_read_message_id, r.unread_count
-         FROM dm_recipients d
-         LEFT JOIN dm_read_states r ON r.dm_id = d.dm_id AND r.user_id = d.user_id
-         WHERE d.user_id = ?
-         ORDER BY d.dm_id",
-    )
+    let rows = sqlx::query_as::<_, DmStateRow>(&format!(
+        "{} WHERE d.user_id = ? AND d.request_status IS NULL ORDER BY d.dm_id",
+        dm_state_select()
+    ))
     .bind(user_id.as_u64() as i64)
     .fetch_all(pool)
     .await?;
@@ -102,19 +112,72 @@ pub async fn dm(
     user_id: UserId,
     dm_id: ChannelId,
 ) -> sqlx::Result<Option<ReadState>> {
-    let row = sqlx::query_as::<_, DmStateRow>(
-        "SELECT d.dm_id,
-                (SELECT MAX(m.id) FROM dm_messages m WHERE m.dm_id = d.dm_id AND m.deleted = 0 AND m.group_event IS NULL),
-                r.last_read_message_id, r.unread_count
-         FROM dm_recipients d
-         LEFT JOIN dm_read_states r ON r.dm_id = d.dm_id AND r.user_id = d.user_id
-         WHERE d.user_id = ? AND d.dm_id = ?",
-    )
+    let row = sqlx::query_as::<_, DmStateRow>(&format!(
+        "{} WHERE d.user_id = ? AND d.dm_id = ?",
+        dm_state_select()
+    ))
     .bind(user_id.as_u64() as i64)
     .bind(dm_id.as_u64() as i64)
     .fetch_optional(pool)
     .await?;
     Ok(row.map(map_dm_state))
+}
+
+async fn mentions_after(
+    tx: &mut Transaction<'static, Sqlite>,
+    user_id: UserId,
+    channel_id: ChannelId,
+    marker: i64,
+) -> sqlx::Result<i64> {
+    let (remaining,) = sqlx::query_as::<_, (i64,)>(&format!(
+        "SELECT COUNT(*) FROM messages m
+         WHERE m.channel_id = ?2 AND m.deleted = 0 AND m.thread_id IS NULL AND m.id > ?3 AND m.author_id <> ?1
+           AND {heard}
+           AND (m.mention_everyone = 1
+                OR EXISTS (
+                    SELECT 1 FROM message_mentions mm
+                    WHERE mm.message_id = m.id AND mm.user_id = ?1
+                )
+                OR EXISTS (
+                    SELECT 1 FROM message_role_mentions rm
+                    JOIN member_roles mr ON mr.role_id = rm.role_id
+                    WHERE rm.message_id = m.id AND mr.user_id = ?1
+                ))",
+        heard = heard("?1", "m.author_id"),
+    ))
+    .bind(user_id.as_u64() as i64)
+    .bind(channel_id.as_u64() as i64)
+    .bind(marker)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(remaining)
+}
+
+pub(crate) async fn recount_channel(
+    tx: &mut Transaction<'static, Sqlite>,
+    user_id: UserId,
+    channel_id: ChannelId,
+) -> sqlx::Result<()> {
+    let marker = sqlx::query_as::<_, (i64,)>(
+        "SELECT last_read_message_id FROM channel_read_states WHERE user_id = ? AND channel_id = ?",
+    )
+    .bind(user_id.as_u64() as i64)
+    .bind(channel_id.as_u64() as i64)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some((marker,)) = marker else {
+        return Ok(());
+    };
+    let remaining = mentions_after(tx, user_id, channel_id, marker).await?;
+    sqlx::query(
+        "UPDATE channel_read_states SET mention_count = ? WHERE user_id = ? AND channel_id = ?",
+    )
+    .bind(remaining)
+    .bind(user_id.as_u64() as i64)
+    .bind(channel_id.as_u64() as i64)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 pub async fn ack_channel(
@@ -131,27 +194,7 @@ pub async fn ack_channel(
     .fetch_one(&mut *tx)
     .await?;
     let marker = acknowledged(requested, newest);
-    let (remaining,) = sqlx::query_as::<_, (i64,)>(
-        "SELECT COUNT(*) FROM messages m
-         WHERE m.channel_id = ? AND m.deleted = 0 AND m.thread_id IS NULL AND m.id > ? AND m.author_id <> ?
-           AND (m.mention_everyone = 1
-                OR EXISTS (
-                    SELECT 1 FROM message_mentions mm
-                    WHERE mm.message_id = m.id AND mm.user_id = ?
-                )
-                OR EXISTS (
-                    SELECT 1 FROM message_role_mentions rm
-                    JOIN member_roles mr ON mr.role_id = rm.role_id
-                    WHERE rm.message_id = m.id AND mr.user_id = ?
-                ))",
-    )
-    .bind(channel_id.as_u64() as i64)
-    .bind(marker)
-    .bind(user_id.as_u64() as i64)
-    .bind(user_id.as_u64() as i64)
-    .bind(user_id.as_u64() as i64)
-    .fetch_one(&mut *tx)
-    .await?;
+    let remaining = mentions_after(&mut tx, user_id, channel_id, marker).await?;
     sqlx::query(
         "INSERT INTO channel_read_states (user_id, channel_id, last_read_message_id, mention_count)
          VALUES (?, ?, ?, ?)
@@ -291,9 +334,13 @@ pub(crate) async fn forget_mentions(
     sqlx::query(
         "UPDATE channel_read_states SET mention_count = mention_count - 1
          WHERE channel_id = ? AND mention_count > 0 AND last_read_message_id < ?
-           AND user_id IN (SELECT user_id FROM message_mentions WHERE message_id = ?)",
+           AND user_id IN (SELECT user_id FROM message_mentions WHERE message_id = ?)
+           AND NOT EXISTS (SELECT 1 FROM messages m
+                           JOIN user_ignores ig ON ig.target_user_id = m.author_id
+                           WHERE m.id = ? AND ig.user_id = channel_read_states.user_id)",
     )
     .bind(channel_id.as_u64() as i64)
+    .bind(message_id.as_u64() as i64)
     .bind(message_id.as_u64() as i64)
     .bind(message_id.as_u64() as i64)
     .execute(&mut **tx)
@@ -327,12 +374,13 @@ pub(crate) async fn bump_dm_unread(
     dm_id: ChannelId,
     author_id: UserId,
 ) -> sqlx::Result<()> {
-    sqlx::query(
+    sqlx::query(&format!(
         "INSERT INTO dm_read_states (user_id, dm_id, last_read_message_id, unread_count)
          SELECT r.user_id, r.dm_id, 0, 1 FROM dm_recipients r
-         WHERE r.dm_id = ? AND r.user_id <> ?
+         WHERE r.dm_id = ?1 AND r.user_id <> ?2 AND r.request_status IS NULL AND {heard}
          ON CONFLICT (user_id, dm_id) DO UPDATE SET unread_count = unread_count + 1",
-    )
+        heard = heard("r.user_id", "?2"),
+    ))
     .bind(dm_id.as_u64() as i64)
     .bind(author_id.as_u64() as i64)
     .execute(&mut **tx)
@@ -344,7 +392,7 @@ pub(crate) async fn recount_dm(
     tx: &mut Transaction<'static, Sqlite>,
     dm_id: ChannelId,
 ) -> sqlx::Result<()> {
-    sqlx::query(
+    sqlx::query(&format!(
         "UPDATE dm_read_states SET unread_count = (
              SELECT COUNT(*) FROM dm_messages m
              WHERE m.dm_id = dm_read_states.dm_id
@@ -352,9 +400,14 @@ pub(crate) async fn recount_dm(
                AND m.group_event IS NULL
                AND m.id > dm_read_states.last_read_message_id
                AND m.author_id <> dm_read_states.user_id
+               AND {heard}
+               AND NOT EXISTS (SELECT 1 FROM dm_recipients q
+                               WHERE q.dm_id = m.dm_id AND q.user_id = dm_read_states.user_id
+                                 AND q.{HELD})
          )
          WHERE dm_id = ?",
-    )
+        heard = heard("dm_read_states.user_id", "m.author_id"),
+    ))
     .bind(dm_id.as_u64() as i64)
     .execute(&mut **tx)
     .await?;

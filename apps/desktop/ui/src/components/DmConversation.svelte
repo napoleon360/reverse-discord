@@ -14,7 +14,7 @@
   import { openFullProfile } from "../lib/profileModal";
   import { LOCKED_MESSAGE, UNENCRYPTED_BADGE, lockedOut, secretSendBlock, unencryptedInSecret } from "../lib/secretGate";
   import type { SecretVaultStatus } from "../lib/secretGate";
-  import { app, closedDmSearch, editableContent, findUser, jumpToDmMessage, markDmRead, mentionContext, messageExcerpt, openChannelLink, openProfile, pendingReminder, postPoll, savedKey, editLastMessage, endCamera, inDmCall, setAttention, settleEditRequest, startCamera } from "../lib/store";
+  import { app, closedDmSearch, editableContent, findUser, ignores, jumpToDmMessage, markDmRead, mentionContext, messageExcerpt, openChannelLink, openProfile, pendingReminder, postPoll, savedKey, editLastMessage, endCamera, inDmCall, setAttention, settleEditRequest, startCamera } from "../lib/store";
   import { hideEmbeds } from "../lib/messageActions";
   import { dmMentionDirectory } from "../lib/deferredActions";
   import { acknowledgeDm, closeDmPins, dismissCallNotice, dmUnreadCount, fetchDmReactors, loadNewerDmMessages, loadOlderDmMessages, notifyDmTyping, openDmPins, postDirectMessage, refreshDmAttachments, reviseDirectMessage } from "../lib/dmActions";
@@ -28,6 +28,7 @@
   import { joinCall } from "../lib/stageActions";
   import CallBanner from "./CallBanner.svelte";
   import Composer from "./Composer.svelte";
+  import IgnoredMessage from "./IgnoredMessage.svelte";
   import PendingMessages from "./PendingMessages.svelte";
   import InboxButton from "./InboxButton.svelte";
   import RichMessage from "./RichMessage.svelte";
@@ -521,7 +522,7 @@
   });
 </script>
 
-{#snippet row(message: DmMessage, interactive: boolean)}
+{#snippet wholeRow(message: DmMessage, interactive: boolean)}
   {@const author = findUser($app, message.author_id)}
   {@const own = message.author_id === selfId}
   {@const reply = replyPreview(message)}
@@ -648,6 +649,14 @@
       ? () => reminderModal.set({ kind: "dm", dmId: message.dm_id, messageId: message.id })
       : undefined}
   />
+{/snippet}
+
+{#snippet row(message: DmMessage, interactive: boolean)}
+  {#if message.author_id !== selfId && ignores($app, message.author_id)}
+    <IgnoredMessage>{@render wholeRow(message, interactive)}</IgnoredMessage>
+  {:else}
+    {@render wholeRow(message, interactive)}
+  {/if}
 {/snippet}
 
 <header

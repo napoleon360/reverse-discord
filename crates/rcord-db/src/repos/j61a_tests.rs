@@ -87,17 +87,17 @@ async fn migration_0070_adds_the_departures_to_a_copy_and_changes_nothing_else()
     let directory = scratch("migration-0070");
     let (origin, copy) = (directory.join("origin.db"), directory.join("copy.db"));
     let old = opened(&origin).await;
-    let before = Migrator {
+    let up_to = |version: i64| Migrator {
         migrations: Cow::Owned(
             BEFORE
                 .iter()
-                .filter(|migration| migration.version <= 69)
+                .filter(|migration| migration.version <= version)
                 .cloned()
                 .collect(),
         ),
         ..Migrator::DEFAULT
     };
-    before.run(&old).await.expect("schema 0069");
+    up_to(69).run(&old).await.expect("schema 0069");
     sqlx::raw_sql(ROWS_AT_0069)
         .execute(&old)
         .await
@@ -105,11 +105,12 @@ async fn migration_0070_adds_the_departures_to_a_copy_and_changes_nothing_else()
     let expected = contents(&old).await;
     assert!(expected.iter().any(|row| row.contains("un message gardé")));
     instance::snapshot_into(&old, &copy).await.expect("a copy");
-    let db = Db::connect(&url_of(&copy))
+    let migrated = opened(&copy).await;
+    up_to(70)
+        .run(&migrated)
         .await
         .expect("migration 0070 on a copy at 0069");
-    let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 70);
+    let pool = &migrated;
     assert_eq!(contents(pool).await, expected);
     assert_eq!(voice_departures::all(pool).await.expect("departures"), []);
     assert_eq!(
@@ -120,14 +121,13 @@ async fn migration_0070_adds_the_departures_to_a_copy_and_changes_nothing_else()
         .await,
         ["user_id", "left_at"]
     );
-    db.rights.close().await;
-    db.pool.close().await;
-    let again = Db::connect(&url_of(&copy)).await.expect("a second start");
-    assert_eq!(contents(&again.pool).await, expected);
+    migrated.close().await;
+    let again = opened(&copy).await;
+    up_to(70).run(&again).await.expect("a second start");
+    assert_eq!(contents(&again).await, expected);
     assert_eq!(contents(&old).await, expected);
     old.close().await;
-    again.rights.close().await;
-    again.pool.close().await;
+    again.close().await;
     let _ = std::fs::remove_dir_all(&directory);
 }
 
