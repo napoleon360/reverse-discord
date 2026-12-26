@@ -823,6 +823,7 @@ pub async fn delete_account(
     }
     for statement in [
         "DELETE FROM sessions WHERE user_id = ?1",
+        "DELETE FROM voice_departures WHERE user_id = ?1",
         "DELETE FROM user_backup_codes WHERE user_id = ?1",
         "DELETE FROM login_devices WHERE user_id = ?1",
         "DELETE FROM relationships WHERE user_id = ?1 OR target_id = ?1",

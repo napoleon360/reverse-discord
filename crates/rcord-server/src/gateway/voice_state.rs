@@ -32,6 +32,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 use tokio::time::MissedTickBehavior;
 
+pub mod departures;
 pub mod rounds;
 
 const ORPHAN_GRACE: Duration = Duration::from_secs(60);
@@ -434,6 +435,7 @@ enum End {
 }
 
 mod places {
+    use super::departures::Departures;
     use super::{Held, Room, Seat, VoiceState, ORPHAN_GRACE, TICKETS_KEPT};
     use rcord_proto::ids::{ChannelId, SessionId, UserId};
     use rcord_proto::voice::VoiceTarget;
@@ -454,6 +456,8 @@ mod places {
         seated: HashMap<Seat, VoiceState>,
         held: HashMap<Seat, Held>,
         tickets: HashMap<UserId, Option<Ticket>>,
+        pub departures: Departures,
+        pub unsure_until: Option<Instant>,
     }
 
     impl Deref for Places {
@@ -502,7 +506,7 @@ mod places {
             &self,
             user_id: UserId,
             device: SessionId,
-            unknown: Option<VoiceTarget>,
+            asked: VoiceTarget,
         ) -> Option<VoiceTarget> {
             let person = Seat::person(user_id);
             let place = self
@@ -512,7 +516,7 @@ mod places {
                 .or_else(|| self.ticket(user_id).map(|ticket| &ticket.place));
             match place {
                 Some(place) => place.held_by(device).then(|| place.target()),
-                None => unknown.filter(|_| !self.tickets.contains_key(&user_id)),
+                None => (self.unsure() && !self.knows(user_id)).then_some(asked),
             }
         }
 
@@ -520,8 +524,34 @@ mod places {
             self.tickets.insert(user_id, None);
         }
 
+        pub fn knows(&self, user_id: UserId) -> bool {
+            self.tickets.contains_key(&user_id)
+        }
+
+        fn unsure(&self) -> bool {
+            self.unsure_until
+                .is_some_and(|until| Instant::now() < until)
+        }
+
+        fn depart(&mut self, user_id: UserId) {
+            let person = Seat::person(user_id);
+            if !self.seated.contains_key(&person) && !self.held.contains_key(&person) {
+                self.departures.note(user_id);
+            }
+        }
+
+        pub fn close(&mut self, user_id: UserId) {
+            self.spend(user_id);
+            self.depart(user_id);
+        }
+
         pub fn know(&mut self, user_id: UserId) {
-            self.tickets.entry(user_id).or_default();
+            if !self.knows(user_id) {
+                self.spend(user_id);
+                if self.unsure() {
+                    self.depart(user_id);
+                }
+            }
         }
 
         pub fn turn_down(&mut self, user_id: UserId, dm_id: ChannelId) {
@@ -530,8 +560,17 @@ mod places {
         }
 
         fn tear(&mut self, gone: impl Fn(UserId, &VoiceState) -> bool) {
+            let mut torn = Vec::new();
             for (user_id, ticket) in &mut self.tickets {
-                ticket.take_if(|ticket| gone(*user_id, &ticket.place));
+                if ticket
+                    .take_if(|ticket| gone(*user_id, &ticket.place))
+                    .is_some()
+                {
+                    torn.push(*user_id);
+                }
+            }
+            for user_id in torn {
+                self.depart(user_id);
             }
         }
 
@@ -564,6 +603,7 @@ mod places {
             rooms: &HashMap<ChannelId, Room>,
         ) -> (Option<VoiceState>, Option<VoiceState>) {
             self.spend(seat.user_id);
+            self.departures.forget(seat.user_id);
             let held = self.held.remove(&seat).map(|held| held.state);
             let seated = self.seated.insert(seat, place);
             self.close_calls(seated.iter().chain(&held), rooms);
@@ -606,6 +646,10 @@ mod places {
             held.sort_unstable_by_key(|(seat, _)| *seat);
             let ended = seated.iter().chain(&held);
             if !cut {
+                let people = ended.clone().filter(|(_, place)| place.session.is_some());
+                for (seat, _) in people {
+                    self.depart(seat.user_id);
+                }
                 self.close_calls(ended.map(|(_, place)| place), rooms);
                 return (seated, held);
             }
@@ -1050,16 +1094,16 @@ impl Table {
 pub struct VoiceRegistry {
     table: Mutex<Table>,
     bot_cap: AtomicUsize,
-    remembers_from: Instant,
     bell: Notify,
 }
 
 impl Default for VoiceRegistry {
     fn default() -> Self {
+        let mut table = Table::default();
+        table.states.unsure_until = Some(Instant::now() + RESTART_GRACE);
         Self {
-            table: Mutex::default(),
+            table: Mutex::new(table),
             bot_cap: AtomicUsize::new(BOT_VOICE_PER_INSTANCE),
-            remembers_from: Instant::now() + RESTART_GRACE,
             bell: Notify::new(),
         }
     }
@@ -1153,11 +1197,10 @@ impl VoiceRegistry {
         let channel_id = target.channel_id();
         let bot = slot.guild_id.is_some();
         let astray = held.returning
-            && held.session.and_then(|device| {
-                table
-                    .states
-                    .way_back(user_id, device, self.after_a_restart(target))
-            }) != Some(target);
+            && held
+                .session
+                .and_then(|device| table.states.way_back(user_id, device, target))
+                != Some(target);
         if astray {
             return Settled::Gone;
         }
@@ -1477,12 +1520,12 @@ impl VoiceRegistry {
         idle
     }
 
-    fn after_a_restart(&self, asked: VoiceTarget) -> Option<VoiceTarget> {
-        (Instant::now() < self.remembers_from).then_some(asked)
-    }
-
     pub fn ask_in(&self, user_id: UserId) {
         self.table().states.spend(user_id);
+    }
+
+    pub fn turn_away(&self, user_id: UserId) {
+        self.table().states.close(user_id);
     }
 
     pub fn ask_back(
@@ -1491,9 +1534,7 @@ impl VoiceRegistry {
         device: SessionId,
         asked: VoiceTarget,
     ) -> Option<VoiceTarget> {
-        self.table()
-            .states
-            .way_back(user_id, device, self.after_a_restart(asked))
+        self.table().states.way_back(user_id, device, asked)
     }
 
     pub fn leave(&self, user_id: UserId) -> Option<VoiceState> {
@@ -1912,13 +1953,10 @@ impl VoiceRegistry {
             .collect()
     }
 
-    pub fn mls_roster(&self, channel_id: ChannelId) -> Vec<(UserId, Instant)> {
-        self.table()
-            .members(channel_id)
-            .into_iter()
-            .filter(|(_, state)| !state.bot && !state.on_stage())
-            .map(|(user_id, state)| (user_id, state.joined_at))
-            .collect()
+    pub fn mls_roster(&self, channel_id: ChannelId) -> Evicted {
+        let mut listed = self.table().members(channel_id);
+        listed.retain(|(_, state)| !state.bot && !state.on_stage());
+        listed
     }
 
     pub fn members_of(&self, channel_id: ChannelId) -> Vec<UserId> {
@@ -2357,11 +2395,23 @@ pub fn announce_state(state: &AppState, user_id: UserId, current: &VoiceState) {
     watch::settle(state);
     crate::gateway::activities::settle_voice(state);
     settle_vacated(state);
+    state.voice_mls.between_batches(|announced| {
+        if state.voice.occupying(user_id, current.occupation).is_none() {
+            return;
+        }
+        if !current.bot {
+            announced.insert(user_id, current.occupation);
+        }
+        show(state, user_id, current);
+    });
+}
+
+fn show(state: &AppState, user_id: UserId, seat: &VoiceState) {
     publish(
         state,
-        current,
+        seat,
         VOICE_STATE_UPDATE,
-        GatewayEvent::payload(&current.event(user_id)),
+        GatewayEvent::payload(&seat.event(user_id)),
     );
 }
 
@@ -2377,12 +2427,24 @@ pub fn announce_departure(state: &AppState, user_id: UserId, previous: &VoiceSta
     watch::settle(state);
     crate::gateway::activities::settle_voice(state);
     settle_vacated(state);
-    publish(
-        state,
-        previous,
-        VOICE_STATE_UPDATE,
-        GatewayEvent::payload(&previous.departure(user_id)),
-    );
+    state.voice_mls.between_batches(|announced| {
+        publish(
+            state,
+            previous,
+            VOICE_STATE_UPDATE,
+            GatewayEvent::payload(&previous.departure(user_id)),
+        );
+        let latest = announced.get(&user_id).filter(|_| !previous.bot);
+        let Some(latest) = latest else {
+            return;
+        };
+        match state.voice.occupying(user_id, *latest) {
+            Some(seat) => show(state, user_id, &seat),
+            None => {
+                announced.remove(&user_id);
+            }
+        }
+    });
 }
 
 pub fn left_for_its_own_seat(
@@ -2537,6 +2599,11 @@ pub(crate) fn depart(state: &AppState, user_id: UserId, previous: &VoiceState, a
         watch::settle(state);
         crate::gateway::activities::settle_voice(state);
         settle_vacated(state);
+        state.voice_mls.between_batches(|announced| {
+            if announced.get(&user_id) == Some(&previous.occupation) {
+                announced.remove(&user_id);
+            }
+        });
     }
     if announce && previous.on_stage() {
         crate::api::stage::announce_later(state, previous.channel_id);
@@ -2711,6 +2778,9 @@ pub async fn sweep_orphans(state: AppState) {
 
 #[cfg(test)]
 mod chance;
+
+#[cfg(test)]
+pub(crate) use chance::Dice;
 
 #[cfg(test)]
 mod tests {
@@ -4416,7 +4486,7 @@ mod tests {
 
     fn after_the_grace() -> VoiceRegistry {
         VoiceRegistry {
-            remembers_from: Instant::now(),
+            table: Mutex::default(),
             ..VoiceRegistry::default()
         }
     }
@@ -4554,6 +4624,84 @@ mod tests {
             });
             assert_eq!(taken, Some((LOBBY, Some(PHONE))));
         }
+    }
+
+    #[test]
+    fn an_end_that_closes_a_return_is_noted_until_a_new_seat_or_five_minutes() {
+        let noted = |registry: &VoiceRegistry| -> Vec<(UserId, bool)> {
+            let changes = registry.departures_to_write();
+            registry.departures_written(&changes);
+            assert!(registry.departures_to_write().is_empty());
+            changes
+                .into_iter()
+                .map(|(user_id, at)| (user_id, at.is_some()))
+                .collect()
+        };
+        type Ending = fn(&VoiceRegistry);
+        let endings: [Ending; 5] = [
+            |registry| assert!(registry.leave(user(1)).is_none()),
+            |registry| assert!(registry.leave_seat(user(1), GUILD).is_none()),
+            |registry| assert!(registry.leave_channel(LOBBY).is_empty()),
+            |registry| assert!(registry.leave_guild(GUILD).is_empty()),
+            |registry| registry.turn_away(user(1)),
+        ];
+        for ending in endings {
+            let registry = after_the_grace();
+            seated_by(&registry, 1, COMPUTER, room(LOBBY));
+            registry.cut_off(user(1));
+            assert_eq!(noted(&registry), [], "a cut closes nothing");
+            ending(&registry);
+            assert_eq!(noted(&registry), [(user(1), true)]);
+            registry.ask_in(user(1));
+            assert_eq!(noted(&registry), [], "asking is not entering");
+            seated_by(&registry, 1, COMPUTER, room(LOBBY));
+            assert_eq!(noted(&registry), [(user(1), false)]);
+            assert!(registry.leave(user(1)).is_some());
+            assert_eq!(noted(&registry), [(user(1), true)]);
+            registry.expire_departures(Instant::now());
+            assert_eq!(noted(&registry), []);
+            registry.expire_departures(Instant::now() + RESTART_GRACE);
+            assert_eq!(noted(&registry), [(user(1), false)]);
+        }
+        let settled = after_the_grace();
+        assert!(settled.leave(user(1)).is_none());
+        assert_eq!(noted(&settled), [], "nothing to close");
+        let started = VoiceRegistry::default();
+        assert!(started.leave(user(1)).is_none());
+        assert_eq!(noted(&started), [(user(1), true)], "it could have returned");
+        started.turn_away(user(1));
+        let missed = started.departures_to_write();
+        started.departures_missed(&missed);
+        assert!(started.departures_to_write().is_empty());
+        started.retry_departures();
+        assert_eq!(noted(&started), [(user(1), true)]);
+    }
+
+    #[test]
+    fn a_departure_read_after_a_restart_keeps_out_whoever_has_not_acted_since() {
+        let registry = VoiceRegistry::default();
+        let back = |id: u64| registry.ask_back(user(id), COMPUTER, room(LOBBY)).is_some();
+        seated_by(&registry, 3, COMPUTER, room(LOBBY));
+        assert!(registry.leave(user(4)).is_none());
+        let written = registry.departures_to_write();
+        registry.departures_written(&written);
+        let stored = [
+            (user(1), 1_000),
+            (user(2), 700),
+            (user(3), 1_000),
+            (user(4), 1_000),
+        ];
+        assert!(back(1) && back(2) && back(3) && !back(4));
+        registry.recall_departures(&stored, 700);
+        assert!(!back(1) && back(2) && back(3) && !back(4));
+        assert_eq!(
+            registry.departures_to_write(),
+            [(user(2), None), (user(3), None)],
+            "too old, or seated since"
+        );
+        registry.departures_written(&[(user(2), None), (user(3), None)]);
+        seated_by(&registry, 1, COMPUTER, room(LOBBY));
+        assert_eq!(registry.departures_to_write(), [(user(1), None)]);
     }
 
     #[test]
@@ -4812,7 +4960,7 @@ mod tests {
             .join(user(5), room(STAGE), listener, VoiceMode::Sfu, None, None)
             .expect("stage seat");
         let mut roster = registry.mls_roster(LOBBY);
-        roster.sort_by_key(|(member, order)| (*order, *member));
+        roster.sort_by_key(|(member, seat)| (seat.joined_at, *member));
         let members: Vec<UserId> = roster.iter().map(|(member, _)| *member).collect();
         assert_eq!(members, [user(3), user(1)]);
         assert!(registry.mls_roster(STAGE).is_empty());

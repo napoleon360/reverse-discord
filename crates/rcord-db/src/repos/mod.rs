@@ -79,6 +79,7 @@ pub mod throttle;
 pub mod upload_sessions;
 pub mod users;
 pub mod voice;
+pub mod voice_departures;
 pub mod voice_rights;
 pub mod webhooks;
 
@@ -184,6 +185,8 @@ mod j59a_tests;
 mod j59b_tests;
 #[cfg(test)]
 mod j59hsc_tests;
+#[cfg(test)]
+mod j61a_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

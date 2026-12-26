@@ -16,6 +16,7 @@ use serde::Serialize;
 use tracing::warn;
 
 use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::voice_state::Occupation;
 use crate::state::AppState;
 use rcord_proto::gateway::GatewayFrame;
 
@@ -28,7 +29,15 @@ const TICK: Duration = Duration::from_secs(1);
 #[derive(Default)]
 pub struct VoiceMlsHub {
     delivery: OnceLock<Delivery>,
-    rooms: Mutex<HashMap<ChannelId, Room>>,
+    hosted: Mutex<Hosted>,
+}
+
+pub type Announced = HashMap<UserId, Occupation>;
+
+#[derive(Default)]
+struct Hosted {
+    rooms: HashMap<ChannelId, Room>,
+    announced: Announced,
 }
 
 impl VoiceMlsHub {
@@ -45,29 +54,35 @@ impl VoiceMlsHub {
         self.delivery.get()
     }
 
-    fn rooms(&self) -> MutexGuard<'_, HashMap<ChannelId, Room>> {
-        self.rooms
+    fn hosted(&self) -> MutexGuard<'_, Hosted> {
+        self.hosted
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    pub fn between_batches(&self, tell: impl FnOnce(&mut Announced)) {
+        tell(&mut self.hosted().announced);
+    }
+
     pub fn room_count(&self) -> usize {
-        self.rooms().len()
+        self.hosted().rooms.len()
     }
 
     pub fn epoch_of(&self, channel_id: ChannelId) -> Option<u64> {
-        self.rooms().get(&channel_id).and_then(Room::epoch)
+        self.hosted().rooms.get(&channel_id).and_then(Room::epoch)
     }
 
     pub fn members_of(&self, channel_id: ChannelId) -> Vec<UserId> {
-        self.rooms()
+        self.hosted()
+            .rooms
             .get(&channel_id)
             .map(|room| room.members().into_iter().map(UserId::from_u64).collect())
             .unwrap_or_default()
     }
 
     pub fn demoted_of(&self, channel_id: ChannelId) -> Vec<UserId> {
-        self.rooms()
+        self.hosted()
+            .rooms
             .get(&channel_id)
             .map(|room| room.demoted().into_iter().map(UserId::from_u64).collect())
             .unwrap_or_default()
@@ -76,6 +91,7 @@ impl VoiceMlsHub {
 
 struct Seat {
     channel_id: ChannelId,
+    occupation: Occupation,
     order: Instant,
 }
 
@@ -96,7 +112,22 @@ fn seat(state: &AppState, user_id: UserId) -> Result<Seat, Reason> {
     }
     Ok(Seat {
         channel_id: current.channel_id,
+        occupation: current.occupation,
         order: current.joined_at,
+    })
+}
+
+fn announced_seat(
+    state: &AppState,
+    announced: &Announced,
+    user_id: UserId,
+) -> Result<Seat, Reason> {
+    seat(state, user_id).and_then(|seat| {
+        if announced.get(&user_id) == Some(&seat.occupation) {
+            Ok(seat)
+        } else {
+            Err(Reason::NotInVoice)
+        }
     })
 }
 
@@ -187,11 +218,12 @@ pub fn key_package(state: &AppState, sender: Sender<'_>, data: Option<serde_json
         refuse(state, sender, Submission::KeyPackage, Reason::Unavailable);
         return;
     };
-    let mut rooms = state.voice_mls.rooms();
+    let mut hosted = state.voice_mls.hosted();
+    let Hosted { rooms, announced } = &mut *hosted;
     if !holds(state, user_id, device) {
         return;
     }
-    let seat = match self::seat(state, user_id) {
+    let seat = match announced_seat(state, announced, user_id) {
         Ok(fresh) if fresh.channel_id == seat.channel_id => fresh,
         Ok(_) => return,
         Err(reason) => {
@@ -200,7 +232,7 @@ pub fn key_package(state: &AppState, sender: Sender<'_>, data: Option<serde_json
         }
     };
     let now = Instant::now();
-    let present = roster(state, seat.channel_id);
+    let present = roster(state, announced, seat.channel_id);
     let room = rooms
         .entry(seat.channel_id)
         .or_insert_with(|| Room::new(seat.channel_id.as_u64()));
@@ -233,11 +265,12 @@ pub fn commit(state: &AppState, sender: Sender<'_>, data: Option<serde_json::Val
         refuse(state, sender, Submission::Commit, Reason::Unavailable);
         return;
     };
-    let mut rooms = state.voice_mls.rooms();
+    let mut hosted = state.voice_mls.hosted();
+    let Hosted { rooms, announced } = &mut *hosted;
     if !holds(state, user_id, device) {
         return;
     }
-    let seat = match self::seat(state, user_id) {
+    let seat = match announced_seat(state, announced, user_id) {
         Ok(fresh) if fresh.channel_id == seat.channel_id => fresh,
         Ok(_) => return,
         Err(reason) => {
@@ -246,7 +279,7 @@ pub fn commit(state: &AppState, sender: Sender<'_>, data: Option<serde_json::Val
         }
     };
     let now = Instant::now();
-    let present = roster(state, seat.channel_id);
+    let present = roster(state, announced, seat.channel_id);
     let Some(room) = rooms.get_mut(&seat.channel_id) else {
         refuse(state, sender, Submission::Commit, Reason::NoGroup);
         return;
@@ -286,11 +319,12 @@ pub fn group_info(state: &AppState, sender: Sender<'_>, data: Option<serde_json:
         refuse(state, sender, Submission::GroupInfo, Reason::Unavailable);
         return;
     };
-    let mut rooms = state.voice_mls.rooms();
+    let mut hosted = state.voice_mls.hosted();
+    let Hosted { rooms, announced } = &mut *hosted;
     if !holds(state, user_id, device) {
         return;
     }
-    let seat = match self::seat(state, user_id) {
+    let seat = match announced_seat(state, announced, user_id) {
         Ok(fresh) if fresh.channel_id == seat.channel_id => fresh,
         Ok(_) => return,
         Err(reason) => {
@@ -299,7 +333,7 @@ pub fn group_info(state: &AppState, sender: Sender<'_>, data: Option<serde_json:
         }
     };
     let now = Instant::now();
-    let present = roster(state, seat.channel_id);
+    let present = roster(state, announced, seat.channel_id);
     let Some(room) = rooms.get_mut(&seat.channel_id) else {
         refuse(state, sender, Submission::GroupInfo, Reason::NoGroup);
         return;
@@ -340,11 +374,12 @@ pub fn failure(state: &AppState, sender: Sender<'_>, data: Option<serde_json::Va
         refuse(state, sender, Submission::Failure, Reason::Unavailable);
         return;
     };
-    let mut rooms = state.voice_mls.rooms();
+    let mut hosted = state.voice_mls.hosted();
+    let Hosted { rooms, announced } = &mut *hosted;
     if !holds(state, user_id, device) {
         return;
     }
-    let seat = match self::seat(state, user_id) {
+    let seat = match announced_seat(state, announced, user_id) {
         Ok(fresh) if fresh.channel_id == seat.channel_id => fresh,
         Ok(_) => return,
         Err(reason) => {
@@ -353,7 +388,7 @@ pub fn failure(state: &AppState, sender: Sender<'_>, data: Option<serde_json::Va
         }
     };
     let now = Instant::now();
-    let present = roster(state, seat.channel_id);
+    let present = roster(state, announced, seat.channel_id);
     let Some(room) = rooms.get_mut(&seat.channel_id) else {
         refuse(state, sender, Submission::Failure, Reason::NoGroup);
         return;
@@ -363,12 +398,13 @@ pub fn failure(state: &AppState, sender: Sender<'_>, data: Option<serde_json::Va
     deliver(state, seat.channel_id, outgoing);
 }
 
-fn roster(state: &AppState, channel_id: ChannelId) -> Vec<(u64, Instant)> {
+fn roster(state: &AppState, announced: &Announced, channel_id: ChannelId) -> Vec<(u64, Instant)> {
     state
         .voice
         .mls_roster(channel_id)
         .into_iter()
-        .map(|(user_id, order)| (user_id.as_u64(), order))
+        .filter(|(user_id, seat)| announced.get(user_id) == Some(&seat.occupation))
+        .map(|(user_id, seat)| (user_id.as_u64(), seat.joined_at))
         .collect()
 }
 
@@ -376,8 +412,10 @@ pub fn reconcile(state: &AppState, now: Instant) {
     let Some(delivery) = state.voice_mls.delivery() else {
         return;
     };
-    state.voice_mls.rooms().retain(|channel_id, room| {
-        let present = roster(state, *channel_id);
+    let mut hosted = state.voice_mls.hosted();
+    let Hosted { rooms, announced } = &mut *hosted;
+    rooms.retain(|channel_id, room| {
+        let present = roster(state, announced, *channel_id);
         let mut outgoing = room.sync(delivery, &present, now);
         outgoing.extend(room.tick(delivery, now));
         deliver(state, *channel_id, outgoing);
@@ -509,3 +547,6 @@ fn deliver(state: &AppState, channel_id: ChannelId, outgoing: Vec<Outgoing>) {
         let _ = state.events.send(GatewayEvent::user(recipient, name, data));
     }
 }
+
+#[cfg(test)]
+mod order;

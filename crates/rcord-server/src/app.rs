@@ -133,6 +133,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     tokio::spawn(gateway::voice_state::sweep_orphans(state.clone()));
     tokio::spawn(gateway::relay_census::run(state.clone()));
     tokio::spawn(gateway::voice_mls::run(state.clone()));
+    tokio::spawn(gateway::voice_departures::run(state.clone()));
     tokio::spawn(maintenance::run_periodic(state.clone()));
     tokio::spawn(crate::timers::run(state.clone()));
     tokio::spawn(crate::summaries::run(state.clone()));
@@ -229,6 +230,7 @@ pub async fn wind_down(state: &AppState, supervisor: Option<crate::supervisor::S
     }
     state.reviews.stop(state).await;
     crate::activity_time::checkpoint(state).await;
+    gateway::voice_departures::keep(state).await;
     crate::health::flush_server_errors(&state.db.pool).await;
 }
 
@@ -656,6 +658,10 @@ pub fn router(state: AppState) -> Router {
                 .layer(axum::middleware::from_fn_with_state(
                     state.clone(),
                     middleware::hardening::audit_admin_routes,
+                ))
+                .layer(axum::middleware::from_fn_with_state(
+                    state.clone(),
+                    gateway::voice_departures::before_the_answer,
                 ))
                 .layer(axum::middleware::from_fn(
                     middleware::hardening::finish_mutations,

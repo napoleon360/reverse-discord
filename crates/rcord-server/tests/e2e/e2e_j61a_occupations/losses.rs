@@ -75,7 +75,7 @@ const LOSSES: [Loss; 29] = [
     Loss::MutedInTheServer,
 ];
 
-const NOTHING_LEFT_TO_DO: [Loss; 2] = [Loss::ServerGivenAway, Loss::RobotTokenReset];
+const NOTHING_LEFT_TO_DO: [Loss; 1] = [Loss::RobotTokenReset];
 
 struct Case {
     scene: Scene,

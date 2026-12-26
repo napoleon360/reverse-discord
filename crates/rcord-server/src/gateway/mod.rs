@@ -10,6 +10,7 @@ pub mod presence;
 pub mod relay;
 pub mod relay_census;
 pub mod resume;
+pub mod voice_departures;
 pub mod voice_mls;
 pub mod voice_rights;
 pub mod voice_round;

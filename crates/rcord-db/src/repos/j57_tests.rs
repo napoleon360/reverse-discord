@@ -130,10 +130,10 @@ async fn migration_0058_keeps_connections_and_adds_sealed_session_columns() {
         .await
         .expect("migration 0058 on a 0057 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 69);
+    assert_eq!(crate::pool::latest_migration(), 70);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        69
+        70
     );
     let after = sqlx::query_as::<_, Kept>(KEPT)
         .fetch_all(pool)
@@ -169,7 +169,7 @@ async fn migration_0058_keeps_connections_and_adds_sealed_session_columns() {
     assert!(
         backups
             .iter()
-            .any(|name| name.starts_with("pre-migration-0057-to-0069-")),
+            .any(|name| name.starts_with("pre-migration-0057-to-0070-")),
         "{backups:?}"
     );
     for provider in ["bluesky", "youtube", "battlenet", "x", "tiktok", "anilist"] {

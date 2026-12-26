@@ -3,9 +3,11 @@ use futures_util::{SinkExt, StreamExt};
 use rcord_db::Db;
 use rcord_mls::{Fault, Session, SERVER_IDENTITY};
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
+use rcord_proto::voice::{VoiceMode, VoiceTarget};
 use rcord_proto::voice_mls::{decode_bounded, encode};
 use rcord_server::config::{Config, HttpPolicy};
 use rcord_server::gateway::voice_rights;
+use rcord_server::gateway::voice_state::{self, SeatRights, Settled};
 use rcord_server::state::AppState;
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
@@ -1137,6 +1139,48 @@ async fn no_message_seen_by_the_server_carries_an_epoch_secret() {
             assert!(!text.contains(&encoded) && !text.contains(&hex));
         }
     }
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_seat_nobody_was_told_of_takes_no_part_in_the_agreement() {
+    let server = spawn_server("annonce").await;
+    let alice = server.register("alice_annonce").await;
+    let bob = server.register("bob_annonce").await;
+    let guild = server.guild(&alice, &[&bob]).await;
+    let mut first = Peer::new(&server, &alice, guild.lobby).await;
+    let mut second = Peer::new(&server, &bob, guild.lobby).await;
+    server.join(&alice, &guild, guild.lobby).await;
+    first.publish().await;
+    settle(
+        &server,
+        guild.lobby,
+        &mut [&mut first],
+        &expected(&[&alice]),
+    )
+    .await;
+    server.join(&bob, &guild, guild.lobby).await;
+    let voice = &server.state.voice;
+    let session = voice.get(bob.id).expect("a seat").session;
+    server.leave(&bob).await;
+    let target = VoiceTarget::Guild {
+        guild_id: guild.id,
+        channel_id: guild.lobby,
+    };
+    let claim = voice.claim(bob.id, target, false, session, None);
+    let settled = voice.settle(claim, u64::MAX, &SeatRights::default(), VoiceMode::P2p);
+    assert!(matches!(settled, Settled::Seated(_)));
+    second.publish().await;
+    let refused = rejection(&mut second).await;
+    assert_eq!(refused["reason"], "not_in_voice", "{refused}");
+    assert_eq!(server.state.voice_mls.members_of(guild.lobby), [alice.id]);
+    let seat = voice.get(bob.id).expect("a seat");
+    voice_state::announce_state(&server.state, bob.id, &seat);
+    second.publish().await;
+    let both = expected(&[&alice, &bob]);
+    first.roster.clone_from(&both);
+    second.roster.clone_from(&both);
+    settle(&server, guild.lobby, &mut [&mut first, &mut second], &both).await;
     server.cleanup().await;
 }
 

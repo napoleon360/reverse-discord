@@ -5,6 +5,7 @@ use crate::error::{AppError, AppResult};
 use crate::gateway::calls;
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
+use crate::gateway::voice_departures;
 use crate::gateway::voice_rights::{self, Entry, Standing as Confirmed};
 use crate::gateway::voice_round::Change;
 use crate::gateway::voice_state::rounds::Mark;
@@ -63,7 +64,7 @@ fn not_back(state: &AppState, user: &AuthUser, target: VoiceTarget, error: AppEr
         }
         Some(_) => {
             if lost_right(&error) {
-                state.voice.ask_in(user.id);
+                state.voice.turn_away(user.id);
             }
             error
         }
@@ -91,6 +92,10 @@ pub async fn join(
     })?;
     state.throttle(&format!("voice:{}", user.id), JOIN_LIMIT, JOIN_WINDOW)?;
     if body.returning {
+        voice_departures::recall(&state).await.map_err(|error| {
+            tracing::warn!(%error, "a voice return waits for the departures to be read");
+            AppError::VoiceRightsUnreadable
+        })?;
         target = state
             .voice
             .ask_back(user.id, user.session_id, target)

@@ -230,6 +230,65 @@ async fn a_server_that_remembers_no_departure_lets_a_device_come_back_with_its_r
     assert!(scene.state.voice.get(scene.guest.id).is_none());
 }
 
+#[tokio::test]
+async fn someone_excluded_while_away_stays_out_after_a_restart_until_they_click() {
+    let mut site = Installation::at("departures", server_program());
+    let server = site.serve().await;
+    let api = Api::at(site.http);
+    let owner = api.authenticate("register", "alice_host").await;
+    let excluded = api.authenticate("register", "bob_excluded").await;
+    let spared = api.authenticate("register", "carol_spared").await;
+    let room = api.room(&owner, &[&excluded, &spared]).await;
+    let returns = async |device: &Account| {
+        let body = room.again();
+        api.call(Method::POST, "/voice/join", device, body).await
+    };
+    for person in [&excluded, &spared] {
+        let away = api.gateway(person).await;
+        api.join(person, room).await;
+        let mut watching = api.gateway(&owner).await;
+        drop(away);
+        let left = watching.dispatch("VOICE_STATE_UPDATE", PATIENCE).await;
+        let left = left.expect("the departure of the one cut off");
+        assert_eq!(left["user_id"].snowflake(), Some(person.id));
+        assert!(left["channel_id"].is_null());
+    }
+    let path = format!("/guilds/{}/voice-states/{}", room.guild_id, excluded.id);
+    let body = json!({ "disconnect": true });
+    api.done(Method::PATCH, &path, &owner, body).await;
+    drop(server);
+
+    let server = site.serve().await;
+    let (status, answer) = returns(&excluded).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(answer["code"], VOICE_SEAT_ENDED_CODE, "{answer}");
+    let (status, answer) = returns(&spared).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    api.join(&excluded, room).await;
+    drop(server);
+
+    let _server = site.serve().await;
+    let (status, answer) = returns(&excluded).await;
+    assert_eq!(status, StatusCode::OK, "a click erased it: {answer}");
+}
+
+#[tokio::test]
+async fn an_unreadable_table_of_departures_stops_returns_but_neither_clicks_nor_exclusions() {
+    let scene = Scene::with_relay(false).await;
+    scene.hide("voice_departures").await;
+    let (status, answer) = scene.returns(&scene.guest, scene.room).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
+    assert_eq!(answer["code"], VOICE_RIGHTS_UNREADABLE_CODE, "{answer}");
+    scene.api.join(&scene.guest, scene.room).await;
+    scene.disconnects(&scene.guest).await;
+    assert!(scene.state.voice.get(scene.guest.id).is_none());
+    scene.show("voice_departures").await;
+    scene
+        .is_kept_out(&scene.guest, scene.room, "disconnected meanwhile")
+        .await;
+    scene.api.join(&scene.guest, scene.room).await;
+}
+
 async fn told(gateway: &mut Gateway, patience: Duration) -> Option<Snowflake> {
     let update = gateway.dispatch("VOICE_STATE_UPDATE", patience).await?;
     assert!(update["user_id"].is_string() && update["channel_id"].is_string());
