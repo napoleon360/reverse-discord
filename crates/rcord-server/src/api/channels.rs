@@ -142,6 +142,15 @@ fn validated_summaries_off(kind: ChannelType, wanted: bool) -> AppResult<bool> {
     Ok(wanted)
 }
 
+fn validated_encryption(kind: ChannelType, wanted: bool) -> AppResult<bool> {
+    if wanted && kind != ChannelType::Voice {
+        return Err(AppError::BadRequest(
+            "only voice channels can encrypt their calls, stages cannot".into(),
+        ));
+    }
+    Ok(wanted)
+}
+
 fn merged_channel(
     current: &Channel,
     siblings: &[Channel],
@@ -149,7 +158,7 @@ fn merged_channel(
 ) -> AppResult<Channel> {
     if patch.is_empty() {
         return Err(AppError::BadRequest(
-            "name, position, parent_id, topic, slowmode_secs, user_limit, is_temp_voice_generator, is_announcement, default_spoiler or summaries_disabled is required".into(),
+            "name, position, parent_id, topic, slowmode_secs, user_limit, is_temp_voice_generator, is_announcement, default_spoiler, summaries_disabled or voice_encrypted is required".into(),
         ));
     }
     let name = match patch.name {
@@ -192,6 +201,10 @@ fn merged_channel(
         Some(wanted) => validated_summaries_off(current.kind, wanted)?,
         None => current.summaries_disabled,
     };
+    let voice_encrypted = match patch.voice_encrypted {
+        Some(wanted) => validated_encryption(current.kind, wanted)?,
+        None => current.voice_encrypted,
+    };
     Ok(Channel {
         name,
         position,
@@ -203,6 +216,7 @@ fn merged_channel(
         is_announcement,
         default_spoiler,
         summaries_disabled,
+        voice_encrypted,
         ..current.clone()
     })
 }
@@ -611,6 +625,7 @@ mod tests {
             default_spoiler: false,
             permission_overwrites: Vec::new(),
             summaries_disabled: false,
+            voice_encrypted: false,
         }
     }
 

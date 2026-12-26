@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Id, VideoSource } from "../lib/api";
   import { animatedAvatarUrl } from "../lib/avatarPick";
+  import { callSealed } from "../lib/callSeal";
   import { openContextMenu } from "../lib/contextMenu";
   import { accentColor, avatarSource, displayName, initials } from "../lib/format";
   import { app, findUser, hearsSpeech, inLocalSet, openProfile } from "../lib/store";
@@ -34,6 +35,7 @@
     rights: VoiceModerationRights;
     priority: boolean;
     bot: boolean;
+    outside: boolean;
   };
 
   const MEMBER_DRAG = "application/x-rcord-voice-member";
@@ -71,6 +73,7 @@
   const destinations = $derived(
     $app.channels.filter((entry) => entry.kind === "voice" && entry.id !== channelId),
   );
+  const sealed = $derived(joined ? $app.voice.encrypted === true : callSealed($app, channelId));
   const participants = $derived.by((): Participant[] => {
     const listed: Participant[] = [];
     for (const [userId, presence] of Object.entries($app.voiceStates)) {
@@ -102,6 +105,7 @@
         rights: voiceModerationRights($app, userId),
         priority: presence.priority === true,
         bot: presence.bot === true || user?.bot === true,
+        outside: presence.bot === true && sealed,
       });
     }
     return listed.sort((left, right) => left.name.localeCompare(right.name));
@@ -238,6 +242,12 @@
             <span class="name">{participant.name}{participant.self ? " (vous)" : ""}</span>
             {#if participant.bot}
               <span class="bot-badge" data-testid="badge-bot">APP</span>
+              {#if participant.outside}
+                <span class="flag" title="Appel chiffré : ce robot n'entend rien et n'est pas entendu" data-testid="badge-outside">
+                  <Icon name="mic-off" size={12} />
+                  <span class="sr-only">, n'entend rien et n'est pas entendu : appel chiffré</span>
+                </span>
+              {/if}
             {/if}
             {#if participant.whispering}
               <span class="whisper-badge" data-testid="badge-whisper">Chuchote</span>

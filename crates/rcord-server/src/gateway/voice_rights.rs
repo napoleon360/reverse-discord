@@ -4,13 +4,17 @@ use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::voice_round::{self, Rounds, ASK_LIMIT};
 use crate::gateway::voice_state::rounds::{Answer, Topic};
 use crate::gateway::voice_state::{
-    self, ClaimId, Evicted, Joined, Occupation, Patience, Relocated, SeatRights, Settled,
+    self, Bar, ClaimId, Evicted, Joined, Occupation, Patience, Relocated, SeatRights, Settled,
     VoiceState,
 };
 use crate::gateway::voice_verdict::{Place, Refusal, Want};
 use crate::state::AppState;
 use rcord_common::time::unix_now_ms;
 use rcord_proto::bot_voice::{BOT_VOICE_CROWDED, BOT_VOICE_CROWDED_CODE};
+use rcord_proto::error::{
+    VOICE_ENCRYPTED_FULL, VOICE_ENCRYPTED_FULL_CODE, VOICE_ENCRYPTION_REQUIRED,
+    VOICE_ENCRYPTION_REQUIRED_CODE,
+};
 use rcord_proto::ids::{ChannelId, SessionId, UserId, RCORD_EPOCH_MS};
 use rcord_proto::stage::StageRole;
 use rcord_proto::voice::{
@@ -170,6 +174,14 @@ pub fn bots_crowded() -> AppError {
     AppError::Proto(ProtoError::new(BOT_VOICE_CROWDED_CODE, BOT_VOICE_CROWDED))
 }
 
+fn barred(bar: Bar) -> AppError {
+    let (code, message) = match bar {
+        Bar::CannotEncrypt => (VOICE_ENCRYPTION_REQUIRED_CODE, VOICE_ENCRYPTION_REQUIRED),
+        Bar::GroupFull => (VOICE_ENCRYPTED_FULL_CODE, VOICE_ENCRYPTED_FULL),
+    };
+    AppError::Proto(ProtoError::new(code, message))
+}
+
 pub fn shown(error: AppError) -> AppError {
     if error.is_failure() {
         AppError::VoiceRightsUnreadable
@@ -321,6 +333,23 @@ pub fn suspend_person(state: &AppState, user_id: UserId) {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Holder {
+    pub session: Option<SessionId>,
+    pub bot: bool,
+    pub encrypts: bool,
+}
+
+impl From<(Option<SessionId>, bool)> for Holder {
+    fn from((session, bot): (Option<SessionId>, bool)) -> Self {
+        Self {
+            session,
+            bot,
+            encrypts: false,
+        }
+    }
+}
+
 pub struct Pledge<'a> {
     state: &'a AppState,
     payer: UserId,
@@ -342,14 +371,20 @@ impl<'a> Pledge<'a> {
         state: &'a AppState,
         (payer, user_id): (UserId, UserId),
         target: VoiceTarget,
-        (session, bot): (Option<SessionId>, bool),
+        Holder {
+            session,
+            bot,
+            encrypts,
+        }: Holder,
         leaving: Option<Occupation>,
     ) -> Self {
         Self {
             state,
             payer,
             user_id,
-            claim: state.voice.claim(user_id, target, bot, session, leaving),
+            claim: state
+                .voice
+                .claim(user_id, target, bot, session, leaving, encrypts),
             place: Place::at(target, session, bot),
             until: Instant::now() + ASK_LIMIT,
         }
@@ -385,11 +420,11 @@ pub async fn enter(
     state: &AppState,
     user_id: UserId,
     target: VoiceTarget,
-    holder: (Option<SessionId>, bool),
+    holder: impl Into<Holder>,
     preferred: VoiceMode,
 ) -> AppResult<Entry> {
     let channel_id = target.channel_id();
-    let pledge = Pledge::new(state, (user_id, user_id), target, holder, None);
+    let pledge = Pledge::new(state, (user_id, user_id), target, holder.into(), None);
     let mut reopened = false;
     loop {
         let (began, rights) = match pledge.read().await {
@@ -421,6 +456,7 @@ pub async fn enter(
             Settled::Full => return Err(AppError::VoiceChannelFull),
             Settled::Crowded => return Err(bots_crowded()),
             Settled::Gone => return Err(Refusal::Left.error()),
+            Settled::Barred(bar) => return Err(barred(bar)),
             Settled::Stale => {}
         }
     }
@@ -451,7 +487,11 @@ pub async fn relocate(
     seat: &VoiceState,
     target: VoiceTarget,
 ) -> AppResult<(VoiceState, VoiceState)> {
-    let holder = (seat.session, seat.bot);
+    let holder = Holder {
+        session: seat.session,
+        bot: seat.bot,
+        encrypts: seat.encrypts,
+    };
     let leaving = Some(seat.occupation);
     let pledge = Pledge::new(state, (payer, user_id), target, holder, leaving);
     loop {
@@ -469,6 +509,7 @@ pub async fn relocate(
         match state.voice.settle_move(pledge.claim, began, &rights) {
             Relocated::Moved(moved) => return Ok(*moved),
             Relocated::Gone => return Err(Refusal::Left.error()),
+            Relocated::Barred(bar) => return Err(barred(bar)),
             Relocated::Stale => {}
         }
     }

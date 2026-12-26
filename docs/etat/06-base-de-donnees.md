@@ -120,3 +120,5 @@ J58-fix-a : migration `0065_j58fixa_streamer_mode` : colonne `streamer_mode` de 
 Droits du vocal (J61a) : migration `0070_j61a_voice_departures` : table `voice_departures` (`user_id` clé et cascade vers `users`, `left_at` positif), une ligne par compte, 5 minutes au plus en marche. La suppression d’un compte garde sa ligne dans `users` : `instance::delete_account` efface donc le départ lui-même, et `voice_departures::store` n’écrit rien pour un compte supprimé. `j61a_tests.rs` migre une copie d’une base remplie à la version 69 et compare tout son contenu.
 
 J63a : migration `0071_j63a_ignore_requests` : table `user_ignores` (clé `user_id`, `target_user_id`, cascade vers `users`), colonnes `request_status` (`NULL`, `pending`, `ignored`) et `request_messages` de `dm_recipients`, `dm_requests` et `dm_requests_offer` de `user_ui_preferences` ; chaque compte existant garde son réglage. `j63a_tests.rs` part d’une base remplie à la version 70 et vérifie que les réglages restent.
+
+J62b : migration `0072_j62b_encrypted_calls` : `channels.voice_encrypted` et `dm_channels.call_encrypted` (0 ou 1, 0 par défaut) ; rien d’existant ne change.

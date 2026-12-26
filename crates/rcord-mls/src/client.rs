@@ -18,7 +18,7 @@ use openmls_traits::OpenMlsProvider as _;
 use crate::{
     covers, identity_of, join_config, message, parent_parts, protocol, serialize,
     server_credential, user_of, wire_policy, Fault, CIPHERSUITE, GROUP_ID_BYTES,
-    KEY_PACKAGE_CLOCK_TOLERANCE, SERVER_IDENTITY,
+    KEY_PACKAGE_CLOCK_TOLERANCE, SENDER_KEY_BYTES, SENDER_KEY_LABEL, SERVER_IDENTITY,
 };
 
 pub(crate) fn validity(usual: Lifetime) -> Lifetime {
@@ -53,6 +53,13 @@ pub struct Submitted {
 pub enum Applied {
     Advanced,
     Removed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SenderKey {
+    pub leaf: u32,
+    pub user: u64,
+    pub key: Vec<u8>,
 }
 
 struct Batch {
@@ -182,6 +189,35 @@ impl Session {
                 .export_secret(self.provider.crypto(), label, &[], length)
                 .ok()
         })
+    }
+
+    pub fn own_leaf(&self) -> Option<u32> {
+        self.group
+            .as_ref()
+            .map(|group| group.own_leaf_index().u32())
+    }
+
+    pub fn sender_keys(&self) -> Option<Vec<SenderKey>> {
+        let group = self.group.as_ref()?;
+        group
+            .members()
+            .map(|member| {
+                let leaf = member.index.u32();
+                let key = group
+                    .export_secret(
+                        self.provider.crypto(),
+                        SENDER_KEY_LABEL,
+                        &leaf.to_be_bytes(),
+                        SENDER_KEY_BYTES,
+                    )
+                    .ok()?;
+                Some(SenderKey {
+                    leaf,
+                    user: user_of(&member.credential)?,
+                    key,
+                })
+            })
+            .collect()
     }
 
     pub fn accept_external_sender(

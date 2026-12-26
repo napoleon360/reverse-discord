@@ -259,6 +259,7 @@ fn in_guild(facts: &Facts, user_id: UserId, guild_id: GuildId, place: Place, now
         stage,
         limit: usize::try_from(room.user_limit).ok().filter(|_| limited),
         generator: room.generator && room.kind == ChannelType::Voice,
+        encrypted: room.kind == ChannelType::Voice && room.sealed?,
         call: None,
     }))
 }
@@ -298,6 +299,7 @@ fn in_call(facts: &Facts, user_id: UserId, dm_id: ChannelId) -> Decision {
     }
     Ok(Ok(SeatRights {
         stream: true,
+        encrypted: call.sealed,
         call: Some(CallSeat {
             recipients: call.recipients.clone(),
             group: call.group,

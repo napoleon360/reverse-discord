@@ -241,6 +241,7 @@ fn send_ticket(state: &AppState, bot_user_id: UserId, current: &VoiceState) {
         frame_ms: BOT_VOICE_FRAME_MS,
         packet_max_bytes: BOT_VOICE_PACKET_MAX_BYTES,
         frames_per_second: BOT_VOICE_FRAMES_PER_SECOND,
+        encrypted: current.encrypted,
     };
     let _ = state.events.send(GatewayEvent::user(
         bot_user_id,
@@ -811,7 +812,7 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
                                 }
                                 continue;
                             }
-                            if current.muted() {
+                            if current.muted() || current.encrypted {
                                 continue;
                             }
                             let stamp = clock.stamp(now);

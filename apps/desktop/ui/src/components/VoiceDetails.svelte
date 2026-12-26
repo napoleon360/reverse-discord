@@ -6,6 +6,7 @@
   import type { PingSample, VoiceStatus } from "../lib/voicePopover";
   import { outboundLoss, ratesBetween, readCounters } from "../lib/voiceStats";
   import type { EncryptionStatus, StatsCounters, StatsRates } from "../lib/voiceStats";
+  import { sealState } from "../lib/sealView";
   import { app } from "../lib/store";
   import Icon from "./Icon.svelte";
   import VoiceConnectionTab from "./VoiceConnectionTab.svelte";
@@ -48,6 +49,7 @@
     void $app.watching;
     void $app.screenSharing;
     void $app.cameraOn;
+    void $sealState;
     return currentEncryption(samples);
   });
   const inviteChannel = $derived(

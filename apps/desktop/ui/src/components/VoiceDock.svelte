@@ -7,6 +7,7 @@
   import { activityLauncher, channelActivities } from "../lib/activityState";
   import { openWatch, watchEvent, watchPanelOpen } from "../lib/watchTogether";
   import { DESKTOP } from "../lib/platform";
+  import { PEER_VIDEO_BLOCKER } from "../lib/sealView";
   import { app, dmTitle, toggleDeafen, toggleMute, voiceInput } from "../lib/store";
   import { endCamera, endScreenShare, startCamera } from "../lib/voiceSession";
   import { disconnectVoice } from "../lib/sharedActions";
@@ -107,7 +108,9 @@
     !allowed
       ? "Vous n'avez pas la permission de diffuser de la vidéo dans ce salon."
       : !videoReady
-        ? "La vidéo n'est pas disponible sur cette connexion pour l'instant."
+        ? $app.voice.encrypted && $app.voice.mode === "p2p"
+          ? PEER_VIDEO_BLOCKER
+          : "La vidéo n'est pas disponible sur cette connexion pour l'instant."
         : null,
   );
   const connectionLabel = $derived(

@@ -151,6 +151,7 @@ pub(super) async fn spawn_temporary(
         | Permissions::MOVE_MEMBERS;
     let channel = Channel {
         user_limit: generator.user_limit,
+        voice_encrypted: generator.voice_encrypted,
         ..Channel::new(
             state.next_id().await,
             generator.guild_id,

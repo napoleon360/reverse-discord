@@ -8,6 +8,16 @@ export class Reply {
   readonly welcome: string | undefined;
 }
 
+export class Senders {
+  private constructor();
+  free(): void;
+  readonly epoch: bigint;
+  readonly own: number;
+  readonly leaves: Uint32Array;
+  readonly users: string[];
+  take_keys(): Uint8Array;
+}
+
 export class VoiceMls {
   private constructor();
   free(): void;
@@ -20,6 +30,7 @@ export class VoiceMls {
   admission(): bigint | undefined;
   authenticator(): string | undefined;
   members(): string[];
+  senders(): Senders | undefined;
   external_sender(signature_key: string, identity: string): Reply;
   create(group_id: string): Reply;
   welcome(group_id: string, epoch: bigint, welcome: string, confirmation_tag: string): Reply;

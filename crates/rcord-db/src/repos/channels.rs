@@ -19,6 +19,7 @@ type ChannelRow = (
     i64,
     i64,
     i64,
+    i64,
 );
 
 const CHANNEL_COLUMNS: &str = "id, guild_id, name,
@@ -30,7 +31,7 @@ const CHANNEL_COLUMNS: &str = "id, guild_id, name,
           THEN 'stage' ELSE kind END,
      parent_id, position, topic, slowmode_secs, user_limit, voice_status, is_temp_voice_generator,
      (SELECT t.owner_id FROM temp_voice_channels t WHERE t.channel_id = channels.id),
-     is_announcement, default_spoiler, summaries_disabled";
+     is_announcement, default_spoiler, summaries_disabled, voice_encrypted";
 
 fn stored_kind(kind: ChannelType) -> &'static str {
     match kind {
@@ -54,8 +55,8 @@ where
         "INSERT INTO channels
              (id, guild_id, name, kind, parent_id, position, topic, slowmode_secs, user_limit,
               voice_status, is_temp_voice_generator, is_announcement, default_spoiler,
-              summaries_disabled)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              summaries_disabled, voice_encrypted)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(ch.id.as_u64() as i64)
     .bind(ch.guild_id.as_u64() as i64)
@@ -71,6 +72,7 @@ where
     .bind(i64::from(ch.is_announcement))
     .bind(i64::from(ch.default_spoiler))
     .bind(i64::from(ch.summaries_disabled))
+    .bind(i64::from(ch.voice_encrypted))
     .execute(executor)
     .await?;
     Ok(())
@@ -178,7 +180,7 @@ pub async fn update(pool: &SqlitePool, ch: &Channel) -> sqlx::Result<bool> {
         "UPDATE channels
          SET name = ?, parent_id = ?, position = ?, topic = ?, slowmode_secs = ?, user_limit = ?,
              is_temp_voice_generator = ?, is_announcement = ?, default_spoiler = ?,
-             summaries_disabled = ?
+             summaries_disabled = ?, voice_encrypted = ?
          WHERE id = ? AND guild_id = ?",
     )
     .bind(&ch.name)
@@ -191,6 +193,7 @@ pub async fn update(pool: &SqlitePool, ch: &Channel) -> sqlx::Result<bool> {
     .bind(i64::from(ch.is_announcement))
     .bind(i64::from(ch.default_spoiler))
     .bind(i64::from(ch.summaries_disabled))
+    .bind(i64::from(ch.voice_encrypted))
     .bind(ch.id.as_u64() as i64)
     .bind(ch.guild_id.as_u64() as i64)
     .execute(pool)
@@ -374,6 +377,7 @@ fn map_channel(row: ChannelRow) -> Option<Channel> {
         announcement,
         spoiler,
         unsummarized,
+        encrypted,
     ) = row;
     Some(Channel {
         id: ChannelId::from_u64(id as u64),
@@ -391,6 +395,7 @@ fn map_channel(row: ChannelRow) -> Option<Channel> {
         is_announcement: announcement != 0,
         default_spoiler: spoiler != 0,
         summaries_disabled: unsummarized != 0,
+        voice_encrypted: encrypted != 0,
         permission_overwrites: Vec::new(),
     })
 }
@@ -415,6 +420,7 @@ mod tests {
             None,
             0,
             1,
+            0,
             0,
         )
     }

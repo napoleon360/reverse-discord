@@ -105,6 +105,16 @@ Une application tierce s’affiche dans une iframe du client web ; elle est trai
 - Identité côté serveur de l’application : code de 256 bits, 60 s, usage unique, émis après accord explicite de la personne et échangé par le jeton de robot de l’application contre une assertion d’identité. Aucun jeton d’accès n’est remis à l’application.
 - Limite assumée : une application approuvée voit le pseudo et l’avatar des participants de sa session et peut charger ses propres ressources depuis son origine (l’adresse IP des participants lui est donc visible, comme pour tout site visité). L’approbation vaut confiance pour cela ; elle se retire à tout moment.
 
+## Appels chiffrés, fonction expérimentale (J62b)
+
+Référence du protocole : `docs/protocol/voice-e2ee.md`. Le réglage de départ est « Non chiffré » ; un salon vocal ou les appels d’une conversation peuvent passer à « Chiffré (expérimental) ».
+
+- Voix, caméra, écran et son d’écran sont chiffrés trame par trame sur l’appareil (AES-128-GCM par `crypto.subtle`), avec les clés d’un groupe MLS que le serveur ne connaît pas. Sans accord confirmé, rien n’est envoyé, et un appel chiffré ne revient jamais au clair.
+- Le relais jette toute trame sans marqueur de chiffrement ; les robots, les anciens clients et le relais WebSocket ne portent aucun média dans un tel appel.
+- Limite : l’identité des participants n’est pas vérifiée. Un serveur modifié peut ajouter quelqu’un à l’appel. L’état « chiffré » ou « non chiffré » affiché avant l’entrée est celui que le serveur annonce.
+- Limite : un membre de l’appel peut écrire une trame au nom d’un autre membre, ou donner les clés à quelqu’un.
+- Limite : le serveur voit toujours qui parle, quand, à quel niveau sonore, et la taille des trames, ainsi que les quelques octets laissés en clair pour le relais. La table de sons n’est pas chiffrée de bout en bout.
+
 ## Conversations secrètes v3 (J59b)
 
 Référence du protocole : `docs/protocol/rest-api.md`, partie « Conversations secrètes v3 ». Le serveur ne voit que du chiffré et des métadonnées : qui écrit à qui, quand, depuis quel appareil, et la taille des messages.

@@ -37,6 +37,7 @@ fn the_glue_exposes_the_binding_and_carries_no_dynamic_code() {
     for name in [
         "VoiceMls",
         "Reply",
+        "Senders",
         "initSync",
         "external_sender",
         "proposals",
@@ -50,10 +51,11 @@ fn the_glue_exposes_the_binding_and_carries_no_dynamic_code() {
 }
 
 #[test]
-fn the_binding_founds_a_group_and_keeps_secrets_inside() {
+fn the_binding_founds_a_group_and_hands_out_sender_keys_only() {
     assert!(VoiceMls::open("not a user").is_none());
     let mut session = VoiceMls::open("42").expect("session");
     assert_eq!(session.status(), "waiting");
+    assert!(session.senders().is_none());
     assert!(session.key_package().len() > 100);
     assert_eq!(
         session.external_sender("AAAA", "someone-else").verdict(),
@@ -76,6 +78,12 @@ fn the_binding_founds_a_group_and_keeps_secrets_inside() {
     assert_eq!(session.epoch(), Some(0));
     assert_eq!(session.members(), vec!["42".to_owned()]);
     assert_eq!(session.authenticator().map(|hex| hex.len()), Some(64));
+    let mut senders = session.senders().expect("senders");
+    assert_eq!((senders.epoch(), senders.own()), (0, 0));
+    assert_eq!(senders.leaves(), vec![0]);
+    assert_eq!(senders.users(), vec!["42".to_owned()]);
+    assert_eq!(senders.take_keys().len(), rcord_mls::SENDER_KEY_BYTES);
+    assert!(senders.take_keys().is_empty());
     assert_eq!(
         session
             .commit("AAECAwQFBgcICQoLDA0ODw==", 1, "AAAA")

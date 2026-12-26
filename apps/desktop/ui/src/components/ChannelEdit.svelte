@@ -16,6 +16,7 @@
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
   import RcordSwitch from "./RcordSwitch.svelte";
+  import { SEAL_LIMITS } from "../lib/sealView";
 
   type Props = { channelId: Id; onclose: () => void };
 
@@ -32,6 +33,7 @@
   let announcement = $state(initial?.is_announcement === true);
   let spoilerDefault = $state(initial?.default_spoiler === true);
   let summarized = $state(initial?.summaries_disabled !== true);
+  let encrypted = $state(initial?.voice_encrypted === true);
   let busy = $state(false);
 
   const kind = $derived(channel?.kind ?? "text");
@@ -104,6 +106,9 @@
       }
       if (temporary === false && generator !== (channel.is_temp_voice_generator === true)) {
         patch.is_temp_voice_generator = generator;
+      }
+      if (channel.stage !== true && encrypted !== (channel.voice_encrypted === true)) {
+        patch.voice_encrypted = encrypted;
       }
     }
     if (Object.keys(patch).length === 0) {
@@ -245,6 +250,33 @@
             hint="Chaque membre qui entre ici reçoit son propre salon vocal temporaire, supprimé quand il se vide."
             testid="channel-edit-generator"
           />
+        {/if}
+        {#if channel?.stage}
+          <p class="ui-hint" data-testid="channel-edit-encryption-stage">
+            Chiffrement des appels : une conférence ne peut pas être chiffrée.
+          </p>
+        {:else}
+          <div class="entry">
+            <span id="channel-edit-encryption-label">Chiffrement des appels</span>
+            <RcordSelect
+              testid="channel-edit-encryption"
+              labelledby="channel-edit-encryption-label"
+              bind:value={encrypted}
+              options={[
+                { value: false, label: "Non chiffré" },
+                { value: true, label: "Chiffré (expérimental)" },
+              ]}
+            />
+          </div>
+          <p class="ui-hint">
+            {encrypted
+              ? "Le son et l'image sont chiffrés entre les participants, 64 personnes au plus. Les robots n'y sont pas entendus et un appareil qui ne sait pas chiffrer ne peut pas entrer."
+              : "Tous les appareils et les robots peuvent participer. L'appel n'est pas chiffré de bout en bout."}
+            Le choix vaut pour le prochain appel, pas pour celui en cours.
+          </p>
+          {#if encrypted}
+            <p class="ui-hint">{SEAL_LIMITS}</p>
+          {/if}
         {/if}
       {/if}
     </div>

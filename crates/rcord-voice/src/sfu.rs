@@ -667,6 +667,7 @@ mod tests {
                 whisper_targets: Vec::new(),
                 silenced: false,
                 codecs: None,
+                encrypted: false,
             },
             Duration::from_secs(5),
         )

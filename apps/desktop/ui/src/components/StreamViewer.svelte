@@ -13,6 +13,7 @@
   import type { StageOffer } from "../lib/voiceDock";
   import CinemaStage from "./CinemaStage.svelte";
   import Icon from "./Icon.svelte";
+  import CallSeal from "./CallSeal.svelte";
   import VoiceDock from "./VoiceDock.svelte";
 
   type Props = { call?: Id | null };
@@ -323,6 +324,7 @@
 
     {#if inCall}
       <div class="call-controls">
+        <CallSeal plain />
         <VoiceDock compact />
       </div>
     {/if}
@@ -664,9 +666,14 @@
   .call-controls {
     display: flex;
     flex: none;
-    justify-content: center;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
     padding: 8px 12px 12px;
     border-top: 1px solid var(--stage-border);
+  }
+  .call-controls > :global(*) {
+    max-width: 100%;
   }
   @keyframes speak {
     0%,

@@ -9,7 +9,9 @@ import type {
   VideoSource,
 } from "./api";
 import type { Processing } from "./audioPrefs";
+import type { MediaCipher } from "./mediaCipher";
 import type { RelaySession } from "./relay/session";
+import { SEALED_CODECS } from "./sealSupport";
 import { OutgoingAudio } from "./outgoing";
 import { withOpusParams } from "./sdp";
 import {
@@ -150,6 +152,7 @@ export type VoiceOptions = {
   outputGain: number;
   streamVolumes: Record<Id, number>;
   relay: RelaySession | null;
+  cipher: MediaCipher | null;
   sendSignal: (userId: Id, signal: VoiceSignal) => void;
   onPeerStatus: (userId: Id, status: PeerStatus | null) => void;
   onLinkStatus: (status: PeerStatus) => void;
@@ -215,6 +218,7 @@ type Outlet = {
 
 type SfuLink = {
   connection: RTCPeerConnection;
+  cipher: MediaCipher | null;
   sender: RTCRtpSender;
   slots: SfuSlot[];
   ears: SfuSlot[];
@@ -267,6 +271,7 @@ export type VoiceConnection = {
   closed: boolean;
   queue: Promise<void>;
   sample: QualitySample | null;
+  cipher: MediaCipher | null;
   relay: RelaySession | null;
   relayOff: (() => void) | null;
   relayTimer: ReturnType<typeof setInterval> | null;
@@ -817,6 +822,45 @@ function createPeer(voice: VoiceConnection, userId: Id, initiator: boolean): Voi
   return peer;
 }
 
+function protectPeer(voice: VoiceConnection, userId: Id, connection: RTCPeerConnection): void {
+  const cipher = voice.cipher;
+  if (cipher === null) {
+    return;
+  }
+  for (const { sender, receiver } of connection.getTransceivers()) {
+    cipher.protect(sender, "send", "voice", null);
+    cipher.protect(receiver, "receive", "voice", userId);
+  }
+}
+
+function protectLink(link: SfuLink): void {
+  const cipher = link.cipher;
+  if (cipher === null) {
+    return;
+  }
+  cipher.protect(link.sender, "send", "voice", null);
+  for (const outlet of link.outlets) {
+    cipher.protect(outlet.transceiver.sender, "send", outlet.source, null);
+  }
+  if (link.screenOutlet !== null) {
+    cipher.protect(link.screenOutlet.transceiver.sender, "send", "screen-audio", null);
+  }
+  for (const slot of link.slots) {
+    cipher.protect(slot.transceiver.receiver, "receive", "voice", slot.userId);
+  }
+  for (const ear of link.ears) {
+    cipher.protect(ear.transceiver.receiver, "receive", "screen-audio", ear.userId);
+  }
+  for (const slot of link.videoSlots) {
+    cipher.protect(slot.transceiver.receiver, "receive", slot.watch?.source ?? "camera", slot.watch?.userId ?? null);
+  }
+  cipher.guard(link.connection);
+}
+
+function sealedOnly(codecs: readonly VideoCodecName[]): VideoCodecName[] {
+  return codecs.filter((codec) => (SEALED_CODECS as readonly VideoCodecName[]).includes(codec));
+}
+
 function enroll(voice: VoiceConnection, userId: Id): void {
   if (!voice.roster.has(userId)) {
     voice.roster.set(userId, performance.now());
@@ -867,6 +911,7 @@ function arm(voice: VoiceConnection, userId: Id, peer: VoicePeer): void {
 
 async function callPeer(voice: VoiceConnection, userId: Id): Promise<void> {
   const peer = createPeer(voice, userId, true);
+  protectPeer(voice, userId, peer.connection);
   const offer = await peer.connection.createOffer();
   await peer.connection.setLocalDescription(offer);
   if (!voice.closed && voice.peers.get(userId) === peer && offer.sdp) {
@@ -878,6 +923,7 @@ async function callPeer(voice: VoiceConnection, userId: Id): Promise<void> {
 async function answerPeer(voice: VoiceConnection, userId: Id, sdp: string): Promise<void> {
   const peer = createPeer(voice, userId, false);
   await peer.connection.setRemoteDescription({ type: "offer", sdp });
+  protectPeer(voice, userId, peer.connection);
   await flushCandidates(peer);
   const answer = await peer.connection.createAnswer();
   await peer.connection.setLocalDescription(answer);
@@ -1073,7 +1119,7 @@ function watches(watch: Watch | null, userId: Id, source: VideoSource): boolean 
 
 function videoSlot(link: SfuLink): VideoSlot {
   const transceiver = link.connection.addTransceiver("video", { direction: "recvonly" });
-  preferVideo(transceiver, listedReceivers());
+  preferVideo(transceiver, link.cipher === null ? listedReceivers() : sealedOnly(listedReceivers()));
   const slot: VideoSlot = {
     transceiver,
     stream: new MediaStream([transceiver.receiver.track]),
@@ -1137,6 +1183,7 @@ function reconcileSlots(voice: VoiceConnection, link: SfuLink): boolean {
 
 async function syncOnce(voice: VoiceConnection, link: SfuLink): Promise<void> {
   const added = reconcileSlots(voice, link) || link.renegotiate;
+  protectLink(link);
   const asked = link.handovers;
   if (link.session !== null && !added) {
     const answer = await link.negotiate({ session: link.session, subscriptions: subscriptions(link) });
@@ -1149,7 +1196,10 @@ async function syncOnce(voice: VoiceConnection, link: SfuLink): Promise<void> {
     return;
   }
   link.renegotiate = false;
-  const support = await localCodecs();
+  const listed = await localCodecs();
+  const support: CodecSupport =
+    link.cipher === null ? listed : { send: sealedOnly(listed.send), receive: sealedOnly(listed.receive) };
+  protectLink(link);
   for (const outlet of link.outlets) {
     preferOutletCodec(outlet, support);
   }
@@ -1249,6 +1299,7 @@ function buildLink(voice: VoiceConnection, token: string | null, probing: boolea
   preferOpus(uplink);
   const link: SfuLink = {
     connection,
+    cipher: voice.cipher,
     sender: uplink.sender,
     slots: [],
     ears: [],
@@ -1756,14 +1807,15 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
     closed: false,
     queue: Promise.resolve(),
     sample: null,
-    relay: options.relay,
+    cipher: options.cipher,
+    relay: options.cipher === null ? options.relay : null,
     relayOff: null,
     relayTimer: null,
     whisper: [],
     joinedAt: performance.now(),
     relayGrace: options.turn === null ? RELAY_GRACE_MS : TURN_RELAY_GRACE_MS,
     lostAt: null,
-    direct: options.relay?.direct ?? true,
+    direct: options.cipher !== null || (options.relay?.direct ?? true),
     roster: new Map(),
     viewings: [],
     report: { transport: "pending", relayPeers: [], videoReady: false },
@@ -1839,6 +1891,7 @@ export function removeVoicePeer(voice: VoiceConnection, userId: Id): void {
   if (link !== null) {
     link.wanted = link.wanted.filter((known) => known !== userId);
     reconcileSlots(voice, link);
+    protectLink(link);
     return;
   }
   disarm(voice, userId);
@@ -2393,6 +2446,7 @@ export function leaveVoice(connection: VoiceConnection): void {
   connection.peers.clear();
   connection.roster.clear();
   dropSfu(connection);
+  connection.cipher?.close();
   const context = connection.context;
   connection.context = null;
   if (context !== null) {

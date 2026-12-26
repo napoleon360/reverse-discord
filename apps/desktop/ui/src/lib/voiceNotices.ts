@@ -18,6 +18,11 @@ export function voiceNoticeText(notice: VoiceNotice, lost: string[], detail: str
       return { title: "De retour dans le vocal", body: "Vos droits ont été vérifiés : le son est rétabli." };
     case "elsewhere":
       return { title: "Vocal repris ailleurs", body: "Votre compte est entré dans le vocal depuis un autre appareil." };
+    case "uncovered":
+      return {
+        title: "Ce salon n'est pas chiffré",
+        body: "Vous avez été déplacé depuis un appel chiffré. Votre micro, votre partage et votre caméra sont coupés : réactivez-les si vous le voulez.",
+      };
     case "refused":
       return { title: "Vous n'êtes plus dans le vocal", body: detail };
     case "reduced":

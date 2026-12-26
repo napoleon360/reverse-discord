@@ -20,8 +20,8 @@ use crate::gateway::voice_state::Occupation;
 use crate::state::AppState;
 use rcord_proto::gateway::GatewayFrame;
 
-pub const KEY_PACKAGE_LIMIT: u32 = 6;
-pub const KEY_PACKAGE_WINDOW: Duration = Duration::from_secs(60);
+pub const KEY_PACKAGE_LIMIT: u32 = 10;
+pub const KEY_PACKAGE_REFILL: Duration = Duration::from_secs(10);
 pub const HANDSHAKE_LIMIT: u32 = 20;
 pub const HANDSHAKE_WINDOW: Duration = Duration::from_secs(10);
 const TICK: Duration = Duration::from_secs(1);
@@ -160,13 +160,7 @@ fn refuse(state: &AppState, sender: Sender<'_>, submission: Submission, reason: 
     );
 }
 
-fn admit(
-    state: &AppState,
-    sender: Sender<'_>,
-    submission: Submission,
-    limit: u32,
-    window: Duration,
-) -> Option<Seat> {
+fn admit(state: &AppState, sender: Sender<'_>, submission: Submission) -> Option<Seat> {
     let Sender {
         user_id, device, ..
     } = sender;
@@ -175,14 +169,27 @@ fn admit(
         Some(_) => "seated",
         None => "unseated",
     };
-    let bucket = match submission {
-        Submission::KeyPackage => "voice-mls-key-package",
-        Submission::Commit | Submission::GroupInfo | Submission::Failure => "voice-mls-handshake",
+    let admitted = match submission {
+        Submission::KeyPackage => state
+            .rate_limiter
+            .take(
+                &format!("voice-mls-key-package:{place}:{user_id}"),
+                f64::from(KEY_PACKAGE_LIMIT),
+                KEY_PACKAGE_REFILL.as_secs_f64().recip(),
+            )
+            .is_ok(),
+        Submission::Commit
+        | Submission::GroupInfo
+        | Submission::Failure
+        | Submission::Withdrawal => state
+            .throttle(
+                &format!("voice-mls-handshake:{place}:{user_id}"),
+                HANDSHAKE_LIMIT,
+                HANDSHAKE_WINDOW,
+            )
+            .is_ok(),
     };
-    if state
-        .throttle(&format!("{bucket}:{place}:{user_id}"), limit, window)
-        .is_err()
-    {
+    if !admitted {
         refuse(state, sender, submission, Reason::RateLimited);
         return None;
     }
@@ -199,13 +206,7 @@ pub fn key_package(state: &AppState, sender: Sender<'_>, data: Option<serde_json
     let Sender {
         user_id, device, ..
     } = sender;
-    let Some(seat) = admit(
-        state,
-        sender,
-        Submission::KeyPackage,
-        KEY_PACKAGE_LIMIT,
-        KEY_PACKAGE_WINDOW,
-    ) else {
+    let Some(seat) = admit(state, sender, Submission::KeyPackage) else {
         return;
     };
     let Some(bytes) =
@@ -245,13 +246,7 @@ pub fn commit(state: &AppState, sender: Sender<'_>, data: Option<serde_json::Val
     let Sender {
         user_id, device, ..
     } = sender;
-    let Some(seat) = admit(
-        state,
-        sender,
-        Submission::Commit,
-        HANDSHAKE_LIMIT,
-        HANDSHAKE_WINDOW,
-    ) else {
+    let Some(seat) = admit(state, sender, Submission::Commit) else {
         return;
     };
     let request = parse::<VoiceMlsCommitRequest>(data);
@@ -300,13 +295,7 @@ pub fn group_info(state: &AppState, sender: Sender<'_>, data: Option<serde_json:
     let Sender {
         user_id, device, ..
     } = sender;
-    let Some(seat) = admit(
-        state,
-        sender,
-        Submission::GroupInfo,
-        HANDSHAKE_LIMIT,
-        HANDSHAKE_WINDOW,
-    ) else {
+    let Some(seat) = admit(state, sender, Submission::GroupInfo) else {
         return;
     };
     let Some(decoded) =
@@ -354,13 +343,7 @@ pub fn failure(state: &AppState, sender: Sender<'_>, data: Option<serde_json::Va
     let Sender {
         user_id, device, ..
     } = sender;
-    let Some(seat) = admit(
-        state,
-        sender,
-        Submission::Failure,
-        HANDSHAKE_LIMIT,
-        HANDSHAKE_WINDOW,
-    ) else {
+    let Some(seat) = admit(state, sender, Submission::Failure) else {
         return;
     };
     let request = parse::<VoiceMlsFailureRequest>(data);
@@ -396,6 +379,27 @@ pub fn failure(state: &AppState, sender: Sender<'_>, data: Option<serde_json::Va
     let mut outgoing = room.sync(delivery, &present, now);
     outgoing.extend(room.report(delivery, user_id.as_u64(), &group_id, epoch, now));
     deliver(state, seat.channel_id, outgoing);
+}
+
+pub fn withdraw(state: &AppState, sender: Sender<'_>) {
+    let Some(seat) = admit(state, sender, Submission::Withdrawal) else {
+        return;
+    };
+    let Some(delivery) = state.voice_mls.delivery() else {
+        return;
+    };
+    let mut hosted = state.voice_mls.hosted();
+    let Hosted { rooms, announced } = &mut *hosted;
+    if !holds(state, sender.user_id, sender.device) {
+        return;
+    }
+    let now = Instant::now();
+    let present = roster(state, announced, seat.channel_id);
+    if let Some(room) = rooms.get_mut(&seat.channel_id) {
+        let mut outgoing = room.sync(delivery, &present, now);
+        outgoing.extend(room.withdraw(delivery, sender.user_id.as_u64(), now));
+        deliver(state, seat.channel_id, outgoing);
+    }
 }
 
 fn roster(state: &AppState, announced: &Announced, channel_id: ChannelId) -> Vec<(u64, Instant)> {
@@ -438,6 +442,7 @@ fn op_of(submission: Submission) -> u8 {
         Submission::Commit => rcord_proto::gateway::Opcode::VOICE_MLS_COMMIT.0,
         Submission::GroupInfo => rcord_proto::gateway::Opcode::VOICE_MLS_GROUP_INFO.0,
         Submission::Failure => rcord_proto::gateway::Opcode::VOICE_MLS_FAILURE.0,
+        Submission::Withdrawal => rcord_proto::gateway::Opcode::VOICE_MLS_WITHDRAW.0,
     }
 }
 

@@ -81,6 +81,7 @@
   const loadCallBanner = () => import("./components/CallBanner.svelte");
   const loadStage = () => import("./components/StreamViewer.svelte");
   const loadDock = () => import("./components/VoiceDock.svelte");
+  const loadSeal = () => import("./components/CallSeal.svelte");
   const loadMini = () => import("./components/StreamMiniPlayer.svelte");
 
   let privacy = $state<PrivacyView | null>(null);
@@ -643,6 +644,9 @@
         <loaded.default />
       {:catch}<span class="sr-only">Module indisponible hors ligne.</span>{/await}
     {/if}
+    {#await loadSeal() then loaded}
+      <loaded.default />
+    {:catch}<span class="sr-only">Module indisponible hors ligne.</span>{/await}
     {#await loadDock() then loaded}
       {@const VoiceDock = loaded.default}
       <VoiceDock roster={!voiceListed} onvoicesettings={() => openAccount("voice")} />
@@ -1006,6 +1010,13 @@
 {/if}
 
 <ConnectionBanner />
+{#if $app.voice.encrypted}
+  {#await import("./components/CallSealAlert.svelte") then loaded}
+    <loaded.default />
+  {:catch}
+    <span class="sr-only">Module indisponible hors ligne.</span>
+  {/await}
+{/if}
 {#await loadShortcuts() then shortcuts}
   <shortcuts.default />
 {:catch}

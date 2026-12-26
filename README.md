@@ -94,6 +94,7 @@ Points clés :
 - Relais média SFU WebRTC (ICE-lite, DTLS-SRTP) sur un seul port UDP, avec repli pair-à-pair, relais WebSocket et TURN facultatif.
 - Audio Opus en trames de 20 ms, détection de la voix, suppression de bruit locale, appuyer-pour-parler.
 - Caméra et partage d'écran en simulcast, jusqu'à 60 images/s, avec le son du système ; flux multiples, mode cinéma, aperçu des directs.
+- Appels chiffrés de bout en bout, au choix par salon vocal ou par conversation (expérimental).
 - Appels privés, chuchotement ciblé, Replay vocal, soundboard et effets sonores.
 - Modération vocale, volumes par utilisateur, overlay en jeu, qualité réseau en direct.
 </details>

@@ -236,6 +236,8 @@ pub struct Channel {
     pub default_spoiler: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub summaries_disabled: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub voice_encrypted: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permission_overwrites: Vec<crate::social::PermissionOverwrite>,
 }
@@ -265,6 +267,7 @@ impl Channel {
             is_announcement: false,
             default_spoiler: false,
             summaries_disabled: false,
+            voice_encrypted: false,
             permission_overwrites: Vec::new(),
         }
     }
@@ -331,6 +334,8 @@ pub struct UpdateChannelRequest {
     pub default_spoiler: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summaries_disabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_encrypted: Option<bool>,
 }
 
 impl UpdateChannelRequest {
@@ -345,6 +350,7 @@ impl UpdateChannelRequest {
             && self.is_announcement.is_none()
             && self.default_spoiler.is_none()
             && self.summaries_disabled.is_none()
+            && self.voice_encrypted.is_none()
     }
 
     pub fn only_owner_fields(&self) -> bool {
@@ -356,6 +362,7 @@ impl UpdateChannelRequest {
             && self.is_announcement.is_none()
             && self.default_spoiler.is_none()
             && self.summaries_disabled.is_none()
+            && self.voice_encrypted.is_none()
     }
 }
 

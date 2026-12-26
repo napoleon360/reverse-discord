@@ -940,6 +940,7 @@ async fn on_frame(
         Opcode::VOICE_MLS_COMMIT,
         Opcode::VOICE_MLS_GROUP_INFO,
         Opcode::VOICE_MLS_FAILURE,
+        Opcode::VOICE_MLS_WITHDRAW,
     ];
     if bot && frame.op == Opcode::VOICE_STATE_UPDATE {
         if let Some(user_id) = authenticated {
@@ -1097,6 +1098,17 @@ async fn on_frame(
                     connection: &active.id,
                 };
                 super::voice_mls::failure(state, sender, frame.d);
+            }
+            Flow::Continue
+        }
+        (Opcode::VOICE_MLS_WITHDRAW, Some(user_id)) => {
+            if let Some(active) = session.as_ref() {
+                let sender = super::voice_mls::Sender {
+                    user_id,
+                    device: active.seat,
+                    connection: &active.id,
+                };
+                super::voice_mls::withdraw(state, sender);
             }
             Flow::Continue
         }

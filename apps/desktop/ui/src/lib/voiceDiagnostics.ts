@@ -4,6 +4,7 @@ import { saveBlob } from "./download";
 import { app } from "./store";
 import { voiceStatsPeers } from "./voiceActions";
 import { relayedBroadcast, relayedVideo } from "./stageActions";
+import { sealState, sealView } from "./sealView";
 import { diagnosticsDocument, encryptionStatus, linkSecurity } from "./voiceStats";
 import type { EncryptionStatus, LinkSecurity } from "./voiceStats";
 import type { PingSample } from "./voicePopover";
@@ -50,6 +51,7 @@ export function currentEncryption(samples: readonly LinkSample[]): EncryptionSta
     videoRelayed: videoRelayed(),
     relaySecure: relaySecure(),
     links: samples.map((sample) => sample.security),
+    seal: voice.encrypted === true ? sealView(get(sealState)) : null,
   });
 }
 

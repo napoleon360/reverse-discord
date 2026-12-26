@@ -10,6 +10,7 @@ use crate::{
     KEY_PACKAGE_MAX_VALIDITY, REPORT_HISTORY, REPORT_WINDOW, SERVER_IDENTITY,
 };
 
+mod frames;
 mod random;
 
 const CHANNEL: u64 = 0x0123_4567_89ab_cdef;
@@ -442,8 +443,15 @@ impl Net {
 }
 
 fn overhear(session: &mut Session, relayed: &[Event]) -> BTreeSet<Vec<u8>> {
-    let anybody: Vec<u64> = (0..64).collect();
     let mut opened: BTreeSet<Vec<u8>> = session.export_secret(LABEL, 32).into_iter().collect();
+    overhear_with(session, relayed, |session| {
+        opened.extend(session.export_secret(LABEL, 32));
+    });
+    opened
+}
+
+fn overhear_with(session: &mut Session, relayed: &[Event], mut note: impl FnMut(&Session)) {
+    let anybody: Vec<u64> = (0..64).collect();
     for event in relayed {
         let _ = match event.clone() {
             Event::ExternalSender { signature_key } => {
@@ -470,9 +478,8 @@ fn overhear(session: &mut Session, relayed: &[Event]) -> BTreeSet<Vec<u8>> {
             } => session.welcome(&group_id, epoch, &welcome, &confirmation_tag),
             Event::Create { .. } | Event::Rejected { .. } | Event::Reset => Ok(()),
         };
-        opened.extend(session.export_secret(LABEL, 32));
+        note(session);
     }
-    opened
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {

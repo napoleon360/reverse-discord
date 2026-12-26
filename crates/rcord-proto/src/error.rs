@@ -6,6 +6,11 @@ pub const FORBIDDEN_CODE: i32 = 40003;
 pub const NOT_FOUND_CODE: i32 = 40004;
 pub const PAYLOAD_TOO_LARGE_CODE: i32 = 40013;
 pub const RATE_LIMITED_CODE: i32 = 40029;
+pub const VOICE_ENCRYPTION_REQUIRED_CODE: i32 = 40162;
+pub const VOICE_ENCRYPTION_REQUIRED: &str =
+    "this call is encrypted and this device cannot encrypt its sound and image";
+pub const VOICE_ENCRYPTED_FULL_CODE: i32 = 40163;
+pub const VOICE_ENCRYPTED_FULL: &str = "an encrypted call holds 64 people at most";
 pub const VOICE_SEAT_ENDED_CODE: i32 = 40159;
 pub const VOICE_SEAT_ENDED: &str =
     "this voice seat was ended or taken by another device: only a new entry opens another one";

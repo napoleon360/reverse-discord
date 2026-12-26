@@ -115,6 +115,7 @@ fn channel(id: ChannelId, kind: ChannelType, position: i32) -> Channel {
         default_spoiler: false,
         summaries_disabled: false,
         permission_overwrites: Vec::new(),
+        voice_encrypted: false,
     }
 }
 

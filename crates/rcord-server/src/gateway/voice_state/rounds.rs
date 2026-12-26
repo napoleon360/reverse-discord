@@ -278,6 +278,7 @@ impl SeatRights {
             },
             limit: self.limit,
             generator: self.generator,
+            encrypted: self.encrypted,
             call,
         }
     }
@@ -294,6 +295,7 @@ impl SeatRights {
             stage: self.stage.filter(|_| seat.may_present),
             limit: self.limit,
             generator: self.generator,
+            encrypted: self.encrypted,
             call: self.call.clone(),
         }
     }

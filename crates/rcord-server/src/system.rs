@@ -410,6 +410,7 @@ pub(crate) fn broadcast_one(
         saved_notes: false,
         is_encrypted: false,
         is_system_dm: true,
+        call_encrypted: false,
     };
     let message = DmMessage {
         system_notice_kind: Some(kind),

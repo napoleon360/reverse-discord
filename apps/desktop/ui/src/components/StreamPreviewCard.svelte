@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from "svelte";
   import type { Id } from "../lib/api";
+  import { callSealed } from "../lib/callSeal";
   import { portal } from "../lib/portal";
+  import { app } from "../lib/store";
   import { loadStreamPreview } from "../lib/streamPreview";
   import { PREVIEW_MAX_HEIGHT, PREVIEW_MAX_WIDTH, PREVIEW_PERIOD_MS, previewAge } from "../lib/voicePro";
 
@@ -23,6 +25,7 @@
   let closed = false;
 
   const target = untrack(() => ({ channelId, userId, anchor }));
+  const sealed = $derived(callSealed($app, channelId) || ($app.voice.encrypted === true && $app.voice.channelId === channelId));
 
   function place(): void {
     const box = target.anchor.getBoundingClientRect();
@@ -32,6 +35,10 @@
   }
 
   async function refresh(): Promise<void> {
+    if (sealed) {
+      loading = false;
+      return;
+    }
     const loaded = await loadStreamPreview(target.channelId, target.userId);
     if (closed) {
       if (loaded !== null) {
@@ -78,7 +85,9 @@
   use:portal
 >
   <div class="frame" style:width={`${PREVIEW_MAX_WIDTH}px`} style:height={`${PREVIEW_MAX_HEIGHT}px`}>
-    {#if url !== null}
+    {#if sealed}
+      <p class="state" data-testid="stream-preview-sealed">Pas d'aperçu : cet appel est chiffré, le serveur ne voit pas cet écran.</p>
+    {:else if url !== null}
       <img src={url} alt={`Aperçu de l'écran partagé par ${name}`} data-testid="stream-preview-image" />
       <span class="ui-badge live">LIVE</span>
     {:else if loading}

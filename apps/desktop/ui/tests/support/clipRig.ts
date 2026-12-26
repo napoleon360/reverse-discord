@@ -12,7 +12,7 @@ type Sent = { method: string; path: string; body: unknown };
 
 export type FakeStream = MediaStream & { mark: Mark; stopped: boolean };
 
-type Room = { closed: boolean; voices: Map<string, HeardMedia>; screens: Map<string, { video: HeardMedia | null; sound: HeardMedia | null }> };
+type Room = { closed: boolean; cipher: null; voices: Map<string, HeardMedia>; screens: Map<string, { video: HeardMedia | null; sound: HeardMedia | null }> };
 
 const script = (source: string): string => `data:text/javascript,${encodeURIComponent(source)}`;
 
@@ -283,7 +283,7 @@ export function marksOf(video: readonly VideoChunk[]): Set<Mark> {
 }
 
 export function room(): Room {
-  return { closed: false, voices: new Map(), screens: new Map() };
+  return { closed: false, cipher: null, voices: new Map(), screens: new Map() };
 }
 
 export function presence(patch: Partial<VoicePresence> = {}): VoicePresence {

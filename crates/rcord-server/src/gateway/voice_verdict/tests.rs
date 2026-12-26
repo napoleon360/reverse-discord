@@ -146,6 +146,7 @@ async fn one_by_one(
         }),
         limit: limited.then_some(channel.user_limit as usize),
         generator: channel.kind == ChannelType::Voice && channel.is_temp_voice_generator,
+        encrypted: channel.kind == ChannelType::Voice && channel.voice_encrypted,
         call: None,
     }))
 }
@@ -181,6 +182,7 @@ async fn call_one_by_one(
     }
     Ok(Ok(SeatRights {
         stream: true,
+        encrypted: dm.call_encrypted,
         call: Some(CallSeat {
             recipients,
             group: dm.is_group,

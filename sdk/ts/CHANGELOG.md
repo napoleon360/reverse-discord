@@ -1,7 +1,8 @@
 # Journal des versions de rcord-bot (TypeScript)
 
-## Non publié (jalons J51a-1, J51a-ui, J51d-2, J56, J61a, J61b et J63a)
+## Non publié (jalons J51a-1, J51a-ui, J51d-2, J56, J61a, J61b, J63a et J62b)
 
+- Appels chiffrés (J62b) : `Channel.voice_encrypted`, `VoiceState.encrypted` et `VoiceServerUpdate.encrypted` (absents à faux). Dans un salon réglé sur « Chiffré (expérimental) », un robot garde sa place mais n’entend rien et n’est pas entendu : un robot vocal qui lit `encrypted: true` devrait le dire dans le salon texte plutôt que de jouer dans le vide. Un robot resté seul prend l’état de l’appel suivant sans nouveau `VOICE_SERVER_UPDATE` : l’`encrypted` des personnes qui entrent fait foi. `ErrorCodes.VOICE_ENCRYPTION_REQUIRED` (`40162`) et `ErrorCodes.VOICE_ENCRYPTED_FULL` (`40163`) concernent les clients humains.
 - Demandes de messages (J63a) : `ErrorCodes.MESSAGE_REQUEST_LIMIT` (`40160`) : le message privé d’un robot peut arriver dans les demandes de la personne, trois messages au plus avant qu’elle réponde ou accepte. `ErrorCodes.MESSAGE_REQUEST_WAITING` (`40161`) concerne la personne qui reçoit la demande.
 - Voix (J61b) : `ErrorCodes.VOICE_SEAT_ENDED` (`40159`) : réponse de `POST /voice/join` à un client qui revient de lui-même (`returning: true`) alors que sa place a pris fin ou qu’un autre appareil l’a prise. Les robots entrent par le gateway et ne reçoivent pas ce code.
 - Voix (J61a) : `ErrorCodes.VOICE_RIGHTS_UNREADABLE` (`50005`) : le serveur n’a pas pu lire les droits vocaux, rien n’est refusé. Une `VoiceConnection` déjà établie redemande sa place toutes les 10 secondes (`unreadRetryMs`) sans compter ces essais ; à la première entrée, elle se termine avec ce code et l’appelant peut recommencer.

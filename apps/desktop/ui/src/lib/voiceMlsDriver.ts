@@ -2,9 +2,11 @@ export const OP_KEY_PACKAGE = 17;
 export const OP_COMMIT = 18;
 export const OP_GROUP_INFO = 19;
 export const OP_FAILURE = 20;
-export const KEY_PACKAGE_BUDGET = 5;
-export const KEY_PACKAGE_WINDOW_MS = 60_000;
+export const OP_WITHDRAW = 21;
+export const KEY_PACKAGE_BUDGET = 9;
+export const KEY_PACKAGE_REFILL_MS = 10_000;
 export const RETRY_MS = 15_000;
+export const CRASH_RETRIES = 3;
 
 export type MlsPhase = "idle" | "loading" | "founding" | "waiting" | "synced" | "committing" | "resyncing" | "unavailable";
 
@@ -12,7 +14,9 @@ export type MlsView = {
   phase: MlsPhase;
   channelId: string | null;
   epoch: number | null;
-  members: number;
+  members: string[];
+  confirmed: boolean;
+  retrying: boolean;
   authenticator: string | null;
   detail: string | null;
 };
@@ -21,7 +25,9 @@ export const IDLE_MLS: MlsView = {
   phase: "idle",
   channelId: null,
   epoch: null,
-  members: 0,
+  members: [],
+  confirmed: false,
+  retrying: false,
   authenticator: null,
   detail: null,
 };
@@ -35,6 +41,15 @@ export type MlsReply = {
   free(): void;
 };
 
+export type MlsSenders = {
+  readonly epoch: bigint;
+  readonly own: number;
+  readonly leaves: Uint32Array;
+  readonly users: string[];
+  take_keys(): Uint8Array;
+  free(): void;
+};
+
 export type MlsEngine = {
   free(): void;
   key_package(): string;
@@ -44,6 +59,7 @@ export type MlsEngine = {
   admission(): bigint | undefined;
   authenticator(): string | undefined;
   members(): string[];
+  senders(): MlsSenders | undefined;
   external_sender(signatureKey: string, identity: string): MlsReply;
   create(groupId: string): MlsReply;
   welcome(groupId: string, epoch: bigint, welcome: string, confirmationTag: string): MlsReply;
@@ -57,6 +73,9 @@ export type MlsLink = {
   send(op: number, data: Record<string, unknown>): boolean;
   roster(channelId: string): string[];
   publish(view: MlsView): void;
+  agreed(engine: MlsEngine): void;
+  lost(): void;
+  reserve: PackageReserve;
   now(): number;
   later(run: () => void, ms: number): ReturnType<typeof setTimeout>;
   cancel(handle: ReturnType<typeof setTimeout>): void;
@@ -72,6 +91,22 @@ export const MLS_NOTICES = {
   offline: "Le serveur est injoignable : nouvel essai à la reconnexion.",
 } as const;
 
+export class PackageReserve {
+  private left = KEY_PACKAGE_BUDGET;
+  private counted = 0;
+
+  take(now: number): number {
+    const elapsed = Math.max(0, now - this.counted);
+    this.left = Math.min(KEY_PACKAGE_BUDGET, this.left + elapsed / KEY_PACKAGE_REFILL_MS);
+    this.counted = now;
+    if (this.left >= 1) {
+      this.left -= 1;
+      return 0;
+    }
+    return Math.ceil((1 - this.left) * KEY_PACKAGE_REFILL_MS);
+  }
+}
+
 function text(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
@@ -82,6 +117,14 @@ function count(value: unknown): number | null {
 
 function texts(value: unknown): string[] | null {
   return Array.isArray(value) && value.every((entry) => typeof entry === "string") ? (value as string[]) : null;
+}
+
+function release(engine: MlsEngine | null): void {
+  try {
+    engine?.free();
+  } catch {
+    return;
+  }
 }
 
 export function shortAuthenticator(hex: string | null): string | null {
@@ -99,7 +142,9 @@ export class MlsDriver {
   private key: string | null = null;
   private phase: MlsPhase = "loading";
   private detail: string | null = null;
-  private published: number[] = [];
+  private confirmed = false;
+  private crashes = 0;
+  private retrying = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
 
@@ -120,7 +165,9 @@ export class MlsDriver {
       phase: this.phase,
       channelId: this.channelId,
       epoch: epoch === undefined ? null : Number(epoch),
-      members: engine?.members().length ?? 0,
+      members: engine?.members() ?? [],
+      confirmed: this.confirmed,
+      retrying: this.retrying,
       authenticator: engine?.authenticator() ?? null,
       detail: this.detail,
     };
@@ -130,26 +177,58 @@ export class MlsDriver {
     this.join();
   }
 
+  restart(): void {
+    if (!this.confirmed) {
+      this.join();
+    }
+  }
+
   stop(): void {
     this.stopped = true;
+    this.lose();
     this.clearTimer();
-    this.engine?.free();
+    release(this.engine);
     this.engine = null;
     this.key = null;
     this.link.publish(IDLE_MLS);
   }
 
-  fail(detail: string): void {
+  fail(detail: string, retrying = false): void {
     if (this.stopped) {
       return;
     }
+    this.retrying = retrying;
+    this.lose();
     this.clearTimer();
-    this.engine?.free();
+    release(this.engine);
     this.engine = null;
     this.key = null;
     this.phase = "unavailable";
     this.detail = detail;
     this.emit();
+  }
+
+  break(detail: string): void {
+    if (this.stopped) {
+      return;
+    }
+    this.crashes += 1;
+    const again = this.crashes <= CRASH_RETRIES;
+    this.fail(detail, again);
+    this.link.send(OP_WITHDRAW, {});
+    if (again) {
+      this.timer = this.link.later(() => {
+        this.timer = null;
+        this.join();
+      }, RETRY_MS);
+    }
+  }
+
+  private lose(): void {
+    if (this.confirmed) {
+      this.confirmed = false;
+      this.link.lost();
+    }
   }
 
   receive(event: string, payload: Record<string, unknown>): void {
@@ -170,7 +249,7 @@ export class MlsDriver {
       }
       this.apply(this.engine, event, payload);
     } catch {
-      this.fail(MLS_NOTICES.crashed);
+      this.break(MLS_NOTICES.crashed);
     }
   }
 
@@ -216,6 +295,7 @@ export class MlsDriver {
       this.resync();
       return;
     }
+    this.lose();
     this.phase = "founding";
     this.emit();
     const reply = engine.create(groupId);
@@ -276,14 +356,20 @@ export class MlsDriver {
       this.resync();
       return;
     }
+    this.clearTimer();
     this.phase = "synced";
+    this.detail = null;
+    if (this.engine !== null) {
+      this.confirmed = true;
+      this.link.agreed(this.engine);
+    }
     this.emit();
   }
 
   private refused(payload: Record<string, unknown>): void {
     const op = count(payload.op);
     const reason = text(payload.reason);
-    if (op === OP_FAILURE) {
+    if (op === OP_FAILURE || op === OP_WITHDRAW) {
       return;
     }
     if (op === OP_KEY_PACKAGE) {
@@ -294,7 +380,7 @@ export class MlsDriver {
       } else if (reason === "not_in_voice") {
         this.fail(MLS_NOTICES.left);
       } else {
-        this.retry(RETRY_MS);
+        this.retry(reason === "rate_limited" ? KEY_PACKAGE_REFILL_MS : RETRY_MS);
       }
       return;
     }
@@ -336,6 +422,7 @@ export class MlsDriver {
   }
 
   private retry(ms: number): void {
+    this.lose();
     this.clearTimer();
     this.phase = "resyncing";
     this.emit();
@@ -349,14 +436,14 @@ export class MlsDriver {
     if (this.stopped) {
       return;
     }
-    const now = this.link.now();
-    this.published = this.published.filter((at) => now - at < KEY_PACKAGE_WINDOW_MS);
-    if (this.published.length >= KEY_PACKAGE_BUDGET) {
-      this.retry(this.published[0] + KEY_PACKAGE_WINDOW_MS - now);
+    this.lose();
+    const wait = this.link.reserve.take(this.link.now());
+    if (wait > 0) {
+      this.retry(wait);
       return;
     }
     this.clearTimer();
-    this.engine?.free();
+    release(this.engine);
     this.engine = null;
     this.key = null;
     try {
@@ -365,11 +452,10 @@ export class MlsDriver {
       this.engine = null;
     }
     if (this.engine === null) {
-      this.fail(MLS_NOTICES.session);
+      this.break(MLS_NOTICES.session);
       return;
     }
     this.key = this.engine.signature_key();
-    this.published.push(now);
     this.phase = "waiting";
     this.detail = null;
     this.send(OP_KEY_PACKAGE, { key_package: this.engine.key_package() });

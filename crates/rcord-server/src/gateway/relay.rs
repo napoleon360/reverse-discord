@@ -807,6 +807,10 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
         refuse(&mut socket, "not in a voice channel").await;
         return;
     };
+    if current.encrypted {
+        refuse(&mut socket, "encrypted call").await;
+        return;
+    }
     let channel_id = current.channel_id;
     let relay_session = greeting.session;
     let (outbound, mut queue) = mpsc::channel(OUTBOUND_QUEUE);
@@ -897,7 +901,7 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
             received = stream.next() => {
                 match received {
                     Some(Ok(Message::Binary(bytes))) => {
-                        let Some((now, whisper)) = state.voice.with_whisper(user_id).filter(|(now, _)| now.channel_id == channel_id) else {
+                        let Some((now, whisper)) = state.voice.with_whisper(user_id).filter(|(now, _)| now.channel_id == channel_id && !now.encrypted) else {
                             break;
                         };
                         if !budget.admit(bytes.len()) {
@@ -942,7 +946,7 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
             }
             _ = refresh.tick() => {
                 match state.voice.with_whisper(user_id) {
-                    Some((now, whisper)) if now.channel_id == channel_id => {
+                    Some((now, whisper)) if now.channel_id == channel_id && !now.encrypted => {
                         if !state.relay.refresh(channel_id, user_id, connection, MemberFlags::of(&now), &whisper) {
                             break;
                         }

@@ -274,7 +274,7 @@ impl World {
         };
         let claim = || {
             self.registry
-                .claim(user_id, target(room), false, Some(DEVICE), leaving)
+                .claim(user_id, target(room), false, Some(DEVICE), leaving, false)
         };
         let claim = if back {
             let way_back = self.registry.ask_back(user_id, DEVICE, target(room));
@@ -335,7 +335,7 @@ impl World {
                     seen.stale += 1;
                     false
                 }
-                Relocated::Gone => false,
+                Relocated::Gone | Relocated::Barred(_) => false,
             }
         } else {
             match self

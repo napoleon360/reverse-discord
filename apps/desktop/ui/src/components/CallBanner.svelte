@@ -4,6 +4,7 @@
   import { motion } from "../lib/avatarMotion";
   import { app, findUser, selectDm } from "../lib/store";
   import { declineDmCall } from "../lib/lateActions";
+  import { callSealed } from "../lib/callSeal";
   import { ringtoneAudible } from "../lib/voiceActions";
   import type { DmCallState } from "../lib/store";
   import { voiceJoining } from "../lib/voiceDock";
@@ -27,6 +28,7 @@
   const count = $derived(call.participants.length);
   const audible = $derived(ringtoneAudible($app, call.dmId));
   const busy = $derived($voiceJoining !== null);
+  const sealing = $derived(callSealed($app, call.dmId) ? "chiffré (expérimental)" : "non chiffré");
   const headingId = $derived(`call-heading-${call.dmId}`);
   const noteId = $derived(`call-note-${call.dmId}`);
   const headline = $derived(
@@ -38,10 +40,10 @@
   );
   const note = $derived.by((): string => {
     if (!ringing) {
-      return `${count} participant${count > 1 ? "s" : ""} connecté${count > 1 ? "s" : ""}`;
+      return `${count} participant${count > 1 ? "s" : ""} connecté${count > 1 ? "s" : ""} · ${sealing}`;
     }
     const origin = floating ? `Conversation : ${title}` : "Appel entrant";
-    return audible ? origin : `${origin} · sonnerie coupée`;
+    return audible ? `${origin} · ${sealing}` : `${origin} · ${sealing} · sonnerie coupée`;
   });
 
   async function answer(video: boolean): Promise<void> {

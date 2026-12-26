@@ -48,7 +48,10 @@ fn not_streaming() -> AppError {
 
 fn streams_in(state: &AppState, user_id: UserId, channel_id: ChannelId) -> bool {
     state.voice.get(user_id).is_some_and(|current| {
-        current.channel_id == channel_id && current.guild_id.is_some() && current.self_stream
+        current.channel_id == channel_id
+            && current.guild_id.is_some()
+            && current.self_stream
+            && !current.encrypted
     })
 }
 
@@ -83,6 +86,11 @@ pub async fn publish(
     let current = state.voice.get(user.id).ok_or_else(not_streaming)?;
     if current.guild_id.is_none() || !current.self_stream {
         return Err(not_streaming());
+    }
+    if current.encrypted {
+        return Err(AppError::BadRequest(
+            "an encrypted call has no preview: the server would see the screen".into(),
+        ));
     }
     let channel = voice_channel(&state, current.channel_id).await?;
     require_channel_permission(

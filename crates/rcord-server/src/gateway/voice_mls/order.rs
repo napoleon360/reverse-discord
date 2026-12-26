@@ -145,7 +145,7 @@ fn seat_someone(
     };
     let claim = state
         .voice
-        .claim(user_id, target, false, Some(device), None);
+        .claim(user_id, target, false, Some(device), None, false);
     match state.voice.settle(claim, u64::MAX, &rights, VoiceMode::P2p) {
         Settled::Seated(joined) => Some(joined.previous),
         _ => None,
@@ -226,6 +226,10 @@ impl World {
             Submission::Commit => commit,
             Submission::GroupInfo => group_info,
             Submission::Failure => failure,
+            Submission::Withdrawal => {
+                withdraw(&self.state, sender);
+                return;
+            }
         };
         handle(&self.state, sender, Some(body));
     }
@@ -397,6 +401,7 @@ impl World {
             false,
             seat.session,
             Some(seat.occupation),
+            seat.encrypts,
         );
         if let Relocated::Moved(moved) = voice.settle_move(claim, u64::MAX, &SeatRights::default())
         {

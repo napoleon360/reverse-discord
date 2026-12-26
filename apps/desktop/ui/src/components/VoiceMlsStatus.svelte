@@ -1,10 +1,18 @@
 <script lang="ts">
   import { shortAuthenticator } from "../lib/voiceMlsDriver";
-  import { MLS_PHASE_LABELS, mlsView } from "../lib/voiceMlsStatus";
+  import { sealState } from "../lib/sealView";
+  import { app } from "../lib/store";
+  import { mlsPhaseLabel, mlsView } from "../lib/voiceMlsStatus";
 
   const view = $derived($mlsView);
   const code = $derived(shortAuthenticator(view.authenticator));
   const joined = $derived(view.epoch !== null);
+  const others = $derived(
+    Object.entries($app.voiceStates).filter(
+      ([userId, presence]) => presence.channelId === view.channelId && presence.bot !== true && userId !== $app.user?.id,
+    ).length,
+  );
+  const counts = $derived($sealState?.counts ?? null);
 </script>
 
 <section
@@ -18,7 +26,7 @@
 >
   <p class="head">
     <span class="key">Groupe MLS</span>
-    <strong data-testid="voice-mls-phase">{MLS_PHASE_LABELS[view.phase]}</strong>
+    <strong data-testid="voice-mls-phase">{mlsPhaseLabel(view, others)}</strong>
     <span class="tag">Mode développeur</span>
   </p>
   <dl class="grid">
@@ -28,7 +36,7 @@
     </div>
     <div>
       <dt>Membres du groupe</dt>
-      <dd data-testid="voice-mls-members">{joined ? view.members : "—"}</dd>
+      <dd data-testid="voice-mls-members">{joined ? view.members.length : "—"}</dd>
     </div>
     <div class="wide">
       <dt>Authentificateur</dt>
@@ -38,7 +46,17 @@
   {#if view.detail !== null}
     <p class="ui-alert warning" data-testid="voice-mls-detail">{view.detail}</p>
   {/if}
-  <p class="hint">Accord de clés seulement : le son et la vidéo ne sont pas encore chiffrés par ce groupe.</p>
+  {#if $app.voice.encrypted}
+    {#if counts !== null}
+      <p class="hint" data-testid="voice-mls-counts">
+        Trames envoyées chiffrées : {counts.sealed} · retenues : {counts.held} · reçues déchiffrées : {counts.opened} · reçues
+        en clair et jetées : {counts.clear}
+      </p>
+    {/if}
+    <p class="hint">Les clés de ce groupe chiffrent le son et l'image de cet appel.</p>
+  {:else}
+    <p class="hint">Accord de clés seulement : cet appel n'est pas chiffré par ce groupe.</p>
+  {/if}
 </section>
 
 <style>

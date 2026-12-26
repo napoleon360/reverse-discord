@@ -126,6 +126,8 @@ pub struct DmChannel {
     pub is_encrypted: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_system_dm: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub call_encrypted: bool,
 }
 
 pub const SAVED_NOTES_NO_CALLS: &str = "the saved messages channel has no calls";
@@ -138,6 +140,8 @@ pub struct UpdateDmRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub name: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_encrypted: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

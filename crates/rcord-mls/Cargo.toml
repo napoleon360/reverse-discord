@@ -7,15 +7,19 @@ rust-version.workspace = true
 description = "MLS group key agreement for rcord voice rooms: the client session and the delivery service that orders proposals and commits."
 
 [features]
-forge = []
+forge = ["dep:aes-gcm", "dep:rcord-proto"]
 
 [dependencies]
+aes-gcm = { workspace = true, optional = true }
 openmls = "0.9.2"
 openmls_basic_credential = "0.6.0"
 openmls_rust_crypto = "0.6.0"
 openmls_traits = "0.6.0"
+rcord-proto = { workspace = true, optional = true }
 serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+aes-gcm.workspace = true
 rcord-proto.workspace = true
+serde_json.workspace = true

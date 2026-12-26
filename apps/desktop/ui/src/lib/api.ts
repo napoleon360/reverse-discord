@@ -52,6 +52,7 @@ export type DmChannel = {
   saved_notes?: boolean;
   is_encrypted?: boolean;
   is_system_dm?: boolean;
+  call_encrypted?: boolean;
 };
 
 export type SealedKeyEntry = { device_id: string; header: string; key: string };
@@ -365,6 +366,7 @@ export type ChannelPatch = {
   is_announcement?: boolean;
   default_spoiler?: boolean;
   summaries_disabled?: boolean;
+  voice_encrypted?: boolean;
 };
 
 export type ChannelPlacement = { id: Id; position: number; parent_id?: Id | null };
@@ -396,6 +398,7 @@ export type Channel = {
   is_announcement?: boolean;
   default_spoiler?: boolean;
   summaries_disabled?: boolean;
+  voice_encrypted?: boolean;
 };
 
 export function shaped(channel: Channel): Channel {
@@ -494,6 +497,7 @@ export type VoiceServer = {
   participants: Id[];
   ice_servers: string[];
   turn: TurnServer | null;
+  encrypted: boolean;
 };
 
 export type VideoSource = "screen" | "camera";
@@ -1469,11 +1473,12 @@ function readTurn(value: unknown): TurnServer | null {
     : null;
 }
 
-export async function joinVoice(guildId: Id | null, channelId: Id, returning = false): Promise<VoiceServer> {
-  const target =
+export async function joinVoice(guildId: Id | null, channelId: Id, returning = false, encrypts = false): Promise<VoiceServer> {
+  const place =
     guildId === null
       ? { dm_id: idSegment(channelId) }
       : { guild_id: idSegment(guildId), channel_id: idSegment(channelId) };
+  const target = encrypts ? { ...place, encrypts_media: true } : place;
   const server = await request<VoiceServer>("POST", "/voice/join", returning ? { ...target, returning } : target);
   const participants: unknown[] = Array.isArray(server.participants) ? server.participants : [];
   const iceServers: unknown[] = Array.isArray(server.ice_servers) ? server.ice_servers : [];
@@ -1487,6 +1492,7 @@ export async function joinVoice(guildId: Id | null, channelId: Id, returning = f
     participants: participants.filter(isId),
     ice_servers: iceServers.filter((url): url is string => typeof url === "string"),
     turn: readTurn(server.turn),
+    encrypted: server.encrypted === true,
   };
 }
 

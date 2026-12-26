@@ -11,6 +11,8 @@ pub const SFU_SUBSCRIPTIONS_MAX: usize = 64;
 pub const SFU_MID_MAX_BYTES: usize = 32;
 pub const SFU_PUBLICATIONS_MAX: usize = 3;
 pub const WHISPER_TARGETS_MAX: usize = 10;
+pub const FRAME_MARKER: [u8; 2] = [0xe2, 0xee];
+pub const FRAME_TRAILER_MIN_BYTES: usize = 19;
 const SFU_REQUEST_CONTEXT: &[u8] = b"rcord.voice.control.request.v1";
 const SFU_REPLY_CONTEXT: &[u8] = b"rcord.voice.control.reply.v1";
 const SFU_FEED_CONTEXT: &[u8] = b"rcord.voice.feed.open.v1";
@@ -45,6 +47,22 @@ const SHA256_ROUND_CONSTANTS: [u32; 64] = [
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
+pub fn is_sealed_frame(frame: &[u8]) -> bool {
+    let Some(end) = frame
+        .len()
+        .checked_sub(FRAME_MARKER.len() + 1)
+        .filter(|_| frame.ends_with(&FRAME_MARKER))
+    else {
+        return false;
+    };
+    let size = usize::from(frame[end] & 0x7f);
+    frame[end] >= 0x80
+        && (FRAME_TRAILER_MIN_BYTES..=frame.len()).contains(&size)
+        && frame[end + 3 - size + 8..end]
+            .iter()
+            .all(|byte| *byte >= 0x80)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VoiceMode {
@@ -73,6 +91,8 @@ pub struct VoiceServerUpdate {
     pub ice_servers: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<TurnCredentials>,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub encrypted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +139,8 @@ pub struct VoiceJoinRequest {
     pub dm_id: Option<ChannelId>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub returning: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub encrypts_media: bool,
 }
 
 impl VoiceJoinRequest {
@@ -727,6 +749,8 @@ pub enum SfuCommand {
         silenced: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         codecs: Option<SfuCodecs>,
+        #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+        encrypted: bool,
     },
     Subscribe {
         user_id: UserId,

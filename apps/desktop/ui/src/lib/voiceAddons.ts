@@ -72,7 +72,7 @@ function syncAddons(state: AppState): void {
 
 export function attachVoice(connection: VoiceConnection): void {
   current = connection;
-  void import("./voiceMls").then((mls) => mls.startMls());
+  void import("./voiceMls").then((mls) => mls.startMls(connection.cipher));
   const prefs = get(normalizePrefs);
   setNormalization(connection, prefs.all, prefs.users);
   if (wired) {

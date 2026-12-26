@@ -7,7 +7,7 @@ use crate::gateway::calls;
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
 use crate::gateway::voice_departures;
-use crate::gateway::voice_rights::{self, Entry, Standing as Confirmed};
+use crate::gateway::voice_rights::{self, Entry, Holder, Standing as Confirmed};
 use crate::gateway::voice_round::Change;
 use crate::gateway::voice_state::rounds::Mark;
 use crate::gateway::voice_state::{self, Joined, VoiceState};
@@ -114,7 +114,7 @@ pub async fn join(
     } else {
         VoiceMode::P2p
     };
-    let entry = seat_or_spawn(&state, &user, target, preferred);
+    let entry = seat_or_spawn(&state, &user, target, preferred, body.encrypts_media);
     let entered = if body.returning {
         voice_state::coming_back(entry).await
     } else {
@@ -195,6 +195,7 @@ pub async fn join(
         participants,
         ice_servers: state.config.stun_servers.clone(),
         turn: state.turn.credentials(user.id, AppState::now_secs()),
+        encrypted: joined.encrypted,
     }))
 }
 
@@ -232,8 +233,13 @@ async fn seat_or_spawn(
     user: &AuthUser,
     target: VoiceTarget,
     preferred: VoiceMode,
+    encrypts: bool,
 ) -> AppResult<(Joined, VoiceTarget)> {
-    let holder = (Some(user.session_id), false);
+    let holder = Holder {
+        session: Some(user.session_id),
+        bot: false,
+        encrypts,
+    };
     let entry = voice_rights::enter(state, user.id, target, holder, preferred).await?;
     if let Entry::Seated(joined) = entry {
         return Ok((joined, target));
@@ -687,6 +693,7 @@ pub async fn sfu_offer(
             whisper_targets: state.voice.whisper_of(user.id).to_vec(),
             silenced: current.server_mute,
             codecs: body.codecs,
+            encrypted: current.encrypted,
         },
         (None, Some(session)) => SfuCommand::Subscribe {
             user_id: user.id,
@@ -847,6 +854,7 @@ fn described(
             request_to_speak_at: None,
             bot: false,
             suppress: false,
+            encrypted: false,
         },
     }
 }

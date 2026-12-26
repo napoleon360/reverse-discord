@@ -198,7 +198,7 @@ before(async () => {
   ({ app } = await sharedModule<Store>("lib/store"));
   signIn({});
   const { mlsView } = await sharedModule<typeof import("../src/lib/voiceMlsStatus.ts")>("lib/voiceMlsStatus");
-  mlsView.set({ phase: "synced", channelId: "1", epoch: 3, members: 2, authenticator: "a1b2c3d4e5f60718293a4b5c6d7e8f90", detail: null });
+  mlsView.set({ phase: "synced", channelId: "1", epoch: 3, members: ["1", "2"], confirmed: true, retrying: false, authenticator: "a1b2c3d4e5f60718293a4b5c6d7e8f90", detail: null });
 });
 
 function onPhone(phone: boolean): void {

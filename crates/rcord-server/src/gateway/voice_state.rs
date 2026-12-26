@@ -73,6 +73,8 @@ pub struct VoiceState {
     pub may_stream: bool,
     pub may_prioritize: bool,
     pub may_present: bool,
+    pub encrypts: bool,
+    pub encrypted: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -84,6 +86,7 @@ pub struct SeatRights {
     pub stage: Option<StageRole>,
     pub limit: Option<usize>,
     pub generator: bool,
+    pub encrypted: bool,
     pub call: Option<CallSeat>,
 }
 
@@ -207,6 +210,7 @@ impl VoiceState {
             request_to_speak_at: self.request_to_speak_at,
             bot: self.bot,
             suppress: self.speak_denied,
+            encrypted: self.encrypted,
         }
     }
 
@@ -230,6 +234,7 @@ impl VoiceState {
             request_to_speak_at: None,
             bot: self.bot,
             suppress: false,
+            encrypted: false,
         }
     }
 
@@ -280,6 +285,7 @@ pub struct Joined {
     pub participants: Vec<UserId>,
     pub mode: VoiceMode,
     pub ring: Option<u64>,
+    pub encrypted: bool,
 }
 
 pub type Evicted = Vec<(UserId, VoiceState)>;
@@ -294,6 +300,7 @@ struct Claim {
     session: Option<SessionId>,
     leaving: Option<Occupation>,
     returning: bool,
+    encrypts: bool,
     floor: u64,
 }
 
@@ -326,12 +333,20 @@ pub enum Settled {
     Gone,
     Full,
     Crowded,
+    Barred(Bar),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bar {
+    CannotEncrypt,
+    GroupFull,
 }
 
 pub enum Relocated {
     Moved(Box<(VoiceState, VoiceState)>),
     Stale,
     Gone,
+    Barred(Bar),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -471,6 +486,15 @@ mod places {
     impl Places {
         pub fn get_mut(&mut self, seat: &Seat) -> Option<&mut VoiceState> {
             self.seated.get_mut(seat)
+        }
+
+        pub fn align_bots(&mut self, channel_id: ChannelId, encrypted: bool) {
+            let held = self.held.values_mut().map(|held| &mut held.state);
+            for state in self.seated.values_mut().chain(held) {
+                if state.bot && state.channel_id == channel_id {
+                    state.encrypted = encrypted;
+                }
+            }
         }
 
         pub fn held(&self) -> &HashMap<Seat, Held> {
@@ -788,6 +812,39 @@ impl Table {
             .filter(|state| state.channel_id == channel_id)
             .count();
         !seated && present + self.held_in(channel_id) >= limit
+    }
+
+    fn encryption_of(&self, channel_id: ChannelId, wanted: bool) -> bool {
+        let held = self.states.held().values().map(|held| &held.state);
+        self.states
+            .values()
+            .chain(held)
+            .find(|state| !state.bot && state.channel_id == channel_id)
+            .map_or(wanted, |state| state.encrypted)
+    }
+
+    fn bar(&self, seat: Seat, bot: bool, channel_id: ChannelId, encrypts: bool) -> Option<Bar> {
+        if bot {
+            return None;
+        }
+        if !encrypts {
+            return Some(Bar::CannotEncrypt);
+        }
+        let held = self
+            .states
+            .held()
+            .iter()
+            .map(|(seat, held)| (seat, &held.state));
+        let others: HashSet<UserId> = self
+            .states
+            .iter()
+            .chain(held)
+            .filter(|(other, state)| {
+                **other != seat && !state.bot && state.channel_id == channel_id
+            })
+            .map(|(other, _)| other.user_id)
+            .collect();
+        (others.len() >= rcord_mls::GROUP_MEMBERS_MAX).then_some(Bar::GroupFull)
     }
 
     fn bots_crowd(&self, seat: Seat, channel_id: ChannelId, cap: usize) -> bool {
@@ -1145,6 +1202,7 @@ impl VoiceRegistry {
         bot: bool,
         session: Option<SessionId>,
         leaving: Option<Occupation>,
+        encrypts: bool,
     ) -> ClaimId {
         let mut table = self.table();
         let claim = ClaimId(table.tick());
@@ -1156,6 +1214,7 @@ impl VoiceRegistry {
                 session,
                 leaving,
                 returning: RETURNING.try_with(|()| ()).is_ok(),
+                encrypts,
                 floor: 0,
             },
         );
@@ -1213,6 +1272,13 @@ impl VoiceRegistry {
         if bot && table.bots_crowd(slot, channel_id, cap) {
             return Settled::Crowded;
         }
+        let encrypted = table.encryption_of(channel_id, rights.encrypted);
+        let bar = encrypted
+            .then(|| table.bar(slot, bot, channel_id, held.encrypts))
+            .flatten();
+        if let Some(bar) = bar {
+            return Settled::Barred(bar);
+        }
         let mut participants: Vec<UserId> = table
             .states
             .iter()
@@ -1261,6 +1327,8 @@ impl VoiceRegistry {
             may_stream: false,
             may_prioritize: false,
             may_present: false,
+            encrypts: held.encrypts,
+            encrypted,
         };
         if arrived.stage_listener() {
             let back = table.states.held().get(&slot).map(|held| held.state);
@@ -1275,6 +1343,7 @@ impl VoiceRegistry {
                 .ticket(user_id)
                 .is_some_and(|ticket| ticket.answered && ticket.place.target() == target);
         let (previous, kept) = table.states.sit(slot, arrived, &table.rooms);
+        table.states.align_bots(channel_id, encrypted);
         if let Some(kept) = kept.filter(|state| state.channel_id != channel_id) {
             table.release(user_id, kept, End::Over);
         }
@@ -1296,6 +1365,7 @@ impl VoiceRegistry {
             participants,
             mode,
             ring,
+            encrypted,
         })
     }
 
@@ -1312,6 +1382,17 @@ impl VoiceRegistry {
             && table.states.get(&held.seat).map(|state| state.occupation) == held.leaving;
         if !still_there {
             return Relocated::Gone;
+        }
+        let Some(leaving) = table.states.get(&held.seat).copied() else {
+            return Relocated::Gone;
+        };
+        let channel_id = held.target.channel_id();
+        let bar = table
+            .encryption_of(channel_id, rights.encrypted)
+            .then(|| table.bar(held.seat, leaving.bot, channel_id, leaving.encrypts))
+            .flatten();
+        if let Some(bar) = bar {
+            return Relocated::Barred(bar);
         }
         table.claims.remove(&claim);
         let Some((before, moved)) =
@@ -1765,9 +1846,11 @@ impl VoiceRegistry {
         if !table.occupied(channel_id) {
             table.modes.insert(channel_id, inherited);
         }
+        let encrypted = table.encryption_of(channel_id, rights.encrypted);
         let occupied_since = table.occupied_since(channel_id, unix_now_ms());
         let occupation = table.next_occupation();
         let state = table.states.get_mut(&seat)?;
+        state.encrypted = encrypted;
         state.occupation = occupation;
         state.channel_id = channel_id;
         state.joined_at = Instant::now();
@@ -1781,6 +1864,7 @@ impl VoiceRegistry {
         state.request_to_speak_at = None;
         state.confirm(rights);
         let current = *state;
+        table.states.align_bots(channel_id, encrypted);
         table.lapse(user_id, previous);
         table.forget_if_empty(&previous);
         Some((previous, current))
@@ -2854,7 +2938,14 @@ mod tests {
             call: Option<CallSeat>,
             limit: Option<usize>,
         ) -> Option<Joined> {
-            let claim = self.claim(user_id, target, admission.bot, admission.session, None);
+            let claim = self.claim(
+                user_id,
+                target,
+                admission.bot,
+                admission.session,
+                None,
+                false,
+            );
             let began = self.begin_claim(claim)?;
             let rights = SeatRights {
                 call,
@@ -2885,6 +2976,7 @@ mod tests {
                 current.bot,
                 current.session,
                 Some(current.occupation),
+                current.encrypts,
             );
             let began = self.begin_claim(claim)?;
             let rights = SeatRights {
@@ -3842,6 +3934,8 @@ mod tests {
             may_stream: true,
             may_prioritize: true,
             may_present: false,
+            encrypts: false,
+            encrypted: false,
         };
         let joined = deliveries(
             &[],
@@ -3951,7 +4045,7 @@ mod tests {
     fn a_claim_holds_the_room_without_a_seat_until_a_reading_begun_after_its_last_doubt() {
         let registry = VoiceRegistry::default();
         let rights = SeatRights::default();
-        let claim = registry.claim(user(1), room(LOBBY), false, None, None);
+        let claim = registry.claim(user(1), room(LOBBY), false, None, None, false);
         assert!(registry.expected(LOBBY) && registry.get(user(1)).is_none());
         assert!(registry.visible_to(&[GUILD], None).is_empty());
         let early = registry.begin_claim(claim).expect("a claim");
@@ -3967,7 +4061,7 @@ mod tests {
             Settled::Seated(_)
         ));
         assert!(registry.get(user(1)).is_some());
-        let second = registry.claim(user(2), room(STAGE), false, None, None);
+        let second = registry.claim(user(2), room(STAGE), false, None, None, false);
         let began = registry.begin_claim(second).expect("a claim");
         registry.leave_all(user(2));
         assert!(matches!(
@@ -3975,6 +4069,43 @@ mod tests {
             Settled::Gone
         ));
         assert!(!registry.expected(STAGE));
+    }
+
+    #[test]
+    fn a_robot_left_alone_never_keeps_the_setting_of_the_previous_call() {
+        let registry = VoiceRegistry::default();
+        let enter = |id: u64, bot: bool, encrypts: bool, wanted: bool| {
+            let claim = registry.claim(user(id), room(LOBBY), bot, None, None, encrypts);
+            let began = registry.begin_claim(claim).expect("a claim");
+            let rights = SeatRights {
+                encrypted: wanted,
+                ..SeatRights::default()
+            };
+            match registry.settle(claim, began, &rights, VoiceMode::Sfu) {
+                Settled::Seated(joined) => Ok(joined.encrypted),
+                Settled::Barred(bar) => Err(bar),
+                _ => panic!("neither seated nor refused"),
+            }
+        };
+        let robot = || {
+            registry
+                .table()
+                .states
+                .iter()
+                .find(|(seat, _)| seat.user_id == user(9))
+                .map(|(_, state)| state.encrypted)
+        };
+        assert_eq!(enter(9, true, false, false), Ok(false));
+        assert_eq!(enter(1, false, false, true), Err(Bar::CannotEncrypt));
+        assert_eq!(robot(), Some(false));
+        assert_eq!(enter(1, false, true, true), Ok(true));
+        assert_eq!(robot(), Some(true));
+        assert_eq!(enter(2, false, true, false), Ok(true));
+        registry.leave_all(user(1));
+        registry.leave_all(user(2));
+        assert_eq!(enter(2, false, false, false), Ok(false));
+        assert_eq!(robot(), Some(false));
+        assert_eq!(enter(1, false, true, true), Ok(false));
     }
 
     #[test]
@@ -4472,7 +4603,7 @@ mod tests {
         target: VoiceTarget,
     ) -> ClaimId {
         RETURNING.sync_scope((), || {
-            registry.claim(user(id), target, false, Some(device), None)
+            registry.claim(user(id), target, false, Some(device), None, false)
         })
     }
 
@@ -4600,7 +4731,8 @@ mod tests {
                     .expect("the device cut off");
                 let coming_back = return_claimed(&registry, 1, COMPUTER, target);
                 registry.ask_in(user(1));
-                let entry = registry.claim(user(1), room(wanted), false, Some(COMPUTER), None);
+                let entry =
+                    registry.claim(user(1), room(wanted), false, Some(COMPUTER), None, false);
                 meanwhile(&registry);
                 let place = || {
                     registry
@@ -5496,7 +5628,7 @@ mod tests {
             fn claim(&self, who: usize, device: usize, target: VoiceTarget) -> ClaimId {
                 let device = [COMPUTER, PHONE][device];
                 self.registry
-                    .claim(Self::person(who), target, false, Some(device), None)
+                    .claim(Self::person(who), target, false, Some(device), None, false)
             }
 
             fn answer(&self, who: usize, claim: ClaimId) -> bool {

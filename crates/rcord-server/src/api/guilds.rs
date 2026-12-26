@@ -192,6 +192,7 @@ fn channel_of(
         default_spoiler: false,
         permission_overwrites: Vec::new(),
         summaries_disabled: false,
+        voice_encrypted: false,
     }
 }
 

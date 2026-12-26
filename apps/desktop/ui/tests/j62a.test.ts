@@ -6,13 +6,15 @@ import { initSync, VoiceMls } from "../src/lib/mls/rcord_mls_wasm.js";
 import {
   IDLE_MLS,
   KEY_PACKAGE_BUDGET,
-  KEY_PACKAGE_WINDOW_MS,
+  KEY_PACKAGE_REFILL_MS,
   MLS_NOTICES,
   MlsDriver,
   OP_COMMIT,
   OP_FAILURE,
   OP_GROUP_INFO,
   OP_KEY_PACKAGE,
+  OP_WITHDRAW,
+  PackageReserve,
   RETRY_MS,
   shortAuthenticator,
 } from "../src/lib/voiceMlsDriver.ts";
@@ -71,6 +73,9 @@ class Harness {
   people: string[] = ["42"];
   opened = 0;
   takenBack = 0;
+  agreements: string[][] = [];
+  losses = 0;
+  reserve = new PackageReserve();
   open: (userId: string) => MlsEngine | undefined = (userId) => {
     this.opened += 1;
     const engine = VoiceMls.open(userId);
@@ -91,6 +96,11 @@ class Harness {
       },
       roster: () => this.people,
       publish: (view) => this.views.push(view),
+      agreed: (engine) => this.agreements.push(engine.members()),
+      lost: () => {
+        this.losses += 1;
+      },
+      reserve: this.reserve,
       now: () => this.clock,
       later: (run, ms) => {
         const timer: Timer = { run: () => undefined, ms, cancelled: false };
@@ -252,7 +262,7 @@ test("a founder publishes its key package, founds the group and hands the server
   const view = driver.view();
   assert.equal(view.phase, "synced");
   assert.equal(view.epoch, 0);
-  assert.equal(view.members, 1);
+  assert.deepEqual(view.members, ["42"]);
   assert.match(view.authenticator ?? "", /^[0-9a-f]{64}$/);
   const groupInfo = harness.sent.find((entry) => entry.op === OP_GROUP_INFO);
   assert.ok(groupInfo !== undefined);
@@ -497,33 +507,40 @@ test("a rate limited or unavailable server is retried later instead of in a loop
   assert.equal(driver.view().phase, "resyncing");
   assert.equal(harness.keyPackages().length, 1);
   const [timer] = harness.pending();
-  assert.equal(timer.ms, RETRY_MS);
-  harness.clock += RETRY_MS;
+  assert.equal(timer.ms, KEY_PACKAGE_REFILL_MS);
+  harness.clock += KEY_PACKAGE_REFILL_MS;
   timer.run();
   assert.equal(harness.keyPackages().length, 2);
   assert.equal(driver.view().phase, "waiting");
   driver.stop();
   assert.equal(harness.pending().length, 0);
+  const away = new Harness();
+  const waiting = started(away);
+  waiting.driver.receive("VOICE_MLS_REJECTED", { channel_id: CHANNEL, op: OP_KEY_PACKAGE, reason: "unavailable" });
+  assert.deepEqual(away.pending().map((entry) => entry.ms), [RETRY_MS]);
+  waiting.driver.stop();
 });
 
 test("repeated resets never spend more key packages than the server allows", () => {
   const harness = new Harness();
   const { driver } = started(harness);
   for (let round = 0; round < KEY_PACKAGE_BUDGET + 3; round += 1) {
-    harness.clock += 1_000;
     driver.receive("VOICE_MLS_RESET", { channel_id: CHANNEL, to: currentKey(driver) });
   }
   assert.equal(harness.keyPackages().length, KEY_PACKAGE_BUDGET);
   const timers = harness.pending();
   assert.equal(timers.length, 1);
-  assert.equal(timers[0].ms, KEY_PACKAGE_WINDOW_MS - (harness.clock - 1_000_000));
-  harness.clock = 1_000_000 + KEY_PACKAGE_WINDOW_MS;
+  assert.equal(timers[0].ms, KEY_PACKAGE_REFILL_MS);
+  harness.clock += KEY_PACKAGE_REFILL_MS;
   timers[0].run();
   assert.equal(harness.keyPackages().length, KEY_PACKAGE_BUDGET + 1);
+  driver.receive("VOICE_MLS_RESET", { channel_id: CHANNEL, to: currentKey(driver) });
+  assert.equal(harness.keyPackages().length, KEY_PACKAGE_BUDGET + 1);
+  assert.equal(harness.pending().length, 1);
   driver.stop();
 });
 
-test("an offline gateway is reported and a crashed module stops the client", () => {
+test("an offline gateway is reported and a crashed module withdraws before it tries again", () => {
   const harness = new Harness();
   harness.online = false;
   const { driver, key } = started(harness);
@@ -542,6 +559,10 @@ test("an offline gateway is reported and a crashed module stops the client", () 
   crashed.driver.receive("VOICE_MLS_CREATE", { channel_id: CHANNEL, to: crashed.key, group_id: GROUP_ID });
   assert.equal(crashed.driver.view().phase, "unavailable");
   assert.equal(crashed.driver.view().detail, MLS_NOTICES.crashed);
+  assert.equal(crashed.driver.view().retrying, true);
+  assert.equal(broken.sent.at(-1)?.op, OP_WITHDRAW);
+  assert.deepEqual(broken.pending().map((timer) => timer.ms), [RETRY_MS]);
+  crashed.driver.stop();
   const refused = new Harness();
   refused.open = () => undefined;
   const lonely = new MlsDriver(refused.link(), CHANNEL, "42");
@@ -559,7 +580,7 @@ test("the authenticator is shown short and grouped for a by-ear check", () => {
 
 test("the client loads the module only once in voice and shows its state only in developer mode", () => {
   const addons = readFileSync(new URL("../src/lib/voiceAddons.ts", import.meta.url), "utf8");
-  assert.match(addons, /import\("\.\/voiceMls"\)\.then\(\(mls\) => mls\.startMls\(\)\)/);
+  assert.match(addons, /import\("\.\/voiceMls"\)\.then\(\(mls\) => mls\.startMls\(connection\.cipher\)\)/);
   const loader = readFileSync(new URL("../src/lib/voiceMls.ts", import.meta.url), "utf8");
   assert.match(loader, /fetch\(new URL\("\.\/mls\/rcord_mls_wasm_bg\.wasm", import\.meta\.url\)\)/);
   assert.match(loader, /initSync\(\{ module: await WebAssembly\.compile/);

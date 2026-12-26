@@ -1,0 +1,157 @@
+{
+  "version": 1,
+  "key": "031425364758697a8b9cadbecfe0f102",
+  "frames": [
+    {
+      "name": "voice",
+      "media": "voice",
+      "codec": "opus",
+      "epoch": 5,
+      "leaf": 0,
+      "counter": 0,
+      "frame": "78797a7b7c7d7e7f808182838485868788898a8b",
+      "plain": "78797a7b7c7d7e7f808182838485868788898a8b",
+      "clear": [],
+      "sealed": "050410e0f2d5f8dbeac8a84a10d57b4aa5b0a48f8e54d022f49b909c808080808080858093e2ee"
+    },
+    {
+      "name": "silence",
+      "media": "voice",
+      "codec": "opus",
+      "epoch": 5,
+      "leaf": 0,
+      "counter": 1,
+      "frame": "f8fffe",
+      "plain": "f8fffe",
+      "clear": [],
+      "sealed": "c52ea30b0747ff125ed5ed808080808180858093e2ee"
+    },
+    {
+      "name": "screen sound",
+      "media": "screen-audio",
+      "codec": "opus",
+      "epoch": 16390,
+      "leaf": 63,
+      "counter": 4294963199,
+      "frame": "c8c7c6c5c4c3c2c1c0bfbebdbcbbbab9b8b7b6b5b4b3b2b1b0afaeadacabaaa9a8a7a6a5a4a3a2a1",
+      "plain": "c8c7c6c5c4c3c2c1c0bfbebdbcbbbab9b8b7b6b5b4b3b2b1b0afaeadacabaaa9a8a7a6a5a4a3a2a1",
+      "clear": [],
+      "sealed": "ec515b294bf31c36f49c78376467f14f2380d2f765431751d99c4736ae15f3ad1a5953ba68c385980c8163a8e1e794948fffffdfff8086bf93e2ee"
+    },
+    {
+      "name": "camera key frame in VP8",
+      "media": "camera",
+      "codec": "vp8",
+      "epoch": 6,
+      "leaf": 2,
+      "counter": 300,
+      "frame": "1002009d012a4001b400000306090c0f1215181b1e2124272a2d303336393c3f4245484b4e5154575a5d606366696c6f7275787b7e8184878a8d9093",
+      "plain": "1002009d012a4001b400000306090c0f1215181b1e2124272a2d303336393c3f4245484b4e5154575a5d606366696c6f7275787b7e8184878a8d9093",
+      "clear": [
+        [
+          0,
+          10
+        ]
+      ],
+      "sealed": "1002009d012a4001b400c8f6d1dde29f23f8505808a0dd238cf929e434483cba44f71072a40686abd5b8a750c80829c49810ad66f228c32073973386d82c0f4154a2764b80808082ac80868280808080808a99e2ee"
+    },
+    {
+      "name": "camera delta frame in VP8",
+      "media": "camera",
+      "codec": "vp8",
+      "epoch": 6,
+      "leaf": 2,
+      "counter": 301,
+      "frame": "1100050a0f14191e23282d32373c41464b50555a5f64696e73787d82878c91",
+      "plain": "1100050a0f14191e23282d32373c41464b50555a5f64696e73787d82878c91",
+      "clear": [
+        [
+          0,
+          1
+        ]
+      ],
+      "sealed": "11f083f3c61ee182002b2f492b5815cf3cf85640b0a9fa691cf544a10b6e22ea6860e97b0c2c5880808082ad80868280808080808199e2ee"
+    },
+    {
+      "name": "screen in VP9",
+      "media": "screen",
+      "codec": "vp9",
+      "epoch": 127,
+      "leaf": 127,
+      "counter": 70000,
+      "frame": "824983420009121b242d363f48515a636c757e879099a2abb4bdc6cfd8e1eaf3fc050e172029323b444d565f68717a838c959ea7",
+      "plain": "824983420009121b242d363f48515a636c757e879099a2abb4bdc6cfd8e1eaf3fc050e172029323b444d565f68717a838c959ea7",
+      "clear": [
+        [
+          0,
+          1
+        ]
+      ],
+      "sealed": "825a44a204a04312b91d11d423262b08db184ca60d7763c4b9e0ec1e07d3c39a66de46f651cb23935223588f7e7274d85f648214c593d1a058ea12c5808084a2f080ffff80808080808199e2ee"
+    },
+    {
+      "name": "screen key frame in H.264",
+      "media": "screen",
+      "codec": "h264",
+      "epoch": 9,
+      "leaf": 1,
+      "counter": 12,
+      "frame": "000000016742e01fda014016e800000168ce06e20000010605010280000001659e01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979e",
+      "plain": "000000016742e01fda014016e80000000168ce06e200000001659e01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c434a51585f666d747b828990979e",
+      "clear": [
+        [
+          0,
+          27
+        ]
+      ],
+      "sealed": "000000016742e01fda014016e80000000168ce06e200000001659e9ad1ac0e93ddf834905d93d25c4d1b32a6d5daec6239f4ebe4aee6ee9fccf0250da2246daa64e27fb1fe1756c6e62b6f98ee6635d00bec9e3a87af112911bd33109866a2808080808c80898180808080809b99e2ee"
+    },
+    {
+      "name": "screen delta frame in H.264",
+      "media": "screen",
+      "codec": "h264",
+      "epoch": 9,
+      "leaf": 1,
+      "counter": 13,
+      "frame": "000000014129d805101b26313c47525d68737e89949faab5c0cbd6e1ecf7020d18232e39444f5a65707b86919ca7b2bdc8d3de",
+      "plain": "000000014129d805101b26313c47525d68737e89949faab5c0cbd6e1ecf7020d18232e39444f5a65707b86919ca7b2bdc8d3de",
+      "clear": [
+        [
+          0,
+          7
+        ]
+      ],
+      "sealed": "000000014129d8623dc40a0239513ec7a9132fb81d59af053ee50ce48d26498f31fa3ccc735bfbd4a3570b464df718d926b6838aa7a45f6474df60808080808d80898180808080808799e2ee"
+    }
+  ],
+  "refused": [
+    {
+      "name": "an ordinary Opus packet",
+      "frame": "78797a7b7c7d7e7f808182838485868788898a8b"
+    },
+    {
+      "name": "an empty frame",
+      "frame": ""
+    },
+    {
+      "name": "the marker alone",
+      "frame": "e2ee"
+    },
+    {
+      "name": "a size below the shortest trailer",
+      "frame": "050410e0f2d5f8dbeac8a84a10d57b4aa5b0a48f8e54d022f49b909c808080808080858092e2ee"
+    },
+    {
+      "name": "a size longer than the frame",
+      "frame": "050410e0f2d5f8dbeac8a84a10d57b4aa5b0a48f8e54d022f49b909c8080808080808580ffe2ee"
+    },
+    {
+      "name": "a size that leaves half a range",
+      "frame": "050410e0f2d5f8dbeac8a84a10d57b4aa5b0a48f8e54d022f49b909c808080808080858096e2ee"
+    },
+    {
+      "name": "a trailer byte without its high bit",
+      "frame": "050410e0f2d5f8dbeac8a84a10d57b4aa5b0a48f8e54d022f49b909c808080808080850093e2ee"
+    }
+  ]
+}

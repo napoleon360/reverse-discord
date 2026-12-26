@@ -115,6 +115,7 @@ pub enum Submission {
     Commit,
     GroupInfo,
     Failure,
+    Withdrawal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -484,12 +485,21 @@ impl Room {
     ) -> Vec<Outgoing> {
         let key = self.participants.get(&user).map(|known| known.key.clone());
         let recipients = self.current_members();
-        let known = self.known_keys(None);
-        let barred = match &self.phase {
+        let designated = match &self.phase {
             Phase::Active(active) => active.batch.as_ref().is_some_and(|batch| {
-                batch.committer.0 != user && !self.allowed(user, &batch.added)
+                key.as_ref().is_some_and(|sender_key| {
+                    batch
+                        .designated
+                        .iter()
+                        .any(|(member, member_key)| *member == user && member_key == sender_key)
+                }) && (batch.committer.0 == user || self.allowed(user, &batch.added))
             }),
             _ => false,
+        };
+        let known = if designated && self.epoch() == Some(epoch) {
+            self.known_keys(None)
+        } else {
+            BTreeSet::new()
         };
         let Phase::Active(active) = &mut self.phase else {
             return rejection(user, key, Submission::Commit, Reason::NoGroup, None);
@@ -513,13 +523,6 @@ impl Room {
                 Some(current),
             );
         };
-        let designated = !barred
-            && key.as_ref().is_some_and(|sender_key| {
-                batch
-                    .designated
-                    .iter()
-                    .any(|(member, member_key)| *member == user && member_key == sender_key)
-            });
         let verdict = match (&key, batch.epoch == current, designated) {
             (_, false, _) => Err(Reason::StaleEpoch),
             (Some(sender_key), true, true) => {
@@ -653,6 +656,14 @@ impl Room {
         if self.accusations.contested(accused) {
             self.set_back(accused);
         }
+        self.refresh(ds, now)
+    }
+
+    pub fn withdraw(&mut self, ds: &Delivery, user: u64, now: Instant) -> Vec<Outgoing> {
+        if self.participants.remove(&user).is_none() {
+            return Vec::new();
+        }
+        self.reseat();
         self.refresh(ds, now)
     }
 

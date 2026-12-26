@@ -62,6 +62,7 @@ pub struct Room {
     pub kind: ChannelType,
     pub user_limit: u32,
     pub generator: bool,
+    pub sealed: Read<bool>,
     parent: Option<u64>,
     owner: Read<Option<u64>>,
     everyone: Read<u64>,
@@ -82,6 +83,7 @@ pub struct Call {
     pub group: bool,
     pub saved_notes: bool,
     pub encrypted: bool,
+    pub sealed: bool,
     pub with_system: bool,
     pub recipients: Vec<UserId>,
     blocked: HashSet<Pair>,
@@ -133,7 +135,7 @@ const BOTS: &str = "SELECT w.key, a.bot_user_id, a.owner_id, u.is_bot, u.is_disa
 const ROOMS: &str = "SELECT w.key, c.guild_id,
    CASE WHEN EXISTS (SELECT 1 FROM forum_channels f WHERE f.channel_id = c.id) THEN 'forum'
         WHEN EXISTS (SELECT 1 FROM stage_channels s WHERE s.channel_id = c.id) THEN 'stage' ELSE c.kind END,
-   c.parent_id, c.user_limit, c.is_temp_voice_generator, g.owner_id, e.guild_id, e.permissions
+   c.parent_id, c.user_limit, c.is_temp_voice_generator, g.owner_id, e.guild_id, e.permissions, c.voice_encrypted
  FROM json_each(?1) w CROSS JOIN channels c ON c.id = w.value
  LEFT JOIN guilds g ON g.id = c.guild_id LEFT JOIN roles e ON e.id = c.guild_id";
 
@@ -183,11 +185,11 @@ const SPEAKERS: &str = "SELECT w.key,
  FROM json_each(?1) w";
 
 const CALLS: &str =
-    "SELECT w.key, d.is_group, d.saved_notes, d.is_encrypted, r.user_id, u.is_system, r.dm_id
+    "SELECT w.key, d.is_group, d.saved_notes, d.is_encrypted, r.user_id, u.is_system, r.dm_id, d.call_encrypted
  FROM json_each(?1) w CROSS JOIN dm_channels d ON d.id = w.value
  LEFT JOIN dm_recipients r ON r.dm_id = d.id LEFT JOIN users u ON u.id = r.user_id
  UNION ALL
- SELECT -1, NULL, NULL, NULL, r.user_id, NULL, NULL FROM dm_recipients r WHERE r.dm_id > 9223372036854775807";
+ SELECT -1, NULL, NULL, NULL, r.user_id, NULL, NULL, NULL FROM dm_recipients r WHERE r.dm_id > 9223372036854775807";
 
 const BLOCKS: &str = "SELECT w.key, a.user_id, c.user_id, b.kind
  FROM json_each(?1) w CROSS JOIN dm_recipients a ON a.dm_id = w.value
@@ -317,6 +319,7 @@ fn room(row: &SqliteRow) -> Read<Room> {
         parent: field::<Option<i64>>(row, 3)?.map(|parent| parent as u64),
         user_limit: u32::try_from(field::<i64>(row, 4)?).map_err(|_| Damaged)?,
         generator: field(row, 5)?,
+        sealed: field(row, 9),
         owner: field::<Option<i64>>(row, 6).map(|owner| owner.map(|owner| owner as u64)),
         everyone,
     })
@@ -602,6 +605,7 @@ impl Facts {
                 call.group = field(&row, 1)?;
                 call.saved_notes = field(&row, 2)?;
                 call.encrypted = field(&row, 3)?;
+                call.sealed = field(&row, 7)?;
                 if field::<Option<i64>>(&row, 6)?.is_some() {
                     call.recipients.push(UserId::from_u64(id(&row, 4)?));
                     call.with_system |= field::<bool>(&row, 5)?;

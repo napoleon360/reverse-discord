@@ -137,6 +137,8 @@ class ErrorCodes:
     VOICE_SEAT_ENDED = 40159
     MESSAGE_REQUEST_LIMIT = 40160
     MESSAGE_REQUEST_WAITING = 40161
+    VOICE_ENCRYPTION_REQUIRED = 40162
+    VOICE_ENCRYPTED_FULL = 40163
     INTERNAL = 50000
     UNAVAILABLE = 50003
     HASHING_BUSY = 50004
@@ -279,6 +281,8 @@ ERROR_EXPLANATIONS: dict[int, str] = {
     40159: "this voice seat was ended or taken by another device: only a new entry opens another one",
     40160: "this person has to answer or accept the conversation first: three messages at most until then",
     40161: "accept the message request before interacting with this conversation",
+    40162: "this call is encrypted and this device cannot encrypt its sound and image",
+    40163: "an encrypted call holds 64 people at most",
     50000: "the server failed: see its logs",
     50003: "the service is unavailable: retry later",
     50004: "authentication is busy: retry in a few seconds",

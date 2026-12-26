@@ -190,6 +190,8 @@ mod j59hsc_tests;
 #[cfg(test)]
 mod j61a_tests;
 #[cfg(test)]
+mod j62b_tests;
+#[cfg(test)]
 mod j63a_tests;
 #[cfg(test)]
 mod moderation_tests;

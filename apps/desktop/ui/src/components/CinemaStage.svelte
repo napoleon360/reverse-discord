@@ -19,6 +19,7 @@
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
   import StageParticipants from "./StageParticipants.svelte";
+  import CallSeal from "./CallSeal.svelte";
   import VoiceDock from "./VoiceDock.svelte";
   import VoiceStage from "./VoiceStage.svelte";
 
@@ -528,6 +529,13 @@
       <span class="sr-only">Module indisponible hors ligne.</span>
     {/await}
   {/if}
+  {#if fullscreen && $app.voice.encrypted}
+    {#await import("./CallSealAlert.svelte") then loaded}
+      <loaded.default quiet />
+    {:catch}
+      <span class="sr-only">Module indisponible hors ligne.</span>
+    {/await}
+  {/if}
   {#if clipReady}
     <p class="clip-live" data-testid="stage-clip-indicator">
       <Icon name="clip" size={14} />
@@ -537,6 +545,7 @@
   <StageParticipants {channelId} />
   {#if call}
     <div class="call-controls">
+      <CallSeal plain />
       <VoiceDock compact />
     </div>
   {/if}
@@ -789,9 +798,14 @@
   .call-controls {
     display: flex;
     flex: none;
-    justify-content: center;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
     padding: 8px 12px 12px;
     border-top: 1px solid var(--rcord-stage-border);
+  }
+  .call-controls > :global(*) {
+    max-width: 100%;
   }
   @container cinema (max-width: 560px) {
     .leave-label,

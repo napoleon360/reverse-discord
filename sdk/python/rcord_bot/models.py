@@ -104,6 +104,7 @@ class Channel(TypedDict):
     is_temp_voice_generator: NotRequired[bool]
     is_announcement: NotRequired[bool]
     summaries_disabled: NotRequired[bool]
+    voice_encrypted: NotRequired[bool]
     permission_overwrites: NotRequired[list[PermissionOverwrite]]
 
 
@@ -519,6 +520,7 @@ class VoiceState(TypedDict):
     server_mute: NotRequired[bool]
     server_deaf: NotRequired[bool]
     bot: NotRequired[bool]
+    encrypted: NotRequired[bool]
 
 
 class VoiceServerUpdate(TypedDict):
@@ -531,6 +533,7 @@ class VoiceServerUpdate(TypedDict):
     frame_ms: int
     packet_max_bytes: int
     frames_per_second: int
+    encrypted: NotRequired[bool]
 
 
 class VoiceStateRefused(TypedDict):

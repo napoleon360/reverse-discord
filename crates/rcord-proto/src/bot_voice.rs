@@ -41,6 +41,8 @@ pub struct BotVoiceServerUpdate {
     pub frame_ms: u32,
     pub packet_max_bytes: usize,
     pub frames_per_second: u32,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub encrypted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

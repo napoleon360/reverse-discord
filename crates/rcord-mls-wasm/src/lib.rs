@@ -70,6 +70,42 @@ impl Reply {
     }
 }
 
+#[wasm_bindgen]
+pub struct Senders {
+    epoch: u64,
+    own: u32,
+    leaves: Vec<u32>,
+    users: Vec<String>,
+    keys: Vec<u8>,
+}
+
+#[wasm_bindgen]
+impl Senders {
+    #[wasm_bindgen(getter)]
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn own(&self) -> u32 {
+        self.own
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn leaves(&self) -> Vec<u32> {
+        self.leaves.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn users(&self) -> Vec<String> {
+        self.users.clone()
+    }
+
+    pub fn take_keys(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.keys)
+    }
+}
+
 fn decode(value: &str) -> Result<Vec<u8>, Fault> {
     STANDARD.decode(value).map_err(|_| Fault::Resync)
 }
@@ -134,6 +170,20 @@ impl VoiceMls {
             .into_iter()
             .map(|member| member.to_string())
             .collect()
+    }
+
+    pub fn senders(&self) -> Option<Senders> {
+        let listed = self.session.sender_keys()?;
+        Some(Senders {
+            epoch: self.session.epoch()?,
+            own: self.session.own_leaf()?,
+            leaves: listed.iter().map(|sender| sender.leaf).collect(),
+            users: listed
+                .iter()
+                .map(|sender| sender.user.to_string())
+                .collect(),
+            keys: listed.into_iter().flat_map(|sender| sender.key).collect(),
+        })
     }
 
     pub fn external_sender(&mut self, signature_key: &str, identity: &str) -> Reply {

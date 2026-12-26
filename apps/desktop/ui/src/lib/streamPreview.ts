@@ -63,7 +63,7 @@ function refused(status: number): boolean {
   return status === 400 || status === 403 || status === 404;
 }
 
-export function startPreviewPublisher(stream: MediaStream): () => void {
+export function startPreviewPublisher(stream: MediaStream, allowed: () => boolean): () => void {
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
@@ -87,8 +87,8 @@ export function startPreviewPublisher(stream: MediaStream): () => void {
       stop();
       return;
     }
-    const blob = await snapshot(video).catch(() => null);
-    const status = blob !== null && !stopped ? await upload(blob) : 0;
+    const blob = allowed() ? await snapshot(video).catch(() => null) : null;
+    const status = blob !== null && !stopped && allowed() ? await upload(blob) : 0;
     if (status === 200) {
       lastUploadAt = Date.now();
     }

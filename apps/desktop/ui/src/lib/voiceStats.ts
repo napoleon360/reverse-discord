@@ -1,3 +1,5 @@
+import type { SealPhase, SealView } from "./sealView";
+
 export type StatsCounters = {
   at: number;
   audioIn: number;
@@ -217,7 +219,10 @@ export type EncryptionInput = {
   videoRelayed: boolean;
   relaySecure: boolean;
   links: ReadonlyArray<LinkSecurity | null>;
+  seal?: SealView | null;
 };
+
+const SEAL_TONES: Record<SealPhase, EncryptionTone> = { ready: "ok", alone: "pending", pending: "pending", failed: "bad" };
 
 export type EncryptionStatus = { tone: EncryptionTone; label: string; detail: string; peerToPeer: boolean };
 
@@ -228,6 +233,10 @@ function relayPath(secure: boolean): string {
 }
 
 export function encryptionStatus(input: EncryptionInput): EncryptionStatus {
+  if (input.seal) {
+    const { phase, label, detail } = input.seal;
+    return { tone: SEAL_TONES[phase], label, detail, peerToPeer: input.mode === "p2p" && phase === "ready" };
+  }
   if (input.transport === "pending" || input.mode === null) {
     return { tone: "pending", label: "Chiffrement en cours de vérification", detail: "La liaison vocale n'est pas encore établie.", peerToPeer: false };
   }

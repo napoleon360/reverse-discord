@@ -1,8 +1,8 @@
-# Chiffrement de bout en bout de la voix : groupe MLS d’un salon vocal
+# Chiffrement de bout en bout de la voix : groupe MLS et trames d’un appel
 
-Ce document est la référence du chiffrement de bout en bout de la voix et de la vidéo de rcord. Il décrit l’accord de clés de groupe livré en J62a : tous les participants d’un salon vocal ou d’un appel privé partagent un groupe MLS (RFC 9420) à jour, dont le secret de chaque époque n’est jamais connu du serveur. Le média n’est pas encore chiffré par ces clés ; le chiffrement des trames, le relais WebSocket chiffré, les transitions sans coupure, la politique par salon et la vérification visible ne sont pas encore livrés. Tant que le média n’est pas chiffré, l’interface n’affiche aucun badge de chiffrement de bout en bout.
+Ce document est la référence du chiffrement de bout en bout de la voix et de la vidéo de rcord. Il décrit l’accord de clés de groupe livré en J62a : tous les participants d’un salon vocal ou d’un appel privé partagent un groupe MLS (RFC 9420) à jour, dont le secret de chaque époque n’est jamais connu du serveur. Depuis J62b, un salon vocal ou les appels d’une conversation peuvent être réglés sur « Chiffré (expérimental) » : chaque trame de voix, de caméra, d’écran et de son d’écran y est alors chiffrée sur l’appareil qui l’envoie avec une clé tirée de ce groupe, et le serveur la relaie sans la lire (sections 10 à 13). Le réglage de départ reste « Non chiffré ». Le relais WebSocket ne transporte rien d’un appel chiffré, et la vérification visible de l’identité des participants n’est pas encore livrée : l’interface parle toujours de fonction expérimentale et n’annonce jamais un appel vérifié.
 
-Code : `crates/rcord-mls` (logique de client et service de livraison, natif), `crates/rcord-mls-wasm` (liaison `wasm-bindgen` pour l’interface), `crates/rcord-proto/src/voice_mls.rs` (messages du gateway et bornes), `crates/rcord-server/src/gateway/voice_mls.rs` (salle MLS de chaque salon), `apps/desktop/ui/src/lib/voiceMlsDriver.ts` (automate du client de l’interface) et `apps/desktop/ui/src/lib/voiceMls.ts` (chargement du module et branchement au gateway).
+Code : `crates/rcord-mls` (logique de client et service de livraison, natif), `crates/rcord-mls-wasm` (liaison `wasm-bindgen` pour l’interface), `crates/rcord-proto/src/voice_mls.rs` (messages du gateway et bornes), `crates/rcord-server/src/gateway/voice_mls.rs` (salle MLS de chaque salon), `apps/desktop/ui/src/lib/voiceMlsDriver.ts` (automate du client de l’interface) et `apps/desktop/ui/src/lib/voiceMls.ts` (chargement du module et branchement au gateway). Trames : `apps/desktop/ui/src/lib/frameCrypto.ts` (format), `frameVault.ts` (clés, compteur, rejeu), `voiceCryptoWorker.ts` (transformation des trames), `mediaGate.ts` et `mediaCipher.ts` (droit d’envoyer), `crates/rcord-mls/src/frames.rs` (même format en Rust, pour les essais) et `docs/protocol/voice-frames-vectors.json` (vecteurs communs).
 
 ## 1. Rôles
 
@@ -39,8 +39,9 @@ Tous les champs binaires sont en base64 standard (avec remplissage). Les bornes 
 | 18 | Voice MLS Commit | `{ "epoch", "commit", "welcome"? }` : `epoch` est l’époque sur laquelle le Commit s’appuie ; `welcome` est obligatoire si le lot ajoute quelqu’un, interdit sinon | Commit 12 288 octets, Welcome 32 768 octets |
 | 19 | Voice MLS Group Info | `{ "group_id", "group_info", "ratchet_tree" }` : réponse du fondateur, GroupInfo signé de l’époque 0 et arbre à une feuille | 4 096 octets chacun |
 | 20 | Voice MLS Failure | `{ "group_id", "epoch" }` : signale que le Commit ou le Welcome qui a ouvert l’époque `epoch` de ce groupe n’a pas pu être traité (section 4, « Signalements ») | `group_id` de 16 octets exactement |
+| 21 | Voice MLS Withdraw | aucune : le client dont le module s’est arrêté retire son paquet de clés ; les autres s’accordent sans lui jusqu’à son prochain paquet | aucun champ |
 
-Débit par compte : 6 paquets de clés par 60 s, 20 messages des opcodes 18, 19 et 20 par 10 s, partagés par toutes les sessions qui tiennent tour à tour la place vocale du compte ; au-delà, refus `rate_limited`. Ces trames comptent aussi dans le seau général du gateway. Les quatre opcodes sont réservés aux sessions humaines : une session de robot les ignore. Ils ne valent que pour la session qui tient la place vocale du compte : une trame d’une autre session du même compte est ignorée sans réponse et ne compte pas dans ce débit ; un compte qui n’est dans aucun salon vocal reçoit le refus `not_in_voice`, et ses trames comptent dans un seau à part, si bien qu’elles n’entament pas le débit de la place qu’il prendra.
+Débit par compte : 10 paquets de clés d’avance, puis un toutes les 10 s, et 20 messages des opcodes 18, 19, 20 et 21 par 10 s, partagés par toutes les sessions qui tiennent tour à tour la place vocale du compte ; au-delà, refus `rate_limited`. Ces trames comptent aussi dans le seau général du gateway. Les cinq opcodes sont réservés aux sessions humaines : une session de robot les ignore. Ils ne valent que pour la session qui tient la place vocale du compte : une trame d’une autre session du même compte est ignorée sans réponse et ne compte pas dans ce débit ; un compte qui n’est dans aucun salon vocal reçoit le refus `not_in_voice`, et ses trames comptent dans un seau à part, si bien qu’elles n’entament pas le débit de la place qu’il prendra.
 
 ### Du serveur vers le client
 
@@ -53,7 +54,7 @@ Chaque événement porte `channel_id` (le salon vocal ou le MP de l’appel) et 
 | `VOICE_MLS_PROPOSALS` | les membres du groupe à l’époque courante | `group_id`, `epoch`, `proposals` (liste de `MLSMessage`), `committer` (utilisateur désigné) |
 | `VOICE_MLS_COMMIT` | les membres de l’époque précédente encore présents, engageur compris | `group_id`, `epoch` (nouvelle époque), `commit` |
 | `VOICE_MLS_WELCOME` | chaque membre ajouté par ce Commit, seulement si le paquet ajouté est encore son paquet courant | `group_id`, `epoch`, `welcome`, `confirmation_tag` (étiquette de confirmation de la nouvelle époque, telle que le Commit accepté la porte) |
-| `VOICE_MLS_REJECTED` | l’auteur d’un message refusé | `channel_id` (absent hors salon), `to` (absent dans les cas dits plus haut), `op` (17, 18, 19 ou 20), `reason`, `expected_epoch` (époque courante du serveur, s’il y a un groupe, quand le refus porte sur un paquet de clés jugé par la salle, sur un Commit ou sur une fondation hors tour, absent sinon ; le client ne la lit que pour `stale_epoch`) |
+| `VOICE_MLS_REJECTED` | l’auteur d’un message refusé | `channel_id` (absent hors salon), `to` (absent dans les cas dits plus haut), `op` (17 à 21), `reason`, `expected_epoch` (époque courante du serveur, s’il y a un groupe, quand le refus porte sur un paquet de clés jugé par la salle, sur un Commit ou sur une fondation hors tour, absent sinon ; le client ne la lit que pour `stale_epoch`) |
 | `VOICE_MLS_RESET` | les membres d’un groupe abandonné | aucune charge propre : le client jette son groupe et sa clé de session, puis publie un paquet neuf |
 
 Motifs de refus (`reason`) : `unsupported` (salon de scène), `invalid` (message illisible ou invalide pour MLS ; pour l’opcode 20, signalement d’une époque inconnue, ou d’une époque passée hors de la fenêtre de 60 s, venu de l’engageur lui-même ou d’un utilisateur qui n’a reçu ni ce Commit ni ce Welcome), `rate_limited`, `not_in_voice`, `group_full`, `no_group` (aucun groupe ou aucun lot en attente), `stale_epoch` (le Commit ne s’appuie pas sur l’époque courante), `not_designated` (l’auteur n’a pas été désigné pour ce lot), `not_founder`, `unexpected_proposals` (le Commit ne couvre pas exactement le lot), `welcome_mismatch` (Welcome absent, en trop ou destiné à d’autres paquets), `unavailable` (la clé d’instance n’a pas pu être tirée).
@@ -146,7 +147,8 @@ Un échec de lecture d’un Commit ou d’un Welcome accepté par le serveur est
 - Un `Add` ne vise qu’un participant que le client voit dans le même salon vocal, et jamais une identité qui garderait une autre feuille dans l’arbre après le lot (pas d’identité en double).
 - Un Commit reçu ne porte que les propositions du lot reçu, par référence ; un Welcome n’est accepté que si le groupe a la bonne suite, le `group_id`, l’époque et l’étiquette de confirmation annoncés par le serveur, l’expéditeur externe annoncé, des identités sans doublon, et s’il donne à l’arrivant les clés privées de sa place dans l’arbre. La durée de validité des feuilles déjà dans l’arbre n’est pas contrôlée à l’entrée par Welcome (`skip_lifetime_validation` d’`openmls`) : une feuille entrée par paquet de clés garde la validité de ce paquet tant que son membre n’a pas engagé, et un membre resté plus longtemps que cette validité bloquerait sinon chaque arrivant ; la validité des paquets ajoutés reste contrôlée par le serveur, l’engageur et chaque membre.
 - Un refus local fait jeter la session et republier un paquet neuf ; s’il vient d’un Commit ou d’un Welcome que l’engageur a rendu inutilisable, l’opcode 20 part avant le nouveau paquet. Un refus de l’opcode 20 ne change rien à l’état du client.
-- Le client ne publie pas plus de 5 paquets de clés par 60 s (le serveur en accepte 6) : au-delà, il attend la fin de la fenêtre. Un refus `rate_limited`, `invalid` ou `unavailable` d’un paquet de clés est retenté 15 s plus tard ; `unsupported`, `group_full` et `not_in_voice` arrêtent le client jusqu’à la prochaine connexion vocale.
+- Le client garde un budget de 9 paquets de clés, rendu d’un paquet toutes les 10 s et commun à toutes ses connexions vocales (le serveur en accepte 10 d’avance, au même rythme) : budget épuisé, il garde son ancien moteur, suspend l’envoi et attend le prochain paquet permis. Six coupures en 12 s ne l’épuisent pas. Un refus `rate_limited` d’un paquet de clés est retenté 10 s plus tard, `invalid` ou `unavailable` 15 s plus tard ; `unsupported`, `group_full` et `not_in_voice` arrêtent le client jusqu’à la prochaine connexion vocale.
+- Un module qui s’arrête (erreur WebAssembly) envoie l’opcode 21 puis se recharge 15 s plus tard, trois fois au plus par connexion vocale. Un accord qui n’avance pas pendant 20 s est repris du début avec un paquet neuf.
 - Un refus `stale_epoch` dont `expected_epoch` est l’époque où se trouve déjà le client vise un Commit plus ancien, doublé par celui qui a ouvert cette époque : le client l’ignore. Tout autre refus `stale_epoch`, et un refus `not_designated` ou `rate_limited` d’un Commit, fait jeter le Commit en attente sans quitter l’époque ; les refus restants font republier un paquet neuf.
 
 ## 7. Ce que le serveur voit
@@ -166,7 +168,7 @@ Le test `e2e_j62a_voice_mls::no_message_seen_by_the_server_carries_an_epoch_secr
 
 - Le serveur reste maître de la liste des participants (SO-012, défaut de sécurité connu, non corrigé, suivi hors dépôt). La parade est la comparaison des codes de confidentialité, pas encore livrée.
 - La clé d’instance change à chaque redémarrage du serveur ; les groupes, qui vivent en mémoire comme les états vocaux, sont refondés après un redémarrage.
-- Un client hors groupe (robot, ancien client, module refusé) ne bloque rien en J62a : le média n’est pas chiffré et aucune politique par salon n’existe encore.
+- Un client hors groupe (robot, module arrêté) ne bloque pas les autres : dans un appel chiffré ils s’entendent sans lui, il n’entend rien et n’est pas entendu, et chacun le lit dans l’interface (section 13).
 - Participants malveillants : le serveur ne peut pas départager un engageur et un unique signaleur (section 4). Tant qu’ils restent dans le salon, ils peuvent retarder l’accord de clés ou tenir d’autres participants à l’écart ; après leur départ, l’accord revient dans le délai de la section 4 (SO-011, limite de sécurité connue, et SO-073, défaut de sécurité corrigé pour les clients à jour, suivis hors dépôt). Leur présence n’ouvre rien à un tiers : aucun message de l’accord, même relayé par un membre, n’ouvre une époque à une personne qui n’en est pas membre (`every_message_relayed_by_a_member_opens_no_epoch_to_somebody_outside_it`) ; un membre peut en revanche toujours transmettre lui-même ce qu’il reçoit.
 - `READY` donne les places du registre, pas les places annoncées : un client qui se connecte pendant une entrée peut voir la personne un instant avant son annonce. L’annonce suit toujours, et aucun lot ne vise cette personne avant elle.
 - L’accord suppose des réponses en moins de 5 s : un salon dont tous les participants répondent plus lentement peut rester sans époque commune.
@@ -178,4 +180,74 @@ Le test `e2e_j62a_voice_mls::no_message_seen_by_the_server_carries_an_epoch_secr
 - Le module (`src/lib/mls/rcord_mls_wasm_bg.wasm`, sa liaison `rcord_mls_wasm.js` et leurs empreintes SHA-256 dans `rcord-mls.sha256`) est chargé à la connexion vocale seulement, sous la CSP existante (`'wasm-unsafe-eval'` depuis J60) : récupéré par `fetch`, compilé par `WebAssembly.compile`, instancié par `initSync`.
 - Construction : `tools/scripts/build-mls-wasm.sh` (profil Cargo `wasm-mls`, `SOURCE_DATE_EPOCH=0`, chemins réécrits, `wasm-bindgen` sans section de nom ni de producteurs, liaison passée par `esbuild` sans commentaires). Le script exige rustc 1.99.1, `wasm-bindgen-cli` 0.2.130 et l’`esbuild` 0.25.12 de l’interface, les versions avec lesquelles l’empreinte enregistrée a été obtenue. Deux constructions à partir d’un dossier de construction vide ont donné les mêmes octets sur la même machine Windows ; l’identité entre machines ou systèmes n’a pas été mesurée.
 - La CI vérifie les empreintes (`sha256sum -c`, test `the_committed_module_and_glue_match_their_recorded_fingerprints` de `rcord-mls-wasm`) et fait tourner l’automate du client contre le module versionné (`tests/j62a.test.ts`).
-- Mode développeur seulement : l’onglet Connexion du dock vocal montre l’état de synchronisation (chargement, fondation, en attente d’accueil, synchronisé, validation en cours, resynchronisation, indisponible), l’époque, le nombre de membres et le début de l’authentificateur.
+- Mode développeur seulement : l’onglet Connexion du dock vocal montre l’état de synchronisation (chargement, fondation, en attente d’accueil, synchronisé, validation en cours, resynchronisation, indisponible), l’époque, le nombre de membres, le début de l’authentificateur et, dans un appel chiffré, le compte des trames envoyées, retenues, déchiffrées et jetées. Un membre seul dans le groupe alors que d’autres personnes sont dans le salon lit « en attente des autres participants… », jamais « synchronisé ».
+
+## 10. Trames chiffrées (version 1)
+
+### Clé d’envoi
+
+- Clé de 16 octets par feuille et par époque : `MLS-Exporter("rcord dave v1", numéro de feuille sur 4 octets gros-boutistes, 16)`. Deux feuilles, deux époques ou deux connexions du même compte (donc deux feuilles) n’ont jamais la même clé.
+- Chiffrement AES-128-GCM par `crypto.subtle`, étiquette de 8 octets. Le nonce de 12 octets vaut 8 octets nuls suivis du compteur sur 4 octets gros-boutistes.
+- Le compteur est commun à tous les médias et à toutes les époques d’une connexion vocale. Il part de 0, ne recule jamais et n’est jamais réutilisé ; à 4 096 trames de sa fin, l’envoi s’arrête et la connexion vocale est refaite.
+- Les clés sont calculées dans le module WebAssembly, remises une seule fois au Worker de l’appel, importées non exportables, puis les octets copiés sont effacés.
+
+### Forme d’une trame
+
+```
+corps | étiquette (8) | compteur (5) | époque (2) | feuille (1) | plages (6 × n) | taille (1) | 0xE2 0xEE
+```
+
+- `corps` : la trame encodée, dont les plages claires restent lisibles et dont tout le reste est chiffré d’un seul tenant, dans l’ordre.
+- `compteur`, `époque` (14 bits de poids faible), `feuille` et `plages` sont écrits en groupes de 7 bits, gros-boutistes, bit de poids fort à 1 : aucun de ces octets ne peut former un code de début H.264.
+- Chaque plage claire est un écart depuis la fin de la précédente (4 octets) et une longueur (2 octets), 18 au plus.
+- `taille` : `0x80 |` longueur du suffixe, de l’étiquette au marqueur (19 octets sans plage claire).
+- Données authentifiées : `[1, média]`, puis les octets du compteur aux plages, puis les octets clairs du corps. `média` vaut 1 pour la voix (chuchotement compris), 2 pour le son d’un partage, 3 pour la caméra, 4 pour l’écran : une trame ne peut pas être présentée comme celle d’un autre média, et un octet clair modifié fait refuser la trame.
+
+### Octets laissés en clair
+
+Le relais a besoin de reconnaître une image clé, et le navigateur de découper la trame en paquets. Rien d’autre ne reste lisible.
+
+| Codec | En clair |
+| --- | --- |
+| Opus | rien |
+| VP8 | 1 octet d’une image ordinaire, 10 octets d’une image clé (marque et dimensions) |
+| VP9 | 1 octet |
+| H.264 | codes de début, unités SPS et PPS entières, en-tête de chaque tranche jusqu’à `pic_parameter_set_id` ; les unités d’un autre type (texte libre compris) sont retirées, les partitions de données sont refusées |
+
+Un chiffré H.264 qui ferait apparaître un faux code de début est refait avec le compteur suivant, dix fois au plus, puis la trame est retenue. AV1 et H.265 ne sont pas proposés dans un appel chiffré : leur découpage n’a pas été relu. L’interface n’envoie aujourd’hui que H.264 et VP8 ; quand le navigateur ne nomme pas le codec d’une trame (Firefox, Safari avant 26), un code de début H.264 fait la différence.
+
+### Réception
+
+Une trame vide (le navigateur en envoie quelques-unes à l’ouverture d’une liaison) est ignorée. Une trame est jetée et comptée quand : elle n’a pas de suffixe valide (`clear`), aucune clé gardée ne correspond à son époque et à sa feuille (`unknown`), la feuille n’est pas celle de la personne à qui le serveur attribue le flux (`foreign`), son compteur a déjà été vu ou sort de la fenêtre de 2 048 (`replayed`), ou le déchiffrement échoue (`broken`). Une trame jetée n’est jamais jouée. Une image jetée fait demander une image clé, une fois par seconde au plus.
+
+## 11. Droit d’envoyer
+
+Rien ne sort sans une autorisation que le Worker applique lui-même, avec son échéance : une page gelée ne prolonge donc pas une autorisation. Il n’existe aucun chemin de retour vers l’envoi en clair pendant un appel chiffré.
+
+- Une époque n’autorise l’envoi que si le serveur l’a confirmée, par un `VOICE_MLS_WELCOME` ou un `VOICE_MLS_COMMIT` appliqué. Un groupe que le client vient de fonder n’ouvre rien.
+- Toute sortie de l’état synchronisé (refus, réinitialisation, module arrêté, budget épuisé) retire l’autorisation avant toute autre action.
+- Une époque neuve sert 500 ms après son application, le temps que les autres l’appliquent aussi ; les clés de l’ancienne servent encore 5 s à la lecture.
+- Un membre du groupe absent du salon, ou la perte du gateway, laisse 2 s d’envoi sur l’époque en cours, puis suspend l’envoi jusqu’à l’époque suivante.
+- Seul dans le groupe, rien n’est envoyé.
+- Émetteurs et récepteurs reçoivent leur transformation (`RTCRtpScriptTransform`) avant toute négociation ; un émetteur que rien ne décrit au Worker n’envoie rien.
+
+## 12. Ce que le serveur applique
+
+- `channels.voice_encrypted` et `dm_channels.call_encrypted` (migration `0072`) disent le choix du prochain appel. L’état d’un appel est fixé par la première personne qui y entre et ne change plus jusqu’à ce que la dernière personne en sorte ; un robot resté seul ne le retient pas, et sa place prend l’état de l’appel suivant ; `VoiceStateEvent.encrypted` le porte.
+- `POST /voice/join` avec `encrypts_media: true` déclare que l’appareil sait chiffrer. Sans cette déclaration, l’entrée dans un appel chiffré est refusée (`40162`), de même qu’un déplacement par un modérateur ; au-delà de 64 personnes, `40163`. Le serveur ne peut pas vérifier la déclaration : un client qui ment n’entend et ne montre rien.
+- Le relais SFU jette et compte toute trame sans suffixe dans un appel chiffré, d’où qu’elle vienne. Le relais WebSocket refuse l’appel entier. Les paquets d’un robot sont jetés, et `VOICE_SERVER_UPDATE.encrypted` le lui dit.
+- Demandes d’images clés, appel chiffré ou non : pour chaque spectateur, diffuseur et source, 8 d’avance puis une toutes les 5 s.
+- Un salon de conférence ne se chiffre pas (`400`).
+
+## 13. Ce que voit la personne, et limites
+
+- Avant d’entrer : bouclier et texte dans la liste des salons, l’en-tête d’une conversation et la bannière d’un appel entrant. Pendant l’appel : une ligne permanente au-dessus des commandes, « Appel non chiffré », « Sécurisation de l’appel… », « Chiffré (expérimental) » ou « Appel non sécurisé : rien n’est envoyé ». Le vert n’apparaît que pendant l’envoi.
+- Après 5 s sans envoi alors que d’autres personnes sont là : « La sécurisation de l’appel a échoué. Votre son et votre image ne sont pas envoyés. Nouvel essai en cours. », puis l’annonce du retour.
+- Une personne restée hors de l’accord est nommée après 5 s, avec ce qu’il faut faire.
+- Un client qui attendait un appel chiffré et reçoit une réponse « non chiffré » quitte l’appel avant d’avoir ouvert une liaison. Déplacé par un modérateur d’un appel chiffré vers un salon qui ne l’est pas, il coupe micro, caméra et partage et le dit.
+- Un participant peut écrire une trame au nom d’un autre membre de l’appel, puisque tous connaissent toutes les clés d’envoi, ou donner la clé à quelqu’un. Le chuchotement est protégé du serveur, pas d’un autre membre qui recevrait ses trames.
+- Un serveur modifié peut encore ajouter un participant : il est visible dans la liste, mais son identité n’est pas vérifiée. L’état affiché avant l’entrée est celui que le serveur annonce.
+- Le serveur voit toujours qui parle, quand, combien de temps, la taille et le rythme des trames, le niveau sonore que le navigateur joint à chaque paquet audio (`ssrc-audio-level`), et les octets clairs du tableau ci-dessus. Une étiquette de 8 octets laisse à un faussaire une chance sur 2^64 par trame.
+- Sans serveur vocal (P2P), un appel chiffré ne porte que la voix. Les sons de la table sont joués par chaque appareil à partir d’un événement du serveur : ils ne sont pas chiffrés de bout en bout. Le tableau blanc, le visionnage commun, les jeux et les activités passent par le serveur comme avant : seuls le son et l’image de l’appel sont chiffrés. L’aperçu miniature d’un partage d’écran n’est ni envoyé ni accepté dans un appel chiffré.
+- Un navigateur sans `RTCRtpScriptTransform` est refusé : il faut Chrome ou Edge 141, Firefox 117 ou Safari 15.4 au moins. Seul Chrome a été essayé.
+- Clips et replay vocal travaillent sur l’appareil, après déchiffrement ou avant chiffrement : ce qu’une personne enregistre n’est plus protégé par l’appel.

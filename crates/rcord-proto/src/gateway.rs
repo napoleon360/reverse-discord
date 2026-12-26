@@ -67,6 +67,7 @@ impl Opcode {
     pub const VOICE_MLS_COMMIT: Self = Self(18);
     pub const VOICE_MLS_GROUP_INFO: Self = Self(19);
     pub const VOICE_MLS_FAILURE: Self = Self(20);
+    pub const VOICE_MLS_WITHDRAW: Self = Self(21);
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -307,6 +308,8 @@ pub struct VoiceStateEvent {
     pub bot: bool,
     #[serde(default, skip_serializing_if = "crate::embed::is_false")]
     pub suppress: bool,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub encrypted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

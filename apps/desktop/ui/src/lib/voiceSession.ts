@@ -2,8 +2,11 @@ import { get } from "svelte/store";
 import * as api from "./api";
 import type { Id } from "./api";
 import { gainOf } from "./audioPrefs";
+import { callSealed } from "./callSeal";
+import type { MediaCipher } from "./mediaCipher";
 import { STREAM, grants } from "./permissions";
 import type { RelaySession } from "./relay/session";
+import { canSealMedia } from "./sealSupport";
 import type { ShareSurface } from "./shareAudio";
 import { ShareFailureRoute } from "./shareFailures";
 import { evictedForWatch } from "./stageGrid";
@@ -55,7 +58,11 @@ import {
 } from "./store";
 import type { AppState, RtcModule, Seat, VoiceFlags, VoicePresence, WatchedStream } from "./store";
 
+export { canSealMedia };
+
 let qualityTimer: ReturnType<typeof setInterval> | null = null;
+
+let sealedRoom: Id | null = null;
 
 let voiceRecoveries = 0;
 
@@ -70,6 +77,17 @@ const QUALITY_POLL_MS = 2_000;
 const VOICE_RECOVERY_LIMIT = 3;
 
 const MOVED_JOIN_MS = 10_000;
+
+const UNSEALED =
+  "L'appel que vous alliez rejoindre était annoncé chiffré, et le serveur ne le chiffre plus : rien n'a été envoyé. Vérifiez le réglage affiché avant de le rejoindre de nouveau";
+
+export function sealExpected(channelId: Id): boolean {
+  return sealedRoom === channelId || callSealed(get(app), channelId);
+}
+
+export function forgetSeal(): void {
+  sealedRoom = null;
+}
 
 export function stopQualityPolling(): void {
   if (qualityTimer !== null) {
@@ -181,7 +199,7 @@ function recoverVoice(epoch: number, failure: unknown): void {
     app.update((state) => ({
       ...state,
       voice: idleVoice(),
-      error: `Relais vocal indisponible : ${describe(failure)}`,
+      error: state.voice.encrypted === true ? describe(failure) : `Relais vocal indisponible : ${describe(failure)}`,
     }));
     void api.leaveVoice().catch(() => undefined);
     return;
@@ -225,10 +243,31 @@ export type Boarding = {
   from: Seat | null;
   guildId: Id | null;
   channelId: Id;
+  sealed: boolean;
 };
 
-export async function openSeat({ media, server, epoch, relay, flags, from, guildId, channelId }: Boarding): Promise<void> {
+export async function openSeat(boarding: Boarding): Promise<void> {
+  const { media, server, epoch, relay, from, guildId, channelId } = boarding;
+  let { flags } = boarding;
   const restoring = flags.restoring === true;
+  if (boarding.sealed && !server.encrypted) {
+    void api.leaveVoice().catch(() => undefined);
+    if (!restoring) {
+      resetVoice();
+      app.update((state) => ({ ...state, voice: idleVoice() }));
+    }
+    throw new Error(UNSEALED);
+  }
+  if (restoring && sealedRoom !== null && !server.encrypted) {
+    flags = { ...flags, muted: true };
+    await endScreenShare(false);
+    await endCamera(false);
+    void import("./voiceNotices").then((loaded) => loaded.showVoiceNotice("uncovered", [], ""));
+    if (epoch !== voiceEpoch) {
+      return;
+    }
+  }
+  sealedRoom = server.encrypted ? server.channel_id : null;
   app.update((state) => {
     const voiceStates = { ...state.voiceStates };
     for (const userId of server.participants) {
@@ -242,12 +281,13 @@ export async function openSeat({ media, server, epoch, relay, flags, from, guild
         streaming: false,
         video: false,
         since: null,
+        encrypted: server.encrypted,
       };
     }
     return {
       ...state,
       voiceStates,
-      voice: { ...idleVoice(), ...flags, mode: server.mode, canStream: state.voice.canStream },
+      voice: { ...idleVoice(), ...flags, mode: server.mode, canStream: state.voice.canStream, encrypted: server.encrypted },
     };
   });
   const joiningState = get(app);
@@ -255,8 +295,18 @@ export async function openSeat({ media, server, epoch, relay, flags, from, guild
   const ownPresence = user === null ? undefined : joiningState.voiceStates[user.id];
   const joiningMode = voiceInput(joiningState);
   let connection: VoiceConnection;
+  let cipher: MediaCipher | null = null;
   try {
+    if (server.encrypted) {
+      const [{ openCipher }] = await Promise.all([import("./voiceSeal"), import("./voiceMls")]);
+      cipher = await openCipher(user?.id ?? "0", (failure) => recoverVoice(epoch, failure));
+      if (epoch !== voiceEpoch) {
+        cipher.close();
+        return;
+      }
+    }
     connection = await media.joinVoice({
+      cipher,
       mode: server.mode,
       selfId: user?.id ?? "0",
       token: server.token,
@@ -293,6 +343,7 @@ export async function openSeat({ media, server, epoch, relay, flags, from, guild
       },
     });
   } catch (failure) {
+    cipher?.close();
     if (epoch !== voiceEpoch) {
       throw failure;
     }
@@ -312,7 +363,7 @@ export async function openSeat({ media, server, epoch, relay, flags, from, guild
   }
   adoptConnection(connection);
   void import("./voiceAddons").then((addons) => addons.attachVoice(connection));
-  if (server.mode === "p2p") {
+  if (server.mode === "p2p" && (cipher === null || !restoring)) {
     voiceRecoveries = 0;
   }
   const answered = guildId === null && callOthers(get(app), get(app).calls[channelId]) > 0;
@@ -349,10 +400,14 @@ export async function openSeat({ media, server, epoch, relay, flags, from, guild
       relayPeers: state.voice.relayPeers,
       videoReady: state.voice.videoReady,
       sending: state.voice.sending,
+      encrypted: server.encrypted,
     },
   }));
   void refreshStreamPermission();
   setSpeakingMonitor(media.watchSpeaking(connection.microphone, reportOwnSpeech, speechThreshold));
+  if (cipher !== null) {
+    cipher.onHold = () => reportOwnSpeech(false);
+  }
   for (const [userId, signal, room] of takeSignals()) {
     if (room === server.channel_id) {
       void media.handleVoiceSignal(connection, userId, signal);

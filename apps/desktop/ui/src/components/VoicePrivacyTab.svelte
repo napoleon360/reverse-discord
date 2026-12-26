@@ -24,6 +24,12 @@
     Relais: "Votre voix passe par le relais WebSocket du serveur, qui la reçoit et la retransmet.",
   } as const;
 
+  const SEALED_HELP = {
+    SFU: "Votre son et votre image sont chiffrés sur cet appareil. Le serveur vocal (SFU) les relaie aux participants sans pouvoir les lire.",
+    P2P: "Votre son est chiffré sur cet appareil et part directement vers chaque participant ; le serveur ne fait que la signalisation.",
+    Relais: "Le relais WebSocket du serveur ne transporte rien d'un appel chiffré.",
+  } as const;
+
   let { samples, encryption, onvoicesettings }: Props = $props();
 
   let codes = $state<Record<string, string | null>>({});
@@ -96,13 +102,13 @@
   <p class="mode" data-testid="privacy-mode" data-mode={mode ?? ""}>
     <strong>{mode ?? "En attente"}</strong>
   </p>
-  <p class="help">{mode === null ? "La liaison vocale n'est pas encore établie." : MODE_HELP[mode]}</p>
+  <p class="help">{mode === null ? "La liaison vocale n'est pas encore établie." : ($app.voice.encrypted ? SEALED_HELP : MODE_HELP)[mode]}</p>
 </section>
 
 <section class="block" aria-labelledby="privacy-crypto-title">
   <h3 id="privacy-crypto-title">Chiffrement</h3>
   <p class="crypto {encryption.tone}" data-testid="privacy-encryption" data-tone={encryption.tone}>
-    <Icon name={encryption.tone === "ok" ? "lock" : "alert"} size={14} />
+    <Icon name={encryption.tone === "ok" ? "lock" : encryption.tone === "pending" ? "hourglass" : "alert"} size={14} />
     <span>{encryption.label}</span>
   </p>
   <p class="help">{encryption.detail}</p>

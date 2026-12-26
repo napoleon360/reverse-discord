@@ -29,6 +29,7 @@
     selectChannel,
     sortChannels,
   } from "../lib/store";
+  import { callSealed } from "../lib/callSeal";
   import { joinVoiceChannel, voiceJoining } from "../lib/voiceDock";
   import Icon from "./StartIcon.svelte";
 
@@ -580,6 +581,7 @@
             {@const full = voice && channelFull(seated, channel.user_limit)}
             {@const chatting = voice && channel.id === $app.activeChannelId}
             {@const generator = voice && channel.is_temp_voice_generator === true}
+            {@const sealed = voice && !channel.stage && callSealed($app, channel.id)}
             {#if channelShown({ kind: channel.kind, muted, mentions, active: isActive(channel) || chatting, hideMuted })}
             <li
               class:has-unread={unread && !isActive(channel) && !chatting}
@@ -614,6 +616,7 @@
                   class:muted
                   class:vocal={voice}
                   class:joining
+                  title={voice && !channel.stage ? (sealed ? "Appel chiffré (expérimental)" : "Appel non chiffré") : undefined}
                   aria-current={!voice && isActive(channel) ? "page" : undefined}
                   aria-pressed={voice ? isActive(channel) : undefined}
                   aria-label={voice
@@ -641,6 +644,14 @@
                     <span class="sr-only" data-testid="voice-row-state"
                       >{`${timer === null ? "" : ", occupé"}${occupancy === null ? "" : `, ${occupancy} places${full ? ", complet" : ""}`}${activity === null ? "" : ", activité en cours"}${mentions > 0 ? `, ${mentions} mention${mentions > 1 ? "s" : ""}` : ""}${unread ? ", messages non lus" : ""}`}</span
                     >
+                  {/if}
+                  {#if voice && !channel.stage}
+                    <span class="sr-only" data-testid="voice-row-seal">{sealed ? ", chiffré, expérimental" : ", non chiffré"}</span>
+                  {/if}
+                  {#if sealed}
+                    <span class="seal-icon" aria-hidden="true" title="Salon chiffré (expérimental)" data-testid="channel-sealed">
+                      <Icon name="shield" size={13} />
+                    </span>
                   {/if}
                   {#if joining}
                     <span class="joining-hint" aria-hidden="true">Connexion…</span>
@@ -1051,6 +1062,11 @@
   }
   li.has-unread:hover > .unread-dot {
     height: 20px;
+  }
+  .seal-icon {
+    display: flex;
+    flex: none;
+    color: var(--rcord-text-muted);
   }
   .muted-icon {
     display: flex;

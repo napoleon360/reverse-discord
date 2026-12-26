@@ -3,6 +3,8 @@ mod client;
 mod delivery;
 #[cfg(any(test, feature = "forge"))]
 pub mod forge;
+#[cfg(any(test, feature = "forge"))]
+pub mod frames;
 
 #[cfg(test)]
 mod recovery;
@@ -20,7 +22,7 @@ use openmls::prelude::{MlsGroupJoinConfig, WireFormatPolicy};
 use openmls_rust_crypto::OpenMlsRustCrypto;
 use openmls_traits::OpenMlsProvider as _;
 
-pub use client::{Applied, Founded, Session, Status, Submitted};
+pub use client::{Applied, Founded, SenderKey, Session, Status, Submitted};
 pub use delivery::{Delivery, Event, Outgoing, Reason, Room, Submission};
 
 pub const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
@@ -39,6 +41,8 @@ pub const REPORT_HISTORY: usize = 32;
 pub const DEMOTION_REPORTERS: usize = 2;
 pub const REPORTER_ACCUSATIONS: usize = 2;
 pub const LEAF_NODE_MAX_BYTES: usize = 256;
+pub const SENDER_KEY_LABEL: &str = "rcord dave v1";
+pub const SENDER_KEY_BYTES: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Fault {

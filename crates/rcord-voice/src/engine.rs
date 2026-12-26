@@ -10,10 +10,10 @@ use crate::twcc::Downlink;
 use rcord_proto::bot_voice::BOT_VOICE_PACKET_MAX_BYTES;
 use rcord_proto::ids::{ChannelId, UserId};
 use rcord_proto::voice::{
-    SfuCodecNotice, SfuCodecs, SfuCommand, SfuLimits, SfuParticipantStatus, SfuPublication,
-    SfuPublishStatus, SfuReply, SfuRoomStatus, SfuSession, SfuSubscription, SfuWatchStatus,
-    StreamQuality, TrackKind, VideoCodec, VideoSource, SFU_MID_MAX_BYTES, SFU_PUBLICATIONS_MAX,
-    SFU_SDP_MAX_BYTES, SFU_SESSIONS_LISTED_MAX, SFU_SUBSCRIPTIONS_MAX,
+    is_sealed_frame, SfuCodecNotice, SfuCodecs, SfuCommand, SfuLimits, SfuParticipantStatus,
+    SfuPublication, SfuPublishStatus, SfuReply, SfuRoomStatus, SfuSession, SfuSubscription,
+    SfuWatchStatus, StreamQuality, TrackKind, VideoCodec, VideoSource, SFU_MID_MAX_BYTES,
+    SFU_PUBLICATIONS_MAX, SFU_SDP_MAX_BYTES, SFU_SESSIONS_LISTED_MAX, SFU_SUBSCRIPTIONS_MAX,
 };
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -41,12 +41,15 @@ pub const RATE_WINDOW: Duration = Duration::from_secs(1);
 pub const CAP_TOLERANCE_PERCENT: u64 = 120;
 pub const CAP_WINDOWS: u8 = 2;
 pub const FIR_AFTER: u8 = 3;
+pub const KEYFRAME_BURST: u32 = 8;
+pub const KEYFRAME_REFILL: Duration = Duration::from_secs(5);
 pub const CODEC_UPGRADE_SPACING: Duration = Duration::from_secs(30);
 
 const OPUS_CLOCK_RATE: u32 = 48_000;
 const OPUS_FRAME_TICKS: u64 = 960;
 const VIDEO_FRAME_TICKS: u64 = 3_000;
 const STATS_INTERVAL: Duration = Duration::from_secs(1);
+const APPETITES_KEPT: usize = 1_024;
 const IDLE_WAKE: Duration = Duration::from_millis(250);
 const SETTLE_ROUNDS: usize = 4;
 const INJECTOR_RESYNC: Duration = Duration::from_millis(60);
@@ -368,12 +371,81 @@ impl MediaFlags {
     }
 }
 
+struct Appetite {
+    left: u32,
+    refilled_at: Instant,
+    asked_at: Option<Instant>,
+}
+
+impl Appetite {
+    fn new(now: Instant) -> Self {
+        Self {
+            left: KEYFRAME_BURST,
+            refilled_at: now,
+            asked_at: None,
+        }
+    }
+
+    fn refill(&mut self, now: Instant) {
+        while self.left < KEYFRAME_BURST
+            && now.saturating_duration_since(self.refilled_at) >= KEYFRAME_REFILL
+        {
+            self.left += 1;
+            self.refilled_at += KEYFRAME_REFILL;
+        }
+        if self.left >= KEYFRAME_BURST {
+            self.refilled_at = now;
+        }
+    }
+
+    fn admit(&mut self, now: Instant) -> bool {
+        let asked_just_now = self
+            .asked_at
+            .is_some_and(|at| now.saturating_duration_since(at) < KEYFRAME_INTERVAL);
+        if asked_just_now {
+            return true;
+        }
+        self.refill(now);
+        if self.left == 0 {
+            return false;
+        }
+        self.left -= 1;
+        self.asked_at = Some(now);
+        true
+    }
+}
+
+#[derive(Default)]
+struct Appetites(HashMap<(UserId, UserId, usize), Appetite>);
+
+impl Appetites {
+    fn admit(
+        &mut self,
+        viewer: UserId,
+        publisher: UserId,
+        source: VideoSource,
+        now: Instant,
+    ) -> bool {
+        if self.0.len() >= APPETITES_KEPT {
+            self.0.retain(|_, appetite| {
+                appetite.refill(now);
+                appetite.left < KEYFRAME_BURST
+            });
+        }
+        self.0
+            .entry((viewer, publisher, source.index()))
+            .or_insert_with(|| Appetite::new(now))
+            .admit(now)
+    }
+}
+
 struct Participant {
     user_id: UserId,
     channel_id: ChannelId,
     route_key: u32,
     session: SessionKey,
     rtc: Rtc,
+    encrypted: bool,
     flags: MediaFlags,
     outbound: Vec<Outbound>,
     timelines: Vec<(Mid, u64)>,
@@ -755,6 +827,7 @@ pub struct OfferArgs {
     pub publications: Vec<SfuPublication>,
     pub flags: MediaFlags,
     pub codecs: Option<SfuCodecs>,
+    pub encrypted: bool,
 }
 
 pub struct Engine {
@@ -773,6 +846,7 @@ pub struct Engine {
     pending: Vec<(Slot, MediaData)>,
     forwarding: Vec<(Slot, MediaData)>,
     keyframe_relays: Vec<(Slot, Mid)>,
+    appetites: Appetites,
     scratch: Vec<Slot>,
     due: Vec<Slot>,
     injectors: HashMap<u64, Injector>,
@@ -812,6 +886,7 @@ impl Engine {
             pending: Vec::new(),
             forwarding: Vec::new(),
             keyframe_relays: Vec::new(),
+            appetites: Appetites::default(),
             scratch: Vec::new(),
             due: Vec::new(),
             injectors: HashMap::new(),
@@ -1156,6 +1231,7 @@ impl Engine {
                 whisper_targets,
                 silenced,
                 codecs,
+                encrypted,
             } => self.offer(
                 OfferArgs {
                     user_id,
@@ -1174,6 +1250,7 @@ impl Engine {
                         silenced,
                     },
                     codecs,
+                    encrypted,
                 },
                 now,
                 wall_ms,
@@ -1363,6 +1440,7 @@ impl Engine {
             route_key: claims.ssrc,
             session: session.clone(),
             rtc,
+            encrypted: args.encrypted,
             flags: args.flags.clone(),
             outbound: Vec::new(),
             timelines: Vec::new(),
@@ -1434,6 +1512,7 @@ impl Engine {
         };
         participant.subscribe(&args.subscriptions);
         participant.publish(&args.publications);
+        participant.encrypted = args.encrypted;
         participant.flags = args.flags.clone();
         if let (Some(codecs), false) = (&args.codecs, participant.announced) {
             participant.codecs = codecs.clone();
@@ -2033,6 +2112,13 @@ impl Engine {
             Event::IceConnectionStateChange(_) => participant.disconnected_at = None,
             Event::MediaData(data) => {
                 let channel_id = participant.channel_id;
+                if participant.encrypted && !is_sealed_frame(&data.data) {
+                    participant.frames_dropped += 1;
+                    if let Some(room) = self.rooms.get_mut(&channel_id) {
+                        room.packets_dropped += 1;
+                    }
+                    return;
+                }
                 let published = participant
                     .publications
                     .iter_mut()
@@ -2161,6 +2247,7 @@ impl Engine {
         let Some(participant) = self.participants.get(&viewer) else {
             return;
         };
+        let viewer_id = participant.user_id;
         let waiting: Vec<(usize, UserId, VideoSource)> = participant
             .outbound
             .iter()
@@ -2202,7 +2289,9 @@ impl Engine {
             let wanted = outbound
                 .selector
                 .wanted(outbound.quality, signals, &plan, ceiling, now);
-            if let Some(target) = choose_layer(wanted, available) {
+            let target = choose_layer(wanted, available)
+                .filter(|_| self.appetites.admit(viewer_id, user_id, source, now));
+            if let Some(target) = target {
                 self.ask_keyframes(publisher, index, LayerSet::EMPTY.with(target), now, out);
             }
         }
@@ -2218,6 +2307,7 @@ impl Engine {
         let Some(participant) = self.participants.get(&viewer) else {
             return;
         };
+        let viewer_id = participant.user_id;
         let Some((user_id, source, layer)) = participant.outbound.iter().find_map(|outbound| {
             let source = outbound
                 .source
@@ -2239,7 +2329,8 @@ impl Engine {
                 .iter()
                 .position(|publication| publication.carries_video(source))
         });
-        if let Some(index) = index {
+        if let Some(index) = index.filter(|_| self.appetites.admit(viewer_id, user_id, source, now))
+        {
             self.ask_keyframes(publisher, index, LayerSet::EMPTY.with(layer), now, out);
         }
     }
@@ -2504,7 +2595,10 @@ impl Engine {
             if outbound.layer != Some(target) {
                 if layer == target && keyframe {
                     outbound.layer = Some(target);
-                } else {
+                } else if self
+                    .appetites
+                    .admit(participant.user_id, user_id, video_source, now)
+                {
                     wanted = wanted.with(target);
                 }
             }
@@ -3070,6 +3164,7 @@ mod tests {
             whisper_targets: Vec::new(),
             silenced: false,
             codecs: None,
+            encrypted: false,
         });
         assert_eq!(invalid_sdp, error("invalid_sdp"));
         let crowded = harness.execute(SfuCommand::Offer {
@@ -3090,6 +3185,7 @@ mod tests {
             whisper_targets: Vec::new(),
             silenced: false,
             codecs: None,
+            encrypted: false,
         });
         assert_eq!(crowded, error("too_many_publications"));
         let unknown = harness.execute(SfuCommand::Offer {
@@ -3107,6 +3203,7 @@ mod tests {
             whisper_targets: Vec::new(),
             silenced: false,
             codecs: None,
+            encrypted: false,
         });
         assert!(matches!(unknown, SfuReply::Error { .. }));
         assert_eq!(harness.engine.participant_count(), 1);
@@ -3615,6 +3712,87 @@ mod tests {
                 .keyframe_requests(VideoSource::Screen, None)
                 <= 2
         );
+    }
+
+    fn sealed(body: &[u8]) -> Vec<u8> {
+        let mut frame = body.to_vec();
+        frame.extend([0x80; 16]);
+        frame.push(0x80 | 19);
+        frame.extend(rcord_proto::voice::FRAME_MARKER);
+        frame
+    }
+
+    #[test]
+    fn an_encrypted_call_relays_marked_frames_only_and_counts_the_others() {
+        let mut harness = Harness::new(SECRET, Instant::now(), WALL_MS);
+        harness.encrypt();
+        for id in 1..=2 {
+            harness.join(user(id), LOBBY).expect("joins");
+        }
+        for index in 0..harness.len() {
+            harness.renegotiate(index).expect("subscribes to everyone");
+        }
+        assert!(harness.connect(Duration::from_secs(10)));
+        for _ in 0..10 {
+            harness.speak(0, &FRAME);
+        }
+        assert_eq!(harness.client(1).frames_from(user(1)), 0);
+        let status = |harness: &Harness| {
+            harness
+                .engine
+                .status()
+                .into_iter()
+                .find(|status| status.user_id == user(1))
+                .expect("alice")
+        };
+        assert_eq!(status(&harness).frames_in, 0);
+        assert_eq!(status(&harness).frames_dropped, 10);
+        for _ in 0..10 {
+            harness.speak(0, &sealed(&FRAME));
+        }
+        assert_eq!(harness.client(1).frames_from(user(1)), 10);
+        harness.set_flags(0, SHARING);
+        harness
+            .publish(0, VideoSource::Screen, &SIMULCAST)
+            .expect("alice publishes three layers");
+        harness.watch(1, user(1), VideoSource::Screen, StreamQuality::High);
+        harness.show(0, VideoSource::Screen, &layers(&keyframes()));
+        assert_eq!(last_tag(&harness, 1, 1, VideoSource::Screen), None);
+        let covered = keyframes().map(|frame| sealed(&frame));
+        for _ in 0..40 {
+            harness.show(0, VideoSource::Screen, &layers(&covered));
+        }
+        assert_eq!(last_tag(&harness, 1, 1, VideoSource::Screen), Some(b'H'));
+    }
+
+    #[test]
+    fn a_viewer_who_never_stops_asking_gets_a_bounded_number_of_keyframes() {
+        let asked_in_a_minute = |insists: bool| {
+            let mut harness = room(3);
+            harness.set_flags(0, SHARING);
+            harness
+                .publish(0, VideoSource::Screen, &SIMULCAST)
+                .expect("alice publishes three layers");
+            harness.show(0, VideoSource::Screen, &layers(&keyframes()));
+            for viewer in 1..3 {
+                harness.watch(viewer, user(1), VideoSource::Screen, StreamQuality::High);
+            }
+            harness.show(0, VideoSource::Screen, &layers(&keyframes()));
+            harness.advance(KEYFRAME_INTERVAL * 2);
+            let before = harness.engine.status()[0].keyframe_requests;
+            for _ in 0..600 {
+                harness.show(0, VideoSource::Screen, &layers(&deltas()));
+                if insists {
+                    harness.ask_keyframe(2, user(1), VideoSource::Screen);
+                }
+                harness.advance(Duration::from_millis(67));
+            }
+            assert_eq!(last_tag(&harness, 1, 1, VideoSource::Screen), Some(b'H'));
+            harness.engine.status()[0].keyframe_requests - before
+        };
+        assert_eq!(asked_in_a_minute(false), 0);
+        let asked = asked_in_a_minute(true);
+        assert!((8..=22).contains(&asked), "{asked}");
     }
 
     #[test]
@@ -4586,6 +4764,7 @@ mod tests {
             whisper_targets: Vec::new(),
             silenced: false,
             codecs: None,
+            encrypted: false,
         });
         assert!(matches!(reply, SfuReply::Answer { .. }), "{reply:?}");
     }
@@ -5176,6 +5355,7 @@ mod tests {
                     send: vec![VideoCodec::Vp8; rcord_proto::voice::VIDEO_CODECS_MAX + 1],
                     receive: Vec::new(),
                 }),
+                encrypted: false,
             },
             harness.now(),
             WALL_MS,

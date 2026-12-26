@@ -739,6 +739,7 @@ pub struct Harness {
     dropping: Option<(SocketAddr, u32)>,
     lossy: Vec<(SocketAddr, u32, u32)>,
     feeds: Vec<(ChannelId, UserId)>,
+    encrypted: bool,
 }
 
 impl Harness {
@@ -756,7 +757,12 @@ impl Harness {
             dropping: None,
             lossy: Vec::new(),
             feeds: Vec::new(),
+            encrypted: false,
         }
+    }
+
+    pub fn encrypt(&mut self) {
+        self.encrypted = true;
     }
 
     pub fn open_feed(
@@ -942,6 +948,7 @@ impl Harness {
             whisper_targets: flags.whisper_targets,
             silenced: flags.silenced,
             codecs: self.members[index].client.codecs(),
+            encrypted: self.encrypted,
         });
         if let SfuReply::Answer { session, sdp } = &reply {
             if self.members[index].client.accept(sdp) {

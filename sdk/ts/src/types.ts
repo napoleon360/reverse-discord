@@ -77,6 +77,7 @@ export interface Channel {
   temp_voice_owner_id?: Snowflake;
   is_announcement?: boolean;
   summaries_disabled?: boolean;
+  voice_encrypted?: boolean;
   permission_overwrites?: PermissionOverwrite[];
 }
 
@@ -581,6 +582,7 @@ export interface VoiceState {
   server_deaf?: boolean;
   occupied_since?: number;
   bot?: boolean;
+  encrypted?: boolean;
 }
 
 export type VoiceMode = "sfu" | "p2p";
@@ -595,6 +597,7 @@ export interface VoiceServerUpdate {
   frame_ms: number;
   packet_max_bytes: number;
   frames_per_second: number;
+  encrypted?: boolean;
 }
 
 export interface VoiceStateRefused {
@@ -662,6 +665,7 @@ export interface UpdateChannel {
   user_limit?: number;
   is_temp_voice_generator?: boolean;
   is_announcement?: boolean;
+  voice_encrypted?: boolean;
 }
 
 export interface RoleSpec {

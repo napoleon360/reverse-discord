@@ -10,6 +10,7 @@
   import { dmScope } from "../lib/interactionTrace";
   import { windowIsActive } from "../lib/notify";
   import { followOfficialBot, officialBot as officialStatus, officialOnline } from "../lib/officialBot";
+  import { callSealed } from "../lib/callSeal";
   import { groupModal, reminderModal, whiteboardPanel } from "../lib/panels";
   import { openFullProfile } from "../lib/profileModal";
   import { LOCKED_MESSAGE, UNENCRYPTED_BADGE, lockedOut, secretSendBlock, unencryptedInSecret } from "../lib/secretGate";
@@ -262,6 +263,8 @@
   const activeCall = $derived($app.calls[channel.id] ?? null);
   const paused = $derived($app.voice.suspended === true && $app.voice.channelId === channel.id);
   const inCall = $derived(inDmCall($app, channel.id));
+  const sealed = $derived(callSealed($app, channel.id));
+  let sealOpen = $state(false);
   const joining = $derived($voiceJoining === channel.id);
   const callBusy = $derived($voiceJoining !== null);
   const notice = $derived(
@@ -782,7 +785,7 @@
       type="button"
       class="icon-button header-button"
       class:pending={joining}
-      title={activeCall === null ? "Appeler (voix)" : "Rejoindre l'appel"}
+      title={`${activeCall === null ? "Appeler (voix)" : "Rejoindre l'appel"} · ${sealed ? "chiffré (expérimental)" : "non chiffré"}`}
       aria-label={activeCall === null ? `Appeler ${title}` : `Rejoindre l'appel avec ${title}`}
       data-testid="dm-call"
       disabled={callBusy}
@@ -792,6 +795,18 @@
     </button>
   {/if}
   {#if !channel.saved_notes && !secret && !official && botPeer === null}
+  <button
+    type="button"
+    class="icon-button header-button"
+    class:sealed={channel.call_encrypted === true}
+    title={`Appels de cette conversation : ${channel.call_encrypted ? "chiffrés (expérimental)" : "non chiffrés"}`}
+    aria-label={`Chiffrement des appels avec ${title} : ${channel.call_encrypted ? "chiffrés, expérimental" : "non chiffrés"}`}
+    aria-haspopup="dialog"
+    data-testid="dm-call-seal"
+    onclick={() => (sealOpen = true)}
+  >
+    <Icon name="shield" size={18} duo={channel.call_encrypted === true} />
+  </button>
   <button
     type="button"
     class="icon-button header-button"
@@ -822,6 +837,17 @@
   <span class="plugin-slot" data-plugin-slot="toolbar"></span>
   <InboxButton />
 </header>
+
+{#if sealOpen}
+  {#await import("./CallSealDialog.svelte") then loaded}
+    <loaded.default dmId={channel.id} onclose={() => (sealOpen = false)} />
+  {:catch}
+    <p class="ui-alert danger" role="alert">
+      Ce choix n'a pas pu être chargé : vérifiez la connexion au serveur.
+      <button type="button" class="button-quiet ui-compact" onclick={() => (sealOpen = false)}>Fermer</button>
+    </p>
+  {/await}
+{/if}
 
 {#if inCall}
   <StreamViewer call={channel.id} />
@@ -1187,6 +1213,9 @@
   }
   .header-button.hangup {
     color: var(--text-danger);
+  }
+  .header-button.sealed {
+    color: var(--text-accent);
   }
   .header-button.pending {
     color: var(--text-accent);

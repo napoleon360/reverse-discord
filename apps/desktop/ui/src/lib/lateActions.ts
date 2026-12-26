@@ -15,6 +15,7 @@ import { USE_SOUNDBOARD, grants } from "./permissions";
 import { compactCode } from "./format";
 import type { AudioPrefsPatch } from "./audioPrefs";
 import { AUDIO_PREFS_KEY, gainOf, patchAudioPrefs, sameProcessing } from "./audioPrefs";
+import { previewAllowed } from "./callSeal";
 import { activityTimer, alertWatcher, app, applyAccount, applyLocalAudio, channelGuild, dropMessage, entries, explain, flushActivities, forgetGuild, guildPermissions, nativeShare, notificationTarget, nowSeconds, previewStop, profileOrigin, pushToTalk, recall, redeemInvite, remember, reportOwnSpeech, rtc, run, screenCapture, SESSION_EXPIRED, sessionExpired, setActivityTimer, setAlertWatcher, setNativeShare, setPreviewStop, setScreenCapture, setSharedActivities, setSpeakingMonitor, setVolumesDirty, setWhisperWanted, sharedActivities, showBadge, speakingMonitor, stopSpeakingMonitor, updateSettings, voiceConnection, voiceEpoch, voiceInput, voiceTarget, VOLUMES_OWNER_KEY, volumesDirty, whisperWanted } from "./store";
 import { beginBroadcast, endScreenShare, remembersShareChoice, shareFailures, speechThreshold } from "./voiceSession";
 import type { AppState, Attempt, InviteOptions, SoundChoice } from "./store";
@@ -365,7 +366,7 @@ function adoptScreenStream(stream: MediaStream, share: NativeShare | null, notic
   if (get(app).voice.guildId !== null) {
     void import("./streamPreview").then((preview) => {
       if (get(app).localVideo.screen === stream && previewStop === null) {
-        setPreviewStop(preview.startPreviewPublisher(stream));
+        setPreviewStop(preview.startPreviewPublisher(stream, () => previewAllowed(get(app).voice)));
       }
     });
   }

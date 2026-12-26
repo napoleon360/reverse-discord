@@ -741,10 +741,20 @@ pub async fn rename(
     Path(dm_id): Path<u64>,
     Json(body): Json<UpdateDmRequest>,
 ) -> AppResult<Json<DmChannel>> {
-    let channel = group_channel(&state, dm_id, user.id).await?;
     let Some(requested) = body.name else {
-        return Err(AppError::BadRequest("name is required".into()));
+        return match body.call_encrypted {
+            Some(encrypted) => encrypt_calls(&state, dm_id, user.id, encrypted).await,
+            None => Err(AppError::BadRequest(
+                "name or call_encrypted is required".into(),
+            )),
+        };
     };
+    if body.call_encrypted.is_some() {
+        return Err(AppError::BadRequest(
+            "name and call_encrypted change one at a time".into(),
+        ));
+    }
+    let channel = group_channel(&state, dm_id, user.id).await?;
     throttle_group(&state, user.id)?;
     let name = match requested
         .as_deref()
@@ -761,6 +771,33 @@ pub async fn rename(
         return Err(AppError::NotFound);
     }
     Ok(Json(announce_group(&state, channel.id).await?))
+}
+
+async fn encrypt_calls(
+    state: &AppState,
+    dm_id: u64,
+    user_id: UserId,
+    encrypted: bool,
+) -> AppResult<Json<DmChannel>> {
+    let channel = interactive_channel(state, dm_id, user_id).await?;
+    if channel.saved_notes {
+        return Err(AppError::BadRequest(
+            rcord_proto::social::SAVED_NOTES_NO_CALLS.into(),
+        ));
+    }
+    if channel.is_encrypted {
+        return Err(AppError::BadRequest(
+            rcord_proto::e2ee::E2EE_NO_CALLS.into(),
+        ));
+    }
+    throttle_group(state, user_id)?;
+    if channel.call_encrypted == encrypted {
+        return Ok(Json(channel));
+    }
+    if !dms::encrypt_calls(&state.db.pool, channel.id, encrypted).await? {
+        return Err(AppError::NotFound);
+    }
+    Ok(Json(announce_group(state, channel.id).await?))
 }
 
 async fn replace_icon(
@@ -1889,6 +1926,7 @@ mod tests {
             saved_notes: false,
             is_encrypted: false,
             is_system_dm: false,
+            call_encrypted: false,
         };
         assert_eq!(
             departing(SELF_RECIPIENT, UserId::from_u64(2)).unwrap(),

@@ -205,6 +205,7 @@ class RcordApi:
         detach: bool = False,
         is_temp_voice_generator: bool | None = None,
         is_announcement: bool | None = None,
+        voice_encrypted: bool | None = None,
         reason: str | None = None,
     ) -> Channel:
         body = _kept(
@@ -217,6 +218,7 @@ class RcordApi:
                 "parent_id": parent_id,
                 "is_temp_voice_generator": is_temp_voice_generator,
                 "is_announcement": is_announcement,
+                "voice_encrypted": voice_encrypted,
             }
         )
         if detach:

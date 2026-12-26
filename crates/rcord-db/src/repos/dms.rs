@@ -25,10 +25,11 @@ type DmRow = (
     Option<String>,
     i32,
     i32,
+    i32,
 );
 
 const DM_COLUMNS: &str =
-    "d.id, d.is_group, d.name, d.owner_id, d.icon_path, d.saved_notes, d.is_encrypted";
+    "d.id, d.is_group, d.name, d.owner_id, d.icon_path, d.saved_notes, d.is_encrypted, d.call_encrypted";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddOutcome {
@@ -68,7 +69,7 @@ pub struct DepartureNotice<'a> {
 }
 
 fn map_channel(row: DmRow, recipients: Vec<User>) -> DmChannel {
-    let (id, is_group, name, owner_id, icon_url, saved_notes, is_encrypted) = row;
+    let (id, is_group, name, owner_id, icon_url, saved_notes, is_encrypted, call_encrypted) = row;
     let is_system_dm = is_group == 0 && recipients.iter().any(|member| member.system);
     DmChannel {
         id: ChannelId::from_u64(id as u64),
@@ -80,6 +81,7 @@ fn map_channel(row: DmRow, recipients: Vec<User>) -> DmChannel {
         saved_notes: saved_notes != 0,
         is_encrypted: is_encrypted != 0,
         is_system_dm,
+        call_encrypted: call_encrypted != 0,
     }
 }
 pub(crate) type DmMessageRow = (
@@ -512,6 +514,20 @@ pub async fn rename(pool: &SqlitePool, dm_id: ChannelId, name: Option<&str>) -> 
         .bind(dm_id.as_u64() as i64)
         .execute(pool)
         .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+pub async fn encrypt_calls(
+    pool: &SqlitePool,
+    dm_id: ChannelId,
+    encrypted: bool,
+) -> sqlx::Result<bool> {
+    let updated =
+        sqlx::query("UPDATE dm_channels SET call_encrypted = ? WHERE id = ? AND saved_notes = 0")
+            .bind(i64::from(encrypted))
+            .bind(dm_id.as_u64() as i64)
+            .execute(pool)
+            .await?;
     Ok(updated.rows_affected() == 1)
 }
 

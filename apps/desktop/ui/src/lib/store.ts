@@ -246,6 +246,7 @@ export type VoiceState = {
   relayPeers: Id[];
   videoReady: boolean;
   sending: boolean;
+  encrypted?: boolean;
   suspended?: boolean;
 };
 
@@ -276,6 +277,7 @@ export type VoicePresence = {
   allowReplay?: boolean;
   allowClips?: boolean;
   bot?: boolean;
+  encrypted?: boolean;
 };
 
 export type WatchedStream = {
@@ -628,6 +630,8 @@ export const CODE_FAILURES: Readonly<Record<number, string>> = {
   40145: "File d'analyse pleine : réessayez dans quelques minutes",
   40160: "Trois messages au plus avant que cette personne accepte la conversation ou réponde",
   40161: "Acceptez d'abord cette demande de message, ou répondez-y",
+  40162: "Cet appel est chiffré, et cet appareil ne sait pas chiffrer le son et l'image : mettez votre navigateur ou l'application à jour",
+  40163: "Cet appel est chiffré : 64 personnes au plus peuvent y participer, et il est complet",
   40056: "Nom réservé à rcord : choisissez-en un autre",
   40057: "Le Panneau Admin exige la double authentification",
   40058: "Confirmation par mot de passe ou code requise",
@@ -1739,8 +1743,8 @@ function loadRelay(): Promise<RelayModule | null> {
   });
 }
 
-function relayFor(module: RelayModule | null, channelId: Id): RelaySession | null {
-  if (voiceRelay !== null && voiceRelay.channelId === channelId) {
+function relayFor(module: RelayModule | null, channelId: Id, sealed: boolean): RelaySession | null {
+  if (!sealed && voiceRelay !== null && voiceRelay.channelId === channelId) {
     voiceRelay.session.wake();
     return voiceRelay.session;
   }
@@ -1772,6 +1776,7 @@ export function resetVoice(): void {
   cameraCapture = null;
   rejoining = false;
   voiceKit?.releaseHolds();
+  voiceKit?.forgetSeal();
   app.update((state) => ({
     ...state,
     screenSharing: false,
@@ -1832,6 +1837,7 @@ function readVoiceState(entry: unknown): { userId: Id; presence: VoicePresence |
     allowReplay: payload.allow_voice_replay === true,
     allowClips: payload.allow_stream_clips === true,
     bot: payload.bot === true,
+    encrypted: payload.encrypted === true,
   };
   return { userId, presence };
 }
@@ -2004,6 +2010,7 @@ function readChannel(payload: Record<string, unknown>): Channel | null {
     is_announcement: payload.is_announcement === true,
     default_spoiler: payload.default_spoiler === true,
     summaries_disabled: payload.summaries_disabled === true,
+    voice_encrypted: payload.voice_encrypted === true,
   });
 }
 
@@ -2154,6 +2161,7 @@ function readDmChannel(entry: unknown): DmChannel | null {
     saved_notes: payload.saved_notes === true,
     is_encrypted: payload.is_encrypted === true,
     ...(payload.is_system_dm === true ? { is_system_dm: true } : {}),
+    ...(payload.call_encrypted === true ? { call_encrypted: true } : {}),
   };
 }
 
@@ -3041,7 +3049,7 @@ export function reportOwnSpeech(speaking: boolean): void {
   if (user === null) {
     return;
   }
-  const audible = speaking && voice.connected && transmitting(state);
+  const audible = speaking && voice.connected && transmitting(state) && voiceConnection?.cipher?.withheld !== true;
   setSpeaking(user.id, audible);
   gateway?.sendSpeaking(audible);
 }
@@ -3935,6 +3943,7 @@ export async function enterVoice(guildId: Id | null, channelId: Id, flags: Voice
   const relayLoading = loadRelay();
   let media: RtcModule;
   let kit: VoiceKit;
+  let sealed: boolean;
   let server: api.VoiceServer;
   try {
     [media, kit] = await Promise.all([loadRtc(), loadVoiceKit()]);
@@ -3942,7 +3951,8 @@ export async function enterVoice(guildId: Id | null, channelId: Id, flags: Voice
       return;
     }
     seatTrail = [];
-    server = await api.joinVoice(guildId, channelId, restoring);
+    sealed = kit.sealExpected(channelId);
+    server = await api.joinVoice(guildId, channelId, restoring, kit.canSealMedia());
   } catch (failure) {
     if (epoch === voiceEpoch) {
       seatTrail = null;
@@ -3961,8 +3971,8 @@ export async function enterVoice(guildId: Id | null, channelId: Id, flags: Voice
     return;
   }
   closeVoice();
-  const relay = relayFor(relayCode, server.channel_id);
-  await kit.openSeat({ media, server, epoch, relay, flags, from: previousTarget, guildId, channelId });
+  const relay = relayFor(server.encrypted ? null : relayCode, server.channel_id, server.encrypted);
+  await kit.openSeat({ media, server, epoch, relay, flags, from: previousTarget, guildId, channelId, sealed });
 }
 
 export function explainSlowmodeHold(channelId: Id, seconds: number): void {

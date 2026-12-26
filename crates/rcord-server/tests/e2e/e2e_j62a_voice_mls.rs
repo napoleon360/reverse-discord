@@ -1,4 +1,5 @@
 use crate::common::{connect_async, GatewaySocket};
+use crate::e2e_j62b_voice_frames::{heard_with, keys, sealed_by, OP_WITHDRAW};
 use futures_util::{SinkExt, StreamExt};
 use rcord_db::Db;
 use rcord_mls::{Fault, Session, SERVER_IDENTITY};
@@ -37,23 +38,23 @@ const PASSWORD: &str = "j62a groupe mls vocal";
 const LABEL: &str = "rcord j62a";
 const BLOB_LIMIT: usize = 1 << 20;
 
-struct TestServer {
-    http: String,
-    gateway: String,
-    client: Client,
-    files: PathBuf,
-    state: AppState,
+pub(crate) struct TestServer {
+    pub(crate) http: String,
+    pub(crate) gateway: String,
+    pub(crate) client: Client,
+    pub(crate) files: PathBuf,
+    pub(crate) state: AppState,
 }
 
 #[derive(Clone)]
-struct Account {
-    token: String,
-    id: Snowflake,
+pub(crate) struct Account {
+    pub(crate) token: String,
+    pub(crate) id: Snowflake,
 }
 
-struct Guild {
-    id: Snowflake,
-    lobby: Snowflake,
+pub(crate) struct Guild {
+    pub(crate) id: Snowflake,
+    pub(crate) lobby: Snowflake,
 }
 
 fn scratch(label: &str) -> PathBuf {
@@ -88,7 +89,7 @@ fn config_in(root: &Path) -> Config {
     }
 }
 
-async fn spawn_server(label: &str) -> TestServer {
+pub(crate) async fn spawn_server(label: &str) -> TestServer {
     let server = spawn_server_without_a_timer(label).await;
     let ticking = server.state.clone();
     tokio::spawn(async move { rcord_server::gateway::voice_mls::run(ticking).await });
@@ -96,10 +97,24 @@ async fn spawn_server(label: &str) -> TestServer {
 }
 
 async fn spawn_server_without_a_timer(label: &str) -> TestServer {
-    let worker = crate::common::next_worker();
     let files = scratch(label);
-    std::fs::create_dir_all(files.join("attachments")).expect("attachment directory");
     let config = config_in(&files);
+    serve(files, config).await
+}
+
+pub(crate) async fn spawn_server_with(label: &str, adjust: impl FnOnce(&mut Config)) -> TestServer {
+    let files = scratch(label);
+    let mut config = config_in(&files);
+    adjust(&mut config);
+    let server = serve(files, config).await;
+    let ticking = server.state.clone();
+    tokio::spawn(async move { rcord_server::gateway::voice_mls::run(ticking).await });
+    server
+}
+
+async fn serve(files: PathBuf, config: Config) -> TestServer {
+    let worker = crate::common::next_worker();
+    std::fs::create_dir_all(files.join("attachments")).expect("attachment directory");
     let db = Db::connect(&config.database_url)
         .await
         .expect("in-memory database");
@@ -124,7 +139,7 @@ async fn spawn_server_without_a_timer(label: &str) -> TestServer {
     }
 }
 
-fn id_of(value: &Value) -> Snowflake {
+pub(crate) fn id_of(value: &Value) -> Snowflake {
     value
         .as_str()
         .and_then(Snowflake::parse_decimal)
@@ -132,7 +147,7 @@ fn id_of(value: &Value) -> Snowflake {
 }
 
 impl TestServer {
-    async fn call(
+    pub(crate) async fn call(
         &self,
         method: Method,
         path: &str,
@@ -157,17 +172,22 @@ impl TestServer {
         )
     }
 
-    async fn post(&self, path: &str, account: &Account, body: Value) -> (StatusCode, Value) {
+    pub(crate) async fn post(
+        &self,
+        path: &str,
+        account: &Account,
+        body: Value,
+    ) -> (StatusCode, Value) {
         self.call(Method::POST, path, Some(&account.token), Some(body))
             .await
     }
 
-    async fn put(&self, path: &str, account: &Account) -> (StatusCode, Value) {
+    pub(crate) async fn put(&self, path: &str, account: &Account) -> (StatusCode, Value) {
         self.call(Method::PUT, path, Some(&account.token), Some(json!({})))
             .await
     }
 
-    async fn register(&self, username: &str) -> Account {
+    pub(crate) async fn register(&self, username: &str) -> Account {
         let (status, body) = self
             .call(
                 Method::POST,
@@ -183,7 +203,7 @@ impl TestServer {
         }
     }
 
-    async fn guild(&self, owner: &Account, members: &[&Account]) -> Guild {
+    pub(crate) async fn guild(&self, owner: &Account, members: &[&Account]) -> Guild {
         let (status, guild) = self
             .post("/guilds", owner, json!({ "name": "Salon J62a" }))
             .await;
@@ -222,7 +242,7 @@ impl TestServer {
         }
     }
 
-    async fn join(&self, account: &Account, guild: &Guild, channel: Snowflake) {
+    pub(crate) async fn join(&self, account: &Account, guild: &Guild, channel: Snowflake) {
         let (status, joined) = self
             .post(
                 "/voice/join",
@@ -233,12 +253,12 @@ impl TestServer {
         assert_eq!(status, StatusCode::OK, "{joined}");
     }
 
-    async fn leave(&self, account: &Account) {
+    pub(crate) async fn leave(&self, account: &Account) {
         let (status, left) = self.post("/voice/leave", account, json!({})).await;
         assert!(status.is_success(), "{left}");
     }
 
-    async fn cleanup(&self) {
+    pub(crate) async fn cleanup(&self) {
         for _ in 0..50 {
             if std::fs::remove_dir_all(&self.files).is_ok() || !self.files.exists() {
                 return;
@@ -248,7 +268,7 @@ impl TestServer {
     }
 }
 
-async fn next_frame(socket: &mut GatewaySocket, within: Duration) -> Option<Value> {
+pub(crate) async fn next_frame(socket: &mut GatewaySocket, within: Duration) -> Option<Value> {
     loop {
         let message = tokio::time::timeout(within, socket.next())
             .await
@@ -261,7 +281,7 @@ async fn next_frame(socket: &mut GatewaySocket, within: Duration) -> Option<Valu
     }
 }
 
-async fn connect_as(server: &TestServer, account: &Account) -> GatewaySocket {
+pub(crate) async fn connect_as(server: &TestServer, account: &Account) -> GatewaySocket {
     let (mut socket, _) = connect_async(&server.gateway)
         .await
         .expect("gateway upgrade");
@@ -280,32 +300,32 @@ async fn connect_as(server: &TestServer, account: &Account) -> GatewaySocket {
     }
 }
 
-fn blob(value: &Value) -> Vec<u8> {
+pub(crate) fn blob(value: &Value) -> Vec<u8> {
     decode_bounded(value.as_str().expect("base64 field"), BLOB_LIMIT).expect("base64 bytes")
 }
 
-struct Peer {
-    account: Account,
-    socket: GatewaySocket,
-    session: Option<Session>,
-    channel: Snowflake,
-    roster: Vec<u64>,
-    wire: Vec<Vec<u8>>,
-    texts: Vec<String>,
-    rejections: Vec<Value>,
-    resyncs: usize,
-    secrets: Vec<Vec<u8>>,
-    hostile: bool,
-    hostile_welcome: bool,
-    forged: Vec<(Vec<u8>, Vec<u8>)>,
-    garbled: usize,
-    published: usize,
-    reports: usize,
-    committers: Vec<u64>,
+pub(crate) struct Peer {
+    pub(crate) account: Account,
+    pub(crate) socket: GatewaySocket,
+    pub(crate) session: Option<Session>,
+    pub(crate) channel: Snowflake,
+    pub(crate) roster: Vec<u64>,
+    pub(crate) wire: Vec<Vec<u8>>,
+    pub(crate) texts: Vec<String>,
+    pub(crate) rejections: Vec<Value>,
+    pub(crate) resyncs: usize,
+    pub(crate) secrets: Vec<Vec<u8>>,
+    pub(crate) hostile: bool,
+    pub(crate) hostile_welcome: bool,
+    pub(crate) forged: Vec<(Vec<u8>, Vec<u8>)>,
+    pub(crate) garbled: usize,
+    pub(crate) published: usize,
+    pub(crate) reports: usize,
+    pub(crate) committers: Vec<u64>,
 }
 
 impl Peer {
-    async fn new(server: &TestServer, account: &Account, channel: Snowflake) -> Self {
+    pub(crate) async fn new(server: &TestServer, account: &Account, channel: Snowflake) -> Self {
         Self {
             account: account.clone(),
             socket: connect_as(server, account).await,
@@ -327,7 +347,7 @@ impl Peer {
         }
     }
 
-    async fn send(&mut self, op: u64, data: Value) {
+    pub(crate) async fn send(&mut self, op: u64, data: Value) {
         let frame = json!({ "op": op, "d": data }).to_string();
         self.texts.push(frame.clone());
         self.socket
@@ -336,7 +356,7 @@ impl Peer {
             .expect("mls frame");
     }
 
-    async fn publish(&mut self) {
+    pub(crate) async fn publish(&mut self) {
         let session = Session::new(self.account.id.as_u64()).expect("session");
         let package = session.key_package().to_vec();
         self.session = Some(session);
@@ -346,7 +366,7 @@ impl Peer {
             .await;
     }
 
-    fn record(&mut self) {
+    pub(crate) fn record(&mut self) {
         let Some(session) = &self.session else {
             return;
         };
@@ -360,7 +380,7 @@ impl Peer {
         }
     }
 
-    async fn drain(&mut self) {
+    pub(crate) async fn drain(&mut self) {
         while let Some(frame) = next_frame(&mut self.socket, POLL).await {
             if frame["op"] != OP_DISPATCH {
                 continue;
@@ -374,7 +394,7 @@ impl Peer {
         }
     }
 
-    async fn react(&mut self, name: &str, data: &Value) {
+    pub(crate) async fn react(&mut self, name: &str, data: &Value) {
         if name == "VOICE_MLS_REJECTED" {
             self.rejections.push(data.clone());
         }
@@ -512,7 +532,7 @@ impl Peer {
         }
     }
 
-    fn overhear(&mut self, other: &Peer) {
+    pub(crate) fn overhear(&mut self, other: &Peer) {
         let session = self.session.as_mut().expect("a session");
         for text in &other.texts {
             let frame: Value = serde_json::from_str(text).expect("a gateway frame");
@@ -545,15 +565,15 @@ impl Peer {
         }
     }
 
-    fn epoch(&self) -> Option<u64> {
+    pub(crate) fn epoch(&self) -> Option<u64> {
         self.session.as_ref().and_then(Session::epoch)
     }
 
-    fn authenticator(&self) -> Option<Vec<u8>> {
+    pub(crate) fn authenticator(&self) -> Option<Vec<u8>> {
         self.session.as_ref().and_then(Session::authenticator)
     }
 
-    fn members(&self) -> Vec<u64> {
+    pub(crate) fn members(&self) -> Vec<u64> {
         self.session
             .as_ref()
             .map(Session::members)
@@ -561,7 +581,7 @@ impl Peer {
     }
 }
 
-fn expected(accounts: &[&Account]) -> Vec<u64> {
+pub(crate) fn expected(accounts: &[&Account]) -> Vec<u64> {
     let mut members: Vec<u64> = accounts.iter().map(|account| account.id.as_u64()).collect();
     members.sort_unstable();
     members
@@ -593,7 +613,12 @@ fn converged(
             .all(|peer| peer.epoch() == Some(epoch) && peer.members() == members)
 }
 
-async fn settle(server: &TestServer, channel: Snowflake, peers: &mut [&mut Peer], members: &[u64]) {
+pub(crate) async fn settle(
+    server: &TestServer,
+    channel: Snowflake,
+    peers: &mut [&mut Peer],
+    members: &[u64],
+) {
     settle_within(server, channel, peers, members, SETTLE_LIMIT).await;
 }
 
@@ -644,7 +669,7 @@ async fn mls_events_within(socket: &mut GatewaySocket, window: Duration) -> Vec<
     }
 }
 
-async fn rejection(peer: &mut Peer) -> Value {
+pub(crate) async fn rejection(peer: &mut Peer) -> Value {
     let deadline = tokio::time::Instant::now() + FRAME_TIMEOUT;
     loop {
         if let Some(frame) = next_frame(&mut peer.socket, POLL).await {
@@ -799,7 +824,7 @@ async fn a_suspended_participant_misses_the_next_epoch_and_shares_another_after_
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Exit {
+pub(crate) enum Exit {
     Leave,
     Cut,
     Kick,
@@ -808,7 +833,7 @@ enum Exit {
 }
 
 impl TestServer {
-    async fn send_away(
+    pub(crate) async fn send_away(
         &self,
         exit: Exit,
         owner: &Account,
@@ -847,7 +872,10 @@ async fn agree_again_after(exit: Exit) {
     let carol = server.register("carol_exit62").await;
     let dave = server.register("dave_exit62").await;
     let erin = server.register("erin_exit62").await;
-    let guild = server.guild(&carol, &[&first, &second, &dave, &erin]).await;
+    let stopped = server.register("stopped_exit62").await;
+    let guild = server
+        .guild(&carol, &[&first, &second, &dave, &erin, &stopped])
+        .await;
     let (status, elsewhere) = server
         .post(
             &format!("/guilds/{}/channels", guild.id),
@@ -871,6 +899,9 @@ async fn agree_again_after(exit: Exit) {
         server.join(&account, &guild, guild.lobby).await;
         peer.publish().await;
     }
+    let mut without_module = Peer::new(&server, &stopped, guild.lobby).await;
+    server.join(&stopped, &guild, guild.lobby).await;
+    without_module.send(OP_WITHDRAW, json!({})).await;
     let four = expected(&[&first, &second, &carol, &dave]);
     settle(
         &server,
@@ -907,11 +938,25 @@ async fn agree_again_after(exit: Exit) {
     )
     .await;
     assert_ne!(secret(&c), known);
+    let last_exit = tokio::time::Instant::now();
     let s = server.send_away(exit, &carol, &guild, elsewhere, s).await;
     let honest = expected(&[&carol, &dave, &erin]);
     settle(&server, guild.lobby, &mut [&mut c, &mut d, &mut e], &honest).await;
+    println!(
+        "{exit:?}: agreed {} ms later",
+        last_exit.elapsed().as_millis()
+    );
     assert_ne!(secret(&c), known);
+    let frame = sealed_by(&c, 0, b"de nouveau");
+    for listener in [&d, &e] {
+        assert_eq!(
+            heard_with(&keys(listener), Some(&frame)).as_deref(),
+            Some(b"de nouveau".as_slice()),
+            "{exit:?}"
+        );
+    }
     for mut gone in [f, s].into_iter().flatten() {
+        assert_eq!(heard_with(&keys(&gone), Some(&frame)), None, "{exit:?}");
         assert_eq!((gone.epoch(), secret(&gone)), (before, known.clone()));
         gone.overhear(&c);
         assert!(gone.epoch() < c.epoch(), "{exit:?} {:?}", gone.epoch());
@@ -1167,7 +1212,7 @@ async fn a_seat_nobody_was_told_of_takes_no_part_in_the_agreement() {
         guild_id: guild.id,
         channel_id: guild.lobby,
     };
-    let claim = voice.claim(bob.id, target, false, session, None);
+    let claim = voice.claim(bob.id, target, false, session, None, false);
     let settled = voice.settle(claim, u64::MAX, &SeatRights::default(), VoiceMode::P2p);
     assert!(matches!(settled, Settled::Seated(_)));
     second.publish().await;
@@ -1255,7 +1300,7 @@ async fn mls_frames_are_checked_bounded_and_rate_limited() {
     )
     .await;
     assert_eq!(rejection(&mut m).await["reason"], "no_group");
-    for _ in 0..3 {
+    for _ in 3..rcord_server::gateway::voice_mls::KEY_PACKAGE_LIMIT {
         m.send(OP_KEY_PACKAGE, json!({ "key_package": "AAAA" }))
             .await;
         assert_eq!(rejection(&mut m).await["reason"], "invalid");
@@ -1519,10 +1564,11 @@ async fn bot_sessions_are_kept_out_of_voice_groups() {
     assert!(
         server
             .state
-            .throttle(
+            .rate_limiter
+            .take(
                 &format!("voice-mls-key-package:{bot_id}"),
-                rcord_server::gateway::voice_mls::KEY_PACKAGE_LIMIT,
-                rcord_server::gateway::voice_mls::KEY_PACKAGE_WINDOW,
+                f64::from(rcord_server::gateway::voice_mls::KEY_PACKAGE_LIMIT),
+                0.1,
             )
             .is_ok(),
         "the bot frames never reached the MLS handlers"
