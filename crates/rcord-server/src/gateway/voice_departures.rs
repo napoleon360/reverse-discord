@@ -15,10 +15,20 @@ const WAIT_LIMIT: Duration = Duration::from_secs(5);
 const TICK: Duration = Duration::from_secs(1);
 const TICKS_BEFORE_A_RETRY: u32 = 30;
 
-#[derive(Default)]
 pub struct DepartureBook {
+    opened_at: i64,
     turn: Mutex<()>,
     read: AtomicBool,
+}
+
+impl Default for DepartureBook {
+    fn default() -> Self {
+        Self {
+            opened_at: i64::try_from(AppState::now_secs()).unwrap_or_default(),
+            turn: Mutex::default(),
+            read: AtomicBool::new(false),
+        }
+    }
 }
 
 pub async fn recall(state: &AppState) -> anyhow::Result<()> {
@@ -32,8 +42,8 @@ pub async fn recall(state: &AppState) -> anyhow::Result<()> {
             return Ok(());
         }
         let stored = voice_departures::all(&state.db.pool).await?;
-        let now = i64::try_from(AppState::now_secs())?;
-        state.voice.recall_departures(&stored, now - KEPT_SECS);
+        let since = book.opened_at - KEPT_SECS;
+        state.voice.recall_departures(&stored, since);
         book.read.store(true, Ordering::Release);
         Ok(())
     };

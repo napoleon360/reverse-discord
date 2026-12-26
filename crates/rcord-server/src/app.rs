@@ -230,6 +230,7 @@ pub async fn wind_down(state: &AppState, supervisor: Option<crate::supervisor::S
     }
     state.reviews.stop(state).await;
     crate::activity_time::checkpoint(state).await;
+    state.voice.retry_departures();
     gateway::voice_departures::keep(state).await;
     crate::health::flush_server_errors(&state.db.pool).await;
 }

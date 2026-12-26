@@ -401,7 +401,7 @@ La migration `0022` (jalon J20) ajoute les fils de discussion, les événements 
 
 La migration `0049` (jalon J51d-1) ajoute la marque du compte officiel (`users.is_official`), les refus du bot officiel par serveur (`official_bot_optouts`), les fiches et boutons des messages privés de robots (`dm_message_app_data`) et le contexte des commandes (`application_commands.contexts`, `guild` pour toutes les commandes existantes). Rien ne change pour les comptes, les MP et les commandes existants. Au premier démarrage qui suit, `rcord-server` crée l’application « Nex » et l’ajoute à tous les serveurs (section 19) : si vous faisiez déjà tourner Nex à la main, lisez la section 19 **avant** la mise à jour.
 
-La migration `0070` ajoute une table vide, `voice_departures`, et ne change rien d’autre. Elle retient qui vient de quitter un salon vocal ou d’en être exclu, avec l’heure et rien de plus, pour qu’un appareil coupé à ce moment-là ne ramène pas la personne après un redémarrage du serveur. Chaque ligne est effacée dès que la personne revient d’un clic, sinon au bout de 5 minutes ; le serveur arrêté, elle attend le démarrage suivant.
+La migration `0070` ajoute une table vide, `voice_departures`, et ne change rien d’autre. Elle retient qui vient de quitter un salon vocal ou d’en être exclu, avec l’heure et rien de plus, pour qu’un appareil coupé à ce moment-là ne ramène pas la personne après un redémarrage du serveur. Chaque ligne est effacée dès que la personne revient d’un clic, sinon au bout de 5 minutes ; le serveur arrêté, elle attend le démarrage suivant. Une sauvegarde prise dans cet intervalle garde une copie de la ligne, comme du reste de la base.
 
 ## 14. Dépannage
 

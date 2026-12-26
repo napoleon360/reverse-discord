@@ -411,7 +411,7 @@ impl World {
         let any = dice.below(1_000);
         self.story.push(format!("{what} {who} {any}"));
         match what {
-            0..=11 if any % 4 == 0 || self.state.voice.get(person(who)).is_none() => {
+            0..=11 if any.is_multiple_of(4) || self.state.voice.get(person(who)).is_none() => {
                 let target = PLACES[[0, 0, 0, 0, 1, 2, 3, 3][any % 8]];
                 self.enters(who, any % DEVICES, target);
             }
@@ -430,7 +430,7 @@ impl World {
                 let due = self.due.swap_remove(any % self.due.len());
                 self.tells(due);
             }
-            42..=49 if any % 5 == 0 || self.clients[who].session.is_none() => {
+            42..=49 if any.is_multiple_of(5) || self.clients[who].session.is_none() => {
                 self.publishes(who);
             }
             50..=55 => reconcile(&self.state, Instant::now()),

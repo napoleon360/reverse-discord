@@ -1,6 +1,7 @@
 use super::*;
-use rcord_db::repos::channels;
+use rcord_db::repos::{channels, voice_departures};
 use rcord_proto::error::{VOICE_RIGHTS_UNREADABLE_CODE, VOICE_SEAT_ENDED_CODE};
+use rcord_server::app::wind_down;
 use rcord_server::gateway::presence;
 
 const OP_VOICE_STATE: u64 = 4;
@@ -287,6 +288,41 @@ async fn an_unreadable_table_of_departures_stops_returns_but_neither_clicks_nor_
         .is_kept_out(&scene.guest, scene.room, "disconnected meanwhile")
         .await;
     scene.api.join(&scene.guest, scene.room).await;
+}
+
+#[tokio::test]
+async fn a_departure_read_late_is_as_old_as_it_was_when_the_server_started() {
+    let scene = Scene::with_relay(false).await;
+    let ago = |secs: i64| i64::try_from(now_secs()).expect("a date") - secs;
+    let departures = [
+        (scene.guest.id, Some(ago(299))),
+        (scene.owner.id, Some(ago(400))),
+    ];
+    voice_departures::store(&scene.state.db.pool, &departures)
+        .await
+        .expect("two departures");
+    tokio::time::sleep(READING * 6).await;
+    let room = scene.room;
+    scene
+        .is_kept_out(&scene.guest, room, "less than five minutes at the start")
+        .await;
+    scene
+        .comes_back(&scene.owner, room, room, "older than that at the start")
+        .await;
+}
+
+#[tokio::test]
+async fn a_departure_the_database_refused_is_written_when_the_server_stops() {
+    let scene = Scene::with_relay(false).await;
+    scene.api.join(&scene.guest, scene.room).await;
+    scene.hide("voice_departures").await;
+    scene.disconnects(&scene.guest).await;
+    scene.show("voice_departures").await;
+    wind_down(&scene.state, None).await;
+    let written = voice_departures::all(&scene.state.db.pool)
+        .await
+        .expect("the departures");
+    assert!(written.iter().any(|(gone, _)| *gone == scene.guest.id));
 }
 
 async fn told(gateway: &mut Gateway, patience: Duration) -> Option<Snowflake> {
