@@ -76,9 +76,6 @@
 
   const loadModals = () => import("./components/AppModals.svelte");
   const loadShortcuts = () => import("./components/Shortcuts.svelte");
-  const loadAccount = () => import("./components/AccountSettings.svelte");
-  const loadGuildSettings = () => import("./components/GuildSettings.svelte");
-  const loadPermissions = () => import("./components/ChannelPermissions.svelte");
   const loadAdmin = () => import("./components/AdminPanel.svelte");
   const loadHome = () => import("./components/DmView.svelte");
   const loadCallBanner = () => import("./components/CallBanner.svelte");
@@ -247,11 +244,8 @@
     const admin = warmAdmin;
     const timer = setTimeout(() => {
       const pending: Promise<unknown>[] = [
-        loadModals(),
+        loadModals().then((modals) => modals.warmScreens()),
         loadShortcuts(),
-        loadAccount(),
-        loadGuildSettings(),
-        loadPermissions(),
         loadHome(),
       ];
       if (admin) {

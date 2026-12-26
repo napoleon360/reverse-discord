@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { display, setDisplay } from "../../lib/displayPrefs";
+  import { display } from "../../lib/displayPrefs";
+  import { setDisplay } from "../../lib/displayPrefsEdit";
   import { DESKTOP } from "../../lib/platform";
   import { LEGACY_CAPTURE_KEY, readLegacyCapture } from "../../lib/screenPicker";
   import { restartInSafeMode } from "../../lib/safeMode";

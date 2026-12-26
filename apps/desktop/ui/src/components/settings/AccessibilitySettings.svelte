@@ -6,9 +6,8 @@
     TTS_RATE_MAX,
     TTS_RATE_MIN,
     display,
-    effectiveFontPx,
-    setDisplay,
   } from "../../lib/displayPrefs";
+  import { effectiveFontPx, setDisplay } from "../../lib/displayPrefsEdit";
   import type { TtsMode } from "../../lib/displayPrefs";
   import RcordSelect from "../RcordSelect.svelte";
   import RcordSlider from "../RcordSlider.svelte";

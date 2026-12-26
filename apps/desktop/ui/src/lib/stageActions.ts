@@ -1,6 +1,7 @@
 import { get, writable } from "svelte/store";
 import type { Id, VideoSource } from "./api";
-import { app, focusStream, joinDmCall, selectDm, selectGuild, watchStream } from "./store";
+import { app, selectDm, selectGuild } from "./store";
+import { focusStream, joinDmCall, watchStream } from "./voiceSession";
 import type { VoiceState } from "./store";
 import { expandStage, onStage, stageFocus, stageOpen, stageSpot, stageView, toggleStage, voiceJoining } from "./voiceDock";
 import type { JoinOutcome, StageLayout } from "./voiceDock";

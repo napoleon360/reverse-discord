@@ -4,7 +4,7 @@ import { get } from "svelte/store";
 import { captures, connections, decide, dispatch, enter, hold, openVoiceRig, published, reconnect, requests, server, sounds, turns } from "./support/voiceRig.ts";
 import type { Step } from "./support/voiceRig.ts";
 
-const { store, late, shared } = await openVoiceRig();
+const { store, late, shared, session } = await openVoiceRig();
 const { app } = store;
 const { toasts } = await import("../src/lib/panels.ts");
 
@@ -19,7 +19,7 @@ const SHARE_STEPS: Step[] = ["capture", "agreement", "request", "publication", "
 const WAYS: [string, Step[], () => Promise<boolean>][] = [
   ["browser", SHARE_STEPS, () => late.startScreenShare("720p30" as never, { audio: true })],
   ["native", SHARE_STEPS, () => late.startNativeScreenShare(CHOICE, { kind: "window", id: "1" } as never)],
-  ["camera", ["capture", "request", "publication"], () => store.startCamera()],
+  ["camera", ["capture", "request", "publication"], () => session.startCamera()],
 ];
 
 const rights = (status: string): void => dispatch("VOICE_RIGHTS_UPDATE", { channel_id: HERE, status, lost: ["connect"] });
@@ -48,8 +48,8 @@ function shows(): boolean {
 }
 
 async function clear(): Promise<void> {
-  await store.endScreenShare(false);
-  await store.endCamera(false);
+  await session.endScreenShare(false);
+  await session.endCamera(false);
   shared.disconnectVoice();
   await turns();
   captures.length = 0;
@@ -169,13 +169,13 @@ test("a camera asked twice opens once", async () => {
   await clear();
   await enter(store, HERE);
   const point = hold("capture");
-  const first = store.startCamera();
+  const first = session.startCamera();
   await point.reached;
-  const second = store.startCamera();
+  const second = session.startCamera();
   point.release();
   assert.deepEqual(await Promise.all([first, second]), [true, true]);
   assert.equal(captures.length, 1);
-  await store.endCamera(true);
+  await session.endCamera(true);
   assert.equal(captures[0]?.live(), false);
   await clear();
 });
@@ -425,7 +425,7 @@ async function callFrom(...others: string[]): Promise<void> {
   await clear();
   await enter(store, HERE);
   app.update((state) => ({ ...state, dms: [{ id: DIRECT, is_group: true, recipients: [] }] }) as unknown as typeof state);
-  assert.equal(await store.joinDmCall(DIRECT, false), true);
+  assert.equal(await session.joinDmCall(DIRECT, false), true);
   for (const userId of others) {
     inCall(userId, DIRECT);
   }

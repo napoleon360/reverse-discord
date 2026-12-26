@@ -15,8 +15,10 @@ import { USE_SOUNDBOARD, grants } from "./permissions";
 import { compactCode } from "./format";
 import type { AudioPrefsPatch } from "./audioPrefs";
 import { AUDIO_PREFS_KEY, gainOf, patchAudioPrefs, sameProcessing } from "./audioPrefs";
-import { activityTimer, alertWatcher, app, applyAccount, applyLocalAudio, beginBroadcast, channelGuild, dropMessage, endScreenShare, entries, explain, flushActivities, forgetGuild, guildPermissions, nativeShare, notificationTarget, nowSeconds, previewStop, profileOrigin, pushToTalk, recall, redeemInvite, remember, remembersShareChoice, reportOwnSpeech, rtc, run, screenCapture, SESSION_EXPIRED, sessionExpired, setActivityTimer, setAlertWatcher, setNativeShare, setPreviewStop, setScreenCapture, setSharedActivities, setSpeakingMonitor, setVolumesDirty, setWhisperWanted, sharedActivities, shareFailures, showBadge, speakingMonitor, speechThreshold, stopSpeakingMonitor, updateSettings, voiceConnection, voiceEpoch, voiceInput, voiceTarget, VOLUMES_OWNER_KEY, volumesDirty, whisperWanted } from "./store";
-import type { AppState, Attempt, InviteOptions, ScreenShareOptions, SoundChoice } from "./store";
+import { activityTimer, alertWatcher, app, applyAccount, applyLocalAudio, channelGuild, dropMessage, entries, explain, flushActivities, forgetGuild, guildPermissions, nativeShare, notificationTarget, nowSeconds, previewStop, profileOrigin, pushToTalk, recall, redeemInvite, remember, reportOwnSpeech, rtc, run, screenCapture, SESSION_EXPIRED, sessionExpired, setActivityTimer, setAlertWatcher, setNativeShare, setPreviewStop, setScreenCapture, setSharedActivities, setSpeakingMonitor, setVolumesDirty, setWhisperWanted, sharedActivities, showBadge, speakingMonitor, stopSpeakingMonitor, updateSettings, voiceConnection, voiceEpoch, voiceInput, voiceTarget, VOLUMES_OWNER_KEY, volumesDirty, whisperWanted } from "./store";
+import { beginBroadcast, endScreenShare, remembersShareChoice, shareFailures, speechThreshold } from "./voiceSession";
+import type { AppState, Attempt, InviteOptions, SoundChoice } from "./store";
+import type { ScreenShareOptions } from "./voiceSession";
 
 export const ADDING_KEY = "rcord.addingAccount";
 

@@ -99,10 +99,10 @@ test("a failure goes to the open picker only, and to the banner when no picker i
   assert.equal(route.holding(), false);
 });
 
-test("the store writes app.error only when no picker holds the failure, and the picker reads its own copy", () => {
-  const store = source("../src/lib/store.ts");
-  assert.match(store, /if \(shareFailures\.route\(\{ text, kind: shareFailureKind \}\) === "picker"\) \{\n    return;\n  \}/);
-  assert.match(store, /noteBroadcastError\("Rejoignez un salon vocal avant de diffuser"\)/);
+test("the voice session writes app.error only when no picker holds the failure, and the picker reads its own copy", () => {
+  const session = source("../src/lib/voiceSession.ts");
+  assert.match(session, /if \(shareFailures\.route\(\{ text, kind: shareFailureKind \}\) === "picker"\) \{\n    return;\n  \}/);
+  assert.match(session, /noteBroadcastError\("Rejoignez un salon vocal avant de diffuser"\)/);
   const modal = source("../src/components/ScreenPickerModal.svelte");
   assert.match(modal, /const release = holdShareFailures\(\);/);
   assert.match(modal, /const held = takeShareFailure\(\);/);

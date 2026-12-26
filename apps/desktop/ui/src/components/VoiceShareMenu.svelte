@@ -4,7 +4,8 @@
   import type { NativeShareStats } from "../lib/desktopCapture";
   import { screenPicker } from "../lib/panels";
   import { DESKTOP } from "../lib/platform";
-  import { app, endScreenShare, nativeShare } from "../lib/store";
+  import { app, nativeShare } from "../lib/store";
+  import { endScreenShare } from "../lib/voiceSession";
   import { broadcastStats, nativeCaptureStats } from "../lib/voiceActions";
   import { changeShareProfile } from "../lib/sharedActions";
   import { relayedBroadcast } from "../lib/stageActions";

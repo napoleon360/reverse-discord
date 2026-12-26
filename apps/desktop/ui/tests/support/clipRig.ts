@@ -22,7 +22,7 @@ const WEBRTC = script(
 
 const CAPTURE = script("export const startNativeShare = (choice, source, onended) => globalThis.rcordRig.capture(choice, source, onended); export const audioIssueText = String;");
 
-const STORE = (real: string): string =>
+const SESSION = (real: string): string =>
   script(
     `export * from ${JSON.stringify(real)}; export const beginBroadcast = async (source, capture, profile, adopt) => { const stream = await globalThis.rcordRig.broadcast(source, capture); if (stream !== null) { adopt(stream); } return stream !== null; };`,
   );
@@ -309,6 +309,7 @@ export async function openRig(): Promise<{
   toasts: typeof import("../../src/lib/panels.ts");
   late: typeof import("../../src/lib/lateActions.ts");
   addons: typeof import("../../src/lib/voiceAddons.ts");
+  session: typeof import("../../src/lib/voiceSession.ts");
 }> {
   Object.assign(globalThis, { rcordRig: rig });
   const doubles: [string, string, string][] = [
@@ -316,7 +317,7 @@ export async function openRig(): Promise<{
     ["./webrtc", "/voiceAddons.ts", WEBRTC],
     ["./webrtc", "/replayControl.ts", WEBRTC],
     ["./desktopCapture", "/lateActions.ts", CAPTURE],
-    ["./store", "/lateActions.ts", STORE(new URL("../../src/lib/store.ts", import.meta.url).href)],
+    ["./voiceSession", "/lateActions.ts", SESSION(new URL("../../src/lib/voiceSession.ts", import.meta.url).href)],
   ];
   registerHooks({
     resolve(specifier, context, next) {
@@ -354,7 +355,7 @@ export async function openRig(): Promise<{
     const answer = answers.shift() ?? { status: 200 };
     return Promise.resolve(new Response("{}", { status: answer.status, headers: { "content-type": "application/json" } }));
   });
-  const [control, store, prefs, state, toasts, late, addons] = await Promise.all([
+  const [control, store, prefs, state, toasts, late, addons, session] = await Promise.all([
     import("../../src/lib/clips/control.ts"),
     import("../../src/lib/store.ts"),
     import("../../src/lib/activityPrefs.ts"),
@@ -362,6 +363,7 @@ export async function openRig(): Promise<{
     import("../../src/lib/panels.ts"),
     import("../../src/lib/lateActions.ts"),
     import("../../src/lib/voiceAddons.ts"),
+    import("../../src/lib/voiceSession.ts"),
   ]);
   const answerAgreements = (nonce: string): void => {
     const { voice, voiceStates } = get(store.app);
@@ -380,7 +382,7 @@ export async function openRig(): Promise<{
       });
     }
   };
-  return { control, store, prefs, state, toasts, late, addons };
+  return { control, store, prefs, state, toasts, late, addons, session };
 }
 
 export type { AppState, Room };

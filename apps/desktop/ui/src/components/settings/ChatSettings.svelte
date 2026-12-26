@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { display, setDisplay } from "../../lib/displayPrefs";
+  import { display } from "../../lib/displayPrefs";
+  import { setDisplay } from "../../lib/displayPrefsEdit";
   import type { ChatDensity, ClockFormat, SpoilerMode, TimestampMode } from "../../lib/displayPrefs";
   import { formatTime } from "../../lib/format";
   import { app, updateSettings } from "../../lib/store";

@@ -2,7 +2,8 @@
   import type { Id } from "../lib/api";
   import { streamTitle } from "../lib/cinema";
   import { displayName } from "../lib/format";
-  import { app, findUser, stopWatching, streamKey } from "../lib/store";
+  import { app, findUser, streamKey } from "../lib/store";
+  import { stopWatching } from "../lib/voiceSession";
   import { enableStreamSound, setStreamVolumeOf } from "../lib/voiceActions";
   import { mainKey, toggledVolume } from "../lib/stageGrid";
   import { expandStage } from "../lib/voiceDock";

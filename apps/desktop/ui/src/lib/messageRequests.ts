@@ -2,9 +2,18 @@ import { get } from "svelte/store";
 import { idSegment, isId, listDmMessages, listDms, request } from "./api";
 import type { DmChannel, DmMessage, Id, MessageRequest } from "./api";
 import { compareIds } from "./format";
-import { app, loadReadStates, run, selectDm } from "./store";
+import { app, ignores, loadReadStates, run, selectDm } from "./store";
+import type { AppState } from "./store";
 
 const PREVIEW_PAGE = 50;
+
+export function openRequests(state: AppState): MessageRequest[] {
+  return state.messageRequests.filter(
+    ({ sender }) =>
+      !ignores(state, sender.id) &&
+      !state.relationships.some((entry) => entry.user.id === sender.id && entry.kind === "blocked"),
+  );
+}
 
 function path(dmId: Id): string {
   return `/users/@me/message-requests/${idSegment(dmId)}`;

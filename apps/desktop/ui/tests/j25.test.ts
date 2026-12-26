@@ -39,10 +39,7 @@ import {
 } from "../src/lib/streamerMode.ts";
 import {
   DEFAULT_DISPLAY,
-  developerIdentifier,
-  effectiveFontPx,
   normalizeDisplay,
-  patchDisplay,
   readDisplay,
   rootAttributes,
 } from "../src/lib/displayPrefs.ts";
@@ -61,6 +58,7 @@ import { GAMES_MAX, addGame, normalizeActivity, removeGame } from "../src/lib/ac
 import { sharedModule } from "./support/render.ts";
 
 const { ICONS } = await sharedModule<typeof import("../src/lib/icons.ts")>("lib/icons");
+const { developerIdentifier, effectiveFontPx, patchDisplay } = await sharedModule<typeof import("../src/lib/displayPrefsEdit.ts")>("lib/displayPrefsEdit");
 const { comboFromEvent } = await sharedModule<typeof import("../src/lib/keyCombos.ts")>("lib/keyCombos");
 const { matchesCombo } = await sharedModule<typeof import("../src/lib/comboMatch.ts")>("lib/comboMatch");
 

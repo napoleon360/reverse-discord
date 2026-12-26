@@ -5,10 +5,10 @@
   import type { DmMessage, Id, MessageRequest, User } from "../lib/api";
   import { accentColor, avatarPicture, displayName, initials } from "../lib/format";
   import { plainExcerpt } from "../lib/markdown";
-  import { acceptRequest, dismissRequest, previewRequest, refreshRequests } from "../lib/messageRequests";
+  import { acceptRequest, dismissRequest, openRequests, previewRequest, refreshRequests } from "../lib/messageRequests";
   import { openFullProfile } from "../lib/profileModal";
   import { blockFriend } from "../lib/sharedActions";
-  import { app, mentionContext, openRequests } from "../lib/store";
+  import { app, mentionContext } from "../lib/store";
   import { pushToast } from "../lib/toasts";
   import Icon from "./Icon.svelte";
   import RequestsOffer from "./RequestsOffer.svelte";

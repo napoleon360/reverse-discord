@@ -7,7 +7,8 @@
   import { officialBot, officialOnline } from "../lib/officialBot";
   import { openFullProfile } from "../lib/profileModal";
   import { presenceLine } from "../lib/richPresence";
-  import { app, isCloseFriend, openRequests, scopeMuted, selectDm, showFriends } from "../lib/store";
+  import { openRequests } from "../lib/messageRequests";
+  import { app, isCloseFriend, scopeMuted, selectDm, showFriends } from "../lib/store";
   import { acceptFriendRequest, blockFriend, openDirectMessage, removeFriend, showSaved, toggleCloseFriend } from "../lib/sharedActions";
   import { createGroupDm, dmUnreadCount, sendFriendRequest } from "../lib/dmActions";
   import { inactiveGroupsOpen } from "../lib/panels";

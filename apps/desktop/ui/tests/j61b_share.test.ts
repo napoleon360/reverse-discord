@@ -4,7 +4,7 @@ import { get } from "svelte/store";
 import { answers, openRig, pass, presence, rig, room, sent, settle, stream } from "./support/clipRig.ts";
 import type { AppState, Room } from "./support/clipRig.ts";
 
-const { store, prefs, late, addons } = await openRig();
+const { store, prefs, late, addons, session } = await openRig();
 const { app } = store;
 
 const ALICE = "1";
@@ -113,7 +113,7 @@ test("going from a window apart to a source that is not publishes nothing before
     const during = await begin(kind, isolated);
     assert.deepEqual([during.steps, await during.done], [[], true], "a running share never changes its source");
     answers.push({ status: 500 });
-    await store.endScreenShare(true);
+    await session.endScreenShare(true);
     assert.equal(get(app).voiceStates[ALICE]?.allowClips, true, "the end of the share did not reach the server");
     const next = await begin(kind, isolated);
     await pass(1_000);
@@ -125,7 +125,7 @@ test("going from a window apart to a source that is not publishes nothing before
     assert.equal(await next.done, true);
     await pass(3_000);
     assert.equal(consents().at(-1), false);
-    await store.endScreenShare(true);
+    await session.endScreenShare(true);
     seat(ALICE, { streaming: false });
     await pass(1_000);
   }
@@ -133,7 +133,7 @@ test("going from a window apart to a source that is not publishes nothing before
 
 test("a whole screen does not start while the agreement of the former share cannot be withdrawn", async () => {
   await shareApart();
-  await store.endScreenShare(true);
+  await session.endScreenShare(true);
   answers.length = 0;
   answers.push(...Array.from({ length: 40 }, () => ({ status: 503 })));
   const next = await begin("screen", false);
@@ -147,7 +147,7 @@ test("a whole screen does not start while the agreement of the former share cann
 
 test("a fallback capture is stopped when the agreement of the former share cannot be withdrawn", async () => {
   await shareApart();
-  await store.endScreenShare(true);
+  await session.endScreenShare(true);
   answers.length = 0;
   answers.push(...Array.from({ length: 40 }, () => ({ status: 503 })));
   const next = await begin("webview", false);
@@ -165,17 +165,17 @@ test("only a plain yes from the desktop application makes a source apart", async
 
 test("another window apart starts without waiting", async () => {
   await shareApart();
-  await store.endScreenShare(true);
+  await session.endScreenShare(true);
   const next = await begin("window", true);
   assert.deepEqual(next.steps, ["captured", "published"]);
   assert.equal(await next.done, true);
-  await store.endScreenShare(true);
+  await session.endScreenShare(true);
 });
 
 test("two shares never start together, whichever comes first", async () => {
   await shareApart();
   answers.push({ status: 500 });
-  await store.endScreenShare(true);
+  await session.endScreenShare(true);
   const waiting = await begin("screen", false);
   const meanwhile = await begin("window", true);
   assert.deepEqual(meanwhile.steps, [], "nothing is captured while the first one waits for its withdrawal");
@@ -185,7 +185,7 @@ test("two shares never start together, whichever comes first", async () => {
   await pass(200);
   assert.deepEqual(waiting.steps, ["captured", "published"]);
   assert.equal(await waiting.done, true);
-  await store.endScreenShare(true);
+  await session.endScreenShare(true);
   seat(ALICE, { streaming: false });
   await pass(1_000);
 
@@ -205,14 +205,14 @@ test("two shares never start together, whichever comes first", async () => {
   publish();
   assert.equal(await slow, true);
   assert.equal(get(app).localVideo.screen, apart);
-  await store.endScreenShare(true);
+  await session.endScreenShare(true);
   const after = await begin("screen", false);
   await pass(1_000);
   assert.equal(after.steps[0], "captured", "a finished start leaves the place");
   seat(ALICE, { allowClips: false });
   await pass(200);
   assert.equal(await after.done, true);
-  await store.endScreenShare(true);
+  await session.endScreenShare(true);
 });
 
 type Offered = { surface?: string; restricted?: boolean; sound?: boolean; knows?: boolean };

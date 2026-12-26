@@ -170,7 +170,6 @@ import {
   MODERATION_PERMISSIONS,
   MOVE_MEMBERS,
   MUTE_MEMBERS,
-  STREAM,
   grants,
   grantsAny,
   roleColor,
@@ -183,7 +182,6 @@ import type {
   PeerStatus,
   ShareProfile,
   SpeakingMonitor,
-  TransportReport,
   VideoStats,
   VoiceConnection,
   VoiceMode,
@@ -194,12 +192,8 @@ import type {
 import type { RelaySession } from "./relay/session";
 import type { NativeShare, NativeShareStats } from "./desktopCapture";
 import { SHARE_PROFILES, assembleShareProfile, pickerDefaults } from "./shareProfile";
-import { ShareFailureRoute } from "./shareFailures";
-import type { ShareSurface } from "./shareAudio";
-import { holdDecision, STREAM_HOLD_MS } from "./streamHold";
-import { RETURN_HOLD_MS, returnsLater, voiceReturnDelay } from "./voiceReturn";
+import { returnsLater, voiceReturnDelay } from "./voiceReturn";
 import type { VoiceNotice } from "./voiceReturn";
-import { evictedForWatch } from "./stageGrid";
 import { changedVolumeUsers, readUserVolumes, sameVolumes, volumesAtReady } from "./volumeSync";
 import { setStreamerPrefs, setStreamerSignal, streamer, streamerPrefs, streamerQuiet } from "./streamerMode";
 import { display } from "./displayPrefs";
@@ -316,7 +310,9 @@ export type LocalSets = Record<LocalSet, Id[]>;
 
 type RelayModule = typeof import("./relay/session");
 
-type RtcModule = typeof import("./webrtc");
+export type RtcModule = typeof import("./webrtc");
+
+type VoiceKit = typeof import("./voiceSession");
 
 export type SearchState = {
   open: boolean;
@@ -426,7 +422,7 @@ export type ReportQueue = {
 
 export type Attempt<T> = { ok: true; value: T } | { ok: false; error: string };
 
-type VoiceFlags = { muted: boolean; deafened: boolean; restoring?: boolean };
+export type VoiceFlags = { muted: boolean; deafened: boolean; restoring?: boolean };
 
 export type RolePreviewState = {
   guildId: Id;
@@ -720,8 +716,6 @@ export const VOLUMES_OWNER_KEY = "rcord.userVolumes.owner";
 export const STREAM_VOLUME_MAX = 100;
 export const AUDIO_INPUT_KEY = "rcord.audioInput";
 export const AUDIO_OUTPUT_KEY = "rcord.audioOutput";
-const QUALITY_POLL_MS = 2_000;
-const VOICE_RECOVERY_LIMIT = 3;
 const RELAY_LOAD_TIMEOUT_MS = 4_000;
 const PRESENCE_VALUES: readonly string[] = ["online", "idle", "dnd", "offline"];
 const RELATIONSHIP_KINDS: readonly string[] = ["pending_out", "pending_in", "friend", "blocked"];
@@ -914,14 +908,6 @@ export function ignores(state: AppState, userId: Id): boolean {
   return state.ignoredUsers.includes(userId);
 }
 
-export function openRequests(state: AppState): api.MessageRequest[] {
-  return state.messageRequests.filter(
-    ({ sender }) =>
-      !ignores(state, sender.id) &&
-      !state.relationships.some((entry) => entry.user.id === sender.id && entry.kind === "blocked"),
-  );
-}
-
 function recallVolumes(key: string = VOLUMES_KEY, ceiling: number = VOLUME_PERCENT_MAX): Record<Id, number> {
   const stored = recall(key);
   if (stored === null) {
@@ -1064,8 +1050,7 @@ export const app = writable<AppState>(initialState());
 const READY_QUIET_MS = 1500;
 let soundsQuietUntil = 0;
 let quietTimer: ReturnType<typeof setTimeout> | null = null;
-const MOVED_JOIN_MS = 10_000;
-let movedAt = 0;
+export let movedAt = 0;
 type LoopId = "call.outgoing" | "call.incoming";
 const loopsOn: Record<LoopId, boolean> = { "call.outgoing": false, "call.incoming": false };
 function soundsSettled(): boolean {
@@ -1166,6 +1151,8 @@ export let gateway: GatewayConnection | null = null;
 export let voiceConnection: VoiceConnection | null = null;
 export let rtc: RtcModule | null = null;
 let rtcLoading: Promise<RtcModule> | null = null;
+let voiceKit: VoiceKit | null = null;
+let voiceKitLoading: Promise<VoiceKit> | null = null;
 let priorityModule: Promise<typeof import("./voicePriority")> | null = null;
 
 function syncDucking(state: AppState): void {
@@ -1184,20 +1171,28 @@ app.subscribe(syncDucking);
 
 let voiceRelay: { channelId: Id; session: RelaySession } | null = null;
 let relayModule: Promise<RelayModule | null> | null = null;
-type Seat = { guildId: Id | null; channelId: Id };
+export type Seat = { guildId: Id | null; channelId: Id };
 export let voiceTarget: Seat | null = null;
-let seatTrail: (Seat | null)[] | null = null;
+export let seatTrail: (Seat | null)[] | null = null;
 export let voiceEpoch = 0;
 let voiceStale = false;
 let voiceReturn: ReturnType<typeof setTimeout> | null = null;
-let comingBack = false;
-let pendingSignals: Array<[Id, VoiceSignal, Id]> | null = null;
+export let comingBack = false;
+type QueuedSignal = [Id, VoiceSignal, Id];
+let pendingSignals: QueuedSignal[] | null = null;
+export function takeSignals(): QueuedSignal[] {
+  const queued = pendingSignals ?? [];
+  pendingSignals = null;
+  return queued;
+}
+export function adoptConnection(connection: VoiceConnection): void {
+  seatTrail = null;
+  voiceConnection = connection;
+}
 export let speakingMonitor: SpeakingMonitor | null = null;
 export function setSpeakingMonitor(next: SpeakingMonitor | null): void {
   speakingMonitor = next;
 }
-let qualityTimer: ReturnType<typeof setInterval> | null = null;
-let voiceRecoveries = 0;
 export let screenCapture: MediaStream | null = null;
 export function setScreenCapture(next: MediaStream | null): void {
   screenCapture = next;
@@ -1206,16 +1201,19 @@ export let nativeShare: NativeShare | null = null;
 export function setNativeShare(next: NativeShare | null): void {
   nativeShare = next;
 }
-const streamHolds = new Map<string, { since: number; limit: number; timer: ReturnType<typeof setTimeout> }>();
 const badgeTimers = new Map<Id, ReturnType<typeof setTimeout>>();
-let cameraCapture: MediaStream | null = null;
-let cameraStart: Promise<boolean> | null = null;
-const opening = new Set<MediaStream>();
+export let cameraCapture: MediaStream | null = null;
+export function setCameraCapture(next: MediaStream | null): void {
+  cameraCapture = next;
+}
 export let previewStop: (() => void) | null = null;
 export function setPreviewStop(next: (() => void) | null): void {
   previewStop = next;
 }
 let rejoining = false;
+export function endRejoin(): void {
+  rejoining = false;
+}
 export let whisperWanted: Id[] | null = null;
 export function setWhisperWanted(next: Id[] | null): void {
   whisperWanted = next;
@@ -1678,21 +1676,14 @@ export function stopSpeakingMonitor(): void {
   }
 }
 
-function stopQualityPolling(): void {
-  if (qualityTimer !== null) {
-    clearInterval(qualityTimer);
-    qualityTimer = null;
-  }
-}
-
 function closeVoice(): void {
   stopSpeakingMonitor();
-  stopQualityPolling();
+  voiceKit?.stopQualityPolling();
   if (voiceConnection) {
     rtc?.leaveVoice(voiceConnection);
     voiceConnection = null;
   }
-  opening.forEach((stream) => rtc?.stopStream(stream));
+  voiceKit?.stopOpening();
 }
 
 export function loadRtc(): Promise<RtcModule> {
@@ -1708,6 +1699,20 @@ export function loadRtc(): Promise<RtcModule> {
     },
   );
   return rtcLoading;
+}
+
+function loadVoiceKit(): Promise<VoiceKit> {
+  voiceKitLoading ??= import("./voiceSession").then(
+    (module) => {
+      voiceKit = module;
+      return module;
+    },
+    (failure: unknown) => {
+      voiceKitLoading = null;
+      throw failure;
+    },
+  );
+  return voiceKitLoading;
 }
 
 function closeRelay(): void {
@@ -1766,7 +1771,7 @@ export function resetVoice(): void {
   screenCapture = null;
   cameraCapture = null;
   rejoining = false;
-  releaseHolds();
+  voiceKit?.releaseHolds();
   app.update((state) => ({
     ...state,
     screenSharing: false,
@@ -1779,13 +1784,6 @@ export function resetVoice(): void {
     focusedStream: null,
     whisper: NO_WHISPER,
   }));
-}
-
-function releaseHolds(): void {
-  for (const hold of streamHolds.values()) {
-    clearTimeout(hold.timer);
-  }
-  streamHolds.clear();
 }
 
 export function entries(value: unknown): unknown[] {
@@ -2965,22 +2963,6 @@ export function claimAck(kind: ConversationKind, conversationId: Id, mark: ReadM
   return true;
 }
 
-function setPeerStatus(userId: Id, status: PeerStatus | null): void {
-  app.update((state) => {
-    const peers = { ...state.voice.peers };
-    if (status === null) {
-      delete peers[userId];
-    } else {
-      peers[userId] = status;
-    }
-    return { ...state, voice: { ...state.voice, peers } };
-  });
-}
-
-function sendSignal(userId: Id, signal: VoiceSignal): void {
-  gateway?.sendVoiceSignal(userId, signal);
-}
-
 export function voiceInput(state: AppState): InputMode {
   return inputMode(state.audio, state.settings.ui);
 }
@@ -3021,19 +3003,12 @@ export function applyLocalAudio(): void {
   }
 }
 
-function activationOf(state: AppState): VoiceActivation {
+export function activationOf(state: AppState): VoiceActivation {
   const mode = voiceInput(state);
   return { enabled: mode.gate, threshold: mode.threshold, automatic: mode.auto };
 }
 
-function setSending(epoch: number, sending: boolean): void {
-  if (epoch !== voiceEpoch || get(app).voice.sending === sending) {
-    return;
-  }
-  app.update((state) => ({ ...state, voice: { ...state.voice, sending } }));
-}
-
-function syncVoiceFlags(): void {
+export function syncVoiceFlags(): void {
   const { voice, screenSharing, cameraOn } = get(app);
   if (voice.connected && voice.channelId !== null) {
     gateway?.sendVoiceState(voice.guildId, voice.channelId, {
@@ -3069,14 +3044,6 @@ export function reportOwnSpeech(speaking: boolean): void {
   const audible = speaking && voice.connected && transmitting(state);
   setSpeaking(user.id, audible);
   gateway?.sendSpeaking(audible);
-}
-
-export function speechThreshold(): number {
-  const state = get(app);
-  const mode = voiceInput(state);
-  const wanted =
-    voiceConnection !== null && rtc !== null && mode.gate ? rtc.voiceSensitivity(voiceConnection) : mode.threshold;
-  return wanted / Math.max(gainOf(state.audio.inputVolume), 0.05);
 }
 
 function setPushToTalkHeld(held: boolean): void {
@@ -3542,7 +3509,7 @@ function applyVoiceState(payload: Record<string, unknown>): void {
     return { ...state, voiceStates, speaking };
   });
   const { user } = get(app);
-  pruneWatching(userId, presence);
+  voiceKit?.pruneWatching(userId, presence);
   const revoked =
     userId === user?.id &&
     !rejoining &&
@@ -3552,10 +3519,10 @@ function applyVoiceState(payload: Record<string, unknown>): void {
   if (revoked) {
     const { screenSharing, cameraOn } = get(app);
     if (screenSharing && previous.streaming && !presence.streaming) {
-      void endScreenShare(false);
+      void voiceKit?.endScreenShare(false);
     }
     if (cameraOn && previous.video && !presence.video) {
-      void endCamera(false);
+      void voiceKit?.endCamera(false);
     }
   }
   if (userId === user?.id && get(app).voice.suspended === true) {
@@ -3624,31 +3591,16 @@ function applyVoiceState(payload: Record<string, unknown>): void {
   }
 }
 
-function loseSeat(): void {
+export function loseSeat(): void {
   resetVoice();
   app.update((state) => ({ ...state, voice: idleVoice() }));
   playFx("voice.disconnected");
 }
 
-function followSeat({ guildId, channelId }: Seat): void {
+export function followSeat({ guildId, channelId }: Seat): void {
   movedAt = Date.now();
   playFx("voice.moved");
   void run(() => reenterVoice(guildId, channelId));
-}
-
-function seatChanged(channelId: Id): boolean {
-  const trail = seatTrail ?? [];
-  const taken = trail.findIndex((seat) => seat?.channelId === channelId);
-  const since = taken < 0 ? [] : trail.slice(taken);
-  const last = since.at(-1);
-  if (since.includes(null)) {
-    loseSeat();
-  } else if (last && last.channelId !== channelId) {
-    followSeat(last);
-  } else {
-    return false;
-  }
-  return true;
 }
 
 function spawnedFor(channelId: Id, requested: Id): boolean {
@@ -3674,61 +3626,7 @@ function applyVoiceMode(payload: Record<string, unknown>): void {
   void run(() => reenterVoice(target.guildId, target.channelId));
 }
 
-function setLinkStatus(epoch: number, status: PeerStatus): void {
-  if (epoch !== voiceEpoch) {
-    return;
-  }
-  if (status === "connected") {
-    voiceRecoveries = 0;
-  }
-  app.update((state) => ({ ...state, voice: { ...state.voice, link: status } }));
-}
-
-function setTransport(epoch: number, report: TransportReport): void {
-  if (epoch !== voiceEpoch) {
-    return;
-  }
-  app.update((state) => ({ ...state, voice: { ...state.voice, ...report } }));
-  const connection = voiceConnection;
-  const media = rtc;
-  if (connection === null || media === null) {
-    return;
-  }
-  const { watching } = get(app);
-  const routed = watching.map((entry) => {
-    const stream = media.watchedStream(connection, entry.userId, entry.source);
-    return stream === entry.stream ? entry : { ...entry, stream };
-  });
-  if (routed.some((entry, index) => entry !== watching[index])) {
-    app.update((state) => ({ ...state, watching: routed }));
-  }
-}
-
-function recoverVoice(epoch: number, failure: unknown): void {
-  const target = voiceTarget;
-  if (epoch !== voiceEpoch || target === null || seatChanged(target.channelId)) {
-    return;
-  }
-  if (voiceConnection !== null && rtc !== null && rtc.fallBackToRelay(voiceConnection)) {
-    voiceRecoveries = 0;
-    return;
-  }
-  voiceRecoveries += 1;
-  if (voiceRecoveries > VOICE_RECOVERY_LIMIT) {
-    voiceRecoveries = 0;
-    resetVoice();
-    app.update((state) => ({
-      ...state,
-      voice: idleVoice(),
-      error: `Relais vocal indisponible : ${describe(failure)}`,
-    }));
-    void api.leaveVoice().catch(() => undefined);
-    return;
-  }
-  void run(() => reenterVoice(target.guildId, target.channelId));
-}
-
-async function reenterVoice(guildId: Id | null, channelId: Id): Promise<void> {
+export async function reenterVoice(guildId: Id | null, channelId: Id): Promise<void> {
   const { muted, deafened } = get(app).voice;
   const epoch = voiceEpoch + 1;
   try {
@@ -3744,25 +3642,6 @@ async function reenterVoice(guildId: Id | null, channelId: Id): Promise<void> {
       endVoice("refused", [], describe(failure));
     }
   }
-}
-
-function startQualityPolling(epoch: number): void {
-  stopQualityPolling();
-  qualityTimer = setInterval(() => {
-    const connection = voiceConnection;
-    const media = rtc;
-    if (connection === null || media === null || epoch !== voiceEpoch) {
-      return;
-    }
-    void media
-      .readQuality(connection)
-      .then((quality) => {
-        if (epoch === voiceEpoch) {
-          app.update((state) => ({ ...state, voice: { ...state.voice, quality } }));
-        }
-      })
-      .catch(() => undefined);
-  }, QUALITY_POLL_MS);
 }
 
 function applyVoiceSignal(payload: Record<string, unknown>): void {
@@ -3929,31 +3808,6 @@ export function ringingCalls(state: AppState): DmCallState[] {
   );
 }
 
-export async function joinDmCall(dmId: Id, video: boolean): Promise<boolean> {
-  if (!inDmCall(get(app), dmId)) {
-    let joined: boolean;
-    try {
-      await enterVoice(null, dmId, { muted: false, deafened: false });
-      joined = inDmCall(get(app), dmId);
-    } catch (failure) {
-      const direct = get(app).dms.find((entry) => entry.id === dmId)?.is_group === false;
-      if (direct && failure instanceof api.ApiError && failure.status === 403) {
-        explainWithNotice("call", dmId, failure);
-      } else if (!sessionExpired(failure)) {
-        app.update((state) => ({ ...state, error: describe(failure) }));
-      }
-      return false;
-    }
-    if (!joined) {
-      return false;
-    }
-  }
-  if (video) {
-    return startCamera();
-  }
-  return true;
-}
-
 function restoreVoice(): void {
   const { channelId, suspended } = get(app).voice;
   if ((!voiceStale && suspended !== true) || channelId === null) {
@@ -3988,7 +3842,7 @@ function suspendVoice(): void {
   rejoining = screenCapture !== null || cameraCapture !== null;
   closeVoice();
   closeRelay();
-  releaseHolds();
+  voiceKit?.releaseHolds();
   app.update((state) => ({
     ...state,
     watching: state.watching.map((entry) => ({ ...entry, held: false, stream: null })),
@@ -4064,15 +3918,7 @@ function applyVoiceRights(payload: Record<string, unknown>): void {
   }
 }
 
-function volumeGains(volumes: Record<Id, number>): Record<Id, number> {
-  const gains: Record<Id, number> = {};
-  for (const [userId, percent] of Object.entries(volumes)) {
-    gains[userId] = percent / 100;
-  }
-  return gains;
-}
-
-async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags): Promise<void> {
+export async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags): Promise<void> {
   const restoring = flags.restoring === true;
   if (get(app).user !== null) {
     ensurePushToTalk();
@@ -4088,9 +3934,10 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
   rejoining = screenCapture !== null || cameraCapture !== null;
   const relayLoading = loadRelay();
   let media: RtcModule;
+  let kit: VoiceKit;
   let server: api.VoiceServer;
   try {
-    media = await loadRtc();
+    [media, kit] = await Promise.all([loadRtc(), loadVoiceKit()]);
     if (epoch !== voiceEpoch) {
       return;
     }
@@ -4110,228 +3957,12 @@ async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags):
   }
   voiceTarget = { guildId: server.guild_id, channelId: server.channel_id };
   const relayCode = await relayLoading;
-  if (epoch !== voiceEpoch || seatChanged(server.channel_id)) {
+  if (epoch !== voiceEpoch || kit.seatChanged(server.channel_id)) {
     return;
   }
   closeVoice();
   const relay = relayFor(relayCode, server.channel_id);
-  app.update((state) => {
-    const voiceStates = { ...state.voiceStates };
-    for (const userId of server.participants) {
-      voiceStates[userId] = voiceStates[userId] ?? {
-        guildId: server.guild_id,
-        channelId: server.channel_id,
-        muted: false,
-        deafened: false,
-        serverMuted: false,
-        serverDeafened: false,
-        streaming: false,
-        video: false,
-        since: null,
-      };
-    }
-    return {
-      ...state,
-      voiceStates,
-      voice: { ...idleVoice(), ...flags, mode: server.mode, canStream: state.voice.canStream },
-    };
-  });
-  const joiningState = get(app);
-  const { userVolumes, audioInputId, audioOutputId, user } = joiningState;
-  const ownPresence = user === null ? undefined : joiningState.voiceStates[user.id];
-  const joiningMode = voiceInput(joiningState);
-  let connection: VoiceConnection;
-  try {
-    connection = await media.joinVoice({
-      mode: server.mode,
-      selfId: user?.id ?? "0",
-      token: server.token,
-      iceServers: server.ice_servers,
-      turn: server.turn,
-      participants: server.participants,
-      volumes: volumeGains(userVolumes),
-      inputDeviceId: audioInputId,
-      outputDeviceId: audioOutputId,
-      microphoneEnabled:
-        !flags.muted &&
-        !flags.deafened &&
-        ownPresence?.serverMuted !== true &&
-        !joiningMode.pushToTalk,
-      playbackEnabled: !flags.deafened && ownPresence?.serverDeafened !== true,
-      voiceActivation: activationOf(joiningState),
-      processing: joiningMode.processing,
-      inputGain: gainOf(joiningState.audio.inputVolume),
-      outputGain: gainOf(joiningState.audio.outputVolume),
-      streamVolumes: volumeGains(joiningState.streamVolumes),
-      relay,
-      sendSignal,
-      onPeerStatus: setPeerStatus,
-      onLinkStatus: (status) => setLinkStatus(epoch, status),
-      onTransport: (report) => setTransport(epoch, report),
-      onSending: (sending) => setSending(epoch, sending),
-      negotiate: media.negotiateSfu,
-      probeToken: () => api.probeToken(),
-      onSfuFailure: (failure) => recoverVoice(epoch, failure),
-      onPlaybackBlocked: (blocked) => {
-        if (epoch === voiceEpoch) {
-          app.update((state) => (state.streamSoundBlocked === blocked ? state : { ...state, streamSoundBlocked: blocked }));
-        }
-      },
-    });
-  } catch (failure) {
-    if (epoch !== voiceEpoch) {
-      throw failure;
-    }
-    rejoining = false;
-    if (server.mode === "sfu") {
-      recoverVoice(epoch, failure);
-      return;
-    }
-    resetVoice();
-    app.update((state) => ({ ...state, voice: idleVoice() }));
-    void api.leaveVoice().catch(() => undefined);
-    throw failure;
-  }
-  if (epoch !== voiceEpoch || seatChanged(server.channel_id)) {
-    media.leaveVoice(connection);
-    return;
-  }
-  seatTrail = null;
-  voiceConnection = connection;
-  void import("./voiceAddons").then((addons) => addons.attachVoice(connection));
-  if (server.mode === "p2p") {
-    voiceRecoveries = 0;
-  }
-  const answered = guildId === null && callOthers(get(app), get(app).calls[channelId]) > 0;
-  if (answered && previousTarget?.channelId !== channelId && !restoring) {
-    playFx("call.connected");
-  } else if (guildId !== null && previousTarget?.channelId !== channelId && !restoring && Date.now() - movedAt > MOVED_JOIN_MS) {
-    playFx("voice.join_self");
-  }
-  const microphone = media.hasMicrophone(connection);
-  const muted = flags.muted || !microphone;
-  const ownId = get(app).user?.id;
-  const own = ownId === undefined ? undefined : get(app).voiceStates[ownId];
-  app.update((state) => ({
-    ...state,
-    voice: {
-      connected: true,
-      muted,
-      deafened: flags.deafened,
-      serverMuted: own?.serverMuted === true,
-      serverDeafened: own?.serverDeafened === true,
-      suppressed: own?.suppressed === true,
-      mode: server.mode,
-      link: server.mode === "sfu" ? (state.voice.link ?? "connecting") : null,
-      quality: null,
-      endpoint: server.endpoint,
-      guildId: server.guild_id,
-      channelId: server.channel_id,
-      ssrc: server.ssrc,
-      microphone,
-      peers: state.voice.peers,
-      canStream: state.voice.canStream,
-      pttHeld: false,
-      transport: state.voice.transport,
-      relayPeers: state.voice.relayPeers,
-      videoReady: state.voice.videoReady,
-      sending: state.voice.sending,
-    },
-  }));
-  void refreshStreamPermission();
-  speakingMonitor = media.watchSpeaking(connection.microphone, reportOwnSpeech, speechThreshold);
-  const queued = pendingSignals ?? [];
-  pendingSignals = null;
-  for (const [userId, signal, room] of queued) {
-    if (room === server.channel_id) {
-      void media.handleVoiceSignal(connection, userId, signal);
-    }
-  }
-  const { voiceStates, screenSharing } = get(app);
-  for (const userId of media.voicePeerIds(connection)) {
-    if (voiceStates[userId]?.channelId !== server.channel_id) {
-      media.removeVoicePeer(connection, userId);
-    }
-  }
-  if (connection.mode === "sfu") {
-    for (const [userId, presence] of Object.entries(voiceStates)) {
-      if (presence.channelId === server.channel_id && userId !== ownId) {
-        media.addVoiceParticipant(connection, userId, presence.bot === true);
-      }
-    }
-  } else {
-    const linked = new Set(media.voicePeerIds(connection));
-    for (const [userId, presence] of Object.entries(voiceStates)) {
-      if (presence.channelId === server.channel_id && userId !== ownId && !linked.has(userId)) {
-        media.addVoiceParticipant(connection, userId, presence.bot === true);
-      }
-    }
-  }
-  applyLocalAudio();
-  startQualityPolling(epoch);
-  const { cameraOn, shareProfile } = get(app);
-  if (muted || flags.deafened || screenSharing || cameraOn) {
-    syncVoiceFlags();
-  }
-  await restoreVideo(media, connection, shareProfile);
-}
-
-async function restoreVideo(media: RtcModule, connection: VoiceConnection, profile: ShareProfile): Promise<void> {
-  const screenTrack = screenCapture?.getVideoTracks()[0] ?? null;
-  const cameraTrack = cameraCapture?.getVideoTracks()[0] ?? null;
-  if (!media.supportsVideo(connection)) {
-    rejoining = false;
-    if (screenTrack !== null) {
-      await endScreenShare(true);
-    }
-    if (cameraTrack !== null) {
-      await endCamera(true);
-    }
-    app.update((state) => ({ ...state, watching: [], focusedStream: null }));
-    return;
-  }
-  if (screenTrack !== null || cameraTrack !== null) {
-    try {
-      await api.setVoiceStream({ self_stream: screenTrack !== null, self_video: cameraTrack !== null });
-    } catch (failure) {
-      rejoining = false;
-      await endScreenShare(false);
-      await endCamera(false);
-      app.update((state) => ({ ...state, error: shareFailure(failure) }));
-    }
-  }
-  rejoining = false;
-  if (screenCapture !== null && screenTrack !== null) {
-    await media.publishVideo(connection, "screen", screenTrack, profile);
-    const sound = screenCapture.getAudioTracks()[0] ?? null;
-    if (sound !== null) {
-      await media.publishScreenAudio(connection, sound).catch(() => false);
-    }
-  }
-  if (cameraCapture !== null && cameraTrack !== null) {
-    await media.publishVideo(connection, "camera", cameraTrack, "720p30");
-  }
-  const { watching, voiceStates } = get(app);
-  if (watching.length === 0) {
-    return;
-  }
-  const kept: WatchedStream[] = [];
-  for (const entry of watching) {
-    const presence = voiceStates[entry.userId];
-    if (presence === undefined || !broadcasts(presence, entry.source)) {
-      if (comingBack) {
-        kept.push({ ...entry, held: true, stream: null });
-        holdStream(entry, RETURN_HOLD_MS);
-      }
-      continue;
-    }
-    kept.push({ ...entry, stream: media.watchVideo(connection, entry.userId, entry.source, entry.quality) });
-  }
-  app.update((state) => ({ ...state, watching: kept }));
-}
-
-function broadcasts(presence: VoicePresence, source: api.VideoSource): boolean {
-  return source === "screen" ? presence.streaming : presence.video;
+  await kit.openSeat({ media, server, epoch, relay, flags, from: previousTarget, guildId, channelId });
 }
 
 export function explainSlowmodeHold(channelId: Id, seconds: number): void {
@@ -5136,7 +4767,7 @@ export function refreshChannelPermissions(): void {
   if (channelId !== null) {
     void run(() => loadChannelPermissions(channelId));
   }
-  void refreshStreamPermission();
+  void voiceKit?.refreshStreamPermission();
 }
 
 export function upsertChannel(channel: Channel): void {
@@ -7260,15 +6891,6 @@ export async function jumpToDmMessage(messageId: Id): Promise<void> {
   });
 }
 
-export async function markDmRead(): Promise<void> {
-  const dmId = get(app).activeDmId;
-  if (dmId === null) {
-    return;
-  }
-  app.update((state) => ({ ...markRead(state, dmId), dmUnreadMarkerId: null, dmManualUnreadId: null }));
-  await sendAck("dm", dmId);
-}
-
 export async function openOverwriteEditor(channelId: Id): Promise<void> {
   app.update((state) => ({
     ...state,
@@ -7439,434 +7061,11 @@ export function openProfile(
 
 export let profileOrigin: HTMLElement | null = null;
 
-function streamPresence(presence: VoicePresence | null, source: api.VideoSource) {
-  const channelId = voiceTarget?.channelId ?? null;
-  return {
-    present: presence !== null,
-    sameChannel: presence !== null && presence.channelId === channelId,
-    broadcasting: presence !== null && broadcasts(presence, source),
-  };
-}
-
-function markHeld(key: string, held: boolean, stream: MediaStream | null): void {
-  app.update((state) => ({
-    ...state,
-    watching: state.watching.map((entry) =>
-      streamKey(entry.userId, entry.source) === key
-        ? { ...entry, held, stream: stream ?? entry.stream }
-        : entry,
-    ),
-  }));
-}
-
-function endHold(key: string): void {
-  const hold = streamHolds.get(key);
-  if (hold !== undefined) {
-    clearTimeout(hold.timer);
-    streamHolds.delete(key);
-  }
-}
-
-function dropWatched(keys: string[]): void {
-  if (keys.length === 0) {
-    return;
-  }
-  const gone = get(app).watching.filter((entry) => keys.includes(streamKey(entry.userId, entry.source)));
-  for (const entry of gone) {
-    endHold(streamKey(entry.userId, entry.source));
-    if (voiceConnection !== null && rtc !== null) {
-      rtc.unwatchVideo(voiceConnection, entry.userId, entry.source);
-    }
-  }
-  app.update((state) => forgetWatched(state, state.watching.filter((entry) => gone.includes(entry))));
-}
-
-function resumeStream(entry: WatchedStream): void {
-  const key = streamKey(entry.userId, entry.source);
-  endHold(key);
-  const stream =
-    voiceConnection === null || rtc === null
-      ? null
-      : rtc.watchVideo(voiceConnection, entry.userId, entry.source, entry.quality);
-  markHeld(key, false, stream);
-}
-
-function expireHold(key: string): void {
-  if (!streamHolds.has(key)) {
-    return;
-  }
-  const entry = get(app).watching.find((candidate) => streamKey(candidate.userId, candidate.source) === key);
-  if (entry === undefined) {
-    endHold(key);
-    return;
-  }
-  const presence = get(app).voiceStates[entry.userId] ?? null;
-  const hold = streamHolds.get(key);
-  const decision = holdDecision(streamPresence(presence, entry.source), hold?.since ?? null, Date.now(), hold?.limit);
-  if (decision === "resume" || decision === "keep") {
-    resumeStream(entry);
-  } else {
-    dropWatched([key]);
-  }
-}
-
-function holdStream(entry: WatchedStream, limit: number = STREAM_HOLD_MS): void {
-  const key = streamKey(entry.userId, entry.source);
-  if (!streamHolds.has(key)) {
-    streamHolds.set(key, {
-      since: Date.now(),
-      limit,
-      timer: setTimeout(() => expireHold(key), limit),
-    });
-  }
-  if (!entry.held) {
-    markHeld(key, true, null);
-  }
-}
-
-function pruneWatching(userId: Id, presence: VoicePresence | null): void {
-  const now = Date.now();
-  const gone: string[] = [];
-  if (get(app).voice.suspended === true || comingBack) {
-    return;
-  }
-  for (const entry of get(app).watching) {
-    if (entry.userId !== userId) {
-      continue;
-    }
-    const key = streamKey(entry.userId, entry.source);
-    const hold = streamHolds.get(key);
-    const decision = holdDecision(streamPresence(presence, entry.source), hold?.since ?? null, now, hold?.limit);
-    if (decision === "drop") {
-      gone.push(key);
-    } else if (decision === "hold") {
-      holdStream(entry);
-    } else if (decision === "resume") {
-      resumeStream(entry);
-    }
-  }
-  dropWatched(gone);
-}
-
-function forgetWatched(state: AppState, gone: WatchedStream[]): AppState {
-  const watching = state.watching.filter((entry) => !gone.includes(entry));
-  const focused = watching.some((entry) => streamKey(entry.userId, entry.source) === state.focusedStream);
-  return {
-    ...state,
-    watching,
-    focusedStream: focused
-      ? state.focusedStream
-      : watching.length > 0
-        ? streamKey(watching[0].userId, watching[0].source)
-        : null,
-  };
-}
-
-function shareFailure(failure: unknown): string {
-  if (failure instanceof Error && failure.name === "ScreenShareError") {
-    return failure.message;
-  }
-  if (failure instanceof api.ApiError && failure.status === 403) {
-    return "Vous n'avez pas la permission de diffuser de la vidéo dans ce salon (permission « Partager son écran »)";
-  }
-  if (failure instanceof DOMException && failure.name === "NotAllowedError") {
-    return "Capture refusée par le navigateur";
-  }
-  return describe(failure);
-}
-
-async function refreshStreamPermission(): Promise<void> {
-  const { channelId, guildId } = get(app).voice;
-  if (channelId === null) {
-    return;
-  }
-  if (guildId === null) {
-    app.update((state) =>
-      state.voice.channelId === channelId
-        ? { ...state, voice: { ...state.voice, canStream: true } }
-        : state,
-    );
-    return;
-  }
-  try {
-    const access = await api.channelPermissions(channelId);
-    app.update((state) =>
-      state.voice.channelId === channelId
-        ? { ...state, voice: { ...state.voice, canStream: grants(access.permissions, STREAM) } }
-        : state,
-    );
-  } catch {
-    return;
-  }
-}
-
-const SEAT_CHANGED =
-  "Votre place dans le vocal a changé pendant le démarrage : la diffusion a été arrêtée. Vous pouvez recommencer.";
-const CAPTURE_ENDED = "La capture s'est arrêtée pendant le démarrage. Vous pouvez recommencer.";
-
-async function publishCapture(media: RtcModule, source: api.VideoSource, stream: MediaStream | null, profile: ShareProfile): Promise<void> {
-  const connection = voiceConnection;
-  const track = stream?.getVideoTracks()[0] ?? null;
-  const sound = stream?.getAudioTracks()[0] ?? null;
-  if (connection === null) {
-    return;
-  }
-  if (stream === null || track !== null) {
-    await media.publishVideo(connection, source, track, profile).catch(() => false);
-  }
-  if (source === "screen" && (stream === null || sound !== null)) {
-    await media.publishScreenAudio(connection, sound).catch(() => false);
-  }
-}
-
-export async function beginBroadcast(
-  source: api.VideoSource,
-  capture: (media: RtcModule) => Promise<MediaStream>,
-  profile: ShareProfile,
-  adopt: (stream: MediaStream) => void,
-): Promise<boolean> {
-  const media = rtc;
-  const epoch = voiceEpoch;
-  if (voiceConnection === null || media === null || !get(app).voice.connected) {
-    shareFailureKind = null;
-    noteBroadcastError("Rejoignez un salon vocal avant de diffuser");
-    return false;
-  }
-  let stream: MediaStream;
-  shareFailureKind = null;
-  try {
-    stream = await capture(media);
-  } catch (failure) {
-    shareFailureKind = failure instanceof Error && "kind" in failure && typeof failure.kind === "string" ? failure.kind : null;
-    noteBroadcastError(shareFailure(failure));
-    return false;
-  }
-  const kept = (): boolean => epoch === voiceEpoch && stream.getVideoTracks()[0]?.readyState !== "ended";
-  const flags = (live: boolean): api.VoiceStreamPatch => (source === "screen" ? { self_stream: live } : { self_video: live });
-  let asked = false;
-  opening.add(stream);
-  try {
-    if (kept()) {
-      asked = true;
-      await api.setVoiceStream(flags(true));
-    }
-    if (kept()) {
-      clearBroadcastError();
-      await publishCapture(media, source, stream, profile);
-    }
-    if (kept()) {
-      adopt(stream);
-      return true;
-    }
-  } catch (failure) {
-    media.stopStream(stream);
-    noteBroadcastError(shareFailure(failure));
-    return false;
-  } finally {
-    opening.delete(stream);
-  }
-  media.stopStream(stream);
-  if (voiceTarget !== null || shareFailures.holding()) {
-    noteBroadcastError(epoch === voiceEpoch ? CAPTURE_ENDED : SEAT_CHANGED);
-  }
-  if (asked && voiceTarget !== null) {
-    await publishCapture(media, source, null, profile);
-    await api.setVoiceStream(flags(false)).catch(() => undefined);
-  }
-  return false;
-}
-
-let broadcastError: string | null = null;
-
-export const shareFailures = new ShareFailureRoute();
-
-function noteBroadcastError(text: string): void {
-  if (shareFailures.route({ text, kind: shareFailureKind }) === "picker") {
-    return;
-  }
-  broadcastError = text;
-  app.update((state) => ({ ...state, error: text }));
-}
-
-function clearBroadcastError(): void {
-  shareFailures.clear();
-  const text = broadcastError;
-  broadcastError = null;
-  if (text !== null) {
-    app.update((state) => (state.error === text ? { ...state, error: null } : state));
-  }
-}
-
-export type ScreenShareOptions = {
-  fps?: number;
-  audio?: boolean;
-  surface?: ShareSurface;
-  remember?: boolean;
-  onRetry?: () => void;
-};
-
-export function remembersShareChoice(options: ScreenShareOptions): boolean {
-  return options.audio !== undefined && options.remember !== false;
-}
-
-let shareFailureKind: string | null = null;
-
 function releaseNativeShare(): void {
   const share = nativeShare;
   nativeShare = null;
   if (share !== null) {
     void share.stop();
-  }
-}
-
-async function decorateCamera(raw: MediaStream): Promise<MediaStream> {
-  const { audio } = get(app);
-  if (audio.cameraEffect === "none") {
-    return raw;
-  }
-  try {
-    return await (await import("./cameraEffects")).decorate(raw, audio);
-  } catch {
-    return raw;
-  }
-}
-
-export async function endScreenShare(notify: boolean): Promise<void> {
-  const stream = screenCapture;
-  screenCapture = null;
-  const share = nativeShare;
-  nativeShare = null;
-  previewStop?.();
-  previewStop = null;
-  const wasSharing = get(app).screenSharing;
-  app.update((state) => ({
-    ...state,
-    screenSharing: false,
-    screenAudio: false,
-    shareAudioNotice: null,
-    localVideo: { ...state.localVideo, screen: null },
-  }));
-  if (voiceConnection !== null && rtc !== null) {
-    await rtc.publishScreenAudio(voiceConnection, null).catch(() => false);
-    await rtc.publishVideo(voiceConnection, "screen", null, get(app).shareProfile).catch(() => false);
-  }
-  rtc?.stopStream(stream);
-  if (share !== null) {
-    await share.stop();
-  }
-  if (notify && wasSharing && get(app).voice.connected) {
-    await api.setVoiceStream({ self_stream: false }).catch(() => undefined);
-  }
-}
-
-export async function startCamera(): Promise<boolean> {
-  if (get(app).cameraOn) {
-    return true;
-  }
-  const cameraId = get(app).audio.cameraId;
-  cameraStart ??= beginBroadcast(
-    "camera",
-    (media) => media.captureCamera(cameraId).then(decorateCamera),
-    "720p30",
-    adoptCamera,
-  ).finally(() => {
-    cameraStart = null;
-  });
-  return cameraStart;
-}
-
-function adoptCamera(stream: MediaStream): void {
-  cameraCapture = stream;
-  for (const track of stream.getVideoTracks()) {
-    track.addEventListener("ended", () => void endCamera(true), { once: true });
-  }
-  app.update((state) => ({
-    ...state,
-    cameraOn: true,
-    localVideo: { ...state.localVideo, camera: stream },
-  }));
-}
-
-export async function endCamera(notify: boolean): Promise<void> {
-  const stream = cameraCapture;
-  cameraCapture = null;
-  const wasOn = get(app).cameraOn;
-  app.update((state) => ({
-    ...state,
-    cameraOn: false,
-    localVideo: { ...state.localVideo, camera: null },
-  }));
-  if (voiceConnection !== null && rtc !== null) {
-    await rtc.publishVideo(voiceConnection, "camera", null, "720p30").catch(() => false);
-  }
-  rtc?.stopStream(stream);
-  if (notify && wasOn && get(app).voice.connected) {
-    await api.setVoiceStream({ self_video: false }).catch(() => undefined);
-  }
-}
-
-export function watchStream(userId: Id, source: api.VideoSource): boolean {
-  const connection = voiceConnection;
-  const media = rtc;
-  if (connection === null || media === null) {
-    return false;
-  }
-  const current = get(app);
-  if (source === "camera" && inLocalSet(current, "videoBlocked", userId)) {
-    return false;
-  }
-  const existing = current.watching.find((entry) => entry.userId === userId && entry.source === source);
-  const evicted = evictedForWatch(
-    current.watching.map((entry) => streamKey(entry.userId, entry.source)),
-    current.focusedStream,
-    streamKey(userId, source),
-  );
-  const dropped = current.watching.find((entry) => streamKey(entry.userId, entry.source) === evicted);
-  if (dropped !== undefined) {
-    forgetStream(dropped.userId, dropped.source);
-  }
-  const quality = existing?.quality ?? media.preferredQuality(current.user?.id ?? null);
-  const stream = media.watchVideo(connection, userId, source, quality);
-  if (stream === null) {
-    app.update((state) => ({
-      ...state,
-      error: "Aucun chemin vidéo vers ce participant : ni le relais SFU ni le relais du serveur ne sont utilisables",
-    }));
-    return false;
-  }
-  const key = streamKey(userId, source);
-  app.update((state) => ({
-    ...state,
-    watching: [
-      ...state.watching.filter((entry) => streamKey(entry.userId, entry.source) !== key),
-      { userId, source, quality, stream, held: false },
-    ],
-    focusedStream: key,
-  }));
-  if (source === "screen" && existing === undefined) {
-    playFx("stream.watch_start");
-  }
-  return true;
-}
-
-function forgetStream(userId: Id, source: api.VideoSource): boolean {
-  const watched = get(app).watching.some((entry) => entry.userId === userId && entry.source === source);
-  endHold(streamKey(userId, source));
-  if (voiceConnection !== null && rtc !== null) {
-    rtc.unwatchVideo(voiceConnection, userId, source);
-  }
-  app.update((state) =>
-    forgetWatched(
-      state,
-      state.watching.filter((entry) => entry.userId === userId && entry.source === source),
-    ),
-  );
-  return watched;
-}
-
-export function stopWatching(userId: Id, source: api.VideoSource): void {
-  if (forgetStream(userId, source) && source === "screen") {
-    playFx("stream.watch_stop");
   }
 }
 
@@ -7961,10 +7160,6 @@ function playEntranceCue(payload: Record<string, unknown>, userId: Id): void {
 }
 
 export type SoundChoice = { builtin: string } | { sound: api.GuildSound };
-
-export function focusStream(userId: Id, source: api.VideoSource): void {
-  app.update((state) => ({ ...state, focusedStream: streamKey(userId, source) }));
-}
 
 export async function connectVoice(): Promise<boolean> {
   const { activeGuildId, voiceChannelId } = get(app);

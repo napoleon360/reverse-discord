@@ -7,7 +7,8 @@
   import { activityLauncher, channelActivities } from "../lib/activityState";
   import { openWatch, watchEvent, watchPanelOpen } from "../lib/watchTogether";
   import { DESKTOP } from "../lib/platform";
-  import { app, dmTitle, endCamera, endScreenShare, startCamera, toggleDeafen, toggleMute, voiceInput } from "../lib/store";
+  import { app, dmTitle, toggleDeafen, toggleMute, voiceInput } from "../lib/store";
+  import { endCamera, endScreenShare, startCamera } from "../lib/voiceSession";
   import { disconnectVoice } from "../lib/sharedActions";
   import { expandStage, onStage, stageOpen, voiceJoining } from "../lib/voiceDock";
   import { openStage } from "../lib/stageActions";

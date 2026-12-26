@@ -11,7 +11,8 @@ import { toggledTarget } from "./whisper";
 import { SOUND_PREFS_KEY } from "./audio/soundPrefs";
 import { patchSoundPrefs } from "./audio/soundPrefsEdit";
 import type { SoundPrefsPatch } from "./audio/soundPrefs";
-import { CODE_FAILURES, LOCAL_SETS_KEY, LOCAL_SET_MAX, VOLUMES_KEY, adoptIgnores, app, callOthers, clampPercent, describe, dropChannel, dropDmMessage, emptyDmConversation, gateway, guildPermissions, idleVoice, isCloseFriend, isEveryoneRole, isUnread, loadDmPins, loadGuilds, markChannelRead, markDmRead, markRead, mergeReadState, nativeShare, notificationSetting, notificationTarget, openDm, patchDmMessage, playFx, explainSuperRefusal, readReactions, readReadState, remember, replaceUser, resetVoice, rtc, run, screenCapture, sendAck, sessionExpired, setSoundboard, stopWatching, updatePoll, updateSettings, upsertRelationship, voiceConnection, voiceTarget, whisperWanted } from "./store";
+import { CODE_FAILURES, LOCAL_SETS_KEY, LOCAL_SET_MAX, VOLUMES_KEY, adoptIgnores, app, callOthers, clampPercent, describe, dropChannel, dropDmMessage, emptyDmConversation, gateway, guildPermissions, idleVoice, isCloseFriend, isEveryoneRole, isUnread, loadDmPins, loadGuilds, markChannelRead, markRead, mergeReadState, nativeShare, notificationSetting, notificationTarget, openDm, patchDmMessage, playFx, explainSuperRefusal, readReactions, readReadState, remember, replaceUser, resetVoice, rtc, run, screenCapture, sendAck, sessionExpired, setSoundboard, updatePoll, updateSettings, upsertRelationship, voiceConnection, voiceTarget, whisperWanted } from "./store";
+import { stopWatching } from "./voiceSession";
 import { findDmMessage } from "./messageActions";
 import { holdsReaction } from "./superReactions";
 import { AVATAR_MAX_BYTES, changeNotification, scheduleVolumeSync, setWhisper } from "./lateActions";
@@ -507,6 +508,15 @@ export async function changeBanner(file: File | null, fields: Record<string, str
 
 function pendingRead(mark: ReadMark | undefined): boolean {
   return mark !== undefined && (isUnread(mark) || mark.mentionCount > 0 || mark.unreadCount > 0);
+}
+
+export async function markDmRead(): Promise<void> {
+  const dmId = get(app).activeDmId;
+  if (dmId === null) {
+    return;
+  }
+  app.update((state) => ({ ...markRead(state, dmId), dmUnreadMarkerId: null, dmManualUnreadId: null }));
+  await sendAck("dm", dmId);
 }
 
 export function markOpenConversationRead(): boolean {

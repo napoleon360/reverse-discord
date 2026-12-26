@@ -4,7 +4,8 @@
   import { streamTitle } from "../lib/cinema";
   import { openContextMenu } from "../lib/contextMenu";
   import { displayName } from "../lib/format";
-  import { app, findUser, focusStream, streamKey } from "../lib/store";
+  import { app, findUser, streamKey } from "../lib/store";
+  import { focusStream } from "../lib/voiceSession";
   import { gridColumns, mainKey, stageSlots } from "../lib/stageGrid";
   import { pipKey } from "../lib/streamPip";
   import { relayedVideo, stageLayout } from "../lib/stageActions";

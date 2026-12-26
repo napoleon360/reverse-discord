@@ -148,9 +148,9 @@ test("the picker offers the one-click remedies and a silent fallback never overw
   assert.match(modal, /screen-picker-retry-tab/);
   assert.match(modal, /browserShare\("any", false, false\)/);
   assert.match(modal, /screen-picker-audio-hint/);
-  const store = source("../src/lib/store.ts");
-  assert.match(store, /options\.audio !== undefined && options\.remember !== false/);
-  assert.match(store, /failure\.name === "ScreenShareError"/);
+  const session = source("../src/lib/voiceSession.ts");
+  assert.match(session, /options\.audio !== undefined && options\.remember !== false/);
+  assert.match(session, /failure\.name === "ScreenShareError"/);
 });
 
 test("the desktop share reports why its sound is missing", () => {

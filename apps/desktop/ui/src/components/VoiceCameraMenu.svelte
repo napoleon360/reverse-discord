@@ -4,7 +4,8 @@
   import { EFFECT_LABELS } from "../lib/cameraMask";
   import { setAudioPrefs } from "../lib/lateActions";
   import { setVoiceStream } from "../lib/api";
-  import { app, endCamera, startCamera } from "../lib/store";
+  import { app } from "../lib/store";
+  import { endCamera, startCamera } from "../lib/voiceSession";
   import CameraStatusLine from "./CameraStatusLine.svelte";
 
   type Props = { onvoicesettings?: () => void };

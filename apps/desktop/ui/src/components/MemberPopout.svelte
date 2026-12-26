@@ -12,7 +12,8 @@
   import { appearance } from "../lib/appearance";
   import ProfileFrame from "./ProfileFrame.svelte";
   import TagPill from "./TagPill.svelte";
-  import { developerIdentifier, display } from "../lib/displayPrefs";
+  import { display } from "../lib/displayPrefs";
+  import { developerIdentifier } from "../lib/displayPrefsEdit";
   import { formatField } from "../lib/formatAction";
   import { OFFICIAL_AVATAR, accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
   import { sendQuickDm } from "../lib/memberPopout";
@@ -37,7 +38,8 @@
     setIgnored,
     toggleCloseFriend,
   } from "../lib/sharedActions";
-  import { app, findUser, ignores, isCloseFriend, joinDmCall, openReport, timeoutEnd } from "../lib/store";
+  import { app, findUser, ignores, isCloseFriend, openReport, timeoutEnd } from "../lib/store";
+  import { joinDmCall } from "../lib/voiceSession";
   import { profileReturnFocus } from "../lib/lateActions";
   import type { PresenceStatus, ProfileCard } from "../lib/store";
   import { pushToast } from "../lib/toasts";

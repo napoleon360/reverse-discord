@@ -66,7 +66,7 @@ test("un avis vide ne s'affiche pas et une perte porte le ton d'alerte", () => {
   }
 });
 
-const store = readFileSync(new URL("../src/lib/store.ts", import.meta.url), "utf8");
+const store = ["store", "voiceSession"].map((name) => readFileSync(new URL(`../src/lib/${name}.ts`, import.meta.url), "utf8")).join("\n");
 
 function body(name: string): string {
   const start = store.indexOf(`function ${name}(`);

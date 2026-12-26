@@ -1,6 +1,7 @@
 <script lang="ts">
   import { gatewayUrl, getBaseUrl } from "../../lib/api";
-  import { display, setDisplay } from "../../lib/displayPrefs";
+  import { display } from "../../lib/displayPrefs";
+  import { setDisplay } from "../../lib/displayPrefsEdit";
   import { app } from "../../lib/store";
   import RcordSwitch from "../RcordSwitch.svelte";
 

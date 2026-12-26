@@ -23,7 +23,7 @@ const MEDIA = script(names.map((name) => `export const ${name} = (...input) => g
 const DOUBLES: [string, string, string][] = [
   ["./webrtc", "/store.ts", MEDIA],
   ["./relay/session", "/store.ts", script("export class RelaySession { wake() {} close() {} }")],
-  ["./voiceAddons", "/store.ts", script("export const attachVoice = () => undefined;")],
+  ["./voiceAddons", "/voiceSession.ts", script("export const attachVoice = () => undefined;")],
   ["./audio/soundLoader", "/store.ts", script("export const playSound = (id) => globalThis.rcordVoice.sounds.push(id) > 0; export const installAudioUnlock = () => undefined, previewSound = async () => true, setCalmSounds = () => undefined, startLoop = () => undefined, stopLoop = () => undefined;")],
   ["./voiceAddons", "/lateActions.ts", script('export const releaseShare = () => globalThis.rcordVoice.reach("agreement");')],
   ["./streamPreview", "/lateActions.ts", script("export const startPreviewPublisher = () => () => undefined;")],
@@ -251,6 +251,7 @@ export async function openVoiceRig(): Promise<{
   store: typeof import("../../src/lib/store.ts");
   late: typeof import("../../src/lib/lateActions.ts");
   shared: typeof import("../../src/lib/sharedActions.ts");
+  session: typeof import("../../src/lib/voiceSession.ts");
 }> {
   Object.assign(globalThis, { rcordVoice: { media, native, reach, sounds } });
   registerHooks({
@@ -284,14 +285,15 @@ export async function openVoiceRig(): Promise<{
       headers: { "content-type": "application/json" },
     });
   });
-  const [store, late, shared, api] = await Promise.all([
+  const [store, late, shared, session, api] = await Promise.all([
     import("../../src/lib/store.ts"),
     import("../../src/lib/lateActions.ts"),
     import("../../src/lib/sharedActions.ts"),
+    import("../../src/lib/voiceSession.ts"),
     import("../../src/lib/api.ts"),
   ]);
   api.configure({ baseUrl: "https://example.org", token: "t" });
-  return { store, late, shared };
+  return { store, late, shared, session };
 }
 
 export async function enter(store: typeof import("../../src/lib/store.ts"), channelId: string): Promise<void> {

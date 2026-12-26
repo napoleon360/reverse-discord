@@ -1,3 +1,13 @@
+<script module lang="ts">
+  export function warmScreens(): Promise<unknown> {
+    return Promise.allSettled([
+      import("./AccountSettings.svelte"),
+      import("./GuildSettings.svelte"),
+      import("./ChannelPermissions.svelte"),
+    ]);
+  }
+</script>
+
 <script lang="ts">
   import type { Snippet } from "svelte";
   import type { AccountTab, ChannelDraft, GuildSection, NotificationTarget, PrivacyView } from "../lib/appModals";

@@ -2,7 +2,8 @@
   import { hexOf, parseHex } from "../../lib/accent";
   import { THEMES, THEME_LABELS, appearance } from "../../lib/appearance";
   import type { Theme } from "../../lib/appearance";
-  import { display, effectiveFontPx } from "../../lib/displayPrefs";
+  import { display } from "../../lib/displayPrefs";
+  import { effectiveFontPx } from "../../lib/displayPrefsEdit";
   import { chooseAppearance } from "../../lib/accountActions";
   import { APP_ICON_ITEMS, TYPING_ITEMS } from "../../lib/cosmetics";
   import { appIcon, iconHref, typingStyle } from "../../lib/identityPrefs";

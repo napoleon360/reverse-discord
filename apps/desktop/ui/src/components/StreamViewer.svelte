@@ -3,7 +3,8 @@
   import { clipStatus } from "../lib/clipState";
   import { accentColor, avatarPicture, compareIds, displayName, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
-  import { app, dmTitle, endCamera, endScreenShare, findUser, hearsSpeech, inDmCall, selectChannel, streamKey } from "../lib/store";
+  import { app, dmTitle, findUser, hearsSpeech, inDmCall, selectChannel, streamKey } from "../lib/store";
+  import { endCamera, endScreenShare } from "../lib/voiceSession";
   import { ringDmCall } from "../lib/lateActions";
   import { dismissShareAudioNotice } from "../lib/voiceActions";
   import type { VoicePresence } from "../lib/store";

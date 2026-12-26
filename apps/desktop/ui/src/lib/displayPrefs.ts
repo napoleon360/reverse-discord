@@ -143,15 +143,6 @@ export function readDisplay(stored: string | null): DisplayPrefs {
   }
 }
 
-export function patchDisplay(prefs: DisplayPrefs, patch: DisplayPatch): DisplayPrefs {
-  return normalizeDisplay({
-    accessibility: { ...prefs.accessibility, ...(patch.accessibility ?? {}) },
-    chat: { ...prefs.chat, ...(patch.chat ?? {}) },
-    locale: patch.locale ?? prefs.locale,
-    developer: patch.developer ?? prefs.developer,
-  });
-}
-
 export function rootAttributes(prefs: DisplayPrefs): Record<string, string | null> {
   const { accessibility, chat } = prefs;
   return {
@@ -166,26 +157,6 @@ export function rootAttributes(prefs: DisplayPrefs): Record<string, string | nul
     "data-rcord-jumbo": chat.jumboEmoji ? null : "off",
     "data-rcord-developer": prefs.developer ? "on" : null,
   };
-}
-
-export function developerIdentifier(enabled: boolean, target: IdentifierTarget): string | null {
-  if (!enabled) {
-    return null;
-  }
-  switch (target.kind) {
-    case "member":
-      return target.userId;
-    case "channel":
-      return target.channelId;
-    case "guild":
-      return target.guildId;
-    case "message":
-      return target.messageId;
-  }
-}
-
-export function effectiveFontPx(prefs: AccessibilityPrefs, serverScale: number): number {
-  return prefs.fontPx ?? Math.round((FONT_PX_BASE * serverScale) / 100);
 }
 
 export function applyDisplay(root: HTMLElement, prefs: DisplayPrefs): void {
@@ -218,12 +189,10 @@ export function displayNow(): DisplayPrefs {
   return current;
 }
 
-function persist(prefs: DisplayPrefs): void {
-  try {
-    localStorage.setItem(DISPLAY_KEY, JSON.stringify(prefs));
-  } catch {
-    return;
-  }
+export function adoptDisplay(prefs: DisplayPrefs): void {
+  current = prefs;
+  state.set(current);
+  applyDisplay(document.documentElement, current);
 }
 
 export function restoreDisplay(): void {
@@ -233,15 +202,5 @@ export function restoreDisplay(): void {
   } catch {
     stored = null;
   }
-  current = readDisplay(stored);
-  state.set(current);
-  applyDisplay(document.documentElement, current);
-}
-
-export function setDisplay(patch: DisplayPatch): DisplayPrefs {
-  current = patchDisplay(current, patch);
-  persist(current);
-  state.set(current);
-  applyDisplay(document.documentElement, current);
-  return current;
+  adoptDisplay(readDisplay(stored));
 }

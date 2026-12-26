@@ -133,6 +133,9 @@ test("screens moved out of the startup chunk stay on demand", () => {
     "lib/roleColors.ts",
     "lib/audio/soundPrefsEdit.ts",
     "lib/systemApi.ts",
+    "lib/voiceSession.ts",
+    "lib/displayPrefsEdit.ts",
+    "lib/messageRequests.ts",
   ]) {
     assert.ok(existsSync(at(path)), path);
     assert.ok(!reached.has(at(path)), `${path} est importé au démarrage par ${chain(reached, at(path))}`);

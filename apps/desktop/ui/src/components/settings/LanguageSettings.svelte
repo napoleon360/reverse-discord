@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { display, setDisplay } from "../../lib/displayPrefs";
+  import { display } from "../../lib/displayPrefs";
+  import { setDisplay } from "../../lib/displayPrefsEdit";
   import type { Locale } from "../../lib/displayPrefs";
   import RcordSelect from "../RcordSelect.svelte";
 

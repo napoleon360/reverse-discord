@@ -301,8 +301,9 @@ test("the client wiring sends the codecs, adopts the agreed one and keeps the ne
   assert.match(rtc, /export function adoptCodec\(/);
   const store = source("../src/lib/store.ts");
   assert.match(store, /event === "VOICE_CODEC_UPDATE"/);
-  assert.match(store, /media\.preferredQuality\(/);
-  assert.match(store, /negotiate: media\.negotiateSfu,/);
+  const session = source("../src/lib/voiceSession.ts");
+  assert.match(session, /media\.preferredQuality\(/);
+  assert.match(session, /negotiate: media\.negotiateSfu,/);
   assert.doesNotMatch(source("../src/lib/api.ts"), /export async function negotiateSfu/);
   const cinema = source("../src/components/CinemaStage.svelte");
   assert.match(cinema, /VIEWER_QUALITIES\.map/);

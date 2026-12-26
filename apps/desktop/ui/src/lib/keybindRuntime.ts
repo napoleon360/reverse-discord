@@ -11,7 +11,8 @@ import {
 } from "./customKeybinds";
 import type { CustomKeybind } from "./customKeybinds";
 import { DESKTOP } from "./platform";
-import { app, endCamera, startCamera, toggleDeafen, toggleMute } from "./store";
+import { app, toggleDeafen, toggleMute } from "./store";
+import { endCamera, startCamera } from "./voiceSession";
 import { playSound } from "./lateActions";
 import { holdPushToTalk } from "./voiceActions";
 import { loadSounds } from "./sharedActions";

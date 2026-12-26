@@ -193,14 +193,15 @@ test("the synthesizer keeps to soft sines under 1400 Hz and the build refuses a 
 });
 
 test("watching a screen share sounds on intent only, in the calls category, even while deafened", () => {
-  const store = readFileSync(join(UI, "src", "lib", "store.ts"), "utf8");
-  const watch = /export function watchStream\([\s\S]*?\n}\n/.exec(store)?.[0] ?? "";
+  const session = readFileSync(join(UI, "src", "lib", "voiceSession.ts"), "utf8");
+  const watch = /export function watchStream\([\s\S]*?\n}\n/.exec(session)?.[0] ?? "";
   assert.match(watch, /forgetStream\(dropped\.userId, dropped\.source\);/);
   assert.match(watch, /if \(source === "screen" && existing === undefined\) \{\n    playFx\("stream\.watch_start"\);/);
   assert.doesNotMatch(watch, /stopWatching\(/);
-  const stop = /export function stopWatching\([\s\S]*?\n}\n/.exec(store)?.[0] ?? "";
+  const stop = /export function stopWatching\([\s\S]*?\n}\n/.exec(session)?.[0] ?? "";
   assert.match(stop, /if \(forgetStream\(userId, source\) && source === "screen"\) \{\n    playFx\("stream\.watch_stop"\);/);
-  assert.equal((store.match(/stream\.watch_(start|stop)/g) ?? []).length, 2);
+  const store = readFileSync(join(UI, "src", "lib", "store.ts"), "utf8");
+  assert.equal((`${store}${session}`.match(/stream\.watch_(start|stop)/g) ?? []).length, 2);
   const catalog = readFileSync(join(UI, "src", "lib", "audio", "soundCatalog.ts"), "utf8");
   assert.match(catalog, /"stream\.watch_start": "Je commence à regarder un partage d'écran",/);
   assert.match(catalog, /"stream\.watch_stop": "J'arrête de regarder un partage d'écran",/);

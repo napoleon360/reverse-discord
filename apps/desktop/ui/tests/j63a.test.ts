@@ -9,7 +9,7 @@ const { store, shared } = await openVoiceRig();
 const { app } = store;
 const { readSettings } = await import("../src/lib/preferences.ts");
 const { readLocalIgnores } = await import("../src/lib/ignores.ts");
-const { acceptRequest, dismissRequest } = await import("../src/lib/messageRequests.ts");
+const { acceptRequest, dismissRequest, openRequests } = await import("../src/lib/messageRequests.ts");
 
 const ALICE = { id: "1", username: "alice" };
 const BOB = { id: "2", username: "bob" };
@@ -94,10 +94,10 @@ test("the list of ignored people follows the server, and their words are masked 
 test("a request waits in its folder without a sound, and opens the conversation once accepted", async () => {
   answers.set("GET /users/@me/message-requests", [REQUEST]);
   await arrive([], ["70"]);
-  assert.deepEqual(store.openRequests(get(app)), [REQUEST]);
+  assert.deepEqual(openRequests(get(app)), [REQUEST]);
   dispatch("MESSAGE_REQUEST_UPDATE", { dm_ids: ["70"], status: "pending", request: { ...REQUEST, message_count: 2, last_message_id: "701" } });
   await turns();
-  assert.equal(store.openRequests(get(app))[0]?.message_count, 2);
+  assert.equal(openRequests(get(app))[0]?.message_count, 2);
   assert.equal(get(app).dms.some((entry) => entry.id === "70"), false);
   assert.deepEqual(sounds, []);
 
@@ -108,7 +108,7 @@ test("a request waits in its folder without a sound, and opens the conversation 
   assert.equal(requests.slice(read).some((entry) => entry.path.endsWith("/messages")), false);
 
   dispatch("USER_IGNORES_UPDATE", { ignored_user_ids: [CAROL.id] });
-  assert.deepEqual(store.openRequests(get(app)), []);
+  assert.deepEqual(openRequests(get(app)), []);
   dispatch("USER_IGNORES_UPDATE", { ignored_user_ids: [] });
   await turns();
 
@@ -117,7 +117,7 @@ test("a request waits in its folder without a sound, and opens the conversation 
   assert.equal(await acceptRequest("70"), true);
   dispatch("MESSAGE_REQUEST_UPDATE", { dm_ids: ["70"], status: "accepted" });
   await turns();
-  assert.deepEqual(store.openRequests(get(app)), []);
+  assert.deepEqual(openRequests(get(app)), []);
   assert.equal(get(app).activeDmId, "70");
   assert.deepEqual(get(app).dms.map((entry) => entry.id), ["70", "50", "60"]);
 });
