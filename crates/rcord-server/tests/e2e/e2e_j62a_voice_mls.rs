@@ -1318,6 +1318,48 @@ async fn a_device_that_does_not_hold_the_seat_takes_no_part_in_the_agreement() {
 }
 
 #[tokio::test]
+async fn a_session_that_takes_the_seat_shares_the_rate_of_its_account() {
+    let server = spawn_server("seat_rate").await;
+    let alice = server.register("alice_seat_rate").await;
+    let (status, body) = server
+        .call(
+            Method::POST,
+            "/auth/login",
+            None,
+            Some(json!({ "username": "alice_seat_rate", "password": PASSWORD })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let elsewhere = Account {
+        token: body["token"].as_str().expect("token").to_string(),
+        id: alice.id,
+    };
+    let guild = server.guild(&alice, &[]).await;
+    let mut first = Peer::new(&server, &alice, guild.lobby).await;
+    let mut second = Peer::new(&server, &elsewhere, guild.lobby).await;
+    let limit = rcord_server::gateway::voice_mls::KEY_PACKAGE_LIMIT;
+    server.join(&alice, &guild, guild.lobby).await;
+    for _ in 0..limit {
+        first.publish().await;
+    }
+    first.drain().await;
+    assert!(
+        first
+            .rejections
+            .iter()
+            .all(|refused| refused["reason"] != "rate_limited"),
+        "{:?}",
+        first.rejections
+    );
+    server.join(&elsewhere, &guild, guild.lobby).await;
+    second.publish().await;
+    let refused = rejection(&mut second).await;
+    assert_eq!(refused["op"], OP_KEY_PACKAGE, "{refused}");
+    assert_eq!(refused["reason"], "rate_limited", "{refused}");
+    server.cleanup().await;
+}
+
+#[tokio::test]
 async fn stage_channels_have_no_group() {
     let server = spawn_server("stage").await;
     let alice = server.register("alice_stage62").await;

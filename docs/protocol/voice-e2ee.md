@@ -40,7 +40,7 @@ Tous les champs binaires sont en base64 standard (avec remplissage). Les bornes 
 | 19 | Voice MLS Group Info | `{ "group_id", "group_info", "ratchet_tree" }` : réponse du fondateur, GroupInfo signé de l’époque 0 et arbre à une feuille | 4 096 octets chacun |
 | 20 | Voice MLS Failure | `{ "group_id", "epoch" }` : signale que le Commit ou le Welcome qui a ouvert l’époque `epoch` de ce groupe n’a pas pu être traité (section 4, « Signalements ») | `group_id` de 16 octets exactement |
 
-Débit par session : 6 paquets de clés par 60 s, 20 messages des opcodes 18, 19 et 20 par 10 s ; au-delà, refus `rate_limited`. Ces trames comptent aussi dans le seau général du gateway. Les quatre opcodes sont réservés aux sessions humaines : une session de robot les ignore. Ils ne valent que pour la session qui tient la place vocale du compte : une trame d’une autre session du même compte est ignorée sans réponse et ne compte pas dans le débit de celle qui tient la place ; un compte qui n’est dans aucun salon vocal reçoit le refus `not_in_voice`.
+Débit par compte : 6 paquets de clés par 60 s, 20 messages des opcodes 18, 19 et 20 par 10 s, partagés par toutes les sessions qui tiennent tour à tour la place vocale du compte ; au-delà, refus `rate_limited`. Ces trames comptent aussi dans le seau général du gateway. Les quatre opcodes sont réservés aux sessions humaines : une session de robot les ignore. Ils ne valent que pour la session qui tient la place vocale du compte : une trame d’une autre session du même compte est ignorée sans réponse et ne compte pas dans ce débit ; un compte qui n’est dans aucun salon vocal reçoit le refus `not_in_voice`, et ses trames comptent dans un seau à part, si bien qu’elles n’entament pas le débit de la place qu’il prendra.
 
 ### Du serveur vers le client
 
@@ -133,7 +133,7 @@ Un échec de lecture d’un Commit ou d’un Welcome accepté par le serveur est
 | Client en retard (Commit d’une époque future, lot d’une époque future) ou en échec local | le client jette sa session et republie un paquet neuf ; le serveur le traite comme un retour |
 | Commit ou Welcome que le destinataire ne peut pas traiter par la faute de l’engageur | le destinataire qui reconnaît cette faute envoie l’opcode 20, puis republie ; un membre qu’il n’a pas mis en cause l’ajoute de nouveau, et deux signaleurs font reculer l’engageur (section 4, « Signalements ») |
 | Arrivant en désaccord avec le serveur avant d’avoir appliqué un Commit depuis son Welcome | au premier désaccord (lot inapplicable, Commit impossible à construire, Commit de sa main refusé `invalid`), il signale l’engageur qui l’a accueilli, puis republie |
-| Trame MLS d’une autre session du même compte que celle qui tient la place vocale | ignorée, sans réponse ; elle ne compte pas dans le débit de la session qui tient la place |
+| Trame MLS d’une autre session du même compte que celle qui tient la place vocale | ignorée, sans réponse ; elle ne compte pas dans le débit du compte |
 | Deux trames traitées l’une après l’autre par l’hôte | lecture des présents, traitement et envoi des événements se font sous le verrou des salles : les événements partent dans l’ordre du traitement, et un arrivant entré entre les deux trames est vu par la seconde |
 | Fondateur qui ne répond pas | remplacé après 5 s avec un `group_id` neuf ; un GroupInfo tardif de l’ancien fondateur est refusé `not_founder` |
 | Personne ne parvient à engager | après une désignation de chaque membre, `VOICE_MLS_RESET` puis refondation, d’abord par quelqu’un qui n’a pas échoué |

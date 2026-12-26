@@ -139,15 +139,17 @@ fn admit(
     let Sender {
         user_id, device, ..
     } = sender;
-    if !holds(state, user_id, device) {
-        return None;
-    }
+    let place = match state.voice.get(user_id) {
+        Some(current) if !current.held_by(device) => return None,
+        Some(_) => "seated",
+        None => "unseated",
+    };
     let bucket = match submission {
         Submission::KeyPackage => "voice-mls-key-package",
         Submission::Commit | Submission::GroupInfo | Submission::Failure => "voice-mls-handshake",
     };
     if state
-        .throttle(&format!("{bucket}:{user_id}:{device}"), limit, window)
+        .throttle(&format!("{bucket}:{place}:{user_id}"), limit, window)
         .is_err()
     {
         refuse(state, sender, submission, Reason::RateLimited);
