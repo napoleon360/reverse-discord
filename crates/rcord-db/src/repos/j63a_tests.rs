@@ -96,19 +96,12 @@ async fn mention(pool: &SqlitePool, id: u64, author: UserId, target: UserId) -> 
         mentions: vec![User::named(target, "alice")],
         ..Message::plain(MessageId::from_u64(id), GENERAL, author, "<@1> ?")
     };
-    let deaf = ignores::deaf_among(pool, &[target], author)
-        .await
-        .expect("listeners");
-    let notified: Vec<UserId> = [target]
-        .into_iter()
-        .filter(|listener| !deaf.contains(listener))
-        .collect();
     assert!(messages::create(
         pool,
         &messages::NewMessage {
             message: &message,
             attachment_ids: &[],
-            notified: &notified,
+            notified: &[target],
         },
     )
     .await

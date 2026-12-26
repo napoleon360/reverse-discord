@@ -43,9 +43,9 @@ impl JsonId for Value {
 }
 
 #[derive(Clone)]
-struct Account {
-    token: String,
-    id: Snowflake,
+pub(crate) struct Account {
+    pub(crate) token: String,
+    pub(crate) id: Snowflake,
 }
 
 struct Server {
@@ -56,13 +56,13 @@ struct Server {
     root: PathBuf,
 }
 
-struct Identity {
-    dh: SigningKey,
-    signing: SigningKey,
+pub(crate) struct Identity {
+    pub(crate) dh: SigningKey,
+    pub(crate) signing: SigningKey,
 }
 
-struct Device {
-    id: String,
+pub(crate) struct Device {
+    pub(crate) id: String,
     jwk: Value,
 }
 
@@ -336,7 +336,7 @@ fn point(key: &SigningKey) -> Vec<u8> {
     key.verifying_key().to_sec1_point(false).as_bytes().to_vec()
 }
 
-fn jwk(key: &SigningKey) -> Value {
+pub(crate) fn jwk(key: &SigningKey) -> Value {
     let point = point(key);
     json!({
         "kty": "EC",
@@ -350,14 +350,14 @@ fn key_id(key: &SigningKey) -> String {
     hex::encode(&Sha256::digest(point(key))[..8])
 }
 
-fn identity(seed: u8) -> Identity {
+pub(crate) fn identity(seed: u8) -> Identity {
     Identity {
         dh: key(seed),
         signing: key(seed.wrapping_add(100)),
     }
 }
 
-fn device(seed: u8) -> Device {
+pub(crate) fn device(seed: u8) -> Device {
     let source = key(seed);
     Device {
         id: key_id(&source),
@@ -388,14 +388,19 @@ fn signed_with(signer: &SigningKey, body: &Value) -> Value {
     json!({ "payload": encode_base64url(&bytes), "signature": encode_base64url(&signature.to_bytes()) })
 }
 
-fn signed_list(account: &Account, identity: &Identity, version: u64, devices: &[&Device]) -> Value {
+pub(crate) fn signed_list(
+    account: &Account,
+    identity: &Identity,
+    version: u64,
+    devices: &[&Device],
+) -> Value {
     signed_with(
         &identity.signing,
         &payload(account, identity, version, devices),
     )
 }
 
-fn signed_prekey(
+pub(crate) fn signed_prekey(
     account: &Account,
     identity: &Identity,
     device: &Device,
@@ -413,7 +418,7 @@ fn signed_prekey(
     json!({ "id": prekey_id, "public_key_jwk": jwk(&prekey), "signature": encode_base64url(&signature.to_bytes()) })
 }
 
-fn one_time(ids: std::ops::RangeInclusive<u32>) -> Vec<Value> {
+pub(crate) fn one_time(ids: std::ops::RangeInclusive<u32>) -> Vec<Value> {
     ids.map(
         |id| json!({ "id": id, "public_key_jwk": jwk(&key(200u8.wrapping_add((id % 50) as u8))) }),
     )
@@ -435,7 +440,7 @@ fn header(sender: &str, recipient: &str, prekey: bool) -> String {
     encode_base64url(&bytes)
 }
 
-fn sealed_v3(identity: &Identity, sender: &Device, recipients: &[&Device]) -> Value {
+pub(crate) fn sealed_v3(identity: &Identity, sender: &Device, recipients: &[&Device]) -> Value {
     json!({
         "ciphertext": encode_base64url(&[9u8; 64]),
         "nonce": encode_base64url(&[3u8; 12]),

@@ -141,7 +141,7 @@ pub async fn create(pool: &SqlitePool, draft: &NewMessage<'_>) -> sqlx::Result<b
     attachments::follow_message_spoiler(&mut tx, msg.id).await?;
     if msg.thread_id.is_none() {
         read_states::advance_author(&mut tx, msg.channel_id, msg.author_id, msg.id).await?;
-        read_states::bump_mentions(&mut tx, msg.channel_id, draft.notified).await?;
+        read_states::bump_mentions(&mut tx, msg.channel_id, msg.author_id, draft.notified).await?;
     }
     tx.commit().await?;
     Ok(true)

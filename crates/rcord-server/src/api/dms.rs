@@ -223,8 +223,10 @@ async fn store_message(
 ) -> AppResult<()> {
     match dms::post_message(&state.db.pool, draft, app).await? {
         Posting::Stored { settled } => {
-            super::message_requests::announce_accepted(state, draft.message.author_id, settled);
-            super::message_requests::announce_held(state, draft.message.dm_id).await
+            super::message_requests::announce_accepted(state, draft.message.author_id, settled)
+                .await;
+            super::message_requests::announce_held(state, draft.message.dm_id);
+            Ok(())
         }
         Posting::ForeignAttachment => Err(AppError::BadRequest(FOREIGN_ATTACHMENT.into())),
         Posting::AwaitingAcceptance => Err(super::message_requests::limit_reached()),
@@ -1560,7 +1562,7 @@ pub async fn edit(
             DM_MESSAGE_UPDATE,
             &DmMessageUpdateEvent::new(&updated),
         );
-        super::message_requests::announce_held(&state, channel.id).await?;
+        super::message_requests::announce_held(&state, channel.id);
         embeds::schedule(
             &state,
             EmbedTarget::Dm {
@@ -1601,7 +1603,8 @@ pub(super) async fn erase(
         },
     );
     local_fs::remove_all(&state.config.attachment_dir, &stored).await;
-    super::message_requests::announce_held(state, channel.id).await
+    super::message_requests::announce_held(state, channel.id);
+    Ok(())
 }
 
 pub(super) async fn rewrite_rich(

@@ -2,7 +2,8 @@ use super::ignores::heard;
 use super::{begin_immediate, id_list, read_states};
 use rcord_proto::ids::{ChannelId, MessageId, UserId};
 use rcord_proto::ignores::{
-    request_excerpt, MessageRequest, MESSAGE_REQUESTS_MAX, MESSAGE_REQUEST_LIMIT,
+    request_excerpt, MessageRequest, MessageRequestStatus, MESSAGE_REQUESTS_MAX,
+    MESSAGE_REQUEST_LIMIT,
 };
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::collections::HashMap;
@@ -101,41 +102,38 @@ pub(crate) async fn charge(
     dm_id: ChannelId,
     author: UserId,
 ) -> sqlx::Result<Charge> {
-    let holder = sqlx::query_as::<_, (i64,)>(&format!(
-        "SELECT r.user_id FROM dm_recipients r
-         JOIN dm_channels d ON d.id = r.dm_id AND d.is_group = 0
-         WHERE r.dm_id = ? AND r.user_id <> ? AND r.{HELD}"
-    ))
-    .bind(dm_id.as_u64() as i64)
-    .bind(author.as_u64() as i64)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let Some((holder,)) = holder else {
-        return Ok(Charge::Free);
-    };
     let (used,) = sqlx::query_as::<_, (i64,)>(&format!(
         "SELECT COALESCE(SUM(r.request_messages), 0)
          FROM dm_recipients r
          JOIN dm_channels d ON d.id = r.dm_id AND d.is_group = 0
          JOIN dm_recipients s ON s.dm_id = r.dm_id AND s.user_id = ?2
-         WHERE r.user_id = ?1 AND r.{HELD}"
+         WHERE r.{HELD}
+           AND r.user_id = (SELECT h.user_id FROM dm_recipients h
+                            JOIN dm_channels g ON g.id = h.dm_id AND g.is_group = 0
+                            WHERE h.dm_id = ?1 AND h.user_id <> ?2 AND h.{HELD})"
     ))
-    .bind(holder)
+    .bind(dm_id.as_u64() as i64)
     .bind(author.as_u64() as i64)
     .fetch_one(&mut **tx)
     .await?;
     if used >= i64::from(MESSAGE_REQUEST_LIMIT) {
         return Ok(Charge::Full);
     }
-    sqlx::query(
+    let counted = sqlx::query(&format!(
         "UPDATE dm_recipients SET request_messages = request_messages + 1
-         WHERE dm_id = ? AND user_id = ?",
-    )
+         WHERE dm_id = ?1 AND user_id <> ?2 AND {HELD}
+           AND EXISTS (SELECT 1 FROM dm_channels d WHERE d.id = ?1 AND d.is_group = 0)"
+    ))
     .bind(dm_id.as_u64() as i64)
-    .bind(holder)
+    .bind(author.as_u64() as i64)
     .execute(&mut **tx)
-    .await?;
-    Ok(Charge::Counted)
+    .await?
+    .rows_affected();
+    Ok(if counted > 0 {
+        Charge::Counted
+    } else {
+        Charge::Free
+    })
 }
 
 pub(crate) async fn settle(
@@ -291,31 +289,26 @@ pub async fn is_held(pool: &SqlitePool, user_id: UserId, dm_id: ChannelId) -> sq
     Ok(row.is_some())
 }
 
-pub async fn is_dismissed(
+pub async fn holders(
     pool: &SqlitePool,
-    user_id: UserId,
     dm_id: ChannelId,
-) -> sqlx::Result<bool> {
-    let row = sqlx::query_as::<_, (i64,)>(
-        "SELECT 1 FROM dm_recipients WHERE dm_id = ? AND user_id = ? AND request_status = 'ignored'",
-    )
-    .bind(dm_id.as_u64() as i64)
-    .bind(user_id.as_u64() as i64)
-    .fetch_optional(pool)
-    .await?;
-    Ok(row.is_some())
-}
-
-pub async fn holders(pool: &SqlitePool, dm_id: ChannelId) -> sqlx::Result<Vec<UserId>> {
-    let rows = sqlx::query_as::<_, (i64,)>(&format!(
-        "SELECT user_id FROM dm_recipients WHERE dm_id = ? AND {HELD}"
+) -> sqlx::Result<Vec<(UserId, MessageRequestStatus)>> {
+    let rows = sqlx::query_as::<_, (i64, i64)>(&format!(
+        "SELECT user_id, request_status = 'ignored' FROM dm_recipients WHERE dm_id = ? AND {HELD}"
     ))
     .bind(dm_id.as_u64() as i64)
     .fetch_all(pool)
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(id,)| UserId::from_u64(id as u64))
+        .map(|(id, dismissed)| {
+            let status = if dismissed != 0 {
+                MessageRequestStatus::Ignored
+            } else {
+                MessageRequestStatus::Pending
+            };
+            (UserId::from_u64(id as u64), status)
+        })
         .collect())
 }
 

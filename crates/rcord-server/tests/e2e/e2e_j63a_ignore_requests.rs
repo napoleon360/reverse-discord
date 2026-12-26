@@ -1,4 +1,5 @@
 use crate::common::{connect_async, GatewaySocket};
+use crate::e2e_j59b_ratchet_devices as ratchet;
 use axum::extract::{Path as RoutePath, State as RouteState};
 use rcord_db::Db;
 use rcord_proto::e2ee::encode_base64url;
@@ -520,6 +521,7 @@ fn blurred(value: &Value, known: &HashMap<String, &'static str>) -> Value {
     match value {
         Value::String(raw) => match known.get(raw) {
             Some(name) => json!(format!("<{name}>")),
+            None if raw.contains("/uploads/") || raw.contains("/attachments/") => json!("<file>"),
             None if raw.len() >= 12 && raw.bytes().all(|byte| byte.is_ascii_digit()) => {
                 json!("<id>")
             }
@@ -1223,6 +1225,342 @@ async fn robots_secrets_and_groups_follow_the_same_rule() {
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     server.cleanup().await;
+}
+
+struct Keyring {
+    owner: ratchet::Account,
+    identity: ratchet::Identity,
+    device: ratchet::Device,
+}
+
+impl Keyring {
+    fn of(account: &Account, seed: u8) -> Self {
+        Self {
+            owner: ratchet::Account {
+                token: account.identify.clone(),
+                id: account.id,
+            },
+            identity: ratchet::identity(seed),
+            device: ratchet::device(seed + 1),
+        }
+    }
+
+    fn list(&self, version: u64) -> Value {
+        ratchet::signed_list(&self.owner, &self.identity, version, &[&self.device])
+    }
+
+    fn sealed_for(&self, reader: &Keyring) -> Value {
+        json!({
+            "content": "",
+            "encrypted": ratchet::sealed_v3(&self.identity, &self.device, &[&reader.device]),
+        })
+    }
+
+    async fn publish(&self, server: &TestServer, account: &Account) {
+        let identity = json!({
+            "public_key_jwk": ratchet::jwk(&self.identity.dh),
+            "signing_key_jwk": ratchet::jwk(&self.identity.signing),
+        });
+        let prekeys = json!({
+            "signed_prekey":
+                ratchet::signed_prekey(&self.owner, &self.identity, &self.device, 1, 90),
+            "one_time_prekeys": ratchet::one_time(1..=1),
+        });
+        let stock = format!("/users/@me/e2ee-devices/{}/prekeys", self.device.id);
+        for (path, body) in [
+            ("/users/@me/e2ee-key", identity),
+            ("/users/@me/e2ee-devices", self.list(1)),
+            (stock.as_str(), prekeys),
+        ] {
+            server.ok(Method::PUT, path, account, Some(body)).await;
+        }
+    }
+}
+
+async fn upload_sealed(server: &TestServer, account: &Account, dm_id: Snowflake) -> Value {
+    let body = format!(
+        "--j63a\r\nContent-Disposition: form-data; name=\"encrypted\"\r\n\r\ntrue\r\n\
+         --j63a\r\nContent-Disposition: form-data; name=\"dm_id\"\r\n\r\n{dm_id}\r\n\
+         --j63a\r\nContent-Disposition: form-data; name=\"file\"; filename=\"blob\"\r\n\
+         Content-Type: application/octet-stream\r\n\r\nabcdefghijklmnopqrstuvwxyz\r\n--j63a--\r\n"
+    );
+    let response = server
+        .client
+        .post(format!("{}/api/v1/uploads", server.http))
+        .header("authorization", &account.authorization)
+        .header("content-type", "multipart/form-data; boundary=j63a")
+        .body(body)
+        .send()
+        .await
+        .expect("upload request");
+    let status = response.status();
+    let stored: Value = response.json().await.expect("upload body");
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    stored
+}
+
+#[tokio::test]
+async fn a_secret_conversation_answers_its_sender_the_same_way_whatever_the_recipient_chose() {
+    let mut seen: Vec<Vec<String>> = Vec::new();
+    for choice in ["open", "ignored", "waiting", "dismissed"] {
+        let stage = stage(choice).await;
+        let Stage {
+            server,
+            alice,
+            bob,
+            carol,
+            ..
+        } = &stage;
+        let held = matches!(choice, "waiting" | "dismissed");
+        if !held {
+            server.privacy(alice, "guild_members").await;
+        }
+        let ours = Keyring::of(bob, 11);
+        let theirs = Keyring::of(alice, 31);
+        ours.publish(server, bob).await;
+        theirs.publish(server, alice).await;
+        let (mut reader, _) = server.connect(alice).await;
+        let (mut sender, _) = server.connect(bob).await;
+        let (mut accomplice, _) = server.connect(carol).await;
+        for socket in [&mut reader, &mut sender, &mut accomplice] {
+            heard(socket).await;
+        }
+        let mut known = stage.known.clone();
+        for (list, name) in [
+            (theirs.list(1), "first list of alice"),
+            (theirs.list(2), "second list of alice"),
+            (ours.list(2), "second list of bob"),
+        ] {
+            for part in ["payload", "signature"] {
+                known.insert(list[part].as_str().expect("part").to_string(), name);
+            }
+        }
+        let signed = ratchet::signed_prekey(&theirs.owner, &theirs.identity, &theirs.device, 1, 90);
+        known.insert(
+            signed["signature"].as_str().expect("signature").to_string(),
+            "prekey signature",
+        );
+        let opening = json!({ "recipient_id": alice.id });
+        let opened = server.post("/dms/secret", bob, opening.clone()).await;
+        let dm_id = id_of(&opened["id"]);
+        known.insert(dm_id.to_string(), "secret");
+        let mut log = vec![format!("opened {}", blurred(&opened, &known))];
+        let base = format!("/dms/{dm_id}");
+        let first = server
+            .post(&format!("{base}/messages"), bob, ours.sealed_for(&theirs))
+            .await;
+        log.push(format!("first {}", blurred(&first, &known)));
+        match choice {
+            "ignored" => {
+                server
+                    .put(&format!("/users/@me/ignores/{}", bob.id), alice)
+                    .await;
+            }
+            "dismissed" => {
+                server
+                    .delete(&format!("/users/@me/message-requests/{dm_id}"), alice)
+                    .await;
+            }
+            _ => {}
+        }
+        let first = id_of(&first["id"]);
+        known.insert(first.to_string(), "first");
+        let stored = upload_sealed(server, bob, dm_id).await;
+        log.push(format!("upload {}", blurred(&stored, &known)));
+        let mut with_file = ours.sealed_for(&theirs);
+        with_file["attachment_ids"] = json!([stored["id"]]);
+        with_file["reply_to"] = json!(first);
+        let mut fleeting = ours.sealed_for(&theirs);
+        fleeting["ttl_secs"] = json!(3_600);
+        let mut unknown_key = ours.sealed_for(&theirs);
+        unknown_key["encrypted"]["sender_key_id"] = json!("0123456789abcdef");
+        let messages = format!("{base}/messages");
+        let one = format!("{base}/messages/{first}");
+        let reaction = format!("{one}/reactions/%F0%9F%91%8D");
+        let peer = format!("/users/{}", alice.id);
+        let bundles = json!({ "device_ids": [&theirs.device.id] });
+        let gestures: Vec<(&Account, Method, String, Option<Value>)> = vec![
+            (bob, Method::POST, "/dms/secret".into(), Some(opening)),
+            (bob, Method::GET, format!("{peer}/e2ee-key"), None),
+            (bob, Method::GET, format!("{peer}/e2ee-devices"), None),
+            (
+                bob,
+                Method::POST,
+                format!("{peer}/e2ee-bundles"),
+                Some(bundles.clone()),
+            ),
+            (bob, Method::POST, messages.clone(), Some(with_file)),
+            (
+                bob,
+                Method::POST,
+                messages.clone(),
+                Some(json!({ "content": "En clair" })),
+            ),
+            (bob, Method::POST, messages.clone(), Some(unknown_key)),
+            (bob, Method::POST, messages.clone(), Some(fleeting)),
+            (
+                bob,
+                Method::PATCH,
+                one.clone(),
+                Some(json!({ "content": "Corrigé" })),
+            ),
+            (bob, Method::GET, format!("{one}/attachments"), None),
+            (bob, Method::PUT, reaction.clone(), None),
+            (bob, Method::GET, reaction.clone(), None),
+            (bob, Method::DELETE, reaction, None),
+            (bob, Method::PUT, format!("{base}/pins/{first}"), None),
+            (bob, Method::GET, format!("{base}/pins"), None),
+            (bob, Method::DELETE, format!("{base}/pins/{first}"), None),
+            (bob, Method::POST, format!("{base}/typing"), None),
+            (
+                bob,
+                Method::PUT,
+                "/users/@me/e2ee-devices".into(),
+                Some(ours.list(2)),
+            ),
+            (
+                alice,
+                Method::PUT,
+                "/users/@me/e2ee-devices".into(),
+                Some(theirs.list(2)),
+            ),
+            (bob, Method::GET, format!("{peer}/e2ee-devices"), None),
+            (
+                bob,
+                Method::POST,
+                format!("{peer}/e2ee-bundles"),
+                Some(bundles.clone()),
+            ),
+            (bob, Method::GET, messages.clone(), None),
+            (bob, Method::DELETE, one.clone(), None),
+            (bob, Method::DELETE, one, None),
+            (bob, Method::GET, base.clone(), None),
+            (bob, Method::GET, messages.clone(), None),
+            (bob, Method::GET, "/dms".into(), None),
+            (bob, Method::GET, "/read-states".into(), None),
+            (bob, Method::GET, peer.clone(), None),
+            (carol, Method::GET, peer.clone(), None),
+            (carol, Method::GET, format!("{peer}/e2ee-key"), None),
+            (carol, Method::GET, format!("{peer}/e2ee-devices"), None),
+            (
+                carol,
+                Method::POST,
+                format!("{peer}/e2ee-bundles"),
+                Some(bundles),
+            ),
+            (carol, Method::GET, base, None),
+            (carol, Method::GET, "/dms".into(), None),
+        ];
+        for (account, method, path, body) in gestures {
+            let (status, answer) = server.call(method.clone(), &path, account, body).await;
+            log.push(format!(
+                "{} {method} {path} {status} {}",
+                known[&account.id.to_string()],
+                blurred(&answer, &known)
+            ));
+        }
+        let told = heard(&mut reader).await;
+        assert_eq!(
+            names(&told).contains(&"DM_MESSAGE_CREATE"),
+            !held,
+            "{choice}: {told:?}"
+        );
+        for (who, socket) in [("bob", &mut sender), ("carol", &mut accomplice)] {
+            for (name, data) in heard(socket).await {
+                log.push(format!("{who} hears {name} {}", blurred(&data, &known)));
+            }
+        }
+        for name in [
+            "DM_MESSAGE_CREATE",
+            "DM_MESSAGE_DELETE",
+            "E2EE_DEVICES_UPDATE",
+        ] {
+            assert!(
+                log.iter()
+                    .any(|entry| entry.contains(&format!("bob hears {name} "))),
+                "{choice}: {name}"
+            );
+        }
+        let (status, fourth) = server
+            .call(Method::POST, &messages, bob, Some(ours.sealed_for(&theirs)))
+            .await;
+        if held {
+            assert_eq!(status, StatusCode::FORBIDDEN, "{fourth}");
+            assert_eq!(fourth["code"], LIMIT_CODE);
+        } else {
+            assert_eq!(status, StatusCode::OK, "{fourth}");
+        }
+        for entry in &mut log {
+            for (id, name) in &known {
+                *entry = entry.replace(id.as_str(), name);
+            }
+        }
+        stage.server.cleanup().await;
+        seen.push(log);
+    }
+    for other in &seen[1..] {
+        assert_eq!(seen[0].len(), other.len());
+        for (one, twin) in seen[0].iter().zip(other) {
+            assert_eq!(one, twin);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_sender_is_answered_without_waiting_for_the_request_to_be_told() {
+    let stage = stage("turn").await;
+    let Stage {
+        server, alice, bob, ..
+    } = &stage;
+    let (mut reader, _) = server.connect(alice).await;
+    heard(&mut reader).await;
+    let turn = server.state.request_turn.lock().await;
+    let dm_id = server.direct(bob, alice).await;
+    let first = server.tell(bob, dm_id, "Bonjour").await;
+    let second = server.tell(bob, dm_id, "Encore").await;
+    server
+        .ok(
+            Method::PATCH,
+            &format!("/dms/{dm_id}/messages/{second}"),
+            bob,
+            Some(json!({ "content": "Corrigé" })),
+        )
+        .await;
+    server
+        .delete(&format!("/dms/{dm_id}/messages/{first}"), bob)
+        .await;
+    let early = heard(&mut reader).await;
+    assert_eq!(names(&early), ["MESSAGE_REQUEST_UPDATE"], "{early:?}");
+    assert_eq!(early[0].1["dm_ids"], json!([dm_id]));
+    assert!(early[0].1.get("request").is_none(), "{early:?}");
+    drop(turn);
+    let told = heard(&mut reader).await;
+    assert!(
+        names(&told)
+            .iter()
+            .all(|name| *name == "MESSAGE_REQUEST_UPDATE"),
+        "{told:?}"
+    );
+    let (_, last) = told.last().expect("the request is told");
+    assert_eq!(last["status"], "pending");
+    assert_eq!(last["request"]["message_count"], 1);
+    assert_eq!(last["request"]["excerpt"], "Corrigé");
+    let fleeting = json!({ "content": "Bientôt parti", "ttl_secs": 3_600 });
+    server
+        .post(&format!("/dms/{dm_id}/messages"), bob, fleeting)
+        .await;
+    let (_, last) = heard(&mut reader).await.pop().expect("a third message");
+    assert_eq!(last["request"]["excerpt"], "Bientôt parti");
+    let later = rcord_server::api::messages::now_secs() + 3_700;
+    let gone = rcord_server::timers::sweep_ephemeral(&server.state, later)
+        .await
+        .expect("sweep");
+    assert_eq!(gone, 1);
+    let told = heard(&mut reader).await;
+    assert_eq!(names(&told), ["MESSAGE_REQUEST_UPDATE"], "{told:?}");
+    assert_eq!(told[0].1["request"]["message_count"], 1);
+    assert_eq!(told[0].1["request"]["excerpt"], "Corrigé");
+    stage.server.cleanup().await;
 }
 
 #[tokio::test]

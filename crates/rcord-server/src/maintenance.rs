@@ -573,6 +573,7 @@ pub async fn announce_expired(state: &AppState, expired: &ExpiredMessages) {
                 let _ = state.events.send(event);
             }
         }
+        crate::api::message_requests::announce_held(state, *dm_id);
     }
 }
 

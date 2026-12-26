@@ -68,27 +68,42 @@ fn tell(
     ));
 }
 
-pub(super) fn announce_accepted(state: &AppState, holder: UserId, dm_ids: Vec<ChannelId>) {
+async fn tell_settled(
+    state: &AppState,
+    holder: UserId,
+    dm_ids: Vec<ChannelId>,
+    status: MessageRequestStatus,
+) {
     if !dm_ids.is_empty() {
-        tell(state, holder, dm_ids, MessageRequestStatus::Accepted, None);
+        let _turn = state.request_turn.lock().await;
+        tell(state, holder, dm_ids, status, None);
     }
 }
 
-pub(super) async fn announce_held(state: &AppState, dm_id: ChannelId) -> AppResult<()> {
+pub(super) async fn announce_accepted(state: &AppState, holder: UserId, dm_ids: Vec<ChannelId>) {
+    tell_settled(state, holder, dm_ids, MessageRequestStatus::Accepted).await;
+}
+
+async fn tell_held(state: &AppState, dm_id: ChannelId) -> sqlx::Result<()> {
     let pool = &state.db.pool;
-    for holder in message_requests::holders(pool, dm_id).await? {
+    let _turn = state.request_turn.lock().await;
+    for (holder, status) in message_requests::holders(pool, dm_id).await? {
         let request = message_requests::list(pool, holder)
             .await?
             .into_iter()
             .find(|request| request.dm_id == dm_id);
-        let status = if message_requests::is_dismissed(pool, holder, dm_id).await? {
-            MessageRequestStatus::Ignored
-        } else {
-            MessageRequestStatus::Pending
-        };
         tell(state, holder, vec![dm_id], status, request);
     }
     Ok(())
+}
+
+pub(crate) fn announce_held(state: &AppState, dm_id: ChannelId) {
+    let state = state.clone();
+    tokio::spawn(async move {
+        if let Err(error) = tell_held(&state, dm_id).await {
+            tracing::warn!(%error, "a message request could not be announced");
+        }
+    });
 }
 
 pub(super) async fn opened(
@@ -98,16 +113,18 @@ pub(super) async fn opened(
     created: bool,
 ) -> AppResult<()> {
     let settled = message_requests::accept_unwritten(&state.db.pool, opener, dm_id).await?;
-    announce_accepted(state, opener, settled);
+    announce_accepted(state, opener, settled).await;
     if created {
-        announce_held(state, dm_id).await?;
+        for (holder, status) in message_requests::holders(&state.db.pool, dm_id).await? {
+            tell(state, holder, vec![dm_id], status, None);
+        }
     }
     Ok(())
 }
 
 pub(super) async fn befriended(state: &AppState, left: UserId, right: UserId) -> AppResult<()> {
     for (holder, dm_ids) in message_requests::accept_between(&state.db.pool, left, right).await? {
-        announce_accepted(state, holder, dm_ids);
+        announce_accepted(state, holder, dm_ids).await;
     }
     Ok(())
 }
@@ -142,7 +159,7 @@ pub async fn accept(
     for accepted in &settled {
         dms::reopen(&state.db.pool, user.id, *accepted).await?;
     }
-    announce_accepted(&state, user.id, settled);
+    announce_accepted(&state, user.id, settled).await;
     Ok(Json(channel))
 }
 
@@ -157,14 +174,6 @@ pub async fn dismiss(
         return Err(AppError::NotFound);
     }
     let dismissed = message_requests::dismiss(&state.db.pool, user.id, channel.id).await?;
-    if !dismissed.is_empty() {
-        tell(
-            &state,
-            user.id,
-            dismissed,
-            MessageRequestStatus::Ignored,
-            None,
-        );
-    }
+    tell_settled(&state, user.id, dismissed, MessageRequestStatus::Ignored).await;
     Ok("ok")
 }

@@ -309,18 +309,21 @@ pub(crate) async fn advance_author(
 pub(crate) async fn bump_mentions(
     tx: &mut Transaction<'static, Sqlite>,
     channel_id: ChannelId,
+    author_id: UserId,
     user_ids: &[UserId],
 ) -> sqlx::Result<()> {
     if user_ids.is_empty() {
         return Ok(());
     }
-    sqlx::query(
+    sqlx::query(&format!(
         "INSERT INTO channel_read_states (user_id, channel_id, last_read_message_id, mention_count)
-         SELECT value, ?, 0, 1 FROM json_each(?) WHERE true
+         SELECT json_each.value, ?1, 0, 1 FROM json_each(?2) WHERE {heard}
          ON CONFLICT (user_id, channel_id) DO UPDATE SET mention_count = mention_count + 1",
-    )
+        heard = heard("json_each.value", "?3"),
+    ))
     .bind(channel_id.as_u64() as i64)
     .bind(id_list(user_ids))
+    .bind(author_id.as_u64() as i64)
     .execute(&mut **tx)
     .await?;
     Ok(())

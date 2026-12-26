@@ -140,6 +140,7 @@ pub struct AppState {
     pub reviews: Arc<crate::chess_review::ReviewService>,
     pub summary_strikes: Arc<crate::summaries::Strikes>,
     pub marketplace: Arc<crate::api::marketplace::Marketplace>,
+    pub request_turn: Arc<Mutex<()>>,
 }
 
 impl AppState {
@@ -226,6 +227,7 @@ impl AppState {
             reviews: Arc::new(crate::chess_review::ReviewService::default()),
             summary_strikes: Arc::new(crate::summaries::Strikes::default()),
             marketplace: Arc::new(crate::api::marketplace::Marketplace::default()),
+            request_turn: Arc::new(Mutex::new(())),
         }
     }
 
