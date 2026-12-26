@@ -4,13 +4,14 @@ use rcord_db::Db;
 use rcord_proto::e2ee::encode_base64url;
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
 use rcord_server::config::Config;
+use rcord_server::maintenance;
 use rcord_server::push::{public_point, random_secret};
 use rcord_server::state::AppState;
 use rcord_server::storage::unfurl::{Network, Outbound};
 use rcord_voice::engine::Engine;
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -408,6 +409,45 @@ impl TestServer {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         panic!("{} push instead of {count}", self.pushes());
+    }
+
+    async fn answers_no_call(&self, holder: &Account, dm_id: Snowflake) {
+        for (path, body) in [
+            ("/voice/join".to_string(), json!({ "dm_id": dm_id })),
+            (format!("/dms/{dm_id}/call/ring"), json!({})),
+            (format!("/dms/{dm_id}/call/decline"), json!({})),
+        ] {
+            let (status, refused) = self.call(Method::POST, &path, holder, Some(body)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {refused}");
+            assert_eq!(refused["code"], WAITING_CODE, "{path}");
+        }
+    }
+
+    async fn take_seat(&self, account: &Account, guild: Snowflake, channel: Snowflake) {
+        self.post(
+            "/voice/join",
+            account,
+            json!({ "guild_id": guild, "channel_id": channel }),
+        )
+        .await;
+    }
+
+    async fn rows(&self) -> BTreeMap<String, i64> {
+        let pool = &self.state.db.pool;
+        let tables: Vec<(String,)> =
+            sqlx::query_as("SELECT name FROM sqlite_master WHERE type = 'table'")
+                .fetch_all(pool)
+                .await
+                .expect("the tables");
+        let mut counted = BTreeMap::new();
+        for (table,) in tables {
+            let (count,): (i64,) = sqlx::query_as(&format!("SELECT COUNT(*) FROM \"{table}\""))
+                .fetch_one(pool)
+                .await
+                .expect("a count");
+            counted.insert(table, count);
+        }
+        counted
     }
 
     async fn connect(&self, account: &Account) -> (GatewaySocket, Value) {
@@ -926,6 +966,9 @@ async fn an_unanswered_call_looks_the_same_to_the_caller_whatever_the_recipient_
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{joined}");
+        if matches!(choice, "waiting" | "dismissed") {
+            server.answers_no_call(alice, dm_id).await;
+        }
         let mut known = stage.known.clone();
         known.insert(dm_id.to_string(), "dm");
         let mut fields: Vec<String> = joined
@@ -1026,17 +1069,15 @@ async fn a_request_waits_in_silence_until_it_is_accepted() {
     server
         .post(&format!("/dms/{dm_id}/ack"), &alice, json!({}))
         .await;
-    for (method, path) in [
-        (
-            Method::PUT,
-            format!("/dms/{dm_id}/messages/{first}/reactions/%F0%9F%91%8D"),
-        ),
-        (Method::PUT, format!("/dms/{dm_id}/pins/{first}")),
+    for path in [
+        format!("/dms/{dm_id}/messages/{first}/reactions/%F0%9F%91%8D"),
+        format!("/dms/{dm_id}/pins/{first}"),
     ] {
-        let (status, refused) = server.call(method, &path, &alice, None).await;
+        let (status, refused) = server.call(Method::PUT, &path, &alice, None).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {refused}");
         assert_eq!(refused["code"], WAITING_CODE);
     }
+    server.answers_no_call(&alice, dm_id).await;
     assert_eq!(names(&heard(&mut bob_socket).await), Vec::<&str>::new());
     let answer = format!("/users/@me/message-requests/{dm_id}");
     let (status, _) = server.call(Method::PUT, &answer, &bob, None).await;
@@ -1229,5 +1270,250 @@ async fn existing_accounts_keep_their_mode_and_may_take_the_new_one() {
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn an_ignored_person_invites_and_asks_for_a_stream_without_a_sound_nor_a_sign() {
+    const STREAM: u64 = 1 << 14;
+    let mut seen = Vec::new();
+    for ignoring in [false, true] {
+        let stage = stage("voice-twin").await;
+        let Stage {
+            server,
+            alice,
+            bob,
+            carol,
+            room,
+            known,
+        } = &stage;
+        let lounge = server
+            .post(
+                &format!("/guilds/{}/channels", room.guild),
+                carol,
+                json!({ "name": "Salon vocal", "kind": "voice" }),
+            )
+            .await;
+        let lounge = id_of(&lounge["id"]);
+        server
+            .ok(
+                Method::PUT,
+                &format!("/channels/{lounge}/overwrites/{}", alice.id),
+                carol,
+                Some(json!({ "target_kind": "member", "allow": STREAM, "deny": 0 })),
+            )
+            .await;
+        server.subscribe(alice, "alice").await;
+        if ignoring {
+            server
+                .put(&format!("/users/@me/ignores/{}", bob.id), alice)
+                .await;
+        }
+        let mut known = known.clone();
+        known.insert(lounge.to_string(), "lounge");
+        let (mut listening, _) = server.connect(alice).await;
+        let (mut bob_socket, _) = server.connect(bob).await;
+        let (mut carol_socket, _) = server.connect(carol).await;
+        let kept = |waiting: Value, states: Value| (waiting, states);
+        let before = kept(
+            server.get("/users/@me/inbox/unread", alice).await,
+            server.get("/read-states", alice).await,
+        );
+        for account in [bob, carol] {
+            server.take_seat(account, room.guild, lounge).await;
+        }
+        for socket in [&mut listening, &mut bob_socket, &mut carol_socket] {
+            heard(socket).await;
+        }
+        let mut log = Vec::new();
+        for (path, event) in [
+            ("/voice/invite", "VOICE_INVITE_CREATE"),
+            ("/voice/stream-request", "VOICE_STREAM_REQUEST"),
+        ] {
+            if event == "VOICE_STREAM_REQUEST" {
+                server.take_seat(alice, room.guild, lounge).await;
+                heard(&mut listening).await;
+            }
+            for (who, account) in [("bob", bob), ("carol", carol)] {
+                for attempt in ["first", "again"] {
+                    let (status, answer) = server
+                        .call(
+                            Method::POST,
+                            path,
+                            account,
+                            Some(json!({ "user_id": alice.id })),
+                        )
+                        .await;
+                    assert_eq!(status == StatusCode::OK, attempt == "first", "{answer}");
+                    log.push(format!(
+                        "{who} {path} {attempt} {status} {}",
+                        blurred(&answer, &known)
+                    ));
+                }
+            }
+            let senders: Vec<Snowflake> = heard(&mut listening)
+                .await
+                .iter()
+                .filter(|(_, data)| data.get("from").is_some())
+                .map(|(name, data)| {
+                    assert_eq!(name, event);
+                    id_of(&data["from"]["id"])
+                })
+                .collect();
+            if ignoring {
+                assert_eq!(senders, [carol.id], "{event}");
+            } else {
+                assert_eq!(senders, [bob.id, carol.id], "{event}");
+            }
+            for (who, socket) in [("bob", &mut bob_socket), ("carol", &mut carol_socket)] {
+                for (name, data) in heard(socket).await {
+                    log.push(format!("{who} hears {name} {}", blurred(&data, &known)));
+                }
+            }
+        }
+        let after = kept(
+            server.get("/users/@me/inbox/unread", alice).await,
+            server.get("/read-states", alice).await,
+        );
+        assert_eq!(before, after);
+        assert_eq!(server.pushes(), 0);
+        stage.server.cleanup().await;
+        seen.push(log);
+    }
+    assert!(seen[0].len() >= 8);
+    assert_eq!(seen[0], seen[1]);
+}
+
+#[tokio::test]
+async fn ignoring_someone_or_answering_a_request_is_written_nowhere_else() {
+    let server = spawn_server("trace").await;
+    let alice = server.register("alice_j63a_trace").await;
+    let bob = server.register("bob_j63a_trace").await;
+    let carol = server.register("carol_j63a_trace").await;
+    server.room(&carol, &[&alice, &bob]).await;
+    let from_bob = server.direct(&bob, &alice).await;
+    let from_carol = server.direct(&carol, &alice).await;
+    server.tell(&bob, from_bob, "Bonjour").await;
+    server.tell(&carol, from_carol, "Bonsoir").await;
+    let ignore = format!("/users/@me/ignores/{}", bob.id);
+    let mut before = server.rows().await;
+    assert!(before.keys().any(|table| table.contains("audit")));
+    for (method, path, moved) in [
+        (Method::PUT, ignore.clone(), 1),
+        (Method::PUT, ignore.clone(), 0),
+        (Method::DELETE, ignore.clone(), -1),
+        (Method::DELETE, ignore, 0),
+        (
+            Method::DELETE,
+            format!("/users/@me/message-requests/{from_bob}"),
+            0,
+        ),
+        (
+            Method::PUT,
+            format!("/users/@me/message-requests/{from_carol}"),
+            0,
+        ),
+    ] {
+        server.ok(method.clone(), &path, &alice, None).await;
+        let after = server.rows().await;
+        assert_eq!(
+            after["user_ignores"] - before["user_ignores"],
+            moved,
+            "{method} {path}"
+        );
+        for (table, count) in &after {
+            assert!(
+                *count == before[table] || ["user_ignores", "dm_read_states"].contains(&&**table),
+                "{method} {path} writes in {table}"
+            );
+        }
+        before = after;
+    }
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_report_from_a_request_reaches_one_server_and_carries_nothing_of_the_message() {
+    let server = spawn_server("report").await;
+    let operator = server.register("operator_j63a_rep").await;
+    let alice = server.register("alice_j63a_rep").await;
+    let bob = server.register("bob_j63a_rep").await;
+    let carol = server.register("carol_j63a_rep").await;
+    let dave = server.register("dave_j63a_rep").await;
+    let chosen = server.room(&carol, &[&alice, &bob]).await;
+    let other = server.room(&dave, &[&alice, &bob]).await;
+    let dm_id = server.direct(&bob, &alice).await;
+    let said = server.tell(&bob, dm_id, "Un propos à signaler").await;
+    let shared: Vec<Snowflake> = server
+        .get(&format!("/users/{}/mutuals", bob.id), &alice)
+        .await["guilds"]
+        .as_array()
+        .expect("shared servers")
+        .iter()
+        .map(|guild| id_of(&guild["id"]))
+        .collect();
+    assert_eq!(shared.len(), 2);
+    assert!(shared.contains(&chosen.guild) && shared.contains(&other.guild));
+
+    let (mut watching, _) = server.connect(&bob).await;
+    heard(&mut watching).await;
+    let filed = server
+        .post(
+            &format!("/guilds/{}/reports", chosen.guild),
+            &alice,
+            json!({ "target_user_id": bob.id, "reason": "Des messages répétés" }),
+        )
+        .await;
+    let listed = server
+        .get(&format!("/guilds/{}/reports", chosen.guild), &carol)
+        .await;
+    maintenance::set_instance_admin(&server.state.db.pool, "operator_j63a_rep", true)
+        .await
+        .expect("promotion");
+    crate::common::arm_admin(
+        &server.client,
+        &format!("{}/api/v1", server.http),
+        &operator.identify,
+        PASSWORD,
+    )
+    .await;
+    let everywhere = server.get("/admin/reports", &operator).await;
+    for list in [&listed, &everywhere] {
+        assert_eq!(list.as_array().map(Vec::len), Some(1), "{list}");
+        let report = &list[0];
+        assert_eq!(report, &filed);
+        assert_eq!(report["guild_id"], json!(chosen.guild));
+        assert_eq!(report["reporter_id"], json!(alice.id));
+        assert_eq!(report["target_user_id"], json!(bob.id));
+        assert_eq!(report["reason"], "Des messages répétés");
+        for private in ["target_message_id", "channel_id", "message_content"] {
+            assert_eq!(report[private], Value::Null, "{private}");
+        }
+        let text = report.to_string();
+        for private in [dm_id.to_string(), said.to_string()] {
+            assert!(!text.contains(&private), "{text}");
+        }
+    }
+    let elsewhere = format!("/guilds/{}/reports", other.guild);
+    assert_eq!(server.get(&elsewhere, &dave).await, json!([]));
+    assert_eq!(names(&heard(&mut watching).await), Vec::<&str>::new());
+    assert_eq!(server.requests(&alice).await, [(dm_id, 1)]);
+
+    server
+        .delete(&format!("/guilds/{}/members/me", other.guild), &alice)
+        .await;
+    let (status, _) = server
+        .call(
+            Method::POST,
+            &elsewhere,
+            &alice,
+            Some(json!({ "target_user_id": bob.id, "reason": "Trop tard" })),
+        )
+        .await;
+    assert!(
+        matches!(status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND),
+        "{status}"
+    );
+    assert_eq!(server.get(&elsewhere, &dave).await, json!([]));
     server.cleanup().await;
 }

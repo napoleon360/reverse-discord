@@ -316,16 +316,17 @@ async fn catch_up(
     state: &AppState,
     audience: &mut Audience,
     discretion: &mut Option<Discretion>,
-) -> broadcast::Receiver<GatewayEvent> {
+) -> Option<broadcast::Receiver<GatewayEvent>> {
     let mut round = 1;
     loop {
         let events = state.events.subscribe();
         audience.invalidate(&state.db.pool).await;
-        if let Some(discretion) = discretion {
-            discretion.reload(&state.db.pool).await;
-        }
+        let discreet = match discretion {
+            Some(discretion) => discretion.reload(&state.db.pool).await,
+            None => true,
+        };
         if round == CATCH_UP_ROUNDS || !state.events.overran(&events) {
-            return events;
+            return discreet.then_some(events);
         }
         round += 1;
     }
@@ -357,7 +358,11 @@ async fn pump(
                     Err(RecvError::Lagged(skipped)) => {
                         warn!(skipped, "gateway session fell behind the event stream, it resumes from a fresh snapshot");
                         crate::metrics::gateway_session_lagged();
-                        events = catch_up(&state, &mut audience, &mut discretion).await;
+                        let Some(level) = catch_up(&state, &mut audience, &mut discretion).await
+                        else {
+                            break;
+                        };
+                        events = level;
                         resume::interrupt(&session_id);
                         continue;
                     }
@@ -1417,12 +1422,51 @@ mod tests {
                 .await
                 .expect("an empty list"),
         );
-        let (mut events, ()) =
-            tokio::join!(catch_up(&state, &mut audience, &mut discretion), async {
-                flood(200)
-            });
+        let (events, ()) = tokio::join!(catch_up(&state, &mut audience, &mut discretion), async {
+            flood(200)
+        });
+        let mut events = events.expect("the lists were read again");
         assert!(matches!(events.try_recv(), Err(TryRecvError::Empty)));
         flood(1);
         assert!(events.try_recv().is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_session_that_missed_events_ends_when_its_lists_cannot_be_read_again() {
+        for readable in [true, false] {
+            let state = narrow_state(8).await;
+            let viewer = UserId::from_u64(if readable { 63_101 } else { 63_102 });
+            let session_id = format!("late-session-{readable}");
+            let mut link = resume::open(&session_id, viewer);
+            let discretion = Discretion::load(&state.db.pool, viewer)
+                .await
+                .expect("an empty list");
+            let events = state.events.subscribe();
+            for index in 0..20 {
+                let _ = state.events.send(GatewayEvent::user(
+                    viewer,
+                    "FLOOD",
+                    serde_json::json!({ "index": index }),
+                ));
+            }
+            if !readable {
+                state.db.pool.close().await;
+            }
+            let pumping = tokio::spawn(pump(
+                state.clone(),
+                session_id.clone(),
+                (viewer, SessionId::from_u64(1)),
+                Audience::new(viewer, Vec::new()),
+                events,
+                None,
+                Some(discretion),
+            ));
+            let shown = tokio::time::timeout(Duration::from_secs(5), link.inbox.recv()).await;
+            assert!(matches!(shown, Ok(None)), "{readable}");
+            let resumed = resume::attach(&session_id, viewer, 0);
+            assert_eq!(resumed.is_some_and(|link| link.fresh), readable);
+            pumping.abort();
+            resume::close(&session_id);
+        }
     }
 }

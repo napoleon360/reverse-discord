@@ -1,5 +1,6 @@
 use super::audit::Audit;
 use super::guilds::require_member;
+use super::message_requests::refuse_held;
 use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::calls;
@@ -102,6 +103,11 @@ pub async fn join(
             .ok_or(AppError::VoiceSeatEnded)?;
     } else {
         state.voice.ask_in(user.id);
+    }
+    if let VoiceTarget::Dm(dm_id) = target {
+        refuse_held(&state, dm_id, user.id)
+            .await
+            .map_err(voice_rights::shown)?;
     }
     let preferred = if state.sfu.reachable().await {
         VoiceMode::Sfu

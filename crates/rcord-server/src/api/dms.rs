@@ -1056,6 +1056,9 @@ pub async fn ring_call(
     Path(dm_id): Path<u64>,
 ) -> AppResult<Json<DmCall>> {
     let dm_id = ChannelId::from_u64(dm_id);
+    super::message_requests::refuse_held(&state, dm_id, user.id)
+        .await
+        .map_err(voice_rights::shown)?;
     let ring = voice_rights::ringing(&state, user.id, dm_id).await?;
     state.throttle(&format!("call-ring:{}", user.id), RING_LIMIT, RING_WINDOW)?;
     let epoch = state
@@ -1073,6 +1076,7 @@ pub async fn decline_call(
     Path(dm_id): Path<u64>,
 ) -> AppResult<Json<Option<DmCall>>> {
     let channel = recipient_channel(&state, dm_id, user.id).await?;
+    super::message_requests::refuse_held(&state, channel.id, user.id).await?;
     state.throttle(
         &format!("call-decline:{}", user.id),
         DECLINE_LIMIT,

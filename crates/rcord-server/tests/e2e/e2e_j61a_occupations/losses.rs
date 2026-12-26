@@ -486,7 +486,12 @@ impl Case {
         drop(go);
         let mut last = next.await.expect("the connection of the writing");
         let applied = within(PROMPT, async || self.applied(loss)).await;
-        let waited = !answer.is_finished();
+        let to_answer = if NOTHING_LEFT_TO_DO.contains(&loss) {
+            PATIENCE
+        } else {
+            PROMPT / 10
+        };
+        let waited = !within(to_answer, async || answer.is_finished()).await;
         last.lock_handle()
             .await
             .expect("the last connection")

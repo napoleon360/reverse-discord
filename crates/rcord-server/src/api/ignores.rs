@@ -65,8 +65,9 @@ pub async fn add(
         return Err(AppError::BadRequest("you cannot ignore yourself".into()));
     }
     match ignores::add(&state.db.pool, user.id, target.id, unix_now_secs() as i64).await? {
-        IgnoreOutcome::Ignored => Ok(Json(announce(&state, user.id).await?)),
-        IgnoreOutcome::AlreadyIgnored => Ok(Json(ignores::ids(&state.db.pool, user.id).await?)),
+        IgnoreOutcome::Ignored | IgnoreOutcome::AlreadyIgnored => {
+            Ok(Json(announce(&state, user.id).await?))
+        }
         IgnoreOutcome::LimitReached => Err(AppError::BadRequest(format!(
             "ignored people are limited to {IGNORES_MAX}"
         ))),
@@ -79,9 +80,6 @@ pub async fn remove(
     Path(target_id): Path<u64>,
 ) -> AppResult<Json<Vec<UserId>>> {
     throttle(&state, user.id)?;
-    if ignores::remove(&state.db.pool, user.id, UserId::from_u64(target_id)).await? {
-        Ok(Json(announce(&state, user.id).await?))
-    } else {
-        Ok(Json(ignores::ids(&state.db.pool, user.id).await?))
-    }
+    ignores::remove(&state.db.pool, user.id, UserId::from_u64(target_id)).await?;
+    Ok(Json(announce(&state, user.id).await?))
 }

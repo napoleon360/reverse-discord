@@ -1,20 +1,21 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { motion } from "../lib/avatarMotion";
-  import { request } from "../lib/api";
+  import { ApiError, request } from "../lib/api";
   import type { DmMessage, Id, MessageRequest, User } from "../lib/api";
   import { accentColor, avatarPicture, displayName, initials } from "../lib/format";
   import { plainExcerpt } from "../lib/markdown";
   import { acceptRequest, dismissRequest, previewRequest, refreshRequests } from "../lib/messageRequests";
   import { openFullProfile } from "../lib/profileModal";
   import { blockFriend } from "../lib/sharedActions";
-  import { app, mentionContext, openReport, openRequests } from "../lib/store";
+  import { app, mentionContext, openRequests } from "../lib/store";
   import { pushToast } from "../lib/toasts";
   import Icon from "./Icon.svelte";
   import RequestsOffer from "./RequestsOffer.svelte";
   import RichMessage from "./RichMessage.svelte";
 
   type Commons = { guilds: { id: Id; name: string }[] };
+  type Shared = Commons["guilds"] | "loading" | "failed";
   type Preview = { key: string; messages: DmMessage[] | null; failed: boolean };
 
   const PLAIN_LIMIT = 4000;
@@ -25,7 +26,8 @@
   let bared = $state<Id | null>(null);
   let confirming = $state<Id | null>(null);
   let busy = $state(false);
-  let commons = $state<Record<Id, Commons["guilds"]>>({});
+  let commons = $state<Record<Id, Shared>>({});
+  let reporting = $state.raw<{ sender: User } | null>(null);
   let heading = $state<HTMLHeadingElement | null>(null);
 
   const waiting = $derived(openRequests($app));
@@ -73,10 +75,10 @@
   $effect(() => {
     for (const { sender } of waiting) {
       if (commons[sender.id] === undefined) {
-        commons[sender.id] = [];
+        commons[sender.id] = "loading";
         void request<Commons>("GET", `/users/${sender.id}/mutuals`)
           .then((found) => (commons[sender.id] = found.guilds))
-          .catch(() => undefined);
+          .catch((failure: unknown) => (commons[sender.id] = failure instanceof ApiError && failure.status === 404 ? [] : "failed"));
       }
     }
   });
@@ -136,7 +138,13 @@
     ];
   }
 
-  function shared(names: Commons["guilds"]): string {
+  function shared(names: Shared): string {
+    if (names === "loading") {
+      return "Recherche des serveurs en commun…";
+    }
+    if (names === "failed") {
+      return "Serveurs en commun indisponibles";
+    }
     return names.length === 0 ? "Aucun serveur en commun" : `En commun : ${names.map((guild) => guild.name).join(", ")}`;
   }
 </script>
@@ -149,6 +157,15 @@
 </header>
 
 <div class="requests" data-testid="message-requests">
+  {#if reporting !== null}
+    {#key reporting}
+      {#await import("./RequestReport.svelte") then loaded}
+        <loaded.default sender={reporting.sender} onclose={() => (reporting = null)} />
+      {:catch}
+        <p class="ui-alert danger" role="alert">Signalement indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+      {/await}
+    {/key}
+  {/if}
   {#if $app.settings.ui.message_requests_offer === true}
     <RequestsOffer />
   {/if}
@@ -170,7 +187,6 @@
       {#each waiting as entry (entry.dm_id)}
         {@const name = displayName(entry.sender)}
         {@const picture = avatarPicture(entry.sender.avatar_url, { motion: $motion, hovering: false })}
-        {@const guilds = commons[entry.sender.id] ?? []}
         {@const open = opened === entry.dm_id}
         <li class="request" data-testid="message-request" data-dm-id={entry.dm_id}>
           <div class="who">
@@ -188,7 +204,7 @@
               {#if entry.sender.bot === true}
                 <span class="ui-badge">APP</span>
               {/if}
-              <small>{shared(guilds)}</small>
+              <small>{shared(commons[entry.sender.id] ?? "loading")}</small>
             </div>
           </div>
           {#if entry.is_encrypted}
@@ -288,18 +304,15 @@
             {#if confirming === entry.dm_id}
               <button type="button" class="button-quiet" onclick={() => (confirming = null)}>Annuler</button>
             {/if}
-            {#if guilds[0] !== undefined}
-              {@const place = guilds[0]}
-              <button
-                type="button"
-                class="button-quiet"
-                title={`Prévenir les modérateurs de ${place.name}`}
-                data-testid="message-request-report"
-                onclick={() => openReport({ kind: "user", guildId: place.id, userId: entry.sender.id })}
-              >
-                Signaler
-              </button>
-            {/if}
+            <button
+              type="button"
+              class="button-quiet"
+              title="Prévenir les modérateurs d'un serveur en commun"
+              data-testid="message-request-report"
+              onclick={() => (reporting = { sender: entry.sender })}
+            >
+              Signaler
+            </button>
           </div>
         </li>
       {/each}

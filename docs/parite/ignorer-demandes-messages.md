@@ -36,6 +36,6 @@ Sources :
 | Voir le profil et les serveurs communs | Serveurs communs affichés sur la demande, profil ouvrable | identique |
 | Accepter ou ignorer | « Accepter » et « Ignorer » en un geste | identique |
 | Une demande ignorée ne se retrouve pas ; la personne peut en refaire une | Elle ne revient pas dans le dossier ; ouvrir soi-même la conversation et y écrire l'accepte | adapté à rcord : une nouvelle demande n'efface pas le refus |
-| Signaler et bloquer | « Bloquer » en deux temps, « Signaler » aux modérateurs d'un serveur commun | adapté à rcord : les signalements se traitent par serveur |
+| Signaler et bloquer | « Bloquer » en deux temps ; « Signaler » ouvre une fenêtre qui nomme le serveur destinataire (à choisir s'il y en a plusieurs en commun), dit qui lira et ce qui part, et n'envoie rien sans confirmation | adapté à rcord : les signalements se traitent par serveur, et rien du message privé n'est transmis |
 | Onglet « Indésirables » séparé | Aucun tri automatique | non fait |
 | L'expéditeur voit sa conversation comme d'habitude | Même chose, trois messages au plus avant l'acceptation | adapté à rcord : limite propre à rcord, contre l'insistance |

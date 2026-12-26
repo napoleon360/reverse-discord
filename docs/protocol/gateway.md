@@ -60,7 +60,7 @@ Limites : une trame ou un message de plus de 64 Kio ferme la connexion ; `RCORD_
 | Compte humain : déjà 16 sockets gateway ouvertes (J47d) | fermeture `4014` | fermer un onglet ; l’interface attend 60 s avant de réessayer |
 | Compte humain : plus de 1 200 trames en 10 s (J47d) | fermeture `4008` | ralentir |
 
-Le flux d’événements du serveur est un tampon partagé de `RCORD_GATEWAY_EVENT_BUFFER` événements (1024 par défaut). Une session qui prend plus de retard que cela a perdu des événements : le serveur l’interrompt au lieu de continuer avec un trou, et son `Resume` repart d’un `READY` complet (J47d) qui remplace ce qui manque. Aucun événement n’est donc perdu en silence. `GET /metrics` compte ces cas dans `gateway_sessions_lagged_total`, et les fermetures pour silence dans `gateway_heartbeat_timeouts_total`.
+Le flux d’événements du serveur est un tampon partagé de `RCORD_GATEWAY_EVENT_BUFFER` événements (1024 par défaut). Une session qui prend plus de retard que cela a perdu des événements : le serveur l’interrompt au lieu de continuer avec un trou, et son `Resume` repart d’un `READY` complet (J47d) qui remplace ce qui manque. Aucun événement n’est donc perdu en silence. Si la base ne permet pas de relire à ce moment les personnes ignorées et les demandes de messages, la session est fermée au lieu d’être gardée : son `Resume` reçoit `Invalid Session` et le client refait `Identify`. `GET /metrics` compte ces cas dans `gateway_sessions_lagged_total`, et les fermetures pour silence dans `gateway_heartbeat_timeouts_total`.
 
 ## Présence
 
