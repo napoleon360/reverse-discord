@@ -2,7 +2,8 @@ use super::*;
 use rcord_proto::gateway::PresenceStatus;
 use rcord_proto::voice::VoiceTarget;
 use rcord_server::gateway::dispatcher::GatewayEvent;
-use rcord_server::gateway::{presence, voice_rights};
+use rcord_server::gateway::presence;
+use rcord_server::gateway::voice_rights::{self, Entry};
 use rcord_server::maintenance;
 
 const CROWD: u64 = 40;
@@ -20,9 +21,9 @@ impl Scene {
             taken.push(self.state.db.rights.acquire().await.expect("a connection"));
         }
         tokio::time::sleep(MISSED).await;
-        assert!(!self.state.voice.due().is_empty());
+        assert_ne!(self.state.voice.late_seats(), 0);
         drop(taken);
-        assert!(within(SHORT_STORM, async || self.state.voice.due().is_empty()).await);
+        assert!(within(SHORT_STORM, async || self.state.voice.late_seats() == 0).await);
     }
 
     pub(super) async fn sits(&self, number: u64) -> Snowflake {
@@ -30,6 +31,25 @@ impl Scene {
     }
 
     pub(super) async fn sits_in(&self, room: Room, number: u64) -> Snowflake {
+        let id = self.somebody(number).await;
+        guilds::add_member(&self.state.db.pool, room.guild_id, id)
+            .await
+            .expect("a member");
+        self.takes_a_seat(room, id).await;
+        id
+    }
+
+    pub(super) async fn takes_a_seat(&self, room: Room, id: Snowflake) {
+        let target = VoiceTarget::Guild {
+            guild_id: room.guild_id,
+            channel_id: room.channel_id,
+        };
+        let entry =
+            voice_rights::enter(&self.state, id, target, (Some(id), false), VoiceMode::P2p).await;
+        assert!(matches!(entry, Ok(Entry::Seated(_))), "a seat");
+    }
+
+    pub(super) async fn somebody(&self, number: u64) -> Snowflake {
         let pool = &self.state.db.pool;
         let id = Snowflake::from_u64(FIRST_OF_THE_CROWD + number);
         let name = format!("place_{number}");
@@ -43,9 +63,6 @@ impl Scene {
         .execute(pool)
         .await
         .expect("an account");
-        guilds::add_member(pool, room.guild_id, id)
-            .await
-            .expect("a member");
         let now = i64::try_from(now_secs()).expect("a date");
         sessions::insert(
             pool,
@@ -63,13 +80,6 @@ impl Scene {
         .await
         .expect("a session");
         presence::connect(id, id, PresenceStatus::Online, None);
-        let target = VoiceTarget::Guild {
-            guild_id: room.guild_id,
-            channel_id: room.channel_id,
-        };
-        voice_rights::enter(&self.state, id, target, (Some(id), false), VoiceMode::P2p)
-            .await
-            .expect("a seat");
         id
     }
 }
@@ -192,7 +202,7 @@ async fn storm(length: Duration, patience: Option<Duration>) {
         let state = scene.state.clone();
         load.push(tokio::spawn(async move {
             loop {
-                voice_rights::review(&state, state.voice.seats()).await;
+                read_again(&state).await;
             }
         }));
     }
@@ -254,7 +264,7 @@ async fn storm(length: Duration, patience: Option<Duration>) {
         .expect("the end of the write");
     writer.close().await.expect("a closed writer");
     let started = Instant::now();
-    voice_state::reconcile(&scene.state, scene.room.guild_id).await;
+    change_followed(&scene.state, scene.room.guild_id).await;
     let reread = started.elapsed();
     assert!(scene.state.voice.get(crowd[0]).is_none());
     assert_eq!(occupations()[1..], before[1..]);

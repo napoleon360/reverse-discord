@@ -1,5 +1,9 @@
-use crate::gateway::voice_rights::{self, Door, Place, Pulse, Reading};
+use crate::error::AppError;
+use crate::gateway::voice_rights;
+use crate::gateway::voice_round::Line;
+use crate::gateway::voice_state::rounds::Pulse;
 use crate::gateway::voice_state::VoiceState;
+use crate::gateway::voice_verdict::{Place, Want};
 use crate::state::AppState;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -31,7 +35,6 @@ const CONTROL_WINDOW: Duration = Duration::from_secs(10);
 const AUDIO_PACKETS_PER_SECOND: u32 = 100;
 const AUDIO_BURST_US: f64 = 2_000_000.0;
 const AUDIO_REFILL_PER_SECOND: f64 = 1.25;
-const SESSION_RECHECK: Duration = Duration::from_secs(30);
 const REFRESH_INTERVAL: Duration = Duration::from_millis(500);
 const PING_INTERVAL: Duration = Duration::from_secs(15);
 const KEYFRAME_SPACING: Duration = Duration::from_secs(1);
@@ -822,10 +825,13 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
         session: Some(relay_session),
         ..Place::of(&current)
     };
-    let refusal = match voice_rights::read(&state, Door::Entry, user_id, place).await {
-        Reading::Granted(_) if state.voice.sits_in(user_id, channel_id) => None,
-        Reading::Granted(_) | Reading::Refused(_) => Some("forbidden"),
-        Reading::Unreadable => Some(VOICE_RIGHTS_UNREADABLE),
+    let mut line = Line::open(&state, Want::Session(user_id, relay_session));
+    let refusal = match voice_rights::read(&state, user_id, place).await {
+        Ok(_) if state.voice.sits_in(user_id, channel_id) => None,
+        Err(error) if error.is_failure() || matches!(error, AppError::TooManyRequests) => {
+            Some(VOICE_RIGHTS_UNREADABLE)
+        }
+        Ok(_) | Err(_) => Some("forbidden"),
     };
     if let Some(reason) = refusal {
         state.relay.leave(channel_id, user_id, connection);
@@ -855,7 +861,6 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
     }
     let mut refresh = tokio::time::interval(REFRESH_INTERVAL);
     let mut ping = tokio::time::interval(PING_INTERVAL);
-    let mut recheck = tokio::time::interval(SESSION_RECHECK);
     let mut budget = ByteBudget::new();
     let started = Instant::now();
     let mut voice_budget = AudioBudget::new(started);
@@ -950,8 +955,8 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
                     break;
                 }
             }
-            _ = recheck.tick() => {
-                if voice_rights::session(&state, user_id, relay_session).await == Pulse::Revoked {
+            pulse = line.turned() => {
+                if pulse == Pulse::Revoked {
                     break;
                 }
             }

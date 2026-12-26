@@ -5,7 +5,9 @@ use super::roles::require_channel_permission;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::voice_round::Change;
 use crate::gateway::voice_state;
+use crate::gateway::voice_state::rounds::Mark;
 use crate::state::AppState;
 use crate::storage::local_fs;
 use axum::extract::{Path, State};
@@ -186,7 +188,9 @@ pub(super) async fn remove_temporary(state: &AppState, channel: &Channel) -> App
     if !channel.is_temporary() || waits {
         return Ok(false);
     }
-    let Some(stored) = channels::delete(&state.db.pool, channel.id).await? else {
+    let change = Change::of(state, Mark::Room(channel.id));
+    let deleted = change.write(channels::delete(&state.db.pool, channel.id));
+    let Some(stored) = deleted.await? else {
         return Ok(false);
     };
     voice_state::close_channel(state, channel.id);

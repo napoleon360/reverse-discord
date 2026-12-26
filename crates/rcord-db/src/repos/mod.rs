@@ -79,6 +79,7 @@ pub mod throttle;
 pub mod upload_sessions;
 pub mod users;
 pub mod voice;
+pub mod voice_rights;
 pub mod webhooks;
 
 #[cfg(test)]

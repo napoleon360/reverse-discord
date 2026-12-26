@@ -5,6 +5,8 @@ use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::voice_rights::Cut;
+use crate::gateway::voice_round::Change;
+use crate::gateway::voice_state::rounds::Mark;
 use crate::gateway::{activity_log, voice_state};
 use crate::state::AppState;
 use crate::storage::local_fs;
@@ -109,7 +111,9 @@ pub async fn change_password(
     if !users::set_password_hash(&state.db.pool, user.id, &hash).await? {
         return Err(AppError::NotFound);
     }
-    let revoked_sessions = sessions::revoke_others(&state.db.pool, user.id, &token).await?;
+    let revoked_sessions = Change::of(&state, Mark::Person(user.id))
+        .write(sessions::revoke_others(&state.db.pool, user.id, &token))
+        .await?;
     announce_revocation(&state, user.id, Cut::Others(user.session_id));
     let device_token = super::auth::renew_devices(&state, user.id).await?;
     crate::system::notify(
@@ -136,14 +140,15 @@ pub async fn delete_account(
     confirm_fresh(&state, &user, &body.password).await?;
     let owned = applications::list_for_owner(&state.db.pool, user.id).await?;
     let tombstone = format!("deleted:{}", user.id);
-    let outcome = instance::delete_account(
-        &state.db.pool,
-        user.id,
-        &tombstone,
-        DELETED_USER_NAME,
-        AppState::now_secs() as i64,
-    )
-    .await?;
+    let outcome = Change::of(&state, Mark::Person(user.id))
+        .write(instance::delete_account(
+            &state.db.pool,
+            user.id,
+            &tombstone,
+            DELETED_USER_NAME,
+            AppState::now_secs() as i64,
+        ))
+        .await?;
     let deleted = match outcome {
         AccountDeletion::Deleted(deleted) => *deleted,
         AccountDeletion::OwnsGuilds => {

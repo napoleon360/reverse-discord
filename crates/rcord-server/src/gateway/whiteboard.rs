@@ -1,4 +1,5 @@
 use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::voice_verdict::Sight;
 use crate::state::AppState;
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::whiteboard::{
@@ -291,12 +292,26 @@ impl WhiteboardHub {
         left
     }
 
-    pub fn guild_boards(&self, guild_id: GuildId) -> Vec<(ChannelId, Vec<UserId>)> {
-        self.boards()
+    pub fn sights(&self) -> Vec<Sight> {
+        let boards = self.boards();
+        boards
             .iter()
-            .filter(|(_, board)| board.guild_id == Some(guild_id))
-            .map(|(channel_id, board)| (*channel_id, board.viewers.keys().copied().collect()))
+            .filter_map(|(channel_id, board)| Some((*channel_id, board.guild_id?, board)))
+            .flat_map(|(channel_id, guild_id, board)| {
+                board.viewers.keys().map(move |user_id| Sight {
+                    user_id: *user_id,
+                    guild_id,
+                    channel_id,
+                    connects: false,
+                })
+            })
             .collect()
+    }
+
+    pub fn shows(&self, channel_id: ChannelId, user_id: UserId) -> bool {
+        self.boards()
+            .get(&channel_id)
+            .is_some_and(|board| board.viewers.contains_key(&user_id))
     }
 
     pub fn sweep(&self, connected: impl Fn(UserId) -> bool, idle: Duration) -> Departures {
@@ -472,28 +487,6 @@ pub fn evict_guild_member(state: &AppState, guild_id: GuildId, user_id: UserId) 
         let mut recipients = state.whiteboards.viewers(channel_id);
         recipients.push(user_id);
         announce_presence(state, channel_id, &recipients);
-    }
-}
-
-pub async fn reconcile(state: &AppState, guild_id: GuildId) {
-    for (channel_id, viewers) in state.whiteboards.guild_boards(guild_id) {
-        for viewer in viewers {
-            let sees = rcord_db::repos::roles::channel_permissions(
-                &state.db.pool,
-                guild_id,
-                channel_id,
-                viewer,
-            )
-            .await
-            .map(|granted| {
-                granted
-                    .is_some_and(|granted| granted.contains(rcord_proto::Permissions::VIEW_CHANNEL))
-            })
-            .unwrap_or(true);
-            if !sees {
-                evict(state, channel_id, viewer);
-            }
-        }
     }
 }
 

@@ -9,7 +9,8 @@ use rcord_server::api::voice::{moderate, sfu_offer};
 use rcord_server::auth::{AuthUser, Caller};
 use rcord_server::config::{Config, DEFAULT_GATEWAY_EVENT_BUFFER, DEFAULT_GATEWAY_HEARTBEAT_MS};
 use rcord_server::error::AppError;
-use rcord_server::gateway::{bot_voice, calls, voice_state};
+use rcord_server::gateway::voice_state::rounds::Mark;
+use rcord_server::gateway::{bot_voice, calls, voice_round, voice_state};
 use rcord_server::state::AppState;
 use rcord_voice::client::SfuClient;
 use rcord_voice::engine::Engine;
@@ -897,6 +898,16 @@ async fn a_departure_the_relay_hears_of_before_the_offer_leaves_no_session() {
             Json(request),
         ));
         assert!(poll!(&mut offer).is_pending(), "{departure:?}");
+        let read_elsewhere = matches!(departure, Departure::GoesElsewhere);
+        let release = async |locked: &mut sqlx::SqliteConnection| {
+            sqlx::query("COMMIT")
+                .execute(locked)
+                .await
+                .expect("the recipients are free");
+        };
+        if read_elsewhere {
+            release(&mut locked).await;
+        }
         match departure {
             Departure::Leaves => {
                 scene
@@ -917,10 +928,9 @@ async fn a_departure_the_relay_hears_of_before_the_offer_leaves_no_session() {
             }
         }
         assert_ne!(scene.seat(&scene.guest), Some(dm_id), "{departure:?}");
-        sqlx::query("COMMIT")
-            .execute(&mut *locked)
-            .await
-            .expect("the recipients are free");
+        if !read_elsewhere {
+            release(&mut locked).await;
+        }
         let refused = offer.await.err();
         assert!(
             matches!(&refused, Some(AppError::BadRequest(reason)) if reason.contains("before the SFU answered")),
@@ -975,7 +985,8 @@ async fn a_member_moved_while_losing_connect_keeps_no_seat_in_the_destination() 
         .execute(&mut *locked)
         .await
         .expect("the writers resume");
-    voice_state::reconcile(&scene.state, guild.guild_id).await;
+    let marked = voice_round::mark(&scene.state, Mark::Guild(guild.guild_id));
+    voice_round::after(&scene.state, marked).await;
     assert_eq!(scene.seat(&scene.guest), Some(guild.room.channel()));
     let held = scene.state.voice.get(scene.guest.id).expect("a seat");
     let answered = moving.await.map(|Json(described)| described);

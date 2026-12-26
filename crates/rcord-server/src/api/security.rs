@@ -4,6 +4,8 @@ use crate::auth::totp;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::voice_rights::Cut;
+use crate::gateway::voice_round::Change;
+use crate::gateway::voice_state::rounds::Mark;
 use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
@@ -198,12 +200,13 @@ pub async fn revoke_session(
         SESSION_LIMIT,
         SESSION_WINDOW,
     )?;
-    let revoked =
-        sessions::revoke_by_id(&state.db.pool, user.id, SessionId::from_u64(session_id)).await?;
+    let session = SessionId::from_u64(session_id);
+    let revoked = Change::of(&state, Mark::Person(user.id))
+        .write(sessions::revoke_by_id(&state.db.pool, user.id, session))
+        .await?;
     if !revoked {
         return Err(AppError::NotFound);
     }
-    let session = SessionId::from_u64(session_id);
     announce_revocation(&state, user.id, Cut::Session(session));
     Ok(Json(RevokedSessions {
         revoked_sessions: 1,
@@ -222,7 +225,9 @@ pub async fn revoke_other_sessions(
         SESSION_WINDOW,
     )?;
     let token = bearer(&headers)?;
-    let revoked_sessions = sessions::revoke_others(&state.db.pool, user.id, token).await?;
+    let revoked_sessions = Change::of(&state, Mark::Person(user.id))
+        .write(sessions::revoke_others(&state.db.pool, user.id, token))
+        .await?;
     if revoked_sessions > 0 {
         announce_revocation(&state, user.id, Cut::Others(user.session_id));
     }
@@ -280,7 +285,9 @@ pub async fn enable_totp(
     if !security::enable(&state.db.pool, user.id, step as i64, &normalized).await? {
         return Err(already_enabled());
     }
-    let revoked_sessions = sessions::revoke_others(&state.db.pool, user.id, &token).await?;
+    let revoked_sessions = Change::of(&state, Mark::Person(user.id))
+        .write(sessions::revoke_others(&state.db.pool, user.id, &token))
+        .await?;
     if revoked_sessions > 0 {
         announce_revocation(&state, user.id, Cut::Others(user.session_id));
     }
@@ -317,7 +324,10 @@ pub async fn disable_totp(
     second_factor_passed(&state, user.id).await?;
     security::disable(&state.db.pool, user.id).await?;
     let token = bearer(&headers)?;
-    if sessions::revoke_others(&state.db.pool, user.id, token).await? > 0 {
+    let revoked_sessions = Change::of(&state, Mark::Person(user.id))
+        .write(sessions::revoke_others(&state.db.pool, user.id, token))
+        .await?;
+    if revoked_sessions > 0 {
         announce_revocation(&state, user.id, Cut::Others(user.session_id));
     }
     crate::system::notify(&state, user.id, crate::system::Notice::TotpDisabled);

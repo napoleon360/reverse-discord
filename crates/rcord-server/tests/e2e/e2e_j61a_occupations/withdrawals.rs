@@ -13,7 +13,7 @@ impl Scene {
         within(limit, async || self.occupation_of(&self.guest).is_none()).await
     }
 
-    async fn voice_given_by_a_role(&self) -> String {
+    pub(super) async fn voice_given_by_a_role(&self) -> String {
         let role = self
             .api
             .done(
@@ -78,7 +78,7 @@ async fn a_right_withdrawn_ends_the_seat_while_other_changes_keep_falling_on_slo
     let guild_id = scene.room.guild_id;
     load.push(tokio::spawn(async move {
         loop {
-            state.voice.doubt_guild(guild_id);
+            voice_round::mark(&state, Mark::Guild(guild_id));
             tokio::time::sleep(BETWEEN_CHANGES).await;
         }
     }));
@@ -87,7 +87,7 @@ async fn a_right_withdrawn_ends_the_seat_while_other_changes_keep_falling_on_slo
         .await;
     let state = scene.state.clone();
     load.push(tokio::spawn(async move {
-        voice_state::reconcile(&state, guild_id).await;
+        change_followed(&state, guild_id).await;
     }));
     let out = scene.is_out(UNDER_THE_RAIN).await;
     for task in load {
@@ -288,7 +288,7 @@ impl Scene {
         (bot, gateway, link)
     }
 
-    async fn owner_runs_the_instance(&self) {
+    pub(super) async fn owner_runs_the_instance(&self) {
         for statement in [
             "UPDATE users SET is_instance_admin = 1, totp_enabled = 1 WHERE id = ?",
             "UPDATE sessions SET sudo_until = expires_at WHERE user_id = ?",

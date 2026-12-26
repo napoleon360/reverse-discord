@@ -11,8 +11,9 @@ use rcord_proto::Permissions;
 use rcord_server::config::{Config, DEFAULT_GATEWAY_EVENT_BUFFER, DEFAULT_GATEWAY_HEARTBEAT_MS};
 use rcord_server::gateway::relay_census::{Census, CENSUS_INTERVAL};
 use rcord_server::gateway::voice_rights::RightsDesk;
+use rcord_server::gateway::voice_state::rounds::Mark;
 use rcord_server::gateway::voice_state::Occupation;
-use rcord_server::gateway::{bot_voice, voice_state};
+use rcord_server::gateway::{bot_voice, voice_round, voice_state};
 use rcord_server::state::AppState;
 use rcord_voice::client::SfuClient;
 use rcord_voice::engine::Engine;
@@ -30,15 +31,19 @@ use tokio::sync::{watch as gate, Notify};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
+mod breakdowns;
 mod busy_database;
 mod confirmations;
+mod crowded;
 mod endings;
+mod losses;
 mod outages;
 mod returns;
 mod rights_matrix;
 mod shared_readings;
 mod suspension;
 mod withdrawals;
+mod writes;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -212,6 +217,16 @@ async fn status_of(control: SocketAddr, user_id: Snowflake) -> Option<SfuPartici
             .find(|status| status.user_id == user_id),
         other => panic!("expected a status, got {other:?}"),
     }
+}
+
+async fn change_followed(state: &AppState, guild_id: Snowflake) {
+    let marked = voice_round::mark(state, Mark::Guild(guild_id));
+    voice_round::after(state, marked).await;
+}
+
+async fn read_again(state: &AppState) {
+    let asked = voice_round::sweep(state);
+    voice_round::after(state, asked).await;
 }
 
 async fn within(limit: Duration, mut check: impl AsyncFnMut() -> bool) -> bool {
@@ -398,15 +413,18 @@ impl Api {
     }
 
     async fn link(&self, account: &Account) -> Link {
-        let (mut socket, _) = tokio_tungstenite::connect_async(self.ws("/api/v1/voice/relay"))
-            .await
-            .expect("relay upgrade");
+        self.try_link(account).await.expect("relay upgrade")
+    }
+
+    async fn try_link(&self, account: &Account) -> Option<Link> {
+        let opened = tokio_tungstenite::connect_async(self.ws("/api/v1/voice/relay")).await;
+        let (mut socket, _) = opened.ok()?;
         let hello = json!({ "op": "hello", "token": account.token, "webrtc": false });
         socket
             .send(Message::Text(hello.to_string().into()))
             .await
             .expect("hello");
-        Link { socket }
+        Some(Link { socket })
     }
 
     async fn gateway(&self, account: &Account) -> Gateway {
@@ -684,6 +702,10 @@ impl Scene {
         if let Some(database) = database {
             config.database_url = database;
         }
+        Self::serving(relay, wire, config, patience).await
+    }
+
+    async fn serving(relay: Relay, wire: Wire, config: Config, patience: Option<Duration>) -> Self {
         let (api, state) = serve(config, patience).await;
         let owner = api.authenticate("register", "alice_host").await;
         let guest = api.authenticate("register", "bob_guest").await;

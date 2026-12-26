@@ -5,8 +5,10 @@ use crate::error::{AppError, AppResult};
 use crate::gateway::calls;
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
-use crate::gateway::voice_rights::{self, Door, Place, Reading, Standing as Confirmed};
-use crate::gateway::voice_state::{self, VoiceState};
+use crate::gateway::voice_rights::{self, Entry, Standing as Confirmed};
+use crate::gateway::voice_round::Change;
+use crate::gateway::voice_state::rounds::Mark;
+use crate::gateway::voice_state::{self, Joined, VoiceState};
 use crate::metrics;
 use crate::sfu_link::SfuError;
 use crate::state::AppState;
@@ -18,7 +20,7 @@ use rcord_common::time::unix_now_secs;
 use rcord_db::repos::voice::Moderation;
 use rcord_db::repos::{channels, guilds, roles, voice};
 use rcord_proto::gateway::{VoiceStateEvent, PRIORITY_SPEAKER_REFUSED};
-use rcord_proto::ids::{ChannelId, GuildId, SessionId, UserId};
+use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{Channel, ChannelType};
 use rcord_proto::voice::{
@@ -59,8 +61,24 @@ fn not_back(state: &AppState, user: &AuthUser, target: VoiceTarget, error: AppEr
         Some(place) if place != target || matches!(error, AppError::BadRequest(_)) => {
             AppError::VoiceRightsUnreadable
         }
-        Some(_) => error,
+        Some(_) => {
+            if lost_right(&error) {
+                state.voice.ask_in(user.id);
+            }
+            error
+        }
     }
+}
+
+fn lost_right(refusal: &AppError) -> bool {
+    matches!(
+        refusal,
+        AppError::Unauthorized
+            | AppError::Forbidden
+            | AppError::Refused(_)
+            | AppError::NotFound
+            | AppError::TimedOut(_)
+    )
 }
 
 pub async fn join(
@@ -80,41 +98,24 @@ pub async fn join(
     } else {
         state.voice.ask_in(user.id);
     }
-    let holder = (Some(user.session_id), false);
-    let spawned = match target {
-        VoiceTarget::Guild {
-            guild_id,
-            channel_id,
-        } => own_room(&state, user.id, (guild_id, channel_id), target, holder).await?,
-        VoiceTarget::Dm(_) => None,
-    };
-    if let Some(created) = &spawned {
-        target = VoiceTarget::Guild {
-            guild_id: created.guild_id,
-            channel_id: created.id,
-        };
-    }
     let preferred = if state.sfu.reachable().await {
         VoiceMode::Sfu
     } else {
         VoiceMode::P2p
     };
-    let entry = voice_rights::enter(&state, user.id, target, holder, preferred);
+    let entry = seat_or_spawn(&state, &user, target, preferred);
     let entered = if body.returning {
         voice_state::coming_back(entry).await
     } else {
         entry.await
     };
     let joined = match entered {
-        Ok(joined) => joined,
-        Err(error) => {
-            discard_spawned(&state, spawned.as_ref()).await;
-            return Err(if body.returning {
-                not_back(&state, &user, target, error)
-            } else {
-                error
-            });
+        Ok((joined, room)) => {
+            target = room;
+            joined
         }
+        Err(error) if body.returning => return Err(not_back(&state, &user, target, error)),
+        Err(error) => return Err(error),
     };
     metrics::voice_join_total();
     let ssrc = rand::thread_rng().next_u32().max(1);
@@ -209,41 +210,48 @@ async fn hosts_room(
     Ok(!manager)
 }
 
-async fn discard_spawned(state: &AppState, spawned: Option<&Channel>) {
-    if let Some(channel) = spawned {
-        if let Err(error) = super::voice_channels::remove_temporary(state, channel).await {
-            tracing::warn!(%error, channel_id = %channel.id, "an unused temporary voice channel could not be removed");
-        }
+async fn discard_spawned(state: &AppState, channel: &Channel) {
+    if let Err(error) = super::voice_channels::remove_temporary(state, channel).await {
+        tracing::warn!(%error, channel_id = %channel.id, "an unused temporary voice channel could not be removed");
     }
 }
 
-async fn own_room(
+async fn seat_or_spawn(
     state: &AppState,
-    user_id: UserId,
-    (guild_id, channel_id): (GuildId, ChannelId),
+    user: &AuthUser,
     target: VoiceTarget,
-    (session, bot): (Option<SessionId>, bool),
-) -> AppResult<Option<Channel>> {
-    let channel = voice_rights::channel(state, guild_id, channel_id).await?;
-    if !channel.is_temp_voice_generator || channel.kind != ChannelType::Voice {
-        return Ok(None);
+    preferred: VoiceMode,
+) -> AppResult<(Joined, VoiceTarget)> {
+    let holder = (Some(user.session_id), false);
+    let entry = voice_rights::enter(state, user.id, target, holder, preferred).await?;
+    if let Entry::Seated(joined) = entry {
+        return Ok((joined, target));
     }
-    let place = Place::at(target, session, bot);
-    match voice_rights::read(state, Door::Entry, user_id, place).await {
-        Reading::Granted(_) => super::voice_channels::spawn_temporary(state, &channel, user_id)
-            .await
-            .map(Some)
-            .map_err(voice_rights::shown),
-        Reading::Refused(error) => Err(error),
-        Reading::Unreadable => Err(AppError::VoiceRightsUnreadable),
-    }
+    let generator = channels::get(&state.db.pool, target.channel_id())
+        .await
+        .map_err(|error| voice_rights::shown(error.into()))?
+        .ok_or(AppError::NotFound)?;
+    let created = super::voice_channels::spawn_temporary(state, &generator, user.id)
+        .await
+        .map_err(voice_rights::shown)?;
+    let own = VoiceTarget::Guild {
+        guild_id: created.guild_id,
+        channel_id: created.id,
+    };
+    let refusal = match voice_rights::enter(state, user.id, own, holder, preferred).await {
+        Ok(Entry::Seated(joined)) => return Ok((joined, own)),
+        Ok(Entry::Generator) => AppError::NotFound,
+        Err(error) => error,
+    };
+    discard_spawned(state, &created).await;
+    Err(refusal)
 }
 
 async fn confirmed(state: &AppState, user_id: UserId, seat: &VoiceState) -> AppResult<VoiceState> {
-    match voice_rights::confirm(state, Door::Entry, user_id, seat).await {
+    match voice_rights::confirm(state, user_id, user_id, seat).await {
         Confirmed::Kept(current) => Ok(current),
         Confirmed::Ended(error) => Err(error),
-        Confirmed::Behind | Confirmed::Unread => Err(AppError::VoiceRightsUnreadable),
+        Confirmed::Unread => Err(AppError::VoiceRightsUnreadable),
     }
 }
 
@@ -938,7 +946,7 @@ pub async fn moderate(
             guild_id,
             channel_id,
         };
-        voice_rights::admits(&state, target, &seat, room).await?;
+        voice_rights::admits(&state, actor.id, target, &seat, room).await?;
     }
     let audit = |action: AuditActionType, changes: serde_json::Value| {
         Audit::new(guild_id, actor.id, action)
@@ -946,15 +954,16 @@ pub async fn moderate(
             .changes(changes)
     };
     let moderation = if sanctioned {
-        voice::set_moderation(
-            &state.db.pool,
-            guild_id,
-            target,
-            body.server_mute,
-            body.server_deaf,
-        )
-        .await?
-        .ok_or(AppError::NotFound)?
+        Change::of(&state, Mark::MemberOf(target, guild_id))
+            .write(voice::set_moderation(
+                &state.db.pool,
+                guild_id,
+                target,
+                body.server_mute,
+                body.server_deaf,
+            ))
+            .await?
+            .ok_or(AppError::NotFound)?
     } else {
         persisted
     };
@@ -995,7 +1004,8 @@ pub async fn moderate(
                 guild_id,
                 channel_id,
             };
-            let (before, after) = voice_rights::relocate(&state, target, &seat, room).await?;
+            let (before, after) =
+                voice_rights::relocate(&state, actor.id, target, &seat, room).await?;
             voice_state::end_occupation(&state, target, &before);
             voice_state::announce_state(&state, target, &after);
             voice_state::sync_sfu(&state, target, &after);

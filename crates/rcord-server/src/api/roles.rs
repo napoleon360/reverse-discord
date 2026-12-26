@@ -4,7 +4,8 @@ use super::moderation::{check_restriction, restricted, restriction, Restriction}
 use crate::auth::Caller;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
-use crate::gateway::voice_state;
+use crate::gateway::voice_round::Change;
+use crate::gateway::voice_state::rounds::Mark;
 use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::routing::{get, patch, post, put};
@@ -176,9 +177,10 @@ async fn follow_member_roles(
     state: &AppState,
     guild_id: GuildId,
     member_id: UserId,
+    change: &Change<'_>,
 ) -> AppResult<()> {
     let announced = announce_member_state(state, guild_id, member_id).await;
-    voice_state::reconcile(state, guild_id).await;
+    change.followed().await;
     announced.map(drop)
 }
 
@@ -189,13 +191,19 @@ pub(super) async fn set_member_role(
     role_id: RoleId,
     granted: bool,
 ) -> AppResult<bool> {
+    let pool = &state.db.pool;
+    let change = Change::of(state, Mark::MemberOf(member_id, guild_id));
     let changed = if granted {
-        roles::assign(&state.db.pool, guild_id, member_id, role_id).await?
+        change
+            .write(roles::assign(pool, guild_id, member_id, role_id))
+            .await?
     } else {
-        roles::unassign(&state.db.pool, guild_id, member_id, role_id).await?
+        change
+            .write(roles::unassign(pool, guild_id, member_id, role_id))
+            .await?
     };
     if changed {
-        follow_member_roles(state, guild_id, member_id).await?;
+        follow_member_roles(state, guild_id, member_id, &change).await?;
     }
     Ok(changed)
 }
@@ -315,7 +323,9 @@ pub(super) async fn create_application_role(
 }
 
 pub(super) async fn drop_application_role(state: &AppState, guild_id: GuildId, role_id: RoleId) {
-    match roles::delete(&state.db.pool, guild_id, role_id).await {
+    let change = Change::of(state, Mark::Guild(guild_id));
+    let deleted = change.write(roles::delete(&state.db.pool, guild_id, role_id));
+    match deleted.await {
         Ok(true) => {
             let _ = state.events.send(GatewayEvent::guild(
                 guild_id,
@@ -501,11 +511,12 @@ pub async fn update(
     if next == current {
         return Ok(Json(current));
     }
-    if !roles::update(&state.db.pool, &next).await? {
+    let change = Change::of(&state, Mark::Guild(guild_id));
+    if !change.write(roles::update(&state.db.pool, &next)).await? {
         return Err(AppError::NotFound);
     }
     announce_role(&state, GUILD_ROLE_UPDATE, &next);
-    voice_state::reconcile(&state, guild_id).await;
+    change.followed().await;
     Audit::new(guild_id, user.id, AuditActionType::RoleUpdate)
         .target(next.id)
         .changes(role_changes(Some(&current), Some(&next)))
@@ -524,7 +535,9 @@ pub async fn delete(
     throttle_changes(&state, user.id)?;
     let role = managed_role(&state, &authority, guild_id, role_id).await?;
     refuse_everyone(&role, "deleted")?;
-    if !roles::delete(&state.db.pool, guild_id, role.id).await? {
+    let change = Change::of(&state, Mark::Guild(guild_id));
+    let deleted = change.write(roles::delete(&state.db.pool, guild_id, role.id));
+    if !deleted.await? {
         return Err(AppError::NotFound);
     }
     let _ = state.events.send(GatewayEvent::guild(
@@ -535,7 +548,7 @@ pub async fn delete(
             role_id: role.id,
         }),
     ));
-    voice_state::reconcile(&state, guild_id).await;
+    change.followed().await;
     Audit::new(guild_id, user.id, AuditActionType::RoleDelete)
         .target(role.id)
         .changes(role_changes(Some(&role), None))
@@ -595,8 +608,10 @@ pub async fn assign(
 ) -> AppResult<&'static str> {
     let guild_id = GuildId::from_u64(guild_id);
     let (member_id, role) = assignable(&state, &user, guild_id, member_id, role_id, true).await?;
-    if roles::assign(&state.db.pool, guild_id, member_id, role.id).await? {
-        follow_member_roles(&state, guild_id, member_id).await?;
+    let change = Change::of(&state, Mark::MemberOf(member_id, guild_id));
+    let assigned = change.write(roles::assign(&state.db.pool, guild_id, member_id, role.id));
+    if assigned.await? {
+        follow_member_roles(&state, guild_id, member_id, &change).await?;
         Audit::new(guild_id, user.id, AuditActionType::MemberRoleUpdate)
             .target(member_id)
             .changes(serde_json::json!({ "added": [role.id], "role_name": role.name }))
@@ -613,8 +628,15 @@ pub async fn unassign(
 ) -> AppResult<&'static str> {
     let guild_id = GuildId::from_u64(guild_id);
     let (member_id, role) = assignable(&state, &user, guild_id, member_id, role_id, false).await?;
-    if roles::unassign(&state.db.pool, guild_id, member_id, role.id).await? {
-        follow_member_roles(&state, guild_id, member_id).await?;
+    let change = Change::of(&state, Mark::MemberOf(member_id, guild_id));
+    let unassigned = change.write(roles::unassign(
+        &state.db.pool,
+        guild_id,
+        member_id,
+        role.id,
+    ));
+    if unassigned.await? {
+        follow_member_roles(&state, guild_id, member_id, &change).await?;
         Audit::new(guild_id, user.id, AuditActionType::MemberRoleUpdate)
             .target(member_id)
             .changes(serde_json::json!({ "removed": [role.id], "role_name": role.name }))
@@ -761,9 +783,9 @@ async fn permissions_editor(
     }
 }
 
-async fn announce_overwrite_effects(state: &AppState, channel: &Channel) {
+async fn announce_overwrite_effects(state: &AppState, channel: &Channel, change: &Change<'_>) {
     super::channels::announce_update(state, channel).await;
-    voice_state::reconcile(state, channel.guild_id).await;
+    change.followed().await;
 }
 
 fn validated_overwrite(
@@ -976,14 +998,24 @@ async fn write_overwrite(
             "allow": { "old": previous.as_ref().map(|old| old.allow), "new": spec.allow },
             "deny": { "old": previous.as_ref().map(|old| old.deny), "new": spec.deny },
         }));
+    let change = Change::of(state, Mark::Guild(channel.guild_id));
     if cleared {
-        if roles::delete_overwrite(&state.db.pool, channel.id, target_id).await? {
+        if change
+            .write(roles::delete_overwrite(
+                &state.db.pool,
+                channel.id,
+                target_id,
+            ))
+            .await?
+        {
             announce_overwrite_removal(state, &channel, target_id);
-            announce_overwrite_effects(state, &channel).await;
+            announce_overwrite_effects(state, &channel, &change).await;
             audit.record(state).await;
         }
     } else {
-        roles::upsert_overwrite(&state.db.pool, &overwrite).await?;
+        change
+            .write(roles::upsert_overwrite(&state.db.pool, &overwrite))
+            .await?;
         let _ = state.events.send(GatewayEvent::guild(
             channel.guild_id,
             CHANNEL_OVERWRITE_UPDATE,
@@ -992,7 +1024,7 @@ async fn write_overwrite(
                 &overwrite,
             )),
         ));
-        announce_overwrite_effects(state, &channel).await;
+        announce_overwrite_effects(state, &channel, &change).await;
         audit.record(state).await;
     }
     Ok(overwrite)
@@ -1045,11 +1077,19 @@ async fn remove_overwrite(
     if previous.target_kind == OverwriteTarget::Role {
         require_role_reach(state, channel.guild_id, user.id, target_id).await?;
     }
-    if !roles::delete_overwrite(&state.db.pool, channel.id, target_id).await? {
+    let change = Change::of(state, Mark::Guild(channel.guild_id));
+    if !change
+        .write(roles::delete_overwrite(
+            &state.db.pool,
+            channel.id,
+            target_id,
+        ))
+        .await?
+    {
         return Err(AppError::NotFound);
     }
     announce_overwrite_removal(state, &channel, target_id);
-    announce_overwrite_effects(state, &channel).await;
+    announce_overwrite_effects(state, &channel, &change).await;
     Audit::new(channel.guild_id, user.id, AuditActionType::OverwriteDelete)
         .target(channel.id)
         .changes(serde_json::json!({
@@ -1083,10 +1123,13 @@ pub async fn sync_permissions(
         });
     may_change(granted, replaced)?;
     require_admin_for_manage_roles(&state, &channel, user.id, replaced).await?;
-    let removed = roles::clear_overwrites(&state.db.pool, channel.id).await?;
+    let change = Change::of(&state, Mark::Guild(channel.guild_id));
+    let removed = change
+        .write(roles::clear_overwrites(&state.db.pool, channel.id))
+        .await?;
     if !removed.is_empty() {
         super::channels::announce_permissions_sync(&state, &channel);
-        announce_overwrite_effects(&state, &channel).await;
+        announce_overwrite_effects(&state, &channel, &change).await;
         Audit::new(channel.guild_id, user.id, AuditActionType::OverwriteDelete)
             .target(channel.id)
             .changes(serde_json::json!({

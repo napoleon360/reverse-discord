@@ -3,6 +3,8 @@ use crate::error::{AppError, AppResult};
 use crate::gateway::calls;
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
+use crate::gateway::voice_round::Change;
+use crate::gateway::voice_state::rounds::Mark;
 use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::routing::{get, put};
@@ -230,10 +232,13 @@ pub async fn block(
     if target.id == user.id {
         return Err(AppError::BadRequest("you cannot block yourself".into()));
     }
-    let blocking = friends::block(&state.db.pool, user.id, target.id).await?;
+    let conversations = rcord_db::repos::dms::list_for_user(&state.db.pool, user.id).await?;
+    let blocking = Change::of(&state, Mark::Calls(user.id, target.id))
+        .write(friends::block(&state.db.pool, user.id, target.id))
+        .await?;
     calls::sever(&state, user.id, target.id);
     crate::gateway::activities::sever(&state, user.id, target.id);
-    for direct in rcord_db::repos::dms::list_for_user(&state.db.pool, user.id).await? {
+    for direct in conversations {
         let shared = !direct.is_group
             && direct
                 .recipients

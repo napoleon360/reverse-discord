@@ -8,7 +8,7 @@ use rcord_proto::admin::{
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, Snowflake, UserId};
 use rcord_proto::instance_ai::InstanceAiSettings;
 use rcord_proto::rest::Guild;
-use sqlx::SqlitePool;
+use sqlx::{SqliteExecutor, SqlitePool};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -609,12 +609,15 @@ pub async fn admin_users(
     Ok(rows.into_iter().map(map_admin_user).collect())
 }
 
-pub async fn admin_user(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Option<AdminUser>> {
+pub async fn admin_user<'c>(
+    executor: impl SqliteExecutor<'c>,
+    user_id: UserId,
+) -> sqlx::Result<Option<AdminUser>> {
     let row = sqlx::query_as::<_, AdminUserRow>(&format!(
         "SELECT {ADMIN_USER_COLUMNS} FROM users u WHERE u.id = ?"
     ))
     .bind(user_id.as_u64() as i64)
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await?;
     Ok(row.map(map_admin_user))
 }
@@ -624,6 +627,7 @@ pub async fn update_admin_user(
     user_id: UserId,
     patch: &AdminUserPatch,
 ) -> sqlx::Result<Option<AdminUser>> {
+    let mut tx = begin_immediate(pool).await?;
     let updated = sqlx::query(
         "UPDATE users SET
              is_disabled = COALESCE(?, is_disabled),
@@ -634,12 +638,15 @@ pub async fn update_admin_user(
     .bind(patch.storage_quota_bytes.is_some())
     .bind(patch.storage_quota_bytes.flatten())
     .bind(user_id.as_u64() as i64)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
     if updated.rows_affected() == 0 {
+        tx.rollback().await?;
         return Ok(None);
     }
-    admin_user(pool, user_id).await
+    let user = admin_user(&mut *tx, user_id).await?;
+    tx.commit().await?;
+    Ok(user)
 }
 
 pub async fn admin_guilds(pool: &SqlitePool) -> sqlx::Result<Vec<AdminGuild>> {

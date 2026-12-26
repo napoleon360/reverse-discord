@@ -1,11 +1,12 @@
-use super::confirmations::Brake;
+use super::confirmations::Turns;
 use super::*;
 use rcord_db::repos::stage;
 use rcord_proto::ids::UserId;
 use rcord_proto::stage::StageRole;
 use rcord_proto::voice::VoiceTarget;
+use rcord_server::gateway::calls;
+use rcord_server::gateway::voice_rights::{self, Entry};
 use rcord_server::gateway::voice_state::VoiceState;
-use rcord_server::gateway::{calls, voice_rights};
 
 const STEPS: [usize; 6] = [0, 1, 2, 4, 7, 11];
 
@@ -117,15 +118,14 @@ impl Board {
             _ => (Some(self.device), false),
         };
         let state = &self.scene.state;
-        voice_rights::enter(
+        let entry = voice_rights::enter(
             state,
             self.who(right),
             self.target(right),
             holder,
             VoiceMode::Sfu,
-        )
-        .await
-        .is_ok()
+        );
+        matches!(entry.await, Ok(Entry::Seated(_)))
     }
 
     async fn turn_session(&self, revoked: bool) {
@@ -263,7 +263,7 @@ impl Board {
             ),
             Right::Friendship => calls::sever(&scene.state, scene.owner.id, scene.guest.id),
             _ => {
-                voice_state::reconcile(&scene.state, scene.room.guild_id).await;
+                change_followed(&scene.state, scene.room.guild_id).await;
             }
         }
     }
@@ -340,7 +340,7 @@ async fn every_right_lost_during_an_entry_is_missing_when_the_entry_ends() {
     for right in RIGHTS {
         for steps in STEPS {
             board.begin(right, "entering").await;
-            let mut brake = Brake::on(&board.scene.state).await;
+            let brake = Turns::on(&board.scene.state);
             let entering = {
                 let board = Arc::clone(&board);
                 tokio::spawn(async move { board.enters(right).await })

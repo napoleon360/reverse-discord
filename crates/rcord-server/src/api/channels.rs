@@ -4,7 +4,9 @@ use super::roles::{managed_or_owned, throttle_changes};
 use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::voice_round::Change;
 use crate::gateway::voice_state;
+use crate::gateway::voice_state::rounds::Mark;
 use crate::state::AppState;
 use crate::storage::local_fs;
 use axum::extract::{Path, State};
@@ -474,7 +476,11 @@ pub async fn update(
         }
         require_reparent_authority(&state, user.id, &current, next.parent_id).await?;
     }
-    if !channels::update(&state.db.pool, &next).await? {
+    let change = Change::of(&state, Mark::Guild(next.guild_id));
+    if !change
+        .write(channels::update(&state.db.pool, &next))
+        .await?
+    {
         return Err(AppError::NotFound);
     }
     if current.is_announcement && !next.is_announcement {
@@ -484,7 +490,7 @@ pub async fn update(
     announce_update(&state, &next).await;
     if next.parent_id != current.parent_id {
         announce_permissions_sync(&state, &next);
-        voice_state::reconcile(&state, next.guild_id).await;
+        change.followed().await;
     }
     Audit::new(next.guild_id, user.id, AuditActionType::ChannelUpdate)
         .target(next.id)
@@ -517,7 +523,10 @@ pub async fn reorder(
     }
     throttle_changes(&state, user.id)?;
     if !moved.is_empty() {
-        channels::apply_layout(&state.db.pool, &moved).await?;
+        let change = Change::of(&state, Mark::Guild(guild_id));
+        change
+            .write(channels::apply_layout(&state.db.pool, &moved))
+            .await?;
         let mut reparented = false;
         for channel in &moved {
             announce_update(&state, channel).await;
@@ -528,7 +537,7 @@ pub async fn reorder(
             }
         }
         if reparented {
-            voice_state::reconcile(&state, guild_id).await;
+            change.followed().await;
         }
     }
     let listed = channels::list_guild(&state.db.pool, guild_id).await?;
@@ -542,7 +551,9 @@ pub async fn remove(
 ) -> AppResult<&'static str> {
     let (channel, _) = managed_or_owned(&state, channel_id, user.id).await?;
     super::roles::require_sight(&state, &user, &channel).await?;
-    let stored = channels::delete(&state.db.pool, channel.id)
+    let change = Change::of(&state, Mark::Guild(channel.guild_id));
+    let stored = change
+        .write(channels::delete(&state.db.pool, channel.id))
         .await?
         .ok_or(AppError::NotFound)?;
     voice_state::close_channel(&state, channel.id);
@@ -555,6 +566,9 @@ pub async fn remove(
             guild_id: channel.guild_id,
         }),
     ));
+    if channel.kind == ChannelType::Category {
+        change.followed().await;
+    }
     local_fs::remove_all(&state.config.attachment_dir, &stored).await;
     Audit::new(channel.guild_id, user.id, AuditActionType::ChannelDelete)
         .target(channel.id)

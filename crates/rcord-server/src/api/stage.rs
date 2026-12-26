@@ -2,7 +2,9 @@ use super::roles::require_channel_permission;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
-use crate::gateway::voice_rights::{self, Door, Standing};
+use crate::gateway::voice_rights::{self, Standing};
+use crate::gateway::voice_round::Change;
+use crate::gateway::voice_state::rounds::Mark;
 use crate::gateway::voice_state::{self, VoiceState};
 use crate::state::AppState;
 use axum::extract::{Path, State};
@@ -87,7 +89,10 @@ pub(crate) async fn reopen(state: &AppState, channel_id: ChannelId) -> AppResult
     if !stage::has_speakers(pool, channel_id).await? {
         return Ok(false);
     }
-    Ok(stage::clear_speakers(pool, channel_id).await? > 0)
+    let cleared = Change::of(state, Mark::Room(channel_id))
+        .write(stage::clear_speakers(pool, channel_id))
+        .await?;
+    Ok(cleared > 0)
 }
 
 pub(crate) async fn current(state: &AppState, channel: &Channel) -> AppResult<StageState> {
@@ -220,13 +225,20 @@ async fn promote(
     seated(&state, &channel, target)?;
     throttle(&state, user.id)?;
     let now = i64::try_from(unix_now_secs()).unwrap_or(i64::MAX);
-    stage::grant_speaker(&state.db.pool, channel.id, target, Some(user.id), now).await?;
-    state.voice.doubt_member(target, channel.id);
+    Change::of(&state, Mark::Member(target, channel.id))
+        .write(stage::grant_speaker(
+            &state.db.pool,
+            channel.id,
+            target,
+            Some(user.id),
+            now,
+        ))
+        .await?;
     let seat = seated(&state, &channel, target)?;
-    match voice_rights::confirm(&state, Door::Entry, target, &seat).await {
+    match voice_rights::confirm(&state, user.id, target, &seat).await {
         Standing::Kept(_) => {}
         Standing::Ended(_) => return Err(not_on_stage()),
-        Standing::Behind | Standing::Unread => return Err(AppError::VoiceRightsUnreadable),
+        Standing::Unread => return Err(AppError::VoiceRightsUnreadable),
     }
     if let Some(updated) = state
         .voice
@@ -249,7 +261,9 @@ async fn demote(
     }
     seated(&state, &channel, target)?;
     throttle(&state, user.id)?;
-    stage::revoke_speaker(&state.db.pool, channel.id, target).await?;
+    Change::of(&state, Mark::Member(target, channel.id))
+        .write(stage::revoke_speaker(&state.db.pool, channel.id, target))
+        .await?;
     if let Some(updated) = state.voice.send_to_audience(target, channel.id) {
         publish(&state, target, &updated);
         if target != user.id {
@@ -258,7 +272,7 @@ async fn demote(
         }
     }
     if let Some(seat) = state.voice.seat_in_channel(target, channel.id) {
-        voice_rights::confirm(&state, Door::Renewal, target, &seat).await;
+        voice_rights::confirm(&state, user.id, target, &seat).await;
     }
     Ok(Json(announce(&state, &channel).await?))
 }

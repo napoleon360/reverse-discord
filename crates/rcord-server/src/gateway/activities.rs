@@ -2,6 +2,7 @@ use crate::activities::games::bots::{BotAnswer, BotRequest, Engines};
 use crate::activities::games::{self, GameEffect, GameEngine, Member, Standing, Table};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
+use crate::gateway::voice_verdict::Sight;
 use crate::state::AppState;
 use rcord_proto::activity::{
     clamp_players, valid_settings, valid_state_key, ActivityActionEvent, ActivityActionRequest,
@@ -17,7 +18,6 @@ use rcord_proto::activity::{
     ACTIVITY_STATE_PATCH,
 };
 use rcord_proto::ids::{ChannelId, GuildId, Snowflake, UserId};
-use rcord_proto::Permissions;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -1327,15 +1327,18 @@ impl ActivityHub {
         self.summaries(|summary| summary.channel_id == channel_id)
     }
 
-    pub fn guild_seats(&self, guild_id: GuildId) -> Vec<(ChannelId, bool, UserId)> {
-        self.sessions()
+    pub fn sights(&self) -> Vec<Sight> {
+        let sessions = self.sessions();
+        sessions
             .values()
-            .filter(|live| live.place.guild_id == Some(guild_id))
-            .flat_map(|live| {
-                live.seats
-                    .iter()
-                    .map(|seat| (live.place.channel_id, live.voice, seat.user_id))
-                    .collect::<Vec<_>>()
+            .filter_map(|live| Some((live.place.guild_id?, live)))
+            .flat_map(|(guild_id, live)| {
+                live.seats.iter().map(move |seat| Sight {
+                    user_id: seat.user_id,
+                    guild_id,
+                    channel_id: live.place.channel_id,
+                    connects: live.voice,
+                })
             })
             .collect()
     }
@@ -1655,28 +1658,6 @@ pub fn sweep(state: &AppState) -> usize {
     let settled = effects.len();
     publish(state, effects);
     settled
-}
-
-pub async fn reconcile(state: &AppState, guild_id: GuildId) {
-    for (channel_id, voice, user_id) in state.activities.guild_seats(guild_id) {
-        let required = if voice {
-            Permissions::VIEW_CHANNEL | Permissions::CONNECT
-        } else {
-            Permissions::VIEW_CHANNEL
-        };
-        let allowed = rcord_db::repos::roles::channel_permissions(
-            &state.db.pool,
-            guild_id,
-            channel_id,
-            user_id,
-        )
-        .await
-        .map(|granted| granted.is_some_and(|granted| granted.contains(required)))
-        .unwrap_or(true);
-        if !allowed {
-            evict(state, channel_id, user_id);
-        }
-    }
 }
 
 pub fn tick_games(state: &AppState) {

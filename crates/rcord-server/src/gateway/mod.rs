@@ -12,7 +12,9 @@ pub mod relay_census;
 pub mod resume;
 pub mod voice_mls;
 pub mod voice_rights;
+pub mod voice_round;
 pub mod voice_state;
+pub mod voice_verdict;
 pub mod watch;
 pub mod whiteboard;
 

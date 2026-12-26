@@ -19,7 +19,8 @@ use crate::error::{AppError, AppResult};
 use crate::gateway::calls;
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::voice_rights;
-use crate::gateway::voice_state::CallSeat;
+use crate::gateway::voice_round::Change;
+use crate::gateway::voice_state::rounds::Mark;
 use crate::state::AppState;
 use crate::storage::local_fs;
 use crate::storage::signed_url::UrlScope;
@@ -42,7 +43,7 @@ use rcord_proto::application::{
 use rcord_proto::calls::DmCall;
 use rcord_proto::e2ee::{
     validated_payload, EncryptedPayload, E2EE_CIPHERTEXT_OUTSIDE, E2EE_KEY_CODE, E2EE_KEY_MISSING,
-    E2EE_NO_CALLS, E2EE_PLAINTEXT_REFUSED, E2EE_PLAINTEXT_REFUSED_CODE, E2EE_STALE_KEY,
+    E2EE_PLAINTEXT_REFUSED, E2EE_PLAINTEXT_REFUSED_CODE, E2EE_STALE_KEY,
 };
 use rcord_proto::gateway::{TypingStartEvent, TYPING_START};
 use rcord_proto::ids::{ChannelId, MessageId, UserId};
@@ -57,7 +58,7 @@ use rcord_proto::social::{
     DmReactionEvent, DmSearchHit, DmSearchQuery, DmSearchResults, OpenDmRequest, ReactionSummary,
     ReactionUsers, RelationshipKind, UpdateDmRequest, DM_DELETE, DM_MESSAGE_CREATE,
     DM_MESSAGE_DELETE, DM_MESSAGE_UPDATE, DM_PINS_UPDATE, DM_REACTION_ADD, DM_REACTION_REMOVE,
-    DM_UPDATE, GROUP_DM_MAX_MEMBERS, SAVED_NOTES_NO_CALLS, SEARCH_MAX_LIMIT, SELF_RECIPIENT,
+    DM_UPDATE, GROUP_DM_MAX_MEMBERS, SEARCH_MAX_LIMIT, SELF_RECIPIENT,
 };
 use rcord_proto::summaries::{
     first_id_at, snowflake_ms, InactiveGroup, InactiveGroups, InactiveGroupsQuery, LeaveFailure,
@@ -308,58 +309,6 @@ pub(super) async fn refuse_blocked(
         return Err(AppError::Forbidden);
     }
     Ok(())
-}
-
-async fn call_channel(
-    pool: &SqlitePool,
-    dm_id: ChannelId,
-    user_id: UserId,
-) -> AppResult<DmChannel> {
-    let channel = recipient_channel_in(pool, dm_id, user_id).await?;
-    crate::system::refuse_system_dm(&channel)?;
-    if channel.saved_notes {
-        return Err(AppError::BadRequest(SAVED_NOTES_NO_CALLS.into()));
-    }
-    if channel.is_encrypted {
-        return Err(AppError::BadRequest(E2EE_NO_CALLS.into()));
-    }
-    if blocked_dm(pool, &channel, user_id).await? {
-        return Err(AppError::Forbidden);
-    }
-    Ok(channel)
-}
-
-async fn ringable(
-    pool: &SqlitePool,
-    channel: &DmChannel,
-    user_id: UserId,
-) -> AppResult<Vec<UserId>> {
-    let mut ring = Vec::new();
-    for other in other_recipients(channel, user_id) {
-        if !friends::blocked_between(pool, user_id, other).await? {
-            ring.push(other);
-        }
-    }
-    Ok(ring)
-}
-
-pub(crate) async fn call_seat(
-    pool: &SqlitePool,
-    dm_id: ChannelId,
-    user_id: UserId,
-    rings: bool,
-) -> AppResult<CallSeat> {
-    let channel = call_channel(pool, dm_id, user_id).await?;
-    let ring = if rings {
-        ringable(pool, &channel, user_id).await?
-    } else {
-        Vec::new()
-    };
-    Ok(CallSeat {
-        recipients: recipient_ids(&channel),
-        group: channel.is_group,
-        ring,
-    })
 }
 
 pub(super) async fn admit_bot_direct(
@@ -856,7 +805,15 @@ pub async fn add_recipient(
         return Err(AppError::Forbidden);
     }
     let capacity = i64::try_from(GROUP_DM_MAX_MEMBERS).unwrap_or(i64::MAX);
-    match dms::add_recipient(&state.db.pool, channel.id, target_id, capacity).await? {
+    let seated = Change::of(&state, Mark::Room(channel.id))
+        .write(dms::add_recipient(
+            &state.db.pool,
+            channel.id,
+            target_id,
+            capacity,
+        ))
+        .await?;
+    match seated {
         SeatOutcome::Added => {
             let updated = announce_group(&state, channel.id).await?;
             calls::resync(&state, updated.id, &recipient_ids(&updated), None);
@@ -902,8 +859,15 @@ async fn depart(
         .as_deref()
         .zip(notice_id)
         .map(|(name, id)| dms::DepartureNotice { id, name });
-    let Some(departure) = dms::leave_group(&state.db.pool, channel.id, target_id, notice).await?
-    else {
+    let left = Change::of(state, Mark::Room(channel.id))
+        .write(dms::leave_group(
+            &state.db.pool,
+            channel.id,
+            target_id,
+            notice,
+        ))
+        .await?;
+    let Some(departure) = left else {
         return Ok(None);
     };
     finish_departure(state, channel, target_id, &departure).await?;

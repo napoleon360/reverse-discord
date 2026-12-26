@@ -3,6 +3,8 @@ use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::voice_rights::Cut;
+use crate::gateway::voice_round::Change;
+use crate::gateway::voice_state::rounds::Mark;
 use crate::state::AppState;
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
@@ -110,7 +112,13 @@ async fn revoke_notice_session(
     Path(message_id): Path<u64>,
 ) -> AppResult<Json<SystemCardAction>> {
     let card = owned_login_card(&state, &user, message_id).await?;
-    let revoked = sessions::revoke_by_id(&state.db.pool, user.id, card.session_id).await?;
+    let revoked = Change::of(&state, Mark::Person(user.id))
+        .write(sessions::revoke_by_id(
+            &state.db.pool,
+            user.id,
+            card.session_id,
+        ))
+        .await?;
     if revoked {
         super::account::announce_revocation(&state, user.id, Cut::Session(card.session_id));
         info!(user_id = %user.id, session_id = %card.session_id, "session revoked from a login alert");

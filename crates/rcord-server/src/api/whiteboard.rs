@@ -1,5 +1,6 @@
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
+use crate::gateway::voice_round;
 use crate::gateway::whiteboard::{self, JoinRefusal, Seat};
 use crate::state::AppState;
 use axum::extract::{Path, State};
@@ -97,6 +98,7 @@ fn join(state: &AppState, place: Place, user_id: UserId) -> AppResult<Json<White
                 AppError::BadRequest("leave another whiteboard before opening a new one".into())
             }
         })?;
+    voice_round::look(state);
     whiteboard::announce_presence(state, place.channel_id, &others);
     Ok(Json(snapshot))
 }
@@ -119,6 +121,7 @@ pub(super) async fn reseat(
             let _ = state
                 .whiteboards
                 .join(place.channel_id, place.guild_id, user_id, place.seat);
+            voice_round::look(state);
         }
         Err(_) => whiteboard::evict(state, channel_id, user_id),
     }

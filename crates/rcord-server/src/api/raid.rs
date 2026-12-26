@@ -4,6 +4,8 @@ use crate::auth::AuthUser;
 use crate::automod_watch::joins_within;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::voice_round::Change;
+use crate::gateway::voice_state::rounds::Mark;
 use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::routing::get;
@@ -159,11 +161,13 @@ async fn observe_join(state: &AppState, guild_id: GuildId, user_id: UserId) -> A
         pause_invites: rule.pauses_invites(),
         hold_newcomers: rule.holds_newcomers(),
     };
-    if !rules::start_lockdown(pool, guild_id, &lockdown, at).await? {
+    let change = Change::of(state, Mark::Guild(guild_id));
+    let started = change.write(rules::start_lockdown(pool, guild_id, &lockdown, at));
+    if !started.await? {
         return Ok(());
     }
     if lockdown.hold_newcomers {
-        crate::gateway::voice_state::reconcile(state, guild_id).await;
+        change.followed().await;
     }
     Audit::system(guild_id, AuditActionType::AutomodRaidLockdown)
         .target(rule.id)

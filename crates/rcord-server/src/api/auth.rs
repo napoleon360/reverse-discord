@@ -3,6 +3,8 @@ use crate::auth::session::SessionContext;
 use crate::auth::{generate_token, AuthUser};
 use crate::error::{AppError, AppResult};
 use crate::gateway::voice_rights::Cut;
+use crate::gateway::voice_round::Change;
+use crate::gateway::voice_state::rounds::Mark;
 use crate::state::AppState;
 use axum::extract::State;
 use axum::http::header::{AUTHORIZATION, COOKIE, SET_COOKIE};
@@ -538,7 +540,9 @@ pub async fn logout(
     user: AuthUser,
 ) -> AppResult<(HeaderMap, &'static str)> {
     if let Some(token) = bearer(&headers) {
-        sessions::revoke(&state.db.pool, token).await?;
+        Change::of(&state, Mark::Person(user.id))
+            .write(sessions::revoke(&state.db.pool, token))
+            .await?;
     }
     super::account::announce_revocation(&state, user.id, Cut::Session(user.session_id));
     rcord_db::repos::push::forget_session(&state.db.pool, user.session_id).await?;
@@ -626,7 +630,14 @@ pub(super) async fn issue_session(
     )
     .await?;
     sessions::insert_refresh(&state.db.pool, &refresh_token, id, user.id, now, expires_at).await?;
-    let capped = sessions::enforce_cap(&state.db.pool, user.id, MAX_ACTIVE_SESSIONS, now).await?;
+    let capped = Change::of(state, Mark::Person(user.id))
+        .write(sessions::enforce_cap(
+            &state.db.pool,
+            user.id,
+            MAX_ACTIVE_SESSIONS,
+            now,
+        ))
+        .await?;
     for session in capped {
         super::account::announce_revocation(state, user.id, Cut::Session(session));
     }

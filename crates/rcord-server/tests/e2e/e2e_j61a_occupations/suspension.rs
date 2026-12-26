@@ -22,7 +22,7 @@ async fn hurried(relayed: bool) -> Scene {
 
 impl Scene {
     async fn doubts(&self) {
-        voice_rights::review(&self.state, self.state.voice.seats()).await;
+        read_again(&self.state).await;
     }
 
     async fn suspends(&self, account: &Account) -> bool {
@@ -397,6 +397,26 @@ async fn a_gateway_closed_for_want_of_a_reading_keeps_the_place_until_the_return
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_person_learns_of_the_suspension_before_their_gateway_closes() {
+    let scene = hurried(false).await;
+    let mut gateway = scene.api.gateway(&scene.guest).await;
+    for lasts in [false, true] {
+        scene.api.join(&scene.guest, scene.room).await;
+        scene.doubts().await;
+        scene.hide("users").await;
+        scene.doubts().await;
+        gateway.told("suspended").await;
+        if lasts {
+            assert!(gateway.closes_within(PROMPT).await);
+        } else {
+            scene.show("users").await;
+            gateway.told("ready").await;
+            assert!(!gateway.closes_within(SHORT).await, "it can be read again");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_bot_whose_gateway_closes_for_want_of_a_reading_comes_back_to_its_place() {
     let scene = hurried(false).await;
     let bot = scene.bot().await;
@@ -588,19 +608,24 @@ async fn a_crowd_at_the_door_and_slow_readings_never_make_an_outage() {
         let id = scene.sits(number as u64).await;
         crowd.push(id);
     }
+    let mut waiting = Vec::new();
+    for number in 0..PEOPLE_AT_THE_DOOR {
+        let id = scene.sits((PEOPLE_AT_THE_DOOR + number) as u64).await;
+        voice_state::leave(&scene.state, id);
+        waiting.push(id);
+    }
     scene.api.join(&scene.guest, scene.room).await;
     let mut load = Vec::new();
-    for _ in 0..PEOPLE_AT_THE_DOOR {
+    for person in waiting.clone() {
         let state = scene.state.clone();
         let target = rcord_proto::voice::VoiceTarget::Guild {
             guild_id: scene.room.guild_id,
             channel_id: scene.room.channel_id,
         };
-        let owner = scene.owner.id;
         load.push(tokio::spawn(async move {
             loop {
-                let _ =
-                    voice_rights::enter(&state, owner, target, (None, false), VoiceMode::P2p).await;
+                let _ = voice_rights::enter(&state, person, target, (None, false), VoiceMode::P2p)
+                    .await;
             }
         }));
     }
@@ -610,7 +635,7 @@ async fn a_crowd_at_the_door_and_slow_readings_never_make_an_outage() {
         let state = scene.state.clone();
         load.push(tokio::spawn(async move {
             loop {
-                voice_rights::review(&state, state.voice.seats()).await;
+                read_again(&state).await;
             }
         }));
     }
@@ -621,6 +646,9 @@ async fn a_crowd_at_the_door_and_slow_readings_never_make_an_outage() {
     }
     for task in load {
         task.abort();
+    }
+    for id in waiting {
+        rcord_server::gateway::presence::disconnect(id, id);
     }
     for id in crowd {
         assert!(scene.state.voice.get(id).is_some());

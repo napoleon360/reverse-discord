@@ -2,8 +2,10 @@ use crate::error::AppResult;
 use crate::gateway::admission::{self, AccountTicket, FrameBucket, LobbyTicket};
 use crate::gateway::bots::{self, Admission, SessionSlot};
 use crate::gateway::dispatcher::{Audience, GatewayEvent};
-use crate::gateway::voice_rights::{self, Door, Pulse, Standing};
-use crate::gateway::voice_state::Patience;
+use crate::gateway::voice_rights::{self, Standing};
+use crate::gateway::voice_round::Line;
+use crate::gateway::voice_state::rounds::Pulse;
+use crate::gateway::voice_verdict::Want;
 use crate::gateway::{activities, activity_log, presence, resume, voice_state, whiteboard};
 use crate::state::AppState;
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
@@ -38,7 +40,6 @@ const HUMAN_FRAME_LIMIT: u32 = 1_200;
 const HUMAN_FRAME_WINDOW: Duration = Duration::from_secs(10);
 const LOBBY_FRAME_LIMIT: u32 = 8;
 const FLOOD_REASON: &str = "too many gateway frames, slow down";
-const SESSION_RECHECK: Duration = Duration::from_secs(30);
 const SWEEP_INTERVAL: Duration = Duration::from_secs(15);
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const PARTING_LIMIT: Duration = Duration::from_secs(2);
@@ -83,35 +84,13 @@ struct Admitted {
 
 struct Session {
     id: String,
-    token: String,
     user_id: UserId,
     seat: SessionId,
     epoch: u64,
     inbox: mpsc::Receiver<GatewayFrame>,
     bot: Option<BotSession>,
-    vouched: Vouched,
+    line: Line,
     _admitted: Admitted,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Vouched {
-    since: Instant,
-    failures: u32,
-}
-
-impl Vouched {
-    fn now() -> Self {
-        Self {
-            since: Instant::now(),
-            failures: 0,
-        }
-    }
-
-    fn missed(&mut self, now: Instant, patience: Patience) -> bool {
-        self.failures = self.failures.saturating_add(1);
-        self.failures < patience.failures
-            || now.saturating_duration_since(self.since) < patience.limit
-    }
 }
 
 struct Principal {
@@ -274,41 +253,34 @@ async fn resolve(state: &AppState, token: &str) -> AppResult<Option<Principal>> 
     }))
 }
 
-async fn pulse_of(state: &AppState, active: &Session) -> Pulse {
-    if active.bot.is_none() {
-        return voice_rights::session(state, active.user_id, active.seat).await;
-    }
-    let Some(secret) = bot_token_of(&active.token) else {
-        return Pulse::Revoked;
+fn open_line(state: &AppState, user_id: UserId, seat: SessionId, token: &str) -> Line {
+    let want = match bot_token_of(token) {
+        Some(secret) => Want::Bot(user_id, sessions::token_hash(secret)),
+        None => Want::Session(user_id, seat),
     };
-    voice_rights::bot(state, active.user_id, active.seat, secret).await
+    Line::open(state, want)
 }
 
-async fn vouch(state: &AppState, session: &mut Option<Session>) -> Result<Duration, Closing> {
-    let Some(active) = session else {
-        return Err(Closing::Rejected);
-    };
-    match pulse_of(state, active).await {
-        Pulse::Alive => {
-            active.vouched = Vouched::now();
-            Ok(SESSION_RECHECK)
-        }
+fn is_cut(state: &AppState, session: &Option<Session>) -> bool {
+    session
+        .as_ref()
+        .is_some_and(|active| state.rights.is_cut(active.user_id, active.seat))
+}
+
+fn closed_by(state: &AppState, session: &Option<Session>, pulse: Pulse) -> Option<Closing> {
+    match pulse {
+        Pulse::Alive => None,
         Pulse::Revoked => {
-            resume::close(&active.id);
-            Err(Closing::Rejected)
-        }
-        Pulse::Unreadable
-            if active
-                .vouched
-                .missed(Instant::now(), state.rights.patience()) =>
-        {
-            Ok(state.rights.patience().spacing)
+            if let Some(active) = session {
+                resume::close(&active.id);
+            }
+            Some(Closing::Rejected)
         }
         Pulse::Unreadable => {
             if state.rights.tell_outage_once() {
                 warn!("gateway sessions could not be read for too long, they are closed until the database answers");
             }
-            Err(Closing::Refused(
+            Some(Closing::Refused(
                 admission::CLOSE_TRY_AGAIN_LATER,
                 admission::UNREADABLE_REASON.into(),
             ))
@@ -486,15 +458,15 @@ async fn identify(
         events,
         filter,
     ));
+    let line = open_line(state, user_id, seat, &identify.token);
     let session = Session {
         id: session_id,
-        token: identify.token,
         user_id,
         seat,
         epoch: link.epoch,
         inbox: link.inbox,
         bot,
-        vouched: Vouched::now(),
+        line,
         _admitted: admitted,
     };
     Ok((session, announced))
@@ -637,15 +609,15 @@ async fn resume_session(
     };
     let link =
         resume::attach(&request.session_id, user_id, request.seq).ok_or(ResumeError::Expired)?;
+    let line = open_line(state, user_id, seat, &request.token);
     let session = Session {
         id: request.session_id,
-        token: request.token,
         user_id,
         seat,
         epoch: link.epoch,
         inbox: link.inbox,
         bot,
-        vouched: Vouched::now(),
+        line,
         _admitted: admitted,
     };
     Ok((session, link.missed, link.fresh))
@@ -744,7 +716,7 @@ async fn update_voice_state(
         if let Some(updated) = &cut {
             voice_state::sync_sfu(state, user_id, updated);
         }
-        let confirmed = voice_rights::confirm(state, Door::Entry, user_id, &current).await;
+        let confirmed = voice_rights::confirm(state, user_id, user_id, &current).await;
         let allowed = matches!(confirmed, Standing::Kept(seat) if seat.may_stream);
         if let Some(seat) = state.voice.occupying(user_id, current.occupation) {
             let granted = voice_state::VoiceFlags {
@@ -1074,9 +1046,18 @@ async fn part_from_voice(state: &AppState, sink: &mut Sink, active: &mut Session
     }
 }
 
-async fn next_outbound(session: &mut Option<Session>) -> Option<GatewayFrame> {
+enum Heard {
+    Frame(Option<GatewayFrame>),
+    Turned(Pulse),
+}
+
+async fn next_heard(session: &mut Option<Session>) -> Heard {
     match session {
-        Some(active) => active.inbox.recv().await,
+        Some(active) => tokio::select! {
+            biased;
+            pulse = active.line.turned() => Heard::Turned(pulse),
+            frame = active.inbox.recv() => Heard::Frame(frame),
+        },
         None => std::future::pending().await,
     }
 }
@@ -1100,10 +1081,7 @@ pub async fn handle(socket: WebSocket, state: AppState, ticket: LobbyTicket) {
 
     let closing = loop {
         tokio::select! {
-            _ = &mut deadline => match vouch(&state, &mut session).await {
-                Ok(wait) => deadline.as_mut().reset(Instant::now() + wait),
-                Err(refused) => break refused,
-            },
+            _ = &mut deadline, if session.is_none() => break Closing::Rejected,
             _ = &mut pulse => break Closing::HeartbeatTimeout,
             incoming = stream.next() => {
                 let Some(Ok(msg)) = incoming else { break Closing::Peer };
@@ -1139,19 +1117,27 @@ pub async fn handle(socket: WebSocket, state: AppState, ticket: LobbyTicket) {
                     Flow::Authenticated => {
                         drop(lobby.take());
                         bucket = FrameBucket::new(HUMAN_FRAME_LIMIT, HUMAN_FRAME_WINDOW);
-                        deadline.as_mut().reset(Instant::now() + SESSION_RECHECK);
                     }
                     Flow::Reject => break Closing::Rejected,
                     Flow::Disconnect => break Closing::Peer,
                     Flow::Close(code, reason) => break Closing::Refused(code, reason),
                 }
             }
-            outbound = next_outbound(&mut session) => {
+            heard = next_heard(&mut session) => {
+                let outbound = match heard {
+                    Heard::Frame(outbound) => outbound,
+                    Heard::Turned(pulse) => match closed_by(&state, &session, pulse) {
+                        Some(closing) => break closing,
+                        None => continue,
+                    },
+                };
                 let Some(frame) = outbound else { break Closing::StreamInterrupted };
                 if frame.t.as_deref() == Some(SESSIONS_REVOKED) {
-                    match vouch(&state, &mut session).await {
-                        Ok(wait) => deadline.as_mut().reset(Instant::now() + wait),
-                        Err(refused) => break refused,
+                    if is_cut(&state, &session) {
+                        break closed_by(&state, &session, Pulse::Revoked).unwrap_or(Closing::Rejected);
+                    }
+                    if let Some(active) = &session {
+                        active.line.ask_again();
                     }
                     continue;
                 }
@@ -1233,37 +1219,6 @@ mod tests {
         assert_eq!(heartbeat_window(45_000), Duration::from_secs(90));
         assert_eq!(heartbeat_window(150), Duration::from_millis(300));
         assert_eq!(heartbeat_window(u64::MAX), Duration::from_millis(u64::MAX));
-    }
-
-    #[test]
-    fn a_session_is_let_go_only_after_a_minute_and_a_half_and_three_failed_readings() {
-        let patience = voice_rights::RightsDesk::default().patience();
-        assert_eq!(patience.limit, Duration::from_secs(90));
-        assert_eq!(patience.failures, 3);
-        let mut slow = Vouched::now();
-        let late = slow.since + patience.limit * 10;
-        assert!(slow.missed(late, patience), "one very late reading");
-        assert!(slow.missed(late, patience));
-        assert!(!slow.missed(late, patience));
-        let mut quick = Vouched::now();
-        let soon = quick.since + patience.limit / 2;
-        for _ in 0..patience.failures * 2 {
-            assert!(quick.missed(soon, patience), "failures without delay");
-        }
-        assert!(!quick.missed(quick.since + patience.limit, patience));
-    }
-
-    #[test]
-    fn an_outage_shorter_than_a_minute_lets_no_session_go() {
-        let patience = voice_rights::RightsDesk::default().patience();
-        let mut session = Vouched::now();
-        let lost = session.since + SESSION_RECHECK;
-        let mut now = lost;
-        while session.missed(now, patience) {
-            now += patience.spacing;
-        }
-        assert!(now - lost >= Duration::from_secs(60), "{:?}", now - lost);
-        assert!(now - session.since < patience.limit + patience.spacing);
     }
 
     #[test]

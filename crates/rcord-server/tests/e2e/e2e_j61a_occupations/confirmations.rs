@@ -1,14 +1,17 @@
 use super::*;
 use rcord_db::repos::stage;
+use rcord_db::repos::voice_rights::Pace;
 use rcord_proto::stage::StageRole;
 use rcord_server::gateway::dispatcher::GatewayEvent;
 use sqlx::pool::PoolConnection;
 use sqlx::{Sqlite, SqlitePool};
+use tokio::sync::Semaphore;
 
 const OP_VOICE_STATE_UPDATE: u64 = 4;
 const STEP: Duration = Duration::from_millis(5);
 const STEPS_OF_A_READING: usize = 16;
 const ROUNDS_ON_STAGE: usize = 14;
+const EVERY_TURN: usize = usize::MAX >> 4;
 
 fn reading_pool(state: &AppState) -> (&SqlitePool, usize) {
     (&state.db.rights, 4)
@@ -39,6 +42,43 @@ impl Brake {
         drop(self.held.pop());
         self.held.push(next.await.expect("a finished turn"));
         tokio::time::sleep(STEP).await;
+    }
+}
+
+pub(super) struct Turns {
+    state: AppState,
+    gate: Arc<Semaphore>,
+}
+
+impl Turns {
+    pub(super) fn on(state: &AppState) -> Self {
+        let gate = Arc::new(Semaphore::new(0));
+        let turns = gate.clone();
+        let pace: Pace = Arc::new(move |_| {
+            let turns = turns.clone();
+            Box::pin(async move {
+                let turn = turns.acquire().await;
+                turn.map(tokio::sync::SemaphorePermit::forget)
+                    .map_err(|_| sqlx::Error::PoolClosed)
+            })
+        });
+        state.rights.rounds.keep_pace(Some(pace));
+        Self {
+            state: state.clone(),
+            gate,
+        }
+    }
+
+    pub(super) async fn step(&self) {
+        self.gate.add_permits(1);
+        tokio::time::sleep(STEP).await;
+    }
+}
+
+impl Drop for Turns {
+    fn drop(&mut self) {
+        self.state.rights.rounds.keep_pace(None);
+        self.gate.add_permits(EVERY_TURN);
     }
 }
 
@@ -229,7 +269,7 @@ async fn a_right_withdrawn_while_it_cannot_be_read_is_applied_without_waiting_fo
             )
             .await;
         scene.hide("member_roles").await;
-        voice_state::reconcile(&scene.state, scene.room.guild_id).await;
+        change_followed(&scene.state, scene.room.guild_id).await;
         assert!(scene.occupation_of(&scene.guest).is_some(), "{shown:?}");
         scene.show("member_roles").await;
         assert!(
@@ -241,7 +281,7 @@ async fn a_right_withdrawn_while_it_cannot_be_read_is_applied_without_waiting_fo
         .deny_quietly(scene.room, &scene.guest, Permissions::CONNECT)
         .await;
     scene.hide("member_roles").await;
-    voice_state::reconcile(&scene.state, scene.room.guild_id).await;
+    change_followed(&scene.state, scene.room.guild_id).await;
     scene.show("member_roles").await;
     assert!(within(PROMPT, async || scene.occupation_of(&scene.guest).is_none()).await);
 }
@@ -263,7 +303,7 @@ async fn a_speaker_sent_back_to_the_audience_during_an_entry_arrives_as_a_listen
             .done(Method::POST, &speakers, &scene.owner, json!({}))
             .await;
         assert_eq!(scene.stage_role(&scene.guest), Some(StageRole::Speaker));
-        let mut brake = Brake::on(&scene.state).await;
+        let brake = Turns::on(&scene.state);
         let entry = scene.send(
             Method::POST,
             "/voice/join",

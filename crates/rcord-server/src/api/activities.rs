@@ -5,6 +5,7 @@ use crate::error::{AppError, AppResult};
 use crate::gateway::activities::{
     self, Conclusion, JoinRefusal, Launch, LaunchRefusal, Place, Replace, UpdateRefusal,
 };
+use crate::gateway::voice_round;
 use crate::state::AppState;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
@@ -498,6 +499,7 @@ async fn launch(
                 AppError::BadRequest("activity settings are a small json object".into())
             }
         })?;
+    voice_round::look(state);
     activities::publish(state, effects);
     let session = state.activities.get(session_id).ok_or(AppError::NotFound)?;
     let message_id = post_card(state, &session, user_id).await;
@@ -578,6 +580,7 @@ pub async fn join(
                 refusal(ACTIVITY_GAME_IN_PROGRESS_CODE, ACTIVITY_GAME_IN_PROGRESS)
             }
         })?;
+    voice_round::look(&state);
     activities::publish(&state, effects);
     if session.activity_id == WHITEBOARD_ACTIVITY {
         super::whiteboard::reseat(

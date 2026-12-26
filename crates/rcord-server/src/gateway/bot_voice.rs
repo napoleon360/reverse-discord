@@ -2,8 +2,9 @@ use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence;
 use crate::gateway::relay::{MemberFlags, Outbound, Sender};
-use crate::gateway::voice_rights::{self, bot_refusal, bots_crowded, Door, Standing};
+use crate::gateway::voice_rights::{self, bots_crowded, Entry, Standing};
 use crate::gateway::voice_state::{self, Occupation, VoiceFlags, VoiceState};
+use crate::gateway::voice_verdict::bot_refusal;
 use crate::sfu_link::SfuFeed;
 use crate::state::AppState;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -288,7 +289,10 @@ async fn join(
         guild_id,
         channel_id,
     };
-    let joined = voice_rights::enter(state, bot_user_id, target, (None, true), preferred).await?;
+    let entry = voice_rights::enter(state, bot_user_id, target, (None, true), preferred).await?;
+    let Entry::Seated(joined) = entry else {
+        return Err(bot_refusal());
+    };
     if let Some(previous) = joined.previous {
         voice_state::moved(state, bot_user_id, &previous, target, None);
     }
@@ -723,13 +727,13 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
         refuse(&mut socket, "not in a voice channel").await;
         return;
     };
-    let current = match voice_rights::confirm(&state, Door::Entry, bot_user_id, &current).await {
+    let current = match voice_rights::confirm(&state, bot_user_id, bot_user_id, &current).await {
         Standing::Kept(current) => current,
         Standing::Ended(_) => {
             refuse(&mut socket, "missing permission to speak").await;
             return;
         }
-        Standing::Behind | Standing::Unread => {
+        Standing::Unread => {
             send_ticket(&state, bot_user_id, &current);
             state.bot_voice.excuse(bot_user_id, guild_id);
             refuse(&mut socket, VOICE_RIGHTS_UNREADABLE).await;

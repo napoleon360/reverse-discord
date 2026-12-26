@@ -4,6 +4,8 @@ use super::guilds::dissolve;
 use crate::auth::{generate_token, AuthUser};
 use crate::error::{AppError, AppResult};
 use crate::gateway::voice_rights::Cut;
+use crate::gateway::voice_round::Change;
+use crate::gateway::voice_state::rounds::Mark;
 use crate::gateway::{presence, voice_state};
 use crate::maintenance;
 use crate::state::AppState;
@@ -386,7 +388,9 @@ async fn cut_off(
     user_id: UserId,
     applications: &[ApplicationRecord],
 ) -> AppResult<u64> {
-    let revoked = sessions::revoke_all(&state.db.pool, user_id).await;
+    let revoked = Change::of(state, Mark::Person(user_id))
+        .write(sessions::revoke_all(&state.db.pool, user_id))
+        .await;
     state.access.revoke_all();
     voice_state::leave(state, user_id);
     crate::gateway::activities::forget(state, user_id);
@@ -433,7 +437,8 @@ pub async fn update_user(
     throttle(&state, &admin)?;
     let owned = applications::list_for_owner(&state.db.pool, target).await?;
     let before = instance::admin_user(&state.db.pool, target).await?;
-    let updated = instance::update_admin_user(&state.db.pool, target, &patch)
+    let updated = Change::of(&state, Mark::Person(target))
+        .write(instance::update_admin_user(&state.db.pool, target, &patch))
         .await?
         .ok_or(AppError::NotFound)?;
     if patch.is_disabled == Some(true) {

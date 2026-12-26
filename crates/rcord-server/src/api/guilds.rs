@@ -4,6 +4,8 @@ use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::presence::Viewer;
+use crate::gateway::voice_round::Change;
+use crate::gateway::voice_state::rounds::Mark;
 use crate::gateway::{presence, voice_state};
 use crate::state::AppState;
 use crate::storage::local_fs;
@@ -344,7 +346,8 @@ pub(super) async fn dissolve(state: &AppState, guild_id: GuildId) -> AppResult<(
     emoji_files.extend(rcord_db::repos::chat::guild_sticker_files(&state.db.pool, guild_id).await?);
     let artwork = guilds::get(&state.db.pool, guild_id).await?;
     let wearers = rcord_db::repos::tags::wearers(&state.db.pool, guild_id).await?;
-    let stored = guilds::delete(&state.db.pool, guild_id)
+    let stored = Change::of(state, Mark::Guild(guild_id))
+        .write(guilds::delete(&state.db.pool, guild_id))
         .await?
         .ok_or(AppError::NotFound)?;
     voice_state::close_guild(state, guild_id);
@@ -413,14 +416,21 @@ pub async fn transfer(
         return Err(super::applications::bot_peer_refused());
     }
     throttle_changes(&state, user.id)?;
-    let transferred = guilds::transfer_ownership(&state.db.pool, guild.id, user.id, body.user_id)
+    let change = Change::of(&state, Mark::Guild(guild.id));
+    let transferred = change
+        .write(guilds::transfer_ownership(
+            &state.db.pool,
+            guild.id,
+            user.id,
+            body.user_id,
+        ))
         .await?
         .ok_or(AppError::NotFound)?;
     announce_update(&state, &transferred.guild);
     if transferred.released {
         super::screening::tell_member(&state, guild.id, body.user_id, false);
     }
-    voice_state::reconcile(&state, guild.id).await;
+    change.followed().await;
     Ok(Json(transferred.guild))
 }
 
@@ -440,7 +450,10 @@ pub async fn leave(
         ));
     }
     throttle_changes(&state, user.id)?;
-    if !guilds::remove_member(&state.db.pool, guild_id, user.id).await? {
+    let removed = Change::of(&state, Mark::MemberOf(user.id, guild_id))
+        .write(guilds::remove_member(&state.db.pool, guild_id, user.id))
+        .await?;
+    if !removed {
         return Err(AppError::NotFound);
     }
     announce_departure(&state, guild_id, user.id);

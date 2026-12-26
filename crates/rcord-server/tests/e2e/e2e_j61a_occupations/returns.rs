@@ -538,3 +538,42 @@ async fn somebody_who_waits_alone_in_a_call_comes_back_without_ringing_who_hung_
     assert!(events.iter().any(|(event, _)| event == "CALL_UPDATE"));
     assert!(events.iter().all(|(event, _)| event != "CALL_RINGING"));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_right_withdrawn_during_a_cut_is_not_forgotten_when_it_is_given_back() {
+    let scene = Scene::with_relay(false).await;
+    let (room, guest) = (scene.room, &scene.guest);
+    let nothing = Permissions::empty();
+    for withdrawn in ["never", "unreadable", "read", "refused"] {
+        let gateway = scene.api.gateway(guest).await;
+        scene.api.join(guest, room).await;
+        scene.is_cut_off(gateway, guest).await;
+        let _back = scene.api.gateway(guest).await;
+        match withdrawn {
+            "never" => {
+                read_again(&scene.state).await;
+                scene.comes_back(guest, room, room, withdrawn).await;
+            }
+            "unreadable" => {
+                scene.hide("channel_overwrites").await;
+                read_again(&scene.state).await;
+                scene.show("channel_overwrites").await;
+                scene.comes_back(guest, room, room, withdrawn).await;
+            }
+            _ => {
+                scene
+                    .set_quietly(room, guest.id, nothing, Permissions::CONNECT)
+                    .await;
+                if withdrawn == "read" {
+                    read_again(&scene.state).await;
+                } else {
+                    let (status, answer) = scene.returns(guest, room).await;
+                    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+                }
+                scene.set_quietly(room, guest.id, nothing, nothing).await;
+                scene.is_kept_out(guest, room, withdrawn).await;
+            }
+        }
+        voice_state::leave(&scene.state, guest.id);
+    }
+}

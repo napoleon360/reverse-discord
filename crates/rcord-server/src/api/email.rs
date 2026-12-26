@@ -3,7 +3,9 @@ use super::auth::{account_login_key, confirm_fresh, hash_blocking, password_rule
 use crate::auth::{generate_token, AuthUser};
 use crate::error::{AppError, AppResult};
 use crate::gateway::voice_rights::Cut;
+use crate::gateway::voice_round::Change;
 use crate::gateway::voice_state;
+use crate::gateway::voice_state::rounds::Mark;
 use crate::mail::Mail;
 use crate::state::AppState;
 use axum::extract::State;
@@ -259,13 +261,14 @@ pub async fn confirm_reset(
     let pool = &state.db.pool;
     let hash = digest(&token);
     let now = AppState::now_secs() as i64;
-    let (_, username) = emails::reset_target(pool, &hash, now)
+    let (target, username) = emails::reset_target(pool, &hash, now)
         .await?
         .ok_or_else(invalid_link)?;
     password_rules(&body.new_password, &username)?;
     let password_hash = hash_blocking(body.new_password).await?;
     let now = AppState::now_secs() as i64;
-    let reset = emails::reset_password(pool, &hash, &password_hash, now)
+    let reset = Change::of(&state, Mark::Person(target))
+        .write(emails::reset_password(pool, &hash, &password_hash, now))
         .await?
         .ok_or_else(invalid_link)?;
     sever(&state, reset.user_id);

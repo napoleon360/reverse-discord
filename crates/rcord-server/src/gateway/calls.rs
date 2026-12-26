@@ -1,4 +1,6 @@
 use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::voice_round;
+use crate::gateway::voice_state::rounds::Mark;
 use crate::gateway::voice_state::{self, Declined, Evicted, Expired};
 use crate::state::AppState;
 use rcord_proto::calls::{
@@ -81,7 +83,7 @@ pub fn decline(state: &AppState, dm_id: ChannelId, user_id: UserId) -> Option<Dm
 }
 
 pub fn resync(state: &AppState, dm_id: ChannelId, recipients: &[UserId], departed: Option<UserId>) {
-    state.voice.doubt_call(dm_id);
+    voice_round::mark(state, Mark::Room(dm_id));
     if let Some(user_id) = departed {
         voice_state::leave_call(state, dm_id, user_id);
     }

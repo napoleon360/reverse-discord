@@ -6,7 +6,9 @@ use super::voice::standing;
 use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
+use crate::gateway::voice_round::Change;
 use crate::gateway::voice_state;
+use crate::gateway::voice_state::rounds::Mark;
 use crate::state::AppState;
 use crate::storage::local_fs;
 use axum::body::Bytes;
@@ -88,7 +90,7 @@ fn now() -> i64 {
 pub(crate) const UNRESTRICTED: Permissions = Permissions::VIEW_CHANNEL;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Restriction {
+pub enum Restriction {
     TimedOut(i64),
     Screening,
     Held(i64),
@@ -104,7 +106,7 @@ impl Restriction {
     }
 }
 
-fn restriction_of(found: moderation::Participation, now: i64) -> Option<Restriction> {
+pub(crate) fn restriction_of(found: moderation::Participation, now: i64) -> Option<Restriction> {
     match found.timed_out_until {
         Some(until) if until > now => Some(Restriction::TimedOut(until)),
         _ if found.screening_pending => Some(Restriction::Screening),
@@ -316,7 +318,10 @@ pub async fn kick(
     }
     require_outranking(&state, &guild, actor.id, target).await?;
     throttle(&state, actor.id)?;
-    if !guilds::remove_member(&state.db.pool, guild_id, target).await? {
+    let removed = Change::of(&state, Mark::MemberOf(target, guild_id))
+        .write(guilds::remove_member(&state.db.pool, guild_id, target))
+        .await?;
+    if !removed {
         return Err(AppError::NotFound);
     }
     announce_departure(&state, guild_id, target);
@@ -408,7 +413,12 @@ pub async fn ban(
     )
     .await?
     .ok_or(AppError::NotFound)?;
-    if member && guilds::remove_member(&state.db.pool, guild_id, target).await? {
+    let change = Change::of(&state, Mark::MemberOf(target, guild_id));
+    if member
+        && change
+            .write(guilds::remove_member(&state.db.pool, guild_id, target))
+            .await?
+    {
         announce_departure(&state, guild_id, target);
         super::applications::after_departure(&state, guild_id, target).await;
     }
@@ -566,7 +576,15 @@ pub(super) async fn apply_timeout(
     {
         return Err(AppError::Forbidden);
     }
-    if !moderation::set_timeout(&state.db.pool, guild_id, target, until).await? {
+    let sanctioned = Change::of(state, Mark::MemberOf(target, guild_id))
+        .write(moderation::set_timeout(
+            &state.db.pool,
+            guild_id,
+            target,
+            until,
+        ))
+        .await?;
+    if !sanctioned {
         return Err(AppError::NotFound);
     }
     if until.is_some() {

@@ -171,7 +171,7 @@ async fn every_door_says_it_cannot_read_when_only_the_rights_are_out_of_reach() 
     assert!(within(PROMPT, async || guest().self_mute).await);
     let event = GatewayEvent::user(scene.guest.id, "SESSIONS_REVOKED", json!({}));
     scene.state.events.send(event).expect("a listener");
-    voice_state::reconcile(&scene.state, guild_id).await;
+    change_followed(&scene.state, guild_id).await;
     scene.one_sweep().await;
     assert!(!guest().self_video);
     assert_eq!(seats(), before);
@@ -206,10 +206,9 @@ async fn a_change_begun_when_the_rights_go_out_of_reach_leaves_everyone_where_th
     let desktop = scene.state.voice.get(scene.guest.id).expect("a seat");
     let away = "channel_overwrites_away";
 
-    let mut brake = Brake::on(&scene.state).await;
+    let brake = Brake::on(&scene.state).await;
     let taken = scene.send(Method::POST, "/voice/join", &phone, scene.room.target());
     tokio::time::sleep(Duration::from_millis(20)).await;
-    brake.step().await;
     sqlx::query(&format!("ALTER TABLE channel_overwrites RENAME TO {away}"))
         .execute(&scene.state.db.pool)
         .await
@@ -323,7 +322,7 @@ async fn a_reading_that_fails_once_is_made_again_before_any_answer() {
     let (status, answer) = scene.despite_one_failure(shown).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     scene
-        .despite_one_failure(voice_state::reconcile(&scene.state, guild_id))
+        .despite_one_failure(change_followed(&scene.state, guild_id))
         .await;
     assert!(scene
         .state
@@ -341,16 +340,29 @@ async fn a_reading_that_fails_once_is_made_again_before_any_answer() {
     assert_eq!(entered, StatusCode::OK, "stage");
 }
 
-fn sources(directory: &Path, found: &mut Vec<(String, String)>) {
+pub(super) fn only_for_tests(code: &[(String, String)]) -> Vec<String> {
+    let declared = code.iter().flat_map(|(_, code)| {
+        code.split("#[cfg(test)]mod")
+            .skip(1)
+            .filter_map(|rest| rest.split_once(';'))
+            .map(|(name, _)| format!("{name}.rs"))
+            .filter(|name| {
+                name.chars()
+                    .all(|letter| letter.is_alphanumeric() || "._".contains(letter))
+            })
+    });
+    declared.collect()
+}
+
+pub(super) fn sources(directory: &Path, found: &mut Vec<(String, String)>) {
     for entry in std::fs::read_dir(directory).expect("the sources") {
         let path = entry.expect("a source").path();
         if path.is_dir() {
             sources(&path, found);
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             let text = std::fs::read_to_string(&path).expect("a source");
-            let code = text.split("#[cfg(test)]").next().unwrap_or_default();
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            found.push((name.into_owned(), code.split_whitespace().collect()));
+            found.push((name.into_owned(), text.split_whitespace().collect()));
         }
     }
 }
@@ -362,27 +374,36 @@ fn one_place_reads_the_rights_and_gives_or_ends_a_seat_after_reading() {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
         &mut code,
     );
-    for only_there in [
-        "sessions::alive(",
-        "db.rights",
-        "voice.claim(",
-        "voice.begin_claim(",
-        "voice.settle(",
-        "voice.settle_move(",
-        "voice.begin_review(",
-        "voice.renew(",
-        "voice.expel(",
-        "dms::call_seat(",
+    let tests = only_for_tests(&code);
+    assert!(tests.contains(&"chance.rs".to_owned()));
+    code.retain(|(name, _)| !tests.contains(name));
+    for (_, code) in &mut code {
+        let served = code.find("#[cfg(test)]").unwrap_or(code.len());
+        code.truncate(served);
+    }
+    for (only_there, place) in [
+        ("db.rights", "voice_round.rs"),
+        ("load(&pool", "voice_round.rs"),
+        ("voice.ask(", "voice_round.rs"),
+        ("voice.open_line(", "voice_round.rs"),
+        ("voice.begin_round(", "voice_round.rs"),
+        ("voice.begin_slice(", "voice_round.rs"),
+        (".conclude_round(", "voice_round.rs"),
+        ("voice.claim(", "voice_rights.rs"),
+        ("voice.settle(", "voice_rights.rs"),
+        ("voice.settle_move(", "voice_rights.rs"),
     ] {
         let users: Vec<&str> = code
             .iter()
             .filter(|(_, code)| code.contains(only_there))
             .map(|(name, _)| name.as_str())
             .collect();
-        assert_eq!(users, ["voice_rights.rs"], "{only_there}");
+        assert_eq!(users, [place], "{only_there}");
     }
     let doors = [
         ("voice_state.rs", 0),
+        ("voice_rights.rs", 0),
+        ("voice_round.rs", 0),
         ("bot_voice.rs", 1),
         ("relay.rs", 1),
         ("calls.rs", 0),
@@ -397,6 +418,10 @@ fn one_place_reads_the_rights_and_gives_or_ends_a_seat_after_reading() {
             "channel_permissions(",
             "require_channel_permission(",
             "restriction(",
+            "sessions::alive(",
+            "guilds::is_member(",
+            "blocked_between(",
+            "stage::role(",
         ] {
             assert!(!door_code.contains(reading), "{door}: {reading}");
         }

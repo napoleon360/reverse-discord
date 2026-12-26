@@ -6,6 +6,8 @@ use crate::auth::{generate_token, AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gateway::voice_rights::Cut;
+use crate::gateway::voice_round::Change;
+use crate::gateway::voice_state::rounds::Mark;
 use crate::state::AppState;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::routing::{get, post, put};
@@ -279,7 +281,10 @@ pub async fn update(
 }
 
 async fn retire(state: &AppState, record: &ApplicationRecord) -> AppResult<()> {
-    let Some(removal) = applications::delete(&state.db.pool, record.id, now()).await? else {
+    let deleted = Change::of(state, Mark::Person(record.bot_user_id))
+        .write(applications::delete(&state.db.pool, record.id, now()))
+        .await?;
+    let Some(removal) = deleted else {
         return Ok(());
     };
     for (guild_id, role_id) in &removal.roles {
@@ -363,7 +368,14 @@ pub async fn reset_token(
     let record = owned(&state, application_id, user.id).await?;
     throttle_changes(&state, user.id)?;
     let token = generate_token();
-    applications::replace_token(&state.db.pool, record.id, &sessions::token_hash(&token)).await?;
+    let hash = sessions::token_hash(&token);
+    Change::of(&state, Mark::Person(record.bot_user_id))
+        .write(applications::replace_token(
+            &state.db.pool,
+            record.id,
+            &hash,
+        ))
+        .await?;
     state.interactions.forget_application(record.id);
     state.bot_voice.revoke(record.bot_user_id);
     crate::gateway::voice_state::leave(&state, record.bot_user_id);
