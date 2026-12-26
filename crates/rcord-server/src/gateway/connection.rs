@@ -50,6 +50,7 @@ const PRESENCE_LIMIT: u32 = 5;
 const PRESENCE_WINDOW: Duration = Duration::from_secs(10);
 const ACTIVITY_LIMIT: u32 = crate::api::status::ACTIVITY_LIMIT;
 const ACTIVITY_WINDOW: Duration = crate::api::status::ACTIVITY_WINDOW;
+const CATCH_UP_ROUNDS: u32 = 3;
 const VOICE_STATE_LIMIT: u32 = 30;
 const VOICE_STATE_WINDOW: Duration = Duration::from_secs(10);
 const SIGNAL_LIMIT: u32 = 600;
@@ -311,6 +312,25 @@ async fn announce(state: &AppState, user_id: UserId, seat: SessionId) {
     }
 }
 
+async fn catch_up(
+    state: &AppState,
+    audience: &mut Audience,
+    discretion: &mut Option<Discretion>,
+) -> broadcast::Receiver<GatewayEvent> {
+    let mut round = 1;
+    loop {
+        let events = state.events.subscribe();
+        audience.invalidate(&state.db.pool).await;
+        if let Some(discretion) = discretion {
+            discretion.reload(&state.db.pool).await;
+        }
+        if round == CATCH_UP_ROUNDS || !state.events.overran(&events) {
+            return events;
+        }
+        round += 1;
+    }
+}
+
 async fn pump(
     state: AppState,
     session_id: String,
@@ -337,11 +357,8 @@ async fn pump(
                     Err(RecvError::Lagged(skipped)) => {
                         warn!(skipped, "gateway session fell behind the event stream, it resumes from a fresh snapshot");
                         crate::metrics::gateway_session_lagged();
+                        events = catch_up(&state, &mut audience, &mut discretion).await;
                         resume::interrupt(&session_id);
-                        audience.invalidate(&state.db.pool).await;
-                        if let Some(discretion) = &mut discretion {
-                            discretion.reload(&state.db.pool).await;
-                        }
                         continue;
                     }
                     Err(RecvError::Closed) => break,
@@ -1253,6 +1270,7 @@ pub async fn handle(socket: WebSocket, state: AppState, ticket: LobbyTicket) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::sync::broadcast::error::TryRecvError;
 
     fn close_code(message: &Message) -> Option<u16> {
         match message {
@@ -1346,5 +1364,65 @@ mod tests {
             String::new(),
             Some("m".repeat(MAX_MID_BYTES + 1))
         )));
+    }
+
+    async fn narrow_state(buffer: usize) -> AppState {
+        let config = crate::config::Config {
+            http_bind: std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+            database_url: "sqlite::memory:".into(),
+            attachment_dir: std::env::temp_dir(),
+            data_dir: std::env::temp_dir(),
+            public_host: "127.0.0.1".into(),
+            voice_public_port: 50_000,
+            session_ttl_secs: 3_600,
+            max_ws_connections: 32,
+            voice_token_secret: String::new(),
+            voice_token_ttl_secs: 120,
+            voice_control_addr: None,
+            stun_servers: Vec::new(),
+            gateway_heartbeat_ms: crate::config::DEFAULT_GATEWAY_HEARTBEAT_MS,
+            gateway_event_buffer: buffer,
+            attachment_url_secret: crate::config::random_secret(),
+            attachment_url_ttl_secs: crate::config::DEFAULT_ATTACHMENT_URL_TTL_SECS,
+        };
+        let db = rcord_db::Db::connect(&config.database_url)
+            .await
+            .expect("a database in memory");
+        AppState::new(db, config)
+    }
+
+    #[tokio::test]
+    async fn a_session_that_fell_behind_is_level_with_the_stream_before_it_is_cut() {
+        let state = narrow_state(8).await;
+        let viewer = UserId::from_u64(7);
+        let flood = |count: usize| {
+            for index in 0..count {
+                let _ = state.events.send(GatewayEvent::user(
+                    viewer,
+                    "FLOOD",
+                    serde_json::json!({ "index": index }),
+                ));
+            }
+        };
+        let mut late = state.events.subscribe();
+        flood(8);
+        assert!(!state.events.overran(&late));
+        flood(1);
+        assert!(state.events.overran(&late));
+        assert!(matches!(late.try_recv(), Err(TryRecvError::Lagged(1))));
+
+        let mut audience = Audience::new(viewer, Vec::new());
+        let mut discretion = Some(
+            Discretion::load(&state.db.pool, viewer)
+                .await
+                .expect("an empty list"),
+        );
+        let (mut events, ()) =
+            tokio::join!(catch_up(&state, &mut audience, &mut discretion), async {
+                flood(200)
+            });
+        assert!(matches!(events.try_recv(), Err(TryRecvError::Empty)));
+        flood(1);
+        assert!(events.try_recv().is_ok());
     }
 }

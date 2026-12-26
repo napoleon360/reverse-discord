@@ -30,6 +30,7 @@ const ANNOUNCEMENT_PACE: Duration = Duration::from_millis(200);
 pub struct EventBus {
     sender: broadcast::Sender<GatewayEvent>,
     access: Arc<AccessEpochs>,
+    capacity: usize,
 }
 
 fn event_guild(event: &GatewayEvent) -> Option<GuildId> {
@@ -50,8 +51,13 @@ pub fn revokes_access(event: &GatewayEvent) -> bool {
 
 impl EventBus {
     pub fn new(capacity: usize, access: Arc<AccessEpochs>) -> Self {
-        let (sender, _) = broadcast::channel(capacity.max(1));
-        Self { sender, access }
+        let capacity = capacity.max(1).next_power_of_two();
+        let (sender, _) = broadcast::channel(capacity);
+        Self {
+            sender,
+            access,
+            capacity,
+        }
     }
 
     pub fn send(&self, event: GatewayEvent) -> Result<usize, SendError<GatewayEvent>> {
@@ -66,6 +72,10 @@ impl EventBus {
 
     pub fn subscribe(&self) -> broadcast::Receiver<GatewayEvent> {
         self.sender.subscribe()
+    }
+
+    pub fn overran(&self, events: &broadcast::Receiver<GatewayEvent>) -> bool {
+        events.len() > self.capacity
     }
 }
 
