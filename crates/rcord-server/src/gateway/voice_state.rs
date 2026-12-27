@@ -4108,6 +4108,162 @@ mod tests {
         assert_eq!(enter(1, false, true, true), Ok(false));
     }
 
+    #[derive(Default)]
+    struct Choices(VoiceRegistry);
+
+    impl Choices {
+        fn claimed(&self, id: u64, returning: bool) -> (ClaimId, u64) {
+            let ask = || {
+                self.0
+                    .claim(user(id), room(LOBBY), false, Some(COMPUTER), None, true)
+            };
+            let claim = if returning {
+                RETURNING.sync_scope((), ask)
+            } else {
+                ask()
+            };
+            (claim, self.0.begin_claim(claim).expect("a claim"))
+        }
+
+        fn seated(&self, (claim, began): (ClaimId, u64), read: bool) -> bool {
+            let rights = SeatRights {
+                encrypted: read,
+                ..SeatRights::default()
+            };
+            match self.0.settle(claim, began, &rights, VoiceMode::Sfu) {
+                Settled::Seated(joined) => {
+                    assert_eq!(self.state(LOBBY), Some(joined.encrypted));
+                    joined.encrypted
+                }
+                _ => panic!("not seated"),
+            }
+        }
+
+        fn moved(&self, id: u64, target: ChannelId, read: bool) -> bool {
+            let seat = self.0.get(user(id)).expect("a seat");
+            let claim = self.0.claim(
+                user(id),
+                room(target),
+                false,
+                seat.session,
+                Some(seat.occupation),
+                seat.encrypts,
+            );
+            let began = self.0.begin_claim(claim).expect("a claim");
+            let rights = SeatRights {
+                encrypted: read,
+                ..SeatRights::default()
+            };
+            match self.0.settle_move(claim, began, &rights) {
+                Relocated::Moved(moved) => {
+                    assert_eq!(self.state(target), Some(moved.1.encrypted));
+                    moved.1.encrypted
+                }
+                _ => panic!("not moved"),
+            }
+        }
+
+        fn state(&self, channel_id: ChannelId) -> Option<bool> {
+            let table = self.0.table();
+            let held = table.states.held().values().map(|held| &held.state);
+            let mut found = table
+                .states
+                .values()
+                .chain(held)
+                .filter(|state| state.channel_id == channel_id)
+                .map(|state| state.encrypted);
+            let first = found.next()?;
+            assert!(found.all(|other| other == first), "one call, two states");
+            Some(first)
+        }
+    }
+
+    #[test]
+    fn whoever_enters_takes_the_state_of_the_call_and_not_the_choice_read_on_the_way() {
+        for read in [true, false] {
+            let entries = Choices::default();
+            let (early, late) = (entries.claimed(1, false), entries.claimed(2, false));
+            assert_eq!(entries.seated(late, !read), !read);
+            assert_eq!(entries.seated(early, read), !read);
+
+            let relieved = Choices::default();
+            relieved.seated(relieved.claimed(1, false), read);
+            let entering = relieved.claimed(2, false);
+            assert_eq!(relieved.seated(entering, !read), read);
+            relieved.0.leave_all(user(1));
+            assert_eq!(relieved.seated(relieved.claimed(3, false), !read), read);
+
+            let emptied = Choices::default();
+            emptied.seated(emptied.claimed(1, false), read);
+            let entering = emptied.claimed(2, false);
+            emptied.0.leave_all(user(1));
+            let back = emptied.claimed(1, false);
+            assert_eq!(emptied.seated(entering, !read), !read);
+            assert_eq!(emptied.seated(back, read), !read);
+
+            let kept = Choices::default();
+            kept.seated(kept.claimed(1, false), read);
+            assert_eq!(kept.0.suspend_person(user(1)).len(), 1);
+            let back = kept.claimed(1, true);
+            assert_eq!(kept.seated(kept.claimed(2, false), !read), read);
+            assert_eq!(kept.seated(back, !read), read);
+
+            let given_up = Choices::default();
+            given_up.seated(given_up.claimed(1, false), read);
+            given_up.0.suspend_person(user(1));
+            let entering = given_up.claimed(2, false);
+            given_up.0.leave_all(user(1));
+            assert_eq!(given_up.seated(entering, !read), !read);
+
+            let restarted = Choices::default();
+            let (first, second) = (restarted.claimed(1, true), restarted.claimed(2, true));
+            assert_eq!(restarted.seated(second, read), read);
+            assert_eq!(restarted.seated(first, !read), read);
+        }
+    }
+
+    #[test]
+    fn whoever_is_moved_takes_the_state_of_the_call_reached_and_leaves_the_other_untouched() {
+        for read in [true, false] {
+            let calls = Choices::default();
+            calls.seated(calls.claimed(1, false), read);
+            calls.seated(calls.claimed(2, false), read);
+            assert_eq!(calls.moved(1, STAGE, !read), !read);
+            assert_eq!(calls.state(LOBBY), Some(read));
+            assert_eq!(calls.moved(2, STAGE, read), !read);
+            assert_eq!(calls.state(LOBBY), None);
+            assert_eq!(calls.seated(calls.claimed(3, false), read), read);
+            assert_eq!(calls.moved(1, LOBBY, !read), read);
+            calls.0.suspend_person(user(2));
+            assert_eq!(calls.moved(1, STAGE, read), !read);
+            calls.0.leave_all(user(2));
+            assert_eq!(calls.moved(3, STAGE, read), !read);
+        }
+        let incapable = Choices::default();
+        incapable.seated(incapable.claimed(1, false), true);
+        let plain = incapable
+            .0
+            .claim(user(2), room(STAGE), false, Some(PHONE), None, false);
+        let began = incapable.0.begin_claim(plain).expect("a claim");
+        let clear = SeatRights::default();
+        assert!(matches!(
+            incapable.0.settle(plain, began, &clear, VoiceMode::Sfu),
+            Settled::Seated(_)
+        ));
+        let seat = incapable.0.get(user(2)).expect("a seat");
+        let leaving = Some(seat.occupation);
+        let claim = incapable
+            .0
+            .claim(user(2), room(LOBBY), false, seat.session, leaving, true);
+        let began = incapable.0.begin_claim(claim).expect("a claim");
+        assert!(matches!(
+            incapable.0.settle_move(claim, began, &clear),
+            Relocated::Barred(Bar::CannotEncrypt)
+        ));
+        assert_eq!(incapable.state(LOBBY), Some(true));
+        assert_eq!(incapable.state(STAGE), Some(false));
+    }
+
     #[test]
     fn a_last_reading_older_than_a_doubt_takes_away_gives_nothing_and_stays_to_be_made_again() {
         let registry = VoiceRegistry::default();

@@ -308,6 +308,7 @@
     display: flex;
     align-items: center;
     gap: 10px;
+    box-sizing: border-box;
     max-width: min(420px, calc(100vw - 32px));
     margin: 0;
     padding: 10px 12px;
@@ -317,5 +318,8 @@
     color: var(--text-strong);
     font-size: 0.8125rem;
     box-shadow: var(--shadow-lg);
+  }
+  .load-failure button {
+    flex-shrink: 0;
   }
 </style>

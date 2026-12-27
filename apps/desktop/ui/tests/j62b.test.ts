@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import test, { mock } from "node:test";
+import { get } from "svelte/store";
 import type { FrameCodec, MediaKind } from "../src/lib/frameCrypto.ts";
 import type { EpochKeys, FrameVault as Vault } from "../src/lib/frameVault.ts";
 import type { SealState } from "../src/lib/mediaCipher.ts";
 import type { CipherNews, CipherOrder } from "../src/lib/voiceCryptoWorker.ts";
 import type { MlsEngine, MlsLink, MlsReply, MlsSenders, MlsView } from "../src/lib/voiceMlsDriver.ts";
+import type { VoiceOptions } from "../src/lib/webrtc.ts";
 import { hookModules } from "./support/modules.ts";
 
 hookModules();
@@ -165,6 +167,38 @@ test("a frame in the clear, forged, replayed, reflected or attributed to somebod
   assert.ok(later !== null);
   assert.deepEqual(await bob.open("voice", "42", later), { refused: "unknown" });
   assert.deepEqual(bob.counts, { sealed: 0, held: 0, opened: 1, clear: 1, unknown: 1, foreign: 2, replayed: 1, broken: 2 });
+});
+
+test("a key forgotten while it is being imported never comes back, and its copies are wiped", async () => {
+  const given = crypto.subtle.importKey;
+  const copies: Uint8Array[] = [];
+  const holds: (() => void)[] = [];
+  crypto.subtle.importKey = (async (format: "raw", key: Uint8Array<ArrayBuffer>, ...rest: ["AES-GCM", boolean, KeyUsage[]]) => {
+    copies.push(key);
+    const imported = await given.call(crypto.subtle, format, key, ...rest);
+    await new Promise<void>((resolve) => holds.push(resolve));
+    return imported;
+  }) as typeof crypto.subtle.importKey;
+  const vault = new FrameVault(
+    () => undefined,
+    () => 0,
+  );
+  const keys = [epochKeys(1, 0), epochKeys(2, 0)];
+  const installed = keys.map((entry) => vault.install(entry));
+  while (holds.length < copies.length) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  vault.forget(1);
+  holds.forEach((release) => release());
+  await Promise.all(installed);
+  crypto.subtle.importKey = given;
+  vault.grant(1);
+  assert.equal(await vault.seal("voice", "opus", WORDS), null, "a forgotten epoch seals nothing");
+  vault.grant(2);
+  assert.ok((await vault.seal("voice", "opus", WORDS)) !== null);
+  const held = [...copies, ...keys.flatMap((entry) => entry.senders.map((sender) => sender.key))];
+  assert.ok(held.length >= 8);
+  assert.ok(held.every((key) => key.every((byte) => byte === 0)));
 });
 
 test("a counter never comes back, across media, epochs and grants, and its end stops the sending", async () => {
@@ -338,6 +372,208 @@ test("every sender and receiver is attached once, and one without an owner is co
   const code = readFileSync(new URL("../src/lib/webrtc.ts", import.meta.url), "utf8");
   assert.equal(code.match(/new RTCPeerConnection\(/g)?.length, 2, "a third connection would need its own protection");
   assert.match(code, /relay: options\.cipher === null \? options\.relay : null/);
+});
+
+class FakeLink {
+  static made: FakeLink[] = [];
+  static offers = true;
+  readonly rows: { sender: RTCRtpSender; receiver: RTCRtpReceiver; mid: null }[] = [];
+
+  constructor() {
+    FakeLink.made.push(this);
+  }
+
+  addTransceiver(): unknown {
+    const sender = {
+      track: null,
+      getParameters: () => ({ encodings: [] }),
+      setParameters: () => Promise.resolve(),
+      replaceTrack: () => Promise.resolve(),
+    } as unknown as RTCRtpSender;
+    this.rows.push({ sender, receiver: { track: {} } as RTCRtpReceiver, mid: null });
+    return this.rows.at(-1);
+  }
+
+  getTransceivers(): unknown[] {
+    return this.rows;
+  }
+
+  createOffer(): Promise<{ type: string; sdp: string }> {
+    return FakeLink.offers ? Promise.resolve({ type: "offer", sdp: "v=0" }) : new Promise(() => undefined);
+  }
+
+  setLocalDescription(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  setRemoteDescription(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  close(): void {
+    this.rows.length = 0;
+  }
+}
+
+test("every track of a call is protected as soon as it exists, before the negotiation that follows", async (context) => {
+  const shared = globalThis as unknown as Record<string, unknown>;
+  const stand = (name: string, value: unknown): void => {
+    const given = shared[name];
+    shared[name] = value;
+    context.after(() => (shared[name] = given));
+  };
+  stand("RTCPeerConnection", FakeLink);
+  stand("RTCRtpReceiver", { getCapabilities: () => ({ codecs: [] }) });
+  stand("RTCRtpSender", shared.RTCRtpReceiver);
+  stand("MediaStream", class {});
+  stand("Audio", class {
+    pause = (): void => undefined;
+  });
+  const { joinVoice, leaveVoice, publishScreenAudio, publishVideo } = await import("../src/lib/webrtc.ts");
+  const covered = new Set<unknown>();
+  const cipher = new MediaCipher(
+    {
+      post: () => undefined,
+      attach: (target) => void covered.add(target),
+      close: () => undefined,
+      now: () => 0,
+      later: () => 0 as never,
+      cancel: () => undefined,
+    },
+    "42",
+    () => undefined,
+  );
+  const tracks = (): [number, number] => {
+    const rows = FakeLink.made.flatMap((link) => link.rows);
+    return [rows.length, rows.filter(({ sender, receiver }) => covered.has(sender) && covered.has(receiver)).length];
+  };
+  const seen: [number, number][] = [];
+  const options = (mode: "sfu" | "p2p"): VoiceOptions =>
+    ({
+      mode,
+      cipher,
+      selfId: "42",
+      participants: ["43"],
+      processing: {},
+      voiceActivation: {},
+      inputDeviceId: null,
+      outputDeviceId: null,
+      streamVolumes: {},
+      volumes: {},
+      iceServers: [],
+      turn: null,
+      relay: null,
+      token: "",
+      onSending: () => undefined,
+      onTransport: () => undefined,
+      onSfuFailure: assert.ifError,
+      sendSignal: () => undefined,
+      negotiate: () => Promise.resolve({ session: "s", sdp: "v=0", limits: { layer_kbps: null }, codecs: [] }),
+      onLinkStatus: () => seen.push(tracks()),
+      onPeerStatus: () => seen.push(tracks()),
+    }) as unknown as VoiceOptions;
+  const call = await joinVoice(options("sfu"));
+  context.after(() => leaveVoice(call));
+  assert.deepEqual(seen, [[1, 1]], "the microphone, when the link is built");
+  assert.deepEqual(tracks(), [2, 2]);
+  FakeLink.offers = false;
+  void publishVideo(call, "camera", {} as MediaStreamTrack, "1080p30");
+  assert.deepEqual(tracks(), [3, 3]);
+  void publishVideo(call, "screen", {} as MediaStreamTrack, "1080p30");
+  assert.deepEqual(tracks(), [4, 4], "a screen shared while another negotiation is under way");
+  void publishScreenAudio(call, {} as MediaStreamTrack);
+  assert.deepEqual(tracks(), [5, 5], "and its sound");
+  FakeLink.offers = true;
+  const direct = await joinVoice(options("p2p"));
+  context.after(() => leaveVoice(direct));
+  assert.deepEqual(seen.slice(1), [[6, 6]], "a direct link, before its offer");
+});
+
+class FakeWorker {
+  static made: FakeWorker[] = [];
+  onmessage: ((event: { data: CipherNews }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  answers = true;
+  late = 0;
+  ended = false;
+  orders: CipherOrder[] = [];
+
+  constructor() {
+    FakeWorker.made.push(this);
+    setTimeout(() => this.onmessage?.({ data: { type: "ready" } }), 1);
+  }
+
+  postMessage(order: CipherOrder): void {
+    this.orders.push(order);
+    if (order.type === "ping" && this.answers) {
+      setTimeout(() => this.answers && this.onmessage?.({ data: { type: "pong" } }), this.late);
+    }
+  }
+
+  terminate(): void {
+    this.ended = true;
+  }
+}
+
+test("a worker that dies without a word is noticed, and a slow one never ends a sound call", async (context) => {
+  const shared = globalThis as unknown as Record<string, unknown>;
+  for (const [name, value] of [["Worker", FakeWorker], ["RTCRtpScriptTransform", class {}]] as const) {
+    const given = shared[name];
+    shared[name] = value;
+    context.after(() => (shared[name] = given));
+  }
+  const { PULSE_MISSES, PULSE_MS, openCipher } = await import("../src/lib/voiceSeal.ts");
+  const { sealState } = await import("../src/lib/sealView.ts");
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  context.after(() => mock.timers.reset());
+  const pass = (ms: number): void => {
+    for (let spent = 0; spent < ms; spent += 500) {
+      mock.timers.tick(500);
+    }
+  };
+  const failures: string[] = [];
+  const open = async (): Promise<{ cipher: InstanceType<typeof MediaCipher>; worker: FakeWorker }> => {
+    const opening = openCipher("42", (failure) => failures.push(failure.message));
+    mock.timers.tick(1);
+    const worker = FakeWorker.made.at(-1);
+    assert.ok(worker !== undefined);
+    return { cipher: await opening, worker };
+  };
+  const { cipher, worker } = await open();
+  cipher.follow(["42", "43"], true);
+  cipher.agreed(senders(["42", "43"]));
+  assert.equal(sealView(get(sealState)).phase, "ready");
+  pass(10 * 60_000);
+  worker.late = PULSE_MS * (PULSE_MISSES - 1);
+  pass(10 * 60_000);
+  assert.deepEqual([failures, worker.ended, sealView(get(sealState)).phase], [[], false, "ready"], "a slow answer is still an answer");
+  worker.answers = false;
+  pass(PULSE_MS * PULSE_MISSES - 1_000);
+  assert.deepEqual(failures, []);
+  pass(PULSE_MS * 2);
+  assert.deepEqual([failures.length, worker.ended], [1, true]);
+  assert.notEqual(sealView(get(sealState)).phase, "ready", "the screen stops saying encrypted before the call is made again");
+  assert.equal(worker.orders.findLast((order) => order.type === "grant")?.id, null);
+  cipher.close();
+  const next = await open();
+  next.cipher.close();
+  pass(60_000);
+  assert.deepEqual([failures.length, next.worker.ended], [1, true], "a call left is not watched any more");
+
+  const first = openCipher("42", (failure) => failures.push(failure.message));
+  const slow = FakeWorker.made.at(-1);
+  const second = openCipher("42", (failure) => failures.push(failure.message));
+  const kept = FakeWorker.made.at(-1);
+  assert.ok(slow !== undefined && kept !== undefined);
+  slow.onmessage?.({ data: { type: "ready" } });
+  kept.onmessage?.({ data: { type: "ready" } });
+  slow.onmessage?.({ data: { type: "ready" } });
+  const [overtaken, current] = await Promise.all([first, second]);
+  overtaken.close();
+  assert.ok(get(sealState) !== null, "a start overtaken by another one does not clear the state of the call");
+  kept.onerror?.();
+  assert.equal(failures.length, 2, "the loss of the worker in use is still told");
+  current.close();
 });
 
 type Reactions = { transform?: (event: unknown) => void };
@@ -639,6 +875,12 @@ test("the server never receives a picture of a screen shared in an encrypted cal
   const publisher = readFileSync(new URL("../src/lib/streamPreview.ts", import.meta.url), "utf8");
   assert.match(publisher, /const blob = allowed\(\) \? await snapshot\(video\)/);
   assert.match(publisher, /!stopped && allowed\(\) \? await upload\(blob\)/);
+});
+
+test("a channel edited while somebody else encrypts it is not put back to clear", () => {
+  const form = readFileSync(new URL("../src/components/ChannelEdit.svelte", import.meta.url), "utf8");
+  assert.match(form, /const initial = untrack\(\(\) => channel\);/);
+  assert.match(form, /encrypted !== \(initial\?\.voice_encrypted === true\)\) \{\s*patch\.voice_encrypted = encrypted;/);
 });
 
 test("a call announced as encrypted never opens in the clear, and the kit stays out of the startup bundle", () => {

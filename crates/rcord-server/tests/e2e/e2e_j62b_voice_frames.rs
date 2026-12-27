@@ -835,6 +835,58 @@ async fn after_a_restart_nobody_absent_holds_a_key_of_the_new_group() {
 }
 
 #[tokio::test]
+async fn a_choice_changed_while_everybody_comes_back_from_a_restart_never_splits_the_call() {
+    let mut database = String::new();
+    let first = spawn_server_with("choix_avant", |config| {
+        let file = config.data_dir.join("rcord.sqlite");
+        config.database_url = format!("sqlite://{}?mode=rwc", file.display()).replace('\\', "/");
+        database.clone_from(&config.database_url);
+    })
+    .await;
+    let alice = first.register("alice_choix62b").await;
+    let bob = first.register("bob_choix62b").await;
+    let carol = first.register("carol_choix62b").await;
+    let guild = first.guild(&alice, &[&bob, &carol]).await;
+    for before in [true, false] {
+        first.encrypt(&alice, guild.lobby, before).await;
+        let second = spawn_server_with("choix_apres", |config| {
+            config.database_url.clone_from(&database)
+        })
+        .await;
+        let _sockets = (
+            connect_as(&second, &alice).await,
+            connect_as(&second, &bob).await,
+            connect_as(&second, &carol).await,
+        );
+        let come_back = |account| {
+            let mut body = seats(&guild, guild.lobby, true);
+            body["returning"] = json!(true);
+            second.post("/voice/join", account, body)
+        };
+        let (left, (), right) = tokio::join!(
+            come_back(&alice),
+            second.encrypt(&alice, guild.lobby, !before),
+            come_back(&bob),
+        );
+        for (status, joined) in [&left, &right] {
+            assert_eq!(*status, StatusCode::OK, "{joined}");
+        }
+        let state = left.1["encrypted"] == true;
+        assert_eq!(right.1["encrypted"] == true, state, "{left:?} {right:?}");
+        let late = second.enter(&carol, &guild, guild.lobby).await;
+        assert_eq!(late["encrypted"] == true, state, "{late}");
+        for account in [&alice, &bob, &carol] {
+            let seat = second.state.voice.get(account.id).expect("a seat");
+            assert_eq!(seat.encrypted, state);
+        }
+        second.state.db.pool.close().await;
+        second.cleanup().await;
+    }
+    first.state.db.pool.close().await;
+    first.cleanup().await;
+}
+
+#[tokio::test]
 async fn a_robot_in_an_encrypted_call_is_never_heard_and_the_others_keep_encrypting() {
     let Scene {
         server,

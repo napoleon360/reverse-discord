@@ -107,7 +107,7 @@
       if (temporary === false && generator !== (channel.is_temp_voice_generator === true)) {
         patch.is_temp_voice_generator = generator;
       }
-      if (channel.stage !== true && encrypted !== (channel.voice_encrypted === true)) {
+      if (channel.stage !== true && encrypted !== (initial?.voice_encrypted === true)) {
         patch.voice_encrypted = encrypted;
       }
     }

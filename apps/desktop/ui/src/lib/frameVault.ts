@@ -48,6 +48,7 @@ export class FrameVault {
   private wanted: number | null = null;
   private deadline = Number.POSITIVE_INFINITY;
   private epochs: Epoch[] = [];
+  private readonly forgotten = new Set<number>();
   private readonly onExhausted: () => void;
 
   private readonly now: () => number;
@@ -71,7 +72,7 @@ export class FrameVault {
         seats.set(leaf, { user, key: imported, heard: new Map() });
       }),
     );
-    if (this.epochs.some((entry) => entry.id === keys.id)) {
+    if (this.forgotten.has(keys.id) || this.epochs.some((entry) => entry.id === keys.id)) {
       return;
     }
     this.epochs.push({ id: keys.id, epoch: keys.epoch, own: keys.own, seats });
@@ -80,6 +81,7 @@ export class FrameVault {
   }
 
   forget(id: number): void {
+    this.forgotten.add(id);
     this.epochs = this.epochs.filter((entry) => entry.id !== id);
   }
 

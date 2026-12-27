@@ -7,9 +7,14 @@ export type CipherOrder =
   | { type: "install"; keys: EpochKeys }
   | { type: "forget"; id: number }
   | { type: "grant"; id: number | null; lasts: number | null }
-  | { type: "assign"; line: number; kind: MediaKind; user: string | null };
+  | { type: "assign"; line: number; kind: MediaKind; user: string | null }
+  | { type: "ping" };
 
-export type CipherNews = { type: "ready" } | { type: "exhausted" } | { type: "counts"; counts: VaultCounts };
+export type CipherNews =
+  | { type: "ready" }
+  | { type: "exhausted" }
+  | { type: "pong" }
+  | { type: "counts"; counts: VaultCounts };
 
 export type CipherLine = { line: number; side: "send" | "receive" };
 
@@ -120,6 +125,8 @@ scope.onmessage = ({ data }) => {
     vault.forget(data.id);
   } else if (data.type === "grant") {
     vault.grant(data.id, data.lasts);
+  } else if (data.type === "ping") {
+    scope.postMessage({ type: "pong" });
   } else {
     lines.set(data.line, { kind: data.kind, user: data.user });
   }

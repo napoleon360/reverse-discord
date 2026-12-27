@@ -365,6 +365,11 @@ export async function openFrame(
   }
 }
 
-export function importKey(bytes: Uint8Array): Promise<CryptoKey> {
-  return crypto.subtle.importKey("raw", Uint8Array.from(bytes), "AES-GCM", false, ["encrypt", "decrypt"]);
+export async function importKey(bytes: Uint8Array): Promise<CryptoKey> {
+  const copied = Uint8Array.from(bytes);
+  try {
+    return await crypto.subtle.importKey("raw", copied, "AES-GCM", false, ["encrypt", "decrypt"]);
+  } finally {
+    copied.fill(0);
+  }
 }

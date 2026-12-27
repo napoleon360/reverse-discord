@@ -112,6 +112,7 @@ Référence du protocole : `docs/protocol/voice-e2ee.md`. Le réglage de départ
 - Voix, caméra, écran et son d’écran sont chiffrés trame par trame sur l’appareil (AES-128-GCM par `crypto.subtle`), avec les clés d’un groupe MLS que le serveur ne connaît pas. Sans accord confirmé, rien n’est envoyé, et un appel chiffré ne revient jamais au clair.
 - Le relais jette toute trame sans marqueur de chiffrement ; les robots, les anciens clients et le relais WebSocket ne portent aucun média dans un tel appel.
 - Limite : l’identité des participants n’est pas vérifiée. Un serveur modifié peut ajouter quelqu’un à l’appel. L’état « chiffré » ou « non chiffré » affiché avant l’entrée est celui que le serveur annonce.
+- Limite : le chuchotement est chiffré avec les clés de tout l’appel. Un serveur modifié peut le remettre à un autre participant, qui pourrait l’entendre.
 - Limite : un membre de l’appel peut écrire une trame au nom d’un autre membre, ou donner les clés à quelqu’un.
 - Limite : le serveur voit toujours qui parle, quand, à quel niveau sonore, et la taille des trames, ainsi que les quelques octets laissés en clair pour le relais. La table de sons n’est pas chiffrée de bout en bout.
 

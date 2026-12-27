@@ -189,7 +189,7 @@ Le test `e2e_j62a_voice_mls::no_message_seen_by_the_server_carries_an_epoch_secr
 - Clé de 16 octets par feuille et par époque : `MLS-Exporter("rcord dave v1", numéro de feuille sur 4 octets gros-boutistes, 16)`. Deux feuilles, deux époques ou deux connexions du même compte (donc deux feuilles) n’ont jamais la même clé.
 - Chiffrement AES-128-GCM par `crypto.subtle`, étiquette de 8 octets. Le nonce de 12 octets vaut 8 octets nuls suivis du compteur sur 4 octets gros-boutistes.
 - Le compteur est commun à tous les médias et à toutes les époques d’une connexion vocale. Il part de 0, ne recule jamais et n’est jamais réutilisé ; à 4 096 trames de sa fin, l’envoi s’arrête et la connexion vocale est refaite.
-- Les clés sont calculées dans le module WebAssembly, remises une seule fois au Worker de l’appel, importées non exportables, puis les octets copiés sont effacés.
+- Les clés sont calculées dans le module WebAssembly, remises une seule fois au Worker de l’appel, importées non exportables, puis les octets copiés pour ce passage sont effacés. Le groupe MLS lui-même reste dans la mémoire de la page pendant l’appel. Une époque oubliée pendant son importation n’est pas gardée.
 
 ### Forme d’une trame
 
@@ -222,7 +222,7 @@ Une trame vide (le navigateur en envoie quelques-unes à l’ouverture d’une l
 
 ## 11. Droit d’envoyer
 
-Rien ne sort sans une autorisation que le Worker applique lui-même, avec son échéance : une page gelée ne prolonge donc pas une autorisation. Il n’existe aucun chemin de retour vers l’envoi en clair pendant un appel chiffré.
+Rien ne sort sans une autorisation que le Worker applique lui-même. Quand elle porte une échéance (membre absent du salon, gateway perdu), une page gelée ne la prolonge pas ; l’autorisation ordinaire d’une époque synchronisée n’en porte pas et dure jusqu’à ce que la page la retire. Il n’existe aucun chemin de retour vers l’envoi en clair pendant un appel chiffré.
 
 - Une époque n’autorise l’envoi que si le serveur l’a confirmée, par un `VOICE_MLS_WELCOME` ou un `VOICE_MLS_COMMIT` appliqué. Un groupe que le client vient de fonder n’ouvre rien.
 - Toute sortie de l’état synchronisé (refus, réinitialisation, module arrêté, budget épuisé) retire l’autorisation avant toute autre action.
@@ -230,6 +230,7 @@ Rien ne sort sans une autorisation que le Worker applique lui-même, avec son é
 - Un membre du groupe absent du salon, ou la perte du gateway, laisse 2 s d’envoi sur l’époque en cours, puis suspend l’envoi jusqu’à l’époque suivante.
 - Seul dans le groupe, rien n’est envoyé.
 - Émetteurs et récepteurs reçoivent leur transformation (`RTCRtpScriptTransform`) avant toute négociation ; un émetteur que rien ne décrit au Worker n’envoie rien.
+- La page interroge le Worker toutes les 5 s. Trois demandes de suite sans réponse, soit 20 s environ, valent un arrêt : l’écran quitte « Chiffré (expérimental) » et le chiffrement est relancé avec un nouveau Worker et de nouvelles clés. Pendant ce délai, un Worker arrêté n’envoie rien, mais l’écran ne le dit pas encore. Ce sont les demandes qui sont comptées, pas le temps passé : une page gelée ou une machine en veille ne compte pas comme un arrêt.
 
 ## 12. Ce que le serveur applique
 
@@ -245,7 +246,8 @@ Rien ne sort sans une autorisation que le Worker applique lui-même, avec son é
 - Après 5 s sans envoi alors que d’autres personnes sont là : « La sécurisation de l’appel a échoué. Votre son et votre image ne sont pas envoyés. Nouvel essai en cours. », puis l’annonce du retour.
 - Une personne restée hors de l’accord est nommée après 5 s, avec ce qu’il faut faire.
 - Un client qui attendait un appel chiffré et reçoit une réponse « non chiffré » quitte l’appel avant d’avoir ouvert une liaison. Déplacé par un modérateur d’un appel chiffré vers un salon qui ne l’est pas, il coupe micro, caméra et partage et le dit.
-- Un participant peut écrire une trame au nom d’un autre membre de l’appel, puisque tous connaissent toutes les clés d’envoi, ou donner la clé à quelqu’un. Le chuchotement est protégé du serveur, pas d’un autre membre qui recevrait ses trames.
+- Un participant peut écrire une trame au nom d’un autre membre de l’appel, puisque tous connaissent toutes les clés d’envoi, ou donner la clé à quelqu’un.
+- Le chuchotement utilise les mêmes clés que le reste de l’appel : c’est le serveur qui choisit à qui il le remet. Le serveur seul ne peut pas l’écouter ; un serveur modifié qui le remettrait à un autre participant le lui ferait entendre, sans que personne ne le voie.
 - Un serveur modifié peut encore ajouter un participant : il est visible dans la liste, mais son identité n’est pas vérifiée. L’état affiché avant l’entrée est celui que le serveur annonce.
 - Le serveur voit toujours qui parle, quand, combien de temps, la taille et le rythme des trames, le niveau sonore que le navigateur joint à chaque paquet audio (`ssrc-audio-level`), et les octets clairs du tableau ci-dessus. Une étiquette de 8 octets laisse à un faussaire une chance sur 2^64 par trame.
 - Sans serveur vocal (P2P), un appel chiffré ne porte que la voix. Les sons de la table sont joués par chaque appareil à partir d’un événement du serveur : ils ne sont pas chiffrés de bout en bout. Le tableau blanc, le visionnage commun, les jeux et les activités passent par le serveur comme avant : seuls le son et l’image de l’appel sont chiffrés. L’aperçu miniature d’un partage d’écran n’est ni envoyé ni accepté dans un appel chiffré.
