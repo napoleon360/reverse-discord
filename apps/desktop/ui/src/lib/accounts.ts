@@ -15,7 +15,8 @@ import {
 import type { SavedAccount } from "./accountVault";
 import { forgetRooms } from "./sealMemory";
 import { forgetSecrets } from "./secretMemory";
-import { app } from "./store";
+import { SESSION_CLOSED } from "./signOuts";
+import { app, finishSignOuts, oweSignOut } from "./store";
 import { enterSession, leaveSession } from "./accountActions";
 
 const REFRESH_KEY = "rcord.refresh";
@@ -172,8 +173,11 @@ export async function forget(target: SavedAccount): Promise<void> {
       method: "POST",
       headers: { authorization: `Bearer ${session.token}` },
     });
-  } catch {
-    return;
+  } catch (failure) {
+    if (!(failure instanceof api.ApiError && failure.code === SESSION_CLOSED)) {
+      oweSignOut(target.id, api.SERVED_ORIGIN !== null);
+      finishSignOuts();
+    }
   }
 }
 

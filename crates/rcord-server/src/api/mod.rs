@@ -11,6 +11,8 @@ pub mod auth;
 mod automation_engine;
 pub mod automations;
 pub mod automod;
+#[cfg(test)]
+mod bench;
 pub mod bookmarks;
 pub mod bot_files;
 pub mod channel_prefs;

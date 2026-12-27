@@ -36,11 +36,7 @@ export async function switchServer(serverUrl: string): Promise<string | null> {
   }
   const signedIn = get(app).user !== null;
   if (signedIn) {
-    try {
-      await api.logout();
-    } catch {
-      api.configure({ token: null });
-    }
+    await api.logout();
   }
   api.configure({ baseUrl: target });
   remember(BASE_URL_KEY, api.getBaseUrl());

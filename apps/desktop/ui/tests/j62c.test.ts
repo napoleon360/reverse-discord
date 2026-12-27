@@ -560,7 +560,7 @@ test("the memory, the dialog and the code stay out of the startup bundle, and lo
     assert.doesNotMatch(source(path), /^\s*import (?!type).*(sealMemory|sealWatch|unsealedGate|callProof|CallProof|sealView)/m, path);
   }
   const store = source("lib/store.ts");
-  assert.match(store, /export async function signOut\(\)[\s\S]*?dropSession\(null\);\s*if \(leaving !== undefined\) \{\s*remember\(`rcord\.sealed\.v1:\$\{leaving\}`, null\);/);
+  assert.match(store, /export async function signOut\(\)[\s\S]*?dropSession\(closed \? null : SIGN_OUT_OWED\);\s*if \(leaving !== undefined\) \{\s*remember\(`rcord\.sealed\.v1:\$\{leaving\}`, null\);/);
   assert.match(source("lib/sealMemory.ts"), /return `rcord\.sealed\.v1:\$\{userId\}`;/);
   assert.match(source("lib/accounts.ts"), /export async function forget\([^{]*\{\s*save\([^;]*;\s*forgetRooms\(target\.id\);/);
   assert.match(store, /if \(before !== voiceEpoch\) \{\s*return;\s*\}\s*if \(!\(await gate\.mayEnter\(channelId\)\)\) \{\s*return false;/);

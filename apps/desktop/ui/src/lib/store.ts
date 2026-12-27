@@ -154,6 +154,7 @@ import {
 } from "./preferences";
 import type { NotifyContext, NotifyDecision } from "./preferences";
 import { keptSecret, knownSecrets, noteSecrets } from "./secretMemory";
+import { settleSignOuts } from "./signOuts";
 import { askSudo } from "./sudoGate";
 import type { PushToTalk } from "./pushToTalk";
 import {
@@ -606,6 +607,7 @@ export const BASE_URL_KEY = "rcord.baseUrl";
 const TOKEN_KEY = "rcord.token";
 const ACTIVE_KEY = "rcord.activeAccount";
 export const VAULT_KEY = "rcord.accounts";
+const SIGN_OUTS_KEY = "rcord.signOuts";
 
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
@@ -740,6 +742,11 @@ const NO_ROLE_IDS: ReadonlySet<Id> = new Set();
 const TIMER_MAX_MS = 2_147_483_647;
 const TIMEOUT_GRACE_MS = 250;
 export const SESSION_EXPIRED = "Session expirée, reconnectez-vous";
+export const SIGN_OUT_OWED = `Cet appareil est déconnecté, mais le serveur n'a pas répondu et la session y reste ouverte : ${
+  api.SERVED_ORIGIN === null
+    ? "à votre prochaine connexion, fermez-la dans Paramètres utilisateur → Appareils"
+    : "elle sera fermée dès qu'il répondra, sur cette page ou à votre prochaine visite"
+}`;
 const INVITE_INVALID = "Invitation invalide ou expirée";
 const STATUS_MESSAGES: Readonly<Record<number, string>> = {
   403: "Action refusée : vous n'avez pas la permission nécessaire",
@@ -4060,6 +4067,22 @@ export function dropSession(error: string | null): void {
   }));
 }
 
+export function owedSignOuts(): Id[] {
+  return (recall(SIGN_OUTS_KEY) ?? "").split(",").filter(api.isId);
+}
+
+export function oweSignOut(userId: Id, owed: boolean): void {
+  const others = owedSignOuts().filter((id) => id !== userId);
+  const next = owed ? [...others, userId] : others;
+  remember(SIGN_OUTS_KEY, next.length === 0 ? null : next.join(","));
+}
+
+export function finishSignOuts(): void {
+  if (api.SERVED_ORIGIN !== null && owedSignOuts().length > 0) {
+    settleSignOuts();
+  }
+}
+
 export function sessionExpired(failure: unknown): boolean {
   if (failure instanceof api.ApiError && failure.status === 401 && get(app).token !== null) {
     dropSession(SESSION_EXPIRED);
@@ -5779,6 +5802,7 @@ async function loadOlder(channelId: Id): Promise<boolean> {
 }
 
 export async function startSession(token: string, user: User): Promise<void> {
+  oweSignOut(user.id, false);
   remember(TOKEN_KEY, token);
   api.configure({ account: user.id });
   remember(ACTIVE_KEY, user.id);
@@ -5918,6 +5942,7 @@ export async function loadInstance(serverUrl: string): Promise<void> {
 }
 
 export function restoreSession(): Promise<void> {
+  finishSignOuts();
   const storedUrl = api.SERVED_ORIGIN === null ? recall(BASE_URL_KEY) : null;
   const storedToken = recall(TOKEN_KEY);
   if (storedUrl !== null) {
@@ -5984,17 +6009,15 @@ export async function signOut(): Promise<void> {
   if (leaving !== undefined && (get(transferEngineLoaded) || recall(`rcord.transfers.v1:${leaving}`) !== null)) {
     await import("./transfers").then((loaded) => loaded.abandonTransfers()).catch(() => undefined);
   }
-  try {
-    await api.logout();
-  } catch {
-    api.configure({ token: null });
-  }
+  const closed = await api.logout();
   if (leaving !== undefined && recall(VAULT_KEY) !== null) {
     void import("./accounts").then((accounts) => accounts.forgetSignedOut(leaving));
   }
-  dropSession(null);
+  dropSession(closed ? null : SIGN_OUT_OWED);
   if (leaving !== undefined) {
     remember(`rcord.sealed.v1:${leaving}`, null);
+    oweSignOut(leaving, !closed && api.SERVED_ORIGIN !== null);
+    finishSignOuts();
   }
 }
 

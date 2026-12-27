@@ -267,13 +267,28 @@ async fn tell_membership(state: &AppState, user_id: UserId, guild: &Guild) -> Ap
         )
         .await?,
     };
+    if !guilds::is_member(&state.db.pool, guild.id, user_id).await? {
+        return Ok(());
+    }
     let _ = state.events.send(GatewayEvent::joined(
         user_id,
         guild.id,
         "GUILD_CREATE",
         GatewayEvent::payload(&payload),
     ));
+    if let Ok(false) = guilds::is_member(&state.db.pool, guild.id, user_id).await {
+        tell_departure(state, guild.id, user_id);
+    }
     Ok(())
+}
+
+fn tell_departure(state: &AppState, guild_id: GuildId, user_id: UserId) {
+    let _ = state.events.send(GatewayEvent::left(
+        user_id,
+        guild_id,
+        GUILD_DELETE,
+        GatewayEvent::payload(&GuildDeleteEvent { id: guild_id }),
+    ));
 }
 
 async fn tell_membership_again(
@@ -422,12 +437,7 @@ pub async fn remove(
 }
 
 pub(super) fn announce_departure(state: &AppState, guild_id: GuildId, user_id: UserId) {
-    let _ = state.events.send(GatewayEvent::left(
-        user_id,
-        guild_id,
-        GUILD_DELETE,
-        GatewayEvent::payload(&GuildDeleteEvent { id: guild_id }),
-    ));
+    tell_departure(state, guild_id, user_id);
     voice_state::leave_guild_member(state, guild_id, user_id);
     crate::gateway::whiteboard::evict_guild_member(state, guild_id, user_id);
     crate::gateway::activities::evict_guild_member(state, guild_id, user_id);
@@ -560,6 +570,31 @@ pub(super) async fn known_user(state: &AppState, user_id: UserId) -> AppResult<U
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::bench;
+    use tokio::sync::broadcast::error::TryRecvError;
+
+    #[tokio::test]
+    async fn a_membership_that_ended_meanwhile_is_never_announced() {
+        let state = bench::workshop().await;
+        let guild = guilds::get(&state.db.pool, bench::GUILD)
+            .await
+            .expect("a read")
+            .expect("a guild");
+        let mut wire = state.events.subscribe();
+
+        assert!(tell_membership(&state, bench::BOB, &guild).await.is_ok());
+        let told = wire.try_recv().expect("one event");
+        assert_eq!(told.frame.t.as_deref(), Some("GUILD_CREATE"));
+        assert!(matches!(wire.try_recv(), Err(TryRecvError::Empty)));
+
+        sqlx::query("DELETE FROM guild_members WHERE user_id = ?")
+            .bind(bench::BOB.as_u64() as i64)
+            .execute(&state.db.pool)
+            .await
+            .expect("a departure");
+        assert!(tell_membership(&state, bench::BOB, &guild).await.is_ok());
+        assert!(matches!(wire.try_recv(), Err(TryRecvError::Empty)));
+    }
 
     fn is_rejected(raw: &str) -> bool {
         matches!(validated_name(raw), Err(AppError::BadRequest(_)))

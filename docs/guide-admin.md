@@ -415,7 +415,7 @@ Déroulement :
 
 1. Le serveur retire les notes, réécrit tout le fichier de la base (`VACUUM`) et vide son journal (`rcord.db-wal`), pour que le texte ne soit plus lisible dans les octets de ces fichiers, notes de rappels déjà supprimés comprises.
 2. Il ne répond qu’une fois cela fini. Mesuré sur un ordinateur de bureau : 3,2 secondes pour une base de 400 Mo. Raspberry Pi 4 : environ 20 à 40 secondes pour 400 Mo sur un SSD, une à deux minutes sur une carte SD (calculé, non mesuré). `rcord-server.service` n’a pas de délai de démarrage : systemd ne coupe pas cette étape.
-3. Place libre nécessaire : une fois la taille de `rcord.db` pour la copie faite avant la migration et une fois pour la réécriture, dans `/var/lib/rcord`, plus une fois dans `/var/tmp`. Sur un seul disque, comptez trois fois la taille de la base.
+3. Place libre nécessaire : une fois la taille de `rcord.db` pour la copie faite avant la migration et une fois pour la réécriture, dans `/var/lib/rcord`, plus une fois dans `/var/tmp`. Sur un seul disque, comptez trois fois la taille de la base. En Docker, les trois sont dans le volume `rcord-data` : `/tmp` y est en mémoire, et `SQLITE_TMPDIR` envoie la copie de travail sur le volume (réglé dans `docker-compose.yml`, jamais essayé).
 4. Coupure de courant, disque plein ou base occupée : rien n’est perdu, le serveur fonctionne, écrit `are not erased yet` et recommence au démarrage suivant.
 5. Quand c’est fini, il écrit une seule fois dans son journal `the notes of the reminders set on secret messages are gone from the database file`. Pour la retrouver : `sudo journalctl -u rcord-server | grep "secret messages"`.
 

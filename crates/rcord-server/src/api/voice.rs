@@ -857,16 +857,19 @@ impl Order {
         Ok(())
     }
 
-    async fn still_allowed(&self, state: &AppState, read: Option<ChannelId>) -> AppResult<()> {
+    async fn still_allowed(
+        &self,
+        state: &AppState,
+        read: Option<ChannelId>,
+    ) -> AppResult<Option<VoiceState>> {
         let mut read = read;
         loop {
-            let place = state
-                .voice
-                .get_in(self.target, self.guild_id)
+            let seat = state.voice.get_in(self.target, self.guild_id);
+            let place = seat
                 .or_else(|| state.voice.expected_in(self.target, self.guild_id))
                 .map(|place| place.channel_id);
             if place.is_none() || place == read {
-                return Ok(());
+                return Ok(seat);
             }
             self.allowed_in(state, place).await?;
             read = place;
@@ -960,9 +963,6 @@ pub async fn moderate(
         None if disconnect || moves => state.voice.expected_in(target, guild_id),
         seated => seated,
     };
-    if moves && expected.is_none() {
-        return Err(not_connected());
-    }
     let order = Order {
         guild_id,
         owner: guild.owner_id,
@@ -973,6 +973,9 @@ pub async fn moderate(
     };
     let place = expected.map(|state| state.channel_id);
     order.allowed_in(&state, place).await?;
+    if moves && expected.is_none() {
+        return Err(not_connected());
+    }
     if moves && current.is_none() {
         return Err(voice_rights::member_away());
     }
@@ -1000,7 +1003,7 @@ pub async fn moderate(
         MODERATION_LIMIT,
         MODERATION_WINDOW,
     )?;
-    if disconnect {
+    if disconnect || moves {
         order.still_allowed(&state, place).await?;
     }
     if disconnect
@@ -1057,6 +1060,7 @@ pub async fn moderate(
             .await;
     }
     if disconnect {
+        order.still_allowed(&state, place).await?;
         voice_state::leave_guild_member(&state, guild_id, target);
         let changes = serde_json::json!({ "channel_id": expected.map(|state| state.channel_id) });
         audit(AuditActionType::MemberDisconnect, changes)
@@ -1064,9 +1068,9 @@ pub async fn moderate(
             .await;
     }
     if let Some(channel_id) = destination {
-        let seat = state
-            .voice
-            .get_in(target, guild_id)
+        let seat = order
+            .still_allowed(&state, place)
+            .await?
             .ok_or_else(not_connected)?;
         if seat.channel_id != channel_id {
             let room = VoiceTarget::Guild {
@@ -1093,6 +1097,9 @@ pub async fn moderate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::bench;
+    use crate::gateway::voice_state::{SeatRights, Settled};
+    use rcord_proto::ids::SessionId;
     use rcord_proto::voice::{SfuPublication, SfuSubscription, StreamQuality, VideoSource};
 
     fn offer(sdp: &str, subscriptions: Vec<SfuSubscription>) -> SfuOfferRequest {
@@ -1112,6 +1119,111 @@ mod tests {
 
     fn publication(mid: &str, source: VideoSource) -> SfuPublication {
         SfuPublication::video(mid, source, None)
+    }
+
+    const DAVE: UserId = UserId::from_u64(4);
+
+    fn sit(state: &AppState, channel_id: ChannelId) {
+        let target = VoiceTarget::Guild {
+            guild_id: bench::GUILD,
+            channel_id,
+        };
+        let device = Some(SessionId::from_u64(9));
+        let claim = state
+            .voice
+            .claim(bench::CAROL, target, false, device, None, false);
+        let settled = state
+            .voice
+            .settle(claim, u64::MAX, &SeatRights::default(), VoiceMode::P2p);
+        assert!(matches!(settled, Settled::Seated(_)));
+    }
+
+    #[tokio::test]
+    async fn an_order_is_judged_again_in_the_room_where_the_person_sits_at_that_moment() {
+        let state = bench::workshop().await;
+        let order = Order {
+            guild_id: bench::GUILD,
+            owner: bench::ALICE,
+            actor: bench::BOB,
+            target: bench::CAROL,
+            required: Permissions::MOVE_MEMBERS,
+            ends_only: false,
+        };
+        let read = Some(bench::LOBBY);
+        assert!(order.allowed_in(&state, read).await.is_ok());
+        assert!(matches!(order.still_allowed(&state, None).await, Ok(None)));
+
+        sit(&state, bench::LOBBY);
+        let seat = order.still_allowed(&state, read).await.expect("allowed");
+        assert_eq!(seat.map(|seat| seat.channel_id), read);
+
+        sit(&state, bench::OFFICE);
+        for before in [read, None] {
+            let refused = order.still_allowed(&state, before).await;
+            assert!(matches!(refused, Err(AppError::Forbidden)), "{before:?}");
+        }
+
+        sit(&state, bench::STUDIO);
+        let seat = order.still_allowed(&state, read).await.expect("allowed");
+        assert_eq!(seat.map(|seat| seat.channel_id), Some(bench::STUDIO));
+    }
+
+    async fn order(state: AppState, actor: UserId, order: VoiceModeration) -> AppResult<()> {
+        let caller = Caller {
+            id: actor,
+            application_id: None,
+        };
+        let place = Path((bench::GUILD.as_u64(), bench::CAROL.as_u64()));
+        moderate(State(state), caller, place, Json(order))
+            .await
+            .map(|_| ())
+    }
+
+    #[tokio::test]
+    async fn only_someone_who_may_move_people_learns_whether_a_person_is_connected() {
+        let state = bench::workshop().await;
+        let to_the_studio = VoiceModeration {
+            channel_id: Some(bench::STUDIO),
+            ..VoiceModeration::default()
+        };
+        let told = order(state.clone(), DAVE, to_the_studio).await;
+        assert!(matches!(told, Err(AppError::Forbidden)));
+        let told = order(state.clone(), bench::BOB, to_the_studio).await;
+        assert!(matches!(told, Err(AppError::BadRequest(_))));
+        sit(&state, bench::LOBBY);
+        let told = order(state, DAVE, to_the_studio).await;
+        assert!(matches!(told, Err(AppError::Forbidden)));
+    }
+
+    #[tokio::test]
+    async fn nobody_is_disconnected_from_a_room_where_the_actor_may_not_move_people() {
+        let shared = bench::workshop().await;
+        let out = VoiceModeration {
+            disconnect: Some(true),
+            ..VoiceModeration::default()
+        };
+        let (mut obeyed, mut refused) = (0, 0);
+        for later in 0..100 {
+            let state = AppState {
+                rate_limiter: std::sync::Arc::default(),
+                ..shared.clone()
+            };
+            sit(&state, bench::LOBBY);
+            let answer = tokio::spawn(order(state.clone(), bench::BOB, out));
+            for _ in 0..later * 20 {
+                tokio::task::yield_now().await;
+            }
+            sit(&state, bench::OFFICE);
+            match answer.await.expect("an answer") {
+                Ok(()) => obeyed += 1,
+                Err(AppError::Forbidden) => refused += 1,
+                Err(error) => panic!("{later}: {error}"),
+            }
+            let seat = state.voice.get_in(bench::CAROL, bench::GUILD);
+            let room = seat.map(|seat| seat.channel_id);
+            assert_eq!(room, Some(bench::OFFICE), "{later}");
+        }
+        assert!(refused > 0, "{obeyed} obeyed");
     }
 
     #[test]

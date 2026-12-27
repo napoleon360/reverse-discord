@@ -166,5 +166,9 @@ pub async fn connect_and_erase(url: &str) -> anyhow::Result<(Db, Erasure)> {
         Ok(erased) => Erasure::Finished(erased),
         Err(error) => Erasure::Unfinished(error),
     };
-    Ok((Db::connect(url).await?, outcome))
+    let db = Db::connect(url).await.with_context(|| match &outcome {
+        Erasure::Finished(_) => "the notes of the reminders set on secret messages are gone from the database file, which cannot be opened again",
+        _ => "the database cannot be opened again after an unfinished erasure",
+    })?;
+    Ok((db, outcome))
 }

@@ -1014,9 +1014,21 @@ export function configure(options: {
 }
 
 function adopt(session: Renewal): void {
-  token = session.token;
   signedOut = false;
+  hold(session);
+}
+
+function hold(session: Renewal): void {
+  token = session.token;
   refreshToken = SERVED_ORIGIN === null ? (session.refresh_token ?? null) : null;
+}
+
+function renewed(session: Renewal): RenewalOutcome {
+  hold(session);
+  if (!signedOut) {
+    hooks.refreshed?.(session);
+  }
+  return "renewed";
 }
 
 export type RenewalOutcome = "renewed" | "refused" | "unavailable";
@@ -1024,10 +1036,7 @@ export type RenewalOutcome = "renewed" | "refused" | "unavailable";
 async function rotate(before: string | null): Promise<RenewalOutcome> {
   const kept = hooks.stored?.();
   if (kept?.token && kept.token !== before) {
-    const renewal = { token: kept.token, refresh_token: kept.refresh, expires_at: kept.expires };
-    adopt(renewal);
-    hooks.refreshed?.(renewal);
-    return "renewed";
+    return renewed({ token: kept.token, refresh_token: kept.refresh, expires_at: kept.expires });
   }
   try {
     const response = await fetch(`${baseUrl}/api/v1/auth/refresh`, {
@@ -1041,13 +1050,14 @@ async function rotate(before: string | null): Promise<RenewalOutcome> {
     if (!response.ok) {
       return response.status === 401 || response.status === 403 ? "refused" : "unavailable";
     }
-    const session = (await response.json()) as Session;
-    adopt(session);
-    hooks.refreshed?.(session);
-    return "renewed";
+    return renewed((await response.json()) as Session);
   } catch {
     return "unavailable";
   }
+}
+
+export async function inTurn<T>(task: () => Promise<T>): Promise<T> {
+  return typeof navigator !== "undefined" && navigator.locks ? await navigator.locks.request("rcord-refresh", task) : task();
 }
 
 export function refreshSession(): Promise<RenewalOutcome> {
@@ -1055,13 +1065,9 @@ export function refreshSession(): Promise<RenewalOutcome> {
   if (signedOut) {
     return Promise.resolve("refused");
   }
-  const run = async (): Promise<RenewalOutcome> =>
-    typeof navigator !== "undefined" && navigator.locks
-      ? await navigator.locks.request("rcord-refresh", () => rotate(before))
-      : rotate(before);
   const flight =
     refreshing ??
-    run().finally(() => {
+    inTurn(() => rotate(before)).finally(() => {
       refreshing = null;
     });
   refreshing = flight;
@@ -1138,7 +1144,7 @@ export async function request<T>(
     return await send<T>(method, path, body, authenticated);
   } catch (failure) {
     const code = failure instanceof ApiError && authenticated && !retried ? failure.code : null;
-    if (code === 40001 && token !== null && path !== "/auth/logout") {
+    if (code === 40001 && token !== null) {
       const outcome = await refreshSession();
       if (outcome === "unavailable") {
         throw new UnreachableError(null);
@@ -1290,14 +1296,28 @@ export async function login(
   return session;
 }
 
-export async function logout(): Promise<void> {
-  signedOut = true;
+async function closeSession(): Promise<"closed" | "expired" | "unavailable"> {
   try {
-    await request<void>("POST", "/auth/logout");
-  } finally {
-    token = null;
-    refreshToken = null;
+    await send<void>("POST", "/auth/logout", undefined, true);
+    return "closed";
+  } catch (failure) {
+    return failure instanceof ApiError && failure.status === 401 ? "expired" : "unavailable";
   }
+}
+
+export async function logout(): Promise<boolean> {
+  signedOut = true;
+  await refreshing;
+  const kept = { token: token ?? "", refresh_token: refreshToken };
+  let ending = await closeSession();
+  if (ending === "expired") {
+    hold(kept);
+    const outcome = await inTurn(() => rotate(kept.token));
+    ending = outcome === "renewed" ? await closeSession() : outcome === "refused" ? "closed" : outcome;
+  }
+  token = null;
+  refreshToken = null;
+  return ending !== "unavailable";
 }
 
 export function me(): Promise<User> {
