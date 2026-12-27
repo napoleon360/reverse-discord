@@ -83,6 +83,10 @@ export function noiseModePatch(profile: InputProfile, enabled: boolean, mode: No
     : { ...patch, inputProfile: "custom", noiseSuppression: wanted };
 }
 
+export function keepDetection(patch: AudioPrefsPatch, thresholdUntouched: boolean): AudioPrefsPatch {
+  return patch.inputProfile === "custom" && thresholdUntouched ? { ...patch, autoSensitivity: true } : patch;
+}
+
 async function rnnoiseModule(): Promise<WebAssembly.Module> {
   const response = await fetch(new URL("./audio/rcord-denoise.wasm", import.meta.url));
   if (!response.ok) {

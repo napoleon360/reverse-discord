@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { Id } from "../lib/api";
-  import { INPUT_PROFILES } from "../lib/audioPrefs";
+  import { INPUT_PROFILES, STANDARD_VAD_THRESHOLD } from "../lib/audioPrefs";
   import type { InputProfile } from "../lib/audioPrefs";
+  import { keepDetection } from "../lib/noiseSuppression";
   import { keyLabel } from "../lib/pushToTalk";
   import { replayWanted } from "../lib/replayPrefs";
   import { app, voiceInput } from "../lib/store";
@@ -71,7 +72,10 @@
     hint={noiseHint}
     checked={noise}
     testid="dock-noise"
-    onchange={(on) => setAudioPrefs(noisePatch(input.profile, on))}
+    onchange={(on) =>
+      setAudioPrefs(
+        keepDetection(noisePatch(input.profile, on), $app.settings.ui.vad_threshold === STANDARD_VAD_THRESHOLD),
+      )}
   />
   {#if mayPrioritize}
     <RcordSwitch

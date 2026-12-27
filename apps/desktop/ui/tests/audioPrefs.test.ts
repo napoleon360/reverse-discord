@@ -82,8 +82,9 @@ test("without a stored choice the profile keeps what the account already did", (
     profile: "isolation",
     pushToTalk: false,
     gate: true,
-    auto: false,
+    auto: true,
     threshold: STANDARD_VAD_THRESHOLD,
+    ceiling: STANDARD_VAD_THRESHOLD,
     processing: {
       echoCancellation: true,
       noiseSuppression: true,

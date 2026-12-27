@@ -71,3 +71,41 @@ export function autoThreshold(floor: number | null): number {
   const wanted = floor * AUTO_FLOOR_RATIO + AUTO_FLOOR_MARGIN;
   return Math.min(Math.max(wanted, AUTO_THRESHOLD_MIN), AUTO_THRESHOLD_MAX);
 }
+
+export const LOUD_LEVEL = 0.02;
+export const ROOM_FLOOR_MIN = 0.0008;
+export const ROOM_RISE_RATIO = 1.006;
+export const SPEECH_WINDOWS = 3;
+export const SPEECH_HOLD_MS = 300;
+
+export type DetectorState = { open: boolean; until: number; floor: number | null; streak: number };
+
+export const IDLE_DETECTOR: DetectorState = { open: false, until: 0, floor: null, streak: 0 };
+
+export function trackRoom(floor: number | null, level: number): number | null {
+  return floor === null || level < floor
+    ? trackFloor(floor, level)
+    : Math.min(level, Math.max(floor, ROOM_FLOOR_MIN) * ROOM_RISE_RATIO);
+}
+
+export function stepDetector(state: DetectorState, level: number, ceiling: number, now: number): DetectorState {
+  if (!Number.isFinite(level)) {
+    return { ...state, open: state.open && now < state.until, streak: 0 };
+  }
+  const floor = trackRoom(state.floor, level);
+  const threshold = Math.min(autoThreshold(floor), ceiling);
+  const streak = level >= threshold ? state.streak + 1 : 0;
+  const speech = streak >= SPEECH_WINDOWS;
+  const heard = speech || (streak > 0 && level >= LOUD_LEVEL);
+  const until = heard ? Math.max(state.until, now + (speech ? SPEECH_HOLD_MS : GATE_HOLD_MS)) : state.until;
+  return { open: heard || (state.open && now < until), until, floor, streak };
+}
+
+export function restDetector(state: DetectorState): DetectorState {
+  return { ...IDLE_DETECTOR, floor: state.floor };
+}
+
+export function detectorSensitivity(state: DetectorState, ceiling: number): number {
+  const threshold = Math.min(autoThreshold(state.floor), ceiling);
+  return state.open ? threshold : Math.max(threshold, LOUD_LEVEL);
+}

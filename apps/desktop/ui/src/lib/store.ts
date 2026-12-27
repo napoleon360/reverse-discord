@@ -3057,7 +3057,7 @@ export function applyLocalAudio(): void {
 
 export function activationOf(state: AppState): VoiceActivation {
   const mode = voiceInput(state);
-  return { enabled: mode.gate, threshold: mode.threshold, automatic: mode.auto };
+  return { enabled: mode.gate, threshold: mode.threshold, automatic: mode.auto, ceiling: mode.ceiling };
 }
 
 export function syncVoiceFlags(): void {

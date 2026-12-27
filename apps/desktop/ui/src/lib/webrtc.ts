@@ -68,7 +68,7 @@ export type TransportReport = {
 
 export type ProbeToken = { token: string };
 
-export type VoiceActivation = { enabled: boolean; threshold: number; automatic: boolean };
+export type VoiceActivation = { enabled: boolean; threshold: number; automatic: boolean; ceiling?: number };
 
 export type VideoStats = {
   width: number | null;
@@ -1771,6 +1771,7 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
     options.voiceActivation.enabled,
     options.voiceActivation.threshold,
     options.voiceActivation.automatic,
+    options.voiceActivation.ceiling,
   );
   outgoing.setGain(options.inputGain);
   outgoing.setOutput(options.outputDeviceId);
@@ -1952,7 +1953,7 @@ export function setMicrophoneEnabled(connection: VoiceConnection, enabled: boole
 }
 
 export function setVoiceActivation(connection: VoiceConnection, activation: VoiceActivation): void {
-  connection.outgoing.setActivation(activation.enabled, activation.threshold, activation.automatic);
+  connection.outgoing.setActivation(activation.enabled, activation.threshold, activation.automatic, activation.ceiling);
 }
 
 export function voiceSensitivity(connection: VoiceConnection): number {

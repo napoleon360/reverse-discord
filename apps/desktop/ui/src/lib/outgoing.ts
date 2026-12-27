@@ -1,13 +1,17 @@
 import {
   CLOSED_GATE,
   GATE_STALE_MS,
+  IDLE_DETECTOR,
   autoThreshold,
+  detectorSensitivity,
   isFresh,
+  restDetector,
+  stepDetector,
   stepGate,
   trackFloor,
   transmits,
 } from "./voiceGate";
-import type { GateState } from "./voiceGate";
+import type { DetectorState, GateState } from "./voiceGate";
 
 const GATE_WORKLET = "rcord-voice-gate";
 const WATCHDOG_MS = GATE_STALE_MS;
@@ -70,7 +74,9 @@ export class OutgoingAudio {
   private activation = false;
   private threshold = 0.02;
   private automatic = false;
+  private ceiling: number | null = null;
   private floor: number | null = null;
+  private detector: DetectorState = IDLE_DETECTOR;
   private gain = 1;
   private playing = 0;
   private sending: boolean | null = null;
@@ -99,6 +105,9 @@ export class OutgoingAudio {
   }
 
   get sensitivity(): number {
+    if (this.ceiling !== null) {
+      return detectorSensitivity(this.detector, this.ceiling);
+    }
     return this.automatic ? autoThreshold(this.floor) : this.threshold;
   }
 
@@ -112,12 +121,19 @@ export class OutgoingAudio {
     }
   }
 
-  setActivation(enabled: boolean, threshold: number, automatic: boolean = false): void {
+  setActivation(
+    enabled: boolean,
+    threshold: number,
+    automatic: boolean = false,
+    ceiling: number | null = null,
+  ): void {
     this.activation = enabled;
     this.threshold = Number.isFinite(threshold) ? Math.min(Math.max(threshold, 0), 1) : 0.02;
-    if (automatic !== this.automatic) {
+    if (automatic !== this.automatic || ceiling !== this.ceiling) {
       this.automatic = automatic;
+      this.ceiling = ceiling;
       this.floor = null;
+      this.detector = IDLE_DETECTOR;
     }
     if (enabled) {
       void this.ensureGraph().then((graph) => graph?.gate?.port.postMessage(this.activation));
@@ -126,6 +142,7 @@ export class OutgoingAudio {
       this.graph?.gate?.port.postMessage(false);
       this.stopWatchdog();
       this.gateState = CLOSED_GATE;
+      this.detector = restDetector(this.detector);
       this.lastLevelAt = null;
     }
     this.apply();
@@ -253,10 +270,16 @@ export class OutgoingAudio {
     const now = performance.now();
     const level = value * this.gain;
     this.lastLevelAt = now;
-    if (this.automatic) {
-      this.floor = trackFloor(this.floor, level);
+    if (this.ceiling !== null) {
+      this.detector = this.transmitting
+        ? stepDetector(this.detector, level, this.ceiling, now)
+        : restDetector(this.detector);
+    } else {
+      if (this.automatic) {
+        this.floor = trackFloor(this.floor, level);
+      }
+      this.gateState = stepGate(this.gateState, level, this.sensitivity, now);
     }
-    this.gateState = stepGate(this.gateState, level, this.sensitivity, now);
     this.apply();
   }
 
@@ -269,7 +292,7 @@ export class OutgoingAudio {
     const sending = transmits({
       transmitting: this.transmitting,
       activation: gated,
-      gateOpen: this.gateState.open,
+      gateOpen: this.ceiling !== null ? this.detector.open : this.gateState.open,
       fresh: isFresh(this.lastLevelAt, now),
       playing: this.playing > 0,
     });

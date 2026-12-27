@@ -51,6 +51,7 @@ export type InputMode = {
   gate: boolean;
   auto: boolean;
   threshold: number;
+  ceiling?: number;
   processing: Processing;
 };
 
@@ -216,8 +217,9 @@ export function inputMode(prefs: AudioPrefs, tuning: VoiceTuning): InputMode {
       profile: chosen,
       pushToTalk: false,
       gate: true,
-      auto: false,
+      auto: true,
       threshold: STANDARD_VAD_THRESHOLD,
+      ceiling: STANDARD_VAD_THRESHOLD,
       processing: { echoCancellation: true, autoGainControl: true, ...noiseProcessing(true, prefs.noiseEngine) },
     };
   }
