@@ -817,7 +817,8 @@ test("no text of an encrypted call shows a green lock while nothing is sent, nor
     [seal({ reason: "alone" }), "alone", "pending"],
     [seal({ reason: "departed" }), "pending", "pending"],
     [seal({ reason: "offline", failed: true }), "failed", "bad"],
-    [seal({ sending: true, reason: null }), "ready", "ok"],
+    [seal({ sending: true, reason: null }), "switching", "pending"],
+    [seal({ sending: true, reason: null, proof: { authenticator: new Uint8Array(32), holders: [] } }), "ready", "ok"],
   ];
   for (const [state, phase, tone] of states) {
     const view = sealView(state);
@@ -888,7 +889,8 @@ test("a channel edited while somebody else encrypts it is not put back to clear"
 test("a call announced as encrypted never opens in the clear, and the kit stays out of the startup bundle", () => {
   assert.equal(canSealMedia(), false, "a runtime without encoded transforms does not claim it can encrypt");
   const session = readFileSync(new URL("../src/lib/voiceSession.ts", import.meta.url), "utf8");
-  const refusal = session.indexOf("if ((boarding.sealed || remembered(server.channel_id)) && !server.encrypted)");
+  const refusal = session.indexOf("if (!server.encrypted && (boarding.sealed || (!resumed && remembered(server.channel_id))))");
+  assert.match(session, /const resumed = restoring && clearRoom === server\.channel_id;/);
   assert.ok(refusal > 0 && refusal < session.indexOf("media.joinVoice({"));
   assert.match(session, /if \(server\.encrypted\) \{\s*const \[\{ openCipher \}\] = await Promise\.all\(\[import\("\.\/voiceSeal"\), import\("\.\/voiceMls"\)\]\);/);
   const store = readFileSync(new URL("../src/lib/store.ts", import.meta.url), "utf8");

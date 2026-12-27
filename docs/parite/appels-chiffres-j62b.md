@@ -43,7 +43,7 @@ Sources consultées avant le code, fiche marquée à la fin du jalon. Chaque lig
 
 | # | Discord | rcord | Marque |
 | --- | --- | --- | --- |
-| 16 | Cadenas vert et « Chiffré de bout en bout » dans l’appel | bouclier et « Chiffré (expérimental) » ; vert seulement pendant l’envoi | adapté à rcord : pas de promesse complète avant la vérification des participants |
+| 16 | Cadenas vert et « Chiffré de bout en bout » dans l’appel | bouclier et « Chiffré (expérimental) » ; vert seulement pendant l’envoi, hors bascule de clé | adapté à rcord : pas de promesse complète avant la vérification des participants |
 | 17 | État visible avant d’entrer | bouclier et texte sur le salon, l’en-tête de la conversation et la bannière d’appel ; « non chiffré » dit aussi | adapté à rcord : les deux états existent |
 | 18 | Code de confidentialité et vérification des participants | livrés par J62c, voir `appels-verification-j62c.md` | adapté à rcord : liste des détenteurs des clés au lieu d’une vérification personne par personne |
 | 19 | Échec de l’accord | après 5 s : « La sécurisation de l’appel a échoué… », puis l’annonce du retour ; les personnes hors de l’accord sont nommées | adapté à rcord : Discord ferme la connexion |

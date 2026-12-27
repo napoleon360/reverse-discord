@@ -109,4 +109,8 @@ test("the question names the room and what the server could hear, and offers to 
   assert.match(room, /Entrer sans chiffrement Ne pas entrer/);
   assert.match(texts(await renderComponent("UnsealedDialog", { roomId: "90", settle: nothing })), /les appels de cette conversation chiffrés/);
   assert.match(texts(await renderComponent("UnsealedDialog", { roomId: "99", settle: nothing })), /annoncé chiffré Ce vocal/, "a room that is not on screen any more");
+  app.update((state) => ({ ...state, channels: [{ id: "70", guild_id: "7", name: "Atelier", kind: "voice", voice_encrypted: true }] as never }));
+  const begun = texts(await renderComponent("UnsealedDialog", { roomId: "70", settle: nothing }));
+  assert.match(begun, /Cet appel n'est pas annoncé chiffré Atelier .*Un appel garde l'état qu'il avait à son début/);
+  assert.doesNotMatch(begun, /a déjà vu|ne posera plus la question/, "only the setting was seen encrypted");
 });

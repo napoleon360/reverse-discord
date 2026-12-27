@@ -1,7 +1,7 @@
 import type { Id } from "./api";
 import type { AppState } from "./store";
 
-export function callSealed(state: Pick<AppState, "voiceStates" | "channels" | "dms" | "user">, channelId: Id): boolean {
+export function sealRunning(state: Pick<AppState, "voiceStates" | "user">, channelId: Id): boolean | null {
   const seated = Object.entries(state.voiceStates).find(
     ([userId, presence]) =>
       presence.channelId === channelId &&
@@ -9,7 +9,11 @@ export function callSealed(state: Pick<AppState, "voiceStates" | "channels" | "d
       presence.bot !== true &&
       presence.encrypted !== undefined,
   );
-  return seated?.[1].encrypted ?? sealChosen(state, channelId);
+  return seated?.[1].encrypted ?? null;
+}
+
+export function callSealed(state: Pick<AppState, "voiceStates" | "channels" | "dms" | "user">, channelId: Id): boolean {
+  return sealRunning(state, channelId) ?? sealChosen(state, channelId);
 }
 
 export function sealChosen(state: Pick<AppState, "channels" | "dms">, channelId: Id): boolean {

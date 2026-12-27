@@ -9,14 +9,20 @@
   import CallReading from "./CallReading.svelte";
   import Icon from "./Icon.svelte";
 
-  const COPIED_MS = 3_000;
+  const COPIED_MS = 5_000;
+  const COPY_NOTES = {
+    yes: "Code copié. Il ne vaudra plus dès qu'une personne arrivera ou partira.",
+    no: "La copie a été refusée : lisez le code à l'écran.",
+    stale: "Ne comparez plus le code que vous avez copié : il a été retiré ou il a changé.",
+  };
 
   let view = $state<ProofView | null>(null);
   let failed = $state(false);
-  let copied = $state<"yes" | "no" | null>(null);
+  let copied = $state<"yes" | "no" | "stale" | null>(null);
   let reading = $state(false);
   let interrupted = $state(false);
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let given: string | null = null;
 
   const proof = $derived($sealState?.proof ?? null);
   const phase = $derived(sealView($sealState).phase);
@@ -37,9 +43,10 @@
 
   $effect(() => {
     const current = proof;
+    settle();
     view = null;
     failed = false;
-    copied = null;
+    copied = given === null ? null : "stale";
     if (untrack(() => reading)) {
       reading = false;
       interrupted = true;
@@ -52,6 +59,9 @@
       (read) => {
         if (live) {
           view = read;
+          if (given === read.code.join(" ")) {
+            copied = null;
+          }
         }
       },
       () => {
@@ -88,13 +98,17 @@
 
   async function copy(code: readonly string[]): Promise<void> {
     settle();
+    const text = code.join(" ");
     try {
-      await navigator.clipboard.writeText(code.join(" "));
-      copied = "yes";
+      await navigator.clipboard.writeText(text);
+      given = text;
+      copied = view?.code.join(" ") === text ? "yes" : "stale";
     } catch {
       copied = "no";
     }
-    timer = setTimeout(() => (copied = null), COPIED_MS);
+    if (copied !== "stale") {
+      timer = setTimeout(() => (copied = null), COPIED_MS);
+    }
   }
 
   onDestroy(settle);
@@ -119,7 +133,7 @@
     <p class="help" data-testid="call-code-hidden">{hidden}</p>
   {/if}
   <p class="help" role="status" data-testid="call-code-copied">
-    {copied === "yes" ? "Code copié." : copied === "no" ? "La copie a été refusée : lisez le code à l'écran." : ""}
+    {copied === null ? "" : COPY_NOTES[copied]}
   </p>
   {#if view !== null && reading}
     <CallReading code={view.code} onclose={() => (reading = false)} />

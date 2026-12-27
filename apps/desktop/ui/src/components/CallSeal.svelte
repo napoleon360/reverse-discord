@@ -83,7 +83,7 @@
 
 <section class="seal {view?.phase ?? 'clear'}" class:plain aria-label="Chiffrement de l'appel" data-testid="call-seal" data-phase={view?.phase ?? "clear"}>
   <p class="line" title={view?.detail ?? CLEAR_CALL.detail}>
-    <Icon name={view === null || view.phase === "failed" ? "alert" : view.phase === "pending" ? "hourglass" : "shield"} size={14} />
+    <Icon name={view === null || view.phase === "failed" ? "alert" : view.phase === "pending" || view.phase === "switching" ? "hourglass" : "shield"} size={14} />
     <span data-testid="call-seal-label">{view?.label ?? CLEAR_CALL.label}</span>
     <span class="sr-only">{view?.detail ?? CLEAR_CALL.detail}</span>
     {#if view !== null}

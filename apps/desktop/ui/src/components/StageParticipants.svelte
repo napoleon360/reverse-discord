@@ -6,6 +6,7 @@
   import { motion } from "../lib/avatarMotion";
   import { app, findUser, hearsSpeech, inLocalSet } from "../lib/store";
   import type { VoicePresence } from "../lib/store";
+  import { scrollFocus } from "../lib/scrollFocus";
   import { showStream } from "../lib/stageActions";
   import Icon from "./Icon.svelte";
 
@@ -91,83 +92,85 @@
     <Icon name={open ? "chevron-down" : "chevron-up"} size={16} />
   </button>
   {#if open}
-    <ul id="stage-participant-strip" class="strip" data-testid="stage-participant-list" aria-label="Participants du vocal">
-      {#each seats as seat (seat.userId)}
-        {@const portrait = avatarPicture(findUser($app, seat.userId)?.avatar_url, { motion: $motion, hovering: seat.speaking })}
-        <li
-          class="seat"
-          class:speaking={seat.speaking}
-          data-testid="stage-participant"
-          data-user-id={seat.userId}
-          data-speaking={seat.speaking ? "true" : "false"}
-          data-camera={seat.camera !== null ? "true" : "false"}
-          oncontextmenu={(event) => menu(event, seat.userId)}
-        >
-          <div class="vignette">
-            {#if seat.camera !== null}
-              <video use:attach={seat.camera} autoplay muted playsinline data-testid="stage-participant-video"></video>
-            {:else}
-              <span
-                class="face"
-                aria-hidden="true"
-                style:background={portrait === null ? accentColor(seat.userId) : undefined}
-              >
-                {#if portrait}
-                  <img src={portrait} alt="" loading="lazy" referrerpolicy="no-referrer" />
-                {:else}
-                  {initials(name(seat.userId))}
+    <div class="strip-scroll" use:scrollFocus={"Défilement des participants"}>
+      <ul id="stage-participant-strip" class="strip" data-testid="stage-participant-list" aria-label="Participants du vocal">
+        {#each seats as seat (seat.userId)}
+          {@const portrait = avatarPicture(findUser($app, seat.userId)?.avatar_url, { motion: $motion, hovering: seat.speaking })}
+          <li
+            class="seat"
+            class:speaking={seat.speaking}
+            data-testid="stage-participant"
+            data-user-id={seat.userId}
+            data-speaking={seat.speaking ? "true" : "false"}
+            data-camera={seat.camera !== null ? "true" : "false"}
+            oncontextmenu={(event) => menu(event, seat.userId)}
+          >
+            <div class="vignette">
+              {#if seat.camera !== null}
+                <video use:attach={seat.camera} autoplay muted playsinline data-testid="stage-participant-video"></video>
+              {:else}
+                <span
+                  class="face"
+                  aria-hidden="true"
+                  style:background={portrait === null ? accentColor(seat.userId) : undefined}
+                >
+                  {#if portrait}
+                    <img src={portrait} alt="" loading="lazy" referrerpolicy="no-referrer" />
+                  {:else}
+                    {initials(name(seat.userId))}
+                  {/if}
+                </span>
+              {/if}
+              <span class="flags">
+                {#if seat.presence.muted || seat.presence.serverMuted}
+                  <span class="flag" data-testid="stage-participant-muted"><Icon name="mic-off" size={12} /></span>
+                  <span class="sr-only">micro coupé</span>
+                {/if}
+                {#if seat.presence.deafened || seat.presence.serverDeafened}
+                  <span class="flag" data-testid="stage-participant-deafened"><Icon name="headphones-off" size={12} /></span>
+                  <span class="sr-only">en sourdine</span>
+                {/if}
+              </span>
+              {#if seat.presence.streaming}
+                <span class="ui-badge live corner">LIVE</span>
+              {/if}
+            </div>
+            <span class="seat-name">
+              {name(seat.userId)}{seat.userId === selfId ? " (vous)" : ""}
+              {#if seat.speaking}
+                <span class="sr-only">, parle</span>
+              {/if}
+            </span>
+            {#if seat.userId !== selfId && ((seat.presence.streaming && !seat.watchingScreen) || (seat.presence.video && seat.camera === null))}
+              <span class="watch-row">
+                {#if seat.presence.streaming && !seat.watchingScreen}
+                  <button
+                    type="button"
+                    class="watch"
+                    data-testid="stage-participant-watch-screen"
+                    aria-label={`Regarder l'écran de ${name(seat.userId)}`}
+                    onclick={() => showStream(seat.userId, "screen")}
+                  >
+                    <Icon name="screen" size={12} />
+                  </button>
+                {/if}
+                {#if seat.presence.video && seat.camera === null && !inLocalSet($app, "videoBlocked", seat.userId)}
+                  <button
+                    type="button"
+                    class="watch"
+                    data-testid="stage-participant-watch-camera"
+                    aria-label={`Regarder la caméra de ${name(seat.userId)}`}
+                    onclick={() => showStream(seat.userId, "camera")}
+                  >
+                    <Icon name="camera" size={12} />
+                  </button>
                 {/if}
               </span>
             {/if}
-            <span class="flags">
-              {#if seat.presence.muted || seat.presence.serverMuted}
-                <span class="flag" data-testid="stage-participant-muted"><Icon name="mic-off" size={12} /></span>
-                <span class="sr-only">micro coupé</span>
-              {/if}
-              {#if seat.presence.deafened || seat.presence.serverDeafened}
-                <span class="flag" data-testid="stage-participant-deafened"><Icon name="headphones-off" size={12} /></span>
-                <span class="sr-only">en sourdine</span>
-              {/if}
-            </span>
-            {#if seat.presence.streaming}
-              <span class="ui-badge live corner">LIVE</span>
-            {/if}
-          </div>
-          <span class="seat-name">
-            {name(seat.userId)}{seat.userId === selfId ? " (vous)" : ""}
-            {#if seat.speaking}
-              <span class="sr-only">, parle</span>
-            {/if}
-          </span>
-          {#if seat.userId !== selfId && ((seat.presence.streaming && !seat.watchingScreen) || (seat.presence.video && seat.camera === null))}
-            <span class="watch-row">
-              {#if seat.presence.streaming && !seat.watchingScreen}
-                <button
-                  type="button"
-                  class="watch"
-                  data-testid="stage-participant-watch-screen"
-                  aria-label={`Regarder l'écran de ${name(seat.userId)}`}
-                  onclick={() => showStream(seat.userId, "screen")}
-                >
-                  <Icon name="screen" size={12} />
-                </button>
-              {/if}
-              {#if seat.presence.video && seat.camera === null && !inLocalSet($app, "videoBlocked", seat.userId)}
-                <button
-                  type="button"
-                  class="watch"
-                  data-testid="stage-participant-watch-camera"
-                  aria-label={`Regarder la caméra de ${name(seat.userId)}`}
-                  onclick={() => showStream(seat.userId, "camera")}
-                >
-                  <Icon name="camera" size={12} />
-                </button>
-              {/if}
-            </span>
-          {/if}
-        </li>
-      {/each}
-    </ul>
+          </li>
+        {/each}
+      </ul>
+    </div>
   {/if}
 </div>
 
@@ -207,15 +210,20 @@
     font-size: var(--rcord-font-size-sm);
     text-align: center;
   }
+  .strip-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+  }
   .strip {
     display: flex;
     flex-wrap: nowrap;
     justify-content: center;
     gap: 10px;
-    max-width: 100%;
+    box-sizing: border-box;
+    width: max-content;
+    min-width: 100%;
     margin: 0;
     padding: 2px 2px 4px;
-    overflow-x: auto;
     list-style: none;
   }
   .seat {

@@ -3930,8 +3930,15 @@ function applyVoiceRights(payload: Record<string, unknown>): void {
 
 export async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags): Promise<false | void> {
   const restoring = flags.restoring === true;
-  if (!restoring && !(await (await loadVoiceKit()).mayEnter(channelId))) {
-    return false;
+  if (!restoring) {
+    const before = voiceEpoch;
+    const gate = await loadVoiceKit();
+    if (before !== voiceEpoch) {
+      return;
+    }
+    if (!(await gate.mayEnter(channelId))) {
+      return false;
+    }
   }
   if (get(app).user !== null) {
     ensurePushToTalk();

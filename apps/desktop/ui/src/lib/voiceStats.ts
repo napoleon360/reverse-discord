@@ -222,7 +222,13 @@ export type EncryptionInput = {
   seal?: SealView | null;
 };
 
-const SEAL_TONES: Record<SealPhase, EncryptionTone> = { ready: "ok", alone: "pending", pending: "pending", failed: "bad" };
+const SEAL_TONES: Record<SealPhase, EncryptionTone> = {
+  ready: "ok",
+  switching: "pending",
+  alone: "pending",
+  pending: "pending",
+  failed: "bad",
+};
 
 export type EncryptionStatus = { tone: EncryptionTone; label: string; detail: string; peerToPeer: boolean };
 

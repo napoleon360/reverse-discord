@@ -17,7 +17,7 @@ const { blocksOf, callCode, holderPrint, readProof, spoken } = await import("../
 const { LANE_MAX, RelayVeil } = await import("../src/lib/relay/veil.ts");
 const { RelaySession } = await import("../src/lib/relay/session.ts");
 const { withoutAudioLevel } = await import("../src/lib/sdp.ts");
-const { doubledNote, strangerNote } = await import("../src/lib/sealView.ts");
+const { doubledNote, sealView, strangerNote } = await import("../src/lib/sealView.ts");
 const { ENTERED_MAX, SEEN_MAX, parseRooms, withEntered, withSeen, without } = await import("../src/lib/sealMemory.ts");
 
 const AUDIO = 1;
@@ -380,7 +380,9 @@ class Desk {
   }
 
   code(): number | null {
-    return this.cipher.state.proof?.authenticator[0] ?? null;
+    const code = this.cipher.state.proof?.authenticator[0] ?? null;
+    assert.equal(sealView(this.cipher.state).phase === "ready", code !== null, "the green shield and the code come and go together");
+    return code;
   }
 }
 
@@ -478,6 +480,6 @@ test("the memory, the dialog and the code stay out of the startup bundle, and lo
   assert.match(store, /export async function signOut\(\)[\s\S]*?dropSession\(null\);\s*if \(leaving !== undefined\) \{\s*remember\(`rcord\.sealed\.v1:\$\{leaving\}`, null\);/);
   assert.match(source("lib/sealMemory.ts"), /return `rcord\.sealed\.v1:\$\{userId\}`;/);
   assert.match(source("lib/accounts.ts"), /export async function forget\([^{]*\{\s*save\([^;]*;\s*forgetRooms\(target\.id\);/);
-  assert.match(store, /if \(!restoring && !\(await \(await loadVoiceKit\(\)\)\.mayEnter\(channelId\)\)\) \{\s*return false;/);
+  assert.match(store, /if \(before !== voiceEpoch\) \{\s*return;\s*\}\s*if \(!\(await gate\.mayEnter\(channelId\)\)\) \{\s*return false;/);
   assert.equal(store.match(/api\.joinVoice\(/g)?.length, 1, "one way into a call");
 });

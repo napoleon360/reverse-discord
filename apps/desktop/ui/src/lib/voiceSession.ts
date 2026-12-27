@@ -2,7 +2,7 @@ import { get } from "svelte/store";
 import * as api from "./api";
 import type { Id } from "./api";
 import { gainOf } from "./audioPrefs";
-import { callSealed } from "./callSeal";
+import { callSealed, sealRunning } from "./callSeal";
 import type { MediaCipher } from "./mediaCipher";
 import { STREAM, grants } from "./permissions";
 import type { RelaySession } from "./relay/session";
@@ -65,6 +65,8 @@ let qualityTimer: ReturnType<typeof setInterval> | null = null;
 
 let sealedRoom: Id | null = null;
 
+let clearRoom: Id | null = null;
+
 let accepted: Id | null = null;
 
 let voiceRecoveries = 0;
@@ -92,6 +94,9 @@ function remembered(channelId: Id): boolean {
 export function sealExpected(channelId: Id, restoring: boolean): boolean {
   if (restoring) {
     accepted = null;
+    if (clearRoom === channelId) {
+      return sealRunning(get(app), channelId) === true;
+    }
   }
   return sealedRoom === channelId || callSealed(get(app), channelId) || remembered(channelId);
 }
@@ -111,6 +116,7 @@ export async function mayEnter(channelId: Id): Promise<boolean> {
 
 export function forgetSeal(): void {
   sealedRoom = null;
+  clearRoom = null;
   accepted = null;
 }
 
@@ -275,7 +281,8 @@ export async function openSeat(boarding: Boarding): Promise<void> {
   const { media, server, epoch, relay, from, guildId, channelId } = boarding;
   let { flags } = boarding;
   const restoring = flags.restoring === true;
-  if ((boarding.sealed || remembered(server.channel_id)) && !server.encrypted) {
+  const resumed = restoring && clearRoom === server.channel_id;
+  if (!server.encrypted && (boarding.sealed || (!resumed && remembered(server.channel_id)))) {
     void api.leaveVoice().catch(() => undefined);
     if (!restoring) {
       resetVoice();
@@ -300,6 +307,7 @@ export async function openSeat(boarding: Boarding): Promise<void> {
   }
   accepted = null;
   sealedRoom = server.encrypted ? server.channel_id : null;
+  clearRoom = server.encrypted ? null : server.channel_id;
   app.update((state) => {
     const voiceStates = { ...state.voiceStates };
     for (const userId of server.participants) {

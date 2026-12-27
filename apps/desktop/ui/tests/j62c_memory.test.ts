@@ -110,3 +110,66 @@ test("a temporary room is judged by its own memory, and the memory goes away wit
   assert.equal(localStorage.getItem(KEY), null);
   assert.notEqual(localStorage.getItem("rcord.sealed.v1:2"), null, "only the account that leaves is forgotten");
 });
+
+test("a call in the clear goes on when its room is set to encrypted for the next one, and only that call", async () => {
+  localStorage.removeItem(KEY);
+  announce(false);
+  app.update((state) => ({ ...state, error: null }));
+  for (const alone of [false, true]) {
+    await enter(store, ROOM);
+    if (!alone) {
+      dispatch("VOICE_STATE_UPDATE", { user_id: "2", guild_id: "7", channel_id: ROOM, encrypted: false });
+    }
+    announce(true);
+    await turns();
+    assert.match(memory(), /"70"/, "the next call is expected encrypted");
+    await reconnect();
+    await turns();
+    assert.deepEqual([get(app).voice.connected, get(app).voice.channelId, get(app).voice.encrypted], [true, ROOM, false], `alone: ${alone}`);
+    dispatch("VOICE_STATE_UPDATE", { user_id: "2", guild_id: "7", channel_id: null });
+    reset();
+    announce(false);
+    app.update((state) => ({ ...state, voiceChannelId: ROOM }));
+    assert.equal(await store.connectVoice(), null, "a new entry asks again");
+    assert.deepEqual(asked, [ROOM]);
+    localStorage.removeItem(KEY);
+    reset();
+  }
+
+  await enter(store, ROOM);
+  dispatch("VOICE_STATE_UPDATE", { user_id: "2", guild_id: "7", channel_id: ROOM, encrypted: true });
+  await reconnect();
+  await turns();
+  assert.equal(get(app).voice.connected, false, "a call whose people are said to be encrypted never takes this device back in the clear");
+  dispatch("VOICE_STATE_UPDATE", { user_id: "2", guild_id: "7", channel_id: null });
+  reset();
+  localStorage.removeItem(KEY);
+
+  await session.joinDmCall(DIRECT, false);
+  announce(true);
+  await turns();
+  await reconnect();
+  await turns();
+  assert.deepEqual([get(app).voice.connected, get(app).voice.channelId], [true, DIRECT], "a private call as well");
+  dispatch("VOICE_STATE_UPDATE", { user_id: "1", guild_id: "7", channel_id: ROOM });
+  await turns();
+  assert.equal(get(app).voice.connected, false, "a move to another room set to encrypted is still refused");
+  reset();
+  announce(false);
+  localStorage.removeItem(KEY);
+});
+
+test("hanging up while the entry is being prepared stops it before the server and the microphone", async () => {
+  const before = joins();
+  app.update((state) => ({ ...state, activeGuildId: "7", voiceChannelId: OTHER }));
+  const entry = store.connectVoice();
+  shared.disconnectVoice();
+  assert.equal(await entry, false);
+  await turns();
+  assert.deepEqual([joins(), connections.length, get(app).voice.connected], [before, 0, false]);
+  const [first, second] = [store.connectVoice(), session.joinDmCall(DIRECT, false)];
+  await Promise.all([first, second]);
+  await turns();
+  assert.equal(get(app).voice.channelId, DIRECT, "the last entry asked is the one that counts");
+  reset();
+});

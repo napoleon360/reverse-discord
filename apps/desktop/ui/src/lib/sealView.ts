@@ -1,7 +1,7 @@
 import { writable } from "svelte/store";
 import type { SealState } from "./mediaCipher";
 
-export type SealPhase = "ready" | "alone" | "pending" | "failed";
+export type SealPhase = "ready" | "switching" | "alone" | "pending" | "failed";
 
 export type SealView = { phase: SealPhase; label: string; detail: string };
 
@@ -41,6 +41,13 @@ export function sealView(seal: SealState | null): SealView {
   }
   if (!seal.sending) {
     return { phase: "alone", label: LABEL, detail: `Personne d'autre n'est dans l'appel : rien n'est envoyé. ${SEAL_LIMITS}` };
+  }
+  if (seal.proof === null) {
+    return {
+      phase: "switching",
+      label: LABEL,
+      detail: `Les appareils changent de clé : le son et l'image partent encore avec la clé précédente. ${SEAL_LIMITS}`,
+    };
   }
   return {
     phase: "ready",
