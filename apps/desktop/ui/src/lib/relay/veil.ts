@@ -68,7 +68,7 @@ export class RelayVeil implements RelayOutlet {
     }
     const size = payload.byteLength;
     const video = sourceOf(kind) !== null;
-    const sealing = cipher.seal(media, payload);
+    const sealing = cipher.seal(media, payload).catch(() => null);
     this.pending += size;
     lane.waiting += 1;
     lane.tail = lane.tail.then(async () => {
@@ -82,7 +82,7 @@ export class RelayVeil implements RelayOutlet {
       if (!sent && !this.closed) {
         lost?.();
       }
-    });
+    }).catch(() => undefined);
     return true;
   }
 
@@ -97,7 +97,7 @@ export class RelayVeil implements RelayOutlet {
       missed(frame.sender, frame.kind);
       return;
     }
-    const opening = cipher.open(media, frame.sender, frame.payload);
+    const opening = cipher.open(media, frame.sender, frame.payload).catch((): Opened => ({ refused: "broken" }));
     lane.waiting += 1;
     lane.tail = lane.tail.then(async () => {
       const opened = await opening;
@@ -111,7 +111,7 @@ export class RelayVeil implements RelayOutlet {
       } else if (opened.refused !== "replayed" && opened.refused !== "foreign") {
         missed(frame.sender, frame.kind);
       }
-    });
+    }).catch(() => undefined);
   }
 
   retain(present: ReadonlySet<Id>): void {

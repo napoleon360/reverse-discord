@@ -23,6 +23,10 @@
         Les {code.length} blocs sont les mêmes au moment de cette lecture. rcord n'en garde aucune trace : recommencez après
         chaque arrivée et chaque départ.
       </p>
+      <p class="end" data-testid="call-reading-count">
+        Un même code ne montre pas une personne en trop : comptez maintenant les personnes de la liste « Qui détient les clés »
+        et comparez leurs empreintes.
+      </p>
     {:else}
       <p class="step" data-testid="call-reading-step">
         <span>Bloc {place + 1} sur {code.length}</span>

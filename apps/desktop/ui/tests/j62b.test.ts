@@ -819,6 +819,8 @@ test("no text of an encrypted call shows a green lock while nothing is sent, nor
     [seal({ reason: "offline", failed: true }), "failed", "bad"],
     [seal({ sending: true, reason: null }), "switching", "pending"],
     [seal({ sending: true, reason: null, proof: { authenticator: new Uint8Array(32), holders: [] } }), "ready", "ok"],
+    [seal({ sending: true, reason: null, doubled: ["43"], proof: { authenticator: new Uint8Array(32), holders: [] } }), "suspect", "bad"],
+    [seal({ sending: true, reason: null, doubled: ["42"] }), "suspect", "bad"],
   ];
   for (const [state, phase, tone] of states) {
     const view = sealView(state);

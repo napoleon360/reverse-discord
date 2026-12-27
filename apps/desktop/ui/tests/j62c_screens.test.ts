@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { get } from "svelte/store";
 import { installPage } from "./support/dom.ts";
 import { renderComponent, sharedModule } from "./support/render.ts";
 
@@ -32,6 +33,9 @@ test("while the keys are changing the tab shows who holds them, without a code, 
   assert.match(texts(body), /Le code s'affichera quand tous les appareils utiliseront la même clé/);
   assert.match(texts(body), /Il change à chaque arrivée et à chaque départ/);
   assert.match(texts(body), /Il ne prouve pas qui se trouve derrière un nom/);
+  assert.match(texts(body), /Le code seul ne montre pas une personne en trop/);
+  assert.match(texts(body), /tous lisent encore le même code\. Comptez aussi les personnes de la liste ci-dessous et comparez leurs empreintes/);
+  assert.match(texts(body), /2 présences, la vôtre comprise/);
 });
 
 test("the list shows every presence of the group, flags the ones the channel does not show and never adds one the group does not hold", async () => {
@@ -54,6 +58,28 @@ test("the list shows every presence of the group, flags the ones the channel doe
   const without = await renderComponent("CallProof", {});
   assert.match(without, /data-testid="call-holders-empty"/);
   assert.doesNotMatch(without, /call-holders-outside/, "a device without keys does not blame the others");
+});
+
+test("a hostile name neither turns the line around nor hides that it looks like another one", async () => {
+  const { members } = get(app);
+  app.update((state) => ({ ...state, members: [person("2", "Bob"), person("4", "B\u200bob\u202e")] as never }));
+  sealState.set({ ...IDLE_SEAL, agreed: true, holders: [holder(0, "1"), holder(1, "2"), holder(2, "4")] });
+  const body = await renderComponent("CallProof", {});
+  const rows = body.split('data-testid="call-holder"').slice(1);
+  assert.deepEqual(rows.map((row) => row.includes("call-holder-namesake")), [false, true, true]);
+  assert.doesNotMatch(body, /\u202e/);
+  assert.equal(body.match(/<bdi>/g)?.length, 6, "each name and each account keeps its own reading direction");
+  app.update((state) => ({ ...state, members }));
+});
+
+test("the call line turns to an alert when an account holds the keys twice", async () => {
+  sealState.set({ ...IDLE_SEAL, sending: true, reason: null, agreed: true, holders: [holder(0, "1"), holder(1, "2"), holder(2, "2")], doubled: ["2"], proof: { authenticator: new Uint8Array(32), holders: [] } });
+  const body = await renderComponent("CallSeal", {});
+  assert.match(body, /data-phase="suspect"/);
+  assert.match(texts(body), /Appel à vérifier : présence en double/);
+  assert.match(texts(body), /Présence en double dans les clés de l'appel : Bob/);
+  sealState.set({ ...IDLE_SEAL, sending: true, reason: null, agreed: true, holders: [holder(0, "1"), holder(1, "2")], proof: { authenticator: new Uint8Array(32), holders: [] } });
+  assert.match(await renderComponent("CallSeal", {}), /data-phase="ready"/);
 });
 
 test("the privacy tab says what the server still sees in an encrypted call, and only there", async () => {
@@ -93,6 +119,7 @@ test("the reading goes block by block, and says what to do when one differs", as
   assert.match(other, /Le bloc 2 est différent\..*ne dites rien de confidentiel et quittez l'appel/);
   const done = await renderComponent("CallReading", { code, onclose: nothing }, { place: 6 });
   assert.match(texts(done), /Les 6 blocs sont les mêmes au moment de cette lecture\. rcord n'en garde aucune trace/);
+  assert.match(texts(done), /Un même code ne montre pas une personne en trop : comptez maintenant les personnes .* et comparez leurs empreintes/);
   assert.doesNotMatch(done, /call-reading-same/);
   assert.doesNotMatch(texts(done), /vérifié/i);
 });

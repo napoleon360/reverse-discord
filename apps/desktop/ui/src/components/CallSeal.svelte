@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { plainName } from "../lib/callNames";
   import { displayName } from "../lib/format";
   import { DEPARTURE_MS, FAILURE_MS } from "../lib/mediaGate";
   import {
@@ -59,7 +60,7 @@
   );
 
   function nameOf(userId: string): string {
-    return $app.memberProfiles[userId]?.nick ?? displayName(findUser($app, userId), userId);
+    return plainName($app.memberProfiles[userId]?.nick ?? displayName(findUser($app, userId), userId), `compte ${userId}`);
   }
 
   $effect(() => {
@@ -83,7 +84,7 @@
 
 <section class="seal {view?.phase ?? 'clear'}" class:plain aria-label="Chiffrement de l'appel" data-testid="call-seal" data-phase={view?.phase ?? "clear"}>
   <p class="line" title={view?.detail ?? CLEAR_CALL.detail}>
-    <Icon name={view === null || view.phase === "failed" ? "alert" : view.phase === "pending" || view.phase === "switching" ? "hourglass" : "shield"} size={14} />
+    <Icon name={view === null || view.phase === "failed" || view.phase === "suspect" ? "alert" : view.phase === "pending" || view.phase === "switching" ? "hourglass" : "shield"} size={14} />
     <span data-testid="call-seal-label">{view?.label ?? CLEAR_CALL.label}</span>
     <span class="sr-only">{view?.detail ?? CLEAR_CALL.detail}</span>
     {#if view !== null}
@@ -139,7 +140,8 @@
   .pending .line {
     color: var(--rcord-text-warning);
   }
-  .failed .line {
+  .failed .line,
+  .suspect .line {
     color: var(--rcord-text-danger);
     font-weight: 700;
   }

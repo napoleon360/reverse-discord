@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import type { Id } from "../lib/api";
+  import { plainName, sameName } from "../lib/callNames";
   import { readProof, spoken } from "../lib/callProof";
   import type { ProofView } from "../lib/callProof";
   import { displayName } from "../lib/format";
@@ -76,12 +77,12 @@
   });
 
   function nameOf(userId: Id): string {
-    return $app.memberProfiles[userId]?.nick ?? displayName(findUser($app, userId), userId);
+    return plainName($app.memberProfiles[userId]?.nick ?? displayName(findUser($app, userId), userId), `compte ${userId}`);
   }
 
   function accountOf(userId: Id): string {
     const account = findUser($app, userId)?.username;
-    return account === undefined ? `compte ${userId}` : `@${account}`;
+    return account === undefined ? `compte ${userId}` : `@${plainName(account, userId)}`;
   }
 
   function read(): void {
@@ -143,6 +144,10 @@
   <p class="help" role="status" data-testid="call-reading-interrupted">
     {interrupted ? "La lecture s'est arrêtée : le code a été retiré ou a changé. Reprenez-la du début." : ""}
   </p>
+  <p class="help limit" data-testid="call-code-limit">
+    <strong>Le code seul ne montre pas une personne en trop</strong> : si un serveur modifié ajoute quelqu'un à l'appel, tous
+    lisent encore le même code. Comptez aussi les personnes de la liste ci-dessous et comparez leurs empreintes.
+  </p>
   <p class="help">
     Comparez ce code de vive voix, ailleurs que dans rcord : en personne ou au téléphone. S'il est le même chez tous, vos
     appareils utilisent les mêmes clés. Il change à chaque arrivée et à chaque départ.
@@ -158,6 +163,9 @@
   {#if holders.length === 0}
     <p class="help" data-testid="call-holders-empty">Cet appareil n'a pas encore les clés de l'appel.</p>
   {:else}
+    <p class="help" data-testid="call-holders-count">
+      {holders.length === 1 ? "Une seule présence : la vôtre." : `${holders.length} présences, la vôtre comprise.`}
+    </p>
     <ul class="holders" data-testid="call-holders">
       {#each holders as holder, index (holder.leaf)}
         {@const print = view?.prints.get(holder.leaf)}
@@ -165,8 +173,8 @@
         {@const twice = doubled.includes(holder.user)}
         <li class:alarm={stranger || twice} data-testid="call-holder" data-user-id={holder.user}>
           <p class="who">
-            <strong>{names[index]}</strong>
-            <span class="account">{accountOf(holder.user)}{holder.own ? " (vous)" : ""}</span>
+            <strong><bdi>{names[index]}</bdi></strong>
+            <span class="account"><bdi>{accountOf(holder.user)}</bdi>{holder.own ? " (vous)" : ""}</span>
           </p>
           {#if stranger}
             <p class="flag" data-testid="call-holder-stranger"><Icon name="alert" size={14} /><span>Ce compte n'est pas dans le salon</span></p>
@@ -174,7 +182,7 @@
           {#if twice}
             <p class="flag" data-testid="call-holder-doubled"><Icon name="alert" size={14} /><span>Ce compte est présent deux fois</span></p>
           {/if}
-          {#if holders.some((other, rank) => other.user !== holder.user && names[rank] === names[index])}
+          {#if holders.some((other, rank) => other.user !== holder.user && sameName(names[rank], names[index]))}
             <p class="flag same" data-testid="call-holder-namesake"><Icon name="alert" size={14} /><span>Un autre compte porte ce nom</span></p>
           {/if}
           {#if print !== undefined}
@@ -197,6 +205,10 @@
   <p class="help">
     Cette liste vient des clés de l'appel, pas du serveur. Les noms, eux, viennent du serveur. Pour vérifier une personne,
     comparez son empreinte avec celle qu'elle lit à côté de son propre nom.
+  </p>
+  <p class="help">
+    S'il y a ici plus de présences que de personnes attendues, ou si une empreinte diffère, ne dites rien de confidentiel et
+    quittez l'appel.
   </p>
   <p class="help">
     Une empreinte vaut pour une entrée dans l'appel, pas pour un appareil : elle change quand la personne revient, et
@@ -224,6 +236,9 @@
     color: var(--rcord-text-muted);
     font-size: var(--rcord-font-size-xs);
     line-height: 1.4;
+  }
+  .limit strong {
+    color: var(--rcord-text-normal);
   }
   .help:empty {
     margin-top: -6px;

@@ -32,7 +32,7 @@
       failing = true;
       returned = false;
       settle();
-    } else if (failing && seal?.sending === true) {
+    } else if (failing && seal?.sending === true && seal.doubled.length === 0) {
       failing = false;
       returned = true;
       settle();

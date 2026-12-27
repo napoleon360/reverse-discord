@@ -23,7 +23,7 @@ const OP_KEY_PACKAGE: u64 = 17;
 pub(crate) const OP_WITHDRAW: u64 = 21;
 const OP_VOICE_STATE: u64 = 4;
 const VIEW_CONNECT_SPEAK: u64 = 1 | 1 << 3 | 1 << 4;
-const NEEDS_ENCRYPTION: u64 = 40_162;
+pub(crate) const NEEDS_ENCRYPTION: u64 = 40_162;
 const GROUP_IS_FULL: u64 = 40_163;
 const MEDIA_TIMEOUT: Duration = Duration::from_secs(20);
 pub(crate) const CLEAR_OPUS: [u8; 9] = [0xF8, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF];
@@ -146,7 +146,7 @@ async fn call_up(
     phone
 }
 
-fn seats(guild: &Guild, channel: Snowflake, encrypts: bool) -> Value {
+pub(crate) fn seats(guild: &Guild, channel: Snowflake, encrypts: bool) -> Value {
     json!({
         "guild_id": guild.id.to_string(),
         "channel_id": channel.to_string(),
@@ -863,6 +863,7 @@ async fn a_choice_changed_while_everybody_comes_back_from_a_restart_never_splits
 
 pub(crate) struct Robot {
     pub(crate) id: Snowflake,
+    pub(crate) token: String,
     media: GatewaySocket,
     _gateway: GatewaySocket,
 }
@@ -932,6 +933,7 @@ impl Robot {
         assert_eq!(ready["op"], "ready", "{ready}");
         Self {
             id: robot,
+            token,
             media,
             _gateway: gateway,
         }

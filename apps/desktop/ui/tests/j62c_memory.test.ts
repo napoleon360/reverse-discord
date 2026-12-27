@@ -159,6 +159,39 @@ test("a call in the clear goes on when its room is set to encrypted for the next
   localStorage.removeItem(KEY);
 });
 
+test("a call in the clear that came back encrypted is an encrypted call: nothing takes it back to the clear", async () => {
+  const forget = (): void => localStorage.removeItem(KEY);
+  forget();
+  announce(false);
+  await enter(store, ROOM);
+  assert.equal(get(app).voice.encrypted, false);
+  server.encrypts = true;
+  await reconnect();
+  await turns();
+  assert.deepEqual([get(app).voice.connected, get(app).voice.encrypted], [true, true], "the next call of the room is encrypted");
+  forget();
+  server.encrypts = false;
+  await reconnect();
+  await turns();
+  assert.equal(get(app).voice.connected, false, "having been there in the clear before does not count, even without the memory");
+  reset();
+
+  await enter(store, OTHER);
+  server.encrypts = true;
+  dispatch("VOICE_STATE_UPDATE", { user_id: "1", guild_id: "7", channel_id: ROOM });
+  await turns();
+  assert.deepEqual([get(app).voice.channelId, get(app).voice.encrypted, get(app).voice.muted], [ROOM, true, false]);
+  server.encrypts = false;
+  dispatch("VOICE_STATE_UPDATE", { user_id: "1", guild_id: "7", channel_id: OTHER });
+  await turns();
+  assert.deepEqual([get(app).voice.channelId, get(app).voice.encrypted, get(app).voice.muted], [OTHER, false, true], "back in the room where the call was in the clear, the microphone is closed");
+  dispatch("VOICE_STATE_UPDATE", { user_id: "1", guild_id: "7", channel_id: ROOM });
+  await turns();
+  assert.equal(get(app).voice.connected, false, "and the encrypted room does not open in the clear on the way back");
+  reset();
+  forget();
+});
+
 test("hanging up while the entry is being prepared stops it before the server and the microphone", async () => {
   const before = joins();
   app.update((state) => ({ ...state, activeGuildId: "7", voiceChannelId: OTHER }));

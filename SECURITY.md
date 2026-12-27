@@ -111,7 +111,7 @@ Référence du protocole : `docs/protocol/voice-e2ee.md`. Le réglage de départ
 
 - Voix, caméra, écran et son d’écran sont chiffrés trame par trame sur l’appareil (AES-128-GCM par `crypto.subtle`), avec les clés d’un groupe MLS que le serveur ne connaît pas. Sans accord confirmé, rien n’est envoyé, et un appel chiffré ne revient jamais au clair.
 - Le relais SFU et le relais WebSocket jettent toute trame sans marqueur de chiffrement ; les robots et les anciens clients ne portent aucun média dans un tel appel.
-- Chaque participant peut lire un code de l’appel, l’empreinte de chacun et la liste de ceux qui détiennent les clés, tirés du groupe chiffré et non du serveur. Ils ne protègent que si les personnes les comparent hors de rcord.
+- Chaque participant peut lire un code de l’appel, l’empreinte de chacun et la liste de ceux qui détiennent les clés, tirés du groupe chiffré et non du serveur. Ils ne protègent que si les personnes les comparent hors de rcord. Le code seul ne montre pas une personne en trop : il faut aussi compter les présences de la liste et comparer les empreintes.
 - L’appareil retient les salons vus chiffrés : annoncés plus tard non chiffrés, ils ne s’ouvrent qu’après une explication et un choix.
 - Limite : rcord ne vérifie pas l’identité des participants à la place des personnes. Un serveur modifié peut ajouter quelqu’un à l’appel, qui figure alors dans la liste des détenteurs. À la première entrée dans un salon, ou après une déconnexion du compte, l’état « chiffré » ou « non chiffré » est celui que le serveur annonce.
 - Limite : dans un navigateur, l’interface vient du serveur. Un serveur qui distribue une interface modifiée peut tout lire et afficher un faux code.

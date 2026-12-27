@@ -14,6 +14,7 @@ const { marked, readTrailer } = await import("../src/lib/frameCrypto.ts");
 const { MediaCipher } = await import("../src/lib/mediaCipher.ts");
 const { DEPARTURE_MS, FAILURE_MS, SWITCH_DELAY_MS } = await import("../src/lib/mediaGate.ts");
 const { blocksOf, callCode, holderPrint, readProof, spoken } = await import("../src/lib/callProof.ts");
+const { plainName, sameName } = await import("../src/lib/callNames.ts");
 const { LANE_MAX, RelayVeil } = await import("../src/lib/relay/veil.ts");
 const { RelaySession } = await import("../src/lib/relay/session.ts");
 const { withoutAudioLevel } = await import("../src/lib/sdp.ts");
@@ -215,6 +216,46 @@ test("received frames keep their order, a hole asks for a full picture and the w
   opening[5]({ bytes: Uint8Array.from([0]) });
   await settle();
   assert.equal(played.length, 3, "nothing is played after the end");
+});
+
+test("a frame that fails to be sealed, opened or played costs that frame only, never the ones behind it", async () => {
+  const { veil, sent, sealing, opening } = veiled();
+  let lost = 0;
+  const failures: ((failure: Error) => void)[] = [];
+  const cipher: Sealer = {
+    state: { sending: true },
+    seal: () => new Promise((resolve, reject) => void (sealing.push(resolve), failures.push(reject))),
+    open: () => new Promise((resolve, reject) => void (opening.push(resolve), failures.push(reject))),
+  };
+  veil.cover(cipher);
+  for (const stamp of [1, 2]) {
+    assert.equal(veil.sendMedia(AUDIO, false, stamp, new Uint8Array(4), () => (lost += 1)), true);
+  }
+  failures[0](new Error("detached"));
+  sealing[1](Uint8Array.from([2]));
+  await settle();
+  assert.deepEqual([sent.map(({ stamp }) => stamp), lost, veil.backlog], [[2], 1, 0]);
+
+  failures.length = 0;
+  const played: number[] = [];
+  const missed: string[] = [];
+  for (const stamp of [1, 2, 3]) {
+    veil.receive(
+      { kind: AUDIO, keyframe: false, sender: "43", timestampUs: stamp, payload: new Uint8Array(4) },
+      ({ timestampUs }) => {
+        if (timestampUs === 2) {
+          throw new Error("no sound output");
+        }
+        played.push(timestampUs);
+      },
+      (sender, kind) => missed.push(`${sender}:${kind}`),
+    );
+  }
+  failures[0](new Error("the worker is gone"));
+  opening[1]({ bytes: Uint8Array.from([0]) });
+  opening[2]({ bytes: Uint8Array.from([0]) });
+  await settle();
+  assert.deepEqual([played, missed], [[3], ["43:1"]], "the voice of that person comes back");
 });
 
 function epochKeys(id: number): EpochKeys {
@@ -449,6 +490,48 @@ test("whoever holds the keys is read from the group: a presence missing from the
   const view = await readProof({ authenticator: new Uint8Array(32), holders });
   assert.equal(view.prints.size, 4);
   assert.notDeepEqual(view.prints.get(1), view.prints.get(3), "two presences of one account show two fingerprints");
+});
+
+test("no warning about who holds the keys leaves the shield green", () => {
+  const desk = new Desk();
+  desk.cipher.follow(["42", "43"], true);
+  desk.cipher.agreed(senders(["42", "43", "43"], 1));
+  desk.wait(SWITCH_DELAY_MS);
+  const { sending, doubled, proof } = desk.cipher.state;
+  assert.deepEqual([sending, doubled], [true, ["43"]]);
+  assert.notEqual(proof, null, "the fingerprints stay readable, to tell the two presences apart");
+  assert.equal(sealView(desk.cipher.state).phase, "suspect");
+  assert.match(sealView(desk.cipher.state).detail, /Ne dites rien de confidentiel, quittez l'appel/);
+  desk.cipher.agreed(senders(["42", "43"], 2));
+  desk.wait(SWITCH_DELAY_MS);
+  assert.equal(sealView(desk.cipher.state).phase, "ready");
+
+  const own = new Desk();
+  own.cipher.follow(["42"], true);
+  own.cipher.agreed(senders(["42", "42"], 1));
+  own.wait(SWITCH_DELAY_MS);
+  assert.deepEqual([own.cipher.state.doubled, sealView(own.cipher.state).phase], [["42"], "suspect"], "one's own account twice, nobody else in the channel");
+
+  const foreign = new Desk();
+  foreign.cipher.follow(["42", "43"], true);
+  foreign.cipher.agreed(senders(["42", "43", "44"], 1));
+  for (let step = 0; step < 100; step += 1) {
+    foreign.wait(100);
+    assert.deepEqual(foreign.cipher.state.strangers, ["44"]);
+    assert.notEqual(sealView(foreign.cipher.state).phase, "ready", `${step}`);
+  }
+});
+
+test("a name next to a fingerprint can neither hide, nor turn the text around, nor pass for another one unnoticed", () => {
+  assert.equal(plainName("\u202eboB\u202c", "compte 4"), "boB", "what is shown is what is written");
+  assert.equal(plainName("Zoé 👩\u200d🚀", "compte 4"), "Zoé 👩\u200d🚀");
+  for (const empty of ["", " ", "\u200b\u2060", "\u3164", "\u202e", "\u2800\u00a0"]) {
+    assert.equal(plainName(empty, "compte 4"), "compte 4");
+  }
+  for (const twin of ["Bob", "bob", "B\u200bob", "\uff22ob", " Bob\u00a0", "Bo\u00adb", "\u2067Bob\u2069"]) {
+    assert.equal(sameName("Bob", twin), true, JSON.stringify(twin));
+  }
+  assert.equal(sameName("Bob", "Bobby"), false);
 });
 
 test("the rooms seen encrypted are bounded, those entered are kept first and an unreadable memory is empty", () => {

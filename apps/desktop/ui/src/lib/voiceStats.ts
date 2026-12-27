@@ -224,6 +224,7 @@ export type EncryptionInput = {
 
 const SEAL_TONES: Record<SealPhase, EncryptionTone> = {
   ready: "ok",
+  suspect: "bad",
   switching: "pending",
   alone: "pending",
   pending: "pending",

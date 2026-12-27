@@ -1,7 +1,7 @@
 import { writable } from "svelte/store";
 import type { SealState } from "./mediaCipher";
 
-export type SealPhase = "ready" | "switching" | "alone" | "pending" | "failed";
+export type SealPhase = "ready" | "suspect" | "switching" | "alone" | "pending" | "failed";
 
 export type SealView = { phase: SealPhase; label: string; detail: string };
 
@@ -18,7 +18,7 @@ export const SEAL_STUCK =
 export const SEAL_RETURN = "L'appel est de nouveau sécurisé : votre son et votre image sont envoyés.";
 
 export const SEAL_LIMITS =
-  "Fonction expérimentale : l'identité des participants n'est pas vérifiée à votre place, et un serveur modifié pourrait encore ajouter quelqu'un à l'appel. Pendant l'appel, comparez le code et regardez qui détient les clés.";
+  "Fonction expérimentale : l'identité des participants n'est pas vérifiée à votre place, et un serveur modifié pourrait encore ajouter quelqu'un à l'appel. Pendant l'appel, comparez le code, comptez les personnes qui détiennent les clés et comparez leurs empreintes.";
 
 export const CLEAR_CALL = {
   label: "Appel non chiffré",
@@ -41,6 +41,14 @@ export function sealView(seal: SealState | null): SealView {
   }
   if (!seal.sending) {
     return { phase: "alone", label: LABEL, detail: `Personne d'autre n'est dans l'appel : rien n'est envoyé. ${SEAL_LIMITS}` };
+  }
+  if (seal.doubled.length > 0) {
+    return {
+      phase: "suspect",
+      label: "Appel à vérifier : présence en double",
+      detail:
+        "Un compte détient deux fois les clés de l'appel, et rcord ne sait pas laquelle de ces présences est la bonne. Ne dites rien de confidentiel, quittez l'appel, puis rejoignez-le.",
+    };
   }
   if (seal.proof === null) {
     return {

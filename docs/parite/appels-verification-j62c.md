@@ -16,7 +16,7 @@ Sources consultées avant le code, fiche marquée à la fin du jalon. Chaque lig
 | 2 | Téléphone : nom du salon, puis cadenas | le même onglet, depuis la barre vocale du tiroir | adapté à rcord : une seule vue pour tous les écrans |
 | 3 | « Voice Privacy Code » : 30 chiffres, 6 groupes de 5 | « Code de l’appel », même format, avec un bouton « Copier » | identique |
 | 4 | Le code change à chaque arrivée et à chaque départ, à comparer entre tous en même temps | dit sous le code | identique |
-| 5 | À comparer en dehors de Discord | « de vive voix, ailleurs que dans rcord : en personne ou au téléphone », avec ce que la comparaison ne prouve pas | identique |
+| 5 | À comparer en dehors de Discord | « de vive voix, ailleurs que dans rcord : en personne ou au téléphone », avec ce que la comparaison ne prouve pas : une personne en trop ne change pas le code entre les participants, il faut compter la liste et comparer les empreintes | identique |
 | 6 | Cadenas vert affiché pendant tout l’appel | code, empreintes et vert retirés pendant un échec, une bascule de clé ou un envoi suspendu | adapté à rcord : rien n’est montré qui ne corresponde pas à la clé en service |
 
 ## Participants
@@ -24,7 +24,7 @@ Sources consultées avant le code, fiche marquée à la fin du jalon. Chaque lig
 | # | Discord | rcord | Marque |
 | --- | --- | --- | --- |
 | 7 | « View Verification Code » sur une personne : 45 chiffres propres à chaque paire | une empreinte de 30 chiffres par participant, la même sur tous les appareils, dans la liste de ceux qui ont les clés | adapté à rcord : une seule liste à lire à voix haute pour tout l’appel |
-| 8 | Liste des personnes vérifiées | liste donnée par le groupe chiffré, jamais par le serveur ; une présence absente du salon, un compte présent deux fois et un nom porté par deux comptes sont signalés | adapté à rcord : le serveur annonce les participants, il ne doit pas être cru sur parole |
+| 8 | Liste des personnes vérifiées | liste donnée par le groupe chiffré, jamais par le serveur ; une présence absente du salon, un compte présent deux fois et un nom porté par deux comptes sont signalés, le vert disparaît si un compte est présent deux fois | adapté à rcord : le serveur annonce les participants, il ne doit pas être cru sur parole |
 | 9 | « Mark as Verified » et icône à côté du nom | non proposé | non fait : les clés sont tirées à chaque entrée, une marque ne vaudrait que jusqu’au prochain départ |
 | 10 | Codes persistants, réglage facultatif des deux côtés | non proposé ; l’interface dit que l’empreinte vaut pour cette entrée dans l’appel | non fait : demande une clé gardée sur l’appareil et une façon de la révoquer |
 | 11 | Lien à partager pour comparer | non proposé | non fait : même raison |
