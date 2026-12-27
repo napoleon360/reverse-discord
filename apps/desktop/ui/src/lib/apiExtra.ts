@@ -1,4 +1,5 @@
 import { UnreachableError, baseUrl, hooks, idSegment, isId, me, memberPath, normalizeBaseUrl, reactionPath, request, shaped, toApiError, token } from "./api";
+import { arriving } from "./linkAge";
 import type { AdminGuild, AdminOverview, AdminUser, AdminUserPatch, Attachment, AuditLogPage, AuditLogQuery, BackupReport, Bookmark, BulkDeleteResult, Channel, ChannelKind, ChannelOverwrite, ChannelPatch, CustomEmoji, DmMessage, DmSearchResults, Guild, GuildArtwork, GuildBan, GuildMemberProfile, GuildPatch, GuildProfilePatch, GuildSound, GuildTemplate, Id, InstanceInvite, InstancePrivacy, InstanceSettings, InstanceSettingsPatch, Invite, InviteInfo, InvitePreview, MemberUpdate, Message, OverwriteTarget, Poll, PollTarget, ProfilePatch, PurgeReport, ReactionSummary, ReactionUsers, Relationship, Report, ReportRequest, ReportStatus, RevokedSessions, Role, RoleSpec, SearchFilters, SearchResults, SearchSort, SessionInfo, SoundboardEvent, SoundboardPlay, StatusUpdate, TotpBackupCodes, TotpEnabled, TotpSetup, TotpStatus, User } from "./api";
 
 function retentionDays(value: unknown): number | null {
@@ -640,7 +641,7 @@ export function searchMessages(
   if (options.channelId) {
     query.set("channel_id", idSegment(options.channelId));
   }
-  return request<SearchResults>("GET", `/guilds/${idSegment(guildId)}/search?${query}`);
+  return arriving(request<SearchResults>("GET", `/guilds/${idSegment(guildId)}/search?${query}`));
 }
 
 export async function soundAudio(guildId: Id, soundId: Id): Promise<ArrayBuffer> {

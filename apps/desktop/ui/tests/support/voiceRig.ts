@@ -23,6 +23,7 @@ const MEDIA = script(names.map((name) => `export const ${name} = (...input) => g
 const DOUBLES: [string, string, string][] = [
   ["./webrtc", "/store.ts", MEDIA],
   ["./relay/session", "/store.ts", script("export class RelaySession { wake() {} close() {} }")],
+  ["./transfers", "/store.ts", script("export const abandonTransfers = () => globalThis.rcordVoice.abandon?.();")],
   ["./voiceAddons", "/voiceSession.ts", script("export const attachVoice = () => undefined;")],
   ["./unsealedGate", "/voiceSession.ts", script("export const askUnsealed = (id) => globalThis.rcordVoice.ask(id);")],
   ["./voiceSeal", "/voiceSession.ts", script("export const openCipher = async (id, onBroken) => ({ broken: onBroken, close() {} });")],

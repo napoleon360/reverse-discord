@@ -6019,16 +6019,19 @@ async function resumeStoredSession(storedToken: string, baseUrl: string): Promis
 
 export async function signOut(): Promise<void> {
   const leaving = get(app).user?.id;
-  if (leaving !== undefined && (get(transferEngineLoaded) || recall(`rcord.transfers.v1:${leaving}`) !== null)) {
-    await import("./transfers").then((loaded) => loaded.abandonTransfers()).catch(() => undefined);
-  }
-  const closed = await api.logout();
+  const unsent = `rcord.transfers.v1:${leaving}`;
+  const closed = await api.logout(
+    get(transferEngineLoaded) || recall(unsent) !== null
+      ? import("./transfers").then((loaded) => (get(app).user?.id === leaving ? loaded.abandonTransfers() : undefined)).catch(() => undefined)
+      : undefined,
+  );
   if (leaving !== undefined && recall(VAULT_KEY) !== null) {
     void import("./accounts").then((accounts) => accounts.forgetSignedOut(leaving));
   }
   dropSession(closed ? null : SIGN_OUT_OWED);
   if (leaving !== undefined) {
     remember(`rcord.sealed.v1:${leaving}`, null);
+    remember(unsent, null);
     const owed = !closed && api.SERVED_ORIGIN !== null;
     oweSignOut(leaving, owed);
     if (owed) {

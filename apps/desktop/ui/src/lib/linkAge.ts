@@ -31,6 +31,22 @@ export function dated<T extends object>(file: T): T {
   return file;
 }
 
+type Carrier = { attachments?: object[]; hits?: { message: Carrier }[] } | null | undefined;
+
+function stamp(carrier: Carrier, moment: number): void {
+  carrier?.attachments?.forEach((file) => received.set(file, moment));
+  carrier?.hits?.forEach(({ message }) => stamp(message, moment));
+}
+
+export async function arriving<T extends object | null | undefined>(answer: Promise<T>): Promise<T> {
+  const asked = closings;
+  const told = await answer;
+  for (const carrier of [told].flat()) {
+    stamp(carrier as Carrier, asked);
+  }
+  return told;
+}
+
 function linkPast(url: string): boolean {
   try {
     const expiry = Number(new URL(url).searchParams.get("exp"));

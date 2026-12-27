@@ -339,6 +339,17 @@ pub struct NameBearer {
     pub robot: bool,
 }
 
+pub async fn can_list_twin_names(pool: &SqlitePool) -> sqlx::Result<bool> {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT (SELECT COUNT(*) FROM pragma_table_info('users')
+                 WHERE name IN ('id', 'username', 'is_bot', 'deleted_at')) = 4
+            AND (SELECT COUNT(*) FROM pragma_table_info('applications')
+                 WHERE name IN ('bot_user_id', 'name')) = 2",
+    )
+    .fetch_one(pool)
+    .await
+}
+
 pub async fn twin_names(pool: &SqlitePool) -> sqlx::Result<Vec<(NameBearer, NameBearer)>> {
     let bearers: Vec<(NameBearer, NameShape)> = sqlx::query_as::<_, (i64, String, bool)>(
         "SELECT id, username, 0 FROM users WHERE is_bot = 0 AND deleted_at IS NULL

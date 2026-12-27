@@ -2378,3 +2378,112 @@ async fn a_new_name_never_looks_like_someone_else_and_no_existing_account_is_tou
     let (status, me) = server.get("/users/me", &alice).await;
     assert_eq!((status, &me["username"]), (StatusCode::OK, &json!("alice")));
 }
+
+async fn listed_twins(config: &Config) -> anyhow::Result<String> {
+    let asked = ["rcord-cli", "admin", "lookalikes"];
+    let parsed = <rcord_cli::Cli as clap::Parser>::try_parse_from(asked)?;
+    let mut out = Vec::new();
+    rcord_cli::execute(parsed, Some(config.clone()), &mut out).await?;
+    Ok(String::from_utf8(out)?)
+}
+
+async fn database_stopped_at(config: &Config, version: i64) -> SqlitePool {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../rcord-db/migrations");
+    let every = sqlx::migrate::Migrator::new(std::path::Path::new(folder))
+        .await
+        .expect("migrations");
+    let older = sqlx::migrate::Migrator {
+        migrations: every
+            .iter()
+            .filter(|migration| migration.version <= version)
+            .cloned()
+            .collect(),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    let options: sqlx::sqlite::SqliteConnectOptions =
+        config.database_url.parse().expect("database url");
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options.journal_mode(sqlx::sqlite::SqliteJournalMode::Wal))
+        .await
+        .expect("an older database");
+    older.run(&pool).await.expect("older schema");
+    pool
+}
+
+async fn reached(pool: &SqlitePool) -> i64 {
+    sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
+        .fetch_one(pool)
+        .await
+        .expect("schema version")
+}
+
+#[tokio::test]
+async fn listing_the_twin_names_reads_an_older_database_without_changing_it() {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or_default();
+    let root = std::env::temp_dir().join(format!("rcord-s5-twins-{}-{stamp}", std::process::id()));
+    for (version, readable) in [(74, true), (5, false)] {
+        let folder = root.join(version.to_string());
+        std::fs::create_dir_all(&folder).expect("scratch");
+        let file = folder.join("rcord.db");
+        let mut config = test_config();
+        config.database_url = format!(
+            "sqlite://{}?mode=rwc",
+            file.to_string_lossy().replace('\\', "/")
+        );
+        config.data_dir = folder.clone();
+        let refused = listed_twins(&config).await.expect_err("no database yet");
+        assert!(
+            refused.to_string().contains("impossible de lire la base"),
+            "{refused}"
+        );
+        assert!(!file.exists(), "nothing is created");
+
+        let server = database_stopped_at(&config, version).await;
+        sqlx::raw_sql(
+            "INSERT INTO users (id, username, password_hash) VALUES (1, 'alice', 'h');
+             INSERT INTO users (id, username, password_hash) VALUES (2, '\u{0430}lice', 'h');",
+        )
+        .execute(&server)
+        .await
+        .expect("two names that look alike");
+        let check = |answer: anyhow::Result<String>| match answer {
+            Ok(listed) => {
+                assert!(readable, "{listed}");
+                assert_eq!(listed, "compte 1 alice | compte 2 \\u{430}lice\npaires=1\n");
+            }
+            Err(refusal) => {
+                assert!(!readable, "{refusal}");
+                assert!(refusal.to_string().contains("trop ancienne"), "{refusal}");
+            }
+        };
+        check(listed_twins(&config).await);
+        assert_eq!(reached(&server).await, version, "beside a running server");
+        server.close().await;
+
+        let before = std::fs::read(&file).expect("the database");
+        check(listed_twins(&config).await);
+        assert!(
+            before == std::fs::read(&file).expect("the database"),
+            "the file keeps every byte"
+        );
+        let beside: Vec<String> = std::fs::read_dir(&folder)
+            .expect("folder")
+            .map(|entry| entry.expect("entry").file_name().to_string_lossy().into())
+            .collect();
+        assert_eq!(beside, ["rcord.db"], "no other file appears");
+        let server = database_stopped_at(&config, version).await;
+        assert_eq!(reached(&server).await, version);
+        server.close().await;
+    }
+    for _ in 0..50 {
+        if std::fs::remove_dir_all(&root).is_ok() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the scratch directory is still in use");
+}

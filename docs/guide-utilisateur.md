@@ -45,7 +45,7 @@ Depuis J16, la barre utilisateur forme, avec le dock vocal quand vous êtes en a
 | En ligne | Visible des membres de vos serveurs et de vos amis. |
 | Absent | Affiché tel quel aux autres. |
 | Ne pas déranger | Coupe tous les sons et toutes les notifications ; les pastilles de non-lus restent. Depuis J22, vos amis proches passent encore (messages privés, mentions directes, appels), si l’exception est active (section 9). Le statut choisi est enregistré sur le serveur : il survit à un rechargement, à une reconnexion et à un redémarrage du serveur, comme « Absent » et « Invisible ». |
-| Invisible | Vous apparaissez hors ligne aux autres tout en restant connecté. |
+| Invisible | Vous apparaissez hors ligne aux autres tout en restant connecté. Ce que vous faites reste visible : l’indication « est en train d’écrire… » quand vous tapez un message, votre place dans un salon vocal, sur un tableau blanc ouvert ou dans une activité. |
 
 ### Statut personnalisé et activité (J26)
 

@@ -323,7 +323,7 @@ Un nouveau compte ne peut plus prendre un nom qu’on confondrait à l’œil av
 sudo bash -c 'set -a; . /etc/rcord/rcord.env; set +a; runuser -u rcord -- /opt/rcord/rcord-cli admin lookalikes'
 ```
 
-La commande ne lit que les noms et ne change rien. Chaque ligne donne deux comptes, avec leur identifiant et leur nom, les lettres accentuées et celles des autres alphabets étant écrites par leur code (`\u{430}`) ; la dernière ligne compte les paires (`paires=0` : aucune). S’il y en a, voyez avec les personnes : l’une d’elles peut changer de nom dans Paramètres → Mon compte.
+La commande ouvre la base en lecture seule : elle ne lit que les noms, ne change rien et n’applique aucune mise à jour de la base, même lancée par un `rcord-cli` plus récent que le serveur. Le serveur peut tourner. Si la base est trop ancienne pour elle, elle le dit et s’arrête. Chaque ligne donne deux comptes, avec leur identifiant et leur nom, les lettres accentuées et celles des autres alphabets étant écrites par leur code (`\u{430}`) ; la dernière ligne compte les paires (`paires=0` : aucune). S’il y en a, voyez avec les personnes : l’une d’elles peut changer de nom dans Paramètres → Mon compte.
 
 Un administrateur voit le bouton « Administration » dans le panneau de son compte. Le statut est lu à la connexion : rechargez la page après une promotion.
 

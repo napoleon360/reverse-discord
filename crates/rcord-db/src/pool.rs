@@ -162,6 +162,23 @@ impl Db {
         Ok(Self { pool, rights })
     }
 
+    pub async fn read_only(url: &str) -> anyhow::Result<SqlitePool> {
+        let options = SqliteConnectOptions::from_str(url)
+            .with_context(|| format!("invalid DATABASE_URL: {url}"))?
+            .create_if_missing(false)
+            .read_only(true)
+            .busy_timeout(Duration::from_secs(5));
+        let database = options.get_filename().to_path_buf();
+        let mut journal = database.clone().into_os_string();
+        journal.push("-wal");
+        let at_rest = !Path::new(&journal).exists();
+        SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options.immutable(at_rest))
+            .await
+            .with_context(|| format!("impossible de lire la base {}", database.display()))
+    }
+
     pub fn database_path(url: &str) -> anyhow::Result<Option<PathBuf>> {
         let options = SqliteConnectOptions::from_str(url)
             .with_context(|| format!("invalid DATABASE_URL: {url}"))?;

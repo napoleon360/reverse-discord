@@ -488,6 +488,8 @@ pub fn update_frame(
 
 pub const FANOUT_LIMIT: u32 = 24;
 pub const FANOUT_WINDOW: Duration = Duration::from_secs(10);
+const RETELLING_PAUSE_MAX: Duration = Duration::from_secs(60);
+const RETELLINGS: usize = 12;
 
 fn deferred() -> MutexGuard<'static, HashSet<UserId>> {
     static DEFERRED: OnceLock<Mutex<HashSet<UserId>>> = OnceLock::new();
@@ -523,10 +525,24 @@ fn fan_out_later(state: &AppState, user_id: UserId) {
     }
     let state = state.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(FANOUT_WINDOW).await;
+        for pause in retellings() {
+            tokio::time::sleep(pause).await;
+            if let Ok(circle) = circle_of(&state, user_id).await {
+                deferred().remove(&user_id);
+                tell(&state, user_id, Some(circle));
+                return;
+            }
+        }
         deferred().remove(&user_id);
-        fan_out(&state, user_id).await;
+        tracing::warn!("a presence change waits for the next one: the database keeps refusing");
     });
+}
+
+fn retellings() -> impl Iterator<Item = Duration> {
+    std::iter::successors(Some(FANOUT_WINDOW), |pause| {
+        Some((*pause * 2).min(RETELLING_PAUSE_MAX))
+    })
+    .take(RETELLINGS)
 }
 
 struct Circle {
@@ -629,6 +645,13 @@ mod tests {
             emoji: Some("🎮".into()),
             expires_at,
         }
+    }
+
+    #[test]
+    fn a_change_the_database_keeps_refusing_is_tried_less_and_less_often_then_no_more() {
+        let seconds: Vec<u64> = retellings().map(|pause| pause.as_secs()).collect();
+        assert_eq!(seconds[..5], [10, 20, 40, 60, 60]);
+        assert_eq!((seconds.len(), seconds.iter().sum::<u64>()), (12, 610));
     }
 
     #[test]

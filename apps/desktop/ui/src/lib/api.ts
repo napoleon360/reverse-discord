@@ -1,3 +1,4 @@
+import { arriving } from "./linkAge";
 import { DESKTOP } from "./platform";
 import { normalizeServerAddress, sameServer, serverAddressIssue, socketAddress } from "./serverAddress";
 import type { AppMessage } from "./appTypes";
@@ -1112,26 +1113,24 @@ export function absoluteUrl(path: string | null | undefined): string | null {
 
 function historyQuery(cursor: HistoryCursor, limit: number): URLSearchParams {
   const query = new URLSearchParams({ limit: String(limit) });
-  if (cursor.around !== undefined) {
-    query.set("around", idSegment(cursor.around));
-  } else if (cursor.before !== undefined) {
-    query.set("before", idSegment(cursor.before));
-  } else if (cursor.after !== undefined) {
-    query.set("after", idSegment(cursor.after));
+  const side = (["around", "before", "after"] as const).find((name) => cursor[name] !== undefined);
+  if (side !== undefined) {
+    query.set(side, idSegment(cursor[side] ?? ""));
   }
   return query;
 }
 
 export function toApiError(status: number, text: string): ApiError {
+  let parsed: { code?: unknown; message?: unknown; retry_after?: unknown } | null;
   try {
-    const parsed = JSON.parse(text) as { code?: unknown; message?: unknown; retry_after?: unknown };
-    if (typeof parsed.message === "string") {
-      const code = typeof parsed.code === "number" ? parsed.code : null;
-      const wait = typeof parsed.retry_after === "number" ? parsed.retry_after : null;
-      return new ApiError(status, code, parsed.message, wait);
-    }
+    parsed = JSON.parse(text);
   } catch {
-    return new ApiError(status, null, text.trim() || `Erreur HTTP ${status}`);
+    parsed = null;
+  }
+  if (typeof parsed?.message === "string") {
+    const code = typeof parsed.code === "number" ? parsed.code : null;
+    const wait = typeof parsed.retry_after === "number" ? parsed.retry_after : null;
+    return new ApiError(status, code, parsed.message, wait);
   }
   return new ApiError(status, null, text.trim() || `Erreur HTTP ${status}`);
 }
@@ -1309,20 +1308,23 @@ async function closeSession(): Promise<"closed" | "expired" | "unavailable"> {
 }
 
 export const FAREWELL_MS = 5_000;
+export const TIDYING_MS = 2_000;
 
-export function inTime<T, L>(work: Promise<T>, late: L): Promise<T | L> {
+export function inTime<T, L>(work: Promise<T>, late: L, limit = FAREWELL_MS): Promise<T | L> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => resolve(late), FAREWELL_MS);
+    const timer = setTimeout(() => resolve(late), limit);
     work.then(resolve, reject).finally(() => clearTimeout(timer));
   });
 }
 
 let era = 0;
 
-export async function logout(): Promise<boolean> {
-  signedOut = true;
-  const ending = await inTime(endSession(), "unavailable");
+export async function logout(before?: Promise<unknown>): Promise<boolean> {
+  const asked = era;
+  const tidied = before && inTime(before, undefined, TIDYING_MS);
+  const ending = await inTime(tidied?.then(() => (asked === era ? endSession() : "unavailable")) ?? endSession(), "unavailable");
   era += 1;
+  signedOut = true;
   token = null;
   refreshToken = null;
   return ending !== "unavailable";
@@ -1330,6 +1332,7 @@ export async function logout(): Promise<boolean> {
 
 async function endSession(): Promise<"closed" | "expired" | "unavailable"> {
   const asked = era;
+  signedOut = true;
   await refreshing;
   if (asked !== era) {
     return "unavailable";
@@ -1378,7 +1381,18 @@ export function listMessages(
   limit = 50,
 ): Promise<Message[]> {
   const query = historyQuery(cursor, limit);
-  return request<Message[]>("GET", `/channels/${idSegment(channelId)}/messages?${query}`);
+  return arriving(request<Message[]>("GET", `/channels/${idSegment(channelId)}/messages?${query}`));
+}
+
+function post<T extends object>(place: string, content: string, replyTo: Id | null, attachmentIds: Id[], options: SendOptions): Promise<T> {
+  return arriving(
+    request<T>("POST", `${place}/messages`, {
+      content,
+      reply_to: replyTo,
+      attachment_ids: attachmentIds.map(idSegment),
+      ...sendFlags(options),
+    }),
+  );
 }
 
 export function sendMessage(
@@ -1388,12 +1402,7 @@ export function sendMessage(
   attachmentIds: Id[] = [],
   options: SendOptions = {},
 ): Promise<Message> {
-  return request<Message>("POST", `/channels/${idSegment(channelId)}/messages`, {
-    content,
-    reply_to: replyTo,
-    attachment_ids: attachmentIds.map(idSegment),
-    ...sendFlags(options),
-  });
+  return post(`/channels/${idSegment(channelId)}`, content, replyTo, attachmentIds, options);
 }
 
 export function uploadFile(
@@ -1615,7 +1624,7 @@ export function listDmMessages(
   limit = 50,
 ): Promise<DmMessage[]> {
   const query = historyQuery(cursor, limit);
-  return request<DmMessage[]>("GET", `/dms/${idSegment(dmId)}/messages?${query}`);
+  return arriving(request<DmMessage[]>("GET", `/dms/${idSegment(dmId)}/messages?${query}`));
 }
 
 export function sendPoll(target: PollTarget, poll: PollDraft): Promise<Message | DmMessage> {
@@ -1633,16 +1642,11 @@ export function sendDmMessage(
   attachmentIds: Id[] = [],
   options: SendOptions = {},
 ): Promise<DmMessage> {
-  return request<DmMessage>("POST", `/dms/${idSegment(dmId)}/messages`, {
-    content,
-    reply_to: replyTo,
-    attachment_ids: attachmentIds.map(idSegment),
-    ...sendFlags(options),
-  });
+  return post(`/dms/${idSegment(dmId)}`, content, replyTo, attachmentIds, options);
 }
 
 export function listDmPins(dmId: Id): Promise<DmMessage[]> {
-  return request<DmMessage[]>("GET", `/dms/${idSegment(dmId)}/pins`);
+  return arriving(request<DmMessage[]>("GET", `/dms/${idSegment(dmId)}/pins`));
 }
 
 export function reactionPath(channelId: Id, messageId: Id, emoji: string, burst = false): string {
@@ -1664,7 +1668,7 @@ export function removeReaction(
 }
 
 export function listPins(channelId: Id): Promise<Message[]> {
-  return request<Message[]>("GET", `/channels/${idSegment(channelId)}/pins`);
+  return arriving(request<Message[]>("GET", `/channels/${idSegment(channelId)}/pins`));
 }
 
 export function listRoles(guildId: Id): Promise<Role[]> {

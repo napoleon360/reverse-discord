@@ -174,3 +174,40 @@ test("the person is told when the server could not close the session", async () 
   assert.match(store.SIGN_OUT_OWED, /la session y reste ouverte : à votre prochaine connexion, fermez-la/);
   assert.deepEqual(store.owedSignOuts(), []);
 });
+
+test("unsent files that a mute server never lets go hold nobody more than five seconds, and the session is still asked to close", async () => {
+  const mute = new Promise<void>(() => undefined);
+  const { rcordVoice } = globalThis as unknown as { rcordVoice: { abandon?: () => Promise<void> } };
+  const leaveWith = async (abandoned: Promise<void>, answer: Promise<void>): Promise<{ calls: Call[]; leaving: Promise<void>; dropped: () => number }> => {
+    let dropped = 0;
+    rcordVoice.abandon = () => {
+      dropped += 1;
+      return abandoned;
+    };
+    globalThis.fetch = answered;
+    await signedIn();
+    localStorage.setItem("rcord.transfers.v1:1", JSON.stringify([{ id: "900", place: "5", guildId: null }]));
+    const calls = serverWith({ access: answer === mute ? "none" : "t", next: "t2" }, answer);
+    const leaving = store.signOut();
+    await turns();
+    return { calls, leaving, dropped: () => dropped };
+  };
+
+  const held = await leaveWith(mute, mute);
+  assert.deepEqual([held.dropped(), held.calls.length], [1, 0], "the files first");
+  mock.timers.tick(api.TIDYING_MS);
+  await turns();
+  assert.equal(held.calls[0]?.step, "logout");
+  mock.timers.tick(api.FAREWELL_MS - api.TIDYING_MS);
+  await held.leaving;
+  nothingKept();
+  assert.equal(get(store.app).error, store.SIGN_OUT_OWED);
+  assert.equal(localStorage.getItem("rcord.transfers.v1:1"), null);
+
+  const prompt = await leaveWith(Promise.resolve(), Promise.resolve());
+  await prompt.leaving;
+  assert.deepEqual([prompt.dropped(), prompt.calls.map(({ step }) => step)], [1, ["logout"]]);
+  nothingKept();
+  assert.equal(get(store.app).error, null);
+  delete rcordVoice.abandon;
+});

@@ -744,6 +744,13 @@ async fn someone_invisible_and_someone_absent_send_the_same_frames_to_everyone_e
     let absent = server.register("nadia").await;
     let hidden = server.register("oscar").await;
     let guild = server.guild_with(&owner, &[&mate, &absent, &hidden]).await;
+    sqlx::raw_sql(
+        "UPDATE users SET created_at = '2026-01-02 03:04:05';
+         UPDATE guild_members SET joined_at = '2026-01-02 03:04:05';",
+    )
+    .execute(&server.state.db.pool)
+    .await
+    .expect("everyone arrived in the same second");
     for user in [&absent, &hidden] {
         server.befriend(user, &friend).await;
         let (status, body) = server.status(user, json!({ "status": "offline" })).await;

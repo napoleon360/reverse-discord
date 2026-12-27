@@ -156,6 +156,9 @@
     const tab = DESKTOP ? null : window.open("about:blank", "_blank");
     lastRefresh = Date.now();
     const next = await reopened(url, onrefresh, () => absoluteUrl(attachments.find((entry) => entry.id === attachment.id)?.url));
+    if (next === null) {
+      app.update((state) => ({ ...state, error: "Ce fichier n’a pas pu s’ouvrir : il a été supprimé, ou le serveur ne répond pas. Réessayez dans un instant." }));
+    }
     if (tab === null) {
       if (DESKTOP && next !== null) {
         window.open(next, "_blank", "noopener,noreferrer");

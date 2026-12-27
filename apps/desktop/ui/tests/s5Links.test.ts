@@ -90,6 +90,44 @@ test("the files of a thread are dated too, however they arrive", async () => {
   assert.deepEqual(files().map((entry) => linkClosed(entry, FAR)), [false, true, true]);
 });
 
+test("the files of a history, of pins and of the messages one sends are dated too, from the moment they are asked for", async () => {
+  const api = await sharedModule<typeof import("../src/lib/api.ts")>("lib/api");
+  const { searchMessages } = await sharedModule<typeof import("../src/lib/apiExtra.ts")>("lib/apiExtra");
+  let hold = Promise.resolve();
+  globalThis.fetch = (async (address: string, init?: { method?: string }) => {
+    await hold;
+    const message = { id: "30", attachments: [{ id: "1", url: FAR }] };
+    const found = { total: 1, hits: [{ message, channel_name: "general" }] };
+    const answer = init?.method === "POST" ? message : String(address).includes("/search?") ? found : [message, { id: "31" }];
+    return new Response(JSON.stringify(String(address).includes("/api/v1/") ? answer : null), { headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  const ways: Record<string, () => Promise<unknown>> = {
+    history: () => api.listMessages("10"),
+    "private history": () => api.listDmMessages("10"),
+    pins: () => api.listPins("10"),
+    "private pins": () => api.listDmPins("10"),
+    search: async () => (await searchMessages("10", { query: "zip" })).hits[0]?.message,
+    sent: () => api.sendMessage("10", "", null, ["1"]),
+    "sent in private": () => api.sendDmMessage("10", "", null, ["1"]),
+  };
+  api.configure({ hooks: { secret: () => false } });
+  for (const [name, ask] of Object.entries(ways)) {
+    const [first] = [await ask()].flat() as { attachments: object[] }[];
+    const file = first?.attachments[0] ?? {};
+    assert.equal(linkClosed(file, FAR), false, `${name}: just received`);
+    relayDispatch("DM_UPDATE", {});
+    assert.equal(linkClosed(file, FAR), true, `${name}: after a departure`);
+    let release = (): void => undefined;
+    hold = new Promise((resolve) => (release = resolve));
+    const slow = ask();
+    await new Promise((resolve) => setImmediate(resolve));
+    relayDispatch("DM_UPDATE", {});
+    release();
+    const [late] = [await slow].flat() as { attachments: object[] }[];
+    assert.equal(linkClosed(late?.attachments[0] ?? {}, FAR), true, `${name}: signed before a departure, received after it`);
+  }
+});
+
 test("a file, its full size picture and every message received go through that check", () => {
   const files = source("apps/desktop/ui/src/components/MessageAttachments.svelte");
   const body = (name: string): string => files.slice(files.indexOf(`async function ${name}(`)).split("\n  }\n")[0] ?? "";

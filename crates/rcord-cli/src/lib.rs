@@ -708,8 +708,17 @@ async fn administer(
             Ok(())
         }
         AdminCommand::Lookalikes => {
-            let db = Db::connect(&config.database_url).await?;
-            let pairs = users::twin_names(&db.pool).await?;
+            let names = Db::read_only(&config.database_url).await?;
+            let found = async {
+                anyhow::ensure!(
+                    users::can_list_twin_names(&names).await?,
+                    "cette base est trop ancienne pour cette commande : mettez d’abord le serveur à jour, puis relancez-la ; rien n’a été changé"
+                );
+                Ok(users::twin_names(&names).await?)
+            }
+            .await;
+            names.close().await;
+            let pairs = found?;
             for (first, second) in &pairs {
                 let kind = |bearer: &users::NameBearer| {
                     if bearer.robot {
