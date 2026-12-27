@@ -236,6 +236,10 @@ export function unnamedCodec(kind: MediaKind, frame: Uint8Array): FrameCodec {
   return start ? "h264" : "vp8";
 }
 
+export function relayedCodec(kind: MediaKind): FrameCodec {
+  return kind === "voice" || kind === "screen-audio" ? "opus" : "vp8";
+}
+
 export function planFrame(codec: FrameCodec, frame: Uint8Array): FramePlan | null {
   if (codec === "h264") {
     return planH264(frame);

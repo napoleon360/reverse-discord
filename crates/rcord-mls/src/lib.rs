@@ -22,7 +22,7 @@ use openmls::prelude::{MlsGroupJoinConfig, WireFormatPolicy};
 use openmls_rust_crypto::OpenMlsRustCrypto;
 use openmls_traits::OpenMlsProvider as _;
 
-pub use client::{Applied, Founded, SenderKey, Session, Status, Submitted};
+pub use client::{Applied, Founded, Holder, SenderKey, Session, Status, Submitted};
 pub use delivery::{Delivery, Event, Outgoing, Reason, Room, Submission};
 
 pub const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;

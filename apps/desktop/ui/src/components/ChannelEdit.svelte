@@ -16,6 +16,7 @@
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
   import RcordSwitch from "./RcordSwitch.svelte";
+  import { forgetRoom } from "../lib/sealMemory";
   import { SEAL_LIMITS } from "../lib/sealView";
 
   type Props = { channelId: Id; onclose: () => void };
@@ -119,6 +120,9 @@
     const saved = await editChannel(channel.id, patch);
     busy = false;
     if (saved) {
+      if (patch.voice_encrypted === false && $app.user !== null) {
+        forgetRoom($app.user.id, channel.id);
+      }
       onclose();
     }
   }

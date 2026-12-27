@@ -326,6 +326,8 @@ function senders(users: string[], epoch = 1): MlsSenders {
     own: 0,
     leaves: Uint32Array.from(users.keys()),
     users,
+    signers: new Uint8Array(users.length * 32).fill(epoch),
+    authenticator: new Uint8Array(32).fill(epoch),
     take_keys: () => new Uint8Array(users.length * 16).fill(epoch),
     free: () => undefined,
   };
@@ -371,7 +373,7 @@ test("every sender and receiver is attached once, and one without an owner is co
   assert.deepEqual(assigned.map((order) => order.user), [null, "43", "44"]);
   const code = readFileSync(new URL("../src/lib/webrtc.ts", import.meta.url), "utf8");
   assert.equal(code.match(/new RTCPeerConnection\(/g)?.length, 2, "a third connection would need its own protection");
-  assert.match(code, /relay: options\.cipher === null \? options\.relay : null/);
+  assert.match(code, /relay: options\.relay\?\.sealed === \(options\.cipher !== null\) \? options\.relay : null/);
 });
 
 class FakeLink {
@@ -886,10 +888,10 @@ test("a channel edited while somebody else encrypts it is not put back to clear"
 test("a call announced as encrypted never opens in the clear, and the kit stays out of the startup bundle", () => {
   assert.equal(canSealMedia(), false, "a runtime without encoded transforms does not claim it can encrypt");
   const session = readFileSync(new URL("../src/lib/voiceSession.ts", import.meta.url), "utf8");
-  const refusal = session.indexOf("if (boarding.sealed && !server.encrypted)");
+  const refusal = session.indexOf("if ((boarding.sealed || remembered(server.channel_id)) && !server.encrypted)");
   assert.ok(refusal > 0 && refusal < session.indexOf("media.joinVoice({"));
   assert.match(session, /if \(server\.encrypted\) \{\s*const \[\{ openCipher \}\] = await Promise\.all\(\[import\("\.\/voiceSeal"\), import\("\.\/voiceMls"\)\]\);/);
   const store = readFileSync(new URL("../src/lib/store.ts", import.meta.url), "utf8");
   assert.doesNotMatch(store, /voiceSeal|mediaCipher|frameCrypto|sealView/);
-  assert.match(store, /relayFor\(server\.encrypted \? null : relayCode, server\.channel_id, server\.encrypted\)/);
+  assert.match(store, /relayFor\(relayCode, server\.channel_id, server\.encrypted\)/);
 });

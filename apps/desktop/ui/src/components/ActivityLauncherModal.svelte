@@ -104,7 +104,7 @@
     joining = null;
     if (joined && $app.voice.channelId === channelId) {
       activityLauncher.set({ channelId, guildId: place.guildId, title: name, voice: true });
-    } else {
+    } else if (joined !== null) {
       failure = "Connexion au salon vocal impossible : vérifiez vos droits et votre micro, puis réessayez.";
     }
   }

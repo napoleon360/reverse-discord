@@ -1,4 +1,4 @@
-use crate::common::connect_async;
+use crate::common::{connect_async, GatewaySocket};
 use crate::e2e_j62a_voice_mls::{
     connect_as, expected, id_of, next_frame, rejection, settle, spawn_server, spawn_server_with,
     Account, Guild, Peer, TestServer,
@@ -26,7 +26,7 @@ const VIEW_CONNECT_SPEAK: u64 = 1 | 1 << 3 | 1 << 4;
 const NEEDS_ENCRYPTION: u64 = 40_162;
 const GROUP_IS_FULL: u64 = 40_163;
 const MEDIA_TIMEOUT: Duration = Duration::from_secs(20);
-const CLEAR_OPUS: [u8; 9] = [0xF8, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF];
+pub(crate) const CLEAR_OPUS: [u8; 9] = [0xF8, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF];
 
 async fn spawn_sfu() -> SocketAddr {
     let media = UdpSocket::bind("127.0.0.1:0").await.expect("media socket");
@@ -155,12 +155,17 @@ fn seats(guild: &Guild, channel: Snowflake, encrypts: bool) -> Value {
 }
 
 impl TestServer {
-    async fn patch(&self, path: &str, account: &Account, body: Value) -> (StatusCode, Value) {
+    pub(crate) async fn patch(
+        &self,
+        path: &str,
+        account: &Account,
+        body: Value,
+    ) -> (StatusCode, Value) {
         self.call(Method::PATCH, path, Some(&account.token), Some(body))
             .await
     }
 
-    async fn encrypt(&self, owner: &Account, channel: Snowflake, on: bool) {
+    pub(crate) async fn encrypt(&self, owner: &Account, channel: Snowflake, on: bool) {
         let (status, changed) = self
             .patch(
                 &format!("/channels/{channel}"),
@@ -180,7 +185,12 @@ impl TestServer {
         id_of(&created["id"])
     }
 
-    async fn enter(&self, account: &Account, guild: &Guild, channel: Snowflake) -> Value {
+    pub(crate) async fn enter(
+        &self,
+        account: &Account,
+        guild: &Guild,
+        channel: Snowflake,
+    ) -> Value {
         let (status, joined) = self
             .post("/voice/join", account, seats(guild, channel, true))
             .await;
@@ -474,41 +484,6 @@ async fn a_private_call_follows_the_choice_of_its_conversation() {
             .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
     }
-    server.cleanup().await;
-}
-
-#[tokio::test]
-async fn the_websocket_relay_carries_nothing_of_an_encrypted_call() {
-    let server = spawn_server("relais").await;
-    let alice = server.register("alice_relais62b").await;
-    let guild = server.guild(&alice, &[]).await;
-    server.encrypt(&alice, guild.lobby, true).await;
-    let _socket = connect_as(&server, &alice).await;
-    server.enter(&alice, &guild, guild.lobby).await;
-    let address = format!(
-        "{}/api/v1/voice/relay",
-        server.http.replacen("http", "ws", 1)
-    );
-    let (mut relay, _) = connect_async(&address).await.expect("relay upgrade");
-    let hello = json!({ "op": "hello", "token": alice.token }).to_string();
-    relay
-        .send(Message::Text(hello.into()))
-        .await
-        .expect("hello");
-    let mut told = Vec::new();
-    while let Ok(Some(Ok(message))) = tokio::time::timeout(MEDIA_TIMEOUT, relay.next()).await {
-        if let Message::Text(text) = message {
-            told.push(text.to_string());
-        }
-    }
-    assert!(
-        told.iter().any(|text| text.contains("encrypted call")),
-        "{told:?}"
-    );
-    assert!(
-        told.iter().all(|text| !text.contains("\"ready\"")),
-        "{told:?}"
-    );
     server.cleanup().await;
 }
 
@@ -886,6 +861,90 @@ async fn a_choice_changed_while_everybody_comes_back_from_a_restart_never_splits
     first.cleanup().await;
 }
 
+pub(crate) struct Robot {
+    pub(crate) id: Snowflake,
+    media: GatewaySocket,
+    _gateway: GatewaySocket,
+}
+
+impl Robot {
+    pub(crate) async fn seated(server: &TestServer, guild: &Guild, owner: &Account) -> Self {
+        let (status, created) = server
+            .post(
+                "/applications",
+                owner,
+                json!({ "name": "Robot J62b", "description": "Robot de test" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        let token = created["token"].as_str().expect("bot token").to_string();
+        let application = id_of(&created["application"]["id"]);
+        let robot = id_of(&created["application"]["bot"]["id"]);
+        let (status, installed) = server
+            .post(
+                &format!("/applications/{application}/install"),
+                owner,
+                json!({ "guild_id": guild.id.to_string(), "permissions": VIEW_CONNECT_SPEAK }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{installed}");
+        let mut gateway = connect_as(
+            server,
+            &Account {
+                token: format!("Bot {token}"),
+                id: robot,
+            },
+        )
+        .await;
+        let seat = json!({
+            "op": OP_VOICE_STATE,
+            "d": {
+                "guild_id": guild.id.to_string(),
+                "channel_id": guild.lobby.to_string(),
+                "self_mute": false,
+                "self_deaf": false,
+            },
+        });
+        gateway
+            .send(Message::Text(seat.to_string().into()))
+            .await
+            .expect("a seat");
+        let update = loop {
+            let frame = next_frame(&mut gateway, MEDIA_TIMEOUT)
+                .await
+                .expect("a voice server");
+            if frame["t"] == "VOICE_SERVER_UPDATE" {
+                break frame["d"].clone();
+            }
+        };
+        assert_eq!(update["encrypted"], true, "the robot is told: {update}");
+        let seat = server.state.voice.get(robot).expect("a seat");
+        assert!(seat.bot && seat.encrypted);
+        let address = format!("{}/api/v1/voice/bot", server.http.replacen("http", "ws", 1));
+        let (mut media, _) = connect_async(&address).await.expect("bot voice upgrade");
+        let hello =
+            json!({ "op": "hello", "token": format!("Bot {token}"), "ticket": update["ticket"] });
+        media
+            .send(Message::Text(hello.to_string().into()))
+            .await
+            .expect("hello");
+        let ready = next_frame(&mut media, MEDIA_TIMEOUT).await.expect("ready");
+        assert_eq!(ready["op"], "ready", "{ready}");
+        Self {
+            id: robot,
+            media,
+            _gateway: gateway,
+        }
+    }
+
+    pub(crate) async fn speak(&mut self) {
+        self.media
+            .send(Message::Binary(CLEAR_OPUS.to_vec().into()))
+            .await
+            .expect("a frame of the robot");
+    }
+}
+
 #[tokio::test]
 async fn a_robot_in_an_encrypted_call_is_never_heard_and_the_others_keep_encrypting() {
     let Scene {
@@ -897,67 +956,7 @@ async fn a_robot_in_an_encrypted_call_is_never_heard_and_the_others_keep_encrypt
         mut phones,
     } = three_in_an_encrypted_call("robot62b").await;
     let alice = accounts[0].clone();
-    let (status, created) = server
-        .post(
-            "/applications",
-            &alice,
-            json!({ "name": "Robot J62b", "description": "Robot de test" }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{created}");
-    let token = created["token"].as_str().expect("bot token").to_string();
-    let application = id_of(&created["application"]["id"]);
-    let robot = id_of(&created["application"]["bot"]["id"]);
-    let (status, installed) = server
-        .post(
-            &format!("/applications/{application}/install"),
-            &alice,
-            json!({ "guild_id": guild.id.to_string(), "permissions": VIEW_CONNECT_SPEAK }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{installed}");
-    let mut gateway = connect_as(
-        &server,
-        &Account {
-            token: format!("Bot {token}"),
-            id: robot,
-        },
-    )
-    .await;
-    let seat = json!({
-        "op": OP_VOICE_STATE,
-        "d": {
-            "guild_id": guild.id.to_string(),
-            "channel_id": guild.lobby.to_string(),
-            "self_mute": false,
-            "self_deaf": false,
-        },
-    });
-    gateway
-        .send(Message::Text(seat.to_string().into()))
-        .await
-        .expect("a seat");
-    let update = loop {
-        let frame = next_frame(&mut gateway, MEDIA_TIMEOUT)
-            .await
-            .expect("a voice server");
-        if frame["t"] == "VOICE_SERVER_UPDATE" {
-            break frame["d"].clone();
-        }
-    };
-    assert_eq!(update["encrypted"], true, "the robot is told: {update}");
-    let seat = server.state.voice.get(robot).expect("a seat");
-    assert!(seat.bot && seat.encrypted);
-    let address = format!("{}/api/v1/voice/bot", server.http.replacen("http", "ws", 1));
-    let (mut media, _) = connect_async(&address).await.expect("bot voice upgrade");
-    let hello =
-        json!({ "op": "hello", "token": format!("Bot {token}"), "ticket": update["ticket"] });
-    media
-        .send(Message::Text(hello.to_string().into()))
-        .await
-        .expect("hello");
-    let ready = next_frame(&mut media, MEDIA_TIMEOUT).await.expect("ready");
-    assert_eq!(ready["op"], "ready", "{ready}");
+    let mut robot = Robot::seated(&server, &guild, &alice).await;
     let everyone = expected(&accounts.iter().collect::<Vec<_>>());
     let mut all: Vec<&mut Peer> = peers.iter_mut().collect();
     settle(&server, guild.lobby, &mut all, &everyone).await;
@@ -973,14 +972,11 @@ async fn a_robot_in_an_encrypted_call_is_never_heard_and_the_others_keep_encrypt
         Some(b"entre nous".as_slice())
     );
     for _ in 0..10 {
-        media
-            .send(Message::Binary(CLEAR_OPUS.to_vec().into()))
-            .await
-            .expect("a frame of the robot");
+        robot.speak().await;
         speak(&mut line, 0, &words).await;
     }
     for phone in &line {
-        assert_eq!(phone.client.frames_from(robot), 0);
+        assert_eq!(phone.client.frames_from(robot.id), 0);
     }
     assert_eq!(dropped_from(control, alice.id).await, 0);
     server.cleanup().await;

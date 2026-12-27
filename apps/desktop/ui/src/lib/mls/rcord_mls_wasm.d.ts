@@ -15,6 +15,8 @@ export class Senders {
   readonly own: number;
   readonly leaves: Uint32Array;
   readonly users: string[];
+  readonly signers: Uint8Array;
+  readonly authenticator: Uint8Array;
   take_keys(): Uint8Array;
 }
 

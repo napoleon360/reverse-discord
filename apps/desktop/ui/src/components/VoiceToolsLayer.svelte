@@ -14,6 +14,7 @@
   import { pushToast } from "../lib/toasts";
   import { rawDump, sampleLinks } from "../lib/voiceDiagnostics";
   import { sessionCode, sessionDigest } from "../lib/voiceStats";
+  import CallProof from "./CallProof.svelte";
   import Icon from "./Icon.svelte";
 
   type Props = { view: VoiceToolsView; onclose: () => void };
@@ -58,6 +59,9 @@
   let timer: ReturnType<typeof setInterval> | null = null;
 
   const target = $derived(view.kind === "debug" ? null : view.userId);
+  const sealedTogether = $derived(
+    target !== null && $app.voice.encrypted === true && $app.voice.connected && $app.voiceStates[target]?.channelId === $app.voice.channelId,
+  );
   const targetName = $derived(target === null ? "" : nameOf(target));
   const title = $derived(
     view.kind === "debug"
@@ -349,6 +353,9 @@
         {#if checking}
           <p class="ui-hint">Lecture des empreintes…</p>
         {:else}
+          {#if sealedTogether}
+            <CallProof />
+          {:else}
           <section class="block">
             <h3>Appel vocal en pair à pair</h3>
             {#if voiceCode !== null && voicePrints !== null}
@@ -360,6 +367,7 @@
               </p>
             {/if}
           </section>
+          {/if}
           <section class="block">
             <h3>Conversation secrète</h3>
             {#if secretCode !== null}

@@ -77,6 +77,8 @@ pub struct Senders {
     leaves: Vec<u32>,
     users: Vec<String>,
     keys: Vec<u8>,
+    signers: Vec<u8>,
+    authenticator: Vec<u8>,
 }
 
 #[wasm_bindgen]
@@ -99,6 +101,16 @@ impl Senders {
     #[wasm_bindgen(getter)]
     pub fn users(&self) -> Vec<String> {
         self.users.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn signers(&self) -> Vec<u8> {
+        self.signers.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn authenticator(&self) -> Vec<u8> {
+        self.authenticator.clone()
     }
 
     pub fn take_keys(&mut self) -> Vec<u8> {
@@ -174,9 +186,18 @@ impl VoiceMls {
 
     pub fn senders(&self) -> Option<Senders> {
         let listed = self.session.sender_keys()?;
+        let holders = self.session.holders()?;
         Some(Senders {
             epoch: self.session.epoch()?,
             own: self.session.own_leaf()?,
+            signers: listed
+                .iter()
+                .map(|sender| holders.iter().find(|holder| holder.leaf == sender.leaf))
+                .collect::<Option<Vec<_>>>()?
+                .into_iter()
+                .flat_map(|holder| holder.signature_key.clone())
+                .collect(),
+            authenticator: self.session.authenticator()?,
             leaves: listed.iter().map(|sender| sender.leaf).collect(),
             users: listed
                 .iter()

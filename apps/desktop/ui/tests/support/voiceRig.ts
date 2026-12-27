@@ -24,6 +24,9 @@ const DOUBLES: [string, string, string][] = [
   ["./webrtc", "/store.ts", MEDIA],
   ["./relay/session", "/store.ts", script("export class RelaySession { wake() {} close() {} }")],
   ["./voiceAddons", "/voiceSession.ts", script("export const attachVoice = () => undefined;")],
+  ["./unsealedGate", "/voiceSession.ts", script("export const askUnsealed = (id) => globalThis.rcordVoice.ask(id);")],
+  ["./voiceSeal", "/voiceSession.ts", script("export const openCipher = async (id, onBroken) => ({ broken: onBroken, close() {} });")],
+  ["./voiceMls", "/voiceSession.ts", script("export const startMls = () => undefined, stopMls = () => undefined;")],
   ["./audio/soundLoader", "/store.ts", script("export const playSound = (id) => globalThis.rcordVoice.sounds.push(id) > 0; export const installAudioUnlock = () => undefined, previewSound = async () => true, setCalmSounds = () => undefined, startLoop = () => undefined, stopLoop = () => undefined;")],
   ["./voiceAddons", "/lateActions.ts", script('export const releaseShare = () => globalThis.rcordVoice.reach("agreement");')],
   ["./streamPreview", "/lateActions.ts", script("export const startPreviewPublisher = () => () => undefined;")],
@@ -34,6 +37,7 @@ export const published: Published[] = [];
 export const captures: Capture[] = [];
 export const requests: Request[] = [];
 export const sounds: string[] = [];
+export const asked: string[] = [];
 
 const held = new Map<Step, { reached: () => void; release: Promise<void> }>();
 
@@ -95,7 +99,7 @@ let place = "";
 let seat: string | null = null;
 let wayBack: string | null = null;
 
-export const server: { relays: boolean; spawns: string | null; closes: string | null; interrupts: Promise<void> | null } = { relays: false, spawns: null, closes: null, interrupts: null };
+export const server: { relays: boolean; spawns: string | null; closes: string | null; interrupts: Promise<void> | null; encrypts: boolean; agrees: boolean } = { relays: false, spawns: null, closes: null, interrupts: null, encrypts: false, agrees: false };
 
 const media = {
   joinVoice: async (options: { onSfuFailure: Connection["fail"]; onLinkStatus: (status: string) => void }): Promise<Connection> => {
@@ -225,7 +229,7 @@ async function answer(method: string, path: string, body: Record<string, unknown
     await reach("seat");
     dispatch("VOICE_STATE_UPDATE", { user_id: "1", guild_id: guild, dm_id: direct, channel_id: place });
     await reach("answer");
-    return { guild_id: guild, channel_id: place, mode: "sfu", token: "t", endpoint: null, ssrc: 1, participants: [], ice_servers: [] };
+    return { guild_id: guild, channel_id: place, mode: "sfu", token: "t", endpoint: null, ssrc: 1, participants: [], ice_servers: [], encrypted: server.encrypts };
   }
   if (path.endsWith("/voice/leave")) {
     decide(null);
@@ -253,7 +257,11 @@ export async function openVoiceRig(): Promise<{
   shared: typeof import("../../src/lib/sharedActions.ts");
   session: typeof import("../../src/lib/voiceSession.ts");
 }> {
-  Object.assign(globalThis, { rcordVoice: { media, native, reach, sounds } });
+  const ask = async (channelId: string): Promise<boolean> => {
+    asked.push(channelId);
+    return server.agrees;
+  };
+  Object.assign(globalThis, { rcordVoice: { media, native, reach, sounds, ask } });
   registerHooks({
     resolve(specifier, context, next) {
       const double = DOUBLES.find(([wanted, parent]) => specifier === wanted && context.parentURL?.endsWith(parent) === true);

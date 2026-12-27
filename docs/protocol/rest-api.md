@@ -2031,4 +2031,4 @@ Migration `0072_j62b_encrypted_calls.sql` : `channels.voice_encrypted` et `dm_ch
 - `PATCH /dms/{id}` accepte `{ "call_encrypted": true | false }`, seul dans le corps : tout destinataire d’une conversation à deux ou d’un groupe le peut (même limite que les changements d’un groupe) ; 400 pour les messages enregistrés et une conversation secrète, 403 `40161` tant que la demande attend. `DmChannel.call_encrypted` est omis à faux.
 - Le choix vaut pour le prochain appel : la première personne qui entre fixe l’état, qui tient jusqu’à ce que le salon se vide.
 - `POST /voice/join` vers un appel chiffré : 400 `40162` sans `encrypts_media: true`, 400 `40163` au-delà de 64 personnes. Un déplacement par un modérateur suit les mêmes refus, et la personne reste où elle est.
-- Dans un appel chiffré, `GET /api/v1/voice/relay` ne transporte rien.
+- Dans un appel chiffré, `GET /api/v1/voice/relay` ne transporte que des trames chiffrées par les clients (J62c) ; une trame sans marqueur est jetée.

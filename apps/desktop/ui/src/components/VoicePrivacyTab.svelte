@@ -5,6 +5,7 @@
   import type { LinkSample } from "../lib/voiceDiagnostics";
   import { sessionCode, sessionDigest, transportName } from "../lib/voiceStats";
   import type { EncryptionStatus } from "../lib/voiceStats";
+  import CallProof from "./CallProof.svelte";
   import Icon from "./Icon.svelte";
 
   type Props = { samples: LinkSample[]; encryption: EncryptionStatus; onvoicesettings: () => void };
@@ -26,8 +27,8 @@
 
   const SEALED_HELP = {
     SFU: "Votre son et votre image sont chiffrés sur cet appareil. Le serveur vocal (SFU) les relaie aux participants sans pouvoir les lire.",
-    P2P: "Votre son est chiffré sur cet appareil et part directement vers chaque participant ; le serveur ne fait que la signalisation.",
-    Relais: "Le relais WebSocket du serveur ne transporte rien d'un appel chiffré.",
+    P2P: "Votre son est chiffré sur cet appareil et part directement vers chaque participant ; la caméra et l'écran passent, chiffrés eux aussi, par le relais du serveur.",
+    Relais: "Votre son et votre image sont chiffrés sur cet appareil. Le relais WebSocket du serveur les retransmet aux participants sans pouvoir les lire.",
   } as const;
 
   let { samples, encryption, onvoicesettings }: Props = $props();
@@ -114,6 +115,22 @@
   <p class="help">{encryption.detail}</p>
 </section>
 
+{#if $app.voice.encrypted === true}
+  <CallProof />
+  <section class="block" aria-labelledby="privacy-seen-title" data-testid="privacy-seen">
+    <h3 id="privacy-seen-title">Ce que le serveur voit encore</h3>
+    <ul class="seen">
+      <li>Qui est dans l'appel, qui parle, qui partage, quand et combien de temps, mais pas ce qui est dit ou montré.</li>
+      <li>La table de sons et les sons d'entrée : chaque appareil les joue sur demande du serveur.</li>
+      <li>Le tableau blanc, les jeux et les activités : leur contenu passe par le serveur.</li>
+      <li>Le visionnage commun : le serveur connaît la vidéo, et le site qui l'héberge voit chaque appareil.</li>
+    </ul>
+    <p class="help">
+      Coupés dans un appel chiffré : les robots, musique comprise, qui n'entendent rien et ne sont pas entendus, et l'aperçu
+      miniature d'un écran partagé.
+    </p>
+  </section>
+{:else}
 <section class="block" aria-labelledby="privacy-prints-title" data-rcord-protected="voice-code">
   <h3 id="privacy-prints-title">Empreintes de vérification</h3>
   {#if prints.length === 0}
@@ -150,6 +167,7 @@
     </p>
   {/if}
 </section>
+{/if}
 
 <section class="block" aria-labelledby="privacy-replay-title">
   <h3 id="privacy-replay-title">Replay vocal et clips</h3>
@@ -174,6 +192,16 @@
 </button>
 
 <style>
+  .seen {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding-left: 16px;
+    color: var(--rcord-text-muted);
+    font-size: var(--rcord-font-size-xs);
+    line-height: 1.45;
+  }
   .block {
     display: flex;
     flex-direction: column;

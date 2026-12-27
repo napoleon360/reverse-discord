@@ -59,6 +59,7 @@ mod e2e_j61a_relay_departures;
 mod e2e_j61b_clips;
 mod e2e_j62a_voice_mls;
 mod e2e_j62b_voice_frames;
+mod e2e_j62c_voice_e2ee_complete;
 mod e2e_j63a_ignore_requests;
 mod e2e_messaging;
 mod e2e_moderation_admin;

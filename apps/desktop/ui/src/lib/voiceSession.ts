@@ -6,6 +6,7 @@ import { callSealed } from "./callSeal";
 import type { MediaCipher } from "./mediaCipher";
 import { STREAM, grants } from "./permissions";
 import type { RelaySession } from "./relay/session";
+import { forgetRoom, knownSealed, noteEntered } from "./sealMemory";
 import { canSealMedia } from "./sealSupport";
 import type { ShareSurface } from "./shareAudio";
 import { ShareFailureRoute } from "./shareFailures";
@@ -64,6 +65,8 @@ let qualityTimer: ReturnType<typeof setInterval> | null = null;
 
 let sealedRoom: Id | null = null;
 
+let accepted: Id | null = null;
+
 let voiceRecoveries = 0;
 
 const streamHolds = new Map<string, { since: number; limit: number; timer: ReturnType<typeof setTimeout> }>();
@@ -81,12 +84,34 @@ const MOVED_JOIN_MS = 10_000;
 const UNSEALED =
   "L'appel que vous alliez rejoindre était annoncé chiffré, et le serveur ne le chiffre plus : rien n'a été envoyé. Vérifiez le réglage affiché avant de le rejoindre de nouveau";
 
-export function sealExpected(channelId: Id): boolean {
-  return sealedRoom === channelId || callSealed(get(app), channelId);
+function remembered(channelId: Id): boolean {
+  const userId = get(app).user?.id;
+  return userId !== undefined && accepted !== channelId && knownSealed(userId, channelId);
+}
+
+export function sealExpected(channelId: Id, restoring: boolean): boolean {
+  if (restoring) {
+    accepted = null;
+  }
+  return sealedRoom === channelId || callSealed(get(app), channelId) || remembered(channelId);
+}
+
+export async function mayEnter(channelId: Id): Promise<boolean> {
+  accepted = null;
+  if (callSealed(get(app), channelId) || !remembered(channelId)) {
+    return true;
+  }
+  const { askUnsealed } = await import("./unsealedGate");
+  if (!(await askUnsealed(channelId))) {
+    return false;
+  }
+  accepted = channelId;
+  return true;
 }
 
 export function forgetSeal(): void {
   sealedRoom = null;
+  accepted = null;
 }
 
 export function stopQualityPolling(): void {
@@ -183,12 +208,12 @@ function setTransport(epoch: number, report: TransportReport): void {
   }
 }
 
-function recoverVoice(epoch: number, failure: unknown): void {
+function recoverVoice(epoch: number, failure: unknown, linked = true): void {
   const target = voiceTarget;
   if (epoch !== voiceEpoch || target === null || seatChanged(target.channelId)) {
     return;
   }
-  if (voiceConnection !== null && rtc !== null && rtc.fallBackToRelay(voiceConnection)) {
+  if (linked && voiceConnection !== null && rtc !== null && rtc.fallBackToRelay(voiceConnection)) {
     voiceRecoveries = 0;
     return;
   }
@@ -250,7 +275,7 @@ export async function openSeat(boarding: Boarding): Promise<void> {
   const { media, server, epoch, relay, from, guildId, channelId } = boarding;
   let { flags } = boarding;
   const restoring = flags.restoring === true;
-  if (boarding.sealed && !server.encrypted) {
+  if ((boarding.sealed || remembered(server.channel_id)) && !server.encrypted) {
     void api.leaveVoice().catch(() => undefined);
     if (!restoring) {
       resetVoice();
@@ -267,6 +292,13 @@ export async function openSeat(boarding: Boarding): Promise<void> {
       return;
     }
   }
+  const seated = get(app).user?.id;
+  if (seated !== undefined && server.encrypted) {
+    noteEntered(seated, server.channel_id);
+  } else if (seated !== undefined && accepted !== null) {
+    forgetRoom(seated, accepted);
+  }
+  accepted = null;
   sealedRoom = server.encrypted ? server.channel_id : null;
   app.update((state) => {
     const voiceStates = { ...state.voiceStates };
@@ -299,7 +331,7 @@ export async function openSeat(boarding: Boarding): Promise<void> {
   try {
     if (server.encrypted) {
       const [{ openCipher }] = await Promise.all([import("./voiceSeal"), import("./voiceMls")]);
-      cipher = await openCipher(user?.id ?? "0", (failure) => recoverVoice(epoch, failure));
+      cipher = await openCipher(user?.id ?? "0", (failure) => recoverVoice(epoch, failure, false));
       if (epoch !== voiceEpoch) {
         cipher.close();
         return;

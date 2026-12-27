@@ -7,6 +7,8 @@ import type { RelayDemand, RelayFrame } from "./protocol";
 import { SCREEN_AUDIO_CHANNELS, SCREEN_OPUS_ENCODER_CONFIG, detectRelaySupport, knownRelaySupport } from "./support";
 import { RelayVideoReceiver, RelayVideoSender } from "./video";
 import type { FlowStats } from "./video";
+import { RelayVeil } from "./veil";
+import type { RelayCipher, RelayOutlet } from "./veil";
 
 const HEARD_WINDOW_MS = 2_500;
 
@@ -16,6 +18,8 @@ type Viewing = { userId: Id; source: VideoSource; receiver: RelayVideoReceiver }
 
 export class RelaySession {
   private readonly link: RelayLink;
+  private readonly veil: RelayVeil | null;
+  private readonly outlet: RelayOutlet;
   private readonly capture: RelayCapture;
   private readonly screenCapture: RelayCapture;
   private readonly playback = new RelayPlayback();
@@ -28,7 +32,7 @@ export class RelaySession {
   private relayed = new Set<Id>();
   private demand: RelayDemand = NO_DEMAND;
   private owner: object | null = null;
-  private announced = true;
+  private announced: boolean;
   private usable = false;
   private videoCapable: boolean;
   private closed = false;
@@ -36,7 +40,8 @@ export class RelaySession {
   private prober: (() => Promise<boolean>) | null = null;
   private probing = false;
 
-  constructor(url: string, token: () => string) {
+  constructor(url: string, token: () => string, sealed = false, direct = true) {
+    this.announced = direct;
     this.videoCapable = knownRelaySupport()?.video ?? false;
     this.link = new RelayLink(url, token, {
       onReady: () => this.resumed(),
@@ -45,12 +50,14 @@ export class RelaySession {
       onDemand: (demand) => this.demanded(demand),
       onFrame: (frame) => this.received(frame),
     });
+    this.veil = sealed ? new RelayVeil(this.link) : null;
+    this.outlet = this.veil ?? this.link;
     this.capture = new RelayCapture((timestampUs, payload) => {
-      this.link.sendMedia(KIND_AUDIO, false, timestampUs, payload);
+      this.outlet.sendMedia(KIND_AUDIO, false, timestampUs, payload);
     });
     this.screenCapture = new RelayCapture(
       (timestampUs, payload) => {
-        this.link.sendMedia(KIND_SCREEN_AUDIO, false, timestampUs, payload);
+        this.outlet.sendMedia(KIND_SCREEN_AUDIO, false, timestampUs, payload);
       },
       { channels: SCREEN_AUDIO_CHANNELS, config: SCREEN_OPUS_ENCODER_CONFIG },
     );
@@ -69,6 +76,14 @@ export class RelaySession {
 
   get ready(): boolean {
     return this.link.ready;
+  }
+
+  get sealed(): boolean {
+    return this.veil !== null;
+  }
+
+  cover(cipher: RelayCipher): void {
+    this.veil?.cover(cipher);
   }
 
   get video(): boolean {
@@ -220,7 +235,7 @@ export class RelaySession {
       existing.replaceTrack(track);
       return true;
     }
-    const sender = new RelayVideoSender(source, track, this.link);
+    const sender = new RelayVideoSender(source, track, this.outlet);
     this.senders.set(source, sender);
     sender.setDemand(this.demand[source], false);
     return true;
@@ -284,6 +299,7 @@ export class RelaySession {
     this.owner = null;
     this.stopProbing();
     this.listeners.clear();
+    this.veil?.close();
     this.link.close();
     this.capture.close();
     this.screenCapture.close();
@@ -371,6 +387,7 @@ export class RelaySession {
     this.members = new Set(present);
     this.relayed = new Set(relayOnly);
     this.playback.retain(this.members);
+    this.veil?.retain(this.members);
     for (const userId of this.heard.keys()) {
       if (!this.members.has(userId)) {
         this.heard.delete(userId);
@@ -385,6 +402,30 @@ export class RelaySession {
   }
 
   private received(frame: RelayFrame): void {
+    if (this.veil === null) {
+      this.play(frame);
+    } else if (this.expected(frame)) {
+      this.veil.receive(
+        frame,
+        (opened) => this.play(opened),
+        (sender, kind) => this.missed(sender, kind),
+      );
+    }
+  }
+
+  private expected(frame: RelayFrame): boolean {
+    const source = frame.kind === KIND_SCREEN_AUDIO ? "screen" : sourceOf(frame.kind);
+    return source === null || this.viewings.has(streamKey(frame.sender, source));
+  }
+
+  private missed(sender: Id, kind: number): void {
+    const source = sourceOf(kind);
+    if (source !== null) {
+      this.viewings.get(streamKey(sender, source))?.receiver.miss();
+    }
+  }
+
+  private play(frame: RelayFrame): void {
     if (frame.kind === KIND_SCREEN_AUDIO) {
       if (this.viewings.has(streamKey(frame.sender, "screen"))) {
         this.screenPlayback.push(frame.sender, frame.timestampUs, frame.payload);

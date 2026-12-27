@@ -62,6 +62,13 @@ pub struct SenderKey {
     pub key: Vec<u8>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Holder {
+    pub leaf: u32,
+    pub user: u64,
+    pub signature_key: Vec<u8>,
+}
+
 struct Batch {
     epoch: u64,
     messages: Vec<Vec<u8>>,
@@ -195,6 +202,20 @@ impl Session {
         self.group
             .as_ref()
             .map(|group| group.own_leaf_index().u32())
+    }
+
+    pub fn holders(&self) -> Option<Vec<Holder>> {
+        self.group
+            .as_ref()?
+            .members()
+            .map(|member| {
+                Some(Holder {
+                    leaf: member.index.u32(),
+                    user: user_of(&member.credential)?,
+                    signature_key: member.signature_key,
+                })
+            })
+            .collect()
     }
 
     pub fn sender_keys(&self) -> Option<Vec<SenderKey>> {

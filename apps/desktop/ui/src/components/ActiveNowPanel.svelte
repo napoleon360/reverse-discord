@@ -67,7 +67,7 @@
     selectVoiceChannel(channelId);
     const joined = await connectVoice();
     joining = null;
-    if (!joined) {
+    if (joined === false) {
       failure = "Impossible de rejoindre ce salon vocal.";
     }
   }

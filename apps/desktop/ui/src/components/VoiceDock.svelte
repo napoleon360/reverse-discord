@@ -7,7 +7,7 @@
   import { activityLauncher, channelActivities } from "../lib/activityState";
   import { openWatch, watchEvent, watchPanelOpen } from "../lib/watchTogether";
   import { DESKTOP } from "../lib/platform";
-  import { PEER_VIDEO_BLOCKER } from "../lib/sealView";
+  import { verifyWanted } from "../lib/sealView";
   import { app, dmTitle, toggleDeafen, toggleMute, voiceInput } from "../lib/store";
   import { endCamera, endScreenShare, startCamera } from "../lib/voiceSession";
   import { disconnectVoice } from "../lib/sharedActions";
@@ -43,6 +43,7 @@
   let { onvoicesettings, roster = false, compact = false }: Props = $props();
 
   let active = $state<PopoverState>("none");
+  let proofTurn = $state(0);
   let soundsOpen = $state(false);
   let cameraOpen = $state(false);
   let switching = $state(false);
@@ -108,9 +109,7 @@
     !allowed
       ? "Vous n'avez pas la permission de diffuser de la vidéo dans ce salon."
       : !videoReady
-        ? $app.voice.encrypted && $app.voice.mode === "p2p"
-          ? PEER_VIDEO_BLOCKER
-          : "La vidéo n'est pas disponible sur cette connexion pour l'instant."
+        ? "La vidéo n'est pas disponible sur cette connexion pour l'instant."
         : null,
   );
   const connectionLabel = $derived(
@@ -181,8 +180,19 @@
   }
 
   function toggle(kind: OpenPopover): void {
+    proofTurn = 0;
     active = nextPopover(active, kind);
   }
+
+  $effect(() => {
+    if ($verifyWanted === (compact ? "stage" : "dock")) {
+      untrack(() => {
+        proofTurn += 1;
+        active = "connection";
+      });
+      verifyWanted.set(null);
+    }
+  });
 
   function close(): void {
     const open = active;
@@ -714,6 +724,7 @@
             {status}
             place={placeText}
             {rosterId}
+            {proofTurn}
             onvoicesettings={() => {
               active = "none";
               onvoicesettings?.();

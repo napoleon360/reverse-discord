@@ -60,6 +60,10 @@ export class RelayLink {
     return this.socket?.bufferedAmount ?? 0;
   }
 
+  get open(): boolean {
+    return true;
+  }
+
   connect(): void {
     if (this.stopped || this.socket !== null) {
       return;

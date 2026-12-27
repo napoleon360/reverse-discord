@@ -19,6 +19,7 @@
     status: VoiceStatus;
     place: string;
     rosterId: Id | null;
+    proofTurn?: number;
     onvoicesettings: () => void;
   };
 
@@ -29,7 +30,7 @@
   const SAMPLE_MS = 1_000;
   const LOSS_WINDOW = 5;
 
-  let { history, status, place, rosterId, onvoicesettings }: Props = $props();
+  let { history, status, place, rosterId, proofTurn = 0, onvoicesettings }: Props = $props();
 
   let tab = $state<Tab>("connection");
   let inviting = $state(false);
@@ -43,6 +44,12 @@
   let recent: StatsCounters[] = [];
   let timer: ReturnType<typeof setInterval> | null = null;
   let busy = false;
+
+  $effect(() => {
+    if (proofTurn > 0) {
+      tab = "privacy";
+    }
+  });
 
   const encryption = $derived.by((): EncryptionStatus => {
     void $app.voice;

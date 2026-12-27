@@ -1,4 +1,5 @@
 const OPUS_RTPMAP = /^a=rtpmap:(\d+) opus\/48000/i;
+const AUDIO_LEVEL = /^a=extmap:.*-audio-level\b/i;
 
 function lineBreak(sdp: string): string {
   return sdp.includes("\r\n") ? "\r\n" : "\n";
@@ -43,6 +44,14 @@ function patchSection(section: string[], params: Record<string, string>): string
   const current = section[fmtp].slice(Math.min(prefix.length, section[fmtp].length));
   patched[fmtp] = `${prefix}${mergedParams(current, params)}`;
   return patched;
+}
+
+export function withoutAudioLevel(sdp: string): string {
+  const separator = lineBreak(sdp);
+  return sdp
+    .split(separator)
+    .filter((line) => !AUDIO_LEVEL.test(line))
+    .join(separator);
 }
 
 export function withOpusParams(

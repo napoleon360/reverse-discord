@@ -105,16 +105,19 @@ Une application tierce s’affiche dans une iframe du client web ; elle est trai
 - Identité côté serveur de l’application : code de 256 bits, 60 s, usage unique, émis après accord explicite de la personne et échangé par le jeton de robot de l’application contre une assertion d’identité. Aucun jeton d’accès n’est remis à l’application.
 - Limite assumée : une application approuvée voit le pseudo et l’avatar des participants de sa session et peut charger ses propres ressources depuis son origine (l’adresse IP des participants lui est donc visible, comme pour tout site visité). L’approbation vaut confiance pour cela ; elle se retire à tout moment.
 
-## Appels chiffrés, fonction expérimentale (J62b)
+## Appels chiffrés, fonction expérimentale (J62b, J62c)
 
 Référence du protocole : `docs/protocol/voice-e2ee.md`. Le réglage de départ est « Non chiffré » ; un salon vocal ou les appels d’une conversation peuvent passer à « Chiffré (expérimental) ».
 
 - Voix, caméra, écran et son d’écran sont chiffrés trame par trame sur l’appareil (AES-128-GCM par `crypto.subtle`), avec les clés d’un groupe MLS que le serveur ne connaît pas. Sans accord confirmé, rien n’est envoyé, et un appel chiffré ne revient jamais au clair.
-- Le relais jette toute trame sans marqueur de chiffrement ; les robots, les anciens clients et le relais WebSocket ne portent aucun média dans un tel appel.
-- Limite : l’identité des participants n’est pas vérifiée. Un serveur modifié peut ajouter quelqu’un à l’appel. L’état « chiffré » ou « non chiffré » affiché avant l’entrée est celui que le serveur annonce.
+- Le relais SFU et le relais WebSocket jettent toute trame sans marqueur de chiffrement ; les robots et les anciens clients ne portent aucun média dans un tel appel.
+- Chaque participant peut lire un code de l’appel, l’empreinte de chacun et la liste de ceux qui détiennent les clés, tirés du groupe chiffré et non du serveur. Ils ne protègent que si les personnes les comparent hors de rcord.
+- L’appareil retient les salons vus chiffrés : annoncés plus tard non chiffrés, ils ne s’ouvrent qu’après une explication et un choix.
+- Limite : rcord ne vérifie pas l’identité des participants à la place des personnes. Un serveur modifié peut ajouter quelqu’un à l’appel, qui figure alors dans la liste des détenteurs. À la première entrée dans un salon, ou après une déconnexion du compte, l’état « chiffré » ou « non chiffré » est celui que le serveur annonce.
+- Limite : dans un navigateur, l’interface vient du serveur. Un serveur qui distribue une interface modifiée peut tout lire et afficher un faux code.
 - Limite : le chuchotement est chiffré avec les clés de tout l’appel. Un serveur modifié peut le remettre à un autre participant, qui pourrait l’entendre.
 - Limite : un membre de l’appel peut écrire une trame au nom d’un autre membre, ou donner les clés à quelqu’un.
-- Limite : le serveur voit toujours qui parle, quand, à quel niveau sonore, et la taille des trames, ainsi que les quelques octets laissés en clair pour le relais. La table de sons n’est pas chiffrée de bout en bout.
+- Limite : le serveur voit toujours qui parle, quand, et la taille des trames, ainsi que les quelques octets laissés en clair pour le relais. La table de sons, le tableau blanc, le visionnage commun, les jeux et les activités ne sont pas chiffrés de bout en bout (tableau complet : `voice-e2ee.md`, section 17).
 
 ## Conversations secrètes v3 (J59b)
 

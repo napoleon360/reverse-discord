@@ -1744,16 +1744,18 @@ function loadRelay(): Promise<RelayModule | null> {
 }
 
 function relayFor(module: RelayModule | null, channelId: Id, sealed: boolean): RelaySession | null {
-  if (!sealed && voiceRelay !== null && voiceRelay.channelId === channelId) {
-    voiceRelay.session.wake();
-    return voiceRelay.session;
+  const kept = voiceRelay?.channelId === channelId ? voiceRelay.session : null;
+  if (!sealed && kept?.sealed === false) {
+    kept.wake();
+    return kept;
   }
+  const direct = kept?.direct ?? true;
   closeRelay();
   const token = api.getToken();
   if (module === null || token === null) {
     return null;
   }
-  voiceRelay = { channelId, session: new module.RelaySession(api.relayUrl(), () => api.getToken() ?? token) };
+  voiceRelay = { channelId, session: new module.RelaySession(api.relayUrl(), () => api.getToken() ?? token, sealed, direct) };
   return voiceRelay.session;
 }
 
@@ -3926,8 +3928,11 @@ function applyVoiceRights(payload: Record<string, unknown>): void {
   }
 }
 
-export async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags): Promise<void> {
+export async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags): Promise<false | void> {
   const restoring = flags.restoring === true;
+  if (!restoring && !(await (await loadVoiceKit()).mayEnter(channelId))) {
+    return false;
+  }
   if (get(app).user !== null) {
     ensurePushToTalk();
   }
@@ -3951,7 +3956,7 @@ export async function enterVoice(guildId: Id | null, channelId: Id, flags: Voice
       return;
     }
     seatTrail = [];
-    sealed = kit.sealExpected(channelId);
+    sealed = kit.sealExpected(channelId, restoring);
     server = await api.joinVoice(guildId, channelId, restoring, kit.canSealMedia());
   } catch (failure) {
     if (epoch === voiceEpoch) {
@@ -3971,7 +3976,7 @@ export async function enterVoice(guildId: Id | null, channelId: Id, flags: Voice
     return;
   }
   closeVoice();
-  const relay = relayFor(server.encrypted ? null : relayCode, server.channel_id, server.encrypted);
+  const relay = relayFor(relayCode, server.channel_id, server.encrypted);
   await kit.openSeat({ media, server, epoch, relay, flags, from: previousTarget, guildId, channelId, sealed });
 }
 
@@ -5951,6 +5956,9 @@ export async function signOut(): Promise<void> {
     void import("./accounts").then((accounts) => accounts.forgetSignedOut(leaving));
   }
   dropSession(null);
+  if (leaving !== undefined) {
+    remember(`rcord.sealed.v1:${leaving}`, null);
+  }
 }
 
 export function showDiscover(): void {
@@ -7171,16 +7179,16 @@ function playEntranceCue(payload: Record<string, unknown>, userId: Id): void {
 
 export type SoundChoice = { builtin: string } | { sound: api.GuildSound };
 
-export async function connectVoice(): Promise<boolean> {
+export async function connectVoice(): Promise<boolean | null> {
   const { activeGuildId, voiceChannelId } = get(app);
   if (activeGuildId === null || voiceChannelId === null) {
     return false;
   }
   const outcome = await run(async () => {
-    await enterVoice(activeGuildId, voiceChannelId, { muted: false, deafened: false });
-    return get(app).voice.connected;
+    const entered = await enterVoice(activeGuildId, voiceChannelId, { muted: false, deafened: false });
+    return entered === false ? null : get(app).voice.connected;
   });
-  return outcome === true;
+  return outcome === undefined ? false : outcome;
 }
 
 export function toggleMute(): void {

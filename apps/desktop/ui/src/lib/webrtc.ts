@@ -13,7 +13,7 @@ import type { MediaCipher } from "./mediaCipher";
 import type { RelaySession } from "./relay/session";
 import { SEALED_CODECS } from "./sealSupport";
 import { OutgoingAudio } from "./outgoing";
-import { withOpusParams } from "./sdp";
+import { withOpusParams, withoutAudioLevel } from "./sdp";
 import {
   PROCESSING_OFF,
   ScreenShareError,
@@ -920,9 +920,13 @@ async function callPeer(voice: VoiceConnection, userId: Id): Promise<void> {
   }
 }
 
+function settleRemote(connection: RTCPeerConnection, cipher: MediaCipher | null, type: "offer" | "answer", sdp: string): Promise<void> {
+  return connection.setRemoteDescription({ type, sdp: cipher === null ? sdp : withoutAudioLevel(sdp) });
+}
+
 async function answerPeer(voice: VoiceConnection, userId: Id, sdp: string): Promise<void> {
   const peer = createPeer(voice, userId, false);
-  await peer.connection.setRemoteDescription({ type: "offer", sdp });
+  await settleRemote(peer.connection, voice.cipher, "offer", sdp);
   protectPeer(voice, userId, peer.connection);
   await flushCandidates(peer);
   const answer = await peer.connection.createAnswer();
@@ -946,7 +950,7 @@ async function applySignal(voice: VoiceConnection, userId: Id, signal: VoiceSign
   }
   if (signal.kind === "answer") {
     if (peer.connection.signalingState === "have-local-offer") {
-      await peer.connection.setRemoteDescription({ type: "answer", sdp: signal.sdp });
+      await settleRemote(peer.connection, voice.cipher, "answer", signal.sdp);
       await flushCandidates(peer);
     }
     return;
@@ -1229,7 +1233,7 @@ async function syncOnce(voice: VoiceConnection, link: SfuLink): Promise<void> {
     uplinkMids(link),
     VOICE_SEND,
   );
-  await link.connection.setRemoteDescription({ type: "answer", sdp: remote });
+  await settleRemote(link.connection, link.cipher, "answer", remote);
   settleSlots(link, asked);
   await Promise.all([...link.outlets.map((outlet) => applyProfile(outlet)), applyScreenAudioBitrate(link)]);
 }
@@ -1811,14 +1815,14 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
     queue: Promise.resolve(),
     sample: null,
     cipher: options.cipher,
-    relay: options.cipher === null ? options.relay : null,
+    relay: options.relay?.sealed === (options.cipher !== null) ? options.relay : null,
     relayOff: null,
     relayTimer: null,
     whisper: [],
     joinedAt: performance.now(),
     relayGrace: options.turn === null ? RELAY_GRACE_MS : TURN_RELAY_GRACE_MS,
     lostAt: null,
-    direct: options.cipher !== null || (options.relay?.direct ?? true),
+    direct: options.relay?.direct ?? true,
     roster: new Map(),
     viewings: [],
     report: { transport: "pending", relayPeers: [], videoReady: false },
@@ -1826,6 +1830,9 @@ export async function joinVoice(options: VoiceOptions): Promise<VoiceConnection>
     onPeerStatus: options.onPeerStatus,
     onTransport: options.onTransport,
   };
+  if (voice.cipher !== null) {
+    voice.relay?.cover(voice.cipher);
+  }
   voice.prober = () => probeSfu(voice);
   created = voice;
   if (options.mode === "sfu") {

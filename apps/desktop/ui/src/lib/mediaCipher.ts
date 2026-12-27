@@ -1,10 +1,14 @@
 import type { MediaKind } from "./frameCrypto";
 import { emptyCounts } from "./frameVault";
-import type { VaultCounts } from "./frameVault";
+import type { Opened, VaultCounts } from "./frameVault";
 import { FAILURE_MS, MediaGate } from "./mediaGate";
 import type { GateReason } from "./mediaGate";
 import type { CipherLine, CipherNews, CipherOrder } from "./voiceCryptoWorker";
 import type { MlsSenders } from "./voiceMlsDriver";
+
+export type SealHolder = { leaf: number; user: string; key: Uint8Array; own: boolean };
+
+export type SealProof = { authenticator: Uint8Array; holders: readonly SealHolder[] };
 
 export type SealState = {
   sending: boolean;
@@ -12,6 +16,10 @@ export type SealState = {
   failed: boolean;
   agreed: boolean;
   outside: string[];
+  holders: readonly SealHolder[];
+  strangers: string[];
+  doubled: string[];
+  proof: SealProof | null;
   counts: VaultCounts;
 };
 
@@ -32,6 +40,10 @@ export const IDLE_SEAL: SealState = {
   failed: false,
   agreed: false,
   outside: [],
+  holders: [],
+  strangers: [],
+  doubled: [],
+  proof: null,
   counts: emptyCounts(),
 };
 
@@ -42,7 +54,7 @@ export class MediaCipher {
   private readonly gate = new MediaGate();
   private readonly lines = new WeakMap<RTCRtpSender | RTCRtpReceiver, Line>();
   private roster: readonly string[] = [];
-  private members: readonly string[] = [];
+  private latest: { id: number; proof: SealProof } | null = null;
   private nextLine = 1;
   private nextEpoch = 1;
   private granted: { id: number | null; until: number | null } = { id: null, until: null };
@@ -50,6 +62,9 @@ export class MediaCipher {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private current: SealState = IDLE_SEAL;
   private closed = false;
+  private nextTicket = 1;
+  private readonly sealing = new Map<number, (sealed: Uint8Array | null) => void>();
+  private readonly opening = new Map<number, (opened: Opened) => void>();
   onHold: (() => void) | null = null;
 
   constructor(host: CipherHost, selfId: string, onChange: (state: SealState) => void) {
@@ -94,6 +109,30 @@ export class MediaCipher {
     return line;
   }
 
+  seal(kind: MediaKind, payload: Uint8Array): Promise<Uint8Array | null> {
+    if (this.closed) {
+      return Promise.resolve(null);
+    }
+    const ticket = this.nextTicket;
+    this.nextTicket += 1;
+    return new Promise((resolve) => {
+      this.sealing.set(ticket, resolve);
+      this.host.post({ type: "seal", ticket, kind, bytes: payload }, [payload.buffer]);
+    });
+  }
+
+  open(kind: MediaKind, user: string, payload: Uint8Array): Promise<Opened> {
+    if (this.closed) {
+      return Promise.resolve({ refused: "unknown" });
+    }
+    const ticket = this.nextTicket;
+    this.nextTicket += 1;
+    return new Promise((resolve) => {
+      this.opening.set(ticket, resolve);
+      this.host.post({ type: "open", ticket, kind, user, bytes: payload }, [payload.buffer]);
+    });
+  }
+
   agreed(senders: MlsSenders): void {
     if (this.closed) {
       return;
@@ -113,13 +152,21 @@ export class MediaCipher {
       { type: "install", keys: { id, epoch: Number(senders.epoch), own: senders.own, senders: listed } },
       listed.map((entry) => entry.key.buffer),
     );
-    this.members = users;
+    const signers = senders.signers;
+    const span = users.length === 0 ? 0 : signers.length / users.length;
+    const holders = listed.map(({ leaf, user }, index) => ({
+      leaf,
+      user,
+      key: signers.slice(index * span, (index + 1) * span),
+      own: leaf === senders.own,
+    }));
+    this.latest = { id, proof: { authenticator: senders.authenticator, holders } };
     this.gate.agree(id, users, this.host.now());
     this.refresh();
   }
 
   lost(): void {
-    this.members = [];
+    this.latest = null;
     this.gate.lose(this.host.now());
     this.refresh();
   }
@@ -133,6 +180,12 @@ export class MediaCipher {
   heard(news: CipherNews): void {
     if (news.type === "counts") {
       this.publish({ ...this.current, counts: news.counts });
+    } else if (news.type === "sealed") {
+      this.sealing.get(news.ticket)?.(news.bytes);
+      this.sealing.delete(news.ticket);
+    } else if (news.type === "opened") {
+      this.opening.get(news.ticket)?.(news.opened);
+      this.opening.delete(news.ticket);
     }
   }
 
@@ -147,6 +200,10 @@ export class MediaCipher {
     }
     this.host.post({ type: "grant", id: null, lasts: null });
     this.host.close();
+    this.sealing.forEach((settle) => settle(null));
+    this.sealing.clear();
+    this.opening.forEach((settle) => settle({ refused: "unknown" }));
+    this.opening.clear();
   }
 
   private refresh(): void {
@@ -170,12 +227,19 @@ export class MediaCipher {
     }
     const overdue = this.heldSince === null ? null : this.heldSince + FAILURE_MS - now;
     this.schedule(overdue === null || overdue <= 0 ? next : Math.min(overdue, next ?? overdue));
+    const holders = this.latest?.proof.holders ?? [];
+    const members = holders.map((holder) => holder.user);
+    const settled = send !== null && until === null && send === this.latest?.id;
     this.publish({
       sending: send !== null,
       reason: accompanied ? reason : "alone",
       failed: overdue !== null && overdue <= 0,
-      agreed: this.members.length > 0,
-      outside: this.roster.filter((userId) => userId !== this.selfId && !this.members.includes(userId)),
+      agreed: members.length > 0,
+      outside: this.roster.filter((userId) => userId !== this.selfId && !members.includes(userId)),
+      holders,
+      strangers: [...new Set(members.filter((userId) => userId !== this.selfId && !this.roster.includes(userId)))],
+      doubled: [...new Set(members.filter((userId, index) => members.indexOf(userId) !== index))],
+      proof: settled ? (this.latest?.proof ?? null) : null,
       counts: this.current.counts,
     });
   }

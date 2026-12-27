@@ -490,7 +490,7 @@ Exploitation :
 
 ## 17. Relais TURN auto-hébergé (J48)
 
-Sans TURN, deux navigateurs qui ne se joignent pas directement (UDP bloqué, NAT strict) passent par le relais WebSocket de `rcord-server` : la voix tient, mais le média est relayé en clair par le serveur. Un serveur TURN comme coturn ajoute un chemin WebRTC qui garde le chiffrement DTLS-SRTP de saut en saut et traverse aussi les réseaux stricts, en UDP, en TCP ou en TLS sur le port 443.
+Sans TURN, deux navigateurs qui ne se joignent pas directement (UDP bloqué, NAT strict) passent par le relais WebSocket de `rcord-server` : la voix tient, mais le média est relayé en clair par le serveur, sauf dans un appel « Chiffré (expérimental) », dont il ne relaie que des trames qu’il ne peut pas lire. Un serveur TURN comme coturn ajoute un chemin WebRTC qui garde le chiffrement DTLS-SRTP de saut en saut et traverse aussi les réseaux stricts, en UDP, en TCP ou en TLS sur le port 443.
 
 ### Configuration de coturn
 

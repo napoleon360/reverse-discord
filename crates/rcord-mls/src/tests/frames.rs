@@ -148,6 +148,41 @@ fn every_member_derives_the_same_key_for_each_leaf_and_no_key_serves_twice() {
 }
 
 #[test]
+fn every_member_lists_the_same_holders_and_a_return_shows_another_key() {
+    let mut net = Net::new();
+    for user in 1..=3 {
+        net.enter(user);
+        net.settle();
+    }
+    let listed = net.clients[&1].holders().expect("holders");
+    assert_eq!(listed.len(), 3);
+    for (user, session) in &net.clients {
+        assert_eq!(session.holders().as_ref(), Some(&listed), "seen by {user}");
+        let own = listed
+            .iter()
+            .find(|holder| holder.user == *user)
+            .expect("one's own line");
+        assert_eq!(own.signature_key, session.signature_key());
+        assert_eq!(Some(own.leaf), session.own_leaf());
+    }
+    net.republish(2);
+    net.settle();
+    net.assert_converged(&[1, 2, 3]);
+    let after = net.clients[&1].holders().expect("holders");
+    for before in &listed {
+        let now = after
+            .iter()
+            .find(|holder| holder.user == before.user)
+            .expect("the same people");
+        assert_eq!(
+            now.signature_key == before.signature_key,
+            before.user != 2,
+            "only the returned member shows another key"
+        );
+    }
+}
+
+#[test]
 fn two_engines_of_the_same_account_never_share_a_sender_key() {
     let mut net = Net::new();
     for user in 1..=2 {

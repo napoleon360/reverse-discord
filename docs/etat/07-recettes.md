@@ -1171,3 +1171,14 @@ Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_
 - L’état d’un appel (`VoiceState.encrypted`) vient de `Table::encryption_of`, jamais du réglage du salon (un robot resté seul ne compte pas, `align_bots` met sa place à jour) ; entrée, reprise et déplacement passent par `Table::bar`.
 - Le signe de vie du Worker (`voiceSeal.ts`, `PULSE_MS`, `PULSE_MISSES`) compte des demandes sans réponse, jamais du temps : ne pas le remplacer par une durée, un onglet gelé ou une veille couperait un appel sain.
 - Scénario Chrome (hors dépôt) : trois comptes, `RTCRtpScriptTransform` observé dans le Worker par `workercreated`. Les trois premières trames Opus d’une liaison P2P sont vides (0 octet) : ce n’est pas une fuite.
+
+### Garde-fous de J62c (relais chiffré, code, mémoire des salons)
+
+- Tout envoi par le relais WebSocket passe par `outlet` de `relay/session.ts`, qui vaut `RelayVeil` dans un appel chiffré et le lien nu sinon. Ne jamais appeler `link.sendMedia` ailleurs. `webrtc.ts` refuse un relais dont le caractère chiffré n’est pas celui de l’appel.
+- Un Worker de chiffrement qui s’arrête ne doit pas faire passer l’appel au relais : `recoverVoice(epoch, failure, false)` refait la connexion vocale avec de nouvelles clés.
+- Le relais ne connaît pas la durée d’un paquet Opus chiffré : il compte 20 ms par paquet (`SEALED_PACKET_US`). Un changement de durée de trame côté client doit revoir cette borne.
+- Toute description distante passe par `settleRemote` (`webrtc.ts`), qui retire `ssrc-audio-level` dans un appel chiffré. Un nouvel appel direct à `setRemoteDescription` fait échouer `tests/j62c.test.ts`.
+- Le code et les empreintes ne se lisent que dans `SealState.proof`, nul dès que l’envoi n’est pas ouvert sans échéance sur la dernière époque. Ne pas les garder ailleurs, et ne pas afficher la liste du serveur à la place de `holders`.
+- `mayEnter` se place avant toute demande au serveur (`enterVoice`), et `openSeat` refuse encore après la réponse : garder les deux, un salon temporaire ou un déplacement ne passe que par le second.
+- Changer une étiquette de `callProof.ts` ou la forme des blocs change tous les codes : deux versions du client liraient alors des codes différents pour le même appel. Les vecteurs de `tests/j62c.test.ts` ont été calculés par un autre programme.
+- Scénario Chrome : le SFU se coupe en plaçant un passeur UDP à son adresse publique, sans toucher au pare-feu.

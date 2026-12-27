@@ -96,6 +96,7 @@ const LABELS: Record<string, readonly string[]> = {
   "components/AccountSettings.svelte": ["{screen}"],
   "components/AdminPanel.svelte": ['"admin-accounts"'],
   "components/AuthAlternatives.svelte": ['"passkeys"'],
+  "components/CallProof.svelte": ['"voice-code"', '"voice-code"'],
   "components/DmConversation.svelte": ['{secret ? "secret" : undefined}'],
   "components/LoginScreen.svelte": ['"login"'],
   "components/NativeDialog.svelte": ['{dialog.kind === "password" ? "generated-password" : undefined}'],

@@ -336,12 +336,22 @@ La voix passe d’abord par le relais média de l’instance, en UDP (« relais 
 
 Quand aucun de ces chemins ne passe (tunnel HTTP, pare-feu ou réseau qui bloque l’UDP, deux navigateurs qui ne se joignent pas), l’interface bascule seule, en quelques secondes, sur le relais WebSocket du serveur rcord, qui passe partout où l’interface passe. Le dock affiche alors « Relais serveur » (« La connexion directe a échoué : le son passe par le serveur »), et un participant que vous entendez par ce chemin porte une icône de serveur (« Son relayé par le serveur »). Ce mode dure jusqu’à ce que vous rejoigniez le salon de nouveau, de vous-même ou automatiquement après une coupure de la connexion au serveur : le chemin direct est alors retenté.
 
-- Par ce relais, le son et l’image traversent le serveur rcord sans chiffrement de bout en bout : ils ne sont protégés que par HTTPS, quand l’instance est servie en HTTPS.
+- Par ce relais, le son et l’image traversent le serveur rcord sans chiffrement de bout en bout : ils ne sont protégés que par HTTPS, quand l’instance est servie en HTTPS. Dans un appel « Chiffré (expérimental) », ils sont chiffrés sur votre appareil et le serveur les relaie sans les lire.
 - Il demande un navigateur qui encode l’Opus et le VP8 par WebCodecs ; sans cela, rien ne change : pas de son si aucun chemin direct ne passe. Seul Chrome a été essayé.
 - L’annulation d’écho n’a pas été vérifiée sur le son relayé : utilisez un casque.
 - Après une coupure du relais SFU, l’interface ne quitte plus le salon si le relais WebSocket est prêt ; sinon elle le rejoint seule (trois tentatives au plus).
 
-Depuis J62a, chaque salon vocal et chaque appel privé tient un groupe MLS entre ses participants : à chaque connexion vocale, l’interface charge un module de chiffrement et s’accorde avec les autres participants sur une clé de groupe que le serveur ne connaît pas, renouvelée à chaque arrivée et à chaque départ. Le son et l’image ne sont pas encore chiffrés par cette clé : rien ne change pour vous, et aucun badge de chiffrement de bout en bout n’est affiché. En mode développeur (« Paramètres utilisateur », « Avancé »), l’onglet « Connexion » du dock vocal montre l’état du groupe (« synchronisé », « en attente d’accueil… », « resynchronisation… » ou « indisponible » avec sa raison), l’époque, le nombre de membres et le début de l’authentificateur, le même chez tous les participants d’une même époque. Les salons de conférence n’ont pas encore de groupe.
+Depuis J62a, chaque salon vocal et chaque appel privé tient un groupe MLS entre ses participants : à chaque connexion vocale, l’interface charge un module de chiffrement et s’accorde avec les autres participants sur une clé de groupe que le serveur ne connaît pas, renouvelée à chaque arrivée et à chaque départ. Cette clé ne chiffre le son et l’image que dans un appel réglé sur « Chiffré (expérimental) » (ci-dessous) ; ailleurs, rien ne change pour vous. En mode développeur (« Paramètres utilisateur », « Avancé »), l’onglet « Connexion » du dock vocal montre l’état du groupe (« synchronisé », « en attente d’accueil… », « resynchronisation… » ou « indisponible » avec sa raison), l’époque, le nombre de membres et le début de l’authentificateur, le même chez tous les participants d’une même époque. Les salons de conférence n’ont pas encore de groupe.
+
+### Appels chiffrés, fonction expérimentale (J62b, J62c)
+
+Un salon vocal (« Modifier le salon », permission « Gérer les salons ») ou les appels d’une conversation (bouclier de l’en-tête) peuvent passer de « Non chiffré » à « Chiffré (expérimental) ». Le choix vaut pour le prochain appel. Votre voix, votre caméra et votre écran sont alors chiffrés sur votre appareil, et le serveur les relaie sans les lire. Les robots, musique comprise, n’y sont pas entendus.
+
+- **Vérifier l’appel** : cliquez sur « Vérifier », sur la ligne « Chiffré (expérimental) » du dock vocal. L’onglet « Confidentialité » affiche un code de six blocs de cinq chiffres. Comparez-le de vive voix avec les autres participants, ailleurs que dans rcord : en personne ou au téléphone. « Lire bloc par bloc » vous guide. Le code change à chaque arrivée et à chaque départ : recommencez alors.
+- **Qui détient les clés** : la même page donne la liste des comptes qui peuvent entendre l’appel, avec leur empreinte. Un compte absent du salon ou présent deux fois y est signalé : quittez l’appel.
+- **Pas de code affiché** : les appareils changent de clé, vous êtes seul, ou la sécurisation a échoué. Le code revient de lui-même.
+- **« Cet appel n’est plus annoncé chiffré »** : votre appareil a déjà vu ce salon chiffré, et le serveur l’annonce maintenant non chiffré. Rien n’est envoyé tant que vous n’avez pas choisi. Demandez à la personne qui gère le salon, ailleurs que dans rcord, avant d’entrer.
+- **Ce que cela ne protège pas** : un appareil piraté, une personne qui enregistre, une interface modifiée par le serveur qui la distribue. Le serveur voit toujours qui est dans l’appel, qui parle et quand. La table de sons, le tableau blanc, le visionnage commun, les jeux et les activités passent par lui.
 
 ### Participants et réglages
 
@@ -529,7 +539,7 @@ Paramètres utilisateur, section « Bureau Windows », « Lancer rcord au démar
 - Dossier de thèmes %APPDATA%\rcord\themes : les thèmes restent dans le navigateur ou la vue WebView2 (IndexedDB et stockage local).
 - Filtre de recherche « contient une mention » ; rappels et notifications des événements de serveur.
 - Surnom propre à un serveur, sujet de salon, mode lent, limite de participants d’un salon vocal, emojis personnalisés (tous ajoutés depuis) : seuls manquent les fils dans les messages privés, et les réactions, pièces jointes et indicateur d’écriture dans le panneau d’un fil.
-- Relais TURN : si votre réseau bloque l’UDP, la voix et la vidéo passent par le relais WebSocket du serveur rcord (section 10), avec une seule qualité vidéo et sans chiffrement de bout en bout.
+- Relais TURN : si votre réseau bloque l’UDP, la voix et la vidéo passent par le relais WebSocket du serveur rcord (section 10), avec une seule qualité vidéo. Ce relais lit le son et l’image, sauf dans un appel « Chiffré (expérimental) ».
 - Vidéo directe de navigateur à navigateur : dans un salon en pair-à-pair, la vidéo passe par le serveur rcord.
 - Son de l’ordinateur dans un partage, 1080p à 60 i/s.
 - Appel vocal en message privé.

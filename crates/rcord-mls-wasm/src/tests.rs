@@ -42,6 +42,7 @@ fn the_glue_exposes_the_binding_and_carries_no_dynamic_code() {
         "external_sender",
         "proposals",
         "authenticator",
+        "signers",
     ] {
         assert!(glue.contains(name), "{name}");
     }
@@ -82,6 +83,15 @@ fn the_binding_founds_a_group_and_hands_out_sender_keys_only() {
     assert_eq!((senders.epoch(), senders.own()), (0, 0));
     assert_eq!(senders.leaves(), vec![0]);
     assert_eq!(senders.users(), vec!["42".to_owned()]);
+    assert_eq!(senders.signers().len(), 32);
+    assert_eq!(
+        base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            senders.signers()
+        ),
+        session.signature_key()
+    );
+    assert_eq!(Some(hex(&senders.authenticator())), session.authenticator());
     assert_eq!(senders.take_keys().len(), rcord_mls::SENDER_KEY_BYTES);
     assert!(senders.take_keys().is_empty());
     assert_eq!(

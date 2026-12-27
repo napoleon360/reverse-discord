@@ -1,7 +1,17 @@
 <script lang="ts">
   import { displayName } from "../lib/format";
-  import { FAILURE_MS } from "../lib/mediaGate";
-  import { CLEAR_CALL, SEAL_LEFT_OUT, outsideNote, robotNote, sealState, sealView } from "../lib/sealView";
+  import { DEPARTURE_MS, FAILURE_MS } from "../lib/mediaGate";
+  import {
+    CLEAR_CALL,
+    SEAL_LEFT_OUT,
+    doubledNote,
+    outsideNote,
+    robotNote,
+    sealState,
+    sealView,
+    strangerNote,
+    verifyWanted,
+  } from "../lib/sealView";
   import { voiceModerationRights } from "../lib/sharedActions";
   import { app, findUser } from "../lib/store";
   import Icon from "./Icon.svelte";
@@ -9,7 +19,7 @@
   type Props = { plain?: boolean };
 
   const RELAY_NOTE =
-    "La liaison directe n'aboutit pas, et le relais de secours du serveur ne transporte pas un appel chiffré : vérifiez votre réseau ou choisissez un salon non chiffré.";
+    "La liaison directe n'aboutit pas et le relais de secours du serveur ne répond pas : vérifiez votre réseau, puis rejoignez l'appel. Rien n'est envoyé en clair.";
 
   let { plain = false }: Props = $props();
 
@@ -23,17 +33,34 @@
       : 0,
   );
   const outside = $derived($sealState?.outside ?? []);
-  const names = $derived(
-    outside.map((userId) => $app.memberProfiles[userId]?.nick ?? displayName(findUser($app, userId), userId)),
-  );
+  const names = $derived(outside.map(nameOf));
+  const strangers = $derived($sealState?.strangers ?? []);
   const removable = $derived(outside.length > 0 && outside.every((userId) => voiceModerationRights($app, userId).move));
   const waiting = $derived(outside.join(" "));
+  const foreign = $derived(strangers.join(" "));
   let overdue = $state("");
+  let lasting = $state("");
   const missing = $derived(waiting === "" || overdue !== waiting ? null : $sealState?.agreed ? outsideNote(names, removable) : SEAL_LEFT_OUT);
   const blocked = $derived(
-    sealed && ($app.voice.link === "failed" || Object.values($app.voice.peers).some((status) => status === "failed")),
+    sealed &&
+      (($app.voice.link === "failed" && $app.voice.transport !== "relay") ||
+        Object.entries($app.voice.peers).some(
+          ([userId, status]) => status === "failed" && !$app.voice.relayPeers.includes(userId),
+        )),
   );
-  const notes = $derived([missing, blocked ? RELAY_NOTE : null, robotNote(robots)].filter((note) => note !== null));
+  const notes = $derived(
+    [
+      foreign === "" || lasting !== foreign ? null : strangerNote(strangers.map(nameOf)),
+      doubledNote(($sealState?.doubled ?? []).map(nameOf)),
+      missing,
+      blocked ? RELAY_NOTE : null,
+      robotNote(robots),
+    ].filter((note) => note !== null),
+  );
+
+  function nameOf(userId: string): string {
+    return $app.memberProfiles[userId]?.nick ?? displayName(findUser($app, userId), userId);
+  }
 
   $effect(() => {
     const late = waiting;
@@ -43,6 +70,15 @@
     const timer = setTimeout(() => (overdue = late), FAILURE_MS);
     return () => clearTimeout(timer);
   });
+
+  $effect(() => {
+    const late = foreign;
+    if (late === "") {
+      return;
+    }
+    const timer = setTimeout(() => (lasting = late), DEPARTURE_MS);
+    return () => clearTimeout(timer);
+  });
 </script>
 
 <section class="seal {view?.phase ?? 'clear'}" class:plain aria-label="Chiffrement de l'appel" data-testid="call-seal" data-phase={view?.phase ?? "clear"}>
@@ -50,6 +86,16 @@
     <Icon name={view === null || view.phase === "failed" ? "alert" : view.phase === "pending" ? "hourglass" : "shield"} size={14} />
     <span data-testid="call-seal-label">{view?.label ?? CLEAR_CALL.label}</span>
     <span class="sr-only">{view?.detail ?? CLEAR_CALL.detail}</span>
+    {#if view !== null}
+      <button
+        type="button"
+        class="button-quiet ui-compact verify"
+        data-testid="call-seal-verify"
+        onclick={() => verifyWanted.set(plain ? "stage" : "dock")}
+      >
+        Vérifier
+      </button>
+    {/if}
   </p>
   {#each notes as note (note)}
     <p class="note" data-testid="call-seal-note">{note}</p>
@@ -82,6 +128,10 @@
     display: flex;
     align-items: center;
     gap: 6px;
+  }
+  .verify {
+    flex: none;
+    margin-left: auto;
   }
   .ready .line {
     color: var(--rcord-text-success);

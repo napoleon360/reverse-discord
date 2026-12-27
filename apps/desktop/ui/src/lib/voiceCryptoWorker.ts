@@ -1,19 +1,23 @@
-import { unnamedCodec } from "./frameCrypto";
+import { relayedCodec, unnamedCodec } from "./frameCrypto";
 import type { FrameCodec, MediaKind } from "./frameCrypto";
 import { FrameVault } from "./frameVault";
-import type { EpochKeys, VaultCounts } from "./frameVault";
+import type { EpochKeys, Opened, VaultCounts } from "./frameVault";
 
 export type CipherOrder =
   | { type: "install"; keys: EpochKeys }
   | { type: "forget"; id: number }
   | { type: "grant"; id: number | null; lasts: number | null }
   | { type: "assign"; line: number; kind: MediaKind; user: string | null }
+  | { type: "seal"; ticket: number; kind: MediaKind; bytes: Uint8Array }
+  | { type: "open"; ticket: number; kind: MediaKind; user: string; bytes: Uint8Array }
   | { type: "ping" };
 
 export type CipherNews =
   | { type: "ready" }
   | { type: "exhausted" }
   | { type: "pong" }
+  | { type: "sealed"; ticket: number; bytes: Uint8Array | null }
+  | { type: "opened"; ticket: number; opened: Opened }
   | { type: "counts"; counts: VaultCounts };
 
 export type CipherLine = { line: number; side: "send" | "receive" };
@@ -36,7 +40,7 @@ type Transformer = {
 type CipherScope = {
   onmessage: ((event: MessageEvent<CipherOrder>) => void) | null;
   onrtctransform: ((event: { transformer: Transformer }) => void) | null;
-  postMessage(message: CipherNews): void;
+  postMessage(message: CipherNews, transfer?: Transferable[]): void;
 };
 
 const COUNTS_MS = 1_000;
@@ -113,6 +117,16 @@ async function receive(transformer: Transformer): Promise<void> {
     .pipeTo(transformer.writable);
 }
 
+async function seal(ticket: number, kind: MediaKind, frame: Uint8Array): Promise<void> {
+  const bytes = await vault.seal(kind, relayedCodec(kind), frame).catch(() => null);
+  scope.postMessage({ type: "sealed", ticket, bytes }, bytes === null ? [] : [bytes.buffer]);
+}
+
+async function open(ticket: number, kind: MediaKind, user: string, frame: Uint8Array): Promise<void> {
+  const opened = await vault.open(kind, user, frame).catch((): Opened => ({ refused: "broken" }));
+  scope.postMessage({ type: "opened", ticket, opened }, "bytes" in opened ? [opened.bytes.buffer] : []);
+}
+
 scope.onrtctransform = ({ transformer }) => {
   const flow = transformer.options.side === "send" ? send(transformer) : receive(transformer);
   void flow.catch(() => undefined);
@@ -125,6 +139,10 @@ scope.onmessage = ({ data }) => {
     vault.forget(data.id);
   } else if (data.type === "grant") {
     vault.grant(data.id, data.lasts);
+  } else if (data.type === "seal") {
+    void seal(data.ticket, data.kind, data.bytes);
+  } else if (data.type === "open") {
+    void open(data.ticket, data.kind, data.user, data.bytes);
   } else if (data.type === "ping") {
     scope.postMessage({ type: "pong" });
   } else {

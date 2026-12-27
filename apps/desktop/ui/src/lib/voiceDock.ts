@@ -11,7 +11,7 @@ import {
 } from "./store";
 import type { AppState } from "./store";
 
-export type JoinOutcome = "joined" | "toggled" | "busy" | "silenced" | "failed";
+export type JoinOutcome = "joined" | "toggled" | "busy" | "silenced" | "declined" | "failed";
 
 export type StageLayout = "focus" | "grid";
 
@@ -158,7 +158,7 @@ export async function joinVoiceChannel(channelId: Id): Promise<JoinOutcome> {
     if (joined) {
       stageOpen.set(true);
     }
-    return joined ? "joined" : "failed";
+    return joined === true ? "joined" : joined === null ? "declined" : "failed";
   } finally {
     voiceJoining.set(null);
   }

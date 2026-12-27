@@ -210,7 +210,7 @@ impl TestServer {
     }
 }
 
-struct Relay {
+pub(crate) struct Relay {
     socket: Socket,
     controls: VecDeque<Value>,
     frames: VecDeque<Vec<u8>>,
@@ -219,7 +219,11 @@ struct Relay {
 
 impl Relay {
     async fn dial(server: &TestServer, hello: Value) -> Relay {
-        let (mut socket, _) = connect_async(&server.relay).await.expect("relay upgrade");
+        Relay::at(&server.relay, hello).await
+    }
+
+    pub(crate) async fn at(address: &str, hello: Value) -> Relay {
+        let (mut socket, _) = connect_async(address).await.expect("relay upgrade");
         socket
             .send(Message::Text(hello.to_string().into()))
             .await
@@ -264,7 +268,7 @@ impl Relay {
         }
     }
 
-    async fn control(&mut self, op: &str) -> Value {
+    pub(crate) async fn control(&mut self, op: &str) -> Value {
         let deadline = tokio::time::Instant::now() + WAIT;
         loop {
             if let Some(at) = self.controls.iter().position(|message| message["op"] == op) {
@@ -282,7 +286,7 @@ impl Relay {
         }
     }
 
-    async fn latest(&mut self, op: &str) -> Value {
+    pub(crate) async fn latest(&mut self, op: &str) -> Value {
         while self.pump(QUIET).await {}
         let found = self
             .controls
@@ -295,14 +299,14 @@ impl Relay {
         found
     }
 
-    async fn say(&mut self, message: Value) {
+    pub(crate) async fn say(&mut self, message: Value) {
         self.socket
             .send(Message::Text(message.to_string().into()))
             .await
             .expect("control message");
     }
 
-    async fn push(&mut self, kind: RelayKind, flags: u8, stamp: u64, payload: &[u8]) {
+    pub(crate) async fn push(&mut self, kind: RelayKind, flags: u8, stamp: u64, payload: &[u8]) {
         let frame = RelayUplink {
             kind,
             flags,
@@ -316,7 +320,7 @@ impl Relay {
             .expect("media frame");
     }
 
-    async fn media(&mut self) -> (RelayKind, u8, UserId, u64, Vec<u8>) {
+    pub(crate) async fn media(&mut self) -> (RelayKind, u8, UserId, u64, Vec<u8>) {
         let deadline = tokio::time::Instant::now() + WAIT;
         loop {
             if let Some(frame) = self.frames.pop_front() {
@@ -335,7 +339,7 @@ impl Relay {
         }
     }
 
-    async fn silent(&mut self) -> bool {
+    pub(crate) async fn silent(&mut self) -> bool {
         let deadline = tokio::time::Instant::now() + QUIET;
         loop {
             if !self.frames.is_empty() {
@@ -349,7 +353,7 @@ impl Relay {
         }
     }
 
-    async fn ended(&mut self) -> bool {
+    pub(crate) async fn ended(&mut self) -> bool {
         let deadline = tokio::time::Instant::now() + WAIT;
         while !self.closed {
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());

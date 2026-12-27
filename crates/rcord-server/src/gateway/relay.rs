@@ -19,7 +19,7 @@ use rcord_proto::relay::{
     RELAY_AUDIO_MAX_BYTES, RELAY_BYTES_PER_SECOND, RELAY_CONTROL_MAX_BYTES, RELAY_HELLO_TIMEOUT_MS,
     RELAY_MESSAGE_MAX_BYTES, RELAY_UNREACHABLE_MAX, RELAY_VIDEO_MAX_BYTES, RELAY_WATCH_MAX,
 };
-use rcord_proto::voice::VideoSource;
+use rcord_proto::voice::{is_sealed_frame, VideoSource};
 use rcord_proto::VOICE_RIGHTS_UNREADABLE;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,6 +35,7 @@ const CONTROL_WINDOW: Duration = Duration::from_secs(10);
 const AUDIO_PACKETS_PER_SECOND: u32 = 100;
 const AUDIO_BURST_US: f64 = 2_000_000.0;
 const AUDIO_REFILL_PER_SECOND: f64 = 1.25;
+const SEALED_PACKET_US: u32 = 20_000;
 const REFRESH_INTERVAL: Duration = Duration::from_millis(500);
 const PING_INTERVAL: Duration = Duration::from_secs(15);
 const KEYFRAME_SPACING: Duration = Duration::from_secs(1);
@@ -696,8 +697,8 @@ impl AudioBudget {
         }
     }
 
-    fn admit(&mut self, payload: &[u8], now: Instant) -> bool {
-        let Some(duration) = opus_packet_duration_us(payload) else {
+    fn admit(&mut self, duration: Option<u32>, now: Instant) -> bool {
+        let Some(duration) = duration else {
             return false;
         };
         let elapsed = now.saturating_duration_since(self.refilled).as_secs_f64();
@@ -710,6 +711,14 @@ impl AudioBudget {
         }
         self.tokens_us -= duration;
         true
+    }
+}
+
+fn audio_span(payload: &[u8], sealed: bool) -> Option<u32> {
+    if sealed {
+        is_sealed_frame(payload).then_some(SEALED_PACKET_US)
+    } else {
+        opus_packet_duration_us(payload)
     }
 }
 
@@ -807,10 +816,7 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
         refuse(&mut socket, "not in a voice channel").await;
         return;
     };
-    if current.encrypted {
-        refuse(&mut socket, "encrypted call").await;
-        return;
-    }
+    let sealed = current.encrypted;
     let channel_id = current.channel_id;
     let relay_session = greeting.session;
     let (outbound, mut queue) = mpsc::channel(OUTBOUND_QUEUE);
@@ -901,7 +907,7 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
             received = stream.next() => {
                 match received {
                     Some(Ok(Message::Binary(bytes))) => {
-                        let Some((now, whisper)) = state.voice.with_whisper(user_id).filter(|(now, _)| now.channel_id == channel_id && !now.encrypted) else {
+                        let Some((now, whisper)) = state.voice.with_whisper(user_id).filter(|(now, _)| now.channel_id == channel_id && now.encrypted == sealed) else {
                             break;
                         };
                         if !budget.admit(bytes.len()) {
@@ -910,12 +916,13 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
                         let Some(frame) = RelayUplink::parse(&bytes) else {
                             continue;
                         };
+                        let span = audio_span(frame.payload, sealed);
                         let audible = match frame.kind {
-                            RelayKind::Audio => voice_budget.admit(frame.payload, Instant::now()),
-                            RelayKind::ScreenAudio => {
-                                screen_budget.admit(frame.payload, Instant::now())
+                            RelayKind::Audio => voice_budget.admit(span, Instant::now()),
+                            RelayKind::ScreenAudio => screen_budget.admit(span, Instant::now()),
+                            RelayKind::Screen | RelayKind::Camera => {
+                                !sealed || is_sealed_frame(frame.payload)
                             }
-                            RelayKind::Screen | RelayKind::Camera => true,
                         };
                         if audible {
                             state.relay.route(
@@ -946,7 +953,7 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
             }
             _ = refresh.tick() => {
                 match state.voice.with_whisper(user_id) {
-                    Some((now, whisper)) if now.channel_id == channel_id && !now.encrypted => {
+                    Some((now, whisper)) if now.channel_id == channel_id && now.encrypted == sealed => {
                         if !state.relay.refresh(channel_id, user_id, connection, MemberFlags::of(&now), &whisper) {
                             break;
                         }
@@ -1664,5 +1671,40 @@ mod tests {
         assert!(!budget.admit(1));
         budget.started = Instant::now() - BUDGET_WINDOW;
         assert!(budget.admit(1));
+    }
+
+    #[test]
+    fn sealed_audio_is_counted_by_the_packet_and_a_clear_packet_is_worth_nothing_in_a_sealed_call()
+    {
+        let clear = [0xF8, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF];
+        let mut sealed = vec![0x5A; 20];
+        sealed.extend([0x80; 8]);
+        sealed.extend([0x80 | 19, 0xE2, 0xEE]);
+        assert_eq!(audio_span(&clear, false), Some(20_000));
+        assert_eq!(audio_span(&clear, true), None);
+        assert_eq!(audio_span(&sealed, true), Some(SEALED_PACKET_US));
+        let start = Instant::now();
+        let mut budget = AudioBudget::new(start);
+        assert!(!budget.admit(None, start));
+        let seconds = 20;
+        let heard = (0..seconds * 50)
+            .filter(|packet| {
+                budget.admit(
+                    Some(SEALED_PACKET_US),
+                    start + Duration::from_millis(packet * 20),
+                )
+            })
+            .count();
+        assert_eq!(heard, 1_000, "an ordinary voice is never cut");
+        let mut flooded = AudioBudget::new(start);
+        let passed = (0..seconds * 1_000)
+            .filter(|packet| {
+                flooded.admit(
+                    Some(SEALED_PACKET_US),
+                    start + Duration::from_millis(*packet),
+                )
+            })
+            .count();
+        assert!(passed < 1_400, "{passed} packets of a flood were relayed");
     }
 }

@@ -123,6 +123,16 @@
   const discoverMode = $derived($app.mode === "discover");
   const signedOut = $derived($app.user === null);
   const serverUrl = $derived($app.baseUrl);
+  const sealing = $derived(
+    $app.channels.some((channel) => channel.voice_encrypted === true) || $app.dms.some((dm) => dm.call_encrypted === true),
+  );
+
+  $effect(() => {
+    if (sealing) {
+      void import("./lib/sealWatch").then((loaded) => loaded.watchSeals()).catch(() => undefined);
+    }
+  });
+
   const voiceActive = $derived(
     $app.voice.connected || $app.voice.mode !== null || $voiceJoining !== null,
   );

@@ -16,7 +16,7 @@ Sources consultées avant le code, fiche marquée à la fin du jalon. Chaque lig
 | 1 | Tous les salons vocaux et appels privés sont chiffrés, sans réglage | réglage par salon vocal (« Gérer les salons ») et par conversation, « Non chiffré » au départ ; il vaut pour le prochain appel | adapté à rcord : fonction expérimentale, l’identité des participants n’est pas encore vérifiée, et les robots de musique perdraient la parole |
 | 2 | Appels privés et de groupe | même choix par conversation, ouvert à tout participant, depuis l’en-tête | adapté à rcord : même raison |
 | 3 | Conférences exclues | exclues : le réglage n’existe pas, le serveur refuse (400) et la fenêtre du salon le dit | identique |
-| 4 | Voix, caméra et partage d’écran avec son | mêmes médias, plus le chuchotement, par le serveur vocal ; en P2P, la voix seulement | adapté à rcord : le P2P de rcord ne porte pas la vidéo |
+| 4 | Voix, caméra et partage d’écran avec son | mêmes médias, plus le chuchotement, par le serveur vocal ; en P2P, la voix est directe, la caméra et l’écran passent chiffrés par le relais WebSocket (depuis J62c) | adapté à rcord : le P2P de rcord ne porte pas la vidéo |
 | 5 | Table de sons mixée dans l’appel | sons joués par chaque appareil à partir d’un événement du serveur, en dehors du chiffrement | adapté à rcord : mécanisme d’origine de la table de sons, limite écrite dans `voice-e2ee.md` |
 | 6 | Taille d’un appel | 64 personnes au plus dans un appel chiffré, la 65e lit pourquoi | adapté à rcord : borne du groupe MLS |
 
@@ -45,7 +45,7 @@ Sources consultées avant le code, fiche marquée à la fin du jalon. Chaque lig
 | --- | --- | --- | --- |
 | 16 | Cadenas vert et « Chiffré de bout en bout » dans l’appel | bouclier et « Chiffré (expérimental) » ; vert seulement pendant l’envoi | adapté à rcord : pas de promesse complète avant la vérification des participants |
 | 17 | État visible avant d’entrer | bouclier et texte sur le salon, l’en-tête de la conversation et la bannière d’appel ; « non chiffré » dit aussi | adapté à rcord : les deux états existent |
-| 18 | Code de confidentialité et vérification des participants | non proposé | non fait : prévu avec la vérification visible |
+| 18 | Code de confidentialité et vérification des participants | livrés par J62c, voir `appels-verification-j62c.md` | adapté à rcord : liste des détenteurs des clés au lieu d’une vérification personne par personne |
 | 19 | Échec de l’accord | après 5 s : « La sécurisation de l’appel a échoué… », puis l’annonce du retour ; les personnes hors de l’accord sont nommées | adapté à rcord : Discord ferme la connexion |
 | 20 | Hors ligne | envoi suspendu 2 s après la coupure, message, reprise automatique | adapté à rcord : même raison |
 | 21 | Téléphone, clavier, lecteur d’écran | réglage au clavier, zones `alert` et `status`, 390 px | identique |

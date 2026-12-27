@@ -1,8 +1,8 @@
 import type { VideoSource } from "../api";
-import type { RelayLink } from "./client";
 import { kindOf } from "./protocol";
 import type { RelayFrame } from "./protocol";
 import { VP8_DECODER_CONFIG, vp8EncoderConfig } from "./support";
+import type { RelayOutlet } from "./veil";
 
 export type FlowStats = {
   width: number | null;
@@ -143,7 +143,7 @@ function measure(
 
 export class RelayVideoSender {
   private readonly source: VideoSource;
-  private readonly link: RelayLink;
+  private readonly outlet: RelayOutlet;
   private track: MediaStreamTrack;
   private wanted = false;
   private closed = false;
@@ -166,10 +166,10 @@ export class RelayVideoSender {
   private largestKeyframe = 0;
   private sample: FlowSample | null = null;
 
-  constructor(source: VideoSource, track: MediaStreamTrack, link: RelayLink) {
+  constructor(source: VideoSource, track: MediaStreamTrack, outlet: RelayOutlet) {
     this.source = source;
     this.track = track;
-    this.link = link;
+    this.outlet = outlet;
   }
 
   replaceTrack(track: MediaStreamTrack): void {
@@ -312,11 +312,15 @@ export class RelayVideoSender {
     }
     this.lastFrameAt = now;
     this.fresh = false;
+    if (!this.outlet.open) {
+      this.forceKey = true;
+      return;
+    }
     const encoder = this.ensureEncoder(fit(frame.displayWidth, frame.displayHeight, LIMITS[this.source]));
     if (encoder === null) {
       return;
     }
-    if (this.link.backlog > BACKLOG_BYTES || encoder.encodeQueueSize > ENCODE_QUEUE_MAX) {
+    if (this.outlet.backlog > BACKLOG_BYTES || encoder.encodeQueueSize > ENCODE_QUEUE_MAX) {
       this.skipped += 1;
       return;
     }
@@ -370,18 +374,22 @@ export class RelayVideoSender {
   }
 
   private deliver(chunk: EncodedVideoChunk): void {
-    const payload = new Uint8Array(chunk.byteLength);
+    const size = chunk.byteLength;
+    const payload = new Uint8Array(size);
     chunk.copyTo(payload);
-    if (!this.link.sendMedia(kindOf(this.source), chunk.type === "key", chunk.timestamp, payload)) {
+    const lost = (): void => {
       this.forceKey = true;
+    };
+    if (!this.outlet.sendMedia(kindOf(this.source), chunk.type === "key", chunk.timestamp, payload, lost)) {
+      lost();
       return;
     }
     this.faults = 0;
     this.frames += 1;
-    this.bytes += payload.byteLength;
+    this.bytes += size;
     if (chunk.type === "key") {
       this.keyframes += 1;
-      this.largestKeyframe = Math.max(this.largestKeyframe, payload.byteLength);
+      this.largestKeyframe = Math.max(this.largestKeyframe, size);
     }
   }
 
@@ -454,6 +462,11 @@ export class RelayVideoReceiver {
 
   restart(): void {
     this.awaitingKey = true;
+  }
+
+  miss(): void {
+    this.awaitingKey = true;
+    this.ask();
   }
 
   stats(): FlowStats {

@@ -7,6 +7,8 @@ export type SealView = { phase: SealPhase; label: string; detail: string };
 
 export const sealState = writable<SealState | null>(null);
 
+export const verifyWanted = writable<"dock" | "stage" | null>(null);
+
 export const SEAL_FAILURE =
   "La sécurisation de l'appel a échoué. Votre son et votre image ne sont pas envoyés. Nouvel essai en cours.";
 
@@ -16,16 +18,13 @@ export const SEAL_STUCK =
 export const SEAL_RETURN = "L'appel est de nouveau sécurisé : votre son et votre image sont envoyés.";
 
 export const SEAL_LIMITS =
-  "Fonction expérimentale : l'identité des participants n'est pas vérifiée, et un serveur modifié pourrait encore ajouter quelqu'un à l'appel.";
+  "Fonction expérimentale : l'identité des participants n'est pas vérifiée à votre place, et un serveur modifié pourrait encore ajouter quelqu'un à l'appel. Pendant l'appel, comparez le code et regardez qui détient les clés.";
 
 export const CLEAR_CALL = {
   label: "Appel non chiffré",
   detail:
     "Le son et l'image sont protégés jusqu'au serveur ou jusqu'à chaque participant, mais l'appel n'est pas chiffré de bout en bout.",
 } as const;
-
-export const PEER_VIDEO_BLOCKER =
-  "Un appel chiffré ne transporte la caméra et le partage d'écran que par le serveur vocal, absent de cette instance.";
 
 const LABEL = "Chiffré (expérimental)";
 
@@ -67,6 +66,20 @@ export function outsideNote(names: readonly string[], removable: boolean): strin
     ? "Ces personnes n'entendent rien et ne sont pas entendues."
     : "Cette personne n'entend rien et n'est pas entendue.";
   return `Pas encore dans l'accord : ${who}. ${effect} ${remedy}`;
+}
+
+export function strangerNote(names: readonly string[]): string | null {
+  if (names.length === 0) {
+    return null;
+  }
+  const many = names.length > 1;
+  return `${many ? "Ces comptes détiennent" : "Ce compte détient"} les clés de l'appel sans être dans le salon : ${listed(names)}. Votre son et votre image ne partent pas tant que cela dure. Quittez l'appel, puis rejoignez-le.`;
+}
+
+export function doubledNote(names: readonly string[]): string | null {
+  return names.length === 0
+    ? null
+    : `Présence en double dans les clés de l'appel : ${listed(names)}. Ne dites rien de confidentiel, quittez l'appel, puis rejoignez-le.`;
 }
 
 export const SEAL_LEFT_OUT =

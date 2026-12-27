@@ -1,6 +1,6 @@
 # Chiffrement de bout en bout de la voix : groupe MLS et trames d’un appel
 
-Ce document est la référence du chiffrement de bout en bout de la voix et de la vidéo de rcord. Il décrit l’accord de clés de groupe livré en J62a : tous les participants d’un salon vocal ou d’un appel privé partagent un groupe MLS (RFC 9420) à jour, dont le secret de chaque époque n’est jamais connu du serveur. Depuis J62b, un salon vocal ou les appels d’une conversation peuvent être réglés sur « Chiffré (expérimental) » : chaque trame de voix, de caméra, d’écran et de son d’écran y est alors chiffrée sur l’appareil qui l’envoie avec une clé tirée de ce groupe, et le serveur la relaie sans la lire (sections 10 à 13). Le réglage de départ reste « Non chiffré ». Le relais WebSocket ne transporte rien d’un appel chiffré, et la vérification visible de l’identité des participants n’est pas encore livrée : l’interface parle toujours de fonction expérimentale et n’annonce jamais un appel vérifié.
+Ce document est la référence du chiffrement de bout en bout de la voix et de la vidéo de rcord. Il décrit l’accord de clés de groupe livré en J62a : tous les participants d’un salon vocal ou d’un appel privé partagent un groupe MLS (RFC 9420) à jour, dont le secret de chaque époque n’est jamais connu du serveur. Depuis J62b, un salon vocal ou les appels d’une conversation peuvent être réglés sur « Chiffré (expérimental) » : chaque trame de voix, de caméra, d’écran et de son d’écran y est alors chiffrée sur l’appareil qui l’envoie avec une clé tirée de ce groupe, et le serveur la relaie sans la lire (sections 10 à 13). Depuis J62c, le relais WebSocket transporte ces mêmes trames (section 14), chaque participant peut lire un code de l’appel et la liste de ceux qui détiennent les clés (section 15), et l’appareil retient les salons qu’il a vus chiffrés (section 16). Le réglage de départ reste « Non chiffré ». L’interface parle toujours de fonction expérimentale et n’annonce jamais un appel vérifié : la comparaison des codes reste à faire par les personnes.
 
 Code : `crates/rcord-mls` (logique de client et service de livraison, natif), `crates/rcord-mls-wasm` (liaison `wasm-bindgen` pour l’interface), `crates/rcord-proto/src/voice_mls.rs` (messages du gateway et bornes), `crates/rcord-server/src/gateway/voice_mls.rs` (salle MLS de chaque salon), `apps/desktop/ui/src/lib/voiceMlsDriver.ts` (automate du client de l’interface) et `apps/desktop/ui/src/lib/voiceMls.ts` (chargement du module et branchement au gateway). Trames : `apps/desktop/ui/src/lib/frameCrypto.ts` (format), `frameVault.ts` (clés, compteur, rejeu), `voiceCryptoWorker.ts` (transformation des trames), `mediaGate.ts` et `mediaCipher.ts` (droit d’envoyer), `crates/rcord-mls/src/frames.rs` (même format en Rust, pour les essais) et `docs/protocol/voice-frames-vectors.json` (vecteurs communs).
 
@@ -117,7 +117,7 @@ Un échec de lecture d’un Commit ou d’un Welcome accepté par le serveur est
 ### Époque et authentificateur
 
 - Après chaque Commit appliqué ou Welcome, le module expose à l’interface le numéro d’époque, l’authentificateur d’époque (32 octets, `epoch_authenticator` de la RFC) et la liste des identités du groupe. Tous les membres d’une même époque ont le même authentificateur ; il change à chaque époque. Les secrets (secret d’époque, exportateur, clés privées) restent dans le module WebAssembly : aucune fonction de la liaison ne les rend.
-- Le code de confidentialité lisible (6 blocs de 5 chiffres) dérivé de l’authentificateur et le badge ne sont pas encore livrés.
+- Le code de l’appel (6 blocs de 5 chiffres) est calculé sur l’appareil à partir de l’authentificateur (section 15).
 
 ## 5. Cas de concurrence
 
@@ -166,7 +166,7 @@ Le test `e2e_j62a_voice_mls::no_message_seen_by_the_server_carries_an_epoch_secr
 
 ## 8. Limites connues
 
-- Le serveur reste maître de la liste des participants (SO-012, défaut de sécurité connu, non corrigé, suivi hors dépôt). La parade est la comparaison des codes de confidentialité, pas encore livrée.
+- Le serveur reste maître de la liste des participants (SO-012, limite connue, suivi hors dépôt) : il peut faire entrer quelqu’un dans le groupe. Ce qui a changé en J62c : l’appareil montre qui détient les clés d’après le groupe lui-même, signale une présence absente du salon ou en double, et donne un code et des empreintes à comparer (section 15). Rien n’empêche l’ajout ; il se voit si les participants regardent et comparent.
 - La clé d’instance change à chaque redémarrage du serveur ; les groupes, qui vivent en mémoire comme les états vocaux, sont refondés après un redémarrage.
 - Un client hors groupe (robot, module arrêté) ne bloque pas les autres : dans un appel chiffré ils s’entendent sans lui, il n’entend rien et n’est pas entendu, et chacun le lit dans l’interface (section 13).
 - Participants malveillants : le serveur ne peut pas départager un engageur et un unique signaleur (section 4). Tant qu’ils restent dans le salon, ils peuvent retarder l’accord de clés ou tenir d’autres participants à l’écart ; après leur départ, l’accord revient dans le délai de la section 4 (SO-011, limite de sécurité connue, et SO-073, défaut de sécurité corrigé pour les clients à jour, suivis hors dépôt). Leur présence n’ouvre rien à un tiers : aucun message de l’accord, même relayé par un membre, n’ouvre une époque à une personne qui n’en est pas membre (`every_message_relayed_by_a_member_opens_no_epoch_to_somebody_outside_it`) ; un membre peut en revanche toujours transmettre lui-même ce qu’il reçoit.
@@ -236,7 +236,7 @@ Rien ne sort sans une autorisation que le Worker applique lui-même. Quand elle 
 
 - `channels.voice_encrypted` et `dm_channels.call_encrypted` (migration `0072`) disent le choix du prochain appel. L’état d’un appel est fixé par la première personne qui y entre et ne change plus jusqu’à ce que la dernière personne en sorte ; un robot resté seul ne le retient pas, et sa place prend l’état de l’appel suivant ; `VoiceStateEvent.encrypted` le porte.
 - `POST /voice/join` avec `encrypts_media: true` déclare que l’appareil sait chiffrer. Sans cette déclaration, l’entrée dans un appel chiffré est refusée (`40162`), de même qu’un déplacement par un modérateur ; au-delà de 64 personnes, `40163`. Le serveur ne peut pas vérifier la déclaration : un client qui ment n’entend et ne montre rien.
-- Le relais SFU jette et compte toute trame sans suffixe dans un appel chiffré, d’où qu’elle vienne. Le relais WebSocket refuse l’appel entier. Les paquets d’un robot sont jetés, et `VOICE_SERVER_UPDATE.encrypted` le lui dit.
+- Le relais SFU jette et compte toute trame sans suffixe dans un appel chiffré, d’où qu’elle vienne. Le relais WebSocket fait de même (section 14). Les paquets d’un robot sont jetés, et `VOICE_SERVER_UPDATE.encrypted` le lui dit.
 - Demandes d’images clés, appel chiffré ou non : pour chaque spectateur, diffuseur et source, 8 d’avance puis une toutes les 5 s.
 - Un salon de conférence ne se chiffre pas (`400`).
 
@@ -248,8 +248,62 @@ Rien ne sort sans une autorisation que le Worker applique lui-même. Quand elle 
 - Un client qui attendait un appel chiffré et reçoit une réponse « non chiffré » quitte l’appel avant d’avoir ouvert une liaison. Déplacé par un modérateur d’un appel chiffré vers un salon qui ne l’est pas, il coupe micro, caméra et partage et le dit.
 - Un participant peut écrire une trame au nom d’un autre membre de l’appel, puisque tous connaissent toutes les clés d’envoi, ou donner la clé à quelqu’un.
 - Le chuchotement utilise les mêmes clés que le reste de l’appel : c’est le serveur qui choisit à qui il le remet. Le serveur seul ne peut pas l’écouter ; un serveur modifié qui le remettrait à un autre participant le lui ferait entendre, sans que personne ne le voie.
-- Un serveur modifié peut encore ajouter un participant : il est visible dans la liste, mais son identité n’est pas vérifiée. L’état affiché avant l’entrée est celui que le serveur annonce.
-- Le serveur voit toujours qui parle, quand, combien de temps, la taille et le rythme des trames, le niveau sonore que le navigateur joint à chaque paquet audio (`ssrc-audio-level`), et les octets clairs du tableau ci-dessus. Une étiquette de 8 octets laisse à un faussaire une chance sur 2^64 par trame.
-- Sans serveur vocal (P2P), un appel chiffré ne porte que la voix. Les sons de la table sont joués par chaque appareil à partir d’un événement du serveur : ils ne sont pas chiffrés de bout en bout. Le tableau blanc, le visionnage commun, les jeux et les activités passent par le serveur comme avant : seuls le son et l’image de l’appel sont chiffrés. L’aperçu miniature d’un partage d’écran n’est ni envoyé ni accepté dans un appel chiffré.
+- Un serveur modifié peut encore ajouter un participant : il est visible dans la liste de ceux qui détiennent les clés (section 15), mais rcord ne vérifie pas son identité à la place des personnes. L’état affiché avant l’entrée est celui que le serveur annonce ; l’appareil ne le contredit que pour un salon qu’il a déjà vu chiffré (section 16).
+- Le serveur voit toujours qui parle, quand, combien de temps, la taille et le rythme des trames, et les octets clairs du tableau ci-dessus. Le niveau sonore que le navigateur joint à chaque paquet audio (`ssrc-audio-level`) n’est plus envoyé dans un appel chiffré : l’extension est retirée de toute description reçue avant `setRemoteDescription`, pour le SFU comme en pair-à-pair. Une étiquette de 8 octets laisse à un faussaire une chance sur 2^64 par trame.
+- Sans serveur vocal (P2P), la voix va d’un appareil à l’autre ; la caméra, l’écran et son son passent par le relais WebSocket, chiffrés (section 14).
+- Ce que chaque fonction du vocal laisse au serveur ou à un tiers est dressé en section 17.
 - Un navigateur sans `RTCRtpScriptTransform` est refusé : il faut Chrome ou Edge 141, Firefox 117 ou Safari 15.4 au moins. Seul Chrome a été essayé.
 - Clips et replay vocal travaillent sur l’appareil, après déchiffrement ou avant chiffrement : ce qu’une personne enregistre n’est plus protégé par l’appel.
+
+## 14. Relais WebSocket (J62c)
+
+Le relais de secours (`voice.md`, « Repli par WebSocket ») porte dans un appel chiffré ce qu’il porte en clair : voix, caméra, écran et son d’écran. L’en-tête binaire ne change pas ; la charge est une trame de la section 10, avec les mêmes clés.
+
+- Un seul point de passage côté client : `RelayVeil` (`src/lib/relay/veil.ts`). Chaque paquet encodé part au Worker de l’appel (ordre `seal`), qui applique le droit d’envoyer de la section 11, prend le compteur commun et rend la trame. Sans clé, sans autorisation ou sans Worker, il n’y a rien à envoyer ; la session ne garde aucun chemin de rechange en clair.
+- Le compteur est le même que celui du SFU et du pair-à-pair : un appareil qui passe du SFU au relais puis revient ne réutilise jamais un couple (clé, compteur).
+- Les trames gardent leur ordre. Une trame retenue au milieu d’une vidéo fait attendre l’image clé suivante, à l’envoi comme à la réception ; 64 trames au plus attendent le Worker par média, les suivantes sont abandonnées.
+- Le serveur ne relaie que les trames marquées, d’un appel chiffré vers le même appel, et ne lit que l’en-tête : chaque paquet de voix y compte pour 20 ms, faute de pouvoir lire la durée Opus. À la réception, l’appareil décide lui-même si une image est une image clé, d’après l’octet VP8 authentifié, jamais d’après le drapeau de l’en-tête. Un relais ouvert pour un appel en clair ne sert jamais un appel chiffré, ni l’inverse. Les paquets d’un robot sont jetés.
+- Limites : le type du média est authentifié par la trame, mais l’horodatage de l’en-tête ne l’est pas ; un serveur modifié peut décaler le son et l’image, retarder ou jeter une trame, sans pouvoir la lire ni la changer.
+
+Mesure du 27 décembre 2026, Chrome, trois comptes sur la même machine, SFU rendu injoignable : sur 8 arrivées et 8 départs, aucun trou de son entre les personnes présentes, chiffré comme en clair (seuil : 100 ms). La personne qui arrive entend les autres après 687 à 708 ms chiffré, contre 50 à 63 ms en clair : c’est le temps de l’accord de clés. Aucune annonce de transition n’est donc ajoutée ; le protocole DAVE de Discord en a une (`PREPARE_TRANSITION`, `EXECUTE_TRANSITION`).
+
+## 15. Code de l’appel et détenteurs des clés (J62c)
+
+Onglet « Confidentialité » de la connexion vocale, ouvert aussi par « Vérifier » sur la ligne de sécurité de l’appel.
+
+- **Code de l’appel** : 6 blocs de 5 chiffres, `SHA-256("rcord call code 1" ‖ authentificateur d’époque)`, lu par groupes de 5 octets gros-boutistes modulo 100 000. Il est le même pour tous les membres d’une époque, quel que soit le chemin (SFU, pair-à-pair, relais), et change à chaque arrivée et à chaque départ.
+- **Empreinte d’un participant** : même forme, `SHA-256("rcord call print 1" ‖ identifiant du compte sur 8 octets gros-boutistes ‖ clé publique de signature de sa feuille)`. Elle vaut pour une entrée dans l’appel, pas pour un appareil ni pour une personne : la clé est tirée à chaque connexion vocale et peut l’être de nouveau pendant l’appel quand l’accord est repris.
+- **Détenteurs** : la liste vient de l’arbre du groupe MLS que l’appareil utilise, jamais de la liste du serveur. Une présence du groupe absente du salon et un compte présent deux fois sont signalés, dans la liste et sur la ligne de l’appel. Deux comptes au même nom affiché le sont aussi, car les noms viennent du serveur.
+- Le code et les empreintes ne sont montrés que si l’envoi est ouvert, sans échéance, sur la dernière époque reçue. Ils disparaissent pendant une bascule de clé, un départ, une coupure du gateway, une reprise de l’accord ou un échec. Aucune marque « vérifié » n’existe ni ne passe d’un appel à l’autre.
+- Ce que la comparaison montre : des appareils qui lisent le même code partagent la même époque, donc les mêmes clés et la même liste. Ce qu’elle ne montre pas : qui est derrière un nom, un appareil piraté, une personne qui enregistre, une application modifiée par le serveur qui la distribue. Elle doit se faire hors de rcord : un serveur qui transmet le code peut le changer.
+- Les chiffres sont courts pour être lus : 30 chiffres portent moins d’information que l’authentificateur.
+
+## 16. Salons déjà vus chiffrés (J62c)
+
+- L’appareil retient, par compte et dans le stockage local (`rcord.sealed.v1:<compte>`), les salons et conversations où il est entré chiffré (200 au plus) et ceux qu’il a vus annoncés chiffrés (200 au plus, liste à part : une longue liste d’annonces ne chasse pas un salon où la personne est entrée).
+- Si un tel salon est annoncé non chiffré, une question s’affiche avant toute demande au serveur : ni micro, ni place, ni sonnerie. « Ne pas entrer » est le choix par défaut. Entrer efface ce salon de la mémoire ; une entrée qui échoue la garde. Une reprise automatique, un déplacement par un modérateur ou un salon temporaire donné par le serveur ne posent pas la question : l’entrée est refusée et la raison est écrite.
+- Changer soi-même le réglage vers « Non chiffré » efface le salon de la mémoire de cet appareil.
+- Limites : la première entrée dépend toujours de ce que le serveur annonce ; la mémoire est effacée à la déconnexion du compte, avec les autres données locales ; elle ne passe pas d’un appareil à l’autre ; un stockage refusé par le navigateur ne retient rien ; un salon jamais affiché sur cet appareil n’est pas connu, et un salon supprimé puis recréé sous le même nom est un salon nouveau.
+
+## 17. Ce que chaque fonction du vocal laisse voir
+
+Dans un appel « Chiffré (expérimental) ». « Présence » veut dire : qui est là, depuis quand, micro coupé, partage en cours.
+
+| Fonction | Ce que le serveur voit ou peut faire | Un tiers | Dans l’interface |
+| --- | --- | --- | --- |
+| Voix, caméra, écran, son d’écran | présence, taille et rythme des trames, octets clairs de la section 10 ; pas le contenu | un serveur TURN voit la même chose et les adresses | « Chiffré (expérimental) » |
+| Qui parle | début et fin de chaque prise de parole, envoyés par le client (`VOICE_SPEAKING`) | non | onglet « Confidentialité » |
+| Niveau sonore de chaque paquet | rien depuis J62c ; le rythme et la taille des paquets restent visibles | non | aucune mention |
+| Chuchotement | à qui, et quand ; choisit à qui la voix est remise | non | section 13 |
+| Table de sons, sons d’entrée | quel son, par qui, quand ; garde les fichiers et demande à chaque appareil de les jouer | non | onglet « Confidentialité » |
+| Tableau blanc | tout le contenu, gardé en mémoire | non | onglet « Confidentialité » |
+| Visionnage commun | l’adresse de la vidéo, la position, les commandes | le site de la vidéo voit chaque appareil | onglet « Confidentialité » |
+| Jeux et activités intégrés | tout l’état de la partie et ses résultats | non | onglet « Confidentialité » |
+| Applications embarquées | session et participants transmis à l’application | l’application voit le pseudo, l’avatar et l’adresse de chacun | onglet « Confidentialité » |
+| Clips et Replay | les accords donnés ; le fichier seulement si la personne le publie, comme toute pièce jointe | non | accords dans le même onglet |
+| Aperçu miniature d’un écran | coupé : ni envoyé, ni accepté | non | dit sur la carte d’aperçu et dans l’onglet « Confidentialité » |
+| Robots, musique comprise | présence ; coupés : rien n’est entendu ni diffusé | le robot ne reçoit que des trames qu’il ne peut pas lire | dit sur la ligne de l’appel et dans l’onglet « Confidentialité » |
+| Réduction de bruit | rien : elle tourne sur l’appareil, avant le chiffrement | non | aucune mention |
+| Sonnerie, invitations, statut du salon | qui appelle qui, quand, et le texte du statut | non | aucune mention |
+| Qualité et codecs demandés | résolution, débit et codec de chaque partage | non | aucune mention |
+| Salon de conférence | ne se chiffre pas : le serveur entend et voit tout | non | le réglage n’y est pas proposé |
