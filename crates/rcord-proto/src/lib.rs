@@ -30,6 +30,8 @@ pub mod ignores;
 pub mod inbox;
 pub mod instance_ai;
 pub mod interaction;
+pub mod lookalike;
+mod lookalike_forms;
 pub mod marketplace;
 pub mod moderation;
 pub mod notices;

@@ -492,6 +492,7 @@
             <label class="sr-only" for="gartic-sentence">Votre phrase</label>
             <textarea
               id="gartic-sentence"
+              data-rcord-protected="compose"
               class="sentence"
               rows="2"
               maxlength={TEXT_MAX}

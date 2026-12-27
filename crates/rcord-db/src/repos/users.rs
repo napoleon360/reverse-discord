@@ -7,6 +7,7 @@ use rcord_proto::identity::{
     known_frame, stored_name_style, stored_tag, ActiveTag, CustomDecoration,
 };
 use rcord_proto::ids::{ChannelId, GuildId, Snowflake, UserId};
+use rcord_proto::lookalike::NameShape;
 use rcord_proto::presence::CustomStatus;
 use rcord_proto::rest::User;
 use rcord_proto::social::{MutualGuild, UpdateProfileRequest};
@@ -181,13 +182,11 @@ pub(crate) type UserColumns = (
     Option<String>,
     Option<String>,
     Option<String>,
-    Option<String>,
 );
 
 pub(crate) type UserRow = (
     i64,
     String,
-    Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -204,13 +203,12 @@ type CredentialRow = (
     Option<String>,
     Option<String>,
     Option<String>,
-    Option<String>,
     i64,
     i64,
 );
 
 pub(crate) fn map_columns(row: UserColumns) -> User {
-    let (id, username, display_name, avatar_url, banner_url, bio, custom_status) = row;
+    let (id, username, display_name, avatar_url, banner_url, bio) = row;
     User {
         id: UserId::from_u64(id as u64),
         username,
@@ -218,7 +216,7 @@ pub(crate) fn map_columns(row: UserColumns) -> User {
         avatar_url,
         banner_url,
         bio,
-        custom_status,
+        custom_status: None,
         bot: false,
         system: false,
         official: false,
@@ -227,21 +225,12 @@ pub(crate) fn map_columns(row: UserColumns) -> User {
 }
 
 pub(crate) fn map_user(row: UserRow) -> User {
-    let (id, username, display_name, avatar_url, banner_url, bio, custom_status, is_bot, is_system) =
-        row;
+    let (id, username, display_name, avatar_url, banner_url, bio, is_bot, is_system) = row;
     User {
         bot: is_bot != 0,
         system: is_system != 0,
         official: is_bot >= 2,
-        ..map_columns((
-            id,
-            username,
-            display_name,
-            avatar_url,
-            banner_url,
-            bio,
-            custom_status,
-        ))
+        ..map_columns((id, username, display_name, avatar_url, banner_url, bio))
     }
 }
 
@@ -275,10 +264,133 @@ pub async fn canonical_taken(pool: &SqlitePool, username: &str) -> sqlx::Result<
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bearer {
+    Newcomer,
+    Person(UserId),
+    Robot { owner: UserId },
+}
+
+pub async fn twin_exists(
+    executor: &mut sqlx::SqliteConnection,
+    name: &str,
+    bearer: Bearer,
+) -> sqlx::Result<bool> {
+    let shape = NameShape::of(name);
+    let spared = match bearer {
+        Bearer::Newcomer => None,
+        Bearer::Person(id) | Bearer::Robot { owner: id } => Some(id.as_u64() as i64),
+    };
+    let people = sqlx::query_as::<_, (i64, String)>(
+        "SELECT id, username FROM users WHERE is_bot = 0 AND deleted_at IS NULL",
+    )
+    .fetch_all(&mut *executor)
+    .await?;
+    if people
+        .iter()
+        .any(|(id, taken)| spared != Some(*id) && shape.resembles(&NameShape::of(taken)))
+    {
+        return Ok(true);
+    }
+    let robots = sqlx::query_as::<_, (i64, String)>("SELECT owner_id, name FROM applications")
+        .fetch_all(&mut *executor)
+        .await?;
+    let robot = matches!(bearer, Bearer::Robot { .. });
+    let spelled = canonical_username(name);
+    Ok(robots.iter().any(|(owner, taken)| {
+        spared != Some(*owner)
+            && shape.resembles(&NameShape::of(taken))
+            && !(robot && canonical_username(taken) == spelled)
+    }))
+}
+
+pub async fn name_twin(pool: &SqlitePool, name: &str, bearer: Bearer) -> sqlx::Result<bool> {
+    let mut connection = pool.acquire().await?;
+    twin_exists(&mut connection, name, bearer).await
+}
+
+pub async fn register(
+    pool: &SqlitePool,
+    id: UserId,
+    username: &str,
+    password_hash: &str,
+) -> sqlx::Result<bool> {
+    let mut tx = super::begin_immediate(pool).await?;
+    if twin_exists(&mut tx, username, Bearer::Newcomer).await? {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    sqlx::query(
+        "INSERT INTO users (id, username, username_canonical, password_hash) VALUES (?, ?, ?, ?)",
+    )
+    .bind(id.as_u64() as i64)
+    .bind(username)
+    .bind(canonical_username(username))
+    .bind(password_hash)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NameBearer {
+    pub id: UserId,
+    pub name: String,
+    pub robot: bool,
+}
+
+pub async fn twin_names(pool: &SqlitePool) -> sqlx::Result<Vec<(NameBearer, NameBearer)>> {
+    let bearers: Vec<(NameBearer, NameShape)> = sqlx::query_as::<_, (i64, String, bool)>(
+        "SELECT id, username, 0 FROM users WHERE is_bot = 0 AND deleted_at IS NULL
+         UNION ALL
+         SELECT bot_user_id, name, 1 FROM applications
+         ORDER BY 1",
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|(id, name, robot)| {
+        let shape = NameShape::of(&name);
+        let id = Snowflake::from_u64(id as u64);
+        (NameBearer { id, name, robot }, shape)
+    })
+    .collect();
+    let mut known: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut pairs = Vec::new();
+    for (later, (bearer, shape)) in bearers.iter().enumerate() {
+        let mut earlier: Vec<usize> = shape
+            .keys()
+            .iter()
+            .filter_map(|key| known.get(key))
+            .flatten()
+            .copied()
+            .collect();
+        earlier.sort_unstable();
+        earlier.dedup();
+        for first in earlier {
+            let first = &bearers[first].0;
+            if !(first.robot
+                && bearer.robot
+                && canonical_username(&first.name) == canonical_username(&bearer.name))
+            {
+                pairs.push((first.clone(), bearer.clone()));
+            }
+        }
+        let [written, lowered] = shape.keys();
+        known.entry(written).or_default().push(later);
+        if lowered != written {
+            known.entry(lowered).or_default().push(later);
+        }
+    }
+    Ok(pairs)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UsernameChange {
     Changed { changed_at: i64 },
     Cooldown { next_change_at: i64 },
     Taken,
+    Twin,
     Unknown,
 }
 
@@ -292,14 +404,14 @@ pub async fn change_username(
     let raw_id = id.as_u64() as i64;
     let canonical = canonical_username(username);
     let mut tx = super::begin_immediate(pool).await?;
-    let current = sqlx::query_as::<_, (Option<i64>,)>(
-        "SELECT username_changed_at FROM users
+    let current = sqlx::query_as::<_, (Option<i64>, String)>(
+        "SELECT username_changed_at, username FROM users
          WHERE id = ? AND deleted_at IS NULL AND is_system = 0 AND is_bot = 0",
     )
     .bind(raw_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((changed_at,)) = current else {
+    let Some((changed_at, previous)) = current else {
         tx.rollback().await?;
         return Ok(UsernameChange::Unknown);
     };
@@ -323,6 +435,12 @@ pub async fn change_username(
     if taken {
         tx.rollback().await?;
         return Ok(UsernameChange::Taken);
+    }
+    if canonical_username(&previous) != canonical
+        && twin_exists(&mut tx, username, Bearer::Person(id)).await?
+    {
+        tx.rollback().await?;
+        return Ok(UsernameChange::Twin);
     }
     sqlx::query(
         "UPDATE users SET username = ?, username_canonical = ?, username_changed_at = ?
@@ -376,7 +494,7 @@ pub async fn find_by_username(
     username: &str,
 ) -> sqlx::Result<Option<(User, String)>> {
     let row = sqlx::query_as::<_, CredentialRow>(
-        "SELECT id, username, password_hash, display_name, avatar_path, banner_path, bio, custom_status, is_bot + 2 * is_official, is_system
+        "SELECT id, username, password_hash, display_name, avatar_path, banner_path, bio, is_bot + 2 * is_official, is_system
          FROM users WHERE username = ? COLLATE NOCASE",
     )
     .bind(username)
@@ -384,18 +502,7 @@ pub async fn find_by_username(
     .await?;
 
     Ok(row.map(
-        |(
-            id,
-            username,
-            hash,
-            display_name,
-            avatar_url,
-            banner_url,
-            bio,
-            custom_status,
-            is_bot,
-            is_system,
-        )| {
+        |(id, username, hash, display_name, avatar_url, banner_url, bio, is_bot, is_system)| {
             let user = map_user((
                 id,
                 username,
@@ -403,7 +510,6 @@ pub async fn find_by_username(
                 avatar_url,
                 banner_url,
                 bio,
-                custom_status,
                 is_bot,
                 is_system,
             ));
@@ -414,7 +520,7 @@ pub async fn find_by_username(
 
 pub async fn find_by_id(pool: &SqlitePool, id: UserId) -> sqlx::Result<Option<User>> {
     let row = sqlx::query_as::<_, UserRow>(
-        "SELECT id, username, display_name, avatar_path, banner_path, bio, custom_status, is_bot + 2 * is_official, is_system
+        "SELECT id, username, display_name, avatar_path, banner_path, bio, is_bot + 2 * is_official, is_system
          FROM users WHERE id = ?",
     )
     .bind(id.as_u64() as i64)
@@ -423,12 +529,25 @@ pub async fn find_by_id(pool: &SqlitePool, id: UserId) -> sqlx::Result<Option<Us
     Ok(row.map(map_user))
 }
 
+pub async fn with_own_status(pool: &SqlitePool, user: User) -> sqlx::Result<User> {
+    let custom_status =
+        sqlx::query_scalar::<_, Option<String>>("SELECT custom_status FROM users WHERE id = ?")
+            .bind(user.id.as_u64() as i64)
+            .fetch_optional(pool)
+            .await?
+            .flatten();
+    Ok(User {
+        custom_status,
+        ..user
+    })
+}
+
 pub async fn by_ids(pool: &SqlitePool, ids: &[UserId]) -> sqlx::Result<Vec<User>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
     let rows = sqlx::query_as::<_, UserRow>(
-        "SELECT id, username, display_name, avatar_path, banner_path, bio, custom_status, is_bot + 2 * is_official, is_system
+        "SELECT id, username, display_name, avatar_path, banner_path, bio, is_bot + 2 * is_official, is_system
          FROM users WHERE id IN (SELECT value FROM json_each(?))",
     )
     .bind(super::id_list(ids))
@@ -574,7 +693,7 @@ pub async fn update_profile(
              custom_status_text = CASE WHEN ?9 THEN ?10 ELSE custom_status_text END,
              custom_status_expires_at = CASE WHEN ?9 THEN NULL ELSE custom_status_expires_at END
          WHERE id = ?11
-         RETURNING id, username, display_name, avatar_path, banner_path, bio, custom_status, is_bot + 2 * is_official, is_system",
+         RETURNING id, username, display_name, avatar_path, banner_path, bio, is_bot + 2 * is_official, is_system",
     )
     .bind(update.display_name.is_some())
     .bind(update.display_name.clone().flatten())
@@ -649,7 +768,7 @@ pub async fn mutual_friends(
     target: UserId,
 ) -> sqlx::Result<Vec<User>> {
     let rows = sqlx::query_as::<_, UserRow>(
-        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot + 2 * u.is_official, u.is_system
+        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.is_bot + 2 * u.is_official, u.is_system
          FROM relationships mine
          JOIN relationships theirs
            ON theirs.target_id = mine.target_id AND theirs.user_id = ? AND theirs.kind = 'friend'

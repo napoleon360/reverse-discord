@@ -15,7 +15,6 @@ type RelationshipRow = (
     Option<String>,
     Option<String>,
     Option<String>,
-    Option<String>,
     String,
 );
 
@@ -226,7 +225,7 @@ pub async fn list(
     user_id: UserId,
 ) -> sqlx::Result<Vec<(User, RelationshipKind)>> {
     let rows = sqlx::query_as::<_, RelationshipRow>(
-        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, r.kind
+        "SELECT u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, r.kind
          FROM relationships r
          JOIN users u ON u.id = r.target_id
          WHERE r.user_id = ?
@@ -237,20 +236,10 @@ pub async fn list(
     .await?;
     Ok(rows
         .into_iter()
-        .filter_map(
-            |(id, username, display_name, avatar, banner, bio, custom_status, kind)| {
-                let user = map_columns((
-                    id,
-                    username,
-                    display_name,
-                    avatar,
-                    banner,
-                    bio,
-                    custom_status,
-                ));
-                RelationshipKind::parse(&kind).map(|kind| (user, kind))
-            },
-        )
+        .filter_map(|(id, username, display_name, avatar, banner, bio, kind)| {
+            let user = map_columns((id, username, display_name, avatar, banner, bio));
+            RelationshipKind::parse(&kind).map(|kind| (user, kind))
+        })
         .collect())
 }
 

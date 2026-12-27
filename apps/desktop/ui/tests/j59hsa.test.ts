@@ -314,17 +314,17 @@ test("protected zones and the reserved z-index range are refused by the sanitize
 });
 
 test("every theme selector is fenced out of the protected zones, pseudo-elements included, without raising its specificity", async () => {
-  const { ZONE_FENCE, fenceSelector } = await import("../src/lib/safeMode.ts");
+  const { HOST_FENCE, ZONE_FENCE, fenceSelector } = await import("../src/lib/safeMode.ts");
   assert.ok(ZONE_FENCE.startsWith(":where(:not([data-rcord-protected], [data-rcord-protected] *"));
   assert.equal(fenceSelector(".auth form"), `.auth form${ZONE_FENCE}`);
-  assert.equal(fenceSelector(".auth::before"), `.auth${ZONE_FENCE}::before`);
+  assert.equal(fenceSelector(".auth::before"), `.auth${ZONE_FENCE}${HOST_FENCE}::before`);
   assert.equal(fenceSelector(".a, .b > c:hover"), `.a${ZONE_FENCE}, .b > c:hover${ZONE_FENCE}`);
-  assert.equal(fenceSelector("a > ::after"), `a > *${ZONE_FENCE}::after`);
-  assert.equal(fenceSelector("::selection"), `*${ZONE_FENCE}::selection`);
-  assert.equal(fenceSelector("button:after"), `button${ZONE_FENCE}:after`);
-  assert.equal(fenceSelector(":is(.a, .b)::part(x)"), `:is(.a, .b)${ZONE_FENCE}::part(x)`);
+  assert.equal(fenceSelector("a > ::after"), `a > *${ZONE_FENCE}${HOST_FENCE}::after`);
+  assert.equal(fenceSelector("::selection"), `*${ZONE_FENCE}${HOST_FENCE}::selection`);
+  assert.equal(fenceSelector("button:after"), `button${ZONE_FENCE}${HOST_FENCE}:after`);
+  assert.equal(fenceSelector(":is(.a, .b)::part(x)"), `:is(.a, .b)${ZONE_FENCE}${HOST_FENCE}::part(x)`);
   assert.equal(fenceSelector('input[value="a,b::c"]'), `input[value="a,b::c"]${ZONE_FENCE}`);
-  assert.equal(fenceSelector("a\\:b::after"), `a\\:b${ZONE_FENCE}::after`);
+  assert.equal(fenceSelector("a\\:b::after"), `a\\:b${ZONE_FENCE}${HOST_FENCE}::after`);
   assert.match(source("src/lib/safeMode.ts"), /fenceRules\(next\.cssRules\);\r?\n\s+sheet = next;/);
 });
 
@@ -354,6 +354,9 @@ class FakeStyle {
   }
   setProperty(name: string, value: string, priority = ""): void {
     this.entries.set(name, { value, priority });
+  }
+  removeProperty(name: string): void {
+    this.entries.delete(name);
   }
 }
 

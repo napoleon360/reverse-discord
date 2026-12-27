@@ -2,7 +2,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use rcord_client_core::api::RestClient;
 use rcord_client_core::gateway::{GatewayClient, GatewayError};
 use rcord_client_core::state::ClientState;
-use rcord_db::repos::instance;
+use rcord_db::repos::{instance, users};
 use rcord_db::Db;
 use rcord_proto::admin::{InstanceSettingsPatch, RegistrationMode};
 use rcord_proto::ids::{
@@ -230,6 +230,7 @@ pub enum AdminCommand {
         yes: bool,
     },
     Purge,
+    Lookalikes,
     Settings {
         #[arg(long, value_enum)]
         registration_mode: Option<RegistrationArg>,
@@ -640,6 +641,31 @@ async fn administer(
                 report.expired_audit_entries,
                 report.expired_link_previews
             )?;
+            Ok(())
+        }
+        AdminCommand::Lookalikes => {
+            let db = Db::connect(&config.database_url).await?;
+            let pairs = users::twin_names(&db.pool).await?;
+            for (first, second) in &pairs {
+                let kind = |bearer: &users::NameBearer| {
+                    if bearer.robot {
+                        "robot"
+                    } else {
+                        "compte"
+                    }
+                };
+                writeln!(
+                    out,
+                    "{} {} {} | {} {} {}",
+                    kind(first),
+                    first.id,
+                    first.name.escape_default(),
+                    kind(second),
+                    second.id,
+                    second.name.escape_default()
+                )?;
+            }
+            writeln!(out, "paires={}", pairs.len())?;
             Ok(())
         }
         AdminCommand::Settings {

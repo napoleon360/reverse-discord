@@ -341,6 +341,7 @@
                 <label for={`petitbac-answer-${index}`}>{category}</label>
                 <input
                   id={`petitbac-answer-${index}`}
+                  data-rcord-protected="compose"
                   bind:this={inputs[index]}
                   type="text"
                   autocomplete="off"

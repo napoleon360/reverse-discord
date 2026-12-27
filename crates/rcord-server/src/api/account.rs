@@ -289,7 +289,7 @@ pub(super) async fn replace_media(
         .ok_or(AppError::NotFound)?;
     profile_media::discard(state, previous.as_deref()).await;
     announce_profile(state, &updated).await?;
-    Ok(updated)
+    Ok(users::with_own_status(&state.db.pool, updated).await?)
 }
 
 pub(super) async fn upload_media(

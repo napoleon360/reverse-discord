@@ -104,6 +104,7 @@
   <button type="button" class="ui-backdrop" aria-label="Fermer le formulaire" tabindex="-1" onclick={close}></button>
   <div
     class="ui-dialog bot-modal"
+    data-rcord-protected="compose"
     role="dialog"
     aria-modal="true"
     aria-labelledby={titleId}

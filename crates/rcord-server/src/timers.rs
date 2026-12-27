@@ -33,7 +33,7 @@ pub async fn expire_custom_statuses(state: &AppState, now: i64) -> anyhow::Resul
     }
     for user_id in &expired {
         if let Some(user) = users::find_by_id(&state.db.pool, *user_id).await? {
-            crate::api::users::announce_profile(state, &user).await?;
+            crate::api::users::announce_own_card(state, user).await?;
         }
     }
     for user_id in presence::expire_custom(&expired) {

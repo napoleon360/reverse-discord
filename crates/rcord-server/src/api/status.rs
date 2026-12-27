@@ -104,7 +104,7 @@ pub async fn apply(
         let text_after = custom.and_then(|kept| kept.text);
         if text_before != text_after {
             if let Some(user) = users::find_by_id(pool, user_id).await? {
-                super::users::announce_profile(state, &user).await?;
+                super::users::announce_own_card(state, user).await?;
             }
         }
     }

@@ -26,6 +26,7 @@ use rcord_proto::application::{
     COMMAND_LIMIT, COMMAND_LIMIT_CODE, CONTEXT_COMMANDS_PER_TYPE, CONTEXT_COMMAND_LIMIT,
     CONTEXT_COMMAND_LIMIT_CODE, MAX_APPLICATIONS_PER_USER, MAX_COMMANDS_PER_APPLICATION,
 };
+use rcord_proto::canonical::canonical_username;
 use rcord_proto::ids::{ApplicationId, CommandId, GuildId, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::User;
@@ -179,6 +180,14 @@ pub async fn list(
     Ok(Json(listed))
 }
 
+async fn free_robot_name(state: &AppState, name: &str, owner: UserId) -> AppResult<()> {
+    super::auth::fresh_name(name)?;
+    if users::name_twin(&state.db.pool, name, users::Bearer::Robot { owner }).await? {
+        return Err(super::auth::lookalike_username());
+    }
+    Ok(())
+}
+
 pub async fn create(
     State(state): State<AppState>,
     user: AuthUser,
@@ -187,7 +196,7 @@ pub async fn create(
     throttle_changes(&state, user.id)?;
     let name =
         valid_application_name(&body.name).ok_or_else(|| AppError::BadRequest(NAME_RULE.into()))?;
-    crate::system::refuse_reserved(&name)?;
+    free_robot_name(&state, &name, user.id).await?;
     let description = validated_description(&body.description)?;
     let id: ApplicationId = state.next_id().await;
     let bot_user_id: UserId = state.next_id().await;
@@ -259,8 +268,11 @@ pub async fn update(
         ),
         None => None,
     };
-    if let Some(name) = &name {
-        crate::system::refuse_reserved(name)?;
+    if let Some(name) = name
+        .as_deref()
+        .filter(|name| canonical_username(name) != canonical_username(&record.name))
+    {
+        free_robot_name(&state, name, user.id).await?;
     }
     let description = body
         .description

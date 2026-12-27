@@ -1142,6 +1142,8 @@
   class="composer"
   class:dragging
   class:compact
+  data-rcord-protected="compose"
+  data-rcord-target={placeholder}
   bind:this={composerForm}
   onsubmit={onSubmit}
   ondragenter={onDragOver}
@@ -1590,6 +1592,13 @@
     flex-direction: column;
     gap: 8px;
     padding: 0 16px 16px;
+  }
+  .composer::after {
+    position: absolute;
+    top: -7px;
+    left: 28px;
+    max-width: calc(100% - 56px);
+    margin: 0;
   }
   .composer.dragging .row {
     border-style: dashed;

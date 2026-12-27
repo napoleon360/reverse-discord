@@ -2287,3 +2287,94 @@ async fn an_hd_animated_banner_is_accepted_and_served_subsampled() {
     assert_eq!(frames, 68);
     assert_eq!(shown, 135 * 4);
 }
+
+#[tokio::test]
+async fn a_new_name_never_looks_like_someone_else_and_no_existing_account_is_touched() {
+    let server = spawn_server().await;
+    let alice = server.register("alice").await;
+    let marc = server.register("marc").await;
+    let register = |name: &'static str| {
+        server.public(
+            Method::POST,
+            "/auth/register",
+            Some(json!({ "username": name, "password": PASSWORD })),
+        )
+    };
+    for (name, code) in [
+        ("aIice", 40167),
+        ("a1ice", 40167),
+        ("\u{FF41}l\u{0131}ce", 40167),
+        ("\u{0430}lice", 40168),
+        ("p\u{03B1}ul", 40168),
+        ("c1yde", 40056),
+        ("adm\u{0131}n", 40056),
+    ] {
+        let (status, body) = register(name).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
+        assert_eq!(body["code"], code, "{name}: {body}");
+        assert!(!body.to_string().contains("alice"), "{body}");
+    }
+    for name in [
+        "\u{00C9}lo\u{00EF}se",
+        "\u{0418}\u{0432}\u{0430}\u{043D}",
+        "\u{0391}\u{03BB}\u{03AD}\u{03BE}\u{03B7}\u{03C2}",
+        "\u{0645}\u{062D}\u{0645}\u{062F}",
+        "\u{3055}\u{304F}\u{3089}",
+        "alicia",
+    ] {
+        let (status, body) = register(name).await;
+        assert_eq!(status, StatusCode::OK, "{name}: {body}");
+    }
+
+    sqlx::query("UPDATE users SET username = ?, username_canonical = ? WHERE id = ?")
+        .bind("\u{0430}lice")
+        .bind("\u{0430}lice")
+        .bind(marc.id.as_u64() as i64)
+        .execute(&server.pool)
+        .await
+        .expect("a twin from an older version");
+    let (status, session) = server
+        .public(
+            Method::POST,
+            "/auth/login",
+            Some(json!({ "username": "\u{0430}lice", "password": PASSWORD })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{session}");
+    let (status, changed) = server
+        .patch("/users/me", &marc, json!({ "display_name": "Marc" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    let rename = |name: &'static str| {
+        server.patch(
+            "/users/@me/username",
+            &marc,
+            json!({ "username": name, "password": PASSWORD }),
+        )
+    };
+    let (status, body) = rename("aIice").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], 40167, "{body}");
+    let (status, body) = rename("\u{0410}lice").await;
+    assert_eq!(status, StatusCode::OK, "only the case moves: {body}");
+
+    let robot = |name: &'static str| {
+        server.post(
+            "/applications",
+            &marc,
+            json!({ "name": name, "description": "Robot" }),
+        )
+    };
+    for (name, code) in [("aIice", 40167), ("\u{0430}lice", 40168)] {
+        let (status, body) = robot(name).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
+        assert_eq!(body["code"], code, "{name}: {body}");
+    }
+    let (status, body) = robot("Gardien").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = register("GardIen").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], 40167, "{body}");
+    let (status, me) = server.get("/users/me", &alice).await;
+    assert_eq!((status, &me["username"]), (StatusCode::OK, &json!("alice")));
+}

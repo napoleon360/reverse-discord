@@ -61,6 +61,10 @@ export function displayName(user: User | null | undefined, fallbackId: Id | null
   return fallbackId === null ? "Utilisateur inconnu" : `Utilisateur ${fallbackId}`;
 }
 
+export function handleOf(user: User | null | undefined): string {
+  return user && user.display_name && user.display_name !== user.username ? `@${user.username}` : "";
+}
+
 export function initials(name: string): string {
   const letters = name
     .split(/\s+/)

@@ -3,7 +3,7 @@
   import { motion } from "../lib/avatarMotion";
   import { ApiError, request } from "../lib/api";
   import type { DmMessage, Id, MessageRequest, User } from "../lib/api";
-  import { accentColor, avatarPicture, displayName, initials } from "../lib/format";
+  import { accentColor, avatarPicture, displayName, handleOf, initials } from "../lib/format";
   import { plainExcerpt } from "../lib/markdown";
   import { acceptRequest, dismissRequest, openRequests, previewRequest, refreshRequests } from "../lib/messageRequests";
   import { openFullProfile } from "../lib/profileModal";
@@ -204,7 +204,9 @@
               {#if entry.sender.bot === true}
                 <span class="ui-badge">APP</span>
               {/if}
-              <small>{shared(commons[entry.sender.id] ?? "loading")}</small>
+              <small>
+                {#if handleOf(entry.sender) !== ""}<bdi data-testid="request-handle">{handleOf(entry.sender)}</bdi>{" · "}{/if}{shared(commons[entry.sender.id] ?? "loading")}
+              </small>
             </div>
           </div>
           {#if entry.is_encrypted}

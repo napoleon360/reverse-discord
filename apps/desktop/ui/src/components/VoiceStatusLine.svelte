@@ -90,7 +90,7 @@
 </script>
 
 {#if editing}
-  <form class="status-editor" onsubmit={(event) => void submit(event)} onfocusout={leaving}>
+  <form class="status-editor" data-rcord-protected="compose" data-rcord-target="Statut du salon, visible de tous" onsubmit={(event) => void submit(event)} onfocusout={leaving}>
     <input
       class="ui-field"
       type="text"

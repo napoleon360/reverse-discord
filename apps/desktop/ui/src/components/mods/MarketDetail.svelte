@@ -806,7 +806,7 @@
     <section class="block" aria-labelledby="market-ratings">
       <h5 id="market-ratings">Avis</h5>
       {#if canRate}
-        <form class="rate" onsubmit={(event) => { event.preventDefault(); void rate(); }} data-testid="market-rate-form">
+        <form class="rate" data-rcord-protected="compose" data-rcord-target="Avis visible de toutes les personnes de cette instance" onsubmit={(event) => { event.preventDefault(); void rate(); }} data-testid="market-rate-form">
           <fieldset class="stars">
             <legend>Votre note</legend>
             {#each [1, 2, 3, 4, 5] as value (value)}
@@ -888,7 +888,7 @@
           <p class="ui-dialog-subtitle">Le signalement est transmis à l'administration de l'instance, avec votre nom d'utilisateur.</p>
         </div>
       </div>
-      <div class="ui-dialog-body">
+      <div class="ui-dialog-body" data-rcord-protected="compose">
         <label class="ui-form-label">
           Motif (obligatoire)
           <textarea class="ui-field" rows="4" maxlength={REASON_MAX} bind:this={reportField} bind:value={reportReason} data-testid="market-report-reason"></textarea>

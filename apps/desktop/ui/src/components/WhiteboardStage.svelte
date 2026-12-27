@@ -321,6 +321,7 @@
     {#if typing !== null}
       <input
         class="typing"
+        data-rcord-protected="compose"
         style:left={`${typing.left}px`}
         style:top={`${typing.top}px`}
         style:color={color}

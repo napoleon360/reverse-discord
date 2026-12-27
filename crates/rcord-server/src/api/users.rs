@@ -87,7 +87,12 @@ pub async fn me(State(state): State<AppState>, user: Caller) -> AppResult<Json<U
     let user = users::find_by_id(&state.db.pool, user.id)
         .await?
         .ok_or(AppError::NotFound)?;
-    Ok(Json(users::with_cosmetics(&state.db.pool, user).await?))
+    Ok(Json(own_card(&state, user).await?))
+}
+
+pub(crate) async fn own_card(state: &AppState, user: User) -> AppResult<User> {
+    let user = users::with_cosmetics(&state.db.pool, user).await?;
+    Ok(users::with_own_status(&state.db.pool, user).await?)
 }
 
 pub async fn update_me(
@@ -100,12 +105,14 @@ pub async fn update_me(
         crate::system::refuse_reserved(name)?;
     }
     state.throttle(&format!("profile:{}", user.id), UPDATE_LIMIT, UPDATE_WINDOW)?;
+    let before = users::find_by_id(&state.db.pool, user.id).await?;
     let updated = users::update_profile(&state.db.pool, user.id, &update)
         .await?
         .ok_or(AppError::NotFound)?;
-    let updated = users::with_cosmetics(&state.db.pool, updated).await?;
-    if !update.is_empty() {
+    if before.as_ref() != Some(&updated) {
         announce_profile(&state, &updated).await?;
+    } else if update.custom_status.is_some() {
+        announce_own_card(&state, updated.clone()).await?;
     }
     if update.custom_status.is_some() {
         let stored = users::custom_status(&state.db.pool, user.id).await?;
@@ -113,15 +120,26 @@ pub async fn update_me(
             presence::broadcast(&state, user.id).await;
         }
     }
-    Ok(Json(updated))
+    Ok(Json(own_card(&state, updated).await?))
+}
+
+pub(crate) async fn announce_own_card(state: &AppState, user: User) -> AppResult<()> {
+    let card = own_card(state, user).await?;
+    let _ = state.events.send(GatewayEvent::user(
+        card.id,
+        USER_UPDATE,
+        GatewayEvent::payload(&card),
+    ));
+    Ok(())
 }
 
 pub(crate) async fn announce_profile(state: &AppState, user: &User) -> AppResult<()> {
-    let user = &users::with_cosmetics(&state.db.pool, user.clone()).await?;
-    let payload = GatewayEvent::payload(user);
-    let _ = state
-        .events
-        .send(GatewayEvent::user(user.id, USER_UPDATE, payload.clone()));
+    let user = User {
+        custom_status: None,
+        ..users::with_cosmetics(&state.db.pool, user.clone()).await?
+    };
+    let payload = GatewayEvent::payload(&user);
+    announce_own_card(state, user.clone()).await?;
     for guild in guilds::list_for_user(&state.db.pool, user.id).await? {
         let _ = state
             .events
@@ -257,7 +275,6 @@ fn author_card(user: User) -> User {
     User {
         banner_url: None,
         bio: None,
-        custom_status: None,
         ..user
     }
 }

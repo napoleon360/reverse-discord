@@ -372,7 +372,12 @@ async fn profiles_are_enriched_updated_and_validated() {
             .is_some_and(|details| details.is_object()),
         "a friend sees the full profile details"
     );
-    assert_eq!(profile, updated);
+    let mut public = updated.clone();
+    public["custom_status"] = Value::Null;
+    assert_eq!(
+        profile, public,
+        "the text of someone who is not connected stays with them"
+    );
     let (status, _) = server.get(&format!("/users/{UNKNOWN_ID}"), &bob).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
@@ -425,7 +430,7 @@ async fn profiles_are_enriched_updated_and_validated() {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(members[0]["username"], "alice");
-    assert_eq!(members[0]["custom_status"], "En pause");
+    assert!(members[0]["custom_status"].is_null());
 }
 
 #[tokio::test]

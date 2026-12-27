@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SCREEN_SELECTOR } from "../../lib/protectedScreen";
   import { dismissReply, emitAction, pluginReplies, sidebarPanels, statusBadges, toolbarButtons } from "../../lib/plugins/surfaces";
   import Icon from "../Icon.svelte";
   import PluginTree from "./PluginTree.svelte";
@@ -8,7 +9,7 @@
   let { kind, element }: Props = $props();
 
   let conversation = $state("");
-  const guarded = $derived(element.closest("[data-rcord-protected]") !== null);
+  const guarded = $derived(element.closest(SCREEN_SELECTOR) !== null);
 
   $effect(() => {
     const target = element;

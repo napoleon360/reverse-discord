@@ -121,10 +121,10 @@ async fn migration_0025_moves_the_old_status_text_into_the_structured_columns() 
     let directory = scratch("migration");
     let db = migrated_from_0024(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 74);
+    assert_eq!(crate::pool::latest_migration(), 75);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        74
+        75
     );
     let copies: Vec<String> = std::fs::read_dir(directory.join("backups"))
         .map(|entries| {
@@ -137,7 +137,7 @@ async fn migration_0025_moves_the_old_status_text_into_the_structured_columns() 
     assert!(
         copies
             .iter()
-            .any(|name| name.starts_with("pre-migration-0024-to-0074-")),
+            .any(|name| name.starts_with("pre-migration-0024-to-0075-")),
         "{copies:?}"
     );
     assert_eq!(
@@ -190,7 +190,11 @@ async fn custom_statuses_round_trip_keep_the_profile_text_in_step_and_expire() {
         .await
         .expect("profile")
         .expect("bob");
-    assert_eq!(profile.custom_status.as_deref(), Some("En raid"));
+    assert_eq!(profile.custom_status, None, "a shared card carries no text");
+    let own = users::with_own_status(pool, profile)
+        .await
+        .expect("own card");
+    assert_eq!(own.custom_status.as_deref(), Some("En raid"));
 
     let emoji_only = status(None, Some("🎧"), None);
     assert!(users::set_custom_status(pool, CAROL, Some(&emoji_only))
@@ -231,7 +235,8 @@ async fn custom_statuses_round_trip_keep_the_profile_text_in_step_and_expire() {
         .await
         .expect("profile patch")
         .expect("bob");
-    assert_eq!(updated.custom_status.as_deref(), Some("Au travail"));
+    assert_eq!(updated.custom_status, None);
+    assert_eq!(legacy_text(pool, BOB).await.as_deref(), Some("Au travail"));
     assert_eq!(
         users::custom_status(pool, BOB).await.expect("patched"),
         Some(status(Some("Au travail"), Some("🎮"), None))

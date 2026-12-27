@@ -74,6 +74,7 @@
 ></button>
 <div
   class="dialog ui-glass"
+  data-rcord-protected="compose"
   role="dialog"
   aria-modal="true"
   aria-labelledby="poll-composer-title"

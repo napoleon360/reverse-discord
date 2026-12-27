@@ -19,7 +19,6 @@ type BanRow = (
     Option<String>,
     Option<String>,
     Option<String>,
-    Option<String>,
 );
 
 type AuditRow = (
@@ -50,7 +49,7 @@ type ReportRow = (
 );
 
 const BAN_COLUMNS: &str = "b.guild_id, b.moderator_id, b.reason, b.created_at,
-     u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status";
+     u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio";
 const AUDIT_COLUMNS: &str =
     "id, guild_id, actor_id, target_id, action_type, changes_json, reason, created_at";
 const REPORT_COLUMNS: &str = "id, guild_id, reporter_id, target_user_id, target_message_id,
@@ -73,11 +72,10 @@ fn map_ban(row: BanRow) -> GuildBan {
         avatar,
         banner,
         bio,
-        status,
     ) = row;
     GuildBan {
         guild_id: snowflake(guild_id),
-        user: map_columns((id, username, display_name, avatar, banner, bio, status)),
+        user: map_columns((id, username, display_name, avatar, banner, bio)),
         moderator_id: moderator_id.map(snowflake),
         reason,
         created_at,
@@ -408,7 +406,7 @@ pub async fn users_named(pool: &SqlitePool, ids: &[Snowflake]) -> sqlx::Result<V
         return Ok(Vec::new());
     }
     let rows = sqlx::query_as::<_, UserRow>(
-        "SELECT id, username, display_name, avatar_path, banner_path, bio, custom_status, is_bot + 2 * is_official, is_system
+        "SELECT id, username, display_name, avatar_path, banner_path, bio, is_bot + 2 * is_official, is_system
          FROM users WHERE id IN (SELECT value FROM json_each(?))
          ORDER BY id",
     )

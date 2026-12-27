@@ -135,7 +135,7 @@
 </script>
 
 <form class="announce" onsubmit={publish} data-testid="admin-announcements">
-  <div class="editor">
+  <div class="editor" data-rcord-protected="compose">
     <label class="ui-form-label">
       Titre <span class="counter" class:over={titleLength > TITLE_MAX}>{titleLength} / {TITLE_MAX}</span>
       <input use:formatField={{ title: true }} class="ui-field" type="text" maxlength={TITLE_MAX + 20} bind:value={title} data-testid="announce-title" />

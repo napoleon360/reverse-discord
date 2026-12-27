@@ -202,6 +202,8 @@ mod r2_tests;
 #[cfg(test)]
 mod release_tests;
 #[cfg(test)]
+mod s5_tests;
+#[cfg(test)]
 mod search_tests;
 #[cfg(test)]
 mod security_tests;

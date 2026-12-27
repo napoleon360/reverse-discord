@@ -154,7 +154,7 @@ pub async fn overview(
         files_on_disk_bytes: maintenance::files_on_disk(&state.config).await,
         memory_rss_bytes: maintenance::process_memory(),
         uptime_secs: state.started_at.elapsed().as_secs(),
-        online_users: presence::connected_count(),
+        online_users: presence::visible_count(),
         voice_sessions: state.voice.session_count(),
         open_reports: moderation::open_reports(&state.db.pool).await?,
         registration_mode: state

@@ -3,7 +3,7 @@
   import type { DmChannel, Id, Relationship, User } from "../lib/api";
   import { openContextMenu } from "../lib/contextMenu";
   import { motion } from "../lib/avatarMotion";
-  import { OFFICIAL_AVATAR, accentColor, avatarPicture, displayName, initials } from "../lib/format";
+  import { OFFICIAL_AVATAR, accentColor, avatarPicture, displayName, handleOf, initials } from "../lib/format";
   import { officialBot, officialOnline } from "../lib/officialBot";
   import { openFullProfile } from "../lib/profileModal";
   import { presenceLine } from "../lib/richPresence";
@@ -151,6 +151,11 @@
     return presenceLine($app.rich[other.id], Date.now() / 1000) ?? PRESENCE_LABELS[presenceOf(other.id)];
   }
 
+  function headline(channel: DmChannel): string {
+    const handle = channel.is_group || channel.is_system_dm === true ? "" : handleOf(others(channel)[0]);
+    return [handle, subtitle(channel)].filter((part) => part !== "").join(" · ");
+  }
+
   async function act(task: () => Promise<unknown>): Promise<void> {
     if (busy) {
       return;
@@ -251,12 +256,8 @@
       <span class="muted">
         {#if entry.kind === "friend"}
           {presenceLine($app.rich[entry.user.id], Date.now() / 1000) ?? PRESENCE_LABELS[presenceOf(entry.user.id)]}
-        {:else if entry.kind === "pending_in"}
-          Demande d'ami reçue
-        {:else if entry.kind === "pending_out"}
-          Demande d'ami envoyée
         {:else}
-          Bloqué
+          {#if handleOf(entry.user) !== ""}<bdi data-testid="friend-handle">{handleOf(entry.user)}</bdi>{" · "}{/if}{#if entry.kind === "pending_in"}Demande d'ami reçue{:else if entry.kind === "pending_out"}Demande d'ami envoyée{:else}Bloqué{/if}
         {/if}
       </span>
     </span>
@@ -615,7 +616,7 @@
       <DmConversation
         channel={activeDm}
         title={title(activeDm)}
-        subtitle={subtitle(activeDm)}
+        subtitle={headline(activeDm)}
       />
     {:else if savedView}
       {#await import("./SavedMessages.svelte") then loaded}

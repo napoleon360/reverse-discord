@@ -214,7 +214,7 @@
   </header>
 
   {#if creating}
-    <form class="create" onsubmit={create}>
+    <form class="create" data-rcord-protected="compose" data-rcord-target="Nom du fil, visible de toutes les personnes qui lisent ce salon" onsubmit={create}>
       {#if starter !== null}
         <p class="excerpt">{messageExcerpt($app, starter)}</p>
       {/if}
@@ -267,7 +267,7 @@
     </div>
   {:else}
     {#if renaming && thread !== null}
-      <form class="rename" onsubmit={rename}>
+      <form class="rename" data-rcord-protected="compose" data-rcord-target="Nom du fil, visible de toutes les personnes qui lisent ce salon" onsubmit={rename}>
         <input
           class="ui-field"
           type="text"

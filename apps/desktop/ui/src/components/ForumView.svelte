@@ -213,7 +213,13 @@
   {/if}
 
   {#if composing}
-    <form class="panel ui-glass composer" data-testid="forum-composer" onsubmit={publish}>
+    <form
+      class="panel ui-glass composer"
+      data-testid="forum-composer"
+      data-rcord-protected="compose"
+      data-rcord-target="Nouveau post, visible de toutes les personnes qui lisent ce forum"
+      onsubmit={publish}
+    >
       <input
         class="ui-field"
         type="text"

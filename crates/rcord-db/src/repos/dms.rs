@@ -113,24 +113,13 @@ type RecipientRow = (
     Option<String>,
     Option<String>,
     Option<String>,
-    Option<String>,
     i64,
     i64,
 );
 
 fn map_recipient(row: RecipientRow) -> (i64, User) {
-    let (dm_id, id, username, display_name, avatar, banner, bio, custom_status, bot, system) = row;
-    let user = map_user((
-        id,
-        username,
-        display_name,
-        avatar,
-        banner,
-        bio,
-        custom_status,
-        bot,
-        system,
-    ));
+    let (dm_id, id, username, display_name, avatar, banner, bio, bot, system) = row;
+    let user = map_user((id, username, display_name, avatar, banner, bio, bot, system));
     (dm_id, user)
 }
 
@@ -366,7 +355,7 @@ pub async fn get(pool: &SqlitePool, dm_id: ChannelId) -> sqlx::Result<Option<DmC
     };
     let id = row.0;
     let recipients = sqlx::query_as::<_, RecipientRow>(
-        "SELECT r.dm_id, u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot + 2 * u.is_official, u.is_system
+        "SELECT r.dm_id, u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.is_bot + 2 * u.is_official, u.is_system
          FROM dm_recipients r
          JOIN users u ON u.id = r.user_id
          WHERE r.dm_id = ?
@@ -483,7 +472,7 @@ async fn listed_for_user(
     .fetch_all(pool)
     .await?;
     let recipients = sqlx::query_as::<_, RecipientRow>(
-        "SELECT r.dm_id, u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status, u.is_bot + 2 * u.is_official, u.is_system
+        "SELECT r.dm_id, u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.is_bot + 2 * u.is_official, u.is_system
          FROM dm_recipients mine
          JOIN dm_recipients r ON r.dm_id = mine.dm_id
          JOIN users u ON u.id = r.user_id

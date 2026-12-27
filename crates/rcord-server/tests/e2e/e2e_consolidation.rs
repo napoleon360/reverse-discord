@@ -845,7 +845,7 @@ async fn members_leave_and_arrivals_and_departures_are_announced() {
     assert_eq!(server.join(&bob, &code).await, StatusCode::OK);
     let returned = next_dispatch(&mut alice_ws, "GUILD_MEMBER_ADD").await;
     assert_eq!(returned["d"]["user"]["id"].snowflake(), Some(bob.id));
-    assert_eq!(returned["d"]["user"]["custom_status"], "parti");
+    assert!(returned["d"]["user"]["custom_status"].is_null());
     next_dispatch(&mut bob_ws, "GUILD_CREATE").await;
     let message_id = server.send_message(&alice, text_id, "bon retour").await;
     let delivered = next_dispatch(&mut bob_ws, "MESSAGE_CREATE").await;

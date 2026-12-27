@@ -688,15 +688,18 @@ export function forwardPreview(
   veiled: boolean,
   forwarded: ForwardedMessage | null | undefined,
   max = 160,
+  channels?: ReadonlyMap<Id, string>,
 ): string | null {
   if (content !== "" || veiled || forwarded === null || forwarded === undefined) {
     return null;
   }
-  return veiledExcerpt(forwarded.content, forwarded.spoiler === true, max);
+  return forwarded.spoiler === true
+    ? "Spoiler"
+    : plainExcerpt(forwarded.content, max, { ...NO_LABELS, channel: (id) => channels?.get(id) ?? "salon inaccessible" });
 }
 
-export function veiledBlocks(content: string, hidden: boolean): BlockNode[] {
-  return hidden || content === "" ? [] : parseMessage(content, PLAIN_CONTEXT).blocks;
+export function veiledBlocks(content: string, hidden: boolean, channels = PLAIN_CONTEXT.channels): BlockNode[] {
+  return hidden || content === "" ? [] : parseMessage(content, { ...PLAIN_CONTEXT, channels }).blocks;
 }
 
 function onlyEmojis(blocks: BlockNode[]): boolean {

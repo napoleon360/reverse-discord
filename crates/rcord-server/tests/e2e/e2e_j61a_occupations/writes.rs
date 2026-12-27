@@ -186,7 +186,11 @@ const UNMARKED: [(&str, &str, &str); 33] = [
         "templates.rs",
         "nobody is in a new server yet",
     ),
-    ("users::insert", "auth.rs", "a new account sits nowhere yet"),
+    (
+        "users::register",
+        "auth.rs",
+        "a new account sits nowhere yet",
+    ),
     (
         "webhooks::delete",
         "webhooks.rs",

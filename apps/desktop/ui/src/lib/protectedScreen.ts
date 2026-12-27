@@ -2,9 +2,11 @@ const SHOWN = ":not([hidden], [hidden] *)";
 const FIELD_TAGS = ["input", "textarea"] as const;
 
 export const ZONE_SELECTOR = "[data-rcord-protected]";
+export const COMPOSE_SELECTOR = '[data-rcord-protected="compose"]';
+export const SCREEN_SELECTOR = `${ZONE_SELECTOR}:not(${COMPOSE_SELECTOR})`;
 export const TRIAL_SELECTOR = '[data-rcord-protected="market-trial"]';
-export const SHOWN_ZONE = `${ZONE_SELECTOR}${SHOWN}`;
-export const SCREEN_ZONE = `${ZONE_SELECTOR}:not(${TRIAL_SELECTOR})${SHOWN}`;
+export const SHOWN_ZONE = `${SCREEN_SELECTOR}${SHOWN}`;
+export const SCREEN_ZONE = `${SCREEN_SELECTOR}:not(${TRIAL_SELECTOR})${SHOWN}`;
 export const SECRET_FIELD = `:is([type="password"], [autocomplete~="current-password" i], [autocomplete~="new-password" i], [autocomplete~="one-time-code" i])${SHOWN}`;
 
 function secretFieldShown(): boolean {

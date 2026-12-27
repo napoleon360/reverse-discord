@@ -977,16 +977,17 @@ pub async fn moderate(
     }
     let destination = match body.channel_id {
         Some(channel_id) => {
-            let channel = channels::get(&state.db.pool, channel_id)
-                .await?
+            let channel = channels::get(&state.db.pool, channel_id).await?;
+            let mover = granted_in(&state, guild_id, Some(channel_id), actor.id).await?;
+            let channel = channel
                 .filter(|channel| channel.guild_id == guild_id)
+                .filter(|_| mover.contains(Permissions::VIEW_CHANNEL))
                 .ok_or(AppError::NotFound)?;
             if channel.kind != ChannelType::Voice {
                 return Err(AppError::BadRequest(
                     "channel_id must reference a voice channel".into(),
                 ));
             }
-            let mover = granted_in(&state, guild_id, Some(channel.id), actor.id).await?;
             if !mover.grants(Permissions::VIEW_CHANNEL | Permissions::MOVE_MEMBERS) {
                 return Err(AppError::Forbidden);
             }

@@ -21,6 +21,8 @@
       : ($app.dmMessages.find((entry) => entry.id === messageId) ?? null),
   );
 
+  const names = $derived(new Map($app.channels.map((channel) => [channel.id, channel.name])));
+
   let targets = $state<ForwardTarget[] | null>(null);
   let query = $state("");
   let chosen = $state<string | null>(null);
@@ -103,7 +105,7 @@
       {#if message !== null}
         <blockquote class="quote">
           <strong>{displayName(findUser($app, message.author_id), message.author_id)}</strong>
-          <span>{forwardPreview(message.content, "spoiler" in message && message.spoiler === true, message.forwarded) ?? messageExcerpt($app, message, 160)}</span>
+          <span>{forwardPreview(message.content, "spoiler" in message && message.spoiler === true, message.forwarded, 160, names) ?? messageExcerpt($app, message, 160)}</span>
         </blockquote>
       {/if}
       <input

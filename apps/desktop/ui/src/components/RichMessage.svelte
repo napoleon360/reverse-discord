@@ -239,7 +239,7 @@
   let hoverTimer: ReturnType<typeof setTimeout> | null = null;
 
   const parsed = $derived(parseMessage(content, context));
-  const forwardedBlocks = $derived(forwarded === null ? [] : veiledBlocks(forwarded.content, forwardHidden));
+  const forwardedBlocks = $derived(forwarded === null ? [] : veiledBlocks(forwarded.content, forwardHidden, context.channels));
   const avatar = $derived(official ? OFFICIAL_AVATAR : avatarSource(avatarUrl));
   const movingAvatar = $derived(animatedAvatarUrl(avatar));
   const shownAvatar = $derived(movingAvatar !== null && animates($motion, hovering) ? movingAvatar : avatar);

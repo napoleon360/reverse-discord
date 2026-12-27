@@ -1,4 +1,4 @@
-use super::auth::{confirm_fresh, valid_username};
+use super::auth::{confirm_fresh, fresh_name, lookalike_username, valid_username};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -13,6 +13,7 @@ use rcord_proto::account::{
     DEFAULT_USERNAME_COOLDOWN_DAYS, USERNAME_COOLDOWN, USERNAME_COOLDOWN_CODE,
     USERNAME_COOLDOWN_MAX_DAYS,
 };
+use rcord_proto::canonical::canonical_username;
 use std::time::Duration;
 
 pub const COOLDOWN_VAR: &str = "RCORD_USERNAME_COOLDOWN_DAYS";
@@ -53,7 +54,6 @@ pub async fn change_username(
             "username: 2 to 32 letters, digits, '_', '-' or '.'".into(),
         ));
     }
-    crate::system::refuse_reserved(&username)?;
     state.throttle(
         &format!("username:{}", user.id),
         RENAME_LIMIT,
@@ -66,6 +66,9 @@ pub async fn change_username(
     if current.username == username {
         return Err(AppError::BadRequest("this is already your username".into()));
     }
+    if canonical_username(&current.username) != canonical_username(&username) {
+        fresh_name(&username)?;
+    }
     confirm_fresh(&state, &user, &body.password).await?;
     let now = AppState::now_secs() as i64;
     let cooldown = cooldown_secs(state.username_cooldown_days);
@@ -74,10 +77,9 @@ pub async fn change_username(
             let renamed = users::find_by_id(pool, user.id)
                 .await?
                 .ok_or(AppError::NotFound)?;
-            let renamed = users::with_cosmetics(pool, renamed).await?;
             super::users::announce_profile(&state, &renamed).await?;
             Ok(Json(UsernameChanged {
-                user: renamed,
+                user: super::users::own_card(&state, renamed).await?,
                 username_changed_at: changed_at,
                 next_change_at: changed_at.saturating_add(cooldown),
             })
@@ -93,6 +95,7 @@ pub async fn change_username(
         )
             .into_response()),
         UsernameChange::Taken => Err(AppError::BadRequest("username already taken".into())),
+        UsernameChange::Twin => Err(lookalike_username()),
         UsernameChange::Unknown => Err(AppError::Forbidden),
     }
 }

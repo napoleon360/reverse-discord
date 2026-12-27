@@ -1,6 +1,6 @@
 use super::attachments::flatten_names;
 use super::begin_immediate;
-use super::users::map_columns;
+use super::users::{self, map_columns};
 use rcord_proto::admin::{
     AdminGuild, AdminUser, AdminUserPatch, InstanceInvite, InstanceSettings, PrivacyNotice,
     RegistrationMode,
@@ -40,7 +40,6 @@ type AdminUserRow = (
     Option<String>,
     Option<String>,
     Option<String>,
-    Option<String>,
     i64,
     i64,
     Option<i64>,
@@ -64,14 +63,13 @@ type AdminGuildRow = (
     Option<String>,
     Option<String>,
     Option<String>,
-    Option<String>,
     i64,
     i64,
     i64,
 );
 
 const ADMIN_USER_COLUMNS: &str = "u.id, u.username, u.display_name, u.avatar_path, u.banner_path,
-     u.bio, u.custom_status, u.is_instance_admin, u.is_disabled, u.deleted_at,
+     u.bio, u.is_instance_admin, u.is_disabled, u.deleted_at,
      u.storage_used_bytes, u.storage_quota_bytes,
      (SELECT COUNT(*) FROM guilds g WHERE g.owner_id = u.id),
      (SELECT COUNT(*) FROM sessions s
@@ -131,7 +129,6 @@ fn map_admin_user(row: AdminUserRow) -> AdminUser {
         avatar,
         banner,
         bio,
-        status,
         is_admin,
         is_disabled,
         deleted_at,
@@ -142,7 +139,7 @@ fn map_admin_user(row: AdminUserRow) -> AdminUser {
         created_at,
     ) = row;
     AdminUser {
-        user: map_columns((id, username, display_name, avatar, banner, bio, status)),
+        user: map_columns((id, username, display_name, avatar, banner, bio)),
         is_instance_admin: is_admin != 0,
         is_disabled: is_disabled != 0,
         deleted: deleted_at.is_some(),
@@ -450,6 +447,13 @@ pub async fn invite_usable(pool: &SqlitePool, code: &str, now: i64) -> sqlx::Res
     Ok(found.is_some())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InviteRegistration {
+    Registered,
+    Refused,
+    Twin,
+}
+
 pub async fn register_with_invite(
     pool: &SqlitePool,
     code: &str,
@@ -457,7 +461,7 @@ pub async fn register_with_invite(
     username: &str,
     password_hash: &str,
     now: i64,
-) -> sqlx::Result<bool> {
+) -> sqlx::Result<InviteRegistration> {
     let mut tx = begin_immediate(pool).await?;
     let redeemed = sqlx::query_as::<_, (String,)>(
         "UPDATE instance_invites SET uses = uses + 1
@@ -472,7 +476,11 @@ pub async fn register_with_invite(
     .await?;
     if redeemed.is_none() {
         tx.rollback().await?;
-        return Ok(false);
+        return Ok(InviteRegistration::Refused);
+    }
+    if users::twin_exists(&mut tx, username, users::Bearer::Newcomer).await? {
+        tx.rollback().await?;
+        return Ok(InviteRegistration::Twin);
     }
     sqlx::query(
         "INSERT INTO users (id, username, username_canonical, password_hash) VALUES (?, ?, ?, ?)",
@@ -484,7 +492,7 @@ pub async fn register_with_invite(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(true)
+    Ok(InviteRegistration::Registered)
 }
 
 pub async fn account(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Option<AccountFlags>> {
@@ -652,7 +660,7 @@ pub async fn update_admin_user(
 pub async fn admin_guilds(pool: &SqlitePool) -> sqlx::Result<Vec<AdminGuild>> {
     let rows = sqlx::query_as::<_, AdminGuildRow>(
         "SELECT g.id, g.name, g.owner_id, g.icon_path, g.banner_path,
-                u.username, u.display_name, u.avatar_path, u.banner_path, u.bio, u.custom_status,
+                u.username, u.display_name, u.avatar_path, u.banner_path, u.bio,
                 (SELECT COUNT(*) FROM guild_members m WHERE m.guild_id = g.id),
                 (SELECT COUNT(*) FROM channels c WHERE c.guild_id = g.id),
                 (SELECT COUNT(*) FROM messages msg JOIN channels c ON c.id = msg.channel_id
@@ -679,21 +687,12 @@ pub async fn admin_guilds(pool: &SqlitePool) -> sqlx::Result<Vec<AdminGuild>> {
                 avatar,
                 banner,
                 bio,
-                status,
                 members,
                 channels,
                 messages,
             )| {
                 let owner = username.map(|username| {
-                    map_columns((
-                        owner_id,
-                        username,
-                        display_name,
-                        avatar,
-                        banner,
-                        bio,
-                        status,
-                    ))
+                    map_columns((owner_id, username, display_name, avatar, banner, bio))
                 });
                 AdminGuild {
                     guild: Guild {

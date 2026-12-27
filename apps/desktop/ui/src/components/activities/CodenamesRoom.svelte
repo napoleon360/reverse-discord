@@ -518,7 +518,7 @@
                 <span class="clue-left">{clueLine()}</span>
               </p>
             {:else if giving}
-              <form class="clue-form" onsubmit={submitClue} data-testid="codenames-clue-form">
+              <form class="clue-form" data-rcord-protected="compose" onsubmit={submitClue} data-testid="codenames-clue-form">
                 <label class="sr-only" for="codenames-clue-word">Indice</label>
                 <input
                   id="codenames-clue-word"

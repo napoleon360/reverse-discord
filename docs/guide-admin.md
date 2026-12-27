@@ -315,6 +315,14 @@ La commande ouvre directement la base (le serveur peut tourner), affiche `<ident
 
 `RCORD_INITIAL_ADMIN` n’existe plus : le serveur l’ignore et l’annonce dans son journal. Aucune route HTTP ne donne ni ne retire le droit d’administration. Les actions destructrices du Panneau Admin demandent de confirmer le mot de passe ou un code TOTP, valable 10 minutes (mode sudo).
 
+Un nouveau compte ne peut plus prendre un nom qu’on confondrait à l’œil avec un autre (« aIice » avec un i majuscule pour « alice »), ni mélanger plusieurs alphabets. Les comptes déjà là gardent leur nom et continuent de se connecter, même quand deux noms se ressemblent. Pour voir ces paires :
+
+```bash
+sudo bash -c 'set -a; . /etc/rcord/rcord.env; set +a; runuser -u rcord -- /opt/rcord/rcord-cli admin lookalikes'
+```
+
+La commande ne lit que les noms et ne change rien. Chaque ligne donne deux comptes, avec leur identifiant et leur nom, les lettres accentuées et celles des autres alphabets étant écrites par leur code (`\u{430}`) ; la dernière ligne compte les paires (`paires=0` : aucune). S’il y en a, voyez avec les personnes : l’une d’elles peut changer de nom dans Paramètres → Mon compte.
+
 Un administrateur voit le bouton « Administration » dans le panneau de son compte. Le statut est lu à la connexion : rechargez la page après une promotion.
 
 ## 8. Inscriptions, quotas et réglages de l’instance

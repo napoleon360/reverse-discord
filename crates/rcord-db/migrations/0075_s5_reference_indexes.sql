@@ -1,0 +1,10 @@
+CREATE INDEX idx_messages_reply_to ON messages (reply_to) WHERE reply_to IS NOT NULL;
+CREATE INDEX idx_dm_messages_reply_to ON dm_messages (reply_to_id) WHERE reply_to_id IS NOT NULL;
+CREATE INDEX idx_channels_parent ON channels (parent_id) WHERE parent_id IS NOT NULL;
+CREATE INDEX idx_reports_channel ON reports (channel_id) WHERE channel_id IS NOT NULL;
+CREATE INDEX idx_guild_events_channel ON guild_events (channel_id) WHERE channel_id IS NOT NULL;
+CREATE INDEX idx_message_reminders_channel ON message_reminders (channel_id) WHERE channel_id IS NOT NULL;
+CREATE INDEX idx_webhooks_channel ON webhooks (channel_id);
+CREATE INDEX idx_temp_voice_channels_generator ON temp_voice_channels (generator_id);
+CREATE INDEX idx_channel_follows_target_channel ON channel_follows (target_channel_id);
+CREATE INDEX idx_voice_places_channel ON voice_places (channel_id) WHERE channel_id IS NOT NULL;

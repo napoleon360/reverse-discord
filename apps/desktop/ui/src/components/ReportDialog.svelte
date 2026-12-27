@@ -62,6 +62,7 @@
   ></button>
   <div
     class="ui-dialog panel"
+    data-rcord-protected="compose"
     role="dialog"
     aria-modal="true"
     aria-labelledby="report-title"

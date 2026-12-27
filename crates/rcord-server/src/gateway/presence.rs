@@ -46,7 +46,123 @@ pub enum ActivityOutcome {
     Absent,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct Told {
+    view: PresenceView,
+    moved: bool,
+}
+
+impl Told {
+    fn nothing() -> Self {
+        Self {
+            view: PresenceView::offline(),
+            moved: false,
+        }
+    }
+
+    fn compare(&mut self, current: &PresenceView) {
+        self.moved |= self.view != *current;
+    }
+
+    fn take(&mut self, current: PresenceView) -> Option<PresenceView> {
+        self.compare(&current);
+        self.view = current;
+        std::mem::take(&mut self.moved).then(|| self.view.clone())
+    }
+
+    fn settled(&self) -> bool {
+        !self.moved && self.view == PresenceView::offline()
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Announced {
+    member: Told,
+    friend: Told,
+    owner: Told,
+}
+
+impl Announced {
+    fn nothing() -> Self {
+        Self {
+            member: Told::nothing(),
+            friend: Told::nothing(),
+            owner: Told::nothing(),
+        }
+    }
+
+    fn settled(&self) -> bool {
+        self.member.settled() && self.friend.settled() && self.owner.settled()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Stirred {
+    others: bool,
+    owner: bool,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct News {
+    member: Option<PresenceView>,
+    friend: Option<PresenceView>,
+    owner: Option<PresenceView>,
+}
+
 static PRESENCES: OnceLock<Mutex<HashMap<UserId, Presence>>> = OnceLock::new();
+static ANNOUNCED: OnceLock<Mutex<HashMap<UserId, Announced>>> = OnceLock::new();
+
+fn announced() -> MutexGuard<'static, HashMap<UserId, Announced>> {
+    ANNOUNCED
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+fn stir(user_id: UserId, now: i64) -> Stirred {
+    let mut table = announced();
+    let kept = table.entry(user_id).or_insert_with(Announced::nothing);
+    kept.member.compare(&view(user_id, Viewer::Member, now));
+    kept.friend.compare(&view(user_id, Viewer::Friend, now));
+    kept.owner.compare(&view(user_id, Viewer::Owner, now));
+    let stirred = Stirred {
+        others: kept.member.moved || kept.friend.moved,
+        owner: kept.owner.moved,
+    };
+    if kept.settled() {
+        table.remove(&user_id);
+    }
+    stirred
+}
+
+fn news(table: &mut HashMap<UserId, Announced>, user_id: UserId, others: bool, now: i64) -> News {
+    let kept = table.entry(user_id).or_insert_with(Announced::nothing);
+    let told = News {
+        member: others
+            .then(|| kept.member.take(view(user_id, Viewer::Member, now)))
+            .flatten(),
+        friend: others
+            .then(|| kept.friend.take(view(user_id, Viewer::Friend, now)))
+            .flatten(),
+        owner: kept.owner.take(view(user_id, Viewer::Owner, now)),
+    };
+    if kept.settled() {
+        table.remove(&user_id);
+    }
+    told
+}
+
+fn owner_knows(user_id: UserId) {
+    let mut table = announced();
+    let kept = table.entry(user_id).or_insert_with(Announced::nothing);
+    kept.owner = Told {
+        view: view(user_id, Viewer::Owner, now_secs()),
+        moved: false,
+    };
+    if kept.settled() {
+        table.remove(&user_id);
+    }
+}
 
 fn presences() -> MutexGuard<'static, HashMap<UserId, Presence>> {
     PRESENCES
@@ -60,6 +176,17 @@ pub fn now_secs() -> i64 {
 }
 
 pub fn connect(
+    user_id: UserId,
+    seat: SessionId,
+    chosen: PresenceStatus,
+    custom: Option<CustomStatus>,
+) -> Option<PresenceStatus> {
+    let shown = seated(user_id, seat, chosen, custom);
+    owner_knows(user_id);
+    shown
+}
+
+fn seated(
     user_id: UserId,
     seat: SessionId,
     chosen: PresenceStatus,
@@ -86,6 +213,14 @@ pub fn connect(
 }
 
 pub fn disconnect(user_id: UserId, seat: SessionId) -> Departure {
+    let departure = unseated(user_id, seat);
+    if !is_connected(user_id) {
+        owner_knows(user_id);
+    }
+    departure
+}
+
+fn unseated(user_id: UserId, seat: SessionId) -> Departure {
     let mut table = presences();
     let Some(presence) = table.get_mut(&user_id) else {
         return Departure::Quiet;
@@ -139,7 +274,7 @@ pub fn set_custom(user_id: UserId, custom: Option<CustomStatus>) -> bool {
     match table.get_mut(&user_id) {
         Some(presence) if presence.connections > 0 && presence.custom != custom => {
             presence.custom = custom;
-            presence.status != PresenceStatus::Offline
+            true
         }
         _ => false,
     }
@@ -197,10 +332,7 @@ pub fn expire_custom(user_ids: &[UserId]) -> Vec<UserId> {
         .iter()
         .filter_map(|user_id| {
             let presence = table.get_mut(user_id)?;
-            if presence.connections == 0 || presence.custom.take().is_none() {
-                return None;
-            }
-            (presence.status != PresenceStatus::Offline).then_some(*user_id)
+            (presence.connections > 0 && presence.custom.take().is_some()).then_some(*user_id)
         })
         .collect()
 }
@@ -257,10 +389,10 @@ pub fn seat_connected(user_id: UserId, seat: SessionId) -> bool {
     })
 }
 
-pub fn connected_count() -> usize {
+pub fn visible_count() -> usize {
     presences()
         .values()
-        .filter(|presence| presence.connections > 0)
+        .filter(|presence| presence.connections > 0 && presence.status != PresenceStatus::Offline)
         .count()
 }
 
@@ -366,21 +498,20 @@ fn deferred() -> MutexGuard<'static, HashSet<UserId>> {
 }
 
 pub async fn broadcast(state: &AppState, user_id: UserId) {
-    paced_fan_out(state, user_id, true).await;
-}
-
-pub async fn broadcast_arrival(state: &AppState, user_id: UserId) {
-    paced_fan_out(state, user_id, false).await;
-}
-
-async fn paced_fan_out(state: &AppState, user_id: UserId, to_owner: bool) {
+    let stirred = stir(user_id, now_secs());
+    if stirred.owner && !stirred.others {
+        tell(state, user_id, None);
+    }
+    if !stirred.others {
+        return;
+    }
     let admitted = state.rate_limiter.allow(
         &format!("presence-fanout:{user_id}"),
         FANOUT_LIMIT,
         FANOUT_WINDOW,
     );
     if admitted {
-        fan_out(state, user_id, to_owner).await;
+        fan_out(state, user_id).await;
         return;
     }
     if !deferred().insert(user_id) {
@@ -390,38 +521,86 @@ async fn paced_fan_out(state: &AppState, user_id: UserId, to_owner: bool) {
     tokio::spawn(async move {
         tokio::time::sleep(FANOUT_WINDOW).await;
         deferred().remove(&user_id);
-        fan_out(&state, user_id, true).await;
+        fan_out(&state, user_id).await;
     });
 }
 
-async fn fan_out(state: &AppState, user_id: UserId, to_owner: bool) {
-    let now = now_secs();
-    let member_view = view(user_id, Viewer::Member, now);
-    let friend_view = view(user_id, Viewer::Friend, now);
-    let guild_ids: Vec<GuildId> = guilds::list_for_user(&state.db.pool, user_id)
-        .await
-        .map(|list| list.into_iter().map(|guild| guild.id).collect())
-        .unwrap_or_default();
-    let friend_ids = friends::friend_ids(&state.db.pool, user_id)
-        .await
-        .unwrap_or_default();
-    if !guild_ids.is_empty() || !friend_ids.is_empty() {
+struct Circle {
+    guilds: Vec<GuildId>,
+    friends: Vec<UserId>,
+}
+
+async fn circle_of(state: &AppState, user_id: UserId) -> sqlx::Result<Circle> {
+    let guilds = guilds::list_for_user(&state.db.pool, user_id).await?;
+    Ok(Circle {
+        guilds: guilds.into_iter().map(|guild| guild.id).collect(),
+        friends: friends::friend_ids(&state.db.pool, user_id).await?,
+    })
+}
+
+async fn fan_out(state: &AppState, user_id: UserId) {
+    match circle_of(state, user_id).await {
+        Ok(circle) => tell(state, user_id, Some(circle)),
+        Err(error) => {
+            tracing::warn!(%error, "a presence change waits for the next one");
+        }
+    }
+}
+
+fn tell(state: &AppState, user_id: UserId, circle: Option<Circle>) {
+    let mut table = announced();
+    let news = news(&mut table, user_id, circle.is_some(), now_secs());
+    if let Some(circle) = circle.filter(|_| news.member.is_some() || news.friend.is_some()) {
         let _ = state.events.send(GatewayEvent::presence(
             user_id,
-            update_frame(user_id, None, member_view),
             PresenceFanout {
-                guilds: guild_ids,
-                friends: friend_ids,
-                friend_frame: update_frame(user_id, None, friend_view),
+                guilds: circle.guilds,
+                friends: circle.friends,
+                member_frame: news.member.map(|view| update_frame(user_id, None, view)),
+                friend_frame: news.friend.map(|view| update_frame(user_id, None, view)),
             },
         ));
     }
-    if to_owner && is_connected(user_id) {
+    if let Some(own) = news.owner.filter(|_| is_connected(user_id)) {
         let _ = state.events.send(GatewayEvent::new(
             Scope::User(user_id),
-            update_frame(user_id, None, view(user_id, Viewer::Owner, now)),
+            update_frame(user_id, None, own),
         ));
     }
+}
+
+pub async fn end_friendship(state: &AppState, viewer: UserId, user_id: UserId) {
+    let shared = match guilds::list_for_user(&state.db.pool, viewer).await {
+        Ok(joined) => first_shared(state, joined, user_id).await,
+        Err(_) => None,
+    };
+    let table = announced();
+    let now = now_secs();
+    let left = match shared {
+        Some(_) => view(user_id, Viewer::Member, now),
+        None => PresenceView::offline(),
+    };
+    let known = view(user_id, Viewer::Friend, now);
+    let told = table.get(&user_id).map(|kept| &kept.friend.view);
+    if known != left || told.is_some_and(|told| *told != left) {
+        let _ = state.events.send(GatewayEvent::new(
+            Scope::User(viewer),
+            update_frame(user_id, shared, left),
+        ));
+    }
+}
+
+async fn first_shared(
+    state: &AppState,
+    joined: Vec<rcord_proto::rest::Guild>,
+    user_id: UserId,
+) -> Option<GuildId> {
+    for guild in joined {
+        if let Ok(true) = guilds::is_member(&state.db.pool, guild.id, user_id).await {
+            return Some(guild.id);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -648,7 +827,14 @@ mod tests {
             set_activities(user, seat(1), vec![game("Hades")], true),
             ActivityOutcome::Hidden
         );
-        assert!(!set_custom(user, None));
+        assert!(set_custom(user, None), "the owner hears about it");
+        assert_eq!(
+            stir(user, NOW),
+            Stirred {
+                others: false,
+                owner: true
+            }
+        );
         assert!(set_status(user, PresenceStatus::Online));
         let back = view(user, Viewer::Friend, NOW);
         assert_eq!(back.status, PresenceStatus::Online);

@@ -11,6 +11,7 @@ use axum::http::header::{AUTHORIZATION, COOKIE, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use rcord_db::repos::instance::InviteRegistration;
 use rcord_db::repos::{devices, instance, lockouts, sessions, users};
 use rcord_proto::admin::RegistrationMode;
 use rcord_proto::hardening::{
@@ -20,7 +21,12 @@ use rcord_proto::hardening::{
     WEAK_PASSWORD_CODE,
 };
 use rcord_proto::ids::{SessionId, UserId};
+use rcord_proto::lookalike::{
+    mixes_alphabets, NameShape, LOOKALIKE_NAME, LOOKALIKE_NAME_CODE, MIXED_ALPHABETS,
+    MIXED_ALPHABETS_CODE,
+};
 use rcord_proto::rest::{LoginRequest, RegisterRequest, SessionResponse, User};
+use rcord_proto::system::{RESERVED_NAME, RESERVED_NAMES, RESERVED_NAME_CODE};
 use rcord_proto::ProtoError;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
@@ -235,7 +241,7 @@ pub async fn register(
             "username: 2 to 32 letters, digits, '_', '-' or '.'".into(),
         ));
     }
-    crate::system::refuse_reserved(&body.username)?;
+    fresh_name(&body.username)?;
     password_rules(&body.password, &body.username)?;
     state.throttle(
         &format!("register:{}", body.username.to_lowercase()),
@@ -272,6 +278,9 @@ pub async fn register(
     if users::canonical_taken(&state.db.pool, &body.username).await? {
         return Err(taken_username());
     }
+    if users::name_twin(&state.db.pool, &body.username, users::Bearer::Newcomer).await? {
+        return Err(lookalike_username());
+    }
     let id = state.next_id().await;
     let hash = hash_blocking(body.password).await?;
     let stored = match invite_code {
@@ -286,13 +295,20 @@ pub async fn register(
             )
             .await
         }
-        None => users::insert(&state.db.pool, id, &body.username, &hash)
+        None => users::register(&state.db.pool, id, &body.username, &hash)
             .await
-            .map(|()| true),
+            .map(|registered| {
+                if registered {
+                    InviteRegistration::Registered
+                } else {
+                    InviteRegistration::Twin
+                }
+            }),
     };
     match stored {
-        Ok(true) => {}
-        Ok(false) => return Err(AppError::Forbidden),
+        Ok(InviteRegistration::Registered) => {}
+        Ok(InviteRegistration::Refused) => return Err(AppError::Forbidden),
+        Ok(InviteRegistration::Twin) => return Err(lookalike_username()),
         Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
             return Err(taken_username())
         }
@@ -327,6 +343,36 @@ pub(super) async fn renew_devices(state: &AppState, user_id: UserId) -> AppResul
     let token = generate_token();
     devices::remember(&state.db.pool, user_id, &token, AppState::now_secs() as i64).await?;
     Ok(token)
+}
+
+pub(super) fn fresh_name(name: &str) -> AppResult<()> {
+    crate::system::refuse_reserved(name)?;
+    if NameShape::of(name).is_blank() {
+        return Err(AppError::BadRequest(
+            "username: at least one visible character".into(),
+        ));
+    }
+    if mixes_alphabets(name) {
+        return Err(AppError::Proto(ProtoError::new(
+            MIXED_ALPHABETS_CODE,
+            MIXED_ALPHABETS,
+        )));
+    }
+    let shape = NameShape::of(name);
+    if RESERVED_NAMES
+        .iter()
+        .any(|reserved| shape.resembles(&NameShape::of(reserved)))
+    {
+        return Err(AppError::Proto(ProtoError::new(
+            RESERVED_NAME_CODE,
+            RESERVED_NAME,
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn lookalike_username() -> AppError {
+    AppError::Proto(ProtoError::new(LOOKALIKE_NAME_CODE, LOOKALIKE_NAME))
 }
 
 fn taken_username() -> AppError {
@@ -607,6 +653,7 @@ pub(super) async fn issue_session(
     context: &SessionContext,
     device_token: Option<String>,
 ) -> AppResult<(SessionId, (HeaderMap, Json<SessionResponse>))> {
+    let user = users::with_own_status(&state.db.pool, user).await?;
     let token = generate_token();
     let refresh_token = generate_token();
     let now = AppState::now_secs() as i64;
@@ -724,6 +771,7 @@ async fn renewed(
             let user = users::find_by_id(&state.db.pool, user_id)
                 .await?
                 .ok_or_else(refresh_refused)?;
+            let user = users::with_own_status(&state.db.pool, user).await?;
             Ok((
                 refresh_cookie(&refresh_token, refresh_expires_at - now, user_id),
                 Json(SessionResponse {

@@ -511,7 +511,7 @@
               {/each}
             </div>
             {#if view.phase === "playing"}
-              <form class="guess" onsubmit={submitGuess} data-testid="sketch-guess-form">
+              <form class="guess" data-rcord-protected="compose" onsubmit={submitGuess} data-testid="sketch-guess-form">
                 <label class="sr-only" for="sketch-guess">{turn?.youFound ? "Message aux joueurs qui ont trouvé" : "Votre proposition"}</label>
                 <input
                   id="sketch-guess"

@@ -2,9 +2,9 @@ use rcord_db::repos::{guilds, roles};
 use rcord_proto::gateway::{
     GatewayFrame, CHANNEL_DELETE, CHANNEL_OVERWRITE_DELETE, CHANNEL_OVERWRITE_UPDATE,
     CHANNEL_PERMISSIONS_SYNC, GUILD_MEMBER_UPDATE, GUILD_ROLE_DELETE, GUILD_ROLE_UPDATE,
-    GUILD_UPDATE,
+    GUILD_UPDATE, USER_UPDATE,
 };
-use rcord_proto::ids::{ChannelId, GuildId, UserId};
+use rcord_proto::ids::{ChannelId, GuildId, Snowflake, UserId};
 use rcord_proto::Permissions;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -48,7 +48,8 @@ pub enum Scope {
 pub struct PresenceFanout {
     pub guilds: Vec<GuildId>,
     pub friends: Vec<UserId>,
-    pub friend_frame: GatewayFrame,
+    pub member_frame: Option<GatewayFrame>,
+    pub friend_frame: Option<GatewayFrame>,
 }
 
 #[derive(Clone, Debug)]
@@ -67,10 +68,10 @@ impl GatewayEvent {
         }
     }
 
-    pub fn presence(emitter: UserId, member_frame: GatewayFrame, fanout: PresenceFanout) -> Self {
+    pub fn presence(emitter: UserId, fanout: PresenceFanout) -> Self {
         Self {
             scope: Scope::Presence(emitter),
-            frame: member_frame,
+            frame: GatewayFrame::dispatch(0, "PRESENCE_UPDATE", serde_json::Value::Null),
             fanout: Some(Arc::new(fanout)),
         }
     }
@@ -165,6 +166,17 @@ pub fn changes_permissions(frame: &GatewayFrame) -> bool {
         .is_some_and(|event| PERMISSION_EVENTS.contains(&event))
 }
 
+fn describes(frame: &GatewayFrame, user_id: UserId) -> bool {
+    frame.t.as_deref() == Some(USER_UPDATE)
+        && frame
+            .d
+            .as_ref()
+            .and_then(|data| data.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .and_then(Snowflake::parse_decimal)
+            == Some(user_id)
+}
+
 pub struct Audience {
     user_id: UserId,
     guilds: Vec<GuildId>,
@@ -191,14 +203,14 @@ impl Audience {
     pub fn presence_frame(&self, event: &GatewayEvent) -> Option<GatewayFrame> {
         let fanout = event.fanout.as_ref()?;
         if fanout.friends.contains(&self.user_id) {
-            return Some(fanout.friend_frame.clone());
+            return fanout.friend_frame.clone();
         }
+        let mut frame = fanout.member_frame.clone()?;
         let shared = fanout
             .guilds
             .iter()
             .copied()
             .find(|guild_id| self.guilds.contains(guild_id))?;
-        let mut frame = event.frame.clone();
         if let Some(data) = frame.d.as_mut().and_then(serde_json::Value::as_object_mut) {
             data.insert(
                 "guild_id".into(),
@@ -314,6 +326,9 @@ impl Audience {
             } => (guild_id, Some(channel_id)),
             _ => return false,
         };
+        if describes(&event.frame, self.user_id) {
+            return false;
+        }
         if changes_permissions(&event.frame) {
             self.visible.clear();
         }
@@ -563,21 +578,23 @@ mod tests {
     fn one_presence_event_reaches_friends_and_guild_mates_with_the_right_view() {
         let shared = GuildId::from_u64(40);
         let emitter = UserId::from_u64(1);
+        let for_members = GatewayFrame::dispatch(
+            0,
+            "PRESENCE_UPDATE",
+            serde_json::json!({ "user_id": "1", "guild_id": null, "status": "dnd" }),
+        );
+        let for_friends = GatewayFrame::dispatch(
+            0,
+            "PRESENCE_UPDATE",
+            serde_json::json!({ "user_id": "1", "guild_id": null, "status": "dnd", "activities": [] }),
+        );
         let event = GatewayEvent::presence(
             emitter,
-            GatewayFrame::dispatch(
-                0,
-                "PRESENCE_UPDATE",
-                serde_json::json!({ "user_id": "1", "guild_id": null, "status": "dnd" }),
-            ),
             PresenceFanout {
                 guilds: vec![GuildId::from_u64(39), shared],
                 friends: vec![UserId::from_u64(3)],
-                friend_frame: GatewayFrame::dispatch(
-                    0,
-                    "PRESENCE_UPDATE",
-                    serde_json::json!({ "user_id": "1", "guild_id": null, "status": "dnd", "activities": [] }),
-                ),
+                member_frame: Some(for_members.clone()),
+                friend_frame: Some(for_friends.clone()),
             },
         );
         let mate = Audience::new(UserId::from_u64(2), vec![shared]);
@@ -591,5 +608,21 @@ mod tests {
         assert!(stranger.presence_frame(&event).is_none());
         let mut plain = Audience::new(UserId::from_u64(2), vec![shared]);
         assert_eq!(plain.targeted(event.scope), Some(false));
+
+        let told = |member: bool, friends: bool| {
+            GatewayEvent::presence(
+                emitter,
+                PresenceFanout {
+                    guilds: vec![shared],
+                    friends: vec![UserId::from_u64(3)],
+                    member_frame: member.then(|| for_members.clone()),
+                    friend_frame: friends.then(|| for_friends.clone()),
+                },
+            )
+        };
+        assert!(mate.presence_frame(&told(false, true)).is_none());
+        assert!(friend.presence_frame(&told(false, true)).is_some());
+        assert!(mate.presence_frame(&told(true, false)).is_some());
+        assert!(friend.presence_frame(&told(true, false)).is_none());
     }
 }

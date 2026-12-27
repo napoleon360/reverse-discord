@@ -53,7 +53,7 @@
   }
 </script>
 
-<form class="editor" onsubmit={onSubmit}>
+<form class="editor" data-rcord-protected="compose" data-rcord-target="Modification de votre message, visible de toute la conversation" onsubmit={onSubmit}>
   <textarea
     use:formatField
     bind:this={field}

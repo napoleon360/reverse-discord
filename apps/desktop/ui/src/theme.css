@@ -696,6 +696,79 @@ body {
   }
 }
 
+@layer {
+  :root[data-rcord-protected-bare],
+  :root[data-rcord-protected-bare] *,
+  :root[data-rcord-protected-bare] *::before,
+  :root[data-rcord-protected-bare] *::after,
+  :root[data-rcord-protected-bare] *::backdrop {
+    interactivity: auto !important;
+    pointer-events: auto !important;
+  }
+  :root[data-rcord-protected-worn] {
+    font-size: 100% !important;
+  }
+  :root[data-rcord-protected-worn][data-font-scale="90"] {
+    font-size: 90% !important;
+  }
+  :root[data-rcord-protected-worn][data-font-scale="110"] {
+    font-size: 110% !important;
+  }
+  :root[data-rcord-protected-worn][data-font-scale="125"] {
+    font-size: 125% !important;
+  }
+  :root[data-rcord-protected-worn] [data-rcord-protected="compose"] {
+    all: initial;
+    --rcord-font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial,
+      sans-serif;
+    --rcord-font-mono: "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace;
+    --font-sans: var(--rcord-font-sans);
+    --font-mono: var(--rcord-font-mono);
+    --accent-gradient: linear-gradient(var(--brand), var(--brand));
+    --overlay: rgba(11, 13, 18, 0.72);
+    display: block;
+    direction: ltr;
+    unicode-bidi: isolate;
+    color-scheme: inherit;
+    color: var(--text-strong);
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    text-rendering: optimizeLegibility;
+  }
+}
+
+:root[data-rcord-protected-worn] [data-rcord-protected="compose"] {
+  background: var(--rcord-swatch-dark);
+}
+
+:root[data-rcord-protected-worn][data-theme="light"] [data-rcord-protected="compose"] {
+  background: var(--rcord-swatch-light);
+}
+
+@supports (color: rgb(from red r g b / 1)) {
+  :root[data-rcord-protected-worn]:root [data-rcord-protected="compose"] {
+    background: rgb(from var(--rcord-bg-primary) r g b / 1);
+  }
+}
+
+:root[data-rcord-protected-worn] [data-rcord-target]::after {
+  content: attr(data-rcord-target);
+  display: block;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  margin: 6px 0 0;
+  padding: 0 6px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #111318;
+  color: #f3f4f6;
+  font: 600 11px/14px "Segoe UI", system-ui, sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--rcord-scrollbar-thumb) transparent;

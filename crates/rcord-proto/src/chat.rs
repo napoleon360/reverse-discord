@@ -308,12 +308,7 @@ fn token_at(rest: &str) -> Option<(char, u64, usize)> {
     Some((sigil, id, rest.len() - tail.len() + digits + 1))
 }
 
-pub fn readable_snapshot(
-    content: &str,
-    users: &[User],
-    roles: &[(RoleId, String)],
-    channels: &[(ChannelId, String)],
-) -> String {
+pub fn readable_snapshot(content: &str, users: &[User], roles: &[(RoleId, String)]) -> String {
     let mut out = String::with_capacity(content.len());
     let mut rest = content;
     while let Some(index) = rest.find('<') {
@@ -338,11 +333,7 @@ pub fn readable_snapshot(
                         .find(|(role, _)| *role == id)
                         .map(|(_, name)| format!("@{name}"))
                         .unwrap_or_else(|| "@rôle".to_string()),
-                    _ => channels
-                        .iter()
-                        .find(|(channel, _)| *channel == id)
-                        .map(|(_, name)| format!("#{name}"))
-                        .unwrap_or_else(|| "#salon".to_string()),
+                    _ => rest[..consumed].to_string(),
                 };
                 out.push_str(&label);
                 rest = &rest[consumed..];
@@ -670,17 +661,16 @@ mod tests {
     fn snapshots_never_keep_live_mention_tokens() {
         let users = [User::named(Snowflake::from_u64(10), "alice")];
         let roles = [(Snowflake::from_u64(20), "Modos".to_string())];
-        let channels = [(Snowflake::from_u64(30), "général".to_string())];
         assert_eq!(
             readable_snapshot(
                 "salut <@10> <@!11> <@&20> <@&21> <#30> <#31> <:ok:5> <t:1> <@abc>",
                 &users,
                 &roles,
-                &channels
             ),
-            "salut @alice @utilisateur @Modos @rôle #général #salon <:ok:5> <t:1> <@abc>"
+            "salut @alice @utilisateur @Modos @rôle <#30> <#31> <:ok:5> <t:1> <@abc>",
+            "each reader names the channels with their own rights"
         );
-        assert_eq!(readable_snapshot("a < b", &[], &[], &[]), "a < b");
+        assert_eq!(readable_snapshot("a < b", &[], &[]), "a < b");
     }
 
     #[test]

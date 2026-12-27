@@ -646,6 +646,8 @@ export const CODE_FAILURES: Readonly<Record<number, string>> = {
   40165: "Cette personne est absente du vocal pour l'instant : vous pourrez la déplacer à son retour",
   40166: "Votre entrée dans le vocal a été interrompue : choisissez de nouveau ce salon",
   40056: "Nom réservé à rcord : choisissez-en un autre",
+  40167: "Ce nom ressemble trop à un nom déjà pris : choisissez-en un autre",
+  40168: "Ce nom mélange des alphabets dont les lettres se ressemblent : gardez un seul alphabet",
   40057: "Le Panneau Admin exige la double authentification",
   40058: "Confirmation par mot de passe ou code requise",
   40059: "Compte non autorisé à administrer l'instance",

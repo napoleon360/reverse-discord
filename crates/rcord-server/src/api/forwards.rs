@@ -79,11 +79,6 @@ pub(super) async fn channel_snapshot(
         .into_iter()
         .map(|role| (role.id, role.name))
         .collect();
-    let named_channels: Vec<(_, String)> = channels::list_guild(pool, guild_id)
-        .await?
-        .into_iter()
-        .map(|channel| (channel.id, channel.name))
-        .collect();
     Ok(ForwardedMessage {
         kind: ForwardSourceKind::Channel,
         guild_id: Some(guild_id),
@@ -91,12 +86,7 @@ pub(super) async fn channel_snapshot(
         message_id: message.id,
         author_id: Some(message.author_id),
         author_name: shown_name(users::find_by_id(pool, message.author_id).await?),
-        content: readable_snapshot(
-            &message.content,
-            &message.mentions,
-            &named_roles,
-            &named_channels,
-        ),
+        content: readable_snapshot(&message.content, &message.mentions, &named_roles),
         attachment_count: message.attachments.len() as u32,
         spoiler: message.spoiler,
     })
@@ -113,7 +103,7 @@ async fn dm_snapshot(state: &AppState, message: &DmMessage) -> AppResult<Forward
         message_id: message.id,
         author_id: Some(message.author_id),
         author_name: shown_name(users::find_by_id(&state.db.pool, message.author_id).await?),
-        content: readable_snapshot(&message.content, &message.mentions, &[], &[]),
+        content: readable_snapshot(&message.content, &message.mentions, &[]),
         attachment_count: message.attachments.len() as u32,
         spoiler: false,
     })

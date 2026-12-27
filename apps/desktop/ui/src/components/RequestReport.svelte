@@ -100,6 +100,7 @@
   <button type="button" class="ui-backdrop" tabindex="-1" aria-label="Fermer le signalement" onclick={close}></button>
   <div
     class="ui-dialog panel"
+    data-rcord-protected="compose"
     role="dialog"
     aria-modal="true"
     aria-labelledby="request-report-title"

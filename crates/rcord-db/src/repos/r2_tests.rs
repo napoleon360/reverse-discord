@@ -31,6 +31,7 @@ const PEOPLE_AND_PLACES: &str =
      INSERT INTO channel_summaries (id, guild_id, channel_id, topic, summary, first_message_id, last_message_id, message_count, participant_count, model, created_at, stale)
          VALUES (71, 10, 20, 'sujet périmé', 'résumé périmé', 80, 90, 2, 2, 'modele', 1, 1);";
 
+const REFERENCE_INDEXES: &str = include_str!("../../migrations/0075_s5_reference_indexes.sql");
 const ORDINARY: [(&str, Option<i64>, Option<i64>); 4] = [
     ("salon", Some(20), None),
     ("prive", None, Some(30)),
@@ -189,7 +190,12 @@ fn is_ours(row: &str) -> bool {
         "erasures: ",
         "trigger channel_summaries_",
     ];
-    CHANGED.iter().any(|start| row.starts_with(start)) || row.contains("sqlite_autoindex_voice_")
+    let index = row
+        .strip_prefix("index ")
+        .and_then(|rest| rest.split(' ').next());
+    CHANGED.iter().any(|start| row.starts_with(start))
+        || row.contains("sqlite_autoindex_voice_")
+        || index.is_some_and(|name| REFERENCE_INDEXES.contains(&format!("INDEX {name} ON")))
 }
 
 #[tokio::test]

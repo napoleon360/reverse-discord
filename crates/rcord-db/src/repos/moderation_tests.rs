@@ -256,8 +256,8 @@ async fn migration_0011_replays_on_a_populated_0010_database() {
         .fetch_one(pool)
         .await
         .expect("applied version");
-    assert_eq!(version, 74);
-    assert_eq!(crate::pool::latest_migration(), 74);
+    assert_eq!(version, 75);
+    assert_eq!(crate::pool::latest_migration(), 75);
     assert_eq!(used_storage(pool, MEMBER).await, 1_750);
     assert_eq!(used_storage(pool, OWNER).await, 0);
     let flags = instance::account(pool, MEMBER)
@@ -310,7 +310,7 @@ async fn migration_0011_replays_on_a_populated_0010_database() {
     let name = backups[0]
         .file_name()
         .map(|n| n.to_string_lossy().into_owned());
-    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0010-to-0074-")));
+    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0010-to-0075-")));
     let saved = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(SqliteConnectOptions::from_str(&url_of(&backups[0])).expect("backup options"))
@@ -788,39 +788,48 @@ async fn settings_invites_and_admin_flags_round_trip() {
     instance::create_invite(&pool, "code-1", Some(OWNER), Some(1), None)
         .await
         .expect("instance invite");
-    assert!(instance::register_with_invite(
-        &pool,
-        "code-1",
-        UserId::from_u64(10),
-        "dave",
-        "hash",
-        1_000
-    )
-    .await
-    .expect("first registration"));
-    assert!(!instance::register_with_invite(
-        &pool,
-        "code-1",
-        UserId::from_u64(11),
-        "erin",
-        "hash",
-        1_000
-    )
-    .await
-    .expect("exhausted invite"));
+    assert_eq!(
+        instance::register_with_invite(
+            &pool,
+            "code-1",
+            UserId::from_u64(10),
+            "dave",
+            "hash",
+            1_000
+        )
+        .await
+        .expect("first registration"),
+        instance::InviteRegistration::Registered
+    );
+    assert_eq!(
+        instance::register_with_invite(
+            &pool,
+            "code-1",
+            UserId::from_u64(11),
+            "erin",
+            "hash",
+            1_000
+        )
+        .await
+        .expect("exhausted invite"),
+        instance::InviteRegistration::Refused
+    );
     instance::create_invite(&pool, "code-2", Some(OWNER), None, Some(500))
         .await
         .expect("expiring invite");
-    assert!(!instance::register_with_invite(
-        &pool,
-        "code-2",
-        UserId::from_u64(12),
-        "frank",
-        "hash",
-        1_000
-    )
-    .await
-    .expect("expired invite"));
+    assert_eq!(
+        instance::register_with_invite(
+            &pool,
+            "code-2",
+            UserId::from_u64(12),
+            "frank",
+            "hash",
+            1_000
+        )
+        .await
+        .expect("expired invite"),
+        instance::InviteRegistration::Refused
+    );
     assert!(users::find_by_id(&pool, UserId::from_u64(11))
         .await
         .expect("lookup")

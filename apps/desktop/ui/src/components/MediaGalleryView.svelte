@@ -257,7 +257,13 @@
   {/if}
 
   {#if composing}
-    <form class="composer ui-glass" data-testid="media-composer" onsubmit={publish}>
+    <form
+      class="composer ui-glass"
+      data-testid="media-composer"
+      data-rcord-protected="compose"
+      data-rcord-target="Nouvelle publication, visible de toutes les personnes qui lisent ce salon"
+      onsubmit={publish}
+    >
       <div class="picked">
         {#if drafts.length > 0}
           <div class="picked-list" role="list" aria-label="Fichiers choisis">

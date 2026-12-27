@@ -395,8 +395,8 @@ async fn custom_status_reaches_members_friends_profiles_and_expires() {
     assert_eq!(own["custom_status"]["expires_at"], expires_at);
     assert_eq!(own["activities"], json!([]));
 
-    let profile_update = next_dispatch(&mut bob_ws, "USER_UPDATE").await;
-    assert_eq!(profile_update["custom_status"], "En raid");
+    let own_card = next_dispatch(&mut alice_ws, "USER_UPDATE").await;
+    assert_eq!(own_card["custom_status"], "En raid");
     let seen = presence_of(&mut bob_ws, &alice).await;
     assert_eq!(seen["custom_status"]["text"], "En raid");
     assert_eq!(seen["status"], "online");
@@ -418,7 +418,7 @@ async fn custom_status_reaches_members_friends_profiles_and_expires() {
         .get(&format!("/users/{}/profile", alice.id), &bob)
         .await;
     assert_eq!(status, StatusCode::OK, "{profile}");
-    assert_eq!(profile["custom_status"], "En raid");
+    assert!(profile["custom_status"].is_null());
     assert_eq!(profile["presence"]["status"], "online");
     assert_eq!(profile["presence"]["custom_status"]["text"], "En raid");
     let (status, plain) = server.get(&format!("/users/{}", alice.id), &carol).await;
@@ -544,13 +544,11 @@ async fn activities_follow_their_session_audience_and_invisibility() {
     presence_of(&mut carol_ws, &alice).await;
 
     send_presence(&mut desktop, json!({ "activities": [game("Elden Ring")] })).await;
-    let member_view = presence_of(&mut bob_ws, &alice).await;
-    assert_eq!(member_view["status"], "online");
-    assert!(member_view.get("activities").is_none(), "{member_view}");
     let friend_view = presence_of(&mut carol_ws, &alice).await;
     assert_eq!(names(&friend_view), ["Elden Ring"]);
     assert_eq!(friend_view["activities"][0]["kind"], "playing");
     assert_eq!(friend_view["activities"][0]["app_icon_hint"], "game");
+    no_presence_of(&mut bob_ws, &alice).await;
 
     send_presence(
         &mut desktop,
@@ -640,5 +638,278 @@ async fn activities_follow_their_session_audience_and_invisibility() {
     web.close(None).await.expect("web closed");
     let offline = presence_of(&mut bob_ws, &alice).await;
     assert_eq!(offline["status"], "offline");
+    server.cleanup().await;
+}
+
+async fn frames_about(socket: &mut Socket, user: &Account) -> Vec<Value> {
+    let mut kept = Vec::new();
+    let deadline = tokio::time::Instant::now() + QUIET;
+    while let Ok(received) = tokio::time::timeout_at(deadline, socket.next()).await {
+        let Some(Ok(Message::Text(text))) = received else {
+            panic!("gateway closed while listening: {received:?}");
+        };
+        if text.contains(&user.id.to_string()) {
+            kept.push(serde_json::from_str(&text).expect("gateway json"));
+        }
+    }
+    kept
+}
+
+fn faceless(value: &Value, user: &Account) -> Value {
+    let mut value = value.clone();
+    if let Some(frame) = value.as_object_mut() {
+        frame.remove("s");
+    }
+    let text = value
+        .to_string()
+        .replace(&user.id.to_string(), "ID")
+        .replace(&user.username, "NAME");
+    serde_json::from_str(&text).expect("anonymous json")
+}
+
+async fn seen_by(server: &TestServer, viewer: &Account, user: &Account, guild: Snowflake) -> Value {
+    let mut answers = Vec::new();
+    for path in [
+        format!("/users/{}", user.id),
+        format!("/users/{}/profile", user.id),
+        format!("/users/{}/profile?guild_id={guild}", user.id),
+    ] {
+        let (status, body) = server.get(&path, viewer).await;
+        answers.push(json!([status.as_u16(), faceless(&body, user)]));
+    }
+    for path in [format!("/guilds/{guild}/members"), "/friends".to_string()] {
+        let (status, body) = server.get(&path, viewer).await;
+        let about: Vec<Value> = body
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry.to_string().contains(&user.id.to_string()))
+            .map(|entry| faceless(entry, user))
+            .collect();
+        answers.push(json!([status.as_u16(), about]));
+    }
+    let (_, ready) = connect_as(server, viewer).await;
+    answers.push(json!(ready_presence(&ready, user).is_some()));
+    json!(answers)
+}
+
+#[tokio::test]
+async fn someone_invisible_and_someone_absent_send_the_same_frames_to_everyone_else() {
+    let server = spawn_server("invisible").await;
+    let owner = server.register("owner").await;
+    let mate = server.register("mate").await;
+    let friend = server.register("friend").await;
+    let absent = server.register("nadia").await;
+    let hidden = server.register("oscar").await;
+    let guild = server.guild_with(&owner, &[&mate, &absent, &hidden]).await;
+    for user in [&absent, &hidden] {
+        server.befriend(user, &friend).await;
+        let (status, body) = server.status(user, json!({ "status": "offline" })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (status, created) = server
+        .post(
+            "/applications",
+            &owner,
+            json!({ "name": "Veilleur", "description": "Robot" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let application = id_of(&created["application"]["id"]);
+    let (status, body) = server
+        .put(
+            &format!("/applications/{application}/intents"),
+            &owner,
+            json!({ "intents": rcord_proto::application::Intents::all().bits() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = server
+        .post(
+            &format!("/applications/{application}/install"),
+            &owner,
+            json!({ "guild_id": guild, "permissions": 0 }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (mut bot_ws, _) = connect_async(&server.gateway).await.expect("bot gateway");
+    assert_eq!(next_frame(&mut bot_ws).await["op"], OP_HELLO);
+    let token = format!("Bot {}", created["token"].as_str().expect("bot token"));
+    bot_ws
+        .send(Message::Text(
+            json!({ "op": OP_IDENTIFY, "d": {
+                "token": token,
+                "intents": rcord_proto::application::Intents::all().bits()
+            } })
+            .to_string()
+            .into(),
+        ))
+        .await
+        .expect("bot identify");
+    next_dispatch(&mut bot_ws, "READY").await;
+
+    let (mut mate_ws, _) = connect_as(&server, &mate).await;
+    let (mut friend_ws, _) = connect_as(&server, &friend).await;
+    let hidden_phone = server.second_login(&hidden).await;
+    let (mut phone, _) = connect_as(&server, &hidden_phone).await;
+    let mut told: Vec<Vec<Value>> = Vec::new();
+    for user in [&absent, &hidden] {
+        let veiled = user.id == hidden.id;
+        let mut desktop = None;
+        if veiled {
+            desktop = Some(connect_as(&server, user).await.0);
+        }
+        for body in [
+            json!({ "custom_status": { "text": "En raid", "emoji": "🎮" } }),
+            json!({ "custom_status": { "text": "Au calme", "expires_at": now_secs() + 600 } }),
+            json!({ "status": "offline" }),
+        ] {
+            let (status, body) = server.status(user, body).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+        if let Some(desktop) = desktop.as_mut() {
+            send_presence(
+                desktop,
+                json!({ "activities": [game("Hades")], "activities_in_guilds": true }),
+            )
+            .await;
+            let own = presence_until(&mut phone, user, |update| {
+                update["custom_status"]["text"] == "Au calme"
+            })
+            .await;
+            assert_eq!(
+                own["status"], "offline",
+                "every device of the account knows"
+            );
+        }
+        for body in [
+            json!({ "custom_status": "Texte du profil" }),
+            json!({ "display_name": "Nouveau nom", "bio": "Bonjour" }),
+            json!({ "display_name": "Nouveau nom", "custom_status": "Encore" }),
+        ] {
+            let (status, body) = server
+                .call(Method::PATCH, "/users/me", Some(&user.token), Some(body))
+                .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(body["custom_status"].is_string(), "own card: {body}");
+        }
+        sqlx::query("UPDATE users SET custom_status_expires_at = ? WHERE id = ?")
+            .bind(now_secs() - 1)
+            .bind(user.id.as_u64() as i64)
+            .execute(&server.state.db.pool)
+            .await
+            .expect("back-dated status");
+        rcord_server::timers::expire_custom_statuses(&server.state, now_secs())
+            .await
+            .expect("sweep");
+        let (status, body) = server
+            .status(user, json!({ "custom_status": { "text": "Toujours là" } }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        if let Some(mut desktop) = desktop {
+            desktop.close(None).await.expect("desktop closed");
+            let (mut again, ready) = connect_as(&server, user).await;
+            assert_eq!(ready["user"]["custom_status"]["text"], "Toujours là");
+            again.close(None).await.expect("desktop closed again");
+        }
+        let mut heard = Vec::new();
+        for socket in [&mut mate_ws, &mut friend_ws, &mut bot_ws] {
+            let frames: Vec<Value> = frames_about(socket, user)
+                .await
+                .iter()
+                .map(|frame| faceless(frame, user))
+                .collect();
+            for frame in &frames {
+                assert_ne!(frame["t"], "PRESENCE_UPDATE", "{frame}");
+                for text in [
+                    "En raid",
+                    "Au calme",
+                    "Texte du profil",
+                    "Encore",
+                    "Toujours",
+                ] {
+                    assert!(!frame.to_string().contains(text), "{frame}");
+                }
+            }
+            heard.push(json!(frames));
+        }
+        assert_eq!(heard[0].as_array().map(Vec::len), Some(1), "{heard:?}");
+        assert_eq!(heard[1].as_array().map(Vec::len), Some(1), "{heard:?}");
+        assert_eq!(heard[2], json!([]), "a robot hears nothing");
+        for viewer in [&mate, &friend] {
+            heard.push(seen_by(&server, viewer, user, guild).await);
+        }
+        told.push(heard);
+    }
+    assert_eq!(
+        told[0], told[1],
+        "absent on the left, invisible on the right"
+    );
+
+    let mut left = Vec::new();
+    for user in [&absent, &hidden] {
+        let (status, body) = server
+            .call(
+                Method::DELETE,
+                &format!("/friends/{}", user.id),
+                Some(&friend.token),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let frames: Vec<Value> = frames_about(&mut friend_ws, user)
+            .await
+            .iter()
+            .map(|frame| faceless(frame, user))
+            .collect();
+        assert!(frames.iter().all(|frame| frame["t"] != "PRESENCE_UPDATE"));
+        left.push(frames);
+    }
+    assert_eq!(left[0], left[1]);
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_former_friend_loses_the_activities_kept_for_friends_at_once() {
+    let server = spawn_server("parted").await;
+    let alice = server.register("alice").await;
+    let bob = server.register("bob").await;
+    let carol = server.register("carol").await;
+    let guild = server.guild_with(&alice, &[&bob]).await;
+    server.befriend(&alice, &bob).await;
+    server.befriend(&alice, &carol).await;
+    let (mut bob_ws, _) = connect_as(&server, &bob).await;
+    let (mut carol_ws, _) = connect_as(&server, &carol).await;
+    let (mut alice_ws, _) = connect_as(&server, &alice).await;
+    send_presence(&mut alice_ws, json!({ "activities": [game("Hades")] })).await;
+    for socket in [&mut bob_ws, &mut carol_ws] {
+        presence_until(socket, &alice, |update| names(update) == ["Hades"]).await;
+    }
+
+    let (status, body) = server
+        .call(
+            Method::DELETE,
+            &format!("/friends/{}", bob.id),
+            Some(&alice.token),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mate = presence_of(&mut bob_ws, &alice).await;
+    assert_eq!(mate["status"], "online");
+    assert_eq!(id_of(&mate["guild_id"]), guild);
+    assert!(mate.get("activities").is_none(), "{mate}");
+
+    let (status, body) = server
+        .put(&format!("/friends/{}/block", carol.id), &alice, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let stranger = presence_of(&mut carol_ws, &alice).await;
+    assert_eq!(stranger["status"], "offline", "nothing is shared any more");
+    assert!(stranger.get("activities").is_none(), "{stranger}");
+
+    send_presence(&mut alice_ws, json!({ "activities": [game("Celeste")] })).await;
+    no_presence_of(&mut bob_ws, &alice).await;
+    no_presence_of(&mut carol_ws, &alice).await;
     server.cleanup().await;
 }

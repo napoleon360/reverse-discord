@@ -308,7 +308,7 @@ async fn announce(state: &AppState, user_id: UserId, seat: SessionId) {
     let chosen = chosen_status(state, user_id).await;
     let custom = stored_custom(state, user_id).await;
     if presence::connect(user_id, seat, chosen, custom).is_some() {
-        presence::broadcast_arrival(state, user_id).await;
+        presence::broadcast(state, user_id).await;
         crate::online_alerts::arrived(state, user_id);
     }
 }
@@ -961,7 +961,7 @@ async fn on_frame(
         (Opcode::IDENTIFY, None) => match identify(state, frame.d).await {
             Ok((identified, announced)) => {
                 if announced.is_some() {
-                    presence::broadcast_arrival(state, identified.user_id).await;
+                    presence::broadcast(state, identified.user_id).await;
                     crate::online_alerts::arrived(state, identified.user_id);
                 }
                 if identified.bot.is_none() {

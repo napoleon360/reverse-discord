@@ -80,6 +80,7 @@ const MEASURED: Record<string, string> = {
   "lib/a11y.ts": "asked again for each key",
   "lib/appearance.ts": "computed again with each change of theme",
   "lib/channelDrag.ts": GESTURE,
+  "lib/composeGuard.ts": "the place where one writes, measured again when it is covered and each second",
   "lib/contextMenu.ts": PLACED,
   "lib/formatGeometry.ts": "read for the format bar, which measures again",
   "lib/popout.ts": PLACED,
@@ -121,6 +122,30 @@ const LABELS: Record<string, readonly string[]> = {
   "components/settings/QrApprovalSettings.svelte": ['"qr-code"'],
 };
 
+const WRITING: Record<string, number> = {
+  "components/BotModalDialog.svelte": 1,
+  "components/ChannelEdit.svelte": 1,
+  "components/Composer.svelte": 1,
+  "components/ForumView.svelte": 1,
+  "components/GuildEvents.svelte": 1,
+  "components/MediaGalleryView.svelte": 1,
+  "components/MessageEditor.svelte": 1,
+  "components/PollComposer.svelte": 1,
+  "components/ReportDialog.svelte": 1,
+  "components/RequestReport.svelte": 1,
+  "components/ScheduledDrawer.svelte": 1,
+  "components/StatusEditor.svelte": 1,
+  "components/ThreadPanel.svelte": 2,
+  "components/VoiceStatusLine.svelte": 1,
+  "components/WhiteboardStage.svelte": 1,
+  "components/activities/CodenamesRoom.svelte": 1,
+  "components/activities/GarticRoom.svelte": 1,
+  "components/activities/PetitBacRoom.svelte": 1,
+  "components/activities/SketchRoom.svelte": 1,
+  "components/admin/SystemAnnouncements.svelte": 1,
+  "components/mods/MarketDetail.svelte": 2,
+};
+
 const SETUP = '<script lang="ts">\n  import type { TotpSetup } from "../lib/api";\n  let pending = $state<TotpSetup | null>(null);\n  let codes = $state<string[]>([]);\n  let word = $state("");\n  let open = $state(false);\n  let page = $state("");\n</script>\n';
 
 const FORGOTTEN: ReadonlyArray<readonly [what: string, forgotten: string, corrected: string]> = [
@@ -132,6 +157,7 @@ const FORGOTTEN: ReadonlyArray<readonly [what: string, forgotten: string, correc
   ["backup codes", "<ol>{#each codes as code}<li>{code}</li>{/each}</ol><p>Codes de secours : {codes.join(\" \")}</p>", `<div ${LABEL}="codes"><ol>{#each codes as code}<li>{code}</li>{/each}</ol><p>Codes de secours : {codes.join(" ")}</p></div>`],
   ["a key under a neutral name", "{#if pending !== null}<p>{pending.uri}</p>{/if}", `{#if pending !== null}<p ${LABEL}="key">{pending.uri}</p>{/if}`],
   ["a key kept in an attribute", "<p title={pending?.secret}>Clé</p>", `<p ${LABEL}="key" title={pending?.secret}>Clé</p>`],
+  ["a key inside the place where one writes to somebody", `<form ${LABEL}="compose"><p>{pending?.secret}</p></form>`, `<form ${LABEL}="key"><p>{pending?.secret}</p></form>`],
   ["a key drawn by a script", "<canvas use:draw={pending?.uri}></canvas>", `<canvas ${LABEL}="key" use:draw={pending?.uri}></canvas>`],
   ["a stream key under a neutral name", "<p>Clé de diffusion</p><code>{page}</code>", `<div ${LABEL}="stream"><p>Clé de diffusion</p><code>{page}</code></div>`],
   ["a pairing code under a neutral name", "<p>Code d'appairage : <b>{page}</b></p>", `<p ${LABEL}="pairing">Code d'appairage : <b>{page}</b></p>`],
@@ -251,7 +277,10 @@ test("no script of the interface builds a field or writes markup, which the swee
 
 test("the list of labelled screens is complete, and a label neither comes nor goes unnoticed", () => {
   const found = COMPONENTS.map(({ file, source }) => [file, [...source.matchAll(/\bdata-rcord-protected=("[^"]*"|\{[^}]*\})/g)].map(([, value]) => value).sort()] as const);
-  assert.deepEqual(Object.fromEntries(found.filter(([, labels]) => labels.length > 0)), LABELS);
+  const kept = found.map(([file, labels]) => [file, labels.filter((label) => label !== '"compose"')] as const);
+  assert.deepEqual(Object.fromEntries(kept.filter(([, labels]) => labels.length > 0)), LABELS);
+  const writing = found.map(([file, labels]) => [file, labels.filter((label) => label === '"compose"').length] as const);
+  assert.deepEqual(Object.fromEntries(writing.filter(([, count]) => count > 0)), WRITING);
 });
 
 test("whatever a button copies comes from a labelled screen or is known not to be a secret", () => {
@@ -360,7 +389,11 @@ test("what is marked hidden is never drawn, whatever display its own class asks 
 test("no theme can scroll a page by itself: the refusal is in a layer without a name, which no theme can open again", () => {
   const sheet = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
   const layers = [...sheet.matchAll(/@layer\s*([\w-]*)\s*\{\s*([^{}]*?)\s*\{([^{}]*)\}/g)].map(([, name, target, body]) => [name, target, ...body.split(";").map((line) => line.trim()).filter((line) => line !== "")]);
-  assert.deepEqual(layers, [["", "*", "scroll-snap-type: none !important", "scroll-initial-target: none !important"]]);
+  const bare = ["", " *", " *::before", " *::after", " *::backdrop"].map((part) => `:root[data-rcord-protected-bare]${part}`).join(",\n  ");
+  assert.deepEqual(layers, [
+    ["", "*", "scroll-snap-type: none !important", "scroll-initial-target: none !important"],
+    ["", bare, "interactivity: auto !important", "pointer-events: auto !important"],
+  ]);
 });
 
 test("on a labelled screen, no word takes the colour of a filled danger button, too dark to be read on a panel", () => {

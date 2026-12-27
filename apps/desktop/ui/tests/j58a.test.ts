@@ -292,7 +292,7 @@ test("the forward dialog masks a spoiler it previews", () => {
   const dialog = source("../src/components/ForwardMessageModal.svelte");
   assert.match(
     dialog,
-    /forwardPreview\(message\.content, "spoiler" in message && message\.spoiler === true, message\.forwarded\) \?\? messageExcerpt\(\$app, message, 160\)/,
+    /forwardPreview\(message\.content, "spoiler" in message && message\.spoiler === true, message\.forwarded, 160, names\) \?\? messageExcerpt\(\$app, message, 160\)/,
   );
   assert.doesNotMatch(dialog, /message\.forwarded\.content/);
   assert.doesNotMatch(dialog, /plainExcerpt/);
@@ -311,6 +311,8 @@ test("the forward dialog masks a spoiler it previews", () => {
     assert.equal(forwardPreview("", true, snapshot(content, true)), null);
     assert.equal(forwardPreview("", true, snapshot(content)), null);
     assert.equal(forwardPreview("un commentaire", false, snapshot(content, true)), null);
+    assert.equal(forwardPreview("", false, snapshot("voir <#7> et <#8>"), 160, new Map([["7", "général"]])), "voir #général et #salon inaccessible");
+    assert.equal(forwardPreview("", false, snapshot("voir <#7>")), "voir #salon inaccessible");
   }
   assert.equal(forwardPreview("", false, snapshot("La fin du film")), "La fin du film");
   assert.equal(forwardPreview("", false, snapshot("La fin du film", false)), "La fin du film");
@@ -372,7 +374,7 @@ test("a forwarded spoiler is veiled by its flag: no text of it is parsed or rend
     rich,
     /const forwardHidden = \$derived\(\s*spoilerHidden\(!veiled && forwarded\?\.spoiler === true, forwardUnveiled, \$display\.chat\.spoilers\),\s*\);/,
   );
-  assert.match(rich, /const forwardedBlocks = \$derived\(forwarded === null \? \[\] : veiledBlocks\(forwarded\.content, forwardHidden\)\);/);
+  assert.match(rich, /const forwardedBlocks = \$derived\(forwarded === null \? \[\] : veiledBlocks\(forwarded\.content, forwardHidden, context\.channels\)\);/);
   assert.equal(rich.match(/forwarded\.content/g)?.length, 1);
   assert.match(
     rich,

@@ -6,7 +6,7 @@
   import { loadCodeBlockView } from "../lib/codeBlockView";
   import { headerFit } from "../lib/headerFit";
   import { usableEmojis } from "../lib/emoji";
-  import { accentColor, compareIds, displayName, formatTime } from "../lib/format";
+  import { accentColor, compareIds, displayName, formatTime, handleOf } from "../lib/format";
   import { dmScope } from "../lib/interactionTrace";
   import { windowIsActive } from "../lib/notify";
   import { followOfficialBot, officialBot as officialStatus, officialOnline } from "../lib/officialBot";
@@ -60,6 +60,7 @@
   let secretStarting = $state(false);
   const secret = $derived(channel.is_encrypted === true);
   const official = $derived(channel.is_system_dm === true);
+  const handle = $derived(channel.is_group || official ? "" : handleOf(channel.recipients.find((user) => user.id !== $app.user?.id)));
   const botPeer = $derived(
     channel.is_group
       ? null
@@ -941,7 +942,7 @@
           {:else if secret}
             <p class="start-note">Conversation secrète avec {title} : chaque message et chaque fichier est chiffré sur votre appareil avant l'envoi ; le serveur ne conserve que des données illisibles, absentes de la recherche.</p>
           {:else}
-            <p class="start-note">C'est le début de votre conversation avec {title}.</p>
+            <p class="start-note" data-testid="dm-start">C'est le début de votre conversation avec {title}{handle === "" ? "" : ` (${handle})`}.</p>
           {/if}
         </div>
       {/each}

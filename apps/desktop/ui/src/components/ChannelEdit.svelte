@@ -153,7 +153,7 @@
         <Icon name="close" size={18} />
       </button>
     </header>
-    <form class="form" onsubmit={save}>
+    <form class="form" data-rcord-protected="compose" data-rcord-target="Nom et sujet, visibles de toutes les personnes qui voient ce salon" onsubmit={save}>
     <div class="ui-dialog-body fields">
       <label class="entry">
         Nom

@@ -541,10 +541,10 @@ test("the pause is explained once per page, and never on the sign-in screen wher
 
 test("no theme rule can match the notices rcord keeps above everything, nor their pseudo-elements", async () => {
   await onScreen(async (screen) => {
-    const { ZONE_ANCESTOR, ZONE_FENCE, fenceSelector } = screen.safe;
+    const { HOST_FENCE, ZONE_ANCESTOR, ZONE_FENCE, fenceSelector } = screen.safe;
     assert.ok(ZONE_FENCE.includes(`[${ZONE_ANCESTOR}]`));
-    assert.equal(fenceSelector("html > *::after"), `html > *${ZONE_FENCE}::after`);
-    assert.equal(fenceSelector("*::backdrop"), `*${ZONE_FENCE}::backdrop`);
+    assert.equal(fenceSelector("html > *::after"), `html > *${ZONE_FENCE}${HOST_FENCE}::after`);
+    assert.equal(fenceSelector("*::backdrop"), `*${ZONE_FENCE}${HOST_FENCE}::backdrop`);
     screen.safe.applyCompiledCss(THEME);
     const notice = await moduleOf<GuardNotice>("mods/guardNotice", screen.id);
     notice.showGuardNotice({ trouble: "network", checking: false, nextAt: null, plugins: true, declarative: true }, { retry: () => undefined, reload: () => undefined, close: () => undefined });

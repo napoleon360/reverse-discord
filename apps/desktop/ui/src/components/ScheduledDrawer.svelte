@@ -131,6 +131,7 @@
 <button type="button" class="veil" aria-label="Fermer les messages programmés" onclick={close}></button>
 <div
   class="drawer ui-glass"
+  data-rcord-protected="compose"
   role="dialog"
   aria-modal="false"
   aria-labelledby="scheduled-title"

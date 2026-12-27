@@ -75,6 +75,7 @@
     <input
       class="ui-field grow"
       type="text"
+      data-rcord-protected="compose"
       maxlength="128"
       placeholder="Que faites-vous ?"
       aria-label="Texte du statut"

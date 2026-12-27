@@ -61,6 +61,16 @@ fn relationship(user: User, kind: RelationshipKind) -> Relationship {
     }
 }
 
+async fn befriended(state: &AppState, one: UserId, other: UserId) -> AppResult<bool> {
+    let kind = friends::kind(&state.db.pool, one, other).await?;
+    Ok(kind == Some(RelationshipKind::Friend))
+}
+
+async fn part(state: &AppState, one: UserId, other: UserId) {
+    presence::end_friendship(state, one, other).await;
+    presence::end_friendship(state, other, one).await;
+}
+
 async fn known_user(state: &AppState, user_id: UserId) -> AppResult<User> {
     users::find_by_id(&state.db.pool, user_id)
         .await?
@@ -212,6 +222,7 @@ pub async fn remove(
 ) -> AppResult<&'static str> {
     throttle_changes(&state, user.id)?;
     let target = known_user(&state, UserId::from_u64(target_id)).await?;
+    let friendly = befriended(&state, user.id, target.id).await?;
     let removal = friends::remove(&state.db.pool, user.id, target.id)
         .await?
         .ok_or(AppError::NotFound)?;
@@ -219,6 +230,9 @@ pub async fn remove(
     if removal.mirrored {
         let me = known_user(&state, user.id).await?;
         notify(&state, target.id, &me, None);
+    }
+    if friendly {
+        part(&state, user.id, target.id).await;
     }
     super::close_friends::announce_all(&state, &removal.severed).await;
     super::online_alerts::announce_all(&state, &removal.alerts_severed).await;
@@ -238,6 +252,7 @@ pub async fn block(
     if target.id == user.id {
         return Err(AppError::BadRequest("you cannot block yourself".into()));
     }
+    let friendly = befriended(&state, user.id, target.id).await?;
     let shared = rcord_db::repos::dms::direct_ids(&state.db.pool, user.id, target.id).await?;
     let blocking = Change::of(&state, Mark::Calls(user.id, target.id))
         .write(friends::block(&state.db.pool, user.id, target.id))
@@ -257,6 +272,9 @@ pub async fn block(
     if blocking.mirrored {
         let me = known_user(&state, user.id).await?;
         notify(&state, target.id, &me, None);
+    }
+    if friendly {
+        part(&state, user.id, target.id).await;
     }
     Ok(Json(relationship(target, RelationshipKind::Blocked)))
 }

@@ -554,3 +554,193 @@ async fn an_event_names_its_room_only_to_those_who_see_it() {
     assert!(names(std::slice::from_ref(&kept), house.office), "{kept}");
     server.cleanup().await;
 }
+
+fn median(mut lengths: Vec<Duration>) -> Duration {
+    lengths.sort_unstable();
+    lengths[lengths.len() / 2]
+}
+
+#[tokio::test]
+async fn moving_someone_to_a_room_out_of_sight_answers_as_if_it_did_not_exist() {
+    let server = spawn_server("unseen").await;
+    let owner = server.register("odile").await;
+    let alice = server.register("alice").await;
+    let guard = server.register("garde").await;
+    let house = server.house(&owner, &[&alice, &guard]).await;
+    let elsewhere = server.house(&owner, &[]).await;
+    let rights = Permissions::MOVE_MEMBERS.bits();
+    server.appoint(&owner, &house, &guard, rights).await;
+    let rooms = format!("/guilds/{}/channels", house.guild);
+    let mut made = Vec::new();
+    for (name, kind) in [("archives", "text"), ("salle fermee", "voice")] {
+        let room = json!({ "name": name, "kind": kind });
+        made.push(id_of(
+            &server.done(Method::POST, &rooms, &owner, room).await["id"],
+        ));
+    }
+    let (archives, closed) = (made[0], made[1]);
+    let view = Permissions::VIEW_CHANNEL.bits();
+    for (room, denied) in [(archives, view), (closed, rights)] {
+        server
+            .done(
+                Method::PUT,
+                &format!("/channels/{room}/overwrites/{}", guard.id),
+                &owner,
+                json!({ "target_kind": "member", "allow": 0, "deny": denied }),
+            )
+            .await;
+    }
+    server.enter(&alice, &house, house.lobby).await;
+
+    let missing = Snowflake::from_u64(house.guild.as_u64() + 7);
+    let hidden = [house.office, archives, missing, elsewhere.lobby];
+    let mut lengths = vec![Vec::new(); hidden.len()];
+    let mut answers = Vec::new();
+    for _ in 0..9 {
+        for (index, room) in hidden.into_iter().enumerate() {
+            let started = std::time::Instant::now();
+            let answer = server
+                .order(&guard, &house, &alice, json!({ "channel_id": room }))
+                .await;
+            lengths[index].push(started.elapsed());
+            answers.push(answer);
+        }
+    }
+    assert_eq!(answers[0].0, StatusCode::NOT_FOUND, "{}", answers[0].1);
+    assert!(answers.iter().all(|answer| *answer == answers[0]));
+    let medians: Vec<Duration> = lengths.into_iter().map(median).collect();
+    println!("hidden voice, hidden text, missing, other server: {medians:?}");
+    for length in &medians {
+        assert!(length.abs_diff(medians[0]) < Duration::from_millis(50));
+    }
+    for (room, expected) in [
+        (house.general, StatusCode::BAD_REQUEST),
+        (closed, StatusCode::FORBIDDEN),
+    ] {
+        let (status, body) = server
+            .order(&guard, &house, &alice, json!({ "channel_id": room }))
+            .await;
+        assert_eq!(status, expected, "{body}");
+    }
+    assert_eq!(listed(&server.feed(&owner).await.ready), [alice.id]);
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_forwarded_text_never_names_a_room_its_reader_cannot_see() {
+    let server = spawn_server("forwarded").await;
+    let owner = server.register("odile").await;
+    let bob = server.register("bob").await;
+    let house = server.house(&owner, &[&bob]).await;
+    let away = server.house(&bob, &[]).await;
+    server
+        .done(
+            Method::PATCH,
+            &format!("/channels/{}", house.office),
+            &owner,
+            json!({ "name": "Licenciements" }),
+        )
+        .await;
+    server
+        .done(
+            Method::PATCH,
+            &format!("/channels/{}", house.general),
+            &owner,
+            json!({ "is_announcement": true }),
+        )
+        .await;
+    server
+        .done(
+            Method::POST,
+            &format!("/channels/{}/followers", house.general),
+            &bob,
+            json!({ "target_channel_id": away.general }),
+        )
+        .await;
+    let text = format!(
+        "rendez-vous dans <#{}> puis <#{}>",
+        house.office, house.lobby
+    );
+    let source = server
+        .done(
+            Method::POST,
+            &format!("/channels/{}/messages", house.general),
+            &owner,
+            json!({ "content": text }),
+        )
+        .await;
+    let source = id_of(&source["id"]);
+    let from = format!("/channels/{}/messages/{source}", house.general);
+    let direct = server
+        .done(
+            Method::POST,
+            "/dms",
+            &owner,
+            json!({ "recipient_ids": [bob.id] }),
+        )
+        .await;
+    let direct = id_of(&direct["id"]);
+    let sent = server
+        .done(
+            Method::POST,
+            &format!("{from}/forward"),
+            &owner,
+            json!({ "dm_id": direct }),
+        )
+        .await;
+    assert_eq!(sent["dm_message"]["forwarded"]["content"], json!(text));
+    let carried = id_of(&sent["dm_message"]["id"]);
+    let again = server
+        .done(
+            Method::POST,
+            &format!("/dms/{direct}/messages/{carried}/forward"),
+            &bob,
+            json!({ "channel_id": away.general }),
+        )
+        .await;
+    assert_eq!(again["message"]["forwarded"]["content"], json!(text));
+    let kept = id_of(&again["message"]["id"]);
+    server
+        .done(
+            Method::PUT,
+            &format!("/channels/{}/pins/{kept}", away.general),
+            &bob,
+            Value::Null,
+        )
+        .await;
+    server
+        .done(
+            Method::POST,
+            &format!("/channels/{}/messages", away.general),
+            &bob,
+            json!({ "content": "bien vu", "reply_to": kept }),
+        )
+        .await;
+    let relayed = server
+        .done(
+            Method::POST,
+            &format!("{from}/crosspost"),
+            &owner,
+            json!({}),
+        )
+        .await;
+    assert_eq!(relayed["delivered"], 1);
+    let mut copies = 0;
+    for path in [
+        format!("/dms/{direct}/messages"),
+        format!("/channels/{}/messages", away.general),
+        format!("/channels/{}/pins", away.general),
+        format!("/guilds/{}/search?q=rendez", away.guild),
+        format!("/guilds/{}/search?q=bien", away.guild),
+        "/users/@me/export".to_string(),
+    ] {
+        let seen = server.done(Method::GET, &path, &bob, Value::Null).await;
+        let seen = seen.to_string();
+        assert!(!seen.contains("Licenciements"), "{path}: {seen}");
+        copies += seen.matches(&house.office.to_string()).count();
+    }
+    assert!(copies >= 4, "the texts were read: {copies}");
+    let ready = server.feed(&bob).await.ready.to_string();
+    assert!(!ready.contains("Licenciements"), "{ready}");
+    server.cleanup().await;
+}
