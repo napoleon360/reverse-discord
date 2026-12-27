@@ -249,3 +249,60 @@ fn a_member_who_withdraws_leaves_the_group_and_reads_nothing_until_a_new_key_pac
     net.settle();
     net.assert_converged(&[1, 2, 3]);
 }
+
+#[test]
+fn a_designated_member_who_withdraws_gives_its_turn_up_for_the_next_batches_too() {
+    let mut net = Net::new();
+    for user in 1..=5 {
+        net.enter(user);
+        net.settle();
+    }
+    net.hold(1);
+    net.hold(2);
+    net.leave(5);
+    net.settle();
+    for designated in [1, 2] {
+        assert_eq!(net.room.committer(), Some(designated));
+        let out = net.room.withdraw(&net.ds, designated, net.now);
+        net.emit(out);
+        net.settle();
+    }
+    net.release(1);
+    net.release(2);
+    for user in [1, 2] {
+        net.republish(user);
+        net.settle();
+    }
+    net.assert_converged(&[1, 2, 3, 4]);
+    net.hold(1);
+    net.hold(2);
+    net.enter(6);
+    net.settle();
+    assert_eq!(net.room.committer(), None, "somebody else answered at once");
+    assert_eq!(net.committers.last(), Some(&3));
+    net.leave(6);
+    net.settle();
+    assert_eq!(net.room.committer(), None);
+    assert_eq!(net.committers.last(), Some(&3));
+}
+
+#[test]
+fn a_founder_who_withdraws_founds_again_only_when_nobody_else_can() {
+    let mut net = Net::new();
+    for user in 1..=3 {
+        net.hold(user);
+        net.enter(user);
+        net.settle();
+    }
+    assert_eq!(net.room.founder(), Some(1));
+    let out = net.room.withdraw(&net.ds, 1, net.now);
+    net.emit(out);
+    net.settle();
+    assert_eq!(net.room.founder(), Some(2));
+    net.republish(1);
+    net.settle();
+    let out = net.room.withdraw(&net.ds, 2, net.now);
+    net.emit(out);
+    net.settle();
+    assert_eq!(net.room.founder(), Some(3));
+}

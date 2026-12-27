@@ -816,6 +816,7 @@ function createPeer(voice: VoiceConnection, userId: Id, initiator: boolean): Voi
   if (initiator && tracks.length === 0) {
     connection.addTransceiver("audio", { direction: "recvonly" });
   }
+  protectPeer(voice, userId, connection);
   voice.peers.set(userId, peer);
   enroll(voice, userId);
   voice.onPeerStatus(userId, "connecting");
@@ -911,7 +912,6 @@ function arm(voice: VoiceConnection, userId: Id, peer: VoicePeer): void {
 
 async function callPeer(voice: VoiceConnection, userId: Id): Promise<void> {
   const peer = createPeer(voice, userId, true);
-  protectPeer(voice, userId, peer.connection);
   const offer = await peer.connection.createOffer();
   await peer.connection.setLocalDescription(offer);
   if (!voice.closed && voice.peers.get(userId) === peer && offer.sdp) {
@@ -1332,6 +1332,7 @@ function buildLink(voice: VoiceConnection, token: string | null, probing: boolea
       applyEar(voice, link, ear);
     }
   };
+  protectLink(link);
   return link;
 }
 
@@ -1394,6 +1395,7 @@ function addOutlet(link: SfuLink, source: VideoSource, track: MediaStreamTrack, 
   const outlet: Outlet = { source, transceiver, profile, live: true, samples: new Map(), codec: null };
   link.outlets.push(outlet);
   link.renegotiate = true;
+  protectLink(link);
   return outlet;
 }
 
@@ -1405,6 +1407,7 @@ function addScreenOutlet(link: SfuLink, track: MediaStreamTrack): void {
   preferOpus(transceiver);
   link.screenOutlet = { transceiver };
   link.renegotiate = true;
+  protectLink(link);
 }
 
 function connectedWithin(connection: RTCPeerConnection, timeoutMs: number): Promise<boolean> {

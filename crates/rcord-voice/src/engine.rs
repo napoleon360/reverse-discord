@@ -2113,9 +2113,11 @@ impl Engine {
             Event::MediaData(data) => {
                 let channel_id = participant.channel_id;
                 if participant.encrypted && !is_sealed_frame(&data.data) {
-                    participant.frames_dropped += 1;
-                    if let Some(room) = self.rooms.get_mut(&channel_id) {
-                        room.packets_dropped += 1;
+                    if !data.data.is_empty() {
+                        participant.frames_dropped += 1;
+                        if let Some(room) = self.rooms.get_mut(&channel_id) {
+                            room.packets_dropped += 1;
+                        }
                     }
                     return;
                 }

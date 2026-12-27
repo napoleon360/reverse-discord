@@ -663,6 +663,11 @@ impl Room {
         if self.participants.remove(&user).is_none() {
             return Vec::new();
         }
+        if self.founder() == Some(user) {
+            self.miss_founding(user, now);
+        } else if self.committer() == Some(user) {
+            self.fail(user);
+        }
         self.reseat();
         self.refresh(ds, now)
     }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { contextMenu } from "../lib/contextMenu";
+  import { closeContextMenu, contextMenu } from "../lib/contextMenu";
   import { lightbox } from "../lib/lightbox";
   import { chatOverlay, closeChatLayer } from "../lib/chatOverlay";
   import { accountSwitcher, fullProfile } from "../lib/profileModal";
@@ -26,33 +26,49 @@
 
   const homeMode = $derived($app.mode === "home");
   const signedOut = $derived($app.user === null);
+
+  let profileTurn = $state(0);
+  let cardTurn = $state(0);
+  let menuTurn = $state(0);
+
+  const loadProfile = (_turn: number) => import("./ProfileLayer.svelte");
+  const loadCard = (_turn: number) => import("./MemberPopout.svelte");
+  const loadMenu = (_turn: number) => import("./ContextMenu.svelte");
+
+  function closeIdentity(): void {
+    fullProfile.set(null);
+    accountSwitcher.set(false);
+  }
 </script>
 
-{#snippet loadFailure(dismiss: () => void)}
+{#snippet loadFailure(dismiss: () => void, retry: (() => void) | null = null)}
   <p class="load-failure" role="alert">
     <Icon name="alert" size={16} />
-    <span>Cette fenêtre n'a pas pu être chargée : vérifiez la connexion au serveur, puis réessayez.</span>
+    <span>Ce contenu n'a pas pu être chargé : vérifiez la connexion au serveur, puis réessayez.</span>
+    {#if retry !== null}
+      <button type="button" class="button-quiet ui-compact" data-testid="load-retry" onclick={retry}>Réessayer</button>
+    {/if}
     <button type="button" class="button-quiet ui-compact" onclick={dismiss}>Fermer</button>
   </p>
 {/snippet}
 
 {#if $fullProfile !== null || $accountSwitcher}
-  {#await import("./ProfileLayer.svelte") then layer}
+  {#await loadProfile(profileTurn) then layer}
     <layer.default />
   {:catch}
-    <span class="sr-only">Module indisponible hors ligne.</span>
+    {@render loadFailure(closeIdentity, () => (profileTurn += 1))}
   {/await}
 {/if}
 
 {#if $app.profileCard}
   {#key $app.profileCard}
-    {#await import("./MemberPopout.svelte") then loaded}
+    {#await loadCard(cardTurn) then loaded}
       {@const MemberPopout = loaded.default}
       {#if $app.profileCard}
         <MemberPopout card={$app.profileCard} onclose={closeProfile} />
       {/if}
     {:catch}
-      <span class="sr-only">Module indisponible hors ligne.</span>
+      {@render loadFailure(closeProfile, () => (cardTurn += 1))}
     {/await}
   {/key}
 {/if}
@@ -245,7 +261,7 @@
 {/if}
 
 {#if $contextMenu !== null}
-  {#await import("./ContextMenu.svelte") then loaded}
+  {#await loadMenu(menuTurn) then loaded}
     {@const ContextMenu = loaded.default}
     {#if $contextMenu !== null}
       {#key $contextMenu}
@@ -253,7 +269,7 @@
       {/key}
     {/if}
   {:catch}
-    <span class="sr-only">Module indisponible hors ligne.</span>
+    {@render loadFailure(closeContextMenu, () => (menuTurn += 1))}
   {/await}
 {/if}
 

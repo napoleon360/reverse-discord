@@ -4,7 +4,7 @@
   import { takeAccountLink } from "./lib/accountLink";
   import type { Id, Message, SearchSort } from "./lib/api";
   import type { AccountTab, ChannelDraft, GuildSection, NotificationTarget, PrivacyView } from "./lib/appModals";
-  import { closeContextMenu, contextMenu, uiIntent } from "./lib/contextMenu";
+  import { closeContextMenu, contextMenu, menuFailure, uiIntent } from "./lib/contextMenu";
   import { closeLightbox, lightbox } from "./lib/lightbox";
   import { chatOverlay } from "./lib/chatOverlay";
   import { accountSwitcher, fullProfile } from "./lib/profileModal";
@@ -77,7 +77,8 @@
   const loadModals = () => import("./components/AppModals.svelte");
   const loadShortcuts = () => import("./components/Shortcuts.svelte");
   const loadAdmin = () => import("./components/AdminPanel.svelte");
-  const loadHome = () => import("./components/DmView.svelte");
+  const loadHome = (_turn = 0) => import("./components/DmView.svelte");
+  const loadLayers = (_turn: number) => import("./components/GlobalLayers.svelte");
   const loadCallBanner = () => import("./components/CallBanner.svelte");
   const loadStage = () => import("./components/StreamViewer.svelte");
   const loadDock = () => import("./components/VoiceDock.svelte");
@@ -113,6 +114,8 @@
   let membersToggle = $state<HTMLButtonElement | null>(null);
   let dockHeight = $state(0);
   let searchAssist = $state(false);
+  let homeTurn = $state(0);
+  let layersTurn = $state(0);
 
   void restoreSession();
 
@@ -143,8 +146,7 @@
   const dockSpace = $derived(mobile || signedOut ? "0px" : `${dockHeight + DOCK_GAP}px`);
   const inviteLogin = $derived(signedOut && $inviteLanding?.stage === "login");
   const layersWanted = $derived(
-    $liveTransfers > 0 ||
-      $fullProfile !== null ||
+    $fullProfile !== null ||
       $tagCard !== null ||
       $accountSwitcher ||
       $app.profileCard !== null ||
@@ -164,10 +166,12 @@
       $groupModal !== null ||
       $inactiveGroupsOpen ||
       $contextMenu !== null ||
-      ($app.user !== null && $app.settings.ui.onboarding_completed === false) ||
       $nativeDialog !== null ||
       $clipEditor !== null ||
       $app.reportTarget !== null,
+  );
+  const layersNeeded = $derived(
+    layersWanted || $liveTransfers > 0 || ($app.user !== null && $app.settings.ui.onboarding_completed === false),
   );
   const landingShown = $derived($inviteLanding !== null && !inviteLogin);
 
@@ -345,6 +349,21 @@
     screeningOpen = false;
     followChannelId = null;
     closeOverwriteEditor();
+  }
+
+  function dropLayers(): void {
+    closeContextMenu();
+    closeLightbox();
+    for (const layer of [fullProfile, tagCard, chatOverlay, eventsModal, screenPicker, inboxPanel, scheduledPanel, reminderModal]) {
+      layer.set(null);
+    }
+    for (const layer of [exportModal, voiceTools, whiteboardPanel, activityStage, activityLauncher, groupModal, nativeDialog, clipEditor]) {
+      layer.set(null);
+    }
+    accountSwitcher.set(false);
+    inactiveGroupsOpen.set(false);
+    toasts.set([]);
+    app.update((state) => ({ ...state, profileCard: null, reportTarget: null }));
   }
 
   function openAccount(tab: AccountTab): void {
@@ -655,11 +674,16 @@
   <UserBar onaccount={() => openAccount("account")} onvoicesettings={() => openAccount("voice")} />
 {/snippet}
 
-{#snippet loadFailure(dismiss: () => void)}
+{#snippet loadFailure(dismiss: (() => void) | null, retry: (() => void) | null = null)}
   <p class="load-failure" role="alert">
     <Icon name="alert" size={16} />
-    <span>Cette fenêtre n'a pas pu être chargée : vérifiez la connexion au serveur, puis réessayez.</span>
-    <button type="button" class="button-quiet ui-compact" onclick={dismiss}>Fermer</button>
+    <span>Ce contenu n'a pas pu être chargé : vérifiez la connexion au serveur, puis réessayez.</span>
+    {#if retry !== null}
+      <button type="button" class="button-quiet ui-compact" data-testid="load-retry" onclick={retry}>Réessayer</button>
+    {/if}
+    {#if dismiss !== null}
+      <button type="button" class="button-quiet ui-compact" onclick={dismiss}>Fermer</button>
+    {/if}
   </p>
 {/snippet}
 
@@ -681,7 +705,7 @@
         {@const LoginScreen = loaded.default}
         <LoginScreen onprivacy={openPrivacy} />
       {:catch}
-        {@render loadFailure(() => window.location.reload())}
+        {@render loadFailure(null, () => window.location.reload())}
       {/await}
     {/if}
   {:else}
@@ -760,10 +784,10 @@
 
     {#if homeMode}
       <div class="stage">
-        {#await loadHome() then view}
+        {#await loadHome(homeTurn) then view}
           <view.default drawerId={DM_DRAWER_ID} drawerOpen={mobile && navOpen} onnavigate={onNavigate} />
         {:catch}
-          {@render loadFailure(() => window.location.reload())}
+          {@render loadFailure(null, () => (homeTurn += 1))}
         {/await}
       </div>
     {:else if discoverMode}
@@ -1037,12 +1061,20 @@
   {/await}
 {/if}
 
-{#if layersWanted}
-  {#await import("./components/GlobalLayers.svelte") then layers}
+{#if layersNeeded}
+  {#await loadLayers(layersTurn) then layers}
     <layers.default />
   {:catch}
-    <span class="sr-only">Module indisponible hors ligne.</span>
+    {#if layersWanted}
+      {@render loadFailure(dropLayers, () => (layersTurn += 1))}
+    {:else}
+      <span class="sr-only">Module indisponible hors ligne.</span>
+    {/if}
   {/await}
+{/if}
+
+{#if $menuFailure !== null}
+  {@render loadFailure(closeContextMenu, $menuFailure)}
 {/if}
 
 <style>

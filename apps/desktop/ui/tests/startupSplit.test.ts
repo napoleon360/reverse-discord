@@ -189,3 +189,31 @@ test("the palette or the shortcut help that cannot be loaded closes, says so and
   assert.deepEqual([closed, get(app).error], [1, "L'aide des raccourcis n'a pas pu être chargée : vérifiez la connexion au serveur, puis réessayez."]);
   app.update((state) => ({ ...state, error: null }));
 });
+
+test("a menu that cannot be loaded says so, and asking again opens it where it was asked", async () => {
+  const { closeContextMenu, contextMenu, menuFailure, showMenu } = await sharedModule<typeof import("../src/lib/contextMenu.ts")>("lib/contextMenu");
+  const view = { x: 12, y: 34, label: "Salon", scope: "channel" as const, build: () => [] };
+  let refusals = 2;
+  const load = async () => {
+    if (refusals > 0) {
+      refusals -= 1;
+      throw new TypeError("Failed to fetch dynamically imported module");
+    }
+    return view;
+  };
+  await showMenu(load);
+  assert.equal(get(contextMenu), null);
+  const again = get(menuFailure);
+  assert.ok(again !== null);
+  again();
+  assert.equal(get(menuFailure), null, "the message leaves as soon as the menu is asked again");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const last = get(menuFailure);
+  assert.ok(last !== null, "a second refusal is said too");
+  last();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual([get(contextMenu), get(menuFailure)], [view, null]);
+  await showMenu(() => Promise.reject(new TypeError("Failed to fetch dynamically imported module")));
+  closeContextMenu();
+  assert.deepEqual([get(contextMenu), get(menuFailure)], [null, null]);
+});

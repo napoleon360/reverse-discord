@@ -77,12 +77,24 @@ const MEDIA = "img,video,audio";
 
 export const contextMenu = writable<MenuView | null>(null);
 
+export const menuFailure = writable<(() => void) | null>(null);
+
 export const uiIntent = writable<UiIntent | null>(null);
 
 export const menuRefresh = writable(0);
 
 export function closeContextMenu(): void {
   contextMenu.set(null);
+  menuFailure.set(null);
+}
+
+export async function showMenu(load: () => Promise<MenuView | null>): Promise<void> {
+  menuFailure.set(null);
+  try {
+    contextMenu.set(await load());
+  } catch {
+    menuFailure.set(() => void showMenu(load));
+  }
 }
 
 export function closeOnResize(event: Event): void {
@@ -113,7 +125,5 @@ export function openContextMenu(event: MouseEvent, target: MenuTarget): void {
   const keyboard = event.clientX === 0 && event.clientY === 0;
   const x = keyboard ? box.left + Math.min(24, box.width / 2) : event.clientX;
   const y = keyboard ? box.top + box.height / 2 : event.clientY;
-  void import("./menus")
-    .then((loaded) => contextMenu.set(loaded.buildMenu(target, x, y)))
-    .catch(() => undefined);
+  void showMenu(async () => (await import("./menus")).buildMenu(target, x, y));
 }
