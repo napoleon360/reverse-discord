@@ -1,5 +1,6 @@
 use super::*;
 use rcord_proto::error::VOICE_SEAT_ENDED_CODE;
+use rcord_server::gateway::presence;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Absence {
@@ -147,10 +148,42 @@ impl Away {
         self.scene.is_cut_off(gateway, account).await;
     }
 
-    async fn becomes_absent(&self, absence: Absence, place: Place) {
-        if absence == Absence::CutOff {
-            self.cut_from(&self.scene.guest, place).await;
+    async fn becomes_absent(&mut self, absence: Absence, place: Place) {
+        match absence {
+            Absence::CutOff => self.cut_from(&self.scene.guest, place).await,
+            Absence::NotBackSinceARestart => {
+                let guest = &self.scene.guest;
+                let gateway = self.scene.api.gateway(guest).await;
+                self.scene.call(guest, &self.target(place)).await;
+                self.restarts(vec![gateway]).await;
+            }
         }
+    }
+
+    async fn restarts(&mut self, gateways: Vec<Gateway>) {
+        self.scene.restarts().await;
+        drop(gateways);
+        let people = [&self.scene.owner, &self.scene.guest, &self.carol];
+        let nobody = async || {
+            people
+                .iter()
+                .all(|account| !presence::is_connected(account.id))
+        };
+        assert!(within(PATIENCE, nobody).await);
+    }
+
+    async fn talks(&self, place: Place) -> Vec<Gateway> {
+        let mut gateways = Vec::new();
+        for account in [&self.scene.owner, &self.scene.guest] {
+            gateways.push(self.scene.api.gateway(account).await);
+            self.scene.call(account, &self.target(place)).await;
+        }
+        gateways
+    }
+
+    async fn talks_then_restarts(&mut self, place: Place) {
+        let gateways = self.talks(place).await;
+        self.restarts(gateways).await;
     }
 
     async fn plays(&self, steps: &[Step]) {
@@ -206,7 +239,7 @@ impl Away {
 async fn an_absence_alone_never_keeps_a_device_out() {
     for absence in ABSENCES {
         for place in PLACES {
-            let away = Away::new().await;
+            let mut away = Away::new().await;
             away.becomes_absent(absence, place).await;
             let why = format!("{absence:?}, {place:?}");
             away.comes_back(&away.scene.guest, place, &why).await;
@@ -219,9 +252,9 @@ async fn an_end_decided_for_somebody_absent_keeps_the_device_out_until_the_perso
     let mut wrong = Vec::new();
     for absence in ABSENCES {
         for (ending, place, steps) in ENDINGS {
-            let away = Away::new().await;
-            let guest = &away.scene.guest;
+            let mut away = Away::new().await;
             away.becomes_absent(absence, place).await;
+            let guest = &away.scene.guest;
             away.plays(steps).await;
             let (status, code, seat) = away.returns(guest, place).await;
             if (status, &code, &seat)
@@ -239,24 +272,21 @@ async fn an_end_decided_for_somebody_absent_keeps_the_device_out_until_the_perso
 
 #[tokio::test]
 async fn a_member_disconnected_while_absent_does_not_come_back_without_asking() {
-    for (absence, answered) in [
-        (Absence::CutOff, StatusCode::OK),
-        (Absence::NotBackSinceARestart, StatusCode::BAD_REQUEST),
-    ] {
+    for absence in ABSENCES {
         let why = format!("{absence:?}");
-        let away = Away::new().await;
-        let guest = &away.scene.guest;
+        let mut away = Away::new().await;
         away.becomes_absent(absence, Place::Channel).await;
+        let guest = &away.scene.guest;
         assert_eq!(
             away.disconnects(guest).await,
             StatusCode::FORBIDDEN,
             "{why}"
         );
         away.comes_back(guest, Place::Channel, &why).await;
-        let away = Away::new().await;
-        let (owner, guest) = (&away.scene.owner, &away.scene.guest);
+        let mut away = Away::new().await;
         away.becomes_absent(absence, Place::Channel).await;
-        assert_eq!(away.disconnects(owner).await, answered, "{why}");
+        let (owner, guest) = (&away.scene.owner, &away.scene.guest);
+        assert_eq!(away.disconnects(owner).await, StatusCode::OK, "{why}");
         away.stays_out(guest, Place::Channel, &why).await;
         assert_eq!(
             away.disconnects(owner).await,
@@ -270,11 +300,11 @@ async fn a_member_disconnected_while_absent_does_not_come_back_without_asking() 
 async fn a_call_declined_elsewhere_brings_no_device_back_and_goes_on_for_the_others() {
     for absence in ABSENCES {
         for declines in [false, true] {
-            let away = Away::new().await;
+            let mut away = Away::new().await;
             let why = format!("{absence:?}, declined: {declines}");
+            away.becomes_absent(absence, Place::Group).await;
             let (api, group) = (&away.scene.api, away.target(Place::Group));
             let there = [&away.scene.owner, &away.carol];
-            away.becomes_absent(absence, Place::Group).await;
             for account in there {
                 away.scene.call(account, &group).await;
             }
@@ -307,7 +337,7 @@ async fn leaving_a_group_never_touches_a_place_held_elsewhere() {
     let seated = away.scene.occupation_of(guest);
     away.plays(REMOVED).await;
     assert_eq!(away.scene.occupation_of(guest), seated);
-    let away = Away::new().await;
+    let mut away = Away::new().await;
     away.becomes_absent(Absence::CutOff, Place::Channel).await;
     away.plays(REMOVED).await;
     away.comes_back(&away.scene.guest, Place::Channel, "cut off from a channel")
@@ -317,12 +347,14 @@ async fn leaving_a_group_never_touches_a_place_held_elsewhere() {
 #[tokio::test]
 async fn a_call_taken_up_after_a_restart_is_over_for_everybody_once_the_last_one_hangs_up() {
     for place in [Place::Direct, Place::Group] {
-        let away = Away::new().await;
+        let mut away = Away::new().await;
+        away.talks_then_restarts(place).await;
         let (owner, guest) = (&away.scene.owner, &away.scene.guest);
         away.comes_back(owner, place, "the first one").await;
         away.scene.leave(owner).await;
         away.stays_out(guest, place, "hung up").await;
-        let away = Away::new().await;
+        let mut away = Away::new().await;
+        away.talks_then_restarts(place).await;
         let (owner, guest) = (&away.scene.owner, &away.scene.guest);
         let gateway = away.scene.api.gateway(owner).await;
         away.comes_back(owner, place, "the first one").await;
@@ -330,5 +362,58 @@ async fn a_call_taken_up_after_a_restart_is_over_for_everybody_once_the_last_one
         away.comes_back(guest, place, "the first one was cut off again")
             .await;
         away.comes_back(owner, place, "back in turn").await;
+    }
+}
+
+#[tokio::test]
+async fn a_call_left_before_anybody_is_back_in_it_brings_no_other_device_back() {
+    const LEFT: [(&str, Step); 3] = [
+        ("hung up", (By::Owner, "POST", "/voice/leave", NOTHING)),
+        (
+            "declined",
+            (By::Owner, "POST", "/dms/{call}/call/decline", NOTHING),
+        ),
+        (
+            "blocked",
+            (By::Owner, "PUT", "/friends/{guest}/block", NOTHING),
+        ),
+    ];
+    for restarted in [false, true] {
+        for (ending, (_, method, path, body)) in LEFT {
+            let mut away = Away::new().await;
+            if restarted {
+                away.talks_then_restarts(Place::Direct).await;
+            } else {
+                for account in [&away.scene.owner, &away.scene.guest] {
+                    away.cut_from(account, Place::Direct).await;
+                }
+            }
+            let why = format!("{ending}, restarted: {restarted}");
+            let call = away.direct["dm_id"].snowflake().expect("a conversation");
+            let path = path.replace("{call}", &call.to_string());
+            away.plays(&[(By::Owner, method, path.leak(), body)]).await;
+            if ending == "blocked" {
+                away.plays(&[(By::Owner, "DELETE", FRIEND, NOTHING)]).await;
+                away.scene.befriend(&away.scene.guest).await;
+            }
+            away.stays_out(&away.scene.guest, Place::Direct, &why).await;
+            away.stays_out(&away.scene.owner, Place::Direct, &why).await;
+        }
+        let mut away = Away::new().await;
+        if restarted {
+            away.talks_then_restarts(Place::Direct).await;
+        } else {
+            for account in [&away.scene.owner, &away.scene.guest] {
+                away.cut_from(account, Place::Direct).await;
+            }
+        }
+        let (owner, guest) = (&away.scene.owner, &away.scene.guest);
+        away.scene.call(owner, &away.direct).await;
+        away.comes_back(
+            guest,
+            Place::Direct,
+            "the other one clicked into the same call",
+        )
+        .await;
     }
 }

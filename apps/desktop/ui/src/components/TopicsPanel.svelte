@@ -67,6 +67,7 @@
     if (oldest === undefined || loadingMore) {
       return;
     }
+    const ticket = generation;
     loadingMore = true;
     actionError = null;
     try {
@@ -74,6 +75,9 @@
         before: oldest.last_message_id,
         ...(view.after === null ? {} : { after: view.after }),
       });
+      if (ticket !== generation) {
+        return;
+      }
       const known = new Set(topics.map((entry) => entry.id));
       topics = [...topics, ...page.topics.filter((entry) => !known.has(entry.id))];
       loaded = loaded === null ? page : { ...loaded, has_more: page.has_more };
@@ -82,6 +86,17 @@
     } finally {
       loadingMore = false;
     }
+  }
+
+  function forgetTopics(): void {
+    generation += 1;
+    if (drawer?.contains(document.activeElement)) {
+      drawer.focus();
+    }
+    topics = [];
+    loaded = null;
+    confirming = null;
+    loading = true;
   }
 
   function scheduleRefresh(): void {
@@ -159,6 +174,7 @@
 
   const stop = onDispatch((event, payload) => {
     if (event === "CHANNEL_SUMMARIES_UPDATE" && payload.channel_id === view.channelId) {
+      forgetTopics();
       scheduleRefresh();
     }
   });

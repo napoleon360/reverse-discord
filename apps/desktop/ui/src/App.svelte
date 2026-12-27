@@ -51,7 +51,7 @@
     scopeMuted,
     showInviteCard,
   } from "./lib/store";
-  import { stageFocus, stageOffers, stageView, voiceJoining } from "./lib/voiceDock";
+  import { stageFocus, stageOffers, stageView, voiceAsking, voiceJoining } from "./lib/voiceDock";
   import { clipEditor } from "./lib/clipState";
   import { nativeDialog } from "./lib/nativeDialog";
   import { followOfficialBot, forgetOfficialBot } from "./lib/officialBot";
@@ -127,19 +127,29 @@
     $app.channels.some((channel) => channel.voice_encrypted === true) || $app.dms.some((dm) => dm.call_encrypted === true),
   );
 
+  let sealTries = $state(0);
+
   $effect(() => {
-    if (sealing) {
-      void import("./lib/sealWatch").then((loaded) => loaded.watchSeals()).catch(() => undefined);
+    if (sealing && sealTries >= 0) {
+      void import("./lib/sealWatch")
+        .then((loaded) => loaded.watchSeals())
+        .catch(() => setTimeout(() => (sealTries += 1), 15_000));
     }
   });
 
   const voiceActive = $derived(
-    $app.voice.connected || $app.voice.mode !== null || $voiceJoining !== null,
+    $app.voice.connected || $app.voice.mode !== null || ($voiceJoining !== null && !$voiceAsking),
   );
   const voicePaused = $derived($app.voice.suspended === true);
   const loadPause = () => import("./components/VoicePause.svelte");
+
+  $effect(() => {
+    if (voiceActive) {
+      void loadPause().catch(() => undefined);
+    }
+  });
   const pauseText = $derived(
-    voicePaused ? "Vocal suspendu : votre place est gardée, vous reviendrez automatiquement." : "",
+    voicePaused ? "Vocal suspendu : vous reviendrez automatiquement." : "",
   );
   const voiceListed = $derived(
     !homeMode && $app.channels.some((entry) => entry.id === $app.voice.channelId),

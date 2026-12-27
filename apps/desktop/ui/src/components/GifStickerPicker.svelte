@@ -40,6 +40,7 @@
   };
 
   type Props = {
+    discreet?: boolean;
     canAttach: boolean;
     stickers: boolean;
     onfile: (file: File) => void;
@@ -51,7 +52,7 @@
 
   const SEARCH_DELAY_MS = 300;
 
-  let { canAttach, stickers, onfile, onattach, canQueue = true, onsticker, onclose }: Props = $props();
+  let { discreet = false, canAttach, stickers, onfile, onattach, canQueue = true, onsticker, onclose }: Props = $props();
 
   const LONG_PRESS_MS = 500;
   const COARSE = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
@@ -211,7 +212,7 @@
   }
 
   function onQuery(): void {
-    if (tab !== "gifs") {
+    if (tab !== "gifs" || discreet) {
       return;
     }
     if (timer !== null) {
@@ -222,6 +223,9 @@
 
   function choose(next: Tab): void {
     tab = next;
+    if (discreet) {
+      query = "";
+    }
     notice = null;
     if (next === "favorites") {
       void loadFavorites().catch(() => (notice = "Les favoris n'ont pas pu être chargés."));
@@ -249,7 +253,7 @@
       notice = "Ce GIF n'a pas pu être récupéré.";
       return;
     }
-    if (tile.library_id !== undefined) {
+    if (tile.library_id !== undefined && !discreet) {
       countLibraryUse(tile.library_id);
     }
     if (choice === "attach" && onattach !== undefined) {
@@ -375,7 +379,7 @@
   }
 
   onMount(() => {
-    input?.focus();
+    (input ?? root)?.focus();
     void loadFavorites().catch(() => undefined);
     choose(tab);
   });
@@ -469,18 +473,24 @@
     <button type="button" role="tab" aria-selected={tab === "favorites"} class:active={tab === "favorites"} disabled={!canAttach} data-testid="gif-tab-favorites" onclick={() => choose("favorites")}>Favoris</button>
     <button type="button" role="tab" aria-selected={tab === "stickers"} class:active={tab === "stickers"} disabled={!stickers} data-testid="gif-tab-stickers" onclick={() => choose("stickers")}>Autocollants</button>
   </div>
-  <div class="search">
-    <Icon name="search" size={16} />
-    <input
-      bind:this={input}
-      bind:value={query}
-      type="search"
-      placeholder={tab === "stickers" ? "Chercher un autocollant" : tab === "favorites" ? "Vos GIF favoris" : "Chercher un GIF"}
-      aria-label="Rechercher"
-      data-testid="gif-search"
-      oninput={onQuery}
-    />
-  </div>
+  {#if discreet && tab === "gifs"}
+    <p class="ui-alert" data-testid="gif-discreet">
+      Conversation secrète : la recherche est coupée, car vos mots partiraient en clair vers le serveur. Il peut encore voir quel GIF vous choisissez ici.
+    </p>
+  {:else}
+    <div class="search">
+      <Icon name="search" size={16} />
+      <input
+        bind:this={input}
+        bind:value={query}
+        type="search"
+        placeholder={tab === "stickers" ? "Chercher un autocollant" : tab === "favorites" ? "Vos GIF favoris" : "Chercher un GIF"}
+        aria-label="Rechercher"
+        data-testid="gif-search"
+        oninput={onQuery}
+      />
+    </div>
+  {/if}
   <div class="scroll">
     {#if onattach !== undefined && tab !== "stickers" && canAttach}
       <p class="attach-hint" data-testid="gif-attach-hint">
@@ -507,7 +517,7 @@
         {/await}
       {/if}
       {#if shelf === "library"}
-        {#if library !== null && library.tags.length > 0}
+        {#if library !== null && library.tags.length > 0 && !discreet}
           <div class="tags" role="group" aria-label="Tags de la bibliothèque">
             {#each library.tags as entry (entry.tag)}
               <button type="button" class="chip tag" class:on={tag === entry.tag} aria-pressed={tag === entry.tag} data-testid="gif-tag" onclick={() => chooseTag(entry.tag)}>

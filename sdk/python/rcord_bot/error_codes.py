@@ -139,6 +139,9 @@ class ErrorCodes:
     MESSAGE_REQUEST_WAITING = 40161
     VOICE_ENCRYPTION_REQUIRED = 40162
     VOICE_ENCRYPTED_FULL = 40163
+    REMINDER_NOTE_ON_A_SECRET = 40164
+    VOICE_MEMBER_AWAY = 40165
+    VOICE_ENTRY_ENDED = 40166
     INTERNAL = 50000
     UNAVAILABLE = 50003
     HASHING_BUSY = 50004
@@ -283,6 +286,9 @@ ERROR_EXPLANATIONS: dict[int, str] = {
     40161: "accept the message request before interacting with this conversation",
     40162: "this call is encrypted and this device cannot encrypt its sound and image",
     40163: "an encrypted call holds 64 people at most",
+    40164: "a reminder set in an encrypted conversation holds no note: the server could read it",
+    40165: "this member is away from the voice channel for now: move them once they are back",
+    40166: "this entry ended before it was confirmed: ask for the voice channel again",
     50000: "the server failed: see its logs",
     50003: "the service is unavailable: retry later",
     50004: "authentication is busy: retry in a few seconds",

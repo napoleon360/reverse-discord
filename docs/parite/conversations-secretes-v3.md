@@ -59,6 +59,9 @@ Discord ne chiffre pas les messages texte de bout en bout. La référence foncti
 | Messages texte non chiffrés | Les conversations secrètes chiffrent texte et fichiers de bout en bout | adapté à rcord (fonction propre à rcord) |
 | Sans équivalent chez Discord : envoi d’un clip, d’un replay ou d’un tableau blanc dans une conversation chiffrée | Même voie que les clips : fichier et légende scellés sur l’appareil si la conversation est secrète, rien n’est envoyé si son état est inconnu | adapté à rcord (fonction propre à rcord) |
 | Sans équivalent chez Discord : rappel posé sur un message chiffré | Rappel sans note dans une conversation secrète : la date et le message visé seulement, avec l’explication dans la fenêtre | adapté à rcord (la note est lue par le serveur) |
+| Suggestions d’emojis pendant la frappe (R2) | Mêmes suggestions, sans l’image des emojis du serveur : la demander dirait au serveur ce qui est en train d’être écrit | adapté à rcord (raison : confidentialité) |
+| Recherche de GIF pendant la frappe (R2) | Coupée dans une conversation secrète, avec l’explication ; les favoris et la bibliothèque restent, avec la limite dite dans le sélecteur | adapté à rcord (raison : confidentialité) |
+| Le serveur change l’état d’une conversation (R2) | Un appareil se souvient des conversations qu’il a vues secrètes et les traite toujours comme telles, même si le serveur les annonce ordinaires | adapté à rcord (raison : confidentialité) |
 | Aucune limite publique d’appareils | 5 appareils par compte, 30 pré-clés à usage unique (réapprovisionnées sous 10, numérotées et remises au hasard), 1 000 clés sautées par chaîne et 5 000 par session | adapté à rcord (bornes du serveur et du coffre local) |
 | Même indicateur sur mobile | Même panneau, mêmes alertes à 390 × 844, vérifié en Chrome sans tête avec axe | identique |
 | Stage hors chiffrement | Sans objet | adapté à rcord |

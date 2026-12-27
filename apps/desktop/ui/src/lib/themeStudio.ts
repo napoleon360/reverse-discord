@@ -325,10 +325,10 @@ export async function deleteTheme(id: string): Promise<void> {
   forgetLocalInstall("theme", id);
 }
 
-export async function dropRevoked(): Promise<void> {
+export async function dropRevoked(bare: boolean): Promise<void> {
   if (!get(state).loaded) {
     await loadStudio();
-  } else if (wearsRevoked("theme", worn)) {
+  } else if (bare || wearsRevoked("theme", worn)) {
     wear();
   }
 }

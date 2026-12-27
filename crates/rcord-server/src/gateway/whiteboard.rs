@@ -251,6 +251,16 @@ impl WhiteboardHub {
             .then(|| board.snapshot(channel_id, user_id))
     }
 
+    pub fn only_watches(&self, channel_id: ChannelId, user_id: UserId) {
+        if let Some(seat) = self
+            .boards()
+            .get_mut(&channel_id)
+            .and_then(|board| board.viewers.get_mut(&user_id))
+        {
+            seat.can_draw = false;
+        }
+    }
+
     pub fn viewers(&self, channel_id: ChannelId) -> Vec<UserId> {
         self.boards()
             .get(&channel_id)

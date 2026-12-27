@@ -23,6 +23,8 @@ export type StageView = "full" | "mini" | "none";
 
 export const voiceJoining = writable<Id | null>(null);
 
+export const voiceAsking = writable(false);
+
 export const stageOpen = writable(true);
 
 export const stageFocus = writable<StageFocus>({ anchor: null, minimizedAt: null });

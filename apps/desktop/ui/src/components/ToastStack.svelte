@@ -1,14 +1,14 @@
 <script lang="ts">
   import { fly } from "svelte/transition";
   import { toasts } from "../lib/panels";
-  import type { Toast } from "../lib/panels";
+  import type { Toast, ToastAction } from "../lib/panels";
   import { liveTransfers } from "../lib/store";
   import { dismissToast } from "../lib/toasts";
   import Icon from "./StartIcon.svelte";
 
-  function act(toast: Toast): void {
-    toast.action?.run();
+  function act(toast: Toast, action: ToastAction): void {
     dismissToast(toast.id);
+    action.run();
   }
 </script>
 
@@ -34,9 +34,17 @@
         <p>{toast.body}</p>
         {#if toast.action !== null}
           {@const action = toast.action}
-          <button type="button" class="button-primary ui-compact" data-testid={action.testid} onclick={() => act(toast)}>
-            {action.label}
-          </button>
+          {@const other = toast.other}
+          <div class="ui-actions">
+            <button type="button" class="button-primary ui-compact" data-testid={action.testid} onclick={() => act(toast, action)}>
+              {action.label}
+            </button>
+            {#if other !== undefined}
+              <button type="button" class="button-secondary ui-compact" data-testid={other.testid} onclick={() => act(toast, other)}>
+                {other.label}
+              </button>
+            {/if}
+          </div>
         {/if}
       </div>
       <button

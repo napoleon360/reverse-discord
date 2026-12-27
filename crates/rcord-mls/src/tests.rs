@@ -6,7 +6,7 @@ use crate::forge::{init_key_of, Forger};
 use crate::recovery::{usual, GROUP_VALUES};
 use crate::{
     Applied, Delivery, Event, Fault, Outgoing, Reason, Room, Session, Status, Submission,
-    COMMIT_TIMEOUT, FOUNDING_RETRY, GROUP_MEMBERS_MAX, KEY_PACKAGE_CLOCK_TOLERANCE,
+    COMMIT_SLOW, COMMIT_TIMEOUT, FOUNDING_RETRY, GROUP_MEMBERS_MAX, KEY_PACKAGE_CLOCK_TOLERANCE,
     KEY_PACKAGE_MAX_VALIDITY, REPORT_HISTORY, REPORT_WINDOW, SERVER_IDENTITY,
 };
 
@@ -875,6 +875,46 @@ fn a_silent_designated_member_is_replaced_after_five_seconds() {
     net.release(1);
     net.settle();
     net.assert_converged(&[1, 2, 3, 4]);
+}
+
+fn held_by_a_late_commit(slow: &[u64], late: Duration) -> Vec<u128> {
+    let mut net = Net::new();
+    for user in slow.iter().copied().chain(50..=53) {
+        net.enter(user);
+        net.settle();
+    }
+    (60..64)
+        .map(|gone| {
+            net.enter(gone);
+            net.settle();
+            slow.iter().for_each(|user| net.hold(*user));
+            let (left, epoch) = (net.now, net.room.epoch());
+            net.leave(gone);
+            net.settle();
+            if let Some(user) = net.room.committer() {
+                assert!(slow.contains(&user));
+                net.advance(late);
+                net.release(user);
+                net.settle();
+            }
+            assert_eq!(net.room.epoch(), epoch.map(|epoch| epoch + 1));
+            slow.iter().for_each(|user| net.release(*user));
+            net.settle();
+            net.now.duration_since(left).as_millis()
+        })
+        .collect()
+}
+
+#[test]
+fn a_member_that_commits_slowly_holds_a_departure_back_once_then_goes_behind_the_others() {
+    let late = COMMIT_TIMEOUT - Duration::from_millis(100);
+    assert_eq!(held_by_a_late_commit(&[1], late), [4_900, 0, 0, 0]);
+    assert_eq!(held_by_a_late_commit(&[1, 2], late), [4_900, 4_900, 0, 0]);
+    assert_eq!(
+        held_by_a_late_commit(&[1], COMMIT_SLOW - Duration::from_millis(1)),
+        [1_499; 4],
+        "an ordinary delay costs nobody its rank"
+    );
 }
 
 #[test]

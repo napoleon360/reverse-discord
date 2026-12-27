@@ -96,9 +96,13 @@ export const marketRegistry = writable<MarketRegistry>({
   checkedAt: null,
 });
 
+function written({ installed, blocked, revokedHashes, cursors }: Stored): string | null {
+  const stored: Stored = { installed, blocked, revokedHashes, cursors };
+  return Object.values(stored).every((part) => Object.keys(part).length === 0) ? null : JSON.stringify(stored);
+}
+
 function persist(next: MarketRegistry): void {
-  const stored: Stored = { installed: next.installed, blocked: next.blocked, revokedHashes: next.revokedHashes, cursors: next.cursors };
-  const raw = Object.values(stored).every((part) => Object.keys(part).length === 0) ? null : JSON.stringify(stored);
+  const raw = written(next);
   try {
     if (raw === null) {
       localStorage.removeItem(MARKET_REGISTRY_KEY);
@@ -111,20 +115,50 @@ function persist(next: MarketRegistry): void {
   }
 }
 
+function mergedRecord<T>(shared: Record<string, T>, page: Record<string, T>, disk: Record<string, T>): Record<string, T> {
+  const merged = { ...disk };
+  for (const key of new Set([...Object.keys(shared), ...Object.keys(page)])) {
+    const mine = page[key];
+    if (JSON.stringify(mine) === JSON.stringify(shared[key])) {
+      continue;
+    }
+    if (mine === undefined) {
+      delete merged[key];
+    } else {
+      merged[key] = mine;
+    }
+  }
+  return merged;
+}
+
+export function mergedStored(shared: Stored, page: Stored, disk: Stored): Stored {
+  return {
+    installed: mergedRecord(shared.installed, page.installed, disk.installed),
+    blocked: mergedRecord(shared.blocked, page.blocked, disk.blocked),
+    revokedHashes: [...new Set([...disk.revokedHashes, ...page.revokedHashes])],
+    cursors: mergedRecord(shared.cursors, page.cursors, disk.cursors),
+  };
+}
+
 function latest(): MarketRegistry {
   const current = get(marketRegistry);
   const raw = rawStored();
   if (raw === undefined || raw === seen) {
     return current;
   }
+  const next = { ...current, ...mergedStored(parseStored(seen), current, parseStored(raw)) };
   seen = raw;
-  return { ...current, ...parseStored(raw) };
+  marketRegistry.set(next);
+  if (written(next) !== raw) {
+    persist(next);
+  }
+  return next;
 }
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("storage", (event) => {
     if (event.key === null || event.key === MARKET_REGISTRY_KEY) {
-      marketRegistry.set(latest());
+      latest();
     }
   });
 }

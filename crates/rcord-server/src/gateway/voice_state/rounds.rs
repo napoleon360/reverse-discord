@@ -535,7 +535,7 @@ impl Table {
                 out.withdrawn += 1;
             }
             (Status::Ticket, Judged::Whole(Err(_)) | Judged::Twice(Err(_))) => {
-                self.states.close(user_id);
+                self.states.close(user_id, &self.rooms);
             }
             (Status::Seated(seat), judged) => {
                 self.conclude_seat(reader, user_id, seat, judged, out);

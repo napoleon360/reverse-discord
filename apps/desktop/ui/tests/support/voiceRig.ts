@@ -99,6 +99,8 @@ let place = "";
 let seat: string | null = null;
 let wayBack: string | null = null;
 
+export const link: { status: string; gateway: boolean } = { status: "connected", gateway: true };
+
 export const server: { relays: boolean; spawns: string | null; closes: string | null; interrupts: Promise<void> | null; encrypts: boolean; agrees: boolean } = { relays: false, spawns: null, closes: null, interrupts: null, encrypts: false, agrees: false };
 
 const media = {
@@ -110,7 +112,7 @@ const media = {
       connection.closed = true;
       throw new Error("the relay refuses a person without a seat");
     }
-    options.onLinkStatus("connected");
+    options.onLinkStatus(link.status);
     return connection;
   },
   leaveVoice: (connection: Connection) => void (connection.closed = true),
@@ -168,8 +170,10 @@ class Socket {
     Socket.last = this;
   }
 
-  send(): void {
-    return undefined;
+  send(frame: string): void {
+    if (link.gateway && JSON.parse(frame).op === 1) {
+      this.onmessage?.({ data: JSON.stringify({ op: 11 }) });
+    }
   }
 
   close(): void {
@@ -251,6 +255,28 @@ export async function turns(count = 30): Promise<void> {
   }
 }
 
+export const tabs = new Set<Tab>();
+
+export class Tab {
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  readonly heard: unknown[] = [];
+
+  constructor() {
+    tabs.add(this);
+  }
+
+  postMessage(data: unknown): void {
+    for (const tab of [...tabs].filter((entry) => entry !== this)) {
+      tab.heard.push(data);
+      tab.onmessage?.({ data });
+    }
+  }
+
+  close(): void {
+    tabs.delete(this);
+  }
+}
+
 export async function openVoiceRig(): Promise<{
   store: typeof import("../../src/lib/store.ts");
   late: typeof import("../../src/lib/lateActions.ts");
@@ -280,6 +306,7 @@ export async function openVoiceRig(): Promise<{
   };
   define("localStorage", new FakeStorage());
   define("WebSocket", Socket);
+  define("BroadcastChannel", Tab);
   define("fetch", async (url: string, init: { method?: string; body?: string } = {}) => {
     const { pathname } = new URL(url, "https://example.org");
     const method = init.method ?? "GET";

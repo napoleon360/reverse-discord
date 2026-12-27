@@ -277,14 +277,14 @@ impl World {
                 .claim(user_id, target(room), false, Some(DEVICE), leaving, false)
         };
         let claim = if back {
-            let way_back = self.registry.ask_back(user_id, DEVICE, target(room));
+            let way_back = self.registry.ask_back(user_id, DEVICE);
             if way_back != Some(target(room)) {
                 return;
             }
             RETURNING.sync_scope((), claim)
         } else {
             if !moving {
-                self.registry.ask_in(user_id);
+                self.registry.ask_in(user_id, target(room));
             }
             claim()
         };

@@ -238,26 +238,17 @@ pub async fn block(
     if target.id == user.id {
         return Err(AppError::BadRequest("you cannot block yourself".into()));
     }
-    let conversations = rcord_db::repos::dms::list_for_user(&state.db.pool, user.id).await?;
+    let shared = rcord_db::repos::dms::direct_ids(&state.db.pool, user.id, target.id).await?;
     let blocking = Change::of(&state, Mark::Calls(user.id, target.id))
         .write(friends::block(&state.db.pool, user.id, target.id))
         .await?;
     calls::sever(&state, user.id, target.id);
     crate::gateway::activities::sever(&state, user.id, target.id);
-    for direct in conversations {
-        let shared = !direct.is_group
-            && direct
-                .recipients
-                .iter()
-                .any(|recipient| recipient.id == target.id);
-        if shared {
-            for member in [user.id, target.id] {
-                crate::gateway::voice_state::leave_call(&state, direct.id, member);
-            }
-            crate::gateway::whiteboard::evict(&state, direct.id, user.id);
-            crate::gateway::whiteboard::evict(&state, direct.id, target.id);
-            crate::gateway::activities::evict(&state, direct.id, user.id);
-            crate::gateway::activities::evict(&state, direct.id, target.id);
+    for direct in shared {
+        for member in [user.id, target.id] {
+            crate::gateway::voice_state::leave_call(&state, direct, member);
+            crate::gateway::whiteboard::evict(&state, direct, member);
+            crate::gateway::activities::evict(&state, direct, member);
         }
     }
     notify(&state, user.id, &target, Some(RelationshipKind::Blocked));

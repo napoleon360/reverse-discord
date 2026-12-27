@@ -6,6 +6,7 @@ use rcord_db::repos::moderation::Participation;
 use rcord_db::repos::voice::Moderation;
 use rcord_db::repos::voice_rights::{Damaged, Facts, Read, Wanted};
 use rcord_proto::bot_voice::{BOT_VOICE_REFUSED, BOT_VOICE_REFUSED_CODE};
+use rcord_proto::error::{VOICE_ENTRY_ENDED, VOICE_ENTRY_ENDED_CODE};
 use rcord_proto::ids::{ChannelId, GuildId, SessionId, UserId};
 use rcord_proto::rest::ChannelType;
 use rcord_proto::social::SAVED_NOTES_NO_CALLS;
@@ -111,9 +112,9 @@ impl Refusal {
             Self::SystemDm => crate::system::read_only(),
             Self::SavedNotes => AppError::BadRequest(SAVED_NOTES_NO_CALLS.into()),
             Self::Encrypted => AppError::BadRequest(rcord_proto::e2ee::E2EE_NO_CALLS.into()),
-            Self::Left => AppError::BadRequest(
-                "the voice channel was left before the entry was confirmed".into(),
-            ),
+            Self::Left => {
+                AppError::Proto(ProtoError::new(VOICE_ENTRY_ENDED_CODE, VOICE_ENTRY_ENDED))
+            }
         }
     }
 }

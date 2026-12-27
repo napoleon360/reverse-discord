@@ -5,6 +5,7 @@
   import { readProof, spoken } from "../lib/callProof";
   import type { ProofView } from "../lib/callProof";
   import { displayName } from "../lib/format";
+  import { DEPARTURE_MS } from "../lib/mediaGate";
   import { listed, sealState, sealView } from "../lib/sealView";
   import { app, findUser } from "../lib/store";
   import CallReading from "./CallReading.svelte";
@@ -28,7 +29,9 @@
   const proof = $derived($sealState?.proof ?? null);
   const phase = $derived(sealView($sealState).phase);
   const holders = $derived($sealState?.holders ?? []);
-  const strangers = $derived($sealState?.strangers ?? []);
+  const foreign = $derived(($sealState?.strangers ?? []).join(" "));
+  let lasting = $state("");
+  const strangers = $derived(foreign !== "" && lasting === foreign ? foreign.split(" ") : []);
   const doubled = $derived($sealState?.doubled ?? []);
   const names = $derived(holders.map((holder) => nameOf(holder.user)));
   const outside = $derived(($sealState?.outside ?? []).map(nameOf));
@@ -41,6 +44,15 @@
           ? "Le code n'a pas pu être calculé sur cet appareil."
           : "Le code s'affichera quand tous les appareils utiliseront la même clé.",
   );
+
+  $effect(() => {
+    const late = foreign;
+    if (late === "") {
+      return;
+    }
+    const timer = setTimeout(() => (lasting = late), DEPARTURE_MS);
+    return () => clearTimeout(timer);
+  });
 
   $effect(() => {
     const current = proof;

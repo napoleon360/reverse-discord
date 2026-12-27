@@ -35,6 +35,7 @@
     ontyping?: () => void;
     onedit?: () => boolean;
     draftKey?: string;
+    discreet?: boolean;
     ephemeral?: boolean;
     commandGuild?: Id | null;
     commandChannel?: Id | null;
@@ -100,6 +101,7 @@
     ontyping,
     onedit,
     draftKey,
+    discreet = false,
     ephemeral = true,
     commandGuild = null,
     commandChannel = null,
@@ -291,7 +293,7 @@
         label: `:${emoji.name}:`,
         detail: guild.name,
         color: null,
-        image: emojiUrl(emoji.id, emoji.animated),
+        image: discreet ? null : emojiUrl(emoji.id, emoji.animated),
         glyph: null,
         insert: `${uniqueName(emoji.name) ? `:${emoji.name}:` : customToken(emoji)} `,
       }),
@@ -326,6 +328,15 @@
       catalog = await import("../lib/emojiCatalog").catch(() => null);
     }
   }
+
+  $effect(() => {
+    if (discreet) {
+      void loadCatalog();
+      for (const kit of [import("./SuggestionList.svelte"), import("./SlashMenu.svelte"), import("../lib/nativeRun")]) {
+        kit.catch(() => undefined);
+      }
+    }
+  });
 
   function releasePreview(upload: PendingUpload): void {
     if (upload.preview !== null) {
@@ -1198,6 +1209,7 @@
   {#if gifOpen}
     {#await import("./GifStickerPicker.svelte") then picked}
       <picked.default
+        {discreet}
         canAttach={attachable}
         stickers={onsticker !== undefined}
         onfile={(file: File) => void sendFilesNow([file])}

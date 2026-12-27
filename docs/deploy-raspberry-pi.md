@@ -32,6 +32,8 @@ Sauvegarde à la main : `sudo systemctl start rcord-backup.service` ; les dossie
 
 Mise à jour : relancer `deploy-pi.sh` ; au démarrage, `rcord-server` copie la base avant toute migration (`backups/pre-migration-…`). La migration `0012` (J6) supprime toutes les sessions existantes, qui étaient stockées en clair : chacun doit se reconnecter une fois.
 
+Mise à jour R2 (migrations `0073` et `0074`) : faites d’abord une sauvegarde et vérifiez la place libre (trois fois la taille de `rcord.db` si `/var/lib/rcord` et `/var/tmp` sont sur le même disque). Au premier démarrage, le serveur efface pour de bon les notes de rappel posées sur des messages secrets et ne répond qu’ensuite. Les sauvegardes d’avant gardent ces notes : la marche à suivre, avec la liste des copies à supprimer après vérification, est dans `guide-admin.md`, section 13.
+
 ## Variables propres au déploiement
 
 - `RCORD_ALLOWED_ORIGINS` : origines admises par CORS et à l’ouverture des WebSocket, séparées par des virgules, `https://` seulement (une origine `http://` autre que `localhost` ou `127.0.0.1` empêche le démarrage depuis J15). Vide : seulement `localhost`, `127.0.0.1`, `[::1]` (tout port) et les origines Tauri ; une interface servie par Caddy sur le même nom que l’API passe aussi (même origine, et WebSocket dont l’origine égale l’hôte).

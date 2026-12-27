@@ -28,6 +28,8 @@ use rcord_proto::social::PermissionOverwrite;
 use rcord_proto::{Permissions, ProtoError};
 use std::collections::HashSet;
 
+const CHANNEL_TURN_STRIPES: usize = 32;
+
 fn validated_position(position: i32) -> AppResult<i32> {
     if (0..=CHANNEL_POSITION_MAX).contains(&position) {
         Ok(position)
@@ -462,13 +464,26 @@ pub async fn show(
     Ok(Json(with_overwrites(&state, access.channel).await?))
 }
 
+static CHANNEL_TURNS: [tokio::sync::Mutex<()>; CHANNEL_TURN_STRIPES] =
+    [const { tokio::sync::Mutex::const_new(()) }; CHANNEL_TURN_STRIPES];
+
+async fn channel_turn(guild_id: GuildId) -> tokio::sync::MutexGuard<'static, ()> {
+    let stripe =
+        usize::try_from((guild_id.as_u64() >> 22) % CHANNEL_TURN_STRIPES as u64).unwrap_or(0);
+    CHANNEL_TURNS[stripe].lock().await
+}
+
 pub async fn update(
     State(state): State<AppState>,
     user: Caller,
     Path(channel_id): Path<u64>,
     Json(body): Json<UpdateChannelRequest>,
 ) -> AppResult<Json<Channel>> {
-    let (current, owner_only) = managed_or_owned(&state, channel_id, user.id).await?;
+    let (known, owner_only) = managed_or_owned(&state, channel_id, user.id).await?;
+    let turn = channel_turn(known.guild_id).await;
+    let current = channels::get(&state.db.pool, known.id)
+        .await?
+        .ok_or(AppError::NotFound)?;
     super::roles::require_sight(&state, &user, &current).await?;
     if owner_only && !body.only_owner_fields() {
         return Err(AppError::Refused(ProtoError::new(
@@ -497,6 +512,7 @@ pub async fn update(
     {
         return Err(AppError::NotFound);
     }
+    drop(turn);
     if current.is_announcement && !next.is_announcement {
         super::announcements::forget_source(&state, next.id).await?;
     }
@@ -522,6 +538,7 @@ pub async fn reorder(
 ) -> AppResult<Json<Vec<Channel>>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_permission(&state, guild_id, user.id, Permissions::MANAGE_CHANNELS).await?;
+    let turn = channel_turn(guild_id).await;
     let current = channels::list_guild(&state.db.pool, guild_id).await?;
     let moved = planned_layout(&current, &placements)?;
     let visible = roles::visible_channel_ids(&state.db.pool, guild_id, user.id)
@@ -541,6 +558,7 @@ pub async fn reorder(
         change
             .write(channels::apply_layout(&state.db.pool, &moved))
             .await?;
+        drop(turn);
         let mut reparented = false;
         for channel in &moved {
             announce_update(&state, channel).await;

@@ -13,6 +13,7 @@ use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
+use rcord_db::erasure::Erasure;
 use rcord_db::Db;
 use rcord_proto::plugins::{
     sandbox_document, sandbox_policy, SANDBOX_CACHE_CONTROL, SANDBOX_PERMISSIONS_POLICY,
@@ -28,6 +29,23 @@ use tokio::net::TcpListener;
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 use tracing::{info, warn};
+
+async fn opened(url: &str) -> anyhow::Result<Db> {
+    let (db, erasure) = rcord_db::erasure::connect_and_erase(url).await?;
+    match erasure {
+        Erasure::Settled => {}
+        Erasure::Finished(erased) => info!(
+            notes = erased.notes,
+            took_ms = u64::try_from(erased.took.as_millis()).unwrap_or(u64::MAX),
+            "the notes of the reminders set on secret messages are gone from the database file; the backups made before this line still hold them: delete them once this update is checked"
+        ),
+        Erasure::Unfinished(error) => warn!(
+            error = format!("{error:#}"),
+            "the notes of the reminders set on secret messages are not erased yet: the server works without it and starts again at the next start"
+        ),
+    }
+    Ok(db)
+}
 
 pub async fn serve(config: Config) -> anyhow::Result<()> {
     let security = Arc::new(crate::hardening::SecurityPolicy::from_env()?);
@@ -45,7 +63,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     let http = Arc::new(HttpPolicy::from_env()?);
     warn_about_transport(&config, &http);
     let vault = Arc::new(TotpVault::from_env(&config.voice_token_secret)?);
-    let db = Db::connect(&config.database_url).await?;
+    let db = opened(&config.database_url).await?;
     require_totp_key(&vault, &db).await?;
     let resealed = vault.reseal_stored(&db.pool).await?;
     if resealed.sealed > 0 {
@@ -130,10 +148,13 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
             None
         }
     };
+    if let Err(error) = gateway::voice_places::recall(&state).await {
+        warn!(%error, "voice places could not be read at startup");
+    }
     tokio::spawn(gateway::voice_state::sweep_orphans(state.clone()));
     tokio::spawn(gateway::relay_census::run(state.clone()));
     tokio::spawn(gateway::voice_mls::run(state.clone()));
-    tokio::spawn(gateway::voice_departures::run(state.clone()));
+    tokio::spawn(gateway::voice_places::run(state.clone()));
     tokio::spawn(maintenance::run_periodic(state.clone()));
     tokio::spawn(crate::timers::run(state.clone()));
     tokio::spawn(crate::summaries::run(state.clone()));
@@ -230,8 +251,7 @@ pub async fn wind_down(state: &AppState, supervisor: Option<crate::supervisor::S
     }
     state.reviews.stop(state).await;
     crate::activity_time::checkpoint(state).await;
-    state.voice.retry_departures();
-    gateway::voice_departures::keep(state).await;
+    gateway::voice_places::wind_down(state).await;
     crate::health::flush_server_errors(&state.db.pool).await;
 }
 
@@ -664,7 +684,7 @@ pub fn router(state: AppState) -> Router {
                 ))
                 .layer(axum::middleware::from_fn_with_state(
                     state.clone(),
-                    gateway::voice_departures::before_the_answer,
+                    gateway::voice_places::before_the_answer,
                 ))
                 .layer(axum::middleware::from_fn(
                     middleware::hardening::finish_mutations,

@@ -70,6 +70,7 @@ export type Toast = {
   body: string;
   tone: "info" | "event" | "warning";
   action: ToastAction | null;
+  other?: ToastAction;
   plugin?: { name: string; id: string };
 };
 

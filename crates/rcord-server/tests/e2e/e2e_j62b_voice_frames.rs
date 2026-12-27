@@ -824,6 +824,10 @@ async fn a_choice_changed_while_everybody_comes_back_from_a_restart_never_splits
     let guild = first.guild(&alice, &[&bob, &carol]).await;
     for before in [true, false] {
         first.encrypt(&alice, guild.lobby, before).await;
+        for account in [&alice, &bob] {
+            first.enter(account, &guild, guild.lobby).await;
+        }
+        rcord_server::gateway::voice_places::wind_down(&first.state).await;
         let second = spawn_server_with("choix_apres", |config| {
             config.database_url.clone_from(&database)
         })

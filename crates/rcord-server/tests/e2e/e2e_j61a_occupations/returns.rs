@@ -1,11 +1,12 @@
 use super::*;
-use rcord_db::repos::{channels, voice_departures};
+use rcord_db::repos::{channels, voice_places as stored_places};
 use rcord_proto::error::{VOICE_RIGHTS_UNREADABLE_CODE, VOICE_SEAT_ENDED_CODE};
 use rcord_server::app::wind_down;
 use rcord_server::gateway::presence;
 
 const OP_VOICE_STATE: u64 = 4;
 const READING: Duration = Duration::from_millis(400);
+const WRITTEN: Duration = Duration::from_millis(1_500);
 
 impl Room {
     fn again(self) -> Value {
@@ -216,24 +217,65 @@ async fn a_removal_received_while_a_device_is_coming_back_wins() {
     assert!(scene.state.voice.get(scene.guest.id).is_none());
 }
 
+impl Scene {
+    async fn written(&self, account: &Account) -> bool {
+        let stored = stored_places::all(&self.state.db.pool)
+            .await
+            .expect("the places written down");
+        stored.iter().any(|(user_id, _)| *user_id == account.id)
+    }
+}
+
 #[tokio::test]
-async fn a_server_that_remembers_no_departure_lets_a_device_come_back_with_its_rights_checked() {
-    let scene = Scene::with_relay(false).await;
+async fn a_restarted_server_gives_a_place_back_only_to_the_device_it_wrote_down_and_reads_its_rights(
+) {
+    let mut scene = Scene::with_relay(false).await;
+    let phone = scene.phone().await;
+    scene.api.join(&scene.guest, scene.room).await;
+    scene.restarts().await;
+    let room = scene.room;
+    scene.is_kept_out(&phone, room, "another device").await;
+    scene.is_kept_out(&scene.owner, room, "never seated").await;
     scene
-        .comes_back(&scene.guest, scene.room, scene.room, "after a restart")
+        .comes_back(&scene.guest, room, room, "seated before")
         .await;
-    let scene = Scene::with_relay(false).await;
+    scene.restarts().await;
     scene
-        .deny_quietly(scene.room, &scene.guest, Permissions::CONNECT)
+        .deny_quietly(room, &scene.guest, Permissions::CONNECT)
         .await;
-    let (status, answer) = scene.returns(&scene.guest, scene.room).await;
+    let (status, answer) = scene.returns(&scene.guest, room).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
     assert!(scene.state.voice.get(scene.guest.id).is_none());
+    assert!(within(PATIENCE, async || !scene.written(&scene.guest).await).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_right_withdrawn_after_a_restart_is_not_forgotten_when_it_is_given_back() {
+    let mut scene = Scene::with_relay(false).await;
+    let (room, nothing) = (scene.room, Permissions::empty());
+    for withdrawn in [false, true] {
+        scene.api.join(&scene.guest, room).await;
+        scene.restarts().await;
+        let guest = &scene.guest;
+        let _back = scene.api.gateway(guest).await;
+        if withdrawn {
+            scene
+                .set_quietly(room, guest.id, nothing, Permissions::CONNECT)
+                .await;
+        }
+        read_again(&scene.state).await;
+        scene.set_quietly(room, guest.id, nothing, nothing).await;
+        if withdrawn {
+            scene.is_kept_out(guest, room, "withdrawn").await;
+        } else {
+            scene.comes_back(guest, room, room, "never withdrawn").await;
+        }
+    }
 }
 
 #[tokio::test]
 async fn someone_excluded_while_away_stays_out_after_a_restart_until_they_click() {
-    let mut site = Installation::at("departures", server_program());
+    let mut site = Installation::at("places", server_program());
     let server = site.serve().await;
     let api = Api::at(site.http);
     let owner = api.authenticate("register", "alice_host").await;
@@ -266,6 +308,7 @@ async fn someone_excluded_while_away_stays_out_after_a_restart_until_they_click(
     let (status, answer) = returns(&spared).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     api.join(&excluded, room).await;
+    tokio::time::sleep(WRITTEN).await;
     drop(server);
 
     let _server = site.serve().await;
@@ -274,55 +317,62 @@ async fn someone_excluded_while_away_stays_out_after_a_restart_until_they_click(
 }
 
 #[tokio::test]
-async fn an_unreadable_table_of_departures_stops_returns_but_neither_clicks_nor_exclusions() {
-    let scene = Scene::with_relay(false).await;
-    scene.hide("voice_departures").await;
-    let (status, answer) = scene.returns(&scene.guest, scene.room).await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
-    assert_eq!(answer["code"], VOICE_RIGHTS_UNREADABLE_CODE, "{answer}");
-    scene.api.join(&scene.guest, scene.room).await;
-    scene.disconnects(&scene.guest).await;
-    assert!(scene.state.voice.get(scene.guest.id).is_none());
-    scene.show("voice_departures").await;
-    scene
-        .is_kept_out(&scene.guest, scene.room, "disconnected meanwhile")
-        .await;
+async fn an_unreadable_table_of_places_stops_returns_but_neither_clicks_nor_exclusions() {
+    let mut scene = Scene::with_relay(false).await;
+    for clicks in [true, false] {
+        scene.api.join(&scene.guest, scene.room).await;
+        voice_places::wind_down(&scene.state).await;
+        assert!(scene.written(&scene.guest).await);
+        scene.starts_again().await;
+        scene.hide("voice_places").await;
+        let (status, answer) = scene.returns(&scene.guest, scene.room).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
+        assert_eq!(answer["code"], VOICE_RIGHTS_UNREADABLE_CODE, "{answer}");
+        if clicks {
+            scene.api.join(&scene.guest, scene.room).await;
+            scene.disconnects(&scene.guest).await;
+        } else {
+            let (guild_id, guest) = (scene.room.guild_id, scene.guest.id);
+            let path = format!("/guilds/{guild_id}/voice-states/{guest}");
+            let body = json!({ "disconnect": true });
+            let answered = scene
+                .api
+                .call(Method::PATCH, &path, &scene.owner, body)
+                .await;
+            assert_eq!(answered.0, StatusCode::BAD_REQUEST, "nobody is known yet");
+        }
+        assert!(scene.state.voice.get(scene.guest.id).is_none());
+        scene.show("voice_places").await;
+        scene
+            .is_kept_out(&scene.guest, scene.room, "disconnected meanwhile")
+            .await;
+    }
     scene.api.join(&scene.guest, scene.room).await;
 }
 
 #[tokio::test]
-async fn a_departure_read_late_is_as_old_as_it_was_when_the_server_started() {
-    let scene = Scene::with_relay(false).await;
-    let ago = |secs: i64| i64::try_from(now_secs()).expect("a date") - secs;
-    let departures = [
-        (scene.guest.id, Some(ago(299))),
-        (scene.owner.id, Some(ago(400))),
-    ];
-    voice_departures::store(&scene.state.db.pool, &departures)
-        .await
-        .expect("two departures");
-    tokio::time::sleep(READING * 6).await;
-    let room = scene.room;
-    scene
-        .is_kept_out(&scene.guest, room, "less than five minutes at the start")
-        .await;
-    scene
-        .comes_back(&scene.owner, room, room, "older than that at the start")
-        .await;
-}
-
-#[tokio::test]
-async fn a_departure_the_database_refused_is_written_when_the_server_stops() {
-    let scene = Scene::with_relay(false).await;
+async fn an_end_the_database_refused_is_written_when_the_server_stops() {
+    let mut scene = Scene::with_relay(false).await;
+    scene.restarts().await;
     scene.api.join(&scene.guest, scene.room).await;
-    scene.hide("voice_departures").await;
+    assert!(within(PATIENCE, async || scene.written(&scene.guest).await).await);
+    scene.hide("voice_places").await;
     scene.disconnects(&scene.guest).await;
-    scene.show("voice_departures").await;
+    scene.show("voice_places").await;
+    assert!(scene.written(&scene.guest).await);
     wind_down(&scene.state, None).await;
-    let written = voice_departures::all(&scene.state.db.pool)
-        .await
-        .expect("the departures");
-    assert!(written.iter().any(|(gone, _)| *gone == scene.guest.id));
+    assert!(!scene.written(&scene.guest).await);
+}
+
+#[tokio::test]
+async fn an_end_is_erased_from_the_table_before_its_answer() {
+    let mut scene = Scene::with_relay(false).await;
+    scene.restarts().await;
+    for _ in 0..12 {
+        scene.api.join(&scene.guest, scene.room).await;
+        scene.leave(&scene.guest).await;
+        assert!(!scene.written(&scene.guest).await);
+    }
 }
 
 async fn told(gateway: &mut Gateway, patience: Duration) -> Option<Snowflake> {
@@ -402,14 +452,15 @@ async fn a_device_without_the_seat_never_starts_nor_stops_the_video_of_the_one_t
         });
         gateway.send(OP_VOICE_STATE, flags).await;
         let read = async || scene.state.voice.get(phone.id).expect("a seat");
-        assert!(within(PROMPT, async || read().await.self_mute == muted).await);
+        let followed = within(PROMPT, async || read().await.self_mute == muted).await;
         let seat = read().await;
-        (seat.self_video, seat.self_stream)
+        (followed, seat.self_video, seat.self_stream)
     };
-    assert_eq!(says(&mut other, true, true).await, (false, false));
+    assert_eq!(says(&mut other, true, true).await, (false, false, false));
     assert_eq!(video(&phone, true).await, (StatusCode::OK, true, true));
-    assert_eq!(says(&mut other, false, false).await, (true, true));
-    assert_eq!(says(&mut holder, false, true).await, (false, false));
+    assert_eq!(says(&mut holder, true, true).await, (true, true, true));
+    assert_eq!(says(&mut other, false, false).await, (false, true, true));
+    assert_eq!(says(&mut holder, false, false).await, (true, false, false));
 }
 
 #[tokio::test]
@@ -499,6 +550,41 @@ async fn a_cut_during_a_return_asks_to_try_again_and_never_ends_the_seat() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
     assert_eq!(answer["code"], VOICE_RIGHTS_UNREADABLE_CODE, "{answer}");
     assert_eq!(scene.enters(&scene.guest, &back).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_channel_chosen_during_a_cut_says_so_and_leaves_the_way_back_to_the_seat_before() {
+    let scene = Scene::with_relay(false).await;
+    let elsewhere = scene
+        .api
+        .voice_channel(&scene.owner, scene.room.guild_id, "Ailleurs")
+        .await;
+    let gateway = scene.api.gateway(&scene.guest).await;
+    scene.api.join(&scene.guest, scene.room).await;
+    let rights = &scene.state.db.rights;
+    let mut taken = Vec::new();
+    for _ in 0..rights.options().get_max_connections() {
+        taken.push(rights.acquire().await.expect("a connection"));
+    }
+    let chosen = scene.api.call(
+        Method::POST,
+        "/voice/join",
+        &scene.guest,
+        elsewhere.target(),
+    );
+    tokio::pin!(chosen);
+    let early = tokio::time::timeout(READING, &mut chosen).await;
+    assert!(early.is_err(), "answered before the rights were read");
+    scene.is_cut_off(gateway, &scene.guest).await;
+    drop(taken);
+    let (status, answer) = chosen.await;
+    assert_eq!(
+        (status, answer["code"].as_i64()),
+        (StatusCode::BAD_REQUEST, Some(40_166)),
+        "{answer}"
+    );
+    let (status, answer) = scene.returns(&scene.guest, scene.room).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -671,4 +757,158 @@ async fn a_right_withdrawn_during_a_cut_is_not_forgotten_when_it_is_given_back()
         }
         voice_state::leave(&scene.state, guest.id);
     }
+}
+
+#[tokio::test]
+async fn a_second_device_neither_changes_nor_ends_the_seat_of_the_first() {
+    const OP_VOICE_STATE_UPDATE: u64 = 4;
+    let scene = Scene::with_relay(false).await;
+    let _gateway = scene.api.gateway(&scene.guest).await;
+    let phone = scene.phone().await;
+    let mut remote = scene.api.gateway(&phone).await;
+    scene.api.join(&scene.guest, scene.room).await;
+    let agrees = json!({ "allow_voice_replay": true, "allow_stream_clips": true });
+    let state = "/voice/state";
+    let seat = || scene.state.voice.get(scene.guest.id).expect("a seat");
+    scene
+        .api
+        .done(Method::PATCH, state, &scene.guest, agrees.clone())
+        .await;
+    for asked in [
+        agrees,
+        json!({ "whisper_targets": [] }),
+        json!({ "priority_speaking": false }),
+        json!({ "allow_voice_replay": false, "allow_stream_clips": true }),
+    ] {
+        let (status, answer) = scene
+            .api
+            .call(Method::PATCH, state, &phone, asked.clone())
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{asked}: {answer}");
+    }
+    let (status, _) = scene
+        .api
+        .call(Method::POST, "/voice/leave", &phone, json!({}))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let muted = json!({
+        "guild_id": scene.room.guild_id, "channel_id": scene.room.channel_id,
+        "self_mute": true, "self_deaf": true, "self_stream": false, "self_video": false
+    });
+    let nowhere = json!({
+        "guild_id": null, "channel_id": null,
+        "self_mute": false, "self_deaf": false, "self_stream": false, "self_video": false
+    });
+    for asked in [muted, nowhere] {
+        remote.send(OP_VOICE_STATE_UPDATE, asked).await;
+    }
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let flags = seat().flags();
+    assert!(!flags.self_mute && !flags.self_deaf);
+    let refuses = json!({ "allow_voice_replay": false });
+    scene.api.done(Method::PATCH, state, &phone, refuses).await;
+    scene.api.join(&phone, scene.room).await;
+    scene
+        .api
+        .done(Method::POST, "/voice/leave", &phone, json!({}))
+        .await;
+    assert!(scene.state.voice.get(scene.guest.id).is_none());
+}
+
+#[tokio::test]
+async fn moving_somebody_who_is_cut_off_says_so_and_leaves_their_way_back() {
+    let scene = Scene::with_relay(false).await;
+    let elsewhere = scene
+        .api
+        .voice_channel(&scene.owner, scene.room.guild_id, "Ailleurs")
+        .await;
+    let gateway = scene.api.gateway(&scene.guest).await;
+    scene.api.join(&scene.guest, scene.room).await;
+    scene.is_cut_off(gateway, &scene.guest).await;
+    let path = format!(
+        "/guilds/{}/voice-states/{}",
+        scene.room.guild_id, scene.guest.id
+    );
+    let body = json!({ "channel_id": elsewhere.channel_id });
+    let (status, answer) = scene
+        .api
+        .call(Method::PATCH, &path, &scene.owner, body.clone())
+        .await;
+    assert_eq!(
+        (status, answer["code"].as_i64()),
+        (StatusCode::BAD_REQUEST, Some(40_165)),
+        "{answer}"
+    );
+    scene
+        .comes_back(&scene.guest, scene.room, scene.room, "after the refusal")
+        .await;
+    scene.moves(&scene.guest, elsewhere).await;
+    scene.disconnects(&scene.guest).await;
+    let (status, answer) = scene
+        .api
+        .call(Method::PATCH, &path, &scene.owner, body)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_ne!(answer["code"].as_i64(), Some(40_165), "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_settings_of_a_channel_changed_at_the_same_moment_are_both_kept() {
+    let scene = Scene::with_relay(false).await;
+    let path = format!("/channels/{}", scene.room.channel_id);
+    for round in 1..=25_u32 {
+        let sealed = round % 2 == 1;
+        let (first, second) = tokio::join!(
+            scene.api.done(
+                Method::PATCH,
+                &path,
+                &scene.owner,
+                json!({ "voice_encrypted": sealed })
+            ),
+            scene.api.done(
+                Method::PATCH,
+                &path,
+                &scene.owner,
+                json!({ "user_limit": round })
+            ),
+        );
+        let stored = rcord_db::repos::channels::get(&scene.state.db.pool, scene.room.channel_id)
+            .await
+            .expect("a reading")
+            .expect("a channel");
+        assert_eq!(
+            (stored.voice_encrypted, stored.user_limit),
+            (sealed, round),
+            "{first} {second}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_room_turned_into_a_creator_during_a_cut_makes_no_room_for_a_device_that_comes_back() {
+    let scene = Scene::with_relay(false).await;
+    let room = scene.room;
+    let gateway = scene.api.gateway(&scene.guest).await;
+    scene.api.join(&scene.guest, room).await;
+    scene.is_cut_off(gateway, &scene.guest).await;
+    let path = format!("/channels/{}", room.channel_id);
+    let creator = json!({ "is_temp_voice_generator": true });
+    scene
+        .api
+        .done(Method::PATCH, &path, &scene.owner, creator)
+        .await;
+    let rooms = async || {
+        channels::list_guild(&scene.state.db.pool, room.guild_id)
+            .await
+            .expect("a reading")
+            .len()
+    };
+    let before = rooms().await;
+    scene
+        .is_kept_out(&scene.guest, room, "the place is not a room any more")
+        .await;
+    assert_eq!(rooms().await, before);
+    let joined = scene.api.join(&scene.guest, room).await;
+    assert_ne!(joined["channel_id"].snowflake(), Some(room.channel_id));
+    assert_eq!(rooms().await, before + 1, "a click still makes one");
 }

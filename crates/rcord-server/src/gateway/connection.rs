@@ -758,31 +758,23 @@ async fn update_voice_state(
     {
         return;
     }
+    let seat = state.voice.get(user_id);
+    if seat.as_ref().is_some_and(|seat| !seat.held_by(device)) {
+        return;
+    }
     let Some(channel_id) = request.channel_id.or(request.dm_id) else {
         voice_state::leave(state, user_id);
         return;
     };
-    let Some(current) = state
-        .voice
-        .get(user_id)
-        .filter(|current| current.channel_id == channel_id)
-    else {
+    let Some(current) = seat.filter(|current| current.channel_id == channel_id) else {
         return;
     };
     let shown = current.flags();
     let wanted = voice_state::VoiceFlags {
         self_mute: request.self_mute,
         self_deaf: request.self_deaf,
-        ..shown
-    };
-    let wanted = if current.held_by(device) {
-        voice_state::VoiceFlags {
-            self_stream: request.self_stream,
-            self_video: request.self_video,
-            ..wanted
-        }
-    } else {
-        wanted
+        self_stream: request.self_stream,
+        self_video: request.self_video,
     };
     if wanted.enables_video_over(&shown) {
         let already = voice_state::VoiceFlags {

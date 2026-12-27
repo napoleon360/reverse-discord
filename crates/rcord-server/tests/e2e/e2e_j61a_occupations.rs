@@ -13,7 +13,7 @@ use rcord_server::gateway::relay_census::{Census, CENSUS_INTERVAL};
 use rcord_server::gateway::voice_rights::RightsDesk;
 use rcord_server::gateway::voice_state::rounds::Mark;
 use rcord_server::gateway::voice_state::Occupation;
-use rcord_server::gateway::{bot_voice, voice_round, voice_state};
+use rcord_server::gateway::{bot_voice, voice_places, voice_round, voice_state};
 use rcord_server::state::AppState;
 use rcord_voice::client::SfuClient;
 use rcord_voice::engine::Engine;
@@ -661,6 +661,10 @@ async fn serve(config: Config, patience: Option<Duration>) -> (Api, AppState) {
     let db = Db::connect(&config.database_url)
         .await
         .expect("in-memory database");
+    serve_on(db, config, patience).await
+}
+
+async fn serve_on(db: Db, config: Config, patience: Option<Duration>) -> (Api, AppState) {
     let mut state = AppState::new(db, config);
     if let Some(patience) = patience {
         state.rights = Arc::new(RightsDesk::patient(patience));
@@ -719,6 +723,21 @@ impl Scene {
             guest,
             room,
         }
+    }
+
+    async fn restarts(&mut self) {
+        voice_places::wind_down(&self.state).await;
+        self.starts_again().await;
+        voice_places::recall(&self.state)
+            .await
+            .expect("the places written by the server before");
+    }
+
+    async fn starts_again(&mut self) {
+        let config = self.state.config.clone();
+        let (api, state) = serve_on(self.state.db.clone(), config, None).await;
+        self.api = api;
+        self.state = state;
     }
 
     async fn phone(&self) -> Account {
@@ -1065,6 +1084,28 @@ async fn a_device_without_a_seat_keeps_its_link_until_the_moment_it_is_revoked()
     assert_eq!(scene.linked(&scene.guest), 0);
     let seat = scene.state.voice.get(phone.id).expect("the phone stays");
     assert_eq!(seat.channel_id, scene.room.channel_id);
+}
+
+#[tokio::test]
+async fn a_second_device_never_takes_the_relay_link_of_the_one_that_holds_the_seat() {
+    let scene = Scene::open().await;
+    scene.api.join(&scene.owner, scene.room).await;
+    let mut speaker = scene.api.link(&scene.owner).await;
+    speaker.ready().await;
+    scene.api.join(&scene.guest, scene.room).await;
+    let mut link = scene.api.link(&scene.guest).await;
+    link.ready().await;
+    let phone = scene.phone().await;
+    let mut intruder = scene.api.link(&phone).await;
+    let answer = intruder.first().await;
+    assert_eq!(answer["op"], "error", "{answer}");
+    speaker.speak(1).await;
+    assert_eq!(link.hears(PATIENCE).await, Some(scene.owner.id));
+    scene.api.join(&phone, scene.room).await;
+    let mut taken_over = scene.api.link(&phone).await;
+    taken_over.ready().await;
+    speaker.speak(2).await;
+    assert_eq!(taken_over.hears(PATIENCE).await, Some(scene.owner.id));
 }
 
 #[tokio::test]
@@ -1742,7 +1783,15 @@ async fn an_older_relay_is_compared_by_person_and_channel() {
     scene.wire.set(Line::Legacy);
     let staying = scene.api.enter(&scene.owner, scene.room, &[]).await;
     let leaving = scene.api.enter(&scene.guest, scene.room, &[]).await;
+    let (capture, guard) = crate::e2e_security::capture_logs().await;
     assert_eq!(census.pass(&scene.state, start).await, 0);
+    assert_eq!(census.pass(&scene.state, start).await, 0);
+    drop(guard);
+    let told = capture
+        .text()
+        .matches("the SFU is older than this server")
+        .count();
+    assert_eq!(told, 1, "said once, not at every pass");
     scene.wire.set(Line::Cut);
     scene.leave(&scene.guest).await;
     tokio::time::sleep(Duration::from_millis(300)).await;

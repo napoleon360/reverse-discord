@@ -1,6 +1,6 @@
 import { ApiError } from "./api";
 
-export type VoiceNotice = "back" | "ended" | "reduced" | "refused" | "elsewhere" | "uncovered";
+export type VoiceNotice = "back" | "ended" | "reduced" | "refused" | "elsewhere" | "tab" | "uncovered";
 
 export const VOICE_RETURN_MS = 20_000;
 

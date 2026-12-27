@@ -22,6 +22,7 @@ struct Sighting {
 pub struct Census {
     unowned: HashMap<Sighting, Instant>,
     blind: bool,
+    aged: bool,
 }
 
 async fn sighted(state: &AppState) -> Result<Vec<Sighting>, SfuError> {
@@ -72,6 +73,11 @@ impl Census {
             }
         };
         self.blind = false;
+        let aged = listed.iter().any(|sighting| sighting.session.is_none());
+        if aged && !self.aged {
+            warn!("the SFU is older than this server: it cannot tell the sessions of one person apart, update rcord-voice and rcord-server together");
+        }
+        self.aged = aged || (self.aged && listed.is_empty());
         let owned = state.voice.relay_sessions();
         let mut unowned = HashMap::new();
         let mut closed = 0;

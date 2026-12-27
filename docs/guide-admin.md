@@ -357,7 +357,7 @@ rcord-cli admin backup
 
 La commande (ou « Créer une sauvegarde » dans le panneau, ou `POST /api/v1/admin/backup`) écrit un dossier `<RCORD_DATA_DIR>/backups/rcord-<AAAAMMJJ-HHMMSSmmm>/` avec `rcord.db` (copie cohérente par `VACUUM INTO`), `files.tar` (pièces jointes et avatars) et `manifest.json` (date, version du schéma, nombre de fichiers). Elle affiche `<dossier> <octets de la base> <fichiers> <octets de l’archive>`. Elle exige une base sur fichier et peut tourner serveur en marche ; la copie de la base précède l’archive, si bien qu’un fichier ajouté ou supprimé entre les deux peut manquer ou être en trop.
 
-Sur le Pi (jamais exécuté) : `rcord-backup.timer` lance chaque jour `/opt/rcord/backup.sh`, qui appelle `rcord-cli admin backup`, vérifie le dossier produit, garde les `RCORD_BACKUP_KEEP` plus récents (7 dans l’unité) et peut copier le dossier dans `RCORD_BACKUP_COPY_TO`. À la main : `sudo systemctl start rcord-backup.service`. Les dossiers vont dans `/var/lib/rcord/backups/`. Copiez-les hors du Pi : une sauvegarde sur la même carte ou le même disque ne protège pas d’une panne.
+Sur le Pi (jamais exécuté) : `rcord-backup.timer` lance chaque jour `/opt/rcord/backup.sh`, qui appelle `rcord-cli admin backup`, vérifie le dossier produit, garde les `RCORD_BACKUP_KEEP` plus récents (7 dans l’unité) et peut copier le dossier dans `RCORD_BACKUP_COPY_TO`. À la main : `sudo systemctl start rcord-backup.service`. Les dossiers vont dans `/var/lib/rcord/backups/`. Copiez-les hors du Pi : une sauvegarde sur la même carte ou le même disque ne protège pas d’une panne. Les sauvegardes faites avant la mise à jour R2 peuvent contenir des notes de rappel posées sur des messages secrets : la section 13 dit lesquelles supprimer, et quand.
 
 Les secrets de double authentification ne sont pas enregistrés en clair : la base, donc aussi chaque sauvegarde, ne contient que leur version chiffrée en AES-256-GCM par une clé dérivée de `RCORD_TOTP_SECRET` (ou de `RCORD_VOICE_TOKEN_SECRET` si `RCORD_TOTP_SECRET` est vide, voir section 4). Cette clé n’est jamais copiée dans les sauvegardes : gardez `RCORD_TOTP_SECRET` à part, hors du Pi (gestionnaire de mots de passe par exemple), séparément des dossiers de sauvegarde. Sans la même valeur, une base restaurée ne peut plus déchiffrer ces secrets et la double authentification de ses comptes ne fonctionne plus. Protégez quand même les sauvegardes comme la base : elles en contiennent tout le reste, pièces jointes comprises.
 
@@ -402,6 +402,44 @@ La migration `0022` (jalon J20) ajoute les fils de discussion, les événements 
 La migration `0049` (jalon J51d-1) ajoute la marque du compte officiel (`users.is_official`), les refus du bot officiel par serveur (`official_bot_optouts`), les fiches et boutons des messages privés de robots (`dm_message_app_data`) et le contexte des commandes (`application_commands.contexts`, `guild` pour toutes les commandes existantes). Rien ne change pour les comptes, les MP et les commandes existants. Au premier démarrage qui suit, `rcord-server` crée l’application « Nex » et l’ajoute à tous les serveurs (section 19) : si vous faisiez déjà tourner Nex à la main, lisez la section 19 **avant** la mise à jour.
 
 La migration `0070` ajoute une table vide, `voice_departures`, et ne change rien d’autre. Elle retient qui vient de quitter un salon vocal ou d’en être exclu, avec l’heure et rien de plus, pour qu’un appareil coupé à ce moment-là ne ramène pas la personne après un redémarrage du serveur. Chaque ligne est effacée dès que la personne revient d’un clic, sinon au bout de 5 minutes ; le serveur arrêté, elle attend le démarrage suivant. Une sauvegarde prise dans cet intervalle garde une copie de la ligne, comme du reste de la base.
+
+La migration `0073` (R2) remplace cette table par `voice_places` : une ligne par personne assise en vocal ou coupée depuis moins de 5 minutes, avec son appareil et son salon ou son appel, sans heure ni historique. Elle permet à chacun de revenir seul après un redémarrage du serveur, et à personne d’autre. La base, et donc une sauvegarde, dit ainsi qui est en vocal, où et depuis quel appareil au moment de la copie. **Au premier démarrage après cette mise à jour, chaque personne en vocal doit cliquer pour rentrer, une fois** : la table part vide.
+
+La migration `0074` (R2) vide le texte des résumés de salon déjà périmés et le videra désormais dès qu’un message résumé est modifié, supprimé ou purgé.
+
+### Notes de rappel posées sur des messages secrets : effacement définitif
+
+Avant R2, un rappel posé sur un message d’une conversation secrète pouvait porter une note, écrite en clair dans la base. Le serveur refuse désormais ces notes. Au premier démarrage après la mise à jour, il efface celles qui existent. Le rappel lui-même reste, avec sa date ; toutes les autres notes restent. **Cet effacement est sans retour : faites une sauvegarde avant la mise à jour.**
+
+Déroulement :
+
+1. Le serveur retire les notes, réécrit tout le fichier de la base (`VACUUM`) et vide son journal (`rcord.db-wal`), pour que le texte ne soit plus lisible dans les octets de ces fichiers, notes de rappels déjà supprimés comprises.
+2. Il ne répond qu’une fois cela fini. Mesuré sur un ordinateur de bureau : 3,2 secondes pour une base de 400 Mo. Raspberry Pi 4 : environ 20 à 40 secondes pour 400 Mo sur un SSD, une à deux minutes sur une carte SD (calculé, non mesuré). `rcord-server.service` n’a pas de délai de démarrage : systemd ne coupe pas cette étape.
+3. Place libre nécessaire : une fois la taille de `rcord.db` pour la copie faite avant la migration et une fois pour la réécriture, dans `/var/lib/rcord`, plus une fois dans `/var/tmp`. Sur un seul disque, comptez trois fois la taille de la base.
+4. Coupure de courant, disque plein ou base occupée : rien n’est perdu, le serveur fonctionne, écrit `are not erased yet` et recommence au démarrage suivant.
+5. Quand c’est fini, il écrit une seule fois dans son journal `the notes of the reminders set on secret messages are gone from the database file`. Pour la retrouver : `sudo journalctl -u rcord-server | grep "secret messages"`.
+
+**Les sauvegardes faites avant cette ligne contiennent encore ces notes.** Le serveur n’en supprime aucune. Quand vous avez vérifié pendant un ou deux jours que tout marche, faites une sauvegarde neuve (`sudo systemctl start rcord-backup.service`), puis supprimez les anciennes :
+
+| Où | Quoi |
+| --- | --- |
+| `/var/lib/rcord/backups/pre-migration-<ancienne>-to-<nouvelle>-<horodatage>.db` | copies faites toutes seules avant chaque migration ; elles ne sont jamais supprimées toutes seules |
+| `/var/lib/rcord/backups/rcord-<horodatage>/` | sauvegardes de `backup.sh`, de `rcord-backup.timer` (3 h 30, les 7 dernières gardées) et de « Créer une sauvegarde » |
+| le dossier de `RCORD_BACKUP_COPY_TO`, s’il est réglé dans `/etc/rcord/rcord.env` | copies des mêmes dossiers |
+| vos propres copies : autre ordinateur, clé USB, image de la carte SD | à supprimer à la main |
+
+```bash
+sudo ls -l --time-style=full-iso /var/lib/rcord/backups
+sudo grep RCORD_BACKUP_COPY_TO /etc/rcord/rcord.env
+sudo rm /var/lib/rcord/backups/pre-migration-<ancienne>-to-<nouvelle>-<horodatage>.db
+sudo rm -r /var/lib/rcord/backups/rcord-<horodatage>
+```
+
+Comparez l’heure de chaque copie à celle de la ligne du journal et supprimez-les une par une : gardez toujours au moins une sauvegarde plus récente que cette ligne.
+
+- **Remettre une ancienne sauvegarde fait revenir ces notes.** Le serveur les efface de nouveau, seul, au démarrage suivant. `rcord-cli` applique les migrations mais ne fait pas cet effacement : c’est `rcord-server` qui s’en charge.
+- **Limite des supports.** Une carte SD ou un SSD peut garder d’anciens blocs hors de portée du système après une réécriture. Seul l’effacement complet du support, ou un disque chiffré dès le départ, les met hors d’atteinte.
+- **Après la mise à jour**, une note ordinaire ou un message supprimé n’est plus lisible par rcord, mais son texte peut rester dans une partie libre du fichier de la base jusqu’à ce que SQLite réutilise cette place. C’était déjà le cas avant.
 
 ## 14. Dépannage
 

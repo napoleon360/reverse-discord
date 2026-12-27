@@ -539,3 +539,65 @@ async fn whoever_draws_or_plays_without_a_seat_leaves_as_soon_as_the_right_is_wi
     scene.show("channel_overwrites").await;
     presence::disconnect(id, id);
 }
+
+#[tokio::test]
+async fn a_whiteboard_stays_open_when_its_place_cannot_be_read_again_and_a_mere_viewer_never_draws()
+{
+    let scene = Scene::open().await;
+    let _gateways = [
+        scene.api.gateway(&scene.owner).await,
+        scene.api.gateway(&scene.guest).await,
+    ];
+    for person in [&scene.owner, &scene.guest] {
+        scene.api.join(person, scene.room).await;
+    }
+    let place = format!("/channels/{}", scene.room.channel_id);
+    let board = format!("{place}/whiteboard");
+    let game = json!({ "activity_id": "rcord:whiteboard" });
+    let launched = scene
+        .api
+        .done(
+            Method::POST,
+            &format!("{place}/activities"),
+            &scene.owner,
+            game,
+        )
+        .await;
+    let session = launched["session"]["session_id"]
+        .snowflake()
+        .expect("a session");
+    let opened = scene
+        .api
+        .done(Method::POST, &board, &scene.guest, json!({}))
+        .await;
+    assert_eq!(opened["can_draw"], true, "{opened}");
+    let join = format!("/activities/{session}/join");
+    let watching = json!({ "role": "spectator" });
+    scene
+        .api
+        .done(Method::POST, &join, &scene.guest, watching)
+        .await;
+    let seen = scene
+        .api
+        .done(Method::GET, &board, &scene.guest, Value::Null)
+        .await;
+    assert_eq!(seen["can_draw"], false, "{seen}");
+    scene.hide("channel_overwrites").await;
+    let leave = format!("/activities/{session}/leave");
+    scene
+        .api
+        .done(Method::POST, &leave, &scene.guest, json!({}))
+        .await;
+    assert!(scene.watches(scene.guest.id), "closed by a failed reading");
+    scene.show("channel_overwrites").await;
+    let seen = scene
+        .api
+        .done(Method::GET, &board, &scene.guest, Value::Null)
+        .await;
+    assert_eq!(seen["can_draw"], false, "nothing given while unreadable");
+    let opened = scene
+        .api
+        .done(Method::POST, &board, &scene.guest, json!({}))
+        .await;
+    assert_eq!(opened["can_draw"], true, "{opened}");
+}

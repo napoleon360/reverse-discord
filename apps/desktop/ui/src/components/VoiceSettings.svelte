@@ -29,6 +29,7 @@
   import { testMicrophone } from "../lib/accountActions";
   import { SHARE_PROFILES } from "../lib/shareProfile";
   import { captureSlot } from "../lib/captureSlot";
+  import { EFFECT_LOST } from "../lib/cameraStatus";
   import { captureCamera, listCameras, profileFrameRate, stopStream } from "../lib/webrtc";
   import type { AudioDevice, MicrophoneTest, ShareProfile } from "../lib/webrtc";
   import AudioDevices from "./AudioDevices.svelte";
@@ -264,11 +265,18 @@
     }
   }
 
-  function pickCamera(value: string): void {
-    setAudioPrefs({ cameraId: value === "" ? null : value });
+  function showChoice(): void {
     if (preview !== null) {
       void startPreview();
     }
+    if ($app.voice.connected) {
+      void import("../lib/voiceSession").then((session) => session.restartCamera());
+    }
+  }
+
+  function pickCamera(value: string): void {
+    setAudioPrefs({ cameraId: value === "" ? null : value });
+    showChoice();
   }
 
   function pickEffect(value: string): void {
@@ -277,15 +285,13 @@
       return;
     }
     setAudioPrefs({ cameraEffect: chosen });
-    if (preview !== null) {
-      void startPreview();
-    }
+    showChoice();
   }
 
   function pickColor(event: Event): void {
     setAudioPrefs({ cameraColor: (event.currentTarget as HTMLInputElement).value });
-    if (preview !== null && audio.cameraEffect === "color") {
-      void startPreview();
+    if (audio.cameraEffect === "color") {
+      showChoice();
     }
   }
 
@@ -307,9 +313,7 @@
     if (audio.cameraEffect !== "image") {
       setAudioPrefs({ cameraEffect: "image" });
     }
-    if (preview !== null) {
-      void startPreview();
-    }
+    showChoice();
   }
 
   async function forgetBackdrop(): Promise<void> {
@@ -319,8 +323,8 @@
     }
     backdropIssue = null;
     personalBackdrop = null;
-    if (preview !== null) {
-      void startPreview();
+    if (audio.cameraEffect === "image") {
+      showChoice();
     }
   }
 
@@ -333,7 +337,10 @@
     const raw = await captureCamera($app.audio.cameraId);
     const wanted = $app.audio.cameraEffect;
     try {
-      const shown = wanted === "none" ? raw : await (await import("../lib/cameraEffects")).decorate(raw, $app.audio);
+      const shown = wanted === "none" ? raw : await (await import("../lib/cameraEffects")).decorate(raw, $app.audio, () => {
+        previewError = EFFECT_LOST;
+        stopPreview();
+      });
       previewEffect = wanted;
       return shown;
     } catch (failure) {
@@ -353,7 +360,7 @@
       preview = await camera.open(captureDecorated);
       cameras = await listCameras();
     } catch {
-      previewError = "La caméra n'a pas pu être ouverte : vérifiez qu'elle est branchée et autorisée.";
+      previewError = "La caméra ou son arrière-plan n'ont pas pu démarrer : vérifiez qu'elle est branchée et autorisée.";
     }
     previewBusy = false;
   }

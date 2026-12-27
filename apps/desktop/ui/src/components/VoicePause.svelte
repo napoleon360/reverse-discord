@@ -18,8 +18,8 @@
     <strong>{title}</strong>
   </p>
   <p class="body">
-    Le serveur ne peut pas vérifier vos droits pour l'instant : le son et l'image sont coupés. Votre place est gardée et
-    vous reviendrez automatiquement{sharing ? ", avec votre diffusion" : ""}.
+    Le serveur ne peut pas confirmer votre place pour l'instant : le son et l'image sont coupés. Vous reviendrez
+    automatiquement dès qu'il répondra{sharing ? ", avec votre diffusion" : ""}.
   </p>
   <button type="button" class="button-quiet ui-compact" data-testid="voice-pause-leave" onclick={disconnectVoice}>
     {call ? "Quitter l'appel" : "Quitter le vocal"}

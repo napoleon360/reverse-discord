@@ -1723,6 +1723,184 @@ async fn an_ignored_person_invites_and_asks_for_a_stream_without_a_sound_nor_a_s
 }
 
 #[tokio::test]
+async fn the_sounds_of_an_ignored_person_are_silent_for_one_person_and_nobody_can_tell() {
+    let mut seen = Vec::new();
+    for ignoring in [false, true] {
+        let stage = stage("sounds-twin").await;
+        let Stage {
+            server,
+            alice,
+            bob,
+            carol,
+            room,
+            known,
+        } = &stage;
+        for (left, right) in [(bob, alice), (carol, alice), (bob, carol)] {
+            server.befriend(left, right).await;
+        }
+        let lounge = server
+            .post(
+                &format!("/guilds/{}/channels", room.guild),
+                carol,
+                json!({ "name": "Salon vocal", "kind": "voice" }),
+            )
+            .await;
+        let lounge = id_of(&lounge["id"]);
+        let direct = server.direct(bob, alice).await;
+        let group = server
+            .post(
+                "/dms",
+                bob,
+                json!({ "recipient_ids": [alice.id, carol.id] }),
+            )
+            .await;
+        let group = id_of(&group["id"]);
+        server
+            .ok(
+                Method::PATCH,
+                &format!("/guilds/{}/members/@me", room.guild),
+                bob,
+                Some(json!({ "entrance_sound": { "builtin": "chime" } })),
+            )
+            .await;
+        if ignoring {
+            server
+                .put(&format!("/users/@me/ignores/{}", bob.id), alice)
+                .await;
+        }
+        let mut known = known.clone();
+        known.insert(lounge.to_string(), "lounge");
+        known.insert(direct.to_string(), "direct");
+        known.insert(group.to_string(), "group");
+        let (mut alice_socket, _) = server.connect(alice).await;
+        let (mut bob_socket, _) = server.connect(bob).await;
+        let (mut carol_socket, _) = server.connect(carol).await;
+        for socket in [&mut alice_socket, &mut bob_socket, &mut carol_socket] {
+            heard(socket).await;
+        }
+        let mut log = Vec::new();
+        for (place, together, entrances) in [
+            (
+                json!({ "guild_id": room.guild, "channel_id": lounge }),
+                true,
+                1,
+            ),
+            (json!({ "dm_id": direct }), false, 0),
+            (json!({ "dm_id": group }), true, 0),
+        ] {
+            let mut players = vec![("alice", alice)];
+            if together {
+                players.push(("carol", carol));
+            }
+            players.push(("bob", bob));
+            for (_, account) in &players {
+                server.post("/voice/join", account, place.clone()).await;
+            }
+            for (who, account) in players.iter().rev() {
+                for sound in ["airhorn", "vuvuzela"] {
+                    let body = json!({ "builtin": sound });
+                    let (status, answer) = server
+                        .call(Method::POST, "/voice/soundboard", account, Some(body))
+                        .await;
+                    let expected = if sound == "airhorn" {
+                        StatusCode::OK
+                    } else {
+                        StatusCode::NOT_FOUND
+                    };
+                    assert_eq!(status, expected, "{who}: {answer}");
+                    log.push(format!("{who} {status} {}", blurred(&answer, &known)));
+                }
+            }
+            let played: Vec<Snowflake> = heard(&mut alice_socket)
+                .await
+                .iter()
+                .filter(|(name, _)| name == "VOICE_SOUNDBOARD")
+                .map(|(_, data)| id_of(&data["user_id"]))
+                .collect();
+            let mut expected = vec![bob.id; if ignoring { 0 } else { entrances + 1 }];
+            if together {
+                expected.push(carol.id);
+            }
+            expected.push(alice.id);
+            assert_eq!(played, expected, "{place}");
+            for (who, socket) in [("bob", &mut bob_socket), ("carol", &mut carol_socket)] {
+                for (name, data) in heard(socket).await {
+                    log.push(format!("{who} hears {name} {}", blurred(&data, &known)));
+                }
+            }
+            for (_, account) in &players {
+                server.post("/voice/leave", account, json!({})).await;
+            }
+            for socket in [&mut alice_socket, &mut bob_socket, &mut carol_socket] {
+                heard(socket).await;
+            }
+        }
+        let sounds = |who: &str| {
+            let start = format!("{who} hears VOICE_SOUNDBOARD");
+            log.iter().filter(|line| line.starts_with(&start)).count()
+        };
+        assert_eq!((sounds("bob"), sounds("carol")), (9, 7));
+        stage.server.cleanup().await;
+        seen.push(log);
+    }
+    assert_eq!(seen[0], seen[1]);
+}
+
+#[tokio::test]
+async fn a_note_on_a_secret_message_is_refused_with_its_own_code_and_the_reminder_is_kept_without_it(
+) {
+    const NOTE_ON_A_SECRET: i64 = 40164;
+    let server = spawn_server("secret-note").await;
+    let alice = server.register("alice_j63a_note").await;
+    let bob = server.register("bob_j63a_note").await;
+    server.befriend(&alice, &bob).await;
+    let (hers, his) = (Keyring::of(&alice, 11), Keyring::of(&bob, 31));
+    hers.publish(&server, &alice).await;
+    his.publish(&server, &bob).await;
+    let secret = server
+        .post("/dms/secret", &alice, json!({ "recipient_id": bob.id }))
+        .await;
+    let secret = id_of(&secret["id"]);
+    let path = format!("/dms/{secret}/messages");
+    let sealed = server.post(&path, &alice, hers.sealed_for(&his)).await;
+    let sealed = id_of(&sealed["id"]);
+    let direct = server.direct(&alice, &bob).await;
+    let clear = server.tell(&alice, direct, "Bonjour").await;
+    let later = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a clock")
+        .as_secs()
+        + 3_600;
+    let remind = async |dm_id: Snowflake, message: Snowflake, note: Value| {
+        let body =
+            json!({ "dm_id": dm_id, "message_id": message, "remind_at": later, "note": note });
+        server
+            .call(Method::POST, "/users/@me/reminders", &bob, Some(body))
+            .await
+    };
+    let (status, answer) = remind(secret, sealed, json!("lisible")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["code"], NOTE_ON_A_SECRET);
+    for (dm_id, message, note) in [
+        (secret, sealed, json!(null)),
+        (secret, sealed, json!("   ")),
+        (direct, clear, json!("lisible")),
+    ] {
+        let (status, answer) = remind(dm_id, message, note).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    let listed = server.get("/users/@me/reminders", &bob).await;
+    let notes: Vec<Option<&str>> = listed
+        .as_array()
+        .expect("reminders")
+        .iter()
+        .map(|reminder| reminder["note"].as_str())
+        .collect();
+    assert_eq!(notes, [None, None, Some("lisible")]);
+    server.cleanup().await;
+}
+
+#[tokio::test]
 async fn ignoring_someone_or_answering_a_request_is_written_nowhere_else() {
     let server = spawn_server("trace").await;
     let alice = server.register("alice_j63a_trace").await;

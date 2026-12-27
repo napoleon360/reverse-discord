@@ -11,6 +11,15 @@ pub const VOICE_ENCRYPTION_REQUIRED: &str =
     "this call is encrypted and this device cannot encrypt its sound and image";
 pub const VOICE_ENCRYPTED_FULL_CODE: i32 = 40163;
 pub const VOICE_ENCRYPTED_FULL: &str = "an encrypted call holds 64 people at most";
+pub const REMINDER_NOTE_ON_A_SECRET_CODE: i32 = 40164;
+pub const REMINDER_NOTE_ON_A_SECRET: &str =
+    "a reminder set in an encrypted conversation holds no note: the server could read it";
+pub const VOICE_MEMBER_AWAY_CODE: i32 = 40165;
+pub const VOICE_MEMBER_AWAY: &str =
+    "this member is away from the voice channel for now: move them once they are back";
+pub const VOICE_ENTRY_ENDED_CODE: i32 = 40166;
+pub const VOICE_ENTRY_ENDED: &str =
+    "this entry ended before it was confirmed: ask for the voice channel again";
 pub const VOICE_SEAT_ENDED_CODE: i32 = 40159;
 pub const VOICE_SEAT_ENDED: &str =
     "this voice seat was ended or taken by another device: only a new entry opens another one";

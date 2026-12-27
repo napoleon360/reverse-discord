@@ -16,6 +16,11 @@ export const SEGMENT_FAILED =
 export const SEGMENT_SLOW =
   "La détection de la personne dépassait le temps d'une image depuis 3 secondes : le masque par mouvement, plus léger, a pris le relais.";
 
+export const EFFECT_REFUSED =
+  "L'arrière-plan choisi n'a pas pu s'appliquer : votre caméra reste coupée, et aucune image n'a été envoyée sans lui.";
+export const EFFECT_LOST =
+  "L'arrière-plan choisi ne s'applique plus : votre caméra a été coupée, et aucune image n'est partie sans lui.";
+
 const IDLE: CameraState = { mode: "off", load: null, notice: null, canRetry: false };
 
 type Claim = { state: CameraState; retry: () => void };
@@ -25,6 +30,7 @@ const claims = new Map<number, Claim>();
 let serial = 0;
 
 export const cameraStatus: Readable<CameraState> = { subscribe: state.subscribe };
+export const cameraRefusal = writable<string | null>(null);
 
 function newest(): Claim | null {
   let latest = 0;

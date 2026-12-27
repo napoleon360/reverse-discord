@@ -18,6 +18,11 @@ export function voiceNoticeText(notice: VoiceNotice, lost: string[], detail: str
       return { title: "De retour dans le vocal", body: "Vos droits ont été vérifiés : le son est rétabli." };
     case "elsewhere":
       return { title: "Vocal repris ailleurs", body: "Votre compte est entré dans le vocal depuis un autre appareil." };
+    case "tab":
+      return {
+        title: "Vocal repris dans un autre onglet",
+        body: "Vous avez rejoint un vocal depuis un autre onglet de ce navigateur : le son continue là-bas, et cet onglet a quitté le sien.",
+      };
     case "uncovered":
       return {
         title: "Ce salon n'est pas chiffré",

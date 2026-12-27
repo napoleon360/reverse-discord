@@ -46,6 +46,7 @@ Fonction désactivée par défaut et marquée « Expérimental » dans les régl
 | 19 | Détection de la personne | modèle MediaPipe Selfie Segmenter servi par l’instance, Worker, 15 images par seconde, masque lissé | identique |
 | 20 | Aperçu dans Voix & Vidéo | aperçu en direct, charge processeur affichée | identique ; charge : adapté à rcord |
 | 21 | Choix depuis la caméra de l’appel | flèche à côté du bouton Caméra (menu « Arrière-plan de la caméra »), panneau dans le dock compact | identique |
+| 21 bis | Effet impossible à charger ou arrêté en route (R2) | aucune image n’est envoyée : la caméra s’éteint, un avis « Caméra coupée » propose « Réessayer » ou « Activer sans arrière-plan » ; seul ce dernier choix montre la pièce. Un changement d’effet, de fond ou de caméra pendant l’appel relance la caméra aussitôt | adapté à rcord : l’image brute ne part jamais à la place de l’image demandée |
 | 22 | Appareil trop lent | au-delà du budget d’une image pendant 3 s, ou modèle qui ne démarre pas : masque par mouvement de J39, ligne d’information, bouton « Réessayer la détection de la personne » | adapté à rcord : comportement de Discord sur un appareil lent non documenté |
 | 23 | Navigateur | disponible aussi dans le client web | adapté à rcord : Discord la réserve à l’application |
 

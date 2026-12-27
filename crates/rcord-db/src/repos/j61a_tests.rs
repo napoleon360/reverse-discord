@@ -1,6 +1,8 @@
-use super::{instance, voice_departures};
+use super::instance;
+use super::voice_places::{self, KeptPlace};
 use crate::Db;
-use rcord_proto::ids::UserId;
+use rcord_proto::ids::{ChannelId, GuildId, SessionId, UserId};
+use rcord_proto::voice::VoiceTarget;
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
@@ -13,7 +15,7 @@ const BOB: UserId = UserId::from_u64(2);
 const NOBODY: UserId = UserId::from_u64(9);
 const NOW: i64 = 1_900_000_000;
 
-static BEFORE: Migrator = sqlx::migrate!("./migrations");
+static ALL: Migrator = sqlx::migrate!("./migrations");
 
 const ROWS_AT_0069: &str =
     "INSERT INTO users (id, username, username_canonical, password_hash) VALUES (1, 'alice', 'alice', 'hash-a');
@@ -26,7 +28,15 @@ const ROWS_AT_0069: &str =
      INSERT INTO channels (id, guild_id, name, kind, position) VALUES (21, 10, 'Vocal', 'voice', 1);
      INSERT INTO messages (id, channel_id, author_id, content) VALUES (90, 20, 1, 'un message gardé');";
 
-fn scratch(name: &str) -> PathBuf {
+const MORE_PLACES: &str =
+    "INSERT INTO sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at) VALUES (6, 2, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 1, 1, 1900000000);
+     INSERT INTO sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at, revoked) VALUES (7, 1, 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc', 1, 1, 1900000000, 1);
+     INSERT INTO channels (id, guild_id, name, kind, position) VALUES (22, 10, 'Autre', 'voice', 2);
+     INSERT INTO dm_channels (id, is_group) VALUES (30, 0);
+     INSERT INTO dm_recipients (dm_id, user_id) VALUES (30, 1);
+     INSERT INTO dm_recipients (dm_id, user_id) VALUES (30, 2);";
+
+pub(super) fn scratch(name: &str) -> PathBuf {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
@@ -37,14 +47,14 @@ fn scratch(name: &str) -> PathBuf {
     directory
 }
 
-fn url_of(path: &Path) -> String {
+pub(super) fn url_of(path: &Path) -> String {
     format!(
         "sqlite://{}?mode=rwc",
         path.to_string_lossy().replace('\\', "/")
     )
 }
 
-async fn opened(path: &Path) -> SqlitePool {
+pub(super) async fn opened(path: &Path) -> SqlitePool {
     let options = SqliteConnectOptions::from_str(&url_of(path))
         .expect("connection options")
         .foreign_keys(true);
@@ -55,14 +65,14 @@ async fn opened(path: &Path) -> SqlitePool {
         .expect("file database")
 }
 
-async fn texts(pool: &SqlitePool, sql: &str) -> Vec<String> {
+pub(super) async fn texts(pool: &SqlitePool, sql: &str) -> Vec<String> {
     sqlx::query_scalar::<_, String>(sql)
         .fetch_all(pool)
         .await
         .expect(sql)
 }
 
-async fn contents(pool: &SqlitePool) -> Vec<String> {
+pub(super) async fn contents(pool: &SqlitePool) -> Vec<String> {
     let schema = "SELECT type || ' ' || name || ' ' || COALESCE(sql, '') FROM sqlite_master
                   WHERE name <> 'voice_departures' ORDER BY type, name";
     let mut found = texts(pool, schema).await;
@@ -82,21 +92,23 @@ async fn contents(pool: &SqlitePool) -> Vec<String> {
     found
 }
 
-#[tokio::test]
-async fn migration_0070_adds_the_departures_to_a_copy_and_changes_nothing_else() {
-    let directory = scratch("migration-0070");
-    let (origin, copy) = (directory.join("origin.db"), directory.join("copy.db"));
-    let old = opened(&origin).await;
-    let up_to = |version: i64| Migrator {
+pub(super) fn up_to(version: i64) -> Migrator {
+    Migrator {
         migrations: Cow::Owned(
-            BEFORE
-                .iter()
+            ALL.iter()
                 .filter(|migration| migration.version <= version)
                 .cloned()
                 .collect(),
         ),
         ..Migrator::DEFAULT
-    };
+    }
+}
+
+#[tokio::test]
+async fn migration_0070_adds_the_departures_to_a_copy_and_changes_nothing_else() {
+    let directory = scratch("migration-0070");
+    let (origin, copy) = (directory.join("origin.db"), directory.join("copy.db"));
+    let old = opened(&origin).await;
     up_to(69).run(&old).await.expect("schema 0069");
     sqlx::raw_sql(ROWS_AT_0069)
         .execute(&old)
@@ -112,7 +124,8 @@ async fn migration_0070_adds_the_departures_to_a_copy_and_changes_nothing_else()
         .expect("migration 0070 on a copy at 0069");
     let pool = &migrated;
     assert_eq!(contents(pool).await, expected);
-    assert_eq!(voice_departures::all(pool).await.expect("departures"), []);
+    let departures = "SELECT CAST(user_id AS TEXT) FROM voice_departures";
+    assert!(texts(pool, departures).await.is_empty());
     assert_eq!(
         texts(
             pool,
@@ -132,39 +145,75 @@ async fn migration_0070_adds_the_departures_to_a_copy_and_changes_nothing_else()
 }
 
 #[tokio::test]
-async fn a_departure_is_one_row_per_account_and_goes_with_it() {
+async fn a_kept_place_is_one_row_per_account_and_goes_with_what_it_names() {
     let db = Db::connect("sqlite::memory:").await.expect("database");
     let pool = &db.pool;
     sqlx::raw_sql(ROWS_AT_0069)
         .execute(pool)
         .await
         .expect("rows");
-    let stored = async || voice_departures::all(pool).await.expect("departures");
-    let changes = [
-        (ALICE, Some(NOW)),
-        (BOB, Some(NOW + 1)),
-        (NOBODY, Some(NOW)),
-    ];
-    voice_departures::store(pool, &changes)
+    sqlx::raw_sql(MORE_PLACES)
+        .execute(pool)
         .await
-        .expect("an unknown account is left aside");
-    assert_eq!(stored().await, [(ALICE, NOW), (BOB, NOW + 1)]);
-    voice_departures::store(
+        .expect("rows");
+    let stored = async || voice_places::all(pool).await.expect("places");
+    let room = |channel_id| VoiceTarget::Guild {
+        guild_id: GuildId::from_u64(10),
+        channel_id: ChannelId::from_u64(channel_id),
+    };
+    let kept = |session: u64, target| KeptPlace {
+        session_id: SessionId::from_u64(session),
+        target,
+        answered: false,
+    };
+    let call = KeptPlace {
+        answered: true,
+        ..kept(6, VoiceTarget::Dm(ChannelId::from_u64(30)))
+    };
+    voice_places::store(
         pool,
-        &[(ALICE, Some(NOW + 60)), (BOB, None), (NOBODY, None)],
+        &[
+            (ALICE, Some(kept(5, room(21)))),
+            (BOB, Some(call)),
+            (NOBODY, Some(kept(5, room(21)))),
+        ],
     )
     .await
-    .expect("changes");
-    assert_eq!(stored().await, [(ALICE, NOW + 60)]);
-    voice_departures::store(pool, &[(BOB, Some(NOW))])
+    .expect("an unknown account is left aside");
+    assert_eq!(stored().await, [(ALICE, kept(5, room(21))), (BOB, call)]);
+    for refused in [
+        kept(6, room(21)),
+        kept(7, room(21)),
+        kept(5, room(99)),
+        kept(5, VoiceTarget::Dm(ChannelId::from_u64(99))),
+    ] {
+        voice_places::store(pool, &[(ALICE, Some(refused))])
+            .await
+            .expect("a place that names nothing valid");
+        assert_eq!(stored().await, [(BOB, call)], "{refused:?}");
+    }
+    let again = async || {
+        let alice = (ALICE, Some(kept(5, room(22))));
+        voice_places::store(pool, &[alice]).await.expect("a place");
+        assert_eq!(stored().await.len(), 2);
+    };
+    again().await;
+    voice_places::store(pool, &[(ALICE, None), (NOBODY, None)])
         .await
-        .expect("a departure");
+        .expect("an end");
+    assert_eq!(stored().await, [(BOB, call)]);
+    again().await;
+    sqlx::raw_sql("DELETE FROM channels WHERE id = 22")
+        .execute(pool)
+        .await
+        .expect("a deleted channel");
+    assert_eq!(stored().await, [(BOB, call)]);
     instance::delete_account(pool, BOB, "deleted:2", "Utilisateur supprimé", NOW)
         .await
         .expect("deletion");
-    assert_eq!(stored().await, [(ALICE, NOW + 60)]);
-    voice_departures::store(pool, &[(BOB, Some(NOW + 2))])
+    assert_eq!(stored().await, []);
+    voice_places::store(pool, &[(BOB, Some(call))])
         .await
         .expect("a deleted account is left aside");
-    assert_eq!(stored().await, [(ALICE, NOW + 60)]);
+    assert_eq!(stored().await, []);
 }

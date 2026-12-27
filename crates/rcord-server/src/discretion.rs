@@ -11,6 +11,7 @@ use rcord_proto::social::{
     RelationshipKind, DM_DELETE, DM_REACTION_ADD, DM_REACTION_REMOVE, DM_UPDATE, FRIEND_UPDATE,
     REACTION_ADD, REACTION_REMOVE,
 };
+use rcord_proto::soundboard::VOICE_SOUNDBOARD;
 use rcord_proto::summaries::FRIEND_ONLINE;
 use rcord_proto::voice_pro::{VOICE_INVITE_CREATE, VOICE_STREAM_REQUEST};
 use serde_json::Value;
@@ -59,7 +60,7 @@ fn conversations_named(event: &str, data: &Value) -> impl Iterator<Item = Channe
 fn actor_of(event: &str, data: &Value) -> Option<UserId> {
     match event {
         TYPING_START | REACTION_ADD | REACTION_REMOVE | DM_REACTION_ADD | DM_REACTION_REMOVE
-        | FRIEND_ONLINE => id_at(data, &["user_id"]),
+        | FRIEND_ONLINE | VOICE_SOUNDBOARD => id_at(data, &["user_id"]),
         VOICE_INVITE_CREATE | VOICE_STREAM_REQUEST => id_at(data, &["from", "id"]),
         FRIEND_UPDATE => {
             let requested =
@@ -287,6 +288,10 @@ mod tests {
             (DM_REACTION_ADD, json!({ "dm_id": OPEN, "user_id": BOB })),
             (DM_REACTION_REMOVE, json!({ "dm_id": OPEN, "user_id": BOB })),
             (FRIEND_ONLINE, json!({ "user_id": BOB })),
+            (
+                VOICE_SOUNDBOARD,
+                json!({ "channel_id": OPEN, "user_id": BOB }),
+            ),
             (VOICE_INVITE_CREATE, json!({ "from": { "id": BOB } })),
             (VOICE_STREAM_REQUEST, json!({ "from": { "id": BOB } })),
             (
@@ -301,6 +306,15 @@ mod tests {
                 TYPING_START,
                 json!({ "channel_id": OPEN, "user_id": CAROL }),
             ),
+            (
+                VOICE_SOUNDBOARD,
+                json!({ "channel_id": OPEN, "user_id": CAROL }),
+            ),
+            ("VOICE_STATE_UPDATE", json!({ "user_id": BOB })),
+            ("POLL_VOTE_UPDATE", json!({ "user_id": BOB })),
+            ("GUILD_EVENT_USER_ADD", json!({ "user_id": BOB })),
+            ("WHITEBOARD_OP", json!({ "user_id": BOB })),
+            ("WATCH_STATE_UPDATE", json!({ "user_id": BOB })),
             ("MESSAGE_CREATE", json!({ "message": { "author_id": BOB } })),
             (
                 FRIEND_UPDATE,

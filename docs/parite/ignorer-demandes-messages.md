@@ -17,6 +17,7 @@ Sources :
 | Profil, menu « … », « Ignorer » (ordinateur et mobile) | Menu « Plus d'options » du profil | identique |
 | Les nouveaux messages de la personne sont masqués, sans qu'elle le sache | Messages repliés en une ligne « Message masqué (utilisateur ignoré) », « Afficher » puis « Masquer » | identique |
 | Plus de notification de MP ni de serveur | Le serveur écarte push, mentions, non-lus et boîte de réception ; l'application ne sonne pas | identique |
+| Sons de la table (soundboard) de la personne ignorée (R2) | Muets pour vous seul ; rien ne l'indique à personne | adapté à rcord : la page de Discord ne le précise pas |
 | Profil et activité masqués | Activités, frappe, réactions et alertes de connexion retirées ; le profil reste ouvrable | adapté à rcord : le profil porte l'action qui défait l'effet |
 | La personne ignorée peut toujours écrire et n'est pas avertie | Même chose | identique |
 | On peut encore lui écrire, la mentionner et lui répondre | Même chose | identique |

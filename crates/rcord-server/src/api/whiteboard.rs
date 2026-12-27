@@ -124,6 +124,15 @@ pub(super) async fn reseat(
                 .join(place.channel_id, place.guild_id, user_id, place.seat);
             voice_round::look(state);
         }
+        Err(error) if error.is_failure() => {
+            if state
+                .activities
+                .spectating(WHITEBOARD_ACTIVITY, channel_id, user_id)
+            {
+                state.whiteboards.only_watches(channel_id, user_id);
+            }
+            voice_round::look(state);
+        }
         Err(_) => whiteboard::evict(state, channel_id, user_id),
     }
 }

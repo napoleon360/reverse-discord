@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { get } from "svelte/store";
 import { BIG, CHANNEL, CLOSED, PLAIN, SECRET, WAYS, fresh, hold, outcome, scene, written } from "./support/secretWays.ts";
 import type { Dm } from "./support/secretWays.ts";
 import { moduleOf } from "./support/modules.ts";
@@ -169,5 +170,57 @@ test("a file and its caption take the way of their conversation", async () => {
     await assert.rejects(deliver(dmPlace(PLAIN), witness(4_096), TEXT), /secrète/);
     assert.deepEqual(clear(), ["POST /uploads"]);
     assert.equal(wire.some((entry) => entry.method === "DELETE" && entry.path.startsWith("/uploads/")), true);
+  });
+});
+
+test("a conversation seen as secret stays so after a reload, whatever the server says of it", async () => {
+  await scene(async (parts) => {
+    const { app } = parts;
+    const stored = globalThis.localStorage;
+    const tab = "reloaded";
+    const load = <T>(path: string): Promise<T> => moduleOf<T>(path, tab);
+    const api = await load<typeof parts.api>("api");
+    const store = await load<typeof app.store>("store");
+    assert.equal(globalThis.localStorage, stored);
+    api.configure({ baseUrl: "https://rcord.test", token: "jeton" });
+    const reloaded: typeof parts = {
+      app: Object.assign(Object.create(app) as typeof app, { store, tab }),
+      api,
+      extra: await load("apiExtra"),
+      reminders: await load("reminders"),
+      share: await load("clips/share"),
+    };
+    const listed = (user: string): void =>
+      store.app.update((state) => ({
+        ...state,
+        user: { id: user, username: `compte${user}` },
+        instance: { max_file_bytes: 1e9 },
+        dms: [SECRET, PLAIN].map((id) => ({ ...app.channel, id, is_encrypted: undefined })),
+      }) as unknown as typeof state);
+    listed(app.userId);
+    assert.deepEqual(get(store.app).dms.map((dm) => [dm.id, dm.is_encrypted === true]), [[SECRET, true], [PLAIN, false]]);
+    for (const [name, send] of WAYS) {
+      fresh();
+      assert.match(await outcome(send(reloaded, SECRET)), /secrète/, name);
+      assert.deepEqual(written(), [], name);
+      assert.equal(await outcome(send(reloaded, PLAIN)), "sent", name);
+    }
+  });
+});
+
+test("what a device remembers of secret conversations belongs to one account, and goes with it", async () => {
+  await scene(async () => {
+    const memory = await import("../src/lib/secretMemory.ts");
+    memory.noteSecrets("1", ["10", "11"]);
+    memory.noteSecrets("1", ["11", "12"]);
+    memory.noteSecrets("2", ["20"]);
+    assert.deepEqual([memory.knownSecrets("1"), memory.knownSecrets("2")], [["10", "11", "12"], ["20"]]);
+    memory.forgetSecrets("1");
+    assert.deepEqual([memory.knownSecrets("1"), memory.knownSecrets("2")], [[], ["20"]]);
+    localStorage.setItem(memory.secretsKey("2"), '{"20":true}');
+    assert.deepEqual(memory.knownSecrets("2"), []);
+    memory.noteSecrets("2", Array.from({ length: memory.SECRETS_MAX + 5 }, (_, index) => String(1_000 + index)));
+    assert.equal(memory.knownSecrets("2").length, memory.SECRETS_MAX);
+    assert.equal(memory.knownSecrets("2").at(-1), String(1_000 + memory.SECRETS_MAX + 4));
   });
 });

@@ -3,6 +3,7 @@ import * as api from "./api";
 import type { Id } from "./api";
 import { gainOf } from "./audioPrefs";
 import { callSealed, sealRunning } from "./callSeal";
+import { EFFECT_LOST, EFFECT_REFUSED, cameraRefusal } from "./cameraStatus";
 import type { MediaCipher } from "./mediaCipher";
 import { STREAM, grants } from "./permissions";
 import type { RelaySession } from "./relay/session";
@@ -12,7 +13,10 @@ import type { ShareSurface } from "./shareAudio";
 import { ShareFailureRoute } from "./shareFailures";
 import { evictedForWatch } from "./stageGrid";
 import { STREAM_HOLD_MS, holdDecision } from "./streamHold";
+import { dismissToast, pushToast } from "./toasts";
+import { voiceAsking } from "./voiceDock";
 import { RETURN_HOLD_MS } from "./voiceReturn";
+import { claimVoice, releaseVoice } from "./voiceTabs";
 import type { PeerStatus, ShareProfile, TransportReport, VoiceConnection, VoiceSignal } from "./webrtc";
 import {
   activationOf,
@@ -24,6 +28,7 @@ import {
   comingBack,
   describe,
   endRejoin,
+  endVoice,
   enterVoice,
   explainWithNotice,
   followSeat,
@@ -34,6 +39,7 @@ import {
   loseSeat,
   movedAt,
   nativeShare,
+  noteEntry,
   playFx,
   previewStop,
   reenterVoice,
@@ -50,6 +56,7 @@ import {
   setScreenCapture,
   setSpeakingMonitor,
   streamKey,
+  suspendVoice,
   syncVoiceFlags,
   takeSignals,
   voiceConnection,
@@ -71,6 +78,8 @@ let accepted: Id | null = null;
 
 let voiceRecoveries = 0;
 
+let lastRecovery = 0;
+
 const streamHolds = new Map<string, { since: number; limit: number; timer: ReturnType<typeof setTimeout> }>();
 
 let cameraStart: Promise<boolean> | null = null;
@@ -79,7 +88,16 @@ const opening = new Set<MediaStream>();
 
 const QUALITY_POLL_MS = 2_000;
 
+const GATEWAY_CHECK_POLLS = 5;
+
+export const UNHEARD_POLLS = 23;
+
 const VOICE_RECOVERY_LIMIT = 3;
+
+const VOICE_RECOVERY_WINDOW_MS = 60_000;
+
+const SEAL_UNLOADED =
+  "Le chiffrement de l'appel n'a pas pu se charger : rien n'a été envoyé. Vérifiez votre connexion, puis rejoignez l'appel";
 
 const MOVED_JOIN_MS = 10_000;
 
@@ -106,15 +124,22 @@ export async function mayEnter(channelId: Id): Promise<boolean> {
   if (callSealed(get(app), channelId) || !remembered(channelId)) {
     return true;
   }
-  const { askUnsealed } = await import("./unsealedGate");
-  if (!(await askUnsealed(channelId))) {
-    return false;
+  voiceAsking.set(true);
+  try {
+    const { askUnsealed } = await import("./unsealedGate");
+    if (!(await askUnsealed(channelId))) {
+      return false;
+    }
+  } finally {
+    voiceAsking.set(false);
   }
   accepted = channelId;
   return true;
 }
 
 export function forgetSeal(): void {
+  releaseVoice();
+  noteCameraRefusal(null);
   sealedRoom = null;
   clearRoom = null;
   accepted = null;
@@ -223,14 +248,16 @@ function recoverVoice(epoch: number, failure: unknown, linked = true): void {
     voiceRecoveries = 0;
     return;
   }
-  voiceRecoveries += 1;
+  const now = Date.now();
+  voiceRecoveries = now - lastRecovery > VOICE_RECOVERY_WINDOW_MS ? 1 : voiceRecoveries + 1;
+  lastRecovery = now;
   if (voiceRecoveries > VOICE_RECOVERY_LIMIT) {
     voiceRecoveries = 0;
     resetVoice();
     app.update((state) => ({
       ...state,
       voice: idleVoice(),
-      error: state.voice.encrypted === true ? describe(failure) : `Relais vocal indisponible : ${describe(failure)}`,
+      error: state.voice.encrypted === true ? (failure instanceof TypeError ? SEAL_UNLOADED : describe(failure)) : `Relais vocal indisponible : ${describe(failure)}`,
     }));
     void api.leaveVoice().catch(() => undefined);
     return;
@@ -240,11 +267,26 @@ function recoverVoice(epoch: number, failure: unknown, linked = true): void {
 
 function startQualityPolling(epoch: number): void {
   stopQualityPolling();
+  let polls = 0;
+  let unheard = 0;
   qualityTimer = setInterval(() => {
     const connection = voiceConnection;
     const media = rtc;
     if (connection === null || media === null || epoch !== voiceEpoch) {
       return;
+    }
+    const { link, peers } = get(app).voice;
+    const linked = link === "connected" || Object.values(peers).includes("connected");
+    polls += 1;
+    unheard = linked ? 0 : unheard + 1;
+    if (unheard > UNHEARD_POLLS) {
+      suspendVoice();
+      return;
+    }
+    if (!linked && polls % GATEWAY_CHECK_POLLS === 0) {
+      void gateway?.ping().then((delay) => {
+        unheard = delay === null ? unheard : 0;
+      });
     }
     void media
       .readQuality(connection)
@@ -304,6 +346,13 @@ export async function openSeat(boarding: Boarding): Promise<void> {
     noteEntered(seated, server.channel_id);
   } else if (seated !== undefined && accepted !== null) {
     forgetRoom(seated, accepted);
+  }
+  if (seated !== undefined) {
+    claimVoice(seated, () => {
+      if (voiceTarget !== null) {
+        endVoice("tab");
+      }
+    });
   }
   accepted = null;
   sealedRoom = server.encrypted ? server.channel_id : null;
@@ -385,7 +434,7 @@ export async function openSeat(boarding: Boarding): Promise<void> {
   } catch (failure) {
     cipher?.close();
     if (epoch !== voiceEpoch) {
-      throw failure;
+      return;
     }
     endRejoin();
     if (server.mode === "sfu") {
@@ -551,13 +600,16 @@ export async function joinDmCall(dmId: Id, video: boolean): Promise<boolean> {
       if (direct && failure instanceof api.ApiError && failure.status === 403) {
         explainWithNotice("call", dmId, failure);
       } else if (!sessionExpired(failure)) {
-        app.update((state) => ({ ...state, error: describe(failure) }));
+        const error = describe(failure);
+        noteEntry(error);
+        app.update((state) => ({ ...state, error }));
       }
       return false;
     }
     if (!joined) {
       return false;
     }
+    noteEntry(null);
   }
   if (video) {
     return startCamera();
@@ -748,7 +800,7 @@ async function publishCapture(media: RtcModule, source: api.VideoSource, stream:
 
 export async function beginBroadcast(
   source: api.VideoSource,
-  capture: (media: RtcModule) => Promise<MediaStream>,
+  capture: (media: RtcModule) => Promise<MediaStream | null>,
   profile: ShareProfile,
   adopt: (stream: MediaStream) => void,
 ): Promise<boolean> {
@@ -762,7 +814,11 @@ export async function beginBroadcast(
   let stream: MediaStream;
   shareFailureKind = null;
   try {
-    stream = await capture(media);
+    const captured = await capture(media);
+    if (captured === null) {
+      return false;
+    }
+    stream = captured;
   } catch (failure) {
     shareFailureKind = failure instanceof Error && "kind" in failure && typeof failure.kind === "string" ? failure.kind : null;
     noteBroadcastError(shareFailure(failure));
@@ -838,15 +894,48 @@ export function remembersShareChoice(options: ScreenShareOptions): boolean {
 
 let shareFailureKind: string | null = null;
 
-async function decorateCamera(raw: MediaStream): Promise<MediaStream> {
+const REFUSAL_TOAST_MS = 60_000;
+
+let refusalToast: number | null = null;
+
+function noteCameraRefusal(text: string | null): void {
+  cameraRefusal.set(text);
+  if (refusalToast !== null) {
+    dismissToast(refusalToast);
+  }
+  refusalToast =
+    text === null
+      ? null
+      : pushToast(
+          {
+            title: "Caméra coupée",
+            body: text,
+            tone: "warning",
+            action: { label: "Réessayer", testid: "camera-refusal-retry", run: () => void startCamera() },
+            other: { label: "Activer sans arrière-plan", testid: "camera-refusal-bare", run: () => void startCamera(true) },
+          },
+          REFUSAL_TOAST_MS,
+        );
+}
+
+async function decorateCamera(media: RtcModule, raw: MediaStream, bare: boolean): Promise<MediaStream | null> {
   const { audio } = get(app);
-  if (audio.cameraEffect === "none") {
+  if (bare || audio.cameraEffect === "none") {
     return raw;
   }
+  let shown: MediaStream | null = null;
+  const lost = (): void => {
+    noteCameraRefusal(EFFECT_LOST);
+    shown?.getVideoTracks()[0]?.dispatchEvent(new Event("ended"));
+    media.stopStream(shown);
+  };
   try {
-    return await (await import("./cameraEffects")).decorate(raw, audio);
+    shown = await (await import("./cameraEffects")).decorate(raw, audio, lost);
+    return shown;
   } catch {
-    return raw;
+    media.stopStream(raw);
+    noteCameraRefusal(EFFECT_REFUSED);
+    return null;
   }
 }
 
@@ -878,20 +967,34 @@ export async function endScreenShare(notify: boolean): Promise<void> {
   }
 }
 
-export async function startCamera(): Promise<boolean> {
+export async function startCamera(bare = false): Promise<boolean> {
   if (get(app).cameraOn) {
     return true;
   }
   const cameraId = get(app).audio.cameraId;
+  noteCameraRefusal(null);
   cameraStart ??= beginBroadcast(
     "camera",
-    (media) => media.captureCamera(cameraId).then(decorateCamera),
+    (media) => media.captureCamera(cameraId).then((raw) => decorateCamera(media, raw, bare)),
     "720p30",
     adoptCamera,
   ).finally(() => {
     cameraStart = null;
   });
   return cameraStart;
+}
+
+export async function restartCamera(): Promise<boolean> {
+  await cameraStart;
+  if (!get(app).cameraOn) {
+    return true;
+  }
+  await endCamera(false);
+  const started = await startCamera();
+  if (!started) {
+    await api.setVoiceStream({ self_video: false }).catch(() => undefined);
+  }
+  return started;
 }
 
 function adoptCamera(stream: MediaStream): void {

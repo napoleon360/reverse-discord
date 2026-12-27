@@ -785,10 +785,12 @@
       type="button"
       class="icon-button header-button"
       class:pending={joining}
-      title={`${activeCall === null ? "Appeler (voix)" : "Rejoindre l'appel"} · ${sealed ? "chiffré (expérimental)" : "non chiffré"}`}
-      aria-label={activeCall === null ? `Appeler ${title}` : `Rejoindre l'appel avec ${title}`}
+      title={paused
+        ? "Appel suspendu : vous reviendrez automatiquement"
+        : `${activeCall === null ? "Appeler (voix)" : "Rejoindre l'appel"} · ${sealed ? "chiffré (expérimental)" : "non chiffré"}`}
+      aria-label={paused ? "Appel suspendu" : activeCall === null ? `Appeler ${title}` : `Rejoindre l'appel avec ${title}`}
       data-testid="dm-call"
-      disabled={callBusy}
+      disabled={callBusy || paused}
       onclick={() => void joinCall(channel.id, false)}
     >
       <Icon name="phone" size={18} />
@@ -1066,6 +1068,7 @@
       ontyping={notifyDmTyping}
       onedit={secret ? undefined : () => editLastMessage("dm")}
       draftKey={secret ? "" : undefined}
+      discreet={secret}
       dropTarget={!official}
       dropPlace={title}
       onsticker={secret || official

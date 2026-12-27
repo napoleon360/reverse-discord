@@ -3,9 +3,9 @@
   import { EFFECT_GROUPS } from "../lib/cameraBackdrops";
   import { EFFECT_LABELS } from "../lib/cameraMask";
   import { setAudioPrefs } from "../lib/lateActions";
-  import { setVoiceStream } from "../lib/api";
   import { app } from "../lib/store";
-  import { endCamera, startCamera } from "../lib/voiceSession";
+  import { cameraRefusal } from "../lib/cameraStatus";
+  import { restartCamera, startCamera } from "../lib/voiceSession";
   import CameraStatusLine from "./CameraStatusLine.svelte";
 
   type Props = { onvoicesettings?: () => void };
@@ -23,15 +23,8 @@
     }
     failed = false;
     setAudioPrefs({ cameraEffect: effect });
-    if (!$app.cameraOn) {
-      return;
-    }
     applying = true;
-    await endCamera(false);
-    failed = !(await startCamera());
-    if (failed) {
-      await setVoiceStream({ self_video: false }).catch(() => undefined);
-    }
+    failed = !(await restartCamera());
     applying = false;
   }
 </script>
@@ -57,10 +50,21 @@
 
 {#if applying}
   <p class="hint" role="status">Application de l'arrière-plan…</p>
-{:else if failed}
+{:else if failed && $cameraRefusal === null}
   <p class="ui-alert danger" role="alert" data-testid="camera-menu-error">
     La caméra n'a pas pu redémarrer avec cet arrière-plan : réactivez-la depuis le bouton Caméra.
   </p>
+{/if}
+{#if $cameraRefusal !== null && !applying}
+  <p class="ui-alert danger" role="alert" data-testid="camera-menu-refusal">{$cameraRefusal}</p>
+  <div class="ui-actions">
+    <button type="button" class="button-primary ui-compact" data-testid="camera-menu-retry" onclick={() => void startCamera()}>
+      Réessayer
+    </button>
+    <button type="button" class="button-secondary ui-compact" data-testid="camera-menu-bare" onclick={() => void startCamera(true)}>
+      Activer sans arrière-plan
+    </button>
+  </div>
 {/if}
 {#if $app.cameraOn && chosen !== "none"}
   <CameraStatusLine testid="camera-menu-status" />

@@ -23,6 +23,7 @@ const COLUMNS: &str =
 pub enum InsertOutcome {
     Created(Reminder),
     Full,
+    NoteOnASecret,
 }
 
 fn snowflake(value: Option<i64>) -> Option<Snowflake> {
@@ -64,6 +65,18 @@ pub async fn insert(
     if active >= REMINDERS_ACTIVE_MAX as i64 {
         tx.rollback().await?;
         return Ok(InsertOutcome::Full);
+    }
+    if reminder.note.is_some() {
+        let secret = sqlx::query_as::<_, (i64,)>(
+            "SELECT 1 FROM dm_channels WHERE id = ? AND is_encrypted = 1",
+        )
+        .bind(raw(reminder.dm_id))
+        .fetch_optional(&mut *tx)
+        .await?;
+        if secret.is_some() {
+            tx.rollback().await?;
+            return Ok(InsertOutcome::NoteOnASecret);
+        }
     }
     sqlx::query(
         "INSERT INTO message_reminders

@@ -33,6 +33,7 @@ const CONTROL_QUEUE: usize = 32;
 const CONTROL_LIMIT: u32 = 40;
 const CONTROL_WINDOW: Duration = Duration::from_secs(10);
 const AUDIO_PACKETS_PER_SECOND: u32 = 100;
+const PICTURES_PER_SECOND: u32 = 300;
 const AUDIO_BURST_US: f64 = 2_000_000.0;
 const AUDIO_REFILL_PER_SECOND: f64 = 1.25;
 const SEALED_PACKET_US: u32 = 20_000;
@@ -816,9 +817,13 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
         refuse(&mut socket, "not in a voice channel").await;
         return;
     };
+    let relay_session = greeting.session;
+    if current.session.is_some() && !current.held_by(relay_session) {
+        refuse(&mut socket, "another device holds this voice seat").await;
+        return;
+    }
     let sealed = current.encrypted;
     let channel_id = current.channel_id;
-    let relay_session = greeting.session;
     let (outbound, mut queue) = mpsc::channel(OUTBOUND_QUEUE);
     let (control_queue, mut controls) = mpsc::channel(CONTROL_QUEUE);
     let connection = state.relay.join(
@@ -875,6 +880,7 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
     let started = Instant::now();
     let mut voice_budget = AudioBudget::new(started);
     let mut screen_budget = AudioBudget::new(started);
+    let mut pictures = super::admission::FrameBucket::new(PICTURES_PER_SECOND, BUDGET_WINDOW);
     let mut control_budget = super::admission::FrameBucket::new(CONTROL_LIMIT, CONTROL_WINDOW);
     loop {
         tokio::select! {
@@ -921,7 +927,8 @@ async fn handle(mut socket: WebSocket, state: AppState, ticket: super::admission
                             RelayKind::Audio => voice_budget.admit(span, Instant::now()),
                             RelayKind::ScreenAudio => screen_budget.admit(span, Instant::now()),
                             RelayKind::Screen | RelayKind::Camera => {
-                                !sealed || is_sealed_frame(frame.payload)
+                                pictures.take(Instant::now())
+                                    && (!sealed || is_sealed_frame(frame.payload))
                             }
                         };
                         if audible {

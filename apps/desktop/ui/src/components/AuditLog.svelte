@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { AuditActionType, AuditLogEntry, Id } from "../lib/api";
+  import { describeChanges } from "../lib/auditChanges";
   import { displayName, formatDate } from "../lib/format";
   import { app } from "../lib/store";
   import { auditActors, auditUser, loadAuditLog, loadOlderAudit } from "../lib/moderation";
@@ -59,8 +60,6 @@
     onboarding_update: "Accueil du serveur modifié",
   };
   const AUDIT_ACTION_TYPES = Object.keys(ACTION_LABELS) as AuditActionType[];
-  const CHANGE_LIMIT = 8;
-  const VALUE_LIMIT = 60;
 
   const audit = $derived($app.audit);
   const actors = $derived(auditActors($app));
@@ -105,41 +104,6 @@
       return `@${role.name}`;
     }
     return targetId === entry.guild_id ? "le serveur" : targetId;
-  }
-
-  function shorten(raw: string): string {
-    return raw.length > VALUE_LIMIT ? `${raw.slice(0, VALUE_LIMIT - 1)}…` : raw;
-  }
-
-  function show(key: string, value: unknown): string {
-    if (value === null || value === undefined) {
-      return "aucun";
-    }
-    if (typeof value === "number" && /(_until|_at)$/.test(key)) {
-      return formatDate(value);
-    }
-    if (typeof value === "string") {
-      return shorten(value);
-    }
-    if (typeof value === "boolean") {
-      return value ? "oui" : "non";
-    }
-    return shorten(JSON.stringify(value));
-  }
-
-  function describeChanges(changes: unknown): string[] {
-    if (typeof changes !== "object" || changes === null || Array.isArray(changes)) {
-      return [];
-    }
-    return Object.entries(changes as Record<string, unknown>)
-      .slice(0, CHANGE_LIMIT)
-      .map(([key, value]) => {
-        if (typeof value === "object" && value !== null && ("old" in value || "new" in value)) {
-          const pair = value as { old?: unknown; new?: unknown };
-          return `${key} : ${show(key, pair.old)} → ${show(key, pair.new)}`;
-        }
-        return `${key} : ${show(key, value)}`;
-      });
   }
 </script>
 

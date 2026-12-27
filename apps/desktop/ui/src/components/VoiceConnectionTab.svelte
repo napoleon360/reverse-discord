@@ -124,7 +124,7 @@
     </svg>
     <ul class="y-axis" aria-hidden="true" data-testid="voice-ping-scale">
       {#each chart.yTicks as tick, index (index)}
-        <li style:top={`${tick.position}px`}>{tick.label}</li>
+        <li class:under={index === 0} style:top={`${tick.position}px`}>{tick.label}</li>
       {/each}
     </ul>
     {#if chart.points.length === 0}
@@ -366,6 +366,9 @@
     font-variant-numeric: tabular-nums;
     line-height: 1;
     transform: translateY(-110%);
+  }
+  .y-axis li.under {
+    transform: translateY(10%);
   }
   .x-axis {
     display: flex;

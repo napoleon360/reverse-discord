@@ -1031,6 +1031,29 @@ pub async fn conversation_ids(pool: &SqlitePool, user_id: UserId) -> sqlx::Resul
         .collect())
 }
 
+pub async fn direct_ids(
+    pool: &SqlitePool,
+    user_id: UserId,
+    other_id: UserId,
+) -> sqlx::Result<Vec<ChannelId>> {
+    let rows = sqlx::query_as::<_, (i64,)>(
+        "SELECT d.id
+         FROM dm_recipients a
+         JOIN dm_recipients b ON b.dm_id = a.dm_id AND b.user_id = ?
+         JOIN dm_channels d ON d.id = a.dm_id AND d.is_group = 0
+         WHERE a.user_id = ?
+         ORDER BY d.id",
+    )
+    .bind(other_id.as_u64() as i64)
+    .bind(user_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id,)| ChannelId::from_u64(id as u64))
+        .collect())
+}
+
 pub async fn partner_ids(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<UserId>> {
     let rows = sqlx::query_as::<_, (i64,)>(
         "SELECT DISTINCT r.user_id FROM dm_recipients r

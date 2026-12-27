@@ -10,6 +10,7 @@ use axum::routing::{delete, get};
 use axum::{Json, Router};
 use rcord_db::repos::reminders::{self, InsertOutcome};
 use rcord_db::repos::{dms, messages, roles};
+use rcord_proto::error::{ProtoError, REMINDER_NOTE_ON_A_SECRET, REMINDER_NOTE_ON_A_SECRET_CODE};
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, UserId};
 use rcord_proto::reminder::{
     reminder_excerpt, reminder_note, reminder_time_issue, CreateReminderRequest, Reminder,
@@ -126,6 +127,10 @@ pub async fn create(
     match reminders::insert(&state.db.pool, user.id, &draft).await? {
         InsertOutcome::Full => Err(AppError::BadRequest(format!(
             "no more than {REMINDERS_ACTIVE_MAX} reminders can be pending"
+        ))),
+        InsertOutcome::NoteOnASecret => Err(AppError::Proto(ProtoError::new(
+            REMINDER_NOTE_ON_A_SECRET_CODE,
+            REMINDER_NOTE_ON_A_SECRET,
         ))),
         InsertOutcome::Created(stored) => {
             let reminder = Reminder {

@@ -670,9 +670,13 @@ marketRegistry.subscribe((registry) => {
   const known = refusals;
   refusals = new Set(refusedThemes(registry));
   if (themeCss !== "" && known !== null && [...refusals].some((entry) => !known.has(entry))) {
+    const without = read(THEME_MODS_KEY) === NO_THEME_MOD;
+    if (!without) {
+      applyCompiledCss("");
+    }
     void import("./themeStudio")
-      .then((studio) => studio.dropRevoked())
-      .catch(() => read(THEME_MODS_KEY) === NO_THEME_MOD || applyCompiledCss(""));
+      .then((studio) => studio.dropRevoked(!without))
+      .catch(() => undefined);
   }
 });
 

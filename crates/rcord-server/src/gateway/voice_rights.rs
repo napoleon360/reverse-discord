@@ -13,7 +13,7 @@ use rcord_common::time::unix_now_ms;
 use rcord_proto::bot_voice::{BOT_VOICE_CROWDED, BOT_VOICE_CROWDED_CODE};
 use rcord_proto::error::{
     VOICE_ENCRYPTED_FULL, VOICE_ENCRYPTED_FULL_CODE, VOICE_ENCRYPTION_REQUIRED,
-    VOICE_ENCRYPTION_REQUIRED_CODE,
+    VOICE_ENCRYPTION_REQUIRED_CODE, VOICE_MEMBER_AWAY, VOICE_MEMBER_AWAY_CODE,
 };
 use rcord_proto::ids::{ChannelId, SessionId, UserId, RCORD_EPOCH_MS};
 use rcord_proto::stage::StageRole;
@@ -172,6 +172,10 @@ impl RightsDesk {
 
 pub fn bots_crowded() -> AppError {
     AppError::Proto(ProtoError::new(BOT_VOICE_CROWDED_CODE, BOT_VOICE_CROWDED))
+}
+
+pub fn member_away() -> AppError {
+    AppError::Proto(ProtoError::new(VOICE_MEMBER_AWAY_CODE, VOICE_MEMBER_AWAY))
 }
 
 fn barred(bar: Bar) -> AppError {
@@ -508,7 +512,7 @@ pub async fn relocate(
         };
         match state.voice.settle_move(pledge.claim, began, &rights) {
             Relocated::Moved(moved) => return Ok(*moved),
-            Relocated::Gone => return Err(Refusal::Left.error()),
+            Relocated::Gone => return Err(member_away()),
             Relocated::Barred(bar) => return Err(barred(bar)),
             Relocated::Stale => {}
         }

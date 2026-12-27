@@ -153,6 +153,7 @@ import {
   sameSettings,
 } from "./preferences";
 import type { NotifyContext, NotifyDecision } from "./preferences";
+import { keptSecret, knownSecrets, noteSecrets } from "./secretMemory";
 import { askSudo } from "./sudoGate";
 import type { PushToTalk } from "./pushToTalk";
 import {
@@ -632,6 +633,9 @@ export const CODE_FAILURES: Readonly<Record<number, string>> = {
   40161: "Acceptez d'abord cette demande de message, ou répondez-y",
   40162: "Cet appel est chiffré, et cet appareil ne sait pas chiffrer le son et l'image : mettez votre navigateur ou l'application à jour",
   40163: "Cet appel est chiffré : 64 personnes au plus peuvent y participer, et il est complet",
+  40164: "Un rappel posé dans une conversation secrète ne peut pas porter de note : votre serveur pourrait la lire",
+  40165: "Cette personne est absente du vocal pour l'instant : vous pourrez la déplacer à son retour",
+  40166: "Votre entrée dans le vocal a été interrompue : choisissez de nouveau ce salon",
   40056: "Nom réservé à rcord : choisissez-en un autre",
   40057: "Le Panneau Admin exige la double authentification",
   40058: "Confirmation par mot de passe ou code requise",
@@ -1126,15 +1130,30 @@ function syncSoundLoops(state: AppState): void {
 }
 
 const secretPlaces = new Set<Id>();
+let secretsOwner: Id | null = null;
 let listedDms: DmChannel[] = [];
-app.subscribe(({ dms }) => {
-  if (dms !== listedDms) {
-    listedDms = dms;
-    for (const dm of dms) {
-      if (dm.is_encrypted) {
-        secretPlaces.add(dm.id);
-      }
+app.subscribe(({ user, dms }) => {
+  const owner = user?.id ?? null;
+  if (dms === listedDms && owner === secretsOwner) {
+    return;
+  }
+  const arrived = owner !== null && owner !== secretsOwner;
+  if (arrived) {
+    for (const id of knownSecrets(owner)) {
+      secretPlaces.add(id);
     }
+  }
+  secretsOwner = owner;
+  listedDms = keptSecret(dms, secretPlaces);
+  const secrets = listedDms.filter((dm) => dm.is_encrypted === true && (arrived || !secretPlaces.has(dm.id))).map((dm) => dm.id);
+  for (const id of secrets) {
+    secretPlaces.add(id);
+  }
+  if (owner !== null && secrets.length > 0) {
+    noteSecrets(owner, secrets);
+  }
+  if (listedDms !== dms) {
+    app.update((state) => (state.dms === dms ? { ...state, dms: listedDms } : state));
   }
 });
 app.subscribe(syncSoundLoops);
@@ -3536,7 +3555,7 @@ function applyVoiceState(payload: Record<string, unknown>): void {
     }
   }
   if (userId === user?.id && get(app).voice.suspended === true) {
-    if (presence !== null && !comingBack) {
+    if (presence !== null && !comingBack && previous?.channelId !== presence.channelId) {
       endVoice("elsewhere");
     }
     return;
@@ -3833,14 +3852,14 @@ function tellVoice(notice: VoiceNotice, lost: string[] = [], detail = ""): void 
     .catch(() => app.update((state) => ({ ...state, error: detail || "Votre place dans le vocal a changé" })));
 }
 
-function endVoice(notice: VoiceNotice, lost: string[] = [], detail = ""): void {
+export function endVoice(notice: VoiceNotice, lost: string[] = [], detail = ""): void {
   resetVoice();
   app.update((state) => ({ ...state, voice: idleVoice() }));
   playFx("voice.disconnected");
   tellVoice(notice, lost, detail);
 }
 
-function suspendVoice(): void {
+export function suspendVoice(): void {
   const target = voiceTarget;
   if (target === null) {
     return;
@@ -3930,8 +3949,8 @@ function applyVoiceRights(payload: Record<string, unknown>): void {
 
 export async function enterVoice(guildId: Id | null, channelId: Id, flags: VoiceFlags): Promise<false | void> {
   const restoring = flags.restoring === true;
+  const before = voiceEpoch;
   if (!restoring) {
-    const before = voiceEpoch;
     const gate = await loadVoiceKit();
     if (before !== voiceEpoch) {
       return;
@@ -3966,11 +3985,15 @@ export async function enterVoice(guildId: Id | null, channelId: Id, flags: Voice
     sealed = kit.sealExpected(channelId, restoring);
     server = await api.joinVoice(guildId, channelId, restoring, kit.canSealMedia());
   } catch (failure) {
-    if (epoch === voiceEpoch) {
-      seatTrail = null;
-      voiceTarget = previousTarget;
-      pendingSignals = previousSignals;
-      rejoining = false;
+    if (epoch !== voiceEpoch) {
+      return;
+    }
+    seatTrail = null;
+    voiceTarget = previousTarget;
+    pendingSignals = previousSignals;
+    rejoining = false;
+    if (!restoring && voiceConnection !== null) {
+      voiceEpoch = before;
     }
     throw failure;
   }
@@ -7186,12 +7209,28 @@ function playEntranceCue(payload: Record<string, unknown>, userId: Id): void {
 
 export type SoundChoice = { builtin: string } | { sound: api.GuildSound };
 
+let entryError: string | null = null;
+
+export function noteEntry(error: string | null): void {
+  const stale = entryError;
+  entryError = error;
+  if (error === null && stale !== null) {
+    app.update((state) => (state.error === stale ? { ...state, error: null } : state));
+  }
+}
+
+async function runEntry<T>(task: () => Promise<T>): Promise<T | undefined> {
+  const outcome = await run(task);
+  noteEntry(outcome === undefined ? get(app).error : null);
+  return outcome;
+}
+
 export async function connectVoice(): Promise<boolean | null> {
   const { activeGuildId, voiceChannelId } = get(app);
   if (activeGuildId === null || voiceChannelId === null) {
     return false;
   }
-  const outcome = await run(async () => {
+  const outcome = await runEntry(async () => {
     const entered = await enterVoice(activeGuildId, voiceChannelId, { muted: false, deafened: false });
     return entered === false ? null : get(app).voice.connected;
   });

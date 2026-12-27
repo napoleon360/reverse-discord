@@ -3,7 +3,7 @@ import { ApiError, isId } from "../api";
 import { pushToast } from "../toasts";
 import { fetchRevocations, syncMods } from "./marketplace";
 import type { MarketClass, RevokedMod, SyncReply } from "./marketplace";
-import { block, blockedFor, marketRegistry, passRevocations, rememberRevoked, revocationCursor, storeSync, validSha } from "./marketRegistry";
+import { block, blockKey, blockedFor, marketRegistry, passRevocations, rememberRevoked, revocationCursor, storeSync, validSha } from "./marketRegistry";
 import { MARKET_VIEW_KEY, revocationMatches, revocationReason, withoutOpen } from "./marketText";
 import type { LocalItem } from "./marketText";
 
@@ -79,6 +79,22 @@ export function closeStoredView(ids: readonly string[]): void {
   }
 }
 
+const unannounced = new Set<string>();
+
+function blockInstalled(revocations: readonly RevokedMod[]): void {
+  for (const revoked of revocations) {
+    for (const entry of Object.values(get(marketRegistry).installed)) {
+      if (entry.modId !== revoked.id || entry.kind !== revoked.class) {
+        continue;
+      }
+      if ((blockedFor(get(marketRegistry), entry.kind, entry.localId)?.modId ?? "") === "") {
+        unannounced.add(blockKey(entry.kind, entry.localId));
+        block(entry.kind, entry.localId, { modId: revoked.id, name: revoked.name, reason: revoked.reason, revokedAt: revoked.revoked_at });
+      }
+    }
+  }
+}
+
 async function enforceKind(kind: MarketClass, revocations: readonly RevokedMod[]): Promise<number> {
   const installed = Object.values(get(marketRegistry).installed);
   const items = await localItems(kind);
@@ -86,7 +102,7 @@ async function enforceKind(kind: MarketClass, revocations: readonly RevokedMod[]
   let disabled = 0;
   for (const revoked of revocations) {
     for (const item of items.filter((candidate) => revocationMatches(candidate, revoked, installed))) {
-      const known = (blockedFor(get(marketRegistry), item.kind, item.localId)?.modId ?? "") !== "";
+      const known = !unannounced.delete(blockKey(item.kind, item.localId)) && (blockedFor(get(marketRegistry), item.kind, item.localId)?.modId ?? "") !== "";
       block(item.kind, item.localId, { modId: revoked.id, name: revoked.name, reason: revoked.reason, revokedAt: revoked.revoked_at });
       if (item.active || !known) {
         held.push({ item, reason: revoked.reason });
@@ -122,6 +138,7 @@ export async function enforce(revocations: readonly RevokedMod[]): Promise<numbe
   }
   closeStoredView(revocations.map((revoked) => revoked.id));
   rememberRevoked(revocations.flatMap((revoked) => revoked.sha256));
+  blockInstalled(revocations);
   let disabled = 0;
   const failures: unknown[] = [];
   for (const kind of new Set(revocations.map((revoked) => revoked.class))) {

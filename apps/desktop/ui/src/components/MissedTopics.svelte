@@ -44,6 +44,7 @@
 
   const stop = onDispatch((event, payload) => {
     if (event === "CHANNEL_SUMMARIES_UPDATE" && payload.channel_id === channelId) {
+      topics = [];
       void load();
     }
   });

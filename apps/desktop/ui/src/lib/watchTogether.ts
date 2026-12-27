@@ -27,6 +27,7 @@ export const watchClock = new ServerClock();
 
 let followed: Id | null = null;
 let wasConnected = false;
+let ended = false;
 
 function voiceChannel(): Id | null {
   return followed;
@@ -34,6 +35,7 @@ function voiceChannel(): Id | null {
 
 function forget(): void {
   followed = null;
+  ended = true;
   watchEvent.set(null);
   watchPanelOpen.set(false);
 }
@@ -108,6 +110,10 @@ app.subscribe((state) => {
   const rejoined = connected && !wasConnected;
   wasConnected = connected;
   if (!connected) {
+    ended = false;
+    return;
+  }
+  if (ended) {
     return;
   }
   if (voice.channelId !== followed) {
@@ -128,7 +134,10 @@ onDispatch((event, payload) => {
     }
     accept(parsed);
   } else if (event === "READY" || event === "RESUMED") {
-    void refreshWatch();
+    const { voice } = get(app);
+    if (voice.connected && voice.suspended !== true && !ended) {
+      void refreshWatch();
+    }
   } else if (event === "VOICE_STATE_UPDATE" && payload.user_id === get(app).user?.id && payload.channel_id == null) {
     forget();
   }

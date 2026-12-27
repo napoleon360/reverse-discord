@@ -19,7 +19,7 @@ use openmls_traits::OpenMlsProvider as _;
 use crate::accusations::Accusations;
 use crate::{
     covers, key_package, message, parent_parts, protocol, serialize, server_credential, user_of,
-    Fault, CIPHERSUITE, COMMIT_TIMEOUT, FOUNDING_RETRY, GROUP_MEMBERS_MAX,
+    Fault, CIPHERSUITE, COMMIT_SLOW, COMMIT_TIMEOUT, FOUNDING_RETRY, GROUP_MEMBERS_MAX,
     KEY_PACKAGE_CLOCK_MARGIN, KEY_PACKAGE_MAX_VALIDITY, KEY_PACKAGE_MIN_REMAINING,
     LEAF_NODE_MAX_BYTES, REPORT_HISTORY, REPORT_WINDOW,
 };
@@ -559,6 +559,9 @@ impl Room {
         active.provider = provider;
         active.group = group;
         active.author = user;
+        let designated_at = batch.deadline.checked_sub(COMMIT_TIMEOUT).unwrap_or(now);
+        let slow = batch.committer.0 == user
+            && now.saturating_duration_since(designated_at) >= COMMIT_SLOW;
         self.failed.clear();
         self.refused
             .retain(|other, missed| missed.is_some() && *other != user);
@@ -613,6 +616,9 @@ impl Room {
         });
         while self.delivered.len() > REPORT_HISTORY {
             self.delivered.pop_front();
+        }
+        if slow {
+            self.set_back(user);
         }
         out.extend(self.refresh(ds, now));
         out

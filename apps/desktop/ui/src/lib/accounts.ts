@@ -14,6 +14,7 @@ import {
 } from "./accountVault";
 import type { SavedAccount } from "./accountVault";
 import { forgetRooms } from "./sealMemory";
+import { forgetSecrets } from "./secretMemory";
 import { app } from "./store";
 import { enterSession, leaveSession } from "./accountActions";
 
@@ -161,6 +162,7 @@ export async function addAccount(): Promise<string | null> {
 export async function forget(target: SavedAccount): Promise<void> {
   save(removeAccount(load(), target.server, target.id));
   forgetRooms(target.id);
+  forgetSecrets(target.id);
   if (target.server !== server()) {
     return;
   }

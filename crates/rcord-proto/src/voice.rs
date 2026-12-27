@@ -674,6 +674,14 @@ impl VoiceStreamRequest {
             && self.allow_stream_clips.is_none()
     }
 
+    pub fn only_withdraws_consents(&self) -> bool {
+        !self.changes_video()
+            && self.whisper_targets.is_none()
+            && self.priority_speaking.is_none()
+            && self.allow_voice_replay != Some(true)
+            && self.allow_stream_clips != Some(true)
+    }
+
     pub fn enables_video(&self) -> bool {
         self.self_stream == Some(true) || self.self_video == Some(true)
     }

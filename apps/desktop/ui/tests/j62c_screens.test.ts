@@ -47,7 +47,9 @@ test("the list shows every presence of the group, flags the ones the channel doe
     doubled: ["2"],
     outside: ["3"],
   });
-  const body = await renderComponent("CallProof", {});
+  const early = await renderComponent("CallProof", {});
+  assert.doesNotMatch(early, /call-holder-stranger/, "somebody who has just left is not called a stranger at once");
+  const body = await renderComponent("CallProof", {}, { lasting: "4" });
   const rows = body.split('data-testid="call-holder"').slice(1);
   assert.deepEqual(rows.map((row) => /data-user-id="(\d+)"/.exec(row)?.[1]), ["1", "2", "3", "4", "2"]);
   assert.deepEqual(rows.map((row) => row.includes("call-holder-stranger")), [false, false, false, true, false]);

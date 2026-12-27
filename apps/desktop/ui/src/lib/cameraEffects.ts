@@ -35,6 +35,8 @@ const FRAME_RATE = 30;
 const BLUR_LIGHT = { scale: 4, radius: "blur(5px)" };
 const BLUR_STRONG = { scale: 8, radius: "blur(9px)" };
 const BLUR_OVERSCAN = 8;
+const UNFILTERED_SCALE = 10;
+const PAINT_FAILURES = 15;
 const EDGE_FEATHER = "blur(2px)";
 const BACKDROP_WIDTH = 640;
 const BACKDROP_HEIGHT = 360;
@@ -103,7 +105,7 @@ class Compositor {
   private readonly settings: EffectSettings;
   private readonly backdrop: ImageBitmap | null;
   private readonly preset: Surface | null;
-  private readonly blur: { scale: number; radius: string };
+  private readonly blur: { scale: number; radius: string; overscan: number };
   private segmenter: Segmenter | null = null;
   private hasMask = false;
   private readonly status: number;
@@ -117,7 +119,11 @@ class Compositor {
     this.out = painter(target);
     this.frontSurface = surface(this.width, this.height);
     this.front = painter(this.frontSurface);
-    this.blur = settings.effect === "blur-strong" ? BLUR_STRONG : BLUR_LIGHT;
+    const blur = settings.effect === "blur-strong" ? BLUR_STRONG : BLUR_LIGHT;
+    this.blur =
+      "filter" in this.out
+        ? { ...blur, overscan: BLUR_OVERSCAN }
+        : { ...blur, scale: blur.scale * UNFILTERED_SCALE, overscan: 0 };
     this.blurSurface = surface(
       Math.max(1, Math.round(this.width / this.blur.scale)),
       Math.max(1, Math.round(this.height / this.blur.scale)),
@@ -183,8 +189,12 @@ class Compositor {
   }
 
   private maskSource(source: CanvasImageSource): Surface {
-    if (this.segmenter !== null && this.segmenter.offer(source, performance.now()) === "fallback") {
-      this.toMotion(SEGMENT_SLOW);
+    try {
+      if (this.segmenter?.offer(source, performance.now()) === "fallback") {
+        this.toMotion(SEGMENT_SLOW);
+      }
+    } catch {
+      this.toMotion(SEGMENT_FAILED);
     }
     if (this.hasMask && this.segmentSurface !== null) {
       return this.segmentSurface;
@@ -204,10 +214,10 @@ class Compositor {
       this.blurred.filter = this.blur.radius;
       this.blurred.drawImage(
         source,
-        -BLUR_OVERSCAN,
-        -BLUR_OVERSCAN,
-        small.width + 2 * BLUR_OVERSCAN,
-        small.height + 2 * BLUR_OVERSCAN,
+        -this.blur.overscan,
+        -this.blur.overscan,
+        small.width + 2 * this.blur.overscan,
+        small.height + 2 * this.blur.overscan,
       );
       this.out.imageSmoothingEnabled = true;
       this.out.drawImage(small, 0, 0, width, height);
@@ -256,6 +266,26 @@ function sizeOf(track: MediaStreamTrack): { width: number; height: number } {
   };
 }
 
+class PaintGuard {
+  private failures = 0;
+  private readonly lost: () => void;
+
+  constructor(lost: () => void) {
+    this.lost = lost;
+  }
+
+  painted(): void {
+    this.failures = 0;
+  }
+
+  failed(): void {
+    this.failures += 1;
+    if (this.failures === PAINT_FAILURES) {
+      this.lost();
+    }
+  }
+}
+
 function finish(raw: MediaStream, output: MediaStream, stop: () => void): MediaStream {
   const source = raw.getVideoTracks()[0];
   const shown = output.getVideoTracks()[0];
@@ -288,7 +318,7 @@ function finish(raw: MediaStream, output: MediaStream, stop: () => void): MediaS
   return output;
 }
 
-function throughInsertable(raw: MediaStream, settings: EffectSettings, backdrop: ImageBitmap | null): MediaStream | null {
+function throughInsertable(raw: MediaStream, settings: EffectSettings, backdrop: ImageBitmap | null, lost: () => void): MediaStream | null {
   const scope = globalThis as unknown as Insertable;
   const track = raw.getVideoTracks()[0];
   if (
@@ -301,12 +331,13 @@ function throughInsertable(raw: MediaStream, settings: EffectSettings, backdrop:
     return null;
   }
   const VideoFrameOf = scope.VideoFrame;
-  const reader = new scope.MediaStreamTrackProcessor({ track }).readable.getReader();
-  const generator = new scope.MediaStreamTrackGenerator({ kind: "video" });
-  const writer = generator.writable.getWriter();
   const { width, height } = sizeOf(track);
   const target = surface(width, height);
   const compositor = new Compositor(target, settings, backdrop);
+  const reader = new scope.MediaStreamTrackProcessor({ track }).readable.getReader();
+  const generator = new scope.MediaStreamTrackGenerator({ kind: "video" });
+  const writer = generator.writable.getWriter();
+  const guard = new PaintGuard(lost);
   let stopped = false;
   const pump = async (): Promise<void> => {
     while (!stopped) {
@@ -319,12 +350,14 @@ function throughInsertable(raw: MediaStream, settings: EffectSettings, backdrop:
         const painted = new VideoFrameOf(target as CanvasImageSource, { timestamp: frame.timestamp });
         frame.close();
         await writer.write(painted);
+        guard.painted();
       } catch {
         frame.close();
+        guard.failed();
       }
     }
   };
-  void pump().catch(() => undefined);
+  void pump().catch(() => stopped || lost());
   return finish(raw, new MediaStream([generator]), () => {
     stopped = true;
     compositor.stop();
@@ -333,10 +366,10 @@ function throughInsertable(raw: MediaStream, settings: EffectSettings, backdrop:
   });
 }
 
-async function throughCanvas(raw: MediaStream, settings: EffectSettings, backdrop: ImageBitmap | null): Promise<MediaStream> {
+async function throughCanvas(raw: MediaStream, settings: EffectSettings, backdrop: ImageBitmap | null, lost: () => void): Promise<MediaStream> {
   const track = raw.getVideoTracks()[0];
   if (track === undefined) {
-    return raw;
+    throw new Error("La caméra n'a donné aucune image");
   }
   const { width, height } = sizeOf(track);
   const canvas = document.createElement("canvas");
@@ -350,12 +383,21 @@ async function throughCanvas(raw: MediaStream, settings: EffectSettings, backdro
   await video.play().catch(() => undefined);
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  const guard = new PaintGuard(lost);
   const tick = (): void => {
     if (stopped) {
       return;
     }
     if (video.readyState >= 2) {
-      compositor.paint(video);
+      try {
+        compositor.paint(video);
+        guard.painted();
+      } catch {
+        guard.failed();
+      }
+    }
+    if (stopped) {
+      return;
     }
     timer = setTimeout(tick, 1000 / FRAME_RATE);
   };
@@ -370,12 +412,12 @@ async function throughCanvas(raw: MediaStream, settings: EffectSettings, backdro
   });
 }
 
-export async function applyCameraEffect(raw: MediaStream, settings: EffectSettings): Promise<MediaStream> {
+export async function applyCameraEffect(raw: MediaStream, settings: EffectSettings, lost: () => void): Promise<MediaStream> {
   if (settings.effect === "none") {
     return raw;
   }
   const backdrop = settings.effect === "image" ? await loadBackdrop(settings.image) : null;
-  return throughInsertable(raw, settings, backdrop) ?? (await throughCanvas(raw, settings, backdrop));
+  return throughInsertable(raw, settings, backdrop, lost) ?? (await throughCanvas(raw, settings, backdrop, lost));
 }
 
 export async function backdropFromFile(file: File): Promise<string | null> {
@@ -406,7 +448,11 @@ export async function backdropFromFile(file: File): Promise<string | null> {
   }
 }
 
-export async function decorate(raw: MediaStream, prefs: Pick<AudioPrefs, "cameraEffect" | "cameraColor">): Promise<MediaStream> {
-  const image = prefs.cameraEffect === "image" ? await loadPersonalBackdrop() : null;
-  return applyCameraEffect(raw, { effect: prefs.cameraEffect, color: prefs.cameraColor, image });
+export async function decorate(
+  raw: MediaStream,
+  prefs: Pick<AudioPrefs, "cameraEffect" | "cameraColor">,
+  lost: () => void,
+): Promise<MediaStream> {
+  const image = prefs.cameraEffect === "image" ? await loadPersonalBackdrop().catch(() => null) : null;
+  return applyCameraEffect(raw, { effect: prefs.cameraEffect, color: prefs.cameraColor, image }, lost);
 }
