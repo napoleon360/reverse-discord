@@ -2,6 +2,7 @@ import { get, writable } from "svelte/store";
 import { addReaction, idSegment, removeReaction, request } from "./api";
 import { listAttachments, listReactionUsers } from "./apiExtra";
 import type { Attachment, Id, Message, ReactionSummary, SendOptions, ThreadInfo } from "./api";
+import { dated } from "./linkAge";
 import { onDispatch, threadPanel } from "./panels";
 import { sortThreads } from "./socialView";
 import { displayName } from "./format";
@@ -26,13 +27,18 @@ function withThread(list: readonly ThreadInfo[], thread: ThreadInfo): ThreadInfo
   return sortThreads([...list.filter((entry) => entry.id !== thread.id), thread]);
 }
 
+function withDates(message: Message): Message {
+  message.attachments?.forEach(dated);
+  return message;
+}
+
 function asMessage(payload: Record<string, unknown>): Message {
-  return {
+  return withDates({
     edited: false,
     reply_to: null,
     reactions: [],
     ...(payload as Partial<Message>),
-  } as Message;
+  } as Message);
 }
 
 export function withThreadReaction(
@@ -149,7 +155,7 @@ export async function showThreads(channelId: Id, threadId: Id | null): Promise<v
   threadState.set({
     channelId,
     thread: thread ?? null,
-    messages: messages ?? [],
+    messages: (messages ?? []).map(withDates),
     list: sortThreads(list ?? []),
     loading: false,
   });
@@ -196,7 +202,7 @@ export async function sendThreadMessage(
   threadState.update((state) =>
     state.thread?.id !== threadId || state.messages.some((entry) => entry.id === sent.id)
       ? state
-      : { ...state, messages: [...state.messages, sent] },
+      : { ...state, messages: [...state.messages, withDates(sent)] },
   );
   return true;
 }
@@ -261,7 +267,7 @@ export async function threadReactors(
 export async function refreshThreadAttachments(message: Message): Promise<boolean> {
   try {
     const listed: Attachment[] = await listAttachments(message.channel_id, message.id);
-    patchThreadMessage(message.id, (entry) => ({ ...entry, attachments: listed }));
+    patchThreadMessage(message.id, (entry) => withDates({ ...entry, attachments: listed }));
     return true;
   } catch {
     return false;

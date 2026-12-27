@@ -128,11 +128,14 @@ function rendered(module: typeof current, text: string): string {
   return JSON.stringify([
     module.parseMessage(text, module.PLAIN_CONTEXT),
     module.parseMessage(text, RICH_CONTEXT),
-    module.plainExcerpt(text, 120, TOKEN_LABELS),
     module.readableText(text, TOKEN_LABELS),
     module.veiledBlocks(text, true),
     module.veiledBlocks(text, false),
   ]);
+}
+
+function excerpts(text: string): [now: string, then: string] {
+  return [current.plainExcerpt(text, 120, TOKEN_LABELS), before.plainExcerpt(text, 120, TOKEN_LABELS)];
 }
 
 function exhaustive(alphabet: readonly string[], longest: number): string[] {
@@ -206,6 +209,12 @@ test("the linear parser renders every corpus string exactly as the parser it rep
   const differences = corpus.filter((text) => rendered(current, text) !== rendered(before, text));
   assert.ok(corpus.length > 90_000, `corpus of ${corpus.length} strings`);
   assert.deepEqual(differences.slice(0, 10), []);
+  const reworded = corpus.filter((text) => excerpts(text)[0] !== excerpts(text)[1]);
+  const unexplained = reworded.filter((text) => {
+    const [now, then] = excerpts(text);
+    return !/\/invite\//i.test(then) || !now.includes("Invitation à un serveur");
+  });
+  assert.deepEqual(unexplained.slice(0, 10), [], "an excerpt only changes where it held an invitation");
 });
 
 type MentionCase = {

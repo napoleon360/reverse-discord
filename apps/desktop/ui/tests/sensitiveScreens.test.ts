@@ -125,6 +125,7 @@ const LABELS: Record<string, readonly string[]> = {
 const WRITING: Record<string, number> = {
   "components/BotModalDialog.svelte": 1,
   "components/ChannelEdit.svelte": 1,
+  "components/ClipTrimmerModal.svelte": 1,
   "components/Composer.svelte": 1,
   "components/ForumView.svelte": 1,
   "components/GuildEvents.svelte": 1,

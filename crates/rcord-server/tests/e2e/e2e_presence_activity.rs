@@ -17,6 +17,7 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 const FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 const QUIET: Duration = Duration::from_millis(400);
+const RETOLD: Duration = Duration::from_secs(20);
 const OP_DISPATCH: u64 = 0;
 const OP_IDENTIFY: u64 = 2;
 const OP_PRESENCE: u64 = 3;
@@ -691,6 +692,47 @@ async fn seen_by(server: &TestServer, viewer: &Account, user: &Account, guild: S
     let (_, ready) = connect_as(server, viewer).await;
     answers.push(json!(ready_presence(&ready, user).is_some()));
     json!(answers)
+}
+
+#[tokio::test]
+async fn a_departure_the_database_could_not_tell_is_told_again_a_little_later() {
+    let server = spawn_server("retold").await;
+    let owner = server.register("owner").await;
+    let mate = server.register("mate").await;
+    server.guild_with(&owner, &[&mate]).await;
+    let (mut watching, _) = connect_as(&server, &owner).await;
+    let (leaving, _) = connect_as(&server, &mate).await;
+    presence_until(&mut watching, &mate, |update| update["status"] == "online").await;
+
+    let rename = |from: &'static str, to: &'static str| {
+        let pool = server.state.db.pool.clone();
+        async move {
+            sqlx::query(&format!("ALTER TABLE {from} RENAME TO {to}"))
+                .execute(&pool)
+                .await
+                .expect("renamed table");
+        }
+    };
+    rename("relationships", "relationships_away").await;
+    drop(leaving);
+    no_presence_of(&mut watching, &mate).await;
+    rename("relationships_away", "relationships").await;
+
+    let told = async {
+        while let Some(Ok(message)) = watching.next().await {
+            let text = message.into_text().unwrap_or_default();
+            let frame: Value = serde_json::from_str(&text).unwrap_or_default();
+            if frame["t"] == "PRESENCE_UPDATE"
+                && frame["d"]["user_id"] == json!(mate.id.to_string())
+            {
+                return frame["d"]["status"] == "offline";
+            }
+        }
+        false
+    };
+    let told = tokio::time::timeout(RETOLD, told).await;
+    assert_eq!(told.ok(), Some(true), "the departure is never told");
+    server.cleanup().await;
 }
 
 #[tokio::test]

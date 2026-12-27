@@ -514,6 +514,10 @@ pub async fn broadcast(state: &AppState, user_id: UserId) {
         fan_out(state, user_id).await;
         return;
     }
+    fan_out_later(state, user_id);
+}
+
+fn fan_out_later(state: &AppState, user_id: UserId) {
     if !deferred().insert(user_id) {
         return;
     }
@@ -542,7 +546,8 @@ async fn fan_out(state: &AppState, user_id: UserId) {
     match circle_of(state, user_id).await {
         Ok(circle) => tell(state, user_id, Some(circle)),
         Err(error) => {
-            tracing::warn!(%error, "a presence change waits for the next one");
+            tracing::warn!(%error, "a presence change will be told again later");
+            fan_out_later(state, user_id);
         }
     }
 }

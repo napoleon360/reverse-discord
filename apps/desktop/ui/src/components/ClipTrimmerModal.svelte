@@ -473,14 +473,16 @@
             {:else}
               <p class="ui-hint" data-testid="clip-silent">Clip sans son : aucune voix accordée ni son de partage isolé pendant ce passage.</p>
             {/if}
-            <label class="ui-form-label">
-              Titre
-              <input class="ui-field" type="text" maxlength={TITLE_MAX} placeholder="Facultatif" data-testid="clip-title-field" bind:value={title} />
-            </label>
-            <label class="ui-form-label">
-              Commentaire
-              <textarea class="ui-field" rows="2" maxlength={COMMENT_MAX} placeholder="Facultatif" data-testid="clip-comment-field" bind:value={comment}></textarea>
-            </label>
+            <div class="words" data-rcord-protected="compose" data-rcord-target="Visible de qui reçoit ce clip">
+              <label class="ui-form-label">
+                Titre
+                <input class="ui-field" type="text" maxlength={TITLE_MAX} placeholder="Facultatif" data-testid="clip-title-field" bind:value={title} />
+              </label>
+              <label class="ui-form-label">
+                Commentaire
+                <textarea class="ui-field" rows="2" maxlength={COMMENT_MAX} placeholder="Facultatif" data-testid="clip-comment-field" bind:value={comment}></textarea>
+              </label>
+            </div>
             {#if $clipCards.length > 1}
               <details class="others">
                 <summary>Clips de cette session ({$clipCards.length})</summary>
@@ -530,7 +532,8 @@
     overflow-y: auto;
   }
   .main,
-  .side {
+  .side,
+  .words {
     display: flex;
     flex-direction: column;
     gap: 10px;

@@ -702,9 +702,6 @@ export function stripMarkdown(text: string): string {
     .replace(/^(?:#{1,3}|-#|>{1,3})[ \t]+/gm, "");
 }
 
-const INVITE_ADDRESS =
-  /(?:https?:\/\/[^\s/<>"'`|()[\]]+\/invite|rcord:\/\/invite)\/[A-Za-z0-9_%-]{1,64}\/?(?![A-Za-z0-9_%/-])(?:[?#][^\s<>()]*)?/gi;
-
 export function plainExcerpt(content: string, limit = 120, labels: TokenLabels = NO_LABELS): string {
   const flattened = readableSegment(
     stripMarkdown(
@@ -712,7 +709,7 @@ export function plainExcerpt(content: string, limit = 120, labels: TokenLabels =
         .replace(/```[\s\S]*?```/g, " [code] ")
         .replace(/\|\|[\s\S]*?\|\|/g, " [spoiler] ")
         .replace(/rcord:\/\/activity\/\d{1,20}/g, "Invitation à une activité"),
-    ).replace(INVITE_ADDRESS, "Invitation à un serveur"),
+    ),
     labels,
   )
     .replace(/\s+/g, " ")

@@ -109,6 +109,7 @@ import {
   shouldWritePath,
 } from "./place";
 import type { Place } from "./place";
+import { dated } from "./linkAge";
 import { onboardingPanel, relayDispatch } from "./panels";
 import { INBOX_SEEN_KEY, inboxCount, stripSilentPrefix } from "./signature";
 import { reminderDecision } from "./notifyRule";
@@ -2245,7 +2246,7 @@ function readAttachment(entry: unknown): Attachment | null {
   if (payload === null || id === null || url === null) {
     return null;
   }
-  return {
+  return dated({
     id,
     message_id: text(payload.message_id),
     filename: text(payload.filename) ?? "fichier",
@@ -2261,7 +2262,7 @@ function readAttachment(entry: unknown): Attachment | null {
     encrypted: payload.encrypted === true,
     animated: payload.animated === true,
     description: text(payload.description),
-  };
+  });
 }
 
 export function readAttachments(value: unknown): Attachment[] {

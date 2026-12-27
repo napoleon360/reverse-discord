@@ -8,9 +8,11 @@
   import { app } from "../lib/store";
   import { formatBytes } from "../lib/format";
   import { openLightbox } from "../lib/lightbox";
+  import { linkClosed, reopened } from "../lib/linkAge";
   import { textPreviewLanguage } from "../lib/chatV2";
   import { favoriteKey, gifFavorites, loadFavorites, toggleFavorite } from "../lib/chatActions";
   import type { LightboxItem } from "../lib/lightbox";
+  import { DESKTOP } from "../lib/platform";
   import Icon from "./Icon.svelte";
 
   type MediaKind = "image" | "audio" | "video" | "file";
@@ -38,7 +40,6 @@
   const THUMB_MAX_WIDTH = 400;
   const THUMB_MAX_HEIGHT = 300;
   const REFRESH_GAP_MS = 30_000;
-  const EXPIRY_MARGIN_MS = 5_000;
 
   let failedMedia = $state<Record<string, string>>({});
   let revealed = $state<Record<string, boolean>>({});
@@ -146,29 +147,19 @@
     failedMedia = { ...failedMedia, [attachment.id]: failedUrl };
   }
 
-  function linkExpired(url: string): boolean {
-    try {
-      const expiry = Number(new URL(url).searchParams.get("exp"));
-      return (
-        Number.isFinite(expiry) && expiry > 0 && expiry * 1000 <= Date.now() + EXPIRY_MARGIN_MS
-      );
-    } catch {
-      return false;
-    }
-  }
-
   async function openAttachment(event: MouseEvent, attachment: Attachment): Promise<void> {
     const url = absoluteUrl(attachment.url);
-    if (url === null || onrefresh === undefined || !linkExpired(url)) {
+    if (url === null || onrefresh === undefined || !linkClosed(attachment, url)) {
       return;
     }
     event.preventDefault();
-    const tab = window.open("about:blank", "_blank");
+    const tab = DESKTOP ? null : window.open("about:blank", "_blank");
     lastRefresh = Date.now();
-    const refreshed = await onrefresh();
-    const current = attachments.find((entry) => entry.id === attachment.id);
-    const next = refreshed && current !== undefined ? absoluteUrl(current.url) : null;
+    const next = await reopened(url, onrefresh, () => absoluteUrl(attachments.find((entry) => entry.id === attachment.id)?.url));
     if (tab === null) {
+      if (DESKTOP && next !== null) {
+        window.open(next, "_blank", "noopener,noreferrer");
+      }
       return;
     }
     if (next === null) {
@@ -204,7 +195,7 @@
     }
     event.preventDefault();
     const url = absoluteUrl(attachment.url);
-    if (url !== null && onrefresh !== undefined && linkExpired(url)) {
+    if (url !== null && onrefresh !== undefined && linkClosed(attachment, url)) {
       lastRefresh = Date.now();
       await onrefresh();
     }
