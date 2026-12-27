@@ -79,3 +79,4 @@ mod e2e_ux_preferences;
 mod e2e_voice_relay;
 mod e2e_voice_replay_consent;
 mod e2e_voice_sfu;
+mod e2e_voice_visibility;

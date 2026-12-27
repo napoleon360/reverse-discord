@@ -270,6 +270,53 @@ async fn an_update_erases_the_notes_of_secret_reminders_from_a_copy_and_changes_
 }
 
 #[tokio::test]
+async fn an_update_over_many_versions_erases_the_same_notes_and_every_reminder_still_rings() {
+    let directory = scratch("depuis-0058");
+    let database = directory.join("rcord.db");
+    let old = opened(&database).await;
+    up_to(58).run(&old).await.expect("schema 0058");
+    sqlx::raw_sql(
+        "INSERT INTO users (id, username, username_canonical, password_hash) VALUES (1, 'alice', 'alice', 'hash-a'), (2, 'bob', 'bob', 'hash-b');
+         INSERT INTO dm_channels (id, is_group, is_encrypted) VALUES (30, 0, 0), (33, 0, 1);
+         INSERT INTO message_reminders (id, user_id, dm_id, message_id, note, remind_at, fired, created_at) VALUES
+             (1, 2, 33, 90, 'MARQUE-secrete-1-FIN', 100, 0, 7),
+             (2, 2, 30, 91, 'MARQUE-prive-2-FIN', 100, 0, 7),
+             (3, 2, 33, 92, 'MARQUE-secrete-3-FIN', 1900000000, 0, 7),
+             (4, 1, 30, 91, 'MARQUE-prive-4-FIN', 1900000000, 0, 7);",
+    )
+    .execute(&old)
+    .await
+    .expect("rows at 0058");
+    old.close().await;
+    let secret = [1, 3].map(|id| format!("MARQUE-secrete-{id}-FIN"));
+    assert_eq!(found(&database, &secret), secret.len(), "the witness");
+
+    let (db, outcome) = erased(&database).await;
+    assert_eq!(outcome.notes, secret.len() as u64);
+    assert_eq!(found(&database, &secret), 0);
+    let bob = UserId::from_u64(2);
+    let ordinary = Some("MARQUE-prive-2-FIN".to_string());
+    let rung = reminders::fire_due(&db.pool, 200, 10).await.expect("due");
+    let rung: Vec<_> = rung
+        .into_iter()
+        .map(|(user, reminder)| (user, reminder.id.as_u64(), reminder.note))
+        .collect();
+    assert_eq!(rung, [(bob, 1, None), (bob, 2, ordinary.clone())]);
+    let told = reminders::exported(&db.pool, bob).await.expect("an export");
+    let told: Vec<_> = told.into_iter().map(|reminder| reminder.note).collect();
+    assert_eq!(told, [None, ordinary, None]);
+    instance::delete_account(&db.pool, bob, "deleted:2", "Parti", 9)
+        .await
+        .expect("deletion");
+    assert_eq!(
+        texts(&db.pool, "SELECT note FROM message_reminders").await,
+        ["MARQUE-prive-4-FIN"]
+    );
+    closed(db).await;
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[tokio::test]
 async fn an_erasure_cut_short_starts_again_and_is_never_said_to_be_over() {
     let old = Old::at_0072("reprise").await;
     for last in [Step::Clear, Step::Rewrite, Step::Empty] {

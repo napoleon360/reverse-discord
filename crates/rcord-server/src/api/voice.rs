@@ -835,6 +835,15 @@ struct Order {
 }
 
 impl Order {
+    async fn sees(&self, state: &AppState, seat: Option<VoiceState>) -> AppResult<bool> {
+        let Some(seat) = seat.filter(|_| self.actor != self.target) else {
+            return Ok(true);
+        };
+        let place = Some(seat.channel_id);
+        let granted = granted_in(state, self.guild_id, place, self.actor).await?;
+        Ok(granted.contains(Permissions::VIEW_CHANNEL))
+    }
+
     async fn allowed_in(&self, state: &AppState, place: Option<ChannelId>) -> AppResult<()> {
         let (guild_id, owner) = (self.guild_id, self.owner);
         let granted = granted_in(state, guild_id, place, self.actor).await?;
@@ -865,11 +874,13 @@ impl Order {
         let mut read = read;
         loop {
             let seat = state.voice.get_in(self.target, self.guild_id);
-            let place = seat
-                .or_else(|| state.voice.expected_in(self.target, self.guild_id))
-                .map(|place| place.channel_id);
+            let found = seat.or_else(|| state.voice.expected_in(self.target, self.guild_id));
+            let place = found.map(|place| place.channel_id);
             if place.is_none() || place == read {
                 return Ok(seat);
+            }
+            if !self.sees(state, found).await? {
+                return Err(not_connected());
             }
             self.allowed_in(state, place).await?;
             read = place;
@@ -904,25 +915,9 @@ fn described(
     match current {
         Some(current) => current.event(user_id),
         None => VoiceStateEvent {
-            guild_id: Some(guild_id),
-            channel_id: None,
-            dm_id: None,
-            user_id,
-            self_mute: false,
-            self_deaf: false,
-            self_stream: false,
-            self_video: false,
             server_mute: moderation.server_mute,
             server_deaf: moderation.server_deaf,
-            occupied_since: None,
-            priority_speaking: false,
-            allow_voice_replay: false,
-            allow_stream_clips: false,
-            stage_role: None,
-            request_to_speak_at: None,
-            bot: false,
-            suppress: false,
-            encrypted: false,
+            ..voice_state::absence(Some(guild_id), None, user_id, false)
         },
     }
 }
@@ -971,9 +966,10 @@ pub async fn moderate(
         required: required_for(&body),
         ends_only: disconnect && body.server_mute.is_none() && body.server_deaf.is_none(),
     };
-    let place = expected.map(|state| state.channel_id);
+    let hidden = !order.sees(&state, expected).await?;
+    let place = expected.filter(|_| !hidden).map(|state| state.channel_id);
     order.allowed_in(&state, place).await?;
-    if moves && expected.is_none() {
+    if hidden && (disconnect || moves) || moves && expected.is_none() {
         return Err(not_connected());
     }
     if moves && current.is_none() {
@@ -1091,6 +1087,8 @@ pub async fn moderate(
             .await;
     }
     let latest = state.voice.get_in(target, guild_id);
+    let shown = order.sees(&state, latest).await?;
+    let latest = latest.filter(|_| shown);
     Ok(Json(described(target, guild_id, latest, moderation)))
 }
 
@@ -1099,6 +1097,7 @@ mod tests {
     use super::*;
     use crate::api::bench;
     use crate::gateway::voice_state::{SeatRights, Settled};
+    use rcord_proto::error::VOICE_MEMBER_AWAY_CODE;
     use rcord_proto::ids::SessionId;
     use rcord_proto::voice::{SfuPublication, SfuSubscription, StreamQuality, VideoSource};
 
@@ -1132,9 +1131,10 @@ mod tests {
         let claim = state
             .voice
             .claim(bench::CAROL, target, false, device, None, false);
+        let began = state.voice.begin_slice(Vec::new()).began;
         let settled = state
             .voice
-            .settle(claim, u64::MAX, &SeatRights::default(), VoiceMode::P2p);
+            .settle(claim, began, &SeatRights::default(), VoiceMode::P2p);
         assert!(matches!(settled, Settled::Seated(_)));
     }
 
@@ -1217,6 +1217,43 @@ mod tests {
             match answer.await.expect("an answer") {
                 Ok(()) => obeyed += 1,
                 Err(AppError::Forbidden) => refused += 1,
+                Err(error) => panic!("{later}: {error}"),
+            }
+            let seat = state.voice.get_in(bench::CAROL, bench::GUILD);
+            let room = seat.map(|seat| seat.channel_id);
+            assert_eq!(room, Some(bench::OFFICE), "{later}");
+        }
+        assert!(refused > 0, "{obeyed} obeyed");
+    }
+
+    #[tokio::test]
+    async fn nobody_is_moved_out_of_a_room_where_the_actor_may_not_move_people() {
+        let shared = bench::workshop().await;
+        let to_the_studio = VoiceModeration {
+            channel_id: Some(bench::STUDIO),
+            ..VoiceModeration::default()
+        };
+        sit(&shared, bench::LOBBY);
+        let undisturbed = order(shared.clone(), bench::BOB, to_the_studio).await;
+        assert!(undisturbed.is_ok(), "{undisturbed:?}");
+        let seat = shared.voice.get_in(bench::CAROL, bench::GUILD);
+        assert_eq!(seat.map(|seat| seat.channel_id), Some(bench::STUDIO));
+        let (mut obeyed, mut refused) = (0, 0);
+        for later in 0..100 {
+            let state = AppState {
+                rate_limiter: std::sync::Arc::default(),
+                ..shared.clone()
+            };
+            sit(&state, bench::LOBBY);
+            let answer = tokio::spawn(order(state.clone(), bench::BOB, to_the_studio));
+            for _ in 0..later * 20 {
+                tokio::task::yield_now().await;
+            }
+            sit(&state, bench::OFFICE);
+            match answer.await.expect("an answer") {
+                Ok(()) => obeyed += 1,
+                Err(AppError::Forbidden) => refused += 1,
+                Err(AppError::Proto(away)) if away.code == VOICE_MEMBER_AWAY_CODE => refused += 1,
                 Err(error) => panic!("{later}: {error}"),
             }
             let seat = state.voice.get_in(bench::CAROL, bench::GUILD);

@@ -92,6 +92,7 @@ pub async fn fire_event_reminders(state: &AppState, now: i64) -> anyhow::Result<
             else {
                 continue;
             };
+            let event = crate::api::guild_events::shown_to(state, reminder.user_id, event).await?;
             let _ = state.events.send(GatewayEvent::user(
                 reminder.user_id,
                 GUILD_EVENT_REMINDER,

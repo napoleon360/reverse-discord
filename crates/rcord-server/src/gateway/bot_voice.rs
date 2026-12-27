@@ -556,7 +556,7 @@ fn publish_speaking(state: &AppState, bot_user_id: UserId, current: &VoiceState,
         user_id: bot_user_id,
         speaking,
     };
-    voice_state::publish(
+    voice_state::publish_in_channel(
         state,
         current,
         VOICE_SPEAKING,

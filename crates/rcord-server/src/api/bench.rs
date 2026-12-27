@@ -20,7 +20,9 @@ const PEOPLE_AND_ROOMS: &str =
      INSERT INTO guilds (id, name, owner_id) VALUES (10, 'Atelier', 1);
      INSERT INTO guild_members (guild_id, user_id) VALUES (10, 1), (10, 2), (10, 3), (10, 4);
      INSERT INTO channels (id, guild_id, name, kind, position) VALUES
-         (20, 10, 'Accueil', 'voice', 0), (21, 10, 'Bureau', 'voice', 1), (22, 10, 'Studio', 'voice', 2);";
+         (20, 10, 'Accueil', 'voice', 0), (21, 10, 'Bureau', 'voice', 1), (22, 10, 'Studio', 'voice', 2);
+     INSERT INTO sessions (id, token_hash, user_id, created_at, last_seen_at, expires_at) VALUES
+         (9, hex(zeroblob(32)), 3, 0, 0, 4102444800);";
 
 pub async fn workshop() -> AppState {
     let config = Config {

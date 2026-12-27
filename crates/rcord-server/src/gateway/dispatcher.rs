@@ -239,22 +239,25 @@ impl Audience {
         member
     }
 
-    async fn can_view(
+    pub fn guilds(&self) -> &[GuildId] {
+        &self.guilds
+    }
+
+    pub async fn sees(
         &mut self,
         pool: &SqlitePool,
         guild_id: GuildId,
         channel_id: ChannelId,
-    ) -> bool {
+    ) -> Option<bool> {
         if let Some(known) = self.visible.get(&channel_id) {
-            return *known;
+            return Some(*known);
         }
         let granted = roles::channel_permissions(pool, guild_id, channel_id, self.user_id)
             .await
-            .ok()
-            .flatten()
+            .ok()?
             .is_some_and(|permissions| permissions.contains(Permissions::VIEW_CHANNEL));
         self.visible.insert(channel_id, granted);
-        granted
+        Some(granted)
     }
 
     fn admit(&mut self, guild_id: GuildId) {
@@ -323,7 +326,7 @@ impl Audience {
             return false;
         }
         match channel_id {
-            Some(channel_id) => self.can_view(pool, guild_id, channel_id).await,
+            Some(channel_id) => self.sees(pool, guild_id, channel_id).await == Some(true),
             None => true,
         }
     }

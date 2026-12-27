@@ -254,11 +254,18 @@ async fn tell_membership(state: &AppState, user_id: UserId, guild: &Guild) -> Ap
     crate::discretion::Discretion::load(&state.db.pool, user_id)
         .await?
         .quiet_presences(&mut presences);
+    let channels = super::channels::visible_to(state, guild.id, user_id, channels).await?;
+    let mut voice_states = state.voice.snapshot(&[guild.id]);
+    voice_states.retain(|seat| {
+        channels
+            .iter()
+            .any(|channel| Some(channel.id) == seat.channel_id)
+    });
     let payload = GuildCreateEvent {
         guild: guild.clone(),
-        channels: super::channels::visible_to(state, guild.id, user_id, channels).await?,
+        channels,
         presences,
-        voice_states: state.voice.snapshot(&[guild.id]),
+        voice_states,
         emojis: emojis::list_for_guild(&state.db.pool, guild.id).await?,
         screening_pending: rcord_db::repos::screening::is_pending(
             &state.db.pool,

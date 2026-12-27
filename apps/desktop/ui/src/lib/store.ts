@@ -154,7 +154,7 @@ import {
 } from "./preferences";
 import type { NotifyContext, NotifyDecision } from "./preferences";
 import { keptSecret, knownSecrets, noteSecrets } from "./secretMemory";
-import { settleSignOuts } from "./signOuts";
+import { settleSignOuts, silencePush } from "./signOuts";
 import { askSudo } from "./sudoGate";
 import type { PushToTalk } from "./pushToTalk";
 import {
@@ -614,6 +614,10 @@ if (typeof window !== "undefined") {
     const current = get(app).user?.id;
     if (event.key === ACTIVE_KEY && event.newValue !== null && current !== undefined && event.newValue !== current) {
       window.location.reload();
+    }
+    if (current !== undefined && event.key === SIGN_OUTS_KEY && owedSignOuts().includes(current)) {
+      dropSession(SIGN_OUT_OWED);
+      finishSignOuts();
     }
     if (current !== undefined && event.key === `rcord.transfers.v1:${current}` && !get(transferEngineLoaded)) {
       reviveTransfers();
@@ -6016,7 +6020,11 @@ export async function signOut(): Promise<void> {
   dropSession(closed ? null : SIGN_OUT_OWED);
   if (leaving !== undefined) {
     remember(`rcord.sealed.v1:${leaving}`, null);
-    oweSignOut(leaving, !closed && api.SERVED_ORIGIN !== null);
+    const owed = !closed && api.SERVED_ORIGIN !== null;
+    oweSignOut(leaving, owed);
+    if (owed) {
+      void silencePush().catch(() => undefined);
+    }
     finishSignOuts();
   }
 }

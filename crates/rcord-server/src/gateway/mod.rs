@@ -14,6 +14,7 @@ pub mod voice_mls;
 pub mod voice_places;
 pub mod voice_rights;
 pub mod voice_round;
+pub mod voice_sight;
 pub mod voice_state;
 pub mod voice_verdict;
 pub mod watch;

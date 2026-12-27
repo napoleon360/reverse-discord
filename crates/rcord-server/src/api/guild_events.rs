@@ -6,7 +6,7 @@ use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::routing::{get, patch, put};
 use axum::{Json, Router};
-use rcord_db::repos::{channels, guild_events};
+use rcord_db::repos::{channels, guild_events, roles};
 use rcord_proto::event::{
     CreateGuildEventRequest, GuildEvent, GuildEventDeleteEvent, GuildEventStatus,
     GuildEventUserEvent, UpdateGuildEventRequest, GUILD_EVENTS_MAX, GUILD_EVENT_CREATE,
@@ -15,6 +15,7 @@ use rcord_proto::event::{
 };
 use rcord_proto::ids::{ChannelId, GuildEventId, GuildId, UserId};
 use rcord_proto::Permissions;
+use std::collections::HashSet;
 use std::time::Duration;
 
 const CHANGE_LIMIT: u32 = 20;
@@ -83,9 +84,20 @@ fn validated_window(starts_at: i64, ends_at: Option<i64>, now: i64) -> AppResult
     Ok(())
 }
 
+async fn sees(
+    state: &AppState,
+    guild_id: GuildId,
+    viewer: UserId,
+    channel_id: ChannelId,
+) -> AppResult<bool> {
+    let granted = roles::channel_permissions(&state.db.pool, guild_id, channel_id, viewer).await?;
+    Ok(granted.is_some_and(|granted| granted.contains(Permissions::VIEW_CHANNEL)))
+}
+
 async fn validated_channel(
     state: &AppState,
     guild_id: GuildId,
+    actor: UserId,
     channel_id: Option<ChannelId>,
 ) -> AppResult<Option<ChannelId>> {
     let Some(channel_id) = channel_id else {
@@ -95,9 +107,26 @@ async fn validated_channel(
         .await?
         .filter(|channel| channel.guild_id == guild_id && channel.kind.is_voice());
     match found {
-        Some(channel) => Ok(Some(channel.id)),
-        None => Err(invalid("channel_id must name a voice channel of the guild")),
+        Some(channel) if sees(state, guild_id, actor, channel.id).await? => Ok(Some(channel.id)),
+        _ => Err(invalid("channel_id must name a voice channel of the guild")),
     }
+}
+
+pub(crate) async fn shown_to(
+    state: &AppState,
+    viewer: UserId,
+    event: GuildEvent,
+) -> AppResult<GuildEvent> {
+    let channel_id = match event.channel_id {
+        Some(channel_id) if sees(state, event.guild_id, viewer, channel_id).await? => {
+            Some(channel_id)
+        }
+        _ => None,
+    };
+    Ok(GuildEvent {
+        channel_id,
+        ..event
+    })
 }
 
 fn broadcast(event: &GuildEvent) -> GuildEvent {
@@ -148,9 +177,16 @@ pub async fn list(
 ) -> AppResult<Json<Vec<GuildEvent>>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_member(&state, guild_id, user.id).await?;
-    Ok(Json(
-        guild_events::list(&state.db.pool, guild_id, user.id, now()).await?,
-    ))
+    let visible: HashSet<ChannelId> = roles::visible_channel_ids(&state.db.pool, guild_id, user.id)
+        .await?
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let mut listed = guild_events::list(&state.db.pool, guild_id, user.id, now()).await?;
+    for event in &mut listed {
+        event.channel_id = event.channel_id.filter(|room| visible.contains(room));
+    }
+    Ok(Json(listed))
 }
 
 pub async fn create(
@@ -165,7 +201,7 @@ pub async fn create(
     let description = validated_description(&body.description)?;
     let current = now();
     validated_window(body.starts_at, body.ends_at, current)?;
-    let channel_id = validated_channel(&state, guild_id, body.channel_id).await?;
+    let channel_id = validated_channel(&state, guild_id, user.id, body.channel_id).await?;
     throttle_changes(&state, user.id)?;
     let event = GuildEvent {
         id: state.next_id().await,
@@ -247,21 +283,24 @@ pub async fn update(
         return Err(invalid("at least one field is required"));
     }
     let current = known_event(&state, guild_id, event_id, user.id).await?;
+    let shown = shown_to(&state, user.id, current.clone()).await?;
     let channel_id = match body.channel_id {
-        Some(requested) => validated_channel(&state, guild_id, requested).await?,
-        None => current.channel_id,
+        Some(requested) if requested != shown.channel_id => {
+            validated_channel(&state, guild_id, user.id, requested).await?
+        }
+        _ => current.channel_id,
     };
     let next = merged(&current, &body, channel_id, now())?;
     throttle_changes(&state, user.id)?;
     if next == current {
-        return Ok(Json(current));
+        return Ok(Json(shown));
     }
     if !guild_events::update(&state.db.pool, &next).await? {
         return Err(AppError::NotFound);
     }
     let updated = known_event(&state, guild_id, event_id, user.id).await?;
     announce(&state, GUILD_EVENT_UPDATE, &updated);
-    Ok(Json(updated))
+    Ok(Json(shown_to(&state, user.id, updated).await?))
 }
 
 pub async fn remove(
@@ -322,6 +361,7 @@ async fn set_interest(
         ));
     }
     let seen = known_event(state, guild_id, event.id.as_u64(), user_id).await?;
+    let seen = shown_to(state, user_id, seen).await?;
     Ok(GuildEvent {
         interested: wanted,
         interested_count: interest.count,

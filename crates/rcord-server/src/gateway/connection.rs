@@ -5,6 +5,7 @@ use crate::gateway::bots::{self, Admission, SessionSlot};
 use crate::gateway::dispatcher::{Audience, GatewayEvent};
 use crate::gateway::voice_rights::{self, Standing};
 use crate::gateway::voice_round::Line;
+use crate::gateway::voice_sight::VoiceSight;
 use crate::gateway::voice_state::rounds::Pulse;
 use crate::gateway::voice_verdict::Want;
 use crate::gateway::{activities, activity_log, presence, resume, voice_state, whiteboard};
@@ -24,7 +25,7 @@ use rcord_proto::gateway::{
     CLOSE_HEARTBEAT_TIMEOUT, CLOSE_RATE_LIMITED, CLOSE_RECONNECT_BACKOFF, CLOSE_SESSION_LAGGED,
     CLOSE_TOO_MANY_SESSIONS, HEARTBEAT_TOLERANCE,
 };
-use rcord_proto::ids::{ApplicationId, GuildId, SessionId, UserId};
+use rcord_proto::ids::{ApplicationId, ChannelId, GuildId, SessionId, UserId};
 use rcord_proto::moderation::SESSIONS_REVOKED;
 use rcord_proto::presence::{CustomStatus, StatusUpdateRequest};
 use rcord_proto::rest::{Channel, Guild};
@@ -336,14 +337,14 @@ async fn pump(
     state: AppState,
     session_id: String,
     (user_id, device): (UserId, SessionId),
-    mut audience: Audience,
+    (mut audience, mut sight): (Audience, VoiceSight),
     mut events: broadcast::Receiver<GatewayEvent>,
     filter: Option<BotFilter>,
     mut discretion: Option<Discretion>,
 ) {
     let mut sweep = tokio::time::interval(SWEEP_INTERVAL);
-    loop {
-        tokio::select! {
+    'session: loop {
+        let frames = tokio::select! {
             _ = sweep.tick() => {
                 if !resume::sweep(&session_id) {
                     break;
@@ -351,6 +352,7 @@ async fn pump(
                 if let Some(discretion) = &mut discretion {
                     discretion.retry(&state.db.pool).await;
                 }
+                sight.catch_up(&state, &mut audience).await
             }
             event = events.recv() => {
                 let event = match event {
@@ -363,39 +365,36 @@ async fn pump(
                             break;
                         };
                         events = level;
+                        sight.restart(&state, &mut audience).await;
                         resume::interrupt(&session_id);
                         continue;
                     }
                     Err(RecvError::Closed) => break,
                 };
-                let mut frame = if event.fanout.is_some() {
-                    match audience.presence_frame(&event) {
-                        Some(frame) => frame,
-                        None => continue,
-                    }
+                if event.fanout.is_some() {
+                    Vec::from_iter(audience.presence_frame(&event))
                 } else {
-                    if !audience.accepts(&state.db.pool, &event).await {
-                        continue;
-                    }
-                    event.frame
-                };
-                if voice_state::left_for_its_own_seat(&state, user_id, device, &frame) {
+                    sight.frames(&state, &mut audience, event).await
+                }
+            }
+        };
+        for mut frame in frames {
+            if voice_state::left_for_its_own_seat(&state, user_id, device, &frame) {
+                continue;
+            }
+            if let Some(discretion) = &mut discretion {
+                if !discretion.admits(&state.db.pool, &mut frame).await {
                     continue;
                 }
-                if let Some(discretion) = &mut discretion {
-                    if !discretion.admits(&state.db.pool, &mut frame).await {
-                        continue;
-                    }
+            }
+            if let Some(filter) = filter {
+                let intents = state.bots.intents(filter.application_id) & filter.requested;
+                if !bots::deliverable(&mut frame, intents, filter.bot_user_id) {
+                    continue;
                 }
-                if let Some(filter) = filter {
-                    let intents = state.bots.intents(filter.application_id) & filter.requested;
-                    if !bots::deliverable(&mut frame, intents, filter.bot_user_id) {
-                        continue;
-                    }
-                }
-                if resume::record(&session_id, frame).is_none() {
-                    break;
-                }
+            }
+            if resume::record(&session_id, frame).is_none() {
+                break 'session;
             }
         }
     }
@@ -489,6 +488,7 @@ async fn identify(
         discretion.as_ref(),
     )
     .await;
+    let sight = VoiceSight::new(user_id, &guild_ids, &ready.voice_states);
     if bot.is_none() {
         crate::changelog::spawn_changelog_check(state, user_id);
     }
@@ -505,7 +505,7 @@ async fn identify(
         state.clone(),
         session_id.clone(),
         (user_id, seat),
-        Audience::new(user_id, guild_ids),
+        (Audience::new(user_id, guild_ids), sight),
         events,
         filter,
         discretion,
@@ -586,6 +586,13 @@ async fn ready_event(
     let screening_pending = rcord_db::repos::screening::pending_guilds(&state.db.pool, user_id)
         .await
         .unwrap_or_default();
+    let visible: HashSet<ChannelId> = snapshot.channels.iter().map(|room| room.id).collect();
+    let mut voice_states = state.voice.visible_to(&guild_ids, Some(user_id));
+    voice_states.retain(|seat| {
+        seat.guild_id.is_none()
+            || seat.user_id == user_id
+            || seat.channel_id.is_some_and(|room| visible.contains(&room))
+    });
     let ready = ReadyEvent {
         session_id: session_id.to_string(),
         resume_gateway_url: "/gateway".into(),
@@ -600,7 +607,7 @@ async fn ready_event(
             official: user.official,
         },
         presences,
-        voice_states: state.voice.visible_to(&guild_ids, Some(user_id)),
+        voice_states,
         guilds: snapshot.guilds,
         channels: snapshot.channels,
         read_states,
@@ -895,7 +902,7 @@ fn relay_voice_speaking(state: &AppState, user_id: UserId, data: Option<serde_js
     };
     let payload = serde_json::to_value(event).unwrap_or_default();
     if whisper.is_empty() {
-        voice_state::publish(state, &own, VOICE_SPEAKING, payload);
+        voice_state::publish_in_channel(state, &own, VOICE_SPEAKING, payload);
         return;
     }
     let present: Vec<UserId> = whisper
@@ -1460,7 +1467,10 @@ mod tests {
                 state.clone(),
                 session_id.clone(),
                 (viewer, SessionId::from_u64(1)),
-                Audience::new(viewer, Vec::new()),
+                (
+                    Audience::new(viewer, Vec::new()),
+                    VoiceSight::new(viewer, &[], &[]),
+                ),
                 events,
                 None,
                 Some(discretion),

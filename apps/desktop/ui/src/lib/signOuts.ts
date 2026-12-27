@@ -23,6 +23,9 @@ function rest(): void {
 async function close(userId: Id): Promise<boolean> {
   try {
     const session = await api.request<Session>("POST", "/auth/refresh", { user_id: userId }, false);
+    if (!stillOwed(userId)) {
+      return false;
+    }
     const response = await fetch(`${api.getBaseUrl()}/api/v1/auth/logout`, {
       method: "POST",
       headers: { authorization: `Bearer ${session.token}` },
@@ -37,9 +40,19 @@ function entering(): boolean {
   return get(app).user === null && api.getToken() !== null;
 }
 
+function stillOwed(userId: Id): boolean {
+  return !entering() && get(app).user?.id !== userId && owedSignOuts().includes(userId);
+}
+
+export async function silencePush(): Promise<void> {
+  const worker = await navigator.serviceWorker?.getRegistration();
+  const subscription = await worker?.pushManager?.getSubscription();
+  await subscription?.unsubscribe();
+}
+
 async function settle(): Promise<void> {
   for (const userId of owedSignOuts()) {
-    if (!entering() && get(app).user?.id !== userId && (await close(userId))) {
+    if (stillOwed(userId) && (await close(userId))) {
       oweSignOut(userId, false);
     }
   }

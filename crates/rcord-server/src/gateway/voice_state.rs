@@ -215,27 +215,7 @@ impl VoiceState {
     }
 
     pub fn departure(&self, user_id: UserId) -> VoiceStateEvent {
-        VoiceStateEvent {
-            guild_id: self.guild_id,
-            channel_id: None,
-            dm_id: self.dm_id(),
-            user_id,
-            self_mute: false,
-            self_deaf: false,
-            self_stream: false,
-            self_video: false,
-            server_mute: false,
-            server_deaf: false,
-            occupied_since: None,
-            priority_speaking: false,
-            allow_voice_replay: false,
-            allow_stream_clips: false,
-            stage_role: None,
-            request_to_speak_at: None,
-            bot: self.bot,
-            suppress: false,
-            encrypted: false,
-        }
+        absence(self.guild_id, self.dm_id(), user_id, self.bot)
     }
 
     fn participant(&self, user_id: UserId) -> CallParticipant {
@@ -248,6 +228,35 @@ impl VoiceState {
             allow_voice_replay: self.allow_voice_replay,
             allow_stream_clips: self.allow_stream_clips,
         }
+    }
+}
+
+pub fn absence(
+    guild_id: Option<GuildId>,
+    dm_id: Option<ChannelId>,
+    user_id: UserId,
+    bot: bool,
+) -> VoiceStateEvent {
+    VoiceStateEvent {
+        guild_id,
+        channel_id: None,
+        dm_id,
+        user_id,
+        self_mute: false,
+        self_deaf: false,
+        self_stream: false,
+        self_video: false,
+        server_mute: false,
+        server_deaf: false,
+        occupied_since: None,
+        priority_speaking: false,
+        allow_voice_replay: false,
+        allow_stream_clips: false,
+        stage_role: None,
+        request_to_speak_at: None,
+        bot,
+        suppress: false,
+        encrypted: false,
     }
 }
 
@@ -2469,7 +2478,7 @@ pub fn quiet_speaker(state: &AppState, user_id: UserId, scope: &VoiceState) {
         user_id,
         speaking: false,
     };
-    publish(state, scope, VOICE_SPEAKING, GatewayEvent::payload(&event));
+    publish_in_channel(state, scope, VOICE_SPEAKING, GatewayEvent::payload(&event));
 }
 
 pub async fn apply_whisper(
@@ -2816,7 +2825,7 @@ pub fn fall_back_to_peers(state: &AppState, current: &VoiceState) -> bool {
     if !state.voice.set_mode(current.channel_id, VoiceMode::P2p) {
         return false;
     }
-    publish(
+    publish_in_channel(
         state,
         current,
         VOICE_MODE_UPDATE,
