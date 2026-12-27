@@ -11,7 +11,7 @@ use crate::state::AppState;
 use crate::storage::local_fs;
 use axum::extract::{Path, State};
 use axum::Json;
-use rcord_db::repos::{emojis, guilds, instance, official_bot, users};
+use rcord_db::repos::{channels, emojis, guilds, instance, official_bot, users};
 use rcord_proto::discovery::{GuildTemplate, TemplateChannel};
 use rcord_proto::gateway::{
     GuildCreateEvent, GuildDeleteEvent, GuildMemberAddEvent, GuildMemberRemoveEvent, GUILD_DELETE,
@@ -29,6 +29,11 @@ use std::time::Duration;
 const NAME_MAX_CHARS: usize = 64;
 const CHANGE_LIMIT: u32 = 30;
 const CHANGE_WINDOW: Duration = Duration::from_secs(60);
+const MEMBERSHIP_RETRIES: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(5),
+    Duration::from_secs(30),
+];
 
 pub(super) fn validated_name(raw: &str) -> AppResult<String> {
     let name = raw.trim();
@@ -162,7 +167,7 @@ pub async fn create(
         ],
     };
     guilds::create(&state.db.pool, &guild, &defaults).await?;
-    announce_membership(&state, user.id, &guild, defaults).await?;
+    announce_membership(&state, user.id, &guild).await;
     crate::official_bot::welcome(&state, guild.id).await;
     Ok(Json(guild))
 }
@@ -233,12 +238,8 @@ async fn templated_channels(
     channels
 }
 
-pub(super) async fn announce_membership(
-    state: &AppState,
-    user_id: UserId,
-    guild: &Guild,
-    channels: Vec<Channel>,
-) -> AppResult<()> {
+async fn tell_membership(state: &AppState, user_id: UserId, guild: &Guild) -> AppResult<()> {
+    let channels = channels::list_guild(&state.db.pool, guild.id).await?;
     let members: Vec<(GuildId, UserId)> = guilds::list_members(&state.db.pool, guild.id)
         .await?
         .into_iter()
@@ -273,6 +274,39 @@ pub(super) async fn announce_membership(
         GatewayEvent::payload(&payload),
     ));
     Ok(())
+}
+
+async fn tell_membership_again(
+    state: &AppState,
+    user_id: UserId,
+    guild_id: GuildId,
+) -> AppResult<()> {
+    if !guilds::is_member(&state.db.pool, guild_id, user_id).await? {
+        return Ok(());
+    }
+    match guilds::get(&state.db.pool, guild_id).await? {
+        Some(guild) => tell_membership(state, user_id, &guild).await,
+        None => Ok(()),
+    }
+}
+
+pub(super) async fn announce_membership(state: &AppState, user_id: UserId, guild: &Guild) {
+    let Err(error) = tell_membership(state, user_id, guild).await else {
+        return;
+    };
+    tracing::warn!(%error, guild_id = %guild.id, "a new membership could not be announced, trying again");
+    let (state, guild_id) = (state.clone(), guild.id);
+    tokio::spawn(async move {
+        for wait in MEMBERSHIP_RETRIES {
+            tokio::time::sleep(wait).await;
+            match tell_membership_again(&state, user_id, guild_id).await {
+                Ok(()) => return,
+                Err(error) => {
+                    tracing::warn!(%error, %guild_id, "a new membership is still not announced");
+                }
+            }
+        }
+    });
 }
 
 pub(super) async fn announce_arrival(state: &AppState, guild_id: GuildId, user: User) {

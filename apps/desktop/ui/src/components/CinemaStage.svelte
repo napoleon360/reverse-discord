@@ -627,7 +627,6 @@
     gap: 12px;
     padding: 12px 14px 28px;
     background-image: var(--rcord-stage-top-gradient);
-    transition: opacity 220ms var(--rcord-ease);
   }
   .identity {
     display: flex;
@@ -699,12 +698,12 @@
     background-color: var(--rcord-stage-pill);
     box-shadow: var(--rcord-stage-shadow);
     transform: translateX(-50%);
-    transition: opacity 220ms var(--rcord-ease);
   }
   .cinema-root[data-idle="true"] .cinema-top,
   .cinema-root[data-idle="true"] .cinema-pill {
     opacity: 0;
     pointer-events: none;
+    transition: opacity 220ms var(--rcord-ease);
   }
   .cinema-button {
     display: inline-flex;

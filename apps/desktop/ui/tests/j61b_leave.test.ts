@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { get } from "svelte/store";
-import { captures, connections, decide, dispatch, enter, hold, openVoiceRig, published, reconnect, requests, server, sounds, turns } from "./support/voiceRig.ts";
+import { captures, connections, decide, dispatch, enter, hold, openVoiceRig, published, reconnect, requests, server, silence, sounds, turns } from "./support/voiceRig.ts";
 import type { Step } from "./support/voiceRig.ts";
 
 const { store, late, shared, session } = await openVoiceRig();
@@ -96,6 +96,44 @@ test("a share or a camera that starts while its owner leaves shows nothing, neit
     }
   }
   assert.deepEqual(wrong, []);
+});
+
+test("a start that the server never answers gives its place back, publishes nothing and says it", async () => {
+  for (const [way, , start] of WAYS) {
+    await clear();
+    await enter(store, HERE);
+    const silent = hold("request");
+    const done = start();
+    await silent.reached;
+    mock.timers.tick(19_000);
+    await turns();
+    assert.equal(captures.some((capture) => capture.live()), true, `${way}: still waiting`);
+    mock.timers.tick(1_000);
+    assert.equal(await done, false, way);
+    await turns();
+    assert.match(get(app).error ?? "", /pas répondu à temps/, way);
+    assert.deepEqual([shows(), published.length, captures.some((capture) => capture.live())], [false, 0, false], way);
+    const last = requests.findLast(({ path }) => path.endsWith("/voice/state"));
+    assert.ok(last?.body?.self_stream === false || last?.body?.self_video === false, `${way}: the server is told that nothing is shown`);
+    silent.release();
+    await turns();
+    assert.deepEqual([shows(), published.length], [false, 0], `${way}: a late answer starts nothing`);
+    assert.equal(await start(), true, `${way}: the place is free again`);
+  }
+});
+
+test("a share that loses its sound on the way tells it to the person sharing, and only for the share on the screen", async () => {
+  await clear();
+  await enter(store, HERE);
+  assert.equal(await late.startScreenShare("720p30" as never, { audio: true }), true);
+  assert.deepEqual([get(app).screenAudio, get(app).shareAudioNotice], [true, null]);
+  const former = silence.tell;
+  former("Partage sans son");
+  assert.deepEqual([get(app).screenAudio, get(app).shareAudioNotice], [false, "Partage sans son"]);
+  await session.endScreenShare(true);
+  assert.equal(await late.startScreenShare("720p30" as never, { audio: true }), true);
+  former("Ancien partage");
+  assert.deepEqual([get(app).screenAudio, get(app).shareAudioNotice], [true, null]);
 });
 
 test("a share and a camera that start in peace are published once, then again after a cut and after a move", async () => {

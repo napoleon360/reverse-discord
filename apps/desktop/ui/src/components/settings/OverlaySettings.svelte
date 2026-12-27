@@ -290,7 +290,8 @@
             type="button"
             class="keys"
             class:recording
-            aria-labelledby="overlay-shortcut-label"
+            id="overlay-shortcut-keys"
+            aria-labelledby="overlay-shortcut-label overlay-shortcut-keys"
             aria-describedby="overlay-shortcut-help"
             data-testid="overlay-lock-shortcut"
             disabled={disabled && DESKTOP}

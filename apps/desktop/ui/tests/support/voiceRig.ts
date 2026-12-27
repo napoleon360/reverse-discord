@@ -94,6 +94,7 @@ function stopped(stream: MediaStream | null): void {
 type Connection = { mode: string; closed: boolean; place: string; microphone: null; fail: (failure: Error) => void };
 
 export const connections: Connection[] = [];
+export const silence: { tell: (text: string) => void } = { tell: () => undefined };
 
 let place = "";
 let seat: string | null = null;
@@ -122,7 +123,8 @@ const media = {
   readQuality: async () => null,
   watchSpeaking: () => null,
   stopStream: stopped,
-  captureScreen: async () => {
+  captureScreen: async (...[, , , options]: [unknown, unknown, unknown, { onSilence?: (text: string) => void }?]) => {
+    silence.tell = (text) => options?.onSilence?.(text);
     await reach("capture");
     return capture("video", "audio");
   },

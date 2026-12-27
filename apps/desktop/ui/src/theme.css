@@ -45,6 +45,9 @@
   --rcord-stage-leave-hover: #a82a2a;
   --rcord-stage-leave-text: #ffffff;
   --rcord-stage-speaking: #23a55a;
+  --rcord-stage-success: #10b981;
+  --rcord-stage-warning: #fbbf24;
+  --rcord-stage-danger: #fb7185;
   --rcord-stage-top-gradient: linear-gradient(to bottom, rgba(11, 13, 18, 0.88) 0%, rgba(11, 13, 18, 0.5) 60%, rgba(11, 13, 18, 0) 100%);
   --rcord-discover-hero-start: #3b45c4;
   --rcord-discover-hero-end: #6d2fc0;
@@ -974,6 +977,7 @@ textarea {
 .button-quiet,
 .button-ghost,
 .button-danger {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;

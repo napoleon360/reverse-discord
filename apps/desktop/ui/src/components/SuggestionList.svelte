@@ -1,4 +1,6 @@
 <script lang="ts" generics="T extends { key: string; label: string; detail: string | null; color: string | null; image: string | null; glyph: string | null }">
+  import { nameInk } from "../lib/nameInk";
+
   type Props = { suggestions: readonly T[]; active: number; onchoose: (suggestion: T) => void };
 
   let { suggestions, active, onchoose }: Props = $props();
@@ -21,7 +23,7 @@
         {:else if suggestion.glyph}
           <span class="suggestion-glyph" aria-hidden="true">{suggestion.glyph}</span>
         {/if}
-        <span class="suggestion-label" style:color={suggestion.color ?? undefined}>
+        <span class="suggestion-label" style:color={$nameInk(suggestion.color, "card") ?? undefined}>
           {suggestion.label}
         </span>
         {#if suggestion.detail}

@@ -88,7 +88,7 @@
         </section>
       {/if}
       {#if previewUrl !== null}
-        <img class="preview" src={previewUrl} alt={`Aperçu du thème ${mod.manifest.name}`} />
+        <img class="preview" src={previewUrl} alt="Aperçu fourni avec le thème" />
       {/if}
       <dl class="facts">
         <div>

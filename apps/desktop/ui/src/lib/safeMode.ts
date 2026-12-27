@@ -13,7 +13,7 @@ import { watchMods } from "./mods/guardWatch";
 import { blockKey, marketRegistry } from "./mods/marketRegistry";
 import type { MarketRegistry } from "./mods/marketRegistry";
 import { ZONE_ANCESTOR, pinHost } from "./pinnedHost";
-import { SHOWN_ZONE, TRIAL_SELECTOR, ZONE_SELECTOR, sensitiveScreenShown } from "./protectedScreen";
+import { SCREEN_ZONE, SHOWN_ZONE, TRIAL_SELECTOR, ZONE_SELECTOR, sensitiveScreenShown } from "./protectedScreen";
 
 export { COMPILED_CSS_KEY, SAFE_MODE_EVENT, SAFE_MODE_KEY, SHOWN_ZONE, WALLPAPER_FLAG_KEY, ZONE_ANCESTOR, sensitiveScreenShown };
 export const GUARD_TAG = "rcord-safe-guard";
@@ -84,6 +84,7 @@ const ROOT_GUARD: ReadonlyArray<[string, string]> = [
   ["content-visibility", "visible"],
   ["clip-path", "none"],
   ["mask", "none"],
+  ["interactivity", "auto"],
 ];
 const GUARD_CSS = `:host{all:initial}
 .wrap{display:flex;flex-direction:column;align-items:flex-start;gap:6px;font:600 12px/1.3 "Segoe UI",system-ui,sans-serif;color:#f3f4f6}
@@ -354,7 +355,7 @@ export function markZoneAncestors(zones: Iterable<ZoneNode>, marked: ReadonlySet
 }
 
 function syncZoneAncestors(on: boolean): void {
-  const zones = on ? Array.from(document.querySelectorAll<HTMLElement>(SHOWN_ZONE)) : [];
+  const zones = on ? Array.from(document.querySelectorAll<HTMLElement>(SCREEN_ZONE)) : [];
   zoneAncestors = markZoneAncestors(zones, zoneAncestors) as Set<Element>;
 }
 

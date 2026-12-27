@@ -23,7 +23,7 @@ Sources consultées avant le code, fiche rédigée et marquée à la fin du jalo
 
 ## Atténuation des autres applications
 
-Fonction désactivée par défaut et marquée « Expérimental » dans les réglages, à cause du défaut connu de la ligne 12.
+Fonction désactivée par défaut et marquée « Expérimental » dans les réglages : elle touche le volume d’autres programmes et n’a pas été essayée avec de vraies applications (limites à la ligne 12).
 
 | # | Référence | rcord | Marque |
 | --- | --- | --- | --- |
@@ -31,7 +31,7 @@ Fonction désactivée par défaut et marquée « Expérimental » dans les régl
 | 9 | Baisse quand d’autres parlent (comportement décrit par la page d’aide ; intitulé exact de l’option non trouvé dans une page officielle) | interrupteur « Baisser les autres applications quand quelqu'un parle » | identique |
 | 10 | Baisse quand je parle (option citée par des fils de la communauté, non confirmée par une page officielle) | interrupteur « Baisser aussi quand vous parlez » | adapté à rcord : option non confirmée chez Discord, proposée et décochée par défaut |
 | 11 | Variation brusque (plainte de la communauté) | descente en 180 ms, remontée en 700 ms | adapté à rcord |
-| 12 | Volumes rendus à la fin | volumes d’origine écrits sur disque avant toute baisse, rendus à la fin de l’appel, à la fermeture et au démarrage qui suit un plantage ; un volume changé à la main de plus de 2 % pendant l’atténuation est gardé. Défaut connu, mesuré le 22 décembre 2026 : une fenêtre ouverte pendant une baisse, ou dans les quelques secondes qui suivent la fin de la parole, peut garder le volume baissé (section 9 d’`ETAT_PROJET.md`) | adapté à rcord : garanties tenues pour une fenêtre ouverte avant la baisse, pas pour une fenêtre ouverte pendant ou juste après |
+| 12 | Volumes rendus à la fin | volumes d’origine écrits sur disque avant toute baisse, rendus à la fin de l’appel, à la fermeture et au démarrage qui suit un plantage ; un volume changé à la main pendant l’atténuation est gardé. Depuis le 27 décembre 2026, le relevé se fait par application et non par fenêtre, parce que Windows retient un volume par application : une fenêtre ouverte pendant une baisse, ou juste après, retrouve le volume d’origine. Essayé sur le vrai mélangeur de Windows avec de petits programmes d’essai (17 situations), pas avec un jeu ni un lecteur. Limites : une application fermée pendant la baisse retrouve son volume à sa réouverture, en 5 s d’abord puis en 60 s au plus ; un volume qu’une application règle elle-même peut, dans environ 2 % des cas, être pris pour celui de rcord tant que la baisse dure | adapté à rcord |
 | 13 | Disponibilité hors de l’application de bureau : aucune page officielle consultée ne la précise | section masquée dans le navigateur | non documenté : un navigateur ne donne pas accès au volume des autres applications |
 | 14 | macOS et Linux | rien | non fait : API de session audio propre à Windows, section 9 |
 

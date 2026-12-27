@@ -65,6 +65,10 @@ const prefsStore = writable<OsDuckingPrefs>(stored());
 
 export const osDucking: Readable<OsDuckingPrefs> = { subscribe: prefsStore.subscribe };
 
+const blockedStore = writable(false);
+
+export const osDuckingBlocked: Readable<boolean> = { subscribe: blockedStore.subscribe };
+
 export function setOsDucking(patch: Partial<OsDuckingPrefs>): void {
   const next = readOsDucking(JSON.stringify({ ...get(prefsStore), ...patch }));
   prefsStore.set(next);
@@ -115,7 +119,13 @@ export function driveOsDucking(source: Readable<DuckingInput>, invoke: Invoke): 
     }
     engaged = wanted;
     sentAmount = prefs.amount;
-    void invoke("set_attenuation", { engaged: wanted, amount: prefs.amount }).catch(() => undefined);
+    void invoke("set_attenuation", { engaged: wanted, amount: prefs.amount })
+      .then((accepted) => {
+        if (wanted) {
+          blockedStore.set(accepted === false);
+        }
+      })
+      .catch(() => undefined);
   };
   const stopInput = source.subscribe((next) => {
     input = next;

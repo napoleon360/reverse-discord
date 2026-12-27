@@ -1,11 +1,13 @@
 import { get } from "svelte/store";
-import { idSegment, isId, listDmMessages, listDms, request } from "./api";
-import type { DmChannel, DmMessage, Id, MessageRequest } from "./api";
+import { idSegment, isId, listDmMessages, listDms, listMessages, request } from "./api";
+import type { DmChannel, DmMessage, Id, Message, MessageRequest } from "./api";
 import { compareIds } from "./format";
 import { app, ignores, loadReadStates, run, selectDm } from "./store";
 import type { AppState } from "./store";
 
 const PREVIEW_PAGE = 50;
+const RECOUNT_PAGE = 100;
+const RECOUNT_PAGES = 5;
 
 export function openRequests(state: AppState): MessageRequest[] {
   return state.messageRequests.filter(
@@ -37,6 +39,42 @@ export function readRequest(value: unknown): MessageRequest | null {
 export async function refreshRequests(): Promise<void> {
   const messageRequests = await request<MessageRequest[]>("GET", "/users/@me/message-requests");
   app.update((state) => (state.token === null ? state : { ...state, messageRequests }));
+}
+
+type Counted = Pick<Message, "id" | "reactions">;
+
+async function counted(shown: readonly Counted[], page: (before: Id | undefined) => Promise<Counted[]>): Promise<Map<Id, Counted["reactions"]>> {
+  const found = new Map<Id, Counted["reactions"]>();
+  const stored = shown.map((message) => message.id).filter(isId).sort(compareIds);
+  let before: Id | undefined;
+  for (let turn = 0; turn < RECOUNT_PAGES && stored.length > 0; turn += 1) {
+    const read = (await page(before)).sort((left, right) => compareIds(left.id, right.id));
+    read.forEach((message) => found.set(message.id, message.reactions));
+    if (read.length < RECOUNT_PAGE || compareIds(read[0].id, stored[0]) <= 0) {
+      break;
+    }
+    before = read[0].id;
+  }
+  return found;
+}
+
+function recounted<T extends Counted>(messages: T[], found: ReadonlyMap<Id, Counted["reactions"]>): T[] {
+  return messages.map((message) => (found.has(message.id) ? { ...message, reactions: found.get(message.id) } : message));
+}
+
+async function recountReactions(): Promise<void> {
+  const { activeChannelId, activeDmId, dmMessages, messages, mode } = get(app);
+  if (mode === "home" && activeDmId !== null) {
+    const found = await counted(dmMessages, (before) => listDmMessages(activeDmId, before === undefined ? {} : { before }, RECOUNT_PAGE));
+    app.update((state) => (state.activeDmId === activeDmId ? { ...state, dmMessages: recounted(state.dmMessages, found) } : state));
+  } else if (mode !== "home" && activeChannelId !== null) {
+    const found = await counted(messages, (before) => listMessages(activeChannelId, before === undefined ? {} : { before }, RECOUNT_PAGE));
+    app.update((state) => (state.activeChannelId === activeChannelId ? { ...state, messages: recounted(state.messages, found) } : state));
+  }
+}
+
+export async function followIgnores(): Promise<void> {
+  await Promise.all([refreshRequests(), recountReactions()]);
 }
 
 export async function followRequest(payload: Record<string, unknown>): Promise<void> {

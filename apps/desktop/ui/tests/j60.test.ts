@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import test, { mock } from "node:test";
+import { writable } from "svelte/store";
 import { CAMERA_EFFECTS, normalizeAudioPrefs } from "../src/lib/audioPrefs.ts";
 import { EFFECT_GROUPS, PRESET_EFFECTS, isPreset, paintPreset, seeded } from "../src/lib/cameraBackdrops.ts";
 import type { Painter2D } from "../src/lib/cameraBackdrops.ts";
@@ -38,7 +39,7 @@ import {
   startRnnoise,
   wasmSupported,
 } from "../src/lib/noiseSuppression.ts";
-import { OS_DUCKING_DEFAULT, readOsDucking, setOsDucking, shouldDuck } from "../src/lib/osDucking.ts";
+import { OS_DUCKING_DEFAULT, driveOsDucking, readOsDucking, setOsDucking, shouldDuck } from "../src/lib/osDucking.ts";
 import { renderComponent } from "./support/render.ts";
 import { THEMES, colorIn, rulesOf, styled } from "./support/themes.ts";
 import { contrastOf } from "../src/lib/cosmeticIds.ts";
@@ -424,15 +425,37 @@ test("lowering other applications is off by default and its section says that it
   assert.equal(title.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim(), "Atténuation des autres applications Expérimental");
   assert.doesNotMatch(title, /aria-hidden|hidden=/);
   const words = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
-  assert.match(words, /une application peut garder un volume baissé/);
+  assert.match(words, /peut laisser un volume baissé/);
   assert.match(words, /le remettre dans le mélangeur de volume de Windows/);
-  const tolerance = /USER_TOLERANCE: f32 = 0\.(\d\d);/.exec(readFileSync(new URL("../../src-tauri/src/attenuation.rs", import.meta.url), "utf8"))?.[1];
-  assert.match(words, new RegExp(`un écart de ${Number(tolerance)} % au plus passe inaperçu`), "the page names the tolerance of the program");
-  assert.doesNotMatch(words, /volumes d'origine reviennent|sont remis au prochain démarrage|jamais/);
+  const slowest = /STALE_SLOW_TICK: Duration = Duration::from_secs\((\d+)\);/.exec(readFileSync(new URL("../../src-tauri/src/attenuation.rs", import.meta.url), "utf8"))?.[1];
+  assert.equal(Number(slowest), 60);
+  assert.match(words, /en une minute au plus/, "the page names the slowest pace of the program");
+  assert.doesNotMatch(words, /sans risque|toujours|jamais/);
   setOsDucking({ enabled: true });
   try {
     assert.match(switchOf(await shown(), "attenuation-enabled"), /aria-checked="true"/, "the default is read from the setting, not written in the page");
   } finally {
+    setOsDucking(OS_DUCKING_DEFAULT);
+  }
+});
+
+test("when Windows refuses the file of the volumes, the section says that nothing is lowered, and stops saying it once it works again", async () => {
+  const shown = (): Promise<string> => renderComponent("OsDuckingSettings", {});
+  const input = writable({ connected: true, channelId: "5", self: "1", sending: false, deafened: false, speaking: { "2": true }, states: { "2": { channelId: "5" } } });
+  let blocked = true;
+  setOsDucking({ enabled: true });
+  mock.timers.enable({ apis: ["setInterval"] });
+  const stop = driveOsDucking(input, async (command) => (command === "set_attenuation" ? !blocked : undefined));
+  try {
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(await shown(), /role="status" data-testid="attenuation-blocked">\s*rcord ne baisse plus les autres applications/);
+    blocked = false;
+    mock.timers.tick(1_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.doesNotMatch(await shown(), /attenuation-blocked/);
+  } finally {
+    stop();
+    mock.timers.reset();
     setOsDucking(OS_DUCKING_DEFAULT);
   }
 });

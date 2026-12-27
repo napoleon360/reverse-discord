@@ -10,13 +10,15 @@
 
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { again, at } from "../lib/loadTurns";
+  import type { LoadTurns } from "../lib/loadTurns";
   import type { AccountTab, ChannelDraft, GuildSection, NotificationTarget, PrivacyView } from "../lib/appModals";
   import type { Id } from "../lib/api";
   import { onboardingPanel } from "../lib/panels";
   import { app, closeOverwriteEditor } from "../lib/store";
 
   type Props = {
-    failure: Snippet<[() => void]>;
+    failure: Snippet<[() => void, () => void]>;
     onadmin: () => void;
     settingsOpen: boolean;
     guildSection: GuildSection;
@@ -50,6 +52,8 @@
     screeningOpen = $bindable(),
     followChannelId = $bindable(),
   }: Props = $props();
+
+  const turns = $state<LoadTurns>({});
 
   const homeMode = $derived($app.mode === "home");
   const activeGuild = $derived(
@@ -93,20 +97,20 @@
 </script>
 
 {#if settingsOpen && !homeMode && $app.activeGuildId !== null}
-  {#await import("./GuildSettings.svelte") then view}
+  {#await at(turns.GuildSettings, () => import("./GuildSettings.svelte")) then view}
     <view.default initialSection={guildSection} onclose={() => (settingsOpen = false)} />
   {:catch}
-    {@render failure(() => (settingsOpen = false))}
+    {@render failure(() => (settingsOpen = false), again(turns, "GuildSettings"))}
   {/await}
 {/if}
 
 {#if $app.overwriteEditor !== null && !homeMode && $app.activeGuildId !== null}
-  {#await import("./ChannelPermissions.svelte") then view}
+  {#await at(turns.ChannelPermissions, () => import("./ChannelPermissions.svelte")) then view}
     {#key $app.overwriteEditor?.channelId}
       <view.default onclose={closeOverwriteEditor} />
     {/key}
   {:catch}
-    {@render failure(closeOverwriteEditor)}
+    {@render failure(closeOverwriteEditor, again(turns, "ChannelPermissions"))}
   {/await}
 {/if}
 
@@ -126,7 +130,7 @@
 {/if}
 
 {#if inviteOpen && activeGuild !== null}
-  {#await import("./InviteModal.svelte") then loaded}
+  {#await at(turns.InviteModal, () => import("./InviteModal.svelte")) then loaded}
     {@const InviteModal = loaded.default}
     {#if inviteOpen && activeGuild !== null}
       {#key activeGuild.id}
@@ -138,12 +142,12 @@
       {/key}
     {/if}
   {:catch}
-    {@render failure(() => (inviteOpen = false))}
+    {@render failure(() => (inviteOpen = false), again(turns, "InviteModal"))}
   {/await}
 {/if}
 
 {#if accountOpen && $app.user !== null}
-  {#await import("./AccountSettings.svelte") then view}
+  {#await at(turns.AccountSettings, () => import("./AccountSettings.svelte")) then view}
     <view.default
       initialTab={accountTab}
       onclose={() => (accountOpen = false)}
@@ -151,7 +155,7 @@
       onadmin={onadmin}
     />
   {:catch}
-    {@render failure(() => (accountOpen = false))}
+    {@render failure(() => (accountOpen = false), again(turns, "AccountSettings"))}
   {/await}
 {/if}
 
@@ -173,7 +177,7 @@
 {/if}
 
 {#if notificationTarget !== null && notificationName !== null && !homeMode}
-  {#await import("./NotificationSettings.svelte") then loaded}
+  {#await at(turns.NotificationSettings, () => import("./NotificationSettings.svelte")) then loaded}
     {@const NotificationSettings = loaded.default}
     {#if notificationTarget !== null && notificationName !== null}
       <NotificationSettings
@@ -184,23 +188,23 @@
       />
     {/if}
   {:catch}
-    {@render failure(() => (notificationTarget = null))}
+    {@render failure(() => (notificationTarget = null), again(turns, "NotificationSettings"))}
   {/await}
 {/if}
 
 {#if editedFolderId !== null}
-  {#await import("./FolderSettings.svelte") then loaded}
+  {#await at(turns.FolderSettings, () => import("./FolderSettings.svelte")) then loaded}
     {@const FolderSettings = loaded.default}
     {#if editedFolderId !== null}
       <FolderSettings folderId={editedFolderId} onclose={() => (editedFolderId = null)} />
     {/if}
   {:catch}
-    {@render failure(() => (editedFolderId = null))}
+    {@render failure(() => (editedFolderId = null), again(turns, "FolderSettings"))}
   {/await}
 {/if}
 
 {#if editedChannelId !== null && !homeMode}
-  {#await import("./ChannelEdit.svelte") then loaded}
+  {#await at(turns.ChannelEdit, () => import("./ChannelEdit.svelte")) then loaded}
     {@const ChannelEdit = loaded.default}
     {#if editedChannelId !== null}
       {#key editedChannelId}
@@ -208,7 +212,7 @@
       {/key}
     {/if}
   {:catch}
-    {@render failure(() => (editedChannelId = null))}
+    {@render failure(() => (editedChannelId = null), again(turns, "ChannelEdit"))}
   {/await}
 {/if}
 
@@ -226,12 +230,12 @@
 {/if}
 
 {#if topicChannelId !== null && !homeMode}
-  {#await import("./ChannelTopicModal.svelte") then loaded}
+  {#await at(turns.ChannelTopicModal, () => import("./ChannelTopicModal.svelte")) then loaded}
     {@const ChannelTopicModal = loaded.default}
     {#if topicChannelId !== null}
       <ChannelTopicModal channelId={topicChannelId} onclose={() => (topicChannelId = null)} />
     {/if}
   {:catch}
-    {@render failure(() => (topicChannelId = null))}
+    {@render failure(() => (topicChannelId = null), again(turns, "ChannelTopicModal"))}
   {/await}
 {/if}

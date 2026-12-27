@@ -21,17 +21,25 @@ export const BASE = "rcord-e2ee-v3";
 let opened = 0;
 let sent = 0n;
 
+type LockTask<T> = (lock: { name: string } | null) => T | Promise<T>;
+type LockRequest = <T>(name: string, ...rest: [LockTask<T>] | [{ ifAvailable?: boolean }, LockTask<T>]) => Promise<T>;
+
 export class FakeLocks {
   private readonly queues = new Map<string, Waiting[]>();
 
   readonly names = new Set<string>();
 
-  forTab(life: TabLife): { request: <T>(name: string, task: () => Promise<T>) => Promise<T>; query: () => Promise<{ held: { name: string }[] }> } {
+  forTab(life: TabLife): { request: LockRequest; query: () => Promise<{ held: { name: string; mode: string }[] }> } {
     return {
-      query: async () => ({ held: [...this.queues].filter(([, queue]) => queue.length > 0).map(([name]) => ({ name })) }),
-      request: (name, task) =>
-        new Promise((resolve, reject) => {
+      query: async () => ({ held: [...this.queues].filter(([, queue]) => queue.length > 0).map(([name]) => ({ name, mode: "exclusive" })) }),
+      request: <T>(name: string, ...[second, third]: [LockTask<T>] | [{ ifAvailable?: boolean }, LockTask<T>]) =>
+        new Promise<T>((resolve, reject) => {
           if (life.closed) {
+            return;
+          }
+          const work = (typeof second === "function" ? second : third) as LockTask<T>;
+          if (typeof second !== "function" && second.ifAvailable === true && (this.queues.get(name)?.length ?? 0) > 0) {
+            void Promise.resolve(null).then(work).then(resolve, reject);
             return;
           }
           this.names.add(name);
@@ -40,8 +48,8 @@ export class FakeLocks {
           const entry: Waiting = {
             life,
             start: () => {
-              void Promise.resolve()
-                .then(task)
+              void Promise.resolve({ name })
+                .then(work)
                 .then(resolve, reject)
                 .finally(() => {
                   if (queue[0] === entry) {

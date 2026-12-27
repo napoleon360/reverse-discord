@@ -285,7 +285,13 @@
 <div class="embedded" data-testid="embedded-activity" data-status={view.status} data-greeted={greeted}>
   {#if view.status === "mounted"}
     {#if consent !== null}
-      <div class="consent" role="group" aria-label="Demande d'identification" data-testid="activity-consent">
+      <div
+        class="consent"
+        role="group"
+        aria-label="Demande d'identification"
+        data-testid="activity-consent"
+        data-rcord-protected="activity-consent"
+      >
         <Icon name="shield" size={18} />
         <p>
           <strong>{name}</strong> demande à confirmer votre identité : votre identifiant, votre nom et votre avatar seront transmis

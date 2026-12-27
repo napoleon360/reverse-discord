@@ -302,6 +302,7 @@ async function shareFromBrowser(profile: ShareProfile, options: ScreenShareOptio
     rememberShareChoice(profile, withAudio);
   }
   let notice: string | null = null;
+  let adopted: MediaStream | null = null;
   return beginBroadcast(
     "screen",
     async (media) => {
@@ -310,6 +311,9 @@ async function shareFromBrowser(profile: ShareProfile, options: ScreenShareOptio
         onRetry: options.onRetry,
         onSilence: (text) => {
           notice = text;
+          if (adopted !== null && adopted === get(app).localVideo.screen) {
+            app.update((state) => ({ ...state, screenAudio: false, shareAudioNotice: text }));
+          }
         },
       });
       await clearForShare(captured, null).catch((failure: unknown) => {
@@ -323,6 +327,7 @@ async function shareFromBrowser(profile: ShareProfile, options: ScreenShareOptio
       for (const track of stream.getVideoTracks()) {
         track.addEventListener("ended", () => void endScreenShare(true), { once: true });
       }
+      adopted = stream;
       adoptScreenStream(stream, null, notice);
     },
   );

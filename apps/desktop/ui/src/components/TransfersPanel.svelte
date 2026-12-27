@@ -1,16 +1,6 @@
 <script lang="ts">
-  import {
-    cancelTransfer,
-    openPlace,
-    pausable,
-    pauseTransfer,
-    percentOf,
-    releaseTransfer,
-    resumeTransfer,
-    resumeWith,
-    transferStatus,
-    transfers,
-  } from "../lib/transfers";
+  import { pausable, percentOf, transferStatus } from "../lib/transferText";
+  import { cancelTransfer, openPlace, pauseTransfer, releaseTransfer, resumeTransfer, resumeWith, transfers } from "../lib/transfers";
   import type { Transfer } from "../lib/transfers";
   import { discardUpload } from "../lib/store";
   import Icon from "./Icon.svelte";

@@ -1,5 +1,5 @@
-import { pinHost } from "../pinnedHost";
 import type { GuardTrouble } from "./guardLoop";
+import { CARD_CSS, cardPart, cardShadow, pinAbove } from "./pinnedCard";
 
 export type NoticeView = {
   trouble: GuardTrouble;
@@ -27,20 +27,11 @@ const TROUBLE_TEXT: Readonly<Record<GuardTrouble, string>> = {
 
 const NOTICE_CSS = `:host{all:initial;inset:76px 16px auto auto!important;max-width:400px!important}
 @media (max-width:640px){:host{inset:76px 8px auto 8px!important;max-width:none!important}}
-.card{box-sizing:border-box;display:flex;flex-direction:column;gap:8px;max-height:calc(100dvh - 92px);padding:12px 14px;overflow-y:auto;border:1px solid #f59e0b;border-radius:10px;background:#111318;color:#f3f4f6;box-shadow:0 6px 18px rgba(0,0,0,.5);font:400 13px/1.45 "Segoe UI",system-ui,sans-serif}
-p{margin:0}
+${CARD_CSS}
+.card{max-height:calc(100dvh - 92px)}
 .live{display:flex;flex-direction:column;gap:4px}
 .title{font-size:14px;font-weight:600}
-.next{color:#c4c9d4;font-variant-numeric:tabular-nums}
-.actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
-[hidden]{display:none}
-button{all:initial;box-sizing:border-box;min-height:32px;padding:6px 12px;border:1px solid rgba(255,255,255,.35);border-radius:6px;background:#1d212a;color:#f3f4f6;font:600 13px/1.2 "Segoe UI",system-ui,sans-serif;text-align:center;cursor:pointer}
-button:hover{border-color:#f3f4f6}
-button.main{border-color:#f59e0b;background:#f59e0b;color:#111318}
-button.main:hover{border-color:#fbbf24;background:#fbbf24}
-button[aria-disabled="true"]{border-color:rgba(255,255,255,.35);background:#1d212a;color:#c4c9d4;cursor:default}
-button:focus-visible{outline:2px solid #f3f4f6;outline-offset:2px}
-@media (pointer:coarse){button{min-height:44px}}`;
+.next{color:#c4c9d4;font-variant-numeric:tabular-nums}`;
 
 type Parts = { host: HTMLElement; title: HTMLElement; text: HTMLElement; next: HTMLElement; actions: HTMLElement; main: HTMLButtonElement };
 
@@ -79,13 +70,6 @@ function write(node: HTMLElement, text: string): void {
   node.hidden = text === "";
 }
 
-function element<K extends keyof HTMLElementTagNameMap>(tag: K, name: string, testid: string): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  node.className = name;
-  node.setAttribute("data-testid", testid);
-  return node;
-}
-
 function press(): void {
   if (shown === null || shown.checking) {
     return;
@@ -100,35 +84,26 @@ function press(): void {
 function build(): Parts {
   const host = document.createElement(NOTICE_TAG);
   host.setAttribute("data-testid", "mod-guard-notice");
-  pinHost(host);
-  const shadow = host.attachShadow({ mode: "open" });
-  const styles = new CSSStyleSheet();
-  styles.replaceSync(NOTICE_CSS);
-  shadow.adoptedStyleSheets = [styles];
-  const card = element("section", "card", "mod-guard-card");
+  const card = cardPart("section", "card", "mod-guard-card");
   card.setAttribute("aria-label", "Contrôle des mods");
-  const live = element("div", "live", "mod-guard-live");
+  const live = cardPart("div", "live", "mod-guard-live");
   live.setAttribute("role", "status");
-  const title = element("p", "title", "mod-guard-title");
-  const text = element("p", "text", "mod-guard-text");
+  const title = cardPart("p", "title", "mod-guard-title");
+  const text = cardPart("p", "text", "mod-guard-text");
   live.append(title, text);
-  const next = element("p", "next", "mod-guard-next");
-  const row = element("div", "actions", "mod-guard-actions");
-  const close = element("button", "", "mod-guard-close");
+  const next = cardPart("p", "next", "mod-guard-next");
+  const row = cardPart("div", "actions", "mod-guard-actions");
+  const close = cardPart("button", "", "mod-guard-close");
   close.type = "button";
   close.textContent = "Masquer";
   close.addEventListener("click", () => actions?.close());
-  const main = element("button", "main", "mod-guard-retry");
+  const main = cardPart("button", "main", "mod-guard-retry");
   main.type = "button";
   main.addEventListener("click", press);
   row.append(close, main);
   card.append(live, next, row);
-  shadow.append(card);
-  document.documentElement.append(host);
-  if (typeof host.showPopover === "function") {
-    host.setAttribute("popover", "manual");
-    host.showPopover();
-  }
+  cardShadow(host, NOTICE_CSS, card);
+  pinAbove(host);
   return { host, title, text, next, actions: row, main };
 }
 

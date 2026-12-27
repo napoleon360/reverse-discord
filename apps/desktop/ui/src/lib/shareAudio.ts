@@ -107,17 +107,20 @@ function surfaceOf(stream: SharedStream): unknown {
   return stream.getVideoTracks()[0]?.getSettings().displaySurface;
 }
 
-export function keepSoundApart(stream: SharedStream): void {
+export function keepSoundApart(stream: SharedStream): boolean {
   if (surfaceOf(stream) === "browser") {
-    return;
+    return false;
   }
+  let cut = false;
   for (const track of [...stream.getAudioTracks()]) {
     if ((track.getSettings() as { restrictOwnAudio?: unknown }).restrictOwnAudio !== true) {
       stream.removeTrack(track);
       track.stop();
       silenced.add(stream);
+      cut = true;
     }
   }
+  return cut;
 }
 
 export function captureIssue(requested: boolean, stream: SharedStream, separates: boolean): ShareAudioIssue | null {

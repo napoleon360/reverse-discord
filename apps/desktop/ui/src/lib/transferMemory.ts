@@ -1,4 +1,4 @@
-export type Remembered = { id: string; place: string; guildId: string | null; spoiler?: boolean };
+export type Remembered = { id: string; place: string; guildId: string | null; spoiler?: boolean; turn?: number };
 
 function isRemembered(entry: unknown): entry is Remembered {
   if (typeof entry !== "object" || entry === null) {
@@ -23,6 +23,10 @@ export function readRemembered(raw: string | null): Remembered[] {
 
 export function withSpoiler(list: Remembered[], id: string, spoiler: boolean): Remembered[] {
   return list.map((entry) => (entry.id === id ? { ...entry, spoiler } : entry));
+}
+
+export function withTurn(list: Remembered[], id: string, turn: number): Remembered[] {
+  return list.map((entry) => (entry.id === id ? { ...entry, turn } : entry));
 }
 
 export function restoredSpoiler(memory: Remembered, declared: boolean, attachment: { spoiler?: boolean } | null): boolean {

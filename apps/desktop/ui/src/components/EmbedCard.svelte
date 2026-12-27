@@ -213,7 +213,7 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding: 9px 14px;
+    padding: 9px 34px 9px 14px;
     border-radius: var(--radius-md);
     color: inherit;
     text-decoration: none;
@@ -361,6 +361,14 @@
   @media (hover: none) {
     .hide {
       opacity: 1;
+    }
+  }
+  @media (max-width: 767px) {
+    .text {
+      padding-right: 44px;
+    }
+    .fallback {
+      padding-right: 58px;
     }
   }
 </style>

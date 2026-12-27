@@ -138,7 +138,7 @@
         {showCode ? "Masquer le code source" : "Inspecter le code source"}
       </button>
       {#if showCode}
-        <textarea class="code" id="plugin-consent-code" readonly rows="12" spellcheck="false" aria-label={`Code source de ${mod.manifest.name}`} data-testid="plugin-consent-code" value={mod.code ?? ""}></textarea>
+        <textarea class="code" id="plugin-consent-code" readonly rows="12" spellcheck="false" aria-label={`Code source du plugin ${mod.manifest.id}`} data-testid="plugin-consent-code" value={mod.code ?? ""}></textarea>
       {/if}
       {#if error}
         <p class="ui-alert danger" role="alert" data-testid="plugin-consent-error">{error}</p>

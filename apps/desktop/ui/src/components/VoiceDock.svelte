@@ -31,12 +31,12 @@
     poor: "mauvaise",
   };
 
-  const loadDetails = () => import("./VoiceDetails.svelte");
-  const loadAudio = () => import("./VoiceAudioMenu.svelte");
-  const loadCamera = () => import("./VoiceCameraMenu.svelte");
-  const loadShare = () => import("./VoiceShareMenu.svelte");
-  const loadActivities = () => import("./VoiceActivities.svelte");
-  const loadSounds = () => import("./Soundboard.svelte");
+  const loadDetails = (_turn = 0) => import("./VoiceDetails.svelte");
+  const loadAudio = (_turn = 0) => import("./VoiceAudioMenu.svelte");
+  const loadCamera = (_turn = 0) => import("./VoiceCameraMenu.svelte");
+  const loadShare = (_turn = 0) => import("./VoiceShareMenu.svelte");
+  const loadActivities = (_turn = 0) => import("./VoiceActivities.svelte");
+  const loadSounds = (_turn = 0) => import("./Soundboard.svelte");
   const loadWatch = () => import("./WatchTogether.svelte");
   const loadWhisper = () => import("./WhisperBanner.svelte");
 
@@ -44,6 +44,7 @@
 
   let active = $state<PopoverState>("none");
   let proofTurn = $state(0);
+  let loadTurn = $state(0);
   let soundsOpen = $state(false);
   let cameraOpen = $state(false);
   let switching = $state(false);
@@ -364,7 +365,7 @@
 {/snippet}
 
 {#if compact}
-  <section class="voice compact" aria-label={call === null ? "Salon vocal en cours" : "Appel en cours"} data-testid="call-controls">
+  <section class="voice compact" aria-label={call === null ? "Commandes du salon vocal" : "Commandes de l'appel"} data-testid="call-controls">
     {#if whispering}
       {#await loadWhisper() then loaded}
         {@const WhisperBanner = loaded.default}
@@ -707,6 +708,13 @@
     </div>
   </section>
 
+  {#snippet unloaded()}
+    <div class="unloaded" role="alert" data-testid="voice-panel-failure">
+      <p>Ce panneau n'a pas pu être chargé : vérifiez la connexion au serveur, puis réessayez.</p>
+      <button type="button" class="button-quiet ui-compact" data-testid="load-retry" onclick={() => (loadTurn += 1)}>Réessayer</button>
+    </div>
+  {/snippet}
+
   {#if shown !== null}
     <VoicePopover
       kind={shown}
@@ -717,7 +725,7 @@
       onclose={close}
     >
       {#if shown === "connection"}
-        {#await loadDetails() then loaded}
+        {#await loadDetails(loadTurn) then loaded}
           {@const VoiceDetails = loaded.default}
           <VoiceDetails
             {history}
@@ -731,10 +739,10 @@
             }}
           />
         {:catch}
-          <span class="sr-only">Module indisponible hors ligne.</span>
+          {@render unloaded()}
         {/await}
       {:else if shown === "audio"}
-        {#await loadAudio() then loaded}
+        {#await loadAudio(loadTurn) then loaded}
           {@const VoiceAudioMenu = loaded.default}
           <VoiceAudioMenu
             channelId={voiceChannelId}
@@ -746,10 +754,10 @@
             }}
           />
         {:catch}
-          <span class="sr-only">Module indisponible hors ligne.</span>
+          {@render unloaded()}
         {/await}
       {:else if shown === "camera"}
-        {#await loadCamera() then loaded}
+        {#await loadCamera(loadTurn) then loaded}
           {@const VoiceCameraMenu = loaded.default}
           <VoiceCameraMenu
             onvoicesettings={() => {
@@ -758,17 +766,17 @@
             }}
           />
         {:catch}
-          <span class="sr-only">Module indisponible hors ligne.</span>
+          {@render unloaded()}
         {/await}
       {:else if shown === "screen"}
-        {#await loadShare() then loaded}
+        {#await loadShare(loadTurn) then loaded}
           {@const VoiceShareMenu = loaded.default}
           <VoiceShareMenu blocker={streamBlocker} onlaunch={() => (active = "none")} />
         {:catch}
-          <span class="sr-only">Module indisponible hors ligne.</span>
+          {@render unloaded()}
         {/await}
       {:else if shown === "activities" && voiceChannelId !== null}
-        {#await loadActivities() then loaded}
+        {#await loadActivities(loadTurn) then loaded}
           {@const VoiceActivities = loaded.default}
           <VoiceActivities
             channelId={voiceChannelId}
@@ -780,15 +788,15 @@
             onlaunch={() => (active = "none")}
           />
         {:catch}
-          <span class="sr-only">Module indisponible hors ligne.</span>
+          {@render unloaded()}
         {/await}
       {:else if shown === "soundboard"}
         <div class="sounds">
-          {#await loadSounds() then loaded}
+          {#await loadSounds(loadTurn) then loaded}
             {@const Soundboard = loaded.default}
             <Soundboard guildId={$app.voice.guildId} />
           {:catch}
-            <span class="sr-only">Module indisponible hors ligne.</span>
+            {@render unloaded()}
           {/await}
         </div>
       {/if}
@@ -806,6 +814,18 @@
 {/if}
 
 <style>
+  .unloaded {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--rcord-space-2);
+    padding: var(--rcord-space-3);
+    color: var(--rcord-text-normal);
+    font-size: var(--rcord-font-size-sm);
+  }
+  .unloaded p {
+    margin: 0;
+  }
   .voice {
     display: flex;
     flex: none;

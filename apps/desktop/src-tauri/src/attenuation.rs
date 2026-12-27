@@ -10,10 +10,15 @@ pub const RAMP_UP: Duration = Duration::from_millis(700);
 pub const WATCHDOG: Duration = Duration::from_secs(4);
 pub const RAMP_TICK: Duration = Duration::from_millis(40);
 pub const HOLD_TICK: Duration = Duration::from_millis(400);
-pub const ORPHAN_TICK: Duration = Duration::from_secs(5);
-pub const ORPHAN_SLOW_TICK: Duration = Duration::from_secs(60);
-pub const ORPHAN_WINDOW: Duration = Duration::from_secs(300);
-pub const USER_TOLERANCE: f32 = 0.02;
+pub const SETTLE: Duration = Duration::from_secs(12);
+pub const SETTLE_TICK: Duration = Duration::from_secs(1);
+pub const STALE_TICK: Duration = Duration::from_secs(5);
+pub const STALE_SLOW_TICK: Duration = Duration::from_secs(60);
+pub const STALE_WINDOW: Duration = Duration::from_secs(300);
+const GRAIN: f32 = 0.005;
+const MARK: f32 = 0.0007;
+const EXACT: f32 = 0.000_05;
+const UNMARKED_TOLERANCE: f32 = 0.02;
 const SETTLED: f32 = 0.001;
 const MAX_DEPTH: usize = 16;
 const MAX_SESSIONS: usize = 512;
@@ -38,6 +43,10 @@ impl Processes {
     pub fn insert(&mut self, pid: u32, parent: u32, executable: &str) {
         self.entries
             .insert(pid, (parent, executable.to_ascii_lowercase()));
+    }
+
+    fn knows(&self, pid: u32) -> bool {
+        self.entries.contains_key(&pid)
     }
 
     fn executable(&self, pid: u32) -> Option<&str> {
@@ -75,27 +84,8 @@ impl Processes {
 }
 
 pub trait SessionManager {
-    fn sessions(&mut self) -> Result<(Vec<Session>, Processes), String>;
+    fn sessions(&mut self) -> Result<(Vec<Session>, Option<Processes>), String>;
     fn set_volume(&mut self, key: &str, volume: f32) -> Result<(), String>;
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Saved {
-    pub original: f32,
-    pub applied: f32,
-    #[serde(default)]
-    pub group: String,
-    #[serde(default)]
-    pub orphan: bool,
-}
-
-fn near(left: f32, right: f32) -> bool {
-    (unit(left) - unit(right)).abs() <= USER_TOLERANCE
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Journal {
-    pub sessions: BTreeMap<String, Saved>,
 }
 
 fn unit(value: f32) -> f32 {
@@ -106,39 +96,202 @@ fn unit(value: f32) -> f32 {
     }
 }
 
+fn same(left: f32, right: f32) -> bool {
+    (unit(left) - unit(right)).abs() <= EXACT
+}
+
+fn near(left: f32, right: f32) -> bool {
+    (unit(left) - unit(right)).abs() <= UNMARKED_TOLERANCE
+}
+
+fn marked(volume: f32) -> bool {
+    let grains = ((volume - MARK) / GRAIN).round();
+    grains >= 0.0 && (volume - grains * GRAIN - MARK).abs() <= EXACT
+}
+
+fn lowered_to(own: f32, factor: f32) -> f32 {
+    if factor >= 1.0 {
+        return own;
+    }
+    let level = (own * unit(factor) / GRAIN).round() * GRAIN + MARK;
+    if level < own {
+        level
+    } else {
+        own
+    }
+}
+
+fn valid_key(key: &str) -> bool {
+    !key.is_empty() && key.len() <= MAX_KEY
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct App {
+    pub original: f32,
+    pub depth: f32,
+    #[serde(default)]
+    pub windows: BTreeMap<String, f32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unmarked: bool,
+}
+
+impl App {
+    fn own(&self, key: &str, volume: f32) -> f32 {
+        self.windows.get(key).copied().unwrap_or_else(|| {
+            self.windows
+                .values()
+                .copied()
+                .find(|own| same(lowered_to(*own, self.depth), volume))
+                .unwrap_or(self.original)
+        })
+    }
+
+    fn lowered(&self, key: &str, volume: f32) -> bool {
+        let own = self.own(key, volume);
+        if marked(volume) {
+            return !same(volume, own);
+        }
+        let floor = lowered_to(own, self.depth);
+        self.unmarked
+            && volume < own - UNMARKED_TOLERANCE
+            && if self.windows.contains_key(key) {
+                volume >= floor - UNMARKED_TOLERANCE
+            } else {
+                near(volume, floor)
+            }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Saved {
+    original: f32,
+    applied: f32,
+    #[serde(default)]
+    group: String,
+    #[serde(default)]
+    orphan: bool,
+}
+
+#[derive(Serialize)]
+struct Document<'a> {
+    apps: &'a BTreeMap<String, App>,
+    sessions: BTreeMap<String, Saved>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Journal {
+    pub apps: BTreeMap<String, App>,
+}
+
+fn entries<T: serde::de::DeserializeOwned>(
+    document: &serde_json::Value,
+    name: &str,
+) -> Option<Vec<(String, T)>> {
+    Some(
+        document
+            .get(name)?
+            .as_object()?
+            .iter()
+            .filter(|(key, _)| valid_key(key))
+            .filter_map(|(key, value)| {
+                serde_json::from_value(value.clone())
+                    .ok()
+                    .map(|entry| (key.clone(), entry))
+            })
+            .take(MAX_SESSIONS)
+            .collect(),
+    )
+}
+
+fn from_sessions(sessions: Vec<(String, Saved)>) -> BTreeMap<String, App> {
+    let mut apps = BTreeMap::new();
+    for (key, saved) in sessions {
+        let (original, applied) = (unit(saved.original), unit(saved.applied));
+        let name = if saved.group.is_empty() {
+            key.clone()
+        } else {
+            saved.group
+        };
+        if name.len() > MAX_KEY {
+            continue;
+        }
+        let app = apps.entry(name).or_insert(App {
+            original,
+            depth: 1.0,
+            windows: BTreeMap::new(),
+            unmarked: true,
+        });
+        app.original = app.original.max(original);
+        if original > 0.0 {
+            app.depth = app.depth.min(unit(applied / original));
+        }
+        if !saved.orphan {
+            app.windows.insert(key, original);
+        }
+    }
+    apps
+}
+
 impl Journal {
     pub fn from_json(text: &str) -> Self {
-        let entries: BTreeMap<String, serde_json::Value> =
-            serde_json::from_str::<serde_json::Value>(text)
-                .ok()
-                .and_then(|mut document| document.get_mut("sessions").map(serde_json::Value::take))
-                .and_then(|sessions| serde_json::from_value(sessions).ok())
-                .unwrap_or_default();
-        Journal {
-            sessions: entries
+        let document: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+        let apps = match entries::<App>(&document, "apps") {
+            Some(apps) => apps
                 .into_iter()
-                .filter_map(|(key, value)| {
-                    serde_json::from_value::<Saved>(value)
-                        .ok()
-                        .map(|saved| (key, saved))
-                })
-                .filter(|(key, saved)| {
-                    !key.is_empty() && key.len() <= MAX_KEY && saved.group.len() <= MAX_KEY
-                })
-                .take(MAX_SESSIONS)
-                .map(|(key, saved)| {
+                .map(|(name, app)| {
+                    let windows = app
+                        .windows
+                        .into_iter()
+                        .filter(|(key, _)| valid_key(key))
+                        .take(MAX_SESSIONS)
+                        .map(|(key, own)| (key, unit(own)))
+                        .collect();
                     (
-                        key,
-                        Saved {
-                            original: unit(saved.original),
-                            applied: unit(saved.applied),
-                            group: saved.group,
-                            orphan: saved.orphan,
+                        name,
+                        App {
+                            original: unit(app.original),
+                            depth: unit(app.depth),
+                            windows,
+                            unmarked: app.unmarked,
                         },
                     )
                 })
                 .collect(),
+            None => from_sessions(entries(&document, "sessions").unwrap_or_default()),
+        };
+        Self { apps }
+    }
+
+    pub fn to_json(&self) -> serde_json::Result<String> {
+        let mut sessions = BTreeMap::new();
+        for (name, app) in &self.apps {
+            for (key, own) in &app.windows {
+                sessions.insert(
+                    key.clone(),
+                    Saved {
+                        original: *own,
+                        applied: lowered_to(*own, app.depth),
+                        group: name.clone(),
+                        orphan: false,
+                    },
+                );
+            }
+            if app.windows.is_empty() {
+                sessions.insert(
+                    name.clone(),
+                    Saved {
+                        original: app.original,
+                        applied: lowered_to(app.original, app.depth),
+                        group: name.clone(),
+                        orphan: true,
+                    },
+                );
+            }
         }
+        serde_json::to_string(&Document {
+            apps: &self.apps,
+            sessions,
+        })
     }
 
     pub fn read(path: &Path) -> std::io::Result<Self> {
@@ -153,7 +306,7 @@ impl Journal {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let text = serde_json::to_string(self).map_err(std::io::Error::other)?;
+        let text = self.to_json().map_err(std::io::Error::other)?;
         let staging = path.with_extension("json.tmp");
         let mut file = std::fs::File::create(&staging)?;
         file.write_all(text.as_bytes())?;
@@ -170,15 +323,155 @@ impl Journal {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct Held {
+    app: String,
+    volume: f32,
+    ours: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Ledger {
+    journal: Journal,
+    held: BTreeMap<String, Held>,
+    released: BTreeSet<String>,
+    stale: BTreeSet<String>,
+}
+
+impl Ledger {
+    fn notice_closed(&mut self, sessions: &[Session], resumed: bool) {
+        let live: BTreeSet<&str> = sessions
+            .iter()
+            .map(|session| session.key.as_str())
+            .collect();
+        let open: BTreeSet<&str> = sessions.iter().map(app_of).collect();
+        let stale = &mut self.stale;
+        self.held.retain(|key, held| {
+            let here = live.contains(key.as_str());
+            if !here && !held.ours {
+                stale.insert(held.app.clone());
+            }
+            here
+        });
+        self.released.retain(|key| live.contains(key.as_str()));
+        for (name, app) in &mut self.journal.apps {
+            app.windows.retain(|key, _| live.contains(key.as_str()));
+            if resumed && !open.contains(name.as_str()) {
+                stale.insert(name.clone());
+            }
+        }
+    }
+
+    fn change(&mut self, session: &Session, volume: f32) {
+        let name = app_of(session);
+        self.stale.remove(name);
+        if let Some(app) = self.journal.apps.get_mut(name) {
+            app.original = volume;
+            app.windows.insert(session.key.clone(), volume);
+        }
+    }
+
+    fn judge(&mut self, session: &Session, ours: Option<bool>, lowering: bool) {
+        let name = app_of(session);
+        let volume = unit(session.volume);
+        if let Some(held) = self.held.get(&session.key) {
+            if !same(volume, held.volume) {
+                let ours = held.ours;
+                self.held.remove(&session.key);
+                self.released.insert(session.key.clone());
+                if !ours {
+                    self.change(session, volume);
+                }
+            }
+            return;
+        }
+        if let Some(app) = self.journal.apps.get_mut(name) {
+            if app.lowered(&session.key, volume) {
+                if let Some(ours) = ours {
+                    if !ours {
+                        let own = app.own(&session.key, volume);
+                        app.windows.insert(session.key.clone(), own);
+                    }
+                    self.released.remove(&session.key);
+                    self.held.insert(
+                        session.key.clone(),
+                        Held {
+                            app: name.to_string(),
+                            volume,
+                            ours,
+                        },
+                    );
+                }
+                return;
+            }
+            if ours == Some(false) {
+                match app.windows.get(&session.key).copied() {
+                    Some(own) if same(own, volume) => {}
+                    Some(_) => self.change(session, volume),
+                    None => {
+                        app.original = if app.windows.is_empty() {
+                            volume
+                        } else {
+                            app.original.max(volume)
+                        };
+                        app.windows.insert(session.key.clone(), volume);
+                        self.stale.remove(name);
+                    }
+                }
+            }
+        }
+        if !lowering
+            || ours != Some(false)
+            || self.released.contains(&session.key)
+            || self.held.len() >= MAX_SESSIONS
+            || self.journal.apps.len() >= MAX_SESSIONS
+        {
+            return;
+        }
+        let app = self
+            .journal
+            .apps
+            .entry(name.to_string())
+            .or_insert_with(|| App {
+                original: volume,
+                depth: 1.0,
+                windows: BTreeMap::new(),
+                unmarked: false,
+            });
+        app.windows.insert(session.key.clone(), volume);
+        self.held.insert(
+            session.key.clone(),
+            Held {
+                app: name.to_string(),
+                volume,
+                ours: false,
+            },
+        );
+    }
+
+    fn deepen(&mut self, floor: f32) {
+        for held in self.held.values().filter(|held| !held.ours) {
+            if let Some(app) = self.journal.apps.get_mut(&held.app) {
+                app.depth = app.depth.min(floor);
+            }
+        }
+    }
+
+    fn holds(&self, name: &str) -> bool {
+        self.held.values().any(|held| held.app == name)
+    }
+}
+
 pub struct Attenuator<M: SessionManager> {
     manager: M,
     own: u32,
     path: Option<PathBuf>,
-    journal: Journal,
+    ledger: Ledger,
     written: Journal,
     unread: bool,
-    released: BTreeSet<String>,
-    refused: BTreeSet<String>,
+    resumed: bool,
+    blocked: bool,
+    touched: BTreeMap<String, Instant>,
     factor: f32,
     target: f32,
     heartbeat: Option<Instant>,
@@ -198,15 +491,19 @@ impl<M: SessionManager> Attenuator<M> {
             own,
             path,
             written: journal.clone(),
-            journal,
+            ledger: Ledger {
+                journal,
+                ..Ledger::default()
+            },
             unread,
-            released: BTreeSet::new(),
-            refused: BTreeSet::new(),
+            resumed: true,
+            blocked: false,
+            touched: BTreeMap::new(),
             factor: 1.0,
             target: 1.0,
             heartbeat: None,
             quiet_since: Instant::now(),
-            retry: ORPHAN_TICK,
+            retry: STALE_TICK,
         }
     }
 
@@ -214,31 +511,45 @@ impl<M: SessionManager> Attenuator<M> {
         (self.factor - self.target).abs() > SETTLED
     }
 
+    pub fn blocked(&self) -> bool {
+        self.blocked
+    }
+
+    fn lowering(&self) -> bool {
+        self.target < 1.0 || self.factor < 1.0
+    }
+
     pub fn next_wait(&self) -> Option<Duration> {
         if self.ramping() {
             Some(RAMP_TICK)
-        } else if self.target < 1.0 || self.factor < 1.0 {
+        } else if self.lowering() {
             Some(HOLD_TICK)
-        } else if self.journal.sessions.is_empty() {
-            None
-        } else {
+        } else if self.unread
+            || !self.ledger.journal.apps.is_empty()
+            || self.ledger.journal != self.written
+        {
             Some(self.retry)
+        } else {
+            None
         }
     }
 
-    fn persist(&mut self) -> Result<(), String> {
-        let Some(path) = self.path.as_deref() else {
-            return Ok(());
-        };
-        if self.journal == self.written {
-            return Ok(());
+    fn persist(&mut self, journal: &Journal) -> Result<(), String> {
+        if *journal != self.written {
+            if let Some(path) = self.path.as_deref() {
+                if journal.apps.is_empty() {
+                    Journal::forget(path)
+                } else {
+                    journal.save(path)
+                }
+                .map_err(|error| {
+                    self.blocked = true;
+                    error.to_string()
+                })?;
+            }
+            self.written = journal.clone();
         }
-        if self.journal.sessions.is_empty() {
-            Journal::forget(path).map_err(|error| error.to_string())?;
-        } else {
-            self.journal.save(path).map_err(|error| error.to_string())?;
-        }
-        self.written = self.journal.clone();
+        self.blocked = false;
         Ok(())
     }
 
@@ -247,72 +558,30 @@ impl<M: SessionManager> Attenuator<M> {
             return Ok(());
         }
         if let Some(path) = self.path.as_deref() {
-            let journal = Journal::read(path).map_err(|error| error.to_string())?;
+            let journal = Journal::read(path).map_err(|error| {
+                self.blocked = true;
+                error.to_string()
+            })?;
             self.written = journal.clone();
-            self.journal = journal;
+            self.ledger.journal = journal;
         }
         self.unread = false;
         Ok(())
     }
 
-    pub fn recover(&mut self) -> usize {
-        self.settle(false)
+    pub fn recover(&mut self, now: Instant) -> usize {
+        self.pass(now).0
     }
 
-    fn settle(&mut self, strict: bool) -> usize {
-        if self.reread().is_err() || self.journal.sessions.is_empty() {
-            return 0;
-        }
-        let Ok((sessions, _)) = self.manager.sessions() else {
-            return 0;
-        };
-        let journaled: BTreeSet<String> = self.journal.sessions.keys().cloned().collect();
-        let mut claimed = BTreeSet::new();
-        let mut kept = BTreeMap::new();
-        let mut restored = 0;
-        for (key, saved) in std::mem::take(&mut self.journal.sessions) {
-            if let Some(session) = sessions.iter().find(|session| session.key == key) {
-                if strict && !near(session.volume, saved.applied) {
-                    continue;
-                }
-                if self.manager.set_volume(&key, saved.original).is_ok() {
-                    restored += 1;
-                } else {
-                    kept.insert(key, saved);
-                }
-                continue;
-            }
-            let heir = sessions.iter().find(|session| {
-                !saved.group.is_empty()
-                    && session.group == saved.group
-                    && !journaled.contains(&session.key)
-                    && !claimed.contains(&session.key)
-                    && near(session.volume, saved.applied)
-            });
-            if let Some(heir) = heir {
-                if self.manager.set_volume(&heir.key, saved.original).is_ok() {
-                    claimed.insert(heir.key.clone());
-                    restored += 1;
-                    continue;
-                }
-            }
-            kept.insert(
-                key,
-                Saved {
-                    orphan: true,
-                    ..saved
-                },
-            );
-        }
-        self.journal.sessions = kept;
-        let _ = self.persist();
-        restored
+    pub fn restore(&mut self, now: Instant) -> usize {
+        self.target = 1.0;
+        self.factor = 1.0;
+        self.pass(now).0
     }
 
     pub fn update(&mut self, engaged: bool, amount: f32, now: Instant) {
         self.heartbeat = Some(now);
         self.quiet_since = now;
-        self.retry = ORPHAN_TICK;
         self.target = if engaged { 1.0 - unit(amount) } else { 1.0 };
     }
 
@@ -339,149 +608,128 @@ impl<M: SessionManager> Attenuator<M> {
             self.target = 1.0;
         }
         self.advance(elapsed);
-        if self.target >= 1.0 && self.factor >= 1.0 {
-            let before = self.journal.clone();
-            self.restore();
-            if self.journal != before {
-                self.quiet_since = now;
-            }
-            self.retry = if now.saturating_duration_since(self.quiet_since) < ORPHAN_WINDOW {
-                ORPHAN_TICK
-            } else {
-                ORPHAN_SLOW_TICK
-            };
-            return Ok(());
-        }
-        self.apply()
+        self.pass(now).1
     }
 
-    fn apply(&mut self) -> Result<(), String> {
-        self.reread()?;
-        let (sessions, processes) = self.manager.sessions()?;
-        let fresh: Vec<Session> = sessions
-            .iter()
-            .filter(|session| {
-                !processes.excluded(session.pid, self.own)
-                    && !self.released.contains(&session.key)
-                    && !self.journal.sessions.contains_key(&session.key)
-                    && self.journal.sessions.len() < MAX_SESSIONS
-            })
-            .cloned()
-            .collect();
-        let before = self.journal.clone();
-        let present: BTreeSet<&str> = sessions
-            .iter()
-            .map(|session| session.key.as_str())
-            .collect();
-        for session in &fresh {
-            let volume = unit(session.volume);
-            let orphan = self
+    fn pass(&mut self, now: Instant) -> (usize, Result<(), String>) {
+        let mut restored = 0;
+        let outcome = self.sweep(now, &mut restored);
+        if restored > 0 {
+            self.quiet_since = now;
+        }
+        if !self.lowering() {
+            let settling = self
+                .ledger
                 .journal
-                .sessions
-                .iter()
-                .find(|(key, saved)| {
-                    (saved.orphan || !present.contains(key.as_str()))
-                        && !saved.group.is_empty()
-                        && saved.group == session.group
-                        && near(volume, saved.applied)
-                })
-                .map(|(key, saved)| (key.clone(), saved.original));
-            let original = match orphan {
-                Some((key, original)) => {
-                    self.journal.sessions.remove(&key);
-                    original
-                }
-                None => volume,
+                .apps
+                .keys()
+                .any(|name| !self.ledger.stale.contains(name));
+            self.retry = if now.saturating_duration_since(self.quiet_since) >= STALE_WINDOW {
+                STALE_SLOW_TICK
+            } else if settling {
+                SETTLE_TICK
+            } else {
+                STALE_TICK
             };
-            self.journal.sessions.insert(
-                session.key.clone(),
-                Saved {
-                    original,
-                    applied: volume,
-                    group: session.group.clone(),
-                    orphan: false,
-                },
-            );
         }
-        if !fresh.is_empty() {
-            if let Err(error) = self.persist() {
-                self.journal = before;
-                return Err(error);
-            }
+        (restored, outcome)
+    }
+
+    fn sweep(&mut self, now: Instant, restored: &mut usize) -> Result<(), String> {
+        self.reread()?;
+        if !self.lowering() && self.ledger.journal.apps.is_empty() {
+            self.ledger.released.clear();
+            return self.persist(&Journal::default());
         }
-        let staged = self.journal.clone();
-        let mut changed = false;
-        let mut pending = Vec::new();
-        let mut retries = Vec::new();
-        for session in sessions {
-            let Some(saved) = self.journal.sessions.get(&session.key).cloned() else {
-                continue;
+        let (sessions, processes) = self.manager.sessions()?;
+        let processes = processes.filter(|processes| processes.knows(self.own));
+        let lowering = self.target < 1.0;
+        let mut next = self.ledger.clone();
+        next.notice_closed(&sessions, self.resumed);
+        for session in &sessions {
+            let ours = match &processes {
+                Some(processes) => Some(processes.excluded(session.pid, self.own)),
+                None if lowering => None,
+                None => Some(true),
             };
-            if (unit(session.volume) - saved.applied).abs() > USER_TOLERANCE {
-                self.journal.sessions.remove(&session.key);
-                self.released.insert(session.key);
-                changed = true;
-                continue;
-            }
-            let wanted = unit(saved.original * self.factor);
-            if (wanted - saved.applied).abs() > SETTLED {
-                if self.refused.contains(&session.key) {
-                    retries.push((session.key, wanted));
-                    continue;
-                }
-                self.journal.sessions.insert(
-                    session.key.clone(),
-                    Saved {
-                        applied: wanted,
-                        ..saved
-                    },
-                );
-                pending.push((session.key, saved.applied, wanted));
-                changed = true;
-            }
+            let listed = processes
+                .as_ref()
+                .is_some_and(|processes| processes.knows(session.pid));
+            next.judge(session, ours, lowering && listed);
         }
-        if changed {
-            if let Err(error) = self.persist() {
-                self.journal = staged;
-                return Err(error);
-            }
+        next.deepen(self.factor.min(self.target));
+        let written = self.persist(&next.journal);
+        if lowering {
+            written?;
         }
-        let mut failure = None;
-        for (key, previous, wanted) in pending {
-            if let Err(error) = self.manager.set_volume(&key, wanted) {
-                if let Some(saved) = self.journal.sessions.get_mut(&key) {
-                    saved.applied = previous;
-                }
-                self.refused.insert(key);
-                failure.get_or_insert(error);
-            }
+        self.resumed = false;
+        self.ledger = next;
+        let failure = self.place(now, restored);
+        if !self.lowering() {
+            self.settle(now);
         }
-        for (key, wanted) in retries {
-            match self.manager.set_volume(&key, wanted) {
-                Ok(()) => {
-                    if let Some(saved) = self.journal.sessions.get_mut(&key) {
-                        saved.applied = wanted;
-                    }
-                    self.refused.remove(&key);
-                }
-                Err(error) => {
-                    failure.get_or_insert(error);
-                }
-            }
-        }
-        let persisted = self.persist();
+        let journal = self.ledger.journal.clone();
+        let persisted = self.persist(&journal);
         match failure {
             Some(error) => Err(error),
             None => persisted,
         }
     }
 
-    pub fn restore(&mut self) -> usize {
-        self.target = 1.0;
-        self.factor = 1.0;
-        self.released.clear();
-        self.refused.clear();
-        self.settle(true)
+    fn place(&mut self, now: Instant, restored: &mut usize) -> Option<String> {
+        let mut failure = None;
+        let journal = &self.ledger.journal;
+        let stale = &mut self.ledger.stale;
+        let (manager, touched, step) = (&mut self.manager, &mut self.touched, self.factor);
+        self.ledger.held.retain(|key, held| {
+            let Some(app) = journal.apps.get(&held.app) else {
+                return false;
+            };
+            let factor = if held.ours { 1.0 } else { step };
+            let wanted = lowered_to(app.own(key, held.volume), factor);
+            if !same(wanted, held.volume) {
+                if let Err(error) = manager.set_volume(key, wanted) {
+                    failure.get_or_insert(error);
+                    return true;
+                }
+                held.volume = wanted;
+                touched.insert(held.app.clone(), now);
+            }
+            if factor >= 1.0 {
+                stale.remove(&held.app);
+                *restored += 1;
+            }
+            factor < 1.0
+        });
+        failure
+    }
+
+    fn settle(&mut self, now: Instant) {
+        self.ledger.released.clear();
+        let mut kept = BTreeSet::new();
+        for name in self.ledger.journal.apps.keys() {
+            let since = *self.touched.entry(name.clone()).or_insert(now);
+            if self.ledger.stale.contains(name)
+                || self.ledger.holds(name)
+                || now.saturating_duration_since(since) < SETTLE
+            {
+                kept.insert(name.clone());
+            }
+        }
+        self.ledger
+            .journal
+            .apps
+            .retain(|name, _| kept.contains(name));
+        self.ledger.stale.retain(|name| kept.contains(name));
+        self.touched.retain(|name, _| kept.contains(name));
+    }
+}
+
+fn app_of(session: &Session) -> &str {
+    if session.group.is_empty() {
+        &session.key
+    } else {
+        &session.group
     }
 }
 
@@ -495,9 +743,7 @@ impl Journal {
 #[cfg(test)]
 impl<M: SessionManager> Attenuator<M> {
     pub fn idle(&self) -> bool {
-        self.target >= 1.0
-            && self.factor >= 1.0
-            && self.journal.sessions.values().all(|saved| saved.orphan)
+        self.target >= 1.0 && self.factor >= 1.0 && self.ledger.held.is_empty()
     }
 
     pub fn manager(&self) -> &M {
@@ -505,7 +751,7 @@ impl<M: SessionManager> Attenuator<M> {
     }
 
     pub fn journal(&self) -> &Journal {
-        &self.journal
+        &self.ledger.journal
     }
 
     pub fn factor(&self) -> f32 {
@@ -516,3 +762,7 @@ impl<M: SessionManager> Attenuator<M> {
 #[cfg(test)]
 #[path = "attenuation_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "attenuation_mixer_tests.rs"]
+mod mixer_tests;

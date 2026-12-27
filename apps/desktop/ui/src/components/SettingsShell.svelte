@@ -1,7 +1,8 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import type { Snippet } from "svelte";
-  import { focusTrap } from "../lib/a11y";
+  import { focusTrap, focusableWithin } from "../lib/a11y";
+  import { trialNodes } from "../lib/mods/trialBanner";
   import { app, clearError } from "../lib/store";
   import Icon from "./Icon.svelte";
   import RcordTooltip from "./RcordTooltip.svelte";
@@ -44,6 +45,24 @@
       const current = navigation?.querySelector<HTMLElement>("[aria-current='page'], .active");
       current?.focus();
     });
+  }
+
+  function reachable(node: HTMLElement): { destroy: () => void } {
+    const settle = (): void => {
+      if (focusableWithin(node).length === 0) {
+        node.tabIndex = 0;
+      } else {
+        node.removeAttribute("tabindex");
+      }
+    };
+    const watcher = new MutationObserver(settle);
+    watcher.observe(node, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
+    settle();
+    return {
+      destroy() {
+        watcher.disconnect();
+      },
+    };
   }
 
   function watchPicks(node: HTMLElement): { destroy: () => void } {
@@ -101,7 +120,7 @@
   data-section={section}
   data-pane={pane}
   style:--column={wide ? "960px" : "740px"}
-  use:focusTrap
+  use:focusTrap={{ extra: trialNodes }}
 >
   <nav class="sidebar" hidden={phone && pane === "page"} aria-label={`Sections : ${label}`} data-testid="settings-sidebar" bind:this={navigation} use:watchPicks>
     <div class="list-head">
@@ -152,7 +171,7 @@
         </div>
       </div>
     </header>
-    <div class="body" bind:this={body} data-testid="settings-body">
+    <div class="body" bind:this={body} use:reachable data-testid="settings-body">
       <div class="column">
         {#if $app.error}
           <p class="ui-alert danger shell-error" role="alert" data-testid="settings-app-error">

@@ -45,7 +45,7 @@ Chaque ligne porte une marque :
 | 2.3 | Aucun code visible | plugin : « Inspecter le code » affiche le script en texte brut avant l'installation | adapté à rcord : le code tiers tourne sur l'appareil, il doit être lisible |
 | 2.4 | Aucun aperçu sonore | pack de sons : « Écouter » chaque son, lu par le limiteur de rcord au volume des réglages | adapté à rcord : propre aux packs de sons |
 | 2.5 | Aucune empreinte | chaque version affiche sa taille et son empreinte SHA-256 complète | adapté à rcord : intégrité vérifiable sur une instance auto-hébergée |
-| 2.6 | Aucun essai avant l'ajout | thème : « Essayer sur l'interface », puis « Garder ce thème » ou « Annuler l'essai (Échap) ». Rien n'est enregistré, F5 annule ; l'essai finit aussi quand on quitte la fiche ou que le thème est révoqué. | adapté à rcord (initiative, section 8) |
+| 2.6 | Aucun essai avant l'ajout | thème : « Essayer sur l'interface », puis « Garder ce thème » ou « Annuler l'essai (Échap) ». Rien n'est enregistré, F5 annule ; l'essai finit aussi quand on quitte la fiche ou que le thème est révoqué. Le bandeau de l'essai garde les couleurs de rcord et reste au-dessus de tout : le thème essayé ne le touche pas. | adapté à rcord (initiative, section 8) |
 
 ## 3. Installer, mettre à jour, désinstaller
 

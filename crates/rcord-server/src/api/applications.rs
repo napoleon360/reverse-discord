@@ -15,7 +15,7 @@ use axum::{Json, Router};
 use rcord_db::repos::applications::{
     self, ApplicationRecord, CommandReplacement, InstallRecord, NewApplication,
 };
-use rcord_db::repos::{channels, guilds, moderation, sessions, users};
+use rcord_db::repos::{guilds, moderation, sessions, users};
 use rcord_proto::application::{
     bot_username, command_problem, valid_application_name, Application, ApplicationCommand,
     ApplicationInstall, AvailableCommand, BotTokenReset, CommandScope, CommandSpec, CommandType,
@@ -762,8 +762,7 @@ async fn seat_bot(
         seat.actor,
     )
     .await?;
-    let listed = channels::list_guild(pool, guild_id).await?;
-    announce_membership(state, record.bot_user_id, &guild, listed).await?;
+    announce_membership(state, record.bot_user_id, &guild).await;
     let bot = bot_user(state, record).await?;
     announce_arrival(state, guild_id, bot).await;
     announce_member_state(state, guild_id, record.bot_user_id).await?;

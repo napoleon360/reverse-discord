@@ -362,6 +362,10 @@ test("discover and cinema tokens exist for every theme with at least 4.5:1 for t
   const stage = parseColor(token(theme, "rcord-surface-stage"));
   const pill = over(parseColor(token(shared, "rcord-stage-pill")), stage);
   assert.ok(contrast(parseColor(token(shared, "rcord-stage-text")), pill) >= 4.5);
+  for (const ink of ["rcord-stage-text-muted", "rcord-stage-success", "rcord-stage-warning", "rcord-stage-danger"]) {
+    const ratio = contrast(parseColor(token(shared, ink)), stage);
+    assert.ok(ratio >= 4.5, `${ink} on the stage: ${ratio.toFixed(2)}`);
+  }
 });
 
 test("every discover text pair reaches 4.5:1 in each of the six themes", () => {

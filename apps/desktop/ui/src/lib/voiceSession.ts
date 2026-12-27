@@ -798,6 +798,16 @@ async function publishCapture(media: RtcModule, source: api.VideoSource, stream:
   }
 }
 
+const STREAM_ANSWER_MS = 20_000;
+const STREAM_UNANSWERED = "Le serveur n'a pas répondu à temps : rien n'est diffusé, réessayez.";
+
+function inTime<T>(asked: Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(STREAM_UNANSWERED)), STREAM_ANSWER_MS);
+    void asked.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
 export async function beginBroadcast(
   source: api.VideoSource,
   capture: (media: RtcModule) => Promise<MediaStream | null>,
@@ -831,7 +841,7 @@ export async function beginBroadcast(
   try {
     if (kept()) {
       asked = true;
-      await api.setVoiceStream(flags(true));
+      await inTime(api.setVoiceStream(flags(true)));
     }
     if (kept()) {
       clearBroadcastError();
@@ -844,6 +854,9 @@ export async function beginBroadcast(
   } catch (failure) {
     media.stopStream(stream);
     noteBroadcastError(shareFailure(failure));
+    if (asked && !(failure instanceof api.ApiError) && epoch === voiceEpoch && voiceTarget !== null) {
+      void api.setVoiceStream(flags(false)).catch(() => undefined);
+    }
     return false;
   } finally {
     opening.delete(stream);

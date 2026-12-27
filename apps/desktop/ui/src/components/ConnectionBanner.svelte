@@ -75,12 +75,15 @@
     margin: 0;
   }
   @media (max-width: 767px) {
+    .connection {
+      right: 16px;
+      left: 16px;
+      max-width: none;
+      transform: none;
+    }
     .connection.low {
       top: auto;
-      right: 16px;
       bottom: 80px;
-      left: 16px;
-      transform: none;
     }
   }
   @keyframes turn {

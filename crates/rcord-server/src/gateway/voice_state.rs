@@ -1403,9 +1403,9 @@ impl VoiceRegistry {
             table.lapse(user_id, previous);
             table.forget_if_empty(&previous);
         }
-        table
-            .reviews
-            .insert(occupation, Review::confirmed(began, held.floor));
+        let review =
+            Review::confirmed(began, held.floor).still_asked(table.reviews.get(&occupation));
+        table.reviews.insert(occupation, review);
         let ring = match (target, &rights.call) {
             (VoiceTarget::Dm(dm_id), Some(seat)) => {
                 table.seat(dm_id, user_id, seat.clone(), resumes)
@@ -4122,6 +4122,36 @@ mod tests {
             Settled::Gone
         ));
         assert!(!registry.expected(STAGE));
+    }
+
+    #[test]
+    fn a_reading_asked_while_the_same_seat_is_taken_again_is_still_owed() {
+        let registry = VoiceRegistry::default();
+        join(&registry, 1, LOBBY);
+        let seat = registry.get(user(1)).expect("a seat");
+        let again = |asked: bool| {
+            let claim = registry.claim(user(1), room(LOBBY), false, seat.session, None, false);
+            let began = registry.begin_claim(claim).expect("a claim");
+            if asked {
+                registry.table().defer(seat.occupation);
+            }
+            assert!(matches!(
+                registry.settle(claim, began, &SeatRights::default(), VoiceMode::Sfu),
+                Settled::Seated(_)
+            ));
+            assert_eq!(
+                registry.get(user(1)).expect("a seat").occupation,
+                seat.occupation
+            );
+            registry.due().len()
+        };
+        assert_eq!(again(false), 0);
+        assert_eq!(
+            again(true),
+            1,
+            "a share that waits for this reading must be answered"
+        );
+        assert_eq!(again(false), 0, "a reading begun later answers it");
     }
 
     #[test]

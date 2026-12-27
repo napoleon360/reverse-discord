@@ -90,7 +90,7 @@
   });
 </script>
 
-<div class="landing" data-testid="bot-invite">
+<div class="landing" data-testid="bot-invite" data-rcord-protected="bot-invite">
   <div class="card ui-glass" role="dialog" aria-modal="true" aria-labelledby="bot-invite-title" use:focusTrap>
     {#if preview !== null}
       <span class="avatar" aria-hidden="true">

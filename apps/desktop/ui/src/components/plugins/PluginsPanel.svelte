@@ -310,9 +310,13 @@
     <p class="ui-alert danger" role="alert" data-testid="plugins-error">{error}</p>
   {/if}
   {#if !$pluginsState.loaded}
-    <p class="ui-hint" role="status">Chargement des plugins…</p>
+    <p class="ui-hint" role="status" data-testid="plugins-loading">Chargement des plugins…</p>
   {:else if $pluginsState.error !== null}
     <p class="ui-alert danger" role="alert" data-testid="plugins-db-error">{$pluginsState.error}</p>
+    <button type="button" class="button-secondary ui-compact" data-testid="plugins-reload" onclick={() => void loadPlugins(true)}>
+      <Icon name="refresh" size={14} />
+      Réessayer
+    </button>
   {:else if plugins.length === 0}
     <p class="ui-empty" data-testid="plugins-empty">Aucun plugin installé.</p>
   {:else}
@@ -323,7 +327,7 @@
           <div class="ui-row head">
             <RcordSwitch
               bare
-              label={`Activer ${plugin.name}`}
+              label={`Activer le plugin ${plugin.id}`}
               bind:checked={() => plugin.status === "active", (on) => toggle(plugin, on)}
               disabled={busyId !== null || plugin.status === "quarantined" || plugin.pending.length > 0}
               testid="plugin-toggle"
@@ -347,7 +351,7 @@
               {/if}
             </p>
             {#if plugin.granted.length > 0}
-              <ul class="chips" aria-label={`Permissions accordées à ${plugin.name}`}>
+              <ul class="chips" aria-label={`Permissions accordées au plugin ${plugin.id}`}>
                 {#each plugin.granted as permission (permission)}
                   <li class="chip" title={`${LEVEL_TEXT[permissionInfo(permission).level]} · ${permissionInfo(permission).detail}`}>{permissionInfo(permission).title}</li>
                 {/each}

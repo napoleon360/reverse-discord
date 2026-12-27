@@ -181,7 +181,7 @@
           <div class="ui-row head">
             <RcordSwitch
               bare
-              label={`Activer ${pack.name}`}
+              label={`Activer le pack ${pack.modId}`}
               bind:checked={() => entry.enabled, (on) => toggle(pack, on)}
               disabled={busyId !== null}
               testid="sound-pack-toggle"
@@ -195,8 +195,8 @@
                 <span class="ui-badge danger" data-testid="sound-pack-revoked">Révoqué par l'administration</span>
               {/if}
             </span>
-            <button type="button" class="icon-text" aria-label={`Monter ${pack.name}`} disabled={index === 0 || busyId !== null} data-testid="sound-pack-up" onclick={() => void act(pack.id, () => movePack(pack.id, -1))}><Icon name="arrow-up" size={16} /></button>
-            <button type="button" class="icon-text" aria-label={`Descendre ${pack.name}`} disabled={index === rows.length - 1 || busyId !== null} data-testid="sound-pack-down" onclick={() => void act(pack.id, () => movePack(pack.id, 1))}><Icon name="arrow-down" size={16} /></button>
+            <button type="button" class="icon-text" aria-label={`Monter le pack ${pack.modId}`} disabled={index === 0 || busyId !== null} data-testid="sound-pack-up" onclick={() => void act(pack.id, () => movePack(pack.id, -1))}><Icon name="arrow-up" size={16} /></button>
+            <button type="button" class="icon-text" aria-label={`Descendre le pack ${pack.modId}`} disabled={index === rows.length - 1 || busyId !== null} data-testid="sound-pack-down" onclick={() => void act(pack.id, () => movePack(pack.id, 1))}><Icon name="arrow-down" size={16} /></button>
             <button
               type="button"
               class="button-ghost ui-compact"
@@ -222,7 +222,7 @@
                 disabled={busyId !== null}
                 testid="sound-pack-normalize"
               />
-              <ul class="sounds" aria-label={`Sons remplacés par ${pack.name}`}>
+              <ul class="sounds" aria-label={`Sons remplacés par le pack ${pack.modId}`}>
                 {#each pack.sounds as sound (sound.id)}
                   {@const report = reduction(pack.id, sound.id)}
                   <li class="sound" data-sound={sound.id}>
@@ -244,7 +244,7 @@
                     <button
                       type="button"
                       class="button-quiet ui-compact"
-                      aria-label={`Écouter : ${soundLabel(sound.id)} (${pack.name})`}
+                      aria-label={`Écouter : ${soundLabel(sound.id)}, pack ${pack.modId}`}
                       data-testid={`sound-pack-listen-${sound.id}`}
                       onclick={() => void previewPackSound(pack.id, sound.id, entry.normalize ? sound.gainDb : 0, level(sound.id))}
                     >

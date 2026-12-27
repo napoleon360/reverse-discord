@@ -6,7 +6,7 @@ use crate::state::AppState;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::Json;
-use rcord_db::repos::{channels, guilds, invites, moderation, users};
+use rcord_db::repos::{guilds, invites, moderation, users};
 use rcord_proto::ids::GuildId;
 use rcord_proto::rest::{
     CreateInviteRequest, Guild, Invite, InviteAcceptance, InviteInfo, InvitePreview, User,
@@ -190,6 +190,8 @@ pub async fn join(
     if moderation::is_banned(&state.db.pool, known.guild_id, user.id).await? {
         return Err(AppError::Forbidden);
     }
+    let guild = joined_guild(&state, &known).await?;
+    let member = known_user(&state, user.id).await?;
     let (invite, joined) = if guilds::is_member(&state.db.pool, known.guild_id, user.id).await? {
         (known, false)
     } else {
@@ -199,11 +201,8 @@ pub async fn join(
             .ok_or(AppError::NotFound)?;
         (redeemed.invite, redeemed.joined)
     };
-    let guild = joined_guild(&state, &invite).await?;
-    let listed = channels::list_guild(&state.db.pool, guild.id).await?;
-    announce_membership(&state, user.id, &guild, listed).await?;
+    announce_membership(&state, user.id, &guild).await;
     if joined {
-        let member = known_user(&state, user.id).await?;
         announce_arrival(&state, guild.id, member).await;
         super::moderation::announce_kept_sanctions(&state, guild.id, user.id).await;
         super::automation_engine::member_joined(&state, guild.id, user.id);

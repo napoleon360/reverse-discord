@@ -182,8 +182,10 @@
     });
   });
 
+  const codeViewTurn = $derived(secret ? `${channel.id} ${$app.gatewayStatus === "online"}` : null);
+
   $effect(() => {
-    if (secret) {
+    if (codeViewTurn !== null) {
       void loadCodeBlockView();
     }
   });

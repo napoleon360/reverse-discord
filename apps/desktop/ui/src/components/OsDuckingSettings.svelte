@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { osDucking, setOsDucking } from "../lib/osDucking";
+  import { osDucking, osDuckingBlocked, setOsDucking } from "../lib/osDucking";
   import RcordSlider from "./RcordSlider.svelte";
   import RcordSwitch from "./RcordSwitch.svelte";
 
@@ -45,10 +45,17 @@
     format={(value) => `${value} %`}
     onchange={(value) => setOsDucking({ amount: value })}
   />
+  {#if prefs.enabled && $osDuckingBlocked}
+    <p class="ui-alert warning" role="status" data-testid="attenuation-blocked">
+      rcord ne baisse plus les autres applications : Windows lui refuse le fichier qui garde leurs volumes d'origine
+      (attenuation.json). rcord réessaie tout seul ; si ce message reste, fermez puis rouvrez l'application.
+    </p>
+  {/if}
   <p class="ui-hint" data-testid="attenuation-limits">
-    Cette fonction est expérimentale : une application peut garder un volume baissé, même après l'appel. Vous pouvez le
-    remettre dans le mélangeur de volume de Windows. Un volume que vous changez nettement vous-même pendant l'atténuation
-    est gardé tel quel ; un écart de 2 % au plus passe inaperçu et n'est pas gardé.
+    Cette fonction est expérimentale. Une application fermée pendant l'atténuation, ou un arrêt brutal de rcord, peut
+    laisser un volume baissé : rcord le rend quand l'application est rouverte ou à son propre démarrage, en une minute au
+    plus. Vous pouvez aussi le remettre dans le mélangeur de volume de Windows. Un volume que vous changez vous-même
+    pendant l'atténuation est gardé tel quel.
   </p>
 </section>
 

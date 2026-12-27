@@ -5,7 +5,7 @@ import { sensitiveScreenShown } from "../src/lib/protectedScreen.ts";
 import { installPage } from "./support/dom.ts";
 import { lineageOf, onDocument, parseMarkup } from "./support/markup.ts";
 import type { MarkupNode } from "./support/markup.ts";
-import { renderComponent, sharedModule } from "./support/render.ts";
+import { Code, renderComponent, sharedModule } from "./support/render.ts";
 import { secretTypes, sourceFiles, sweep } from "./support/secretSweep.ts";
 import type { Exemption } from "./support/secretSweep.ts";
 
@@ -96,8 +96,11 @@ const LABELS: Record<string, readonly string[]> = {
   "components/AccountSettings.svelte": ["{screen}"],
   "components/AdminPanel.svelte": ['"admin-accounts"'],
   "components/AuthAlternatives.svelte": ['"passkeys"'],
+  "components/BotInvite.svelte": ['"bot-invite"'],
   "components/CallProof.svelte": ['"voice-code"', '"voice-code"'],
   "components/DmConversation.svelte": ['{secret ? "secret" : undefined}'],
+  "components/EmbeddedActivityFrame.svelte": ['"activity-consent"'],
+  "components/LinkConfirmModal.svelte": ['"link"'],
   "components/LoginScreen.svelte": ['"login"'],
   "components/NativeDialog.svelte": ['{dialog.kind === "password" ? "generated-password" : undefined}'],
   "components/SecretPanel.svelte": ['"secret"'],
@@ -107,7 +110,6 @@ const LABELS: Record<string, readonly string[]> = {
   "components/VoicePrivacyTab.svelte": ['"voice-code"'],
   "components/VoiceToolsLayer.svelte": ['{view.kind === "verify" ? "verification" : undefined}'],
   "components/guild/GuildIntegrations.svelte": ['"webhook-url"'],
-  "components/mods/MarketDetail.svelte": ['"market-trial"'],
   "components/mods/ModConsentModal.svelte": ['"mod-consent"'],
   "components/mods/SafeModeBanner.svelte": ['"safe-mode-banner"'],
   "components/plugins/PluginConsentModal.svelte": ['"plugin-consent"'],
@@ -271,6 +273,34 @@ test("each secret shown without a field sits on a screen whose label alone stops
     assert.equal(themeStops(lineageOf(node)), true, testid);
     assert.equal(themeStops(lineageOf(node, [LABEL])), false, `${testid}: nothing but the label protects it`);
   }
+});
+
+test("the three screens where one decides on what is written stop the themes, whole, for as long as they ask", async () => {
+  const session = { activity_id: "9", name: "Quiz", session_id: "1", channel_id: "2", guild_id: "7", seq: 0 };
+  const link = { path: "LinkConfirmModal", props: { url: "https://vrai.example/x", label: "https://banque.example", onclose: nothing } };
+  const robot = { path: "BotInvite", props: { onclose: nothing } };
+  const preview = { id: "5", name: "Robot", description: null, icon_url: null, guilds: [{ id: "7", name: "Atelier" }] };
+  const identity = { path: "EmbeddedActivityFrame", props: { session } };
+  const mounted = new Code('{ status: "mounted", key: 1, src: "about:blank", entry: "about:blank", host: { emit: () => undefined } }');
+  const address = window.location;
+  const asked: ReadonlyArray<Omit<Screen, "testid"> & { needs: Record<string, string>; search?: string }> = [
+    { ...link, needs: { "link-confirm-host": "vrai.example", "link-confirm-mismatch": "Attention", "link-confirm-go": "Continuer" } },
+    { ...robot, state: { preview }, search: "?permissions=2048", needs: { "bot-invite-permissions": "Administrateur", "bot-invite-authorize": "Autoriser" } },
+    { ...robot, state: { preview }, search: "?permissions=0", needs: { "bot-invite-authorize": "Autoriser" } },
+    { ...identity, state: { view: mounted, consent: new Code("{ settle: () => undefined }") }, needs: { "activity-consent": "", "activity-consent-allow": "Autoriser", "activity-consent-deny": "Refuser" } },
+  ];
+  for (const { needs, search = "", ...screen } of asked) {
+    Object.defineProperty(window, "location", { configurable: true, writable: true, value: { ...address, pathname: "/bot-invite/5", search } });
+    const root = await render(screen);
+    for (const [testid, says] of Object.entries(needs)) {
+      const node = root.one(testid);
+      assert.ok(node.words().includes(says), `${testid}: ${node.words()}`);
+      assert.equal(themeStops(lineageOf(node)), true, testid);
+      assert.equal(themeStops(lineageOf(node, [LABEL])), false, `${testid}: only the label stops the themes`);
+    }
+  }
+  Object.defineProperty(window, "location", { configurable: true, writable: true, value: address });
+  assert.equal(themeStops(await render({ ...identity, state: { view: mounted } })), false, "the theme comes back once the person has answered");
 });
 
 test("each secret field stops the themes by itself, without a label, even while the password can be read", async () => {

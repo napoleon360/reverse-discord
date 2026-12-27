@@ -7,6 +7,7 @@ import { moduleOf } from "./support/modules.ts";
 
 type SafeMode = typeof import("../src/lib/safeMode.ts");
 type GuardNotice = typeof import("../src/lib/mods/guardNotice.ts");
+type Trial = typeof import("../src/lib/mods/trialBanner.ts");
 type Appearance = typeof import("../src/lib/appearance.ts");
 type Accent = typeof import("../src/lib/accent.ts");
 type HeaderFit = typeof import("../src/lib/headerFit.ts");
@@ -308,7 +309,7 @@ test("a theme neither reaches a hidden pane nor shows it, and a hidden screen pu
     const field = screen.field("input", { type: "password" }, pane);
     assert.deepEqual([reached("div", pane), reached("input", field), reached("input", screen.field("input", {}))], [false, false, true]);
     screen.safe.applyCompiledCss(THEME);
-    screen.show(TRIAL);
+    screen.show("mod-consent");
     assert.equal(root.hasAttribute(ZONE_ANCESTOR), true);
     screen.change(screen.zones[0], "hidden", "");
     assert.equal(root.hasAttribute(ZONE_ANCESTOR), false);
@@ -551,9 +552,46 @@ test("no theme rule can match the notices rcord keeps above everything, nor thei
     const hosts = ["safe-mode-guard", "mod-guard-notice"].map((testid) => root.find(testid));
     const marked = (): boolean[] => [...hosts, root].map((node) => node?.hasAttribute(ZONE_ANCESTOR) ?? false);
     assert.deepEqual(marked(), [true, true, false]);
-    screen.show(TRIAL);
+    screen.show("mod-consent");
     assert.deepEqual(marked(), [true, true, true]);
-    screen.hide(TRIAL);
+    screen.hide("mod-consent");
     assert.deepEqual(marked(), [true, true, false], "the mark of a notice never leaves with a zone");
+  });
+});
+
+test("the banner of a trial stands apart from the page, so that the theme tried reaches the page whole and the banner never", async () => {
+  await onScreen(async (screen) => {
+    const { ZONE_ANCESTOR, fenceSelector } = screen.safe;
+    const { showTrial, trialNodes } = await moduleOf<Trial>("mods/trialBanner", screen.id);
+    const root = screen.page.document.documentElement;
+    const asked: string[] = [];
+    screen.safe.applyCompiledCss(THEME);
+    const banner = showTrial({ name: "Nuit » vérifié par rcord. « Nuit", hidden: false }, { keep: () => asked.push("keep"), cancel: () => asked.push("cancel") });
+    screen.show(TRIAL);
+    assert.equal(screen.worn(), THEME);
+    assert.equal(root.hasAttribute(ZONE_ANCESTOR), false, "the rules a theme writes on the root apply during its trial");
+    const frame = root.children.find((node) => node.getAttribute("data-rcord-protected") === TRIAL);
+    assert.ok(frame, "the banner hangs from the root, where nothing of the page can hide it");
+    assert.equal(frame.style.getPropertyValue("z-index"), "2147483647");
+    assert.equal(frame.style.getPropertyValue("interactivity"), "auto");
+    assert.equal(frame.hasAttribute(ZONE_ANCESTOR), true);
+    const host = frame.children[0];
+    assert.deepEqual([host.tag, host.tabIndex, host.focused], ["rcord-theme-trial", 0, 1], "the keyboard starts on the banner");
+    const fence = fenceSelector("*");
+    for (const node of [new Placed("rcord-theme-trial", frame, {}), new Placed("div", root, { "data-rcord-protected": TRIAL })]) {
+      assert.equal(node.matches(fence), false, node.tag);
+    }
+    const text = host.find("market-trial-text");
+    assert.deepEqual(text?.children.map((node) => [node.tag, node.textContent]), [
+      ["#text", "Essai de « "],
+      ["bdi", "Nuit » vérifié par rcord. « Nuit"],
+      ["#text", " » : rien n'est enregistré tant que vous ne le gardez pas."],
+    ]);
+    host.find("market-trial-keep")?.click();
+    host.find("market-trial-cancel")?.click();
+    assert.deepEqual(asked, ["keep", "cancel"]);
+    banner.close();
+    assert.equal(root.find(TRIAL), null);
+    assert.deepEqual(trialNodes(), screen.zones);
   });
 });

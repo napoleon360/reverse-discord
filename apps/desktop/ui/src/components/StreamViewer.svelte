@@ -164,7 +164,7 @@
     class:paused={$app.voice.suspended === true}
     data-testid={inCall ? "call-stage" : "stream-viewer"}
     data-view="cinema"
-    aria-label={inCall ? "Appel en cours" : "Scène de diffusion"}
+    aria-label={inCall ? "Scène de l'appel" : "Scène de diffusion"}
   >
     <CinemaStage channelId={stageChannel} call={inCall} />
   </section>
@@ -174,7 +174,7 @@
     class:call={inCall}
     data-testid={inCall ? "call-stage" : "stream-viewer"}
     data-view="stage"
-    aria-label={inCall ? "Appel en cours" : "Scène de diffusion"}
+    aria-label={inCall ? "Scène de l'appel" : "Scène de diffusion"}
   >
     <header class="stage-bar">
       <p class="stage-title">

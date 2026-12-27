@@ -43,6 +43,7 @@ Référence relevée avant le code du jalon J59a (recherches du 19 décembre 202
 | 3.6 | Non documenté | l’envoi continue quand on change de salon ; le panneau Transferts (initiative) le montre avec pause, reprise, annulation et « Ouvrir la conversation », qui le rend au compositeur d’origine | adapté à rcord : un envoi de plusieurs minutes ne doit pas bloquer la lecture des autres salons ni disparaître de la vue |
 | 3.7 | Pièce jointe marquée spoiler dans l’aperçu d’envoi, avant l’envoi du message | case « Spoiler » gardée pour un gros fichier, y compris quand l’envoi continue dans un autre salon ou reprend après F5, appliquée à l’envoi du message (choix perdu dans ces deux cas à la livraison, corrigé à l’audit) | identique |
 | 3.8 | Non documenté | un envoi en cours appartient à l’appareil qui le fait ; le message envoyé arrive en direct chez tous (`MESSAGE_CREATE`) | adapté à rcord : le fichier n’existe que sur l’appareil qui l’envoie, un autre appareil n’a rien à reprendre |
+| 3.9 | Non documenté | deux onglets du même compte : un envoi appartient à l’onglet qui l’a lancé ; l’autre onglet ne le reprend pas, ne l’envoie pas deux fois et le dit (« Cet envoi se poursuit, ou s’est terminé, dans un autre onglet. ») ; si l’onglet se ferme, l’autre propose de reprendre | adapté à rcord : aucune règle publiée par Discord |
 
 ## 4. Fichiers chiffrés
 

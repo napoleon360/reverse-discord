@@ -157,6 +157,14 @@ impl Review {
         }
     }
 
+    pub fn still_asked(mut self, earlier: Option<&Self>) -> Self {
+        if let Some(earlier) = earlier.filter(|earlier| earlier.due && earlier.asked > self.read) {
+            self.asked = earlier.asked;
+            self.due = true;
+        }
+        self
+    }
+
     fn wanted(at: u64) -> Self {
         Self {
             floor: at,

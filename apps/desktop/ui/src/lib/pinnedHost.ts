@@ -16,6 +16,7 @@ const HOST_STYLE: ReadonlyArray<[string, string]> = [
   ["background", "transparent"],
   ["overflow", "visible"],
   ["pointer-events", "auto"],
+  ["interactivity", "auto"],
   ["transform", "none"],
   ["scale", "none"],
   ["translate", "none"],

@@ -91,6 +91,35 @@ test("the list of ignored people follows the server, and their words are masked 
   assert.equal(store.ignores(get(app), BOB.id), false);
 });
 
+test("ignoring someone, or no longer doing so, counts the reactions on the screen again and leaves the rest of the messages alone", async () => {
+  await arrive([]);
+  const shown = [
+    { id: "801", author_id: CAROL.id, content: "avant", reactions: [{ emoji: "👍", count: 2, me: false }] },
+    { id: "802", author_id: CAROL.id, content: "sans relire", reactions: [{ emoji: "🎉", count: 1, me: true }] },
+    { id: "attente", author_id: ALICE.id, content: "en cours d'envoi" },
+  ];
+  app.update((state) => ({ ...state, mode: "guild", activeGuildId: "7", activeChannelId: "20", messages: shown as never }));
+  answers.set("GET /channels/20/messages", [
+    { id: "802", content: "autre texte", reactions: [] },
+    { id: "801", content: "autre texte", reactions: [{ emoji: "👍", count: 1, me: false }] },
+  ]);
+  dispatch("USER_IGNORES_UPDATE", { ignored_user_ids: [BOB.id] });
+  await turns(60);
+  assert.deepEqual(get(app).messages, [
+    { ...shown[0], reactions: [{ emoji: "👍", count: 1, me: false }] },
+    { ...shown[1], reactions: [] },
+    shown[2],
+  ]);
+  answers.set("GET /dms/50/messages", [{ id: "901", reactions: [{ emoji: "👍", count: 1, me: false }] }]);
+  app.update((state) => ({ ...state, mode: "home", activeDmId: "50", dmMessages: [{ id: "901", dm_id: "50", author_id: BOB.id, content: "salut", reactions: [] }] as never }));
+  dispatch("USER_IGNORES_UPDATE", { ignored_user_ids: [] });
+  await turns(60);
+  assert.deepEqual(get(app).dmMessages[0].reactions, [{ emoji: "👍", count: 1, me: false }]);
+  app.update((state) => ({ ...state, activeDmId: null, dmMessages: [], activeChannelId: null, messages: [] }));
+  answers.delete("GET /channels/20/messages");
+  answers.delete("GET /dms/50/messages");
+});
+
 test("a request waits in its folder without a sound, and opens the conversation once accepted", async () => {
   answers.set("GET /users/@me/message-requests", [REQUEST]);
   await arrive([], ["70"]);

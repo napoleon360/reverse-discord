@@ -443,7 +443,7 @@
                 {mod.open_reports} signalement{mod.open_reports > 1 ? "s" : ""} en cours d'examen par l'administration.
               </p>
             {/if}
-            <ul class="versions" aria-label={`Versions de ${mod.name}`}>
+            <ul class="versions" aria-label={`Versions du mod ${mod.id}`}>
               {#each mod.versions as entry (entry.id)}
                 <li>
                   <span class="num">v{entry.version}</span>

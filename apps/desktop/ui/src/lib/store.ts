@@ -613,6 +613,9 @@ if (typeof window !== "undefined") {
     if (event.key === ACTIVE_KEY && event.newValue !== null && current !== undefined && event.newValue !== current) {
       window.location.reload();
     }
+    if (current !== undefined && event.key === `rcord.transfers.v1:${current}` && !get(transferEngineLoaded)) {
+      reviveTransfers();
+    }
   });
 }
 const REFRESH_KEY = "rcord.refresh";
@@ -5820,9 +5823,13 @@ export async function startSession(token: string, user: User): Promise<void> {
       await restorePlace(place);
     }
     if (recall(`rcord.transfers.v1:${user.id}`) !== null) {
-      void import("./transfers").then((loaded) => loaded.restoreTransfers()).catch(() => undefined);
+      reviveTransfers();
     }
   }
+}
+
+function reviveTransfers(): void {
+  void import("./transfers").then((loaded) => loaded.restoreTransfers()).catch(() => undefined);
 }
 
 let linkedMessage = typeof window === "undefined" ? null : messagePathTarget(window.location.pathname);
@@ -7011,7 +7018,7 @@ export function adoptIgnores(value: unknown): void {
   });
   scheduleReadStateRefresh();
   void loadSocial().catch(() => undefined);
-  void import("./messageRequests").then((kit) => kit.refreshRequests()).catch(() => undefined);
+  void import("./messageRequests").then((kit) => kit.followIgnores()).catch(() => undefined);
 }
 
 export function readCloseFriends(value: unknown): Id[] {

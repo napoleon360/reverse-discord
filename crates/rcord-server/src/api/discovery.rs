@@ -7,7 +7,7 @@ use crate::state::AppState;
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use rcord_db::repos::{applications, channels, discovery, guilds, moderation};
+use rcord_db::repos::{applications, discovery, guilds, moderation};
 use rcord_proto::discovery::{
     ApplicationDiscovery, DiscoverQuery, DiscoverableApplication, DiscoverableGuild,
     DiscoveryVerificationRequest, GuildDiscovery, UpdateApplicationDiscoveryRequest,
@@ -163,17 +163,16 @@ pub async fn join(
         return Err(AppError::Forbidden);
     }
     let joined = !guilds::is_member(&state.db.pool, guild_id, user.id).await?;
+    let guild = guilds::get(&state.db.pool, guild_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let member = known_user(&state, user.id).await?;
     if joined {
         super::raid::require_open(&state, guild_id).await?;
         guilds::add_member(&state.db.pool, guild_id, user.id).await?;
     }
-    let guild = guilds::get(&state.db.pool, guild_id)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    let listed = channels::list_guild(&state.db.pool, guild.id).await?;
-    announce_membership(&state, user.id, &guild, listed).await?;
+    announce_membership(&state, user.id, &guild).await;
     if joined {
-        let member = known_user(&state, user.id).await?;
         announce_arrival(&state, guild.id, member).await;
         super::moderation::announce_kept_sanctions(&state, guild.id, user.id).await;
         super::automation_engine::member_joined(&state, guild.id, user.id);

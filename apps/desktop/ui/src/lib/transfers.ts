@@ -4,10 +4,14 @@ import type { Attachment, Id, UploadTarget } from "./api";
 import { SEALED_RECORD_BYTES, newSealPlan, sealedLength } from "./chunkCrypto";
 import type { SealPlan } from "./chunkCrypto";
 import { displayName, formatBytes } from "./format";
-import { prunedRemembered, readRemembered, restoredSpoiler, withSpoiler } from "./transferMemory";
+import { prunedRemembered, readRemembered, restoredSpoiler, withSpoiler, withTurn } from "./transferMemory";
 import type { Remembered } from "./transferMemory";
 import { app, liveTransfers, selectChannel, selectDm, selectGuild, transferEngineLoaded } from "./store";
-import type { WorkerJob, WorkerReply } from "./transferWorker";
+import { heldElsewhere, holdTransfer, letAllTransfersGo, letTransferGo, whenTransferFree } from "./transferTabs";
+import { LIMITS_CODE, describeTransferFailure } from "./transferText";
+import { digestOf, sealedPiece } from "./transferWork";
+
+export { describeTransferFailure } from "./transferText";
 
 export type TransferState =
   | "queued"
@@ -99,6 +103,7 @@ type Run = {
   waiters: { resolve: (outcome: TransferOutcome) => void; reject: (failure: unknown) => void }[];
   outcome: TransferOutcome | null;
   listeners: Set<(fraction: number) => void>;
+  veils: Set<(spoiler: boolean) => void>;
   sample: { at: number; bytes: number };
   held: boolean;
 };
@@ -108,22 +113,12 @@ export const CHUNKS_IN_FLIGHT = 3;
 export const ACTIVE_TRANSFERS = 2;
 const BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 const STORAGE_PREFIX = "rcord.transfers.v1:";
-const LIMITS_CODE: Record<number, string> = {
-  40148: "Vous avez déjà 10 envois en cours : terminez-en ou annulez-en un.",
-  40149: "Un morceau du fichier a changé pendant l'envoi : recommencez l'envoi.",
-  40150: "Le fichier reçu ne correspond pas à l'original : l'envoi a été abandonné.",
-  40151: "Des morceaux du fichier manquent encore.",
-  40063: "Espace de stockage insuffisant pour ce fichier.",
-  40037: "Ce fichier ne peut pas être envoyé dans cette conversation.",
-};
-
 export const transfers = writable<Transfer[]>([]);
 
 const runs = new Map<number, Run>();
 let nextKey = 1;
-let worker: Worker | null = null;
-let nextJob = 1;
-const jobs = new Map<number, { resolve: (reply: WorkerReply) => void; progress?: (done: number) => void }>();
+
+const ELSEWHERE = "Cet envoi se poursuit, ou s'est terminé, dans un autre onglet.";
 
 class Paused extends Error {}
 
@@ -204,84 +199,8 @@ function remember(entry: Remembered): void {
 function forget(sessionId: Id | null): void {
   if (sessionId !== null) {
     writeRemembered(remembered().filter((known) => known.id !== sessionId));
+    letTransferGo(sessionId);
   }
-}
-
-export function describeTransferFailure(failure: unknown): string {
-  if (failure instanceof ApiError) {
-    if (failure.code !== null && LIMITS_CODE[failure.code] !== undefined) {
-      return LIMITS_CODE[failure.code];
-    }
-    if (failure.status === 413) {
-      return "Fichier trop volumineux pour cette instance ou espace de stockage épuisé.";
-    }
-    if (failure.status === 404) {
-      return "Cet envoi a expiré ou n'existe plus sur le serveur.";
-    }
-    if (failure.status === 403) {
-      return "Vous n'avez pas la permission de joindre des fichiers ici.";
-    }
-    if (failure.status === 429) {
-      return "Trop d'envois, réessayez dans un instant.";
-    }
-    if (failure.status === UPLOAD_ABORTED) {
-      return "Envoi annulé";
-    }
-    if (failure.status === 0) {
-      return "Serveur injoignable : vérifiez votre connexion.";
-    }
-    return "Envoi refusé par le serveur.";
-  }
-  if (failure instanceof TypeError) {
-    return "Serveur injoignable : vérifiez votre connexion.";
-  }
-  if (failure instanceof Error && failure.message !== "") {
-    return failure.message;
-  }
-  return "Envoi impossible";
-}
-
-function workerOf(): Worker {
-  if (worker === null) {
-    worker = new Worker(new URL("./transferWorker.ts", import.meta.url), { type: "module", name: "rcord-transferts" });
-    worker.onmessage = (event: MessageEvent<WorkerReply>) => {
-      const reply = event.data;
-      const job = jobs.get(reply.id);
-      if (job === undefined) {
-        return;
-      }
-      if (reply.kind === "progress") {
-        job.progress?.(reply.done);
-        return;
-      }
-      jobs.delete(reply.id);
-      job.resolve(reply);
-    };
-  }
-  return worker;
-}
-
-function delegate(job: WorkerJob, progress?: (done: number) => void): Promise<WorkerReply> {
-  return new Promise((resolve) => {
-    jobs.set(job.id, { resolve, progress });
-    workerOf().postMessage(job);
-  });
-}
-
-async function digestOf(file: Blob, plan: SealPlan | null, progress: (done: number) => void): Promise<{ hex: string; length: number }> {
-  const reply = await delegate({ kind: "hash", id: nextJob++, file, plan }, progress);
-  if (reply.kind !== "hashed") {
-    throw new Error(reply.kind === "failed" ? reply.message : "Préparation impossible");
-  }
-  return { hex: reply.hex, length: reply.length };
-}
-
-async function sealedPiece(file: Blob, plan: SealPlan, start: number, end: number): Promise<ArrayBuffer> {
-  const reply = await delegate({ kind: "seal", id: nextJob++, file, plan, start, end });
-  if (reply.kind !== "sealed") {
-    throw new Error(reply.kind === "failed" ? reply.message : "Chiffrement impossible");
-  }
-  return reply.bytes;
 }
 
 export function fetchLimits(): Promise<UploadLimits> {
@@ -480,11 +399,11 @@ async function waitForServer(key: number, run: Run): Promise<void> {
       const timer = setTimeout(done, delay);
       function done(): void {
         clearTimeout(timer);
-        removeEventListener("online", done);
+        window.removeEventListener("online", done);
         run.wake = null;
         resume();
       }
-      addEventListener("online", done);
+      window.addEventListener("online", done);
       run.wake = done;
     });
     if (run.paused || run.cancelled) {
@@ -635,6 +554,11 @@ async function drive(key: number): Promise<void> {
       }
       patch(key, { sessionId: session.id, size: session.total_size });
       if (run.plan === null) {
+        await holdTransfer(session.id);
+        if (run.cancelled) {
+          letTransferGo(session.id);
+          throw new ApiError(UPLOAD_ABORTED, null, "Envoi annulé");
+        }
         remember({ id: session.id, place: entry.place, guildId: entry.guildId, spoiler: entryOf(key)?.spoiler ?? entry.spoiler });
       }
     }
@@ -717,6 +641,7 @@ function newRun(file: File | null, plan: SealPlan | null, held: boolean): Run {
     waiters: [],
     outcome: null,
     listeners: new Set(),
+    veils: new Set(),
     sample: { at: 0, bytes: 0 },
     held,
   };
@@ -781,6 +706,7 @@ function halt(): void {
   }
   runs.clear();
   transfers.set([]);
+  letAllTransfersGo();
 }
 
 export async function abandonTransfers(): Promise<void> {
@@ -825,6 +751,10 @@ export function watch(key: number, listener: (fraction: number) => void): () => 
   return () => run?.listeners.delete(listener);
 }
 
+export function watchVeil(key: number, listener: (spoiler: boolean) => void): void {
+  runs.get(key)?.veils.add(listener);
+}
+
 export function pauseTransfer(key: number): void {
   const run = runs.get(key);
   const entry = entryOf(key);
@@ -860,11 +790,19 @@ export function resumeTransfer(key: number): void {
   void refresh.then(
     () => pump(),
     (failure: unknown) => {
+      if (run.cancelled) {
+        return;
+      }
       if (offline(failure)) {
         pump();
         return;
       }
+      forget(run.session?.id ?? null);
       patch(key, { state: "failed", error: describeTransferFailure(failure) });
+      finish(run, null, failure);
+      if (!run.held) {
+        drop(key);
+      }
     },
   );
 }
@@ -903,6 +841,7 @@ export function releaseTransfer(key: number): void {
     return;
   }
   if (entry.state === "done" || entry.state === "failed") {
+    forget(entry.sessionId);
     drop(key);
   } else {
     cancelTransfer(key);
@@ -935,6 +874,48 @@ export function claimTransfers(targetKey: string, room: number): Transfer[] {
   return claimed;
 }
 
+function leaveToOtherTab(key: number): void {
+  const run = runs.get(key);
+  if (run !== undefined && !run.active && run.outcome === null) {
+    finish(run, null, new Error(ELSEWHERE));
+  }
+  drop(key);
+}
+
+async function followOtherTabs(): Promise<void> {
+  const memory = new Map(remembered().map((entry) => [entry.id, entry]));
+  for (const entry of get(transfers)) {
+    const known = entry.sessionId === null ? undefined : memory.get(entry.sessionId);
+    if (known === undefined) {
+      if (entry.state === "interrupted") {
+        leaveToOtherTab(entry.key);
+      }
+    } else if (known.spoiler !== undefined && known.spoiler !== entry.spoiler && !entry.sealed) {
+      patch(entry.key, { spoiler: known.spoiler });
+      for (const listener of runs.get(entry.key)?.veils ?? []) {
+        listener(known.spoiler);
+      }
+    }
+  }
+  const elsewhere = await heldElsewhere();
+  for (const entry of get(transfers)) {
+    if (entry.state === "interrupted" && entry.sessionId !== null && elsewhere.has(entry.sessionId)) {
+      leaveToOtherTab(entry.key);
+    }
+  }
+  const tracked = new Set(get(transfers).map((entry) => entry.sessionId));
+  if (remembered().some((entry) => !tracked.has(entry.id))) {
+    await restoreTransfers();
+  }
+}
+
+window.addEventListener("storage", (event) => {
+  const key = storageKey();
+  if (key !== null && event.key === key) {
+    void followOtherTabs();
+  }
+});
+
 export async function resumeWith(key: number, file: File): Promise<string | null> {
   const run = runs.get(key);
   const entry = entryOf(key);
@@ -944,17 +925,30 @@ export async function resumeWith(key: number, file: File): Promise<string | null
   if (file.size !== run.session.total_size) {
     return `« ${file.name} » ne correspond pas à l'envoi interrompu (${formatBytes(run.session.total_size)} attendus).`;
   }
+  const sessionId = run.session.id;
+  if (!(await holdTransfer(sessionId))) {
+    leaveToOtherTab(key);
+    void restoreTransfers();
+    return ELSEWHERE;
+  }
+  if (!runs.has(key)) {
+    letTransferGo(sessionId);
+    return ELSEWHERE;
+  }
+  writeRemembered(withTurn(remembered(), sessionId, Date.now()));
   patch(key, { state: "hashing", hashed: 0, error: null });
   let digest: string;
   try {
     digest = (await digestOf(file, null, (done) => patch(key, { hashed: file.size === 0 ? 1 : Math.min(1, done / file.size) }))).hex;
   } catch (failure) {
     patch(key, { state: "interrupted", error: null });
+    letTransferGo(sessionId);
     return describeTransferFailure(failure);
   }
   if (digest !== run.session.sha256) {
     const message = `« ${file.name} » n'est pas le même fichier que celui de l'envoi interrompu.`;
     patch(key, { state: "interrupted", error: null });
+    letTransferGo(sessionId);
     return message;
   }
   run.file = file;
@@ -966,6 +960,7 @@ export async function resumeWith(key: number, file: File): Promise<string | null
 }
 
 export async function restoreTransfers(): Promise<void> {
+  const asked = storageKey();
   const known = remembered();
   if (known.length === 0) {
     return;
@@ -977,12 +972,27 @@ export async function restoreTransfers(): Promise<void> {
     return;
   }
   const alive = new Set(sessions.map((session) => session.id));
+  const elsewhere = await heldElsewhere();
+  const listed = new Set(known.map((entry) => entry.id));
+  for (const session of sessions) {
+    if (session.state === "done" && listed.has(session.id) && !elsewhere.has(session.id) && !(await holdTransfer(session.id))) {
+      elsewhere.add(session.id);
+    }
+  }
+  if (storageKey() !== asked) {
+    letAllTransfersGo();
+    return;
+  }
   const current = prunedRemembered(remembered(), known, alive);
   writeRemembered(current);
   const tracked = new Set(get(transfers).flatMap((entry) => (entry.sessionId === null ? [] : [entry.sessionId])));
   for (const session of sessions) {
     const memory = current.find((entry) => entry.id === session.id);
     if (memory === undefined || tracked.has(session.id) || session.encrypted) {
+      continue;
+    }
+    if (elsewhere.has(session.id)) {
+      whenTransferFree(session.id, () => void restoreTransfers());
       continue;
     }
     const target: UploadTarget | null =
@@ -1038,58 +1048,4 @@ export async function openPlace(key: number): Promise<void> {
     await selectGuild(entry.guildId);
   }
   await selectChannel(entry.target.channelId);
-}
-
-export function remainingSeconds(entry: Transfer): number | null {
-  if (entry.rate <= 0 || entry.state !== "sending") {
-    return null;
-  }
-  return Math.max(0, Math.round((entry.size - entry.sent) / entry.rate));
-}
-
-export function spokenDuration(seconds: number): string {
-  if (seconds < 60) {
-    return `${Math.max(1, seconds)} s`;
-  }
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) {
-    return `${minutes} min`;
-  }
-  const hours = Math.floor(minutes / 60);
-  return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`;
-}
-
-export function percentOf(entry: Transfer): number {
-  return entry.size <= 0 ? 0 : Math.min(100, Math.floor((entry.sent / entry.size) * 100));
-}
-
-export function transferStatus(entry: Transfer): string {
-  const percent = `${percentOf(entry)} %`;
-  switch (entry.state) {
-    case "queued":
-      return "En file d'attente";
-    case "hashing":
-      return `Préparation… ${Math.floor(entry.hashed * 100)} %`;
-    case "sending": {
-      const left = remainingSeconds(entry);
-      const speed = entry.rate > 0 ? ` · ${formatBytes(entry.rate)}/s` : "";
-      return `${percent}${speed}${left === null ? "" : ` · ${spokenDuration(left)} restantes`}`;
-    }
-    case "paused":
-      return `En pause · ${percent}`;
-    case "offline":
-      return `Connexion perdue · reprise automatique à ${percent}`;
-    case "completing":
-      return "Vérification et finalisation…";
-    case "interrupted":
-      return entry.error ?? `Interrompu à ${percent} · choisissez le fichier`;
-    case "failed":
-      return entry.error ?? "Envoi impossible";
-    case "done":
-      return `${formatBytes(entry.size)} · prêt`;
-  }
-}
-
-export function pausable(entry: Transfer): boolean {
-  return entry.state === "queued" || entry.state === "sending" || entry.state === "offline";
 }

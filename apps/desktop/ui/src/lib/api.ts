@@ -974,6 +974,7 @@ export let token: string | null = null;
 let refreshToken: string | null = null;
 let accountId: string | null = null;
 let refreshing: Promise<RenewalOutcome> | null = null;
+let signedOut = false;
 export type Renewal = { token: string; refresh_token?: string | null; expires_at?: number | null };
 type Hooks = {
   refreshed?: (renewal: Renewal) => void;
@@ -999,6 +1000,7 @@ export function configure(options: {
   }
   if (options.token !== undefined) {
     token = options.token;
+    signedOut &&= token === null;
   }
   if (options.refresh !== undefined) {
     refreshToken = options.refresh;
@@ -1013,6 +1015,7 @@ export function configure(options: {
 
 function adopt(session: Renewal): void {
   token = session.token;
+  signedOut = false;
   refreshToken = SERVED_ORIGIN === null ? (session.refresh_token ?? null) : null;
 }
 
@@ -1049,6 +1052,9 @@ async function rotate(before: string | null): Promise<RenewalOutcome> {
 
 export function refreshSession(): Promise<RenewalOutcome> {
   const before = token;
+  if (signedOut) {
+    return Promise.resolve("refused");
+  }
   const run = async (): Promise<RenewalOutcome> =>
     typeof navigator !== "undefined" && navigator.locks
       ? await navigator.locks.request("rcord-refresh", () => rotate(before))
@@ -1285,6 +1291,7 @@ export async function login(
 }
 
 export async function logout(): Promise<void> {
+  signedOut = true;
   try {
     await request<void>("POST", "/auth/logout");
   } finally {

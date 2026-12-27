@@ -93,7 +93,7 @@
             Empreinte SHA-256 de l'archive : <code class="hash">{plugin.sha256}</code>. Ce code tourne dans un bac à sable
             sans réseau ; il ne voit que ce que ses permissions lui donnent.
           </p>
-          <textarea class="code" readonly rows="18" spellcheck="false" aria-label={`Code source de ${plugin.name}`} data-testid="plugin-code" value={code}></textarea>
+          <textarea class="code" readonly rows="18" spellcheck="false" aria-label={`Code source du plugin ${plugin.id}`} data-testid="plugin-code" value={code}></textarea>
         {/if}
       {:else if mode === "permissions"}
         <p class="ui-hint">

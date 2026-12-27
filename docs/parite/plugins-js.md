@@ -62,8 +62,8 @@ Fiche écrite avant l’intégration et relue ligne à ligne après. Discord n�
 
 | # | Référence | rcord | Marque |
 | --- | --- | --- | --- |
-| 5.1 | Discord : états vides et erreurs des listes | « Aucun plugin installé. » (scénario du jalon) ; chargement, base locale bloquée, archive endommagée (« réimportez le plugin »), hors ligne (« Plugins indisponibles hors ligne ») et bac à sable injoignable (« En attente », « Relancer ») écrits dans le code, prouvés par aucun test ni scénario | identique pour la liste vide ; non fait pour les cinq autres états, faute de preuve (section 9 et section 11 d’`ETAT_PROJET.md`) |
-| 5.2 | Discord : clavier et lecteur d’écran | dialogues à piège de focus, Échap, rôles `switch`, `progressbar`, étiquettes « … (plugin X) », nom du plugin lu sur chaque surface | identique |
+| 5.1 | Discord : états vides et erreurs des listes | « Aucun plugin installé. » (scénario du jalon) ; chargement (« Chargement des plugins… »), base locale bloquée (message et « Réessayer »), archive endommagée (« réimportez le plugin »), bac à sable injoignable (« En attente », « Relancer ») : `tests/r2_mod_names.test.ts` ; hors ligne (« Plugins indisponibles hors ligne ») : même écran d’attente que les autres panneaux des réglages, sans essai propre | identique |
+| 5.2 | Discord : clavier et lecteur d’écran | dialogues à piège de focus, Échap, rôles `switch`, `progressbar`, étiquettes « Plugin <identifiant> : … » sur chaque surface ; le nom, choisi par l’auteur, n’est jamais dans une étiquette. NVDA et le Narrateur : non essayés | identique |
 | 5.3 | Discord : mobile | liste, dialogues et surfaces utilisables à 390×844 | identique |
 | 5.4 | Mode sans échec (J59-HS-a) | `?safemode=1`, Ctrl+Maj+F12 ou le bouton : aucun plugin ne démarre ; le bandeau liste les plugins actifs et permet de les supprimer | identique à J59-HS-a, étendu |
 | 5.5 | Conversations secrètes | commandes de plugin refusées dans une conversation secrète, réponses jamais affichées dans une zone protégée | adapté à rcord : le contenu chiffré ne passe jamais par un plugin |

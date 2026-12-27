@@ -82,7 +82,7 @@
   });
 </script>
 
-<section class="seal {view?.phase ?? 'clear'}" class:plain aria-label="Chiffrement de l'appel" data-testid="call-seal" data-phase={view?.phase ?? "clear"}>
+<section class="seal {view?.phase ?? 'clear'}" class:plain aria-label={plain ? "Chiffrement, sur la scène de l'appel" : "Chiffrement de l'appel"} data-testid="call-seal" data-phase={view?.phase ?? "clear"}>
   <p class="line" title={view?.detail ?? CLEAR_CALL.detail}>
     <Icon name={view === null || view.phase === "failed" || view.phase === "suspect" ? "alert" : view.phase === "pending" || view.phase === "switching" ? "hourglass" : "shield"} size={14} />
     <span data-testid="call-seal-label">{view?.label ?? CLEAR_CALL.label}</span>
@@ -144,5 +144,27 @@
   .suspect .line {
     color: var(--rcord-text-danger);
     font-weight: 700;
+  }
+  .plain {
+    color: var(--rcord-stage-text-muted);
+  }
+  .plain.ready .line {
+    color: var(--rcord-stage-success);
+  }
+  .plain.pending .line {
+    color: var(--rcord-stage-warning);
+  }
+  .plain.failed .line,
+  .plain.suspect .line {
+    color: var(--rcord-stage-danger);
+  }
+  .plain .verify {
+    border-color: var(--rcord-stage-border);
+    background-color: var(--rcord-stage-control);
+    color: var(--rcord-stage-text);
+  }
+  .plain .verify:hover {
+    background-color: var(--rcord-stage-control-hover);
+    color: var(--rcord-stage-text);
   }
 </style>

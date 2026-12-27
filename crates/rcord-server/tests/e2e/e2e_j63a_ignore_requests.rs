@@ -1146,6 +1146,57 @@ async fn a_dismissed_request_leaves_the_folder_and_an_answer_or_a_friendship_ope
 }
 
 #[tokio::test]
+async fn a_join_is_answered_and_announced_later_when_the_database_fails_right_after_it() {
+    let server = spawn_server("joindre").await;
+    let alice = server.register("alice_r2_join").await;
+    let bob = server.register("bob_r2_join").await;
+    let room = server.room(&alice, &[]).await;
+    let invite = server
+        .post(
+            &format!("/guilds/{}/invites", room.guild),
+            &alice,
+            json!({}),
+        )
+        .await;
+    let path = format!("/invites/{}", invite["code"].as_str().expect("invite code"));
+    let (mut socket, _) = server.connect(&bob).await;
+    let rename = async |from: &str, to: &str| {
+        sqlx::query(&format!("ALTER TABLE {from} RENAME TO {to}"))
+            .execute(&server.state.db.pool)
+            .await
+            .expect("a renamed table");
+    };
+
+    rename("custom_emojis", "emojis_away").await;
+    let joined = server.post(&path, &bob, json!({})).await;
+    assert_eq!(joined["joined"], true);
+    assert!(!names(&heard(&mut socket).await).contains(&"GUILD_CREATE"));
+    rename("emojis_away", "custom_emojis").await;
+    let told = dispatched(&mut socket, "GUILD_CREATE").await;
+    assert_eq!(id_of(&told["guild"]["id"]), room.guild);
+    assert!(told["channels"]
+        .as_array()
+        .is_some_and(|channels| !channels.is_empty()));
+
+    server
+        .delete(&format!("/guilds/{}/members/me", room.guild), &bob)
+        .await;
+    heard(&mut socket).await;
+    rename("custom_emojis", "emojis_away").await;
+    server.post(&path, &bob, json!({})).await;
+    server
+        .delete(&format!("/guilds/{}/members/me", room.guild), &bob)
+        .await;
+    rename("emojis_away", "custom_emojis").await;
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert!(
+        !names(&heard(&mut socket).await).contains(&"GUILD_CREATE"),
+        "a server left in the meantime is not announced"
+    );
+    server.cleanup().await;
+}
+
+#[tokio::test]
 async fn robots_secrets_and_groups_follow_the_same_rule() {
     let server = spawn_server("robots").await;
     let alice = server.register("alice_j63a_bot").await;

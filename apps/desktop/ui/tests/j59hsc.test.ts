@@ -269,7 +269,7 @@ test("third-party names stay framed or isolated wherever rcord writes a sentence
   assert.match(detail, /par\n\s+<bdi class="mod-text" data-testid="market-detail-author">\{detail\.author\.username\}<\/bdi>/);
   assert.match(detail, /<h5 id="market-about">Description fournie par l'auteur<\/h5>/);
   assert.match(detail, /Signaler « <bdi class="mod-text">\{detail\.name\}<\/bdi> »/);
-  assert.match(detail, /Essai de « <bdi class="mod-text">\{trial\.manifest\.name\}<\/bdi> »/);
+  assert.match(source("src/lib/mods/trialBanner.ts"), /const name = cardPart\("bdi", [^)]*\);\n {2}name\.textContent = view\.name;[\s\S]*text\.append\("Essai de « ", name, ` » : /);
   const panel = source("src/components/mods/MarketplacePanel.svelte");
   assert.match(panel, /par <bdi class="mod-text">\{mod\.author\.username\}<\/bdi>/);
   for (const path of ["src/components/mods/MyCreations.svelte", "src/components/admin/MarketplaceReview.svelte", "src/components/mods/MarketDetail.svelte"]) {

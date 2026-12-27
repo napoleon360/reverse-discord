@@ -75,8 +75,9 @@ class TrackedSources(Sources):
 
 
 class FakeStdin:
-    def __init__(self, stuck: bool) -> None:
+    def __init__(self, stuck: bool, first: Callable[[], None] | None = None) -> None:
         self.stuck = stuck
+        self.first = first
         self.received = 0
         self.closed = False
         self.waiting = False
@@ -85,6 +86,9 @@ class FakeStdin:
         if self.closed:
             raise BrokenPipeError("stdin closed")
         self.received += len(data)
+        if self.first is not None:
+            self.first()
+            self.first = None
 
     async def drain(self) -> None:
         if self.stuck:
@@ -97,13 +101,18 @@ class FakeStdin:
 
 
 class FakeEncoderProcess:
-    def __init__(self, stuck: bool) -> None:
-        self.stdin = FakeStdin(stuck)
-        self.stdout = asyncio.StreamReader()
-        self.stdout.feed_data(OPUS)
+    def __init__(self, stuck: bool, fed: bool) -> None:
         self.returncode: int | None = None
+        self.stdout = asyncio.StreamReader()
+        self.stdin = FakeStdin(stuck, self.answer if fed else None)
+        if not fed:
+            self.answer()
         self.killed = False
         self.waited = False
+
+    def answer(self) -> None:
+        if self.returncode is None:
+            self.stdout.feed_data(OPUS)
 
     def kill(self) -> None:
         self.killed = True
@@ -119,13 +128,14 @@ class FakeEncoderProcess:
 
 
 class Spawner:
-    def __init__(self, stuck: bool = False) -> None:
+    def __init__(self, stuck: bool = False, fed: bool = False) -> None:
         self.stuck = stuck
+        self.fed = fed
         self.processes: list[FakeEncoderProcess] = []
         self.peak = 0
 
     async def __call__(self, *_arguments: object, **_options: object) -> FakeEncoderProcess:
-        process = FakeEncoderProcess(self.stuck)
+        process = FakeEncoderProcess(self.stuck, self.fed)
         self.processes.append(process)
         self.peak = max(self.peak, sum(1 for entry in self.processes if not entry.waited))
         return process
@@ -233,7 +243,7 @@ class FastTransitions(Lifecycle):
         await self.assert_clean()
 
     async def test_web_tracks_skipped_in_a_row_kill_and_drain_each_encoder(self) -> None:
-        spawner = Spawner()
+        spawner = Spawner(fed=True)
         connector = KeptConnector(b"0123456789" * 50)
         sources = web_sources(FakeRunner(), connector)
         player = self.player(sources, volume=100)

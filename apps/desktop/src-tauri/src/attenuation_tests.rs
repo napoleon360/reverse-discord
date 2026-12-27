@@ -14,6 +14,7 @@ struct FakeSessions {
     refusals: u32,
     journal: Option<PathBuf>,
     blind: Vec<String>,
+    no_snapshot: bool,
 }
 
 impl FakeSessions {
@@ -30,6 +31,7 @@ impl FakeSessions {
             refusals: 0,
             journal: None,
             blind: Vec::new(),
+            no_snapshot: false,
         }
     }
 
@@ -42,7 +44,7 @@ impl FakeSessions {
 }
 
 impl SessionManager for FakeSessions {
-    fn sessions(&mut self) -> Result<(Vec<Session>, Processes), String> {
+    fn sessions(&mut self) -> Result<(Vec<Session>, Option<Processes>), String> {
         if self.broken {
             return Err("audio service unavailable".to_string());
         }
@@ -60,7 +62,7 @@ impl SessionManager for FakeSessions {
                 volume: *volume,
             })
             .collect();
-        Ok((sessions, processes))
+        Ok((sessions, (!self.no_snapshot).then_some(processes)))
     }
 
     fn set_volume(&mut self, key: &str, volume: f32) -> Result<(), String> {
@@ -70,9 +72,14 @@ impl SessionManager for FakeSessions {
         }
         if let Some(path) = &self.journal {
             let on_disk = Journal::load(path);
-            let covered = on_disk.sessions.get(key).is_some_and(|saved| {
-                volume >= saved.original - 0.001 || (saved.applied - volume).abs() < 0.001
-            });
+            let covered = on_disk
+                .apps
+                .get(key.split('#').next().unwrap_or_default())
+                .is_some_and(|app| {
+                    app.windows
+                        .get(key)
+                        .is_some_and(|own| volume >= lowered_to(*own, app.depth) - EXACT)
+                });
             if !covered {
                 self.blind.push(key.to_string());
             }
@@ -134,6 +141,17 @@ fn settle<M: SessionManager>(
     now
 }
 
+fn rest<M: SessionManager>(attenuator: &mut Attenuator<M>, start: Instant) -> Instant {
+    let mut now = start;
+    for _ in 0..=SETTLE.as_secs() {
+        now += SETTLE_TICK;
+        attenuator
+            .tick(now, RAMP_TICK)
+            .expect("the fake manager never fails here");
+    }
+    now
+}
+
 fn close(left: f32, right: f32) -> bool {
     (left - right).abs() < 0.001
 }
@@ -156,8 +174,8 @@ fn rcord_and_its_own_webview_processes_are_never_lowered() {
         .iter()
         .any(|(key, _)| key == "rcord" || key == "webview-renderer"));
     let journal = Journal::load(&path);
-    assert_eq!(journal.sessions.len(), 3);
-    assert!(close(journal.sessions["game"].original, 0.8));
+    assert_eq!(journal.apps.len(), 3);
+    assert!(close(journal.apps["game"].original, 0.8));
     let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
 }
 
@@ -169,13 +187,12 @@ fn originals_reach_the_disk_before_the_first_lowering() {
     attenuator.update(true, 1.0, start);
     attenuator.tick(start + TICK, TICK).expect("first step");
     let journal = Journal::load(&path);
-    assert!(close(journal.sessions["game"].original, 0.8));
-    assert!(close(journal.sessions["music"].original, 0.5));
+    assert!(close(journal.apps["game"].original, 0.8));
+    assert!(close(journal.apps["music"].original, 0.5));
     assert!(attenuator.manager().volume("game") < 0.8);
-    assert!(close(
-        journal.sessions["game"].applied,
-        attenuator.manager().volume("game")
-    ));
+    let game = &journal.apps["game"];
+    assert!(close(game.windows["game"], 0.8));
+    assert!(lowered_to(game.windows["game"], game.depth) <= attenuator.manager().volume("game"));
     let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
 }
 
@@ -243,11 +260,13 @@ fn a_volume_the_user_changes_during_attenuation_is_kept() {
         .1 = 0.9;
     let now = settle(&mut attenuator, now, 3);
     assert!(close(attenuator.manager().volume("music"), 0.9));
-    assert!(!attenuator.journal().sessions.contains_key("music"));
+    assert!(close(attenuator.journal().apps["music"].original, 0.9));
     attenuator.update(false, 0.5, now);
-    settle(&mut attenuator, now, 30);
+    let now = settle(&mut attenuator, now, 30);
     assert!(close(attenuator.manager().volume("music"), 0.9));
     assert!(close(attenuator.manager().volume("game"), 0.8));
+    rest(&mut attenuator, now);
+    assert!(close(attenuator.manager().volume("music"), 0.9));
     assert!(!path.exists());
     let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
 }
@@ -266,10 +285,11 @@ fn volumes_are_restored_at_the_next_start_after_a_crash() {
     assert!(close(sessions.volume("game"), 0.2));
     assert!(path.exists());
     let mut restarted = Attenuator::new(sessions, OWN, Some(path.clone()));
-    assert_eq!(restarted.recover(), 3);
+    assert_eq!(restarted.recover(Instant::now()), 3);
     assert!(close(restarted.manager().volume("game"), 0.8));
     assert!(close(restarted.manager().volume("music"), 0.5));
     assert!(close(restarted.manager().volume("edge-browser"), 0.7));
+    rest(&mut restarted, Instant::now());
     assert!(!path.exists());
     assert!(restarted.idle());
     let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
@@ -292,9 +312,9 @@ fn a_restore_at_call_end_puts_back_every_lowered_session() {
     let mut attenuator = Attenuator::new(household(), OWN, None);
     let start = Instant::now();
     attenuator.update(true, 1.0, start);
-    settle(&mut attenuator, start, 10);
+    let now = settle(&mut attenuator, start, 10);
     assert!(close(attenuator.manager().volume("game"), 0.0));
-    assert_eq!(attenuator.restore(), 3);
+    assert_eq!(attenuator.restore(now), 3);
     assert!(close(attenuator.manager().volume("game"), 0.8));
     assert!(attenuator.idle());
 }
@@ -309,8 +329,8 @@ fn a_broken_audio_service_neither_lowers_nor_forgets_the_journal() {
     attenuator.manager.broken = true;
     attenuator.update(false, 0.5, now);
     assert!(attenuator.tick(now + TICK, TICK).is_err());
-    assert_eq!(attenuator.restore(), 0);
-    assert_eq!(Journal::load(&path).sessions.len(), 3);
+    assert_eq!(attenuator.restore(now), 0);
+    assert_eq!(Journal::load(&path).apps.len(), 3);
     let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
 }
 
@@ -321,10 +341,20 @@ fn a_tampered_journal_is_bounded_and_clamped() {
         "k".repeat(MAX_KEY + 1)
     );
     let journal = Journal::from_json(&text);
-    assert_eq!(journal.sessions.len(), 1);
-    assert!(close(journal.sessions["a"].original, 1.0));
-    assert!(close(journal.sessions["a"].applied, 0.0));
-    assert!(Journal::from_json("not json").sessions.is_empty());
+    assert_eq!(journal.apps.len(), 1);
+    assert!(close(journal.apps["a"].original, 1.0));
+    assert!(close(journal.apps["a"].depth, 0.0));
+    assert!(Journal::from_json("not json").apps.is_empty());
+    let text = format!(
+        "{{\"apps\":{{\"a\":{{\"original\":7.5,\"depth\":-2,\"windows\":{{\"w\":9,\"\":0.5}}}},\"\":{{\"original\":0.5,\"depth\":0.5}},\"{}\":{{\"original\":0.5,\"depth\":0.5}}}}}}",
+        "k".repeat(MAX_KEY + 1)
+    );
+    let journal = Journal::from_json(&text);
+    assert_eq!(journal.apps.len(), 1);
+    assert!(close(journal.apps["a"].original, 1.0));
+    assert!(close(journal.apps["a"].depth, 0.0));
+    assert_eq!(journal.apps["a"].windows.len(), 1);
+    assert!(close(journal.apps["a"].windows["w"], 1.0));
 }
 
 #[test]
@@ -354,18 +384,20 @@ fn an_application_relaunched_while_lowered_gets_its_original_volume_back() {
     attenuator.update(true, 0.5, start);
     let now = settle(&mut attenuator, start, 10);
     assert!(close(attenuator.manager().volume("game"), 0.4));
+    let left = attenuator.manager().volume("game");
     attenuator.manager.volumes.remove("game");
     attenuator
         .manager
         .volumes
-        .insert("game#2".to_string(), (101, 0.4));
+        .insert("game#2".to_string(), (101, left));
     let now = settle(&mut attenuator, now, 3);
     assert!(close(attenuator.manager().volume("game#2"), 0.4));
     attenuator.update(false, 0.5, now);
-    settle(&mut attenuator, now, 30);
+    let now = settle(&mut attenuator, now, 30);
     assert!(close(attenuator.manager().volume("game#2"), 0.8));
     assert!(close(attenuator.manager().volume("music"), 0.5));
     assert!(attenuator.idle());
+    rest(&mut attenuator, now);
     assert!(!path.exists());
     let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
 }
@@ -377,22 +409,25 @@ fn an_application_closed_while_lowered_is_restored_when_it_comes_back_later() {
     let start = Instant::now();
     attenuator.update(true, 0.5, start);
     let now = settle(&mut attenuator, start, 10);
+    let left = attenuator.manager().volume("game");
     attenuator.manager.volumes.remove("game");
     attenuator.update(false, 0.5, now);
-    settle(&mut attenuator, now, 30);
+    let now = settle(&mut attenuator, now, 30);
     assert!(attenuator.idle());
+    rest(&mut attenuator, now);
     let journal = Journal::load(&path);
-    assert_eq!(journal.sessions.len(), 1);
-    assert!(journal.sessions["game"].orphan);
+    assert_eq!(journal.apps.len(), 1);
+    assert!(journal.apps["game"].windows.is_empty());
     let mut sessions = attenuator.manager().clone();
-    sessions.volumes.insert("game#3".to_string(), (102, 0.4));
+    sessions.volumes.insert("game#3".to_string(), (102, left));
     sessions
         .volumes
-        .insert("game-other".to_string(), (103, 0.4));
+        .insert("game-other".to_string(), (103, left));
     let mut restarted = Attenuator::new(sessions, OWN, Some(path.clone()));
-    assert_eq!(restarted.recover(), 1);
+    assert_eq!(restarted.recover(Instant::now()), 1);
     assert!(close(restarted.manager().volume("game#3"), 0.8));
     assert!(close(restarted.manager().volume("game-other"), 0.4));
+    rest(&mut restarted, Instant::now());
     assert!(!path.exists());
     let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
 }
@@ -413,15 +448,16 @@ fn a_refused_volume_change_never_leaves_a_session_lowered() {
     assert!(close(attenuator.manager().volume("edge-browser"), 0.35));
     attenuator.update(false, 0.5, now);
     attenuator.manager.refused = Some("game".to_string());
-    assert_eq!(attenuator.restore(), 2);
-    assert!(attenuator.journal().sessions.contains_key("game"));
+    assert_eq!(attenuator.restore(now), 2);
+    assert!(attenuator.journal().apps.contains_key("game"));
     assert!(!attenuator.idle());
     attenuator.manager.refused = None;
-    settle(&mut attenuator, now, 3);
+    let now = settle(&mut attenuator, now, 3);
     assert!(close(attenuator.manager().volume("game"), 0.8));
     assert!(close(attenuator.manager().volume("music"), 0.5));
     assert!(close(attenuator.manager().volume("edge-browser"), 0.7));
     assert!(attenuator.idle());
+    rest(&mut attenuator, now);
     assert!(!path.exists());
     let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
 }
@@ -431,22 +467,31 @@ fn a_journal_that_cannot_be_written_never_leaves_a_session_lowered() {
     let path = scratch("unwritable");
     let mut attenuator = Attenuator::new(household(), OWN, Some(path.clone()));
     let start = Instant::now();
-    attenuator.update(true, 0.5, start);
-    let now = settle(&mut attenuator, start, 1);
-    let lowered = attenuator.manager().volume("game");
+    attenuator.update(true, 0.25, start);
     let staging = path.with_extension("json.tmp");
     std::fs::create_dir_all(&staging).expect("blocking folder");
+    assert!(attenuator.tick(start + TICK, TICK).is_err());
+    assert!(attenuator.blocked());
+    assert!(close(attenuator.manager().volume("game"), 0.8));
+    std::fs::remove_dir_all(&staging).expect("blocking folder removed");
+    let now = settle(&mut attenuator, start + TICK, 10);
+    assert!(!attenuator.blocked());
+    assert!(close(attenuator.manager().volume("game"), 0.6));
+    std::fs::create_dir_all(&staging).expect("blocking folder");
+    attenuator.update(true, 0.5, now);
     assert!(attenuator.tick(now + TICK, TICK).is_err());
-    assert!(close(attenuator.manager().volume("game"), lowered));
+    assert!(attenuator.blocked());
+    assert!(close(attenuator.manager().volume("game"), 0.6));
     std::fs::remove_dir_all(&staging).expect("blocking folder removed");
     let now = settle(&mut attenuator, now + TICK, 10);
     assert!(close(attenuator.manager().volume("game"), 0.4));
     assert!(close(attenuator.manager().volume("music"), 0.25));
     attenuator.update(false, 0.5, now);
-    settle(&mut attenuator, now, 30);
+    let now = settle(&mut attenuator, now, 30);
     assert!(close(attenuator.manager().volume("game"), 0.8));
     assert!(close(attenuator.manager().volume("music"), 0.5));
     assert!(close(attenuator.manager().volume("edge-browser"), 0.7));
+    rest(&mut attenuator, now);
     assert!(!path.exists());
     let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
 }
@@ -458,19 +503,22 @@ fn an_application_reopened_between_calls_is_restored_without_waiting_for_the_nex
     let start = Instant::now();
     attenuator.update(true, 0.5, start);
     let now = settle(&mut attenuator, start, 10);
+    let left = attenuator.manager().volume("game");
     attenuator.manager.volumes.remove("game");
     attenuator.update(false, 0.5, now);
     let now = settle(&mut attenuator, now, 30);
     assert!(attenuator.idle());
-    assert_eq!(attenuator.next_wait(), Some(ORPHAN_TICK));
+    let now = rest(&mut attenuator, now);
+    assert_eq!(attenuator.next_wait(), Some(STALE_TICK));
     attenuator
         .manager
         .volumes
-        .insert("game#4".to_string(), (104, 0.4));
+        .insert("game#4".to_string(), (104, left));
     attenuator
-        .tick(now + ORPHAN_TICK, ORPHAN_TICK)
+        .tick(now + STALE_TICK, STALE_TICK)
         .expect("orphan step");
     assert!(close(attenuator.manager().volume("game#4"), 0.8));
+    rest(&mut attenuator, now + STALE_TICK);
     assert_eq!(attenuator.next_wait(), None);
     assert!(!path.exists());
     let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
@@ -483,28 +531,31 @@ fn an_orphan_that_never_comes_back_is_polled_ever_less_often_without_rewriting_t
     let start = Instant::now();
     attenuator.update(true, 0.5, start);
     let now = settle(&mut attenuator, start, 10);
+    let left = attenuator.manager().volume("game");
     attenuator.manager.volumes.remove("game");
     attenuator.update(false, 0.5, now);
-    let mut now = settle(&mut attenuator, now, 30);
-    assert_eq!(attenuator.next_wait(), Some(ORPHAN_TICK));
+    let now = settle(&mut attenuator, now, 30);
+    let mut now = rest(&mut attenuator, now);
+    assert_eq!(attenuator.next_wait(), Some(STALE_TICK));
     std::fs::remove_file(&path).expect("journal on disk");
     for _ in 0..3 {
-        now += ORPHAN_TICK;
+        now += STALE_TICK;
         attenuator.tick(now, RAMP_TICK).expect("orphan poll");
-        assert_eq!(attenuator.next_wait(), Some(ORPHAN_TICK));
+        assert_eq!(attenuator.next_wait(), Some(STALE_TICK));
     }
-    now += ORPHAN_WINDOW;
+    now += STALE_WINDOW;
     attenuator.tick(now, RAMP_TICK).expect("orphan poll");
-    assert_eq!(attenuator.next_wait(), Some(ORPHAN_SLOW_TICK));
+    assert_eq!(attenuator.next_wait(), Some(STALE_SLOW_TICK));
     assert!(!path.exists());
-    assert!(attenuator.journal().sessions["game"].orphan);
+    assert_eq!(attenuator.journal().apps.len(), 1);
     attenuator
         .manager
         .volumes
-        .insert("game#5".to_string(), (105, 0.4));
-    now += ORPHAN_SLOW_TICK;
+        .insert("game#5".to_string(), (105, left));
+    now += STALE_SLOW_TICK;
     attenuator.tick(now, RAMP_TICK).expect("orphan poll");
     assert!(close(attenuator.manager().volume("game#5"), 0.8));
+    rest(&mut attenuator, now);
     assert_eq!(attenuator.next_wait(), None);
     let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
 }
@@ -537,10 +588,10 @@ fn a_session_that_keeps_refusing_is_retried_without_rewriting_the_journal_every_
     attenuator.manager.refused = None;
     let now = settle(&mut attenuator, now + TICK * 6, 1);
     assert!(close(attenuator.manager().volume("game"), 0.4));
-    assert!(close(Journal::load(&path).sessions["game"].applied, 0.4));
     attenuator.update(false, 0.5, now);
-    settle(&mut attenuator, now, 30);
+    let now = settle(&mut attenuator, now, 30);
     assert!(close(attenuator.manager().volume("game"), 0.8));
+    rest(&mut attenuator, now);
     assert!(!path.exists());
     let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
 }
@@ -552,10 +603,12 @@ fn a_journal_unreadable_at_start_is_kept_and_used_once_it_can_be_read() {
     sessions.volumes.insert("game".to_string(), (100, 0.4));
     std::fs::create_dir_all(&path).expect("journal path held by a folder");
     let mut attenuator = Attenuator::new(sessions, OWN, Some(path.clone()));
-    assert_eq!(attenuator.recover(), 0);
+    assert_eq!(attenuator.recover(Instant::now()), 0);
     let start = Instant::now();
     attenuator.update(true, 0.5, start);
     assert!(attenuator.tick(start + TICK, TICK).is_err());
+    assert!(attenuator.blocked());
+    assert_eq!(attenuator.next_wait(), Some(RAMP_TICK));
     assert!(close(attenuator.manager().volume("game"), 0.4));
     assert!(close(attenuator.manager().volume("music"), 0.5));
     std::fs::remove_dir_all(&path).expect("folder removed");
@@ -565,11 +618,12 @@ fn a_journal_unreadable_at_start_is_kept_and_used_once_it_can_be_read() {
     )
     .expect("journal of the previous run");
     let now = settle(&mut attenuator, start + TICK, 10);
-    assert!(close(Journal::load(&path).sessions["game"].original, 0.8));
+    assert!(close(Journal::load(&path).apps["game"].original, 0.8));
     attenuator.update(false, 0.5, now);
-    settle(&mut attenuator, now, 30);
+    let now = settle(&mut attenuator, now, 30);
     assert!(close(attenuator.manager().volume("game"), 0.8));
     assert!(close(attenuator.manager().volume("music"), 0.5));
+    rest(&mut attenuator, now);
     assert!(!path.exists());
     let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
 }
@@ -579,8 +633,8 @@ fn one_damaged_journal_entry_does_not_cost_the_others() {
     let journal = Journal::from_json(
         "{\"sessions\":{\"game\":{\"original\":0.8,\"applied\":0.4},\"music\":{\"original\":\"loud\",\"applied\":0.2}}}",
     );
-    assert_eq!(journal.sessions.len(), 1);
-    assert!(close(journal.sessions["game"].original, 0.8));
+    assert_eq!(journal.apps.len(), 1);
+    assert!(close(journal.apps["game"].original, 0.8));
     let path = scratch("damaged");
     std::fs::create_dir_all(path.parent().expect("journal folder")).expect("journal folder");
     let mut bytes =
@@ -589,6 +643,6 @@ fn one_damaged_journal_entry_does_not_cost_the_others() {
     bytes.extend_from_slice(b"\"}}}");
     std::fs::write(&path, bytes).expect("damaged journal");
     let read = Journal::read(&path).expect("readable bytes");
-    assert!(close(read.sessions["game"].original, 0.8));
+    assert!(close(read.apps["g\u{fffd}"].windows["game"], 0.8));
     let _ = std::fs::remove_dir_all(path.parent().expect("journal folder"));
 }

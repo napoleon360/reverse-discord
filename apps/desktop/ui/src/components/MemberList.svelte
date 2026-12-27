@@ -2,6 +2,7 @@
   import { animatedAvatarUrl } from "../lib/avatarPick";
   import type { Role, User } from "../lib/api";
   import { accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
+  import { nameInk } from "../lib/nameInk";
   import { roleColor } from "../lib/permissions";
   import { openContextMenu } from "../lib/contextMenu";
   import { activeStatus, activityLabel } from "../lib/richPresence";
@@ -100,7 +101,7 @@
 <section class="members" aria-label="Membres du serveur">
   <h2 class="ui-label">Membres — {$app.members.length}</h2>
   {#each groups as group (group.key)}
-    <h3 class="ui-label" style:color={group.color ?? undefined}>{group.title} — {group.members.length}</h3>
+    <h3 class="ui-label" style:color={$nameInk(group.color, "list") ?? undefined}>{group.title} — {group.members.length}</h3>
     <ul>
       {#each group.members as member (member.id)}
         {@const status = presence(member)}
@@ -159,7 +160,7 @@
                   class="name rcord-name"
                   data-name-font={look.name?.font}
                   data-gradient={look.name?.gradient ? "" : undefined}
-                  style:color={look.plate === null ? (memberColor($app, member.id) ?? look.name?.color ?? undefined) : undefined}
+                  style:color={look.plate === null ? ($nameInk(memberColor($app, member.id), "list") ?? look.name?.color ?? undefined) : undefined}
                   style:--name-from={look.name?.gradient ? look.name.color : undefined}
                   style:--name-to={look.name?.gradient ?? undefined}
                   data-testid={`member-name-${member.id}`}

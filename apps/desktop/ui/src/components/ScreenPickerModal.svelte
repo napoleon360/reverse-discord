@@ -23,6 +23,7 @@
   import { app, rtc } from "../lib/store";
   import { holdShareFailures, startNativeScreenShare, startScreenShare, takeShareFailure } from "../lib/lateActions";
   import Icon from "./Icon.svelte";
+  import RcordSwitch from "./RcordSwitch.svelte";
 
   type Props = { mode: "native" | "web"; onclose: () => void };
 
@@ -412,10 +413,9 @@
           {/each}
         </div>
       </div>
-      <label class="switch">
-        <input type="checkbox" role="switch" bind:checked={audio} data-testid="screen-picker-audio" />
-        <span>Partager l'audio</span>
-      </label>
+      <div class="switch">
+        <RcordSwitch label="Partager l'audio" testid="screen-picker-audio" bind:checked={audio} />
+      </div>
       <span class="spacer"></span>
       {#if native}
         <button
@@ -649,44 +649,7 @@
     font-size: 0.75rem;
   }
   .switch {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
     align-self: flex-end;
-    padding-bottom: 4px;
-    color: var(--text-normal);
-    font-size: 0.875rem;
-    font-weight: 500;
-    cursor: pointer;
-  }
-  .switch input {
-    position: relative;
-    flex: none;
-    width: 2.5rem;
-    height: 1.375rem;
-    margin: 0;
-    border-radius: var(--radius-pill);
-    background-color: var(--bg-selected-strong);
-    appearance: none;
-    cursor: pointer;
-    transition: background-color var(--transition);
-  }
-  .switch input::after {
-    position: absolute;
-    top: 3px;
-    left: 3px;
-    width: 1rem;
-    height: 1rem;
-    border-radius: 50%;
-    background-color: var(--text-strong);
-    content: "";
-    transition: transform var(--transition);
-  }
-  .switch input:checked {
-    background-color: var(--emerald);
-  }
-  .switch input:checked::after {
-    transform: translateX(1.125rem);
   }
   .spacer {
     flex: 1;

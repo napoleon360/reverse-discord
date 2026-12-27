@@ -89,6 +89,7 @@ export function refreshAccent(): void {
   if (current.accent !== null) {
     applyAccent(document.documentElement, current.accent);
   }
+  worn.set({});
 }
 
 export function applyAppearance(theme: Theme, fontScale: FontScale, accent: number | null): void {
@@ -120,7 +121,10 @@ export function applyAppearance(theme: Theme, fontScale: FontScale, accent: numb
 const state = writable<Appearance>(DEFAULT_APPEARANCE);
 let current: Appearance = DEFAULT_APPEARANCE;
 
+const worn = writable({});
+
 export const appearance: Readable<Appearance> = { subscribe: state.subscribe };
+export const surfacesWorn: Readable<object> = { subscribe: worn.subscribe };
 
 function commit(next: Appearance, persist: boolean): Appearance {
   current = next;
@@ -129,6 +133,7 @@ function commit(next: Appearance, persist: boolean): Appearance {
     writeCache(next);
   }
   state.set(next);
+  worn.set({});
   return next;
 }
 

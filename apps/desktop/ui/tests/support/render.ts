@@ -7,6 +7,14 @@ type Rendered = { body: string };
 type Called = { callee?: { name?: string }; arguments?: Array<{ start: number; end: number }>; end: number };
 type Declared = { declarations?: Array<{ id: { name?: string }; init: Called | null }> };
 
+export class Code {
+  readonly text: string;
+
+  constructor(text: string) {
+    this.text = text;
+  }
+}
+
 const server = import.meta.resolve("svelte/server");
 const states: Array<Record<string, unknown>> = [{}];
 let ready = false;
@@ -19,7 +27,7 @@ function startedWith(source: string, state: Record<string, unknown>): string {
       throw new Error(`no state named ${name}`);
     }
     const [first] = init.arguments;
-    return { start: first?.start ?? init.end - 1, end: first?.end ?? init.end - 1, text: JSON.stringify(value) };
+    return { start: first?.start ?? init.end - 1, end: first?.end ?? init.end - 1, text: value instanceof Code ? value.text : JSON.stringify(value) };
   });
   return cuts.sort((left, right) => right.start - left.start).reduce((text, cut) => `${text.slice(0, cut.start)}${cut.text}${text.slice(cut.end)}`, source);
 }

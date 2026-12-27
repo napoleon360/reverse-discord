@@ -468,7 +468,8 @@
           n'exécutent aucun code ; un plugin JavaScript ne tourne qu'après votre accord, isolé, sans réseau ni accès à vos
           messages. Votre personnalisation est en pause tant qu'un écran sensible est affiché : saisie d'un mot de passe
           ou d'un code (connexion, « Mon compte », Panneau Admin), secret montré à l'écran (conversation secrète, clés,
-          codes, jeton d'un robot), accord donné à un mod. En cas d'écran illisible : Ctrl+Maj+F12, le bouton « Mode sans
+          codes, jeton d'un robot), décision à prendre (accord donné à un mod, lien masqué à ouvrir, robot à ajouter, identité
+          demandée par une activité). En cas d'écran illisible : Ctrl+Maj+F12, le bouton « Mode sans
           échec » en bas à gauche ou l'adresse ?safemode=1.
         {/if}
       </span>
@@ -684,7 +685,7 @@
           <li class="ui-row theme" class:editing={theme.id === editingId} data-testid="css-theme-item" data-theme-name={theme.name}>
             <RcordSwitch
               bare
-              label={`Activer ${theme.name}`}
+              label={`Activer le thème ${theme.origin?.modId ?? `n° ${index + 1} de la liste`}`}
               bind:checked={() => theme.enabled, (on) => toggleUserTheme(theme, on)}
               testid="css-theme-toggle"
             />

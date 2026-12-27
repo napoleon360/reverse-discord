@@ -40,6 +40,7 @@
   import type { PluginMeta } from "../../lib/plugins/pluginStore";
   import { bootPlugins, syncPlugins } from "../../lib/plugins/runtime";
   import { app } from "../../lib/store";
+  import { showTrial } from "../../lib/mods/trialBanner";
   import { secretBehind } from "../../lib/safeMode";
   import { changeThemes, endTrial, loadStudio, studio } from "../../lib/themeStudio";
   import { focusTrap } from "../../lib/a11y";
@@ -83,6 +84,7 @@
   let ratingsDone = $state(false);
   let headingEl = $state<HTMLHeadingElement | null>(null);
   let reportField = $state<HTMLTextAreaElement | null>(null);
+  let tryButton = $state<HTMLButtonElement | null>(null);
   let reportOpener: HTMLElement | null = null;
   const sounds = new Map<string, ArrayBuffer>();
   const stand = trialStand();
@@ -565,6 +567,22 @@
     void load();
   });
 
+  $effect(() => {
+    const tried = trial;
+    if (tried === null) {
+      return;
+    }
+    const view = { name: tried.manifest.name, hidden: secretBehind() };
+    const banner = showTrial(view, { keep: () => keepTrial(tried), cancel: endTrial });
+    return () => {
+      const back = banner.focused();
+      banner.close();
+      if (back) {
+        void tick().then(() => tryButton?.focus());
+      }
+    };
+  });
+
   onDestroy(() => {
     stand.leave();
     if (preview !== null) {
@@ -576,7 +594,7 @@
 
 <svelte:window onkeydowncapture={onKey} />
 
-<div class="detail" data-testid="market-detail">
+<div class="detail" class:trying={trial !== null} data-testid="market-detail">
   <div class="ui-actions top">
     <button type="button" class="button-ghost ui-compact" data-testid="market-back" onclick={onback}>
       <Icon name="arrow-left" size={14} />
@@ -645,7 +663,7 @@
           {busy === "install" ? "Vérification…" : "Installer"}
         </button>
         {#if detail.class === "theme"}
-          <button type="button" class="button-secondary" data-testid="market-try" disabled={busy !== null || trial !== null || revoked} onclick={() => void tryTheme()}>
+          <button type="button" class="button-secondary" bind:this={tryButton} data-testid="market-try" disabled={busy !== null || trial !== null || revoked} onclick={() => void tryTheme()}>
             <Icon name="eye" size={14} />
             {busy === "try" ? "Préparation…" : "Essayer sur l'interface"}
           </button>
@@ -686,21 +704,11 @@
       {/if}
     </div>
 
-    {#if trial !== null}
-      <div class="trial ui-glass" role="region" aria-label="Essai du thème" data-rcord-protected="market-trial" data-testid="market-trial">
-        <span class="trial-text">Essai de « <bdi class="mod-text">{trial.manifest.name}</bdi> » : {secretBehind() ? "une conversation secrète est ouverte derrière les paramètres, quittez-la pour voir le thème." : "rien n'est enregistré tant que vous ne le gardez pas."}</span>
-        <div class="ui-actions">
-          <button type="button" class="button-primary ui-compact" data-testid="market-trial-keep" onclick={() => keepTrial(trial)}>Garder ce thème</button>
-          <button type="button" class="button-secondary ui-compact" data-testid="market-trial-cancel" onclick={endTrial}>Annuler l'essai (Échap)</button>
-        </div>
-      </div>
-    {/if}
-
     {#if detail.summary !== ""}
       <p class="summary" data-testid="market-detail-summary"><bdi>{detail.summary}</bdi></p>
     {/if}
     {#if preview !== null}
-      <img class="preview" src={preview} alt={`Aperçu fourni par l'auteur de ${detail.name}`} data-testid="market-preview" />
+      <img class="preview" src={preview} alt="Aperçu fourni par l'auteur du mod" data-testid="market-preview" />
     {/if}
     {#if detail.description !== ""}
       <section class="about" aria-labelledby="market-about">
@@ -743,7 +751,7 @@
           <p class="ui-alert danger" role="alert">{codeError}</p>
         {/if}
         {#if code !== null}
-          <textarea class="code" id="market-code-text" readonly rows="16" spellcheck="false" aria-label={`Code source de ${detail.name}`} data-testid="market-code" value={code}></textarea>
+          <textarea class="code" id="market-code-text" readonly rows="16" spellcheck="false" aria-label="Code source du mod" data-testid="market-code" value={code}></textarea>
         {/if}
       </section>
     {/if}
@@ -944,6 +952,9 @@
     gap: 12px;
     min-width: 0;
   }
+  .trying {
+    padding-bottom: 180px;
+  }
   .top {
     justify-content: flex-start;
   }
@@ -1094,23 +1105,6 @@
     box-sizing: border-box;
     resize: vertical;
   }
-  .trial {
-    position: sticky;
-    bottom: 8px;
-    z-index: 2;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 10px 12px;
-    border: 1px solid var(--rcord-border-strong);
-    border-radius: var(--rcord-radius-md);
-  }
-  .trial-text {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
   .rate {
     display: flex;
     flex-direction: column;
@@ -1180,11 +1174,6 @@
   @media (max-width: 767px) {
     .actions :global(button) {
       flex: 1 1 auto;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .trial {
-      transition: none;
     }
   }
 </style>

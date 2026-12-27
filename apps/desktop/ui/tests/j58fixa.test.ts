@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
+import { blockModule, importsOf, moduleOf } from "./support/modules.ts";
 import { get } from "svelte/store";
 import * as current from "../src/lib/markdown.ts";
 import * as before from "./fixtures/markdownBefore.ts";
@@ -629,7 +630,12 @@ test("a secret conversation loads the code block view when it opens, never becau
     "a new lazy module of a message is reviewed for secret conversations",
   );
   const dm = component("../src/components/DmConversation.svelte");
-  assert.match(dm, /\$effect\(\(\) => \{\n\s*if \(secret\) \{\n\s*void loadCodeBlockView\(\);/, "the conversation loads the view as it opens");
+  assert.match(dm, /\$effect\(\(\) => \{\n\s*if \(codeViewTurn !== null\) \{\n\s*void loadCodeBlockView\(\);/, "the conversation loads the view as it opens");
+  assert.match(
+    dm,
+    /const codeViewTurn = \$derived\(secret \? `\$\{channel\.id\} \$\{\$app\.gatewayStatus === "online"\}` : null\);/,
+    "a failed view is asked again in another conversation and when the network is back, and nothing it depends on comes from a decrypted text",
+  );
   const loader = component("../src/lib/codeBlockView.ts");
   assert.match(loader, /pending \?\?= import\("\.\.\/components\/CodeBlock\.svelte"\)/);
 });
@@ -651,6 +657,19 @@ test("the code block view loaded by a secret conversation reaches every secret c
   assert.equal(view?.name, "CodeBlock");
   await loadCodeBlockView();
   assert.equal(get(codeBlockView), view, "opening another secret conversation keeps the same view");
+});
+
+test("a code block view that could not be loaded is asked again, once per call", async () => {
+  blockModule("CodeBlock.svelte", true);
+  const { codeBlockView, loadCodeBlockView } = await moduleOf<typeof import("../src/lib/codeBlockView.ts")>("codeBlockView", "offline");
+  const asked = importsOf("CodeBlock.svelte");
+  await loadCodeBlockView();
+  await loadCodeBlockView();
+  assert.equal(get(codeBlockView), null);
+  assert.equal(importsOf("CodeBlock.svelte"), asked + 2, "no attempt but the ones that were asked for");
+  blockModule("CodeBlock.svelte", false);
+  await loadCodeBlockView();
+  assert.equal(typeof get(codeBlockView), "function");
 });
 
 test("a quoted secret reply shows the lock excerpt as plain text and loads nothing", () => {

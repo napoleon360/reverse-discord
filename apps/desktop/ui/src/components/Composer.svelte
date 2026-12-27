@@ -445,6 +445,13 @@
     }
   }
 
+  function veiled(key: number, spoiler: boolean): void {
+    const pending = uploads.find((entry) => entry.key === key);
+    if (pending !== undefined) {
+      pending.spoiler = spoiler;
+    }
+  }
+
   function landed(key: number, outcome: UploadOutcome): void {
     aborts.delete(key);
     const pending = uploads.find((entry) => entry.key === key);
@@ -488,6 +495,7 @@
         spoiler: entry.spoiler,
         serverSpoiler: ready?.spoiler === true,
       });
+      loaded.watchVeil(entry.key, (spoiler) => veiled(key, spoiler));
       if (ready === null) {
         aborts.set(key, () => loaded.cancelTransfer(entry.key));
         loaded.watch(entry.key, (fraction) => progressed(key, fraction));

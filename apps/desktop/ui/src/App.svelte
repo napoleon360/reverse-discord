@@ -4,6 +4,8 @@
   import { takeAccountLink } from "./lib/accountLink";
   import type { Id, Message, SearchSort } from "./lib/api";
   import type { AccountTab, ChannelDraft, GuildSection, NotificationTarget, PrivacyView } from "./lib/appModals";
+  import { again, at } from "./lib/loadTurns";
+  import type { LoadTurns } from "./lib/loadTurns";
   import { closeContextMenu, contextMenu, menuFailure, uiIntent } from "./lib/contextMenu";
   import { closeLightbox, lightbox } from "./lib/lightbox";
   import { chatOverlay } from "./lib/chatOverlay";
@@ -77,8 +79,12 @@
   const loadModals = () => import("./components/AppModals.svelte");
   const loadShortcuts = () => import("./components/Shortcuts.svelte");
   const loadAdmin = () => import("./components/AdminPanel.svelte");
-  const loadHome = (_turn = 0) => import("./components/DmView.svelte");
-  const loadLayers = (_turn: number) => import("./components/GlobalLayers.svelte");
+  const loadHome = () => import("./components/DmView.svelte");
+  const loadLayers = () => import("./components/GlobalLayers.svelte");
+  const loadThread = () => import("./components/ThreadPanel.svelte");
+  const loadTopics = () => import("./components/TopicsPanel.svelte");
+  const loadReview = () => import("./components/activities/review/ChessReview.svelte");
+  const loadLanding = () => import("./components/InviteLanding.svelte");
   const loadCallBanner = () => import("./components/CallBanner.svelte");
   const loadStage = () => import("./components/StreamViewer.svelte");
   const loadDock = () => import("./components/VoiceDock.svelte");
@@ -114,8 +120,7 @@
   let membersToggle = $state<HTMLButtonElement | null>(null);
   let dockHeight = $state(0);
   let searchAssist = $state(false);
-  let homeTurn = $state(0);
-  let layersTurn = $state(0);
+  const turns = $state<LoadTurns>({});
 
   void restoreSession();
 
@@ -804,10 +809,10 @@
 
     {#if homeMode}
       <div class="stage">
-        {#await loadHome(homeTurn) then view}
+        {#await at(turns.home, loadHome) then view}
           <view.default drawerId={DM_DRAWER_ID} drawerOpen={mobile && navOpen} onnavigate={onNavigate} />
         {:catch}
-          {@render loadFailure(null, () => (homeTurn += 1))}
+          {@render loadFailure(null, again(turns, "home"))}
         {/await}
       </div>
     {:else if discoverMode}
@@ -902,22 +907,22 @@
             </div>
 
             {#if $threadPanel !== null}
-              {#await import("./components/ThreadPanel.svelte") then loaded}
+              {#await at(turns.thread, loadThread) then loaded}
                 {@const ThreadPanel = loaded.default}
                 {#if $threadPanel !== null}
                   <ThreadPanel view={$threadPanel} />
                 {/if}
               {:catch}
-                {@render loadFailure(() => threadPanel.set(null))}
+                {@render loadFailure(() => threadPanel.set(null), again(turns, "thread"))}
               {/await}
             {:else if $topicsPanel !== null}
-              {#await import("./components/TopicsPanel.svelte") then loaded}
+              {#await at(turns.topics, loadTopics) then loaded}
                 {@const TopicsPanel = loaded.default}
                 {#if $topicsPanel !== null}
                   <TopicsPanel view={$topicsPanel} />
                 {/if}
               {:catch}
-                {@render loadFailure(() => topicsPanel.set(null))}
+                {@render loadFailure(() => topicsPanel.set(null), again(turns, "topics"))}
               {/await}
             {:else if drawersWanted}
               {#await import("./components/ChatDrawers.svelte") then loaded}
@@ -975,7 +980,7 @@
 </main>
 
 {#if modalsWanted}
-  {#await loadModals() then modals}
+  {#await at(turns.modals, loadModals) then modals}
     <modals.default
       failure={loadFailure}
       onadmin={() => (adminOpen = true)}
@@ -995,7 +1000,7 @@
     />
   {:catch}
     {#if modalsAsked}
-      {@render loadFailure(closeModals)}
+      {@render loadFailure(closeModals, again(turns, "modals"))}
     {:else}
       <span class="sr-only">Module indisponible hors ligne.</span>
     {/if}
@@ -1003,12 +1008,12 @@
 {/if}
 
 {#if $chessReview !== null && !signedOut}
-  {#await import("./components/activities/review/ChessReview.svelte") then loaded}
+  {#await at(turns.review, loadReview) then loaded}
     {#if $chessReview !== null}
       <loaded.default target={$chessReview} onclose={() => chessReview.set(null)} />
     {/if}
   {:catch}
-    {@render loadFailure(() => chessReview.set(null))}
+    {@render loadFailure(() => chessReview.set(null), again(turns, "review"))}
   {/await}
 {/if}
 
@@ -1031,13 +1036,13 @@
 {/if}
 
 {#if landingShown}
-  {#await import("./components/InviteLanding.svelte") then loaded}
+  {#await at(turns.landing, loadLanding) then loaded}
     {@const InviteLanding = loaded.default}
     {#if landingShown}
       <InviteLanding />
     {/if}
   {:catch}
-    {@render loadFailure(closeInviteLanding)}
+    {@render loadFailure(closeInviteLanding, again(turns, "landing"))}
   {/await}
 {/if}
 
@@ -1068,7 +1073,7 @@
 {/await}
 
 {#if adminOpen && $app.user !== null && $app.isInstanceAdmin}
-  {#await loadAdmin() then view}
+  {#await at(turns.admin, loadAdmin) then view}
     <view.default
       onclose={() => (adminOpen = false)}
       onsecurity={() => {
@@ -1077,16 +1082,16 @@
       }}
     />
   {:catch}
-    {@render loadFailure(() => (adminOpen = false))}
+    {@render loadFailure(() => (adminOpen = false), again(turns, "admin"))}
   {/await}
 {/if}
 
 {#if layersNeeded}
-  {#await loadLayers(layersTurn) then layers}
+  {#await at(turns.layers, loadLayers) then layers}
     <layers.default />
   {:catch}
     {#if layersWanted}
-      {@render loadFailure(dropLayers, () => (layersTurn += 1))}
+      {@render loadFailure(dropLayers, again(turns, "layers"))}
     {:else}
       <span class="sr-only">Module indisponible hors ligne.</span>
     {/if}

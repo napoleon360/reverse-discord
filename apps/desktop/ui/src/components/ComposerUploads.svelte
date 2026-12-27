@@ -1,15 +1,7 @@
 <script lang="ts">
   import { formatBytes } from "../lib/format";
-  import {
-    fetchLimits,
-    pausable,
-    pauseTransfer,
-    percentOf,
-    resumeTransfer,
-    resumeWith,
-    transferStatus,
-    transfers,
-  } from "../lib/transfers";
+  import { pausable, percentOf, transferStatus } from "../lib/transferText";
+  import { fetchLimits, pauseTransfer, resumeTransfer, resumeWith, transfers } from "../lib/transfers";
   import type { Transfer, UploadLimits } from "../lib/transfers";
   import Icon from "./Icon.svelte";
 
@@ -103,7 +95,7 @@
     {#each uploads as upload (upload.key)}
       {@const entry = entryOf(upload)}
       {@const failed = upload.status === "error" || entry?.state === "failed"}
-      <li class="upload" class:failed class:veiled={upload.spoiler} data-testid="upload-item" data-transfer-state={entry?.state ?? upload.status}>
+      <li class="upload" class:failed class:veiled={upload.spoiler} class:broken={entry?.state === "interrupted"} data-testid="upload-item" data-transfer-state={entry?.state ?? upload.status}>
         {#if upload.preview}
           <img src={upload.preview} alt={`Aperçu de ${upload.name}`} />
         {:else}
@@ -306,6 +298,13 @@
   }
   .upload.failed .upload-meta {
     color: var(--text-danger);
+  }
+  .upload.broken {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .upload.broken .upload-text {
+    flex: 1 1 calc(100% - 58px);
   }
   progress {
     width: 100%;

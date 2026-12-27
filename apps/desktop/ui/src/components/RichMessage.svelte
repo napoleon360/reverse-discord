@@ -20,6 +20,7 @@
   import { codeBlockView } from "../lib/codeBlockView";
   import { PLAIN_CONTEXT, parseMessage, plainExcerpt, veiledBlocks } from "../lib/markdown";
   import type { BlockNode, InlineNode, MarkdownContext } from "../lib/markdown";
+  import { nameInk } from "../lib/nameInk";
   import { openInviteLanding } from "../lib/store";
   import { formatTimestamp, fullTimestamp, isoTimestamp } from "../lib/timestamps";
   import Icon from "./StartIcon.svelte";
@@ -525,9 +526,9 @@
           type="button"
           class="mention"
           class:self={node.self}
-          style:color={node.color ?? undefined}
+          style:color={$nameInk(node.color, "mention") ?? undefined}
           onclick={(event) => mentionClicked(node.id, event)}>@{node.label}</button
-        >{:else}<span class="mention" class:self={node.self} style:color={node.color ?? undefined}
+        >{:else}<span class="mention" class:self={node.self} style:color={$nameInk(node.color, "mention") ?? undefined}
           >@{node.label}</span
         >{/if}{:else if node.kind === "channel" && node.hidden === true}<span
         class="mention channel hidden"
@@ -699,7 +700,7 @@
           class="author rcord-name"
           data-name-font={nameLook?.font}
           data-gradient={nameLook?.gradient ? "" : undefined}
-          style:color={authorColor ?? nameLook?.color ?? undefined}
+          style:color={$nameInk(authorColor, "message") ?? nameLook?.color ?? undefined}
           style:--name-from={nameLook?.gradient ? nameLook.color : undefined}
           style:--name-to={nameLook?.gradient ?? undefined}
           onclick={(event) => onauthor?.(event)}

@@ -309,8 +309,8 @@
               </span>
               <small>
                 Dans les messages, les mentions et la liste, le nom d'un membre prend la couleur de son rôle coloré le plus
-                haut, sauf sur une plaque de nom. Cette couleur n'est pas corrigée : trop claire ou trop sombre, elle se lit
-                mal selon le thème de chacun.
+                haut, sauf sur une plaque de nom. Trop claire ou trop sombre pour le thème de la personne qui lit, la couleur y
+                est éclaircie ou foncée pour rester lisible ; la couleur du rôle ne change pas.
               </small>
             </div>
           </fieldset>

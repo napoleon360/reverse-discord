@@ -41,7 +41,7 @@
   }
 </script>
 
-<div class="ui-overlay link-layer">
+<div class="ui-overlay link-layer" data-rcord-protected="link">
   <button type="button" class="ui-backdrop" aria-label="Fermer" onclick={() => props.onclose()}></button>
   <div
     class="ui-dialog panel"

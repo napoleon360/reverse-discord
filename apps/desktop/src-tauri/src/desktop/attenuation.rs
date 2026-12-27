@@ -2,18 +2,19 @@ use crate::attenuation::{Attenuator, Processes, Session, SessionManager, JOURNAL
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Instant;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use windows::core::{Interface, PWSTR};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, PROPERTYKEY};
+use windows::Win32::Foundation::{CloseHandle, ERROR_NO_MORE_FILES, HANDLE, PROPERTYKEY};
 use windows::Win32::Media::Audio::{
-    eAll, eCapture, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDevice,
-    IMMDeviceEnumerator, IMMEndpoint, ISimpleAudioVolume, MMDeviceEnumerator,
-    PKEY_AudioEndpoint_FormFactor, DEVICE_STATE_ACTIVE,
+    eAll, eCapture, eRender, AudioSessionStateExpired, IAudioSessionControl2,
+    IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, IMMEndpoint, ISimpleAudioVolume,
+    MMDeviceEnumerator, PKEY_AudioEndpoint_FormFactor, DEVICE_STATE_ACTIVE,
 };
 use windows::Win32::System::Com::StructuredStorage::{
     PropVariantClear, PropVariantToStringAlloc, PropVariantToUInt32, PROPVARIANT,
@@ -114,26 +115,25 @@ fn exe_name(entry: &PROCESSENTRY32W) -> String {
     String::from_utf16_lossy(&entry.szExeFile[..length])
 }
 
-fn processes() -> Processes {
+fn processes() -> Option<Processes> {
     let mut found = Processes::default();
-    let Ok(handle) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
-        return found;
-    };
+    let handle = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }.ok()?;
     let snapshot = Snapshot(handle);
     let mut entry = PROCESSENTRY32W {
         dwSize: u32::try_from(std::mem::size_of::<PROCESSENTRY32W>()).unwrap_or(u32::MAX),
         ..Default::default()
     };
-    let mut more = unsafe { Process32FirstW(snapshot.0, &mut entry) }.is_ok();
-    while more {
+    let mut step = unsafe { Process32FirstW(snapshot.0, &mut entry) };
+    while step.is_ok() {
         found.insert(
             entry.th32ProcessID,
             entry.th32ParentProcessID,
             &exe_name(&entry),
         );
-        more = unsafe { Process32NextW(snapshot.0, &mut entry) }.is_ok();
+        step = unsafe { Process32NextW(snapshot.0, &mut entry) };
     }
-    found
+    step.is_err_and(|error| error.code() == ERROR_NO_MORE_FILES.to_hresult())
+        .then_some(found)
 }
 
 fn enumerator() -> Option<IMMDeviceEnumerator> {
@@ -168,7 +168,7 @@ impl WasapiSessions {
 }
 
 impl SessionManager for WasapiSessions {
-    fn sessions(&mut self) -> Result<(Vec<Session>, Processes), String> {
+    fn sessions(&mut self) -> Result<(Vec<Session>, Option<Processes>), String> {
         let devices = self
             .devices
             .as_ref()
@@ -192,7 +192,10 @@ impl SessionManager for WasapiSessions {
                 let Ok(control) = control.cast::<IAudioSessionControl2>() else {
                     continue;
                 };
-                if unsafe { control.IsSystemSoundsSession() }.0 == 0 {
+                if unsafe { control.IsSystemSoundsSession() }.0 == 0
+                    || unsafe { control.GetState() }
+                        .is_ok_and(|state| state == AudioSessionStateExpired)
+                {
                     continue;
                 }
                 let Ok(pid) = (unsafe { control.GetProcessId() }) else {
@@ -244,16 +247,17 @@ enum Command {
 }
 
 pub struct Attenuation {
+    blocked: Arc<AtomicBool>,
     sender: Mutex<Option<Sender<Command>>>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
-fn run(path: Option<PathBuf>, commands: std::sync::mpsc::Receiver<Command>) {
+fn run(path: Option<PathBuf>, commands: std::sync::mpsc::Receiver<Command>, blocked: &AtomicBool) {
     let Some(_apartment) = Apartment::enter() else {
         return;
     };
     let mut attenuator = Attenuator::new(WasapiSessions::new(), std::process::id(), path);
-    let recovered = attenuator.recover();
+    let recovered = attenuator.recover(Instant::now());
     if recovered > 0 {
         tracing::info!(
             recovered,
@@ -262,6 +266,7 @@ fn run(path: Option<PathBuf>, commands: std::sync::mpsc::Receiver<Command>) {
     }
     let mut last = Instant::now();
     loop {
+        blocked.store(attenuator.blocked(), Ordering::Relaxed);
         let received = match attenuator.next_wait() {
             Some(timeout) => commands.recv_timeout(timeout),
             None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -270,12 +275,12 @@ fn run(path: Option<PathBuf>, commands: std::sync::mpsc::Receiver<Command>) {
         match received {
             Ok(Command::Update { engaged, amount }) => attenuator.update(engaged, amount, now),
             Ok(Command::Release) => {
-                attenuator.restore();
+                attenuator.restore(now);
                 last = now;
                 continue;
             }
             Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
-                attenuator.restore();
+                attenuator.restore(now);
                 return;
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -296,11 +301,14 @@ impl Attenuation {
             .ok()
             .map(|dir| dir.join(JOURNAL_FILE));
         let (sender, receiver) = channel();
+        let blocked = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&blocked);
         let worker = std::thread::Builder::new()
             .name("rcord-attenuation".to_string())
-            .spawn(move || run(path, receiver))
+            .spawn(move || run(path, receiver, &flag))
             .ok();
         Self {
+            blocked,
             sender: Mutex::new(worker.as_ref().map(|_| sender)),
             worker: Mutex::new(worker),
         }
@@ -337,10 +345,11 @@ pub fn set_attenuation(
     amount: u8,
 ) -> Result<bool, String> {
     main_only(&window)?;
-    Ok(state.send(Command::Update {
+    let sent = state.send(Command::Update {
         engaged,
         amount: f32::from(amount.min(100)) / 100.0,
-    }))
+    });
+    Ok(sent && !state.blocked.load(Ordering::Relaxed))
 }
 
 #[tauri::command]

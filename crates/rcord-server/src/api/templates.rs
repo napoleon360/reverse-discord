@@ -413,12 +413,7 @@ async fn import(
         },
     )
     .await?;
-    let channels = plan
-        .channels
-        .into_iter()
-        .map(|staged| staged.channel)
-        .collect();
-    announce_membership(&state, user.id, &plan.guild, channels).await?;
+    announce_membership(&state, user.id, &plan.guild).await;
     crate::official_bot::welcome(&state, plan.guild.id).await;
     Ok(Json(plan.guild))
 }

@@ -54,6 +54,8 @@ export class FakeElement extends EventTarget {
   className = "";
   id = "";
   hidden = false;
+  focused = 0;
+  tabIndex = -1;
   type = "";
   src = "";
   adoptedStyleSheets: unknown[] = [];
@@ -84,8 +86,9 @@ export class FakeElement extends EventTarget {
     this.attributes.delete(name);
   }
 
-  append(...nodes: FakeElement[]): void {
-    for (const node of nodes) {
+  append(...nodes: (FakeElement | string)[]): void {
+    for (const entry of nodes) {
+      const node = typeof entry === "string" ? Object.assign(new FakeElement("#text"), { textContent: entry }) : entry;
       node.parent = this;
       this.children.push(node);
     }
@@ -101,6 +104,10 @@ export class FakeElement extends EventTarget {
   attachShadow(): FakeElement {
     this.shadow = new FakeElement("#shadow");
     return this.shadow;
+  }
+
+  focus(): void {
+    this.focused += 1;
   }
 
   click(): void {

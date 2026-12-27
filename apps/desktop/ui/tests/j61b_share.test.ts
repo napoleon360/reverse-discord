@@ -217,7 +217,7 @@ test("two shares never start together, whichever comes first", async () => {
 
 type Offered = { surface?: string; restricted?: boolean; sound?: boolean; knows?: boolean };
 
-type Captured = { asked: Record<string, unknown>; sounds: number; stopped: boolean; notice: string | null | undefined; become: (surface: string) => void };
+type Captured = { asked: Record<string, unknown>; sounds: number; stopped: boolean; readonly notice: string | null | undefined; become: (surface: string) => void };
 
 async function captured({ surface, restricted, sound = true, knows = true }: Offered): Promise<Captured> {
   const { captureScreen } = await import("../src/lib/webrtc.ts");
@@ -253,7 +253,9 @@ async function captured({ surface, restricted, sound = true, knows = true }: Off
     get stopped() {
       return track.stopped;
     },
-    notice,
+    get notice() {
+      return notice;
+    },
     become: (next) => {
       surface = next;
       picture.dispatchEvent(new Event("configurationchange"));
@@ -286,10 +288,11 @@ test("a browser that cannot leave the call out offers the sound of another tab o
 
 test("a tab that becomes a whole screen during the share loses a sound that may carry the call", async () => {
   const mixed = await captured({ surface: "browser", restricted: false });
-  assert.equal(mixed.stopped, false);
+  assert.deepEqual([mixed.stopped, mixed.notice], [false, null]);
   mixed.become("monitor");
   assert.equal(mixed.stopped, true);
+  assert.match(mixed.notice ?? "", /séparer le son de l'appel/);
   const clean = await captured({ surface: "browser", restricted: true });
   clean.become("monitor");
-  assert.equal(clean.stopped, false);
+  assert.deepEqual([clean.stopped, clean.notice], [false, null]);
 });

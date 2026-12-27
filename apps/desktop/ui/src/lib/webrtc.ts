@@ -2511,7 +2511,11 @@ export async function captureScreen(
   }
   for (const track of stream.getVideoTracks()) {
     track.contentHint = contentHintFor("screen", fps);
-    track.addEventListener("configurationchange", () => keepSoundApart(stream));
+    track.addEventListener("configurationchange", () => {
+      if (keepSoundApart(stream)) {
+        options.onSilence?.(audioIssueText("inseparable"));
+      }
+    });
   }
   keepSoundApart(stream);
   const issue = captureIssue(withAudio, stream, separates);

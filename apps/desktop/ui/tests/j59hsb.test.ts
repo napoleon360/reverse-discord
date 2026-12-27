@@ -278,7 +278,7 @@ test("the consent window draws the plugin name in its own isolated frame, so gui
   const source = readFileSync(join(PLUGIN_COMPONENTS, "PluginConsentModal.svelte"), "utf8");
   const heading = source.slice(source.indexOf('<h2 class="ui-dialog-title"'), source.indexOf("</h2>") + "</h2>".length);
   assert.match(heading, /\{titleLead\} « <bdi class="plugin-text" data-testid="plugin-consent-name">\{mod\.manifest\.name\}<\/bdi> »\{titleTail\}<\/h2>$/);
-  assert.equal((source.match(/mod\.manifest\.name/g) ?? []).length, 2, "the name is never written into a sentence of rcord, only in its frame and in the label of the code");
+  assert.equal((source.match(/mod\.manifest\.name/g) ?? []).length, 1, "the name is never written into a sentence of rcord nor in a label, only in its frame");
   const chip = source.slice(source.indexOf(".plugin-text {"), source.indexOf("}", source.indexOf(".plugin-text {")));
   assert.match(chip, /border: 1px solid var\(--rcord-border-subtle\);/);
   assert.match(chip, /background-color: var\(--rcord-surface-inset\);/);
@@ -304,7 +304,7 @@ test("the dialog that grants a plugin its permissions frames its name and author
   const head = source.slice(source.indexOf('<h2 class="ui-dialog-title"'), source.indexOf("</p>", source.indexOf('<h2 class="ui-dialog-title"')));
   assert.match(head, /\{titleLead\} « <bdi class="plugin-text" data-testid="plugin-dialog-name">\{plugin\.name\}<\/bdi> »<\/h2>/);
   assert.match(head, /· par <bdi class="plugin-text" data-testid="plugin-dialog-author">\{plugin\.author\}<\/bdi>$/);
-  assert.equal((source.match(/plugin\.name/g) ?? []).length, 2, "the name is only shown in its frame and in the label of the code");
+  assert.equal((source.match(/plugin\.name/g) ?? []).length, 1, "the name is only shown in its frame");
   assert.equal((source.match(/plugin\.author/g) ?? []).length, 1, "the author is only shown in its frame");
   const chip = source.slice(source.indexOf(".plugin-text {"), source.indexOf("}", source.indexOf(".plugin-text {")));
   assert.match(chip, /border: 1px solid var\(--rcord-border-subtle\);/);

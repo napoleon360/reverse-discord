@@ -28,8 +28,8 @@
     <button
       type="button"
       class="icon-button header-button plugin-tool"
-      title={`${button.label} · plugin « ${button.pluginName} »`}
-      aria-label={`${button.label} (plugin ${button.pluginName})`}
+      title={`Plugin ${button.pluginId} : ${button.label}`}
+      aria-label={`Plugin ${button.pluginId} : ${button.label}`}
       aria-pressed={button.pressed ? true : undefined}
       data-testid="plugin-toolbar-button"
       data-plugin-id={button.pluginId}
@@ -41,15 +41,15 @@
   {/each}
 {:else if kind === "badge"}
   {#each $statusBadges as badge (badge.pluginId)}
-    <span class={`plugin-badge tone-${badge.tone}`} title={`${badge.text} · plugin « ${badge.pluginName} »`} data-testid="plugin-status-badge" data-plugin-id={badge.pluginId}>
+    <span class={`plugin-badge tone-${badge.tone}`} title={`Plugin ${badge.pluginId} : ${badge.text}`} data-testid="plugin-status-badge" data-plugin-id={badge.pluginId}>
       {#if badge.icon !== null}<Icon name={badge.icon} size={12} />{/if}
+      <span class="sr-only">Plugin {badge.pluginId} : </span>
       <span class="badge-text">{badge.text}</span>
-      <span class="sr-only">, plugin {badge.pluginName}</span>
     </span>
   {/each}
 {:else if kind === "sidebar"}
   {#each $sidebarPanels as panel (panel.pluginId)}
-    <section class="plugin-panel" aria-label={`${panel.title}, panneau du plugin ${panel.pluginName}`} data-testid="plugin-sidebar-panel" data-plugin-id={panel.pluginId}>
+    <section class="plugin-panel" aria-label={`Panneau du plugin ${panel.pluginId}`} data-testid="plugin-sidebar-panel" data-plugin-id={panel.pluginId}>
       <header class="panel-head">
         <h2 class="panel-title">{panel.title}</h2>
         <span class="by">plugin <bdi class="plugin-text" data-testid="plugin-panel-owner">{panel.pluginName}</bdi></span>
@@ -61,7 +61,7 @@
   {/each}
 {:else}
   {#each replies as reply (reply.key)}
-    <section class="plugin-reply" aria-label={`Réponse du plugin ${reply.pluginName}`} data-testid="plugin-reply" data-plugin-id={reply.pluginId}>
+    <section class="plugin-reply" aria-label={`Réponse du plugin ${reply.pluginId}`} data-testid="plugin-reply" data-plugin-id={reply.pluginId}>
       <header class="reply-head">
         <Icon name="eye-off" size={12} />
         <span class="who">Visible uniquement par vous · plugin <bdi class="plugin-text" data-testid="plugin-reply-owner">{reply.pluginName}</bdi> · /{reply.command}</span>

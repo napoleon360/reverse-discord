@@ -6,6 +6,7 @@
   import { localeTag } from "../lib/format";
   import { parseMessage } from "../lib/markdown";
   import type { BlockNode, InlineNode, MarkdownContext } from "../lib/markdown";
+  import { nameInk } from "../lib/nameInk";
   import { openChannelLink, openProfile } from "../lib/store";
   import { formatTimestamp, fullTimestamp, isoTimestamp } from "../lib/timestamps";
 
@@ -70,10 +71,10 @@
       >{:else if node.kind === "mention"}{#if node.target === "user"}<button
           type="button"
           class="mention"
-          style:color={node.color ?? undefined}
+          style:color={$nameInk(node.color, "mention") ?? undefined}
           data-testid="embed-mention"
           onclick={(event) => profile(node.id, event)}>@{node.label}</button
-        >{:else}<span class="mention" style:color={node.color ?? undefined} data-testid="embed-mention">@{node.label}</span
+        >{:else}<span class="mention" style:color={$nameInk(node.color, "mention") ?? undefined} data-testid="embed-mention">@{node.label}</span
         >{/if}{:else if node.kind === "channel" && node.hidden === true}<span class="mention hidden">#{node.name}</span
       >{:else if node.kind === "channel"}<button
         type="button"
