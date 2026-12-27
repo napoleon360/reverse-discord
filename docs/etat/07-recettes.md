@@ -1169,4 +1169,5 @@ Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_
 - Le compteur de trames vit dans le Worker, un par connexion vocale : ne jamais recréer un Worker avec les mêmes clés. Un nouveau Worker va avec un nouveau moteur MLS, donc une nouvelle feuille.
 - Un nouveau codec demande sa table de plages claires dans `frameCrypto.ts`, son jumeau de `crates/rcord-mls/src/frames.rs`, un vecteur commun et son nom dans `SEALED_CODECS` ; sans cela, ses trames sont retenues.
 - L’état d’un appel (`VoiceState.encrypted`) vient de `Table::encryption_of`, jamais du réglage du salon (un robot resté seul ne compte pas, `align_bots` met sa place à jour) ; entrée, reprise et déplacement passent par `Table::bar`.
+- Le signe de vie du Worker (`voiceSeal.ts`, `PULSE_MS`, `PULSE_MISSES`) compte des demandes sans réponse, jamais du temps : ne pas le remplacer par une durée, un onglet gelé ou une veille couperait un appel sain.
 - Scénario Chrome (hors dépôt) : trois comptes, `RTCRtpScriptTransform` observé dans le Worker par `workercreated`. Les trois premières trames Opus d’une liaison P2P sont vides (0 octet) : ce n’est pas une fuite.
