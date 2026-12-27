@@ -1,8 +1,11 @@
 use super::*;
 use rcord_db::repos::{channels, voice_places as stored_places};
-use rcord_proto::error::{VOICE_RIGHTS_UNREADABLE_CODE, VOICE_SEAT_ENDED_CODE};
+use rcord_proto::error::{
+    VOICE_ENCRYPTION_REQUIRED_CODE, VOICE_RIGHTS_UNREADABLE_CODE, VOICE_SEAT_ENDED_CODE,
+};
 use rcord_server::app::wind_down;
 use rcord_server::gateway::presence;
+use rcord_server::maintenance;
 
 const OP_VOICE_STATE: u64 = 4;
 const READING: Duration = Duration::from_millis(400);
@@ -257,7 +260,7 @@ async fn a_right_withdrawn_after_a_restart_is_not_forgotten_when_it_is_given_bac
         scene.api.join(&scene.guest, room).await;
         scene.restarts().await;
         let guest = &scene.guest;
-        let _back = scene.api.gateway(guest).await;
+        let back = scene.api.gateway(guest).await;
         if withdrawn {
             scene
                 .set_quietly(room, guest.id, nothing, Permissions::CONNECT)
@@ -270,6 +273,7 @@ async fn a_right_withdrawn_after_a_restart_is_not_forgotten_when_it_is_given_bac
         } else {
             scene.comes_back(guest, room, room, "never withdrawn").await;
         }
+        scene.is_cut_off(back, guest).await;
     }
 }
 
@@ -911,4 +915,104 @@ async fn a_room_turned_into_a_creator_during_a_cut_makes_no_room_for_a_device_th
     let joined = scene.api.join(&scene.guest, room).await;
     assert_ne!(joined["channel_id"].snowflake(), Some(room.channel_id));
     assert_eq!(rooms().await, before + 1, "a click still makes one");
+}
+
+#[tokio::test]
+async fn after_a_restart_a_device_comes_back_to_the_room_as_it_is_now() {
+    let mut scene = Scene::with_relay(false).await;
+    let room = scene.room;
+    let path = format!("/channels/{}", room.channel_id);
+    let mut capable = room.target();
+    capable["encrypts_media"] = json!(true);
+    for (entry, returns) in [(room.target(), false), (capable, true)] {
+        let clear = json!({ "voice_encrypted": false });
+        scene
+            .api
+            .done(Method::PATCH, &path, &scene.owner, clear)
+            .await;
+        scene
+            .api
+            .done(Method::POST, "/voice/join", &scene.guest, entry.clone())
+            .await;
+        scene.restarts().await;
+        let sealed = json!({ "voice_encrypted": true });
+        scene
+            .api
+            .done(Method::PATCH, &path, &scene.owner, sealed)
+            .await;
+        let mut again = entry;
+        again["returning"] = json!(true);
+        let (status, answer) = scene
+            .api
+            .call(Method::POST, "/voice/join", &scene.guest, again)
+            .await;
+        if returns {
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            assert_eq!(answer["encrypted"], true, "{answer}");
+            scene.leave(&scene.guest).await;
+        } else {
+            assert_eq!(answer["code"], VOICE_ENCRYPTION_REQUIRED_CODE, "{answer}");
+            assert!(scene.state.voice.get(scene.guest.id).is_none());
+        }
+    }
+
+    let clear = json!({ "voice_encrypted": false });
+    scene
+        .api
+        .done(Method::PATCH, &path, &scene.owner, clear)
+        .await;
+    scene.api.join(&scene.guest, room).await;
+    scene.restarts().await;
+    let creator = json!({ "is_temp_voice_generator": true });
+    scene
+        .api
+        .done(Method::PATCH, &path, &scene.owner, creator)
+        .await;
+    let rooms = async || {
+        channels::list_guild(&scene.state.db.pool, room.guild_id)
+            .await
+            .expect("a reading")
+            .len()
+    };
+    let before = rooms().await;
+    scene
+        .is_kept_out(&scene.guest, room, "the room became a creator")
+        .await;
+    assert_eq!(rooms().await, before);
+}
+
+#[tokio::test]
+async fn a_backup_put_back_seats_nobody_again() {
+    let files = std::env::temp_dir().join(format!("rcord-e2e-places-{}", std::process::id()));
+    std::fs::create_dir_all(files.join("attachments")).expect("a folder");
+    let address = |name: &str| {
+        let file = files.join(name).to_string_lossy().replace('\\', "/");
+        format!("sqlite://{file}?mode=rwc")
+    };
+    let scene = Scene::stored_in(false, Some(address("rcord.db"))).await;
+    scene.api.join(&scene.guest, scene.room).await;
+    assert!(within(PATIENCE, async || scene.written(&scene.guest).await).await);
+    let mut config = scene.state.config.clone();
+    config.data_dir = files.clone();
+    config.attachment_dir = files.join("attachments");
+    let backup = maintenance::backup(&scene.state.db.pool, &config)
+        .await
+        .expect("a backup");
+    let directory = std::path::PathBuf::from(backup.directory);
+    std::fs::copy(directory.join("rcord.db"), files.join("temoin.db")).expect("a copy");
+    let kept = async |name: &str| {
+        let db = Db::connect(&address(name)).await.expect("a database");
+        let places = stored_places::all(&db.pool).await.expect("the places");
+        db.pool.close().await;
+        db.rights.close().await;
+        places.len()
+    };
+    assert_eq!(kept("temoin.db").await, 1, "the backup holds the place");
+    config.database_url = address("remise.db");
+    maintenance::restore(&config, &directory)
+        .await
+        .expect("the backup put back");
+    assert_eq!(kept("remise.db").await, 0);
+    drop(scene);
+    let _ = std::fs::remove_dir_all(&files);
 }

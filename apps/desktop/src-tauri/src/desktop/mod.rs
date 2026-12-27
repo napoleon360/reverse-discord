@@ -12,6 +12,7 @@ mod pip;
 mod release_tests;
 mod sandbox;
 mod shortcuts;
+mod startup;
 mod streaming;
 mod tray;
 mod window;
@@ -20,7 +21,6 @@ use crate::deeplink;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindowBuilder, WindowEvent};
-use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
 use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
 
@@ -55,25 +55,6 @@ fn notify(app: AppHandle, title: String, body: String, tag: String) -> Result<()
         .extra(TAG, tag)
         .show()
         .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn autostart_enabled(app: AppHandle) -> Result<bool, String> {
-    app.autolaunch()
-        .is_enabled()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
-    let launcher = app.autolaunch();
-    let changed = if enabled {
-        launcher.enable()
-    } else {
-        launcher.disable()
-    };
-    changed.map_err(|error| error.to_string())?;
-    launcher.is_enabled().map_err(|error| error.to_string())
 }
 
 fn listen_to_notifications(app: &AppHandle) -> Result<(), tauri_plugin_notification::Error> {
@@ -132,8 +113,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             notify,
             pending_invite,
-            autostart_enabled,
-            set_autostart,
+            startup::autostart_enabled,
+            startup::set_autostart,
             shortcuts::plan_shortcuts,
             shortcuts::plan_custom_shortcuts,
             streaming::streaming_app_running,
@@ -170,6 +151,7 @@ pub fn run() {
             attenuation::audio_form_factors
         ])
         .setup(move |app| {
+            startup::repair(app.handle());
             app.manage(overlay::Overlay::load(app.handle()));
             app.manage(closing::Closing::load(app.handle()));
             app.manage(attenuation::Attenuation::start(app.handle()));

@@ -36,6 +36,7 @@ use rcord_proto::interaction::{
     FILES_LIMIT, FILES_LIMIT_CODE,
 };
 use rcord_proto::moderation::AuditActionType;
+use rcord_proto::poll::Poll;
 use rcord_proto::rest::{
     ephemeral_expiry, is_ephemeral_ttl, strip_silent_prefix, AroundMessagesQuery, Channel,
     CreateMessageRequest, EditMessageRequest, HistoryWindow, Message, MAX_ATTACHMENTS_PER_MESSAGE,
@@ -496,9 +497,12 @@ pub(super) async fn post_with(
             channel: &channel,
             author: user_id,
             granted,
-            content: &forwarded_text(
-                &screened_text(screened.unwrap_or(&content), app.as_ref()),
-                body.forwarded.as_ref(),
+            content: &polled_text(
+                forwarded_text(
+                    &screened_text(screened.unwrap_or(&content), app.as_ref()),
+                    body.forwarded.as_ref(),
+                ),
+                poll.as_ref(),
             ),
             mentions: found.users.len()
                 + found.role_ids.len()
@@ -636,6 +640,19 @@ fn forwarded_text(text: &str, forwarded: Option<&rcord_proto::chat::ForwardedMes
         Some(snapshot) => format!("{text}\n{}\n{}", snapshot.author_name, snapshot.content),
         None => text.to_string(),
     }
+}
+
+fn polled_text(mut text: String, poll: Option<&Poll>) -> String {
+    let asked = poll.map(|poll| poll.question.as_str());
+    let offered = poll.map(|poll| poll.answers.as_slice()).unwrap_or_default();
+    for part in asked
+        .into_iter()
+        .chain(offered.iter().map(|answer| answer.text.as_str()))
+    {
+        text.push('\n');
+        text.push_str(part);
+    }
+    text
 }
 
 fn app_only() -> AppError {
@@ -941,7 +958,7 @@ async fn revise(
                 mentions: found.users.len()
                     + found.role_ids.len()
                     + usize::from(found.mention_everyone()),
-                posted: false,
+                posted: automod::rewritten(&next.content, &content),
                 spoiler: next.spoiler,
             },
         )

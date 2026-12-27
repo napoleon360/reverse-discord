@@ -102,6 +102,19 @@ class MusicAgainstRealServer(unittest.IsolatedAsyncioTestCase):
         known = await self.server.commands(owner, guild_id, application_id)
         return known if "music" in known else None
 
+    async def unseen_room(self, owner: Account, guild_id: str, text: str, known: dict[str, str], bot_id: str, refusal: str) -> None:
+        name = "Réserve du conseil"
+        created = await self.server.ok("POST", f"/guilds/{guild_id}/channels", owner.auth, {"name": name, "kind": "voice"})
+        room = str(created["id"])
+        await self.server.ok("PUT", f"/channels/{room}/overwrites/{guild_id}", owner.auth, {"target_kind": "role", "allow": 0, "deny": int(Permissions.VIEW_CHANNEL)})
+        await self.server.ok("POST", "/voice/join", owner.auth, {"guild_id": guild_id, "channel_id": room})
+        refused = await self.command(owner, text, known, "music", "play", titre="station:vagues")
+        self.assertIn(refusal, text_of(refused))
+        self.assertNotIn(name, str(refused))
+        self.assertNotIn(f"<#{room}>", str(refused))
+        await asyncio.sleep(2)
+        self.assertIsNone(await asyncio.to_thread(self.injected, bot_id, room), "the robot never enters a room it cannot see")
+
     async def scenario(self, label: str, ffmpeg: str) -> None:
         server = self.server
         catalog = Catalog.load()
@@ -147,6 +160,7 @@ class MusicAgainstRealServer(unittest.IsolatedAsyncioTestCase):
 
             outside = await self.command(alpha, t1, known1, "music", "radio", station="lofi")
             self.assertIn(t("music.join_voice_first"), text_of(outside))
+            await self.unseen_room(alpha, g1, t1, known1, bot_id, t("music.join_voice_first"))
             await server.ok("POST", "/voice/join", alpha.auth, {"guild_id": g1, "channel_id": v1})
             await server.ok("POST", "/voice/join", beta.auth, {"guild_id": g2, "channel_id": v2})
 

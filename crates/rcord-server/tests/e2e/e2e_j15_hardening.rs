@@ -7,8 +7,11 @@ use rcord_db::Db;
 use rcord_proto::admin::{InstanceSettings, RegistrationMode};
 use rcord_proto::ids::{SessionId, Snowflake, SnowflakeGenerator, UserId};
 use rcord_proto::security::DataExport;
-use rcord_server::api::auth::{LOGIN_FAILURES, OPEN_REGISTRATIONS_PER_HOUR};
+use rcord_server::api::auth::{
+    LOGIN_FAILURES, NETWORK_REGISTRATIONS_PER_HOUR, OPEN_REGISTRATIONS_PER_HOUR,
+};
 use rcord_server::api::export_stream::CHUNK_BYTES;
+use rcord_server::api::search::SEARCH_SLOTS;
 use rcord_server::api::security::SECOND_FACTOR_FAILURES;
 use rcord_server::auth::totp::{base32_decode, code_for_step, step_of};
 use rcord_server::auth::vault::TotpVault;
@@ -840,6 +843,59 @@ async fn open_registrations_are_capped_for_the_whole_instance() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "invitations escape the cap: {body}");
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn one_network_never_takes_every_open_registration_of_the_hour() {
+    let server = spawn("shares").await;
+    for index in 0..NETWORK_REGISTRATIONS_PER_HOUR {
+        let address = format!("8.8.4.{}", 1 + index);
+        let (status, body) = server
+            .register_from(&format!("crowd{index}"), &address)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (status, body) = server.register_from("onemore", "8.8.4.200").await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    for (name, address) in [("neighbour", "9.9.9.9"), ("athome", "192.168.1.20")] {
+        let (status, body) = server.register_from(name, address).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn only_a_few_searches_run_at_once_and_the_next_one_is_told_to_come_back() {
+    let server = spawn("searches").await;
+    let alice = server.register("alice").await;
+    let bob = server.register("bob").await;
+    server.shared_channel(&alice, &bob).await;
+    let (_, guilds) = server.call(Method::GET, "/guilds", &alice, None).await;
+    let rooms = format!("/guilds/{}/search?q=bonjour", id_of(&guilds[0]["id"]));
+    let mut held = Vec::new();
+    for stranger in (1..).map(UserId::from_u64).take(SEARCH_SLOTS) {
+        held.push(server.state.searches.pass(stranger).await.expect("a slot"));
+    }
+    let (in_rooms, in_messages) = tokio::join!(
+        server.call(Method::GET, &rooms, &alice, None),
+        server.call(Method::GET, "/dms/search?q=bonjour", &alice, None)
+    );
+    assert_eq!(in_rooms.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(in_messages.0, StatusCode::SERVICE_UNAVAILABLE);
+    drop(held);
+    let own = server
+        .state
+        .searches
+        .pass(UserId::from_u64(bob.id.as_u64()))
+        .await;
+    for path in [rooms.as_str(), "/dms/search?q=bonjour"] {
+        let (status, found) = server.call(Method::GET, path, &alice, None).await;
+        assert_eq!(status, StatusCode::OK, "{found}");
+    }
+    let (status, _) = server.call(Method::GET, &rooms, &bob, None).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    drop(own);
     server.cleanup().await;
 }
 

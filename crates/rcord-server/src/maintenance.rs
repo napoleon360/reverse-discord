@@ -7,7 +7,7 @@ use anyhow::Context;
 use rcord_db::repos::retention::ExpiredMessages;
 use rcord_db::repos::{
     attachments, channels, devices, dms, emojis, guild_events, instance, link_previews, reminders,
-    retention, sessions, sounds, throttle,
+    retention, sessions, sounds, throttle, voice_places,
 };
 use rcord_db::Db;
 use rcord_proto::admin::{BackupReport, PurgeReport};
@@ -381,6 +381,9 @@ pub async fn restore(config: &Config, source: &Path) -> anyhow::Result<RestoreRe
     tokio::fs::copy(source.join(DATABASE_FILE), &database)
         .await
         .with_context(|| format!("cannot write {}", database.display()))?;
+    voice_places::forget_in(&database)
+        .await
+        .context("the voice places of the backup cannot be cleared")?;
     let archive = source.join(ARCHIVE_FILE);
     let dirs = FileDirs::of(config);
     let files = tokio::task::spawn_blocking(move || extract_archive(&archive, &dirs)).await??;

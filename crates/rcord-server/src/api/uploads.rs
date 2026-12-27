@@ -303,14 +303,14 @@ pub(super) fn present_grouped(
         .collect()
 }
 
-fn url_scope(scope: Option<&AttachmentScope>) -> UrlScope {
+pub(super) fn url_scope(scope: Option<&AttachmentScope>) -> UrlScope {
     match scope {
         Some(AttachmentScope::Channel { guild_id, .. })
         | Some(AttachmentScope::Removed(Some(guild_id))) => UrlScope::Guild(*guild_id),
-        Some(AttachmentScope::Dm(_))
-        | Some(AttachmentScope::Pending(_))
-        | Some(AttachmentScope::Removed(None))
-        | None => UrlScope::Private,
+        Some(AttachmentScope::Dm(dm_id)) => UrlScope::Dm(*dm_id),
+        Some(AttachmentScope::Pending(_)) | Some(AttachmentScope::Removed(None)) | None => {
+            UrlScope::Private
+        }
     }
 }
 

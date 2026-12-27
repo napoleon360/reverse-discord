@@ -21,6 +21,23 @@ pub async fn remove(path: &Path) -> std::io::Result<()> {
     fs::remove_file(path).await
 }
 
+pub async fn share(dir: &Path, source: &str, target: &str) -> std::io::Result<()> {
+    if !is_plain_name(source) || !is_plain_name(target) {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let source = dir.join(source);
+    let turn = crate::auth::generate_token();
+    let staged = dir.join(format!("{target}_{turn}_upload"));
+    if fs::hard_link(&source, &staged).await.is_err() {
+        fs::copy(&source, &staged).await?;
+    }
+    let placed = fs::rename(&staged, dir.join(target)).await;
+    if placed.is_err() {
+        let _ = remove(&staged).await;
+    }
+    placed
+}
+
 pub fn is_plain_name(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -97,6 +114,31 @@ mod tests {
         );
         remove(&dir.join("102")).await.expect("cleanup file");
         fs::remove_dir(&dir).await.expect("cleanup directory");
+    }
+
+    #[tokio::test]
+    async fn a_shared_file_takes_the_place_of_another_and_outlives_its_source() {
+        let dir = std::env::temp_dir().join(format!("rcord-local-share-{}", std::process::id()));
+        ensure(&dir).await.expect("temporary directory");
+        for (name, bytes) in [("201", b"source"), ("202", b"client"), ("203", b"others")] {
+            write_bytes(&dir.join(name), bytes).await.expect("a file");
+        }
+        let left = dir.join("202_upload");
+        fs::hard_link(dir.join("203"), &left)
+            .await
+            .expect("another copy stopped halfway");
+        share(&dir, "201", "202").await.expect("shared");
+        remove(&left).await.expect("cleanup link");
+        let others = read_bytes(&dir.join("203")).await.expect("another file");
+        assert_eq!(others, b"others", "no other file is written over");
+        remove(&dir.join("203")).await.expect("cleanup file");
+        remove(&dir.join("201")).await.expect("the source goes");
+        let kept = read_bytes(&dir.join("202")).await.expect("the copy stays");
+        assert_eq!(kept, b"source");
+        assert!(share(&dir, "201", "202").await.is_err());
+        assert!(share(&dir, "202", "../202").await.is_err());
+        remove(&dir.join("202")).await.expect("cleanup file");
+        fs::remove_dir(&dir).await.expect("nothing else stays");
     }
 
     #[test]

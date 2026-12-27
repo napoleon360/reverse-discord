@@ -12,6 +12,18 @@ button[aria-disabled="true"]{border-color:rgba(255,255,255,.35);background:#1d21
 button:focus-visible{outline:2px solid #f3f4f6;outline-offset:2px}
 @media (pointer:coarse){button{min-height:44px}}`;
 
+export const BOTTOM_CARD_CSS = `:host{all:initial!important;display:block!important}
+${CARD_CSS}
+.card{max-height:calc(100dvh - 80px)}
+.text{overflow-wrap:anywhere}`;
+
+const BOTTOM: ReadonlyArray<[string, string]> = [
+  ["inset", "auto 0 40px 0"],
+  ["width", "fit-content"],
+  ["max-width", "min(560px, calc(100vw - 16px))"],
+  ["margin", "0 auto"],
+];
+
 export function cardPart<K extends keyof HTMLElementTagNameMap>(tag: K, name: string, testid: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   node.className = name;
@@ -33,5 +45,12 @@ export function pinAbove(host: HTMLElement): void {
   if (typeof host.showPopover === "function") {
     host.setAttribute("popover", "manual");
     host.showPopover();
+  }
+}
+
+export function pinAtBottom(host: HTMLElement): void {
+  pinAbove(host);
+  for (const [property, value] of BOTTOM) {
+    host.style.setProperty(property, value, "important");
   }
 }

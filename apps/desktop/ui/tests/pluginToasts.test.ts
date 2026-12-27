@@ -27,9 +27,11 @@ test("a plugin shows no notification over a secret field nor over a labelled scr
       for (const [index, [html, told]] of screens.entries()) {
         Object.assign(page.page.document, documentOf(parseMarkup(html)));
         const before = page.shown.length;
+        const heard = page.answers(CLOCK).length;
         frame.say(`m{"id":${index + 1},"method":"notify.toast","params":{"text":"Rappel ${index + 1}"}}`);
         await settle();
         assert.deepEqual(page.shown.slice(before).map((toast) => toast.body), told ? [`Rappel ${index + 1}`] : [], html);
+        assert.deepEqual(page.answers(CLOCK).slice(heard), [{ type: "response", id: index + 1, ok: true, result: null }], "the plugin learns nothing of the screen shown");
         mock.timers.tick(20_000);
       }
     },

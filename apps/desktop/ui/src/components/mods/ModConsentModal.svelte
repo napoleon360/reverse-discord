@@ -6,6 +6,7 @@
   import { formatBytes } from "../../lib/format";
   import type { VerifiedMod } from "../../lib/mods/modFormat";
   import type { SoundAnalysis } from "../../lib/mods/soundPacks";
+  import { unusualName } from "../../lib/plugins/permissions";
   import Icon from "../Icon.svelte";
 
   type Props = {
@@ -118,6 +119,14 @@
             <li><span class="label">{sound.label}</span><span class="num">{sound.seconds} s</span></li>
           {/each}
         </ul>
+      {/if}
+      {#if unusualName(mod.manifest)}
+        <p class="ui-alert warning" role="note" data-testid="mod-consent-unusual">
+          <Icon name="alert" size={16} />
+          <span>
+            Ce nom contient des signes peu courants, que l'on peut prendre pour d'autres. Vérifiez d'où vient ce fichier avant de l'installer.
+          </span>
+        </p>
       {/if}
       {#if unverified}
         <p class="ui-alert warning" role="note" data-testid="mod-consent-unverified">

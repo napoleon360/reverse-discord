@@ -170,6 +170,11 @@ export class PluginPage {
     return { say: (kind) => void this.page.window.dispatchEvent(Object.assign(new Event("message"), { data: `${token}${kind}`, origin: "null", source: frame.contentWindow })) };
   }
 
+  answers(id: string): unknown[] {
+    const frame = this.hosts().find((node) => node.dataset.pluginId === id) as FakeElement;
+    return (frame.contentWindow?.posted ?? []).flatMap((sent) => (sent.includes('"type":"response"') ? [JSON.parse(sent.slice(sent.indexOf("{")))] : []));
+  }
+
   hide(hidden: boolean): void {
     this.page.document.visibilityState = hidden ? "hidden" : "visible";
     this.page.document.dispatchEvent(new Event("visibilitychange"));

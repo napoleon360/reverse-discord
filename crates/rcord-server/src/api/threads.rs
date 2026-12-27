@@ -86,6 +86,7 @@ async fn screen_name(
     access: &ChannelAccess,
     user_id: UserId,
     name: &str,
+    posted: bool,
 ) -> AppResult<()> {
     super::automod::screen(
         state,
@@ -95,7 +96,7 @@ async fn screen_name(
             granted: access.granted,
             content: name,
             mentions: 0,
-            posted: false,
+            posted,
             spoiler: false,
         },
     )
@@ -121,13 +122,14 @@ pub async fn create(
     }
     require_participation(&state, access.channel.guild_id, user.id).await?;
     let name = validated_name(&body.name)?;
-    screen_name(&state, &access, user.id, &name).await?;
     let starter = channel_message(&state, &access.channel, message_id).await?;
     if starter.thread_id.is_some() {
         return Err(AppError::BadRequest(
             "a message of a thread cannot start another thread".into(),
         ));
     }
+    let apart = super::automod::rewritten(&starter.content, &name);
+    screen_name(&state, &access, user.id, &name, apart).await?;
     state.throttle(
         &format!("thread-create:{}", user.id),
         CREATE_LIMIT,
@@ -207,7 +209,7 @@ pub async fn update(
     }
     let name = body.name.as_deref().map(validated_name).transpose()?;
     if let Some(name) = name.as_deref().filter(|name| *name != thread.name) {
-        screen_name(&state, &access, user.id, name).await?;
+        screen_name(&state, &access, user.id, name, false).await?;
     }
     state.throttle(
         &format!("thread-change:{}", user.id),

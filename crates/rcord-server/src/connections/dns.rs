@@ -142,6 +142,14 @@ impl Resolver {
         let server = self.server.ok_or(DnsError::NoResolver)?;
         let id = (rand::thread_rng().next_u32() & 0xffff) as u16;
         let packet = encode_query(id, name, kind).ok_or(DnsError::Name)?;
+        if kind == TYPE_TXT {
+            let proof = exchange_tcp(server, &packet, id, name, kind);
+            match tokio::time::timeout(self.timeout / 2, proof).await {
+                Ok(Ok(answer)) => return Ok(answer.records),
+                Ok(Err(failed @ DnsError::Failed(_))) => return Err(failed),
+                Ok(Err(_)) | Err(_) => {}
+            }
+        }
         let answer =
             tokio::time::timeout(self.timeout, exchange_udp(server, &packet, id, name, kind))
                 .await
@@ -546,47 +554,100 @@ mod tests {
         assert_eq!(nameserver_in("search lan\n"), None);
     }
 
-    #[tokio::test]
-    async fn a_real_socket_exchange_falls_back_to_tcp_when_truncated() {
+    struct Told {
+        text: &'static str,
+        address: &'static str,
+        truncated: bool,
+    }
+
+    fn told(query: &[u8], reply: &Told) -> Option<Vec<u8>> {
+        let record = match question_of(query)?.1 {
+            TYPE_TXT => Record::Text(reply.text.into()),
+            _ => Record::Address(reply.address.parse().ok()?),
+        };
+        let records = [record];
+        let kept = if reply.truncated { &[] } else { &records[..] };
+        encode_answer(query, kept, 0, reply.truncated)
+    }
+
+    async fn answer_one(stream: &mut TcpStream, reply: &Told) -> Option<()> {
+        let mut prefix = [0u8; 2];
+        stream.read_exact(&mut prefix).await.ok()?;
+        let mut query = vec![0u8; usize::from(u16::from_be_bytes(prefix))];
+        stream.read_exact(&mut query).await.ok()?;
+        let reply = told(&query, reply)?;
+        let mut framed = (reply.len() as u16).to_be_bytes().to_vec();
+        framed.extend_from_slice(&reply);
+        stream.write_all(&framed).await.ok()
+    }
+
+    async fn resolver_telling(datagram: Told, connection: Option<Told>) -> Resolver {
         let udp = UdpSocket::bind("127.0.0.1:0").await.expect("udp");
         let address = udp.local_addr().expect("addr");
-        let tcp = tokio::net::TcpListener::bind(address).await.expect("tcp");
+        if let Some(reply) = connection {
+            let tcp = tokio::net::TcpListener::bind(address).await.expect("tcp");
+            tokio::spawn(async move {
+                while let Ok((mut stream, _)) = tcp.accept().await {
+                    let _ = answer_one(&mut stream, &reply).await;
+                }
+            });
+        }
         tokio::spawn(async move {
             let mut buffer = [0u8; 512];
-            if let Ok((read, peer)) = udp.recv_from(&mut buffer).await {
-                if let Some(reply) = encode_answer(&buffer[..read], &[], 0, true) {
+            while let Ok((read, peer)) = udp.recv_from(&mut buffer).await {
+                if let Some(reply) = told(&buffer[..read], &datagram) {
                     let _ = udp.send_to(&reply, peer).await;
                 }
             }
         });
-        tokio::spawn(async move {
-            if let Ok((mut stream, _)) = tcp.accept().await {
-                let mut prefix = [0u8; 2];
-                if stream.read_exact(&mut prefix).await.is_ok() {
-                    let mut query = vec![0u8; usize::from(u16::from_be_bytes(prefix))];
-                    if stream.read_exact(&mut query).await.is_ok() {
-                        if let Some(reply) = encode_answer(
-                            &query,
-                            &[Record::Text("rcord-verification=tcp".into())],
-                            0,
-                            false,
-                        ) {
-                            let mut framed = (reply.len() as u16).to_be_bytes().to_vec();
-                            framed.extend_from_slice(&reply);
-                            let _ = stream.write_all(&framed).await;
-                        }
-                    }
-                }
-            }
-        });
-        let resolver = Resolver::new(Some(address));
+        Resolver::new(Some(address))
+    }
+
+    const DATAGRAM: Told = Told {
+        text: "rcord-verification=datagram",
+        address: "203.0.113.1",
+        truncated: false,
+    };
+    const CONNECTION: Told = Told {
+        text: "rcord-verification=connection",
+        address: "203.0.113.2",
+        truncated: false,
+    };
+
+    #[tokio::test]
+    async fn a_real_socket_exchange_falls_back_to_tcp_when_truncated() {
+        let cut = Told {
+            truncated: true,
+            ..DATAGRAM
+        };
+        let resolver = resolver_telling(cut, Some(CONNECTION)).await;
         assert_eq!(
-            resolver.txt("_rcord.alice.dev").await,
-            Ok(vec!["rcord-verification=tcp".to_string()])
+            resolver.query("alice.dev", TYPE_A).await,
+            Ok(vec![Record::Address("203.0.113.2".parse().expect("ip"))])
         );
         assert_eq!(
             Resolver::new(None).txt("_rcord.alice.dev").await,
             Err(DnsError::NoResolver)
+        );
+    }
+
+    #[tokio::test]
+    async fn the_proof_of_a_domain_is_read_over_a_connection_whenever_the_resolver_takes_one() {
+        let resolver = resolver_telling(DATAGRAM, Some(CONNECTION)).await;
+        assert_eq!(
+            resolver.txt("_rcord.alice.dev").await,
+            Ok(vec![CONNECTION.text.to_string()]),
+            "a forged datagram is never read"
+        );
+        assert_eq!(
+            resolver.query("alice.dev", TYPE_A).await,
+            Ok(vec![Record::Address("203.0.113.1".parse().expect("ip"))])
+        );
+        let resolver = resolver_telling(DATAGRAM, None).await;
+        assert_eq!(
+            resolver.txt("_rcord.alice.dev").await,
+            Ok(vec![DATAGRAM.text.to_string()]),
+            "a resolver that takes no connection still answers"
         );
     }
 }

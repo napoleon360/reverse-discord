@@ -205,7 +205,7 @@ mod tests {
         assert!(signed.starts_with(APP_MEDIA_ROUTE));
         assert_ne!(
             media_signature("secret", "a"),
-            crate::api::embeds::thumb_signature("secret", "a")
+            crate::api::embeds::thumb_signature("secret", "a", 0)
         );
     }
 }

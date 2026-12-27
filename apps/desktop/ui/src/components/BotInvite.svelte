@@ -138,6 +138,14 @@
             </ul>
           {/if}
           <p class="ui-hint">Vous ne pouvez accorder que les permissions que vous possédez vous-même.</p>
+          {#if preview.reads_messages !== undefined}
+            <p class="ui-hint" data-testid="bot-invite-reading" data-reads={preview.reads_messages}>
+              {preview.reads_messages
+                ? "Ce robot lit le texte et les fichiers de tous les messages des salons qu'il voit."
+                : "Dans un salon, ce robot ne lit que les messages qui le mentionnent. Son auteur peut demander à tout lire plus tard, sans nouvel accord de votre part."}
+              Vous choisissez les salons qu'il voit par ses rôles et par les permissions de chaque salon.
+            </p>
+          {/if}
         </div>
         <div class="actions">
           <button

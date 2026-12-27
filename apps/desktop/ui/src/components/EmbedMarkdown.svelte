@@ -4,10 +4,12 @@
   import { minuteClock } from "../lib/clock";
   import { display } from "../lib/displayPrefs";
   import { localeTag } from "../lib/format";
+  import { inviteCover } from "../lib/inviteCover";
   import { parseMessage } from "../lib/markdown";
   import type { BlockNode, InlineNode, MarkdownContext } from "../lib/markdown";
   import { nameInk } from "../lib/nameInk";
   import { openChannelLink, openProfile } from "../lib/store";
+  import { streamer } from "../lib/streamerMode";
   import { formatTimestamp, fullTimestamp, isoTimestamp } from "../lib/timestamps";
 
   type Props = { text: string; context: MarkdownContext; inline?: boolean };
@@ -61,13 +63,15 @@
       >{:else if node.kind === "underline"}<u>{@render nodes(node.children)}</u
       >{:else if node.kind === "strike"}<s>{@render nodes(node.children)}</s
       >{:else if node.kind === "code"}<code class="inline-code">{node.text}</code
-      >{:else if node.kind === "link"}<a
-        href={node.url}
+      >{:else if node.kind === "link"}{@const cover = inviteCover(node.url, node.text, $streamer.hideInvites)}<a
+        href={cover.href ?? node.url}
+        data-rcord-sensitive={cover.mark}
         target="_blank"
         rel="noopener noreferrer nofollow"
         class:masked={node.masked === true}
-        title={node.masked === true ? node.url : undefined}
-        onclick={(event) => follow(event, node.url, node.text, node.masked === true)}>{node.text}</a
+        title={node.masked === true && cover.href === undefined ? node.url : undefined}
+        onclick={cover.follow ?? ((event) => follow(event, node.url, node.text, node.masked === true))}
+        onauxclick={cover.follow}>{node.text}</a
       >{:else if node.kind === "mention"}{#if node.target === "user"}<button
           type="button"
           class="mention"

@@ -5,6 +5,7 @@
   import { forgetInvitePreview, loadInvitePreview } from "../lib/inviteActions";
   import { counted } from "../lib/inviteOptions";
   import { app, redeemInvite, selectGuild } from "../lib/store";
+  import { streamer } from "../lib/streamerMode";
   import Icon from "./Icon.svelte";
 
   type Props = { code: string };
@@ -75,12 +76,14 @@
   class="card"
   aria-label="Invitation à rejoindre un serveur"
   data-testid="invite-card"
-  data-code={code}
+  data-code={$streamer.hideInvites ? undefined : code}
   data-state={view.status === "ready" && member ? "joined" : view.status}
   onpointerenter={() => (hovering = true)}
   onpointerleave={() => (hovering = false)}
 >
-  {#if view.status === "loading"}
+  {#if $streamer.hideInvites}
+    <p class="note" data-testid="invite-card-hidden">Invitation masquée pendant le mode streamer.</p>
+  {:else if view.status === "loading"}
     <p class="note" role="status">Chargement de l'invitation…</p>
   {:else if view.status === "invalid"}
     <p class="ui-label">Vous avez reçu une invitation, mais…</p>

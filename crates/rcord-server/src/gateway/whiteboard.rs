@@ -261,6 +261,16 @@ impl WhiteboardHub {
         }
     }
 
+    pub fn follow_rights(&self, channel_id: ChannelId, user_id: UserId, rights: Seat) {
+        if let Some(seat) = self
+            .boards()
+            .get_mut(&channel_id)
+            .and_then(|board| board.viewers.get_mut(&user_id))
+        {
+            *seat = rights;
+        }
+    }
+
     pub fn viewers(&self, channel_id: ChannelId) -> Vec<UserId> {
         self.boards()
             .get(&channel_id)

@@ -1014,7 +1014,7 @@ export function showSafeBanner(on: boolean): void {
   void import("./mods/safeBanner").then((banner) => banner.syncSafeBanner(on)).catch(() => undefined);
 }
 
-export function enterSafeMode(source: "shortcut" | "button" | "settings"): void {
+export function enterSafeMode(source: "shortcut" | "button" | "settings" | "link"): void {
   write(SAFE_MODE_KEY, "1");
   detach();
   remeasure();

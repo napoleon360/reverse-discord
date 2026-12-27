@@ -15,6 +15,7 @@
   import { minuteClock } from "../lib/clock";
   import { OFFICIAL_AVATAR, avatarSource, formatTime, initials, localeTag } from "../lib/format";
   import { activityLinkOnly, messageLoads } from "../lib/activityState";
+  import { inviteCover } from "../lib/inviteCover";
   import { inviteCodeOf, inviteCodesIn } from "../lib/invites";
   import { messageLinkTarget } from "../lib/messageLinks";
   import { codeBlockView } from "../lib/codeBlockView";
@@ -22,6 +23,7 @@
   import type { BlockNode, InlineNode, MarkdownContext } from "../lib/markdown";
   import { nameInk } from "../lib/nameInk";
   import { openInviteLanding } from "../lib/store";
+  import { streamer } from "../lib/streamerMode";
   import { formatTimestamp, fullTimestamp, isoTimestamp } from "../lib/timestamps";
   import Icon from "./StartIcon.svelte";
   import OfficialBadge from "./OfficialBadge.svelte";
@@ -509,16 +511,18 @@
       >{:else if node.kind === "underline"}<u>{@render inline(node.children)}</u
       >{:else if node.kind === "strike"}<s>{@render inline(node.children)}</s
       >{:else if node.kind === "code"}<code class="inline-code">{node.text}</code
-      >{:else if node.kind === "link"}<a
-        href={node.url}
-        data-rcord-sensitive={inviteCodeOf(node.url, null) === null ? undefined : "invite"}
+      >{:else if node.kind === "link"}{@const cover = inviteCover(node.url, node.text, $streamer.hideInvites)}<a
+        href={cover.href ?? node.url}
+        data-rcord-sensitive={cover.mark}
         target="_blank"
         rel="noopener noreferrer nofollow"
         class:masked={node.masked === true}
-        title={node.masked === true ? node.url : undefined}
-        onclick={(event) => followLink(event, node.url, node.masked === true ? node.text : null)}
+        title={node.masked === true && cover.href === undefined ? node.url : undefined}
+        onclick={(event) => (cover.follow === undefined ? followLink(event, node.url, node.masked === true ? node.text : null) : cover.follow(event))}
         onauxclick={(event) => {
-          if (node.masked === true && event.button === 1) {
+          if (cover.follow !== undefined) {
+            cover.follow(event);
+          } else if (node.masked === true && event.button === 1) {
             followLink(event, node.url, node.text);
           }
         }}>{node.text}</a

@@ -146,7 +146,7 @@
       />
       <RcordSwitch
         label="Partager l'activité sur les serveurs"
-        hint="Les membres de vos serveurs et le bot officiel de l'instance la verront. Sinon, seuls vos amis la verront."
+        hint="Les membres de vos serveurs et le bot officiel de l'instance la verront. Sinon, seuls vos amis la verront. L'écoute Spotify d'un compte relié suit son propre réglage, dans Connexions."
         checked={prefs.shareInGuilds}
         disabled={!prefs.shareActivity}
         testid="activity-share-guilds"

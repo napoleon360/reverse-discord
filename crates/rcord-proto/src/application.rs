@@ -350,6 +350,8 @@ pub struct InstallPreview {
     pub bot: User,
     #[serde(default)]
     pub guilds: Vec<InstallableGuild>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reads_messages: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

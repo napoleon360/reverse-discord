@@ -929,6 +929,13 @@ pub struct SfuRoomStatus {
     pub packets_lost: u64,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct SfuOnce<'a, T> {
+    #[serde(flatten)]
+    pub message: &'a T,
+    pub once: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SfuEnvelope {
     pub at: u64,
@@ -945,7 +952,16 @@ impl SfuEnvelope {
         self.open(secret, SFU_REQUEST_CONTEXT, "", now_secs)
     }
 
-    pub fn seal_feed(secret: &str, at: u64, open: &SfuFeedOpen) -> Self {
+    pub fn once(&self) -> Option<String> {
+        #[derive(Deserialize)]
+        struct Numbered {
+            #[serde(default)]
+            once: Option<String>,
+        }
+        serde_json::from_str::<Numbered>(&self.body).ok()?.once
+    }
+
+    pub fn seal_feed<T: Serialize>(secret: &str, at: u64, open: &T) -> Self {
         Self::seal(secret, SFU_FEED_CONTEXT, "", at, open)
     }
 
@@ -1333,6 +1349,49 @@ mod tests {
             serde_json::to_value(back).expect("a return"),
             serde_json::json!({ "dm_id": "5", "returning": true })
         );
+    }
+
+    #[test]
+    fn an_order_carries_its_own_number_and_a_relay_that_ignores_it_still_reads_the_order() {
+        let secret = "0123456789abcdef0123456789abcdef";
+        let numbered = |once: &str, command: &SfuCommand| {
+            let order = SfuOnce {
+                message: command,
+                once: once.to_owned(),
+            };
+            SfuEnvelope::seal_request(secret, 1_000, &order)
+        };
+        for command in [
+            SfuCommand::Status,
+            SfuCommand::Disconnect {
+                user_id: UserId::from_u64(7),
+                channel_id: Some(ChannelId::from_u64(9)),
+                session: None,
+            },
+        ] {
+            let first = numbered("a1", &command);
+            let second = numbered("b2", &command);
+            assert_ne!(first.mac, second.mac);
+            assert_eq!(first.once().as_deref(), Some("a1"));
+            assert_eq!(
+                first.open_request::<SfuCommand>(secret, 1_000),
+                Some(command.clone())
+            );
+            let plain = SfuEnvelope::seal_request(secret, 1_000, &command);
+            assert_eq!(plain.once(), None);
+        }
+        let open = SfuFeedOpen {
+            user_id: UserId::from_u64(7),
+            channel_id: ChannelId::from_u64(9),
+            mute: false,
+        };
+        let order = SfuOnce {
+            message: &open,
+            once: "c3".to_owned(),
+        };
+        let feed = SfuEnvelope::seal_feed(secret, 1_000, &order);
+        assert_eq!(feed.once().as_deref(), Some("c3"));
+        assert_eq!(feed.open_feed(secret, 1_000), Some(open));
     }
 
     #[test]

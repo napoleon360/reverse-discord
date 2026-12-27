@@ -371,6 +371,14 @@ export interface FfmpegOptions {
   channels?: number;
   pcm?: { sampleRate?: number; channels?: number };
   extraInputArgs?: readonly string[];
+  protocols?: readonly string[];
+}
+
+const WEB_PROTOCOLS = ["http", "https", "tcp", "tls", "crypto", "httpproxy", "data"] as const;
+const FILE_PROTOCOLS = ["file", "pipe", "crypto", "data"] as const;
+
+function ffmpegProtocols(input: string): readonly string[] {
+  return /^https?:\/\//i.test(input) ? WEB_PROTOCOLS : FILE_PROTOCOLS;
 }
 
 export type FfmpegInput = string | Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
@@ -380,7 +388,13 @@ export async function* ffmpegOpus(spawn: SpawnLike, input: FfmpegInput, options:
   const pcm = options.pcm ?? {};
   const source = piped
     ? ["-f", "s16le", "-ar", String(pcm.sampleRate ?? 48_000), "-ac", String(pcm.channels ?? 2), "-i", "pipe:0"]
-    : [...(options.extraInputArgs ?? []), "-i", input];
+    : [
+        "-protocol_whitelist",
+        (options.protocols ?? ffmpegProtocols(input)).join(","),
+        ...(options.extraInputArgs ?? []),
+        "-i",
+        input,
+      ];
   const args = [
     "-hide_banner",
     "-loglevel",

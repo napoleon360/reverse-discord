@@ -978,7 +978,7 @@ let signedOut = false;
 export type Renewal = { token: string; refresh_token?: string | null; expires_at?: number | null };
 type Hooks = {
   refreshed?: (renewal: Renewal) => void;
-  stored?: () => { token: string | null; refresh: string | null; expires: number | null };
+  stored?: () => { token: string | null; refresh: string | null; expires: number | null; account: string | null };
   sudo?: () => Promise<boolean>;
   secret?: (dmId: Id) => boolean | undefined;
 };
@@ -1034,8 +1034,10 @@ function renewed(session: Renewal): RenewalOutcome {
 export type RenewalOutcome = "renewed" | "refused" | "unavailable";
 
 async function rotate(before: string | null): Promise<RenewalOutcome> {
+  const asked = era;
   const kept = hooks.stored?.();
-  if (kept?.token && kept.token !== before) {
+  const ours = !kept?.account || accountId === null || kept.account === accountId;
+  if (ours && kept?.token && kept.token !== before) {
     return renewed({ token: kept.token, refresh_token: kept.refresh, expires_at: kept.expires });
   }
   try {
@@ -1050,7 +1052,8 @@ async function rotate(before: string | null): Promise<RenewalOutcome> {
     if (!response.ok) {
       return response.status === 401 || response.status === 403 ? "refused" : "unavailable";
     }
-    return renewed((await response.json()) as Session);
+    const session = (await response.json()) as Session;
+    return asked === era ? renewed(session) : "unavailable";
   } catch {
     return "unavailable";
   }
@@ -1305,19 +1308,40 @@ async function closeSession(): Promise<"closed" | "expired" | "unavailable"> {
   }
 }
 
+export const FAREWELL_MS = 5_000;
+
+export function inTime<T, L>(work: Promise<T>, late: L): Promise<T | L> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(late), FAREWELL_MS);
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
+let era = 0;
+
 export async function logout(): Promise<boolean> {
   signedOut = true;
-  await refreshing;
-  const kept = { token: token ?? "", refresh_token: refreshToken };
-  let ending = await closeSession();
-  if (ending === "expired") {
-    hold(kept);
-    const outcome = await inTurn(() => rotate(kept.token));
-    ending = outcome === "renewed" ? await closeSession() : outcome === "refused" ? "closed" : outcome;
-  }
+  const ending = await inTime(endSession(), "unavailable");
+  era += 1;
   token = null;
   refreshToken = null;
   return ending !== "unavailable";
+}
+
+async function endSession(): Promise<"closed" | "expired" | "unavailable"> {
+  const asked = era;
+  await refreshing;
+  if (asked !== era) {
+    return "unavailable";
+  }
+  const kept = { token: token ?? "", refresh_token: refreshToken };
+  const ending = await closeSession();
+  if (ending !== "expired" || asked !== era) {
+    return ending;
+  }
+  hold(kept);
+  const outcome = await inTurn(async () => (asked === era ? rotate(kept.token) : "unavailable"));
+  return outcome === "renewed" ? await closeSession() : outcome === "refused" ? "closed" : outcome;
 }
 
 export function me(): Promise<User> {

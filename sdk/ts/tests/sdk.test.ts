@@ -552,6 +552,32 @@ test("a voice connection asks again while the server cannot read its rights and 
   assert.equal(first.status, "disconnected");
 });
 
+test("ffmpeg opens only the protocols its source calls for", async () => {
+  const web = "http,https,tcp,tls,crypto,httpproxy,data";
+  const local = "file,pipe,crypto,data";
+  for (const [source, protocols, expected] of [
+    ["https://radio.example/flux", undefined, web],
+    ["HTTP://radio.example/flux", undefined, web],
+    ["musique.mp3", undefined, local],
+    ["concat:http://127.0.0.1/a|b", undefined, local],
+    ["rtsp://camera.example/", ["rtsp", "tcp"], "rtsp,tcp"],
+  ] as const) {
+    let given: readonly string[] = [];
+    const packets = ffmpegOpus(
+      (_command, args) => {
+        given = args;
+        return { stdout: null, stdin: null, kill: () => true };
+      },
+      source,
+      protocols === undefined ? {} : { protocols },
+    );
+    await assert.rejects(packets.next());
+    const at = given.indexOf("-protocol_whitelist");
+    assert.equal(given[at + 1], expected, source);
+    assert.ok(at >= 0 && at < given.indexOf("-i"));
+  }
+});
+
 const FFMPEG = spawnSync("ffmpeg", ["-version"], { stdio: "ignore", windowsHide: true }).status === 0;
 
 test("ffmpeg turns generated PCM and any audio file into 20 ms Opus packets", { skip: FFMPEG ? false : "ffmpeg is not installed" }, async () => {

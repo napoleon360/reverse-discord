@@ -8,6 +8,7 @@ import { moduleOf } from "./support/modules.ts";
 type SafeMode = typeof import("../src/lib/safeMode.ts");
 type GuardNotice = typeof import("../src/lib/mods/guardNotice.ts");
 type Trial = typeof import("../src/lib/mods/trialBanner.ts");
+type Question = typeof import("../src/lib/mods/safeQuestion.ts");
 type Appearance = typeof import("../src/lib/appearance.ts");
 type Accent = typeof import("../src/lib/accent.ts");
 type HeaderFit = typeof import("../src/lib/headerFit.ts");
@@ -556,6 +557,28 @@ test("no theme rule can match the notices rcord keeps above everything, nor thei
     assert.deepEqual(marked(), [true, true, true]);
     screen.hide("mod-consent");
     assert.deepEqual(marked(), [true, true, false], "the mark of a notice never leaves with a zone");
+  });
+});
+
+test("a link that asks for the safe mode cuts nothing before the answer, on a card no theme can reach", async () => {
+  await onScreen(async (screen) => {
+    const { askSafeMode } = await moduleOf<Question>("mods/safeQuestion", screen.id);
+    const root = screen.page.document.documentElement;
+    const resumed: string[] = [];
+    const ask = (): FakeElement => {
+      askSafeMode(() => resumed.push("resume"));
+      const host = root.find("safe-question");
+      assert.ok(host);
+      return host;
+    };
+    const kept = ask();
+    assert.ok(kept.hasAttribute(screen.safe.ZONE_ANCESTOR), "the fence of every theme leaves it out");
+    assert.equal(kept.style.getPropertyValue("z-index"), "2147483647");
+    assert.equal(screen.safe.safeModeOn(), false);
+    kept.find("safe-question-keep")?.click();
+    assert.deepEqual([resumed, screen.safe.safeModeOn(), root.find("safe-question")], [["resume"], false, null]);
+    ask().find("safe-question-enter")?.click();
+    assert.deepEqual([resumed, screen.safe.safeModeOn(), root.find("safe-question")], [["resume"], true, null]);
   });
 });
 

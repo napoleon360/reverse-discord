@@ -744,3 +744,56 @@ async fn a_forwarded_text_never_names_a_room_its_reader_cannot_see() {
     assert!(!ready.contains("Licenciements"), "{ready}");
     server.cleanup().await;
 }
+
+#[tokio::test]
+async fn a_moderator_fills_a_full_room_and_neither_a_block_nor_an_ignore_changes_the_answer() {
+    let server = spawn_server("full").await;
+    let owner = server.register("odile").await;
+    let alice = server.register("alice").await;
+    let bruno = server.register("bruno").await;
+    let guard = server.register("garde").await;
+    let house = server.house(&owner, &[&alice, &bruno, &guard]).await;
+    let rights = Permissions::MOVE_MEMBERS.bits();
+    server.appoint(&owner, &house, &guard, rights).await;
+    let rooms = format!("/guilds/{}/channels", house.guild);
+    let annexe = json!({ "name": "annexe", "kind": "voice" });
+    let annexe = id_of(&server.done(Method::POST, &rooms, &owner, annexe).await["id"]);
+    let lobby = format!("/channels/{}", house.lobby);
+    let single = json!({ "user_limit": 1 });
+    server.done(Method::PATCH, &lobby, &owner, single).await;
+
+    server.enter(&bruno, &house, house.lobby).await;
+    let body = json!({ "guild_id": house.guild, "channel_id": house.lobby });
+    let (status, refused) = server
+        .call(Method::POST, "/voice/join", Some(&alice), body)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["code"], 40_032, "{refused}");
+
+    let nothing = Value::Null;
+    let blocks = format!("/friends/{}/block", guard.id);
+    let ignores = format!("/users/@me/ignores/{}", guard.id);
+    let mut answers = Vec::new();
+    for relation in [None, Some(ignores), Some(blocks)] {
+        if let Some(path) = relation {
+            server
+                .done(Method::PUT, &path, &alice, nothing.clone())
+                .await;
+        }
+        server.enter(&alice, &house, annexe).await;
+        let (status, moved) = server
+            .order(&guard, &house, &alice, json!({ "channel_id": house.lobby }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{moved}");
+        assert_eq!(id_of(&moved["channel_id"]), house.lobby);
+        assert_eq!(
+            listed(&server.feed(&guard).await.ready).len(),
+            2,
+            "both sit in the room for one"
+        );
+        answers.push(moved);
+    }
+    assert_eq!(answers[1], answers[0], "an ignore changes nothing");
+    assert_eq!(answers[2], answers[0], "a block changes nothing");
+    server.cleanup().await;
+}

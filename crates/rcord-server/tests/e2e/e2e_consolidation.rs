@@ -9,7 +9,9 @@ use rcord_server::state::AppState;
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
-use std::time::{Duration, Instant};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
@@ -45,6 +47,13 @@ struct TestServer {
     gateway: String,
     client: Client,
     state: AppState,
+    files: PathBuf,
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.files);
+    }
 }
 
 struct Account {
@@ -52,11 +61,32 @@ struct Account {
     id: Snowflake,
 }
 
+fn scratch() -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or_default();
+    let directory = std::env::temp_dir().join(format!(
+        "rcord-e2e-j1-{}-{}-{stamp}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(directory.join("attachments")).expect("scratch directory");
+    directory
+}
+
 fn test_config() -> Config {
-    let data_dir = std::env::temp_dir().join("rcord-e2e-j1-unused");
+    let data_dir = scratch();
     Config {
         http_bind: SocketAddr::from(([127, 0, 0, 1], 0)),
-        database_url: "sqlite::memory:".into(),
+        database_url: format!(
+            "sqlite://{}?mode=rwc",
+            data_dir
+                .join("rcord.db")
+                .to_string_lossy()
+                .replace('\\', "/")
+        ),
         attachment_dir: data_dir.join("attachments"),
         data_dir,
         public_host: "127.0.0.1".into(),
@@ -79,9 +109,8 @@ async fn spawn_server() -> TestServer {
 }
 
 async fn spawn_configured(config: Config) -> TestServer {
-    let db = Db::connect(&config.database_url)
-        .await
-        .expect("in-memory database");
+    let files = config.data_dir.clone();
+    let db = Db::connect(&config.database_url).await.expect("database");
     let mut state = AppState::new(db, config);
     state.http = std::sync::Arc::new(rcord_server::config::HttpPolicy {
         metrics_token: rcord_server::config::MetricsToken::parse(METRICS_TOKEN)
@@ -104,6 +133,7 @@ async fn spawn_configured(config: Config) -> TestServer {
         gateway: format!("ws://{addr}/gateway"),
         client: Client::new(),
         state,
+        files,
     }
 }
 

@@ -1,3 +1,4 @@
+use super::users::{twin_exists, Bearer};
 use super::{begin_immediate, id_list};
 use rcord_proto::application::{
     ApplicationCommand, AvailableCommand, CommandOption, CommandSpec, CommandType, Intents,
@@ -134,28 +135,70 @@ pub(crate) async fn insert_bot_user(
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Creation {
+    Created,
+    LimitReached,
+    NameTaken,
+}
+
 pub async fn create(
     pool: &SqlitePool,
     draft: &NewApplication<'_>,
     owner_limit: i64,
 ) -> sqlx::Result<bool> {
     let mut tx = begin_immediate(pool).await?;
-    let owned: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM applications WHERE owner_id = ?")
-        .bind(draft.owner_id.as_u64() as i64)
-        .fetch_one(&mut *tx)
-        .await?;
-    if owned >= owner_limit {
+    if owned_in(&mut tx, draft.owner_id).await? >= owner_limit {
         tx.rollback().await?;
         return Ok(false);
     }
-    insert_bot_user(
-        &mut tx,
-        draft.bot_user_id,
-        draft.bot_username,
-        draft.name,
-        None,
-    )
-    .await?;
+    insert(&mut tx, draft).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+pub async fn create_unlike_others(
+    pool: &SqlitePool,
+    draft: &NewApplication<'_>,
+    owner_limit: i64,
+) -> sqlx::Result<Creation> {
+    let mut tx = begin_immediate(pool).await?;
+    let refused = if owned_in(&mut tx, draft.owner_id).await? >= owner_limit {
+        Some(Creation::LimitReached)
+    } else if looks_taken(&mut tx, draft.name, draft.owner_id).await? {
+        Some(Creation::NameTaken)
+    } else {
+        None
+    };
+    if let Some(reason) = refused {
+        tx.rollback().await?;
+        return Ok(reason);
+    }
+    insert(&mut tx, draft).await?;
+    tx.commit().await?;
+    Ok(Creation::Created)
+}
+
+async fn owned_in(tx: &mut Transaction<'static, Sqlite>, owner_id: UserId) -> sqlx::Result<i64> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM applications WHERE owner_id = ?")
+        .bind(owner_id.as_u64() as i64)
+        .fetch_one(&mut **tx)
+        .await
+}
+
+async fn looks_taken(
+    tx: &mut Transaction<'static, Sqlite>,
+    name: &str,
+    owner: UserId,
+) -> sqlx::Result<bool> {
+    twin_exists(tx, name, Bearer::Robot { owner }).await
+}
+
+async fn insert(
+    tx: &mut Transaction<'static, Sqlite>,
+    draft: &NewApplication<'_>,
+) -> sqlx::Result<()> {
+    insert_bot_user(tx, draft.bot_user_id, draft.bot_username, draft.name, None).await?;
     sqlx::query(
         "INSERT INTO applications
              (id, owner_id, name, description, bot_user_id, bot_token_hash, intents, created_at)
@@ -169,10 +212,9 @@ pub async fn create(
     .bind(draft.token_hash)
     .bind(draft.intents.bits() as i64)
     .bind(draft.created_at)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    tx.commit().await?;
-    Ok(true)
+    Ok(())
 }
 
 pub async fn count_for_owner(pool: &SqlitePool, owner_id: UserId) -> sqlx::Result<i64> {
@@ -243,6 +285,34 @@ pub async fn update_profile(
     description: Option<&str>,
 ) -> sqlx::Result<bool> {
     let mut tx = begin_immediate(pool).await?;
+    let updated = write_profile(&mut tx, id, name, description).await?;
+    tx.commit().await?;
+    Ok(updated)
+}
+
+pub async fn rename_unlike_others(
+    pool: &SqlitePool,
+    id: ApplicationId,
+    owner: UserId,
+    name: &str,
+    description: Option<&str>,
+) -> sqlx::Result<bool> {
+    let mut tx = begin_immediate(pool).await?;
+    if looks_taken(&mut tx, name, owner).await? {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    write_profile(&mut tx, id, Some(name), description).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+async fn write_profile(
+    tx: &mut Transaction<'static, Sqlite>,
+    id: ApplicationId,
+    name: Option<&str>,
+    description: Option<&str>,
+) -> sqlx::Result<bool> {
     let updated = sqlx::query(
         "UPDATE applications SET
              name = COALESCE(?, name),
@@ -252,7 +322,7 @@ pub async fn update_profile(
     .bind(name)
     .bind(description)
     .bind(id.as_u64() as i64)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?
     .rows_affected()
         == 1;
@@ -263,10 +333,9 @@ pub async fn update_profile(
         )
         .bind(name)
         .bind(id.as_u64() as i64)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     }
-    tx.commit().await?;
     Ok(updated)
 }
 

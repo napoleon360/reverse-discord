@@ -38,6 +38,8 @@ const USERNAME_MAX_CHARS: usize = 32;
 pub const LOGIN_FAILURES: u32 = LOGIN_LOCK_THRESHOLD;
 pub const OPEN_REGISTRATIONS_PER_HOUR: i64 = 30;
 const REGISTRATION_WINDOW_SECS: i64 = 3_600;
+pub const NETWORK_REGISTRATIONS_PER_HOUR: u32 = 10;
+const NETWORK_REGISTRATION_WINDOW: Duration = Duration::from_secs(3_600);
 const REGISTER_NAME_LIMIT: u32 = 5;
 const REGISTER_NAME_WINDOW: Duration = Duration::from_secs(600);
 const DEVICE_TOKEN_CHARS: usize = 64;
@@ -280,6 +282,16 @@ pub async fn register(
     }
     if users::name_twin(&state.db.pool, &body.username, users::Bearer::Newcomer).await? {
         return Err(lookalike_username());
+    }
+    if let Some(network) = context
+        .public_network()
+        .filter(|_| mode == RegistrationMode::Open)
+    {
+        state.throttle(
+            &format!("register-network:{network}"),
+            NETWORK_REGISTRATIONS_PER_HOUR,
+            NETWORK_REGISTRATION_WINDOW,
+        )?;
     }
     let id = state.next_id().await;
     let hash = hash_blocking(body.password).await?;

@@ -1,4 +1,5 @@
 use crate::middleware::client_ip::{approximate, ClientIp};
+use crate::storage::unfurl::is_public_address;
 use axum::extract::FromRequestParts;
 use axum::http::header::USER_AGENT;
 use axum::http::request::Parts;
@@ -10,6 +11,14 @@ const USER_AGENT_MAX_CHARS: usize = 256;
 pub struct SessionContext {
     pub user_agent: Option<String>,
     pub ip_addr: Option<String>,
+}
+
+impl SessionContext {
+    pub fn public_network(&self) -> Option<&str> {
+        let network = self.ip_addr.as_deref()?;
+        let address = network.split('/').next()?.parse().ok()?;
+        is_public_address(address).then_some(network)
+    }
 }
 
 pub fn clean_user_agent(raw: &str) -> Option<String> {
@@ -65,6 +74,20 @@ mod tests {
         assert!(agent.starts_with("Mozilla/5.0x"));
         assert_eq!(agent.chars().count(), USER_AGENT_MAX_CHARS);
         assert_eq!(context.ip_addr.as_deref(), Some("198.51.100.0/24"));
+        for (ip_addr, public) in [
+            (Some("8.8.4.0/24"), true),
+            (Some("2606:4700::/48"), true),
+            (Some("192.168.1.0/24"), false),
+            (Some("100.100.1.0/24"), false),
+            (Some("127.0.0.0/24"), false),
+            (None, false),
+        ] {
+            let seen = SessionContext {
+                user_agent: None,
+                ip_addr: ip_addr.map(String::from),
+            };
+            assert_eq!(seen.public_network(), ip_addr.filter(|_| public));
+        }
 
         let (mut bare, ()) = Request::builder().body(()).expect("request").into_parts();
         assert_eq!(

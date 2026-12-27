@@ -1,4 +1,4 @@
-use super::applications::{self, NewApplication};
+use super::applications::{self, Creation, NewApplication};
 use super::instance::{self, InviteRegistration};
 use super::j61a_tests::{opened, scratch, up_to};
 use super::users::{self, Bearer, UsernameChange};
@@ -6,6 +6,8 @@ use crate::Db;
 use rcord_proto::application::Intents;
 use rcord_proto::ids::{ApplicationId, UserId};
 use sqlx::SqlitePool;
+use std::path::Path;
+use std::time::Duration;
 
 const NOW: i64 = 1_800_000_000;
 const CYRILLIC_ALICE: &str = "\u{0430}lice";
@@ -87,7 +89,17 @@ async fn migration_0075_only_adds_indexes_even_where_names_already_look_alike() 
             .expect("the answer stays");
     assert_eq!(orphan, None);
     pool.close().await;
-    std::fs::remove_dir_all(&directory).expect("scratch removed");
+    swept(&directory).await;
+}
+
+async fn swept(directory: &Path) {
+    for _ in 0..50 {
+        if std::fs::remove_dir_all(directory).is_ok() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the scratch directory is still in use");
 }
 
 async fn database() -> Db {
@@ -100,25 +112,76 @@ async fn seed(pool: &SqlitePool, id: u64, name: &str) {
         .expect("existing account");
 }
 
+fn draft<'a>(id: u64, owner: u64, name: &'a str, account: &'a str) -> NewApplication<'a> {
+    NewApplication {
+        id: ApplicationId::from_u64(id),
+        owner_id: UserId::from_u64(owner),
+        name,
+        description: "",
+        bot_user_id: UserId::from_u64(id + 1),
+        bot_username: account,
+        token_hash: account,
+        intents: Intents::default(),
+        created_at: NOW,
+    }
+}
+
 async fn robot(pool: &SqlitePool, id: u64, owner: u64, name: &str) {
-    let created = applications::create(
-        pool,
-        &NewApplication {
-            id: ApplicationId::from_u64(id),
-            owner_id: UserId::from_u64(owner),
-            name,
-            description: "",
-            bot_user_id: UserId::from_u64(id + 1),
-            bot_username: &format!("robot~{id}"),
-            token_hash: &format!("hash-{id}"),
-            intents: Intents::default(),
-            created_at: NOW,
-        },
-        10,
-    )
-    .await
-    .expect("robot");
+    let account = format!("robot~{id}");
+    let created = applications::create(pool, &draft(id, owner, name, &account), 10)
+        .await
+        .expect("robot");
     assert!(created);
+}
+
+async fn build(pool: &SqlitePool, id: u64, owner: u64, name: &str, limit: i64) -> Creation {
+    let account = format!("robot~{id}");
+    applications::create_unlike_others(pool, &draft(id, owner, name, &account), limit)
+        .await
+        .expect("robot")
+}
+
+#[tokio::test]
+async fn a_robot_is_created_or_renamed_only_under_a_name_that_is_free_at_that_moment() {
+    let db = database().await;
+    let pool = &db.pool;
+    seed(pool, 1, "alice").await;
+    seed(pool, 2, "Marin").await;
+    robot(pool, 500, 1, "Veilleur").await;
+    assert_eq!(
+        build(pool, 600, 2, "VeiIIeur", 10).await,
+        Creation::NameTaken
+    );
+    assert_eq!(
+        build(pool, 600, 1, "Gardien", 1).await,
+        Creation::LimitReached
+    );
+    assert!(applications::get(pool, ApplicationId::from_u64(600))
+        .await
+        .expect("lookup")
+        .is_none());
+    assert_eq!(build(pool, 600, 2, "Gardien", 10).await, Creation::Created);
+    let rename = |name: &'static str| async move {
+        let id = ApplicationId::from_u64(600);
+        let renamed =
+            applications::rename_unlike_others(pool, id, UserId::from_u64(2), name, Some("Note"))
+                .await
+                .expect("rename");
+        let kept = applications::get(pool, id).await.expect("lookup");
+        (
+            renamed,
+            kept.map(|robot| (robot.name, robot.description))
+                .expect("robot"),
+        )
+    };
+    assert_eq!(
+        rename("VeiIIeur").await,
+        (false, ("Gardien".to_owned(), String::new()))
+    );
+    assert_eq!(
+        rename("Vigie").await,
+        (true, ("Vigie".to_owned(), "Note".to_owned()))
+    );
 }
 
 #[tokio::test]
@@ -245,5 +308,6 @@ async fn two_twins_registered_at_the_same_time_leave_a_single_account() {
         assert_eq!(won.iter().filter(|kept| **kept).count(), 1, "{won:?}");
     }
     db.pool.close().await;
-    std::fs::remove_dir_all(&directory).expect("scratch removed");
+    db.rights.close().await;
+    swept(&directory).await;
 }

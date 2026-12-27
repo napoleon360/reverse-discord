@@ -1,6 +1,8 @@
 use rcord_proto::ids::{ChannelId, GuildId, SessionId, UserId};
 use rcord_proto::voice::VoiceTarget;
-use sqlx::SqlitePool;
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::{ConnectOptions, Connection, SqlitePool};
+use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeptPlace {
@@ -74,4 +76,26 @@ pub async fn store(pool: &SqlitePool, changes: &[(UserId, Option<KeptPlace>)]) -
         .await?;
     }
     tx.commit().await
+}
+
+pub async fn forget_in(database: &Path) -> sqlx::Result<u64> {
+    let mut connection = SqliteConnectOptions::new()
+        .filename(database)
+        .create_if_missing(false)
+        .connect()
+        .await?;
+    let (kept,) = sqlx::query_as::<_, (bool,)>(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'voice_places')",
+    )
+    .fetch_one(&mut connection)
+    .await?;
+    let mut forgotten = 0;
+    if kept {
+        forgotten = sqlx::query("DELETE FROM voice_places")
+            .execute(&mut connection)
+            .await?
+            .rows_affected();
+    }
+    connection.close().await?;
+    Ok(forgotten)
 }

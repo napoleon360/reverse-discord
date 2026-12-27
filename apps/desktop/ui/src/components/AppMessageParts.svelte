@@ -19,10 +19,12 @@
   } from "../lib/botKit";
   import { guardMaskedLink } from "../lib/chatOverlay";
   import { displayName, snowflakeDate } from "../lib/format";
+  import { inviteCover } from "../lib/inviteCover";
   import type { MarkdownContext, MentionLabel } from "../lib/markdown";
   import { roleColor } from "../lib/permissions";
   import { pendingInteractions, press } from "../lib/slashCommands";
   import { app, findUser, isEveryoneRole, memberColor } from "../lib/store";
+  import { streamer } from "../lib/streamerMode";
   import { dismissEphemeral } from "../lib/accountActions";
   import EmbedMarkdown from "./EmbedMarkdown.svelte";
   import Icon from "./Icon.svelte";
@@ -215,12 +217,15 @@
           {#if authorIcon !== null}<img class="author-icon" src={authorIcon} alt="" loading="lazy" />{/if}
           {#if embed.author.url}
             {@const authorUrl = embed.author.url}
+            {@const cover = inviteCover(authorUrl, embed.author.name, $streamer.hideInvites)}
             <a
-              href={authorUrl}
+              href={cover.href ?? authorUrl}
+              data-rcord-sensitive={cover.mark}
               target="_blank"
               rel="noopener noreferrer"
               data-testid="embed-author-link"
-              onclick={(event) => guardMaskedLink(event, authorUrl, embed.author?.name ?? authorUrl)}>{embed.author.name}</a
+              onauxclick={cover.follow}
+              onclick={cover.follow ?? ((event) => guardMaskedLink(event, authorUrl, embed.author?.name ?? authorUrl))}>{embed.author.name}</a
             >
           {:else}
             <span>{embed.author.name}</span>
@@ -230,13 +235,16 @@
       {#if embed.title}
         {#if embed.url}
           {@const titleUrl = embed.url}
+          {@const cover = inviteCover(titleUrl, embed.title, $streamer.hideInvites)}
           <a
             class="title"
-            href={titleUrl}
+            href={cover.href ?? titleUrl}
+            data-rcord-sensitive={cover.mark}
             target="_blank"
             rel="noopener noreferrer"
             data-testid="embed-title-link"
-            onclick={(event) => guardMaskedLink(event, titleUrl, embed.title ?? titleUrl)}>{embed.title}</a
+            onauxclick={cover.follow}
+            onclick={cover.follow ?? ((event) => guardMaskedLink(event, titleUrl, embed.title ?? titleUrl))}>{embed.title}</a
           >
         {:else}
           <p class="title" data-testid="embed-title"><EmbedMarkdown text={embed.title} {context} inline /></p>
@@ -286,13 +294,16 @@
       {#if button !== null}
         {#if button.style === "link" && button.url}
           {@const buttonUrl = button.url}
+          {@const cover = inviteCover(buttonUrl, button.label ?? "", $streamer.hideInvites)}
           <a
             class="button link"
-            href={buttonUrl}
+            href={cover.href ?? buttonUrl}
+            data-rcord-sensitive={cover.mark}
             target="_blank"
             rel="noopener noreferrer"
             data-testid="component-link"
-            onclick={(event) => guardMaskedLink(event, buttonUrl, button.label ?? buttonUrl)}
+            onauxclick={cover.follow}
+            onclick={cover.follow ?? ((event) => guardMaskedLink(event, buttonUrl, button.label ?? buttonUrl))}
           >
             {#if button.emoji}<span aria-hidden="true">{button.emoji}</span>{/if}{button.label ?? ""}
             <span class="external" aria-hidden="true"><Icon name="external" size={14} /></span>

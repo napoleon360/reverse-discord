@@ -239,6 +239,33 @@ pub async fn set_pending_spoiler(
     Ok(row.map(map_attachment))
 }
 
+pub async fn copy_onto_pending(
+    pool: &SqlitePool,
+    source: AttachmentId,
+    copy: AttachmentId,
+    uploader_id: UserId,
+) -> sqlx::Result<bool> {
+    let copied = sqlx::query(
+        "UPDATE attachments
+         SET (content_type, size_bytes, width, height, duration_ms, waveform, animated, description) =
+             (SELECT content_type, size_bytes, width, height, duration_ms, waveform, animated, description
+              FROM attachments AS source WHERE source.id = ?1),
+             thumb_path = CASE
+                 WHEN (SELECT thumb_path FROM attachments AS source WHERE source.id = ?1) IS NULL THEN NULL
+                 ELSE thumb_path
+             END
+         WHERE id = ?2 AND uploader_id = ?3 AND message_id IS NULL AND dm_message_id IS NULL
+           AND scheduled_message_id IS NULL AND encrypted = 0
+           AND EXISTS (SELECT 1 FROM attachments AS source WHERE source.id = ?1)",
+    )
+    .bind(source.as_u64() as i64)
+    .bind(copy.as_u64() as i64)
+    .bind(uploader_id.as_u64() as i64)
+    .execute(pool)
+    .await?;
+    Ok(copied.rows_affected() == 1)
+}
+
 pub async fn get(pool: &SqlitePool, id: AttachmentId) -> sqlx::Result<Option<StoredAttachment>> {
     let row = sqlx::query_as::<_, AttachmentRow>(&format!(
         "SELECT {COLUMNS} FROM attachments WHERE id = ?"

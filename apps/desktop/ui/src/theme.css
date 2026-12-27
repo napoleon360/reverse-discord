@@ -2285,8 +2285,20 @@ input[type="range"] {
 
 :root[data-rcord-streamer~="invites"] [data-rcord-sensitive="invite"],
 :root[data-rcord-streamer~="personal"] [data-rcord-sensitive="personal"] {
-  filter: blur(6px);
+  -webkit-text-security: disc;
   user-select: none;
+}
+
+:root[data-rcord-streamer~="personal"] svg[data-rcord-sensitive="personal"] {
+  filter: brightness(0);
+}
+
+@supports not (-webkit-text-security: disc) {
+  :root[data-rcord-streamer~="invites"] [data-rcord-sensitive="invite"],
+  :root[data-rcord-streamer~="personal"] [data-rcord-sensitive="personal"] {
+    filter: brightness(0);
+    background-color: currentColor;
+  }
 }
 
 :root[data-rcord-wallpaper] body {

@@ -3,7 +3,22 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.arm64
-    command: ["/opt/rcord/rcord-voice"]
+    user: "65532:65532"
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        exec /usr/bin/env -i
+        RCORD_VOICE_BIND="$$RCORD_VOICE_BIND"
+        RCORD_VOICE_CONTROL_BIND="$$RCORD_VOICE_CONTROL_BIND"
+        RCORD_VOICE_PUBLIC_ADDR="$$RCORD_VOICE_PUBLIC_ADDR"
+        RCORD_VOICE_PUBLIC_PORT="$$RCORD_VOICE_PUBLIC_PORT"
+        RCORD_VOICE_TOKEN_SECRET="$$RCORD_VOICE_TOKEN_SECRET"
+        RCORD_VOICE_LAYER_MAX_KBPS="$$RCORD_VOICE_LAYER_MAX_KBPS"
+        RCORD_VOICE_EGRESS_MAX_KBPS="$$RCORD_VOICE_EGRESS_MAX_KBPS"
+        RCORD_PUBLIC_HOST="$$RCORD_PUBLIC_HOST"
+        RUST_LOG="$${RUST_LOG:-info}"
+        /opt/rcord/rcord-voice
     env_file:
       - path: ../../.env
         required: false

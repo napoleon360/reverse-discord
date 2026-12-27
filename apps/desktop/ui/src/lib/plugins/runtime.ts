@@ -522,7 +522,7 @@ function perform(host: Host, id: number, call: Call): void {
         return fail("3 notifications au plus toutes les 10 secondes");
       }
       if (protectedZoneShown()) {
-        return fail("une zone protégée de rcord est affichée : notification refusée");
+        return done();
       }
       pushToast({ title: "Notification d'un plugin", body: call.params.text, tone: "info", action: null, plugin: { name: host.meta.name, id: host.meta.id } }, 6_000);
       return done();

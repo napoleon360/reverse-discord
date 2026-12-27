@@ -1,6 +1,8 @@
 use rcord_common::time::unix_now_secs;
 use rcord_proto::bot_voice::BOT_VOICE_PACKET_MAX_BYTES;
-use rcord_proto::voice::{SfuCommand, SfuEnvelope, SfuFeedOpen, SfuReply, SFU_CONTROL_MAX_BYTES};
+use rcord_proto::voice::{
+    SfuCommand, SfuEnvelope, SfuFeedOpen, SfuOnce, SfuReply, SFU_CONTROL_MAX_BYTES,
+};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -127,7 +129,7 @@ impl SfuLink {
             .and_then(Result::ok)
             .ok_or(SfuError::Unreachable)?;
         let _ = stream.set_nodelay(true);
-        let envelope = SfuEnvelope::seal_feed(&self.secret, unix_now_secs(), open);
+        let envelope = SfuEnvelope::seal_feed(&self.secret, unix_now_secs(), &numbered(open));
         let mut encoded = serde_json::to_vec(&envelope).map_err(|_| SfuError::Unreachable)?;
         encoded.push(b'\n');
         let secret = self.secret.clone();
@@ -202,12 +204,19 @@ async fn deliver(addr: String, secret: String, mut queue: mpsc::UnboundedReceive
     }
 }
 
+fn numbered<T>(message: &T) -> SfuOnce<'_, T> {
+    SfuOnce {
+        message,
+        once: crate::auth::generate_token(),
+    }
+}
+
 async fn exchange(addr: &str, secret: &str, command: &SfuCommand) -> Option<SfuReply> {
     let mut stream = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(addr))
         .await
         .ok()?
         .ok()?;
-    let envelope = SfuEnvelope::seal_request(secret, unix_now_secs(), command);
+    let envelope = SfuEnvelope::seal_request(secret, unix_now_secs(), &numbered(command));
     let mut encoded = serde_json::to_vec(&envelope).ok()?;
     encoded.push(b'\n');
     let conversation = async {

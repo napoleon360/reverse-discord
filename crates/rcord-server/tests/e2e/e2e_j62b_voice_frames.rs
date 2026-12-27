@@ -1008,3 +1008,79 @@ async fn key_packages_come_back_quickly_after_a_run_of_short_cuts() {
     );
     server.cleanup().await;
 }
+
+#[tokio::test]
+async fn a_choice_made_during_a_game_a_clip_and_a_replay_stops_none_of_them() {
+    let server = spawn_server("pendant").await;
+    let alice = server.register("alice_pend62b").await;
+    let bob = server.register("bob_pend62b").await;
+    let guild = server.guild(&alice, &[&bob]).await;
+    let _sockets = (
+        connect_as(&server, &alice).await,
+        connect_as(&server, &bob).await,
+    );
+    let games = async || {
+        let token = Some(bob.token.as_str());
+        let (status, active) = server
+            .call(Method::GET, "/activities/active", token, None)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{active}");
+        active["games"].as_array().map_or(0, Vec::len)
+    };
+    let agreements = json!({
+        "self_stream": true,
+        "allow_voice_replay": true,
+        "allow_stream_clips": true,
+    });
+    for sealed in [false, true] {
+        for account in [&alice, &bob] {
+            let joined = server.enter(account, &guild, guild.lobby).await;
+            assert_eq!(joined["encrypted"] == true, sealed, "{joined}");
+        }
+        let (status, launched) = server
+            .post(
+                &format!("/channels/{}/activities", guild.lobby),
+                &alice,
+                json!({ "activity_id": "rcord:connect4", "settings": {}, "replace": sealed }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{launched}");
+        let session = id_of(&launched["session"]["session_id"]);
+        let (status, seated) = server
+            .post(
+                &format!("/activities/{session}/join"),
+                &bob,
+                json!({ "role": "player" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{seated}");
+        let (status, agreed) = server
+            .patch("/voice/state", &alice, agreements.clone())
+            .await;
+        assert_eq!(status, StatusCode::OK, "{agreed}");
+
+        server.encrypt(&alice, guild.lobby, !sealed).await;
+        assert_eq!(games().await, 1, "the game goes on");
+        let (status, unchanged) = server
+            .patch("/voice/state", &alice, json!({ "self_stream": true }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{unchanged}");
+        for agreement in ["self_stream", "allow_voice_replay", "allow_stream_clips"] {
+            assert_eq!(unchanged[agreement], true, "{unchanged}");
+        }
+        for account in [&alice, &bob] {
+            server.leave(account).await;
+        }
+        let next = server.enter(&alice, &guild, guild.lobby).await;
+        assert_eq!(next["encrypted"] == true, !sealed, "{next}");
+        let (status, fresh) = server
+            .patch("/voice/state", &alice, json!({ "self_stream": false }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{fresh}");
+        for agreement in ["allow_voice_replay", "allow_stream_clips"] {
+            assert_ne!(fresh[agreement], true, "an agreement ends with its call");
+        }
+        server.leave(&alice).await;
+    }
+    server.cleanup().await;
+}

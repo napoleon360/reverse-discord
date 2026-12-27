@@ -2,8 +2,22 @@
 set -euo pipefail
 
 SOURCE="$(cd "$(dirname "$0")" && pwd)"
-FIREWALL="${1:-}"
+FIREWALL=""
+VOICE_ACCOUNT=""
+for option in "$@"; do
+  case "$option" in
+    "") ;;
+    --firewall) FIREWALL="$option" ;;
+    --voice-account) VOICE_ACCOUNT="$option" ;;
+    *)
+      echo "usage: install-pi.sh [--firewall] [--voice-account]" >&2
+      exit 2
+      ;;
+  esac
+done
 ENV_FILE=/etc/rcord/rcord.env
+VOICE_UNIT=/etc/systemd/system/rcord-voice.service
+VOICE_DROPIN=/etc/systemd/system/rcord-voice.service.d/account.conf
 TLS_DIR=/etc/caddy/tls
 NEX_HOME=/opt/nex-rcord
 NEX_VENV=/opt/nex-rcord/venv
@@ -14,7 +28,7 @@ if [[ "$(id -u)" -ne 0 ]]; then
   echo "install-pi.sh must run as root" >&2
   exit 1
 fi
-for needed in bin/rcord-server bin/rcord-voice bin/rcord-cli bin/backup.sh bin/restore.sh ui/index.html Caddyfile rcord.env.example ufw-rules.sh 99-rcord.conf systemd/rcord-tailscale-cert.service systemd/rcord-tailscale-cert.timer; do
+for needed in bin/rcord-server bin/rcord-voice bin/rcord-cli bin/backup.sh bin/restore.sh bin/voice-env.sh ui/index.html Caddyfile rcord.env.example ufw-rules.sh 99-rcord.conf systemd/rcord-tailscale-cert.service systemd/rcord-tailscale-cert.timer systemd/rcord-voice-account.conf; do
   if [[ ! -e "$SOURCE/$needed" ]]; then
     echo "missing $SOURCE/$needed" >&2
     exit 1
@@ -191,7 +205,7 @@ for origin in "${listed[@]}"; do
 done
 
 install -o root -g root -m 0755 "$SOURCE"/bin/rcord-server "$SOURCE"/bin/rcord-voice "$SOURCE"/bin/rcord-cli /opt/rcord/
-install -o root -g root -m 0755 "$SOURCE"/bin/backup.sh "$SOURCE"/bin/restore.sh /opt/rcord/
+install -o root -g root -m 0755 "$SOURCE"/bin/backup.sh "$SOURCE"/bin/restore.sh "$SOURCE"/bin/voice-env.sh /opt/rcord/
 rm -rf /opt/rcord/ui.new
 cp -r "$SOURCE/ui" /opt/rcord/ui.new
 chown -R root:root /opt/rcord/ui.new
@@ -200,6 +214,15 @@ find /opt/rcord/ui.new -type f -exec chmod 0644 {} +
 rm -rf /opt/rcord/ui
 mv /opt/rcord/ui.new /opt/rcord/ui
 
+if [[ -n "$VOICE_ACCOUNT" || -e "$VOICE_DROPIN" || ! -e "$VOICE_UNIT" ]]; then
+  id -u rcord-voice >/dev/null 2>&1 || useradd --system --home-dir /opt/rcord --shell /usr/sbin/nologin rcord-voice
+  /opt/rcord/voice-env.sh
+  install -d -o root -g root -m 0755 "$(dirname "$VOICE_DROPIN")"
+  install -o root -g root -m 0644 "$SOURCE/systemd/rcord-voice-account.conf" "$VOICE_DROPIN"
+  echo "the voice relay runs as rcord-voice and reads only its own settings, copied from $ENV_FILE at each start"
+else
+  echo "the voice relay keeps the account and the settings file of the server, as before; --voice-account gives it its own (optional, docs/deploy-raspberry-pi.md)"
+fi
 install -o root -g root -m 0644 "$SOURCE"/systemd/*.service "$SOURCE"/systemd/*.timer /etc/systemd/system/
 install -o root -g root -m 0644 "$SOURCE/99-rcord.conf" /etc/sysctl.d/99-rcord.conf
 sysctl --system >/dev/null

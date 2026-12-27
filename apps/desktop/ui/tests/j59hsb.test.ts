@@ -19,7 +19,7 @@ registerHooks({
 });
 
 const bridge = await import("../src/lib/plugins/bridge.ts");
-const { PERMISSION_INFO, acceptPending, addedPermissions, freshGrant, homonymOf, planUpdate } = await import("../src/lib/plugins/permissions.ts");
+const { PERMISSION_INFO, acceptPending, addedPermissions, freshGrant, homonymOf, planUpdate, unusualName } = await import("../src/lib/plugins/permissions.ts");
 const { LOOKALIKES } = await import("../src/lib/plugins/lookalikes.ts");
 const tree = await import("../src/lib/plugins/uiTree.ts");
 const install = await import("../src/lib/plugins/install.ts");
@@ -400,6 +400,16 @@ test("a plugin whose name only looks like the name of another installed plugin i
   assert.equal(homonymOf(installed, "twin", "VVave"), "vue.ref", "two v for a w");
   const consent = readFileSync(join(PLUGIN_COMPONENTS, "PluginConsentModal.svelte"), "utf8");
   assert.match(consent, /Un autre plugin installé porte déjà ce nom, ou un nom qui s'y confond à l'écran, sous l'identifiant/);
+});
+
+test("a name written with a sign seldom used is flagged even when no installed name looks like it", () => {
+  const from = (...codes: number[]): string => String.fromCodePoint(...codes);
+  for (const name of ["Ping", "Anti-Spam 2.0 (bêta)", "L’Été à la Cour — Œuvre", "Weiß & Co", `Fête ${from(0x1f389)}`, "e\u0301cran"]) {
+    assert.equal(unusualName({ name }), false, name);
+  }
+  for (const code of [0x111, 0x142, 0xf8, 0xd0, 0xfe, 0x131, 0x251, 0x1e05, 0x430, 0x3bf, 0x1c0, 0x2d51, 0x200b, 0x3042, 0x1f1e6, 0x10330]) {
+    assert.equal(unusualName({ name: `Pi${from(code)}g` }), true, code.toString(16));
+  }
 });
 
 test("a plugin name that the manifest validator accepts is still flagged when a blank, an invisible code point or a letter of another script makes it look like an installed name", async () => {

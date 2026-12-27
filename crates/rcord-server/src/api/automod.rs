@@ -14,10 +14,11 @@ use rcord_db::repos::messages::NewMessage;
 use rcord_db::repos::{channels, guilds, invites, messages, roles};
 use rcord_proto::automod::{
     alert_excerpt, blocked_message, invite_links, keyword_hit, link_hit, mention_spam, rule_name,
-    spam_burst, spam_print, validated_actions, validated_metadata, AutomodAction, AutomodAlert,
-    AutomodRule, AutomodRuleId, AutomodTrigger, CreateAutomodRuleRequest, UpdateAutomodRuleRequest,
-    AUTOMOD_BLOCKED_CODE, AUTOMOD_DEFAULT_SIMILARITY, AUTOMOD_DEFAULT_SPAM_WINDOW_SECS,
-    AUTOMOD_EXEMPT_MAX, AUTOMOD_RULES_MAX,
+    similarity_percent, spam_burst, spam_print, validated_actions, validated_metadata,
+    AutomodAction, AutomodAlert, AutomodRule, AutomodRuleId, AutomodTrigger,
+    CreateAutomodRuleRequest, UpdateAutomodRuleRequest, AUTOMOD_BLOCKED_CODE,
+    AUTOMOD_DEFAULT_SIMILARITY, AUTOMOD_DEFAULT_SPAM_WINDOW_SECS, AUTOMOD_EXEMPT_MAX,
+    AUTOMOD_RULES_MAX,
 };
 use rcord_proto::gateway::{MessageCreate, MESSAGE_CREATE};
 use rcord_proto::ids::{ChannelId, GuildId, RoleId, UserId};
@@ -413,6 +414,16 @@ async fn hit(
         }
         AutomodTrigger::Spam | AutomodTrigger::Raid => None,
     })
+}
+
+pub(super) fn rewritten(before: &str, after: &str) -> bool {
+    match (spam_print(before), spam_print(after)) {
+        (Some(before), Some(after)) => {
+            similarity_percent(&before, &after) < AUTOMOD_DEFAULT_SIMILARITY
+        }
+        (None, Some(_)) => true,
+        (_, None) => false,
+    }
 }
 
 async fn observed_burst(

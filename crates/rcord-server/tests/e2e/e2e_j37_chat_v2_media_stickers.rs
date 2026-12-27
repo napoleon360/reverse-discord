@@ -1293,3 +1293,152 @@ async fn gif_search_finds_shared_gifs_keeps_synced_favorites_and_proxies_the_pro
     assert_ne!(status, StatusCode::OK);
     server.cleanup().await;
 }
+
+#[tokio::test]
+async fn a_forward_carries_the_files_of_its_source_and_no_other() {
+    let server = spawn_server("fichiers", |_| {}).await;
+    let alice = server.register("alice").await;
+    let bob = server.register("bob").await;
+    let room = server.room(&alice, &[&bob]).await;
+    let other = server.text_channel(&alice, room.guild, "annonces").await;
+    let picture = |shade: u8| {
+        let mut out = Cursor::new(Vec::new());
+        RgbaImage::from_pixel(24, 16, Rgba([shade, 40, 90, 255]))
+            .write_to(&mut out, ImageFormat::Png)
+            .expect("a picture");
+        out.into_inner()
+    };
+    let send = async |account: &Account, name: &str, kind: &str, bytes: &[u8]| {
+        let fields = [("channel_id", room.general.to_string())];
+        let (status, sent) = server
+            .multipart_to("/uploads", account, &fields, (name, kind, bytes))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{sent}");
+        id_of(&sent["id"])
+    };
+    let text = b"le vrai texte".as_slice();
+    let mine = [
+        send(&alice, "vue.png", "image/png", &picture(200)).await,
+        send(&alice, "note.txt", "text/plain", text).await,
+    ];
+    let source = server
+        .say(
+            &alice,
+            room.general,
+            json!({ "content": "deux fichiers", "attachment_ids": mine.map(|id| id.to_string()) }),
+        )
+        .await;
+    let path = format!(
+        "/channels/{}/messages/{}/forward",
+        room.general,
+        id_of(&source["id"])
+    );
+    for (name, bytes) in [
+        ("faux.txt", text),
+        ("note.txt", b"plus long que le vrai texte".as_slice()),
+    ] {
+        let foreign = send(&bob, name, "text/plain", bytes).await;
+        let body =
+            json!({ "channel_id": other.to_string(), "attachment_ids": [foreign.to_string()] });
+        let (status, refused) = server.post(&path, &bob, body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {refused}");
+    }
+    let taken = json!({ "channel_id": other.to_string(), "attachment_ids": [mine[1].to_string()] });
+    let (status, refused) = server.post(&path, &bob, taken).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+
+    let copies = [
+        send(&bob, "vue.png", "image/png", &picture(10)).await,
+        send(&bob, "note.txt", "text/plain", b"un faux texte").await,
+    ];
+    let body = json!({ "channel_id": other.to_string(), "attachment_ids": copies.map(|id| id.to_string()) });
+    let (status, forwarded) = server.post(&path, &bob, body).await;
+    assert_eq!(status, StatusCode::OK, "{forwarded}");
+    let files = &forwarded["message"]["attachments"];
+    assert_eq!(files.as_array().map(Vec::len), Some(2), "{files}");
+    for place in ["url", "thumb_url"] {
+        for index in 0..2 {
+            let (Some(kept), Some(copied)) = (
+                source["attachments"][index][place].as_str(),
+                files[index][place].as_str(),
+            ) else {
+                continue;
+            };
+            let (_, _, expected) = server.public(kept).await;
+            let (status, _, bytes) = server.public(copied).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(bytes, expected, "{place} of file {index}");
+        }
+    }
+    let (status, _) = server
+        .delete(
+            &format!(
+                "/channels/{}/messages/{}",
+                room.general,
+                id_of(&source["id"])
+            ),
+            &alice,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let kept = files[1]["url"].as_str().expect("a link");
+    assert_eq!(server.public(kept).await.2, text, "the copy stays");
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_signed_link_of_a_group_closes_when_someone_leaves_it() {
+    let server = spawn_server("liens", |_| {}).await;
+    let alice = server.register("alice").await;
+    let bob = server.register("bob").await;
+    let carol = server.register("carol").await;
+    for friend in [&bob, &carol] {
+        server.befriend(&alice, friend).await;
+    }
+    let people = [bob.id.to_string(), carol.id.to_string()];
+    let (status, group) = server
+        .post("/dms", &alice, json!({ "recipient_ids": people }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{group}");
+    let group = id_of(&group["id"]);
+    let pair = server.dm(&alice, &bob).await;
+    let mut links = Vec::new();
+    for dm in [group, pair] {
+        let (status, sent) = server
+            .multipart_to(
+                "/uploads",
+                &alice,
+                &[("dm_id", dm.to_string())],
+                ("note.txt", "text/plain", b"pour nous"),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{sent}");
+        let file = id_of(&sent["id"]).to_string();
+        let message = server
+            .whisper(
+                &alice,
+                dm,
+                json!({ "content": "", "attachment_ids": [file] }),
+            )
+            .await;
+        let link = message["attachments"][0]["url"].as_str().expect("a link");
+        assert_eq!(server.public(link).await.0, StatusCode::OK);
+        links.push(link.to_string());
+    }
+    let (status, gone) = server
+        .delete(&format!("/dms/{group}/recipients/{}", carol.id), &alice)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{gone}");
+    assert_ne!(server.public(&links[0]).await.0, StatusCode::OK);
+    assert_eq!(server.public(&links[1]).await.0, StatusCode::OK);
+    let (status, listed) = server.get(&format!("/dms/{group}/messages"), &bob).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let fresh = listed
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|message| message["attachments"][0]["url"].as_str())
+        .expect("a new link");
+    assert_eq!(server.public(fresh).await.0, StatusCode::OK);
+    server.cleanup().await;
+}

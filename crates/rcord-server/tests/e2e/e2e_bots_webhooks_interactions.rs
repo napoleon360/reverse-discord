@@ -650,6 +650,7 @@ async fn applications_hash_their_bot_token_and_install_with_a_clamped_dedicated_
         .await;
     assert_eq!(status, StatusCode::OK, "{preview}");
     assert_eq!(preview["name"], "EchoBot");
+    assert_eq!(preview["reads_messages"], false);
     assert_eq!(preview["guilds"][0]["id"].snowflake(), Some(guild_id));
     assert_eq!(preview["guilds"][0]["installed"], false);
     let (status, bob_preview) = server
@@ -885,6 +886,13 @@ async fn bot_gateway_filters_intents_and_slash_command_interactions_round_trip()
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{intents}");
+    let (_, preview) = server
+        .get(
+            &format!("/applications/{}/install", echo.application_id),
+            &alice,
+        )
+        .await;
+    assert_eq!(preview["reads_messages"], true, "{preview}");
     let (status, _) = post_message(
         &server,
         &alice,

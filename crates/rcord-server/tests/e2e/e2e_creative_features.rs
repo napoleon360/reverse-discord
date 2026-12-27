@@ -7,6 +7,7 @@ use rcord_db::Db;
 use rcord_proto::e2ee::{decode_base64url, encode_base64url};
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
 use rcord_proto::whiteboard::WHITEBOARD_DRAW_LIMIT;
+use rcord_proto::Permissions;
 use rcord_server::config::{Config, DEFAULT_GATEWAY_EVENT_BUFFER, DEFAULT_GATEWAY_HEARTBEAT_MS};
 use rcord_server::state::AppState;
 use reqwest::header::CONTENT_TYPE;
@@ -653,6 +654,55 @@ async fn whiteboard_ops_reach_the_other_viewers_survive_in_memory_and_are_rate_l
         .post(&format!("/dms/{dm_id}/whiteboard"), &alice, json!({}))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{foreign}");
+}
+
+#[tokio::test]
+async fn whoever_loses_the_right_to_write_stops_drawing_without_leaving_the_board() {
+    let server = spawn_server().await;
+    let alice = server.register("alice").await;
+    let bob = server.register("bob").await;
+    let guild_id = server.create_guild(&alice, "Droits", &[&bob]).await;
+    let general = server.channel_of_kind(&alice, guild_id, "text").await;
+    let _alice_ws = connect_as(&server, &alice).await;
+    let mut bob_ws = connect_as(&server, &bob).await;
+    let board = format!("/channels/{general}/whiteboard");
+    for account in [&alice, &bob] {
+        let (status, joined) = server.post(&board, account, json!({})).await;
+        assert_eq!(status, StatusCode::OK, "{joined}");
+        assert_eq!(joined["can_draw"], true);
+    }
+    let everyone = format!("/channels/{general}/overwrites/{guild_id}");
+    for (deny, draws) in [(Permissions::SEND_MESSAGES.bits(), false), (0, true)] {
+        let (status, saved) = server
+            .put(
+                &everyone,
+                &alice,
+                json!({ "target_kind": "role", "allow": 0, "deny": deny }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        let mut followed = false;
+        for attempt in 0..50 {
+            let id = format!("{draws}-{attempt}");
+            let op = stroke(&id, json!([[attempt, 5]]), true);
+            send_op(
+                &mut bob_ws,
+                OP_WHITEBOARD,
+                json!({ "channel_id": general.to_string(), "op": op }),
+            )
+            .await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let (status, seen) = server.get(&board, &alice).await;
+            assert_eq!(status, StatusCode::OK, "{seen}");
+            assert_eq!(seen["viewers"].as_array().map(Vec::len), Some(2));
+            let drawn = seen["items"].to_string().contains(&id);
+            if drawn == draws {
+                followed = true;
+                break;
+            }
+        }
+        assert!(followed, "the board follows the rights: {draws}");
+    }
 }
 
 fn coordinate(seed: u8) -> String {

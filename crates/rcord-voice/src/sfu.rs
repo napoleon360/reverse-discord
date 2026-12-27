@@ -4,10 +4,12 @@ use rcord_common::time::unix_now_ms;
 use rcord_proto::bot_voice::BOT_VOICE_PACKET_MAX_BYTES;
 use rcord_proto::voice::{
     SfuCommand, SfuEnvelope, SfuFeedOpen, SfuLimits, SfuReply, SFU_CONTROL_MAX_BYTES,
+    SFU_CONTROL_SKEW_SECS,
 };
+use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket as StdUdpSocket};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -47,6 +49,21 @@ pub enum FeedInput {
 struct Lanes {
     jobs: mpsc::Sender<Job>,
     feeds: mpsc::Sender<FeedInput>,
+    heard: Arc<Heard>,
+}
+
+#[derive(Default)]
+struct Heard(Mutex<HashMap<String, u64>>);
+
+impl Heard {
+    fn first_time(&self, order: &SfuEnvelope, now_secs: u64) -> bool {
+        if order.once().is_none() {
+            return true;
+        }
+        let mut heard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        heard.retain(|_, at| at.saturating_add(2 * SFU_CONTROL_SKEW_SECS) >= now_secs);
+        heard.insert(order.mac.clone(), order.at).is_none()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -209,6 +226,7 @@ pub async fn serve(
         Lanes {
             jobs: jobs_tx,
             feeds: feeds_tx,
+            heard: Arc::default(),
         },
     )));
     let mut buf = vec![0u8; RECEIVE_BUFFER];
@@ -360,12 +378,19 @@ async fn control_connection(mut stream: TcpStream, secret: Arc<str>, lanes: Lane
     };
     let now_secs = unix_now_ms() / 1000;
     if let Some(command) = request.open_request::<SfuCommand>(&secret, now_secs) {
-        let reply = dispatch(&lanes.jobs, command).await;
+        let reply = if lanes.heard.first_time(&request, now_secs) {
+            dispatch(&lanes.jobs, command).await
+        } else {
+            refusal("repeated")
+        };
         seal_and_send(&mut write, &secret, &request, &reply).await;
         let _ = write.shutdown().await;
         return;
     }
-    let Some(open) = request.open_feed(&secret, now_secs) else {
+    let feed = request
+        .open_feed(&secret, now_secs)
+        .filter(|_| lanes.heard.first_time(&request, now_secs));
+    let Some(open) = feed else {
         seal_and_send(&mut write, &secret, &request, &refusal("unauthorized")).await;
         let _ = write.shutdown().await;
         return;
@@ -489,6 +514,7 @@ mod tests {
     use super::*;
     use crate::client::{voice_token, SfuClient};
     use rcord_proto::ids::{ChannelId, UserId};
+    use rcord_proto::voice::SfuOnce;
 
     const SECRET: &str = "0123456789abcdef0123456789abcdef";
     const CHANNEL: ChannelId = ChannelId::from_u64(5);
@@ -736,6 +762,81 @@ mod tests {
             .into_iter()
             .filter(|participant| participant.injected)
             .collect()
+    }
+
+    async fn say(control: SocketAddr, order: &SfuEnvelope) -> Option<SfuReply> {
+        let mut stream = TcpStream::connect(control).await.expect("control");
+        let mut encoded = serde_json::to_vec(order).expect("an order");
+        encoded.push(b'\n');
+        stream.write_all(&encoded).await.expect("sent");
+        let mut line = String::new();
+        BufReader::new(stream)
+            .read_line(&mut line)
+            .await
+            .expect("an answer");
+        serde_json::from_str::<SfuEnvelope>(line.trim_end())
+            .expect("a sealed answer")
+            .open_reply(SECRET, order, unix_now_ms() / 1000)
+    }
+
+    #[tokio::test]
+    async fn an_order_heard_once_is_refused_the_second_time() {
+        let media = UdpSocket::bind("127.0.0.1:0").await.expect("media socket");
+        let candidate = media.local_addr().expect("media address");
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("control socket");
+        let control = listener.local_addr().expect("control address");
+        let engine = Engine::new(SECRET, candidate);
+        let running = tokio::spawn(serve(media, listener, engine, SECRET.to_owned()));
+        let now = unix_now_ms() / 1000;
+        let numbered = |once: &str| {
+            let order = SfuOnce {
+                message: &SfuCommand::Sessions,
+                once: once.to_owned(),
+            };
+            SfuEnvelope::seal_request(SECRET, now, &order)
+        };
+        let served = Some(SfuReply::Sessions {
+            sessions: Vec::new(),
+        });
+        let first = numbered("first");
+        assert_eq!(say(control, &first).await, served);
+        assert_eq!(say(control, &first).await, Some(refusal("repeated")));
+        assert_eq!(say(control, &numbered("second")).await, served);
+        let from_an_older_server = SfuEnvelope::seal_request(SECRET, now, &SfuCommand::Sessions);
+        for _ in 0..2 {
+            assert_eq!(say(control, &from_an_older_server).await, served);
+        }
+        let open = SfuFeedOpen {
+            user_id: UserId::from_u64(77),
+            channel_id: CHANNEL,
+            mute: false,
+        };
+        let order = SfuOnce {
+            message: &open,
+            once: "feed".to_owned(),
+        };
+        let feed = SfuEnvelope::seal_feed(SECRET, now, &order);
+        let opened = say(control, &feed).await.expect("an answer");
+        assert_ne!(opened, refusal("unauthorized"));
+        assert_eq!(say(control, &feed).await, Some(refusal("unauthorized")));
+        running.abort();
+    }
+
+    #[test]
+    fn an_order_is_forgotten_once_it_is_too_old_to_be_accepted() {
+        let heard = Heard::default();
+        let order = |once: &str, at: u64| {
+            let message = &SfuCommand::Status;
+            let once = once.to_owned();
+            SfuEnvelope::seal_request(SECRET, at, &SfuOnce { message, once })
+        };
+        assert!(heard.first_time(&order("a", 1_000), 1_000));
+        assert!(!heard.first_time(&order("a", 1_000), 1_000 + SFU_CONTROL_SKEW_SECS));
+        let later = 1_001 + 2 * SFU_CONTROL_SKEW_SECS;
+        assert!(heard.first_time(&order("b", later), later));
+        assert_eq!(heard.0.lock().expect("heard").len(), 1);
     }
 
     #[tokio::test]

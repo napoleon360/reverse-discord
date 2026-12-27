@@ -1,7 +1,8 @@
 use rand::RngCore;
-use rcord_proto::ids::{AttachmentId, GuildId};
+use rcord_proto::ids::{AttachmentId, ChannelId, GuildId};
 use rcord_proto::voice::{constant_time_eq, hmac_sha256};
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
@@ -28,6 +29,7 @@ impl Variant {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UrlScope {
     Guild(GuildId),
+    Dm(ChannelId),
     Private,
 }
 
@@ -37,6 +39,7 @@ pub struct AccessEpochs {
     boot: [u8; BOOT_BYTES],
     global: AtomicU64,
     guilds: Mutex<HashMap<GuildId, u64>>,
+    dms: Mutex<HashMap<ChannelId, u64>>,
 }
 
 impl Default for AccessEpochs {
@@ -47,34 +50,43 @@ impl Default for AccessEpochs {
             boot,
             global: AtomicU64::new(0),
             guilds: Mutex::new(HashMap::new()),
+            dms: Mutex::new(HashMap::new()),
         }
     }
 }
 
+fn epoch_of<K: Eq + Hash>(epochs: &Mutex<HashMap<K, u64>>, key: &K) -> u64 {
+    let epochs = epochs.lock().unwrap_or_else(PoisonError::into_inner);
+    epochs.get(key).copied().unwrap_or(0)
+}
+
+fn revoke_in<K: Eq + Hash>(epochs: &Mutex<HashMap<K, u64>>, key: K) {
+    let mut epochs = epochs.lock().unwrap_or_else(PoisonError::into_inner);
+    let epoch = epochs.entry(key).or_insert(0);
+    *epoch = epoch.wrapping_add(1);
+}
+
 impl AccessEpochs {
     pub fn stamp(&self, scope: UrlScope) -> Stamp {
-        let guild = match scope {
-            UrlScope::Guild(guild_id) => self
-                .guilds
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(&guild_id)
-                .copied()
-                .unwrap_or(0),
+        let place = match scope {
+            UrlScope::Guild(guild_id) => epoch_of(&self.guilds, &guild_id),
+            UrlScope::Dm(dm_id) => epoch_of(&self.dms, &dm_id),
             UrlScope::Private => 0,
         };
         let mut stamp = [0u8; STAMP_BYTES];
         stamp[..BOOT_BYTES].copy_from_slice(&self.boot);
         stamp[BOOT_BYTES..BOOT_BYTES + 8]
             .copy_from_slice(&self.global.load(Ordering::Acquire).to_be_bytes());
-        stamp[BOOT_BYTES + 8..].copy_from_slice(&guild.to_be_bytes());
+        stamp[BOOT_BYTES + 8..].copy_from_slice(&place.to_be_bytes());
         stamp
     }
 
     pub fn revoke_guild(&self, guild_id: GuildId) {
-        let mut guilds = self.guilds.lock().unwrap_or_else(PoisonError::into_inner);
-        let epoch = guilds.entry(guild_id).or_insert(0);
-        *epoch = epoch.wrapping_add(1);
+        revoke_in(&self.guilds, guild_id);
+    }
+
+    pub fn revoke_dm(&self, dm_id: ChannelId) {
+        revoke_in(&self.dms, dm_id);
     }
 
     pub fn revoke_all(&self) {

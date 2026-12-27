@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import unittest
+from pathlib import Path
 from typing import Any, cast
 from unittest import mock
 
 from rcord_bot.models import Message
 
 from nex_rcord.core.automod import (
+    UNDRAWN,
     AUTOMOD_RULES,
     BurstGuard,
     FloodTracker,
@@ -52,6 +55,14 @@ class Engine(unittest.TestCase):
                 self.assertIsNotNone(check_content(words, text, None), ascii(text))
         for text in ("arn aque", "arn\taque", "arn\naque", "arn\r\naque", "bonjour\rà tous"):
             self.assertIsNone(check_content(words, text, None), ascii(text))
+
+    def test_the_undrawn_signs_are_the_ones_of_the_server(self) -> None:
+        shared = json.loads((Path(__file__).parents[3] / "crates/rcord-proto/src/undrawn_vectors.json").read_text(encoding="utf-8"))
+        signs = [int(sign, 16) for sign in shared["undrawn"]]
+        self.assertEqual(sorted(UNDRAWN), signs)
+        words = rule("words", entries=("arnaque",))
+        for sign in signs:
+            self.assertIsNotNone(check_content(words, f"une arn{chr(sign)}aque", None), f"{sign:04X}")
 
     def test_counting_rules_trigger_at_their_threshold(self) -> None:
         mentions = rule("mentions")

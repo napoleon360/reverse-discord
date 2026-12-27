@@ -32,6 +32,7 @@ use tokio::sync::Mutex;
 
 const RECONNECT_DELAY: Duration = Duration::from_secs(2);
 const CLI_SNOWFLAKE_WORKER: u8 = 250;
+const SECRET_HELP: &str = "the secret itself, or - to read it from a line of the standard input";
 
 #[derive(Parser)]
 #[command(name = "rcord", about = "rcord test CLI")]
@@ -46,24 +47,30 @@ pub struct Cli {
 pub enum Commands {
     Register {
         username: String,
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         password: String,
     },
     Login {
         username: String,
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         password: String,
     },
     Guild {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
         name: String,
     },
     Guilds {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
     },
     Channels {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
         guild_id: u64,
     },
     CreateChannel {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
         guild_id: u64,
         name: String,
@@ -71,6 +78,7 @@ pub enum Commands {
         voice: bool,
     },
     Invite {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
         guild_id: u64,
         #[arg(long)]
@@ -79,15 +87,18 @@ pub enum Commands {
         ttl_secs: Option<i64>,
     },
     Join {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
         code: String,
     },
     Send {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
         channel_id: u64,
         content: String,
     },
     History {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
         channel_id: u64,
         #[arg(long, default_value_t = 50)]
@@ -96,22 +107,26 @@ pub enum Commands {
         before: Option<u64>,
     },
     Edit {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
         channel_id: u64,
         message_id: u64,
         content: String,
     },
     Delete {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
         channel_id: u64,
         message_id: u64,
     },
     VoiceJoin {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
         guild_id: u64,
         channel_id: u64,
     },
     Listen {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
     },
     Admin {
@@ -297,6 +312,7 @@ pub enum AdminCommand {
 #[derive(Subcommand)]
 pub enum ModerationCommand {
     Kick {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
         guild_id: u64,
         user_id: u64,
@@ -304,6 +320,7 @@ pub enum ModerationCommand {
         reason: Option<String>,
     },
     Ban {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
         guild_id: u64,
         user_id: u64,
@@ -313,6 +330,7 @@ pub enum ModerationCommand {
         reason: Option<String>,
     },
     Unban {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
         guild_id: u64,
         user_id: u64,
@@ -320,10 +338,12 @@ pub enum ModerationCommand {
         reason: Option<String>,
     },
     Bans {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
         guild_id: u64,
     },
     Timeout {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
         guild_id: u64,
         user_id: u64,
@@ -332,6 +352,7 @@ pub enum ModerationCommand {
         reason: Option<String>,
     },
     AuditLog {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
         guild_id: u64,
         #[arg(long)]
@@ -344,32 +365,42 @@ pub enum ModerationCommand {
 #[derive(Subcommand)]
 pub enum AccountCommand {
     Show {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
     },
     Password {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         current: String,
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         new: String,
     },
     Delete {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         password: String,
     },
     Sessions {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
     },
     Revoke {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
         session_id: Option<u64>,
         #[arg(long)]
         others: bool,
     },
     Export {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
         #[arg(long)]
         output: Option<PathBuf>,
     },
     Settings {
+        #[arg(value_parser = secret, help = SECRET_HELP)]
         token: String,
         #[arg(long, value_enum)]
         theme: Option<ThemeArg>,
@@ -390,6 +421,39 @@ pub enum AccountCommand {
         #[arg(long, value_parser = notification_target)]
         reset: Vec<NotificationTarget>,
     },
+}
+
+fn secret(raw: &str) -> Result<String, String> {
+    secret_from(raw, &mut std::io::stdin().lock())
+}
+
+fn secret_from(raw: &str, input: &mut dyn std::io::BufRead) -> Result<String, String> {
+    if raw != "-" {
+        return Ok(raw.to_string());
+    }
+    let mut line = String::new();
+    input
+        .read_line(&mut line)
+        .map_err(|error| error.to_string())?;
+    let given = line.trim_end_matches(['\r', '\n']);
+    if given.is_empty() {
+        return Err("the standard input holds no secret".into());
+    }
+    Ok(given.to_string())
+}
+
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        options.mode(0o600);
+        if path.is_file() {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    options.open(path)?.write_all(bytes)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1000,7 +1064,7 @@ async fn manage_account(
             let export = api.export_data().await?;
             match output {
                 Some(path) => {
-                    std::fs::write(&path, serde_json::to_vec_pretty(&export)?)?;
+                    write_private(&path, &serde_json::to_vec_pretty(&export)?)?;
                     writeln!(out, "{}", path.display())?;
                 }
                 None => json_line(out, &export)?,
@@ -1307,6 +1371,33 @@ pub fn verify_mod(path: &std::path::Path, out: &mut dyn Write) -> anyhow::Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dash_reads_each_secret_from_its_own_line_and_an_export_is_private() {
+        let mut input = std::io::Cursor::new("jeton-secret\r\nmot de passe\n\n");
+        for (raw, expected) in [
+            ("visible", Ok("visible")),
+            ("-", Ok("jeton-secret")),
+            ("-", Ok("mot de passe")),
+            ("-", Err("the standard input holds no secret")),
+            ("-", Err("the standard input holds no secret")),
+        ] {
+            let given = secret_from(raw, &mut input);
+            assert_eq!(given.as_deref().map_err(String::as_str), expected);
+        }
+        let file = std::env::temp_dir().join(format!("rcord-export-{}.json", std::process::id()));
+        for content in ["un premier export", "un autre"] {
+            write_private(&file, content.as_bytes()).expect("written");
+            assert_eq!(std::fs::read_to_string(&file).expect("read"), content);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).expect("a file").permissions();
+            assert_eq!(mode.mode() & 0o777, 0o600);
+        }
+        std::fs::remove_file(&file).expect("cleanup");
+    }
 
     #[test]
     fn verify_mod_reports_a_valid_pack_and_refuses_a_zip_slip() {

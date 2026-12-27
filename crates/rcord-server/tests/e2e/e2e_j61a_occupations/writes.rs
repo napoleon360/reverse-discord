@@ -40,7 +40,7 @@ const DECIDING: [(&str, &[&str]); 18] = [
 
 const UNMARKED: [(&str, &str, &str); 33] = [
     (
-        "applications::create",
+        "applications::create_unlike_others",
         "applications.rs",
         "a new robot sits nowhere yet",
     ),

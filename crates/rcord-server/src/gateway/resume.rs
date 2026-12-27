@@ -1,12 +1,17 @@
 use rcord_proto::gateway::GatewayFrame;
 use rcord_proto::ids::UserId;
+use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 const REPLAY_CAPACITY: usize = 256;
+const REPLAY_BYTES_PER_SESSION: usize = 4 * 1024 * 1024;
+const REPLAY_BYTES_FLOOR: usize = 64 * 1024;
+const REPLAY_BYTES_TOTAL: usize = 128 * 1024 * 1024;
 const OUTBOUND_CAPACITY: usize = 256;
+const NODE_BYTES: usize = 32;
 const RESUME_WINDOW: Duration = Duration::from_secs(120);
 const MAX_SESSIONS_PER_USER: usize = 8;
 
@@ -14,6 +19,8 @@ pub struct SessionReplay {
     pub user_id: UserId,
     pub seq: u64,
     pub events: VecDeque<(u64, GatewayFrame)>,
+    weights: VecDeque<usize>,
+    bytes: usize,
     epoch: u64,
     outbound: Option<mpsc::Sender<GatewayFrame>>,
     detached_at: Option<Instant>,
@@ -25,6 +32,43 @@ pub struct SessionLink {
     pub inbox: mpsc::Receiver<GatewayFrame>,
     pub missed: Vec<GatewayFrame>,
     pub fresh: bool,
+}
+
+impl SessionReplay {
+    fn keep(&mut self, seq: u64, frame: GatewayFrame, allowed: usize) {
+        let weight = frame.d.as_ref().map_or(NODE_BYTES, weight_of);
+        self.events.push_back((seq, frame));
+        self.weights.push_back(weight);
+        self.bytes += weight;
+        while self.events.len() > REPLAY_CAPACITY || (self.bytes > allowed && self.events.len() > 1)
+        {
+            self.events.pop_front();
+            self.bytes -= self.weights.pop_front().unwrap_or_default();
+        }
+    }
+
+    fn forget(&mut self) {
+        self.events.clear();
+        self.weights.clear();
+        self.bytes = 0;
+    }
+}
+
+fn weight_of(value: &Value) -> usize {
+    let inside = match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) => 0,
+        Value::String(text) => text.len(),
+        Value::Array(items) => items.iter().map(weight_of).sum(),
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(name, value)| NODE_BYTES + name.len() + weight_of(value))
+            .sum(),
+    };
+    NODE_BYTES + inside
+}
+
+fn allowance(sessions: usize) -> usize {
+    (REPLAY_BYTES_TOTAL / sessions.max(1)).clamp(REPLAY_BYTES_FLOOR, REPLAY_BYTES_PER_SESSION)
 }
 
 static SESSIONS: OnceLock<Mutex<HashMap<String, SessionReplay>>> = OnceLock::new();
@@ -65,6 +109,8 @@ pub fn open(session_id: &str, user_id: UserId) -> SessionLink {
             user_id,
             seq: 0,
             events: VecDeque::with_capacity(REPLAY_CAPACITY),
+            weights: VecDeque::with_capacity(REPLAY_CAPACITY),
+            bytes: 0,
             epoch: 1,
             outbound: Some(outbound),
             detached_at: None,
@@ -81,14 +127,12 @@ pub fn open(session_id: &str, user_id: UserId) -> SessionLink {
 
 pub fn record(session_id: &str, mut frame: GatewayFrame) -> Option<u64> {
     let mut table = sessions();
+    let allowed = allowance(table.len());
     let session = table.get_mut(session_id)?;
     session.seq += 1;
     let seq = session.seq;
     frame.s = Some(seq);
-    if session.events.len() == REPLAY_CAPACITY {
-        session.events.pop_front();
-    }
-    session.events.push_back((seq, frame.clone()));
+    session.keep(seq, frame.clone(), allowed);
     let delivered = match &session.outbound {
         Some(outbound) => outbound.try_send(frame).is_ok(),
         None => true,
@@ -110,7 +154,7 @@ pub fn attach(session_id: &str, user_id: UserId, after_seq: u64) -> Option<Sessi
         .detached_at
         .is_some_and(|at| at.elapsed() >= RESUME_WINDOW);
     if session.gapped && !expired {
-        session.events.clear();
+        session.forget();
         session.gapped = false;
         let (outbound, inbox) = mpsc::channel(OUTBOUND_CAPACITY);
         session.epoch += 1;
@@ -283,6 +327,37 @@ mod tests {
         assert_eq!(resumed.missed[0].t.as_deref(), Some("OVERFLOW"));
         assert_eq!(resumed.missed[0].s, Some(delivered + 1));
         close("resume-test-overflow");
+    }
+
+    #[test]
+    fn heavy_events_leave_the_buffer_before_it_outgrows_its_share_of_the_memory() {
+        let user = UserId::from_u64(41_010);
+        let link = open("resume-test-heavy", user);
+        let heavy = "x".repeat(REPLAY_BYTES_PER_SESSION / 8);
+        for _ in 0..20 {
+            let frame = GatewayFrame::dispatch(0, "HEAVY", serde_json::json!({ "text": heavy }));
+            record("resume-test-heavy", frame);
+        }
+        let (kept, bytes) = {
+            let table = sessions();
+            let session = table.get("resume-test-heavy").expect("a session");
+            assert_eq!(session.weights.len(), session.events.len());
+            assert_eq!(session.weights.iter().sum::<usize>(), session.bytes);
+            (session.events.len() as u64, session.bytes)
+        };
+        assert!(bytes <= REPLAY_BYTES_PER_SESSION, "{bytes}");
+        assert!((1..8).contains(&kept), "{kept}");
+        detach("resume-test-heavy", link.epoch);
+        let resumed = attach("resume-test-heavy", user, 20 - kept).expect("still there");
+        assert_eq!(resumed.missed.len() as u64, kept);
+        detach("resume-test-heavy", resumed.epoch);
+        assert!(
+            attach("resume-test-heavy", user, 19 - kept).is_none(),
+            "a client that missed more starts again from a full snapshot"
+        );
+        assert_eq!(allowance(1), REPLAY_BYTES_PER_SESSION);
+        assert_eq!(allowance(1_024), REPLAY_BYTES_TOTAL / 1_024);
+        assert_eq!(allowance(1_000_000), REPLAY_BYTES_FLOOR);
     }
 
     #[test]

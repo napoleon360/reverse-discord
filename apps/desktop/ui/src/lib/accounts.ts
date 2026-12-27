@@ -16,7 +16,7 @@ import type { SavedAccount } from "./accountVault";
 import { forgetRooms } from "./sealMemory";
 import { forgetSecrets } from "./secretMemory";
 import { SESSION_CLOSED } from "./signOuts";
-import { app, finishSignOuts, oweSignOut } from "./store";
+import { app, finishSignOuts, oweSignOut, voiceConnection } from "./store";
 import { enterSession, leaveSession } from "./accountActions";
 
 const REFRESH_KEY = "rcord.refresh";
@@ -117,6 +117,12 @@ function expired(target: SavedAccount): string {
   return `La session de ${target.display_name ?? target.username} a expiré sur cet appareil : reconnectez-vous à ce compte`;
 }
 
+async function leaveRoom(): Promise<void> {
+  if (voiceConnection !== null) {
+    await api.inTime(api.leaveVoice().catch(() => undefined), undefined);
+  }
+}
+
 export async function switchTo(target: SavedAccount): Promise<string | null> {
   const current = get(app).user;
   if (current !== null && isSame(target, server(), current.id)) {
@@ -137,6 +143,7 @@ export async function switchTo(target: SavedAccount): Promise<string | null> {
   if (session.user.id !== target.id) {
     return expired(target);
   }
+  await leaveRoom();
   leaveSession();
   keep(entryOf(session.user, session.refresh_token ?? null));
   await enterSession(session);
@@ -156,6 +163,7 @@ export async function addAccount(): Promise<string | null> {
   } catch {
     return "Le stockage de ce navigateur est indisponible";
   }
+  await leaveRoom();
   leaveSession();
   return null;
 }

@@ -97,3 +97,37 @@ fn no_egress_cap_starts_without_any_warning() {
         assert!(ready.contains("egress_max_kbps=None"), "{value:?}: {ready}");
     }
 }
+
+#[test]
+fn a_relay_with_its_own_account_receives_every_setting_it_reads_and_no_other() {
+    let read: std::collections::BTreeSet<&str> = include_str!("../src/sfu.rs")
+        .split('"')
+        .filter(|text| {
+            text.starts_with("RCORD_")
+                && text
+                    .chars()
+                    .all(|letter| letter.is_ascii_uppercase() || letter == '_')
+                && *text != "RCORD_VOICE_"
+        })
+        .chain(["RUST_LOG"])
+        .collect();
+    assert!(read.contains("RCORD_VOICE_TOKEN_SECRET"), "{read:?}");
+    let copied: std::collections::BTreeSet<&str> = include_str!("../../../deploy/voice-env.sh")
+        .lines()
+        .skip_while(|line| *line != "NAMES=(")
+        .skip(1)
+        .take_while(|line| *line != ")")
+        .map(str::trim)
+        .collect();
+    assert_eq!(copied, read, "deploy/voice-env.sh");
+    let container: std::collections::BTreeSet<&str> =
+        include_str!("../../../deploy/docker/docker-compose.yml")
+            .lines()
+            .skip_while(|line| !line.contains("/usr/bin/env -i"))
+            .skip(1)
+            .take_while(|line| !line.contains("/opt/rcord/rcord-voice"))
+            .filter_map(|line| line.trim().split_once('='))
+            .map(|(name, _)| name)
+            .collect();
+    assert_eq!(container, read, "deploy/docker/docker-compose.yml");
+}

@@ -294,6 +294,16 @@ impl TestServer {
             .await
     }
 
+    async fn patch(&self, path: &str, account: &Account, body: Value) -> (StatusCode, Value) {
+        self.raw(
+            Method::PATCH,
+            path,
+            Some(&account.authorization),
+            Some(body),
+        )
+        .await
+    }
+
     async fn delete(&self, path: &str, account: &Account) -> (StatusCode, Value) {
         self.raw(Method::DELETE, path, Some(&account.authorization), None)
             .await
@@ -1158,6 +1168,81 @@ async fn automod_blocks_bursts_of_near_identical_messages_but_not_their_exemptio
             .any(|message| message["automod"]["trigger_type"] == "spam"),
         "{logged}"
     );
+}
+
+#[tokio::test]
+async fn automod_follows_a_burst_through_edits_and_threads_and_reads_the_polls() {
+    let server = spawn_server().await;
+    let alice = server.register("s5_detour_alice").await;
+    let bob = server.register("s5_detour_bob").await;
+    let guild_id = server.create_guild(&alice, "Détours", &[&bob]).await;
+    let general = server.channel_of(&alice, guild_id, "text").await;
+    for rule in [
+        json!({
+            "name": "Rafales",
+            "trigger_type": "spam",
+            "trigger_metadata": { "spam_count": 3, "spam_window_secs": 60, "similarity": 80 },
+            "actions": [{ "type": "block_message" }]
+        }),
+        json!({
+            "name": "Mots",
+            "trigger_type": "keyword",
+            "trigger_metadata": { "keywords": ["arnaque"] },
+            "actions": [{ "type": "block_message" }]
+        }),
+    ] {
+        let (status, saved) = server
+            .post(&format!("/guilds/{guild_id}/automod/rules"), &alice, rule)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+    }
+    let messages = format!("/channels/{general}/messages");
+    for poll in [
+        json!({ "question": "Une arnaque ?", "answers": ["oui", "non"] }),
+        json!({ "question": "Que choisir ?", "answers": ["rien", "cette arnaque"] }),
+    ] {
+        let (status, refused) = server
+            .post(&messages, &bob, json!({ "content": "", "poll": poll }))
+            .await;
+        assert_eq!(code_of(&refused), AUTOMOD_BLOCKED_CODE, "{refused}");
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    }
+
+    let mut written = Vec::new();
+    for content in [
+        "Qui vient au cinéma vendredi ?",
+        "Mon chat dort encore sur le clavier",
+        "La recette de la tarte aux pommes",
+        "Demain, visite du musée des trains",
+    ] {
+        let (status, sent) = server.say(&bob, general, content).await;
+        assert_eq!(status, StatusCode::OK, "{sent}");
+        written.push(sent["id"].snowflake().expect("a message"));
+    }
+    for ending in ["!", "!!", "...", " :)"] {
+        let content = format!("Qui vient au cinéma vendredi ? {ending}");
+        let path = format!("{messages}/{}", written[0]);
+        let (status, body) = server
+            .patch(&path, &bob, json!({ "content": content }))
+            .await;
+        assert_eq!(status, StatusCode::OK, "a correction never counts: {body}");
+    }
+    let shout = "Achetez des cryptos ici, vite";
+    let mut codes = Vec::new();
+    for message in &written[..3] {
+        let path = format!("{messages}/{message}");
+        let (_, body) = server.patch(&path, &bob, json!({ "content": shout })).await;
+        codes.push(code_of(&body) == AUTOMOD_BLOCKED_CODE);
+    }
+    assert_eq!(codes, [false, false, true], "edits make a burst");
+    let (_, body) = server
+        .post(
+            &format!("{messages}/{}/threads", written[3]),
+            &bob,
+            json!({ "name": shout }),
+        )
+        .await;
+    assert_eq!(code_of(&body), AUTOMOD_BLOCKED_CODE, "so does a thread");
 }
 
 #[tokio::test]

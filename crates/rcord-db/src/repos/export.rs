@@ -1,5 +1,6 @@
 use super::{
-    bookmarks, close_friends, full_profile, notes, polls, preferences, reminders, sessions, users,
+    bookmarks, close_friends, full_profile, notes, polls, preferences, reminders, roles, sessions,
+    users,
 };
 use rcord_proto::gateway::PresenceStatus;
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, SessionId, UserId};
@@ -9,10 +10,13 @@ use rcord_proto::security::{
     SessionInfo, EXPORT_FORMAT, EXPORT_VERSION,
 };
 use sqlx::SqlitePool;
+use std::collections::hash_map::Entry;
+use std::collections::HashMap;
 use std::future::Future;
 
 pub const EXPORT_PAGE_ROWS: i64 = 500;
 pub const FIRST_PAGE: i64 = i64::MIN;
+const HIDDEN_ROOM: &str = "salon inaccessible";
 
 type MessageRow = (
     i64,
@@ -187,6 +191,21 @@ pub async fn messages_page(
     .bind(limit)
     .fetch_all(pool)
     .await?;
+    let mut seen: HashMap<i64, Vec<ChannelId>> = HashMap::new();
+    for row in &rows {
+        if let Entry::Vacant(guild) = seen.entry(row.1) {
+            let guild_id = GuildId::from_u64(row.1 as u64);
+            guild.insert(
+                roles::visible_channel_ids(pool, guild_id, user_id)
+                    .await?
+                    .unwrap_or_default(),
+            );
+        }
+    }
+    let shown = |guild: i64, channel: i64| {
+        seen.get(&guild)
+            .is_some_and(|rooms| rooms.contains(&ChannelId::from_u64(channel as u64)))
+    };
     Ok(rows
         .into_iter()
         .map(
@@ -206,7 +225,11 @@ pub async fn messages_page(
                     id: snowflake(message),
                     guild_id: GuildId::from_u64(guild as u64),
                     channel_id: ChannelId::from_u64(channel as u64),
-                    channel_name,
+                    channel_name: if shown(guild, channel) {
+                        channel_name
+                    } else {
+                        HIDDEN_ROOM.to_string()
+                    },
                     content,
                     reply_to: reply_to.map(snowflake),
                     edited: edited != 0,

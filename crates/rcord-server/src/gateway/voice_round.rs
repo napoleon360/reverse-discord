@@ -428,11 +428,39 @@ fn conclude(state: &AppState, round: Round, facts: Option<&Facts>) {
         .iter()
         .map(|(_, want)| facts.map_or(Verdict::Unreadable, |facts| decide(facts, want, now)))
         .collect();
+    if facts.is_some() {
+        follow_boards(state, &round.subjects);
+    }
     let patience = state.rights.patience();
     let conclusion = state
         .voice
         .conclude_round(round, verdicts, Instant::now(), patience);
     carry_out(state, conclusion);
+}
+
+fn follow_boards(state: &AppState, subjects: &[(Key, Want)]) {
+    let drawing: Vec<Sight> = subjects
+        .iter()
+        .filter_map(|(_, want)| match want {
+            Want::Sight(sight) if !sight.connects => Some(*sight),
+            _ => None,
+        })
+        .filter(|sight| state.whiteboards.shows(sight.channel_id, sight.user_id))
+        .collect();
+    if drawing.is_empty() {
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        for sight in drawing {
+            let Sight {
+                channel_id,
+                user_id,
+                ..
+            } = sight;
+            crate::api::whiteboard::follow_rights(&state, channel_id, user_id).await;
+        }
+    });
 }
 
 fn carry_out(state: &AppState, conclusion: Conclusion) {

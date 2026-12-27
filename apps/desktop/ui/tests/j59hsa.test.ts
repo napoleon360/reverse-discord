@@ -894,7 +894,7 @@ test("safe mode cuts a playing pack sound and a ringing pack loop at once, then 
   stopLoop("call.incoming");
 });
 
-test("safe mode is reachable by ?safemode=1, the shortcut, the guard button, Avancé and the modding screen, and stops sound packs", async () => {
+test("safe mode is asked by ?safemode=1, reached by the shortcut, the guard button, Avancé and the modding screen, and stops sound packs", async () => {
   const stored = new Map<string, string>();
   const replaced: string[] = [];
   const listeners: string[] = [];
@@ -913,9 +913,12 @@ test("safe mode is reachable by ?safemode=1, the shortcut, the guard button, Ava
   const boot = await import("../src/lib/cssBoot.ts");
   stored.set(boot.COMPILED_CSS_KEY, "body { color: red }");
   stored.set("rcord.mods.soundPacks", "1");
-  assert.equal(boot.bootCustomCss(), null, "no custom CSS is applied in safe mode");
-  assert.equal(stored.get(boot.SAFE_MODE_KEY), "1");
+  assert.equal(boot.bootCustomCss(), null, "no custom CSS is applied while the question is open");
+  assert.equal(stored.get(boot.SAFE_MODE_KEY), undefined, "a link received cuts nothing by itself");
   assert.deepEqual(replaced, ["https://rcord.test/channels/1?x=2"]);
+  assert.match(source("src/lib/cssBoot.ts"), /askSafeMode\(\(\) => window\.location\.reload\(\)\)/);
+  stored.set(boot.SAFE_MODE_KEY, "1");
+  assert.equal(boot.bootCustomCss(), null, "no custom CSS is applied in safe mode");
   assert.ok(listeners.includes("keydown"));
   assert.match(source("src/lib/cssBoot.ts"), /void import\("\.\/safeMode"\)\.then\(\(safe\) => safe\.showSafeBanner\(true\)\)/);
   const loader = source("src/lib/audio/soundLoader.ts");

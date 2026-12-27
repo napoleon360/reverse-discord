@@ -103,6 +103,7 @@ pub struct AppState {
     pub relay_connections: Arc<Semaphore>,
     pub sfu: Arc<SfuLink>,
     pub image_jobs: Arc<Semaphore>,
+    pub searches: Arc<crate::api::search::SearchGate>,
     pub uploads: Arc<crate::api::uploads::UploadLedger>,
     pub chunk_writes: Arc<crate::api::upload_sessions::ChunkGate>,
     pub max_upload_bytes: i64,
@@ -187,6 +188,7 @@ impl AppState {
             relay_connections,
             sfu,
             image_jobs: Arc::new(Semaphore::new(IMAGE_JOB_SLOTS)),
+            searches: Arc::default(),
             uploads: Arc::new(crate::api::uploads::UploadLedger::default()),
             chunk_writes: Arc::new(crate::api::upload_sessions::ChunkGate::default()),
             max_upload_bytes: rcord_proto::uploads::ceiling_bytes(

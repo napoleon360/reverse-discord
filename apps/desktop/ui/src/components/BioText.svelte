@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { inviteCover } from "../lib/inviteCover";
   import type { BioSegment } from "../lib/profileView";
+  import { streamer } from "../lib/streamerMode";
 
   type Props = { segments: readonly BioSegment[] };
 
@@ -20,7 +22,15 @@
   {:else if segment.kind === "code"}
     <code>{segment.text}</code>
   {:else if segment.kind === "link"}
-    <a href={segment.href} target="_blank" rel="noopener noreferrer">{segment.text}</a>
+    {@const cover = inviteCover(segment.href, segment.text, $streamer.hideInvites)}
+    <a
+      href={cover.href ?? segment.href}
+      data-rcord-sensitive={cover.mark}
+      target="_blank"
+      rel="noopener noreferrer"
+      onclick={cover.follow}
+      onauxclick={cover.follow}>{segment.text}</a
+    >
   {:else}
     {segment.text}
   {/if}

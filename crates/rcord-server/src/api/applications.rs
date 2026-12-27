@@ -13,7 +13,7 @@ use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use rcord_db::repos::applications::{
-    self, ApplicationRecord, CommandReplacement, InstallRecord, NewApplication,
+    self, ApplicationRecord, CommandReplacement, Creation, InstallRecord, NewApplication,
 };
 use rcord_db::repos::{guilds, moderation, sessions, users};
 use rcord_proto::application::{
@@ -180,14 +180,6 @@ pub async fn list(
     Ok(Json(listed))
 }
 
-async fn free_robot_name(state: &AppState, name: &str, owner: UserId) -> AppResult<()> {
-    super::auth::fresh_name(name)?;
-    if users::name_twin(&state.db.pool, name, users::Bearer::Robot { owner }).await? {
-        return Err(super::auth::lookalike_username());
-    }
-    Ok(())
-}
-
 pub async fn create(
     State(state): State<AppState>,
     user: AuthUser,
@@ -196,7 +188,7 @@ pub async fn create(
     throttle_changes(&state, user.id)?;
     let name =
         valid_application_name(&body.name).ok_or_else(|| AppError::BadRequest(NAME_RULE.into()))?;
-    free_robot_name(&state, &name, user.id).await?;
+    super::auth::fresh_name(&name)?;
     let description = validated_description(&body.description)?;
     let id: ApplicationId = state.next_id().await;
     let bot_user_id: UserId = state.next_id().await;
@@ -209,7 +201,7 @@ pub async fn create(
     {
         username = format!("bot~{bot_user_id}");
     }
-    let created = applications::create(
+    let creation = applications::create_unlike_others(
         &state.db.pool,
         &NewApplication {
             id,
@@ -225,11 +217,15 @@ pub async fn create(
         i64::try_from(MAX_APPLICATIONS_PER_USER).unwrap_or(i64::MAX),
     )
     .await?;
-    if !created {
-        return Err(AppError::Proto(ProtoError::new(
-            APPLICATION_LIMIT_CODE,
-            APPLICATION_LIMIT,
-        )));
+    match creation {
+        Creation::Created => {}
+        Creation::NameTaken => return Err(super::auth::lookalike_username()),
+        Creation::LimitReached => {
+            return Err(AppError::Proto(ProtoError::new(
+                APPLICATION_LIMIT_CODE,
+                APPLICATION_LIMIT,
+            )))
+        }
     }
     let record = applications::get(&state.db.pool, id)
         .await?
@@ -268,24 +264,38 @@ pub async fn update(
         ),
         None => None,
     };
-    if let Some(name) = name
+    let renamed = name
         .as_deref()
-        .filter(|name| canonical_username(name) != canonical_username(&record.name))
-    {
-        free_robot_name(&state, name, user.id).await?;
+        .filter(|name| canonical_username(name) != canonical_username(&record.name));
+    if let Some(name) = renamed {
+        super::auth::fresh_name(name)?;
     }
     let description = body
         .description
         .as_deref()
         .map(validated_description)
         .transpose()?;
-    applications::update_profile(
-        &state.db.pool,
-        record.id,
-        name.as_deref(),
-        description.as_deref(),
-    )
-    .await?;
+    let pool = &state.db.pool;
+    let kept = match renamed {
+        Some(name) => {
+            applications::rename_unlike_others(
+                pool,
+                record.id,
+                user.id,
+                name,
+                description.as_deref(),
+            )
+            .await?
+        }
+        None => {
+            applications::update_profile(pool, record.id, name.as_deref(), description.as_deref())
+                .await?;
+            true
+        }
+    };
+    if !kept {
+        return Err(super::auth::lookalike_username());
+    }
     let refreshed = applications::get(&state.db.pool, record.id)
         .await?
         .ok_or(AppError::NotFound)?;
@@ -692,6 +702,7 @@ pub async fn install_preview(
         icon_url: bot.avatar_url.clone(),
         bot,
         guilds: choices,
+        reads_messages: Some(record.intents.contains(Intents::MESSAGE_CONTENT)),
     }))
 }
 

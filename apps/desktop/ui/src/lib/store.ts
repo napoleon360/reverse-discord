@@ -713,11 +713,17 @@ function storedExpiry(): number | null {
 api.configure({
   hooks: {
     refreshed: (session) => {
-      keepSession(session);
+      const { user } = get(app);
+      const active = recall(ACTIVE_KEY);
+      if (user === null || active === null || active === user.id) {
+        keepSession(session);
+      } else {
+        scheduleRefresh(session.expires_at);
+      }
       gateway?.renew(session.token);
       app.update((state) => (state.token === null ? state : { ...state, token: session.token }));
     },
-    stored: () => ({ token: recall(TOKEN_KEY), refresh: recall(REFRESH_KEY), expires: storedExpiry() }),
+    stored: () => ({ token: recall(TOKEN_KEY), refresh: recall(REFRESH_KEY), expires: storedExpiry(), account: recall(ACTIVE_KEY) }),
     sudo: askSudo,
     secret: (dmId) => {
       const known = get(app).dms.find((dm) => dm.id === dmId);

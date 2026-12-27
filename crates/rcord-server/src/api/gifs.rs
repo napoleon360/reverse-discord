@@ -1,9 +1,10 @@
 use super::profile_media::MEDIA_POLICY;
-use super::uploads::present;
+use super::uploads::{present, url_scope};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::gifs::{media_digest, media_path, media_token, media_url};
+use crate::middleware::client_ip::ClientIp;
 use crate::state::AppState;
 use crate::storage::signed_url::UrlScope;
 use axum::body::Body;
@@ -14,7 +15,7 @@ use axum::http::header::{
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::Response;
 use axum::routing::{delete, get};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use rcord_db::repos::attachments::{self, AttachmentScope, StoredAttachment};
 use rcord_db::repos::chat::{self, FavoriteOutcome, StoredFavorite};
 use rcord_db::repos::{dms, guilds, roles};
@@ -33,6 +34,7 @@ const SEARCH_WINDOW: Duration = Duration::from_secs(60);
 const FAVORITE_LIMIT: u32 = 30;
 const FAVORITE_WINDOW: Duration = Duration::from_secs(60);
 const MEDIA_LIMIT: u32 = 240;
+const MEDIA_ADDRESS_LIMIT: u32 = 160;
 const MEDIA_WINDOW: Duration = Duration::from_secs(60);
 const MEDIA_CACHE: &str = "private, max-age=3600";
 const GIF_TYPE: &str = "image/gif";
@@ -85,7 +87,7 @@ pub(super) async fn readable_gif(
             .map(|_| UrlScope::Guild(guild_id)),
         Some(AttachmentScope::Dm(dm_id)) => dms::is_recipient(pool, dm_id, user_id)
             .await?
-            .then_some(UrlScope::Private),
+            .then_some(UrlScope::Dm(dm_id)),
         _ => None,
     };
     Ok(scope.map(|scope| (stored, scope)))
@@ -159,7 +161,14 @@ pub async fn search(
         if duplicate {
             continue;
         }
-        let scope = guild_id.map_or(UrlScope::Private, UrlScope::Guild);
+        let scope = match guild_id {
+            Some(guild_id) => UrlScope::Guild(guild_id),
+            None => url_scope(
+                attachments::scope(&state.db.pool, stored.id)
+                    .await?
+                    .as_ref(),
+            ),
+        };
         results.push(instance_result(&state, &stored, scope));
     }
     let provider = state.gifs.name().map(str::to_string);
@@ -204,12 +213,20 @@ pub async fn search(
 
 pub async fn media(
     State(state): State<AppState>,
+    client: Option<Extension<ClientIp>>,
     Path(token): Path<String>,
 ) -> AppResult<Response> {
     let url = media_url(&state.config.attachment_url_secret, &token, |url| {
         state.gifs.accepts(url)
     })
     .ok_or(AppError::NotFound)?;
+    if let Some(Extension(ClientIp(Some(address)))) = client {
+        state.throttle(
+            &format!("gif-media:{address}"),
+            MEDIA_ADDRESS_LIMIT,
+            MEDIA_WINDOW,
+        )?;
+    }
     state.throttle("gif-media", MEDIA_LIMIT, MEDIA_WINDOW)?;
     let (bytes, content_type) = state
         .gifs

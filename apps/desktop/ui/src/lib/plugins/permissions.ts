@@ -147,6 +147,12 @@ function nameKeys(name: string): string[] {
   return [name, head, ...drawnOrders(name)].flatMap((shape) => [skeleton(shape.toLocaleLowerCase("fr")), skeleton(shape)]);
 }
 
+const USUAL = /^[ -~\u00a0\u00ab\u00bb\u00c0-\u00cf\u00d1-\u00d6\u00d9-\u00dc\u00df-\u00ef\u00f1-\u00f6\u00f9-\u00fc\u00ff\u0152\u0153\u0178\u2013\u2014\u2019\u2026\u{1f300}-\u{1faff}]*$/u;
+
+export function unusualName(mod: { name: string }): boolean {
+  return !USUAL.test(mod.name.normalize("NFC"));
+}
+
 export function homonymOf(installed: readonly { id: string; name: string }[], id: string, name: string): string | null {
   const keys = nameKeys(name);
   return installed.find((plugin) => plugin.id !== id && nameKeys(plugin.name).some((key) => keys.includes(key)))?.id ?? null;

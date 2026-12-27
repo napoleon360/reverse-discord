@@ -5,8 +5,10 @@
   import { topicSegments } from "../lib/channelTexts";
   import { channelGlyph } from "../lib/channelView";
   import { uiIntent } from "../lib/contextMenu";
+  import { inviteCover } from "../lib/inviteCover";
   import { MANAGE_CHANNELS, grants } from "../lib/permissions";
   import { app, guildPermissions } from "../lib/store";
+  import { streamer } from "../lib/streamerMode";
   import Icon from "./Icon.svelte";
 
   type Props = { channelId: Id; onclose: () => void };
@@ -65,8 +67,15 @@
       <p class="topic" data-testid="channel-topic-text">
         {#each segments as segment, index (index)}
           {#if segment.href !== null}
-            <a href={segment.href} target="_blank" rel="noopener noreferrer nofollow" data-testid="channel-topic-link"
-              >{segment.text}</a
+            {@const cover = inviteCover(segment.href, segment.text, $streamer.hideInvites)}
+            <a
+              href={cover.href ?? segment.href}
+              data-rcord-sensitive={cover.mark}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              data-testid="channel-topic-link"
+              onclick={cover.follow}
+              onauxclick={cover.follow}>{segment.text}</a
             >
           {:else}
             {segment.text}

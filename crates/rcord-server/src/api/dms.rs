@@ -69,6 +69,7 @@ use rcord_proto::summaries::{
 use rcord_proto::super_reactions::ReactionQuery;
 use rcord_proto::{ProtoError, Snowflake};
 use sqlx::SqlitePool;
+use std::collections::HashMap;
 use std::time::Duration;
 
 const GROUP_MAX_RECIPIENTS: usize = GROUP_DM_MAX_MEMBERS - 1;
@@ -246,10 +247,19 @@ async fn hydrate_links(
     rcord_db::repos::chat::attach_dm(pool, listed).await?;
     rcord_db::repos::dm_apps::attach(pool, listed).await?;
     let ids: Vec<MessageId> = listed.iter().map(|message| message.id).collect();
+    let places: HashMap<MessageId, ChannelId> = listed
+        .iter()
+        .map(|message| (message.id, message.dm_id))
+        .collect();
     let mut files = present_grouped(
         state,
         attachments::for_dm_messages(pool, &ids).await?,
-        |_| UrlScope::Private,
+        |id| {
+            places
+                .get(&id)
+                .copied()
+                .map_or(UrlScope::Private, UrlScope::Dm)
+        },
     );
     for message in listed.iter_mut() {
         message.attachments = files.remove(&message.id).unwrap_or_default();
@@ -567,7 +577,7 @@ async fn send_sealed(
     store_message(state, &draft, None).await?;
     if !attachment_ids.is_empty() {
         let stored = attachments::for_dm_messages(&state.db.pool, &[message.id]).await?;
-        message.attachments = present_grouped(state, stored, |_| UrlScope::Private)
+        message.attachments = present_grouped(state, stored, |_| UrlScope::Dm(channel.id))
             .remove(&message.id)
             .unwrap_or_default();
     }
@@ -939,6 +949,7 @@ async fn depart(
     let Some(departure) = left else {
         return Ok(None);
     };
+    state.access.revoke_dm(channel.id);
     finish_departure(state, channel, target_id, &departure).await?;
     Ok(Some(departure))
 }
@@ -1265,19 +1276,19 @@ pub async fn search(
     if matches!(terms, Some(None)) {
         return Ok(Json(empty));
     }
-    let page = search::filtered_dm_messages(
-        &state.db.pool,
-        terms.flatten().as_deref(),
-        user.id,
-        &scope,
-        &narrowing,
-        Paging {
-            sort: query.sort,
-            limit: i64::from(limit),
-            offset: i64::from(query.offset),
-        },
-    )
-    .await?;
+    let paging = Paging {
+        sort: query.sort,
+        limit: i64::from(limit),
+        offset: i64::from(query.offset),
+    };
+    let terms = terms.flatten();
+    let pool = state.db.pool.clone();
+    let reader = user.id;
+    let reading = async move {
+        search::filtered_dm_messages(&pool, terms.as_deref(), reader, &scope, &narrowing, paging)
+            .await
+    };
+    let page = state.searches.run(reader, reading).await?;
     let (mut messages, scores): (Vec<DmMessage>, Vec<f64>) = page.hits.into_iter().unzip();
     hydrate(&state, &mut messages, user.id).await?;
     let hits = messages
@@ -1510,7 +1521,7 @@ pub(super) async fn deliver_with(
         message.forwarded = Some(Box::new(forwarded.clone()));
     }
     let stored = attachments::for_dm_messages(&state.db.pool, &[message.id]).await?;
-    message.attachments = present_grouped(&state, stored, |_| UrlScope::Private)
+    message.attachments = present_grouped(&state, stored, |_| UrlScope::Dm(channel.id))
         .remove(&message.id)
         .unwrap_or_default();
     let missing = embeds::attach(&state, std::slice::from_mut(&mut message)).await?;
@@ -1704,7 +1715,7 @@ pub async fn files(
     Ok(Json(
         stored
             .iter()
-            .map(|entry| present(&state, UrlScope::Private, entry))
+            .map(|entry| present(&state, UrlScope::Dm(channel.id), entry))
             .collect(),
     ))
 }

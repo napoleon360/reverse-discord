@@ -1,7 +1,8 @@
 # Journal des versions de rcord-bot (TypeScript)
 
-## Non publié (jalons J51a-1, J51a-ui, J51d-2, J56, J61a, J61b, J63a, J62b et R2)
+## Non publié (jalons J51a-1, J51a-ui, J51d-2, J56, J61a, J61b, J63a, J62b, R2 et S5)
 
+- Audio (S5), **à lire avant de mettre à jour** : ffmpeg n’ouvre plus que des fichiers locaux, ou que `http` et `https` quand la source est une adresse web. Un robot qui joue autre chose (`rtsp`, `rtmp`, `concat`…) donne sa propre liste par l’option `protocols` de `ffmpegOpus`.
 - Rappels et vocal (R2) : `ErrorCodes.REMINDER_NOTE_ON_A_SECRET` (`40164`) : une note de rappel est refusée sur un message d’une conversation secrète. `ErrorCodes.VOICE_MEMBER_AWAY` (`40165`) : déplacer en vocal un membre dont la connexion est coupée est refusé (400) ; il garde sa place et peut être déplacé à son retour, ou déconnecté tout de suite. `ErrorCodes.VOICE_ENTRY_ENDED` (`40166`) : une entrée en vocal a pris fin avant d’être confirmée, par une coupure, un départ ou une exclusion (400) ; redemandez le salon.
 - Appels chiffrés (J62b) : `Channel.voice_encrypted`, `VoiceState.encrypted` et `VoiceServerUpdate.encrypted` (absents à faux). Dans un salon réglé sur « Chiffré (expérimental) », un robot garde sa place mais n’entend rien et n’est pas entendu : un robot vocal qui lit `encrypted: true` devrait le dire dans le salon texte plutôt que de jouer dans le vide. Un robot resté seul prend l’état de l’appel suivant sans nouveau `VOICE_SERVER_UPDATE` : l’`encrypted` des personnes qui entrent fait foi. `ErrorCodes.VOICE_ENCRYPTION_REQUIRED` (`40162`) et `ErrorCodes.VOICE_ENCRYPTED_FULL` (`40163`) concernent les clients humains.
 - Demandes de messages (J63a) : `ErrorCodes.MESSAGE_REQUEST_LIMIT` (`40160`) : le message privé d’un robot peut arriver dans les demandes de la personne, trois messages au plus avant qu’elle réponde ou accepte. `ErrorCodes.MESSAGE_REQUEST_WAITING` (`40161`) concerne la personne qui reçoit la demande.

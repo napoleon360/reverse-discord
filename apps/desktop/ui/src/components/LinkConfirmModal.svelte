@@ -4,6 +4,8 @@
   import { escapeLayer } from "../lib/escapeStack";
   import { linkHost, maskedLinkMismatch } from "../lib/chatV2";
   import { TRUSTED_HOSTS_KEY } from "../lib/chatOverlay";
+  import { leadsToInvite } from "../lib/inviteCover";
+  import { streamer } from "../lib/streamerMode";
   import Icon from "./Icon.svelte";
 
   type Props = { url: string; label: string; onclose: () => void };
@@ -13,6 +15,7 @@
   const label = untrack(() => props.label);
   const host = linkHost(url);
   const mismatch = maskedLinkMismatch(label, url);
+  const hidden = $derived($streamer.hideInvites && (leadsToInvite(url) || leadsToInvite(label)));
 
   let trust = $state(false);
 
@@ -34,6 +37,11 @@
   function proceed(): void {
     remember();
     props.onclose();
+  }
+
+  function leave(): void {
+    window.open(url, "_blank", "noopener,noreferrer");
+    proceed();
   }
 
   function close(): void {
@@ -64,10 +72,10 @@
     </header>
     <div class="ui-dialog-body">
       <p class="target">Domaine réel : <strong data-testid="link-confirm-host">{host}</strong></p>
-      <p class="address" data-testid="link-confirm-url">{url}</p>
+      <p class="address" data-testid="link-confirm-url">{hidden ? "Invitation masquée pendant le mode streamer." : url}</p>
       {#if mismatch}
         <p class="ui-alert danger" role="alert" data-testid="link-confirm-mismatch">
-          Attention : le texte affiche « {label} » mais le lien mène vers {host}.
+          Attention : le texte affiche {hidden ? "une autre adresse" : `« ${label} »`} mais le lien mène vers {host}.
         </p>
       {/if}
       <label class="trust">
@@ -77,16 +85,20 @@
     </div>
     <footer class="ui-dialog-foot">
       <button type="button" class="button-quiet" onclick={() => props.onclose()}>Annuler</button>
-      <a
-        class="button-primary go"
-        href={url}
-        target="_blank"
-        rel="noopener noreferrer nofollow"
-        data-testid="link-confirm-go"
-        onclick={proceed}
-      >
-        Continuer vers le site
-      </a>
+      {#if hidden}
+        <button type="button" class="button-primary" data-testid="link-confirm-go" onclick={leave}>Continuer vers le site</button>
+      {:else}
+        <a
+          class="button-primary go"
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer nofollow"
+          data-testid="link-confirm-go"
+          onclick={proceed}
+        >
+          Continuer vers le site
+        </a>
+      {/if}
     </footer>
   </div>
 </div>

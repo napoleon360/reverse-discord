@@ -44,6 +44,7 @@ pub const FIR_AFTER: u8 = 3;
 pub const KEYFRAME_BURST: u32 = 8;
 pub const KEYFRAME_REFILL: Duration = Duration::from_secs(5);
 pub const CODEC_UPGRADE_SPACING: Duration = Duration::from_secs(30);
+const CODEC_SPACING_DOUBLINGS_MAX: u32 = 4;
 
 const OPUS_CLOCK_RATE: u32 = 48_000;
 const OPUS_FRAME_TICKS: u64 = 960;
@@ -251,6 +252,7 @@ struct Publication {
     codec: Option<VideoCodec>,
     agreed: Option<VideoCodec>,
     upgraded_at: Option<Instant>,
+    upgrades_undone: u32,
 }
 
 impl Publication {
@@ -264,6 +266,7 @@ impl Publication {
             codec: None,
             agreed: None,
             upgraded_at: None,
+            upgrades_undone: 0,
         }
     }
 
@@ -276,6 +279,11 @@ impl Publication {
             }
         }
         rates
+    }
+
+    fn spacing(&self) -> Duration {
+        let doublings = self.upgrades_undone.saturating_sub(1);
+        CODEC_UPGRADE_SPACING * (1 << doublings.min(CODEC_SPACING_DOUBLINGS_MAX))
     }
 
     fn plan(&self) -> LayerPlan {
@@ -1822,6 +1830,7 @@ impl Engine {
                 }
                 let viewers = self.participants.values().filter(|viewer| {
                     viewer.channel_id == channel_id
+                        && viewer.connected
                         && viewer
                             .outbound
                             .iter()
@@ -1833,7 +1842,7 @@ impl Engine {
                     .is_some_and(|current| preference_rank(codec) < preference_rank(current));
                 let spaced = publication
                     .upgraded_at
-                    .is_none_or(|at| now.saturating_duration_since(at) >= CODEC_UPGRADE_SPACING);
+                    .is_none_or(|at| now.saturating_duration_since(at) >= publication.spacing());
                 if publication.agreed != Some(codec) && (!upgrade || spaced) {
                     decisions.push((*slot, index, codec));
                 }
@@ -1852,6 +1861,8 @@ impl Engine {
                 .is_some_and(|current| preference_rank(codec) < preference_rank(current))
             {
                 publication.upgraded_at = Some(now);
+            } else if publication.upgraded_at.is_some() {
+                publication.upgrades_undone = publication.upgrades_undone.saturating_add(1);
             }
             publication.agreed = Some(codec);
             let source = publication.source;
@@ -2105,6 +2116,8 @@ impl Engine {
                 participant.connected = true;
                 participant.disconnected_at = None;
                 info!(user = %participant.user_id, "voice participant connected over DTLS-SRTP");
+                let channel_id = participant.channel_id;
+                self.agree_codecs(channel_id, now);
             }
             Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
                 participant.disconnected_at.get_or_insert(now);
@@ -4515,6 +4528,87 @@ mod tests {
                 limits: SfuLimits::default(),
             }
         );
+    }
+
+    #[test]
+    fn an_offer_that_never_connects_weighs_on_no_codec_and_a_toggling_viewer_less_and_less() {
+        let mut harness = Harness::new(SECRET, Instant::now(), WALL_MS);
+        harness
+            .join_with(user(1), LOBBY, Some(all_codecs()))
+            .expect("alice joins");
+        let narrow = SfuCodecs {
+            send: vec![VideoCodec::Vp8],
+            receive: vec![VideoCodec::Vp8],
+        };
+        harness
+            .join_with(user(2), LOBBY, Some(narrow.clone()))
+            .expect("bob joins");
+        for index in 0..harness.len() {
+            harness.renegotiate(index).expect("subscribes to everyone");
+        }
+        assert!(harness.connect(Duration::from_secs(10)));
+        harness.set_flags(0, SHARING);
+        harness
+            .publish(0, VideoSource::Screen, &SIMULCAST)
+            .expect("alice publishes");
+        let codecs = |harness: &mut Harness| -> Vec<VideoCodec> {
+            harness.execute(SfuCommand::Codecs);
+            let agreed = harness
+                .engine
+                .participants
+                .values()
+                .flat_map(|publisher| &publisher.publications)
+                .filter(|publication| publication.track.is_video())
+                .filter_map(|publication| publication.agreed);
+            agreed.collect()
+        };
+        assert_eq!(codecs(&mut harness), [VideoCodec::Av1]);
+        let nowhere = SocketAddr::from(([10, 0, 9, 3], 40_000));
+        let mut silent = SfuClient::with_codecs(user(3), nowhere, harness.now(), narrow.clone());
+        silent.watch(user(1), VideoSource::Screen, StreamQuality::High);
+        let (sdp, subscriptions) = silent.offer(&[user(1)]).expect("an offer");
+        let token = harness.token(user(3), LOBBY, 10_003);
+        let reply = harness.execute(SfuCommand::Offer {
+            user_id: user(3),
+            channel_id: LOBBY,
+            token: Some(token),
+            session: None,
+            sdp,
+            subscriptions,
+            publications: Vec::new(),
+            mute: false,
+            deaf: false,
+            stream: false,
+            video: false,
+            whisper_targets: Vec::new(),
+            silenced: false,
+            codecs: Some(narrow),
+            encrypted: false,
+        });
+        assert!(matches!(reply, SfuReply::Answer { .. }), "{reply:?}");
+        assert_eq!(harness.engine.participants.len(), 3);
+        assert_eq!(
+            codecs(&mut harness),
+            [VideoCodec::Av1],
+            "carol offers and never answers"
+        );
+
+        let mut raised: Vec<u64> = Vec::new();
+        let mut current = VideoCodec::Av1;
+        for second in 0..600u64 {
+            if current == VideoCodec::Av1 {
+                harness.watch(1, user(1), VideoSource::Screen, StreamQuality::Auto);
+                assert_eq!(codecs(&mut harness), [VideoCodec::Vp8], "served at once");
+                harness.unwatch(1, user(1), VideoSource::Screen);
+            }
+            current = codecs(&mut harness)[0];
+            if current == VideoCodec::Av1 {
+                raised.push(second);
+            }
+            harness.advance(Duration::from_secs(1));
+        }
+        let gaps: Vec<u64> = raised.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        assert_eq!(gaps, [30, 60, 120, 240], "{raised:?}");
     }
 
     #[test]

@@ -40,7 +40,8 @@ const USER_LIMIT: u32 = 30;
 const USER_WINDOW: Duration = Duration::from_secs(60);
 const HOST_LIMIT: u32 = 20;
 const HOST_WINDOW: Duration = Duration::from_secs(60);
-const THUMB_CONTEXT: &[u8] = b"rcord.embed.thumb.v1";
+const THUMB_CONTEXT: &[u8] = b"rcord.embed.thumb.v2";
+pub const THUMB_WEEK_SECS: u64 = 7 * 86_400;
 const SIGNATURE_BYTES: usize = 16;
 const SCHEME: &str = "https://";
 const URL_STOPS: [char; 6] = ['<', '>', '"', '\'', '`', '|'];
@@ -257,16 +258,27 @@ pub fn links_in(content: &str, own_host: &str) -> Vec<LinkRef> {
     links
 }
 
-pub fn thumb_signature(secret: &str, name: &str) -> String {
-    let mac = hmac_sha256(secret.as_bytes(), &[THUMB_CONTEXT, &[0], name.as_bytes()]);
+pub fn thumb_signature(secret: &str, name: &str, week: u64) -> String {
+    let mac = hmac_sha256(
+        secret.as_bytes(),
+        &[THUMB_CONTEXT, &[0], &week.to_be_bytes(), name.as_bytes()],
+    );
     hex::encode(&mac[..SIGNATURE_BYTES])
 }
 
-pub fn thumb_path(secret: &str, name: &str) -> String {
+pub fn thumb_path(secret: &str, name: &str, now_secs: u64) -> String {
     format!(
         "{EMBED_THUMB_ROUTE}{name}?sig={}",
-        thumb_signature(secret, name)
+        thumb_signature(secret, name, now_secs / THUMB_WEEK_SECS)
     )
+}
+
+fn thumb_signed(secret: &str, name: &str, signature: &str, now_secs: u64) -> bool {
+    let week = now_secs / THUMB_WEEK_SECS;
+    [week, week.saturating_sub(1)].into_iter().any(|week| {
+        let expected = thumb_signature(secret, name, week);
+        constant_time_eq(expected.as_bytes(), signature.as_bytes())
+    })
 }
 
 fn now_secs() -> i64 {
@@ -285,7 +297,11 @@ fn embed_of(state: &AppState, link: &LinkRef, preview: &StoredPreview) -> Embed 
         theme_color: preview.theme_color.clone(),
         video_id: preview.video_id.clone(),
         thumbnail: preview.thumb.as_ref().map(|thumb| EmbedThumbnail {
-            url: thumb_path(&state.config.attachment_url_secret, &thumb.name),
+            url: thumb_path(
+                &state.config.attachment_url_secret,
+                &thumb.name,
+                AppState::now_secs(),
+            ),
             width: thumb.width,
             height: thumb.height,
         }),
@@ -526,8 +542,8 @@ pub async fn serve_thumb(
     if !is_thumb_name(&name) {
         return Err(AppError::NotFound);
     }
-    let expected = thumb_signature(&state.config.attachment_url_secret, &name);
-    if !constant_time_eq(expected.as_bytes(), query.sig.as_bytes()) {
+    let secret = &state.config.attachment_url_secret;
+    if !thumb_signed(secret, &name, &query.sig, AppState::now_secs()) {
         return Err(AppError::NotFound);
     }
     let path = embed_thumb_dir(&state.config).join(&name);
@@ -662,27 +678,52 @@ mod tests {
     #[test]
     fn thumbnail_links_are_signed_with_the_instance_secret() {
         let name = "0123456789abcdef0123456789abcdef_jpg";
-        let signature = thumb_signature("first secret of the instance", name);
+        let now = 10 * THUMB_WEEK_SECS + 5;
+        let signature = thumb_signature("first secret of the instance", name, 10);
         assert_eq!(signature.len(), 32);
         assert_eq!(
             signature,
-            thumb_signature("first secret of the instance", name)
+            thumb_signature("first secret of the instance", name, 10)
         );
         assert_ne!(
             signature,
-            thumb_signature("another secret of the instance", name)
+            thumb_signature("another secret of the instance", name, 10)
+        );
+        assert_ne!(
+            signature,
+            thumb_signature("first secret of the instance", name, 11)
         );
         assert_ne!(
             signature,
             thumb_signature(
                 "first secret of the instance",
-                "0123456789abcdef0123456789abcdef"
+                "0123456789abcdef0123456789abcdef",
+                10
             )
         );
-        assert_eq!(
-            thumb_path("first secret of the instance", name),
-            format!("/api/v1/embeds/thumb/{name}?sig={signature}")
-        );
+        for instant in [now, now + 86_400] {
+            assert_eq!(
+                thumb_path("first secret of the instance", name, instant),
+                format!("/api/v1/embeds/thumb/{name}?sig={signature}"),
+                "a browser keeps the picture for days"
+            );
+        }
+        for (later, open) in [
+            (0, true),
+            (THUMB_WEEK_SECS, true),
+            (2 * THUMB_WEEK_SECS, false),
+        ] {
+            assert_eq!(
+                thumb_signed(
+                    "first secret of the instance",
+                    name,
+                    &signature,
+                    now + later
+                ),
+                open,
+                "{later}"
+            );
+        }
     }
 
     #[test]

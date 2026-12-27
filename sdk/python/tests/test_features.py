@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import shutil
 import time
@@ -408,6 +409,13 @@ class FfmpegTest(unittest.IsolatedAsyncioTestCase):
         from_file = [packet async for packet in ffmpeg_opus(MELODY)]
         self.assertGreaterEqual(len(from_file), 100)
         self.assertTrue(all(is_bot_opus_packet(packet) for packet in from_file))
+
+    async def test_ffmpeg_opens_nothing_outside_the_allowed_protocols(self) -> None:
+        for source, protocols in ((MELODY, ["https"]), (f"subfile,,start,0,end,0,,:{MELODY}", None)):
+            packets: list[bytes] = []
+            with contextlib.suppress(VoiceError):
+                packets = [packet async for packet in ffmpeg_opus(source, protocols=protocols)]
+            self.assertEqual(packets, [], str(source))
 
 
 class FakeSession:

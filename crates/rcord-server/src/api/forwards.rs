@@ -1,19 +1,22 @@
 use super::dms::{actionable_message, recipient_channel, writable_channel};
-use super::messages::{channel_message, hydrate, post};
+use super::messages::{channel_message, hydrate, post, validated_attachments};
 use super::roles::channel_access;
+use super::uploads::io_failure;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
+use crate::storage::local_fs;
 use axum::extract::{Path, State};
 use axum::routing::{get, post as route_post};
 use axum::{Json, Router};
+use rcord_db::repos::attachments::{self, StoredAttachment};
 use rcord_db::repos::{channels, dms, guilds, roles, users};
 use rcord_proto::chat::{
     readable_snapshot, ForwardRequest, ForwardResult, ForwardSourceKind, ForwardTarget,
     ForwardedMessage, FORWARD_FILES_MAX, FORWARD_SEALED, FORWARD_SEALED_CODE, FORWARD_TARGETS_MAX,
 };
 use rcord_proto::forum::FORUM_DIRECT_MESSAGE;
-use rcord_proto::ids::{GuildId, UserId};
+use rcord_proto::ids::{AttachmentId, GuildId, UserId};
 use rcord_proto::rest::{ChannelType, CreateMessageRequest, Message, User};
 use rcord_proto::social::{CreateDmMessageRequest, DmMessage};
 use rcord_proto::{Permissions, ProtoError};
@@ -109,12 +112,70 @@ async fn dm_snapshot(state: &AppState, message: &DmMessage) -> AppResult<Forward
     })
 }
 
+fn foreign_file() -> AppError {
+    AppError::BadRequest("a forward copies only the files of its source".into())
+}
+
+fn same_file(source: &StoredAttachment, copy: &StoredAttachment) -> bool {
+    let picture = source
+        .content_type
+        .as_deref()
+        .is_some_and(|kind| kind.starts_with("image/"));
+    source.filename == copy.filename
+        && !source.encrypted
+        && (picture || source.size_bytes == copy.size_bytes)
+        && (source.thumb_path.is_none() || copy.thumb_path.is_some())
+}
+
+fn source_of(copy: &StoredAttachment, sources: &[StoredAttachment]) -> Option<usize> {
+    let shape = |file: &StoredAttachment| (file.width, file.height, file.size_bytes);
+    sources
+        .iter()
+        .position(|source| same_file(source, copy) && shape(source) == shape(copy))
+        .or_else(|| sources.iter().position(|source| same_file(source, copy)))
+}
+
+async fn take_from_source(
+    state: &AppState,
+    user_id: UserId,
+    copies: &[AttachmentId],
+    mut sources: Vec<StoredAttachment>,
+) -> AppResult<()> {
+    let pool = &state.db.pool;
+    let directory = &state.config.attachment_dir;
+    for id in copies {
+        let copy = attachments::get(pool, *id)
+            .await?
+            .filter(|copy| copy.uploader_id == Some(user_id) && copy.owner_message().is_none())
+            .ok_or_else(foreign_file)?;
+        let place = source_of(&copy, &sources).ok_or_else(foreign_file)?;
+        let source = sources.remove(place);
+        if !attachments::copy_onto_pending(pool, source.id, copy.id, user_id).await? {
+            return Err(foreign_file());
+        }
+        if source.thumb_path.is_none() {
+            let unused: Vec<String> = copy.thumb_path.iter().cloned().collect();
+            local_fs::remove_all(directory, &unused).await;
+        }
+        let thumbs = source.thumb_path.iter().zip(&copy.thumb_path);
+        let files = std::iter::once((&source.stored_name, &copy.stored_name)).chain(thumbs);
+        for (from, to) in files {
+            local_fs::share(directory, from, to)
+                .await
+                .map_err(io_failure)?;
+        }
+    }
+    Ok(())
+}
+
 async fn deliver(
     state: &AppState,
     user: AuthUser,
-    body: ForwardRequest,
+    mut body: ForwardRequest,
     snapshot: ForwardedMessage,
+    sources: Vec<StoredAttachment>,
 ) -> AppResult<Json<ForwardResult>> {
+    body.attachment_ids = validated_attachments(&body.attachment_ids)?;
     if body.attachment_ids.len() > snapshot.attachment_count as usize {
         return Err(AppError::BadRequest(
             "a forward copies at most the files of its source".into(),
@@ -125,10 +186,10 @@ async fn deliver(
             "a forward copies at most {FORWARD_FILES_MAX} files"
         )));
     }
+    take_from_source(state, user.id, &body.attachment_ids, sources).await?;
     if snapshot.spoiler {
         for id in &body.attachment_ids {
-            rcord_db::repos::attachments::set_pending_spoiler(&state.db.pool, *id, user.id, true)
-                .await?;
+            attachments::set_pending_spoiler(&state.db.pool, *id, user.id, true).await?;
         }
     }
     match (body.channel_id, body.dm_id) {
@@ -199,7 +260,9 @@ pub async fn from_channel(
     let mut listed = vec![source];
     hydrate(&state, &mut listed, user.id).await?;
     let snapshot = channel_snapshot(&state, access.channel.guild_id, &listed[0]).await?;
-    deliver(&state, user, body, snapshot).await
+    let mut files = attachments::for_messages(&state.db.pool, &[listed[0].id]).await?;
+    let files = files.remove(&listed[0].id).unwrap_or_default();
+    deliver(&state, user, body, snapshot, files).await
 }
 
 pub async fn from_dm(
@@ -223,7 +286,9 @@ pub async fn from_dm(
     let mut listed = vec![source];
     super::dms::hydrate(&state, &mut listed, user.id).await?;
     let snapshot = dm_snapshot(&state, &listed[0]).await?;
-    deliver(&state, user, body, snapshot).await
+    let mut files = attachments::for_dm_messages(&state.db.pool, &[listed[0].id]).await?;
+    let files = files.remove(&listed[0].id).unwrap_or_default();
+    deliver(&state, user, body, snapshot, files).await
 }
 
 fn dm_label(channel: &rcord_proto::social::DmChannel, viewer: UserId) -> String {

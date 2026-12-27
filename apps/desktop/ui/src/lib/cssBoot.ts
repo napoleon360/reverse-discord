@@ -23,23 +23,22 @@ function onKey(event: KeyboardEvent): void {
   }
 }
 
-function safeModeFromUrl(): void {
+function askedByUrl(): boolean {
   const url = new URL(window.location.href);
   if (url.searchParams.get(SAFE_MODE_PARAM) !== "1") {
-    return;
-  }
-  try {
-    localStorage.setItem(SAFE_MODE_KEY, "1");
-  } catch {
-    return;
+    return false;
   }
   url.searchParams.delete(SAFE_MODE_PARAM);
   history.replaceState(history.state, "", url.toString());
+  return read(SAFE_MODE_KEY) !== "1";
 }
 
 export function bootCustomCss(): Promise<void> | null {
   window.addEventListener("keydown", onKey, true);
-  safeModeFromUrl();
+  if (askedByUrl()) {
+    void import("./mods/safeQuestion").then((question) => question.askSafeMode(() => window.location.reload())).catch(() => undefined);
+    return null;
+  }
   if (read(SAFE_MODE_KEY) === "1") {
     void import("./safeMode").then((safe) => safe.showSafeBanner(true)).catch(() => undefined);
     return null;

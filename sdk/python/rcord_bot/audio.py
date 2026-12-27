@@ -4,7 +4,7 @@ import asyncio
 import math
 import os
 import struct
-from collections.abc import AsyncIterable, AsyncIterator, Iterable, Iterator
+from collections.abc import AsyncIterable, AsyncIterator, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,6 +19,8 @@ LAST_PAGE = 0x04
 SAMPLES_PER_FRAME = 960
 SAMPLE_RATE = 48_000
 READ_CHUNK = 64 * 1024
+WEB_PROTOCOLS = ("http", "https", "tcp", "tls", "crypto", "httpproxy", "data")
+FILE_PROTOCOLS = ("file", "pipe", "crypto", "data")
 
 
 def _crc_table() -> list[int]:
@@ -265,6 +267,10 @@ def sine_wave(
         yield struct.pack(f"<{len(samples)}h", *samples)
 
 
+def _ffmpeg_protocols(target: str) -> tuple[str, ...]:
+    return WEB_PROTOCOLS if target.lower().startswith(("http://", "https://")) else FILE_PROTOCOLS
+
+
 async def ffmpeg_opus(
     source: str | os.PathLike[str] | Iterable[bytes] | AsyncIterable[bytes],
     *,
@@ -273,12 +279,15 @@ async def ffmpeg_opus(
     channels: int = 2,
     pcm_sample_rate: int = SAMPLE_RATE,
     pcm_channels: int = 2,
+    protocols: Sequence[str] | None = None,
 ) -> AsyncIterator[bytes]:
     piped = not isinstance(source, (str, os.PathLike))
     if piped:
         inputs = ["-f", "s16le", "-ar", str(pcm_sample_rate), "-ac", str(pcm_channels), "-i", "pipe:0"]
     else:
-        inputs = ["-i", os.fspath(source)]
+        target = os.fspath(source)
+        allowed = _ffmpeg_protocols(target) if protocols is None else protocols
+        inputs = ["-protocol_whitelist", ",".join(allowed), "-i", target]
     args = [
         "-hide_banner",
         "-loglevel",

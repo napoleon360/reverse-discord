@@ -657,6 +657,7 @@ Les actions ci-dessous ont en plus un compteur par fenêtre fixe, en mémoire :
 | épingles, salons et messages privés | 30 par minute | utilisateur |
 | rôles, réglages de salon, création, modification, réordonnancement et suppression de salons | 60 par minute, compteur commun | utilisateur |
 | `GET /guilds/{id}/search` et `GET /dms/search` (J13) | 30 par 10 secondes, compteur commun | utilisateur |
+| les mêmes recherches (S5) | trois à la fois, une seule par personne ; la suivante attend 5 secondes au plus, puis 503 | instance |
 | votes de sondage, salons et messages privés (J13) | 20 par 10 secondes | utilisateur |
 | création et retrait de signets (J13) | 30 par minute, compteur commun | utilisateur |
 | actions de modération (expulsion, bannissement, levée, exclusion, suppression en masse, statut d’un signalement) | 30 par minute, compteur commun | modérateur |
@@ -1015,7 +1016,7 @@ Migration `0027_j28_notes_spoilers_event_reminders.sql` : colonne `spoiler` (0 o
 ### Installation `/bot-invite`
 
 - Lien : `/bot-invite/<application_id>?permissions=<masque>`, page de l’interface (servie comme toute page inconnue par `RCORD_UI_DIR`, ou par `try_files` de Caddy).
-- `GET /applications/{id}/install` (toute personne connectée) : `{ id, name, description, icon_url, bot, guilds }`, `guilds` listant les serveurs où l’appelant a `MANAGE_GUILD` (`id`, `name`, `icon_url`, `installed`).
+- `GET /applications/{id}/install` (toute personne connectée) : `{ id, name, description, icon_url, bot, guilds, reads_messages }`, `reads_messages` (S5) disant si le robot a l’intent `MESSAGE_CONTENT` à cet instant, `guilds` listant les serveurs où l’appelant a `MANAGE_GUILD` (`id`, `name`, `icon_url`, `installed`).
 - `POST /applications/{id}/install` `{ guild_id, permissions }` : exige `MANAGE_GUILD` (403), refuse un robot banni (403) ; borne `permissions` aux droits de l’installateur (tous pour le propriétaire ou un administrateur), crée un rôle au nom de l’application en position 1 (sous l’installateur, 403 sinon), l’attribue au robot, l’ajoute au serveur (`GUILD_CREATE` au robot, `GUILD_ROLE_CREATE`, `GUILD_MEMBER_ADD`, `GUILD_MEMBER_UPDATE`) et journalise `bot_add`. Réponse `ApplicationInstall` : `guild_id`, `application_id`, `role_id`, `permissions`, `installed`, `bot`, `name`, `icon_url`. Une réinstallation est idempotente (même rôle). 10 installations par minute et par personne.
 - `GET /guilds/{id}/applications` (`MANAGE_GUILD`) : les robots du serveur, même forme. Le départ, l’expulsion ou le bannissement d’un robot supprime son rôle dédié.
 

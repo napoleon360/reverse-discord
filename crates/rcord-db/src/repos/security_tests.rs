@@ -644,6 +644,19 @@ async fn exports_gather_what_the_user_wrote_and_nothing_secret() {
         [8]
     );
 
+    for hidden in [
+        "UPDATE roles SET permissions = 0 WHERE guild_id = 100",
+        "DELETE FROM guild_members WHERE guild_id = 100 AND user_id = 2",
+    ] {
+        sqlx::raw_sql(hidden).execute(&pool).await.expect(hidden);
+        let page = export::messages_page(&pool, BOB, export::FIRST_PAGE, 10)
+            .await
+            .expect("a page");
+        let rooms: Vec<&str> = page.iter().map(|m| m.channel_name.as_str()).collect();
+        assert_eq!(rooms, ["salon inaccessible"; 2], "{hidden}");
+        assert_eq!(page[0].content, "premier");
+    }
+
     let json = serde_json::to_string(&exported).expect("json");
     for secret in [
         "hash-b",

@@ -488,9 +488,30 @@ fn words(content: &str) -> Vec<String> {
         .collect()
 }
 
+const fn draws_no_letter(c: char) -> bool {
+    matches!(
+        c,
+        '\u{C}'
+            | '\r'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{0605}'
+            | '\u{06E5}'
+            | '\u{06E6}'
+            | '\u{070F}'
+            | '\u{1843}'
+            | '\u{23E1}'
+            | '\u{2E0F}'..='\u{2E11}'
+            | '\u{A8FA}'
+            | '\u{F301}'
+            | '\u{FBB2}'..='\u{FBC1}'
+            | '\u{FC5E}'..='\u{FC63}'
+    )
+}
+
 pub fn keyword_hit(keywords: &[String], content: &str) -> Option<String> {
     keyword_in(keywords, content).or_else(|| {
-        let drawn = content.replace(['\u{C}', '\r', '\u{2028}', '\u{2029}'], "");
+        let drawn = content.replace(draws_no_letter, "");
         (drawn.len() < content.len())
             .then(|| keyword_in(keywords, &drawn))
             .flatten()
@@ -771,6 +792,32 @@ mod tests {
         );
         assert_eq!(keyword_hit(&keywords, "arn\naque, arn aque"), None);
         assert_eq!(keyword_hit(&keywords, "arn\r\naque, arn\taque"), None);
+    }
+
+    #[test]
+    fn a_word_cut_by_a_sign_drawn_over_its_neighbour_is_still_caught() {
+        let shared: serde_json::Value =
+            serde_json::from_str(include_str!("undrawn_vectors.json")).expect("the shared signs");
+        let signs: Vec<char> = shared["undrawn"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .filter_map(|sign| u32::from_str_radix(sign.as_str()?, 16).ok())
+            .filter_map(char::from_u32)
+            .collect();
+        let known: Vec<char> = ('\0'..=char::MAX)
+            .filter(|sign| draws_no_letter(*sign))
+            .collect();
+        assert_eq!(known, signs);
+        let keywords = list(&["arnaque"]);
+        for sign in signs {
+            let cut = format!("une arn{sign}aque");
+            assert_eq!(
+                keyword_hit(&keywords, &cut).as_deref(),
+                Some("arnaque"),
+                "{sign:?}"
+            );
+        }
     }
 
     #[test]

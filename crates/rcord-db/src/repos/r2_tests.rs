@@ -1,6 +1,6 @@
 use super::j61a_tests::{contents, opened, scratch, texts, up_to, url_of};
 use super::reminders::{self, InsertOutcome};
-use super::{dms, instance};
+use super::{dms, instance, retention};
 use crate::erasure::{
     connect_and_erase, erase_until, write_ahead_log, Erased, Erasure, Step, SECRET_REMINDER_NOTES,
 };
@@ -524,4 +524,40 @@ async fn the_conversations_of_two_people_are_all_found_however_many_others_there
             .len()
             <= 200
     );
+}
+
+#[tokio::test]
+async fn a_message_purge_before_a_late_erasure_leaves_no_note_behind() {
+    let old = Old::at_0072("purge-avant").await;
+    let copy = old.copied("copie");
+    let db = Db::connect(&url_of(&copy)).await.expect("a start");
+    assert!(texts(&db.pool, "SELECT name FROM erasures")
+        .await
+        .is_empty());
+    sqlx::raw_sql("UPDATE messages SET created_at = datetime('now', '-400 days') WHERE id = 90")
+        .execute(&db.pool)
+        .await
+        .expect("an old message");
+    let expired = retention::expire_messages_listed(&db.pool, 365)
+        .await
+        .expect("a purge");
+    assert_eq!(expired.removed, 1);
+    let left = texts(&db.pool, "SELECT CAST(id AS TEXT) FROM message_reminders").await;
+    assert!(left.is_empty(), "{left:?}");
+    closed(db).await;
+    assert!(
+        found(&copy, &old.secret) > 0,
+        "the rows are gone, the file still holds their notes"
+    );
+
+    let (db, outcome) = erased(&copy).await;
+    assert_eq!(outcome.notes, 0);
+    assert_eq!(
+        texts(&db.pool, "SELECT name FROM erasures").await,
+        [SECRET_REMINDER_NOTES]
+    );
+    closed(db).await;
+    assert_eq!(found(&copy, &old.secret) + found(&copy, &old.gone), 0);
+    old.pool.close().await;
+    let _ = std::fs::remove_dir_all(&old.directory);
 }

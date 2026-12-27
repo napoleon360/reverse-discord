@@ -4,8 +4,10 @@
   import { app } from "../lib/store";
   import { linkCards, readEmbeds } from "../lib/embeds";
   import type { LinkSource } from "../lib/embeds";
+  import { leadsToInvite } from "../lib/inviteCover";
   import { openLightbox } from "../lib/lightbox";
   import type { LightboxItem } from "../lib/lightbox";
+  import { streamer } from "../lib/streamerMode";
   import EmbedCard from "./EmbedCard.svelte";
 
   type Props = {
@@ -16,7 +18,7 @@
 
   let { embeds, links, onsuppress }: Props = $props();
 
-  const cards = $derived(linkCards(readEmbeds(embeds), links));
+  const cards = $derived(linkCards(readEmbeds(embeds), links).filter((card) => !($streamer.hideInvites && leadsToInvite(card.url))));
   let revealed = $state(false);
   const held = $derived(embedsHeld($app.settings.ui.data_saver_mode === true, revealed));
 

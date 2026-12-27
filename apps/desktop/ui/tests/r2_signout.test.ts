@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { get } from "svelte/store";
-import { openVoiceRig, requests, turns } from "./support/voiceRig.ts";
+import { enter, openVoiceRig, requests, turns } from "./support/voiceRig.ts";
 
 const { store } = await openVoiceRig();
 const api = await import("../src/lib/api.ts");
@@ -84,6 +84,65 @@ test("a session the server no longer knows is a closed session", async () => {
   assert.deepEqual(calls.map(({ step }) => step), ["logout", "refresh"]);
   nothingKept();
   assert.equal(get(store.app).error, null);
+});
+
+test("a server that takes the call and never answers keeps nobody on the screen they leave, and what it says later changes nothing", async () => {
+  for (const step of ["logout", "refresh"]) {
+    await signedIn();
+    const gate = Promise.withResolvers<void>();
+    const calls = serverWith({ access: "none", next: "t2" }, gate.promise);
+    const prompt = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      const answer = await prompt(url, init);
+      await (url.endsWith("/auth/logout") && step === "logout" ? gate.promise : undefined);
+      return answer;
+    }) as typeof fetch;
+    const leaving = store.signOut();
+    await turns(3);
+    assert.notEqual(get(store.app).user, null);
+    mock.timers.tick(api.FAREWELL_MS);
+    await leaving;
+    nothingKept();
+    assert.equal(get(store.app).error, store.SIGN_OUT_OWED);
+    const heard = calls.length;
+    api.configure({ token: "another", refresh: "r9" });
+    gate.resolve();
+    await turns();
+    assert.equal(api.getToken(), "another", step);
+    assert.equal(calls.length, heard, step);
+    store.dropSession(null);
+  }
+});
+
+test("a tab never takes the token that another tab keeps for another person, and leaves that token where it is", async () => {
+  await signedIn();
+  localStorage.setItem("rcord.token", "of-bob");
+  localStorage.setItem("rcord.activeAccount", "2");
+  const calls = serverWith({ access: "t", next: "t2" });
+  assert.equal(await api.refreshSession(), "renewed");
+  assert.deepEqual(calls, [{ step: "refresh", bearer: null, body: { refresh_token: "r1", user_id: "1" } }]);
+  assert.equal(api.getToken(), "t2");
+  assert.equal(localStorage.getItem("rcord.token"), "of-bob");
+  localStorage.setItem("rcord.token", "t3");
+  localStorage.setItem("rcord.activeAccount", "1");
+  assert.equal(await api.refreshSession(), "renewed");
+  assert.deepEqual([api.getToken(), calls.length], ["t3", 1]);
+  store.dropSession(null);
+});
+
+test("adding an account from a voice room leaves the room first", async () => {
+  globalThis.fetch = answered;
+  await enter(store, "70");
+  requests.length = 0;
+  const accounts = await import("../src/lib/accounts.ts");
+  assert.equal(await accounts.addAccount(), null);
+  assert.deepEqual(requests.map(({ path }) => path.replace(/^.*\/api\/v1/, "")).filter((path) => path.startsWith("/voice/")), ["/voice/leave"]);
+  assert.equal(get(store.app).user, null);
+  requests.length = 0;
+  await store.startSession("t", alice);
+  await turns();
+  assert.equal(await accounts.addAccount(), null);
+  assert.deepEqual(requests.filter(({ path }) => path.includes("/voice/leave")), []);
 });
 
 test("a renewal still in flight when someone signs out never signs them in again", async () => {

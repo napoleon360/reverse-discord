@@ -3,7 +3,7 @@
   import { focusTrap } from "../../lib/a11y";
   import { formatBytes } from "../../lib/format";
   import type { VerifiedMod } from "../../lib/mods/modFormat";
-  import { LEVEL_TEXT, permissionInfo } from "../../lib/plugins/permissions";
+  import { LEVEL_TEXT, permissionInfo, unusualName } from "../../lib/plugins/permissions";
   import Icon from "../Icon.svelte";
 
   type Mode = "install" | "update" | "consent";
@@ -73,6 +73,13 @@
           <span>
             Un autre plugin installé porte déjà ce nom, ou un nom qui s'y confond à l'écran, sous l'identifiant <code class="plugin-id">{homonym}</code>. Ce fichier n'est pas
             une mise à jour de cet autre plugin : vérifiez son identifiant ci-dessous avant de continuer.
+          </span>
+        </p>
+      {:else if unusualName(mod.manifest)}
+        <p class="ui-alert warning" role="note" data-testid="plugin-consent-unusual">
+          <Icon name="alert" size={16} />
+          <span>
+            Ce nom contient des signes peu courants, que l'on peut prendre pour d'autres. Fiez-vous à l'identifiant ci-dessous plutôt qu'au nom.
           </span>
         </p>
       {/if}

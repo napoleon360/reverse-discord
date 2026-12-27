@@ -12,7 +12,7 @@ use rcord_db::repos::link_previews::{self, StoredPreview};
 use rcord_db::Db;
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
 use rcord_server::api::embeds::{
-    thumb_signature, EmbedService, FAILURE_TTL_SECS, PREVIEW_TTL_SECS, THUMB_CACHE,
+    thumb_signature, EmbedService, FAILURE_TTL_SECS, PREVIEW_TTL_SECS, THUMB_CACHE, THUMB_WEEK_SECS,
 };
 use rcord_server::auth::vault::TotpVault;
 use rcord_server::config::Config;
@@ -577,16 +577,19 @@ async fn video_links_get_the_channel_name_a_proxied_thumbnail_and_a_shared_cache
     assert_eq!((decoded.width(), decoded.height()), (480, 360));
 
     let (path, signature) = thumb_url.split_once("?sig=").expect("signed thumbnail");
+    let secret = &server.state.config.attachment_url_secret;
     let name = path.rsplit('/').next().expect("thumbnail name");
-    assert_eq!(
-        signature,
-        thumb_signature(&server.state.config.attachment_url_secret, name)
-    );
+    let week = u64::try_from(unix_now()).expect("a date") / THUMB_WEEK_SECS;
+    assert!([week, week - 1]
+        .map(|week| thumb_signature(secret, name, week))
+        .contains(&signature.to_string()));
+    let outdated = thumb_signature(secret, name, week - 3);
     assert!(embed_thumb_dir(&server.state.config).join(name).is_file());
     let flipped = if signature.starts_with('0') { "1" } else { "0" };
     for refused in [
         path.to_string(),
         format!("{path}?sig="),
+        format!("{path}?sig={outdated}"),
         format!("{path}?sig={flipped}{}", &signature[1..]),
         format!("{}?sig={signature}", path.trim_end_matches("_jpg")),
         format!("/api/v1/embeds/thumb/..%2F..%2Frcord.db?sig={signature}"),

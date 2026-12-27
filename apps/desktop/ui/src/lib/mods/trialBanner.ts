@@ -1,18 +1,9 @@
-import { CARD_CSS, cardPart, cardShadow, pinAbove } from "./pinnedCard";
+import { BOTTOM_CARD_CSS, cardPart, cardShadow, pinAtBottom } from "./pinnedCard";
 
 export const TRIAL_TAG = "rcord-theme-trial";
 
-const PLACE: ReadonlyArray<[string, string]> = [
-  ["inset", "auto 0 40px 0"],
-  ["width", "fit-content"],
-  ["max-width", "min(560px, calc(100vw - 16px))"],
-  ["margin", "0 auto"],
-];
-const TRIAL_CSS = `:host{all:initial!important;display:block!important}
-${CARD_CSS}
-.card{max-height:calc(100dvh - 80px)}
-.name{font-weight:600;unicode-bidi:isolate}
-.text{overflow-wrap:anywhere}`;
+const TRIAL_CSS = `${BOTTOM_CARD_CSS}
+.name{font-weight:600;unicode-bidi:isolate}`;
 
 export type TrialView = { name: string; hidden: boolean };
 export type TrialActions = { keep: () => void; cancel: () => void };
@@ -54,10 +45,7 @@ export function showTrial(view: TrialView, on: TrialActions): { focused: () => b
   card.append(text, row);
   cardShadow(host, TRIAL_CSS, card, { delegatesFocus: true });
   frame.append(host);
-  pinAbove(frame);
-  for (const [property, value] of PLACE) {
-    frame.style.setProperty(property, value, "important");
-  }
+  pinAtBottom(frame);
   host.focus();
   return { focused: () => document.activeElement === host, close: () => frame.remove() };
 }

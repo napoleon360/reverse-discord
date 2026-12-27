@@ -104,6 +104,15 @@ fn join(state: &AppState, place: Place, user_id: UserId) -> AppResult<Json<White
     Ok(Json(snapshot))
 }
 
+pub(crate) async fn follow_rights(state: &AppState, channel_id: ChannelId, user_id: UserId) {
+    match channel_place(state, channel_id.as_u64(), user_id).await {
+        Ok(place) => state
+            .whiteboards
+            .follow_rights(channel_id, user_id, place.seat),
+        Err(error) => tracing::debug!(%error, "the rights over a whiteboard were not read again"),
+    }
+}
+
 pub(super) async fn reseat(
     state: &AppState,
     channel_id: ChannelId,

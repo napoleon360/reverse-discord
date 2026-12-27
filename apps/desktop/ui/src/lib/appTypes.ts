@@ -189,6 +189,7 @@ export type InstallPreview = {
   icon_url?: string | null;
   bot: User;
   guilds: InstallableGuild[];
+  reads_messages?: boolean;
 };
 
 export type ApplicationInstall = {
