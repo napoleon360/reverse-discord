@@ -1,5 +1,6 @@
 use super::admin::InstanceAdmin;
-use super::guilds::{announce_arrival, announce_membership, known_user, require_permission};
+use super::arrivals::{self, Watch};
+use super::guilds::{known_user, require_permission};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::presence;
@@ -7,7 +8,8 @@ use crate::state::AppState;
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use rcord_db::repos::{applications, discovery, guilds, moderation};
+use rcord_db::repos::admission::Entry;
+use rcord_db::repos::{admission, applications, discovery, guilds, moderation};
 use rcord_proto::discovery::{
     ApplicationDiscovery, DiscoverQuery, DiscoverableApplication, DiscoverableGuild,
     DiscoveryVerificationRequest, GuildDiscovery, UpdateApplicationDiscoveryRequest,
@@ -16,6 +18,7 @@ use rcord_proto::discovery::{
 use rcord_proto::ids::{ApplicationId, GuildId, UserId};
 use rcord_proto::rest::InviteAcceptance;
 use rcord_proto::{Permissions, ProtoError};
+use std::collections::HashSet;
 use std::time::Duration;
 
 const BROWSE_LIMIT: u32 = 60;
@@ -58,7 +61,7 @@ fn throttle_change(state: &AppState, user_id: UserId) -> AppResult<()> {
     )
 }
 
-fn not_public() -> AppError {
+pub(super) fn not_public() -> AppError {
     AppError::Refused(ProtoError::new(
         DISCOVERY_NOT_PUBLIC_CODE,
         DISCOVERY_NOT_PUBLIC,
@@ -83,6 +86,10 @@ pub async fn browse(
         DISCOVER_LISTED,
     )
     .await?;
+    let reviewed: HashSet<GuildId> = admission::reviewed_guilds(&state.db.pool)
+        .await?
+        .into_iter()
+        .collect();
     let mut found = Vec::with_capacity(listed.len());
     for entry in listed {
         let members: Vec<_> = guilds::list_members(&state.db.pool, entry.id)
@@ -101,6 +108,7 @@ pub async fn browse(
             online_count: presence::online_count(&members),
             joined: entry.joined,
             verified: entry.verified,
+            applications: reviewed.contains(&entry.id),
         });
     }
     Ok(Json(found))
@@ -162,28 +170,17 @@ pub async fn join(
     if moderation::is_banned(&state.db.pool, guild_id, user.id).await? {
         return Err(AppError::Forbidden);
     }
-    let joined = !guilds::is_member(&state.db.pool, guild_id, user.id).await?;
     let guild = guilds::get(&state.db.pool, guild_id)
         .await?
         .ok_or(AppError::NotFound)?;
     let member = known_user(&state, user.id).await?;
-    if joined {
+    let entry = if guilds::is_member(&state.db.pool, guild_id, user.id).await? {
+        Entry::Already
+    } else {
         super::raid::require_open(&state, guild_id).await?;
-        guilds::add_member(&state.db.pool, guild_id, user.id).await?;
-    }
-    announce_membership(&state, user.id, &guild).await;
-    if joined {
-        announce_arrival(&state, guild.id, member).await;
-        super::moderation::announce_kept_sanctions(&state, guild.id, user.id).await;
-        super::automation_engine::member_joined(&state, guild.id, user.id);
-        super::family::witness(
-            &state,
-            user.id,
-            rcord_db::repos::family::Moment::Guild(guild.id),
-        )
-        .await;
-        super::raid::after_join(&state, guild.id, user.id).await;
-    }
+        guilds::add_member(&state.db.pool, guild_id, user.id).await?
+    };
+    let joined = arrivals::enter(&state, &guild, member, entry, Watch::Counted).await?;
     Ok(Json(InviteAcceptance {
         code: String::new(),
         guild_id,

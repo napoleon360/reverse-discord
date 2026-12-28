@@ -478,6 +478,9 @@ export type GuildSection =
   | "invites"
   | "rules"
   | "onboarding"
+  | "access"
+  | "applications"
+  | "guide"
   | "integrations"
   | "automations"
   | "activities"
@@ -488,6 +491,7 @@ export type GuildSection =
 export type GuildGrants = {
   manage: boolean;
   ban: boolean;
+  kick?: boolean;
   audit: boolean;
   moderate: boolean;
   webhooks: boolean;
@@ -541,9 +545,16 @@ export function guildGroups(guildName: string, grants: GuildGrants): GuildNavGro
     { id: "invites", label: "Invitations", icon: "user-plus" },
   ];
   if (grants.manage) {
+    access.push({ id: "access", label: "Accès", icon: "lock" });
+  }
+  if (grants.manage || grants.kick === true) {
+    access.push({ id: "applications", label: "Candidatures", icon: "notebook" });
+  }
+  if (grants.manage) {
     access.push(
       { id: "rules", label: "Règlement", icon: "shield-check" },
       { id: "onboarding", label: "Accueil", icon: "sparkle" },
+      { id: "guide", label: "Guide du serveur", icon: "graduation" },
     );
   }
   groups.push({ title: "Membres & Accès", entries: access });

@@ -11,7 +11,7 @@
   import type { DragController } from "../lib/channelDrag";
   import { avatarPicture, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
-  import { eventCounts, eventsModal, onboardingPanel } from "../lib/panels";
+  import { eventCounts, eventsModal } from "../lib/panels";
   import { officialBot } from "../lib/officialBot";
   import { pushToast } from "../lib/toasts";
   import { MANAGE_CHANNELS, MANAGE_GUILD, grants } from "../lib/permissions";
@@ -47,7 +47,6 @@
 
   const NO_CATEGORY = "";
   const SILENCED_NOTICE = "Exclu temporairement : impossible de rejoindre un salon vocal.";
-  const COPIED_MS = 1600;
   const TICK_MS = 1000;
 
   const loadMenu = () => import("./GuildMenu.svelte");
@@ -66,7 +65,6 @@
   let announcement = $state("");
   let menuOpen = $state(false);
   let menuToggle = $state<HTMLButtonElement | null>(null);
-  let idCopied = $state(false);
   let now = $state(Date.now());
   let migrated = false;
   let drag = $state<DragController | null>(null);
@@ -186,14 +184,6 @@
     }
   });
 
-  function toggleHideMuted(): void {
-    if (guild !== null) {
-      const guildId = guild.id;
-      const next = !hideMuted;
-      void loadTools().then((tools) => tools.setHideMuted(guildId, next));
-    }
-  }
-
   function elapsed(channelId: Id): string | null {
     const start = occupancyStart(presences, channelId);
     return start === null ? null : formatElapsed((now - start) / 1000);
@@ -207,28 +197,7 @@
     }
   }
 
-  async function copyGuildId(): Promise<void> {
-    if (guild === null) {
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(guild.id);
-      idCopied = true;
-      setTimeout(() => (idCopied = false), COPIED_MS);
-    } catch {
-      idCopied = false;
-    }
-  }
-
   function onMenuAction(action: GuildMenuAction): void {
-    if (action === "hide-muted") {
-      toggleHideMuted();
-      return;
-    }
-    if (action === "copy-id") {
-      void copyGuildId();
-      return;
-    }
     closeMenu();
     if (action === "invite") {
       oninvite?.();
@@ -238,23 +207,15 @@
       oncreate?.(null, "text");
     } else if (action === "create-category") {
       oncreate?.(null, "category");
-    } else if (action === "create-event") {
-      if (guild !== null) {
-        eventsModal.set({ guildId: guild.id, create: true });
-      }
     } else if (action === "notifications") {
       onnotifications?.();
     } else if (action === "privacy") {
       onprivacy?.();
-    } else if (action === "channels-roles") {
-      if (guild !== null) {
-        onboardingPanel.set({ guildId: guild.id, mode: "browse" });
-      }
     } else if (action === "profile") {
       onsettings?.("profile");
     } else if (action === "official-config") {
       configureOfficial();
-    } else {
+    } else if (action === "leave") {
       void leaveGuild();
     }
   }
@@ -492,7 +453,7 @@
               {officialName}
               owner={isGuildOwner($app)}
               {hideMuted}
-              copied={idCopied}
+              guildId={guild.id}
               onaction={onMenuAction}
             />
           {:catch}
@@ -523,6 +484,11 @@
         </p>
       {/if}
       <p class="sr-only" aria-live="assertive" data-testid="channel-drag-status">{announcement}</p>
+      {#await import("./GuideEntry.svelte") then loaded}
+        <loaded.default {onnavigate} {onsettings} />
+      {:catch}
+        <span class="sr-only">Module indisponible hors ligne.</span>
+      {/await}
       {#each sections as section (section.category?.id ?? NO_CATEGORY)}
         {#if section.category}
           {@const category = section.category}

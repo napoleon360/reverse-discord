@@ -2,6 +2,7 @@ pub mod activity_apps;
 pub mod activity_results;
 pub mod activity_stats;
 pub mod activity_time;
+pub mod admission;
 pub mod applications;
 pub mod attachments;
 pub mod automations;
@@ -33,6 +34,7 @@ pub mod forums;
 pub mod friends;
 pub mod full_profile;
 pub mod gif_library;
+pub mod guides;
 pub mod guild_events;
 pub mod guilds;
 pub mod ignores;
@@ -82,6 +84,7 @@ pub mod threads;
 pub mod throttle;
 pub mod upload_sessions;
 pub mod users;
+pub mod vanities;
 pub mod voice;
 pub mod voice_places;
 pub mod voice_rights;
@@ -197,6 +200,8 @@ mod j62b_tests;
 mod j63a_tests;
 #[cfg(test)]
 mod j63b_tests;
+#[cfg(test)]
+mod j64a_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

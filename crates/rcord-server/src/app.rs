@@ -382,6 +382,9 @@ fn api_routes() -> Router<AppState> {
         .merge(api::forums::routes())
         .merge(api::automod::routes())
         .merge(api::raid::routes())
+        .merge(api::admission::routes())
+        .merge(api::vanity::routes())
+        .merge(api::guide::routes())
         .merge(api::onboarding::routes())
         .merge(api::automations::routes())
         .merge(api::e2ee::routes())
@@ -770,6 +773,7 @@ mod tests {
             max_uses: None,
             uses: 0,
             paused: false,
+            applications: false,
         };
         let tags = invite_meta(Some(&preview));
         assert!(tags.contains(

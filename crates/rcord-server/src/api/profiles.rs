@@ -120,6 +120,7 @@ pub(super) fn announce(state: &AppState, profile: &GuildMemberProfile) {
         GUILD_MEMBER_PROFILE_UPDATE,
         GatewayEvent::payload(profile),
     ));
+    super::guide::progressed(state, profile.guild_id, profile.user_id);
 }
 
 pub async fn list(

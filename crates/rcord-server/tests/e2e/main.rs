@@ -62,6 +62,7 @@ mod e2e_j62b_voice_frames;
 mod e2e_j62c_voice_e2ee_complete;
 mod e2e_j63a_ignore_requests;
 mod e2e_j63b_safety_family;
+mod e2e_j64a_applications_guide_vanity;
 mod e2e_messaging;
 mod e2e_moderation_admin;
 mod e2e_moderation_forums_voice_admin;

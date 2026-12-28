@@ -9,6 +9,7 @@ export type GuildMenuAction =
   | "notifications"
   | "privacy"
   | "channels-roles"
+  | "guide"
   | "profile"
   | "hide-muted"
   | "copy-id"

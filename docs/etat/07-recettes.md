@@ -1215,3 +1215,14 @@ Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_
 - Journal d’audit d’un compte protégé : `ADULT_ROOMS` et `ADULT_ENTRY` (`repos/moderation.rs`). Un nouveau type d’entrée qui parle d’un salon porte son identifiant dans `$.channel_id`, sinon son nom reparaît une fois le salon supprimé.
 - Nex : un texte recopié dans un autre salon passe d’abord par `adult_elsewhere` (`core/media.py`) ; une lecture impossible vaut « 18+ ».
 - `NOT NULL DEFAULT 0` partout dans `0076` : un compte ou un salon d’avant n’a aucune ligne à créer.
+
+### Garde-fous de J64a (candidatures, adresse personnalisée, Guide du serveur)
+
+- Une entrée dans un serveur passe par `admission::admit` (`repos/admission.rs`), jamais par un `INSERT` direct. Un oubli échoue : `trg_guild_admission_on_join` refuse toute ligne de `guild_members` sans candidature approuvée quand le serveur les examine, `INSERT OR IGNORE` et `OR REPLACE` compris. Après l’entrée, `arrivals::enter` (`api/arrivals.rs`) fait la suite (événements, règlement, Espace Famille, vague d’arrivées) pour toutes les routes.
+- Une candidature approuvée est consommée par l’entrée : partir puis revenir demande une nouvelle candidature.
+- Les réponses n’ont que deux lecteurs, `admission::list` (équipe) et `admission::own` (candidat). Elles ne vont ni dans `Audit`, ni dans un événement, ni dans `tracing`.
+- `invites::resolve` est la seule lecture d’un code ou d’une adresse. Un nouvel endroit qui lit une invitation l’appelle ; il ne cherche pas dans `invites` lui-même.
+- Une nouvelle route de premier niveau du serveur ou du site s’ajoute à `RESERVED_SLUGS` (`rcord-proto/src/vanity.rs`), triée.
+- Une étape du guide se vérifie dans `guides::fact`. La route qui peut l’accomplir appelle `guide::progressed` après son écriture.
+- Le guide lit `listed` pour un nom et `read` pour un contenu (règle de J63b). Un salon hors de vue retire l’étape, sans la dire.
+- Client : `applicationScreen.ts` monte ses fenêtres dans `document.body`, parce qu’un candidat n’a aucun écran de ce serveur. `GuideEntry.svelte` pose la vue du guide sur la conversation par `lib/cover.ts`, qui rend le reste inerte au clavier.

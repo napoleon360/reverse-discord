@@ -667,6 +667,56 @@ pub(super) async fn deliver_from_automation(
     Ok(true)
 }
 
+pub(super) async fn deliver_to_applicant(
+    state: &AppState,
+    author: UserId,
+    applicant: UserId,
+    content: String,
+) -> AppResult<()> {
+    let pool = &state.db.pool;
+    if friends::blocked_between(pool, author, applicant).await? {
+        return Ok(());
+    }
+    let friend = friends::kind(pool, author, applicant).await? == Some(RelationshipKind::Friend);
+    let (admitted, _) = preferences::privacy(pool, applicant).await?;
+    if !admitted.admits(friend, true) {
+        return Ok(());
+    }
+    let new_id = state.next_id().await;
+    let dm_id = dms::open_direct(pool, new_id, author, applicant).await?;
+    super::message_requests::opened(state, author, dm_id, dm_id == new_id).await?;
+    let shown = dm_id != new_id
+        && dms::list_open_for_user(pool, author)
+            .await?
+            .iter()
+            .any(|open| open.id == dm_id);
+    let message = DmMessage::plain(state.next_id().await, dm_id, author, content);
+    let draft = NewDmMessage {
+        message: &message,
+        attachment_ids: &[],
+    };
+    let posted = store_message(state, &draft, None).await;
+    if !shown {
+        dms::close(pool, author, dm_id).await?;
+    }
+    match posted {
+        Err(AppError::Refused(_)) => return Ok(()),
+        posted => posted?,
+    }
+    let channel = dms::get(pool, dm_id).await?.ok_or(AppError::NotFound)?;
+    let told: Vec<UserId> = recipient_ids(&channel)
+        .into_iter()
+        .filter(|recipient| shown || *recipient != author)
+        .collect();
+    announce(
+        state,
+        &told,
+        DM_MESSAGE_CREATE,
+        &DmMessageCreateEvent { channel, message },
+    );
+    Ok(())
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/dms", get(list).post(open))

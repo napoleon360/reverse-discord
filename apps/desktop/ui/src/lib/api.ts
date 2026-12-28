@@ -486,6 +486,7 @@ export type InvitePreview = {
   max_uses: number | null;
   uses: number;
   paused?: boolean;
+  applications?: boolean;
 };
 
 export type TurnServer = { urls: string[]; username: string; credential: string; expires_at: number };
@@ -714,7 +715,12 @@ export type AuditActionType =
   | "member_nick_update"
   | "automod_raid_lockdown"
   | "automod_raid_lift"
-  | "onboarding_update";
+  | "onboarding_update"
+  | "admission_update"
+  | "application_approve"
+  | "application_reject"
+  | "vanity_update"
+  | "guide_update";
 
 export type AuditLogEntry = {
   id: Id;

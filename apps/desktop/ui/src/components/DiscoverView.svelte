@@ -20,6 +20,8 @@
   import { discoverSection } from "../lib/discoverSection";
   import { avatarPicture, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
+  import { needsApplication } from "../lib/admission";
+  import { openApplication } from "../lib/applicationScreen";
   import { onboardingPanel } from "../lib/panels";
   import { selectGuild } from "../lib/store";
   import { adoptGuild } from "../lib/guildActions";
@@ -135,6 +137,11 @@
       await selectGuild(guild.id);
       return;
     }
+    if (guild.applications === true) {
+      details = null;
+      await openApplication({ kind: "discover", guildId: guild.id });
+      return;
+    }
     joining = guild.id;
     error = null;
     try {
@@ -150,7 +157,11 @@
         onboardingPanel.set({ guildId: accepted.guild_id, mode: "welcome" });
       }
     } catch (failure) {
-      error = failureText(failure);
+      if (needsApplication(failure)) {
+        void openApplication({ kind: "discover", guildId: guild.id });
+      } else {
+        error = failureText(failure);
+      }
     } finally {
       joining = null;
     }
@@ -240,7 +251,7 @@
           data-testid="discover-join"
           onclick={() => void join(guild)}
         >
-          {guild.joined ? "Ouvrir" : joining === guild.id ? "Connexion…" : "Rejoindre"}
+          {guild.joined ? "Ouvrir" : joining === guild.id ? "Connexion…" : guild.applications === true ? "Postuler" : "Rejoindre"}
         </button>
       </footer>
     </div>

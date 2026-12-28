@@ -337,6 +337,10 @@ pub struct DataExport {
     pub marketplace: ExportedMarketplace,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub safety: Option<ExportedSafety>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guild_applications: Vec<crate::admission::ExportedApplication>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guide_progress: Vec<crate::guide::ExportedGuideTask>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

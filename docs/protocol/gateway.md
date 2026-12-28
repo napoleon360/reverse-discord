@@ -384,3 +384,11 @@ Les commandes proposées dans un MP se relisent avec `GET /dms/{id}/commands` ; 
 - `AUDIT_LOG_ENTRY_CREATE` d’une entrée qui parle d’un salon 18+ ne part pas à un compte protégé.
 - Une session sans confirmation d’âge reçoit les événements du salon lui-même (`CHANNEL_UPDATE`), jamais ceux de son contenu.
 - Les activités d’un compte protégé ne partent qu’à ses amis ; statut et texte personnalisé restent inchangés.
+
+## Candidatures et Guide du serveur (J64a)
+
+- `MEMBER_APPLICATION_UPDATE` : l’état de sa propre candidature, aux sessions du candidat seulement, sans les réponses ni la personne qui a répondu.
+- `GUILD_APPLICATIONS_UPDATE` : `{ guild_id, pending }`, aux membres qui peuvent examiner les candidatures. Ni nom, ni réponse : le client relit la route.
+- `GUILD_GUIDE_UPDATE` : `{ guild_id }`, aux membres du serveur. `MEMBER_GUIDE_UPDATE` : `{ guild_id }`, aux sessions du membre dont une étape vient d’être cochée ou qui a masqué son guide. Aucun salon n’y est nommé.
+- Aucun de ces événements n’est envoyé à un robot.
+- Un candidat ne reçoit aucun autre événement du serveur : il n’en est pas membre. À l’approbation, il reçoit `GUILD_CREATE` comme pour une entrée ordinaire.

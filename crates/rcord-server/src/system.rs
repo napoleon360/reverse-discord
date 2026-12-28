@@ -176,6 +176,12 @@ pub enum Notice {
         name: String,
         locked: bool,
     },
+    ApplicationAccepted {
+        guild: String,
+    },
+    ApplicationRefused {
+        guild: String,
+    },
 }
 
 pub fn inline(value: Option<&str>) -> String {
@@ -242,7 +248,9 @@ impl Notice {
             | Self::Suspended
             | Self::Restored
             | Self::PasswordReset
-            | Self::QuotaChanged { .. } => SystemNoticeKind::Moderation,
+            | Self::QuotaChanged { .. }
+            | Self::ApplicationAccepted { .. }
+            | Self::ApplicationRefused { .. } => SystemNoticeKind::Moderation,
             Self::Changelog { .. } => SystemNoticeKind::Announcement,
         }
     }
@@ -367,6 +375,14 @@ impl Notice {
                     )
                 }
             }
+            Self::ApplicationAccepted { guild } => format!(
+                "**Candidature acceptée**\n\nL’équipe de « {} » a accepté votre candidature : le serveur est maintenant dans votre liste. Si l’équipe a prévu un règlement, vous le lirez en entrant.",
+                inline(Some(guild))
+            ),
+            Self::ApplicationRefused { guild } => format!(
+                "**Candidature refusée**\n\nL’équipe de « {} » n’a pas retenu votre candidature. Si elle a laissé un motif, vous le trouverez dans **Découvrir**, **Mes candidatures**.",
+                inline(Some(guild))
+            ),
             Self::FamilyLock { name, locked } => {
                 if *locked {
                     format!(

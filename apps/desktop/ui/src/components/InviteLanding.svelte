@@ -1,6 +1,7 @@
 <script lang="ts">
   import { focusTrap } from "../lib/a11y";
   import type { InvitePreview } from "../lib/api";
+  import { openApplication } from "../lib/applicationScreen";
   import { avatarPicture, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
   import { forgetInvitePreview, loadInvitePreview } from "../lib/inviteActions";
@@ -60,6 +61,11 @@
       await selectGuild(preview.guild_id);
     }
     closeInviteLanding();
+  }
+
+  async function apply(target: string): Promise<void> {
+    closeInviteLanding();
+    await openApplication({ kind: "invite", code: target });
   }
 
   function onKey(event: KeyboardEvent): void {
@@ -131,6 +137,18 @@
           onclick={() => void openJoined()}
         >
           Vous êtes déjà membre : ouvrir le serveur
+        </button>
+      {:else if view.preview.applications === true}
+        <p class="ui-hint">Ce serveur lit chaque candidature avant de répondre.</p>
+        <button
+          type="button"
+          class="accept"
+          data-testid="invite-landing-apply"
+          disabled={joining}
+          bind:this={mainAction}
+          onclick={() => code !== null && void apply(code)}
+        >
+          Postuler
         </button>
       {:else}
         <button

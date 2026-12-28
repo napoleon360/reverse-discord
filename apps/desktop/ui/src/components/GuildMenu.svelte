@@ -1,8 +1,11 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import type { Id } from "../lib/api";
   import type { GuildMenuAction } from "../lib/channelFilter";
   import { display } from "../lib/displayPrefs";
+  import { guideOpen, memberGuide } from "../lib/guide";
   import type { IconName } from "../lib/icons";
+  import { eventsModal, onboardingPanel } from "../lib/panels";
   import Icon from "./Icon.svelte";
 
   type Props = {
@@ -11,16 +14,19 @@
     officialName?: string | null;
     owner: boolean;
     hideMuted: boolean;
-    copied: boolean;
+    guildId: Id;
     onaction: (action: GuildMenuAction) => void;
   };
 
+  const COPIED_MS = 1600;
+
   type Entry = { id: GuildMenuAction; label: string; icon: IconName; danger?: boolean };
 
-  let { canManage, canEvents, officialName = null, owner, hideMuted, copied, onaction }: Props = $props();
+  let { canManage, canEvents, officialName = null, owner, hideMuted, guildId, onaction }: Props = $props();
 
   let menu = $state<HTMLDivElement | null>(null);
   let confirmingLeave = $state(false);
+  let copied = $state(false);
 
   const groups = $derived.by((): Entry[][] => {
     const first: Entry[] = [
@@ -56,6 +62,7 @@
         { id: "notifications", label: "Paramètres de notifications", icon: "bell" },
         { id: "privacy", label: "Paramètres de confidentialité", icon: "shield-check" },
         { id: "channels-roles", label: "Salons et rôles", icon: "users" },
+        ...($memberGuide?.enabled === true ? [{ id: "guide", label: "Guide du serveur", icon: "graduation" } as const] : []),
       ],
       [
         { id: "profile", label: "Modifier le profil par serveur", icon: "pencil" },
@@ -88,10 +95,36 @@
     listed[next]?.focus();
   }
 
+  async function copyId(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(guildId);
+      copied = true;
+      setTimeout(() => (copied = false), COPIED_MS);
+    } catch {
+      copied = false;
+    }
+  }
+
   function pick(entry: Entry): void {
     if (entry.id === "leave" && !confirmingLeave) {
       confirmingLeave = true;
       return;
+    }
+    if (entry.id === "copy-id") {
+      void copyId();
+      return;
+    }
+    if (entry.id === "hide-muted") {
+      const next = !hideMuted;
+      void import("../lib/channelTools").then((tools) => tools.setHideMuted(guildId, next));
+      return;
+    }
+    if (entry.id === "guide") {
+      guideOpen.set(true);
+    } else if (entry.id === "create-event") {
+      eventsModal.set({ guildId, create: true });
+    } else if (entry.id === "channels-roles") {
+      onboardingPanel.set({ guildId, mode: "browse" });
     }
     onaction(entry.id);
   }

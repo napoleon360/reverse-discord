@@ -548,7 +548,12 @@ export type AuditActionType =
   | "member_nick_update"
   | "automod_raid_lockdown"
   | "automod_raid_lift"
-  | "onboarding_update";
+  | "onboarding_update"
+  | "admission_update"
+  | "application_approve"
+  | "application_reject"
+  | "vanity_update"
+  | "guide_update";
 
 export interface AuditLogEntry {
   id: Snowflake;

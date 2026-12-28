@@ -2086,3 +2086,50 @@ Migration `0072_j62b_encrypted_calls.sql` : `channels.voice_encrypted` et `dm_ch
 - L’export du compte porte `safety` : réglages, liens et ce qui est partagé avec les parents.
 
 Migration `0076_j63b_safety_family.sql` : deux colonnes à zéro et quatre tables vides ; aucun salon, compte ni média existant ne change.
+
+## Candidatures, adresse personnalisée et Guide du serveur (J64a)
+
+### La porte d’entrée
+
+- Une seule règle décide d’une entrée dans un serveur : `admission::admit` (`repos/admission.rs`), dans la transaction de l’insertion. Un déclencheur SQL la double : toute insertion dans `guild_members` d’un serveur qui examine les candidatures échoue sans candidature approuvée. Seuls dispensés : les robots et le propriétaire (création de serveur, création depuis un modèle).
+- `POST /invites/{code}`, `POST /invites/{code}/accept` et `POST /guilds/{id}/discover-join` répondent alors 403 `40174`. L’invitation n’est pas consommée par ce refus.
+- `InvitePreview.applications` et les entrées de `GET /guilds/discover` portent `applications: true` (absent sinon).
+
+### Réglage
+
+- `GET /guilds/{id}/admission` et `PUT` (`MANAGE_GUILD`, 20 par minute) : `{ applications, questions }`. La réponse ajoute `rules` (règlement actif, lu dans `guild_screening`) et `pending`. Une question porte `id`, `title` (150), `kind` (`short`, `paragraph`, `choice`), `required`, et pour un choix `multiple` et `options` (2 à 10, de 80 caractères). 5 questions au plus. Journal d’audit `admission_update`, sans le texte des questions.
+- Revenir au mode ouvert garde les candidatures en attente : l’équipe peut encore y répondre, et une entrée directe les retire.
+
+### Côté candidat
+
+- `GET` et `POST /invites/{code}/application`, `GET` et `POST /guilds/{id}/discover-application`. `GET` rend le formulaire, `paused` (protection anti-raid), `wait_days`, `keep_days` et `own`. `POST` : `{ answers: [{ question_id, text? , choices? }] }`, les choix par leur texte. Rejouer un envoi rend la candidature déjà en attente.
+- Une utilisation de l’invitation est comptée à l’envoi. L’expiration, la révocation ou l’épuisement de l’invitation ensuite ne change rien ; le retrait ne rend pas l’utilisation.
+- 403 `40174` : candidature nécessaire. `40175` : refus de moins de 24 heures. `40176` : 200 en attente pour ce serveur, ou 20 pour ce compte. `40101` : arrivées suspendues. Un banni reçoit la réponse d’une invitation refusée. 10 envois par heure.
+- `GET /users/@me/guild-applications` et `DELETE /users/@me/guild-applications/{id}`. L’objet porte `status` (`pending`, `approved`, `rejected`, `withdrawn`, `expired`), `note` (motif) et `reapply_at`, jamais qui a répondu.
+
+### Côté équipe (`KICK_MEMBERS` ou `MANAGE_GUILD`)
+
+- `GET /guilds/{id}/member-applications?status=&before=` : 50 par page, `pending`, `next_before`. Du candidat : identifiant, nom, nom affiché et avatar, comme pour un inconnu.
+- `POST …/{application}/approve` : entrée, journal `application_approve` et message de rcord dans l’ordre. `POST …/reject` `{ reason }` (300). `POST …/contact` `{ content }` (1 000) : message privé marqué « À propos de votre candidature », sous les règles des demandes de messages.
+- 403 `40177` : candidature déjà traitée, retirée ou expirée ; une seule de deux décisions simultanées passe. 403 `40178` : le compte ne peut pas entrer pour l’instant. Un bannissement refuse d’office.
+- `contact` répond la même chose que le message soit reçu, retenu ou écarté par le candidat.
+
+### Garde des réponses
+
+- Lues par l’équipe et leur auteur seulement ; absentes du journal d’audit, des événements, des notifications, des journaux du serveur et du modèle exporté. Présentes dans l’export du candidat (`guild_applications`), effacées avec son compte.
+- Une candidature sans réponse expire après 30 jours. Les réponses partent au retrait et à l’expiration, la ligne 30 jours après la décision.
+
+### Adresse personnalisée
+
+- `GET`, `PUT` `{ slug }` et `DELETE /guilds/{id}/vanity` (`MANAGE_GUILD`, 10 changements par 10 minutes) : `{ guild_id, slug, uses, held: [{ slug, until }] }`. 3 à 32 caractères `[a-z0-9-]`, sans tiret au bord ni en double. 403 `40179` : prise. 403 `40180` : réservée. Journal `vanity_update`.
+- Une seule fonction lit un code ou une adresse, `invites::resolve` : le code exact d’abord, même expiré, puis l’adresse en minuscules. Page `/invite/{code}`, aperçu, entrée, candidature, carte d’un message, AutoMod, aperçu de lien et `rcord://` passent par elle. Un déclencheur empêche un code futur de reprendre une adresse.
+- Couper une adresse la ferme aussitôt. Elle reste réservée 30 jours au serveur d’origine, même supprimé.
+
+### Guide du serveur
+
+- `GET` et `PUT /guilds/{id}/guide/config` (`MANAGE_GUILD`, 20 par minute) : `{ enabled, welcome, author_id, tasks, resources }`. Une étape porte `id`, `title`, `kind` (`accept_rules`, `read_channel`, `post_message`, `choose_role`, `complete_profile`) et `channel_id` pour les deux qui parlent d’un salon. Journal `guide_update`.
+- `GET /guilds/{id}/guide` (membre) : `enabled: false` et rien d’autre tant que le guide est éteint. Sinon étapes avec `done`, pages, `key_channel_ids`, `finished`, `hidden`. Un salon que le membre ne voit pas dans sa liste retire l’étape et la page ; un salon 18+ non confirmé rend `closed: true` sans description.
+- Une étape se coche d’après les faits du serveur (règlement accepté, salon lu, message envoyé, rôle reçu, profil rempli) et le reste.
+- `PUT /guilds/{id}/guide/hidden` `{ hidden }` : 403 `40181` avant la fin.
+
+Migration `0077_j64a_applications_guide_vanity.sql` : six tables vides ; aucun serveur existant ne change de mode.

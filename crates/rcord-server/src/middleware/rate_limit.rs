@@ -268,6 +268,7 @@ pub fn is_invite_lookup(method: &Method, path: &str) -> bool {
     }
     path.strip_prefix(API_PREFIX)
         .and_then(|route| route.strip_prefix("invites/"))
+        .map(|route| route.strip_suffix("/application").unwrap_or(route))
         .is_some_and(|code| !code.is_empty() && !code.contains('/'))
 }
 
@@ -690,10 +691,14 @@ mod tests {
         let lookup = "/api/v1/invites/0123456789abcdef";
         assert_eq!(tier_of(&Method::GET, lookup), Some(INVITE_TIER));
         assert_eq!(tier_of(&Method::HEAD, lookup), Some(INVITE_TIER));
+        let form = "/api/v1/invites/les-amis/application";
+        assert_eq!(tier_of(&Method::GET, form), Some(INVITE_TIER));
+        assert_eq!(tier_of(&post, form), None);
         assert_eq!(tier_of(&post, lookup), None);
         for route in [
             "/api/v1/invites/",
             "/api/v1/invites/abc/accept",
+            "/api/v1/invites/abc/def/application",
             "/api/v1/guilds/4/invites",
             "/api/v1/guilds/4/invites/abc",
             "/api/v1/admin/invites",

@@ -455,6 +455,8 @@ pub async fn sweep(pool: &SqlitePool, config: &Config) -> anyhow::Result<Sweep> 
     let expired_sessions = sessions::purge_expired(pool).await?;
     rcord_db::repos::qr_logins::purge(pool, now).await?;
     rcord_db::repos::family::purge(pool, now).await?;
+    rcord_db::repos::admission::purge(pool, now).await?;
+    rcord_db::repos::vanities::purge(pool, now).await?;
     rcord_db::repos::emails::purge(pool, now).await?;
     rcord_db::repos::passkeys::purge(pool, now).await?;
     throttle::purge(pool, now.saturating_sub(THROTTLE_KEEP_SECS)).await?;

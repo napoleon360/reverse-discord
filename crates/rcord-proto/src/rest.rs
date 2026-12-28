@@ -714,6 +714,8 @@ pub struct InvitePreview {
     pub uses: i64,
     #[serde(default, skip_serializing_if = "is_false")]
     pub paused: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub applications: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

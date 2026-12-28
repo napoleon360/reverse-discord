@@ -188,7 +188,7 @@ export async function attempt<T>(
 
 export async function acceptInvite(input: string): Promise<boolean> {
   const outcome = await redeemInvite(input);
-  if (!outcome.ok) {
+  if (!outcome.ok && outcome.applying !== true) {
     app.update((state) => (state.user === null ? state : { ...state, error: outcome.error }));
   }
   return outcome.ok;
@@ -677,6 +677,10 @@ export async function redeemInvite(input: string): Promise<InviteOutcome> {
     if (failure instanceof api.ApiError && (failure.status === 404 || failure.status === 410)) {
       return { ok: false, invalid: true, error: INVITE_INVALID };
     }
+    if (failure instanceof api.ApiError && failure.code === 40174) {
+      void import("./applicationScreen").then((screen) => screen.openApplication({ kind: "invite", code })).catch(() => undefined);
+      return { ok: false, invalid: false, applying: true, error: "Ce serveur examine les candidatures : répondez au formulaire pour le rejoindre" };
+    }
     if (failure instanceof api.ApiError && failure.status === 403) {
       return { ok: false, invalid: false, error: CODE_FAILURES[failure.code ?? 0] ?? "Vous ne pouvez pas rejoindre ce serveur" };
     }
@@ -694,7 +698,7 @@ export async function confirmInvite(): Promise<void> {
   if (get(inviteLanding)?.code !== current.code) {
     return;
   }
-  if (outcome.ok) {
+  if (outcome.ok || outcome.applying === true) {
     closeInviteLanding();
     return;
   }

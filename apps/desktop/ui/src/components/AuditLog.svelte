@@ -59,6 +59,11 @@
     automod_raid_lockdown: "Confinement anti-raid déclenché",
     automod_raid_lift: "Confinement anti-raid levé",
     onboarding_update: "Accueil du serveur modifié",
+    admission_update: "Accès au serveur modifié",
+    application_approve: "Candidature acceptée",
+    application_reject: "Candidature refusée",
+    vanity_update: "Adresse du serveur modifiée",
+    guide_update: "Guide du serveur modifié",
   };
   const AUDIT_ACTION_TYPES = Object.keys(ACTION_LABELS) as AuditActionType[];
 

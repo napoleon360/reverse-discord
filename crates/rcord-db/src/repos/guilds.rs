@@ -1,3 +1,4 @@
+use super::admission::{self, Entry};
 use super::users::{map_user, UserRow};
 use super::{attachments, begin_immediate, channels, roles, screening};
 use rcord_proto::ids::{GuildId, UserId};
@@ -56,13 +57,13 @@ pub async fn create(pool: &SqlitePool, guild: &Guild, defaults: &[Channel]) -> s
     tx.commit().await
 }
 
-pub async fn add_member(pool: &SqlitePool, guild_id: GuildId, user_id: UserId) -> sqlx::Result<()> {
-    sqlx::query("INSERT OR IGNORE INTO guild_members (guild_id, user_id) VALUES (?, ?)")
-        .bind(guild_id.as_u64() as i64)
-        .bind(user_id.as_u64() as i64)
-        .execute(pool)
-        .await?;
-    Ok(())
+pub async fn add_member(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> sqlx::Result<Entry> {
+    let mut connection = pool.acquire().await?;
+    admission::admit(&mut connection, guild_id, user_id).await
 }
 
 pub async fn get(pool: &SqlitePool, id: GuildId) -> sqlx::Result<Option<Guild>> {

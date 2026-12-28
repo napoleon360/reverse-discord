@@ -168,7 +168,7 @@
     error = null;
     const outcome = await redeemInvite(code);
     busy = false;
-    if (outcome.ok) {
+    if (outcome.ok || outcome.applying === true) {
       onclose();
     } else {
       error = outcome.error;

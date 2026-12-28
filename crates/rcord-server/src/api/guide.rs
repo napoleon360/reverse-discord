@@ -1,0 +1,395 @@
+use super::audit::Audit;
+use super::guilds::{require_member, require_permission};
+use crate::auth::AuthUser;
+use crate::error::{AppError, AppResult};
+use crate::gateway::dispatcher::GatewayEvent;
+use crate::state::AppState;
+use axum::extract::{Path, State};
+use axum::routing::{get, put};
+use axum::{Json, Router};
+use rcord_db::repos::guides::{self, StoredGuide};
+use rcord_db::repos::{admission, applications, channels, guilds, onboarding, roles};
+use rcord_proto::admission::PublicPerson;
+use rcord_proto::guide::{
+    validated_guide, GuideEvent, GuideTask, GuideTaskKind, GuildGuide, HideGuideRequest,
+    MemberGuide, MemberGuideResource, MemberGuideTask, UpdateGuideRequest, GUIDE_KEY_CHANNELS_MAX,
+    GUIDE_UNFINISHED, GUIDE_UNFINISHED_CODE, GUILD_GUIDE_UPDATE, MEMBER_GUIDE_UPDATE,
+};
+use rcord_proto::ids::{ChannelId, GuildId, UserId};
+use rcord_proto::moderation::AuditActionType;
+use rcord_proto::rest::ChannelType;
+use rcord_proto::{Permissions, ProtoError};
+use std::collections::HashSet;
+use std::time::Duration;
+
+const MINUTE: Duration = Duration::from_secs(60);
+const CHANGE_LIMIT: u32 = 20;
+const READ_LIMIT: u32 = 120;
+const FOREIGN_CHANNEL: &str = "a guide only names channels of this server that you can see";
+const WRONG_KIND: &str = "a page or a reading task needs a text channel";
+const FOREIGN_AUTHOR: &str = "the welcome message is signed by a member of the team";
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/guilds/{guild_id}/guide/config", get(config).put(update))
+        .route("/guilds/{guild_id}/guide", get(show))
+        .route("/guilds/{guild_id}/guide/hidden", put(hide))
+}
+
+fn now() -> i64 {
+    i64::try_from(AppState::now_secs()).unwrap_or(i64::MAX)
+}
+
+async fn signer(
+    state: &AppState,
+    guild_id: GuildId,
+    author_id: Option<UserId>,
+) -> AppResult<Option<PublicPerson>> {
+    let Some(author_id) = author_id else {
+        return Ok(None);
+    };
+    if !guilds::is_member(&state.db.pool, guild_id, author_id).await? {
+        return Ok(None);
+    }
+    Ok(admission::people(&state.db.pool, &[author_id])
+        .await?
+        .remove(&author_id))
+}
+
+async fn config_view(state: &AppState, guild_id: GuildId) -> AppResult<Json<GuildGuide>> {
+    let Some(stored) = guides::get(&state.db.pool, guild_id).await? else {
+        return Ok(Json(GuildGuide {
+            guild_id,
+            ..GuildGuide::default()
+        }));
+    };
+    Ok(Json(GuildGuide {
+        guild_id,
+        enabled: stored.enabled,
+        author: signer(state, guild_id, stored.author_id).await?,
+        welcome: stored.welcome,
+        tasks: stored.tasks,
+        resources: stored.resources,
+        updated_at: Some(stored.updated_at),
+    }))
+}
+
+pub async fn config(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+) -> AppResult<Json<GuildGuide>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
+    config_view(&state, guild_id).await
+}
+
+async fn checked_channels(
+    state: &AppState,
+    guild_id: GuildId,
+    editor: UserId,
+    request: &UpdateGuideRequest,
+    previous: Option<&StoredGuide>,
+) -> AppResult<()> {
+    let pool = &state.db.pool;
+    let listed: HashSet<ChannelId> = roles::listed_channel_ids(pool, guild_id, editor)
+        .await?
+        .ok_or(AppError::NotFound)?
+        .into_iter()
+        .collect();
+    let kept: HashSet<ChannelId> = previous
+        .map(|stored| {
+            let tasks = stored.tasks.iter().filter_map(|task| task.channel_id);
+            let pages = stored.resources.iter().map(|page| page.channel_id);
+            tasks.chain(pages).collect()
+        })
+        .unwrap_or_default();
+    let existing = guides::existing_channels(pool, guild_id).await?;
+    let read = request
+        .tasks
+        .iter()
+        .filter(|task| task.kind == GuideTaskKind::ReadChannel)
+        .filter_map(|task| task.channel_id)
+        .chain(request.resources.iter().map(|page| page.channel_id));
+    let written = request
+        .tasks
+        .iter()
+        .filter(|task| task.kind == GuideTaskKind::PostMessage)
+        .filter_map(|task| task.channel_id);
+    let named = read
+        .map(|id| (id, true))
+        .chain(written.map(|id| (id, false)));
+    for (channel_id, reading) in named {
+        if !existing.contains(&channel_id)
+            || !(listed.contains(&channel_id) || kept.contains(&channel_id))
+        {
+            return Err(AppError::BadRequest(FOREIGN_CHANNEL.into()));
+        }
+        let kind = channels::get(pool, channel_id)
+            .await?
+            .ok_or_else(|| AppError::BadRequest(FOREIGN_CHANNEL.into()))?
+            .kind;
+        let fits = if reading {
+            kind == ChannelType::Text
+        } else {
+            kind.has_text_chat()
+        };
+        if !fits {
+            return Err(AppError::BadRequest(WRONG_KIND.into()));
+        }
+    }
+    Ok(())
+}
+
+pub async fn update(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+    Json(body): Json<UpdateGuideRequest>,
+) -> AppResult<Json<GuildGuide>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
+    let request = validated_guide(&body).map_err(AppError::BadRequest)?;
+    state.throttle(&format!("guide:{}", user.id), CHANGE_LIMIT, MINUTE)?;
+    let pool = &state.db.pool;
+    let previous = guides::get(pool, guild_id).await?;
+    checked_channels(&state, guild_id, user.id, &request, previous.as_ref()).await?;
+    let author_id = request.author_id.unwrap_or(user.id);
+    let granted = guilds::member_permissions(pool, guild_id, author_id).await?;
+    let in_team = guilds::is_member(pool, guild_id, author_id).await?
+        && (granted.grants(Permissions::MANAGE_GUILD) || granted.grants(Permissions::KICK_MEMBERS));
+    if !in_team {
+        return Err(AppError::BadRequest(FOREIGN_AUTHOR.into()));
+    }
+    let stored = StoredGuide {
+        enabled: request.enabled,
+        welcome: request.welcome,
+        author_id: Some(author_id),
+        tasks: request.tasks,
+        resources: request.resources,
+        updated_at: now(),
+    };
+    guides::save(pool, guild_id, &stored).await?;
+    Audit::new(guild_id, user.id, AuditActionType::GuideUpdate)
+        .changes(serde_json::json!({
+            "enabled": { "old": previous.as_ref().map(|found| found.enabled), "new": stored.enabled },
+            "tasks": stored.tasks.len(),
+            "resources": stored.resources.len(),
+        }))
+        .record(&state)
+        .await;
+    let _ = state.events.send(GatewayEvent::guild(
+        guild_id,
+        GUILD_GUIDE_UPDATE,
+        GatewayEvent::payload(&GuideEvent { guild_id }),
+    ));
+    config_view(&state, guild_id).await
+}
+
+struct Sight {
+    listed: HashSet<ChannelId>,
+    read: HashSet<ChannelId>,
+    existing: HashSet<ChannelId>,
+}
+
+async fn sight_of(state: &AppState, guild_id: GuildId, user_id: UserId) -> AppResult<Sight> {
+    let pool = &state.db.pool;
+    Ok(Sight {
+        listed: roles::listed_channel_ids(pool, guild_id, user_id)
+            .await?
+            .ok_or(AppError::NotFound)?
+            .into_iter()
+            .collect(),
+        read: roles::visible_channel_ids(pool, guild_id, user_id)
+            .await?
+            .ok_or(AppError::NotFound)?
+            .into_iter()
+            .collect(),
+        existing: guides::existing_channels(pool, guild_id).await?,
+    })
+}
+
+fn shown(task: &GuideTask, sight: &Sight, done: bool) -> Option<MemberGuideTask> {
+    let channel_id = match task.channel_id {
+        None => None,
+        Some(id) if sight.listed.contains(&id) => Some(id),
+        Some(id) if done && !sight.existing.contains(&id) => None,
+        Some(_) => return None,
+    };
+    Some(MemberGuideTask {
+        id: task.id.clone(),
+        title: task.title.clone(),
+        kind: task.kind,
+        channel_id,
+        done,
+    })
+}
+
+async fn newly_done(
+    state: &AppState,
+    guild_id: GuildId,
+    user_id: UserId,
+    tasks: &[GuideTask],
+    done: &HashSet<String>,
+) -> AppResult<Vec<String>> {
+    let mut fresh = Vec::new();
+    for task in tasks.iter().filter(|task| !done.contains(&task.id)) {
+        if guides::fact(&state.db.pool, guild_id, user_id, task).await? {
+            fresh.push(task.id.clone());
+        }
+    }
+    Ok(fresh)
+}
+
+async fn view_of(
+    state: &AppState,
+    guild_id: GuildId,
+    user_id: UserId,
+    stored: StoredGuide,
+) -> AppResult<MemberGuide> {
+    let pool = &state.db.pool;
+    let sight = sight_of(state, guild_id, user_id).await?;
+    let mut done = guides::done(pool, guild_id, user_id).await?;
+    let fresh = newly_done(state, guild_id, user_id, &stored.tasks, &done).await?;
+    guides::record(pool, guild_id, user_id, &fresh, now()).await?;
+    done.extend(fresh);
+    let tasks: Vec<MemberGuideTask> = stored
+        .tasks
+        .iter()
+        .filter_map(|task| shown(task, &sight, done.contains(&task.id)))
+        .collect();
+    let resources = stored
+        .resources
+        .into_iter()
+        .filter(|page| sight.listed.contains(&page.channel_id))
+        .map(|page| {
+            let closed = !sight.read.contains(&page.channel_id);
+            MemberGuideResource {
+                channel_id: page.channel_id,
+                title: page.title,
+                description: if closed {
+                    String::new()
+                } else {
+                    page.description
+                },
+                closed,
+            }
+        })
+        .collect();
+    let recommended = onboarding::get(pool, guild_id)
+        .await?
+        .filter(|found| found.enabled)
+        .map(|found| found.default_channel_ids)
+        .unwrap_or_default();
+    let mut key_channel_ids: Vec<ChannelId> = Vec::new();
+    let named = tasks.iter().filter_map(|task| task.channel_id);
+    for id in named.chain(recommended) {
+        if sight.listed.contains(&id)
+            && !key_channel_ids.contains(&id)
+            && key_channel_ids.len() < GUIDE_KEY_CHANNELS_MAX
+        {
+            key_channel_ids.push(id);
+        }
+    }
+    let finished = tasks.iter().all(|task| task.done);
+    Ok(MemberGuide {
+        guild_id,
+        enabled: true,
+        welcome: stored.welcome,
+        author: signer(state, guild_id, stored.author_id).await?,
+        tasks,
+        resources,
+        key_channel_ids,
+        finished,
+        hidden: finished && guides::is_hidden(pool, guild_id, user_id).await?,
+    })
+}
+
+async fn member_view(
+    state: &AppState,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> AppResult<MemberGuide> {
+    match guides::get(&state.db.pool, guild_id).await? {
+        Some(stored) if stored.enabled => view_of(state, guild_id, user_id, stored).await,
+        _ => Ok(MemberGuide {
+            guild_id,
+            ..MemberGuide::default()
+        }),
+    }
+}
+
+pub async fn show(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+) -> AppResult<Json<MemberGuide>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_member(&state, guild_id, user.id).await?;
+    state.throttle(&format!("guide-read:{}", user.id), READ_LIMIT, MINUTE)?;
+    Ok(Json(member_view(&state, guild_id, user.id).await?))
+}
+
+fn tell_member(state: &AppState, guild_id: GuildId, user_id: UserId) {
+    let _ = state.events.send(GatewayEvent::user(
+        user_id,
+        MEMBER_GUIDE_UPDATE,
+        GatewayEvent::payload(&GuideEvent { guild_id }),
+    ));
+}
+
+pub async fn hide(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+    Json(body): Json<HideGuideRequest>,
+) -> AppResult<Json<MemberGuide>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_member(&state, guild_id, user.id).await?;
+    state.throttle(&format!("guide-hide:{}", user.id), CHANGE_LIMIT, MINUTE)?;
+    let before = member_view(&state, guild_id, user.id).await?;
+    if !before.enabled {
+        return Err(AppError::NotFound);
+    }
+    if body.hidden && !before.finished {
+        return Err(AppError::Refused(ProtoError::new(
+            GUIDE_UNFINISHED_CODE,
+            GUIDE_UNFINISHED,
+        )));
+    }
+    if body.hidden != before.hidden {
+        guides::set_hidden(&state.db.pool, guild_id, user.id, body.hidden, now()).await?;
+        tell_member(&state, guild_id, user.id);
+    }
+    Ok(Json(MemberGuide {
+        hidden: body.hidden,
+        ..before
+    }))
+}
+
+async fn follow(state: &AppState, guild_id: GuildId, user_id: UserId) -> AppResult<()> {
+    let pool = &state.db.pool;
+    let Some(stored) = guides::get(pool, guild_id).await?.filter(|it| it.enabled) else {
+        return Ok(());
+    };
+    let done = guides::done(pool, guild_id, user_id).await?;
+    if stored.tasks.iter().all(|task| done.contains(&task.id))
+        || applications::is_bot(pool, user_id).await?
+    {
+        return Ok(());
+    }
+    let fresh = newly_done(state, guild_id, user_id, &stored.tasks, &done).await?;
+    if guides::record(pool, guild_id, user_id, &fresh, now()).await? {
+        tell_member(state, guild_id, user_id);
+    }
+    Ok(())
+}
+
+pub(super) fn progressed(state: &AppState, guild_id: GuildId, user_id: UserId) {
+    let state = state.clone();
+    tokio::spawn(async move {
+        if let Err(error) = follow(&state, guild_id, user_id).await {
+            tracing::warn!(%error, %guild_id, "the progress of a guide could not be followed");
+        }
+    });
+}

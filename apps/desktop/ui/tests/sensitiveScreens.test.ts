@@ -37,8 +37,8 @@ const NOT_SECRET: readonly Exemption[] = [
 ];
 
 const COPIED: Record<string, string> = {
-  "components/ChannelList.svelte": "the id of a server",
   "components/CodeBlock.svelte": "the source code of a message",
+  "components/GuildMenu.svelte": "the id of a server",
   "components/InviteModal.svelte": "an invitation, meant to be sent",
   "components/MemberPopout.svelte": "the id of a person",
   "components/ProfileConnections.svelte": "the public name of a linked account",
@@ -46,6 +46,7 @@ const COPIED: Record<string, string> = {
   "components/activities/ChessBoard.svelte": "the moves or the position of a game",
   "components/activities/GameResultCard.svelte": "the moves of a game",
   "components/activities/TriviaLobby.svelte": "the model of a quiz file",
+  "components/guild/GuildAccess.svelte": "the chosen address of a server, meant to be sent",
   "components/settings/AdvancedSettings.svelte": "a description of the device, without its account",
   "components/settings/DeveloperSettings.svelte": "public addresses and the user id",
   "lib/games/chessReviewView.ts": "the moves or the position of a game",

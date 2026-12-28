@@ -18,7 +18,7 @@ use axum::{Json, Router};
 use rcord_db::repos::messages::Purged;
 use rcord_db::repos::moderation::NewReport;
 use rcord_db::repos::profiles::{self, ProfileChanges};
-use rcord_db::repos::{channels, guilds, messages, moderation};
+use rcord_db::repos::{admission, channels, guilds, messages, moderation};
 use rcord_proto::application::GuildMemberDetail;
 use rcord_proto::gateway::GuildMemberUpdateEvent;
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, Snowflake, UserId};
@@ -404,6 +404,7 @@ pub async fn ban(
         require_outranking(&state, &guild, actor.id, target).await?;
     }
     throttle(&state, actor.id)?;
+    let waiting = admission::waiting_of(&state.db.pool, guild_id, target).await?;
     let banned = moderation::ban(
         &state.db.pool,
         guild_id,
@@ -421,6 +422,9 @@ pub async fn ban(
     {
         announce_departure(&state, guild_id, target);
         super::applications::after_departure(&state, guild_id, target).await;
+    }
+    if waiting.is_some() {
+        super::admission::refused_by_ban(&state, &guild, target).await;
     }
     let purged = messages::purge_author(
         &state.db.pool,

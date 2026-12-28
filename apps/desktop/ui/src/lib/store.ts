@@ -360,7 +360,7 @@ export type InviteLanding = { code: string; stage: "card" | "login" | "joining";
 
 export type InviteOutcome =
   | { ok: true; guildId: Id }
-  | { ok: false; invalid: boolean; error: string };
+  | { ok: false; invalid: boolean; applying?: true; error: string };
 
 export type ReadMark = {
   guildId: Id | null;

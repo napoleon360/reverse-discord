@@ -537,5 +537,7 @@ pub async fn head(
         chess_exercises: super::chess_exercises::exported(pool, user_id).await?,
         marketplace: super::marketplace::exported(pool, user_id).await?,
         safety: Some(safety(pool, user_id, generated_at).await?),
+        guild_applications: super::admission::exported(pool, user_id, generated_at).await?,
+        guide_progress: super::guides::exported(pool, user_id).await?,
     }))
 }

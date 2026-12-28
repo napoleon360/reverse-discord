@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { InvitePreview } from "../lib/api";
+  import { openApplication } from "../lib/applicationScreen";
   import { avatarPicture, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
   import { forgetInvitePreview, loadInvitePreview } from "../lib/inviteActions";
@@ -57,11 +58,15 @@
       await selectGuild(preview.guild_id);
       return;
     }
+    if (preview.applications === true) {
+      await openApplication({ kind: "invite", code });
+      return;
+    }
     busy = true;
     error = null;
     const outcome = await redeemInvite(code);
     busy = false;
-    if (outcome.ok) {
+    if (outcome.ok || outcome.applying === true) {
       return;
     }
     if (outcome.invalid) {
@@ -127,7 +132,7 @@
         disabled={busy}
         onclick={() => void join()}
       >
-        {member ? "Rejoint" : busy ? "Arrivée…" : "Rejoindre"}
+        {member ? "Rejoint" : busy ? "Arrivée…" : view.preview.applications === true ? "Postuler" : "Rejoindre"}
       </button>
     </div>
     {#if error}

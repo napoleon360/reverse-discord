@@ -6,6 +6,8 @@
   import { appearance } from "../lib/appearance";
   import { motion } from "../lib/avatarMotion";
   import { cssColor, readableNameColor, tagBadgeUrl } from "../lib/cosmeticIds";
+  import { needsApplication } from "../lib/admission";
+  import { openApplication } from "../lib/applicationScreen";
   import { joinDiscoverable } from "../lib/discoverApi";
   import { avatarPicture, initials } from "../lib/format";
   import { adoptGuild } from "../lib/guildActions";
@@ -87,6 +89,12 @@
       await selectGuild(guild.id);
       onclose();
     } catch (error) {
+      if (needsApplication(error)) {
+        const guildId = guild.id;
+        onclose();
+        void openApplication({ kind: "discover", guildId });
+        return;
+      }
       failure = failureText(error);
     } finally {
       busy = false;

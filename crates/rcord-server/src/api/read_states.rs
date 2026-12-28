@@ -94,6 +94,7 @@ pub async fn ack_channel(
         .await?
         .ok_or(AppError::NotFound)?;
     announce(&state, user.id, &acknowledged);
+    super::guide::progressed(&state, access.channel.guild_id, user.id);
     Ok(Json(acknowledged))
 }
 
@@ -116,6 +117,7 @@ pub async fn ack_guild(
     {
         announce(&state, user.id, state_of);
     }
+    super::guide::progressed(&state, guild_id, user.id);
     Ok(Json(GuildAck {
         guild_id,
         read_states: acknowledged,

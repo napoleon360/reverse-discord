@@ -28,6 +28,7 @@ export type DiscoverableGuild = {
   online_count: number;
   joined: boolean;
   verified: boolean;
+  applications?: boolean;
 };
 
 export type DiscoverableApp = {
@@ -229,6 +230,7 @@ export function readDiscoverable(raw: unknown): DiscoverableGuild[] {
       online_count: count(record.online_count),
       joined: record.joined === true,
       verified: record.verified === true,
+      applications: record.applications === true,
     }));
 }
 

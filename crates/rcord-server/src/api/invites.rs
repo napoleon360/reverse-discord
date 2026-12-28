@@ -1,4 +1,5 @@
-use super::guilds::{announce_arrival, announce_membership, known_user, require_member};
+use super::arrivals::{self, Watch};
+use super::guilds::{known_user, require_member};
 use crate::auth::{generate_token, AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::presence;
@@ -6,10 +7,11 @@ use crate::state::AppState;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::Json;
+use rcord_db::repos::admission::Entry;
 use rcord_db::repos::{guilds, invites, moderation, users};
 use rcord_proto::ids::GuildId;
 use rcord_proto::rest::{
-    CreateInviteRequest, Guild, Invite, InviteAcceptance, InviteInfo, InvitePreview, User,
+    CreateInviteRequest, Invite, InviteAcceptance, InviteInfo, InvitePreview, User,
 };
 use rcord_proto::Permissions;
 use std::time::Duration;
@@ -50,7 +52,7 @@ fn invite_options(body: &[u8]) -> AppResult<CreateInviteRequest> {
     }
 }
 
-fn well_formed_code(code: &str) -> bool {
+pub(super) fn well_formed_code(code: &str) -> bool {
     (1..=CODE_MAX_CHARS).contains(&code.len())
         && code
             .chars()
@@ -133,18 +135,22 @@ pub async fn usable_preview(state: &AppState, code: &str) -> AppResult<Option<In
     if !well_formed_code(code) {
         return Ok(None);
     }
-    let Some(invite) = invites::find_usable(&state.db.pool, code).await? else {
+    let door = invites::resolve(&state.db.pool, code).await?;
+    let Some(door) = door.filter(|door| door.usable) else {
         return Ok(None);
     };
-    let Some(guild) = guilds::get(&state.db.pool, invite.guild_id).await? else {
+    let Some(guild) = guilds::get(&state.db.pool, door.guild_id).await? else {
         return Ok(None);
     };
     let members = guilds::member_ids(&state.db.pool, guild.id).await?;
-    let inviter_name = users::find_by_id(&state.db.pool, invite.inviter_id)
-        .await?
-        .map(shown_name);
+    let inviter_name = match &door.invite {
+        Some(invite) => users::find_by_id(&state.db.pool, invite.inviter_id)
+            .await?
+            .map(shown_name),
+        None => None,
+    };
     Ok(Some(InvitePreview {
-        code: invite.code,
+        code: door.code,
         guild_id: guild.id,
         guild_name: guild.name,
         guild_icon_url: guild.icon_url,
@@ -152,10 +158,11 @@ pub async fn usable_preview(state: &AppState, code: &str) -> AppResult<Option<In
         member_count: i64::try_from(members.len()).unwrap_or(i64::MAX),
         online_count: i64::try_from(presence::online_count(&members)).unwrap_or(i64::MAX),
         inviter_name,
-        expires_at: invite.expires_at,
-        max_uses: invite.max_uses,
-        uses: invite.uses,
+        expires_at: door.invite.as_ref().and_then(|invite| invite.expires_at),
+        max_uses: door.invite.as_ref().and_then(|invite| invite.max_uses),
+        uses: door.invite.as_ref().map_or(0, |invite| invite.uses),
         paused: super::raid::invites_paused(state, guild.id).await?,
+        applications: super::admission::reviews(state, guild.id).await?,
     }))
 }
 
@@ -169,12 +176,6 @@ pub async fn preview(
         .ok_or(AppError::NotFound)
 }
 
-async fn joined_guild(state: &AppState, invite: &Invite) -> AppResult<Guild> {
-    guilds::get(&state.db.pool, invite.guild_id)
-        .await?
-        .ok_or(AppError::NotFound)
-}
-
 pub async fn join(
     State(state): State<AppState>,
     user: AuthUser,
@@ -184,39 +185,30 @@ pub async fn join(
     if !well_formed_code(&code) {
         return Err(AppError::NotFound);
     }
-    let known = invites::get(&state.db.pool, &code)
+    let door = invites::resolve(&state.db.pool, &code)
         .await?
         .ok_or(AppError::NotFound)?;
-    if moderation::is_banned(&state.db.pool, known.guild_id, user.id).await? {
+    if moderation::is_banned(&state.db.pool, door.guild_id, user.id).await? {
         return Err(AppError::Forbidden);
     }
-    let guild = joined_guild(&state, &known).await?;
+    let guild = guilds::get(&state.db.pool, door.guild_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
     let member = known_user(&state, user.id).await?;
-    let (invite, joined) = if guilds::is_member(&state.db.pool, known.guild_id, user.id).await? {
-        (known, false)
+    let entry = if guilds::is_member(&state.db.pool, guild.id, user.id).await? {
+        Entry::Already
     } else {
-        super::raid::require_open(&state, known.guild_id).await?;
-        let redeemed = invites::redeem(&state.db.pool, &code, user.id)
+        super::raid::require_open(&state, guild.id).await?;
+        invites::redeem(&state.db.pool, &code, user.id)
             .await?
-            .ok_or(AppError::NotFound)?;
-        (redeemed.invite, redeemed.joined)
+            .filter(|redeemed| redeemed.guild_id == guild.id)
+            .ok_or(AppError::NotFound)?
+            .entry
     };
-    announce_membership(&state, user.id, &guild).await;
-    if joined {
-        announce_arrival(&state, guild.id, member).await;
-        super::moderation::announce_kept_sanctions(&state, guild.id, user.id).await;
-        super::automation_engine::member_joined(&state, guild.id, user.id);
-        super::family::witness(
-            &state,
-            user.id,
-            rcord_db::repos::family::Moment::Guild(guild.id),
-        )
-        .await;
-        super::raid::after_join(&state, guild.id, user.id).await;
-    }
+    let joined = arrivals::enter(&state, &guild, member, entry, Watch::Counted).await?;
     Ok(Json(InviteAcceptance {
-        code: invite.code,
-        guild_id: invite.guild_id,
+        code: door.code,
+        guild_id: guild.id,
         guild,
         joined,
     }))

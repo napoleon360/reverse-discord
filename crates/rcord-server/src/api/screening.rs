@@ -121,6 +121,7 @@ pub async fn accept(
     )?;
     if screening::accept(&state.db.pool, guild_id, user.id).await? {
         tell_member(&state, guild_id, user.id, false);
+        super::guide::progressed(&state, guild_id, user.id);
     }
     let stored = screening::get(&state.db.pool, guild_id).await?;
     Ok(Json(view(guild_id, stored, false)))

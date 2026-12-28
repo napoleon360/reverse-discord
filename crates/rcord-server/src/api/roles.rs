@@ -424,6 +424,7 @@ pub(super) async fn announce_member_state(
         GUILD_MEMBER_UPDATE,
         GatewayEvent::payload(&current),
     ));
+    super::guide::progressed(state, guild_id, user_id);
     Ok(current)
 }
 

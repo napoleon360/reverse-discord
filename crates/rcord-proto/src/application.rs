@@ -222,6 +222,10 @@ pub fn event_gate(event: &str) -> EventGate {
         | crate::ignores::USER_IGNORES_UPDATE
         | crate::ignores::MESSAGE_REQUEST_UPDATE
         | crate::chess_review::CHESS_REVIEW_UPDATE
+        | crate::admission::MEMBER_APPLICATION_UPDATE
+        | crate::admission::GUILD_APPLICATIONS_UPDATE
+        | crate::guide::GUILD_GUIDE_UPDATE
+        | crate::guide::MEMBER_GUIDE_UPDATE
         | crate::marketplace::MOD_REVOKED => EventGate::Never,
         _ => EventGate::Unclassified,
     }

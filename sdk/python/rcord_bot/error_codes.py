@@ -149,6 +149,14 @@ class ErrorCodes:
     PROTECTION_LOCKED = 40171
     FAMILY_CODE_INVALID = 40172
     FAMILY_REFUSED = 40173
+    APPLICATION_REQUIRED = 40174
+    APPLICATION_COOLDOWN = 40175
+    APPLICATIONS_FULL = 40176
+    APPLICATION_SETTLED = 40177
+    APPLICANT_UNAVAILABLE = 40178
+    VANITY_TAKEN = 40179
+    VANITY_RESERVED = 40180
+    GUIDE_UNFINISHED = 40181
     INTERNAL = 50000
     UNAVAILABLE = 50003
     HASHING_BUSY = 50004
@@ -303,6 +311,14 @@ ERROR_EXPLANATIONS: dict[int, str] = {
     40171: "a linked parent has locked the protection of this account",
     40172: "this family code is not valid",
     40173: "this family link is not possible",
+    40174: "this server reviews applications: send one instead of joining",
+    40175: "this server refused an application less than a day ago",
+    40176: "too many applications are already waiting",
+    40177: "this application no longer waits for an answer",
+    40178: "this person cannot join the server for now",
+    40179: "this address is already taken",
+    40180: "this address is reserved",
+    40181: "every task of the guide comes first",
     50000: "the server failed: see its logs",
     50003: "the service is unavailable: retry later",
     50004: "authentication is busy: retry in a few seconds",

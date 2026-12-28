@@ -1,3 +1,4 @@
+use super::admission::Entry;
 use super::attachments::{AttachmentScope, StoredAttachment};
 use super::dms::NewDmMessage;
 use super::messages::NewMessage;
@@ -745,20 +746,20 @@ async fn invites_are_listed_while_usable_and_can_be_revoked() {
         .expect("other guild")
         .is_empty());
 
-    let usable = invites::find_usable(&pool, "limitee")
+    let usable = invites::resolve(&pool, "limitee")
         .await
         .expect("usable lookup")
         .expect("usable invite");
-    assert_eq!(usable, limited);
-    for code in ["expiree", "inconnue"] {
-        assert!(
-            invites::find_usable(&pool, code)
-                .await
-                .expect("unusable lookup")
-                .is_none(),
-            "{code}"
-        );
-    }
+    assert!(usable.usable && !usable.is_vanity());
+    assert_eq!(usable.invite, Some(limited));
+    assert!(invites::resolve(&pool, "expiree")
+        .await
+        .expect("unusable lookup")
+        .is_some_and(|door| !door.usable));
+    assert!(invites::resolve(&pool, "inconnue")
+        .await
+        .expect("unknown lookup")
+        .is_none());
     assert!(!guilds::member_ids(&pool, GUILD)
         .await
         .expect("members")
@@ -768,12 +769,12 @@ async fn invites_are_listed_while_usable_and_can_be_revoked() {
         .await
         .expect("redeem")
         .expect("usable invite");
-    assert!(first.joined);
-    assert_eq!(first.invite.guild_id, GUILD);
-    assert!(invites::find_usable(&pool, "limitee")
+    assert_eq!(first.entry, Entry::Joined);
+    assert_eq!(first.guild_id, GUILD);
+    assert!(invites::resolve(&pool, "limitee")
         .await
         .expect("exhausted lookup")
-        .is_none());
+        .is_some_and(|door| !door.usable));
     assert!(guilds::member_ids(&pool, GUILD)
         .await
         .expect("members")
@@ -791,7 +792,7 @@ async fn invites_are_listed_while_usable_and_can_be_revoked() {
         .await
         .expect("redeem")
         .expect("usable invite");
-    assert!(!again.joined);
+    assert_eq!(again.entry, Entry::Already);
     assert!(invites::redeem(&pool, "expiree", STRANGER)
         .await
         .expect("expired invite")

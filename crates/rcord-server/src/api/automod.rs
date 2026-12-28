@@ -383,8 +383,8 @@ async fn foreign_invite(
         if !local {
             return Ok(Some(link.code));
         }
-        let found = invites::find_usable(&state.db.pool, &link.code).await?;
-        if found.is_some_and(|invite| invite.guild_id != guild_id) {
+        let found = invites::resolve(&state.db.pool, &link.code).await?;
+        if found.is_some_and(|door| door.usable && door.guild_id != guild_id) {
             return Ok(Some(link.code));
         }
     }

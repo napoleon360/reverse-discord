@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { openMyApplications } from "../lib/applicationScreen";
   import { DISCOVER_SECTIONS } from "../lib/discover";
   import type { DiscoverSection } from "../lib/discover";
   import { discoverSection } from "../lib/discoverSection";
@@ -11,6 +12,11 @@
   function choose(section: DiscoverSection): void {
     discoverSection.set(section);
     onnavigate?.();
+  }
+
+  function mine(): void {
+    onnavigate?.();
+    void openMyApplications();
   }
 </script>
 
@@ -34,6 +40,12 @@
         </button>
       </li>
     {/each}
+    <li>
+      <button type="button" class="entry" data-testid="discover-my-applications" onclick={mine}>
+        <span class="glyph" aria-hidden="true"><Icon name="user-plus" size={20} /></span>
+        <span class="label">Mes candidatures</span>
+      </button>
+    </li>
   </ul>
 </nav>
 

@@ -155,6 +155,11 @@ pub enum AuditActionType {
     StickerDelete,
     MessageReactionsClear,
     MessageSensitiveUpdate,
+    AdmissionUpdate,
+    ApplicationApprove,
+    ApplicationReject,
+    VanityUpdate,
+    GuideUpdate,
     MemberNickUpdate,
     AutomodRaidLockdown,
     AutomodRaidLift,
@@ -164,7 +169,7 @@ pub enum AuditActionType {
 }
 
 impl AuditActionType {
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 57] = [
         Self::GuildUpdate,
         Self::ChannelCreate,
         Self::ChannelUpdate,
@@ -211,6 +216,11 @@ impl AuditActionType {
         Self::StickerDelete,
         Self::MessageReactionsClear,
         Self::MessageSensitiveUpdate,
+        Self::AdmissionUpdate,
+        Self::ApplicationApprove,
+        Self::ApplicationReject,
+        Self::VanityUpdate,
+        Self::GuideUpdate,
         Self::MemberNickUpdate,
         Self::AutomodRaidLockdown,
         Self::AutomodRaidLift,
@@ -267,6 +277,11 @@ impl AuditActionType {
             Self::StickerDelete => "sticker_delete",
             Self::MessageReactionsClear => "message_reactions_clear",
             Self::MessageSensitiveUpdate => "message_sensitive_update",
+            Self::AdmissionUpdate => "admission_update",
+            Self::ApplicationApprove => "application_approve",
+            Self::ApplicationReject => "application_reject",
+            Self::VanityUpdate => "vanity_update",
+            Self::GuideUpdate => "guide_update",
             Self::MemberNickUpdate => "member_nick_update",
             Self::AutomodRaidLockdown => "automod_raid_lockdown",
             Self::AutomodRaidLift => "automod_raid_lift",
@@ -489,7 +504,7 @@ mod tests {
             serde_json::to_value(&odd).expect("timeout json"),
             json!({ "duration_secs": 300, "reason": "trop long" })
         );
-        assert_eq!(AuditActionType::ALL.len(), 52);
+        assert_eq!(AuditActionType::ALL.len(), 57);
         assert_eq!(
             AuditActionType::parse("overwrite_create"),
             Some(AuditActionType::OverwriteCreate)

@@ -12,6 +12,7 @@ use crate::state::AppState;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
+use rcord_db::repos::admission::Entry;
 use rcord_db::repos::applications::{
     self, ApplicationRecord, CommandReplacement, Creation, InstallRecord, NewApplication,
 };
@@ -772,7 +773,10 @@ async fn seat_bot(
         seat.permissions,
     )
     .await?;
-    guilds::add_member(pool, guild_id, record.bot_user_id).await?;
+    let entry = guilds::add_member(pool, guild_id, record.bot_user_id).await?;
+    if entry == Entry::ApplicationRequired {
+        return Err(super::arrivals::application_required());
+    }
     rcord_db::repos::roles::assign(pool, guild_id, record.bot_user_id, role.id).await?;
     applications::record_install(
         pool,

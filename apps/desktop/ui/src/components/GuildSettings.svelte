@@ -4,7 +4,7 @@
   import { avatarPicture, displayName } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
   import type { IconName } from "../lib/icons";
-  import { BAN_MEMBERS, MANAGE_GUILD, MANAGE_WEBHOOKS, VIEW_AUDIT_LOG, grants, grantsAny } from "../lib/permissions";
+  import { BAN_MEMBERS, KICK_MEMBERS, MANAGE_GUILD, MANAGE_WEBHOOKS, VIEW_AUDIT_LOG, grants, grantsAny } from "../lib/permissions";
   import { guildGroups } from "../lib/settingsTree";
   import type { GuildNavGroup, GuildSection } from "../lib/settingsTree";
   import { app, findUser, guildPermissions, isGuildOwner, leaveGuild } from "../lib/store";
@@ -48,6 +48,9 @@
   const loadActivities = () => import("./guild/GuildActivities.svelte");
   const loadScreening = () => import("./guild/GuildScreening.svelte");
   const loadOnboarding = () => import("./guild/GuildOnboarding.svelte");
+  const loadAccess = () => import("./guild/GuildAccess.svelte");
+  const loadApplications = () => import("./guild/GuildApplications.svelte");
+  const loadGuide = () => import("./guild/GuildGuideEditor.svelte");
 
   let { onclose, initialSection = "overview" }: Props = $props();
 
@@ -100,6 +103,7 @@
     return guildGroups(guild?.name ?? "", {
       manage: grants(granted, MANAGE_GUILD),
       ban: grants(granted, BAN_MEMBERS),
+      kick: grants(granted, KICK_MEMBERS),
       audit: grants(granted, VIEW_AUDIT_LOG),
       moderate: canModerateGuild($app),
       webhooks: grantsAny(granted, MANAGE_WEBHOOKS | MANAGE_GUILD),
@@ -452,6 +456,30 @@
     {/await}
   {:else if shown === "onboarding" && guild}
     {#await loadOnboarding()}
+      <p class="ui-hint">Chargement…</p>
+    {:then loaded}
+      <loaded.default guildId={guild.id} />
+    {:catch}
+      <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
+    {/await}
+  {:else if shown === "access" && guild}
+    {#await loadAccess()}
+      <p class="ui-hint">Chargement…</p>
+    {:then loaded}
+      <loaded.default guildId={guild.id} onsection={(next: Section) => (section = next)} />
+    {:catch}
+      <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
+    {/await}
+  {:else if shown === "applications" && guild}
+    {#await loadApplications()}
+      <p class="ui-hint">Chargement…</p>
+    {:then loaded}
+      <loaded.default guildId={guild.id} />
+    {:catch}
+      <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
+    {/await}
+  {:else if shown === "guide" && guild}
+    {#await loadGuide()}
       <p class="ui-hint">Chargement…</p>
     {:then loaded}
       <loaded.default guildId={guild.id} />

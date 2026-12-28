@@ -136,6 +136,8 @@ async fn write_all(
         chess_exercises,
         marketplace,
         safety,
+        guild_applications,
+        guide_progress,
     } = head;
     out.raw("{\"format\":");
     out.value(&format)?;
@@ -197,6 +199,12 @@ async fn write_all(
     }
     if let Some(safety) = safety {
         out.field("safety", &safety)?;
+    }
+    if !guild_applications.is_empty() {
+        out.field("guild_applications", &guild_applications)?;
+    }
+    if !guide_progress.is_empty() {
+        out.field("guide_progress", &guide_progress)?;
     }
     out.raw("}");
     out.flush().await

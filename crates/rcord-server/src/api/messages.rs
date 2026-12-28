@@ -587,6 +587,7 @@ pub(super) async fn post_with(
     if thread_id.is_none() {
         super::automation_engine::message_posted(state, &channel, &msg);
     }
+    super::guide::progressed(state, channel.guild_id, user_id);
     let deferred = msg
         .app
         .as_ref()

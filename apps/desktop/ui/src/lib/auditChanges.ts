@@ -13,6 +13,13 @@ const LABELS: Record<string, string> = {
   parent_id: "Catégorie",
   slowmode_secs: "Mode lent",
   user_limit: "Limite de places",
+  enabled: "Activé",
+  applications: "Sur candidature",
+  questions: "Questions",
+  previous: "Ancienne adresse",
+  slug: "Adresse",
+  tasks: "Étapes",
+  resources: "Pages",
 };
 
 type Fields = Record<string, unknown>;

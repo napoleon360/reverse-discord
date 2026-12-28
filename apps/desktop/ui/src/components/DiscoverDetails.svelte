@@ -188,7 +188,7 @@
             data-testid="discover-details-join"
             onclick={() => onjoin(guildEntry)}
           >
-            {guildEntry.joined ? "Ouvrir le serveur" : joining ? "Connexion…" : "Rejoindre le serveur"}
+            {guildEntry.joined ? "Ouvrir le serveur" : joining ? "Connexion…" : guildEntry.applications === true ? "Postuler" : "Rejoindre le serveur"}
           </button>
         </div>
       {:else if subject.kind === "app"}

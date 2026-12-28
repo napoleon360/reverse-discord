@@ -38,7 +38,12 @@ const DECIDING: [(&str, &[&str]); 18] = [
     ),
 ];
 
-const UNMARKED: [(&str, &str, &str); 33] = [
+const UNMARKED: [(&str, &str, &str); 34] = [
+    (
+        "admission::approve",
+        "admission.rs",
+        "an arrival only gives",
+    ),
     (
         "applications::create_unlike_others",
         "applications.rs",

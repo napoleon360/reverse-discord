@@ -217,6 +217,8 @@ pub struct DiscoverableGuild {
     pub joined: bool,
     #[serde(default)]
     pub verified: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub applications: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
