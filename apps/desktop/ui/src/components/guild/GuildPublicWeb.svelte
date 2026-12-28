@@ -129,7 +129,8 @@
       <legend>Pages publiques sur le web</legend>
       <p class="ui-hint">
         Une page simple, lisible sans compte, pour chaque salon que vous ouvrez. Les auteurs y paraissent sous le nom « Membre »,
-        sauf s'ils choisissent de montrer le leur. Rien de ce qui a été écrit avant l'ouverture n'y paraît.
+        sauf s'ils choisissent de montrer le leur. Aucun message écrit avant l'ouverture n'y paraît, mais le nom et le sujet du
+        salon s'y lisent aussitôt.
       </p>
       <RcordSwitch
         bind:checked={() => known.enabled, allow}
@@ -178,6 +179,7 @@
                     Toute personne pourra lire ce salon sans compte, et les moteurs de recherche pourront en garder une copie, même
                     après sa fermeture. Les membres verront la marque « Public sur le web » avant d'écrire.
                   </p>
+                  <p>Le règlement, l'accueil et la candidature du serveur ne protègent pas cette page.</p>
                   <div class="ui-actions">
                     <button type="button" class="button-primary ui-compact" data-first data-testid="public-web-confirm" onclick={() => turn(entry.channel_id, true)}>
                       Ouvrir ce salon à tout le web

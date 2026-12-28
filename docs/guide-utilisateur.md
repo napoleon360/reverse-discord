@@ -134,7 +134,7 @@ Un salon marqué « Public sur le web », dans son en-tête et au-dessus du cham
 - Un nom écrit avec `@` devient « @Membre » sur la page, sauf si cette personne a choisi de montrer son nom.
 - Vos messages d’avant l’ouverture, vos réactions, les fils et vos messages à durée limitée n’y paraissent jamais. Un message supprimé quitte la page aussitôt ; un moteur de recherche peut en garder une copie un temps.
 
-Pour l’équipe : Paramètres du serveur, « Pages publiques » (permission « Gérer le serveur »). Permettez d’abord les pages sur le serveur, puis ouvrez chaque salon voulu. Seul un salon textuel visible par tout le monde, sans limite d’âge, peut être ouvert. Le rendre privé ou réservé aux adultes le ferme ; il faut ensuite le rouvrir à la main, et la page repart de zéro.
+Pour l’équipe : Paramètres du serveur, « Pages publiques » (permission « Gérer le serveur »). Permettez d’abord les pages sur le serveur, puis ouvrez chaque salon voulu. Seul un salon textuel visible par tout le monde, sans limite d’âge, peut être ouvert. Le rendre privé ou réservé aux adultes le ferme ; il faut ensuite le rouvrir à la main, et la page repart de zéro. Le règlement, l’accueil et la candidature du serveur ne protègent pas cette page ; le nom et le sujet du salon y paraissent dès l’ouverture.
 
 ### Couleurs de rôles (J64b)
 

@@ -1336,6 +1336,56 @@ async fn spoilers_leave_only_a_line_behind() {
 }
 
 #[tokio::test]
+async fn a_revised_message_changes_its_page_and_its_quote_at_once() {
+    let open = Open::new("reprise").await;
+    let server = &open.server;
+    let first = server.say(&open.bob, open.room, "première version").await;
+    let message = format!("/channels/{}/messages/{first}", open.room);
+    server
+        .sent(
+            &open.owner,
+            open.room,
+            json!({ "content": "bien noté", "reply_to": first }),
+        )
+        .await;
+    assert_eq!(open.shown().await.matches("première version").count(), 2);
+    for (content, text, quote, hidden) in [
+        (
+            "suite ||surprise||".to_string(),
+            "suite <span class=\"voile\">Contenu masqué</span>",
+            "En réponse à Membre : suite [spoiler]<",
+            "surprise".to_string(),
+        ),
+        (
+            format!("vu avec <@{}>", open.bob.id),
+            "<p>vu avec @Membre</p>",
+            "En réponse à Membre : vu avec @Membre<",
+            open.bob.id.to_string(),
+        ),
+        (
+            format!("https://{HOST}/invite/passage"),
+            "<p>lien interne</p>",
+            "En réponse à Membre : lien interne<",
+            "passage".to_string(),
+        ),
+    ] {
+        server
+            .patch(&message, &open.bob, json!({ "content": content }))
+            .await;
+        let shown = open.shown().await;
+        assert!(shown.contains(text) && shown.contains(quote), "{shown}");
+        assert!(
+            !shown.contains("première version") && !shown.contains(&hidden),
+            "{hidden} in {shown}"
+        );
+    }
+    server.ok(Method::DELETE, &message, &open.bob, None).await;
+    let shown = open.shown().await;
+    assert!(shown.contains("bien noté") && !shown.contains("En réponse à"));
+    open.end().await;
+}
+
+#[tokio::test]
 async fn a_name_appears_only_by_choice_and_never_for_a_protected_account() {
     let open = Open::new("nom").await;
     let server = &open.server;
@@ -1624,6 +1674,27 @@ async fn addresses_follow_the_server_and_the_sitemap_lists_only_what_is_open() {
         .put(&vanity, &open.owner, json!({ "slug": "les-proches" }))
         .await;
     server.nowhere(&named).await;
+    let rival = server.guild(&open.bob, "Voisins").await;
+    let other = server.text_room(&open.bob, rival).await;
+    server
+        .run("DELETE FROM guild_vanities WHERE slug = 'les-amis'")
+        .await;
+    server
+        .put(
+            &format!("/guilds/{rival}/vanity"),
+            &open.bob,
+            json!({ "slug": "les-amis" }),
+        )
+        .await;
+    let taken = format!("/public/g/les-amis/c/{other}");
+    server.nowhere(&taken).await;
+    server.allow(&open.bob, rival, true).await;
+    server.switch(&open.bob, rival, other, true).await;
+    server.nowhere(&named).await;
+    let page = server.page(&taken).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.text.contains("Voisins") && !page.text.contains("Atelier"));
+    server.allow(&open.bob, rival, false).await;
     server
         .put(
             &format!("/guilds/{}/admission", open.guild),

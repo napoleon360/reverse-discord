@@ -14,6 +14,8 @@ const POLL: &str = "Sondage";
 const STICKER: &str = "Autocollant";
 const INNER_ADDRESS: &str = "lien interne";
 const EXCERPT_CHARS: usize = 120;
+const HANDLE_MAX_CHARS: usize = 32;
+const HANDLE_ENDINGS_MAX: usize = 3;
 const PICTURE_MAX_EDGE: i64 = 480;
 const CROWDS: [&str; 2] = ["everyone", "here"];
 const PRIVATE_PATHS: [&str; 4] = ["/api/v1/", "/channels/", "/invite/", "rcord://"];
@@ -126,20 +128,21 @@ fn handle_at(rest: &str) -> &str {
     &rest[..end]
 }
 
-fn shorter(handle: &str) -> Option<&str> {
-    let trimmed = handle.strip_suffix(['.', '-'])?;
-    (!trimmed.is_empty()).then_some(trimmed)
+fn readings(handle: &str) -> impl Iterator<Item = &str> {
+    let kept = handle.trim_end_matches(['.', '-']).len();
+    let longest = handle
+        .char_indices()
+        .nth(HANDLE_MAX_CHARS)
+        .map_or(handle.len(), |(index, _)| index)
+        .min(kept + HANDLE_ENDINGS_MAX);
+    (kept.max(1)..=longest).rev().map(move |end| &handle[..end])
 }
 
 pub(super) fn handles<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     let mut found = HashSet::new();
     for text in texts {
         for (index, _) in text.match_indices('@') {
-            let mut candidate = Some(handle_at(&text[index + 1..])).filter(|name| !name.is_empty());
-            while let Some(name) = candidate {
-                found.insert(canonical_username(name));
-                candidate = shorter(name);
-            }
+            found.extend(readings(handle_at(&text[index + 1..])).map(canonical_username));
         }
     }
     let mut listed: Vec<String> = found.into_iter().collect();
@@ -285,12 +288,10 @@ impl Lexicon {
 
     fn addressed(&self, after: &str) -> Option<(&str, usize)> {
         let handle = handle_at(after);
-        let mut candidate = Some(handle).filter(|name| !name.is_empty());
-        while let Some(name) = candidate {
+        for name in readings(handle) {
             if let Some(user) = self.accounts.get(&canonical_username(name)) {
                 return Some((self.name(*user), name.len()));
             }
-            candidate = shorter(name);
         }
         let kept = handle.trim_end_matches(['.', '-']);
         (!kept.is_empty() && !CROWDS.contains(&kept)).then_some((MEMBER, kept.len()))
@@ -640,13 +641,49 @@ mod tests {
             "\u{E000}gras\u{E001} \u{E00C}javascript:alert(1)\u{E00E}clic\u{E00D} \u{E00A}";
         assert_eq!(
             body(forged, &words()),
-            "<p>gras javascript:alert(1)clic </p>"
+            "<p>\u{FFFD}gras\u{FFFD} \u{FFFD}javascript:alert(1)\u{FFFD}clic\u{FFFD} \u{FFFD}</p>"
         );
         let mut named = words();
         named
             .names
             .insert(1, "\u{E00C}https://x\u{E00E}piège\u{E00D}".to_string());
         assert!(!body("<@1>", &named).contains("href"));
+    }
+
+    #[test]
+    fn an_endless_name_asks_for_a_handful_of_readings() {
+        for tail in [".", "-", ".-"] {
+            let endless = format!("@zoe{}", tail.repeat(3_996 / tail.len()));
+            let found = handles([endless.as_str()]);
+            let weight: usize = found.iter().map(String::len).sum();
+            assert!(
+                found.len() <= HANDLE_ENDINGS_MAX + 1 && weight <= 2 * HANDLE_MAX_CHARS,
+                "{} readings of {weight} bytes",
+                found.len()
+            );
+            assert!(found.contains(&"zoe".to_string()));
+            assert!(body(&endless, &words()).starts_with("<p>@Zoé &lt;b&gt;"));
+        }
+        let stranger = "a".repeat(HANDLE_MAX_CHARS + 1);
+        assert!(handles([format!("@{stranger}").as_str()]).is_empty());
+        assert_eq!(
+            body(&format!("@{stranger}.."), &words()),
+            "<p>@Membre..</p>"
+        );
+    }
+
+    #[test]
+    fn a_private_character_never_opens_what_a_spoiler_hides() {
+        for hidden in [
+            "||a|\u{E000}|secret||",
+            "||a\u{E012}|\u{E01F}|secret||",
+            "\\\u{E000}||secret||",
+            "`\u{E00A}`||secret||",
+        ] {
+            let shown = body(hidden, &words());
+            assert!(!shown.contains("secret"), "{hidden:?} {shown}");
+            assert!(shown.contains(VEILED), "{hidden:?} {shown}");
+        }
     }
 
     #[test]

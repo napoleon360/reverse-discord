@@ -606,6 +606,25 @@ mod tests {
     }
 
     #[test]
+    fn a_role_style_is_checked_like_the_one_of_a_role() {
+        for (color, secondary, style, kept) in [
+            (255, json!(65_280), "gradient", true),
+            (255, json!(null), "gradient", false),
+            (0, json!(65_280), "gradient", false),
+            (255, json!(16_777_216), "gradient", false),
+            (0, json!(null), "holographic", false),
+            (255, json!(null), "rainbow", false),
+        ] {
+            let mut painted = sample();
+            painted["roles"][0]["color"] = json!(color);
+            painted["roles"][0]["color_secondary"] = secondary;
+            painted["roles"][0]["style"] = json!(style);
+            let read = parse_template(&serde_json::to_vec(&painted).expect("json"));
+            assert_eq!(read.is_ok(), kept, "{painted}");
+        }
+    }
+
+    #[test]
     fn broken_references_and_foreign_fields_are_refused() {
         let mut unknown = sample();
         unknown["channels"][1]["parent_id"] = json!("13");

@@ -121,6 +121,14 @@ test("a public channel says so in its header and next to the message field, and 
   assert.ok(source("lib/store.ts").includes("public_web: payload.public_web === true"));
 });
 
+test("before a channel opens, its team learns what does not protect the page and what shows at once", () => {
+  const pane = source("components/guild/GuildPublicWeb.svelte").replace(/\s+/g, " ");
+  const warning = pane.slice(pane.indexOf('data-testid="public-web-warning"'), pane.indexOf('data-testid="public-web-confirm"'));
+  assert.match(warning, /<p>Le règlement, l'accueil et la candidature du serveur ne protègent pas cette page\.<\/p>/);
+  assert.doesNotMatch(warning, /\{#if/);
+  assert.match(pane, /Aucun message écrit avant l'ouverture n'y paraît, mais le nom et le sujet du salon s'y lisent aussitôt\./);
+});
+
 const ROOM = { id: "20", guild_id: "5", name: "annonces", kind: "text", parent_id: null, position: 0 };
 const ME = { id: "1", username: "alice", display_name: null, avatar_url: null };
 

@@ -1217,7 +1217,13 @@ pub(crate) fn readable(content: &str, labels: Labels<'_>) -> String {
 pub(crate) fn marked(content: &str, labels: Labels<'_>) -> String {
     let plain: String = content
         .chars()
-        .filter(|character| !marks::reserved(*character))
+        .map(|character| {
+            if marks::reserved(character) {
+                char::REPLACEMENT_CHARACTER
+            } else {
+                character
+            }
+        })
         .collect();
     rendered(&plain, labels, true)
 }
