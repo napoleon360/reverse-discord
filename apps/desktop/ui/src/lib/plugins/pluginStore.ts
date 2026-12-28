@@ -1,5 +1,7 @@
 import { get, writable, type Readable } from "svelte/store";
 import { PLUGINS_FLAG_KEY } from "../cssBoot";
+import { lookOwner, onLook, readOwn, writeOwn } from "../look";
+import { openOwn } from "../ownDatabase";
 import { KV_PREFIX } from "./bridge";
 import type { GrantState, PluginStatus } from "./permissions";
 
@@ -28,55 +30,29 @@ export type PluginsState = { loaded: boolean; error: string | null; plugins: Plu
 
 export type GrantChange = Partial<Pick<PluginMeta, "granted" | "pending" | "status" | "reason">>;
 
-const DB_NAME = "rcord-plugins";
-const DB_VERSION = 1;
 const PLUGINS = "plugins";
 const ARCHIVES = "archives";
 const OFFLINE_STORE = "La base locale des plugins est inaccessible (navigation privée ou stockage plein).";
 
-const state = writable<PluginsState>({ loaded: false, error: null, plugins: [] });
+const EMPTY: PluginsState = { loaded: false, error: null, plugins: [] };
+const state = writable<PluginsState>(EMPTY);
 
 export const pluginsState: Readable<PluginsState> = { subscribe: state.subscribe };
 
 let loadedRevision: string | null = null;
 let loading: Promise<void> | null = null;
 
-export function readKey(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-export function writeKey(key: string, value: string | null): boolean {
-  try {
-    if (value === null) {
-      localStorage.removeItem(key);
-    } else {
-      localStorage.setItem(key, value);
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
+onLook(() => {
+  loadedRevision = null;
+  loading = null;
+  state.set(EMPTY);
+});
 
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      for (const name of [PLUGINS, ARCHIVES]) {
-        if (!db.objectStoreNames.contains(name)) {
-          db.createObjectStore(name, { keyPath: "id" });
-        }
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error(OFFLINE_STORE));
-    request.onblocked = () => reject(new Error(OFFLINE_STORE));
-  });
+  return openOwn("rcord-plugins", [
+    [PLUGINS, "id"],
+    [ARCHIVES, "id"],
+  ]);
 }
 
 function requestOf<T>(request: IDBRequest): Promise<T> {
@@ -109,22 +85,33 @@ function ordered(plugins: PluginMeta[]): PluginMeta[] {
 }
 
 export function loadPlugins(force = false): Promise<void> {
-  const revision = readKey(PLUGINS_REVISION_KEY);
+  const at = lookOwner();
+  const revision = readOwn(PLUGINS_REVISION_KEY);
   if (!force && get(state).loaded && revision === loadedRevision) {
     return Promise.resolve();
   }
-  loading ??= withStores("readonly", (plugins) => requestOf<PluginMeta[]>(plugins.getAll()))
+  if (loading !== null) {
+    return loading;
+  }
+  const mine = withStores("readonly", (plugins) => requestOf<PluginMeta[]>(plugins.getAll()))
     .then((plugins) => {
-      loadedRevision = revision;
-      state.set({ loaded: true, error: null, plugins: ordered(plugins) });
+      if (at === lookOwner()) {
+        loadedRevision = revision;
+        state.set({ loaded: true, error: null, plugins: ordered(plugins) });
+      }
     })
     .catch(() => {
-      state.update((value) => ({ ...value, loaded: true, error: OFFLINE_STORE }));
+      if (at === lookOwner()) {
+        state.update((value) => ({ ...value, loaded: true, error: OFFLINE_STORE }));
+      }
     })
     .finally(() => {
-      loading = null;
+      if (loading === mine) {
+        loading = null;
+      }
     });
-  return loading;
+  loading = mine;
+  return mine;
 }
 
 async function shelfIn(store: IDBObjectStore, id: string): Promise<{ held: PluginMeta | undefined; others: PluginMeta[] }> {
@@ -132,11 +119,14 @@ async function shelfIn(store: IDBObjectStore, id: string): Promise<{ held: Plugi
   return { held: plugins.find((plugin) => plugin.id === id), others: plugins.filter((plugin) => plugin.id !== id) };
 }
 
-function publish(plugins: PluginMeta[]): void {
+function publish(plugins: PluginMeta[], at: string | null): void {
   const sorted = ordered(plugins);
-  writeKey(PLUGINS_FLAG_KEY, sorted.some((plugin) => plugin.status === "active") ? "1" : null);
+  writeOwn(PLUGINS_FLAG_KEY, sorted.some((plugin) => plugin.status === "active") ? "1" : null, at);
   const revision = `${Date.now()}-${crypto.getRandomValues(new Uint32Array(1))[0].toString(36)}`;
-  writeKey(PLUGINS_REVISION_KEY, revision);
+  writeOwn(PLUGINS_REVISION_KEY, revision, at);
+  if (at !== lookOwner()) {
+    return;
+  }
   loadedRevision = revision;
   state.set({ loaded: true, error: null, plugins: sorted });
 }
@@ -158,6 +148,7 @@ export function capacityIssue(plugins: readonly PluginMeta[], incoming: { id: st
 }
 
 export async function savePlugin(meta: PluginMeta, archive: Uint8Array | null, replan?: (held: PluginMeta) => GrantState): Promise<void> {
+  const at = lookOwner();
   const kept = await withStores("readwrite", async (plugins, archives) => {
     const { held, others } = await shelfIn(plugins, meta.id);
     const next: PluginMeta = replan === undefined || held === undefined ? meta : { ...meta, ...replan(held), installedAt: held.installedAt };
@@ -167,11 +158,15 @@ export async function savePlugin(meta: PluginMeta, archive: Uint8Array | null, r
     }
     return [...others, next];
   });
-  publish(kept);
+  publish(kept, at);
 }
 
 export async function patchPlugin(id: string, change: GrantChange | ((held: PluginMeta) => GrantChange)): Promise<PluginMeta | null> {
+  const at = lookOwner();
   await loadPlugins();
+  if (at !== lookOwner()) {
+    return null;
+  }
   const { next, others } = await withStores("readwrite", async (plugins) => {
     const { held, others } = await shelfIn(plugins, id);
     if (held === undefined) {
@@ -181,7 +176,7 @@ export async function patchPlugin(id: string, change: GrantChange | ((held: Plug
     plugins.put(next);
     return { next, others };
   });
-  publish(next === null ? others : [...others, next]);
+  publish(next === null ? others : [...others, next], at);
   return next;
 }
 
@@ -190,14 +185,15 @@ export async function setStatus(id: string, status: PluginStatus, reason: string
 }
 
 export async function deletePlugin(id: string): Promise<void> {
+  const at = lookOwner();
   const kept = await withStores("readwrite", async (plugins, archives) => {
     const { others } = await shelfIn(plugins, id);
     plugins.delete(id);
     archives.delete(id);
     return others;
   });
-  writeKey(`${KV_PREFIX}${id}`, null);
-  publish(kept);
+  writeOwn(`${KV_PREFIX}${id}`, null, at);
+  publish(kept, at);
 }
 
 export function storedPlugins(): PluginMeta[] {

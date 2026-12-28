@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import type { Id } from "../../lib/api";
+  import { ownName } from "../../lib/look";
   import { checkMods, watchMods } from "../../lib/mods/guardWatch";
   import { CLASS_LABEL, MARKET_VIEW_KEY, fetchCatalog, installsText, marketError, marketPolicy, starsText } from "../../lib/mods/marketplace";
   import type { CatalogQuery, MarketClass, MarketMod, MarketPolicy, MarketSort } from "../../lib/mods/marketplace";
@@ -65,7 +66,7 @@
   function readView(): View {
     const fallback: View = { q: "", kind: null, verifiedOnly: false, sort: "popular", open: null };
     try {
-      const raw = sessionStorage.getItem(MARKET_VIEW_KEY);
+      const raw = sessionStorage.getItem(ownName(MARKET_VIEW_KEY));
       if (raw === null) {
         return fallback;
       }
@@ -84,7 +85,7 @@
 
   function keepView(): void {
     try {
-      sessionStorage.setItem(MARKET_VIEW_KEY, JSON.stringify({ q: search, kind, verifiedOnly, sort, open: openId }));
+      sessionStorage.setItem(ownName(MARKET_VIEW_KEY), JSON.stringify({ q: search, kind, verifiedOnly, sort, open: openId }));
     } catch {
       return;
     }
@@ -334,7 +335,7 @@
           {/each}
           {#each withdrawn as entry (entry.modId)}
             <li data-testid="market-withdrawn">
-              <span class="grow">« <bdi class="mod-text">{entry.name}</bdi> » a été retiré du Marketplace par son auteur : il reste installé sur cet appareil.</span>
+              <span class="grow">« <bdi class="mod-text">{entry.name}</bdi> » a été retiré du Marketplace par son auteur : il reste installé sur cet appareil pour ce compte.</span>
             </li>
           {/each}
         </ul>

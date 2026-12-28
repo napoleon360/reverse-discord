@@ -911,12 +911,17 @@ test("safe mode is asked by ?safemode=1, reached by the shortcut, the guard butt
     history: { state: null, replaceState: (_state: unknown, _title: string, url: string) => replaced.push(url) },
   });
   const boot = await import("../src/lib/cssBoot.ts");
-  stored.set(boot.COMPILED_CSS_KEY, "body { color: red }");
-  stored.set("rcord.mods.soundPacks", "1");
+  const look = await import("../src/lib/look.ts");
+  for (const [key, value] of [["rcord.looks", "1"], ["rcord.token", "jeton"], ["rcord.baseUrl", "https://rcord.test"], ["rcord.activeAccount", "7"]]) {
+    stored.set(key, value);
+  }
+  look.bootLook();
+  stored.set(look.ownName(boot.COMPILED_CSS_KEY), "body { color: red }");
+  stored.set(look.ownName("rcord.mods.soundPacks"), "1");
   assert.equal(boot.bootCustomCss(), null, "no custom CSS is applied while the question is open");
   assert.equal(stored.get(boot.SAFE_MODE_KEY), undefined, "a link received cuts nothing by itself");
   assert.deepEqual(replaced, ["https://rcord.test/channels/1?x=2"]);
-  assert.match(source("src/lib/cssBoot.ts"), /askSafeMode\(\(\) => window\.location\.reload\(\)\)/);
+  assert.match(source("src/lib/cssBoot.ts"), /askSafeMode\(\(\) => window\.location\.reload\(\), \(\) => \(asked = false\)\)/);
   stored.set(boot.SAFE_MODE_KEY, "1");
   assert.equal(boot.bootCustomCss(), null, "no custom CSS is applied in safe mode");
   assert.ok(listeners.includes("keydown"));
@@ -935,7 +940,7 @@ test("safe mode is asked by ?safemode=1, reached by the shortcut, the guard butt
   assert.match(loader, /const PACKS_WAIT_MS = 1500;/);
   assert.match(source("src/components/settings/SoundSettings.svelte"), /if \(!packsInstalled\(\)\) \{/, "the overridden sounds stay listed, marked paused, during safe mode");
   const safe = source("src/lib/safeMode.ts");
-  assert.match(safe, /export function restartInSafeMode\(\): void \{\n  write\(SAFE_MODE_KEY, "1"\);\n  window\.location\.assign\(safeModeUrl\(window\.location\.href\)\);/);
+  assert.match(safe, /export function restartInSafeMode\(\): void \{\n  remember\(SAFE_MODE_KEY, "1"\);\n  window\.location\.assign\(safeModeUrl\(window\.location\.href\)\);/);
   assert.match(source("src/components/settings/AdvancedSettings.svelte"), /data-testid="advanced-safe-restart" onclick=\{restartInSafeMode\}/);
   assert.match(source("src/components/settings/CustomCssSettings.svelte"), /data-testid="safe-mode-restart" onclick=\{restartInSafeMode\}/);
   assert.match(safe, /import\("\.\/mods\/safeBanner"\)/);

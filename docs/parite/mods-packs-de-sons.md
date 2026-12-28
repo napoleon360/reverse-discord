@@ -21,7 +21,7 @@ Fiche écrite avant l’intégration et relue ligne à ligne après. Discord n�
 | 1.5 | Discord : packs fournis par Discord, aucun import | import d’un `.rcordmod`, créateur sans code, export | adapté à rcord : auto-hébergé, demande d’utilisateurs de Discord restée sans réponse |
 | 1.6 | Discord : volume des sons suivant le volume général | limiteur à −1 dBTP puis volumes principal, de catégorie et de nuit de J55 ; égalisation de la sonie à −20 dBFS par pack | adapté à rcord : un fichier importé peut être bien plus fort qu’un son conçu par Discord |
 | 1.7 | Discord : ordinateur et navigateur seulement | client web, bureau Tauri et téléphone (390×844) | adapté à rcord : même client partout |
-| 1.8 | Discord : réglage lié au compte | packs gardés sur l’appareil (IndexedDB `rcord-mods`), synchronisés entre onglets | adapté à rcord : aucun envoi de fichiers au serveur, comme le CSS personnalisé ; choix « à valider » (section 8) |
+| 1.8 | Discord : réglage lié au compte | packs gardés sur l’appareil, séparés par compte (une base IndexedDB `rcord-mods@<serveur>\|<compte>` chacun), synchronisés entre onglets | adapté à rcord : aucun envoi de fichiers au serveur, comme le CSS personnalisé ; choix « à valider » (section 8) |
 
 ## 2. Thèmes
 

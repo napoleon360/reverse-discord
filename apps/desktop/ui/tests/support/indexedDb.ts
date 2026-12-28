@@ -1,7 +1,7 @@
 type Key = string | number;
 type Path = string | string[];
 type Row = Record<string, unknown>;
-type Shape = { keyPath: string; indexes: Map<string, Path>; rows: Map<string, Row> };
+type Shape = { keyPath: string | null; indexes: Map<string, Path>; rows: Map<string, Row> };
 type Handler = (() => void) | null;
 type Contents = Map<string, { version: number; stores: Map<string, Shape> }>;
 
@@ -43,6 +43,8 @@ export class FakeDisk {
   refusePut: ((store: string, row: Row) => boolean) | null = null;
   refuseCommit: ((stores: readonly string[]) => boolean) | null = null;
   refuseOpen: ((database: string) => boolean) | null = null;
+  refuseDelete: ((database: string) => boolean) | null = null;
+  readonly holders = new Map<string, number>();
   generation = 0;
   steps = 0;
   private cutAt: number | null = null;
@@ -77,6 +79,7 @@ export class FakeDisk {
 
   powerOff(): void {
     this.generation += 1;
+    this.holders.clear();
     this.cutAt = null;
     this.resume();
   }
@@ -109,7 +112,7 @@ export class FakeDisk {
     return [...(this.databases.get(database)?.stores.get(store)?.rows.values() ?? [])].map((row) => structuredClone(row));
   }
 
-  seed(database: string, version: number, stores: Record<string, { keyPath: string; indexes?: Record<string, Path>; rows: Row[] }>): void {
+  seed(database: string, version: number, stores: Record<string, { keyPath: string | null; indexes?: Record<string, Path>; rows: Row[] }>): void {
     this.databases.set(database, {
       version,
       stores: new Map(
@@ -118,7 +121,7 @@ export class FakeDisk {
           {
             keyPath: store.keyPath,
             indexes: new Map(Object.entries(store.indexes ?? {})),
-            rows: new Map(store.rows.map((row) => [encoded(row[store.keyPath]), structuredClone(row)])),
+            rows: new Map(store.rows.map((row) => (store.keyPath === null ? [encoded(row.key), row.value as Row] : [encoded(row[store.keyPath]), structuredClone(row)]))),
           },
         ]),
       ),
@@ -139,6 +142,7 @@ class FakeRequest {
   onerror: Handler = null;
   onblocked: Handler = null;
   onupgradeneeded: Handler = null;
+  transaction: { abort: () => void } | null = null;
 }
 
 class FakeTransaction {
@@ -310,7 +314,7 @@ class FakeIndex {
   }
 
   getAllKeys(query: unknown): FakeRequest {
-    return this.store.transaction.place(() => this.matching(query).map((row) => row[this.store.shape.keyPath]));
+    return this.store.transaction.place(() => this.matching(query).map((row) => row[this.store.shape.keyPath ?? ""]));
   }
 }
 
@@ -352,21 +356,29 @@ class FakeStore {
     return this.transaction.place(() => this.all().map((row) => structuredClone(row)));
   }
 
-  put(value: Row): FakeRequest {
-    return this.keep(value, true);
+  get keyPath(): string | null {
+    return this.shape.keyPath;
+  }
+
+  getAllKeys(): FakeRequest {
+    return this.transaction.place(() => [...this.transaction.rows(this.name).keys()].sort().map((key) => JSON.parse(key) as Key));
+  }
+
+  put(value: Row, at?: Key): FakeRequest {
+    return this.keep(value, true, at);
   }
 
   add(value: Row): FakeRequest {
     return this.keep(value, false);
   }
 
-  private keep(value: Row, replace: boolean): FakeRequest {
+  private keep(value: Row, replace: boolean, at?: Key): FakeRequest {
     const row = structuredClone(value);
     return this.transaction.place(() => {
       if (this.transaction.database.disk.refusePut?.(this.name, row) === true) {
         throw refusal("QuotaExceededError", "quota exceeded");
       }
-      const key = row[this.shape.keyPath];
+      const key = this.shape.keyPath === null ? at : row[this.shape.keyPath];
       const rows = this.transaction.writable(this.name);
       if (!replace && rows.has(encoded(key))) {
         throw refusal("ConstraintError", "the key already exists");
@@ -412,12 +424,13 @@ class FakeDatabase {
     return shape;
   }
 
-  get objectStoreNames(): { contains: (name: string) => boolean } {
-    return { contains: (name) => this.disk.databases.get(this.name)?.stores.has(name) === true };
+  get objectStoreNames(): string[] & { contains: (name: string) => boolean } {
+    const names = [...(this.disk.databases.get(this.name)?.stores.keys() ?? [])];
+    return Object.assign(names, { contains: (name: string) => names.includes(name) });
   }
 
-  createObjectStore(name: string, options: { keyPath: string }): { createIndex: (index: string, path: Path) => void } {
-    const shape: Shape = { keyPath: options.keyPath, indexes: new Map(), rows: new Map() };
+  createObjectStore(name: string, options?: { keyPath: string }): { createIndex: (index: string, path: Path) => void } {
+    const shape: Shape = { keyPath: options?.keyPath ?? null, indexes: new Map(), rows: new Map() };
     this.disk.databases.get(this.name)?.stores.set(name, shape);
     return { createIndex: (index, path) => void shape.indexes.set(index, path) };
   }
@@ -456,6 +469,7 @@ class FakeDatabase {
 
   close(): void {
     this.onversionchange = null;
+    this.disk.holders.set(this.name, (this.disk.holders.get(this.name) ?? 1) - 1);
   }
 }
 
@@ -479,10 +493,41 @@ export function closeTab(disk: FakeDisk, life: TabLife): void {
   }
 }
 
-export function fakeIndexedDb(disk: FakeDisk, life: TabLife = { closed: false }): { open: (name: string, version?: number) => FakeRequest } {
+type FakeFactory = {
+  open: (name: string, version?: number) => FakeRequest;
+  deleteDatabase: (name: string) => FakeRequest;
+  databases: () => Promise<{ name: string; version: number }[]>;
+};
+
+export function fakeIndexedDb(disk: FakeDisk, life: TabLife = { closed: false }): FakeFactory {
   const generation = disk.generation;
   return {
-    open(name, version = 1) {
+    async databases() {
+      return [...disk.databases].map(([name, { version }]) => ({ name, version }));
+    },
+    deleteDatabase(name) {
+      const request = new FakeRequest();
+      const attempt = (): void => {
+        if (disk.generation !== generation || life.closed) {
+          return;
+        }
+        if (disk.refuseDelete?.(name) === true) {
+          request.error = refusal("UnknownError", "refused");
+          request.onerror?.();
+          return;
+        }
+        if ((disk.holders.get(name) ?? 0) > 0) {
+          setImmediate(attempt);
+          return;
+        }
+        disk.databases.delete(name);
+        disk.flush();
+        request.onsuccess?.();
+      };
+      setImmediate(attempt);
+      return request;
+    },
+    open(name, wanted) {
       const request = new FakeRequest();
       setImmediate(() => {
         if (disk.generation !== generation || life.closed) {
@@ -494,6 +539,7 @@ export function fakeIndexedDb(disk: FakeDisk, life: TabLife = { closed: false })
           return;
         }
         const known = disk.databases.get(name);
+        const version = wanted ?? known?.version ?? 1;
         if (known !== undefined && known.version > version) {
           request.error = refusal("VersionError", "the stored version is higher");
           request.onerror?.();
@@ -502,8 +548,17 @@ export function fakeIndexedDb(disk: FakeDisk, life: TabLife = { closed: false })
         request.result = new FakeDatabase(disk, name, generation, queueOf(disk, name, generation), life);
         if (known === undefined || known.version < version) {
           disk.databases.set(name, { version, stores: known?.stores ?? new Map() });
+          let aborted = false;
+          request.transaction = { abort: () => (aborted = true) };
           request.onupgradeneeded?.();
+          if (aborted) {
+            disk.databases.delete(name);
+            request.error = refusal("AbortError", "aborted");
+            setImmediate(() => request.onerror?.());
+            return;
+          }
         }
+        disk.holders.set(name, (disk.holders.get(name) ?? 0) + 1);
         afterMicrotasks(() => setImmediate(() => request.onsuccess?.()));
       });
       return request;

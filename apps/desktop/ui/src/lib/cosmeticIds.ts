@@ -125,7 +125,6 @@ const DIGITS = /^\d{1,20}$/;
 const TAG_TEXT = /^[A-Za-z0-9]{2,4}$/;
 const TAG_BADGE = /^[a-z]{2,16}$/;
 const ROOT = "/assets/cosmetics";
-const KEY = "rcord.profileLook";
 
 function colorOf(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffff ? value : null;
@@ -344,34 +343,18 @@ export function nameplateUrl(id: string): string | null {
   return ID.test(id) ? `${ROOT}/nameplates/${id}.svg` : null;
 }
 
-function storedLook(): ProfileLook {
-  const fallback: ProfileLook = { mode: "auto", chatDecorations: false, hideOthers: false };
+export function readProfileLook(raw: string | null): ProfileLook {
+  let entry: Record<string, unknown> | null = null;
   try {
-    const raw: unknown = JSON.parse(localStorage.getItem(KEY) ?? "null");
-    if (raw === null || typeof raw !== "object") {
-      return fallback;
-    }
-    const entry = raw as Record<string, unknown>;
-    const mode = entry.mode === "reduce" || entry.mode === "full" ? entry.mode : "auto";
-    return { mode, chatDecorations: entry.chatDecorations === true, hideOthers: entry.hideOthers === true };
+    entry = entryOf(JSON.parse(raw ?? "null"));
   } catch {
-    return fallback;
+    entry = null;
   }
+  const mode = entry?.mode === "reduce" || entry?.mode === "full" ? entry.mode : "auto";
+  return { mode, chatDecorations: entry?.chatDecorations === true, hideOthers: entry?.hideOthers === true };
 }
 
-export const profileLook = writable<ProfileLook>(storedLook());
-
-export function setProfileLook(patch: Partial<ProfileLook>): void {
-  profileLook.update((current) => {
-    const next = { ...current, ...patch };
-    try {
-      localStorage.setItem(KEY, JSON.stringify(next));
-    } catch {
-      return next;
-    }
-    return next;
-  });
-}
+export const profileLook = writable<ProfileLook>(readProfileLook(null));
 
 export function memberCosmetics(base: Cosmetics | undefined, local: Cosmetics | null | undefined): Cosmetics | undefined {
   if (local === null || local === undefined) {

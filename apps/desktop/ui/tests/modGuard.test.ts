@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
 import { storageEvent } from "./support/dom.ts";
-import { EMPTY, FREE_SHA, PACK_SHA, PLUGIN_SHA, START, THEME_SHA, Tab, pass, plugin, revokedEvent, scene, settle, theme, until } from "./support/modTab.ts";
+import { EMPTY, FREE_SHA, PACK_SHA, PLUGIN_SHA, START, THEME_SHA, Tab, fill, pass, plugin, revokedEvent, scene, settle, theme, until, own } from "./support/modTab.ts";
 import type { CssBoot, Engine, Packs, PluginStore, Runtime, Studio, Surfaces } from "./support/modTab.ts";
 import { blockModule, importsOf } from "./support/modules.ts";
 import { PluginPage, onDevice } from "./support/pluginPage.ts";
@@ -129,7 +129,7 @@ test("when the check cannot be loaded the user is told, plugins wait, themes sta
     assert.equal(tab.view().failures, 1);
     assert.equal(tab.notice(), null, "one short failure stays silent");
     assert.equal(get(surfaces.pluginHealth)["test.horloge"]?.watch, "unchecked", "a plugin does not start unchecked");
-    assert.match(page.local.getItem("rcord.customCss.compiled") ?? "", /--piege/, "a theme nobody revoked stays applied");
+    assert.match(page.local.getItem(own("rcord.customCss.compiled")) ?? "", /--piege/, "a theme nobody revoked stays applied");
     await pass(RETRY_MS[0]);
     assert.equal(tab.view().failures, NOTICE_AFTER);
     assert.equal(tab.notice("mod-guard-title")?.textContent, "Contrôle des mods impossible");
@@ -321,16 +321,16 @@ test("a revocation received while the check cannot load is applied from what the
     await settle();
     assert.equal(other.view().phase, "failed");
     assert.notEqual(other.notice(), null, "a revocation that cannot be enforced now is told at once");
-    assert.equal(page.local.getItem("rcord.customCss.version"), null, "the compiled themes are no longer trusted at the next start");
+    assert.equal(page.local.getItem(own("rcord.customCss.version")), null, "the compiled themes are no longer trusted at the next start");
 
     const next = await new Tab(page).open();
     next.listen();
     next.reply = "unreachable";
     const boot = await next.load<CssBoot>("cssBoot");
-    page.local.setItem("rcord.plugins.on", "1");
+    page.local.setItem(own("rcord.plugins.on"), "1");
     await boot.bootCustomCss();
     await settle();
-    const compiled = page.local.getItem("rcord.customCss.compiled") ?? "";
+    const compiled = page.local.getItem(own("rcord.customCss.compiled")) ?? "";
     assert.match(compiled, /--libre/);
     assert.doesNotMatch(compiled, /--piege/, "the revoked theme is left out without the check module");
     const packs = await next.load<Packs>("mods/soundPacks");
@@ -339,7 +339,7 @@ test("a revocation received while the check cannot load is applied from what the
     assert.equal(engine.soundSource("chat.message"), "native", "the revoked pack plays nothing");
     next.signIn();
     await settle();
-    const saved = stored.rows("rcord-plugins", "plugins")[0];
+    const saved = stored.rows(own("rcord-plugins"), "plugins")[0];
     assert.deepEqual([saved.status, saved.reason], ["quarantined", "Révoqué par l'administration de l'instance : motif non conservé sur cet appareil"]);
     assert.equal(next.registry.blockedFor(next.registry.currentRegistry(), "theme", "piege")?.name, "Piège");
   });
@@ -347,12 +347,12 @@ test("a revocation received while the check cannot load is applied from what the
 
 test("a revoked plugin is put in quarantine even when the plugin engine cannot be loaded, and only the others start once it is back", async () => {
   await scene(async (page, stored) => {
-    stored.seed("rcord-plugins", 1, {
+    stored.seed(own("rcord-plugins"), 1, {
       plugins: { keyPath: "id", rows: [plugin("test.horloge", PLUGIN_SHA), plugin("test.libre", FREE_SHA)] },
       archives: { keyPath: "id", rows: [] },
     });
-    const state = (): unknown[] => stored.rows("rcord-plugins", "plugins").map((row) => [row.id, row.status]);
-    page.local.setItem("rcord.plugins.on", "1");
+    const state = (): unknown[] => stored.rows(own("rcord-plugins"), "plugins").map((row) => [row.id, row.status]);
+    page.local.setItem(own("rcord.plugins.on"), "1");
     blockModule("runtime", true);
     const tab = await new Tab(page).open();
     tab.listen();
@@ -367,7 +367,7 @@ test("a revoked plugin is put in quarantine even when the plugin engine cannot b
     assert.deepEqual(state(), [["test.horloge", "quarantined"], ["test.libre", "active"]], "the quarantine does not wait for the engine");
     assert.notEqual(tab.registry.blockedFor(tab.registry.currentRegistry(), "plugin", "test.horloge"), null);
     assert.equal(page.document.documentElement.byId("rcord-plugin-hosts"), null, "no plugin runs without the engine");
-    assert.doesNotMatch(page.local.getItem("rcord.customCss.compiled") ?? "", /--piege/, "the revoked theme leaves all the same");
+    assert.doesNotMatch(page.local.getItem(own("rcord.customCss.compiled")) ?? "", /--piege/, "the revoked theme leaves all the same");
 
     blockModule("runtime", false);
     const next = await new Tab(page).open();
@@ -385,13 +385,13 @@ test("a revoked plugin is put in quarantine even when the plugin engine cannot b
 });
 
 test("a plugin that runs in one tab stops when another tab, where the plugin engine cannot be loaded, learns that it is revoked", async () => {
-  for (const heard of ["rcord.market.v1", "rcord.plugins.revision"]) {
+  for (const heard of ["rcord.market.v1", own("rcord.plugins.revision")]) {
     await onDevice([CLOCK], async (device) => {
       const running = await device.newTab().visit({ navigation: "navigate" });
       const other = await withoutEngine(device);
       blockModule("runtime", true);
       try {
-        other.modules.panels.relayDispatch("MOD_REVOKED", revokedEvent("plugin", device.disk.rows("rcord-plugins", "plugins")[0].sha256 as string));
+        other.modules.panels.relayDispatch("MOD_REVOKED", revokedEvent("plugin", device.disk.rows(own("rcord-plugins"), "plugins")[0].sha256 as string));
         await settle();
         assert.equal(other.modules.view().trouble, "module");
         assert.deepEqual([running.frames(), device.status()[CLOCK][0]], [[CLOCK], "quarantined"]);
@@ -410,7 +410,7 @@ test("a plugin engine that fails and then loads in the same tab never starts a r
   for (const full of [false, true]) {
     await onDevice([CLOCK], async (device) => {
       const page = await withoutEngine(device);
-      const revoked = revokedEvent("plugin", device.disk.rows("rcord-plugins", "plugins")[0].sha256 as string);
+      const revoked = revokedEvent("plugin", device.disk.rows(own("rcord-plugins"), "plugins")[0].sha256 as string);
       blockModule("runtime", true);
       try {
         device.disk.refusePut = () => full;
@@ -442,7 +442,7 @@ test("the check itself disables what the server lists and says it once, even whe
     tab.registry.rememberRevoked([THEME_SHA]);
     const studio = await tab.load<Studio>("themeStudio");
     await studio.loadStudio();
-    assert.doesNotMatch(page.local.getItem("rcord.customCss.compiled") ?? "", /--piege/);
+    assert.doesNotMatch(page.local.getItem(own("rcord.customCss.compiled")) ?? "", /--piege/);
     tab.reply = { status: 200, body: { ...EMPTY, revoked: [revokedEvent("theme", THEME_SHA), revokedEvent("soundpack", PACK_SHA), revokedEvent("plugin", PLUGIN_SHA)] } };
     const announced = new Set<number>();
     tab.panels.toasts.subscribe((list) => {
@@ -454,10 +454,10 @@ test("the check itself disables what the server lists and says it once, even whe
     tab.panels.relayDispatch("READY", {});
     await until(() => tab.view().verified);
     assert.equal(tab.view().verified, true);
-    const themes = stored.rows("rcord-studio", "items")[0].themes as { id: string; enabled: boolean }[];
+    const themes = stored.rows(own("rcord-studio"), "items")[0].themes as { id: string; enabled: boolean }[];
     assert.deepEqual(themes.map((entry) => [entry.id, entry.enabled]), [["libre", true], ["piege", false]]);
-    assert.deepEqual((stored.rows("rcord-mods", "state")[0].entries as { enabled: boolean }[]).map((entry) => entry.enabled), [false]);
-    assert.equal(stored.rows("rcord-plugins", "plugins")[0].reason, "Révoqué par l'administration de l'instance : Vole les jetons");
+    assert.deepEqual((stored.rows(own("rcord-mods"), "state")[0].entries as { enabled: boolean }[]).map((entry) => entry.enabled), [false]);
+    assert.equal(stored.rows(own("rcord-plugins"), "plugins")[0].reason, "Révoqué par l'administration de l'instance : Vole les jetons");
     assert.equal(tab.registry.blockedFor(tab.registry.currentRegistry(), "theme", "piege")?.reason, "Vole les jetons");
     assert.equal(announced.size, 3);
     await tab.watch.checkMods();
@@ -472,18 +472,20 @@ test("a local base that cannot be read is a failed check, not a clean one, and n
     const tab = await new Tab(page).open();
     tab.listen();
     tab.reply = { status: 200, body: { ...EMPTY, revoked: [revokedEvent("theme", THEME_SHA), revokedEvent("soundpack", PACK_SHA), revokedEvent("plugin", PLUGIN_SHA)] } };
-    for (const name of ["rcord-studio", "rcord-mods", "rcord-plugins"]) {
-      stored.refuseOpen = (database) => database === name;
-      tab.signIn(name);
+    for (const [index, name] of ["rcord-studio", "rcord-mods", "rcord-plugins"].entries()) {
+      const id = String(index + 1);
+      fill(stored, (base) => own(base, id));
+      stored.refuseOpen = (database) => database === own(name, id);
+      tab.signIn(id);
       tab.watch.watchMods("theme");
       await tab.watch.checkMods();
       await settle();
       assert.deepEqual([tab.view().verified, tab.view().trouble], [false, "server"], name);
       if (name === "rcord-studio") {
-        assert.equal(stored.rows("rcord-plugins", "plugins")[0].status, "quarantined", "a broken theme base never shields a revoked plugin");
+        assert.equal(stored.rows(own("rcord-plugins", id), "plugins")[0].status, "quarantined", "a broken theme base never shields a revoked plugin");
       }
     }
-    assert.equal((stored.rows("rcord-studio", "items")[0].themes as unknown[]).length, 2);
+    assert.equal((stored.rows(own("rcord-studio", "1"), "items")[0].themes as unknown[]).length, 2);
     stored.refuseOpen = null;
     await tab.watch.checkMods();
     assert.equal(tab.view().verified, true);
@@ -535,19 +537,19 @@ test("two tabs share what they learn: neither erases a block or a revoked digest
 
 test("a device that comes from the previous release keeps its themes and its known revocations", async () => {
   await scene(async (page, stored) => {
-    page.local.setItem("rcord.customCss.compiled", ":root{--libre:1}\n:root{--piege:1}");
-    page.local.setItem("rcord.customCss.version", "2");
+    page.local.setItem(own("rcord.customCss.compiled"), ":root{--libre:1}\n:root{--piege:1}");
+    page.local.setItem(own("rcord.customCss.version"), "2");
     page.local.setItem("rcord.market.v1", JSON.stringify({ installed: {}, blocked: {}, revokedHashes: [THEME_SHA] }));
     const tab = await new Tab(page).open();
     tab.listen();
     const boot = await tab.load<CssBoot>("cssBoot");
     await boot.bootCustomCss();
     await settle();
-    const compiled = page.local.getItem("rcord.customCss.compiled") ?? "";
+    const compiled = page.local.getItem(own("rcord.customCss.compiled")) ?? "";
     assert.match(compiled, /--libre/);
     assert.doesNotMatch(compiled, /--piege/);
-    assert.equal(page.local.getItem("rcord.customCss.version"), boot.COMPILED_VERSION);
-    assert.equal((stored.rows("rcord-studio", "items")[0].themes as unknown[]).length, 2, "the theme itself is kept on the device");
+    assert.equal(page.local.getItem(own("rcord.customCss.version")), boot.COMPILED_VERSION);
+    assert.equal((stored.rows(own("rcord-studio"), "items")[0].themes as unknown[]).length, 2, "the theme itself is kept on the device");
     tab.signIn();
     await pass(5_000);
     assert.equal(tab.syncs().length, 1, "an old device with an imported theme is checked");
@@ -556,15 +558,15 @@ test("a device that comes from the previous release keeps its themes and its kno
 
 test("guided colours alone never wake the check, and an unknown state always does", async () => {
   await scene(async (page, stored) => {
-    stored.seed("rcord-studio", 1, { items: { keyPath: "id", rows: [{ id: "themes", themes: [theme("main", "Fait main", null)] }] } });
+    stored.seed(own("rcord-studio"), 1, { items: { keyPath: "id", rows: [{ id: "themes", themes: [theme("main", "Fait main", null)] }] } });
     const tab = await new Tab(page).open();
     tab.listen();
     tab.signIn();
     await (await tab.load<Studio>("themeStudio")).loadStudio();
     await pass(10_000);
-    assert.equal(page.local.getItem("rcord.customCss.mods"), "0");
+    assert.equal(page.local.getItem(own("rcord.customCss.mods")), "0");
     assert.equal(tab.syncs().length, 0);
-    page.local.removeItem("rcord.customCss.mods");
+    page.local.removeItem(own("rcord.customCss.mods"));
     const safe = await tab.load<typeof import("../src/lib/safeMode.ts")>("safeMode");
     safe.applyCompiledCss(":root{--main:1}");
     await settle();

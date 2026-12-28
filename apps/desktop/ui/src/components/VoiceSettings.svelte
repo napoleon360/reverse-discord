@@ -645,7 +645,7 @@
       {#if audio.cameraEffect !== "none"}
         <p class="ui-hint" data-testid="camera-effect-hint">
           Calculé sur cet appareil avant l'envoi : un modèle local détecte la personne quinze fois par seconde. Votre
-          image reste sur cet appareil et n'est jamais envoyée ; seul le flux vidéo déjà composé part dans l'appel.
+          image reste sur cet appareil, pour ce compte seulement, et n'est jamais envoyée ; seul le flux vidéo déjà composé part dans l'appel.
         </p>
       {/if}
       <div class="ui-actions">

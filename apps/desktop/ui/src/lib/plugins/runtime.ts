@@ -9,6 +9,7 @@ import type { SoundId } from "../audio/soundManifest";
 import { uiIntent } from "../contextMenu";
 import { CSS_BUDGET_BYTES, sanitizeUserCss } from "../customTheme";
 import { SAFE_MODE_EVENT, SAFE_MODE_KEY } from "../cssBoot";
+import { lookOwner, lookTurn, onLook, ownName, readOwn, recall, writeOwn } from "../look";
 import { guardView, modsVerified, watchMods } from "../mods/guardWatch";
 import { limitChannels } from "../mods/limiter";
 import { heldRevoked, marketRegistry, wearsRevoked } from "../mods/marketRegistry";
@@ -46,8 +47,8 @@ import {
   readInbound,
 } from "./bridge";
 import type { Call, CrashBook, Violation } from "./bridge";
-import { crashReason, markPlugin, pluginsBeforeCrash, settleCrash } from "./pageCrash";
-import { loadPlugins, pluginsState, readArchive, readKey, setStatus, storedPlugins, writeKey, PLUGINS_REVISION_KEY } from "./pluginStore";
+import { crashReason, leaveRun, markPlugin, pluginsBeforeCrash, settleCrash } from "./pageCrash";
+import { loadPlugins, pluginsState, readArchive, setStatus, storedPlugins, PLUGINS_REVISION_KEY } from "./pluginStore";
 import type { PluginMeta } from "./pluginStore";
 import {
   JOURNAL_MAX,
@@ -102,7 +103,7 @@ let resyncWanted = false;
 let crashHandled = false;
 
 function safeMode(): boolean {
-  return readKey(SAFE_MODE_KEY) === "1";
+  return recall(SAFE_MODE_KEY) === "1";
 }
 
 function journal(pluginId: string, method: string, outcome: JournalEntry["outcome"], detail: string): void {
@@ -286,8 +287,9 @@ async function quarantine(host: Host, violation: Violation): Promise<void> {
 }
 
 async function quarantineAfterCrash(): Promise<void> {
+  const turn = lookTurn;
   const before = await pluginsBeforeCrash();
-  if (get(pluginsState).error !== null) {
+  if (get(pluginsState).error !== null || turn !== lookTurn || lookOwner() === null) {
     return;
   }
   const suspects = storedPlugins().filter((meta) => meta.status === "active" && before[meta.id] === meta.sha256);
@@ -299,6 +301,9 @@ async function quarantineAfterCrash(): Promise<void> {
       () => barred.delete(meta.id),
       () => undefined,
     );
+  }
+  if (turn !== lookTurn) {
+    return;
   }
   crashHandled = true;
   settleCrash();
@@ -420,7 +425,7 @@ function protectedZoneShown(): boolean {
 }
 
 function kvRead(host: Host): Record<string, string> {
-  const raw = readKey(`${KV_PREFIX}${host.meta.id}`);
+  const raw = readOwn(`${KV_PREFIX}${host.meta.id}`);
   if (raw === null) {
     return {};
   }
@@ -512,7 +517,7 @@ function perform(host: Host, id: number, call: Call): void {
       if (kvBytes(entries) > STORAGE_MAX_BYTES) {
         return fail("mémoire locale pleine : 64 Ko au plus par plugin");
       }
-      if (!writeKey(`${KV_PREFIX}${host.meta.id}`, Object.keys(entries).length === 0 ? null : JSON.stringify(entries))) {
+      if (!writeOwn(`${KV_PREFIX}${host.meta.id}`, Object.keys(entries).length === 0 ? null : JSON.stringify(entries))) {
         return fail("le stockage du navigateur refuse l'écriture");
       }
       return done();
@@ -653,6 +658,7 @@ function startRefusal(meta: PluginMeta): Promise<unknown> | null {
 }
 
 async function startHost(meta: PluginMeta): Promise<void> {
+  const turn = lookTurn;
   const early = startRefusal(meta);
   if (early !== null) {
     await early;
@@ -669,6 +675,9 @@ async function startHost(meta: PluginMeta): Promise<void> {
     mod = verdict !== null && verdict.ok && verdict.mod.sha256 === meta.sha256 && verdict.mod.code !== null ? verdict.mod : null;
   } catch {
     mod = null;
+  }
+  if (turn !== lookTurn) {
+    return;
   }
   const late = startRefusal(meta);
   if (late !== null) {
@@ -863,9 +872,21 @@ function onSafeMode(): void {
 }
 
 function onStorage(event: StorageEvent): void {
-  if (event.key === PLUGINS_REVISION_KEY || event.key === SAFE_MODE_KEY) {
+  if (event.key === ownName(PLUGINS_REVISION_KEY) || event.key === SAFE_MODE_KEY) {
     void syncPlugins(true);
   }
+}
+
+function changeOwner(): void {
+  stopAllPlugins();
+  leaveRun();
+  crashHandled = false;
+  crashes.clear();
+  barred.clear();
+  lastEvents.clear();
+  pluginHealth.set({});
+  pluginJournal.set({});
+  void syncPlugins(true);
 }
 
 export function bootPlugins(): void {
@@ -874,6 +895,7 @@ export function bootPlugins(): void {
   }
   booted = true;
   setActionSink(dispatchAction);
+  onLook(changeOwner);
   window.addEventListener("message", onMessage);
   window.addEventListener(SAFE_MODE_EVENT, onSafeMode);
   window.addEventListener("storage", onStorage);

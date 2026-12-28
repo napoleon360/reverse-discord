@@ -1,0 +1,474 @@
+import { ACTIVE_KEY } from "./accountVault";
+import { LOOKS_KEY, lookOwner, openLook, ownName, recall, remember, wearLook } from "./look";
+import type { LookKey } from "./look";
+import { OWN_DATABASES, STORE_WAIT_MS, SlowStore, namesIn, openNamed, openShaped } from "./ownDatabase";
+import type { OwnDatabase, StoreShape } from "./ownDatabase";
+import { pushToast } from "./toasts";
+
+const JOURNAL = "rcord-looks";
+const PAGES = "journal";
+const HEIR = "heir";
+const LOCK = "rcord-looks";
+const ERASE_KEY = "rcord.looks.erase";
+const MARKET_KEY = "rcord.market.v1";
+const KV_PREFIX = "mod_kv:";
+const SETTLE_WAIT_MS = 4_000;
+const DONE = "1";
+const DONE_WITH_ERASURES = "1+";
+
+export const SYNCED_KEYS: readonly LookKey[] = ["rcord.appearance", "rcord.avatarMotion", "rcord.appIcon", "rcord.typingIndicator"];
+
+export const KEPT_KEYS: readonly LookKey[] = [
+  ...SYNCED_KEYS,
+  "rcord.display",
+  "rcord.profileLook",
+  "rcord.customCss.compiled",
+  "rcord.customCss.version",
+  "rcord.customCss.wallpaper",
+  "rcord.customCss.guided",
+  "rcord.customCss.mods",
+  "rcord.customCss.revision",
+  "rcord.mods.soundPacks",
+  "rcord.mods.revision",
+  "rcord.plugins.on",
+  "rcord.plugins.revision",
+  "rcord.cameraBackdrop",
+  "rcord.chess.prefs",
+  "rcord.poker.prefs",
+];
+
+export const TAB_KEYS: readonly LookKey[] = ["rcord.plugins.run", "rcord.market.view"];
+
+type Heir = { id: typeof HEIR; owner: string; keys: Record<string, string>; done: boolean };
+
+function storedNames(): string[] {
+  try {
+    return namesIn(localStorage);
+  } catch {
+    return [];
+  }
+}
+
+function within<T>(work: Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new SlowStore(JOURNAL)), STORE_WAIT_MS);
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
+function answer<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error(JOURNAL));
+  });
+}
+
+function transact<T>(db: IDBDatabase, store: string, mode: IDBTransactionMode, act: (store: IDBObjectStore) => Promise<T>): Promise<T> {
+  const transaction = db.transaction(store, mode, { durability: "strict" });
+  const ended = new Promise<void>((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error ?? new Error(JOURNAL));
+  });
+  return within(Promise.all([act(transaction.objectStore(store)), ended]).then(([value]) => value));
+}
+
+async function sameValue(left: unknown, right: unknown): Promise<boolean> {
+  if (left instanceof Blob && right instanceof Blob) {
+    return left.size === right.size && left.type === right.type && sameValue(await left.arrayBuffer(), await right.arrayBuffer());
+  }
+  if (left instanceof ArrayBuffer && right instanceof ArrayBuffer) {
+    return sameValue(new Uint8Array(left), new Uint8Array(right));
+  }
+  if (ArrayBuffer.isView(left) && ArrayBuffer.isView(right)) {
+    const a = new Uint8Array(left.buffer, left.byteOffset, left.byteLength);
+    const b = new Uint8Array(right.buffer, right.byteOffset, right.byteLength);
+    return a.length === b.length && a.every((byte, index) => byte === b[index]);
+  }
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object") {
+    return Object.is(left, right);
+  }
+  const mine = Object.entries(left);
+  const theirs = right as Record<string, unknown>;
+  if (left.constructor !== right.constructor || mine.length !== Object.keys(right).length) {
+    return false;
+  }
+  for (const [key, value] of mine) {
+    if (!(key in right) || !(await sameValue(value, theirs[key]))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sketch(value: unknown): string {
+  return JSON.stringify(value, (_, part: unknown) => {
+    if (part instanceof Blob) {
+      return [part.size, part.type];
+    }
+    return part instanceof ArrayBuffer || ArrayBuffer.isView(part) ? part.byteLength : part;
+  });
+}
+
+function removeDatabase(name: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), STORE_WAIT_MS);
+    const settle = (gone: boolean): void => {
+      clearTimeout(timer);
+      resolve(gone);
+    };
+    try {
+      const request = indexedDB.deleteDatabase(name);
+      request.onsuccess = () => settle(true);
+      request.onerror = () => settle(false);
+    } catch {
+      settle(false);
+    }
+  });
+}
+
+async function openFormer(name: OwnDatabase): Promise<IDBDatabase | null> {
+  if (typeof indexedDB.databases === "function") {
+    const known = await within(indexedDB.databases());
+    if (!known.some((entry) => entry.name === name)) {
+      return null;
+    }
+  }
+  let missing = false;
+  try {
+    return await openNamed(name, undefined, (request) => {
+      missing = true;
+      request.transaction?.abort();
+    });
+  } catch (failure) {
+    if (missing) {
+      return null;
+    }
+    throw failure;
+  }
+}
+
+async function moveRow(from: IDBDatabase, to: IDBDatabase, store: string, key: IDBValidKey): Promise<void> {
+  const value: unknown = await transact(from, store, "readonly", (rows) => answer(rows.get(key)));
+  if (value === undefined) {
+    return;
+  }
+  await transact(to, store, "readwrite", async (rows) => {
+    if ((await answer(rows.get(key))) === undefined) {
+      await answer(rows.keyPath === null ? rows.put(value, key) : rows.put(value));
+    }
+  });
+  const kept: unknown = await transact(to, store, "readonly", (rows) => answer(rows.get(key)));
+  if (kept === undefined) {
+    throw new Error(JOURNAL);
+  }
+  if (!(await sameValue(value, kept))) {
+    return;
+  }
+  const mark = sketch(value);
+  await transact(from, store, "readwrite", async (rows) => {
+    if (sketch(await answer(rows.get(key))) === mark) {
+      await answer(rows.delete(key));
+    }
+  });
+}
+
+async function moveDatabase(name: OwnDatabase, owner: string): Promise<void> {
+  const from = await openFormer(name);
+  if (from === null) {
+    return;
+  }
+  let left = 0;
+  try {
+    const stores = Array.from(from.objectStoreNames);
+    const shape: StoreShape = stores.map((store) => {
+      const { keyPath } = from.transaction(store).objectStore(store);
+      return [store, typeof keyPath === "string" ? keyPath : null];
+    });
+    const to = await openShaped(ownName(name, owner), shape);
+    try {
+      for (const store of stores) {
+        for (const key of await transact(from, store, "readonly", (rows) => answer(rows.getAllKeys()))) {
+          await moveRow(from, to, store, key);
+        }
+        left += (await transact(from, store, "readonly", (rows) => answer(rows.getAllKeys()))).length;
+      }
+    } finally {
+      to.close();
+    }
+  } finally {
+    from.close();
+  }
+  if (left === 0) {
+    void removeDatabase(name);
+  }
+}
+
+function installedPart(raw: string | null): string | null {
+  try {
+    const { installed } = JSON.parse(raw ?? "{}") as { installed?: object };
+    return installed === undefined || installed === null || Object.keys(installed).length === 0 ? null : JSON.stringify({ installed });
+  } catch {
+    return null;
+  }
+}
+
+function withoutInstalled(raw: string): string {
+  const { installed: _moved, ...shared } = JSON.parse(raw) as Record<string, unknown>;
+  return JSON.stringify(shared);
+}
+
+function snapshot(recent: boolean): Record<string, string> {
+  const keys: Record<string, string> = {};
+  for (const key of storedNames()) {
+    const value = recall(key);
+    if (value !== null && (key.startsWith(KV_PREFIX) ? !key.includes("@") : (KEPT_KEYS as readonly string[]).includes(key)) && (recent || !(SYNCED_KEYS as readonly string[]).includes(key))) {
+      keys[key] = value;
+    }
+  }
+  const installed = installedPart(recall(MARKET_KEY));
+  if (installed !== null) {
+    keys["rcord.market.installed"] = installed;
+  }
+  return keys;
+}
+
+function dropInstalled(): void {
+  const market = recall(MARKET_KEY);
+  if (market !== null && installedPart(market) !== null) {
+    remember(MARKET_KEY, withoutInstalled(market));
+  }
+}
+
+function dropFormerKeys(): void {
+  Object.keys(snapshot(true)).forEach((key) => remember(key, null));
+  dropInstalled();
+}
+
+function moveKeys({ owner, keys }: Heir, journaled: boolean): void {
+  for (const [key, value] of Object.entries(keys)) {
+    const own = ownName(key, owner);
+    const former = recall(key);
+    const place = (): boolean => remember(own, value) && recall(own) === value;
+    if (recall(own) === null && !place()) {
+      if (journaled) {
+        remember(key, null);
+      }
+      if (!journaled || !place()) {
+        remember(own, null);
+        remember(key, former);
+        throw new Error(key);
+      }
+    }
+    if (recall(key) === value) {
+      remember(key, null);
+    }
+  }
+  dropInstalled();
+  SYNCED_KEYS.forEach((key) => remember(key, null));
+}
+
+function moveTab(owner: string): void {
+  try {
+    for (const key of TAB_KEYS) {
+      const value = sessionStorage.getItem(key);
+      if (value !== null) {
+        sessionStorage.setItem(ownName(key, owner), value);
+        sessionStorage.removeItem(key);
+      }
+    }
+  } catch {
+    return;
+  }
+}
+
+function openJournal(): Promise<IDBDatabase> {
+  return openShaped(JOURNAL, [[PAGES, "id"]]);
+}
+
+async function heirOf(owner: string, recent: boolean): Promise<Heir> {
+  const db = await openJournal();
+  try {
+    await transact(db, PAGES, "readwrite", async (rows) => {
+      if ((await answer(rows.get(HEIR))) === undefined) {
+        const marked = recall(LOOKS_KEY);
+        await answer(rows.put({ id: HEIR, owner: marked ?? owner, keys: snapshot(recent || marked !== null), done: false } satisfies Heir));
+      }
+    });
+    return (await transact(db, PAGES, "readonly", (rows) => answer(rows.get(HEIR)))) as Heir;
+  } finally {
+    db.close();
+  }
+}
+
+async function closeJournal(heir: Heir): Promise<void> {
+  const db = await openJournal();
+  try {
+    await transact(db, PAGES, "readwrite", (rows) => answer(rows.put({ ...heir, done: true } satisfies Heir)));
+  } finally {
+    db.close();
+  }
+}
+
+function owedErasures(): string[] {
+  try {
+    const listed: unknown = JSON.parse(recall(ERASE_KEY) ?? "[]");
+    return Array.isArray(listed) ? listed.filter((entry): entry is string => typeof entry === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+async function nothingFormer(): Promise<boolean> {
+  if (recall(LOOKS_KEY) !== null || Object.keys(snapshot(true)).length > 0 || typeof indexedDB.databases !== "function") {
+    return false;
+  }
+  const known = (await within(indexedDB.databases())).map((entry) => entry.name);
+  return ![JOURNAL, ...OWN_DATABASES].some((name) => known.includes(name));
+}
+
+function storeForbidden(failure: unknown): boolean {
+  return failure instanceof Error && ["InvalidStateError", "SecurityError", "ReferenceError"].includes(failure.name);
+}
+
+async function moveLook(owner: string, recent: boolean): Promise<void> {
+  if (recall(LOOKS_KEY)?.[0] !== DONE) {
+    let heir: Heir | null;
+    try {
+      heir = (await nothingFormer()) ? null : await heirOf(owner, recent);
+    } catch (failure) {
+      if (!storeForbidden(failure)) {
+        throw failure;
+      }
+      const marked = recall(LOOKS_KEY) ?? owner;
+      remember(LOOKS_KEY, marked);
+      if (marked === owner) {
+        moveKeys({ id: HEIR, owner, keys: snapshot(recent), done: false }, false);
+      }
+      openLook(owner);
+      return;
+    }
+    if (heir !== null) {
+      if (!heir.done && heir.owner !== owner) {
+        openLook(owner);
+        return;
+      }
+      if (!heir.done) {
+        remember(LOOKS_KEY, owner);
+        moveKeys(heir, true);
+        moveTab(owner);
+        for (const name of OWN_DATABASES) {
+          await moveDatabase(name, owner);
+        }
+        await closeJournal(heir);
+      } else {
+        moveKeys(heir, true);
+        dropFormerKeys();
+      }
+    }
+    remember(LOOKS_KEY, owedErasures().length === 0 ? DONE : DONE_WITH_ERASURES);
+  }
+  openLook(owner);
+}
+
+async function erase(owner: string): Promise<boolean> {
+  for (const key of storedNames().filter((name) => name.endsWith(`@${owner}`))) {
+    remember(key, null);
+  }
+  try {
+    namesIn(sessionStorage)
+      .filter((name) => name.endsWith(`@${owner}`))
+      .forEach((name) => sessionStorage.removeItem(name));
+  } catch {
+    return false;
+  }
+  if (typeof indexedDB === "undefined") {
+    return true;
+  }
+  const targets = OWN_DATABASES.map((name) => ownName(name, owner));
+  const db = await openJournal().catch(() => null);
+  if (db !== null) {
+    try {
+      const heir = (await transact(db, PAGES, "readonly", (rows) => answer(rows.get(HEIR)))) as Heir | undefined;
+      if (heir?.owner === owner) {
+        dropFormerKeys();
+        targets.push(...OWN_DATABASES);
+        await transact(db, PAGES, "readwrite", (rows) => answer(rows.put({ ...heir, keys: {}, done: true } satisfies Heir)));
+      }
+    } finally {
+      db.close();
+    }
+  }
+  return (await Promise.all(targets.map(removeDatabase))).every((gone) => gone);
+}
+
+async function payErasures(): Promise<void> {
+  const left: string[] = [];
+  for (const owner of owedErasures()) {
+    if (!(await erase(owner).catch(() => false))) {
+      left.push(owner);
+    }
+  }
+  remember(ERASE_KEY, left.length === 0 ? null : JSON.stringify(left));
+  if (recall(LOOKS_KEY)?.[0] === DONE) {
+    remember(LOOKS_KEY, left.length === 0 ? DONE : DONE_WITH_ERASURES);
+  }
+}
+
+function alone<T>(work: () => Promise<T>): Promise<T> {
+  const locks = navigator.locks as LockManager | undefined;
+  return locks === undefined ? work() : (locks.request(LOCK, work) as Promise<T>);
+}
+
+function tellWaiting(): void {
+  pushToast({
+    title: "Votre personnalisation n'a pas pu être préparée",
+    body: "Elle reste conservée sur cet appareil. Fermez les autres onglets de rcord et libérez de l'espace si le stockage est plein, puis rechargez la page.",
+    tone: "warning",
+    action: { label: "Recharger", testid: "look-reload", run: () => window.location.reload() },
+  });
+}
+
+function settle(owner: string, recent: boolean): Promise<void> {
+  let late = false;
+  const work = alone(async () => {
+    if (owedErasures().length > 0) {
+      await payErasures();
+    }
+    if (owedErasures().includes(owner)) {
+      throw new Error(ERASE_KEY);
+    }
+    await moveLook(owner, recent);
+  }).then(
+    () => {
+      if (late && lookOwner() === owner) {
+        wearLook(owner, true);
+      }
+    },
+    () => tellWaiting(),
+  );
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      late = true;
+      resolve();
+    }, SETTLE_WAIT_MS);
+    void work.finally(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+export async function settleLook(owner: string, id: string, last: string | null): Promise<boolean> {
+  await settle(owner, last === null || last === id);
+  if ((recall(ACTIVE_KEY) ?? id) !== id) {
+    window.location.reload();
+    return false;
+  }
+  wearLook(owner, true);
+  return true;
+}
+
+export async function forgetLook(owner: string): Promise<void> {
+  remember(ERASE_KEY, JSON.stringify([...new Set([...owedErasures(), owner])]));
+  await alone(payErasures);
+}

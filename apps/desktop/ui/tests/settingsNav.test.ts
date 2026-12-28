@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { channelShown, readHideMuted, withHideMuted } from "../src/lib/channelFilter.ts";
+import { channelShown } from "../src/lib/channelFilter.ts";
+import { readHideMuted, withHideMuted } from "../src/lib/hideMuted.ts";
 import { foldText, searchSettings } from "../src/lib/settingsCatalog.ts";
 import type { SettingsEntry } from "../src/lib/settingsCatalog.ts";
 

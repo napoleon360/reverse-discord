@@ -7,7 +7,7 @@ import type { PluginMeta } from "../src/lib/plugins/pluginStore.ts";
 import { storageEvent } from "./support/dom.ts";
 import type { FakePage } from "./support/dom.ts";
 import type { FakeDisk } from "./support/indexedDb.ts";
-import { EMPTY, FREE_SHA, PACK_SHA, PLUGIN_SHA, THEME_SHA, Tab, pack, pass, plugin, revokedEvent, scene, settle, theme, until } from "./support/modTab.ts";
+import { EMPTY, FREE_SHA, PACK_SHA, PLUGIN_SHA, THEME_SHA, Tab, pack, pass, plugin, revokedEvent, scene, settle, theme, until, own } from "./support/modTab.ts";
 import type { CssBoot, Engine, Packs, PluginStore, Studio, Surfaces } from "./support/modTab.ts";
 import { blockModule, moduleOf } from "./support/modules.ts";
 import { onDevice } from "./support/pluginPage.ts";
@@ -21,7 +21,7 @@ type Permissions = typeof import("../src/lib/plugins/permissions.ts");
 const CLOCK = "test.horloge";
 const NEW_SHA = "e".repeat(64);
 const REGISTRY = "rcord.market.v1";
-const COMPILED = "rcord.customCss.compiled";
+const COMPILED = own("rcord.customCss.compiled");
 const SAFE = "rcord.customCss.safe";
 const STEPS = 16;
 const COMPONENTS = new URL("../src/components/", import.meta.url);
@@ -64,14 +64,14 @@ function modOf(kind: "theme" | "soundpack", id = "neuf"): VerifiedMod {
 }
 
 function themesOn(disk: FakeDisk): string {
-  const [record] = disk.rows("rcord-studio", "items");
+  const [record] = disk.rows(own("rcord-studio"), "items");
   return (record.themes as { id: string; enabled: boolean }[]).map((entry) => `${entry.id}:${entry.enabled ? "on" : "off"}`).join(" ");
 }
 
 function forget(page: FakePage, tab: Tab, disk: FakeDisk): void {
   page.local.removeItem(REGISTRY);
   tab.registry.marketRegistry.set({ installed: {}, blocked: {}, revokedHashes: [], cursors: {}, updates: {}, withdrawn: [], elsewhere: [], checkedAt: null });
-  disk.seed("rcord-studio", 1, { items: { keyPath: "id", rows: [{ id: "themes", themes: [theme("libre", "Libre", FREE_SHA), theme("piege", "Piège", THEME_SHA)] }] } });
+  disk.seed(own("rcord-studio"), 1, { items: { keyPath: "id", rows: [{ id: "themes", themes: [theme("libre", "Libre", FREE_SHA), theme("piege", "Piège", THEME_SHA)] }] } });
 }
 
 for (const [how, byHash] of [
@@ -114,7 +114,7 @@ for (const [how, byHash] of [
     await onDevice([CLOCK], async (device) => {
       const page = await device.newTab().visit({ navigation: "navigate" });
       assert.deepEqual(page.frames(), [CLOCK]);
-      const sha256 = device.disk.rows("rcord-plugins", "plugins")[0].sha256 as string;
+      const sha256 = device.disk.rows(own("rcord-plugins"), "plugins")[0].sha256 as string;
       installed(page.modules, "plugin", CLOCK, sha256);
       device.disk.refusePut = () => true;
       page.modules.panels.relayDispatch("MOD_REVOKED", event("plugin", sha256));
@@ -162,7 +162,7 @@ test("a theme worn since the start leaves when it is revoked, whatever part of r
     for (const missing of [["marketGuard"], ["marketGuard", "themeStudio"]]) {
       page.document.adoptedStyleSheets = [];
       page.local.setItem(COMPILED, compiled ?? "");
-      page.local.setItem("rcord.customCss.version", "3");
+      page.local.setItem(own("rcord.customCss.version"), "3");
       page.local.removeItem(REGISTRY);
       const tab = await new Tab(page).open();
       tab.listen();
@@ -204,7 +204,7 @@ test("a sound pack and a running plugin stop at once when they are revoked, even
     assert.deepEqual(page.frames(), [CLOCK]);
     blockModule("marketGuard", true);
     try {
-      page.modules.panels.relayDispatch("MOD_REVOKED", revokedEvent("plugin", device.disk.rows("rcord-plugins", "plugins")[0].sha256 as string));
+      page.modules.panels.relayDispatch("MOD_REVOKED", revokedEvent("plugin", device.disk.rows(own("rcord-plugins"), "plugins")[0].sha256 as string));
       await settle();
       assert.deepEqual(page.frames(), []);
     } finally {
@@ -215,7 +215,7 @@ test("a sound pack and a running plugin stop at once when they are revoked, even
 
 test("a revocation never strips someone who wears only their own themes, even when the studio cannot load", async () => {
   await scene(async (page, disk) => {
-    disk.seed("rcord-studio", 1, { items: { keyPath: "id", rows: [{ id: "themes", themes: [theme("maison", "Maison", null)] }] } });
+    disk.seed(own("rcord-studio"), 1, { items: { keyPath: "id", rows: [{ id: "themes", themes: [theme("maison", "Maison", null)] }] } });
     const first = await signedIn(page);
     await (await first.load<Studio>("themeStudio")).loadStudio();
     page.document.adoptedStyleSheets = [];
@@ -245,7 +245,7 @@ test("a device that cannot read its themes keeps the look it saved for the next 
     assert.match(compiled ?? "", /--libre/);
     const other = await signedIn(page);
     const late = await other.load<Studio>("themeStudio");
-    disk.refuseOpen = (database) => database === "rcord-studio";
+    disk.refuseOpen = (database) => database === own("rcord-studio");
     await late.loadStudio();
     assert.equal(page.local.getItem(COMPILED), compiled);
     disk.refuseOpen = null;
@@ -269,7 +269,7 @@ test("a pack revoked at any moment while its sounds are being read is never play
       await settle();
       assert.equal(engine.soundSource("chat.message"), "native", `revoked after ${step} turns`);
     }
-    assert.equal(disk.rows("rcord-mods", "packs").length, 1);
+    assert.equal(disk.rows(own("rcord-mods"), "packs").length, 1);
   });
 });
 
@@ -280,7 +280,7 @@ test("safe mode entered at any moment while the sounds of a pack are being read 
       const tab = await signedIn(page);
       const link = await tab.load<typeof import("../src/lib/mods/packLink.ts")>("mods/packLink");
       const engine = await tab.load<Engine>("audio/soundEngine");
-      page.local.setItem(link.PACKS_FLAG_KEY, "1");
+      page.local.setItem(own(link.PACKS_FLAG_KEY), "1");
       const linked = link.linkPacks();
       await turns(step);
       (await tab.load<SafeMode>("safeMode")).enterSafeMode("shortcut");
@@ -394,7 +394,7 @@ test("two tabs that change the guided look in turn keep both changes, and a rese
     const [one, other] = [await left.load<Studio>("themeStudio"), await right.load<Studio>("themeStudio")];
     await one.loadStudio();
     await other.loadStudio();
-    const stored = () => JSON.parse(page.local.getItem(one.GUIDED_KEY) ?? "{}");
+    const stored = () => JSON.parse(page.local.getItem(own(one.GUIDED_KEY)) ?? "{}");
     assert.deepEqual([one.patchGuided({ density: "compact", wallpaper: true }), other.patchGuided({ radius: 2 })], [true, true]);
     assert.deepEqual([stored().density, stored().radius, stored().wallpaper], ["compact", 2, true]);
     assert.deepEqual([get(other.studio).guided.density, get(other.studio).guided.radius], ["compact", 2], "the second tab now wears both");
@@ -442,7 +442,7 @@ test("what one tab changes in the look is still there after a reload, whatever a
 
 test("the first theme added in one tab is worn after a reload, even when the other tab, which knows of none, clears its own look", async () => {
   await scene(async (page, disk) => {
-    disk.seed("rcord-studio", 1, { items: { keyPath: "id", rows: [] } });
+    disk.seed(own("rcord-studio"), 1, { items: { keyPath: "id", rows: [] } });
     const [left, right] = [await signedIn(page), await signedIn(page)];
     const [one, other] = [await left.load<Studio>("themeStudio"), await right.load<Studio>("themeStudio")];
     const custom = await moduleOf<Custom>("customTheme", left.id);
@@ -466,13 +466,13 @@ test("an active plugin added in one tab still starts after a reload when the oth
   ];
   for (const [what, act, left] of acts) {
     await scene(async (page, disk) => {
-      disk.seed("rcord-plugins", 1, { plugins: { keyPath: "id", rows: [paused("test.un") as unknown as Record<string, unknown>] }, archives: { keyPath: "id", rows: [] } });
+      disk.seed(own("rcord-plugins"), 1, { plugins: { keyPath: "id", rows: [paused("test.un") as unknown as Record<string, unknown>] }, archives: { keyPath: "id", rows: [] } });
       const [one, other] = [await (await signedIn(page)).load<PluginStore>("plugins/pluginStore"), await (await signedIn(page)).load<PluginStore>("plugins/pluginStore")];
       await one.loadPlugins(true);
       await other.loadPlugins(true);
       await one.savePlugin(plugin("test.deux", PLUGIN_SHA) as unknown as PluginMeta, new Uint8Array(4));
       await act(other);
-      assert.equal(page.local.getItem(other.PLUGINS_FLAG_KEY), "1", what);
+      assert.equal(page.local.getItem(own(other.PLUGINS_FLAG_KEY)), "1", what);
       assert.deepEqual(other.storedPlugins().map((entry) => entry.id), left, what);
     });
   }
@@ -492,17 +492,17 @@ test("a guided setting that cannot be saved is said, stays worn and is kept by t
     assert.equal(studio.patchGuided({ radius: 2 }), false);
     assert.deepEqual(seen(), ["compact", 2]);
     assert.match(worn(page), /2px/);
-    assert.equal(page.local.getItem(studio.GUIDED_KEY), null);
+    assert.equal(page.local.getItem(own(studio.GUIDED_KEY)), null);
     page.local.refuse = false;
     assert.equal(studio.patchGuided({ cardOpacity: 80 }), true);
-    const { density, radius, cardOpacity } = JSON.parse(page.local.getItem(studio.GUIDED_KEY) ?? "{}");
+    const { density, radius, cardOpacity } = JSON.parse(page.local.getItem(own(studio.GUIDED_KEY)) ?? "{}");
     assert.deepEqual([density, radius, cardOpacity], ["compact", 2, 80]);
   });
 });
 
 function stackOn(disk: FakeDisk): string {
-  const names = new Map(disk.rows("rcord-mods", "packs").map((row) => [row.id, row.name]));
-  const [record] = disk.rows("rcord-mods", "state");
+  const names = new Map(disk.rows(own("rcord-mods"), "packs").map((row) => [row.id, row.name]));
+  const [record] = disk.rows(own("rcord-mods"), "state");
   return (record.entries as { id: string; enabled: boolean }[]).map((entry) => `${names.get(entry.id) ?? "?"}:${entry.enabled ? "on" : "off"}`).join(" ");
 }
 
@@ -528,7 +528,7 @@ test("a revocation applied while a sound pack is being added loses neither, at a
     const packs = await tab.load<Packs>("mods/soundPacks");
     for (let step = 0; step < STEPS; step += 1) {
       forget(page, tab, disk);
-      disk.seed("rcord-mods", 1, {
+      disk.seed(own("rcord-mods"), 1, {
         packs: { keyPath: "id", rows: [pack("carillon", PACK_SHA)] },
         sounds: { keyPath: "key", rows: [{ key: "carillon/chat.message", bytes: new ArrayBuffer(4) }] },
         state: { keyPath: "id", rows: [{ id: "stack", entries: [{ id: "carillon", enabled: true, normalize: false }] }] },
@@ -547,8 +547,8 @@ test("a permission changed while a plugin is put in quarantine loses neither, an
   await scene(async (page, disk) => {
     const [left, right] = [await signedIn(page), await signedIn(page)];
     const [one, other] = [await left.load<PluginStore>("plugins/pluginStore"), await right.load<PluginStore>("plugins/pluginStore")];
-    const seed = (): void => disk.seed("rcord-plugins", 1, { plugins: { keyPath: "id", rows: [{ ...plugin(CLOCK, PLUGIN_SHA), granted: ["ui.toast"] }] }, archives: { keyPath: "id", rows: [] } });
-    const held = (): unknown => disk.rows("rcord-plugins", "plugins").map((row) => [row.status, row.granted]);
+    const seed = (): void => disk.seed(own("rcord-plugins"), 1, { plugins: { keyPath: "id", rows: [{ ...plugin(CLOCK, PLUGIN_SHA), granted: ["ui.toast"] }] }, archives: { keyPath: "id", rows: [] } });
+    const held = (): unknown => disk.rows(own("rcord-plugins"), "plugins").map((row) => [row.status, row.granted]);
     for (let step = 0; step < STEPS; step += 1) {
       seed();
       await one.loadPlugins(true);
@@ -575,7 +575,7 @@ test("a plugin update and an accepted permission start from what is stored, so n
     const { acceptPending, planUpdate, switchGrant } = await moduleOf<Permissions>("plugins/permissions", left.id);
     const [css, panel, toast] = ["theme:css", "ui:panel", "notifications:toast"];
     const before = { ...plugin(CLOCK, PLUGIN_SHA), permissions: [css, panel, toast], granted: [css, panel], pending: [toast], status: "paused" };
-    const held = (): unknown[] => disk.rows("rcord-plugins", "plugins").map((row) => [row.version, row.granted, row.pending, row.status]);
+    const held = (): unknown[] => disk.rows(own("rcord-plugins"), "plugins").map((row) => [row.version, row.granted, row.pending, row.status]);
     const actions: [string, (known: PluginMeta) => Promise<unknown>, unknown[]][] = [
       ["update", (known) => one.savePlugin({ ...known, version: "9.0.0", ...planUpdate(known, known.permissions) }, new Uint8Array(1), (stored) => planUpdate(stored, known.permissions)), ["9.0.0", [panel], [toast], "quarantined"]],
       ["accepted permission", () => one.patchPlugin(CLOCK, (stored) => acceptPending(stored, [toast])), [before.version, [panel, toast], [], "quarantined"]],
@@ -583,7 +583,7 @@ test("a plugin update and an accepted permission start from what is stored, so n
     ];
     for (const [name, act, expected] of actions) {
       for (let step = 0; step < STEPS; step += 1) {
-        disk.seed("rcord-plugins", 1, { plugins: { keyPath: "id", rows: [before] }, archives: { keyPath: "id", rows: [] } });
+        disk.seed(own("rcord-plugins"), 1, { plugins: { keyPath: "id", rows: [before] }, archives: { keyPath: "id", rows: [] } });
         await one.loadPlugins(true);
         const [known] = one.storedPlugins();
         const elsewhere = other.patchPlugin(CLOCK, (stored) => ({ granted: switchGrant(stored, css, false), status: "quarantined", reason: "Essai" }));
@@ -698,7 +698,7 @@ test("a change that the browser refuses at the last moment always ends with an e
     const studio = await tab.load<Studio>("themeStudio");
     const packs = await tab.load<Packs>("mods/soundPacks");
     const store = await tab.load<PluginStore>("plugins/pluginStore");
-    disk.seed("rcord-plugins", 1, { plugins: { keyPath: "id", rows: [plugin(CLOCK, PLUGIN_SHA)] }, archives: { keyPath: "id", rows: [] } });
+    disk.seed(own("rcord-plugins"), 1, { plugins: { keyPath: "id", rows: [plugin(CLOCK, PLUGIN_SHA)] }, archives: { keyPath: "id", rows: [] } });
     await Promise.all([studio.loadStudio(), packs.loadPacks(), store.loadPlugins(true)]);
     const [worn] = get(packs.packState).packs;
     const [clock] = store.storedPlugins();
@@ -814,7 +814,7 @@ test("a trial is never saved, lasts through a change to another theme and does n
 
 test("the plugin of an interrupted installation is quarantined before it ever runs", async () => {
   await scene(async (page, disk) => {
-    disk.seed("rcord-plugins", 1, { plugins: { keyPath: "id", rows: [] }, archives: { keyPath: "id", rows: [] } });
+    disk.seed(own("rcord-plugins"), 1, { plugins: { keyPath: "id", rows: [] }, archives: { keyPath: "id", rows: [] } });
     const tab = await signedIn(page);
     const store = await tab.load<PluginStore>("plugins/pluginStore");
     const runtime = await tab.load<typeof import("../src/lib/plugins/runtime.ts")>("plugins/runtime");
@@ -825,7 +825,7 @@ test("the plugin of an interrupted installation is quarantined before it ever ru
     await saving;
     await runtime.syncPlugins(true);
     await settle();
-    assert.equal(disk.rows("rcord-plugins", "plugins")[0].status, "quarantined");
+    assert.equal(disk.rows(own("rcord-plugins"), "plugins")[0].status, "quarantined");
     assert.equal(page.document.documentElement.byId("rcord-plugin-hosts")?.children.length ?? 0, 0);
   });
 });

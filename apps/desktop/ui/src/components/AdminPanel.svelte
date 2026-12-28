@@ -17,7 +17,8 @@
     Report,
     ReportStatus,
   } from "../lib/apiAll";
-  import { displayName, formatBytes, formatDate, formatDuration } from "../lib/format";
+  import { formatDuration } from "../lib/duration";
+  import { displayName, formatBytes, formatDate } from "../lib/format";
   import { app } from "../lib/store";
   import { backupInstance, createAdminInvite, deleteAdminGuild, fetchInstancePrivacy, purgeInstance, resetAdminUserPassword, revokeAdminInvite, revokeAdminUserSessions, updateAdminUser } from "../lib/lateActions";
   import { fetchAdminGuilds, fetchAdminInvites, fetchAdminOverview, fetchAdminReports, fetchAdminSettings, fetchAdminUsers, saveAdminPrivacy, saveAdminSettings } from "../lib/guildActions";

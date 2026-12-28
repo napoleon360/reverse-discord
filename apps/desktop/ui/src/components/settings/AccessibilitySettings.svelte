@@ -12,7 +12,9 @@
   import RcordSelect from "../RcordSelect.svelte";
   import RcordSlider from "../RcordSlider.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
-  import { profileLook, setProfileLook } from "../../lib/cosmeticIds";
+  import { profileLook } from "../../lib/cosmeticIds";
+  import type { ProfileLook } from "../../lib/cosmeticIds";
+  import { writeOwn } from "../../lib/look";
   import { motionFollowsSystem, profileFrozen } from "../../lib/profileMotion";
 
   const ttsSupported = typeof window !== "undefined" && "speechSynthesis" in window;
@@ -29,6 +31,11 @@
     utterance.lang = $display.locale === "en" ? "en-US" : "fr-FR";
     window.speechSynthesis.cancel();
     window.speechSynthesis.speak(utterance);
+  }
+
+  function setProfileLook(patch: Partial<ProfileLook>): void {
+    $profileLook = { ...$profileLook, ...patch };
+    writeOwn("rcord.profileLook", JSON.stringify($profileLook));
   }
 </script>
 
@@ -113,7 +120,7 @@
     />
     <RcordSwitch
       label="Masquer les cosmétiques des autres membres"
-      hint="Thèmes, décorations, effets, plaques, styles de pseudo et tags de serveur des autres ne s'affichent plus sur cet appareil. Les vôtres restent visibles pour vous comme pour les autres."
+      hint="Thèmes, décorations, effets, plaques, styles de pseudo et tags de serveur des autres ne s'affichent plus pour ce compte sur cet appareil. Les vôtres restent visibles pour vous comme pour les autres."
       checked={$profileLook.hideOthers}
       testid="a11y-hide-others"
       onchange={(on) => setProfileLook({ hideOthers: on })}
@@ -157,7 +164,7 @@
       <p class="ui-hint">Ce navigateur ne propose pas de synthèse vocale.</p>
     {/if}
   </fieldset>
-  <p class="ui-hint">Ces réglages sont gardés sur cet appareil uniquement.</p>
+  <p class="ui-hint">Ces réglages sont gardés sur cet appareil, pour ce compte seulement.</p>
 </div>
 
 <style>

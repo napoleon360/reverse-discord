@@ -1,3 +1,5 @@
+import { onLook, readOwn, recall } from "./look";
+
 export const COMPILED_CSS_KEY = "rcord.customCss.compiled";
 export const COMPILED_VERSION_KEY = "rcord.customCss.version";
 export const COMPILED_VERSION = "3";
@@ -7,13 +9,7 @@ export const WALLPAPER_FLAG_KEY = "rcord.customCss.wallpaper";
 export const SAFE_MODE_EVENT = "rcord:safe-mode";
 export const PLUGINS_FLAG_KEY = "rcord.plugins.on";
 
-function read(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
+let asked = false;
 
 function onKey(event: KeyboardEvent): void {
   if (event.ctrlKey && event.shiftKey && !event.altKey && (event.key === "F12" || event.code === "F12")) {
@@ -30,27 +26,37 @@ function askedByUrl(): boolean {
   }
   url.searchParams.delete(SAFE_MODE_PARAM);
   history.replaceState(history.state, "", url.toString());
-  return read(SAFE_MODE_KEY) !== "1";
+  return recall(SAFE_MODE_KEY) !== "1";
+}
+
+function wearCss(): Promise<void> | null {
+  if (asked || recall(SAFE_MODE_KEY) === "1") {
+    return null;
+  }
+  if (readOwn(PLUGINS_FLAG_KEY) === "1") {
+    void import("./plugins/runtime").then((plugins) => plugins.bootPlugins()).catch(() => undefined);
+  }
+  if (readOwn(WALLPAPER_FLAG_KEY) === "1") {
+    void import("./themeStudio").then((studio) => studio.restoreWallpaper()).catch(() => undefined);
+  }
+  if (readOwn(COMPILED_CSS_KEY) === null) {
+    return null;
+  }
+  return import("./safeMode").then((safe) => safe.wearStoredCss()).catch(() => undefined);
 }
 
 export function bootCustomCss(): Promise<void> | null {
   window.addEventListener("keydown", onKey, true);
-  if (askedByUrl()) {
-    void import("./mods/safeQuestion").then((question) => question.askSafeMode(() => window.location.reload())).catch(() => undefined);
-    return null;
-  }
-  if (read(SAFE_MODE_KEY) === "1") {
+  onLook(() => {
+    document.documentElement.removeAttribute("data-rcord-wallpaper");
+    document.documentElement.style.removeProperty("--rcord-wallpaper");
+    void wearCss();
+  }, true);
+  asked = askedByUrl();
+  if (asked) {
+    void import("./mods/safeQuestion").then((question) => question.askSafeMode(() => window.location.reload(), () => (asked = false))).catch(() => undefined);
+  } else if (recall(SAFE_MODE_KEY) === "1") {
     void import("./safeMode").then((safe) => safe.showSafeBanner(true)).catch(() => undefined);
-    return null;
   }
-  if (read(PLUGINS_FLAG_KEY) === "1") {
-    void import("./plugins/runtime").then((plugins) => plugins.bootPlugins()).catch(() => undefined);
-  }
-  if (read(WALLPAPER_FLAG_KEY) === "1") {
-    void import("./themeStudio").then((studio) => studio.restoreWallpaper()).catch(() => undefined);
-  }
-  if (read(COMPILED_CSS_KEY) === null) {
-    return null;
-  }
-  return import("./safeMode").then((safe) => safe.wearStoredCss()).catch(() => undefined);
+  return wearCss();
 }

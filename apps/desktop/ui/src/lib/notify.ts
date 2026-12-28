@@ -1,3 +1,4 @@
+import { recall, remember } from "./look";
 import { DESKTOP } from "./platform";
 import { alertSound } from "./notifyRule";
 import type { NotifyDecision } from "./notifyRule";
@@ -58,11 +59,7 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
 export function loadPreferences(): NotificationPreferences {
   const fallback: NotificationPreferences = { desktop: true, sound: true };
   try {
-    const stored = localStorage.getItem(PREFERENCES_KEY);
-    if (stored === null) {
-      return fallback;
-    }
-    const parsed: unknown = JSON.parse(stored);
+    const parsed: unknown = JSON.parse(recall(PREFERENCES_KEY) ?? "null");
     if (typeof parsed !== "object" || parsed === null) {
       return fallback;
     }
@@ -77,11 +74,7 @@ export function loadPreferences(): NotificationPreferences {
 }
 
 export function savePreferences(preferences: NotificationPreferences): void {
-  try {
-    localStorage.setItem(PREFERENCES_KEY, JSON.stringify(preferences));
-  } catch {
-    return;
-  }
+  remember(PREFERENCES_KEY, JSON.stringify(preferences));
 }
 
 export function windowIsActive(): boolean {

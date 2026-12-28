@@ -156,7 +156,8 @@
       {/if}
       <p class="ui-hint">
         Basculer ferme proprement la connexion en temps réel du compte actif et ouvre celle du compte choisi, sans
-        vous déconnecter de l'autre. Retirer un compte ferme sa session sur cet appareil.
+        vous déconnecter de l'autre. Chaque compte garde sa personnalisation. Retirer un compte ferme sa session et
+        efface sa personnalisation de cet appareil : apparence, thèmes, image de fond, sons et mods.
       </p>
     </div>
     {#if current !== null}

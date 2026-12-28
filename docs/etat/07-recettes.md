@@ -1191,3 +1191,12 @@ Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_
 - Noms des mods : une étiquette lue ou montrée au survol (`aria-label`, `title`, `alt`, `placeholder`) nomme un mod par son identifiant, jamais par son nom (`tests/r2_mod_names.test.ts`).
 - Après une écriture, une lecture qui échoue ne doit pas faire répondre 500 : `announce_membership` note l’échec, répond, puis recommence l’annonce trois fois (1, 5 et 30 s), sauf si la personne est repartie.
 - Interrupteurs et boutons sur téléphone : sous 768 px, `theme.css` redessine toute case à cocher en carré de 44 px ; un interrupteur se fait donc avec `RcordSwitch`, jamais avec une case habillée à la main. Un lien ou un `label` habillé en bouton prend `button-*`, qui compte sa bordure et sa marge dans les 44 px. Une mesure de taille ne suffit pas : regarder la capture à 390 px.
+
+### Garde-fous d’APPARENCE (une personnalisation par compte)
+
+- Un compte = un serveur et un identifiant. Seul `lib/look.ts` fabrique la clé (`ownName` : `<clé>@<serveur>|<identifiant>`) : une préférence qui se voit, s’entend ou active un mod se lit par `readOwn` et s’écrit par `writeOwn`, une base locale s’ouvre par `openOwn` (`lib/ownDatabase.ts`). Une clé nouvelle s’ajoute à `LookKey` **et** à `KEPT_KEYS` (`lib/lookMove.ts`), ou à la liste des réglages de l’appareil de `tests/lookScope.test.ts` : ce test refuse une clé `rcord.*` qui ne dit pas de quel côté elle est.
+- Une lecture ou une écriture qui attend retient `lookTurn` ou `lookOwner()` au départ et abandonne si le compte a changé. Un état gardé en mémoire se vide dans `onLook`.
+- `wearLook` passe toujours avant `app.update` : l’écran de connexion et le compte suivant ne montrent jamais l’apparence du précédent, même une image. Aucune apparence n’est portée tant que le compte n’est pas connu ; l’image de fond attend `lookConfirmed()`.
+- Passage à cette version (`lib/lookMove.ts`, chargé à la demande) : une seule fois, au premier compte connecté, sous un journal IndexedDB `rcord-looks`. Chaque ligne est copiée, relue, comparée, puis seulement effacée. Le journal garde la copie des clés : Chrome écrit `localStorage` sur le disque avec retard, un arrêt brutal peut le ramener avant le déplacement alors que la base a déjà avancé.
+- Restent communs à l’appareil : mode sans échec, mods révoqués, volumes, micro, raccourcis, disposition des panneaux.
+- `composeGuard.ts` juge ce qui recouvre la partie du champ visible dans la fenêtre ; un thème qui en pousse plus du tiers dehors est suspendu, une simple marge ne l’est pas.

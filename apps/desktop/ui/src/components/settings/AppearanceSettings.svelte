@@ -1,6 +1,6 @@
 <script lang="ts">
   import { hexOf, parseHex } from "../../lib/accent";
-  import { THEMES, THEME_LABELS, appearance } from "../../lib/appearance";
+  import { THEMES, appearance } from "../../lib/appearance";
   import type { Theme } from "../../lib/appearance";
   import { display } from "../../lib/displayPrefs";
   import { effectiveFontPx } from "../../lib/displayPrefsEdit";
@@ -14,6 +14,14 @@
 
   let { ongo }: Props = $props();
 
+  const THEME_LABELS: Readonly<Record<Theme, string>> = {
+    dark: "Sombre",
+    light: "Clair",
+    midnight_obsidian: "Midnight Obsidian",
+    abyssal_cyan: "Abyssal Cyan",
+    crimson_eclipse: "Crimson Eclipse",
+    emerald_forest: "Emerald Forest",
+  };
   const THEME_CHOICES: ReadonlyArray<{ id: Theme; label: string }> = THEMES.map((id) => ({
     id,
     label: THEME_LABELS[id],
@@ -182,7 +190,7 @@
       </button>
       <button type="button" class="link-card" data-testid="appearance-go-custom-css" onclick={() => ongo("custom-css")}>
         <strong>Personnalisation CSS & Modding local</strong>
-        <span>Couleurs de fond, police, rayons, image de fond et thèmes CSS, gardés sur cet appareil.</span>
+        <span>Couleurs de fond, police, rayons, image de fond et thèmes CSS, gardés sur cet appareil pour ce compte seulement.</span>
       </button>
     </div>
   </fieldset>

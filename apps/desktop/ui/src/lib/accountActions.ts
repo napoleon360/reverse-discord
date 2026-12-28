@@ -9,6 +9,7 @@ import type { AvatarMotion } from "./avatarMotion";
 import { gainOf } from "./audioPrefs";
 import { EMBEDS_KEY, EMBEDS_OFF, EMBEDS_ON } from "./embedPrefs";
 import { compactCode } from "./format";
+import { lookOwner } from "./look";
 import type { MicrophoneTest } from "./webrtc";
 import { AUDIO_INPUT_KEY, AUDIO_OUTPUT_KEY, BASE_URL_KEY, VAULT_KEY, app, applySystemCard, dropDmMessage, dropMessage, dropSession, holdInvite, inviteLanding, keepSession, loadRtc, nowSeconds, openGuild, recall, remember, rtc, run, seenKey, selectChannel, startSession, updateSettings, voiceConnection, voiceInput } from "./store";
 import { ADDING_KEY, DEVICES_KEY, SECURITY_RATE_LIMITED, attempt, queueMicrophone, recallDevices, rememberDevice } from "./lateActions";
@@ -224,6 +225,7 @@ export async function submitReport(reason: string): Promise<Attempt<Report>> {
 }
 
 export async function deleteOwnAccount(password: string): Promise<Attempt<void>> {
+  const look = lookOwner();
   const outcome = await attempt(() => api.deleteAccount(password), {
     400: "Vous possédez encore un ou plusieurs serveurs : transférez-les ou supprimez-les avant de supprimer votre compte",
     403: "Mot de passe incorrect",
@@ -231,6 +233,9 @@ export async function deleteOwnAccount(password: string): Promise<Attempt<void>>
   });
   if (outcome.ok) {
     dropSession(null);
+    if (look !== null) {
+      void import("./lookMove").then((mover) => mover.forgetLook(look)).catch(() => undefined);
+    }
   }
   return outcome;
 }

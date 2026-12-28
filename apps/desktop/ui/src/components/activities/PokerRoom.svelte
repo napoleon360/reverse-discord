@@ -33,6 +33,7 @@
     streetName,
     wonBy,
   } from "../../lib/games/pokerView";
+  import { readOwn, writeOwn } from "../../lib/look";
   import { app, findUser } from "../../lib/store";
   import Icon from "../Icon.svelte";
   import PokerActions from "./PokerActions.svelte";
@@ -160,11 +161,7 @@
   );
 
   function loadPrefs(): PokerPrefs {
-    try {
-      return readPokerPrefs(typeof localStorage === "undefined" ? null : localStorage.getItem(POKER_PREFS_KEY));
-    } catch {
-      return readPokerPrefs(null);
-    }
+    return readPokerPrefs(readOwn(POKER_PREFS_KEY));
   }
 
   function loadTracker(): boolean {
@@ -201,9 +198,7 @@
 
   function updatePrefs(patch: Partial<PokerPrefs>): void {
     prefs = { ...prefs, ...patch };
-    try {
-      localStorage.setItem(POKER_PREFS_KEY, JSON.stringify(prefs));
-    } catch {
+    if (!writeOwn(POKER_PREFS_KEY, JSON.stringify(prefs))) {
       notice = "Préférence appliquée pour cette session seulement : le stockage local est indisponible.";
     }
   }

@@ -4,6 +4,7 @@ import { pushToast } from "../toasts";
 import { fetchRevocations, syncMods } from "./marketplace";
 import type { MarketClass, RevokedMod, SyncReply } from "./marketplace";
 import { block, blockKey, blockedFor, marketRegistry, passRevocations, rememberRevoked, revocationCursor, storeSync, validSha } from "./marketRegistry";
+import { ownName } from "../look";
 import { MARKET_VIEW_KEY, revocationMatches, revocationReason, withoutOpen } from "./marketText";
 import type { LocalItem } from "./marketText";
 
@@ -70,9 +71,9 @@ async function disable(item: LocalItem, reason: string): Promise<void> {
 
 export function closeStoredView(ids: readonly string[]): void {
   try {
-    const next = withoutOpen(sessionStorage.getItem(MARKET_VIEW_KEY), ids);
+    const next = withoutOpen(sessionStorage.getItem(ownName(MARKET_VIEW_KEY)), ids);
     if (next !== null) {
-      sessionStorage.setItem(MARKET_VIEW_KEY, next);
+      sessionStorage.setItem(ownName(MARKET_VIEW_KEY), next);
     }
   } catch {
     return;

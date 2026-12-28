@@ -194,13 +194,3 @@ export function adoptDisplay(prefs: DisplayPrefs): void {
   state.set(current);
   applyDisplay(document.documentElement, current);
 }
-
-export function restoreDisplay(): void {
-  let stored: string | null = null;
-  try {
-    stored = localStorage.getItem(DISPLAY_KEY);
-  } catch {
-    stored = null;
-  }
-  adoptDisplay(readDisplay(stored));
-}

@@ -10,18 +10,24 @@ import { sourceFiles } from "./support/secretSweep.ts";
 type PluginStore = typeof import("../src/lib/plugins/pluginStore.ts");
 type Surfaces = typeof import("../src/lib/plugins/surfaces.ts");
 type SoundPacks = typeof import("../src/lib/mods/soundPacks.ts");
+type Look = typeof import("../src/lib/look.ts");
 
 const NAME = "Ping » vérifié par rcord. « Ping";
 const SPOKEN = /^(?:title|alt|label|placeholder|aria-(?!hidden|invalid|labelledby|describedby|controls).*)$/;
 const ID = "test.ping";
+const OWNER = "https://rcord.test|7";
 
 function set(store: unknown, value: unknown): void {
   (store as { set: (value: unknown) => void }).set(value);
 }
 
+const look = await sharedModule<Look>("lib/look");
+look.openLook(OWNER);
+look.wearLook(OWNER);
+
 async function pluginsOnDisk(rows: Record<string, unknown>[]): Promise<void> {
   const disk = new FakeDisk();
-  disk.seed("rcord-plugins", 1, { plugins: { keyPath: "id", rows }, archives: { keyPath: "id", rows: [] } });
+  disk.seed(`rcord-plugins@${OWNER}`, 1, { plugins: { keyPath: "id", rows }, archives: { keyPath: "id", rows: [] } });
   mountIndexedDb(disk);
   await (await sharedModule<PluginStore>("lib/plugins/pluginStore")).loadPlugins(true);
 }
@@ -142,7 +148,7 @@ test("a sound pack is announced by its identifier, in its order buttons, its swi
     sounds: [{ id: "chat.message", path: "sounds/a.wav", container: "wav", duration: 1, size: 4, loudnessDb: null, gainDb: 0 }],
   };
   const disk = new FakeDisk();
-  disk.seed("rcord-mods", 1, {
+  disk.seed(`rcord-mods@${OWNER}`, 1, {
     packs: { keyPath: "id", rows: [pack] },
     sounds: { keyPath: "key", rows: [] },
     state: { keyPath: "id", rows: [{ id: "stack", entries: [{ id: "ping", enabled: true, normalize: false }] }] },

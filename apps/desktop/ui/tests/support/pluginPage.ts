@@ -6,7 +6,7 @@ import { FakeStorage, installPage } from "./dom.ts";
 import type { FakeElement, FakePage } from "./dom.ts";
 import { FakeDisk, closeTab, mountIndexedDb } from "./indexedDb.ts";
 import type { TabLife } from "./indexedDb.ts";
-import { START, Tab, settle, until } from "./modTab.ts";
+import { START, Tab, settle, until, own, settledStorage } from "./modTab.ts";
 import type { PluginStore, Runtime } from "./modTab.ts";
 import { FakeLocks } from "./secretTab.ts";
 
@@ -14,7 +14,7 @@ export type Browser = "chrome" | "android" | "other";
 export type Arrival = { navigation: "navigate" | "reload" | "back_forward"; discarded?: boolean; hidden?: boolean };
 export type Mark = { window: string; id: string; seen: boolean; plugins: Record<string, string> };
 
-export const RUN_KEY = "rcord.plugins.run";
+export const RUN_KEY = own("rcord.plugins.run");
 export const HOSTS_ID = "rcord-plugin-hosts";
 const REAL_NAVIGATION = performance.getEntriesByType.bind(performance);
 
@@ -35,6 +35,10 @@ export class Device {
   granted: readonly string[] = [];
   locks: FakeLocks | null = new FakeLocks();
 
+  constructor() {
+    settledStorage(this.local);
+  }
+
   async install(...ids: string[]): Promise<this> {
     const plugins: Record<string, unknown>[] = [];
     const archives: Record<string, unknown>[] = [];
@@ -44,12 +48,12 @@ export class Device {
       plugins.push({ id, name, version: "1.0.0", author: "Test", description: "", sha256, size: bytes.byteLength, source: "rcordmod", installedAt: index + 1, updatedAt: 1, permissions: this.granted, granted: this.granted, pending: [], status: "active", reason: null });
       archives.push({ id, bytes });
     }
-    this.disk.seed("rcord-plugins", 1, { plugins: { keyPath: "id", rows: plugins }, archives: { keyPath: "id", rows: archives } });
+    this.disk.seed(own("rcord-plugins"), 1, { plugins: { keyPath: "id", rows: plugins }, archives: { keyPath: "id", rows: archives } });
     return this;
   }
 
   status(): Record<string, [string, string | null]> {
-    return Object.fromEntries(this.disk.rows("rcord-plugins", "plugins").map((row) => [row.id as string, [row.status as string, row.reason as string | null]]));
+    return Object.fromEntries(this.disk.rows(own("rcord-plugins"), "plugins").map((row) => [row.id as string, [row.status as string, row.reason as string | null]]));
   }
 
   newTab(): BrowserTab {

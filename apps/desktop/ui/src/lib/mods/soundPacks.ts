@@ -8,6 +8,8 @@ import { blockedFor, currentRegistry, heldRevoked, marketRegistry, revokedHash, 
 import type { WornMod } from "./marketRegistry";
 import { REVOKED_COPY } from "./marketText";
 import { MODS_REVISION_KEY, PACKS_FLAG_KEY } from "./packLink";
+import { lookOwner, onLook, readOwn, recall, writeOwn } from "../look";
+import { openOwn } from "../ownDatabase";
 import { SAFE_MODE_KEY } from "../cssBoot";
 import { sanitizeUserCss } from "../customTheme";
 import { saveBlob } from "../download";
@@ -76,8 +78,6 @@ export type PackDraft = {
   sounds: DraftSound[];
 };
 
-const DB_NAME = "rcord-mods";
-const DB_VERSION = 1;
 const PACKS = "packs";
 const SOUNDS = "sounds";
 const STATE = "state";
@@ -89,7 +89,8 @@ const PLAY_GAP_MS = 450;
 export const SOUND_IDS: readonly string[] = Object.keys(SOUND_MANIFEST);
 const SOUND_ID_SET: ReadonlySet<string> = new Set(SOUND_IDS);
 
-const state = writable<PackState>({ loaded: false, error: null, packs: [], stack: [], reports: {} });
+const EMPTY: PackState = { loaded: false, error: null, packs: [], stack: [], reports: {} };
+const state = writable<PackState>(EMPTY);
 
 export const packState: Readable<PackState> = { subscribe: state.subscribe };
 
@@ -99,49 +100,26 @@ let sequence = 0;
 let playing: WornMod[] = [];
 const overrideCache = new Map<string, SoundOverride>();
 
-function stored(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function store(key: string, value: string | null): void {
-  try {
-    if (value === null) {
-      localStorage.removeItem(key);
-    } else {
-      localStorage.setItem(key, value);
-    }
-  } catch {
-    return;
-  }
-}
+onLook(() => {
+  sequence += 1;
+  loadedRevision = null;
+  loadingPromise = null;
+  playing = [];
+  overrideCache.clear();
+  stopPreviews();
+  state.set(EMPTY);
+});
 
 export function modsSafe(): boolean {
-  return stored(SAFE_MODE_KEY) === "1";
+  return recall(SAFE_MODE_KEY) === "1";
 }
 
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      for (const [name, key] of [
-        [PACKS, "id"],
-        [SOUNDS, "key"],
-        [STATE, "id"],
-      ] as const) {
-        if (!db.objectStoreNames.contains(name)) {
-          db.createObjectStore(name, { keyPath: key });
-        }
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error("IndexedDB indisponible"));
-    request.onblocked = () => reject(new Error("Base locale bloquée par un autre onglet"));
-  });
+  return openOwn("rcord-mods", [
+    [PACKS, "id"],
+    [SOUNDS, "key"],
+    [STATE, "id"],
+  ]);
 }
 
 async function withStores<T>(
@@ -201,26 +179,37 @@ async function readSoundBytes(packId: string, soundId: string): Promise<ArrayBuf
 }
 
 export function loadPacks(force = false): Promise<void> {
-  const revision = stored(MODS_REVISION_KEY);
+  const at = lookOwner();
+  const revision = readOwn(MODS_REVISION_KEY);
   if (!force && get(state).loaded && revision === loadedRevision) {
     return Promise.resolve();
   }
-  loadingPromise ??= readAll()
+  if (loadingPromise !== null) {
+    return loadingPromise;
+  }
+  const mine = readAll()
     .then(({ packs, stack }) => {
-      loadedRevision = revision;
-      state.update((value) => ({ ...value, loaded: true, error: null, packs, stack }));
+      if (at === lookOwner()) {
+        loadedRevision = revision;
+        state.update((value) => ({ ...value, loaded: true, error: null, packs, stack }));
+      }
     })
     .catch(() => {
-      state.update((value) => ({
-        ...value,
-        loaded: true,
-        error: "La base locale des packs de sons est inaccessible (navigation privée ou stockage plein).",
-      }));
+      if (at === lookOwner()) {
+        state.update((value) => ({
+          ...value,
+          loaded: true,
+          error: "La base locale des packs de sons est inaccessible (navigation privée ou stockage plein).",
+        }));
+      }
     })
     .finally(() => {
-      loadingPromise = null;
+      if (loadingPromise === mine) {
+        loadingPromise = null;
+      }
     });
-  return loadingPromise;
+  loadingPromise = mine;
+  return mine;
 }
 
 function channelsOf(buffer: EngineBuffer): Float32Array[] {
@@ -295,23 +284,27 @@ marketRegistry.subscribe(() => {
   }
 });
 
-async function publish({ packs, stack }: Shelf): Promise<void> {
-  store(PACKS_FLAG_KEY, packsActive(stack, packs) ? "1" : null);
+async function publish({ packs, stack }: Shelf, at: string | null): Promise<void> {
+  writeOwn(PACKS_FLAG_KEY, packsActive(stack, packs) ? "1" : null, at);
   const revision = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  store(MODS_REVISION_KEY, revision);
+  writeOwn(MODS_REVISION_KEY, revision, at);
+  if (at !== lookOwner()) {
+    return;
+  }
   loadedRevision = revision;
   state.update((value) => ({ ...value, packs, stack }));
   await refreshPackOverrides();
 }
 
 async function changeStack(change: (stack: StackEntry[]) => StackEntry[]): Promise<void> {
+  const at = lookOwner();
   const shelf = await withStores([PACKS, STATE], "readwrite", async (stores) => {
     const held = await shelfIn(stores);
     const stack = change(held.stack);
     stores[STATE].put({ id: STACK_ID, entries: stack });
     return { packs: held.packs, stack };
   });
-  await publish(shelf);
+  await publish(shelf, at);
 }
 
 function dropSounds(stores: Record<string, IDBObjectStore>, pack: PackMeta): void {
@@ -334,6 +327,7 @@ export async function movePack(id: string, delta: number): Promise<void> {
 }
 
 export async function removePack(id: string): Promise<void> {
+  const at = lookOwner();
   const shelf = await withStores([PACKS, SOUNDS, STATE], "readwrite", async (stores) => {
     const { packs, stack } = await shelfIn(stores);
     packs.filter((pack) => pack.id === id).forEach((pack) => dropSounds(stores, pack));
@@ -341,7 +335,7 @@ export async function removePack(id: string): Promise<void> {
     stores[STATE].put({ id: STACK_ID, entries: left });
     return { packs: packs.filter((pack) => pack.id !== id), stack: left };
   });
-  await publish(shelf);
+  await publish(shelf, at);
 }
 
 export function newPackId(): string {
@@ -463,6 +457,7 @@ export async function installSoundPack(
     bytes: mod.sounds.reduce((sum, sound) => sum + sound.bytes.length, 0),
     sounds,
   };
+  const at = lookOwner();
   const written = await withStores([PACKS, SOUNDS, STATE], "readwrite", async (stores) => {
     const { packs, stack } = await shelfIn(stores);
     const outcome = addToStack(stack, packs, pack);
@@ -485,7 +480,7 @@ export async function installSoundPack(
   if (!written.ok) {
     return written;
   }
-  await publish(written);
+  await publish(written, at);
   return revokedHash(mod.sha256) ? { ok: false, error: REVOKED_COPY } : { ok: true, replaced: written.replaced };
 }
 

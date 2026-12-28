@@ -7,12 +7,13 @@ export type Bench = {
   blame: () => void;
 };
 
-export type Look = { shown: boolean; width: number; height: number; legible: boolean; hits: boolean[] };
+export type Look = { shown: boolean; width: number; height: number; cut: number; legible: boolean; hits: boolean[] };
 
 const BARE_MARK = "data-rcord-protected-bare";
 const COLUMNS = 9;
 const LINES = 4;
 const COVERED_SHARE = 0.2;
+const CUT_SHARE = 1 / 3;
 const TINY_WIDTH = 160;
 const TINY_HEIGHT = 28;
 const MIN_CONTRAST = 1.6;
@@ -85,8 +86,17 @@ function legible(zone: HTMLElement): boolean {
   return contrastOf(pixel(layers), pixel([...layers, style.webkitTextFillColor || style.color])) >= MIN_CONTRAST;
 }
 
+export function onScreen(box: { left: number; top: number; right: number; bottom: number }, width: number, height: number): { left: number; top: number; width: number; height: number; cut: number } {
+  const left = Math.max(box.left, 0);
+  const top = Math.max(box.top, 0);
+  const seen = { left, top, width: Math.max(Math.min(box.right, width) - left, 0), height: Math.max(Math.min(box.bottom, height) - top, 0) };
+  const whole = (box.right - box.left) * (box.bottom - box.top);
+  return { ...seen, cut: whole > 0 ? 1 - (seen.width * seen.height) / whole : 0 };
+}
+
 function lookAt(zone: HTMLElement): Look {
   const box = zone.getBoundingClientRect();
+  const seen = onScreen(box, document.documentElement.clientWidth, document.documentElement.clientHeight);
   const own = getComputedStyle(zone);
   let shown = box.width > 0 && box.height > 0 && own.visibility === "visible";
   let opacity = 1;
@@ -99,8 +109,9 @@ function lookAt(zone: HTMLElement): Look {
     shown,
     width: Math.round(box.width),
     height: Math.round(box.height),
+    cut: Math.round(seen.cut * 100) / 100,
     legible: legible(zone),
-    hits: spots.map(([x, y]) => zone.contains(document.elementFromPoint(box.left + box.width * x, box.top + box.height * y))),
+    hits: spots.map(([x, y]) => zone.contains(document.elementFromPoint(seen.left + seen.width * x, seen.top + seen.height * y))),
   };
 }
 
@@ -109,7 +120,7 @@ function missing(look: Look): number {
 }
 
 export function doubtful(look: Look): boolean {
-  return !look.shown || !look.legible || look.width < TINY_WIDTH || look.height < TINY_HEIGHT || missing(look) > look.hits.length * COVERED_SHARE;
+  return !look.shown || !look.legible || look.width < TINY_WIDTH || look.height < TINY_HEIGHT || look.cut > CUT_SHARE || missing(look) > look.hits.length * COVERED_SHARE;
 }
 
 export function guilty(plain: Look, themed: Look): boolean {
@@ -121,6 +132,7 @@ export function guilty(plain: Look, themed: Look): boolean {
     !themed.shown ||
     (plain.legible && !themed.legible) ||
     themed.width * themed.height < plain.width * plain.height * 0.5 ||
+    (themed.cut > CUT_SHARE && themed.cut > plain.cut) ||
     lost > (plain.hits.length - missing(plain)) * COVERED_SHARE
   );
 }

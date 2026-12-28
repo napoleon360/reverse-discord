@@ -1,4 +1,5 @@
 import type { Id } from "./api";
+import { recall, remember } from "./look";
 
 export type OutboxTarget = { kind: "channel"; id: Id; guildId: Id | null } | { kind: "dm"; id: Id };
 
@@ -106,11 +107,7 @@ function readItem(value: unknown): OutboxItem | null {
 
 export function loadOutbox(storageKey: string): OutboxItem[] {
   try {
-    const raw = localStorage.getItem(storageKey);
-    if (raw === null) {
-      return [];
-    }
-    const parsed: unknown = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(recall(storageKey) ?? "null");
     if (!Array.isArray(parsed)) {
       return [];
     }
@@ -128,15 +125,7 @@ export function loadOutbox(storageKey: string): OutboxItem[] {
 }
 
 export function saveOutbox(storageKey: string, items: OutboxItem[]): void {
-  try {
-    if (items.length === 0) {
-      localStorage.removeItem(storageKey);
-    } else {
-      localStorage.setItem(storageKey, JSON.stringify(items.slice(0, MAX_ITEMS)));
-    }
-  } catch {
-    return;
-  }
+  remember(storageKey, items.length === 0 ? null : JSON.stringify(items.slice(0, MAX_ITEMS)));
 }
 
 export function outboxFull(items: OutboxItem[]): boolean {

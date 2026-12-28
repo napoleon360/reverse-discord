@@ -137,7 +137,7 @@
 <fieldset class="ui-section" id="settings-anchor-sound-packs" data-testid="sound-packs">
   <legend>Packs de sons</legend>
   <p class="ui-hint">
-    Un pack remplace des sons de rcord sur cet appareil. Le premier pack actif de la liste qui définit un son
+    Un pack remplace des sons de rcord sur cet appareil, pour ce compte seulement. Le premier pack actif de la liste qui définit un son
     l'emporte ; un son qu'aucun pack ne définit, ou qu'un pack ne parvient pas à lire, reste le son d'origine. Chaque
     son de pack passe par un limiteur plafonné à {String(CEILING_DBTP).replace("-", "−")} dBTP puis suit vos volumes
     (principal, catégorie, nuit).

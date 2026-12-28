@@ -12,7 +12,7 @@ import { hookModules } from "./support/modules.ts";
 
 hookModules();
 installPage();
-const { contrastOf, doubtful, guilty } = await import("../src/lib/composeGuard.ts");
+const { contrastOf, doubtful, guilty, onScreen } = await import("../src/lib/composeGuard.ts");
 const { COMPOSE_HOST, HOST_FENCE, ZONE_FENCE, drawsFar, fenceRules, fenceSelector, markZoneAncestors, onlyVariables } = await import("../src/lib/safeMode.ts");
 const { handleOf } = await import("../src/lib/format.ts");
 
@@ -207,7 +207,7 @@ test("a sheet that only sets variables on the root changes nothing around that p
   assert.equal(only([":root", "--rcord-wallpaper: url(data:image/png)"]), false, "a picture can carry words");
 });
 
-const CLEAR: Look = { shown: true, width: 800, height: 65, legible: true, hits: Array.from({ length: 36 }, () => true) };
+const CLEAR: Look = { shown: true, width: 800, height: 65, cut: 0, legible: true, hits: Array.from({ length: 36 }, () => true) };
 const covered = (share: number): Look => ({ ...CLEAR, hits: CLEAR.hits.map((_, index) => index >= CLEAR.hits.length * share) });
 
 test("a theme is stopped when it covers, hides, shrinks or blanks the field someone types in, and for nothing else", () => {
@@ -220,6 +220,20 @@ test("a theme is stopped when it covers, hides, shrinks or blanks the field some
   assert.equal(guilty(covered(1), covered(1)), false, "a window of rcord covers it with or without the theme");
   assert.equal(guilty({ ...CLEAR, shown: false }, { ...CLEAR, shown: false }), false);
   assert.ok(contrastOf([255, 255, 255], [0, 0, 0]) > 20 && contrastOf([90, 90, 90], [92, 92, 92]) < 1.1);
+});
+
+test("a margin that pushes the lower edge of the field out of the window does not stop a theme, a field pushed out does", () => {
+  const field = (top: number, height = 58) => ({ left: 8, right: 710, top, bottom: top + height });
+  const seen = onScreen(field(410), 720, 450);
+  assert.deepEqual([seen.top, seen.height, Math.round(seen.cut * 58)], [410, 40, 18], "only the part of the field that shows is watched for what covers it");
+  assert.equal(onScreen(field(380), 720, 450).cut, 0);
+  for (const [top, stopped] of [[392, false], [410, false], [420, true], [450, true], [-9_999, true]] as const) {
+    const look = { ...CLEAR, cut: onScreen(field(top), 720, 450).cut };
+    assert.deepEqual([doubtful(look), guilty(CLEAR, look)], [stopped, stopped], `top ${top}`);
+  }
+  const short = { ...CLEAR, cut: 0.5 };
+  assert.equal(guilty(short, short), false, "a window too small cuts it with or without the theme");
+  assert.equal(guilty(CLEAR, { ...covered(0.3), cut: 0.3 }), true, "what covers the part that shows still stops the theme");
 });
 
 test("every place where text is written for someone else is marked, and none of these marks pauses the theme", () => {

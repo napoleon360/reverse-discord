@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { readOwn } from "../../lib/look";
   import SecuritySettings from "../SecuritySettings.svelte";
 
   type Props = { onprivacy?: () => void };
@@ -12,7 +13,7 @@
   onMount(() => {
     try {
       keys = Object.keys(localStorage).filter((key) => key.startsWith("rcord.")).length;
-      studio = localStorage.getItem("rcord.customCss.compiled") !== null;
+      studio = readOwn("rcord.customCss.compiled") !== null;
     } catch {
       keys = 0;
     }
@@ -26,7 +27,9 @@
     <p class="ui-hint" data-testid="data-local-summary">
       {keys} réglage{keys > 1 ? "s" : ""} locaux (préférences d'affichage, de son, d'accessibilité, de raccourcis et du
       mode streamer){studio ? ", ainsi que votre CSS personnalisé et votre image de fond" : ""}. Ils ne quittent jamais
-      ce poste et ne sont pas inclus dans l'export : videz-les depuis Paramètres, Avancé.
+      ce poste et ne sont pas inclus dans l'export : videz-les depuis Paramètres, Avancé. L'apparence, les thèmes,
+      l'image de fond, les packs de sons et les plugins sont rangés par compte : ils restent ici quand vous vous
+      déconnectez, et ne s'effacent de cet appareil que si vous retirez ou supprimez le compte.
     </p>
   </fieldset>
 </div>

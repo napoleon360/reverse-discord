@@ -2,24 +2,34 @@ import "./theme.css";
 import App from "./App.svelte";
 import { mount } from "svelte";
 import { restoreAppearance } from "./lib/appearance";
-import { display, restoreDisplay } from "./lib/displayPrefs";
+import { restoreAvatarMotion } from "./lib/avatarMotion";
+import { bootLook, onLook, readOwn } from "./lib/look";
+import { DISPLAY_KEY, adoptDisplay, display, readDisplay } from "./lib/displayPrefs";
 import { restoreKeybinds } from "./lib/keybinds";
 import { DESKTOP } from "./lib/platform";
 import { quietChunkFailures, registerServiceWorker, removeServiceWorkers } from "./lib/pwa";
 import { bootCustomCss } from "./lib/cssBoot";
 import { restoreStreamer } from "./lib/streamerMode";
 import { restoreIdentityPrefs } from "./lib/identityPrefs";
-import { serveDecorationsWith } from "./lib/cosmeticIds";
+import { profileLook, readProfileLook, serveDecorationsWith } from "./lib/cosmeticIds";
 import { avatarSource } from "./lib/format";
 
 quietChunkFailures();
+bootLook();
 const styled = bootCustomCss();
-restoreAppearance();
-restoreDisplay();
+dress();
+onLook(dress);
 restoreStreamer();
 restoreKeybinds();
-restoreIdentityPrefs();
 serveDecorationsWith(avatarSource);
+
+function dress(): void {
+  restoreAppearance();
+  adoptDisplay(readDisplay(readOwn(DISPLAY_KEY)));
+  restoreAvatarMotion();
+  restoreIdentityPrefs();
+  profileLook.set(readProfileLook(readOwn("rcord.profileLook")));
+}
 
 function start(): void {
   mount(App, { target: document.getElementById("app")! });

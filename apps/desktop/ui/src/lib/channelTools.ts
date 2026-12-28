@@ -1,7 +1,8 @@
 import { get } from "svelte/store";
 import { idSegment, request } from "./api";
 import type { Id } from "./api";
-import { HIDE_MUTED_KEY, readHideMuted, withHideMuted } from "./channelFilter";
+import { HIDE_MUTED_KEY } from "./channelFilter";
+import { readHideMuted, withHideMuted } from "./hideMuted";
 import { crosspostLabel, pendingHiddenMuted } from "./channelTexts";
 import type { FollowOption, ScreeningDraft } from "./channelTexts";
 import { onDispatch } from "./panels";

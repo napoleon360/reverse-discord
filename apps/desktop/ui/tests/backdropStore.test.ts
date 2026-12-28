@@ -4,6 +4,7 @@ import { FakeStorage } from "./support/dom.ts";
 import { hookModules } from "./support/modules.ts";
 
 hookModules();
+const { wearLook } = await import("../src/lib/look.ts");
 const { clearPersonalBackdrop, loadPersonalBackdrop, savePersonalBackdrop } = await import("../src/lib/backdropStore.ts");
 
 const PICTURE = "data:image/jpeg;base64,QUJD";
@@ -49,6 +50,8 @@ function camera(): { rows: Map<string, unknown>; full: boolean } {
   };
   Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: { open } });
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: new FakeStorage() });
+  localStorage.setItem("rcord.looks", "1");
+  wearLook("https://rcord.test|7");
   return device;
 }
 

@@ -1,6 +1,8 @@
 import { get, writable } from "svelte/store";
 import type { Id } from "../api";
 import { COMPILED_VERSION_KEY } from "../cssBoot";
+import { onLook, ownName, readOwn, writeOwn } from "../look";
+import { namesIn } from "../ownDatabase";
 import type { MarketClass, MarketMod, ModUpdate } from "./marketplace";
 
 export type InstalledEntry = {
@@ -31,6 +33,7 @@ export type MarketRegistry = {
 };
 
 export const MARKET_REGISTRY_KEY = "rcord.market.v1";
+const INSTALLED_KEY = "rcord.market.installed";
 export const UNKNOWN_REASON = "motif non conservé sur cet appareil";
 
 type Stored = {
@@ -74,16 +77,22 @@ export function parseStored(raw: string | null): Stored {
   }
 }
 
-function rawStored(): string | null | undefined {
+type Disk = { shared: string | null; own: string | null };
+
+function onDisk(): Disk | undefined {
   try {
-    return localStorage.getItem(MARKET_REGISTRY_KEY);
+    return { shared: localStorage.getItem(MARKET_REGISTRY_KEY), own: readOwn(INSTALLED_KEY) };
   } catch {
     return undefined;
   }
 }
 
-let seen = rawStored() ?? null;
-const initial = parseStored(seen);
+function storedOf({ shared, own }: Disk): Stored {
+  return { ...parseStored(shared), installed: parseStored(own).installed };
+}
+
+let seen: Disk = onDisk() ?? { shared: null, own: null };
+const initial = storedOf(seen);
 
 export const marketRegistry = writable<MarketRegistry>({
   installed: initial.installed,
@@ -96,20 +105,27 @@ export const marketRegistry = writable<MarketRegistry>({
   checkedAt: null,
 });
 
-function written({ installed, blocked, revokedHashes, cursors }: Stored): string | null {
-  const stored: Stored = { installed, blocked, revokedHashes, cursors };
+function packed(stored: Partial<Stored>): string | null {
   return Object.values(stored).every((part) => Object.keys(part).length === 0) ? null : JSON.stringify(stored);
 }
 
+function written({ installed, blocked, revokedHashes, cursors }: Stored, shared: string | null): Disk {
+  const waiting = parseStored(shared).installed;
+  return {
+    shared: packed({ ...(Object.keys(waiting).length > 0 ? { installed: waiting } : {}), blocked, revokedHashes, cursors }),
+    own: packed({ installed }),
+  };
+}
+
 function persist(next: MarketRegistry): void {
-  const raw = written(next);
   try {
-    if (raw === null) {
+    const raw = written(next, localStorage.getItem(MARKET_REGISTRY_KEY));
+    if (raw.shared === null) {
       localStorage.removeItem(MARKET_REGISTRY_KEY);
     } else {
-      localStorage.setItem(MARKET_REGISTRY_KEY, raw);
+      localStorage.setItem(MARKET_REGISTRY_KEY, raw.shared);
     }
-    seen = raw;
+    seen = { shared: raw.shared, own: writeOwn(INSTALLED_KEY, raw.own) ? raw.own : seen.own };
   } catch {
     return;
   }
@@ -142,22 +158,35 @@ export function mergedStored(shared: Stored, page: Stored, disk: Stored): Stored
 
 function latest(): MarketRegistry {
   const current = get(marketRegistry);
-  const raw = rawStored();
-  if (raw === undefined || raw === seen) {
+  const raw = onDisk();
+  if (raw === undefined || (raw.shared === seen.shared && raw.own === seen.own)) {
     return current;
   }
-  const next = { ...current, ...mergedStored(parseStored(seen), current, parseStored(raw)) };
+  const next = { ...current, ...mergedStored(storedOf(seen), current, storedOf(raw)) };
   seen = raw;
   marketRegistry.set(next);
-  if (written(next) !== raw) {
+  const wanted = written(next, raw.shared);
+  if (wanted.shared !== raw.shared || wanted.own !== raw.own) {
     persist(next);
   }
   return next;
 }
 
+onLook(() => {
+  seen = { ...seen, own: readOwn(INSTALLED_KEY) };
+  marketRegistry.update((current) => ({
+    ...current,
+    installed: storedOf(seen).installed,
+    updates: {},
+    withdrawn: [],
+    elsewhere: [],
+    checkedAt: null,
+  }));
+});
+
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("storage", (event) => {
-    if (event.key === null || event.key === MARKET_REGISTRY_KEY) {
+    if (event.key === null || event.key === MARKET_REGISTRY_KEY || event.key === ownName(INSTALLED_KEY)) {
       latest();
     }
   });
@@ -238,7 +267,9 @@ export function storeSync(updates: readonly ModUpdate[], withdrawn: readonly Id[
 
 function recompileThemes(): void {
   try {
-    localStorage.removeItem(COMPILED_VERSION_KEY);
+    for (const key of namesIn(localStorage).filter((name) => name.startsWith(COMPILED_VERSION_KEY))) {
+      localStorage.removeItem(key);
+    }
   } catch {
     return;
   }

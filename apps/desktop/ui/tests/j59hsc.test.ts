@@ -25,6 +25,7 @@ Object.defineProperty(globalThis, "localStorage", {
 });
 
 const text = await import("../src/lib/mods/marketText.ts");
+const look = await import("../src/lib/look.ts");
 const registry = await import("../src/lib/mods/marketRegistry.ts");
 const tabs = await import("../src/lib/mods/modsTab.ts");
 
@@ -171,8 +172,10 @@ test("a device syncing at the client's fastest cadence uses at most half of the 
 
 test("the local registry keeps installs, blocks and revoked hashes across a reload, and forgets them cleanly", () => {
   const entry = { modId: "42", manifestId: "rcord.test.pack", kind: "soundpack" as const, localId: "pack-1", versionId: "7", version: "1.0.0", sha256: SHA_A, name: "Pack", installedAt: 1 };
+  memory.set("rcord.looks", "1");
+  look.wearLook("https://rcord.test|7");
   registry.recordInstalled(entry);
-  assert.deepEqual(JSON.parse(memory.get(registry.MARKET_REGISTRY_KEY) ?? "{}").installed["42"], entry);
+  assert.deepEqual(JSON.parse(memory.get("rcord.market.installed@https://rcord.test|7") ?? "{}").installed["42"], entry);
   assert.equal(registry.installedFor(registry.currentRegistry(), "42")?.localId, "pack-1");
   registry.storeSync([{ id: "42", version_id: "8", version: "1.0.1", sha256: SHA_B, permissions: [] }, { id: "99", version_id: "9", version: "2.0.0", sha256: SHA_B, permissions: [] }], ["42", "77"], [], 10);
   const synced = registry.currentRegistry();
@@ -242,7 +245,7 @@ test("nothing of the marketplace is pulled at startup and every screen loads on 
 test("the kill switch is armed by every module that runs a mod at startup and quarantines what it reaches", () => {
   assert.match(source("src/lib/plugins/runtime.ts"), /\n  watchMods\("plugin"\);\n\}/);
   assert.match(source("src/lib/mods/soundPacks.ts"), /if \(winners\.size > 0\) \{\n    watchMods\("soundpack"\);/);
-  assert.match(source("src/lib/safeMode.ts"), /if \(css !== "" && read\(THEME_MODS_KEY\) !== NO_THEME_MOD\) \{\n    watchMods\("theme"\);/, "a theme imported from a file is checked even on a device that never opened the Marketplace");
+  assert.match(source("src/lib/safeMode.ts"), /if \(css !== "" && readOwn\(THEME_MODS_KEY\) !== NO_THEME_MOD\) \{\n    watchMods\("theme"\);/, "a theme imported from a file is checked even on a device that never opened the Marketplace");
   const watch = source("src/lib/mods/guardWatch.ts");
   assert.match(watch, /if \(event === MOD_REVOKED\)/);
   assert.match(watch, /\} else if \(event === "READY"\) \{\n      endGrace\(\);\n      void loop\.wake\(\);/);

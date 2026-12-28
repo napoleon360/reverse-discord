@@ -9,13 +9,14 @@ import {
   WALLPAPER_FLAG_KEY,
 } from "./cssBoot";
 import { refreshAccent } from "./appearance";
+import { lookOwner, onLook, readOwn, recall, remember, writeOwn } from "./look";
 import { watchMods } from "./mods/guardWatch";
 import { blockKey, marketRegistry } from "./mods/marketRegistry";
 import type { MarketRegistry } from "./mods/marketRegistry";
 import { ZONE_ANCESTOR, pinHost } from "./pinnedHost";
 import { COMPOSE_SELECTOR, SCREEN_SELECTOR, SCREEN_ZONE, SHOWN_ZONE, TRIAL_SELECTOR, sensitiveScreenShown } from "./protectedScreen";
 
-export { COMPILED_CSS_KEY, SAFE_MODE_EVENT, SAFE_MODE_KEY, SHOWN_ZONE, WALLPAPER_FLAG_KEY, ZONE_ANCESTOR, sensitiveScreenShown };
+export { COMPILED_CSS_KEY, COMPILED_VERSION_KEY, SAFE_MODE_EVENT, SAFE_MODE_KEY, SHOWN_ZONE, WALLPAPER_FLAG_KEY, ZONE_ANCESTOR, sensitiveScreenShown };
 export const GUARD_TAG = "rcord-safe-guard";
 export const RESERVED_Z_INDEX = 2_000_000_000;
 export const THEME_MODS_KEY = "rcord.customCss.mods";
@@ -113,6 +114,7 @@ let guardNotice: HTMLParagraphElement | null = null;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 let suspended: CSSStyleSheet | null = null;
 let blamed = false;
+const blames = new Map<string, string>();
 let freeCss = false;
 let composeHosts = new Set<Element>();
 let composeWatch: { stop: () => void } | null = null;
@@ -127,28 +129,8 @@ let refusals: ReadonlySet<string> | null = null;
 const SCAN_GAP_MS = 250;
 const TICK_MS = 1000;
 
-function read(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function write(key: string, value: string | null): void {
-  try {
-    if (value === null) {
-      localStorage.removeItem(key);
-    } else {
-      localStorage.setItem(key, value);
-    }
-  } catch {
-    return;
-  }
-}
-
 export function safeModeOn(): boolean {
-  return read(SAFE_MODE_KEY) === "1";
+  return recall(SAFE_MODE_KEY) === "1";
 }
 
 function localUrl(raw: string, font: boolean): boolean {
@@ -696,6 +678,7 @@ function blameTheme(): void {
   }
   suspended = sheet;
   blamed = true;
+  blames.set(lookOwner() ?? "", themeCss);
   syncSheet();
   showNotice(
     "CSS personnalisé suspendu : il masquait ou recouvrait la zone où vous écrivez vos messages. Il reviendra au prochain chargement de rcord, ou quand vous modifierez vos thèmes.",
@@ -806,7 +789,7 @@ export function secretBehind(): boolean {
 }
 
 export function applyCompiledCss(css: string): boolean {
-  if (css !== "" && read(THEME_MODS_KEY) !== NO_THEME_MOD) {
+  if (css !== "" && readOwn(THEME_MODS_KEY) !== NO_THEME_MOD) {
     watchMods("theme");
   }
   themeCss = css;
@@ -821,13 +804,28 @@ export function applyCompiledCss(css: string): boolean {
 }
 
 export async function wearStoredCss(): Promise<void> {
-  if (read(COMPILED_VERSION_KEY) === COMPILED_VERSION) {
-    applyCompiledCss(read(COMPILED_CSS_KEY) ?? "");
+  if (readOwn(COMPILED_VERSION_KEY) === COMPILED_VERSION) {
+    const css = readOwn(COMPILED_CSS_KEY) ?? "";
+    if (css === themeCss && sheet !== null) {
+      return;
+    }
+    applyCompiledCss(css);
+    if (blames.get(lookOwner() ?? "") === css) {
+      blameTheme();
+    }
     return;
   }
   const studio = await import("./themeStudio");
   await studio.loadStudio();
 }
+
+onLook(() => {
+  themeCss = "";
+  pluginCss = "";
+  pauseTold = false;
+  hideNotice();
+  applySheet();
+});
 
 function refusedThemes({ revokedHashes, blocked }: MarketRegistry): string[] {
   return [...revokedHashes, ...Object.keys(blocked).filter((key) => key.startsWith(blockKey("theme", "")))];
@@ -837,7 +835,7 @@ marketRegistry.subscribe((registry) => {
   const known = refusals;
   refusals = new Set(refusedThemes(registry));
   if (themeCss !== "" && known !== null && [...refusals].some((entry) => !known.has(entry))) {
-    const without = read(THEME_MODS_KEY) === NO_THEME_MOD;
+    const without = readOwn(THEME_MODS_KEY) === NO_THEME_MOD;
     if (!without) {
       applyCompiledCss("");
     }
@@ -995,13 +993,18 @@ function showNotice(text: string): void {
   if (noticeTimer !== null) {
     clearTimeout(noticeTimer);
   }
-  noticeTimer = setTimeout(() => {
+  noticeTimer = setTimeout(hideNotice, NOTICE_MS);
+}
+
+function hideNotice(): void {
+  if (noticeTimer !== null) {
+    clearTimeout(noticeTimer);
     noticeTimer = null;
-    if (guardNotice !== null) {
-      guardNotice.hidden = true;
-    }
-    syncGuard();
-  }, NOTICE_MS);
+  }
+  if (guardNotice !== null) {
+    guardNotice.hidden = true;
+  }
+  syncGuard();
 }
 
 export function clearWallpaperStyle(): void {
@@ -1015,7 +1018,7 @@ export function showSafeBanner(on: boolean): void {
 }
 
 export function enterSafeMode(source: "shortcut" | "button" | "settings" | "link"): void {
-  write(SAFE_MODE_KEY, "1");
+  remember(SAFE_MODE_KEY, "1");
   detach();
   remeasure();
   clearWallpaperStyle();
@@ -1026,21 +1029,21 @@ export function enterSafeMode(source: "shortcut" | "button" | "settings" | "link
 }
 
 export function leaveSafeMode(): void {
-  write(SAFE_MODE_KEY, null);
+  remember(SAFE_MODE_KEY, null);
   window.dispatchEvent(new CustomEvent(SAFE_MODE_EVENT, { detail: { on: false, source: "settings" } }));
   showSafeBanner(false);
-  if (read(PLUGINS_FLAG_KEY) === "1") {
+  if (readOwn(PLUGINS_FLAG_KEY) === "1") {
     void import("./plugins/runtime").then((plugins) => plugins.bootPlugins()).catch(() => undefined);
   }
 }
 
 export function storeCompiledCss(css: string, wallpaper: boolean, mods: boolean, current: boolean): void {
   if (current || css !== "") {
-    write(THEME_MODS_KEY, current && css !== "" && !mods ? NO_THEME_MOD : null);
-    write(COMPILED_CSS_KEY, css === "" ? null : css);
+    writeOwn(THEME_MODS_KEY, current && css !== "" && !mods ? NO_THEME_MOD : null);
+    writeOwn(COMPILED_CSS_KEY, css === "" ? null : css);
   }
-  write(COMPILED_VERSION_KEY, current && css !== "" ? COMPILED_VERSION : null);
-  write(WALLPAPER_FLAG_KEY, wallpaper ? "1" : null);
+  writeOwn(COMPILED_VERSION_KEY, current && css !== "" ? COMPILED_VERSION : null);
+  writeOwn(WALLPAPER_FLAG_KEY, wallpaper ? "1" : null);
 }
 
 export function safeModeUrl(href: string): string {
@@ -1050,7 +1053,7 @@ export function safeModeUrl(href: string): string {
 }
 
 export function restartInSafeMode(): void {
-  write(SAFE_MODE_KEY, "1");
+  remember(SAFE_MODE_KEY, "1");
   window.location.assign(safeModeUrl(window.location.href));
 }
 

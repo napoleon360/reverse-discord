@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { display } from "../../lib/displayPrefs";
   import { setDisplay } from "../../lib/displayPrefsEdit";
+  import { ownName } from "../../lib/look";
   import { DESKTOP } from "../../lib/platform";
   import { LEGACY_CAPTURE_KEY, readLegacyCapture } from "../../lib/screenPicker";
   import { restartInSafeMode } from "../../lib/safeMode";
@@ -11,9 +12,9 @@
 
   type Row = { label: string; value: string };
 
-  const CACHE_KEYS: readonly string[] = ["rcord.appearance", "rcord.inbox.seen", "rcord.pendingInvite"];
+  const CACHE_KEYS: readonly string[] = [ownName("rcord.appearance"), "rcord.inbox.seen", "rcord.pendingInvite"];
   const PREFERENCE_KEYS: readonly string[] = [
-    "rcord.display",
+    ownName("rcord.display"),
     "rcord.streamer",
     "rcord.keybinds",
     "rcord.soundfx",

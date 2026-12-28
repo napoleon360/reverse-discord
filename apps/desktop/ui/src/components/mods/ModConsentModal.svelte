@@ -139,7 +139,7 @@
         </p>
       {/if}
       <p class="ui-hint">
-        Un mod change l'apparence ou les sons de rcord sur cet appareil seulement. Il ne peut ni masquer ni recouvrir
+        Un mod change l'apparence ou les sons de rcord pour ce compte, sur cet appareil seulement. Il ne peut ni masquer ni recouvrir
         les zones protégées (connexion, sudo, passkeys, code QR, conversations secrètes). En cas de problème :
         Ctrl+Maj+F12 ou l'adresse ?safemode=1.
       </p>

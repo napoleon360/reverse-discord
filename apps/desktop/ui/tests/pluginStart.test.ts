@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { get } from "svelte/store";
-import { EMPTY, revokedEvent, settle, until } from "./support/modTab.ts";
+import { EMPTY, own, revokedEvent, settle, until } from "./support/modTab.ts";
 import type { Surfaces } from "./support/modTab.ts";
 import { archiveOf, onDevice } from "./support/pluginPage.ts";
 import type { Device, PluginPage } from "./support/pluginPage.ts";
@@ -66,7 +66,7 @@ async function running(device: Device): Promise<PluginPage> {
 }
 
 function digestOf(device: Device): string {
-  return device.disk.rows("rcord-plugins", "plugins")[0].sha256 as string;
+  return device.disk.rows(own("rcord-plugins"), "plugins")[0].sha256 as string;
 }
 
 async function update(page: PluginPage): Promise<() => Promise<void>> {
@@ -151,6 +151,8 @@ test("a plugin being read when another account signs in waits for that account's
         page.modules.reply = "unreachable";
         page.modules.signOut();
         await settle();
+        const { version, stores } = device.disk.databases.get(own("rcord-plugins"))!;
+        device.disk.databases.set(own("rcord-plugins", "8"), { version, stores });
         page.modules.signIn("8");
       },
       (read) => neverFramed(page, "unchecked account", read),

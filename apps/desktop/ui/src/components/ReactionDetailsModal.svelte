@@ -8,7 +8,7 @@
   import { avatarPicture, displayName, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
   import { app } from "../lib/store";
-  import { withoutReactor } from "../lib/superReactions";
+  import { withoutReactor } from "../lib/reactorList";
   import { tabTarget } from "../lib/tabKeys";
   import Icon from "./Icon.svelte";
 

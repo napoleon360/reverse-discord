@@ -16,6 +16,7 @@ import type { SavedAccount } from "./accountVault";
 import { forgetRooms } from "./sealMemory";
 import { forgetSecrets } from "./secretMemory";
 import { SESSION_CLOSED } from "./signOuts";
+import { ownerOf } from "./look";
 import { app, finishSignOuts, oweSignOut, voiceConnection } from "./store";
 import { enterSession, leaveSession } from "./accountActions";
 
@@ -172,6 +173,7 @@ export async function forget(target: SavedAccount): Promise<void> {
   save(removeAccount(load(), target.server, target.id));
   forgetRooms(target.id);
   forgetSecrets(target.id);
+  void import("./lookMove").then((mover) => mover.forgetLook(ownerOf(target.id, target.server))).catch(() => undefined);
   if (target.server !== server()) {
     return;
   }

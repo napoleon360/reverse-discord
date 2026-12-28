@@ -3,6 +3,7 @@
   import { get } from "svelte/store";
   import type { Id } from "../../lib/api";
   import { formatDate } from "../../lib/format";
+  import { ownName } from "../../lib/look";
   import {
     CLASS_LABEL,
     MARKET_VIEW_KEY,
@@ -267,7 +268,7 @@
 
   function show(mod: MyMod): void {
     try {
-      sessionStorage.setItem(MARKET_VIEW_KEY, JSON.stringify({ q: "", kind: null, verifiedOnly: false, sort: "popular", open: mod.id }));
+      sessionStorage.setItem(ownName(MARKET_VIEW_KEY), JSON.stringify({ q: "", kind: null, verifiedOnly: false, sort: "popular", open: mod.id }));
     } catch {
       return;
     }
@@ -353,7 +354,7 @@
         </p>
         <div class="ui-tabs origin" role="group" aria-label="Origine de la publication">
           <button type="button" class="ui-tab" aria-pressed={origin === "local"} data-testid="creations-origin-local" onclick={() => (origin = "local")}>
-            Thème ou pack de cet appareil
+            Thème ou pack de ce compte sur cet appareil
           </button>
           <button type="button" class="ui-tab" aria-pressed={origin === "file"} data-testid="creations-origin-file" onclick={() => (origin = "file")}>
             Fichier .rcordmod
@@ -361,7 +362,7 @@
         </div>
         {#if origin === "local"}
           {#if choices.length === 0}
-            <p class="ui-empty">Aucun thème ni pack de sons sur cet appareil : créez-en un dans les onglets précédents.</p>
+            <p class="ui-empty">Aucun thème ni pack de sons pour ce compte sur cet appareil : créez-en un dans les onglets précédents.</p>
           {:else}
             <RcordSelect
               label="Création à publier"

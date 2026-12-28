@@ -88,6 +88,8 @@ J27 : migration `0026_j27_moderation_forums` : `user_ui_preferences.guild_folder
 
 J26 : migration `0025_j26_presence.sql` : colonnes `custom_status_text` (1 à 128 caractères), `custom_status_emoji` (1 à 32), `custom_status_expires_at` (secondes Unix, positive) de `users`, texte repris de `custom_status` (rogné, vide ignoré), index partiel `idx_users_custom_status_expiry`. L’ancien `custom_status` reste le texte servi dans `User` et est tenu en phase par `set_custom_status`, `update_profile`, `expire_custom_statuses` et la suppression d’un compte. Les activités ne sont jamais écrites en base ; les préférences d’activité et la Session de jeu restent locales (`rcord.activity`, `rcord.gameSession`).
 
+APPARENCE : aucune migration du serveur. Dans le navigateur, la personnalisation est rangée par compte : `<clé>@<serveur>|<identifiant>` dans `localStorage`, bases `rcord-studio`, `rcord-mods`, `rcord-plugins` et `rcord-camera` suffixées de même, base `rcord-looks` pour le journal du déplacement (voir `07-recettes.md`).
+
 J25 : aucune migration ; tout est local au poste : `localStorage` (`rcord.display`, `rcord.streamer`, `rcord.keybinds`, `rcord.activity`, `rcord.customCss.*`), IndexedDB `rcord-studio` (sources des thèmes, image de fond) et `%APPDATA%\app.rcord.desktop\desktop.json` (fermeture vers la zone de notification).
 
 J24 : aucune migration ; la liste de chuchotement vit en mémoire dans le registre vocal, les réglages de l’overlay dans `%APPDATA%\app.rcord.desktop\voice-overlay.json` sur le poste.

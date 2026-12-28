@@ -12,11 +12,14 @@ import {
 } from "./customTheme";
 import type { GuidedTheme, ThemeOutcome, UserTheme } from "./customTheme";
 import { saveBlob } from "./download";
+import { lookConfirmed, lookOwner, onLook, readOwn, writeOwn } from "./look";
 import { forgetLocalInstall, heldRevoked, revokedHash, wearsRevoked } from "./mods/marketRegistry";
 import type { WornMod } from "./mods/marketRegistry";
 import type { VerifiedMod } from "./mods/modFormat";
+import { openOwn } from "./ownDatabase";
 import {
   applyCompiledCss,
+  COMPILED_VERSION_KEY,
   clearWallpaperStyle,
   leaveSafeMode,
   refreshGuard,
@@ -39,8 +42,6 @@ export const GUIDED_KEY = "rcord.customCss.guided";
 export const GUIDED_UNSAVED =
   "Réglage appliqué, mais pas enregistré : l'espace de stockage du navigateur est peut-être plein. Il sera perdu au prochain chargement de la page.";
 
-const DB_NAME = "rcord-studio";
-const DB_VERSION = 1;
 const STORE = "items";
 const THEMES_ID = "themes";
 const WALLPAPER_ID = "wallpaper";
@@ -52,7 +53,7 @@ type WallpaperRecord = { id: string; blob: Blob; name: string; type: string };
 type ThemesRecord = { id: string; themes: UserTheme[] };
 type ThemeChange = (themes: UserTheme[]) => UserTheme[] | ThemeOutcome;
 
-const state = writable<StudioState>({
+const EMPTY: StudioState = {
   themes: [],
   guided: DEFAULT_GUIDED,
   trial: null,
@@ -61,7 +62,9 @@ const state = writable<StudioState>({
   safeMode: false,
   issues: 0,
   loaded: false,
-});
+};
+
+const state = writable<StudioState>(EMPTY);
 
 export const studio: Readable<StudioState> = { subscribe: state.subscribe };
 
@@ -72,16 +75,7 @@ let revision: string | null = null;
 let guidedUnsaved = false;
 
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains(STORE)) {
-        request.result.createObjectStore(STORE, { keyPath: "id" });
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error("IndexedDB indisponible"));
-  });
+  return openOwn("rcord-studio", [[STORE, "id"]]);
 }
 
 async function readItem<T>(id: string): Promise<T | null> {
@@ -98,23 +92,19 @@ async function readItem<T>(id: string): Promise<T | null> {
 }
 
 function storedRevision(): string | null {
-  try {
-    return localStorage.getItem(REVISION_KEY);
-  } catch {
-    return null;
-  }
+  return readOwn(REVISION_KEY);
 }
 
-function markRevision(): string | null {
-  try {
-    localStorage.setItem(REVISION_KEY, newThemeId());
-  } catch {
-    return storedRevision();
+function markRevision(at: string | null): string | null {
+  writeOwn(REVISION_KEY, newThemeId(), at);
+  if (at !== lookOwner()) {
+    writeOwn(COMPILED_VERSION_KEY, null, at);
   }
-  return storedRevision();
+  return readOwn(REVISION_KEY, at);
 }
 
 async function rewriteThemes(change: ThemeChange): Promise<{ outcome: ThemeOutcome; mark: string | null }> {
+  const at = lookOwner();
   const db = await openDb();
   try {
     return await new Promise((resolve, reject) => {
@@ -128,7 +118,7 @@ async function rewriteThemes(change: ThemeChange): Promise<{ outcome: ThemeOutco
         outcome = Array.isArray(changed) ? { ok: true, themes: changed } : changed;
         if (outcome.ok) {
           items.put({ id: THEMES_ID, themes: outcome.themes });
-          mark = markRevision();
+          mark = markRevision(at);
         }
       };
       transaction.oncomplete = () => resolve({ outcome, mark });
@@ -170,7 +160,7 @@ async function deleteItem(id: string): Promise<void> {
 
 function readGuided(): GuidedTheme {
   try {
-    const raw = localStorage.getItem(GUIDED_KEY);
+    const raw = readOwn(GUIDED_KEY);
     return raw === null ? DEFAULT_GUIDED : normalizeGuided(JSON.parse(raw));
   } catch {
     return DEFAULT_GUIDED;
@@ -178,16 +168,7 @@ function readGuided(): GuidedTheme {
 }
 
 function writeGuided(guided: GuidedTheme): void {
-  try {
-    if (guidedActive(guided)) {
-      localStorage.setItem(GUIDED_KEY, JSON.stringify(guided));
-    } else {
-      localStorage.removeItem(GUIDED_KEY);
-    }
-    guidedUnsaved = false;
-  } catch {
-    guidedUnsaved = true;
-  }
+  guidedUnsaved = !writeOwn(GUIDED_KEY, guidedActive(guided) ? JSON.stringify(guided) : null);
 }
 
 function currentGuided(): GuidedTheme {
@@ -210,7 +191,7 @@ function setWallpaperStyle(blob: Blob | null): void {
     URL.revokeObjectURL(wallpaperUrl);
     wallpaperUrl = null;
   }
-  if (blob === null || safeModeOn()) {
+  if (blob === null || safeModeOn() || !lookConfirmed()) {
     clearWallpaperStyle();
     return;
   }
@@ -229,8 +210,12 @@ async function wallpaperRecord(): Promise<WallpaperRecord | null> {
 }
 
 export async function restoreWallpaper(): Promise<void> {
+  const at = lookOwner();
   const guided = readGuided();
   const record = guided.wallpaper ? await wallpaperRecord() : null;
+  if (at !== lookOwner()) {
+    return;
+  }
   setWallpaperStyle(record?.blob ?? null);
   refreshGuard();
 }
@@ -288,9 +273,13 @@ export async function storedThemes(): Promise<UserTheme[]> {
 
 export async function loadStudio(): Promise<void> {
   const before = changes;
+  const who = lookOwner();
   const at = storedRevision();
   const read = await storedThemes().catch(() => null);
   const record = await wallpaperRecord();
+  if (who !== lookOwner()) {
+    return;
+  }
   const stored = changes === before ? read : null;
   if (stored !== null) {
     revision = at;
@@ -310,9 +299,13 @@ export async function loadStudio(): Promise<void> {
 }
 
 export async function changeThemes(change: ThemeChange): Promise<string | null> {
+  const at = lookOwner();
   const { outcome, mark } = await rewriteThemes(change);
   if (!outcome.ok) {
     return outcome.error;
+  }
+  if (at !== lookOwner()) {
+    return null;
   }
   changes += 1;
   revision = mark;
@@ -345,6 +338,7 @@ export function resetGuided(): boolean {
 }
 
 export async function storeWallpaper(file: File): Promise<string | null> {
+  const at = lookOwner();
   const issue = wallpaperIssue(file);
   if (issue !== null) {
     return issue;
@@ -355,7 +349,13 @@ export async function storeWallpaper(file: File): Promise<string | null> {
     return "Le contenu du fichier ne correspond pas à une image PNG, JPEG ou WebP.";
   }
   const blob = new Blob([await file.arrayBuffer()], { type: sniffed });
+  if (at !== lookOwner()) {
+    return null;
+  }
   await writeItem({ id: WALLPAPER_ID, blob, name: file.name.slice(0, 80), type: sniffed });
+  if (at !== lookOwner()) {
+    return null;
+  }
   state.update((value) => ({ ...value, wallpaperName: file.name.slice(0, 80) }));
   const saved = patchGuided({ wallpaper: true });
   setWallpaperStyle(blob);
@@ -364,12 +364,25 @@ export async function storeWallpaper(file: File): Promise<string | null> {
 }
 
 export async function dropWallpaper(): Promise<void> {
+  const at = lookOwner();
   await deleteItem(WALLPAPER_ID);
+  if (at !== lookOwner()) {
+    return;
+  }
   state.update((value) => ({ ...value, wallpaperName: null }));
   patchGuided({ wallpaper: false });
   setWallpaperStyle(null);
   refreshGuard();
 }
+
+onLook(() => {
+  changes += 1;
+  worn = [];
+  revision = null;
+  guidedUnsaved = false;
+  setWallpaperStyle(null);
+  state.set({ ...EMPTY, safeMode: safeModeOn() });
+});
 
 export async function resumeCustomCss(): Promise<void> {
   leaveSafeMode();

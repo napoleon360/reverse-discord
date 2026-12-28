@@ -8,6 +8,7 @@
   import { previewGain } from "../../lib/audio/soundPrefs";
   import { removeTheme } from "../../lib/customTheme";
   import { formatBytes, formatDate } from "../../lib/format";
+  import { lookOwner } from "../../lib/look";
   import {
     CLASS_LABEL,
     REASON_MAX,
@@ -60,6 +61,8 @@
   type PluginOffer = { mod: VerifiedMod; archive: Uint8Array; mode: "install" | "update" | "consent"; added: string[]; homonym: string | null };
 
   let { modId, policy, safe, onback, onchanged, ongone }: Props = $props();
+
+  const owner = lookOwner();
 
   let detail = $state<MarketDetail | null>(null);
   let loadError = $state<string | null>(null);
@@ -270,6 +273,9 @@
       pluginOffer = { mod, archive, mode: "update", added: [], homonym };
       return;
     }
+    if (owner !== lookOwner()) {
+      return;
+    }
     await savePlugin(pluginMeta(mod, existing, planUpdate(existing, mod.manifest.permissions)), archive, (held) => planUpdate(held, mod.manifest.permissions));
     await syncPlugins(true);
     consentError = null;
@@ -293,7 +299,7 @@
   }
 
   async function remember(localId: string, mod: VerifiedMod): Promise<void> {
-    if (detail === null || detail.version_id === null) {
+    if (detail === null || detail.version_id === null || owner !== lookOwner()) {
       return;
     }
     recordInstalled({
@@ -350,7 +356,7 @@
       notice = {
         lead: mod.manifest.class === "theme" ? "Thème « " : "Pack de sons « ",
         name: mod.manifest.name,
-        tail: updating ? ` » mis à jour en version ${mod.manifest.version}.` : " » installé et activé sur cet appareil.",
+        tail: updating ? ` » mis à jour en version ${mod.manifest.version}.` : " » installé et activé sur cet appareil pour ce compte.",
       };
     } catch {
       consentError = "L'installation a échoué : l'espace de stockage du navigateur est peut-être plein.";
@@ -373,6 +379,9 @@
     }
     try {
       await loadPlugins(true);
+      if (owner !== lookOwner()) {
+        return;
+      }
       const existing = storedPlugins().find((plugin) => plugin.id === mod.manifest.id) ?? null;
       if (mode === "install" || existing === null) {
         await savePlugin(pluginMeta(mod, null, freshGrant(mod.manifest.permissions)), archive);
@@ -432,7 +441,7 @@
       await forgetInstall(entry.modId).catch(() => undefined);
       detail = { ...detail, installed: false, installs: Math.max(0, detail.installs - 1) };
       onchanged(detail);
-      notice = { lead: "« ", name: entry.name, tail: " » est désinstallé de cet appareil." };
+      notice = { lead: "« ", name: entry.name, tail: " » est désinstallé de ce compte sur cet appareil." };
     } catch {
       error = "La désinstallation a échoué : rechargez la page puis réessayez.";
     } finally {

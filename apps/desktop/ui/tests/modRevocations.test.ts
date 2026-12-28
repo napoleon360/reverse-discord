@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { get } from "svelte/store";
-import { EMPTY, FREE_SHA, PACK_SHA, PLUGIN_SHA, THEME_SHA, Tab, pass, scene, settle, until } from "./support/modTab.ts";
+import { EMPTY, FREE_SHA, PACK_SHA, PLUGIN_SHA, THEME_SHA, Tab, pass, scene, settle, until, own } from "./support/modTab.ts";
 import type { Packs, PluginStore, Reply, Runtime, Studio, Surfaces } from "./support/modTab.ts";
 import { moduleOf } from "./support/modules.ts";
 
@@ -106,11 +106,11 @@ test("copies imported by file are stopped by revocations the short list no longe
     await settle();
     assert.equal(tab.view().verified, true);
     assert.deepEqual(instance.asked, [null, ...[99, 199, 299, 399, 499, 599].map((index) => position(instance.list[index]))]);
-    const [themes] = stored.rows("rcord-studio", "items") as unknown as { themes: { id: string; enabled: boolean }[] }[];
+    const [themes] = stored.rows(own("rcord-studio"), "items") as unknown as { themes: { id: string; enabled: boolean }[] }[];
     assert.deepEqual(themes.themes.map((item) => [item.id, item.enabled]), [["libre", true], ["piege", false]]);
-    const [stack] = stored.rows("rcord-mods", "state") as unknown as { entries: { enabled: boolean }[] }[];
+    const [stack] = stored.rows(own("rcord-mods"), "state") as unknown as { entries: { enabled: boolean }[] }[];
     assert.equal(stack.entries[0].enabled, false);
-    const [horloge] = stored.rows("rcord-plugins", "plugins");
+    const [horloge] = stored.rows(own("rcord-plugins"), "plugins");
     assert.deepEqual([horloge.status, horloge.reason], ["quarantined", "Révoqué par l'administration de l'instance : Motif 2"]);
     assert.notEqual(get(surfaces.pluginHealth)["test.horloge"]?.watch, "running");
     const registry = tab.registry.currentRegistry();
@@ -158,12 +158,12 @@ test("a walk cut in the middle keeps what it has, stays unverified and goes on f
     await until(() => tab.view().phase === "failed");
     assert.deepEqual([tab.view().trouble, tab.view().verified], ["network", false]);
     assert.equal(cursorOf(tab), position(instance.list[199]));
-    assert.equal(stored.rows("rcord-plugins", "plugins")[0].status, "active");
+    assert.equal(stored.rows(own("rcord-plugins"), "plugins")[0].status, "active");
     instance.cut = null;
     await pass(3_000);
     await until(() => tab.view().phase === "checked");
     assert.deepEqual(instance.asked, [null, ...[99, 199, 299, 399, 499, 599, 699, 799].map((index) => position(instance.list[index]))], "no page is asked twice");
-    assert.equal(stored.rows("rcord-plugins", "plugins")[0].status, "quarantined");
+    assert.equal(stored.rows(own("rcord-plugins"), "plugins")[0].status, "quarantined");
   });
 });
 
@@ -173,18 +173,18 @@ test("a page that could not be applied is asked again, and the pages after it st
     instance.fill(650);
     instance.list[10] = entry(10, "plugin", PLUGIN_SHA);
     instance.list[120] = entry(120, "theme", THEME_SHA);
-    stored.refuseOpen = (database) => database === "rcord-plugins";
+    stored.refuseOpen = (database) => database === own("rcord-plugins");
     const tab = await openTab(page, instance);
     tab.watch.watchMods("theme");
     await until(() => tab.view().phase === "failed");
     assert.equal(tab.view().trouble, "server");
     assert.equal(cursorOf(tab), null, "the position stays before the page that failed");
-    const [themes] = stored.rows("rcord-studio", "items") as unknown as { themes: { enabled: boolean }[] }[];
+    const [themes] = stored.rows(own("rcord-studio"), "items") as unknown as { themes: { enabled: boolean }[] }[];
     assert.equal(themes.themes[1].enabled, false);
     stored.refuseOpen = null;
     await pass(3_000);
     await until(() => tab.view().phase === "checked");
-    assert.equal(stored.rows("rcord-plugins", "plugins")[0].status, "quarantined");
+    assert.equal(stored.rows(own("rcord-plugins"), "plugins")[0].status, "quarantined");
     assert.equal(cursorOf(tab), position(instance.list[649]));
   });
 });
@@ -209,7 +209,7 @@ test("a list longer than one pass is walked in several, and no plugin starts bef
     assert.equal(tab.syncs().length, 2);
     await until(() => get(surfaces.pluginHealth)["test.horloge"]?.watch !== "unchecked");
     assert.notEqual(get(surfaces.pluginHealth)["test.horloge"]?.watch, "unchecked");
-    assert.notEqual(stored.rows("rcord-plugins", "plugins")[0].status, "quarantined");
+    assert.notEqual(stored.rows(own("rcord-plugins"), "plugins")[0].status, "quarantined");
   });
 });
 
@@ -334,7 +334,7 @@ test("a file imported while the instance is unreachable is stopped once it answe
     assert.ok(check.ok);
     assert.equal((await mods.installThemeMod(check.mod)).ok, true);
     const themes = (): { origin?: { sha256?: string }; enabled: boolean }[] =>
-      (stored.rows("rcord-studio", "items") as unknown as { themes: { origin?: { sha256?: string }; enabled: boolean }[] }[])[0].themes;
+      (stored.rows(own("rcord-studio"), "items") as unknown as { themes: { origin?: { sha256?: string }; enabled: boolean }[] }[])[0].themes;
     assert.equal(themes().find((item) => item.origin?.sha256 === sha256)?.enabled, true);
     tab.serve = instance.serve;
     await pass(3_000);
@@ -371,8 +371,8 @@ test("a slow instance does not hold an import back, and a revocation that lands 
 test("activating a copy whose revocation is old is refused, and storage that refuses to write costs a new walk, never a miss", async () => {
   await scene(async (page, stored) => {
     const instance = withOldCopies(650);
-    const [row] = stored.rows("rcord-plugins", "plugins");
-    stored.seed("rcord-plugins", 1, { plugins: { keyPath: "id", rows: [{ ...row, status: "paused", reason: "Mis en pause par vous." }] }, archives: { keyPath: "id", rows: [] } });
+    const [row] = stored.rows(own("rcord-plugins"), "plugins");
+    stored.seed(own("rcord-plugins"), 1, { plugins: { keyPath: "id", rows: [{ ...row, status: "paused", reason: "Mis en pause par vous." }] }, archives: { keyPath: "id", rows: [] } });
     page.local.refuse = true;
     const tab = await openTab(page, instance);
     const store = await tab.load<PluginStore>("plugins/pluginStore");
@@ -385,7 +385,7 @@ test("activating a copy whose revocation is old is refused, and storage that ref
     await store.setStatus("test.horloge", "active", null);
     await runtime.syncPlugins(true);
     await settle();
-    assert.equal(stored.rows("rcord-plugins", "plugins")[0].status, "quarantined", "the plugin does not restart");
+    assert.equal(stored.rows(own("rcord-plugins"), "plugins")[0].status, "quarantined", "the plugin does not restart");
     await studio.loadStudio();
     const custom = await moduleOf<typeof import("../src/lib/customTheme.ts")>("customTheme", tab.id);
     await studio.changeThemes((themes) => custom.toggleTheme(themes, "piege", true));

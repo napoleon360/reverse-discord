@@ -1,4 +1,5 @@
-import { get, writable } from "svelte/store";
+import { writable } from "svelte/store";
+import { readOwn, writeOwn } from "./look";
 
 export type AppIconChoice = "classic" | "aurora" | "ember" | "forest" | "night" | "petal";
 export type TypingStyle = "dots" | "wave" | "bar" | "keyboard";
@@ -13,24 +14,8 @@ function pick<T extends string>(raw: unknown, known: readonly T[], fallback: T):
   return known.find((entry) => entry === raw) ?? fallback;
 }
 
-function recalled(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function kept(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    return;
-  }
-}
-
-export const appIcon = writable<AppIconChoice>(pick(recalled(ICON_KEY), APP_ICONS, "classic"));
-export const typingStyle = writable<TypingStyle>(pick(recalled(TYPING_KEY), TYPING_STYLES, "dots"));
+export const appIcon = writable<AppIconChoice>("classic");
+export const typingStyle = writable<TypingStyle>("dots");
 
 export function iconHref(choice: AppIconChoice): string {
   return choice === "classic" ? "/favicon.svg" : `/icons/app/${choice}.svg`;
@@ -53,21 +38,18 @@ function showIcon(choice: AppIconChoice): void {
   }
 }
 
-export function restoreIdentityPrefs(): void {
-  const choice = get(appIcon);
-  if (choice !== "classic") {
-    showIcon(choice);
-  }
-}
-
 export function adoptIdentityPrefs(icon: unknown, typing: unknown): void {
   const nextIcon = pick(icon, APP_ICONS, "classic");
   const nextTyping = pick(typing, TYPING_STYLES, "dots");
-  kept(ICON_KEY, nextIcon);
-  kept(TYPING_KEY, nextTyping);
+  writeOwn(ICON_KEY, nextIcon);
+  writeOwn(TYPING_KEY, nextTyping);
   appIcon.set(nextIcon);
   typingStyle.set(nextTyping);
   if (nextIcon !== "classic" || shownIcon !== null) {
     showIcon(nextIcon);
   }
+}
+
+export function restoreIdentityPrefs(): void {
+  adoptIdentityPrefs(readOwn(ICON_KEY), readOwn(TYPING_KEY));
 }

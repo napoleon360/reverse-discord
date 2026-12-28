@@ -62,7 +62,7 @@ export const PERMISSION_INFO: Readonly<Record<string, PermissionInfo>> = {
   },
   "storage:local": {
     title: "Mémoire locale",
-    detail: "Garde jusqu'à 64 Ko de réglages sur cet appareil, séparés des autres plugins et de rcord.",
+    detail: "Garde jusqu'à 64 Ko de réglages sur cet appareil et pour ce compte, séparés des autres plugins et de rcord.",
     level: "code",
   },
   "notifications:toast": {

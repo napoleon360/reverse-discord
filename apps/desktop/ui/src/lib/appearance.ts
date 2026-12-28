@@ -1,5 +1,6 @@
 import { writable, type Readable } from "svelte/store";
 import { ACCENT_PROPERTIES, accentTokens, isAccent, parseColor } from "./accent";
+import { readOwn, writeOwn } from "./look";
 
 export type Theme =
   | "dark"
@@ -19,17 +20,9 @@ export const THEMES: readonly Theme[] = [
   "crimson_eclipse",
   "emerald_forest",
 ];
-export const THEME_LABELS: Readonly<Record<Theme, string>> = {
-  dark: "Sombre",
-  light: "Clair",
-  midnight_obsidian: "Midnight Obsidian",
-  abyssal_cyan: "Abyssal Cyan",
-  crimson_eclipse: "Crimson Eclipse",
-  emerald_forest: "Emerald Forest",
-};
 export const FONT_SCALES: readonly FontScale[] = [90, 100, 110, 125];
 export const DEFAULT_APPEARANCE: Appearance = { theme: "dark", fontScale: 100, accent: null };
-export const APPEARANCE_STORAGE_KEY = "rcord.appearance";
+const APPEARANCE_KEY = "rcord.appearance";
 
 const SWITCH_ATTRIBUTE = "data-theme-switch";
 const FALLBACK_SURFACE = [29, 33, 42] as const;
@@ -56,18 +49,9 @@ function normalize(value: unknown): Appearance {
 
 function readCache(): Appearance {
   try {
-    const raw = localStorage.getItem(APPEARANCE_STORAGE_KEY);
-    return raw === null ? DEFAULT_APPEARANCE : normalize(JSON.parse(raw));
+    return normalize(JSON.parse(readOwn(APPEARANCE_KEY) ?? "null"));
   } catch {
     return DEFAULT_APPEARANCE;
-  }
-}
-
-function writeCache(value: Appearance): void {
-  try {
-    localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(value));
-  } catch {
-    return;
   }
 }
 
@@ -130,7 +114,7 @@ function commit(next: Appearance, persist: boolean): Appearance {
   current = next;
   applyAppearance(next.theme, next.fontScale, next.accent);
   if (persist) {
-    writeCache(next);
+    writeOwn(APPEARANCE_KEY, JSON.stringify(next));
   }
   state.set(next);
   worn.set({});

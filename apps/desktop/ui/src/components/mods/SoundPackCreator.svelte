@@ -317,7 +317,7 @@
   <legend>{draft.editing !== null ? `Modifier « ${draft.name} »` : "Créer un pack de sons"}</legend>
   <p class="ui-hint">
     Choisissez un fichier pour chaque son à remplacer : Ogg, Opus, WebM, M4A, MP3 ou WAV, 1 Mo et 10 secondes au plus
-    (2 Mo et 15 secondes pour la sonnerie d'appel). Le brouillon est gardé sur cet appareil jusqu'à l'enregistrement.
+    (2 Mo et 15 secondes pour la sonnerie d'appel). Le brouillon est gardé sur cet appareil, pour ce compte, jusqu'à l'enregistrement.
   </p>
   <div class="fields">
     <label class="ui-form-label">

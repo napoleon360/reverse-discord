@@ -1,3 +1,6 @@
+import { lookOwner, ownName } from "../look";
+import { namesIn } from "../ownDatabase";
+
 const RUN_KEY = "rcord.plugins.run";
 const WINDOW_KEY = "rcord.plugins.window";
 const LOCK_PREFIX = "rcord-run-";
@@ -26,26 +29,27 @@ export function crashReason(count: number): string {
 }
 
 let current: { window: string; id: string } | null = null;
-let claimed: Promise<Record<string, string>> | null = null;
+let claimed: Promise<void> | null = null;
 let settled = false;
 let leaving = false;
+let slot: string | null = null;
 const running = new Map<string, string>();
 
-function readRun(): Run | null {
+function readRun(key: string): Run | null {
   try {
-    const run = JSON.parse(sessionStorage.getItem(RUN_KEY) ?? "null") as Run | null;
+    const run = JSON.parse(sessionStorage.getItem(key) ?? "null") as Run | null;
     return run !== null && typeof run.window === "string" && typeof run.plugins === "object" && run.plugins !== null ? run : null;
   } catch {
     return null;
   }
 }
 
-function keepRun(run: Run | null): void {
+function keepRun(key: string, run: Run | null): void {
   try {
     if (run === null) {
-      sessionStorage.removeItem(RUN_KEY);
+      sessionStorage.removeItem(key);
     } else {
-      sessionStorage.setItem(RUN_KEY, JSON.stringify(run));
+      sessionStorage.setItem(key, JSON.stringify(run));
     }
   } catch {
     return;
@@ -53,10 +57,10 @@ function keepRun(run: Run | null): void {
 }
 
 function writeRun(): void {
-  if (!settled) {
+  if (!settled || slot === null) {
     return;
   }
-  keepRun(current === null || leaving || running.size === 0 ? null : { ...current, seen: document.visibilityState === "visible", plugins: Object.fromEntries(running) });
+  keepRun(slot, current === null || leaving || running.size === 0 ? null : { ...current, seen: document.visibilityState === "visible", plugins: Object.fromEntries(running) });
 }
 
 function reportsDiscards(): boolean {
@@ -123,38 +127,57 @@ async function occupy(locks: LockManager, id: string): Promise<string> {
   return window.name;
 }
 
-async function claim(): Promise<Record<string, string>> {
+function pastRuns(): string[] {
+  try {
+    return namesIn(sessionStorage).filter((key) => key.startsWith(`${RUN_KEY}@`));
+  } catch {
+    return [];
+  }
+}
+
+async function claim(): Promise<void> {
   const locks = navigator.locks as LockManager | undefined;
   if (locks === undefined) {
-    return {};
+    return;
   }
-  const past = readRun();
   const { held } = await locks.query();
   const [entry] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
-  const crashed =
-    past !== null &&
-    (past.crashed === true ||
-      pageCrashed({
-        sameWindow: past.window !== "" && past.window === window.name,
-        alive: (held ?? []).some((lock) => lock.name === `${LOCK_PREFIX}${past.id}`),
-        navigation: entry?.type ?? "",
-        discarded: (document as Document & { wasDiscarded?: boolean }).wasDiscarded === true,
-        seen: past.seen,
-        reportsDiscards: reportsDiscards(),
-      }));
-  if (crashed) {
-    keepRun({ ...past, crashed });
+  for (const key of pastRuns()) {
+    const past = readRun(key);
+    const crashed =
+      past !== null &&
+      (past.crashed === true ||
+        pageCrashed({
+          sameWindow: past.window !== "" && past.window === window.name,
+          alive: (held ?? []).some((lock) => lock.name === `${LOCK_PREFIX}${past.id}`),
+          navigation: entry?.type ?? "",
+          discarded: (document as Document & { wasDiscarded?: boolean }).wasDiscarded === true,
+          seen: past.seen,
+          reportsDiscards: reportsDiscards(),
+        }));
+    keepRun(key, crashed ? { ...past, crashed } : null);
   }
   const id = crypto.randomUUID();
   const name = await occupy(locks, id);
   current = name === "" ? null : { window: name, id };
   document.addEventListener("visibilitychange", writeRun);
-  return crashed ? past.plugins : {};
 }
 
-export function pluginsBeforeCrash(): Promise<Record<string, string>> {
-  claimed ??= claim().catch(() => ({}));
-  return claimed;
+export async function pluginsBeforeCrash(): Promise<Record<string, string>> {
+  const at = lookOwner();
+  claimed ??= claim().catch(() => undefined);
+  await claimed;
+  if (at === null || at !== lookOwner()) {
+    return {};
+  }
+  slot = ownName(RUN_KEY, at);
+  const past = readRun(slot);
+  return past?.crashed === true ? past.plugins : {};
+}
+
+export function leaveRun(): void {
+  settled = false;
+  slot = null;
 }
 
 export function settleCrash(): void {

@@ -4,7 +4,7 @@ import { get } from "svelte/store";
 import type { Ending } from "../src/lib/plugins/pageCrash.ts";
 import { storageEvent } from "./support/dom.ts";
 import type { FakeElement } from "./support/dom.ts";
-import { settle, until } from "./support/modTab.ts";
+import { settle, until, own } from "./support/modTab.ts";
 import { moduleOf } from "./support/modules.ts";
 import { HOSTS_ID, RUN_KEY, archiveOf, onDevice } from "./support/pluginPage.ts";
 import type { Browser, BrowserTab, PluginPage } from "./support/pluginPage.ts";
@@ -164,8 +164,8 @@ test("the alert stays short with many plugins, and a plugin replaced by another 
     const tab = device.newTab();
     (await tab.visit({ navigation: "navigate" })).crash();
     const next = await archiveOf(ids[4], "Elpha", "2.0.0");
-    const stores = device.disk.databases.get("rcord-plugins")?.stores;
-    const row = device.disk.rows("rcord-plugins", "plugins").find((entry) => entry.id === ids[4]);
+    const stores = device.disk.databases.get(own("rcord-plugins"))?.stores;
+    const row = device.disk.rows(own("rcord-plugins"), "plugins").find((entry) => entry.id === ids[4]);
     stores?.get("plugins")?.rows.set(JSON.stringify(ids[4]), { ...row, version: "2.0.0", sha256: next.sha256 });
     stores?.get("archives")?.rows.set(JSON.stringify(ids[4]), { id: ids[4], bytes: next.bytes });
     const second = await tab.visit({ navigation: "reload" });
@@ -311,7 +311,7 @@ test("two tabs: a living tab judges nobody, and the verdict of the crashed one s
     assert.deepEqual([back.frames(), device.status()[CLOCK]], [[], ["quarantined", ONE]]);
     living.front();
     assert.deepEqual(living.frames(), [CLOCK]);
-    living.page.window.dispatchEvent(storageEvent("rcord.plugins.revision"));
+    living.page.window.dispatchEvent(storageEvent(own("rcord.plugins.revision")));
     await until(() => living.frames().length === 0);
     await settle();
     assert.deepEqual([living.frames(), living.shown, living.mark()], [[], [], null], "the other tab stops it without a second alert");
@@ -330,7 +330,7 @@ test("a local base that cannot be read yet never makes rcord forget the crash", 
   await onDevice([CLOCK], async (device) => {
     const tab = device.newTab();
     (await tab.visit({ navigation: "navigate" })).crash();
-    device.disk.refuseOpen = (database) => database === "rcord-plugins";
+    device.disk.refuseOpen = (database) => database === own("rcord-plugins");
     const page = await tab.visit({ navigation: "reload" }, false);
     assert.deepEqual([page.frames(), page.shown, get(page.store.pluginsState).error !== null], [[], [], true]);
     device.disk.refuseOpen = null;
@@ -351,7 +351,7 @@ test("a crash that could not be recorded yet is still known after a reload, anot
       const tab = device.newTab();
       tab.name = name;
       (await tab.visit({ navigation: "navigate" })).crash();
-      device.disk.refuseOpen = (database) => database === "rcord-plugins";
+      device.disk.refuseOpen = (database) => database === own("rcord-plugins");
       for (let turn = 0; turn < 2; turn += 1) {
         const page = await tab.visit({ navigation: "reload" }, false);
         assert.deepEqual([page.frames(), page.shown, device.status()[CLOCK]], [[], [], ["active", null]], ending);
@@ -407,7 +407,7 @@ test("without tab locks, without session storage, with a damaged mark or in a wi
   });
   await onDevice([CLOCK], async (device) => {
     const tab = device.newTab();
-    const sha256 = device.disk.rows("rcord-plugins", "plugins")[0].sha256 as string;
+    const sha256 = device.disk.rows(own("rcord-plugins"), "plugins")[0].sha256 as string;
     tab.session.values.set(RUN_KEY, JSON.stringify({ window: "", id: "", seen: true, plugins: { [CLOCK]: sha256 } }));
     tab.session.refuse = (key) => key === "rcord.plugins.window";
     const first = await tab.visit({ navigation: "reload" });

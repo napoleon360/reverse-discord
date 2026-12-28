@@ -77,7 +77,8 @@ import type {
   UserSettingsPatch,
 } from "./api";
 import { appearance, isFontScale, setAppearance } from "./appearance";
-import { adoptAvatarMotion, motion, setAvatarMotion } from "./avatarMotion";
+import { motion, setAvatarMotion } from "./avatarMotion";
+import { LOOKS_KEY, lookOwner, ownerOf, recall, remember, wearLook } from "./look";
 import { adoptIdentityPrefs } from "./identityPrefs";
 import { entranceAllowed, entranceCue, entranceGain } from "./entranceGate";
 import { imageRefusal } from "./imageRefusal";
@@ -890,25 +891,7 @@ function sortMembers(list: User[]): User[] {
   );
 }
 
-export function recall(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-export function remember(key: string, value: string | null): void {
-  try {
-    if (value === null) {
-      localStorage.removeItem(key);
-    } else {
-      localStorage.setItem(key, value);
-    }
-  } catch {
-    return;
-  }
-}
+export { recall, remember };
 
 export function clampPercent(value: number): number {
   return Math.min(Math.max(Math.round(value), 0), VOLUME_PERCENT_MAX);
@@ -3282,7 +3265,7 @@ function receiveSettings(settings: UserSettings | null, fromReady: boolean): voi
   }
   const chosenMotion = settings.ui.avatar_motion ?? null;
   if (chosenMotion !== null) {
-    adoptAvatarMotion(chosenMotion);
+    setAvatarMotion(chosenMotion);
   }
   const owner = get(app).user?.id ?? "";
   const syncedKey = `${VOLUMES_KEY}.synced:${owner}`;
@@ -3340,12 +3323,19 @@ function settingsFailure(failure: unknown): string {
 
 async function sendSettings(patch: UserSettingsPatch): Promise<void> {
   settingsInFlight = true;
+  const at = lookOwner();
   try {
     const saved = readSettings(await api.updateUserSettings(patch));
+    if (at !== lookOwner()) {
+      return;
+    }
     if (saved !== null) {
       settingsConfirmed = saved;
     }
   } catch (failure) {
+    if (at !== lookOwner()) {
+      return;
+    }
     settingsInFlight = false;
     settingsQueued = null;
     if (!sessionExpired(failure)) {
@@ -3496,9 +3486,10 @@ function applyReady(payload: Record<string, unknown>): void {
   resendActivities();
   const settings = readSettings(payload.settings);
   if (settings === null) {
+    const at = lookOwner();
     void api
       .getUserSettings()
-      .then((fetched) => receiveSettings(readSettings(fetched), true))
+      .then((fetched) => at === lookOwner() && receiveSettings(readSettings(fetched), true))
       .catch(() => undefined);
   } else {
     receiveSettings(settings, true);
@@ -4068,10 +4059,12 @@ export function dropSession(error: string | null): void {
     outboxRetryTimer = null;
   }
   api.configure({ token: null, refresh: null });
-  remember(TOKEN_KEY, null);
-  remember(REFRESH_KEY, null);
-  remember(EXPIRY_KEY, null);
+  const active = recall(ACTIVE_KEY);
+  if (active === null || active === (get(app).user?.id ?? active)) {
+    [TOKEN_KEY, REFRESH_KEY, EXPIRY_KEY].forEach((key) => remember(key, null));
+  }
   scheduleRefresh(null);
+  wearLook(null);
   app.update((state) => ({
     ...initialState(),
     baseUrl: state.baseUrl,
@@ -5815,10 +5808,19 @@ async function loadOlder(channelId: Id): Promise<boolean> {
 }
 
 export async function startSession(token: string, user: User): Promise<void> {
+  const last = recall(ACTIVE_KEY);
+  const look = ownerOf(user.id);
   oweSignOut(user.id, false);
   remember(TOKEN_KEY, token);
   api.configure({ account: user.id });
   remember(ACTIVE_KEY, user.id);
+  if (recall(LOOKS_KEY) !== "1") {
+    if (!(await import("./lookMove").then((mover) => mover.settleLook(look, user.id, last)).catch(() => true))) {
+      return;
+    }
+    token = api.getToken() ?? token;
+  }
+  wearLook(look);
   installAudioUnlock();
   outboxKey = outboxStorageKey(api.getBaseUrl(), user.id);
   const outbox = loadOutbox(outboxKey);
@@ -5965,6 +5967,7 @@ export function restoreSession(): Promise<void> {
     } catch (failure) {
       remember(BASE_URL_KEY, null);
       remember(TOKEN_KEY, null);
+      wearLook(null);
       app.update((state) => ({
         ...state,
         error: `Adresse mémorisée oubliée (${storedUrl}) : ${describe(failure)}`,
@@ -5997,6 +6000,9 @@ async function resumeStoredSession(storedToken: string, baseUrl: string): Promis
     restoreAttempts = 0;
     await startSession(api.getToken() ?? storedToken, user);
   } catch (failure) {
+    if (get(app).user === null) {
+      wearLook(null);
+    }
     if (failure instanceof api.UnreachableError && stillRestoring(storedToken, baseUrl)) {
       const wait = RESTORE_RETRY_MS[Math.min(restoreAttempts, RESTORE_RETRY_MS.length - 1)];
       restoreAttempts += 1;

@@ -1,5 +1,6 @@
 import { DISPLAY_KEY, FONT_PX_BASE, adoptDisplay, displayNow, normalizeDisplay } from "./displayPrefs";
 import type { AccessibilityPrefs, DisplayPatch, DisplayPrefs, IdentifierTarget } from "./displayPrefs";
+import { writeOwn } from "./look";
 
 export function patchDisplay(prefs: DisplayPrefs, patch: DisplayPatch): DisplayPrefs {
   return normalizeDisplay({
@@ -30,17 +31,9 @@ export function effectiveFontPx(prefs: AccessibilityPrefs, serverScale: number):
   return prefs.fontPx ?? Math.round((FONT_PX_BASE * serverScale) / 100);
 }
 
-function persist(prefs: DisplayPrefs): void {
-  try {
-    localStorage.setItem(DISPLAY_KEY, JSON.stringify(prefs));
-  } catch {
-    return;
-  }
-}
-
 export function setDisplay(patch: DisplayPatch): DisplayPrefs {
   const next = patchDisplay(displayNow(), patch);
-  persist(next);
+  writeOwn(DISPLAY_KEY, JSON.stringify(next));
   adoptDisplay(next);
   return next;
 }

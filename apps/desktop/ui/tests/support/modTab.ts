@@ -18,6 +18,7 @@ export type Panels = typeof import("../../src/lib/panels.ts");
 export type Store = typeof import("../../src/lib/store.ts");
 export type Api = typeof import("../../src/lib/api.ts");
 export type CssBoot = typeof import("../../src/lib/cssBoot.ts");
+export type Look = typeof import("../../src/lib/look.ts");
 
 export type Reply = { status: number; body: unknown } | "unreachable";
 
@@ -27,8 +28,20 @@ export const PLUGIN_SHA = "c".repeat(64);
 export const FREE_SHA = "d".repeat(64);
 export const EMPTY = { revoked: [], updates: [], withdrawn: [], elsewhere: [] };
 export const START = 1_800_000_000_000;
+export const SERVER = "https://rcord.test";
 
 let tabs = 0;
+
+export function own(name: string, id = "7"): string {
+  return `${name}@${SERVER}|${id}`;
+}
+
+export function settledStorage(storage: FakePage["local"], id = "7"): void {
+  storage.setItem("rcord.looks", "1");
+  storage.setItem("rcord.baseUrl", SERVER);
+  storage.setItem("rcord.activeAccount", id);
+  storage.setItem("rcord.token", "jeton");
+}
 
 export function theme(id: string, name: string, sha256: string | null): Record<string, unknown> {
   const css = `:root{--${id}:1}`;
@@ -73,15 +86,19 @@ export function pack(id: string, sha256: string): Record<string, unknown> {
   };
 }
 
-export function disk(): FakeDisk {
-  const made = new FakeDisk();
-  made.seed("rcord-studio", 1, { items: { keyPath: "id", rows: [{ id: "themes", themes: [theme("libre", "Libre", FREE_SHA), theme("piege", "Piège", THEME_SHA)] }] } });
-  made.seed("rcord-mods", 1, {
+export function fill(made: FakeDisk, name: (base: string) => string = own): void {
+  made.seed(name("rcord-studio"), 1, { items: { keyPath: "id", rows: [{ id: "themes", themes: [theme("libre", "Libre", FREE_SHA), theme("piege", "Piège", THEME_SHA)] }] } });
+  made.seed(name("rcord-mods"), 1, {
     packs: { keyPath: "id", rows: [pack("carillon", PACK_SHA)] },
     sounds: { keyPath: "key", rows: [{ key: "carillon/chat.message", bytes: new ArrayBuffer(4) }] },
     state: { keyPath: "id", rows: [{ id: "stack", entries: [{ id: "carillon", enabled: true, normalize: false }] }] },
   });
-  made.seed("rcord-plugins", 1, { plugins: { keyPath: "id", rows: [plugin("test.horloge", PLUGIN_SHA)] }, archives: { keyPath: "id", rows: [] } });
+  made.seed(name("rcord-plugins"), 1, { plugins: { keyPath: "id", rows: [plugin("test.horloge", PLUGIN_SHA)] }, archives: { keyPath: "id", rows: [] } });
+}
+
+export function disk(name?: (base: string) => string): FakeDisk {
+  const made = new FakeDisk();
+  fill(made, name);
   mountIndexedDb(made);
   return made;
 }
@@ -98,6 +115,7 @@ export class Tab {
   api!: Api;
   store!: Store;
   panels!: Panels;
+  look!: Look;
 
   constructor(page: FakePage) {
     tabs += 1;
@@ -110,6 +128,8 @@ export class Tab {
   }
 
   async open(): Promise<this> {
+    this.look = await this.load<Look>("look");
+    this.look.bootLook();
     this.api = await this.load<Api>("api");
     this.store = await this.load<Store>("store");
     this.panels = await this.load<Panels>("panels");
@@ -138,10 +158,12 @@ export class Tab {
   }
 
   signIn(id = "7"): void {
+    this.look.wearLook(own("", id).slice(1));
     this.store.app.update((state) => ({ ...state, user: { ...(state.user ?? {}), id, username: `compte${id}` } }) as typeof state);
   }
 
   signOut(): void {
+    this.look.wearLook(null);
     this.store.app.update((state) => ({ ...state, user: null }));
   }
 
@@ -184,6 +206,7 @@ export async function pass(ms: number): Promise<void> {
 export async function scene(run: (page: FakePage, stored: FakeDisk) => Promise<void>): Promise<void> {
   mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: START });
   const page = installPage();
+  settledStorage(page.local);
   const stored = disk();
   try {
     await run(page, stored);

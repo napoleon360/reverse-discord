@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { formatBytes } from "../../lib/format";
+  import { lookOwner } from "../../lib/look";
   import { checkBeforeImport, guardView } from "../../lib/mods/guardWatch";
   import { blockedFor, currentRegistry, forgetLocalInstall, marketRegistry, revokedHash } from "../../lib/mods/marketRegistry";
   import { REVOKED_COPY } from "../../lib/mods/marketText";
@@ -26,6 +27,8 @@
   type DialogState = { id: string; mode: "code" | "permissions" | "journal"; code: string | null };
 
   let { safe }: Props = $props();
+
+  const owner = lookOwner();
 
   let checking = $state(false);
   let busyId = $state<string | null>(null);
@@ -132,6 +135,9 @@
     if (added.length === 0) {
       consentError = null;
       pending = { mod, archive, source, mode: "update", added: [], homonym, unverified };
+      return;
+    }
+    if (owner !== lookOwner()) {
       return;
     }
     const plan = planUpdate(existing, mod.manifest.permissions);

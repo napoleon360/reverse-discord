@@ -1,4 +1,5 @@
 import { writable } from "svelte/store";
+import { onLook, readOwn, writeOwn } from "../look";
 
 export type BoardTheme = "green" | "wood" | "slate";
 
@@ -52,24 +53,14 @@ export function readChessPrefs(raw: string | null): ChessPrefs {
   };
 }
 
-function load(): ChessPrefs {
-  try {
-    return readChessPrefs(typeof localStorage === "undefined" ? null : localStorage.getItem(PREFS_KEY));
-  } catch {
-    return { ...DEFAULT_CHESS_PREFS };
-  }
-}
+export const chessPrefs = writable<ChessPrefs>(readChessPrefs(readOwn(PREFS_KEY)));
 
-export const chessPrefs = writable<ChessPrefs>(load());
+onLook(() => chessPrefs.set(readChessPrefs(readOwn(PREFS_KEY))));
 
 export function updateChessPrefs(patch: Partial<ChessPrefs>): void {
   chessPrefs.update((current) => {
     const next = { ...current, ...patch };
-    try {
-      localStorage.setItem(PREFS_KEY, JSON.stringify(next));
-    } catch {
-      return next;
-    }
+    writeOwn(PREFS_KEY, JSON.stringify(next));
     return next;
   });
 }

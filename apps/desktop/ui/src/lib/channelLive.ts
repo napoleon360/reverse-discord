@@ -1,4 +1,4 @@
-import { withHideMuted } from "./channelFilter";
+import { withHideMuted } from "./hideMuted";
 import { onDispatch } from "./panels";
 import { app, setScreeningPending } from "./store";
 

@@ -3,6 +3,7 @@ import { mock, test } from "node:test";
 import { FakeElement, installPage } from "./support/dom.ts";
 import type { FakePage } from "./support/dom.ts";
 import { selectorTest } from "./support/markup.ts";
+import { own, settledStorage } from "./support/modTab.ts";
 import { moduleOf } from "./support/modules.ts";
 
 type SafeMode = typeof import("../src/lib/safeMode.ts");
@@ -121,10 +122,12 @@ class Screen {
         return listed;
       },
     });
-    page.local.setItem("rcord.customCss.mods", "0");
+    settledStorage(page.local);
+    page.local.setItem(own("rcord.customCss.mods"), "0");
   }
 
   async open(): Promise<this> {
+    (await moduleOf<typeof import("../src/lib/look.ts")>("look", this.id)).bootLook();
     this.safe = await moduleOf<SafeMode>("safeMode", this.id);
     return this;
   }
@@ -566,7 +569,7 @@ test("a link that asks for the safe mode cuts nothing before the answer, on a ca
     const root = screen.page.document.documentElement;
     const resumed: string[] = [];
     const ask = (): FakeElement => {
-      askSafeMode(() => resumed.push("resume"));
+      askSafeMode(() => resumed.push("resume"), () => resumed.push("enter"));
       const host = root.find("safe-question");
       assert.ok(host);
       return host;
@@ -578,7 +581,7 @@ test("a link that asks for the safe mode cuts nothing before the answer, on a ca
     kept.find("safe-question-keep")?.click();
     assert.deepEqual([resumed, screen.safe.safeModeOn(), root.find("safe-question")], [["resume"], false, null]);
     ask().find("safe-question-enter")?.click();
-    assert.deepEqual([resumed, screen.safe.safeModeOn(), root.find("safe-question")], [["resume"], true, null]);
+    assert.deepEqual([resumed, screen.safe.safeModeOn(), root.find("safe-question")], [["resume", "enter"], true, null]);
   });
 });
 

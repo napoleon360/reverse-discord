@@ -458,13 +458,14 @@
 <div class="pane" data-testid="settings-panel-custom-css">
   <section class="safety" class:on={$studio.safeMode} id="settings-anchor-safe-mode" data-testid="css-safety">
     <div class="grow">
-      <strong>{$studio.safeMode ? "Mode sans échec actif" : "Personnalisation 100 % locale"}</strong>
+      <strong>{$studio.safeMode ? "Mode sans échec actif" : "Personnalisation 100 % locale, propre à ce compte"}</strong>
       <span>
         {#if $studio.safeMode}
           Thèmes, CSS personnalisé, personnalisation guidée, image de fond, packs de sons et plugins JavaScript sont
           désactivés. Vous pouvez corriger ou supprimer un mod ci-dessous sans qu'il s'applique, puis réactiver.
         {:else}
-          Rien de ce qui est réglé ici n'est envoyé au serveur ni visible par les autres. Thèmes et packs de sons
+          Rien de ce qui est réglé ici n'est envoyé au serveur ni visible par les autres, et les autres comptes de cet
+          appareil gardent leur propre personnalisation. Thèmes et packs de sons
           n'exécutent aucun code ; un plugin JavaScript ne tourne qu'après votre accord, isolé, sans réseau ni accès à vos
           messages. Votre personnalisation est en pause tant qu'un écran sensible est affiché : saisie d'un mot de passe
           ou d'un code (connexion, « Mon compte », Panneau Admin), secret montré à l'écran (conversation secrète, clés,
@@ -643,7 +644,7 @@
     </div>
     <p class="ui-hint">
       PNG, JPEG ou WebP de {Math.round(WALLPAPER_MAX_BYTES / 1024 / 1024)} Mo au plus, gardée dans la base locale du
-      navigateur (IndexedDB). L'opacité des cartes règle aussi la transparence des fonds au-dessus de l'image.
+      navigateur (IndexedDB), pour ce compte seulement. L'opacité des cartes règle aussi la transparence des fonds au-dessus de l'image.
     </p>
     {#if wallpaperError}
       <p class="ui-alert warning" role="status" data-testid="wallpaper-error">{wallpaperError}</p>

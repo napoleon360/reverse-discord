@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { activityLinkOnly, gameResultIdsIn } from "../src/lib/activityState.ts";
-import { DEFAULT_CHESS_PREFS, readChessPrefs } from "../src/lib/games/chessPrefs.ts";
 import {
   START_FEN,
   applyUci,
@@ -41,6 +40,9 @@ import {
   scoreText,
 } from "../src/lib/games/gameSync.ts";
 import type { GameRecord } from "../src/lib/games/gameSync.ts";
+import { sharedModule } from "./support/render.ts";
+
+const { DEFAULT_CHESS_PREFS, readChessPrefs } = await sharedModule<typeof import("../src/lib/games/chessPrefs.ts")>("lib/games/chessPrefs");
 
 function game(round: number, from: number, entries: unknown[], extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {

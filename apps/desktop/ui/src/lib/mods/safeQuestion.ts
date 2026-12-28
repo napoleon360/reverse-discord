@@ -3,7 +3,7 @@ import { BOTTOM_CARD_CSS, cardPart, cardShadow, pinAtBottom } from "./pinnedCard
 
 export const QUESTION_TAG = "rcord-safe-question";
 
-export function askSafeMode(resume: () => void): void {
+export function askSafeMode(resume: () => void, entered: () => void): void {
   const host = document.createElement(QUESTION_TAG);
   host.setAttribute("data-testid", "safe-question");
   const card = cardPart("section", "card", "safe-question-card");
@@ -25,6 +25,7 @@ export function askSafeMode(resume: () => void): void {
   enter.textContent = "Passer en mode sans échec";
   enter.addEventListener("click", () => {
     host.remove();
+    entered();
     enterSafeMode("link");
   });
   row.append(keep, enter);

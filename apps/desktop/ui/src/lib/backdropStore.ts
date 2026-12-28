@@ -1,6 +1,7 @@
 import { BACKDROP_KEY, readBackdrop } from "./cameraMask";
+import { readOwn, writeOwn } from "./look";
+import { openOwn } from "./ownDatabase";
 
-const DATABASE = "rcord-camera";
 const STORE = "backdrops";
 const PERSONAL = "personal";
 
@@ -15,23 +16,7 @@ function openDatabase(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === "undefined") {
     return Promise.resolve(null);
   }
-  return new Promise((resolve) => {
-    let opened: IDBOpenDBRequest;
-    try {
-      opened = indexedDB.open(DATABASE, 1);
-    } catch {
-      resolve(null);
-      return;
-    }
-    opened.onupgradeneeded = () => {
-      if (!opened.result.objectStoreNames.contains(STORE)) {
-        opened.result.createObjectStore(STORE);
-      }
-    };
-    opened.onsuccess = () => resolve(opened.result);
-    opened.onerror = () => resolve(null);
-    opened.onblocked = () => resolve(null);
-  });
+  return openOwn("rcord-camera", [[STORE, null]]).catch(() => null);
 }
 
 async function withStore<T>(mode: IDBTransactionMode, act: (store: IDBObjectStore) => IDBRequest<T>): Promise<T | null> {
@@ -54,31 +39,15 @@ async function withStore<T>(mode: IDBTransactionMode, act: (store: IDBObjectStor
   }
 }
 
-function legacy(): string | null {
-  try {
-    return readBackdrop(localStorage.getItem(BACKDROP_KEY));
-  } catch {
-    return null;
-  }
-}
-
-function forgetLegacy(): void {
-  try {
-    localStorage.removeItem(BACKDROP_KEY);
-  } catch {
-    return;
-  }
-}
-
 export async function loadPersonalBackdrop(): Promise<string | null> {
   const stored = await withStore("readonly", (store) => store.get(PERSONAL) as IDBRequest<unknown>);
   const kept = typeof stored === "string" ? readBackdrop(stored) : null;
   if (kept !== null) {
     return kept;
   }
-  const old = legacy();
+  const old = readBackdrop(readOwn(BACKDROP_KEY));
   if (old !== null && (await savePersonalBackdrop(old))) {
-    forgetLegacy();
+    writeOwn(BACKDROP_KEY, null);
   }
   return old;
 }
@@ -92,7 +61,7 @@ export async function savePersonalBackdrop(dataUrl: string): Promise<boolean> {
 }
 
 export async function clearPersonalBackdrop(): Promise<boolean> {
-  forgetLegacy();
+  writeOwn(BACKDROP_KEY, null);
   const cleared = await withStore("readwrite", (store) => store.delete(PERSONAL));
   return cleared !== null || (await loadPersonalBackdrop()) === null;
 }
