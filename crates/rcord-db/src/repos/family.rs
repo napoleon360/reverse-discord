@@ -8,7 +8,8 @@ use rcord_proto::safety::{
 };
 use sqlx::{Sqlite, SqliteExecutor, SqlitePool, Transaction};
 
-const WINDOW_SECS: i64 = FAMILY_WINDOW_DAYS as i64 * 86_400;
+const DAY_SECS: i64 = 86_400;
+const WINDOW_SECS: i64 = FAMILY_WINDOW_DAYS as i64 * DAY_SECS;
 
 const ELIGIBLE: &str = "SELECT 1 FROM users u
     WHERE u.id = ? AND u.is_bot = 0 AND u.is_system = 0 AND u.is_disabled = 0 AND u.deleted_at IS NULL";
@@ -54,6 +55,14 @@ pub enum Moment {
 
 fn raw(id: Snowflake) -> i64 {
     id.as_u64() as i64
+}
+
+fn day_start(now: i64) -> i64 {
+    now - now.rem_euclid(DAY_SECS)
+}
+
+fn window_start(now: i64) -> i64 {
+    day_start(now) - WINDOW_SECS
 }
 
 fn pair((id, parent, youth, active): (i64, i64, i64, bool)) -> Pair {
@@ -393,16 +402,18 @@ pub async fn record(
     Ok(recorded.rows_affected() > 0)
 }
 
-pub async fn call_became_video(pool: &SqlitePool, youth: UserId) -> sqlx::Result<bool> {
+pub async fn call_became_video(pool: &SqlitePool, youth: UserId, now: i64) -> sqlx::Result<bool> {
     let changed = sqlx::query(
         "UPDATE family_events SET kind = 'video_call'
          WHERE kind = 'voice_call' AND id IN (
              SELECT MAX(e.id) FROM family_events e
              JOIN family_links l ON l.id = e.link_id
              WHERE l.youth_id = ? AND e.kind IN ('voice_call', 'video_call')
+               AND e.happened_at >= ?
              GROUP BY e.link_id)",
     )
     .bind(raw(youth))
+    .bind(day_start(now))
     .execute(pool)
     .await?;
     Ok(changed.rows_affected() > 0)
@@ -415,11 +426,11 @@ async fn newcomers(
     names: &str,
     since: i64,
 ) -> sqlx::Result<Vec<FamilyNewcomer>> {
-    let rows = sqlx::query_as::<_, (String, i64)>(&format!(
-        "SELECT n.name, MAX(e.happened_at) FROM family_events e
+    let rows = sqlx::query_as::<_, (String, String)>(&format!(
+        "SELECT n.name, date(MAX(e.happened_at), 'unixepoch') AS day FROM family_events e
          JOIN ({names}) n ON n.id = e.subject_id
-         WHERE e.link_id = ? AND e.kind = ? AND e.happened_at > ?
-         GROUP BY e.subject_id ORDER BY MAX(e.happened_at) DESC, e.subject_id LIMIT ?"
+         WHERE e.link_id = ? AND e.kind = ? AND e.happened_at >= ?
+         GROUP BY e.subject_id ORDER BY day DESC, n.name, e.subject_id LIMIT ?"
     ))
     .bind(raw(link_id))
     .bind(kind)
@@ -429,7 +440,7 @@ async fn newcomers(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(name, at)| FamilyNewcomer { name, at })
+        .map(|(name, day)| FamilyNewcomer { name, day })
         .collect())
 }
 
@@ -449,7 +460,7 @@ pub async fn overview(
     let Some((youth, accepted_at, locked, protected)) = held else {
         return Ok(None);
     };
-    let since = now - WINDOW_SECS;
+    let since = window_start(now);
     let new_friends = newcomers(
         pool,
         link_id,
@@ -464,16 +475,17 @@ pub async fn overview(
     let (voice, video) = sqlx::query_as::<_, (i64, i64)>(
         "SELECT COUNT(CASE WHEN kind = 'voice_call' THEN 1 END),
                 COUNT(CASE WHEN kind = 'video_call' THEN 1 END)
-         FROM family_events WHERE link_id = ? AND happened_at > ?",
+         FROM family_events WHERE link_id = ? AND happened_at >= ? AND happened_at < ?",
     )
     .bind(raw(link_id))
     .bind(since)
+    .bind(day_start(now))
     .fetch_one(pool)
     .await?;
-    let changes = sqlx::query_as::<_, (String, i64)>(
-        "SELECT setting, happened_at FROM family_events
-         WHERE link_id = ? AND kind = 'setting' AND happened_at > ?
-         ORDER BY happened_at DESC, id DESC LIMIT ?",
+    let changes = sqlx::query_as::<_, (String, String)>(
+        "SELECT setting, date(happened_at, 'unixepoch') AS day FROM family_events
+         WHERE link_id = ? AND kind = 'setting' AND happened_at >= ?
+         ORDER BY day DESC, setting LIMIT ?",
     )
     .bind(raw(link_id))
     .bind(since)
@@ -493,10 +505,10 @@ pub async fn overview(
         video_calls: u32::try_from(video).unwrap_or(u32::MAX),
         setting_changes: changes
             .into_iter()
-            .filter_map(|(setting, at)| {
+            .filter_map(|(setting, day)| {
                 Some(FamilySettingChange {
                     setting: FamilySetting::parse(&setting)?,
-                    at,
+                    day,
                 })
             })
             .collect(),
@@ -511,8 +523,8 @@ async fn drop_stale(tx: &mut Transaction<'static, Sqlite>, now: i64) -> sqlx::Re
             now - FAMILY_REQUEST_TTL_SECS,
         ),
         (
-            "DELETE FROM family_events WHERE happened_at <= ?",
-            now - WINDOW_SECS,
+            "DELETE FROM family_events WHERE happened_at < ?",
+            window_start(now),
         ),
     ] {
         sqlx::query(statement)

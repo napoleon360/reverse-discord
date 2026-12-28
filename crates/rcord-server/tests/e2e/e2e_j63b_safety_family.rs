@@ -1016,11 +1016,48 @@ async fn both_sides_of_a_family_link_read_the_same_bytes_and_never_a_message() {
             Some(json!({ "ui": { "dm_privacy": "friends_only" } })),
         )
         .await;
-    let view = server
+    let counted = |kind: &'static str| {
+        let pool = server.state.db.pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM family_events WHERE kind = ?")
+                .bind(kind)
+                .fetch_one(&pool)
+                .await
+                .expect("moments")
+        }
+    };
+    let today = server
         .witnessed(&parent, link, |view| {
-            view["voice_calls"] == 1 && view["setting_changes"][0]["setting"] == "privacy"
+            view["setting_changes"][0]["setting"] == "privacy"
         })
         .await;
+    assert_eq!(counted("voice_call").await, 1);
+    assert_eq!(today["voice_calls"], 0, "a call waits for the next day");
+    assert!(!names(&heard(&mut watcher).await).contains(&"FAMILY_UPDATE"));
+    server
+        .ok(
+            Method::PATCH,
+            "/voice/state",
+            &youth,
+            Some(json!({ "self_video": true })),
+        )
+        .await;
+    assert_eq!(counted("video_call").await, 1);
+    let (_, _, bytes) = server.raw_view(&parent, link).await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).expect("view"),
+        today
+    );
+    sqlx::query("UPDATE family_events SET happened_at = happened_at - 86400")
+        .execute(&server.state.db.pool)
+        .await
+        .expect("a day later");
+    let view = server
+        .witnessed(&parent, link, |view| view["video_calls"] == 1)
+        .await;
+    assert_eq!(view["voice_calls"], 0);
+    let shared = view["new_friends"][0]["day"].as_str().expect("a day");
+    assert_eq!(shared.len(), "2027-01-15".len(), "no hour: {shared}");
     assert_eq!(view["new_friends"][0]["name"], "friend_j63b_fam");
     assert_eq!(view["new_friends"].as_array().map(Vec::len), Some(1));
     assert_eq!(view["new_guilds"][0]["name"], "Atelier");
@@ -1511,6 +1548,112 @@ async fn a_protected_administrator_manages_a_server_without_a_trace_of_its_adult
         )
         .await;
     dispatched(&mut socket, "AUDIT_LOG_ENTRY_CREATE").await;
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn the_journal_of_a_protected_administrator_skips_every_kind_of_entry_about_an_adult_room() {
+    let server = spawn_server("journal").await;
+    let owner = server.register("owner_j63b_jou").await;
+    let bob = server.register("bob_j63b_jou").await;
+    let young = server.register_as("young_j63b_jou", true).await;
+    let room = server.room(&owner, "forum", &[&bob, &young]).await;
+    server.promote(&owner, room.guild, &young, 1 << 11).await;
+    let mut voices = Vec::new();
+    for name in ["vocal-adulte", "vocal-ordinaire"] {
+        let spec = json!({ "name": name, "kind": "voice" });
+        voices.push(server.channel(&owner, room.guild, spec).await);
+    }
+    for account in [&owner, &bob] {
+        server
+            .settle(account, json!({ "age_confirmed": true }))
+            .await;
+    }
+    for channel in [room.adult, voices[0]] {
+        server.mark(&owner, channel, true).await;
+    }
+    let (mut socket, _) = server.connect(&young).await;
+
+    let tags = format!("/channels/{}/forum/tags", room.adult);
+    let tagged = server
+        .post(&tags, &owner, json!({ "name": "tag-adulte" }))
+        .await;
+    let tag = format!("{tags}/{}", id_of(&tagged["id"]));
+    server
+        .ok(
+            Method::PATCH,
+            &tag,
+            &owner,
+            Some(json!({ "name": "tag-renomme" })),
+        )
+        .await;
+    server.ok(Method::DELETE, &tag, &owner, None).await;
+    let posts = format!("/channels/{}/forum/posts", room.adult);
+    let post = server
+        .post(
+            &posts,
+            &bob,
+            json!({ "title": SECRET_TEXT, "content": "bonjour" }),
+        )
+        .await;
+    let post = format!("{posts}/{}", id_of(&post["thread"]["id"]));
+    server
+        .ok(
+            Method::PATCH,
+            &post,
+            &owner,
+            Some(json!({ "locked": true })),
+        )
+        .await;
+    server
+        .post(
+            "/voice/join",
+            &bob,
+            json!({ "guild_id": room.guild, "channel_id": voices[1] }),
+        )
+        .await;
+    let seat = format!("/guilds/{}/members/{}/voice", room.guild, bob.id);
+    for channel in [voices[0], voices[1]] {
+        server
+            .ok(
+                Method::PATCH,
+                &seat,
+                &owner,
+                Some(json!({ "channel_id": channel })),
+            )
+            .await;
+    }
+
+    let traces = [
+        "tag-adulte".to_string(),
+        "tag-renomme".to_string(),
+        SECRET_TEXT.to_string(),
+        room.adult.to_string(),
+        voices[0].to_string(),
+    ];
+    let journal = format!("/guilds/{}/audit-logs?limit=100", room.guild);
+    for (name, data) in heard(&mut socket).await {
+        let entry = data.to_string();
+        assert!(
+            name != "AUDIT_LOG_ENTRY_CREATE" || !traces.iter().any(|trace| entry.contains(trace)),
+            "{entry}"
+        );
+    }
+    for gone in [false, true] {
+        if gone {
+            for channel in [room.adult, voices[0]] {
+                let path = format!("/channels/{channel}");
+                server.ok(Method::DELETE, &path, &owner, None).await;
+            }
+        }
+        let whole = server.get(&journal, &owner).await.to_string();
+        let shown = server.get(&journal, &young).await.to_string();
+        assert!(shown.contains("vocal-ordinaire"), "{shown}");
+        for trace in &traces {
+            assert!(whole.contains(trace), "{trace}");
+            assert!(!shown.contains(trace), "{trace}, deleted: {gone}: {shown}");
+        }
+    }
     server.cleanup().await;
 }
 

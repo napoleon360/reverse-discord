@@ -20,7 +20,7 @@ from ..core.companion_store import Absence, CompanionSettings, CompanionStore
 from ..core.errors import InvalidArgument
 from ..core.events import VoiceChange
 from ..core.host import Host
-from ..core.media import instance_origin
+from ..core.media import adult_channels, instance_origin
 from ..core.mentions import AllowedMentions
 from ..core.sections import ConfigSection
 from ..ui import Field, Panel, Translate, button, buttons, card, category_color, clip, lines, modal, notice, public_id, text_field
@@ -328,7 +328,8 @@ class CompanionCog:
         name, zone = self.zone_of(None, ctx.guild_id)
         since = self.month_start(zone)
         everything = self.store.guild_activity(ctx.guild_id, since)
-        visible = await self.visible_channels(ctx.author_id, (channel_id for _, channel_id, _, _ in everything))
+        adult = await adult_channels(self.guilds, ctx.guild_id)
+        visible = await self.visible_channels(ctx.author_id, (channel_id for _, channel_id, _, _ in everything if channel_id not in adult))
         entries = [entry for entry in everything if entry[1] in visible]
         authors: Counter[str] = Counter()
         channels: Counter[str] = Counter()

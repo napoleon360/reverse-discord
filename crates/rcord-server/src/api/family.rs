@@ -246,7 +246,7 @@ pub(crate) async fn befriended(state: &AppState, one: UserId, other: UserId) {
 }
 
 pub(crate) async fn call_filmed(state: &AppState, youth: UserId) {
-    if let Err(error) = family::call_became_video(&state.db.pool, youth).await {
+    if let Err(error) = family::call_became_video(&state.db.pool, youth, now()).await {
         tracing::warn!(%error, "a shared family call could not be counted as video");
     }
 }

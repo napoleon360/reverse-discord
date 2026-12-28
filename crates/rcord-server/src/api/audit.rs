@@ -172,7 +172,7 @@ async fn readers_of(state: &AppState, entry: &AuditLogEntry) -> sqlx::Result<Vec
         guilds::members_with(pool, entry.guild_id, Permissions::VIEW_AUDIT_LOG).await?;
     let sheltered = safety::protected_members(pool, entry.guild_id).await?;
     if readers.iter().any(|reader| sheltered.contains(reader))
-        && moderation::tells_of_an_adult_room(pool, entry.id).await?
+        && moderation::tells_of_an_adult_room(pool, entry.guild_id, entry.id).await?
     {
         readers.retain(|reader| !sheltered.contains(reader));
     }

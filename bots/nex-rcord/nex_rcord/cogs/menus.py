@@ -11,6 +11,7 @@ from ..core.commands import Args, Context
 from ..core.errors import InvalidArgument, MissingPermissions
 from ..core.host import Host
 from ..core.i18n import format_date
+from ..core.media import adult_elsewhere
 from ..core.parsers import member_id, truncate
 from ..core.translate import TranslationUnavailable, translatable_text
 from ..ui import Field, Panel, card, category_color, modal, success, text_field, tone_color
@@ -137,7 +138,12 @@ class MenusCog:
             fields.append(Field(text(locale, "menus.message"), text(locale, "menus.message_gone", id=message_id)))
         else:
             fields.append(Field(text(locale, "menus.author"), f"<@{reported['author_id']}>", True))
-            excerpt = text(locale, "menus.excerpt_spoiler") if reported.get("spoiler") is True else truncate(reported.get("content", "") or text(locale, "menus.no_text"), EXCERPT_MAX)
+            if await adult_elsewhere(self.access.guilds, ctx.guild_id, channel_id, self.store.settings(ctx.guild_id).log_channel_id):
+                excerpt = text(locale, "menus.excerpt_adult")
+            elif reported.get("spoiler") is True:
+                excerpt = text(locale, "menus.excerpt_spoiler")
+            else:
+                excerpt = truncate(reported.get("content", "") or text(locale, "menus.no_text"), EXCERPT_MAX)
             fields.append(Field(text(locale, "menus.excerpt"), excerpt))
             fields.append(Field(text(locale, "menus.message"), f"`{message_id}`", True))
         embed = card(

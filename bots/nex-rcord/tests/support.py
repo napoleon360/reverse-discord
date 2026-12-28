@@ -111,6 +111,9 @@ class FakeGuilds:
     def bot_id(self) -> str:
         return BOT
 
+    def adults_only(self, *channel_ids: str) -> None:
+        self.channel_list = [dataclasses.replace(entry, nsfw=entry.channel_id in channel_ids) for entry in self.channel_list]
+
     async def guild_name(self, guild_id: str) -> str:
         return "Café des modos"
 

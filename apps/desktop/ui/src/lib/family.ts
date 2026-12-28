@@ -1,6 +1,7 @@
 import { writable } from "svelte/store";
 import { idSegment, request } from "./api";
 import type { Id, User } from "./api";
+import { localeTag } from "./format";
 
 export type FamilyRole = "parent" | "youth";
 
@@ -15,7 +16,7 @@ export type FamilyLink = {
 
 export type FamilyCode = { code: string; qr_text: string; expires_at: number };
 
-export type FamilyNewcomer = { name: string; at: number };
+export type FamilyNewcomer = { name: string; day: string };
 
 export type FamilySetting = "password" | "two_factor" | "email" | "passkeys" | "protection" | "privacy";
 
@@ -30,7 +31,7 @@ export type FamilyOverview = {
   new_guilds: FamilyNewcomer[];
   voice_calls: number;
   video_calls: number;
-  setting_changes: { setting: FamilySetting; at: number }[];
+  setting_changes: { setting: FamilySetting; day: string }[];
 };
 
 export type FamilyChange = { linkId: Id | null; ended: boolean; turn: number };
@@ -38,10 +39,10 @@ export type FamilyChange = { linkId: Id | null; ended: boolean; turn: number };
 export const FAMILY_CODE_PREFIX = "rcord-famille:";
 
 export const SHARED: readonly string[] = [
-  "le nom de vos nouveaux amis et la date",
-  "le nom des serveurs que vous rejoignez et la date",
-  "le nombre de vos appels privés, vocaux et vidéo, sans dire avec qui",
-  "les changements de vos réglages de sécurité : mot de passe, double authentification, e-mail, passkeys, protection du compte et confidentialité des messages, sans leur contenu",
+  "tout de suite : le nom de vos nouveaux amis et le jour",
+  "tout de suite : le nom des serveurs que vous rejoignez et le jour",
+  "tout de suite : le type et le jour des changements de vos réglages de sécurité (mot de passe, double authentification, e-mail, passkeys, protection du compte et confidentialité des messages), sans leur contenu",
+  "le lendemain : le nombre de vos appels privés, vocaux et vidéo, sans dire avec qui ni à quelle heure",
   "si votre compte est protégé, et si cette protection est verrouillée",
 ];
 
@@ -49,9 +50,12 @@ export const NEVER_SHARED: readonly string[] = [
   "vos messages, vos fichiers et vos recherches",
   "le nom des salons privés et de vos conversations",
   "vos conversations secrètes",
-  "les personnes que vous appelez",
+  "les personnes que vous appelez, ni l'heure de vos appels",
   "ce qui s'est passé avant votre accord",
 ];
+
+export const SHARED_PACE =
+  "Un ami, un serveur ou un réglage apparaît tout de suite, avec le jour et sans l'heure : un parent qui relit souvent ce résumé peut en deviner le moment. Les appels d'aujourd'hui sont comptés demain. Un jour commence à minuit, heure universelle, soit 1 h ou 2 h du matin en France.";
 
 export const SETTING_LABELS: Readonly<Record<FamilySetting, string>> = {
   password: "Mot de passe changé",
@@ -82,6 +86,11 @@ export function codeIssue(raw: string): string | null {
     return "Collez ou scannez le code affiché sur l'appareil de l'adolescent.";
   }
   return /^[0-9a-f]{64}$/i.test(typed) ? null : "Un code famille compte 64 chiffres et lettres de a à f.";
+}
+
+export function formatDay(day: string): string {
+  const start = new Date(`${day}T00:00:00Z`);
+  return Number.isNaN(start.getTime()) ? "" : start.toLocaleDateString(localeTag(), { timeZone: "UTC" });
 }
 
 export function callsLine(voice: number, video: number): string {

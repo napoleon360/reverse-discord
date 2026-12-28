@@ -178,13 +178,13 @@ pub struct FamilyUpdateEvent {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FamilyNewcomer {
     pub name: String,
-    pub at: i64,
+    pub day: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FamilySettingChange {
     pub setting: FamilySetting,
-    pub at: i64,
+    pub day: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,14 +253,14 @@ mod tests {
             locked: false,
             new_friends: vec![FamilyNewcomer {
                 name: "Zoé".into(),
-                at: 4,
+                day: "2027-01-15".into(),
             }],
             new_guilds: Vec::new(),
             voice_calls: 5,
             video_calls: 6,
             setting_changes: vec![FamilySettingChange {
                 setting: FamilySetting::Password,
-                at: 7,
+                day: "2027-01-16".into(),
             }],
         };
         let wire = serde_json::to_value(&view).expect("view");
@@ -287,5 +287,13 @@ mod tests {
             ]
         );
         assert!(wire["voice_calls"].is_number() && wire["video_calls"].is_number());
+        assert_eq!(
+            wire["new_friends"][0],
+            serde_json::json!({ "name": "Zoé", "day": "2027-01-15" })
+        );
+        assert_eq!(
+            wire["setting_changes"][0],
+            serde_json::json!({ "setting": "password", "day": "2027-01-16" })
+        );
     }
 }

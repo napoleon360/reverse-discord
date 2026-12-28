@@ -52,20 +52,21 @@ const BAN_COLUMNS: &str = "b.guild_id, b.moderator_id, b.reason, b.created_at,
      u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio";
 const AUDIT_COLUMNS: &str =
     "id, guild_id, actor_id, target_id, action_type, changes_json, reason, created_at";
-const ADULT_ENTRY: &str =
-    "(COALESCE(json_extract(audit_logs.changes_json, '$.old.nsfw'), 0) = 1
+const ADULT_ROOMS: &str = "WITH adult_rooms (id) AS MATERIALIZED (
+         SELECT id FROM channels WHERE guild_id = ?1 AND nsfw = 1
+         UNION
+         SELECT target_id FROM audit_logs
+         WHERE guild_id = ?1 AND action_type = 'channel_delete'
+           AND json_extract(changes_json, '$.old.nsfw') = 1)";
+const ADULT_ENTRY: &str = "(COALESCE(json_extract(audit_logs.changes_json, '$.old.nsfw'), 0) = 1
       OR COALESCE(json_extract(audit_logs.changes_json, '$.new.nsfw'), 0) = 1
-      OR EXISTS (SELECT 1 FROM channels c
-                 WHERE c.guild_id = audit_logs.guild_id AND c.nsfw = 1
-                   AND (c.id = audit_logs.target_id
-                        OR CAST(c.id AS TEXT) = json_extract(audit_logs.changes_json, '$.channel_id')
-                        OR c.id = (SELECT t.parent_channel_id FROM threads t WHERE t.id = audit_logs.target_id)
-                        OR c.id = (SELECT f.channel_id FROM forum_tags f WHERE f.id = audit_logs.target_id)))
-      OR EXISTS (SELECT 1 FROM audit_logs gone
-                 WHERE gone.guild_id = audit_logs.guild_id AND gone.action_type = 'channel_delete'
-                   AND COALESCE(json_extract(gone.changes_json, '$.old.nsfw'), 0) = 1
-                   AND (gone.target_id = audit_logs.target_id
-                        OR CAST(gone.target_id AS TEXT) = json_extract(audit_logs.changes_json, '$.channel_id'))))";
+      OR EXISTS (SELECT 1 FROM adult_rooms r WHERE r.id IN (
+                 audit_logs.target_id,
+                 CAST(json_extract(audit_logs.changes_json, '$.channel_id') AS INTEGER),
+                 CAST(json_extract(audit_logs.changes_json, '$.channel_id.old') AS INTEGER),
+                 CAST(json_extract(audit_logs.changes_json, '$.channel_id.new') AS INTEGER),
+                 (SELECT t.parent_channel_id FROM threads t WHERE t.id = audit_logs.target_id),
+                 (SELECT f.channel_id FROM forum_tags f WHERE f.id = audit_logs.target_id))))";
 const REPORT_COLUMNS: &str = "id, guild_id, reporter_id, target_user_id, target_message_id,
      channel_id, message_content, reason, status, resolved_by, resolved_at, created_at,
      message_spoiler";
@@ -388,33 +389,28 @@ pub async fn audit_log(
     let before = query.before.map(|id| id.as_u64() as i64);
     let after = query.after.map(|id| id.as_u64() as i64);
     let order = if after.is_some() { "ASC" } else { "DESC" };
-    let shown = if sheltered {
-        format!("AND NOT {ADULT_ENTRY}")
+    let (rooms, shown) = if sheltered {
+        (ADULT_ROOMS, format!("AND NOT {ADULT_ENTRY}"))
     } else {
-        String::new()
+        ("", String::new())
     };
     let rows = sqlx::query_as::<_, AuditRow>(&format!(
-        "SELECT {AUDIT_COLUMNS} FROM audit_logs
-         WHERE guild_id = ?
-           AND (? IS NULL OR action_type = ?)
-           AND (? IS NULL OR actor_id = ?)
-           AND (? IS NULL OR target_id = ?)
-           AND (? IS NULL OR id < ?)
-           AND (? IS NULL OR id > ?)
+        "{rooms} SELECT {AUDIT_COLUMNS} FROM audit_logs
+         WHERE guild_id = ?1
+           AND (?2 IS NULL OR action_type = ?2)
+           AND (?3 IS NULL OR actor_id = ?3)
+           AND (?4 IS NULL OR target_id = ?4)
+           AND (?5 IS NULL OR id < ?5)
+           AND (?6 IS NULL OR id > ?6)
            {shown}
          ORDER BY id {order}
-         LIMIT ?"
+         LIMIT ?7"
     ))
     .bind(guild_id.as_u64() as i64)
     .bind(action)
-    .bind(action)
-    .bind(actor)
     .bind(actor)
     .bind(target)
-    .bind(target)
     .bind(before)
-    .bind(before)
-    .bind(after)
     .bind(after)
     .bind(query.bounded_limit())
     .fetch_all(pool)
@@ -422,10 +418,15 @@ pub async fn audit_log(
     Ok(rows.into_iter().filter_map(map_audit).collect())
 }
 
-pub async fn tells_of_an_adult_room(pool: &SqlitePool, entry_id: Snowflake) -> sqlx::Result<bool> {
+pub async fn tells_of_an_adult_room(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    entry_id: Snowflake,
+) -> sqlx::Result<bool> {
     sqlx::query_scalar::<_, bool>(&format!(
-        "SELECT EXISTS (SELECT 1 FROM audit_logs WHERE id = ? AND {ADULT_ENTRY})"
+        "{ADULT_ROOMS} SELECT EXISTS (SELECT 1 FROM audit_logs WHERE id = ?2 AND {ADULT_ENTRY})"
     ))
+    .bind(guild_id.as_u64() as i64)
     .bind(entry_id.as_u64() as i64)
     .fetch_one(pool)
     .await

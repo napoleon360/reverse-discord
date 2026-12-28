@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import type { Id } from "../../lib/api";
-  import { SETTING_LABELS, callsLine, familyChange, familyOverview } from "../../lib/family";
+  import { SETTING_LABELS, SHARED_PACE, callsLine, familyChange, familyOverview, formatDay } from "../../lib/family";
   import type { FamilyOverview } from "../../lib/family";
   import { formatDate } from "../../lib/format";
   import { describeSafety } from "../../lib/safetyTexts";
@@ -63,7 +63,7 @@
     {:else}
       <ul data-testid={testid}>
         {#each listed as entry, index (index)}
-          <li><span class="name">{entry.name}</span><time datetime={new Date(entry.at * 1000).toISOString()}>{formatDate(entry.at)}</time></li>
+          <li><span class="name">{entry.name}</span><time datetime={entry.day}>{formatDay(entry.day)}</time></li>
         {/each}
       </ul>
     {/if}
@@ -78,8 +78,9 @@
     <p class="ui-hint" role="status">Chargement du résumé…</p>
   {:else}
     <p class="ui-hint">
-      {view.days} derniers jours, et jamais avant le {formatDate(view.accepted_at)}. Le parent et l'adolescent lisent exactement ce résumé.
+      Aujourd'hui et les {view.days} jours d'avant, jamais avant l'accord du {formatDate(view.accepted_at)}. Le parent et l'adolescent lisent exactement ce résumé.
     </p>
+    <p class="ui-hint" data-testid="family-pace">{SHARED_PACE}</p>
     <section aria-label="Protection du compte">
       <h5>Protection du compte</h5>
       <p data-testid="family-protection">
@@ -91,6 +92,7 @@
     <section aria-label="Appels privés">
       <h5>Appels privés</h5>
       <p data-testid="family-calls">{callsLine(view.voice_calls, view.video_calls)}</p>
+      <p class="ui-hint">Jusqu'à hier : les appels d'aujourd'hui sont comptés demain.</p>
     </section>
     <section aria-label="Réglages de sécurité">
       <h5>Réglages de sécurité</h5>
@@ -99,7 +101,7 @@
       {:else}
         <ul data-testid="family-settings">
           {#each view.setting_changes as change, index (index)}
-            <li><span class="name">{SETTING_LABELS[change.setting]}</span><time datetime={new Date(change.at * 1000).toISOString()}>{formatDate(change.at)}</time></li>
+            <li><span class="name">{SETTING_LABELS[change.setting]}</span><time datetime={change.day}>{formatDay(change.day)}</time></li>
           {/each}
         </ul>
       {/if}

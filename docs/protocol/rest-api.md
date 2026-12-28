@@ -904,6 +904,7 @@ Migration `0026_j27_moderation_forums.sql` : colonne `guild_folders_json` (`'[]'
 ### Journal d’audit
 
 - Nouveaux types : `automod_rule_create`, `automod_rule_update`, `automod_rule_delete`, `automod_block_message` (acteur nul, cible : l’auteur), `member_move`, `member_server_mute`, `member_server_deafen`, `member_disconnect` (une entrée par changement de `PATCH …/voice`), `forum_tag_create`, `forum_tag_update`, `forum_tag_delete`, `forum_post_update`, `emoji_create`, `emoji_delete`. `member_voice_moderate` reste lisible pour les entrées d’avant J27.
+- `forum_tag_update` et `forum_post_update` portent `channel_id`, l’identifiant du forum, dans `changes` (J63b). Un compte protégé ne reçoit aucune entrée écrite depuis J63b qui désigne un salon 18+, même supprimé depuis : salon visé, `channel_id` des changements (ancien et nouveau pour `member_move`), salon du fil ou du tag.
 - `GET /guilds/{id}/audit-logs?action_type=&actor_id=&before=&limit=` (inchangé) : `VIEW_AUDIT_LOG`.
 
 ### Outils vocaux d’administration
@@ -2078,6 +2079,8 @@ Migration `0072_j62b_encrypted_calls.sql` : `channels.voice_encrypted` et `dm_ch
 - `GET /family/links` : les liens et demandes du compte, `role` valant `parent` ou `youth`.
 - `POST /family/links/{id}/accept` : adolescent seulement. `DELETE /family/links/{id}` : l’un ou l’autre, sans limite d’essais. `PUT /family/links/{id}` : `{ locked }`, parent seulement, compte de l’adolescent protégé.
 - `GET /family/links/{id}/overview` : la même réponse, octet pour octet, pour le parent et l’adolescent : `link_id`, `youth_id`, `accepted_at`, `days`, `protected`, `locked`, `new_friends`, `new_guilds`, `voice_calls`, `video_calls`, `setting_changes`. Ni message, ni fichier, ni salon, ni correspondant. 403 dès que le lien n’est plus actif. `Cache-Control: private, no-store`.
+- Aucune heure dans ce résumé. Le jour est un jour entier en temps universel (UTC), et la fenêtre commence au début du jour situé `days` jours plus tôt : son début, comme la fin du compte des appels, n’avance qu’à minuit UTC. `new_friends` et `new_guilds` portent `{ name, day }`, `setting_changes` porte `{ setting, day }`, `day` valant `AAAA-MM-JJ` ; tri par jour décroissant, puis par nom ou par type de réglage. Ils apparaissent le jour même. `voice_calls` et `video_calls` s’arrêtent à la veille : un appel d’aujourd’hui n’y entre qu’à minuit UTC. Un appel commencé la veille et filmé après minuit reste compté comme vocal.
+- Aucun événement ne part au moment d’un appel, d’un ami, d’un serveur ou d’un réglage : `FAMILY_UPDATE` ne suit que la vie du lien (demandé, accepté, verrouillé, rompu).
 - Rien d’avant l’acceptation n’est gardé. Les données d’un lien sont effacées à sa rupture. Un compte supprimé ou désactivé perd ses liens, des deux côtés, et son code en cours.
 - Un appel compte une fois par personne, même quittée puis rejointe.
 - L’export du compte porte `safety` : réglages, liens et ce qui est partagé avec les parents.

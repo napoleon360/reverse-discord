@@ -41,7 +41,7 @@ from ..core.events import MemberJoin, MemberLeave, MemberVerified, MessageEdit
 from ..core.guilds import AuditEntry, Overwrite
 from ..core.host import Host
 from ..core.locks import SEND, ChannelLocker, EveryoneRule
-from ..core.media import channel_chain
+from ..core.media import adult_elsewhere, channel_chain
 from ..core.mentions import AllowedMentions
 from ..core.migrations import AUTOMOD_RULES
 from ..core.parsers import TIMEOUT_MAX, fmt_dur, truncate
@@ -336,12 +336,14 @@ class SecurityCog:
         if not in_thread and self.noticed.allow((guild_id, author_id, "notice"), now):
             await self.notify(guild_id, author_id, channel_id, rule_name)
         if config.log:
+            adult = await adult_elsewhere(self.guilds, guild_id, channel_id, self.store.settings(guild_id).log_channel_id)
+            veil = self.text(guild_id, "automod.log_adult") if adult else self.text(guild_id, "automod.log_spoiler") if spoiler else None
             fields = [
                 Field(self.text(guild_id, "automod.log_member"), f"<@{author_id}>", True),
                 Field(self.text(guild_id, "automod.log_channel"), f"<#{channel_id}>", True),
                 Field(self.text(guild_id, "automod.log_action"), applied, True),
-                Field(self.text(guild_id, "automod.log_detail"), self.text(guild_id, "automod.log_spoiler") if spoiler and hit.rule in REVEALING_RULES else truncate(hit.detail, 200)),
-                Field(self.text(guild_id, "automod.log_excerpt"), self.text(guild_id, "automod.log_spoiler") if spoiler else truncate(content, 900) or self.text(guild_id, "automod.log_empty")),
+                Field(self.text(guild_id, "automod.log_detail"), veil if veil is not None and hit.rule in REVEALING_RULES else truncate(hit.detail, 200)),
+                Field(self.text(guild_id, "automod.log_excerpt"), veil if veil is not None else truncate(content, 900) or self.text(guild_id, "automod.log_empty")),
             ]
             await self.sanctions.log_embed(guild_id, notice("warning", self.text(guild_id, "automod.log_title", rule=rule_name), fields=fields))
 

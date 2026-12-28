@@ -346,6 +346,7 @@ pub async fn update_tag(
     )
     .target(tag_id)
     .changes(serde_json::json!({
+        "channel_id": access.channel.id,
         "name": { "old": current.name, "new": next.name },
         "emoji": { "old": current.emoji, "new": next.emoji },
         "moderated": { "old": current.moderated, "new": next.moderated },
@@ -680,6 +681,7 @@ pub(super) async fn apply_post_update(
         )
         .target(current.thread.id)
         .changes(serde_json::json!({
+            "channel_id": access.channel.id,
             "pinned": { "old": current.pinned, "new": updated.pinned },
             "locked": { "old": current.locked, "new": updated.locked },
             "archived": { "old": current.thread.archived, "new": updated.thread.archived },

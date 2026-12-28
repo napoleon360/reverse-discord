@@ -13,6 +13,8 @@ use rcord_proto::safety::{
 use sqlx::SqlitePool;
 
 const NOW: i64 = 1_800_000_000;
+const DAY: i64 = 86_400;
+const MIDNIGHT: i64 = NOW - NOW % DAY;
 
 fn user(id: u64) -> UserId {
     UserId::from_u64(id)
@@ -276,6 +278,18 @@ async fn a_new_link_starts_from_nothing_and_an_old_event_leaves_the_summary() {
             seen.new_friends.len(),
             seen.voice_calls
         ),
+        (1, 1, 0)
+    );
+    let next = family::overview(pool, first, NOW + DAY)
+        .await
+        .expect("view")
+        .expect("active");
+    assert_eq!(
+        (
+            next.setting_changes.len(),
+            next.new_friends.len(),
+            next.voice_calls
+        ),
         (1, 1, 1)
     );
     let later = family::overview(pool, first, NOW + 8 * 86_400)
@@ -316,4 +330,118 @@ async fn a_new_link_starts_from_nothing_and_an_old_event_leaves_the_summary() {
         ),
         (0, 0, 0)
     );
+}
+
+async fn read(pool: &SqlitePool, link: u64, now: i64) -> serde_json::Value {
+    let view = family::overview(pool, Snowflake::from_u64(link), now)
+        .await
+        .expect("view")
+        .expect("active");
+    serde_json::to_value(view).expect("wire")
+}
+
+async fn kept(pool: &SqlitePool, moment: Moment, now: i64) -> bool {
+    family::record(pool, user(1), moment, now)
+        .await
+        .expect("record")
+}
+
+async fn watched(pool: &SqlitePool, from: i64, to: i64, expected: &serde_json::Value) {
+    let mut now = from;
+    while now < to {
+        assert_eq!(&read(pool, 60, now).await, expected, "read at {now}");
+        now += 1_777;
+    }
+    assert_eq!(&read(pool, 60, to - 1).await, expected, "read before {to}");
+}
+
+#[tokio::test]
+async fn a_summary_read_without_end_never_tells_when_a_call_took_place() {
+    let db = database().await;
+    let pool = &db.pool;
+    seed(pool, 1..=3).await;
+    linked(pool, 1, 2, 60, NOW).await;
+    let quiet = read(pool, 60, NOW).await;
+    assert_eq!(quiet["voice_calls"], 0);
+
+    assert!(kept(pool, Moment::VoiceCall, NOW + 3_600).await);
+    watched(pool, NOW + 3_600, MIDNIGHT + DAY, &quiet).await;
+    family::call_became_video(pool, user(1), NOW + 3_700)
+        .await
+        .expect("camera");
+    assert!(kept(pool, Moment::VoiceCall, MIDNIGHT + DAY - 600).await);
+    watched(pool, MIDNIGHT + DAY - 600, MIDNIGHT + DAY, &quiet).await;
+
+    let counted = read(pool, 60, MIDNIGHT + DAY).await;
+    assert_eq!(
+        (&counted["voice_calls"], &counted["video_calls"]),
+        (&1.into(), &1.into())
+    );
+    family::call_became_video(pool, user(1), MIDNIGHT + DAY + 600)
+        .await
+        .expect("camera after midnight");
+    watched(pool, MIDNIGHT + DAY, MIDNIGHT + 8 * DAY, &counted).await;
+    for second in [3_601, 57_000] {
+        family::purge(pool, NOW + 7 * DAY + second)
+            .await
+            .expect("purge");
+        watched(pool, MIDNIGHT + 7 * DAY, MIDNIGHT + 8 * DAY, &counted).await;
+    }
+    assert_eq!(read(pool, 60, MIDNIGHT + 8 * DAY).await, quiet);
+    family::purge(pool, MIDNIGHT + 8 * DAY)
+        .await
+        .expect("purge");
+    let left = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM family_events")
+        .fetch_one(pool)
+        .await
+        .expect("events");
+    assert_eq!(left, 0);
+}
+
+#[tokio::test]
+async fn friends_servers_and_settings_are_shared_at_once_with_their_day_alone() {
+    let db = database().await;
+    let pool = &db.pool;
+    seed(pool, 1..=6).await;
+    assert!(!kept(pool, Moment::Friend(user(6)), NOW - 3_600).await);
+    linked(pool, 1, 2, 60, NOW).await;
+    let seen = read(pool, 60, NOW + 1).await;
+    assert_eq!(
+        seen["new_friends"],
+        serde_json::json!([]),
+        "the same morning"
+    );
+
+    for (friend, at) in [(5, NOW + 10), (3, NOW + 20), (4, NOW + 30)] {
+        assert!(kept(pool, Moment::Friend(user(friend)), at).await);
+    }
+    for (setting, at) in [
+        (FamilySetting::TwoFactor, NOW + 40),
+        (FamilySetting::Email, NOW + 50),
+        (FamilySetting::Password, MIDNIGHT + DAY),
+    ] {
+        assert!(kept(pool, Moment::Setting(setting), at).await);
+    }
+    let seen = read(pool, 60, MIDNIGHT + DAY + 1).await;
+    assert_eq!(
+        seen["new_friends"],
+        serde_json::json!([
+            { "name": "membre-3", "day": "2027-01-15" },
+            { "name": "membre-4", "day": "2027-01-15" },
+            { "name": "membre-5", "day": "2027-01-15" },
+        ])
+    );
+    assert_eq!(
+        seen["setting_changes"],
+        serde_json::json!([
+            { "setting": "password", "day": "2027-01-16" },
+            { "setting": "email", "day": "2027-01-15" },
+            { "setting": "two_factor", "day": "2027-01-15" },
+        ])
+    );
+    let last = read(pool, 60, MIDNIGHT + 8 * DAY - 1).await;
+    assert_eq!(last, seen, "nothing leaves in the middle of a day");
+    let after = read(pool, 60, MIDNIGHT + 8 * DAY).await;
+    assert_eq!(after["new_friends"], serde_json::json!([]));
+    assert_eq!(after["setting_changes"].as_array().map(Vec::len), Some(1));
 }

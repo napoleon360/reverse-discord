@@ -29,6 +29,7 @@ Sources :
 | Serveur entier soumis à une limite d'âge | Non repris | non fait |
 | Commandes réservées aux adultes, seulement dans un salon 18+ | Le robot lit `Channel.nsfw` et décide ; pas de drapeau sur une commande | non fait |
 | Un robot n'a pas d'âge | Un robot lit un salon 18+ selon ses permissions, sans confirmation | identique |
+| Texte d'un salon 18+ recopié par un robot | Nex ne recopie ni le texte ni l'élément trouvé dans un salon de logs qui n'est pas 18+ (AutoMod, « Signaler au staff »), et `/stats serveur` ne compte pas ces salons | adapté à rcord |
 
 ## Médias sensibles
 
@@ -61,10 +62,11 @@ Sources :
 | QR code créé par l'adolescent, scanné par le parent, puis accepté par l'adolescent | Même ordre ; le code peut aussi être recopié | identique |
 | Code de courte durée | 256 bits, 10 minutes, une seule fois, gardé sous forme de condensat | identique |
 | Plusieurs tuteurs | 3 parents par adolescent, 10 adolescents par parent | adapté à rcord : limites propres à rcord |
-| Activité des 7 derniers jours : amis ajoutés, serveurs rejoints, appels | Même chose ; les appels privés sont deux nombres | adapté à rcord : aucun correspondant |
+| Activité des 7 derniers jours : amis ajoutés, serveurs rejoints, appels | Aujourd'hui et les 7 jours d'avant, par jours entiers (UTC) ; les appels privés sont deux nombres | adapté à rcord : aucun correspondant |
+| Moment d'une activité | Jamais d'heure. Amis, serveurs et réglages : le jour, visible tout de suite. Appels : comptés le lendemain | adapté à rcord : un parent qui relit sans cesse ne peut pas dater un appel ; il peut encore deviner le moment d'un ami, d'un serveur ou d'un réglage, et l'adolescent le lit avant d'accepter |
 | Personnes et serveurs à qui l'on a écrit | Non montrés | non fait : jugé trop proche du contenu |
 | Aucun contenu de message | Même chose | identique |
-| Changements de réglages de sécurité | Type du changement et date | adapté à rcord |
+| Changements de réglages de sécurité | Type du changement et jour, sans l'heure | adapté à rcord |
 | L'adolescent voit ce que le parent voit | Une seule route et une seule fonction : mêmes octets pour les deux | adapté à rcord : prouvé par un test |
 | Résumé par e-mail chaque semaine | Aucun e-mail | non fait |
 | L'un ou l'autre se déconnecte | Même chose, sans mot de passe parental, l'autre est averti aussitôt | identique |

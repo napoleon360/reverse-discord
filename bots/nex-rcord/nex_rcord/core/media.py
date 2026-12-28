@@ -51,3 +51,15 @@ async def channel_chain(guilds: GuildPort, guild_id: str, channel_id: str, threa
     if found is not None and found.parent_id is not None:
         chain.append(found.parent_id)
     return chain
+
+
+async def adult_channels(guilds: GuildPort, guild_id: str) -> set[str]:
+    return {entry.channel_id for entry in await guilds.channels(guild_id) if entry.nsfw}
+
+
+async def adult_elsewhere(guilds: GuildPort, guild_id: str, source_id: str, shown_id: str | None) -> bool:
+    try:
+        adult = await adult_channels(guilds, guild_id)
+    except RcordApiError:
+        return True
+    return source_id in adult and shown_id not in adult

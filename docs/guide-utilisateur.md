@@ -517,9 +517,10 @@ rcord ne vérifie pas l’âge et n’enregistre que ce choix, jamais une date d
 2. Le parent le recopie ou le scanne sur son propre compte, puis « Envoyer la demande ».
 3. L’adolescent lit la liste de ce qui sera partagé, puis « J’accepte de partager ce résumé » ou « Refuser ». Sans réponse, la demande expire au bout de 24 heures.
 
-Le parent voit, sur 7 jours et jamais avant l’accord : le nom des nouveaux amis, le nom des serveurs rejoints, le nombre d’appels privés vocaux et vidéo (sans dire avec qui), et le type des changements de réglages de sécurité. Il ne voit jamais un message, un fichier, un salon, une conversation secrète ni un correspondant. L’adolescent peut lire exactement le même résumé, et une icône près de son nom rappelle que le lien existe.
+Le parent voit, pour aujourd’hui et les 7 jours d’avant, et jamais avant l’accord : le nom des nouveaux amis, le nom des serveurs rejoints et le type des changements de réglages de sécurité, avec le jour et sans l’heure, ainsi que le nombre d’appels privés vocaux et vidéo, sans dire avec qui ni à quelle heure. Il ne voit jamais un message, un fichier, un salon, une conversation secrète ni un correspondant. L’adolescent peut lire exactement le même résumé, et une icône près de son nom rappelle que le lien existe.
 
 - **Rompre le lien** : l’un ou l’autre, à tout moment, sans mot de passe parental. L’autre personne en est avertie, et les données du lien sont effacées. Un nouveau lien repart de zéro.
+- **À quel rythme** : un ami, un serveur ou un réglage apparaît tout de suite ; un parent qui relit souvent le résumé peut donc en deviner le moment. Les appels d’aujourd’hui ne sont comptés que le lendemain. Un jour commence à minuit, heure universelle, soit 1 h ou 2 h du matin en France.
 - **Verrou** : le parent peut empêcher l’adolescent de retirer la protection de son compte. Le verrou tient tant que le lien existe. L’adolescent peut rompre le lien à tout moment, sans mot de passe parental : le parent en est averti aussitôt, et la protection du compte redevient modifiable.
 - Un compte protégé ne peut pas être parent, et un compte ne peut pas être à la fois parent et adolescent. Trois parents au plus par adolescent, dix adolescents par parent.
 

@@ -215,6 +215,7 @@ test("the youth reads the whole list before answering, and the limit of the lock
     assert.ok(words.includes(line), line);
   }
   assert.ok(words.includes(family.LOCK_LIMIT));
+  assert.ok(words.includes(family.SHARED_PACE), "the pace is read before the answer");
   assert.match(family.LOCK_LIMIT, /rompre le lien à tout moment/);
   assert.equal(page.all('[data-testid="family-accept"]').length, 1);
   assert.equal(page.all('[data-testid="family-refuse"]').length, 1);
@@ -231,15 +232,20 @@ test("the summary is drawn by one component for both, without knowing who reads 
     days: 7,
     protected: true,
     locked: true,
-    new_friends: [{ name: "bob", at: 2 }],
-    new_guilds: [{ name: "Atelier", at: 3 }],
+    new_friends: [{ name: "bob", day: "2027-01-15" }],
+    new_guilds: [{ name: "Atelier", day: "2027-01-14" }],
     voice_calls: 2,
     video_calls: 1,
-    setting_changes: [{ setting: "password", at: 4 }],
+    setting_changes: [{ setting: "password", day: "2027-01-13" }],
   };
   const page = await drawn("settings/FamilyOverview", { linkId: "5" }, { view });
-  for (const words of ["bob", "Atelier", "2 appels vocaux, 1 appel vidéo", "Mot de passe changé", "protection verrouillée"]) {
+  for (const words of ["bob", "Atelier", "2 appels vocaux, 1 appel vidéo", "Mot de passe changé", "protection verrouillée", family.SHARED_PACE]) {
     assert.ok(page.words().includes(words), words);
+  }
+  assert.match(family.SHARED_PACE, /tout de suite.*relit souvent.*appels d'aujourd'hui sont comptés demain.*heure universelle/);
+  assert.deepEqual(page.all("time").map((entry) => entry.getAttribute("datetime")), ["2027-01-15", "2027-01-14", "2027-01-13"]);
+  for (const day of ["15/01/2027", "14/01/2027", "13/01/2027"]) {
+    assert.ok(page.words().includes(day), day);
   }
   const source = readFileSync(new URL("../src/components/settings/FamilyOverview.svelte", import.meta.url), "utf8");
   assert.match(source, /type Props = \{ linkId: Id \};/);

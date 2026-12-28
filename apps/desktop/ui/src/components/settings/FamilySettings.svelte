@@ -7,6 +7,7 @@
     LOCK_LIMIT,
     NEVER_SHARED,
     SHARED,
+    SHARED_PACE,
     acceptFamily,
     codeIssue,
     endFamily,
@@ -239,10 +240,11 @@
 {#snippet bounds()}
   <div class="bounds">
     <div>
-      <h5>Ce que le parent verra, sur 7 jours</h5>
+      <h5>Ce que le parent verra : aujourd'hui et les 7 jours d'avant</h5>
       <ul data-testid="family-shared">
         {#each SHARED as line (line)}<li>{line}</li>{/each}
       </ul>
+      <p class="ui-hint" data-testid="family-pace">{SHARED_PACE}</p>
     </div>
     <div>
       <h5>Ce qu'il ne verra jamais</h5>
@@ -450,6 +452,9 @@
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
     background-color: var(--surface-inset);
+  }
+  .bounds .ui-hint {
+    margin-top: 8px;
   }
   h5 {
     margin: 0 0 4px;

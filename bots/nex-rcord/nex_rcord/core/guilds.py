@@ -68,6 +68,7 @@ class ChannelInfo:
     kind: str
     parent_id: str | None
     generator: bool = False
+    nsfw: bool = False
 
 
 @dataclass(frozen=True)
@@ -385,7 +386,10 @@ class BotGuilds:
 
     async def channels(self, guild_id: str) -> list[ChannelInfo]:
         listed = await self._bot.cache.guild_channels(guild_id)
-        return [ChannelInfo(channel["id"], channel["name"], channel["kind"], channel.get("parent_id"), bool(channel.get("is_temp_voice_generator", False))) for channel in listed]
+        return [
+            ChannelInfo(channel["id"], channel["name"], channel["kind"], channel.get("parent_id"), bool(channel.get("is_temp_voice_generator", False)), bool(channel.get("nsfw", False)))
+            for channel in listed
+        ]
 
     async def overwrites(self, channel_id: str) -> list[Overwrite]:
         listed = await self._bot.permission_overwrites(channel_id)

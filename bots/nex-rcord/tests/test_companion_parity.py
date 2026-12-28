@@ -22,7 +22,7 @@ from nex_rcord.core.companion import ZONE_FAVOURITES, available_zones, busiest_h
 from nex_rcord.core.companion_store import CompanionStore
 from nex_rcord.core.errors import InvalidArgument
 from nex_rcord.core.events import VoiceChange
-from nex_rcord.core.guilds import VoiceMember
+from nex_rcord.core.guilds import ChannelInfo, VoiceMember
 
 from .slash import CHANNEL, Panels
 from .support import CHIEF, GUILD, MEMBER, OTHER, OWNER
@@ -425,6 +425,12 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.world.clock.advance(5)
         staff = await self.panels.slash(CHIEF, "stats serveur")
         self.assertIn(f"<#{secret}>", staff.text)
+        self.world.guilds.channel_list.append(ChannelInfo(secret, "salon-adulte", "text", None, nsfw=True))
+        self.world.clock.advance(5)
+        adult = await self.panels.slash(CHIEF, "stats serveur")
+        self.assertNotIn(f"<#{secret}>", adult.text)
+        self.assertNotIn(f"<@{CHIEF}>", adult.text)
+        self.assertIn(f"<#{CHANNEL}>", adult.text)
 
     async def test_timer_buttons_update_the_card_for_its_owner_only(self) -> None:
         started = await self.panels.slash(MEMBER, "timer lancer", duree="10m", nom="Four")

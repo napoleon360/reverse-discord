@@ -192,6 +192,19 @@ class Screening(unittest.IsolatedAsyncioTestCase):
         self.assertIn("quel connard", logged)
         self.assertNotIn("Masqué", logged)
 
+    async def test_the_text_of_an_adult_message_reaches_the_log_only_when_the_log_is_adult_too(self) -> None:
+        self.enable("words", entries=("connard",))
+        guilds = self.world.guilds
+        for adult, shown in (((GENERAL,), False), ((GENERAL, LOGS), True), ((LOGS,), True)):
+            guilds.adults_only(*adult)
+            self.world.sender.posts.clear()
+            self.world.clock.advance(60)
+            self.assertEqual(await self.say(MEMBER, "une scène crue, connard"), "blocked")
+            logged = self.log_text()
+            self.assertEqual("scène crue" in logged, shown, adult)
+            self.assertEqual("connard" in logged, shown, adult)
+            self.assertEqual("Masqué : message d’un salon 18+" in logged, not shown, adult)
+
     async def test_an_edited_spoiler_message_is_logged_without_its_text(self) -> None:
         self.enable("words", entries=("connard",))
         self.assertEqual(await self.say(MEMBER, "bonjour"), "allowed")
@@ -416,6 +429,13 @@ class SpoilerReports(unittest.IsolatedAsyncioTestCase):
         logged = await self.report({"id": "42002", "channel_id": GENERAL, "guild_id": GUILD, "author_id": MEMBER, "content": "bonjour à tous"})
         self.assertIn("bonjour à tous", logged)
         self.assertNotIn("Masqué", logged)
+
+    async def test_a_report_of_an_adult_message_keeps_its_text_out_of_the_logs(self) -> None:
+        self.world.guilds.adults_only(GENERAL)
+        logged = await self.report({"id": "42003", "channel_id": GENERAL, "guild_id": GUILD, "author_id": MEMBER, "content": "une scène crue"})
+        self.assertIn("Masqué : message d’un salon 18+, à lire dans son salon", logged)
+        self.assertIn("42003", logged)
+        self.assertNotIn("scène crue", logged)
 
 
 class SpoilerTranslation(unittest.IsolatedAsyncioTestCase):
