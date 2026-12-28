@@ -330,11 +330,41 @@ async fn next_frame(socket: &mut Socket) -> Value {
 
 async fn next_dispatch(socket: &mut Socket, event: &str) -> Value {
     loop {
-        let frame = next_frame(socket).await;
-        if frame["op"] == OP_DISPATCH && frame["t"] == event {
+        let frame = any_dispatch(socket).await;
+        if frame["t"] == event {
             return frame;
         }
     }
+}
+
+async fn any_dispatch(socket: &mut Socket) -> Value {
+    loop {
+        let frame = next_frame(socket).await;
+        if frame["op"] == OP_DISPATCH {
+            return frame;
+        }
+    }
+}
+
+fn posted_in(frames: &[Value]) -> Vec<Snowflake> {
+    frames
+        .iter()
+        .filter(|frame| frame["t"] == "MESSAGE_CREATE")
+        .filter_map(|frame| frame["d"]["id"].snowflake())
+        .collect()
+}
+
+fn resumptions_in(frames: &[Value]) -> usize {
+    frames
+        .iter()
+        .filter(|frame| frame["t"] == "RESUMED")
+        .count()
+}
+
+fn assert_unbroken(frames: &[Value], after: u64) {
+    let numbers: Vec<Option<u64>> = frames.iter().map(|frame| frame["s"].as_u64()).collect();
+    let expected: Vec<Option<u64>> = (after + 1..).take(frames.len()).map(Some).collect();
+    assert_eq!(numbers, expected);
 }
 
 async fn dispatches_until(socket: &mut Socket, event: &str) -> Vec<Value> {
@@ -1554,23 +1584,40 @@ async fn resume_replays_missed_events_and_a_refused_resume_falls_back_to_identif
         json!({ "token": bob.token, "session_id": session_id, "seq": last_seq }),
     )
     .await;
-    let replayed = dispatches_until(&mut resumed, "RESUMED").await;
-    let missed: Vec<Snowflake> = replayed
-        .iter()
-        .filter(|frame| frame["t"] == "MESSAGE_CREATE")
-        .filter_map(|frame| frame["d"]["id"].snowflake())
-        .collect();
-    assert_eq!(missed, [first, second]);
-    let sequences: Vec<u64> = replayed
-        .iter()
-        .filter_map(|frame| frame["s"].as_u64())
-        .collect();
-    assert_eq!(sequences.len(), replayed.len());
-    assert_eq!(sequences.first(), Some(&(last_seq + 1)));
-    assert!(sequences.windows(2).all(|pair| pair[1] == pair[0] + 1));
+    let mut received = dispatches_until(&mut resumed, "RESUMED").await;
     let third = server.send_message(&alice, text_id, "en direct").await;
-    let live = next_dispatch(&mut resumed, "MESSAGE_CREATE").await;
-    assert_eq!(live["d"]["id"].snowflake(), Some(third));
+    loop {
+        let frame = any_dispatch(&mut resumed).await;
+        let live = frame["d"]["id"].snowflake() == Some(third);
+        received.push(frame);
+        if live {
+            break;
+        }
+    }
+    assert_eq!(posted_in(&received), [first, second, third]);
+    assert_eq!(resumptions_in(&received), 1);
+    assert_unbroken(&received, last_seq);
+
+    drop(resumed);
+    let known = received.len();
+    let (mut again, _) = open_gateway(&server).await;
+    send_op(
+        &mut again,
+        OP_RESUME,
+        json!({ "token": bob.token, "session_id": session_id, "seq": last_seq }),
+    )
+    .await;
+    let mut replayed = Vec::new();
+    while resumptions_in(&replayed) < 2 {
+        replayed.push(any_dispatch(&mut again).await);
+    }
+    assert_eq!(
+        replayed[..known],
+        received[..],
+        "a second resume from the same number replays the same frames, in the same order"
+    );
+    assert_eq!(posted_in(&replayed), [first, second, third]);
+    assert_unbroken(&replayed, last_seq);
 
     let (mut refused, _) = open_gateway(&server).await;
     send_op(

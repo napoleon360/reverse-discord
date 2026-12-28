@@ -1,6 +1,5 @@
 use super::{begin_immediate, id_list};
-use rcord_proto::canonical::canonical_username;
-use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, Snowflake, UserId};
+use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, UserId};
 use sqlx::{SqliteConnection, SqlitePool};
 use std::collections::HashMap;
 
@@ -417,25 +416,28 @@ pub async fn names(
         .collect())
 }
 
-pub async fn accounts_named(
+pub async fn shown_accounts(
     pool: &SqlitePool,
+    guild_id: GuildId,
     usernames: &[String],
 ) -> sqlx::Result<HashMap<String, UserId>> {
     if usernames.is_empty() {
         return Ok(HashMap::new());
     }
     let rows = sqlx::query_as::<_, (String, i64)>(
-        "SELECT username_canonical, id FROM users
-         WHERE username_canonical IN (SELECT value FROM json_each(?1))
-         UNION ALL
-         SELECT username, id FROM users WHERE username_canonical IS NULL",
+        "SELECT u.username_canonical, u.id
+         FROM guild_public_names p
+         JOIN public_web_names n ON n.guild_id = p.guild_id AND n.user_id = p.user_id
+         JOIN users u ON u.id = p.user_id
+         WHERE p.guild_id = ? AND u.username_canonical IN (SELECT value FROM json_each(?))",
     )
+    .bind(guild_id.as_u64() as i64)
     .bind(serde_json::json!(usernames).to_string())
     .fetch_all(pool)
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(name, id)| (canonical_username(&name), UserId::from_u64(id as u64)))
+        .map(|(name, id)| (name, UserId::from_u64(id as u64)))
         .collect())
 }
 
@@ -453,21 +455,6 @@ pub async fn room_names(
     Ok(rows
         .into_iter()
         .map(|(id, name)| (ChannelId::from_u64(id as u64), name))
-        .collect())
-}
-
-pub async fn emoji_names(
-    pool: &SqlitePool,
-    guild_id: GuildId,
-) -> sqlx::Result<HashMap<Snowflake, String>> {
-    let rows =
-        sqlx::query_as::<_, (i64, String)>("SELECT id, name FROM custom_emojis WHERE guild_id = ?")
-            .bind(guild_id.as_u64() as i64)
-            .fetch_all(pool)
-            .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(id, name)| (Snowflake::from_u64(id as u64), name))
         .collect())
 }
 

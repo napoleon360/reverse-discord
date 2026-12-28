@@ -4,7 +4,7 @@ import type { Attachment, DmMessage, Id, Message, ReactionUsers, StickerItem, Up
 import { QUICK_DEFAULTS, rankQuick } from "./chatV2";
 import type { ChatPlace } from "./chatOverlay";
 import { planForward } from "./notesForward";
-import { app, selectDm, startUpload } from "./store";
+import { app, markedPublic, selectDm, startUpload } from "./store";
 import { receiveReadState } from "./sharedActions";
 import { pushToast } from "./toasts";
 
@@ -244,7 +244,12 @@ export async function loadStickers(force = false): Promise<Sticker[]> {
 
 export async function sendSticker(place: ChatPlace, stickerId: Id): Promise<string | null> {
   try {
-    await api.request<unknown>("POST", `${placePath(place)}/messages`, { content: "", sticker_ids: [stickerId] });
+    const told = "channelId" in place && markedPublic(get(app), place.channelId);
+    await api.request<unknown>("POST", `${placePath(place)}/messages`, {
+      content: "",
+      sticker_ids: [stickerId],
+      ...(told ? { public_web: true } : {}),
+    });
     return null;
   } catch (error) {
     return failure(error, "L'autocollant n'a pas pu être envoyé.");

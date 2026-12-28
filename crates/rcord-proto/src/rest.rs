@@ -413,6 +413,8 @@ pub struct CreateMessageRequest {
     pub interaction: Option<crate::interaction::MessageInteraction>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub mention_replied_user: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub public_web: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sticker_ids: Vec<crate::chat::StickerId>,
     #[serde(skip)]

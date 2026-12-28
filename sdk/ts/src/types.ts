@@ -654,6 +654,7 @@ export interface CreateMessage {
   silent?: boolean;
   ttl_secs?: number;
   mention_replied_user?: boolean;
+  public_web?: boolean;
   attachments?: AttachmentRef[];
 }
 

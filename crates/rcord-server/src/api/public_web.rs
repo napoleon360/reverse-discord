@@ -375,7 +375,7 @@ async fn lexicon<'a>(
             .map(String::as_str)
             .chain([room.topic.as_str()]),
     ));
-    let accounts = public_web::accounts_named(pool, &handles).await?;
+    let accounts = public_web::shown_accounts(pool, room.guild_id, &handles).await?;
     let mut people: HashSet<UserId> = messages.iter().map(|message| message.author_id).collect();
     people.extend(accounts.values().copied());
     for content in contents {

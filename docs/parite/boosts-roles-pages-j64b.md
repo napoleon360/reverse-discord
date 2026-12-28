@@ -40,6 +40,7 @@ Sources : [Server Boosting FAQ](https://support.discord.com/hc/en-us/articles/36
 | Réservées aux serveurs de Découvrir (1 000 membres, 8 semaines) | Tout serveur, si l'instance l'a permis | adapté : petites instances |
 | Salons publics inclus par défaut | Rien par défaut : l'instance, le serveur, puis chaque salon | adapté : vie privée |
 | Le membre choisit si ses messages paraissent (éteint par défaut dans l'Union européenne, entre autres) | Le membre voit la marque « Public sur le web » avant d'écrire ; ses messages paraissent sous « Membre » | adapté |
+| Messages d'une personne qui a quitté le serveur : non vérifié | Ils quittent la page à son départ et y reviennent si elle revient | adapté : vie privée |
 | Ni pseudo ni avatar | « Membre » par défaut ; chacun peut montrer son nom, serveur par serveur ; jamais d'avatar | adapté |
 | Messages d'avant le lancement exclus | Messages d'avant l'ouverture du salon exclus ; fermer puis rouvrir repart de zéro | identique |
 | Un moteur de recherche peut garder une copie un temps | Dit avant l'ouverture d'un salon | identique |

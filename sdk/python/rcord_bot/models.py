@@ -602,6 +602,7 @@ class CreateMessage(TypedDict, total=False):
     silent: bool
     ttl_secs: int
     mention_replied_user: bool
+    public_web: bool
     attachments: list[AttachmentRef]
 
 

@@ -445,7 +445,7 @@ export type Message = {
   spoiler?: boolean;
 };
 
-export type SendOptions = { silent?: boolean; ttlSecs?: number | null; ping?: boolean };
+export type SendOptions = { silent?: boolean; ttlSecs?: number | null; ping?: boolean; publicWeb?: boolean };
 
 export type ReminderPreview = { author_id: Id; excerpt: string };
 
@@ -472,6 +472,9 @@ function sendFlags(options: SendOptions): Record<string, unknown> {
   }
   if (options.ping === true) {
     flags.mention_replied_user = true;
+  }
+  if (options.publicWeb === true) {
+    flags.public_web = true;
   }
   return flags;
 }
@@ -1650,12 +1653,12 @@ export function listDmMessages(
   return arriving(request<DmMessage[]>("GET", `/dms/${idSegment(dmId)}/messages?${query}`));
 }
 
-export function sendPoll(target: PollTarget, poll: PollDraft): Promise<Message | DmMessage> {
+export function sendPoll(target: PollTarget, poll: PollDraft, options: SendOptions = {}): Promise<Message | DmMessage> {
   const path =
     target.kind === "channel"
       ? `/channels/${idSegment(target.channelId)}/messages`
       : `/dms/${idSegment(target.dmId)}/messages`;
-  return request<Message | DmMessage>("POST", path, { content: "", poll });
+  return request<Message | DmMessage>("POST", path, { content: "", poll, ...sendFlags(options) });
 }
 
 export function sendDmMessage(

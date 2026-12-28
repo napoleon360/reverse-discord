@@ -15,6 +15,7 @@ const STICKER: &str = "Autocollant";
 const INNER_ADDRESS: &str = "lien interne";
 const EXCERPT_CHARS: usize = 120;
 const PICTURE_MAX_EDGE: i64 = 480;
+const CROWDS: [&str; 2] = ["everyone", "here"];
 const PRIVATE_PATHS: [&str; 4] = ["/api/v1/", "/channels/", "/invite/", "rcord://"];
 const PUBLIC_PATH: &str = "/public/";
 const MONTHS: [&str; 12] = [
@@ -200,7 +201,7 @@ impl Lexicon {
     }
 
     pub fn inner_address(&self, word: &str) -> bool {
-        let lowered = word.to_lowercase();
+        let lowered = word.to_lowercase().replace('\\', "/");
         if PRIVATE_PATHS.iter().any(|path| lowered.contains(path)) {
             return true;
         }
@@ -213,8 +214,11 @@ impl Lexicon {
                         .chars()
                         .next()
                         .is_some_and(|c| c.is_alphanumeric() || c == '-');
-                let path = after.find('/').map_or("", |slash| &after[slash..]);
-                bounded && path.len() > 1 && (!path.starts_with(PUBLIC_PATH) || path.contains(".."))
+                let path = after
+                    .find(['/', '?', '#'])
+                    .map_or("", |start| &after[start..]);
+                let climbs = path.contains("..") || path.contains("%2e");
+                bounded && path.len() > 1 && (climbs || !path.starts_with(PUBLIC_PATH))
             })
         })
     }
@@ -266,8 +270,8 @@ impl Lexicon {
             }
             if let Some(after) = rest.strip_prefix('@') {
                 if !joined_before(&word[..index]) {
-                    if let Some((user, length)) = self.account_at(after) {
-                        let _ = write!(out, "@{}", self.name(user));
+                    if let Some((name, length)) = self.addressed(after) {
+                        let _ = write!(out, "@{name}");
                         index += 1 + length;
                         continue;
                     }
@@ -279,15 +283,17 @@ impl Lexicon {
         }
     }
 
-    fn account_at(&self, after: &str) -> Option<(u64, usize)> {
-        let mut candidate = Some(handle_at(after)).filter(|name| !name.is_empty());
+    fn addressed(&self, after: &str) -> Option<(&str, usize)> {
+        let handle = handle_at(after);
+        let mut candidate = Some(handle).filter(|name| !name.is_empty());
         while let Some(name) = candidate {
             if let Some(user) = self.accounts.get(&canonical_username(name)) {
-                return Some((*user, name.len()));
+                return Some((self.name(*user), name.len()));
             }
             candidate = shorter(name);
         }
-        None
+        let kept = handle.trim_end_matches(['.', '-']);
+        (!kept.is_empty() && !CROWDS.contains(&kept)).then_some((MEMBER, kept.len()))
     }
 }
 
@@ -582,11 +588,7 @@ mod tests {
         Lexicon {
             names: HashMap::from([(7, "Zoé <b>".to_string())]),
             rooms: HashMap::from([(30, "accueil".to_string())]),
-            accounts: HashMap::from([
-                ("alice".to_string(), 1),
-                ("zoe".to_string(), 7),
-                ("j.r".to_string(), 2),
-            ]),
+            accounts: HashMap::from([("zoe".to_string(), 7), ("j.r-".to_string(), 7)]),
             hosts: vec!["chat.example.org".to_string()],
         }
     }
@@ -667,13 +669,26 @@ mod tests {
             ),
             ("`@alice`", "<p><code>@Membre</code></p>"),
             ("@j.r.", "<p>@Membre.</p>"),
-            ("@inconnu a@alice", "<p>@inconnu a@alice</p>"),
+            ("@j.r-!", "<p>@Zoé &lt;b&gt;!</p>"),
+            ("@inconnu a@alice @... @", "<p>@Membre a@alice @... @</p>"),
+            ("@everyone @here.", "<p>@everyone @here.</p>"),
             (
                 "<:content:99> `<a:dance:99>`",
                 "<p>:content: <code>:dance:</code></p>",
             ),
         ] {
             assert_eq!(body(content, &words), expected, "{content}");
+        }
+    }
+
+    #[test]
+    fn a_name_typed_by_hand_never_tells_whether_an_account_has_it() {
+        let words = words();
+        for end in ["", ".", "-", "!", ", oui", ".-", " @"] {
+            let known = body(&format!("salut @alice{end}"), &words);
+            let unknown = body(&format!("salut @personne{end}"), &words);
+            assert_eq!(known, unknown, "{end}");
+            assert!(known.contains("@Membre"), "{known}");
         }
     }
 
@@ -699,6 +714,10 @@ mod tests {
             "/api/v1/attachments/9?sig=abc",
             "xhttps://chat.example.org/quelque/part",
             "rcord://invite/secret",
+            "https://chat.example.org\\api\\v1\\attachments\\9?sig=abc",
+            "https://chat.example.org./%69nvite/secret",
+            "https://chat.example.org?code=secret",
+            "https://chat.example.org/public/%2E%2e/%69nvite/secret",
         ] {
             let shown = body(private, &words);
             assert!(shown.contains(INNER_ADDRESS), "{private} {shown}");

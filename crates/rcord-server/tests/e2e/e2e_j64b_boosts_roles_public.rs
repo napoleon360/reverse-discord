@@ -361,6 +361,12 @@ impl TestServer {
     }
 
     async fn sent(&self, author: &Account, channel: Snowflake, body: Value) -> Snowflake {
+        let mut body = body;
+        body["public_web"] = json!(true);
+        self.sent_as_is(author, channel, body).await
+    }
+
+    async fn sent_as_is(&self, author: &Account, channel: Snowflake, body: Value) -> Snowflake {
         id_of(
             &self
                 .post(&format!("/channels/{channel}/messages"), author, body)
@@ -907,6 +913,136 @@ async fn someone_outside_the_server_is_never_named() {
     let id = carol.id.to_string();
     open.never(&["carol", "Carol", id.as_str()]).await;
     assert_eq!(open.shown().await.matches("@Membre").count(), 5);
+    for name in ["@carol", "@personne-de-ce-nom"] {
+        open.server
+            .say(
+                &open.owner,
+                open.room,
+                &format!("question pour {name}, merci"),
+            )
+            .await;
+    }
+    let shown = open.shown().await;
+    assert_eq!(
+        shown.matches("question pour @Membre, merci").count(),
+        2,
+        "a typed name reads the same whether an account has it or not: {shown}"
+    );
+    open.end().await;
+}
+
+#[tokio::test]
+async fn a_message_is_public_only_when_its_author_was_told() {
+    let open = Open::new("averti").await;
+    let server = &open.server;
+    let messages = format!("/channels/{}/messages", open.room);
+    let silent = server
+        .sent_as_is(
+            &open.bob,
+            open.room,
+            json!({ "content": "phrase sans marque" }),
+        )
+        .await;
+    server
+        .sent_as_is(
+            &open.bob,
+            open.room,
+            json!({ "content": "phrase démentie", "public_web": false }),
+        )
+        .await;
+    server
+        .sent_as_is(
+            &open.bob,
+            open.room,
+            json!({ "content": "", "poll": { "question": "sondage muet", "answers": ["oui", "non"] } }),
+        )
+        .await;
+    server
+        .sent_as_is(
+            &open.bob,
+            open.room,
+            json!({ "content": "réponse avertie", "reply_to": silent, "public_web": true }),
+        )
+        .await;
+    server
+        .patch(
+            &format!("{messages}/{silent}"),
+            &open.bob,
+            json!({ "content": "phrase sans marque, corrigée", "public_web": true }),
+        )
+        .await;
+    let shown = open.shown().await;
+    assert!(shown.contains("réponse avertie"), "{shown}");
+    for hidden in ["sans marque", "démentie", "Sondage", "En réponse à"] {
+        assert!(!shown.contains(hidden), "{hidden} in {shown}");
+    }
+    let inside = server.get(&messages, &open.owner).await.to_string();
+    assert!(inside.contains("sans marque, corrigée") && inside.contains("démentie"));
+
+    server
+        .switch(&open.owner, open.guild, open.room, false)
+        .await;
+    server
+        .sent(
+            &open.bob,
+            open.room,
+            json!({ "content": "écrit salon fermé" }),
+        )
+        .await;
+    server
+        .switch(&open.owner, open.guild, open.room, true)
+        .await;
+    open.never(&["salon fermé", "réponse avertie"]).await;
+    open.end().await;
+}
+
+#[tokio::test]
+async fn someone_who_leaves_or_is_removed_takes_their_messages_off_the_page() {
+    let open = Open::new("depart").await;
+    let server = &open.server;
+    let carol = server.register("carol").await;
+    server.enter(&open.owner, open.guild, &carol).await;
+    let left = server.say(&carol, open.room, "parole de carol").await;
+    server
+        .sent(
+            &open.owner,
+            open.room,
+            json!({ "content": "bien reçu", "reply_to": left }),
+        )
+        .await;
+    server.say(&open.bob, open.room, "parole de bob").await;
+    let name = format!("/guilds/{}/public-web/name", open.guild);
+    server.put(&name, &carol, json!({ "shown": true })).await;
+    let shown = open.shown().await;
+    assert!(shown.contains("qui\">carol<") && shown.contains("En réponse à carol"));
+
+    server
+        .ok(
+            Method::DELETE,
+            &format!("/guilds/{}/members/me", open.guild),
+            &carol,
+            None,
+        )
+        .await;
+    server
+        .ok(
+            Method::DELETE,
+            &format!("/guilds/{}/members/{}", open.guild, open.bob.id),
+            &open.owner,
+            None,
+        )
+        .await;
+    let shown = open.shown().await;
+    assert!(shown.contains("bien reçu"), "{shown}");
+    for gone in ["parole de", "carol", "En réponse à"] {
+        assert!(!shown.contains(gone), "{gone} in {shown}");
+    }
+
+    server.enter(&open.owner, open.guild, &carol).await;
+    let shown = open.shown().await;
+    assert!(shown.contains("parole de carol"), "{shown}");
+    assert!(shown.contains("En réponse à Membre"), "{shown}");
+    assert!(!shown.contains("qui\">carol<") && !shown.contains("parole de bob"));
     open.end().await;
 }
 
@@ -1055,7 +1191,7 @@ async fn a_message_held_by_moderation_is_never_shown_nor_its_alert() {
             Method::POST,
             &messages,
             &open.bob,
-            Some(json!({ "content": "un tournesol caché" })),
+            Some(json!({ "content": "un tournesol caché", "public_web": true })),
         )
         .await;
     assert!(status.is_client_error(), "{status}: {answer}");
@@ -1314,7 +1450,21 @@ async fn pictures_lose_their_place_and_their_name_and_leave_with_the_message() {
         )
         .await;
     server.nowhere(&format!("/public/i/{jpeg}")).await;
-    let (png, _, _) = published[1];
+    let (png, message, _) = published[1];
+    let sensitive = format!("/channels/{}/messages/{message}/sensitive", open.room);
+    server
+        .put(&sensitive, &open.owner, json!({ "sensitive": true }))
+        .await;
+    server.nowhere(&format!("/public/i/{png}")).await;
+    let page = open.shown().await;
+    assert!(page.contains("Image masquée") && !page.contains("<img "));
+    server
+        .put(&sensitive, &open.owner, json!({ "sensitive": false }))
+        .await;
+    assert_eq!(
+        server.bytes(&format!("/public/i/{png}")).await.0,
+        StatusCode::OK
+    );
     server
         .switch(&open.owner, open.guild, open.room, false)
         .await;

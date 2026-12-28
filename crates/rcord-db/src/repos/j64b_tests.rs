@@ -309,6 +309,10 @@ async fn messages_that_must_stay_inside_never_reach_the_page() {
             "INSERT INTO guild_bans (guild_id, user_id) VALUES (10, 2)",
         ),
         (
+            "departed author",
+            "DELETE FROM guild_members WHERE guild_id = 10 AND user_id = 2",
+        ),
+        (
             "moderation alert",
             "INSERT INTO automod_alerts (message_id, rule_id, rule_name, trigger_type, channel_id)
              VALUES (101, 1, 'Mot retenu', 'keyword', 20)",
@@ -327,6 +331,80 @@ async fn messages_that_must_stay_inside_never_reach_the_page() {
         let quoted = public_web::shown_among(pool, ROOM, &[MessageId::from_u64(101)]).await;
         assert!(quoted.expect("quoted").is_empty(), "{reason}");
     }
+}
+
+#[tokio::test]
+async fn a_page_shows_a_room_only_when_a_member_without_a_role_would_see_it() {
+    const WAYS: [Option<(i64, i64)>; 3] = [None, Some((1, 0)), Some((0, 1))];
+    let db = seeded().await;
+    let pool = &db.pool;
+    let mut seen = 0;
+    for everyone in [0, 1, 2, 3, 2048] {
+        for shared in WAYS {
+            for own in WAYS {
+                run(
+                    pool,
+                    &format!("DELETE FROM channel_overwrites; UPDATE roles SET permissions = {everyone} WHERE id = 10"),
+                )
+                .await;
+                for (channel, way) in [(19, shared), (20, own)] {
+                    if let Some((allow, deny)) = way {
+                        run(
+                            pool,
+                            &format!("INSERT INTO channel_overwrites (channel_id, target_id, target_kind, allow_bits, deny_bits) VALUES ({channel}, 10, 'role', {allow}, {deny})"),
+                        )
+                        .await;
+                    }
+                }
+                let granted = roles::channel_permissions(pool, GUILD, ROOM, CAROL)
+                    .await
+                    .expect("rights")
+                    .expect("member");
+                let visible = granted.grants(rcord_proto::Permissions::VIEW_CHANNEL);
+                let listed = public_web::eligible_ids(pool, GUILD)
+                    .await
+                    .expect("eligible")
+                    .contains(&ROOM);
+                assert_eq!(listed, visible, "{everyone} {shared:?} {own:?}");
+                seen += usize::from(visible);
+            }
+        }
+    }
+    assert!((9..45).contains(&seen), "{seen}");
+}
+
+#[tokio::test]
+async fn migration_0079_takes_back_what_a_newcomer_would_not_see() {
+    let directory = scratch("migration-0079");
+    let pool = opened(&directory.join("ancienne.db")).await;
+    up_to(78).run(&pool).await.expect("0078");
+    run(
+        &pool,
+        "INSERT INTO users (id, username, username_canonical, password_hash) VALUES (1, 'alice', 'alice', 'h'), (2, 'bob', 'bob', 'h');
+         INSERT INTO guilds (id, name, owner_id) VALUES (10, 'Atelier', 1), (11, 'Autre', 1);
+         INSERT INTO guild_members (guild_id, user_id) VALUES (10, 1);
+         INSERT INTO roles (id, guild_id, name, permissions) VALUES (10, 10, '@everyone', 1), (11, 11, '@everyone', 0);
+         INSERT INTO channels (id, guild_id, name, kind) VALUES (20, 10, 'general', 'text'), (30, 11, 'ferme', 'text');
+         INSERT INTO channel_overwrites (channel_id, target_id, target_kind, allow_bits, deny_bits) VALUES (30, 11, 'role', 1, 0);
+         INSERT INTO public_web_guilds (guild_id, enabled, updated_at) VALUES (10, 1, 1), (11, 1, 1);
+         INSERT INTO public_web_channels (channel_id, guild_id, opened_id, public_since) VALUES (20, 10, 100, 5), (30, 11, 100, 5);
+         INSERT INTO messages (id, channel_id, author_id, content, public_web) VALUES (101, 20, 1, 'reste', 1), (102, 20, 2, 'parti', 1);",
+    )
+    .await;
+    assert_eq!(shown(&pool).await, [101, 102]);
+    up_to(79).run(&pool).await.expect("0079");
+    assert_eq!(shown(&pool).await, [101]);
+    assert!(is_open(&pool).await);
+    assert_eq!(
+        public_web::take_closed(&pool, OTHER).await.expect("closed"),
+        [ChannelId::from_u64(30)]
+    );
+    run(
+        &pool,
+        "INSERT INTO guild_members (guild_id, user_id) VALUES (10, 2)",
+    )
+    .await;
+    assert_eq!(shown(&pool).await, [101, 102]);
 }
 
 #[tokio::test]

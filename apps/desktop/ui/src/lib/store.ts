@@ -6615,6 +6615,7 @@ export function queueMessage(
     silent: options.silent === true,
     ttlSecs: options.ttlSecs ?? null,
     ping: options.ping === true,
+    publicWeb: options.publicWeb === true,
     anchor,
     uncertain,
     status: "waiting",
@@ -6653,6 +6654,7 @@ async function deliverOutboxItem(item: OutboxItem, claimed: Set<Id>): Promise<"d
         silent: item.silent,
         ttlSecs: item.ttlSecs,
         ping: item.ping === true,
+        publicWeb: item.publicWeb === true,
       });
       holdSlowmode(channelId, slowmodeOf(get(app), channelId));
       claimed.add(sent.id);
@@ -6779,6 +6781,10 @@ export function cancelOutboxItem(key: string): void {
   }
 }
 
+export function markedPublic(state: AppState, channelId: Id | null): boolean {
+  return state.channels.some((channel) => channel.id === channelId && channel.public_web === true);
+}
+
 export async function postMessage(
   content: string,
   attachmentIds: Id[] = [],
@@ -6791,6 +6797,7 @@ export async function postMessage(
   const sending: api.SendOptions = {
     silent: options.silent === true || flagged.silent,
     ttlSecs: options.ttlSecs ?? null,
+    publicWeb: markedPublic(state, channelId),
   };
   const body = tokenizeMentions(text, mentionDirectory(state));
   if (channelId === null || (body === "" && attachmentIds.length === 0)) {
@@ -6953,7 +6960,8 @@ export async function revealDmMessage(dmId: Id, messageId: Id): Promise<void> {
 }
 
 export async function postPoll(target: PollTarget, draft: PollDraft): Promise<boolean> {
-  const sent = await run(() => api.sendPoll(target, draft));
+  const publicWeb = target.kind === "channel" && markedPublic(get(app), target.channelId);
+  const sent = await run(() => api.sendPoll(target, draft, { publicWeb }));
   if (sent === undefined) {
     return false;
   }

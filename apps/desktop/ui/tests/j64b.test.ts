@@ -114,10 +114,63 @@ test("a public channel says so in its header and next to the message field, and 
   assert.equal(compact, "Public sur le web");
   const note = words(await renderComponent("PublicMark", { channel }));
   assert.match(note, /Public sur le web : tout le monde peut lire ce que vous écrivez ici\. Choisir mon nom/);
-  for (const file of ["App.svelte", "components/ChannelHeader.svelte"]) {
-    assert.match(source(file), /\{#if channel\?\.public_web\}\s*\{#await import\("[./a-z]*PublicMark\.svelte"\)/, file);
-  }
+  assert.match(source("App.svelte"), /\{#if channel\?\.public_web\}\s*\{#await import\("[./a-z]*PublicMark\.svelte"\)\}\s*\{@render publicNote\(\)\}\s*\{:then /);
+  assert.match(source("App.svelte"), /\{#snippet publicNote\(\)\}\s*<p [^>]*>Public sur le web : tout le monde peut lire ce que vous écrivez ici\.<\/p>/);
+  assert.match(source("components/ChannelHeader.svelte"), /\{#if channel\?\.public_web\}\s*\{#await import\("[./a-z]*PublicMark\.svelte"\)\}\s*<span>Public sur le web<\/span>\s*\{:then /);
+  assert.match(await renderComponent("PublicMark", { channel, compact: true }), /<button[^>]*aria-label="Public sur le web : en savoir plus"/);
   assert.ok(source("lib/store.ts").includes("public_web: payload.public_web === true"));
+});
+
+const ROOM = { id: "20", guild_id: "5", name: "annonces", kind: "text", parent_id: null, position: 0 };
+const ME = { id: "1", username: "alice", display_name: null, avatar_url: null };
+
+async function room(open: boolean, online: boolean): Promise<typeof import("../src/lib/store.ts")> {
+  const store = await sharedModule<typeof import("../src/lib/store.ts")>("lib/store");
+  store.app.update((state) => ({
+    ...state,
+    user: ME,
+    channels: [{ ...ROOM, public_web: open }],
+    activeGuildId: "5",
+    activeChannelId: "20",
+    gatewayStatus: online ? "online" : "offline",
+  }) as never);
+  reply = { status: 200, body: { id: "900", channel_id: "20", author_id: "1", content: "bonjour", created_at: 5 } };
+  calls.length = 0;
+  return store;
+}
+
+const posted = (): unknown[] => calls.filter((call) => call.method === "POST").map((call) => (call.body as { public_web?: unknown }).public_web);
+
+test("a message says it may be public only when its author saw the mark while writing", async () => {
+  const store = await room(true, true);
+  assert.equal(await store.postMessage("bonjour"), true);
+  assert.equal(await store.postPoll({ kind: "channel", channelId: "20" }, { question: "Ici ?", answers: ["oui", "non"] } as never), true);
+  const kit = await sharedModule<typeof import("../src/lib/chatActions.ts")>("lib/chatActions");
+  assert.equal(await kit.sendSticker({ channelId: "20" }, "7"), null);
+  assert.deepEqual(posted(), [true, true, true]);
+  await room(false, true);
+  assert.equal(await store.postMessage("bonjour"), true);
+  assert.equal(await store.postPoll({ kind: "channel", channelId: "20" }, { question: "Ici ?", answers: ["oui", "non"] } as never), true);
+  assert.equal(await kit.sendSticker({ channelId: "20" }, "7"), null);
+  assert.deepEqual(posted(), [undefined, undefined, undefined]);
+});
+
+test("a message written offline keeps what its author saw, whatever the channel became since", async () => {
+  for (const [seen, now] of [[false, true], [true, false]]) {
+    const store = await room(seen === true, false);
+    assert.equal(await store.postMessage("écrit hors ligne"), true);
+    assert.deepEqual(calls, []);
+    await room(now === true, true);
+    await store.flushOutbox();
+    assert.deepEqual(posted(), [seen ? true : undefined]);
+  }
+});
+
+test("the queue of the browser never invents the mark for a message that has none", async () => {
+  const { loadOutbox, saveOutbox } = await sharedModule<typeof import("../src/lib/outbox.ts")>("lib/outbox");
+  const item = { key: "a", target: { kind: "channel", id: "20", guildId: "5" }, body: "x", text: "x", replyId: null, attachmentIds: [], silent: false, ttlSecs: null, anchor: null, uncertain: false, status: "waiting", error: null, createdAt: 5 } as const;
+  saveOutbox("rcord.outbox:essai:1", [item, { ...item, key: "b", publicWeb: true }, { ...item, key: "c", publicWeb: "true" }] as never);
+  assert.deepEqual(loadOutbox("rcord.outbox:essai:1").map((entry) => entry.publicWeb), [false, true, false]);
 });
 
 test("the audit log names both new actions and their changes", async () => {

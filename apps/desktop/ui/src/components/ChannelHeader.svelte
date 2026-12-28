@@ -108,7 +108,9 @@
     </button>
   {/if}
   {#if channel?.public_web}
-    {#await import("./PublicMark.svelte") then loaded}
+    {#await import("./PublicMark.svelte")}
+      <span>Public sur le web</span>
+    {:then loaded}
       <loaded.default {channel} compact />
     {:catch}
       <span>Public sur le web</span>

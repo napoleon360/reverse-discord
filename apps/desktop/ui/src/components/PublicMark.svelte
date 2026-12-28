@@ -23,6 +23,7 @@
     type="button"
     class="mark"
     title="Public sur le web : en savoir plus"
+    aria-label="Public sur le web : en savoir plus"
     aria-haspopup="dialog"
     data-testid="public-mark"
     onclick={() => (open = true)}

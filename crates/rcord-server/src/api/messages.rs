@@ -349,8 +349,8 @@ pub async fn create(
         Ok(incoming) => incoming,
         Err(refusal) => return Ok(refusal),
     };
-    let public = access.channel.public_web && !user.is_bot();
     let mut body = incoming.body;
+    let public = body.public_web && access.channel.public_web && !user.is_bot();
     let committed =
         super::bot_files::commit(&state, user.id, incoming.files, &body.attachments).await?;
     if !committed.kept.is_empty() {

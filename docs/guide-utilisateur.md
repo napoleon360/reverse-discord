@@ -129,6 +129,9 @@ Un salon marqué « Public sur le web », dans son en-tête et au-dessus du cham
 
 - Vous y paraissez sous le nom « Membre », sans avatar. « Choisir mon nom » permet de montrer votre nom sur les pages de ce serveur, et de revenir en arrière quand vous voulez. Le compte d’un enfant ou d’un adolescent protégé par l’Espace Famille paraît toujours sous « Membre ».
 - Ce que vous écrivez est publié tel quel : si vous écrivez votre nom ou une adresse dans le message, tout le monde les lira.
+- Seul ce que vous écrivez avec la marque sous les yeux est publié. Un message écrit hors ligne avant l’ouverture du salon, puis envoyé après, reste dans le salon.
+- Si vous quittez le serveur, vos messages quittent la page. Ils y reviennent si vous revenez.
+- Un nom écrit avec `@` devient « @Membre » sur la page, sauf si cette personne a choisi de montrer son nom.
 - Vos messages d’avant l’ouverture, vos réactions, les fils et vos messages à durée limitée n’y paraissent jamais. Un message supprimé quitte la page aussitôt ; un moteur de recherche peut en garder une copie un temps.
 
 Pour l’équipe : Paramètres du serveur, « Pages publiques » (permission « Gérer le serveur »). Permettez d’abord les pages sur le serveur, puis ouvrez chaque salon voulu. Seul un salon textuel visible par tout le monde, sans limite d’âge, peut être ouvert. Le rendre privé ou réservé aux adultes le ferme ; il faut ensuite le rouvrir à la main, et la page repart de zéro.

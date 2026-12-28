@@ -82,6 +82,7 @@
   const loadHome = () => import("./components/DmView.svelte");
   const loadLayers = () => import("./components/GlobalLayers.svelte");
   const loadThread = () => import("./components/ThreadPanel.svelte");
+  const loadRoster = () => import("./components/MemberList.svelte");
   const loadTopics = () => import("./components/TopicsPanel.svelte");
   const loadReview = () => import("./components/activities/review/ChessReview.svelte");
   const loadLanding = () => import("./components/InviteLanding.svelte");
@@ -713,6 +714,10 @@
   </p>
 {/snippet}
 
+{#snippet publicNote()}
+  <p class="public-note" data-testid="public-note-plain">Public sur le web : tout le monde peut lire ce que vous écrivez ici.</p>
+{/snippet}
+
 <svelte:window onkeydown={onWindowKey} />
 
 <main class="shell" class:home={homeMode} class:discover={discoverMode} class:signed-out={signedOut} style:--dock-space={dockSpace}>
@@ -904,10 +909,12 @@
                   </div>
                 {/if}
                 {#if channel?.public_web}
-                  {#await import("./components/PublicMark.svelte") then loaded}
+                  {#await import("./components/PublicMark.svelte")}
+                    {@render publicNote()}
+                  {:then loaded}
                     <loaded.default {channel} />
                   {:catch}
-                    <p role="note">Public sur le web : tout le monde peut lire ce que vous écrivez ici.</p>
+                    {@render publicNote()}
                   {/await}
                 {/if}
                 <MessageInput />
@@ -956,10 +963,10 @@
     >
       {#if !homeMode && !discoverMode}
         <div class="roster">
-          {#await import("./components/MemberList.svelte") then loaded}
+          {#await at(turns.roster, loadRoster) then loaded}
             <loaded.default />
           {:catch}
-            {@render loadFailure(null, () => window.location.reload())}
+            {@render loadFailure(null, again(turns, "roster"))}
           {/await}
         </div>
       {/if}
@@ -1133,6 +1140,13 @@
     color: var(--text-strong);
     font-size: 0.8125rem;
     box-shadow: var(--shadow-lg);
+  }
+  .public-note {
+    margin: 0;
+    padding: 4px 16px;
+    color: var(--rcord-text-warning);
+    font-size: 0.75rem;
+    font-weight: 600;
   }
   .load-failure button {
     flex-shrink: 0;
