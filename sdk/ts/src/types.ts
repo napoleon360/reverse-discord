@@ -79,6 +79,7 @@ export interface Channel {
   summaries_disabled?: boolean;
   voice_encrypted?: boolean;
   nsfw?: boolean;
+  public_web?: boolean;
   permission_overwrites?: PermissionOverwrite[];
 }
 
@@ -96,6 +97,8 @@ export interface ChannelPermissionOverwrite {
   deny: number;
 }
 
+export type RoleStyle = "solid" | "gradient" | "holographic";
+
 export interface Role {
   id: Snowflake;
   guild_id: Snowflake;
@@ -103,6 +106,8 @@ export interface Role {
   permissions: number;
   position: number;
   color?: number;
+  color_secondary?: number;
+  style?: RoleStyle;
   hoist?: boolean;
   mentionable?: boolean;
 }
@@ -553,7 +558,9 @@ export type AuditActionType =
   | "application_approve"
   | "application_reject"
   | "vanity_update"
-  | "guide_update";
+  | "guide_update"
+  | "boost_update"
+  | "public_web_update";
 
 export interface AuditLogEntry {
   id: Snowflake;
@@ -680,6 +687,8 @@ export interface UpdateChannel {
 export interface RoleSpec {
   name?: string;
   color?: number;
+  color_secondary?: number | null;
+  style?: RoleStyle;
   hoist?: boolean;
   position?: number;
   permissions?: number;

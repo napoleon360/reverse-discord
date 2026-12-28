@@ -22,7 +22,7 @@
   import { inviteCover } from "../lib/inviteCover";
   import { mediaVeil, stranger } from "../lib/mediaVeil";
   import type { MarkdownContext, MentionLabel } from "../lib/markdown";
-  import { roleColor } from "../lib/permissions";
+  import { rolePaint } from "../lib/permissions";
   import { pendingInteractions, press } from "../lib/slashCommands";
   import { app, findUser, isEveryoneRole, memberColor } from "../lib/store";
   import { streamer } from "../lib/streamerMode";
@@ -101,7 +101,7 @@
       const role = $app.roles.find((entry) => entry.id === id);
       roles.set(id, {
         label: role === undefined ? "rôle supprimé" : isEveryoneRole(role) ? "everyone" : role.name,
-        color: role === undefined ? null : roleColor(role.color),
+        color: role === undefined ? null : rolePaint(role),
       });
     }
     const channels = new Map(

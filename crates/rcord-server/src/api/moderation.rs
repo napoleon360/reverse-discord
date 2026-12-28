@@ -745,14 +745,12 @@ pub async fn report(
 
 async fn require_moderator(state: &AppState, guild_id: GuildId, user_id: UserId) -> AppResult<()> {
     require_member(state, guild_id, user_id).await?;
-    if guilds::member_permissions(&state.db.pool, guild_id, user_id)
-        .await?
-        .moderates()
-    {
-        Ok(())
-    } else {
-        Err(AppError::Forbidden)
+    let granted = guilds::member_permissions(&state.db.pool, guild_id, user_id).await?;
+    if !granted.moderates() {
+        return Err(AppError::Forbidden);
     }
+    let restriction = restriction(state, guild_id, user_id, granted).await?;
+    check_restriction(restriction, Permissions::KICK_MEMBERS)
 }
 
 pub async fn reports(

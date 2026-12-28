@@ -25,9 +25,9 @@ use rcord_proto::ids::{GuildId, Snowflake, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::ChannelType;
 use rcord_proto::soundboard::{
-    builtin_sound, GuildSound, SoundboardPlayRequest, VoiceSoundboardEvent, GUILD_SOUNDS_MAX,
-    SOUND_EMOJI_MAX_CHARS, SOUND_MAX_BYTES, SOUND_MAX_DURATION_MS, SOUND_NAME_MAX_CHARS,
-    SOUND_VOLUME_DEFAULT, VOICE_SOUNDBOARD,
+    builtin_sound, GuildSound, SoundboardPlayRequest, VoiceSoundboardEvent, SOUND_EMOJI_MAX_CHARS,
+    SOUND_MAX_BYTES, SOUND_MAX_DURATION_MS, SOUND_NAME_MAX_CHARS, SOUND_VOLUME_DEFAULT,
+    VOICE_SOUNDBOARD,
 };
 use rcord_proto::Permissions;
 use serde_json::json;
@@ -196,10 +196,11 @@ pub async fn upload(
         .filter(|bytes| !bytes.is_empty())
         .ok_or_else(|| AppError::BadRequest("file field is required".into()))?;
     let clip = media::sound_clip(&bytes, SOUND_MAX_DURATION_MS).map_err(sound_failure)?;
+    let most = usize::try_from(super::boosts::limits(&state, guild_id).await?.sounds).unwrap_or(0);
     let held = sounds::count(&state.db.pool, guild_id).await?;
-    if usize::try_from(held).unwrap_or(usize::MAX) >= GUILD_SOUNDS_MAX {
+    if usize::try_from(held).unwrap_or(usize::MAX) >= most {
         return Err(AppError::BadRequest(format!(
-            "a server holds at most {GUILD_SOUNDS_MAX} sounds"
+            "a server holds at most {most} sounds"
         )));
     }
     let id = state.next_id().await;
@@ -226,12 +227,12 @@ pub async fn upload(
         duration_ms: clip.duration_ms,
         volume,
     };
-    let stored = match sounds::insert(&state.db.pool, &draft, GUILD_SOUNDS_MAX).await {
+    let stored = match sounds::insert(&state.db.pool, &draft, most).await {
         Ok(Some(stored)) => stored,
         Ok(None) => {
             let _ = local_fs::remove(&target).await;
             return Err(AppError::BadRequest(format!(
-                "a server holds at most {GUILD_SOUNDS_MAX} sounds"
+                "a server holds at most {most} sounds"
             )));
         }
         Err(error) => {

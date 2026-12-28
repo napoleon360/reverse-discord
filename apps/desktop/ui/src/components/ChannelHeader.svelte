@@ -107,6 +107,13 @@
       <span>Suivre</span>
     </button>
   {/if}
+  {#if channel?.public_web}
+    {#await import("./PublicMark.svelte") then loaded}
+      <loaded.default {channel} compact />
+    {:catch}
+      <span>Public sur le web</span>
+    {/await}
+  {/if}
   <div class="search-slot">{@render search()}</div>
   <button
     type="button"

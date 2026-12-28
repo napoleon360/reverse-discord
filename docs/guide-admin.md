@@ -126,6 +126,11 @@ Les fichiers de référence sont `.env.example` (développement) et `deploy/rcor
 | `RCORD_SMTP_TLS` | `starttls` | J55 : `starttls` ou `tls` ; `none` est refusé, le mot de passe du relais ne circule jamais en clair |
 | `RCORD_USERNAME_COOLDOWN_DAYS` | `7` | J55 : délai entre deux changements de nom d’utilisateur, de 0 à 365 jours |
 | `RCORD_SCHEDULED_MESSAGES_MAX` | `25` | J58a : messages programmés en attente par compte, de 1 à 100 ; au-delà, 400 `40134` |
+| `RCORD_BOOSTS_PER_USER` | `2` | J64b : soutiens gratuits par compte, de 0 à 20 ; `0` les désactive |
+| `RCORD_BOOST_MIN_ACCOUNT_AGE_HOURS` | `24` | J64b : âge minimal d’un compte pour soutenir un serveur, de 0 à 8 760 heures |
+| `RCORD_BOOST_TIERS` | `2,5,10` | J64b : soutiens nécessaires aux trois paliers, croissants, de 1 à 1 000 |
+| `RCORD_BOOST_UNLOCK_ALL` | `0` | J64b : `1` ouvre à tous les serveurs les emplacements du dernier palier, sans soutien |
+| `RCORD_PUBLIC_WEB_CHANNELS` | `0` | J64b : `1` permet aux serveurs d’ouvrir des salons sur le web (section 26). Repassé à `0`, tous les salons ouverts se ferment au démarrage et restent fermés |
 | `RCORD_DNS_RESOLVER` | vide | J46b : `ip` ou `ip:port` du résolveur DNS utilisé pour la vérification de domaine (TXT, puis A et AAAA du fichier `.well-known`) ; vide : premier `nameserver` de `/etc/resolv.conf`, sinon vérification de domaine indisponible (cas de Windows, où `tools/scripts/run-local.ps1` le pose d’après la configuration DNS du système, avec `RCORD_PUBLIC_URL=http://127.0.0.1:<port>` et une `RCORD_OAUTH_ENC_KEY` de développement gardée dans `dev-secrets.env`) |
 | `RCORD_OFFICIAL_BOT_PROVISION` | actif | J51d-1 : `0`, `false`, `off` ou `non` empêchent `rcord-server` de créer et de désigner l’application « Nex » au démarrage (section 19) |
 | `RCORD_OFFICIAL_BOT_AUTOSTART` | actif (`0` dans `rcord-server.service`) | J51d-1 : mêmes valeurs ; coupé, `rcord-server` ne lance pas Nex lui-même (sous systemd, `nex-rcord.service` s’en charge) |
@@ -894,3 +899,12 @@ Les membres partagent leurs thèmes, packs de sons et plugins JavaScript isolés
 - **Candidatures.** Les réponses ne sont lues que par l’équipe du serveur et leur auteur. Elles ne sont ni dans le journal d’audit, ni dans les journaux de `rcord-server`. Le ménage périodique ferme une candidature sans réponse après 30 jours et efface tout 30 jours après la décision. Une sauvegarde garde ce que la base contenait à sa date.
 - **Adresses.** `/invite/<adresse>` passe par la règle Caddy `/invite/*` déjà en place : aucun changement de configuration. Une adresse coupée, remplacée ou dont le serveur a été supprimé reste réservée 30 jours.
 - **Limites.** 200 candidatures en attente par serveur, 20 par compte, 10 envois par heure ; 10 changements d’adresse par 10 minutes, 30 essais par jour, 5 anciennes adresses gardées au plus par serveur.
+
+## 26. Soutiens, styles de rôles et pages publiques (J64b)
+
+- **Soutiens.** Gratuits, 2 par compte. Ils ouvrent des emplacements d’emojis, d’autocollants et de sons ; un serveur sans soutien garde ce qu’il avait. Sur une petite instance entre amis, `RCORD_BOOST_UNLOCK_ALL=1` ouvre tout.
+- **Pages publiques : fermées par défaut.** Tant que `RCORD_PUBLIC_WEB_CHANNELS` ne vaut pas `1`, aucune page n’existe et aucun serveur ne peut en ouvrir. Une fois permises, chaque serveur choisit, salon par salon.
+- **Avant de dire oui.** Ce qui paraît sur une page peut être lu par tout le web et copié par les moteurs de recherche ; une fermeture ne rappelle pas ces copies. Vous restez responsable de ce que votre instance publie. Une instance joignable seulement par Tailscale ne montre ses pages qu’aux appareils de votre réseau.
+- **Caddy.** Une installation d’avant J64b ajoute `/public /public/* /robots.txt` à la ligne `@backend path` de son Caddyfile (modèle : `deploy/caddy/Caddyfile`), puis recharge Caddy. Sans cette ligne, Caddy sert l’application à ces adresses : aucune page ne paraît.
+- **Adresses du plan du site.** Prises dans `RCORD_PUBLIC_URL`, sinon `https://` suivi de `RCORD_PUBLIC_HOST`.
+- **Tout couper d’un coup.** `RCORD_PUBLIC_WEB_CHANNELS=0`, puis redémarrez `rcord-server`.

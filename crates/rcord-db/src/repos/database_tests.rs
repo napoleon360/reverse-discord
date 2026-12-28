@@ -46,6 +46,8 @@ const LATER_COLUMNS: &str = "ALTER TABLE roles ADD COLUMN mentionable INTEGER NO
      ALTER TABLE dm_recipients ADD COLUMN request_status TEXT;
      CREATE TABLE user_ignores (user_id INTEGER, target_user_id INTEGER);
      ALTER TABLE channels ADD COLUMN nsfw INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE roles ADD COLUMN color_secondary INTEGER;
+     ALTER TABLE roles ADD COLUMN style TEXT NOT NULL DEFAULT 'solid';
      CREATE TABLE account_safety (user_id INTEGER, protected INTEGER, age_confirmed_at INTEGER);";
 const MESSAGING_MIGRATION: &str = include_str!("../../migrations/0009_j2_messaging.sql");
 
@@ -122,6 +124,7 @@ fn channel(id: ChannelId, kind: ChannelType, position: i32) -> Channel {
         permission_overwrites: Vec::new(),
         voice_encrypted: false,
         nsfw: false,
+        public_web: false,
     }
 }
 
@@ -262,6 +265,8 @@ async fn migration_0008_backfills_the_everyone_role_of_existing_guilds() {
         permissions: Permissions::MANAGE_MESSAGES,
         position: 3,
         color: 0,
+        color_secondary: None,
+        style: rcord_proto::role_style::RoleStyle::Solid,
         hoist: false,
         mentionable: true,
     };
@@ -458,6 +463,8 @@ async fn guild_updates_ownership_transfers_and_departures_touch_the_right_rows()
         permissions: Permissions::MANAGE_MESSAGES,
         position: 1,
         color: 0,
+        color_secondary: None,
+        style: rcord_proto::role_style::RoleStyle::Solid,
         hoist: false,
         mentionable: true,
     };
@@ -1011,6 +1018,8 @@ async fn messages_carry_mentions_attachments_and_read_states() {
         permissions: Permissions::MANAGE_MESSAGES,
         position: 3,
         color: 0,
+        color_secondary: None,
+        style: rcord_proto::role_style::RoleStyle::Solid,
         hoist: false,
         mentionable: true,
     };
@@ -1177,6 +1186,8 @@ async fn partial_acknowledgements_recount_the_mentions_that_remain() {
         permissions: Permissions::empty(),
         position: 1,
         color: 0,
+        color_secondary: None,
+        style: rcord_proto::role_style::RoleStyle::Solid,
         hoist: false,
         mentionable: true,
     };
@@ -1547,6 +1558,8 @@ async fn mention_targets_are_limited_to_members_who_can_view_the_channel() {
         permissions: Permissions::MANAGE_MESSAGES,
         position: 3,
         color: 0,
+        color_secondary: None,
+        style: rcord_proto::role_style::RoleStyle::Solid,
         hoist: false,
         mentionable: true,
     };

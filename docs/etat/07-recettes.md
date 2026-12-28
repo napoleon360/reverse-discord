@@ -1230,3 +1230,14 @@ Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_
 - Une étape du guide se vérifie dans `guides::fact`. La route qui peut l’accomplir appelle `guide::progressed` après son écriture.
 - Le guide lit `listed` pour un nom et `read` pour un contenu (règle de J63b). Un salon hors de vue retire l’étape, sans la dire.
 - Client : `applicationScreen.ts` monte ses fenêtres dans `document.body`, parce qu’un candidat n’a aucun écran de ce serveur. `GuideEntry.svelte` pose la vue du guide sur la conversation par `lib/cover.ts`, qui rend le reste inerte au clavier.
+
+### Garde-fous de J64b (soutiens, styles de rôles, pages publiques)
+
+- Rien ne paraît sur le web par oubli : `messages.public_web` vaut 0 et seul `show_on_the_web` (`api/messages.rs`) le passe à 1, après l’envoi d’une personne dans un salon ouvert. Une nouvelle façon d’écrire un message (robot, automatisation, import) reste donc absente des pages sans rien faire.
+- Les pages lisent la vue `public_web_messages`, jamais `messages`. Un nouveau genre de message à durée limitée, retenu ou privé s’exclut dans cette vue, avec un essai par genre dans `e2e_j64b_boosts_roles_public.rs`.
+- Un salon qui cesse d’être visible par tout le monde se ferme par déclencheur (`trg_public_web_*`). La route qui change des droits appelle ensuite `public_web::follow`, qui prévient les clients. Rouvrir est toujours un geste humain.
+- Un refus passe par `nowhere()` : même corps, mêmes en-têtes, même durée plancher. Un nouveau motif de refus n’a pas sa propre réponse.
+- Le texte passe par `public_page::body` et son `Lexicon`, qui échappe tout. Un nouveau genre de mention ou de lien s’y ajoute, avec ce qu’un inconnu a le droit d’en lire.
+- Une limite d’emojis, d’autocollants ou de sons se lit par `boosts::limits(&state, guild)`, pas par une constante.
+- Interface : une couleur de rôle s’écrit par `rolePaint(role)`, puis `$nameInk(couleur, place)` pour le texte et `$nameInk(couleur, place, true)` pour `--rcord-paint`.
+- sqlx et SQLite : dans une requête, tous les paramètres sont numérotés ou aucun. Un `?` après un `?1` prend un autre numéro que prévu.

@@ -3,7 +3,7 @@
   import type { Role, User } from "../lib/api";
   import { accentColor, avatarSource, displayName, formatDate, initials } from "../lib/format";
   import { nameInk } from "../lib/nameInk";
-  import { roleColor } from "../lib/permissions";
+  import { rolePaint } from "../lib/permissions";
   import { openContextMenu } from "../lib/contextMenu";
   import { activeStatus, activityLabel } from "../lib/richPresence";
   import { animates, motion } from "../lib/avatarMotion";
@@ -47,7 +47,7 @@
     const listed: Group[] = hoisted.map((role) => ({
       key: role.id,
       title: role.name,
-      color: roleColor(role.color),
+      color: rolePaint(role),
       members: byRole.get(role.id) ?? [],
     }));
     listed.push({ key: "online", title: "En ligne", color: null, members: online });
@@ -101,7 +101,12 @@
 <section class="members" aria-label="Membres du serveur">
   <h2 class="ui-label">Membres — {$app.members.length}</h2>
   {#each groups as group (group.key)}
-    <h3 class="ui-label" style:color={$nameInk(group.color, "list") ?? undefined}>{group.title} — {group.members.length}</h3>
+    <h3 class="ui-label">
+      <span
+        style:color={$nameInk(group.color, "list") ?? undefined}
+        style:--rcord-paint={$nameInk(group.color, "list", true) ?? undefined}
+      >{group.title} — {group.members.length}</span>
+    </h3>
     <ul>
       {#each group.members as member (member.id)}
         {@const status = presence(member)}
@@ -161,6 +166,7 @@
                   data-name-font={look.name?.font}
                   data-gradient={look.name?.gradient ? "" : undefined}
                   style:color={look.plate === null ? ($nameInk(memberColor($app, member.id), "list") ?? look.name?.color ?? undefined) : undefined}
+                  style:--rcord-paint={look.plate === null ? ($nameInk(memberColor($app, member.id), "list", true) ?? undefined) : undefined}
                   style:--name-from={look.name?.gradient ? look.name.color : undefined}
                   style:--name-to={look.name?.gradient ?? undefined}
                   data-testid={`member-name-${member.id}`}
@@ -178,7 +184,9 @@
                   <span class="ui-badge" data-testid={`member-bot-${member.id}`}>APP</span>
                 {/if}
                 {#if role}
-                  <span class="role" style:--role-color={roleColor(role.color) ?? undefined} title={`Rôle : ${role.name}`}>
+                  <span class="role" style:--role-color={rolePaint(role)?.split(" ")[0]}
+                    style:--role-paint={$nameInk(rolePaint(role), "list", true) ?? undefined}
+                    title={`Rôle : ${role.name}`}>
                     <span class="role-pip" aria-hidden="true"></span>
                     <span class="role-name">{role.name}</span>
                   </span>
@@ -405,7 +413,8 @@
     width: 0.375rem;
     height: 0.375rem;
     border-radius: 50%;
-    background-color: var(--role-color, var(--role-default));
+    background: var(--role-paint, var(--role-color, var(--role-default)));
+    background-size: 200% 100%;
   }
   .role-name {
     min-width: 0;

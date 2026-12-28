@@ -31,6 +31,7 @@
   const groups = $derived.by((): Entry[][] => {
     const first: Entry[] = [
       { id: "invite", label: "Inviter sur le serveur", icon: "user-plus" },
+      { id: "boosts", label: "Soutenir le serveur", icon: "rocket" },
       { id: "settings", label: "Paramètres du serveur", icon: "settings" },
     ];
     if (canManage) {

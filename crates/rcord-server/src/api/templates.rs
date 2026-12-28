@@ -203,6 +203,8 @@ pub fn template_of(snapshot: &GuildSnapshot, exported_at: i64) -> ServerTemplate
                     name: role.name.clone(),
                     permissions: role.permissions,
                     color: role.color,
+                    color_secondary: role.color_secondary,
+                    style: role.style,
                     hoist: role.hoist,
                     mentionable: role.mentionable,
                 })
@@ -287,6 +289,8 @@ async fn planned(state: &AppState, template: ServerTemplate, owner: Snowflake) -
             permissions: upgraded(role.permissions),
             position: i32::try_from(index + 1).unwrap_or(i32::MAX),
             color: role.color,
+            color_secondary: role.color_secondary,
+            style: role.style,
             hoist: role.hoist,
             mentionable: role.mentionable,
         });
@@ -317,6 +321,7 @@ async fn planned(state: &AppState, template: ServerTemplate, owner: Snowflake) -
                 summaries_disabled: false,
                 voice_encrypted: entry.voice_encrypted,
                 nsfw: entry.nsfw,
+                public_web: false,
             },
             stage_topic: entry.stage_topic.clone(),
         });
@@ -470,6 +475,8 @@ mod tests {
                 name: "Voix".into(),
                 permissions: role,
                 color: 0,
+                color_secondary: None,
+                style: rcord_proto::role_style::RoleStyle::Solid,
                 hoist: false,
                 mentionable: true,
             }],
@@ -528,6 +535,8 @@ mod tests {
             permissions: Permissions::MANAGE_MESSAGES,
             position: 3,
             color: 0x112233,
+            color_secondary: None,
+            style: rcord_proto::role_style::RoleStyle::Solid,
             hoist: false,
             mentionable: true,
         };

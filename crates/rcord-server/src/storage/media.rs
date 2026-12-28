@@ -1723,6 +1723,69 @@ mod tests {
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 
+    fn png_chunk(tag: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let mut body = tag.to_vec();
+        body.extend_from_slice(payload);
+        let sum = !body.iter().fold(u32::MAX, |sum, byte| {
+            (0..8).fold(sum ^ u32::from(*byte), |sum, _| {
+                (sum >> 1) ^ (0xEDB8_8320 * (sum & 1))
+            })
+        });
+        let mut chunk = (payload.len() as u32).to_be_bytes().to_vec();
+        chunk.extend_from_slice(&body);
+        chunk.extend_from_slice(&sum.to_be_bytes());
+        chunk
+    }
+
+    #[test]
+    fn every_format_shown_on_a_public_page_loses_the_place_where_it_was_taken() {
+        let dir = workspace("places");
+        let picture = gradient(12, 8);
+        let mut jpeg = bytes_of(&picture, ImageFormat::Jpeg);
+        let mut comment = vec![0xFF, 0xFE];
+        comment.extend_from_slice(&((SECRET.len() + 2) as u16).to_be_bytes());
+        comment.extend_from_slice(SECRET);
+        let mut head = rotated_exif();
+        head.extend_from_slice(&comment);
+        jpeg.splice(2..2, head);
+        let mut png = bytes_of(&picture, ImageFormat::Png);
+        let mut chunks = png_chunk(b"eXIf", &[b"II*\0", SECRET].concat());
+        chunks.extend(png_chunk(b"tEXt", &[b"Comment\0", SECRET].concat()));
+        png.splice(33..33, chunks);
+        let mut body = b"WEBP".to_vec();
+        body.extend(webp_chunk(b"VP8X", &[0x0C, 0, 0, 0, 11, 0, 0, 7, 0, 0]));
+        body.extend_from_slice(&bytes_of(&picture, ImageFormat::WebP)[12..]);
+        body.extend(webp_chunk(b"EXIF", SECRET));
+        body.extend(webp_chunk(b"XMP ", SECRET));
+        let mut webp = b"RIFF".to_vec();
+        webp.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        webp.extend(body);
+        let mut gif = bytes_of(&picture, ImageFormat::Gif);
+        let mut extension = vec![0x21, 0xFE, SECRET.len() as u8];
+        extension.extend_from_slice(SECRET);
+        extension.push(0);
+        let last = gif.len() - 1;
+        gif.splice(last..last, extension);
+        for (kind, bytes) in [
+            (ImageKind::Jpeg, jpeg),
+            (ImageKind::Png, png),
+            (ImageKind::WebP, webp),
+            (ImageKind::Gif, gif),
+        ] {
+            assert!(contains(&bytes, SECRET), "{kind:?} carries the place");
+            let source = dir.join("source");
+            std::fs::write(&source, &bytes).expect("source file");
+            process(kind, &source, &dir, "stored").expect("cleaned file");
+            let stored = std::fs::read(dir.join("stored")).expect("stored file");
+            assert!(!contains(&stored, SECRET), "{kind:?} keeps the place");
+            assert!(
+                !contains(&stored, b"Exif") && !contains(&stored, b"eXIf"),
+                "{kind:?} keeps a metadata block"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn png_files_are_rewritten_without_trailing_data_and_get_a_bounded_thumbnail() {
         let dir = workspace("png");

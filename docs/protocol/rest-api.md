@@ -797,6 +797,8 @@ Une conversation porte désormais `owner_id` (le créateur d’un groupe, `null`
 
 ### Rôles mentionnables
 
+Depuis J64b, un rôle porte aussi `style` (`solid`, absent dans ce cas, `gradient` ou `holographic`) et `color_secondary` (voir « Soutiens, styles de rôles et pages publiques »).
+
 Un rôle porte `mentionable` (vrai par défaut, y compris pour les rôles d’avant J20) ; `POST` et `PATCH …/roles` l’acceptent. Quand il est faux, seul un membre qui a `MENTION_EVERYONE` dans le salon peut mentionner le rôle : pour les autres, `@Nom` reste du texte, `<@&id>` est laissé tel quel, `mention_roles` ne contient pas le rôle et personne n’est notifié. Le rôle « tout le monde » n’a pas ce réglage (400).
 
 ### Fils de discussion
@@ -2136,3 +2138,37 @@ Migration `0076_j63b_safety_family.sql` : deux colonnes à zéro et quatre table
 - `PUT /guilds/{id}/guide/hidden` `{ hidden }` : 403 `40181` avant la fin.
 
 Migration `0077_j64a_applications_guide_vanity.sql` : six tables vides ; aucun serveur existant ne change de mode.
+
+## Soutiens, styles de rôles et pages publiques (J64b)
+
+### Soutiens (boosts)
+
+- `GET /guilds/{id}/boosts` (membre) : `{ guild_id, count, tier, everything_open, thresholds, tiers, limits, used, own }`. `limits` et `used` portent `emojis`, `stickers` et `sounds`. `own` porte `placed`, `available`, `per_user`, et trois dates Unix ou `null` : `movable_at` (un soutien retiré d’ici pourra aller ailleurs), `next_at` (prochain soutien libre), `account_ready_at` (compte trop récent). Personne ne reçoit la liste de qui soutient un serveur.
+- `PUT /guilds/{id}/boosts` `{ slots }` : le nombre de soutiens voulu sur ce serveur, 0 pour tout retirer. Rejouer la même valeur ne change rien. 403 `40184` : compte plus jeune que `RCORD_BOOST_MIN_ACCOUNT_AGE_HOURS`. 403 `40185` : plus de soutien disponible. Journal d’audit `boost_update`.
+- Un soutien retiré se repose 7 jours, comptés depuis sa pose, avant de pouvoir aller sur un autre serveur ; il peut revenir sur le même serveur sans attendre. Il part avec un départ, une expulsion, un bannissement, une désactivation ou une suppression de compte.
+- Paliers à 2, 5 et 10 soutiens. Emojis : 200, 250, 350, 500. Autocollants : 60, 75, 90, 120. Sons : 48, 60, 72, 96. Quand le palier baisse, rien n’est supprimé ni coupé : seul l’ajout au-dessus de la limite est refusé (400).
+- Badge `guild_supporter` dans `details.badges` d’un profil demandé avec `?guild_id=` d’un serveur que la personne soutient. Il n’est donné pour aucun autre serveur, et la personne peut le masquer (`badge_layout.hidden`).
+
+### Styles de rôles
+
+- `POST` et `PATCH …/roles` acceptent `style` et `color_secondary` (0 à 16 777 215, ou `null`). `color_secondary` seule choisit `gradient`. `gradient` demande les deux couleurs, `holographic` la première seulement ; sinon 400. `color: 0` ou `style: "solid"` efface le reste. Le rôle « tout le monde » n’a pas de style.
+- `color` garde la première couleur : un client qui ignore `style` montre la couleur unie. Le modèle de serveur garde les deux champs.
+
+### Pages publiques
+
+- Trois accords, tous à « non » au départ : l’instance (`RCORD_PUBLIC_WEB_CHANNELS`), le serveur, puis le salon. `GET /guilds/{id}/public-web` (`MANAGE_GUILD`) : `{ guild_id, available, enabled, slug, invited, channels: [{ channel_id, open, public_since?, obstacle? }], concealed, updated_at }`. `obstacle` vaut `private` ou `age_limited`. Un salon que la personne ne voit pas n’est pas nommé : `concealed` en donne le nombre.
+- `PUT /guilds/{id}/public-web` `{ enabled, updated_at }` et `PUT /guilds/{id}/public-web/channels/{channel}` `{ open, updated_at }`, 60 changements par minute. 403 `40183` : quelqu’un a changé ces réglages depuis la lecture ; fermer n’est jamais refusé pour cette raison. 403 `40186` : l’instance ou le serveur ne le permet pas. 403 `40187` : le salon n’est pas un salon textuel visible par tout le monde, ou il a une limite d’âge. Journal `public_web_update`.
+- `GET` et `PUT /guilds/{id}/public-web/name` `{ shown }` (membre) : montrer son nom sur les pages de ce serveur. 403 `40188` : un compte protégé paraît toujours sous « Membre ».
+- `Channel.public_web` (absent à faux) : le salon a une page.
+
+Pages, sans compte, hors de `/api/v1` :
+
+- `GET /public/g/{slug}/c/{channel}` : `slug` est l’adresse personnalisée active ou l’identifiant du serveur. 50 messages par page, `?avant=` et `?apres=` pour les autres.
+- `GET /public/i/{pièce jointe}` : une image PNG, JPEG, WebP ou GIF d’un message publié, sans son nom d’origine.
+- `GET /public/sitemap.xml` et `GET /robots.txt`. Le plan liste les salons ouverts, jamais un nom.
+- Toute autre adresse, tout accord manquant et tout contenu retiré donnent la même réponse : 404, la même page courte, `X-Robots-Tag: noindex`, `Cache-Control: no-store`. Une page servie porte `Cache-Control: private, max-age=30` et `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`. Aucun script, aucun cookie.
+- Limites par adresse : 60 pages d’avance puis une par seconde, 300 images puis dix par seconde, et pour toute l’instance 600 réponses puis 60 par seconde ; au-delà, 429 et `Retry-After`.
+
+Ce qui paraît : les messages écrits par une personne pendant que le salon est ouvert. Fermer efface cette marque ; rouvrir repart de zéro. Ne paraissent jamais : un message d’avant l’ouverture, même modifié ensuite, un message à durée limitée, transféré, système, retenu par la modération, d’un robot, d’un webhook, d’un compte supprimé ou banni ; un fil, une réaction, un avatar, un identifiant de personne, le nom d’un rôle ou d’un salon non public, le nom d’un fichier. Un sondage devient « Sondage », un spoiler ou un média sensible « Contenu masqué », un autre fichier « Pièce jointe ». Une réponse ne cite que ce qui est lui-même publié.
+
+Migration `0078_j64b_boosts_roles_public_web.sql` : tables vides, deux colonnes de `roles` et une de `messages` ; aucun salon ne devient public et aucun rôle ne change.

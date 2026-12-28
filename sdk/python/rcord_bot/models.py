@@ -106,6 +106,7 @@ class Channel(TypedDict):
     summaries_disabled: NotRequired[bool]
     voice_encrypted: NotRequired[bool]
     nsfw: NotRequired[bool]
+    public_web: NotRequired[bool]
     permission_overwrites: NotRequired[list[PermissionOverwrite]]
 
 
@@ -123,6 +124,9 @@ class ChannelPermissionOverwrite(TypedDict):
     deny: int
 
 
+RoleStyle = Literal["solid", "gradient", "holographic"]
+
+
 class Role(TypedDict):
     id: Snowflake
     guild_id: Snowflake
@@ -130,6 +134,8 @@ class Role(TypedDict):
     permissions: int
     position: int
     color: NotRequired[int]
+    color_secondary: NotRequired[int]
+    style: NotRequired[RoleStyle]
     hoist: NotRequired[bool]
     mentionable: NotRequired[bool]
 

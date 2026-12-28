@@ -20,6 +20,9 @@ const LABELS: Record<string, string> = {
   slug: "Adresse",
   tasks: "Étapes",
   resources: "Pages",
+  slots: "Soutiens",
+  open: "Public sur le web",
+  channel_id: "Salon",
 };
 
 type Fields = Record<string, unknown>;

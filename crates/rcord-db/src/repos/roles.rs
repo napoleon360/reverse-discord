@@ -2,6 +2,7 @@ use super::safety::{self, Standing};
 use super::{begin_immediate, guilds, id_list};
 use rcord_proto::ids::{ChannelId, GuildId, RoleId, Snowflake, UserId};
 use rcord_proto::rest::Role;
+use rcord_proto::role_style::RoleStyle;
 use rcord_proto::social::{ChannelOverwrite, MemberRoles, OverwriteTarget};
 use rcord_proto::Permissions;
 use sqlx::{Executor, Sqlite, SqlitePool};
@@ -9,7 +10,18 @@ use std::collections::HashMap;
 
 pub const MAX_ROLES_PER_GUILD: i64 = 250;
 
-type RoleRow = (i64, i64, String, i64, i32, i64, i32, i32);
+type RoleRow = (
+    i64,
+    i64,
+    String,
+    i64,
+    i32,
+    i64,
+    i32,
+    i32,
+    Option<i64>,
+    String,
+);
 type OverwriteRow = (i64, i64, String, i64, i64);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,7 +40,8 @@ pub struct ChannelRights {
 }
 
 fn map_role(row: RoleRow) -> Role {
-    let (id, guild_id, name, permissions, position, color, hoist, mentionable) = row;
+    let (id, guild_id, name, permissions, position, color, hoist, mentionable, secondary, style) =
+        row;
     Role {
         id: RoleId::from_u64(id as u64),
         guild_id: GuildId::from_u64(guild_id as u64),
@@ -36,6 +49,8 @@ fn map_role(row: RoleRow) -> Role {
         permissions: Permissions::from_bits_truncate(permissions as u64),
         position,
         color: u32::try_from(color).unwrap_or(0),
+        color_secondary: secondary.and_then(|color| u32::try_from(color).ok()),
+        style: RoleStyle::parse(&style).unwrap_or_default(),
         hoist: hoist != 0,
         mentionable: mentionable != 0,
     }
@@ -158,7 +173,9 @@ fn layered_permissions(access: &MemberAccess, overwrites: &[ChannelOverwrite]) -
 
 pub async fn list(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Vec<Role>> {
     let rows = sqlx::query_as::<_, RoleRow>(
-        "SELECT id, guild_id, name, permissions, position, color, hoist, mentionable FROM roles
+        "SELECT id, guild_id, name, permissions, position, color, hoist, mentionable,
+                color_secondary, style
+         FROM roles
          WHERE guild_id = ?
          ORDER BY (id = guild_id), position DESC, id",
     )
@@ -174,7 +191,9 @@ pub async fn get(
     role_id: RoleId,
 ) -> sqlx::Result<Option<Role>> {
     let row = sqlx::query_as::<_, RoleRow>(
-        "SELECT id, guild_id, name, permissions, position, color, hoist, mentionable FROM roles
+        "SELECT id, guild_id, name, permissions, position, color, hoist, mentionable,
+                color_secondary, style
+         FROM roles
          WHERE id = ? AND guild_id = ?",
     )
     .bind(role_id.as_u64() as i64)
@@ -197,8 +216,9 @@ where
     E: Executor<'e, Database = Sqlite>,
 {
     sqlx::query(
-        "INSERT INTO roles (id, guild_id, name, permissions, position, color, hoist, mentionable)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO roles (id, guild_id, name, permissions, position, color, hoist, mentionable,
+                            color_secondary, style)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(role.id.as_u64() as i64)
     .bind(role.guild_id.as_u64() as i64)
@@ -208,6 +228,8 @@ where
     .bind(i64::from(role.color))
     .bind(role.hoist)
     .bind(role.mentionable)
+    .bind(role.color_secondary.map(i64::from))
+    .bind(role.style.as_str())
     .execute(executor)
     .await?;
     Ok(())
@@ -219,7 +241,8 @@ pub async fn insert(pool: &SqlitePool, role: &Role) -> sqlx::Result<()> {
 
 pub async fn update(pool: &SqlitePool, role: &Role) -> sqlx::Result<bool> {
     let updated = sqlx::query(
-        "UPDATE roles SET name = ?, permissions = ?, position = ?, color = ?, hoist = ?, mentionable = ?
+        "UPDATE roles SET name = ?, permissions = ?, position = ?, color = ?, hoist = ?, mentionable = ?,
+                color_secondary = ?, style = ?
          WHERE id = ? AND guild_id = ?",
     )
     .bind(&role.name)
@@ -228,6 +251,8 @@ pub async fn update(pool: &SqlitePool, role: &Role) -> sqlx::Result<bool> {
     .bind(i64::from(role.color))
     .bind(role.hoist)
     .bind(role.mentionable)
+    .bind(role.color_secondary.map(i64::from))
+    .bind(role.style.as_str())
     .bind(role.id.as_u64() as i64)
     .bind(role.guild_id.as_u64() as i64)
     .execute(pool)

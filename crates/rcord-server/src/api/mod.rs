@@ -16,6 +16,7 @@ pub mod automod;
 #[cfg(test)]
 mod bench;
 pub mod bookmarks;
+pub mod boosts;
 pub mod bot_files;
 pub mod channel_prefs;
 pub mod channels;
@@ -63,6 +64,8 @@ pub mod polls;
 pub mod preferences;
 pub mod profile_media;
 pub mod profiles;
+mod public_page;
+pub mod public_web;
 pub mod push;
 pub mod qr_login;
 pub mod raid;

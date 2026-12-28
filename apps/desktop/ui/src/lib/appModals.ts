@@ -5,7 +5,7 @@ export type NotificationTarget = { scope: "guild" | "channel"; id: Id };
 
 export type AccountTab = UserSection;
 
-export type GuildSection = "overview" | "profile" | "applications";
+export type GuildSection = "overview" | "boosts" | "profile" | "applications";
 
 export type PrivacyView = { serverUrl: string; returnTab: AccountTab | null };
 

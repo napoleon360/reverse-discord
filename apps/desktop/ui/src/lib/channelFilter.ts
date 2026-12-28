@@ -3,6 +3,7 @@ export const HIDE_MUTED_KEY = "rcord.hideMuted";
 export type GuildMenuAction =
   | "invite"
   | "settings"
+  | "boosts"
   | "create-channel"
   | "create-category"
   | "create-event"

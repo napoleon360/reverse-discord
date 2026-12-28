@@ -1,7 +1,7 @@
 import type { Id, User } from "./api";
 import { displayName } from "./format";
 import type { MarkdownContext, MentionLabel } from "./markdown";
-import { roleColor } from "./permissions";
+import { rolePaint } from "./permissions";
 import { isEveryoneRole, memberColor } from "./store";
 import type { AppState } from "./store";
 
@@ -21,7 +21,7 @@ export function draftContext(state: AppState): MarkdownContext {
   }
   const roles = new Map<Id, MentionLabel>();
   for (const role of direct ? [] : state.roles) {
-    roles.set(role.id, { label: isEveryoneRole(role) ? "everyone" : role.name, color: roleColor(role.color) });
+    roles.set(role.id, { label: isEveryoneRole(role) ? "everyone" : role.name, color: rolePaint(role) });
   }
   const channels = new Map<Id, string>(
     state.channels.filter((channel) => channel.kind !== "category").map((channel) => [channel.id, channel.name]),

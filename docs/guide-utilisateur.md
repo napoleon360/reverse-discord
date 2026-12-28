@@ -119,6 +119,24 @@ Pour l’équipe : Paramètres du serveur, « Accès » (permission « Gérer le
 
 Paramètres du serveur, « Accès », « Adresse personnalisée » : choisissez la fin de l’adresse (`https://pi.tailnet.ts.net/invite/mon-serveur`), de 3 à 32 lettres sans accent, chiffres ou tirets. Elle fonctionne comme une invitation sans limite d’utilisation. « Couper l’adresse » la ferme aussitôt ; votre serveur peut la reprendre pendant 30 jours, personne d’autre. Il garde 5 anciennes adresses au plus : au-delà, reprenez-en une ou attendez la date affichée. Toute personne qui connaît l’adresse voit le nom, les images et les compteurs du serveur.
 
+### Soutenir un serveur (J64b)
+
+Le menu du serveur (clic sur son nom), « Soutenir le serveur » : vous avez 2 soutiens gratuits à placer sur les serveurs de votre choix. Ils ouvrent des emplacements d’emojis, d’autocollants et de sons. Un soutien retiré se remet sur le même serveur quand vous voulez ; pour aller ailleurs, il attend 7 jours après sa pose. Si le serveur perd un palier, rien n’est supprimé. Votre profil porte un badge « Soutient ce serveur », visible seulement depuis ce serveur ; vous pouvez le masquer dans les réglages de votre profil.
+
+### Salons publics sur le web (J64b)
+
+Un salon marqué « Public sur le web », dans son en-tête et au-dessus du champ de saisie, a une page que tout le monde peut lire sans compte.
+
+- Vous y paraissez sous le nom « Membre », sans avatar. « Choisir mon nom » permet de montrer votre nom sur les pages de ce serveur, et de revenir en arrière quand vous voulez. Le compte d’un enfant ou d’un adolescent protégé par l’Espace Famille paraît toujours sous « Membre ».
+- Ce que vous écrivez est publié tel quel : si vous écrivez votre nom ou une adresse dans le message, tout le monde les lira.
+- Vos messages d’avant l’ouverture, vos réactions, les fils et vos messages à durée limitée n’y paraissent jamais. Un message supprimé quitte la page aussitôt ; un moteur de recherche peut en garder une copie un temps.
+
+Pour l’équipe : Paramètres du serveur, « Pages publiques » (permission « Gérer le serveur »). Permettez d’abord les pages sur le serveur, puis ouvrez chaque salon voulu. Seul un salon textuel visible par tout le monde, sans limite d’âge, peut être ouvert. Le rendre privé ou réservé aux adultes le ferme ; il faut ensuite le rouvrir à la main, et la page repart de zéro.
+
+### Couleurs de rôles (J64b)
+
+Paramètres du serveur, « Rôles », « Style de la couleur » : couleur unie, dégradé entre deux couleurs ou holographique. Le reflet bouge seulement sous le pointeur ; il reste immobile quand les animations sont réduites et devient une couleur unie en contraste élevé. Dans un serveur, la couleur du rôle passe devant celle de votre style de pseudo ; votre police reste.
+
 ### Guide du serveur (J64a)
 
 Quand l’équipe l’a préparé, « Guide du serveur » apparaît tout en haut de la liste des salons : un mot de bienvenue, 3 à 5 premières étapes, des pages à lire et les salons à connaître. Une étape se coche toute seule dès qu’elle est faite, sur tous vos appareils. Une fois tout terminé, « Masquer le guide » le retire de la liste ; le menu du serveur (clic sur son nom) le rouvre.

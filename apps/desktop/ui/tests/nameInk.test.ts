@@ -103,6 +103,39 @@ test("a readable colour is left as it was chosen, and one that is not keeps its 
   }
 });
 
+test("a gradient or holographic name reaches 4.5 to 1 everywhere along its ramp, in the six themes", () => {
+  const stopsIn = (paint: string | null): number[] => [...(paint ?? "").matchAll(/#[0-9a-f]{6}/g)].map((match) => numberOf(match[0]));
+  const pairs = COLORS.flatMap((color, index) => [`${cssOf(color)} ${cssOf(COLORS[(index + 5) % COLORS.length])}`, `${cssOf(color)} sheen`]);
+  for (const theme of THEMES) {
+    const read = shades(tokensOf(theme));
+    const ink = inkFrom(read);
+    for (const place of PLACES) {
+      const grounds = groundsOf(place, read).map((ground) => (ground[0] << 16) | (ground[1] << 8) | ground[2]);
+      for (const paint of pairs) {
+        const stops = stopsIn(ink(paint, place, true));
+        assert.equal(stops.length, paint.endsWith("sheen") ? 7 : 3, paint);
+        assert.equal(ink(paint, place), cssOf(stops[0]), "the plain colour is the first of the ramp");
+        for (let index = 1; index < stops.length; index += 1) {
+          for (let share = 0; share <= 1; share += 0.125) {
+            const at = (shift: number): number => Math.round(((stops[index - 1] >> shift) & 255) * (1 - share) + ((stops[index] >> shift) & 255) * share);
+            const shown = (at(16) << 16) | (at(8) << 8) | at(0);
+            for (const ground of grounds) {
+              assert.ok(contrastOf(shown, ground) >= READABLE_CONTRAST - 0.05, `${theme}, ${place}: ${paint} shows ${cssOf(shown)} on ${cssOf(ground)}`);
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
+test("a plain role has no ramp, and an unreadable paint falls back to nothing", () => {
+  const ink = inkFrom(shades(tokensOf("dark")));
+  assert.equal(ink("#ff8800", "message", true), null);
+  assert.equal(ink(null, "message", true), null);
+  assert.equal(ink("var(--x) sheen", "message", true), null);
+});
+
 test("a custom theme or a chosen accent changes the ground, and the name follows it", () => {
   const custom = new Map([...tokensOf("dark"), ["surface-main", "rgb(250 246 230 / 1)"], ["bg-message-hover", "#efe9d2"], ["surface-sidebar", "#222"]]);
   const ink = inkFrom(shades(custom));
@@ -142,5 +175,14 @@ test("no component writes the colour of a role as text without making it readabl
   const found = sourceFiles(".svelte").filter(({ source }) => raw.test(source)).map(({ file }) => file);
   assert.deepEqual(found, []);
   const readers = sourceFiles(".svelte").filter(({ source }) => source.includes("$nameInk(")).map(({ file }) => file).sort();
-  assert.deepEqual(readers, ["components/EmbedMarkdown.svelte", "components/MemberList.svelte", "components/RichMessage.svelte", "components/SuggestionList.svelte"]);
+  assert.deepEqual(readers, [
+    "components/ChannelPermissions.svelte",
+    "components/EmbedMarkdown.svelte",
+    "components/MemberList.svelte",
+    "components/PopoutRoles.svelte",
+    "components/RichMessage.svelte",
+    "components/RoleManager.svelte",
+    "components/SuggestionList.svelte",
+    "components/guild/GuildMembers.svelte",
+  ]);
 });

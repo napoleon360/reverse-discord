@@ -2,7 +2,8 @@
   import { foldText } from "../../lib/settingsCatalog";
   import { accentColor, avatarPicture, displayName, initials } from "../../lib/format";
   import { motion } from "../../lib/avatarMotion";
-  import { roleColor } from "../../lib/permissions";
+  import { nameInk } from "../../lib/nameInk";
+  import { roleColor, rolePaint } from "../../lib/permissions";
   import { app, isEveryoneRole, openProfile, rolesOf } from "../../lib/store";
 
   const PAGE = 200;
@@ -56,7 +57,12 @@
           </span>
           <span class="roles">
             {#each rolesOf($app, member.id).filter((role) => !isEveryoneRole(role)) as role (role.id)}
-              <span class="ui-badge role" style:--role={roleColor(role.color) ?? undefined}>{role.name}</span>
+              <span
+                class="ui-badge role"
+                style:--role={roleColor(role.color) ?? undefined}
+                style:border-image={rolePaint(role) === roleColor(role.color) ? undefined : `${$nameInk(rolePaint(role), "list", true)} 1`}
+                >{role.name}</span
+              >
             {/each}
           </span>
         </button>

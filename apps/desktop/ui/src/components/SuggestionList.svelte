@@ -23,7 +23,11 @@
         {:else if suggestion.glyph}
           <span class="suggestion-glyph" aria-hidden="true">{suggestion.glyph}</span>
         {/if}
-        <span class="suggestion-label" style:color={$nameInk(suggestion.color, "card") ?? undefined}>
+        <span
+          class="suggestion-label"
+          style:color={$nameInk(suggestion.color, "card") ?? undefined}
+          style:--rcord-paint={$nameInk(suggestion.color, "card", true) ?? undefined}
+        >
           {suggestion.label}
         </span>
         {#if suggestion.detail}

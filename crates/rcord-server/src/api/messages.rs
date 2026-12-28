@@ -322,6 +322,12 @@ pub async fn show(
     Ok(Json(shown.remove(0)))
 }
 
+async fn show_on_the_web(state: &AppState, message_id: MessageId) {
+    if let Err(error) = rcord_db::repos::public_web::mark(&state.db.pool, message_id).await {
+        tracing::warn!(%error, "a message could not be shown on its public page");
+    }
+}
+
 pub async fn create(
     State(state): State<AppState>,
     user: Caller,
@@ -343,6 +349,7 @@ pub async fn create(
         Ok(incoming) => incoming,
         Err(refusal) => return Ok(refusal),
     };
+    let public = access.channel.public_web && !user.is_bot();
     let mut body = incoming.body;
     let committed =
         super::bot_files::commit(&state, user.id, incoming.files, &body.attachments).await?;
@@ -356,7 +363,12 @@ pub async fn create(
         .extend(committed.files.iter().map(|file| file.id));
     body.files = committed.files.clone();
     match post(&state, user.id, access, body, None, None).await {
-        Ok(message) => Ok(Json(message).into_response()),
+        Ok(message) => {
+            if public {
+                show_on_the_web(&state, message.id).await;
+            }
+            Ok(Json(message).into_response())
+        }
         Err(error) => {
             super::bot_files::forget(&state, user.id, &committed.files).await;
             Err(error)

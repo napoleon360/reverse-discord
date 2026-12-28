@@ -179,7 +179,7 @@ import {
   MUTE_MEMBERS,
   grants,
   grantsAny,
-  roleColor,
+  rolePaint,
 } from "./permissions";
 import type {
   AudioDevices,
@@ -1444,7 +1444,7 @@ export function rolesOf(state: AppState, userId: Id): Role[] {
 
 export function memberColor(state: AppState, userId: Id): string | null {
   const colored = rolesOf(state, userId).find((role) => role.color > 0);
-  return colored === undefined ? null : roleColor(colored.color);
+  return colored === undefined ? null : rolePaint(colored);
 }
 
 type ContextSources = Pick<
@@ -1526,7 +1526,7 @@ export function mentionContext(state: AppState, message: Message | DmMessage): M
     if (role !== undefined) {
       roles.set(roleId, {
         label: isEveryoneRole(role) ? "everyone" : role.name,
-        color: roleColor(role.color),
+        color: rolePaint(role),
       });
     }
   }
@@ -1619,7 +1619,7 @@ export function mentionDirectory(state: AppState): MentionDirectory {
       })),
       roles: state.roles
         .filter((role) => !isEveryoneRole(role) && (everyone || role.mentionable !== false))
-        .map((role) => ({ id: role.id, name: role.name, color: roleColor(role.color) })),
+        .map((role) => ({ id: role.id, name: role.name, color: rolePaint(role) })),
       channels: state.channels
         .filter((channel) => channel.kind === "text")
         .map((channel) => ({ id: channel.id, name: channel.name })),
@@ -2043,6 +2043,7 @@ function readChannel(payload: Record<string, unknown>): Channel | null {
     is_announcement: payload.is_announcement === true,
     default_spoiler: payload.default_spoiler === true,
     nsfw: payload.nsfw === true,
+    public_web: payload.public_web === true,
     summaries_disabled: payload.summaries_disabled === true,
     voice_encrypted: payload.voice_encrypted === true,
   });
@@ -2144,6 +2145,8 @@ function readRole(payload: Record<string, unknown>): Role | null {
     permissions: count(payload.permissions),
     position: count(payload.position),
     color: count(payload.color),
+    color_secondary: typeof payload.color_secondary === "number" ? payload.color_secondary : undefined,
+    style: payload.style === "gradient" || payload.style === "holographic" ? payload.style : undefined,
     hoist: payload.hoist === true,
     mentionable: payload.mentionable !== false,
   };

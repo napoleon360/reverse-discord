@@ -182,7 +182,7 @@ async fn closed(db: Db) {
 }
 
 fn is_ours(row: &str) -> bool {
-    const CHANGED: [&str; 24] = [
+    const CHANGED: [&str; 36] = [
         "table voice_departures",
         "table voice_places",
         "table erasures",
@@ -207,6 +207,18 @@ fn is_ours(row: &str) -> bool {
         "trigger trg_guild_applications_on_",
         "trigger trg_guild_vanities_on_delete ",
         "trigger trg_invites_never_meet_a_vanity ",
+        "table roles ",
+        "table messages ",
+        "table guild_boosts ",
+        "table guild_boost_rests ",
+        "table public_web_",
+        "table guild_public_names ",
+        "index idx_guild_boost",
+        "index idx_messages_public_web ",
+        "index idx_public_web_",
+        "trigger trg_guild_boosts_",
+        "trigger trg_public_web_",
+        "view public_web_",
     ];
     let index = row
         .strip_prefix("index ")
@@ -216,6 +228,9 @@ fn is_ours(row: &str) -> bool {
         || row.contains("sqlite_autoindex_family_")
         || row.contains("sqlite_autoindex_guild_vanities_")
         || row.contains("sqlite_autoindex_guild_guide_")
+        || row.contains("sqlite_autoindex_guild_boosts_")
+        || row.contains("sqlite_autoindex_guild_public_names_")
+        || row.contains("idx_guild_public_names_user")
         || index.is_some_and(|name| REFERENCE_INDEXES.contains(&format!("INDEX {name} ON")))
 }
 
@@ -240,7 +255,12 @@ async fn an_update_erases_the_notes_of_secret_reminders_from_a_copy_and_changes_
                 row = row.replace(&quoted, "NULL");
             }
             let row = row.replace("'sujet périmé'|'résumé périmé'", "'-'|'-'");
-            if row.starts_with("channels: ") || row.starts_with("attachments: ") {
+            if row.starts_with("roles: ") {
+                format!("{row}|NULL|'solid'")
+            } else if ["channels: ", "attachments: ", "messages: "]
+                .iter()
+                .any(|table| row.starts_with(table))
+            {
                 format!("{row}|0")
             } else {
                 row

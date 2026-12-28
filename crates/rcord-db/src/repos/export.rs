@@ -483,6 +483,7 @@ pub async fn head(
                 now: generated_at,
                 own: true,
                 moderator: false,
+                supporter: false,
             },
         )
         .await?
@@ -539,5 +540,7 @@ pub async fn head(
         safety: Some(safety(pool, user_id, generated_at).await?),
         guild_applications: super::admission::exported(pool, user_id, generated_at).await?,
         guide_progress: super::guides::exported(pool, user_id).await?,
+        guild_boosts: super::boosts::exported(pool, user_id).await?,
+        public_names: super::public_web::exported_names(pool, user_id).await?,
     }))
 }

@@ -3,7 +3,7 @@ import type { Rgb } from "./accent";
 import { cssColor } from "./cosmeticIds";
 
 export type NamePlace = "message" | "mention" | "list" | "card";
-export type NameInk = (color: string | null, place: NamePlace) => string | null;
+export type NameInk = (color: string | null, place: NamePlace, painted?: boolean) => string | null;
 export type Shade = readonly [red: number, green: number, blue: number, alpha: number];
 type Layers = readonly (readonly string[])[];
 
@@ -12,6 +12,12 @@ const REMEMBERED = 600;
 const BLACK: Rgb = [0, 0, 0];
 const WHITE: Rgb = [255, 255, 255];
 const DARK: Rgb = [29, 33, 42];
+const SHEEN: readonly Rgb[] = [
+  [120, 220, 255],
+  [255, 150, 230],
+];
+const SHEEN_SHARE = 0.45;
+const RAMP_SAMPLES = 8;
 
 const MESSAGES: Layers = [
   ["surface-main"],
@@ -80,6 +86,49 @@ export function readableInk(color: Rgb, grounds: readonly Rgb[]): Rgb {
   return best;
 }
 
+function rampContrast(stops: readonly Rgb[], grounds: readonly Rgb[]): number {
+  let lowest = Number.POSITIVE_INFINITY;
+  for (let index = 1; index < stops.length; index += 1) {
+    for (let sample = 0; sample <= RAMP_SAMPLES; sample += 1) {
+      lowest = Math.min(lowest, lowestContrast(mix(stops[index - 1], stops[index], sample / RAMP_SAMPLES), grounds));
+    }
+  }
+  return lowest;
+}
+
+export function readableRamp(stops: readonly Rgb[], grounds: readonly Rgb[]): readonly Rgb[] {
+  let best = stops;
+  let reached = rampContrast(stops, grounds);
+  for (let step = 1; step <= STEPS && reached < READABLE_CONTRAST; step += 1) {
+    for (const end of [WHITE, BLACK]) {
+      const candidate = stops.map((stop) => mix(stop, end, step / STEPS));
+      const found = rampContrast(candidate, grounds);
+      if (found > reached) {
+        best = candidate;
+        reached = found;
+      }
+    }
+  }
+  return best;
+}
+
+export function paintStops(paint: string): readonly Rgb[] {
+  const [first, second] = paint.split(" ");
+  const base = shadeOf(first);
+  if (base === null || second === undefined) {
+    return [];
+  }
+  const start = over(base, DARK);
+  const end = shadeOf(second);
+  return end === null
+    ? [start, ...SHEEN.map((tint) => mix(start, tint, SHEEN_SHARE)), start]
+    : [start, over(end, DARK)];
+}
+
+function ramp(inks: readonly string[]): string {
+  return `linear-gradient(90deg, ${[...inks, ...inks.slice(0, -1).reverse()].join(", ")})`;
+}
+
 export function inkFrom(token: (name: string) => Shade | null): NameInk {
   const grounds = new Map<NamePlace, Rgb[]>();
   const known = new Map<string, string>();
@@ -92,18 +141,24 @@ export function inkFrom(token: (name: string) => Shade | null): NameInk {
     grounds.set(place, found);
     return found;
   };
-  return (color, place) => {
+  return (paint, place, painted = false) => {
+    const color = paint?.split(" ")[0] ?? null;
     const shade = color === null ? null : shadeOf(color);
-    if (color === null || shade === null) {
+    const stops = paint === null ? [] : paintStops(paint);
+    if (painted && stops.length === 0) {
+      return null;
+    }
+    if (paint === null || shade === null) {
       return color;
     }
-    const key = `${place}${color}`;
+    const key = `${place}${paint}${painted ? "*" : ""}`;
     const held = known.get(key);
     if (held !== undefined) {
       return held;
     }
-    const [red, green, blue] = readableInk(over(shade, DARK), groundsOf(place));
-    const ink = cssColor((red << 16) | (green << 8) | blue);
+    const shades = stops.length === 0 ? [readableInk(over(shade, DARK), groundsOf(place))] : readableRamp(stops, groundsOf(place));
+    const inks = shades.map(([red, green, blue]) => cssColor((red << 16) | (green << 8) | blue));
+    const ink = painted ? ramp(inks) : inks[0];
     if (known.size >= REMEMBERED) {
       known.clear();
     }

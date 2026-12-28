@@ -19,6 +19,7 @@ use rcord_proto::gateway::{
 use rcord_proto::ids::{ChannelId, GuildId, RoleId, Snowflake, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{Channel, Role};
+use rcord_proto::role_style::{painted, RoleStyle, ROLE_STYLE_COLORS};
 use rcord_proto::safety::{AGE_CONFIRMATION, AGE_CONFIRMATION_CODE};
 use rcord_proto::social::{
     ChannelOverwrite, ChannelPermissions, MemberRoles, OverwriteSpec, OverwriteTarget,
@@ -280,6 +281,27 @@ fn merged_role(
             "color must be an RGB value up to {ROLE_COLOR_MAX} and position between 0 and {ROLE_POSITION_MAX}"
         )));
     }
+    let secondary = spec
+        .color_secondary
+        .unwrap_or(current.and_then(|role| role.color_secondary));
+    let implied = spec.color_secondary.map(|asked| match asked {
+        Some(_) => RoleStyle::Gradient,
+        None => RoleStyle::Solid,
+    });
+    let style = spec
+        .style
+        .or(implied)
+        .or(current.map(|role| role.style))
+        .unwrap_or_default();
+    let uncoloured = spec.style.or(implied).is_none();
+    if secondary.is_some_and(|secondary| secondary > ROLE_COLOR_MAX) {
+        return Err(AppError::BadRequest(format!(
+            "color_secondary must be an RGB value up to {ROLE_COLOR_MAX}"
+        )));
+    }
+    let (color_secondary, style) = painted(color, secondary, style)
+        .or(uncoloured.then_some((None, RoleStyle::Solid)))
+        .ok_or_else(|| AppError::BadRequest(ROLE_STYLE_COLORS.into()))?;
     Ok(Role {
         id,
         guild_id,
@@ -290,6 +312,8 @@ fn merged_role(
             .unwrap_or(Permissions::empty()),
         position,
         color,
+        color_secondary,
+        style,
         hoist: spec
             .hoist
             .or(current.map(|role| role.hoist))
@@ -316,6 +340,10 @@ fn everyone_spec_allowed(current: &Role, spec: &RoleSpec) -> bool {
         .is_none_or(|name| name.trim() == current.name);
     same_name
         && spec.color.is_none_or(|color| color == current.color)
+        && spec.style.is_none_or(|style| style == current.style)
+        && spec
+            .color_secondary
+            .is_none_or(|secondary| secondary == current.color_secondary)
         && spec.hoist.is_none_or(|hoist| hoist == current.hoist)
         && spec
             .mentionable
@@ -361,6 +389,8 @@ pub(super) async fn create_application_role(
         permissions: granted,
         position: 1,
         color: 0,
+        color_secondary: None,
+        style: RoleStyle::Solid,
         hoist: false,
         mentionable: false,
     };
@@ -566,6 +596,9 @@ pub async fn update(
     }
     announce_role(&state, GUILD_ROLE_UPDATE, &next);
     change.followed().await;
+    if next.is_everyone() {
+        super::public_web::follow(&state, guild_id).await;
+    }
     Audit::new(guild_id, user.id, AuditActionType::RoleUpdate)
         .target(next.id)
         .changes(role_changes(Some(&current), Some(&next)))
@@ -844,6 +877,7 @@ async fn permissions_editor(
 async fn announce_overwrite_effects(state: &AppState, channel: &Channel, change: &Change<'_>) {
     super::channels::announce_update(state, channel).await;
     change.followed().await;
+    super::public_web::follow(state, channel.guild_id).await;
 }
 
 fn validated_overwrite(
@@ -1215,6 +1249,8 @@ mod tests {
             permissions,
             position,
             color: 0,
+            color_secondary: None,
+            style: RoleStyle::Solid,
             hoist: false,
             mentionable: true,
         }
@@ -1243,6 +1279,8 @@ mod tests {
             RoleSpec {
                 name: Some("  Admins ".into()),
                 color: Some(0x00FF_0000),
+                color_secondary: None,
+                style: None,
                 hoist: Some(true),
                 position: Some(3),
                 permissions: Some(Permissions::MANAGE_GUILD),
@@ -1417,6 +1455,8 @@ mod tests {
             &RoleSpec {
                 name: Some(format!(" {} ", everyone.name)),
                 color: Some(0),
+                color_secondary: None,
+                style: None,
                 hoist: Some(false),
                 position: Some(0),
                 permissions: Some(Permissions::empty()),
@@ -1590,6 +1630,7 @@ mod tests {
                 summaries_disabled: false,
                 voice_encrypted: false,
                 nsfw: false,
+                public_web: false,
             },
             granted: Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
             restriction: None,

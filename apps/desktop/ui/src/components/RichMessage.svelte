@@ -535,8 +535,10 @@
           class="mention"
           class:self={node.self}
           style:color={$nameInk(node.color, "mention") ?? undefined}
+          style:--rcord-paint={$nameInk(node.color, "mention", true) ?? undefined}
           onclick={(event) => mentionClicked(node.id, event)}>@{node.label}</button
         >{:else}<span class="mention" class:self={node.self} style:color={$nameInk(node.color, "mention") ?? undefined}
+          style:--rcord-paint={$nameInk(node.color, "mention", true) ?? undefined}
           >@{node.label}</span
         >{/if}{:else if node.kind === "channel" && node.hidden === true}<span
         class="mention channel hidden"
@@ -709,6 +711,7 @@
           data-name-font={nameLook?.font}
           data-gradient={nameLook?.gradient ? "" : undefined}
           style:color={$nameInk(authorColor, "message") ?? nameLook?.color ?? undefined}
+          style:--rcord-paint={$nameInk(authorColor, "message", true) ?? undefined}
           style:--name-from={nameLook?.gradient ? nameLook.color : undefined}
           style:--name-to={nameLook?.gradient ?? undefined}
           onclick={(event) => onauthor?.(event)}

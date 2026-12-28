@@ -3,6 +3,7 @@ use crate::ids::{AttachmentId, ChannelId, GuildId, MessageId, RoleId, ThreadId, 
 use crate::patch::nullable;
 use crate::permissions::Permissions;
 use crate::poll::{CreatePollRequest, Poll};
+use crate::role_style::RoleStyle;
 use crate::social::ReactionSummary;
 use crate::thread::Thread;
 use serde::{Deserialize, Serialize};
@@ -242,6 +243,8 @@ pub struct Channel {
     pub voice_encrypted: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub nsfw: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub public_web: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permission_overwrites: Vec<crate::social::PermissionOverwrite>,
 }
@@ -273,6 +276,7 @@ impl Channel {
             summaries_disabled: false,
             voice_encrypted: false,
             nsfw: false,
+            public_web: false,
             permission_overwrites: Vec::new(),
         }
     }
@@ -735,6 +739,10 @@ pub struct Role {
     pub position: i32,
     #[serde(default)]
     pub color: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_secondary: Option<u32>,
+    #[serde(default, skip_serializing_if = "RoleStyle::is_solid")]
+    pub style: RoleStyle,
     #[serde(default)]
     pub hoist: bool,
     #[serde(default = "mentionable_by_default")]
@@ -758,6 +766,8 @@ impl Role {
             permissions: Permissions::everyone_default(),
             position: 0,
             color: 0,
+            color_secondary: None,
+            style: RoleStyle::Solid,
             hoist: false,
             mentionable: true,
         }

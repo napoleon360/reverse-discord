@@ -341,6 +341,10 @@ pub struct DataExport {
     pub guild_applications: Vec<crate::admission::ExportedApplication>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub guide_progress: Vec<crate::guide::ExportedGuideTask>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guild_boosts: Vec<crate::boosts::ExportedBoost>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub public_names: Vec<crate::ids::GuildId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

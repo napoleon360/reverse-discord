@@ -147,6 +147,7 @@ pub enum ProfileBadge {
     Founder,
     InstanceAdmin,
     GuildModerator,
+    GuildSupporter,
     Pioneer,
 }
 

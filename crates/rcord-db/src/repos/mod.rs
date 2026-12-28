@@ -8,6 +8,7 @@ pub mod attachments;
 pub mod automations;
 pub mod automod;
 pub mod bookmarks;
+pub mod boosts;
 pub mod channel_prefs;
 pub mod channels;
 pub mod chat;
@@ -59,6 +60,7 @@ pub mod passkeys;
 pub mod polls;
 pub mod preferences;
 pub mod profiles;
+pub mod public_web;
 pub mod push;
 pub mod qr_logins;
 pub mod reactions;
@@ -202,6 +204,8 @@ mod j63a_tests;
 mod j63b_tests;
 #[cfg(test)]
 mod j64a_tests;
+#[cfg(test)]
+mod j64b_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

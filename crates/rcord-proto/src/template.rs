@@ -13,6 +13,7 @@ use crate::rest::{
     ChannelType, CHANNEL_POSITION_MAX, CHANNEL_SLOWMODE_MAX_SECS, CHANNEL_TOPIC_MAX_CHARS,
     CHANNEL_USER_LIMIT_MAX, GUILD_CHANNELS_MAX,
 };
+use crate::role_style::{painted, RoleStyle, ROLE_STYLE_COLORS};
 use crate::stage::validated_stage_topic;
 use crate::Permissions;
 use serde::{Deserialize, Serialize};
@@ -69,6 +70,10 @@ pub struct TemplateRole {
     pub permissions: Permissions,
     #[serde(default)]
     pub color: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_secondary: Option<u32>,
+    #[serde(default, skip_serializing_if = "RoleStyle::is_solid")]
+    pub style: RoleStyle,
     #[serde(default)]
     pub hoist: bool,
     #[serde(default = "yes")]
@@ -205,10 +210,14 @@ fn validated_roles(roles: Vec<TemplateRole>) -> Result<Vec<TemplateRole>, String
     roles
         .into_iter()
         .map(|role| {
-            if role.color > 0x00ff_ffff {
+            if role.color.max(role.color_secondary.unwrap_or_default()) > 0x00ff_ffff {
                 return Err("role colors are 24-bit RGB values".to_string());
             }
+            let (color_secondary, style) = painted(role.color, role.color_secondary, role.style)
+                .ok_or_else(|| ROLE_STYLE_COLORS.to_string())?;
             Ok(TemplateRole {
+                color_secondary,
+                style,
                 name: printable_name("role name", &role.name, TEMPLATE_NAME_MAX_CHARS)?,
                 ..role
             })

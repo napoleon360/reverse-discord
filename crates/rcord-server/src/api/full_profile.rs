@@ -98,6 +98,10 @@ pub(crate) async fn details_for(
         }
         _ => false,
     };
+    let supporter = match guild {
+        Some(guild_id) => rcord_db::repos::boosts::supports(pool, guild_id, target).await?,
+        None => false,
+    };
     let mut details = full_profile::details(
         pool,
         target,
@@ -107,6 +111,7 @@ pub(crate) async fn details_for(
             now: now(),
             own,
             moderator,
+            supporter,
         },
     )
     .await?;

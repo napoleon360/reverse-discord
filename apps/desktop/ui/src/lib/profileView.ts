@@ -9,7 +9,8 @@ export type ProfileBadge =
   | "guild_moderator"
   | "active_developer"
   | "pioneer"
-  | "long_time_member";
+  | "long_time_member"
+  | "guild_supporter";
 
 export type BadgeTier = "bronze" | "silver" | "gold" | "platinum";
 
@@ -64,6 +65,7 @@ export const BADGE_LABELS: Readonly<Record<ProfileBadge, string>> = {
   active_developer: "Développeur actif",
   pioneer: "Pionnier",
   long_time_member: "Membre de longue date",
+  guild_supporter: "Soutient ce serveur",
 };
 
 export const BADGE_HINTS: Readonly<Record<ProfileBadge, string>> = {
@@ -76,6 +78,7 @@ export const BADGE_HINTS: Readonly<Record<ProfileBadge, string>> = {
   active_developer: "A créé au moins une application dans le Portail Développeur.",
   pioneer: "Compte créé dans les 90 premiers jours de l’instance.",
   long_time_member: "Compte créé il y a plus d’un an.",
+  guild_supporter: "A placé un soutien sur ce serveur. Ce badge ne paraît qu’ici.",
 };
 
 export const TIER_LABELS: Readonly<Record<BadgeTier, string>> = {

@@ -138,6 +138,8 @@ async fn write_all(
         safety,
         guild_applications,
         guide_progress,
+        guild_boosts,
+        public_names,
     } = head;
     out.raw("{\"format\":");
     out.value(&format)?;
@@ -205,6 +207,12 @@ async fn write_all(
     }
     if !guide_progress.is_empty() {
         out.field("guide_progress", &guide_progress)?;
+    }
+    if !guild_boosts.is_empty() {
+        out.field("guild_boosts", &guild_boosts)?;
+    }
+    if !public_names.is_empty() {
+        out.field("public_names", &public_names)?;
     }
     out.raw("}");
     out.flush().await

@@ -533,6 +533,14 @@ pub struct RoleSpec {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<u32>,
+    #[serde(
+        default,
+        deserialize_with = "nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub color_secondary: Option<Option<u32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<crate::role_style::RoleStyle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hoist: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -18,6 +18,7 @@
   import type { CropResult } from "../lib/crop";
   import CosmeticsEditor from "./settings/CosmeticsEditor.svelte";
   import Icon from "./Icon.svelte";
+  import PublicName from "./PublicName.svelte";
   import RcordSwitch from "./RcordSwitch.svelte";
 
   type Props = { guildId: Id };
@@ -284,6 +285,8 @@
     <p class="ui-alert danger" role="alert">{entranceFailure}</p>
   {/if}
 </fieldset>
+
+<PublicName {guildId} quiet={!$app.channels.some((channel) => channel.public_web === true)} />
 
 {#if cropping !== null}
   {@const file = cropping}

@@ -392,3 +392,11 @@ Les commandes proposées dans un MP se relisent avec `GET /dms/{id}/commands` ; 
 - `GUILD_GUIDE_UPDATE` : `{ guild_id }`, aux membres du serveur. `MEMBER_GUIDE_UPDATE` : `{ guild_id }`, aux sessions du membre dont une étape vient d’être cochée ou qui a masqué son guide. Aucun salon n’y est nommé.
 - Aucun de ces événements n’est envoyé à un robot.
 - Un candidat ne reçoit aucun autre événement du serveur : il n’en est pas membre. À l’approbation, il reçoit `GUILD_CREATE` comme pour une entrée ordinaire.
+
+## Soutiens, styles de rôles et pages publiques (J64b)
+
+- `GUILD_BOOSTS_UPDATE` : `{ guild_id }`, aux membres du serveur. Ni nom, ni nombre : le client relit `GET /guilds/{id}/boosts`.
+- `GUILD_PUBLIC_WEB_UPDATE` : `{ guild_id }`, aux membres du serveur, quand un réglage de pages publiques change ou qu’un salon ouvert se ferme de lui-même (droits retirés, limite d’âge). Aucun salon n’y est nommé.
+- `CHANNEL_UPDATE` porte `public_web: true` tant que le salon a une page publique, aux personnes qui voient ce salon.
+- `GUILD_ROLE_CREATE` et `GUILD_ROLE_UPDATE` portent `style` et `color_secondary`.
+- Les deux premiers événements ne sont envoyés à aucun robot.

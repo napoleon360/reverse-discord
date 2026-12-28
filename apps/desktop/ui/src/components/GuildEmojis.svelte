@@ -5,13 +5,13 @@
   import { app, findUser } from "../lib/store";
   import { addGuildEmoji, removeGuildEmoji } from "../lib/guildActions";
   import Icon from "./Icon.svelte";
+  import SlotCount from "./guild/SlotCount.svelte";
   import GuildSuperReactions from "./GuildSuperReactions.svelte";
 
   type Props = { guildId: Id; canManage: boolean };
 
   const NAME_PATTERN = /^[A-Za-z0-9_]{2,32}$/;
   const EMOJI_TYPES = "image/png,image/webp,image/gif";
-  const GUILD_EMOJIS_MAX = 200;
 
   let { guildId, canManage }: Props = $props();
 
@@ -84,7 +84,7 @@
 <div class="guild-emojis" data-testid="guild-emojis">
   <p class="ui-hint">
     Les emojis de ce serveur sont utilisables par ses membres partout : dans les autres serveurs,
-    les messages privés et les réactions. {emojis.length} sur {GUILD_EMOJIS_MAX}.
+    les messages privés et les réactions. <SlotCount {guildId} kind="emojis" count={emojis.length} />
   </p>
 
   {#if canManage}

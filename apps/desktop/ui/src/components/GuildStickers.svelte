@@ -7,12 +7,12 @@
   import { displayName, formatBytes } from "../lib/format";
   import { app, findUser } from "../lib/store";
   import Icon from "./Icon.svelte";
+  import SlotCount from "./guild/SlotCount.svelte";
 
   type Props = { guildId: Id; canManage: boolean };
 
   const STICKER_TYPES = "image/png,image/apng,image/webp,image/gif";
   const STICKER_MAX_BYTES = 512 * 1024;
-  const GUILD_STICKERS_MAX = 60;
   const NAME_PATTERN = /^[\p{L}\p{N} _-]{2,30}$/u;
 
   let { guildId, canManage }: Props = $props();
@@ -117,7 +117,7 @@
 <div class="guild-stickers" data-testid="guild-stickers">
   <p class="ui-hint">
     Les autocollants de ce serveur s'envoient depuis le bouton GIF du compositeur, partout où ses membres écrivent
-    (autres serveurs et messages privés compris). {stickers?.length ?? 0} sur {GUILD_STICKERS_MAX}.
+    (autres serveurs et messages privés compris). <SlotCount {guildId} kind="stickers" count={stickers?.length ?? 0} />
   </p>
 
   {#if canManage}

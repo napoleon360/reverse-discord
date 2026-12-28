@@ -18,7 +18,7 @@ use axum::{Json, Router};
 use rcord_db::repos::emojis::{self, InsertOutcome};
 use rcord_proto::emoji::{
     find_tokens, is_emoji_name, CustomEmoji, EmojiId, EmojiToken, GuildEmojisUpdateEvent,
-    EMOJI_MAX_BYTES, EMOJI_MAX_EDGE, EMOJI_NAME_MAX_CHARS, EMOJI_NAME_MIN_CHARS, GUILD_EMOJIS_MAX,
+    EMOJI_MAX_BYTES, EMOJI_MAX_EDGE, EMOJI_NAME_MAX_CHARS, EMOJI_NAME_MIN_CHARS,
     GUILD_EMOJIS_UPDATE,
 };
 use rcord_proto::ids::{GuildId, Snowflake, UserId};
@@ -276,6 +276,7 @@ pub async fn upload(
             return Err(error);
         }
     };
+    let most = usize::try_from(super::boosts::limits(&state, guild_id).await?.emojis).unwrap_or(0);
     let emoji = CustomEmoji {
         id,
         guild_id,
@@ -284,14 +285,14 @@ pub async fn upload(
         animated,
         created_at: AppState::now_secs() as i64,
     };
-    let outcome = emojis::insert(&state.db.pool, &emoji, GUILD_EMOJIS_MAX).await;
+    let outcome = emojis::insert(&state.db.pool, &emoji, most).await;
     let refusal = match outcome {
         Ok(InsertOutcome::Created) => None,
         Ok(InsertOutcome::NameTaken) => Some(AppError::BadRequest(
             "this server already has an emoji with that name".into(),
         )),
         Ok(InsertOutcome::GuildFull) => Some(AppError::BadRequest(format!(
-            "a server holds at most {GUILD_EMOJIS_MAX} emojis"
+            "a server holds at most {most} emojis"
         ))),
         Err(error) => Some(error.into()),
     };

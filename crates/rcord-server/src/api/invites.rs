@@ -91,7 +91,9 @@ pub async fn list(
     let guild_id = GuildId::from_u64(guild_id);
     require_member(&state, guild_id, user.id).await?;
     let granted = guilds::member_permissions(&state.db.pool, guild_id, user.id).await?;
-    let own_only = (!granted.grants(Permissions::MANAGE_GUILD)).then_some(user.id);
+    let restriction = super::moderation::restriction(&state, guild_id, user.id, granted).await?;
+    let manages = restriction.is_none() && granted.grants(Permissions::MANAGE_GUILD);
+    let own_only = (!manages).then_some(user.id);
     Ok(Json(
         invites::list_active(&state.db.pool, guild_id, own_only).await?,
     ))

@@ -142,6 +142,8 @@ pub struct AppState {
     pub summary_strikes: Arc<crate::summaries::Strikes>,
     pub marketplace: Arc<crate::api::marketplace::Marketplace>,
     pub request_turn: Arc<Mutex<()>>,
+    pub boosts: rcord_proto::boosts::BoostPolicy,
+    pub public_web: Arc<crate::api::public_web::PublicWeb>,
 }
 
 impl AppState {
@@ -158,6 +160,11 @@ impl AppState {
         let sfu = Arc::new(SfuLink::new(
             config.voice_control_addr.clone(),
             &config.voice_token_secret,
+        ));
+        let public_web = Arc::new(crate::api::public_web::PublicWeb::new(
+            false,
+            None,
+            &config.public_host,
         ));
         let totp_vault = Arc::new(TotpVault::from_sources(&[&config.voice_token_secret]));
         let webauthn = Arc::new(crate::webauthn::Policy::new(
@@ -230,6 +237,8 @@ impl AppState {
             summary_strikes: Arc::new(crate::summaries::Strikes::default()),
             marketplace: Arc::new(crate::api::marketplace::Marketplace::default()),
             request_turn: Arc::new(Mutex::new(())),
+            boosts: rcord_proto::boosts::BoostPolicy::default(),
+            public_web,
         }
     }
 

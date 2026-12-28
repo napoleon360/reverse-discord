@@ -76,9 +76,11 @@
           type="button"
           class="mention"
           style:color={$nameInk(node.color, "mention") ?? undefined}
+          style:--rcord-paint={$nameInk(node.color, "mention", true) ?? undefined}
           data-testid="embed-mention"
           onclick={(event) => profile(node.id, event)}>@{node.label}</button
-        >{:else}<span class="mention" style:color={$nameInk(node.color, "mention") ?? undefined} data-testid="embed-mention">@{node.label}</span
+        >{:else}<span class="mention" style:color={$nameInk(node.color, "mention") ?? undefined}
+          style:--rcord-paint={$nameInk(node.color, "mention", true) ?? undefined} data-testid="embed-mention">@{node.label}</span
         >{/if}{:else if node.kind === "channel" && node.hidden === true}<span class="mention hidden">#{node.name}</span
       >{:else if node.kind === "channel"}<button
         type="button"

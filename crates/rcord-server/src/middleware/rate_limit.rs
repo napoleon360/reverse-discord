@@ -87,6 +87,21 @@ pub const INVITE_TIER: Tier = Tier {
     burst: 40.0,
     refill_per_sec: 0.5,
 };
+pub const PUBLIC_PAGE_TIER: Tier = Tier {
+    name: "public-page",
+    burst: 60.0,
+    refill_per_sec: 1.0,
+};
+pub const PUBLIC_PICTURE_TIER: Tier = Tier {
+    name: "public-picture",
+    burst: 300.0,
+    refill_per_sec: 10.0,
+};
+pub const PUBLIC_WHOLE_TIER: Tier = Tier {
+    name: "public-whole",
+    burst: 600.0,
+    refill_per_sec: 60.0,
+};
 pub const CONNECTION_TIER: Tier = Tier {
     name: "connection",
     burst: 30.0,
@@ -282,6 +297,27 @@ pub fn invite_page_admitted(state: &AppState, req: &Request) -> bool {
             INVITE_TIER.refill_per_sec,
         )
         .is_ok()
+}
+
+pub fn public_page_admitted(
+    state: &AppState,
+    req: &Request,
+    picture: bool,
+) -> Result<(), Duration> {
+    let tier = if picture {
+        PUBLIC_PICTURE_TIER
+    } else {
+        PUBLIC_PAGE_TIER
+    };
+    let key = client_key(client_ip(req, &state.http.trusted_proxies));
+    for (tier, key) in [(tier, key.as_str()), (PUBLIC_WHOLE_TIER, "all")] {
+        state.rate_limiter.take(
+            &format!("{}:{key}", tier.name),
+            tier.burst,
+            tier.refill_per_sec,
+        )?;
+    }
+    Ok(())
 }
 
 pub fn connection_page_admitted(state: &AppState, req: &Request) -> bool {

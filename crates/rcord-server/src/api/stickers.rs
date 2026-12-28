@@ -18,9 +18,9 @@ use rcord_db::repos::chat::{self, StickerEdit, StickerOutcome};
 use rcord_proto::chat::{
     clean_sticker_name, clean_sticker_tags, detect_sticker_format, parse_sticker_file,
     sticker_file, sticker_url, EditStickerRequest, GuildStickersUpdateEvent, Sticker, StickerId,
-    GUILD_STICKERS_MAX, GUILD_STICKERS_UPDATE, STICKERS_PER_MESSAGE_MAX, STICKER_MAX_BYTES,
-    STICKER_MAX_EDGE, STICKER_NAME_MAX_CHARS, STICKER_NAME_MIN_CHARS, STICKER_TAGS_MAX_CHARS,
-    STICKER_UNUSABLE, STICKER_UNUSABLE_CODE,
+    GUILD_STICKERS_UPDATE, STICKERS_PER_MESSAGE_MAX, STICKER_MAX_BYTES, STICKER_MAX_EDGE,
+    STICKER_NAME_MAX_CHARS, STICKER_NAME_MIN_CHARS, STICKER_TAGS_MAX_CHARS, STICKER_UNUSABLE,
+    STICKER_UNUSABLE_CODE,
 };
 use rcord_proto::ids::{GuildId, Snowflake, UserId};
 use rcord_proto::moderation::AuditActionType;
@@ -224,17 +224,18 @@ pub async fn upload(
         created_at: AppState::now_secs() as i64,
         url: sticker_url(id, format),
     };
+    let most = i64::from(super::boosts::limits(&state, guild_id).await?.stickers);
     let directory = emoji_dir(&state.config);
     local_fs::ensure(&directory).await.map_err(io_failure)?;
     let file = directory.join(sticker_file(id, format));
     tokio::fs::write(&file, &bytes).await.map_err(io_failure)?;
-    let refusal = match chat::insert_sticker(&state.db.pool, &sticker, GUILD_STICKERS_MAX).await {
+    let refusal = match chat::insert_sticker(&state.db.pool, &sticker, most).await {
         Ok(StickerOutcome::Created) => None,
         Ok(StickerOutcome::NameTaken) => Some(AppError::BadRequest(
             "this server already has a sticker with that name".into(),
         )),
         Ok(StickerOutcome::GuildFull) => Some(AppError::BadRequest(format!(
-            "a server holds at most {GUILD_STICKERS_MAX} stickers"
+            "a server holds at most {most} stickers"
         ))),
         Err(error) => Some(error.into()),
     };

@@ -34,7 +34,7 @@
   import Icon from "./StartIcon.svelte";
 
   type Props = {
-    onsettings?: (section: "overview" | "profile" | "applications") => void;
+    onsettings?: (section: "overview" | "boosts" | "profile" | "applications") => void;
     onpermissions?: (channelId: Id) => void;
     onnavigate?: () => void;
     onnotifications?: () => void;
@@ -211,8 +211,8 @@
       onnotifications?.();
     } else if (action === "privacy") {
       onprivacy?.();
-    } else if (action === "profile") {
-      onsettings?.("profile");
+    } else if (action === "profile" || action === "boosts") {
+      onsettings?.(action);
     } else if (action === "official-config") {
       configureOfficial();
     } else if (action === "leave") {

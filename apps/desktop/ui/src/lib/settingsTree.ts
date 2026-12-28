@@ -481,6 +481,8 @@ export type GuildSection =
   | "access"
   | "applications"
   | "guide"
+  | "boosts"
+  | "public-web"
   | "integrations"
   | "automations"
   | "activities"
@@ -526,6 +528,7 @@ export function guildGroups(guildName: string, grants: GuildGrants): GuildNavGro
       { id: "identity", label: "Identité / Tag", icon: "tag" },
     );
   }
+  server.push({ id: "boosts", label: "Soutiens", icon: "rocket" });
   const groups: GuildNavGroup[] = [{ title: guildName === "" ? "Serveur" : guildName, entries: server }];
   if (moderation.length > 0) {
     groups.push({ title: "Modération", entries: moderation });
@@ -555,6 +558,7 @@ export function guildGroups(guildName: string, grants: GuildGrants): GuildNavGro
       { id: "rules", label: "Règlement", icon: "shield-check" },
       { id: "onboarding", label: "Accueil", icon: "sparkle" },
       { id: "guide", label: "Guide du serveur", icon: "graduation" },
+      { id: "public-web", label: "Pages publiques", icon: "globe" },
     );
   }
   groups.push({ title: "Membres & Accès", entries: access });

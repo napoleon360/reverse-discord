@@ -1,3 +1,5 @@
+import type { Role } from "./api";
+
 export const VIEW_CHANNEL = 1 << 0;
 export const SEND_MESSAGES = 1 << 1;
 export const MANAGE_MESSAGES = 1 << 2;
@@ -78,4 +80,12 @@ export function colorToHex(color: number): string {
 
 export function roleColor(color: number): string | null {
   return color > 0 ? colorToHex(color) : null;
+}
+
+export function rolePaint(role: Pick<Role, "color" | "color_secondary" | "style">): string | null {
+  const color = roleColor(role.color);
+  if (color === null || (role.style ?? "solid") === "solid") {
+    return color;
+  }
+  return `${color} ${role.style === "gradient" ? colorToHex(role.color_secondary ?? role.color) : "sheen"}`;
 }

@@ -4,7 +4,8 @@
   import { listOverwrites, request } from "../lib/api";
   import type { ChannelOverwrite, Id, OverwriteTarget } from "../lib/api";
   import { displayName } from "../lib/format";
-  import { MANAGE_ROLES, grants, roleColor } from "../lib/permissions";
+  import { MANAGE_ROLES, grants, roleColor, rolePaint } from "../lib/permissions";
+  import { nameInk } from "../lib/nameInk";
   import { overwriteChoice, withChoice } from "../lib/overwriteChoice";
   import { CHANNEL_PERMISSION_FLAGS } from "../lib/permissionFlags";
   import type { OverwriteChoice } from "../lib/overwriteChoice";
@@ -321,7 +322,7 @@
             aria-current={selected?.id === role.id ? "true" : undefined}
             onclick={() => select({ id: role.id, kind: "role" })}
           >
-            <span class="swatch" style:background={roleColor(role.color) ?? "#949ba4"}></span>
+            <span class="swatch" style:background={$nameInk(rolePaint(role), "list", true) ?? roleColor(role.color) ?? "#949ba4"}></span>
             <span class="target-name">{isEveryoneRole(role) ? EVERYONE_LABEL : role.name}</span>
             {#if isCustom(role.id)}
               <span class="badge" title="Réglage propre à ce salon">réglé</span>

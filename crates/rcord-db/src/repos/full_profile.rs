@@ -45,6 +45,7 @@ pub struct DetailsView {
     pub now: i64,
     pub own: bool,
     pub moderator: bool,
+    pub supporter: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -174,6 +175,7 @@ pub fn badges(
     basics: &ProfileBasics,
     develops: bool,
     moderator: bool,
+    supporter: bool,
     now: i64,
 ) -> Vec<ProfileBadge> {
     let mut badges = Vec::new();
@@ -194,6 +196,9 @@ pub fn badges(
     }
     if moderator && !basics.bot && !basics.system {
         badges.push(ProfileBadge::GuildModerator);
+    }
+    if supporter && !basics.bot && !basics.system {
+        badges.push(ProfileBadge::GuildSupporter);
     }
     if develops {
         badges.push(ProfileBadge::ActiveDeveloper);
@@ -470,7 +475,7 @@ pub async fn details(
         ranked.retain(|badge| !badge.kind.is_activity());
     }
     arranged_ranked(&mut ranked, &basics.badge_layout, view.own);
-    let mut shown = badges(&basics, develops, view.moderator, view.now);
+    let mut shown = badges(&basics, develops, view.moderator, view.supporter, view.now);
     arranged_badges(&mut shown, &basics.badge_layout, view.own);
     let cosmetics = super::users::cosmetics_of(pool, user_id).await?;
     let entrance_sound = if view.own {

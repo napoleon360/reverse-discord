@@ -38,6 +38,7 @@ from .models import (
     ReactionSummary,
     ReactionUsers,
     Role,
+    RoleStyle,
     Thread,
     User,
     VoiceState,
@@ -350,13 +351,15 @@ class RcordApi:
         *,
         name: str | None = None,
         color: int | None = None,
+        color_secondary: int | None = None,
+        style: RoleStyle | None = None,
         hoist: bool | None = None,
         position: int | None = None,
         permissions: int | None = None,
         mentionable: bool | None = None,
         reason: str | None = None,
     ) -> Role:
-        body = _kept({"name": name, "color": color, "hoist": hoist, "position": position, "permissions": permissions, "mentionable": mentionable})
+        body = _kept({"name": name, "color": color, "color_secondary": color_secondary, "style": style, "hoist": hoist, "position": position, "permissions": permissions, "mentionable": mentionable})
         return await self.rest.post(f"/guilds/{_segment(guild_id)}/roles", body, reason=reason)
 
     async def edit_role(
@@ -366,13 +369,15 @@ class RcordApi:
         *,
         name: str | None = None,
         color: int | None = None,
+        color_secondary: int | None = None,
+        style: RoleStyle | None = None,
         hoist: bool | None = None,
         position: int | None = None,
         permissions: int | None = None,
         mentionable: bool | None = None,
         reason: str | None = None,
     ) -> Role:
-        body = _kept({"name": name, "color": color, "hoist": hoist, "position": position, "permissions": permissions, "mentionable": mentionable})
+        body = _kept({"name": name, "color": color, "color_secondary": color_secondary, "style": style, "hoist": hoist, "position": position, "permissions": permissions, "mentionable": mentionable})
         return await self.rest.patch(f"/guilds/{_segment(guild_id)}/roles/{_segment(role_id)}", body, reason=reason)
 
     async def delete_role(self, guild_id: str, role_id: str, *, reason: str | None = None) -> None:

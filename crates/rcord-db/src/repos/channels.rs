@@ -30,12 +30,14 @@ const CHANNEL_COLUMNS: &str = "id, guild_id, name,
      parent_id, position, topic, slowmode_secs, user_limit, voice_status, is_temp_voice_generator,
      (SELECT t.owner_id FROM temp_voice_channels t WHERE t.channel_id = channels.id),
      is_announcement,
-     default_spoiler | (summaries_disabled << 1) | (voice_encrypted << 2) | (nsfw << 3)";
+     default_spoiler | (summaries_disabled << 1) | (voice_encrypted << 2) | (nsfw << 3)
+     | (EXISTS (SELECT 1 FROM public_web_open o WHERE o.channel_id = channels.id) << 4)";
 
 const SPOILER_FLAG: i64 = 1;
 const UNSUMMARIZED_FLAG: i64 = 2;
 const ENCRYPTED_FLAG: i64 = 4;
 const NSFW_FLAG: i64 = 8;
+const PUBLIC_WEB_FLAG: i64 = 16;
 
 fn stored_kind(kind: ChannelType) -> &'static str {
     match kind {
@@ -401,6 +403,7 @@ fn map_channel(row: ChannelRow) -> Option<Channel> {
         summaries_disabled: flags & UNSUMMARIZED_FLAG != 0,
         voice_encrypted: flags & ENCRYPTED_FLAG != 0,
         nsfw: flags & NSFW_FLAG != 0,
+        public_web: flags & PUBLIC_WEB_FLAG != 0,
         permission_overwrites: Vec::new(),
     })
 }

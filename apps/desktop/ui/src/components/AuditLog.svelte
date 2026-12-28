@@ -64,6 +64,8 @@
     application_reject: "Candidature refusée",
     vanity_update: "Adresse du serveur modifiée",
     guide_update: "Guide du serveur modifié",
+    boost_update: "Soutien au serveur modifié",
+    public_web_update: "Pages publiques modifiées",
   };
   const AUDIT_ACTION_TYPES = Object.keys(ACTION_LABELS) as AuditActionType[];
 

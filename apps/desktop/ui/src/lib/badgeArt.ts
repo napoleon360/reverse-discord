@@ -201,6 +201,11 @@ const SHAPES = {
     shade: ["M12 1.6H18V7.4C18 11.2 15.4 13.8 12 13.8z"],
     ink: [radial(5, 3, 1.3, 12, 7.2, -90)],
   }),
+  heart: shape({
+    body: ["M12 22C5.6 17.4 1.6 13.4 1.6 8.4C1.6 4.8 4.2 2.4 7.2 2.4C9.2 2.4 11 3.4 12 5.2C13 3.4 14.8 2.4 16.8 2.4C19.8 2.4 22.4 4.8 22.4 8.4C22.4 13.4 18.4 17.4 12 22z"],
+    shade: ["M12 5.2C13 3.4 14.8 2.4 16.8 2.4C19.8 2.4 22.4 4.8 22.4 8.4C22.4 13.4 18.4 17.4 12 22z"],
+    line: ["M8 11.6L12 7.8L16 11.6", "M12 8.4V16"],
+  }),
 } as const satisfies Record<string, BadgeShape>;
 
 type ShapeName = keyof typeof SHAPES;
@@ -215,6 +220,7 @@ const ROLE_ART: Readonly<Record<ProfileBadge, { tone: BadgeTone; shape: ShapeNam
   active_developer: { tone: "teal", shape: "tag" },
   pioneer: { tone: "sky", shape: "flag" },
   long_time_member: { tone: "bronze", shape: "hourglass" },
+  guild_supporter: { tone: "violet", shape: "heart" },
 };
 
 const RANKED_SHAPES: Readonly<Record<RankedKind, ShapeName>> = {

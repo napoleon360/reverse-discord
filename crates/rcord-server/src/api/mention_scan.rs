@@ -21,6 +21,29 @@ const FENCE_LANGUAGE_MAX: usize = 24;
 const FENCE_LANGUAGE: &str = "_+#.-";
 pub(crate) const SPOILER_VEIL: &str = "[spoiler]";
 
+pub(crate) mod marks {
+    pub const FIRST: char = '\u{E000}';
+    pub const LAST: char = '\u{E01F}';
+    pub const STRONG: (char, char) = ('\u{E000}', '\u{E001}');
+    pub const UNDERLINED: (char, char) = ('\u{E002}', '\u{E003}');
+    pub const SLANTED: (char, char) = ('\u{E004}', '\u{E005}');
+    pub const STRUCK: (char, char) = ('\u{E006}', '\u{E007}');
+    pub const CODE: (char, char) = ('\u{E008}', '\u{E009}');
+    pub const BLOCK: (char, char) = ('\u{E00A}', '\u{E00B}');
+    pub const LINK: (char, char) = ('\u{E00C}', '\u{E00D}');
+    pub const LINK_LABEL: char = '\u{E00E}';
+    pub const LABEL: (char, char) = ('\u{E010}', '\u{E011}');
+    pub const VEIL: char = '\u{E012}';
+    pub const PARAGRAPH: (char, char) = ('\u{E014}', '\u{E015}');
+    pub const QUOTE: (char, char) = ('\u{E016}', '\u{E017}');
+    pub const HEADING: (char, char) = ('\u{E018}', '\u{E019}');
+    pub const SMALL: (char, char) = ('\u{E01A}', '\u{E01B}');
+
+    pub fn reserved(character: char) -> bool {
+        (FIRST..=LAST).contains(&character)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reference {
     User(u64),
@@ -128,6 +151,7 @@ struct Inline<'a> {
     steps: &'a mut usize,
     out: &'a mut Vec<u16>,
     labels: Option<Labels<'a>>,
+    marked: bool,
 }
 
 type Found = Option<(Node, usize)>;
@@ -754,12 +778,29 @@ impl Inline<'_> {
         depth: usize,
     ) -> (Node, usize) {
         let veiled = delimiter.mark == "||";
+        let frame = match delimiter.mark {
+            "**" => marks::STRONG,
+            "__" => marks::UNDERLINED,
+            "~~" => marks::STRUCK,
+            _ => marks::SLANTED,
+        };
+        let framed = part.emit && self.marked && !veiled;
+        if framed {
+            self.out.push(unit(frame.0));
+        }
         self.parse(
             part.slice(start, close, part.record, part.emit && !veiled),
             depth + 1,
         );
+        if framed {
+            self.out.push(unit(frame.1));
+        }
         if part.emit && veiled {
-            self.out.extend(SPOILER_VEIL.encode_utf16());
+            if self.marked {
+                self.out.push(unit(marks::VEIL));
+            } else {
+                self.push_text(SPOILER_VEIL);
+            }
         }
         let node = if delimiter.italic {
             Node::Italic
@@ -789,13 +830,35 @@ impl Inline<'_> {
         self.out.extend(text.encode_utf16());
     }
 
+    fn push_link(&mut self, address: &[u16], label: &[u16]) {
+        if self.marked {
+            self.out.push(unit(marks::LINK.0));
+            self.out.extend_from_slice(address);
+            self.out.push(unit(marks::LINK_LABEL));
+        }
+        self.out.extend_from_slice(label);
+        if self.marked {
+            self.out.push(unit(marks::LINK.1));
+        }
+    }
+
+    fn push_framed(&mut self, frame: (char, char), units: &[u16]) {
+        if self.marked {
+            self.out.push(unit(frame.0));
+        }
+        self.out.extend_from_slice(units);
+        if self.marked {
+            self.out.push(unit(frame.1));
+        }
+    }
+
     fn render(&mut self, units: &[u16]) {
         let Some(first) = units.first().copied() else {
             return;
         };
         let last = units.len().saturating_sub(1);
         if first == unit('`') {
-            self.out.extend_from_slice(&units[1..last]);
+            self.push_framed(marks::CODE, &units[1..last]);
         } else if first == unit('[') {
             let label_end = units
                 .iter()
@@ -810,9 +873,12 @@ impl Inline<'_> {
                 .iter()
                 .rposition(|value| !is_space(Some(*value)))
                 .map_or(from, |end| end + 1);
-            self.out.extend_from_slice(&label[from..to]);
+            let address = units.get(label_end + 2..last).unwrap_or_default();
+            self.push_link(address, &label[from..to]);
         } else if first == unit('<') {
             self.render_token(units);
+        } else if first == unit('h') {
+            self.push_link(units, units);
         } else if !among(DELIMITER_MARKS, Some(first)) {
             self.out.extend_from_slice(units);
         }
@@ -831,7 +897,10 @@ impl Inline<'_> {
         };
         if let Some(reference) = reference {
             match self.labels.and_then(|labels| labels(reference)) {
-                Some(label) => self.push_text(&label),
+                Some(label) => {
+                    let label: Vec<u16> = label.encode_utf16().collect();
+                    self.push_framed(marks::LABEL, &label);
+                }
                 None => self.out.extend_from_slice(units),
             }
             return;
@@ -840,7 +909,7 @@ impl Inline<'_> {
             let inner = String::from_utf16_lossy(&units[3..last]);
             self.push_text(&stamp_text(&inner));
         } else if starts_with(units, 0, "<h") {
-            self.out.extend_from_slice(&units[1..last]);
+            self.push_link(&units[1..last], &units[1..last]);
         } else {
             let colon = 1 + usize::from(at(units, 1) == Some(unit('a')));
             let name_end = (colon + 1..units.len())
@@ -918,12 +987,21 @@ fn line_rest_ok(units: &[u16]) -> bool {
         && units.iter().any(|value| !is_space(Some(*value)))
 }
 
+fn block_frame(quote: bool) -> (char, char) {
+    if quote {
+        marks::QUOTE
+    } else {
+        marks::PARAGRAPH
+    }
+}
+
 struct Scanner<'a> {
     units: &'a [u16],
     spots: Vec<RawSpot>,
     steps: usize,
     out: Vec<u16>,
     labels: Option<Labels<'a>>,
+    marked: bool,
 }
 
 impl Scanner<'_> {
@@ -948,6 +1026,7 @@ impl Scanner<'_> {
             steps: &mut self.steps,
             out: &mut self.out,
             labels: self.labels,
+            marked: self.marked,
         };
         inline.parse(
             Part {
@@ -984,11 +1063,16 @@ impl Scanner<'_> {
                 && line_rest_ok(&line[hashes + 1..]);
             let subtext = !heading && starts_with(line, 0, "-# ") && line_rest_ok(&line[3..]);
             if heading || subtext {
-                self.inline(&pending);
+                self.framed_inline(block_frame(quote), &pending);
                 pending.clear();
                 quote = false;
                 let skip = if heading { hashes + 1 } else { 3 };
-                self.inline(std::slice::from_ref(&(line_start + skip..line_end)));
+                let frame = if heading {
+                    marks::HEADING
+                } else {
+                    marks::SMALL
+                };
+                self.framed_inline(frame, std::slice::from_ref(&(line_start + skip..line_end)));
             } else {
                 let quoted = if line.len() == 1 && line[0] == unit('>') {
                     Some(line_end..line_end)
@@ -998,7 +1082,7 @@ impl Scanner<'_> {
                     None
                 };
                 if quoted.is_some() != quote {
-                    self.inline(&pending);
+                    self.framed_inline(block_frame(quote), &pending);
                     pending.clear();
                     quote = quoted.is_some();
                 }
@@ -1009,11 +1093,26 @@ impl Scanner<'_> {
             }
             line_start = line_end + 1;
         }
-        self.inline(&pending);
+        self.framed_inline(block_frame(quote), &pending);
+    }
+
+    fn framed_inline(&mut self, frame: (char, char), ranges: &[Range<usize>]) {
+        if !self.marked {
+            self.inline(ranges);
+            return;
+        }
+        let opened = self.out.len();
+        self.out.push(unit(frame.0));
+        self.inline(ranges);
+        if self.out.len() == opened + 1 {
+            self.out.truncate(opened);
+        } else {
+            self.out.push(unit(frame.1));
+        }
     }
 
     fn separate(&mut self) {
-        if self.labels.is_some() && !self.out.is_empty() {
+        if self.labels.is_some() && !self.marked && !self.out.is_empty() {
             self.out.push(unit('\n'));
         }
     }
@@ -1043,7 +1142,13 @@ impl Scanner<'_> {
             return;
         }
         self.separate();
+        if self.marked {
+            self.out.push(unit(marks::BLOCK.0));
+        }
         self.out.extend_from_slice(body);
+        if self.marked {
+            self.out.push(unit(marks::BLOCK.1));
+        }
     }
 
     fn find(&mut self, mark: &str, from: usize) -> Option<usize> {
@@ -1106,6 +1211,18 @@ fn stamp_text(inner: &str) -> String {
 }
 
 pub(crate) fn readable(content: &str, labels: Labels<'_>) -> String {
+    rendered(content, labels, false)
+}
+
+pub(crate) fn marked(content: &str, labels: Labels<'_>) -> String {
+    let plain: String = content
+        .chars()
+        .filter(|character| !marks::reserved(*character))
+        .collect();
+    rendered(&plain, labels, true)
+}
+
+fn rendered(content: &str, labels: Labels<'_>, marked: bool) -> String {
     let text = normalized(content);
     let mut scanner = Scanner {
         units: &text.units,
@@ -1113,6 +1230,7 @@ pub(crate) fn readable(content: &str, labels: Labels<'_>) -> String {
         steps: 0,
         out: Vec::new(),
         labels: Some(labels),
+        marked,
     };
     scanner.run();
     String::from_utf16_lossy(&scanner.out)
@@ -1149,6 +1267,7 @@ fn scan(content: &str) -> (Vec<Spot>, usize) {
         steps: 0,
         out: Vec::new(),
         labels: None,
+        marked: false,
     };
     scanner.run();
     let spots = scanner

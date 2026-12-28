@@ -292,13 +292,19 @@ export type Role = {
   permissions: number;
   position: number;
   color: number;
+  color_secondary?: number;
+  style?: RoleStyle;
   hoist: boolean;
   mentionable?: boolean;
 };
 
+export type RoleStyle = "solid" | "gradient" | "holographic";
+
 export type RoleSpec = {
   name?: string;
   color?: number;
+  color_secondary?: number | null;
+  style?: RoleStyle;
   hoist?: boolean;
   mentionable?: boolean;
   position?: number;
@@ -398,6 +404,7 @@ export type Channel = {
   voice_status?: string;
   is_temp_voice_generator?: boolean;
   temp_voice_owner_id?: Id;
+  public_web?: boolean;
   is_announcement?: boolean;
   default_spoiler?: boolean;
   nsfw?: boolean;
@@ -720,7 +727,9 @@ export type AuditActionType =
   | "application_approve"
   | "application_reject"
   | "vanity_update"
-  | "guide_update";
+  | "guide_update"
+  | "boost_update"
+  | "public_web_update";
 
 export type AuditLogEntry = {
   id: Id;

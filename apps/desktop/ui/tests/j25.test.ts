@@ -485,9 +485,9 @@ test("the settings tree has every requested section, grouped like Discord", () =
   const guild = guildGroups("Pi", { manage: true, ban: true, audit: true, moderate: true, webhooks: true, follows: true });
   assert.deepEqual(guild.map((group) => group.title), ["Pi", "Modération", "Membres & Accès", "Intégrations", "Outils", "Vous"]);
   assert.deepEqual(guild.map((group) => group.entries.map((entry) => entry.id)), [
-    ["overview", "roles", "emojis", "stickers", "soundboard", "identity"],
+    ["overview", "roles", "emojis", "stickers", "soundboard", "identity", "boosts"],
     ["safety", "audit", "bans", "reports"],
-    ["members", "invites", "access", "applications", "rules", "onboarding", "guide"],
+    ["members", "invites", "access", "applications", "rules", "onboarding", "guide", "public-web"],
     ["integrations", "automations", "activities"],
     ["export"],
     ["profile"],
@@ -495,7 +495,7 @@ test("the settings tree has every requested section, grouped like Discord", () =
   const member = guildGroups("Pi", { manage: false, ban: false, audit: false, moderate: false, webhooks: false, follows: false });
   assert.ok(!member.some((group) => group.title === "Modération"));
   assert.ok(!member.some((group) => group.title === "Intégrations"));
-  assert.deepEqual(member.flatMap((group) => group.entries.map((entry) => entry.id)), ["overview", "members", "invites", "export", "profile"]);
+  assert.deepEqual(member.flatMap((group) => group.entries.map((entry) => entry.id)), ["overview", "boosts", "members", "invites", "export", "profile"]);
   const hooks = guildGroups("Pi", { manage: false, ban: false, audit: false, moderate: false, webhooks: true, follows: true });
   assert.deepEqual(hooks.find((group) => group.title === "Intégrations")?.entries.map((entry) => entry.id), ["integrations"]);
   const moderator = guildGroups("Pi", { manage: false, ban: true, audit: true, moderate: true, webhooks: false, follows: false });

@@ -2,7 +2,7 @@ import { readable } from "svelte/store";
 import type { NameInk } from "./nameShade";
 
 export const nameInk = readable<NameInk>(
-  (color) => color,
+  (color, _place, painted) => (painted === true ? null : (color?.split(" ")[0] ?? null)),
   (set) => {
     if (typeof document === "undefined" || typeof getComputedStyle === "undefined") {
       return;

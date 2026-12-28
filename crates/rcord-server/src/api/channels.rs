@@ -11,7 +11,7 @@ use crate::state::AppState;
 use crate::storage::local_fs;
 use axum::extract::{Path, State};
 use axum::Json;
-use rcord_db::repos::{channels, roles, safety};
+use rcord_db::repos::{channels, public_web, roles, safety};
 use rcord_proto::channel_tools::TEMP_OWNER_FIELDS;
 use rcord_proto::gateway::{
     ChannelDeleteEvent, ChannelPermissionsSyncEvent, CHANNEL_CREATE, CHANNEL_DELETE,
@@ -338,13 +338,18 @@ pub(super) async fn with_overwrites(state: &AppState, mut channel: Channel) -> A
 }
 
 pub(super) async fn announce_update(state: &AppState, channel: &Channel) {
-    let shown = match with_overwrites(state, channel.clone()).await {
+    let mut shown = match with_overwrites(state, channel.clone()).await {
         Ok(shown) => shown,
         Err(error) => {
             tracing::warn!(%error, "channel overwrites could not be read");
             channel.clone()
         }
     };
+    if shown.public_web {
+        shown.public_web = public_web::is_open(&state.db.pool, shown.id)
+            .await
+            .unwrap_or_default();
+    }
     let _ = state.events.send(GatewayEvent::channel(
         shown.guild_id,
         shown.id,
@@ -553,11 +558,16 @@ pub async fn update(
         super::safety::room_changed(&state, &next).await?;
         change.followed().await;
     }
+    let next = Channel {
+        public_web: next.public_web && public_web::is_open(&state.db.pool, next.id).await?,
+        ..next
+    };
     announce_update(&state, &next).await;
     if next.parent_id != current.parent_id {
         announce_permissions_sync(&state, &next);
         change.followed().await;
     }
+    super::public_web::follow(&state, next.guild_id).await;
     Audit::new(next.guild_id, user.id, AuditActionType::ChannelUpdate)
         .target(next.id)
         .changes(serde_json::json!({ "old": &current, "new": &next }))
@@ -607,6 +617,7 @@ pub async fn reorder(
         if reparented {
             change.followed().await;
         }
+        super::public_web::follow(&state, guild_id).await;
     }
     let listed = channels::list_guild(&state.db.pool, guild_id).await?;
     Ok(Json(visible_to(&state, guild_id, user.id, listed).await?))
@@ -636,6 +647,7 @@ pub async fn remove(
     ));
     if channel.kind == ChannelType::Category {
         change.followed().await;
+        super::public_web::follow(&state, channel.guild_id).await;
     }
     local_fs::remove_all(&state.config.attachment_dir, &stored).await;
     Audit::new(channel.guild_id, user.id, AuditActionType::ChannelDelete)
@@ -681,6 +693,7 @@ mod tests {
             summaries_disabled: false,
             voice_encrypted: false,
             nsfw: false,
+            public_web: false,
         }
     }
 

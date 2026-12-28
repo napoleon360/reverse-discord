@@ -27,6 +27,7 @@ export const PERSONAL_BADGE_KEYS: readonly string[] = [
   "stream_hours",
   "game_hours",
   "game_wins",
+  "guild_supporter",
 ];
 
 const HEX = /^#[0-9a-f]{6}$/i;

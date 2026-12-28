@@ -199,6 +199,7 @@ fn channel_of(
         summaries_disabled: false,
         voice_encrypted: false,
         nsfw: false,
+        public_web: false,
     }
 }
 

@@ -229,6 +229,7 @@ test("every role badge has a name, a way to earn it and its own full-colour silh
     "active_developer",
     "pioneer",
     "long_time_member",
+    "guild_supporter",
   ]);
   const looks = new Set<string>();
   for (const badge of ROLE_BADGES) {

@@ -115,6 +115,7 @@ fn view(own: bool, moderator: bool) -> DetailsView {
         now: JUNE_2026,
         own,
         moderator,
+        supporter: false,
     }
 }
 
@@ -131,7 +132,7 @@ async fn migration_0054_adds_empty_counters_and_a_visible_default() {
     let directory = scratch("migration");
     let db = migrated_from_0053(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 77);
+    assert_eq!(crate::pool::latest_migration(), 78);
     assert_eq!(count(pool, "SELECT COUNT(*) FROM users").await, 5);
     assert_eq!(
         count(pool, "SELECT COUNT(*) FROM user_activity_time").await,
@@ -165,7 +166,7 @@ async fn migration_0054_adds_empty_counters_and_a_visible_default() {
             entry
                 .file_name()
                 .to_string_lossy()
-                .starts_with("pre-migration-0053-to-0077-")
+                .starts_with("pre-migration-0053-to-0078-")
         })
         .count();
     assert_eq!(copies, 1);

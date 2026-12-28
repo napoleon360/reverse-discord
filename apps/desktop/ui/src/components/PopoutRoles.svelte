@@ -1,8 +1,9 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import type { Id } from "../lib/apiAll";
   import { gatedRole, managedRoles, roleAuthority, roleTarget, toggleRole } from "../lib/memberPopout";
-  import { roleColor } from "../lib/permissions";
+  import type { Id, Role } from "../lib/apiAll";
+  import { nameInk } from "../lib/nameInk";
+  import { roleColor, rolePaint } from "../lib/permissions";
   import { canToggleRole, editsAnyRole } from "../lib/roleGate";
   import { app, isEveryoneRole, rolesOf, sortRoles } from "../lib/store";
   import Icon from "./Icon.svelte";
@@ -59,8 +60,8 @@
     };
   });
 
-  function swatch(color: number): string {
-    return roleColor(color) ?? "var(--pop-muted)";
+  function swatch(role: Role, otherwise: string): string {
+    return $nameInk(rolePaint(role), "card", true) ?? roleColor(role.color) ?? otherwise;
   }
 
   async function openSearch(): Promise<void> {
@@ -118,7 +119,7 @@
       {#each held as role (role.id)}
         {@const removable = editable && canToggleRole(authority, target, gatedRole(role, managed), false)}
         <li class="pill" data-testid="popout-role" data-role-id={role.id}>
-          <span class="swatch" style:background-color={swatch(role.color)}></span>
+          <span class="swatch" style:background={swatch(role, "var(--pop-muted)")}></span>
           <span class="name">{role.name}</span>
           {#if removable}
             <button
@@ -182,7 +183,7 @@
                   }
                 }}
               >
-                <span class="swatch" style:background-color={roleColor(role.color) ?? "var(--text-muted)"}></span>
+                <span class="swatch" style:background={swatch(role, "var(--text-muted)")}></span>
                 <span class="name">{role.name}</span>
               </button>
             </li>

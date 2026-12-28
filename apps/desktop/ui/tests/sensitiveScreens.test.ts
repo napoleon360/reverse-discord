@@ -37,6 +37,7 @@ const NOT_SECRET: readonly Exemption[] = [
 ];
 
 const COPIED: Record<string, string> = {
+  "components/guild/GuildPublicWeb.svelte": "the address of a page that anyone may already read",
   "components/CodeBlock.svelte": "the source code of a message",
   "components/GuildMenu.svelte": "the id of a server",
   "components/InviteModal.svelte": "an invitation, meant to be sent",

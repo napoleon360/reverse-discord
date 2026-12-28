@@ -1,15 +1,17 @@
 <script lang="ts">
   import { focusTrap } from "../lib/a11y";
-  import type { Id, Role, RoleSpec } from "../lib/api";
+  import type { Id, Role, RoleSpec, RoleStyle } from "../lib/api";
   import { displayName } from "../lib/format";
+  import { nameInk } from "../lib/nameInk";
   import {
     MANAGE_GUILD,
     colorToHex,
     grants,
     roleColor,
+    rolePaint,
     withFlag,
   } from "../lib/permissions";
-  import { ROLE_SWATCHES, pickedRoleColor, roleColorHex } from "../lib/roleColors";
+  import { ROLE_STYLES, ROLE_SWATCHES, pickedRoleColor, roleColorHex, secondaryOf } from "../lib/roleColors";
   import { PERMISSION_FLAGS } from "../lib/permissionFlags";
   import { app, guildPermissions, isEveryoneRole } from "../lib/store";
   import { setMemberRole } from "../lib/lateActions";
@@ -21,6 +23,8 @@
   type Draft = {
     name: string;
     color: number;
+    secondary: number;
+    style: RoleStyle;
     hoist: boolean;
     mentionable: boolean;
     position: number;
@@ -54,12 +58,17 @@
           ($app.memberRoles[member.id] ?? []).includes(selectedRole.id),
         ).length,
   );
+  const draftPaint = $derived(
+    rolePaint({ color: draft.color, color_secondary: draft.secondary, style: draft.style }),
+  );
   const everyoneSelected = $derived(selectedRole !== null && isEveryoneRole(selectedRole));
 
   function emptyDraft(): Draft {
     return {
       name: "",
       color: 0,
+      secondary: 0,
+      style: "solid",
       hoist: false,
       mentionable: true,
       position: 0,
@@ -76,6 +85,8 @@
     draft = {
       name: role.name,
       color: role.color > 0 ? role.color : 0,
+      secondary: role.color_secondary ?? secondaryOf(role.color),
+      style: role.style ?? "solid",
       hoist: role.hoist,
       mentionable: role.mentionable !== false,
       position: role.position,
@@ -98,7 +109,21 @@
   }
 
   function pickColor(event: Event): void {
-    draft.color = pickedRoleColor((event.currentTarget as HTMLInputElement).value);
+    chooseColor(pickedRoleColor((event.currentTarget as HTMLInputElement).value));
+  }
+
+  function chooseColor(color: number): void {
+    draft.color = color;
+    if (color === 0) {
+      draft.style = "solid";
+    }
+  }
+
+  function chooseStyle(style: RoleStyle): void {
+    if (style === "gradient" && draft.secondary === 0) {
+      draft.secondary = secondaryOf(draft.color);
+    }
+    draft.style = style;
   }
 
   function settledColor(): number {
@@ -125,6 +150,9 @@
       : {
           name,
           color: settledColor(),
+          ...(draft.color === 0
+            ? {}
+            : { style: draft.style, ...(draft.style === "gradient" ? { color_secondary: draft.secondary } : {}) }),
           hoist: draft.hoist,
           mentionable: draft.mentionable,
           position: boundedPosition(),
@@ -211,7 +239,7 @@
             aria-current={role.id === selectedId ? "true" : undefined}
             onclick={() => select(role)}
           >
-            <span class="swatch" style:background={roleColor(role.color) ?? "#949ba4"}></span>
+            <span class="swatch" style:background={$nameInk(rolePaint(role), "list", true) ?? roleColor(role.color) ?? "#949ba4"}></span>
             <span class="role-name">{roleLabel(role)}</span>
             {#if isEveryoneRole(role)}
               <span class="badge" title="Rôle de base de tous les membres">base</span>
@@ -252,7 +280,7 @@
                     aria-pressed={draft.color === 0}
                     title="Couleur par défaut"
                     data-testid="role-color-default"
-                    onclick={() => (draft.color = 0)}
+                    onclick={() => chooseColor(0)}
                   ></button>
                   {#each ROLE_SWATCHES as swatch (swatch)}
                     <button
@@ -263,7 +291,7 @@
                       aria-pressed={draft.color === swatch}
                       title={colorToHex(swatch).toUpperCase()}
                       data-testid="role-color-swatch"
-                      onclick={() => (draft.color = swatch)}
+                      onclick={() => chooseColor(swatch)}
                     ></button>
                   {/each}
                 </div>
@@ -279,6 +307,36 @@
                   />
                   <code data-testid="role-color-code">{draft.color === 0 ? "Par défaut" : colorToHex(draft.color).toUpperCase()}</code>
                 </span>
+              </div>
+              <div class="ui-form-label colors">
+                <span id="role-style-label">Style de la couleur</span>
+                <div class="styles" role="group" aria-labelledby="role-style-label">
+                  {#each ROLE_STYLES as choice (choice.style)}
+                    <button
+                      type="button"
+                      class="button-quiet style"
+                      class:picked={draft.style === choice.style}
+                      aria-pressed={draft.style === choice.style}
+                      disabled={draft.color === 0}
+                      data-testid={`role-style-${choice.style}`}
+                      onclick={() => chooseStyle(choice.style)}>{choice.label}</button
+                    >
+                  {/each}
+                </div>
+                {#if draft.color === 0}
+                  <small>Choisissez d’abord une couleur pour ouvrir le dégradé et l’holographique.</small>
+                {:else if draft.style === "gradient"}
+                  <label class="color">
+                    <input
+                      type="color"
+                      value={colorToHex(draft.secondary)}
+                      data-testid="role-color-secondary"
+                      oninput={(event) => (draft.secondary = Number.parseInt(event.currentTarget.value.slice(1), 16))}
+                    />
+                    Seconde couleur
+                    <code>{colorToHex(draft.secondary).toUpperCase()}</code>
+                  </label>
+                {/if}
               </div>
               <label class="ui-form-label">
                 Position hiérarchique
@@ -304,13 +362,25 @@
             <div class="preview" data-testid="role-preview">
               Aperçu :
               <span class="preview-role" style:--role-color={roleColor(draft.color) ?? undefined}>
-                <span class="preview-pip" aria-hidden="true" data-testid="role-preview-pip"></span>
-                <span class="preview-name" dir="auto" data-testid="role-preview-name">{draft.name.trim() || "Nom du rôle"}</span>
+                <span
+                  class="preview-pip"
+                  style:background={$nameInk(draftPaint, "list", true) ?? undefined}
+                  aria-hidden="true"
+                  data-testid="role-preview-pip"
+                ></span>
+                <span
+                  class="preview-name"
+                  dir="auto"
+                  style:color={draftPaint === roleColor(draft.color) ? undefined : ($nameInk(draftPaint, "mention") ?? undefined)}
+                  style:--rcord-paint={$nameInk(draftPaint, "mention", true) ?? undefined}
+                  data-testid="role-preview-name">{draft.name.trim() || "Nom du rôle"}</span
+                >
               </span>
               <small>
                 Dans les messages, les mentions et la liste, le nom d'un membre prend la couleur de son rôle coloré le plus
                 haut, sauf sur une plaque de nom. Trop claire ou trop sombre pour le thème de la personne qui lit, la couleur y
-                est éclaircie ou foncée pour rester lisible ; la couleur du rôle ne change pas.
+                est éclaircie ou foncée pour rester lisible ; la couleur du rôle ne change pas. Le dégradé et l’holographique
+                redeviennent une couleur unie en contraste élevé, et leur reflet ne bouge pas quand les animations sont réduites.
               </small>
             </div>
           </fieldset>
@@ -539,6 +609,15 @@
     border-color: var(--text-strong);
     box-shadow: 0 0 0 2px var(--surface-main);
   }
+  .styles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .style.picked {
+    background-color: var(--bg-selected);
+    color: var(--text-selected);
+  }
   .color {
     display: flex;
     align-items: center;
@@ -712,6 +791,9 @@
     }
     .swatch-button.default {
       height: 94px;
+    }
+    .style {
+      min-height: 44px;
     }
     .role,
     .new {

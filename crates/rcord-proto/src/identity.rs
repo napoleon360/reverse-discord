@@ -31,7 +31,7 @@ pub const LOCKED_BADGES: [&str; 5] = [
     "instance_admin",
     "guild_moderator",
 ];
-pub const PERSONAL_BADGES: [&str; 9] = [
+pub const PERSONAL_BADGES: [&str; 10] = [
     "active_developer",
     "long_time_member",
     "founder",
@@ -41,6 +41,7 @@ pub const PERSONAL_BADGES: [&str; 9] = [
     "stream_hours",
     "game_hours",
     "game_wins",
+    "guild_supporter",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -442,6 +443,7 @@ pub fn badge_key(badge: ProfileBadge) -> &'static str {
         ProfileBadge::Founder => "founder",
         ProfileBadge::InstanceAdmin => "instance_admin",
         ProfileBadge::GuildModerator => "guild_moderator",
+        ProfileBadge::GuildSupporter => "guild_supporter",
         ProfileBadge::Pioneer => "pioneer",
     }
 }
@@ -761,6 +763,7 @@ mod tests {
             ProfileBadge::Founder,
             ProfileBadge::InstanceAdmin,
             ProfileBadge::GuildModerator,
+            ProfileBadge::GuildSupporter,
             ProfileBadge::Pioneer,
         ] {
             let key = badge_key(badge);

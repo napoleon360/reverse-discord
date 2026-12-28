@@ -102,6 +102,19 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     state.scheduled_messages_max = crate::api::scheduled::max_from_env()?;
     state.max_upload_bytes = crate::api::upload_sessions::ceiling_from_env()?;
     state.super_reactions_per_hour = crate::api::reactions::per_hour_from_env()?;
+    state.boosts = crate::api::boosts::policy_from_env()?;
+    state.public_web = Arc::new(crate::api::public_web::PublicWeb::from_env(
+        &state.config.public_host,
+    )?);
+    if !state.public_web.available {
+        let closed = rcord_db::repos::public_web::close_everything(&state.db.pool).await?;
+        if closed > 0 {
+            info!(
+                closed,
+                "public web channels closed, the instance no longer allows them"
+            );
+        }
+    }
     state.marketplace = Arc::new(crate::api::marketplace::Marketplace::from_env()?);
     crate::api::marketplace::prepare(&state).await?;
     state.reviews = Arc::new(crate::chess_review::ReviewService::new(
@@ -385,6 +398,8 @@ fn api_routes() -> Router<AppState> {
         .merge(api::admission::routes())
         .merge(api::vanity::routes())
         .merge(api::guide::routes())
+        .merge(api::boosts::routes())
+        .merge(api::public_web::routes())
         .merge(api::onboarding::routes())
         .merge(api::automations::routes())
         .merge(api::e2ee::routes())
@@ -708,6 +723,7 @@ pub fn router(state: AppState) -> Router {
             crate::connections::atproto::CLIENT_METADATA_ROUTE,
             get(api::connections::client_metadata),
         );
+    routes = routes.merge(api::public_web::pages(&state));
     if http.ui_dir.is_some() {
         routes = routes.route(
             INVITE_PAGE_ROUTE,
@@ -865,7 +881,7 @@ mod tests {
         )));
         assert!(caddyfile.contains("Cross-Origin-Opener-Policy \"same-origin\""));
         assert!(caddyfile.contains(&format!(
-            "@backend path /api/* /gateway /health {SANDBOX_ROUTE}\n"
+            "@backend path /api/* /gateway /health {SANDBOX_ROUTE} /public /public/* /robots.txt\n"
         )));
         assert!(caddyfile.contains("\t?X-Frame-Options \"DENY\"\n"));
         assert!(caddyfile.contains("\t?Permissions-Policy \""));

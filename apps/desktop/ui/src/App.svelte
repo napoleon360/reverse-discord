@@ -62,7 +62,6 @@
   import ConnectionBanner from "./components/ConnectionBanner.svelte";
   import GuildMessage from "./components/GuildMessage.svelte";
   import Icon from "./components/StartIcon.svelte";
-  import MemberList from "./components/MemberList.svelte";
   import MessageInput from "./components/MessageInput.svelte";
   import MessageList from "./components/MessageList.svelte";
   import { gated } from "./lib/safety";
@@ -904,6 +903,13 @@
                     </button>
                   </div>
                 {/if}
+                {#if channel?.public_web}
+                  {#await import("./components/PublicMark.svelte") then loaded}
+                    <loaded.default {channel} />
+                  {:catch}
+                    <p role="note">Public sur le web : tout le monde peut lire ce que vous écrivez ici.</p>
+                  {/await}
+                {/if}
                 <MessageInput />
               {/if}
             </div>
@@ -950,7 +956,11 @@
     >
       {#if !homeMode && !discoverMode}
         <div class="roster">
-          <MemberList />
+          {#await import("./components/MemberList.svelte") then loaded}
+            <loaded.default />
+          {:catch}
+            {@render loadFailure(null, () => window.location.reload())}
+          {/await}
         </div>
       {/if}
       {#if mobile}
