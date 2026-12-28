@@ -215,6 +215,14 @@ export function people(value: number | null, smallest: number, one: string, many
   return value === null ? `${fewer(value, smallest)} ${many}` : plural(value, one, many);
 }
 
+export function atLeast(value: number | null, smallest: number): string {
+  return value ? `${figure(value)} ou plus` : fewer(value, smallest);
+}
+
+export function crowd(value: number | null, smallest: number, one: string, many: string): string {
+  return value ? `${plural(value, one, many)} ou plus` : people(value, smallest, one, many);
+}
+
 export function missingDays(insights: Pick<GuildInsights, "from" | "to" | "days">): number {
   const first = insights.days[0]?.day;
   return first === undefined

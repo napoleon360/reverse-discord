@@ -4,9 +4,10 @@
   import { channelGlyph } from "../../lib/channelView";
   import {
     KEEP_DAYS,
+    atLeast,
+    crowd,
     dayName,
     downloadInsights,
-    fewer,
     figure,
     inviteNames,
     missingDays,
@@ -243,8 +244,8 @@
     <section class="ui-section first" data-testid="insights-off">
       <p class="ui-hint">
         Rien n'est compté sur ce serveur aujourd'hui. Les statistiques montrent la croissance, les heures d'activité et les salons
-        les plus vivants, uniquement avec des nombres : personne n'y est nommé, et un nombre de personnes inférieur à
-        {known.smallest} s'affiche « moins de {known.smallest} ».
+        les plus vivants, uniquement avec des nombres : personne n'y est nommé, et le nombre de personnes qui ont écrit ou rejoint
+        un vocal s'affiche « moins de {known.smallest} », « {known.smallest} ou plus », « {known.smallest * 2} ou plus »…
       </p>
       {#if known.manages}
         <p class="ui-hint">
@@ -371,7 +372,7 @@
           points={slots.map(({ day, counted }) => ({
             day,
             up: counted?.messages ?? null,
-            said: said(counted, (at) => `${plural(at.messages, "message", "messages")}, ${people(at.active_authors, known.smallest, "auteur", "auteurs")}`),
+            said: said(counted, (at) => `${plural(at.messages, "message", "messages")}, ${crowd(at.active_authors, known.smallest, "auteur", "auteurs")}`),
           }))}
         />
         <InsightsChart
@@ -383,15 +384,15 @@
           points={slots.map(({ day, counted }) => ({
             day,
             up: counted?.voice_minutes ?? null,
-            said: said(counted, (at) => `${voiceTime(at.voice_minutes)}, ${people(at.voice_users, known.smallest, "personne", "personnes")}`),
+            said: said(counted, (at) => `${voiceTime(at.voice_minutes)}, ${crowd(at.voice_users, known.smallest, "personne", "personnes")}`),
           }))}
         />
       </div>
       {@render table("insights-table-activity", ["Messages", "Auteurs", "Vocal", "En vocal"], (at) => [
         figure(at.messages),
-        fewer(at.active_authors, known.smallest),
+        atLeast(at.active_authors, known.smallest),
         voiceTime(at.voice_minutes),
-        fewer(at.voice_users, known.smallest),
+        atLeast(at.voice_users, known.smallest),
       ])}
     </section>
 
@@ -411,7 +412,7 @@
           {@render room("lock", "Autres salons", known.others.messages, known.others.voice_minutes)}
         </li>
       </ul>
-      <p class="ui-hint">« Autres salons » réunit les salons supprimés et ceux que vous ne pouvez pas lire. Un fil compte dans son salon.</p>
+      <p class="ui-hint">« Autres salons » réunit les salons supprimés, les salons vocaux temporaires et ceux que vous ne pouvez pas lire. Un fil compte dans son salon.</p>
       {#if known.channels.length > ROOMS_FIRST}
         <div class="ui-actions">
           <button type="button" class="button-quiet ui-compact" onclick={() => (everything = !everything)}>
@@ -451,7 +452,8 @@
       <h3>Ce qui est compté</h3>
       <p class="ui-hint">
         Uniquement des nombres, jamais qui a fait quoi. Les messages des robots, des webhooks et des automatisations ne sont pas
-        comptés ; les messages privés non plus. Un nombre de personnes inférieur à {known.smallest} reste caché. Le code
+        comptés ; les messages privés non plus. Un nombre de personnes inférieur à {known.smallest} reste caché ; celui des auteurs
+        et des personnes en vocal vaut pour tout le serveur et s'arrondit au multiple de {known.smallest} inférieur. Le code
         d'invitation d'un nouveau membre est oublié à son départ, et au plus tard à la fin du septième jour.
       </p>
       {#if known.manages}

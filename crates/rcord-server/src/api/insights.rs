@@ -14,10 +14,11 @@ use rcord_db::repos::insights::{self, Cohort, InviteRow, Report};
 use rcord_db::repos::{channels, guilds, roles};
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::insights::{
-    day_label, day_of, shown_count, shown_hour, shown_share, GuildInsights, GuildInsightsEvent,
-    InsightsChannel, InsightsDay, InsightsInvite, InsightsNotice, InsightsOthers, InsightsQuery,
-    InsightsRetention, InsightsSettings, ReaderClock, UpdateInsightsRequest, GUILD_INSIGHTS_UPDATE,
-    INSIGHTS_HOUR_STEP, INSIGHTS_KEEP_DAYS, INSIGHTS_SMALLEST, WEEK_HOURS,
+    day_label, day_of, shown_count, shown_hour, shown_people, shown_share, GuildInsights,
+    GuildInsightsEvent, InsightsChannel, InsightsDay, InsightsInvite, InsightsNotice,
+    InsightsOthers, InsightsQuery, InsightsRetention, InsightsSettings, ReaderClock,
+    UpdateInsightsRequest, GUILD_INSIGHTS_UPDATE, INSIGHTS_HOUR_STEP, INSIGHTS_KEEP_DAYS,
+    INSIGHTS_SMALLEST, WEEK_HOURS,
 };
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::Channel;
@@ -101,6 +102,7 @@ fn rooms_for(
 ) -> (Vec<InsightsChannel>, InsightsOthers) {
     let names: HashMap<ChannelId, Channel> = listed
         .into_iter()
+        .filter(|channel| !channel.is_temporary())
         .map(|channel| (channel.id, channel))
         .collect();
     let mut others = report.days.iter().fold((0, 0), |sum, day| {
@@ -183,9 +185,9 @@ async fn view(
                 arrivals: day.arrivals,
                 departures: day.departures,
                 messages: day.messages,
-                active_authors: shown_count(day.active_authors),
+                active_authors: shown_people(day.active_authors),
                 voice_minutes: day.voice_secs / 60,
-                voice_users: shown_count(day.voice_users),
+                voice_users: shown_people(day.voice_users),
             })
             .collect(),
         retention: InsightsRetention {
@@ -236,9 +238,16 @@ fn unseen(letter: char) -> bool {
         )
 }
 
-fn starts_a_formula(part: &str) -> bool {
-    part.trim_start_matches(unseen)
-        .starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠'])
+fn may_call(text: &str) -> bool {
+    text.contains([
+        '(', '[', '|', '!', '=', '@', '（', '［', '｜', '！', '＝', '＠',
+    ])
+}
+
+fn starts_a_formula(text: &str, from: usize, part: &str) -> bool {
+    let part = part.trim_start_matches(unseen);
+    part.starts_with(['=', '@', '＝', '＠'])
+        || (part.starts_with(['+', '-', '＋', '－']) && (from == 0 || may_call(&text[from..])))
 }
 
 fn cell(text: &str) -> String {
@@ -246,11 +255,13 @@ fn cell(text: &str) -> String {
     if text.starts_with(['\t', '\r', '\n']) {
         safe.push('\'');
     }
+    let mut from = 0;
     for part in text.split_inclusive([',', ';', '\t', '\r', '\n']) {
-        if starts_a_formula(part) {
+        if starts_a_formula(text, from, part) {
             safe.push('\'');
         }
         safe.push_str(part);
+        from += part.len();
     }
     format!("\"{}\"", safe.replace('"', "\"\""))
 }
@@ -260,6 +271,13 @@ fn few(count: Option<i64>) -> String {
         || cell(&format!("moins de {INSIGHTS_SMALLEST}")),
         |count| count.to_string(),
     )
+}
+
+fn people(count: Option<i64>) -> String {
+    match count {
+        Some(count) if count > 0 => cell(&format!("{count} ou plus")),
+        count => few(count),
+    }
 }
 
 fn percent(share: Option<i64>) -> String {
@@ -289,9 +307,9 @@ fn sheet(insights: &GuildInsights) -> String {
             (4, day.arrivals.to_string()),
             (5, day.departures.to_string()),
             (6, day.messages.to_string()),
-            (7, few(day.active_authors)),
+            (7, people(day.active_authors)),
             (8, day.voice_minutes.to_string()),
-            (9, few(day.voice_users)),
+            (9, people(day.voice_users)),
         ]));
     }
     text.push_str(&row(&[
@@ -544,9 +562,29 @@ mod tests {
                 "a sheet split on another sign starts no formula either"
             );
         }
-        assert_eq!(cell("salon-1 + 2 = 3"), "\"salon-1 + 2 = 3\"");
+        for harmless in [
+            "salon-1 + 2 = 3",
+            "général, -18",
+            "a - b",
+            "Lecture, écoute, + de 18 ans",
+            "a; - b",
+        ] {
+            assert_eq!(cell(harmless), format!("\"{harmless}\""));
+        }
+        for (hostile, safe) in [
+            ("a,-1+f(2)", "a,'-1+f(2)"),
+            ("a,+{1;2}*cmd|' /C x'!A0", "a,'+{1;2}*cmd|' /C x'!A0"),
+            ("a; -[b]c", "a;' -[b]c"),
+            ("a,=b", "a,'=b"),
+            ("a, \n=b", "a, \n'=b"),
+        ] {
+            assert_eq!(cell(hostile), format!("\"{safe}\""));
+        }
         assert_eq!(cell("a;\"b\"\nc"), "\"a;\"\"b\"\"\nc\"");
         assert_eq!(few(None), "\"moins de 5\"");
         assert_eq!(few(Some(12)), "12");
+        assert_eq!(people(None), "\"moins de 5\"");
+        assert_eq!(people(Some(0)), "0");
+        assert_eq!(people(Some(10)), "\"10 ou plus\"");
     }
 }

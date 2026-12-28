@@ -141,7 +141,7 @@ Pour l’équipe : Paramètres du serveur, « Pages publiques » (permission « 
 Un serveur peut compter son activité. Ce qui vous concerne en tant que membre :
 
 - **Pour savoir si votre serveur compte** : menu du serveur, « Paramètres du serveur », « Vue d’ensemble ». La ligne « Ce serveur compte son activité : des nombres, jamais de noms » y est écrite, avec la durée de conservation. Elle est lue quand vous ouvrez cette page : si elle n’y est pas, le serveur ne comptait pas à ce moment-là. Aucun message ne vous prévient quand le comptage commence.
-- Ces statistiques sont éteintes tant qu’une personne qui gère le serveur ne les a pas lancées. Elles comptent les arrivées, les départs, les messages par salon et par heure, et le temps passé en vocal. **Ce sont des nombres : votre nom n’y est jamais, ni la liste de ce que vous avez fait.** Un nombre de personnes inférieur à 5 s’affiche « moins de 5 ».
+- Ces statistiques sont éteintes tant qu’une personne qui gère le serveur ne les a pas lancées. Elles comptent les arrivées, les départs, les messages par salon et par heure, et le temps passé en vocal. **Ce sont des nombres : votre nom n’y est jamais, ni la liste de ce que vous avez fait.** Le nombre de personnes qui ont écrit ou rejoint un vocal s’affiche « moins de 5 », « 5 ou plus », « 10 ou plus »… ; les arrivées par une même invitation, « moins de 5 » sous ce seuil. Votre salon vocal temporaire, qui porte votre nom, n’y paraît jamais à part.
 - Sur un très petit serveur, un total peut quand même se deviner : si vous êtes seul à écrire dans un salon, le nombre de messages de ce salon est le vôtre. Supprimer un message ne change pas les nombres déjà relevés.
 - Vos messages privés et vos conversations secrètes ne sont jamais comptés.
 - Si vous arrivez par une invitation, le code utilisé est gardé jusqu’à la fin du septième jour qui suit votre arrivée, pour savoir combien d’arrivants restent. Il est oublié dès que vous partez. Aucun écran ne le montre à l’équipe ; il figure dans votre export de données.
@@ -153,7 +153,7 @@ Pour l’équipe : Paramètres du serveur, « Statistiques » (permission « Gé
 - « 7 jours », « 30 jours », « 90 jours » : courbes des membres, des arrivées et départs, des messages et du vocal. Passez la souris sur une courbe, ou atteignez-la avec la touche Tab puis les flèches, pour lire un jour. « Voir les chiffres jour par jour » ouvre un tableau.
 - Les jours sont ceux d’UTC : en France, un jour commence à 1 h, ou 2 h l’été. Seule la carte de la semaine est à votre heure. Les chiffres sont relevés toutes les 5 minutes.
 - « Encore là après 7 jours » : parmi les personnes arrivées, celles qui sont toujours membres sept jours plus tard. Qui part puis revient compte comme une nouvelle arrivée.
-- « Autres salons » réunit les salons supprimés et ceux que vous ne pouvez pas lire. Les codes d’invitation ne sont montrés qu’aux personnes qui gèrent le serveur.
+- « Autres salons » réunit les salons supprimés, les salons vocaux temporaires et ceux que vous ne pouvez pas lire. Les codes d’invitation ne sont montrés qu’aux personnes qui gèrent le serveur.
 - « Exporter en CSV » enregistre un fichier lisible par un tableur, avec les mêmes chiffres que votre écran.
 - « Durée de conservation » : 30, 90, 180 ou 365 jours. Raccourcir efface les jours plus anciens, après confirmation.
 - « Arrêter le comptage » efface toutes les statistiques du serveur, sans retour possible.

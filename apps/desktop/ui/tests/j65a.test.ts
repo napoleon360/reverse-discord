@@ -80,6 +80,11 @@ test("figures are written in words a person reads", () => {
   assert.equal(lib.fewer(null, 5), "moins de 5");
   assert.equal(lib.fewer(5, 5), "5");
   assert.deepEqual([null, 0, 6].map((value) => lib.people(value, 5, "auteur", "auteurs")), ["moins de 5 auteurs", "0 auteur", "6 auteurs"]);
+  assert.deepEqual([null, 0, 5, 10].map((value) => lib.atLeast(value, 5)), ["moins de 5", "0", "5 ou plus", "10 ou plus"]);
+  assert.deepEqual(
+    [null, 0, 5].map((value) => lib.crowd(value, 5, "auteur", "auteurs")),
+    ["moins de 5 auteurs", "0 auteur", "5 auteurs ou plus"],
+  );
   assert.equal(lib.voiceTime(59), "59 min");
   assert.equal(lib.voiceTime(90), "1,5 h");
   assert.equal(lib.plural(1, "arrivée", "arrivées"), "1 arrivée");

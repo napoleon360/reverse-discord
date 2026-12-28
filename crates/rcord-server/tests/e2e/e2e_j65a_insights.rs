@@ -1150,3 +1150,64 @@ async fn time_in_a_voice_room_is_counted_with_a_given_clock() {
     assert!(after >= minutes);
     place.end().await;
 }
+
+#[tokio::test]
+async fn a_room_named_after_its_owner_joins_the_others_and_people_are_given_by_fives() {
+    let place = Place::new("prenom").await;
+    let server = &place.server;
+    let guest = place.member("lea_j65a").await;
+    place.choose(true, 180).await;
+    let generator = place
+        .channel(json!({ "name": "Ouvrir un vocal", "kind": "voice" }))
+        .await;
+    server
+        .ok(
+            Method::PATCH,
+            &format!("/channels/{generator}"),
+            &place.owner,
+            Some(json!({ "is_temp_voice_generator": true })),
+        )
+        .await;
+    let start = (day_of(unix_now()) - 1) * DAY_SECS + 3_600;
+    insights::tick(&server.state, start).await;
+    let joined = server
+        .post(
+            "/voice/join",
+            &guest,
+            json!({ "guild_id": place.guild, "channel_id": generator }),
+        )
+        .await;
+    assert_ne!(id_of(&joined["channel_id"]), generator);
+    for step in 1..=21 {
+        insights::tick(&server.state, start + step * 15).await;
+    }
+    server
+        .run(&format!(
+            "UPDATE guild_daily_stats SET active_authors = 8, voice_users = 14 WHERE day = {}",
+            day_of(start)
+        ))
+        .await;
+    let rooms = server
+        .get(&format!("/guilds/{}/channels", place.guild), &place.owner)
+        .await
+        .to_string();
+    assert!(rooms.contains("lea_j65a"), "the room is open and seen");
+
+    let shown = place.seen(&place.owner).await;
+    assert!(!shown.to_string().contains("lea_j65a"), "{shown}");
+    assert!(shown["others"]["voice_minutes"].as_i64() >= Some(4));
+    assert_eq!(
+        (
+            total(&shown, "active_authors"),
+            total(&shown, "voice_users")
+        ),
+        (5, 10),
+        "people are given by fives"
+    );
+    let rows = place.sheet(&place.owner).await;
+    assert!(!rows.iter().flatten().any(|cell| cell.contains("lea_j65a")));
+    assert!(rows
+        .iter()
+        .any(|row| row[0] == "Jour" && row[7] == "5 ou plus" && row[9] == "10 ou plus"));
+    place.end().await;
+}

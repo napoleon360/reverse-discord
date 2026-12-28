@@ -188,6 +188,10 @@ pub fn shown_count(count: i64) -> Option<i64> {
     (count <= 0 || count >= INSIGHTS_SMALLEST).then_some(count.max(0))
 }
 
+pub fn shown_people(count: i64) -> Option<i64> {
+    shown_count(count).map(|count| count / INSIGHTS_SMALLEST * INSIGHTS_SMALLEST)
+}
+
 pub fn shown_share(kept: i64, arrivals: i64) -> Option<i64> {
     (arrivals >= INSIGHTS_SMALLEST)
         .then(|| (kept.clamp(0, arrivals) * 200 + arrivals) / (arrivals * 2))
@@ -270,6 +274,11 @@ mod tests {
             assert_eq!(shown_count(few), None);
         }
         assert_eq!(shown_count(INSIGHTS_SMALLEST), Some(INSIGHTS_SMALLEST));
+        assert_eq!(
+            [0, 1, 4, 5, 9, 10, 14].map(shown_people),
+            [Some(0), None, None, Some(5), Some(5), Some(10), Some(10)],
+            "one more person does not show"
+        );
         assert_eq!(shown_share(4, 4), None);
         assert_eq!(shown_share(4, 5), Some(80));
         assert_eq!(shown_share(9, 6), Some(100));

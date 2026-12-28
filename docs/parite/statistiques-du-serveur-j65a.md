@@ -18,7 +18,7 @@ Référence : « Server Insights » de Discord. Fiche écrite avant le code, le 
 | Compte toujours, sans choix du serveur | Ne compte rien avant qu'un gestionnaire le demande ; arrêter efface tout | adapté à rcord : vie privée |
 | Information des membres : rien trouvé dans les sources lues | « Vue d'ensemble » des paramètres du serveur dit à tout membre que le serveur compte, et combien de jours | adapté à rcord : vie privée |
 | Nombre de membres et arrivées par jour | Membres, arrivées, départs, croissance nette, par jour | identique, départs en plus |
-| Communicants : membres qui ont écrit ou parlé | Auteurs actifs et utilisateurs vocaux, séparés, par jour | adapté à rcord : deux nombres, jamais une liste |
+| Communicants : membres qui ont écrit ou parlé | Auteurs actifs et utilisateurs vocaux, séparés, par jour, arrondis au multiple de 5 inférieur | adapté à rcord : deux nombres, jamais une liste ; arrondis pour la vie privée |
 | Visiteurs : membres qui ont ouvert un salon | Absent | non fait, exprès : il faudrait suivre ce que chacun ouvre |
 | Rétention : nouveaux membres revenus entre 7 et 14 jours après leur arrivée | Part des arrivants encore membres 1 et 7 jours après leur arrivée | adapté à rcord : « encore membre » se compte sans suivre les visites |
 | Activation du premier jour | Absente | non fait, exprès : il faudrait suivre ce que fait chaque nouveau membre |
@@ -40,4 +40,4 @@ Collecte jamais demandée, premier jour, aucune donnée sur la période, chargem
 
 ## Interactions
 
-Mode streamer : les codes d'invitation sont masqués. Compte protégé et salons 18+ : le salon rejoint « Autres salons ». Robots et webhooks : jamais comptés. Conversations privées et secrètes : jamais comptées. Notifications, recherche, boîte de réception : aucun effet.
+Mode streamer : les codes d'invitation sont masqués. Compte protégé et salons 18+ : le salon rejoint « Autres salons ». Salon vocal temporaire : il porte le nom d'un membre, il rejoint donc « Autres salons » pour tout le monde. Robots et webhooks : jamais comptés. Conversations privées et secrètes : jamais comptées. Notifications, recherche, boîte de réception : aucun effet.
