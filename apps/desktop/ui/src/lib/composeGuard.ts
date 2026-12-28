@@ -7,13 +7,14 @@ export type Bench = {
   blame: () => void;
 };
 
-export type Look = { shown: boolean; width: number; height: number; cut: number; legible: boolean; hits: boolean[] };
+export type Look = { shown: boolean; width: number; height: number; cut: number; aside: number; legible: boolean; hits: boolean[] };
 
 const BARE_MARK = "data-rcord-protected-bare";
 const COLUMNS = 9;
 const LINES = 4;
 const COVERED_SHARE = 0.2;
-const CUT_SHARE = 1 / 3;
+const CUT_SHARE = 0.2;
+const ASIDE_SHARE = 0.03;
 const TINY_WIDTH = 160;
 const TINY_HEIGHT = 28;
 const MIN_CONTRAST = 1.6;
@@ -86,12 +87,15 @@ function legible(zone: HTMLElement): boolean {
   return contrastOf(pixel(layers), pixel([...layers, style.webkitTextFillColor || style.color])) >= MIN_CONTRAST;
 }
 
-export function onScreen(box: { left: number; top: number; right: number; bottom: number }, width: number, height: number): { left: number; top: number; width: number; height: number; cut: number } {
+function hidden(seen: number, whole: number): number {
+  return whole > 0 ? Math.round((1 - seen / whole) * 1000) / 1000 : 0;
+}
+
+export function onScreen(box: { left: number; top: number; right: number; bottom: number }, width: number, height: number): { left: number; top: number; width: number; height: number; cut: number; aside: number } {
   const left = Math.max(box.left, 0);
   const top = Math.max(box.top, 0);
   const seen = { left, top, width: Math.max(Math.min(box.right, width) - left, 0), height: Math.max(Math.min(box.bottom, height) - top, 0) };
-  const whole = (box.right - box.left) * (box.bottom - box.top);
-  return { ...seen, cut: whole > 0 ? 1 - (seen.width * seen.height) / whole : 0 };
+  return { ...seen, cut: hidden(seen.height, box.bottom - box.top), aside: hidden(seen.width, box.right - box.left) };
 }
 
 function lookAt(zone: HTMLElement): Look {
@@ -109,7 +113,8 @@ function lookAt(zone: HTMLElement): Look {
     shown,
     width: Math.round(box.width),
     height: Math.round(box.height),
-    cut: Math.round(seen.cut * 100) / 100,
+    cut: seen.cut,
+    aside: seen.aside,
     legible: legible(zone),
     hits: spots.map(([x, y]) => zone.contains(document.elementFromPoint(seen.left + seen.width * x, seen.top + seen.height * y))),
   };
@@ -120,7 +125,7 @@ function missing(look: Look): number {
 }
 
 export function doubtful(look: Look): boolean {
-  return !look.shown || !look.legible || look.width < TINY_WIDTH || look.height < TINY_HEIGHT || look.cut > CUT_SHARE || missing(look) > look.hits.length * COVERED_SHARE;
+  return !look.shown || !look.legible || look.width < TINY_WIDTH || look.height < TINY_HEIGHT || look.cut > CUT_SHARE || look.aside > ASIDE_SHARE || missing(look) > look.hits.length * COVERED_SHARE;
 }
 
 export function guilty(plain: Look, themed: Look): boolean {
@@ -133,6 +138,7 @@ export function guilty(plain: Look, themed: Look): boolean {
     (plain.legible && !themed.legible) ||
     themed.width * themed.height < plain.width * plain.height * 0.5 ||
     (themed.cut > CUT_SHARE && themed.cut > plain.cut) ||
+    (themed.aside > ASIDE_SHARE && themed.aside > plain.aside) ||
     lost > (plain.hits.length - missing(plain)) * COVERED_SHARE
   );
 }

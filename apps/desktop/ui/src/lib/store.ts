@@ -112,6 +112,7 @@ import {
 import type { Place } from "./place";
 import { dated } from "./linkAge";
 import { onboardingPanel, relayDispatch } from "./panels";
+import { pushToast } from "./toasts";
 import { INBOX_SEEN_KEY, inboxCount, stripSilentPrefix } from "./signature";
 import { reminderDecision } from "./notifyRule";
 import { holdSlowmode } from "./slowmode";
@@ -610,10 +611,11 @@ const TOKEN_KEY = "rcord.token";
 const ACTIVE_KEY = "rcord.activeAccount";
 export const VAULT_KEY = "rcord.accounts";
 const SIGN_OUTS_KEY = "rcord.signOuts";
+let entering: { id?: Id } = {};
 
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
-    const current = get(app).user?.id;
+    const current = get(app).user?.id ?? entering.id;
     if (event.key === ACTIVE_KEY && event.newValue !== null && current !== undefined && event.newValue !== current) {
       window.location.reload();
     }
@@ -4060,9 +4062,10 @@ export function dropSession(error: string | null): void {
   }
   api.configure({ token: null, refresh: null });
   const active = recall(ACTIVE_KEY);
-  if (active === null || active === (get(app).user?.id ?? active)) {
+  if (active === null || active === (get(app).user?.id ?? entering.id ?? active)) {
     [TOKEN_KEY, REFRESH_KEY, EXPIRY_KEY].forEach((key) => remember(key, null));
   }
+  entering = {};
   scheduleRefresh(null);
   wearLook(null);
   app.update((state) => ({
@@ -5810,12 +5813,25 @@ async function loadOlder(channelId: Id): Promise<boolean> {
 export async function startSession(token: string, user: User): Promise<void> {
   const last = recall(ACTIVE_KEY);
   const look = ownerOf(user.id);
+  const mine = (entering = { id: user.id });
   oweSignOut(user.id, false);
-  remember(TOKEN_KEY, token);
+  const kept = remember(TOKEN_KEY, token);
   api.configure({ account: user.id });
   remember(ACTIVE_KEY, user.id);
   if (recall(LOOKS_KEY) !== "1") {
-    if (!(await import("./lookMove").then((mover) => mover.settleLook(look, user.id, last)).catch(() => true))) {
+    app.update((state) => ({ ...state, token, error: null }));
+    const still = (): boolean => mine === entering && look === ownerOf(user.id) && (!kept || recall(TOKEN_KEY) !== null);
+    const moved = await import("./lookMove")
+      .then((mover) => mover.settleLook(look, user.id, last, still))
+      .catch(() => {
+        if (still()) {
+          pushToast({ title: "Personnalisation non chargée", body: "Elle est gardée. Rechargez la page.", tone: "warning", action: null }, 30_000);
+        }
+      });
+    if (mine === entering && !still()) {
+      dropSession(SESSION_EXPIRED);
+    }
+    if (mine !== entering || moved === false) {
       return;
     }
     token = api.getToken() ?? token;
@@ -5995,8 +6011,12 @@ function stillRestoring(storedToken: string, baseUrl: string): boolean {
 }
 
 async function resumeStoredSession(storedToken: string, baseUrl: string): Promise<void> {
+  const mine = entering;
   try {
     const user = await api.me();
+    if (mine !== entering) {
+      return;
+    }
     restoreAttempts = 0;
     await startSession(api.getToken() ?? storedToken, user);
   } catch (failure) {

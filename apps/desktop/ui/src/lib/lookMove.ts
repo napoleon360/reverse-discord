@@ -1,20 +1,21 @@
 import { ACTIVE_KEY } from "./accountVault";
-import { LOOKS_KEY, lookOwner, openLook, ownName, recall, remember, wearLook } from "./look";
+import { LOOKS_KEY, lookOpen, lookOwner, openLook, ownName, recall, remember, wearLook } from "./look";
 import type { LookKey } from "./look";
+import { keepErasures, lookMoved, movedMark, oweErasure, owedErasures } from "./lookDebt";
 import { OWN_DATABASES, STORE_WAIT_MS, SlowStore, namesIn, openNamed, openShaped } from "./ownDatabase";
 import type { OwnDatabase, StoreShape } from "./ownDatabase";
-import { pushToast } from "./toasts";
+import { dismissToast, pushToast } from "./toasts";
 
 const JOURNAL = "rcord-looks";
 const PAGES = "journal";
 const HEIR = "heir";
+const NOBODY = "";
 const LOCK = "rcord-looks";
-const ERASE_KEY = "rcord.looks.erase";
 const MARKET_KEY = "rcord.market.v1";
+const INSTALLED_KEY = "rcord.market.installed";
 const KV_PREFIX = "mod_kv:";
 const SETTLE_WAIT_MS = 4_000;
-const DONE = "1";
-const DONE_WITH_ERASURES = "1+";
+const TOLD_MS = 30_000;
 
 export const SYNCED_KEYS: readonly LookKey[] = ["rcord.appearance", "rcord.avatarMotion", "rcord.appIcon", "rcord.typingIndicator"];
 
@@ -227,7 +228,7 @@ function snapshot(recent: boolean): Record<string, string> {
   }
   const installed = installedPart(recall(MARKET_KEY));
   if (installed !== null) {
-    keys["rcord.market.installed"] = installed;
+    keys[INSTALLED_KEY] = installed;
   }
   return keys;
 }
@@ -244,10 +245,14 @@ function dropFormerKeys(): void {
   dropInstalled();
 }
 
-function moveKeys({ owner, keys }: Heir, journaled: boolean): void {
+function moveKeys({ owner, keys, done }: Heir, journaled: boolean): void {
+  const installed = installedPart(recall(MARKET_KEY));
   for (const [key, value] of Object.entries(keys)) {
     const own = ownName(key, owner);
     const former = recall(key);
+    if (done && (key === INSTALLED_KEY ? installed : former) === null) {
+      continue;
+    }
     const place = (): boolean => remember(own, value) && recall(own) === value;
     if (recall(own) === null && !place()) {
       if (journaled) {
@@ -263,7 +268,9 @@ function moveKeys({ owner, keys }: Heir, journaled: boolean): void {
       remember(key, null);
     }
   }
-  dropInstalled();
+  if (installed === keys[INSTALLED_KEY]) {
+    dropInstalled();
+  }
   SYNCED_KEYS.forEach((key) => remember(key, null));
 }
 
@@ -309,15 +316,6 @@ async function closeJournal(heir: Heir): Promise<void> {
   }
 }
 
-function owedErasures(): string[] {
-  try {
-    const listed: unknown = JSON.parse(recall(ERASE_KEY) ?? "[]");
-    return Array.isArray(listed) ? listed.filter((entry): entry is string => typeof entry === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
 async function nothingFormer(): Promise<boolean> {
   if (recall(LOOKS_KEY) !== null || Object.keys(snapshot(true)).length > 0 || typeof indexedDB.databases !== "function") {
     return false;
@@ -331,7 +329,7 @@ function storeForbidden(failure: unknown): boolean {
 }
 
 async function moveLook(owner: string, recent: boolean): Promise<void> {
-  if (recall(LOOKS_KEY)?.[0] !== DONE) {
+  if (!lookMoved()) {
     let heir: Heir | null;
     try {
       heir = (await nothingFormer()) ? null : await heirOf(owner, recent);
@@ -360,13 +358,14 @@ async function moveLook(owner: string, recent: boolean): Promise<void> {
           await moveDatabase(name, owner);
         }
         await closeJournal(heir);
+      } else if (heir.owner === NOBODY) {
+        dropFormerKeys();
       } else {
         moveKeys(heir, true);
-        dropFormerKeys();
       }
     }
-    remember(LOOKS_KEY, owedErasures().length === 0 ? DONE : DONE_WITH_ERASURES);
   }
+  remember(LOOKS_KEY, movedMark());
   openLook(owner);
 }
 
@@ -392,7 +391,10 @@ async function erase(owner: string): Promise<boolean> {
       if (heir?.owner === owner) {
         dropFormerKeys();
         targets.push(...OWN_DATABASES);
-        await transact(db, PAGES, "readwrite", (rows) => answer(rows.put({ ...heir, keys: {}, done: true } satisfies Heir)));
+        await transact(db, PAGES, "readwrite", (rows) => answer(rows.put({ id: HEIR, owner: NOBODY, keys: {}, done: true } satisfies Heir)));
+        if (recall(LOOKS_KEY) === owner) {
+          remember(LOOKS_KEY, null);
+        }
       }
     } finally {
       db.close();
@@ -401,17 +403,15 @@ async function erase(owner: string): Promise<boolean> {
   return (await Promise.all(targets.map(removeDatabase))).every((gone) => gone);
 }
 
-async function payErasures(): Promise<void> {
-  const left: string[] = [];
-  for (const owner of owedErasures()) {
-    if (!(await erase(owner).catch(() => false))) {
-      left.push(owner);
+async function payErasures(asked: readonly string[] = []): Promise<void> {
+  const due = [...new Set([...owedErasures(), ...asked])];
+  const paid: string[] = [];
+  for (const owner of due) {
+    if (await erase(owner).catch(() => false)) {
+      paid.push(owner);
     }
   }
-  remember(ERASE_KEY, left.length === 0 ? null : JSON.stringify(left));
-  if (recall(LOOKS_KEY)?.[0] === DONE) {
-    remember(LOOKS_KEY, left.length === 0 ? DONE : DONE_WITH_ERASURES);
-  }
+  keepErasures([...new Set([...owedErasures(), ...due])].filter((owner) => !paid.includes(owner)));
 }
 
 function alone<T>(work: () => Promise<T>): Promise<T> {
@@ -420,35 +420,58 @@ function alone<T>(work: () => Promise<T>): Promise<T> {
 }
 
 function tellWaiting(): void {
-  pushToast({
-    title: "Votre personnalisation n'a pas pu être préparée",
-    body: "Elle reste conservée sur cet appareil. Fermez les autres onglets de rcord et libérez de l'espace si le stockage est plein, puis rechargez la page.",
-    tone: "warning",
-    action: { label: "Recharger", testid: "look-reload", run: () => window.location.reload() },
-  });
+  pushToast(
+    {
+      title: "Votre personnalisation n'a pas pu être préparée",
+      body: "Elle reste conservée sur cet appareil. Fermez les autres onglets de rcord et libérez de l'espace si le stockage est plein, puis rechargez la page.",
+      tone: "warning",
+      action: { label: "Recharger", testid: "look-reload", run: () => window.location.reload() },
+    },
+    TOLD_MS,
+  );
+}
+
+function tellLate(): number {
+  return pushToast(
+    {
+      title: "Votre personnalisation arrive",
+      body: "Elle est encore en cours de préparation. Attendez qu'elle s'affiche avant de changer un réglage d'apparence : il ne serait pas gardé.",
+      tone: "info",
+      action: null,
+    },
+    TOLD_MS * 10,
+  );
 }
 
 function settle(owner: string, recent: boolean): Promise<void> {
-  let late = false;
+  let late: number | null = null;
   const work = alone(async () => {
     if (owedErasures().length > 0) {
       await payErasures();
     }
     if (owedErasures().includes(owner)) {
-      throw new Error(ERASE_KEY);
+      throw new Error(LOOKS_KEY);
     }
     await moveLook(owner, recent);
   }).then(
     () => {
-      if (late && lookOwner() === owner) {
-        wearLook(owner, true);
+      if (late !== null) {
+        dismissToast(late);
+        if (lookOwner() === owner) {
+          wearLook(owner, true);
+        }
       }
     },
-    () => tellWaiting(),
+    () => {
+      if (late !== null) {
+        dismissToast(late);
+      }
+      tellWaiting();
+    },
   );
   return new Promise<void>((resolve) => {
     const timer = setTimeout(() => {
-      late = true;
+      late = lookOpen(owner) ? null : tellLate();
       resolve();
     }, SETTLE_WAIT_MS);
     void work.finally(() => {
@@ -458,8 +481,11 @@ function settle(owner: string, recent: boolean): Promise<void> {
   });
 }
 
-export async function settleLook(owner: string, id: string, last: string | null): Promise<boolean> {
+export async function settleLook(owner: string, id: string, last: string | null, still: () => boolean = () => true): Promise<boolean> {
   await settle(owner, last === null || last === id);
+  if (!still()) {
+    return false;
+  }
   if ((recall(ACTIVE_KEY) ?? id) !== id) {
     window.location.reload();
     return false;
@@ -469,6 +495,6 @@ export async function settleLook(owner: string, id: string, last: string | null)
 }
 
 export async function forgetLook(owner: string): Promise<void> {
-  remember(ERASE_KEY, JSON.stringify([...new Set([...owedErasures(), owner])]));
-  await alone(payErasures);
+  oweErasure(owner);
+  await alone(() => payErasures([owner]));
 }

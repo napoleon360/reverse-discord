@@ -132,7 +132,10 @@
       onchange={(on) => setDisplay({ chat: { codeWrap: on } })}
     />
   </fieldset>
-  <p class="ui-hint">Ces réglages s'appliquent aussitôt et restent sur cet appareil, pour ce compte seulement.</p>
+  <p class="ui-hint">
+    Ces réglages s'appliquent aussitôt et restent sur cet appareil, pour ce compte seulement. Deux exceptions : les aperçus
+    valent pour tous les comptes de cet appareil, et l'économie de données est enregistrée sur votre compte.
+  </p>
 </div>
 
 <style>

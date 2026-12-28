@@ -17,6 +17,9 @@ import { forgetRooms } from "./sealMemory";
 import { forgetSecrets } from "./secretMemory";
 import { SESSION_CLOSED } from "./signOuts";
 import { ownerOf } from "./look";
+import { oweErasure } from "./lookDebt";
+import { activityLauncher, activityStage } from "./activityState";
+import { closePanels } from "./panels";
 import { app, finishSignOuts, oweSignOut, voiceConnection } from "./store";
 import { enterSession, leaveSession } from "./accountActions";
 
@@ -80,6 +83,9 @@ export function addingAccount(): boolean {
 }
 
 export function enroll(session: Session): void {
+  if (get(app).user?.id !== session.user.id) {
+    return;
+  }
   keep(entryOf(session.user, session.refresh_token ?? null));
   try {
     localStorage.removeItem(ADDING_KEY);
@@ -146,6 +152,9 @@ export async function switchTo(target: SavedAccount): Promise<string | null> {
   }
   await leaveRoom();
   leaveSession();
+  closePanels();
+  activityStage.set(null);
+  activityLauncher.set(null);
   keep(entryOf(session.user, session.refresh_token ?? null));
   await enterSession(session);
   return null;
@@ -173,7 +182,9 @@ export async function forget(target: SavedAccount): Promise<void> {
   save(removeAccount(load(), target.server, target.id));
   forgetRooms(target.id);
   forgetSecrets(target.id);
-  void import("./lookMove").then((mover) => mover.forgetLook(ownerOf(target.id, target.server))).catch(() => undefined);
+  const look = ownerOf(target.id, target.server);
+  oweErasure(look);
+  void import("./lookMove").then((mover) => mover.forgetLook(look)).catch(() => undefined);
   if (target.server !== server()) {
     return;
   }

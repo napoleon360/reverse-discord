@@ -271,6 +271,23 @@ test("a browser stopped before its settings reach the disk goes on from the copy
   assert.deepEqual([leftBehind(back), back.keys(ALICE), back.keys(BRUNO)], [[], {}, {}], "a forgotten account does not come back from the past");
 });
 
+test("a device that cannot note that the move is over neither brings back what was taken off since nor erases what a former tab wrote", async () => {
+  const visit = new Visit(formerDisk(), null);
+  formerStorage(visit.page.local);
+  await visit.open();
+  visit.page.local.refuse = (key) => key === "rcord.looks";
+  await visit.settle(ALICE, "7");
+  assert.equal(visit.page.local.getItem("rcord.looks"), null);
+  assert.equal(visit.look.writeOwn("rcord.customCss.compiled", null), true);
+  assert.equal(visit.look.writeOwn("rcord.cameraBackdrop", null), true);
+  visit.page.local.setItem("rcord.display", "{\"locale\":\"en\"}");
+  const back = await new Visit(visit.disk, visit.page.local).open();
+  await back.settle(ALICE, "7");
+  assert.deepEqual([back.look.readOwn("rcord.customCss.compiled"), back.look.readOwn("rcord.cameraBackdrop")], [null, null], "what was taken off stays off");
+  assert.equal(back.look.readOwn("rcord.display"), FORMER["rcord.display"]);
+  assert.equal(back.page.local.getItem("rcord.display"), "{\"locale\":\"en\"}", "the setting of the former tab is left where it is");
+});
+
 test("a page that dies between two settings loses none of them", async () => {
   const model = installPage().local;
   formerStorage(model);
@@ -360,6 +377,7 @@ test("a base that never answers holds the session back four seconds, not more, a
     await session;
     assert.equal(visit.look.lookOwner(), ALICE);
     assert.equal(visit.look.readOwn("rcord.customCss.compiled"), null, "the default look while it waits");
+    assert.deepEqual(await visit.toasts(), ["Votre personnalisation arrive"], "a change made now would not be kept, and the page says so");
     let dressed = 0;
     visit.look.onLook(() => (dressed += 1));
     release();
@@ -367,6 +385,7 @@ test("a base that never answers holds the session back four seconds, not more, a
       await new Promise((done) => setImmediate(done));
     }
     assert.equal(dressed, 1, "worn as soon as it is ready, without a reload");
+    assert.deepEqual(await visit.toasts(), []);
     await arrived(visit, ALICE, "late");
   } finally {
     mock.timers.reset();
@@ -462,6 +481,46 @@ test("forgetting an account erases its look, its pictures and its mods from the 
   assert.equal(visit.page.session.getItem(`rcord.market.view@${ALICE}`), null);
   assert.equal(visit.page.local.getItem("rcord.looks.erase"), null);
   await arrived({ ...visit, disk: visit.disk, look: visit.look, page: visit.page, keys: visit.keys.bind(visit) } as unknown as Visit, camille, "same number, other server");
+});
+
+test("an erasure cut half-way is taken up again at the next sign-in, whoever it is", async () => {
+  for (let cut = 0; cut < 12; cut += 1) {
+    const visit = new Visit(formerDisk(), null);
+    formerStorage(visit.page.local);
+    await visit.open();
+    await visit.settle(ALICE, "7");
+    await new Promise((done) => setTimeout(done, 5));
+    const stopped = new Promise<void>((resolve) => visit.disk.stopBefore(cut, () => resolve()));
+    await Promise.race([visit.move.forgetLook(ALICE), stopped]);
+    visit.disk.losePower();
+    visit.disk.resume();
+    const back = await new Visit(visit.disk, visit.page.local).open();
+    if (back.page.local.getItem("rcord.looks") !== "1") {
+      await back.settle(BRUNO, "7");
+    }
+    await new Promise((done) => setTimeout(done, 5));
+    assert.deepEqual([back.keys(ALICE), await contents(back.disk, `@${ALICE}`)], [{}, {}], `cut ${cut}`);
+    assert.deepEqual([back.page.local.getItem("rcord.looks"), back.page.local.getItem("rcord.looks.erase")], ["1", null], `cut ${cut}`);
+    assert.equal(JSON.stringify([...(back.disk.databases.get("rcord-looks")?.stores ?? [])].map(([, { rows }]) => [...rows])).includes(ALICE), false, `cut ${cut}: the journal no longer names the account`);
+  }
+});
+
+test("a mark that announces erasures while none is left is put right at the next sign-in", async () => {
+  const visit = new Visit(formerDisk(), null);
+  await visit.open();
+  visit.page.local.setItem("rcord.looks", "1+");
+  await visit.settle(ALICE, "7");
+  assert.equal(visit.page.local.getItem("rcord.looks"), "1");
+});
+
+test("a full device still erases the look of a forgotten account", async () => {
+  const visit = new Visit(formerDisk(), null);
+  formerStorage(visit.page.local);
+  await visit.open();
+  await visit.settle(ALICE, "7");
+  visit.page.local.refuse = () => true;
+  await visit.move.forgetLook(ALICE);
+  assert.deepEqual([visit.keys(ALICE), await contents(visit.disk, `@${ALICE}`)], [{}, {}]);
 });
 
 test("a look that could not be erased is erased at the next sign-in, before anything of it is shown", async () => {

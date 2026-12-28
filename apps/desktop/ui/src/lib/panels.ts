@@ -99,4 +99,5 @@ export function closePanels(): void {
   inboxPanel.set(null);
   exportModal.set(null);
   topicsPanel.set(null);
+  toasts.set([]);
 }
