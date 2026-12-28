@@ -56,14 +56,15 @@ Sources :
 | Visible de tous les membres une fois activé | Même chose, et chacun peut le masquer une fois terminé, puis le retrouver par le menu du serveur | adapté à rcord |
 | Aperçu pour l'équipe | Dans les paramètres, sans aucune progression réelle | identique |
 | Un salon caché au membre | L'étape et la page disparaissent, sans trou ni identifiant | adapté à rcord : règle de lecture commune à tout rcord |
+| Une étape impossible (non vérifié) | Retirée pour qui ne peut pas la faire, et signalée à l'équipe dans les paramètres | adapté à rcord : le guide peut toujours être terminé |
 
 ## Limites, états et liens avec le reste
 
 - Candidatures : 200 en attente par serveur, 20 par personne, 10 envois par heure ; motif de 300 caractères ; message de contact de 1 000.
-- Adresse : 10 changements par 10 minutes ; mots réservés refusés.
+- Adresse : 10 changements par 10 minutes, 30 essais par jour ; mots réservés refusés ; 5 anciennes adresses gardées au plus par serveur.
 - Guide : message de 1 000 caractères, 7 pages, titres de 60 caractères, descriptions de 200.
 - États prévus : vide, chargement, erreur avec « Réessayer », hors ligne, permission retirée, serveur en pause d'arrivées, candidature déjà traitée par quelqu'un d'autre.
-- Notifications : un message de rcord au candidat pour l'acceptation et le refus ; aucune notification à l'équipe, seulement le nombre en attente dans les paramètres (adapté à rcord : pas de bruit).
+- Notifications : un message de rcord au candidat pour l'acceptation et le refus ; aucune notification à l'équipe, seulement le nombre en attente, dans les paramètres et en haut de la liste des salons (adapté à rcord : pas de bruit).
 - Recherche, boîte de réception : sans objet, une candidature n'est pas un message.
 - Mode streamer : l'adresse personnalisée est masquée comme un code d'invitation.
 - Compte protégé (J63b) : « Contacter » arrive en demande de message, comme d'un inconnu, sans rien dire du compte à l'équipe.

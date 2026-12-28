@@ -157,6 +157,7 @@ class ErrorCodes:
     VANITY_TAKEN = 40179
     VANITY_RESERVED = 40180
     GUIDE_UNFINISHED = 40181
+    VANITY_HOARDING = 40182
     INTERNAL = 50000
     UNAVAILABLE = 50003
     HASHING_BUSY = 50004
@@ -319,6 +320,7 @@ ERROR_EXPLANATIONS: dict[int, str] = {
     40179: "this address is already taken",
     40180: "this address is reserved",
     40181: "every task of the guide comes first",
+    40182: "this server already holds five former addresses",
     50000: "the server failed: see its logs",
     50003: "the service is unavailable: retry later",
     50004: "authentication is busy: retry in a few seconds",

@@ -20,6 +20,7 @@ impl StoredOnboarding {
             prompts: self.prompts.clone(),
             default_channel_ids: self.default_channel_ids.clone(),
             updated_at: Some(self.updated_at),
+            ..GuildOnboarding::default()
         }
     }
 }

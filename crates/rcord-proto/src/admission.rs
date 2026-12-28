@@ -85,6 +85,8 @@ pub struct UpdateAdmissionRequest {
 pub struct GivenAnswer {
     pub question_id: String,
     #[serde(default)]
+    pub question: Option<String>,
+    #[serde(default)]
     pub text: String,
     #[serde(default)]
     pub choices: Vec<String>,
@@ -359,6 +361,16 @@ pub fn validated_questions(
     Ok(kept)
 }
 
+impl GivenAnswer {
+    fn replies_to(&self, question: &ApplicationQuestion) -> bool {
+        self.question_id == question.id
+            && self
+                .question
+                .as_ref()
+                .is_none_or(|seen| *seen == question.title)
+    }
+}
+
 fn answer_to(
     question: &ApplicationQuestion,
     given: Option<&GivenAnswer>,
@@ -408,7 +420,7 @@ pub fn validated_answers(
     if given.len() > questions.len()
         || given
             .iter()
-            .any(|answer| !questions.iter().any(|known| known.id == answer.question_id))
+            .any(|answer| !questions.iter().any(|known| answer.replies_to(known)))
     {
         return Err("the questions of this server changed: read the form again".into());
     }
@@ -443,6 +455,7 @@ mod tests {
     fn given(id: &str, text: &str, choices: &[&str]) -> GivenAnswer {
         GivenAnswer {
             question_id: id.into(),
+            question: None,
             text: text.into(),
             choices: choices.iter().map(|choice| (*choice).to_string()).collect(),
         }

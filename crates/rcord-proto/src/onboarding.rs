@@ -21,6 +21,10 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnboardingOption {
     pub id: String,
@@ -31,6 +35,8 @@ pub struct OnboardingOption {
     pub role_ids: Vec<RoleId>,
     #[serde(default)]
     pub channel_ids: Vec<ChannelId>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hidden_channels: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +60,8 @@ pub struct GuildOnboarding {
     pub prompts: Vec<OnboardingPrompt>,
     #[serde(default)]
     pub default_channel_ids: Vec<ChannelId>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hidden_default_channels: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<i64>,
 }
@@ -198,6 +206,7 @@ pub fn validated_onboarding(
                 description,
                 role_ids,
                 channel_ids,
+                hidden_channels: 0,
             });
         }
         prompts.push(OnboardingPrompt {
@@ -275,6 +284,7 @@ mod tests {
             description: String::new(),
             role_ids: roles.iter().copied().map(Snowflake::from_u64).collect(),
             channel_ids: channels.iter().copied().map(Snowflake::from_u64).collect(),
+            hidden_channels: 0,
         }
     }
 

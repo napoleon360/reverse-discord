@@ -1,4 +1,5 @@
 import type { ActionReturn } from "svelte/action";
+import { covered } from "./panels";
 
 export function cover(node: HTMLElement, selector: string | null): ActionReturn<string | null> {
   const host = selector === null ? null : document.querySelector<HTMLElement>(selector);
@@ -10,12 +11,14 @@ export function cover(node: HTMLElement, selector: string | null): ActionReturn<
     child.inert = true;
   }
   host.append(node);
+  covered.set(true);
   return {
     destroy() {
       for (const child of hidden) {
         child.inert = false;
       }
       node.remove();
+      covered.set(false);
     },
   };
 }

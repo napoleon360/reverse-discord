@@ -14,6 +14,7 @@
     freshId,
     selfAssignable,
     usedIds,
+    veiledOption,
   } from "../../lib/onboarding";
   import type { OnboardingPrompt } from "../../lib/onboarding";
   import { onboardingConfig, saveOnboarding } from "../../lib/onboardingApi";
@@ -28,12 +29,13 @@
   let enabled = $state(false);
   let prompts = $state<OnboardingPrompt[]>([]);
   let defaults = $state<Id[]>([]);
+  let hiddenDefaults = $state(0);
   let loaded = $state(false);
   let busy = $state(false);
   let failure = $state<string | null>(null);
   let notice = $state<string | null>(null);
 
-  const issue = $derived(draftIssue(enabled, prompts, defaults));
+  const issue = $derived(draftIssue(enabled, prompts, defaults, hiddenDefaults));
   const roles = $derived(
     $app.roles
       .filter((role) => role.guild_id === guildId && role.id !== guildId && selfAssignable(role.permissions))
@@ -53,6 +55,7 @@
           options: prompt.options.map((option) => ({ ...option, description: option.description ?? "" })),
         }));
         defaults = [...current.value.default_channel_ids];
+        hiddenDefaults = current.value.hidden_default_channels ?? 0;
       } else {
         failure = current.error;
       }
@@ -173,70 +176,91 @@
             <label><input type="checkbox" bind:checked={prompt.single_select} />Un seul choix</label>
           </div>
           {#each prompt.options as option, optionIndex (option.id)}
-            <div class="option" data-testid="welcome-answer">
-              <div class="option-head">
-                <input
-                  class="ui-field"
-                  type="text"
-                  maxlength={LABEL_MAX_CHARS}
-                  bind:value={option.label}
-                  placeholder="FPS"
-                  aria-label={`Réponse ${optionIndex + 1} de la question ${index + 1}`}
-                  data-testid="welcome-answer-label"
-                />
-                <input
-                  class="ui-field"
-                  type="text"
-                  maxlength={DESCRIPTION_MAX_CHARS}
-                  bind:value={option.description}
-                  placeholder="Description (facultative)"
-                  aria-label={`Description de la réponse ${optionIndex + 1}`}
-                />
-                <button
-                  type="button"
-                  class="icon-button warn"
-                  title="Retirer la réponse"
-                  aria-label={`Retirer la réponse ${optionIndex + 1}`}
-                  disabled={prompt.options.length <= 1}
-                  onclick={() => removeOption(index, optionIndex)}
-                >
-                  <Icon name="close" size={14} />
-                </button>
-              </div>
-              <div class="picks" role="group" aria-label={`Rôles donnés (${OPTION_ROLES_MAX} au plus)`}>
-                <span class="picks-title">Rôles</span>
-                {#each roles as role (role.id)}
+            {#if veiledOption(option)}
+              <div class="option" data-testid="welcome-answer-kept">
+                <div class="option-head">
+                  <p class="ui-hint kept">Réponse {optionIndex + 1} : elle ouvre un salon que vous ne voyez pas. Elle est gardée telle quelle.</p>
                   <button
                     type="button"
-                    class="chip"
-                    class:on={option.role_ids.includes(role.id)}
-                    aria-pressed={option.role_ids.includes(role.id)}
-                    data-testid="welcome-answer-role"
-                    data-role={role.name}
-                    onclick={() => (option.role_ids = toggled(option.role_ids, role.id, OPTION_ROLES_MAX))}
+                    class="icon-button warn"
+                    title="Retirer la réponse"
+                    aria-label={`Retirer la réponse ${optionIndex + 1}`}
+                    disabled={prompt.options.length <= 1}
+                    onclick={() => removeOption(index, optionIndex)}
                   >
-                    <Icon name="shield" size={11} />{role.name}
+                    <Icon name="close" size={14} />
                   </button>
-                {:else}
-                  <span class="ui-hint">Aucun rôle d'accès disponible.</span>
-                {/each}
+                </div>
               </div>
-              <div class="picks" role="group" aria-label={`Salons ouverts (${OPTION_CHANNELS_MAX} au plus)`}>
-                <span class="picks-title">Salons</span>
-                {#each channels as channel (channel.id)}
+            {:else}
+              <div class="option" data-testid="welcome-answer">
+                <div class="option-head">
+                  <input
+                    class="ui-field"
+                    type="text"
+                    maxlength={LABEL_MAX_CHARS}
+                    bind:value={option.label}
+                    placeholder="FPS"
+                    aria-label={`Réponse ${optionIndex + 1} de la question ${index + 1}`}
+                    data-testid="welcome-answer-label"
+                  />
+                  <input
+                    class="ui-field"
+                    type="text"
+                    maxlength={DESCRIPTION_MAX_CHARS}
+                    bind:value={option.description}
+                    placeholder="Description (facultative)"
+                    aria-label={`Description de la réponse ${optionIndex + 1}`}
+                  />
                   <button
                     type="button"
-                    class="chip"
-                    class:on={option.channel_ids.includes(channel.id)}
-                    aria-pressed={option.channel_ids.includes(channel.id)}
-                    data-testid="welcome-answer-channel"
-                    onclick={() => (option.channel_ids = toggled(option.channel_ids, channel.id, OPTION_CHANNELS_MAX))}
+                    class="icon-button warn"
+                    title="Retirer la réponse"
+                    aria-label={`Retirer la réponse ${optionIndex + 1}`}
+                    disabled={prompt.options.length <= 1}
+                    onclick={() => removeOption(index, optionIndex)}
                   >
-                    <Icon name="hash" size={11} />{channel.name}
+                    <Icon name="close" size={14} />
                   </button>
-                {/each}
+                </div>
+                <div class="picks" role="group" aria-label={`Rôles donnés (${OPTION_ROLES_MAX} au plus)`}>
+                  <span class="picks-title">Rôles</span>
+                  {#each roles as role (role.id)}
+                    <button
+                      type="button"
+                      class="chip"
+                      class:on={option.role_ids.includes(role.id)}
+                      aria-pressed={option.role_ids.includes(role.id)}
+                      data-testid="welcome-answer-role"
+                      data-role={role.name}
+                      onclick={() => (option.role_ids = toggled(option.role_ids, role.id, OPTION_ROLES_MAX))}
+                    >
+                      <Icon name="shield" size={11} />{role.name}
+                    </button>
+                  {:else}
+                    <span class="ui-hint">Aucun rôle d'accès disponible.</span>
+                  {/each}
+                </div>
+                <div class="picks" role="group" aria-label={`Salons ouverts (${OPTION_CHANNELS_MAX} au plus)`}>
+                  <span class="picks-title">Salons</span>
+                  {#each channels as channel (channel.id)}
+                    <button
+                      type="button"
+                      class="chip"
+                      class:on={option.channel_ids.includes(channel.id)}
+                      aria-pressed={option.channel_ids.includes(channel.id)}
+                      data-testid="welcome-answer-channel"
+                      onclick={() => (option.channel_ids = toggled(option.channel_ids, channel.id, OPTION_CHANNELS_MAX - (option.hidden_channels ?? 0)))}
+                    >
+                      <Icon name="hash" size={11} />{channel.name}
+                    </button>
+                  {/each}
+                  {#if (option.hidden_channels ?? 0) > 0}
+                    <span class="ui-hint">et {option.hidden_channels} que vous ne voyez pas, gardé{(option.hidden_channels ?? 0) > 1 ? "s" : ""}.</span>
+                  {/if}
+                </div>
               </div>
-            </div>
+            {/if}
           {/each}
           <button
             type="button"
@@ -264,7 +288,7 @@
   </fieldset>
 
   <fieldset class="ui-section">
-    <legend>Salons recommandés ({defaults.length}/{DEFAULT_CHANNELS_MAX})</legend>
+    <legend>Salons recommandés ({defaults.length + hiddenDefaults}/{DEFAULT_CHANNELS_MAX})</legend>
     <div class="picks" role="group" aria-label="Salons recommandés à tous">
       {#each channels as channel (channel.id)}
         <button
@@ -273,11 +297,14 @@
           class:on={defaults.includes(channel.id)}
           aria-pressed={defaults.includes(channel.id)}
           data-testid="welcome-default-channel"
-          onclick={() => (defaults = toggled(defaults, channel.id, DEFAULT_CHANNELS_MAX))}
+          onclick={() => (defaults = toggled(defaults, channel.id, DEFAULT_CHANNELS_MAX - hiddenDefaults))}
         >
           <Icon name="hash" size={11} />{channel.name}
         </button>
       {/each}
+      {#if hiddenDefaults > 0}
+        <span class="ui-hint" data-testid="welcome-default-kept">et {hiddenDefaults} que vous ne voyez pas, gardé{hiddenDefaults > 1 ? "s" : ""}.</span>
+      {/if}
     </div>
   </fieldset>
 
@@ -327,6 +354,10 @@
   .option-head input {
     flex: 1 1 180px;
     min-width: 0;
+  }
+  .kept {
+    flex: 1 1 180px;
+    margin: 0;
   }
   .flags {
     display: flex;

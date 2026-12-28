@@ -6,6 +6,7 @@
   import { windowIsActive } from "../lib/notify";
   import { LATEST, WINDOW_LEAD, WINDOW_MAX, around, earlier, frozen, later, spanOf } from "../lib/messageWindow";
   import type { Frame } from "../lib/messageWindow";
+  import { covered } from "../lib/panels";
   import { MANAGE_MESSAGES, grants } from "../lib/permissions";
   import { endSelection, retainSelected, selection } from "../lib/selection";
   import {
@@ -373,7 +374,7 @@
   $effect(() => {
     const channelId = $app.activeChannelId;
     const attentive =
-      channelId !== null && positioned && atBottom && windowActive && !$app.newerAvailable;
+      channelId !== null && positioned && atBottom && windowActive && !$covered && !$app.newerAvailable;
     setAttention("channel", channelId, attentive);
     if (attentive && unread) {
       acknowledgeChannel();

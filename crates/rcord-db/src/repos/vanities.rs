@@ -1,7 +1,7 @@
 use super::begin_immediate;
 use rcord_proto::ids::GuildId;
-use rcord_proto::vanity::{GuildVanity, HeldVanity, VANITY_HOLD_DAYS};
-use sqlx::SqlitePool;
+use rcord_proto::vanity::{GuildVanity, HeldVanity, VANITY_HELD_MAX, VANITY_HOLD_DAYS};
+use sqlx::{SqliteConnection, SqlitePool};
 
 const DAY_SECS: i64 = 86_400;
 
@@ -10,6 +10,7 @@ pub enum Claim {
     Kept,
     Claimed { previous: Option<String> },
     Taken,
+    Hoarding(i64),
 }
 
 pub async fn of_guild(pool: &SqlitePool, guild_id: GuildId, now: i64) -> sqlx::Result<GuildVanity> {
@@ -40,6 +41,21 @@ pub async fn of_guild(pool: &SqlitePool, guild_id: GuildId, now: i64) -> sqlx::R
     Ok(vanity)
 }
 
+async fn hoarding_until(
+    connection: &mut SqliteConnection,
+    guild: i64,
+) -> sqlx::Result<Option<i64>> {
+    let row = sqlx::query_as::<_, (i64,)>(
+        "SELECT held_until FROM guild_vanities WHERE guild_id = ? AND active = 0
+         ORDER BY held_until DESC LIMIT 1 OFFSET ?",
+    )
+    .bind(guild)
+    .bind(VANITY_HELD_MAX - 1)
+    .fetch_optional(connection)
+    .await?;
+    Ok(row.map(|(until,)| until))
+}
+
 pub async fn claim(
     pool: &SqlitePool,
     guild_id: GuildId,
@@ -68,7 +84,12 @@ pub async fn claim(
             tx.rollback().await?;
             return Ok(Claim::Taken);
         }
-        None => {}
+        None => {
+            if let Some(until) = hoarding_until(&mut tx, guild).await? {
+                tx.rollback().await?;
+                return Ok(Claim::Hoarding(until));
+            }
+        }
     }
     let met = sqlx::query_as::<_, (i64,)>("SELECT 1 FROM invites WHERE lower(code) = ? LIMIT 1")
         .bind(slug)

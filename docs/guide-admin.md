@@ -893,4 +893,4 @@ Les membres partagent leurs thèmes, packs de sons et plugins JavaScript isolés
 - **Rien à activer.** Tout se règle serveur par serveur, dans Paramètres du serveur. Les serveurs existants gardent leur entrée sur invitation.
 - **Candidatures.** Les réponses ne sont lues que par l’équipe du serveur et leur auteur. Elles ne sont ni dans le journal d’audit, ni dans les journaux de `rcord-server`. Le ménage périodique ferme une candidature sans réponse après 30 jours et efface tout 30 jours après la décision. Une sauvegarde garde ce que la base contenait à sa date.
 - **Adresses.** `/invite/<adresse>` passe par la règle Caddy `/invite/*` déjà en place : aucun changement de configuration. Une adresse coupée, remplacée ou dont le serveur a été supprimé reste réservée 30 jours.
-- **Limites.** 200 candidatures en attente par serveur, 20 par compte, 10 envois par heure ; 10 changements d’adresse par 10 minutes.
+- **Limites.** 200 candidatures en attente par serveur, 20 par compte, 10 envois par heure ; 10 changements d’adresse par 10 minutes, 30 essais par jour, 5 anciennes adresses gardées au plus par serveur.

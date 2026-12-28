@@ -10,7 +10,7 @@ use axum::extract::{Path, State};
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use rcord_db::repos::onboarding::{self as store, StoredAnswers, StoredOnboarding};
-use rcord_db::repos::{applications, channels, roles};
+use rcord_db::repos::{applications, guides, roles};
 use rcord_proto::hardening::{MANAGED_ROLE, MANAGED_ROLE_CODE};
 use rcord_proto::ids::{ChannelId, GuildId, RoleId, UserId};
 use rcord_proto::moderation::AuditActionType;
@@ -22,6 +22,7 @@ use rcord_proto::onboarding::{
 };
 use rcord_proto::rest::Role;
 use rcord_proto::{Permissions, ProtoError};
+use std::collections::HashSet;
 use std::time::Duration;
 
 const CHANGE_LIMIT: u32 = 20;
@@ -89,20 +90,154 @@ async fn judge_role(
     }
 }
 
+struct Rooms {
+    listed: HashSet<ChannelId>,
+    existing: HashSet<ChannelId>,
+}
+
+impl Rooms {
+    async fn seen_by(state: &AppState, guild_id: GuildId, reader: UserId) -> AppResult<Self> {
+        let pool = &state.db.pool;
+        Ok(Self {
+            listed: roles::listed_channel_ids(pool, guild_id, reader)
+                .await?
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
+            existing: guides::existing_channels(pool, guild_id).await?,
+        })
+    }
+
+    fn concealed(&self, channel_ids: &[ChannelId]) -> Vec<ChannelId> {
+        channel_ids
+            .iter()
+            .copied()
+            .filter(|id| self.existing.contains(id) && !self.listed.contains(id))
+            .collect()
+    }
+
+    fn open(&self, channel_ids: &[ChannelId]) -> Vec<ChannelId> {
+        channel_ids
+            .iter()
+            .copied()
+            .filter(|id| self.listed.contains(id))
+            .collect()
+    }
+
+    fn all_listed(&self, body: &UpdateOnboardingRequest) -> bool {
+        body.prompts
+            .iter()
+            .flat_map(|prompt| prompt.options.iter())
+            .flat_map(|option| option.channel_ids.iter())
+            .chain(body.default_channel_ids.iter())
+            .all(|id| self.listed.contains(id))
+    }
+
+    fn whole(&self, option: &OnboardingOption) -> bool {
+        !self.concealed(&option.channel_ids).is_empty()
+            && option.role_ids.is_empty()
+            && self.open(&option.channel_ids).is_empty()
+    }
+
+    fn veiled(&self, option: &OnboardingOption) -> OnboardingOption {
+        let secret = self.whole(option);
+        OnboardingOption {
+            id: option.id.clone(),
+            label: if secret {
+                String::new()
+            } else {
+                option.label.clone()
+            },
+            description: if secret {
+                String::new()
+            } else {
+                option.description.clone()
+            },
+            role_ids: option.role_ids.clone(),
+            channel_ids: self.open(&option.channel_ids),
+            hidden_channels: self.concealed(&option.channel_ids).len(),
+        }
+    }
+}
+
+fn config_for(stored: &StoredOnboarding, guild_id: GuildId, rooms: &Rooms) -> GuildOnboarding {
+    let whole = stored.view(guild_id);
+    GuildOnboarding {
+        prompts: whole
+            .prompts
+            .iter()
+            .map(|prompt| OnboardingPrompt {
+                options: prompt
+                    .options
+                    .iter()
+                    .map(|option| rooms.veiled(option))
+                    .collect(),
+                ..prompt.clone()
+            })
+            .collect(),
+        default_channel_ids: rooms.open(&whole.default_channel_ids),
+        hidden_default_channels: rooms.concealed(&whole.default_channel_ids).len(),
+        ..whole
+    }
+}
+
+fn restored(
+    body: UpdateOnboardingRequest,
+    previous: Option<&StoredOnboarding>,
+    rooms: &Rooms,
+) -> UpdateOnboardingRequest {
+    let Some(previous) = previous else {
+        return body;
+    };
+    let known = |id: &str| {
+        previous
+            .prompts
+            .iter()
+            .flat_map(|prompt| prompt.options.iter())
+            .find(|option| option.id == id)
+    };
+    UpdateOnboardingRequest {
+        enabled: body.enabled,
+        prompts: body
+            .prompts
+            .into_iter()
+            .map(|prompt| OnboardingPrompt {
+                options: prompt
+                    .options
+                    .into_iter()
+                    .map(|mut option| {
+                        let Some(stored) = known(&option.id).filter(|_| option.hidden_channels > 0)
+                        else {
+                            return option;
+                        };
+                        if rooms.whole(stored) {
+                            return stored.clone();
+                        }
+                        option
+                            .channel_ids
+                            .extend(rooms.concealed(&stored.channel_ids));
+                        option
+                    })
+                    .collect(),
+                ..prompt
+            })
+            .collect(),
+        default_channel_ids: body
+            .default_channel_ids
+            .into_iter()
+            .chain(rooms.concealed(&previous.default_channel_ids))
+            .collect(),
+    }
+}
+
 async fn checked_config(
     state: &AppState,
     guild_id: GuildId,
     editor: UserId,
     prompts: &[OnboardingPrompt],
-    defaults: &[ChannelId],
 ) -> AppResult<()> {
-    let pool = &state.db.pool;
-    let visible = roles::listed_channel_ids(pool, guild_id, editor)
-        .await?
-        .unwrap_or_default();
-    let options = prompts.iter().flat_map(|prompt| prompt.options.iter());
     let mut checked: Vec<RoleId> = Vec::new();
-    for option in options.clone() {
+    for option in prompts.iter().flat_map(|prompt| prompt.options.iter()) {
         for role_id in &option.role_ids {
             if checked.contains(role_id) {
                 continue;
@@ -119,19 +254,6 @@ async fn checked_config(
                 RoleVerdict::Privileged => return Err(role_refused()),
                 RoleVerdict::Outranked => return Err(AppError::Forbidden),
             }
-        }
-    }
-    let channel_ids = options
-        .flat_map(|option| option.channel_ids.iter())
-        .chain(defaults.iter());
-    for channel_id in channel_ids {
-        let known = channels::get(pool, *channel_id)
-            .await?
-            .is_some_and(|channel| channel.guild_id == guild_id);
-        if !known || !visible.contains(channel_id) {
-            return Err(AppError::BadRequest(
-                "onboarding channels must be channels of this server that you can see".into(),
-            ));
         }
     }
     Ok(())
@@ -191,6 +313,7 @@ async fn member_view(
             .filter(|channel| visible.contains(channel))
             .collect(),
         updated_at: (stored.updated_at > 0).then_some(stored.updated_at),
+        ..GuildOnboarding::default()
     };
     let answers = store::answers(pool, guild_id, user_id).await?;
     let pending = onboarding.enabled && answers.is_none();
@@ -230,12 +353,13 @@ pub async fn config(
     let guild_id = GuildId::from_u64(guild_id);
     require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
     let stored = store::get(&state.db.pool, guild_id).await?;
+    let rooms = Rooms::seen_by(&state, guild_id, user.id).await?;
     Ok(Json(stored.map_or_else(
         || GuildOnboarding {
             guild_id,
             ..GuildOnboarding::default()
         },
-        |stored| stored.view(guild_id),
+        |stored| config_for(&stored, guild_id, &rooms),
     )))
 }
 
@@ -250,14 +374,21 @@ pub async fn update(
     if applications::is_bot(&state.db.pool, user.id).await? {
         return Err(AppError::Forbidden);
     }
+    let previous = store::get(&state.db.pool, guild_id).await?;
+    let rooms = Rooms::seen_by(&state, guild_id, user.id).await?;
+    if !rooms.all_listed(&body) {
+        return Err(AppError::BadRequest(
+            "onboarding channels must be channels of this server that you can see".into(),
+        ));
+    }
+    let body = restored(body, previous.as_ref(), &rooms);
     let (prompts, defaults) = validated_onboarding(&body).map_err(AppError::BadRequest)?;
-    checked_config(&state, guild_id, user.id, &prompts, &defaults).await?;
+    checked_config(&state, guild_id, user.id, &prompts).await?;
     state.throttle(
         &format!("onboarding:{}", user.id),
         CHANGE_LIMIT,
         CHANGE_WINDOW,
     )?;
-    let previous = store::get(&state.db.pool, guild_id).await?;
     let stored = StoredOnboarding {
         enabled: body.enabled,
         prompts,
@@ -283,7 +414,7 @@ pub async fn update(
             updated_at: Some(stored.updated_at),
         }),
     ));
-    Ok(Json(stored.view(guild_id)))
+    Ok(Json(config_for(&stored, guild_id, &rooms)))
 }
 
 pub async fn answer(

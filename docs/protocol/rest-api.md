@@ -1669,7 +1669,7 @@ Codes nouveaux : `40131` pseudo Bluesky invalide, `40132` compte Bluesky introuv
 ### Accueil (onboarding)
 
 - `GET /guilds/{id}/onboarding` (membre) → `MemberOnboarding { guild_id, onboarding: { guild_id, enabled, prompts, default_channel_ids, updated_at? }, option_ids, granted_role_ids, completed_at?, pending }` : rôles inexistants et salons invisibles pour l’appelant retirés, questions vides omises. `pending` = accueil actif et aucune réponse.
-- `GET /guilds/{id}/onboarding/config` (`MANAGE_GUILD`) : configuration brute.
+- `GET /guilds/{id}/onboarding/config` (`MANAGE_GUILD`) : configuration, sans les salons que ce gestionnaire ne voit pas. `hidden_channels` (par réponse) et `hidden_default_channels` en donnent le nombre ; une réponse faite seulement de ces salons arrive sans intitulé. Un enregistrement les garde.
 - `PUT /guilds/{id}/onboarding` (`MANAGE_GUILD`, jamais un robot) `{ enabled, prompts: [{ id, title, single_select?, required?, options: [{ id, label, description?, role_ids, channel_ids }] }], default_channel_ids }` : 5 questions, 12 réponses, 5 rôles et 5 salons par réponse, 10 salons recommandés, identifiants `[a-z0-9_-]{1,16}` distincts, chaque réponse donne un rôle ou un salon. Chaque rôle doit exister (ni `@everyone`), ne pas être géré par une application (403 `40097`), ne donner que `VIEW_CHANNEL`, `SEND_MESSAGES`, `CONNECT`, `SPEAK`, `ATTACH_FILES`, `ADD_REACTIONS` ou `STREAM`, y compris par ses réglages de salon (403 `40103`), et être délégable par l’éditeur (sous son rôle le plus haut, permissions qu’il détient ; 403 sinon). Les salons doivent être visibles de l’éditeur. Journal `onboarding_update`, événement `GUILD_ONBOARDING_UPDATE`.
 - `PUT /guilds/{id}/onboarding/answers` `{ option_ids }` (membre humain, participation exigée : `40035`, `40079`, `40102`) : réponses validées (choix unique, questions obligatoires), rôles revérifiés à chaque réponse contre l’éditeur enregistré (un rôle qu’il ne peut plus déléguer n’est pas donné). Les rôles donnés par l’accueil et décochés sont retirés ; un rôle déjà tenu autrement n’est jamais pris ni retiré. 10 par minute.
 
@@ -2102,7 +2102,7 @@ Migration `0076_j63b_safety_family.sql` : deux colonnes à zéro et quatre table
 
 ### Côté candidat
 
-- `GET` et `POST /invites/{code}/application`, `GET` et `POST /guilds/{id}/discover-application`. `GET` rend le formulaire, `paused` (protection anti-raid), `wait_days`, `keep_days` et `own`. `POST` : `{ answers: [{ question_id, text? , choices? }] }`, les choix par leur texte. Rejouer un envoi rend la candidature déjà en attente.
+- `GET` et `POST /invites/{code}/application`, `GET` et `POST /guilds/{id}/discover-application`. `GET` rend le formulaire, `paused` (protection anti-raid), `wait_days`, `keep_days` et `own`. `POST` : `{ answers: [{ question_id, question?, text? , choices? }] }`, les choix par leur texte. `question` est l’intitulé que la personne a lu : s’il a changé depuis, l’envoi est refusé (400), pour qu’une réponse ne soit jamais rangée sous une autre question. Rejouer un envoi rend la candidature déjà en attente.
 - Une utilisation de l’invitation est comptée à l’envoi. L’expiration, la révocation ou l’épuisement de l’invitation ensuite ne change rien ; le retrait ne rend pas l’utilisation.
 - 403 `40174` : candidature nécessaire. `40175` : refus de moins de 24 heures. `40176` : 200 en attente pour ce serveur, ou 20 pour ce compte. `40101` : arrivées suspendues. Un banni reçoit la réponse d’une invitation refusée. 10 envois par heure.
 - `GET /users/@me/guild-applications` et `DELETE /users/@me/guild-applications/{id}`. L’objet porte `status` (`pending`, `approved`, `rejected`, `withdrawn`, `expired`), `note` (motif) et `reapply_at`, jamais qui a répondu.
@@ -2112,7 +2112,8 @@ Migration `0076_j63b_safety_family.sql` : deux colonnes à zéro et quatre table
 - `GET /guilds/{id}/member-applications?status=&before=` : 50 par page, `pending`, `next_before`. Du candidat : identifiant, nom, nom affiché et avatar, comme pour un inconnu.
 - `POST …/{application}/approve` : entrée, journal `application_approve` et message de rcord dans l’ordre. `POST …/reject` `{ reason }` (300). `POST …/contact` `{ content }` (1 000) : message privé marqué « À propos de votre candidature », sous les règles des demandes de messages.
 - 403 `40177` : candidature déjà traitée, retirée ou expirée ; une seule de deux décisions simultanées passe. 403 `40178` : le compte ne peut pas entrer pour l’instant. Un bannissement refuse d’office.
-- `contact` répond la même chose que le message soit reçu, retenu ou écarté par le candidat.
+- `contact` répond la même chose que le message soit reçu, retenu ou écarté par le candidat, et répond avant de l’envoyer : ni le texte ni le délai ne le disent.
+- `GET /guilds/{id}/member-applications/pending` : `{ guild_id, pending }`, le nombre seul.
 
 ### Garde des réponses
 
@@ -2121,15 +2122,15 @@ Migration `0076_j63b_safety_family.sql` : deux colonnes à zéro et quatre table
 
 ### Adresse personnalisée
 
-- `GET`, `PUT` `{ slug }` et `DELETE /guilds/{id}/vanity` (`MANAGE_GUILD`, 10 changements par 10 minutes) : `{ guild_id, slug, uses, held: [{ slug, until }] }`. 3 à 32 caractères `[a-z0-9-]`, sans tiret au bord ni en double. 403 `40179` : prise. 403 `40180` : réservée. Journal `vanity_update`.
+- `GET`, `PUT` `{ slug }` et `DELETE /guilds/{id}/vanity` (`MANAGE_GUILD`, 10 changements par 10 minutes) : `{ guild_id, slug, uses, held: [{ slug, until }] }`. 3 à 32 caractères `[a-z0-9-]`, sans tiret au bord ni en double. 403 `40179` : prise. 403 `40180` : réservée. 403 `40182` : le serveur garde déjà 5 anciennes adresses ; le message finit par la date (secondes) où une place se libère. Reprendre une de ses anciennes adresses et couper l’actuelle restent possibles. 30 essais par jour et par personne. Journal `vanity_update`.
 - Une seule fonction lit un code ou une adresse, `invites::resolve` : le code exact d’abord, même expiré, puis l’adresse en minuscules. Page `/invite/{code}`, aperçu, entrée, candidature, carte d’un message, AutoMod, aperçu de lien et `rcord://` passent par elle. Un déclencheur empêche un code futur de reprendre une adresse.
 - Couper une adresse la ferme aussitôt. Elle reste réservée 30 jours au serveur d’origine, même supprimé.
 
 ### Guide du serveur
 
-- `GET` et `PUT /guilds/{id}/guide/config` (`MANAGE_GUILD`, 20 par minute) : `{ enabled, welcome, author_id, tasks, resources }`. Une étape porte `id`, `title`, `kind` (`accept_rules`, `read_channel`, `post_message`, `choose_role`, `complete_profile`) et `channel_id` pour les deux qui parlent d’un salon. Journal `guide_update`.
-- `GET /guilds/{id}/guide` (membre) : `enabled: false` et rien d’autre tant que le guide est éteint. Sinon étapes avec `done`, pages, `key_channel_ids`, `finished`, `hidden`. Un salon que le membre ne voit pas dans sa liste retire l’étape et la page ; un salon 18+ non confirmé rend `closed: true` sans description.
-- Une étape se coche d’après les faits du serveur (règlement accepté, salon lu, message envoyé, rôle reçu, profil rempli) et le reste.
+- `GET` et `PUT /guilds/{id}/guide/config` (`MANAGE_GUILD`, 20 par minute) : `{ enabled, welcome, author_id, tasks, resources }`. Une étape porte `id`, `title`, `kind` (`accept_rules`, `read_channel`, `post_message`, `choose_role`, `complete_profile`) et `channel_id` pour les deux qui parlent d’un salon. Journal `guide_update`. Une étape dont le gestionnaire ne voit pas le salon arrive sans titre ni salon, avec `hidden: true` ; une page, avec `kept` (sa place) et `channel_id` à `0`. Renvoyées telles quelles, elles gardent ce qui était enregistré. `doubts: [{ task_id, reason }]` signale une étape qu’un nouveau membre ne peut pas faire : `empty_channel`, `closed_channel`, `read_only_channel`, `no_role_offered`.
+- `GET /guilds/{id}/guide` (membre) : `enabled: false` et rien d’autre tant que le guide est éteint. Sinon étapes avec `done`, pages, `key_channel_ids`, `finished`, `hidden`. Un salon que le membre ne voit pas dans sa liste retire l’étape et la page ; un salon 18+ non confirmé rend `closed: true` sans description. Une étape que le membre ne peut pas faire (salon sans message, salon où il ne peut pas écrire, aucun rôle proposé par l’accueil) est retirée tant que c’est le cas, et ne compte pas.
+- Une étape se coche d’après les faits du serveur (règlement accepté, salon lu, message envoyé, rôle reçu, profil rempli) et le reste. Changer son action ou son salon la remet à faire pour tous.
 - `PUT /guilds/{id}/guide/hidden` `{ hidden }` : 403 `40181` avant la fin.
 
 Migration `0077_j64a_applications_guide_vanity.sql` : six tables vides ; aucun serveur existant ne change de mode.

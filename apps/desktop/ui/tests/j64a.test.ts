@@ -5,6 +5,8 @@ import {
   cleanedQuestions,
   freshQuestionId,
   givenAnswers,
+  hasWritten,
+  keptDrafts,
   mayApply,
   missingAnswer,
   moved,
@@ -81,10 +83,27 @@ test("a required question holds the form back, an optional one is left out when 
   assert.equal(missingAnswer(QUESTIONS, empty), "Répondez à « Pourquoi ici ? » pour envoyer votre candidature.");
   const filled = { q1: { text: " Pour jouer ", choices: [] }, q2: { text: "", choices: [] } };
   assert.equal(missingAnswer(QUESTIONS, filled), null);
-  assert.deepEqual(givenAnswers(QUESTIONS, filled), [{ question_id: "q1", text: "Pour jouer" }]);
-  assert.deepEqual(givenAnswers(QUESTIONS, { ...filled, q2: { text: "", choices: ["Poker"] } })[1], { question_id: "q2", choices: ["Poker"] });
+  assert.deepEqual(givenAnswers(QUESTIONS, filled), [{ question_id: "q1", question: "Pourquoi ici ?", text: "Pour jouer" }]);
+  assert.deepEqual(givenAnswers(QUESTIONS, { ...filled, q2: { text: "", choices: ["Poker"] } })[1], { question_id: "q2", question: "Votre jeu", choices: ["Poker"] });
   assert.equal(answerText({ question: "Votre jeu", choices: ["Échecs", "Poker"] }), "Échecs, Poker");
   assert.equal(answerText({ question: "Votre jeu" }), "Sans réponse");
+});
+
+test("a form that changes keeps what was written and drops only a choice that left", () => {
+  const drafts = { q1: { text: "Un long paragraphe", choices: [] }, q2: { text: "", choices: ["Poker", "Échecs"] } };
+  const changed: ApplicationQuestion[] = [
+    { id: "q1", title: "Et maintenant ?", kind: "paragraph", required: true },
+    { id: "q2", title: "Votre jeu", kind: "choice", options: ["Échecs", "Tarot"] },
+    { id: "q3", title: "Nouvelle", kind: "short" },
+  ];
+  assert.deepEqual(keptDrafts(changed, drafts), {
+    q1: { text: "Un long paragraphe", choices: [] },
+    q2: { text: "", choices: ["Échecs"] },
+    q3: { text: "", choices: [] },
+  });
+  assert.equal(hasWritten(drafts), true);
+  assert.equal(hasWritten({ q1: { text: "  ", choices: [] } }), false);
+  assert.equal(hasWritten({}), false);
 });
 
 test("a waiting application cannot be doubled, and a refusal opens the form again after its delay", () => {
@@ -98,7 +117,7 @@ test("a waiting application cannot be doubled, and a refusal opens the form agai
 });
 
 test("every refusal of the server becomes a French sentence, without the raw text", async () => {
-  for (const [status, code] of [[403, 40174], [403, 40175], [403, 40176], [403, 40177], [403, 40178], [403, 40179], [403, 40180], [403, 40181], [403, 40101], [429, 0]] as const) {
+  for (const [status, code] of [[403, 40174], [403, 40175], [403, 40176], [403, 40177], [403, 40178], [403, 40179], [403, 40180], [403, 40181], [403, 40182], [403, 40101], [429, 0]] as const) {
     const said = admission.admissionRefusal(new api.ApiError(status, code, "raw server text"));
     assert.match(said, /\.$/u, `${code}`);
     assert.doesNotMatch(said, /raw|undefined/u);
@@ -114,7 +133,7 @@ test("every refusal of the server becomes a French sentence, without the raw tex
 test("a candidate uses the door they came by, and the team only its own server", async () => {
   answered.length = 0;
   reply = { status: 200, body: OWN };
-  await admission.sendApplication({ kind: "invite", code: "Atelier-Nord" }, [{ question_id: "q1", text: "Oui" }]);
+  await admission.sendApplication({ kind: "invite", code: "Atelier-Nord" }, [{ question_id: "q1", question: "Pourquoi ici ?", text: "Oui" }]);
   await admission.sendApplication({ kind: "discover", guildId: "5" }, []);
   reply = { status: 200, body: { applications: [], pending: 0 } };
   await admission.memberApplications("5", "rejected", "90");
@@ -128,7 +147,7 @@ test("a candidate uses the door they came by, and the team only its own server",
       ["GET", "/guilds/5/member-applications"],
     ],
   );
-  assert.deepEqual(answered[0]?.body, { answers: [{ question_id: "q1", text: "Oui" }] });
+  assert.deepEqual(answered[0]?.body, { answers: [{ question_id: "q1", question: "Pourquoi ici ?", text: "Oui" }] });
 });
 
 test("a chosen address is read everywhere a code is read", () => {
@@ -183,6 +202,32 @@ test("a guide says what it lacks before it is sent, and drops what does not belo
   assert.deepEqual(cleaned.tasks[2], { id: "t3", title: "Règles", kind: "accept_rules" });
   assert.deepEqual(cleaned.resources[0], { channel_id: "10", title: "FAQ", description: "Tout" });
   assert.equal(guide.freshTaskId(DRAFT.tasks), "t4");
+});
+
+test("a step or a page kept from a manager goes back as it came and never shows in the preview", () => {
+  const draft: GuideDraft = {
+    ...DRAFT,
+    tasks: [...DRAFT.tasks.slice(0, 2), { id: "t9", title: "", kind: "read_channel", hidden: true }],
+    resources: [...DRAFT.resources, { channel_id: "0", title: "", kept: 1 }, { channel_id: "0", title: "", kept: 2 }],
+  };
+  const known = new Set(["10", "11"]);
+  assert.equal(guide.guideIssue(draft, known), null);
+  const cleaned = guide.cleanedDraft(draft);
+  assert.deepEqual(cleaned.tasks[2], { id: "t9", title: "", kind: "read_channel", hidden: true });
+  assert.deepEqual(cleaned.resources[2], { channel_id: "0", title: "", description: "", kept: 2 });
+  const preview = guide.previewOf("5", draft, undefined);
+  assert.equal(preview.tasks.length, 2);
+  assert.equal(preview.resources.length, 1);
+});
+
+test("a new message joins a page without losing what was already opened above", () => {
+  const list = (from: number, to: number): { id: string }[] =>
+    Array.from({ length: to - from + 1 }, (_, index) => ({ id: String(from + index) }));
+  const ids = (entries: readonly { id: string }[]): string[] => entries.map((entry) => entry.id);
+  assert.deepEqual(ids(guide.mergedPage(list(10, 59), list(30, 60), true)), ids(list(10, 60)));
+  assert.deepEqual(ids(guide.mergedPage(list(10, 59), list(90, 139), true)), ids(list(90, 139)));
+  assert.deepEqual(ids(guide.mergedPage(list(10, 14), list(11, 14), false)), ids(list(11, 14)));
+  assert.deepEqual(guide.mergedPage([], [], false), []);
 });
 
 const MEMBER_GUIDE: MemberGuide = {

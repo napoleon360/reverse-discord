@@ -109,21 +109,21 @@ Dans un salon ou une conversation privée, un message qui contient un lien d’i
 Un serveur peut demander une candidature au lieu d’ouvrir sa porte à toute personne qui a une invitation. Le bouton de l’invitation, de la carte dans un message ou de la page « Découvrir » dit alors « Postuler » et ouvre un court formulaire. Avant l’envoi, il vous dit qui lira vos réponses et combien de temps elles seront gardées.
 
 - En attendant la réponse, vous n’êtes pas membre : vous ne voyez ni salon, ni membre, ni message de ce serveur. Vous pouvez retirer votre candidature à tout moment, ce qui efface vos réponses.
-- « Découvrir », « Mes candidatures » liste vos candidatures, leur état et le motif d’un refus. Un message de rcord vous prévient de la réponse. Vous ne saurez pas qui a répondu.
+- « Découvrir », « Mes candidatures » liste vos candidatures, leur état et le motif d’un refus. Un message de rcord vous prévient de la réponse. Vous ne saurez pas qui a accepté ou refusé.
 - Après un refus, vous pouvez postuler de nouveau au bout de 24 heures. Sans réponse, une candidature expire après 30 jours.
 - L’équipe peut vous écrire avant de répondre : son message porte la mention « À propos de votre candidature » et suit vos réglages de messages privés.
 
-Pour l’équipe : Paramètres du serveur, « Accès » (permission « Gérer le serveur »), « Sur candidature », puis jusqu’à 5 questions (texte court, paragraphe ou choix) ; « Partir d’un exemple » en propose trois, à modifier avant d’enregistrer. La section « Candidatures », ouverte aussi à qui peut « Expulser des membres », sert à approuver, refuser avec un motif facultatif, ou contacter. Le règlement et l’accueil viennent toujours après l’approbation. Les robots s’ajoutent comme avant.
+Pour l’équipe : Paramètres du serveur, « Accès » (permission « Gérer le serveur »), « Sur candidature », puis jusqu’à 5 questions (texte court, paragraphe ou choix) ; « Partir d’un exemple » en propose trois, à modifier avant d’enregistrer. La section « Candidatures », ouverte aussi à qui peut « Expulser des membres », sert à approuver, refuser avec un motif facultatif, ou contacter. Quand une candidature attend, une ligne en haut de la liste des salons le dit à l’équipe. Le règlement et l’accueil viennent toujours après l’approbation. Les robots s’ajoutent comme avant.
 
 ### Adresse personnalisée (J64a)
 
-Paramètres du serveur, « Accès », « Adresse personnalisée » : choisissez la fin de l’adresse (`https://pi.tailnet.ts.net/invite/mon-serveur`), de 3 à 32 lettres sans accent, chiffres ou tirets. Elle fonctionne comme une invitation sans limite d’utilisation. « Couper l’adresse » la ferme aussitôt ; votre serveur peut la reprendre pendant 30 jours, personne d’autre. Toute personne qui connaît l’adresse voit le nom, les images et les compteurs du serveur.
+Paramètres du serveur, « Accès », « Adresse personnalisée » : choisissez la fin de l’adresse (`https://pi.tailnet.ts.net/invite/mon-serveur`), de 3 à 32 lettres sans accent, chiffres ou tirets. Elle fonctionne comme une invitation sans limite d’utilisation. « Couper l’adresse » la ferme aussitôt ; votre serveur peut la reprendre pendant 30 jours, personne d’autre. Il garde 5 anciennes adresses au plus : au-delà, reprenez-en une ou attendez la date affichée. Toute personne qui connaît l’adresse voit le nom, les images et les compteurs du serveur.
 
 ### Guide du serveur (J64a)
 
 Quand l’équipe l’a préparé, « Guide du serveur » apparaît tout en haut de la liste des salons : un mot de bienvenue, 3 à 5 premières étapes, des pages à lire et les salons à connaître. Une étape se coche toute seule dès qu’elle est faite, sur tous vos appareils. Une fois tout terminé, « Masquer le guide » le retire de la liste ; le menu du serveur (clic sur son nom) le rouvre.
 
-Pour l’équipe : Paramètres du serveur, « Guide du serveur ». « Aperçu » montre ce que verra une personne qui vient d’arriver. Chacun ne voit dans le guide que les salons qui lui sont ouverts.
+Pour l’équipe : Paramètres du serveur, « Guide du serveur ». « Aperçu » montre ce que verra une personne qui vient d’arriver. Chacun ne voit dans le guide que les salons qui lui sont ouverts, et que les étapes qu’il peut faire : les paramètres signalent un salon vide, fermé aux nouveaux ou en lecture seule.
 
 ### Événements du serveur (J20)
 

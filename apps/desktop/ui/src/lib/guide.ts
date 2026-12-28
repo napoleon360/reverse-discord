@@ -4,6 +4,7 @@ import type { Outcome } from "./admission";
 import type { PublicPerson } from "./admissionModel";
 import { idSegment, request } from "./api";
 import type { Id } from "./api";
+import { compareIds } from "./format";
 
 export const TASKS_MIN = 3;
 export const TASKS_MAX = 5;
@@ -14,9 +15,13 @@ export const DESCRIPTION_MAX = 200;
 
 export type GuideTaskKind = "accept_rules" | "read_channel" | "post_message" | "choose_role" | "complete_profile";
 
-export type GuideTask = { id: string; title: string; kind: GuideTaskKind; channel_id?: Id };
+export type GuideTask = { id: string; title: string; kind: GuideTaskKind; channel_id?: Id; hidden?: boolean };
 
-export type GuideResource = { channel_id: Id; title: string; description?: string };
+export type GuideResource = { channel_id: Id; title: string; description?: string; kept?: number };
+
+export type GuideDoubtReason = "empty_channel" | "closed_channel" | "read_only_channel" | "no_role_offered";
+
+export type GuideDoubt = { task_id: string; reason: GuideDoubtReason };
 
 export type GuildGuide = {
   guild_id: Id;
@@ -25,6 +30,14 @@ export type GuildGuide = {
   author?: PublicPerson;
   tasks: GuideTask[];
   resources: GuideResource[];
+  doubts?: GuideDoubt[];
+};
+
+export const DOUBTS: Readonly<Record<GuideDoubtReason, string>> = {
+  empty_channel: "Ce salon n'a aucun message : l'étape reste cachée aux membres tant qu'il n'y a rien à lire.",
+  closed_channel: "Une personne qui vient d'arriver ne voit pas ce salon : l'étape lui est cachée.",
+  read_only_channel: "Une personne qui vient d'arriver ne peut pas écrire dans ce salon : l'étape lui est cachée.",
+  no_role_offered: "L'accueil ne propose aucun rôle : l'étape reste cachée aux membres.",
 };
 
 export type MemberGuideTask = GuideTask & { done: boolean };
@@ -82,6 +95,9 @@ export function guideIssue(draft: GuideDraft, known: ReadonlySet<Id>): string | 
     return `Ajoutez au moins ${TASKS_MIN} étapes avant d'activer le guide.`;
   }
   for (const [index, task] of draft.tasks.entries()) {
+    if (task.hidden === true) {
+      continue;
+    }
     if (task.title.trim() === "") {
       return `Étape ${index + 1} : écrivez son titre.`;
     }
@@ -90,6 +106,9 @@ export function guideIssue(draft: GuideDraft, known: ReadonlySet<Id>): string | 
     }
   }
   for (const [index, page] of draft.resources.entries()) {
+    if (page.kept !== undefined) {
+      continue;
+    }
     if (!known.has(page.channel_id)) {
       return `Page ${index + 1} : choisissez un salon.`;
     }
@@ -97,7 +116,8 @@ export function guideIssue(draft: GuideDraft, known: ReadonlySet<Id>): string | 
       return `Page ${index + 1} : écrivez son titre.`;
     }
   }
-  if (new Set(draft.resources.map((page) => page.channel_id)).size !== draft.resources.length) {
+  const shown = draft.resources.filter((page) => page.kept === undefined).map((page) => page.channel_id);
+  if (new Set(shown).size !== shown.length) {
     return "Deux pages montrent le même salon.";
   }
   return null;
@@ -111,18 +131,23 @@ export function cleanedDraft(draft: GuideDraft): GuideDraft {
       id: task.id,
       title: task.title.trim(),
       kind: task.kind,
-      ...(needsChannel(task.kind) ? { channel_id: task.channel_id } : {}),
+      ...(task.hidden === true ? { hidden: true } : needsChannel(task.kind) ? { channel_id: task.channel_id } : {}),
     })),
     resources: draft.resources.map((page) => ({
       channel_id: page.channel_id,
       title: page.title.trim(),
       description: (page.description ?? "").trim(),
+      ...(page.kept === undefined ? {} : { kept: page.kept }),
     })),
   };
 }
 
 export function previewOf(guildId: Id, draft: GuideDraft, author: PublicPerson | undefined): MemberGuide {
-  const cleaned = cleanedDraft(draft);
+  const cleaned = cleanedDraft({
+    ...draft,
+    tasks: draft.tasks.filter((task) => task.hidden !== true),
+    resources: draft.resources.filter((page) => page.kept === undefined),
+  });
   return {
     guild_id: guildId,
     enabled: true,
@@ -136,6 +161,14 @@ export function previewOf(guildId: Id, draft: GuideDraft, author: PublicPerson |
     finished: false,
     hidden: false,
   };
+}
+
+export function mergedPage<T extends { id: Id }>(known: readonly T[], latest: readonly T[], full: boolean): T[] {
+  const oldest = latest[0]?.id;
+  if (oldest === undefined || !full || !known.some((entry) => compareIds(entry.id, oldest) >= 0)) {
+    return [...latest];
+  }
+  return [...known.filter((entry) => compareIds(entry.id, oldest) < 0), ...latest];
 }
 
 export function shownTasks(tasks: readonly MemberGuideTask[], known: ReadonlySet<Id>): MemberGuideTask[] {
@@ -161,6 +194,6 @@ export function guideConfig(guildId: Id): Promise<Outcome<GuildGuide>> {
 
 export function saveGuide(guildId: Id, draft: GuideDraft): Promise<Outcome<GuildGuide>> {
   return asked(() => request<GuildGuide>("PUT", `/guilds/${idSegment(guildId)}/guide/config`, cleanedDraft(draft)), {
-    400: "Le serveur a refusé ce guide : vérifiez que chaque salon existe encore, et que la personne qui signe fait toujours partie de l'équipe.",
+    400: "Le serveur a refusé ce guide : vérifiez que chaque salon existe encore, et que la personne qui signe fait toujours partie de l'équipe. Si quelqu'un d'autre vient de le modifier, rouvrez cette page.",
   });
 }

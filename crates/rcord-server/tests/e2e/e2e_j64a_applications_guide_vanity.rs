@@ -4,7 +4,8 @@ use rcord_db::Db;
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
 use rcord_proto::vanity::RESERVED_SLUGS;
 use rcord_server::auth::vault::TotpVault;
-use rcord_server::config::Config;
+use rcord_server::config::{Config, HttpPolicy};
+use rcord_server::middleware::client_ip::{ProxySecret, PROXY_SECRET_HEADER};
 use rcord_server::state::AppState;
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
@@ -21,6 +22,7 @@ const OP_DISPATCH: u64 = 0;
 const OP_IDENTIFY: u64 = 2;
 const PASSWORD: &str = "j64a porte unique";
 const TOTP_KEY: &str = "j64a applications totp sealing key 0123456789";
+const PROXY_SECRET: &str = "j64a-e2e-applications-proxy-secret-0123456789";
 const REQUIRED: i64 = 40174;
 const COOLDOWN: i64 = 40175;
 const SETTLED: i64 = 40177;
@@ -92,6 +94,11 @@ async fn spawn_server(label: &str) -> TestServer {
         .expect("in-memory database");
     let mut state = AppState::new(db, config);
     state.totp_vault = Arc::new(TotpVault::from_sources(&[TOTP_KEY]));
+    let mut policy = HttpPolicy::default();
+    policy.trusted_proxies = policy
+        .trusted_proxies
+        .with_secret(ProxySecret::parse(PROXY_SECRET).expect("proxy secret"));
+    state.http = Arc::new(policy);
     *state.ids.lock().await = SnowflakeGenerator::new(worker);
     rcord_server::system::ensure(&state)
         .await
@@ -372,6 +379,42 @@ impl TestServer {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         panic!("the notice never came: {wanted}");
+    }
+
+    async fn requested(&self, account: &Account) {
+        for _ in 0..100 {
+            let held = self.get("/users/@me/message-requests", account).await;
+            if held.as_array().is_some_and(|held| !held.is_empty()) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("the request never came");
+    }
+
+    async fn manager(&self, owner: &Account, guild: Snowflake, member: &Account) {
+        let role = self
+            .post(
+                &format!("/guilds/{guild}/roles"),
+                owner,
+                json!({ "name": "Gestion" }),
+            )
+            .await;
+        let role = id_of(&role["id"]);
+        self.ok(
+            Method::PATCH,
+            &format!("/guilds/{guild}/roles/{role}"),
+            owner,
+            Some(json!({ "permissions": rcord_proto::Permissions::MANAGE_GUILD })),
+        )
+        .await;
+        self.ok(
+            Method::PUT,
+            &format!("/guilds/{guild}/members/{}/roles/{role}", member.id),
+            owner,
+            None,
+        )
+        .await;
     }
 
     async fn guide(&self, account: &Account, guild: Snowflake) -> Value {
@@ -914,6 +957,9 @@ async fn writing_to_a_candidate_follows_their_rules_and_tells_the_team_nothing()
     assert_eq!(answers[0].0, StatusCode::OK);
     let listed = server.listed(&owner, guild, "pending").await;
     assert!(listed.iter().all(|it| it["contacted_at"].is_i64()));
+    for candidate in [&open, &youth] {
+        server.requested(candidate).await;
+    }
     for (candidate, expected) in [(&open, 1), (&blocking, 0), (&friends_only, 0)] {
         let held = server.get("/users/@me/message-requests", candidate).await;
         assert_eq!(held.as_array().map(Vec::len), Some(expected), "{held}");
@@ -1307,5 +1353,442 @@ async fn the_guide_follows_each_member_and_names_only_what_they_see() {
     let unsigned = server.guide(&bob, guild).await;
     assert!(unsigned.get("author").is_none());
     assert_eq!(unsigned["welcome"], "Bienvenue à l’Atelier !");
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_manager_never_reads_a_room_kept_from_them_and_never_erases_it() {
+    let server = spawn_server("voile").await;
+    let owner = server.register("owner_j64a_voile").await;
+    let youth = server.register_as("youth_j64a_voile", true).await;
+    let bob = server.register("bob_j64a_voile").await;
+    let room = server.room(&owner, &[&youth, &bob]).await;
+    let guild = room.guild;
+    server.manager(&owner, guild, &youth).await;
+    let adult = server.channel(&owner, guild, "salon-adulte").await;
+    server
+        .ok(
+            Method::PATCH,
+            &format!("/channels/{adult}"),
+            &owner,
+            Some(json!({ "nsfw": true })),
+        )
+        .await;
+    let config = format!("/guilds/{guild}/guide/config");
+    let guide = json!({
+        "enabled": true,
+        "welcome": "Bienvenue !",
+        "author_id": owner.id,
+        "tasks": [
+            { "id": "dire", "title": "Dire bonjour", "kind": "post_message", "channel_id": room.general },
+            { "id": "adulte", "title": CONFIDENCE, "kind": "read_channel", "channel_id": adult },
+            { "id": "profil", "title": "Votre profil", "kind": "complete_profile" }
+        ],
+        "resources": [
+            { "channel_id": adult, "title": CONFIDENCE, "description": CONFIDENCE },
+            { "channel_id": room.general, "title": "Général" }
+        ]
+    });
+    let whole = server.ok(Method::PUT, &config, &owner, Some(guide)).await;
+    assert_eq!(
+        whole["doubts"],
+        json!([{ "task_id": "adulte", "reason": "empty_channel" }])
+    );
+    rcord_db::repos::guides::record(
+        &server.state.db.pool,
+        guild,
+        bob.id,
+        &["adulte".to_string()],
+        5,
+    )
+    .await
+    .expect("a step done");
+
+    let mut seen = server.get(&config, &youth).await;
+    let text = seen.to_string();
+    assert!(!text.contains(&adult.to_string()) && !text.contains(CONFIDENCE));
+    assert_eq!(seen["tasks"][1]["hidden"], true);
+    assert_eq!(seen["resources"][0]["kept"], 0);
+    assert!(seen.get("doubts").is_none(), "{seen}");
+    seen["welcome"] = json!("Bonjour !");
+    seen["author_id"] = json!(owner.id);
+    let saved = server
+        .ok(Method::PUT, &config, &youth, Some(seen.clone()))
+        .await;
+    assert!(!saved.to_string().contains(CONFIDENCE));
+    let after = server.get(&config, &owner).await;
+    assert_eq!(after["welcome"], "Bonjour !");
+    assert_eq!(after["tasks"], whole["tasks"]);
+    assert_eq!(after["resources"], whole["resources"]);
+    assert_eq!(done(&server.guide(&bob, guild).await), ["adulte"]);
+    let mut named = seen.clone();
+    named["tasks"][0]["channel_id"] = json!(adult);
+    let mut invented = seen;
+    invented["resources"][0]["kept"] = json!(6);
+    for wrong in [named, invented] {
+        let (status, answer) = server.call(Method::PUT, &config, &youth, Some(wrong)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    }
+
+    let path = format!("/guilds/{guild}/onboarding");
+    let welcome = json!({
+        "enabled": true,
+        "prompts": [{
+            "id": "envies",
+            "title": "Vos envies",
+            "options": [
+                { "id": "parler", "label": "Parler", "channel_ids": [room.general, adult] },
+                { "id": "adultes", "label": CONFIDENCE, "description": CONFIDENCE, "channel_ids": [adult] }
+            ]
+        }],
+        "default_channel_ids": [room.general, adult]
+    });
+    let whole = server.ok(Method::PUT, &path, &owner, Some(welcome)).await;
+    let seen = server.get(&format!("{path}/config"), &youth).await;
+    let text = seen.to_string();
+    assert!(!text.contains(&adult.to_string()) && !text.contains(CONFIDENCE));
+    let options = &seen["prompts"][0]["options"];
+    assert_eq!(options[0]["hidden_channels"], 1);
+    assert_eq!(options[1]["label"], "");
+    assert_eq!(seen["hidden_default_channels"], 1);
+    let mut named = seen.clone();
+    named["prompts"][0]["options"][0]["channel_ids"] = json!([adult]);
+    let (status, answer) = server.call(Method::PUT, &path, &youth, Some(named)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    let saved = server.ok(Method::PUT, &path, &youth, Some(seen)).await;
+    assert!(!saved.to_string().contains(CONFIDENCE));
+    let after = server.get(&format!("{path}/config"), &owner).await;
+    assert_eq!(after["prompts"], whole["prompts"]);
+    assert_eq!(after["default_channel_ids"], whole["default_channel_ids"]);
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_step_that_cannot_be_done_is_left_out_and_told_to_the_team() {
+    let server = spawn_server("impossible").await;
+    let owner = server.register("owner_j64a_impossible").await;
+    let bob = server.register("bob_j64a_impossible").await;
+    let room = server.room(&owner, &[&bob]).await;
+    let guild = room.guild;
+    let empty = server.channel(&owner, guild, "vide").await;
+    let quiet = server.channel(&owner, guild, "annonces").await;
+    server
+        .ok(
+            Method::PUT,
+            &format!("/channels/{quiet}/overwrites/{guild}"),
+            &owner,
+            Some(json!({
+                "target_kind": "role",
+                "allow": 0,
+                "deny": rcord_proto::Permissions::SEND_MESSAGES
+            })),
+        )
+        .await;
+    let saved = server
+        .ok(
+            Method::PUT,
+            &format!("/guilds/{guild}/guide/config"),
+            &owner,
+            Some(json!({
+                "enabled": true,
+                "welcome": "Bienvenue !",
+                "tasks": [
+                    { "id": "lire", "title": "Lire", "kind": "read_channel", "channel_id": empty },
+                    { "id": "dire", "title": "Dire", "kind": "post_message", "channel_id": quiet },
+                    { "id": "role", "title": "Choisir", "kind": "choose_role" },
+                    { "id": "profil", "title": "Profil", "kind": "complete_profile" }
+                ]
+            })),
+        )
+        .await;
+    assert_eq!(
+        saved["doubts"],
+        json!([
+            { "task_id": "lire", "reason": "empty_channel" },
+            { "task_id": "dire", "reason": "read_only_channel" },
+            { "task_id": "role", "reason": "no_role_offered" }
+        ])
+    );
+    assert_eq!(ids(&server.guide(&bob, guild).await["tasks"]), ["profil"]);
+    server
+        .post(
+            &format!("/channels/{empty}/messages"),
+            &owner,
+            json!({ "content": "À lire" }),
+        )
+        .await;
+    assert_eq!(
+        ids(&server.guide(&bob, guild).await["tasks"]),
+        ["lire", "profil"]
+    );
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn an_answer_never_lands_under_another_question_and_the_team_sees_a_count() {
+    let server = spawn_server("intitule").await;
+    let owner = server.register("owner_j64a_intitule").await;
+    let carol = server.register("carol_j64a_intitule").await;
+    let bob = server.register("bob_j64a_intitule").await;
+    let room = server.room(&owner, &[&carol]).await;
+    let guild = room.guild;
+    server.reviewer(&owner, guild, &carol).await;
+    server.review(&owner, guild, questions()).await;
+    let code = server.invite(&owner, guild, json!({})).await;
+    let form = format!("/invites/{code}/application");
+    let sent = |title: &str| {
+        json!({ "answers": [
+            { "question_id": "pourquoi", "question": title, "text": CONFIDENCE }
+        ] })
+    };
+    let (status, answer) = server
+        .call(Method::POST, &form, &bob, Some(sent("Un autre intitulé")))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    let pending = format!("/guilds/{guild}/member-applications/pending");
+    assert_eq!(server.get(&pending, &carol).await["pending"], 0);
+    server.post(&form, &bob, sent("Pourquoi venir ?")).await;
+    assert_eq!(
+        server.get(&pending, &carol).await,
+        json!({ "guild_id": guild, "pending": 1 })
+    );
+    let (status, _) = server.call(Method::GET, &pending, &bob, None).await;
+    assert!(!status.is_success());
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn former_addresses_are_few_and_the_refusal_says_until_when() {
+    let server = spawn_server("reserve").await;
+    let owner = server.register("owner_j64a_reserve").await;
+    let room = server.room(&owner, &[]).await;
+    let path = format!("/guilds/{}/vanity", room.guild);
+    let claim = |slug: &str| Some(json!({ "slug": slug }));
+    for slug in ["un-un", "deux", "trois", "quatre", "cinq", "six-six"] {
+        server.ok(Method::PUT, &path, &owner, claim(slug)).await;
+    }
+    let held = server.get(&path, &owner).await;
+    assert_eq!(held["held"].as_array().map(Vec::len), Some(5));
+    let (status, answer) = server.call(Method::PUT, &path, &owner, claim("sept")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert_eq!(answer["code"], rcord_proto::vanity::VANITY_HOARDING_CODE);
+    let until = held["held"][4]["until"].as_i64().expect("a date");
+    assert!(answer.to_string().contains(&until.to_string()), "{answer}");
+    server.ok(Method::PUT, &path, &owner, claim("un-un")).await;
+    server.cleanup().await;
+}
+
+fn guild_routes() -> Vec<String> {
+    fn collect(directory: &Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(directory).expect("sources") {
+            let path = entry.expect("a file").path();
+            if path.is_dir() {
+                collect(&path, found);
+            } else if path.extension().is_some_and(|kind| kind == "rs") {
+                let text = std::fs::read_to_string(&path).expect("a source");
+                found.extend(
+                    text.split('"')
+                        .filter(|piece| {
+                            ["/guilds/{", "/channels/{"]
+                                .iter()
+                                .any(|start| piece.starts_with(start))
+                                && !piece.contains(char::is_whitespace)
+                        })
+                        .map(str::to_string),
+                );
+            }
+        }
+    }
+    let mut found = Vec::new();
+    collect(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src/api"),
+        &mut found,
+    );
+    found.sort();
+    found.dedup();
+    found
+}
+
+#[tokio::test]
+async fn a_waiting_person_opens_no_route_of_the_server_they_wait_for() {
+    let server = spawn_server("balayage").await;
+    let owner = server.register("owner_j64a_balayage").await;
+    let bob = server.register("bob_j64a_balayage").await;
+    let room = server.room(&owner, &[]).await;
+    let guild = room.guild;
+    server.review(&owner, guild, json!([])).await;
+    let code = server.invite(&owner, guild, json!({})).await;
+    server.apply(&bob, &code).await;
+    let filled = |route: &str| {
+        route
+            .split('/')
+            .map(|part| {
+                if part == "{guild_id}" {
+                    guild.to_string()
+                } else if part == "{user_id}" || part == "{member_id}" {
+                    owner.id.to_string()
+                } else if part.starts_with('{') {
+                    room.general.to_string()
+                } else {
+                    part.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    };
+    let routes = guild_routes();
+    let mut opened = Vec::new();
+    let mut useful = 0;
+    let mut turn: u32 = 0;
+    for route in &routes {
+        for (account, method) in [
+            (&owner, Method::GET),
+            (&bob, Method::GET),
+            (&bob, Method::POST),
+            (&bob, Method::PUT),
+            (&bob, Method::PATCH),
+            (&bob, Method::DELETE),
+        ] {
+            turn += 1;
+            let [_, high, middle, low] = turn.to_be_bytes();
+            let mut request = server
+                .client
+                .request(
+                    method.clone(),
+                    format!("{}/api/v1{}", server.http, filled(route)),
+                )
+                .header("authorization", &account.authorization)
+                .header("x-forwarded-for", format!("10.{high}.{middle}.{low}"))
+                .header("x-forwarded-proto", "https")
+                .header(PROXY_SECRET_HEADER, PROXY_SECRET);
+            if method != Method::GET {
+                request = request.json(&json!({}));
+            }
+            let status = request.send().await.expect("a route").status();
+            if account.id == owner.id {
+                useful += usize::from(status.is_success());
+            } else if status.is_success() || status == StatusCode::TOO_MANY_REQUESTS {
+                opened.push(format!("{method} {route} {status}"));
+            }
+        }
+    }
+    assert!(
+        routes.len() > 100 && useful > 40,
+        "{} routes, {useful} open to the owner",
+        routes.len()
+    );
+    let leaving_a_board_nobody_opened = "DELETE /channels/{channel_id}/whiteboard 200 OK";
+    assert_eq!(opened, [leaving_a_board_nobody_opened]);
+    assert!(!server.is_member(guild, &bob).await);
+    server.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_person_writes_nothing_in_the_server_they_wait_for() {
+    let server = spawn_server("ecritures").await;
+    let owner = server.register("owner_j64a_ecritures").await;
+    let bob = server.register("bob_j64a_ecritures").await;
+    let room = server.room(&owner, &[]).await;
+    let guild = room.guild;
+    let hall = format!("/channels/{}", room.general);
+    let here = format!("/guilds/{guild}");
+    let said = server
+        .post(
+            &format!("{hall}/messages"),
+            &owner,
+            json!({ "content": "bonjour" }),
+        )
+        .await;
+    let said = id_of(&said["id"]);
+    let voice = server
+        .post(
+            &format!("{here}/channels"),
+            &owner,
+            json!({ "name": "Salle", "kind": "voice" }),
+        )
+        .await;
+    server.review(&owner, guild, json!([])).await;
+    let code = server.invite(&owner, guild, json!({})).await;
+    server.apply(&bob, &code).await;
+    let writes = [
+        (
+            Method::POST,
+            format!("{hall}/messages"),
+            json!({ "content": "je suis là" }),
+        ),
+        (Method::POST, format!("{hall}/typing"), json!({})),
+        (
+            Method::POST,
+            format!("{hall}/ack"),
+            json!({ "message_id": said.to_string() }),
+        ),
+        (
+            Method::POST,
+            format!("{hall}/messages/{said}/threads"),
+            json!({ "name": "un fil" }),
+        ),
+        (
+            Method::PUT,
+            format!("{hall}/messages/{said}/reactions/%F0%9F%91%8D"),
+            json!({}),
+        ),
+        (Method::PUT, format!("{hall}/pins/{said}"), json!({})),
+        (Method::PATCH, hall.clone(), json!({ "name": "autre-nom" })),
+        (
+            Method::POST,
+            format!("{here}/channels"),
+            json!({ "name": "nouveau", "kind": "text" }),
+        ),
+        (
+            Method::POST,
+            format!("{here}/roles"),
+            json!({ "name": "Nouveau" }),
+        ),
+        (Method::PATCH, here.clone(), json!({ "name": "Autre nom" })),
+        (Method::POST, format!("{here}/invites"), json!({})),
+        (
+            Method::PATCH,
+            format!("{here}/members/@me"),
+            json!({ "nick": "Bobby" }),
+        ),
+        (
+            Method::PUT,
+            format!("{here}/guide/config"),
+            json!({ "enabled": false, "welcome": "", "tasks": [], "resources": [] }),
+        ),
+        (
+            Method::PUT,
+            format!("{here}/onboarding"),
+            json!({ "enabled": false, "prompts": [], "default_channel_ids": [] }),
+        ),
+        (
+            Method::PUT,
+            format!("{here}/vanity"),
+            json!({ "slug": "ecritures" }),
+        ),
+        (
+            Method::POST,
+            "/voice/join".to_string(),
+            json!({ "guild_id": guild.to_string(), "channel_id": voice["id"] }),
+        ),
+    ];
+    for (account, welcome) in [(&bob, false), (&owner, true)] {
+        let mut odd = Vec::new();
+        for (method, path, body) in &writes {
+            let (status, answer) = server
+                .call(method.clone(), path, account, Some(body.clone()))
+                .await;
+            let expected = if welcome {
+                status.is_success()
+            } else {
+                status == StatusCode::FORBIDDEN || status == StatusCode::NOT_FOUND
+            };
+            if !expected {
+                odd.push(format!("{method} {path} {status} {answer}"));
+            }
+        }
+        assert!(odd.is_empty(), "{odd:#?}");
+    }
+    assert!(!server.is_member(guild, &bob).await);
     server.cleanup().await;
 }

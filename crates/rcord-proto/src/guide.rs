@@ -44,6 +44,8 @@ pub struct GuideTask {
     pub kind: GuideTaskKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel_id: Option<ChannelId>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +54,23 @@ pub struct GuideResource {
     pub title: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GuideDoubtReason {
+    EmptyChannel,
+    ClosedChannel,
+    ReadOnlyChannel,
+    NoRoleOffered,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuideDoubt {
+    pub task_id: String,
+    pub reason: GuideDoubtReason,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +86,8 @@ pub struct GuildGuide {
     pub tasks: Vec<GuideTask>,
     #[serde(default)]
     pub resources: Vec<GuideResource>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub doubts: Vec<GuideDoubt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<i64>,
 }
@@ -143,6 +164,55 @@ pub struct ExportedGuideTask {
     pub done_at: i64,
 }
 
+impl GuideTask {
+    pub fn veiled(&self) -> Self {
+        Self {
+            id: self.id.clone(),
+            kind: self.kind,
+            hidden: true,
+            ..Self::default()
+        }
+    }
+}
+
+impl GuideResource {
+    pub fn veiled(place: usize) -> Self {
+        Self {
+            kept: Some(place),
+            ..Self::default()
+        }
+    }
+}
+
+pub fn unveiled(
+    request: &UpdateGuideRequest,
+    tasks: &[GuideTask],
+    resources: &[GuideResource],
+) -> Option<UpdateGuideRequest> {
+    Some(UpdateGuideRequest {
+        tasks: request
+            .tasks
+            .iter()
+            .map(|task| {
+                if task.hidden {
+                    tasks.iter().find(|known| known.id == task.id).cloned()
+                } else {
+                    Some(task.clone())
+                }
+            })
+            .collect::<Option<_>>()?,
+        resources: request
+            .resources
+            .iter()
+            .map(|page| match page.kept {
+                Some(place) => resources.get(place).cloned(),
+                None => Some(page.clone()),
+            })
+            .collect::<Option<_>>()?,
+        ..request.clone()
+    })
+}
+
 pub fn validated_guide(request: &UpdateGuideRequest) -> Result<UpdateGuideRequest, String> {
     let welcome = several_lines(&request.welcome, "welcome", GUIDE_WELCOME_MAX_CHARS)?;
     let mut tasks: Vec<GuideTask> = Vec::with_capacity(request.tasks.len());
@@ -157,6 +227,7 @@ pub fn validated_guide(request: &UpdateGuideRequest) -> Result<UpdateGuideReques
         }
         tasks.push(GuideTask {
             title: single_line(&task.title, "a task title", 1, GUIDE_TITLE_MAX_CHARS)?,
+            hidden: false,
             ..task.clone()
         });
     }
@@ -195,6 +266,7 @@ pub fn validated_guide(request: &UpdateGuideRequest) -> Result<UpdateGuideReques
                 0,
                 GUIDE_DESCRIPTION_MAX_CHARS,
             )?,
+            kept: None,
         });
     }
     Ok(UpdateGuideRequest {
@@ -217,6 +289,7 @@ mod tests {
             title: format!(" {id} "),
             kind,
             channel_id: channel.map(Snowflake::from_u64),
+            hidden: false,
         }
     }
 
@@ -233,7 +306,7 @@ mod tests {
             resources: vec![GuideResource {
                 channel_id: Snowflake::from_u64(6),
                 title: " FAQ ".into(),
-                description: String::new(),
+                ..GuideResource::default()
             }],
         }
     }
@@ -266,5 +339,30 @@ mod tests {
         })
         .is_err());
         assert!(validated_guide(&UpdateGuideRequest::default()).is_ok());
+    }
+
+    #[test]
+    fn a_veiled_entry_says_nothing_and_comes_back_whole() {
+        let stored = request();
+        let veiled = UpdateGuideRequest {
+            tasks: vec![
+                stored.tasks[0].clone(),
+                stored.tasks[1].veiled(),
+                stored.tasks[2].clone(),
+            ],
+            resources: vec![GuideResource::veiled(0)],
+            ..stored.clone()
+        };
+        let sent = serde_json::json!({ "tasks": veiled.tasks[1], "pages": veiled.resources });
+        assert!(!sent.to_string().contains('5') && !sent.to_string().contains("FAQ"));
+        assert_eq!(
+            sent["tasks"],
+            serde_json::json!({ "id": "dire", "title": "", "kind": "post_message", "hidden": true })
+        );
+        let back = unveiled(&veiled, &stored.tasks, &stored.resources).expect("kept entries");
+        assert_eq!(back, stored);
+        assert!(unveiled(&veiled, &stored.tasks[..1], &stored.resources).is_none());
+        assert!(unveiled(&veiled, &stored.tasks, &[]).is_none());
+        assert!(validated_guide(&veiled).is_err());
     }
 }

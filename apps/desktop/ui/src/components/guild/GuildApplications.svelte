@@ -135,7 +135,7 @@
     </div>
   </div>
   <p class="ui-hint">
-    Les réponses sont réservées à l'équipe et s'effacent 30 jours après la décision. La personne ne sait jamais qui a répondu.
+    Les réponses sont réservées à l'équipe et s'effacent 30 jours après la décision. La personne n'apprend jamais qui a accepté ou refusé ; « Contacter » lui écrit en votre nom.
   </p>
   {#if failure}
     <p class="ui-alert danger" role="alert" data-testid="applications-error">{failure}</p>

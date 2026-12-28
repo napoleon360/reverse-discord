@@ -1,68 +1,98 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { ackChannel, listMessages } from "../lib/api";
+  import { ApiError, ackChannel, listMessages } from "../lib/api";
   import type { Id, Message } from "../lib/api";
-  import { accentColor, compareIds, displayName } from "../lib/format";
+  import { compareIds } from "../lib/format";
+  import { mergedPage } from "../lib/guide";
+  import { windowIsActive } from "../lib/notify";
   import { onDispatch } from "../lib/panels";
-  import { app, describe, mentionContext } from "../lib/store";
-  import RichMessage from "./RichMessage.svelte";
+  import { describe } from "../lib/store";
+  import GuildMessage from "./GuildMessage.svelte";
 
-  type Props = { channelId: Id; adult?: boolean };
+  type Props = { channelId: Id };
 
-  let { channelId, adult = false }: Props = $props();
+  let { channelId }: Props = $props();
 
   const PAGE = 50;
+  const SETTLE_MS = 800;
 
-  let messages = $state<Message[] | null>(null);
+  let messages = $state.raw<Message[] | null>(null);
   let failure = $state<string | null>(null);
   let more = $state(false);
   let busy = $state(false);
+  let stale = false;
+  let read: Id | null = null;
 
-  function ordered(list: readonly Message[]): Message[] {
-    return [...new Map(list.map((message) => [message.id, message])).values()].sort((left, right) => compareIds(left.id, right.id));
+  async function acknowledge(): Promise<void> {
+    const last = messages?.at(-1)?.id;
+    if (last === undefined || last === read || !windowIsActive()) {
+      return;
+    }
+    read = last;
+    await ackChannel(channelId, last).catch(() => {
+      read = null;
+    });
   }
 
   async function load(before: Id | null): Promise<void> {
     if (busy) {
+      stale ||= before === null;
       return;
     }
     busy = true;
     try {
-      const fetched = await listMessages(channelId, before === null ? {} : { before }, PAGE);
-      messages = ordered(before === null ? fetched : [...fetched, ...(messages ?? [])]);
-      more = fetched.length === PAGE;
+      const fetched = [...(await listMessages(channelId, before === null ? {} : { before }, PAGE))].sort((left, right) =>
+        compareIds(left.id, right.id),
+      );
+      const full = fetched.length === PAGE;
+      const known = messages ?? [];
+      const next = before === null ? mergedPage(known, fetched, full) : [...fetched, ...known];
+      more = before === null && next.length > fetched.length ? more : full;
+      messages = next;
       failure = null;
-      const last = messages.at(-1);
-      if (before === null && last !== undefined) {
-        await ackChannel(channelId, last.id);
-      }
     } catch (error) {
+      if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+        messages = null;
+      }
       failure = describe(error);
     } finally {
       busy = false;
+    }
+    if (stale) {
+      stale = false;
+      await load(null);
+    } else if (before === null) {
+      await acknowledge();
     }
   }
 
   onMount(() => {
     void load(null);
-    return onDispatch((event, payload) => {
-      if (event.startsWith("MESSAGE_") && payload.channel_id === channelId && !event.includes("REACTION")) {
-        void load(null);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const stop = onDispatch((event, payload) => {
+      const mine = event.startsWith("MESSAGE_") && payload.channel_id === channelId;
+      if (!mine && event !== "READY" && event !== "RESUMED") {
+        return;
       }
+      if (event === "MESSAGE_DELETE" || event === "MESSAGE_DELETE_BULK") {
+        const gone = new Set([payload.id, ...(Array.isArray(payload.ids) ? payload.ids : [])]);
+        messages = messages?.filter((message) => !gone.has(message.id)) ?? null;
+      }
+      timer ??= setTimeout(() => {
+        timer = null;
+        void load(null);
+      }, SETTLE_MS);
     });
+    return () => {
+      stop();
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+    };
   });
-
-  function authorOf(message: Message): string {
-    const profile = $app.memberProfiles[message.author_id];
-    const member = $app.members.find((entry) => entry.id === message.author_id) ?? null;
-    return message.app?.author_name ?? profile?.nick ?? displayName(member, message.author_id);
-  }
-
-  function pictureOf(message: Message): string | null {
-    const member = $app.members.find((entry) => entry.id === message.author_id);
-    return message.app?.author_avatar_url ?? $app.memberProfiles[message.author_id]?.avatar_url ?? member?.avatar_url ?? null;
-  }
 </script>
+
+<svelte:window onfocus={() => void acknowledge()} />
 
 <div data-testid="guide-page">
   {#if failure}
@@ -84,24 +114,7 @@
       </div>
     {/if}
     {#each messages as message (message.id)}
-      <RichMessage
-        id={message.id}
-        content={message.content}
-        edited={message.edited}
-        veiled={message.spoiler === true}
-        attachments={message.attachments ?? []}
-        authorId={message.app === undefined ? message.author_id : null}
-        {adult}
-        authorName={authorOf(message)}
-        avatarUrl={pictureOf(message)}
-        accent={accentColor(message.author_id)}
-        context={mentionContext($app, message)}
-        stickers={message.stickers ?? []}
-        embeds={message.embeds}
-        embedsSuppressed={message.embeds_suppressed === true}
-        linkPreviews={$app.showEmbeds}
-        canReact={false}
-      />
+      <GuildMessage {message} interactive={false} />
     {/each}
   {/if}
 </div>

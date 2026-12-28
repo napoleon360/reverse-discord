@@ -6,6 +6,7 @@
   import { displayName } from "../../lib/format";
   import {
     DESCRIPTION_MAX,
+    DOUBTS,
     RESOURCES_MAX,
     TASKS_MAX,
     TASKS_MIN,
@@ -19,7 +20,7 @@
     previewOf,
     saveGuide,
   } from "../../lib/guide";
-  import type { GuideDraft, GuideTask, GuideTaskKind, GuildGuide } from "../../lib/guide";
+  import type { GuideDoubtReason, GuideDraft, GuideTask, GuideTaskKind, GuildGuide } from "../../lib/guide";
   import { ADMINISTRATOR, KICK_MEMBERS, MANAGE_GUILD } from "../../lib/permissions";
   import { memberPermissions } from "../../lib/sharedActions";
   import { app } from "../../lib/store";
@@ -40,7 +41,8 @@
   let authorId = $state<Id | null>(null);
   let signed = $state<PublicPerson | undefined>(undefined);
   let tasks = $state<GuideTask[]>([]);
-  let resources = $state<{ channel_id: Id; title: string; description: string }[]>([]);
+  let resources = $state<{ channel_id: Id; title: string; description: string; kept?: number }[]>([]);
+  let doubted = $state<{ task: GuideTask; reason: GuideDoubtReason }[]>([]);
   let stored = $state<Id[]>([]);
   let busy = $state(false);
   let preview = $state(false);
@@ -70,6 +72,13 @@
       : { id: member.id, username: member.username, display_name: member.display_name, avatar_url: member.avatar_url };
   });
 
+  function doubtOf(task: GuideTask): string | null {
+    const found = doubted.find(
+      (entry) => entry.task.id === task.id && entry.task.kind === task.kind && entry.task.channel_id === task.channel_id,
+    );
+    return found === undefined ? null : DOUBTS[found.reason];
+  }
+
   function channelOptions(current: Id | undefined): { value: Id; label: string }[] {
     const listed = channels.map((channel) => ({ value: channel.id, label: `#${channel.name}` }));
     return current === undefined || current === "" || channels.some((channel) => channel.id === current)
@@ -84,6 +93,10 @@
     authorId = config.author?.id ?? $app.user?.id ?? null;
     tasks = config.tasks.map((task) => ({ ...task }));
     resources = config.resources.map((page) => ({ ...page, description: page.description ?? "" }));
+    doubted = (config.doubts ?? []).flatMap((doubt) => {
+      const task = config.tasks.find((entry) => entry.id === doubt.task_id);
+      return task === undefined ? [] : [{ task: { ...task }, reason: doubt.reason }];
+    });
     stored = [
       ...config.tasks.flatMap((task) => (task.channel_id === undefined ? [] : [task.channel_id])),
       ...config.resources.map((page) => page.channel_id),
@@ -200,10 +213,16 @@
       {#each tasks as task, index (task.id)}
         <div class="card" data-testid="guide-task-editor">
           <div class="line">
-            <label class="ui-form-label grow">
-              Étape {index + 1}
-              <input class="ui-field" type="text" maxlength={TITLE_MAX} bind:value={task.title} />
-            </label>
+            {#if task.hidden === true}
+              <p class="ui-hint grow" data-testid="guide-task-kept">
+                Étape {index + 1} : elle concerne un salon que vous ne voyez pas. Elle est gardée telle quelle.
+              </p>
+            {:else}
+              <label class="ui-form-label grow">
+                Étape {index + 1}
+                <input class="ui-field" type="text" maxlength={TITLE_MAX} bind:value={task.title} />
+              </label>
+            {/if}
             <button type="button" class="icon-button" title="Monter" aria-label={`Monter l'étape ${index + 1}`} disabled={index === 0} onclick={() => (tasks = moved(tasks, index, -1))}>
               <Icon name="arrow-up" size={16} />
             </button>
@@ -211,22 +230,28 @@
               <Icon name="trash" size={16} />
             </button>
           </div>
-          <RcordSelect
-            value={task.kind}
-            options={TASK_KINDS.map((entry) => ({ value: entry.kind, label: entry.label }))}
-            label={`Action de l'étape ${index + 1}`}
-            testid="guide-task-kind"
-            onchange={(kind) => chooseKind(task, kind)}
-          />
-          {#if needsChannel(task.kind)}
+          {#if task.hidden !== true}
             <RcordSelect
-              value={task.channel_id ?? ""}
-              options={channelOptions(task.channel_id)}
-              label={`Salon de l'étape ${index + 1}`}
-              placeholder="Choisir un salon…"
-              testid="guide-task-channel"
-              onchange={(id) => (task.channel_id = id)}
+              value={task.kind}
+              options={TASK_KINDS.map((entry) => ({ value: entry.kind, label: entry.label }))}
+              label={`Action de l'étape ${index + 1}`}
+              testid="guide-task-kind"
+              onchange={(kind) => chooseKind(task, kind)}
             />
+            {#if needsChannel(task.kind)}
+              <RcordSelect
+                value={task.channel_id ?? ""}
+                options={channelOptions(task.channel_id)}
+                label={`Salon de l'étape ${index + 1}`}
+                placeholder="Choisir un salon…"
+                testid="guide-task-channel"
+                onchange={(id) => (task.channel_id = id)}
+              />
+            {/if}
+            {@const doubt = doubtOf(task)}
+            {#if doubt !== null}
+              <p class="ui-alert warning" role="status" data-testid="guide-task-doubt">{doubt}</p>
+            {/if}
           {/if}
         </div>
       {:else}
@@ -241,10 +266,16 @@
       {#each resources as page, index (page)}
         <div class="card" data-testid="guide-page-editor">
           <div class="line">
-            <label class="ui-form-label grow">
-              Page {index + 1}
-              <input class="ui-field" type="text" maxlength={TITLE_MAX} bind:value={page.title} />
-            </label>
+            {#if page.kept !== undefined}
+              <p class="ui-hint grow" data-testid="guide-page-kept">
+                Page {index + 1} : elle montre un salon que vous ne voyez pas. Elle est gardée telle quelle.
+              </p>
+            {:else}
+              <label class="ui-form-label grow">
+                Page {index + 1}
+                <input class="ui-field" type="text" maxlength={TITLE_MAX} bind:value={page.title} />
+              </label>
+            {/if}
             <button type="button" class="icon-button" title="Monter" aria-label={`Monter la page ${index + 1}`} disabled={index === 0} onclick={() => (resources = moved(resources, index, -1))}>
               <Icon name="arrow-up" size={16} />
             </button>
@@ -252,17 +283,19 @@
               <Icon name="trash" size={16} />
             </button>
           </div>
-          <RcordSelect
-            value={page.channel_id}
-            options={channelOptions(page.channel_id).filter((option) => option.value === page.channel_id || !resources.some((entry) => entry.channel_id === option.value))}
-            label={`Salon de la page ${index + 1}`}
-            testid="guide-page-channel"
-            onchange={(id) => choosePage(page, id)}
-          />
-          <label class="ui-form-label">
-            Description (facultative)
-            <input class="ui-field" type="text" maxlength={DESCRIPTION_MAX} bind:value={page.description} />
-          </label>
+          {#if page.kept === undefined}
+            <RcordSelect
+              value={page.channel_id}
+              options={channelOptions(page.channel_id).filter((option) => option.value === page.channel_id || !resources.some((entry) => entry.channel_id === option.value))}
+              label={`Salon de la page ${index + 1}`}
+              testid="guide-page-channel"
+              onchange={(id) => choosePage(page, id)}
+            />
+            <label class="ui-form-label">
+              Description (facultative)
+              <input class="ui-field" type="text" maxlength={DESCRIPTION_MAX} bind:value={page.description} />
+            </label>
+          {/if}
         </div>
       {:else}
         <p class="ui-empty">Aucune page.</p>

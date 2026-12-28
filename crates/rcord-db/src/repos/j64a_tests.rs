@@ -589,6 +589,7 @@ async fn guide_tasks_follow_what_was_really_done() {
         title: "Tâche".into(),
         kind,
         channel_id: kind.needs_channel().then_some(ChannelId::from_u64(20)),
+        ..GuideTask::default()
     };
     let done = |kind: GuideTaskKind| {
         let task = task(kind);
@@ -642,4 +643,112 @@ async fn guide_tasks_follow_what_was_really_done() {
         number(pool, "SELECT COUNT(*) FROM guild_guide_progress").await,
         0
     );
+}
+
+#[tokio::test]
+async fn an_export_carries_every_application_and_not_one_page() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    sqlx::raw_sql(
+        "INSERT INTO guilds (id, name, owner_id)
+         WITH RECURSIVE n (i) AS (SELECT 100 UNION ALL SELECT i + 1 FROM n WHERE i < 169)
+         SELECT i, 'Autre', 1 FROM n;
+         INSERT INTO guild_applications
+             (id, guild_id, user_id, source, status, created_at, expires_at, decided_at)
+         SELECT id, id, 2, 'invite', 'rejected', 0, 9999999999, 1 FROM guilds WHERE id >= 100;",
+    )
+    .execute(pool)
+    .await
+    .expect("seventy answers received");
+    let shown = admission::own(pool, BOB, None, 2).await.expect("a page");
+    assert_eq!(shown.len(), 50);
+    let exported = admission::exported(pool, BOB, 2).await.expect("export");
+    assert_eq!(exported.len(), 70);
+}
+
+#[tokio::test]
+async fn a_server_keeps_few_former_addresses_and_always_takes_its_own_back() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    let at = now();
+    for (turn, slug) in ["un-un", "deux", "trois", "quatre", "cinq", "six-six"]
+        .into_iter()
+        .enumerate()
+    {
+        let claimed = vanities::claim(pool, GUILD, slug, at + turn as i64)
+            .await
+            .expect("claim");
+        assert!(matches!(claimed, Claim::Claimed { .. }), "{slug}");
+    }
+    let refused = vanities::claim(pool, GUILD, "sept", at + 10)
+        .await
+        .expect("one too many");
+    assert_eq!(refused, Claim::Hoarding(at + 1 + 30 * DAY));
+    let shown = vanities::of_guild(pool, GUILD, at + 10)
+        .await
+        .expect("addresses");
+    assert_eq!(shown.slug.as_deref(), Some("six-six"));
+    assert_eq!(shown.held.len(), 5);
+    assert_eq!(
+        vanities::claim(pool, GUILD, "deux", at + 10)
+            .await
+            .expect("taken back"),
+        Claim::Claimed {
+            previous: Some("six-six".into())
+        }
+    );
+    assert!(vanities::close(pool, GUILD, at + 11)
+        .await
+        .expect("a cut is never refused")
+        .is_some());
+    assert!(matches!(
+        vanities::claim(pool, GUILD, "sept", at + 12)
+            .await
+            .expect("cut then claimed"),
+        Claim::Hoarding(_)
+    ));
+    let free = at + 12 + 30 * DAY;
+    assert_eq!(
+        vanities::claim(pool, GUILD, "sept", free)
+            .await
+            .expect("a slot is free"),
+        Claim::Claimed { previous: None }
+    );
+}
+
+#[tokio::test]
+async fn a_replaced_step_never_inherits_what_was_done_for_the_former_one() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    guilds::add_member(pool, GUILD, BOB).await.expect("member");
+    let task = |id: &str, title: &str, kind: GuideTaskKind, channel: Option<u64>| GuideTask {
+        id: id.into(),
+        title: title.into(),
+        kind,
+        channel_id: channel.map(ChannelId::from_u64),
+        ..GuideTask::default()
+    };
+    let saved = |tasks: Vec<GuideTask>| guides::StoredGuide {
+        enabled: true,
+        tasks,
+        ..guides::StoredGuide::default()
+    };
+    let first = saved(vec![
+        task("t1", "Lire", GuideTaskKind::ReadChannel, Some(20)),
+        task("t2", "Dire", GuideTaskKind::PostMessage, Some(20)),
+        task("t3", "Profil", GuideTaskKind::CompleteProfile, None),
+    ]);
+    guides::save(pool, GUILD, &first).await.expect("guide");
+    let ids = ["t1", "t2", "t3"].map(String::from);
+    assert!(guides::record(pool, GUILD, BOB, &ids, 5)
+        .await
+        .expect("record"));
+    let second = saved(vec![
+        task("t1", "Lire le salon", GuideTaskKind::ReadChannel, Some(20)),
+        task("t2", "Dire", GuideTaskKind::PostMessage, Some(21)),
+        task("t3", "Rôle", GuideTaskKind::ChooseRole, None),
+    ]);
+    guides::save(pool, GUILD, &second).await.expect("guide");
+    let left = guides::done(pool, GUILD, BOB).await.expect("progress");
+    assert_eq!(left.into_iter().collect::<Vec<_>>(), ["t1"]);
 }

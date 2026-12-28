@@ -41,6 +41,8 @@
   let failure = $state<string | null>(null);
   let notice = $state<string | null>(null);
 
+  const HELD_MAX = 5;
+
   let vanity = $state<GuildVanity | null>(null);
   let slug = $state("");
   let vanityBusy = $state(false);
@@ -49,6 +51,7 @@
   let cutting = $state(false);
 
   const issue = $derived(applications ? questionsIssue(questions) : null);
+  const crowdedUntil = $derived(vanity?.held[HELD_MAX - 1]?.until ?? null);
   const link = $derived(vanity?.slug == null ? null : inviteLink(getBaseUrl(), vanity.slug));
 
   function adopt(loaded: GuildAdmission): void {
@@ -357,6 +360,11 @@
         {#each vanity.held as old (old.slug)}
           <p class="ui-hint">L'ancienne adresse « <span data-rcord-sensitive="invite">{old.slug}</span> » vous reste réservée jusqu'au {formatDate(old.until)}.</p>
         {/each}
+        {#if crowdedUntil !== null}
+          <p class="ui-hint" data-testid="vanity-crowded">
+            Votre serveur garde déjà {HELD_MAX} anciennes adresses. Reprenez-en une, ou attendez le {formatDate(crowdedUntil)} pour en choisir une nouvelle.
+          </p>
+        {/if}
         {#if vanityFailure}
           <p class="ui-alert danger" role="alert" data-testid="vanity-error">{vanityFailure}</p>
         {:else if vanityNotice}

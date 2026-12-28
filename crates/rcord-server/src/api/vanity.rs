@@ -10,14 +10,17 @@ use rcord_db::repos::vanities::{self, Claim};
 use rcord_proto::ids::{GuildId, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::vanity::{
-    validated_slug, GuildVanity, UpdateVanityRequest, VanityIssue, VANITY_RESERVED,
-    VANITY_RESERVED_CODE, VANITY_SHAPE, VANITY_TAKEN, VANITY_TAKEN_CODE,
+    validated_slug, GuildVanity, UpdateVanityRequest, VanityIssue, VANITY_HOARDING,
+    VANITY_HOARDING_CODE, VANITY_RESERVED, VANITY_RESERVED_CODE, VANITY_SHAPE, VANITY_TAKEN,
+    VANITY_TAKEN_CODE,
 };
 use rcord_proto::{Permissions, ProtoError};
 use std::time::Duration;
 
 const CHANGE_LIMIT: u32 = 10;
 const CHANGE_WINDOW: Duration = Duration::from_secs(600);
+const DAY_LIMIT: u32 = 30;
+const DAY: Duration = Duration::from_secs(86_400);
 
 pub fn routes() -> Router<AppState> {
     Router::new().route(
@@ -85,8 +88,15 @@ pub async fn update(
         VanityIssue::Shape => AppError::BadRequest(VANITY_SHAPE.into()),
         VanityIssue::Reserved => refused(VANITY_RESERVED_CODE, VANITY_RESERVED),
     })?;
+    state.throttle(&format!("vanity-day:{}", user.id), DAY_LIMIT, DAY)?;
     match vanities::claim(&state.db.pool, guild_id, &slug, now()).await? {
         Claim::Taken => return Err(refused(VANITY_TAKEN_CODE, VANITY_TAKEN)),
+        Claim::Hoarding(until) => {
+            return Err(refused(
+                VANITY_HOARDING_CODE,
+                &format!("{VANITY_HOARDING} {until}"),
+            ))
+        }
         Claim::Kept => {}
         Claim::Claimed { previous } => {
             record(&state, guild_id, user.id, previous, Some(&slug)).await;

@@ -5,12 +5,16 @@ use serde::{Deserialize, Serialize};
 pub const VANITY_MIN_CHARS: usize = 3;
 pub const VANITY_MAX_CHARS: usize = 32;
 pub const VANITY_HOLD_DAYS: i64 = 30;
+pub const VANITY_HELD_MAX: i64 = 5;
 pub const INVITE_CODE_CHARS: usize = 16;
 
 pub const VANITY_TAKEN_CODE: i32 = 40179;
 pub const VANITY_TAKEN: &str = "this address is already taken";
 pub const VANITY_RESERVED_CODE: i32 = 40180;
 pub const VANITY_RESERVED: &str = "this address is reserved";
+pub const VANITY_HOARDING_CODE: i32 = 40182;
+pub const VANITY_HOARDING: &str =
+    "this server already holds 5 former addresses: take one back, or claim a new one after";
 pub const VANITY_SHAPE: &str =
     "slug holds 3 to 32 lowercase letters, digits or single dashes, without a dash at either end";
 

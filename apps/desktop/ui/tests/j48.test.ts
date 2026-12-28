@@ -31,6 +31,7 @@ import {
   toggleAnswer,
   unanswered,
   usedIds,
+  veiledOption,
 } from "../src/lib/onboarding.ts";
 import type { OnboardingPrompt } from "../src/lib/onboarding.ts";
 import { importIssue, parseGifTags, providerCredit } from "../src/lib/gifTags.ts";
@@ -195,6 +196,15 @@ test("onboarding answers follow single choice, required questions and recommende
   const empty = [{ ...prompts[1], options: [{ id: "x", label: "Vide", role_ids: [], channel_ids: [] }] }];
   assert.match(draftIssue(false, empty, []) ?? "", /un rôle ou un salon/);
   assert.match(draftIssue(false, [{ ...prompts[0], title: " " }], []) ?? "", /question/);
+  const kept = { id: "x", label: "", role_ids: [], channel_ids: [], hidden_channels: 1 };
+  assert.ok(veiledOption(kept) && !veiledOption({ ...kept, hidden_channels: 0 }) && !veiledOption({ ...kept, label: "Jouer" }));
+  assert.equal(draftIssue(true, [{ ...prompts[1], options: [kept, { ...kept, id: "y", label: "Jouer" }] }], []), null);
+  assert.match(
+    draftIssue(true, [{ ...prompts[1], options: [{ ...kept, label: "Jouer", channel_ids: ["1", "2", "3", "4", "5"] }] }], []) ?? "",
+    /5 salons/,
+  );
+  assert.match(draftIssue(false, [], ["1"], 10) ?? "", /10 salons/);
+  assert.equal(draftIssue(true, [], [], 1), null);
   const taken = usedIds(prompts);
   assert.equal(freshId("q", taken), "q1");
   assert.equal(freshId("fr", new Set(["fr1", "fr2"])), "fr3");

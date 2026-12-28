@@ -1223,6 +1223,8 @@ Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_
 - Les réponses n’ont que deux lecteurs, `admission::list` (équipe) et `admission::own` (candidat). Elles ne vont ni dans `Audit`, ni dans un événement, ni dans `tracing`.
 - `invites::resolve` est la seule lecture d’un code ou d’une adresse. Un nouvel endroit qui lit une invitation l’appelle ; il ne cherche pas dans `invites` lui-même.
 - Une nouvelle route de premier niveau du serveur ou du site s’ajoute à `RESERVED_SLUGS` (`rcord-proto/src/vanity.rs`), triée.
+- Un réglage qui nomme des salons (guide, accueil) ne montre jamais à un gestionnaire un salon hors de sa liste : la lecture le voile et l’enregistrement le remet (`unveiled` dans `rcord-proto/src/guide.rs`, `Rooms` dans `api/onboarding.rs`).
+- Une vue posée sur la conversation passe par `lib/cover.ts` : `covered` arrête l’accusé de lecture du salon dessous.
 - Une étape du guide se vérifie dans `guides::fact`. La route qui peut l’accomplir appelle `guide::progressed` après son écriture.
 - Le guide lit `listed` pour un nom et `read` pour un contenu (règle de J63b). Un salon hors de vue retire l’étape, sans la dire.
 - Client : `applicationScreen.ts` monte ses fenêtres dans `document.body`, parce qu’un candidat n’a aucun écran de ce serveur. `GuideEntry.svelte` pose la vue du guide sur la conversation par `lib/cover.ts`, qui rend le reste inerte au clavier.

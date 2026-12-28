@@ -59,6 +59,10 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/guilds/{guild_id}/member-applications", get(list))
         .route(
+            "/guilds/{guild_id}/member-applications/pending",
+            get(waiting),
+        )
+        .route(
             "/guilds/{guild_id}/member-applications/{application_id}/approve",
             post(approve),
         )
@@ -444,6 +448,24 @@ pub async fn list(
     }))
 }
 
+pub async fn waiting(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+) -> AppResult<Json<GuildApplicationsEvent>> {
+    let guild_id = GuildId::from_u64(guild_id);
+    require_reviewer(&state, guild_id, user.id).await?;
+    state.throttle(
+        &format!("applications-pending:{}", user.id),
+        READ_LIMIT,
+        MINUTE,
+    )?;
+    Ok(Json(GuildApplicationsEvent {
+        guild_id,
+        pending: admission::pending_count(&state.db.pool, guild_id, now()).await?,
+    }))
+}
+
 fn decided(verdict: Verdict) -> AppResult<UserId> {
     match verdict {
         Verdict::Approved(user_id)
@@ -564,8 +586,14 @@ pub async fn contact(
         "**À propos de votre candidature à « {} »**\n\n{content}",
         inline(Some(&guild.name))
     );
-    super::dms::deliver_to_applicant(&state, user.id, applicant, headed).await?;
     tell_reviewers(&state, guild_id).await;
+    let author = user.id;
+    tokio::spawn(async move {
+        let sent = super::dms::deliver_to_applicant(&state, author, applicant, headed).await;
+        if let Err(error) = sent {
+            tracing::warn!(%error, %guild_id, "a message about an application was not delivered");
+        }
+    });
     Ok("ok")
 }
 

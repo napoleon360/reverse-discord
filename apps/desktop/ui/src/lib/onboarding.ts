@@ -6,6 +6,7 @@ export type OnboardingOption = {
   description?: string;
   role_ids: Id[];
   channel_ids: Id[];
+  hidden_channels?: number;
 };
 
 export type OnboardingPrompt = {
@@ -21,6 +22,7 @@ export type GuildOnboarding = {
   enabled: boolean;
   prompts: OnboardingPrompt[];
   default_channel_ids: Id[];
+  hidden_default_channels?: number;
   updated_at?: number;
 };
 
@@ -69,15 +71,19 @@ export function usedIds(prompts: readonly OnboardingPrompt[]): Set<string> {
   return ids;
 }
 
+export function veiledOption(option: OnboardingOption): boolean {
+  return (option.hidden_channels ?? 0) > 0 && option.role_ids.length === 0 && option.label === "";
+}
+
 function length(text: string): number {
   return Array.from(text.trim()).length;
 }
 
-export function draftIssue(enabled: boolean, prompts: readonly OnboardingPrompt[], defaults: readonly Id[]): string | null {
+export function draftIssue(enabled: boolean, prompts: readonly OnboardingPrompt[], defaults: readonly Id[], hiddenDefaults = 0): string | null {
   if (prompts.length > PROMPTS_MAX) {
     return `L'accueil pose au plus ${PROMPTS_MAX} questions.`;
   }
-  if (defaults.length > DEFAULT_CHANNELS_MAX) {
+  if (defaults.length + hiddenDefaults > DEFAULT_CHANNELS_MAX) {
     return `Recommandez au plus ${DEFAULT_CHANNELS_MAX} salons.`;
   }
   for (const prompt of prompts) {
@@ -88,21 +94,25 @@ export function draftIssue(enabled: boolean, prompts: readonly OnboardingPrompt[
       return `Chaque question propose 1 à ${OPTIONS_MAX} réponses.`;
     }
     for (const option of prompt.options) {
+      const hidden = option.hidden_channels ?? 0;
+      if (veiledOption(option)) {
+        continue;
+      }
       if (length(option.label) === 0 || length(option.label) > LABEL_MAX_CHARS) {
         return `Chaque réponse compte 1 à ${LABEL_MAX_CHARS} caractères.`;
       }
       if (length(option.description ?? "") > DESCRIPTION_MAX_CHARS) {
         return `Une description compte au plus ${DESCRIPTION_MAX_CHARS} caractères.`;
       }
-      if (option.role_ids.length > OPTION_ROLES_MAX || option.channel_ids.length > OPTION_CHANNELS_MAX) {
+      if (option.role_ids.length > OPTION_ROLES_MAX || option.channel_ids.length + hidden > OPTION_CHANNELS_MAX) {
         return `Une réponse donne au plus ${OPTION_ROLES_MAX} rôles et ${OPTION_CHANNELS_MAX} salons.`;
       }
-      if (option.role_ids.length === 0 && option.channel_ids.length === 0) {
+      if (option.role_ids.length === 0 && option.channel_ids.length + hidden === 0) {
         return `La réponse « ${option.label.trim() || "sans nom"} » doit donner un rôle ou un salon.`;
       }
     }
   }
-  if (enabled && prompts.length === 0 && defaults.length === 0) {
+  if (enabled && prompts.length === 0 && defaults.length + hiddenDefaults === 0) {
     return "Un accueil actif pose une question ou recommande un salon.";
   }
   return null;

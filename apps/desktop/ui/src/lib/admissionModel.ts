@@ -33,7 +33,7 @@ export type ApplicationStatus = "pending" | "approved" | "rejected" | "withdrawn
 
 export type ApplicationAnswer = { question: string; text?: string; choices?: string[] };
 
-export type GivenAnswer = { question_id: string; text?: string; choices?: string[] };
+export type GivenAnswer = { question_id: string; question: string; text?: string; choices?: string[] };
 
 export type OwnApplication = {
   id: Id;
@@ -199,11 +199,31 @@ export function givenAnswers(
       return [];
     }
     if (question.kind === "choice") {
-      return draft.choices.length === 0 ? [] : [{ question_id: question.id, choices: [...draft.choices] }];
+      return draft.choices.length === 0 ? [] : [{ question_id: question.id, question: question.title, choices: [...draft.choices] }];
     }
     const text = draft.text.trim();
-    return text === "" ? [] : [{ question_id: question.id, text }];
+    return text === "" ? [] : [{ question_id: question.id, question: question.title, text }];
   });
+}
+
+export function keptDrafts(
+  questions: readonly ApplicationQuestion[],
+  drafts: Readonly<Record<string, AnswerDraft>>,
+): Record<string, AnswerDraft> {
+  return Object.fromEntries(
+    questions.map((question) => {
+      const draft = drafts[question.id];
+      const choices = (draft?.choices ?? []).filter((choice) => (question.options ?? []).includes(choice));
+      return [
+        question.id,
+        { text: draft?.text ?? "", choices: question.multiple === true ? choices : choices.slice(0, 1) },
+      ];
+    }),
+  );
+}
+
+export function hasWritten(drafts: Readonly<Record<string, AnswerDraft>>): boolean {
+  return Object.values(drafts).some((draft) => draft.text.trim() !== "" || draft.choices.length > 0);
 }
 
 export function answerText(answer: ApplicationAnswer): string {

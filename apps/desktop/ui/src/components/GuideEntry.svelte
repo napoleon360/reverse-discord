@@ -1,18 +1,21 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { waitingApplications } from "../lib/admission";
   import type { Id } from "../lib/api";
   import { guideOpen, loadGuide, memberGuide, progressLabel, shownTasks } from "../lib/guide";
   import { onDispatch } from "../lib/panels";
-  import { app } from "../lib/store";
+  import { KICK_MEMBERS, MANAGE_GUILD, grantsAny } from "../lib/permissions";
+  import { app, guildPermissions } from "../lib/store";
   import Icon from "./Icon.svelte";
 
-  type Props = { onnavigate?: () => void; onsettings?: (section: "overview" | "profile") => void };
+  type Props = { onnavigate?: () => void; onsettings?: (section: "overview" | "profile" | "applications") => void };
 
   let { onnavigate, onsettings }: Props = $props();
 
   const RETRY_MS = 1_500;
 
   let failure = $state<string | null>(null);
+  let waiting = $state(0);
 
   const guildId = $derived($app.activeGuildId);
   const guild = $derived($app.guilds.find((entry) => entry.id === guildId) ?? null);
@@ -20,6 +23,22 @@
   const known = $derived(new Set($app.channels.map((channel) => channel.id)));
   const tasks = $derived(guide === null ? [] : shownTasks(guide.tasks, known));
   const channelId = $derived($app.activeChannelId);
+  const reviewer = $derived(guildId !== null && grantsAny(guildPermissions($app), KICK_MEMBERS | MANAGE_GUILD));
+
+  async function count(wanted: Id): Promise<void> {
+    const found = await waitingApplications(wanted);
+    if (wanted === $app.activeGuildId) {
+      waiting = found.ok ? found.value.pending : 0;
+    }
+  }
+
+  $effect(() => {
+    const wanted = guildId;
+    waiting = 0;
+    if (wanted !== null && reviewer) {
+      void count(wanted);
+    }
+  });
 
   async function refresh(wanted: Id): Promise<void> {
     const loaded = await loadGuide(wanted);
@@ -62,6 +81,10 @@
   onMount(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const stop = onDispatch((event, payload) => {
+      if (event === "GUILD_APPLICATIONS_UPDATE" && payload.guild_id === $app.activeGuildId) {
+        waiting = Number(payload.pending);
+        return;
+      }
       const mine =
         (event === "GUILD_GUIDE_UPDATE" || event === "MEMBER_GUIDE_UPDATE") && payload.guild_id === $app.activeGuildId;
       if ((!mine && event !== "READY" && event !== "RESUMED") || timer !== null) {
@@ -72,6 +95,9 @@
           timer = null;
           if ($app.activeGuildId !== null) {
             void refresh($app.activeGuildId);
+            if (reviewer && !mine) {
+              void count($app.activeGuildId);
+            }
           }
         },
         mine ? 0 : RETRY_MS,
@@ -112,6 +138,15 @@
       <span class="count" aria-hidden="true">{tasks.filter((task) => task.done).length}/{tasks.length}</span>
       <span class="sr-only">, {progressLabel(tasks)}</span>
     {/if}
+  </button>
+{/if}
+
+{#if reviewer && waiting > 0}
+  <button type="button" class="entry" data-testid="applications-entry" onclick={() => onsettings?.("applications")}>
+    <Icon name="user-plus" size={18} />
+    <span class="name">Candidatures</span>
+    <span class="count" aria-hidden="true">{waiting}</span>
+    <span class="sr-only">, {waiting} en attente</span>
   </button>
 {/if}
 

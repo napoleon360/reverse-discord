@@ -12,6 +12,7 @@ use std::collections::HashMap;
 const DAY_SECS: i64 = 86_400;
 const APPLICATION_REQUIRED_MARK: &str = "application_required";
 const STATUS_EXPIRED: &str = "expired";
+const WITHOUT_LIMIT: i64 = -1;
 const OWN_COLUMNS: &str = "p.id, p.guild_id, g.name, g.icon_path, p.status, p.note, p.created_at, p.expires_at, p.decided_at, p.answers_json";
 const TEAM_COLUMNS: &str =
     "p.id, p.user_id, p.status, p.source, p.answers_json, p.reviewer_id, p.note, p.contacted_by, p.contacted_at, p.created_at, p.expires_at, p.decided_at";
@@ -649,6 +650,16 @@ pub async fn own(
     guild_id: Option<GuildId>,
     now: i64,
 ) -> sqlx::Result<Vec<OwnApplication>> {
+    own_up_to(pool, user_id, guild_id, now, APPLICATIONS_PAGE_MAX).await
+}
+
+async fn own_up_to(
+    pool: &SqlitePool,
+    user_id: UserId,
+    guild_id: Option<GuildId>,
+    now: i64,
+    limit: i64,
+) -> sqlx::Result<Vec<OwnApplication>> {
     let rows = sqlx::query_as::<_, OwnRow>(&format!(
         "SELECT {OWN_COLUMNS} FROM guild_applications p
          JOIN guilds g ON g.id = p.guild_id
@@ -657,7 +668,7 @@ pub async fn own(
     ))
     .bind(user_id.as_u64() as i64)
     .bind(guild_id.map(|id| id.as_u64() as i64))
-    .bind(APPLICATIONS_PAGE_MAX)
+    .bind(limit)
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().map(|row| map_own(row, now)).collect())
@@ -668,7 +679,7 @@ pub async fn exported(
     user_id: UserId,
     now: i64,
 ) -> sqlx::Result<Vec<ExportedApplication>> {
-    Ok(own(pool, user_id, None, now)
+    Ok(own_up_to(pool, user_id, None, now, WITHOUT_LIMIT)
         .await?
         .into_iter()
         .map(|own| ExportedApplication {

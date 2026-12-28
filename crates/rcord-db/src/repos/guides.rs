@@ -1,6 +1,6 @@
 use super::begin_immediate;
 use rcord_proto::guide::{ExportedGuideTask, GuideResource, GuideTask, GuideTaskKind};
-use rcord_proto::ids::{ChannelId, GuildId, UserId};
+use rcord_proto::ids::{ChannelId, GuildId, RoleId, UserId};
 use sqlx::SqlitePool;
 use std::collections::HashSet;
 
@@ -36,8 +36,24 @@ pub async fn get(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Option<St
 
 pub async fn save(pool: &SqlitePool, guild_id: GuildId, guide: &StoredGuide) -> sqlx::Result<()> {
     let guild = guild_id.as_u64() as i64;
-    let kept: Vec<&str> = guide.tasks.iter().map(|task| task.id.as_str()).collect();
     let mut tx = begin_immediate(pool).await?;
+    let before =
+        sqlx::query_as::<_, (String,)>("SELECT tasks_json FROM guild_guides WHERE guild_id = ?")
+            .bind(guild)
+            .fetch_optional(&mut *tx)
+            .await?
+            .map(|(tasks,)| serde_json::from_str::<Vec<GuideTask>>(&tasks).unwrap_or_default())
+            .unwrap_or_default();
+    let kept: Vec<&str> = guide
+        .tasks
+        .iter()
+        .filter(|task| {
+            before.iter().any(|known| {
+                (&known.id, known.kind, known.channel_id) == (&task.id, task.kind, task.channel_id)
+            })
+        })
+        .map(|task| task.id.as_str())
+        .collect();
     sqlx::query(
         "INSERT INTO guild_guides (guild_id, enabled, welcome, author_id, tasks_json, resources_json, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -103,7 +119,7 @@ pub async fn fact(
         GuideTaskKind::PostMessage => {
             "SELECT EXISTS (SELECT 1 FROM messages m
                             JOIN channels c ON c.id = m.channel_id AND c.guild_id = ?1
-                            WHERE m.author_id = ?2 AND m.channel_id = ?3)"
+                            WHERE m.author_id = ?2 AND m.channel_id = ?3 AND m.deleted = 0)"
         }
         GuideTaskKind::ChooseRole => {
             "SELECT EXISTS (SELECT 1 FROM member_roles mr
@@ -126,6 +142,36 @@ pub async fn fact(
         .fetch_one(pool)
         .await?;
     Ok(done)
+}
+
+pub async fn has_messages(pool: &SqlitePool, channel_id: ChannelId) -> sqlx::Result<bool> {
+    let (found,) = sqlx::query_as::<_, (bool,)>(
+        "SELECT EXISTS (SELECT 1 FROM messages WHERE channel_id = ? AND deleted = 0)",
+    )
+    .bind(channel_id.as_u64() as i64)
+    .fetch_one(pool)
+    .await?;
+    Ok(found)
+}
+
+pub async fn offers_a_role(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<bool> {
+    let offered: Vec<RoleId> = super::onboarding::get(pool, guild_id)
+        .await?
+        .filter(|found| found.enabled)
+        .map(|found| {
+            found
+                .prompts
+                .into_iter()
+                .flat_map(|prompt| prompt.options)
+                .flat_map(|option| option.role_ids)
+                .collect()
+        })
+        .unwrap_or_default();
+    if offered.is_empty() {
+        return Ok(false);
+    }
+    let known = super::roles::list(pool, guild_id).await?;
+    Ok(known.iter().any(|role| offered.contains(&role.id)))
 }
 
 pub async fn record(

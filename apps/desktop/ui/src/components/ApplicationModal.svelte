@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { focusTrap } from "../lib/a11y";
   import { applicationForm, sendApplication, withdrawApplication } from "../lib/admission";
   import type { ApplicationTarget } from "../lib/admission";
@@ -8,6 +8,8 @@
     SHORT_MAX,
     STATUS_LABELS,
     givenAnswers,
+    hasWritten,
+    keptDrafts,
     mayApply,
     missingAnswer,
   } from "../lib/admissionModel";
@@ -27,11 +29,15 @@
   let broken = $state(false);
   let busy = $state(false);
   let sent = $state(false);
+  let leaving = $state(false);
+  let stay = $state<HTMLButtonElement | null>(null);
 
   const own = $derived(form?.own);
   const writable = $derived(form !== null && form.applications && mayApply(own, Date.now() / 1000));
   const missing = $derived(form === null ? null : missingAnswer(form.questions, drafts));
+  const unsent = $derived(writable && hasWritten(drafts));
   const member = $derived(form !== null && $app.guilds.some((guild) => guild.id === form?.guild_id));
+  const asking = $derived(leaving && unsent && !member);
 
   async function load(): Promise<void> {
     failure = null;
@@ -42,10 +48,7 @@
       failure = loaded.error;
       return;
     }
-    const known = drafts;
-    drafts = Object.fromEntries(
-      loaded.value.questions.map((question) => [question.id, known[question.id] ?? { text: "", choices: [] }]),
-    );
+    drafts = keptDrafts(loaded.value.questions, drafts);
     form = loaded.value;
   }
 
@@ -85,8 +88,22 @@
       sent = true;
       form = { ...form, own: outcome.value };
     } else {
+      await load();
       failure = outcome.error;
     }
+  }
+
+  async function quit(): Promise<void> {
+    if (asking) {
+      return;
+    }
+    if (!unsent || member) {
+      onclose();
+      return;
+    }
+    leaving = true;
+    await tick();
+    stay?.focus();
   }
 
   async function withdraw(): Promise<void> {
@@ -113,7 +130,11 @@
   function onKey(event: KeyboardEvent): void {
     if (event.key === "Escape") {
       event.stopPropagation();
-      onclose();
+      if (asking) {
+        leaving = false;
+      } else {
+        void quit();
+      }
     }
   }
 </script>
@@ -121,7 +142,7 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="ui-overlay">
-  <button type="button" class="ui-backdrop" tabindex="-1" aria-label="Fermer la candidature" onclick={onclose}></button>
+  <button type="button" class="ui-backdrop" tabindex="-1" aria-label="Fermer la candidature" onclick={() => void quit()}></button>
   <div
     class="ui-dialog panel"
     role="dialog"
@@ -137,7 +158,7 @@
         <h2 class="ui-dialog-title" id="application-title">Postuler{form === null ? "" : ` pour ${form.guild_name}`}</h2>
         <p class="ui-dialog-subtitle">L'équipe du serveur lit chaque candidature avant de répondre</p>
       </div>
-      <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" onclick={onclose}>
+      <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" onclick={() => void quit()}>
         <Icon name="close" size={18} />
       </button>
     </header>
@@ -252,18 +273,28 @@
             <p class="ui-alert danger" role="alert" data-testid="application-error">{failure}</p>
           {/if}
         </div>
-        <footer class="ui-dialog-foot">
-          <button type="button" class="button-quiet" onclick={onclose}>Plus tard</button>
-          <button
-            type="submit"
-            class="button-primary"
-            disabled={busy || missing !== null || form.paused === true}
-            title={missing ?? undefined}
-            data-testid="application-send"
-          >
-            {busy ? "Envoi…" : "Envoyer ma candidature"}
-          </button>
-        </footer>
+        {#if asking}
+          <footer class="ui-dialog-foot" data-testid="application-leaving">
+            <p class="ui-hint leaving" role="alert">Vos réponses ne sont pas envoyées : elles seront perdues.</p>
+            <button type="button" class="button-quiet" data-testid="application-leave" onclick={onclose}>Fermer sans envoyer</button>
+            <button type="button" class="button-primary" bind:this={stay} data-testid="application-stay" onclick={() => (leaving = false)}>
+              Continuer
+            </button>
+          </footer>
+        {:else}
+          <footer class="ui-dialog-foot">
+            <button type="button" class="button-quiet" onclick={() => void quit()}>Plus tard</button>
+            <button
+              type="submit"
+              class="button-primary"
+              disabled={busy || missing !== null || form.paused === true}
+              title={missing ?? undefined}
+              data-testid="application-send"
+            >
+              {busy ? "Envoi…" : "Envoyer ma candidature"}
+            </button>
+          </footer>
+        {/if}
       </form>
     {/if}
   </div>
@@ -324,6 +355,10 @@
   }
   textarea {
     resize: vertical;
+  }
+  .leaving {
+    flex: 1 1 12rem;
+    margin: 0;
   }
   @media (max-width: 767px) {
     .choice {

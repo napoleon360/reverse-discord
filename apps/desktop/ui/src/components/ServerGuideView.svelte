@@ -9,6 +9,7 @@
   import type { MemberGuide, MemberGuideTask } from "../lib/guide";
   import { onboardingPanel } from "../lib/panels";
   import { app, selectChannel } from "../lib/store";
+  import { gated } from "../lib/safety";
   import Icon from "./Icon.svelte";
 
   type Props = {
@@ -19,7 +20,7 @@
     covering?: boolean;
     onclose?: () => void;
     onretry?: () => void;
-    onsettings?: (section: "overview" | "profile") => void;
+    onsettings?: (section: "overview" | "profile" | "applications") => void;
   };
 
   let { guide, guildName, failure = null, preview = false, covering = false, onclose, onretry, onsettings }: Props = $props();
@@ -37,6 +38,7 @@
   const pages = $derived(guide.resources.filter((page) => channels.has(page.channel_id)));
   const keyChannels = $derived(guide.key_channel_ids.flatMap((id) => channels.get(id) ?? []));
   const page = $derived(pages.find((entry) => entry.channel_id === pageId) ?? null);
+  const closed = $derived(page !== null && (page.closed === true || gated(channels.get(page.channel_id), $app.safety)));
   const done = $derived(tasks.filter((task) => task.done).length);
   const signature = $derived(guide.author === undefined ? "L'équipe du serveur" : personName(guide.author));
   const portrait = $derived(avatarPicture(guide.author?.avatar_url, { motion: $motion }));
@@ -141,10 +143,10 @@
         </div>
       {/if}
       {#if page !== null}
-        {#if page.description}
+        {#if page.description && !closed}
           <p class="ui-hint">{page.description}</p>
         {/if}
-        {#if page.closed === true}
+        {#if closed}
           <p class="ui-alert warning" role="status">
             Ce salon est réservé aux adultes : ouvrez-le pour confirmer votre âge avant de lire son contenu.
           </p>
@@ -156,7 +158,7 @@
             {#await import("./GuidePage.svelte")}
               <p class="ui-hint" role="status">Chargement de la page…</p>
             {:then loaded}
-              <loaded.default channelId={page.channel_id} adult={channels.get(page.channel_id)?.nsfw === true} />
+              <loaded.default channelId={page.channel_id} />
             {:catch}
               <p class="ui-alert danger" role="alert">Cette page n'a pas pu être chargée : reconnectez-vous puis réessayez.</p>
             {/await}

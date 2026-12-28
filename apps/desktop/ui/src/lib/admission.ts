@@ -34,6 +34,7 @@ const REFUSALS: Readonly<Record<number, string>> = {
   40179: "Cette adresse est déjà prise.",
   40180: "Cette adresse est réservée : choisissez-en une autre.",
   40181: "Terminez d'abord toutes les étapes du guide.",
+  40182: "Votre serveur garde déjà 5 anciennes adresses : reprenez-en une, ou attendez qu'une place se libère.",
 };
 
 export function admissionRefusal(failure: unknown): string {
@@ -81,7 +82,7 @@ export function applicationForm(target: ApplicationTarget): Promise<Outcome<Appl
 
 export function sendApplication(target: ApplicationTarget, answers: GivenAnswer[]): Promise<Outcome<OwnApplication>> {
   return asked(() => request<OwnApplication>("POST", doorOf(target), { answers }), {
-    400: "Le formulaire de ce serveur a changé : fermez cette fenêtre, rouvrez-la, puis répondez de nouveau.",
+    400: "Le formulaire de ce serveur vient de changer. Ce que vous avez écrit est gardé : relisez les questions, puis envoyez de nouveau.",
     403: "Vous ne pouvez pas rejoindre ce serveur.",
     404: "Cette invitation est invalide ou a expiré.",
   });
@@ -125,6 +126,12 @@ export function memberApplications(
   const suffix = query.size === 0 ? "" : `?${query.toString()}`;
   return asked(() =>
     request<MemberApplicationPage>("GET", `/guilds/${idSegment(guildId)}/member-applications${suffix}`),
+  );
+}
+
+export function waitingApplications(guildId: Id): Promise<Outcome<{ pending: number }>> {
+  return asked(() =>
+    request<{ pending: number }>("GET", `/guilds/${idSegment(guildId)}/member-applications/pending`),
   );
 }
 
