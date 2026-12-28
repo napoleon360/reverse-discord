@@ -275,7 +275,18 @@ async fn onboarding_answers_belong_to_members_and_leave_with_them() {
         editor_id: Some(ALICE),
         updated_at: NOW,
     };
-    onboarding::save(pool, GUILD, &stored).await.expect("save");
+    assert!(onboarding::save(pool, GUILD, &stored, None)
+        .await
+        .expect("save"));
+    let late = StoredOnboarding {
+        updated_at: NOW + 1,
+        ..StoredOnboarding::default()
+    };
+    for stale in [None, Some(NOW - 1)] {
+        assert!(!onboarding::save(pool, GUILD, &late, stale)
+            .await
+            .expect("settings that moved are left alone"));
+    }
     assert_eq!(
         onboarding::get(pool, GUILD).await.expect("get"),
         Some(stored.clone())

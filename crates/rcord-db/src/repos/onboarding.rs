@@ -1,3 +1,4 @@
+use super::begin_immediate;
 use rcord_proto::ids::{ChannelId, GuildId, RoleId, UserId};
 use rcord_proto::onboarding::{GuildOnboarding, OnboardingPrompt};
 use rcord_proto::Permissions;
@@ -88,7 +89,18 @@ pub async fn save(
     pool: &SqlitePool,
     guild_id: GuildId,
     stored: &StoredOnboarding,
-) -> sqlx::Result<()> {
+    read: Option<i64>,
+) -> sqlx::Result<bool> {
+    let mut tx = begin_immediate(pool).await?;
+    let current =
+        sqlx::query_scalar::<_, i64>("SELECT updated_at FROM guild_onboarding WHERE guild_id = ?")
+            .bind(guild_id.as_u64() as i64)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if current != read {
+        tx.rollback().await?;
+        return Ok(false);
+    }
     sqlx::query(
         "INSERT INTO guild_onboarding (guild_id, enabled, prompts_json, default_channels_json, editor_id, updated_at)
          VALUES (?, ?, ?, ?, ?, ?)
@@ -105,9 +117,10 @@ pub async fn save(
     .bind(ids_json(&stored.default_channel_ids))
     .bind(stored.editor_id.map(|id| id.as_u64() as i64))
     .bind(stored.updated_at)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    tx.commit().await?;
+    Ok(true)
 }
 
 pub async fn answers(

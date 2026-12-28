@@ -1,4 +1,5 @@
 use super::audit::Audit;
+use super::guide::settings_changed;
 use super::guilds::{require_member, require_permission};
 use super::moderation::require_participation;
 use super::roles::{may_delegate_role, set_member_role};
@@ -11,6 +12,7 @@ use axum::routing::{get, put};
 use axum::{Json, Router};
 use rcord_db::repos::onboarding::{self as store, StoredAnswers, StoredOnboarding};
 use rcord_db::repos::{applications, guides, roles};
+use rcord_proto::guide::{next_version, read_before_a_change};
 use rcord_proto::hardening::{MANAGED_ROLE, MANAGED_ROLE_CODE};
 use rcord_proto::ids::{ChannelId, GuildId, RoleId, UserId};
 use rcord_proto::moderation::AuditActionType;
@@ -133,6 +135,23 @@ impl Rooms {
             .all(|id| self.listed.contains(id))
     }
 
+    fn conceals_some(&self, stored: &StoredOnboarding) -> bool {
+        stored
+            .prompts
+            .iter()
+            .flat_map(|prompt| prompt.options.iter())
+            .map(|option| &option.channel_ids)
+            .chain([&stored.default_channel_ids])
+            .any(|channel_ids| !self.concealed(channel_ids).is_empty())
+    }
+
+    fn kept(&self, channel_ids: &[ChannelId], asked: usize) -> Option<Vec<ChannelId>> {
+        if asked == 0 {
+            return Some(Vec::new());
+        }
+        Some(self.concealed(channel_ids)).filter(|concealed| concealed.len() == asked)
+    }
+
     fn whole(&self, option: &OnboardingOption) -> bool {
         !self.concealed(&option.channel_ids).is_empty()
             && option.role_ids.is_empty()
@@ -183,51 +202,48 @@ fn config_for(stored: &StoredOnboarding, guild_id: GuildId, rooms: &Rooms) -> Gu
 
 fn restored(
     body: UpdateOnboardingRequest,
-    previous: Option<&StoredOnboarding>,
+    previous: &StoredOnboarding,
     rooms: &Rooms,
-) -> UpdateOnboardingRequest {
-    let Some(previous) = previous else {
-        return body;
-    };
-    let known = |id: &str| {
-        previous
+) -> Option<UpdateOnboardingRequest> {
+    let restored_option = |mut option: OnboardingOption| {
+        if option.hidden_channels == 0 {
+            return Some(option);
+        }
+        let stored = previous
             .prompts
             .iter()
             .flat_map(|prompt| prompt.options.iter())
-            .find(|option| option.id == id)
+            .find(|stored| stored.id == option.id)?;
+        let kept = rooms.kept(&stored.channel_ids, option.hidden_channels)?;
+        if rooms.whole(stored) {
+            return Some(stored.clone());
+        }
+        option.channel_ids.extend(kept);
+        Some(option)
     };
-    UpdateOnboardingRequest {
-        enabled: body.enabled,
+    let defaults = rooms.kept(&previous.default_channel_ids, body.hidden_default_channels)?;
+    Some(UpdateOnboardingRequest {
         prompts: body
             .prompts
             .into_iter()
-            .map(|prompt| OnboardingPrompt {
-                options: prompt
-                    .options
-                    .into_iter()
-                    .map(|mut option| {
-                        let Some(stored) = known(&option.id).filter(|_| option.hidden_channels > 0)
-                        else {
-                            return option;
-                        };
-                        if rooms.whole(stored) {
-                            return stored.clone();
-                        }
-                        option
-                            .channel_ids
-                            .extend(rooms.concealed(&stored.channel_ids));
-                        option
-                    })
-                    .collect(),
-                ..prompt
+            .map(|prompt| {
+                Some(OnboardingPrompt {
+                    options: prompt
+                        .options
+                        .into_iter()
+                        .map(restored_option)
+                        .collect::<Option<_>>()?,
+                    ..prompt
+                })
             })
-            .collect(),
+            .collect::<Option<_>>()?,
         default_channel_ids: body
             .default_channel_ids
             .into_iter()
-            .chain(rooms.concealed(&previous.default_channel_ids))
+            .chain(defaults)
             .collect(),
-    }
+        ..body
+    })
 }
 
 async fn checked_config(
@@ -375,13 +391,18 @@ pub async fn update(
         return Err(AppError::Forbidden);
     }
     let previous = store::get(&state.db.pool, guild_id).await?;
+    let version = previous.as_ref().map(|found| found.updated_at);
+    let known = previous.clone().unwrap_or_default();
     let rooms = Rooms::seen_by(&state, guild_id, user.id).await?;
+    if read_before_a_change(body.updated_at, version, rooms.conceals_some(&known)) {
+        return Err(settings_changed());
+    }
     if !rooms.all_listed(&body) {
         return Err(AppError::BadRequest(
             "onboarding channels must be channels of this server that you can see".into(),
         ));
     }
-    let body = restored(body, previous.as_ref(), &rooms);
+    let body = restored(body, &known, &rooms).ok_or_else(settings_changed)?;
     let (prompts, defaults) = validated_onboarding(&body).map_err(AppError::BadRequest)?;
     checked_config(&state, guild_id, user.id, &prompts).await?;
     state.throttle(
@@ -394,9 +415,11 @@ pub async fn update(
         prompts,
         default_channel_ids: defaults,
         editor_id: Some(user.id),
-        updated_at: now(),
+        updated_at: next_version(now(), version),
     };
-    store::save(&state.db.pool, guild_id, &stored).await?;
+    if !store::save(&state.db.pool, guild_id, &stored, version).await? {
+        return Err(settings_changed());
+    }
     Audit::new(guild_id, user.id, AuditActionType::OnboardingUpdate)
         .changes(serde_json::json!({
             "enabled": { "old": previous.as_ref().map(|found| found.enabled), "new": stored.enabled },

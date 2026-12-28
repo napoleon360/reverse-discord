@@ -519,6 +519,19 @@ pub async fn waiting_of(
     Ok(row.map(|(id,)| Snowflake::from_u64(id as u64)))
 }
 
+pub async fn waited_on(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Vec<GuildId>> {
+    let rows = sqlx::query_as::<_, (i64,)>(
+        "SELECT guild_id FROM guild_applications WHERE user_id = ? AND status = 'pending'",
+    )
+    .bind(user_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id,)| GuildId::from_u64(id as u64))
+        .collect())
+}
+
 pub async fn note_contact(
     pool: &SqlitePool,
     guild_id: GuildId,

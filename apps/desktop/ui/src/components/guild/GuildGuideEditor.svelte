@@ -7,6 +7,7 @@
   import {
     DESCRIPTION_MAX,
     DOUBTS,
+    GUIDE_CHANGED,
     RESOURCES_MAX,
     TASKS_MAX,
     TASKS_MIN,
@@ -44,6 +45,7 @@
   let resources = $state<{ channel_id: Id; title: string; description: string; kept?: number }[]>([]);
   let doubted = $state<{ task: GuideTask; reason: GuideDoubtReason }[]>([]);
   let stored = $state<Id[]>([]);
+  let updatedAt = $state(0);
   let busy = $state(false);
   let preview = $state(false);
   let failure = $state<string | null>(null);
@@ -52,7 +54,7 @@
   const guild = $derived($app.guilds.find((entry) => entry.id === guildId) ?? null);
   const channels = $derived($app.channels.filter((channel) => channel.guild_id === guildId && channel.kind === "text"));
   const known = $derived(new Set([...channels.map((channel) => channel.id), ...stored]));
-  const draft = $derived<GuideDraft>({ enabled, welcome, author_id: authorId, tasks, resources });
+  const draft = $derived<GuideDraft>({ enabled, welcome, author_id: authorId, tasks, resources, updated_at: updatedAt });
   const issue = $derived(guideIssue(draft, known));
   const team = $derived(
     $app.members
@@ -87,6 +89,7 @@
   }
 
   function adopt(config: GuildGuide): void {
+    updatedAt = config.updated_at ?? 0;
     enabled = config.enabled;
     welcome = config.welcome;
     signed = config.author;
@@ -315,7 +318,12 @@
       <p class="ui-hint" role="status" data-testid="guide-issue">{issue}</p>
     {/if}
     {#if failure}
-      <p class="ui-alert danger" role="alert">{failure}</p>
+      <p class="ui-alert danger" role="alert" data-testid="guide-error">{failure}</p>
+      {#if failure === GUIDE_CHANGED}
+        <div class="ui-actions">
+          <button type="button" class="button-secondary" data-testid="guide-reread" onclick={() => void load()}>Relire le guide</button>
+        </div>
+      {/if}
     {:else if notice}
       <p class="ui-alert success" role="status" data-testid="guide-saved">{notice}</p>
     {/if}

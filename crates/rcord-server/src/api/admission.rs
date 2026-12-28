@@ -1,6 +1,7 @@
 use super::arrivals::{self, Watch};
 use super::audit::Audit;
 use super::guilds::{known_user, require_member, require_permission};
+use super::moderation::{check_restriction, restriction};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
@@ -87,11 +88,11 @@ fn refused(code: i32, reason: &str) -> AppError {
 async fn require_reviewer(state: &AppState, guild_id: GuildId, user_id: UserId) -> AppResult<()> {
     require_member(state, guild_id, user_id).await?;
     let granted = guilds::member_permissions(&state.db.pool, guild_id, user_id).await?;
-    if granted.grants(Permissions::KICK_MEMBERS) || granted.grants(Permissions::MANAGE_GUILD) {
-        Ok(())
-    } else {
-        Err(AppError::Forbidden)
+    if !granted.grants(Permissions::KICK_MEMBERS) && !granted.grants(Permissions::MANAGE_GUILD) {
+        return Err(AppError::Forbidden);
     }
+    let restriction = restriction(state, guild_id, user_id, granted).await?;
+    check_restriction(restriction, Permissions::KICK_MEMBERS)
 }
 
 async fn tell_reviewers_now(state: &AppState, guild_id: GuildId) -> AppResult<()> {
@@ -116,6 +117,12 @@ async fn tell_reviewers_now(state: &AppState, guild_id: GuildId) -> AppResult<()
 async fn tell_reviewers(state: &AppState, guild_id: GuildId) {
     if let Err(error) = tell_reviewers_now(state, guild_id).await {
         tracing::warn!(%error, %guild_id, "reviewers could not be told about applications");
+    }
+}
+
+pub(super) async fn applicant_gone(state: &AppState, guild_ids: &[GuildId]) {
+    for guild_id in guild_ids {
+        tell_reviewers(state, *guild_id).await;
     }
 }
 
@@ -551,6 +558,21 @@ pub async fn reject(
     Ok("ok")
 }
 
+async fn deliver(
+    state: &AppState,
+    guild_id: GuildId,
+    id: Snowflake,
+    author: UserId,
+    content: String,
+) -> AppResult<()> {
+    match admission::waiting(&state.db.pool, guild_id, id, now()).await? {
+        Some(applicant) => {
+            super::dms::deliver_to_applicant(state, author, applicant, content).await
+        }
+        None => Ok(()),
+    }
+}
+
 pub async fn contact(
     State(state): State<AppState>,
     user: AuthUser,
@@ -589,8 +611,7 @@ pub async fn contact(
     tell_reviewers(&state, guild_id).await;
     let author = user.id;
     tokio::spawn(async move {
-        let sent = super::dms::deliver_to_applicant(&state, author, applicant, headed).await;
-        if let Err(error) = sent {
+        if let Err(error) = deliver(&state, guild_id, id, author, headed).await {
             tracing::warn!(%error, %guild_id, "a message about an application was not delivered");
         }
     });

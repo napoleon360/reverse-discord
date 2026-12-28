@@ -73,6 +73,10 @@ pub struct UpdateOnboardingRequest {
     pub prompts: Vec<OnboardingPrompt>,
     #[serde(default)]
     pub default_channel_ids: Vec<ChannelId>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hidden_default_channels: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -293,6 +297,7 @@ mod tests {
             enabled: true,
             prompts,
             default_channel_ids: vec![Snowflake::from_u64(70)],
+            ..UpdateOnboardingRequest::default()
         }
     }
 

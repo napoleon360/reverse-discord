@@ -16,8 +16,8 @@
     usedIds,
     veiledOption,
   } from "../../lib/onboarding";
-  import type { OnboardingPrompt } from "../../lib/onboarding";
-  import { onboardingConfig, saveOnboarding } from "../../lib/onboardingApi";
+  import type { GuildOnboarding, OnboardingPrompt } from "../../lib/onboarding";
+  import { ONBOARDING_CHANGED, onboardingConfig, saveOnboarding } from "../../lib/onboardingApi";
   import { app } from "../../lib/store";
   import Icon from "../Icon.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
@@ -30,6 +30,7 @@
   let prompts = $state<OnboardingPrompt[]>([]);
   let defaults = $state<Id[]>([]);
   let hiddenDefaults = $state(0);
+  let updatedAt = $state(0);
   let loaded = $state(false);
   let busy = $state(false);
   let failure = $state<string | null>(null);
@@ -45,21 +46,31 @@
     $app.channels.filter((channel) => channel.guild_id === guildId && channel.kind !== "category"),
   );
 
-  onMount(() => {
-    void onboardingConfig(guildId).then((current) => {
+  function adopt(config: GuildOnboarding): void {
+    updatedAt = config.updated_at ?? 0;
+    enabled = config.enabled;
+    prompts = config.prompts.map((prompt) => ({
+      ...prompt,
+      options: prompt.options.map((option) => ({ ...option, description: option.description ?? "" })),
+    }));
+    defaults = [...config.default_channel_ids];
+    hiddenDefaults = config.hidden_default_channels ?? 0;
+  }
+
+  async function load(): Promise<void> {
+    failure = null;
+    notice = null;
+    const current = await onboardingConfig(guildId);
+    if (current.ok) {
+      adopt(current.value);
       loaded = true;
-      if (current.ok) {
-        enabled = current.value.enabled;
-        prompts = current.value.prompts.map((prompt) => ({
-          ...prompt,
-          options: prompt.options.map((option) => ({ ...option, description: option.description ?? "" })),
-        }));
-        defaults = [...current.value.default_channel_ids];
-        hiddenDefaults = current.value.hidden_default_channels ?? 0;
-      } else {
-        failure = current.error;
-      }
-    });
+    } else {
+      failure = current.error;
+    }
+  }
+
+  onMount(() => {
+    void load();
   });
 
   function addPrompt(): void {
@@ -106,7 +117,7 @@
 
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    if (busy || issue !== null) {
+    if (busy || !loaded || issue !== null) {
       return;
     }
     busy = true;
@@ -116,10 +127,17 @@
       title: prompt.title.trim(),
       options: prompt.options.map((option) => ({ ...option, label: option.label.trim(), description: (option.description ?? "").trim() })),
     }));
-    const saved = await saveOnboarding(guildId, enabled, cleaned, defaults);
+    const saved = await saveOnboarding(guildId, {
+      enabled,
+      prompts: cleaned,
+      default_channel_ids: defaults,
+      hidden_default_channels: hiddenDefaults,
+      updated_at: updatedAt,
+    });
     busy = false;
     if (saved.ok) {
       failure = null;
+      adopt(saved.value);
       notice = saved.value.enabled
         ? "Accueil enregistré : il s'ouvrira pour les nouveaux membres juste après le règlement."
         : "Accueil enregistré, désactivé pour l'instant.";
@@ -147,7 +165,7 @@
   <fieldset class="ui-section">
     <legend>Questions ({prompts.length}/{PROMPTS_MAX})</legend>
     {#if !loaded}
-      <p class="ui-hint">Chargement…</p>
+      <p class="ui-hint" role="status">{failure === null ? "Chargement…" : "Les questions n'ont pas pu être lues."}</p>
     {:else}
       {#each prompts as prompt, index (prompt.id)}
         <div class="prompt" data-testid="welcome-question">
@@ -257,6 +275,15 @@
                   {/each}
                   {#if (option.hidden_channels ?? 0) > 0}
                     <span class="ui-hint">et {option.hidden_channels} que vous ne voyez pas, gardé{(option.hidden_channels ?? 0) > 1 ? "s" : ""}.</span>
+                    <button
+                      type="button"
+                      class="chip"
+                      aria-label={`Retirer de la réponse ${optionIndex + 1} ce que vous ne voyez pas`}
+                      data-testid="welcome-answer-forget"
+                      onclick={() => (option.hidden_channels = 0)}
+                    >
+                      <Icon name="close" size={11} />Retirer
+                    </button>
                   {/if}
                 </div>
               </div>
@@ -304,6 +331,15 @@
       {/each}
       {#if hiddenDefaults > 0}
         <span class="ui-hint" data-testid="welcome-default-kept">et {hiddenDefaults} que vous ne voyez pas, gardé{hiddenDefaults > 1 ? "s" : ""}.</span>
+        <button
+          type="button"
+          class="chip"
+          aria-label="Retirer des salons recommandés ce que vous ne voyez pas"
+          data-testid="welcome-default-forget"
+          onclick={() => (hiddenDefaults = 0)}
+        >
+          <Icon name="close" size={11} />Retirer
+        </button>
       {/if}
     </div>
   </fieldset>
@@ -313,9 +349,16 @@
   {/if}
   {#if failure}
     <p class="ui-alert danger" role="alert" data-testid="welcome-admin-error">{failure}</p>
+    {#if !loaded || failure === ONBOARDING_CHANGED}
+      <div class="ui-actions">
+        <button type="button" class="button-secondary" data-testid="welcome-reread" onclick={() => void load()}>
+          {loaded ? "Relire l'accueil" : "Réessayer"}
+        </button>
+      </div>
+    {/if}
   {/if}
   <div class="ui-actions">
-    <button type="submit" class="button-primary" disabled={busy || issue !== null} data-testid="welcome-save">
+    <button type="submit" class="button-primary" disabled={busy || !loaded || issue !== null} data-testid="welcome-save">
       Enregistrer l'accueil
     </button>
     {#if notice}

@@ -40,6 +40,7 @@ const OWN: OwnApplication = {
 
 let admission: typeof import("../src/lib/admission.ts");
 let guide: typeof import("../src/lib/guide.ts");
+let onboardingApi: typeof import("../src/lib/onboardingApi.ts");
 let api: typeof import("../src/lib/api.ts");
 let discover: typeof import("../src/lib/discover.ts");
 let store: typeof import("../src/lib/store.ts");
@@ -58,6 +59,7 @@ before(async () => {
   });
   admission = await sharedModule("lib/admission");
   guide = await sharedModule("lib/guide");
+  onboardingApi = await sharedModule("lib/onboardingApi");
   api = await sharedModule("lib/api");
   discover = await sharedModule("lib/discover");
   store = await sharedModule("lib/store");
@@ -187,6 +189,7 @@ const DRAFT: GuideDraft = {
     { id: "t3", title: "Règles", kind: "accept_rules", channel_id: "10" },
   ],
   resources: [{ channel_id: "10", title: " FAQ ", description: " Tout " }],
+  updated_at: 40,
 };
 
 test("a guide says what it lacks before it is sent, and drops what does not belong to a task", () => {
@@ -215,9 +218,28 @@ test("a step or a page kept from a manager goes back as it came and never shows 
   const cleaned = guide.cleanedDraft(draft);
   assert.deepEqual(cleaned.tasks[2], { id: "t9", title: "", kind: "read_channel", hidden: true });
   assert.deepEqual(cleaned.resources[2], { channel_id: "0", title: "", description: "", kept: 2 });
+  assert.equal(cleaned.updated_at, 40);
   const preview = guide.previewOf("5", draft, undefined);
   assert.equal(preview.tasks.length, 2);
   assert.equal(preview.resources.length, 1);
+});
+
+test("a guide or a welcome changed by someone else is told as such, and never as a broken channel", async () => {
+  reply = { status: 403, body: { code: 40183, message: "raw server text" } };
+  const saved = await guide.saveGuide("5", DRAFT);
+  assert.equal(saved.ok ? "" : saved.error, guide.GUIDE_CHANGED);
+  assert.match(guide.GUIDE_CHANGED, /relisez-le/u);
+  const welcome = await onboardingApi.saveOnboarding("5", {
+    enabled: false,
+    prompts: [],
+    default_channel_ids: ["10"],
+    hidden_default_channels: 0,
+    updated_at: 40,
+  });
+  assert.equal(welcome.ok ? "" : welcome.error, onboardingApi.ONBOARDING_CHANGED);
+  reply = { status: 400, body: { code: 40000, message: "raw server text" } };
+  const refused = await guide.saveGuide("5", DRAFT);
+  assert.match(refused.ok ? "" : refused.error, /chaque salon existe encore/u);
 });
 
 test("a new message joins a page without losing what was already opened above", () => {

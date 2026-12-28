@@ -28,6 +28,7 @@ Sources :
 | Durée de garde des réponses (non vérifié) | 30 jours après la décision, et 30 jours sans réponse. Dit au candidat avant l'envoi | adapté à rcord : vie privée |
 | Qui a refusé (non vérifié) | Jamais dit au candidat ; le motif l'est | adapté à rcord |
 | Robots ajoutés par un lien d'installation | Dispensés de candidature | identique |
+| Un modérateur exclu temporairement ne modère plus | Il ne lit ni ne décide plus aucune candidature tant que son exclusion dure | identique |
 
 ## Adresse personnalisée
 
@@ -57,6 +58,7 @@ Sources :
 | Aperçu pour l'équipe | Dans les paramètres, sans aucune progression réelle | identique |
 | Un salon caché au membre | L'étape et la page disparaissent, sans trou ni identifiant | adapté à rcord : règle de lecture commune à tout rcord |
 | Une étape impossible (non vérifié) | Retirée pour qui ne peut pas la faire, et signalée à l'équipe dans les paramètres | adapté à rcord : le guide peut toujours être terminé |
+| Deux personnes règlent le guide ou l'accueil en même temps (non vérifié) | Le second enregistrement est refusé et propose de relire | adapté à rcord : rien n'est effacé sans le dire |
 
 ## Limites, états et liens avec le reste
 

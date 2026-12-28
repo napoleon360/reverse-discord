@@ -13,6 +13,10 @@ pub const GUIDE_KEY_CHANNELS_MAX: usize = 8;
 pub const GUIDE_UNFINISHED_CODE: i32 = 40181;
 pub const GUIDE_UNFINISHED: &str = "finish every task before hiding the guide";
 
+pub const SETTINGS_CHANGED_CODE: i32 = 40183;
+pub const SETTINGS_CHANGED: &str =
+    "these settings changed since you read them: read them again before saving";
+
 pub const GUILD_GUIDE_UPDATE: &str = "GUILD_GUIDE_UPDATE";
 pub const MEMBER_GUIDE_UPDATE: &str = "MEMBER_GUIDE_UPDATE";
 
@@ -103,6 +107,8 @@ pub struct UpdateGuideRequest {
     pub tasks: Vec<GuideTask>,
     #[serde(default)]
     pub resources: Vec<GuideResource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,6 +168,17 @@ pub struct ExportedGuideTask {
     pub guild_id: GuildId,
     pub task_id: String,
     pub done_at: i64,
+}
+
+pub fn read_before_a_change(read: Option<i64>, stored: Option<i64>, veiled: bool) -> bool {
+    match read {
+        Some(read) => read != stored.unwrap_or(0),
+        None => veiled,
+    }
+}
+
+pub fn next_version(now: i64, stored: Option<i64>) -> i64 {
+    stored.map_or(now, |before| now.max(before.saturating_add(1)))
 }
 
 impl GuideTask {
@@ -275,6 +292,7 @@ pub fn validated_guide(request: &UpdateGuideRequest) -> Result<UpdateGuideReques
         author_id: request.author_id,
         tasks,
         resources,
+        updated_at: request.updated_at,
     })
 }
 
@@ -308,7 +326,21 @@ mod tests {
                 title: " FAQ ".into(),
                 ..GuideResource::default()
             }],
+            updated_at: None,
         }
+    }
+
+    #[test]
+    fn a_save_is_refused_when_the_settings_moved_or_hide_something_unsaid() {
+        assert!(!read_before_a_change(Some(7), Some(7), true));
+        assert!(read_before_a_change(Some(6), Some(7), false));
+        assert!(!read_before_a_change(Some(0), None, false));
+        assert!(read_before_a_change(Some(0), Some(7), false));
+        assert!(!read_before_a_change(None, Some(7), false));
+        assert!(read_before_a_change(None, Some(7), true));
+        assert_eq!(next_version(9, None), 9);
+        assert_eq!(next_version(9, Some(4)), 9);
+        assert_eq!(next_version(9, Some(9)), 10);
     }
 
     #[test]

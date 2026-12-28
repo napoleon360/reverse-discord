@@ -26,6 +26,11 @@ export type GuildOnboarding = {
   updated_at?: number;
 };
 
+export type OnboardingDraft = Omit<GuildOnboarding, "guild_id"> & {
+  hidden_default_channels: number;
+  updated_at: number;
+};
+
 export type MemberOnboarding = {
   guild_id: Id;
   onboarding: GuildOnboarding;

@@ -31,6 +31,7 @@ export type GuildGuide = {
   tasks: GuideTask[];
   resources: GuideResource[];
   doubts?: GuideDoubt[];
+  updated_at?: number;
 };
 
 export const DOUBTS: Readonly<Record<GuideDoubtReason, string>> = {
@@ -60,6 +61,7 @@ export type GuideDraft = {
   author_id: Id | null;
   tasks: GuideTask[];
   resources: GuideResource[];
+  updated_at: number;
 };
 
 export const TASK_KINDS: readonly { kind: GuideTaskKind; label: string; title: string }[] = [
@@ -69,6 +71,9 @@ export const TASK_KINDS: readonly { kind: GuideTaskKind; label: string; title: s
   { kind: "choose_role", label: "Choisir un rôle", title: "Choisissez vos centres d'intérêt" },
   { kind: "complete_profile", label: "Compléter son profil", title: "Complétez votre profil" },
 ];
+
+export const GUIDE_CHANGED =
+  "Quelqu'un d'autre a modifié le guide depuis que vous l'avez ouvert. Rien n'a été enregistré : relisez-le, puis refaites votre modification.";
 
 export const guideOpen = writable(false);
 
@@ -194,6 +199,7 @@ export function guideConfig(guildId: Id): Promise<Outcome<GuildGuide>> {
 
 export function saveGuide(guildId: Id, draft: GuideDraft): Promise<Outcome<GuildGuide>> {
   return asked(() => request<GuildGuide>("PUT", `/guilds/${idSegment(guildId)}/guide/config`, cleanedDraft(draft)), {
-    400: "Le serveur a refusé ce guide : vérifiez que chaque salon existe encore, et que la personne qui signe fait toujours partie de l'équipe. Si quelqu'un d'autre vient de le modifier, rouvrez cette page.",
+    40183: GUIDE_CHANGED,
+    400: "Le serveur a refusé ce guide : vérifiez que chaque salon existe encore, et que la personne qui signe fait toujours partie de l'équipe.",
   });
 }

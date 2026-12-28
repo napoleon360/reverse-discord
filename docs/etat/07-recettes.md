@@ -1224,6 +1224,8 @@ Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_
 - `invites::resolve` est la seule lecture d’un code ou d’une adresse. Un nouvel endroit qui lit une invitation l’appelle ; il ne cherche pas dans `invites` lui-même.
 - Une nouvelle route de premier niveau du serveur ou du site s’ajoute à `RESERVED_SLUGS` (`rcord-proto/src/vanity.rs`), triée.
 - Un réglage qui nomme des salons (guide, accueil) ne montre jamais à un gestionnaire un salon hors de sa liste : la lecture le voile et l’enregistrement le remet (`unveiled` dans `rcord-proto/src/guide.rs`, `Rooms` dans `api/onboarding.rs`).
+- Un tel réglage porte une version, `updated_at`, qui augmente à chaque enregistrement. L’écran renvoie celle qu’il a lue ; `read_before_a_change` la compare, et l’écriture la compare de nouveau dans sa transaction. Sans elle, un gestionnaire remettait à la mauvaise place, ou effaçait, ce qu’il ne voit pas.
+- Lire ou décider une candidature passe par `require_reviewer`, qui suit aussi l’exclusion temporaire, le règlement et l’attente anti-raid.
 - Une vue posée sur la conversation passe par `lib/cover.ts` : `covered` arrête l’accusé de lecture du salon dessous.
 - Une étape du guide se vérifie dans `guides::fact`. La route qui peut l’accomplir appelle `guide::progressed` après son écriture.
 - Le guide lit `listed` pour un nom et `read` pour un contenu (règle de J63b). Un salon hors de vue retire l’étape, sans la dire.

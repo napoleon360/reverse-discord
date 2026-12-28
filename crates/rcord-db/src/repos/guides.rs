@@ -34,16 +34,27 @@ pub async fn get(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Option<St
     ))
 }
 
-pub async fn save(pool: &SqlitePool, guild_id: GuildId, guide: &StoredGuide) -> sqlx::Result<()> {
+pub async fn save(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    guide: &StoredGuide,
+    read: Option<i64>,
+) -> sqlx::Result<bool> {
     let guild = guild_id.as_u64() as i64;
     let mut tx = begin_immediate(pool).await?;
-    let before =
-        sqlx::query_as::<_, (String,)>("SELECT tasks_json FROM guild_guides WHERE guild_id = ?")
-            .bind(guild)
-            .fetch_optional(&mut *tx)
-            .await?
-            .map(|(tasks,)| serde_json::from_str::<Vec<GuideTask>>(&tasks).unwrap_or_default())
-            .unwrap_or_default();
+    let current = sqlx::query_as::<_, (String, i64)>(
+        "SELECT tasks_json, updated_at FROM guild_guides WHERE guild_id = ?",
+    )
+    .bind(guild)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if current.as_ref().map(|(_, updated_at)| *updated_at) != read {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    let before = current
+        .map(|(tasks, _)| serde_json::from_str::<Vec<GuideTask>>(&tasks).unwrap_or_default())
+        .unwrap_or_default();
     let kept: Vec<&str> = guide
         .tasks
         .iter()
@@ -82,7 +93,8 @@ pub async fn save(pool: &SqlitePool, guild_id: GuildId, guide: &StoredGuide) -> 
     .bind(serde_json::json!(kept).to_string())
     .execute(&mut *tx)
     .await?;
-    tx.commit().await
+    tx.commit().await?;
+    Ok(true)
 }
 
 pub async fn done(

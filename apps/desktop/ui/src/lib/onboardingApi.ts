@@ -1,8 +1,11 @@
 import { ApiError, idSegment, request } from "./api";
 import type { Id } from "./api";
-import type { GuildOnboarding, MemberOnboarding, OnboardingPrompt } from "./onboarding";
+import type { GuildOnboarding, MemberOnboarding, OnboardingDraft } from "./onboarding";
 
 export type Outcome<T> = { ok: true; value: T } | { ok: false; error: string };
+
+export const ONBOARDING_CHANGED =
+  "Quelqu'un d'autre a modifié l'accueil depuis que vous l'avez ouvert. Rien n'a été enregistré : relisez-le, puis refaites votre modification.";
 
 const REFUSALS: Readonly<Record<number, string>> = {
   40035: "Vous êtes exclu temporairement : vos choix seront possibles à la fin de l'exclusion.",
@@ -10,6 +13,7 @@ const REFUSALS: Readonly<Record<number, string>> = {
   40097: "Un rôle géré par un robot ne peut pas être proposé à l'accueil.",
   40102: "Protection anti-raid : les nouveaux arrivants patientent quelques minutes avant de choisir.",
   40103: "Un rôle d'accueil ne peut donner que l'accès à des salons, sans permission de modération ni d'administration.",
+  40183: ONBOARDING_CHANGED,
 };
 
 function failed<T>(error: unknown): Outcome<T> {
@@ -45,19 +49,8 @@ export function onboardingConfig(guildId: Id): Promise<Outcome<GuildOnboarding>>
   return attempt(() => request<GuildOnboarding>("GET", `/guilds/${idSegment(guildId)}/onboarding/config`));
 }
 
-export function saveOnboarding(
-  guildId: Id,
-  enabled: boolean,
-  prompts: OnboardingPrompt[],
-  defaults: Id[],
-): Promise<Outcome<GuildOnboarding>> {
-  return attempt(() =>
-    request<GuildOnboarding>("PUT", `/guilds/${idSegment(guildId)}/onboarding`, {
-      enabled,
-      prompts,
-      default_channel_ids: defaults,
-    }),
-  );
+export function saveOnboarding(guildId: Id, draft: OnboardingDraft): Promise<Outcome<GuildOnboarding>> {
+  return attempt(() => request<GuildOnboarding>("PUT", `/guilds/${idSegment(guildId)}/onboarding`, draft));
 }
 
 export function answerOnboarding(guildId: Id, optionIds: string[]): Promise<Outcome<MemberOnboarding>> {

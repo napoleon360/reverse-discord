@@ -29,6 +29,8 @@ const SETTLED: i64 = 40177;
 const TAKEN: i64 = 40179;
 const RESERVED: i64 = 40180;
 const UNFINISHED: i64 = 40181;
+const CHANGED: i64 = 40183;
+const TIMED_OUT: i64 = 40035;
 const PAUSED: i64 = 40101;
 const CONFIDENCE: &str = "confidence reservee a votre equipe";
 const REASON: &str = "motif reserve au candidat";
@@ -1020,15 +1022,17 @@ async fn answers_belong_to_their_author_and_leave_with_the_account() {
         )
         .await;
     assert!(!template.1.to_string().contains(CONFIDENCE));
-    rcord_db::repos::instance::delete_account(
-        &server.state.db.pool,
-        bob.id,
-        "deleted-bob",
-        "Compte supprimé",
-        50,
-    )
-    .await
-    .expect("deletion");
+    let (mut team, _) = server.connect(&owner).await;
+    server
+        .ok(
+            Method::DELETE,
+            "/users/@me",
+            &bob,
+            Some(json!({ "password": PASSWORD })),
+        )
+        .await;
+    let told = dispatched(&mut team, "GUILD_APPLICATIONS_UPDATE").await;
+    assert_eq!(told["pending"], 0, "{told}");
     let page = server.listed(&owner, room.guild, "pending").await;
     assert!(page.is_empty());
     let left = admission::own(&server.state.db.pool, bob.id, None, 0)
@@ -1421,9 +1425,9 @@ async fn a_manager_never_reads_a_room_kept_from_them_and_never_erases_it() {
     assert_eq!(after["tasks"], whole["tasks"]);
     assert_eq!(after["resources"], whole["resources"]);
     assert_eq!(done(&server.guide(&bob, guild).await), ["adulte"]);
-    let mut named = seen.clone();
+    let mut named = server.get(&config, &youth).await;
+    let mut invented = named.clone();
     named["tasks"][0]["channel_id"] = json!(adult);
-    let mut invented = seen;
     invented["resources"][0]["kept"] = json!(6);
     for wrong in [named, invented] {
         let (status, answer) = server.call(Method::PUT, &config, &youth, Some(wrong)).await;
@@ -1460,6 +1464,174 @@ async fn a_manager_never_reads_a_room_kept_from_them_and_never_erases_it() {
     let after = server.get(&format!("{path}/config"), &owner).await;
     assert_eq!(after["prompts"], whole["prompts"]);
     assert_eq!(after["default_channel_ids"], whole["default_channel_ids"]);
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn two_managers_never_swap_nor_lose_what_one_of_them_cannot_see() {
+    let server = spawn_server("croises").await;
+    let owner = server.register("owner_j64a_croises").await;
+    let youth = server.register_as("youth_j64a_croises", true).await;
+    let room = server.room(&owner, &[&youth]).await;
+    let guild = room.guild;
+    server.manager(&owner, guild, &youth).await;
+    let news = server.channel(&owner, guild, "nouvelles").await;
+    let adult = server.channel(&owner, guild, "salon-adulte").await;
+    let other = server.channel(&owner, guild, "autre-adulte").await;
+    for hidden in [adult, other] {
+        server
+            .ok(
+                Method::PATCH,
+                &format!("/channels/{hidden}"),
+                &owner,
+                Some(json!({ "nsfw": true })),
+            )
+            .await;
+    }
+    let config = format!("/guilds/{guild}/guide/config");
+    let page = |id: Snowflake, title: &str| json!({ "channel_id": id, "title": title });
+    let guide =
+        |pages: Value| json!({ "enabled": false, "welcome": "Bienvenue !", "resources": pages });
+    server
+        .ok(
+            Method::PUT,
+            &config,
+            &owner,
+            Some(guide(json!([
+                page(adult, "Un"),
+                page(room.general, "Deux")
+            ]))),
+        )
+        .await;
+    let late = server.get(&config, &youth).await;
+    let moved = guide(json!([
+        page(news, "Zéro"),
+        page(adult, "Un"),
+        page(other, "Trois")
+    ]));
+    server.ok(Method::PUT, &config, &owner, Some(moved)).await;
+    let whole = server.get(&config, &owner).await;
+    server
+        .refused(Method::PUT, &config, &youth, Some(late), CHANGED)
+        .await;
+    let unsaid = guide(json!([page(news, "Zéro")]));
+    server
+        .refused(Method::PUT, &config, &youth, Some(unsaid), CHANGED)
+        .await;
+    assert_eq!(server.get(&config, &owner).await, whole);
+    let read = server.get(&config, &youth).await;
+    let mut first = read.clone();
+    first["welcome"] = json!("Premier");
+    let mut second = read;
+    second["welcome"] = json!("Second");
+    let (left, right) = tokio::join!(
+        server.call(Method::PUT, &config, &youth, Some(first)),
+        server.call(Method::PUT, &config, &youth, Some(second)),
+    );
+    let mut statuses = [left.0, right.0];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::FORBIDDEN]);
+    assert_eq!(
+        server.get(&config, &owner).await["resources"],
+        whole["resources"]
+    );
+
+    let path = format!("/guilds/{guild}/onboarding");
+    let settings = format!("{path}/config");
+    let welcome = json!({
+        "enabled": true,
+        "prompts": [{
+            "id": "envies",
+            "title": "Vos envies",
+            "options": [{ "id": "parler", "label": "Parler", "channel_ids": [room.general, adult] }]
+        }],
+        "default_channel_ids": [news, adult]
+    });
+    server
+        .ok(Method::PUT, &path, &owner, Some(welcome.clone()))
+        .await;
+    let late = server.get(&settings, &youth).await;
+    server.ok(Method::PUT, &path, &owner, Some(welcome)).await;
+    let whole = server.get(&settings, &owner).await;
+    let mut unsaid = late.clone();
+    let fields = unsaid.as_object_mut().expect("settings");
+    fields.remove("updated_at");
+    fields.remove("hidden_default_channels");
+    fields["prompts"][0]["options"][0]
+        .as_object_mut()
+        .expect("answer")
+        .remove("hidden_channels");
+    let mut miscounted = server.get(&settings, &youth).await;
+    miscounted["hidden_default_channels"] = json!(2);
+    for wrong in [late, unsaid, miscounted] {
+        server
+            .refused(Method::PUT, &path, &youth, Some(wrong), CHANGED)
+            .await;
+    }
+    assert_eq!(server.get(&settings, &owner).await, whole);
+    let mut removed = server.get(&settings, &youth).await;
+    removed["hidden_default_channels"] = json!(0);
+    server.ok(Method::PUT, &path, &youth, Some(removed)).await;
+    let after = server.get(&settings, &owner).await;
+    assert_eq!(after["default_channel_ids"], json!([news]));
+    assert_eq!(after["prompts"], whole["prompts"]);
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_reviewer_in_time_out_neither_reads_answers_nor_lets_anyone_in() {
+    let server = spawn_server("exclu").await;
+    let owner = server.register("owner_j64a_exclu").await;
+    let carol = server.register("carol_j64a_exclu").await;
+    let bob = server.register("bob_j64a_exclu").await;
+    let room = server.room(&owner, &[&carol]).await;
+    let guild = room.guild;
+    server.reviewer(&owner, guild, &carol).await;
+    server.review(&owner, guild, json!([])).await;
+    let code = server.invite(&owner, guild, json!({})).await;
+    let application = server.apply(&bob, &code).await;
+    assert_eq!(server.listed(&carol, guild, "pending").await.len(), 1);
+    let timeout = format!("/guilds/{guild}/members/{}/timeout", carol.id);
+    server
+        .ok(
+            Method::PATCH,
+            &timeout,
+            &owner,
+            Some(json!({ "duration_secs": 600 })),
+        )
+        .await;
+    let team = format!("/guilds/{guild}/member-applications");
+    let one = format!("{team}/{application}");
+    for (method, path, body) in [
+        (Method::GET, team.clone(), None),
+        (Method::GET, format!("{team}/pending"), None),
+        (Method::POST, format!("{one}/approve"), None),
+        (
+            Method::POST,
+            format!("{one}/reject"),
+            Some(json!({ "reason": "" })),
+        ),
+        (
+            Method::POST,
+            format!("{one}/contact"),
+            Some(json!({ "content": "Bonjour" })),
+        ),
+    ] {
+        server.refused(method, &path, &carol, body, TIMED_OUT).await;
+    }
+    assert!(!server.is_member(guild, &bob).await);
+    server
+        .ok(
+            Method::PATCH,
+            &timeout,
+            &owner,
+            Some(json!({ "duration_secs": null })),
+        )
+        .await;
+    server
+        .ok(Method::POST, &format!("{one}/approve"), &carol, None)
+        .await;
+    assert!(server.is_member(guild, &bob).await);
     server.cleanup().await;
 }
 

@@ -15,7 +15,7 @@ use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use rcord_db::repos::instance::{self, AccountDeletion};
-use rcord_db::repos::{applications, security, sessions, users};
+use rcord_db::repos::{admission, applications, security, sessions, users};
 use rcord_proto::admin::{
     Account, ChangePasswordRequest, DeleteAccountRequest, InstanceInfo, RevokedSessions,
     DELETED_USER_NAME,
@@ -139,6 +139,7 @@ pub async fn delete_account(
     )?;
     confirm_fresh(&state, &user, &body.password).await?;
     let owned = applications::list_for_owner(&state.db.pool, user.id).await?;
+    let waited = admission::waited_on(&state.db.pool, user.id).await?;
     let tombstone = format!("deleted:{}", user.id);
     let outcome = Change::of(&state, Mark::Person(user.id))
         .write(instance::delete_account(
@@ -187,6 +188,7 @@ pub async fn delete_account(
     local_fs::remove_all(&state.config.attachment_dir, &deleted.stored).await;
     profile_media::discard_all(&state, &deleted.media_paths).await;
     super::marketplace::discard(&state, &deleted.marketplace_files).await;
+    super::admission::applicant_gone(&state, &waited).await;
     super::family::farewell(&state, &deleted.family).await?;
     Ok("ok")
 }

@@ -62,7 +62,7 @@ export async function asked<T>(
     return { ok: true, value: await task() };
   } catch (failure) {
     const code = failure instanceof ApiError ? REFUSALS[failure.code ?? 0] : undefined;
-    const status = failure instanceof ApiError ? overrides[failure.status] : undefined;
+    const status = failure instanceof ApiError ? (overrides[failure.code ?? 0] ?? overrides[failure.status]) : undefined;
     return { ok: false, error: code ?? status ?? admissionRefusal(failure) };
   }
 }

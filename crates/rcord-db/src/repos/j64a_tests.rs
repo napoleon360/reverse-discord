@@ -738,7 +738,9 @@ async fn a_replaced_step_never_inherits_what_was_done_for_the_former_one() {
         task("t2", "Dire", GuideTaskKind::PostMessage, Some(20)),
         task("t3", "Profil", GuideTaskKind::CompleteProfile, None),
     ]);
-    guides::save(pool, GUILD, &first).await.expect("guide");
+    assert!(guides::save(pool, GUILD, &first, None)
+        .await
+        .expect("guide"));
     let ids = ["t1", "t2", "t3"].map(String::from);
     assert!(guides::record(pool, GUILD, BOB, &ids, 5)
         .await
@@ -748,7 +750,16 @@ async fn a_replaced_step_never_inherits_what_was_done_for_the_former_one() {
         task("t2", "Dire", GuideTaskKind::PostMessage, Some(21)),
         task("t3", "Rôle", GuideTaskKind::ChooseRole, None),
     ]);
-    guides::save(pool, GUILD, &second).await.expect("guide");
+    assert!(guides::save(pool, GUILD, &second, Some(0))
+        .await
+        .expect("guide"));
     let left = guides::done(pool, GUILD, BOB).await.expect("progress");
     assert_eq!(left.into_iter().collect::<Vec<_>>(), ["t1"]);
+    for stale in [None, Some(1)] {
+        assert!(!guides::save(pool, GUILD, &first, stale)
+            .await
+            .expect("a guide that moved is left alone"));
+    }
+    let kept = guides::get(pool, GUILD).await.expect("guide");
+    assert_eq!(kept, Some(second));
 }

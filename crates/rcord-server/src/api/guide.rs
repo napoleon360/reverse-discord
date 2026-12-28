@@ -11,10 +11,11 @@ use rcord_db::repos::guides::{self, StoredGuide};
 use rcord_db::repos::{admission, applications, channels, guilds, onboarding, roles};
 use rcord_proto::admission::PublicPerson;
 use rcord_proto::guide::{
-    unveiled, validated_guide, GuideDoubt, GuideDoubtReason, GuideEvent, GuideResource, GuideTask,
-    GuideTaskKind, GuildGuide, HideGuideRequest, MemberGuide, MemberGuideResource, MemberGuideTask,
-    UpdateGuideRequest, GUIDE_KEY_CHANNELS_MAX, GUIDE_UNFINISHED, GUIDE_UNFINISHED_CODE,
-    GUILD_GUIDE_UPDATE, MEMBER_GUIDE_UPDATE,
+    next_version, read_before_a_change, unveiled, validated_guide, GuideDoubt, GuideDoubtReason,
+    GuideEvent, GuideResource, GuideTask, GuideTaskKind, GuildGuide, HideGuideRequest, MemberGuide,
+    MemberGuideResource, MemberGuideTask, UpdateGuideRequest, GUIDE_KEY_CHANNELS_MAX,
+    GUIDE_UNFINISHED, GUIDE_UNFINISHED_CODE, GUILD_GUIDE_UPDATE, MEMBER_GUIDE_UPDATE,
+    SETTINGS_CHANGED, SETTINGS_CHANGED_CODE,
 };
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::moderation::AuditActionType;
@@ -27,7 +28,7 @@ const MINUTE: Duration = Duration::from_secs(60);
 const CHANGE_LIMIT: u32 = 20;
 const READ_LIMIT: u32 = 120;
 const FOREIGN_CHANNEL: &str = "a guide only names channels of this server that you can see";
-const GUIDE_CHANGED: &str = "the guide changed since you opened it: read it again";
+const UNKNOWN_ENTRY: &str = "a kept task or page is not in the guide you read";
 const WRONG_KIND: &str = "a page or a reading task needs a text channel";
 const FOREIGN_AUTHOR: &str = "the welcome message is signed by a member of the team";
 
@@ -159,15 +160,17 @@ pub async fn config(
     config_view(&state, guild_id, user.id).await
 }
 
+pub(super) fn settings_changed() -> AppError {
+    AppError::Refused(ProtoError::new(SETTINGS_CHANGED_CODE, SETTINGS_CHANGED))
+}
+
 async fn checked_channels(
     state: &AppState,
-    guild_id: GuildId,
-    editor: UserId,
+    sight: &Sight,
     sent: &UpdateGuideRequest,
     request: &UpdateGuideRequest,
 ) -> AppResult<()> {
     let pool = &state.db.pool;
-    let sight = sight_of(state, guild_id, editor).await?;
     let tasks = sent
         .tasks
         .iter()
@@ -212,11 +215,16 @@ pub async fn update(
     state.throttle(&format!("guide:{}", user.id), CHANGE_LIMIT, MINUTE)?;
     let pool = &state.db.pool;
     let previous = guides::get(pool, guild_id).await?;
+    let version = previous.as_ref().map(|found| found.updated_at);
     let known = previous.clone().unwrap_or_default();
+    let sight = sight_of(&state, guild_id, user.id).await?;
+    if read_before_a_change(body.updated_at, version, sight.conceals_some(&known)) {
+        return Err(settings_changed());
+    }
     let restored = unveiled(&body, &known.tasks, &known.resources)
-        .ok_or_else(|| AppError::BadRequest(GUIDE_CHANGED.into()))?;
+        .ok_or_else(|| AppError::BadRequest(UNKNOWN_ENTRY.into()))?;
     let request = validated_guide(&restored).map_err(AppError::BadRequest)?;
-    checked_channels(&state, guild_id, user.id, &body, &request).await?;
+    checked_channels(&state, &sight, &body, &request).await?;
     let author_id = request.author_id.unwrap_or(user.id);
     let granted = guilds::member_permissions(pool, guild_id, author_id).await?;
     let in_team = guilds::is_member(pool, guild_id, author_id).await?
@@ -230,9 +238,11 @@ pub async fn update(
         author_id: Some(author_id),
         tasks: request.tasks,
         resources: request.resources,
-        updated_at: now(),
+        updated_at: next_version(now(), version),
     };
-    guides::save(pool, guild_id, &stored).await?;
+    if !guides::save(pool, guild_id, &stored, version).await? {
+        return Err(settings_changed());
+    }
     Audit::new(guild_id, user.id, AuditActionType::GuideUpdate)
         .changes(serde_json::json!({
             "enabled": { "old": previous.as_ref().map(|found| found.enabled), "new": stored.enabled },
@@ -258,6 +268,15 @@ struct Sight {
 impl Sight {
     fn conceals(&self, channel_id: ChannelId) -> bool {
         self.existing.contains(&channel_id) && !self.listed.contains(&channel_id)
+    }
+
+    fn conceals_some(&self, guide: &StoredGuide) -> bool {
+        guide
+            .tasks
+            .iter()
+            .filter_map(|task| task.channel_id)
+            .chain(guide.resources.iter().map(|page| page.channel_id))
+            .any(|id| self.conceals(id))
     }
 }
 
