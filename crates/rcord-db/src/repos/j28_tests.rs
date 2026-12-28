@@ -138,6 +138,7 @@ fn upload(id: u64, uploader: UserId, filename: &str) -> StoredAttachment {
         duration_ms: None,
         waveform: None,
         spoiler: false,
+        sensitive: false,
         encrypted: false,
         animated: false,
         description: None,
@@ -173,10 +174,10 @@ async fn migration_0027_flags_spoilers_and_arms_existing_interests_without_touch
     let directory = scratch("migration");
     let db = migrated_from_0026(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 75);
+    assert_eq!(crate::pool::latest_migration(), 76);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        75
+        76
     );
     let copies: Vec<String> = std::fs::read_dir(directory.join("backups"))
         .map(|entries| {
@@ -189,7 +190,7 @@ async fn migration_0027_flags_spoilers_and_arms_existing_interests_without_touch
     assert!(
         copies
             .iter()
-            .any(|name| name.starts_with("pre-migration-0026-to-0075-")),
+            .any(|name| name.starts_with("pre-migration-0026-to-0076-")),
         "{copies:?}"
     );
     for (sql, expected) in [
@@ -357,19 +358,20 @@ async fn the_spoiler_flag_changes_only_on_the_uploaders_pending_files() {
     attachments::insert_pending(pool, &upload(4100, ALICE, "fin.png"))
         .await
         .expect("pending");
-    let veiled = attachments::set_pending_spoiler(pool, AttachmentId::from_u64(4100), ALICE, true)
-        .await
-        .expect("set")
-        .expect("own pending upload");
+    let veiled =
+        attachments::set_pending_veil(pool, AttachmentId::from_u64(4100), ALICE, Some(true), None)
+            .await
+            .expect("set")
+            .expect("own pending upload");
     assert!(veiled.spoiler);
     assert_eq!(
-        attachments::set_pending_spoiler(pool, AttachmentId::from_u64(4100), BOB, false)
+        attachments::set_pending_veil(pool, AttachmentId::from_u64(4100), BOB, Some(false), None)
             .await
             .expect("foreign"),
         None
     );
     assert_eq!(
-        attachments::set_pending_spoiler(pool, AttachmentId::from_u64(4001), ALICE, true)
+        attachments::set_pending_veil(pool, AttachmentId::from_u64(4001), ALICE, Some(true), None)
             .await
             .expect("linked"),
         None
@@ -380,7 +382,7 @@ async fn the_spoiler_flag_changes_only_on_the_uploaders_pending_files() {
         .expect("stored");
     assert!(stored.spoiler);
     let unveiled =
-        attachments::set_pending_spoiler(pool, AttachmentId::from_u64(4100), ALICE, false)
+        attachments::set_pending_veil(pool, AttachmentId::from_u64(4100), ALICE, Some(false), None)
             .await
             .expect("unset")
             .expect("still pending");

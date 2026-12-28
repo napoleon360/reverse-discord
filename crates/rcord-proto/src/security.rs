@@ -335,6 +335,15 @@ pub struct DataExport {
     pub chess_exercises: Vec<ExportedChessExercise>,
     #[serde(default, skip_serializing_if = "ExportedMarketplace::is_empty")]
     pub marketplace: ExportedMarketplace,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety: Option<ExportedSafety>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedSafety {
+    pub settings: crate::safety::SafetySettings,
+    pub family_links: Vec<crate::safety::FamilyLink>,
+    pub shared_with_parents: Vec<crate::safety::FamilyOverview>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -65,6 +65,7 @@
   import MemberList from "./components/MemberList.svelte";
   import MessageInput from "./components/MessageInput.svelte";
   import MessageList from "./components/MessageList.svelte";
+  import { gated } from "./lib/safety";
   import ServerList from "./components/ServerList.svelte";
   import TypingBar from "./components/TypingBar.svelte";
   import UserBar from "./components/UserBar.svelte";
@@ -332,6 +333,7 @@
       ? $app.voice.channelId
       : null,
   );
+  const adult = $derived(gated(channel, $app.safety));
   const channelMuted = $derived(channel !== null && scopeMuted($app, "channel", channel.id));
   const screeningPending = $derived(
     !homeMode && $app.activeGuildId !== null && $app.screeningPending.includes($app.activeGuildId),
@@ -696,7 +698,7 @@
       <VoiceDock roster={!voiceListed} onvoicesettings={() => openAccount("voice")} />
     {:catch}<span class="sr-only">Module indisponible hors ligne.</span>{/await}
   {/if}
-  <UserBar onaccount={() => openAccount("account")} onvoicesettings={() => openAccount("voice")} />
+  <UserBar onaccount={() => openAccount("account")} onvoicesettings={() => openAccount("voice")} onfamily={() => openAccount("family")} />
 {/snippet}
 
 {#snippet loadFailure(dismiss: (() => void) | null, retry: (() => void) | null = null)}
@@ -867,8 +869,8 @@
                   <Icon name="eye-off" size={14} />Salon spoiler : les messages sont masqués par défaut
                 </p>
               {/if}
-              {#if channel?.kind === "media" || channel?.kind === "forum"}
-                {#await channel.kind === "media" ? import("./components/MediaGalleryView.svelte") : import("./components/ForumView.svelte") then loaded}
+              {#if channel !== null && (adult || channel.kind === "media" || channel.kind === "forum")}
+                {#await adult ? import("./components/AgeGate.svelte") : channel.kind === "media" ? import("./components/MediaGalleryView.svelte") : import("./components/ForumView.svelte") then loaded}
                   {@const Posts = loaded.default}
                   {#key channel.id}
                     <Posts channelId={channel.id} />

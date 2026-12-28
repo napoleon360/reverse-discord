@@ -1,3 +1,5 @@
+import { gated, readSafety } from "./safety";
+import type { SafetySettings } from "./safety";
 import { get, writable } from "svelte/store";
 import { NO_RICH, readRich } from "./richPresence";
 import { readCosmetics, readWornTag } from "./cosmeticIds";
@@ -98,7 +100,7 @@ import { compareIds, displayName, formatBytes, latestId } from "./format";
 import { GatewayConnection } from "./gateway";
 import type { GatewayStatus } from "./gateway";
 import { lockedChannelIds } from "./channelAccess";
-import { PENDING_INVITE_KEY, inviteCodeFrom, invitePathCode, isInviteCode } from "./invites";
+import { PENDING_INVITE_KEY, invitePathCode, isInviteCode } from "./invites";
 import { messagePathTarget } from "./messageLinks";
 import {
   placeOfPath,
@@ -111,7 +113,7 @@ import {
 } from "./place";
 import type { Place } from "./place";
 import { dated } from "./linkAge";
-import { onboardingPanel, relayDispatch } from "./panels";
+import { relayDispatch } from "./panels";
 import { pushToast } from "./toasts";
 import { INBOX_SEEN_KEY, inboxCount, stripSilentPrefix } from "./signature";
 import { reminderDecision } from "./notifyRule";
@@ -265,7 +267,7 @@ export type SoundboardState = {
 
 export type EditRequest = { messageId: Id; nonce: number };
 
-export type PaletteChannel = Pick<Channel, "id" | "guild_id" | "name" | "kind">;
+export type PaletteChannel = Pick<Channel, "id" | "guild_id" | "name" | "kind" | "nsfw">;
 
 export type VoicePresence = {
   guildId: Id | null;
@@ -509,6 +511,7 @@ export type AppState = {
   lockedChannels: Id[];
   hiddenMutedGuilds: Id[];
   screeningPending: Id[];
+  safety: SafetySettings | null;
   rolePreview: RolePreviewState | null;
   activeChannelId: Id | null;
   voiceChannelId: Id | null;
@@ -649,6 +652,7 @@ export const CODE_FAILURES: Readonly<Record<number, string>> = {
   40164: "Un rappel posé dans une conversation secrète ne peut pas porter de note : votre serveur pourrait la lire",
   40165: "Cette personne est absente du vocal pour l'instant : vous pourrez la déplacer à son retour",
   40166: "Votre entrée dans le vocal a été interrompue : choisissez de nouveau ce salon",
+  40169: "Salon réservé aux adultes : confirmez votre âge dans Paramètres, Confidentialité",
   40056: "Nom réservé à rcord : choisissez-en un autre",
   40167: "Ce nom ressemble trop à un nom déjà pris : choisissez-en un autre",
   40168: "Ce nom mélange des alphabets dont les lettres se ressemblent : gardez un seul alphabet",
@@ -763,7 +767,6 @@ export const SIGN_OUT_OWED = `Cet appareil est déconnecté, mais le serveur n'a
     ? "à votre prochaine connexion, fermez-la dans Paramètres utilisateur → Appareils"
     : "elle sera fermée dès qu'il répondra, sur cette page ou à votre prochaine visite"
 }`;
-const INVITE_INVALID = "Invitation invalide ou expirée";
 const STATUS_MESSAGES: Readonly<Record<number, string>> = {
   403: "Action refusée : vous n'avez pas la permission nécessaire",
   404: "Élément introuvable",
@@ -972,6 +975,7 @@ function initialState(): AppState {
     lockedChannels: [],
     hiddenMutedGuilds: [],
     screeningPending: [],
+    safety: null,
     rolePreview: null,
     activeChannelId: null,
     voiceChannelId: null,
@@ -2038,6 +2042,7 @@ function readChannel(payload: Record<string, unknown>): Channel | null {
     temp_voice_owner_id: text(payload.temp_voice_owner_id) ?? undefined,
     is_announcement: payload.is_announcement === true,
     default_spoiler: payload.default_spoiler === true,
+    nsfw: payload.nsfw === true,
     summaries_disabled: payload.summaries_disabled === true,
     voice_encrypted: payload.voice_encrypted === true,
   });
@@ -2244,6 +2249,7 @@ function readAttachment(entry: unknown): Attachment | null {
     duration_ms: dimension(payload.duration_ms),
     waveform: text(payload.waveform),
     spoiler: payload.spoiler === true,
+    sensitive: payload.sensitive === true,
     encrypted: payload.encrypted === true,
     animated: payload.animated === true,
     description: text(payload.description),
@@ -3131,7 +3137,7 @@ function removePushToTalk(): void {
 }
 
 function paletteChannel(channel: Channel): PaletteChannel {
-  return { id: channel.id, guild_id: channel.guild_id, name: channel.name, kind: channel.kind };
+  return { id: channel.id, guild_id: channel.guild_id, name: channel.name, kind: channel.kind, nsfw: channel.nsfw };
 }
 
 function indexChannels(guildId: Id, channels: Channel[]): void {
@@ -3410,6 +3416,14 @@ export function setPresenceStatus(status: PresenceStatus): void {
   pendingPresence = gateway?.sendPresence(status) === true ? null : status;
 }
 
+export function adoptSafety(raw: unknown): void {
+  const safety = readSafety(raw);
+  app.update((state) => ({ ...state, safety }));
+  if (safety.protected) {
+    void import("./safetyActions").then((kit) => kit.guardLinks()).catch(() => undefined);
+  }
+}
+
 function applyReady(payload: Record<string, unknown>): void {
   const presences: Record<Id, PresenceStatus> = {};
   const rich: Record<Id, RichPresence> = {};
@@ -3475,6 +3489,7 @@ function applyReady(payload: Record<string, unknown>): void {
       screeningPending: readIds(payload.screening_pending),
     };
   });
+  adoptSafety(payload.safety);
   if (pendingPresence !== null && gateway?.sendPresence(pendingPresence)) {
     pendingPresence = null;
   }
@@ -5378,6 +5393,10 @@ function applyDispatch(event: string, data: unknown): void {
     app.update((state) => ({ ...state, closeFriends }));
   } else if (event === "USER_IGNORES_UPDATE") {
     adoptIgnores(payload.ignored_user_ids);
+  } else if (event === "USER_SAFETY_UPDATE") {
+    adoptSafety(payload);
+  } else if (event === "FAMILY_UPDATE") {
+    void import("./family").then((kit) => kit.followFamily(payload)).catch(() => undefined);
   } else if (event === "MESSAGE_REQUEST_UPDATE") {
     void import("./messageRequests").then((kit) => kit.followRequest(payload)).catch(() => undefined);
   } else if (event === "ONLINE_ALERTS_UPDATE") {
@@ -5724,6 +5743,11 @@ export function behindPresent(state: AppState, conversationId: Id, newestId: Id 
   return latest !== null && newestId !== undefined && compareIds(latest, newestId) > 0;
 }
 
+function withheld(channelId: Id): boolean {
+  const state = get(app);
+  return gated(state.channels.find((entry) => entry.id === channelId), state.safety);
+}
+
 export async function openChannel(channelId: Id): Promise<void> {
   app.update((state) => {
     const mark = state.readStates[channelId];
@@ -5733,6 +5757,9 @@ export async function openChannel(channelId: Id): Promise<void> {
       unreadMarkerId: unreadMarker(mark, isUnread(mark)),
     };
   });
+  if (withheld(channelId)) {
+    return;
+  }
   const [messages, access] = await Promise.all([
     api.listMessages(channelId, {}, HISTORY_PAGE),
     api.channelPermissions(channelId),
@@ -5867,7 +5894,7 @@ export async function startSession(token: string, user: User): Promise<void> {
     const place = pendingPlace;
     pendingPlace = null;
     if (get(inviteLanding)?.stage === "login") {
-      await confirmInvite();
+      await import("./lateActions").then((late) => late.confirmInvite(), showInviteCard);
     }
     const linked = linkedMessage;
     if (linked !== null) {
@@ -6120,60 +6147,6 @@ export function showInviteCard(): void {
   inviteLanding.update((current) => (current === null ? null : { ...current, stage: "card" }));
 }
 
-export async function redeemInvite(input: string): Promise<InviteOutcome> {
-  const code = inviteCodeFrom(input);
-  if (code === null) {
-    return { ok: false, invalid: true, error: INVITE_INVALID };
-  }
-  try {
-    const accepted = await api.joinInvite(code);
-    const joined = accepted.guild;
-    const guilds = joined === undefined ? await api.listGuilds() : null;
-    app.update((state) => {
-      if (guilds !== null) {
-        return { ...state, guilds };
-      }
-      return joined === undefined || state.guilds.some((guild) => guild.id === joined.id)
-        ? state
-        : { ...state, guilds: [...state.guilds, joined] };
-    });
-    await openGuild(accepted.guild_id);
-    if (accepted.joined === true) {
-      onboardingPanel.set({ guildId: accepted.guild_id, mode: "welcome" });
-    }
-    return { ok: true, guildId: accepted.guild_id };
-  } catch (failure) {
-    if (sessionExpired(failure)) {
-      return { ok: false, invalid: false, error: SESSION_EXPIRED };
-    }
-    if (failure instanceof api.ApiError && (failure.status === 404 || failure.status === 410)) {
-      return { ok: false, invalid: true, error: INVITE_INVALID };
-    }
-    if (failure instanceof api.ApiError && failure.status === 403) {
-      return { ok: false, invalid: false, error: CODE_FAILURES[failure.code ?? 0] ?? "Vous ne pouvez pas rejoindre ce serveur" };
-    }
-    return { ok: false, invalid: false, error: describe(failure) };
-  }
-}
-
-export async function confirmInvite(): Promise<void> {
-  const current = get(inviteLanding);
-  if (current === null || current.stage === "joining" || get(app).user === null) {
-    return;
-  }
-  inviteLanding.set({ ...current, stage: "joining", error: null });
-  const outcome = await redeemInvite(current.code);
-  if (get(inviteLanding)?.code !== current.code) {
-    return;
-  }
-  if (outcome.ok) {
-    closeInviteLanding();
-    return;
-  }
-  holdInvite(null);
-  inviteLanding.set({ code: current.code, stage: "card", error: outcome.error });
-}
-
 export async function selectGuild(guildId: Id): Promise<void> {
   const { activeGuildId, mode, channels } = get(app);
   if (activeGuildId === guildId && channels.length > 0) {
@@ -6294,6 +6267,10 @@ function detachedWindow(
 
 export async function jumpToMessage(channelId: Id, messageId: Id): Promise<void> {
   await run(async () => {
+    if (withheld(channelId)) {
+      await openChannel(channelId);
+      return;
+    }
     const current = get(app);
     const loaded =
       current.activeChannelId === channelId &&

@@ -185,6 +185,10 @@ pub fn routes() -> Router<AppState> {
             get(details).delete(clear),
         )
         .route(
+            "/channels/{channel_id}/messages/{message_id}/sensitive",
+            put(super::messages::mark_sensitive),
+        )
+        .route(
             "/dms/{dm_id}/messages/{message_id}/reactions",
             get(dm_details),
         )

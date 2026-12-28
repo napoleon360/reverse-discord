@@ -1,5 +1,5 @@
 import { get, writable } from "svelte/store";
-import { idSegment, request, uploadFile } from "./api";
+import { idSegment, request, setUploadMarks, uploadFile } from "./api";
 import type { Id } from "./api";
 import {
   DEFAULT_FILTER,
@@ -127,10 +127,14 @@ export async function createPost(
   tagIds: Id[],
   files: File[],
   spoilers: readonly boolean[] = [],
+  sensitives: readonly boolean[] = [],
 ): Promise<ForumPost | null> {
   const outcome = await attempt(async () => {
     const attachments = await Promise.all(
-      files.map((file, index) => uploadFile({ channelId }, file, () => undefined, null, spoilers[index] === true).done),
+      files.map(async (file, index) => {
+        const stored = await uploadFile({ channelId }, file, () => undefined, null, spoilers[index] === true).done;
+        return sensitives[index] === true ? setUploadMarks(stored.id, { sensitive: true }) : stored;
+      }),
     );
     return request<ForumPost>("POST", `${base(channelId)}/posts`, {
       title: title.trim(),

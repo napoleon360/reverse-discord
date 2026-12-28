@@ -147,6 +147,13 @@ impl DmPrivacy {
         }
     }
 
+    pub const fn sheltered(self) -> Self {
+        match self {
+            Self::FriendsOnly => Self::FriendsOnly,
+            Self::Everyone | Self::GuildMembers | Self::Requests => Self::Requests,
+        }
+    }
+
     pub fn parse(raw: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|level| level.as_str() == raw)
     }

@@ -47,6 +47,7 @@ pub mod push;
 pub mod relay;
 pub mod reminder;
 pub mod rest;
+pub mod safety;
 pub mod scheduled;
 pub mod screening;
 pub mod security;

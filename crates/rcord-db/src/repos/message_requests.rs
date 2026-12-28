@@ -32,8 +32,9 @@ pub(crate) async fn opening_status(
         "SELECT CASE
              WHEN o.id = t.id THEN NULL
              WHEN o.is_system = 1 OR o.is_official = 1 OR t.is_system = 1 OR t.is_bot = 1 THEN NULL
-             WHEN COALESCE(p.dm_privacy, 'guild_members') <> 'guild_members'
-                  OR COALESCE(p.dm_requests, 1) = 0 THEN NULL
+             WHEN COALESCE(g.protected, 0) = 0
+                  AND (COALESCE(p.dm_privacy, 'guild_members') <> 'guild_members'
+                       OR COALESCE(p.dm_requests, 1) = 0) THEN NULL
              WHEN EXISTS (SELECT 1 FROM relationships f
                           WHERE f.user_id = t.id AND f.target_id = o.id AND f.kind = 'friend') THEN NULL
              ELSE (SELECT CASE WHEN COUNT(*) = 0 THEN 'pending'
@@ -48,6 +49,7 @@ pub(crate) async fn opening_status(
          FROM users o
          JOIN users t ON t.id = ?2
          LEFT JOIN user_ui_preferences p ON p.user_id = t.id
+         LEFT JOIN account_safety g ON g.user_id = t.id
          WHERE o.id = ?1",
     )
     .bind(opener.as_u64() as i64)

@@ -92,6 +92,7 @@ export async function signIn(
   password: string,
   inviteCode: string | null = null,
   totpCode: string | null = null,
+  sheltered = false,
 ): Promise<boolean> {
   const outcome = await run(async () => {
     api.configure({ baseUrl });
@@ -104,7 +105,7 @@ export async function signIn(
     try {
       session =
         mode === "register"
-          ? await api.register(name, password, inviteCode)
+          ? await api.register(name, password, inviteCode, sheltered)
           : await api.login(name, password, code === "" ? undefined : code, recallDevice(server, name));
     } catch (failure) {
       if (mode === "login" && mfaRequired(failure)) {

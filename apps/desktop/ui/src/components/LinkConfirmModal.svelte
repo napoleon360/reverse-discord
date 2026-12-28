@@ -6,6 +6,7 @@
   import { TRUSTED_HOSTS_KEY } from "../lib/chatOverlay";
   import { leadsToInvite } from "../lib/inviteCover";
   import { streamer } from "../lib/streamerMode";
+  import { app } from "../lib/store";
   import Icon from "./Icon.svelte";
 
   type Props = { url: string; label: string; onclose: () => void };
@@ -18,6 +19,7 @@
   const hidden = $derived($streamer.hideInvites && (leadsToInvite(url) || leadsToInvite(label)));
 
   let trust = $state(false);
+  const sheltered = $derived($app.safety?.protected === true);
 
   function remember(): void {
     if (!trust) {
@@ -57,6 +59,7 @@
     aria-modal="true"
     aria-labelledby="link-confirm-title"
     data-testid="link-confirm"
+    data-link-confirm
     use:focusTrap
     use:escapeLayer={close}
   >
@@ -64,7 +67,7 @@
       <span class="ui-dialog-mark" aria-hidden="true"><Icon name="external" size={20} /></span>
       <div class="ui-dialog-titles">
         <h2 class="ui-dialog-title" id="link-confirm-title">Vous quittez rcord</h2>
-        <p class="ui-dialog-subtitle">Ce lien masqué mène vers un site extérieur.</p>
+        <p class="ui-dialog-subtitle">{sheltered ? "Compte protégé : vérifiez l'adresse du site" : "Ce lien masqué mène vers un site extérieur."}</p>
       </div>
       <button type="button" class="icon-button" title="Fermer" aria-label="Fermer" onclick={() => props.onclose()}>
         <Icon name="close" size={18} />
@@ -78,10 +81,12 @@
           Attention : le texte affiche {hidden ? "une autre adresse" : `« ${label} »`} mais le lien mène vers {host}.
         </p>
       {/if}
-      <label class="trust">
-        <input type="checkbox" bind:checked={trust} data-testid="link-confirm-trust" />
-        Faire confiance à {host} et ne plus demander
-      </label>
+      {#if !sheltered}
+        <label class="trust">
+          <input type="checkbox" bind:checked={trust} data-testid="link-confirm-trust" />
+          Faire confiance à {host} et ne plus demander
+        </label>
+      {/if}
     </div>
     <footer class="ui-dialog-foot">
       <button type="button" class="button-quiet" onclick={() => props.onclose()}>Annuler</button>

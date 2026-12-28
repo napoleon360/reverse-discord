@@ -11,7 +11,7 @@ use crate::state::AppState;
 use crate::storage::local_fs;
 use axum::extract::{Path, State};
 use axum::Json;
-use rcord_db::repos::{channels, roles};
+use rcord_db::repos::{channels, roles, safety};
 use rcord_proto::channel_tools::TEMP_OWNER_FIELDS;
 use rcord_proto::gateway::{
     ChannelDeleteEvent, ChannelPermissionsSyncEvent, CHANNEL_CREATE, CHANNEL_DELETE,
@@ -24,6 +24,7 @@ use rcord_proto::rest::{
     CHANNEL_POSITION_MAX, CHANNEL_REORDER_MAX, CHANNEL_SLOWMODE_MAX_SECS, CHANNEL_TOPIC_MAX_CHARS,
     CHANNEL_USER_LIMIT_MAX,
 };
+use rcord_proto::safety::{PROTECTED_ACCOUNT, PROTECTED_ACCOUNT_CODE};
 use rcord_proto::social::PermissionOverwrite;
 use rcord_proto::{Permissions, ProtoError};
 use std::collections::HashSet;
@@ -144,6 +145,13 @@ fn validated_summaries_off(kind: ChannelType, wanted: bool) -> AppResult<bool> {
     Ok(wanted)
 }
 
+fn validated_nsfw(kind: ChannelType, wanted: bool) -> AppResult<bool> {
+    if wanted && kind == ChannelType::Category {
+        return Err(AppError::BadRequest("a category cannot be 18+".into()));
+    }
+    Ok(wanted)
+}
+
 fn validated_encryption(kind: ChannelType, wanted: bool) -> AppResult<bool> {
     if wanted && kind != ChannelType::Voice {
         return Err(AppError::BadRequest(
@@ -160,7 +168,7 @@ fn merged_channel(
 ) -> AppResult<Channel> {
     if patch.is_empty() {
         return Err(AppError::BadRequest(
-            "name, position, parent_id, topic, slowmode_secs, user_limit, is_temp_voice_generator, is_announcement, default_spoiler, summaries_disabled or voice_encrypted is required".into(),
+            "name, position, parent_id, topic, slowmode_secs, user_limit, is_temp_voice_generator, is_announcement, default_spoiler, summaries_disabled, voice_encrypted or nsfw is required".into(),
         ));
     }
     let name = match patch.name {
@@ -207,6 +215,10 @@ fn merged_channel(
         Some(wanted) => validated_encryption(current.kind, wanted)?,
         None => current.voice_encrypted,
     };
+    let nsfw = match patch.nsfw {
+        Some(wanted) => validated_nsfw(current.kind, wanted)?,
+        None => current.nsfw,
+    };
     Ok(Channel {
         name,
         position,
@@ -219,6 +231,7 @@ fn merged_channel(
         default_spoiler,
         summaries_disabled,
         voice_encrypted,
+        nsfw,
         ..current.clone()
     })
 }
@@ -265,7 +278,7 @@ async fn require_reparent_authority(
     channel: &Channel,
     next_parent: Option<ChannelId>,
 ) -> AppResult<()> {
-    let granted = roles::channel_permissions(&state.db.pool, channel.guild_id, channel.id, user_id)
+    let granted = roles::listed_permissions(&state.db.pool, channel.guild_id, channel.id, user_id)
         .await?
         .unwrap_or(Permissions::empty());
     if granted.contains(Permissions::ADMINISTRATOR) {
@@ -373,7 +386,7 @@ pub(crate) async fn visible_to(
     user_id: UserId,
     listed: Vec<Channel>,
 ) -> AppResult<Vec<Channel>> {
-    let visible: HashSet<ChannelId> = roles::visible_channel_ids(&state.db.pool, guild_id, user_id)
+    let visible: HashSet<ChannelId> = roles::listed_channel_ids(&state.db.pool, guild_id, user_id)
         .await?
         .unwrap_or_default()
         .into_iter()
@@ -460,8 +473,8 @@ pub async fn show(
     user: Caller,
     Path(channel_id): Path<u64>,
 ) -> AppResult<Json<Channel>> {
-    let access = super::roles::channel_access(&state, channel_id, user.id).await?;
-    Ok(Json(with_overwrites(&state, access.channel).await?))
+    let channel = super::roles::listed_channel(&state, channel_id, user.id).await?;
+    Ok(Json(with_overwrites(&state, channel).await?))
 }
 
 static CHANNEL_TURNS: [tokio::sync::Mutex<()>; CHANNEL_TURN_STRIPES] =
@@ -505,6 +518,12 @@ pub async fn update(
         }
         require_reparent_authority(&state, user.id, &current, next.parent_id).await?;
     }
+    if next.nsfw && !current.nsfw && safety::is_protected(&state.db.pool, user.id).await? {
+        return Err(AppError::Refused(ProtoError::new(
+            PROTECTED_ACCOUNT_CODE,
+            PROTECTED_ACCOUNT,
+        )));
+    }
     let change = Change::of(&state, Mark::Guild(next.guild_id));
     if !change
         .write(channels::update(&state.db.pool, &next))
@@ -517,6 +536,10 @@ pub async fn update(
         super::announcements::forget_source(&state, next.id).await?;
     }
     super::summaries::channel_changed(&state, &current, &next).await?;
+    if next.nsfw != current.nsfw {
+        super::safety::room_changed(&state, &next).await?;
+        change.followed().await;
+    }
     announce_update(&state, &next).await;
     if next.parent_id != current.parent_id {
         announce_permissions_sync(&state, &next);
@@ -541,7 +564,7 @@ pub async fn reorder(
     let turn = channel_turn(guild_id).await;
     let current = channels::list_guild(&state.db.pool, guild_id).await?;
     let moved = planned_layout(&current, &placements)?;
-    let visible = roles::visible_channel_ids(&state.db.pool, guild_id, user.id)
+    let visible = roles::listed_channel_ids(&state.db.pool, guild_id, user.id)
         .await?
         .unwrap_or_default();
     refuse_hidden_moves(&current, &moved, &visible)?;
@@ -644,6 +667,7 @@ mod tests {
             permission_overwrites: Vec::new(),
             summaries_disabled: false,
             voice_encrypted: false,
+            nsfw: false,
         }
     }
 

@@ -730,6 +730,17 @@ function guildMessageItems(messageId: Id): MenuItem[] {
         void togglePin(messageId),
       ),
     );
+    const files = message.attachments ?? [];
+    if (files.length > 0 && !state.channels.some((entry) => entry.id === message.channel_id && entry.nsfw === true)) {
+      const marked = files.every((file) => file.sensitive === true);
+      items.push(
+        action("sensitive", marked ? "Retirer la marque « sensible »" : "Marquer les fichiers comme sensibles", "eye-off", () =>
+          void import("./safetyActions")
+            .then((kit) => kit.markSensitive(message.channel_id, messageId, !marked))
+            .catch(() => fail("Cette action n'a pas pu être chargée : vérifiez la connexion, puis réessayez.")),
+        ),
+      );
+    }
   }
   const thread = message.thread;
   if (thread !== undefined) {

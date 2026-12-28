@@ -114,6 +114,7 @@
     interactive && canModerate && $selection.channelId === message.channel_id,
   );
   const selected = $derived(selecting && $selection.ids.includes(message.id));
+  const adult = $derived($app.channels.some((entry) => entry.id === message.channel_id && entry.nsfw === true));
   const replyTarget = $derived(
     message.reply_to === null
       ? null
@@ -159,7 +160,7 @@
 
 {#snippet appParts()}
   {#await import("./AppMessageParts.svelte") then loaded}
-    <loaded.default {message} />
+    <loaded.default {message} {adult} />
   {:catch}
     <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Contenu de l'application indisponible hors ligne : reconnectez-vous puis réessayez.</p>
   {/await}
@@ -174,6 +175,8 @@
     pinned={message.pinned === true}
     reactions={message.reactions ?? []}
     attachments={visibleAttachments(message.attachments ?? [], message.app?.embeds)}
+    authorId={message.app === undefined || author?.bot === true ? message.author_id : null}
+    {adult}
     authorName={message.app?.author_name ?? profile?.nick ?? displayName(author, message.author_id)}
     authorColor={roleColor}
     nameLook={look}

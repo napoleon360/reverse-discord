@@ -54,6 +54,7 @@ fn channel(id: ChannelId, kind: ChannelType, position: i32) -> Channel {
         permission_overwrites: Vec::new(),
         summaries_disabled: false,
         voice_encrypted: false,
+        nsfw: false,
     }
 }
 
@@ -117,6 +118,7 @@ fn upload(id: u64, uploader: UserId, size_bytes: i64) -> StoredAttachment {
         duration_ms: None,
         waveform: None,
         spoiler: false,
+        sensitive: false,
         encrypted: false,
         animated: false,
         description: None,
@@ -256,8 +258,8 @@ async fn migration_0011_replays_on_a_populated_0010_database() {
         .fetch_one(pool)
         .await
         .expect("applied version");
-    assert_eq!(version, 75);
-    assert_eq!(crate::pool::latest_migration(), 75);
+    assert_eq!(version, 76);
+    assert_eq!(crate::pool::latest_migration(), 76);
     assert_eq!(used_storage(pool, MEMBER).await, 1_750);
     assert_eq!(used_storage(pool, OWNER).await, 0);
     let flags = instance::account(pool, MEMBER)
@@ -310,7 +312,7 @@ async fn migration_0011_replays_on_a_populated_0010_database() {
     let name = backups[0]
         .file_name()
         .map(|n| n.to_string_lossy().into_owned());
-    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0010-to-0075-")));
+    assert!(name.is_some_and(|n| n.starts_with("pre-migration-0010-to-0076-")));
     let saved = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(SqliteConnectOptions::from_str(&url_of(&backups[0])).expect("backup options"))

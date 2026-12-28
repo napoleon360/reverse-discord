@@ -2,38 +2,31 @@
   import { dismissable } from "../lib/dismiss";
   import { accentColor, avatarPicture, displayName, initials } from "../lib/format";
   import { motion } from "../lib/avatarMotion";
-  import { PRESENCE_LABELS, isPresenceChoice } from "../lib/preferences";
-  import { accountSwitcher } from "../lib/profileModal";
+  import { PRESENCE_LABELS } from "../lib/preferences";
   import { presenceLine } from "../lib/richPresence";
   import {
     app,
     clearError,
-    enableNotifications,
     hearsSpeech,
-    setNotificationPreference,
-    setPresenceStatus,
-    signOut,
-    testNotificationSound,
     toggleDeafen,
     toggleMute,
   } from "../lib/store";
-  import type { PresenceStatus } from "../lib/store";
   import Icon from "./StartIcon.svelte";
 
   type Props = {
     onaccount?: () => void;
     onvoicesettings?: () => void;
+    onfamily?: () => void;
   };
 
   type Quick = "input" | "output";
 
-  const PRESENCE_ORDER: readonly PresenceStatus[] = ["online", "idle", "dnd", "offline"];
   const REALTIME_PREFIX = "Temps réel : ";
 
   const loadDevices = () => import("./AudioDevices.svelte");
-  const loadStatusEditor = () => import("./StatusEditor.svelte");
+  const loadPanel = () => import("./UserPanel.svelte");
 
-  let { onaccount, onvoicesettings }: Props = $props();
+  let { onaccount, onvoicesettings, onfamily }: Props = $props();
 
   let panelOpen = $state(false);
   let quick = $state<Quick | null>(null);
@@ -63,16 +56,6 @@
     const rich = user === null ? undefined : $app.rich[user.id];
     return presenceLine(rich, Date.now() / 1000) ?? PRESENCE_LABELS[$app.selfStatus];
   });
-  const permission = $derived($app.notifications.permission);
-  const permissionLabel = $derived(
-    permission === "granted"
-      ? "autorisées"
-      : permission === "denied"
-        ? "bloquées par le navigateur"
-        : permission === "unsupported"
-          ? "non prises en charge"
-          : "non autorisées",
-  );
   const muteLabel = $derived($app.voice.muted ? "Réactiver le micro" : "Couper le micro");
   const deafenLabel = $derived($app.voice.deafened ? "Réactiver le son" : "Sourdine");
 
@@ -103,29 +86,6 @@
     panelOpen = !panelOpen;
   }
 
-  function toggleDesktop(event: Event): void {
-    const input = event.currentTarget as HTMLInputElement;
-    if (input.checked && permission === "default") {
-      void enableNotifications();
-    } else {
-      setNotificationPreference("desktop", input.checked);
-    }
-  }
-
-  function pickPresence(value: string): void {
-    if (isPresenceChoice(value)) {
-      setPresenceStatus(value);
-    }
-  }
-
-  function toggleSound(event: Event): void {
-    const input = event.currentTarget as HTMLInputElement;
-    setNotificationPreference("sound", input.checked);
-    if (input.checked) {
-      void testNotificationSound();
-    }
-  }
-
   function openAccount(): void {
     panelOpen = false;
     quick = null;
@@ -152,66 +112,13 @@
     hidden={!panelOpen}
     use:dismissable={{ active: panelOpen, onclose: dismissPanel, outside: true, anchors: () => [identity] }}
   >
-    <p class="who">Connecté en tant que <strong>{user?.username ?? ""}</strong></p>
-    <label class="presence">
-      <span class="presence-label">Statut</span>
-      {#await import("./RcordSelect.svelte") then picker}
-        <picker.default
-          testid="status-select"
-          value={$app.selfStatus as string}
-          options={PRESENCE_ORDER.map((status) => ({ value: status as string, label: PRESENCE_LABELS[status] }))}
-          onchange={pickPresence}
-        />
-      {:catch}
-        <span class="sr-only">Module indisponible hors ligne.</span>
-      {/await}
-    </label>
     {#if panelOpen}
-      {#await loadStatusEditor() then loaded}
-        {@const StatusEditor = loaded.default}
-        <StatusEditor />
+      {#await loadPanel() then loaded}
+        <loaded.default onclose={() => (panelOpen = false)} />
       {:catch}
-        <span class="sr-only">Module indisponible hors ligne.</span>
+        <p class="ui-hint" role="alert" data-testid="lazy-offline">Ce panneau n'a pas pu être chargé : vérifiez la connexion, puis rouvrez-le.</p>
       {/await}
     {/if}
-    <fieldset class="notifications">
-      <legend>Notifications</legend>
-      <p class="note">Notifications du système : {permissionLabel}</p>
-      {#if permission === "default"}
-        <button type="button" class="button-quiet compact" onclick={() => void enableNotifications()}>
-          Activer les notifications
-        </button>
-      {/if}
-      <label class="check">
-        <input
-          type="checkbox"
-          checked={$app.notifications.desktop && permission === "granted"}
-          disabled={permission === "denied" || permission === "unsupported"}
-          onchange={toggleDesktop}
-        />
-        Notifier les mentions et les messages privés
-      </label>
-      <label class="check">
-        <input type="checkbox" checked={$app.notifications.sound} onchange={toggleSound} />
-        Jouer un son
-      </label>
-    </fieldset>
-    <button
-      type="button"
-      class="button-quiet compact leave"
-      data-testid="switch-account"
-      onclick={() => {
-        panelOpen = false;
-        accountSwitcher.set(true);
-      }}
-    >
-      <Icon name="users" size={14} />
-      <span>Changer de compte</span>
-    </button>
-    <button type="button" class="button-quiet compact leave" onclick={() => void signOut()}>
-      <Icon name="logout" size={14} />
-      <span>Déconnexion</span>
-    </button>
   </div>
 
   <div
@@ -275,6 +182,18 @@
       </span>
       <span class="sr-only">, statut et préférences</span>
     </button>
+    {#if ($app.safety?.linked_parents ?? 0) > 0}
+      <button
+        type="button"
+        class="icon-button gear"
+        title="Espace Famille"
+        aria-label="Espace Famille : un parent lié voit un résumé de votre activité"
+        data-testid="family-mark"
+        onclick={onfamily}
+      >
+        <Icon name="users" size={16} />
+      </button>
+    {/if}
     <span class="plugin-slot" data-plugin-slot="badge"></span>
     <div class="split" class:warn={$app.voice.muted} class:server-cut={$app.voice.serverMuted}>
       <button
@@ -541,68 +460,7 @@
   .quick[hidden] {
     display: none;
   }
-  .who {
-    margin: 0;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-  }
-  .who strong {
-    color: var(--text-strong);
-  }
-  .presence {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .presence-label,
-  .notifications legend {
-    color: var(--text-muted);
-    font-size: 0.75rem;
-    font-weight: 600;
-  }
-  .notifications {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-width: 0;
-    margin: 0;
-    padding: 0;
-    border: 0;
-  }
-  .notifications legend {
-    margin-bottom: 4px;
-    padding: 0;
-  }
-  .note {
-    margin: 0;
-    color: var(--text-faint);
-    font-size: 0.75rem;
-  }
-  .check {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    color: var(--text-normal);
-    font-size: 0.75rem;
-  }
-  .check input {
-    flex: none;
-    margin: 0;
-    accent-color: var(--accent);
-  }
-  .compact {
-    min-height: 1.875rem;
-    padding: 0.25rem 0.625rem;
-  }
-  .leave {
-    border-color: transparent;
-    background-color: var(--bg-danger-soft);
-    color: var(--text-danger);
-  }
   @media (max-width: 767px) {
-    .compact {
-      min-height: 44px;
-    }
     .split .main,
     .split .chevron,
     .gear {

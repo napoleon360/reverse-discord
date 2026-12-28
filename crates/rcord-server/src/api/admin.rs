@@ -443,6 +443,8 @@ pub async fn update_user(
         .ok_or(AppError::NotFound)?;
     if patch.is_disabled == Some(true) {
         cut_off(&state, target, &owned).await?;
+        let ended = rcord_db::repos::family::end_all(&state.db.pool, target).await?;
+        super::family::farewell(&state, &ended).await?;
     }
     for notice in moderation_notices(before.as_ref(), &updated) {
         crate::system::notify(&state, target, notice);

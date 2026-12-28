@@ -119,6 +119,7 @@ const LABELS: Record<string, readonly string[]> = {
   "components/settings/DeveloperPortal.svelte": ['"bot-token"'],
   "components/settings/DomainVerifyDialog.svelte": ['"domain-token"'],
   "components/settings/E2eeBackupSettings.svelte": ['"encryption"'],
+  "components/settings/FamilySettings.svelte": ['"family"'],
   "components/settings/QrApprovalSettings.svelte": ['"qr-code"'],
 };
 
@@ -199,6 +200,8 @@ const SHOWN_SECRETS: ReadonlyArray<Screen & { says: string }> = [
   { path: "settings/E2eeBackupSettings", state: { status: "ready", keyId: "0123456789abcdef0123456789abcdef" }, testid: "e2ee-backup-key", says: "0123" },
   { path: "SecretPanel", props: { channel: { id: "900", is_encrypted: true, recipients: [USER] }, title: "Nora" }, state: { open: true, code: { digits: "12345 67890", groups: ["12345", "67890"], emojis: ["🌊"] } }, testid: "secret-safety-digits", says: "12345 67890" },
   { path: "AuthAlternatives", props: { server: "" }, state: { panel: "qr", challenge: { challenge_id: "3", qr_token: "t", qr_uri: "rcord://qr-login/3/t", poll_secret: "p", expires_at: 9 } }, testid: "login-qr-code", says: "" },
+  { path: "settings/FamilySettings", state: { links: [], code: { code: "ab".repeat(32), qr_text: "rcord-famille:ab", expires_at: 9 } }, testid: "family-code", says: "abababab abababab" },
+  { path: "settings/FamilySettings", state: { links: [], code: { code: "ab".repeat(32), qr_text: "rcord-famille:ab", expires_at: 9 } }, testid: "family-qr", says: "" },
   { path: "settings/QrApprovalSettings", state: { pending: { challenge_id: "3", requester: { ip_addr: null, user_agent: null, browser: "Firefox" }, expires_at: 9 } }, testid: "qr-request-browser", says: "Firefox" },
   { path: "settings/AccountIdentitySettings", state: { passkeysLoaded: true, passkeys: [{ id: "2", label: "Portable", created_at: 1, last_used_at: null }] }, testid: "passkey-label", says: "Portable" },
   { path: "settings/AccountIdentitySettings", state: { passkeysLoaded: true }, testid: "passkeys-empty", says: "Aucune passkey" },

@@ -105,6 +105,7 @@ class Channel(TypedDict):
     is_announcement: NotRequired[bool]
     summaries_disabled: NotRequired[bool]
     voice_encrypted: NotRequired[bool]
+    nsfw: NotRequired[bool]
     permission_overwrites: NotRequired[list[PermissionOverwrite]]
 
 
@@ -248,6 +249,7 @@ class Attachment(TypedDict):
     size: NotRequired[int]
     url: NotRequired[str]
     spoiler: NotRequired[bool]
+    sensitive: NotRequired[bool]
     description: NotRequired[str | None]
 
 

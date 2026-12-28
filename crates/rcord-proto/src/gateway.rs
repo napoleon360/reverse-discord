@@ -248,6 +248,8 @@ pub struct ReadyEvent {
     pub ignored_user_ids: Vec<UserId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub message_request_ids: Vec<ChannelId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety: Option<crate::safety::SafetySettings>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

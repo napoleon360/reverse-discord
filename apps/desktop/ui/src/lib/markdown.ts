@@ -804,14 +804,15 @@ export function plainExcerpt(content: string, limit = 120, labels: TokenLabels =
   return characters.length > limit ? `${characters.slice(0, limit).join("")}…` : flattened;
 }
 
-export function filesExcerpt(files: readonly { filename: string; spoiler?: boolean }[]): string {
+export function filesExcerpt(files: readonly { filename: string; spoiler?: boolean; sensitive?: boolean }[]): string {
   if (files.length === 0) {
     return "";
   }
   if (files.length > 1) {
     return `📎 ${files.length} fichiers`;
   }
-  return files[0].spoiler === true ? "📎 Spoiler" : `📎 ${files[0].filename}`;
+  const [file] = files;
+  return `📎 ${file.spoiler === true ? "Spoiler" : file.sensitive === true ? "Média sensible" : file.filename}`;
 }
 
 function startsWithName(rest: string, name: string): boolean {

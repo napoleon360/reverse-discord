@@ -147,6 +147,8 @@
           content={message.content}
           edited={message.edited}
           attachments={file === null ? (message.attachments ?? []) : [file]}
+          authorId={message.author_id}
+          adult={"channel_id" in message && $app.channelIndex.some((entry) => entry.id === message.channel_id && entry.nsfw === true)}
           authorName={displayName(author, message.author_id)}
           avatarUrl={author?.avatar_url ?? null}
           accent={accentColor(message.author_id)}

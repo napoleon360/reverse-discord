@@ -19,6 +19,7 @@ use rcord_proto::gateway::{
 use rcord_proto::ids::{ChannelId, GuildId, RoleId, Snowflake, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{Channel, Role};
+use rcord_proto::safety::{AGE_CONFIRMATION, AGE_CONFIRMATION_CODE};
 use rcord_proto::social::{
     ChannelOverwrite, ChannelPermissions, MemberRoles, OverwriteSpec, OverwriteTarget,
     PermissionOverwrite, PermissionOverwriteRequest, RoleSpec, OVERWRITE_MANAGE_ROLES,
@@ -93,7 +94,7 @@ pub(super) async fn require_channel_permission(
     user_id: UserId,
     required: Permissions,
 ) -> AppResult<Permissions> {
-    let (granted, restriction) = channel_grant(state, channel, user_id).await?;
+    let (granted, restriction) = channel_grant(state, channel, user_id, Reach::Content).await?;
     check_restriction(restriction, required)?;
     if granted.contains(required) {
         Ok(granted)
@@ -102,19 +103,66 @@ pub(super) async fn require_channel_permission(
     }
 }
 
+fn age_required() -> AppError {
+    AppError::Refused(ProtoError::new(AGE_CONFIRMATION_CODE, AGE_CONFIRMATION))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reach {
+    Content,
+    Listing,
+}
+
 async fn channel_grant(
     state: &AppState,
     channel: &Channel,
     user_id: UserId,
+    reach: Reach,
 ) -> AppResult<(Permissions, Option<Restriction>)> {
-    let granted = roles::channel_permissions(&state.db.pool, channel.guild_id, channel.id, user_id)
-        .await?
-        .ok_or(AppError::NotFound)?;
+    let rights =
+        roles::member_channel_rights(&state.db.pool, channel.guild_id, channel.id, user_id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+    let granted = match reach {
+        Reach::Content => rights.granted,
+        Reach::Listing => rights.listed,
+    };
     if !granted.contains(Permissions::VIEW_CHANNEL) {
-        return Err(AppError::Forbidden);
+        return Err(if rights.listed.contains(Permissions::VIEW_CHANNEL) {
+            age_required()
+        } else {
+            AppError::Forbidden
+        });
     }
     let restriction = restriction(state, channel.guild_id, user_id, granted).await?;
     Ok((restricted(granted, restriction), restriction))
+}
+
+pub(super) async fn require_listed_permission(
+    state: &AppState,
+    channel: &Channel,
+    user_id: UserId,
+    required: Permissions,
+) -> AppResult<Permissions> {
+    let (granted, restriction) = channel_grant(state, channel, user_id, Reach::Listing).await?;
+    check_restriction(restriction, required)?;
+    if granted.contains(required) {
+        Ok(granted)
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+pub(super) async fn listed_channel(
+    state: &AppState,
+    channel_id: u64,
+    user_id: UserId,
+) -> AppResult<Channel> {
+    let channel = channels::get(&state.db.pool, ChannelId::from_u64(channel_id))
+        .await?
+        .ok_or(AppError::NotFound)?;
+    channel_grant(state, &channel, user_id, Reach::Listing).await?;
+    Ok(channel)
 }
 
 pub(super) async fn channel_access(
@@ -125,7 +173,7 @@ pub(super) async fn channel_access(
     let channel = channels::get(&state.db.pool, ChannelId::from_u64(channel_id))
         .await?
         .ok_or(AppError::NotFound)?;
-    let (granted, restriction) = channel_grant(state, &channel, user_id).await?;
+    let (granted, restriction) = channel_grant(state, &channel, user_id, Reach::Content).await?;
     Ok(ChannelAccess {
         channel,
         granted,
@@ -654,7 +702,7 @@ pub async fn permissions(
     let channel = channels::get(&state.db.pool, ChannelId::from_u64(channel_id))
         .await?
         .ok_or(AppError::NotFound)?;
-    let granted = roles::channel_permissions(&state.db.pool, channel.guild_id, channel.id, user.id)
+    let granted = roles::listed_permissions(&state.db.pool, channel.guild_id, channel.id, user.id)
         .await?
         .ok_or(AppError::NotFound)?;
     Ok(Json(ChannelPermissions {
@@ -770,7 +818,7 @@ async fn permissions_editor(
         .ok_or(AppError::NotFound)?;
     require_sight(state, caller, &channel).await?;
     let owned = channel.temp_voice_owner_id == Some(caller.id);
-    match require_channel_permission(state, &channel, caller.id, Permissions::MANAGE_ROLES).await {
+    match require_listed_permission(state, &channel, caller.id, Permissions::MANAGE_ROLES).await {
         Ok(_) => {
             throttle_changes(state, caller.id)?;
             Ok((channel, false))
@@ -807,7 +855,7 @@ async fn channel_authority(
     channel: &Channel,
     user_id: UserId,
 ) -> AppResult<Permissions> {
-    roles::channel_permissions(&state.db.pool, channel.guild_id, channel.id, user_id)
+    roles::listed_permissions(&state.db.pool, channel.guild_id, channel.id, user_id)
         .await?
         .filter(|granted| granted.contains(Permissions::VIEW_CHANNEL))
         .ok_or(AppError::NotFound)
@@ -820,7 +868,7 @@ async fn parent_authority(
 ) -> AppResult<Permissions> {
     let granted = match channel.parent_id {
         Some(parent_id) => {
-            roles::channel_permissions(&state.db.pool, channel.guild_id, parent_id, user_id)
+            roles::listed_permissions(&state.db.pool, channel.guild_id, parent_id, user_id)
                 .await?
                 .unwrap_or_else(Permissions::empty)
         }
@@ -861,7 +909,7 @@ pub(super) async fn require_sight(
     channel: &Channel,
 ) -> AppResult<()> {
     let visible =
-        roles::channel_permissions(&state.db.pool, channel.guild_id, channel.id, caller.id)
+        roles::listed_permissions(&state.db.pool, channel.guild_id, channel.id, caller.id)
             .await?
             .is_some_and(|granted| granted.contains(Permissions::VIEW_CHANNEL));
     if visible {
@@ -1531,6 +1579,7 @@ mod tests {
                 permission_overwrites: Vec::new(),
                 summaries_disabled: false,
                 voice_encrypted: false,
+                nsfw: false,
             },
             granted: Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES,
             restriction: None,

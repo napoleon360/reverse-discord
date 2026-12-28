@@ -33,6 +33,7 @@
   let generator = $state(initial?.is_temp_voice_generator === true);
   let announcement = $state(initial?.is_announcement === true);
   let spoilerDefault = $state(initial?.default_spoiler === true);
+  let adult = $state(initial?.nsfw === true);
   let summarized = $state(initial?.summaries_disabled !== true);
   let encrypted = $state(initial?.voice_encrypted === true);
   let busy = $state(false);
@@ -96,6 +97,9 @@
     }
     if (takesSpoiler && spoilerDefault !== (channel.default_spoiler === true)) {
       patch.default_spoiler = spoilerDefault;
+    }
+    if (kind !== "category" && adult !== (channel.nsfw === true)) {
+      patch.nsfw = adult;
     }
     if (takesSummaries && summarized === (channel.summaries_disabled === true)) {
       patch.summaries_disabled = !summarized;
@@ -215,6 +219,18 @@
           hint="Les nouveaux messages et leurs pièces jointes sont masqués par défaut, chacun les révèle d'un clic. Les notifications, la recherche et la boîte de réception affichent « Spoiler » à la place du texte."
           testid="channel-edit-spoiler"
         />
+      {/if}
+      {#if kind !== "category"}
+        <RcordSwitch
+          bind:checked={adult}
+          label="Salon réservé aux adultes (18+)"
+          hint="Chaque membre confirme son âge avant d'en voir le contenu ; ses médias sont marqués sensibles. Les comptes protégés ne voient plus ce salon."
+          disabled={$app.safety?.protected === true}
+          testid="channel-edit-nsfw"
+        />
+        {#if $app.safety?.protected === true}
+          <p class="ui-hint">Votre compte est protégé : il ne peut pas marquer un salon 18+.</p>
+        {/if}
       {/if}
       {#if takesSummaries}
         <RcordSwitch

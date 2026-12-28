@@ -130,6 +130,16 @@ Quand le mode lent est actif, une ligne sous le composeur l’annonce (« Mode l
 
 Un salon vocal limité affiche son occupation à droite de son nom, par exemple `2/5`, en rouge quand il est plein. Rejoindre un salon plein échoue avec « Ce salon vocal est plein » ; les membres qui peuvent déplacer des membres entrent quand même, et personne n’est sorti quand on abaisse la limite.
 
+### Salons 18+ (J63b)
+
+Dans « Modifier le salon », l’interrupteur « Salon 18+ » réserve un salon aux adultes (tous les types, sauf une catégorie). Le changement vaut tout de suite, sans déconnecter personne, et s’inscrit au journal d’audit. Une icône d’avertissement le signale dans la liste.
+
+- À la première ouverture, rcord demande « J’ai 18 ans ou plus » ou « Revenir ». Il ne vérifie pas votre âge et ne garde que votre réponse, jamais une date de naissance.
+- Sans réponse, le salon reste dans la liste, mais le serveur ne vous envoie rien de son contenu : messages, fils, fichiers, recherche, messages épinglés, mentions, notifications, appel.
+- La réponse vaut pour tous vos appareils. « Paramètres », « Confidentialité », « Salons 18+ », « Retirer ma réponse » referme tout de suite ces salons partout.
+- Un compte protégé ne voit aucun salon 18+, même s’il possède le serveur.
+- Un robot n’a pas d’âge : il lit ces salons selon ses permissions.
+
 ### Menus du clic droit (J19)
 
 Un clic droit (ou un appui long sur un écran tactile, ou la touche Menu) ouvre un menu propre à ce qui est visé. Le menu reste dans la fenêtre, se parcourt aux flèches haut et bas, s’active par Entrée ; flèche droite ouvre un sous-menu, flèche gauche le referme, Échap ferme le menu. Une action irréversible demande un second clic (« Confirmer : … »). Maj + clic droit, ou un clic droit sur un lien, une image d’un message ou un texte sélectionné, garde le menu du navigateur.
@@ -258,6 +268,13 @@ Joignez des fichiers par le bouton « Joindre un fichier », par glisser-dépose
 - **Visionneuse (J18).** Un clic sur une image jointe l’ouvre en plein écran sur fond assombri, dans sa taille d’origine. Flèche gauche et Flèche droite passent d’une image à l’autre quand le message en porte plusieurs ; un clic sur l’image, la molette, « + », « − » et « 0 » règlent le zoom (de 100 à 400 %), et l’image zoomée se déplace en la faisant glisser. « Ouvrir l’original » l’ouvre dans un nouvel onglet, « Télécharger » l’enregistre ; Échap, le bouton de fermeture ou un clic sur le fond referment. Ctrl, Maj ou Cmd avec le clic gardent le comportement d’un lien.
 
 **Marquer comme spoiler (J28).** Chaque fichier en attente d’envoi porte une case « Spoiler » (un fichier nommé `SPOILER_…` la coche d’office). Une image marquée arrive floutée avec la pastille « SPOILER » et se dévoile au clic, selon le réglage « Afficher les spoilers » ; un autre fichier marqué s’affiche « Fichier masqué ». Une image masquée n’entre pas dans la visionneuse tant qu’elle n’est pas dévoilée.
+
+### Médias sensibles (J63b)
+
+- La case « Sensible » d’un fichier en attente d’envoi le masque chez les autres. Un modérateur (« Gérer les messages ») peut marquer un message déjà envoyé par le menu du message ; son geste s’inscrit au journal d’audit. Tout fichier d’un salon 18+ est marqué d’office, et le reste si le salon cesse d’être 18+.
+- Un média masqué est remplacé par une vignette neutre, « Média sensible — Cliquer pour révéler ». L’image n’est pas téléchargée avant le clic.
+- « Paramètres », « Confidentialité », « Médias sensibles » : « Tout afficher », « Masquer les médias marqués sensibles » (réglage d’origine), « Masquer aussi les médias des personnes qui ne sont pas vos amis », « Tout masquer avant le clic ». Les aperçus de liens suivent le même choix.
+- rcord n’analyse aucune image : seule la marque compte. Les fichiers d’une conversation secrète ne la portent pas ; les deux derniers choix s’y appliquent quand même.
 
 ### Aperçus de liens et vidéos (J18)
 
@@ -479,6 +496,34 @@ Section « Mon compte » :
 - **Supprimer le compte** : mot de passe, « Supprimer mon compte », puis « Oui, supprimer mon compte ». Votre profil est anonymisé, vos messages restent signés « Utilisateur supprimé », vos sessions, relations, appartenances aux serveurs, préférences, envois en attente et avatar sont effacés, vous quittez vos groupes privés (les conversations à deux restent), et votre nom est libéré. La suppression est refusée tant que vous possédez un serveur : transférez-le ou supprimez-le d’abord.
 
 Aucune donnée n’est envoyée à un service tiers par défaut. Les icônes de serveur et les images de liens saisies par les membres sont chargées depuis leur site d’origine.
+
+### Compte protégé (J63b)
+
+La case « Compte protégé, pour un adolescent » de l’inscription, ou l’interrupteur « Protéger ce compte » de « Paramètres », « Confidentialité » :
+
+- les messages privés de personnes qui ne sont pas vos amis arrivent dans les demandes de messages, quel que soit l’autre réglage ;
+- les médias sensibles sont masqués au départ, et « Tout afficher » n’est plus proposé ;
+- les salons 18+ disparaissent ;
+- vos jeux et activités ne sont montrés qu’à vos amis ;
+- rcord prévient avant chaque lien extérieur.
+
+rcord ne vérifie pas l’âge et n’enregistre que ce choix, jamais une date de naissance.
+
+### Espace Famille (J63b)
+
+« Paramètres », « Espace Famille ». Le lien se crée à deux, et rien n’est partagé avant l’accord de l’adolescent :
+
+1. L’adolescent choisit « Créer un code » : un code et un QR code, valables 10 minutes et une seule fois.
+2. Le parent le recopie ou le scanne sur son propre compte, puis « Envoyer la demande ».
+3. L’adolescent lit la liste de ce qui sera partagé, puis « J’accepte de partager ce résumé » ou « Refuser ». Sans réponse, la demande expire au bout de 24 heures.
+
+Le parent voit, sur 7 jours et jamais avant l’accord : le nom des nouveaux amis, le nom des serveurs rejoints, le nombre d’appels privés vocaux et vidéo (sans dire avec qui), et le type des changements de réglages de sécurité. Il ne voit jamais un message, un fichier, un salon, une conversation secrète ni un correspondant. L’adolescent peut lire exactement le même résumé, et une icône près de son nom rappelle que le lien existe.
+
+- **Rompre le lien** : l’un ou l’autre, à tout moment, sans mot de passe parental. L’autre personne en est avertie, et les données du lien sont effacées. Un nouveau lien repart de zéro.
+- **Verrou** : le parent peut empêcher l’adolescent de retirer la protection de son compte. Le verrou tient tant que le lien existe. L’adolescent peut rompre le lien à tout moment, sans mot de passe parental : le parent en est averti aussitôt, et la protection du compte redevient modifiable.
+- Un compte protégé ne peut pas être parent, et un compte ne peut pas être à la fois parent et adolescent. Trois parents au plus par adolescent, dix adolescents par parent.
+
+L’export de vos données contient vos réglages, vos liens et ce qui est partagé.
 
 ## 18. Application de bureau Windows et accès par un lien
 

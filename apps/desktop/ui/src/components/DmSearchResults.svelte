@@ -74,6 +74,7 @@
           content={hit.message.content}
           edited={hit.message.edited}
           attachments={hit.message.attachments ?? []}
+          authorId={hit.message.author_id}
           authorName={displayName(author, hit.message.author_id)}
           avatarUrl={author?.avatar_url ?? null}
           accent={accentColor(hit.message.author_id)}

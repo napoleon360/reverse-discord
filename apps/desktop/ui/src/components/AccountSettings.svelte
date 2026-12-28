@@ -40,6 +40,8 @@
   ];
 
   const loadProfiles = () => import("./settings/ProfilesSettings.svelte");
+  const loadSafety = () => import("./settings/SafetySettings.svelte");
+  const loadFamily = () => import("./settings/FamilySettings.svelte");
   const loadIdentity = () => import("./settings/AccountIdentitySettings.svelte");
   const loadQrApproval = () => import("./settings/QrApprovalSettings.svelte");
   const loadConnections = () => import("./settings/ConnectionsSettings.svelte");
@@ -444,6 +446,23 @@
   {:else if shown === "privacy"}
     <div class="pane" data-testid="settings-panel-privacy">
       <PrivacySettings />
+      {#await loadSafety()}
+        {@render loading()}
+      {:then loaded}
+        <loaded.default onfamily={() => goTo("family", null)} />
+      {:catch}
+        {@render failed()}
+      {/await}
+    </div>
+  {:else if shown === "family"}
+    <div class="pane" data-testid="settings-panel-family">
+      {#await loadFamily()}
+        {@render loading()}
+      {:then loaded}
+        <loaded.default onsafety={() => goTo("privacy", "protected-account")} />
+      {:catch}
+        {@render failed()}
+      {/await}
     </div>
   {:else if shown === "devices"}
     <div class="pane" data-testid="settings-panel-devices">

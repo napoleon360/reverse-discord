@@ -123,6 +123,11 @@ pub async fn follow(
         ));
     }
     require_channel_permission(&state, &target, user.id, Permissions::MANAGE_WEBHOOKS).await?;
+    if source.nsfw && !target.nsfw {
+        return Err(AppError::BadRequest(
+            "an 18+ announcement channel can only be followed from an 18+ channel".into(),
+        ));
+    }
     state.throttle(
         &format!("channel-follow:{}", user.id),
         FOLLOW_RATE,
@@ -301,7 +306,7 @@ pub async fn crosspost(
             follows::delete(&state.db.pool, stored.id).await?;
             continue;
         }
-        match relay(&state, &stored, &author_name, &snapshot).await {
+        match relay(&state, &channel, &stored, &author_name, &snapshot).await {
             Ok(true) => delivered += 1,
             Ok(false) => {}
             Err(error) => {
@@ -343,6 +348,7 @@ async fn relay_author(state: &AppState, guild_id: GuildId) -> AppResult<UserId> 
 
 async fn relay(
     state: &AppState,
+    source: &Channel,
     stored: &StoredFollow,
     author_name: &str,
     snapshot: &ForwardedMessage,
@@ -350,7 +356,9 @@ async fn relay(
     let Some(target) = channels::get(&state.db.pool, stored.target_channel_id)
         .await?
         .filter(|target| {
-            target.kind == ChannelType::Text && target.guild_id == stored.target_guild_id
+            target.kind == ChannelType::Text
+                && target.guild_id == stored.target_guild_id
+                && (target.nsfw || !source.nsfw)
         })
     else {
         return Ok(false);

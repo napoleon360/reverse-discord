@@ -35,6 +35,7 @@
   let username = $state("");
   let password = $state("");
   let inviteCode = $state("");
+  let sheltered = $state(false);
   let totpCode = $state("");
   let useBackup = $state(false);
   let busy = $state(false);
@@ -253,7 +254,7 @@
     revealed = false;
     const registeringNow = registering;
     const code = registeringNow && registration === "invite_only" ? inviteCode : null;
-    const signedIn = await signIn(registeringNow ? "register" : "login", baseUrl, username, password, code, null);
+    const signedIn = await signIn(registeringNow ? "register" : "login", baseUrl, username, password, code, null, registeringNow && sheltered);
     busy = false;
     if (signedIn) {
       password = "";
@@ -686,6 +687,13 @@
                     </li>
                   {/each}
                 </ul>
+                {#if registering}
+                  {#await import("./ShelterChoice.svelte") then loaded}
+                    <loaded.default bind:checked={sheltered} />
+                  {:catch}
+                    <p class="field-note">Le choix « compte protégé » n'a pas pu être chargé : il reste disponible dans Confidentialité.</p>
+                  {/await}
+                {/if}
                 {#if registration === "invite_only"}
                   <div class="field">
                     <label for="auth-invite">Code d'invitation</label>

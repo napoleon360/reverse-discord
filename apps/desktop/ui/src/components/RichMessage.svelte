@@ -43,6 +43,8 @@
     reactions?: ReactionSummary[];
     attachments?: Attachment[];
     authorName: string;
+    authorId?: Id | null;
+    adult?: boolean;
     authorColor?: string | null;
     nameLook?: NameLook | null;
     tag?: WornTag | null;
@@ -134,6 +136,8 @@
     reactions = [],
     attachments = NO_ATTACHMENTS,
     authorName,
+    authorId = null,
+    adult = false,
     authorColor = null,
     nameLook = null,
     tag = null,
@@ -814,7 +818,7 @@
         {#if showCards && !hidden}
           {#await import("./EmbedList.svelte") then loaded}
             {@const EmbedList = loaded.default}
-            <EmbedList {embeds} links={cardLinks} {onsuppress} />
+            <EmbedList {embeds} links={cardLinks} {authorId} {adult} {onsuppress} />
           {:catch}
             <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Aperçus de liens indisponible hors ligne : reconnectez-vous puis réessayez.</p>
           {/await}
@@ -885,7 +889,7 @@
               {/each}
             </div>
           {:then loaded}
-            <loaded.default {attachments} {savedFiles} {onsave} {onrefresh} />
+            <loaded.default {attachments} {savedFiles} {authorId} {adult} {onsave} {onrefresh} />
           {:catch}
             <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Pièces jointes indisponible hors ligne : reconnectez-vous puis réessayez.</p>
           {/await}

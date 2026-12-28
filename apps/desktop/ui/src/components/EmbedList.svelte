@@ -1,5 +1,7 @@
 <script lang="ts">
   import { absoluteUrl } from "../lib/api";
+  import type { Id } from "../lib/api";
+  import { mediaVeil, stranger } from "../lib/mediaVeil";
   import { embedsHeld } from "../lib/dataSaver";
   import { app } from "../lib/store";
   import { linkCards, readEmbeds } from "../lib/embeds";
@@ -13,20 +15,30 @@
   type Props = {
     embeds: readonly unknown[];
     links: readonly LinkSource[];
+    authorId?: Id | null;
+    adult?: boolean;
     onsuppress?: () => void;
   };
 
-  let { embeds, links, onsuppress }: Props = $props();
+  let { embeds, links, authorId = null, adult = false, onsuppress }: Props = $props();
 
   const cards = $derived(linkCards(readEmbeds(embeds), links).filter((card) => !($streamer.hideInvites && leadsToInvite(card.url))));
   let revealed = $state(false);
+  let uncovered = $state<Record<string, boolean>>({});
+  const veil = $derived(
+    mediaVeil($app.safety, {
+      flagged: adult,
+      own: authorId !== null && authorId === $app.user?.id,
+      stranger: stranger($app, authorId),
+    }),
+  );
   const held = $derived(embedsHeld($app.settings.ui.data_saver_mode === true, revealed));
 
   function zoom(url: string): void {
     const items: LightboxItem[] = [];
     for (const card of cards) {
       const src = absoluteUrl(card.embed?.thumbnail?.url);
-      if (card.embed !== null && src !== null) {
+      if (card.embed !== null && src !== null && (veil === "none" || uncovered[card.url] === true)) {
         items.push({
           key: card.url,
           src,
@@ -53,6 +65,8 @@
         host={card.host}
         path={card.path}
         embed={card.embed}
+        veil={uncovered[card.url] === true ? "none" : veil}
+        onuncover={() => (uncovered = { ...uncovered, [card.url]: true })}
         {onsuppress}
         onzoom={() => zoom(card.url)}
       />

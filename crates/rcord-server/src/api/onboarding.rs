@@ -97,7 +97,7 @@ async fn checked_config(
     defaults: &[ChannelId],
 ) -> AppResult<()> {
     let pool = &state.db.pool;
-    let visible = roles::visible_channel_ids(pool, guild_id, editor)
+    let visible = roles::listed_channel_ids(pool, guild_id, editor)
         .await?
         .unwrap_or_default();
     let options = prompts.iter().flat_map(|prompt| prompt.options.iter());
@@ -144,7 +144,7 @@ async fn member_view(
 ) -> AppResult<MemberOnboarding> {
     let pool = &state.db.pool;
     let stored = store::get(pool, guild_id).await?.unwrap_or_default();
-    let visible = roles::visible_channel_ids(pool, guild_id, user_id)
+    let visible = roles::listed_channel_ids(pool, guild_id, user_id)
         .await?
         .unwrap_or_default();
     let known_roles: Vec<RoleId> = roles::list(pool, guild_id)

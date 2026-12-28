@@ -101,6 +101,7 @@ export type Attachment = {
   duration_ms?: number | null;
   waveform?: string | null;
   spoiler?: boolean;
+  sensitive?: boolean;
   encrypted?: boolean;
   animated?: boolean;
   description?: string | null;
@@ -366,6 +367,7 @@ export type ChannelPatch = {
   is_temp_voice_generator?: boolean;
   is_announcement?: boolean;
   default_spoiler?: boolean;
+  nsfw?: boolean;
   summaries_disabled?: boolean;
   voice_encrypted?: boolean;
 };
@@ -398,6 +400,7 @@ export type Channel = {
   temp_voice_owner_id?: Id;
   is_announcement?: boolean;
   default_spoiler?: boolean;
+  nsfw?: boolean;
   summaries_disabled?: boolean;
   voice_encrypted?: boolean;
 };
@@ -707,6 +710,7 @@ export type AuditActionType =
   | "sticker_update"
   | "sticker_delete"
   | "message_reactions_clear"
+  | "message_sensitive_update"
   | "member_nick_update"
   | "automod_raid_lockdown"
   | "automod_raid_lift"
@@ -1250,8 +1254,12 @@ export async function register(
   username: string,
   password: string,
   inviteCode: string | null = null,
+  sheltered = false,
 ): Promise<Session> {
-  const body: Record<string, string> = { username, password };
+  const body: Record<string, string | boolean> = { username, password };
+  if (sheltered) {
+    body.protected = true;
+  }
   if (inviteCode !== null && inviteCode.trim() !== "") {
     body.invite_code = inviteCode.trim();
   }
@@ -1484,8 +1492,8 @@ export function uploadFile(
   };
 }
 
-export function setUploadSpoiler(attachmentId: Id, spoiler: boolean): Promise<Attachment> {
-  return request<Attachment>("PATCH", `/uploads/${idSegment(attachmentId)}`, { spoiler });
+export function setUploadMarks(attachmentId: Id, marks: { spoiler?: boolean; sensitive?: boolean }): Promise<Attachment> {
+  return request<Attachment>("PATCH", `/uploads/${idSegment(attachmentId)}`, marks);
 }
 
 export function deleteUpload(attachmentId: Id): Promise<void> {

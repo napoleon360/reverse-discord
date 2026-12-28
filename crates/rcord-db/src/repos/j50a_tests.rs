@@ -83,6 +83,7 @@ fn file(id: u64, message_id: Option<MessageId>, description: Option<&str>) -> St
         duration_ms: None,
         waveform: None,
         spoiler: id.is_multiple_of(2),
+        sensitive: false,
         encrypted: false,
         animated: false,
         description: description.map(str::to_string),
@@ -125,10 +126,10 @@ async fn migration_0048_types_commands_and_hands_manage_roles_to_channel_manager
     let directory = scratch("migration");
     let db = migrated_from_0047(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 75);
+    assert_eq!(crate::pool::latest_migration(), 76);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        75
+        76
     );
     let manager = count(pool, "SELECT permissions FROM roles WHERE id = 101").await;
     assert_eq!(
@@ -178,7 +179,7 @@ async fn migration_0048_types_commands_and_hands_manage_roles_to_channel_manager
     assert!(
         backups
             .iter()
-            .any(|name| name.starts_with("pre-migration-0047-to-0075-")),
+            .any(|name| name.starts_with("pre-migration-0047-to-0076-")),
         "{backups:?}"
     );
     db.pool.close().await;

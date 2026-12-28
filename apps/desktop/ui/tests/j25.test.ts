@@ -459,7 +459,7 @@ test("keybinds parse, match, refuse reserved combos and report conflicts", () =>
 test("the settings tree has every requested section, grouped like Discord", () => {
   const web = groupedEntries({ desktop: false, customServer: false });
   assert.deepEqual(web.map((group) => group.id), ["user", "app", "activity", "developers"]);
-  assert.deepEqual(web[0].entries.map((entry) => entry.id), ["account", "profiles", "privacy", "devices", "encryption", "connections", "data"]);
+  assert.deepEqual(web[0].entries.map((entry) => entry.id), ["account", "profiles", "privacy", "family", "devices", "encryption", "connections", "data"]);
   assert.deepEqual(web[1].entries.map((entry) => entry.id), [
     "appearance",
     "custom-css",

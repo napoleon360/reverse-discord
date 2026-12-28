@@ -39,9 +39,13 @@ const EVERYONE_MIGRATION: &str = include_str!("../../migrations/0008_everyone_ro
 const LATER_COLUMNS: &str = "ALTER TABLE roles ADD COLUMN mentionable INTEGER NOT NULL DEFAULT 1;
      ALTER TABLE messages ADD COLUMN thread_id INTEGER;
      ALTER TABLE users ADD COLUMN username_canonical TEXT;
+     ALTER TABLE users ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE users ADD COLUMN is_system INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE dm_messages ADD COLUMN group_event TEXT;
      ALTER TABLE dm_recipients ADD COLUMN request_status TEXT;
-     CREATE TABLE user_ignores (user_id INTEGER, target_user_id INTEGER);";
+     CREATE TABLE user_ignores (user_id INTEGER, target_user_id INTEGER);
+     ALTER TABLE channels ADD COLUMN nsfw INTEGER NOT NULL DEFAULT 0;
+     CREATE TABLE account_safety (user_id INTEGER, protected INTEGER, age_confirmed_at INTEGER);";
 const MESSAGING_MIGRATION: &str = include_str!("../../migrations/0009_j2_messaging.sql");
 
 type LegacyAttachmentRow = (
@@ -116,6 +120,7 @@ fn channel(id: ChannelId, kind: ChannelType, position: i32) -> Channel {
         summaries_disabled: false,
         permission_overwrites: Vec::new(),
         voice_encrypted: false,
+        nsfw: false,
     }
 }
 
@@ -139,6 +144,7 @@ fn upload(id: u64, uploader: UserId, thumb: Option<&str>) -> StoredAttachment {
         duration_ms: None,
         waveform: None,
         spoiler: false,
+        sensitive: false,
         encrypted: false,
         animated: false,
         description: None,

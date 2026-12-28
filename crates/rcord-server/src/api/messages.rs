@@ -8,7 +8,7 @@ use super::moderation::require_participation;
 use super::polls::validated_poll;
 use super::roles::{channel_access, ChannelAccess};
 use super::uploads::present_grouped;
-use crate::auth::Caller;
+use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
@@ -39,7 +39,8 @@ use rcord_proto::moderation::AuditActionType;
 use rcord_proto::poll::Poll;
 use rcord_proto::rest::{
     ephemeral_expiry, is_ephemeral_ttl, strip_silent_prefix, AroundMessagesQuery, Channel,
-    CreateMessageRequest, EditMessageRequest, HistoryWindow, Message, MAX_ATTACHMENTS_PER_MESSAGE,
+    CreateMessageRequest, EditMessageRequest, HistoryWindow, MarkSensitiveRequest, Message,
+    MAX_ATTACHMENTS_PER_MESSAGE,
 };
 use rcord_proto::{Permissions, ProtoError};
 use std::collections::HashMap;
@@ -1036,6 +1037,53 @@ pub async fn delete(
             .await;
     }
     Ok("ok")
+}
+
+pub async fn mark_sensitive(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((channel_id, message_id)): Path<(u64, u64)>,
+    Json(body): Json<MarkSensitiveRequest>,
+) -> AppResult<Json<Message>> {
+    let access = channel_access(&state, channel_id, user.id).await?;
+    access.require(Permissions::MANAGE_MESSAGES)?;
+    require_participation(&state, access.channel.guild_id, user.id).await?;
+    let channel = access.channel;
+    let message = channel_message(&state, &channel, message_id).await?;
+    if channel.nsfw && !body.sensitive {
+        return Err(AppError::BadRequest(
+            "every file of an 18+ channel stays marked as sensitive".into(),
+        ));
+    }
+    let marked = attachments::mark_sensitive(&state.db.pool, message.id, body.sensitive).await?;
+    let author_id = message.author_id;
+    let mut shown = vec![message];
+    hydrate(&state, &mut shown, user.id).await?;
+    let updated = shown.remove(0);
+    if updated.attachments.is_empty() {
+        return Err(AppError::BadRequest(
+            "this message carries no file to mark".into(),
+        ));
+    }
+    if marked {
+        let update = MessageUpdate::new(channel.guild_id, &updated)
+            .with_attachments(updated.attachments.clone());
+        announce(&state, &channel, MESSAGE_UPDATE, &update);
+        Audit::new(
+            channel.guild_id,
+            user.id,
+            AuditActionType::MessageSensitiveUpdate,
+        )
+        .target(author_id)
+        .changes(serde_json::json!({
+            "channel_id": channel.id,
+            "message_id": updated.id,
+            "sensitive": body.sensitive,
+        }))
+        .record(&state)
+        .await;
+    }
+    Ok(Json(updated))
 }
 
 pub(super) async fn erase(state: &AppState, channel: &Channel, msg: &Message) -> AppResult<()> {

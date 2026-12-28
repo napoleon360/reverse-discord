@@ -78,6 +78,7 @@ export interface Channel {
   is_announcement?: boolean;
   summaries_disabled?: boolean;
   voice_encrypted?: boolean;
+  nsfw?: boolean;
   permission_overwrites?: PermissionOverwrite[];
 }
 
@@ -260,6 +261,7 @@ export interface Attachment {
   size?: number;
   url?: string;
   spoiler?: boolean;
+  sensitive?: boolean;
   description?: string | null;
 }
 
@@ -542,6 +544,7 @@ export type AuditActionType =
   | "sticker_update"
   | "sticker_delete"
   | "message_reactions_clear"
+  | "message_sensitive_update"
   | "member_nick_update"
   | "automod_raid_lockdown"
   | "automod_raid_lift"
@@ -666,6 +669,7 @@ export interface UpdateChannel {
   is_temp_voice_generator?: boolean;
   is_announcement?: boolean;
   voice_encrypted?: boolean;
+  nsfw?: boolean;
 }
 
 export interface RoleSpec {

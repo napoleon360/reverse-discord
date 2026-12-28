@@ -231,6 +231,7 @@
                       content={message.content}
                       edited={message.edited}
                       attachments={message.attachments ?? []}
+                      authorId={message.author_id}
                       authorName={name}
                       avatarUrl={entry.sender.avatar_url ?? null}
                       accent={accentColor(message.author_id)}

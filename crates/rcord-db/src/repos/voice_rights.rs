@@ -1,4 +1,5 @@
 use super::roles::{effective_permissions, layered_overwrites, MemberAccess};
+use super::safety::Standing;
 use rcord_proto::ids::{ChannelId, GuildId, RoleId, SessionId, Snowflake, UserId};
 use rcord_proto::rest::ChannelType;
 use rcord_proto::social::{ChannelOverwrite, OverwriteTarget};
@@ -63,6 +64,7 @@ pub struct Room {
     pub user_limit: u32,
     pub generator: bool,
     pub sealed: Read<bool>,
+    nsfw: Read<bool>,
     parent: Option<u64>,
     owner: Read<Option<u64>>,
     everyone: Read<u64>,
@@ -75,6 +77,7 @@ pub struct Member {
     pub timed_out_until: Read<Option<i64>>,
     pub screening_pending: Read<bool>,
     pub held_until: Read<Option<i64>>,
+    standing: Read<Standing>,
     roles: Read<Vec<(u64, u64)>>,
 }
 
@@ -135,7 +138,7 @@ const BOTS: &str = "SELECT w.key, a.bot_user_id, a.owner_id, u.is_bot, u.is_disa
 const ROOMS: &str = "SELECT w.key, c.guild_id,
    CASE WHEN EXISTS (SELECT 1 FROM forum_channels f WHERE f.channel_id = c.id) THEN 'forum'
         WHEN EXISTS (SELECT 1 FROM stage_channels s WHERE s.channel_id = c.id) THEN 'stage' ELSE c.kind END,
-   c.parent_id, c.user_limit, c.is_temp_voice_generator, g.owner_id, e.guild_id, e.permissions, c.voice_encrypted
+   c.parent_id, c.user_limit, c.is_temp_voice_generator, g.owner_id, e.guild_id, e.permissions, c.voice_encrypted, c.nsfw
  FROM json_each(?1) w CROSS JOIN channels c ON c.id = w.value
  LEFT JOIN guilds g ON g.id = c.guild_id LEFT JOIN roles e ON e.id = c.guild_id";
 
@@ -147,14 +150,16 @@ const MEMBERS: &str = "SELECT w.key, m.user_id, u.is_bot, CAST(strftime('%s', m.
    EXISTS (SELECT 1 FROM guild_member_sanctions d WHERE d.guild_id = json_extract(w.value, '$[0]') AND d.user_id > 9223372036854775807)
      OR EXISTS (SELECT 1 FROM guild_member_sanctions d WHERE d.guild_id > 9223372036854775807 AND d.user_id = json_extract(w.value, '$[1]')),
    EXISTS (SELECT 1 FROM guild_screening_pending d WHERE d.guild_id = json_extract(w.value, '$[0]') AND d.user_id > 9223372036854775807)
-     OR EXISTS (SELECT 1 FROM guild_screening_pending d WHERE d.guild_id > 9223372036854775807 AND d.user_id = json_extract(w.value, '$[1]'))
+     OR EXISTS (SELECT 1 FROM guild_screening_pending d WHERE d.guild_id > 9223372036854775807 AND d.user_id = json_extract(w.value, '$[1]')),
+   COALESCE(y.protected, 0), y.age_confirmed_at IS NOT NULL, u.is_system
  FROM json_each(?1) w
  LEFT JOIN guild_members m ON m.guild_id = json_extract(w.value, '$[0]') AND m.user_id = json_extract(w.value, '$[1]')
  LEFT JOIN users u ON u.id = m.user_id
  LEFT JOIN guilds g ON g.id = m.guild_id
  LEFT JOIN guild_member_sanctions s ON s.guild_id = m.guild_id AND s.user_id = m.user_id
  LEFT JOIN guild_screening_pending p ON p.guild_id = m.guild_id AND p.user_id = m.user_id
- LEFT JOIN guild_raid_states r ON r.guild_id = m.guild_id";
+ LEFT JOIN guild_raid_states r ON r.guild_id = m.guild_id
+ LEFT JOIN account_safety y ON y.user_id = m.user_id";
 
 const ROLES: &str = "SELECT w.key, (SELECT group_concat(
      CASE WHEN typeof(mr.role_id) <> 'integer' THEN '!'
@@ -320,6 +325,7 @@ fn room(row: &SqliteRow) -> Read<Room> {
         user_limit: u32::try_from(field::<i64>(row, 4)?).map_err(|_| Damaged)?,
         generator: field(row, 5)?,
         sealed: field(row, 9),
+        nsfw: field(row, 10),
         owner: field::<Option<i64>>(row, 6).map(|owner| owner.map(|owner| owner as u64)),
         everyone,
     })
@@ -338,6 +344,12 @@ fn held(row: &SqliteRow, owner: bool) -> Read<Option<i64>> {
         return Ok(None);
     }
     field(row, 10).map(Some)
+}
+
+fn standing(row: &SqliteRow) -> Read<Standing> {
+    let robot = field::<Option<bool>>(row, 2)?.unwrap_or(false)
+        || field::<Option<bool>>(row, 17)?.unwrap_or(false);
+    Ok(Standing::of(robot, field(row, 15)?, field(row, 16)?))
 }
 
 fn member(row: &SqliteRow) -> Read<Option<Member>> {
@@ -370,6 +382,7 @@ fn member(row: &SqliteRow) -> Read<Option<Member>> {
         timed_out_until: until,
         screening_pending: screened,
         held_until: owner.and_then(|owner| held(row, owner)),
+        standing: standing(row),
         roles: Err(Damaged),
     }))
 }
@@ -712,6 +725,7 @@ impl Facts {
             .iter()
             .fold(room.everyone?, |held, (_, bits)| held | bits);
         let owner = room.owner?.ok_or(Damaged)? == user_id.as_u64();
+        let nsfw = room.nsfw?;
         let access = MemberAccess {
             guild_id: room.guild_id,
             user_id,
@@ -724,6 +738,10 @@ impl Facts {
                 .iter()
                 .map(|(role, _)| RoleId::from_u64(*role))
                 .collect(),
+            standing: match nsfw {
+                true => member.standing?,
+                false => Standing::Cleared,
+            },
         };
         let mut targets = vec![guild, user_id.as_u64()];
         targets.extend(roles.iter().map(|(role, _)| *role));
@@ -735,6 +753,6 @@ impl Facts {
             None => Vec::new(),
         };
         let layered = layered_overwrites(channel_id, &inherited, &own);
-        Ok(effective_permissions(&access, &layered))
+        Ok(effective_permissions(&access, nsfw, &layered))
     }
 }

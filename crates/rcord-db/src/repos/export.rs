@@ -4,10 +4,11 @@ use super::{
 };
 use rcord_proto::gateway::PresenceStatus;
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, SessionId, UserId};
+use rcord_proto::safety::FamilyRole;
 use rcord_proto::security::{
     describe_device, DataExport, ExportedAccount, ExportedAttachment, ExportedBookmark,
     ExportedDmMessage, ExportedGuild, ExportedMessage, ExportedPollVote, ExportedRelationship,
-    SessionInfo, EXPORT_FORMAT, EXPORT_VERSION,
+    ExportedSafety, SessionInfo, EXPORT_FORMAT, EXPORT_VERSION,
 };
 use sqlx::SqlitePool;
 use std::collections::hash_map::Entry;
@@ -396,6 +397,21 @@ pub async fn collect(
     Ok(Some(exported))
 }
 
+async fn safety(pool: &SqlitePool, user_id: UserId, now: i64) -> sqlx::Result<ExportedSafety> {
+    let family_links = super::family::links(pool, user_id, now).await?;
+    let mut shared_with_parents = Vec::new();
+    for link in &family_links {
+        if link.role == FamilyRole::Youth {
+            shared_with_parents.extend(super::family::overview(pool, link.id, now).await?);
+        }
+    }
+    Ok(ExportedSafety {
+        settings: super::safety::settings(pool, user_id).await?,
+        family_links,
+        shared_with_parents,
+    })
+}
+
 pub async fn head(
     pool: &SqlitePool,
     user_id: UserId,
@@ -520,5 +536,6 @@ pub async fn head(
             .collect(),
         chess_exercises: super::chess_exercises::exported(pool, user_id).await?,
         marketplace: super::marketplace::exported(pool, user_id).await?,
+        safety: Some(safety(pool, user_id, generated_at).await?),
     }))
 }

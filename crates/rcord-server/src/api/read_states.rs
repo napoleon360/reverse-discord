@@ -22,7 +22,7 @@ pub(crate) async fn snapshot(state: &AppState, user_id: UserId) -> sqlx::Result<
     let pool = &state.db.pool;
     let mut visible: Vec<ChannelId> = Vec::new();
     for guild in guilds::list_for_user(pool, user_id).await? {
-        if let Some(channel_ids) = roles::visible_channel_ids(pool, guild.id, user_id).await? {
+        if let Some(channel_ids) = roles::listed_channel_ids(pool, guild.id, user_id).await? {
             visible.extend(channel_ids);
         }
     }
@@ -93,7 +93,7 @@ pub async fn ack_guild(
 ) -> AppResult<Json<GuildAck>> {
     let guild_id = GuildId::from_u64(guild_id);
     let pool = &state.db.pool;
-    let visible = roles::visible_channel_ids(pool, guild_id, user.id)
+    let visible = roles::listed_channel_ids(pool, guild_id, user.id)
         .await?
         .ok_or(AppError::NotFound)?;
     throttle(&state, user.id)?;

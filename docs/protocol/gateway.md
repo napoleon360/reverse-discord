@@ -372,3 +372,12 @@ Les commandes proposées dans un MP se relisent avec `GET /dms/{id}/commands` ; 
 - Opcode 21 (`Voice MLS Withdraw`) : voir `voice-e2ee.md`, section 3. Une session de robot l’ignore, comme les opcodes 17 à 20.
 - `CHANNEL_CREATE`, `CHANNEL_UPDATE`, `GUILD_CREATE` et `READY` portent `voice_encrypted: true` sur un salon vocal réglé sur « Chiffré » (absent sinon). Le réglage vaut pour le prochain appel ; l’état de l’appel en cours est celui de `VOICE_STATE_UPDATE.encrypted`.
 - `VOICE_SERVER_UPDATE.encrypted: true` dit à un robot que l’appel est chiffré : il garde sa place, ses paquets sont jetés et il n’en reçoit aucun.
+
+## Salons 18+, compte protégé et Espace Famille (J63b)
+
+- `READY.safety` : l’état de `GET /users/@me/safety`. Absent pour un robot.
+- `USER_SAFETY_UPDATE` : le même objet, aux sessions du compte seulement.
+- `FAMILY_UPDATE` : `{ link_id, ended }`, aux sessions des deux personnes du lien. Il ne porte aucune donnée : le client relit la route, qui répond 403 si le lien n’existe plus.
+- Un salon qui devient 18+, un compte qui devient protégé, une confirmation donnée ou retirée agissent sur les sessions ouvertes sans les fermer. Le salon qui sort de la vue d’un compte protégé arrive en `CHANNEL_DELETE`, celui qui y revient en `CHANNEL_CREATE` ; une place vocale perdue est quittée comme pour une permission retirée.
+- Une session sans confirmation d’âge reçoit les événements du salon lui-même (`CHANNEL_UPDATE`), jamais ceux de son contenu.
+- Les activités d’un compte protégé ne partent qu’à ses amis ; statut et texte personnalisé restent inchangés.

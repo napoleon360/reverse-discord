@@ -326,6 +326,9 @@ pub async fn register(
         }
         Err(error) => return Err(error.into()),
     }
+    if body.protected {
+        rcord_db::repos::safety::protect_new_account(&state.db.pool, id).await?;
+    }
     let device_token = generate_token();
     devices::remember(
         &state.db.pool,

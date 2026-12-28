@@ -6,6 +6,7 @@ export type UserSection =
   | "account"
   | "profiles"
   | "privacy"
+  | "family"
   | "devices"
   | "encryption"
   | "connections"
@@ -126,6 +127,21 @@ export const SETTINGS_TREE: readonly TreeEntry[] = [
     options: [
       { label: "Qui peut m'envoyer un message privé" },
       { label: "Qui peut m'envoyer une demande d'ami" },
+      { label: "Médias sensibles", anchor: "sensitive-media" },
+      { label: "Compte protégé", anchor: "protected-account" },
+      { label: "Salons 18+ et confirmation d'âge", anchor: "age" },
+    ],
+  },
+  {
+    id: "family",
+    group: "user",
+    icon: "users",
+    label: { fr: "Espace Famille", en: "Family space" },
+    options: [
+      { label: "Lier un parent et un adolescent" },
+      { label: "Résumé d'activité partagé" },
+      { label: "Verrouiller la protection du compte" },
+      { label: "Rompre un lien famille" },
     ],
   },
   {

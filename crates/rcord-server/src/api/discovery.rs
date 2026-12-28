@@ -176,6 +176,12 @@ pub async fn join(
         announce_arrival(&state, guild.id, member).await;
         super::moderation::announce_kept_sanctions(&state, guild.id, user.id).await;
         super::automation_engine::member_joined(&state, guild.id, user.id);
+        super::family::witness(
+            &state,
+            user.id,
+            rcord_db::repos::family::Moment::Guild(guild.id),
+        )
+        .await;
         super::raid::after_join(&state, guild.id, user.id).await;
     }
     Ok(Json(InviteAcceptance {

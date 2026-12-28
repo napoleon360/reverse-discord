@@ -1,6 +1,7 @@
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
+use rcord_db::repos::family::Moment;
 use rcord_db::repos::system::{self as repo, NewAnnouncement, Placed, Slot};
 use rcord_proto::ids::{SessionId, SnowflakeGenerator, UserId};
 use rcord_proto::notices::{changelog_content, LoginAlertState, SystemCard};
@@ -161,6 +162,20 @@ pub enum Notice {
         address: Option<String>,
         agent: Option<String>,
     },
+    FamilyRequested {
+        name: String,
+    },
+    FamilyLinked {
+        name: String,
+    },
+    FamilyEnded {
+        name: String,
+        linked: bool,
+    },
+    FamilyLock {
+        name: String,
+        locked: bool,
+    },
 }
 
 pub fn inline(value: Option<&str>) -> String {
@@ -217,7 +232,11 @@ impl Notice {
             | Self::PasskeyAdded { .. }
             | Self::PasskeyRemoved { .. }
             | Self::PasskeyCloned { .. }
-            | Self::QrLoginApproved { .. } => SystemNoticeKind::Security,
+            | Self::QrLoginApproved { .. }
+            | Self::FamilyRequested { .. }
+            | Self::FamilyLinked { .. }
+            | Self::FamilyEnded { .. }
+            | Self::FamilyLock { .. } => SystemNoticeKind::Security,
             Self::ExportReady => SystemNoticeKind::Export,
             Self::Warned { .. }
             | Self::Suspended
@@ -327,6 +346,40 @@ impl Notice {
                 inline(address.as_deref()),
                 inline(agent.as_deref())
             ),
+            Self::FamilyRequested { name } => format!(
+                "**Demande de lien familial**\n\n« {} » a utilisé votre code et demande à relier son compte au vôtre. Rien n’est partagé tant que vous n’avez pas accepté.\n\nOuvrez **Paramètres**, **Espace Famille** pour lire ce qui serait partagé, puis accepter ou refuser.",
+                inline(Some(name))
+            ),
+            Self::FamilyLinked { name } => format!(
+                "**Lien familial actif**\n\nVotre compte est maintenant relié à celui de « {} ». Vous voyez tous les deux exactement la même chose dans **Paramètres**, **Espace Famille**, et chacun peut rompre le lien à tout moment.",
+                inline(Some(name))
+            ),
+            Self::FamilyEnded { name, linked } => {
+                if *linked {
+                    format!(
+                        "**Lien familial rompu**\n\nLe lien entre votre compte et celui de « {} » n’existe plus : plus rien n’est partagé et l’historique partagé a été effacé.",
+                        inline(Some(name))
+                    )
+                } else {
+                    format!(
+                        "**Demande de lien familial annulée**\n\nLa demande entre votre compte et celui de « {} » n’existe plus. Rien n’a été partagé.",
+                        inline(Some(name))
+                    )
+                }
+            }
+            Self::FamilyLock { name, locked } => {
+                if *locked {
+                    format!(
+                        "**Protection verrouillée**\n\n« {} » a verrouillé la protection de votre compte : elle reste active tant que le lien familial existe. Vous pouvez rompre ce lien à tout moment.",
+                        inline(Some(name))
+                    )
+                } else {
+                    format!(
+                        "**Protection déverrouillée**\n\n« {} » a retiré le verrou : vous pouvez de nouveau désactiver la protection de votre compte.",
+                        inline(Some(name))
+                    )
+                }
+            }
         }
     }
 }
@@ -334,6 +387,9 @@ impl Notice {
 pub fn notify(state: &AppState, user_id: UserId, notice: Notice) {
     let state = state.clone();
     tokio::spawn(async move {
+        if let Some(setting) = crate::api::family::setting_of(&notice) {
+            crate::api::family::witness(&state, user_id, Moment::Setting(setting)).await;
+        }
         if let Err(error) = deliver_now(&state, user_id, notice).await {
             warn!(%error, %user_id, "official notice not delivered");
         }

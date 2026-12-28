@@ -4,7 +4,8 @@
   import { motion } from "../lib/avatarMotion";
   import { forgetInvitePreview, loadInvitePreview } from "../lib/inviteActions";
   import { counted } from "../lib/inviteOptions";
-  import { app, redeemInvite, selectGuild } from "../lib/store";
+  import { redeemInvite } from "../lib/lateActions";
+  import { app, selectGuild } from "../lib/store";
   import { streamer } from "../lib/streamerMode";
   import Icon from "./Icon.svelte";
 

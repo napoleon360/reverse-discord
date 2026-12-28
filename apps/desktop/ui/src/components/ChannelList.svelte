@@ -621,7 +621,7 @@
                   aria-pressed={voice ? isActive(channel) : undefined}
                   aria-label={voice
                     ? undefined
-                    : `${channel.is_announcement ? "Salon d'annonces" : "Salon"} ${locked ? "privé " : ""}${channel.name}${mentions > 0 ? `, ${mentions} mention${mentions > 1 ? "s" : ""}` : ""}${activity === null ? "" : ", activité en cours"}${unread ? ", messages non lus" : ""}${muted ? ", en sourdine" : ""}`}
+                    : `${channel.is_announcement ? "Salon d'annonces" : "Salon"} ${locked ? "privé " : ""}${channel.name}${mentions > 0 ? `, ${mentions} mention${mentions > 1 ? "s" : ""}` : ""}${activity === null ? "" : ", activité en cours"}${unread ? ", messages non lus" : ""}${muted ? ", en sourdine" : ""}${channel.nsfw ? ", réservé aux adultes" : ""}`}
                   onclick={() => void open(channel)}
                 >
                   <span class="glyph" aria-hidden="true">
@@ -651,6 +651,11 @@
                   {#if sealed}
                     <span class="seal-icon" aria-hidden="true" title="Salon chiffré (expérimental)" data-testid="channel-sealed">
                       <Icon name="shield" size={13} />
+                    </span>
+                  {/if}
+                  {#if channel.nsfw}
+                    <span class="seal-icon" title="Salon réservé aux adultes (18+)" data-testid="channel-nsfw">
+                      <Icon name="adult" size={14} /><span class="sr-only">, réservé aux adultes</span>
                     </span>
                   {/if}
                   {#if joining}

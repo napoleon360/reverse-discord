@@ -135,6 +135,7 @@ async fn write_all(
         scheduled_messages,
         chess_exercises,
         marketplace,
+        safety,
     } = head;
     out.raw("{\"format\":");
     out.value(&format)?;
@@ -193,6 +194,9 @@ async fn write_all(
     }
     if !marketplace.is_empty() {
         out.field("marketplace", &marketplace)?;
+    }
+    if let Some(safety) = safety {
+        out.field("safety", &safety)?;
     }
     out.raw("}");
     out.flush().await

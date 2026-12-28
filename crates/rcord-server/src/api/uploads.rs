@@ -279,6 +279,7 @@ pub(super) fn present(state: &AppState, scope: UrlScope, stored: &StoredAttachme
         duration_ms: stored.duration_ms,
         waveform: stored.waveform.clone(),
         spoiler: stored.spoiler,
+        sensitive: stored.sensitive,
         encrypted: stored.encrypted,
         animated: stored.animated,
         description: stored.description.clone(),
@@ -861,6 +862,7 @@ pub(super) async fn store(
         duration_ms: voice.as_ref().map(|note| note.duration_ms),
         waveform: voice.map(|note| note.waveform),
         spoiler: staged.spoiler,
+        sensitive: false,
         encrypted: staged.encrypted,
         animated: false,
         description: staged.description,
@@ -972,11 +974,12 @@ pub async fn update(
         UPLOAD_LIMIT,
         UPLOAD_WINDOW,
     )?;
-    let stored = attachments::set_pending_spoiler(
+    let stored = attachments::set_pending_veil(
         &state.db.pool,
         AttachmentId::from_u64(attachment_id),
         user.id,
         body.spoiler,
+        body.sensitive,
     )
     .await?
     .ok_or(AppError::NotFound)?;

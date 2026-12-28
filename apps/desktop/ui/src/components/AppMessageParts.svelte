@@ -20,6 +20,7 @@
   import { guardMaskedLink } from "../lib/chatOverlay";
   import { displayName, snowflakeDate } from "../lib/format";
   import { inviteCover } from "../lib/inviteCover";
+  import { mediaVeil, stranger } from "../lib/mediaVeil";
   import type { MarkdownContext, MentionLabel } from "../lib/markdown";
   import { roleColor } from "../lib/permissions";
   import { pendingInteractions, press } from "../lib/slashCommands";
@@ -29,10 +30,25 @@
   import EmbedMarkdown from "./EmbedMarkdown.svelte";
   import Icon from "./Icon.svelte";
   import RcordSelect from "./RcordSelect.svelte";
+  import SensitiveTile from "./SensitiveTile.svelte";
 
-  type Props = { message: Pick<Message, "id" | "channel_id" | "author_id" | "app"> };
+  type Props = {
+    message: Pick<Message, "id" | "channel_id" | "author_id" | "app" | "attachments">;
+    adult?: boolean;
+  };
 
-  let { message }: Props = $props();
+  let { message, adult = false }: Props = $props();
+
+  let uncovered = $state(false);
+  const veil = $derived(
+    uncovered
+      ? "none"
+      : mediaVeil($app.safety, {
+          flagged: adult || (message.attachments ?? []).some((file) => file.sensitive === true),
+          own: message.author_id === $app.user?.id,
+          stranger: stranger($app, message.author_id),
+        }),
+  );
 
   let notice = $state<string | null>(null);
   let chosen = $state<Record<string, string[]>>({});
@@ -263,7 +279,9 @@
           {/each}
         </div>
       {/if}
-      {#if picture !== null}
+      {#if veil !== "none" && (picture !== null || thumbnail !== null)}
+        <SensitiveTile waiting={veil === "wait"} onreveal={() => (uncovered = true)} />
+      {:else if picture !== null}
         <img class="picture" src={picture} alt="" loading="lazy" data-testid="embed-image" />
       {/if}
       {#if embed.footer || typeof embed.timestamp === "number"}
@@ -279,7 +297,7 @@
         </p>
       {/if}
     </div>
-    {#if thumbnail !== null}
+    {#if thumbnail !== null && veil === "none"}
       <img class="thumbnail" src={thumbnail} alt="" loading="lazy" referrerpolicy="no-referrer" data-testid="embed-thumbnail" />
     {/if}
   </article>

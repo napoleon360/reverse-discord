@@ -103,6 +103,8 @@ pub struct TemplateChannel {
     pub user_limit: u32,
     #[serde(default, skip_serializing_if = "crate::embed::is_false")]
     pub voice_encrypted: bool,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub nsfw: bool,
     #[serde(default, skip_serializing_if = "is_empty_text")]
     pub stage_topic: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -243,6 +245,9 @@ fn validated_channel(
         return Err(format!(
             "slowmode applies to text channels, up to {CHANNEL_SLOWMODE_MAX_SECS} seconds"
         ));
+    }
+    if channel.nsfw && channel.kind == ChannelType::Category {
+        return Err("a category cannot be 18+".into());
     }
     if channel.voice_encrypted && channel.kind != ChannelType::Voice {
         return Err("voice_encrypted applies to voice channels".into());

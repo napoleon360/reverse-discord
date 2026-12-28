@@ -1,10 +1,11 @@
 use rcord_db::repos::{guilds, roles};
 use rcord_proto::gateway::{
-    GatewayFrame, CHANNEL_DELETE, CHANNEL_OVERWRITE_DELETE, CHANNEL_OVERWRITE_UPDATE,
-    CHANNEL_PERMISSIONS_SYNC, GUILD_MEMBER_UPDATE, GUILD_ROLE_DELETE, GUILD_ROLE_UPDATE,
-    GUILD_UPDATE, USER_UPDATE,
+    GatewayFrame, CHANNEL_CREATE, CHANNEL_DELETE, CHANNEL_OVERWRITE_DELETE,
+    CHANNEL_OVERWRITE_UPDATE, CHANNEL_PERMISSIONS_SYNC, CHANNEL_UPDATE, GUILD_MEMBER_UPDATE,
+    GUILD_ROLE_DELETE, GUILD_ROLE_UPDATE, GUILD_UPDATE, USER_UPDATE,
 };
 use rcord_proto::ids::{ChannelId, GuildId, Snowflake, UserId};
+use rcord_proto::safety::USER_SAFETY_UPDATE;
 use rcord_proto::Permissions;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -22,6 +23,7 @@ const PERMISSION_EVENTS: [&str; 8] = [
     CHANNEL_OVERWRITE_DELETE,
     CHANNEL_PERMISSIONS_SYNC,
 ];
+const LISTING_EVENTS: [&str; 2] = [CHANNEL_CREATE, CHANNEL_UPDATE];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
@@ -166,6 +168,19 @@ pub fn changes_permissions(frame: &GatewayFrame) -> bool {
         .is_some_and(|event| PERMISSION_EVENTS.contains(&event))
 }
 
+fn names_a_room_only(frame: &GatewayFrame) -> bool {
+    frame
+        .t
+        .as_deref()
+        .is_some_and(|event| LISTING_EVENTS.contains(&event))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Sight {
+    listed: bool,
+    read: bool,
+}
+
 fn describes(frame: &GatewayFrame, user_id: UserId) -> bool {
     frame.t.as_deref() == Some(USER_UPDATE)
         && frame
@@ -181,7 +196,7 @@ pub struct Audience {
     user_id: UserId,
     guilds: Vec<GuildId>,
     denied: HashMap<GuildId, Instant>,
-    visible: HashMap<ChannelId, bool>,
+    visible: HashMap<ChannelId, Sight>,
     refreshed: Instant,
 }
 
@@ -261,15 +276,35 @@ impl Audience {
         guild_id: GuildId,
         channel_id: ChannelId,
     ) -> Option<bool> {
+        self.sight(pool, guild_id, channel_id)
+            .await
+            .map(|sight| sight.listed)
+    }
+
+    async fn sight(
+        &mut self,
+        pool: &SqlitePool,
+        guild_id: GuildId,
+        channel_id: ChannelId,
+    ) -> Option<Sight> {
         if let Some(known) = self.visible.get(&channel_id) {
             return Some(*known);
         }
-        let granted = roles::channel_permissions(pool, guild_id, channel_id, self.user_id)
+        let rights = roles::member_channel_rights(pool, guild_id, channel_id, self.user_id)
             .await
-            .ok()?
-            .is_some_and(|permissions| permissions.contains(Permissions::VIEW_CHANNEL));
-        self.visible.insert(channel_id, granted);
-        Some(granted)
+            .ok()?;
+        let sight = rights.map_or(
+            Sight {
+                listed: false,
+                read: false,
+            },
+            |rights| Sight {
+                listed: rights.listed.contains(Permissions::VIEW_CHANNEL),
+                read: rights.granted.contains(Permissions::VIEW_CHANNEL),
+            },
+        );
+        self.visible.insert(channel_id, sight);
+        Some(sight)
     }
 
     fn admit(&mut self, guild_id: GuildId) {
@@ -316,6 +351,9 @@ impl Audience {
 
     pub async fn accepts(&mut self, pool: &SqlitePool, event: &GatewayEvent) -> bool {
         if let Some(recipient) = self.targeted(event.scope) {
+            if recipient && event.frame.t.as_deref() == Some(USER_SAFETY_UPDATE) {
+                self.visible.clear();
+            }
             return recipient;
         }
         let (guild_id, channel_id) = match event.scope {
@@ -341,7 +379,12 @@ impl Audience {
             return false;
         }
         match channel_id {
-            Some(channel_id) => self.sees(pool, guild_id, channel_id).await == Some(true),
+            Some(channel_id) => self
+                .sight(pool, guild_id, channel_id)
+                .await
+                .is_some_and(|sight| {
+                    sight.read || (sight.listed && names_a_room_only(&event.frame))
+                }),
             None => true,
         }
     }
@@ -447,10 +490,22 @@ mod tests {
         assert!(!changes_permissions(&GatewayFrame::heartbeat_ack()));
 
         let mut audience = Audience::new(UserId::from_u64(1), vec![GuildId::from_u64(1)]);
-        audience.visible.insert(ChannelId::from_u64(2), false);
+        audience.visible.insert(
+            ChannelId::from_u64(2),
+            Sight {
+                listed: false,
+                read: false,
+            },
+        );
         audience.admit(GuildId::from_u64(3));
         assert!(audience.visible.is_empty());
-        audience.visible.insert(ChannelId::from_u64(2), true);
+        audience.visible.insert(
+            ChannelId::from_u64(2),
+            Sight {
+                listed: true,
+                read: true,
+            },
+        );
         audience.evict(GuildId::from_u64(1));
         assert!(audience.visible.is_empty());
     }

@@ -1202,3 +1202,13 @@ Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_
 - `composeGuard.ts` juge ce qui recouvre la partie du champ visible dans la fenêtre ; un thème qui en pousse plus d’un cinquième dehors par le haut ou le bas, ou plus de 3 % par un côté (le début du texte s’y trouve), est suspendu. Mesuré sur un thème honnête à marge de 8 px : 0,155 au plus par le bas, 0 par les côtés.
 - `startSession` peut attendre l’apparence : pendant ce temps le jeton est posé et `app.user` est vide. Une session fermée, quittée dans un autre onglet ou remplacée par une autre entre-temps ne s’ouvre plus (`entering` et le jeton gardé sont relus après l’attente). Un appelant relit `app.user` après l’avoir attendue.
 - Un effacement s’écrit d’abord (`oweErasure`, `lib/lookDebt.ts`), se fait ensuite : une page coupée au milieu le reprend à la connexion suivante, de n’importe quel compte.
+
+### Garde-fous de J63b (salons 18+, médias sensibles, compte protégé, Espace Famille)
+
+- Une seule règle pour les salons 18+, dans `roles.rs` : `ChannelRights { listed, granted }`. `channel_permissions` (contenu) refuse un âge non confirmé ; `listed_permissions` (nom du salon dans les listes) l’accepte ; un compte protégé n’a ni l’un ni l’autre, propriétaire et administrateur compris. Une route ou un événement qui porte un contenu lit toujours `granted` ; ne filtrez jamais `nsfw` dans une route.
+- `gateway/dispatcher.rs` suit la même séparation (`Sight { listed, read }`) : un événement du salon passe par `listed`, tout le reste par `read`.
+- Une bascule passe par `Change` (`voice_round.rs`) et `standing_changed` (`api/safety.rs`) : écrire l’état sans elles laisserait une place vocale ou une session ouverte sur l’ancien droit.
+- Côté client, `mediaVeil` (`lib/mediaVeil.ts`) décide seul si un média est masqué. Un nouvel affichage d’image l’appelle et pose `SensitiveTile.svelte`, sans aucune balise `img` ni adresse : `tests/j63b.test.ts` le vérifie sur le HTML rendu. Avant `READY`, `app.safety` est `null` et tout attend.
+- Le résumé de l’Espace Famille a une route et une fonction (`family::overview`) pour les deux rôles. Un champ ajouté est lu par le parent : mettez à jour `SHARED` (`lib/family.ts`), le guide et la fiche de parité avant de l’envoyer.
+- Un événement n’est gardé (`family::record`) que si un lien accepté existe ; la rupture efface tout par cascade.
+- `NOT NULL DEFAULT 0` partout dans `0076` : un compte ou un salon d’avant n’a aucune ligne à créer.

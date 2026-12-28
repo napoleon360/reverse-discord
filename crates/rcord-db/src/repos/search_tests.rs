@@ -59,6 +59,7 @@ fn text_channel(id: ChannelId, guild_id: GuildId, position: i32) -> Channel {
         permission_overwrites: Vec::new(),
         summaries_disabled: false,
         voice_encrypted: false,
+        nsfw: false,
     }
 }
 

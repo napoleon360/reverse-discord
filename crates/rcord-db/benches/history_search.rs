@@ -194,6 +194,7 @@ fn build(messages: u64) -> Corpus {
                 permission_overwrites: Vec::new(),
                 summaries_disabled: false,
                 voice_encrypted: false,
+                nsfw: false,
             })
             .collect();
         let guild = Guild {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatField, previewMarkdown } from "../lib/formatAction";
   import { onDestroy, tick, untrack } from "svelte";
-  import { ATTACHMENTS_PER_MESSAGE, MESSAGE_MAX_CHARS, UPLOAD_MAX_BYTES, emojiUrl, setUploadSpoiler } from "../lib/api";
+  import { ATTACHMENTS_PER_MESSAGE, MESSAGE_MAX_CHARS, UPLOAD_MAX_BYTES, emojiUrl, setUploadMarks } from "../lib/api";
   import type { Id, PollDraft, SendOptions, UploadTarget, VoiceNote } from "../lib/api";
   import { composerInsert } from "../lib/chatOverlay";
   import { dismissable } from "../lib/dismiss";
@@ -63,6 +63,8 @@
     attachmentId: Id | null;
     spoiler: boolean;
     serverSpoiler: boolean;
+    sensitive: boolean;
+    serverSensitive: boolean;
   };
 
   type Suggestion = {
@@ -423,6 +425,8 @@
         attachmentId: null,
         spoiler: /^spoiler_/i.test(file.name),
         serverSpoiler: false,
+        sensitive: false,
+        serverSensitive: false,
       });
       const task = uploader !== undefined ? uploader(file, (fraction) => progressed(key, fraction)) : startUpload(uploadTarget, file, (fraction) => progressed(key, fraction), voice, false, true);
       aborts.set(key, task.abort);
@@ -494,6 +498,8 @@
         attachmentId: ready?.id ?? null,
         spoiler: entry.spoiler,
         serverSpoiler: ready?.spoiler === true,
+        sensitive: ready?.sensitive === true,
+        serverSensitive: ready?.sensitive === true,
       });
       loaded.watchVeil(entry.key, (spoiler) => veiled(key, spoiler));
       if (ready === null) {
@@ -650,7 +656,7 @@
     sending = true;
     if (!(await syncSpoilers())) {
       sending = false;
-      notice = "Le marquage spoiler n'a pas pu être enregistré.";
+      notice = "Le marquage de vos fichiers (spoiler ou sensible) n'a pas pu être enregistré.";
       return;
     }
     const sent = await onsend(prepared(outgoingText), readyIds(), { silent, ttlSecs });
@@ -664,11 +670,14 @@
   }
 
   async function syncSpoilers(): Promise<boolean> {
-    const flagged = uploader === undefined ? ready.filter((upload) => upload.spoiler !== upload.serverSpoiler) : [];
+    const flagged = uploader === undefined ? ready.filter((upload) => upload.spoiler !== upload.serverSpoiler || upload.sensitive !== upload.serverSensitive) : [];
     try {
       for (const upload of flagged) {
         if (upload.attachmentId !== null) {
-          upload.serverSpoiler = (await setUploadSpoiler(upload.attachmentId, upload.spoiler)).spoiler === true;
+          const { spoiler, sensitive } = upload;
+          await setUploadMarks(upload.attachmentId, { spoiler, sensitive });
+          upload.serverSpoiler = spoiler;
+          upload.serverSensitive = sensitive;
         }
       }
       return true;
@@ -720,7 +729,7 @@
     sending = true;
     if (!(await syncSpoilers())) {
       sending = false;
-      return "Le marquage spoiler n'a pas pu être enregistré.";
+      return "Le marquage de vos fichiers (spoiler ou sensible) n'a pas pu être enregistré.";
     }
     const outcome = await onschedule(prepared(content), readyIds(), { silent, ttlSecs: null }, sendAt);
     sending = false;
@@ -1165,6 +1174,12 @@
           if (found !== undefined) {
             found.spoiler = spoiler;
             carrySpoiler(found.transfer, spoiler);
+          }
+        }}
+        onsensitive={(key: number, sensitive: boolean) => {
+          const found = uploads.find((entry) => entry.key === key);
+          if (found !== undefined) {
+            found.sensitive = sensitive;
           }
         }}
         onremove={removeUpload}

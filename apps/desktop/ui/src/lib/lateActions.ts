@@ -11,19 +11,23 @@ import type { ShareProfile } from "./webrtc";
 import type { ShareChoice } from "./shareProfile";
 import type { SourceRef } from "./screenPicker";
 import type { NativeShare } from "./desktopCapture";
+import { inviteCodeFrom } from "./invites";
+import { onboardingPanel } from "./panels";
 import { USE_SOUNDBOARD, grants } from "./permissions";
 import { compactCode } from "./format";
 import type { AudioPrefsPatch } from "./audioPrefs";
 import { AUDIO_PREFS_KEY, gainOf, patchAudioPrefs, sameProcessing } from "./audioPrefs";
 import { previewAllowed } from "./callSeal";
-import { activityTimer, alertWatcher, app, applyAccount, applyLocalAudio, channelGuild, dropMessage, entries, explain, flushActivities, forgetGuild, guildPermissions, nativeShare, notificationTarget, nowSeconds, previewStop, profileOrigin, pushToTalk, recall, redeemInvite, remember, reportOwnSpeech, rtc, run, screenCapture, SESSION_EXPIRED, sessionExpired, setActivityTimer, setAlertWatcher, setNativeShare, setPreviewStop, setScreenCapture, setSharedActivities, setSpeakingMonitor, setVolumesDirty, setWhisperWanted, sharedActivities, showBadge, speakingMonitor, stopSpeakingMonitor, updateSettings, voiceConnection, voiceEpoch, voiceInput, voiceTarget, VOLUMES_OWNER_KEY, volumesDirty, whisperWanted } from "./store";
+import { activityTimer, alertWatcher, app, applyAccount, applyLocalAudio, channelGuild, closeInviteLanding, CODE_FAILURES, describe, dropMessage, entries, explain, flushActivities, forgetGuild, guildPermissions, holdInvite, inviteLanding, nativeShare, notificationTarget, nowSeconds, openGuild, previewStop, profileOrigin, pushToTalk, recall, remember, reportOwnSpeech, rtc, run, screenCapture, SESSION_EXPIRED, sessionExpired, setActivityTimer, setAlertWatcher, setNativeShare, setPreviewStop, setScreenCapture, setSharedActivities, setSpeakingMonitor, setVolumesDirty, setWhisperWanted, sharedActivities, showBadge, speakingMonitor, stopSpeakingMonitor, updateSettings, voiceConnection, voiceEpoch, voiceInput, voiceTarget, VOLUMES_OWNER_KEY, volumesDirty, whisperWanted } from "./store";
 import { beginBroadcast, endScreenShare, remembersShareChoice, shareFailures, speechThreshold } from "./voiceSession";
-import type { AppState, Attempt, InviteOptions, SoundChoice } from "./store";
+import type { AppState, Attempt, InviteOptions, InviteOutcome, SoundChoice } from "./store";
 import type { ScreenShareOptions } from "./voiceSession";
 
 export const ADDING_KEY = "rcord.addingAccount";
 
 export const DEVICES_KEY = "rcord.devices";
+
+const INVITE_INVALID = "Invitation invalide ou expirée";
 
 const DEVICES_MAX = 20;
 
@@ -642,4 +646,58 @@ export function setAudioPrefs(patch: AudioPrefsPatch): void {
   if (!sameProcessing(previous.processing, next.processing)) {
     void queueMicrophone();
   }
+}
+
+export async function redeemInvite(input: string): Promise<InviteOutcome> {
+  const code = inviteCodeFrom(input);
+  if (code === null) {
+    return { ok: false, invalid: true, error: INVITE_INVALID };
+  }
+  try {
+    const accepted = await api.joinInvite(code);
+    const joined = accepted.guild;
+    const guilds = joined === undefined ? await api.listGuilds() : null;
+    app.update((state) => {
+      if (guilds !== null) {
+        return { ...state, guilds };
+      }
+      return joined === undefined || state.guilds.some((guild) => guild.id === joined.id)
+        ? state
+        : { ...state, guilds: [...state.guilds, joined] };
+    });
+    await openGuild(accepted.guild_id);
+    if (accepted.joined === true) {
+      onboardingPanel.set({ guildId: accepted.guild_id, mode: "welcome" });
+    }
+    return { ok: true, guildId: accepted.guild_id };
+  } catch (failure) {
+    if (sessionExpired(failure)) {
+      return { ok: false, invalid: false, error: SESSION_EXPIRED };
+    }
+    if (failure instanceof api.ApiError && (failure.status === 404 || failure.status === 410)) {
+      return { ok: false, invalid: true, error: INVITE_INVALID };
+    }
+    if (failure instanceof api.ApiError && failure.status === 403) {
+      return { ok: false, invalid: false, error: CODE_FAILURES[failure.code ?? 0] ?? "Vous ne pouvez pas rejoindre ce serveur" };
+    }
+    return { ok: false, invalid: false, error: describe(failure) };
+  }
+}
+
+export async function confirmInvite(): Promise<void> {
+  const current = get(inviteLanding);
+  if (current === null || current.stage === "joining" || get(app).user === null) {
+    return;
+  }
+  inviteLanding.set({ ...current, stage: "joining", error: null });
+  const outcome = await redeemInvite(current.code);
+  if (get(inviteLanding)?.code !== current.code) {
+    return;
+  }
+  if (outcome.ok) {
+    closeInviteLanding();
+    return;
+  }
+  holdInvite(null);
+  inviteLanding.set({ code: current.code, stage: "card", error: outcome.error });
 }

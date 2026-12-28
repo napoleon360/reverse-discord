@@ -127,12 +127,14 @@ pub async fn privacy(
     .bind(user_id.as_u64() as i64)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map_or_else(Default::default, |(dm, friend, requests)| {
+    let (dm, friend) = row.map_or_else(Default::default, |(dm, friend, requests)| {
         (
             stored_dm_privacy(&dm, requests != 0),
             FriendRequestPrivacy::parse(&friend).unwrap_or_default(),
         )
-    }))
+    });
+    let sheltered = super::safety::is_protected(pool, user_id).await?;
+    Ok((if sheltered { dm.sheltered() } else { dm }, friend))
 }
 
 fn map_notification(row: NotificationRow) -> Option<NotificationSetting> {

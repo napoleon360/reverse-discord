@@ -90,7 +90,7 @@ async fn sees(
     viewer: UserId,
     channel_id: ChannelId,
 ) -> AppResult<bool> {
-    let granted = roles::channel_permissions(&state.db.pool, guild_id, channel_id, viewer).await?;
+    let granted = roles::listed_permissions(&state.db.pool, guild_id, channel_id, viewer).await?;
     Ok(granted.is_some_and(|granted| granted.contains(Permissions::VIEW_CHANNEL)))
 }
 
@@ -177,7 +177,7 @@ pub async fn list(
 ) -> AppResult<Json<Vec<GuildEvent>>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_member(&state, guild_id, user.id).await?;
-    let visible: HashSet<ChannelId> = roles::visible_channel_ids(&state.db.pool, guild_id, user.id)
+    let visible: HashSet<ChannelId> = roles::listed_channel_ids(&state.db.pool, guild_id, user.id)
         .await?
         .unwrap_or_default()
         .into_iter()

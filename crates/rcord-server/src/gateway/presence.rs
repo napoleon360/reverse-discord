@@ -337,14 +337,32 @@ pub fn expire_custom(user_ids: &[UserId]) -> Vec<UserId> {
         .collect()
 }
 
-fn view_of(presence: &Presence, viewer: Viewer, now: i64) -> PresenceView {
+fn sheltered() -> MutexGuard<'static, HashSet<UserId>> {
+    static SHELTERED: OnceLock<Mutex<HashSet<UserId>>> = OnceLock::new();
+    SHELTERED
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn shelter(user_id: UserId, protected: bool) {
+    let mut table = sheltered();
+    if protected {
+        table.insert(user_id);
+    } else {
+        table.remove(&user_id);
+    }
+}
+
+fn view_of(user_id: UserId, presence: &Presence, viewer: Viewer, now: i64) -> PresenceView {
     if presence.connections == 0
         || (presence.status == PresenceStatus::Offline && viewer != Viewer::Owner)
     {
         return PresenceView::offline();
     }
     let mut activities: Vec<UserActivity> = Vec::new();
-    if presence.status != PresenceStatus::Offline {
+    let withheld = viewer == Viewer::Member && sheltered().contains(&user_id);
+    if presence.status != PresenceStatus::Offline && !withheld {
         activities.extend(presence.linked.iter().cloned());
         let shared = presence
             .seats
@@ -370,7 +388,7 @@ fn view_of(presence: &Presence, viewer: Viewer, now: i64) -> PresenceView {
 pub fn view(user_id: UserId, viewer: Viewer, now: i64) -> PresenceView {
     presences()
         .get(&user_id)
-        .map(|presence| view_of(presence, viewer, now))
+        .map(|presence| view_of(user_id, presence, viewer, now))
         .unwrap_or_else(PresenceView::offline)
 }
 
@@ -441,7 +459,7 @@ pub fn snapshot(
                 update_event(
                     user_id,
                     Some(guild_id),
-                    view_of(presence, viewer_of(viewer, user_id, friends), now),
+                    view_of(user_id, presence, viewer_of(viewer, user_id, friends), now),
                 )
             })
         })
@@ -455,7 +473,13 @@ pub fn friend_snapshot(friends: &[UserId], now: i64) -> Vec<PresenceUpdateEvent>
         .filter_map(|&user_id| {
             let presence = table.get(&user_id)?;
             let shown = presence.connections > 0 && presence.status != PresenceStatus::Offline;
-            shown.then(|| update_event(user_id, None, view_of(presence, Viewer::Friend, now)))
+            shown.then(|| {
+                update_event(
+                    user_id,
+                    None,
+                    view_of(user_id, presence, Viewer::Friend, now),
+                )
+            })
         })
         .collect()
 }

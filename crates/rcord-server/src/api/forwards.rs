@@ -189,7 +189,7 @@ async fn deliver(
     take_from_source(state, user.id, &body.attachment_ids, sources).await?;
     if snapshot.spoiler {
         for id in &body.attachment_ids {
-            attachments::set_pending_spoiler(&state.db.pool, *id, user.id, true).await?;
+            attachments::set_pending_veil(&state.db.pool, *id, user.id, Some(true), None).await?;
         }
     }
     match (body.channel_id, body.dm_id) {

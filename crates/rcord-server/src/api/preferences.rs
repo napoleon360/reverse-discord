@@ -1,6 +1,6 @@
 use super::dms::recipient_channel;
 use super::guilds::require_member;
-use super::roles::channel_access;
+use super::roles::listed_channel;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
@@ -8,6 +8,7 @@ use crate::state::AppState;
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
+use rcord_db::repos::family::Moment;
 use rcord_db::repos::preferences::{self, SettingsUpdate, UpdateOutcome};
 use rcord_proto::ids::UserId;
 use rcord_proto::preferences::{
@@ -17,6 +18,7 @@ use rcord_proto::preferences::{
     MAX_PTT_RELEASE_MS, USER_SETTINGS_UPDATE,
 };
 use rcord_proto::rest::ChannelType;
+use rcord_proto::safety::FamilySetting;
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -94,8 +96,8 @@ async fn validated_target(
             require_member(state, guild_id, user_id).await
         }
         (NotificationScope::Channel, Some(channel_id)) => {
-            let access = channel_access(state, channel_id.as_u64(), user_id).await?;
-            if access.channel.kind == ChannelType::Category {
+            let channel = listed_channel(state, channel_id.as_u64(), user_id).await?;
+            if channel.kind == ChannelType::Category {
                 Err(invalid(
                     "notification settings apply to text and voice channels",
                 ))
@@ -173,6 +175,7 @@ pub async fn update(
         SETTINGS_WINDOW,
     )?;
     let pool = &state.db.pool;
+    let before = preferences::privacy(pool, user.id).await?;
     let merged = match patch.ui.as_ref().filter(|ui| !ui.is_empty()) {
         Some(ui) => Some(ui.apply_to(&preferences::ui(pool, user.id).await?)),
         None => None,
@@ -190,6 +193,10 @@ pub async fn update(
     .await?;
     if outcome == UpdateOutcome::TooManySettings {
         return Err(invalid("at most 500 notification settings per account"));
+    }
+    let after = preferences::privacy(pool, user.id).await?;
+    if before != after {
+        super::family::witness(&state, user.id, Moment::Setting(FamilySetting::Privacy)).await;
     }
     let settings = preferences::settings(pool, user.id).await?;
     let _ = state.events.send(GatewayEvent::user(

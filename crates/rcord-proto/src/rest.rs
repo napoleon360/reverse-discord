@@ -32,6 +32,8 @@ pub struct RegisterRequest {
     pub password: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invite_code: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub protected: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -238,6 +240,8 @@ pub struct Channel {
     pub summaries_disabled: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub voice_encrypted: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub nsfw: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permission_overwrites: Vec<crate::social::PermissionOverwrite>,
 }
@@ -268,6 +272,7 @@ impl Channel {
             default_spoiler: false,
             summaries_disabled: false,
             voice_encrypted: false,
+            nsfw: false,
             permission_overwrites: Vec::new(),
         }
     }
@@ -336,6 +341,8 @@ pub struct UpdateChannelRequest {
     pub summaries_disabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_encrypted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nsfw: Option<bool>,
 }
 
 impl UpdateChannelRequest {
@@ -351,6 +358,7 @@ impl UpdateChannelRequest {
             && self.default_spoiler.is_none()
             && self.summaries_disabled.is_none()
             && self.voice_encrypted.is_none()
+            && self.nsfw.is_none()
     }
 
     pub fn only_owner_fields(&self) -> bool {
@@ -363,6 +371,7 @@ impl UpdateChannelRequest {
             && self.default_spoiler.is_none()
             && self.summaries_disabled.is_none()
             && self.voice_encrypted.is_none()
+            && self.nsfw.is_none()
     }
 }
 
@@ -586,6 +595,8 @@ pub struct Attachment {
     #[serde(default, skip_serializing_if = "is_false")]
     pub spoiler: bool,
     #[serde(default, skip_serializing_if = "is_false")]
+    pub sensitive: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
     pub encrypted: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub animated: bool,
@@ -603,7 +614,15 @@ pub fn spoiler_filename(filename: &str) -> bool {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateUploadRequest {
-    pub spoiler: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spoiler: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensitive: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkSensitiveRequest {
+    pub sensitive: bool,
 }
 
 fn default_history_limit() -> u32 {
@@ -933,6 +952,7 @@ mod tests {
             duration_ms: None,
             waveform: None,
             spoiler: false,
+            sensitive: false,
             encrypted: false,
             animated: false,
             description: None,

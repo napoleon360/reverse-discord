@@ -579,6 +579,7 @@
     pinned={message.pinned === true}
     reactions={message.reactions ?? []}
     attachments={opaque ? [] : (message.attachments ?? [])}
+    authorId={message.author_id}
     authorName={displayName(author, message.author_id)}
     avatarUrl={author?.avatar_url ?? null}
     decoration={chatDecoration(author?.cosmetics, $profileLook, message.author_id === $app.user?.id, $profileFrozen)}

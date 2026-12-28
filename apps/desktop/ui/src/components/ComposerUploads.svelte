@@ -16,17 +16,19 @@
     status: "uploading" | "done" | "error";
     error: string | null;
     spoiler: boolean;
+    sensitive: boolean;
   };
 
   type Props = {
     uploads: readonly Upload[];
     onannotate: (key: number, file: File) => void;
     onspoiler: (key: number, spoiler: boolean) => void;
+    onsensitive: (key: number, sensitive: boolean) => void;
     onremove: (key: number) => void;
     sealed?: boolean;
   };
 
-  let { uploads, onannotate, onspoiler, onremove, sealed = false }: Props = $props();
+  let { uploads, onannotate, onspoiler, onsensitive, onremove, sealed = false }: Props = $props();
 
   let limits = $state<UploadLimits | null>(null);
   let resumeFor = $state<number | null>(null);
@@ -184,6 +186,16 @@
               onchange={(event) => onspoiler(upload.key, (event.currentTarget as HTMLInputElement).checked)}
             />
             <span>Spoiler</span>
+          </label>
+          <label class="spoiler-toggle" title="Média sensible : masqué chez les autres jusqu'à leur clic">
+            <input
+              type="checkbox"
+              checked={upload.sensitive}
+              aria-label={`Marquer ${upload.name} comme sensible`}
+              data-testid="upload-sensitive"
+              onchange={(event) => onsensitive(upload.key, (event.currentTarget as HTMLInputElement).checked)}
+            />
+            <span>Sensible</span>
           </label>
         {/if}
         <button

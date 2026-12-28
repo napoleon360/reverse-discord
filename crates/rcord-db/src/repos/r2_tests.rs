@@ -182,19 +182,25 @@ async fn closed(db: Db) {
 }
 
 fn is_ours(row: &str) -> bool {
-    const CHANGED: [&str; 6] = [
+    const CHANGED: [&str; 11] = [
         "table voice_departures",
         "table voice_places",
         "table erasures",
         "voice_departures: ",
         "erasures: ",
         "trigger channel_summaries_",
+        "table channels ",
+        "table attachments ",
+        "table account_safety ",
+        "table family_",
+        "index idx_family_",
     ];
     let index = row
         .strip_prefix("index ")
         .and_then(|rest| rest.split(' ').next());
     CHANGED.iter().any(|start| row.starts_with(start))
         || row.contains("sqlite_autoindex_voice_")
+        || row.contains("sqlite_autoindex_family_")
         || index.is_some_and(|name| REFERENCE_INDEXES.contains(&format!("INDEX {name} ON")))
 }
 
@@ -218,7 +224,12 @@ async fn an_update_erases_the_notes_of_secret_reminders_from_a_copy_and_changes_
                 let quoted = format!("'{}'", old.remind(marker));
                 row = row.replace(&quoted, "NULL");
             }
-            row.replace("'sujet périmé'|'résumé périmé'", "'-'|'-'")
+            let row = row.replace("'sujet périmé'|'résumé périmé'", "'-'|'-'");
+            if row.starts_with("channels: ") || row.starts_with("attachments: ") {
+                format!("{row}|0")
+            } else {
+                row
+            }
         })
         .collect();
     let after: Vec<String> = contents(&db.pool)

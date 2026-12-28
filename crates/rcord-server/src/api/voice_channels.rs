@@ -152,6 +152,7 @@ pub(super) async fn spawn_temporary(
     let channel = Channel {
         user_limit: generator.user_limit,
         voice_encrypted: generator.voice_encrypted,
+        nsfw: generator.nsfw,
         ..Channel::new(
             state.next_id().await,
             generator.guild_id,

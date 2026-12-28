@@ -28,11 +28,12 @@
   import { ATTACH_FILES, MANAGE_CHANNELS, MANAGE_MESSAGES, SEND_MESSAGES, grants } from "../lib/permissions";
   import { app, timeoutEnd } from "../lib/store";
   import ForumManagePanel from "./ForumManagePanel.svelte";
+  import { mediaVeil, stranger } from "../lib/mediaVeil";
   import Icon from "./Icon.svelte";
   import TimeoutBanner from "./TimeoutBanner.svelte";
 
   type Props = { channelId: Id };
-  type Draft = { file: File; preview: string | null; spoiler: boolean };
+  type Draft = { file: File; preview: string | null; spoiler: boolean; sensitive: boolean };
 
   const SORTS: readonly { value: ForumSort; label: string }[] = [
     { value: "created", label: "Plus récentes" },
@@ -43,6 +44,7 @@
 
   let composing = $state(false);
   let managing = $state(false);
+  let uncovered = $state<Record<string, boolean>>({});
   let title = $state("");
   let caption = $state("");
   let chosenTags = $state<Id[]>([]);
@@ -130,6 +132,7 @@
       file,
       preview: file.type.startsWith("image/") ? URL.createObjectURL(file) : null,
       spoiler: false,
+      sensitive: false,
     }));
     const kept = [...drafts, ...chosen].slice(0, MEDIA_FILES_MAX);
     release(chosen.filter((entry) => !kept.includes(entry)));
@@ -145,6 +148,31 @@
 
   function veil(index: number, spoiler: boolean): void {
     drafts = drafts.map((draft, position) => (position === index ? { ...draft, spoiler } : draft));
+  }
+
+  function mark(index: number, sensitive: boolean): void {
+    drafts = drafts.map((draft, position) => (position === index ? { ...draft, sensitive } : draft));
+  }
+
+  function covered(post: ForumPost): boolean {
+    const author = post.thread.creator_id ?? null;
+    return (
+      post.cover !== undefined &&
+      uncovered[post.thread.id] !== true &&
+      mediaVeil($app.safety, {
+        flagged: channel?.nsfw === true || post.cover.sensitive === true,
+        own: author !== null && author === $app.user?.id,
+        stranger: stranger($app, author),
+      }) !== "none"
+    );
+  }
+
+  function press(post: ForumPost): void {
+    if (covered(post)) {
+      uncovered = { ...uncovered, [post.thread.id]: true };
+      return;
+    }
+    open(post);
   }
 
   function retry(): void {
@@ -180,6 +208,7 @@
       chosenTags,
       drafts.map((draft) => draft.file),
       drafts.map((draft) => draft.spoiler),
+      drafts.map((draft) => draft.sensitive),
     );
     busy = false;
     if (created !== null) {
@@ -287,6 +316,18 @@
                       onchange={(event) => veil(index, (event.currentTarget as HTMLInputElement).checked)}
                     />
                     <span>Spoiler</span>
+                  </label>
+                {/if}
+                {#if channel?.nsfw !== true}
+                  <label class="picked-spoiler" title="Média sensible : flouté chez les autres jusqu'à leur clic">
+                    <input
+                      type="checkbox"
+                      checked={draft.sensitive}
+                      aria-label={`Marquer ${draft.file.name} comme sensible`}
+                      data-testid="media-draft-sensitive"
+                      onchange={(event) => mark(index, (event.currentTarget as HTMLInputElement).checked)}
+                    />
+                    <span>Sensible</span>
                   </label>
                 {/if}
                 <button
@@ -405,7 +446,8 @@
   >
     {#each ordered as post, index (post.thread.id)}
       {@const cover = post.cover}
-      {@const masked = spoilerHidden(post.spoiler === true, false, $display.chat.spoilers)}
+      {@const secret = covered(post)}
+      {@const masked = !secret && spoilerHidden(post.spoiler === true, false, $display.chat.spoilers)}
       <div class="cell" class:featured={post.pinned} role="listitem">
         <button
           type="button"
@@ -418,9 +460,14 @@
           tabindex={index === focusIndex ? 0 : -1}
           onfocus={() => (focusIndex = index)}
           onkeydown={onGridKey}
-          onclick={() => open(post)}
+          onclick={() => press(post)}
         >
-          {#if cover !== undefined && isVideo(cover) && cover.thumb_url === null}
+          {#if secret}
+            <span class="sensitive" data-testid="sensitive-media">
+              <Icon name="eye-off" size={24} />
+              <span>{$app.safety === null ? "Cliquer pour afficher ce média" : "Média sensible — Cliquer pour révéler"}</span>
+            </span>
+          {:else if cover !== undefined && isVideo(cover) && cover.thumb_url === null}
             <video src={`${absoluteUrl(cover.url) ?? ""}#t=0.1`} preload="metadata" muted playsinline tabindex="-1" aria-hidden="true"></video>
           {:else if cover !== undefined}
             <img
@@ -709,6 +756,22 @@
     width: 100%;
     height: 100%;
     color: var(--text-faint);
+  }
+  .sensitive {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    padding: 12px 12px 48px;
+    background-color: var(--bg-tertiary);
+    color: var(--text-normal);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-align: center;
   }
   .spoiler-tag {
     position: absolute;

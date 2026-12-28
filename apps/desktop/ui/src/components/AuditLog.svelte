@@ -54,6 +54,7 @@
     sticker_update: "Autocollant modifié",
     sticker_delete: "Autocollant supprimé",
     message_reactions_clear: "Réactions retirées d'un message",
+    message_sensitive_update: "Médias d'un message marqués sensibles ou non",
     member_nick_update: "Pseudo d'un membre changé",
     automod_raid_lockdown: "Confinement anti-raid déclenché",
     automod_raid_lift: "Confinement anti-raid levé",

@@ -26,6 +26,7 @@ pub mod emojis;
 pub mod entrance;
 pub mod ephemeral;
 pub mod export;
+pub mod family;
 pub mod feeds;
 pub mod follows;
 pub mod forums;
@@ -63,6 +64,7 @@ pub mod read_states;
 pub mod reminders;
 pub mod retention;
 pub mod roles;
+pub mod safety;
 pub mod scheduled;
 pub mod screening;
 pub mod search;
@@ -193,6 +195,8 @@ mod j61a_tests;
 mod j62b_tests;
 #[cfg(test)]
 mod j63a_tests;
+#[cfg(test)]
+mod j63b_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

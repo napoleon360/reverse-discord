@@ -4,6 +4,7 @@
       import("./AccountSettings.svelte"),
       import("./GuildSettings.svelte"),
       import("./ChannelPermissions.svelte"),
+      import("./UserPanel.svelte"),
     ]);
   }
 </script>

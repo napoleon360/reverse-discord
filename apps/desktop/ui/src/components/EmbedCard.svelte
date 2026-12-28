@@ -9,18 +9,22 @@
     imageBox,
     playerUrl,
   } from "../lib/embedView";
+  import type { MediaVeil } from "../lib/mediaVeil";
   import Icon from "./Icon.svelte";
+  import SensitiveTile from "./SensitiveTile.svelte";
 
   type Props = {
     url: string;
     host: string;
     path: string;
     embed: Embed | null;
+    veil?: MediaVeil;
+    onuncover?: () => void;
     onsuppress?: () => void;
     onzoom?: () => void;
   };
 
-  let { url, host, path, embed, onsuppress, onzoom }: Props = $props();
+  let { url, host, path, embed, veil = "none", onuncover, onsuppress, onzoom }: Props = $props();
 
   let playing = $state(false);
   let failedThumb = $state<string | null>(null);
@@ -90,7 +94,9 @@
         <p class="description" data-testid="embed-description">{embed.description}</p>
       {/if}
     </div>
-    {#if player !== null}
+    {#if veil !== "none" && (player !== null || thumb !== null)}
+      <SensitiveTile width={box?.width} height={box?.height} waiting={veil === "wait"} onreveal={() => onuncover?.()} />
+    {:else if player !== null}
       <div class="video" data-testid="embed-video" data-playing={playing}>
         {#if playing}
           <iframe

@@ -179,6 +179,7 @@ pub fn template_of(snapshot: &GuildSnapshot, exported_at: i64) -> ServerTemplate
                 slowmode_secs: channel.slowmode_secs,
                 user_limit: channel.user_limit,
                 voice_encrypted: channel.voice_encrypted,
+                nsfw: channel.nsfw,
                 stage_topic: staged.stage_topic.clone(),
                 overwrites,
             })
@@ -310,6 +311,7 @@ async fn planned(state: &AppState, template: ServerTemplate, owner: Snowflake) -
                 permission_overwrites: Vec::new(),
                 summaries_disabled: false,
                 voice_encrypted: entry.voice_encrypted,
+                nsfw: entry.nsfw,
             },
             stage_topic: entry.stage_topic.clone(),
         });

@@ -462,6 +462,7 @@ Hiérarchie, la même que pour la modération vocale : le propriétaire n’est 
 | `member_voice_moderate` | `PATCH /guilds/{id}/voice-states/{user_id}` | membre | `server_mute`, `server_deaf`, `channel_id`, `disconnect` |
 | `message_delete` | suppression du message d’autrui | auteur du message | `channel_id`, `message_id` |
 | `message_bulk_delete` | suppression en masse | salon | `channel_id`, `count` |
+| `message_sensitive_update` | fichiers d’un message marqués sensibles ou non (J63b) | auteur du message | `channel_id`, `message_id`, `sensitive` |
 | `sound_create` | `POST /guilds/{id}/sounds` | son | `name`, `duration_ms` |
 | `sound_delete` | `DELETE /guilds/{id}/sounds/{sound_id}` | son | `name` |
 
@@ -2044,3 +2045,38 @@ Migration `0072_j62b_encrypted_calls.sql` : `channels.voice_encrypted` et `dm_ch
 - `display_name` et le surnom de serveur restent libres. Le nom d’utilisateur est affiché (`@nom`) dans une demande d’ami, une demande de message, l’en-tête et le début d’une conversation, dès qu’il diffère du nom affiché.
 - `rcord-cli admin lookalikes` liste les paires déjà présentes, sans rien changer.
 - Migration `0075_s5_reference_indexes.sql` : dix index sur des colonnes de clé étrangère, aucune donnée changée.
+
+## Salons 18+, médias sensibles, compte protégé et Espace Famille (J63b)
+
+### Réglages du compte
+
+- `GET /users/@me/safety` : `{ protected, age_confirmed, sensitive_media, locked, linked_parents }`. Sans choix enregistré : `false`, `false`, `"flagged"`, `false`, `0`.
+- `PATCH /users/@me/safety` : `{ protected?, age_confirmed?, sensitive_media? }`, 20 changements par minute. Rend l’état complet et envoie `USER_SAFETY_UPDATE` à toutes les sessions du compte.
+- `sensitive_media` vaut `show`, `flagged` (défaut), `strangers` ou `all`. Un compte protégé qui avait `show` lit `flagged`.
+- 403 `40170` : un compte protégé ne confirme pas d’âge. 403 `40171` : la protection est verrouillée par un parent lié. 403 `40173` : un parent lié ne peut pas devenir protégé.
+- `POST /auth/register` accepte `protected: true`. Aucune date de naissance n’est demandée, reçue ni gardée.
+- Un compte protégé reçoit les messages d’inconnus en demandes quel que soit `ui.dm_privacy`, et ses activités ne sont envoyées qu’à ses amis.
+
+### Salons 18+
+
+- `Channel.nsfw` (absent à faux), réglé par `PATCH /channels/{id}` (`MANAGE_CHANNELS`, journal d’audit). Refusé sur une catégorie.
+- La règle est dans le calcul des permissions, pour tous, propriétaire et administrateur compris : compte protégé, aucune permission et salon absent ; âge non confirmé, salon listé mais aucune permission de lecture ; robot, permissions ordinaires.
+- Lire, écrire, chercher, s’abonner ou entrer en vocal sans confirmation répond 403 `40169`. Un compte protégé reçoit la même réponse que pour un salon qu’il ne voit pas.
+- Un salon d’annonces 18+ ne se suit que depuis un salon 18+ (400 sinon).
+
+### Fichiers sensibles
+
+- `Attachment.sensitive` (absent à faux). Posé avant l’envoi par `PATCH /uploads/{attachment_id}` (`{ sensitive }`, auteur), d’office pour tout fichier d’un salon 18+, et gardé si le salon cesse de l’être.
+- `PUT /channels/{id}/messages/{message_id}/sensitive` : `{ sensitive }`, `MANAGE_MESSAGES`, inscrit au journal (`message_sensitive_update`), diffusé par `MESSAGE_UPDATE`. 400 pour un message sans fichier ou un retrait dans un salon 18+. Fermé aux robots.
+
+### Espace Famille
+
+- `POST /family/code` : `{ code, qr_text, expires_at }`. 256 bits, 10 minutes, une seule utilisation ; seul le condensat est gardé. Un nouveau code remplace l’ancien. 6 par 10 minutes. `DELETE /family/code` l’annule.
+- `POST /family/links` : `{ code }` (tel quel, groupé ou précédé de `rcord-famille:`), 8 essais par 10 minutes. 204, puis l’adolescent reçoit une demande valable 24 heures. 403 `40172` pour tout code refusé, sans dire pourquoi. 403 `40173` si le compte qui appelle ne peut pas être parent (protégé, déjà adolescent d’un lien, 10 adolescents).
+- `GET /family/links` : les liens et demandes du compte, `role` valant `parent` ou `youth`.
+- `POST /family/links/{id}/accept` : adolescent seulement. `DELETE /family/links/{id}` : l’un ou l’autre, sans limite d’essais. `PUT /family/links/{id}` : `{ locked }`, parent seulement, compte de l’adolescent protégé.
+- `GET /family/links/{id}/overview` : la même réponse, octet pour octet, pour le parent et l’adolescent : `link_id`, `youth_id`, `accepted_at`, `days`, `protected`, `locked`, `new_friends`, `new_guilds`, `voice_calls`, `video_calls`, `setting_changes`. Ni message, ni fichier, ni salon, ni correspondant. 403 dès que le lien n’est plus actif. `Cache-Control: private, no-store`.
+- Rien d’avant l’acceptation n’est gardé. Les données d’un lien sont effacées à sa rupture. Un compte supprimé ou désactivé perd ses liens, des deux côtés.
+- L’export du compte porte `safety` : réglages, liens et ce qui est partagé avec les parents.
+
+Migration `0076_j63b_safety_family.sql` : deux colonnes à zéro et quatre tables vides ; aucun salon, compte ni média existant ne change.

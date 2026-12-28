@@ -304,7 +304,15 @@ async fn stored_custom(state: &AppState, user_id: UserId) -> Option<CustomStatus
         .flatten()
 }
 
+async fn shelter(state: &AppState, user_id: UserId) {
+    let protected = rcord_db::repos::safety::is_protected(&state.db.pool, user_id)
+        .await
+        .unwrap_or(true);
+    presence::shelter(user_id, protected);
+}
+
 async fn announce(state: &AppState, user_id: UserId, seat: SessionId) {
+    shelter(state, user_id).await;
     let chosen = chosen_status(state, user_id).await;
     let custom = stored_custom(state, user_id).await;
     if presence::connect(user_id, seat, chosen, custom).is_some() {
@@ -473,6 +481,7 @@ async fn identify(
     let link = resume::open(&session_id, user_id);
     let chosen = chosen_status(state, user_id).await;
     let custom = stored_custom(state, user_id).await;
+    shelter(state, user_id).await;
     let announced = presence::connect(user_id, seat, chosen, custom);
     let application = bot.as_ref().map(|active| ReadyApplication {
         id: active.application_id,
@@ -586,6 +595,12 @@ async fn ready_event(
     let screening_pending = rcord_db::repos::screening::pending_guilds(&state.db.pool, user_id)
         .await
         .unwrap_or_default();
+    let safety = match discretion {
+        Some(_) => rcord_db::repos::safety::settings(&state.db.pool, user_id)
+            .await
+            .ok(),
+        None => None,
+    };
     let visible: HashSet<ChannelId> = snapshot.channels.iter().map(|room| room.id).collect();
     let mut voice_states = state.voice.visible_to(&guild_ids, Some(user_id));
     voice_states.retain(|seat| {
@@ -626,6 +641,7 @@ async fn ready_event(
             .map(Discretion::ignored_user_ids)
             .unwrap_or_default(),
         message_request_ids: discretion.map(Discretion::held_dm_ids).unwrap_or_default(),
+        safety,
     };
     (ready, guild_ids)
 }

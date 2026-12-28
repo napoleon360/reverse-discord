@@ -109,6 +109,7 @@ pub struct DeletedAccount {
     pub media_paths: Vec<String>,
     pub close_friend_owners: Vec<UserId>,
     pub online_alert_owners: Vec<UserId>,
+    pub family: Vec<super::family::Pair>,
     pub stale_summaries: Vec<(GuildId, ChannelId)>,
     pub renamed_notices: Vec<(MessageId, ChannelId)>,
     pub marketplace_files: Vec<String>,
@@ -790,6 +791,7 @@ pub async fn delete_account(
     media_paths.extend(banner_path);
     let close_friend_owners = super::close_friends::forget_user(&mut tx, user_id).await?;
     let online_alert_owners = super::online_alerts::forget_user(&mut tx, user_id).await?;
+    let family = super::family::end_all(&mut *tx, user_id).await?;
     super::e2ee_keys::forget(&mut tx, user_id).await?;
     let notes = sqlx::query_as::<_, (String, Option<String>)>(
         "DELETE FROM attachments
@@ -857,6 +859,9 @@ pub async fn delete_account(
         "DELETE FROM user_passkeys WHERE user_id = ?1",
         "DELETE FROM webauthn_challenges WHERE user_id = ?1",
         "DELETE FROM qr_logins WHERE scanner_id = ?1",
+        "DELETE FROM account_safety WHERE user_id = ?1",
+        "DELETE FROM family_codes WHERE youth_id = ?1",
+        "DELETE FROM family_events WHERE kind = 'friend' AND subject_id = ?1",
         "DELETE FROM application_discovery
          WHERE application_id IN (SELECT id FROM applications WHERE owner_id = ?1)",
         "UPDATE channel_follows SET created_by = NULL WHERE created_by = ?1",
@@ -964,6 +969,7 @@ pub async fn delete_account(
         media_paths,
         close_friend_owners,
         online_alert_owners,
+        family,
         stale_summaries,
         renamed_notices,
         marketplace_files,

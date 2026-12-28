@@ -122,10 +122,10 @@ async fn migration_0046_keeps_rules_and_files_and_widens_the_automod_triggers() 
         .await
         .expect("migration 0046 on a 0045 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 75);
+    assert_eq!(crate::pool::latest_migration(), 76);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        75
+        76
     );
     let kept = rules::list(pool, GUILD).await.expect("rules");
     assert_eq!(kept.len(), 1);
@@ -164,7 +164,7 @@ async fn migration_0046_keeps_rules_and_files_and_widens_the_automod_triggers() 
     assert!(
         backups
             .iter()
-            .any(|name| name.starts_with("pre-migration-0045-to-0075-")),
+            .any(|name| name.starts_with("pre-migration-0045-to-0076-")),
         "{backups:?}"
     );
     db.pool.close().await;
@@ -441,6 +441,7 @@ fn pending(id: u64, encrypted: bool) -> StoredAttachment {
         duration_ms: None,
         waveform: None,
         spoiler: false,
+        sensitive: false,
         encrypted,
         animated: false,
         description: None,
@@ -490,7 +491,7 @@ async fn sealed_files_only_join_sealed_messages_and_plain_files_only_plain_ones(
         assert_eq!(linked, expected, "message {} with file {file}", message.id);
     }
     assert!(
-        attachments::set_pending_spoiler(pool, AttachmentId::from_u64(500), ALICE, true)
+        attachments::set_pending_veil(pool, AttachmentId::from_u64(500), ALICE, Some(true), None)
             .await
             .expect("spoiler")
             .is_none(),

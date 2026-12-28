@@ -27,92 +27,22 @@ export type ProfileMotionMode = "auto" | "reduce" | "full";
 
 export type ProfileLook = { mode: ProfileMotionMode; chatDecorations: boolean; hideOthers: boolean };
 
-export const PLATE_VEILS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
-  dark: {
-    dusk: 0.44,
-    lagoon: 0.72,
-    forest: 0.7,
-    ember: 0.54,
-    aurora: 0.72,
-    sakura: 0.66,
-    cosmos: 0.72,
-    slate: 0.68,
-    circuit: 0.6,
-    koi: 0.72,
-    peaks: 0.72,
-    meadow: 0.68,
-  },
-  light: {
-    dusk: 0.54,
-    lagoon: 0.44,
-    forest: 0.4,
-    ember: 0.56,
-    aurora: 0.56,
-    sakura: 0.38,
-    cosmos: 0.48,
-    slate: 0.46,
-    circuit: 0.56,
-    koi: 0.34,
-    peaks: 0.54,
-    meadow: 0.28,
-  },
-  midnight_obsidian: {
-    dusk: 0.4,
-    lagoon: 0.68,
-    forest: 0.66,
-    ember: 0.5,
-    aurora: 0.68,
-    sakura: 0.62,
-    cosmos: 0.68,
-    slate: 0.64,
-    circuit: 0.54,
-    koi: 0.66,
-    peaks: 0.66,
-    meadow: 0.62,
-  },
-  abyssal_cyan: {
-    dusk: 0.42,
-    lagoon: 0.7,
-    forest: 0.68,
-    ember: 0.52,
-    aurora: 0.7,
-    sakura: 0.64,
-    cosmos: 0.7,
-    slate: 0.66,
-    circuit: 0.58,
-    koi: 0.7,
-    peaks: 0.7,
-    meadow: 0.66,
-  },
-  crimson_eclipse: {
-    dusk: 0.42,
-    lagoon: 0.66,
-    forest: 0.66,
-    ember: 0.5,
-    aurora: 0.68,
-    sakura: 0.62,
-    cosmos: 0.68,
-    slate: 0.64,
-    circuit: 0.54,
-    koi: 0.66,
-    peaks: 0.66,
-    meadow: 0.62,
-  },
-  emerald_forest: {
-    dusk: 0.42,
-    lagoon: 0.7,
-    forest: 0.68,
-    ember: 0.52,
-    aurora: 0.7,
-    sakura: 0.64,
-    cosmos: 0.7,
-    slate: 0.66,
-    circuit: 0.58,
-    koi: 0.7,
-    peaks: 0.7,
-    meadow: 0.66,
-  },
+const PLATES = "dusk lagoon forest ember aurora sakura cosmos slate circuit koi peaks meadow".split(" ");
+const VEIL_PERCENTS: Readonly<Record<string, string>> = {
+  dark: "44 72 70 54 72 66 72 68 60 72 72 68",
+  light: "54 44 40 56 56 38 48 46 56 34 54 28",
+  midnight_obsidian: "40 68 66 50 68 62 68 64 54 66 66 62",
+  abyssal_cyan: "42 70 68 52 70 64 70 66 58 70 70 66",
+  crimson_eclipse: "42 66 66 50 68 62 68 64 54 66 66 62",
+  emerald_forest: "42 70 68 52 70 64 70 66 58 70 70 66",
 };
+
+export const PLATE_VEILS: Readonly<Record<string, Readonly<Record<string, number>>>> = Object.fromEntries(
+  Object.entries(VEIL_PERCENTS).map(([theme, percents]) => [
+    theme,
+    Object.fromEntries(percents.split(" ").map((percent, index) => [PLATES[index], Number(percent) / 100])),
+  ]),
+);
 
 export function plateVeilFor(theme: string, plate: string): number {
   return PLATE_VEILS[theme]?.[plate] ?? 0.9;

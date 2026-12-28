@@ -110,10 +110,10 @@ async fn migration_0044_moves_live_sanctions_and_flags_canonical_twins() {
         .await
         .expect("migration 0044 on a 0043 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 75);
+    assert_eq!(crate::pool::latest_migration(), 76);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        75
+        76
     );
     assert_eq!(
         count(
@@ -194,7 +194,7 @@ async fn migration_0044_moves_live_sanctions_and_flags_canonical_twins() {
     assert!(
         backups
             .iter()
-            .any(|name| name.starts_with("pre-migration-0043-to-0075-")),
+            .any(|name| name.starts_with("pre-migration-0043-to-0076-")),
         "{backups:?}"
     );
     db.pool.close().await;
@@ -469,6 +469,7 @@ fn pending(id: u64, uploader: UserId) -> StoredAttachment {
         duration_ms: None,
         waveform: None,
         spoiler: false,
+        sensitive: false,
         encrypted: false,
         animated: false,
         description: None,

@@ -179,6 +179,7 @@ pub async fn request(
             notify(&state, user.id, &target, Some(RelationshipKind::Friend));
             notify(&state, target.id, &me, Some(RelationshipKind::Friend));
             super::message_requests::befriended(&state, user.id, target.id).await?;
+            super::family::befriended(&state, user.id, target.id).await;
             RelationshipKind::Friend
         }
         RequestOutcome::AlreadyPending => RelationshipKind::PendingOut,
@@ -212,6 +213,7 @@ pub async fn accept(
     notify(&state, user.id, &target, Some(RelationshipKind::Friend));
     notify(&state, target.id, &me, Some(RelationshipKind::Friend));
     super::message_requests::befriended(&state, user.id, target.id).await?;
+    super::family::befriended(&state, user.id, target.id).await;
     Ok(Json(relationship(target, RelationshipKind::Friend)))
 }
 

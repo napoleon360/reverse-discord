@@ -1,9 +1,11 @@
+use super::safety::{self, Standing};
 use super::{begin_immediate, guilds, id_list};
 use rcord_proto::ids::{ChannelId, GuildId, RoleId, Snowflake, UserId};
 use rcord_proto::rest::Role;
 use rcord_proto::social::{ChannelOverwrite, MemberRoles, OverwriteTarget};
 use rcord_proto::Permissions;
 use sqlx::{Executor, Sqlite, SqlitePool};
+use std::collections::HashMap;
 
 pub const MAX_ROLES_PER_GUILD: i64 = 250;
 
@@ -16,6 +18,13 @@ pub struct MemberAccess {
     pub user_id: UserId,
     pub base: Permissions,
     pub role_ids: Vec<RoleId>,
+    pub standing: Standing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChannelRights {
+    pub granted: Permissions,
+    pub listed: Permissions,
 }
 
 fn map_role(row: RoleRow) -> Role {
@@ -79,10 +88,35 @@ pub fn layered_overwrites(
     layered
 }
 
+pub fn channel_rights(
+    access: &MemberAccess,
+    nsfw: bool,
+    overwrites: &[ChannelOverwrite],
+) -> ChannelRights {
+    let layered = match (nsfw, access.standing) {
+        (true, Standing::Protected) => Permissions::empty(),
+        _ => layered_permissions(access, overwrites),
+    };
+    let withheld = nsfw && access.standing != Standing::Cleared;
+    ChannelRights {
+        granted: if withheld {
+            Permissions::empty()
+        } else {
+            layered
+        },
+        listed: layered,
+    }
+}
+
 pub fn effective_permissions(
     access: &MemberAccess,
+    nsfw: bool,
     overwrites: &[ChannelOverwrite],
 ) -> Permissions {
+    channel_rights(access, nsfw, overwrites).granted
+}
+
+fn layered_permissions(access: &MemberAccess, overwrites: &[ChannelOverwrite]) -> Permissions {
     if access.base.is_empty() {
         return Permissions::empty();
     }
@@ -440,7 +474,30 @@ pub async fn member_access(
         user_id,
         base,
         role_ids,
+        standing: safety::standing(pool, user_id).await?,
     }))
+}
+
+async fn is_nsfw(pool: &SqlitePool, channel_id: ChannelId) -> sqlx::Result<bool> {
+    let marked = sqlx::query_scalar::<_, bool>("SELECT nsfw FROM channels WHERE id = ?")
+        .bind(channel_id.as_u64() as i64)
+        .fetch_optional(pool)
+        .await?;
+    Ok(marked.unwrap_or(false))
+}
+
+pub async fn member_channel_rights(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    channel_id: ChannelId,
+    user_id: UserId,
+) -> sqlx::Result<Option<ChannelRights>> {
+    let Some(access) = member_access(pool, guild_id, user_id).await? else {
+        return Ok(None);
+    };
+    let overwrites = scoped_overwrites(pool, channel_id).await?;
+    let nsfw = is_nsfw(pool, channel_id).await?;
+    Ok(Some(channel_rights(&access, nsfw, &overwrites)))
 }
 
 pub async fn channel_permissions(
@@ -449,11 +506,18 @@ pub async fn channel_permissions(
     channel_id: ChannelId,
     user_id: UserId,
 ) -> sqlx::Result<Option<Permissions>> {
-    let Some(access) = member_access(pool, guild_id, user_id).await? else {
-        return Ok(None);
-    };
-    let listed = scoped_overwrites(pool, channel_id).await?;
-    Ok(Some(effective_permissions(&access, &listed)))
+    let rights = member_channel_rights(pool, guild_id, channel_id, user_id).await?;
+    Ok(rights.map(|rights| rights.granted))
+}
+
+pub async fn listed_permissions(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    channel_id: ChannelId,
+    user_id: UserId,
+) -> sqlx::Result<Option<Permissions>> {
+    let rights = member_channel_rights(pool, guild_id, channel_id, user_id).await?;
+    Ok(rights.map(|rights| rights.listed))
 }
 
 pub async fn channel_viewers(
@@ -498,6 +562,15 @@ pub async fn channel_viewers(
     .fetch_all(pool)
     .await?;
     let scoped = scoped_overwrites(pool, channel_id).await?;
+    let nsfw = is_nsfw(pool, channel_id).await?;
+    let standings: HashMap<UserId, Standing> = if nsfw {
+        safety::standings(pool, candidates)
+            .await?
+            .into_iter()
+            .collect()
+    } else {
+        HashMap::new()
+    };
     let everyone = Permissions::from_bits_truncate(everyone_bits.unwrap_or_default() as u64);
     let viewers = members
         .into_iter()
@@ -524,8 +597,12 @@ pub async fn channel_viewers(
                 user_id: *user_id,
                 base,
                 role_ids: own.into_iter().map(|(role_id, _)| role_id).collect(),
+                standing: standings
+                    .get(user_id)
+                    .copied()
+                    .unwrap_or(Standing::Unconfirmed),
             };
-            effective_permissions(&access, &scoped).contains(Permissions::VIEW_CHANNEL)
+            effective_permissions(&access, nsfw, &scoped).contains(Permissions::VIEW_CHANNEL)
         })
         .collect();
     Ok(viewers)
@@ -536,11 +613,28 @@ pub async fn visible_channel_ids(
     guild_id: GuildId,
     user_id: UserId,
 ) -> sqlx::Result<Option<Vec<ChannelId>>> {
+    channels_with(pool, guild_id, user_id, |rights| rights.granted).await
+}
+
+pub async fn listed_channel_ids(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> sqlx::Result<Option<Vec<ChannelId>>> {
+    channels_with(pool, guild_id, user_id, |rights| rights.listed).await
+}
+
+async fn channels_with(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    user_id: UserId,
+    reading: fn(ChannelRights) -> Permissions,
+) -> sqlx::Result<Option<Vec<ChannelId>>> {
     let Some(access) = member_access(pool, guild_id, user_id).await? else {
         return Ok(None);
     };
-    let placed = sqlx::query_as::<_, (i64, Option<i64>)>(
-        "SELECT id, parent_id FROM channels WHERE guild_id = ?",
+    let placed = sqlx::query_as::<_, (i64, Option<i64>, bool)>(
+        "SELECT id, parent_id, nsfw FROM channels WHERE guild_id = ?",
     )
     .bind(guild_id.as_u64() as i64)
     .fetch_all(pool)
@@ -555,18 +649,19 @@ pub async fn visible_channel_ids(
     };
     let visible = placed
         .into_iter()
-        .map(|(id, parent_id)| {
+        .map(|(id, parent_id, nsfw)| {
             (
                 ChannelId::from_u64(id as u64),
                 parent_id.map(|parent_id| ChannelId::from_u64(parent_id as u64)),
+                nsfw,
             )
         })
-        .filter(|(channel_id, parent_id)| {
+        .filter(|(channel_id, parent_id, nsfw)| {
             let inherited = parent_id.map(of).unwrap_or_default();
             let scoped = layered_overwrites(*channel_id, &inherited, &of(*channel_id));
-            effective_permissions(&access, &scoped).contains(Permissions::VIEW_CHANNEL)
+            reading(channel_rights(&access, *nsfw, &scoped)).contains(Permissions::VIEW_CHANNEL)
         })
-        .map(|(channel_id, _)| channel_id)
+        .map(|(channel_id, _, _)| channel_id)
         .collect();
     Ok(Some(visible))
 }
@@ -602,6 +697,7 @@ pub async fn role_preview(
         } else {
             vec![role_id]
         },
+        standing: Standing::Cleared,
     };
     let base = if access.base.contains(Permissions::ADMINISTRATOR) {
         Permissions::all()
@@ -630,7 +726,7 @@ pub async fn role_preview(
                 .map(|parent| of(ChannelId::from_u64(parent as u64)))
                 .unwrap_or_default();
             let scoped = layered_overwrites(channel_id, &inherited, &of(channel_id));
-            (channel_id, effective_permissions(&access, &scoped))
+            (channel_id, effective_permissions(&access, false, &scoped))
         })
         .collect();
     Ok(Some(RolePreview {
@@ -656,6 +752,7 @@ mod tests {
             user_id: MEMBER,
             base,
             role_ids: role_ids.to_vec(),
+            standing: Standing::Cleared,
         }
     }
 
@@ -677,8 +774,8 @@ mod tests {
     #[test]
     fn without_overwrites_the_guild_permissions_apply() {
         let base = Permissions::everyone_default();
-        assert_eq!(effective_permissions(&access(base, &[]), &[]), base);
-        assert!(effective_permissions(&access(Permissions::empty(), &[]), &[]).is_empty());
+        assert_eq!(effective_permissions(&access(base, &[]), false, &[]), base);
+        assert!(effective_permissions(&access(Permissions::empty(), &[]), false, &[]).is_empty());
     }
 
     #[test]
@@ -689,8 +786,43 @@ mod tests {
             Permissions::empty(),
             Permissions::all(),
         )];
-        let granted = effective_permissions(&access(Permissions::ADMINISTRATOR, &[]), &denied);
+        let granted =
+            effective_permissions(&access(Permissions::ADMINISTRATOR, &[]), false, &denied);
         assert_eq!(granted, Permissions::all());
+    }
+
+    #[test]
+    fn an_adult_room_is_closed_to_a_protected_account_and_withheld_until_the_age_is_given() {
+        for base in [Permissions::ADMINISTRATOR, Permissions::everyone_default()] {
+            let standing = |standing| {
+                channel_rights(
+                    &MemberAccess {
+                        standing,
+                        ..access(base, &[])
+                    },
+                    true,
+                    &[],
+                )
+            };
+            let cleared = standing(Standing::Cleared);
+            assert!(cleared.granted.contains(Permissions::VIEW_CHANNEL));
+            assert_eq!(cleared.granted, cleared.listed);
+            let waiting = standing(Standing::Unconfirmed);
+            assert!(waiting.granted.is_empty());
+            assert_eq!(waiting.listed, cleared.granted);
+            let protected = standing(Standing::Protected);
+            assert!(protected.granted.is_empty() && protected.listed.is_empty());
+        }
+        for standing in [Standing::Unconfirmed, Standing::Protected] {
+            let plain = MemberAccess {
+                standing,
+                ..access(Permissions::everyone_default(), &[])
+            };
+            assert_eq!(
+                effective_permissions(&plain, false, &[]),
+                Permissions::everyone_default()
+            );
+        }
     }
 
     #[test]
@@ -722,17 +854,17 @@ mod tests {
                 Permissions::MANAGE_MESSAGES,
             ),
         ];
-        let plain = effective_permissions(&access(base, &[]), &listed[..3]);
+        let plain = effective_permissions(&access(base, &[]), false, &listed[..3]);
         assert!(!plain.contains(Permissions::SEND_MESSAGES));
         assert!(!plain.contains(Permissions::ADD_REACTIONS));
         assert!(plain.contains(Permissions::SPEAK));
 
-        let moderator = effective_permissions(&access(base, &[MODERATORS]), &listed[..3]);
+        let moderator = effective_permissions(&access(base, &[MODERATORS]), false, &listed[..3]);
         assert!(moderator.contains(Permissions::SEND_MESSAGES));
         assert!(moderator.contains(Permissions::MANAGE_MESSAGES));
         assert!(!moderator.contains(Permissions::ADD_REACTIONS));
 
-        let both = effective_permissions(&access(base, &[MODERATORS, MUTED]), &listed);
+        let both = effective_permissions(&access(base, &[MODERATORS, MUTED]), false, &listed);
         assert!(both.contains(Permissions::SEND_MESSAGES));
         assert!(!both.contains(Permissions::SPEAK));
         assert!(both.contains(Permissions::ADD_REACTIONS));
@@ -762,7 +894,10 @@ mod tests {
                 Permissions::empty(),
             ),
         ];
-        assert_eq!(effective_permissions(&access(base, &[]), &listed), base);
+        assert_eq!(
+            effective_permissions(&access(base, &[]), false, &listed),
+            base
+        );
     }
 
     #[test]
@@ -774,7 +909,7 @@ mod tests {
             Permissions::empty(),
             Permissions::VIEW_CHANNEL,
         )];
-        assert!(effective_permissions(&access(base, &[]), &hidden).is_empty());
+        assert!(effective_permissions(&access(base, &[]), false, &hidden).is_empty());
 
         let escalation = [overwrite(
             MEMBER,
@@ -782,7 +917,10 @@ mod tests {
             Permissions::ADMINISTRATOR | Permissions::MANAGE_GUILD | Permissions::BAN_MEMBERS,
             Permissions::empty(),
         )];
-        assert_eq!(effective_permissions(&access(base, &[]), &escalation), base);
+        assert_eq!(
+            effective_permissions(&access(base, &[]), false, &escalation),
+            base
+        );
     }
 
     #[test]
@@ -812,8 +950,8 @@ mod tests {
         let synced = layered_overwrites(CHANNEL, &inherited, &[]);
         assert_eq!(synced.len(), 2);
         assert!(synced.iter().all(|entry| entry.channel_id == CHANNEL));
-        assert!(effective_permissions(&access(base, &[]), &synced).is_empty());
-        let moderator = effective_permissions(&access(base, &[MODERATORS]), &synced);
+        assert!(effective_permissions(&access(base, &[]), false, &synced).is_empty());
+        let moderator = effective_permissions(&access(base, &[MODERATORS]), false, &synced);
         assert!(moderator.contains(Permissions::VIEW_CHANNEL | Permissions::MANAGE_MESSAGES));
 
         let own = [
@@ -838,7 +976,7 @@ mod tests {
             .expect("merged entry");
         assert_eq!(moderators.allow, Permissions::VIEW_CHANNEL);
         assert_eq!(moderators.deny, Permissions::MANAGE_MESSAGES);
-        let granted = effective_permissions(&access(base, &[MODERATORS, MUTED]), &refined);
+        let granted = effective_permissions(&access(base, &[MODERATORS, MUTED]), false, &refined);
         assert!(granted.contains(Permissions::VIEW_CHANNEL));
         assert!(!granted.contains(Permissions::MANAGE_MESSAGES));
         assert!(!granted.contains(Permissions::SEND_MESSAGES));
@@ -850,9 +988,8 @@ mod tests {
             Permissions::empty(),
         )];
         let public = layered_overwrites(CHANNEL, &inherited, &reopened);
-        assert!(
-            effective_permissions(&access(base, &[]), &public).contains(Permissions::VIEW_CHANNEL)
-        );
+        assert!(effective_permissions(&access(base, &[]), false, &public)
+            .contains(Permissions::VIEW_CHANNEL));
 
         let banned = [ChannelOverwrite {
             channel_id: CATEGORY,
@@ -865,7 +1002,7 @@ mod tests {
         }];
         let still_banned = layered_overwrites(CHANNEL, &banned, &reopened);
         assert!(
-            effective_permissions(&access(base, &[]), &still_banned).is_empty(),
+            effective_permissions(&access(base, &[]), false, &still_banned).is_empty(),
             "a member refused by the category stays refused when the channel opens to everyone"
         );
         assert_eq!(layered_overwrites(CHANNEL, &[], &own), own);

@@ -4,6 +4,8 @@
   import { motion } from "../lib/avatarMotion";
   import type { Attachment, Id } from "../lib/api";
   import { heldBack, loadLabel } from "../lib/dataSaver";
+  import { mediaVeil, stranger } from "../lib/mediaVeil";
+  import type { MediaVeil } from "../lib/mediaVeil";
   import { display } from "../lib/displayPrefs";
   import { app } from "../lib/store";
   import { formatBytes } from "../lib/format";
@@ -14,17 +16,20 @@
   import type { LightboxItem } from "../lib/lightbox";
   import { DESKTOP } from "../lib/platform";
   import Icon from "./Icon.svelte";
+  import SensitiveTile from "./SensitiveTile.svelte";
 
   type MediaKind = "image" | "audio" | "video" | "file";
 
   type Props = {
     attachments: Attachment[];
     savedFiles: readonly Id[];
+    authorId?: Id | null;
+    adult?: boolean;
     onsave?: (attachmentId: Id | null) => void;
     onrefresh?: () => Promise<boolean>;
   };
 
-  let { attachments, savedFiles, onsave, onrefresh }: Props = $props();
+  let { attachments, savedFiles, authorId = null, adult = false, onsave, onrefresh }: Props = $props();
 
   const IMAGE_TYPES: readonly string[] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
   const AUDIO_TYPES: readonly string[] = [
@@ -45,6 +50,20 @@
   let revealed = $state<Record<string, boolean>>({});
   let fetched = $state<Record<string, boolean>>({});
   let playing = $state<Record<string, boolean>>({});
+
+  let uncovered = $state<Record<string, boolean>>({});
+
+  const circle = $derived({ own: authorId !== null && authorId === $app.user?.id, stranger: stranger($app, authorId) });
+
+  function covered(attachment: Attachment, kind: MediaKind): MediaVeil {
+    return (kind !== "image" && kind !== "video") || uncovered[attachment.id] === true
+      ? "none"
+      : mediaVeil($app.safety, { flagged: adult || attachment.sensitive === true, ...circle });
+  }
+
+  function uncover(attachment: Attachment): void {
+    uncovered = { ...uncovered, [attachment.id]: true };
+  }
 
   const saver = $derived($app.settings.ui.data_saver_mode === true);
 
@@ -94,7 +113,10 @@
   const spoilerMode = $derived($display.chat.spoilers);
 
   function veiled(attachment: Attachment): boolean {
-    return attachment.spoiler === true && spoilerMode !== "always" && revealed[attachment.id] !== true;
+    return (
+      covered(attachment, mediaKind(attachment)) !== "none" ||
+      (attachment.spoiler === true && spoilerMode !== "always" && revealed[attachment.id] !== true)
+    );
   }
 
   function reveal(attachment: Attachment): void {
@@ -212,8 +234,16 @@
     {@const kind = mediaKind(attachment)}
     {@const size = thumbSize(attachment)}
     {@const fileSaved = savedFiles.includes(attachment.id)}
+    {@const veil = covered(attachment, kind)}
     <div class="attachment-row">
-      {#if url !== null && veiled(attachment)}
+      {#if url !== null && veil !== "none"}
+        <SensitiveTile
+          width={size?.width}
+          height={size?.height}
+          waiting={veil === "wait"}
+          onreveal={() => uncover(attachment)}
+        />
+      {:else if url !== null && veiled(attachment)}
         <button
           type="button"
           class="spoiler-file"

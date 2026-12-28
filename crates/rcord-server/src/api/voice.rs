@@ -172,6 +172,10 @@ pub async fn join(
         if current.guild_id.is_some() && entered_new_channel {
             super::sounds::play_entrance(&state, user.id).await;
         }
+        if current.guild_id.is_none() && entered_new_channel && !body.returning {
+            super::family::witness(&state, user.id, rcord_db::repos::family::Moment::VoiceCall)
+                .await;
+        }
     }
     if let VoiceTarget::Dm(dm_id) = target {
         match joined.ring {
@@ -442,6 +446,9 @@ pub async fn stream(
         if (prioritizes && !current.may_prioritize) || (shows_more && !current.may_stream) {
             return Err(AppError::Forbidden);
         }
+    }
+    if current.guild_id.is_none() && wanted.self_video && !current.self_video {
+        super::family::call_filmed(&state, user.id).await;
     }
     if let Some(speaking) = body.priority_speaking {
         voice_state::apply_priority(&state, user.id, current.channel_id, speaking);

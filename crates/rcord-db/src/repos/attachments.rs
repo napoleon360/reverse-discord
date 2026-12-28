@@ -3,11 +3,14 @@ use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, UserId};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::collections::HashMap;
 
-const COLUMNS: &str = "id, message_id, dm_message_id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path, duration_ms, waveform, spoiler | (encrypted << 1) | (animated << 2), description";
+const COLUMNS: &str = "id, message_id, dm_message_id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path, duration_ms, waveform, spoiler | (encrypted << 1) | (animated << 2)
+     | ((sensitive OR EXISTS (SELECT 1 FROM messages m JOIN channels c ON c.id = m.channel_id
+                              WHERE m.id = attachments.message_id AND c.nsfw = 1)) << 3), description";
 
 const SPOILER_FLAG: i64 = 1;
 const ENCRYPTED_FLAG: i64 = 2;
 const ANIMATED_FLAG: i64 = 4;
+const SENSITIVE_FLAG: i64 = 8;
 
 type AttachmentRow = (
     i64,
@@ -69,6 +72,7 @@ pub struct StoredAttachment {
     pub duration_ms: Option<u32>,
     pub waveform: Option<String>,
     pub spoiler: bool,
+    pub sensitive: bool,
     pub encrypted: bool,
     pub animated: bool,
     pub description: Option<String>,
@@ -134,6 +138,7 @@ fn map_attachment(row: AttachmentRow) -> StoredAttachment {
         duration_ms: dimension(duration_ms),
         waveform,
         spoiler: flags & SPOILER_FLAG != 0,
+        sensitive: flags & SENSITIVE_FLAG != 0,
         encrypted: flags & ENCRYPTED_FLAG != 0,
         animated: flags & ANIMATED_FLAG != 0,
         description,
@@ -160,8 +165,8 @@ fn resolve_scope(row: ScopeRow) -> AttachmentScope {
 pub async fn insert_pending(pool: &SqlitePool, attachment: &StoredAttachment) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO attachments
-             (id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path, duration_ms, waveform, spoiler, encrypted, animated, description)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path, duration_ms, waveform, spoiler, encrypted, animated, description, sensitive)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(attachment.id.as_u64() as i64)
     .bind(attachment.uploader_id.map(|id| id.as_u64() as i64))
@@ -178,6 +183,7 @@ pub async fn insert_pending(pool: &SqlitePool, attachment: &StoredAttachment) ->
     .bind(i32::from(attachment.encrypted))
     .bind(i32::from(attachment.animated))
     .bind(&attachment.description)
+    .bind(attachment.sensitive)
     .execute(pool)
     .await?;
     Ok(())
@@ -191,8 +197,8 @@ pub async fn insert_pending_within(
     let uploader = attachment.uploader_id.map(|id| id.as_u64() as i64);
     let inserted = sqlx::query(
         "INSERT INTO attachments
-             (id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path, duration_ms, waveform, spoiler, encrypted, animated, description)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+             (id, uploader_id, filename, stored_name, content_type, size_bytes, width, height, thumb_path, duration_ms, waveform, spoiler, encrypted, animated, description, sensitive)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          WHERE (SELECT COUNT(*) FROM attachments
                 WHERE uploader_id = ? AND message_id IS NULL AND dm_message_id IS NULL
                   AND scheduled_message_id IS NULL) < ?",
@@ -212,6 +218,7 @@ pub async fn insert_pending_within(
     .bind(i32::from(attachment.encrypted))
     .bind(i32::from(attachment.animated))
     .bind(&attachment.description)
+    .bind(attachment.sensitive)
     .bind(uploader)
     .bind(max_pending)
     .execute(pool)
@@ -219,19 +226,21 @@ pub async fn insert_pending_within(
     Ok(inserted.rows_affected() == 1)
 }
 
-pub async fn set_pending_spoiler(
+pub async fn set_pending_veil(
     pool: &SqlitePool,
     id: AttachmentId,
     uploader_id: UserId,
-    spoiler: bool,
+    spoiler: Option<bool>,
+    sensitive: Option<bool>,
 ) -> sqlx::Result<Option<StoredAttachment>> {
     let row = sqlx::query_as::<_, AttachmentRow>(&format!(
-        "UPDATE attachments SET spoiler = ?
+        "UPDATE attachments SET spoiler = COALESCE(?, spoiler), sensitive = COALESCE(?, sensitive)
          WHERE id = ? AND uploader_id = ? AND message_id IS NULL AND dm_message_id IS NULL
            AND scheduled_message_id IS NULL AND encrypted = 0
          RETURNING {COLUMNS}"
     ))
-    .bind(i32::from(spoiler))
+    .bind(spoiler)
+    .bind(sensitive)
     .bind(id.as_u64() as i64)
     .bind(uploader_id.as_u64() as i64)
     .fetch_optional(pool)
@@ -253,7 +262,12 @@ pub async fn copy_onto_pending(
              thumb_path = CASE
                  WHEN (SELECT thumb_path FROM attachments AS source WHERE source.id = ?1) IS NULL THEN NULL
                  ELSE thumb_path
-             END
+             END,
+             sensitive = sensitive OR EXISTS (
+                 SELECT 1 FROM attachments AS source
+                 LEFT JOIN messages m ON m.id = source.message_id
+                 LEFT JOIN channels c ON c.id = m.channel_id
+                 WHERE source.id = ?1 AND (source.sensitive = 1 OR c.nsfw = 1))
          WHERE id = ?2 AND uploader_id = ?3 AND message_id IS NULL AND dm_message_id IS NULL
            AND scheduled_message_id IS NULL AND encrypted = 0
            AND EXISTS (SELECT 1 FROM attachments AS source WHERE source.id = ?1)",
@@ -482,7 +496,31 @@ pub(crate) async fn follow_message_spoiler(
     .bind(message_id.as_u64() as i64)
     .execute(&mut **tx)
     .await?;
+    sqlx::query(
+        "UPDATE attachments SET sensitive = 1
+         WHERE message_id = ?1 AND sensitive = 0
+           AND EXISTS (SELECT 1 FROM messages m JOIN channels c ON c.id = m.channel_id
+                       WHERE m.id = ?1 AND c.nsfw = 1)",
+    )
+    .bind(message_id.as_u64() as i64)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
+}
+
+pub async fn mark_sensitive(
+    pool: &SqlitePool,
+    message_id: MessageId,
+    sensitive: bool,
+) -> sqlx::Result<bool> {
+    let marked = sqlx::query(
+        "UPDATE attachments SET sensitive = ?1 WHERE message_id = ?2 AND sensitive <> ?1",
+    )
+    .bind(sensitive)
+    .bind(message_id.as_u64() as i64)
+    .execute(pool)
+    .await?;
+    Ok(marked.rows_affected() > 0)
 }
 
 pub(crate) async fn reserve(

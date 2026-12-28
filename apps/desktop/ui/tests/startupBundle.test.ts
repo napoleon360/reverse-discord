@@ -136,6 +136,8 @@ test("screens moved out of the startup chunk stay on demand", () => {
     "lib/voiceSession.ts",
     "lib/displayPrefsEdit.ts",
     "lib/messageRequests.ts",
+    "lib/lateActions.ts",
+    "components/UserPanel.svelte",
   ]) {
     assert.ok(existsSync(at(path)), path);
     assert.ok(!reached.has(at(path)), `${path} est importé au démarrage par ${chain(reached, at(path))}`);
