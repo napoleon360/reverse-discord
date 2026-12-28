@@ -136,6 +136,27 @@ Un salon marqué « Public sur le web », dans son en-tête et au-dessus du cham
 
 Pour l’équipe : Paramètres du serveur, « Pages publiques » (permission « Gérer le serveur »). Permettez d’abord les pages sur le serveur, puis ouvrez chaque salon voulu. Seul un salon textuel visible par tout le monde, sans limite d’âge, peut être ouvert. Le rendre privé ou réservé aux adultes le ferme ; il faut ensuite le rouvrir à la main, et la page repart de zéro. Le règlement, l’accueil et la candidature du serveur ne protègent pas cette page ; le nom et le sujet du salon y paraissent dès l’ouverture.
 
+### Statistiques du serveur (J65a)
+
+Un serveur peut compter son activité. Ce qui vous concerne en tant que membre :
+
+- Ces statistiques sont éteintes tant qu’une personne qui gère le serveur ne les a pas lancées. Elles comptent les arrivées, les départs, les messages par salon et par heure, et le temps passé en vocal. **Ce sont des nombres : votre nom n’y est jamais, ni la liste de ce que vous avez fait.** Un nombre de personnes inférieur à 5 s’affiche « moins de 5 ».
+- Sur un très petit serveur, un total peut quand même se deviner : si vous êtes seul à écrire dans un salon, le nombre de messages de ce salon est le vôtre. Supprimer un message ne change pas les nombres déjà relevés.
+- Vos messages privés et vos conversations secrètes ne sont jamais comptés.
+- Si vous arrivez par une invitation, le code utilisé est gardé sept jours au plus, pour savoir combien d’arrivants restent. Il est oublié dès que vous partez. Aucun écran ne le montre à l’équipe ; il figure dans votre export de données.
+- Les chiffres sont gardés de 30 à 365 jours, au choix du serveur.
+
+Pour l’équipe : Paramètres du serveur, « Statistiques » (permission « Gérer le serveur » ou « Voir le journal d’audit »).
+
+- « Commencer à compter » : le comptage part de ce moment, rien d’avant n’est repris. Pensez à prévenir vos membres.
+- « 7 jours », « 30 jours », « 90 jours » : courbes des membres, des arrivées et départs, des messages et du vocal. Passez la souris sur une courbe, ou atteignez-la avec la touche Tab puis les flèches, pour lire un jour. « Voir les chiffres jour par jour » ouvre un tableau.
+- Les jours sont ceux d’UTC : en France, un jour commence à 1 h, ou 2 h l’été. Seule la carte de la semaine est à votre heure. Les chiffres sont relevés toutes les 5 minutes.
+- « Encore là après 7 jours » : parmi les personnes arrivées, celles qui sont toujours membres sept jours plus tard. Qui part puis revient compte comme une nouvelle arrivée.
+- « Autres salons » réunit les salons supprimés et ceux que vous ne pouvez pas lire. Les codes d’invitation ne sont montrés qu’aux personnes qui gèrent le serveur.
+- « Exporter en CSV » enregistre un fichier lisible par un tableur, avec les mêmes chiffres que votre écran.
+- « Durée de conservation » : 30, 90, 180 ou 365 jours. Raccourcir efface les jours plus anciens, après confirmation.
+- « Arrêter le comptage » efface toutes les statistiques du serveur, sans retour possible.
+
 ### Couleurs de rôles (J64b)
 
 Paramètres du serveur, « Rôles », « Style de la couleur » : couleur unie, dégradé entre deux couleurs ou holographique. Le reflet bouge seulement sous le pointeur ; il reste immobile quand les animations sont réduites et devient une couleur unie en contraste élevé. Dans un serveur, la couleur du rôle passe devant celle de votre style de pseudo ; votre police reste.

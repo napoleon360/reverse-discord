@@ -124,10 +124,10 @@ async fn migration_0061_rebuilds_both_reaction_tables_and_keeps_rows_and_order()
         .await
         .expect("migration 0061 on a 0060 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 79);
+    assert_eq!(crate::pool::latest_migration(), 80);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        79
+        80
     );
     assert_eq!(
         count(
@@ -180,7 +180,7 @@ async fn migration_0061_rebuilds_both_reaction_tables_and_keeps_rows_and_order()
     assert!(
         backups
             .iter()
-            .any(|name| name.starts_with("pre-migration-0060-to-0079-")),
+            .any(|name| name.starts_with("pre-migration-0060-to-0080-")),
         "{backups:?}"
     );
     for refused in [

@@ -31,6 +31,7 @@ pub mod identity;
 pub mod ids;
 pub mod ignores;
 pub mod inbox;
+pub mod insights;
 pub mod instance_ai;
 pub mod interaction;
 pub mod lookalike;

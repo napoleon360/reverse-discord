@@ -1614,6 +1614,23 @@ impl VoiceRegistry {
         sample
     }
 
+    pub fn guild_seats(&self) -> Vec<crate::insights::Seated> {
+        self.table()
+            .states
+            .iter()
+            .filter(|(_, state)| !state.bot)
+            .filter_map(|(seat, state)| {
+                Some(crate::insights::Seated {
+                    user_id: seat.user_id,
+                    guild_id: state.guild_id?,
+                    channel_id: state.channel_id,
+                    for_secs: i64::try_from(state.joined_at.elapsed().as_secs())
+                        .unwrap_or(i64::MAX),
+                })
+            })
+            .collect()
+    }
+
     pub fn occupancy(&self, channel_id: ChannelId) -> usize {
         self.table()
             .states

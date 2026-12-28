@@ -66,6 +66,7 @@
     guide_update: "Guide du serveur modifié",
     boost_update: "Soutien au serveur modifié",
     public_web_update: "Pages publiques modifiées",
+    insights_update: "Statistiques du serveur réglées",
   };
   const AUDIT_ACTION_TYPES = Object.keys(ACTION_LABELS) as AuditActionType[];
 

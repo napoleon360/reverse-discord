@@ -121,10 +121,10 @@ async fn migration_0065_adds_a_null_streamer_mode_and_keeps_preferences() {
         .await
         .expect("migration 0065 on a 0064 database");
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 79);
+    assert_eq!(crate::pool::latest_migration(), 80);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        79
+        80
     );
     let accounts = count(pool, "SELECT COUNT(*) FROM users").await;
     assert_eq!(

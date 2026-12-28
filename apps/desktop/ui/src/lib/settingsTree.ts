@@ -483,6 +483,7 @@ export type GuildSection =
   | "guide"
   | "boosts"
   | "public-web"
+  | "insights"
   | "integrations"
   | "automations"
   | "activities"
@@ -529,6 +530,9 @@ export function guildGroups(guildName: string, grants: GuildGrants): GuildNavGro
     );
   }
   server.push({ id: "boosts", label: "Soutiens", icon: "rocket" });
+  if (grants.manage || grants.audit) {
+    server.push({ id: "insights", label: "Statistiques", icon: "chart" });
+  }
   const groups: GuildNavGroup[] = [{ title: guildName === "" ? "Serveur" : guildName, entries: server }];
   if (moderation.length > 0) {
     groups.push({ title: "Modération", entries: moderation });

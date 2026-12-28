@@ -182,7 +182,7 @@ async fn closed(db: Db) {
 }
 
 fn is_ours(row: &str) -> bool {
-    const CHANGED: [&str; 36] = [
+    const CHANGED: [&str; 45] = [
         "table voice_departures",
         "table voice_places",
         "table erasures",
@@ -219,6 +219,15 @@ fn is_ours(row: &str) -> bool {
         "trigger trg_guild_boosts_",
         "trigger trg_public_web_",
         "view public_web_",
+        "table guild_insights ",
+        "table guild_daily_stats ",
+        "table guild_channel_daily_stats ",
+        "table guild_hourly_activity ",
+        "table guild_invite_",
+        "index idx_guild_channel_daily_stats_channel ",
+        "index idx_guild_invite_waits_user ",
+        "trigger trg_insights_on_",
+        "trigger trg_guild_applications_forget_code ",
     ];
     let index = row
         .strip_prefix("index ")
@@ -230,6 +239,10 @@ fn is_ours(row: &str) -> bool {
         || row.contains("sqlite_autoindex_guild_guide_")
         || row.contains("sqlite_autoindex_guild_boosts_")
         || row.contains("sqlite_autoindex_guild_public_names_")
+        || row.contains("sqlite_autoindex_guild_daily_stats_")
+        || row.contains("sqlite_autoindex_guild_channel_daily_stats_")
+        || row.contains("sqlite_autoindex_guild_hourly_activity_")
+        || row.contains("sqlite_autoindex_guild_invite_")
         || row.contains("idx_guild_public_names_user")
         || index.is_some_and(|name| REFERENCE_INDEXES.contains(&format!("INDEX {name} ON")))
 }

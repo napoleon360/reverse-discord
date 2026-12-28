@@ -324,8 +324,9 @@ pub async fn submit(
         return Ok(Submission::DoorClosed);
     }
     sqlx::query(
-        "INSERT INTO guild_applications (id, guild_id, user_id, source, answers_json, created_at, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO guild_applications (id, guild_id, user_id, source, answers_json, created_at, expires_at, invite_code)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
+                 (SELECT ?8 FROM guild_insights WHERE guild_id = ?2 AND enabled = 1))",
     )
     .bind(application.id.as_u64() as i64)
     .bind(application.guild_id.as_u64() as i64)
@@ -338,6 +339,7 @@ pub async fn submit(
             .now
             .saturating_add(APPLICATION_WAIT_DAYS * DAY_SECS),
     )
+    .bind(application.code)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -398,6 +400,14 @@ pub async fn approve(
     now: i64,
 ) -> sqlx::Result<Verdict> {
     let mut tx = begin_immediate(pool).await?;
+    let door = sqlx::query_as::<_, (String, String)>(
+        "SELECT invite_code, source FROM guild_applications
+         WHERE id = ? AND guild_id = ? AND invite_code IS NOT NULL",
+    )
+    .bind(id.as_u64() as i64)
+    .bind(guild_id.as_u64() as i64)
+    .fetch_optional(&mut *tx)
+    .await?;
     let settled = settle(
         &mut tx,
         guild_id,
@@ -426,6 +436,10 @@ pub async fn approve(
         return Ok(Verdict::Unavailable);
     }
     let entry = admit(&mut tx, guild_id, user_id).await?;
+    if let Some((code, source)) = door.filter(|_| entry == Entry::Joined) {
+        let vanity = source == ApplicationSource::Vanity.as_str();
+        super::insights::arrived_by(&mut tx, guild_id, user_id, &code, vanity).await?;
+    }
     sqlx::query("UPDATE guild_applications SET joined_at = COALESCE(joined_at, ?) WHERE id = ?")
         .bind(now)
         .bind(id.as_u64() as i64)

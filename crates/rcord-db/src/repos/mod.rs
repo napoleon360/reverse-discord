@@ -40,6 +40,7 @@ pub mod guild_events;
 pub mod guilds;
 pub mod ignores;
 pub mod inbox;
+pub mod insights;
 pub mod instance;
 pub mod invites;
 pub mod keybinds;
@@ -206,6 +207,8 @@ mod j63b_tests;
 mod j64a_tests;
 #[cfg(test)]
 mod j64b_tests;
+#[cfg(test)]
+mod j65a_tests;
 #[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]

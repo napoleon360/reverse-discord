@@ -46,6 +46,7 @@ pub mod guild_events;
 pub mod guilds;
 pub mod ignores;
 pub mod inbox;
+pub mod insights;
 pub mod instance_ai;
 pub mod interactions;
 pub mod invites;

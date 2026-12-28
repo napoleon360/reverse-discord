@@ -140,6 +140,7 @@ async fn write_all(
         guide_progress,
         guild_boosts,
         public_names,
+        invite_waits,
     } = head;
     out.raw("{\"format\":");
     out.value(&format)?;
@@ -213,6 +214,9 @@ async fn write_all(
     }
     if !public_names.is_empty() {
         out.field("public_names", &public_names)?;
+    }
+    if !invite_waits.is_empty() {
+        out.field("invite_waits", &invite_waits)?;
     }
     out.raw("}");
     out.flush().await

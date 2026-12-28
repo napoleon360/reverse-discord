@@ -228,6 +228,7 @@ pub fn event_gate(event: &str) -> EventGate {
         | crate::guide::MEMBER_GUIDE_UPDATE
         | crate::boosts::GUILD_BOOSTS_UPDATE
         | crate::public_web::GUILD_PUBLIC_WEB_UPDATE
+        | crate::insights::GUILD_INSIGHTS_UPDATE
         | crate::marketplace::MOD_REVOKED => EventGate::Never,
         _ => EventGate::Unclassified,
     }

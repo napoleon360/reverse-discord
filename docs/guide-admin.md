@@ -911,3 +911,12 @@ Les membres partagent leurs thèmes, packs de sons et plugins JavaScript isolés
 - **Sauvegarde restaurée.** Une ancienne sauvegarde rouvre les salons qui étaient ouverts ce jour-là et ramène les messages supprimés depuis. Avant de redémarrer sur elle, mettez `RCORD_PUBLIC_WEB_CHANNELS=0` si vous n’êtes pas sûr de son contenu : tous les salons se ferment.
 - **Adresses du plan du site.** Prises dans `RCORD_PUBLIC_URL`, sinon `https://` suivi de `RCORD_PUBLIC_HOST`.
 - **Tout couper d’un coup.** `RCORD_PUBLIC_WEB_CHANNELS=0`, puis redémarrez `rcord-server`.
+
+## 27. Statistiques des serveurs (J65a)
+
+- **Éteintes par défaut, serveur par serveur.** Aucun réglage d’instance. Une personne qui a « Gérer le serveur » ouvre *Paramètres du serveur*, « Statistiques », puis « Commencer à compter ». « Arrêter le comptage » efface tout ce qui avait été compté.
+- **Ce qui est gardé.** Des nombres par jour, par salon, par heure et par code d’invitation, sans aucune colonne qui désigne une personne. Durée au choix du serveur : 30, 90, 180 (au départ) ou 365 jours ; le ménage passe une fois par jour.
+- **La seule trace d’une personne.** Pour savoir si les gens venus par une invitation restent, `guild_invite_waits` garde sept jours au plus « telle personne, tel serveur, tel jour, tel code ». La ligne part à son départ, à la suppression de son compte et, au plus tard, à la fin du septième jour. Elle ne sort par aucune route ni aucun journal, sauf dans l’export de la personne elle-même. Le code d’une candidature en attente est gardé de la même façon jusqu’à la décision. **Vos sauvegardes de la base contiennent ces lignes** comme le reste : appliquez-leur la même durée que d’habitude.
+- **Les auteurs du jour ne sont écrits nulle part.** Ils restent en mémoire, sous une empreinte dont la clé change chaque jour et n’est jamais écrite. Après un redémarrage dans la journée, le nombre d’auteurs du jour est le plus grand des deux comptes, donc parfois trop petit.
+- **Écritures.** Les compteurs restent en mémoire et s’écrivent en une fois toutes les 5 minutes, au changement de jour et à l’arrêt propre du service : aucun envoi de message n’attend le disque. Une coupure de courant perd au plus les 5 dernières minutes de comptage.
+- **Horloge et arrêts.** Les jours sont ceux d’UTC. Un jour où l’instance est restée arrêtée du début à la fin n’a aucune mesure, et l’écran le dit ; un arrêt de quelques heures donne simplement un jour plus calme.

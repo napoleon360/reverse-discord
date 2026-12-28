@@ -16,6 +16,7 @@ pub mod gateway;
 pub mod gifs;
 pub mod hardening;
 pub mod health;
+pub mod insights;
 pub mod mail;
 pub mod maintenance;
 pub mod metrics;

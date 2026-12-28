@@ -144,6 +144,7 @@ pub struct AppState {
     pub request_turn: Arc<Mutex<()>>,
     pub boosts: rcord_proto::boosts::BoostPolicy,
     pub public_web: Arc<crate::api::public_web::PublicWeb>,
+    pub insights: Arc<crate::insights::Insights>,
 }
 
 impl AppState {
@@ -239,6 +240,7 @@ impl AppState {
             request_turn: Arc::new(Mutex::new(())),
             boosts: rcord_proto::boosts::BoostPolicy::default(),
             public_web,
+            insights: Arc::new(crate::insights::Insights::default()),
         }
     }
 

@@ -400,3 +400,7 @@ Les commandes proposées dans un MP se relisent avec `GET /dms/{id}/commands` ; 
 - `CHANNEL_UPDATE` porte `public_web: true` tant que le salon a une page publique, aux personnes qui voient ce salon.
 - `GUILD_ROLE_CREATE` et `GUILD_ROLE_UPDATE` portent `style` et `color_secondary`.
 - Les deux premiers événements ne sont envoyés à aucun robot.
+
+## Statistiques du serveur (J65a)
+
+- `GUILD_INSIGHTS_UPDATE` : `{ guild_id }`, aux seules personnes qui ont `MANAGE_GUILD` ou `VIEW_AUDIT_LOG`, quand le comptage commence, s’arrête ou change de durée de conservation. Aucun chiffre n’y paraît et aucun événement ne suit un relevé : le client relit `GET /guilds/{id}/insights`.

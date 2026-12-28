@@ -53,6 +53,7 @@
   const loadGuide = () => import("./guild/GuildGuideEditor.svelte");
   const loadBoosts = () => import("./guild/GuildBoosts.svelte");
   const loadPublicWeb = () => import("./guild/GuildPublicWeb.svelte");
+  const loadInsights = () => import("./guild/GuildInsights.svelte");
 
   let { onclose, initialSection = "overview" }: Props = $props();
 
@@ -498,6 +499,14 @@
     {/await}
   {:else if shown === "public-web" && guild}
     {#await loadPublicWeb()}
+      <p class="ui-hint">Chargement…</p>
+    {:then loaded}
+      <loaded.default guildId={guild.id} />
+    {:catch}
+      <p class="ui-alert danger" role="alert">Cette section n'a pas pu être chargée.</p>
+    {/await}
+  {:else if shown === "insights" && guild}
+    {#await loadInsights()}
       <p class="ui-hint">Chargement…</p>
     {:then loaded}
       <loaded.default guildId={guild.id} />

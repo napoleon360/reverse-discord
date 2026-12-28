@@ -135,6 +135,7 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
     loop {
         tokio::select! {
             _ = sweep.tick() => {
+                crate::insights::tick(&state, now_secs()).await;
                 match sweep_ephemeral(&state, now_secs()).await {
                     Ok(0) => {}
                     Ok(removed) => debug!(removed, "disappearing messages removed"),

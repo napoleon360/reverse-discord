@@ -562,6 +562,11 @@ pub(super) async fn post_with(
     if !created? {
         return Err(AppError::BadRequest(FOREIGN_ATTACHMENT.into()));
     }
+    if !author_bot {
+        state
+            .insights
+            .message(channel.guild_id, channel.id, user_id, now_secs());
+    }
     if let Some(app) = &app {
         message_apps::insert(&state.db.pool, msg.id, app).await?;
     }

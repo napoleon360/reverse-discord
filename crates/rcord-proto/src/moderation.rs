@@ -162,6 +162,7 @@ pub enum AuditActionType {
     GuideUpdate,
     BoostUpdate,
     PublicWebUpdate,
+    InsightsUpdate,
     MemberNickUpdate,
     AutomodRaidLockdown,
     AutomodRaidLift,
@@ -171,7 +172,7 @@ pub enum AuditActionType {
 }
 
 impl AuditActionType {
-    pub const ALL: [Self; 59] = [
+    pub const ALL: [Self; 60] = [
         Self::GuildUpdate,
         Self::ChannelCreate,
         Self::ChannelUpdate,
@@ -225,6 +226,7 @@ impl AuditActionType {
         Self::GuideUpdate,
         Self::BoostUpdate,
         Self::PublicWebUpdate,
+        Self::InsightsUpdate,
         Self::MemberNickUpdate,
         Self::AutomodRaidLockdown,
         Self::AutomodRaidLift,
@@ -288,6 +290,7 @@ impl AuditActionType {
             Self::GuideUpdate => "guide_update",
             Self::BoostUpdate => "boost_update",
             Self::PublicWebUpdate => "public_web_update",
+            Self::InsightsUpdate => "insights_update",
             Self::MemberNickUpdate => "member_nick_update",
             Self::AutomodRaidLockdown => "automod_raid_lockdown",
             Self::AutomodRaidLift => "automod_raid_lift",
@@ -510,7 +513,7 @@ mod tests {
             serde_json::to_value(&odd).expect("timeout json"),
             json!({ "duration_secs": 300, "reason": "trop long" })
         );
-        assert_eq!(AuditActionType::ALL.len(), 59);
+        assert_eq!(AuditActionType::ALL.len(), 60);
         assert_eq!(
             AuditActionType::parse("overwrite_create"),
             Some(AuditActionType::OverwriteCreate)

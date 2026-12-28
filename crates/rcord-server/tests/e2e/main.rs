@@ -64,6 +64,7 @@ mod e2e_j63a_ignore_requests;
 mod e2e_j63b_safety_family;
 mod e2e_j64a_applications_guide_vanity;
 mod e2e_j64b_boosts_roles_public;
+mod e2e_j65a_insights;
 mod e2e_messaging;
 mod e2e_moderation_admin;
 mod e2e_moderation_forums_voice_admin;

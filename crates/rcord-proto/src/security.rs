@@ -345,6 +345,8 @@ pub struct DataExport {
     pub guild_boosts: Vec<crate::boosts::ExportedBoost>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub public_names: Vec<crate::ids::GuildId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invite_waits: Vec<crate::insights::ExportedInviteWait>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

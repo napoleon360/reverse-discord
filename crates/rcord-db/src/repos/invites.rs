@@ -231,6 +231,7 @@ pub async fn redeem(
     };
     let entry = admission::admit(&mut tx, guild_id, user_id).await?;
     if entry == Entry::Joined {
+        super::insights::arrived_through(&mut tx, guild_id, user_id, code).await?;
         tx.commit().await?;
     } else {
         tx.rollback().await?;

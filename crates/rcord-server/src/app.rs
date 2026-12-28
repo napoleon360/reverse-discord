@@ -164,6 +164,9 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     if let Err(error) = gateway::voice_places::recall(&state).await {
         warn!(%error, "voice places could not be read at startup");
     }
+    if let Err(error) = crate::insights::recall(&state).await {
+        warn!(%error, "the servers that keep statistics could not be read at startup");
+    }
     tokio::spawn(gateway::voice_state::sweep_orphans(state.clone()));
     tokio::spawn(gateway::relay_census::run(state.clone()));
     tokio::spawn(gateway::voice_mls::run(state.clone()));
@@ -264,6 +267,11 @@ pub async fn wind_down(state: &AppState, supervisor: Option<crate::supervisor::S
     }
     state.reviews.stop(state).await;
     crate::activity_time::checkpoint(state).await;
+    crate::insights::wind_down(
+        state,
+        i64::try_from(AppState::now_secs()).unwrap_or(i64::MAX),
+    )
+    .await;
     gateway::voice_places::wind_down(state).await;
     crate::health::flush_server_errors(&state.db.pool).await;
 }
@@ -400,6 +408,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::guide::routes())
         .merge(api::boosts::routes())
         .merge(api::public_web::routes())
+        .merge(api::insights::routes())
         .merge(api::onboarding::routes())
         .merge(api::automations::routes())
         .merge(api::e2ee::routes())

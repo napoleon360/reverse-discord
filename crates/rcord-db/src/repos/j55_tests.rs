@@ -132,7 +132,7 @@ async fn migration_0054_adds_empty_counters_and_a_visible_default() {
     let directory = scratch("migration");
     let db = migrated_from_0053(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 79);
+    assert_eq!(crate::pool::latest_migration(), 80);
     assert_eq!(count(pool, "SELECT COUNT(*) FROM users").await, 5);
     assert_eq!(
         count(pool, "SELECT COUNT(*) FROM user_activity_time").await,
@@ -166,7 +166,7 @@ async fn migration_0054_adds_empty_counters_and_a_visible_default() {
             entry
                 .file_name()
                 .to_string_lossy()
-                .starts_with("pre-migration-0053-to-0079-")
+                .starts_with("pre-migration-0053-to-0080-")
         })
         .count();
     assert_eq!(copies, 1);

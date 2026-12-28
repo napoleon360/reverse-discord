@@ -23,6 +23,7 @@ const LABELS: Record<string, string> = {
   slots: "Soutiens",
   open: "Public sur le web",
   channel_id: "Salon",
+  keep_days: "Jours gardés",
 };
 
 type Fields = Record<string, unknown>;

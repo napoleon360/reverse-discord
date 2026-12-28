@@ -732,7 +732,8 @@ export type AuditActionType =
   | "vanity_update"
   | "guide_update"
   | "boost_update"
-  | "public_web_update";
+  | "public_web_update"
+  | "insights_update";
 
 export type AuditLogEntry = {
   id: Id;
@@ -1262,6 +1263,9 @@ async function send<T>(method: string, path: string, body: unknown, authenticate
     throw toApiError(response.status, text);
   }
   const contentType = response.headers.get("content-type") ?? "";
+  if (contentType.includes("text/csv")) {
+    return text as T;
+  }
   if (!contentType.includes("application/json")) {
     return undefined as unknown as T;
   }

@@ -1241,3 +1241,13 @@ Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_
 - Une limite d’emojis, d’autocollants ou de sons se lit par `boosts::limits(&state, guild)`, pas par une constante.
 - Interface : une couleur de rôle s’écrit par `rolePaint(role)`, puis `$nameInk(couleur, place)` pour le texte et `$nameInk(couleur, place, true)` pour `--rcord-paint`.
 - sqlx et SQLite : dans une requête, tous les paramètres sont numérotés ou aucun. Un `?` après un `?1` prend un autre numéro que prévu.
+
+### Garde-fous de J65a (statistiques du serveur)
+
+- Une table de compteurs n’a jamais de colonne qui désigne une personne : `no_counter_has_a_column_for_a_person` (`j65a_tests.rs`) relit le schéma. Un nouveau compteur s’y ajoute.
+- Arrivées et départs passent par les déclencheurs `trg_insights_on_join` et `trg_insights_on_leave` de `guild_members` : un nouveau chemin d’entrée n’a rien à appeler. Un chemin qui connaît le code appelle `insights::arrived_through` ou `arrived_by` dans sa transaction.
+- Un message se compte à un seul endroit, dans `post_with` (`api/messages.rs`), après l’écriture et seulement pour une personne. Rien ne s’écrit dans la base à ce moment.
+- `Insights` (`crates/rcord-server/src/insights.rs`) ne lit jamais l’horloge : `now` vient de l’appelant. Un essai appelle `insights::flush(&state, now)` ou `insights::tick(&state, now)` ; il n’attend pas.
+- L’écran et le CSV lisent la même structure `GuildInsights`, construite par `view`. Un nouveau chiffre de personnes passe par `shown_count` ou `shown_share`, un nom de salon par la liste des salons lisibles ; le reste va dans `others`, toujours présent.
+- La lecture ne déclenche aucun relevé : sinon, relire en boucle dirait à la seconde près quand un salon caché s’anime.
+- Interface : `InsightsChart.svelte` est lu au clavier par un champ `range` transparent posé sur le dessin ; sa phrase (`said`) sert à la fois à l’infobulle et au lecteur d’écran.

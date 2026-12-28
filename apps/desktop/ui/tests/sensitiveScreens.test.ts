@@ -79,6 +79,7 @@ const MEASURED: Record<string, string> = {
   "components/activities/review/EvalCurve.svelte": GESTURE,
   "components/activities/review/ReviewBoard.svelte": GESTURE,
   "components/activities/review/ReviewMoves.svelte": REVEALED,
+  "components/guild/InsightsChart.svelte": GESTURE,
   "lib/a11y.ts": "asked again for each key",
   "lib/appearance.ts": "computed again with each change of theme",
   "lib/channelDrag.ts": GESTURE,

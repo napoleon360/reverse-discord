@@ -144,6 +144,7 @@ async fn migration_0077_changes_nothing_for_what_already_exists() {
         .expect("lookup")
         .expect("the old code");
     assert!(door.usable && !door.is_vanity());
+    up_to(80).run(&pool).await.expect("0080");
     let redeemed = invites::redeem(&pool, "AbC-ancien", BOB)
         .await
         .expect("redeem")
