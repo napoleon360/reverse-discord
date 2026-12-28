@@ -1029,6 +1029,87 @@ async fn a_poll_shows_neither_its_question_nor_its_answers() {
 }
 
 #[tokio::test]
+async fn a_message_held_by_moderation_is_never_shown_nor_its_alert() {
+    let open = Open::new("retenu").await;
+    let rule = open
+        .server
+        .post(
+            &format!("/guilds/{}/automod/rules", open.guild),
+            &open.owner,
+            json!({
+                "name": "Mot retenu",
+                "trigger_type": "keyword",
+                "trigger_metadata": { "keywords": ["tournesol"] },
+                "actions": [
+                    { "type": "block_message" },
+                    { "type": "send_alert", "channel_id": open.room.to_string() }
+                ]
+            }),
+        )
+        .await;
+    assert_eq!(rule["enabled"], true, "{rule}");
+    let messages = format!("/channels/{}/messages", open.room);
+    let (status, answer) = open
+        .server
+        .call(
+            Method::POST,
+            &messages,
+            &open.bob,
+            Some(json!({ "content": "un tournesol caché" })),
+        )
+        .await;
+    assert!(status.is_client_error(), "{status}: {answer}");
+    let mut alerted = false;
+    for _ in 0..50 {
+        let inside = open.server.get(&messages, &open.owner).await.to_string();
+        alerted = inside.contains("tournesol");
+        if alerted {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(alerted, "the team reads the alert in the room");
+    open.never(&["tournesol", "Mot retenu"]).await;
+    open.end().await;
+}
+
+#[tokio::test]
+async fn an_answer_for_one_person_is_never_shown() {
+    let open = Open::new("reponse-privee").await;
+    let created = open
+        .server
+        .post(
+            &format!("/guilds/{}/automations", open.guild),
+            &open.owner,
+            json!({
+                "name": "Commande /regles",
+                "trigger": { "type": "slash_command", "name": "regles", "description": "Affiche les règles" },
+                "actions": [{ "type": "reply_ephemeral", "content": "réponse pour une seule personne" }]
+            }),
+        )
+        .await;
+    let (mut socket, _) = open.server.connect(&open.bob).await;
+    let (status, accepted) = open
+        .server
+        .call(
+            Method::POST,
+            "/interactions",
+            &open.bob,
+            Some(
+                json!({ "type": "command", "channel_id": open.room, "command_id": created["id"] }),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{accepted}");
+    let reply = dispatched(&mut socket, "MESSAGE_CREATE").await;
+    assert_eq!(reply["app"]["ephemeral"], true, "{reply}");
+    assert_eq!(reply["content"], "réponse pour une seule personne");
+    open.never(&["réponse pour une seule personne", "regles"])
+        .await;
+    open.end().await;
+}
+
+#[tokio::test]
 async fn a_message_that_disappears_is_never_shown() {
     let open = Open::new("duree").await;
     open.server

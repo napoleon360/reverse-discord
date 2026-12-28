@@ -309,6 +309,11 @@ async fn messages_that_must_stay_inside_never_reach_the_page() {
             "INSERT INTO guild_bans (guild_id, user_id) VALUES (10, 2)",
         ),
         (
+            "moderation alert",
+            "INSERT INTO automod_alerts (message_id, rule_id, rule_name, trigger_type, channel_id)
+             VALUES (101, 1, 'Mot retenu', 'keyword', 20)",
+        ),
+        (
             "unmarked",
             "UPDATE messages SET public_web = 0 WHERE id = 101",
         ),
