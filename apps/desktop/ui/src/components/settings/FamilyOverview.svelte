@@ -5,6 +5,7 @@
   import type { FamilyOverview } from "../../lib/family";
   import { formatDate } from "../../lib/format";
   import { describeSafety } from "../../lib/safetyTexts";
+  import { app } from "../../lib/store";
 
   type Props = { linkId: Id };
 
@@ -13,6 +14,9 @@
   let view = $state<FamilyOverview | null>(null);
   let error = $state<string | null>(null);
   let turn = 0;
+  let connected = true;
+
+  const online = $derived($app.gatewayStatus === "online");
 
   async function load(): Promise<void> {
     turn += 1;
@@ -41,6 +45,13 @@
       }
       void load();
     });
+  });
+
+  $effect(() => {
+    if (online && !connected) {
+      void load();
+    }
+    connected = online;
   });
 </script>
 

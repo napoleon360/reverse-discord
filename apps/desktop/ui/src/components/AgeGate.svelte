@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from "svelte";
+  import { get } from "svelte/store";
   import type { Id } from "../lib/api";
   import { changeSafety, emptyGatedRoom, enterRoom, leaveRoom } from "../lib/safetyActions";
   import { app } from "../lib/store";
@@ -23,7 +24,9 @@
   });
 
   onDestroy(() => {
-    void enterRoom(channelId);
+    if (get(app).safety?.age_confirmed !== true) {
+      void enterRoom(channelId);
+    }
   });
 
   async function confirm(): Promise<void> {

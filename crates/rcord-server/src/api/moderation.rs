@@ -759,23 +759,30 @@ pub async fn reports(
 ) -> AppResult<Json<Vec<Report>>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_moderator(&state, guild_id, user.id).await?;
-    let visible = rcord_db::repos::roles::visible_channel_ids(&state.db.pool, guild_id, user.id)
+    let mut listed = moderation::reports(&state.db.pool, Some(guild_id), query.status).await?;
+    withhold_unread(&state, guild_id, user.id, &mut listed).await?;
+    Ok(Json(listed))
+}
+
+pub(super) fn withhold(reports: &mut [Report], hidden: impl Fn(ChannelId) -> bool) {
+    for report in reports {
+        if report.channel_id.is_some_and(&hidden) {
+            report.message_content = None;
+        }
+    }
+}
+
+async fn withhold_unread(
+    state: &AppState,
+    guild_id: GuildId,
+    reader: UserId,
+    reports: &mut [Report],
+) -> AppResult<()> {
+    let visible = rcord_db::repos::roles::visible_channel_ids(&state.db.pool, guild_id, reader)
         .await?
         .unwrap_or_default();
-    let listed = moderation::reports(&state.db.pool, Some(guild_id), query.status)
-        .await?
-        .into_iter()
-        .map(|mut report| {
-            if report
-                .channel_id
-                .is_some_and(|channel_id| !visible.contains(&channel_id))
-            {
-                report.message_content = None;
-            }
-            report
-        })
-        .collect();
-    Ok(Json(listed))
+    withhold(reports, |channel_id| !visible.contains(&channel_id));
+    Ok(())
 }
 
 pub async fn update_report(
@@ -787,7 +794,7 @@ pub async fn update_report(
     let guild_id = GuildId::from_u64(guild_id);
     require_moderator(&state, guild_id, user.id).await?;
     throttle(&state, user.id)?;
-    let updated = moderation::set_report_status(
+    let mut updated = moderation::set_report_status(
         &state.db.pool,
         guild_id,
         Snowflake::from_u64(report_id),
@@ -796,6 +803,13 @@ pub async fn update_report(
     )
     .await?
     .ok_or(AppError::NotFound)?;
+    withhold_unread(
+        &state,
+        guild_id,
+        user.id,
+        std::slice::from_mut(&mut updated),
+    )
+    .await?;
     Ok(Json(updated))
 }
 

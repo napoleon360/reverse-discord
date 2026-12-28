@@ -7,7 +7,7 @@ use axum::extract::{Path, Query, Request, State};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use rcord_db::repos::{guilds, moderation};
+use rcord_db::repos::{guilds, moderation, safety};
 use rcord_proto::ids::{GuildId, Snowflake, UserId};
 use rcord_proto::moderation::{
     AuditActionType, AuditLogEntry, AuditLogPage, AuditLogQuery, AUDIT_LOG_ENTRY_CREATE,
@@ -153,9 +153,7 @@ impl Audit {
                 return None;
             }
         };
-        match guilds::members_with(&state.db.pool, stored.guild_id, Permissions::VIEW_AUDIT_LOG)
-            .await
-        {
+        match readers_of(state, &stored).await {
             Ok(readers) => {
                 let payload = GatewayEvent::payload(&stored);
                 for event in GatewayEvent::users(&readers, AUDIT_LOG_ENTRY_CREATE, &payload) {
@@ -168,6 +166,19 @@ impl Audit {
     }
 }
 
+async fn readers_of(state: &AppState, entry: &AuditLogEntry) -> sqlx::Result<Vec<UserId>> {
+    let pool = &state.db.pool;
+    let mut readers =
+        guilds::members_with(pool, entry.guild_id, Permissions::VIEW_AUDIT_LOG).await?;
+    let sheltered = safety::protected_members(pool, entry.guild_id).await?;
+    if readers.iter().any(|reader| sheltered.contains(reader))
+        && moderation::tells_of_an_adult_room(pool, entry.id).await?
+    {
+        readers.retain(|reader| !sheltered.contains(reader));
+    }
+    Ok(readers)
+}
+
 pub async fn list(
     State(state): State<AppState>,
     user: Caller,
@@ -176,7 +187,8 @@ pub async fn list(
 ) -> AppResult<Json<AuditLogPage>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_permission(&state, guild_id, user.id, Permissions::VIEW_AUDIT_LOG).await?;
-    let entries = moderation::audit_log(&state.db.pool, guild_id, &query).await?;
+    let sheltered = safety::is_protected(&state.db.pool, user.id).await?;
+    let entries = moderation::audit_log(&state.db.pool, guild_id, &query, sheltered).await?;
     let mut ids: Vec<Snowflake> = entries
         .iter()
         .flat_map(|entry| entry.actor_id.into_iter().chain(entry.target_id))

@@ -51,6 +51,9 @@
   let video = $state<HTMLVideoElement | null>(null);
   let scanTimer: ReturnType<typeof setInterval> | null = null;
   let turn = 0;
+  let connected = true;
+
+  const online = $derived($app.gatewayStatus === "online");
 
   const camera = captureSlot((stream) => stream.getTracks().forEach((track) => track.stop()));
   const detectorClass = (globalThis as { BarcodeDetector?: DetectorClass }).BarcodeDetector;
@@ -108,6 +111,13 @@
       }
       void load();
     });
+  });
+
+  $effect(() => {
+    if (online && !connected) {
+      void load();
+    }
+    connected = online;
   });
 
   async function act(task: () => Promise<void>, done: string | null): Promise<void> {

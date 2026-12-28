@@ -791,6 +791,7 @@ pub async fn delete_account(
     media_paths.extend(banner_path);
     let close_friend_owners = super::close_friends::forget_user(&mut tx, user_id).await?;
     let online_alert_owners = super::online_alerts::forget_user(&mut tx, user_id).await?;
+    super::family::cancel_code(&mut *tx, user_id).await?;
     let family = super::family::end_all(&mut *tx, user_id).await?;
     super::e2ee_keys::forget(&mut tx, user_id).await?;
     let notes = sqlx::query_as::<_, (String, Option<String>)>(

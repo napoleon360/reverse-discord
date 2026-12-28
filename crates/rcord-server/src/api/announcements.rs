@@ -12,7 +12,7 @@ use axum::{Json, Router};
 use rcord_db::repos::automations::{self, Identity};
 use rcord_db::repos::follows::{self, Bounds, InsertOutcome, StoredFollow};
 use rcord_db::repos::messages::NewMessage;
-use rcord_db::repos::{channels, chat, guilds, message_apps, messages, roles};
+use rcord_db::repos::{channels, chat, guilds, message_apps, messages, roles, safety};
 use rcord_proto::application::bot_username;
 use rcord_proto::automation::AUTOMATION_AUTHOR_NAME;
 use rcord_proto::channel_tools::{
@@ -223,9 +223,16 @@ pub async fn guild_follows(
 ) -> AppResult<Json<Vec<ChannelFollow>>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_permission(&state, guild_id, user.id, Permissions::MANAGE_WEBHOOKS).await?;
-    Ok(Json(
-        follows::listed_for_guild(&state.db.pool, guild_id).await?,
-    ))
+    let mut listed = follows::listed_for_guild(&state.db.pool, guild_id).await?;
+    let rooms: Vec<ChannelId> = listed
+        .iter()
+        .flat_map(|follow| [follow.source_channel_id, follow.target_channel_id])
+        .collect();
+    let shut = safety::shut_rooms(&state.db.pool, user.id, &rooms).await?;
+    listed.retain(|follow| {
+        !shut.contains(&follow.source_channel_id) && !shut.contains(&follow.target_channel_id)
+    });
+    Ok(Json(listed))
 }
 
 pub async fn unfollow(

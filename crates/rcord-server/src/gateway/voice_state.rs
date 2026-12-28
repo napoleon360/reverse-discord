@@ -421,6 +421,7 @@ struct Call {
     ringing: Vec<UserId>,
     answered: bool,
     epoch: u64,
+    counted: HashSet<UserId>,
 }
 
 struct Room {
@@ -1197,6 +1198,7 @@ impl Table {
                 ringing,
                 answered: resumes,
                 epoch,
+                counted: HashSet::new(),
             },
         );
         (!silent).then_some(epoch)
@@ -2245,6 +2247,13 @@ impl VoiceRegistry {
 
     pub fn call(&self, dm_id: ChannelId) -> Option<DmCall> {
         self.table().call(dm_id)
+    }
+
+    pub fn first_entry(&self, dm_id: ChannelId, user_id: UserId) -> bool {
+        self.table()
+            .calls
+            .get_mut(&dm_id)
+            .is_some_and(|call| call.counted.insert(user_id))
     }
 
     pub fn reseat(&self, dm_id: ChannelId, recipients: &[UserId]) -> bool {
@@ -3893,6 +3902,10 @@ mod tests {
         assert_eq!(call.ringing, [user(3)]);
         assert_eq!(call.participants.len(), 2);
         assert!(matches!(registry.expire(GROUP, epoch + 1), Expired::Stale));
+        assert!(registry.first_entry(GROUP, user(1)));
+        assert!(!registry.first_entry(GROUP, user(1)), "a call counts once");
+        assert!(registry.first_entry(GROUP, user(2)));
+        assert!(!registry.first_entry(DIRECT, user(1)), "no such call");
         match registry.expire(GROUP, epoch) {
             Expired::Silenced(call) => assert!(call.ringing.is_empty()),
             _ => panic!("an answered call only stops ringing"),

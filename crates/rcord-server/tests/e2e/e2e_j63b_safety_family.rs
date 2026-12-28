@@ -1,12 +1,15 @@
 use crate::common::{connect_async, GatewaySocket};
 use rcord_db::Db;
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
+use rcord_server::auth::vault::TotpVault;
 use rcord_server::config::Config;
+use rcord_server::maintenance;
 use rcord_server::state::AppState;
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
@@ -16,6 +19,7 @@ const QUIET: Duration = Duration::from_millis(900);
 const OP_DISPATCH: u64 = 0;
 const OP_IDENTIFY: u64 = 2;
 const PASSWORD: &str = "j63b salons proteges";
+const TOTP_KEY: &str = "j63b family totp sealing key 0123456789abcdef";
 const AGE_CODE: i64 = 40169;
 const PROTECTED_CODE: i64 = 40170;
 const LOCKED_CODE: i64 = 40171;
@@ -84,7 +88,8 @@ async fn spawn_server(label: &str) -> TestServer {
     let db = Db::connect(&config.database_url)
         .await
         .expect("in-memory database");
-    let state = AppState::new(db, config);
+    let mut state = AppState::new(db, config);
+    state.totp_vault = Arc::new(TotpVault::from_sources(&[TOTP_KEY]));
     *state.ids.lock().await = SnowflakeGenerator::new(worker);
     let app = rcord_server::app::router(state.clone());
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -1165,5 +1170,472 @@ async fn a_family_link_refuses_a_wrong_or_late_code_a_protected_parent_and_a_cha
         server.get("/users/@me/safety", &youth).await["linked_parents"],
         0
     );
+    server.cleanup().await;
+}
+
+const ADULT_NAME: &str = "salon-adulte";
+
+impl TestServer {
+    async fn channel(&self, owner: &Account, guild: Snowflake, spec: Value) -> Snowflake {
+        let created = self
+            .post(&format!("/guilds/{guild}/channels"), owner, spec)
+            .await;
+        id_of(&created["id"])
+    }
+
+    async fn close_to_members(&self, owner: &Account, guild: Snowflake, channel: Snowflake) {
+        self.ok(
+            Method::PUT,
+            &format!("/channels/{channel}/overwrites/{guild}"),
+            owner,
+            Some(json!({ "target_kind": "role", "allow": 0, "deny": 1 })),
+        )
+        .await;
+    }
+
+    async fn promote(
+        &self,
+        owner: &Account,
+        guild: Snowflake,
+        member: &Account,
+        permissions: u64,
+    ) -> Snowflake {
+        let role = self
+            .post(
+                &format!("/guilds/{guild}/roles"),
+                owner,
+                json!({ "name": "Chefs", "permissions": permissions }),
+            )
+            .await;
+        let role = id_of(&role["id"]);
+        self.ok(
+            Method::PUT,
+            &format!("/guilds/{guild}/members/{}/roles/{role}", member.id),
+            owner,
+            None,
+        )
+        .await;
+        role
+    }
+
+    async fn arm(&self, username: &str, account: &Account) {
+        maintenance::set_instance_admin(&self.state.db.pool, username, true)
+            .await
+            .expect("promotion")
+            .expect("a known account");
+        crate::common::arm_admin(
+            &self.client,
+            &format!("{}/api/v1", self.http),
+            &account.identify,
+            PASSWORD,
+        )
+        .await;
+    }
+}
+
+fn named(frames: &[(String, Value)], channel: Snowflake) -> Vec<&str> {
+    let wanted = channel.to_string();
+    frames
+        .iter()
+        .filter(|(_, data)| data.to_string().contains(&wanted))
+        .map(|(name, _)| name.as_str())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_protected_account_is_told_of_no_room_its_roles_kept_from_it() {
+    let server = spawn_server("prive").await;
+    let owner = server.register("owner_j63b_pri").await;
+    let guest = server.register("guest_j63b_pri").await;
+    let young = server.register("young_j63b_pri").await;
+    let room = server.room(&owner, "voice", &[&guest, &young]).await;
+    let secret = server
+        .channel(
+            &owner,
+            room.guild,
+            json!({ "name": "coulisses", "kind": "text" }),
+        )
+        .await;
+    let later = server
+        .channel(
+            &owner,
+            room.guild,
+            json!({ "name": "reserve", "kind": "text" }),
+        )
+        .await;
+    let open = server
+        .channel(
+            &owner,
+            room.guild,
+            json!({ "name": "ouvert", "kind": "text" }),
+        )
+        .await;
+    for private in [secret, later] {
+        server.close_to_members(&owner, room.guild, private).await;
+    }
+    server
+        .settle(&guest, json!({ "age_confirmed": true }))
+        .await;
+    for channel in [room.adult, secret] {
+        server.mark(&owner, channel, true).await;
+    }
+    server
+        .post(
+            "/voice/join",
+            &guest,
+            json!({ "guild_id": room.guild, "channel_id": room.adult }),
+        )
+        .await;
+    let (mut socket, ready) = server.connect(&young).await;
+    assert!(lists(&ready, room.adult) && !lists(&ready, secret));
+    heard(&mut socket).await;
+
+    server.settle(&young, json!({ "protected": true })).await;
+    let frames = heard(&mut socket).await;
+    assert_eq!(named(&frames, room.adult), ["CHANNEL_DELETE"]);
+    assert_eq!(named(&frames, secret), [""; 0]);
+    let seat = |frames: &[(String, Value)]| {
+        frames
+            .iter()
+            .filter(|(name, data)| {
+                name == "VOICE_STATE_UPDATE" && data["user_id"] == json!(guest.id)
+            })
+            .map(|(_, data)| data["channel_id"].clone())
+            .collect::<Vec<Value>>()
+    };
+    assert_eq!(seat(&frames), [Value::Null], "the occupant leaves the view");
+
+    server.mark(&owner, later, true).await;
+    server.mark(&owner, open, true).await;
+    let frames = heard(&mut socket).await;
+    assert_eq!(named(&frames, open), ["CHANNEL_DELETE"]);
+    assert_eq!(named(&frames, later), [""; 0]);
+
+    server.settle(&young, json!({ "protected": false })).await;
+    let frames = heard(&mut socket).await;
+    assert!(named(&frames, room.adult).contains(&"CHANNEL_CREATE"));
+    assert_eq!(named(&frames, open), ["CHANNEL_CREATE"]);
+    assert_eq!(seat(&frames), [json!(room.adult)], "the occupant is back");
+    for private in [secret, later] {
+        assert_eq!(named(&frames, private), [""; 0]);
+    }
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn the_report_of_an_adult_message_gives_its_text_only_to_who_may_read_it() {
+    let server = spawn_server("signal").await;
+    let owner = server.register("owner_j63b_sig").await;
+    let bob = server.register("bob_j63b_sig").await;
+    let warden = server.register("warden_j63b_sig").await;
+    let room = server.room(&owner, "text", &[&bob, &warden]).await;
+    server.promote(&owner, room.guild, &warden, 1 << 9).await;
+    for account in [&owner, &bob] {
+        server
+            .settle(account, json!({ "age_confirmed": true }))
+            .await;
+    }
+    server.mark(&owner, room.adult, true).await;
+    let message = server.say(&owner, room.adult, SECRET_TEXT).await;
+    let reports = format!("/guilds/{}/reports", room.guild);
+    let filed = server
+        .post(
+            &reports,
+            &bob,
+            json!({ "target_message_id": message, "reason": "à relire" }),
+        )
+        .await;
+    let one = format!("{reports}/{}", id_of(&filed["id"]));
+    let treated = || Some(json!({ "status": "resolved" }));
+    let listed = server.get(&reports, &warden).await;
+    assert_eq!(listed[0]["reason"], "à relire");
+    assert_eq!(listed[0]["message_content"], Value::Null);
+    let answer = server.ok(Method::PATCH, &one, &warden, treated()).await;
+    assert_eq!(answer["status"], "resolved");
+    assert_eq!(answer["message_content"], Value::Null);
+    server
+        .settle(&warden, json!({ "age_confirmed": true }))
+        .await;
+    let answer = server.ok(Method::PATCH, &one, &warden, treated()).await;
+    assert_eq!(answer["message_content"], SECRET_TEXT);
+
+    server.arm("owner_j63b_sig", &owner).await;
+    let shown = server.get("/admin/reports", &owner).await;
+    assert_eq!(shown[0]["message_content"], SECRET_TEXT);
+    server
+        .settle(&owner, json!({ "age_confirmed": false }))
+        .await;
+    let shown = server.get("/admin/reports", &owner).await;
+    assert_eq!(shown[0]["reason"], "à relire");
+    assert_eq!(shown[0]["message_content"], Value::Null);
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn mentions_counted_in_an_adult_room_wait_for_the_age_too() {
+    let server = spawn_server("compte").await;
+    let owner = server.register("owner_j63b_cpt").await;
+    let bob = server.register("bob_j63b_cpt").await;
+    let room = server.room(&owner, "text", &[&bob]).await;
+    for account in [&owner, &bob] {
+        server
+            .settle(account, json!({ "age_confirmed": true }))
+            .await;
+    }
+    server.mark(&owner, room.adult, true).await;
+    server
+        .say(&owner, room.adult, &format!("bonjour <@{}>", bob.id))
+        .await;
+    let counted = || async {
+        server
+            .get("/read-states", &bob)
+            .await
+            .as_array()
+            .expect("read states")
+            .iter()
+            .find(|state| state["channel_id"] == json!(room.adult))
+            .map(|state| state["mention_count"].clone())
+            .expect("listed room")
+    };
+    assert_eq!(counted().await, 1);
+    server.settle(&bob, json!({ "age_confirmed": false })).await;
+    assert_eq!(counted().await, 0);
+    server.settle(&bob, json!({ "age_confirmed": true })).await;
+    assert_eq!(counted().await, 1, "nothing was lost");
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_protected_administrator_manages_a_server_without_a_trace_of_its_adult_rooms() {
+    let server = spawn_server("trace").await;
+    let owner = server.register("owner_j63b_tra").await;
+    let young = server.register_as("young_j63b_tra", true).await;
+    let room = server.room(&owner, "text", &[&young]).await;
+    let role = server.promote(&owner, room.guild, &young, 1 << 11).await;
+    let news = server
+        .channel(
+            &owner,
+            room.guild,
+            json!({ "name": "nouvelles", "kind": "text" }),
+        )
+        .await;
+    server
+        .ok(
+            Method::PATCH,
+            &format!("/channels/{}", room.adult),
+            &owner,
+            Some(json!({ "is_announcement": true })),
+        )
+        .await;
+    server
+        .settle(&owner, json!({ "age_confirmed": true }))
+        .await;
+    server
+        .post(
+            &format!("/channels/{}/followers", room.adult),
+            &owner,
+            json!({ "target_channel_id": news }),
+        )
+        .await;
+    let overwrites = format!("/channels/{}/overwrites", room.adult);
+    server
+        .ok(
+            Method::PUT,
+            &format!("{overwrites}/{role}"),
+            &owner,
+            Some(json!({ "target_kind": "role", "allow": 1, "deny": 0 })),
+        )
+        .await;
+    let (mut socket, _) = server.connect(&young).await;
+    heard(&mut socket).await;
+    server.mark(&owner, room.adult, true).await;
+    let frames = heard(&mut socket).await;
+    assert_eq!(named(&frames, room.adult), ["CHANNEL_DELETE"]);
+    assert_eq!(
+        server.call(Method::GET, &overwrites, &young, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    let template = format!("/guilds/{}/template", room.guild);
+    let pages = [
+        format!("/guilds/{}/audit-logs", room.guild),
+        format!("/guilds/{}/follows", room.guild),
+        format!("/guilds/{}/overwrites", room.guild),
+        format!("/guilds/{}/roles/{role}/preview", room.guild),
+        template.clone(),
+    ];
+    let traced = |page: &Value| {
+        let text = page.to_string();
+        text.contains(ADULT_NAME) || text.contains(&room.adult.to_string())
+    };
+    for page in &pages {
+        assert!(traced(&server.get(page, &owner).await), "{page}");
+        let shown = server.get(page, &young).await;
+        assert!(!traced(&shown), "{page}: {shown}");
+    }
+    let journal = server.get(&pages[0], &young).await.to_string();
+    assert!(journal.contains("nouvelles"), "the rest stays readable");
+
+    let whole = server.get(&template, &owner).await;
+    let import = "/guilds/from-template";
+    let (status, refused) = server
+        .call(Method::POST, import, &young, Some(whole.clone()))
+        .await;
+    assert_eq!(
+        (status, &refused["code"]),
+        (StatusCode::FORBIDDEN, &json!(PROTECTED_CODE))
+    );
+    server.post(import, &owner, whole).await;
+    let own = server.get(&template, &young).await;
+    server.post(import, &young, own).await;
+
+    server
+        .ok(
+            Method::DELETE,
+            &format!("/channels/{}", room.adult),
+            &owner,
+            None,
+        )
+        .await;
+    assert!(
+        !traced(&server.get(&pages[0], &young).await),
+        "once deleted"
+    );
+    assert!(!names(&heard(&mut socket).await).contains(&"AUDIT_LOG_ENTRY_CREATE"));
+    server
+        .ok(
+            Method::PATCH,
+            &format!("/channels/{news}"),
+            &owner,
+            Some(json!({ "topic": "agenda" })),
+        )
+        .await;
+    dispatched(&mut socket, "AUDIT_LOG_ENTRY_CREATE").await;
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_disabled_account_loses_its_family_code_with_its_links() {
+    let server = spawn_server("coupe").await;
+    let chief = server.register("chief_j63b_cou").await;
+    let parent = server.register("parent_j63b_cou").await;
+    let youth = server.register_as("youth_j63b_cou", true).await;
+    let link = server.relate(&parent, &youth).await;
+    let code = server.code(&youth).await;
+    server.arm("chief_j63b_cou", &chief).await;
+    let path = format!("/admin/users/{}", youth.id);
+    for disabled in [true, false] {
+        server
+            .ok(
+                Method::PATCH,
+                &path,
+                &chief,
+                Some(json!({ "is_disabled": disabled })),
+            )
+            .await;
+    }
+    assert_eq!(
+        server.raw_view(&parent, link).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert!(server.links(&parent).await.is_empty());
+    let (status, refused) = server.join(&parent, &code).await;
+    assert_eq!(
+        (status, &refused["code"]),
+        (StatusCode::FORBIDDEN, &json!(CODE_INVALID))
+    );
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn what_was_kept_from_an_adult_room_closes_again_when_the_answer_is_taken_back() {
+    let server = spawn_server("garde").await;
+    let owner = server.register("owner_j63b_gar").await;
+    let bob = server.register("bob_j63b_gar").await;
+    let room = server.room(&owner, "text", &[&bob]).await;
+    let loud = server
+        .channel(
+            &owner,
+            room.guild,
+            json!({ "name": "vocal-adulte", "kind": "voice" }),
+        )
+        .await;
+    let news = server
+        .channel(
+            &owner,
+            room.guild,
+            json!({ "name": "nouvelles", "kind": "text" }),
+        )
+        .await;
+    server
+        .ok(
+            Method::PATCH,
+            &format!("/channels/{}", room.adult),
+            &owner,
+            Some(json!({ "is_announcement": true })),
+        )
+        .await;
+    server
+        .post(
+            &format!("/channels/{}/followers", room.adult),
+            &owner,
+            json!({ "target_channel_id": news }),
+        )
+        .await;
+    let publication =
+        |message: Snowflake| format!("/channels/{}/messages/{message}/crosspost", room.adult);
+    let plain = server.say(&owner, room.adult, "annonce ordinaire").await;
+    let sent = server.post(&publication(plain), &owner, json!({})).await;
+    assert_eq!(sent["delivered"], 1, "{sent}");
+
+    for account in [&owner, &bob] {
+        server
+            .settle(account, json!({ "age_confirmed": true }))
+            .await;
+    }
+    for channel in [room.adult, loud] {
+        server.mark(&owner, channel, true).await;
+    }
+    let kept = server.say(&owner, room.adult, SECRET_TEXT).await;
+    let place = json!({ "channel_id": room.adult, "message_id": kept });
+    server.post("/users/@me/bookmarks", &bob, place).await;
+    server
+        .post(
+            "/users/@me/reminders",
+            &bob,
+            json!({ "channel_id": room.adult, "message_id": kept, "remind_at": AppState::now_secs() + 3_600 }),
+        )
+        .await;
+    server.settle(&bob, json!({ "age_confirmed": false })).await;
+    for path in [
+        "/users/@me/bookmarks",
+        "/users/@me/reminders",
+        "/users/@me/export",
+    ] {
+        let (_, page) = server.call(Method::GET, path, &bob, None).await;
+        assert!(!page.to_string().contains(SECRET_TEXT), "{path}: {page}");
+    }
+    for (path, body) in [
+        (
+            format!("/channels/{}/messages/{kept}/forward", room.adult),
+            json!({ "channel_id": room.general }),
+        ),
+        (
+            "/voice/join".to_string(),
+            json!({ "guild_id": room.guild, "channel_id": loud }),
+        ),
+    ] {
+        let (status, refused) = server.call(Method::POST, &path, &bob, Some(body)).await;
+        assert_eq!(
+            (status, &refused["code"]),
+            (StatusCode::FORBIDDEN, &json!(AGE_CODE)),
+            "{path}"
+        );
+    }
+    let sent = server.post(&publication(kept), &owner, json!({})).await;
+    assert_eq!(sent["delivered"], 0, "{sent}");
+    let followed = format!("/channels/{news}/messages");
+    let relayed = server.get(&followed, &owner).await.to_string();
+    assert!(relayed.contains("annonce ordinaire") && !relayed.contains(SECRET_TEXT));
     server.cleanup().await;
 }

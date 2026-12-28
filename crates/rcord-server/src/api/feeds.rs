@@ -7,7 +7,7 @@ use axum::extract::{Path, State};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use rcord_db::repos::feeds::{self, InsertOutcome, NewFeed};
-use rcord_db::repos::{channels, guilds};
+use rcord_db::repos::{channels, guilds, safety};
 use rcord_proto::feed::{
     ChannelFeed, CreateFeedRequest, FeedCheck, UpdateFeedRequest, FEEDS_PER_GUILD_MAX,
     FEED_LIMIT_CODE, FEED_UNREADABLE_CODE, FEED_URL_REFUSED_CODE,
@@ -79,7 +79,11 @@ async fn list(
 ) -> AppResult<Json<Vec<ChannelFeed>>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_manager(&state, guild_id, user.id).await?;
-    Ok(Json(feeds::list(&state.db.pool, guild_id).await?))
+    let mut listed = feeds::list(&state.db.pool, guild_id).await?;
+    let rooms: Vec<ChannelId> = listed.iter().map(|feed| feed.channel_id).collect();
+    let shut = safety::shut_rooms(&state.db.pool, user.id, &rooms).await?;
+    listed.retain(|feed| !shut.contains(&feed.channel_id));
+    Ok(Json(listed))
 }
 
 async fn create(

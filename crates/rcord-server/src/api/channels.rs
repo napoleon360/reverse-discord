@@ -369,14 +369,27 @@ pub(super) async fn announce_creation(state: &AppState, channel: &Channel) {
     ));
 }
 
+fn permissions_sync(channel: &Channel) -> serde_json::Value {
+    GatewayEvent::payload(&ChannelPermissionsSyncEvent {
+        guild_id: channel.guild_id,
+        channel_id: channel.id,
+    })
+}
+
 pub(super) fn announce_permissions_sync(state: &AppState, channel: &Channel) {
     let _ = state.events.send(GatewayEvent::guild(
         channel.guild_id,
         CHANNEL_PERMISSIONS_SYNC,
-        GatewayEvent::payload(&ChannelPermissionsSyncEvent {
-            guild_id: channel.guild_id,
-            channel_id: channel.id,
-        }),
+        permissions_sync(channel),
+    ));
+}
+
+pub(super) fn announce_new_reading(state: &AppState, channel: &Channel) {
+    let _ = state.events.send(GatewayEvent::channel(
+        channel.guild_id,
+        channel.id,
+        CHANNEL_PERMISSIONS_SYNC,
+        permissions_sync(channel),
     ));
 }
 

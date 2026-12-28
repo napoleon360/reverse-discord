@@ -83,7 +83,7 @@
         <RcordSwitch
           checked={sheltered}
           label="Protéger ce compte"
-          hint="Pensé pour les adolescents. Les inconnus passent par les demandes de messages, les médias sensibles sont masqués, les salons 18+ disparaissent, vos jeux et activités ne sont montrés qu'à vos amis, et rcord prévient avant chaque lien extérieur."
+          hint="Pensé pour les adolescents. Les inconnus passent par les demandes de messages, les médias sensibles sont masqués, les salons 18+ disparaissent, votre activité en cours n'est montrée qu'à vos amis, et rcord prévient avant chaque lien extérieur."
           disabled={busy || safety.locked}
           testid="protected-account"
           onchange={(on) => void apply({ protected: on }, on ? "Votre compte est protégé." : "Votre compte n'est plus protégé.")}

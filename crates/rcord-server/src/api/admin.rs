@@ -15,6 +15,7 @@ use axum::http::request::Parts;
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use rcord_db::repos::applications::{self, ApplicationRecord};
+use rcord_db::repos::safety::{self, Standing};
 use rcord_db::repos::{devices, instance, moderation, security, security_log, sessions, users};
 use rcord_proto::admin::{
     AdminGuild, AdminOverview, AdminPasswordReset, AdminUser, AdminUserPatch, AdminUserQuery,
@@ -26,7 +27,7 @@ use rcord_proto::admin::{
 use rcord_proto::hardening::{
     SecurityLogEntry, REGISTRATION_LOCKED, REGISTRATION_LOCKED_CODE, SECURITY_LOG_LISTED,
 };
-use rcord_proto::ids::{GuildId, UserId};
+use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::moderation::{Report, ReportQuery};
 use rcord_proto::ProtoError;
 use std::time::Duration;
@@ -443,6 +444,7 @@ pub async fn update_user(
         .ok_or(AppError::NotFound)?;
     if patch.is_disabled == Some(true) {
         cut_off(&state, target, &owned).await?;
+        rcord_db::repos::family::cancel_code(&state.db.pool, target).await?;
         let ended = rcord_db::repos::family::end_all(&state.db.pool, target).await?;
         super::family::farewell(&state, &ended).await?;
     }
@@ -541,12 +543,20 @@ pub async fn delete_guild(
 
 pub async fn reports(
     State(state): State<AppState>,
-    _admin: InstanceAdmin,
+    admin: InstanceAdmin,
     Query(query): Query<ReportQuery>,
 ) -> AppResult<Json<Vec<Report>>> {
-    Ok(Json(
-        moderation::reports(&state.db.pool, None, query.status).await?,
-    ))
+    let pool = &state.db.pool;
+    let mut listed = moderation::reports(pool, None, query.status).await?;
+    if safety::standing(pool, admin.id).await? != Standing::Cleared {
+        let rooms: Vec<ChannelId> = listed
+            .iter()
+            .filter_map(|report| report.channel_id)
+            .collect();
+        let adult = safety::adult_among(pool, &rooms).await?;
+        super::moderation::withhold(&mut listed, |channel_id| adult.contains(&channel_id));
+    }
+    Ok(Json(listed))
 }
 
 pub async fn backup(

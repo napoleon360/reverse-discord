@@ -184,10 +184,10 @@ pub async fn delete_account(
     super::dms::announce_renamed_notices(&state, &deleted.renamed_notices).await;
     super::close_friends::announce_all(&state, &deleted.close_friend_owners).await;
     super::online_alerts::announce_all(&state, &deleted.online_alert_owners).await;
-    super::family::farewell(&state, &deleted.family).await?;
     local_fs::remove_all(&state.config.attachment_dir, &deleted.stored).await;
     profile_media::discard_all(&state, &deleted.media_paths).await;
     super::marketplace::discard(&state, &deleted.marketplace_files).await;
+    super::family::farewell(&state, &deleted.family).await?;
     Ok("ok")
 }
 

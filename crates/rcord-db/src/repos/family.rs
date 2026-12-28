@@ -144,10 +144,13 @@ pub async fn issue_code(
     Ok(standing)
 }
 
-pub async fn cancel_code(pool: &SqlitePool, youth: UserId) -> sqlx::Result<bool> {
+pub async fn cancel_code<'c>(
+    executor: impl SqliteExecutor<'c>,
+    youth: UserId,
+) -> sqlx::Result<bool> {
     let dropped = sqlx::query("DELETE FROM family_codes WHERE youth_id = ?")
         .bind(raw(youth))
-        .execute(pool)
+        .execute(executor)
         .await?;
     Ok(dropped.rows_affected() == 1)
 }

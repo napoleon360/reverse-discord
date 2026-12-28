@@ -52,6 +52,20 @@ const BAN_COLUMNS: &str = "b.guild_id, b.moderator_id, b.reason, b.created_at,
      u.id, u.username, u.display_name, u.avatar_path, u.banner_path, u.bio";
 const AUDIT_COLUMNS: &str =
     "id, guild_id, actor_id, target_id, action_type, changes_json, reason, created_at";
+const ADULT_ENTRY: &str =
+    "(COALESCE(json_extract(audit_logs.changes_json, '$.old.nsfw'), 0) = 1
+      OR COALESCE(json_extract(audit_logs.changes_json, '$.new.nsfw'), 0) = 1
+      OR EXISTS (SELECT 1 FROM channels c
+                 WHERE c.guild_id = audit_logs.guild_id AND c.nsfw = 1
+                   AND (c.id = audit_logs.target_id
+                        OR CAST(c.id AS TEXT) = json_extract(audit_logs.changes_json, '$.channel_id')
+                        OR c.id = (SELECT t.parent_channel_id FROM threads t WHERE t.id = audit_logs.target_id)
+                        OR c.id = (SELECT f.channel_id FROM forum_tags f WHERE f.id = audit_logs.target_id)))
+      OR EXISTS (SELECT 1 FROM audit_logs gone
+                 WHERE gone.guild_id = audit_logs.guild_id AND gone.action_type = 'channel_delete'
+                   AND COALESCE(json_extract(gone.changes_json, '$.old.nsfw'), 0) = 1
+                   AND (gone.target_id = audit_logs.target_id
+                        OR CAST(gone.target_id AS TEXT) = json_extract(audit_logs.changes_json, '$.channel_id'))))";
 const REPORT_COLUMNS: &str = "id, guild_id, reporter_id, target_user_id, target_message_id,
      channel_id, message_content, reason, status, resolved_by, resolved_at, created_at,
      message_spoiler";
@@ -366,6 +380,7 @@ pub async fn audit_log(
     pool: &SqlitePool,
     guild_id: GuildId,
     query: &AuditLogQuery,
+    sheltered: bool,
 ) -> sqlx::Result<Vec<AuditLogEntry>> {
     let action = query.action_type.map(AuditActionType::as_str);
     let actor = query.actor_id.map(|id| id.as_u64() as i64);
@@ -373,6 +388,11 @@ pub async fn audit_log(
     let before = query.before.map(|id| id.as_u64() as i64);
     let after = query.after.map(|id| id.as_u64() as i64);
     let order = if after.is_some() { "ASC" } else { "DESC" };
+    let shown = if sheltered {
+        format!("AND NOT {ADULT_ENTRY}")
+    } else {
+        String::new()
+    };
     let rows = sqlx::query_as::<_, AuditRow>(&format!(
         "SELECT {AUDIT_COLUMNS} FROM audit_logs
          WHERE guild_id = ?
@@ -381,6 +401,7 @@ pub async fn audit_log(
            AND (? IS NULL OR target_id = ?)
            AND (? IS NULL OR id < ?)
            AND (? IS NULL OR id > ?)
+           {shown}
          ORDER BY id {order}
          LIMIT ?"
     ))
@@ -399,6 +420,15 @@ pub async fn audit_log(
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().filter_map(map_audit).collect())
+}
+
+pub async fn tells_of_an_adult_room(pool: &SqlitePool, entry_id: Snowflake) -> sqlx::Result<bool> {
+    sqlx::query_scalar::<_, bool>(&format!(
+        "SELECT EXISTS (SELECT 1 FROM audit_logs WHERE id = ? AND {ADULT_ENTRY})"
+    ))
+    .bind(entry_id.as_u64() as i64)
+    .fetch_one(pool)
+    .await
 }
 
 pub async fn users_named(pool: &SqlitePool, ids: &[Snowflake]) -> sqlx::Result<Vec<User>> {

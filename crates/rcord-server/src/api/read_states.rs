@@ -13,6 +13,7 @@ use rcord_proto::gateway::MESSAGE_ACK;
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, UserId};
 use rcord_proto::rest::GuildAck;
 use rcord_proto::social::{AckRequest, ReadState};
+use std::collections::HashSet;
 use std::time::Duration;
 
 const ACK_LIMIT: u32 = 60;
@@ -20,13 +21,23 @@ const ACK_WINDOW: Duration = Duration::from_secs(10);
 
 pub(crate) async fn snapshot(state: &AppState, user_id: UserId) -> sqlx::Result<Vec<ReadState>> {
     let pool = &state.db.pool;
-    let mut visible: Vec<ChannelId> = Vec::new();
+    let mut listed: Vec<ChannelId> = Vec::new();
+    let mut waiting: HashSet<ChannelId> = HashSet::new();
     for guild in guilds::list_for_user(pool, user_id).await? {
-        if let Some(channel_ids) = roles::listed_channel_ids(pool, guild.id, user_id).await? {
-            visible.extend(channel_ids);
+        let rooms = roles::room_sights(pool, guild.id, user_id).await?;
+        for room in rooms.into_iter().flatten().filter(|room| room.listed) {
+            listed.push(room.channel_id);
+            if !room.read {
+                waiting.insert(room.channel_id);
+            }
         }
     }
-    let mut states = read_states::channels(pool, user_id, &visible).await?;
+    let mut states = read_states::channels(pool, user_id, &listed).await?;
+    for state in &mut states {
+        if waiting.contains(&state.channel_id) {
+            state.mention_count = 0;
+        }
+    }
     states.extend(read_states::dms(pool, user_id).await?);
     Ok(states)
 }

@@ -1,7 +1,8 @@
 use super::{begin_immediate, id_list};
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
-use rcord_proto::safety::{SafetySettings, SensitiveMedia};
+use rcord_proto::safety::{SafetySettings, SensitiveMedia, FAMILY_REQUEST_TTL_SECS};
 use sqlx::{SqliteExecutor, SqlitePool};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Standing {
@@ -121,10 +122,12 @@ pub async fn set_protected(
     let known = sqlx::query_as::<_, (bool, bool, bool)>(
         "SELECT COALESCE((SELECT protected FROM account_safety WHERE user_id = ?1), 0),
                 EXISTS (SELECT 1 FROM family_links WHERE youth_id = ?1 AND locked = 1),
-                EXISTS (SELECT 1 FROM family_links WHERE parent_id = ?1)
+                EXISTS (SELECT 1 FROM family_links WHERE parent_id = ?1
+                        AND (accepted_at IS NOT NULL OR created_at > unixepoch() - ?2))
          FROM users WHERE id = ?1 AND is_bot = 0 AND is_system = 0 AND deleted_at IS NULL",
     )
     .bind(id)
+    .bind(FAMILY_REQUEST_TTL_SECS)
     .fetch_optional(&mut *tx)
     .await?;
     let outcome = match known {
@@ -184,27 +187,50 @@ pub async fn set_sensitive_media(
     Ok(())
 }
 
-pub async fn nsfw_channels_of(
+pub async fn guilds_with_adult_rooms(
     pool: &SqlitePool,
     user_id: UserId,
-) -> sqlx::Result<Vec<(GuildId, ChannelId)>> {
-    let rows = sqlx::query_as::<_, (i64, i64)>(
-        "SELECT c.guild_id, c.id FROM guild_members m
+) -> sqlx::Result<Vec<GuildId>> {
+    let rows = sqlx::query_scalar::<_, i64>(
+        "SELECT DISTINCT c.guild_id FROM guild_members m
          JOIN channels c ON c.guild_id = m.guild_id AND c.nsfw = 1
-         WHERE m.user_id = ? ORDER BY c.guild_id, c.position, c.id",
+         WHERE m.user_id = ? ORDER BY c.guild_id",
     )
     .bind(user_id.as_u64() as i64)
     .fetch_all(pool)
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(guild_id, id)| {
-            (
-                GuildId::from_u64(guild_id as u64),
-                ChannelId::from_u64(id as u64),
-            )
-        })
+        .map(|guild_id| GuildId::from_u64(guild_id as u64))
         .collect())
+}
+
+pub async fn adult_among(
+    pool: &SqlitePool,
+    rooms: &[ChannelId],
+) -> sqlx::Result<HashSet<ChannelId>> {
+    let rows = sqlx::query_scalar::<_, i64>(
+        "SELECT id FROM channels WHERE nsfw = 1 AND id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(id_list(rooms))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|id| ChannelId::from_u64(id as u64))
+        .collect())
+}
+
+pub async fn shut_rooms(
+    pool: &SqlitePool,
+    user_id: UserId,
+    rooms: &[ChannelId],
+) -> sqlx::Result<HashSet<ChannelId>> {
+    if is_protected(pool, user_id).await? {
+        adult_among(pool, rooms).await
+    } else {
+        Ok(HashSet::new())
+    }
 }
 
 pub async fn protected_members(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Vec<UserId>> {

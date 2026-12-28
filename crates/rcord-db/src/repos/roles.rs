@@ -608,12 +608,20 @@ pub async fn channel_viewers(
     Ok(viewers)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoomSight {
+    pub channel_id: ChannelId,
+    pub nsfw: bool,
+    pub listed: bool,
+    pub read: bool,
+}
+
 pub async fn visible_channel_ids(
     pool: &SqlitePool,
     guild_id: GuildId,
     user_id: UserId,
 ) -> sqlx::Result<Option<Vec<ChannelId>>> {
-    channels_with(pool, guild_id, user_id, |rights| rights.granted).await
+    rooms_where(pool, guild_id, user_id, |room| room.read).await
 }
 
 pub async fn listed_channel_ids(
@@ -621,18 +629,58 @@ pub async fn listed_channel_ids(
     guild_id: GuildId,
     user_id: UserId,
 ) -> sqlx::Result<Option<Vec<ChannelId>>> {
-    channels_with(pool, guild_id, user_id, |rights| rights.listed).await
+    rooms_where(pool, guild_id, user_id, |room| room.listed).await
 }
 
-async fn channels_with(
+async fn rooms_where(
     pool: &SqlitePool,
     guild_id: GuildId,
     user_id: UserId,
-    reading: fn(ChannelRights) -> Permissions,
+    wanted: fn(&RoomSight) -> bool,
 ) -> sqlx::Result<Option<Vec<ChannelId>>> {
+    let sights = room_sights(pool, guild_id, user_id).await?;
+    Ok(sights.map(|rooms| {
+        rooms
+            .iter()
+            .filter(|room| wanted(room))
+            .map(|room| room.channel_id)
+            .collect()
+    }))
+}
+
+pub async fn room_sights(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> sqlx::Result<Option<Vec<RoomSight>>> {
+    match member_access(pool, guild_id, user_id).await? {
+        Some(access) => Ok(Some(sights_of(pool, &access).await?)),
+        None => Ok(None),
+    }
+}
+
+pub async fn adult_rooms_open_by_role(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> sqlx::Result<Vec<ChannelId>> {
     let Some(access) = member_access(pool, guild_id, user_id).await? else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
+    let unshielded = MemberAccess {
+        standing: Standing::Unconfirmed,
+        ..access
+    };
+    Ok(sights_of(pool, &unshielded)
+        .await?
+        .into_iter()
+        .filter(|room| room.nsfw && room.listed)
+        .map(|room| room.channel_id)
+        .collect())
+}
+
+async fn sights_of(pool: &SqlitePool, access: &MemberAccess) -> sqlx::Result<Vec<RoomSight>> {
+    let guild_id = access.guild_id;
     let placed = sqlx::query_as::<_, (i64, Option<i64>, bool)>(
         "SELECT id, parent_id, nsfw FROM channels WHERE guild_id = ?",
     )
@@ -647,23 +695,23 @@ async fn channels_with(
             .copied()
             .collect()
     };
-    let visible = placed
+    Ok(placed
         .into_iter()
         .map(|(id, parent_id, nsfw)| {
-            (
-                ChannelId::from_u64(id as u64),
-                parent_id.map(|parent_id| ChannelId::from_u64(parent_id as u64)),
+            let channel_id = ChannelId::from_u64(id as u64);
+            let inherited = parent_id
+                .map(|parent_id| of(ChannelId::from_u64(parent_id as u64)))
+                .unwrap_or_default();
+            let scoped = layered_overwrites(channel_id, &inherited, &of(channel_id));
+            let rights = channel_rights(access, nsfw, &scoped);
+            RoomSight {
+                channel_id,
                 nsfw,
-            )
+                listed: rights.listed.contains(Permissions::VIEW_CHANNEL),
+                read: rights.granted.contains(Permissions::VIEW_CHANNEL),
+            }
         })
-        .filter(|(channel_id, parent_id, nsfw)| {
-            let inherited = parent_id.map(of).unwrap_or_default();
-            let scoped = layered_overwrites(*channel_id, &inherited, &of(*channel_id));
-            reading(channel_rights(&access, *nsfw, &scoped)).contains(Permissions::VIEW_CHANNEL)
-        })
-        .map(|(channel_id, _, _)| channel_id)
-        .collect();
-    Ok(Some(visible))
+        .collect())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -3418,7 +3418,12 @@ export function setPresenceStatus(status: PresenceStatus): void {
 
 export function adoptSafety(raw: unknown): void {
   const safety = readSafety(raw);
+  const room = get(app).activeChannelId;
+  const closed = room !== null && withheld(room);
   app.update((state) => ({ ...state, safety }));
+  if (closed && !withheld(room)) {
+    void run(() => openChannel(room));
+  }
   if (safety.protected) {
     void import("./safetyActions").then((kit) => kit.guardLinks()).catch(() => undefined);
   }

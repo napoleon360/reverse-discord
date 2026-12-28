@@ -103,11 +103,10 @@ async fn standing_changed(
     settings: SafetySettings,
     shielded: bool,
 ) -> AppResult<()> {
-    let rooms = safety::nsfw_channels_of(&state.db.pool, user_id).await?;
-    let mut guild_ids: Vec<GuildId> = rooms.iter().map(|(guild_id, _)| *guild_id).collect();
-    guild_ids.dedup();
-    for guild_id in guild_ids {
-        state.access.revoke_guild(guild_id);
+    let pool = &state.db.pool;
+    let guild_ids = safety::guilds_with_adult_rooms(pool, user_id).await?;
+    for guild_id in &guild_ids {
+        state.access.revoke_guild(*guild_id);
     }
     tell(state, user_id, settings);
     if !shielded {
@@ -115,11 +114,13 @@ async fn standing_changed(
     }
     presence::shelter(user_id, settings.protected);
     presence::broadcast(state, user_id).await;
-    for (guild_id, channel_id) in rooms {
-        if settings.protected {
-            withdraw(state, user_id, guild_id, channel_id);
-        } else if let Some(channel) = channels::get(&state.db.pool, channel_id).await? {
-            hand_over(state, user_id, &channel).await?;
+    for guild_id in guild_ids {
+        for channel_id in roles::adult_rooms_open_by_role(pool, guild_id, user_id).await? {
+            if settings.protected {
+                withdraw(state, user_id, guild_id, channel_id);
+            } else if let Some(channel) = channels::get(pool, channel_id).await? {
+                hand_over(state, user_id, &channel).await?;
+            }
         }
     }
     Ok(())
@@ -151,12 +152,17 @@ async fn hand_over(state: &AppState, user_id: UserId, channel: &Channel) -> AppR
 }
 
 pub(super) async fn room_changed(state: &AppState, channel: &Channel) -> AppResult<()> {
-    super::channels::announce_permissions_sync(state, channel);
-    for user_id in safety::protected_members(&state.db.pool, channel.guild_id).await? {
-        if channel.nsfw {
-            withdraw(state, user_id, channel.guild_id, channel.id);
-        } else {
+    let pool = &state.db.pool;
+    let guild_id = channel.guild_id;
+    super::channels::announce_new_reading(state, channel);
+    for user_id in safety::protected_members(pool, guild_id).await? {
+        if !channel.nsfw {
             hand_over(state, user_id, channel).await?;
+        } else if roles::adult_rooms_open_by_role(pool, guild_id, user_id)
+            .await?
+            .contains(&channel.id)
+        {
+            withdraw(state, user_id, guild_id, channel.id);
         }
     }
     Ok(())

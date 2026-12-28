@@ -1,4 +1,5 @@
 use super::guilds::{announce_membership, require_permission};
+use super::safety::refusal;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -7,13 +8,14 @@ use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use rcord_db::repos::automations::Identity;
-use rcord_db::repos::instance;
 use rcord_db::repos::templates::{self, Blueprint, GuildSnapshot, StagedChannel};
+use rcord_db::repos::{instance, safety};
 use rcord_proto::application::bot_username;
 use rcord_proto::automation::{Automation, AutomationTrigger, AUTOMATION_AUTHOR_NAME};
 use rcord_proto::automod::{AutomodAction, AutomodRule};
 use rcord_proto::ids::{GuildId, Snowflake};
 use rcord_proto::rest::{Channel, Guild, Role};
+use rcord_proto::safety::{PROTECTED_ACCOUNT, PROTECTED_ACCOUNT_CODE};
 use rcord_proto::template::{
     parse_template, Remap, ServerTemplate, TemplateAutomation, TemplateAutomodRule,
     TemplateChannel, TemplateGuild, TemplateOverwrite, TemplateRole, TEMPLATE_EVERYONE,
@@ -232,9 +234,12 @@ async fn export(
         EXPORT_LIMIT,
         EXPORT_WINDOW,
     )?;
-    let snapshot = templates::snapshot(&state.db.pool, guild_id)
+    let mut snapshot = templates::snapshot(&state.db.pool, guild_id)
         .await?
         .ok_or(AppError::NotFound)?;
+    if safety::is_protected(&state.db.pool, user.id).await? {
+        snapshot.channels.retain(|staged| !staged.channel.nsfw);
+    }
     Ok(Json(template_of(&snapshot, now())))
 }
 
@@ -380,6 +385,11 @@ async fn import(
     body: Bytes,
 ) -> AppResult<Json<Guild>> {
     let template = parse_template(&body).map_err(invalid)?;
+    if template.channels.iter().any(|channel| channel.nsfw)
+        && safety::is_protected(&state.db.pool, user.id).await?
+    {
+        return Err(refusal(PROTECTED_ACCOUNT_CODE, PROTECTED_ACCOUNT));
+    }
     let settings = instance::settings(&state.db.pool).await?;
     if let Some(limit) = settings.max_guilds_per_user {
         if instance::owned_guild_count(&state.db.pool, user.id).await? >= limit {

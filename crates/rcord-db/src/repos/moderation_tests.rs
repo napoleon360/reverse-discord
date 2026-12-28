@@ -484,7 +484,7 @@ async fn audit_entries_are_filtered_and_paged_newest_first() {
             .expect("audit entry");
         assert!(stored.created_at > 0);
     }
-    let all = moderation::audit_log(&pool, GUILD, &AuditLogQuery::default())
+    let all = moderation::audit_log(&pool, GUILD, &AuditLogQuery::default(), false)
         .await
         .expect("audit log");
     let ids: Vec<u64> = all.iter().map(|entry| entry.id.as_u64()).collect();
@@ -497,6 +497,7 @@ async fn audit_entries_are_filtered_and_paged_newest_first() {
             action_type: Some(AuditActionType::MemberKick),
             ..AuditLogQuery::default()
         },
+        false,
     )
     .await
     .expect("kicks");
@@ -508,6 +509,7 @@ async fn audit_entries_are_filtered_and_paged_newest_first() {
             actor_id: Some(MEMBER),
             ..AuditLogQuery::default()
         },
+        false,
     )
     .await
     .expect("member actions");
@@ -516,11 +518,11 @@ async fn audit_entries_are_filtered_and_paged_newest_first() {
         target_id: Some(target),
         ..AuditLogQuery::default()
     };
-    let at_stranger = moderation::audit_log(&pool, GUILD, &aimed(STRANGER))
+    let at_stranger = moderation::audit_log(&pool, GUILD, &aimed(STRANGER), false)
         .await
         .expect("entries about the stranger");
     assert_eq!(at_stranger.len(), 4);
-    let at_owner = moderation::audit_log(&pool, GUILD, &aimed(OWNER))
+    let at_owner = moderation::audit_log(&pool, GUILD, &aimed(OWNER), false)
         .await
         .expect("entries about the owner");
     assert!(at_owner.is_empty());
@@ -532,6 +534,7 @@ async fn audit_entries_are_filtered_and_paged_newest_first() {
             limit: Some(1),
             ..AuditLogQuery::default()
         },
+        false,
     )
     .await
     .expect("page");

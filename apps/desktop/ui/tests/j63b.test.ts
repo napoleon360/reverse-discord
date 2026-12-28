@@ -139,6 +139,25 @@ test("an adults-only channel asks for nothing before the answer, and reads its h
   assert.equal(safetyKit.gated({ nsfw: false }, null), false);
 });
 
+test("a room opened before the choice was known is read as soon as the answer arrives, once", async () => {
+  const room = { id: "20", guild_id: "7", name: "nuit", kind: "text", nsfw: true, position: 0 };
+  store.app.update((state) => ({ ...state, channels: [room], activeGuildId: "7" }) as never);
+  choose(null);
+  await store.openChannel("20");
+  const settled = (): Promise<void> => new Promise((done) => setTimeout(done, 20));
+  const read = (): number => called.filter((path) => path === "/api/v1/channels/20/messages").length;
+  called.length = 0;
+  store.adoptSafety({ age_confirmed: false });
+  await settled();
+  assert.equal(read(), 0);
+  store.adoptSafety({ age_confirmed: true });
+  await settled();
+  assert.equal(read(), 1);
+  store.adoptSafety({ age_confirmed: true, sensitive_media: "all" });
+  await settled();
+  assert.equal(read(), 1);
+});
+
 test("the question about age says that it checks nothing and keeps no birth date", async () => {
   choose({});
   const gate = await drawn("AgeGate", { channelId: "20" });
@@ -232,4 +251,29 @@ test("the age question empties the room only once it is mounted, so that its own
   const gate = readFileSync(new URL("../src/components/AgeGate.svelte", import.meta.url), "utf8");
   assert.match(gate, /onMount\(\(\) => \{\s*const timer = setTimeout\(emptyGatedRoom\);\s*return \(\) => clearTimeout\(timer\);/);
   assert.doesNotMatch(gate, /onMount\(emptyGatedRoom\)/);
+});
+
+test("closing an adults-only room takes its search results off the screen, and no others", () => {
+  const before = store.app;
+  const hit = (id: string, channel: string): unknown => ({ message: { id, channel_id: channel }, snippet: "" });
+  before.update(
+    (state) =>
+      ({
+        ...state,
+        channels: [{ id: "20", nsfw: true }, { id: "21" }],
+        search: { ...state.search, open: true, total: 2, hits: [hit("1", "20"), hit("2", "21")] },
+      }) as never,
+  );
+  const left = (): string[] => {
+    let ids: string[] = [];
+    before.subscribe((state) => (ids = state.search.hits.map((entry) => entry.message.id)))();
+    return ids;
+  };
+  choose({ age_confirmed: true });
+  actions.emptyGatedRoom();
+  assert.deepEqual(left(), ["1", "2"]);
+  choose({ age_confirmed: false });
+  actions.emptyGatedRoom();
+  assert.deepEqual(left(), ["2"]);
+  before.subscribe((state) => assert.equal(state.search.total, 1))();
 });

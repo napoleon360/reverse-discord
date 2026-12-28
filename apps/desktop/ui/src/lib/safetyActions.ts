@@ -26,15 +26,21 @@ export function emptyGatedRoom(): void {
   threadPanel.set(null);
   topicsPanel.set(null);
   closeLightbox();
-  app.update((state) => ({
-    ...state,
-    messages: [],
-    pins: [],
-    pinsOpen: false,
-    replyTo: null,
-    historyComplete: true,
-    newerAvailable: false,
-  }));
+  app.update((state) => {
+    const hits = state.search.hits.filter(
+      (hit) => !gated(state.channels.find((entry) => entry.id === hit.message.channel_id), state.safety),
+    );
+    return {
+      ...state,
+      messages: [],
+      pins: [],
+      pinsOpen: false,
+      replyTo: null,
+      historyComplete: true,
+      newerAvailable: false,
+      search: { ...state.search, hits, total: Math.max(0, state.search.total - state.search.hits.length + hits.length) },
+    };
+  });
 }
 
 export async function enterRoom(channelId: Id): Promise<void> {

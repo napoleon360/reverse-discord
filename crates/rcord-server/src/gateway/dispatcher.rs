@@ -23,7 +23,7 @@ const PERMISSION_EVENTS: [&str; 8] = [
     CHANNEL_OVERWRITE_DELETE,
     CHANNEL_PERMISSIONS_SYNC,
 ];
-const LISTING_EVENTS: [&str; 2] = [CHANNEL_CREATE, CHANNEL_UPDATE];
+const LISTING_EVENTS: [&str; 3] = [CHANNEL_CREATE, CHANNEL_UPDATE, CHANNEL_PERMISSIONS_SYNC];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {

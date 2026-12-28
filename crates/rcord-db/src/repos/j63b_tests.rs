@@ -236,6 +236,18 @@ async fn links_are_bounded_and_never_form_a_chain() {
             .expect("a parent stays unprotected"),
         Protection::Parent
     );
+    let waiting = |created: &'static str| async move {
+        sqlx::query("UPDATE family_links SET accepted_at = NULL, created_at = unixepoch() + ?")
+            .bind(created.parse::<i64>().expect("delay"))
+            .execute(pool)
+            .await
+            .expect("requests left without an answer");
+        safety::set_protected(pool, user(2), true)
+            .await
+            .expect("protect")
+    };
+    assert_eq!(waiting("-60").await, Protection::Parent);
+    assert_eq!(waiting("-90000").await, Protection::Changed);
 }
 
 #[tokio::test]

@@ -10,7 +10,7 @@ use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
-use rcord_db::repos::{channels, guilds, moderation, roles};
+use rcord_db::repos::{channels, guilds, moderation, roles, safety};
 use rcord_proto::gateway::{
     ChannelOverwriteDeleteEvent, ChannelOverwriteUpdateEvent, GuildMemberUpdateEvent,
     GuildRoleDeleteEvent, CHANNEL_OVERWRITE_DELETE, CHANNEL_OVERWRITE_UPDATE, GUILD_MEMBER_UPDATE,
@@ -720,6 +720,9 @@ pub async fn overwrites(
         .await?
         .ok_or(AppError::NotFound)?;
     require_member(&state, channel.guild_id, user.id).await?;
+    if channel.nsfw && safety::is_protected(&state.db.pool, user.id).await? {
+        return Err(AppError::NotFound);
+    }
     Ok(Json(roles::overwrites(&state.db.pool, channel.id).await?))
 }
 
@@ -731,6 +734,12 @@ pub async fn guild_overwrites(
     let guild_id = GuildId::from_u64(guild_id);
     require_member(&state, guild_id, user.id).await?;
     let mut listed = roles::guild_overwrites(&state.db.pool, guild_id).await?;
+    let rooms: Vec<ChannelId> = listed
+        .iter()
+        .map(|overwrite| overwrite.channel_id)
+        .collect();
+    let shut = safety::shut_rooms(&state.db.pool, user.id, &rooms).await?;
+    listed.retain(|overwrite| !shut.contains(&overwrite.channel_id));
     listed.sort_unstable_by_key(|overwrite| (overwrite.channel_id, overwrite.target_id));
     Ok(Json(listed))
 }

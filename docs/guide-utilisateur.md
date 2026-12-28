@@ -137,7 +137,7 @@ Dans « Modifier le salon », l’interrupteur « Salon 18+ » réserve un salon
 - À la première ouverture, rcord demande « J’ai 18 ans ou plus » ou « Revenir ». Il ne vérifie pas votre âge et ne garde que votre réponse, jamais une date de naissance.
 - Sans réponse, le salon reste dans la liste, mais le serveur ne vous envoie rien de son contenu : messages, fils, fichiers, recherche, messages épinglés, mentions, notifications, appel.
 - La réponse vaut pour tous vos appareils. « Paramètres », « Confidentialité », « Salons 18+ », « Retirer ma réponse » referme tout de suite ces salons partout.
-- Un compte protégé ne voit aucun salon 18+, même s’il possède le serveur.
+- Un compte protégé ne voit aucun salon 18+, même s’il possède le serveur : ni dans la liste, ni dans le journal d’audit, ni dans le modèle qu’il exporte.
 - Un robot n’a pas d’âge : il lit ces salons selon ses permissions.
 
 ### Menus du clic droit (J19)
@@ -504,7 +504,7 @@ La case « Compte protégé, pour un adolescent » de l’inscription, ou l’in
 - les messages privés de personnes qui ne sont pas vos amis arrivent dans les demandes de messages, quel que soit l’autre réglage ;
 - les médias sensibles sont masqués au départ, et « Tout afficher » n’est plus proposé ;
 - les salons 18+ disparaissent ;
-- vos jeux et activités ne sont montrés qu’à vos amis ;
+- votre activité en cours n’est montrée qu’à vos amis ; un classement de parties activé par un serveur reste visible de ses membres ;
 - rcord prévient avant chaque lien extérieur.
 
 rcord ne vérifie pas l’âge et n’enregistre que ce choix, jamais une date de naissance.

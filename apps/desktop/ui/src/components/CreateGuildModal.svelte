@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
   import { focusTrap } from "../lib/a11y";
+  import { ApiError } from "../lib/api";
   import type { GuildTemplate } from "../lib/api";
   import {
     GUILD_NAME_MAX,
@@ -15,6 +16,7 @@
   import { portal } from "../lib/portal";
   import { createFromTemplate } from "../lib/serverTools";
   import { redeemInvite } from "../lib/lateActions";
+  import { PROTECTED_ACCOUNT, describeSafety } from "../lib/safetyTexts";
   import { app, selectGuild } from "../lib/store";
   import { addGuild, adoptGuild } from "../lib/guildActions";
   import { TEMPLATE_MAX_BYTES, channelGlyph, readTemplate } from "../lib/templatePreview";
@@ -145,7 +147,11 @@
       await selectGuild(created.id);
       onclose();
     } catch (failure) {
-      error = failure instanceof Error ? failure.message : "Le serveur n'a pas pu être créé depuis ce modèle.";
+      if (failure instanceof ApiError && failure.code === PROTECTED_ACCOUNT) {
+        error = `Ce modèle contient des salons 18+. ${describeSafety(failure)}`;
+      } else {
+        error = failure instanceof Error ? failure.message : "Le serveur n'a pas pu être créé depuis ce modèle.";
+      }
     } finally {
       busy = false;
     }

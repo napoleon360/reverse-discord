@@ -92,6 +92,14 @@ fn lost_right(refusal: &AppError) -> bool {
     )
 }
 
+async fn closed_door(state: &AppState, user_id: UserId, target: VoiceTarget) -> AppError {
+    let room = target.channel_id().as_u64();
+    match super::roles::channel_access(state, room, user_id).await {
+        Err(asked @ AppError::Refused(_)) if target.guild_id().is_some() => asked,
+        _ => AppError::Forbidden,
+    }
+}
+
 pub async fn join(
     State(state): State<AppState>,
     user: AuthUser,
@@ -135,6 +143,7 @@ pub async fn join(
             joined
         }
         Err(error) if body.returning => return Err(not_back(&state, &user, target, error)),
+        Err(AppError::Forbidden) => return Err(closed_door(&state, user.id, target).await),
         Err(error) => return Err(error),
     };
     metrics::voice_join_total();
@@ -172,7 +181,8 @@ pub async fn join(
         if current.guild_id.is_some() && entered_new_channel {
             super::sounds::play_entrance(&state, user.id).await;
         }
-        if current.guild_id.is_none() && entered_new_channel && !body.returning {
+        let called = current.guild_id.is_none() && entered_new_channel;
+        if called && state.voice.first_entry(current.channel_id, user.id) && !body.returning {
             super::family::witness(&state, user.id, rcord_db::repos::family::Moment::VoiceCall)
                 .await;
         }

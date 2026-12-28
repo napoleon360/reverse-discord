@@ -2063,6 +2063,8 @@ Migration `0072_j62b_encrypted_calls.sql` : `channels.voice_encrypted` et `dm_ch
 - La règle est dans le calcul des permissions, pour tous, propriétaire et administrateur compris : compte protégé, aucune permission et salon absent ; âge non confirmé, salon listé mais aucune permission de lecture ; robot, permissions ordinaires.
 - Lire, écrire, chercher, s’abonner ou entrer en vocal sans confirmation répond 403 `40169`. Un compte protégé reçoit la même réponse que pour un salon qu’il ne voit pas.
 - Un salon d’annonces 18+ ne se suit que depuis un salon 18+ (400 sinon).
+- Sans confirmation, `mention_count` d’un salon 18+ vaut 0 dans `GET /read-states` et `READY`, et l’extrait d’un signalement (`message_content`) est `null`, en lecture comme en réponse au `PATCH`, pour un modérateur comme pour l’administrateur de l’instance.
+- Un compte protégé qui administre un serveur ne retrouve ces salons ni dans le journal d’audit (entrées écartées, même une fois le salon supprimé), ni dans le modèle exporté, l’aperçu d’un rôle, les réglages de permissions, les salons suivis et les flux. Il ne peut pas créer un serveur depuis un modèle qui en contient (403 `40170`).
 
 ### Fichiers sensibles
 
@@ -2076,7 +2078,8 @@ Migration `0072_j62b_encrypted_calls.sql` : `channels.voice_encrypted` et `dm_ch
 - `GET /family/links` : les liens et demandes du compte, `role` valant `parent` ou `youth`.
 - `POST /family/links/{id}/accept` : adolescent seulement. `DELETE /family/links/{id}` : l’un ou l’autre, sans limite d’essais. `PUT /family/links/{id}` : `{ locked }`, parent seulement, compte de l’adolescent protégé.
 - `GET /family/links/{id}/overview` : la même réponse, octet pour octet, pour le parent et l’adolescent : `link_id`, `youth_id`, `accepted_at`, `days`, `protected`, `locked`, `new_friends`, `new_guilds`, `voice_calls`, `video_calls`, `setting_changes`. Ni message, ni fichier, ni salon, ni correspondant. 403 dès que le lien n’est plus actif. `Cache-Control: private, no-store`.
-- Rien d’avant l’acceptation n’est gardé. Les données d’un lien sont effacées à sa rupture. Un compte supprimé ou désactivé perd ses liens, des deux côtés.
+- Rien d’avant l’acceptation n’est gardé. Les données d’un lien sont effacées à sa rupture. Un compte supprimé ou désactivé perd ses liens, des deux côtés, et son code en cours.
+- Un appel compte une fois par personne, même quittée puis rejointe.
 - L’export du compte porte `safety` : réglages, liens et ce qui est partagé avec les parents.
 
 Migration `0076_j63b_safety_family.sql` : deux colonnes à zéro et quatre tables vides ; aucun salon, compte ni média existant ne change.

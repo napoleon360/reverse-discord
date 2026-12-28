@@ -6,6 +6,7 @@ use rcord_proto::gateway::{
     GatewayFrame, VoiceStateEvent, GUILD_MEMBER_UPDATE, VOICE_STATE_UPDATE,
 };
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
+use rcord_proto::safety::USER_SAFETY_UPDATE;
 use serde_json::Value;
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, BTreeSet};
@@ -103,6 +104,7 @@ impl VoiceSight {
     ) -> Vec<GatewayFrame> {
         let accepted = audience.accepts(&state.db.pool, &event).await;
         let changed = changed_guild(self.viewer, &event);
+        let shifted = accepted && event.frame.t.as_deref() == Some(USER_SAFETY_UPDATE);
         if let (true, Scope::Left { guild_id, .. } | Scope::Closed(guild_id)) =
             (accepted, event.scope)
         {
@@ -114,6 +116,11 @@ impl VoiceSight {
         }
         if let Some(guild_id) = changed.filter(|guild_id| audience.guilds().contains(guild_id)) {
             frames.extend(self.settle(state, audience, guild_id).await);
+        }
+        if shifted {
+            for guild_id in audience.guilds().to_vec() {
+                frames.extend(self.settle(state, audience, guild_id).await);
+            }
         }
         frames
     }

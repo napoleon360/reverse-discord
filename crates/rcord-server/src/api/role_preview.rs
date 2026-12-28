@@ -5,9 +5,9 @@ use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use rcord_db::repos::roles;
+use rcord_db::repos::{roles, safety};
 use rcord_proto::channel_tools::{RoleChannelPreview, RolePreview};
-use rcord_proto::ids::{GuildId, RoleId};
+use rcord_proto::ids::{ChannelId, GuildId, RoleId};
 use rcord_proto::Permissions;
 use std::time::Duration;
 
@@ -33,6 +33,8 @@ pub async fn preview(
     let found = roles::role_preview(&state.db.pool, guild_id, RoleId::from_u64(role_id))
         .await?
         .ok_or(AppError::NotFound)?;
+    let rooms: Vec<ChannelId> = found.channels.iter().map(|(id, _)| *id).collect();
+    let shut = safety::shut_rooms(&state.db.pool, user.id, &rooms).await?;
     Ok(Json(RolePreview {
         guild_id,
         role_id: found.role.id,
@@ -41,6 +43,7 @@ pub async fn preview(
         channels: found
             .channels
             .into_iter()
+            .filter(|(channel_id, _)| !shut.contains(channel_id))
             .map(|(channel_id, permissions)| RoleChannelPreview {
                 channel_id,
                 permissions,

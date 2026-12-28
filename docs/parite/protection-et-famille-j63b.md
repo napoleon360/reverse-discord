@@ -52,7 +52,7 @@ Sources :
 | Médias sensibles floutés | Même chose | identique |
 | Réglages plus stricts verrouillables par un tuteur | Verrou de la protection par un parent lié, tant que le lien existe | adapté à rcord : un seul verrou, l'adolescent peut rompre le lien |
 | Alerte sur un lien suspect | Avertissement avant chaque lien extérieur, sans « ne plus demander » | adapté à rcord : plus strict |
-| Activité | Jeux et activités montrés aux seuls amis | adapté à rcord : pas d'équivalent exact |
+| Activité | Activité en cours montrée aux seuls amis ; un classement de parties activé par un serveur reste visible de ses membres | adapté à rcord : pas d'équivalent exact |
 
 ## Espace Famille
 
