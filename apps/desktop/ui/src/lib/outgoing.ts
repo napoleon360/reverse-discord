@@ -133,6 +133,7 @@ export class OutgoingAudio {
       this.automatic = automatic;
       this.ceiling = ceiling;
       this.floor = null;
+      this.gateState = CLOSED_GATE;
       this.detector = IDLE_DETECTOR;
     }
     if (enabled) {
@@ -161,6 +162,7 @@ export class OutgoingAudio {
       return;
     }
     this.microphone = microphone;
+    this.detector = IDLE_DETECTOR;
     const graph = this.graph;
     if (graph !== null) {
       graph.source?.disconnect();

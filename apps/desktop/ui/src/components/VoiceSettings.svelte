@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { CAMERA_EFFECTS, SOUNDBOARD_VOLUME_MAX, STANDARD_VAD_THRESHOLD, chosenProfile, gainOf } from "../lib/audioPrefs";
+  import { CAMERA_EFFECTS, SOUNDBOARD_VOLUME_MAX, chosenProfile, gainOf } from "../lib/audioPrefs";
   import type { CameraEffect, InputProfile } from "../lib/audioPrefs";
   import { EFFECT_LABELS } from "../lib/cameraMask";
   import { EFFECT_GROUPS } from "../lib/cameraBackdrops";
@@ -181,7 +181,7 @@
   function pickNoise(mode: NoiseMode): void {
     const patch = keepDetection(
       noiseModePatch(profile, input.processing.noiseSuppression || input.processing.advancedNoise || input.processing.aiNoise, mode),
-      ui.vad_threshold === STANDARD_VAD_THRESHOLD,
+      audio,
     );
     if (Object.keys(patch).length > 0) {
       setAudioPrefs(patch);

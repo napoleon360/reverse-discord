@@ -83,6 +83,9 @@ export type DetectorState = { open: boolean; until: number; floor: number | null
 export const IDLE_DETECTOR: DetectorState = { open: false, until: 0, floor: null, streak: 0 };
 
 export function trackRoom(floor: number | null, level: number): number | null {
+  if (level === 0) {
+    return floor;
+  }
   return floor === null || level < floor
     ? trackFloor(floor, level)
     : Math.min(level, Math.max(floor, ROOM_FLOOR_MIN) * ROOM_RISE_RATIO);

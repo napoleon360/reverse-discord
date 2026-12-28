@@ -1,4 +1,4 @@
-import type { AudioPrefsPatch, InputProfile, NoiseEngine, Processing } from "./audioPrefs";
+import type { AudioPrefs, AudioPrefsPatch, InputProfile, NoiseEngine, Processing } from "./audioPrefs";
 import type { NoiseTracker } from "./noiseStatus";
 
 export type NoiseMode = "off" | "standard" | "advanced" | "ai";
@@ -83,8 +83,8 @@ export function noiseModePatch(profile: InputProfile, enabled: boolean, mode: No
     : { ...patch, inputProfile: "custom", noiseSuppression: wanted };
 }
 
-export function keepDetection(patch: AudioPrefsPatch, thresholdUntouched: boolean): AudioPrefsPatch {
-  return patch.inputProfile === "custom" && thresholdUntouched ? { ...patch, autoSensitivity: true } : patch;
+export function keepDetection(patch: AudioPrefsPatch, current: Pick<AudioPrefs, "inputProfile">): AudioPrefsPatch {
+  return patch.inputProfile === "custom" && current.inputProfile === null ? { ...patch, autoSensitivity: true } : patch;
 }
 
 async function rnnoiseModule(): Promise<WebAssembly.Module> {

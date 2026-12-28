@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
-import { DEFAULT_AUDIO_PREFS, STANDARD_VAD_THRESHOLD, inputMode } from "../src/lib/audioPrefs.ts";
+import { DEFAULT_AUDIO_PREFS, STANDARD_VAD_THRESHOLD, inputMode, patchAudioPrefs } from "../src/lib/audioPrefs.ts";
 import type { AudioPrefs, VoiceTuning } from "../src/lib/audioPrefs.ts";
 import { keepDetection, noiseModePatch } from "../src/lib/noiseSuppression.ts";
 import type { OutgoingAudio as Outgoing } from "../src/lib/outgoing.ts";
@@ -311,6 +311,35 @@ test("a muted microphone does not forget the noise of the room", async () => {
   assert.equal(share(mic.hear(hum(3, 0.012)), 0, 3), 0);
 });
 
+test("a noise that was already there when the microphone starts, comes back or changes is not sent", async () => {
+  const silent = (seconds: number): Float32Array => new Float32Array(Math.round(seconds * RATE));
+  const fan = hum(6, 0.012);
+  const joining = await microphone(activation(prefs()));
+  joining.hear(silent(0.2));
+  assert.equal(share(joining.hear(fan), 0, 6), 0, "a fan already running at the start of the call");
+  joining.hear(silent(2));
+  assert.equal(share(joining.hear(fan), 0, 6), 0, "a microphone with its own mute button");
+  const replaced = await microphone(activation(prefs()));
+  replaced.hear(hum(2, ROOM));
+  replaced.outgoing.rebind(new FakeStream([new FakeTrack()]) as unknown as MediaStream);
+  assert.equal(share(replaced.hear(fan), 0, 6), 0, "another microphone, in a louder room");
+  const talking = await microphone(activation(prefs()));
+  talking.hear(silent(0.2));
+  assert.ok(share(talking.hear(TALK), 4.12, 4.6) === 1, "quiet words still go out after a silent start");
+});
+
+test("a sentence said before a change of profile does not leave the microphone open after it", async () => {
+  const custom = activation(prefs({ inputProfile: "custom" }));
+  const isolation = activation(prefs({ inputProfile: "isolation" }));
+  const mic = await microphone(custom);
+  mic.hear(speak(1, NORMAL));
+  assert.equal(mic.outgoing.track?.enabled, true);
+  mic.outgoing.setActivation(isolation.enabled, isolation.threshold, isolation.automatic, isolation.ceiling);
+  mic.hear(hum(2, ROOM));
+  mic.outgoing.setActivation(custom.enabled, custom.threshold, custom.automatic, custom.ceiling);
+  assert.equal(mic.outgoing.track?.enabled, false);
+});
+
 test("without a chosen threshold the detection is never stricter than the former fixed one", () => {
   const next = noise(3);
   let state = IDLE_DETECTOR;
@@ -353,10 +382,25 @@ test("a long sentence does not raise the detection above the voice that says it"
   assert.ok((state.floor ?? 0) >= ROOM_FLOOR_MIN / 2);
 });
 
-test("switching the noise filter off keeps the automatic detection, never over a threshold set by hand", () => {
-  const off = noiseModePatch("isolation", true, "off");
-  assert.deepEqual(keepDetection(off, true), { inputProfile: "custom", noiseSuppression: false, autoSensitivity: true });
-  assert.deepEqual(keepDetection(off, false), { inputProfile: "custom", noiseSuppression: false });
-  assert.deepEqual(keepDetection(noiseModePatch("custom", true, "off"), true), { noiseSuppression: false });
-  assert.deepEqual(keepDetection(noiseModePatch("isolation", true, "ai"), true), { noiseEngine: "rnnoise" });
+test("the noise switch turns the automatic detection on only when nobody chose a profile", () => {
+  const after = (stored: AudioPrefs, ui: VoiceTuning, mode: "off" | "standard"): ReturnType<typeof inputMode> => {
+    const before = inputMode(stored, ui);
+    const patch = noiseModePatch(before.profile, before.processing.noiseSuppression, mode);
+    return inputMode(patchAudioPrefs(stored, keepDetection(patch, stored)), ui);
+  };
+  const untouched = after(prefs(), TUNING, "off");
+  assert.deepEqual([untouched.profile, untouched.auto, untouched.gate], ["custom", true, true]);
+  for (const [inputProfile, mode] of [["isolation", "off"], ["studio", "standard"], ["custom", "off"]] as const) {
+    const kept = after(prefs({ inputProfile, autoSensitivity: false }), TUNING, mode);
+    assert.deepEqual([kept.profile, kept.auto], ["custom", false], `automatic left off, then ${inputProfile}`);
+    assert.equal(after(prefs({ inputProfile, autoSensitivity: true }), TUNING, mode).auto, true);
+  }
+  const byHand = after(prefs(), { ptt_enabled: false, vad_threshold: 0.05 }, "off");
+  assert.deepEqual([byHand.auto, byHand.threshold], [false, 0.05]);
+  const held = { ptt_enabled: true, vad_threshold: STANDARD_VAD_THRESHOLD };
+  for (const stored of [prefs(), prefs({ inputProfile: "isolation" })]) {
+    const pressed = after(stored, held, "off");
+    assert.deepEqual([pressed.pushToTalk, pressed.gate, pressed.auto], [true, false, false]);
+  }
+  assert.deepEqual(keepDetection(noiseModePatch("isolation", true, "ai"), prefs()), { noiseEngine: "rnnoise" });
 });
