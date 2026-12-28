@@ -1,8 +1,9 @@
 use crate::common::{connect_async, GatewaySocket};
 use crate::e2e_security::capture_logs;
+use rcord_db::repos::insights as stored;
 use rcord_db::Db;
 use rcord_proto::ids::{ChannelId, GuildId, Snowflake, SnowflakeGenerator, UserId};
-use rcord_proto::insights::{day_of, DAY_SECS};
+use rcord_proto::insights::{day_of, UpdateInsightsRequest, DAY_SECS};
 use rcord_proto::Permissions;
 use rcord_server::config::Config;
 use rcord_server::insights;
@@ -467,6 +468,13 @@ async fn nothing_is_counted_before_a_manager_asks_and_only_the_team_reads_the_fi
         .role("Gestion", Permissions::MANAGE_GUILD, &manager)
         .await;
     let export = format!("{}/export.csv", place.path());
+    let notice = format!("{}/notice", place.path());
+    for person in [&plain, &auditor, &place.owner] {
+        assert_eq!(
+            server.get(&notice, person).await,
+            json!({ "enabled": false })
+        );
+    }
 
     server.say(&place.owner, place.room, "avant").await;
     place.written().await;
@@ -505,6 +513,15 @@ async fn nothing_is_counted_before_a_manager_asks_and_only_the_team_reads_the_fi
     );
     let (_, event) = until(&mut told, UPDATE).await.pop().expect("event");
     assert_eq!(event, json!({ "guild_id": place.guild }));
+    assert_eq!(
+        server.get(&notice, &plain).await,
+        json!({ "enabled": true, "keep_days": 90 }),
+        "every member may know that the server counts, and nothing more"
+    );
+    assert_eq!(
+        server.status(&notice, &outsider).await,
+        StatusCode::NOT_FOUND
+    );
     server.say(&place.owner, place.room, "après").await;
     let heard = until(&mut untold, "MESSAGE_CREATE").await;
     assert!(heard.iter().all(|(name, _)| name != UPDATE), "{heard:?}");
@@ -558,6 +575,54 @@ async fn nothing_is_counted_before_a_manager_asks_and_only_the_team_reads_the_fi
         .call(Method::PUT, &place.path(), &manager, ask(30, version))
         .await;
     assert_eq!(answer["code"], TIMED_OUT);
+    assert_eq!(server.get(&notice, &manager).await["enabled"], true);
+    place.choose(false, 90).await;
+    assert_eq!(
+        server.get(&notice, &plain).await,
+        json!({ "enabled": false })
+    );
+    place.end().await;
+}
+
+#[tokio::test]
+async fn a_choice_the_memory_missed_is_heard_at_the_next_reading() {
+    let place = Place::new("relecture").await;
+    let server = &place.server;
+    let pool = &server.state.db.pool;
+    let guild = GuildId::from_u64(place.guild.as_u64());
+    let now = unix_now();
+    let choose = |enabled: bool, updated_at: i64| async move {
+        let wanted = UpdateInsightsRequest {
+            enabled,
+            keep_days: 180,
+            updated_at,
+        };
+        stored::save(pool, guild, &wanted, now)
+            .await
+            .expect("save")
+            .expect("the version just read")
+            .after
+            .updated_at
+    };
+    let started = choose(true, 0).await;
+    insights::tick(&server.state, now).await;
+    server.say(&place.owner, place.room, "un").await;
+    place.written().await;
+    assert_eq!(total(&place.seen(&place.owner).await, "messages"), 1);
+
+    let stopped = choose(false, started).await;
+    choose(true, stopped).await;
+    server.say(&place.owner, place.room, "deux").await;
+    place.written().await;
+    assert_eq!(
+        total(&place.seen(&place.owner).await, "messages"),
+        0,
+        "what was heard for the count before the stop never enters the next one"
+    );
+    insights::tick(&server.state, now + insights::FLUSH_EVERY_SECS + DAY_SECS).await;
+    server.say(&place.owner, place.room, "trois").await;
+    place.written().await;
+    assert_eq!(total(&place.seen(&place.owner).await, "messages"), 1);
     place.end().await;
 }
 
@@ -757,18 +822,24 @@ async fn a_room_out_of_sight_is_never_named_nor_told_apart() {
     place.choose(true, 180).await;
     server.say(&place.owner, place.room, "visible").await;
     place.written().await;
-    let without = place.seen(&auditor).await;
-
-    let secret = place
-        .channel(json!({ "name": "projet-licorne", "kind": "text" }))
-        .await;
-    place.hide(secret).await;
+    let (without, silent, secret) = loop {
+        let read_on = day_of(unix_now());
+        let without = place.seen(&auditor).await;
+        let secret = place
+            .channel(json!({ "name": "projet-licorne", "kind": "text" }))
+            .await;
+        place.hide(secret).await;
+        let silent = place.seen(&auditor).await;
+        if day_of(unix_now()) == read_on {
+            break (without, silent, secret);
+        }
+    };
     let same = |mut answer: Value| {
         answer["counted_at"] = Value::Null;
         answer
     };
     assert_eq!(
-        same(place.seen(&auditor).await),
+        same(silent),
         same(without),
         "a silent hidden room changes nothing"
     );
@@ -902,7 +973,7 @@ async fn arrivals_are_credited_to_their_code_which_only_managers_read() {
         people.push(person);
     }
     let visitor = server.register("jo_j65a").await;
-    place.enter(&visitor, "atelier-j65a").await;
+    place.enter(&visitor, "Atelier-J65A").await;
     server
         .ok(
             Method::PUT,
@@ -1032,7 +1103,7 @@ async fn a_file_read_back_gives_the_same_names_and_starts_no_formula() {
     let room = rows.iter().find(|row| row[0] == "Salon").expect("room");
     assert_eq!(room[2], format!("'{AWKWARD}"));
     assert_eq!(room[6], "1");
-    let day = rows.iter().find(|row| row[0] == "Jour").expect("day");
+    let day = rows.iter().rfind(|row| row[0] == "Jour").expect("day");
     assert_eq!((day[3].as_str(), day[7].as_str()), ("1", "moins de 5"));
     assert_eq!(rows.iter().filter(|row| row[0] == "Heure").count(), 168);
     for start in ['=', '+', '-', '@', '\t', '\r'] {

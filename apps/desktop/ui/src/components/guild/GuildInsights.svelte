@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import type { Id } from "../../lib/api";
   import { channelGlyph } from "../../lib/channelView";
   import {
@@ -9,6 +9,8 @@
     fewer,
     figure,
     inviteNames,
+    missingDays,
+    people,
     perFinishedDay,
     plural,
     readInsights,
@@ -50,14 +52,12 @@
   let stopping = $state(false);
   let everything = $state(false);
   let keep = $state(180);
+  let pane = $state<HTMLElement | null>(null);
   let turn = 0;
 
   const slots = $derived(insights === null ? [] : slotsOf(insights));
   const days = $derived(insights?.days ?? []);
-  const missing = $derived.by(() => {
-    const first = days[0]?.day;
-    return first === undefined ? 0 : slots.filter((slot) => slot.day > first && slot.counted === null).length;
-  });
+  const missing = $derived(insights === null ? 0 : missingDays(insights));
   const busiest = $derived(Math.max(1, ...(insights?.channels ?? []).map((room) => room.messages), insights?.others.messages ?? 0));
   const listed = $derived(everything ? (insights?.channels ?? []) : (insights?.channels ?? []).slice(0, ROOMS_FIRST));
   const invited = $derived(inviteNames(insights?.invites ?? []));
@@ -104,6 +104,25 @@
     });
   });
 
+  async function rest(testid?: string): Promise<void> {
+    await tick();
+    if (testid !== undefined) {
+      pane?.querySelector<HTMLElement>(`[data-testid="${testid}"]`)?.focus();
+    } else if (document.activeElement === null || document.activeElement === document.body) {
+      pane?.focus({ preventScroll: true });
+    }
+  }
+
+  function askToStop(asked: boolean): void {
+    stopping = asked;
+    void rest(asked ? "insights-stop-cancel" : "insights-stop");
+  }
+
+  function keepAsBefore(days: number): void {
+    keep = days;
+    void rest("insights-keep");
+  }
+
   async function save(enabled: boolean, keepDays: number, done: string): Promise<void> {
     if (busy || insights === null) {
       return;
@@ -119,6 +138,7 @@
     } else {
       failure = saved.error;
     }
+    await rest();
   }
 
   async function download(): Promise<void> {
@@ -201,7 +221,7 @@
   </details>
 {/snippet}
 
-<div class="pane" data-testid="guild-insights">
+<div class="pane" data-testid="guild-insights" tabindex="-1" bind:this={pane}>
   {#if insights !== null && (failure || notice)}
     <div class="said">
       {#if failure}
@@ -228,8 +248,9 @@
       </p>
       {#if known.manages}
         <p class="ui-hint">
-          Le comptage commence au moment où vous le demandez : ce qui s'est passé avant n'est pas repris. Pensez à prévenir vos
-          membres.
+          Le comptage commence au moment où vous le demandez : ce qui s'est passé avant n'est pas repris. Chaque membre pourra
+          lire dans « Paramètres du serveur », « Vue d'ensemble », que ce serveur compte son activité ; pensez aussi à prévenir
+          vos membres.
         </p>
         <div class="ui-actions">
           <button
@@ -269,7 +290,7 @@
       </p>
     {:else if missing > 0}
       <p class="ui-hint" data-testid="insights-missing">
-        {plural(missing, "jour sans mesure", "jours sans mesure")} : l'instance était arrêtée. Un trou dans une courbe n'est pas un zéro.
+        {plural(missing, "jour sans mesure", "jours sans mesure")} : l'instance était sans doute arrêtée. Un trou dans une courbe n'est pas un zéro.
       </p>
     {/if}
 
@@ -350,7 +371,7 @@
           points={slots.map(({ day, counted }) => ({
             day,
             up: counted?.messages ?? null,
-            said: said(counted, (at) => `${plural(at.messages, "message", "messages")}, ${fewer(at.active_authors, known.smallest)} auteurs`),
+            said: said(counted, (at) => `${plural(at.messages, "message", "messages")}, ${people(at.active_authors, known.smallest, "auteur", "auteurs")}`),
           }))}
         />
         <InsightsChart
@@ -362,7 +383,7 @@
           points={slots.map(({ day, counted }) => ({
             day,
             up: counted?.voice_minutes ?? null,
-            said: said(counted, (at) => `${voiceTime(at.voice_minutes)}, ${fewer(at.voice_users, known.smallest)} personnes`),
+            said: said(counted, (at) => `${voiceTime(at.voice_minutes)}, ${people(at.voice_users, known.smallest, "personne", "personnes")}`),
           }))}
         />
       </div>
@@ -413,7 +434,7 @@
                 <span>{invited[index].name}{#if invited[index].code}{" "}<code data-rcord-sensitive="invite">{invited[index].code}</code>{/if}</span>
               </span>
               <span class="amount">
-                {fewer(invite.arrivals, known.smallest)} arrivées{invite.kept_week_percent === null ? "" : `, ${figure(invite.kept_week_percent)} % encore là après 7 jours`}
+                {people(invite.arrivals, known.smallest, "arrivée", "arrivées")}{invite.kept_week_percent === null ? "" : `, ${figure(invite.kept_week_percent)} % encore là après 7 jours`}
               </span>
             </li>
           {/each}
@@ -451,7 +472,7 @@
             <button type="button" class="button-danger" disabled={busy} data-testid="insights-keep-confirm" onclick={() => hold(keep)}>
               Garder {keep} jours et effacer le reste
             </button>
-            <button type="button" class="button-quiet" onclick={() => (keep = known.settings.keep_days)}>Annuler</button>
+            <button type="button" class="button-quiet" onclick={() => keepAsBefore(known.settings.keep_days)}>Annuler</button>
           </div>
         {/if}
         <div class="ui-actions">
@@ -459,9 +480,9 @@
             <button type="button" class="button-danger" disabled={busy} data-testid="insights-stop-confirm" onclick={() => void save(false, known.settings.keep_days, "Le comptage est arrêté et les chiffres sont effacés.")}>
               Arrêter et tout effacer
             </button>
-            <button type="button" class="button-quiet" onclick={() => (stopping = false)}>Annuler</button>
+            <button type="button" class="button-quiet" disabled={busy} data-testid="insights-stop-cancel" onclick={() => askToStop(false)}>Annuler</button>
           {:else}
-            <button type="button" class="button-quiet" data-testid="insights-stop" onclick={() => (stopping = true)}>Arrêter le comptage</button>
+            <button type="button" class="button-quiet" data-testid="insights-stop" onclick={() => askToStop(true)}>Arrêter le comptage</button>
           {/if}
         </div>
         {#if stopping}
@@ -480,6 +501,9 @@
     flex-direction: column;
     gap: 16px;
     min-width: 0;
+  }
+  .pane:focus {
+    outline: none;
   }
   .said {
     position: sticky;

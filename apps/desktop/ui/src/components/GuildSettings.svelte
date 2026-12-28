@@ -612,6 +612,14 @@
       </fieldset>
     </form>
 
+    {#if openedFor !== null}
+      {#await import("./guild/InsightsNotice.svelte") then loaded}
+        <loaded.default guildId={openedFor} />
+      {:catch}
+        <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Impossible de savoir hors ligne si ce serveur compte son activité : reconnectez-vous puis réessayez.</p>
+      {/await}
+    {/if}
+
     <fieldset class="ui-section" disabled={!canManage || busy}>
       <legend>Icône et bannière</legend>
       <div class="artwork">

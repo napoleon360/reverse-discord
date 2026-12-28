@@ -1,9 +1,9 @@
 use crate::state::AppState;
 use rcord_db::repos::insights::{self, Batch, DayCount, RoomCount};
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
-use rcord_proto::insights::{day_of, DAY_SECS, HOUR_SECS};
+use rcord_proto::insights::{day_of, InsightsSettings, DAY_SECS, HOUR_SECS};
 use std::collections::hash_map::RandomState;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::BuildHasher;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use tracing::warn;
@@ -32,8 +32,9 @@ impl Tally {
         self.pending.rooms.entry(channel_id).or_default()
     }
 
-    fn take(&mut self) -> DayCount {
+    fn take(&mut self, started_at: i64) -> DayCount {
         DayCount {
+            started_at,
             active_authors: i64::try_from(self.authors.len()).unwrap_or(i64::MAX),
             voice_users: i64::try_from(self.voices.len()).unwrap_or(i64::MAX),
             ..std::mem::take(&mut self.pending)
@@ -52,14 +53,26 @@ impl Tally {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct Followed {
+    started_at: Option<i64>,
+    updated_at: i64,
+}
+
 #[derive(Default)]
 struct Book {
-    counted: HashSet<GuildId>,
+    followed: HashMap<GuildId, Followed>,
     days: BTreeMap<(GuildId, i64), Tally>,
     seats: HashSet<(UserId, ChannelId)>,
     sampled_at: Option<i64>,
     flushed_at: Option<i64>,
     settled: Option<i64>,
+}
+
+impl Book {
+    fn started(&self, guild_id: GuildId) -> Option<i64> {
+        self.followed.get(&guild_id)?.started_at
+    }
 }
 
 #[derive(Default)]
@@ -72,14 +85,27 @@ impl Insights {
         self.book.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn follow(&self, guild_id: GuildId, counted: bool) {
+    pub fn follow(&self, settings: &InsightsSettings) {
         let mut book = self.book();
-        if counted {
-            book.counted.insert(guild_id);
-        } else {
-            book.counted.remove(&guild_id);
-            book.days.retain(|(owner, _), _| *owner != guild_id);
+        let known = book
+            .followed
+            .get(&settings.guild_id)
+            .copied()
+            .unwrap_or_default();
+        if settings.updated_at <= known.updated_at {
+            return;
         }
+        if settings.started_at != known.started_at {
+            book.days
+                .retain(|(owner, _), _| *owner != settings.guild_id);
+        }
+        book.followed.insert(
+            settings.guild_id,
+            Followed {
+                started_at: settings.started_at,
+                updated_at: settings.updated_at,
+            },
+        );
     }
 
     pub fn counted_at(&self) -> Option<i64> {
@@ -88,7 +114,7 @@ impl Insights {
 
     pub fn message(&self, guild_id: GuildId, channel_id: ChannelId, author: UserId, now: i64) {
         let mut book = self.book();
-        if !book.counted.contains(&guild_id) {
+        if book.started(guild_id).is_none() {
             return;
         }
         let tally = book.days.entry((guild_id, day_of(now))).or_default();
@@ -105,7 +131,7 @@ impl Insights {
         let known = std::mem::take(&mut book.seats);
         let elapsed = before.map_or(0, |before| (now - before).clamp(0, SAMPLE_MAX_SECS));
         for seat in seated {
-            if !book.counted.contains(&seat.guild_id) {
+            if book.started(seat.guild_id).is_none() {
                 continue;
             }
             let place = (seat.user_id, seat.channel_id);
@@ -130,18 +156,21 @@ impl Insights {
     }
 
     fn take(&self) -> Batch {
-        self.book()
-            .days
-            .iter_mut()
+        let mut book = self.book();
+        let Book { followed, days, .. } = &mut *book;
+        days.iter_mut()
             .filter(|(_, tally)| !tally.pending.is_empty())
-            .map(|(place, tally)| (*place, tally.take()))
+            .filter_map(|(place, tally)| {
+                let started_at = followed.get(&place.0)?.started_at?;
+                Some((*place, tally.take(started_at)))
+            })
             .collect()
     }
 
     fn give_back(&self, batch: &Batch) {
         let mut book = self.book();
         for (place, count) in batch {
-            if book.counted.contains(&place.0) {
+            if book.started(place.0) == Some(count.started_at) {
                 book.days.entry(*place).or_default().give_back(count);
             }
         }
@@ -166,8 +195,8 @@ impl Insights {
 }
 
 pub async fn recall(state: &AppState) -> sqlx::Result<()> {
-    for guild_id in insights::counted_guilds(&state.db.pool).await? {
-        state.insights.follow(guild_id, true);
+    for settings in insights::every_setting(&state.db.pool).await? {
+        state.insights.follow(&settings);
     }
     Ok(())
 }
@@ -187,6 +216,7 @@ pub async fn flush(state: &AppState, now: i64) -> sqlx::Result<()> {
 async fn advance(state: &AppState, now: i64) -> sqlx::Result<()> {
     state.insights.sample(&state.voice.guild_seats(), now);
     if state.insights.flush_due(now) {
+        recall(state).await?;
         flush(state, now).await?;
     }
     if state.insights.settle_due(now) {
@@ -232,9 +262,19 @@ mod tests {
         }
     }
 
+    fn choice(started_at: Option<i64>, updated_at: i64) -> InsightsSettings {
+        InsightsSettings {
+            guild_id: GUILD,
+            enabled: started_at.is_some(),
+            keep_days: 180,
+            started_at,
+            updated_at,
+        }
+    }
+
     fn counting() -> Insights {
         let insights = Insights::default();
-        insights.follow(GUILD, true);
+        insights.follow(&choice(Some(NOON), NOON));
         insights
     }
 
@@ -271,10 +311,44 @@ mod tests {
         insights.written(NOON + DAY_SECS);
         assert!(insights.book().days.is_empty());
         insights.message(GUILD, GENERAL, user(1), NOON);
-        insights.follow(GUILD, false);
+        insights.follow(&choice(None, NOON + 1));
         assert!(insights.book().days.is_empty(), "a stop forgets at once");
         insights.give_back(&lost);
         assert!(insights.take().is_empty());
+    }
+
+    #[test]
+    fn the_latest_choice_wins_whatever_the_order_it_is_heard_in() {
+        let insights = counting();
+        insights.message(GUILD, GENERAL, user(1), NOON);
+        let lost = insights.take();
+        insights.message(GUILD, GENERAL, user(1), NOON);
+        insights.follow(&choice(Some(NOON + 2), NOON + 2));
+        assert!(
+            insights.take().is_empty(),
+            "a new count keeps nothing of the one before"
+        );
+        insights.follow(&choice(None, NOON + 1));
+        insights.follow(&choice(Some(NOON), NOON));
+        insights.message(GUILD, GENERAL, user(2), NOON + 3);
+        insights.give_back(&lost);
+        let day = &insights.take()[&(GUILD, 20_000)];
+        assert_eq!(
+            (
+                day.started_at,
+                day.rooms[&GENERAL].messages,
+                day.active_authors
+            ),
+            (NOON + 2, 1, 1),
+            "an older stop heard late does not close the count"
+        );
+        insights.follow(&choice(None, NOON + 4));
+        insights.follow(&choice(Some(NOON + 2), NOON + 2));
+        insights.message(GUILD, GENERAL, user(2), NOON + 5);
+        assert!(
+            insights.take().is_empty(),
+            "an older start heard late does not reopen it"
+        );
     }
 
     #[test]

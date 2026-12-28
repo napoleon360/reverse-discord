@@ -32,6 +32,7 @@ impl RoomCount {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DayCount {
+    pub started_at: i64,
     pub rooms: BTreeMap<ChannelId, RoomCount>,
     pub hours: BTreeMap<i64, i64>,
     pub active_authors: i64,
@@ -130,15 +131,24 @@ pub async fn settings(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<Insi
     settings_in(&mut connection, guild_id).await
 }
 
-pub async fn counted_guilds(pool: &SqlitePool) -> sqlx::Result<Vec<GuildId>> {
-    let rows = sqlx::query_scalar::<_, i64>(
-        "SELECT guild_id FROM guild_insights WHERE enabled = 1 ORDER BY guild_id",
+pub async fn every_setting(pool: &SqlitePool) -> sqlx::Result<Vec<InsightsSettings>> {
+    let rows = sqlx::query_as::<_, (i64, bool, i64, Option<i64>, i64)>(
+        "SELECT guild_id, enabled, keep_days, started_at, updated_at FROM guild_insights
+         ORDER BY guild_id",
     )
     .fetch_all(pool)
     .await?;
     Ok(rows
         .into_iter()
-        .map(|id| GuildId::from_u64(id as u64))
+        .map(
+            |(id, enabled, keep_days, started_at, updated_at)| InsightsSettings {
+                guild_id: GuildId::from_u64(id as u64),
+                enabled,
+                keep_days,
+                started_at,
+                updated_at,
+            },
+        )
         .collect())
 }
 
@@ -193,12 +203,15 @@ pub async fn save(
         tx.rollback().await?;
         return Ok(None);
     }
+    let updated_at = now.max(before.updated_at.saturating_add(1));
     let after = InsightsSettings {
         guild_id,
         enabled: wanted.enabled,
         keep_days: wanted.keep_days,
-        started_at: wanted.enabled.then(|| before.started_at.unwrap_or(now)),
-        updated_at: now.max(before.updated_at.saturating_add(1)),
+        started_at: wanted
+            .enabled
+            .then(|| before.started_at.unwrap_or(updated_at)),
+        updated_at,
     };
     sqlx::query(
         "INSERT INTO guild_insights (guild_id, enabled, keep_days, started_at, updated_at)
@@ -238,7 +251,7 @@ pub async fn record(pool: &SqlitePool, batch: &Batch) -> sqlx::Result<()> {
              SELECT i.guild_id, ?2,
                  COALESCE((SELECT s.members FROM guild_daily_stats s WHERE s.guild_id = i.guild_id AND s.day = ?2), ({PEOPLE})),
                  ?3, ?4, ?5, ?6
-             FROM guild_insights i WHERE i.guild_id = ?1 AND i.enabled = 1
+             FROM guild_insights i WHERE i.guild_id = ?1 AND i.enabled = 1 AND i.started_at = ?7
              ON CONFLICT (guild_id, day) DO UPDATE SET
                  messages = messages + excluded.messages,
                  active_authors = MAX(active_authors, excluded.active_authors),
@@ -251,6 +264,7 @@ pub async fn record(pool: &SqlitePool, batch: &Batch) -> sqlx::Result<()> {
         .bind(count.active_authors)
         .bind(voice_secs)
         .bind(count.voice_users)
+        .bind(count.started_at)
         .execute(&mut *tx)
         .await?
         .rows_affected();
@@ -377,13 +391,12 @@ pub(crate) async fn arrived_by(
     Ok(())
 }
 
-pub(crate) async fn arrived_through(
+pub(crate) async fn stored_door(
     connection: &mut SqliteConnection,
     guild_id: GuildId,
-    user_id: UserId,
     raw: &str,
-) -> sqlx::Result<()> {
-    let door = sqlx::query_as::<_, (String, bool)>(
+) -> sqlx::Result<Option<(String, bool)>> {
+    sqlx::query_as::<_, (String, bool)>(
         "SELECT code, 0 FROM invites WHERE code = ?1 AND guild_id = ?2
          UNION ALL
          SELECT slug, 1 FROM guild_vanities WHERE slug = lower(?1) AND guild_id = ?2 AND active = 1
@@ -391,9 +404,17 @@ pub(crate) async fn arrived_through(
     )
     .bind(raw)
     .bind(key(guild_id))
-    .fetch_optional(&mut *connection)
-    .await?;
-    match door {
+    .fetch_optional(connection)
+    .await
+}
+
+pub(crate) async fn arrived_through(
+    connection: &mut SqliteConnection,
+    guild_id: GuildId,
+    user_id: UserId,
+    raw: &str,
+) -> sqlx::Result<()> {
+    match stored_door(connection, guild_id, raw).await? {
         Some((code, vanity)) => arrived_by(connection, guild_id, user_id, &code, vanity).await,
         None => Ok(()),
     }

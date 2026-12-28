@@ -67,6 +67,22 @@ pub struct InsightsSettings {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InsightsNotice {
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_days: Option<i64>,
+}
+
+impl From<InsightsSettings> for InsightsNotice {
+    fn from(settings: InsightsSettings) -> Self {
+        Self {
+            enabled: settings.enabled,
+            keep_days: settings.enabled.then_some(settings.keep_days),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateInsightsRequest {
     pub enabled: bool,

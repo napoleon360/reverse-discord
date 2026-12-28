@@ -93,6 +93,7 @@ async fn close_account(pool: &SqlitePool, user: u64) {
 
 fn counted(messages: i64, hour: i64, authors: i64) -> DayCount {
     DayCount {
+        started_at: START,
         rooms: BTreeMap::from([(
             GENERAL,
             RoomCount {
@@ -394,10 +395,16 @@ async fn an_applicant_is_no_arrival_until_the_team_says_yes() {
     let pool = &db.pool;
     run(
         pool,
-        "INSERT INTO invites (code, guild_id, inviter_id) VALUES ('Porte', 10, 1);",
+        "INSERT INTO invites (code, guild_id, inviter_id) VALUES ('Porte', 10, 1);
+         INSERT INTO guild_vanities (slug, guild_id, active, created_at) VALUES ('atelier', 10, 1, 1);",
     )
     .await;
     choose(pool, true, 180, START).await.expect("on");
+    let direct = invites::redeem(pool, "Atelier", UserId::from_u64(5))
+        .await
+        .expect("redeem")
+        .expect("open");
+    assert_eq!(direct.entry, Entry::Joined);
     let reviewed = UpdateAdmissionRequest {
         applications: true,
         questions: Vec::new(),
@@ -405,15 +412,19 @@ async fn an_applicant_is_no_arrival_until_the_team_says_yes() {
     admission::save(pool, GUILD, &reviewed, START)
         .await
         .expect("reviewed");
-    for user in [2_u64, 3] {
+    for (user, source, code) in [
+        (2_u64, ApplicationSource::Invite, "Porte"),
+        (3, ApplicationSource::Invite, "Porte"),
+        (4, ApplicationSource::Vanity, "ATELIER"),
+    ] {
         let sent = admission::submit(
             pool,
             &NewApplication {
                 id: Snowflake::from_u64(100 + user),
                 guild_id: GUILD,
                 user_id: UserId::from_u64(user),
-                source: ApplicationSource::Invite,
-                code: Some("Porte"),
+                source,
+                code: Some(code),
                 answers: &[],
                 now: START,
             },
@@ -427,20 +438,35 @@ async fn an_applicant_is_no_arrival_until_the_team_says_yes() {
     let held = "SELECT COUNT(*) FROM guild_applications WHERE invite_code IS NOT NULL";
     assert_eq!(
         (number(pool, arrivals).await, number(pool, credited).await),
-        (0, 0)
+        (1, 1)
     );
-    assert_eq!(number(pool, held).await, 2);
+    assert_eq!(number(pool, held).await, 3);
     let team = UserId::from_u64(1);
     let approved = admission::approve(pool, GUILD, Snowflake::from_u64(102), team, START + 5)
         .await
         .expect("approve");
     assert_eq!(approved, Verdict::Approved(UserId::from_u64(2)));
+    let approved = admission::approve(pool, GUILD, Snowflake::from_u64(104), team, START + 5)
+        .await
+        .expect("approve");
+    assert_eq!(approved, Verdict::Approved(UserId::from_u64(4)));
     admission::reject(pool, GUILD, Snowflake::from_u64(103), team, "", START + 5)
         .await
         .expect("reject");
     assert_eq!(
         (number(pool, arrivals).await, number(pool, credited).await),
-        (1, 1)
+        (3, 3)
+    );
+    let codes: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT code, SUM(arrivals) FROM guild_invite_stats GROUP BY vanity, code ORDER BY code",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("codes");
+    assert_eq!(
+        codes,
+        [("Porte".to_string(), 1), ("atelier".to_string(), 2)],
+        "an address typed in capitals is the same address"
     );
     assert_eq!(
         number(pool, held).await,
@@ -565,10 +591,42 @@ async fn old_days_go_and_a_stop_erases_everything() {
         number(pool, "SELECT COUNT(*) FROM guild_daily_stats").await,
         0
     );
-    assert!(insights::counted_guilds(pool)
+    let known = insights::every_setting(pool).await.expect("settings");
+    assert_eq!(known, [stopped.after]);
+    assert!(!known[0].enabled && known[0].started_at.is_none());
+}
+
+#[tokio::test]
+async fn a_batch_taken_before_a_stop_never_enters_the_count_that_follows() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    let messages = "SELECT COALESCE(SUM(messages), 0) FROM guild_daily_stats";
+    let first = choose(pool, true, 180, START).await.expect("on").after;
+    let taken = Batch::from([((GUILD, BASE), counted(6, 1, 2))]);
+    choose(pool, false, 180, START).await.expect("off");
+    let second = choose(pool, true, 180, START).await.expect("again").after;
+    assert_ne!(
+        first.started_at, second.started_at,
+        "each count has its own start"
+    );
+    insights::record(pool, &taken).await.expect("late batch");
+    assert_eq!(number(pool, messages).await, 0);
+    let fresh = DayCount {
+        started_at: second.started_at.expect("start"),
+        ..counted(2, 1, 1)
+    };
+    insights::record(pool, &Batch::from([((GUILD, BASE), fresh)]))
         .await
-        .expect("guilds")
-        .is_empty());
+        .expect("fresh batch");
+    assert_eq!(number(pool, messages).await, 2);
+    let longer = choose(pool, true, 365, START + 9)
+        .await
+        .expect("longer")
+        .after;
+    assert_eq!(
+        longer.started_at, second.started_at,
+        "a new duration is no new count"
+    );
 }
 
 #[tokio::test]

@@ -68,6 +68,9 @@ test("a day without a measure stays a hole and never becomes a zero", () => {
   assert.equal(lib.perFinishedDay(read, "messages"), 0, "the day in progress is not averaged");
   assert.equal(lib.perFinishedDay({ to: "2026-12-29", days: [day("2026-12-29", 12)] }, "messages"), null);
   assert.equal(lib.slotsOf({ from: "2026-09-30", to: "2026-12-28", days: [] }).length, 90);
+  assert.equal(lib.missingDays(read), 1, "the days before the count began are not missing");
+  assert.equal(lib.missingDays({ ...read, to: "2026-12-30" }), 1, "a day that has just begun is not missing yet");
+  assert.equal(lib.missingDays({ ...read, days: [] }), 0);
 });
 
 test("figures are written in words a person reads", () => {
@@ -76,6 +79,7 @@ test("figures are written in words a person reads", () => {
   assert.equal(lib.signed(0), "0");
   assert.equal(lib.fewer(null, 5), "moins de 5");
   assert.equal(lib.fewer(5, 5), "5");
+  assert.deepEqual([null, 0, 6].map((value) => lib.people(value, 5, "auteur", "auteurs")), ["moins de 5 auteurs", "0 auteur", "6 auteurs"]);
   assert.equal(lib.voiceTime(59), "59 min");
   assert.equal(lib.voiceTime(90), "1,5 h");
   assert.equal(lib.plural(1, "arrivée", "arrivées"), "1 arrivée");
@@ -128,6 +132,22 @@ test("a lost right closes the figures and a lost network keeps them", async () =
   assert.ok(!stale.ok);
   assert.match(stale.error, /Rien n'a été changé/);
   assert.deepEqual(calls.at(-1)?.body, { enabled: true, keep_days: 90, updated_at: 7 });
+});
+
+test("any member reads that the server counts, for how long, and nothing when it does not", async () => {
+  calls.length = 0;
+  reply = { status: 200, body: { enabled: true, keep_days: 90 } };
+  assert.equal(
+    lib.noticeWords(await lib.readNotice("10")),
+    "Ce serveur compte son activité : des nombres, jamais de noms. Ils sont gardés 90 jours.",
+  );
+  assert.equal(calls[0].path, "/api/v1/guilds/10/insights/notice");
+  reply = { status: 200, body: { enabled: false } };
+  assert.equal(lib.noticeWords(await lib.readNotice("10")), null);
+  reply = { status: 500, body: { code: 50000, message: "no" } };
+  assert.match(lib.noticeWords(await lib.readNotice("10")) ?? "", /^Impossible de savoir/, "a failure is never read as a no");
+  const settings = source("components/GuildSettings.svelte");
+  assert.match(settings, /\{#if openedFor !== null\}\s*\{#await import\("\.\/guild\/InsightsNotice\.svelte"\)/);
 });
 
 test("a chart says its figures to a keyboard and to a screen reader", async () => {

@@ -16,6 +16,7 @@ Référence : « Server Insights » de Discord. Fiche écrite avant le code, le 
 | Réservé aux serveurs « Communauté » d'au moins 500 membres (non vérifié) | Aucun minimum : un serveur de dix personnes y a droit | adapté à rcord : auto-hébergement ; le seuil « moins de 5 » protège les petits serveurs |
 | Permission propre « Voir les statistiques du serveur » (non vérifié) | « Gérer le serveur » ou « Voir le journal d'audit » | adapté à rcord : pas de permission de plus à expliquer |
 | Compte toujours, sans choix du serveur | Ne compte rien avant qu'un gestionnaire le demande ; arrêter efface tout | adapté à rcord : vie privée |
+| Information des membres : rien trouvé dans les sources lues | « Vue d'ensemble » des paramètres du serveur dit à tout membre que le serveur compte, et combien de jours | adapté à rcord : vie privée |
 | Nombre de membres et arrivées par jour | Membres, arrivées, départs, croissance nette, par jour | identique, départs en plus |
 | Communicants : membres qui ont écrit ou parlé | Auteurs actifs et utilisateurs vocaux, séparés, par jour | adapté à rcord : deux nombres, jamais une liste |
 | Visiteurs : membres qui ont ouvert un salon | Absent | non fait, exprès : il faudrait suivre ce que chacun ouvre |

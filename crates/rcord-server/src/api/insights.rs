@@ -15,8 +15,8 @@ use rcord_db::repos::{channels, guilds, roles};
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::insights::{
     day_label, day_of, shown_count, shown_hour, shown_share, GuildInsights, GuildInsightsEvent,
-    InsightsChannel, InsightsDay, InsightsInvite, InsightsOthers, InsightsQuery, InsightsRetention,
-    InsightsSettings, ReaderClock, UpdateInsightsRequest, GUILD_INSIGHTS_UPDATE,
+    InsightsChannel, InsightsDay, InsightsInvite, InsightsNotice, InsightsOthers, InsightsQuery,
+    InsightsRetention, InsightsSettings, ReaderClock, UpdateInsightsRequest, GUILD_INSIGHTS_UPDATE,
     INSIGHTS_HOUR_STEP, INSIGHTS_KEEP_DAYS, INSIGHTS_SMALLEST, WEEK_HOURS,
 };
 use rcord_proto::moderation::AuditActionType;
@@ -53,6 +53,7 @@ const HEADINGS: [&str; 12] = [
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/guilds/{guild_id}/insights", get(show).put(update))
+        .route("/guilds/{guild_id}/insights/notice", get(notice))
         .route("/guilds/{guild_id}/insights/export.csv", get(export))
 }
 
@@ -209,13 +210,49 @@ pub async fn show(
     Ok(Json(view(&state, guild_id, user.id, &query).await?))
 }
 
+pub async fn notice(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(guild_id): Path<u64>,
+) -> AppResult<Json<InsightsNotice>> {
+    state.throttle(&format!("insights-notice:{}", user.id), READ_LIMIT, MINUTE)?;
+    let guild_id = GuildId::from_u64(guild_id);
+    require_member(&state, guild_id, user.id).await?;
+    Ok(Json(
+        insights::settings(&state.db.pool, guild_id).await?.into(),
+    ))
+}
+
+fn unseen(letter: char) -> bool {
+    letter.is_whitespace()
+        || letter.is_control()
+        || matches!(
+            letter,
+            '"' | '\u{ad}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{2069}'
+                | '\u{feff}'
+        )
+}
+
+fn starts_a_formula(part: &str) -> bool {
+    part.trim_start_matches(unseen)
+        .starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠'])
+}
+
 fn cell(text: &str) -> String {
-    let formula = text.starts_with(['=', '+', '-', '@', '\t', '\r', '\n', '＝', '＋', '－', '＠']);
-    format!(
-        "\"{}{}\"",
-        if formula { "'" } else { "" },
-        text.replace('"', "\"\"")
-    )
+    let mut safe = String::with_capacity(text.len() + 2);
+    if text.starts_with(['\t', '\r', '\n']) {
+        safe.push('\'');
+    }
+    for part in text.split_inclusive([',', ';', '\t', '\r', '\n']) {
+        if starts_a_formula(part) {
+            safe.push('\'');
+        }
+        safe.push_str(part);
+    }
+    format!("\"{}\"", safe.replace('"', "\"\""))
 }
 
 fn few(count: Option<i64>) -> String {
@@ -373,7 +410,7 @@ pub async fn update(
         .await?
         .ok_or_else(super::guide::settings_changed)?;
     let (before, after) = (saved.before, saved.after);
-    state.insights.follow(guild_id, after.enabled);
+    state.insights.follow(&after);
     if (before.enabled, before.keep_days) != (after.enabled, after.keep_days) {
         Audit::new(guild_id, user.id, AuditActionType::InsightsUpdate)
             .changes(serde_json::json!({
@@ -492,6 +529,22 @@ mod tests {
         for start in ["=", "+", "-", "@", "\t", "\r"] {
             assert_eq!(cell(&format!("{start}1+1")), format!("\"'{start}1+1\""));
         }
+        for hidden in [
+            " ", "\u{a0}", "\u{200b}", "\u{202e}", "\u{feff}", "\u{0}", "\"",
+        ] {
+            assert!(
+                cell(&format!("{hidden}=1+1")).starts_with("\"'"),
+                "{hidden:?}"
+            );
+        }
+        for separator in [",", ";", "\t", "\n"] {
+            assert_eq!(
+                cell(&format!("a{separator} @b")),
+                format!("\"a{separator}' @b\""),
+                "a sheet split on another sign starts no formula either"
+            );
+        }
+        assert_eq!(cell("salon-1 + 2 = 3"), "\"salon-1 + 2 = 3\"");
         assert_eq!(cell("a;\"b\"\nc"), "\"a;\"\"b\"\"\nc\"");
         assert_eq!(few(None), "\"moins de 5\"");
         assert_eq!(few(Some(12)), "12");

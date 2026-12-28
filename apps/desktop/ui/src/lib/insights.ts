@@ -14,6 +14,8 @@ export type InsightsSettings = {
   updated_at: number;
 };
 
+export type InsightsNotice = { enabled: boolean; keep_days?: number | null };
+
 export type InsightsDay = {
   day: string;
   members: number;
@@ -119,6 +121,19 @@ export async function readInsights(guildId: Id, range: InsightsRange): Promise<R
   return read.ok ? read : { ...read, closed };
 }
 
+export function readNotice(guildId: Id): Promise<Outcome<InsightsNotice>> {
+  return asked(() => request<InsightsNotice>("GET", `/guilds/${idSegment(guildId)}/insights/notice`));
+}
+
+export function noticeWords(read: Outcome<InsightsNotice>): string | null {
+  if (!read.ok) {
+    return "Impossible de savoir pour l'instant si ce serveur compte son activité : rouvrez cette page dans un moment.";
+  }
+  return read.value.enabled
+    ? `Ce serveur compte son activité : des nombres, jamais de noms. Ils sont gardés ${figure(read.value.keep_days ?? 0)} jours.`
+    : null;
+}
+
 export function saveInsights(known: InsightsSettings, enabled: boolean, keepDays: number): Promise<Outcome<InsightsSettings>> {
   return asked(
     () =>
@@ -194,6 +209,17 @@ export function voiceTime(minutes: number): string {
 
 export function fewer(value: number | null, smallest: number): string {
   return value === null ? `moins de ${smallest}` : figure(value);
+}
+
+export function people(value: number | null, smallest: number, one: string, many: string): string {
+  return value === null ? `${fewer(value, smallest)} ${many}` : plural(value, one, many);
+}
+
+export function missingDays(insights: Pick<GuildInsights, "from" | "to" | "days">): number {
+  const first = insights.days[0]?.day;
+  return first === undefined
+    ? 0
+    : slotsOf(insights).filter((slot) => slot.counted === null && slot.day > first && slot.day < insights.to).length;
 }
 
 export function niceTop(value: number): number {

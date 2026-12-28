@@ -323,6 +323,10 @@ pub async fn submit(
         tx.rollback().await?;
         return Ok(Submission::DoorClosed);
     }
+    let door = match application.code {
+        Some(code) => super::insights::stored_door(&mut tx, application.guild_id, code).await?,
+        None => None,
+    };
     sqlx::query(
         "INSERT INTO guild_applications (id, guild_id, user_id, source, answers_json, created_at, expires_at, invite_code)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
@@ -339,7 +343,7 @@ pub async fn submit(
             .now
             .saturating_add(APPLICATION_WAIT_DAYS * DAY_SECS),
     )
-    .bind(application.code)
+    .bind(door.map(|(code, _)| code))
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
