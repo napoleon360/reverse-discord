@@ -31,8 +31,9 @@
   </button>
 {:else}
   <p class="note" data-testid="public-note">
-    <Icon name="globe" size={14} />
-    <span>Public sur le web : tout le monde peut lire ce que vous écrivez ici.</span>
+    <span class="said">
+      <Icon name="globe" size={14} /><span>Public sur le web : tout le monde peut lire ce que vous écrivez ici.</span>
+    </span>
     <button type="button" class="link" aria-haspopup="dialog" data-testid="public-note-more" onclick={() => (open = true)}>
       Choisir mon nom
     </button>
@@ -98,6 +99,12 @@
     flex-wrap: wrap;
     margin: 0;
     padding: 4px 16px;
+  }
+  .said {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
   }
   .link {
     padding: 4px;

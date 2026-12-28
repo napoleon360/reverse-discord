@@ -1117,9 +1117,13 @@ async fn a_dismissed_request_leaves_the_folder_and_an_answer_or_a_friendship_ope
     server.room(&carol, &[&alice, &bob]).await;
     let from_bob = server.direct(&bob, &alice).await;
     let from_carol = server.direct(&carol, &alice).await;
+    let (mut socket, _) = server.connect(&alice).await;
     server.tell(&bob, from_bob, "Bonjour").await;
     server.tell(&carol, from_carol, "Bonsoir").await;
-    let (mut socket, _) = server.connect(&alice).await;
+    for _ in [from_bob, from_carol] {
+        let update = dispatched(&mut socket, "MESSAGE_REQUEST_UPDATE").await;
+        assert_eq!(update["status"], "pending");
+    }
     let path = format!("/users/@me/message-requests/{from_bob}");
     server.delete(&path, &alice).await;
     let update = dispatched(&mut socket, "MESSAGE_REQUEST_UPDATE").await;

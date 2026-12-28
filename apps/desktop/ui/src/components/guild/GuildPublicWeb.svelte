@@ -168,7 +168,7 @@
                   Fermer
                 </button>
               {:else if entry.obstacle === undefined && asking !== entry.channel_id}
-                <button type="button" class="button-secondary ui-compact" aria-label={`Ouvrir ${name} sur le web`} data-testid="public-web-open" onclick={() => ask(entry.channel_id, entry.channel_id)}>
+                <button type="button" class="button-secondary ui-compact" aria-label={`Ouvrir sur le web : ${name}`} data-testid="public-web-open" onclick={() => ask(entry.channel_id, entry.channel_id)}>
                   Ouvrir sur le web
                 </button>
               {/if}
