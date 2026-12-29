@@ -2479,7 +2479,9 @@ async fn an_engine_that_moves_outside_receives_nothing_from_any_use_before_the_a
     assert_eq!(screen["ai_pause"], "awaiting_admin");
     let before = place.ai.texts().len();
     talk(&place, "SECRET DU SERVEUR").await;
-    assert_eq!(summed_up(&place).await, 0);
+    for _ in 0..5 {
+        assert_eq!(summed_up(&place).await, 0);
+    }
     let closed = place.get(asks, &nex).await;
     assert_eq!(
         closed,
@@ -2601,6 +2603,28 @@ async fn an_engine_that_does_not_say_where_it_runs_receives_nothing() {
     place.settled().await;
     assert!(place.ai.texts().is_empty());
     place.engine(|ai| ai.summary_burst_messages = 10).await;
-    assert_eq!(summed_up(&place).await, 1, "the wait erased nothing");
+    assert_eq!(summed_up(&place).await, 1, "a short wait erased nothing");
+    let sent = place.ai.texts().len();
+    let closed = TcpListener::bind("127.0.0.1:0").await.expect("free port");
+    let gone = format!("http://{}", closed.local_addr().expect("address"));
+    drop(closed);
+    place
+        .engine(|ai| {
+            ai.summary_burst_messages = 10;
+            ai.endpoint = Some(gone);
+        })
+        .await;
+    talk(&place, "Panne longue").await;
+    for _ in 0..3 {
+        assert_eq!(summed_up(&place).await, 0);
+    }
+    place.settled().await;
+    place.engine(|ai| ai.summary_burst_messages = 10).await;
+    assert_eq!(
+        summed_up(&place).await,
+        0,
+        "a silent engine counts as a failure and the third one gives the burst up"
+    );
+    assert_eq!(place.ai.texts().len(), sent);
     place.done();
 }

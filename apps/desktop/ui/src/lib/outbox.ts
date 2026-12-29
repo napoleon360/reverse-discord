@@ -21,12 +21,14 @@ export type OutboxItem = {
   status: OutboxStatus;
   error: string | null;
   createdAt: number;
+  triedAt?: number;
 };
 
 const STORAGE_PREFIX = "rcord.outbox";
 const DECIMAL_ID = /^\d{1,20}$/;
 const KEY_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
 const MAX_ITEMS = 200;
+const SETTLE_MS = 4_000;
 
 let counter = 0;
 
@@ -104,6 +106,7 @@ function readItem(value: unknown): OutboxItem | null {
     status: failed ? "failed" : "waiting",
     error: failed && typeof payload.error === "string" ? payload.error : null,
     createdAt: typeof payload.createdAt === "number" ? payload.createdAt : Date.now(),
+    ...(typeof payload.triedAt === "number" ? { triedAt: payload.triedAt } : {}),
   };
 }
 
@@ -128,6 +131,11 @@ export function loadOutbox(storageKey: string): OutboxItem[] {
 
 export function saveOutbox(storageKey: string, items: OutboxItem[]): void {
   remember(storageKey, items.length === 0 ? null : JSON.stringify(items.slice(0, MAX_ITEMS)));
+}
+
+export function settlesIn(item: OutboxItem, now: number): number {
+  const left = (item.triedAt ?? item.createdAt) + SETTLE_MS - now;
+  return item.uncertain ? Math.min(Math.max(left, 0), SETTLE_MS) : 0;
 }
 
 export function outboxFull(items: OutboxItem[]): boolean {

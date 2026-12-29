@@ -219,6 +219,20 @@ test("an alert shows the reason of the AI as plain text, and only to whoever see
   assert.doesNotMatch(fixed, /automod-alert-review/);
 });
 
+test("a message cut while the AI reads it is looked for before it is sent again", async () => {
+  const outbox = await sharedModule<typeof import("../src/lib/outbox.ts")>("lib/outbox");
+  const item = { key: "a", uncertain: true, createdAt: 10_000 } as never;
+  assert.equal(outbox.settlesIn(item, 10_000), 4_000);
+  assert.equal(outbox.settlesIn(item, 13_500), 500);
+  assert.equal(outbox.settlesIn(item, 60_000), 0);
+  assert.equal(outbox.settlesIn(item, 1_000), 4_000, "a clock that went back never holds it longer");
+  assert.equal(outbox.settlesIn({ ...(item as object), triedAt: 12_000 } as never, 13_000), 3_000);
+  assert.equal(outbox.settlesIn({ ...(item as object), uncertain: false } as never, 10_000), 0);
+  const store = source("lib/store.ts");
+  assert.match(store, /if \(item\.uncertain\) \{\s*await new Promise\(\(done\) => setTimeout\(done, settlesIn\(item, Date\.now\(\)\)\)\);\s*const found = \(await api\.listMessages/);
+  assert.match(store, /status: "sending", error: null, triedAt: Date\.now\(\)/);
+});
+
 test("a message held back says why and keeps the text", () => {
   const notice = failureNotice({ status: 403, code: 40191, message: "", retryAfter: null, place: "channel", blockedByMe: false, peerName: null, maxFileLabel: null, now: 0 });
   assert.equal(notice.title, "Message non publié");

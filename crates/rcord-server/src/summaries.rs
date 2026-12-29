@@ -103,11 +103,7 @@ impl Strikes {
 }
 
 fn counts_as_failure(error: AiError) -> bool {
-    error.is_transient()
-        && !matches!(
-            error,
-            AiError::Busy | AiError::Unconfirmed | AiError::Unverified
-        )
+    error.is_transient() && !matches!(error, AiError::Busy | AiError::Unconfirmed)
 }
 
 pub fn now_ms() -> i64 {
@@ -343,7 +339,7 @@ async fn generate(
     let settings = instance::ai_settings(&state.db.pool).await?;
     let cleared = match state.engine_watch.clear(&settings, Look::WORK).await {
         Ok(cleared) => cleared,
-        Err(AiError::Disabled) => return Ok(Err(AiError::Unverified)),
+        Err(AiError::Disabled) => return Ok(Err(AiError::Unconfirmed)),
         Err(closed) => return Ok(Err(closed)),
     };
     Ok(written(state, &cleared, messages).await)
@@ -636,11 +632,14 @@ mod tests {
         assert!(!strikes.settle(burst, Some(&AiError::Status)));
         assert!(!strikes.settle(stale, Some(&AiError::Status)));
         assert!(strikes.settle(stale, Some(&AiError::Unreachable)));
-        for closed in [AiError::Busy, AiError::Unconfirmed, AiError::Unverified] {
+        for closed in [AiError::Busy, AiError::Unconfirmed] {
             for turn in 0..10 {
                 assert!(!strikes.settle(stale, Some(&closed)), "{closed} {turn}");
             }
         }
+        assert!(!strikes.settle(stale, Some(&AiError::Unverified)));
+        assert!(!strikes.settle(stale, Some(&AiError::Unverified)));
+        assert!(strikes.settle(stale, Some(&AiError::Unverified)));
     }
 
     #[test]

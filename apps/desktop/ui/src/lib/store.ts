@@ -142,6 +142,7 @@ import {
   outboxFull,
   outboxStorageKey,
   saveOutbox,
+  settlesIn,
 } from "./outbox";
 import type { OutboxItem, OutboxTarget } from "./outbox";
 import {
@@ -6648,6 +6649,7 @@ async function deliverOutboxItem(item: OutboxItem, claimed: Set<Id>): Promise<"d
     if (item.target.kind === "channel") {
       const channelId = item.target.id;
       if (item.uncertain) {
+        await new Promise((done) => setTimeout(done, settlesIn(item, Date.now())));
         const found = (await api.listMessages(channelId, cursor, HISTORY_PAGE)).find(matches);
         if (found !== undefined) {
           claimed.add(found.id);
@@ -6703,7 +6705,7 @@ async function drainOutbox(): Promise<void> {
       return;
     }
     const key = item.key;
-    patchOutboxItem(key, { status: "sending", error: null });
+    patchOutboxItem(key, { status: "sending", error: null, triedAt: Date.now() });
     const outcome = await deliverOutboxItem(item, claimed);
     if (get(app).user === null) {
       return;
