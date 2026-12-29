@@ -1,6 +1,9 @@
 use crate::common::{connect_async, GatewaySocket};
+use rcord_db::repos::feeds::{self, NewFeed};
 use rcord_db::Db;
+use rcord_proto::feed::{ChannelFeed, FeedKind};
 use rcord_proto::ids::{InteractionId, Snowflake, SnowflakeGenerator};
+use rcord_proto::template::parse_template;
 use rcord_proto::Permissions;
 use rcord_server::api::interactions::{Opening, Pending};
 use rcord_server::config::Config;
@@ -257,6 +260,61 @@ impl TestServer {
             (MEMBER, view, Permissions::empty()),
         )
         .await;
+    }
+
+    async fn manager(&self, owner: &Account, guild: Snowflake, member: &Account) {
+        let role = self
+            .post(
+                &format!("/guilds/{guild}/roles"),
+                owner,
+                json!({ "name": "Équipe", "permissions": Permissions::MANAGE_GUILD }),
+            )
+            .await;
+        let role = id_of(&role["id"]);
+        let (status, answer) = self
+            .call(
+                Method::PUT,
+                &format!("/guilds/{guild}/members/{}/roles/{role}", member.id),
+                owner,
+                None,
+            )
+            .await;
+        assert!(status.is_success(), "{status} {answer}");
+    }
+
+    async fn feed(&self, guild: Snowflake, channel: Snowflake, address: &str) -> Snowflake {
+        let feed = ChannelFeed {
+            id: self.state.next_id().await,
+            guild_id: guild,
+            channel_id: channel,
+            kind: FeedKind::Rss,
+            source_url: address.into(),
+            normalized_url: address.into(),
+            title: "Journal".into(),
+            last_checked_at: None,
+            last_error: None,
+            error_count: 0,
+            disabled: false,
+            created_by: None,
+            created_at: 0,
+        };
+        feeds::insert(
+            &self.state.db.pool,
+            &NewFeed {
+                feed: &feed,
+                last_item_id: None,
+                etag: None,
+                last_modified: None,
+            },
+        )
+        .await
+        .expect("feed");
+        feed.id
+    }
+
+    async fn refused(&self, method: Method, path: &str, account: &Account, body: Value) {
+        let (status, answer) = self.call(method, path, account, Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {answer}");
     }
 
     async fn connect(&self, account: &Account) -> (GatewaySocket, Value) {
@@ -795,5 +853,387 @@ async fn an_invitation_page_asks_the_search_engines_to_stay_out() {
         .await
         .expect("invitation page");
     assert_eq!(page.headers()["x-robots-tag"], "noindex");
+    server.cleanup().await;
+}
+
+fn by_name<'a>(listed: &'a Value, name: &str) -> &'a Value {
+    listed
+        .as_array()
+        .and_then(|entries| entries.iter().find(|entry| entry["name"] == name))
+        .unwrap_or_else(|| panic!("{name} in {listed}"))
+}
+
+#[tokio::test]
+async fn a_feed_goes_only_to_a_room_that_its_manager_sees() {
+    let server = spawn_server("feed-room").await;
+    let owner = server.register("lot5_feed_owner").await;
+    let helper = server.register("lot5_feed_helper").await;
+    let guild = server.guild(&owner, &[&helper]).await;
+    server.manager(&owner, guild, &helper).await;
+    let hall = server
+        .channel(&owner, guild, json!({ "name": "accueil", "kind": "text" }))
+        .await;
+    let secret = server
+        .channel(&owner, guild, json!({ "name": "conseil", "kind": "text" }))
+        .await;
+    server.hide(&owner, guild, secret, &owner).await;
+    let feeds = format!("/guilds/{guild}/feeds");
+    let open = server
+        .feed(guild, hall, "https://feeds.example.test/a.xml")
+        .await;
+    let kept = server
+        .feed(guild, secret, "https://feeds.example.test/b.xml")
+        .await;
+
+    let posted = json!({ "channel_id": secret, "url": "https://feeds.example.test/c.xml" });
+    server.refused(Method::POST, &feeds, &helper, posted).await;
+    server
+        .refused(
+            Method::PATCH,
+            &format!("{feeds}/{open}"),
+            &helper,
+            json!({ "channel_id": secret }),
+        )
+        .await;
+
+    let seen = server.get(&feeds, &helper).await;
+    assert!(!seen.to_string().contains(&secret.to_string()), "{seen}");
+    let shown: Vec<&Value> = seen
+        .as_array()
+        .expect("feeds")
+        .iter()
+        .map(|feed| &feed["channel_id"])
+        .collect();
+    assert_eq!(shown, [&json!(hall), &json!("0")]);
+
+    let revived = server
+        .patch(
+            &format!("{feeds}/{kept}"),
+            &helper,
+            json!({ "channel_id": "0", "enabled": true }),
+        )
+        .await;
+    assert_eq!(revived["channel_id"], "0");
+    let known = server.get(&feeds, &owner).await;
+    assert_eq!(known[0]["channel_id"], json!(hall));
+    assert_eq!(known[1]["channel_id"], json!(secret));
+
+    server
+        .patch(
+            &format!("{feeds}/{kept}"),
+            &helper,
+            json!({ "channel_id": hall }),
+        )
+        .await;
+    server
+        .patch(
+            &format!("{feeds}/{kept}"),
+            &owner,
+            json!({ "channel_id": secret }),
+        )
+        .await;
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn an_automation_keeps_the_room_that_its_editor_does_not_see() {
+    let server = spawn_server("automation-room").await;
+    let owner = server.register("lot5_auto_owner").await;
+    let helper = server.register("lot5_auto_helper").await;
+    let guild = server.guild(&owner, &[&helper]).await;
+    server.manager(&owner, guild, &helper).await;
+    let secret = server
+        .channel(&owner, guild, json!({ "name": "conseil", "kind": "text" }))
+        .await;
+    server.hide(&owner, guild, secret, &owner).await;
+    let message = server
+        .post(
+            &format!("/channels/{secret}/messages"),
+            &owner,
+            json!({ "content": "réagissez ici" }),
+        )
+        .await;
+    let message = id_of(&message["id"]);
+    let path = format!("/guilds/{guild}/automations");
+    let reply = json!([{ "type": "reply_ephemeral", "content": "noté" }]);
+    for body in [
+        json!({
+            "name": "guet",
+            "trigger": { "type": "keyword_match", "channel_id": secret, "keywords": ["vote"] },
+            "actions": [{ "type": "send_message", "content": "noté" }],
+            "cooldown_secs": 10,
+        }),
+        json!({
+            "name": "relais",
+            "trigger": { "type": "slash_command", "name": "relais", "description": "Transmet" },
+            "actions": [{ "type": "send_message", "channel_id": secret, "content": "du nouveau" }],
+            "cooldown_secs": 10,
+        }),
+        json!({
+            "name": "réaction",
+            "trigger": {
+                "type": "reaction_add",
+                "channel_id": secret,
+                "message_id": message,
+                "emoji": "✅",
+            },
+            "actions": [{ "type": "send_message", "content": "merci" }],
+            "cooldown_secs": 10,
+        }),
+        json!({
+            "name": "libre",
+            "trigger": { "type": "slash_command", "name": "libre", "description": "Répond" },
+            "actions": reply,
+            "cooldown_secs": 10,
+        }),
+    ] {
+        server.post(&path, &owner, body).await;
+    }
+    let before = server.get(&path, &owner).await;
+    let seen = server.get(&path, &helper).await;
+    for hidden in [secret, message] {
+        assert!(!seen.to_string().contains(&hidden.to_string()), "{seen}");
+        assert!(before.to_string().contains(&hidden.to_string()), "{before}");
+    }
+
+    for name in ["guet", "relais", "réaction"] {
+        let told = by_name(&seen, name);
+        let one = format!("{path}/{}", id_of(&told["id"]));
+        assert_eq!(&server.get(&one, &helper).await, told);
+        let saved = server
+            .patch(
+                &one,
+                &helper,
+                json!({
+                    "name": format!("{name} bis"),
+                    "enabled": false,
+                    "trigger": told["trigger"],
+                    "actions": told["actions"],
+                    "cooldown_secs": 20,
+                }),
+            )
+            .await;
+        assert!(!saved.to_string().contains(&secret.to_string()), "{saved}");
+        let kept = server.get(&one, &owner).await;
+        let was = by_name(&before, name);
+        assert_eq!(kept["name"], format!("{name} bis"));
+        assert_eq!(kept["cooldown_secs"], 20);
+        for part in ["trigger", "actions", "created_by"] {
+            assert_eq!(kept[part], was[part], "{part} of {name}");
+        }
+        let told = json!([{ "type": "send_message", "content": "{username} est passé" }]);
+        server
+            .refused(Method::PATCH, &one, &helper, json!({ "actions": told }))
+            .await;
+        server
+            .refused(
+                Method::PATCH,
+                &one,
+                &helper,
+                json!({ "trigger": { "type": "slash_command", "name": "autre", "description": "Autre" } }),
+            )
+            .await;
+    }
+    let free = by_name(&seen, "libre");
+    let one = format!("{path}/{}", id_of(&free["id"]));
+    server
+        .refused(
+            Method::PATCH,
+            &one,
+            &helper,
+            json!({ "actions": [{ "type": "send_message", "channel_id": "0", "content": "ici" }] }),
+        )
+        .await;
+    server
+        .patch(&one, &helper, json!({ "actions": reply }))
+        .await;
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn an_automation_hears_only_the_rooms_that_its_author_sees() {
+    let server = spawn_server("automation-ear").await;
+    let owner = server.register("lot5_ear_owner").await;
+    let helper = server.register("lot5_ear_helper").await;
+    let carol = server.register("lot5_ear_carol").await;
+    let guild = server.guild(&owner, &[&helper, &carol]).await;
+    server.manager(&owner, guild, &helper).await;
+    let hall = server
+        .channel(&owner, guild, json!({ "name": "accueil", "kind": "text" }))
+        .await;
+    let secret = server
+        .channel(&owner, guild, json!({ "name": "conseil", "kind": "text" }))
+        .await;
+    server.hide(&owner, guild, secret, &owner).await;
+    server
+        .post(
+            &format!("/guilds/{guild}/automations"),
+            &helper,
+            json!({
+                "name": "partout",
+                "trigger": { "type": "keyword_match", "keywords": ["vote"] },
+                "actions": [{ "type": "send_message", "channel_id": hall, "content": "dit par {username}" }],
+                "cooldown_secs": 600,
+            }),
+        )
+        .await;
+    let say = json!({ "content": "le vote est ouvert" });
+    server
+        .post(&format!("/channels/{secret}/messages"), &owner, say.clone())
+        .await;
+    tokio::time::sleep(QUIET).await;
+    let hall_messages = format!("/channels/{hall}/messages");
+    server.post(&hall_messages, &carol, say).await;
+    let deadline = Instant::now() + FRAME_TIMEOUT;
+    let told = loop {
+        let listed = server.get(&hall_messages, &owner).await.to_string();
+        if listed.contains("dit par") || Instant::now() > deadline {
+            break listed;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert!(told.contains("dit par lot5_ear_carol"), "{told}");
+    assert!(!told.contains("dit par lot5_ear_owner"), "{told}");
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn an_automod_rule_keeps_the_rooms_that_its_editor_does_not_see() {
+    let server = spawn_server("automod-room").await;
+    let owner = server.register("lot5_rule_owner").await;
+    let helper = server.register("lot5_rule_helper").await;
+    let guild = server.guild(&owner, &[&helper]).await;
+    server.manager(&owner, guild, &helper).await;
+    let hall = server
+        .channel(&owner, guild, json!({ "name": "accueil", "kind": "text" }))
+        .await;
+    let log = server
+        .channel(&owner, guild, json!({ "name": "journal", "kind": "text" }))
+        .await;
+    let secret = server
+        .channel(&owner, guild, json!({ "name": "conseil", "kind": "text" }))
+        .await;
+    server.hide(&owner, guild, log, &owner).await;
+    server.hide(&owner, guild, secret, &owner).await;
+    let path = format!("/guilds/{guild}/automod/rules");
+    let created = server
+        .post(
+            &path,
+            &owner,
+            json!({
+                "name": "mots",
+                "trigger_type": "keyword",
+                "trigger_metadata": { "keywords": ["interdit"] },
+                "actions": [{ "type": "block_message" }, { "type": "send_alert", "channel_id": log }],
+                "exempt_channel_ids": [secret, hall],
+            }),
+        )
+        .await;
+    let one = format!("{path}/{}", id_of(&created["id"]));
+
+    let told = server.get(&one, &helper).await;
+    assert_eq!(server.get(&path, &helper).await[0], told);
+    assert_eq!(told["actions"][1]["channel_id"], "0");
+    assert_eq!(told["exempt_channel_ids"], json!([hall, "0"]));
+    let saved = server
+        .patch(
+            &one,
+            &helper,
+            json!({
+                "name": "mots et phrases",
+                "trigger_metadata": { "keywords": ["interdit", "défendu"] },
+                "actions": told["actions"],
+                "exempt_channel_ids": told["exempt_channel_ids"],
+            }),
+        )
+        .await;
+    for hidden in [log, secret] {
+        assert!(!saved.to_string().contains(&hidden.to_string()), "{saved}");
+    }
+    let kept = server.get(&one, &owner).await;
+    assert_eq!(kept["name"], "mots et phrases");
+    assert_eq!(kept["actions"], created["actions"]);
+    assert_eq!(kept["exempt_channel_ids"], json!([secret, hall]));
+
+    server
+        .patch(&one, &helper, json!({ "exempt_channel_ids": [] }))
+        .await;
+    let kept = server.get(&one, &owner).await;
+    assert_eq!(kept["exempt_channel_ids"], json!([secret]));
+
+    for refused in [
+        json!({ "exempt_channel_ids": [secret] }),
+        json!({ "actions": [{ "type": "send_alert", "channel_id": secret }] }),
+    ] {
+        server.refused(Method::PATCH, &one, &helper, refused).await;
+    }
+    let moved = json!([{ "type": "send_alert", "channel_id": hall }]);
+    server
+        .patch(&one, &helper, json!({ "actions": moved }))
+        .await;
+    server
+        .refused(
+            Method::PATCH,
+            &one,
+            &helper,
+            json!({ "actions": [{ "type": "send_alert", "channel_id": "0" }] }),
+        )
+        .await;
+    let stopped = server
+        .patch(&one, &helper, json!({ "enabled": false }))
+        .await;
+    assert_eq!(stopped["exempt_channel_ids"], json!(["0"]));
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn a_template_holds_only_the_rooms_that_its_author_sees() {
+    let server = spawn_server("template-room").await;
+    let owner = server.register("lot5_model_owner").await;
+    let helper = server.register("lot5_model_helper").await;
+    let guild = server.guild(&owner, &[&helper]).await;
+    server.manager(&owner, guild, &helper).await;
+    let secret = server
+        .channel(&owner, guild, json!({ "name": "conseil", "kind": "text" }))
+        .await;
+    server.hide(&owner, guild, secret, &owner).await;
+    server
+        .post(
+            &format!("/guilds/{guild}/automod/rules"),
+            &owner,
+            json!({
+                "name": "veille",
+                "trigger_type": "invite",
+                "actions": [{ "type": "send_alert", "channel_id": secret }],
+            }),
+        )
+        .await;
+    server
+        .post(
+            &format!("/guilds/{guild}/automations"),
+            &owner,
+            json!({
+                "name": "guet",
+                "trigger": { "type": "keyword_match", "channel_id": secret, "keywords": ["vote"] },
+                "actions": [{ "type": "send_message", "content": "noté" }],
+                "cooldown_secs": 10,
+            }),
+        )
+        .await;
+    let path = format!("/guilds/{guild}/template");
+    let whole = server.get(&path, &owner).await;
+    for told in ["conseil", "veille", "guet"] {
+        assert!(whole.to_string().contains(told), "{told} in {whole}");
+    }
+    let partial = server.get(&path, &helper).await;
+    for hidden in ["conseil", "veille", "guet"] {
+        assert!(
+            !partial.to_string().contains(hidden),
+            "{hidden} in {partial}"
+        );
+    }
+    for exported in [whole, partial] {
+        parse_template(exported.to_string().as_bytes()).expect("a template that rcord reads back");
+    }
     server.cleanup().await;
 }

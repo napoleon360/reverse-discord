@@ -4,6 +4,7 @@ import type { Attachment, DmMessage, Id, Message, ReactionUsers, StickerItem, Up
 import { QUICK_DEFAULTS, rankQuick } from "./chatV2";
 import type { ChatPlace } from "./chatOverlay";
 import { planForward } from "./notesForward";
+import { perAccount } from "./perAccount";
 import { app, markedPublic, selectDm, startUpload } from "./store";
 import { receiveReadState } from "./sharedActions";
 import { pushToast } from "./toasts";
@@ -62,10 +63,20 @@ export const quickReactions = writable<string[]>([...QUICK_DEFAULTS]);
 export const myStickers = writable<Sticker[] | null>(null);
 export const gifFavorites = writable<GifFavorite[] | null>(null);
 
-const used: Record<string, number> = {};
+let used: Record<string, number> = {};
 let ranked: string[] = [];
 let quickLoaded: Promise<void> | null = null;
 let favoritesLoading: Promise<GifFavorite[]> | null = null;
+
+perAccount(() => {
+  used = {};
+  ranked = [];
+  quickLoaded = null;
+  favoritesLoading = null;
+  quickReactions.set([...QUICK_DEFAULTS]);
+  myStickers.set(null);
+  gifFavorites.set(null);
+});
 
 function placePath(place: ChatPlace): string {
   return "channelId" in place ? `/channels/${api.idSegment(place.channelId)}` : `/dms/${api.idSegment(place.dmId)}`;

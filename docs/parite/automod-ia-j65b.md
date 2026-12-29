@@ -22,6 +22,7 @@ Référence : l'AutoMod de Discord, et « AutoMod AI », une expérience limité
 | Exclusion temporaire : `MODERATE_MEMBERS` en plus | Même droit, relu à l'exécution avec la hiérarchie des rôles | identique, hiérarchie en plus |
 | Exclusion réservée aux règles de mots et de mentions | Permise aussi pour une règle par IA, jamais seule : l'équipe reçoit une alerte ou le message est bloqué | adapté à rcord |
 | 20 rôles et 50 salons exemptés au plus | 50 et 50, comme les autres règles de rcord | adapté à rcord : limites déjà en place |
+| Salons exemptés et salon d'alerte | Un gestionnaire qui ne voit pas un de ces salons lit « Salon hors de votre vue » ; enregistrer la règle ne l'efface pas | adapté à rcord : rien n'est dit d'un salon caché |
 | Propriétaire, administrateurs et « Gérer le serveur » toujours exemptés | Pareil | identique |
 | Robots et webhooks exemptés (non vérifié) | Jamais envoyés à l'IA | identique |
 | Salons texte, fils, texte des salons vocaux, forums | Pareil | identique |

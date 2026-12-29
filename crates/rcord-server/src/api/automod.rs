@@ -3,6 +3,7 @@ use super::automod_ai::{agreed, held_back, read_before, require_open, tell_team,
 use super::guide::settings_changed;
 use super::guilds::require_permission;
 use super::moderation::apply_timeout;
+use super::unseen::Unseen;
 use crate::auth::AuthUser;
 use crate::automod_ai::{Verdict, Written};
 use crate::automod_watch::SpamHistory;
@@ -25,7 +26,7 @@ use rcord_proto::automod::{
 };
 use rcord_proto::gateway::{MessageCreate, MESSAGE_CREATE};
 use rcord_proto::guide::next_version;
-use rcord_proto::ids::{ChannelId, GuildId, RoleId, UserId};
+use rcord_proto::ids::{ChannelId, GuildId, RoleId, UserId, UNSEEN_CHANNEL};
 use rcord_proto::moderation::{AuditActionType, TIMEOUT_DURATIONS};
 use rcord_proto::rest::{Channel, ChannelType, Message};
 use rcord_proto::{Permissions, ProtoError};
@@ -46,6 +47,32 @@ pub fn routes() -> Router<AppState> {
 
 fn now() -> i64 {
     i64::try_from(AppState::now_secs()).unwrap_or(i64::MAX)
+}
+
+fn named_exemptions(
+    unseen: &Unseen,
+    named: &[ChannelId],
+    current: &[ChannelId],
+) -> AppResult<Vec<ChannelId>> {
+    if named.iter().any(|channel_id| unseen.hides(*channel_id)) {
+        return Err(unknown_exemption());
+    }
+    let held = current
+        .iter()
+        .filter(|channel_id| unseen.hides(**channel_id));
+    let kept: Vec<ChannelId> = named
+        .iter()
+        .filter(|channel_id| **channel_id != UNSEEN_CHANNEL)
+        .chain(held)
+        .copied()
+        .collect();
+    let unchanged =
+        kept.len() == current.len() && current.iter().all(|channel_id| kept.contains(channel_id));
+    Ok(if unchanged { current.to_vec() } else { kept })
+}
+
+fn unknown_exemption() -> AppError {
+    AppError::BadRequest("exempt_channel_ids must name channels of this guild".into())
 }
 
 async fn validated_exemptions(
@@ -83,9 +110,7 @@ async fn validated_exemptions(
     let mut channels_kept: Vec<ChannelId> = Vec::new();
     for channel in channel_ids {
         if !known_channels.contains(channel) {
-            return Err(AppError::BadRequest(
-                "exempt_channel_ids must name channels of this guild".into(),
-            ));
+            return Err(unknown_exemption());
         }
         if !channels_kept.contains(channel) {
             channels_kept.push(*channel);
@@ -99,14 +124,24 @@ async fn checked_actions(
     guild_id: GuildId,
     trigger: AutomodTrigger,
     actions: &[AutomodAction],
+    unseen: &Unseen,
+    current: Option<&AutomodRule>,
 ) -> AppResult<Vec<AutomodAction>> {
-    let kept =
+    let mut kept =
         validated_actions(trigger, actions, &TIMEOUT_DURATIONS).map_err(AppError::BadRequest)?;
-    for action in &kept {
+    let held = current
+        .and_then(alert_channel)
+        .filter(|channel_id| unseen.hides(*channel_id));
+    for action in &mut kept {
         if let AutomodAction::SendAlert { channel_id } = action {
+            let stays = *channel_id == UNSEEN_CHANNEL;
+            if let Some(held) = held.filter(|_| stays) {
+                *channel_id = held;
+            }
             let channel = channels::get(&state.db.pool, *channel_id)
                 .await?
-                .filter(|channel| channel.guild_id == guild_id);
+                .filter(|channel| channel.guild_id == guild_id)
+                .filter(|channel| stays || !unseen.hides(channel.id));
             if !channel.is_some_and(|channel| channel.kind == ChannelType::Text) {
                 return Err(AppError::BadRequest(
                     "an alert goes to a text channel of this guild".into(),
@@ -192,7 +227,11 @@ pub async fn list(
 ) -> AppResult<Json<Vec<AutomodRule>>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
-    Ok(Json(rules::list(&state.db.pool, guild_id).await?))
+    let listed = rules::list(&state.db.pool, guild_id).await?;
+    let unseen = Unseen::by(&state, guild_id, user.id).await?;
+    Ok(Json(
+        listed.into_iter().map(|rule| unseen.rule(rule)).collect(),
+    ))
 }
 
 pub async fn show(
@@ -202,10 +241,11 @@ pub async fn show(
 ) -> AppResult<Json<AutomodRule>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
-    rules::get(&state.db.pool, guild_id, AutomodRuleId::from_u64(rule_id))
+    let rule = rules::get(&state.db.pool, guild_id, AutomodRuleId::from_u64(rule_id))
         .await?
-        .map(Json)
-        .ok_or(AppError::NotFound)
+        .ok_or(AppError::NotFound)?;
+    let unseen = Unseen::by(&state, guild_id, user.id).await?;
+    Ok(Json(unseen.rule(rule)))
 }
 
 pub async fn create(
@@ -221,13 +261,22 @@ pub async fn create(
     })?;
     let metadata = validated_metadata(body.trigger_type, &body.trigger_metadata)
         .map_err(AppError::BadRequest)?;
-    let actions = checked_actions(&state, guild_id, body.trigger_type, &body.actions).await?;
+    let unseen = Unseen::by(&state, guild_id, user.id).await?;
+    let actions = checked_actions(
+        &state,
+        guild_id,
+        body.trigger_type,
+        &body.actions,
+        &unseen,
+        None,
+    )
+    .await?;
     require_timeout_authority(&state, guild_id, user.id, &actions).await?;
     let (exempt_role_ids, exempt_channel_ids) = validated_exemptions(
         &state,
         guild_id,
         &body.exempt_role_ids,
-        &body.exempt_channel_ids,
+        &named_exemptions(&unseen, &body.exempt_channel_ids, &[])?,
     )
     .await?;
     if body.trigger_type.asks_an_ai() {
@@ -290,11 +339,11 @@ pub async fn update(
     if body.is_empty() {
         return Err(AppError::BadRequest("nothing to change".into()));
     }
+    let unseen = Unseen::by(&state, guild_id, user.id).await?;
     if body.only_stops() {
         throttle(&state, user.id)?;
-        return stop(&state, user.id, guild_id, AutomodRuleId::from_u64(rule_id))
-            .await
-            .map(Json);
+        let stopped = stop(&state, user.id, guild_id, AutomodRuleId::from_u64(rule_id)).await?;
+        return Ok(Json(unseen.rule(stopped)));
     }
     let current = rules::get(&state.db.pool, guild_id, AutomodRuleId::from_u64(rule_id))
         .await?
@@ -325,7 +374,15 @@ pub async fn update(
             validated_metadata(next.trigger_type, metadata).map_err(AppError::BadRequest)?;
     }
     if let Some(actions) = &body.actions {
-        next.actions = checked_actions(&state, guild_id, next.trigger_type, actions).await?;
+        next.actions = checked_actions(
+            &state,
+            guild_id,
+            next.trigger_type,
+            actions,
+            &unseen,
+            Some(&current),
+        )
+        .await?;
     }
     if next.actions != current.actions || next.trigger_metadata != current.trigger_metadata {
         require_timeout_authority(&state, guild_id, user.id, &next.actions).await?;
@@ -333,15 +390,17 @@ pub async fn update(
             next.creator_id = Some(user.id);
         }
     }
+    let exempted = match &body.exempt_channel_ids {
+        Some(named) => named_exemptions(&unseen, named, &current.exempt_channel_ids)?,
+        None => current.exempt_channel_ids.clone(),
+    };
     let (exempt_role_ids, exempt_channel_ids) = validated_exemptions(
         &state,
         guild_id,
         body.exempt_role_ids
             .as_deref()
             .unwrap_or(&current.exempt_role_ids),
-        body.exempt_channel_ids
-            .as_deref()
-            .unwrap_or(&current.exempt_channel_ids),
+        &exempted,
     )
     .await?;
     next.exempt_role_ids = exempt_role_ids;
@@ -355,7 +414,7 @@ pub async fn update(
         return Err(settings_changed());
     }
     changed(&state, user.id, &current, &next).await;
-    Ok(Json(next))
+    Ok(Json(unseen.rule(next)))
 }
 
 async fn stop(

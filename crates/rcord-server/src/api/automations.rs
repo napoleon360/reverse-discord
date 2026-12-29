@@ -2,6 +2,7 @@ use super::audit::Audit;
 use super::emojis::stored_reaction;
 use super::guilds::require_permission;
 use super::roles::may_delegate_role;
+use super::unseen::Unseen;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
@@ -27,6 +28,8 @@ use std::time::Duration;
 
 const CHANGE_LIMIT: u32 = 30;
 const CHANGE_WINDOW: Duration = Duration::from_secs(60);
+const UNSEEN_RULE: &str =
+    "this automation uses a room that you cannot see: its trigger and its actions stay as they are";
 const NAME_RULE: &str = "name must contain between 1 and 100 printable characters";
 
 pub fn routes() -> Router<AppState> {
@@ -198,7 +201,14 @@ pub async fn list(
 ) -> AppResult<Json<Vec<Automation>>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
-    Ok(Json(automations::list(&state.db.pool, guild_id).await?))
+    let listed = automations::list(&state.db.pool, guild_id).await?;
+    let unseen = Unseen::by(&state, guild_id, user.id).await?;
+    Ok(Json(
+        listed
+            .into_iter()
+            .map(|automation| unseen.automation(automation))
+            .collect(),
+    ))
 }
 
 pub async fn show(
@@ -208,14 +218,15 @@ pub async fn show(
 ) -> AppResult<Json<Automation>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
-    automations::get(
+    let automation = automations::get(
         &state.db.pool,
         guild_id,
         AutomationId::from_u64(automation_id),
     )
     .await?
-    .map(Json)
-    .ok_or(AppError::NotFound)
+    .ok_or(AppError::NotFound)?;
+    let unseen = Unseen::by(&state, guild_id, user.id).await?;
+    Ok(Json(unseen.automation(automation)))
 }
 
 pub async fn create(
@@ -291,8 +302,22 @@ pub async fn update(
     if let Some(enabled) = body.enabled {
         next.enabled = enabled;
     }
-    let reshaped = body.trigger.is_some() || body.actions.is_some();
-    if let Some(trigger) = body.trigger {
+    let unseen = Unseen::by(&state, guild_id, user.id).await?;
+    let told = unseen.automation(current.clone());
+    let held = told != current;
+    let as_told = body
+        .trigger
+        .as_ref()
+        .is_none_or(|trigger| *trigger == told.trigger)
+        && body
+            .actions
+            .as_ref()
+            .is_none_or(|actions| *actions == told.actions);
+    if held && !as_told {
+        return Err(AppError::BadRequest(UNSEEN_RULE.into()));
+    }
+    let reshaped = !held && (body.trigger.is_some() || body.actions.is_some());
+    if let Some(trigger) = body.trigger.filter(|_| reshaped) {
         next.trigger = checked_trigger(&state, guild_id, user.id, trigger).await?;
     }
     if reshaped {
@@ -319,7 +344,7 @@ pub async fn update(
         .record(&state)
         .await;
     announce(&state, guild_id);
-    Ok(Json(next))
+    Ok(Json(unseen.automation(next)))
 }
 
 pub async fn remove(

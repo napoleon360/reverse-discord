@@ -703,6 +703,12 @@ async fn administer(
                     report.public_rooms_closed
                 )?;
             }
+            if report.external_ai_to_confirm {
+                writeln!(
+                    out,
+                    "external AI service paused: agree to it again in the admin panel before it reads anything"
+                )?;
+            }
             Ok(())
         }
         AdminCommand::Purge => {

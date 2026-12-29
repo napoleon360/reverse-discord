@@ -3,6 +3,7 @@ import { get, writable } from "svelte/store";
 import type { Id } from "./api";
 import { ApiError, request } from "./api";
 import { showSystemNotification, windowIsActive } from "./notify";
+import { perAccount } from "./perAccount";
 import { app, playFx, selectGuild } from "./store";
 import { joinVoiceChannel } from "./voiceDock";
 import { inviteLine, inviteRefusal, liveInvites, readVoiceInvite } from "./voicePro";
@@ -17,6 +18,11 @@ const NOTICE_MS = 4_000;
 
 let mounted = false;
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+
+perAccount(() => {
+  voiceInvites.set([]);
+  inviteNotice.set(null);
+});
 
 function now(): number {
   return Date.now() / 1000;

@@ -1,4 +1,4 @@
-import { UnreachableError, baseUrl, hooks, idSegment, isId, me, memberPath, normalizeBaseUrl, reactionPath, request, shaped, toApiError, token } from "./api";
+import { UnreachableError, baseUrl, hooks, idSegment, isId, me, memberPath, normalizeBaseUrl, reactionPath, request, sameAccount, shaped, toApiError, token } from "./api";
 import { arriving } from "./linkAge";
 import type { AdminGuild, AdminOverview, AdminUser, AdminUserPatch, Attachment, AuditLogPage, AuditLogQuery, BackupReport, Bookmark, BulkDeleteResult, Channel, ChannelKind, ChannelOverwrite, ChannelPatch, CustomEmoji, DmMessage, DmSearchResults, Guild, GuildArtwork, GuildBan, GuildMemberProfile, GuildPatch, GuildProfilePatch, GuildSound, GuildTemplate, Id, InstanceInvite, InstancePrivacy, InstanceSettings, InstanceSettingsPatch, Invite, InviteInfo, InvitePreview, MemberUpdate, Message, OverwriteTarget, Poll, PollTarget, ProfilePatch, PurgeReport, ReactionSummary, ReactionUsers, Relationship, Report, ReportRequest, ReportStatus, RevokedSessions, Role, RoleSpec, SearchFilters, SearchResults, SearchSort, SessionInfo, SoundboardEvent, SoundboardPlay, StatusUpdate, TotpBackupCodes, TotpEnabled, TotpSetup, TotpStatus, User } from "./api";
 
@@ -171,6 +171,7 @@ export async function uploadSound(
   if (token) {
     headers["authorization"] = `Bearer ${token}`;
   }
+  const check = sameAccount();
   let response: Response;
   let text: string;
   try {
@@ -183,6 +184,7 @@ export async function uploadSound(
   } catch (failure) {
     throw new UnreachableError(failure);
   }
+  check();
   if (!response.ok) {
     throw toApiError(response.status, text);
   }
@@ -485,11 +487,16 @@ export async function exportData(): Promise<Blob> {
   if (token) {
     headers["authorization"] = `Bearer ${token}`;
   }
+  const check = sameAccount();
   const response = await fetch(`${baseUrl}/api/v1/users/@me/export`, { method: "GET", headers });
   if (!response.ok) {
-    throw toApiError(response.status, await response.text());
+    const text = await response.text();
+    check();
+    throw toApiError(response.status, text);
   }
-  return response.blob();
+  const content = await response.blob();
+  check();
+  return content;
 }
 
 export async function postForm<T>(
@@ -506,12 +513,14 @@ export async function postForm<T>(
   if (token) {
     headers["authorization"] = `Bearer ${token}`;
   }
+  const check = sameAccount();
   const response = await fetch(`${baseUrl}/api/v1${path}`, {
     method: "POST",
     headers,
     body: form,
   });
   const text = await response.text();
+  check();
   if (!response.ok) {
     throw toApiError(response.status, text);
   }

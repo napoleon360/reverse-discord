@@ -966,6 +966,13 @@ export class UnreachableError extends TypeError {
   }
 }
 
+export class AccountChanged extends UnreachableError {
+  constructor() {
+    super(new Error("Vous avez changé de compte : cette demande n'a pas abouti"));
+    this.name = "AccountChanged";
+  }
+}
+
 export class PlaintextRefused extends Error {}
 
 const LOCAL_BASE_URL = "http://127.0.0.1:8080";
@@ -995,6 +1002,7 @@ export const ATTACHMENTS_PER_MESSAGE = 10;
 export const UPLOAD_ABORTED = 499;
 export const SEALED_FILE_NAME = "encrypted.bin";
 const LIVE_PLACES = /^\/voice\/join$|^\/dms\/\d+\/(whiteboard|activities)$/;
+const POSTED = /^POST .+\/messages$/;
 const MARKS = /^(reply_to|(?!sticker)\w+_ids?)$/;
 export const BULK_DELETE_MIN = 2;
 export const BULK_DELETE_MAX = 100;
@@ -1006,6 +1014,7 @@ let refreshToken: string | null = null;
 let accountId: string | null = null;
 let refreshing: Promise<RenewalOutcome> | null = null;
 let signedOut = false;
+let seat = 0;
 export type Renewal = { token: string; refresh_token?: string | null; expires_at?: number | null };
 type Hooks = {
   refreshed?: (renewal: Renewal) => void;
@@ -1032,6 +1041,7 @@ export function configure(options: {
   if (options.token !== undefined) {
     token = options.token;
     signedOut &&= token === null;
+    seat += token === null ? 1 : 0;
   }
   if (options.refresh !== undefined) {
     refreshToken = options.refresh;
@@ -1064,8 +1074,18 @@ function renewed(session: Renewal): RenewalOutcome {
 
 export type RenewalOutcome = "renewed" | "refused" | "unavailable";
 
+export function sameAccount(): () => void {
+  const asked = seat;
+  return () => {
+    if (asked !== seat) {
+      throw new AccountChanged();
+    }
+  };
+}
+
 async function rotate(before: string | null): Promise<RenewalOutcome> {
   const asked = era;
+  const place = seat;
   const kept = hooks.stored?.();
   const ours = !kept?.account || accountId === null || kept.account === accountId;
   if (ours && kept?.token && kept.token !== before) {
@@ -1084,7 +1104,7 @@ async function rotate(before: string | null): Promise<RenewalOutcome> {
       return response.status === 401 || response.status === 403 ? "refused" : "unavailable";
     }
     const session = (await response.json()) as Session;
-    return asked === era ? renewed(session) : "unavailable";
+    return asked === era && (place === seat || signedOut) ? renewed(session) : "unavailable";
   } catch {
     return "unavailable";
   }
@@ -1172,12 +1192,19 @@ export async function request<T>(
   authenticated = true,
   retried = false,
 ): Promise<T> {
+  const check = authenticated ? sameAccount() : () => undefined;
   try {
-    return await send<T>(method, path, body, authenticated);
+    const answer = await send<T>(method, path, body, authenticated);
+    if (!POSTED.test(`${method} ${path}`)) {
+      check();
+    }
+    return answer;
   } catch (failure) {
+    check();
     const code = failure instanceof ApiError && authenticated && !retried ? failure.code : null;
     if (code === 40001 && token !== null) {
       const outcome = await refreshSession();
+      check();
       if (outcome === "unavailable") {
         throw new UnreachableError(null);
       }
@@ -1187,6 +1214,7 @@ export async function request<T>(
       return request<T>(method, path, body, authenticated, true);
     }
     if (code === SUDO_CODE && (await hooks.sudo?.())) {
+      check();
       return request<T>(method, path, body, authenticated, true);
     }
     throw failure;
@@ -1245,7 +1273,9 @@ function plainRoute(method: string, path: string, body: unknown): Promise<void> 
 async function send<T>(method: string, path: string, body: unknown, authenticated: boolean): Promise<T> {
   const check = plainRoute(method, path, body);
   if (check !== null) {
+    const same = sameAccount();
     await check;
+    same();
   }
   const headers: Record<string, string> = {};
   if (body !== undefined) {

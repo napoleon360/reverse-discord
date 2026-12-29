@@ -2,8 +2,10 @@ use crate::common;
 
 use futures_util::{SinkExt, StreamExt};
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
+use rcord_db::repos::instance;
 use rcord_db::Db;
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
+use rcord_proto::instance_ai::InstanceAiSettings;
 use rcord_proto::Permissions;
 use rcord_server::auth::vault::TotpVault;
 use rcord_server::config::Config;
@@ -1907,6 +1909,18 @@ async fn purges_and_backups_keep_only_what_the_database_references() {
     .execute(&server.state.db.pool)
     .await
     .expect("a public room");
+    let agreed = InstanceAiSettings {
+        enabled: true,
+        endpoint: Some("http://127.0.0.1:9/v1/chat/completions".into()),
+        model: Some("grand:cloud".into()),
+        external_confirmed: true,
+        external_epoch: 3,
+        external_service: Some("https://ollama.com:443".into()),
+        ..InstanceAiSettings::default()
+    };
+    instance::save_ai_settings(&server.state.db.pool, &agreed)
+        .await
+        .expect("an agreement");
     let (status, backup) = server.post_empty("/admin/backup", &alice).await;
     assert_eq!(status, StatusCode::OK, "backup: {backup}");
     let directory = PathBuf::from(backup["directory"].as_str().expect("backup directory"));
@@ -1927,11 +1941,22 @@ async fn purges_and_backups_keep_only_what_the_database_references() {
         .expect("restore");
     assert_eq!(restored.files, 2);
     assert_eq!(restored.public_rooms_closed, 1);
+    assert!(restored.external_ai_to_confirm);
     assert!(target
         .join("attachments")
         .join(kept_id.to_string())
         .exists());
     let reopened = Db::connect(&url).await.expect("restored database");
+    let kept = instance::ai_settings(&reopened.pool)
+        .await
+        .expect("restored AI settings");
+    assert_eq!(
+        kept,
+        InstanceAiSettings {
+            external_confirmed: false,
+            ..agreed
+        }
+    );
     let (users,) = sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM users")
         .fetch_one(&reopened.pool)
         .await

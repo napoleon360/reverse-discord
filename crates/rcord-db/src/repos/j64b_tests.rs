@@ -1,7 +1,7 @@
 use super::boosts::{self, Placement};
 use super::j61a_tests::{opened, scratch, up_to};
 use super::public_web::{self, Cursor, Opening, Switch};
-use super::{channels, moderation, roles, users};
+use super::{channels, instance, moderation, roles, users};
 use crate::Db;
 use rcord_proto::boosts::{BoostPolicy, BOOST_REST_SECS};
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, RoleId, UserId};
@@ -587,6 +587,31 @@ async fn boosts_are_counted_moved_and_rested() {
         place(OTHER, BOB, 1, later).await.expect("rested"),
         Placement::Placed { before: 0 }
     );
+}
+
+#[tokio::test]
+async fn an_erased_account_leaves_no_boost_nor_boost_at_rest() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    let policy = BoostPolicy::default();
+    for guild in [GUILD, OTHER] {
+        assert_eq!(
+            boosts::place(pool, guild, BOB, 1, &policy, now())
+                .await
+                .expect("one"),
+            Placement::Placed { before: 0 }
+        );
+    }
+    super::guilds::remove_member(pool, GUILD, BOB)
+        .await
+        .expect("gone");
+    instance::delete_account(pool, BOB, "deleted:2", "Utilisateur supprimé", 9)
+        .await
+        .expect("erased");
+    for table in ["guild_boosts", "guild_boost_rests"] {
+        let left = format!("SELECT COUNT(*) FROM {table} WHERE user_id = 2");
+        assert_eq!(number(pool, &left).await, 0, "{table}");
+    }
 }
 
 #[tokio::test]

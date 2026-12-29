@@ -2,6 +2,7 @@ import { get, writable } from "svelte/store";
 import { idSegment, request } from "./api";
 import type { Id } from "./api";
 import { eventCounts, onDispatch } from "./panels";
+import { perAccount } from "./perAccount";
 import { eventReminderAt, upcomingEvents } from "./socialView";
 import type { EventStatus, GuildEvent } from "./socialView";
 import { app, run } from "./store";
@@ -99,6 +100,10 @@ function receive(event: string, payload: Record<string, unknown>): void {
 
 onDispatch(receive);
 setInterval(recount, CLOCK_MS);
+perAccount(() => {
+  guildEvents.set({});
+  recount();
+});
 
 export async function watchGuildEvents(guildId: Id): Promise<void> {
   const listed = await run(() =>

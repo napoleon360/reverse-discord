@@ -32,6 +32,7 @@
   import { formatDate } from "../../lib/format";
   import { onDispatch } from "../../lib/panels";
   import { app } from "../../lib/store";
+  import { UNSEEN_ROOM, unseenChoice } from "../../lib/unseenRoom";
   import Icon from "../Icon.svelte";
   import RcordSelect from "../RcordSelect.svelte";
 
@@ -449,6 +450,7 @@
             options={[
               { value: "", label: draft.action === "hold" ? "Aucune alerte" : "Choisissez un salon" },
               ...textChannels.map((channel) => ({ value: channel.id, label: `# ${channel.name}` })),
+              ...unseenChoice(draft.alertChannel),
             ]}
             onchange={(value: string) => {
               if (draft !== null) {
@@ -505,6 +507,9 @@
       {/if}
       <fieldset class="exempt">
         <legend class="ui-form-label">Salons jamais lus</legend>
+        {#if draft.exemptChannels.includes(UNSEEN_ROOM)}
+          <p class="ui-hint" data-testid="automod-ai-unseen-exempt">Des salons hors de votre vue ne sont jamais lus non plus : cela ne change pas.</p>
+        {/if}
         {#each exemptable as channel (channel.id)}
           <label class="check">
             <input type="checkbox" checked={draft.exemptChannels.includes(channel.id)} onchange={() => draft !== null && (draft.exemptChannels = flip(draft.exemptChannels, channel.id))} />
@@ -626,7 +631,8 @@
   .exempt {
     flex-wrap: wrap;
   }
-  .exempt legend {
+  .exempt legend,
+  .exempt .ui-hint {
     width: 100%;
   }
   .choice {

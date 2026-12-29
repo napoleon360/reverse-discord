@@ -372,11 +372,25 @@ async fn listen(
         return Ok(());
     };
     for rule in matching {
-        if cooled(&state, rule, author) {
+        if author_sees(&state, rule, &channel).await? && cooled(&state, rule, author) {
             fire(&state, &scene, rule, Some(&channel), false).await;
         }
     }
     Ok(())
+}
+
+async fn author_sees(state: &AppState, rule: &Automation, channel: &Channel) -> AppResult<bool> {
+    let Some(creator) = rule.created_by else {
+        return Ok(false);
+    };
+    let granted = rcord_db::repos::roles::channel_permissions(
+        &state.db.pool,
+        channel.guild_id,
+        channel.id,
+        creator,
+    )
+    .await?;
+    Ok(granted.is_some_and(|granted| granted.contains(rcord_proto::Permissions::VIEW_CHANNEL)))
 }
 
 async fn react(

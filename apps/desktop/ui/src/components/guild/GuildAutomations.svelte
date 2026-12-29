@@ -42,6 +42,7 @@
   import { onDispatch } from "../../lib/panels";
   import { ADMINISTRATOR, grants } from "../../lib/permissions";
   import { app, guildPermissions, isEveryoneRole } from "../../lib/store";
+  import { UNSEEN_ROOM, usesUnseenRoom } from "../../lib/unseenRoom";
   import Icon from "../Icon.svelte";
   import RcordSelect from "../RcordSelect.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
@@ -53,6 +54,7 @@
   let automations = $state<Automation[] | null>(null);
   let draft = $state<AutomationDraft | null>(null);
   let editing = $state<Id | null>(null);
+  let held = $state(false);
   let issue = $state<string | null>(null);
   let notice = $state<string | null>(null);
   let busy = $state(false);
@@ -127,6 +129,9 @@
   }
 
   function channelName(channelId: Id): string {
+    if (channelId === UNSEEN_ROOM) {
+      return "salon hors de votre vue";
+    }
     return $app.channels.find((channel) => channel.id === channelId)?.name ?? "salon supprimé";
   }
 
@@ -205,6 +210,7 @@
 
   function start(trigger: TriggerKind): void {
     editing = null;
+    held = false;
     draft = emptyDraft(trigger);
     issue = null;
     notice = null;
@@ -212,6 +218,7 @@
 
   function edit(automation: Automation): void {
     editing = automation.id;
+    held = usesUnseenRoom(automation);
     draft = draftOf(automation);
     issue = null;
     notice = null;
@@ -228,13 +235,14 @@
     }
     busy = true;
     const body = bodyOf(draft);
+    const { name, enabled, cooldown_secs } = body;
     try {
       if (editing === null) {
         if (await create(body)) {
           draft = null;
         }
       } else {
-        const saved = await request<Automation>("PATCH", `${path}/${idSegment(editing)}`, body);
+        const saved = await request<Automation>("PATCH", `${path}/${idSegment(editing)}`, held ? { name, enabled, cooldown_secs } : body);
         automations = (automations ?? []).map((entry) => (entry.id === saved.id ? saved : entry));
         notice = `Automatisation « ${saved.name} » enregistrée.`;
         draft = null;
@@ -376,7 +384,12 @@
           <input class="ui-field" type="text" maxlength="100" bind:value={draft.name} data-testid="automation-name" />
         </label>
         <p class="ui-hint">Déclencheur : {TRIGGER_LABELS[draft.trigger]}</p>
-        {#if draft.trigger === "slash_command"}
+        {#if held}
+          <p class="ui-hint" data-testid="automation-unseen">
+            Cette automatisation utilise un salon hors de votre vue : son déclencheur et ses actions restent tels quels. Vous pouvez changer
+            son nom, son délai et son état, ou la supprimer.
+          </p>
+        {:else if draft.trigger === "slash_command"}
           <label class="ui-form-label">
             Commande (sans le /)
             <input class="ui-field" type="text" maxlength="32" bind:value={draft.commandName} data-testid="automation-command" />
@@ -425,6 +438,7 @@
           Délai entre deux déclenchements (secondes{draft.trigger === "keyword_match" ? ", par règle" : ", par membre"})
           <input class="ui-field" type="number" min="0" max="86400" bind:value={draft.cooldown} data-testid="automation-cooldown" />
         </label>
+        {#if !held}
         <fieldset class="actions">
           <legend class="ui-form-label">Actions, dans l'ordre</legend>
           {#each draft.actions as action, index (index)}
@@ -501,6 +515,7 @@
           {/each}
           · les messages générés par une automatisation ou un robot ne déclenchent jamais de mot-clé.
         </p>
+        {/if}
         <RcordSwitch label="Activée" bind:checked={draft.enabled} />
         {#if issue !== null}
           <p class="ui-alert danger" role="alert" data-testid="automation-editor-error">{issue}</p>

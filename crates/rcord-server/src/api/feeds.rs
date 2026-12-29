@@ -1,4 +1,5 @@
 use super::guilds::require_member;
+use super::unseen::Unseen;
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::feeds::{self as feed_engine, normalized_feed_url};
@@ -7,12 +8,12 @@ use axum::extract::{Path, State};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use rcord_db::repos::feeds::{self, InsertOutcome, NewFeed};
-use rcord_db::repos::{channels, guilds, safety};
+use rcord_db::repos::{channels, guilds, roles, safety};
 use rcord_proto::feed::{
     ChannelFeed, CreateFeedRequest, FeedCheck, UpdateFeedRequest, FEEDS_PER_GUILD_MAX,
     FEED_LIMIT_CODE, FEED_UNREADABLE_CODE, FEED_URL_REFUSED_CODE,
 };
-use rcord_proto::ids::{ChannelId, GuildId, UserId};
+use rcord_proto::ids::{ChannelId, GuildId, UserId, UNSEEN_CHANNEL};
 use rcord_proto::rest::ChannelType;
 use rcord_proto::{Permissions, ProtoError};
 use std::time::Duration;
@@ -51,15 +52,23 @@ async fn require_manager(state: &AppState, guild_id: GuildId, user_id: UserId) -
 async fn target_channel(
     state: &AppState,
     guild_id: GuildId,
+    user_id: UserId,
     channel_id: ChannelId,
 ) -> AppResult<ChannelId> {
-    channels::get(&state.db.pool, channel_id)
+    let named = channels::get(&state.db.pool, channel_id)
         .await?
-        .filter(|channel| channel.guild_id == guild_id && channel.kind == ChannelType::Text)
-        .map(|channel| channel.id)
-        .ok_or_else(|| {
-            AppError::BadRequest("channel_id must name a text channel of this server".into())
-        })
+        .is_some_and(|channel| channel.guild_id == guild_id && channel.kind == ChannelType::Text);
+    let seen = named
+        && roles::channel_permissions(&state.db.pool, guild_id, channel_id, user_id)
+            .await?
+            .is_some_and(|granted| granted.contains(Permissions::VIEW_CHANNEL));
+    if seen {
+        Ok(channel_id)
+    } else {
+        Err(AppError::BadRequest(
+            "channel_id must name a text channel of this server".into(),
+        ))
+    }
 }
 
 async fn owned_feed(state: &AppState, guild_id: GuildId, feed_id: u64) -> AppResult<ChannelFeed> {
@@ -83,7 +92,10 @@ async fn list(
     let rooms: Vec<ChannelId> = listed.iter().map(|feed| feed.channel_id).collect();
     let shut = safety::shut_rooms(&state.db.pool, user.id, &rooms).await?;
     listed.retain(|feed| !shut.contains(&feed.channel_id));
-    Ok(Json(listed))
+    let unseen = Unseen::by(&state, guild_id, user.id).await?;
+    Ok(Json(
+        listed.into_iter().map(|feed| unseen.feed(feed)).collect(),
+    ))
 }
 
 async fn create(
@@ -94,7 +106,7 @@ async fn create(
 ) -> AppResult<Json<ChannelFeed>> {
     let guild_id = GuildId::from_u64(guild_id);
     require_manager(&state, guild_id, user.id).await?;
-    let channel_id = target_channel(&state, guild_id, body.channel_id).await?;
+    let channel_id = target_channel(&state, guild_id, user.id, body.channel_id).await?;
     let (kind, url) = normalized_feed_url(&body.url, body.github)
         .map_err(|issue| AppError::Proto(ProtoError::new(FEED_URL_REFUSED_CODE, issue.reason())))?;
     state.throttle(&format!("feeds:{}", user.id), CHANGE_LIMIT, CHANGE_WINDOW)?;
@@ -165,8 +177,10 @@ async fn update(
     require_manager(&state, guild_id, user.id).await?;
     let feed = owned_feed(&state, guild_id, feed_id).await?;
     let channel_id = match body.channel_id {
-        Some(channel_id) => Some(target_channel(&state, guild_id, channel_id).await?),
-        None => None,
+        Some(channel_id) if channel_id != UNSEEN_CHANNEL => {
+            Some(target_channel(&state, guild_id, user.id, channel_id).await?)
+        }
+        _ => None,
     };
     state.throttle(&format!("feeds:{}", user.id), CHANGE_LIMIT, CHANGE_WINDOW)?;
     if body.enabled == Some(false) {
@@ -179,7 +193,9 @@ async fn update(
         body.enabled == Some(true),
     )
     .await?;
-    Ok(Json(owned_feed(&state, guild_id, feed_id).await?))
+    let updated = owned_feed(&state, guild_id, feed_id).await?;
+    let unseen = Unseen::by(&state, guild_id, user.id).await?;
+    Ok(Json(unseen.feed(updated)))
 }
 
 async fn remove(

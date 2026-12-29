@@ -670,7 +670,7 @@ Les vulnérabilités sont classées de la plus grave à la moins grave. Les chem
 - **Scénario d'exploitation** : règle `{"trigger_type":"keyword","trigger_metadata":{"keywords":["*e*"]},"actions":[{"type":"send_alert","channel_id":"<salon visible de l'attaquant>"}]}` : chaque message d'un auteur sans `MANAGE_GUILD`, dans n'importe quel salon privé, est recopié dans le salon de journal.
 - **Impact réel** : lecture continue de salons privés par un gestionnaire du serveur à qui ils sont cachés (comportement proche de Discord, mais qui franchit ici une frontière que rcord protège ailleurs : les automatisations exigent la visibilité, `crates/rcord-server/src/api/automations.rs:63-82`).
 - **Piste de correction structurelle** : mémoriser le créateur et n'inclure l'extrait que si le créateur et les lecteurs du salon de journal voient le salon source ; sinon une alerte sans extrait.
-- **Statut** : confirmé par lecture du code ; dépend du modèle de confiance accordé à `MANAGE_GUILD` ; limite documentée : non.
+- **Statut** : corrigé ; l'extrait n'est joint que si l'auteur de la règle et tous les lecteurs du salon d'alerte voient le salon d'où vient le message (`excerpt_shown`), et une règle ne peut viser qu'un salon d'alerte que son auteur voit.
 
 ### SEC-038 — Automatisations : le salon de repli n'est pas contrôlé et rien n'est revérifié à l'exécution
 
@@ -680,7 +680,7 @@ Les vulnérabilités sont classées de la plus grave à la moins grave. Les chem
 - **Scénario d'exploitation** : déclencheur `keyword_match` sans salon et action `{"type":"send_message","content":"<lien>"}` sans `channel_id` : le texte est publié dans les salons privés où le mot est tapé (au plus toutes les 5 s par règle) ; un créateur parti ou rétrogradé continue d'agir.
 - **Impact réel** : écriture dans des salons invisibles pour le créateur.
 - **Piste de correction structurelle** : à l'exécution, exiger `VIEW_CHANNEL` et `SEND_MESSAGES` du créateur sur le salon effectif, comme pour les rôles.
-- **Statut** : confirmé par lecture du code ; limite documentée : non.
+- **Statut** : corrigé ; à chaque exécution, l'auteur de l'automatisation doit voir le salon et pouvoir y écrire, et un mot-clé n'est écouté que dans les salons qu'il voit.
 
 ### SEC-039 — Mots-clés AutoMod sans normalisation Unicode
 

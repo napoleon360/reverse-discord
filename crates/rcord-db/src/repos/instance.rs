@@ -8,7 +8,8 @@ use rcord_proto::admin::{
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, Snowflake, UserId};
 use rcord_proto::instance_ai::InstanceAiSettings;
 use rcord_proto::rest::Guild;
-use sqlx::{SqliteExecutor, SqlitePool};
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::{ConnectOptions, Connection, SqliteExecutor, SqlitePool};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -389,6 +390,28 @@ pub async fn change_ai_settings(
     write_ai_settings(&mut tx, next).await?;
     tx.commit().await?;
     Ok(true)
+}
+
+pub async fn forget_external_ai_in(database: &Path) -> sqlx::Result<bool> {
+    let mut connection = SqliteConnectOptions::new()
+        .filename(database)
+        .create_if_missing(false)
+        .connect()
+        .await?;
+    let known: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'instance_settings')",
+    )
+    .fetch_one(&mut connection)
+    .await?;
+    let forgotten = known
+        && sqlx::query("DELETE FROM instance_settings WHERE key = ? AND value = 'true'")
+            .bind(INSTANCE_AI_EXTERNAL_CONFIRMED)
+            .execute(&mut connection)
+            .await?
+            .rows_affected()
+            > 0;
+    connection.close().await?;
+    Ok(forgotten)
 }
 
 async fn write_ai_settings(
@@ -879,6 +902,7 @@ pub async fn delete_account(
         "DELETE FROM user_ignores WHERE user_id = ?1 OR target_user_id = ?1",
         "DELETE FROM channel_overwrites WHERE target_kind = 'member' AND target_id = ?1",
         "DELETE FROM guild_members WHERE user_id = ?1",
+        "DELETE FROM guild_boost_rests WHERE user_id = ?1",
         "DELETE FROM guild_member_sanctions WHERE user_id = ?1",
         "DELETE FROM channel_read_states WHERE user_id = ?1",
         "DELETE FROM dm_read_states WHERE user_id = ?1",

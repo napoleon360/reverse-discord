@@ -29,6 +29,8 @@ pub type AutomationId = Snowflake;
 pub type ModalId = Snowflake;
 pub type ConnectionId = Snowflake;
 
+pub const UNSEEN_CHANNEL: ChannelId = Snowflake(0);
+
 impl Snowflake {
     pub const fn from_u64(value: u64) -> Self {
         Self(value)

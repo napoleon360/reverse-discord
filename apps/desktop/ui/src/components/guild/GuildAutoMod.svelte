@@ -16,6 +16,7 @@
   import type { AutomodRule, RaidState, RuleDraft } from "../../lib/automodRules";
   import { onDispatch } from "../../lib/panels";
   import { app, run } from "../../lib/store";
+  import { UNSEEN_ROOM, unseenChoice } from "../../lib/unseenRoom";
   import Icon from "../Icon.svelte";
   import RcordSelect from "../RcordSelect.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
@@ -282,7 +283,7 @@
           <RcordSelect
             testid="automod-alert"
             value={draft.alertChannel ?? ""}
-            options={[{ value: "", label: "Aucune alerte" }, ...textChannels.map((channel) => ({ value: channel.id, label: `# ${channel.name}` }))]}
+            options={[{ value: "", label: "Aucune alerte" }, ...textChannels.map((channel) => ({ value: channel.id, label: `# ${channel.name}` })), ...unseenChoice(draft.alertChannel)]}
             onchange={(value: string) => {
               if (draft !== null) {
                 draft.alertChannel = value === "" ? null : value;
@@ -324,6 +325,9 @@
       {#if draft.trigger !== "raid"}
       <fieldset class="exempt">
         <legend class="ui-form-label">Salons exemptés</legend>
+        {#if draft.exemptChannels.includes(UNSEEN_ROOM)}
+          <p class="ui-hint" data-testid="automod-unseen-exempt">Des salons hors de votre vue sont aussi exemptés : ils le restent.</p>
+        {/if}
         {#each exemptable as channel (channel.id)}
           <label class="check">
             <input
@@ -407,7 +411,8 @@
     border: 0;
   }
   .actions legend,
-  .exempt legend {
+  .exempt legend,
+  .exempt .ui-hint {
     width: 100%;
   }
   .check {

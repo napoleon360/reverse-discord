@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { get } from "svelte/store";
   import { focusTrap } from "../lib/a11y";
   import { getBaseUrl, request } from "../lib/api";
   import { app } from "../lib/store";
@@ -15,6 +16,14 @@
   let busy = $state(false);
   let error = $state<string | null>(null);
   let field = $state<HTMLInputElement | null>(null);
+
+  const askedBy = get(app).user?.id;
+
+  $effect(() => {
+    if ($app.user?.id !== askedBy) {
+      settle(false);
+    }
+  });
 
   const hasTwoFactor = $derived($app.account?.totp_enabled === true);
   const hasPasskey = $derived(

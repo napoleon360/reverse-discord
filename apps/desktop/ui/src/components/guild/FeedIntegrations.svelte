@@ -8,6 +8,7 @@
   import type { ChannelFeed } from "../../lib/serverTools";
   import { app } from "../../lib/store";
   import { codeFailure } from "../../lib/sharedActions";
+  import { UNSEEN_ROOM, UNSEEN_ROOM_LABEL } from "../../lib/unseenRoom";
   import RcordSelect from "../RcordSelect.svelte";
 
   type Props = { guildId: Id };
@@ -182,7 +183,7 @@
             <strong>{feed.title || feed.normalized_url}</strong>
             <span class="meta">
               {feed.kind === "rss" ? "RSS/Atom" : feed.kind === "github_releases" ? "GitHub · versions" : "GitHub · commits"}
-              · #{channelName(feed.channel_id)} · {feedStatus(feed)}
+              · {feed.channel_id === UNSEEN_ROOM ? UNSEEN_ROOM_LABEL : `#${channelName(feed.channel_id)}`} · {feedStatus(feed)}
             </span>
           </span>
           {#if feed.disabled}

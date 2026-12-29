@@ -68,6 +68,7 @@ pub struct RestoreReport {
     pub files: u64,
     pub schema_version: i64,
     pub public_rooms_closed: u64,
+    pub external_ai_to_confirm: bool,
 }
 
 pub fn avatar_dir(config: &Config) -> PathBuf {
@@ -388,15 +389,19 @@ pub async fn restore(config: &Config, source: &Path) -> anyhow::Result<RestoreRe
     let public_rooms_closed = public_web::close_in(&database)
         .await
         .context("the public web channels of the backup cannot be closed")?;
+    let external_ai_to_confirm = instance::forget_external_ai_in(&database)
+        .await
+        .context("the external AI agreement of the backup cannot be cleared")?;
     let archive = source.join(ARCHIVE_FILE);
     let dirs = FileDirs::of(config);
     let files = tokio::task::spawn_blocking(move || extract_archive(&archive, &dirs)).await??;
-    info!(database = %database.display(), files, public_rooms_closed, "backup restored");
+    info!(database = %database.display(), files, public_rooms_closed, external_ai_to_confirm, "backup restored");
     Ok(RestoreReport {
         database,
         files,
         schema_version: manifest.schema_version,
         public_rooms_closed,
+        external_ai_to_confirm,
     })
 }
 

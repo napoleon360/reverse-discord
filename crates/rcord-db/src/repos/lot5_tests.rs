@@ -315,6 +315,8 @@ async fn a_restored_file_opens_no_public_room_whatever_its_age() {
     let pool = opened(&path).await;
     up_to(77).run(&pool).await.expect("0077");
     assert_eq!(public_web::close_in(&path).await.expect("older"), 0);
+    let forgotten = || instance::forget_external_ai_in(&path);
+    assert!(!forgotten().await.expect("no agreement"));
     up_to(82).run(&pool).await.expect("0082");
     run(
         &pool,
@@ -325,7 +327,14 @@ async fn a_restored_file_opens_no_public_room_whatever_its_age() {
          INSERT INTO public_web_channels (channel_id, guild_id, opened_id, public_since) VALUES (20, 10, 1, 1);",
     )
     .await;
+    run(
+        &pool,
+        "INSERT INTO instance_settings (key, value) VALUES ('instance_ai_external_confirmed', 'true'), ('instance_ai_external_epoch', '2');",
+    )
+    .await;
     pool.close().await;
+    assert!(forgotten().await.expect("an agreement"));
+    assert!(!forgotten().await.expect("none left"));
     assert_eq!(public_web::close_in(&path).await.expect("closed"), 1);
     assert_eq!(public_web::close_in(&path).await.expect("again"), 0);
     let read = opened(&path).await;

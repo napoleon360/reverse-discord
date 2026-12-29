@@ -1,3 +1,4 @@
+use super::channels::shown_rooms;
 use super::guilds::{announce_membership, require_permission};
 use super::safety::refusal;
 use crate::auth::AuthUser;
@@ -67,22 +68,24 @@ impl Refs {
     }
 }
 
-fn exported_automod(rule: &AutomodRule, refs: &Refs) -> TemplateAutomodRule {
-    TemplateAutomodRule {
+fn exported_automod(rule: &AutomodRule, refs: &Refs) -> Option<TemplateAutomodRule> {
+    let actions: Vec<AutomodAction> = rule
+        .actions
+        .iter()
+        .filter_map(|action| match action {
+            AutomodAction::SendAlert { channel_id } => refs
+                .known(*channel_id)
+                .map(|channel_id| AutomodAction::SendAlert { channel_id }),
+            other => Some(other.clone()),
+        })
+        .collect();
+    validated_actions(rule.trigger_type, &actions, &TIMEOUT_DURATIONS).ok()?;
+    Some(TemplateAutomodRule {
         name: rule.name.clone(),
         enabled: rule.enabled,
         trigger_type: rule.trigger_type,
         trigger_metadata: rule.trigger_metadata.clone(),
-        actions: rule
-            .actions
-            .iter()
-            .filter_map(|action| match action {
-                AutomodAction::SendAlert { channel_id } => refs
-                    .known(*channel_id)
-                    .map(|channel_id| AutomodAction::SendAlert { channel_id }),
-                other => Some(other.clone()),
-            })
-            .collect(),
+        actions,
         exempt_role_ids: rule
             .exempt_role_ids
             .iter()
@@ -93,12 +96,19 @@ fn exported_automod(rule: &AutomodRule, refs: &Refs) -> TemplateAutomodRule {
             .iter()
             .filter_map(|channel_id| refs.known(*channel_id))
             .collect(),
-    }
+    })
 }
 
 fn exported_automation(automation: &Automation, refs: &Refs) -> Option<TemplateAutomation> {
     if matches!(automation.trigger, AutomationTrigger::ReactionAdd { .. }) {
         return None;
+    }
+    if let AutomationTrigger::KeywordMatch {
+        channel_id: Some(channel_id),
+        ..
+    } = &automation.trigger
+    {
+        refs.known(*channel_id)?;
     }
     let inverse = Remap {
         everyone: TEMPLATE_EVERYONE,
@@ -215,12 +225,7 @@ pub fn template_of(snapshot: &GuildSnapshot, exported_at: i64) -> ServerTemplate
         automod_rules: snapshot
             .automod_rules
             .iter()
-            .map(|rule| exported_automod(rule, &refs))
-            .filter(|rule| {
-                !rule.trigger_type.asks_an_ai()
-                    || validated_actions(rule.trigger_type, &rule.actions, &TIMEOUT_DURATIONS)
-                        .is_ok()
-            })
+            .filter_map(|rule| exported_automod(rule, &refs))
             .collect(),
         automations: snapshot
             .automations
@@ -245,9 +250,10 @@ async fn export(
     let mut snapshot = templates::snapshot(&state.db.pool, guild_id)
         .await?
         .ok_or(AppError::NotFound)?;
-    if safety::is_protected(&state.db.pool, user.id).await? {
-        snapshot.channels.retain(|staged| !staged.channel.nsfw);
-    }
+    let shown = shown_rooms(&state, guild_id, user.id).await?;
+    snapshot
+        .channels
+        .retain(|staged| shown.contains(&staged.channel.id));
     Ok(Json(template_of(&snapshot, now())))
 }
 

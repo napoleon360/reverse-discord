@@ -252,6 +252,8 @@ Le bouton « Permissions » d’un salon (sous son icône « Modifier », ou par
 
 Depuis J19, les salons d’une catégorie héritent des réglages de la catégorie : rendre une catégorie privée rend privés tous ses salons, sauf ceux qui s’en écartent par un réglage propre. Dans un salon, « Hériter » reprend donc le réglage de la catégorie, puis celui du serveur ; un réglage propre ne remplace que les permissions qu’il autorise ou refuse, pour le rôle ou le membre visé. En tête de l’éditeur, un bandeau indique « Synchronisé avec la catégorie … » quand le salon n’a aucun réglage propre, sinon « Non synchronisé avec la catégorie … » avec le bouton « Synchroniser », qui supprime les réglages propres du salon. Un rôle réglé seulement par la catégorie porte le badge « hérité ».
 
+**Gérer le serveur sans voir tous ses salons.** Avec « Gérer le serveur », un flux, une automatisation ou une règle AutoMod qui vise un salon caché affiche « Salon hors de votre vue ». Vous pouvez l’enregistrer, le couper ou le supprimer : son salon reste celui qui avait été choisi. Une automatisation de ce genre garde aussi son déclencheur et ses actions. Une automatisation par mot-clé réglée sur tous les salons n’écoute que ceux que voit la personne qui l’a enregistrée. Vous ne pouvez viser qu’un salon que vous voyez, et le modèle de serveur que vous exportez ne contient que ces salons-là.
+
 **Rôles mentionnables (J20).** Dans la fiche d’un rôle, « Autoriser tout le monde à @mentionner ce rôle » est coché par défaut. Décoché, seuls les membres qui ont « Mentionner @everyone » peuvent mentionner le rôle : pour les autres, `@Nom` reste du texte et personne n’est notifié.
 
 ## 6. Messages

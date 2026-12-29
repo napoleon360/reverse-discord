@@ -92,6 +92,7 @@ pub mod system_announcements;
 pub mod tags;
 pub mod templates;
 pub mod threads;
+mod unseen;
 pub mod upload_sessions;
 pub mod uploads;
 pub mod username;

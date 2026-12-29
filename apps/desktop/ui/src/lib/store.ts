@@ -4149,7 +4149,7 @@ export async function run<T>(task: () => Promise<T>): Promise<T | undefined> {
   try {
     return await task();
   } catch (failure) {
-    if (!sessionExpired(failure)) {
+    if (!(failure instanceof api.AccountChanged) && !sessionExpired(failure)) {
       app.update((state) => ({ ...state, error: describe(failure) }));
       if (!(failure instanceof api.UnreachableError)) {
         playFx("ui.error");
@@ -6071,6 +6071,9 @@ async function resumeStoredSession(storedToken: string, baseUrl: string): Promis
     restoreAttempts = 0;
     await startSession(api.getToken() ?? storedToken, user);
   } catch (failure) {
+    if (failure instanceof api.AccountChanged) {
+      return;
+    }
     if (get(app).user === null) {
       wearLook(null);
     }
