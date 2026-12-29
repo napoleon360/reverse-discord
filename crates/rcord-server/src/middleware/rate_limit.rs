@@ -319,14 +319,17 @@ pub fn public_page_admitted(
     } else {
         PUBLIC_PAGE_TIER
     };
-    let key = client_key(client_ip(req, &state.http.trusted_proxies));
-    public_share(&state.rate_limiter, tier, &key, Instant::now())
+    let client = client_ip(req, &state.http.trusted_proxies);
+    let key = client_key(client);
+    let site = site_key(client).unwrap_or_else(|| key.clone());
+    public_share(&state.rate_limiter, tier, &key, &site, Instant::now())
 }
 
 fn public_share(
     limiter: &RateLimiter,
     tier: Tier,
     key: &str,
+    site: &str,
     now: Instant,
 ) -> Result<(), Duration> {
     let take = |tier: Tier, key: &str| {
@@ -341,7 +344,7 @@ fn public_share(
     let Err(wait) = take(PUBLIC_WHOLE_TIER, "all") else {
         return Ok(());
     };
-    take(PUBLIC_FIRST_VISIT_TIER, key)
+    take(PUBLIC_FIRST_VISIT_TIER, site)
         .and_then(|()| take(PUBLIC_RESERVE_TIER, "all"))
         .map_err(|_| wait)
 }
@@ -490,29 +493,31 @@ mod tests {
 
     #[test]
     fn a_few_greedy_addresses_never_close_the_public_pages_to_a_newcomer() {
-        let limiter = RateLimiter::default();
-        let start = Instant::now();
-        let greedy: Vec<String> = (0..8).map(|id| format!("greedy-{id}")).collect();
-        let mut refused = 0;
-        for tick in 1..=600_u32 {
-            let now = start + Duration::from_millis(u64::from(tick) * 100);
-            for key in &greedy {
-                for _ in 0..10 {
-                    let asked = public_share(&limiter, PUBLIC_PICTURE_TIER, key, now);
-                    refused += u32::from(asked.is_err());
+        let apart = (0..8).map(|id| (format!("greedy-{id}"), format!("greedy-{id}")));
+        let one_home = (0..256).map(|id| (format!("greedy-{id}"), "site:home".to_string()));
+        for greedy in [apart.collect::<Vec<_>>(), one_home.collect()] {
+            let limiter = RateLimiter::default();
+            let start = Instant::now();
+            let mut refused = 0;
+            for tick in 1..=600_u32 {
+                let now = start + Duration::from_millis(u64::from(tick) * 100);
+                for (key, site) in &greedy {
+                    for _ in 0..80 / greedy.len().min(80) {
+                        let asked = public_share(&limiter, PUBLIC_PICTURE_TIER, key, site, now);
+                        refused += u32::from(asked.is_err());
+                    }
+                }
+                if tick % 50 == 0 {
+                    let visitor = format!("visitor-{tick}");
+                    for _ in 0..10 {
+                        let asked =
+                            public_share(&limiter, PUBLIC_PAGE_TIER, &visitor, &visitor, now);
+                        assert!(asked.is_ok(), "the first pages of {visitor}");
+                    }
                 }
             }
-            if tick % 50 == 0 {
-                let visitor = format!("visitor-{tick}");
-                for _ in 0..10 {
-                    assert!(
-                        public_share(&limiter, PUBLIC_PAGE_TIER, &visitor, now).is_ok(),
-                        "the first pages of {visitor}"
-                    );
-                }
-            }
+            assert!(refused > 0, "the common share was exhausted");
         }
-        assert!(refused > 0, "the common share was exhausted");
     }
 
     #[test]

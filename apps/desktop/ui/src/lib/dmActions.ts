@@ -6,7 +6,7 @@ import { friendRequestFailure } from "./friendErrors";
 import { stripSilentPrefix } from "./signature";
 import { tokenizeMentions } from "./markdown";
 import type { OutboxTarget } from "./outbox";
-import { HISTORY_PAGE, SESSION_EXPIRED, app, behindPresent, claimAck, conversationAnchor, describe, dmWindow, embedsOf, explainWithNotice, flushOutbox, isUnread, loadDmPins, markRead, openDm, outboxPending, patchDmMessage, queueMessage, readAttachments, requestAck, retryOutboxSoon, run, sessionExpired, showDirectMessage, text, upsertRelationship } from "./store";
+import { HISTORY_PAGE, SESSION_EXPIRED, app, behindPresent, claimAck, conversationAnchor, describe, dmWindow, embedsOf, explainWithNotice, flushOutbox, isUnread, loadDmPins, markRead, openDm, outboxOwner, outboxPending, patchDmMessage, queueMessage, readAttachments, requestAck, retryOutboxSoon, run, sessionExpired, showDirectMessage, text, upsertRelationship } from "./store";
 import { describeReactors, findDmMessage, withEmojiTokens } from "./messageActions";
 import { dmMentionDirectory } from "./deferredActions";
 import type { AppState, Attempt, Reactors } from "./store";
@@ -98,12 +98,13 @@ export async function postDirectMessage(
     }
     return queued;
   }
+  const owner = outboxOwner();
   let message: DmMessage;
   try {
     message = await api.sendDmMessage(dmId, body, replyId, attachmentIds, sending);
   } catch (failure) {
     if (failure instanceof api.UnreachableError) {
-      const queued = queueMessage(target, body, text, replyId, attachmentIds, true, anchor, sending);
+      const queued = queueMessage(target, body, text, replyId, attachmentIds, true, anchor, sending, owner);
       retryOutboxSoon();
       return queued;
     }

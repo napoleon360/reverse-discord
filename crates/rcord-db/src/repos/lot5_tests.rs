@@ -1,7 +1,7 @@
 use super::j61a_tests::{opened, scratch, up_to};
 use super::{
-    activity_stats, channels, guild_events, instance, moderation, public_web, roles, summaries,
-    users,
+    activity_stats, channels, guild_events, insights, instance, moderation, public_web, roles,
+    summaries, users,
 };
 use crate::Db;
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
@@ -185,6 +185,95 @@ async fn an_event_of_an_adult_room_is_unknown_to_a_protected_account() {
 }
 
 #[tokio::test]
+async fn an_event_keeps_the_mark_of_its_adult_room_until_it_is_given_another_room() {
+    let directory = scratch("migration-0083");
+    let pool = opened(&directory.join("base.db")).await;
+    up_to(82).run(&pool).await.expect("0082");
+    run(
+        &pool,
+        &format!(
+            "INSERT INTO users (id, username, username_canonical, password_hash)
+                 VALUES (1, 'alice', 'alice', 'h'), (4, 'denis', 'denis', 'h');
+             INSERT INTO guilds (id, name, owner_id) VALUES (10, 'Atelier', 1);
+             INSERT INTO guild_members (guild_id, user_id) VALUES (10, 1), (10, 4);
+             INSERT INTO account_safety (user_id, protected) VALUES (4, 1);
+             INSERT INTO channels (id, guild_id, name, kind, position, nsfw)
+                 VALUES (20, 10, 'ordinaire', 'voice', 0, 0), (21, 10, 'adulte', 'voice', 1, 1), (22, 10, 'autre', 'voice', 2, 0);
+             INSERT INTO guild_events (id, guild_id, channel_id, creator_id, name, starts_at, created_at)
+                 VALUES (80, 10, 21, 1, 'adulte', {0}, 1), (81, 10, 20, 1, 'ordinaire', {0}, 1);",
+            NOW + 3_600
+        ),
+    )
+    .await;
+    up_to(83).run(&pool).await.expect("0083");
+    let marks = "SELECT GROUP_CONCAT(id || ':' || adult_room, ' ') FROM (SELECT id, adult_room FROM guild_events ORDER BY id)";
+    let marked = |pool: SqlitePool| async move {
+        sqlx::query_scalar::<_, String>(marks)
+            .fetch_one(&pool)
+            .await
+            .expect("marks")
+    };
+    assert_eq!(marked(pool.clone()).await, "80:1 81:0");
+    let youth = person(4);
+    let seen = |pool: SqlitePool| async move {
+        let mut open = Vec::new();
+        for event in guild_events::list(&pool, GUILD, youth, NOW)
+            .await
+            .expect("events")
+        {
+            assert!(!guild_events::shut_to(&pool, youth, event.id)
+                .await
+                .expect("open"));
+            open.push(event.id.as_u64());
+        }
+        open
+    };
+    let mut event = guild_events::list(&pool, GUILD, person(1), NOW)
+        .await
+        .expect("events")
+        .remove(1);
+    assert_eq!(event.id.as_u64(), 81);
+    event.id = rcord_proto::ids::Snowflake::from_u64(82);
+    event.channel_id = Some(room(21));
+    assert!(guild_events::insert(&pool, &event, NOW)
+        .await
+        .expect("created"));
+    assert_eq!(marked(pool.clone()).await, "80:1 81:0 82:1");
+    assert_eq!(seen(pool.clone()).await, [81]);
+
+    event.channel_id = None;
+    assert!(guild_events::update(&pool, &event).await.expect("unlinked"));
+    assert_eq!(marked(pool.clone()).await, "80:1 81:0 82:1");
+    event.channel_id = Some(room(22));
+    assert!(guild_events::update(&pool, &event).await.expect("relinked"));
+    assert_eq!(marked(pool.clone()).await, "80:1 81:0 82:0");
+
+    run(&pool, "UPDATE channels SET nsfw = 1 WHERE id = 20;").await;
+    assert_eq!(seen(pool.clone()).await, [82], "a room that becomes adult");
+    for id in [20, 21, 22] {
+        assert!(channels::delete(&pool, room(id))
+            .await
+            .expect("deleted")
+            .is_some());
+    }
+    assert_eq!(marked(pool.clone()).await, "80:1 81:1 82:0");
+    assert_eq!(seen(pool.clone()).await, [82], "the rooms are gone");
+    for id in [80, 81, 99] {
+        let id = rcord_proto::ids::Snowflake::from_u64(id);
+        assert!(guild_events::shut_to(&pool, youth, id).await.expect("shut"));
+        assert!(!guild_events::shut_to(&pool, person(1), id)
+            .await
+            .expect("open"));
+    }
+    let orphans = guild_events::upcoming_in_adult_rooms(&pool, youth, NOW)
+        .await
+        .expect("orphans");
+    assert_eq!(orphans.len(), 2, "read again when the standing changes");
+    pool.close().await;
+    std::fs::remove_dir_all(&directory).expect("cleanup");
+}
+
+#[tokio::test]
 async fn a_report_remembers_that_its_deleted_room_was_adult() {
     let directory = scratch("migration-0082");
     let pool = opened(&directory.join("base.db")).await;
@@ -208,6 +297,7 @@ async fn a_report_remembers_that_its_deleted_room_was_adult() {
             .collect::<Vec<_>>()
     };
     assert_eq!(marked(pool.clone()).await, [51]);
+    up_to(83).run(&pool).await.expect("0083");
     run(&pool, "UPDATE channels SET nsfw = 1 WHERE id = 20;").await;
     assert!(channels::delete(&pool, room(20))
         .await
@@ -265,4 +355,26 @@ async fn a_change_of_the_instance_ai_reaches_the_rooms_without_a_topic_too() {
     .await;
     let told = summaries::summarized_channels(pool).await.expect("cut");
     assert_eq!(told, [(GUILD, room(20))]);
+}
+
+#[tokio::test]
+async fn a_server_whose_statistics_cannot_be_settled_does_not_hold_the_others() {
+    let db = seeded().await;
+    let pool = &db.pool;
+    run(
+        pool,
+        "INSERT INTO guilds (id, name, owner_id) VALUES (11, 'Voisin', 1), (12, 'Dernier', 1);
+         INSERT INTO guild_insights (guild_id, enabled, keep_days, started_at, updated_at)
+         VALUES (10, 1, 30, 1, 1), (11, 1, 30, 1, 1), (12, 1, 30, 1, 1);
+         INSERT INTO guild_daily_stats (guild_id, day, arrivals) VALUES (10, 1, 1), (11, 1, 1), (12, 1, 1);
+         CREATE TRIGGER trg_stuck BEFORE DELETE ON guild_daily_stats WHEN OLD.guild_id = 11
+         BEGIN SELECT RAISE(ABORT, 'stuck'); END;",
+    )
+    .await;
+    let old = "SELECT COUNT(*) FROM guild_daily_stats WHERE day = 1";
+    assert!(insights::settle(pool, NOW).await.is_err());
+    assert_eq!(count(pool, old).await, 1, "only the stuck server is left");
+    run(pool, "DROP TRIGGER trg_stuck;").await;
+    assert_eq!(insights::settle(pool, NOW).await.expect("settled"), 1);
+    assert_eq!(count(pool, old).await, 0);
 }

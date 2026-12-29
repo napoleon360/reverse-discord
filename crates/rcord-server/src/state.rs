@@ -19,18 +19,26 @@ use rcord_db::Db;
 use rcord_proto::calls::CALL_RING_TIMEOUT_SECS;
 use rcord_proto::gateway::ATTACHMENT_LINKS_CLOSED;
 use rcord_proto::ids::{GuildId, SnowflakeGenerator, UserId};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast::error::SendError;
 use tokio::sync::{broadcast, Mutex, Semaphore};
 
 const IMAGE_JOB_SLOTS: usize = 2;
 const ANNOUNCEMENT_PACE: Duration = Duration::from_millis(200);
+pub const LINKS_CLOSED_GAP: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy, Debug, Default)]
+struct LinksTold {
+    last: Option<Instant>,
+    owed: bool,
+}
 
 #[derive(Clone)]
 pub struct EventBus {
     sender: broadcast::Sender<GatewayEvent>,
     access: Arc<AccessEpochs>,
+    links_told: Arc<std::sync::Mutex<LinksTold>>,
     capacity: usize,
 }
 
@@ -57,6 +65,7 @@ impl EventBus {
         Self {
             sender,
             access,
+            links_told: Arc::default(),
             capacity,
         }
     }
@@ -73,6 +82,48 @@ impl EventBus {
 
     pub fn close_links(&self) {
         self.access.revoke_all();
+        let Some(wait) = self.next_links_notice() else {
+            return;
+        };
+        if wait.is_zero() {
+            self.tell_links_closed();
+            return;
+        }
+        let bus = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
+            *bus.links_told() = LinksTold {
+                last: Some(Instant::now()),
+                owed: false,
+            };
+            bus.tell_links_closed();
+        });
+    }
+
+    fn links_told(&self) -> std::sync::MutexGuard<'_, LinksTold> {
+        self.links_told
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn next_links_notice(&self) -> Option<Duration> {
+        let now = Instant::now();
+        let mut told = self.links_told();
+        if told.owed {
+            return None;
+        }
+        let wait = told.last.map_or(Duration::ZERO, |last| {
+            LINKS_CLOSED_GAP.saturating_sub(now.saturating_duration_since(last))
+        });
+        if wait.is_zero() {
+            told.last = Some(now);
+        } else {
+            told.owed = true;
+        }
+        Some(wait)
+    }
+
+    fn tell_links_closed(&self) {
         let _ = self.sender.send(GatewayEvent::everyone(
             ATTACHMENT_LINKS_CLOSED,
             serde_json::json!({}),
@@ -345,5 +396,23 @@ mod tests {
             ],
             "a cut that reaches everyone is told to everyone"
         );
+    }
+
+    #[tokio::test]
+    async fn many_cuts_in_a_row_all_close_the_links_and_are_told_once_for_now() {
+        let (bus, access) = bus();
+        let mut receiver = bus.subscribe();
+        let mut stamps = vec![access.stamp(UrlScope::Private)];
+        for _ in 0..20 {
+            bus.close_links();
+            stamps.push(access.stamp(UrlScope::Private));
+        }
+        let cuts = stamps.len();
+        stamps.sort_unstable();
+        stamps.dedup();
+        assert_eq!(stamps.len(), cuts, "no closed link ever opens again");
+        assert!(receiver.try_recv().is_ok());
+        assert!(receiver.try_recv().is_err(), "the next notice waits");
+        assert!(bus.links_told().owed, "and will come");
     }
 }

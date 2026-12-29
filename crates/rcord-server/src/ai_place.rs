@@ -346,6 +346,15 @@ struct Reply {
     body: Option<Value>,
 }
 
+fn without_credentials(host: &str) -> String {
+    let (scheme, rest) = host.split_once("://").unwrap_or(("", host));
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let bare = authority.rsplit('@').next().unwrap_or_default();
+    let separator = if scheme.is_empty() { "" } else { "://" };
+    format!("{scheme}{separator}{bare}{tail}")
+}
+
 fn elsewhere(shown: &Value) -> Option<Found> {
     let said = |field: &str| {
         shown[field]
@@ -356,7 +365,8 @@ fn elsewhere(shown: &Value) -> Option<Found> {
     let service = said("remote_host");
     (service.is_some() || said("remote_model").is_some()).then(|| {
         Found::Remote(service.map(|host| {
-            host.chars()
+            without_credentials(host)
+                .chars()
                 .filter(|letter| !letter.is_control())
                 .take(SERVICE_MAX_CHARS)
                 .collect::<String>()
@@ -433,6 +443,20 @@ mod tests {
             elsewhere(&json!({ "remote_host": " https://Ollama.com:443 " })),
             Some(Found::Remote(Some("https://ollama.com:443".into())))
         );
+        for (said, kept) in [
+            (
+                "https://moi:secret@ia.example:443/v1",
+                "https://ia.example:443/v1",
+            ),
+            ("moi:se@cret@ia.example", "ia.example"),
+            ("https://ia.example/a@b", "https://ia.example/a@b"),
+        ] {
+            assert_eq!(
+                elsewhere(&json!({ "remote_host": said })),
+                Some(Found::Remote(Some(kept.into()))),
+                "no password is kept nor shown"
+            );
+        }
         assert_eq!(
             elsewhere(&json!({ "remote_model": "gpt-oss:120b" })),
             Some(Found::Remote(None))

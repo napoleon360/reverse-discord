@@ -27,9 +27,11 @@ const EVENT_FIELDS: &str =
             (SELECT CASE WHEN r.reminded_for IS e.starts_at THEN 0 ELSE 1 END
              FROM guild_event_rsvps r WHERE r.event_id = e.id AND r.user_id = ?1)";
 
-const OPEN_TO_VIEWER: &str = "NOT EXISTS (
-    SELECT 1 FROM channels c JOIN account_safety s ON s.user_id = ?1 AND s.protected = 1
-    WHERE c.id = e.channel_id AND c.nsfw = 1)";
+const ADULT: &str =
+    "COALESCE((SELECT c.nsfw FROM channels c WHERE c.id = e.channel_id), e.adult_room) = 1";
+
+const VIEWER_IS_PROTECTED: &str =
+    "EXISTS (SELECT 1 FROM account_safety s WHERE s.user_id = ?1 AND s.protected = 1)";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Interest {
@@ -98,8 +100,10 @@ pub async fn insert(pool: &SqlitePool, event: &GuildEvent, now: i64) -> sqlx::Re
     }
     sqlx::query(
         "INSERT INTO guild_events
-             (id, guild_id, channel_id, creator_id, name, description, starts_at, ends_at, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?)",
+             (id, guild_id, channel_id, creator_id, name, description, starts_at, ends_at, status,
+              created_at, adult_room)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'scheduled', ?9,
+                 COALESCE((SELECT nsfw FROM channels WHERE id = ?3), 0))",
     )
     .bind(event.id.as_u64() as i64)
     .bind(event.guild_id.as_u64() as i64)
@@ -125,7 +129,7 @@ pub async fn get(
 ) -> sqlx::Result<Option<GuildEvent>> {
     let row = sqlx::query_as::<_, EventRow>(&format!(
         "SELECT {EVENT_FIELDS} FROM guild_events e
-         WHERE e.id = ?2 AND e.guild_id = ?3 AND {OPEN_TO_VIEWER}"
+         WHERE e.id = ?2 AND e.guild_id = ?3 AND NOT ({ADULT} AND {VIEWER_IS_PROTECTED})"
     ))
     .bind(viewer.as_u64() as i64)
     .bind(event_id.as_u64() as i64)
@@ -145,7 +149,7 @@ pub async fn list(
         "SELECT {EVENT_FIELDS} FROM guild_events e
          WHERE e.guild_id = ?2 AND e.status IN ('scheduled', 'active')
            AND COALESCE(e.ends_at, e.starts_at + ?3) > ?4
-           AND {OPEN_TO_VIEWER}
+           AND NOT ({ADULT} AND {VIEWER_IS_PROTECTED})
          ORDER BY e.starts_at, e.id
          LIMIT ?5"
     ))
@@ -157,6 +161,21 @@ pub async fn list(
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().map(|row| map_event(row, now)).collect())
+}
+
+pub async fn shut_to(
+    pool: &SqlitePool,
+    viewer: UserId,
+    event_id: GuildEventId,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(&format!(
+        "SELECT {VIEWER_IS_PROTECTED}
+            AND NOT EXISTS (SELECT 1 FROM guild_events e WHERE e.id = ?2 AND NOT ({ADULT}))"
+    ))
+    .bind(viewer.as_u64() as i64)
+    .bind(event_id.as_u64() as i64)
+    .fetch_one(pool)
+    .await
 }
 
 pub async fn upcoming_in(
@@ -186,10 +205,10 @@ pub async fn upcoming_in_adult_rooms(
 ) -> sqlx::Result<Vec<GuildEvent>> {
     let rows = sqlx::query_as::<_, EventRow>(&format!(
         "SELECT {EVENT_FIELDS} FROM guild_events e
-         JOIN channels c ON c.id = e.channel_id AND c.nsfw = 1
          JOIN guild_members m ON m.guild_id = e.guild_id AND m.user_id = ?1
          WHERE e.status IN ('scheduled', 'active')
            AND COALESCE(e.ends_at, e.starts_at + ?2) > ?3
+           AND {ADULT}
          ORDER BY e.starts_at, e.id"
     ))
     .bind(member.as_u64() as i64)
@@ -201,11 +220,14 @@ pub async fn upcoming_in_adult_rooms(
 }
 
 pub async fn update(pool: &SqlitePool, event: &GuildEvent) -> sqlx::Result<bool> {
-    let updated = sqlx::query(
-        "UPDATE guild_events
-         SET channel_id = ?, name = ?, description = ?, starts_at = ?, ends_at = ?, status = ?
-         WHERE id = ? AND guild_id = ?",
-    )
+    let updated = sqlx::query(&format!(
+        "UPDATE guild_events AS e
+         SET adult_room = CASE
+                 WHEN ?1 IS NULL THEN {ADULT}
+                 ELSE COALESCE((SELECT nsfw FROM channels WHERE id = ?1), 0) END,
+             channel_id = ?1, name = ?2, description = ?3, starts_at = ?4, ends_at = ?5, status = ?6
+         WHERE e.id = ?7 AND e.guild_id = ?8"
+    ))
     .bind(event.channel_id.map(|id| id.as_u64() as i64))
     .bind(&event.name)
     .bind(&event.description)

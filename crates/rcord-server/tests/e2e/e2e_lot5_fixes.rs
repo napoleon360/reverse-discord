@@ -4,7 +4,8 @@ use rcord_proto::ids::{InteractionId, Snowflake, SnowflakeGenerator};
 use rcord_proto::Permissions;
 use rcord_server::api::interactions::{Opening, Pending};
 use rcord_server::config::Config;
-use rcord_server::state::AppState;
+use rcord_server::state::{AppState, LINKS_CLOSED_GAP};
+use rcord_server::storage::signed_url::UrlScope;
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
@@ -602,6 +603,99 @@ async fn a_protected_account_learns_nothing_of_an_adult_event_and_a_deleted_adul
         read[0].get("message_content").is_none_or(Value::is_null),
         "{read}"
     );
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn an_event_stays_closed_to_a_protected_account_after_its_adult_room_is_deleted() {
+    let server = spawn_server("orphelin").await;
+    let owner = server.register("owner_lot5_orphelin").await;
+    let bob = server.register("bob_lot5_orphelin").await;
+    let youth = server.register_as("lea_lot5_orphelin", true).await;
+    let guild = server.guild(&owner, &[&bob, &youth]).await;
+    let confirmed = json!({ "age_confirmed": true });
+    server.patch("/users/@me/safety", &owner, confirmed).await;
+    let adult = json!({ "name": "adulte", "kind": "voice" });
+    let room = server.channel(&owner, guild, adult).await;
+    let marked = json!({ "nsfw": true });
+    server
+        .patch(&format!("/channels/{room}"), &owner, marked)
+        .await;
+    let lounge = server
+        .channel(&owner, guild, json!({ "name": "salle", "kind": "voice" }))
+        .await;
+    let starts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_secs()
+        + 3_600;
+    let events = format!("/guilds/{guild}/events");
+    let draft = json!({ "name": "Soirée réservée", "channel_id": room, "starts_at": starts });
+    let event = server.post(&events, &owner, draft).await;
+    let event = format!("{events}/{}", event["id"].as_str().expect("id"));
+    assert!(server
+        .status(Method::DELETE, &format!("/channels/{room}"), &owner)
+        .await
+        .is_success());
+
+    let listed = |answer: Value| answer.as_array().expect("events").len();
+    assert_eq!(listed(server.get(&events, &bob).await), 1);
+    assert_eq!(listed(server.get(&events, &youth).await), 0);
+    let interest = format!("{event}/interested");
+    assert_eq!(
+        server.status(Method::PUT, &interest, &youth).await,
+        StatusCode::NOT_FOUND
+    );
+    let (mut screen, _) = server.connect(&youth).await;
+    let renamed = json!({ "name": "Titre réservé" });
+    server.patch(&event, &owner, renamed).await;
+    let leaked: Vec<(String, Value)> = heard(&mut screen)
+        .await
+        .into_iter()
+        .filter(|(_, data)| data.to_string().contains("réservé"))
+        .collect();
+    assert!(leaked.is_empty(), "{leaked:?}");
+
+    let open = json!({ "protected": false });
+    server.patch("/users/@me/safety", &youth, open).await;
+    let told = dispatched(&mut screen, "GUILD_EVENT_UPDATE").await;
+    assert_eq!(told["name"], "Titre réservé");
+    let shut = json!({ "protected": true });
+    server.patch("/users/@me/safety", &youth, shut).await;
+    dispatched(&mut screen, "GUILD_EVENT_DELETE").await;
+    assert_eq!(listed(server.get(&events, &youth).await), 0);
+
+    let moved = json!({ "name": "Soirée jeux", "channel_id": lounge });
+    server.patch(&event, &owner, moved).await;
+    let told = dispatched(&mut screen, "GUILD_EVENT_UPDATE").await;
+    assert_eq!(told["name"], "Soirée jeux");
+    assert_eq!(listed(server.get(&events, &youth).await), 1);
+    server.cleanup().await;
+}
+
+#[tokio::test]
+async fn many_cuts_in_a_row_close_the_links_at_once_and_are_told_in_two_notices() {
+    let server = spawn_server("rafale").await;
+    let owner = server.register("owner_lot5_rafale").await;
+    let mut screens = Vec::new();
+    for _ in 0..10 {
+        screens.push(server.connect(&owner).await.0);
+    }
+    for _ in 0..20 {
+        let before = server.state.access.stamp(UrlScope::Private);
+        server.state.events.close_links();
+        let after = server.state.access.stamp(UrlScope::Private);
+        assert_ne!(after, before, "every cut closes the links at once");
+    }
+    tokio::time::sleep(LINKS_CLOSED_GAP + QUIET).await;
+    for screen in &mut screens {
+        let notices = heard(screen)
+            .await
+            .into_iter()
+            .filter(|(event, _)| event == "ATTACHMENT_LINKS_CLOSED")
+            .count();
+        assert_eq!(notices, 2, "the first cut, then all the others");
+    }
     server.cleanup().await;
 }
 

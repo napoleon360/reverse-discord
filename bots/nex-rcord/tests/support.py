@@ -189,6 +189,7 @@ class FakeGuilds:
         return [BanInfo(user_id, f"banni-{user_id}", reason) for user_id, reason in self.banned.items()]
 
     async def channels(self, guild_id: str) -> list[ChannelInfo]:
+        self._check("channels")
         return list(self.channel_list)
 
     async def overwrites(self, channel_id: str) -> list[Overwrite]:

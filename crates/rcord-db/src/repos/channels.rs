@@ -248,6 +248,14 @@ pub async fn delete(pool: &SqlitePool, id: ChannelId) -> sqlx::Result<Option<Vec
     .bind(id.as_u64() as i64)
     .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "UPDATE guild_events
+         SET adult_room = COALESCE((SELECT nsfw FROM channels WHERE id = ?1), adult_room)
+         WHERE channel_id = ?1",
+    )
+    .bind(id.as_u64() as i64)
+    .execute(&mut *tx)
+    .await?;
     let deleted = sqlx::query("DELETE FROM channels WHERE id = ?")
         .bind(id.as_u64() as i64)
         .execute(&mut *tx)

@@ -6625,6 +6625,10 @@ export function conversationAnchor(state: AppState, target: OutboxTarget): Id | 
   return latestId(state.readStates[target.id]?.lastMessageId ?? null, listed[listed.length - 1]?.id ?? null);
 }
 
+export function outboxOwner(): string | null {
+  return outboxKey;
+}
+
 export function queueMessage(
   target: OutboxTarget,
   body: string,
@@ -6634,6 +6638,7 @@ export function queueMessage(
   uncertain: boolean,
   anchor: Id | null,
   options: api.SendOptions,
+  owner = outboxKey,
 ): boolean {
   const state = get(app);
   if (outboxFull(state.outbox)) {
@@ -6660,6 +6665,9 @@ export function queueMessage(
     error: null,
     createdAt: Date.now(),
   };
+  if (owner !== null && owner !== outboxKey) {
+    return saveOutbox(owner, [...loadOutbox(owner, true), item]);
+  }
   app.update((current) => ({
     ...current,
     replyTo: target.kind === "channel" && replyId !== null && current.replyTo?.id === replyId ? null : current.replyTo,
@@ -6669,7 +6677,7 @@ export function queueMessage(
   return true;
 }
 
-async function deliverOutboxItem(item: OutboxItem, claimed: Set<Id>): Promise<"delivered" | "offline" | string> {
+async function deliverOutboxItem(item: OutboxItem, claimed: Set<Id>, still: () => boolean): Promise<"delivered" | "offline" | string> {
   const selfId = get(app).user?.id;
   const cursor = item.anchor === null ? {} : { after: item.anchor };
   const matches = (message: { id: Id; author_id: Id; content: string }): boolean =>
@@ -6687,6 +6695,9 @@ async function deliverOutboxItem(item: OutboxItem, claimed: Set<Id>): Promise<"d
           claimed.add(found.id);
           showChannelMessage(channelId, item.replyId, found);
           return "delivered";
+        }
+        if (!still()) {
+          return "offline";
         }
       }
       const sent = await api.sendMessage(channelId, item.body, item.replyId, item.attachmentIds, {
@@ -6707,6 +6718,9 @@ async function deliverOutboxItem(item: OutboxItem, claimed: Set<Id>): Promise<"d
         claimed.add(found.id);
         showDirectMessage(dmId, item.replyId, found);
         return "delivered";
+      }
+      if (!still()) {
+        return "offline";
       }
     }
     const sent = await api.sendDmMessage(dmId, item.body, item.replyId, item.attachmentIds, {
@@ -6731,9 +6745,10 @@ async function deliverOutboxItem(item: OutboxItem, claimed: Set<Id>): Promise<"d
 async function drainOutbox(): Promise<void> {
   const claimed = new Set<Id>();
   const owner = outboxKey;
+  const still = (): boolean => outboxKey === owner && get(app).user !== null;
   updateOutbox((items) => items.map(abandoned));
   for (;;) {
-    if (outboxKey !== owner || get(app).user === null) {
+    if (!still()) {
       return;
     }
     const item = sharedOutbox().find((entry) => entry.status !== "failed");
@@ -6742,7 +6757,7 @@ async function drainOutbox(): Promise<void> {
     }
     const key = item.key;
     patchOutboxItem(key, { status: "sending", error: null, triedAt: Date.now() });
-    const outcome = await deliverOutboxItem(item, claimed);
+    const outcome = await deliverOutboxItem(item, claimed, still);
     if (outboxKey !== owner) {
       if (outcome === "delivered" && owner !== null) {
         saveOutbox(owner, loadOutbox(owner, true).filter((entry) => entry.key !== key));
@@ -6864,12 +6879,13 @@ export async function postMessage(
     }
     return queued;
   }
+  const owner = outboxKey;
   let message: Message;
   try {
     message = await api.sendMessage(channelId, body, replyId, attachmentIds, sending);
   } catch (failure) {
     if (failure instanceof api.UnreachableError) {
-      const queued = queueMessage(target, body, text, replyId, attachmentIds, true, anchor, sending);
+      const queued = queueMessage(target, body, text, replyId, attachmentIds, true, anchor, sending, owner);
       retryOutboxSoon();
       return queued;
     }

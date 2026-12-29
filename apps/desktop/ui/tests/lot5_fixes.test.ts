@@ -116,6 +116,63 @@ for (const locks of [true, false]) {
   });
 }
 
+const enter = async (tab: Tab, token: string, id: string): Promise<void> => {
+  tab.store.dropSession(null);
+  tab.api.configure({ token });
+  void tab.store.startSession(token, { id, username: `compte${id}` } as never).catch(() => undefined);
+  await settle();
+  connect(tab, true);
+};
+
+for (const moment of ["while the server is asked about it", "while it is on its way"]) {
+  test(`a message never leaves under the account that replaced its own ${moment}`, async () => {
+    await scene(async (page) => {
+      browser(true);
+      const sent: string[] = [];
+      const tab = await writer(page);
+      tab.serve = (path, init) => {
+        if (path !== "/channels/20/messages" && !path.startsWith("/channels/20/messages?")) {
+          return null;
+        }
+        if (init.method !== "POST") {
+          return { status: 200, body: [] };
+        }
+        sent.push((init.headers as Record<string, string>).authorization);
+        return { status: 200, body: { id: "901", channel_id: "20", author_id: "7", content: "à moi", created_at: 5 } };
+      };
+      connect(tab, true);
+      if (moment === "while it is on its way") {
+        const reached = globalThis.fetch;
+        const cut = new EventTarget();
+        const lost = (): Promise<never> =>
+          new Promise((_, reject) => cut.addEventListener("cut", () => reject(new TypeError("Failed to fetch"))));
+        const stalled = (input: string, init: RequestInit = {}): Promise<Response> => (init.method === "POST" ? lost() : reached(input, init));
+        Object.defineProperty(globalThis, "fetch", { configurable: true, value: stalled });
+        const posting = tab.store.postMessage("à moi");
+        await settle();
+        Object.defineProperty(globalThis, "fetch", { configurable: true, value: reached });
+        await enter(tab, "autre", "8");
+        cut.dispatchEvent(new Event("cut"));
+        assert.equal(await posting, true);
+      } else {
+        assert.equal(tab.store.queueMessage({ kind: "channel", id: "20", guildId: "5" }, "à moi", "à moi", null, [], true, "900", {}), true);
+        void tab.store.flushOutbox();
+        await pass(1_000);
+        await enter(tab, "autre", "8");
+      }
+      await pass(30_000);
+      assert.deepEqual(sent, []);
+      assert.deepEqual(waiting(tab), []);
+      await enter(tab, "jeton", "7");
+      assert.deepEqual(waiting(tab), ["à moi"]);
+      void tab.store.flushOutbox();
+      await pass(30_000);
+      assert.deepEqual(sent, ["Bearer jeton"]);
+      assert.deepEqual(waiting(tab), []);
+    });
+  });
+}
+
 test("a message that the storage refuses stays in its tab", async () => {
   await scene(async (page) => {
     browser(true);

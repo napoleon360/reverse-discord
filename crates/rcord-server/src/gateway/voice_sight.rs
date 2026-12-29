@@ -1,12 +1,14 @@
 use crate::gateway::dispatcher::{changes_permissions, Audience, GatewayEvent, Scope};
 use crate::gateway::voice_state::absence;
 use crate::state::AppState;
-use rcord_db::repos::safety;
-use rcord_proto::event::{GUILD_EVENT_CREATE, GUILD_EVENT_DELETE, GUILD_EVENT_UPDATE};
+use rcord_db::repos::guild_events;
+use rcord_proto::event::{
+    GuildEventDeleteEvent, GUILD_EVENT_CREATE, GUILD_EVENT_DELETE, GUILD_EVENT_UPDATE,
+};
 use rcord_proto::gateway::{
     GatewayFrame, VoiceStateEvent, GUILD_MEMBER_UPDATE, VOICE_STATE_UPDATE,
 };
-use rcord_proto::ids::{ChannelId, GuildId, UserId};
+use rcord_proto::ids::{ChannelId, GuildEventId, GuildId, UserId};
 use rcord_proto::safety::USER_SAFETY_UPDATE;
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -47,14 +49,13 @@ fn seat_frame(seat: &VoiceStateEvent) -> GatewayFrame {
     GatewayFrame::dispatch(0, VOICE_STATE_UPDATE, GatewayEvent::payload(seat))
 }
 
-async fn shut_to(pool: &SqlitePool, viewer: UserId, channel_id: ChannelId) -> bool {
-    match safety::shut_rooms(pool, viewer, &[channel_id]).await {
-        Ok(shut) => shut.contains(&channel_id),
-        Err(error) => {
+async fn shut_to(pool: &SqlitePool, viewer: UserId, event_id: GuildEventId) -> bool {
+    guild_events::shut_to(pool, viewer, event_id)
+        .await
+        .unwrap_or_else(|error| {
             tracing::warn!(%error, "the standing of a reader could not be read");
             true
-        }
-    }
+        })
 }
 
 fn read<T: serde::de::DeserializeOwned>(value: Option<&Value>) -> Option<T> {
@@ -156,16 +157,16 @@ impl VoiceSight {
             }
             Some(GUILD_EVENT_CREATE | GUILD_EVENT_UPDATE) => {
                 let data = frame.d.as_mut()?;
-                let room = read(data.get("guild_id")).zip(read(data.get("channel_id")));
-                if let Some((guild_id, channel_id)) = room {
-                    if shut_to(pool, self.viewer, channel_id).await {
-                        let id = data.get("id").cloned();
-                        return Some(GatewayFrame::dispatch(
-                            0,
-                            GUILD_EVENT_DELETE,
-                            serde_json::json!({ "guild_id": guild_id, "id": id }),
-                        ));
-                    }
+                let guild_id = read(data.get("guild_id"))?;
+                let id = read(data.get("id"))?;
+                if shut_to(pool, self.viewer, id).await {
+                    return Some(GatewayFrame::dispatch(
+                        0,
+                        GUILD_EVENT_DELETE,
+                        GatewayEvent::payload(&GuildEventDeleteEvent { guild_id, id }),
+                    ));
+                }
+                if let Some(channel_id) = read(data.get("channel_id")) {
                     if audience.sees(pool, guild_id, channel_id).await != Some(true) {
                         data["channel_id"] = Value::Null;
                     }

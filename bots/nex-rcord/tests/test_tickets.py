@@ -4,7 +4,7 @@ import unittest
 from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
-from rcord_bot import ForbiddenError, Permissions
+from rcord_bot import ForbiddenError, Permissions, RcordApiError
 from rcord_bot.files import AttachmentBuilder
 from rcord_bot.models import Message
 
@@ -474,6 +474,28 @@ class TicketJourney(unittest.IsolatedAsyncioTestCase):
         await self.cog.sweep()
         self.assertIn(("delete_channel", TICKET_CHANNEL), self.world.guilds.calls)
         self.assertEqual(len(self.posts_in(LOGS)[-1].files), 1)
+        self.assertEqual(self.tickets.pending_transcripts(GUILD), 0)
+
+    async def test_a_ticket_closed_during_an_outage_keeps_its_channel_until_its_transcript_leaves(self) -> None:
+        category_id = await self.configure(questions=False)
+        await self.click(MEMBER, f"nexp:tk:open:{category_id}")
+        ticket = self.tickets.by_channel(TICKET_CHANNEL)
+        assert ticket is not None
+        self.world.guilds.histories[TICKET_CHANNEL] = [HistoryMessage("902", OTHER, False, "Nous regardons.")]
+        form = await self.click(MEMBER, f"nexp:tk:close:{ticket.ticket_id}")
+        self.world.guilds.scripted["channels"] = [RcordApiError(503, None, "unavailable", method="GET", path="/fake") for _ in range(2)]
+        closed = await self.submit(MEMBER, form.body["custom_id"], {"raison": ""})
+        self.assertTrue(closed.ephemeral)
+        self.assertEqual(self.tickets.pending_transcripts(GUILD), 1)
+        self.world.clock.advance(REOPEN_SECONDS + 1)
+        await self.cog.sweep()
+        self.assertEqual(self.posts_in(LOGS), [])
+        self.assertNotIn(("delete_channel", TICKET_CHANNEL), self.world.guilds.calls)
+        self.world.clock.advance(301)
+        await self.cog.sweep()
+        prepared = await AttachmentBuilder.of(self.posts_in(LOGS)[-1].files[0]).prepare()
+        self.assertIn("Nous regardons.", prepared.data.decode("utf-8"))
+        self.assertIn(("delete_channel", TICKET_CHANNEL), self.world.guilds.calls)
         self.assertEqual(self.tickets.pending_transcripts(GUILD), 0)
 
     async def test_a_failed_opening_removes_the_channel_and_frees_the_slot(self) -> None:

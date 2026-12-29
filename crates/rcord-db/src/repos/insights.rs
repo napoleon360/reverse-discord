@@ -312,10 +312,14 @@ pub async fn settle(pool: &SqlitePool, now: i64) -> sqlx::Result<u64> {
         .fetch_all(pool)
         .await?;
     let mut removed = 0;
+    let mut failed = None;
     for (guild, keep_days) in guilds {
-        removed += settle_guild(pool, guild, today, keep_days).await?;
+        match settle_guild(pool, guild, today, keep_days).await {
+            Ok(gone) => removed += gone,
+            Err(error) => failed = Some(error),
+        }
     }
-    Ok(removed)
+    failed.map_or(Ok(removed), Err)
 }
 
 async fn settle_guild(
