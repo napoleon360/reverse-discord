@@ -114,6 +114,9 @@
     interactive && canModerate && $selection.channelId === message.channel_id,
   );
   const selected = $derived(selecting && $selection.ids.includes(message.id));
+  const reportedRoom = $derived(
+    message.automod === undefined ? undefined : $app.channels.find((entry) => entry.id === message.automod?.channel_id)?.kind,
+  );
   const adult = $derived($app.channels.some((entry) => entry.id === message.channel_id && entry.nsfw === true));
   const replyTarget = $derived(
     message.reply_to === null
@@ -141,6 +144,13 @@
   function jumpToReply(): void {
     if (replyTarget !== null) {
       void jumpToMessage(replyTarget.channel_id, replyTarget.id);
+    }
+  }
+
+  function openReported(): void {
+    const alert = message.automod;
+    if (alert?.message_id !== undefined) {
+      void jumpToMessage(alert.channel_id, alert.message_id);
     }
   }
 
@@ -274,6 +284,9 @@
       alert={message.automod}
       content={message.content}
       authorName={profile?.nick ?? displayName(author, message.author_id)}
+      place={{ channelId: message.channel_id, messageId: message.id }}
+      reviews={interactive && canModerate}
+      onopen={interactive && (reportedRoom === "text" || reportedRoom === "voice") ? openReported : undefined}
       veiled={message.spoiler === true}
     />
   {:catch}

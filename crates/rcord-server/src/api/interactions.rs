@@ -1890,7 +1890,7 @@ async fn reply_public(
         files: data.files,
         ..CreateMessageRequest::default()
     };
-    post(state, pending.bot_user_id, access, body, None, None).await
+    post(state, pending.bot_user_id, access, body, None).await
 }
 
 async fn reply(

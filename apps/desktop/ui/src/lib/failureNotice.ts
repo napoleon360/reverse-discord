@@ -80,6 +80,13 @@ export function failureNotice(failure: FailureInput): FailureNotice {
       action: null,
     };
   }
+  if (code === 40191) {
+    return {
+      title: "Message non publié",
+      body: "Ce serveur fait lire les messages par une IA avant de les publier, et elle ne répond pas. Votre texte n'est pas perdu : réessayez dans un moment.",
+      action: null,
+    };
+  }
   if (code === 40160) {
     return {
       title: "En attente d'une réponse",

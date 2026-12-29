@@ -1,9 +1,11 @@
 pub mod activities;
 pub mod activity_time;
 pub mod ai;
+pub mod ai_place;
 pub mod api;
 pub mod app;
 pub mod auth;
+pub mod automod_ai;
 pub mod automod_watch;
 pub mod changelog;
 pub mod chess_review;

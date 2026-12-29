@@ -164,6 +164,9 @@ class ErrorCodes:
     PUBLIC_WEB_OFF = 40186
     PUBLIC_WEB_PRIVATE = 40187
     PUBLIC_NAME_SHELTERED = 40188
+    AI_EXTERNAL = 40189
+    AUTOMOD_AI_OFF = 40190
+    AUTOMOD_AI_HELD = 40191
     INTERNAL = 50000
     UNAVAILABLE = 50003
     HASHING_BUSY = 50004
@@ -333,6 +336,9 @@ ERROR_EXPLANATIONS: dict[int, str] = {
     40186: "public pages are off on this instance or on this server",
     40187: "only a text channel that everyone may see, without an age limit, can be public on the web",
     40188: "a protected account always appears as a member",
+    40189: "this AI engine sends what it reads to an external service: it must be confirmed first",
+    40190: "AutoMod by AI is not available on this instance",
+    40191: "the message was held back because the AI of this server does not answer: try again in a moment",
     50000: "the server failed: see its logs",
     50003: "the service is unavailable: retry later",
     50004: "authentication is busy: retry in a few seconds",

@@ -515,6 +515,8 @@ pub struct MessageUpdate {
     pub attachments: Option<Vec<Attachment>>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub spoiler: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automod: Option<Box<crate::automod::AutomodAlert>>,
 }
 
 impl MessageUpdate {
@@ -533,6 +535,7 @@ impl MessageUpdate {
             app: message.app.clone(),
             attachments: None,
             spoiler: message.spoiler,
+            automod: message.automod.clone(),
         }
     }
 

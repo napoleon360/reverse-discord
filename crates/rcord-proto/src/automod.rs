@@ -1,4 +1,5 @@
-use crate::ids::{ChannelId, GuildId, RoleId, Snowflake, UserId};
+use crate::ids::{ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
+use crate::instance_ai::AiPlace;
 use serde::{Deserialize, Serialize};
 
 pub type AutomodRuleId = Snowflake;
@@ -35,6 +36,18 @@ pub const AUTOMOD_DEFAULT_RAID_WINDOW_SECS: u32 = 60;
 pub const AUTOMOD_LOCKDOWN_MIN_SECS: u32 = 60;
 pub const AUTOMOD_LOCKDOWN_MAX_SECS: u32 = 86_400;
 pub const AUTOMOD_DEFAULT_LOCKDOWN_SECS: u32 = 900;
+pub const AUTOMOD_POLICY_MAX_CHARS: usize = 400;
+pub const AUTOMOD_CONFIDENCE_MIN: u32 = 70;
+pub const AUTOMOD_CONFIDENCE_MAX: u32 = 95;
+pub const AUTOMOD_DEFAULT_CONFIDENCE: u32 = 85;
+pub const AUTOMOD_REASON_MAX_CHARS: usize = 200;
+pub const AUTOMOD_AI_RULES_MAX: i64 = 3;
+pub const AUTOMOD_AI_OFF_CODE: i32 = 40190;
+pub const AUTOMOD_AI_OFF: &str = "AutoMod by AI is not available on this instance";
+pub const AUTOMOD_AI_HELD_CODE: i32 = 40191;
+pub const AUTOMOD_AI_HELD: &str =
+    "this server holds messages back while its AI does not answer: try again in a moment";
+pub const GUILD_AUTOMOD_UPDATE: &str = "GUILD_AUTOMOD_UPDATE";
 pub const INVITES_PAUSED_CODE: i32 = 40101;
 pub const INVITES_PAUSED: &str = "this server paused its invitations after a wave of arrivals";
 pub const NEWCOMER_HOLD_CODE: i32 = 40102;
@@ -56,16 +69,18 @@ pub enum AutomodTrigger {
     MentionSpam,
     Spam,
     Raid,
+    AiPolicy,
 }
 
 impl AutomodTrigger {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Keyword,
         Self::Link,
         Self::Invite,
         Self::MentionSpam,
         Self::Spam,
         Self::Raid,
+        Self::AiPolicy,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -76,6 +91,7 @@ impl AutomodTrigger {
             Self::MentionSpam => "mention_spam",
             Self::Spam => "spam",
             Self::Raid => "raid",
+            Self::AiPolicy => "ai_policy",
         }
     }
 
@@ -83,9 +99,21 @@ impl AutomodTrigger {
         !matches!(self, Self::Raid)
     }
 
+    pub const fn asks_an_ai(self) -> bool {
+        matches!(self, Self::AiPolicy)
+    }
+
     pub fn parse(raw: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.as_str() == raw)
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiFallback {
+    #[default]
+    Allow,
+    Hold,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +136,28 @@ pub struct AutomodTriggerMetadata {
     pub join_window_secs: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lockdown_secs: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_confidence: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<AiFallback>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adult_channels: Option<bool>,
+}
+
+impl AutomodTriggerMetadata {
+    pub fn confidence_floor(&self) -> u32 {
+        self.min_confidence.unwrap_or(AUTOMOD_DEFAULT_CONFIDENCE)
+    }
+
+    pub fn holds_without_answer(&self) -> bool {
+        self.fallback == Some(AiFallback::Hold)
+    }
+
+    pub fn reads_adult_channels(&self) -> bool {
+        self.adult_channels == Some(true)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,11 +168,13 @@ pub enum AutomodAction {
     Timeout { duration_secs: u32 },
     PauseInvites,
     HoldNewcomers,
+    DeleteMessage,
 }
 
 impl AutomodAction {
     pub const fn fits(&self, trigger: AutomodTrigger) -> bool {
         match self {
+            Self::DeleteMessage => trigger.asks_an_ai(),
             Self::SendAlert { .. } => true,
             Self::BlockMessage | Self::Timeout { .. } => trigger.screens_messages(),
             Self::PauseInvites | Self::HoldNewcomers => !trigger.screens_messages(),
@@ -146,11 +198,19 @@ pub struct AutomodRule {
     pub exempt_channel_ids: Vec<ChannelId>,
     #[serde(default)]
     pub creator_id: Option<UserId>,
+    #[serde(skip)]
+    pub outside_ack: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
 
 impl AutomodRule {
+    pub fn deletes(&self) -> bool {
+        self.actions
+            .iter()
+            .any(|action| matches!(action, AutomodAction::DeleteMessage))
+    }
+
     pub fn blocks(&self) -> bool {
         self.actions
             .iter()
@@ -194,15 +254,11 @@ impl AutomodRule {
     }
 }
 
-fn enabled_by_default() -> bool {
-    true
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateAutomodRuleRequest {
     pub name: String,
-    #[serde(default = "enabled_by_default")]
-    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
     pub trigger_type: AutomodTrigger,
     #[serde(default)]
     pub trigger_metadata: AutomodTriggerMetadata,
@@ -211,6 +267,12 @@ pub struct CreateAutomodRuleRequest {
     pub exempt_role_ids: Vec<RoleId>,
     #[serde(default)]
     pub exempt_channel_ids: Vec<ChannelId>,
+}
+
+impl CreateAutomodRuleRequest {
+    pub fn starts_enabled(&self) -> bool {
+        !self.trigger_type.asks_an_ai() && self.enabled.unwrap_or(true)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -227,6 +289,10 @@ pub struct UpdateAutomodRuleRequest {
     pub exempt_role_ids: Option<Vec<RoleId>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exempt_channel_ids: Option<Vec<ChannelId>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirm_external: bool,
 }
 
 impl UpdateAutomodRuleRequest {
@@ -237,6 +303,16 @@ impl UpdateAutomodRuleRequest {
             && self.actions.is_none()
             && self.exempt_role_ids.is_none()
             && self.exempt_channel_ids.is_none()
+            && !self.confirm_external
+    }
+
+    pub fn only_stops(&self) -> bool {
+        self.enabled == Some(false)
+            && Self {
+                enabled: None,
+                ..self.clone()
+            }
+            .is_empty()
     }
 }
 
@@ -251,6 +327,105 @@ pub struct AutomodAlert {
     pub blocked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_secs: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<MessageId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub false_positive: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutomodReviewRequest {
+    pub false_positive: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildAutomodEvent {
+    pub guild_id: GuildId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestAutomodRequest {
+    pub content: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiSilence {
+    Slow,
+    Absent,
+    Busy,
+    Invalid,
+    Paused,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutomodTestResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silence: Option<AiSilence>,
+    pub matched: bool,
+    pub triggers: bool,
+    pub confidence: u32,
+    pub min_confidence: u32,
+    pub reason: String,
+    pub duration_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiGate {
+    Open,
+    NotConfigured,
+    NotAllowed,
+    AwaitingAdmin,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiSilences {
+    pub slow: u32,
+    pub absent: u32,
+    pub busy: u32,
+    pub invalid: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiRuleState {
+    pub rule_id: AutomodRuleId,
+    pub awaiting_team: bool,
+    pub read: u32,
+    pub matched: u32,
+    pub silences: AiSilences,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_silence: Option<AiSilence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_silence_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_p95_ms: Option<u64>,
+    pub waits: u32,
+    pub false_positives: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildAutomodAi {
+    pub gate: AiGate,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<AiPlace>,
+    pub rules_max: i64,
+    pub since: i64,
+    pub rules: Vec<AiRuleState>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuildAiNotice {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<AiPlace>,
+    pub automod_channel_ids: Vec<ChannelId>,
+    pub summaries: bool,
 }
 
 pub fn blocked_message(rule_name: &str, matched: Option<&str>) -> String {
@@ -383,8 +558,63 @@ pub fn validated_metadata(
             )?),
             ..AutomodTriggerMetadata::default()
         },
+        AutomodTrigger::AiPolicy => AutomodTriggerMetadata {
+            policy: Some(policy_text(raw.policy.as_deref().unwrap_or_default())?),
+            min_confidence: Some(bounded(
+                "min_confidence",
+                raw.min_confidence,
+                AUTOMOD_DEFAULT_CONFIDENCE,
+                AUTOMOD_CONFIDENCE_MIN..=AUTOMOD_CONFIDENCE_MAX,
+            )?),
+            fallback: Some(raw.fallback.unwrap_or_default()),
+            adult_channels: Some(raw.reads_adult_channels()),
+            ..AutomodTriggerMetadata::default()
+        },
     };
     Ok(metadata)
+}
+
+fn policy_text(raw: &str) -> Result<String, String> {
+    let policy: String = raw
+        .trim()
+        .chars()
+        .filter(|c| *c == '\n' || !(c.is_control() || hides_text(*c)))
+        .collect();
+    let policy = policy.trim();
+    if policy.is_empty() || policy.chars().count() > AUTOMOD_POLICY_MAX_CHARS {
+        return Err(format!(
+            "policy must contain between 1 and {AUTOMOD_POLICY_MAX_CHARS} characters"
+        ));
+    }
+    Ok(policy.to_string())
+}
+
+const fn hides_text(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{61c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{feff}'
+            | '\u{e0000}'..='\u{e007f}'
+    )
+}
+
+pub fn shown_reason(raw: &str) -> String {
+    let plain: String = raw
+        .chars()
+        .filter(|c| !hides_text(*c))
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    if plain.chars().count() <= AUTOMOD_REASON_MAX_CHARS {
+        return plain;
+    }
+    let mut kept: String = plain.chars().take(AUTOMOD_REASON_MAX_CHARS - 1).collect();
+    kept.push('…');
+    kept
 }
 
 fn bounded(
@@ -439,7 +669,21 @@ pub fn validated_actions(
         }
         kept.push(action.clone());
     }
+    if trigger.asks_an_ai() {
+        ai_actions_problem(&kept).map_or(Ok(()), |problem| Err(problem.to_string()))?;
+    }
     Ok(kept)
+}
+
+fn ai_actions_problem(actions: &[AutomodAction]) -> Option<&'static str> {
+    let has = |wanted: fn(&AutomodAction) -> bool| actions.iter().any(wanted);
+    let blocks = has(|action| matches!(action, AutomodAction::BlockMessage));
+    let deletes = has(|action| matches!(action, AutomodAction::DeleteMessage));
+    let alerts = has(|action| matches!(action, AutomodAction::SendAlert { .. }));
+    if blocks && deletes {
+        return Some("an AI rule blocks a message or deletes it, not both");
+    }
+    (!blocks && !alerts).then_some("an AI rule that does not block tells the team in an alert")
 }
 
 fn latin_twin(c: char) -> char {
@@ -974,6 +1218,96 @@ mod tests {
     }
 
     #[test]
+    fn an_ai_policy_is_bounded_plain_and_always_seen_by_a_person() {
+        let policy = |text: &str| AutomodTriggerMetadata {
+            policy: Some(text.into()),
+            ..AutomodTriggerMetadata::default()
+        };
+        let kept = validated_metadata(
+            AutomodTrigger::AiPolicy,
+            &AutomodTriggerMetadata {
+                keywords: list(&["ailleurs"]),
+                ..policy("  Détecter les \u{202e}arnaques\u{0}.\nEt l'hameçonnage. ")
+            },
+        )
+        .expect("policy");
+        assert_eq!(
+            kept.policy.as_deref(),
+            Some("Détecter les arnaques.\nEt l'hameçonnage.")
+        );
+        assert_eq!(kept.confidence_floor(), AUTOMOD_DEFAULT_CONFIDENCE);
+        assert!(kept.keywords.is_empty());
+        assert!(!kept.holds_without_answer() && !kept.reads_adult_channels());
+        let longest = "é".repeat(AUTOMOD_POLICY_MAX_CHARS);
+        assert!(validated_metadata(AutomodTrigger::AiPolicy, &policy(&longest)).is_ok());
+        for refused in [
+            policy(" \u{200b} "),
+            policy(&format!("{longest}e")),
+            AutomodTriggerMetadata {
+                min_confidence: Some(69),
+                ..policy("x")
+            },
+            AutomodTriggerMetadata {
+                min_confidence: Some(96),
+                ..policy("x")
+            },
+            AutomodTriggerMetadata::default(),
+        ] {
+            assert!(validated_metadata(AutomodTrigger::AiPolicy, &refused).is_err());
+        }
+        let alert = AutomodAction::SendAlert {
+            channel_id: ChannelId::from_u64(9),
+        };
+        let timeout = AutomodAction::Timeout { duration_secs: 60 };
+        let checked = |actions: &[AutomodAction]| {
+            validated_actions(AutomodTrigger::AiPolicy, actions, &[60]).is_ok()
+        };
+        assert!(checked(std::slice::from_ref(&alert)));
+        assert!(checked(&[AutomodAction::BlockMessage]));
+        assert!(checked(&[
+            AutomodAction::DeleteMessage,
+            alert.clone(),
+            timeout.clone()
+        ]));
+        assert!(!checked(&[AutomodAction::DeleteMessage]));
+        assert!(!checked(std::slice::from_ref(&timeout)));
+        assert!(!checked(&[
+            AutomodAction::BlockMessage,
+            AutomodAction::DeleteMessage
+        ]));
+        assert!(!checked(&[AutomodAction::PauseInvites]));
+        assert!(
+            validated_actions(
+                AutomodTrigger::Keyword,
+                &[AutomodAction::DeleteMessage],
+                &[60]
+            )
+            .is_err(),
+            "only an AI rule deletes after the fact"
+        );
+        let request: CreateAutomodRuleRequest = serde_json::from_value(json!({
+            "name": "IA", "enabled": true, "trigger_type": "ai_policy", "actions": []
+        }))
+        .expect("request");
+        assert!(!request.starts_enabled(), "an AI rule always starts off");
+    }
+
+    #[test]
+    fn a_reason_is_plain_text_and_bounded() {
+        assert_eq!(
+            shown_reason("Arnaque\u{202e} au\n\tplacement\u{0} "),
+            "Arnaque au placement"
+        );
+        let long = shown_reason(&"é".repeat(AUTOMOD_REASON_MAX_CHARS * 3));
+        assert_eq!(long.chars().count(), AUTOMOD_REASON_MAX_CHARS);
+        assert!(long.ends_with('…'));
+        assert_eq!(
+            shown_reason("<b>**[x](https://e.org)**</b>"),
+            "<b>**[x](https://e.org)**</b>"
+        );
+    }
+
+    #[test]
     fn rules_have_stable_json_shapes_and_answer_their_actions() {
         let rule = AutomodRule {
             id: Snowflake::from_u64(3),
@@ -995,6 +1329,7 @@ mod tests {
             exempt_role_ids: vec![RoleId::from_u64(4)],
             exempt_channel_ids: vec![ChannelId::from_u64(8)],
             creator_id: Some(UserId::from_u64(2)),
+            outside_ack: Some(3),
             created_at: 1,
             updated_at: 2,
         };
@@ -1008,7 +1343,8 @@ mod tests {
                 { "type": "timeout", "duration_secs": 60 }
             ])
         );
-        assert!(rule.blocks());
+        assert!(wire.get("outside_ack").is_none());
+        assert!(rule.blocks() && !rule.deletes());
         assert_eq!(rule.alert_channel(), Some(ChannelId::from_u64(9)));
         assert_eq!(rule.timeout_secs(), Some(60));
         assert!(rule.exempts(ChannelId::from_u64(8), None));
@@ -1022,8 +1358,19 @@ mod tests {
             "actions": [{ "type": "block_message" }]
         }))
         .expect("create");
-        assert!(request.enabled);
+        assert!(request.starts_enabled());
         assert!(UpdateAutomodRuleRequest::default().is_empty());
+        let stop = UpdateAutomodRuleRequest {
+            enabled: Some(false),
+            updated_at: Some(4),
+            ..UpdateAutomodRuleRequest::default()
+        };
+        assert!(stop.only_stops());
+        assert!(!UpdateAutomodRuleRequest {
+            name: Some("x".into()),
+            ..stop
+        }
+        .only_stops());
         for kind in AutomodTrigger::ALL {
             assert_eq!(AutomodTrigger::parse(kind.as_str()), Some(kind));
         }

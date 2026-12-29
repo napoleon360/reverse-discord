@@ -78,6 +78,7 @@
 
   const guild = $derived($app.guilds.find((entry) => entry.id === openedFor) ?? null);
   const canManage = $derived(grants(guildPermissions($app), MANAGE_GUILD));
+  const AI_READS = "Vérification : une IA lit-elle des messages de ce serveur ?";
 
   $effect(() => {
     if ($app.rolePreview !== null) {
@@ -617,6 +618,13 @@
         <loaded.default guildId={openedFor} />
       {:catch}
         <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Impossible de savoir hors ligne si ce serveur compte son activité : reconnectez-vous puis réessayez.</p>
+      {/await}
+      {#await import("./guild/AiNotice.svelte")}
+        <p class="ui-hint" role="status">{AI_READS}</p>
+      {:then loaded}
+        <loaded.default guildId={openedFor} waiting={AI_READS} />
+      {:catch}
+        <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Impossible de savoir hors ligne si une IA lit des messages de ce serveur : reconnectez-vous puis réessayez.</p>
       {/await}
     {/if}
 

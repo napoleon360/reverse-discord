@@ -1036,7 +1036,9 @@
 
       <section aria-labelledby="admin-instance-ai-title">
         <h3 id="admin-instance-ai-title">IA locale de l'instance</h3>
-        {#await import("./admin/InstanceAiSettings.svelte") then loaded}
+        {#await import("./admin/InstanceAiSettings.svelte")}
+          <p class="ui-hint" role="status">Chargement… Tout ce que lit l'IA part vers le moteur réglé ici, qui peut être un service extérieur.</p>
+        {:then loaded}
           <loaded.default />
         {:catch}
           <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Réglages de l'IA locale indisponible hors ligne : reconnectez-vous puis réessayez.</p>

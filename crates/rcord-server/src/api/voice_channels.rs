@@ -101,6 +101,7 @@ pub async fn set_status(
                 mentions: 0,
                 posted: false,
                 spoiler: false,
+                written: None,
             },
         )
         .await?;

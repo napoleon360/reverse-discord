@@ -237,7 +237,7 @@ async fn post_link(
                 content,
                 ..CreateMessageRequest::default()
             };
-            super::messages::post(state, user_id, access, body, None, None)
+            super::messages::post(state, user_id, access, body, None)
                 .await
                 .ok()
                 .map(|message| message.id)

@@ -351,7 +351,7 @@ export type ChannelKind = "text" | "voice" | "category" | "forum" | "stage" | "m
 
 export type GuildFolder = { id: number | null; name?: string; color?: number; guild_ids: Id[] };
 
-export type AutomodTrigger = "keyword" | "link" | "invite" | "mention_spam" | "spam" | "raid";
+export type AutomodTrigger = "keyword" | "link" | "invite" | "mention_spam" | "spam" | "raid" | "ai_policy";
 
 export type AutomodAlert = {
   rule_id: Id;
@@ -361,6 +361,11 @@ export type AutomodAlert = {
   matched?: string;
   blocked: boolean;
   timeout_secs?: number;
+  deleted?: boolean;
+  confidence?: number;
+  reason?: string;
+  message_id?: Id;
+  false_positive?: boolean;
 };
 
 export type ChannelPatch = {
@@ -702,6 +707,8 @@ export type AuditActionType =
   | "automod_rule_update"
   | "automod_rule_delete"
   | "automod_block_message"
+  | "automod_delete_message"
+  | "automod_alert_review"
   | "member_move"
   | "member_server_mute"
   | "member_server_deafen"

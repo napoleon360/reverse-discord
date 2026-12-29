@@ -1,6 +1,6 @@
 use super::audit::Audit;
 use super::automod::{screen, Screening};
-use super::messages::{post, validated_attachments};
+use super::messages::{compose, validated_attachments, ReplyRule};
 use super::moderation::require_participation;
 use super::roles::{channel_access, ChannelAccess};
 use super::threads::{announce, validated_name};
@@ -555,13 +555,21 @@ pub async fn create_post(
     }
     state.throttle(&format!("forum-post:{}", user.id), POST_LIMIT, POST_WINDOW)?;
     let channel = access.channel.clone();
-    let screened = format!("{title}\n{}", body.content);
     let request = CreateMessageRequest {
         content: body.content,
         attachment_ids,
         ..CreateMessageRequest::default()
     };
-    let starter = post(&state, user.id, access, request, None, Some(&screened)).await?;
+    let (starter, later) = compose(
+        &state,
+        user.id,
+        access,
+        request,
+        None,
+        Some(&title),
+        ReplyRule::Live,
+    )
+    .await?;
     let stamp = now();
     let thread = Thread {
         id: state.next_id().await,
@@ -584,6 +592,9 @@ pub async fn create_post(
     let created = decorated(&state, created).await?;
     announce(&state, THREAD_CREATE, &created.thread);
     announce_post(&state, &created);
+    if let Some(later) = later {
+        later.start(&state, &starter, Some(created.thread.id));
+    }
     Ok(Json(created))
 }
 
@@ -639,6 +650,7 @@ pub(super) async fn apply_post_update(
                 mentions: 0,
                 posted: false,
                 spoiler: false,
+                written: None,
             },
         )
         .await?;

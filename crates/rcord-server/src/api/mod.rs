@@ -13,6 +13,7 @@ pub mod auth;
 mod automation_engine;
 pub mod automations;
 pub mod automod;
+pub mod automod_ai;
 #[cfg(test)]
 mod bench;
 pub mod bookmarks;

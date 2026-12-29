@@ -37,6 +37,7 @@
     member_nick_update: "Pseudo changé",
     message_delete: "Message supprimé",
     automod_block_message: "Message bloqué par l'AutoMod",
+    automod_delete_message: "Message supprimé par l'AutoMod",
   };
 
   let { view, onclose }: Props = $props();

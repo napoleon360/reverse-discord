@@ -1,7 +1,10 @@
 use super::audit::Audit;
+use super::automod_ai::{agreed, held_back, read_before, require_open, tell_team, Later};
+use super::guide::settings_changed;
 use super::guilds::require_permission;
 use super::moderation::apply_timeout;
 use crate::auth::AuthUser;
+use crate::automod_ai::{Verdict, Written};
 use crate::automod_watch::SpamHistory;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
@@ -16,11 +19,12 @@ use rcord_proto::automod::{
     alert_excerpt, blocked_message, invite_links, keyword_hit, link_hit, mention_spam, rule_name,
     similarity_percent, spam_burst, spam_print, validated_actions, validated_metadata,
     AutomodAction, AutomodAlert, AutomodRule, AutomodRuleId, AutomodTrigger,
-    CreateAutomodRuleRequest, UpdateAutomodRuleRequest, AUTOMOD_BLOCKED_CODE,
+    CreateAutomodRuleRequest, UpdateAutomodRuleRequest, AUTOMOD_AI_RULES_MAX, AUTOMOD_BLOCKED_CODE,
     AUTOMOD_DEFAULT_SIMILARITY, AUTOMOD_DEFAULT_SPAM_WINDOW_SECS, AUTOMOD_EXEMPT_MAX,
     AUTOMOD_RULES_MAX,
 };
 use rcord_proto::gateway::{MessageCreate, MESSAGE_CREATE};
+use rcord_proto::guide::next_version;
 use rcord_proto::ids::{ChannelId, GuildId, RoleId, UserId};
 use rcord_proto::moderation::{AuditActionType, TIMEOUT_DURATIONS};
 use rcord_proto::rest::{Channel, ChannelType, Message};
@@ -225,26 +229,38 @@ pub async fn create(
         &body.exempt_channel_ids,
     )
     .await?;
+    if body.trigger_type.asks_an_ai() {
+        require_open(&state).await?;
+    }
     throttle(&state, user.id)?;
     let stamp = now();
     let rule = AutomodRule {
         id: state.next_id().await,
         guild_id,
         name,
-        enabled: body.enabled,
+        enabled: body.starts_enabled(),
         trigger_type: body.trigger_type,
         trigger_metadata: metadata,
         actions,
         exempt_role_ids,
         exempt_channel_ids,
         creator_id: Some(user.id),
+        outside_ack: None,
         created_at: stamp,
         updated_at: stamp,
     };
-    if rules::insert(&state.db.pool, &rule).await? == InsertOutcome::LimitReached {
-        return Err(AppError::BadRequest(format!(
-            "a guild holds at most {AUTOMOD_RULES_MAX} AutoMod rules"
-        )));
+    match rules::insert(&state.db.pool, &rule).await? {
+        InsertOutcome::Created => {}
+        InsertOutcome::LimitReached => {
+            return Err(AppError::BadRequest(format!(
+                "a guild holds at most {AUTOMOD_RULES_MAX} AutoMod rules"
+            )))
+        }
+        InsertOutcome::AiLimitReached => {
+            return Err(AppError::BadRequest(format!(
+                "a guild holds at most {AUTOMOD_AI_RULES_MAX} AI rules"
+            )))
+        }
     }
     Audit::new(guild_id, user.id, AuditActionType::AutomodRuleCreate)
         .target(rule.id)
@@ -252,9 +268,13 @@ pub async fn create(
             "name": rule.name,
             "trigger_type": rule.trigger_type,
             "enabled": rule.enabled,
+            "policy": rule.trigger_metadata.policy,
         }))
         .record(&state)
         .await;
+    if rule.trigger_type.asks_an_ai() {
+        tell_team(&state, guild_id).await;
+    }
     Ok(Json(rule))
 }
 
@@ -269,9 +289,27 @@ pub async fn update(
     if body.is_empty() {
         return Err(AppError::BadRequest("nothing to change".into()));
     }
+    if body.only_stops() {
+        throttle(&state, user.id)?;
+        return stop(&state, user.id, guild_id, AutomodRuleId::from_u64(rule_id))
+            .await
+            .map(Json);
+    }
     let current = rules::get(&state.db.pool, guild_id, AutomodRuleId::from_u64(rule_id))
         .await?
         .ok_or(AppError::NotFound)?;
+    let asks = current.trigger_type.asks_an_ai();
+    if asks && body.updated_at.is_none() {
+        return Err(AppError::BadRequest(
+            "updated_at: send back the version that was read".into(),
+        ));
+    }
+    if body
+        .updated_at
+        .is_some_and(|read| read != current.updated_at)
+    {
+        return Err(settings_changed());
+    }
     let mut next = current.clone();
     if let Some(raw) = &body.name {
         next.name = rule_name(raw).ok_or_else(|| {
@@ -307,20 +345,62 @@ pub async fn update(
     .await?;
     next.exempt_role_ids = exempt_role_ids;
     next.exempt_channel_ids = exempt_channel_ids;
-    throttle(&state, user.id)?;
-    next.updated_at = now();
-    if !rules::update(&state.db.pool, &next).await? {
-        return Err(AppError::NotFound);
+    if asks && next.enabled && (!current.enabled || body.confirm_external) {
+        next.outside_ack = agreed(&state, &current, body.confirm_external).await?;
     }
-    Audit::new(guild_id, user.id, AuditActionType::AutomodRuleUpdate)
-        .target(next.id)
-        .changes(serde_json::json!({
-            "name": { "old": current.name, "new": next.name },
-            "enabled": { "old": current.enabled, "new": next.enabled },
-        }))
-        .record(&state)
-        .await;
+    throttle(&state, user.id)?;
+    next.updated_at = next_version(now(), Some(current.updated_at));
+    if !rules::update(&state.db.pool, &next, current.updated_at).await? {
+        return Err(settings_changed());
+    }
+    changed(&state, user.id, &current, &next).await;
     Ok(Json(next))
+}
+
+async fn stop(
+    state: &AppState,
+    user_id: UserId,
+    guild_id: GuildId,
+    rule_id: AutomodRuleId,
+) -> AppResult<AutomodRule> {
+    loop {
+        let current = rules::get(&state.db.pool, guild_id, rule_id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        let next = AutomodRule {
+            enabled: false,
+            updated_at: next_version(now(), Some(current.updated_at)),
+            ..current.clone()
+        };
+        if rules::update(&state.db.pool, &next, current.updated_at).await? {
+            changed(state, user_id, &current, &next).await;
+            return Ok(next);
+        }
+    }
+}
+
+async fn changed(state: &AppState, user_id: UserId, before: &AutomodRule, after: &AutomodRule) {
+    let mut changes = serde_json::json!({
+        "name": { "old": before.name, "new": after.name },
+        "enabled": { "old": before.enabled, "new": after.enabled },
+    });
+    if before.trigger_metadata.policy != after.trigger_metadata.policy {
+        changes["policy"] = serde_json::json!({
+            "old": before.trigger_metadata.policy,
+            "new": after.trigger_metadata.policy,
+        });
+    }
+    if before.outside_ack != after.outside_ack {
+        changes["external_service"] = serde_json::json!({ "old": false, "new": true });
+    }
+    Audit::new(after.guild_id, user_id, AuditActionType::AutomodRuleUpdate)
+        .target(after.id)
+        .changes(changes)
+        .record(state)
+        .await;
+    if after.trigger_type.asks_an_ai() {
+        tell_team(state, after.guild_id).await;
+    }
 }
 
 pub async fn remove(
@@ -339,6 +419,10 @@ pub async fn remove(
         .changes(serde_json::json!({ "name": removed.name }))
         .record(&state)
         .await;
+    if removed.trigger_type.asks_an_ai() {
+        state.automod_ai.forget(removed.id);
+        tell_team(&state, guild_id).await;
+    }
     Ok("ok")
 }
 
@@ -350,6 +434,13 @@ pub(super) struct Screening<'a> {
     pub mentions: usize,
     pub posted: bool,
     pub spoiler: bool,
+    pub written: Option<Written<'a>>,
+}
+
+#[derive(Default)]
+pub(super) struct Screened {
+    pub waited: bool,
+    pub later: Option<Later>,
 }
 
 impl Screening<'_> {
@@ -358,9 +449,20 @@ impl Screening<'_> {
     }
 }
 
-struct Triggered {
-    rule: AutomodRule,
+pub(super) struct Triggered {
+    pub rule: AutomodRule,
     matched: Option<String>,
+    verdict: Option<Verdict>,
+}
+
+impl Triggered {
+    pub fn by_ai(rule: AutomodRule, verdict: Verdict) -> Self {
+        Self {
+            rule,
+            matched: None,
+            verdict: Some(verdict),
+        }
+    }
 }
 
 fn instance_hosts(state: &AppState) -> Vec<String> {
@@ -412,7 +514,7 @@ async fn hit(
         AutomodTrigger::MentionSpam => {
             mention_spam(metadata.mention_limit, screening.mentions).then_some(None)
         }
-        AutomodTrigger::Spam | AutomodTrigger::Raid => None,
+        AutomodTrigger::Spam | AutomodTrigger::Raid | AutomodTrigger::AiPolicy => None,
     })
 }
 
@@ -461,30 +563,35 @@ fn spam_hit(rule: &AutomodRule, print: &str, history: &SpamHistory) -> Option<Op
     spam_burst(similar, metadata.spam_count).then(|| Some(format!("{}x/{window}s", similar + 1)))
 }
 
-pub(super) async fn screen(state: &AppState, screening: Screening<'_>) -> AppResult<()> {
+pub(super) async fn screen(state: &AppState, screening: Screening<'_>) -> AppResult<Screened> {
     if screening.granted.grants(Permissions::MANAGE_GUILD) {
-        return Ok(());
+        return Ok(Screened::default());
     }
     let guild_id = screening.channel.guild_id;
     let pool = &state.db.pool;
     let enabled = rules::enabled(pool, guild_id).await?;
     if enabled.is_empty() {
-        return Ok(());
+        return Ok(Screened::default());
     }
     if guilds::get(pool, guild_id)
         .await?
         .is_some_and(|guild| guild.owner_id == screening.author)
     {
-        return Ok(());
+        return Ok(Screened::default());
     }
     let member_roles = roles::member_role_ids(pool, guild_id, screening.author).await?;
     let mut triggered: Vec<Triggered> = Vec::new();
     let mut burst: Option<Option<(String, SpamHistory)>> = None;
+    let mut asking: Vec<AutomodRule> = Vec::new();
     for rule in enabled {
         if !rule.trigger_type.screens_messages()
             || rule.exempts(screening.channel.id, screening.channel.parent_id)
             || rule.exempts_roles(&member_roles)
         {
+            continue;
+        }
+        if rule.trigger_type.asks_an_ai() {
+            asking.push(rule);
             continue;
         }
         let matched = if rule.trigger_type == AutomodTrigger::Spam {
@@ -499,41 +606,71 @@ pub(super) async fn screen(state: &AppState, screening: Screening<'_>) -> AppRes
             hit(state, &rule, &screening).await?
         };
         if let Some(matched) = matched {
-            triggered.push(Triggered { rule, matched });
+            triggered.push(Triggered {
+                rule,
+                matched,
+                verdict: None,
+            });
         }
     }
-    if triggered.is_empty() {
-        return Ok(());
+    let mut held = false;
+    let mut screened = Screened::default();
+    if !asking.is_empty() && !triggered.iter().any(|entry| entry.rule.blocks()) {
+        let reading = read_before(state, &screening, asking).await?;
+        triggered.extend(reading.triggered);
+        held = reading.held;
+        screened = Screened {
+            waited: reading.waited,
+            later: reading.later,
+        };
     }
     let blocking = triggered
         .iter()
         .find(|entry| entry.rule.blocks())
         .map(|entry| (entry.rule.name.clone(), entry.matched.clone()));
     for entry in &triggered {
-        enforce(state, &screening, entry, blocking.is_some()).await;
+        enforce(state, &screening, entry, held || blocking.is_some()).await;
     }
     match blocking {
         Some((name, matched)) => Err(AppError::Proto(ProtoError::new(
             AUTOMOD_BLOCKED_CODE,
             blocked_message(&name, matched.as_deref()),
         ))),
-        None => Ok(()),
+        None if held => Err(held_back()),
+        None => Ok(screened),
     }
 }
 
-async fn enforce(state: &AppState, screening: &Screening<'_>, entry: &Triggered, blocked: bool) {
-    let guild_id = screening.channel.guild_id;
+pub(super) fn alert_of(
+    screening: &Screening<'_>,
+    entry: &Triggered,
+    blocked: bool,
+) -> AutomodAlert {
     let rule = &entry.rule;
-    let timeout_secs = rule.timeout_secs();
-    let alert = AutomodAlert {
+    AutomodAlert {
         rule_id: rule.id,
         rule_name: rule.name.clone(),
         trigger_type: rule.trigger_type,
         channel_id: screening.channel.id,
         matched: entry.matched.clone(),
         blocked,
-        timeout_secs,
-    };
+        timeout_secs: rule.timeout_secs(),
+        deleted: false,
+        confidence: entry.verdict.as_ref().map(|verdict| verdict.confidence),
+        reason: entry
+            .verdict
+            .as_ref()
+            .map(|verdict| verdict.reason.clone())
+            .filter(|reason| !reason.is_empty()),
+        message_id: None,
+        false_positive: false,
+    }
+}
+
+async fn enforce(state: &AppState, screening: &Screening<'_>, entry: &Triggered, blocked: bool) {
+    let guild_id = screening.channel.guild_id;
+    let rule = &entry.rule;
+    let alert = alert_of(screening, entry, blocked);
     if let Some(log_channel) = rule.alert_channel() {
         if let Err(error) = send_alert(state, log_channel, screening, &alert, rule.creator_id).await
         {
@@ -549,11 +686,17 @@ async fn enforce(state: &AppState, screening: &Screening<'_>, entry: &Triggered,
                 "trigger_type": rule.trigger_type,
                 "channel_id": screening.channel.id,
                 "matched": entry.matched.as_ref().filter(|_| !screening.veiled()),
+                "confidence": alert.confidence,
             }))
             .record(state)
             .await;
     }
-    if let Some(secs) = timeout_secs {
+    sanction(state, screening, rule).await;
+}
+
+pub(super) async fn sanction(state: &AppState, screening: &Screening<'_>, rule: &AutomodRule) {
+    let guild_id = screening.channel.guild_id;
+    if let Some(secs) = rule.timeout_secs() {
         match timeout_authorized(state, guild_id, rule.creator_id, screening.author).await {
             Ok(true) => {
                 let until = now().saturating_add(i64::from(secs));
@@ -601,6 +744,11 @@ pub(super) async fn post_raid_alert(
         matched: Some(matched),
         blocked: false,
         timeout_secs: None,
+        deleted: false,
+        confidence: None,
+        reason: None,
+        message_id: None,
+        false_positive: false,
     };
     let message = Message {
         automod: Some(Box::new(alert.clone())),
@@ -625,7 +773,7 @@ pub(super) async fn post_raid_alert(
     Ok(())
 }
 
-async fn send_alert(
+pub(super) async fn send_alert(
     state: &AppState,
     log_channel: ChannelId,
     screening: &Screening<'_>,
@@ -640,10 +788,16 @@ async fn send_alert(
     else {
         return Ok(());
     };
-    let excerpt = if excerpt_shown(state, creator, screening.channel, &channel).await? {
+    let shown = excerpt_shown(state, creator, screening.channel, &channel).await?;
+    let excerpt = if shown {
         alert_excerpt(screening.content)
     } else {
         String::new()
+    };
+    let alert = AutomodAlert {
+        reason: alert.reason.clone().filter(|_| shown),
+        message_id: alert.message_id.filter(|_| shown),
+        ..alert.clone()
     };
     let message = Message {
         automod: Some(Box::new(alert.clone())),
@@ -658,7 +812,7 @@ async fn send_alert(
     if !messages::create(pool, &draft).await? {
         return Ok(());
     }
-    rules::record_alert(pool, message.id, alert).await?;
+    rules::record_alert(pool, message.id, &alert).await?;
     let _ = state.events.send(GatewayEvent::channel(
         channel.guild_id,
         channel.id,

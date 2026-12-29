@@ -29,7 +29,7 @@ const OP_HELLO: u64 = 10;
 const LOCKED: u64 = 40054;
 const READ_ONLY: u64 = 40055;
 const RESERVED: u64 = 40056;
-const LOCAL_ENGINE: &str = "http://127.0.0.1:11434";
+const LOCAL_ENGINE: &str = "http://127.0.0.1:9";
 
 trait JsonId {
     fn snowflake(&self) -> Option<Snowflake>;
@@ -1019,7 +1019,7 @@ async fn the_cli_announces_from_the_database_and_freezes_the_ai_endpoint() {
             "--enabled",
             "true",
             "--endpoint",
-            "http://192.168.1.20:11434/",
+            "http://127.0.0.1:9/",
             "--model",
             "llama3.2",
         ],
@@ -1028,13 +1028,57 @@ async fn the_cli_announces_from_the_database_and_freezes_the_ai_endpoint() {
     .expect("instance AI settings");
     let settings: Value = serde_json::from_str(printed.trim()).expect("settings json");
     assert_eq!(settings["enabled"], true);
-    assert_eq!(settings["endpoint"], "http://192.168.1.20:11434");
+    assert_eq!(settings["endpoint"], "http://127.0.0.1:9");
+    assert_eq!(settings["engine"]["place"], "unverified");
     assert!(
         instance::ai_settings(&db.pool)
             .await
             .expect("stored")
             .enabled
     );
+    assert_eq!(settings["automod"], false, "AutoMod stays off until asked");
+    let refused = cli(
+        &config,
+        &[
+            "admin",
+            "instance-ai",
+            "--automod",
+            "true",
+            "--external",
+            "true",
+        ],
+    )
+    .await
+    .expect_err("an external engine is confirmed first");
+    assert!(
+        format!("{refused:#}").contains("confirm_external"),
+        "{refused:#}"
+    );
+    let printed = cli(&config, &["admin", "instance-ai"]).await.expect("read");
+    let unchanged: Value = serde_json::from_str(printed.trim()).expect("settings json");
+    assert_eq!(
+        (&unchanged["automod"], &unchanged["external"]),
+        (&json!(false), &json!(false))
+    );
+    let printed = cli(
+        &config,
+        &[
+            "admin",
+            "instance-ai",
+            "--automod",
+            "true",
+            "--external",
+            "true",
+            "--confirm-external",
+        ],
+    )
+    .await
+    .expect("confirmed");
+    let confirmed: Value = serde_json::from_str(printed.trim()).expect("settings json");
+    assert_eq!(confirmed["automod"], true);
+    assert_eq!(confirmed["external_confirmed"], true);
+    assert_eq!(confirmed["engine"]["place"], "external");
+    assert_eq!(confirmed["engine"]["place_reason"], "declared");
     let printed = cli(&config, &["admin", "instance-ai", "--enabled", "false"])
         .await
         .expect("disable");

@@ -402,6 +402,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::guild_events::routes())
         .merge(api::forums::routes())
         .merge(api::automod::routes())
+        .merge(api::automod_ai::routes())
         .merge(api::raid::routes())
         .merge(api::admission::routes())
         .merge(api::vanity::routes())

@@ -12,8 +12,9 @@ use rcord_db::repos::templates::{self, Blueprint, GuildSnapshot, StagedChannel};
 use rcord_db::repos::{instance, safety};
 use rcord_proto::application::bot_username;
 use rcord_proto::automation::{Automation, AutomationTrigger, AUTOMATION_AUTHOR_NAME};
-use rcord_proto::automod::{AutomodAction, AutomodRule};
+use rcord_proto::automod::{validated_actions, AutomodAction, AutomodRule};
 use rcord_proto::ids::{GuildId, Snowflake};
+use rcord_proto::moderation::TIMEOUT_DURATIONS;
 use rcord_proto::rest::{Channel, Guild, Role};
 use rcord_proto::safety::{PROTECTED_ACCOUNT, PROTECTED_ACCOUNT_CODE};
 use rcord_proto::template::{
@@ -215,6 +216,11 @@ pub fn template_of(snapshot: &GuildSnapshot, exported_at: i64) -> ServerTemplate
             .automod_rules
             .iter()
             .map(|rule| exported_automod(rule, &refs))
+            .filter(|rule| {
+                !rule.trigger_type.asks_an_ai()
+                    || validated_actions(rule.trigger_type, &rule.actions, &TIMEOUT_DURATIONS)
+                        .is_ok()
+            })
             .collect(),
         automations: snapshot
             .automations
@@ -356,6 +362,7 @@ async fn planned(state: &AppState, template: ServerTemplate, owner: Snowflake) -
                 .filter_map(|channel_id| remap.channel(*channel_id))
                 .collect(),
             creator_id: Some(owner),
+            outside_ack: None,
             created_at: stamp,
             updated_at: stamp,
         });
@@ -596,6 +603,7 @@ mod tests {
                 exempt_role_ids: vec![moderator.id],
                 exempt_channel_ids: vec![],
                 creator_id: Some(Snowflake::from_u64(1)),
+                outside_ack: Some(4),
                 created_at: 1,
                 updated_at: 1,
             }],

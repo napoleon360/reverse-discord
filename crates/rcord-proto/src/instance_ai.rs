@@ -8,6 +8,40 @@ use serde::{Deserialize, Serialize};
 
 pub const AI_MODEL_MAX_CHARS: usize = 64;
 pub const AI_ENDPOINT_MAX_CHARS: usize = 300;
+pub const AI_EXTERNAL_CODE: i32 = 40189;
+pub const AI_EXTERNAL: &str =
+    "this AI engine sends what it reads to an external service: confirm_external is required";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiPlace {
+    Machine,
+    Network,
+    External,
+    Unverified,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiPlaceReason {
+    Address,
+    Declared,
+    ModelName,
+    Engine,
+    Silent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiEngine {
+    pub place: AiPlace,
+    pub place_reason: AiPlaceReason,
+}
+
+impl AiEngine {
+    pub fn is_external(&self) -> bool {
+        self.place == AiPlace::External
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceStatus {
@@ -46,6 +80,22 @@ pub struct InstanceAiSettings {
     pub summary_burst_messages: u32,
     #[serde(default = "default_retention")]
     pub summary_retention_days: u32,
+    #[serde(default)]
+    pub automod: bool,
+    #[serde(default)]
+    pub external: bool,
+    #[serde(default)]
+    pub external_confirmed: bool,
+    #[serde(default)]
+    pub external_epoch: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceAiView {
+    #[serde(flatten)]
+    pub settings: InstanceAiSettings,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<AiEngine>,
 }
 
 impl Default for InstanceAiSettings {
@@ -57,11 +107,21 @@ impl Default for InstanceAiSettings {
             summary_window_minutes: SUMMARY_WINDOW_DEFAULT_MINUTES,
             summary_burst_messages: SUMMARY_BURST_DEFAULT,
             summary_retention_days: SUMMARY_RETENTION_DEFAULT_DAYS,
+            automod: false,
+            external: false,
+            external_confirmed: false,
+            external_epoch: 0,
         }
     }
 }
 
 impl InstanceAiSettings {
+    pub fn same_engine(&self, other: &Self) -> bool {
+        self.endpoint == other.endpoint
+            && self.model == other.model
+            && self.external == other.external
+    }
+
     pub fn tuning_is_valid(&self) -> bool {
         bounded(
             self.summary_window_minutes,
@@ -101,6 +161,12 @@ pub struct InstanceAiPatch {
     pub summary_burst_messages: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary_retention_days: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automod: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirm_external: bool,
 }
 
 impl InstanceAiPatch {
@@ -111,6 +177,9 @@ impl InstanceAiPatch {
             && self.summary_window_minutes.is_none()
             && self.summary_burst_messages.is_none()
             && self.summary_retention_days.is_none()
+            && self.automod.is_none()
+            && self.external.is_none()
+            && !self.confirm_external
     }
 
     pub fn apply_to(&self, current: &InstanceAiSettings) -> InstanceAiSettings {
@@ -130,8 +199,19 @@ impl InstanceAiPatch {
             summary_retention_days: self
                 .summary_retention_days
                 .unwrap_or(current.summary_retention_days),
+            automod: self.automod.unwrap_or(current.automod),
+            external: self.external.unwrap_or(current.external),
+            external_confirmed: current.external_confirmed,
+            external_epoch: current.external_epoch,
         }
     }
+}
+
+pub fn cloud_model(model: &str) -> bool {
+    model.trim().rsplit_once(':').is_some_and(|(_, tag)| {
+        let tag = tag.to_ascii_lowercase();
+        tag == "cloud" || (!tag.contains('/') && tag.ends_with("-cloud"))
+    })
 }
 
 pub fn validated_model(raw: &str) -> Option<String> {
@@ -180,6 +260,48 @@ mod tests {
         let legacy: InstanceAiSettings =
             serde_json::from_value(json!({ "enabled": false })).expect("legacy");
         assert_eq!(legacy, InstanceAiSettings::default());
+    }
+
+    #[test]
+    fn a_cloud_model_is_known_by_its_tag() {
+        for cloud in [
+            "gpt-oss:120b-cloud",
+            "gpt-oss:cloud",
+            " Qwen3-Coder:480B-Cloud ",
+        ] {
+            assert!(cloud_model(cloud), "{cloud}");
+        }
+        for local in [
+            "llama3.2:3b",
+            "cloud",
+            "team/cloud-guard:8b",
+            "host:1/x-cloud",
+        ] {
+            assert!(!cloud_model(local), "{local}");
+        }
+    }
+
+    #[test]
+    fn automod_and_the_external_mark_stay_off_until_asked() {
+        let off = InstanceAiSettings::default();
+        assert!(!off.automod && !off.external && !off.external_confirmed);
+        let patch: InstanceAiPatch =
+            serde_json::from_value(json!({ "automod": true, "external": true })).expect("patch");
+        assert!(!patch.is_empty());
+        let next = patch.apply_to(&off);
+        assert!(next.automod && next.external);
+        assert!(!next.external_confirmed, "a mark is no agreement");
+        assert!(!next.same_engine(&off));
+        let view = serde_json::to_value(InstanceAiView {
+            settings: next,
+            engine: Some(AiEngine {
+                place: AiPlace::External,
+                place_reason: AiPlaceReason::Declared,
+            }),
+        })
+        .expect("view");
+        assert_eq!(view["automod"], true);
+        assert_eq!(view["engine"]["place"], "external");
     }
 
     #[test]

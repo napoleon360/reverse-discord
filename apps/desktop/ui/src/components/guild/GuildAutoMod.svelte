@@ -3,6 +3,7 @@
   import { idSegment, request } from "../../lib/api";
   import type { AutomodTrigger, Id } from "../../lib/api";
   import {
+    FIXED_TRIGGERS,
     LOCKDOWN_CHOICES,
     RULE_TIMEOUTS,
     TRIGGER_LABELS,
@@ -61,7 +62,7 @@
   onDestroy(() => stop?.());
 
   async function refresh(): Promise<void> {
-    rules = (await run(() => request<AutomodRule[]>("GET", path))) ?? [];
+    rules = ((await run(() => request<AutomodRule[]>("GET", path))) ?? []).filter((rule) => rule.trigger_type !== "ai_policy");
     if (rules.some((rule) => rule.trigger_type === "raid")) {
       raid = (await run(() => request<RaidState>("GET", raidPath))) ?? null;
     }
@@ -181,14 +182,14 @@
       {/each}
     </ul>
     <div class="ui-actions">
-      {#each Object.entries(TRIGGER_LABELS) as [trigger, label] (trigger)}
+      {#each FIXED_TRIGGERS as trigger (trigger)}
         <button
           type="button"
           class="button-secondary"
           data-testid={`automod-new-${trigger}`}
-          onclick={() => start(trigger as AutomodTrigger)}
+          onclick={() => start(trigger)}
         >
-          <Icon name="plus" size={14} /> {label}
+          <Icon name="plus" size={14} /> {TRIGGER_LABELS[trigger]}
         </button>
       {/each}
     </div>

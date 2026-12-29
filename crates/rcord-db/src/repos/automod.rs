@@ -1,7 +1,7 @@
 use super::{begin_immediate, id_list};
 use rcord_proto::automod::{
     AutomodAction, AutomodAlert, AutomodRule, AutomodRuleId, AutomodTrigger,
-    AutomodTriggerMetadata, RaidState, AUTOMOD_RULES_MAX,
+    AutomodTriggerMetadata, RaidState, AUTOMOD_AI_RULES_MAX, AUTOMOD_RULES_MAX,
 };
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, RoleId, UserId};
 use rcord_proto::rest::Message;
@@ -19,6 +19,7 @@ type RuleRow = (
     String,
     String,
     Option<i64>,
+    Option<i64>,
     i64,
     i64,
 );
@@ -32,15 +33,22 @@ type AlertRow = (
     Option<String>,
     i64,
     Option<i64>,
+    i64,
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+    i64,
 );
 
 const RULE_COLUMNS: &str = "id, guild_id, name, enabled, trigger_type, trigger_metadata_json,
-     actions_json, exempt_roles_json, exempt_channels_json, creator_id, created_at, updated_at";
+     actions_json, exempt_roles_json, exempt_channels_json, creator_id, outside_ack, created_at,
+     updated_at";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InsertOutcome {
     Created,
     LimitReached,
+    AiLimitReached,
 }
 
 fn map_rule(row: RuleRow) -> Option<AutomodRule> {
@@ -55,6 +63,7 @@ fn map_rule(row: RuleRow) -> Option<AutomodRule> {
         exempt_roles,
         exempt_channels,
         creator_id,
+        outside_ack,
         created_at,
         updated_at,
     ) = row;
@@ -71,6 +80,7 @@ fn map_rule(row: RuleRow) -> Option<AutomodRule> {
         exempt_channel_ids: serde_json::from_str::<Vec<ChannelId>>(&exempt_channels)
             .unwrap_or_default(),
         creator_id: creator_id.map(|id| UserId::from_u64(id as u64)),
+        outside_ack,
         created_at,
         updated_at,
     })
@@ -120,6 +130,19 @@ pub async fn insert(pool: &SqlitePool, rule: &AutomodRule) -> sqlx::Result<Inser
         tx.rollback().await?;
         return Ok(InsertOutcome::LimitReached);
     }
+    if rule.trigger_type.asks_an_ai() {
+        let asking: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM automod_rules WHERE guild_id = ? AND trigger_type = ?",
+        )
+        .bind(rule.guild_id.as_u64() as i64)
+        .bind(rule.trigger_type.as_str())
+        .fetch_one(&mut *tx)
+        .await?;
+        if asking >= AUTOMOD_AI_RULES_MAX {
+            tx.rollback().await?;
+            return Ok(InsertOutcome::AiLimitReached);
+        }
+    }
     insert_row(&mut tx, rule).await?;
     tx.commit().await?;
     Ok(InsertOutcome::Created)
@@ -132,8 +155,9 @@ pub(crate) async fn insert_row(
     sqlx::query(
         "INSERT INTO automod_rules
              (id, guild_id, name, enabled, trigger_type, trigger_metadata_json, actions_json,
-              exempt_roles_json, exempt_channels_json, creator_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              exempt_roles_json, exempt_channels_json, creator_id, outside_ack, created_at,
+              updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(rule.id.as_u64() as i64)
     .bind(rule.guild_id.as_u64() as i64)
@@ -145,6 +169,7 @@ pub(crate) async fn insert_row(
     .bind(serde_json::to_string(&rule.exempt_role_ids).unwrap_or_else(|_| "[]".into()))
     .bind(serde_json::to_string(&rule.exempt_channel_ids).unwrap_or_else(|_| "[]".into()))
     .bind(rule.creator_id.map(|id| id.as_u64() as i64))
+    .bind(rule.outside_ack)
     .bind(rule.created_at)
     .bind(rule.updated_at)
     .execute(&mut **tx)
@@ -152,12 +177,13 @@ pub(crate) async fn insert_row(
     Ok(())
 }
 
-pub async fn update(pool: &SqlitePool, rule: &AutomodRule) -> sqlx::Result<bool> {
+pub async fn update(pool: &SqlitePool, rule: &AutomodRule, read_at: i64) -> sqlx::Result<bool> {
     let updated = sqlx::query(
         "UPDATE automod_rules
          SET name = ?, enabled = ?, trigger_metadata_json = ?, actions_json = ?,
-             exempt_roles_json = ?, exempt_channels_json = ?, updated_at = ?, creator_id = ?
-         WHERE id = ? AND guild_id = ?",
+             exempt_roles_json = ?, exempt_channels_json = ?, updated_at = ?, creator_id = ?,
+             outside_ack = ?
+         WHERE id = ? AND guild_id = ? AND updated_at = ?",
     )
     .bind(&rule.name)
     .bind(i64::from(rule.enabled))
@@ -167,8 +193,10 @@ pub async fn update(pool: &SqlitePool, rule: &AutomodRule) -> sqlx::Result<bool>
     .bind(serde_json::to_string(&rule.exempt_channel_ids).unwrap_or_else(|_| "[]".into()))
     .bind(rule.updated_at)
     .bind(rule.creator_id.map(|creator| creator.as_u64() as i64))
+    .bind(rule.outside_ack)
     .bind(rule.id.as_u64() as i64)
     .bind(rule.guild_id.as_u64() as i64)
+    .bind(read_at)
     .execute(pool)
     .await?;
     Ok(updated.rows_affected() == 1)
@@ -190,6 +218,57 @@ pub async fn delete(
     Ok(found)
 }
 
+pub async fn guilds_asking_an_ai(pool: &SqlitePool) -> sqlx::Result<Vec<GuildId>> {
+    let rows: Vec<i64> = sqlx::query_scalar(
+        "SELECT DISTINCT guild_id FROM automod_rules WHERE trigger_type = 'ai_policy'",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|id| GuildId::from_u64(id as u64))
+        .collect())
+}
+
+pub async fn false_positives(
+    pool: &SqlitePool,
+    rule_ids: &[AutomodRuleId],
+) -> sqlx::Result<HashMap<AutomodRuleId, u32>> {
+    let rows: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT rule_id, COUNT(*) FROM automod_alerts
+         WHERE false_positive = 1 AND rule_id IN (SELECT value FROM json_each(?))
+         GROUP BY rule_id",
+    )
+    .bind(id_list(rule_ids))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, count)| {
+            (
+                AutomodRuleId::from_u64(id as u64),
+                u32::try_from(count).unwrap_or(u32::MAX),
+            )
+        })
+        .collect())
+}
+
+pub async fn review_alert(
+    pool: &SqlitePool,
+    message_id: MessageId,
+    false_positive: bool,
+) -> sqlx::Result<bool> {
+    let changed = sqlx::query(
+        "UPDATE automod_alerts SET false_positive = ?1
+         WHERE message_id = ?2 AND trigger_type = 'ai_policy' AND false_positive <> ?1",
+    )
+    .bind(i64::from(false_positive))
+    .bind(message_id.as_u64() as i64)
+    .execute(pool)
+    .await?;
+    Ok(changed.rows_affected() == 1)
+}
+
 pub async fn record_alert(
     pool: &SqlitePool,
     message_id: MessageId,
@@ -197,8 +276,9 @@ pub async fn record_alert(
 ) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT OR REPLACE INTO automod_alerts
-             (message_id, rule_id, rule_name, trigger_type, channel_id, matched, blocked, timeout_secs)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+             (message_id, rule_id, rule_name, trigger_type, channel_id, matched, blocked,
+              timeout_secs, deleted, confidence, reason, source_message_id, false_positive)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(message_id.as_u64() as i64)
     .bind(alert.rule_id.as_u64() as i64)
@@ -208,6 +288,11 @@ pub async fn record_alert(
     .bind(&alert.matched)
     .bind(i64::from(alert.blocked))
     .bind(alert.timeout_secs.map(i64::from))
+    .bind(i64::from(alert.deleted))
+    .bind(alert.confidence.map(i64::from))
+    .bind(&alert.reason)
+    .bind(alert.message_id.map(|id| id.as_u64() as i64))
+    .bind(i64::from(alert.false_positive))
     .execute(pool)
     .await?;
     Ok(())
@@ -221,7 +306,8 @@ pub async fn alerts_for(
         return Ok(HashMap::new());
     }
     let rows = sqlx::query_as::<_, AlertRow>(
-        "SELECT message_id, rule_id, rule_name, trigger_type, channel_id, matched, blocked, timeout_secs
+        "SELECT message_id, rule_id, rule_name, trigger_type, channel_id, matched, blocked,
+                timeout_secs, deleted, confidence, reason, source_message_id, false_positive
          FROM automod_alerts WHERE message_id IN (SELECT value FROM json_each(?))",
     )
     .bind(id_list(ids))
@@ -230,7 +316,21 @@ pub async fn alerts_for(
     Ok(rows
         .into_iter()
         .filter_map(
-            |(message_id, rule_id, rule_name, trigger, channel_id, matched, blocked, timeout)| {
+            |(
+                message_id,
+                rule_id,
+                rule_name,
+                trigger,
+                channel_id,
+                matched,
+                blocked,
+                timeout,
+                deleted,
+                confidence,
+                reason,
+                source,
+                false_positive,
+            )| {
                 Some((
                     MessageId::from_u64(message_id as u64),
                     AutomodAlert {
@@ -241,6 +341,11 @@ pub async fn alerts_for(
                         matched,
                         blocked: blocked != 0,
                         timeout_secs: timeout.and_then(|secs| u32::try_from(secs).ok()),
+                        deleted: deleted != 0,
+                        confidence: confidence.and_then(|share| u32::try_from(share).ok()),
+                        reason,
+                        message_id: source.map(|id| MessageId::from_u64(id as u64)),
+                        false_positive: false_positive != 0,
                     },
                 ))
             },

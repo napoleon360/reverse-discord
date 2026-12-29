@@ -213,6 +213,7 @@ pub fn event_gate(event: &str) -> EventGate {
         | crate::full_profile::FRIEND_NICKNAME_UPDATE
         | crate::connections::USER_CONNECTIONS_UPDATE
         | crate::automod::GUILD_RAID_UPDATE
+        | crate::automod::GUILD_AUTOMOD_UPDATE
         | crate::scheduled::SCHEDULED_MESSAGE_CREATE
         | crate::scheduled::SCHEDULED_MESSAGE_UPDATE
         | crate::scheduled::SCHEDULED_MESSAGE_DELETE
@@ -1138,6 +1139,7 @@ mod tests {
             crate::ignores::MESSAGE_REQUEST_UPDATE,
             crate::onboarding::GUILD_ONBOARDING_UPDATE,
             crate::automod::GUILD_RAID_UPDATE,
+            crate::automod::GUILD_AUTOMOD_UPDATE,
             crate::scheduled::SCHEDULED_MESSAGE_CREATE,
             crate::scheduled::SCHEDULED_MESSAGE_UPDATE,
             crate::scheduled::SCHEDULED_MESSAGE_DELETE,

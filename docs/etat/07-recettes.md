@@ -1254,3 +1254,13 @@ Toute réponse, tout panneau et toute fenêtre de Nex se construisent avec `nex_
 - L’écran et le CSV lisent la même structure `GuildInsights`, construite par `view`. Un nouveau chiffre de personnes passe par `shown_people` (multiple de 5 inférieur) quand il vaut pour tout le serveur, par `shown_count` ou `shown_share` sinon ; un nom de salon passe par la liste des salons lisibles, sans les salons vocaux temporaires, qui portent le nom d’un membre ; le reste va dans `others`, toujours présent.
 - La lecture ne déclenche aucun relevé : sinon, relire en boucle dirait à la seconde près quand un salon caché s’anime.
 - Interface : `InsightsChart.svelte` est lu au clavier par un champ `range` transparent posé sur le dessin ; sa phrase (`said`) sert à la fois à l’infobulle et au lecteur d’écran.
+
+### Garde-fous de J65b (AutoMod par l’IA)
+
+- **Rien de privé ne part.** Le moteur ne reçoit qu’un `GuildText`, qui ne se construit que depuis un `Channel` de serveur (`GuildText::of_channel`) ou depuis le texte tapé par l’équipe (`typed_by_the_team`). Aucun code de message privé ne peut en fabriquer un. Ne pas ajouter de troisième constructeur. L’essai `nothing_private_ever_reaches_the_ai` (`e2e_j65b_automod_ai.rs`) écrit par toutes les voies avec une fausse IA qui note ce qu’elle reçoit : une nouvelle voie d’écriture s’y ajoute.
+- Un chemin qui publie un message de personne remplit `Screening.written` ; un chemin qui ne doit pas être lu (robot, webhook, transfert, relais) met `None`.
+- `opening(&settings, engine)` décide seul si une règle s’applique. Il est relu après chaque réponse de l’IA : couper l’IA jette les verdicts en cours. Ne jamais garder un `Opening` au-delà d’un appel.
+- L’endroit du moteur se demande à `EngineWatch::look`. `External` et `Unverified` ne sont jamais traités comme locaux.
+- Après une attente, `post_with` relit les droits, l’exclusion et le salon (`allowed_again`). Toute nouvelle attente dans l’envoi d’un message fait de même.
+- Une nouvelle sortie qui montre une alerte retire `matched` et `reason` avec l’extrait, et les masque avec le spoiler.
+- Essai : une fausse IA (`FakeAi`) répond par mot-clé ; `place.settled()` attend la fin des lectures, sans délai fixe.

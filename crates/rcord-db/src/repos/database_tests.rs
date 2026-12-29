@@ -1129,7 +1129,7 @@ async fn messages_carry_mentions_attachments_and_read_states() {
         mention_everyone: true,
         ..first.clone()
     };
-    messages::edit(&pool, &edited).await.expect("edit");
+    assert!(messages::edit(&pool, &edited).await.expect("edit"));
     let mut reloaded = vec![messages::get(&pool, first.id)
         .await
         .expect("lookup")

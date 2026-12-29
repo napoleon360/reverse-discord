@@ -645,6 +645,9 @@ export const CODE_FAILURES: Readonly<Record<number, string>> = {
   40143: "L'IA de l'instance n'est pas configurée : les résumés sont indisponibles",
   40144: "Cette partie ne peut pas être analysée",
   40145: "File d'analyse pleine : réessayez dans quelques minutes",
+  40189: "Ce moteur d'IA transmet à un service extérieur : confirmez-le d'abord",
+  40190: "L'AutoMod par l'IA n'est pas disponible sur cette instance",
+  40191: "Message non publié : l'IA de modération ne répond pas, réessayez dans un moment",
   40160: "Trois messages au plus avant que cette personne accepte la conversation ou réponde",
   40161: "Acceptez d'abord cette demande de message, ou répondez-y",
   40162: "Cet appel est chiffré, et cet appareil ne sait pas chiffrer le son et l'image : mettez votre navigateur ou l'application à jour",
@@ -2370,6 +2373,7 @@ function readMessage(payload: Record<string, unknown>): Message | null {
     expires_at: typeof payload.expires_at === "number" ? payload.expires_at : undefined,
     author_bot: payload.author_bot === true || undefined,
     app: (record(payload.app) as Message["app"] | null) ?? undefined,
+    automod: (record(payload.automod) as Message["automod"] | null) ?? undefined,
     spoiler: payload.spoiler === true || undefined,
     ...chatExtras(payload),
   };
@@ -4759,6 +4763,7 @@ function applyMessageUpdate(payload: Record<string, unknown>): void {
           : message.mention_everyone,
       ...embedChanges(payload),
       app: (record(payload.app) as Message["app"] | null) ?? message.app,
+      automod: (record(payload.automod) as Message["automod"] | null) ?? message.automod,
     })),
   );
 }

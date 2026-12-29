@@ -278,16 +278,24 @@ pub async fn thread_history(
     lane_history(pool, Lane::Thread(thread_id), window, limit).await
 }
 
-pub async fn edit(pool: &SqlitePool, msg: &Message) -> sqlx::Result<()> {
+pub async fn edit(pool: &SqlitePool, msg: &Message) -> sqlx::Result<bool> {
     let mut tx = begin_immediate(pool).await?;
-    sqlx::query("UPDATE messages SET content = ?, edited = 1, mention_everyone = ? WHERE id = ?")
-        .bind(&msg.content)
-        .bind(msg.mention_everyone as i32)
-        .bind(msg.id.as_u64() as i64)
-        .execute(&mut *tx)
-        .await?;
+    let changed = sqlx::query(
+        "UPDATE messages SET content = ?, edited = 1, mention_everyone = ?
+         WHERE id = ? AND deleted = 0",
+    )
+    .bind(&msg.content)
+    .bind(msg.mention_everyone as i32)
+    .bind(msg.id.as_u64() as i64)
+    .execute(&mut *tx)
+    .await?;
+    if changed.rows_affected() == 0 {
+        tx.rollback().await?;
+        return Ok(false);
+    }
     replace_mentions(&mut tx, msg).await?;
-    tx.commit().await
+    tx.commit().await?;
+    Ok(true)
 }
 
 pub async fn set_embeds_suppressed(

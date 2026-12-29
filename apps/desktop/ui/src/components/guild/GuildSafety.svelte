@@ -88,6 +88,17 @@
       {:catch}
         <p class="ui-alert danger" role="alert">Les règles AutoMod n'ont pas pu être chargées.</p>
       {/await}
+      <h4 class="ui-section-title">AutoMod par l'IA de l'instance</h4>
+      {#await import("./AutoModAi.svelte")}
+        <p class="ui-hint" role="status">Chargement… Une règle active fait lire à une IA les nouveaux messages de ce serveur, jamais les messages privés.</p>
+      {:then loaded}
+        <loaded.default {guildId} />
+      {:catch}
+        <p class="ui-alert danger" role="alert" data-testid="lazy-offline">
+          Les règles lues par l'IA n'ont pas pu être chargées : reconnectez-vous puis réessayez. Celles qui sont actives continuent de lire
+          les nouveaux messages.
+        </p>
+      {/await}
     {:else}
       <p class="ui-hint" data-testid="safety-automod">
         Le serveur filtre les messages selon les règles AutoMod définies par les gestionnaires : mots interdits,

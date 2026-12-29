@@ -2,6 +2,7 @@ import type { AutomodTrigger, Id } from "./api";
 
 export type AutomodAction =
   | { type: "block_message" }
+  | { type: "delete_message" }
   | { type: "send_alert"; channel_id: Id }
   | { type: "timeout"; duration_secs: number }
   | { type: "pause_invites" }
@@ -23,10 +24,15 @@ export type AutomodRule = {
     join_threshold?: number;
     join_window_secs?: number;
     lockdown_secs?: number;
+    policy?: string;
+    min_confidence?: number;
+    fallback?: "allow" | "hold";
+    adult_channels?: boolean;
   };
   actions: AutomodAction[];
   exempt_role_ids: Id[];
   exempt_channel_ids: Id[];
+  updated_at: number;
 };
 
 export type RuleDraft = {
@@ -68,7 +74,10 @@ export const TRIGGER_LABELS: Readonly<Record<AutomodTrigger, string>> = {
   mention_spam: "Mentions en masse",
   spam: "Rafales de messages identiques",
   raid: "Vague d'arrivées (anti-raid)",
+  ai_policy: "Politique lue par l'IA",
 };
+
+export const FIXED_TRIGGERS = (Object.keys(TRIGGER_LABELS) as AutomodTrigger[]).filter((trigger) => trigger !== "ai_policy");
 
 export const LOCKDOWN_CHOICES: readonly { value: number; label: string }[] = [
   { value: 300, label: "5 minutes" },

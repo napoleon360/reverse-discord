@@ -1,6 +1,7 @@
 use super::app_media;
 use super::audit::Audit;
 use super::automod;
+use super::automod_ai;
 use super::embeds::{self, EmbedTarget, LinkRef};
 use super::emojis::canonical_content;
 use super::mentions;
@@ -9,6 +10,7 @@ use super::polls::validated_poll;
 use super::roles::{channel_access, ChannelAccess};
 use super::uploads::present_grouped;
 use crate::auth::{AuthUser, Caller};
+use crate::automod_ai::Written;
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
@@ -21,8 +23,8 @@ use rcord_common::time::{unix_now_ms, unix_now_secs};
 use rcord_db::repos::channels::SlowmodeClaim;
 use rcord_db::repos::messages::NewMessage;
 use rcord_db::repos::{
-    applications, attachments, automod as automod_alerts, channels, chat, mentions as mention_rows,
-    message_apps, messages, polls, reactions, threads,
+    applications, attachments, automod as automod_alerts, channels, chat, forums,
+    mentions as mention_rows, message_apps, messages, polls, reactions, threads,
 };
 use rcord_proto::application::Intents;
 use rcord_proto::forum::FORUM_DIRECT_MESSAGE;
@@ -46,7 +48,7 @@ use rcord_proto::{Permissions, ProtoError};
 use std::collections::HashMap;
 use std::time::Duration;
 
-const CONTENT_MAX_CHARS: usize = 4000;
+pub(super) const CONTENT_MAX_CHARS: usize = 4000;
 pub(super) const SEND_LIMIT: u32 = 20;
 pub(super) const SEND_WINDOW: Duration = Duration::from_secs(10);
 pub(super) const TYPING_LIMIT: u32 = 10;
@@ -305,6 +307,10 @@ pub(super) async fn redact_for_bot(
         if let Some(app) = message.app.as_mut() {
             app.embeds.clear();
         }
+        if let Some(alert) = message.automod.as_mut() {
+            alert.matched = None;
+            alert.reason = None;
+        }
     }
     Ok(())
 }
@@ -362,7 +368,7 @@ pub async fn create(
     body.attachment_ids
         .extend(committed.files.iter().map(|file| file.id));
     body.files = committed.files.clone();
-    match post(&state, user.id, access, body, None, None).await {
+    match post(&state, user.id, access, body, None).await {
         Ok(message) => {
             if public {
                 show_on_the_web(&state, message.id).await;
@@ -434,7 +440,6 @@ pub(super) async fn post(
     access: ChannelAccess,
     body: CreateMessageRequest,
     thread_id: Option<ThreadId>,
-    screened: Option<&str>,
 ) -> AppResult<Message> {
     post_with(
         state,
@@ -442,7 +447,7 @@ pub(super) async fn post(
         access,
         body,
         thread_id,
-        screened,
+        None,
         ReplyRule::Live,
     )
     .await
@@ -454,9 +459,61 @@ pub(super) async fn post_with(
     access: ChannelAccess,
     body: CreateMessageRequest,
     thread_id: Option<ThreadId>,
-    screened: Option<&str>,
+    title: Option<&str>,
     rule: ReplyRule,
 ) -> AppResult<Message> {
+    let (message, later) = compose(state, user_id, access, body, thread_id, title, rule).await?;
+    if let Some(later) = later {
+        later.start(state, &message, None);
+    }
+    Ok(message)
+}
+
+async fn found_mentions(
+    state: &AppState,
+    access: &ChannelAccess,
+    content: &str,
+    pinged: Option<UserId>,
+) -> AppResult<mentions::Mentions> {
+    let mut found = mentions::in_channel(state, &access.channel, access.granted, content).await?;
+    if let Some(author) = pinged {
+        mentions::add_replied(state, access.channel.guild_id, &mut found, author).await?;
+    }
+    Ok(found)
+}
+
+async fn allowed_again(
+    state: &AppState,
+    channel_id: ChannelId,
+    user_id: UserId,
+    thread_id: Option<ThreadId>,
+    attaches: bool,
+) -> AppResult<ChannelAccess> {
+    let access = match thread_id {
+        Some(thread_id) => {
+            super::threads::writable(state, thread_id.as_u64(), user_id)
+                .await?
+                .access
+        }
+        None => channel_access(state, channel_id.as_u64(), user_id).await?,
+    };
+    access.require(Permissions::SEND_MESSAGES)?;
+    if attaches {
+        access.require(Permissions::ATTACH_FILES)?;
+    }
+    require_participation(state, access.channel.guild_id, user_id).await?;
+    Ok(access)
+}
+
+pub(super) async fn compose(
+    state: &AppState,
+    user_id: UserId,
+    access: ChannelAccess,
+    body: CreateMessageRequest,
+    thread_id: Option<ThreadId>,
+    title: Option<&str>,
+    rule: ReplyRule,
+) -> AppResult<(Message, Option<automod_ai::Later>)> {
     access.require(Permissions::SEND_MESSAGES)?;
     require_participation(state, access.channel.guild_id, user_id).await?;
     let app = app_parts(state, user_id, &body).await?;
@@ -478,18 +535,17 @@ pub(super) async fn post_with(
             + stickers.len()
             + usize::from(body.forwarded.is_some()),
     )?;
-    let ChannelAccess {
-        channel, granted, ..
-    } = access;
+    let mut access = access;
+    let channel_id = access.channel.id;
     let mut replied = None;
     if let Some(reply_to) = body.reply_to {
         let target = messages::get(&state.db.pool, reply_to)
             .await?
-            .filter(|target| target.channel_id == channel.id && target.thread_id == thread_id);
+            .filter(|target| target.channel_id == channel_id && target.thread_id == thread_id);
         match target {
             Some(target) => replied = Some(target.author_id),
             None if rule == ReplyRule::KeepRemoved
-                && messages::removed_in(&state.db.pool, reply_to, channel.id, thread_id)
+                && messages::removed_in(&state.db.pool, reply_to, channel_id, thread_id)
                     .await? => {}
             None => {
                 return Err(AppError::BadRequest(
@@ -498,21 +554,18 @@ pub(super) async fn post_with(
             }
         }
     }
-    let mut found = mentions::in_channel(state, &channel, granted, &content).await?;
-    if body.mention_replied_user {
-        if let Some(author) = replied.filter(|author| *author != user_id) {
-            mentions::add_replied(state, channel.guild_id, &mut found, author).await?;
-        }
-    }
-    automod::screen(
+    let pinged = replied.filter(|author| body.mention_replied_user && *author != user_id);
+    let mut found = found_mentions(state, &access, &content, pinged).await?;
+    let titled = title.map(|title| format!("{title}\n{content}"));
+    let screened = automod::screen(
         state,
         automod::Screening {
-            channel: &channel,
+            channel: &access.channel,
             author: user_id,
-            granted,
+            granted: access.granted,
             content: &polled_text(
                 forwarded_text(
-                    &screened_text(screened.unwrap_or(&content), app.as_ref()),
+                    &screened_text(titled.as_deref().unwrap_or(&content), app.as_ref()),
                     body.forwarded.as_ref(),
                 ),
                 poll.as_ref(),
@@ -525,9 +578,22 @@ pub(super) async fn post_with(
                 .forwarded
                 .as_ref()
                 .is_some_and(|snapshot| snapshot.spoiler),
+            written: app.is_none().then_some(Written {
+                title,
+                text: &found.content,
+                poll: poll.as_ref(),
+            }),
         },
     )
     .await?;
+    if screened.waited {
+        let attaches = !attachment_ids.is_empty();
+        access = allowed_again(state, channel_id, user_id, thread_id, attaches).await?;
+        found = found_mentions(state, &access, &content, pinged).await?;
+    }
+    let ChannelAccess {
+        channel, granted, ..
+    } = access;
     let notified = match thread_id {
         Some(_) => Vec::new(),
         None => mentions::notified(state, &channel, user_id, &found).await?,
@@ -629,7 +695,7 @@ pub(super) async fn post_with(
             },
         );
     }
-    Ok(msg)
+    Ok((msg, screened.later))
 }
 
 pub(super) fn carries_parts(app: Option<&AppMessage>) -> bool {
@@ -733,6 +799,7 @@ pub(super) async fn post_as_webhook(
             mentions: found.users.len() + found.role_ids.len(),
             posted: false,
             spoiler: false,
+            written: None,
         },
     )
     .await?;
@@ -807,6 +874,7 @@ pub(super) async fn revise_from_app(
                 + usize::from(found.mention_everyone()),
             posted: false,
             spoiler: current.spoiler,
+            written: None,
         },
     )
     .await?;
@@ -832,7 +900,9 @@ pub(super) async fn revise_from_app(
         content: found.content,
         ..current
     };
-    messages::edit(&state.db.pool, &next).await?;
+    if !messages::edit(&state.db.pool, &next).await? {
+        return Err(AppError::NotFound);
+    }
     message_apps::insert(&state.db.pool, next.id, &app).await?;
     let viewer = next.author_id;
     let mut edited = vec![next];
@@ -949,12 +1019,11 @@ async fn revise(
     if !own {
         access.require(Permissions::MANAGE_MESSAGES)?;
     }
-    let ChannelAccess {
-        channel, granted, ..
-    } = access;
-    require_participation(&state, channel.guild_id, user.id).await?;
+    let mut access = access;
+    require_participation(&state, access.channel.guild_id, user.id).await?;
     let mut next = msg;
     let mut changed = false;
+    let mut later = None;
     if let Some(raw) = &body.content {
         let files = attachments::for_messages(&state.db.pool, &[next.id]).await?;
         let polled = polls::get(&state.db.pool, next.id, user.id)
@@ -963,25 +1032,34 @@ async fn revise(
         let attached = files.get(&next.id).map_or(0, Vec::len) + usize::from(polled);
         let content = validated_content(&canonical_content(&state, user.id, raw).await?, attached)?;
         state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
-        let mut found = mentions::in_channel(&state, &channel, granted, &content).await?;
-        if let Some(author) = pinged_reply(&state, &next).await? {
-            mentions::add_replied(&state, channel.guild_id, &mut found, author).await?;
-        }
-        automod::screen(
+        let pinged = pinged_reply(&state, &next).await?;
+        let mut found = found_mentions(&state, &access, &content, pinged).await?;
+        let screened = automod::screen(
             &state,
             automod::Screening {
-                channel: &channel,
+                channel: &access.channel,
                 author: user.id,
-                granted,
+                granted: access.granted,
                 content: &content,
                 mentions: found.users.len()
                     + found.role_ids.len()
                     + usize::from(found.mention_everyone()),
                 posted: automod::rewritten(&next.content, &content),
                 spoiler: next.spoiler,
+                written: (!user.is_bot()).then_some(Written {
+                    text: &found.content,
+                    ..Written::default()
+                }),
             },
         )
         .await?;
+        if screened.waited {
+            access =
+                allowed_again(&state, access.channel.id, user.id, next.thread_id, false).await?;
+            next = channel_message(&state, &access.channel, message_id).await?;
+            found = found_mentions(&state, &access, &content, pinged).await?;
+        }
+        later = screened.later;
         next = Message {
             edited: true,
             mention_everyone: found.mention_everyone(),
@@ -990,7 +1068,9 @@ async fn revise(
             content: found.content,
             ..next
         };
-        messages::edit(&state.db.pool, &next).await?;
+        if !messages::edit(&state.db.pool, &next).await? {
+            return Err(AppError::NotFound);
+        }
         changed = true;
     } else {
         state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
@@ -1003,6 +1083,7 @@ async fn revise(
         next.embeds_suppressed = suppressed;
         changed = true;
     }
+    let channel = access.channel;
     let mut edited = vec![next];
     let missing = hydrate_links(&state, &mut edited, user.id).await?;
     let mut shown = edited.clone();
@@ -1026,6 +1107,10 @@ async fn revise(
             user.id,
             missing,
         );
+    }
+    if let Some(later) = later {
+        let post = forums::started_by(&state.db.pool, updated.id).await?;
+        later.start(&state, &updated, post);
     }
     Ok(shown.remove(0))
 }

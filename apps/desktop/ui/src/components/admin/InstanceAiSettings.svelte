@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { ApiError } from "../../lib/api";
+  import { EXTERNAL_NEEDED, isCode, placeBadge, placeReason } from "../../lib/automodAi";
+  import type { AiPlace } from "../../lib/automodAi";
   import { SUMMARY_TUNING_BOUNDS, tuningValid } from "../../lib/socialText";
   import { instanceAiSettings, updateInstanceAi } from "../../lib/systemApi";
   import type { InstanceAiSettings } from "../../lib/systemApi";
@@ -13,6 +15,17 @@
   let windowMinutes = $state(60);
   let burstMessages = $state(25);
   let retentionDays = $state(30);
+  let automod = $state(false);
+  let external = $state(false);
+  let asking = $state(false);
+  let refusal = $state<HTMLButtonElement | null>(null);
+
+  const WHERE: Readonly<Record<AiPlace, string>> = {
+    machine: "L'adresse du moteur est sur la machine de rcord : rcord n'envoie rien ailleurs, mais ne sait pas ce que ce moteur fait ensuite des messages.",
+    network: "L'adresse du moteur est sur une autre machine de votre réseau : rcord n'envoie rien ailleurs, mais ne sait pas ce que cette machine fait ensuite des messages.",
+    external: "Les messages partent vers un service extérieur : ils quittent votre réseau, et ce service les reçoit en clair.",
+    unverified: "Le moteur ne répond pas : rcord ne peut pas vérifier où il fait son travail. L'AutoMod par l'IA attend ; les résumés et /ask échouent.",
+  };
   let busy = $state(false);
   let saved = $state<string | null>(null);
   let failure = $state<string | null>(null);
@@ -23,6 +36,12 @@
     summary_retention_days: retentionDays,
   });
   const tuningOk = $derived(tuningValid(tuning));
+  const engine = $derived(settings?.engine);
+  const moved = $derived(
+    settings !== null &&
+      ((settings.endpoint ?? "") !== endpoint.trim() || (settings.model ?? "") !== model.trim() || settings.external !== external),
+  );
+  const unconfirmed = $derived(engine?.place === "external" && settings !== null && !settings.external_confirmed);
 
   function adopt(next: InstanceAiSettings): void {
     settings = next;
@@ -32,6 +51,9 @@
     windowMinutes = next.summary_window_minutes;
     burstMessages = next.summary_burst_messages;
     retentionDays = next.summary_retention_days;
+    automod = next.automod;
+    external = next.external;
+    asking = false;
   }
 
   function explained(error: unknown): string {
@@ -40,14 +62,24 @@
         ? "Réglages des résumés refusés : fenêtre de 10 à 1 440 minutes, rafale de 10 à 500 messages, conservation de 1 à 365 jours."
         : "Réglage refusé : l'adresse doit viser une machine de votre réseau privé et le modèle doit être renseigné.";
     }
+    if (isCode(error, 40183)) {
+      return "Ces réglages ont changé depuis que vous les avez ouverts : rechargez la page pour les relire, puis recommencez.";
+    }
     if (error instanceof ApiError && error.status === 403) {
       return "Confirmation administrateur requise : reconnectez-vous au Panneau Admin puis réessayez.";
     }
     return "Enregistrement impossible : vérifiez la connexion au serveur.";
   }
 
-  async function save(event: SubmitEvent): Promise<void> {
+  function submit(event: SubmitEvent): void {
     event.preventDefault();
+    void save(false);
+  }
+
+  async function save(confirmed: boolean): Promise<void> {
+    if (busy) {
+      return;
+    }
     if (!tuningOk) {
       failure = "Réglages des résumés hors bornes : fenêtre de 10 à 1 440 minutes, rafale de 10 à 500 messages, conservation de 1 à 365 jours.";
       return;
@@ -61,14 +93,24 @@
           enabled,
           endpoint: endpoint.trim() === "" ? null : endpoint.trim(),
           model: model.trim() === "" ? null : model.trim(),
+          automod,
+          external,
+          ...(confirmed ? { confirm_external: true } : {}),
           ...tuning,
         }),
       );
-      saved = enabled
-        ? "IA de l'instance activée : /ask, /recap et les résumés des serveurs qui les activent."
-        : "IA de l'instance désactivée.";
+      saved = !enabled
+        ? "IA de l'instance désactivée."
+        : automod
+          ? "IA de l'instance activée : /ask, /recap, les résumés et l'AutoMod des serveurs qui les activent."
+          : "IA de l'instance activée : /ask, /recap et les résumés des serveurs qui les activent. L'AutoMod par l'IA est éteint.";
     } catch (error) {
-      failure = explained(error);
+      if (isCode(error, EXTERNAL_NEEDED)) {
+        asking = true;
+        void tick().then(() => refusal?.focus());
+      } else {
+        failure = explained(error);
+      }
     } finally {
       busy = false;
     }
@@ -83,7 +125,7 @@
   });
 </script>
 
-<form class="instance-ai" onsubmit={save} data-testid="admin-instance-ai">
+<form class="instance-ai" onsubmit={submit} data-testid="admin-instance-ai">
   <p class="ui-hint">
     Facultatif et désactivé par défaut. Pointez vers un moteur compatible OpenAI ou Ollama hébergé sur votre réseau privé
     (boucle locale, 10.x, 172.16-31.x, 192.168.x, .local, .lan) : il peut tourner sur une autre machine que le serveur
@@ -100,6 +142,47 @@
     Modèle
     <input class="ui-field" type="text" bind:value={model} placeholder="llama3.2:3b" data-testid="instance-ai-model" />
   </label>
+  <label class="external">
+    <input type="checkbox" bind:checked={external} data-testid="instance-ai-external" />
+    <span>
+      <span class="label">Ce moteur transmet à un service extérieur</span>
+      <span class="ui-hint">
+        Cochez si la machine indiquée relaie vers un service en ligne : rcord ne peut pas toujours le voir lui-même.
+      </span>
+    </span>
+  </label>
+  {#if engine !== undefined}
+    <div
+      class="ui-alert place"
+      class:danger={engine.place === "external"}
+      class:warning={engine.place === "unverified"}
+      data-testid="instance-ai-place"
+      data-place={engine.place}
+    >
+      <span class="ui-badge" class:danger={engine.place === "external"} class:warning={engine.place === "unverified"}>{placeBadge(engine.place)}</span>
+      <p><strong>Où partent les messages :</strong> {WHERE[engine.place]} <span class="why">({placeReason(engine.place_reason)})</span></p>
+      {#if moved}
+        <p>Vous avez changé l'adresse, le modèle ou la case ci-dessus : enregistrez pour vérifier le nouveau moteur.</p>
+      {/if}
+      {#if unconfirmed && !moved}
+        <p>
+          Vous n'avez pas encore accepté cet envoi. L'AutoMod par l'IA attend votre accord ; /ask et les résumés déjà activés continuent.
+        </p>
+        <button type="button" class="button-danger ui-compact" disabled={busy} data-testid="instance-ai-accept" onclick={() => void save(true)}>
+          Accepter l'envoi vers ce service
+        </button>
+      {/if}
+    </div>
+  {/if}
+  <RcordSwitch
+    bind:checked={automod}
+    label="Permettre l'AutoMod par l'IA dans les serveurs"
+    hint="Éteint par défaut. Une fois permis, chaque équipe écrit et active ses propres règles : l'IA lit alors les nouveaux messages des salons choisis. Jamais les messages privés, de groupe ou secrets."
+    testid="instance-ai-automod"
+  />
+  {#if automod && !enabled}
+    <p class="ui-hint" role="status">L'AutoMod par l'IA attendra que l'IA de l'instance soit activée ci-dessus.</p>
+  {/if}
   <fieldset class="tuning" data-testid="instance-ai-summaries">
     <legend>Résumés de conversations</legend>
     <p class="ui-hint">
@@ -148,6 +231,22 @@
       </label>
     </div>
   </fieldset>
+  {#if asking}
+    <div class="ui-alert danger place" role="alertdialog" aria-label="Service extérieur" data-testid="instance-ai-confirm">
+      <p>
+        <strong>Ce moteur transmet à un service extérieur.</strong> Les questions posées à /ask, les conversations résumées et les messages
+        lus par l'AutoMod quitteront votre réseau. Rien n'est encore enregistré.
+      </p>
+      <div class="ui-actions">
+        <button type="button" class="button-secondary" bind:this={refusal} data-testid="instance-ai-confirm-cancel" onclick={() => (asking = false)}>
+          Annuler
+        </button>
+        <button type="button" class="button-danger" disabled={busy} data-testid="instance-ai-confirm-accept" onclick={() => void save(true)}>
+          Accepter et enregistrer
+        </button>
+      </div>
+    </div>
+  {/if}
   <div class="ui-actions">
     <button class="button-primary" type="submit" disabled={busy || settings === null} data-testid="instance-ai-save">
       {busy ? "Enregistrement…" : "Enregistrer"}
@@ -166,6 +265,31 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
+  }
+  .external {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    font-size: 0.875rem;
+  }
+  .external > span {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .label {
+    color: var(--text-strong);
+  }
+  .place {
+    flex-direction: column;
+  }
+  .place p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .why {
+    color: var(--text-muted);
   }
   .tuning {
     display: flex;

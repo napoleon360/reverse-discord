@@ -24,6 +24,28 @@ const TEMPERATURE: f64 = 0.2;
 pub enum FieldRule {
     Text { max_chars: usize },
     Choice(&'static [&'static str]),
+    Flag,
+    Share,
+    Note,
+}
+
+fn shaped(rule: FieldRule, value: &Value) -> Option<String> {
+    match rule {
+        FieldRule::Text { max_chars } => {
+            let cleaned = clean_text(value.as_str()?);
+            (!cleaned.is_empty() && cleaned.chars().count() <= max_chars).then_some(cleaned)
+        }
+        FieldRule::Choice(options) => {
+            let cleaned = clean_text(value.as_str()?);
+            options.contains(&cleaned.as_str()).then_some(cleaned)
+        }
+        FieldRule::Flag => value.as_bool().map(|flag| flag.to_string()),
+        FieldRule::Share => value
+            .as_f64()
+            .filter(|share| (0.0..=1.0).contains(share))
+            .map(|share| format!("{:.0}", (share * 100.0 + 1e-9).floor())),
+        FieldRule::Note => value.as_str().map(clean_text),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +119,9 @@ impl Schema {
                     json!({ "type": "string", "minLength": 1, "maxLength": max_chars })
                 }
                 FieldRule::Choice(options) => json!({ "type": "string", "enum": options }),
+                FieldRule::Flag => json!({ "type": "boolean" }),
+                FieldRule::Share => json!({ "type": "number", "minimum": 0, "maximum": 1 }),
+                FieldRule::Note => json!({ "type": "string" }),
             };
             properties.insert(field.name.to_string(), rule);
         }
@@ -123,21 +148,9 @@ impl Schema {
         }
         let mut accepted = BTreeMap::new();
         for field in self.fields {
-            let value = object
-                .get(field.name)
-                .and_then(Value::as_str)
-                .ok_or(AiError::Malformed)?;
-            let cleaned = clean_text(value);
-            let valid = match field.rule {
-                FieldRule::Text { max_chars } => {
-                    !cleaned.is_empty() && cleaned.chars().count() <= max_chars
-                }
-                FieldRule::Choice(options) => options.contains(&cleaned.as_str()),
-            };
-            if !valid {
-                return Err(AiError::Malformed);
-            }
-            accepted.insert(field.name, cleaned);
+            let value = object.get(field.name).ok_or(AiError::Malformed)?;
+            let kept = shaped(field.rule, value).ok_or(AiError::Malformed)?;
+            accepted.insert(field.name, kept);
         }
         Ok(accepted)
     }
@@ -208,13 +221,28 @@ impl Resolve for NoLookup {
     }
 }
 
-struct Target {
-    url: Url,
+pub(crate) struct Target {
+    pub(crate) url: Url,
     host: String,
-    addresses: Vec<SocketAddr>,
+    pub(crate) addresses: Vec<SocketAddr>,
 }
 
-async fn resolved(endpoint: &str) -> Result<Target, AiError> {
+pub(crate) fn guarded_client(target: &Target, timeout: Duration) -> Result<Client, AiError> {
+    Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .referer(false)
+        .connect_timeout(AI_CONNECT_TIMEOUT)
+        .timeout(timeout)
+        .pool_max_idle_per_host(0)
+        .user_agent(USER_AGENT)
+        .dns_resolver(Arc::new(NoLookup))
+        .resolve_to_addrs(&target.host, &target.addresses)
+        .build()
+        .map_err(|_| AiError::Unreachable)
+}
+
+pub(crate) async fn resolved(endpoint: &str) -> Result<Target, AiError> {
     let mut url = Url::parse(endpoint).map_err(|_| AiError::Endpoint)?;
     if matches!(url.path(), "" | "/") {
         url.set_path(CHAT_PATH);
@@ -266,16 +294,19 @@ fn answer_text(body: &Value) -> Option<&str> {
         .or_else(|| body.get("response").and_then(Value::as_str))
 }
 
-async fn read_capped(mut response: reqwest::Response) -> Result<Vec<u8>, AiError> {
+pub(crate) async fn read_capped(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, AiError> {
     if response
         .content_length()
-        .is_some_and(|length| length > AI_RESPONSE_MAX_BYTES as u64)
+        .is_some_and(|length| length > max_bytes as u64)
     {
         return Err(AiError::TooLarge);
     }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(transport)? {
-        if body.len() + chunk.len() > AI_RESPONSE_MAX_BYTES {
+        if body.len() + chunk.len() > max_bytes {
             return Err(AiError::TooLarge);
         }
         body.extend_from_slice(&chunk);
@@ -353,18 +384,7 @@ impl AiClient {
             .await
             .map_err(|_| AiError::Unreachable)?;
         let target = resolved(&endpoint).await?;
-        let client = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
-            .referer(false)
-            .connect_timeout(AI_CONNECT_TIMEOUT)
-            .timeout(self.limits.request_timeout)
-            .pool_max_idle_per_host(0)
-            .user_agent(USER_AGENT)
-            .dns_resolver(Arc::new(NoLookup))
-            .resolve_to_addrs(&target.host, &target.addresses)
-            .build()
-            .map_err(|_| AiError::Unreachable)?;
+        let client = guarded_client(&target, self.limits.request_timeout)?;
         let body = json!({
             "model": model,
             "stream": false,
@@ -392,7 +412,7 @@ impl AiClient {
         if !response.status().is_success() {
             return Err(AiError::Status);
         }
-        let raw = read_capped(response).await?;
+        let raw = read_capped(response, AI_RESPONSE_MAX_BYTES).await?;
         let parsed: Value = serde_json::from_slice(&raw).map_err(|_| AiError::Malformed)?;
         let text = answer_text(&parsed).ok_or(AiError::Malformed)?;
         let fields = prompt.schema.validate(text)?;
@@ -446,6 +466,46 @@ mod tests {
         assert_eq!(schema["additionalProperties"], false);
         assert_eq!(schema["required"], json!(["label", "reason"]));
         assert_eq!(schema["properties"]["reason"]["maxLength"], 20);
+    }
+
+    #[test]
+    fn a_verdict_takes_a_flag_a_share_and_a_free_note() {
+        const JUDGED: Schema = Schema {
+            name: "judged",
+            fields: &[
+                Field {
+                    name: "matched",
+                    rule: FieldRule::Flag,
+                },
+                Field {
+                    name: "confidence",
+                    rule: FieldRule::Share,
+                },
+                Field {
+                    name: "reason",
+                    rule: FieldRule::Note,
+                },
+            ],
+        };
+        let read = |matched: Value, confidence: Value, reason: Value| {
+            JUDGED.validate(
+                &json!({ "matched": matched, "confidence": confidence, "reason": reason })
+                    .to_string(),
+            )
+        };
+        let accepted = read(json!(true), json!(0.859), json!("")).expect("valid");
+        assert_eq!(accepted["matched"], "true");
+        assert_eq!(accepted["confidence"], "85", "a share is never rounded up");
+        assert_eq!(accepted["reason"], "");
+        assert_eq!(
+            read(json!(false), json!(1), json!("x")).expect("whole")["confidence"],
+            "100"
+        );
+        assert!(read(json!("true"), json!(0.9), json!("")).is_err());
+        assert!(read(json!(true), json!("0.9"), json!("")).is_err());
+        assert!(read(json!(true), json!(1.01), json!("")).is_err());
+        assert!(read(json!(true), json!(-0.1), json!("")).is_err());
+        assert!(read(json!(true), json!(0.9), json!(null)).is_err());
     }
 
     #[test]

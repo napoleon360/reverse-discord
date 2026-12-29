@@ -203,7 +203,7 @@ async fn deliver(
                 forwarded: Some(snapshot),
                 ..CreateMessageRequest::default()
             };
-            let message = post(state, user.id, access, request, None, None).await?;
+            let message = post(state, user.id, access, request, None).await?;
             Ok(Json(ForwardResult {
                 message: Some(Box::new(message)),
                 dm_message: None,

@@ -194,10 +194,10 @@ async fn migration_0026_adds_forums_automod_and_folders_without_touching_history
     let directory = scratch("migration");
     let db = migrated_from_0025(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 80);
+    assert_eq!(crate::pool::latest_migration(), 81);
     assert_eq!(
         count(pool, "SELECT MAX(version) FROM _sqlx_migrations").await,
-        80
+        81
     );
     let copies: Vec<String> = std::fs::read_dir(directory.join("backups"))
         .map(|entries| {
@@ -210,7 +210,7 @@ async fn migration_0026_adds_forums_automod_and_folders_without_touching_history
     assert!(
         copies
             .iter()
-            .any(|name| name.starts_with("pre-migration-0025-to-0080-")),
+            .any(|name| name.starts_with("pre-migration-0025-to-0081-")),
         "{copies:?}"
     );
     for (sql, expected) in [
@@ -541,6 +541,7 @@ fn rule(id: u64, trigger: AutomodTrigger) -> AutomodRule {
         exempt_role_ids: vec![RoleId::from_u64(5)],
         exempt_channel_ids: Vec::new(),
         creator_id: Some(ALICE),
+        outside_ack: None,
         created_at: NOW,
         updated_at: NOW,
     }
@@ -565,7 +566,7 @@ async fn automod_rules_and_alerts_round_trip_with_a_per_guild_ceiling() {
     disabled.enabled = false;
     disabled.actions = vec![AutomodAction::Timeout { duration_secs: 60 }];
     disabled.updated_at = NOW + 5;
-    assert!(automod::update(pool, &disabled).await.expect("update"));
+    assert!(automod::update(pool, &disabled, NOW).await.expect("update"));
     assert!(automod::enabled(pool, GUILD)
         .await
         .expect("enabled")
@@ -596,6 +597,11 @@ async fn automod_rules_and_alerts_round_trip_with_a_per_guild_ceiling() {
         matched: Some("arnaque".into()),
         blocked: true,
         timeout_secs: Some(60),
+        deleted: false,
+        confidence: None,
+        reason: None,
+        message_id: None,
+        false_positive: false,
     };
     automod::record_alert(pool, MessageId::from_u64(1001), &alert)
         .await

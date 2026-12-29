@@ -24,6 +24,15 @@ const LABELS: Record<string, string> = {
   open: "Public sur le web",
   channel_id: "Salon",
   keep_days: "Jours gardés",
+  rule_name: "Règle",
+  rule_id: "Identifiant de la règle",
+  message_id: "Identifiant du message",
+  trigger_type: "Type de règle",
+  matched: "Motif",
+  confidence: "Certitude (%)",
+  policy: "Politique",
+  external_service: "Service extérieur accepté",
+  false_positive: "Faux positif",
 };
 
 type Fields = Record<string, unknown>;

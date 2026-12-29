@@ -4,7 +4,7 @@ use rcord_proto::forum::{
     ForumInfo, ForumPost, ForumSort, ForumTag, ForumTagId, DEFAULT_AUTO_ARCHIVE_SECS,
     FORUM_TAGS_MAX,
 };
-use rcord_proto::ids::{ChannelId, GuildId, ThreadId};
+use rcord_proto::ids::{ChannelId, GuildId, MessageId, ThreadId};
 use rcord_proto::thread::Thread;
 use sqlx::SqlitePool;
 
@@ -67,6 +67,21 @@ pub struct PostChanges<'a> {
     pub pinned: Option<bool>,
     pub locked: Option<bool>,
     pub archived: Option<bool>,
+}
+
+pub async fn started_by(
+    pool: &SqlitePool,
+    message_id: MessageId,
+) -> sqlx::Result<Option<ThreadId>> {
+    let found: Option<i64> = sqlx::query_scalar(
+        "SELECT t.id FROM threads t
+         JOIN forum_posts p ON p.thread_id = t.id
+         WHERE t.starter_message_id = ?",
+    )
+    .bind(message_id.as_u64() as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(found.map(|id| ThreadId::from_u64(id as u64)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

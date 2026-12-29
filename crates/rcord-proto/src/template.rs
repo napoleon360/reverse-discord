@@ -4,7 +4,7 @@ use crate::automation::{
 };
 use crate::automod::{
     rule_name, validated_actions, validated_metadata, AutomodAction, AutomodTrigger,
-    AutomodTriggerMetadata, AUTOMOD_EXEMPT_MAX, AUTOMOD_RULES_MAX,
+    AutomodTriggerMetadata, AUTOMOD_AI_RULES_MAX, AUTOMOD_EXEMPT_MAX, AUTOMOD_RULES_MAX,
 };
 use crate::discovery::DISCOVER_DESCRIPTION_MAX_CHARS;
 use crate::ids::{ChannelId, RoleId, Snowflake};
@@ -326,6 +326,7 @@ fn validated_automod(
     }
     Ok(TemplateAutomodRule {
         name,
+        enabled: rule.enabled && !rule.trigger_type.asks_an_ai(),
         trigger_metadata,
         actions,
         ..rule
@@ -381,6 +382,15 @@ pub fn validated_template(raw: ServerTemplate) -> Result<ServerTemplate, String>
     if raw.automod_rules.len() > AUTOMOD_RULES_MAX as usize {
         return Err(format!(
             "a template holds at most {AUTOMOD_RULES_MAX} AutoMod rules"
+        ));
+    }
+    let asks_an_ai = raw
+        .automod_rules
+        .iter()
+        .filter(|rule| rule.trigger_type.asks_an_ai());
+    if asks_an_ai.count() > AUTOMOD_AI_RULES_MAX as usize {
+        return Err(format!(
+            "a template holds at most {AUTOMOD_AI_RULES_MAX} AI rules"
         ));
     }
     if raw.automations.len() > AUTOMATIONS_MAX {

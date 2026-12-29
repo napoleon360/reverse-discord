@@ -421,7 +421,9 @@ fn classify(error: AppError, direct: bool) -> Outcome {
         AppError::Refused(problem) | AppError::Proto(problem) => {
             Outcome::Failed(match problem.code {
                 SCREENING_REQUIRED_CODE => ScheduledFailure::Screening,
-                AUTOMOD_BLOCKED_CODE => ScheduledFailure::Automod,
+                AUTOMOD_BLOCKED_CODE | rcord_proto::automod::AUTOMOD_AI_HELD_CODE => {
+                    ScheduledFailure::Automod
+                }
                 TIMED_OUT_CODE => ScheduledFailure::TimedOut,
                 E2EE_PLAINTEXT_REFUSED_CODE | E2EE_KEY_CODE | SCHEDULED_SECRET_CODE => {
                     ScheduledFailure::Secret

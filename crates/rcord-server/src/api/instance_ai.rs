@@ -1,4 +1,7 @@
 use super::admin::{throttle, InstanceAdmin};
+use super::automod_ai::tell_every_team;
+use super::guide::settings_changed;
+use crate::ai_place::{EngineWatch, PLACE_MAX_AGE};
 use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -8,11 +11,13 @@ use axum::{Json, Router};
 use rcord_db::repos::{guilds, instance, summaries};
 use rcord_proto::ids::{GuildId, UserId};
 use rcord_proto::instance_ai::{
-    validated_model, InstanceAiPatch, InstanceAiSettings, InstanceStatus, MemberSince,
-    AI_ENDPOINT_MAX_CHARS,
+    validated_model, InstanceAiPatch, InstanceAiSettings, InstanceAiView, InstanceStatus,
+    MemberSince, AI_ENDPOINT_MAX_CHARS, AI_EXTERNAL, AI_EXTERNAL_CODE,
 };
+use rcord_proto::ProtoError;
 use reqwest::Url;
 use std::net::IpAddr;
+use std::time::Duration;
 use tracing::info;
 
 const PRIVATE_SUFFIXES: [&str; 6] = [
@@ -140,9 +145,11 @@ pub async fn member_since(
 pub async fn admin_settings(
     State(state): State<AppState>,
     admin: InstanceAdmin,
-) -> AppResult<Json<InstanceAiSettings>> {
+) -> AppResult<Json<InstanceAiView>> {
     throttle(&state, &admin)?;
-    Ok(Json(instance::ai_settings(&state.db.pool).await?))
+    let settings = instance::ai_settings(&state.db.pool).await?;
+    let engine = state.engine_watch.look(&settings, PLACE_MAX_AGE).await;
+    Ok(Json(InstanceAiView { settings, engine }))
 }
 
 pub fn merged_instance_ai(
@@ -151,7 +158,7 @@ pub fn merged_instance_ai(
 ) -> AppResult<InstanceAiSettings> {
     if patch.is_empty() {
         return Err(AppError::BadRequest(
-            "enabled, endpoint, model or a summary setting is required".into(),
+            "enabled, endpoint, model, automod, external or a summary setting is required".into(),
         ));
     }
     let mut next = patch.apply_to(current);
@@ -177,20 +184,62 @@ pub fn merged_instance_ai(
             "an endpoint and a model are required before enabling /ask".into(),
         ));
     }
+    if next.automod && !current.automod && !ask_ready(&next) {
+        return Err(AppError::BadRequest(
+            "the AI of the instance must be on before AutoMod can use it".into(),
+        ));
+    }
     Ok(next)
+}
+
+pub async fn planned_instance_ai(
+    watch: &EngineWatch,
+    current: &InstanceAiSettings,
+    patch: &InstanceAiPatch,
+) -> AppResult<InstanceAiView> {
+    let mut next = merged_instance_ai(current, patch)?;
+    let moved = !next.same_engine(current);
+    let opens = (next.enabled && (moved || !current.enabled)) || (next.automod && !current.automod);
+    let max_age = if opens || patch.confirm_external {
+        Duration::ZERO
+    } else {
+        PLACE_MAX_AGE
+    };
+    let engine = watch.look(&next, max_age).await;
+    if moved {
+        next.external_confirmed = false;
+    }
+    if engine.is_some_and(|engine| engine.is_external()) && !next.external_confirmed {
+        if patch.confirm_external {
+            next.external_confirmed = true;
+            next.external_epoch = current.external_epoch.saturating_add(1);
+        } else if opens {
+            return Err(AppError::Refused(ProtoError::new(
+                AI_EXTERNAL_CODE,
+                AI_EXTERNAL,
+            )));
+        }
+    }
+    Ok(InstanceAiView {
+        settings: next,
+        engine,
+    })
 }
 
 pub async fn update_admin_settings(
     State(state): State<AppState>,
     admin: InstanceAdmin,
     Json(patch): Json<InstanceAiPatch>,
-) -> AppResult<Json<InstanceAiSettings>> {
+) -> AppResult<Json<InstanceAiView>> {
     admin.require_sudo()?;
     throttle(&state, &admin)?;
     let current = instance::ai_settings(&state.db.pool).await?;
-    let next = merged_instance_ai(&current, &patch)?;
-    instance::save_ai_settings(&state.db.pool, &next).await?;
-    if ask_ready(&current) != ask_ready(&next) {
+    let view = planned_instance_ai(&state.engine_watch, &current, &patch).await?;
+    let next = &view.settings;
+    if !instance::change_ai_settings(&state.db.pool, &current, next).await? {
+        return Err(settings_changed());
+    }
+    if ask_ready(&current) != ask_ready(next) {
         for (guild_id, channel_id) in summaries::shown_channels(&state.db.pool).await? {
             crate::summaries::announce_channel(&state, guild_id, channel_id);
         }
@@ -201,9 +250,13 @@ pub async fn update_admin_settings(
         summary_window_minutes = next.summary_window_minutes,
         summary_burst_messages = next.summary_burst_messages,
         summary_retention_days = next.summary_retention_days,
+        automod = next.automod,
+        external = view.engine.is_some_and(|engine| engine.is_external()),
+        external_confirmed = next.external_confirmed,
         "instance AI settings changed"
     );
-    Ok(Json(next))
+    tell_every_team(&state).await;
+    Ok(Json(view))
 }
 
 #[cfg(test)]
@@ -252,6 +305,11 @@ mod tests {
             ..InstanceAiPatch::default()
         };
         assert!(merged_instance_ai(&off, &enable_only).is_err());
+        let automod_alone = InstanceAiPatch {
+            automod: Some(true),
+            ..InstanceAiPatch::default()
+        };
+        assert!(merged_instance_ai(&off, &automod_alone).is_err());
         let full = InstanceAiPatch {
             enabled: Some(true),
             endpoint: Some(Some("http://127.0.0.1:11434".into())),
@@ -260,6 +318,12 @@ mod tests {
         };
         let on = merged_instance_ai(&off, &full).expect("enabled");
         assert!(ask_ready(&on));
+        assert!(!on.automod, "the AI alone never opens AutoMod");
+        assert!(
+            merged_instance_ai(&on, &automod_alone)
+                .expect("open")
+                .automod
+        );
         let public = InstanceAiPatch {
             endpoint: Some(Some("https://example.com".into())),
             ..InstanceAiPatch::default()
@@ -290,5 +354,91 @@ mod tests {
         ] {
             assert!(merged_instance_ai(&on, &refused).is_err());
         }
+    }
+
+    fn outside(model: &str) -> InstanceAiPatch {
+        InstanceAiPatch {
+            enabled: Some(true),
+            endpoint: Some(Some("http://127.0.0.1:9".into())),
+            model: Some(Some(model.into())),
+            ..InstanceAiPatch::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn an_external_service_is_agreed_to_once_per_engine_and_a_stop_is_never_refused() {
+        let watch = EngineWatch::default();
+        let off = InstanceAiSettings::default();
+        let code = |outcome: AppResult<InstanceAiView>| match outcome {
+            Err(AppError::Refused(problem)) => problem.code,
+            _ => 0,
+        };
+        let refused = planned_instance_ai(&watch, &off, &outside("gpt-oss:120b-cloud")).await;
+        assert_eq!(code(refused), AI_EXTERNAL_CODE);
+        let agreed = InstanceAiPatch {
+            confirm_external: true,
+            ..outside("gpt-oss:120b-cloud")
+        };
+        let on = planned_instance_ai(&watch, &off, &agreed)
+            .await
+            .expect("agreed");
+        assert!(on.engine.is_some_and(|engine| engine.is_external()));
+        assert!(on.settings.external_confirmed && !on.settings.automod);
+        assert_eq!(on.settings.external_epoch, 1);
+        let on = on.settings;
+        let same = InstanceAiPatch {
+            automod: Some(true),
+            ..InstanceAiPatch::default()
+        };
+        let open = planned_instance_ai(&watch, &on, &same)
+            .await
+            .expect("already agreed");
+        assert_eq!(open.settings.external_epoch, 1);
+        let other = InstanceAiPatch {
+            model: Some(Some("autre:cloud".into())),
+            ..InstanceAiPatch::default()
+        };
+        assert_eq!(
+            code(planned_instance_ai(&watch, &open.settings, &other).await),
+            AI_EXTERNAL_CODE,
+            "another service is another agreement"
+        );
+        let next = planned_instance_ai(
+            &watch,
+            &open.settings,
+            &InstanceAiPatch {
+                confirm_external: true,
+                ..other
+            },
+        )
+        .await
+        .expect("agreed again");
+        assert_eq!(next.settings.external_epoch, 2);
+        let never_agreed = InstanceAiSettings {
+            external_confirmed: false,
+            ..open.settings
+        };
+        for stop in [
+            InstanceAiPatch {
+                automod: Some(false),
+                ..InstanceAiPatch::default()
+            },
+            InstanceAiPatch {
+                enabled: Some(false),
+                ..InstanceAiPatch::default()
+            },
+        ] {
+            assert!(planned_instance_ai(&watch, &never_agreed, &stop)
+                .await
+                .is_ok());
+        }
+        let marked = InstanceAiPatch {
+            external: Some(true),
+            ..outside("llama3.2")
+        };
+        assert_eq!(
+            code(planned_instance_ai(&watch, &off, &marked).await),
+            AI_EXTERNAL_CODE
+        );
     }
 }

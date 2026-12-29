@@ -158,6 +158,24 @@ Pour l’équipe : Paramètres du serveur, « Statistiques » (permission « Gé
 - « Durée de conservation » : 30, 90, 180 ou 365 jours. Raccourcir efface les jours plus anciens, après confirmation.
 - « Arrêter le comptage » efface toutes les statistiques du serveur, sans retour possible.
 
+### AutoMod par l’IA (J65b)
+
+Un serveur peut faire lire ses messages par une IA pour repérer ce que son équipe ne veut pas. Ce qui vous concerne en tant que membre :
+
+- C’est éteint par défaut. Quand une règle est active, *Paramètres du serveur*, « Vue d’ensemble », vous dit qu’une IA lit, dans quels salons parmi ceux que vous voyez, et **si les messages restent sur l’instance ou partent vers un service extérieur**.
+- **Vos messages privés, de groupe et secrets ne sont jamais lus par cette IA**, ni vos fichiers et vos images. Le nom de l’auteur n’est pas envoyé, mais un nom écrit dans le message part avec lui.
+- Un message peut attendre jusqu’à 2 secondes avant de paraître, être refusé, ou disparaître après coup. « Message non publié » veut dire que l’IA ne répond pas : votre texte reste dans la zone de saisie, réessayez.
+- L’IA se trompe parfois. Si un de vos messages a été retiré à tort, parlez-en à l’équipe du serveur.
+
+Pour l’équipe : Paramètres du serveur, « Sécurité & AutoMod », partie « AutoMod par l’IA de l’instance » (permission « Gérer le serveur »).
+
+- « Nouvelle règle lue par l’IA » : donnez un nom, décrivez en 400 caractères au plus ce que l’IA doit repérer et ce qui reste permis, ou partez d’un modèle. Choisissez la suite : prévenir l’équipe, supprimer et prévenir, ou bloquer avant la publication. Trois règles au plus par serveur.
+- « Certitude demandée à l’IA » : de 70 à 95 %, 85 % au départ. Plus haut, elle signale moins et se trompe moins.
+- La règle est créée éteinte. « Essayer » demande un verdict sur un texte, sans rien publier ; « Activer » la met en marche ; « Éteindre » l’arrête tout de suite.
+- Si le moteur transmet à un service extérieur, l’activation demande votre accord. Prévenez vos membres avant.
+- Sous chaque règle : messages lus, signalés, sans réponse, et l’attente avant publication. Ces nombres repartent de zéro quand l’instance redémarre.
+- Une alerte montre l’extrait, la raison donnée par l’IA et sa certitude. « Aller au message » y mène s’il existe encore ; « Noter un faux positif » (permission « Gérer les messages ») sert à régler vos règles : le message n’est pas rétabli.
+
 ### Couleurs de rôles (J64b)
 
 Paramètres du serveur, « Rôles », « Style de la couleur » : couleur unie, dégradé entre deux couleurs ou holographique. Le reflet bouge seulement sous le pointeur ; il reste immobile quand les animations sont réduites et devient une couleur unie en contraste élevé. Dans un serveur, la couleur du rôle passe devant celle de votre style de pseudo ; votre police reste.

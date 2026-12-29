@@ -182,7 +182,7 @@ async fn closed(db: Db) {
 }
 
 fn is_ours(row: &str) -> bool {
-    const CHANGED: [&str; 45] = [
+    const CHANGED: [&str; 49] = [
         "table voice_departures",
         "table voice_places",
         "table erasures",
@@ -228,6 +228,10 @@ fn is_ours(row: &str) -> bool {
         "index idx_guild_invite_waits_user ",
         "trigger trg_insights_on_",
         "trigger trg_guild_applications_forget_code ",
+        "table automod_rules ",
+        "table automod_alerts ",
+        "index idx_automod_rules_guild ",
+        "index idx_automod_alerts_false_positive ",
     ];
     let index = row
         .strip_prefix("index ")

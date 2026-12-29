@@ -135,6 +135,8 @@ pub enum AuditActionType {
     AutomodRuleUpdate,
     AutomodRuleDelete,
     AutomodBlockMessage,
+    AutomodDeleteMessage,
+    AutomodAlertReview,
     MemberMove,
     MemberServerMute,
     MemberServerDeafen,
@@ -172,7 +174,7 @@ pub enum AuditActionType {
 }
 
 impl AuditActionType {
-    pub const ALL: [Self; 60] = [
+    pub const ALL: [Self; 62] = [
         Self::GuildUpdate,
         Self::ChannelCreate,
         Self::ChannelUpdate,
@@ -199,6 +201,8 @@ impl AuditActionType {
         Self::AutomodRuleUpdate,
         Self::AutomodRuleDelete,
         Self::AutomodBlockMessage,
+        Self::AutomodDeleteMessage,
+        Self::AutomodAlertReview,
         Self::MemberMove,
         Self::MemberServerMute,
         Self::MemberServerDeafen,
@@ -263,6 +267,8 @@ impl AuditActionType {
             Self::AutomodRuleUpdate => "automod_rule_update",
             Self::AutomodRuleDelete => "automod_rule_delete",
             Self::AutomodBlockMessage => "automod_block_message",
+            Self::AutomodDeleteMessage => "automod_delete_message",
+            Self::AutomodAlertReview => "automod_alert_review",
             Self::MemberMove => "member_move",
             Self::MemberServerMute => "member_server_mute",
             Self::MemberServerDeafen => "member_server_deafen",
@@ -513,7 +519,7 @@ mod tests {
             serde_json::to_value(&odd).expect("timeout json"),
             json!({ "duration_secs": 300, "reason": "trop long" })
         );
-        assert_eq!(AuditActionType::ALL.len(), 60);
+        assert_eq!(AuditActionType::ALL.len(), 62);
         assert_eq!(
             AuditActionType::parse("overwrite_create"),
             Some(AuditActionType::OverwriteCreate)

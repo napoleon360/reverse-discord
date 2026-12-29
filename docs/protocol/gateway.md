@@ -404,3 +404,9 @@ Les commandes proposées dans un MP se relisent avec `GET /dms/{id}/commands` ; 
 ## Statistiques du serveur (J65a)
 
 - `GUILD_INSIGHTS_UPDATE` : `{ guild_id }`, aux seules personnes qui ont `MANAGE_GUILD` ou `VIEW_AUDIT_LOG`, quand le comptage commence, s’arrête ou change de durée de conservation. Aucun chiffre n’y paraît et aucun événement ne suit un relevé : le client relit `GET /guilds/{id}/insights`.
+
+## AutoMod par l’IA (J65b)
+
+- `GUILD_AUTOMOD_UPDATE` : `{ guild_id }`, aux seules personnes qui ont `MANAGE_GUILD`, quand une règle `ai_policy` est créée, changée ou supprimée, quand une alerte est notée ou reprise comme faux positif, et quand l’administrateur change l’IA de l’instance. Aucun texte ni aucun verdict n’y paraît : le client relit `GET /guilds/{id}/automod/ai`. Jamais envoyé à un robot.
+- `MESSAGE_UPDATE` porte `automod` quand l’alerte vient d’être notée ; absent, le client garde celui qu’il a. Un message supprimé après coup donne le `MESSAGE_DELETE` habituel.
+- `automod` (alerte) gagne `deleted?`, `confidence?` (0 à 100), `reason?` (texte brut de l’IA, 200 caractères au plus), `message_id?` (le message existe encore) et `false_positive?`. `reason` et `message_id` manquent quand une personne qui lit le salon d’alertes ne peut pas voir le salon d’origine, comme l’extrait. Un robot sans l’intention `MESSAGE_CONTENT` ne reçoit ni `matched` ni `reason`.

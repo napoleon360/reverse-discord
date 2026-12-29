@@ -35,6 +35,8 @@
     automod_rule_update: "Règle AutoMod modifiée",
     automod_rule_delete: "Règle AutoMod supprimée",
     automod_block_message: "Message bloqué par AutoMod",
+    automod_delete_message: "Message supprimé par AutoMod",
+    automod_alert_review: "Alerte AutoMod relue",
     member_move: "Membre déplacé en vocal",
     member_server_mute: "Micro coupé par le serveur",
     member_server_deafen: "Casque coupé par le serveur",
@@ -159,6 +161,7 @@
           par {entry.actor_id !== null
             ? personName(entry.actor_id)
             : entry.action_type === "automod_block_message" ||
+                entry.action_type === "automod_delete_message" ||
                 entry.action_type === "automod_raid_lockdown" ||
                 entry.reason?.startsWith("AutoMod")
               ? "AutoMod"

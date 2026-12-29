@@ -208,6 +208,13 @@ pub fn redact_content(frame: &mut GatewayFrame, intents: Intents, bot: UserId) {
         {
             app.remove("embeds");
         }
+        if let Some(alert) = object
+            .get_mut("automod")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            alert.remove("matched");
+            alert.remove("reason");
+        }
     }
 }
 

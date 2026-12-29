@@ -151,7 +151,7 @@ fn mention_label(inner: &str) -> Option<(&'static str, &str)> {
     inner.strip_prefix('#').map(|id| ("#salon", id))
 }
 
-fn masked_mentions(text: &str) -> String {
+pub(crate) fn masked_mentions(text: &str) -> String {
     let mut masked = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find('<') {
@@ -243,7 +243,7 @@ pub fn user_block(nonce: &str, messages: &[SourceMessage]) -> String {
     )
 }
 
-fn fresh_nonce() -> String {
+pub(crate) fn fresh_nonce() -> String {
     let mut bytes = [0_u8; 12];
     rand::rngs::OsRng.fill_bytes(&mut bytes);
     hex::encode(bytes)

@@ -98,9 +98,11 @@ async fn screen_name(
             mentions: 0,
             posted,
             spoiler: false,
+            written: None,
         },
     )
     .await
+    .map(|_| ())
 }
 
 fn may_manage(thread: &Thread, access: &ChannelAccess, user_id: UserId) -> bool {
@@ -261,7 +263,32 @@ pub async fn send(
     Json(body): Json<CreateMessageRequest>,
 ) -> AppResult<Json<Message>> {
     state.throttle(&format!("message:{}", user.id), SEND_LIMIT, SEND_WINDOW)?;
-    let (thread, access) = thread_access(&state, thread_id, user.id).await?;
+    let Writable {
+        thread,
+        access,
+        in_forum,
+    } = writable(&state, thread_id, user.id).await?;
+    let message = post(&state, user.id, access, body, Some(thread.id)).await?;
+    if in_forum {
+        let stamp = i64::try_from(AppState::now_secs()).unwrap_or(i64::MAX);
+        forums::touch(&state.db.pool, thread.id, stamp).await?;
+    }
+    announce_change(&state, thread.id).await?;
+    Ok(Json(message))
+}
+
+pub(super) struct Writable {
+    pub thread: Thread,
+    pub access: ChannelAccess,
+    pub in_forum: bool,
+}
+
+pub(super) async fn writable(
+    state: &AppState,
+    thread_id: u64,
+    user_id: UserId,
+) -> AppResult<Writable> {
+    let (thread, access) = thread_access(state, thread_id, user_id).await?;
     let forum_post = forums::post(&state.db.pool, thread.id).await?;
     match &forum_post {
         Some(post) if post.locked && !access.granted.grants(Permissions::MANAGE_MESSAGES) => {
@@ -279,13 +306,11 @@ pub async fn send(
         }
         None => {}
     }
-    let message = post(&state, user.id, access, body, Some(thread.id), None).await?;
-    if forum_post.is_some() {
-        let stamp = i64::try_from(AppState::now_secs()).unwrap_or(i64::MAX);
-        forums::touch(&state.db.pool, thread.id, stamp).await?;
-    }
-    announce_change(&state, thread.id).await?;
-    Ok(Json(message))
+    Ok(Writable {
+        in_forum: forum_post.is_some(),
+        thread,
+        access,
+    })
 }
 
 #[cfg(test)]

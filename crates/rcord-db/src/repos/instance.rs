@@ -30,6 +30,10 @@ const INSTANCE_AI_MODEL: &str = "instance_ai_model";
 const INSTANCE_AI_SUMMARY_WINDOW: &str = "instance_ai_summary_window_minutes";
 const INSTANCE_AI_SUMMARY_BURST: &str = "instance_ai_summary_burst_messages";
 const INSTANCE_AI_SUMMARY_RETENTION: &str = "instance_ai_summary_retention_days";
+const INSTANCE_AI_AUTOMOD: &str = "instance_ai_automod";
+const INSTANCE_AI_EXTERNAL: &str = "instance_ai_external";
+const INSTANCE_AI_EXTERNAL_CONFIRMED: &str = "instance_ai_external_confirmed";
+const INSTANCE_AI_EXTERNAL_EPOCH: &str = "instance_ai_external_epoch";
 const INVITE_LIST_LIMIT: i64 = 500;
 const GUILD_LIST_LIMIT: i64 = 1_000;
 
@@ -315,9 +319,11 @@ pub async fn save_settings(pool: &SqlitePool, settings: &InstanceSettings) -> sq
     tx.commit().await
 }
 
-pub async fn ai_settings(pool: &SqlitePool) -> sqlx::Result<InstanceAiSettings> {
+pub async fn ai_settings<'a, E: SqliteExecutor<'a>>(
+    executor: E,
+) -> sqlx::Result<InstanceAiSettings> {
     let rows = sqlx::query_as::<_, (String, String)>(
-        "SELECT key, value FROM instance_settings WHERE key IN (?, ?, ?, ?, ?, ?)",
+        "SELECT key, value FROM instance_settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(INSTANCE_AI_ENABLED)
     .bind(INSTANCE_AI_ENDPOINT)
@@ -325,7 +331,11 @@ pub async fn ai_settings(pool: &SqlitePool) -> sqlx::Result<InstanceAiSettings> 
     .bind(INSTANCE_AI_SUMMARY_WINDOW)
     .bind(INSTANCE_AI_SUMMARY_BURST)
     .bind(INSTANCE_AI_SUMMARY_RETENTION)
-    .fetch_all(pool)
+    .bind(INSTANCE_AI_AUTOMOD)
+    .bind(INSTANCE_AI_EXTERNAL)
+    .bind(INSTANCE_AI_EXTERNAL_CONFIRMED)
+    .bind(INSTANCE_AI_EXTERNAL_EPOCH)
+    .fetch_all(executor)
     .await?;
     let lookup = |key: &str| rows.iter().find(|(name, _)| name == key).map(|(_, v)| v);
     let defaults = InstanceAiSettings::default();
@@ -334,8 +344,9 @@ pub async fn ai_settings(pool: &SqlitePool) -> sqlx::Result<InstanceAiSettings> 
             .and_then(|raw| raw.parse::<u32>().ok())
             .unwrap_or(fallback)
     };
+    let on = |key: &str| lookup(key).is_some_and(|raw| raw == "true");
     Ok(InstanceAiSettings {
-        enabled: lookup(INSTANCE_AI_ENABLED).is_some_and(|raw| raw == "true"),
+        enabled: on(INSTANCE_AI_ENABLED),
         endpoint: lookup(INSTANCE_AI_ENDPOINT).cloned(),
         model: lookup(INSTANCE_AI_MODEL).cloned(),
         summary_window_minutes: number(INSTANCE_AI_SUMMARY_WINDOW, defaults.summary_window_minutes),
@@ -344,6 +355,12 @@ pub async fn ai_settings(pool: &SqlitePool) -> sqlx::Result<InstanceAiSettings> 
             INSTANCE_AI_SUMMARY_RETENTION,
             defaults.summary_retention_days,
         ),
+        automod: on(INSTANCE_AI_AUTOMOD),
+        external: on(INSTANCE_AI_EXTERNAL),
+        external_confirmed: on(INSTANCE_AI_EXTERNAL_CONFIRMED),
+        external_epoch: lookup(INSTANCE_AI_EXTERNAL_EPOCH)
+            .and_then(|raw| raw.parse().ok())
+            .unwrap_or_default(),
     })
 }
 
@@ -351,7 +368,31 @@ pub async fn save_ai_settings(
     pool: &SqlitePool,
     settings: &InstanceAiSettings,
 ) -> sqlx::Result<()> {
-    let entries: [(&str, Option<String>); 6] = [
+    let mut tx = begin_immediate(pool).await?;
+    write_ai_settings(&mut tx, settings).await?;
+    tx.commit().await
+}
+
+pub async fn change_ai_settings(
+    pool: &SqlitePool,
+    read: &InstanceAiSettings,
+    next: &InstanceAiSettings,
+) -> sqlx::Result<bool> {
+    let mut tx = begin_immediate(pool).await?;
+    if ai_settings(&mut *tx).await? != *read {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    write_ai_settings(&mut tx, next).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+async fn write_ai_settings(
+    tx: &mut sqlx::Transaction<'static, sqlx::Sqlite>,
+    settings: &InstanceAiSettings,
+) -> sqlx::Result<()> {
+    let entries: [(&str, Option<String>); 10] = [
         (INSTANCE_AI_ENABLED, Some(settings.enabled.to_string())),
         (INSTANCE_AI_ENDPOINT, settings.endpoint.clone()),
         (INSTANCE_AI_MODEL, settings.model.clone()),
@@ -367,8 +408,17 @@ pub async fn save_ai_settings(
             INSTANCE_AI_SUMMARY_RETENTION,
             Some(settings.summary_retention_days.to_string()),
         ),
+        (INSTANCE_AI_AUTOMOD, Some(settings.automod.to_string())),
+        (INSTANCE_AI_EXTERNAL, Some(settings.external.to_string())),
+        (
+            INSTANCE_AI_EXTERNAL_CONFIRMED,
+            Some(settings.external_confirmed.to_string()),
+        ),
+        (
+            INSTANCE_AI_EXTERNAL_EPOCH,
+            Some(settings.external_epoch.to_string()),
+        ),
     ];
-    let mut tx = begin_immediate(pool).await?;
     for (key, value) in entries {
         match value {
             Some(value) => {
@@ -378,18 +428,18 @@ pub async fn save_ai_settings(
                 )
                 .bind(key)
                 .bind(value)
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
             }
             None => {
                 sqlx::query("DELETE FROM instance_settings WHERE key = ?")
                     .bind(key)
-                    .execute(&mut *tx)
+                    .execute(&mut **tx)
                     .await?;
             }
         }
     }
-    tx.commit().await
+    Ok(())
 }
 
 pub async fn create_invite(

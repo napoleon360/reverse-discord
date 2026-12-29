@@ -8,7 +8,7 @@ use rcord_proto::admin::{InstanceSettingsPatch, RegistrationMode};
 use rcord_proto::ids::{
     ChannelId, GuildId, MessageId, SessionId, Snowflake, SnowflakeGenerator, UserId,
 };
-use rcord_proto::instance_ai::InstanceAiPatch;
+use rcord_proto::instance_ai::{InstanceAiPatch, InstanceAiView};
 use rcord_proto::moderation::{AuditActionType, AuditLogQuery, BanRequest};
 use rcord_proto::preferences::{
     NotificationLevel, NotificationScope, NotificationSetting, NotificationTarget, Theme,
@@ -16,8 +16,9 @@ use rcord_proto::preferences::{
 };
 use rcord_proto::rest::ChannelType;
 use rcord_proto::system::{AnnouncementSeverity, CreateSystemAnnouncementRequest};
+use rcord_server::ai_place::{EngineWatch, PLACE_MAX_AGE};
 use rcord_server::api::admin::merged_settings;
-use rcord_server::api::instance_ai::merged_instance_ai;
+use rcord_server::api::instance_ai::planned_instance_ai;
 use rcord_server::config::Config;
 use rcord_server::maintenance;
 use std::io::Write;
@@ -301,6 +302,12 @@ pub enum AdminCommand {
         summary_burst_messages: Option<u32>,
         #[arg(long)]
         summary_retention_days: Option<u32>,
+        #[arg(long)]
+        automod: Option<bool>,
+        #[arg(long)]
+        external: Option<bool>,
+        #[arg(long)]
+        confirm_external: bool,
     },
     HealthReport,
     OfficialBot {
@@ -833,6 +840,9 @@ async fn administer(
             summary_window_minutes,
             summary_burst_messages,
             summary_retention_days,
+            automod,
+            external,
+            confirm_external,
         } => {
             let db = Db::connect(&config.database_url).await?;
             let patch = InstanceAiPatch {
@@ -842,14 +852,26 @@ async fn administer(
                 summary_window_minutes,
                 summary_burst_messages,
                 summary_retention_days,
+                automod,
+                external,
+                confirm_external,
             };
-            let current = instance::ai_settings(&db.pool).await?;
-            if !patch.is_empty() {
-                let next = merged_instance_ai(&current, &patch)
+            let watch = EngineWatch::default();
+            let settings = instance::ai_settings(&db.pool).await?;
+            let view = if patch.is_empty() {
+                let engine = watch.look(&settings, PLACE_MAX_AGE).await;
+                InstanceAiView { settings, engine }
+            } else {
+                let view = planned_instance_ai(&watch, &settings, &patch)
+                    .await
                     .map_err(|error| anyhow::anyhow!("{error}"))?;
-                instance::save_ai_settings(&db.pool, &next).await?;
-            }
-            json_line(out, &instance::ai_settings(&db.pool).await?)
+                anyhow::ensure!(
+                    instance::change_ai_settings(&db.pool, &settings, &view.settings).await?,
+                    "these settings changed meanwhile: read them again"
+                );
+                view
+            };
+            json_line(out, &view)
         }
         AdminCommand::HealthReport => {
             let db = Db::connect(&config.database_url).await?;

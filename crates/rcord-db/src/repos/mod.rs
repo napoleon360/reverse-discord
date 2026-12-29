@@ -210,6 +210,8 @@ mod j64b_tests;
 #[cfg(test)]
 mod j65a_tests;
 #[cfg(test)]
+mod j65b_tests;
+#[cfg(test)]
 mod moderation_tests;
 #[cfg(test)]
 mod preferences_tests;

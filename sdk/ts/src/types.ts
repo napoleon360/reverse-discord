@@ -561,7 +561,9 @@ export type AuditActionType =
   | "guide_update"
   | "boost_update"
   | "public_web_update"
-  | "insights_update";
+  | "insights_update"
+  | "automod_delete_message"
+  | "automod_alert_review";
 
 export interface AuditLogEntry {
   id: Snowflake;
