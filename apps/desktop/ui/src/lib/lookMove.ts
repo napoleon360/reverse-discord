@@ -13,6 +13,11 @@ const NOBODY = "";
 const LOCK = "rcord-looks";
 const MARKET_KEY = "rcord.market.v1";
 const INSTALLED_KEY = "rcord.market.installed";
+const CHECKS_KEY = "rcord.market.checks";
+const VOLUMES_KEY = "rcord.userVolumes";
+const VOLUMES_OWNER_KEY = "rcord.userVolumes.owner";
+const OUTBOX_KEY = "rcord.outbox";
+const ACCOUNT_KEYS = ["rcord.place", `${VOLUMES_KEY}.synced`, "rcord.inbox.seen", "rcord.transfers.v1:", "rcord.sealed.v1:", "rcord.secretDms.v1:"] as const;
 const KV_PREFIX = "mod_kv:";
 const SETTLE_WAIT_MS = 4_000;
 const TOLD_MS = 30_000;
@@ -369,7 +374,61 @@ async function moveLook(owner: string, recent: boolean): Promise<void> {
   openLook(owner);
 }
 
+function withoutAccount(raw: string | null, id: string): string | null {
+  if (raw === null) {
+    return null;
+  }
+  try {
+    const held = JSON.parse(raw) as unknown;
+    if (typeof held !== "object" || held === null || Array.isArray(held)) {
+      return raw;
+    }
+    const kept = Object.entries(held).filter(([name]) => !name.endsWith(`|${id}`));
+    return kept.length === 0 ? null : JSON.stringify(Object.fromEntries(kept));
+  } catch {
+    return raw;
+  }
+}
+
+function withoutCursor(raw: string | null, id: string): string | null {
+  try {
+    const held = JSON.parse(raw ?? "null") as { cursors?: unknown } | null;
+    if (typeof held?.cursors !== "object" || held.cursors === null) {
+      return raw;
+    }
+    const cursors = withoutAccount(JSON.stringify(held.cursors), id);
+    return JSON.stringify({ ...held, cursors: cursors === null ? {} : (JSON.parse(cursors) as unknown) });
+  } catch {
+    return raw;
+  }
+}
+
+function eraseTraces(id: string): void {
+  for (const key of ACCOUNT_KEYS) {
+    remember(`${key.replace(/:$/, "")}:${id}`, null);
+  }
+  remember(`rcord.drafts.${id}`, null);
+  for (const key of storedNames().filter((name) => name.startsWith(`${OUTBOX_KEY}:`) && name.endsWith(`:${id}`))) {
+    remember(key, null);
+  }
+  if (recall(VOLUMES_OWNER_KEY) === id) {
+    remember(VOLUMES_OWNER_KEY, null);
+    remember(VOLUMES_KEY, null);
+  }
+  for (const [key, without] of [
+    [CHECKS_KEY, withoutAccount],
+    [MARKET_KEY, withoutCursor],
+  ] as const) {
+    const raw = recall(key);
+    const kept = without(raw, id);
+    if (kept !== raw) {
+      remember(key, kept);
+    }
+  }
+}
+
 async function erase(owner: string): Promise<boolean> {
+  eraseTraces(owner.slice(owner.lastIndexOf("|") + 1));
   for (const key of storedNames().filter((name) => name.endsWith(`@${owner}`))) {
     remember(key, null);
   }

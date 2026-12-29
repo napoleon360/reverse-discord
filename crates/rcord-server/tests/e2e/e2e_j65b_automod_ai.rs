@@ -177,8 +177,12 @@ impl FakeAi {
     }
 
     fn moves_outside(&self) {
+        self.moves_to("https://ollama.com:443");
+    }
+
+    fn moves_to(&self, service: &str) {
         *self.shown.lock().expect("shown") = Some(json!({
-            "remote_host": "https://ollama.com:443",
+            "remote_host": service,
             "remote_model": "gpt-oss:120b",
         }));
     }
@@ -1899,6 +1903,21 @@ async fn only_the_team_sets_a_rule_and_never_from_an_old_page() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
     let written = place.journal("automod_rule_update").await;
     assert_eq!(written.len(), 3);
+    let changes = |entry: &Value| {
+        entry["changes"]
+            .as_object()
+            .expect("changes")
+            .clone()
+            .into_iter()
+            .collect::<Vec<(String, Value)>>()
+    };
+    for entry in &written {
+        for (key, change) in changes(entry) {
+            if let Some(old) = change.get("old") {
+                assert_ne!(old, &change["new"], "{key} did not change");
+            }
+        }
+    }
     place.done();
 }
 
@@ -2695,7 +2714,7 @@ async fn an_engine_that_moves_outside_receives_nothing_from_any_use_before_the_a
     let screen = place.get(admin, &place.owner).await;
     assert_eq!(
         screen["engine"],
-        json!({ "place": "external", "place_reason": "engine" })
+        json!({ "place": "external", "place_reason": "engine", "service": "https://ollama.com:443" })
     );
     assert_eq!(screen["ai_pause"], "awaiting_admin");
     let before = place.ai.texts().len();
@@ -2774,6 +2793,50 @@ async fn an_engine_that_moves_outside_receives_nothing_from_any_use_before_the_a
         .change(&rule, json!({ "confirm_external": true }))
         .await;
     place.sentinel("après les deux accords").await;
+    place.done();
+}
+
+#[tokio::test]
+async fn an_agreement_is_given_to_one_service_and_asked_again_for_another() {
+    let place = Place::new("autre_service").await;
+    place.administrator().await;
+    place.engine(|ai| ai.summary_burst_messages = 10).await;
+    let admin = "/admin/instance-ai";
+    place
+        .ok(
+            Method::PATCH,
+            &format!("/guilds/{}/summaries", place.guild),
+            &place.owner,
+            Some(json!({ "enabled": true })),
+        )
+        .await;
+    place.ai.moves_outside();
+    place.get(admin, &place.owner).await;
+    let agreement = Some(json!({ "confirm_external": true }));
+    let agreed = place
+        .ok(Method::PATCH, admin, &place.owner, agreement.clone())
+        .await;
+    assert_eq!(agreed["external_service"], "https://ollama.com:443");
+    assert!(agreed.get("ai_pause").is_none());
+
+    place.ai.moves_to("https://autre-service.example");
+    let screen = place.get(admin, &place.owner).await;
+    assert_eq!(screen["engine"]["service"], "https://autre-service.example");
+    assert_eq!(screen["external_service"], "https://ollama.com:443");
+    assert_eq!(
+        screen["ai_pause"], "awaiting_admin",
+        "the agreement was for the first service"
+    );
+    talk(&place, "AUTRE SERVICE").await;
+    assert_eq!(summed_up(&place).await, 0);
+    assert!(!place.ai.everything().contains("AUTRE SERVICE"));
+    let again = place
+        .ok(Method::PATCH, admin, &place.owner, agreement)
+        .await;
+    assert_eq!(again["external_service"], "https://autre-service.example");
+    assert!(again.get("ai_pause").is_none());
+    assert_eq!(summed_up(&place).await, 1);
+    assert!(place.ai.everything().contains("AUTRE SERVICE"));
     place.done();
 }
 

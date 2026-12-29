@@ -185,7 +185,7 @@ Paramètres du serveur, « Rôles », « Style de la couleur » : couleur unie, 
 
 Quand l’équipe l’a préparé, « Guide du serveur » apparaît tout en haut de la liste des salons : un mot de bienvenue, 3 à 5 premières étapes, des pages à lire et les salons à connaître. Une étape se coche toute seule dès qu’elle est faite, sur tous vos appareils. Une fois tout terminé, « Masquer le guide » le retire de la liste ; le menu du serveur (clic sur son nom) le rouvre.
 
-Pour l’équipe : Paramètres du serveur, « Guide du serveur ». « Aperçu » montre ce que verra une personne qui vient d’arriver. Chacun ne voit dans le guide que les salons qui lui sont ouverts, et que les étapes qu’il peut faire : les paramètres signalent un salon vide, fermé aux nouveaux ou en lecture seule.
+Pour l’équipe : Paramètres du serveur, « Guide du serveur ». Changer de page dans les paramètres garde ce que vous n’avez pas encore enregistré, jusqu’à la fermeture de la fenêtre. « Aperçu » montre ce que verra une personne qui vient d’arriver. Chacun ne voit dans le guide que les salons qui lui sont ouverts, et que les étapes qu’il peut faire : les paramètres signalent un salon vide, fermé aux nouveaux ou en lecture seule.
 
 ### Événements du serveur (J20)
 
@@ -423,7 +423,7 @@ Le bouton en forme d’onde ouvre les détails : « Transport », « Acheminemen
 
 Paramètres utilisateur, « Voix & Vidéo » (depuis J16) :
 
-- « Voix » : « Micro » et « Haut-parleur », « Volume du micro » et « Volume du haut-parleur » de 0 à 200 % (au-delà de 100 %, jamais vérifié à l’oreille), « Test du micro » avec une jauge à barres et « M’entendre pendant le test » (utilisez un casque), puis le « Profil d’entrée audio » : « Isolement de la voix » (annulation d’écho, suppression de bruit, gain automatique et détection de la voix, dont la sensibilité suit le bruit de la pièce depuis le 28 décembre 2026 : une voix qui baisse après une phrase normale passe bien mieux, mais une voix très basse dans le bruit peut rester hachée, et un bruit faible derrière vous passe plus facilement), « Studio » (aucun traitement, micro ouvert tant qu’il n’est pas coupé) ou « Personnalisés » (détection automatique de la sensibilité, sensibilité manuelle avec sa jauge en direct, appuyer-pour-parler et sa touche, délai de relâchement, suppression de bruit, annulation d’écho, contrôle automatique du gain) ;
+- « Voix » : « Micro » et « Haut-parleur », « Volume du micro » et « Volume du haut-parleur » de 0 à 200 % (au-delà de 100 %, jamais vérifié à l’oreille), « Test du micro » avec une jauge à barres, une phrase qui dit « Votre voix passe » ou « Trop faible, rien n’est envoyé » avec le même calcul que pendant un appel, et « M’entendre pendant le test », qui joue ce que les autres entendraient (utilisez un casque), puis le « Profil d’entrée audio » : « Isolement de la voix » (annulation d’écho, suppression de bruit, gain automatique et détection de la voix, dont la sensibilité suit le bruit de la pièce depuis le 28 décembre 2026 : une voix qui baisse après une phrase normale passe bien mieux, mais une voix très basse dans le bruit peut rester hachée, et un bruit faible derrière vous passe plus facilement), « Studio » (aucun traitement, micro ouvert tant qu’il n’est pas coupé) ou « Personnalisés » (détection automatique de la sensibilité, sensibilité manuelle avec sa jauge en direct, appuyer-pour-parler et sa touche, délai de relâchement, suppression de bruit, annulation d’écho, contrôle automatique du gain) ;
 - « Caméra » : choix de la caméra et « Tester la vidéo » pour un aperçu local ;
 - « Streaming » : qualité de partage par défaut et « Partager le son du système par défaut » ;
 - « Sons » : volume du soundboard (celui de vos propres sons), profil sonore (« Cristal » par défaut, « Doux », « Minimal »), « Volume global des effets sonores » de 0 à 100 %, et pour chacun des dix-huit effets (le rappel compris, depuis J23, et le chuchotement, depuis J24) un interrupteur et un bouton « Écouter » (qui joue toujours, même en « Ne pas déranger »). Ces réglages restent sur l’appareil.
@@ -586,8 +586,8 @@ La case « Compte protégé, pour un adolescent » de l’inscription, ou l’in
 
 - les messages privés de personnes qui ne sont pas vos amis arrivent dans les demandes de messages, quel que soit l’autre réglage ;
 - les médias sensibles sont masqués au départ, et « Tout afficher » n’est plus proposé ;
-- les salons 18+ disparaissent ;
-- votre activité en cours n’est montrée qu’à vos amis ; un classement de parties activé par un serveur reste visible de ses membres ;
+- les salons 18+ disparaissent, avec les événements du serveur qui s’y tiennent ;
+- votre activité en cours et votre place dans les classements de parties d’un serveur ne sont montrées qu’à vos amis ; le résultat d’une partie reste écrit dans le salon où vous l’avez jouée ;
 - rcord prévient avant chaque lien extérieur.
 
 rcord ne vérifie pas l’âge et n’enregistre que ce choix, jamais une date de naissance.

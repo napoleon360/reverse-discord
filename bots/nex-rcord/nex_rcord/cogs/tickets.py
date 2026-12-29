@@ -13,6 +13,7 @@ from ..core.events import snowflake_ms
 from ..core.guilds import HistoryMessage
 from ..core.host import Host
 from ..core.i18n import format_date
+from ..core.media import adult_channels
 from ..core.mentions import AllowedMentions
 from ..core.parsers import fmt_dur
 from ..core.sections import ConfigSection
@@ -604,6 +605,12 @@ class TicketsCog:
         channel = self.log_channel(guild_id)
         if channel is None:
             return
+        try:
+            adult = await adult_channels(self.guilds, guild_id)
+        except RcordApiError as error:
+            self.log.warning("the channels around ticket %s could not be read: %s", ticket.label, error)
+            return
+        withheld = ticket.channel_id in adult and channel not in adult
         if history is None:
             try:
                 history = await self.transcript_messages(guild_id, ticket)
@@ -637,7 +644,6 @@ class TicketsCog:
             truncated=truncated,
             extra=tuple((label, answer) for label, answer in ticket.answers),
         )
-        document = render_transcript(meta, messages, t)
         fields = [
             Field(t("tickets.field_category"), ticket.category_name, True),
             Field(t("tickets.field_opener"), f"<@{ticket.opener_id}>", True),
@@ -647,10 +653,10 @@ class TicketsCog:
             Field(t("tickets.field_duration"), fmt_dur(max(1, closed_at - ticket.created_at), locale), True),
             Field(t("tickets.field_reason"), ticket.close_reason or t("tickets.no_reason")),
         ]
-        embed = card(f"{EMOJI} {t('tickets.log_title', label=ticket.label)}", color=category_color("tickets"), description=t("tickets.log_intro", count=len(messages)), fields=fields)
-        attachment = AttachmentBuilder(document, name=f"transcript-{ticket.channel_name}.html", description=t("tickets.transcript_alt", label=ticket.label))
+        embed = card(f"{EMOJI} {t('tickets.log_title', label=ticket.label)}", color=category_color("tickets"), description=lines(t("tickets.log_intro", count=len(messages)), t("tickets.transcript_withheld") if withheld else None), fields=fields)
+        files = [] if withheld else [AttachmentBuilder(render_transcript(meta, messages, t), name=f"transcript-{ticket.channel_name}.html", description=t("tickets.transcript_alt", label=ticket.label))]
         try:
-            await self.outbox.send(channel, "", embeds=[embed], files=[attachment], allowed=AllowedMentions.nobody())
+            await self.outbox.send(channel, "", embeds=[embed], files=files, allowed=AllowedMentions.nobody())
         except RcordApiError as error:
             self.log.warning("transcript of ticket %s not delivered: %s", ticket.label, error)
             return

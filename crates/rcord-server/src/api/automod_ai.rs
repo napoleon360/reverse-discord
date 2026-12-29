@@ -516,7 +516,7 @@ pub async fn notice(
         return Ok(Json(GuildAiNotice::default()));
     }
     let (settings, opened) = opened(&state, Look::PAGE).await?;
-    let ai = AiStanding::of(&settings, opened.engine);
+    let ai = AiStanding::of(&settings, opened.engine.as_ref());
     let waits = ai.pause() == Some(AiPause::AwaitingAdmin);
     asking.retain(|rule| opened.applies(rule) || (waits && settings.automod));
     let mut visible = Vec::new();

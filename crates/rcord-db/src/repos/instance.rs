@@ -34,6 +34,7 @@ const INSTANCE_AI_AUTOMOD: &str = "instance_ai_automod";
 const INSTANCE_AI_EXTERNAL: &str = "instance_ai_external";
 const INSTANCE_AI_EXTERNAL_CONFIRMED: &str = "instance_ai_external_confirmed";
 const INSTANCE_AI_EXTERNAL_EPOCH: &str = "instance_ai_external_epoch";
+const INSTANCE_AI_EXTERNAL_SERVICE: &str = "instance_ai_external_service";
 const INVITE_LIST_LIMIT: i64 = 500;
 const GUILD_LIST_LIMIT: i64 = 1_000;
 
@@ -323,7 +324,7 @@ pub async fn ai_settings<'a, E: SqliteExecutor<'a>>(
     executor: E,
 ) -> sqlx::Result<InstanceAiSettings> {
     let rows = sqlx::query_as::<_, (String, String)>(
-        "SELECT key, value FROM instance_settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "SELECT key, value FROM instance_settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(INSTANCE_AI_ENABLED)
     .bind(INSTANCE_AI_ENDPOINT)
@@ -335,6 +336,7 @@ pub async fn ai_settings<'a, E: SqliteExecutor<'a>>(
     .bind(INSTANCE_AI_EXTERNAL)
     .bind(INSTANCE_AI_EXTERNAL_CONFIRMED)
     .bind(INSTANCE_AI_EXTERNAL_EPOCH)
+    .bind(INSTANCE_AI_EXTERNAL_SERVICE)
     .fetch_all(executor)
     .await?;
     let lookup = |key: &str| rows.iter().find(|(name, _)| name == key).map(|(_, v)| v);
@@ -361,6 +363,7 @@ pub async fn ai_settings<'a, E: SqliteExecutor<'a>>(
         external_epoch: lookup(INSTANCE_AI_EXTERNAL_EPOCH)
             .and_then(|raw| raw.parse().ok())
             .unwrap_or_default(),
+        external_service: lookup(INSTANCE_AI_EXTERNAL_SERVICE).cloned(),
     })
 }
 
@@ -392,7 +395,7 @@ async fn write_ai_settings(
     tx: &mut sqlx::Transaction<'static, sqlx::Sqlite>,
     settings: &InstanceAiSettings,
 ) -> sqlx::Result<()> {
-    let entries: [(&str, Option<String>); 10] = [
+    let entries: [(&str, Option<String>); 11] = [
         (INSTANCE_AI_ENABLED, Some(settings.enabled.to_string())),
         (INSTANCE_AI_ENDPOINT, settings.endpoint.clone()),
         (INSTANCE_AI_MODEL, settings.model.clone()),
@@ -417,6 +420,10 @@ async fn write_ai_settings(
         (
             INSTANCE_AI_EXTERNAL_EPOCH,
             Some(settings.external_epoch.to_string()),
+        ),
+        (
+            INSTANCE_AI_EXTERNAL_SERVICE,
+            settings.external_service.clone(),
         ),
     ];
     for (key, value) in entries {
@@ -508,9 +515,7 @@ pub enum InviteRegistration {
 pub async fn register_with_invite(
     pool: &SqlitePool,
     code: &str,
-    id: UserId,
-    username: &str,
-    password_hash: &str,
+    account: &users::NewAccount<'_>,
     now: i64,
 ) -> sqlx::Result<InviteRegistration> {
     let mut tx = begin_immediate(pool).await?;
@@ -529,19 +534,11 @@ pub async fn register_with_invite(
         tx.rollback().await?;
         return Ok(InviteRegistration::Refused);
     }
-    if users::twin_exists(&mut tx, username, users::Bearer::Newcomer).await? {
+    if users::twin_exists(&mut tx, account.username, users::Bearer::Newcomer).await? {
         tx.rollback().await?;
         return Ok(InviteRegistration::Twin);
     }
-    sqlx::query(
-        "INSERT INTO users (id, username, username_canonical, password_hash) VALUES (?, ?, ?, ?)",
-    )
-    .bind(id.as_u64() as i64)
-    .bind(username)
-    .bind(rcord_proto::canonical::canonical_username(username))
-    .bind(password_hash)
-    .execute(&mut *tx)
-    .await?;
+    users::write_account(&mut tx, account).await?;
     tx.commit().await?;
     Ok(InviteRegistration::Registered)
 }

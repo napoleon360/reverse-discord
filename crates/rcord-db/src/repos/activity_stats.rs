@@ -149,18 +149,24 @@ const RANKED: &str = "SELECT user_id, games_played, wins, best_score, rank FROM 
            ROW_NUMBER() OVER (ORDER BY s.wins DESC, s.best_score DESC, s.games_played DESC, s.user_id ASC) AS rank
     FROM activity_stats s
     JOIN guild_members m ON m.guild_id = s.guild_id AND m.user_id = s.user_id
-    WHERE s.guild_id = ? AND s.game_id = ?
+    WHERE s.guild_id = ?1 AND s.game_id = ?2
+      AND (s.user_id = ?3
+           OR NOT EXISTS (SELECT 1 FROM account_safety a WHERE a.user_id = s.user_id AND a.protected = 1)
+           OR EXISTS (SELECT 1 FROM relationships r
+                      WHERE r.user_id = ?3 AND r.target_id = s.user_id AND r.kind = 'friend'))
 )";
 
 pub async fn board(
     pool: &SqlitePool,
     guild_id: GuildId,
     game_id: &str,
+    viewer: UserId,
     limit: u32,
 ) -> sqlx::Result<Vec<ActivityStatsEntry>> {
-    let rows = sqlx::query_as::<_, EntryRow>(&format!("{RANKED} WHERE rank <= ? ORDER BY rank"))
+    let rows = sqlx::query_as::<_, EntryRow>(&format!("{RANKED} WHERE rank <= ?4 ORDER BY rank"))
         .bind(raw(guild_id.as_u64()))
         .bind(game_id)
+        .bind(raw(viewer.as_u64()))
         .bind(i64::from(limit))
         .fetch_all(pool)
         .await?;
@@ -173,7 +179,7 @@ pub async fn standing_of(
     game_id: &str,
     user_id: UserId,
 ) -> sqlx::Result<Option<ActivityStatsEntry>> {
-    let row = sqlx::query_as::<_, EntryRow>(&format!("{RANKED} WHERE user_id = ?"))
+    let row = sqlx::query_as::<_, EntryRow>(&format!("{RANKED} WHERE user_id = ?3"))
         .bind(raw(guild_id.as_u64()))
         .bind(game_id)
         .bind(raw(user_id.as_u64()))

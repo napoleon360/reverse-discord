@@ -102,7 +102,8 @@ svg{width:14px;height:14px;flex:none}
 .label{display:none}
 button:hover .label,button:focus-visible .label{display:inline}
 .notice{max-width:320px;padding:8px 12px;border:1px solid #f59e0b;border-radius:10px;background:#111318;color:#f3f4f6;box-shadow:0 6px 18px rgba(0,0,0,.5)}
-.notice[hidden]{display:none}`;
+.notice[hidden]{display:none}
+@media (max-height:560px){.notice{position:fixed;top:8px;left:8px}}`;
 
 let sheet: CSSStyleSheet | null = null;
 let measuredUnder: CSSStyleSheet | null = null;

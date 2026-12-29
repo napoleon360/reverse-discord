@@ -177,7 +177,7 @@ const fn silence_of(error: AiError) -> AiSilence {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opening {
     pub gate: AiGate,
     pub engine: Option<AiEngine>,
@@ -186,7 +186,7 @@ pub struct Opening {
 
 impl Opening {
     fn outside(&self) -> bool {
-        self.engine.is_some_and(|engine| engine.is_external())
+        self.engine.as_ref().is_some_and(AiEngine::is_external)
     }
 
     pub fn needed_ack(&self) -> Option<i64> {
@@ -206,12 +206,12 @@ impl Opening {
     }
 
     pub fn place(&self) -> Option<AiPlace> {
-        self.engine.map(|engine| engine.place)
+        self.engine.as_ref().map(|engine| engine.place)
     }
 }
 
 pub fn opening(settings: &InstanceAiSettings, engine: Option<AiEngine>) -> Opening {
-    let gate = match Standing::of(settings, engine) {
+    let gate = match Standing::of(settings, engine.as_ref()) {
         Standing::Off => AiGate::NotConfigured,
         _ if !settings.automod => AiGate::NotAllowed,
         Standing::Paused(AiPause::AwaitingAdmin) => AiGate::AwaitingAdmin,
@@ -429,11 +429,11 @@ impl AutomodAi {
             return Err(AiSilence::Paused);
         }
         let engine = watch.look(settings, asked.purpose.look()).await;
-        let opened = opening(settings, engine);
+        let opened = opening(settings, engine.clone());
         if opened.gate != AiGate::Open || (!trial && opened.awaits_team(rule)) {
             return Err(AiSilence::Absent);
         }
-        let cleared = Cleared::of(settings, engine).map_err(silence_of)?;
+        let cleared = Cleared::of(settings, engine.as_ref()).map_err(silence_of)?;
         let _seat = self.seat(rule.guild_id, text, asked).await?;
         if let Some(known) = self.known(&key) {
             return Ok(known);
@@ -643,6 +643,7 @@ mod tests {
         Some(AiEngine {
             place,
             place_reason: AiPlaceReason::Address,
+            service: None,
         })
     }
 
@@ -707,9 +708,12 @@ mod tests {
         );
         settings.automod = true;
         let outside = engine(AiPlace::External);
-        assert_eq!(opening(&settings, outside).gate, AiGate::AwaitingAdmin);
+        assert_eq!(
+            opening(&settings, outside.clone()).gate,
+            AiGate::AwaitingAdmin
+        );
         settings.external_confirmed = true;
-        let opened = opening(&settings, outside);
+        let opened = opening(&settings, outside.clone());
         assert_eq!(opened.gate, AiGate::Open);
         assert!(opened.awaits_team(&rule) && !opened.reads(&rule));
         rule.outside_ack = Some(3);

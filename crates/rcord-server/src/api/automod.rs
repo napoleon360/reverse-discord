@@ -29,6 +29,7 @@ use rcord_proto::ids::{ChannelId, GuildId, RoleId, UserId};
 use rcord_proto::moderation::{AuditActionType, TIMEOUT_DURATIONS};
 use rcord_proto::rest::{Channel, ChannelType, Message};
 use rcord_proto::{Permissions, ProtoError};
+use serde_json::json;
 use std::time::{Duration, Instant};
 
 const CHANGE_LIMIT: u32 = 30;
@@ -379,19 +380,111 @@ async fn stop(
     }
 }
 
-async fn changed(state: &AppState, user_id: UserId, before: &AutomodRule, after: &AutomodRule) {
-    let mut changes = serde_json::json!({
-        "name": { "old": before.name, "new": after.name },
-        "enabled": { "old": before.enabled, "new": after.enabled },
-    });
-    if before.trigger_metadata.policy != after.trigger_metadata.policy {
-        changes["policy"] = serde_json::json!({
-            "old": before.trigger_metadata.policy,
-            "new": after.trigger_metadata.policy,
-        });
+fn action_names(rule: &AutomodRule) -> Vec<&'static str> {
+    rule.actions
+        .iter()
+        .map(|action| match action {
+            AutomodAction::BlockMessage => "block_message",
+            AutomodAction::SendAlert { .. } => "send_alert",
+            AutomodAction::Timeout { .. } => "timeout",
+            AutomodAction::PauseInvites => "pause_invites",
+            AutomodAction::HoldNewcomers => "hold_newcomers",
+            AutomodAction::DeleteMessage => "delete_message",
+        })
+        .collect()
+}
+
+fn told_changes(before: &AutomodRule, after: &AutomodRule) -> serde_json::Value {
+    let mut changes = json!({ "rule_name": after.name });
+    let (was, is) = (&before.trigger_metadata, &after.trigger_metadata);
+    for (key, old, new) in [
+        ("name", json!(before.name), json!(after.name)),
+        ("enabled", json!(before.enabled), json!(after.enabled)),
+        ("policy", json!(was.policy), json!(is.policy)),
+        (
+            "min_confidence",
+            json!(was.min_confidence),
+            json!(is.min_confidence),
+        ),
+        (
+            "actions",
+            json!(action_names(before)),
+            json!(action_names(after)),
+        ),
+        (
+            "timeout_secs",
+            json!(before.timeout_secs()),
+            json!(after.timeout_secs()),
+        ),
+        ("fallback", json!(was.fallback), json!(is.fallback)),
+        (
+            "adult_channels",
+            json!(was.adult_channels),
+            json!(is.adult_channels),
+        ),
+        (
+            "mention_limit",
+            json!(was.mention_limit),
+            json!(is.mention_limit),
+        ),
+        ("spam_count", json!(was.spam_count), json!(is.spam_count)),
+        (
+            "spam_window_secs",
+            json!(was.spam_window_secs),
+            json!(is.spam_window_secs),
+        ),
+        ("similarity", json!(was.similarity), json!(is.similarity)),
+        (
+            "join_threshold",
+            json!(was.join_threshold),
+            json!(is.join_threshold),
+        ),
+        (
+            "join_window_secs",
+            json!(was.join_window_secs),
+            json!(is.join_window_secs),
+        ),
+        (
+            "lockdown_secs",
+            json!(was.lockdown_secs),
+            json!(is.lockdown_secs),
+        ),
+    ] {
+        if old != new {
+            changes[key] = json!({ "old": old, "new": new });
+        }
     }
+    for (key, differs) in [
+        ("keywords", was.keywords != is.keywords),
+        ("allow_list", was.allow_list != is.allow_list),
+        (
+            "exemptions",
+            before.exempt_role_ids != after.exempt_role_ids
+                || before.exempt_channel_ids != after.exempt_channel_ids,
+        ),
+        (
+            "alert_channel",
+            alert_channel(before) != alert_channel(after),
+        ),
+    ] {
+        if differs {
+            changes[key] = json!(true);
+        }
+    }
+    changes
+}
+
+fn alert_channel(rule: &AutomodRule) -> Option<ChannelId> {
+    rule.actions.iter().find_map(|action| match action {
+        AutomodAction::SendAlert { channel_id } => Some(*channel_id),
+        _ => None,
+    })
+}
+
+async fn changed(state: &AppState, user_id: UserId, before: &AutomodRule, after: &AutomodRule) {
+    let mut changes = told_changes(before, after);
     if before.outside_ack != after.outside_ack {
-        changes["external_service"] = serde_json::json!({ "old": false, "new": true });
+        changes["external_service"] = json!({ "old": false, "new": true });
     }
     Audit::new(after.guild_id, user_id, AuditActionType::AutomodRuleUpdate)
         .target(after.id)

@@ -295,19 +295,18 @@ pub async fn register(
     }
     let id = state.next_id().await;
     let hash = hash_blocking(body.password).await?;
+    let account = users::NewAccount {
+        id,
+        username: &body.username,
+        password_hash: &hash,
+        protected: body.protected,
+    };
     let stored = match invite_code {
         Some(code) => {
-            instance::register_with_invite(
-                &state.db.pool,
-                &code,
-                id,
-                &body.username,
-                &hash,
-                AppState::now_secs() as i64,
-            )
-            .await
+            let now = AppState::now_secs() as i64;
+            instance::register_with_invite(&state.db.pool, &code, &account, now).await
         }
-        None => users::register(&state.db.pool, id, &body.username, &hash)
+        None => users::register(&state.db.pool, &account)
             .await
             .map(|registered| {
                 if registered {
@@ -325,9 +324,6 @@ pub async fn register(
             return Err(taken_username())
         }
         Err(error) => return Err(error.into()),
-    }
-    if body.protected {
-        rcord_db::repos::safety::protect_new_account(&state.db.pool, id).await?;
     }
     let device_token = generate_token();
     devices::remember(

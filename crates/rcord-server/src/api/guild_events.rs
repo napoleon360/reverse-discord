@@ -145,6 +145,24 @@ fn announce(state: &AppState, name: &str, event: &GuildEvent) {
     ));
 }
 
+pub(super) async fn room_reread(state: &AppState, channel_id: ChannelId) -> AppResult<()> {
+    for event in guild_events::upcoming_in(&state.db.pool, channel_id, now()).await? {
+        announce(state, GUILD_EVENT_UPDATE, &event);
+    }
+    Ok(())
+}
+
+pub(super) async fn adult_rooms_reread(state: &AppState, member: UserId) -> AppResult<()> {
+    for event in guild_events::upcoming_in_adult_rooms(&state.db.pool, member, now()).await? {
+        let _ = state.events.send(GatewayEvent::user(
+            member,
+            GUILD_EVENT_UPDATE,
+            GatewayEvent::payload(&event),
+        ));
+    }
+    Ok(())
+}
+
 async fn known_event(
     state: &AppState,
     guild_id: GuildId,

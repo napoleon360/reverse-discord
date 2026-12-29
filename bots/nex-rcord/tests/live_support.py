@@ -404,6 +404,10 @@ class Server:
         me = await self.ok("GET", "/users/me", f"Bearer {token}")
         return Account(name, str(me["id"]), token, await Watcher.open(self.base, token))
 
+    async def open_private_messages(self, *accounts: Account) -> None:
+        for account in accounts:
+            await self.ok("PATCH", "/users/@me/settings", account.auth, {"ui": {"dm_privacy": "guild_members"}})
+
     async def guild(self, owner: Account, name: str) -> Json:
         created = await self.ok("POST", "/guilds", owner.auth, {"name": name})
         channels = cast("list[Json]", await self.ok("GET", f"/guilds/{created['id']}/channels", owner.auth))

@@ -522,6 +522,7 @@ class Commands(unittest.IsolatedAsyncioTestCase):
             return [
                 {"id": "90001", "channel_id": channel_id, "author_id": MEMBER, "content": "le héros meurt à la fin", "spoiler": True, "attachments": [{"id": "5", "filename": "mort-du-heros.png", "spoiler": True}]},
                 {"id": "90002", "channel_id": channel_id, "author_id": OTHER, "content": "Bonjour à tous"},
+                {"id": "90004", "channel_id": channel_id, "author_id": OTHER, "content": "propos retenu", "automod": {"rule_id": "7", "matched": "propos retenu"}},
                 {"id": "90003", "channel_id": channel_id, "author_id": OTHER, "content": "", "forwarded": {"content": "le héros meurt encore", "spoiler": True}, "attachments": [{"id": "6", "filename": "mort-du-heros-bis.png", "spoiler": True}]},
             ]
 
@@ -544,7 +545,7 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.world.clock.advance(61)
         counted = await self.panels.slash(MEMBER, "recap", nombre="20")
         self.assertEqual(len(transcripts), 1)
-        for secret in ("héros", "mort-du-heros"):
+        for secret in ("héros", "mort-du-heros", "propos retenu"):
             self.assertNotIn(secret, transcripts[0])
             self.assertNotIn(secret, reply.text)
             self.assertNotIn(secret, counted.text)
@@ -595,6 +596,21 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.assertIn(f"<@{OTHER}>", listed.text)
         stranger = await self.panels.click(CHIEF, button)
         self.assertIn("Aucune mention", stranger.text)
+        self.world.guilds.channel_overrides[(CHANNEL, MEMBER)] = 0
+        self.world.clock.advance(10)
+        lost = await self.panels.click(MEMBER, button)
+        self.assertNotIn(f"<#{CHANNEL}>", lost.text)
+        self.assertNotIn(f"<@{OTHER}>", lost.text)
+        self.assertIn("Aucune mention", lost.text)
+
+    async def test_a_mention_in_a_channel_the_absent_member_cannot_see_is_never_kept(self) -> None:
+        await self.panels.slash(MEMBER, "afk activer", raison="Au cinéma")
+        self.world.clock.advance(30)
+        self.world.guilds.channel_overrides[(CHANNEL, MEMBER)] = 0
+        await self.panels.pipeline.process(self.message(OTHER, f"<@{MEMBER}> tu viens ?", mentions=[{"id": MEMBER, "username": "camille"}]))
+        absence = self.companion.absence(MEMBER)
+        assert absence is not None
+        self.assertEqual(self.companion.mention_count(MEMBER, absence.absence_id), 0)
 
     async def test_j51e_a_reason_written_in_dm_is_screened_again_where_it_is_shown(self) -> None:
         await self.panels.dm_slash(MEMBER, "afk activer", raison="Visitez https://arnaque.test maintenant")

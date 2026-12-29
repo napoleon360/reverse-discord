@@ -1899,6 +1899,14 @@ async fn purges_and_backups_keep_only_what_the_database_references() {
     assert_eq!(server.get("/users/@me", &alice).await.0, StatusCode::OK);
     std::fs::remove_file(&fresh).expect("remove fresh file");
 
+    sqlx::raw_sql(
+        "INSERT INTO public_web_guilds (guild_id, enabled, updated_at) SELECT id, 1, 1 FROM guilds LIMIT 1;
+         INSERT INTO public_web_channels (channel_id, guild_id, opened_id, public_since)
+             SELECT id, guild_id, 1, 1 FROM channels WHERE kind = 'text' LIMIT 1;",
+    )
+    .execute(&server.state.db.pool)
+    .await
+    .expect("a public room");
     let (status, backup) = server.post_empty("/admin/backup", &alice).await;
     assert_eq!(status, StatusCode::OK, "backup: {backup}");
     let directory = PathBuf::from(backup["directory"].as_str().expect("backup directory"));
@@ -1918,6 +1926,7 @@ async fn purges_and_backups_keep_only_what_the_database_references() {
         .await
         .expect("restore");
     assert_eq!(restored.files, 2);
+    assert_eq!(restored.public_rooms_closed, 1);
     assert!(target
         .join("attachments")
         .join(kept_id.to_string())
@@ -1933,6 +1942,11 @@ async fn purges_and_backups_keep_only_what_the_database_references() {
         .await
         .expect("restored messages");
     assert_eq!(messages, 1);
+    let (public_rooms,) = sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM public_web_channels")
+        .fetch_one(&reopened.pool)
+        .await
+        .expect("restored public rooms");
+    assert_eq!(public_rooms, 0, "a restored server publishes nothing");
     reopened.pool.close().await;
     let in_memory = config_in(&target, "sqlite::memory:");
     assert!(maintenance::restore(&in_memory, &directory).await.is_err());

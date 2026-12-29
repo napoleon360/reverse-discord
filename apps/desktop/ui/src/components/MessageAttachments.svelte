@@ -395,6 +395,7 @@
               {url}
               filename={attachment.filename}
               language={textPreviewLanguage(attachment.filename, attachment.size_bytes) ?? null}
+              {onrefresh}
             />
           {:catch}
             <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Aperçu indisponible hors ligne : reconnectez-vous puis réessayez.</p>

@@ -75,15 +75,18 @@ pub enum Standing {
 }
 
 impl Standing {
-    pub fn of(settings: &InstanceAiSettings, engine: Option<AiEngine>) -> Self {
+    pub fn of(settings: &InstanceAiSettings, engine: Option<&AiEngine>) -> Self {
         if !ask_ready(settings) {
             return Self::Off;
         }
-        match engine.map(|engine| engine.place) {
-            Some(AiPlace::Machine | AiPlace::Network) => Self::Ready,
-            Some(AiPlace::External) if settings.external_confirmed => Self::Ready,
-            Some(AiPlace::External) => Self::Paused(AiPause::AwaitingAdmin),
-            Some(AiPlace::Unverified) | None => Self::Paused(AiPause::Unverified),
+        let Some(engine) = engine else {
+            return Self::Paused(AiPause::Unverified);
+        };
+        match engine.place {
+            AiPlace::Machine | AiPlace::Network => Self::Ready,
+            AiPlace::External if settings.agreed_to(engine) => Self::Ready,
+            AiPlace::External => Self::Paused(AiPause::AwaitingAdmin),
+            AiPlace::Unverified => Self::Paused(AiPause::Unverified),
         }
     }
 
@@ -103,7 +106,7 @@ impl Standing {
 pub struct Cleared(InstanceAiSettings);
 
 impl Cleared {
-    pub fn of(settings: &InstanceAiSettings, engine: Option<AiEngine>) -> Result<Self, AiError> {
+    pub fn of(settings: &InstanceAiSettings, engine: Option<&AiEngine>) -> Result<Self, AiError> {
         match Standing::of(settings, engine) {
             Standing::Ready => Ok(Self(settings.clone())),
             Standing::Off => Err(AiError::Disabled),
@@ -122,24 +125,25 @@ impl Cleared {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Found {
-    Remote,
+    Remote(Option<String>),
     Direct { loopback: bool },
     Silent,
 }
 
 impl Found {
     fn engine(self) -> AiEngine {
-        let (place, place_reason) = match self {
-            Self::Remote => (AiPlace::External, AiPlaceReason::Engine),
-            Self::Direct { loopback: true } => (AiPlace::Machine, AiPlaceReason::Address),
-            Self::Direct { loopback: false } => (AiPlace::Network, AiPlaceReason::Address),
-            Self::Silent => (AiPlace::Unverified, AiPlaceReason::Silent),
+        let (place, place_reason, service) = match self {
+            Self::Remote(service) => (AiPlace::External, AiPlaceReason::Engine, service),
+            Self::Direct { loopback: true } => (AiPlace::Machine, AiPlaceReason::Address, None),
+            Self::Direct { loopback: false } => (AiPlace::Network, AiPlaceReason::Address, None),
+            Self::Silent => (AiPlace::Unverified, AiPlaceReason::Silent, None),
         };
         AiEngine {
             place,
             place_reason,
+            service,
         }
     }
 }
@@ -159,14 +163,15 @@ impl Seen {
 
     fn fresh(&self, look: Look) -> Option<Found> {
         self.said
+            .as_ref()
             .filter(|(_, at)| at.elapsed() < look.fresh)
-            .map(|(found, _)| found)
+            .map(|(found, _)| found.clone())
     }
 
     fn without_answer(&self, look: Look) -> Found {
-        match self.said {
-            Some((Found::Remote, _)) => Found::Remote,
-            Some((found, at)) if at.elapsed() < look.kept => found,
+        match &self.said {
+            Some((Found::Remote(service), _)) => Found::Remote(service.clone()),
+            Some((found, at)) if at.elapsed() < look.kept => found.clone(),
             _ => Found::Silent,
         }
     }
@@ -209,7 +214,7 @@ impl EngineWatch {
         if answer == Found::Silent {
             next.silent = Some((now, look.patience));
         } else {
-            next.said = Some((answer, now));
+            next.said = Some((answer.clone(), now));
             next.silent = None;
         }
         let told = if answer == Found::Silent {
@@ -260,6 +265,7 @@ impl EngineWatch {
             Some(AiEngine {
                 place: AiPlace::External,
                 place_reason,
+                service: None,
             })
         };
         if settings.external {
@@ -284,7 +290,7 @@ impl EngineWatch {
         if !ask_ready(settings) {
             return Standing::Off;
         }
-        Standing::of(settings, self.look(settings, look).await)
+        Standing::of(settings, self.look(settings, look).await.as_ref())
     }
 
     pub async fn clear(
@@ -295,7 +301,7 @@ impl EngineWatch {
         if !ask_ready(settings) {
             return Err(AiError::Disabled);
         }
-        Cleared::of(settings, self.look(settings, look).await)
+        Cleared::of(settings, self.look(settings, look).await.as_ref())
     }
 }
 
@@ -333,16 +339,30 @@ async fn answer(target: &Target, path: &str, body: Option<&Value>) -> Result<Rep
 }
 
 const SHOW_MAX_BYTES: usize = 8 * 1024 * 1024;
+const SERVICE_MAX_CHARS: usize = 200;
 
 struct Reply {
     answered: bool,
     body: Option<Value>,
 }
 
-fn runs_elsewhere(shown: &Value) -> bool {
-    ["remote_host", "remote_model"]
-        .iter()
-        .any(|field| shown[*field].as_str().is_some_and(|text| !text.is_empty()))
+fn elsewhere(shown: &Value) -> Option<Found> {
+    let said = |field: &str| {
+        shown[field]
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    };
+    let service = said("remote_host");
+    (service.is_some() || said("remote_model").is_some()).then(|| {
+        Found::Remote(service.map(|host| {
+            host.chars()
+                .filter(|letter| !letter.is_control())
+                .take(SERVICE_MAX_CHARS)
+                .collect::<String>()
+                .to_lowercase()
+        }))
+    })
 }
 
 async fn ask(endpoint: &str, model: &str) -> Found {
@@ -362,13 +382,7 @@ async fn ask(endpoint: &str, model: &str) -> Found {
     match answer(&target, "/api/show", Some(&body)).await {
         Ok(Reply {
             body: Some(shown), ..
-        }) => {
-            if runs_elsewhere(&shown) {
-                Found::Remote
-            } else {
-                direct
-            }
-        }
+        }) => elsewhere(&shown).unwrap_or(direct),
         Ok(Reply { answered: true, .. }) => match answer(&target, "/api/version", None).await {
             Ok(Reply {
                 body: Some(version),
@@ -415,13 +429,18 @@ mod tests {
 
     #[test]
     fn a_model_run_elsewhere_is_read_from_what_ollama_says() {
-        assert!(runs_elsewhere(
-            &json!({ "remote_host": "https://ollama.com:443" })
-        ));
-        assert!(runs_elsewhere(&json!({ "remote_model": "gpt-oss:120b" })));
-        assert!(!runs_elsewhere(
-            &json!({ "remote_host": "", "details": { "family": "llama" } })
-        ));
+        assert_eq!(
+            elsewhere(&json!({ "remote_host": " https://Ollama.com:443 " })),
+            Some(Found::Remote(Some("https://ollama.com:443".into())))
+        );
+        assert_eq!(
+            elsewhere(&json!({ "remote_model": "gpt-oss:120b" })),
+            Some(Found::Remote(None))
+        );
+        assert_eq!(
+            elsewhere(&json!({ "remote_host": "", "details": { "family": "llama" } })),
+            None
+        );
     }
 
     #[tokio::test]
@@ -462,34 +481,58 @@ mod tests {
             Some(AiEngine {
                 place,
                 place_reason: AiPlaceReason::Address,
+                service: None,
             })
         };
         let mut settings = engine("http://127.0.0.1:9", "llama3.2");
         for place in [AiPlace::Machine, AiPlace::Network] {
-            assert_eq!(Standing::of(&settings, at(place)), Standing::Ready);
-            assert!(Cleared::of(&settings, at(place)).is_ok());
+            assert_eq!(Standing::of(&settings, at(place).as_ref()), Standing::Ready);
+            assert!(Cleared::of(&settings, at(place).as_ref()).is_ok());
         }
         assert_eq!(
-            Cleared::of(&settings, at(AiPlace::External)),
+            Cleared::of(&settings, at(AiPlace::External).as_ref()),
             Err(AiError::Unconfirmed)
         );
+        let named = |service: &str| {
+            Some(AiEngine {
+                place: AiPlace::External,
+                place_reason: AiPlaceReason::Engine,
+                service: Some(service.into()),
+            })
+        };
+        let accepted = InstanceAiSettings {
+            external_confirmed: true,
+            external_service: Some("https://ollama.com:443".into()),
+            ..settings.clone()
+        };
+        assert!(Cleared::of(&accepted, named("https://ollama.com:443").as_ref()).is_ok());
+        for other in [named("https://autre.example"), at(AiPlace::External)] {
+            assert_eq!(
+                Cleared::of(&accepted, other.as_ref()),
+                Err(AiError::Unconfirmed),
+                "the agreement is for one service"
+            );
+        }
         for unknown in [None, at(AiPlace::Unverified)] {
             assert_eq!(
-                Cleared::of(&settings, unknown),
+                Cleared::of(&settings, unknown.as_ref()),
                 Err(AiError::Unverified),
                 "an unknown engine is never taken for a local one"
             );
         }
         settings.external_confirmed = true;
-        assert!(Cleared::of(&settings, at(AiPlace::External)).is_ok());
+        assert!(Cleared::of(&settings, at(AiPlace::External).as_ref()).is_ok());
         assert_eq!(
-            Cleared::of(&settings, at(AiPlace::Unverified)),
+            Cleared::of(&settings, at(AiPlace::Unverified).as_ref()),
             Err(AiError::Unverified)
         );
         settings.enabled = false;
-        assert_eq!(Standing::of(&settings, at(AiPlace::Machine)), Standing::Off);
         assert_eq!(
-            Cleared::of(&settings, at(AiPlace::Machine)),
+            Standing::of(&settings, at(AiPlace::Machine).as_ref()),
+            Standing::Off
+        );
+        assert_eq!(
+            Cleared::of(&settings, at(AiPlace::Machine).as_ref()),
             Err(AiError::Disabled)
         );
     }
@@ -507,20 +550,23 @@ mod tests {
             watch.known(endpoint, model, Look::POSTING),
             Some(Found::Silent)
         );
-        watch.note(endpoint, model, direct, Look::PAGE);
-        assert_eq!(watch.known(endpoint, model, Look::POSTING), Some(direct));
+        watch.note(endpoint, model, direct.clone(), Look::PAGE);
+        assert_eq!(
+            watch.known(endpoint, model, Look::POSTING),
+            Some(direct.clone())
+        );
         assert_eq!(watch.known(endpoint, model, Look::SAVING), None);
         assert_eq!(watch.known(endpoint, "autre", Look::PAGE), None);
         assert_eq!(
             watch.note(endpoint, model, Found::Silent, Look::WORK),
-            direct,
+            direct.clone(),
             "a busy engine keeps its place"
         );
         let aged = |by: Duration| {
             let mut seen = watch.seen();
             let seen = seen.as_mut().expect("seen");
             let at = Instant::now().checked_sub(by).expect("a past moment");
-            seen.said = seen.said.map(|(found, _)| (found, at));
+            seen.said = seen.said.take().map(|(found, _)| (found, at));
         };
         aged(FRESH);
         assert_eq!(watch.known(endpoint, model, Look::WORK), Some(direct));
@@ -534,15 +580,16 @@ mod tests {
             watch.known(endpoint, model, Look::WORK),
             Some(Found::Silent)
         );
-        watch.note(endpoint, model, Found::Remote, Look::PAGE);
+        let remote = Found::Remote(Some("https://ollama.com:443".into()));
+        watch.note(endpoint, model, remote.clone(), Look::PAGE);
         assert_eq!(
             watch.note(endpoint, model, Found::Silent, Look::PAGE),
-            Found::Remote
+            remote
         );
         aged(KEPT);
         assert_eq!(
             watch.known(endpoint, model, Look::POSTING),
-            Some(Found::Remote),
+            Some(remote),
             "an external engine never becomes unknown"
         );
         assert_eq!(

@@ -155,7 +155,7 @@ pub async fn admin_settings(
 
 pub fn shown_instance_ai(settings: InstanceAiSettings, engine: Option<AiEngine>) -> InstanceAiView {
     InstanceAiView {
-        ai_pause: Standing::of(&settings, engine).pause(),
+        ai_pause: Standing::of(&settings, engine.as_ref()).pause(),
         settings,
         engine,
     }
@@ -217,10 +217,15 @@ pub async fn planned_instance_ai(
     let engine = watch.look(&next, look).await;
     if moved {
         next.external_confirmed = false;
+        next.external_service = None;
     }
-    if engine.is_some_and(|engine| engine.is_external()) && !next.external_confirmed {
+    let refused = engine
+        .as_ref()
+        .filter(|engine| engine.is_external() && !next.agreed_to(engine));
+    if let Some(engine) = refused {
         if patch.confirm_external {
             next.external_confirmed = true;
+            next.external_service.clone_from(&engine.service);
             next.external_epoch = current.external_epoch.saturating_add(1);
         } else if opens {
             return Err(AppError::Refused(ProtoError::new(
@@ -248,8 +253,9 @@ pub async fn update_admin_settings(
     if ask_ready(&current) != ask_ready(next)
         || !next.same_engine(&current)
         || next.external_confirmed != current.external_confirmed
+        || next.external_epoch != current.external_epoch
     {
-        for (guild_id, channel_id) in summaries::shown_channels(&state.db.pool).await? {
+        for (guild_id, channel_id) in summaries::summarized_channels(&state.db.pool).await? {
             crate::summaries::announce_channel(&state, guild_id, channel_id);
         }
     }
@@ -260,7 +266,7 @@ pub async fn update_admin_settings(
         summary_burst_messages = next.summary_burst_messages,
         summary_retention_days = next.summary_retention_days,
         automod = next.automod,
-        external = view.engine.is_some_and(|engine| engine.is_external()),
+        external = view.engine.as_ref().is_some_and(AiEngine::is_external),
         external_confirmed = next.external_confirmed,
         "instance AI settings changed"
     );

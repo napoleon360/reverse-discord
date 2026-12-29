@@ -24,7 +24,7 @@
     isPttKey,
   } from "../lib/preferences";
   import { keyLabel, suspendPushToTalk } from "../lib/pushToTalk";
-  import { app, updateSettings, voiceInput } from "../lib/store";
+  import { activationOf, app, updateSettings, voiceInput } from "../lib/store";
   import { setAudioPrefs } from "../lib/lateActions";
   import { changeShareProfile } from "../lib/sharedActions";
   import { testMicrophone } from "../lib/accountActions";
@@ -32,7 +32,7 @@
   import { captureSlot } from "../lib/captureSlot";
   import { EFFECT_LOST } from "../lib/cameraStatus";
   import { captureCamera, listCameras, profileFrameRate, stopStream } from "../lib/webrtc";
-  import type { AudioDevice, MicrophoneTest, ShareProfile } from "../lib/webrtc";
+  import type { AudioDevice, MicrophoneTest, ShareProfile, VoiceActivation } from "../lib/webrtc";
   import AudioDevices from "./AudioDevices.svelte";
   import CameraStatusLine from "./CameraStatusLine.svelte";
   import MicCompare from "./MicCompare.svelte";
@@ -81,6 +81,7 @@
   let rawLevel = $state(0);
   let testing = $state(false);
   let loopback = $state(false);
+  let passes = $state(false);
   let cameras = $state<AudioDevice[]>([]);
   let preview = $state<MediaStream | null>(null);
   let previewBusy = $state(false);
@@ -97,6 +98,7 @@
   const audio = $derived($app.audio);
   const profile = $derived(chosenProfile(audio, ui));
   const input = $derived(voiceInput($app));
+  const activation = $derived(JSON.stringify(activationOf($app)));
   const noiseMode = $derived(noiseModeOf(input.processing));
   const release = $derived(releaseDraft ?? ui.ptt_release_ms);
   const threshold = $derived(thresholdDraft ?? ui.vad_threshold);
@@ -117,6 +119,7 @@
     meterKey = null;
     level = 0;
     rawLevel = 0;
+    passes = false;
   }
 
   async function raiseMeter(key: string): Promise<void> {
@@ -132,6 +135,11 @@
       },
       testing && loopback,
       !testing,
+      (sending) => {
+        if (epoch === meterEpoch) {
+          passes = sending;
+        }
+      },
     );
     if (started === null) {
       if (epoch === meterEpoch) {
@@ -164,6 +172,10 @@
 
   $effect(() => {
     meter?.setGain(gainOf(audio.inputVolume));
+  });
+
+  $effect(() => {
+    meter?.setActivation(JSON.parse(activation) as VoiceActivation);
   });
 
   $effect(() => {
@@ -420,8 +432,25 @@
   {#if testing && (noiseMode === "ai" || noiseMode === "advanced")}
     <NoiseStatusLine meter testid="mic-noise" />
   {/if}
+  {#if testing}
+    <p class="sent" class:passes={passes && input.gate} data-testid="mic-sent" data-passes={input.gate ? passes : undefined}>
+      {#if input.pushToTalk}
+        <Icon name="keyboard" size={16} />
+        <span>Appuyer-pour-parler : pendant l'appui, tout ce que capte le micro est envoyé, même très faible.</span>
+      {:else if !input.gate}
+        <Icon name="mic" size={16} />
+        <span>Studio : tout ce que capte le micro est envoyé, même très faible.</span>
+      {:else if passes}
+        <Icon name="check" size={16} />
+        <span><strong>Votre voix passe</strong> : les autres vous entendent.</span>
+      {:else}
+        <Icon name="mic-off" size={16} />
+        <span><strong>Trop faible, rien n'est envoyé.</strong> Parlez : si ce message reste, rapprochez-vous du micro ou montez son volume.</span>
+      {/if}
+    </p>
+  {/if}
   <div class="switch">
-    <RcordSwitch label="M'entendre pendant le test" checked={loopback} testid="mic-loopback" onchange={(on) => (loopback = on)} />
+    <RcordSwitch label="M'entendre pendant le test" hint="Vous entendez ce que les autres entendraient : un passage trop faible reste muet." checked={loopback} testid="mic-loopback" onchange={(on) => (loopback = on)} />
   </div>
   <div class="switch" data-setting="Normaliser automatiquement le volume des participants">
     <RcordSwitch
@@ -752,6 +781,24 @@
   }
   .test .button-primary {
     flex: none;
+  }
+  .sent {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.875rem;
+  }
+  .sent :global(svg) {
+    flex: none;
+  }
+  .sent.passes {
+    color: var(--text-normal);
+  }
+  .sent.passes :global(svg) {
+    color: var(--success);
   }
   .switch {
     min-width: 0;

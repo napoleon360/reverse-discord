@@ -308,26 +308,40 @@ pub async fn name_twin(pool: &SqlitePool, name: &str, bearer: Bearer) -> sqlx::R
     twin_exists(&mut connection, name, bearer).await
 }
 
-pub async fn register(
-    pool: &SqlitePool,
-    id: UserId,
-    username: &str,
-    password_hash: &str,
-) -> sqlx::Result<bool> {
-    let mut tx = super::begin_immediate(pool).await?;
-    if twin_exists(&mut tx, username, Bearer::Newcomer).await? {
-        tx.rollback().await?;
-        return Ok(false);
-    }
+#[derive(Clone, Copy, Debug)]
+pub struct NewAccount<'a> {
+    pub id: UserId,
+    pub username: &'a str,
+    pub password_hash: &'a str,
+    pub protected: bool,
+}
+
+pub(super) async fn write_account(
+    executor: &mut sqlx::SqliteConnection,
+    account: &NewAccount<'_>,
+) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO users (id, username, username_canonical, password_hash) VALUES (?, ?, ?, ?)",
     )
-    .bind(id.as_u64() as i64)
-    .bind(username)
-    .bind(canonical_username(username))
-    .bind(password_hash)
-    .execute(&mut *tx)
+    .bind(account.id.as_u64() as i64)
+    .bind(account.username)
+    .bind(canonical_username(account.username))
+    .bind(account.password_hash)
+    .execute(&mut *executor)
     .await?;
+    if account.protected {
+        super::safety::protect_new_account(executor, account.id).await?;
+    }
+    Ok(())
+}
+
+pub async fn register(pool: &SqlitePool, account: &NewAccount<'_>) -> sqlx::Result<bool> {
+    let mut tx = super::begin_immediate(pool).await?;
+    if twin_exists(&mut tx, account.username, Bearer::Newcomer).await? {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    write_account(&mut tx, account).await?;
     tx.commit().await?;
     Ok(true)
 }

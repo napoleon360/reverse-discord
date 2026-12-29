@@ -2,6 +2,7 @@ use super::mention_scan::{marked, marks, readable, Reference};
 use crate::app::escape_attribute;
 use rcord_proto::canonical::canonical_username;
 use rcord_proto::ids::{AttachmentId, MessageId};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use time::OffsetDateTime;
@@ -13,6 +14,7 @@ const OTHER_FILE: &str = "Pièce jointe";
 const POLL: &str = "Sondage";
 const STICKER: &str = "Autocollant";
 const INNER_ADDRESS: &str = "lien interne";
+const HELD_LABEL: char = marks::LAST;
 const EXCERPT_CHARS: usize = 120;
 const HANDLE_MAX_CHARS: usize = 32;
 const HANDLE_ENDINGS_MAX: usize = 3;
@@ -400,9 +402,31 @@ fn link(address: Option<&str>, label: &str, words: &Lexicon) -> String {
     )
 }
 
+fn with_labels(text: &str, labels: &[String]) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (index, part) in text.split(HELD_LABEL).enumerate() {
+        if index % 2 == 0 {
+            out.push_str(part);
+        } else if let Some(label) = part.parse().ok().and_then(|at: usize| labels.get(at)) {
+            out.push_str(label);
+        }
+    }
+    out
+}
+
 fn excerpt(content: &str, words: &Lexicon) -> String {
-    let label = |reference| Some(words.label(reference));
-    let plain = single_line(&words.cleaned(&readable(content, &label)));
+    let labels = RefCell::new(Vec::new());
+    let hold = |reference| {
+        let mut held = labels.borrow_mut();
+        held.push(words.label(reference));
+        Some(format!("{HELD_LABEL}{}{HELD_LABEL}", held.len() - 1))
+    };
+    let content: String = content
+        .chars()
+        .filter(|character| !marks::reserved(*character))
+        .collect();
+    let cleaned = words.cleaned(&readable(&content, &hold));
+    let plain = single_line(&with_labels(&cleaned, &labels.borrow()));
     let mut cut: String = plain.chars().take(EXCERPT_CHARS).collect();
     if plain.chars().count() > EXCERPT_CHARS {
         cut.push('…');
@@ -780,6 +804,13 @@ mod tests {
         assert_eq!(
             excerpt("**a**\n<b> ||c|| <@1>", &words),
             "a &lt;b&gt; [spoiler] @Membre"
+        );
+        assert_eq!(
+            excerpt(
+                "<@7> et <@7>, <#30> \u{E01F}1\u{E01F} @zoe @al**ice** https://chat.example.org/<@7>",
+                &words
+            ),
+            "@Zoé &lt;b&gt; et @Zoé &lt;b&gt;, #accueil 1 @Zoé &lt;b&gt; @Membre lien interne"
         );
         let long = excerpt(&"é".repeat(400), &words);
         assert_eq!(long.chars().count(), EXCERPT_CHARS + 1);

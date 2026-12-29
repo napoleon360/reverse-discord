@@ -166,6 +166,7 @@ pub async fn delete_account(
     crate::gateway::activities::forget(&state, user.id);
     state.activity_apps.forget_user(user.id);
     announce_revocation(&state, user.id, Cut::Everything);
+    state.events.close_links();
     super::applications::remove_owned(&state, &owned).await;
     if let Some(anonymous) = users::find_by_id(&state.db.pool, user.id).await? {
         let payload = GatewayEvent::payload(&anonymous);

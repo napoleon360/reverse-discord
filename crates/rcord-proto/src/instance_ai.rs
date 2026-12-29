@@ -31,10 +31,12 @@ pub enum AiPlaceReason {
     Silent,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiEngine {
     pub place: AiPlace,
     pub place_reason: AiPlaceReason,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +112,8 @@ pub struct InstanceAiSettings {
     pub external_confirmed: bool,
     #[serde(default)]
     pub external_epoch: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_service: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +139,7 @@ impl Default for InstanceAiSettings {
             external: false,
             external_confirmed: false,
             external_epoch: 0,
+            external_service: None,
         }
     }
 }
@@ -144,6 +149,10 @@ impl InstanceAiSettings {
         self.endpoint == other.endpoint
             && self.model == other.model
             && self.external == other.external
+    }
+
+    pub fn agreed_to(&self, engine: &AiEngine) -> bool {
+        self.external_confirmed && self.external_service == engine.service
     }
 
     pub fn tuning_is_valid(&self) -> bool {
@@ -227,6 +236,7 @@ impl InstanceAiPatch {
             external: self.external.unwrap_or(current.external),
             external_confirmed: current.external_confirmed,
             external_epoch: current.external_epoch,
+            external_service: current.external_service.clone(),
         }
     }
 }
@@ -319,6 +329,7 @@ mod tests {
         let view = serde_json::to_value(InstanceAiView {
             settings: next,
             engine: Some(AiEngine {
+                service: None,
                 place: AiPlace::External,
                 place_reason: AiPlaceReason::Declared,
             }),

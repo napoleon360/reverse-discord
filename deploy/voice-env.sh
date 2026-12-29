@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SOURCE=/etc/rcord/rcord.env
-TARGET=/etc/rcord/rcord-voice.env
+SOURCE="${RCORD_ENV_FILE:-/etc/rcord/rcord.env}"
+TARGET="${RCORD_VOICE_ENV_FILE:-/etc/rcord/rcord-voice.env}"
 NAMES=(
   RCORD_VOICE_BIND
   RCORD_VOICE_CONTROL_BIND
@@ -15,12 +15,23 @@ NAMES=(
   RUST_LOG
 )
 
-if [[ ! -r "$SOURCE" ]]; then
-  echo "$SOURCE is not readable: the settings of the voice relay cannot be copied" >&2
+keep_previous() {
+  echo "$1" >&2
+  rm -f "$TARGET.new" || true
+  if [[ -s "$TARGET" ]]; then
+    echo "the voice relay starts with the settings copied before, in $TARGET" >&2
+    exit 0
+  fi
   exit 1
+}
+
+if [[ ! -r "$SOURCE" ]]; then
+  keep_previous "$SOURCE is not readable: the settings of the voice relay cannot be copied"
 fi
 umask 077
 wanted="$(IFS='|'; echo "${NAMES[*]}")"
-grep -E "^[[:space:]]*($wanted)=" "$SOURCE" > "$TARGET.new" || [[ $? -eq 1 ]]
-chmod 0600 "$TARGET.new"
-mv -f "$TARGET.new" "$TARGET"
+if ! { grep -E "^[[:space:]]*($wanted)=" "$SOURCE" > "$TARGET.new" || [[ $? -eq 1 ]]; } \
+  || ! chmod 0600 "$TARGET.new" \
+  || ! mv -f "$TARGET.new" "$TARGET"; then
+  keep_previous "the settings of the voice relay cannot be written to $TARGET"
+fi

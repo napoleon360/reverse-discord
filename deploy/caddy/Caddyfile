@@ -40,6 +40,8 @@ https://{$RCORD_DOMAIN:localhost} {
 			header_up x-rcord-proxy-secret {$RCORD_PROXY_SECRET}
 		}
 	}
+	@invitation path /invite/*
+	header @invitation X-Robots-Tag "noindex"
 	@pwa path /sw.js /manifest.webmanifest
 	header @pwa Cache-Control "no-cache"
 	@manifest path /manifest.webmanifest

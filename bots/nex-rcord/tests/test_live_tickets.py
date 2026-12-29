@@ -106,6 +106,7 @@ class TicketsAgainstRealServer(unittest.IsolatedAsyncioTestCase):
         camille = await server.register("tk_camille")
         sam = await server.register("tk_sam")
         intrus = await server.register("tk_intrus")
+        await server.open_private_messages(owner, camille, sam, intrus)
         accounts = (owner, camille, sam, intrus)
         folder = tempfile.TemporaryDirectory()
         previous = {signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGTERM)}

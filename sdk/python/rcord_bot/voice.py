@@ -456,12 +456,12 @@ class VoiceConnection:
         return any(event.is_set() for event in events)
 
     async def _resumed(self, events: list[asyncio.Event]) -> bool:
-        if self.ready:
-            return True
-        if self._closed():
-            return False
-        await self._first(None, [self._ready_event, self._finished_event, *events])
-        return self.ready and not any(event.is_set() for event in events)
+        while not self.ready:
+            if self._closed() or any(event.is_set() for event in events):
+                return False
+            self._ready_event.clear()
+            await self._first(None, [self._ready_event, self._finished_event, *events])
+        return not any(event.is_set() for event in events)
 
     async def play(
         self,
@@ -498,14 +498,21 @@ class VoiceConnection:
                     step = None
                 if strict:
                     assert_bot_packet(packet, frames)
-                if while_reconnecting == "pause" and not self.ready:
-                    if not await self._resumed(events):
-                        aborted = True
+                delivered = False
+                while not delivered:
+                    if while_reconnecting == "pause" and not self.ready:
+                        if not await self._resumed(events):
+                            aborted = True
+                            break
+                        interruptions += 1
+                        started = time.monotonic()
+                        scheduled = 0
+                    delivered = await self.send(packet)
+                    if while_reconnecting == "drop" or self.ready:
                         break
-                    interruptions += 1
-                    started = time.monotonic()
-                    scheduled = 0
-                if await self.send(packet):
+                if aborted:
+                    break
+                if delivered:
                     sent += 1
                 else:
                     dropped += 1

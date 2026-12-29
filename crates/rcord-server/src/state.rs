@@ -17,6 +17,7 @@ use crate::storage::unfurl::Network;
 use crate::stream_preview::StreamPreviews;
 use rcord_db::Db;
 use rcord_proto::calls::CALL_RING_TIMEOUT_SECS;
+use rcord_proto::gateway::ATTACHMENT_LINKS_CLOSED;
 use rcord_proto::ids::{GuildId, SnowflakeGenerator, UserId};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -64,10 +65,18 @@ impl EventBus {
         if revokes_access(&event) {
             match event_guild(&event) {
                 Some(guild_id) => self.access.revoke_guild(guild_id),
-                None => self.access.revoke_all(),
+                None => self.close_links(),
             }
         }
         self.sender.send(event)
+    }
+
+    pub fn close_links(&self) {
+        self.access.revoke_all();
+        let _ = self.sender.send(GatewayEvent::everyone(
+            ATTACHMENT_LINKS_CLOSED,
+            serde_json::json!({}),
+        ));
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<GatewayEvent> {
@@ -321,9 +330,20 @@ mod tests {
             access.stamp(UrlScope::Private),
             "an event without guild revokes everything"
         );
-        assert!(
-            receiver.try_recv().is_ok(),
-            "events still reach the gateway"
+        let mut names = Vec::new();
+        while let Ok(event) = receiver.try_recv() {
+            names.push(event.frame.t.unwrap_or_default());
+        }
+        assert_eq!(
+            names,
+            [
+                MESSAGE_CREATE,
+                GUILD_MEMBER_UPDATE,
+                "GUILD_DELETE",
+                ATTACHMENT_LINKS_CLOSED,
+                GUILD_MEMBER_UPDATE,
+            ],
+            "a cut that reaches everyone is told to everyone"
         );
     }
 }

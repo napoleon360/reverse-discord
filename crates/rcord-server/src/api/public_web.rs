@@ -45,6 +45,7 @@ const PAGE_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-sr
 const PICTURE_POLICY: &str = "default-src 'none'; sandbox";
 const ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
 const NOWHERE: &str = "<!doctype html><html lang=\"fr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Page introuvable</title></head><body><p>Cette page n’existe pas ou n’est pas publique.</p></body></html>";
+const TOO_FAST: &str = "<!doctype html><html lang=\"fr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Trop de demandes</title></head><body><p>Trop de demandes en peu de temps. Attendez quelques secondes, puis rechargez la page.</p></body></html>";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PublicWeb {
@@ -125,8 +126,12 @@ fn refused(code: i32, reason: &str) -> AppError {
 }
 
 fn nowhere() -> Response {
+    told(StatusCode::NOT_FOUND, NOWHERE)
+}
+
+fn told(status: StatusCode, page: &'static str) -> Response {
     (
-        StatusCode::NOT_FOUND,
+        status,
         [
             (
                 CONTENT_TYPE,
@@ -139,7 +144,7 @@ fn nowhere() -> Response {
             (CACHE_CONTROL, HeaderValue::from_static("no-store")),
             (ROBOTS_TAG, HeaderValue::from_static("noindex")),
         ],
-        NOWHERE,
+        page,
     )
         .into_response()
 }
@@ -154,15 +159,9 @@ async fn guard(State(state): State<AppState>, request: Request, next: Next) -> R
         crate::middleware::rate_limit::public_page_admitted(&state, &request, picture)
     {
         let seconds = HeaderValue::from(wait.as_secs().saturating_add(1));
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            [
-                (RETRY_AFTER, seconds),
-                (CACHE_CONTROL, HeaderValue::from_static("no-store")),
-                (ROBOTS_TAG, HeaderValue::from_static("noindex")),
-            ],
-        )
-            .into_response();
+        let mut answer = told(StatusCode::TOO_MANY_REQUESTS, TOO_FAST);
+        answer.headers_mut().insert(RETRY_AFTER, seconds);
+        return answer;
     }
     let started = Instant::now();
     let robots = request.uri().path() == "/robots.txt";

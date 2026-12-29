@@ -19,7 +19,7 @@ import type { AudioPrefsPatch } from "./audioPrefs";
 import { AUDIO_PREFS_KEY, gainOf, patchAudioPrefs, sameProcessing } from "./audioPrefs";
 import { previewAllowed } from "./callSeal";
 import { activityTimer, alertWatcher, app, applyAccount, applyLocalAudio, channelGuild, closeInviteLanding, CODE_FAILURES, describe, dropMessage, entries, explain, flushActivities, forgetGuild, guildPermissions, holdInvite, inviteLanding, nativeShare, notificationTarget, nowSeconds, openGuild, previewStop, profileOrigin, pushToTalk, recall, remember, reportOwnSpeech, rtc, run, screenCapture, SESSION_EXPIRED, sessionExpired, setActivityTimer, setAlertWatcher, setNativeShare, setPreviewStop, setScreenCapture, setSharedActivities, setSpeakingMonitor, setVolumesDirty, setWhisperWanted, sharedActivities, showBadge, speakingMonitor, stopSpeakingMonitor, updateSettings, voiceConnection, voiceEpoch, voiceInput, voiceTarget, VOLUMES_OWNER_KEY, volumesDirty, whisperWanted } from "./store";
-import { beginBroadcast, endScreenShare, remembersShareChoice, shareFailures, speechThreshold } from "./voiceSession";
+import { beginBroadcast, endScreenShare, remembersShareChoice, ownSpeech, shareFailures } from "./voiceSession";
 import type { AppState, Attempt, InviteOptions, InviteOutcome, SoundChoice } from "./store";
 import type { ScreenShareOptions } from "./voiceSession";
 
@@ -611,7 +611,7 @@ async function reopenMicrophone(): Promise<void> {
     return;
   }
   stopSpeakingMonitor();
-  setSpeakingMonitor(media.watchSpeaking(stream, reportOwnSpeech, speechThreshold));
+  setSpeakingMonitor(media.watchSpeaking(stream, reportOwnSpeech, ownSpeech()));
   app.update((current) => ({ ...current, voice: { ...current.voice, microphone: true } }));
   applyLocalAudio();
 }

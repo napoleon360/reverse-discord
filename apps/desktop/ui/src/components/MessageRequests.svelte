@@ -12,6 +12,7 @@
   import { pushToast } from "../lib/toasts";
   import Icon from "./Icon.svelte";
   import RequestsOffer from "./RequestsOffer.svelte";
+  import { relink, relinked } from "../lib/relink";
   import RichMessage from "./RichMessage.svelte";
 
   type Commons = { guilds: { id: Id; name: string }[] };
@@ -22,7 +23,7 @@
 
   let phase = $state<"loading" | "ready" | "failed">("loading");
   let opened = $state<Id | null>(null);
-  let preview = $state<Preview | null>(null);
+  let preview = $state.raw<Preview | null>(null);
   let bared = $state<Id | null>(null);
   let confirming = $state<Id | null>(null);
   let busy = $state(false);
@@ -63,6 +64,15 @@
         preview = { key, messages: null, failed: true };
       }
     }
+  }
+
+  function refresh(message: DmMessage): Promise<boolean> {
+    return relink(message, (files) => {
+      if (preview !== null && preview.messages !== null) {
+        const messages = preview.messages.map((entry) => relinked(entry, message.id, files));
+        preview = { ...preview, messages };
+      }
+    });
   }
 
   $effect(() => {
@@ -241,6 +251,7 @@
                       embedsSuppressed={message.embeds_suppressed === true}
                       linkPreviews={$app.showEmbeds}
                       canReact={false}
+                      onrefresh={() => refresh(message)}
                     />
                   {:else}
                     <div class="plain" data-testid="message-request-plain">

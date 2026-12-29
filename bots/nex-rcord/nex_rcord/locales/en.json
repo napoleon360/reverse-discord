@@ -3487,6 +3487,7 @@
   "tickets.summary_off": "No active category",
   "tickets.too_many_questions": "A form has at most {maximum} questions.",
   "tickets.transcript_alt": "HTML transcript of ticket {label}",
+  "tickets.transcript_withheld": "This ticket is in an 18+ channel and this log channel is not: its transcript is not copied here. Read it in the ticket channel before it is deleted, or mark this channel 18+ for the next ones.",
   "tickets.transcript_bot": "BOT",
   "tickets.transcript_edited": "(edited)",
   "tickets.transcript_empty": "No message in this ticket.",

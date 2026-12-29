@@ -1755,6 +1755,13 @@ async fn long_rooms_are_paged_and_a_hurried_reader_waits() {
     }
     let limited = limited.expect("a limit");
     assert!(limited.headers.contains_key("retry-after"));
+    assert_eq!(limited.headers["x-robots-tag"], "noindex");
+    assert!(limited.text.contains("lang=\"fr\""), "{}", limited.text);
+    assert!(
+        limited.text.contains("rechargez la page"),
+        "{}",
+        limited.text
+    );
     server.get("/guilds", &open.owner).await;
     open.end().await;
 }

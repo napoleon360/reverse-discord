@@ -230,6 +230,7 @@ pub fn event_gate(event: &str) -> EventGate {
         | crate::boosts::GUILD_BOOSTS_UPDATE
         | crate::public_web::GUILD_PUBLIC_WEB_UPDATE
         | crate::insights::GUILD_INSIGHTS_UPDATE
+        | crate::gateway::ATTACHMENT_LINKS_CLOSED
         | crate::marketplace::MOD_REVOKED => EventGate::Never,
         _ => EventGate::Unclassified,
     }
@@ -1106,6 +1107,7 @@ mod tests {
             crate::gateway::CHANNEL_OVERWRITE_DELETE,
             crate::gateway::CHANNEL_PERMISSIONS_SYNC,
             crate::gateway::USER_UPDATE,
+            crate::gateway::ATTACHMENT_LINKS_CLOSED,
             crate::gateway::VOICE_STATE_UPDATE,
             crate::gateway::VOICE_MODE_UPDATE,
             crate::gateway::VOICE_WHISPER_UPDATE,

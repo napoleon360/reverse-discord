@@ -1,7 +1,7 @@
 import { get } from "svelte/store";
 import * as api from "./api";
 import type { Id } from "./api";
-import { gainOf } from "./audioPrefs";
+import { STANDARD_VAD_THRESHOLD, gainOf } from "./audioPrefs";
 import { callSealed, sealRunning } from "./callSeal";
 import { EFFECT_LOST, EFFECT_REFUSED, cameraRefusal } from "./cameraStatus";
 import type { MediaCipher } from "./mediaCipher";
@@ -16,6 +16,7 @@ import { STREAM_HOLD_MS, holdDecision } from "./streamHold";
 import { dismissToast, pushToast } from "./toasts";
 import { voiceAsking } from "./voiceDock";
 import { RETURN_HOLD_MS } from "./voiceReturn";
+import { IDLE_DETECTOR, stepSlowDetector } from "./voiceGate";
 import { claimVoice, releaseVoice } from "./voiceTabs";
 import type { PeerStatus, ShareProfile, TransportReport, VoiceConnection, VoiceSignal } from "./webrtc";
 import {
@@ -163,12 +164,25 @@ export function releaseHolds(): void {
   streamHolds.clear();
 }
 
-export function speechThreshold(): number {
+function speechThreshold(): number {
   const state = get(app);
   const mode = voiceInput(state);
   const wanted =
     voiceConnection !== null && rtc !== null && mode.gate ? rtc.voiceSensitivity(voiceConnection) : mode.threshold;
   return wanted / Math.max(gainOf(state.audio.inputVolume), 0.05);
+}
+
+export function ownSpeech(): (level: number) => boolean {
+  let detector = IDLE_DETECTOR;
+  return (level) => {
+    const state = get(app);
+    if (voiceInput(state).gate) {
+      detector = IDLE_DETECTOR;
+      return level >= speechThreshold();
+    }
+    detector = stepSlowDetector(detector, level * gainOf(state.audio.inputVolume), STANDARD_VAD_THRESHOLD, performance.now());
+    return detector.open;
+  };
 }
 
 function setPeerStatus(userId: Id, status: PeerStatus | null): void {
@@ -493,7 +507,7 @@ export async function openSeat(boarding: Boarding): Promise<void> {
     },
   }));
   void refreshStreamPermission();
-  setSpeakingMonitor(media.watchSpeaking(connection.microphone, reportOwnSpeech, speechThreshold));
+  setSpeakingMonitor(media.watchSpeaking(connection.microphone, reportOwnSpeech, ownSpeech()));
   if (cipher !== null) {
     cipher.onHold = () => reportOwnSpeech(false);
   }

@@ -8,7 +8,7 @@ use rcord_proto::ids::{ChannelId, GuildId, Snowflake, UserId};
 use rcord_proto::safety::USER_SAFETY_UPDATE;
 use rcord_proto::Permissions;
 use sqlx::SqlitePool;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -23,7 +23,13 @@ const PERMISSION_EVENTS: [&str; 8] = [
     CHANNEL_OVERWRITE_DELETE,
     CHANNEL_PERMISSIONS_SYNC,
 ];
-const LISTING_EVENTS: [&str; 3] = [CHANNEL_CREATE, CHANNEL_UPDATE, CHANNEL_PERMISSIONS_SYNC];
+const LISTING_EVENTS: [&str; 5] = [
+    CHANNEL_CREATE,
+    CHANNEL_UPDATE,
+    CHANNEL_OVERWRITE_UPDATE,
+    CHANNEL_OVERWRITE_DELETE,
+    CHANNEL_PERMISSIONS_SYNC,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
@@ -59,6 +65,7 @@ pub struct GatewayEvent {
     pub scope: Scope,
     pub frame: GatewayFrame,
     pub fanout: Option<Arc<PresenceFanout>>,
+    pub witnesses: Option<Arc<HashSet<UserId>>>,
 }
 
 impl GatewayEvent {
@@ -67,7 +74,13 @@ impl GatewayEvent {
             scope,
             frame,
             fanout: None,
+            witnesses: None,
         }
+    }
+
+    pub fn witnessed_by(mut self, witnesses: Vec<UserId>) -> Self {
+        self.witnesses = Some(Arc::new(witnesses.into_iter().collect()));
+        self
     }
 
     pub fn presence(emitter: UserId, fanout: PresenceFanout) -> Self {
@@ -75,6 +88,7 @@ impl GatewayEvent {
             scope: Scope::Presence(emitter),
             frame: GatewayFrame::dispatch(0, "PRESENCE_UPDATE", serde_json::Value::Null),
             fanout: Some(Arc::new(fanout)),
+            witnesses: None,
         }
     }
 
@@ -376,6 +390,16 @@ impl Audience {
         }
         if !self.is_member(pool, guild_id, now).await || !should_deliver(&event.frame, &self.guilds)
         {
+            return false;
+        }
+        let witness = event
+            .witnesses
+            .as_ref()
+            .is_some_and(|witnesses| witnesses.contains(&self.user_id));
+        if witness {
+            return true;
+        }
+        if event.frame.t.as_deref() == Some(CHANNEL_DELETE) {
             return false;
         }
         match channel_id {

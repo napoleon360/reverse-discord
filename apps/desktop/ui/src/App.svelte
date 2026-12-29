@@ -89,6 +89,7 @@
   const loadCallBanner = () => import("./components/CallBanner.svelte");
   const loadStage = () => import("./components/StreamViewer.svelte");
   const loadDock = () => import("./components/VoiceDock.svelte");
+  const loadDrawers = () => import("./components/ChatDrawers.svelte");
   const loadSeal = () => import("./components/CallSeal.svelte");
   const loadMini = () => import("./components/StreamMiniPlayer.svelte");
 
@@ -693,10 +694,12 @@
     {#await loadSeal() then loaded}
       <loaded.default />
     {:catch}<span class="sr-only">Module indisponible hors ligne.</span>{/await}
-    {#await loadDock() then loaded}
+    {#await at(turns.dock, loadDock) then loaded}
       {@const VoiceDock = loaded.default}
       <VoiceDock roster={!voiceListed} onvoicesettings={() => openAccount("voice")} />
-    {:catch}<span class="sr-only">Module indisponible hors ligne.</span>{/await}
+    {:catch}
+      {@render loadFailure(null, again(turns, "dock"))}
+    {/await}
   {/if}
   <UserBar onaccount={() => openAccount("account")} onvoicesettings={() => openAccount("voice")} onfamily={() => openAccount("family")} />
 {/snippet}
@@ -940,10 +943,10 @@
                 {@render loadFailure(() => topicsPanel.set(null), again(turns, "topics"))}
               {/await}
             {:else if drawersWanted}
-              {#await import("./components/ChatDrawers.svelte") then loaded}
+              {#await at(turns.drawers, loadDrawers) then loaded}
                 <loaded.default onjump={jumpToHit} ondismiss={dismissSearch} onsort={changeSort} />
               {:catch}
-                <span class="sr-only">Module indisponible hors ligne.</span>
+                {@render loadFailure(() => (drawersWanted = false), again(turns, "drawers"))}
               {/await}
             {/if}
           </div>
@@ -1067,13 +1070,13 @@
 
 
 {#if incomingCall !== null && $app.user !== null}
-  {#await loadCallBanner() then loaded}
+  {#await at(turns.call, loadCallBanner) then loaded}
     {@const CallBanner = loaded.default}
     {#key incomingCall.dmId}
       <CallBanner call={incomingCall} title={incomingTitle} floating />
     {/key}
   {:catch}
-    <span class="sr-only">Module indisponible hors ligne.</span>
+    {@render loadFailure(null, again(turns, "call"))}
   {/await}
 {/if}
 

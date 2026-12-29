@@ -25,7 +25,11 @@ const EVENT_FIELDS: &str =
             e.status,
             (SELECT COUNT(*) FROM guild_event_rsvps r WHERE r.event_id = e.id),
             (SELECT CASE WHEN r.reminded_for IS e.starts_at THEN 0 ELSE 1 END
-             FROM guild_event_rsvps r WHERE r.event_id = e.id AND r.user_id = ?)";
+             FROM guild_event_rsvps r WHERE r.event_id = e.id AND r.user_id = ?1)";
+
+const OPEN_TO_VIEWER: &str = "NOT EXISTS (
+    SELECT 1 FROM channels c JOIN account_safety s ON s.user_id = ?1 AND s.protected = 1
+    WHERE c.id = e.channel_id AND c.nsfw = 1)";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Interest {
@@ -120,7 +124,8 @@ pub async fn get(
     now: i64,
 ) -> sqlx::Result<Option<GuildEvent>> {
     let row = sqlx::query_as::<_, EventRow>(&format!(
-        "SELECT {EVENT_FIELDS} FROM guild_events e WHERE e.id = ? AND e.guild_id = ?"
+        "SELECT {EVENT_FIELDS} FROM guild_events e
+         WHERE e.id = ?2 AND e.guild_id = ?3 AND {OPEN_TO_VIEWER}"
     ))
     .bind(viewer.as_u64() as i64)
     .bind(event_id.as_u64() as i64)
@@ -138,16 +143,58 @@ pub async fn list(
 ) -> sqlx::Result<Vec<GuildEvent>> {
     let rows = sqlx::query_as::<_, EventRow>(&format!(
         "SELECT {EVENT_FIELDS} FROM guild_events e
-         WHERE e.guild_id = ? AND e.status IN ('scheduled', 'active')
-           AND COALESCE(e.ends_at, e.starts_at + ?) > ?
+         WHERE e.guild_id = ?2 AND e.status IN ('scheduled', 'active')
+           AND COALESCE(e.ends_at, e.starts_at + ?3) > ?4
+           AND {OPEN_TO_VIEWER}
          ORDER BY e.starts_at, e.id
-         LIMIT ?"
+         LIMIT ?5"
     ))
     .bind(viewer.as_u64() as i64)
     .bind(guild_id.as_u64() as i64)
     .bind(GUILD_EVENT_OPEN_ENDED_SECS)
     .bind(now)
     .bind(GUILD_EVENTS_MAX)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|row| map_event(row, now)).collect())
+}
+
+pub async fn upcoming_in(
+    pool: &SqlitePool,
+    channel_id: ChannelId,
+    now: i64,
+) -> sqlx::Result<Vec<GuildEvent>> {
+    let rows = sqlx::query_as::<_, EventRow>(&format!(
+        "SELECT {EVENT_FIELDS} FROM guild_events e
+         WHERE e.channel_id = ?2 AND e.status IN ('scheduled', 'active')
+           AND COALESCE(e.ends_at, e.starts_at + ?3) > ?4
+         ORDER BY e.starts_at, e.id"
+    ))
+    .bind(0_i64)
+    .bind(channel_id.as_u64() as i64)
+    .bind(GUILD_EVENT_OPEN_ENDED_SECS)
+    .bind(now)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|row| map_event(row, now)).collect())
+}
+
+pub async fn upcoming_in_adult_rooms(
+    pool: &SqlitePool,
+    member: UserId,
+    now: i64,
+) -> sqlx::Result<Vec<GuildEvent>> {
+    let rows = sqlx::query_as::<_, EventRow>(&format!(
+        "SELECT {EVENT_FIELDS} FROM guild_events e
+         JOIN channels c ON c.id = e.channel_id AND c.nsfw = 1
+         JOIN guild_members m ON m.guild_id = e.guild_id AND m.user_id = ?1
+         WHERE e.status IN ('scheduled', 'active')
+           AND COALESCE(e.ends_at, e.starts_at + ?2) > ?3
+         ORDER BY e.starts_at, e.id"
+    ))
+    .bind(member.as_u64() as i64)
+    .bind(GUILD_EVENT_OPEN_ENDED_SECS)
+    .bind(now)
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().map(|row| map_event(row, now)).collect())

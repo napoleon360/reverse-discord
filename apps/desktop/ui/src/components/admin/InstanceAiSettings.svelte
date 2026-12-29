@@ -3,6 +3,8 @@
   import { ApiError } from "../../lib/api";
   import { EXTERNAL_NEEDED, isCode, placeBadge, placeReason } from "../../lib/automodAi";
   import type { AiPlace } from "../../lib/automodAi";
+  import { acceptedService, changedElsewhere, draftOf, editsOf } from "../../lib/instanceAiDraft";
+  import type { AiDraft } from "../../lib/instanceAiDraft";
   import { SUMMARY_TUNING_BOUNDS, tuningValid } from "../../lib/socialText";
   import { instanceAiSettings, updateInstanceAi } from "../../lib/systemApi";
   import type { InstanceAiSettings } from "../../lib/systemApi";
@@ -42,18 +44,27 @@
     settings !== null &&
       ((settings.endpoint ?? "") !== endpoint.trim() || (settings.model ?? "") !== model.trim() || settings.external !== external),
   );
-  const unconfirmed = $derived(engine?.place === "external" && settings !== null && !settings.external_confirmed);
+  const unconfirmed = $derived(engine?.place === "external" && settings !== null && !acceptedService(settings));
+  const draft = $derived<AiDraft>({
+    enabled,
+    endpoint: endpoint.trim() === "" ? null : endpoint.trim(),
+    model: model.trim() === "" ? null : model.trim(),
+    automod,
+    external,
+    ...tuning,
+  });
 
-  function adopt(next: InstanceAiSettings): void {
+  function adopt(next: InstanceAiSettings, edits: Partial<AiDraft> = {}): void {
+    const shown = { ...draftOf(next), ...edits };
     settings = next;
-    enabled = next.enabled;
-    endpoint = next.endpoint ?? "";
-    model = next.model ?? "";
-    windowMinutes = next.summary_window_minutes;
-    burstMessages = next.summary_burst_messages;
-    retentionDays = next.summary_retention_days;
-    automod = next.automod;
-    external = next.external;
+    enabled = shown.enabled;
+    endpoint = shown.endpoint ?? "";
+    model = shown.model ?? "";
+    windowMinutes = shown.summary_window_minutes;
+    burstMessages = shown.summary_burst_messages;
+    retentionDays = shown.summary_retention_days;
+    automod = shown.automod;
+    external = shown.external;
     asking = false;
   }
 
@@ -78,7 +89,8 @@
   }
 
   async function save(confirmed: boolean): Promise<void> {
-    if (busy) {
+    const base = settings;
+    if (busy || base === null) {
       return;
     }
     if (!tuningOk) {
@@ -89,17 +101,17 @@
     saved = null;
     failure = null;
     try {
-      adopt(
-        await updateInstanceAi({
-          enabled,
-          endpoint: endpoint.trim() === "" ? null : endpoint.trim(),
-          model: model.trim() === "" ? null : model.trim(),
-          automod,
-          external,
-          ...(confirmed ? { confirm_external: true } : {}),
-          ...tuning,
-        }),
-      );
+      const edits = editsOf(base, draft);
+      const latest = await instanceAiSettings();
+      if (changedElsewhere(base, latest)) {
+        adopt(latest, edits);
+        failure =
+          "Ces réglages ont changé depuis que vous les avez ouverts. Ils sont relus ici, avec vos modifications : vérifiez-les, puis enregistrez de nouveau.";
+        return;
+      }
+      if (confirmed || Object.keys(edits).length > 0) {
+        adopt(await updateInstanceAi({ ...edits, ...(confirmed ? { confirm_external: true } : {}) }));
+      }
       saved = !enabled
         ? "IA de l'instance désactivée."
         : automod
@@ -174,12 +186,15 @@
     >
       <span class="ui-badge" class:danger={engine.place === "external"} class:warning={engine.place === "unverified"}>{placeBadge(engine.place)}</span>
       <p><strong>Où partent les messages :</strong> {WHERE[engine.place]} <span class="why">({placeReason(engine.place_reason)})</span></p>
+      {#if engine.service !== undefined}
+        <p data-testid="instance-ai-service">Service annoncé par le moteur : <strong>{engine.service}</strong></p>
+      {/if}
       {#if moved}
         <p>Vous avez changé l'adresse, le modèle ou la case ci-dessus : enregistrez pour vérifier le nouveau moteur.</p>
       {/if}
       {#if unconfirmed && !moved}
         <p data-testid="instance-ai-paused">
-          <strong>Vous n'avez pas encore accepté cet envoi : {settings?.ai_pause === undefined ? "rien ne partira sans votre accord." : "tout est en pause."}</strong>
+          <strong>{settings?.external_confirmed ? "Ce moteur a changé de service extérieur depuis votre accord" : "Vous n'avez pas encore accepté cet envoi"} : {settings?.ai_pause === undefined ? "rien ne partira sans votre accord." : "tout est en pause."}</strong>
           {#if settings?.ai_pause !== undefined}
             Les réponses de /ask, les résumés par l'IA (/recap et sujets des salons) et l'AutoMod par l'IA attendent votre accord. Rien n'est
             envoyé et rien n'est effacé en attendant ; tout reprend dès que vous acceptez. L'AutoMod attend aussi l'accord de chaque équipe.

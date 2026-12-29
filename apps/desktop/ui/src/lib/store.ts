@@ -139,6 +139,8 @@ import type { NotificationPermissionState } from "./notify";
 import {
   loadOutbox,
   newOutboxKey,
+  abandoned,
+  inTurn,
   outboxFull,
   outboxStorageKey,
   saveOutbox,
@@ -1287,6 +1289,7 @@ export function setActivityTimer(next: ReturnType<typeof setTimeout> | null): vo
 let outboxKey: string | null = null;
 let outboxFlushing = false;
 let outboxAgain = false;
+let outboxUnsaved: ReadonlySet<string> = new Set();
 let pendingReload: Promise<unknown> = Promise.resolve();
 let editNonce = 0;
 let restoreAttempts = 0;
@@ -4889,9 +4892,16 @@ export function upsertChannel(channel: Channel): void {
   });
 }
 
+function withoutHitsOf(state: AppState, channelId: Id): AppState {
+  const hits = state.search.hits.filter((hit) => hit.message.channel_id !== channelId);
+  const gone = state.search.hits.length - hits.length;
+  return gone === 0 ? state : { ...state, search: { ...state.search, hits, total: Math.max(hits.length, state.search.total - gone) } };
+}
+
 export function dropChannel(guildId: Id, channelId: Id): void {
   const wasActive = get(app).activeChannelId === channelId;
-  app.update((state) => {
+  app.update((current) => {
+    const state = withoutHitsOf(current, channelId);
     if (state.activeGuildId !== guildId) {
       return state;
     }
@@ -6566,15 +6576,37 @@ export function outboxPending(state: AppState): boolean {
   return state.outbox.some((item) => item.status !== "failed");
 }
 
-function persistOutbox(): void {
-  if (outboxKey !== null) {
-    saveOutbox(outboxKey, get(app).outbox);
+function sharedOutbox(): OutboxItem[] {
+  const own = get(app).outbox;
+  if (outboxKey === null) {
+    return own;
   }
+  const shared = loadOutbox(outboxKey, true);
+  return [...shared, ...own.filter((item) => outboxUnsaved.has(item.key) && !shared.some((known) => known.key === item.key))];
 }
 
 function updateOutbox(transform: (items: OutboxItem[]) => OutboxItem[]): void {
-  app.update((state) => ({ ...state, outbox: transform(state.outbox) }));
-  persistOutbox();
+  const outbox = transform(sharedOutbox());
+  if (outboxKey !== null) {
+    const saved = saveOutbox(outboxKey, outbox);
+    const kept = saved ? [] : loadOutbox(outboxKey, true).map((item) => item.key);
+    outboxUnsaved = new Set(saved ? [] : outbox.map((item) => item.key).filter((key) => !kept.includes(key)));
+  }
+  app.update((state) => ({ ...state, outbox }));
+}
+
+function followOutbox(key: string | null): void {
+  if (outboxKey !== null && (key === outboxKey || key === null)) {
+    const outbox = sharedOutbox();
+    app.update((state) => ({ ...state, outbox }));
+    if (outboxPending(get(app))) {
+      retryOutboxSoon();
+    }
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => followOutbox(event.key));
 }
 
 function patchOutboxItem(key: string, change: Partial<OutboxItem>): void {
@@ -6698,16 +6730,23 @@ async function deliverOutboxItem(item: OutboxItem, claimed: Set<Id>): Promise<"d
 
 async function drainOutbox(): Promise<void> {
   const claimed = new Set<Id>();
+  const owner = outboxKey;
+  updateOutbox((items) => items.map(abandoned));
   for (;;) {
-    const state = get(app);
-    const item = state.outbox.find((entry) => entry.status !== "failed");
-    if (state.user === null || item === undefined || item.status !== "waiting") {
+    if (outboxKey !== owner || get(app).user === null) {
+      return;
+    }
+    const item = sharedOutbox().find((entry) => entry.status !== "failed");
+    if (item === undefined) {
       return;
     }
     const key = item.key;
     patchOutboxItem(key, { status: "sending", error: null, triedAt: Date.now() });
     const outcome = await deliverOutboxItem(item, claimed);
-    if (get(app).user === null) {
+    if (outboxKey !== owner) {
+      if (outcome === "delivered" && owner !== null) {
+        saveOutbox(owner, loadOutbox(owner, true).filter((entry) => entry.key !== key));
+      }
       return;
     }
     if (outcome === "delivered") {
@@ -6733,7 +6772,11 @@ export async function flushOutbox(): Promise<void> {
   try {
     do {
       outboxAgain = false;
-      await drainOutbox();
+      if (outboxKey === null) {
+        await drainOutbox();
+      } else if (!(await inTurn(outboxKey, drainOutbox))) {
+        retryOutboxSoon();
+      }
     } while (outboxAgain);
   } finally {
     outboxFlushing = false;

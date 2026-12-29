@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { moved } from "../../lib/admissionModel";
   import type { PublicPerson } from "../../lib/admissionModel";
   import type { Id } from "../../lib/api";
@@ -23,6 +23,7 @@
   } from "../../lib/guide";
   import type { GuideDoubtReason, GuideDraft, GuideTask, GuideTaskKind, GuildGuide } from "../../lib/guide";
   import { ADMINISTRATOR, KICK_MEMBERS, MANAGE_GUILD } from "../../lib/permissions";
+  import { keepSettingsDraft, takeSettingsDraft } from "../../lib/settingsDrafts";
   import { memberPermissions } from "../../lib/sharedActions";
   import { app } from "../../lib/store";
   import Icon from "../Icon.svelte";
@@ -106,11 +107,26 @@
     ];
   }
 
+  let opened: GuideDraft | null = null;
+
+  onDestroy(() => {
+    if (opened !== null) {
+      keepSettingsDraft(`guide:${guildId}`, opened, $state.snapshot(draft));
+    }
+  });
+
   async function load(): Promise<void> {
     failure = null;
     const config = await guideConfig(guildId);
     if (config.ok) {
       adopt(config.value);
+      opened = $state.snapshot(draft) as GuideDraft;
+      const back = takeSettingsDraft(`guide:${guildId}`, opened);
+      if (back.draft !== null) {
+        ({ enabled, welcome, author_id: authorId, tasks } = back.draft);
+        resources = back.draft.resources.map((page) => ({ ...page, description: page.description ?? "" }));
+      }
+      notice = back.notice;
       loaded = true;
     } else {
       failure = config.error;
@@ -168,6 +184,7 @@
     if (saved.ok) {
       failure = null;
       adopt(saved.value);
+      opened = $state.snapshot(draft) as GuideDraft;
       notice = saved.value.enabled
         ? "Guide enregistré : il apparaît en haut de la liste des salons."
         : "Guide enregistré, désactivé pour l'instant.";

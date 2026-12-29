@@ -66,6 +66,7 @@ mod e2e_j64a_applications_guide_vanity;
 mod e2e_j64b_boosts_roles_public;
 mod e2e_j65a_insights;
 mod e2e_j65b_automod_ai;
+mod e2e_lot5_fixes;
 mod e2e_messaging;
 mod e2e_moderation_admin;
 mod e2e_moderation_forums_voice_admin;

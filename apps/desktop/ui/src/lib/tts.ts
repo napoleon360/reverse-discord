@@ -50,10 +50,27 @@ function heard(event: string, payload: Record<string, unknown>): void {
   speak(`${author} : ${content}`);
 }
 
+export function followSpeaker(
+  watch: (listener: (state: { user: { id: string } | null }) => void) => unknown,
+  hush: () => void,
+): void {
+  let speaking: string | null = null;
+  watch(({ user }) => {
+    const next = user?.id ?? null;
+    if (speaking !== null && speaking !== next) {
+      hush();
+    }
+    speaking = next;
+  });
+}
+
 export function startReader(): void {
   if (started || typeof window === "undefined" || !("speechSynthesis" in window)) {
     return;
   }
   started = true;
+  const hush = (): void => window.speechSynthesis.cancel();
+  followSpeaker((listener) => app.subscribe(listener), hush);
+  window.addEventListener("pagehide", hush);
   onDispatch(heard);
 }

@@ -3,6 +3,7 @@
   import * as api from "../lib/apiAll";
   import type { Bookmark } from "../lib/apiAll";
   import { accentColor, compareIds, displayName } from "../lib/format";
+  import { relink, relinked } from "../lib/relink";
   import {
     app,
     dmTitle,
@@ -17,7 +18,7 @@
 
   const PAGE = 50;
 
-  let items = $state<Bookmark[]>([]);
+  let items = $state.raw<Bookmark[]>([]);
   let loading = $state(false);
   let complete = $state(false);
   let loaded = $state(false);
@@ -85,6 +86,13 @@
     } else {
       void revealMessage(item.guild_id, item.message.channel_id, item.message.id);
     }
+  }
+
+  function refresh(item: Bookmark): Promise<boolean> {
+    const { id } = item.message;
+    return relink(item.message, (files) => {
+      items = items.map((entry) => ({ ...entry, message: relinked(entry.message, id, files) }) as Bookmark);
+    });
   }
 
   async function forget(item: Bookmark): Promise<void> {
@@ -158,6 +166,7 @@
           embedsSuppressed={message.embeds_suppressed === true}
           linkPreviews={$app.showEmbeds}
           veiled={spoiled}
+          onrefresh={() => refresh(item)}
         />
       </li>
     {:else}

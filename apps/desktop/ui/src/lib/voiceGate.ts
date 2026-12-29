@@ -77,6 +77,7 @@ export const ROOM_FLOOR_MIN = 0.0008;
 export const ROOM_RISE_RATIO = 1.006;
 export const SPEECH_WINDOWS = 3;
 export const SPEECH_HOLD_MS = 300;
+const WINDOWS_PER_POLL = 4;
 
 export type DetectorState = { open: boolean; until: number; floor: number | null; streak: number };
 
@@ -102,6 +103,14 @@ export function stepDetector(state: DetectorState, level: number, ceiling: numbe
   const heard = speech || (streak > 0 && level >= LOUD_LEVEL);
   const until = heard ? Math.max(state.until, now + (speech ? SPEECH_HOLD_MS : GATE_HOLD_MS)) : state.until;
   return { open: heard || (state.open && now < until), until, floor, streak };
+}
+
+export function stepSlowDetector(state: DetectorState, level: number, ceiling: number, now: number): DetectorState {
+  let floor = state.floor;
+  for (let window = 1; window < WINDOWS_PER_POLL; window += 1) {
+    floor = Number.isFinite(level) ? trackRoom(floor, level) : floor;
+  }
+  return stepDetector({ ...state, floor }, level, ceiling, now);
 }
 
 export function restDetector(state: DetectorState): DetectorState {

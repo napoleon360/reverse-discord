@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { previewExcerpt } from "../lib/chatV2";
   import CodeBlock from "./CodeBlock.svelte";
 
-  type Props = { url: string; filename: string; language: string | null };
+  type Props = { url: string; filename: string; language: string | null; onrefresh?: () => Promise<boolean> };
 
-  let { url, filename, language }: Props = $props();
+  let { url, filename, language, onrefresh }: Props = $props();
 
   let text = $state<string | null>(null);
   let failed = $state(false);
@@ -13,15 +13,28 @@
 
   const excerpt = $derived(text === null ? null : previewExcerpt(text));
 
+  async function read(from: string): Promise<string | null> {
+    try {
+      const response = await fetch(from, { credentials: "omit" });
+      return response.ok ? await response.text() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function load(): Promise<void> {
+    const first = url;
+    let body = await read(first);
+    if (body === null && onrefresh !== undefined && (await onrefresh())) {
+      await tick();
+      body = url === first ? null : await read(url);
+    }
+    text = body;
+    failed = body === null;
+  }
+
   onMount(() => {
-    fetch(url, { credentials: "omit" })
-      .then((response) => (response.ok ? response.text() : Promise.reject(new Error(String(response.status)))))
-      .then((body) => {
-        text = body;
-      })
-      .catch(() => {
-        failed = true;
-      });
+    void load();
   });
 </script>
 

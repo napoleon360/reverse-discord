@@ -142,8 +142,14 @@ pub async fn board(
             you: None,
         }));
     }
-    let entries =
-        activity_stats::board(&state.db.pool, guild_id, &game_id, ACTIVITY_STATS_TOP).await?;
+    let entries = activity_stats::board(
+        &state.db.pool,
+        guild_id,
+        &game_id,
+        user.id,
+        ACTIVITY_STATS_TOP,
+    )
+    .await?;
     let you = activity_stats::standing_of(&state.db.pool, guild_id, &game_id, user.id).await?;
     Ok(Json(ActivityStatsBoard {
         guild_id,

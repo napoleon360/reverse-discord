@@ -633,6 +633,107 @@ pub async fn channel_viewers(
     Ok(viewers)
 }
 
+pub async fn room_audience(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    channel_id: ChannelId,
+) -> sqlx::Result<Vec<UserId>> {
+    let guild = guild_id.as_u64() as i64;
+    let rooms = sqlx::query_as::<_, (i64, Option<i64>, bool)>(
+        "SELECT id, parent_id, nsfw FROM channels WHERE guild_id = ?1 AND (id = ?2 OR parent_id = ?2)",
+    )
+    .bind(guild)
+    .bind(channel_id.as_u64() as i64)
+    .fetch_all(pool)
+    .await?;
+    let Some((owner_id, everyone_bits)) = sqlx::query_as::<_, (i64, Option<i64>)>(
+        "SELECT g.owner_id, e.permissions
+         FROM guilds g
+         LEFT JOIN roles e ON e.id = g.id AND e.guild_id = g.id
+         WHERE g.id = ?",
+    )
+    .bind(guild)
+    .fetch_optional(pool)
+    .await?
+    else {
+        return Ok(Vec::new());
+    };
+    let members = sqlx::query_as::<_, (i64, bool)>(
+        "SELECT m.user_id, COALESCE(s.protected, 0)
+         FROM guild_members m
+         LEFT JOIN account_safety s ON s.user_id = m.user_id
+         WHERE m.guild_id = ?
+         ORDER BY m.user_id",
+    )
+    .bind(guild)
+    .fetch_all(pool)
+    .await?;
+    let mut held: HashMap<i64, Vec<(RoleId, Permissions)>> = HashMap::new();
+    for (holder, role_id, bits) in sqlx::query_as::<_, (i64, i64, i64)>(
+        "SELECT mr.user_id, mr.role_id, r.permissions
+         FROM member_roles mr
+         JOIN roles r ON r.id = mr.role_id AND r.guild_id = mr.guild_id
+         WHERE mr.guild_id = ?",
+    )
+    .bind(guild)
+    .fetch_all(pool)
+    .await?
+    {
+        held.entry(holder).or_default().push((
+            RoleId::from_u64(role_id as u64),
+            Permissions::from_bits_truncate(bits as u64),
+        ));
+    }
+    let overwrites = guild_overwrites(pool, guild_id).await?;
+    let of = |id: i64| -> Vec<ChannelOverwrite> {
+        overwrites
+            .iter()
+            .filter(|overwrite| overwrite.channel_id.as_u64() == id as u64)
+            .copied()
+            .collect()
+    };
+    let layers: Vec<(bool, Vec<ChannelOverwrite>)> = rooms
+        .into_iter()
+        .map(|(id, parent_id, nsfw)| {
+            let inherited = parent_id.map(of).unwrap_or_default();
+            let layered = layered_overwrites(ChannelId::from_u64(id as u64), &inherited, &of(id));
+            (nsfw, layered)
+        })
+        .collect();
+    let everyone = Permissions::from_bits_truncate(everyone_bits.unwrap_or_default() as u64);
+    Ok(members
+        .into_iter()
+        .filter_map(|(id, protected)| {
+            let own = held.remove(&id).unwrap_or_default();
+            let base = if owner_id == id {
+                Permissions::ADMINISTRATOR
+            } else {
+                own.iter()
+                    .fold(everyone, |granted, (_, permissions)| granted | *permissions)
+            };
+            let access = MemberAccess {
+                guild_id,
+                user_id: UserId::from_u64(id as u64),
+                base,
+                role_ids: own.into_iter().map(|(role_id, _)| role_id).collect(),
+                standing: if protected {
+                    Standing::Protected
+                } else {
+                    Standing::Unconfirmed
+                },
+            };
+            layers
+                .iter()
+                .any(|(nsfw, scoped)| {
+                    channel_rights(&access, *nsfw, scoped)
+                        .listed
+                        .contains(Permissions::VIEW_CHANNEL)
+                })
+                .then_some(access.user_id)
+        })
+        .collect())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RoomSight {
     pub channel_id: ChannelId,

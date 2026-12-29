@@ -74,9 +74,10 @@ impl Clock {
         })
     }
 
-    fn since(&self, start: Instant) -> usize {
+    fn between(&self, start: Instant, end: Instant) -> usize {
         let readings = self.readings();
-        readings.iter().filter(|one| one.last >= start).count()
+        let counted = |one: &&Reading| one.last >= start && one.began <= end;
+        readings.iter().filter(counted).count()
     }
 
     pub(super) fn longest_since(&self, start: Instant) -> Duration {
@@ -419,14 +420,14 @@ impl Crowded {
         let out = async {
             let out = within(FAR, async || self.seated() == 0).await;
             assert!(out, "{} still seated", self.seated());
-            (Instant::now(), self.clock.since(started))
+            Instant::now()
         };
-        let (status, written, (left, rounds)) =
+        let (status, written, left) =
             tokio::join!(self.overwrite(Permissions::empty()), self.is_written(), out);
         assert_eq!(status, StatusCode::OK);
         Withdrawal {
             took: left.saturating_duration_since(written),
-            rounds,
+            rounds: self.clock.between(written, left),
             longest: self.clock.longest_since(started),
         }
     }

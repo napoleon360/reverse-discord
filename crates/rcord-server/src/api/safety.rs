@@ -112,6 +112,7 @@ async fn standing_changed(
     if !shielded {
         return Ok(());
     }
+    super::guild_events::adult_rooms_reread(state, user_id).await?;
     presence::shelter(user_id, settings.protected);
     presence::broadcast(state, user_id).await;
     for guild_id in guild_ids {
@@ -165,5 +166,5 @@ pub(super) async fn room_changed(state: &AppState, channel: &Channel) -> AppResu
             withdraw(state, user_id, guild_id, channel.id);
         }
     }
-    Ok(())
+    super::guild_events::room_reread(state, channel.id).await
 }

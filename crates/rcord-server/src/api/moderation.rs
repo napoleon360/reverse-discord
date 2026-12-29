@@ -18,6 +18,7 @@ use axum::{Json, Router};
 use rcord_db::repos::messages::Purged;
 use rcord_db::repos::moderation::NewReport;
 use rcord_db::repos::profiles::{self, ProfileChanges};
+use rcord_db::repos::safety::{self, Standing};
 use rcord_db::repos::{admission, channels, guilds, messages, moderation};
 use rcord_proto::application::GuildMemberDetail;
 use rcord_proto::gateway::GuildMemberUpdateEvent;
@@ -766,9 +767,13 @@ pub async fn reports(
     Ok(Json(listed))
 }
 
-pub(super) fn withhold(reports: &mut [Report], hidden: impl Fn(ChannelId) -> bool) {
+pub(super) fn withhold(reports: &mut [Report], cleared: bool, hidden: impl Fn(ChannelId) -> bool) {
     for report in reports {
-        if report.channel_id.is_some_and(&hidden) {
+        let withheld = match report.channel_id {
+            Some(channel_id) => hidden(channel_id),
+            None => report.adult_room && !cleared,
+        };
+        if withheld {
             report.message_content = None;
         }
     }
@@ -783,7 +788,10 @@ async fn withhold_unread(
     let visible = rcord_db::repos::roles::visible_channel_ids(&state.db.pool, guild_id, reader)
         .await?
         .unwrap_or_default();
-    withhold(reports, |channel_id| !visible.contains(&channel_id));
+    let cleared = safety::standing(&state.db.pool, reader).await? == Standing::Cleared;
+    withhold(reports, cleared, |channel_id| {
+        !visible.contains(&channel_id)
+    });
     Ok(())
 }
 

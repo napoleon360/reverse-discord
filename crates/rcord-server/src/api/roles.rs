@@ -10,7 +10,7 @@ use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
-use rcord_db::repos::{channels, guilds, moderation, roles, safety};
+use rcord_db::repos::{channels, guilds, moderation, roles};
 use rcord_proto::gateway::{
     ChannelOverwriteDeleteEvent, ChannelOverwriteUpdateEvent, GuildMemberUpdateEvent,
     GuildRoleDeleteEvent, CHANNEL_OVERWRITE_DELETE, CHANNEL_OVERWRITE_UPDATE, GUILD_MEMBER_UPDATE,
@@ -754,7 +754,10 @@ pub async fn overwrites(
         .await?
         .ok_or(AppError::NotFound)?;
     require_member(&state, channel.guild_id, user.id).await?;
-    if channel.nsfw && safety::is_protected(&state.db.pool, user.id).await? {
+    if !super::channels::shown_rooms(&state, channel.guild_id, user.id)
+        .await?
+        .contains(&channel.id)
+    {
         return Err(AppError::NotFound);
     }
     Ok(Json(roles::overwrites(&state.db.pool, channel.id).await?))
@@ -768,12 +771,8 @@ pub async fn guild_overwrites(
     let guild_id = GuildId::from_u64(guild_id);
     require_member(&state, guild_id, user.id).await?;
     let mut listed = roles::guild_overwrites(&state.db.pool, guild_id).await?;
-    let rooms: Vec<ChannelId> = listed
-        .iter()
-        .map(|overwrite| overwrite.channel_id)
-        .collect();
-    let shut = safety::shut_rooms(&state.db.pool, user.id, &rooms).await?;
-    listed.retain(|overwrite| !shut.contains(&overwrite.channel_id));
+    let shown = super::channels::shown_rooms(&state, guild_id, user.id).await?;
+    listed.retain(|overwrite| shown.contains(&overwrite.channel_id));
     listed.sort_unstable_by_key(|overwrite| (overwrite.channel_id, overwrite.target_id));
     Ok(Json(listed))
 }
@@ -1090,6 +1089,7 @@ async fn write_overwrite(
             "allow": { "old": previous.as_ref().map(|old| old.allow), "new": spec.allow },
             "deny": { "old": previous.as_ref().map(|old| old.deny), "new": spec.deny },
         }));
+    let seen = super::channels::witnesses(state, &channel).await?;
     let change = Change::of(state, Mark::Guild(channel.guild_id));
     if cleared {
         if change
@@ -1100,7 +1100,7 @@ async fn write_overwrite(
             ))
             .await?
         {
-            announce_overwrite_removal(state, &channel, target_id);
+            announce_overwrite_removal(state, &channel, target_id, seen);
             announce_overwrite_effects(state, &channel, &change).await;
             audit.record(state).await;
         }
@@ -1108,30 +1108,43 @@ async fn write_overwrite(
         change
             .write(roles::upsert_overwrite(&state.db.pool, &overwrite))
             .await?;
-        let _ = state.events.send(GatewayEvent::guild(
-            channel.guild_id,
-            CHANNEL_OVERWRITE_UPDATE,
-            GatewayEvent::payload(&ChannelOverwriteUpdateEvent::new(
+        let _ = state.events.send(
+            GatewayEvent::channel(
                 channel.guild_id,
-                &overwrite,
-            )),
-        ));
+                channel.id,
+                CHANNEL_OVERWRITE_UPDATE,
+                GatewayEvent::payload(&ChannelOverwriteUpdateEvent::new(
+                    channel.guild_id,
+                    &overwrite,
+                )),
+            )
+            .witnessed_by(seen),
+        );
         announce_overwrite_effects(state, &channel, &change).await;
         audit.record(state).await;
     }
     Ok(overwrite)
 }
 
-fn announce_overwrite_removal(state: &AppState, channel: &Channel, target_id: Snowflake) {
-    let _ = state.events.send(GatewayEvent::guild(
-        channel.guild_id,
-        CHANNEL_OVERWRITE_DELETE,
-        GatewayEvent::payload(&ChannelOverwriteDeleteEvent {
-            guild_id: channel.guild_id,
-            channel_id: channel.id,
-            target_id,
-        }),
-    ));
+fn announce_overwrite_removal(
+    state: &AppState,
+    channel: &Channel,
+    target_id: Snowflake,
+    seen: Vec<UserId>,
+) {
+    let _ = state.events.send(
+        GatewayEvent::channel(
+            channel.guild_id,
+            channel.id,
+            CHANNEL_OVERWRITE_DELETE,
+            GatewayEvent::payload(&ChannelOverwriteDeleteEvent {
+                guild_id: channel.guild_id,
+                channel_id: channel.id,
+                target_id,
+            }),
+        )
+        .witnessed_by(seen),
+    );
 }
 
 pub async fn delete_overwrite(
@@ -1169,6 +1182,7 @@ async fn remove_overwrite(
     if previous.target_kind == OverwriteTarget::Role {
         require_role_reach(state, channel.guild_id, user.id, target_id).await?;
     }
+    let seen = super::channels::witnesses(state, &channel).await?;
     let change = Change::of(state, Mark::Guild(channel.guild_id));
     if !change
         .write(roles::delete_overwrite(
@@ -1180,7 +1194,7 @@ async fn remove_overwrite(
     {
         return Err(AppError::NotFound);
     }
-    announce_overwrite_removal(state, &channel, target_id);
+    announce_overwrite_removal(state, &channel, target_id, seen);
     announce_overwrite_effects(state, &channel, &change).await;
     Audit::new(channel.guild_id, user.id, AuditActionType::OverwriteDelete)
         .target(channel.id)
@@ -1215,12 +1229,13 @@ pub async fn sync_permissions(
         });
     may_change(granted, replaced)?;
     require_admin_for_manage_roles(&state, &channel, user.id, replaced).await?;
+    let seen = super::channels::witnesses(&state, &channel).await?;
     let change = Change::of(&state, Mark::Guild(channel.guild_id));
     let removed = change
         .write(roles::clear_overwrites(&state.db.pool, channel.id))
         .await?;
     if !removed.is_empty() {
-        super::channels::announce_permissions_sync(&state, &channel);
+        super::channels::announce_permissions_sync(&state, &channel, seen);
         announce_overwrite_effects(&state, &channel, &change).await;
         Audit::new(channel.guild_id, user.id, AuditActionType::OverwriteDelete)
             .target(channel.id)

@@ -1,7 +1,7 @@
 use super::applications::{self, Creation, NewApplication};
 use super::instance::{self, InviteRegistration};
 use super::j61a_tests::{opened, scratch, up_to};
-use super::users::{self, Bearer, UsernameChange};
+use super::users::{self, Bearer, NewAccount, UsernameChange};
 use crate::Db;
 use rcord_proto::application::Intents;
 use rcord_proto::ids::{ApplicationId, UserId};
@@ -23,6 +23,15 @@ const REFERENCES: [(&str, &str); 10] = [
     ("channel_follows", "target_channel_id"),
     ("voice_places", "channel_id"),
 ];
+
+fn fresh(id: UserId, username: &str) -> NewAccount<'_> {
+    NewAccount {
+        id,
+        username,
+        password_hash: "hash",
+        protected: false,
+    }
+}
 
 async fn plan(pool: &SqlitePool, table: &str, column: &str) -> String {
     sqlx::query_as::<_, (i64, i64, i64, String)>(&format!(
@@ -199,7 +208,7 @@ async fn a_new_name_never_looks_like_a_person_or_a_robot() {
         "mann",
         "VeiIleur",
     ] {
-        let free = users::register(pool, UserId::from_u64(90), twin, "hash")
+        let free = users::register(pool, &fresh(UserId::from_u64(90), twin))
             .await
             .expect("registration");
         assert_eq!(free, twin == "mann", "{twin}");
@@ -213,7 +222,7 @@ async fn a_new_name_never_looks_like_a_person_or_a_robot() {
         (96, "alicia"),
     ] {
         assert!(
-            users::register(pool, UserId::from_u64(id), name, "hash")
+            users::register(pool, &fresh(UserId::from_u64(id), name))
                 .await
                 .expect("registration"),
             "{name}"
@@ -295,10 +304,11 @@ async fn two_twins_registered_at_the_same_time_leave_a_single_account() {
             UserId::from_u64(1_001 + round * 10),
             UserId::from_u64(1_002 + round * 10),
         );
+        let (one, two, three) = (fresh(one, &latin), fresh(two, &mixed), fresh(three, &mixed));
         let (first, second, third) = tokio::join!(
-            users::register(&db.pool, one, &latin, "hash"),
-            users::register(&db.pool, two, &mixed, "hash"),
-            instance::register_with_invite(&db.pool, "code", three, &mixed, "hash", NOW),
+            users::register(&db.pool, &one),
+            users::register(&db.pool, &two),
+            instance::register_with_invite(&db.pool, "code", &three, NOW),
         );
         let won = [
             first.expect("first"),

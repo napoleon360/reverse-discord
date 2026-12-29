@@ -27,7 +27,7 @@ use rcord_proto::rest::{
 use rcord_proto::safety::{PROTECTED_ACCOUNT, PROTECTED_ACCOUNT_CODE};
 use rcord_proto::social::PermissionOverwrite;
 use rcord_proto::{Permissions, ProtoError};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 const CHANNEL_TURN_STRIPES: usize = 32;
 
@@ -381,12 +381,39 @@ fn permissions_sync(channel: &Channel) -> serde_json::Value {
     })
 }
 
-pub(super) fn announce_permissions_sync(state: &AppState, channel: &Channel) {
-    let _ = state.events.send(GatewayEvent::guild(
-        channel.guild_id,
-        CHANNEL_PERMISSIONS_SYNC,
-        permissions_sync(channel),
-    ));
+pub(super) async fn witnesses(state: &AppState, channel: &Channel) -> AppResult<Vec<UserId>> {
+    Ok(roles::room_audience(&state.db.pool, channel.guild_id, channel.id).await?)
+}
+
+pub(super) fn announce_permissions_sync(
+    state: &AppState,
+    channel: &Channel,
+    witnesses: Vec<UserId>,
+) {
+    let _ = state.events.send(
+        GatewayEvent::channel(
+            channel.guild_id,
+            channel.id,
+            CHANNEL_PERMISSIONS_SYNC,
+            permissions_sync(channel),
+        )
+        .witnessed_by(witnesses),
+    );
+}
+
+pub(super) fn announce_removal(state: &AppState, channel: &Channel, witnesses: Vec<UserId>) {
+    let _ = state.events.send(
+        GatewayEvent::channel(
+            channel.guild_id,
+            channel.id,
+            CHANNEL_DELETE,
+            GatewayEvent::payload(&ChannelDeleteEvent {
+                id: channel.id,
+                guild_id: channel.guild_id,
+            }),
+        )
+        .witnessed_by(witnesses),
+    );
 }
 
 pub(super) fn announce_new_reading(state: &AppState, channel: &Channel) {
@@ -396,6 +423,19 @@ pub(super) fn announce_new_reading(state: &AppState, channel: &Channel) {
         CHANNEL_PERMISSIONS_SYNC,
         permissions_sync(channel),
     ));
+}
+
+pub(super) async fn shown_rooms(
+    state: &AppState,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> AppResult<HashSet<ChannelId>> {
+    let listed = channels::list_guild(&state.db.pool, guild_id).await?;
+    Ok(visible_to(state, guild_id, user_id, listed)
+        .await?
+        .into_iter()
+        .map(|channel| channel.id)
+        .collect())
 }
 
 pub(crate) async fn visible_to(
@@ -542,6 +582,11 @@ pub async fn update(
             PROTECTED_ACCOUNT,
         )));
     }
+    let seen = if next.parent_id == current.parent_id {
+        Vec::new()
+    } else {
+        witnesses(&state, &current).await?
+    };
     let change = Change::of(&state, Mark::Guild(next.guild_id));
     if !change
         .write(channels::update(&state.db.pool, &next))
@@ -564,7 +609,7 @@ pub async fn update(
     };
     announce_update(&state, &next).await;
     if next.parent_id != current.parent_id {
-        announce_permissions_sync(&state, &next);
+        announce_permissions_sync(&state, &next, seen);
         change.followed().await;
     }
     super::public_web::follow(&state, next.guild_id).await;
@@ -600,18 +645,23 @@ pub async fn reorder(
     }
     throttle_changes(&state, user.id)?;
     if !moved.is_empty() {
+        let mut seen: HashMap<ChannelId, Vec<UserId>> = HashMap::new();
+        for channel in &moved {
+            let previous = current.iter().find(|known| known.id == channel.id);
+            if previous.is_some_and(|known| known.parent_id != channel.parent_id) {
+                seen.insert(channel.id, witnesses(&state, channel).await?);
+            }
+        }
         let change = Change::of(&state, Mark::Guild(guild_id));
         change
             .write(channels::apply_layout(&state.db.pool, &moved))
             .await?;
         drop(turn);
-        let mut reparented = false;
+        let reparented = !seen.is_empty();
         for channel in &moved {
             announce_update(&state, channel).await;
-            let previous = current.iter().find(|known| known.id == channel.id);
-            if previous.is_some_and(|known| known.parent_id != channel.parent_id) {
-                announce_permissions_sync(&state, channel);
-                reparented = true;
+            if let Some(seen) = seen.remove(&channel.id) {
+                announce_permissions_sync(&state, channel, seen);
             }
         }
         if reparented {
@@ -630,6 +680,7 @@ pub async fn remove(
 ) -> AppResult<&'static str> {
     let (channel, _) = managed_or_owned(&state, channel_id, user.id).await?;
     super::roles::require_sight(&state, &user, &channel).await?;
+    let seen = witnesses(&state, &channel).await?;
     let change = Change::of(&state, Mark::Guild(channel.guild_id));
     let stored = change
         .write(channels::delete(&state.db.pool, channel.id))
@@ -637,14 +688,7 @@ pub async fn remove(
         .ok_or(AppError::NotFound)?;
     voice_state::close_channel(&state, channel.id);
     crate::gateway::activities::close_channel(&state, channel.id);
-    let _ = state.events.send(GatewayEvent::guild(
-        channel.guild_id,
-        CHANNEL_DELETE,
-        GatewayEvent::payload(&ChannelDeleteEvent {
-            id: channel.id,
-            guild_id: channel.guild_id,
-        }),
-    ));
+    announce_removal(&state, &channel, seen);
     if channel.kind == ChannelType::Category {
         change.followed().await;
         super::public_web::follow(&state, channel.guild_id).await;

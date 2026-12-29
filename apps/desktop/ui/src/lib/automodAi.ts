@@ -8,7 +8,7 @@ import type { AiPause } from "./socialText";
 
 export type AiPlace = "machine" | "network" | "external" | "unverified";
 export type AiPlaceReason = "address" | "declared" | "model_name" | "engine" | "silent";
-export type AiEngine = { place: AiPlace; place_reason: AiPlaceReason };
+export type AiEngine = { place: AiPlace; place_reason: AiPlaceReason; service?: string };
 export type AiGate = "open" | "not_configured" | "not_allowed" | "awaiting_admin";
 export type AiSilence = "slow" | "absent" | "busy" | "invalid" | "paused";
 export type AiAction = "alert" | "delete" | "hold";

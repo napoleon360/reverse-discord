@@ -229,7 +229,7 @@ pub async fn channel_stopped(pool: &SqlitePool, channel_id: ChannelId) -> sqlx::
 }
 
 pub async fn candidates(pool: &SqlitePool, limit: i64) -> sqlx::Result<Vec<Candidate>> {
-    let rows = sqlx::query_as::<_, (i64, i64, i64)>(
+    let rows = sqlx::query_as::<_, (i64, i64, i64)>(&format!(
         "SELECT c.guild_id, c.id, COALESCE(k.last_message_id, 0)
          FROM channels c
          JOIN guilds g ON g.id = c.guild_id
@@ -242,11 +242,11 @@ pub async fn candidates(pool: &SqlitePool, limit: i64) -> sqlx::Result<Vec<Candi
            AND EXISTS (
                SELECT 1 FROM messages m
                WHERE m.channel_id = c.id AND m.thread_id IS NULL AND m.deleted = 0
-                 AND m.id > COALESCE(k.last_message_id, 0)
+                 AND m.id > COALESCE(k.last_message_id, 0) AND {NOT_AN_ALERT}
            )
          ORDER BY c.id
-         LIMIT ?",
-    )
+         LIMIT ?"
+    ))
     .bind(limit)
     .fetch_all(pool)
     .await?;
@@ -260,10 +260,10 @@ pub async fn candidates(pool: &SqlitePool, limit: i64) -> sqlx::Result<Vec<Candi
         .collect())
 }
 
+const NOT_AN_ALERT: &str = "NOT EXISTS (SELECT 1 FROM automod_alerts a WHERE a.message_id = m.id)";
+
 const SOURCE_SELECT: &str =
-    "SELECT m.id, m.author_id, COALESCE(NULLIF(u.display_name, ''), u.username),
-            CASE WHEN EXISTS (SELECT 1 FROM automod_alerts a WHERE a.message_id = m.id)
-                 THEN '' ELSE m.content END,
+    "SELECT m.id, m.author_id, COALESCE(NULLIF(u.display_name, ''), u.username), m.content,
             m.spoiler
      FROM messages m JOIN users u ON u.id = m.author_id";
 
@@ -290,6 +290,7 @@ pub async fn pending(
     let rows = sqlx::query_as::<_, (i64, i64, String, String, i64)>(&format!(
         "{SOURCE_SELECT}
          WHERE m.channel_id = ? AND m.thread_id IS NULL AND m.deleted = 0 AND m.id > ?
+           AND {NOT_AN_ALERT}
          ORDER BY m.id ASC LIMIT ?"
     ))
     .bind(channel_id.as_u64() as i64)
@@ -310,7 +311,7 @@ async fn covered_with(
     let rows = sqlx::query_as::<_, (i64, i64, String, String, i64)>(&format!(
         "{SOURCE_SELECT}
          WHERE m.channel_id = ? AND m.thread_id IS NULL AND m.deleted = 0
-           AND m.id BETWEEN ? AND ?
+           AND m.id BETWEEN ? AND ? AND {NOT_AN_ALERT}
          ORDER BY m.id ASC LIMIT ?"
     ))
     .bind(channel_id.as_u64() as i64)
@@ -600,10 +601,15 @@ pub async fn report(
     })
 }
 
-pub async fn shown_channels(pool: &SqlitePool) -> sqlx::Result<Vec<(GuildId, ChannelId)>> {
+pub async fn summarized_channels(pool: &SqlitePool) -> sqlx::Result<Vec<(GuildId, ChannelId)>> {
     let rows = sqlx::query_as::<_, (i64, i64)>(
-        "SELECT DISTINCT guild_id, channel_id FROM channel_summaries
-         WHERE stale = 0 ORDER BY guild_id, channel_id",
+        "SELECT c.guild_id, c.id FROM channels c
+         JOIN guilds g ON g.id = c.guild_id AND g.summaries_enabled = 1
+         WHERE c.kind = 'text' AND c.summaries_disabled = 0 AND c.default_spoiler = 0
+           AND NOT EXISTS (SELECT 1 FROM forum_channels f WHERE f.channel_id = c.id)
+         UNION
+         SELECT guild_id, channel_id FROM channel_summaries WHERE stale = 0
+         ORDER BY 1, 2",
     )
     .fetch_all(pool)
     .await?;

@@ -110,7 +110,7 @@ async fn migration_0053_adds_empty_stats_and_settings_and_keeps_the_rows() {
     let directory = scratch("migration");
     let db = migrated_from_0052(&directory).await;
     let pool = &db.pool;
-    assert_eq!(crate::pool::latest_migration(), 81);
+    assert_eq!(crate::pool::latest_migration(), 82);
     assert_eq!(count(pool, "SELECT COUNT(*) FROM users").await, 4);
     assert_eq!(count(pool, "SELECT COUNT(*) FROM activity_stats").await, 0);
     assert_eq!(
@@ -126,7 +126,7 @@ async fn migration_0053_adds_empty_stats_and_settings_and_keeps_the_rows() {
             entry
                 .file_name()
                 .to_string_lossy()
-                .starts_with("pre-migration-0052-to-0081-")
+                .starts_with("pre-migration-0052-to-0082-")
         })
         .count();
     assert_eq!(copies, 1);
@@ -179,7 +179,7 @@ async fn games_wins_and_best_scores_add_up_and_rank_members_only() {
     .await
     .expect("codenames")
     .expect("enabled");
-    let board = activity_stats::board(pool, GUILD, PETITBAC, 10)
+    let board = activity_stats::board(pool, GUILD, PETITBAC, ALICE, 10)
         .await
         .expect("board");
     assert_eq!(board.len(), 3);
@@ -198,7 +198,7 @@ async fn games_wins_and_best_scores_add_up_and_rank_members_only() {
         board.iter().map(|entry| entry.rank).collect::<Vec<_>>(),
         [1, 2, 3]
     );
-    let top = activity_stats::board(pool, GUILD, PETITBAC, 1)
+    let top = activity_stats::board(pool, GUILD, PETITBAC, ALICE, 1)
         .await
         .expect("top one");
     assert_eq!(top.len(), 1);
@@ -207,7 +207,7 @@ async fn games_wins_and_best_scores_add_up_and_rank_members_only() {
         .expect("standing")
         .expect("carol ranked");
     assert_eq!(carol.rank, 3);
-    let duel = activity_stats::board(pool, GUILD, CODENAMES, 10)
+    let duel = activity_stats::board(pool, GUILD, CODENAMES, ALICE, 10)
         .await
         .expect("codenames board");
     assert_eq!(duel[0].user_id, ALICE);
@@ -216,7 +216,7 @@ async fn games_wins_and_best_scores_add_up_and_rank_members_only() {
         .execute(pool)
         .await
         .expect("carol leaves");
-    let after = activity_stats::board(pool, GUILD, PETITBAC, 10)
+    let after = activity_stats::board(pool, GUILD, PETITBAC, ALICE, 10)
         .await
         .expect("board after leave");
     assert_eq!(after.len(), 2, "a former member is not listed");

@@ -11,6 +11,7 @@ const CLOSING: ReadonlySet<string> = new Set([
   "CHANNEL_OVERWRITE_UPDATE",
   "CHANNEL_OVERWRITE_DELETE",
   "CHANNEL_PERMISSIONS_SYNC",
+  "ATTACHMENT_LINKS_CLOSED",
 ]);
 
 const EXPIRY_MARGIN_MS = 5_000;
@@ -31,10 +32,13 @@ export function dated<T extends object>(file: T): T {
   return file;
 }
 
-type Carrier = { attachments?: object[]; hits?: { message: Carrier }[] } | null | undefined;
+type Carrier = { attachments?: object[]; message?: Carrier; hits?: { message: Carrier }[] } | null | undefined;
 
 function stamp(carrier: Carrier, moment: number): void {
   carrier?.attachments?.forEach((file) => received.set(file, moment));
+  if (typeof carrier?.message === "object") {
+    stamp(carrier.message, moment);
+  }
   carrier?.hits?.forEach(({ message }) => stamp(message, moment));
 }
 

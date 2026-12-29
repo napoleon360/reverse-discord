@@ -708,6 +708,21 @@ pub(super) async fn deliver_to_applicant(
         .into_iter()
         .filter(|recipient| shown || *recipient != author)
         .collect();
+    crate::push::notify(
+        state,
+        crate::push::Delivery {
+            author_id: author,
+            message_id: message.id,
+            content: message.content.clone(),
+            silent: message.silent,
+            origin: crate::push::Origin::Dm {
+                dm_id: channel.id,
+                recipients: recipient_ids(&channel),
+                group: channel.is_group,
+                encrypted: false,
+            },
+        },
+    );
     announce(
         state,
         &told,

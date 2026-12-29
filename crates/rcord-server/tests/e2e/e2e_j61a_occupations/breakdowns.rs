@@ -589,12 +589,14 @@ async fn a_whiteboard_stays_open_when_its_place_cannot_be_read_again_and_a_mere_
         .done(Method::POST, &leave, &scene.guest, json!({}))
         .await;
     assert!(scene.watches(scene.guest.id), "closed by a failed reading");
+    let boards = &scene.state.whiteboards;
+    let unread = boards.snapshot(scene.room.channel_id, scene.guest.id);
+    assert_eq!(
+        unread.map(|held| held.can_draw),
+        Some(false),
+        "nothing given while unreadable"
+    );
     scene.show("channel_overwrites").await;
-    let seen = scene
-        .api
-        .done(Method::GET, &board, &scene.guest, Value::Null)
-        .await;
-    assert_eq!(seen["can_draw"], false, "nothing given while unreadable");
     let opened = scene
         .api
         .done(Method::POST, &board, &scene.guest, json!({}))

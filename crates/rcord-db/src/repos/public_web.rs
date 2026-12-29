@@ -1,7 +1,9 @@
 use super::{begin_immediate, id_list};
 use rcord_proto::ids::{AttachmentId, ChannelId, GuildId, MessageId, UserId};
-use sqlx::{SqliteConnection, SqlitePool};
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::{ConnectOptions, Connection, SqliteConnection, SqlitePool};
 use std::collections::HashMap;
+use std::path::Path;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ServerState {
@@ -244,6 +246,31 @@ pub async fn close_everything(pool: &SqlitePool) -> sqlx::Result<u64> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    Ok(closed)
+}
+
+pub async fn close_in(database: &Path) -> sqlx::Result<u64> {
+    let mut connection = SqliteConnectOptions::new()
+        .filename(database)
+        .create_if_missing(false)
+        .connect()
+        .await?;
+    let known: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'public_web_channels')",
+    )
+    .fetch_one(&mut connection)
+    .await?;
+    let mut closed = 0;
+    if known {
+        closed = sqlx::query("DELETE FROM public_web_channels")
+            .execute(&mut connection)
+            .await?
+            .rows_affected();
+        sqlx::query("DELETE FROM public_web_closed")
+            .execute(&mut connection)
+            .await?;
+    }
+    connection.close().await?;
     Ok(closed)
 }
 

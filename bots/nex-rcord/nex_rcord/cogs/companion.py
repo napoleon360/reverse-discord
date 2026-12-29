@@ -100,9 +100,11 @@ class CompanionCog:
         fields = [Field(ctx.t("companion.field_reason"), absence.reason or ctx.t("companion.no_reason")), Field(ctx.t("companion.field_until"), f"<t:{until}:F>" if until else ctx.t("companion.until_message"))]
         await ctx.show(Panel([self.companion_card(f"{AFK_EMOJI} {ctx.t('companion.afk_set_title')}", ctx.t("companion.afk_set"), fields)]))
 
-    def mentions_panel(self, t: Translate, user_id: str, absence_id: int | None, intro: str | None = None) -> Panel:
-        mentions = [] if absence_id is None else self.store.mentions(user_id, absence_id)
-        total = 0 if absence_id is None else self.store.mention_count(user_id, absence_id)
+    async def mentions_panel(self, t: Translate, user_id: str, absence_id: int | None, intro: str | None = None) -> Panel:
+        received = [] if absence_id is None else self.store.mentions(user_id, absence_id)
+        visible = await self.visible_channels(user_id, (entry.channel_id for entry in received))
+        mentions = [entry for entry in received if entry.channel_id in visible]
+        total = 0 if absence_id is None else self.store.mention_count(user_id, absence_id) - len(received) + len(mentions)
         listed = "\n".join(f"<t:{entry.created_at}:R> · <@{entry.author_id}> · <#{entry.channel_id}> · [{t('companion.jump')}]({self.link(entry.guild_id, entry.channel_id, entry.message_id)})" for entry in mentions)
         body = lines(intro, listed or t("companion.mentions_empty"))
         footer = t("companion.mentions_more", shown=len(mentions), total=total) if total > len(mentions) else None
@@ -113,14 +115,14 @@ class CompanionCog:
         if ended is None:
             raise InvalidArgument("companion.afk_none")
         count = self.store.mention_count(ctx.author_id, ended.absence_id)
-        await ctx.show(self.mentions_panel(ctx.t, ctx.author_id, ended.absence_id, ctx.t("companion.afk_ended", count=count)))
+        await ctx.show(await self.mentions_panel(ctx.t, ctx.author_id, ended.absence_id, ctx.t("companion.afk_ended", count=count)))
 
     async def slash_afk_mentions(self, ctx: Context, args: Args) -> None:
-        await ctx.show(self.mentions_panel(ctx.t, ctx.author_id, self.store.latest_absence_id(ctx.author_id)))
+        await ctx.show(await self.mentions_panel(ctx.t, ctx.author_id, self.store.latest_absence_id(ctx.author_id)))
 
     async def click_mentions(self, ctx: Context, parts: list[str]) -> None:
         absence_id = int(parts[0]) if parts and parts[0].isdigit() else self.store.latest_absence_id(ctx.author_id)
-        await ctx.show(self.mentions_panel(ctx.t, ctx.author_id, absence_id))
+        await ctx.show(await self.mentions_panel(ctx.t, ctx.author_id, absence_id))
 
     async def remove_later(self, channel_id: str, message_id: str, seconds: int) -> None:
         async def remove() -> None:
@@ -195,6 +197,8 @@ class CompanionCog:
         if not absent:
             return
         for user_id, absence in absent.items():
+            if message["channel_id"] not in await self.visible_channels(user_id, [message["channel_id"]]):
+                continue
             self.store.add_mention(user_id, absence.absence_id, guild_id, message["channel_id"], message["id"], author, now)
         if not settings.afk_notices:
             return
@@ -427,6 +431,7 @@ class CompanionCog:
             fetched = await self.host.bot.api.messages(ctx.channel_id, limit=count)
         except RcordApiError as error:
             raise InvalidArgument("companion.recap_unreadable") from error
+        fetched = [entry for entry in fetched if entry.get("automod") is None]
         digest = summarize(fetched)
         if digest.messages == 0:
             await ctx.show(Panel([self.companion_card(f"{RECAP_EMOJI} {ctx.t('companion.recap_title')}", ctx.t("companion.recap_empty"))]))

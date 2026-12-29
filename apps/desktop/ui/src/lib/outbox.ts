@@ -29,6 +29,8 @@ const DECIMAL_ID = /^\d{1,20}$/;
 const KEY_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
 const MAX_ITEMS = 200;
 const SETTLE_MS = 4_000;
+const TURN_MS = 20_000;
+const TURN_CHECK_MS = 120;
 
 let counter = 0;
 
@@ -67,7 +69,7 @@ function readTarget(value: unknown): OutboxTarget | null {
   return null;
 }
 
-function readItem(value: unknown): OutboxItem | null {
+function readItem(value: unknown, live: boolean): OutboxItem | null {
   const payload = record(value);
   if (payload === null) {
     return null;
@@ -90,6 +92,7 @@ function readItem(value: unknown): OutboxItem | null {
       })
     : [];
   const failed = payload.status === "failed";
+  const sending = live && payload.status === "sending";
   return {
     key,
     target,
@@ -103,14 +106,14 @@ function readItem(value: unknown): OutboxItem | null {
     ttlSecs: typeof payload.ttlSecs === "number" && payload.ttlSecs > 0 ? payload.ttlSecs : null,
     anchor: id(payload.anchor),
     uncertain: payload.uncertain === true || payload.status === "sending",
-    status: failed ? "failed" : "waiting",
+    status: failed ? "failed" : sending ? "sending" : "waiting",
     error: failed && typeof payload.error === "string" ? payload.error : null,
     createdAt: typeof payload.createdAt === "number" ? payload.createdAt : Date.now(),
     ...(typeof payload.triedAt === "number" ? { triedAt: payload.triedAt } : {}),
   };
 }
 
-export function loadOutbox(storageKey: string): OutboxItem[] {
+export function loadOutbox(storageKey: string, live = false): OutboxItem[] {
   try {
     const parsed: unknown = JSON.parse(recall(storageKey) ?? "null");
     if (!Array.isArray(parsed)) {
@@ -118,7 +121,7 @@ export function loadOutbox(storageKey: string): OutboxItem[] {
     }
     const items: OutboxItem[] = [];
     for (const entry of parsed) {
-      const item = readItem(entry);
+      const item = readItem(entry, live);
       if (item !== null && !items.some((known) => known.key === item.key)) {
         items.push(item);
       }
@@ -129,8 +132,43 @@ export function loadOutbox(storageKey: string): OutboxItem[] {
   }
 }
 
-export function saveOutbox(storageKey: string, items: OutboxItem[]): void {
-  remember(storageKey, items.length === 0 ? null : JSON.stringify(items.slice(0, MAX_ITEMS)));
+export function saveOutbox(storageKey: string, items: OutboxItem[]): boolean {
+  return remember(storageKey, items.length === 0 ? null : JSON.stringify(items.slice(0, MAX_ITEMS)));
+}
+
+export function abandoned(item: OutboxItem): OutboxItem {
+  return item.status === "sending" ? { ...item, status: "waiting", uncertain: true } : item;
+}
+
+export async function inTurn(storageKey: string, work: () => Promise<void>): Promise<boolean> {
+  const locks = (navigator as { locks?: LockManager }).locks;
+  if (locks !== undefined) {
+    await locks.request(storageKey, work);
+    return true;
+  }
+  const turnKey = `${storageKey}:turn`;
+  const holder = recall(turnKey);
+  if (holder !== null && Number(holder.split(" ")[1]) > Date.now()) {
+    return false;
+  }
+  const mine = newOutboxKey();
+  const hold = (): boolean => remember(turnKey, `${mine} ${Date.now() + TURN_MS}`);
+  const held = (): boolean => recall(turnKey)?.startsWith(`${mine} `) === true;
+  const noted = hold();
+  await new Promise((done) => setTimeout(done, TURN_CHECK_MS));
+  if (noted && !held()) {
+    return false;
+  }
+  const renewal = setInterval(hold, TURN_MS / 4);
+  try {
+    await work();
+  } finally {
+    clearInterval(renewal);
+    if (held()) {
+      remember(turnKey, null);
+    }
+  }
+  return true;
 }
 
 export function settlesIn(item: OutboxItem, now: number): number {

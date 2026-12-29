@@ -257,7 +257,7 @@ async fn ai_settings(State(state): State<AppState>, caller: Caller) -> AppResult
     }
     let settings = instance::ai_settings(&state.db.pool).await?;
     let engine = state.engine_watch.look(&settings, Look::WORK).await;
-    let ai = Standing::of(&settings, engine);
+    let ai = Standing::of(&settings, engine.as_ref());
     if ai != Standing::Ready {
         return Ok(Json(OfficialAi {
             ai_pause: ai.pause(),

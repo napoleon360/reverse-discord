@@ -1,5 +1,5 @@
 use super::audit::Audit;
-use super::channels::announce_permissions_sync;
+use super::channels::{announce_permissions_sync, announce_removal, witnesses};
 use super::moderation::require_participation;
 use super::roles::require_channel_permission;
 use crate::auth::AuthUser;
@@ -18,7 +18,6 @@ use rcord_proto::channel_tools::{
     temp_owner_grants, temp_voice_name, validated_voice_status, UpdateVoiceStatusRequest,
     VoiceChannelStatusEvent, TEMP_VOICE_GRACE_SECS, VOICE_CHANNEL_STATUS_UPDATE,
 };
-use rcord_proto::gateway::{ChannelDeleteEvent, CHANNEL_DELETE};
 use rcord_proto::ids::{ChannelId, GuildId, UserId};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{Channel, ChannelType, CHANNEL_POSITION_MAX, GUILD_CHANNELS_MAX};
@@ -177,7 +176,7 @@ pub(super) async fn spawn_temporary(
         ..channel
     };
     super::channels::announce_creation(state, &created).await;
-    announce_permissions_sync(state, &created);
+    announce_permissions_sync(state, &created, Vec::new());
     Audit::new(created.guild_id, user_id, AuditActionType::ChannelCreate)
         .target(created.id)
         .changes(serde_json::json!({ "old": null, "new": &created, "generator_id": generator.id }))
@@ -191,6 +190,7 @@ pub(super) async fn remove_temporary(state: &AppState, channel: &Channel) -> App
     if !channel.is_temporary() || waits {
         return Ok(false);
     }
+    let seen = witnesses(state, channel).await?;
     let change = Change::of(state, Mark::Room(channel.id));
     let deleted = change.write(channels::delete(&state.db.pool, channel.id));
     let Some(stored) = deleted.await? else {
@@ -198,14 +198,7 @@ pub(super) async fn remove_temporary(state: &AppState, channel: &Channel) -> App
     };
     voice_state::close_channel(state, channel.id);
     crate::gateway::activities::close_channel(state, channel.id);
-    let _ = state.events.send(GatewayEvent::guild(
-        channel.guild_id,
-        CHANNEL_DELETE,
-        GatewayEvent::payload(&ChannelDeleteEvent {
-            id: channel.id,
-            guild_id: channel.guild_id,
-        }),
-    ));
+    announce_removal(state, channel, seen);
     local_fs::remove_all(&state.config.attachment_dir, &stored).await;
     Ok(true)
 }

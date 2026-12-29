@@ -1759,6 +1759,8 @@ async fn channel_events_only_reach_members_who_can_view_the_channel() {
 
     let guild_overwrites = format!("/guilds/{guild_id}/overwrites");
     let (status, listed) = server.get(&guild_overwrites, &carol).await;
+    assert_eq!((status, listed), (StatusCode::OK, json!([])));
+    let (status, listed) = server.get(&guild_overwrites, &bob).await;
     assert_eq!(status, StatusCode::OK);
     let listed = listed.as_array().expect("guild overwrites").clone();
     assert_eq!(listed.len(), 2);

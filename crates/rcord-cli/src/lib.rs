@@ -696,6 +696,13 @@ async fn administer(
                 report.files,
                 report.schema_version
             )?;
+            if report.public_rooms_closed > 0 {
+                writeln!(
+                    out,
+                    "{} public web channels closed: open them again in the settings of their server",
+                    report.public_rooms_closed
+                )?;
+            }
             Ok(())
         }
         AdminCommand::Purge => {

@@ -62,6 +62,7 @@ pub const USER_LIVE_MAX: usize = 32;
 pub const APPLICATION_LIVE_MAX: usize = 1_024;
 const USER_LIMIT: u32 = 10;
 const USER_WINDOW: Duration = Duration::from_secs(10);
+const OWED_ANSWER: Duration = Duration::from_secs(30);
 const AUTOCOMPLETE_LIMIT: u32 = 30;
 const ORIGINAL: &str = "@original";
 
@@ -1806,12 +1807,26 @@ fn interaction_of(id: InteractionId, pending: &Pending, deferred: bool) -> Messa
     }
 }
 
+async fn still_in_room(state: &AppState, pending: &Pending) -> AppResult<()> {
+    if pending.guild_id.is_none() || pending.opened.elapsed() < OWED_ANSWER {
+        return Ok(());
+    }
+    channel_access(state, pending.channel_id.as_u64(), pending.user_id)
+        .await
+        .and_then(|access| access.require(Permissions::VIEW_CHANNEL))
+        .map_err(|error| match error {
+            AppError::Sqlx(_) => error,
+            _ => AppError::NotFound,
+        })
+}
+
 async fn reply_ephemeral(
     state: &AppState,
     pending: &Pending,
     interaction: MessageInteraction,
     data: &InteractionMessage,
 ) -> AppResult<Message> {
+    still_in_room(state, pending).await?;
     if !data.files.is_empty() || !data.attachments.is_empty() {
         return Err(ephemeral_files());
     }
@@ -1919,6 +1934,7 @@ async fn rewrite(
         if owner != pending.user_id || current.author_id != pending.bot_user_id {
             return Err(AppError::NotFound);
         }
+        still_in_room(state, pending).await?;
         if !data.files.is_empty() || !data.attachments.is_empty() {
             return Err(ephemeral_files());
         }

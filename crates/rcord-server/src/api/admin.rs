@@ -392,7 +392,7 @@ async fn cut_off(
     let revoked = Change::of(state, Mark::Person(user_id))
         .write(sessions::revoke_all(&state.db.pool, user_id))
         .await;
-    state.access.revoke_all();
+    state.events.close_links();
     voice_state::leave(state, user_id);
     crate::gateway::activities::forget(state, user_id);
     state.activity_apps.forget_user(user_id);
@@ -554,7 +554,7 @@ pub async fn reports(
             .filter_map(|report| report.channel_id)
             .collect();
         let adult = safety::adult_among(pool, &rooms).await?;
-        super::moderation::withhold(&mut listed, |channel_id| adult.contains(&channel_id));
+        super::moderation::withhold(&mut listed, false, |channel_id| adult.contains(&channel_id));
     }
     Ok(Json(listed))
 }

@@ -78,8 +78,9 @@
   }
 </script>
 
-<section
+<div
   class="card"
+  role="group"
   aria-label="Invitation à rejoindre un serveur"
   data-testid="invite-card"
   data-code={$streamer.hideInvites ? undefined : code}
@@ -139,7 +140,7 @@
       <p class="ui-alert danger" role="alert">{error}</p>
     {/if}
   {/if}
-</section>
+</div>
 
 <style>
   .card {

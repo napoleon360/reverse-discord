@@ -21,7 +21,7 @@ test("a screen that could not be loaded offers to try again, and the try is the 
       assert.ok(asked?.includes(`at(turns.${name},`), `${file}:${index + 1} asks for another screen again`);
     });
   }
-  assert.equal(told, 35);
+  assert.equal(told, 38);
 });
 
 test("trying again asks for the file once more, for this screen only", async () => {

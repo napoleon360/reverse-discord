@@ -46,6 +46,7 @@ type ReportRow = (
     Option<i64>,
     i64,
     i64,
+    i64,
 );
 
 const BAN_COLUMNS: &str = "b.guild_id, b.moderator_id, b.reason, b.created_at,
@@ -69,7 +70,7 @@ const ADULT_ENTRY: &str = "(COALESCE(json_extract(audit_logs.changes_json, '$.ol
                  (SELECT f.channel_id FROM forum_tags f WHERE f.id = audit_logs.target_id))))";
 const REPORT_COLUMNS: &str = "id, guild_id, reporter_id, target_user_id, target_message_id,
      channel_id, message_content, reason, status, resolved_by, resolved_at, created_at,
-     message_spoiler";
+     message_spoiler, adult_room";
 
 fn snowflake(raw: i64) -> Snowflake {
     Snowflake::from_u64(raw as u64)
@@ -126,6 +127,7 @@ fn map_report(row: ReportRow) -> Report {
         resolved_at,
         created_at,
         message_spoiler,
+        adult_room,
     ) = row;
     Report {
         id: snowflake(id),
@@ -136,6 +138,7 @@ fn map_report(row: ReportRow) -> Report {
         channel_id: channel_id.map(snowflake),
         message_content,
         message_spoiler: message_spoiler != 0,
+        adult_room: adult_room != 0,
         reason,
         status: ReportStatus::parse(&status).unwrap_or_default(),
         resolved_by: resolved_by.map(snowflake),
@@ -462,8 +465,9 @@ pub struct NewReport<'a> {
 pub async fn file_report(pool: &SqlitePool, draft: &NewReport<'_>) -> sqlx::Result<Report> {
     let row = sqlx::query_as::<_, ReportRow>(&format!(
         "INSERT INTO reports (id, guild_id, reporter_id, target_user_id, target_message_id,
-             channel_id, message_content, message_spoiler, reason)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             channel_id, message_content, message_spoiler, reason, adult_room)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+             COALESCE((SELECT nsfw FROM channels WHERE id = ?6), 0))
          RETURNING {REPORT_COLUMNS}"
     ))
     .bind(draft.id.as_u64() as i64)

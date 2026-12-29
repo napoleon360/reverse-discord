@@ -101,7 +101,7 @@ pub async fn settings(pool: &SqlitePool, user_id: UserId) -> sqlx::Result<Safety
     })
 }
 
-pub async fn protect_new_account<'c>(
+pub(super) async fn protect_new_account<'c>(
     executor: impl SqliteExecutor<'c>,
     user_id: UserId,
 ) -> sqlx::Result<()> {

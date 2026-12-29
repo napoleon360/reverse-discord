@@ -416,6 +416,8 @@ pub struct Report {
     pub message_content: Option<String>,
     #[serde(default, skip_serializing_if = "crate::embed::is_false")]
     pub message_spoiler: bool,
+    #[serde(default, skip_serializing_if = "crate::embed::is_false")]
+    pub adult_room: bool,
     pub reason: String,
     pub status: ReportStatus,
     pub resolved_by: Option<UserId>,
@@ -552,6 +554,7 @@ mod tests {
             channel_id: Some(ChannelId::from_u64(6)),
             message_content: Some("spam".into()),
             message_spoiler: false,
+            adult_room: false,
             reason: "publicité".into(),
             status: ReportStatus::Open,
             resolved_by: None,

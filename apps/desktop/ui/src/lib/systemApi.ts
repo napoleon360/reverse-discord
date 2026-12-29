@@ -32,6 +32,7 @@ export type InstanceAiSettings = {
   automod: boolean;
   external: boolean;
   external_confirmed: boolean;
+  external_service?: string;
   engine?: AiEngine;
   ai_pause?: AiPause;
 } & SummaryTuning;

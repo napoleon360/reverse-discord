@@ -425,6 +425,7 @@ class FakeSession:
         self.listeners = 0
         self.closed = False
         self.sent = 0
+        self.cut_after: int | None = None
         self._on_close: list[Any] = []
 
     def on_close(self, callback: Any) -> None:
@@ -434,8 +435,13 @@ class FakeSession:
         return None
 
     async def send(self, packet: bytes) -> bool:
+        if self.sent == self.cut_after:
+            self.closed = True
+            asyncio.get_running_loop().call_later(0.01, self.drop)
+        if self.closed:
+            return False
         self.sent += 1
-        return not self.closed
+        return True
 
     async def close(self) -> None:
         self.closed = True
@@ -529,6 +535,24 @@ class VoiceStateTest(unittest.IsolatedAsyncioTestCase):
         sessions[-1].drop()
         await asyncio.sleep(0.04)
         self.assertEqual(bounded.status, "disconnected")
+
+    async def test_a_packet_refused_by_a_cut_goes_out_again_after_the_return(self) -> None:
+        for mode, expected in (("pause", (5, 5, 0, 1)), ("drop", (5, 2, 3, 0))):
+            states: list[tuple[str | None, bool]] = []
+            sessions: list[FakeSession] = []
+            connection = VoiceConnection("1", "10", self.driver(states, sessions, {"up": True}), move_grace=0.02)
+            await connection.request()
+            await connection.accept(ticket("10"))
+            sessions[0].cut_after = 2
+            playing = asyncio.ensure_future(connection.play(silence(5), while_reconnecting="pause" if mode == "pause" else "drop"))
+            await asyncio.sleep(0.15)
+            self.assertEqual(playing.done(), mode == "drop")
+            await connection.accept(ticket("10"))
+            played = await asyncio.wait_for(playing, 2.0)
+            self.assertFalse(played.aborted)
+            self.assertEqual((played.frames, played.sent, played.dropped, played.interruptions), expected)
+            self.assertEqual(sum(session.sent for session in sessions), played.sent)
+            await connection.disconnect()
 
     async def test_a_connection_asks_again_while_its_rights_cannot_be_read_and_never_gives_up_for_that(self) -> None:
         states: list[tuple[str | None, bool]] = []

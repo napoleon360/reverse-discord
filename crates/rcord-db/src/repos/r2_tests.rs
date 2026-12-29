@@ -182,7 +182,8 @@ async fn closed(db: Db) {
 }
 
 fn is_ours(row: &str) -> bool {
-    const CHANGED: [&str; 49] = [
+    const CHANGED: [&str; 50] = [
+        "table reports ",
         "table voice_departures",
         "table voice_places",
         "table erasures",

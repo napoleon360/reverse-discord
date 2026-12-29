@@ -261,7 +261,7 @@ export function searchDmMessages(options: {
   if (options.dmId) {
     query.set("dm_id", idSegment(options.dmId));
   }
-  return request<DmSearchResults>("GET", `/dms/search?${query}`);
+  return arriving(request<DmSearchResults>("GET", `/dms/search?${query}`));
 }
 
 export function listBookmarks(before: Id | null, limit = 50): Promise<Bookmark[]> {
@@ -269,7 +269,7 @@ export function listBookmarks(before: Id | null, limit = 50): Promise<Bookmark[]
   if (before !== null) {
     query.set("before", idSegment(before));
   }
-  return request<Bookmark[]>("GET", `/users/@me/bookmarks?${query}`);
+  return arriving(request<Bookmark[]>("GET", `/users/@me/bookmarks?${query}`));
 }
 
 export function saveBookmark(

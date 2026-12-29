@@ -6,8 +6,8 @@ use crate::storage::local_fs;
 use anyhow::Context;
 use rcord_db::repos::retention::ExpiredMessages;
 use rcord_db::repos::{
-    attachments, channels, devices, dms, emojis, guild_events, instance, link_previews, reminders,
-    retention, sessions, sounds, throttle, voice_places,
+    attachments, channels, devices, dms, emojis, guild_events, instance, link_previews, public_web,
+    reminders, retention, sessions, sounds, throttle, voice_places,
 };
 use rcord_db::Db;
 use rcord_proto::admin::{BackupReport, PurgeReport};
@@ -67,6 +67,7 @@ pub struct RestoreReport {
     pub database: PathBuf,
     pub files: u64,
     pub schema_version: i64,
+    pub public_rooms_closed: u64,
 }
 
 pub fn avatar_dir(config: &Config) -> PathBuf {
@@ -384,14 +385,18 @@ pub async fn restore(config: &Config, source: &Path) -> anyhow::Result<RestoreRe
     voice_places::forget_in(&database)
         .await
         .context("the voice places of the backup cannot be cleared")?;
+    let public_rooms_closed = public_web::close_in(&database)
+        .await
+        .context("the public web channels of the backup cannot be closed")?;
     let archive = source.join(ARCHIVE_FILE);
     let dirs = FileDirs::of(config);
     let files = tokio::task::spawn_blocking(move || extract_archive(&archive, &dirs)).await??;
-    info!(database = %database.display(), files, "backup restored");
+    info!(database = %database.display(), files, public_rooms_closed, "backup restored");
     Ok(RestoreReport {
         database,
         files,
         schema_version: manifest.schema_version,
+        public_rooms_closed,
     })
 }
 

@@ -1005,6 +1005,61 @@ async fn an_unanswered_call_looks_the_same_to_the_caller_whatever_the_recipient_
 }
 
 #[tokio::test]
+async fn a_reviewer_rings_the_phone_only_in_a_conversation_already_open() {
+    let server = spawn_server("reviewer").await;
+    let bob = server.register("bob_lot5_reviewer").await;
+    let alice = server.register("alice_lot5_reviewer").await;
+    let carol = server.register("carol_lot5_reviewer").await;
+    let guild = server.room(&bob, &[]).await.guild;
+    server.room(&bob, &[&alice]).await;
+    server.subscribe(&alice, "alice").await;
+    server.subscribe(&carol, "carol").await;
+    server
+        .call(
+            Method::PUT,
+            &format!("/guilds/{guild}/admission"),
+            &bob,
+            Some(json!({ "applications": true, "questions": [] })),
+        )
+        .await;
+    let invite = server
+        .post(&format!("/guilds/{guild}/invites"), &bob, json!({}))
+        .await;
+    let code = invite["code"].as_str().expect("code").to_string();
+    let mut applications = Vec::new();
+    for candidate in [&alice, &carol] {
+        let sent = server
+            .post(
+                &format!("/invites/{code}/application"),
+                candidate,
+                json!({ "answers": [] }),
+            )
+            .await;
+        applications.push(id_of(&sent["id"]));
+    }
+    let dm_id = server.direct(&bob, &alice).await;
+    server.tell(&bob, dm_id, "Bonjour Alice").await;
+    server
+        .put(&format!("/users/@me/message-requests/{dm_id}"), &alice)
+        .await;
+    let before = server.pushes();
+    for id in &applications {
+        server
+            .post(
+                &format!("/guilds/{guild}/member-applications/{id}/contact"),
+                &bob,
+                json!({ "content": "Pouvez-vous préciser vos soirs ?" }),
+            )
+            .await;
+    }
+    server.pushes_reach(before + 1).await;
+    tokio::time::sleep(QUIET).await;
+    let rung = server.pushed.lock().expect("pushed")[before..].to_vec();
+    assert_eq!(rung, ["alice"], "a held request stays silent");
+    server.cleanup().await;
+}
+
+#[tokio::test]
 async fn a_request_waits_in_silence_until_it_is_accepted() {
     let server = spawn_server("request").await;
     let alice = server.register("alice_j63a_req").await;

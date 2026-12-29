@@ -154,6 +154,7 @@ class CommunityAgainstRealServer(unittest.IsolatedAsyncioTestCase):
         owner = await server.register("cm_patronne")
         camille = await server.register("cm_camille")
         sam = await server.register("cm_sam")
+        await server.open_private_messages(owner, camille, sam)
         accounts = (owner, camille, sam)
         folder = tempfile.TemporaryDirectory()
         previous = {signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGTERM)}

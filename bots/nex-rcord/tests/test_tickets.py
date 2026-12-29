@@ -10,7 +10,7 @@ from rcord_bot.models import Message
 
 from nex_rcord.cogs.tickets import TicketsCog
 from nex_rcord.core.errors import InvalidArgument
-from nex_rcord.core.guilds import HistoryEmbed, HistoryMessage, history_message
+from nex_rcord.core.guilds import ChannelInfo, HistoryEmbed, HistoryMessage, history_message
 from nex_rcord.core.i18n import Catalog
 from nex_rcord.core.music_store import MusicStore, SavedTrack
 from nex_rcord.core.ticket_store import CATEGORIES_MAX, REOPEN_SECONDS, TicketStore
@@ -382,6 +382,36 @@ class TicketJourney(unittest.IsolatedAsyncioTestCase):
         assert stored is not None
         self.assertTrue(stored.transcript_sent)
         self.assertEqual(stored.status, "closed")
+
+    async def close_adult_ticket(self, *adult: str) -> tuple[Post, str]:
+        category_id = await self.configure(questions=False)
+        await self.click(MEMBER, f"nexp:tk:open:{category_id}")
+        ticket = self.tickets.by_channel(TICKET_CHANNEL)
+        assert ticket is not None
+        for channel_id in (TICKET_CHANNEL, LOGS):
+            if all(entry.channel_id != channel_id for entry in self.world.guilds.channel_list):
+                self.world.guilds.channel_list.append(ChannelInfo(channel_id, "salon", "text", None))
+        self.world.guilds.adults_only(*adult)
+        self.world.guilds.histories[TICKET_CHANNEL] = [HistoryMessage("901", MEMBER, False, "propos réservés aux adultes")]
+        form = await self.click(MEMBER, f"nexp:tk:close:{ticket.ticket_id}")
+        await self.submit(MEMBER, form.body["custom_id"], {"raison": "Fini"})
+        stored = self.tickets.ticket(ticket.ticket_id)
+        assert stored is not None
+        self.assertTrue(stored.transcript_sent)
+        log = self.posts_in(LOGS)[-1]
+        return log, str([cast("Any", embed).to_dict() for embed in log.embeds])
+
+    async def test_the_transcript_of_an_adult_ticket_stays_out_of_an_ordinary_log(self) -> None:
+        log, shown = await self.close_adult_ticket(TICKET_CHANNEL)
+        self.assertEqual(len(log.files), 0)
+        self.assertIn("salon 18+", shown)
+        self.assertIn("Fini", shown)
+        self.assertNotIn("propos réservés", shown)
+
+    async def test_the_transcript_of_an_adult_ticket_reaches_an_adult_log(self) -> None:
+        log, shown = await self.close_adult_ticket(TICKET_CHANNEL, LOGS)
+        self.assertEqual(len(log.files), 1)
+        self.assertNotIn("salon 18+", shown)
 
     async def test_reopen_cancels_the_deletion_which_otherwise_survives_a_restart(self) -> None:
         category_id = await self.configure(questions=False)

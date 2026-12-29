@@ -307,6 +307,24 @@ pub async fn settle(pool: &SqlitePool, now: i64) -> sqlx::Result<u64> {
     let today = day_of(now);
     let mut tx = begin_immediate(pool).await?;
     open_day(&mut tx, today).await?;
+    tx.commit().await?;
+    let guilds = sqlx::query_as::<_, (i64, i64)>("SELECT guild_id, keep_days FROM guild_insights")
+        .fetch_all(pool)
+        .await?;
+    let mut removed = 0;
+    for (guild, keep_days) in guilds {
+        removed += settle_guild(pool, guild, today, keep_days).await?;
+    }
+    Ok(removed)
+}
+
+async fn settle_guild(
+    pool: &SqlitePool,
+    guild: i64,
+    today: i64,
+    keep_days: i64,
+) -> sqlx::Result<u64> {
+    let mut tx = begin_immediate(pool).await?;
     for (column, after) in [
         ("kept_d1", INSIGHTS_KEPT_FIRST),
         ("kept_d7", INSIGHTS_KEPT_WEEK),
@@ -320,8 +338,9 @@ pub async fn settle(pool: &SqlitePool, now: i64) -> sqlx::Result<u64> {
                      AND CAST(strftime('%s', m.joined_at) AS INTEGER) / 86400 = guild_daily_stats.day
                      AND CAST(strftime('%s', m.joined_at) AS INTEGER) >= i.started_at
              ))
-             WHERE {column} IS NULL AND day < ?"
+             WHERE guild_id = ? AND {column} IS NULL AND day < ?"
         ))
+        .bind(guild)
         .bind(today - after)
         .execute(&mut *tx)
         .await?;
@@ -332,22 +351,18 @@ pub async fn settle(pool: &SqlitePool, now: i64) -> sqlx::Result<u64> {
              WHERE w.guild_id = guild_invite_stats.guild_id AND w.day = guild_invite_stats.day
                  AND w.vanity = guild_invite_stats.vanity AND w.code = guild_invite_stats.code
          ))
-         WHERE kept_d7 IS NULL AND day < ?",
+         WHERE guild_id = ? AND kept_d7 IS NULL AND day < ?",
     )
+    .bind(guild)
     .bind(today - INSIGHTS_KEPT_WEEK)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("DELETE FROM guild_invite_waits WHERE day < ?")
+    sqlx::query("DELETE FROM guild_invite_waits WHERE guild_id = ? AND day < ?")
+        .bind(guild)
         .bind(today - INSIGHTS_KEPT_WEEK)
         .execute(&mut *tx)
         .await?;
-    let kept = sqlx::query_as::<_, (i64, i64)>("SELECT guild_id, keep_days FROM guild_insights")
-        .fetch_all(&mut *tx)
-        .await?;
-    let mut removed = 0;
-    for (guild, keep_days) in kept {
-        removed += purge(&mut tx, guild, today - keep_days).await?;
-    }
+    let removed = purge(&mut tx, guild, today - keep_days).await?;
     tx.commit().await?;
     Ok(removed)
 }

@@ -33,7 +33,36 @@ const LABELS: Record<string, string> = {
   policy: "Politique",
   external_service: "Service extérieur accepté",
   false_positive: "Faux positif",
+  min_confidence: "Seuil de certitude (%)",
+  actions: "Actions",
+  timeout_secs: "Durée d'exclusion (s)",
+  fallback: "Si l'IA ne répond pas",
+  adult_channels: "Salons 18+ lus",
+  mention_limit: "Mentions permises",
+  spam_count: "Messages en rafale",
+  spam_window_secs: "Fenêtre de la rafale (s)",
+  similarity: "Ressemblance (%)",
+  join_threshold: "Arrivées avant confinement",
+  join_window_secs: "Fenêtre des arrivées (s)",
+  lockdown_secs: "Durée du confinement (s)",
+  keywords: "Mots surveillés modifiés",
+  allow_list: "Exceptions modifiées",
+  exemptions: "Rôles ou salons exemptés modifiés",
+  alert_channel: "Salon d'alertes modifié",
 };
+
+const WORDS: Record<string, string> = {
+  block_message: "bloquer",
+  send_alert: "alerter",
+  timeout: "exclure temporairement",
+  pause_invites: "suspendre les invitations",
+  hold_newcomers: "mettre les arrivants en attente",
+  delete_message: "supprimer",
+  allow: "laisser passer",
+  hold: "bloquer",
+};
+
+const ADDRESSES: ReadonlySet<string> = new Set(["previous", "slug"]);
 
 type Fields = Record<string, unknown>;
 
@@ -52,10 +81,13 @@ function show(key: string, value: unknown): string {
     return formatDate(value);
   }
   if (typeof value === "string") {
-    return shorten(value);
+    return key === "fallback" ? (WORDS[value] ?? value) : shorten(value);
   }
   if (typeof value === "boolean") {
     return value ? "oui" : "non";
+  }
+  if (key === "actions" && Array.isArray(value)) {
+    return value.length === 0 ? "aucune" : value.map((name) => WORDS[String(name)] ?? String(name)).join(", ");
   }
   return shorten(JSON.stringify(value));
 }
@@ -70,7 +102,13 @@ function pairs(changes: Fields): [string, unknown][] {
     .map((key) => [key, { old: old[key], new: next[key] }]);
 }
 
+export type ChangeLine = { text: string; address: boolean };
+
 export function describeChanges(changes: unknown): string[] {
+  return changeLines(changes).map((line) => line.text);
+}
+
+export function changeLines(changes: unknown): ChangeLine[] {
   if (!isRecord(changes)) {
     return [];
   }
@@ -78,8 +116,10 @@ export function describeChanges(changes: unknown): string[] {
     .slice(0, CHANGE_LIMIT)
     .map(([key, value]) => {
       const label = LABELS[key] ?? key;
-      return isRecord(value) && ("old" in value || "new" in value)
-        ? `${label} : ${show(key, value.old)} → ${show(key, value.new)}`
-        : `${label} : ${show(key, value)}`;
+      const text =
+        isRecord(value) && ("old" in value || "new" in value)
+          ? `${label} : ${show(key, value.old)} → ${show(key, value.new)}`
+          : `${label} : ${show(key, value)}`;
+      return { text, address: ADDRESSES.has(key) };
     });
 }

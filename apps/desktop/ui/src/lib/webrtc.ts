@@ -132,6 +132,7 @@ export type MicrophoneTest = {
   stop: () => void;
   setLoopback: (enabled: boolean) => void;
   setGain: (gain: number) => void;
+  setActivation: (activation: VoiceActivation) => void;
 };
 
 export type VoiceOptions = {
@@ -2297,7 +2298,9 @@ export async function startMicrophoneTest(options: {
   loopback: boolean;
   processing: Processing;
   gain: number;
+  activation: VoiceActivation;
   onLevel: (level: number, raw: number) => void;
+  onSending: (sending: boolean) => void;
 }): Promise<MicrophoneTest | null> {
   if (typeof AudioContext !== "function") {
     return null;
@@ -2322,17 +2325,27 @@ export async function startMicrophoneTest(options: {
   source.connect(volume);
   volume.connect(analyser);
   let looping = false;
-  const setLoopback = (enabled: boolean): void => {
-    if (enabled === looping) {
-      return;
-    }
-    looping = enabled;
-    if (enabled) {
-      volume.connect(context.destination);
-    } else {
-      volume.disconnect(context.destination);
+  let heard: MediaStreamAudioSourceNode | null = null;
+  const replay = (): void => {
+    heard?.disconnect();
+    heard = null;
+    const sent = outgoing.stream;
+    if (looping && sent !== null && sent.getAudioTracks().length > 0) {
+      heard = context.createMediaStreamSource(sent);
+      heard.connect(context.destination);
     }
   };
+  const outgoing = new OutgoingAudio(stream, { onTrack: replay, onSending: options.onSending });
+  const setLoopback = (enabled: boolean): void => {
+    if (enabled !== looping) {
+      looping = enabled;
+      replay();
+    }
+  };
+  const setActivation = ({ enabled, threshold, automatic, ceiling }: VoiceActivation): void =>
+    outgoing.setActivation(enabled, threshold, automatic, ceiling);
+  outgoing.setGain(volume.gain.value);
+  setActivation(options.activation);
   setLoopback(options.loopback);
   const samples = new Float32Array(ANALYSER_SIZE);
   const timer = setInterval(() => {
@@ -2351,6 +2364,8 @@ export async function startMicrophoneTest(options: {
       clearInterval(timer);
       source.disconnect();
       volume.disconnect();
+      heard?.disconnect();
+      outgoing.close();
       stopStream(stream);
       void context.close().catch(() => undefined);
       options.onLevel(0, 0);
@@ -2358,14 +2373,16 @@ export async function startMicrophoneTest(options: {
     setLoopback,
     setGain: (gain: number) => {
       volume.gain.value = clampVolume(gain);
+      outgoing.setGain(volume.gain.value);
     },
+    setActivation,
   };
 }
 
 export function watchSpeaking(
   stream: MediaStream | null,
   onChange: (speaking: boolean) => void,
-  threshold: () => number = () => SPEAKING_THRESHOLD,
+  heard: (level: number) => boolean = (level) => level >= SPEAKING_THRESHOLD,
 ): SpeakingMonitor | null {
   if (stream === null || typeof AudioContext !== "function") {
     return null;
@@ -2394,7 +2411,7 @@ export function watchSpeaking(
       level = rootMeanSquare(samples);
     }
     const now = Date.now();
-    if (live && level >= threshold()) {
+    if (live && heard(level)) {
       quietSince = 0;
       if (!speaking) {
         speaking = true;

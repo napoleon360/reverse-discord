@@ -5,6 +5,7 @@
   import { motion } from "../lib/avatarMotion";
   import type { IconName } from "../lib/icons";
   import { BAN_MEMBERS, KICK_MEMBERS, MANAGE_GUILD, MANAGE_WEBHOOKS, VIEW_AUDIT_LOG, grants, grantsAny } from "../lib/permissions";
+  import { dropSettingsDrafts } from "../lib/settingsDrafts";
   import { guildGroups } from "../lib/settingsTree";
   import type { GuildNavGroup, GuildSection } from "../lib/settingsTree";
   import { app, findUser, guildPermissions, isGuildOwner, leaveGuild } from "../lib/store";
@@ -128,6 +129,7 @@
   const banner = $derived(avatarPicture(guild?.banner_url, { motion: $motion, always: true }));
 
   onMount(() => {
+    dropSettingsDrafts();
     name = guild?.name ?? "";
     void refreshInvites();
   });
@@ -163,7 +165,10 @@
     }
   });
 
-  onDestroy(closeGuildModeration);
+  onDestroy(() => {
+    closeGuildModeration();
+    dropSettingsDrafts();
+  });
 
   function inviterName(userId: Id): string {
     return displayName(findUser($app, userId), userId);
@@ -807,6 +812,13 @@
     inset: 0;
     opacity: 0;
     cursor: pointer;
+  }
+  .file:has(input:disabled) {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .file:has(input:disabled) input {
+    cursor: not-allowed;
   }
   .file:focus-within {
     outline: 2px solid var(--focus-ring);

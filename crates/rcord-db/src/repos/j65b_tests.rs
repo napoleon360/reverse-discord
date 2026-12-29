@@ -200,11 +200,7 @@ async fn an_alert_keeps_what_the_ai_said_and_one_review() {
     automod::record_alert(pool, other, &plain)
         .await
         .expect("keyword");
-    assert_eq!(
-        summed().await,
-        ["", ""],
-        "the excerpt of an alert is never summed up"
-    );
+    assert!(summed().await.is_empty(), "an alert is never summed up");
     let read = automod::alerts_for(pool, &[seen]).await.expect("read");
     assert_eq!(read[&seen], alert);
     assert!(automod::review_alert(pool, seen, true).await.expect("mark"));

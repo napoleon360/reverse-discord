@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { cutVanity, guildAdmission, guildVanity, saveAdmission, saveVanity } from "../../lib/admission";
   import type { GuildVanity } from "../../lib/admission";
   import {
@@ -19,6 +19,7 @@
   import type { Id } from "../../lib/api";
   import { formatDate } from "../../lib/format";
   import { inviteLink } from "../../lib/invites";
+  import { keepSettingsDraft, takeSettingsDraft } from "../../lib/settingsDrafts";
   import Icon from "../Icon.svelte";
   import RcordSegmented from "../RcordSegmented.svelte";
   import RcordSelect from "../RcordSelect.svelte";
@@ -54,6 +55,24 @@
   const crowdedUntil = $derived(vanity?.held[HELD_MAX - 1]?.until ?? null);
   const link = $derived(vanity?.slug == null ? null : inviteLink(getBaseUrl(), vanity.slug));
 
+  type Draft = { applications: boolean; questions: ApplicationQuestion[] };
+
+  function draftOf(source: Draft): Draft {
+    return {
+      applications: source.applications,
+      questions: source.questions.map((question) => ({ ...question, options: [...(question.options ?? [])] })),
+    };
+  }
+
+  onDestroy(() => {
+    if (settings !== null) {
+      keepSettingsDraft(`access:${guildId}`, draftOf(settings), draftOf($state.snapshot({ applications, questions }) as Draft));
+    }
+    if (vanity !== null) {
+      keepSettingsDraft(`vanity:${guildId}`, vanity.slug ?? "", slug);
+    }
+  });
+
   function adopt(loaded: GuildAdmission): void {
     settings = loaded;
     applications = loaded.applications;
@@ -65,6 +84,11 @@
     const loaded = await guildAdmission(guildId);
     if (loaded.ok) {
       adopt(loaded.value);
+      const back = takeSettingsDraft(`access:${guildId}`, draftOf(loaded.value));
+      if (back.draft !== null) {
+        ({ applications, questions } = back.draft);
+      }
+      notice = back.notice;
     } else {
       failure = loaded.error;
     }
@@ -75,7 +99,9 @@
     const loaded = await guildVanity(guildId);
     if (loaded.ok) {
       vanity = loaded.value;
-      slug = loaded.value.slug ?? "";
+      const back = takeSettingsDraft(`vanity:${guildId}`, loaded.value.slug ?? "");
+      slug = back.draft ?? loaded.value.slug ?? "";
+      vanityNotice = back.notice;
     } else {
       vanityFailure = loaded.error;
     }

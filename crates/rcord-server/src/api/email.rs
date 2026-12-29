@@ -243,7 +243,7 @@ async fn issue_reset(state: &AppState, email: &str) -> AppResult<()> {
 }
 
 pub(super) fn sever(state: &AppState, user_id: UserId) {
-    state.access.revoke_all();
+    state.events.close_links();
     voice_state::leave(state, user_id);
     crate::gateway::activities::forget(state, user_id);
     state.activity_apps.forget_user(user_id);

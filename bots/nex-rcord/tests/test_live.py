@@ -105,6 +105,7 @@ class NexAgainstRealServer(unittest.IsolatedAsyncioTestCase):
         owner = await server.register("nex_patronne")
         modo = await server.register("nex_modo")
         camille = await server.register("nex_camille")
+        await server.open_private_messages(owner, modo, camille)
         accounts = (owner, modo, camille)
         folder = tempfile.TemporaryDirectory()
         nex: NexProcess | None = None

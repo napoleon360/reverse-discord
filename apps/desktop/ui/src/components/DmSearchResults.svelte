@@ -5,6 +5,7 @@
   import { app, dmTitle, findUser, ignores, mentionContext, revealDmMessage } from "../lib/store";
   import Icon from "./Icon.svelte";
   import IgnoredMessage from "./IgnoredMessage.svelte";
+  import { relink, relinked } from "../lib/relink";
   import RichMessage from "./RichMessage.svelte";
 
   const search = $derived($app.dmSearch);
@@ -17,6 +18,18 @@
   function origin(message: DmMessage): string {
     const channel = $app.dms.find((entry) => entry.id === message.dm_id);
     return channel === undefined ? "conversation" : dmTitle($app, channel);
+  }
+
+  function refresh(message: DmMessage): Promise<boolean> {
+    return relink(message, (files) => {
+      app.update((state) => ({
+        ...state,
+        dmSearch: {
+          ...state.dmSearch,
+          hits: state.dmSearch.hits.map((hit) => ({ ...hit, message: relinked(hit.message, message.id, files) })),
+        },
+      }));
+    });
   }
 
   function sortBy(sort: SearchSort): void {
@@ -83,6 +96,7 @@
           embeds={hit.message.embeds}
           embedsSuppressed={hit.message.embeds_suppressed === true}
           linkPreviews={$app.showEmbeds}
+          onrefresh={() => refresh(hit.message)}
         />
       {/snippet}
       <li>

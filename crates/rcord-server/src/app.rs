@@ -8,7 +8,7 @@ use crate::middleware;
 use crate::state::AppState;
 use axum::extract::{Path as RoutePath, Request, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, X_FRAME_OPTIONS};
-use axum::http::{HeaderValue, StatusCode, Uri};
+use axum::http::{HeaderName, HeaderValue, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
@@ -643,6 +643,15 @@ async fn invite_page(
     ui_index(&index, &invite_meta(preview.as_ref())).await
 }
 
+async fn unlisted(request: Request, next: Next) -> Response {
+    let mut answer = next.run(request).await;
+    answer.headers_mut().insert(
+        HeaderName::from_static("x-robots-tag"),
+        HeaderValue::from_static("noindex"),
+    );
+    answer
+}
+
 fn ui_routes(directory: PathBuf, state: AppState) -> Router {
     let index = directory.join(UI_INDEX_FILE);
     let page = move |uri: Uri| {
@@ -737,10 +746,12 @@ pub fn router(state: AppState) -> Router {
     if http.ui_dir.is_some() {
         routes = routes.route(
             INVITE_PAGE_ROUTE,
-            get(invite_page).layer(axum::middleware::from_fn_with_state(
-                state.clone(),
-                ui_headers,
-            )),
+            get(invite_page)
+                .layer(axum::middleware::from_fn_with_state(
+                    state.clone(),
+                    ui_headers,
+                ))
+                .layer(axum::middleware::from_fn(unlisted)),
         );
     }
     let served = routes.with_state(state.clone());

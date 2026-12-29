@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { AuditActionType, AuditLogEntry, Id } from "../lib/api";
-  import { describeChanges } from "../lib/auditChanges";
+  import { changeLines } from "../lib/auditChanges";
   import { displayName, formatDate } from "../lib/format";
   import { app } from "../lib/store";
   import { auditActors, auditUser, loadAuditLog, loadOlderAudit } from "../lib/moderation";
@@ -151,7 +151,7 @@
   <ol class="rows">
     {#each audit?.entries ?? [] as entry (entry.id)}
       {@const target = targetLabel(entry)}
-      {@const changes = describeChanges(entry.changes)}
+      {@const changes = changeLines(entry.changes)}
       <li data-testid="audit-entry" data-action={entry.action_type} data-entry-id={entry.id}>
         <span class="headline">
           <strong>{ACTION_LABELS[entry.action_type] ?? entry.action_type}</strong>
@@ -175,7 +175,7 @@
         {#if changes.length > 0}
           <ul class="changes">
             {#each changes as change, index (index)}
-              <li>{change}</li>
+              <li data-rcord-sensitive={change.address ? "invite" : undefined}>{change.text}</li>
             {/each}
           </ul>
         {/if}

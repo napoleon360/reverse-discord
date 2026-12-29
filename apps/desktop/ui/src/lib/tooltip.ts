@@ -28,6 +28,7 @@ function element(): HTMLDivElement {
     bubble = document.createElement("div");
     bubble.className = "rcord-tooltip";
     bubble.setAttribute("role", "tooltip");
+    bubble.setAttribute("aria-hidden", "true");
     bubble.id = "rcord-tooltip";
     bubble.hidden = true;
     document.body.append(bubble);

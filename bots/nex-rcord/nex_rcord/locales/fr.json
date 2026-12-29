@@ -3487,6 +3487,7 @@
   "tickets.summary_off": "Aucune catégorie active",
   "tickets.too_many_questions": "Un formulaire compte au plus {maximum} questions.",
   "tickets.transcript_alt": "Transcript HTML du ticket {label}",
+  "tickets.transcript_withheld": "Ce ticket est dans un salon 18+ et ce salon de journaux ne l’est pas : son transcript n’est pas recopié ici. Lisez-le dans le salon du ticket avant sa suppression, ou marquez ce salon 18+ pour les prochains.",
   "tickets.transcript_bot": "ROBOT",
   "tickets.transcript_edited": "(modifié)",
   "tickets.transcript_empty": "Aucun message dans ce ticket.",

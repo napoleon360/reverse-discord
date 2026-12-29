@@ -12,7 +12,7 @@ import { compactCode } from "./format";
 import { lookOwner } from "./look";
 import { oweErasure } from "./lookDebt";
 import type { MicrophoneTest } from "./webrtc";
-import { AUDIO_INPUT_KEY, AUDIO_OUTPUT_KEY, BASE_URL_KEY, VAULT_KEY, app, applySystemCard, dropDmMessage, dropMessage, dropSession, holdInvite, inviteLanding, keepSession, loadRtc, nowSeconds, openGuild, recall, remember, rtc, run, seenKey, selectChannel, startSession, updateSettings, voiceConnection, voiceInput } from "./store";
+import { AUDIO_INPUT_KEY, AUDIO_OUTPUT_KEY, BASE_URL_KEY, VAULT_KEY, activationOf, app, applySystemCard, dropDmMessage, dropMessage, dropSession, holdInvite, inviteLanding, keepSession, loadRtc, nowSeconds, openGuild, recall, remember, rtc, run, seenKey, selectChannel, startSession, updateSettings, voiceConnection, voiceInput } from "./store";
 import { ADDING_KEY, DEVICES_KEY, SECURITY_RATE_LIMITED, attempt, queueMicrophone, recallDevices, rememberDevice } from "./lateActions";
 import { applyOwnUser, authFailure, mfaRequired, recallDevice, refreshAudioDevices } from "./deferredActions";
 import type { Attempt } from "./store";
@@ -228,6 +228,7 @@ export async function submitReport(reason: string): Promise<Attempt<Report>> {
 
 export async function deleteOwnAccount(password: string): Promise<Attempt<void>> {
   const look = lookOwner();
+  const deleted = get(app).user?.id;
   const outcome = await attempt(() => api.deleteAccount(password), {
     400: "Vous possédez encore un ou plusieurs serveurs : transférez-les ou supprimez-les avant de supprimer votre compte",
     403: "Mot de passe incorrect",
@@ -235,6 +236,9 @@ export async function deleteOwnAccount(password: string): Promise<Attempt<void>>
   });
   if (outcome.ok) {
     dropSession(null);
+    if (deleted !== undefined) {
+      void import("./accounts").then((accounts) => accounts.forgetSignedOut(deleted)).catch(() => undefined);
+    }
     if (look !== null) {
       oweErasure(look);
       void import("./lookMove").then((mover) => mover.forgetLook(look)).catch(() => undefined);
@@ -279,6 +283,7 @@ export async function testMicrophone(
   onLevel: (level: number, raw: number) => void,
   loopback: boolean,
   quiet: boolean = false,
+  onSending: (sending: boolean) => void = () => undefined,
 ): Promise<MicrophoneTest | null> {
   const media = await loadRtc();
   const state = get(app);
@@ -288,7 +293,9 @@ export async function testMicrophone(
     loopback,
     processing: voiceInput(state).processing,
     gain: gainOf(state.audio.inputVolume),
+    activation: activationOf(state),
     onLevel,
+    onSending,
   });
   if (test === null) {
     if (!quiet) {
