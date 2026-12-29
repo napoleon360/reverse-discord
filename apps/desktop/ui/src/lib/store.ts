@@ -642,7 +642,7 @@ export const CODE_FAILURES: Readonly<Record<number, string>> = {
   40140: "Vous avez atteint la limite horaire de Super Réactions : réessayez un peu plus tard",
   40141: "Les Super Réactions ne sont pas disponibles ici",
   40142: "Les conversations secrètes ne sont jamais résumées",
-  40143: "L'IA de l'instance n'est pas configurée : les résumés sont indisponibles",
+  40143: "L'IA de l'instance n'est pas disponible : les résumés ne peuvent pas être activés",
   40144: "Cette partie ne peut pas être analysée",
   40145: "File d'analyse pleine : réessayez dans quelques minutes",
   40189: "Ce moteur d'IA transmet à un service extérieur : confirmez-le d'abord",

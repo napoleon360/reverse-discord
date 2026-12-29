@@ -359,6 +359,8 @@ class OfficialAi(TypedDict):
     enabled: bool
     endpoint: NotRequired[str | None]
     model: NotRequired[str | None]
+    place: NotRequired[Literal["machine", "network", "external"]]
+    ai_pause: NotRequired[Literal["awaiting_admin", "unverified"]]
 
 
 class GuildCounts(TypedDict):

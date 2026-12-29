@@ -4,6 +4,7 @@ import { ApiError, idSegment, request } from "./api";
 import type { AutomodAlert, Id } from "./api";
 import { RULE_TIMEOUTS } from "./automodRules";
 import type { AutomodAction, AutomodRule } from "./automodRules";
+import type { AiPause } from "./socialText";
 
 export type AiPlace = "machine" | "network" | "external" | "unverified";
 export type AiPlaceReason = "address" | "declared" | "model_name" | "engine" | "silent";
@@ -27,7 +28,7 @@ export type AiRuleState = {
 
 export type GuildAutomodAi = { gate: AiGate; place?: AiPlace; rules_max: number; since: number; rules: AiRuleState[] };
 
-export type GuildAiNotice = { place?: AiPlace; automod_channel_ids: Id[]; summaries: boolean };
+export type GuildAiNotice = { place?: AiPlace; ai_pause?: AiPause; automod_channel_ids: Id[]; summaries: boolean };
 
 export type AutomodTest = {
   silence?: AiSilence;
@@ -100,7 +101,7 @@ const PLACES: Readonly<Record<AiPlace, { badge: string; line: string }>> = {
   machine: { badge: "Sur la machine du serveur", line: `Les textes sont envoyés à une IA sur la même machine que ce serveur rcord. ${KNOWN}` },
   network: { badge: "Sur le réseau privé", line: `Les textes sont envoyés à une IA sur une autre machine du réseau privé de cette instance. ${KNOWN}` },
   external: { badge: "Service extérieur", line: "Les textes partent vers un service extérieur : ils quittent cette instance et son réseau." },
-  unverified: { badge: "Non vérifié", line: "Le moteur d'IA ne répond pas : rcord ne sait pas où partiraient les textes, donc rien ne lui est envoyé pour l'AutoMod." },
+  unverified: { badge: "Non vérifié", line: "Le moteur d'IA ne répond pas : rcord ne sait pas où partiraient les textes, donc rien ne lui est envoyé." },
 };
 
 const REASONS: Readonly<Record<AiPlaceReason, string>> = {
@@ -124,7 +125,7 @@ const SILENCES: Readonly<Record<AiSilence, string>> = {
   absent: "le moteur d'IA est injoignable",
   busy: "l'IA avait trop de textes à lire",
   invalid: "la réponse de l'IA était inutilisable",
-  paused: "l'IA est en pause de 30 secondes après plusieurs échecs",
+  paused: "l'IA est laissée en repos 30 secondes après plusieurs échecs",
 };
 
 const REFUSALS: Readonly<Record<number, string>> = {
@@ -365,6 +366,11 @@ export function roomLabel(room: { name: string; kind: string }): string {
 }
 
 export function noticeText(notice: GuildAiNotice, nameOf: (id: Id) => string | null): string[] {
+  if (notice.ai_pause === "awaiting_admin") {
+    return [
+      "Ce serveur a choisi de faire lire des messages par une IA, mais tout est en pause : elle transmettrait à un service extérieur, et l'administrateur de l'instance ne l'a pas encore accepté. Rien ne lui est envoyé en attendant.",
+    ];
+  }
   const lines: string[] = [];
   if (notice.automod_channel_ids.length > 0) {
     const names = notice.automod_channel_ids.map(nameOf).filter((name): name is string => name !== null);

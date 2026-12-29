@@ -1,6 +1,7 @@
 pub mod activities;
 pub mod activity_time;
 pub mod ai;
+pub mod ai_line;
 pub mod ai_place;
 pub mod api;
 pub mod app;

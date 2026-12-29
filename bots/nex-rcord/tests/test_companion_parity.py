@@ -477,6 +477,46 @@ class Commands(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(asked, [20, 50, 100])
         self.assertEqual(transcripts[-1].count("\n") + 1, 100)
 
+    async def test_a_paused_ai_receives_nothing_and_says_who_is_awaited(self) -> None:
+        async def messages(channel_id: str, *, around: str | None = None, before: str | None = None, after: str | None = None, limit: int | None = None) -> list[dict[str, object]]:
+            return [{"id": "80001", "channel_id": channel_id, "author_id": MEMBER, "content": "Un message du salon"}]
+
+        answer: dict[str, object] = {}
+
+        async def official_ai() -> dict[str, object]:
+            return answer
+
+        posted: list[bytes] = []
+
+        def poster(target: Engine, address: str, body: bytes) -> bytes:
+            posted.append(body)
+            return json.dumps({"message": {"content": "Une réponse."}}).encode()
+
+        setattr(self.panels.bot.api, "messages", messages)
+        setattr(self.panels.bot.api, "official_ai", official_ai)
+        for command in (("ask",), ("recap",)):
+            cog_of(self.panels, command).poster = poster
+        engine: dict[str, object] = {"enabled": True, "endpoint": "http://127.0.0.1:11434", "model": "mistral"}
+        for pause, said in (("awaiting_admin", "l’administrateur de l’instance ne l’a pas encore accepté"), ("unverified", "son moteur ne répond pas")):
+            answer = {**engine, "ai_pause": pause}
+            for name, options in (("ask", {"question": "Bonjour ?"}), ("recap", {"nombre": "20", "ia": True})):
+                reply = await self.panels.slash(MEMBER, name, **options)
+                self.assertIn(said, reply.text)
+                self.assertIn("Rien n’a été envoyé", reply.text)
+                self.world.clock.advance(61)
+        self.assertEqual(posted, [])
+        answer = {**engine, "place": "external"}
+        asked = await self.panels.slash(MEMBER, "ask", question="Bonjour ?")
+        self.assertIn("votre question a quitté l’instance", asked.text)
+        self.world.clock.advance(61)
+        summed = await self.panels.slash(MEMBER, "recap", nombre="20", ia=True)
+        self.assertIn("les messages résumés ont quitté l’instance", summed.text)
+        self.world.clock.advance(61)
+        answer = {**engine, "place": "machine"}
+        local = await self.panels.slash(MEMBER, "ask", question="Bonjour ?")
+        self.assertIn("Réponse de l’IA locale de l’instance", local.text)
+        self.assertEqual(len(posted), 3)
+
     async def test_e09_the_ai_recap_never_reads_a_spoiler_message(self) -> None:
         async def messages(channel_id: str, *, around: str | None = None, before: str | None = None, after: str | None = None, limit: int | None = None) -> list[dict[str, object]]:
             return [

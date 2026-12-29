@@ -1,5 +1,5 @@
 use crate::ids::{ChannelId, GuildId, MessageId, RoleId, Snowflake, UserId};
-use crate::instance_ai::AiPlace;
+use crate::instance_ai::{AiPause, AiPlace};
 use serde::{Deserialize, Serialize};
 
 pub type AutomodRuleId = Snowflake;
@@ -420,10 +420,12 @@ pub struct GuildAutomodAi {
     pub rules: Vec<AiRuleState>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GuildAiNotice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<AiPlace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_pause: Option<AiPause>,
     pub automod_channel_ids: Vec<ChannelId>,
     pub summaries: bool,
 }

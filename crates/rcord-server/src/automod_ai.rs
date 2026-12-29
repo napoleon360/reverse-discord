@@ -1,30 +1,28 @@
 use crate::ai::{AiAnswer, AiClient, AiError, AiLimits, AiPrompt, Field, FieldRule, Schema};
-use crate::ai_place::{EngineWatch, PLACE_MAX_AGE};
-use crate::api::instance_ai::ask_ready;
+use crate::ai_line::{Lane, Line, Reader, Seat, Turn, ORDINARY_TEXT, SEATS};
+use crate::ai_place::{Cleared, EngineWatch, Look, Standing};
 use crate::summaries::{fresh_nonce, masked_mentions};
 use rcord_proto::automod::{
     shown_reason, AiGate, AiRuleState, AiSilence, AiSilences, AutomodRule, AutomodRuleId,
 };
-use rcord_proto::ids::GuildId;
-use rcord_proto::instance_ai::{AiEngine, AiPlace, InstanceAiSettings};
+use rcord_proto::ids::{GuildId, UserId};
+use rcord_proto::instance_ai::{AiEngine, AiPause, AiPlace, InstanceAiSettings};
 use rcord_proto::poll::Poll;
 use rcord_proto::rest::Channel;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
-use tokio::sync::{Semaphore, SemaphorePermit};
 
 pub const BEFORE_POSTING: Duration = Duration::from_secs(2);
 pub const AFTER_POSTING: Duration = Duration::from_secs(5);
-const LINE_PATIENCE: Duration = Duration::from_secs(30);
-const CONCURRENCY: usize = 2;
-const QUEUE: usize = 32;
-const LATER_AT_ONCE: usize = 1;
-const LATER_PER_GUILD: usize = 8;
+pub const LINE_PATIENCE: Duration = Duration::from_secs(30);
+const FAIR_SHARE: Duration = Duration::from_millis(500);
+const FAIR_TRY: Duration = Duration::from_secs(1);
 const CACHE_ENTRIES: usize = 256;
 const CACHE_TTL: Duration = Duration::from_secs(600);
-const FAILURES_BEFORE_A_REST: u32 = 5;
+const FAILURES_BEFORE_A_REST: usize = 5;
+const FAILURES_PER_PERSON: usize = 3;
 const REST: Duration = Duration::from_secs(30);
 const WAITS_KEPT: usize = 100;
 const TRACKED_MAX: usize = 4_096;
@@ -92,6 +90,10 @@ impl GuildText {
             .collect();
         let plain = plain.trim();
         (!plain.is_empty()).then(|| Self(plain.to_string()))
+    }
+
+    fn is_long(&self) -> bool {
+        self.0.chars().count() > ORDINARY_TEXT
     }
 
     fn print(&self) -> [u8; 32] {
@@ -166,9 +168,12 @@ const fn silence_of(error: AiError) -> AiSilence {
         AiError::Timeout => AiSilence::Slow,
         AiError::Busy => AiSilence::Busy,
         AiError::Malformed | AiError::TooLarge => AiSilence::Invalid,
-        AiError::Disabled | AiError::Endpoint | AiError::Unreachable | AiError::Status => {
-            AiSilence::Absent
-        }
+        AiError::Disabled
+        | AiError::Endpoint
+        | AiError::Unconfirmed
+        | AiError::Unverified
+        | AiError::Unreachable
+        | AiError::Status => AiSilence::Absent,
     }
 }
 
@@ -206,14 +211,11 @@ impl Opening {
 }
 
 pub fn opening(settings: &InstanceAiSettings, engine: Option<AiEngine>) -> Opening {
-    let gate = if !ask_ready(settings) {
-        AiGate::NotConfigured
-    } else if !settings.automod {
-        AiGate::NotAllowed
-    } else if engine.is_some_and(|engine| engine.is_external()) && !settings.external_confirmed {
-        AiGate::AwaitingAdmin
-    } else {
-        AiGate::Open
+    let gate = match Standing::of(settings, engine) {
+        Standing::Off => AiGate::NotConfigured,
+        _ if !settings.automod => AiGate::NotAllowed,
+        Standing::Paused(AiPause::AwaitingAdmin) => AiGate::AwaitingAdmin,
+        Standing::Paused(AiPause::Unverified) | Standing::Ready => AiGate::Open,
     };
     Opening {
         gate,
@@ -222,20 +224,27 @@ pub fn opening(settings: &InstanceAiSettings, engine: Option<AiEngine>) -> Openi
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Use {
+#[derive(Clone, Copy)]
+pub enum Use<'a> {
     Posting,
-    Review,
+    Review(&'a Seat),
     Trial,
 }
 
-impl Use {
-    const fn budget(self) -> Duration {
+impl Use<'_> {
+    const fn look(self) -> Look {
         match self {
-            Self::Posting => BEFORE_POSTING,
-            Self::Review | Self::Trial => AFTER_POSTING,
+            Self::Posting => Look::POSTING,
+            Self::Review(_) | Self::Trial => Look::PAGE,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+pub struct Asked<'a> {
+    pub purpose: Use<'a>,
+    pub person: UserId,
+    pub since: Instant,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -285,9 +294,9 @@ impl Verdicts {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Breaker {
-    failures: u32,
+    failures: Vec<UserId>,
     resting_until: Option<Instant>,
 }
 
@@ -324,8 +333,7 @@ impl Tally {
 
 pub struct AutomodAi {
     client: AiClient,
-    later: Semaphore,
-    waiting: Mutex<HashMap<GuildId, usize>>,
+    line: Arc<Line>,
     verdicts: Mutex<Verdicts>,
     breakers: Mutex<HashMap<GuildId, Breaker>>,
     tallies: Mutex<HashMap<AutomodRuleId, Tally>>,
@@ -337,11 +345,10 @@ impl Default for AutomodAi {
         Self {
             client: AiClient::new(AiLimits {
                 request_timeout: AFTER_POSTING,
-                concurrency: CONCURRENCY,
-                queue: QUEUE,
+                concurrency: SEATS,
+                queue: SEATS,
             }),
-            later: Semaphore::new(LATER_AT_ONCE),
-            waiting: Mutex::default(),
+            line: Arc::default(),
             verdicts: Mutex::default(),
             breakers: Mutex::default(),
             tallies: Mutex::default(),
@@ -358,47 +365,14 @@ fn held<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub struct InLine {
-    ai: Arc<AutomodAi>,
-    guild_id: GuildId,
-}
-
-impl InLine {
-    pub async fn turn(&self) -> Option<SemaphorePermit<'_>> {
-        tokio::time::timeout(LINE_PATIENCE, self.ai.later.acquire())
-            .await
-            .ok()?
-            .ok()
-    }
-}
-
-impl Drop for InLine {
-    fn drop(&mut self) {
-        let mut waiting = held(&self.ai.waiting);
-        if let Some(count) = waiting.get_mut(&self.guild_id) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                waiting.remove(&self.guild_id);
-            }
-        }
-    }
-}
-
 impl AutomodAi {
-    pub fn line_up(self: &Arc<Self>, guild_id: GuildId) -> Option<InLine> {
-        let mut waiting = held(&self.waiting);
-        if waiting.values().sum::<usize>() >= QUEUE {
-            return None;
-        }
-        let count = waiting.entry(guild_id).or_default();
-        if *count >= LATER_PER_GUILD {
-            return None;
-        }
-        *count += 1;
-        drop(waiting);
-        Some(InLine {
-            ai: Arc::clone(self),
+    pub fn line_up(&self, guild_id: GuildId, person: UserId) -> Option<Turn> {
+        self.line.join(Reader {
             guild_id,
+            person,
+            lane: Lane::After,
+            since: Instant::now(),
+            long: false,
         })
     }
 
@@ -408,18 +382,10 @@ impl AutomodAi {
         settings: &InstanceAiSettings,
         rule: &AutomodRule,
         text: &GuildText,
-        (purpose, started): (Use, Instant),
+        asked: Asked<'_>,
     ) -> Result<Verdict, AiSilence> {
-        let outcome = tokio::time::timeout_at(
-            (started + purpose.budget()).into(),
-            self.asked(watch, settings, rule, text, purpose),
-        )
-        .await
-        .unwrap_or_else(|_| {
-            self.failed(rule.guild_id);
-            Err(AiSilence::Slow)
-        });
-        if purpose == Use::Trial {
+        let outcome = self.read(watch, settings, rule, text, asked).await;
+        if matches!(asked.purpose, Use::Trial) {
             return outcome;
         }
         let mut tallies = held(&self.tallies);
@@ -436,52 +402,51 @@ impl AutomodAi {
             }
             Err(silence) => tally.silent(*silence, now_secs()),
         }
-        if purpose == Use::Posting {
+        if matches!(asked.purpose, Use::Posting) {
             if tally.waits.len() >= WAITS_KEPT {
                 tally.waits.pop_front();
             }
-            tally.waits.push_back(started.elapsed());
+            tally.waits.push_back(asked.since.elapsed());
         }
         outcome
     }
 
-    async fn asked(
+    async fn read(
         &self,
         watch: &EngineWatch,
         settings: &InstanceAiSettings,
         rule: &AutomodRule,
         text: &GuildText,
-        purpose: Use,
+        asked: Asked<'_>,
     ) -> Result<Verdict, AiSilence> {
+        let trial = matches!(asked.purpose, Use::Trial);
         let key = Key::of(settings, rule, text);
-        if let Some(known) = held(&self.verdicts).get(&key, Instant::now()) {
+        if let Some(known) = self.known(&key) {
             return Ok(known);
         }
-        if purpose != Use::Trial && self.rests(rule.guild_id, Instant::now()) {
+        if !trial && self.rests(rule.guild_id, Instant::now()) {
             return Err(AiSilence::Paused);
         }
-        let opened = opening(settings, watch.look(settings, PLACE_MAX_AGE).await);
-        if opened.gate != AiGate::Open || opened.place() == Some(AiPlace::Unverified) {
+        let engine = watch.look(settings, asked.purpose.look()).await;
+        let opened = opening(settings, engine);
+        if opened.gate != AiGate::Open || (!trial && opened.awaits_team(rule)) {
             return Err(AiSilence::Absent);
         }
-        if purpose != Use::Trial && opened.awaits_team(rule) {
-            return Err(AiSilence::Absent);
+        let cleared = Cleared::of(settings, engine).map_err(silence_of)?;
+        let _seat = self.seat(rule.guild_id, text, asked).await?;
+        if let Some(known) = self.known(&key) {
+            return Ok(known);
         }
-        let nonce = fresh_nonce();
+        let now = Instant::now();
+        let until = match asked.purpose {
+            Use::Posting => asked.since + BEFORE_POSTING,
+            Use::Review(_) | Use::Trial => now + AFTER_POSTING,
+        };
+        let fair = !trial && !text.is_long() && until.saturating_duration_since(now) >= FAIR_TRY;
         let policy = rule.trigger_metadata.policy.as_deref().unwrap_or_default();
-        let answer = self
-            .client
-            .complete(
-                settings,
-                &AiPrompt {
-                    purpose: "automod",
-                    system: &instruction(&nonce, policy),
-                    user: &block(&nonce, text),
-                    schema: &VERDICT,
-                    max_tokens: ANSWER_TOKENS,
-                },
-            )
-            .await;
+        let answer = tokio::time::timeout_at(until.into(), self.ask(&cleared, policy, text))
+            .await
+            .unwrap_or(Err(AiError::Timeout));
         match answer {
             Ok(answer) => {
                 self.answered(rule.guild_id);
@@ -492,13 +457,67 @@ impl AutomodAi {
             Err(error) => {
                 let silence = silence_of(error);
                 match silence {
-                    AiSilence::Slow | AiSilence::Absent => self.failed(rule.guild_id),
+                    AiSilence::Slow | AiSilence::Absent if fair => {
+                        self.failed(rule.guild_id, asked.person);
+                    }
                     AiSilence::Invalid => self.answered(rule.guild_id),
-                    AiSilence::Busy | AiSilence::Paused => {}
+                    _ => {}
                 }
                 Err(silence)
             }
         }
+    }
+
+    fn known(&self, key: &Key) -> Option<Verdict> {
+        held(&self.verdicts).get(key, Instant::now())
+    }
+
+    async fn seat(
+        &self,
+        guild_id: GuildId,
+        text: &GuildText,
+        asked: Asked<'_>,
+    ) -> Result<Option<Seat>, AiSilence> {
+        let (lane, patience) = match asked.purpose {
+            Use::Review(_) => return Ok(None),
+            Use::Posting => (Lane::Before, BEFORE_POSTING.saturating_sub(FAIR_SHARE)),
+            Use::Trial => (Lane::After, AFTER_POSTING),
+        };
+        let turn = self
+            .line
+            .join(Reader {
+                guild_id,
+                person: asked.person,
+                lane,
+                since: asked.since,
+                long: text.is_long(),
+            })
+            .ok_or(AiSilence::Busy)?;
+        turn.before(asked.since + patience)
+            .await
+            .map(Some)
+            .ok_or(AiSilence::Busy)
+    }
+
+    async fn ask(
+        &self,
+        cleared: &Cleared,
+        policy: &str,
+        text: &GuildText,
+    ) -> Result<AiAnswer, AiError> {
+        let nonce = fresh_nonce();
+        self.client
+            .complete(
+                cleared,
+                &AiPrompt {
+                    purpose: "automod",
+                    system: &instruction(&nonce, policy),
+                    user: &block(&nonce, text),
+                    schema: &VERDICT,
+                    max_tokens: ANSWER_TOKENS,
+                },
+            )
+            .await
     }
 
     pub fn unread(&self, rule_id: AutomodRuleId) {
@@ -515,15 +534,19 @@ impl AutomodAi {
             .is_some_and(|until| now < until)
     }
 
-    fn failed(&self, guild_id: GuildId) {
+    fn failed(&self, guild_id: GuildId, person: UserId) {
         let mut breakers = held(&self.breakers);
         if breakers.len() >= TRACKED_MAX && !breakers.contains_key(&guild_id) {
             breakers.clear();
         }
         let breaker = breakers.entry(guild_id).or_default();
-        breaker.failures = breaker.failures.saturating_add(1);
-        if breaker.failures >= FAILURES_BEFORE_A_REST {
-            breaker.failures = 0;
+        let theirs = breaker.failures.iter().filter(|other| **other == person);
+        if theirs.count() >= FAILURES_PER_PERSON {
+            return;
+        }
+        breaker.failures.push(person);
+        if breaker.failures.len() >= FAILURES_BEFORE_A_REST {
+            breaker.failures.clear();
             breaker.resting_until = Some(Instant::now() + REST);
         }
     }
@@ -743,25 +766,22 @@ mod tests {
     }
 
     #[test]
-    fn a_silent_engine_rests_for_one_server_and_one_server_never_fills_the_line() {
-        let ai = Arc::new(AutomodAi::default());
+    fn a_silent_engine_rests_for_one_server_and_never_because_of_one_person() {
+        let ai = AutomodAi::default();
         let (first, second) = (GuildId::from_u64(1), GuildId::from_u64(2));
-        for _ in 1..FAILURES_BEFORE_A_REST {
-            ai.failed(first);
+        let (alone, other) = (UserId::from_u64(8), UserId::from_u64(9));
+        for _ in 0..FAILURES_BEFORE_A_REST * 2 {
+            ai.failed(first, alone);
         }
         assert!(!ai.rests(first, Instant::now()));
-        ai.failed(first);
+        ai.failed(first, other);
+        assert!(!ai.rests(first, Instant::now()));
+        ai.failed(first, other);
         assert!(ai.rests(first, Instant::now()));
         assert!(!ai.rests(first, Instant::now() + REST));
         assert!(!ai.rests(second, Instant::now()));
         ai.wake();
         assert!(!ai.rests(first, Instant::now()));
-        let line: Vec<InLine> = std::iter::from_fn(|| ai.line_up(first)).collect();
-        assert_eq!(line.len(), LATER_PER_GUILD);
-        assert!(ai.line_up(second).is_some());
-        drop(line);
-        assert!(ai.line_up(first).is_some());
-        assert!(held(&ai.waiting).is_empty());
     }
 
     #[test]

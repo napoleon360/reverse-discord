@@ -1,7 +1,7 @@
 import { idSegment, request } from "./api";
 import type { HealthReport, Id, SystemCard } from "./api";
 import type { AiEngine } from "./automodAi";
-import type { SummaryTuning } from "./socialText";
+import type { AiPause, SummaryTuning } from "./socialText";
 
 export type AnnouncementSeverity = "info" | "maintenance" | "security";
 
@@ -23,7 +23,7 @@ export type AnnouncementDraft = {
   target_user_id?: Id;
 };
 
-export type InstanceStatus = { version: string; uptime_secs: number; ask_enabled: boolean };
+export type InstanceStatus = { version: string; uptime_secs: number; ask_enabled: boolean; ai_pause?: AiPause };
 
 export type InstanceAiSettings = {
   enabled: boolean;
@@ -33,6 +33,7 @@ export type InstanceAiSettings = {
   external: boolean;
   external_confirmed: boolean;
   engine?: AiEngine;
+  ai_pause?: AiPause;
 } & SummaryTuning;
 
 export type InstanceAiPatch = {

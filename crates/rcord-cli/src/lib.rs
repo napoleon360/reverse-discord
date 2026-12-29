@@ -8,7 +8,7 @@ use rcord_proto::admin::{InstanceSettingsPatch, RegistrationMode};
 use rcord_proto::ids::{
     ChannelId, GuildId, MessageId, SessionId, Snowflake, SnowflakeGenerator, UserId,
 };
-use rcord_proto::instance_ai::{InstanceAiPatch, InstanceAiView};
+use rcord_proto::instance_ai::InstanceAiPatch;
 use rcord_proto::moderation::{AuditActionType, AuditLogQuery, BanRequest};
 use rcord_proto::preferences::{
     NotificationLevel, NotificationScope, NotificationSetting, NotificationTarget, Theme,
@@ -16,9 +16,9 @@ use rcord_proto::preferences::{
 };
 use rcord_proto::rest::ChannelType;
 use rcord_proto::system::{AnnouncementSeverity, CreateSystemAnnouncementRequest};
-use rcord_server::ai_place::{EngineWatch, PLACE_MAX_AGE};
+use rcord_server::ai_place::{EngineWatch, Look};
 use rcord_server::api::admin::merged_settings;
-use rcord_server::api::instance_ai::planned_instance_ai;
+use rcord_server::api::instance_ai::{planned_instance_ai, shown_instance_ai};
 use rcord_server::config::Config;
 use rcord_server::maintenance;
 use std::io::Write;
@@ -859,8 +859,8 @@ async fn administer(
             let watch = EngineWatch::default();
             let settings = instance::ai_settings(&db.pool).await?;
             let view = if patch.is_empty() {
-                let engine = watch.look(&settings, PLACE_MAX_AGE).await;
-                InstanceAiView { settings, engine }
+                let engine = watch.look(&settings, Look::SAVING).await;
+                shown_instance_ai(settings, engine)
             } else {
                 let view = planned_instance_ai(&watch, &settings, &patch)
                     .await

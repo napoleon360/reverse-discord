@@ -7,7 +7,7 @@
   import { coverConversation, layeredPanels } from "../lib/panelCover";
   import type { TopicsView } from "../lib/panels";
   import { localeTag } from "../lib/format";
-  import { STATE_NOTES, countLabel, periodLabel } from "../lib/socialText";
+  import { PAUSE_NOTES, STATE_NOTES, countLabel, periodLabel } from "../lib/socialText";
   import { app, describe, jumpToMessage } from "../lib/store";
   import { channelSummaries, reportSummary, withdrawSummary } from "../lib/summaries";
   import type { ChannelSummaries, ChannelSummary } from "../lib/summaries";
@@ -227,6 +227,11 @@
       inexacts : vérifiez dans les messages.
     </span>
   </p>
+  {#if loaded?.ai_pause !== undefined && loaded.state === "active"}
+    <p class="ui-alert warning feedback" role="note" data-testid="topics-pause" data-pause={loaded.ai_pause}>
+      {PAUSE_NOTES[loaded.ai_pause]}{topics.length > 0 ? " Les sujets déjà écrits restent lisibles." : ""}
+    </p>
+  {/if}
   <p class="sr-only" role="status" aria-live="polite">{notice}</p>
   {#if notice !== ""}
     <p class="ui-alert success feedback" data-testid="topics-notice">{notice}</p>

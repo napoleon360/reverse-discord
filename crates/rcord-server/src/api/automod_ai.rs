@@ -4,9 +4,10 @@ use super::guilds::{require_member, require_permission};
 use super::messages::{channel_message, hydrate, CONTENT_MAX_CHARS};
 use super::roles::channel_access;
 use super::summaries::state_of;
-use crate::ai_place::PLACE_MAX_AGE;
+use crate::ai_line::Seat;
+use crate::ai_place::{Look, Standing as AiStanding};
 use crate::auth::AuthUser;
-use crate::automod_ai::{opening, GuildText, Opening, Use, Verdict};
+use crate::automod_ai::{opening, Asked, GuildText, Opening, Use, Verdict, LINE_PATIENCE};
 use crate::error::{AppError, AppResult};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
@@ -16,7 +17,7 @@ use axum::{Json, Router};
 use futures_util::future::join_all;
 use rcord_db::repos::forums::{self, PostChanges};
 use rcord_db::repos::{
-    applications, automod as rules, channels, guilds, instance, messages, roles, summaries,
+    applications, automod as rules, channels, guilds, instance, messages, roles, summaries, threads,
 };
 use rcord_proto::automod::{
     AiGate, AiSilence, AutomodAlert, AutomodReviewRequest, AutomodRule, AutomodRuleId,
@@ -26,7 +27,7 @@ use rcord_proto::automod::{
 };
 use rcord_proto::gateway::{MessageUpdate, MESSAGE_UPDATE};
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, ThreadId, UserId};
-use rcord_proto::instance_ai::{InstanceAiSettings, AI_EXTERNAL, AI_EXTERNAL_CODE};
+use rcord_proto::instance_ai::{AiPause, InstanceAiSettings, AI_EXTERNAL, AI_EXTERNAL_CODE};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{Channel, Message};
 use rcord_proto::summaries::SummaryState;
@@ -61,15 +62,18 @@ pub(super) fn held_back() -> AppError {
     AppError::Proto(ProtoError::new(AUTOMOD_AI_HELD_CODE, AUTOMOD_AI_HELD))
 }
 
-pub(super) async fn opened(state: &AppState) -> AppResult<(InstanceAiSettings, Opening)> {
+pub(super) async fn opened(
+    state: &AppState,
+    look: Look,
+) -> AppResult<(InstanceAiSettings, Opening)> {
     let settings = instance::ai_settings(&state.db.pool).await?;
-    let engine = state.engine_watch.look(&settings, PLACE_MAX_AGE).await;
+    let engine = state.engine_watch.look(&settings, look).await;
     let opened = opening(&settings, engine);
     Ok((settings, opened))
 }
 
 pub(super) async fn require_open(state: &AppState) -> AppResult<Opening> {
-    let (_, opened) = opened(state).await?;
+    let (_, opened) = opened(state, Look::PAGE).await?;
     if opened.gate == AiGate::Open {
         Ok(opened)
     } else {
@@ -176,7 +180,7 @@ pub(super) async fn read_before(
     if first.is_empty() {
         return Ok(reading);
     }
-    let (settings, before) = opened(state).await?;
+    let (settings, before) = opened(state, Look::POSTING).await?;
     let first: Vec<AutomodRule> = first
         .into_iter()
         .filter(|rule| before.applies(rule))
@@ -191,7 +195,11 @@ pub(super) async fn read_before(
             &settings,
             rule,
             &text,
-            (Use::Posting, started),
+            Asked {
+                purpose: Use::Posting,
+                person: screening.author,
+                since: started,
+            },
         )
     }))
     .await;
@@ -219,10 +227,7 @@ async fn still_wanted(
     if !current.same_engine(settings) {
         return Ok(None);
     }
-    let engine = state
-        .engine_watch
-        .look(&current, PLACE_MAX_AGE + MINUTE)
-        .await;
+    let engine = state.engine_watch.look(&current, Look::AGAIN).await;
     let after = opening(&current, engine);
     Ok(rules::get(&state.db.pool, rule.guild_id, rule.id)
         .await?
@@ -243,7 +248,7 @@ impl Later {
         let Some(guild_id) = self.rules.first().map(|rule| rule.guild_id) else {
             return;
         };
-        let Some(line) = state.automod_ai.line_up(guild_id) else {
+        let Some(turn) = state.automod_ai.line_up(guild_id, message.author_id) else {
             for rule in &self.rules {
                 state.automod_ai.unread(rule.id);
             }
@@ -259,7 +264,7 @@ impl Later {
         };
         let state = state.clone();
         tokio::spawn(async move {
-            let Some(_turn) = line.turn().await else {
+            let Some(seat) = turn.before(Instant::now() + LINE_PATIENCE).await else {
                 for rule in &self.rules {
                     state.automod_ai.unread(rule.id);
                 }
@@ -267,7 +272,7 @@ impl Later {
             };
             for rule in self.rules {
                 let rule_id = rule.id;
-                match read_after(&state, rule, &self.text, &posted).await {
+                match read_after(&state, rule, &self.text, &posted, &seat).await {
                     Ok(true) => {}
                     Ok(false) => return,
                     Err(error) => {
@@ -329,8 +334,9 @@ async fn read_after(
     rule: AutomodRule,
     text: &GuildText,
     posted: &Posted,
+    seat: &Seat,
 ) -> AppResult<bool> {
-    let (settings, _) = opened(state).await?;
+    let (settings, _) = opened(state, Look::PAGE).await?;
     let Some(rule) = still_wanted(state, &settings, rule).await? else {
         return Ok(true);
     };
@@ -347,7 +353,11 @@ async fn read_after(
             &settings,
             &rule,
             text,
-            (Use::Review, Instant::now()),
+            Asked {
+                purpose: Use::Review(seat),
+                person: posted.author,
+                since: Instant::now(),
+            },
         )
         .await;
     let Ok(verdict) = verdict else {
@@ -428,12 +438,15 @@ async fn act(
 }
 
 async fn close_post(state: &AppState, thread_id: ThreadId) -> AppResult<()> {
+    let answered = threads::get(&state.db.pool, thread_id)
+        .await?
+        .is_some_and(|thread| thread.message_count > 0);
     let changes = PostChanges {
         name: Some(REMOVED_TITLE),
         tag_ids: None,
-        pinned: Some(false),
-        locked: Some(true),
-        archived: Some(true),
+        pinned: (!answered).then_some(false),
+        locked: (!answered).then_some(true),
+        archived: (!answered).then_some(true),
     };
     let now = i64::try_from(AppState::now_secs()).unwrap_or(i64::MAX);
     if forums::update_post(&state.db.pool, thread_id, &changes, now).await? {
@@ -450,7 +463,7 @@ pub async fn team_view(
     let guild_id = GuildId::from_u64(guild_id);
     require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
     state.throttle(&format!("automod-ai:{}", user.id), READ_LIMIT, MINUTE)?;
-    let (_, opened) = opened(&state).await?;
+    let (_, opened) = opened(&state, Look::PAGE).await?;
     let mut asking = rules::list(&state.db.pool, guild_id).await?;
     asking.retain(|rule| rule.trigger_type.asks_an_ai());
     let ids: Vec<AutomodRuleId> = asking.iter().map(|rule| rule.id).collect();
@@ -483,14 +496,12 @@ pub async fn notice(
     asking.retain(|rule| rule.trigger_type.asks_an_ai());
     let summarized = summaries::guild_enabled(pool, guild_id).await?;
     if asking.is_empty() && !summarized {
-        return Ok(Json(GuildAiNotice {
-            place: None,
-            automod_channel_ids: Vec::new(),
-            summaries: false,
-        }));
+        return Ok(Json(GuildAiNotice::default()));
     }
-    let (settings, opened) = opened(&state).await?;
-    asking.retain(|rule| opened.applies(rule));
+    let (settings, opened) = opened(&state, Look::PAGE).await?;
+    let ai = AiStanding::of(&settings, opened.engine);
+    let waits = ai.pause() == Some(AiPause::AwaitingAdmin);
+    asking.retain(|rule| opened.applies(rule) || (waits && settings.automod));
     let mut visible = Vec::new();
     for channel in channels::list_guild(pool, guild_id).await? {
         let granted = roles::channel_permissions(pool, guild_id, channel.id, user.id).await?;
@@ -505,12 +516,17 @@ pub async fn notice(
         .collect();
     let summaries = visible
         .iter()
-        .any(|channel| state_of(&settings, summarized, channel) == SummaryState::Active);
-    let active = summaries || !automod_channel_ids.is_empty();
+        .any(|channel| state_of(ai, summarized, channel) == SummaryState::Active);
+    let concerned = summaries || !automod_channel_ids.is_empty();
     Ok(Json(GuildAiNotice {
-        place: opened.place().filter(|_| active),
-        automod_channel_ids,
-        summaries,
+        place: opened.place().filter(|_| concerned),
+        ai_pause: ai.pause().filter(|_| concerned),
+        automod_channel_ids: if waits {
+            Vec::new()
+        } else {
+            automod_channel_ids
+        },
+        summaries: summaries && !waits,
     }))
 }
 
@@ -534,7 +550,7 @@ pub async fn test(
     let text = GuildText::typed_by_the_team(&body.content)
         .ok_or_else(|| AppError::BadRequest("content: a text to test is required".into()))?;
     state.throttle(&format!("automod-test:{}", user.id), TEST_LIMIT, MINUTE)?;
-    let (settings, opened) = opened(&state).await?;
+    let (settings, opened) = opened(&state, Look::PAGE).await?;
     if opened.gate != AiGate::Open {
         return Err(off());
     }
@@ -546,7 +562,11 @@ pub async fn test(
             &settings,
             &rule,
             &text,
-            (Use::Trial, started),
+            Asked {
+                purpose: Use::Trial,
+                person: user.id,
+                since: started,
+            },
         )
         .await;
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);

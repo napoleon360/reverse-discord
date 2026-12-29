@@ -14,7 +14,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use rcord_db::repos::automod::{self as rules, InsertOutcome};
 use rcord_db::repos::messages::NewMessage;
-use rcord_db::repos::{channels, guilds, invites, messages, roles};
+use rcord_db::repos::{channels, guilds, invites, messages, moderation, roles};
 use rcord_proto::automod::{
     alert_excerpt, blocked_message, invite_links, keyword_hit, link_hit, mention_spam, rule_name,
     similarity_percent, spam_burst, spam_print, validated_actions, validated_metadata,
@@ -700,6 +700,14 @@ pub(super) async fn sanction(state: &AppState, screening: &Screening<'_>, rule: 
         match timeout_authorized(state, guild_id, rule.creator_id, screening.author).await {
             Ok(true) => {
                 let until = now().saturating_add(i64::from(secs));
+                match moderation::timeout_of(&state.db.pool, guild_id, screening.author).await {
+                    Ok(Some(Some(standing))) if standing >= until => return,
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, rule = %rule.id, "automod timeout skipped: the standing one is unknown");
+                        return;
+                    }
+                }
                 let reason = Some(format!("AutoMod: {}", rule.name));
                 if let Err(error) =
                     apply_timeout(state, guild_id, None, screening.author, Some(until), reason)

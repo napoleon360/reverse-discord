@@ -432,7 +432,10 @@
           <input type="checkbox" bind:checked={draft.holdWithoutAnswer} data-testid="automod-ai-fallback" />
           <span>
             <span class="label">Bloquer aussi quand l'IA ne répond pas</span>
-            <span class="ui-hint">Décoché, le message est publié sans avoir été lu. Coché, plus personne n'écrit dans ces salons pendant une panne de l'IA.</span>
+            <span class="ui-hint">
+              Décoché, le message est publié sans avoir été lu : une personne peut y arriver exprès, avec un très long texte ou beaucoup de
+              messages à la suite. Coché, ces messages sont refusés, et plus personne n'écrit dans ces salons pendant une panne de l'IA.
+            </span>
           </span>
         </label>
       {/if}

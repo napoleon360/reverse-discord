@@ -15,6 +15,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use futures_util::{stream, StreamExt};
 use rcord_db::repos::scheduled::{
     self, CancelOutcome, Changes, CreateOutcome, Failed, NewScheduled, StoredScheduled,
     UpdateOutcome,
@@ -45,6 +46,7 @@ pub const MAX_VAR: &str = "RCORD_SCHEDULED_MESSAGES_MAX";
 const CHANGE_LIMIT: u32 = 30;
 const CHANGE_WINDOW: Duration = Duration::from_secs(60);
 const BATCH: i64 = 100;
+const AUTHORS_AT_ONCE: usize = 8;
 const STALE_SENDING_SECS: i64 = 120;
 const FAILED_KEEP_SECS: i64 = 30 * 86_400;
 const NO_TEXT_CHANNEL: &str = "this channel does not take messages";
@@ -633,6 +635,21 @@ async fn announce_failures(state: &AppState, failed: Vec<Failed>) -> usize {
     count
 }
 
+fn by_author(claimed: Vec<StoredScheduled>) -> Vec<Vec<StoredScheduled>> {
+    let mut queues: Vec<Vec<StoredScheduled>> = Vec::new();
+    for row in claimed {
+        match queues.iter_mut().find(|queue| {
+            queue
+                .first()
+                .is_some_and(|first| first.author_id == row.author_id)
+        }) {
+            Some(queue) => queue.push(row),
+            None => queues.push(vec![row]),
+        }
+    }
+    queues
+}
+
 pub async fn fire_due(state: &AppState, at: i64) -> anyhow::Result<usize> {
     let pool = &state.db.pool;
     let mut handled = 0;
@@ -649,13 +666,17 @@ pub async fn fire_due(state: &AppState, at: i64) -> anyhow::Result<usize> {
     loop {
         let claimed = scheduled::claim_due(pool, at, BATCH).await?;
         let batch = claimed.len();
-        for row in claimed {
-            let id = row.id;
-            if let Err(error) = dispatch(state, row, at, true).await {
-                warn!(%error, scheduled = %id, "a scheduled message could not be settled");
-            }
-            handled += 1;
-        }
+        stream::iter(by_author(claimed))
+            .for_each_concurrent(AUTHORS_AT_ONCE, |rows| async move {
+                for row in rows {
+                    let id = row.id;
+                    if let Err(error) = dispatch(state, row, at, true).await {
+                        warn!(%error, scheduled = %id, "a scheduled message could not be settled");
+                    }
+                }
+            })
+            .await;
+        handled += batch;
         if (batch as i64) < BATCH {
             break;
         }

@@ -163,6 +163,27 @@ test("any member reads which rooms an AI reads, where it is, and a failure is ne
   assert.match(source("components/guild/AiNotice.svelte"), /known\.notice === null\}\s*<p[^>]*>\{NOTICE_UNKNOWN\}/);
 });
 
+test("a pause is told the same way to the administrator, the team and the members", () => {
+  const waiting = lib.noticeText({ place: "external", ai_pause: "awaiting_admin", automod_channel_ids: [], summaries: false }, () => null).join(" ");
+  assert.match(waiting, /tout est en pause/);
+  assert.match(waiting, /l'administrateur de l'instance ne l'a pas encore accepté/);
+  assert.match(waiting, /Rien ne lui est envoyé/);
+  const silent = lib.noticeText({ place: "unverified", ai_pause: "unverified", automod_channel_ids: ["20"], summaries: false }, () => "# général").join(" ");
+  assert.match(silent, /le moteur d'IA ne répond pas/i);
+  assert.match(silent, /rien ne lui est envoyé\./);
+  const screen = source("components/admin/InstanceAiSettings.svelte");
+  assert.match(screen, /data-testid="instance-ai-pause"/);
+  assert.match(screen, /Les réponses de \/ask, les résumés par l'IA \(\/recap et sujets des salons\) et l'AutoMod par l'IA attendent votre accord/);
+  assert.doesNotMatch(screen, /continuent|échouent/);
+  const team = source("components/GuildSummaries.svelte");
+  assert.match(team, /\{#if pause !== null\}/);
+  assert.match(team, /PAUSE_NOTES\[pause\]/);
+  const topics = source("components/TopicsPanel.svelte");
+  assert.match(topics, /PAUSE_NOTES\[loaded\.ai_pause\]/);
+  assert.match(topics, /Les sujets déjà écrits restent lisibles/);
+  assert.match(source("components/guild/AutoModAi.svelte"), /une personne peut y arriver exprès/);
+});
+
 test("an alert keeps its card when it arrives live, and when it is reviewed", () => {
   const store = source("lib/store.ts");
   const live = store.slice(store.indexOf("function readMessage("), store.indexOf("function chatExtras("));

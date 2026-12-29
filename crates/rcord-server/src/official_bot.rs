@@ -1,3 +1,4 @@
+use crate::ai_place::{Look, Standing};
 use crate::api::applications::seat_official;
 use crate::auth::{generate_token, AuthUser, Caller};
 use crate::error::{AppError, AppResult};
@@ -10,7 +11,7 @@ use rcord_db::repos::official_bot::{self as repo, OfficialBot};
 use rcord_db::repos::{instance, sessions, users};
 use rcord_proto::application::{bot_username, Intents, OfficialBotStatus};
 use rcord_proto::ids::{ApplicationId, GuildId, UserId};
-use rcord_proto::instance_ai::InstanceAiSettings;
+use rcord_proto::instance_ai::OfficialAi;
 use rcord_proto::Permissions;
 use sqlx::SqlitePool;
 use std::io::Write;
@@ -250,14 +251,26 @@ async fn status(
     Ok(Json(OfficialBotStatus { user, online }))
 }
 
-async fn ai_settings(
-    State(state): State<AppState>,
-    caller: Caller,
-) -> AppResult<Json<InstanceAiSettings>> {
+async fn ai_settings(State(state): State<AppState>, caller: Caller) -> AppResult<Json<OfficialAi>> {
     if !caller.is_bot() || !repo::is_official(&state.db.pool, caller.id).await? {
         return Err(AppError::Forbidden);
     }
-    Ok(Json(instance::ai_settings(&state.db.pool).await?))
+    let settings = instance::ai_settings(&state.db.pool).await?;
+    let engine = state.engine_watch.look(&settings, Look::WORK).await;
+    let ai = Standing::of(&settings, engine);
+    if ai != Standing::Ready {
+        return Ok(Json(OfficialAi {
+            ai_pause: ai.pause(),
+            ..OfficialAi::default()
+        }));
+    }
+    Ok(Json(OfficialAi {
+        enabled: true,
+        endpoint: settings.endpoint,
+        model: settings.model,
+        place: engine.map(|engine| engine.place),
+        ai_pause: None,
+    }))
 }
 
 #[cfg(test)]

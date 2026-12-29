@@ -289,7 +289,7 @@ export const ERROR_EXPLANATIONS: Readonly<Record<number, string>> = {
   40140: "the hourly super reaction limit is reached: wait before the next one",
   40141: "super reactions are not available here, and bots cannot send them",
   40142: "secret conversations are never summarized",
-  40143: "the instance AI is not configured, so conversation summaries are unavailable",
+  40143: "the instance AI is not available, so conversation summaries cannot be turned on",
   40144: "this game cannot be reviewed: it is not a chess game or its moves were not kept",
   40145: "too many chess reviews are waiting on this instance: retry in a few minutes",
   40146: "you already have 4 chess reviews waiting or running: wait until one of them is done",

@@ -1,6 +1,6 @@
 import { idSegment, request } from "./api";
 import type { Guild, Id, User } from "./api";
-import type { LeaveFailureReason, SummaryState } from "./socialText";
+import type { AiPause, LeaveFailureReason, SummaryState } from "./socialText";
 
 export type ChannelSummary = {
   id: Id;
@@ -22,6 +22,7 @@ export type ChannelSummary = {
 
 export type ChannelSummaries = {
   state: SummaryState;
+  ai_pause?: AiPause;
   topics: ChannelSummary[];
   has_more: boolean;
   moderator: boolean;

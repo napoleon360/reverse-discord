@@ -1,7 +1,7 @@
 use super::audit::Audit;
 use super::guilds::{announce_update, require_permission};
-use super::instance_ai::ask_ready;
 use super::roles::channel_access;
+use crate::ai_place::{Look, Standing};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -12,7 +12,7 @@ use rcord_common::time::unix_now_secs;
 use rcord_db::repos::summaries::{self, ReportOutcome};
 use rcord_db::repos::{channels, dms, guilds, instance};
 use rcord_proto::ids::{ChannelId, GuildId, Snowflake, UserId};
-use rcord_proto::instance_ai::InstanceAiSettings;
+use rcord_proto::instance_ai::{AiPause, InstanceAiSettings};
 use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{Channel, ChannelType, Guild};
 use rcord_proto::summaries::{
@@ -55,14 +55,10 @@ pub fn summarizable_kind(channel: &Channel) -> bool {
     channel.kind == ChannelType::Text
 }
 
-pub fn state_of(
-    settings: &InstanceAiSettings,
-    guild_enabled: bool,
-    channel: &Channel,
-) -> SummaryState {
+pub fn state_of(ai: Standing, guild_enabled: bool, channel: &Channel) -> SummaryState {
     if !summarizable_kind(channel) {
         SummaryState::Unsupported
-    } else if !ask_ready(settings) {
+    } else if ai == Standing::Off {
         SummaryState::Unavailable
     } else if !guild_enabled {
         SummaryState::GuildOff
@@ -75,9 +71,14 @@ pub fn state_of(
     }
 }
 
-fn empty(state: SummaryState, settings: &InstanceAiSettings) -> ChannelSummaries {
+fn empty(
+    state: SummaryState,
+    ai_pause: Option<AiPause>,
+    settings: &InstanceAiSettings,
+) -> ChannelSummaries {
     ChannelSummaries {
         state,
+        ai_pause,
         topics: Vec::new(),
         has_more: false,
         moderator: false,
@@ -105,7 +106,7 @@ async fn refuse_direct(
         )));
     }
     let settings = instance::ai_settings(pool).await?;
-    Ok(empty(SummaryState::Unsupported, &settings))
+    Ok(empty(SummaryState::Unsupported, None, &settings))
 }
 
 pub async fn list(
@@ -127,9 +128,11 @@ pub async fn list(
     let access = channel_access(&state, channel_id, user.id).await?;
     let settings = instance::ai_settings(pool).await?;
     let guild_enabled = summaries::guild_enabled(pool, access.channel.guild_id).await?;
-    let shown = state_of(&settings, guild_enabled, &access.channel);
+    let ai = state.engine_watch.standing(&settings, Look::PAGE).await;
+    let shown = state_of(ai, guild_enabled, &access.channel);
     if shown != SummaryState::Active {
-        return Ok(Json(empty(shown, &settings)));
+        let ai_pause = ai.pause().filter(|_| shown == SummaryState::GuildOff);
+        return Ok(Json(empty(shown, ai_pause, &settings)));
     }
     let moderator = access.granted.contains(Permissions::MANAGE_MESSAGES);
     let (topics, has_more) = summaries::list(
@@ -144,6 +147,7 @@ pub async fn list(
     .await?;
     Ok(Json(ChannelSummaries {
         state: shown,
+        ai_pause: ai.pause(),
         topics,
         has_more,
         moderator,
@@ -240,8 +244,11 @@ pub async fn set_guild(
     let guild_id = GuildId::from_u64(guild_id);
     require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
     let settings = instance::ai_settings(&state.db.pool).await?;
-    if body.enabled && !ask_ready(&settings) {
-        return Err(unavailable());
+    if body.enabled {
+        let ai = state.engine_watch.standing(&settings, Look::PAGE).await;
+        if !ai.offered() {
+            return Err(unavailable());
+        }
     }
     state.throttle(
         &format!("summaries-setting:{}", user.id),
@@ -302,43 +309,59 @@ mod tests {
         )
     }
 
-    fn ready() -> InstanceAiSettings {
-        InstanceAiSettings {
-            enabled: true,
-            endpoint: Some("http://127.0.0.1:11434".into()),
-            model: Some("llama3.2".into()),
-            ..InstanceAiSettings::default()
-        }
-    }
-
     #[test]
     fn a_channel_is_summarized_only_when_every_switch_agrees() {
         let channel = text();
-        assert_eq!(state_of(&ready(), true, &channel), SummaryState::Active);
         assert_eq!(
-            state_of(&InstanceAiSettings::default(), true, &channel),
+            state_of(Standing::Ready, true, &channel),
+            SummaryState::Active
+        );
+        assert_eq!(
+            state_of(Standing::Off, true, &channel),
             SummaryState::Unavailable
         );
-        assert_eq!(state_of(&ready(), false, &channel), SummaryState::GuildOff);
+        for pause in [AiPause::AwaitingAdmin, AiPause::Unverified] {
+            assert_eq!(
+                state_of(Standing::Paused(pause), true, &channel),
+                SummaryState::Active,
+                "what was written stays readable"
+            );
+        }
+        assert_eq!(
+            state_of(Standing::Ready, false, &channel),
+            SummaryState::GuildOff
+        );
         let off = Channel {
             summaries_disabled: true,
             ..text()
         };
-        assert_eq!(state_of(&ready(), true, &off), SummaryState::ChannelOff);
+        assert_eq!(
+            state_of(Standing::Ready, true, &off),
+            SummaryState::ChannelOff
+        );
         let spoiled = Channel {
             default_spoiler: true,
             ..text()
         };
-        assert_eq!(state_of(&ready(), true, &spoiled), SummaryState::Spoiler);
+        assert_eq!(
+            state_of(Standing::Ready, true, &spoiled),
+            SummaryState::Spoiler
+        );
         let voice = Channel {
             kind: ChannelType::Voice,
             ..text()
         };
-        assert_eq!(state_of(&ready(), true, &voice), SummaryState::Unsupported);
+        assert_eq!(
+            state_of(Standing::Ready, true, &voice),
+            SummaryState::Unsupported
+        );
         let forum = Channel {
             kind: ChannelType::Forum,
             ..text()
         };
-        assert_eq!(state_of(&ready(), true, &forum), SummaryState::Unsupported);
+        assert_eq!(
+            state_of(Standing::Ready, true, &forum),
+            SummaryState::Unsupported
+        );
     }
 }

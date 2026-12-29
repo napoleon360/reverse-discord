@@ -37,6 +37,13 @@ pub struct AiEngine {
     pub place_reason: AiPlaceReason,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiPause {
+    AwaitingAdmin,
+    Unverified,
+}
+
 impl AiEngine {
     pub fn is_external(&self) -> bool {
         self.place == AiPlace::External
@@ -48,6 +55,21 @@ pub struct InstanceStatus {
     pub version: String,
     pub uptime_secs: u64,
     pub ask_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_pause: Option<AiPause>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfficialAi {
+    pub enabled: bool,
+    #[serde(default)]
+    pub endpoint: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<AiPlace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_pause: Option<AiPause>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,6 +118,8 @@ pub struct InstanceAiView {
     pub settings: InstanceAiSettings,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<AiEngine>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_pause: Option<AiPause>,
 }
 
 impl Default for InstanceAiSettings {
@@ -298,8 +322,10 @@ mod tests {
                 place: AiPlace::External,
                 place_reason: AiPlaceReason::Declared,
             }),
+            ai_pause: Some(AiPause::AwaitingAdmin),
         })
         .expect("view");
+        assert_eq!(view["ai_pause"], "awaiting_admin");
         assert_eq!(view["automod"], true);
         assert_eq!(view["engine"]["place"], "external");
     }

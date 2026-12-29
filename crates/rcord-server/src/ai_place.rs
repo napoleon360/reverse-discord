@@ -1,14 +1,19 @@
 use crate::ai::{guarded_client, read_capped, resolved, AiError, Target};
-use crate::api::instance_ai::validated_endpoint;
-use rcord_proto::instance_ai::{cloud_model, AiEngine, AiPlace, AiPlaceReason, InstanceAiSettings};
+use crate::api::instance_ai::{ask_ready, validated_endpoint};
+use rcord_proto::instance_ai::{
+    cloud_model, AiEngine, AiPause, AiPlace, AiPlaceReason, InstanceAiSettings,
+};
 use reqwest::Url;
 use serde_json::{json, Value};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
-use tokio::sync::Mutex;
 
-pub const PLACE_MAX_AGE: Duration = Duration::from_secs(600);
-const SILENCE_MAX_AGE: Duration = Duration::from_secs(15);
-const PROBE_TIMEOUT: Duration = Duration::from_millis(1_500);
+const FRESH: Duration = Duration::from_secs(60);
+const KEPT: Duration = Duration::from_secs(600);
+const SILENCE: Duration = Duration::from_secs(15);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+const GLANCE: Duration = Duration::from_millis(1_500);
+const SAVING: Duration = Duration::from_secs(5);
 const KNOWN_PATHS: [&str; 5] = [
     "/v1/chat/completions",
     "/api/chat",
@@ -16,6 +21,101 @@ const KNOWN_PATHS: [&str; 5] = [
     "/v1",
     "/",
 ];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Look {
+    fresh: Duration,
+    patience: Duration,
+    kept: Duration,
+}
+
+impl Look {
+    pub const PAGE: Self = Self {
+        fresh: FRESH,
+        patience: GLANCE,
+        kept: KEPT,
+    };
+    pub const POSTING: Self = Self {
+        fresh: FRESH,
+        patience: GLANCE,
+        kept: Duration::ZERO,
+    };
+    pub const WORK: Self = Self {
+        fresh: FRESH,
+        patience: PROBE_TIMEOUT,
+        kept: KEPT,
+    };
+    pub const AGAIN: Self = Self {
+        fresh: Duration::from_secs(120),
+        patience: GLANCE,
+        kept: KEPT,
+    };
+    pub const ADMIN: Self = Self {
+        fresh: Duration::ZERO,
+        patience: GLANCE,
+        kept: KEPT,
+    };
+    pub const SAVING: Self = Self {
+        fresh: Duration::ZERO,
+        patience: SAVING,
+        kept: Duration::ZERO,
+    };
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Off,
+    Paused(AiPause),
+    Ready,
+}
+
+impl Standing {
+    pub fn of(settings: &InstanceAiSettings, engine: Option<AiEngine>) -> Self {
+        if !ask_ready(settings) {
+            return Self::Off;
+        }
+        match engine.map(|engine| engine.place) {
+            Some(AiPlace::Machine | AiPlace::Network) => Self::Ready,
+            Some(AiPlace::External) if settings.external_confirmed => Self::Ready,
+            Some(AiPlace::External) => Self::Paused(AiPause::AwaitingAdmin),
+            Some(AiPlace::Unverified) | None => Self::Paused(AiPause::Unverified),
+        }
+    }
+
+    pub const fn pause(self) -> Option<AiPause> {
+        match self {
+            Self::Paused(pause) => Some(pause),
+            Self::Off | Self::Ready => None,
+        }
+    }
+
+    pub const fn offered(self) -> bool {
+        matches!(self, Self::Ready | Self::Paused(AiPause::Unverified))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cleared(InstanceAiSettings);
+
+impl Cleared {
+    pub fn of(settings: &InstanceAiSettings, engine: Option<AiEngine>) -> Result<Self, AiError> {
+        match Standing::of(settings, engine) {
+            Standing::Ready => Ok(Self(settings.clone())),
+            Standing::Off => Err(AiError::Disabled),
+            Standing::Paused(AiPause::AwaitingAdmin) => Err(AiError::Unconfirmed),
+            Standing::Paused(AiPause::Unverified) => Err(AiError::Unverified),
+        }
+    }
+
+    pub fn settings(&self) -> &InstanceAiSettings {
+        &self.0
+    }
+
+    #[cfg(test)]
+    pub(crate) fn unchecked(settings: InstanceAiSettings) -> Self {
+        Self(settings)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Found {
@@ -37,30 +137,97 @@ impl Found {
             place_reason,
         }
     }
-
-    fn stays_for(self, max_age: Duration) -> Duration {
-        match self {
-            Self::Silent => max_age.min(SILENCE_MAX_AGE),
-            Self::Remote | Self::Direct { .. } => max_age,
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
 struct Seen {
     endpoint: String,
     model: String,
-    found: Found,
-    at: Instant,
+    said: Option<(Found, Instant)>,
+    silent: Option<(Instant, Duration)>,
+}
+
+impl Seen {
+    fn is_of(&self, endpoint: &str, model: &str) -> bool {
+        self.endpoint == endpoint && self.model == model
+    }
+
+    fn fresh(&self, look: Look) -> Option<Found> {
+        self.said
+            .filter(|(_, at)| at.elapsed() < look.fresh)
+            .map(|(found, _)| found)
+    }
+
+    fn without_answer(&self, look: Look) -> Found {
+        match self.said {
+            Some((Found::Remote, _)) => Found::Remote,
+            Some((found, at)) if at.elapsed() < look.kept => found,
+            _ => Found::Silent,
+        }
+    }
+
+    fn just_silent(&self, look: Look) -> bool {
+        self.silent.is_some_and(|(at, patience)| {
+            at.elapsed() < SILENCE.min(look.fresh) && patience >= look.patience
+        })
+    }
 }
 
 #[derive(Default)]
 pub struct EngineWatch {
     seen: Mutex<Option<Seen>>,
+    asking: tokio::sync::Mutex<()>,
 }
 
 impl EngineWatch {
-    pub async fn look(&self, settings: &InstanceAiSettings, max_age: Duration) -> Option<AiEngine> {
+    fn seen(&self) -> MutexGuard<'_, Option<Seen>> {
+        self.seen.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn known(&self, endpoint: &str, model: &str, look: Look) -> Option<Found> {
+        let seen = self.seen();
+        let seen = seen.as_ref().filter(|seen| seen.is_of(endpoint, model))?;
+        seen.fresh(look)
+            .or_else(|| seen.just_silent(look).then(|| seen.without_answer(look)))
+    }
+
+    fn note(&self, endpoint: &str, model: &str, answer: Found, look: Look) -> Found {
+        let mut held = self.seen();
+        let now = Instant::now();
+        let before = held.take().filter(|seen| seen.is_of(endpoint, model));
+        let mut next = before.unwrap_or_else(|| Seen {
+            endpoint: endpoint.to_string(),
+            model: model.to_string(),
+            said: None,
+            silent: None,
+        });
+        if answer == Found::Silent {
+            next.silent = Some((now, look.patience));
+        } else {
+            next.said = Some((answer, now));
+            next.silent = None;
+        }
+        let told = if answer == Found::Silent {
+            next.without_answer(look)
+        } else {
+            answer
+        };
+        *held = Some(next);
+        told
+    }
+
+    async fn asked(&self, endpoint: &str, model: &str, look: Look) -> Found {
+        let _asking = self.asking.lock().await;
+        if let Some(found) = self.known(endpoint, model, look) {
+            return found;
+        }
+        let answer = tokio::time::timeout(look.patience, ask(endpoint, model))
+            .await
+            .unwrap_or(Found::Silent);
+        self.note(endpoint, model, answer, look)
+    }
+
+    pub async fn look(&self, settings: &InstanceAiSettings, look: Look) -> Option<AiEngine> {
         let (endpoint, model) = settings.endpoint.as_ref().zip(settings.model.as_ref())?;
         let known = |place_reason| {
             Some(AiEngine {
@@ -74,30 +241,39 @@ impl EngineWatch {
         if cloud_model(model) {
             return known(AiPlaceReason::ModelName);
         }
-        let mut seen = self.seen.lock().await;
-        let before = seen
-            .as_ref()
-            .filter(|seen| seen.endpoint == *endpoint && seen.model == *model)
-            .cloned();
-        if let Some(before) = &before {
-            if before.at.elapsed() < before.found.stays_for(max_age) {
-                return Some(before.found.engine());
-            }
+        if let Some(found) = self.known(endpoint, model, look) {
+            return Some(found.engine());
         }
-        let asked = tokio::time::timeout(PROBE_TIMEOUT, ask(endpoint, model))
-            .await
-            .unwrap_or(Found::Silent);
-        let found = match (before.map(|before| before.found), asked) {
-            (Some(Found::Remote), Found::Silent) => Found::Remote,
-            _ => asked,
-        };
-        *seen = Some(Seen {
-            endpoint: endpoint.clone(),
-            model: model.clone(),
-            found,
-            at: Instant::now(),
+        let found = tokio::time::timeout(
+            look.patience + Duration::from_millis(100),
+            self.asked(endpoint, model, look),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            self.seen()
+                .as_ref()
+                .filter(|seen| seen.is_of(endpoint, model))
+                .map_or(Found::Silent, |seen| seen.without_answer(look))
         });
         Some(found.engine())
+    }
+
+    pub async fn standing(&self, settings: &InstanceAiSettings, look: Look) -> Standing {
+        if !ask_ready(settings) {
+            return Standing::Off;
+        }
+        Standing::of(settings, self.look(settings, look).await)
+    }
+
+    pub async fn clear(
+        &self,
+        settings: &InstanceAiSettings,
+        look: Look,
+    ) -> Result<Cleared, AiError> {
+        if !ask_ready(settings) {
+            return Err(AiError::Disabled);
+        }
+        Cleared::of(settings, self.look(settings, look).await)
     }
 }
 
@@ -231,7 +407,7 @@ mod tests {
         let watch = EngineWatch::default();
         let look = |settings: InstanceAiSettings| {
             let watch = &watch;
-            async move { watch.look(&settings, PLACE_MAX_AGE).await }
+            async move { watch.look(&settings, Look::PAGE).await }
         };
         assert_eq!(look(InstanceAiSettings::default()).await, None);
         let named = look(engine("http://127.0.0.1:9", "gpt-oss:120b-cloud"))
@@ -256,5 +432,100 @@ mod tests {
             .await
             .expect("public");
         assert_eq!(public.place, AiPlace::Unverified);
+    }
+
+    #[test]
+    fn only_a_checked_and_accepted_engine_is_cleared() {
+        let at = |place| {
+            Some(AiEngine {
+                place,
+                place_reason: AiPlaceReason::Address,
+            })
+        };
+        let mut settings = engine("http://127.0.0.1:9", "llama3.2");
+        for place in [AiPlace::Machine, AiPlace::Network] {
+            assert_eq!(Standing::of(&settings, at(place)), Standing::Ready);
+            assert!(Cleared::of(&settings, at(place)).is_ok());
+        }
+        assert_eq!(
+            Cleared::of(&settings, at(AiPlace::External)),
+            Err(AiError::Unconfirmed)
+        );
+        for unknown in [None, at(AiPlace::Unverified)] {
+            assert_eq!(
+                Cleared::of(&settings, unknown),
+                Err(AiError::Unverified),
+                "an unknown engine is never taken for a local one"
+            );
+        }
+        settings.external_confirmed = true;
+        assert!(Cleared::of(&settings, at(AiPlace::External)).is_ok());
+        assert_eq!(
+            Cleared::of(&settings, at(AiPlace::Unverified)),
+            Err(AiError::Unverified)
+        );
+        settings.enabled = false;
+        assert_eq!(Standing::of(&settings, at(AiPlace::Machine)), Standing::Off);
+        assert_eq!(
+            Cleared::of(&settings, at(AiPlace::Machine)),
+            Err(AiError::Disabled)
+        );
+    }
+
+    #[test]
+    fn a_silent_engine_keeps_its_last_checked_place_for_a_while_and_only_its_own() {
+        let watch = EngineWatch::default();
+        let (endpoint, model) = ("http://127.0.0.1:9", "llama3.2");
+        let direct = Found::Direct { loopback: true };
+        assert_eq!(
+            watch.note(endpoint, model, Found::Silent, Look::WORK),
+            Found::Silent
+        );
+        assert_eq!(
+            watch.known(endpoint, model, Look::POSTING),
+            Some(Found::Silent)
+        );
+        watch.note(endpoint, model, direct, Look::PAGE);
+        assert_eq!(watch.known(endpoint, model, Look::POSTING), Some(direct));
+        assert_eq!(watch.known(endpoint, model, Look::SAVING), None);
+        assert_eq!(watch.known(endpoint, "autre", Look::PAGE), None);
+        assert_eq!(
+            watch.note(endpoint, model, Found::Silent, Look::WORK),
+            direct,
+            "a busy engine keeps its place"
+        );
+        let aged = |by: Duration| {
+            let mut seen = watch.seen();
+            let seen = seen.as_mut().expect("seen");
+            let at = Instant::now().checked_sub(by).expect("a past moment");
+            seen.said = seen.said.map(|(found, _)| (found, at));
+        };
+        aged(FRESH);
+        assert_eq!(watch.known(endpoint, model, Look::WORK), Some(direct));
+        assert_eq!(
+            watch.known(endpoint, model, Look::POSTING),
+            Some(Found::Silent),
+            "a message never waits for an engine that does not answer"
+        );
+        aged(KEPT);
+        assert_eq!(
+            watch.known(endpoint, model, Look::WORK),
+            Some(Found::Silent)
+        );
+        watch.note(endpoint, model, Found::Remote, Look::PAGE);
+        assert_eq!(
+            watch.note(endpoint, model, Found::Silent, Look::PAGE),
+            Found::Remote
+        );
+        aged(KEPT);
+        assert_eq!(
+            watch.known(endpoint, model, Look::POSTING),
+            Some(Found::Remote),
+            "an external engine never becomes unknown"
+        );
+        assert_eq!(
+            watch.note(endpoint, "autre", Found::Silent, Look::WORK),
+            Found::Silent
+        );
     }
 }

@@ -31,6 +31,14 @@ export const STATE_NOTES: Readonly<Record<Exclude<SummaryState, "active">, strin
   unsupported: "Ce type de conversation n'est pas résumé.",
 };
 
+export type AiPause = "awaiting_admin" | "unverified";
+
+export const PAUSE_NOTES: Readonly<Record<AiPause, string>> = {
+  awaiting_admin:
+    "En pause : l'IA de l'instance transmettrait à un service extérieur, et l'administrateur de l'instance ne l'a pas encore accepté. Aucune conversation ne lui est envoyée en attendant.",
+  unverified: "En pause : le moteur d'IA ne répond pas. Aucune conversation ne lui est envoyée en attendant.",
+};
+
 export const LEAVE_REASONS: Readonly<Record<LeaveFailureReason, string>> = {
   not_found: "groupe introuvable ou déjà quitté",
   not_group: "ce n'est pas un groupe",

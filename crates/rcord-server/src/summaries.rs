@@ -1,12 +1,12 @@
 use crate::ai::{AiError, AiPrompt, Field, FieldRule, Schema};
-use crate::api::instance_ai::ask_ready;
+use crate::ai_place::{Cleared, Look, Standing};
 use crate::gateway::dispatcher::GatewayEvent;
 use crate::state::AppState;
 use rand::RngCore;
 use rcord_db::repos::instance;
 use rcord_db::repos::summaries::{self, Candidate, Generated, SourceMessage, StoreOutcome};
 use rcord_proto::ids::{ChannelId, GuildId, MessageId, Snowflake};
-use rcord_proto::instance_ai::InstanceAiSettings;
+use rcord_proto::instance_ai::{AiPause, InstanceAiSettings};
 use rcord_proto::summaries::{
     snowflake_ms, ChannelSummariesUpdateEvent, ChannelSummary, CHANNEL_SUMMARIES_UPDATE,
     SUMMARY_TEXT_MAX_CHARS, SUMMARY_TOPIC_MAX_CHARS,
@@ -103,7 +103,11 @@ impl Strikes {
 }
 
 fn counts_as_failure(error: AiError) -> bool {
-    error.is_transient() && error != AiError::Busy
+    error.is_transient()
+        && !matches!(
+            error,
+            AiError::Busy | AiError::Unconfirmed | AiError::Unverified
+        )
 }
 
 pub fn now_ms() -> i64 {
@@ -334,7 +338,20 @@ pub fn plan(
 
 async fn generate(
     state: &AppState,
-    settings: &InstanceAiSettings,
+    messages: &[SourceMessage],
+) -> sqlx::Result<Result<(String, String, String), AiError>> {
+    let settings = instance::ai_settings(&state.db.pool).await?;
+    let cleared = match state.engine_watch.clear(&settings, Look::WORK).await {
+        Ok(cleared) => cleared,
+        Err(AiError::Disabled) => return Ok(Err(AiError::Unverified)),
+        Err(closed) => return Ok(Err(closed)),
+    };
+    Ok(written(state, &cleared, messages).await)
+}
+
+async fn written(
+    state: &AppState,
+    cleared: &Cleared,
     messages: &[SourceMessage],
 ) -> Result<(String, String, String), AiError> {
     let nonce = fresh_nonce();
@@ -343,7 +360,7 @@ async fn generate(
     let answer = state
         .ai
         .complete(
-            settings,
+            cleared,
             &AiPrompt {
                 purpose: "channel_summary",
                 system: &system,
@@ -392,7 +409,7 @@ async fn summarize_candidate(
                 first: covered[0].id,
             };
             let sent = summaries::fingerprint(covered);
-            let outcome = generate(state, settings, covered).await;
+            let outcome = generate(state, covered).await?;
             let gave_up = state
                 .summary_strikes
                 .settle(attempt, outcome.as_ref().err());
@@ -475,7 +492,7 @@ async fn refresh(
     }
     let sent = summaries::fingerprint(&covered);
     let attempt = Attempt::Stale(stale.id);
-    let generated = generate(state, settings, &covered).await;
+    let generated = generate(state, &covered).await?;
     let gave_up = state
         .summary_strikes
         .settle(attempt, generated.as_ref().err());
@@ -552,7 +569,11 @@ pub async fn tick(state: &AppState, now_ms: i64) -> TickReport {
 async fn pass(state: &AppState, now_ms: i64, report: &mut TickReport) -> sqlx::Result<()> {
     let settings = instance::ai_settings(&state.db.pool).await?;
     sweep(state, &settings, now_ms, report).await?;
-    if !ask_ready(&settings) {
+    let standing = state.engine_watch.standing(&settings, Look::WORK).await;
+    if matches!(
+        standing,
+        Standing::Off | Standing::Paused(AiPause::AwaitingAdmin)
+    ) {
         return Ok(());
     }
     for stale in summaries::stale(&state.db.pool, STALE_PER_TICK).await? {
@@ -615,8 +636,10 @@ mod tests {
         assert!(!strikes.settle(burst, Some(&AiError::Status)));
         assert!(!strikes.settle(stale, Some(&AiError::Status)));
         assert!(strikes.settle(stale, Some(&AiError::Unreachable)));
-        for busy in 0..10 {
-            assert!(!strikes.settle(stale, Some(&AiError::Busy)), "{busy}");
+        for closed in [AiError::Busy, AiError::Unconfirmed, AiError::Unverified] {
+            for turn in 0..10 {
+                assert!(!strikes.settle(stale, Some(&closed)), "{closed} {turn}");
+            }
         }
     }
 

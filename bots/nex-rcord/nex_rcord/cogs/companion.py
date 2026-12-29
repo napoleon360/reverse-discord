@@ -412,7 +412,7 @@ class CompanionCog:
             await ctx.show(Panel([self.unavailable(ctx.t, error.reason)]), ephemeral=private)
             return
         external = self.host.external_ai
-        source = ctx.t("companion.ask_footer") if external is None else ctx.t("companion.ask_footer_external", host=external.host)
+        source = ctx.t("companion.ask_footer_external", host=external.host) if external is not None else ctx.t("companion.ask_footer_relay" if answer.relayed else "companion.ask_footer")
         footer = f"{ctx.t('companion.ask_truncated')} {source}" if answer.truncated else source
         embed = self.companion_card(f"{ASK_EMOJI} {ctx.t('companion.ask_title')}", answer.text, [Field(ctx.t("companion.field_question"), clip(question, 200))], footer=footer)
         await ctx.answer("", embeds=[embed], ephemeral=private, allowed=AllowedMentions.nobody())
@@ -452,7 +452,9 @@ class CompanionCog:
             names = {entry.user_id: entry.display_name or entry.username for entry in await self.guilds.roster(ctx.guild_id)}
             try:
                 answer = await self.ask_engine(RECAP_PROMPT, transcript(fetched, names))
-                embeds.append(self.companion_card(f"{ASK_EMOJI} {ctx.t('companion.recap_ai_title')}", answer.text, footer=ctx.t("companion.ask_truncated") if answer.truncated else ctx.t("companion.ask_footer")))
+                source = ctx.t("companion.recap_footer_relay" if answer.relayed else "companion.ask_footer")
+                footer = f"{ctx.t('companion.ask_truncated')} {source}" if answer.truncated else source
+                embeds.append(self.companion_card(f"{ASK_EMOJI} {ctx.t('companion.recap_ai_title')}", answer.text, footer=footer))
             except AiUnavailable as error:
                 local_only = self.host.external_ai is not None and error.reason in ("missing", "disabled")
                 embeds.append(self.unavailable(ctx.t, "recap_local" if local_only else error.reason))

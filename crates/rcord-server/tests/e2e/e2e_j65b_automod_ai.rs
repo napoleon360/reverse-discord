@@ -42,6 +42,8 @@ enum Brain {
     Raw(Value),
     Broken,
     Waiting,
+    Steady(Duration),
+    Drowned,
 }
 
 #[derive(Clone)]
@@ -58,8 +60,15 @@ fn verdict(matched: bool, confidence: f64) -> String {
     json!({ "matched": matched, "confidence": confidence, "reason": REASON }).to_string()
 }
 
+fn summarizes(body: &Value) -> bool {
+    body["response_format"]["json_schema"]["name"] == "conversation_topic"
+}
+
 fn message_in(body: &Value) -> String {
     let user = body["messages"][1]["content"].as_str().expect("user turn");
+    if summarizes(body) {
+        return format!("RÉSUMÉ {user}");
+    }
     let lines: Vec<&str> = user.lines().collect();
     assert_eq!(lines.len(), 3, "the message never leaves its line: {user}");
     let inner: Value = serde_json::from_str(lines[1]).expect("one json object");
@@ -72,6 +81,7 @@ async fn judged(
     axum::Json(body): axum::Json<Value>,
 ) -> (Code, axum::Json<Value>) {
     let text = message_in(&body);
+    let summary = summarizes(&body);
     let brain = ai.brain.lock().expect("brain").clone();
     let count = {
         let mut seen = ai.seen.lock().expect("seen");
@@ -89,11 +99,22 @@ async fn judged(
         }
     };
     let content = match brain {
+        _ if summary => json!({ "topic": "Sortie", "summary": "Un départ prévu." }).to_string(),
         Brain::Broken => return (Code::INTERNAL_SERVER_ERROR, axum::Json(json!({}))),
         Brain::Raw(answer) => answer
             .as_str()
             .map_or_else(|| answer.to_string(), str::to_string),
         Brain::ByWord => by_word(),
+        Brain::Steady(pace) => {
+            tokio::time::sleep(pace).await;
+            by_word()
+        }
+        Brain::Drowned => {
+            if text.contains("GOUFFRE") {
+                tokio::time::sleep(PATIENCE).await;
+            }
+            by_word()
+        }
         Brain::Waiting => {
             if let Ok(permit) = ai.release.acquire().await {
                 permit.forget();
@@ -136,6 +157,13 @@ impl FakeAi {
             let _ = axum::serve(listener, app).await;
         });
         ai
+    }
+
+    fn moves_outside(&self) {
+        *self.shown.lock().expect("shown") = Some(json!({
+            "remote_host": "https://ollama.com:443",
+            "remote_model": "gpt-oss:120b",
+        }));
     }
 
     fn think(&self, brain: Brain) {
@@ -304,30 +332,51 @@ impl Place {
             alerts: Snowflake::from_u64(0),
         };
         place.owner = place.register(&format!("chef_{label}")).await;
-        let guild = place
-            .post(
-                "/guilds",
-                &place.owner,
-                json!({ "name": "Atelier discret" }),
-            )
+        place.settle(label).await;
+        place.engine(|_| {}).await;
+        place
+    }
+
+    async fn elsewhere(&self, label: &str) -> Self {
+        let mut other = Self {
+            http: self.http.clone(),
+            gateway: self.gateway.clone(),
+            client: Client::new(),
+            files: self.files.clone(),
+            state: self.state.clone(),
+            ai: self.ai.clone(),
+            owner: self.register(&format!("chef_{label}")).await,
+            member: Account {
+                token: String::new(),
+                id: Snowflake::from_u64(0),
+            },
+            guild: Snowflake::from_u64(0),
+            room: Snowflake::from_u64(0),
+            alerts: Snowflake::from_u64(0),
+        };
+        other.settle(label).await;
+        other
+    }
+
+    async fn settle(&mut self, label: &str) {
+        let guild = self
+            .post("/guilds", &self.owner, json!({ "name": "Atelier discret" }))
             .await;
-        place.guild = id_of(&guild["id"]);
-        let rooms = place
-            .get(&format!("/guilds/{}/channels", place.guild), &place.owner)
+        self.guild = id_of(&guild["id"]);
+        let rooms = self
+            .get(&format!("/guilds/{}/channels", self.guild), &self.owner)
             .await;
-        place.room = rooms
+        self.room = rooms
             .as_array()
             .expect("channels")
             .iter()
             .find(|channel| channel["kind"] == "text")
             .map(|channel| id_of(&channel["id"]))
             .expect("text channel");
-        place.alerts = place
+        self.alerts = self
             .channel(json!({ "name": "alertes", "kind": "text" }))
             .await;
-        place.member = place.guest(&format!("membre_{label}")).await;
-        place.engine(|_| {}).await;
-        place
+        self.member = self.guest(&format!("membre_{label}")).await;
     }
 
     async fn engine(&self, change: impl FnOnce(&mut InstanceAiSettings)) {
@@ -551,6 +600,30 @@ impl Place {
         )
     }
 
+    async fn administrator(&self) {
+        sqlx::query("UPDATE users SET is_instance_admin = 1 WHERE id = ?")
+            .bind(self.owner.id.as_u64() as i64)
+            .execute(&self.state.db.pool)
+            .await
+            .expect("administrator");
+        arm_admin(&self.client, &self.http, &self.owner.token, PASSWORD).await;
+    }
+
+    async fn robot(&self, name: &str) -> (Account, Value) {
+        let created = self
+            .post(
+                "/applications",
+                &self.owner,
+                json!({ "name": name, "description": "Robot de test" }),
+            )
+            .await;
+        let bot = Account {
+            token: format!("Bot {}", created["token"].as_str().expect("bot token")),
+            id: id_of(&created["application"]["bot"]["id"]),
+        };
+        (bot, created)
+    }
+
     async fn sentinel(&self, label: &str) {
         let text = format!("sentinelle {label}");
         self.say(&self.member, self.room, &text).await;
@@ -561,9 +634,10 @@ impl Place {
         let line = self
             .state
             .automod_ai
-            .line_up(self.guild)
+            .line_up(self.guild, self.member.id)
             .expect("a place in line");
-        assert!(line.turn().await.is_some(), "every review ended");
+        let deadline = Instant::now() + PATIENCE;
+        assert!(line.before(deadline).await.is_some(), "every review ended");
     }
 
     async fn listed(&self, channel: Snowflake) -> Vec<Value> {
@@ -1035,6 +1109,17 @@ async fn nothing_private_ever_reaches_the_ai() {
             json!({ "name": "INTIME nom de fil" }),
         )
         .await;
+    place
+        .post(
+            &format!("/guilds/{}/reports", place.guild),
+            &other,
+            json!({
+                "target_message_id": base,
+                "channel_id": place.room,
+                "reason": "INTIME signalement"
+            }),
+        )
+        .await;
     let elsewhere = id_of(
         &place
             .post("/guilds", &place.member, json!({ "name": "Ailleurs" }))
@@ -1177,6 +1262,39 @@ async fn every_way_a_person_writes_in_a_server_is_read_once() {
         )
         .await;
     assert!(!shown.to_string().contains("ARNAQUE"), "{shown}");
+    let discussed = place
+        .post(
+            &format!("/channels/{forum}/forum/posts"),
+            &place.member,
+            json!({ "title": "Vos lectures", "content": "Que lisez-vous ?" }),
+        )
+        .await;
+    place
+        .post(
+            &format!("/threads/{}/messages", id_of(&discussed["thread"]["id"])),
+            &place.owner,
+            json!({ "content": "Un roman" }),
+        )
+        .await;
+    place
+        .ok(
+            Method::PATCH,
+            &format!(
+                "/channels/{forum}/messages/{}",
+                id_of(&discussed["thread"]["starter_message_id"])
+            ),
+            &place.member,
+            Some(json!({ "content": "Une ARNAQUE à la place" })),
+        )
+        .await;
+    place
+        .eventually(
+            "the post that was answered stays open under a neutral title",
+            "SELECT COUNT(*) FROM threads t JOIN forum_posts p ON p.thread_id = t.id
+             WHERE t.name = 'Message retiré par AutoMod' AND t.archived = 0 AND p.locked = 0",
+            1,
+        )
+        .await;
     let edited = place
         .ok(
             Method::PATCH,
@@ -1186,7 +1304,7 @@ async fn every_way_a_person_writes_in_a_server_is_read_once() {
         )
         .await;
     assert_eq!(edited["edited"], true);
-    place.alert_cards(2).await;
+    place.alert_cards(3).await;
     let hour = i64::try_from(AppState::now_secs()).expect("clock") + 3_600;
     let scheduled = place
         .post(
@@ -1208,7 +1326,7 @@ async fn every_way_a_person_writes_in_a_server_is_read_once() {
         )
         .await;
     assert!(status.is_success(), "{status}");
-    place.alert_cards(3).await;
+    place.alert_cards(4).await;
     assert_eq!(
         place.ai.texts(),
         [
@@ -1217,6 +1335,8 @@ async fn every_way_a_person_writes_in_a_server_is_read_once() {
             "Dans le vocal",
             "Quand venez-vous ?\nSamedi\nDimanche",
             "Une ARNAQUE en titre\nLe corps du sujet",
+            "Vos lectures\nQue lisez-vous ?",
+            "Une ARNAQUE à la place",
             "Une ARNAQUE ajoutée après coup",
             "Une ARNAQUE programmée",
         ]
@@ -1278,12 +1398,7 @@ async fn nothing_leaves_when_the_instance_says_no() {
 #[tokio::test]
 async fn an_external_service_needs_the_administrator_then_the_team() {
     let mut place = Place::new("dehors").await;
-    sqlx::query("UPDATE users SET is_instance_admin = 1 WHERE id = ?")
-        .bind(place.owner.id.as_u64() as i64)
-        .execute(&place.state.db.pool)
-        .await
-        .expect("administrator");
-    arm_admin(&place.client, &place.http, &place.owner.token, PASSWORD).await;
+    place.administrator().await;
     let admin = "/admin/instance-ai";
     let rule = place.rule("Arnaques", &[place.alert()], json!({})).await;
     place.sentinel("locale").await;
@@ -1626,6 +1741,45 @@ async fn a_timeout_follows_the_rights_and_the_rank_of_its_author() {
             TIMED_OUT,
         )
         .await;
+    place.done();
+}
+
+#[tokio::test]
+async fn a_rule_never_shortens_the_timeout_a_moderator_gave_meanwhile() {
+    let place = Place::new("duree").await;
+    let short = json!({ "type": "timeout", "duration_secs": 60 });
+    place
+        .rule("Arnaques", &[place.alert(), short], json!({}))
+        .await;
+    place.ai.think(Brain::Waiting);
+    place
+        .say(&place.member, place.room, "Une ARNAQUE déjà sanctionnée")
+        .await;
+    place.ai.reads("déjà sanctionnée").await;
+    place
+        .ok(
+            Method::PATCH,
+            &format!(
+                "/guilds/{}/members/{}/timeout",
+                place.guild, place.member.id
+            ),
+            &place.owner,
+            Some(json!({ "duration_secs": 604_800 })),
+        )
+        .await;
+    let until = "SELECT communication_disabled_until FROM guild_member_sanctions";
+    let given: i64 = sqlx::query_scalar(until)
+        .fetch_one(&place.state.db.pool)
+        .await
+        .expect("timeout");
+    place.ai.release.add_permits(1);
+    place.alert_cards(1).await;
+    place.settled().await;
+    let kept: i64 = sqlx::query_scalar(until)
+        .fetch_one(&place.state.db.pool)
+        .await
+        .expect("timeout");
+    assert_eq!(kept, given);
     place.done();
 }
 
@@ -2041,5 +2195,412 @@ async fn no_written_word_enters_the_logs() {
     ] {
         assert!(!logs.contains(secret), "{secret} is in the logs");
     }
+    place.done();
+}
+
+#[tokio::test]
+async fn one_chatty_member_never_keeps_the_ai_from_another_server() {
+    let place = Place::new("bavard").await;
+    place
+        .rule("Arnaques", &[block(), place.alert()], json!({}))
+        .await;
+    let elsewhere = place.elsewhere("discret").await;
+    let rule = elsewhere
+        .rule(
+            "Arnaques",
+            &[block(), elsewhere.alert()],
+            json!({ "fallback": "hold" }),
+        )
+        .await;
+    place.ai.think(Brain::Steady(Duration::from_millis(400)));
+    let path = format!("/channels/{}/messages", place.room);
+    let noise = futures_util::future::join_all((0..20).map(|turn| {
+        place.call(
+            Method::POST,
+            &path,
+            &place.member,
+            Some(json!({ "content": format!("Bavardage numéro {turn}") })),
+        )
+    }));
+    let calm = async {
+        place.ai.reads("Bavardage").await;
+        let started = Instant::now();
+        let refused = elsewhere
+            .refused(
+                Method::POST,
+                &format!("/channels/{}/messages", elsewhere.room),
+                &elsewhere.member,
+                json!({ "content": "Une ARNAQUE dans un serveur calme" }),
+                BLOCKED,
+            )
+            .await;
+        (started.elapsed(), refused)
+    };
+    let (noise, (waited, _)) = tokio::join!(noise, calm);
+    println!("calm server waited {waited:?}");
+    assert!(noise.iter().all(|(status, _)| *status == StatusCode::OK));
+    let state = elsewhere.view().await;
+    assert_eq!(state["rules"][0]["read"], 1, "{state}");
+    assert_eq!(id_of(&state["rules"][0]["rule_id"]), id_of(&rule["id"]));
+    place.done();
+}
+
+#[tokio::test]
+async fn the_scheduled_messages_of_one_member_never_delay_those_of_another() {
+    let place = Place::new("echeances").await;
+    place.rule("Arnaques", &[block()], json!({})).await;
+    place.ai.think(Brain::Waiting);
+    let calm = place.guest("calme_echeances").await;
+    let hour = i64::try_from(AppState::now_secs()).expect("clock") + 3_600;
+    for text in ["Premier", "Deuxième", "Troisième", "Quatrième"] {
+        place
+            .post(
+                "/scheduled-messages",
+                &place.member,
+                json!({ "channel_id": place.room, "content": text, "send_at": hour }),
+            )
+            .await;
+    }
+    place
+        .post(
+            "/scheduled-messages",
+            &calm,
+            json!({ "channel_id": place.room, "content": "Celui du calme", "send_at": hour }),
+        )
+        .await;
+    sqlx::query("UPDATE scheduled_messages SET send_at = ?")
+        .bind(hour - 3_605)
+        .execute(&place.state.db.pool)
+        .await
+        .expect("backdate");
+    let state = place.state.clone();
+    let firing =
+        tokio::spawn(
+            async move { rcord_server::api::scheduled::fire_due(&state, hour - 3_600).await },
+        );
+    let sent = "SELECT COUNT(*) FROM messages WHERE content = 'Celui du calme'";
+    place
+        .eventually("the calm member is published", sent, 1)
+        .await;
+    let waiting: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM messages WHERE content IN ('Troisième', 'Quatrième')",
+    )
+    .fetch_one(&place.state.db.pool)
+    .await
+    .expect("messages");
+    assert_eq!(waiting, 0, "the others still wait for the AI");
+    assert_eq!(firing.await.expect("firing").expect("fired"), 5);
+    let mine: Vec<String> = place
+        .contents(place.room)
+        .await
+        .into_iter()
+        .filter(|text| text != "Celui du calme")
+        .collect();
+    assert_eq!(mine.len(), 4);
+    let order: Vec<String> =
+        sqlx::query_scalar("SELECT content FROM messages WHERE author_id = ? ORDER BY id")
+            .bind(place.member.id.as_u64() as i64)
+            .fetch_all(&place.state.db.pool)
+            .await
+            .expect("order");
+    assert_eq!(order, ["Premier", "Deuxième", "Troisième", "Quatrième"]);
+    place.done();
+}
+
+#[tokio::test]
+async fn one_member_never_puts_the_rule_of_everyone_to_rest() {
+    let place = Place::new("repos").await;
+    let other = place.guest("camarade_repos").await;
+    let rule = place
+        .rule(
+            "Arnaques",
+            &[block(), place.alert()],
+            json!({ "fallback": "hold" }),
+        )
+        .await;
+    place.ai.think(Brain::Drowned);
+    let path = format!("/channels/{}/messages", place.room);
+    for turn in 0..3 {
+        let flood = (0..2).map(|copy| {
+            let text = format!("GOUFFRE {turn} {copy} {}", "long ".repeat(700));
+            place.refused(
+                Method::POST,
+                &path,
+                &place.member,
+                json!({ "content": text }),
+                HELD,
+            )
+        });
+        futures_util::future::join_all(flood).await;
+    }
+    for turn in 0..3 {
+        let text = format!("GOUFFRE court {turn}");
+        place
+            .refused(
+                Method::POST,
+                &path,
+                &place.member,
+                json!({ "content": text }),
+                HELD,
+            )
+            .await;
+    }
+    place
+        .say(&other, place.room, "Un message d’une autre personne")
+        .await;
+    place
+        .say(&place.member, place.room, "Un message ordinaire")
+        .await;
+    let state = place.view().await;
+    let shown = &state["rules"][0];
+    assert_eq!(id_of(&shown["rule_id"]), id_of(&rule["id"]));
+    assert_eq!(shown["read"], 2, "{state}");
+    assert_eq!(shown["silences"]["absent"], 0, "{state}");
+    place.done();
+}
+
+#[tokio::test]
+async fn several_rules_read_a_long_text_in_turn_and_say_what_they_missed() {
+    let place = Place::new("plusieurs").await;
+    for name in ["Arnaques", "Injures"] {
+        place.rule(name, &[block()], json!({})).await;
+    }
+    let read = |state: &Value| -> (u64, u64) {
+        let rules = state["rules"].as_array().expect("rules");
+        let count = |field: &dyn Fn(&Value) -> u64| rules.iter().map(field).sum();
+        (
+            count(&|rule| rule["read"].as_u64().unwrap_or(0)),
+            count(&|rule| {
+                ["slow", "busy"]
+                    .iter()
+                    .map(|name| rule["silences"][*name].as_u64().unwrap_or(0))
+                    .sum()
+            }),
+        )
+    };
+    place.ai.think(Brain::Steady(Duration::from_millis(1_100)));
+    place
+        .say(&place.member, place.room, "Un texte ordinaire")
+        .await;
+    assert_eq!(read(&place.view().await), (2, 0), "both rules at once");
+    place
+        .say(
+            &place.member,
+            place.room,
+            &format!("Un récit {}", "long ".repeat(300)),
+        )
+        .await;
+    assert_eq!(read(&place.view().await), (3, 1), "one rule had no time");
+    place.ai.think(Brain::Steady(Duration::from_millis(300)));
+    place
+        .say(
+            &place.member,
+            place.room,
+            &format!("Un autre récit {}", "long ".repeat(300)),
+        )
+        .await;
+    assert_eq!(
+        read(&place.view().await),
+        (5, 1),
+        "a quick engine reads all"
+    );
+    place.done();
+}
+
+async fn summed_up(place: &Place) -> usize {
+    let later = rcord_server::summaries::now_ms() + rcord_server::summaries::SETTLE_MS + 1_000;
+    rcord_server::summaries::tick(&place.state, later)
+        .await
+        .stored
+}
+
+async fn talk(place: &Place, label: &str) {
+    for turn in 0..12 {
+        let author = if turn % 2 == 0 {
+            &place.owner
+        } else {
+            &place.member
+        };
+        place
+            .say(author, place.room, &format!("{label} {turn}"))
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn an_engine_that_moves_outside_receives_nothing_from_any_use_before_the_agreement() {
+    let place = Place::new("trois_usages").await;
+    place.administrator().await;
+    place.engine(|ai| ai.summary_burst_messages = 10).await;
+    let (nex, _) = place.robot("Assistant").await;
+    sqlx::query("UPDATE users SET is_official = 1 WHERE id = ?")
+        .bind(nex.id.as_u64() as i64)
+        .execute(&place.state.db.pool)
+        .await
+        .expect("official bot");
+    let (admin, asks) = ("/admin/instance-ai", "/official-bot/ai");
+    let topics = format!("/channels/{}/summaries", place.room);
+    let switch = format!("/guilds/{}/summaries", place.guild);
+    let rule = place.rule("Arnaques", &[place.alert()], json!({})).await;
+    place
+        .ok(
+            Method::PATCH,
+            &switch,
+            &place.owner,
+            Some(json!({ "enabled": true })),
+        )
+        .await;
+
+    talk(&place, "Chez nous").await;
+    place.ai.reads("Chez nous 11").await;
+    assert_eq!(summed_up(&place).await, 1, "a local engine works as before");
+    let ready = place.get(asks, &nex).await;
+    assert_eq!(
+        (&ready["enabled"], &ready["endpoint"]),
+        (&json!(true), &json!(place.ai.url))
+    );
+    assert_eq!(ready["place"], "machine");
+    assert!(ready.get("ai_pause").is_none());
+    let status = place.get("/instance/status", &place.member).await;
+    assert_eq!(status["ask_enabled"], true);
+    assert!(status.get("ai_pause").is_none());
+    assert_eq!(
+        place.get(admin, &place.owner).await["engine"]["place"],
+        "machine"
+    );
+
+    place.settled().await;
+    place.ai.moves_outside();
+    let screen = place.get(admin, &place.owner).await;
+    assert_eq!(
+        screen["engine"],
+        json!({ "place": "external", "place_reason": "engine" })
+    );
+    assert_eq!(screen["ai_pause"], "awaiting_admin");
+    let before = place.ai.texts().len();
+    talk(&place, "SECRET DU SERVEUR").await;
+    assert_eq!(summed_up(&place).await, 0);
+    let closed = place.get(asks, &nex).await;
+    assert_eq!(
+        closed,
+        json!({ "enabled": false, "endpoint": null, "model": null, "ai_pause": "awaiting_admin" })
+    );
+    let status = place.get("/instance/status", &place.member).await;
+    assert_eq!(status["ask_enabled"], false);
+    assert_eq!(status["ai_pause"], "awaiting_admin");
+    let kept = place.get(&topics, &place.member).await;
+    assert_eq!(
+        (&kept["state"], &kept["ai_pause"]),
+        (&json!("active"), &json!("awaiting_admin"))
+    );
+    assert_eq!(
+        kept["topics"].as_array().map(Vec::len),
+        Some(1),
+        "nothing is erased"
+    );
+    let told = place.notice(&place.member).await;
+    assert_eq!(
+        told,
+        json!({
+            "place": "external",
+            "ai_pause": "awaiting_admin",
+            "automod_channel_ids": [],
+            "summaries": false,
+        })
+    );
+    let view = place.view().await;
+    assert_eq!(view["gate"], "awaiting_admin");
+    place.settled().await;
+    assert_eq!(place.ai.texts().len(), before, "nothing left the machine");
+
+    let agreed = place
+        .ok(
+            Method::PATCH,
+            admin,
+            &place.owner,
+            Some(json!({ "confirm_external": true })),
+        )
+        .await;
+    assert_eq!(agreed["external_confirmed"], true);
+    assert!(agreed.get("ai_pause").is_none());
+    let reopened = place.get(asks, &nex).await;
+    assert_eq!(
+        (&reopened["enabled"], &reopened["place"]),
+        (&json!(true), &json!("external"))
+    );
+    assert_eq!(
+        summed_up(&place).await,
+        1,
+        "one click resumes the summaries"
+    );
+    let kept = place.get(&topics, &place.member).await;
+    assert!(kept.get("ai_pause").is_none());
+    assert_eq!(kept["topics"].as_array().map(Vec::len), Some(2));
+    assert!(place.ai.everything().contains("SECRET DU SERVEUR"));
+    let read = place.ai.texts().len();
+    place
+        .say(&place.member, place.room, "Avant l’accord de l’équipe")
+        .await;
+    place.settled().await;
+    assert_eq!(
+        place.ai.texts().len(),
+        read,
+        "AutoMod also waits for the team"
+    );
+    place
+        .change(&rule, json!({ "confirm_external": true }))
+        .await;
+    place.sentinel("après les deux accords").await;
+    place.done();
+}
+
+#[tokio::test]
+async fn an_engine_that_does_not_say_where_it_runs_receives_nothing() {
+    let place = Place::new("inconnu").await;
+    place.administrator().await;
+    place.engine(|ai| ai.summary_burst_messages = 10).await;
+    let (nex, _) = place.robot("Assistant").await;
+    sqlx::query("UPDATE users SET is_official = 1 WHERE id = ?")
+        .bind(nex.id.as_u64() as i64)
+        .execute(&place.state.db.pool)
+        .await
+        .expect("official bot");
+    place.rule("Arnaques", &[place.alert()], json!({})).await;
+    place
+        .ok(
+            Method::PATCH,
+            &format!("/guilds/{}/summaries", place.guild),
+            &place.owner,
+            Some(json!({ "enabled": true })),
+        )
+        .await;
+    let closed = TcpListener::bind("127.0.0.1:0").await.expect("free port");
+    let gone = format!("http://{}", closed.local_addr().expect("address"));
+    drop(closed);
+    place
+        .engine(|ai| {
+            ai.summary_burst_messages = 10;
+            ai.endpoint = Some(gone);
+        })
+        .await;
+    talk(&place, "Sans moteur").await;
+    assert_eq!(summed_up(&place).await, 0);
+    let asked = place.get("/official-bot/ai", &nex).await;
+    assert_eq!(
+        (&asked["enabled"], &asked["ai_pause"]),
+        (&json!(false), &json!("unverified"))
+    );
+    let screen = place.get("/admin/instance-ai", &place.owner).await;
+    assert_eq!(screen["engine"]["place"], "unverified");
+    assert_eq!(screen["ai_pause"], "unverified");
+    let told = place.notice(&place.member).await;
+    assert_eq!(
+        (&told["place"], &told["ai_pause"]),
+        (&json!("unverified"), &json!("unverified"))
+    );
+    place.settled().await;
+    assert!(place.ai.texts().is_empty());
+    place.engine(|ai| ai.summary_burst_messages = 10).await;
+    assert_eq!(summed_up(&place).await, 1, "the wait erased nothing");
     place.done();
 }

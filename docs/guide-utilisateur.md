@@ -162,9 +162,9 @@ Pour l’équipe : Paramètres du serveur, « Statistiques » (permission « Gé
 
 Un serveur peut faire lire ses messages par une IA pour repérer ce que son équipe ne veut pas. Ce qui vous concerne en tant que membre :
 
-- C’est éteint par défaut. Quand une règle est active, *Paramètres du serveur*, « Vue d’ensemble », vous dit qu’une IA lit, dans quels salons parmi ceux que vous voyez, et **si les messages restent sur l’instance ou partent vers un service extérieur**.
-- **Vos messages privés, de groupe et secrets ne sont jamais lus par cette IA**, ni vos fichiers et vos images. Le nom de l’auteur n’est pas envoyé, mais un nom écrit dans le message part avec lui.
-- Un message peut attendre jusqu’à 2 secondes avant de paraître, être refusé, ou disparaître après coup. « Message non publié » veut dire que l’IA ne répond pas : votre texte reste dans la zone de saisie, réessayez.
+- C’est éteint par défaut. Quand une règle est active, *Paramètres du serveur*, « Vue d’ensemble », vous dit qu’une IA lit, dans quels salons parmi ceux que vous voyez, et **si les messages restent sur l’instance ou partent vers un service extérieur**. « En pause » veut dire que l’IA transmettrait à un service extérieur et que l’administrateur de l’instance ne l’a pas encore accepté : rien ne lui est envoyé en attendant, ni par l’AutoMod, ni par les résumés, ni par `/ask`.
+- **Vos messages privés, de groupe et secrets ne sont jamais lus par l’AutoMod**, ni vos fichiers et vos images. Seule la question que vous posez vous-même à Nex avec `/ask`, même en message privé, part à l’IA de l’instance. Le nom de l’auteur n’est pas envoyé, mais un nom écrit dans le message part avec lui.
+- Un message peut attendre jusqu’à 2 secondes avant de paraître, être refusé, ou disparaître après coup. « Message non publié » veut dire que l’IA ne répond pas : votre texte reste dans la zone de saisie, réessayez. Un message retiré après coup disparaît sans avertissement ; une publication de forum dont le premier message est retiré change de titre, et se ferme si personne n’y a répondu.
 - L’IA se trompe parfois. Si un de vos messages a été retiré à tort, parlez-en à l’équipe du serveur.
 
 Pour l’équipe : Paramètres du serveur, « Sécurité & AutoMod », partie « AutoMod par l’IA de l’instance » (permission « Gérer le serveur »).
@@ -173,6 +173,7 @@ Pour l’équipe : Paramètres du serveur, « Sécurité & AutoMod », partie «
 - « Certitude demandée à l’IA » : de 70 à 95 %, 85 % au départ. Plus haut, elle signale moins et se trompe moins.
 - La règle est créée éteinte. « Essayer » demande un verdict sur un texte, sans rien publier ; « Activer » la met en marche ; « Éteindre » l’arrête tout de suite.
 - Si le moteur transmet à un service extérieur, l’activation demande votre accord. Prévenez vos membres avant.
+- « Bloquer aussi quand l’IA ne répond pas » : décoché, un message que l’IA n’a pas eu le temps de lire est publié. Une personne peut y arriver exprès, avec un très long texte ou beaucoup de messages à la suite. Coché, ces messages sont refusés.
 - Sous chaque règle : messages lus, signalés, sans réponse, et l’attente avant publication. Ces nombres repartent de zéro quand l’instance redémarre.
 - Une alerte montre l’extrait, la raison donnée par l’IA et sa certitude. « Aller au message » y mène s’il existe encore ; « Noter un faux positif » (permission « Gérer les messages ») sert à régler vos règles : le message n’est pas rétabli.
 

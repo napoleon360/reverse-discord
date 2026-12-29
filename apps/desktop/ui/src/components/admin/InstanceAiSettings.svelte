@@ -19,12 +19,13 @@
   let external = $state(false);
   let asking = $state(false);
   let refusal = $state<HTMLButtonElement | null>(null);
+  let whereBox = $state<HTMLElement | null>(null);
 
   const WHERE: Readonly<Record<AiPlace, string>> = {
     machine: "L'adresse du moteur est sur la machine de rcord : rcord n'envoie rien ailleurs, mais ne sait pas ce que ce moteur fait ensuite des messages.",
     network: "L'adresse du moteur est sur une autre machine de votre réseau : rcord n'envoie rien ailleurs, mais ne sait pas ce que cette machine fait ensuite des messages.",
-    external: "Les messages partent vers un service extérieur : ils quittent votre réseau, et ce service les reçoit en clair.",
-    unverified: "Le moteur ne répond pas : rcord ne peut pas vérifier où il fait son travail. L'AutoMod par l'IA attend ; les résumés et /ask échouent.",
+    external: "Ce moteur transmet les messages à un service extérieur : ils quittent votre réseau, et ce service les reçoit en clair.",
+    unverified: "Le moteur ne répond pas : rcord ne peut pas vérifier où il fait son travail. Rien ne lui est envoyé en attendant. S'il transmet à un service extérieur, cochez la case ci-dessus, enregistrez, puis acceptez l'envoi.",
   };
   let busy = $state(false);
   let saved = $state<string | null>(null);
@@ -104,6 +105,9 @@
         : automod
           ? "IA de l'instance activée : /ask, /recap, les résumés et l'AutoMod des serveurs qui les activent."
           : "IA de l'instance activée : /ask, /recap et les résumés des serveurs qui les activent. L'AutoMod par l'IA est éteint.";
+      if (confirmed) {
+        void tick().then(() => whereBox?.focus());
+      }
     } catch (error) {
       if (isCode(error, EXTERNAL_NEEDED)) {
         asking = true;
@@ -134,6 +138,13 @@
     envoient leurs rafales de messages, sans pièces jointes ni contenu spoiler.
   </p>
   <RcordSwitch bind:checked={enabled} label="Activer l'IA de l'instance (/ask, /recap et résumés)" />
+  {#if settings?.ai_pause !== undefined}
+    <p class="ui-alert warning" role="status" data-testid="instance-ai-pause" data-pause={settings.ai_pause}>
+      {settings.ai_pause === "awaiting_admin"
+        ? "IA en pause : ce moteur transmet à un service extérieur et attend votre accord, plus bas."
+        : "IA en pause : ce moteur ne répond pas, rcord ne lui envoie rien."}
+    </p>
+  {/if}
   <label class="ui-form-label">
     Adresse du moteur
     <input class="ui-field" type="url" bind:value={endpoint} placeholder="http://192.168.1.20:11434" data-testid="instance-ai-endpoint" />
@@ -156,6 +167,8 @@
       class="ui-alert place"
       class:danger={engine.place === "external"}
       class:warning={engine.place === "unverified"}
+      tabindex="-1"
+      bind:this={whereBox}
       data-testid="instance-ai-place"
       data-place={engine.place}
     >
@@ -165,8 +178,12 @@
         <p>Vous avez changé l'adresse, le modèle ou la case ci-dessus : enregistrez pour vérifier le nouveau moteur.</p>
       {/if}
       {#if unconfirmed && !moved}
-        <p>
-          Vous n'avez pas encore accepté cet envoi. L'AutoMod par l'IA attend votre accord ; /ask et les résumés déjà activés continuent.
+        <p data-testid="instance-ai-paused">
+          <strong>Vous n'avez pas encore accepté cet envoi : {settings?.ai_pause === undefined ? "rien ne partira sans votre accord." : "tout est en pause."}</strong>
+          {#if settings?.ai_pause !== undefined}
+            Les réponses de /ask, les résumés par l'IA (/recap et sujets des salons) et l'AutoMod par l'IA attendent votre accord. Rien n'est
+            envoyé et rien n'est effacé en attendant ; tout reprend dès que vous acceptez. L'AutoMod attend aussi l'accord de chaque équipe.
+          {/if}
         </p>
         <button type="button" class="button-danger ui-compact" disabled={busy} data-testid="instance-ai-accept" onclick={() => void save(true)}>
           Accepter l'envoi vers ce service

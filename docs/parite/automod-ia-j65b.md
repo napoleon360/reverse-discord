@@ -39,25 +39,27 @@ Référence : l'AutoMod de Discord, et « AutoMod AI », une expérience limité
 | Voie d'écriture | Envoyé à l'IA ? | Ce qui part |
 | --- | --- | --- |
 | Message d'une personne dans un salon, un fil ou le texte d'un salon vocal | oui | son texte et celui de son sondage |
-| Premier message d'une publication de forum | oui | titre et texte |
+| Premier message d'une publication de forum | oui | titre et texte ; s'il est supprimé, la publication prend le titre « Message retiré par AutoMod », et se ferme si personne n'y a répondu |
 | Message modifié | oui, à chaque modification du texte | le nouveau texte |
 | Message programmé | oui, à l'heure de l'envoi | son texte |
 | Message gardé hors ligne, ancien client | oui, comme un message ordinaire | son texte |
 | Carte d'activité envoyée par une personne | oui, comme un message ordinaire | un lien, sans identifiant |
 | Message transféré | non | rien : le texte peut venir d'une conversation privée |
+| Réponse à un message | oui | la réponse seule, sans le message cité |
 | Robot, webhook, flux, réponse à une commande | non | rien |
 | Publication relayée d'un autre serveur | non | rien |
 | Nom de fil, titre de forum modifié seul, statut de salon vocal | non | rien |
 | Fichiers, images, autocollants, aperçus de liens | non | rien |
 | Message privé, de groupe ou secret | jamais | rien |
 | Demande de message, candidature, signalement, résumé de famille | jamais | rien |
+| `/ask` tapé à Nex, en message privé ou dans un salon | pas par l'AutoMod | la question part à l'IA de l'instance, à la demande de la personne ; la réponse dit si elle a quitté l'instance |
 | « Essayer » | oui | le texte tapé par l'équipe |
 
 Ne partent jamais : le nom de l'auteur, un identifiant, le nom du salon ou du serveur. Une mention devient « @membre », « @rôle » ou « #salon ». Un nom écrit en toutes lettres dans le message en fait partie et part avec lui. Un passage caché en spoiler part aussi : chacun peut l'ouvrir dans le salon.
 
 ## États prévus
 
-IA non configurée, AutoMod par IA non permis par l'administrateur, moteur extérieur non confirmé, moteur muet, règle en pause, règle éteinte, chargement, erreur, hors ligne, permission retirée, version périmée, téléphone, clavier.
+IA non configurée, AutoMod par IA non permis par l'administrateur, moteur extérieur non confirmé (AutoMod, résumés, `/ask` et `/recap ia` en pause ensemble), moteur muet, file pleine, règle en pause, règle éteinte, chargement, erreur, hors ligne, permission retirée, version périmée, téléphone, clavier.
 
 ## Interactions
 

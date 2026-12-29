@@ -1,5 +1,5 @@
+use crate::ai_place::Cleared;
 use crate::api::instance_ai::{ask_ready, is_private_address, validated_endpoint};
-use rcord_proto::instance_ai::InstanceAiSettings;
 use reqwest::dns::{Name, Resolve, Resolving};
 use reqwest::{Client, Url};
 use serde_json::{json, Map, Value};
@@ -66,6 +66,10 @@ pub enum AiError {
     Disabled,
     #[error("the instance AI endpoint is not on the private network")]
     Endpoint,
+    #[error("the instance AI waits for the agreement of the administrator")]
+    Unconfirmed,
+    #[error("the instance AI does not say where it runs")]
+    Unverified,
     #[error("the instance AI queue is full")]
     Busy,
     #[error("the instance AI could not be reached")]
@@ -85,6 +89,8 @@ impl AiError {
         match self {
             Self::Disabled => "disabled",
             Self::Endpoint => "endpoint",
+            Self::Unconfirmed => "unconfirmed",
+            Self::Unverified => "unverified",
             Self::Busy => "busy",
             Self::Unreachable => "unreachable",
             Self::Timeout => "timeout",
@@ -97,7 +103,12 @@ impl AiError {
     pub const fn is_transient(self) -> bool {
         matches!(
             self,
-            Self::Busy | Self::Unreachable | Self::Timeout | Self::Status
+            Self::Unconfirmed
+                | Self::Unverified
+                | Self::Busy
+                | Self::Unreachable
+                | Self::Timeout
+                | Self::Status
         )
     }
 }
@@ -346,11 +357,11 @@ impl AiClient {
 
     pub async fn complete(
         &self,
-        settings: &InstanceAiSettings,
+        cleared: &Cleared,
         prompt: &AiPrompt<'_>,
     ) -> Result<AiAnswer, AiError> {
         let started = Instant::now();
-        let outcome = self.attempt(settings, prompt).await;
+        let outcome = self.attempt(cleared, prompt).await;
         info!(
             purpose = prompt.purpose,
             outcome = outcome
@@ -363,11 +374,8 @@ impl AiClient {
         outcome
     }
 
-    async fn attempt(
-        &self,
-        settings: &InstanceAiSettings,
-        prompt: &AiPrompt<'_>,
-    ) -> Result<AiAnswer, AiError> {
+    async fn attempt(&self, cleared: &Cleared, prompt: &AiPrompt<'_>) -> Result<AiAnswer, AiError> {
+        let settings = cleared.settings();
         if !ask_ready(settings) {
             return Err(AiError::Disabled);
         }
@@ -423,6 +431,7 @@ impl AiClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rcord_proto::instance_ai::InstanceAiSettings;
 
     const VERDICT: Schema = Schema {
         name: "verdict",
@@ -534,14 +543,14 @@ mod tests {
             schema: &VERDICT,
             max_tokens: 10,
         };
-        let off = InstanceAiSettings::default();
+        let off = Cleared::unchecked(InstanceAiSettings::default());
         assert_eq!(client.complete(&off, &prompt).await, Err(AiError::Disabled));
-        let public = InstanceAiSettings {
+        let public = Cleared::unchecked(InstanceAiSettings {
             enabled: true,
             endpoint: Some("http://8.8.8.8:11434".into()),
             model: Some("llama3.2".into()),
             ..InstanceAiSettings::default()
-        };
+        });
         assert_eq!(
             client.complete(&public, &prompt).await,
             Err(AiError::Endpoint)

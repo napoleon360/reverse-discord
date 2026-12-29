@@ -1,5 +1,6 @@
 use crate::embed::is_false;
 use crate::ids::{ChannelId, GuildId, MessageId, Snowflake, UserId};
+use crate::instance_ai::AiPause;
 use crate::rest::User;
 use crate::social::DmChannel;
 use serde::{Deserialize, Serialize};
@@ -28,7 +29,7 @@ pub const SUMMARIES_SECRET_CODE: i32 = 40142;
 pub const SUMMARIES_SECRET: &str = "secret conversations are never summarized";
 pub const SUMMARIES_UNAVAILABLE_CODE: i32 = 40143;
 pub const SUMMARIES_UNAVAILABLE: &str =
-    "the instance AI is not configured: conversation summaries are unavailable";
+    "the instance AI is not available: conversation summaries cannot be turned on";
 
 pub const ONLINE_ALERTS_MAX: usize = 100;
 
@@ -76,6 +77,8 @@ pub struct ChannelSummary {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelSummaries {
     pub state: SummaryState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_pause: Option<AiPause>,
     pub topics: Vec<ChannelSummary>,
     #[serde(default)]
     pub has_more: bool,

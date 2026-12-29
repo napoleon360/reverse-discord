@@ -1,7 +1,7 @@
 use super::admin::{throttle, InstanceAdmin};
 use super::automod_ai::tell_every_team;
 use super::guide::settings_changed;
-use crate::ai_place::{EngineWatch, PLACE_MAX_AGE};
+use crate::ai_place::{EngineWatch, Look, Standing};
 use crate::auth::{AuthUser, Caller};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -11,13 +11,12 @@ use axum::{Json, Router};
 use rcord_db::repos::{guilds, instance, summaries};
 use rcord_proto::ids::{GuildId, UserId};
 use rcord_proto::instance_ai::{
-    validated_model, InstanceAiPatch, InstanceAiSettings, InstanceAiView, InstanceStatus,
+    validated_model, AiEngine, InstanceAiPatch, InstanceAiSettings, InstanceAiView, InstanceStatus,
     MemberSince, AI_ENDPOINT_MAX_CHARS, AI_EXTERNAL, AI_EXTERNAL_CODE,
 };
 use rcord_proto::ProtoError;
 use reqwest::Url;
 use std::net::IpAddr;
-use std::time::Duration;
 use tracing::info;
 
 const PRIVATE_SUFFIXES: [&str; 6] = [
@@ -120,10 +119,12 @@ pub async fn status(
     _user: AuthUser,
 ) -> AppResult<Json<InstanceStatus>> {
     let settings = instance::ai_settings(&state.db.pool).await?;
+    let ai = state.engine_watch.standing(&settings, Look::PAGE).await;
     Ok(Json(InstanceStatus {
         version: env!("CARGO_PKG_VERSION").to_string(),
         uptime_secs: state.started_at.elapsed().as_secs(),
-        ask_enabled: ask_ready(&settings),
+        ask_enabled: ai.offered(),
+        ai_pause: ai.pause(),
     }))
 }
 
@@ -148,8 +149,16 @@ pub async fn admin_settings(
 ) -> AppResult<Json<InstanceAiView>> {
     throttle(&state, &admin)?;
     let settings = instance::ai_settings(&state.db.pool).await?;
-    let engine = state.engine_watch.look(&settings, PLACE_MAX_AGE).await;
-    Ok(Json(InstanceAiView { settings, engine }))
+    let engine = state.engine_watch.look(&settings, Look::ADMIN).await;
+    Ok(Json(shown_instance_ai(settings, engine)))
+}
+
+pub fn shown_instance_ai(settings: InstanceAiSettings, engine: Option<AiEngine>) -> InstanceAiView {
+    InstanceAiView {
+        ai_pause: Standing::of(&settings, engine).pause(),
+        settings,
+        engine,
+    }
 }
 
 pub fn merged_instance_ai(
@@ -200,12 +209,12 @@ pub async fn planned_instance_ai(
     let mut next = merged_instance_ai(current, patch)?;
     let moved = !next.same_engine(current);
     let opens = (next.enabled && (moved || !current.enabled)) || (next.automod && !current.automod);
-    let max_age = if opens || patch.confirm_external {
-        Duration::ZERO
+    let look = if opens || patch.confirm_external {
+        Look::SAVING
     } else {
-        PLACE_MAX_AGE
+        Look::ADMIN
     };
-    let engine = watch.look(&next, max_age).await;
+    let engine = watch.look(&next, look).await;
     if moved {
         next.external_confirmed = false;
     }
@@ -220,10 +229,7 @@ pub async fn planned_instance_ai(
             )));
         }
     }
-    Ok(InstanceAiView {
-        settings: next,
-        engine,
-    })
+    Ok(shown_instance_ai(next, engine))
 }
 
 pub async fn update_admin_settings(
@@ -239,7 +245,10 @@ pub async fn update_admin_settings(
     if !instance::change_ai_settings(&state.db.pool, &current, next).await? {
         return Err(settings_changed());
     }
-    if ask_ready(&current) != ask_ready(next) {
+    if ask_ready(&current) != ask_ready(next)
+        || !next.same_engine(&current)
+        || next.external_confirmed != current.external_confirmed
+    {
         for (guild_id, channel_id) in summaries::shown_channels(&state.db.pool).await? {
             crate::summaries::announce_channel(&state, guild_id, channel_id);
         }

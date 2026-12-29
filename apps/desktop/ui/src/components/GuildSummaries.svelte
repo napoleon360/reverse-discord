@@ -3,6 +3,8 @@
   import type { Id } from "../lib/api";
   import { placeBadge, placeLine, readAiPlace } from "../lib/automodAi";
   import type { AiPlace } from "../lib/automodAi";
+  import { PAUSE_NOTES } from "../lib/socialText";
+  import type { AiPause } from "../lib/socialText";
   import { app, describe, replaceGuild } from "../lib/store";
   import { setGuildSummaries } from "../lib/summaries";
   import { instanceStatus } from "../lib/systemApi";
@@ -15,6 +17,7 @@
   let available = $state<boolean | null>(null);
   let probeFailed = $state(false);
   let place = $state<AiPlace | null>(null);
+  let pause = $state<AiPause | null>(null);
   let busy = $state(false);
   let confirmingOff = $state(false);
   let error = $state<string | null>(null);
@@ -26,7 +29,9 @@
   async function probe(): Promise<void> {
     probeFailed = false;
     try {
-      const ready = (await instanceStatus()).ask_enabled;
+      const status = await instanceStatus();
+      const ready = status.ask_enabled;
+      pause = status.ai_pause ?? null;
       if (ready) {
         const engine = await readAiPlace(guildId);
         place = engine.ok ? (engine.value.place ?? null) : null;
@@ -78,7 +83,11 @@
     <Icon name="sparkle" size={14} />
     {enabled ? "Activés sur ce serveur" : "Désactivés sur ce serveur"}
   </p>
-  {#if available === false && !enabled}
+  {#if pause !== null}
+    <p class="ui-alert warning" role="note" data-testid="guild-summaries-pause" data-pause={pause}>
+      {PAUSE_NOTES[pause]}{enabled ? " Les résumés déjà écrits restent lisibles, et tout reprend ensuite." : ""}
+    </p>
+  {:else if available === false && !enabled}
     <p class="ui-alert warning" role="note" data-testid="guild-summaries-unavailable">
       Indisponible : l'IA de l'instance n'est pas configurée. Un administrateur de l'instance doit la configurer dans
       le Panneau Admin avant de pouvoir activer les résumés.
@@ -93,13 +102,11 @@
       <button type="button" class="button-quiet ui-compact" onclick={() => void probe()}>Réessayer</button>
     </p>
   {/if}
-  {#if available === true}
+  {#if available === true && pause === null}
     <p class="ui-alert" class:danger={place === "external"} class:warning={place === null || place === "unverified"} data-testid="guild-summaries-place" data-place={place}>
       {place === null
         ? "Impossible de savoir pour l'instant où l'IA lit les conversations : elles peuvent partir vers un service extérieur."
-        : place === "unverified"
-          ? "Non vérifié : le moteur d'IA ne répond pas, rcord ne sait pas où partiraient les conversations."
-          : `${placeBadge(place)} : ${placeLine(place)}`}
+        : `${placeBadge(place)} : ${placeLine(place)}`}
     </p>
   {/if}
   {#if confirmingOff}
@@ -135,7 +142,9 @@
         Activer les résumés
       </button>
       {#if available === false}
-        <span class="sr-only" id="guild-summaries-why">L'IA de l'instance n'est pas configurée.</span>
+        <span class="sr-only" id="guild-summaries-why">
+          {pause === null ? "L'IA de l'instance n'est pas configurée." : "L'IA de l'instance est en pause."}
+        </span>
       {/if}
     {/if}
   </div>
