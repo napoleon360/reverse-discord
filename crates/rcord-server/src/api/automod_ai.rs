@@ -32,6 +32,7 @@ use rcord_proto::moderation::AuditActionType;
 use rcord_proto::rest::{Channel, Message};
 use rcord_proto::summaries::SummaryState;
 use rcord_proto::{Permissions, ProtoError};
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -264,24 +265,42 @@ impl Later {
         };
         let state = state.clone();
         tokio::spawn(async move {
-            let Some(seat) = turn.before(Instant::now() + LINE_PATIENCE).await else {
-                for rule in &self.rules {
-                    state.automod_ai.unread(rule.id);
-                }
-                return;
-            };
-            for rule in self.rules {
+            let mut turn = turn;
+            let mut deadline = Instant::now() + LINE_PATIENCE;
+            let mut rules = VecDeque::from(self.rules);
+            while let Some(rule) = rules.front().cloned() {
+                let Some(seat) = turn.before(deadline).await else {
+                    for rule in &rules {
+                        state.automod_ai.unread(rule.id);
+                    }
+                    return;
+                };
                 let rule_id = rule.id;
-                match read_after(&state, rule, &self.text, &posted, &seat).await {
-                    Ok(true) => {}
-                    Ok(false) => return,
-                    Err(error) => {
-                        tracing::warn!(%error, rule = %rule_id, "a message could not be reviewed");
+                let step = read_after(&state, rule, &self.text, &posted, &seat).await;
+                if let Err(error) = &step {
+                    tracing::warn!(%error, rule = %rule_id, "a message could not be reviewed");
+                }
+                match step {
+                    Ok(Review::Recalled) => {}
+                    Ok(Review::Gone) => return,
+                    Ok(Review::Done) | Err(_) => {
+                        rules.pop_front();
+                        deadline = Instant::now() + LINE_PATIENCE;
                     }
                 }
+                if rules.is_empty() {
+                    return;
+                }
+                turn = seat.again();
             }
         });
     }
+}
+
+enum Review {
+    Done,
+    Gone,
+    Recalled,
 }
 
 struct Standing {
@@ -335,45 +354,43 @@ async fn read_after(
     text: &GuildText,
     posted: &Posted,
     seat: &Seat,
-) -> AppResult<bool> {
+) -> AppResult<Review> {
     let (settings, _) = opened(state, Look::PAGE).await?;
     let Some(rule) = still_wanted(state, &settings, rule).await? else {
-        return Ok(true);
+        return Ok(Review::Done);
     };
     let Some(before) = still_there(state, &rule, posted).await? else {
-        return Ok(false);
+        return Ok(Review::Gone);
     };
     if spared(state, &rule, &before.channel, posted.author).await? {
-        return Ok(true);
+        return Ok(Review::Done);
     }
-    let verdict = state
-        .automod_ai
-        .judge(
-            &state.engine_watch,
-            &settings,
-            &rule,
-            text,
-            Asked {
-                purpose: Use::Review(seat),
-                person: posted.author,
-                since: Instant::now(),
-            },
-        )
-        .await;
+    let asked = Asked {
+        purpose: Use::Review(seat),
+        person: posted.author,
+        since: Instant::now(),
+    };
+    let verdict = tokio::select! {
+        biased;
+        () = seat.recalled() => return Ok(Review::Recalled),
+        verdict = state
+            .automod_ai
+            .judge(&state.engine_watch, &settings, &rule, text, asked) => verdict,
+    };
     let Ok(verdict) = verdict else {
-        return Ok(true);
+        return Ok(Review::Done);
     };
     if !verdict.triggers(&rule) {
-        return Ok(true);
+        return Ok(Review::Done);
     }
     let Some(rule) = still_wanted(state, &settings, rule).await? else {
-        return Ok(true);
+        return Ok(Review::Done);
     };
     let Some(now) = still_there(state, &rule, posted).await? else {
-        return Ok(false);
+        return Ok(Review::Gone);
     };
     if spared(state, &rule, &now.channel, posted.author).await? {
-        return Ok(true);
+        return Ok(Review::Done);
     }
     act(state, rule, verdict, now, posted).await
 }
@@ -384,7 +401,7 @@ async fn act(
     verdict: Verdict,
     standing: Standing,
     posted: &Posted,
-) -> AppResult<bool> {
+) -> AppResult<Review> {
     let Standing { channel, message } = standing;
     let deletes = rule.deletes();
     let screening = Screening {
@@ -434,7 +451,7 @@ async fn act(
         }
     }
     sanction(state, &screening, &entry.rule).await;
-    Ok(!deletes)
+    Ok(if deletes { Review::Gone } else { Review::Done })
 }
 
 async fn close_post(state: &AppState, thread_id: ThreadId) -> AppResult<()> {

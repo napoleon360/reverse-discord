@@ -262,7 +262,9 @@ pub async fn candidates(pool: &SqlitePool, limit: i64) -> sqlx::Result<Vec<Candi
 
 const SOURCE_SELECT: &str =
     "SELECT m.id, m.author_id, COALESCE(NULLIF(u.display_name, ''), u.username),
-            m.content, m.spoiler
+            CASE WHEN EXISTS (SELECT 1 FROM automod_alerts a WHERE a.message_id = m.id)
+                 THEN '' ELSE m.content END,
+            m.spoiler
      FROM messages m JOIN users u ON u.id = m.author_id";
 
 fn map_source(rows: Vec<(i64, i64, String, String, i64)>) -> Vec<SourceMessage> {

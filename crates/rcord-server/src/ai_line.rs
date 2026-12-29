@@ -2,7 +2,7 @@ use rcord_proto::ids::{GuildId, UserId};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Notify};
 
 pub const SEATS: usize = 2;
 pub const ORDINARY_TEXT: usize = 1_000;
@@ -12,6 +12,7 @@ const AFTER_PER_PERSON: usize = 8;
 const AFTER_PER_GUILD: usize = 16;
 const SHARED_FOR: Duration = Duration::from_secs(600);
 const GUILDS_REMEMBERED: usize = 256;
+const BEFORE_IN_A_ROW: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lane {
@@ -26,6 +27,7 @@ pub struct Reader {
     pub lane: Lane,
     pub since: Instant,
     pub long: bool,
+    pub gives_way: bool,
 }
 
 struct Waiting {
@@ -34,11 +36,26 @@ struct Waiting {
     call: oneshot::Sender<Seat>,
 }
 
+struct Seated {
+    ticket: u64,
+    reader: Reader,
+    gives_way: bool,
+    recalled: bool,
+    recall: Arc<Notify>,
+}
+
+struct Called {
+    ticket: u64,
+    recall: Arc<Notify>,
+    call: oneshot::Sender<Seat>,
+}
+
 #[derive(Default)]
 struct Book {
     tickets: u64,
     turns: u64,
-    seated: Vec<(u64, Reader)>,
+    before_in_a_row: u32,
+    seated: Vec<Seated>,
     waiting: Vec<Waiting>,
     guilds: HashMap<GuildId, u64>,
     people: HashMap<UserId, u64>,
@@ -68,7 +85,7 @@ impl Book {
         let now = Instant::now();
         self.recent
             .retain(|_, at| now.saturating_duration_since(*at) < SHARED_FOR);
-        if self.recent.len() < GUILDS_REMEMBERED {
+        if self.recent.len() < GUILDS_REMEMBERED || self.recent.contains_key(&reader.guild_id) {
             self.recent.insert(reader.guild_id, now);
         }
     }
@@ -79,38 +96,73 @@ impl Book {
             .any(|(other, at)| *other != guild_id && at.elapsed() < SHARED_FOR)
     }
 
-    fn may_sit(&self, reader: &Reader) -> bool {
-        let one_each = reader.long || self.shared(reader.guild_id);
+    fn sits_already(&self, guild_id: GuildId, lane: Lane) -> bool {
         self.seated
             .iter()
-            .all(|(_, other)| match (reader.lane, other.lane) {
+            .any(|seat| seat.reader.guild_id == guild_id && seat.reader.lane == lane)
+    }
+
+    fn may_sit(&self, reader: &Reader) -> bool {
+        let shared = self.shared(reader.guild_id);
+        self.seated.iter().all(|seat| {
+            let other = &seat.reader;
+            let neighbour = other.guild_id == reader.guild_id;
+            match (reader.lane, other.lane) {
                 (Lane::After, Lane::After) => false,
                 (Lane::Before, Lane::Before) => {
                     let another = other.person == reader.person && other.since != reader.since;
-                    !another && !(one_each && other.guild_id == reader.guild_id)
+                    !another && !(neighbour && (reader.long || shared))
                 }
-                _ => true,
-            })
+                (Lane::Before, Lane::After) => seat.gives_way || !(neighbour && shared),
+                (Lane::After, Lane::Before) => reader.gives_way || !(neighbour && shared),
+            }
+        })
     }
 
-    fn rank(&self, entry: &Waiting) -> (usize, u64, u64, u64) {
+    fn overdue(&self) -> bool {
+        self.before_in_a_row >= BEFORE_IN_A_ROW
+    }
+
+    fn gives_way(&self, reader: &Reader) -> bool {
+        let alone = !self.sits_already(reader.guild_id, Lane::Before);
+        reader.gives_way && !(self.overdue() && (alone || !self.shared(reader.guild_id)))
+    }
+
+    fn rank(&self, entry: &Waiting) -> (bool, usize, u64, bool, u64, u64) {
         let reader = &entry.reader;
         let seated = self
             .seated
             .iter()
-            .filter(|(_, other)| other.guild_id == reader.guild_id)
+            .filter(|seat| seat.reader.guild_id == reader.guild_id)
             .count();
         (
+            self.gives_way(reader),
             seated,
             self.guilds.get(&reader.guild_id).copied().unwrap_or(0),
+            !(reader.lane == Lane::After && self.overdue()),
             self.people.get(&reader.person).copied().unwrap_or(0),
             entry.ticket,
         )
     }
 
-    fn next(&mut self) -> Option<(u64, oneshot::Sender<Seat>)> {
+    fn recall(&mut self) {
+        let expected = self
+            .waiting
+            .iter()
+            .any(|entry| entry.reader.lane == Lane::Before && self.may_sit(&entry.reader));
+        if !expected {
+            return;
+        }
+        for seat in self.seated.iter_mut().filter(|seat| seat.gives_way) {
+            seat.recalled = true;
+            seat.recall.notify_one();
+        }
+    }
+
+    fn next(&mut self) -> Option<Called> {
         self.waiting.retain(|entry| !entry.call.is_closed());
         if self.seated.len() >= SEATS {
+            self.recall();
             return None;
         }
         let ticket = self
@@ -127,12 +179,37 @@ impl Book {
         self.turns += 1;
         self.guilds.insert(reader.guild_id, self.turns);
         self.people.insert(reader.person, self.turns);
-        self.seated.push((ticket, reader));
-        Some((ticket, call))
+        let gives_way = self.gives_way(&reader);
+        if reader.lane == Lane::Before {
+            let expected = |entry: &Waiting| entry.reader.lane == Lane::After;
+            self.before_in_a_row = if self.waiting.iter().any(expected) {
+                self.before_in_a_row.saturating_add(1)
+            } else {
+                0
+            };
+        }
+        let recall = Arc::new(Notify::new());
+        self.seated.push(Seated {
+            ticket,
+            reader,
+            gives_way,
+            recalled: false,
+            recall: Arc::clone(&recall),
+        });
+        Some(Called {
+            ticket,
+            recall,
+            call,
+        })
     }
 
     fn leave(&mut self, ticket: u64) {
-        self.seated.retain(|(seated, _)| *seated != ticket);
+        if let Some(place) = self.seated.iter().position(|seat| seat.ticket == ticket) {
+            let left = self.seated.remove(place);
+            if left.reader.lane == Lane::After && !left.recalled {
+                self.before_in_a_row = 0;
+            }
+        }
         let Self {
             seated,
             waiting,
@@ -141,7 +218,7 @@ impl Book {
             ..
         } = self;
         let present = |same: &dyn Fn(&Reader) -> bool| {
-            seated.iter().any(|(_, reader)| same(reader))
+            seated.iter().any(|seat| same(&seat.reader))
                 || waiting.iter().any(|entry| same(&entry.reader))
         };
         guilds.retain(|guild_id, _| present(&|reader| reader.guild_id == *guild_id));
@@ -155,6 +232,32 @@ pub struct Line(Mutex<Book>);
 pub struct Seat {
     line: Arc<Line>,
     ticket: u64,
+    recall: Arc<Notify>,
+}
+
+impl Seat {
+    pub async fn recalled(&self) {
+        self.recall.notified().await;
+    }
+
+    pub fn again(self) -> Turn {
+        let (call, called) = oneshot::channel();
+        let mut book = self.line.book();
+        let reader = book
+            .seated
+            .iter()
+            .find(|seat| seat.ticket == self.ticket)
+            .map(|seat| seat.reader);
+        if let Some(reader) = reader {
+            book.waiting.push(Waiting {
+                ticket: self.ticket,
+                reader,
+                call,
+            });
+        }
+        drop(book);
+        Turn(called)
+    }
 }
 
 impl Drop for Seat {
@@ -204,12 +307,18 @@ impl Line {
     fn serve(self: &Arc<Self>) {
         loop {
             let next = self.book().next();
-            let Some((ticket, call)) = next else {
+            let Some(Called {
+                ticket,
+                recall,
+                call,
+            }) = next
+            else {
                 return;
             };
             let seat = Seat {
                 line: Arc::clone(self),
                 ticket,
+                recall,
             };
             if let Err(unused) = call.send(seat) {
                 drop(unused);
@@ -229,6 +338,7 @@ mod tests {
             lane,
             since: Instant::now(),
             long: false,
+            gives_way: lane == Lane::After,
         }
     }
 
@@ -344,6 +454,69 @@ mod tests {
         assert!(seat(posting).await.is_some(), "a review leaves a seat");
         drop(first);
         assert!(seat(calm).await.is_some(), "the other server comes next");
+    }
+
+    async fn recalled(seat: &Seat) -> bool {
+        tokio::time::timeout(Duration::ZERO, seat.recalled())
+            .await
+            .is_ok()
+    }
+
+    #[tokio::test]
+    async fn one_member_with_a_message_and_a_review_never_holds_the_seat_of_another_server() {
+        let line = Arc::new(Line::default());
+        let review = line.join(reader(1, 1, Lane::After)).expect("room");
+        let review = seat(review).await.expect("seat");
+        let posting = line.join(reader(1, 1, Lane::Before)).expect("room");
+        let posting = seat(posting).await.expect("seat");
+        let more = line.join(reader(1, 1, Lane::Before)).expect("room");
+        assert!(!recalled(&review).await, "nobody else needs this seat");
+        let calm = line.join(reader(2, 2, Lane::Before)).expect("room");
+        assert!(recalled(&review).await);
+        let review = review.again();
+        let calm = seat(calm).await.expect("the other server reads at once");
+        drop(calm);
+        let review = seat(review).await.expect("the review resumes");
+        assert!(!recalled(&review).await);
+        drop((review, posting, more));
+        line.serve();
+        assert!(line.book().seated.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_review_is_never_put_off_for_ever_and_keeps_its_server_to_one_seat() {
+        let line = Arc::new(Line::default());
+        let first = seat(line.join(reader(1, 1, Lane::Before)).expect("room"))
+            .await
+            .expect("seat");
+        let mut other = seat(line.join(reader(2, 2, Lane::Before)).expect("room"))
+            .await
+            .expect("seat");
+        let review = line.join(reader(1, 3, Lane::After)).expect("room");
+        for _ in 0..BEFORE_IN_A_ROW {
+            let next = line.join(reader(2, 2, Lane::Before)).expect("room");
+            drop(other);
+            other = match seat(next).await {
+                Some(seat) => seat,
+                None => panic!("the messages of a server that waits its turn go first"),
+            };
+        }
+        let mine = line.join(reader(1, 4, Lane::Before)).expect("room");
+        drop(first);
+        let review = seat(review).await.expect("its turn has come");
+        assert!(
+            seat(mine).await.is_none(),
+            "one seat for a server while another one reads"
+        );
+        let waiting = line.join(reader(3, 5, Lane::Before)).expect("room");
+        assert!(
+            !recalled(&review).await,
+            "a review put off long enough ends"
+        );
+        drop(review);
+        assert!(seat(waiting).await.is_some());
+        assert_eq!(line.book().before_in_a_row, 0);
+        drop(other);
     }
 
     #[tokio::test]

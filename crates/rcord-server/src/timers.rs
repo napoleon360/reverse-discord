@@ -115,10 +115,6 @@ pub async fn run(state: AppState) {
 }
 
 pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Duration) {
-    let mut sweep = tokio::time::interval(sweep_every);
-    let mut remind = tokio::time::interval(remind_every);
-    sweep.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    remind.set_missed_tick_behavior(MissedTickBehavior::Delay);
     match crate::api::scheduled::recover(&state, now_secs()).await {
         Ok(0) => {}
         Ok(interrupted) => info!(
@@ -132,6 +128,30 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
         Ok(reopened) => info!(reopened, "interrupted upload completions reopened"),
         Err(error) => warn!(%error, "interrupted upload completions could not be reopened"),
     }
+    tokio::join!(
+        send_scheduled(&state, remind_every),
+        keep_time(state.clone(), sweep_every, remind_every)
+    );
+}
+
+async fn send_scheduled(state: &AppState, every: Duration) {
+    let mut due = tokio::time::interval(every);
+    due.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        due.tick().await;
+        match crate::api::scheduled::fire_due(state, now_secs()).await {
+            Ok(0) => {}
+            Ok(handled) => debug!(handled, "scheduled messages handled"),
+            Err(error) => warn!(%error, "scheduled messages could not be handled"),
+        }
+    }
+}
+
+async fn keep_time(state: AppState, sweep_every: Duration, remind_every: Duration) {
+    let mut sweep = tokio::time::interval(sweep_every);
+    let mut remind = tokio::time::interval(remind_every);
+    sweep.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    remind.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             _ = sweep.tick() => {
@@ -221,11 +241,6 @@ pub async fn run_every(state: AppState, sweep_every: Duration, remind_every: Dur
                     Ok(0) => {}
                     Ok(fired) => debug!(fired, "event reminders fired"),
                     Err(error) => warn!(%error, "event reminders could not be fired"),
-                }
-                match crate::api::scheduled::fire_due(&state, now_secs()).await {
-                    Ok(0) => {}
-                    Ok(handled) => debug!(handled, "scheduled messages handled"),
-                    Err(error) => warn!(%error, "scheduled messages could not be handled"),
                 }
             }
         }

@@ -1,6 +1,6 @@
 use super::automod::{self, InsertOutcome};
 use super::j61a_tests::{opened, scratch, up_to};
-use super::{instance, users};
+use super::{instance, summaries, users};
 use crate::Db;
 use rcord_proto::automod::{
     AutomodAction, AutomodAlert, AutomodRule, AutomodTrigger, AutomodTriggerMetadata,
@@ -187,10 +187,24 @@ async fn an_alert_keeps_what_the_ai_said_and_one_review() {
         ..alert.clone()
     };
     let (seen, other) = (MessageId::from_u64(900), MessageId::from_u64(901));
+    let summed = || async {
+        let read = summaries::pending(pool, GENERAL, 0, 10)
+            .await
+            .expect("source");
+        read.into_iter()
+            .map(|message| message.content)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(summed().await, ["extrait", "extrait"]);
     automod::record_alert(pool, seen, &alert).await.expect("ai");
     automod::record_alert(pool, other, &plain)
         .await
         .expect("keyword");
+    assert_eq!(
+        summed().await,
+        ["", ""],
+        "the excerpt of an alert is never summed up"
+    );
     let read = automod::alerts_for(pool, &[seen]).await.expect("read");
     assert_eq!(read[&seen], alert);
     assert!(automod::review_alert(pool, seen, true).await.expect("mark"));

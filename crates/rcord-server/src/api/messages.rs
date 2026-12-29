@@ -26,6 +26,7 @@ use rcord_db::repos::{
     applications, attachments, automod as automod_alerts, channels, chat, forums,
     mentions as mention_rows, message_apps, messages, polls, reactions, threads,
 };
+use rcord_proto::activity::is_activity_card;
 use rcord_proto::application::Intents;
 use rcord_proto::forum::FORUM_DIRECT_MESSAGE;
 use rcord_proto::gateway::{
@@ -557,6 +558,7 @@ pub(super) async fn compose(
     let pinged = replied.filter(|author| body.mention_replied_user && *author != user_id);
     let mut found = found_mentions(state, &access, &content, pinged).await?;
     let titled = title.map(|title| format!("{title}\n{content}"));
+    let card = title.is_none() && poll.is_none() && is_activity_card(&content);
     let screened = automod::screen(
         state,
         automod::Screening {
@@ -578,7 +580,7 @@ pub(super) async fn compose(
                 .forwarded
                 .as_ref()
                 .is_some_and(|snapshot| snapshot.spoiler),
-            written: app.is_none().then_some(Written {
+            written: (app.is_none() && !card).then_some(Written {
                 title,
                 text: &found.content,
                 poll: poll.as_ref(),

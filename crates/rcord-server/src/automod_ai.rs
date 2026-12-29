@@ -373,6 +373,7 @@ impl AutomodAi {
             lane: Lane::After,
             since: Instant::now(),
             long: false,
+            gives_way: true,
         })
     }
 
@@ -491,6 +492,7 @@ impl AutomodAi {
                 lane,
                 since: asked.since,
                 long: text.is_long(),
+                gives_way: false,
             })
             .ok_or(AiSilence::Busy)?;
         turn.before(asked.since + patience)

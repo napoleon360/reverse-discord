@@ -5,7 +5,7 @@ use rcord_proto::instance_ai::{
 };
 use reqwest::Url;
 use serde_json::{json, Value};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 const FRESH: Duration = Duration::from_secs(60);
@@ -48,6 +48,11 @@ impl Look {
     pub const AGAIN: Self = Self {
         fresh: Duration::from_secs(120),
         patience: GLANCE,
+        kept: KEPT,
+    };
+    const AHEAD: Self = Self {
+        fresh: Duration::from_secs(30),
+        patience: PROBE_TIMEOUT,
         kept: KEPT,
     };
     pub const ADMIN: Self = Self {
@@ -173,10 +178,10 @@ impl Seen {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct EngineWatch {
-    seen: Mutex<Option<Seen>>,
-    asking: tokio::sync::Mutex<()>,
+    seen: Arc<Mutex<Option<Seen>>>,
+    asking: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl EngineWatch {
@@ -216,15 +221,37 @@ impl EngineWatch {
         told
     }
 
-    async fn asked(&self, endpoint: &str, model: &str, look: Look) -> Found {
-        let _asking = self.asking.lock().await;
-        if let Some(found) = self.known(endpoint, model, look) {
+    async fn asked(self, endpoint: String, model: String, look: Look) -> Found {
+        let _asking = if look.fresh.is_zero() {
+            None
+        } else {
+            Some(self.asking.lock().await)
+        };
+        if let Some(found) = self.known(&endpoint, &model, look) {
             return found;
         }
-        let answer = tokio::time::timeout(look.patience, ask(endpoint, model))
+        let answer = tokio::time::timeout(PROBE_TIMEOUT, ask(&endpoint, &model))
             .await
             .unwrap_or(Found::Silent);
-        self.note(endpoint, model, answer, look)
+        let patient = Look {
+            patience: PROBE_TIMEOUT,
+            ..look
+        };
+        self.note(&endpoint, &model, answer, patient)
+    }
+
+    fn ask_ahead(&self, endpoint: &str, model: &str) {
+        let ages = self
+            .seen()
+            .as_ref()
+            .filter(|seen| seen.is_of(endpoint, model))
+            .is_some_and(|seen| seen.said.is_some() && seen.fresh(Look::AHEAD).is_none());
+        if ages && self.asking.try_lock().is_ok() {
+            tokio::spawn(
+                self.clone()
+                    .asked(endpoint.to_string(), model.to_string(), Look::AHEAD),
+            );
+        }
     }
 
     pub async fn look(&self, settings: &InstanceAiSettings, look: Look) -> Option<AiEngine> {
@@ -242,19 +269,14 @@ impl EngineWatch {
             return known(AiPlaceReason::ModelName);
         }
         if let Some(found) = self.known(endpoint, model, look) {
+            self.ask_ahead(endpoint, model);
             return Some(found.engine());
         }
-        let found = tokio::time::timeout(
-            look.patience + Duration::from_millis(100),
-            self.asked(endpoint, model, look),
-        )
-        .await
-        .unwrap_or_else(|_| {
-            self.seen()
-                .as_ref()
-                .filter(|seen| seen.is_of(endpoint, model))
-                .map_or(Found::Silent, |seen| seen.without_answer(look))
-        });
+        let asking = tokio::spawn(self.clone().asked(endpoint.clone(), model.clone(), look));
+        let found = match tokio::time::timeout(look.patience, asking).await {
+            Ok(Ok(found)) => found,
+            _ => self.note(endpoint, model, Found::Silent, look),
+        };
         Some(found.engine())
     }
 

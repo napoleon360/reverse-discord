@@ -43,7 +43,8 @@ Référence : l'AutoMod de Discord, et « AutoMod AI », une expérience limité
 | Message modifié | oui, à chaque modification du texte | le nouveau texte |
 | Message programmé | oui, à l'heure de l'envoi | son texte |
 | Message gardé hors ligne, ancien client | oui, comme un message ordinaire | son texte |
-| Carte d'activité envoyée par une personne | oui, comme un message ordinaire | un lien, sans identifiant |
+| Carte d'activité ou de résultat de partie, écrite par rcord au nom d'une personne | non | rien : la personne n'a pas écrit ce texte |
+| Extrait d'une alerte AutoMod, dans les résumés de conversations | non | rien : l'extrait peut venir d'un salon qui n'est pas résumé |
 | Message transféré | non | rien : le texte peut venir d'une conversation privée |
 | Réponse à un message | oui | la réponse seule, sans le message cité |
 | Robot, webhook, flux, réponse à une commande | non | rien |

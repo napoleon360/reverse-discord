@@ -840,6 +840,16 @@ pub fn activity_link(session_id: Snowflake) -> String {
     format!("{ACTIVITY_LINK_PREFIX}{session_id}")
 }
 
+pub fn is_activity_card(content: &str) -> bool {
+    [ACTIVITY_LINK_PREFIX, GAME_RESULT_LINK_PREFIX]
+        .iter()
+        .any(|prefix| {
+            content
+                .strip_prefix(prefix)
+                .is_some_and(|id| Snowflake::parse_decimal(id).is_some())
+        })
+}
+
 pub fn valid_state_key(key: &str) -> bool {
     let length = key.chars().count();
     (1..=ACTIVITY_STATE_KEY_MAX_CHARS).contains(&length)
@@ -867,6 +877,21 @@ pub fn clamp_players(requested: u16, ceiling: u16) -> u16 {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_card_written_by_the_server_is_told_from_what_a_person_writes() {
+        let id = Snowflake::from_u64(7);
+        assert!(is_activity_card(&activity_link(id)));
+        assert!(is_activity_card(&game_result_link(id)));
+        for written in [
+            String::new(),
+            GAME_RESULT_LINK_PREFIX.to_string(),
+            format!("{} venez jouer", activity_link(id)),
+            format!("Regardez {}", game_result_link(id)),
+        ] {
+            assert!(!is_activity_card(&written), "{written}");
+        }
+    }
 
     #[test]
     fn activity_identifiers_are_native_names_or_application_ids() {

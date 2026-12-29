@@ -4,10 +4,12 @@ use axum::extract::State;
 use axum::http::StatusCode as Code;
 use rcord_db::repos::instance;
 use rcord_db::Db;
+use rcord_proto::activity::{activity_link, game_result_link};
 use rcord_proto::e2ee::encode_base64url;
 use rcord_proto::ids::{Snowflake, SnowflakeGenerator};
 use rcord_proto::instance_ai::InstanceAiSettings;
 use rcord_proto::Permissions;
+use rcord_server::ai_place::Look;
 use rcord_server::auth::vault::TotpVault;
 use rcord_server::config::Config;
 use rcord_server::state::AppState;
@@ -44,6 +46,8 @@ enum Brain {
     Waiting,
     Steady(Duration),
     Drowned,
+    Mute,
+    Hesitant(Duration),
 }
 
 #[derive(Clone)]
@@ -104,9 +108,13 @@ async fn judged(
         Brain::Raw(answer) => answer
             .as_str()
             .map_or_else(|| answer.to_string(), str::to_string),
-        Brain::ByWord => by_word(),
+        Brain::ByWord | Brain::Hesitant(_) => by_word(),
         Brain::Steady(pace) => {
             tokio::time::sleep(pace).await;
+            by_word()
+        }
+        Brain::Mute => {
+            tokio::time::sleep(PATIENCE).await;
             by_word()
         }
         Brain::Drowned => {
@@ -129,6 +137,15 @@ async fn judged(
 }
 
 async fn show(State(ai): State<FakeAi>) -> (Code, axum::Json<Value>) {
+    let brain = ai.brain.lock().expect("brain").clone();
+    match brain {
+        Brain::Mute => {
+            ai.release.add_permits(1);
+            tokio::time::sleep(PATIENCE).await;
+        }
+        Brain::Hesitant(pace) => tokio::time::sleep(pace).await,
+        _ => {}
+    }
     match ai.shown.lock().expect("shown").clone() {
         Some(details) => (Code::OK, axum::Json(details)),
         None => (Code::NOT_FOUND, axum::Json(json!({}))),
@@ -2246,6 +2263,163 @@ async fn one_chatty_member_never_keeps_the_ai_from_another_server() {
 }
 
 #[tokio::test]
+async fn one_member_under_two_kinds_of_rules_never_keeps_the_ai_from_another_server() {
+    let place = Place::new("deuxvoies").await;
+    place.rule("Avant", &[block()], json!({})).await;
+    place
+        .rule("Ensuite", &[delete(), place.alert()], json!({}))
+        .await;
+    let elsewhere = place.elsewhere("voisin").await;
+    elsewhere
+        .rule("Arnaques", &[block()], json!({ "fallback": "hold" }))
+        .await;
+    elsewhere
+        .say(&elsewhere.member, elsewhere.room, "Bonjour")
+        .await;
+    place.say(&place.member, place.room, "Bonjour aussi").await;
+    place.settled().await;
+    let pace = Duration::from_millis(1_200);
+    place.ai.think(Brain::Steady(pace));
+    for turn in 0..3 {
+        let second = format!("Second bavardage {turn}");
+        let noise = async {
+            place
+                .say(
+                    &place.member,
+                    place.room,
+                    &format!("Premier bavardage {turn}"),
+                )
+                .await;
+            place.say(&place.member, place.room, &second).await;
+        };
+        let calm = async {
+            place.ai.reads(&second).await;
+            let started = Instant::now();
+            elsewhere
+                .refused(
+                    Method::POST,
+                    &format!("/channels/{}/messages", elsewhere.room),
+                    &elsewhere.member,
+                    json!({ "content": format!("Une ARNAQUE au calme {turn}") }),
+                    BLOCKED,
+                )
+                .await;
+            println!("the calm server waited {:?}", started.elapsed());
+        };
+        tokio::join!(noise, calm);
+    }
+    place.settled().await;
+    for rule in place.view().await["rules"].as_array().expect("rules") {
+        assert_eq!(rule["read"], 7, "nothing is lost at home: {rule}");
+    }
+    place.done();
+}
+
+#[tokio::test]
+async fn an_engine_slow_to_say_where_it_runs_is_not_mute_for_ever() {
+    let place = Place::new("hesitant").await;
+    place.rule("Arnaques", &[block()], json!({})).await;
+    place
+        .engine(|settings| settings.model = Some("un-modele-lent".into()))
+        .await;
+    place
+        .ai
+        .think(Brain::Hesitant(Duration::from_millis(2_500)));
+    place
+        .say(&place.member, place.room, "Une ARNAQUE trop tôt")
+        .await;
+    assert_eq!(place.view().await["place"], "unverified");
+    let deadline = Instant::now() + PATIENCE;
+    while place.view().await["place"] != "machine" {
+        assert!(Instant::now() < deadline, "the engine has answered since");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    place
+        .refused(
+            Method::POST,
+            &format!("/channels/{}/messages", place.room),
+            &place.member,
+            json!({ "content": "Une ARNAQUE ensuite" }),
+            BLOCKED,
+        )
+        .await;
+    assert_eq!(place.ai.texts(), ["Une ARNAQUE ensuite"]);
+    place.done();
+}
+
+#[tokio::test]
+async fn a_card_the_server_writes_for_a_player_is_never_judged() {
+    let place = Place::new("cartes").await;
+    place.rule("Liens", &[block()], json!({})).await;
+    place
+        .ai
+        .think(Brain::Raw(Value::String(verdict(true, 0.99))));
+    for card in [
+        activity_link(Snowflake::from_u64(41)),
+        game_result_link(Snowflake::from_u64(42)),
+    ] {
+        place.say(&place.member, place.room, &card).await;
+    }
+    assert!(place.ai.texts().is_empty(), "{:?}", place.ai.texts());
+    let forum = place
+        .channel(json!({ "name": "idees", "kind": "forum" }))
+        .await;
+    let card = activity_link(Snowflake::from_u64(43));
+    let said = format!("/channels/{}/messages", place.room);
+    let posts = format!("/channels/{forum}/forum/posts");
+    let poll = json!({ "question": "Qui vient ?", "answers": ["Moi", "Toi"] });
+    for (path, body) in [
+        (&said, json!({ "content": format!("{card} venez") })),
+        (&said, json!({ "content": card, "poll": poll })),
+        (&posts, json!({ "title": "Une ARNAQUE", "content": card })),
+    ] {
+        place
+            .refused(Method::POST, path, &place.member, body, BLOCKED)
+            .await;
+    }
+    assert_eq!(place.ai.texts().len(), 3);
+    place.done();
+}
+
+#[tokio::test]
+async fn a_question_that_hangs_never_keeps_a_message_more_than_two_seconds() {
+    let place = Place::new("suspens").await;
+    for name in ["Arnaques", "Injures", "Menaces"] {
+        place.rule(name, &[block()], json!({})).await;
+    }
+    place
+        .engine(|settings| settings.model = Some("un-autre-modele".into()))
+        .await;
+    place.ai.think(Brain::Mute);
+    let state = place.state.clone();
+    let patient = tokio::spawn(async move {
+        let settings = instance::ai_settings(&state.db.pool)
+            .await
+            .expect("settings");
+        state.engine_watch.look(&settings, Look::WORK).await
+    });
+    place
+        .ai
+        .release
+        .acquire()
+        .await
+        .expect("the patient question is asked")
+        .forget();
+    for text in ["Premier message", "Deuxième message"] {
+        let started = Instant::now();
+        place.say(&place.member, place.room, text).await;
+        let waited = started.elapsed();
+        assert!(waited < Duration::from_millis(2_600), "{text}: {waited:?}");
+    }
+    assert!(
+        !patient.is_finished(),
+        "the patient question is still asked"
+    );
+    patient.abort();
+    place.done();
+}
+
+#[tokio::test]
 async fn the_scheduled_messages_of_one_member_never_delay_those_of_another() {
     let place = Place::new("echeances").await;
     place.rule("Arnaques", &[block()], json!({})).await;
@@ -2304,6 +2478,53 @@ async fn the_scheduled_messages_of_one_member_never_delay_those_of_another() {
             .await
             .expect("order");
     assert_eq!(order, ["Premier", "Deuxième", "Troisième", "Quatrième"]);
+    place.done();
+}
+
+#[tokio::test]
+async fn a_message_that_disappears_never_waits_for_the_scheduled_ones() {
+    let place = Place::new("horloge").await;
+    place.rule("Arnaques", &[block()], json!({})).await;
+    let fleeting = place
+        .say(&place.member, place.room, "Un message éphémère")
+        .await;
+    place.ai.think(Brain::Waiting);
+    let hour = i64::try_from(AppState::now_secs()).expect("clock") + 3_600;
+    for turn in 0..4 {
+        place
+            .post(
+                "/scheduled-messages",
+                &place.member,
+                json!({ "channel_id": place.room, "content": format!("Programmé {turn}"), "send_at": hour }),
+            )
+            .await;
+    }
+    let tick = Duration::from_millis(20);
+    let clock = tokio::spawn(rcord_server::timers::run_every(
+        place.state.clone(),
+        tick,
+        tick,
+    ));
+    sqlx::query("UPDATE scheduled_messages SET send_at = ?")
+        .bind(hour - 3_605)
+        .execute(&place.state.db.pool)
+        .await
+        .expect("backdate");
+    place.ai.reads("Programmé 0").await;
+    sqlx::query("UPDATE messages SET expires_at = 1 WHERE id = ?")
+        .bind(fleeting.as_u64() as i64)
+        .execute(&place.state.db.pool)
+        .await
+        .expect("expire");
+    let gone = "SELECT COUNT(*) FROM messages WHERE content = 'Un message éphémère'";
+    place.eventually("the message is gone", gone, 0).await;
+    let sending: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM scheduled_messages WHERE status = 'sending'")
+            .fetch_one(&place.state.db.pool)
+            .await
+            .expect("scheduled");
+    assert!(sending > 0, "the scheduled messages still wait for the AI");
+    clock.abort();
     place.done();
 }
 
