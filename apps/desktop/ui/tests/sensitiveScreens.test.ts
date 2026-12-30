@@ -106,6 +106,7 @@ const LABELS: Record<string, readonly string[]> = {
   "components/EmbeddedActivityFrame.svelte": ['"activity-consent"'],
   "components/LinkConfirmModal.svelte": ['"link"'],
   "components/LoginScreen.svelte": ['"login"'],
+  "components/OAuth2AuthorizeView.svelte": ['"oauth-consent"'],
   "components/NativeDialog.svelte": ['{dialog.kind === "password" ? "generated-password" : undefined}'],
   "components/SecretPanel.svelte": ['"secret"'],
   "components/SecuritySettings.svelte": ['"backup-codes"', '"totp-key"'],
@@ -119,6 +120,7 @@ const LABELS: Record<string, readonly string[]> = {
   "components/plugins/PluginConsentModal.svelte": ['"plugin-consent"'],
   "components/plugins/PluginDialog.svelte": ['"plugin-dialog"'],
   "components/settings/AccountIdentitySettings.svelte": ['"passkeys"'],
+  "components/settings/AppOauthSettings.svelte": ['"oauth-secret"'],
   "components/settings/DeveloperPortal.svelte": ['"bot-token"'],
   "components/settings/DomainVerifyDialog.svelte": ['"domain-token"'],
   "components/settings/E2eeBackupSettings.svelte": ['"encryption"'],
@@ -196,6 +198,7 @@ const SHOWN_SECRETS: ReadonlyArray<Screen & { says: string }> = [
   { path: "SecuritySettings", props: { part: "totp" }, state: { pending: TOTP }, testid: "totp-qr", says: "" },
   { path: "SecuritySettings", props: { part: "totp" }, state: { backupCodes: ["abcd-efgh-ijkl-mnop"] }, testid: "totp-backup-code", says: "abcd-efgh-ijkl-mnop" },
   { path: "settings/DeveloperPortal", state: { applications: [ROBOT], selectedId: "5", tab: "bot", loading: false, token: { applicationId: "5", value: "robot-token" } }, testid: "portal-token-value", says: "robot-token" },
+  { path: "settings/AppOauthSettings", props: { applicationId: "5", name: "Site" }, state: { settings: { application_id: "5", redirect_uris: [], public_client: false, has_secret: true, version: 2 }, secret: "client-secret" }, testid: "portal-oauth-secret-value", says: "client-secret" },
   { path: "guild/GuildIntegrations", props: { guildId: "7" }, state: { loaded: true, revealed: { id: "9", url: "https://rcord.test/hooks/9/token" } }, testid: "webhook-url", says: "https://rcord.test/hooks/9/token" },
   { path: "VoiceMlsStatus", testid: "voice-mls-authenticator", says: "a1b2" },
   { path: "NativeDialog", props: { onclose: nothing, dialog: { kind: "password", secret: "made-here", length: 9, symbols: false } }, testid: "native-password-value", says: "made-here" },
@@ -311,11 +314,13 @@ test("each secret shown without a field sits on a screen whose label alone stops
   }
 });
 
-test("the three screens where one decides on what is written stop the themes, whole, for as long as they ask", async () => {
+test("the four screens where one decides on what is written stop the themes, whole, for as long as they ask", async () => {
   const session = { activity_id: "9", name: "Quiz", session_id: "1", channel_id: "2", guild_id: "7", seq: 0 };
   const link = { path: "LinkConfirmModal", props: { url: "https://vrai.example/x", label: "https://banque.example", onclose: nothing } };
   const robot = { path: "BotInvite", props: { onclose: nothing } };
   const preview = { id: "5", name: "Robot", description: null, icon_url: null, guilds: [{ id: "7", name: "Atelier" }] };
+  const site = { path: "OAuth2AuthorizeView", props: { onclose: nothing } };
+  const signIn = { account_id: "1", application_id: "5", name: "Site", description: "", icon_url: null, verified: false, scopes: ["identify", "email"], returns_to: { uri: "https://site.example/retour", host: "site.example", local: false }, email: "nora@example.org", sheltered: false };
   const identity = { path: "EmbeddedActivityFrame", props: { session } };
   const mounted = new Code('{ status: "mounted", key: 1, src: "about:blank", entry: "about:blank", host: { emit: () => undefined } }');
   const address = window.location;
@@ -323,6 +328,7 @@ test("the three screens where one decides on what is written stop the themes, wh
     { ...link, needs: { "link-confirm-host": "vrai.example", "link-confirm-mismatch": "Attention", "link-confirm-go": "Continuer" } },
     { ...robot, state: { preview }, search: "?permissions=2048", needs: { "bot-invite-permissions": "Administrateur", "bot-invite-authorize": "Autoriser" } },
     { ...robot, state: { preview }, search: "?permissions=0", needs: { "bot-invite-authorize": "Autoriser" } },
+    { ...site, state: { preview: signIn }, search: "?client_id=5&scope=identify%20email", needs: { "oauth-host": "site.example", "oauth-email": "nora@example.org", "oauth-accept": "Autoriser", "oauth-refuse": "Refuser" } },
     { ...identity, state: { view: mounted, consent: new Code("{ settle: () => undefined }") }, needs: { "activity-consent": "", "activity-consent-allow": "Autoriser", "activity-consent-deny": "Refuser" } },
   ];
   for (const { needs, search = "", ...screen } of asked) {

@@ -15,7 +15,7 @@ use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use rcord_db::repos::instance::{self, AccountDeletion};
-use rcord_db::repos::{admission, applications, security, sessions, users};
+use rcord_db::repos::{admission, applications, security, users};
 use rcord_proto::admin::{
     Account, ChangePasswordRequest, DeleteAccountRequest, InstanceInfo, RevokedSessions,
     DELETED_USER_NAME,
@@ -108,12 +108,15 @@ pub async fn change_password(
     let token = bearer(&headers)?.to_string();
     confirm_fresh(&state, &user, &body.current_password).await?;
     let hash = hash_blocking(body.new_password).await?;
-    if !users::set_password_hash(&state.db.pool, user.id, &hash).await? {
-        return Err(AppError::NotFound);
-    }
     let revoked_sessions = Change::of(&state, Mark::Person(user.id))
-        .write(sessions::revoke_others(&state.db.pool, user.id, &token))
-        .await?;
+        .write(users::replace_password(
+            &state.db.pool,
+            user.id,
+            &hash,
+            Some(&token),
+        ))
+        .await?
+        .ok_or(AppError::NotFound)?;
     announce_revocation(&state, user.id, Cut::Others(user.session_id));
     let device_token = super::auth::renew_devices(&state, user.id).await?;
     crate::system::notify(

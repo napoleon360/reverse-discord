@@ -54,6 +54,7 @@ pub mod messages;
 pub mod moderation;
 pub mod notes;
 pub mod notices;
+pub mod oauth;
 pub mod official_bot;
 pub mod onboarding;
 pub mod online_alerts;
@@ -211,6 +212,8 @@ mod j64b_tests;
 mod j65a_tests;
 #[cfg(test)]
 mod j65b_tests;
+#[cfg(test)]
+mod j66a_tests;
 #[cfg(test)]
 mod lot5_tests;
 #[cfg(test)]

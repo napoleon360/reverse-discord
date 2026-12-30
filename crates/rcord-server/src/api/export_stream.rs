@@ -141,6 +141,7 @@ async fn write_all(
         guild_boosts,
         public_names,
         invite_waits,
+        authorized_applications,
     } = head;
     out.raw("{\"format\":");
     out.value(&format)?;
@@ -217,6 +218,9 @@ async fn write_all(
     }
     if !invite_waits.is_empty() {
         out.field("invite_waits", &invite_waits)?;
+    }
+    if !authorized_applications.is_empty() {
+        out.field("authorized_applications", &authorized_applications)?;
     }
     out.raw("}");
     out.flush().await

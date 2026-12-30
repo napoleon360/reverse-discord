@@ -105,6 +105,17 @@ Une application tierce s’affiche dans une iframe du client web ; elle est trai
 - Identité côté serveur de l’application : code de 256 bits, 60 s, usage unique, émis après accord explicite de la personne et échangé par le jeton de robot de l’application contre une assertion d’identité. Aucun jeton d’accès n’est remis à l’application.
 - Limite assumée : une application approuvée voit le pseudo et l’avatar des participants de sa session et peut charger ses propres ressources depuis son origine (l’adresse IP des participants lui est donc visible, comme pour tout site visité). L’approbation vaut confiance pour cela ; elle se retire à tout moment.
 
+## Se connecter avec rcord (J66a)
+
+- Une application reçoit seulement ce que la personne a accepté sur un écran de rcord, toujours montré, après un clic. Elle ne lit jamais de message, de conversation secrète, de mot de passe ni l’administration.
+- Jetons `rcord_oat_` (1 heure) et `rcord_ort_` (30 jours, usage unique), codes de 60 secondes et secrets `rcord_ocs_` : tirés au hasard sur 256 bits, gardés en empreinte SHA-256, comparés à temps constant. Rejouer un code ou un ancien jeton de rafraîchissement ferme la connexion.
+- Un jeton OAuth n’ouvre que `/api/v1/oauth2/users/@me…` ; les sessions, les robots, le gateway, la voix, les fichiers et `/metrics` le refusent. Un essai le vérifie sur la liste réelle des routes.
+- Révoquer, changer de mot de passe, suspendre ou supprimer le compte, l’application ou son propriétaire coupe les accès dans la même écriture ; un échange en cours n’en recrée aucun. Une sauvegarde restaurée n’en ramène aucun.
+- Adresses de retour comparées lettre par lettre (port libre seulement vers la machine de la personne), `https://` obligatoire ailleurs ; PKCE `S256` obligatoire sans secret ; `iss` au retour contre la confusion entre serveurs.
+- Compte protégé : ni adresse e-mail ni liste des serveurs, et la même réponse qu’un refus.
+- Ce que rcord ne peut pas garantir : l’usage que l’application fait des données déjà lues. L’administrateur ne la contrôle pas ; l’écran dit si elle est vérifiée.
+- `/oauth2/token` : 30 échecs d’affilée par application et par adresse, puis un toutes les 10 secondes.
+
 ## Appels chiffrés, fonction expérimentale (J62b, J62c)
 
 Référence du protocole : `docs/protocol/voice-e2ee.md`. Le réglage de départ est « Non chiffré » ; un salon vocal ou les appels d’une conversation peuvent passer à « Chiffré (expérimental) ».

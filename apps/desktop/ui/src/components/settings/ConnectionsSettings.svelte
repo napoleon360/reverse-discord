@@ -41,6 +41,7 @@
   import ConnectionMark from "../ConnectionMark.svelte";
   import Icon from "../Icon.svelte";
   import RcordSwitch from "../RcordSwitch.svelte";
+  import AuthorizedApps from "./AuthorizedApps.svelte";
 
   type Permission = { name: string; label: string; state: string };
 
@@ -645,13 +646,7 @@
       {/each}
     </ul>
   </fieldset>
-  <fieldset class="ui-section">
-    <legend>Applications autorisées</legend>
-    <p class="ui-empty" data-testid="connections-apps-empty">
-      Aucune application tierce n'a accès à votre compte : rcord ne délivre aucun jeton OAuth à une application
-      extérieure. Vos propres robots se gèrent dans Paramètres → Développeurs.
-    </p>
-  </fieldset>
+  <AuthorizedApps />
 </div>
 
 {#if confirming}

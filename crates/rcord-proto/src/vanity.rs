@@ -104,6 +104,7 @@ pub const RESERVED_SLUGS: &[&str] = &[
     "new",
     "null",
     "oauth",
+    "oauth2",
     "official-bot",
     "offline",
     "opt",

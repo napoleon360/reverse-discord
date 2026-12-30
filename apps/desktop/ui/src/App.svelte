@@ -111,6 +111,7 @@
   let channelDraft = $state<ChannelDraft | null>(null);
   let inviteOpen = $state(false);
   let botInvite = $state(window.location.pathname.startsWith("/bot-invite/"));
+  let signInRequest = $state(/^\/oauth2\/authorize\/?$/.test(window.location.pathname));
   let accountLink = $state(takeAccountLink(window.location, window.history));
   let mobile = $state(window.matchMedia(MOBILE_QUERY).matches);
   let compact = $state(window.matchMedia(COMPACT_QUERY).matches);
@@ -1054,6 +1055,14 @@
     <loaded.default onclose={() => (botInvite = false)} />
   {:catch}
     <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Installation du robot indisponible hors ligne : reconnectez-vous puis réessayez.</p>
+  {/await}
+{/if}
+
+{#if signInRequest && !signedOut}
+  {#await import("./components/OAuth2AuthorizeView.svelte") then loaded}
+    <loaded.default onclose={() => (signInRequest = false)} />
+  {:catch}
+    <p class="ui-hint lazy-offline" role="status" data-testid="lazy-offline">Demande de connexion indisponible hors ligne : reconnectez-vous puis réessayez.</p>
   {/await}
 {/if}
 

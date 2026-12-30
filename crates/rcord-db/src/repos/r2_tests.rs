@@ -182,7 +182,7 @@ async fn closed(db: Db) {
 }
 
 fn is_ours(row: &str) -> bool {
-    const CHANGED: [&str; 52] = [
+    const CHANGED: [&str; 56] = [
         "table guild_events ",
         "table reports ",
         "table voice_departures",
@@ -235,6 +235,10 @@ fn is_ours(row: &str) -> bool {
         "table automod_alerts ",
         "index idx_automod_rules_guild ",
         "index idx_automod_alerts_false_positive ",
+        "table applications ",
+        "table oauth_",
+        "index idx_oauth_",
+        "trigger trg_oauth_",
     ];
     let index = row
         .strip_prefix("index ")
@@ -250,6 +254,7 @@ fn is_ours(row: &str) -> bool {
         || row.contains("sqlite_autoindex_guild_channel_daily_stats_")
         || row.contains("sqlite_autoindex_guild_hourly_activity_")
         || row.contains("sqlite_autoindex_guild_invite_")
+        || row.contains("sqlite_autoindex_oauth_")
         || row.contains("idx_guild_public_names_user")
         || index.is_some_and(|name| REFERENCE_INDEXES.contains(&format!("INDEX {name} ON")))
 }

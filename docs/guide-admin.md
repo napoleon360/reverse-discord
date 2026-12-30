@@ -384,7 +384,7 @@ Le serveur doit être arrêté. La restauration remplace la base (et retire ses 
 rcord-cli admin restore <dossier de sauvegarde> --yes
 ```
 
-Sans `--yes`, la commande refuse et rappelle d’arrêter `rcord-server`. Elle affiche `<base restaurée> <fichiers> <version du schéma>`, puis, s’il y en avait, le nombre de salons publics sur le web qu’elle a fermés : une restauration n’en rouvre jamais aucun. Si la sauvegarde contenait votre accord pour un service d’IA extérieur, elle le retire aussi et l’écrit : l’IA reste en pause jusqu’à ce que vous l’acceptiez de nouveau dans le Panneau Admin. Si un serveur résumait ses salons 18+, elle éteint ce réglage, supprime ces résumés et l’écrit aussi.
+Sans `--yes`, la commande refuse et rappelle d’arrêter `rcord-server`. Elle affiche `<base restaurée> <fichiers> <version du schéma>`, puis, s’il y en avait, le nombre de salons publics sur le web qu’elle a fermés : une restauration n’en rouvre jamais aucun. Si la sauvegarde contenait votre accord pour un service d’IA extérieur, elle le retire aussi et l’écrit : l’IA reste en pause jusqu’à ce que vous l’acceptiez de nouveau dans le Panneau Admin. Si un serveur résumait ses salons 18+, elle éteint ce réglage, supprime ces résumés et l’écrit aussi. Elle retire enfin tous les accès donnés à des sites par « Se connecter avec rcord » et en écrit le nombre (section 29).
 
 Sur le Pi (jamais exécuté) : `sudo /opt/rcord/restore.sh /var/lib/rcord/backups/rcord-<horodatage> --yes` arrête `rcord-server`, restaure sous l’utilisateur `rcord`, puis redémarre le service ; il reste arrêté si la restauration échoue. Le dossier doit être lisible par l’utilisateur `rcord`.
 
@@ -945,3 +945,19 @@ Les membres partagent leurs thèmes, packs de sons et plugins JavaScript isolés
 - **En ligne de commande** : `rcord-cli admin instance-ai --automod true|false`, `--external true|false` et `--confirm-external`. La commande affiche le réglage et l’endroit où tourne le moteur ; sans option, elle ne change rien. Le serveur en tient compte dès le message suivant ; un écran déjà ouvert le montre à sa prochaine ouverture.
 - **Tout couper d’un coup** : éteignez « Permettre l’AutoMod par l’IA » ; les verdicts en cours sont jetés. Les règles restent écrites et reprennent si vous le permettez de nouveau.
 - **La qualité des verdicts dépend du modèle** et n’a pas été mesurée : essayez chaque règle avec « Essayer », et commencez par une alerte seule.
+
+## 29. Se connecter avec rcord (J66a)
+
+- **Rien à activer.** Toute personne qui crée une application dans *Paramètres → Développeurs* peut enregistrer des adresses de retour dans l’onglet « OAuth2 » et proposer « Se connecter avec rcord » sur son site. Chaque personne accepte ou refuse elle-même.
+- **Ce qui est gardé.** L’accord (compte, application, droits, dates) et l’empreinte des jetons. Le ménage habituel efface les codes et les connexions finis. Aucun jeton, code, secret, `state` ni adresse e-mail n’est écrit dans les journaux.
+- **Adresse de l’instance.** Les adresses annoncées aux sites viennent de `RCORD_PUBLIC_URL`, sinon de `RCORD_PUBLIC_HOST` en HTTPS. Vérifiez-les : `curl -s https://votre-instance.example/.well-known/oauth-authorization-server`.
+- **Caddy.** `install-pi.sh` réécrit le Caddyfile à chaque mise à jour : rien à faire. Dans un Caddyfile tenu à la main, la ligne à recopier est :
+
+    ```
+    @backend path /api/* /gateway /health /plugin-sandbox /public /public/* /robots.txt /.well-known/*
+    ```
+
+    puis `sudo systemctl reload caddy`. Sans elle, le reste marche ; seul un logiciel qui cherche les adresses par `/.well-known/` peut ne pas les trouver.
+- **Couper les accès d’une personne** : suspendre son compte ou changer son mot de passe (Panneau Admin ou `rcord-cli`) retire aussitôt tous les accès donnés à des sites. Rétablir le compte ne les ramène pas.
+- **Couper une application** : suspendre le compte de son propriétaire retire tous les accès qu’elle avait reçus ; les personnes devront accepter de nouveau.
+- **Sauvegarde restaurée.** `rcord-cli admin restore` et `restore.sh` effacent tous les accès donnés aux sites et affichent leur nombre : une ancienne sauvegarde ne rend pas un accès révoqué depuis.

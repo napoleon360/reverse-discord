@@ -735,6 +735,10 @@ export const REST_ROUTES: readonly DocRoute[] = [
   { method: "POST", path: "/interactions/{id}/{token}/followups", who: "Aucune", summary: "Messages de suivi publics ou éphémères, 10 au plus." },
   { method: "PATCH", path: "/applications/{id}/activity", who: "Personne", summary: "Déclarer l'activité embarquée de l'application { entry_url, description, max_players, enabled } : HTTPS strict sur un nom public, sans port, identifiants ni fragment (40119) ; l'administrateur de l'instance approuve l'adresse exacte." },
   { method: "POST", path: "/activities/codes/exchange", who: "Robot", summary: "Échanger le code remis par authorize() du SDK rcord-embedded-app { code } contre l'identité vérifiée du participant (60 secondes, usage unique, lié à l'application ; 40121 sinon)." },
+  { method: "POST", path: "/oauth2/token", who: "Application", summary: "« Se connecter avec rcord » : échanger un code (60 secondes, une fois) ou un jeton de rafraîchissement (une fois, 30 jours) contre { access_token, refresh_token, scope } ; formulaire seulement, secret en Basic ou dans le corps, code_verifier obligatoire sans secret. Relire scope : la personne a pu refuser un droit." },
+  { method: "POST", path: "/oauth2/token/revoke", who: "Application", summary: "Fermer la connexion d'un jeton OAuth { token } ; 200 même s'il est inconnu." },
+  { method: "GET", path: "/oauth2/users/@me", who: "Jeton OAuth", summary: "identify : identifiant, noms, avatar, bannière ; email et verified si la personne l'a accepté et que son adresse est vérifiée." },
+  { method: "GET", path: "/oauth2/users/@me/guilds · …/guilds/{id}/member", who: "Jeton OAuth", summary: "guilds et guilds.members.read : les serveurs de la personne, puis son pseudo et ses rôles dans l'un d'eux. Aucun autre chemin n'accepte un jeton OAuth (403)." },
   { method: "POST", path: "/webhooks/{id}/{token}", who: "Aucune", summary: "Webhook entrant : 5 envois par 5 secondes." },
   { method: "GET · POST", path: "/guilds/{id}/automations", who: "Personne", summary: "Automatisations sans code (« Gérer le serveur »)." },
 ];

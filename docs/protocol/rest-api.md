@@ -516,6 +516,7 @@ TOTP selon la RFC 6238 : HMAC-SHA1, 6 chiffres, pas de 30 secondes, une période
 - `messages` : messages de salon qu’il a écrits et non supprimés, `[{ id, guild_id, channel_id, channel_name, content, reply_to, edited, pinned, created_at }]` ; `dm_messages` : ses messages privés non supprimés, `[{ id, dm_id, content, reply_to, edited, pinned, created_at }]`. Les messages des autres n’y figurent pas.
 - `attachments` : ses envois, `[{ id, message_id, dm_message_id, filename, content_type, size_bytes, created_at }]` (métadonnées seulement, les fichiers se téléchargent par leurs liens) ; `sessions` : comme `GET /auth/sessions`.
 - Depuis J22 : `close_friends: [{ user_id, username, created_at }]`, la liste des amis proches de l’appelant (sans changer `version`).
+- Depuis J66a : `authorized_applications: [{ application_id, name, scopes, created_at, updated_at, last_used_at? }]`, sans jeton ni code.
 - Jamais exportés : l’empreinte du mot de passe, le secret TOTP, les empreintes des codes de secours et des jetons.
 - 5 exports par 10 minutes.
 - Depuis la finalisation de J15, l’archive est écrite en flux (`Transfer-Encoding: chunked`, sans `Content-Length`) et en JSON compact : les messages, messages privés et envois sont lus par pages de 500 et envoyés par morceaux de 64 Kio, un client lent freinant la lecture. Une erreur en cours d’écriture coupe la réponse : l’archive reçue est alors du JSON incomplet, jamais une archive valide tronquée.
@@ -2225,3 +2226,54 @@ Migration `0080_j65a_insights.sql` : six tables vides, une colonne de `guild_app
 - Un modèle de serveur garde `policy` ; la règle importée arrive éteinte.
 
 Migration `0081_j65b_ai_policy.sql` : `automod_rules` reconstruite (nouveau déclencheur, `outside_ack`), cinq colonnes de `automod_alerts` ; aucune règle existante ne change.
+
+## Se connecter avec rcord : serveur d’autorisation OAuth 2.0 (J66a)
+
+Un site ou un logiciel envoie la personne sur la page `/oauth2/authorize` de l’instance ; elle accepte ou refuse ; le site échange le code reçu contre des jetons. Référence Discord : `docs/parite/connexion-oauth-j66a.md`.
+
+### Page d’autorisation
+
+`/oauth2/authorize?client_id=&redirect_uri=&response_type=code&scope=&state=&code_challenge=&code_challenge_method=S256`
+
+- `client_id` : identifiant de l’application. `redirect_uri` : une adresse enregistrée, comparée lettre par lettre ; pour `http://127.0.0.1`, `http://[::1]` et `http://localhost`, seul le port est libre. `state` : 1 024 caractères au plus, sans caractère de contrôle, rendu tel quel. Un paramètre répété est refusé.
+- PKCE : `S256` seulement ; obligatoire pour une application publique (sans secret). `code_challenge` sans `code_verifier` à l’échange, ou l’inverse, est refusé.
+- `scope`, séparées par une espace : `identify` ; `email`, `guilds` et `guilds.members.read`, toujours avec `identify` ; `bot` ; `applications.commands`, seulement avec `bot` (dont les commandes arrivent déjà). Toute autre portée, ou `applications.commands` seule : `invalid_scope`.
+- `bot` accepte `permissions` (masque), `guild_id` et `disable_guild_select=true`. `scope=bot` seul installe le robot et ne renvoie vers aucun site ; `bot` avec `identify` installe, puis renvoie un code, `guild_id` et `permissions`.
+- L’écran est toujours montré, même si l’accord existe déjà ; `prompt` est ignoré. Rien ne part vers le site avant un clic : une application inconnue ou une adresse non enregistrée s’affiche chez rcord, une demande mal formée aussi, avec un bouton pour retourner sur le site.
+- Retour : `code`, `state`, `iss` (RFC 9207), ou `error` (`access_denied`, `invalid_request`, `invalid_scope`, `unsupported_response_type`), `state`, `iss`.
+- Le dernier accord remplace le précédent : décocher un droit le retire aussi aux jetons déjà remis à cette application.
+
+### Jetons
+
+- `POST /oauth2/token`, formulaire `application/x-www-form-urlencoded` seulement. L’application s’authentifie par l’en-tête `Authorization: Basic` ou par `client_id` et `client_secret` dans le corps ; une application publique envoie `client_id` seul.
+    - `grant_type=authorization_code` avec `code`, `redirect_uri` (la même) et `code_verifier`. Un code dure 60 secondes et sert une fois ; le rejouer ferme la connexion qu’il a ouverte.
+    - `grant_type=refresh_token` avec `refresh_token`, et `scope` pour demander moins de droits. Chaque renouvellement remplace les deux jetons ; rejouer un ancien jeton de rafraîchissement ferme toute la connexion.
+    - Réponse : `{ access_token, token_type: "Bearer", expires_in: 3600, refresh_token, scope }`. Lisez `scope` : la personne a pu refuser un droit. Le jeton de rafraîchissement dure 30 jours, repoussés à chaque renouvellement.
+- `POST /oauth2/token/revoke` (RFC 7009) avec `token` : ferme la connexion de ce jeton, 200 même pour un jeton inconnu.
+- Erreurs (RFC 6749) `{ error, error_description }` : `invalid_request`, `invalid_client` (401), `invalid_grant`, `invalid_scope`, `unsupported_grant_type`, `temporarily_unavailable` (429 avec `Retry-After`), `server_error`. Les échecs sont comptés par application et par adresse : 30 d’affilée, puis un toutes les 10 secondes.
+- `GET /.well-known/oauth-authorization-server` : métadonnées (RFC 8414).
+
+### Lire le compte
+
+`Authorization: Bearer rcord_oat_…`, 401 `invalid_token` ou 403 `insufficient_scope` avec `WWW-Authenticate`.
+
+- `GET /oauth2/users/@me` (`identify`) → `{ id, username, display_name, avatar_url, banner_url, email?, verified? }`. `email` n’est présent que si l’adresse est vérifiée et que la personne l’a accepté ; sinon rien ne dit pourquoi.
+- `GET /oauth2/users/@me/guilds` (`guilds`) → `[{ id, name, icon_url, banner_url, owner, permissions }]`, les serveurs dont la personne est membre au moment de la lecture. Aucun salon.
+- `GET /oauth2/users/@me/guilds/{guild_id}/member` (`guilds.members.read`) → `{ guild_id, user_id, nick, role_ids, joined_at }`, 404 si elle n’en est pas membre.
+- Un jeton OAuth n’ouvre aucune autre route : 403 partout ailleurs, 401 s’il est fini. Le gateway et la voix le refusent.
+
+Un accès tombe aussitôt, avec ses codes et ses jetons, quand la personne le révoque, quand son mot de passe change (par elle, par e-mail ou code de secours, par un administrateur ou `rcord-cli`), quand son compte est suspendu ou supprimé, quand l’application est supprimée, quand le propriétaire de l’application est suspendu ou supprimé, et après une restauration de sauvegarde. Un compte protégé ne partage ni son adresse ni ses serveurs ; l’application reçoit la même réponse que si la personne avait refusé.
+
+### Navigateur
+
+`/oauth2/token`, `/oauth2/token/revoke`, `/oauth2/users/@me…` et les métadonnées répondent à toutes les origines (`Access-Control-Allow-Origin: *`), sans cookie. Les autres routes gardent leur règle.
+
+### Écrans de rcord (session d’une personne)
+
+- `POST /oauth2/authorize/preview` : la demande (sans `state`) → `{ account_id, application_id, name, description, icon_url, verified, scopes, returns_to?, fault?, email?, sheltered }`. 404 application inconnue, 400 `40193` adresse non enregistrée.
+- `POST /oauth2/authorize` : la demande, `state?`, `account_id` (le compte affiché ; 403 `40194` si un autre répond), `accepted`, `share_email`, `share_guilds`, `guild_id?`, `permissions?` → `{ location?, installed_in? }`. 403 `40195` au-delà de 100 applications autorisées.
+- `GET /oauth2/authorizations` → `[{ application_id, name, icon_url, verified, scopes, created_at, last_used_at? }]` ; `DELETE /oauth2/authorizations/{application_id}` révoque et rend la liste. Événement `OAUTH_AUTHORIZATIONS_UPDATE` (`{}`) aux appareils de la personne.
+- `GET` et `PUT /applications/{id}/oauth2` (propriétaire) : `{ redirect_uris, public_client, version }`, dix adresses de 512 caractères au plus, en `https://` (ou `http://` vers la machine de la personne), sans `#`, sans nom ni mot de passe. 403 `40183` : modifié ailleurs depuis la lecture. Une adresse retirée rend ses codes en attente inutilisables. Passer en application publique efface le secret.
+- `POST /applications/{id}/oauth2/reset-secret` `{ version }` → `{ client_secret, settings }`, montré une fois.
+
+Migration `0086_j66a_oauth_provider.sql` : quatre colonnes d’`applications`, tables `oauth_grants`, `oauth_codes` et `oauth_logins`. Export du compte : `authorized_applications`.

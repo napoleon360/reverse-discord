@@ -84,7 +84,7 @@ fn now() -> i64 {
     i64::try_from(AppState::now_secs()).unwrap_or(i64::MAX)
 }
 
-fn throttle_changes(state: &AppState, user_id: UserId) -> AppResult<()> {
+pub(super) fn throttle_changes(state: &AppState, user_id: UserId) -> AppResult<()> {
     state.throttle(
         &format!("application-change:{user_id}"),
         CHANGE_LIMIT,
@@ -139,7 +139,7 @@ pub(super) async fn shown(
     present(state, &record).await
 }
 
-async fn owned(
+pub(super) async fn owned(
     state: &AppState,
     application_id: u64,
     owner: UserId,
@@ -713,15 +713,26 @@ pub async fn install(
     Path(application_id): Path<u64>,
     Json(body): Json<InstallRequest>,
 ) -> AppResult<Json<ApplicationInstall>> {
+    install_for(&state, user.id, application_id, &body)
+        .await
+        .map(Json)
+}
+
+pub(super) async fn install_for(
+    state: &AppState,
+    user_id: UserId,
+    application_id: u64,
+    body: &InstallRequest,
+) -> AppResult<ApplicationInstall> {
     state.throttle(
-        &format!("application-install:{}", user.id),
+        &format!("application-install:{user_id}"),
         INSTALL_LIMIT,
         INSTALL_WINDOW,
     )?;
-    let record = installable(&state, application_id).await?;
+    let record = installable(state, application_id).await?;
     let pool = &state.db.pool;
     let guild_id = body.guild_id;
-    super::guilds::require_permission(&state, guild_id, user.id, Permissions::MANAGE_GUILD).await?;
+    super::guilds::require_permission(state, guild_id, user_id, Permissions::MANAGE_GUILD).await?;
     if moderation::is_banned(pool, guild_id, record.bot_user_id).await? {
         return Err(AppError::Forbidden);
     }
@@ -732,20 +743,16 @@ pub async fn install(
         let role_id = applications::install(pool, guild_id, record.id)
             .await?
             .and_then(|install| install.role_id);
-        return Ok(Json(
-            describe_install(&state, &record, guild_id, role_id).await?,
-        ));
+        return describe_install(state, &record, guild_id, role_id).await;
     }
     let seat = Seat {
         guild_id,
-        authority: user.id,
-        actor: user.id,
+        authority: user_id,
+        actor: user_id,
         permissions: body.permissions,
     };
-    let role_id = seat_bot(&state, &record, seat).await?;
-    Ok(Json(
-        describe_install(&state, &record, guild_id, Some(role_id)).await?,
-    ))
+    let role_id = seat_bot(state, &record, seat).await?;
+    describe_install(state, &record, guild_id, Some(role_id)).await
 }
 
 struct Seat {

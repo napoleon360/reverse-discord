@@ -177,7 +177,8 @@ export const SETTINGS_TREE: readonly TreeEntry[] = [
       { label: "Vérifier un domaine", anchor: "linked-accounts" },
       { label: "Appareils mémorisés" },
       { label: "Autorisations du navigateur" },
-      { label: "Applications autorisées" },
+      { label: "Applications autorisées", anchor: "authorized-apps" },
+      { label: "Révoquer l'accès d'un site", anchor: "authorized-apps" },
     ],
   },
   {

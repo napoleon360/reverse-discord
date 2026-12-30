@@ -593,18 +593,34 @@ pub async fn password_hash(pool: &SqlitePool, id: UserId) -> sqlx::Result<Option
     Ok(row.map(|(hash,)| hash))
 }
 
-pub async fn set_password_hash(
+pub async fn replace_password(
     pool: &SqlitePool,
     id: UserId,
     password_hash: &str,
-) -> sqlx::Result<bool> {
+    kept_token: Option<&str>,
+) -> sqlx::Result<Option<u64>> {
+    let mut tx = super::begin_immediate(pool).await?;
     let updated =
         sqlx::query("UPDATE users SET password_hash = ? WHERE id = ? AND deleted_at IS NULL")
             .bind(password_hash)
             .bind(id.as_u64() as i64)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
-    Ok(updated.rows_affected() == 1)
+    if updated.rows_affected() != 1 {
+        tx.rollback().await?;
+        return Ok(None);
+    }
+    let revoked = sqlx::query(
+        "UPDATE sessions SET revoked = 1
+         WHERE user_id = ? AND token_hash IS NOT ? AND revoked = 0
+           AND expires_at > CAST(strftime('%s', 'now') AS INTEGER)",
+    )
+    .bind(id.as_u64() as i64)
+    .bind(kept_token.map(super::sessions::token_hash))
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Some(revoked.rows_affected()))
 }
 
 pub async fn presence_status(pool: &SqlitePool, id: UserId) -> sqlx::Result<PresenceStatus> {

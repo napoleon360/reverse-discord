@@ -1,4 +1,5 @@
 use super::admin::InstanceAdmin;
+use crate::auth::code::{code_digest, OneTimeCode};
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -6,22 +7,20 @@ use crate::storage::unfurl::is_public_address;
 use axum::extract::{Path, State};
 use axum::routing::{get, patch, put};
 use axum::{Json, Router};
-use rand::RngCore;
 use rcord_db::repos::activity_apps::{self, ActivityAppRecord, ActivityConfig};
 use rcord_db::repos::users;
 use rcord_proto::activity::{
     ActivityCatalogEntry, ActivityCode, ActivityKind, ActivityLaunch, ActivityRef,
     AdminActivityApp, AdminActivityApps, ApplicationActivity, ReviewActivityRequest,
-    UpdateApplicationActivityRequest, ACTIVITY_CODES_PER_USER, ACTIVITY_CODE_BYTES,
-    ACTIVITY_CODE_TTL_SECS, ACTIVITY_DESCRIPTION_MAX_CHARS, ACTIVITY_ENTRY_URL_MAX_CHARS,
-    ACTIVITY_ENTRY_URL_REFUSED, ACTIVITY_ENTRY_URL_REFUSED_CODE, ACTIVITY_FRAME_ORIGINS_MAX,
-    ACTIVITY_PLAYERS_MAX, ACTIVITY_PLAYERS_MIN,
+    UpdateApplicationActivityRequest, ACTIVITY_CODES_PER_USER, ACTIVITY_CODE_TTL_SECS,
+    ACTIVITY_DESCRIPTION_MAX_CHARS, ACTIVITY_ENTRY_URL_MAX_CHARS, ACTIVITY_ENTRY_URL_REFUSED,
+    ACTIVITY_ENTRY_URL_REFUSED_CODE, ACTIVITY_FRAME_ORIGINS_MAX, ACTIVITY_PLAYERS_MAX,
+    ACTIVITY_PLAYERS_MIN,
 };
 use rcord_proto::application::Application;
 use rcord_proto::ids::{ApplicationId, Snowflake, UserId};
 use rcord_proto::ProtoError;
 use reqwest::Url;
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -208,10 +207,6 @@ pub struct ActivityApps {
     codes: Mutex<HashMap<[u8; 32], IssuedCode>>,
 }
 
-fn digest(code: &str) -> [u8; 32] {
-    Sha256::digest(code.as_bytes()).into()
-}
-
 impl ActivityApps {
     pub fn with_resolver(resolver: EntryResolver) -> Self {
         Self {
@@ -239,9 +234,7 @@ impl ActivityApps {
         session_id: Snowflake,
         now: Instant,
     ) -> ActivityCode {
-        let mut bytes = [0u8; ACTIVITY_CODE_BYTES];
-        rand::thread_rng().fill_bytes(&mut bytes);
-        let code = hex::encode(bytes);
+        let OneTimeCode { raw: code, digest } = OneTimeCode::fresh();
         let mut codes = self.codes.lock().unwrap_or_else(PoisonError::into_inner);
         codes.retain(|_, issued| issued.expires > now);
         let mut own: Vec<([u8; 32], Instant)> = codes
@@ -264,7 +257,7 @@ impl ActivityApps {
             }
         }
         codes.insert(
-            digest(&code),
+            digest,
             IssuedCode {
                 user_id,
                 application_id,
@@ -285,10 +278,7 @@ impl ActivityApps {
         application_id: ApplicationId,
         now: Instant,
     ) -> Option<IssuedCode> {
-        if code.len() != ACTIVITY_CODE_BYTES * 2 {
-            return None;
-        }
-        let key = digest(code);
+        let key = code_digest(code)?;
         let mut codes = self.codes.lock().unwrap_or_else(PoisonError::into_inner);
         let issued = *codes.get(&key)?;
         if issued.application_id != application_id {

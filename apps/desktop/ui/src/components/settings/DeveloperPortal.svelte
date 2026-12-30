@@ -21,13 +21,15 @@
   import RcordSwitch from "../RcordSwitch.svelte";
   import AppActivitySettings from "./AppActivitySettings.svelte";
   import AppDiscoverySettings from "./AppDiscoverySettings.svelte";
+  import AppOauthSettings from "./AppOauthSettings.svelte";
 
-  type Tab = "general" | "bot" | "install" | "discovery" | "activity" | "commands";
+  type Tab = "general" | "bot" | "install" | "oauth" | "discovery" | "activity" | "commands";
 
   const TABS: ReadonlyArray<{ id: Tab; label: string }> = [
     { id: "general", label: "Informations générales" },
     { id: "bot", label: "Robot" },
     { id: "install", label: "Installation" },
+    { id: "oauth", label: "OAuth2" },
     { id: "discovery", label: "Découverte" },
     { id: "activity", label: "Activité" },
     { id: "commands", label: "Commandes" },
@@ -482,6 +484,10 @@
               <span class="ui-hint">Masque : <code>{permissions}</code></span>
             </div>
           </div>
+        {:else if tab === "oauth"}
+          {#key selected.id}
+            <AppOauthSettings applicationId={selected.id} name={selected.name} />
+          {/key}
         {:else if tab === "discovery"}
           {#key selected.id}
             <AppDiscoverySettings applicationId={selected.id} />

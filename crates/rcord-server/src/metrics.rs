@@ -170,6 +170,11 @@ pub async fn authorize(state: &AppState, bearer: Option<&str>) -> AppResult<Metr
     if dedicated {
         return Ok(MetricsAccess::Granted);
     }
+    match crate::auth::oauth::refusal(state, token).await? {
+        Some(AppError::Forbidden) => return Ok(MetricsAccess::Forbidden),
+        Some(_) => return Ok(MetricsAccess::Unauthorized),
+        None => {}
+    }
     let Some(session) = sessions::authenticate(&state.db.pool, token).await? else {
         return Ok(MetricsAccess::Unauthorized);
     };

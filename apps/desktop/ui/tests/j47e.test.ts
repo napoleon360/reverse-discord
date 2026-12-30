@@ -97,7 +97,7 @@ test("the current place is written as a channel path and read back after a reloa
   assert.equal(preferredGuild(guild, ["5"]), null, "a server left since then falls back to the first one");
   assert.equal(preferredGuild(dm, ["10"]), null);
   assert.ok(shouldWritePath("/") && shouldWritePath("/channels/1/2"));
-  assert.ok(!shouldWritePath("/invite/AbC123") && !shouldWritePath("/bot-invite/1"));
+  assert.ok(!shouldWritePath("/invite/AbC123") && !shouldWritePath("/bot-invite/1") && !shouldWritePath("/oauth2/authorize"));
 });
 
 test("global custom keybinds need Ctrl, Alt or Win except on function and keypad keys", () => {

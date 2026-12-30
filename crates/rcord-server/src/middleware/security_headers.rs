@@ -1,9 +1,11 @@
 use crate::config::HttpPolicy;
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::header::{
-    AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HOST, ORIGIN,
-    REFERRER_POLICY, RETRY_AFTER, SET_COOKIE, STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS,
-    X_FRAME_OPTIONS,
+    ACCESS_CONTROL_ALLOW_CREDENTIALS, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
+    ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS, ACCESS_CONTROL_MAX_AGE,
+    ACCESS_CONTROL_REQUEST_METHOD, AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY,
+    CONTENT_TYPE, COOKIE, HOST, ORIGIN, REFERRER_POLICY, RETRY_AFTER, SET_COOKIE,
+    STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
@@ -265,6 +267,57 @@ pub fn cors_layer(policy: &Arc<HttpPolicy>) -> CorsLayer {
             HeaderName::from_static(rcord_proto::marketplace::SHA256_HEADER),
         ])
         .max_age(PREFLIGHT_MAX_AGE)
+}
+
+pub fn is_open_to_every_site(path: &str) -> bool {
+    const PEOPLE: &str = "/api/v1/oauth2/users/@me";
+    [
+        "/api/v1/oauth2/token",
+        "/api/v1/oauth2/token/revoke",
+        crate::api::oauth2::METADATA_ROUTE,
+        PEOPLE,
+    ]
+    .contains(&path)
+        || path
+            .strip_prefix(PEOPLE)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+pub async fn open_to_every_site(mut req: Request, next: Next) -> Response {
+    if !is_open_to_every_site(req.uri().path()) {
+        return next.run(req).await;
+    }
+    let asks_first = req.method() == Method::OPTIONS
+        && req.headers().contains_key(ACCESS_CONTROL_REQUEST_METHOD);
+    let mut response = if asks_first {
+        let mut response = StatusCode::NO_CONTENT.into_response();
+        let headers = response.headers_mut();
+        headers.insert(
+            ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, POST"),
+        );
+        headers.insert(
+            ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("authorization, content-type"),
+        );
+        headers.insert(
+            ACCESS_CONTROL_MAX_AGE,
+            HeaderValue::from(PREFLIGHT_MAX_AGE.as_secs()),
+        );
+        response
+    } else {
+        req.headers_mut().remove(ORIGIN);
+        req.headers_mut().remove(COOKIE);
+        next.run(req).await
+    };
+    let headers = response.headers_mut();
+    headers.remove(ACCESS_CONTROL_ALLOW_CREDENTIALS);
+    headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+    headers.insert(
+        ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static("retry-after, www-authenticate"),
+    );
+    response
 }
 
 pub async fn apply(State(policy): State<Arc<HttpPolicy>>, req: Request, next: Next) -> Response {

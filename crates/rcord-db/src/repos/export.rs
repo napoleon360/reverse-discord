@@ -543,5 +543,6 @@ pub async fn head(
         guild_boosts: super::boosts::exported(pool, user_id).await?,
         public_names: super::public_web::exported_names(pool, user_id).await?,
         invite_waits: super::insights::exported(pool, user_id).await?,
+        authorized_applications: super::oauth::exported(pool, user_id).await?,
     }))
 }

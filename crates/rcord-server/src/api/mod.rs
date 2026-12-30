@@ -60,6 +60,7 @@ pub mod message_requests;
 pub mod messages;
 pub mod moderation;
 pub mod notices;
+pub mod oauth2;
 pub mod onboarding;
 pub mod online_alerts;
 pub mod passkeys;

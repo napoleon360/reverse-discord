@@ -321,6 +321,18 @@ pub async fn list_members(pool: &SqlitePool, guild_id: GuildId) -> sqlx::Result<
     Ok(rows.into_iter().map(map_user).collect())
 }
 
+pub async fn nickname(
+    pool: &SqlitePool,
+    guild_id: GuildId,
+    user_id: UserId,
+) -> sqlx::Result<Option<Option<String>>> {
+    sqlx::query_scalar("SELECT nickname FROM guild_members WHERE guild_id = ? AND user_id = ?")
+        .bind(guild_id.as_u64() as i64)
+        .bind(user_id.as_u64() as i64)
+        .fetch_optional(pool)
+        .await
+}
+
 pub async fn joined_at(
     pool: &SqlitePool,
     guild_id: GuildId,

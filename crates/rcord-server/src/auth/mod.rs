@@ -1,3 +1,5 @@
+pub mod code;
+pub mod oauth;
 pub mod password;
 pub mod session;
 pub mod totp;
@@ -36,6 +38,9 @@ impl FromRequestParts<AppState> for AuthUser {
         let token = header
             .strip_prefix("Bearer ")
             .ok_or(AppError::Unauthorized)?;
+        if let Some(refusal) = oauth::refusal(state, token).await? {
+            return Err(refusal);
+        }
         let session = sessions::authenticate(&state.db.pool, token)
             .await?
             .ok_or(AppError::Unauthorized)?;

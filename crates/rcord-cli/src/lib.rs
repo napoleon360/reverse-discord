@@ -715,6 +715,13 @@ async fn administer(
                     "summaries of 18+ channels turned off and erased: each server turns them on again if it wants them"
                 )?;
             }
+            if report.site_accesses_closed > 0 {
+                writeln!(
+                    out,
+                    "{} accesses given to other sites and applications erased: each person signs in there again",
+                    report.site_accesses_closed
+                )?;
+            }
             Ok(())
         }
         AdminCommand::Purge => {

@@ -39,6 +39,7 @@ mod lookalike_forms;
 pub mod marketplace;
 pub mod moderation;
 pub mod notices;
+pub mod oauth;
 pub mod onboarding;
 mod patch;
 pub mod permissions;

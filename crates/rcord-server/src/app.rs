@@ -425,6 +425,7 @@ fn api_routes() -> Router<AppState> {
         .merge(api::activity_stats::routes())
         .merge(api::app_media::routes())
         .merge(api::applications::routes())
+        .merge(api::oauth2::routes())
         .merge(crate::official_bot::routes())
         .merge(api::interactions::routes())
         .merge(api::webhooks::routes())
@@ -741,7 +742,8 @@ pub fn router(state: AppState) -> Router {
         .route(
             crate::connections::atproto::CLIENT_METADATA_ROUTE,
             get(api::connections::client_metadata),
-        );
+        )
+        .route(api::oauth2::METADATA_ROUTE, get(api::oauth2::metadata));
     routes = routes.merge(api::public_web::pages(&state));
     if http.ui_dir.is_some() {
         routes = routes.route(
@@ -763,6 +765,9 @@ pub fn router(state: AppState) -> Router {
         .layer(axum::middleware::from_fn(metrics::track_requests))
         .layer(TraceLayer::new_for_http().make_span_with(middleware::request_log::request_span))
         .layer(middleware::security_headers::cors_layer(&http))
+        .layer(axum::middleware::from_fn(
+            middleware::security_headers::open_to_every_site,
+        ))
         .layer(axum::middleware::from_fn_with_state(
             Arc::clone(&http),
             middleware::security_headers::require_secure_transport,
@@ -902,7 +907,7 @@ mod tests {
         )));
         assert!(caddyfile.contains("Cross-Origin-Opener-Policy \"same-origin\""));
         assert!(caddyfile.contains(&format!(
-            "@backend path /api/* /gateway /health {SANDBOX_ROUTE} /public /public/* /robots.txt\n"
+            "@backend path /api/* /gateway /health {SANDBOX_ROUTE} /public /public/* /robots.txt /.well-known/*\n"
         )));
         assert!(caddyfile.contains("\t?X-Frame-Options \"DENY\"\n"));
         assert!(caddyfile.contains("\t?Permissions-Policy \""));

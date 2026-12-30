@@ -70,6 +70,7 @@ pub struct RestoreReport {
     pub public_rooms_closed: u64,
     pub external_ai_to_confirm: bool,
     pub adult_summaries_closed: bool,
+    pub site_accesses_closed: u64,
 }
 
 pub fn avatar_dir(config: &Config) -> PathBuf {
@@ -396,6 +397,9 @@ pub async fn restore(config: &Config, source: &Path) -> anyhow::Result<RestoreRe
     let adult_summaries_closed = summaries::close_adult_rooms_in(&database)
         .await
         .context("the 18+ rooms of the backup cannot be kept out of the summaries")?;
+    let site_accesses_closed = rcord_db::repos::oauth::forget_all_in(&database)
+        .await
+        .context("the accesses given to other sites cannot be erased from the backup")?;
     let archive = source.join(ARCHIVE_FILE);
     let dirs = FileDirs::of(config);
     let files = tokio::task::spawn_blocking(move || extract_archive(&archive, &dirs)).await??;
@@ -407,6 +411,7 @@ pub async fn restore(config: &Config, source: &Path) -> anyhow::Result<RestoreRe
         public_rooms_closed,
         external_ai_to_confirm,
         adult_summaries_closed,
+        site_accesses_closed,
     })
 }
 
@@ -474,6 +479,7 @@ pub async fn sweep(pool: &SqlitePool, config: &Config) -> anyhow::Result<Sweep> 
     rcord_db::repos::vanities::purge(pool, now).await?;
     rcord_db::repos::emails::purge(pool, now).await?;
     rcord_db::repos::passkeys::purge(pool, now).await?;
+    rcord_db::repos::oauth::purge(pool, now).await?;
     throttle::purge(pool, now.saturating_sub(THROTTLE_KEEP_SECS)).await?;
     devices::purge(pool, now).await?;
     let settings = instance::settings(pool).await?;
